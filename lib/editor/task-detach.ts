@@ -1,9 +1,10 @@
 /**
- * lib/editor/detach.ts — editor-departure recovery for the Ultra shared pool
- * (DE1). When an EDITOR / HEAD_EDITOR seat is removed from an org, any pool task
- * that editor still holds (CLAIMED) would otherwise be stranded forever: the
- * pool read hides CLAIMED rows, and the stale-nudge sweep would keep notifying
- * an editor who has LEFT the org. This detaches those tasks back into the pool
+ * lib/editor/task-detach.ts — editor-departure recovery for the Ultra shared
+ * pool (DE1). When an EDITOR / HEAD_EDITOR seat LEAVES an org — either the seat
+ * is removed OR its role is changed to a non-editor role — any pool task that
+ * editor still holds (CLAIMED) would otherwise be stranded forever: the pool read
+ * hides CLAIMED rows, and the stale-nudge sweep would keep notifying an editor
+ * who no longer has editor access. This detaches those tasks back into the pool
  * so a new editor can re-accept cleanly.
  *
  * Runs INSIDE the caller's transaction (removeTeamMember's tx) so the seat
@@ -13,7 +14,7 @@
  * is neither credited nor discarded, and the next editor accumulates on top.
  */
 import { lockEditPostRow, type EditLockTx } from "@/lib/editor/locked-post";
-import { EDIT_TASK_STATUS, NOT_STARTED, IN_PROGRESS } from "@/lib/editor/pool";
+import { EDIT_TASK_STATUS, EDITING, NOT_STARTED, IN_PROGRESS } from "@/lib/editor/pool";
 
 export interface DetachSummary {
   /** CLAIMED tasks reopened AVAILABLE for the departed editor in this org. */
@@ -70,7 +71,10 @@ export async function detachEditorFromOrg(
       // Reset the editor session ONLY while it is still IN_PROGRESS under the
       // departed editor, so a new editor re-accepts from a clean NOT_STARTED row.
       // Guarded on both fields so a post already re-claimed by someone else (or
-      // already finished) is left untouched.
+      // already finished) is left untouched. creativePhase is pinned back to
+      // EDITING so the reset post re-enters the pool in the phase a fresh accept
+      // expects (accept guards on editorState=NOT_STARTED and drives EDITING) —
+      // never left in a downstream phase the departed editor's session had moved.
       if (locked.editorState === IN_PROGRESS && locked.editedByUserId === userId) {
         const reset = await tx.scheduledPost.updateMany({
           where: {
@@ -79,6 +83,7 @@ export async function detachEditorFromOrg(
             editedByUserId: userId,
           },
           data: {
+            creativePhase: EDITING,
             editorState: NOT_STARTED,
             editStartedAt: null,
             editedByUserId: null,

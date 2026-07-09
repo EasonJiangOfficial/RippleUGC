@@ -234,3 +234,61 @@ describe("stale-nudge recovery: a DEPARTED editor's stale claim is reopened, not
     expect(live.lastNudgedAt).toBeInstanceOf(Date);
   });
 });
+
+describe("stale-nudge orphan recovery: a CLAIMED task with a NULL editor is reopened", () => {
+  it("reopens an editor-less CLAIMED task (FK SetNull on user deletion) → AVAILABLE, note preserved, never nudged", async () => {
+    // A committed CLAIMED task ALWAYS has a non-null editor; the only way it goes
+    // null is the EditTask.editor FK's onDelete: SetNull when the claiming user is
+    // deleted — leaving the task CLAIMED-but-editor-less: invisible to the pool
+    // read AND un-nudgeable (nudge skips null editors). The sweep must throw it
+    // back to the pool. Note the OLD claimedAt survives the SetNull (only the FK
+    // nulls), so this row would otherwise sit stranded forever.
+    store.editTasks.push({
+      id: "et-orphan",
+      scheduledPostId: "sp-orphan",
+      editorUserId: null,
+      brandId: "brand-1",
+      status: "CLAIMED",
+      claimedAt: new Date(Date.now() - 12 * H),
+      submittedAt: null,
+      revisionNote: "Fix the captions",
+      lastNudgedAt: null,
+      scheduledPost: { description: "Orphan edit", script: null },
+    });
+    // A negative control: an ACTIVE editor's stale claim still nudges, proving the
+    // orphan reopen didn't cannibalise the nudge pass.
+    prismaMock.brandTeamMember.findFirst.mockImplementation(
+      async ({ where }: { where: Row }) =>
+        where.userId === "editor-live" ? ({ id: "m-live" } as Row) : null,
+    );
+    store.editTasks.push({
+      id: "et-live",
+      scheduledPostId: "sp-live",
+      editorUserId: "editor-live",
+      brandId: "brand-1",
+      status: "CLAIMED",
+      claimedAt: new Date(Date.now() - 12 * H),
+      submittedAt: null,
+      revisionNote: null,
+      lastNudgedAt: null,
+      scheduledPost: { description: "Active edit", script: null },
+    });
+
+    const summary = await sweepStalePoolTasks();
+
+    // The orphan was reopened; only the active editor was nudged.
+    expect(summary.orphanReopened).toBe(1);
+    expect(summary.nudged).toBe(1);
+    const notified = h.createNotification.mock.calls.map(
+      (c) => (c[0] as { userId: string }).userId,
+    );
+    expect(notified).toEqual(["editor-live"]);
+
+    const orphan = store.editTasks.find((t) => t.id === "et-orphan") as Row;
+    expect(orphan.status).toBe("AVAILABLE");
+    expect(orphan.editorUserId).toBeNull();
+    expect(orphan.claimedAt).toBeNull();
+    expect(orphan.lastNudgedAt).toBeNull();
+    expect(orphan.revisionNote).toBe("Fix the captions"); // the WHY survives
+  });
+});

@@ -246,6 +246,129 @@ describe("changeTeamRole", () => {
       );
     },
   );
+
+  // ── DE1: changing an EDITOR seat to a NON-editor role detaches pool tasks ────
+  // A role change away from EDITOR/HEAD_EDITOR is a departure from the editor
+  // pool exactly like a removal — the same reset/reopen/break-close must run,
+  // atomically with the role write.
+  it.each([
+    ["EDITOR", "MANAGER"],
+    ["HEAD_EDITOR", "VA"],
+  ] as const)(
+    "changing %s → %s (non-editor) detaches the departed editor's CLAIMED task",
+    async (fromRole, toRole) => {
+      mocks.prisma.brandTeamMember.findUnique.mockResolvedValue({
+        brandId: ORG_ID,
+        userId: "editor-gone",
+        role: fromRole,
+      });
+      mocks.prisma.brandTeamMember.update.mockResolvedValue({
+        id: "m-ed",
+        userId: "editor-gone",
+        role: toRole,
+        user: { name: "Staff", email: "s@example.com", image: null },
+      });
+      // The departed editor holds ONE CLAIMED task with an OPEN break in this org.
+      mocks.prisma.editTask.findMany.mockResolvedValue([
+        { id: "et-1", scheduledPostId: "sp-1" },
+      ]);
+      mocks.prisma.scheduledPost.findUnique.mockResolvedValue({
+        id: "sp-1",
+        editorState: "IN_PROGRESS",
+        creativePhase: "EDITING",
+        editStartedAt: new Date("2026-07-01T00:00:00.000Z"),
+        editDoneAt: null,
+        editNetMs: 42_000,
+        editBreakCount: 1,
+        editRevisionCount: 2,
+        editedByUserId: "editor-gone",
+      });
+      mocks.prisma.editBreak.updateMany.mockResolvedValue({ count: 1 });
+      mocks.prisma.scheduledPost.updateMany.mockResolvedValue({ count: 1 });
+      mocks.prisma.editTask.updateMany.mockResolvedValue({ count: 1 });
+
+      const result = await changeTeamRole(ORG_ID, "m-ed", toRole);
+
+      expect(result.status).toBe("updated");
+      if (result.status === "updated") expect(result.member.role).toBe(toRole);
+      // Role write + detach ran inside ONE transaction.
+      expect(mocks.prisma.$transaction).toHaveBeenCalledTimes(1);
+      // Only THIS editor's CLAIMED tasks in THIS org are detached.
+      expect(mocks.prisma.editTask.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: {
+            editorUserId: "editor-gone",
+            brandId: ORG_ID,
+            status: "CLAIMED",
+          },
+        }),
+      );
+      // Task reopened AVAILABLE, editor detached, revision note preserved.
+      const reopen = mocks.prisma.editTask.updateMany.mock.calls[0]![0];
+      expect(reopen.data).toEqual({
+        status: "AVAILABLE",
+        editorUserId: null,
+        claimedAt: null,
+        lastNudgedAt: null,
+      });
+      expect(
+        Object.prototype.hasOwnProperty.call(reopen.data, "revisionNote"),
+      ).toBe(false);
+      // Post session reset to EDITING/NOT_STARTED, stamps cleared, break closed,
+      // accumulators untouched.
+      const reset = mocks.prisma.scheduledPost.updateMany.mock.calls[0]![0];
+      expect(reset.data).toEqual({
+        creativePhase: "EDITING",
+        editorState: "NOT_STARTED",
+        editStartedAt: null,
+        editedByUserId: null,
+      });
+      const brk = mocks.prisma.editBreak.updateMany.mock.calls[0]![0];
+      expect(brk.data).toEqual({ endedAt: expect.any(Date) });
+    },
+  );
+
+  it("changing EDITOR → HEAD_EDITOR stays in the editor pool — NO detach", async () => {
+    mocks.prisma.brandTeamMember.findUnique.mockResolvedValue({
+      brandId: ORG_ID,
+      userId: "editor-1",
+      role: "EDITOR",
+    });
+    mocks.prisma.brandTeamMember.update.mockResolvedValue({
+      id: "m-ed",
+      userId: "editor-1",
+      role: "HEAD_EDITOR",
+      user: { name: "Ed", email: "e@example.com", image: null },
+    });
+
+    const result = await changeTeamRole(ORG_ID, "m-ed", "HEAD_EDITOR");
+
+    expect(result.status).toBe("updated");
+    // Still an editor → no departure → no transaction, no task detach.
+    expect(mocks.prisma.$transaction).not.toHaveBeenCalled();
+    expect(mocks.prisma.editTask.findMany).not.toHaveBeenCalled();
+    expect(mocks.prisma.editTask.updateMany).not.toHaveBeenCalled();
+  });
+
+  it("PROMOTING a MANAGER → EDITOR does NOT detach (was never an editor)", async () => {
+    mocks.prisma.brandTeamMember.findUnique.mockResolvedValue({
+      brandId: ORG_ID,
+      userId: "coach-1",
+      role: "MANAGER",
+    });
+    mocks.prisma.brandTeamMember.update.mockResolvedValue({
+      id: "m-mgr",
+      userId: "coach-1",
+      role: "EDITOR",
+      user: { name: "Coach", email: "c@example.com", image: null },
+    });
+
+    const result = await changeTeamRole(ORG_ID, "m-mgr", "EDITOR");
+
+    expect(result.status).toBe("updated");
+    expect(mocks.prisma.$transaction).not.toHaveBeenCalled();
+    expect(mocks.prisma.editTask.findMany).not.toHaveBeenCalled();
+  });
 });
 
 describe("setTeamMemberAlertEmailPref", () => {
@@ -461,11 +584,13 @@ describe("removeTeamMember", () => {
           },
         }),
       );
-      // Open break closed (endedAt stamped), no accumulator change.
+      // Open break closed (endedAt stamped) — and ONLY endedAt: the accumulators
+      // (editNetMs / editBreakCount) are never touched by the break-close.
       const brk = mocks.prisma.editBreak.updateMany.mock.calls[0]![0];
       expect(brk.where).toEqual({ scheduledPostId: "sp-1", endedAt: null });
-      expect(brk.data.endedAt).toBeInstanceOf(Date);
-      // Post editor session reset so a NEW editor self-starts clean.
+      expect(brk.data).toEqual({ endedAt: expect.any(Date) });
+      // Post editor session reset so a NEW editor self-starts clean — the phase is
+      // pinned back to EDITING and the editor stamps cleared.
       const reset = mocks.prisma.scheduledPost.updateMany.mock.calls[0]![0];
       expect(reset.where).toMatchObject({
         id: "sp-1",
@@ -473,10 +598,15 @@ describe("removeTeamMember", () => {
         editedByUserId: "editor-gone",
       });
       expect(reset.data).toEqual({
+        creativePhase: "EDITING",
         editorState: "NOT_STARTED",
         editStartedAt: null,
         editedByUserId: null,
       });
+      // Accumulators are NEVER written — the departed editor's partial round is
+      // neither credited nor discarded (the next editor accumulates on top).
+      expect(reset.data).not.toHaveProperty("editNetMs");
+      expect(reset.data).not.toHaveProperty("editBreakCount");
       // Task reopened AVAILABLE, editor detached, revision note PRESERVED (not in data).
       const reopen = mocks.prisma.editTask.updateMany.mock.calls[0]![0];
       expect(reopen.where).toMatchObject({

@@ -196,6 +196,16 @@ export async function requestBrandRevision(
           id: post.id,
           userId: { in: [...creatorIds] },
           status: "PENDING_APPROVAL",
+          // A5: pin the snapshot's revision count so two concurrent NEEDS_CHANGES
+          // can't both apply the revision patch. The footage REQUEST_REVISION
+          // patch flips creativePhase FEEDBACK→EDITING but does NOT change
+          // `status`, so a status-only guard leaves the row PENDING_APPROVAL and a
+          // second (stale-snapshot) request would re-bump editRevisionCount and
+          // re-reset the editor session the first revision may have already
+          // restarted. Guarding on editRevisionCount makes the loser match 0 rows
+          // → RevisionConflict → the existing retryable 409, so exactly one
+          // revision bumps the count and re-opens the task.
+          editRevisionCount: post.editRevisionCount,
         },
         data: {
           ...plan.patch,

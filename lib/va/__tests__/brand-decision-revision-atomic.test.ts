@@ -270,3 +270,53 @@ describe("requestBrandRevision — S10 atomic post-transition + pool re-open", (
     expect(h.notify).not.toHaveBeenCalled();
   });
 });
+
+describe("requestBrandRevision — A5 idempotent revision bump under concurrent NEEDS_CHANGES", () => {
+  it("two revisions racing off the SAME snapshot bump editRevisionCount exactly once and re-open once", async () => {
+    seedPostRow(); // editRevisionCount 1, status PENDING_APPROVAL
+    store.editTasks.push({
+      id: "et-1",
+      scheduledPostId: "sp-1",
+      editorUserId: null, // unclaimed → re-opens AVAILABLE
+      brandId: "brand-1",
+      status: "SUBMITTED",
+      revisionNote: null,
+      editRevisionCount: 1,
+      submittedAt: new Date(),
+      lastNudgedAt: new Date(),
+      claimedAt: null,
+    });
+
+    // Both requests loaded the SAME snapshot (editRevisionCount 1) before either
+    // committed — the classic double-submit / concurrent-decision race. The
+    // REQUEST_REVISION patch does NOT move `status` out of PENDING_APPROVAL, so a
+    // status-only guard would let BOTH through; only the editRevisionCount pin
+    // stops the second.
+    const snapshot = scopedPost();
+
+    const first = await requestBrandRevision(snapshot, CREATORS, "Recut the hook");
+    expect(first).toEqual({ ok: true });
+
+    const second = await requestBrandRevision(snapshot, CREATORS, "Recut again");
+    expect(second).toEqual({
+      ok: false,
+      status: 409,
+      message: "Post is no longer pending approval",
+    });
+
+    // EXACTLY ONE bump — never 3, never a re-applied reset.
+    const post = store.posts[0];
+    expect(post.editRevisionCount).toBe(2);
+    expect(post.creativePhase).toBe("EDITING");
+    // The task re-opened exactly once and kept the FIRST note (second was a no-op).
+    const task = store.editTasks[0];
+    expect(task.status).toBe("AVAILABLE");
+    expect(task.editRevisionCount).toBe(2);
+    expect(task.revisionNote).toBe("Recut the hook");
+    // The durable re-open ran once; the editor was notified once.
+    expect(mockPrisma.editTask.update).toHaveBeenCalledTimes(1);
+    expect(h.notify).toHaveBeenCalledTimes(1);
+    // Two transactions were ATTEMPTED (one committed, one rolled back).
+    expect(mockPrisma.$transaction).toHaveBeenCalledTimes(2);
+  });
+});

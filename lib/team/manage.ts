@@ -11,9 +11,10 @@
  * caller's org (no cross-org IDOR via a guessed member id). Helpers return
  * discriminated results instead of throwing for expected business outcomes.
  */
+import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import type { TeamMemberSummary } from "@/lib/team/provision";
-import { detachEditorFromOrg } from "@/lib/editor/detach";
+import { detachEditorFromOrg } from "@/lib/editor/task-detach";
 
 /** One row of the team list — the org owner plus each membership. */
 export interface TeamListEntry {
@@ -126,6 +127,50 @@ export type ChangeRoleResult =
   | { status: "not-found" }
   | { status: "updated"; member: TeamMemberSummary };
 
+type TeamRole = "OWNER" | "MANAGER" | "EDITOR" | "HEAD_EDITOR" | "VA";
+
+function isEditorRole(role: string): boolean {
+  return role === "EDITOR" || role === "HEAD_EDITOR";
+}
+
+/**
+ * Apply the role write — including the ownership-transfer demotion when promoting
+ * to OWNER. Runs on either the base client or a transaction client so the caller
+ * can compose it with an editor-detach in ONE transaction (DE1: an editor whose
+ * role is changed away from EDITOR/HEAD_EDITOR must detach their pool tasks
+ * atomically with the role change).
+ */
+async function applyRoleUpdate(
+  client: Prisma.TransactionClient,
+  orgId: string,
+  memberId: string,
+  role: TeamRole,
+) {
+  if (role === "OWNER") {
+    const currentOwnerMember = await client.brandTeamMember.findFirst({
+      where: { brandId: orgId, role: "OWNER" },
+      select: { id: true },
+    });
+    if (currentOwnerMember && currentOwnerMember.id !== memberId) {
+      await client.brandTeamMember.update({
+        where: { id: currentOwnerMember.id },
+        data: { role: "MANAGER" },
+      });
+    }
+  }
+
+  return client.brandTeamMember.update({
+    where: { id: memberId },
+    data: {
+      role,
+      ...(isEditorRole(role) ? { emailOnCreatorAlerts: false } : {}),
+    },
+    include: {
+      user: { select: { name: true, email: true, image: true } },
+    },
+  });
+}
+
 /**
  * Change a member's role. Promoting to OWNER demotes any current
  * BrandTeamMember OWNER to MANAGER (single transferable ownership seat among
@@ -134,43 +179,39 @@ export type ChangeRoleResult =
  * EDITOR and VA are plain staff roles (video-editor / virtual-assistant seats);
  * assigning them is a straight `update` — only the OWNER branch runs the
  * ownership-transfer demotion.
+ *
+ * DE1: changing an EDITOR / HEAD_EDITOR seat to any NON-editor role is a
+ * DEPARTURE from the editor pool exactly like a removal — the member keeps their
+ * seat but loses editor access. Any pool task they still hold (CLAIMED) would be
+ * stranded (invisible to the pool read, un-nudgeable). So this path detaches
+ * those tasks back into the org pool ATOMICALLY with the role change. This and
+ * `removeTeamMember` are the only two runtime paths that revoke an editor seat;
+ * org/account deletion instead cascades the EditTask rows via Prisma relations,
+ * and a claiming user's OWN deletion is recovered by the stale-sweep's
+ * null-editor reopen (EditTask.editor FK onDelete: SetNull).
  */
 export async function changeTeamRole(
   orgId: string,
   memberId: string,
-  role: "OWNER" | "MANAGER" | "EDITOR" | "HEAD_EDITOR" | "VA",
+  role: TeamRole,
 ): Promise<ChangeRoleResult> {
   const member = await prisma.brandTeamMember.findUnique({
     where: { id: memberId },
-    select: { brandId: true },
+    select: { brandId: true, userId: true, role: true },
   });
   if (!member || member.brandId !== orgId) {
     return { status: "not-found" };
   }
 
-  if (role === "OWNER") {
-    const currentOwnerMember = await prisma.brandTeamMember.findFirst({
-      where: { brandId: orgId, role: "OWNER" },
-      select: { id: true },
-    });
-    if (currentOwnerMember && currentOwnerMember.id !== memberId) {
-      await prisma.brandTeamMember.update({
-        where: { id: currentOwnerMember.id },
-        data: { role: "MANAGER" },
-      });
-    }
-  }
+  const detaching = isEditorRole(member.role) && !isEditorRole(role);
 
-  const updated = await prisma.brandTeamMember.update({
-    where: { id: memberId },
-    data: {
-      role,
-      ...(role === "EDITOR" || role === "HEAD_EDITOR" ? { emailOnCreatorAlerts: false } : {}),
-    },
-    include: {
-      user: { select: { name: true, email: true, image: true } },
-    },
-  });
+  const updated = detaching
+    ? await prisma.$transaction(async (tx) => {
+        const u = await applyRoleUpdate(tx, orgId, memberId, role);
+        await detachEditorFromOrg(tx, member.userId, orgId);
+        return u;
+      })
+    : await applyRoleUpdate(prisma, orgId, memberId, role);
 
   return {
     status: "updated",
