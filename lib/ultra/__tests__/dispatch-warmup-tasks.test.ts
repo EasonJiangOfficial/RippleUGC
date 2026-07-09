@@ -37,7 +37,7 @@ const mocks = vi.hoisted(() => ({
     vaProfile: { findUnique: vi.fn() },
     campaign: { findMany: vi.fn() },
     postTarget: { updateMany: vi.fn() },
-    vaWarmupTask: { upsert: vi.fn(), deleteMany: vi.fn() },
+    vaWarmupTask: { upsert: vi.fn(), deleteMany: vi.fn(), updateMany: vi.fn() },
     $transaction: vi.fn(),
   },
   postQueue: { add: vi.fn() },
@@ -77,6 +77,8 @@ beforeEach(() => {
   vi.clearAllMocks();
   mocks.prisma.vaWarmupTask.upsert.mockResolvedValue({});
   mocks.prisma.vaWarmupTask.deleteMany.mockResolvedValue({ count: 2 });
+  // W2: the MISSED-scoped re-dispatch reset (no-op here — no MISSED rows seeded).
+  mocks.prisma.vaWarmupTask.updateMany.mockResolvedValue({ count: 0 });
   // Interactive transaction: run the callback with the real mock as `tx` so
   // claim → promote → mint route through the spies (and a claim-loss sentinel
   // throw propagates out, exactly as a real aborted tx would).
@@ -261,9 +263,18 @@ describe("dispatchUltraPost — warmup tasks anchored to the real scheduler slot
     expect(res.ok).toBe(true);
     expect(res.reason).toBe("scheduled");
 
-    // The slot dispatch committed to the DB (single source of truth).
+    // The slot dispatch committed to the DB (single source of truth). The claim
+    // WHERE carries the footage-readiness invariants (Inc 9 / S2): a concurrent
+    // revision that reset creativePhase/editorState (or cleared an Ultra script
+    // row's videoId) inside the claim window makes this predicate MISS the row.
     const claim = mocks.prisma.scheduledPost.updateMany.mock.calls[0][0];
-    expect(claim.where).toEqual({ id: POST_ID, status: "PENDING_APPROVAL" });
+    expect(claim.where).toEqual({
+      id: POST_ID,
+      status: "PENDING_APPROVAL",
+      creativePhase: "FEEDBACK",
+      editorState: "DONE",
+      videoId: "vid-1",
+    });
     const slot: Date = claim.data.scheduledAt;
     expect(res.scheduledAt).toEqual(slot);
 

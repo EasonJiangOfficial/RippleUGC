@@ -161,6 +161,31 @@ vi.mock("@/lib/prisma", () => {
           return { count: before - (store.warmupTasks as WarmupRow[]).length };
         },
       ),
+      // W2 MISSED-scoped reset: flip matching (scheduledPostId, kind, status)
+      // rows' fields. Faithful — no MISSED rows are seeded here, so it is a no-op,
+      // but it models the real delegate so the mint step runs unchanged.
+      updateMany: vi.fn(
+        async ({
+          where,
+          data,
+        }: {
+          where: { scheduledPostId: string; kind?: string; status?: string };
+          data: Partial<WarmupRow>;
+        }) => {
+          let count = 0;
+          for (const t of store.warmupTasks as WarmupRow[]) {
+            if (
+              t.scheduledPostId === where.scheduledPostId &&
+              (where.kind === undefined || t.kind === where.kind) &&
+              (where.status === undefined || t.status === where.status)
+            ) {
+              Object.assign(t, data);
+              count += 1;
+            }
+          }
+          return { count };
+        },
+      ),
     },
     // Faithful interactive tx: snapshot → run → restore-on-throw (real rollback).
     $transaction: vi.fn(async (fn: (tx: unknown) => Promise<unknown>) => {

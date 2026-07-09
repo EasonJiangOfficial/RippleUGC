@@ -204,6 +204,9 @@ describe("from-drive-batch snap wiring", () => {
     expect(created.getMilliseconds()).toBe(789);
     // Non-managed rows never mint VA warmup tasks.
     expect(mintMock).not.toHaveBeenCalled();
+    // W1: a non-managed row is NOT flagged → the narrowed partial slot-unique
+    // index does not constrain it (it may freely share an instant).
+    expect(store.posts[0].vaGridManaged).toBeUndefined();
   });
 
   it("MANAGED grid exhausted → PER-FILE error (no top-level 409), other files processed, uploaded Video undone", async () => {
@@ -292,6 +295,9 @@ describe("from-drive-batch snap wiring", () => {
 
     expect((store.posts[0].scheduledAt as Date).getTime()).toBe(snappedSlot.getTime());
     expect((store.posts[0].scheduledAt as Date).getTime()).not.toBe(new Date(requestedIso).getTime());
+    // W1: a VA-grid-managed import IS flagged so the narrowed slot-unique index
+    // constrains it (the whole point of the per-VA slot serialization backstop).
+    expect(store.posts[0].vaGridManaged).toBe(true);
 
     // S.gap0: a VA-grid-managed NON-approval import mints PRE/POST warmup tasks
     // anchored to the SNAPPED slot, owned by the resolved VA.

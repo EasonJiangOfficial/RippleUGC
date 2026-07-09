@@ -178,6 +178,17 @@ vi.mock("@/lib/prisma", () => {
         }
         return { count: before - store.warmupTasks.length };
       }),
+      // W2 MISSED-scoped re-dispatch reset (no-op here — no MISSED rows seeded).
+      updateMany: vi.fn(async ({ where, data }: any) => {
+        let count = 0;
+        for (const t of store.warmupTasks) {
+          if (matchWhere(t, where)) {
+            Object.assign(t, data);
+            count++;
+          }
+        }
+        return { count };
+      }),
     },
     vaAssignment: {
       findUnique: vi.fn(async ({ where }: any) =>

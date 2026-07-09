@@ -161,11 +161,16 @@ async function runUltraDispatch(
       campaignId: true,
       videoId: true,
       status: true,
-      // Footage-readiness gate (Inc 9): a non-script row sent back for revision
-      // is (creativePhase EDITING, editorState NOT_STARTED) with videoId RETAINED
-      // and status STILL PENDING_APPROVAL — a live Discord/Slack approve or an
-      // on-site TOCTOU could otherwise schedule the STALE cut. Read fresh here so
-      // the check sees any concurrent requestBrandRevision that already committed.
+      // Footage-readiness gate (Inc 9): a row sent back for revision is
+      // (creativePhase EDITING/NOT_STARTED, editorState NOT_STARTED) with status
+      // STILL PENDING_APPROVAL — and, for an ULTRA SCRIPT row (Inc 8,
+      // brand-decision.ts), the revision ALSO CLEARS videoId so the editor's
+      // re-exported READY file can re-fill it (a NON-script row keeps its video).
+      // A live Discord/Slack approve or an on-site TOCTOU could otherwise schedule
+      // the STALE (or, for a script row, VIDEOLESS) cut. Read creativePhase +
+      // editorState FRESH here so the guard sees any concurrent
+      // requestBrandRevision that already committed; the atomic claim WHERE below
+      // re-pins these SAME invariants (+ videoId) to close the read→claim race.
       creativePhase: true,
       editorState: true,
       user: { select: EFFECTIVE_PLAN_SELECT },
@@ -213,6 +218,11 @@ async function runUltraDispatch(
   // the closure below (which loses property narrowing) can pass it to the pure
   // scheduler without a non-null assertion.
   const campaignId = post.campaignId;
+  // Pin the exact video the readiness guard just saw. The claim WHERE re-checks it
+  // so a revision that CLEARS an Ultra script row's videoId (Inc 8) — or a
+  // re-import that swapped the attached video — during the claim window FAILS the
+  // claim instead of scheduling a stale/videoless cut. Non-null past the guard.
+  const expectedVideoId = post.videoId;
 
   // ── Locked schedule + atomic claim in ONE transaction (Inc 9 race fix). ────
   // Slot selection (placed-pool read → pick) AND the claim/promote/mint run
@@ -253,9 +263,24 @@ async function runUltraDispatch(
         profile: ctx.profile,
       });
 
-      // (c) Conditional claim (idempotency gate + publishJobId CAS + time authority).
+      // (c) Conditional claim (idempotency gate + publishJobId CAS + time authority
+      //     + footage-readiness invariants). The readiness fields are re-pinned
+      //     HERE — not just in the pre-tx guard — because that guard read happens
+      //     BEFORE the advisory-lock wait + ~6 context queries. A
+      //     requestBrandRevision committing inside that window leaves status
+      //     PENDING_APPROVAL (so a status-only claim would still match) while
+      //     resetting creativePhase→EDITING/editorState→NOT_STARTED and, for an
+      //     Ultra SCRIPT row, CLEARING videoId. Pinning creativePhase/editorState/
+      //     videoId makes the claim MISS a revision-mutated row → count 0 → the
+      //     stale/videoless cut is never scheduled.
       const claim = await tx.scheduledPost.updateMany({
-        where: { id: postId, status: "PENDING_APPROVAL" },
+        where: {
+          id: postId,
+          status: "PENDING_APPROVAL",
+          creativePhase: "FEEDBACK",
+          editorState: "DONE",
+          videoId: expectedVideoId,
+        },
         data: {
           status: "SCHEDULED",
           scheduledAt: slot,
@@ -264,8 +289,9 @@ async function runUltraDispatch(
           vaDecidedAt: now,
         },
       });
-      // Lost the race (replay / concurrent dispatch already claimed). Abort the
-      // tx with a sentinel so NOTHING commits; the loser is not an error.
+      // Lost the race (replay / concurrent dispatch already claimed, OR a
+      // concurrent revision made the row no longer brand-ready). Abort the tx with
+      // a sentinel so NOTHING commits; the outcome is disambiguated below.
       if (claim.count === 0) throw new LostDispatchRaceError();
 
       // (d) Promote the post's targets so the worker will publish them.
@@ -274,8 +300,10 @@ async function runUltraDispatch(
         data: { status: "SCHEDULED" },
       });
 
-      // (e) Mint the two PRE/POST warmup tasks in the SAME unit.
-      await mintWarmupTasks(postId, ctx.vaUserId, slot, ctx.profile, tx);
+      // (e) Mint the two PRE/POST warmup tasks in the SAME unit. Thread `now`
+      //     (the approval moment) so the MISSED re-dispatch reset decides "is the
+      //     new window still ahead?" against the SAME clock that picked the slot.
+      await mintWarmupTasks(postId, ctx.vaUserId, slot, ctx.profile, tx, now);
 
       return { ctx, slot };
     });
@@ -290,12 +318,36 @@ async function runUltraDispatch(
         error: "Campaign is paused (0 daily videos) — resume it to schedule this post.",
       };
     }
-    // Lost the atomic-claim race (replay / concurrent dispatch already claimed).
+    // The claim matched 0 rows. Re-read the row and disambiguate WHY:
+    //   • status STILL PENDING_APPROVAL but no longer brand-ready (creativePhase
+    //     not FEEDBACK, editorState not DONE, or videoId cleared) → a
+    //     requestBrandRevision landed inside the claim window. This is a RETRYABLE
+    //     "not-ready" (the editor will re-finish the cut) — NOT an ops failure, so
+    //     it must NEVER alert admin.
+    //   • otherwise (status moved on: a concurrent dispatch claimed it, or a
+    //     reject/cancel) → the existing already-dispatched outcome.
     if (err instanceof LostDispatchRaceError) {
       const fresh = await prisma.scheduledPost.findUnique({
         where: { id: postId },
-        select: { status: true },
+        select: {
+          status: true,
+          creativePhase: true,
+          editorState: true,
+          videoId: true,
+        },
       });
+      if (
+        fresh?.status === "PENDING_APPROVAL" &&
+        (fresh.creativePhase !== "FEEDBACK" ||
+          fresh.editorState !== "DONE" ||
+          !fresh.videoId)
+      ) {
+        return {
+          ok: false,
+          reason: "not-ready",
+          error: "Post was sent back for revision and is not brand-ready.",
+        };
+      }
       return {
         ok: false,
         reason: "already-dispatched",

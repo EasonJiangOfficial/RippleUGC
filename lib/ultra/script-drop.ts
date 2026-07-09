@@ -35,6 +35,7 @@ import {
   scriptTextFromVideo,
   type RankableInspirationVideo,
 } from "@/lib/ultra/rank-inspiration-videos";
+import { isSlotConflictError } from "@/lib/ultra/snap-schedule";
 
 /** UTC `YYYY-MM-DD` for the worker's daily window. */
 export function utcTodayString(now: Date = new Date()): string {
@@ -57,6 +58,18 @@ export interface UltraScriptDropSummary {
   skippedNoInspiration: number;
   /** Campaigns whose processing threw and were isolated (loop continued). */
   campaignsFailed: number;
+  /**
+   * Genuine per-slot create failures isolated WITHIN a campaign's day (the loop
+   * moved on to the remaining deficit slots instead of aborting the whole day).
+   * Each is alerted for triage.
+   */
+  slotsFailed: number;
+  /**
+   * Per-slot (campaignId, scheduledAt) slot-unique collisions — a benign race the
+   * advisory lock/DB backstop caught. Counted distinctly (NOT alerted as an
+   * unhandled error) and skipped; the loop continues.
+   */
+  slotConflicts: number;
 }
 
 interface InspirationVideoRow {
@@ -231,20 +244,31 @@ async function processCampaign(args: {
   today: string;
   now: Date;
   dayKey: string;
-}): Promise<{ created: number; emailed: boolean; skippedNoInspiration: boolean }> {
+}): Promise<{
+  created: number;
+  emailed: boolean;
+  skippedNoInspiration: boolean;
+  slotsFailed: number;
+  slotConflicts: number;
+}> {
   const { userId, campaign, today, now, dayKey } = args;
+  // Per-slot outcome counters (a genuine failure and a benign slot-collision are
+  // reported distinctly in the run summary — W3).
+  let slotsFailed = 0;
+  let slotConflicts = 0;
+  const noRows = { created: 0, emailed: false, skippedNoInspiration: false, slotsFailed: 0, slotConflicts: 0 };
   const tzOffsetMinutes = 0;
   const window = localDayWindowUtc(today, tzOffsetMinutes);
-  if (window === null) return { created: 0, emailed: false, skippedNoInspiration: false };
+  if (window === null) return noRows;
   if (!isCampaignEligibleForDay(campaign.createdAt, window)) {
-    return { created: 0, emailed: false, skippedNoInspiration: false };
+    return noRows;
   }
 
   const droppedToday = await prisma.scheduledPost.count({
     where: droppedTodayCountWhere(userId, campaign.id, window),
   });
   const deficit = Math.max(0, campaign.dailyVideos - droppedToday);
-  if (deficit === 0) return { created: 0, emailed: false, skippedNoInspiration: false };
+  if (deficit === 0) return noRows;
 
   let videos = await loadCampaignInspirationVideos(campaign.id);
   if (videos.length === 0 && campaign.brandId) {
@@ -257,7 +281,7 @@ async function processCampaign(args: {
       creatorEmail: args.userEmail,
       dayKey,
     });
-    return { created: 0, emailed: false, skippedNoInspiration: true };
+    return { created: 0, emailed: false, skippedNoInspiration: true, slotsFailed: 0, slotConflicts: 0 };
   }
 
   const excludeIds = await usedReferenceIdsToday(userId, campaign.id, window);
@@ -269,57 +293,97 @@ async function processCampaign(args: {
       creatorEmail: args.userEmail,
       dayKey,
     });
-    return { created: 0, emailed: false, skippedNoInspiration: true };
+    return { created: 0, emailed: false, skippedNoInspiration: true, slotsFailed: 0, slotConflicts: 0 };
   }
 
   let created = 0;
   const offsetBase = Date.now() % 1_000_000;
   for (let slot = 0; slot < picks.length; slot++) {
-    const video = picks[slot] as RankableInspirationVideo;
-    const scheduledAt = slotScheduledAtUtc(
-      today,
-      droppedToday + slot,
-      campaign.dailyVideos,
-      tzOffsetMinutes,
-    );
-    if (scheduledAt === null) continue;
+    // Per-slot isolation (W3): one slot's throw (a slot-unique collision, a
+    // deleted reference row, a transient write error) must NOT abort the loop and
+    // silently skip the campaign's REMAINING deficit slots. Each iteration is
+    // self-contained → log + classify + count + continue to the next slot.
+    try {
+      const video = picks[slot] as RankableInspirationVideo;
+      const scheduledAt = slotScheduledAtUtc(
+        today,
+        droppedToday + slot,
+        campaign.dailyVideos,
+        tzOffsetMinutes,
+      );
+      if (scheduledAt === null) continue;
 
-    const rawScript = scriptTextFromVideo(video);
-    const script = rawScript ? clampScript(rawScript) : null;
-    // Strip hashtags to match the owner's manual-attach caption decision
-    // (reference-video.ts auto-fill). stripHashtags only trims/shrinks, so the
-    // 2200 bound still holds; a hashtag-only caption strips to "" and is caught
-    // by the `!script && !description` guard below.
-    const description = stripHashtags(captionTextFromVideo(video)).slice(0, 2200);
-    if (!script && !description) continue;
+      const rawScript = scriptTextFromVideo(video);
+      const script = rawScript ? clampScript(rawScript) : null;
+      // Strip hashtags to match the owner's manual-attach caption decision
+      // (reference-video.ts auto-fill). stripHashtags only trims/shrinks, so the
+      // 2200 bound still holds; a hashtag-only caption strips to "" and is caught
+      // by the `!script && !description` guard below.
+      const description = stripHashtags(captionTextFromVideo(video)).slice(0, 2200);
+      if (!script && !description) continue;
 
-    // Mint the id with a genuinely-unique 6-char RUGC prefix. The Drive READY
-    // importer resolves a file to its row via `id startsWith <code>`
-    // (lib/drive/ready-import.ts), so a plain cuid's ~46s time-bucket prefix
-    // collided every same-drop row onto one code and HELD every READY file.
-    const id = await mintUltraScriptPostId();
-    const post = await prisma.scheduledPost.create({
-      data: {
-        id,
+      // Mint the id with a genuinely-unique 6-char RUGC prefix. The Drive READY
+      // importer resolves a file to its row via `id startsWith <code>`
+      // (lib/drive/ready-import.ts), so a plain cuid's ~46s time-bucket prefix
+      // collided every same-drop row onto one code and HELD every READY file.
+      const id = await mintUltraScriptPostId();
+      const post = await prisma.scheduledPost.create({
+        data: {
+          id,
+          userId,
+          campaignId: campaign.id,
+          description,
+          script,
+          scheduledAt,
+          status: "SCHEDULED",
+          creativePhase: "NOT_STARTED",
+          ultraScriptDroppedAt: now,
+          sortOrder: INITIAL_TOP_SORT_ORDER + offsetBase + slot,
+          // Inc 9: a script row occupies a VA grid slot → constrain it under the
+          // narrowed partial slot-unique index (which now ANDs vaGridManaged).
+          vaGridManaged: true,
+        },
+      });
+
+      await linkReferenceVideo(
+        post.id,
+        ReferenceVideoType.PUBLIC_CREATOR_VIDEO,
+        video.id,
         userId,
-        campaignId: campaign.id,
-        description,
-        script,
-        scheduledAt,
-        status: "SCHEDULED",
-        creativePhase: "NOT_STARTED",
-        ultraScriptDroppedAt: now,
-        sortOrder: INITIAL_TOP_SORT_ORDER + offsetBase + slot,
-      },
-    });
-
-    await linkReferenceVideo(
-      post.id,
-      ReferenceVideoType.PUBLIC_CREATOR_VIDEO,
-      video.id,
-      userId,
-    );
-    created += 1;
+      );
+      created += 1;
+    } catch (err) {
+      if (isSlotConflictError(err)) {
+        // Benign race: the slot-unique index (campaignId, scheduledAt) caught an
+        // exact-instant collision. Distinct, LOW-severity signal — NOT a
+        // WORKER_UNHANDLED_ERROR alert; just log + count + move to the next slot.
+        slotConflicts += 1;
+        console.warn(
+          `[ultra-script-drop] slot ${slot} for campaign ${campaign.id} hit the slot-unique index (instant already occupied) — skipping this slot:`,
+          err instanceof Error ? err.message : err,
+        );
+        continue;
+      }
+      // Genuine per-slot failure: isolate it, alert for triage (entity-scoped per
+      // campaign so it dedupes), and continue to the remaining deficit slots.
+      slotsFailed += 1;
+      console.error(
+        `[ultra-script-drop] slot ${slot} for campaign ${campaign.id} failed — continuing:`,
+        err,
+      );
+      await recordAlert({
+        severity: "ERROR",
+        source: ALERT_SOURCES.WORKER_PROCESS,
+        code: ALERT_CODES.WORKER_UNHANDLED_ERROR,
+        message: `Ultra script-drop slot ${slot} failed for campaign ${campaign.name}: ${
+          err instanceof Error ? err.message : String(err)
+        }`,
+        error: err,
+        entityType: "campaign",
+        entityId: campaign.id,
+      });
+      continue;
+    }
   }
 
   let emailed = false;
@@ -338,7 +402,7 @@ async function processCampaign(args: {
     emailed = true;
   }
 
-  return { created, emailed, skippedNoInspiration: false };
+  return { created, emailed, skippedNoInspiration: false, slotsFailed, slotConflicts };
 }
 
 /**
@@ -384,6 +448,8 @@ export async function runUltraScriptDrop(
     emailsEnqueued: 0,
     skippedNoInspiration: 0,
     campaignsFailed: 0,
+    slotsFailed: 0,
+    slotConflicts: 0,
   };
 
   for (const user of ultraUsers) {
@@ -409,6 +475,8 @@ export async function runUltraScriptDrop(
         summary.rowsCreated += result.created;
         if (result.emailed) summary.emailsEnqueued += 1;
         if (result.skippedNoInspiration) summary.skippedNoInspiration += 1;
+        summary.slotsFailed += result.slotsFailed;
+        summary.slotConflicts += result.slotConflicts;
       } catch (err) {
         summary.campaignsFailed += 1;
         console.error(
