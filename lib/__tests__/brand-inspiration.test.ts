@@ -16,8 +16,15 @@ const mockPrisma = vi.hoisted(() => ({
   connectedAccount: {
     findMany: vi.fn(),
   },
+  postTarget: {
+    findMany: vi.fn(),
+  },
   publicCreator: {
     upsert: vi.fn(),
+  },
+  campaignRefreshLink: {
+    findMany: vi.fn(),
+    deleteMany: vi.fn(),
   },
   $transaction: vi.fn(),
 }));
@@ -49,6 +56,9 @@ describe("autoAddBrandCreatorsAsInspirationSources (legacy wrapper)", () => {
     mockPrisma.brandMembership.findMany.mockResolvedValue([]);
     mockPrisma.campaign.findMany.mockResolvedValue([]);
     mockPrisma.connectedAccount.findMany.mockResolvedValue([]);
+    mockPrisma.postTarget.findMany.mockResolvedValue([]);
+    mockPrisma.campaignRefreshLink.findMany.mockResolvedValue([]);
+    mockPrisma.campaignRefreshLink.deleteMany.mockResolvedValue({ count: 0 });
   });
 
   it("does not throw on error (fire-and-forget)", async () => {

@@ -12,6 +12,9 @@ interface CampaignRow {
 }
 interface AccountRow {
   userId: string;
+  /** Campaign the account is attached to — campaign USAGE is what qualifies
+   *  an account for the Same-Campaign Creators sync (not mere ownership). */
+  campaignId: string | null;
   platform: "INSTAGRAM" | "TIKTOK";
   username: string;
   disconnectedAt: Date | null;
@@ -22,6 +25,7 @@ interface RefreshLinkRow {
   publicCreatorId: string | null;
   platform: "INSTAGRAM" | "TIKTOK" | null;
   username: string | null;
+  origin: "MANUAL" | "CAMPAIGN";
 }
 interface PublicCreatorRow {
   id: string;
@@ -103,10 +107,29 @@ vi.mock("@/lib/prisma", () => {
             list = list.filter((a) => a.userId === where.userId);
           }
         }
+        if (where?.campaignId?.in) {
+          list = list.filter(
+            (a) => a.campaignId !== null && where.campaignId.in.includes(a.campaignId),
+          );
+        }
+        if (where?.platform?.in) {
+          list = list.filter((a) => where.platform.in.includes(a.platform));
+        }
         if (where?.disconnectedAt === null)
           list = list.filter((a) => a.disconnectedAt === null);
         return list.map((a) => ({ ...a }));
       },
+    },
+    postTarget: {
+      // Campaign usage in this suite comes from account ATTACHMENT only — no
+      // scheduled-post targets are modeled, so the posting-activity leg of
+      // loadAccountsUsedByCampaigns always resolves empty.
+      findMany: async () => [],
+    },
+    refreshTarget: {
+      // No RefreshTarget rows are modeled — identity resolution always falls
+      // through to the publicCreator upsert path.
+      findMany: async () => [],
     },
     publicCreator: {
       upsert: async ({ where, create }: any) => {
@@ -125,9 +148,19 @@ vi.mock("@/lib/prisma", () => {
         const out: PublicCreatorRow[] = [];
         if (where?.OR) {
           for (const cond of where.OR) {
-            const key = `${cond.platform}:${cond.username}`;
-            const found = store.publicCreators.get(key);
-            if (found) out.push(found);
+            // The scoped-removal path queries case-insensitively:
+            // username: { equals, mode: "insensitive" }. Plain strings are
+            // matched exactly.
+            const raw =
+              typeof cond.username === "string" ? cond.username : cond.username?.equals;
+            for (const pc of store.publicCreators.values()) {
+              if (pc.platform !== cond.platform) continue;
+              const matches =
+                typeof cond.username === "string"
+                  ? pc.username === raw
+                  : pc.username.toLowerCase() === String(raw).toLowerCase();
+              if (matches) out.push(pc);
+            }
           }
         }
         return out;
@@ -141,6 +174,7 @@ vi.mock("@/lib/prisma", () => {
         return list.map((r) => ({
           id: r.id,
           campaignId: r.campaignId,
+          origin: r.origin,
           target: { publicCreatorId: r.publicCreatorId },
         }));
       },
@@ -186,8 +220,10 @@ vi.mock("@/lib/refresh/targets", () => ({
     publicCreatorId: string;
     platform: string;
     username: string;
+    origin: "MANUAL" | "CAMPAIGN";
   }) => {
     const key = `${input.campaignId}:${input.publicCreatorId}`;
+    // Origin is create-only for the sync path (see linkTargetToCampaign).
     if (store.refreshLinks.has(key)) return store.refreshLinks.get(key)!.id;
     const rec: RefreshLinkRow = {
       id: `id-${++store.seq}`,
@@ -195,6 +231,7 @@ vi.mock("@/lib/refresh/targets", () => ({
       publicCreatorId: input.publicCreatorId,
       platform: input.platform as "INSTAGRAM" | "TIKTOK",
       username: input.username,
+      origin: input.origin,
     };
     store.refreshLinks.set(key, rec);
     return rec.id;
@@ -204,6 +241,7 @@ vi.mock("@/lib/refresh/targets", () => ({
     for (const [key, row] of store.refreshLinks.entries()) {
       let match = true;
       if (where.campaignId?.in && !where.campaignId.in.includes(row.campaignId)) match = false;
+      if (where.origin && row.origin !== where.origin) match = false;
       if (where.target?.publicCreatorId?.in) {
         const pcIn = where.target.publicCreatorId.in as string[];
         if (!row.publicCreatorId || !pcIn.includes(row.publicCreatorId)) match = false;
@@ -243,13 +281,18 @@ function addMembership(brandId: string, creatorId: string) {
   store.memberships.push({ brandId, creatorId });
 }
 
+/**
+ * `campaignId` attaches the account to a campaign — under the campaign-usage
+ * scoping (PR #707) only attached (or posting) accounts sync as inspiration.
+ */
 function addAccount(
   userId: string,
   platform: "INSTAGRAM" | "TIKTOK",
   username: string,
+  campaignId: string | null = null,
   disconnectedAt: Date | null = null,
 ) {
-  store.accounts.push({ userId, platform, username, disconnectedAt });
+  store.accounts.push({ userId, campaignId, platform, username, disconnectedAt });
 }
 
 function disconnectAccount(userId: string, platform: string, username: string) {
@@ -271,26 +314,28 @@ describe("Brand lifecycle: bidirectional inspiration sync", () => {
 
   it("brand with 3 creators → 4th creator joins → all 4 see each other as inspiration", async () => {
     const brand = "brand-acme";
-    // 3 existing creators + campaigns + accounts
+    // 3 existing creators + campaigns + accounts. Accounts are attached to
+    // each creator's brand campaign — under campaign-usage scoping (PR #707)
+    // ownership alone no longer qualifies an account for the sync.
     addCampaign("camp-1", "c1", brand);
     addCampaign("camp-2", "c2", brand);
     addCampaign("camp-3", "c3", brand);
     addMembership(brand, "c1");
     addMembership(brand, "c2");
     addMembership(brand, "c3");
-    addAccount("c1", "INSTAGRAM", "c1_ig");
-    addAccount("c2", "TIKTOK", "c2_tt");
-    addAccount("c3", "INSTAGRAM", "c3_ig");
+    addAccount("c1", "INSTAGRAM", "c1_ig", "camp-1");
+    addAccount("c2", "TIKTOK", "c2_tt", "camp-2");
+    addAccount("c3", "INSTAGRAM", "c3_ig", "camp-3");
 
     // Initial sync: c1, c2, c3 cross-linked
     await syncBrandInspirationForCreator(brand, "c1");
     await syncBrandInspirationForCreator(brand, "c2");
     await syncBrandInspirationForCreator(brand, "c3");
 
-    // 4th creator joins
+    // 4th creator joins and attaches their account to their campaign
     addCampaign("camp-4", "c4", brand);
     addMembership(brand, "c4");
-    addAccount("c4", "INSTAGRAM", "c4_ig");
+    addAccount("c4", "INSTAGRAM", "c4_ig", "camp-4");
 
     await syncBrandInspirationForCreator(brand, "c4");
 
@@ -308,16 +353,18 @@ describe("Brand lifecycle: bidirectional inspiration sync", () => {
     addCampaign("camp-b", "b", brand);
     addMembership(brand, "a");
     addMembership(brand, "b");
-    addAccount("a", "INSTAGRAM", "a_ig");
-    addAccount("b", "INSTAGRAM", "b_ig");
+    addAccount("a", "INSTAGRAM", "a_ig", "camp-a");
+    addAccount("b", "INSTAGRAM", "b_ig", "camp-b");
 
     await syncBrandInspirationForCreator(brand, "a");
 
     expect(refreshLinkUsernames("camp-a")).toEqual(["b_ig"]);
     expect(refreshLinkUsernames("camp-b")).toEqual(["a_ig"]);
 
-    // Creator A connects a new TikTok
-    addAccount("a", "TIKTOK", "a_tt");
+    // Creator A connects a new TikTok and attaches it to their campaign —
+    // under campaign-usage scoping a connect alone doesn't qualify; the real
+    // connect+attach flow fires this sync after attachment.
+    addAccount("a", "TIKTOK", "a_tt", "camp-a");
     await syncBrandInspirationForCreator(brand, "a");
 
     // b now sees both a_ig and a_tt
@@ -330,9 +377,9 @@ describe("Brand lifecycle: bidirectional inspiration sync", () => {
     addCampaign("camp-b", "b", brand);
     addMembership(brand, "a");
     addMembership(brand, "b");
-    addAccount("a", "INSTAGRAM", "a_ig");
-    addAccount("a", "TIKTOK", "a_tt");
-    addAccount("b", "INSTAGRAM", "b_ig");
+    addAccount("a", "INSTAGRAM", "a_ig", "camp-a");
+    addAccount("a", "TIKTOK", "a_tt", "camp-a");
+    addAccount("b", "INSTAGRAM", "b_ig", "camp-b");
 
     await syncBrandInspirationForCreator(brand, "a");
     expect(refreshLinkUsernames("camp-b")).toEqual(["a_ig", "a_tt"]);
@@ -353,8 +400,8 @@ describe("Brand lifecycle: bidirectional inspiration sync", () => {
     addCampaign("camp-b", "b", brand);
     addMembership(brand, "a");
     addMembership(brand, "b");
-    addAccount("a", "INSTAGRAM", "a_ig");
-    addAccount("b", "INSTAGRAM", "b_ig");
+    addAccount("a", "INSTAGRAM", "a_ig", "camp-a");
+    addAccount("b", "INSTAGRAM", "b_ig", "camp-b");
     store.payoutInfos.push({
       id: "po-1",
       brandId: brand,
@@ -389,8 +436,8 @@ describe("Brand lifecycle: bidirectional inspiration sync", () => {
     addCampaign("camp-b-brand", "b", brand);
     addMembership(brand, "a");
     addMembership(brand, "b");
-    addAccount("a", "INSTAGRAM", "a_ig");
-    addAccount("b", "INSTAGRAM", "b_ig");
+    addAccount("a", "INSTAGRAM", "a_ig", "camp-a-brand");
+    addAccount("b", "INSTAGRAM", "b_ig", "camp-b-brand");
 
     // Add a manually-created inspiration on a's personal campaign
     const manualPc = { id: "pc-manual", platform: "INSTAGRAM" as const, username: "random_user" };
@@ -401,6 +448,7 @@ describe("Brand lifecycle: bidirectional inspiration sync", () => {
       publicCreatorId: "pc-manual",
       platform: "INSTAGRAM",
       username: "random_user",
+      origin: "MANUAL",
     });
 
     await syncBrandInspirationForCreator(brand, "a");

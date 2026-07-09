@@ -1,14 +1,30 @@
 /**
- * Brand ↔ creator inspiration lifecycle sync.
+ * Brand ↔ creator inspiration lifecycle sync ("Same-Campaign Creators").
  *
- * Keeps CampaignRefreshLink rows in sync with `BrandMembership` +
- * `ConnectedAccount` state so that every creator in a brand sees every other
- * brand creator's social accounts in their inspiration panel. Idempotent and
- * bidirectional — safe to call on any lifecycle event without duplicates.
+ * Keeps CampaignRefreshLink rows (origin CAMPAIGN) in sync so that every
+ * creator in a campaign group sees the accounts their campaign-mates actually
+ * USE for that campaign. Idempotent and bidirectional — safe to call on any
+ * lifecycle event without duplicates.
+ *
+ * SCOPE (fix for the over-sync bug): an account only qualifies for a
+ * campaign's "Same-Campaign Creators" section when it is actually used by a
+ * PEER campaign in the same campaign group:
+ *   - attached to a peer campaign (ConnectedAccount.campaignId), or
+ *   - targeted by a post of a peer campaign (PostTarget → ScheduledPost).
+ * A peer group is the master-replica set (masterCampaignId) when grouped, or
+ * the whole brand campaign set for legacy ungrouped brand campaigns. Every
+ * other account a member happens to own (personal accounts, accounts used on
+ * OTHER brands' campaigns) is excluded, as are disconnected accounts,
+ * provider-placeholder usernames (spc_… / sa_…), and non-scrapeable
+ * platforms. See lib/inspiration/campaign-scope.ts.
+ *
+ * Only origin=CAMPAIGN rows are ever added or removed by this module —
+ * manually-added (origin=MANUAL) inspiration sources are never touched.
  *
  * Lifecycle events that should fire these helpers:
  *   - Creator joins brand (BrandMembership created) → syncBrandInspirationForCreator
- *   - Creator connects a new social account → syncBrandInspirationForCreator
+ *   - Creator connects/attaches an account to a campaign → syncBrandInspirationForCreator
+ *   - Creator detaches an account from a campaign → reconcileBrandInspiration
  *   - Creator disconnects a social account → removeCreatorFromBrandInspiration (scoped)
  *   - Creator leaves brand → removeCreatorFromBrandInspiration + clearBrandInspirationForCreator
  *   - Reconciliation cron (daily) → reconcileAllBrandInspirations
@@ -19,20 +35,357 @@
 import { prisma } from "@/lib/prisma";
 import { stampInspirationCreatorNicheFromCampaign } from "@/lib/campaign/niche-stamp";
 import { deleteCampaignRefreshLinks, linkPublicCreatorToCampaign } from "@/lib/refresh/targets";
+import {
+  isSyncableInspirationUsername,
+  normalizeInspirationUsername,
+  peerCampaignIdsFor,
+  SYNCABLE_INSPIRATION_PLATFORMS,
+  type CampaignGroupInfo,
+} from "@/lib/inspiration/campaign-scope";
 import type { Platform } from "@prisma/client";
 
 type AccountKey = { platform: Platform; username: string };
+type ScopedAccount = { userId: string; platform: Platform; username: string };
+
+const CAMPAIGN_GROUP_SELECT = {
+  id: true,
+  userId: true,
+  masterCampaignId: true,
+  isMaster: true,
+} as const;
 
 function accountKey(platform: Platform, username: string): string {
   return `${platform}:${username.toLowerCase()}`;
 }
 
+// ─── Core: campaign-scoped account loading + diff sync ────────────────────
+
+/** One "account used by campaign X" row, either leg (attachment or posting). */
+type UsedAccountRow = {
+  campaignId: string | null;
+  userId: string;
+  platform: Platform;
+  username: string;
+};
+
+/**
+ * Attachment leg — accounts currently attached to one of the campaigns.
+ * Kept as its own (single, indexed) read so syncCampaignSetInspiration can
+ * RE-RUN it just before the add writes (stale-snapshot guard for the
+ * reconcile-vs-move race).
+ */
+async function loadAttachedAccountRows(
+  campaignIds: string[],
+): Promise<UsedAccountRow[]> {
+  return prisma.connectedAccount.findMany({
+    where: {
+      campaignId: { in: campaignIds },
+      disconnectedAt: null,
+      platform: { in: SYNCABLE_INSPIRATION_PLATFORMS },
+    },
+    select: { userId: true, platform: true, username: true, campaignId: true },
+  });
+}
+
+/** Posting leg — accounts targeted by one of the campaigns' posts. */
+async function loadPostedAccountRows(
+  campaignIds: string[],
+): Promise<UsedAccountRow[]> {
+  const posted = await prisma.postTarget.findMany({
+    where: {
+      scheduledPost: { campaignId: { in: campaignIds } },
+      connectedAccount: {
+        disconnectedAt: null,
+        platform: { in: SYNCABLE_INSPIRATION_PLATFORMS },
+      },
+    },
+    select: {
+      scheduledPost: { select: { campaignId: true } },
+      connectedAccount: {
+        select: { userId: true, platform: true, username: true },
+      },
+    },
+  });
+  return posted.map((t) => ({
+    campaignId: t.scheduledPost.campaignId,
+    userId: t.connectedAccount.userId,
+    platform: t.connectedAccount.platform,
+    username: t.connectedAccount.username,
+  }));
+}
+
+/**
+ * Pure combiner for both legs. Disconnected accounts are already filtered by
+ * the loaders; placeholder/invalid usernames are excluded here and usernames
+ * are normalized to lowercase.
+ *
+ * `allowedOwnerIds` is the owner set of the candidate campaigns — accounts
+ * owned by anyone else are rejected. A stale/corrupt PostTarget (or
+ * attachment) pointing at another brand's account must never sync a foreign
+ * account into this campaign set.
+ */
+function combineUsedAccounts(
+  attached: readonly UsedAccountRow[],
+  posted: readonly UsedAccountRow[],
+  allowedOwnerIds: ReadonlySet<string>,
+): Map<string, ScopedAccount[]> {
+  const byCampaign = new Map<string, ScopedAccount[]>();
+  const seenPerCampaign = new Map<string, Set<string>>();
+  const push = (row: UsedAccountRow) => {
+    const { campaignId } = row;
+    if (!campaignId) return;
+    // Cross-brand safety: only accounts owned by one of this campaign set's
+    // owners qualify — corrupt/stale references to foreign accounts are junk.
+    if (!allowedOwnerIds.has(row.userId)) return;
+    if (!isSyncableInspirationUsername(row.username)) return;
+    const username = normalizeInspirationUsername(row.username);
+    const key = `${row.userId}|${accountKey(row.platform, username)}`;
+    let seen = seenPerCampaign.get(campaignId);
+    if (!seen) {
+      seen = new Set();
+      seenPerCampaign.set(campaignId, seen);
+    }
+    if (seen.has(key)) return;
+    seen.add(key);
+    const list = byCampaign.get(campaignId) ?? [];
+    list.push({ userId: row.userId, platform: row.platform, username });
+    byCampaign.set(campaignId, list);
+  };
+
+  for (const row of attached) push(row);
+  for (const row of posted) push(row);
+
+  return byCampaign;
+}
+
+/**
+ * Accounts actually USED by each of the given campaigns: attached
+ * (ConnectedAccount.campaignId) or targeted by one of the campaign's posts
+ * (PostTarget → ScheduledPost.campaignId). Also returns the raw posting-leg
+ * rows so the caller can re-verify attachments freshly without re-reading
+ * posts (posts can't "move" campaigns the way attachments can).
+ */
+async function loadAccountsUsedByCampaigns(
+  campaignIds: string[],
+  allowedOwnerIds: ReadonlySet<string>,
+): Promise<{ byCampaign: Map<string, ScopedAccount[]>; postedRows: UsedAccountRow[] }> {
+  if (campaignIds.length === 0) {
+    return { byCampaign: new Map(), postedRows: [] };
+  }
+  const [attached, posted] = await Promise.all([
+    loadAttachedAccountRows(campaignIds),
+    loadPostedAccountRows(campaignIds),
+  ]);
+  return {
+    byCampaign: combineUsedAccounts(attached, posted, allowedOwnerIds),
+    postedRows: posted,
+  };
+}
+
+/**
+ * The accounts campaign C should see as inspiration: its PEER campaigns'
+ * used accounts, minus C's own creator's accounts and excluded owners,
+ * deduped by platform+username.
+ */
+function collectExpectedAccounts(
+  campaign: CampaignGroupInfo,
+  campaigns: readonly CampaignGroupInfo[],
+  accountsByCampaign: ReadonlyMap<string, ScopedAccount[]>,
+  excludeOwners: ReadonlySet<string>,
+): ScopedAccount[] {
+  const seen = new Set<string>();
+  const expected: ScopedAccount[] = [];
+  for (const peerId of peerCampaignIdsFor(campaign, campaigns)) {
+    for (const acc of accountsByCampaign.get(peerId) ?? []) {
+      if (acc.userId === campaign.userId) continue; // own accounts aren't inspiration
+      if (excludeOwners.has(acc.userId)) continue;
+      const key = accountKey(acc.platform, acc.username);
+      if (seen.has(key)) continue;
+      seen.add(key);
+      expected.push(acc);
+    }
+  }
+  return expected;
+}
+
+/**
+ * Bring the origin=CAMPAIGN inspiration links of a campaign set in line with
+ * the corrected scope. For every campaign C in the set, expected sources are
+ * the scoped accounts of C's PEER campaigns, excluding accounts owned by C's
+ * own creator (and by `excludeOwnerIds`, e.g. the brand owner).
+ *
+ *   - Missing expected links are added (idempotent upserts).
+ *   - With `removeStale`, origin=CAMPAIGN links that no longer qualify are
+ *     deleted. Manually-added (origin=MANUAL) rows are NEVER added to,
+ *     converted, or removed — an existing MANUAL row for an expected account
+ *     simply stays MANUAL.
+ */
+async function syncCampaignSetInspiration(
+  campaigns: CampaignGroupInfo[],
+  opts: { excludeOwnerIds?: readonly string[]; removeStale: boolean },
+): Promise<{ added: number; removed: number }> {
+  if (campaigns.length === 0) return { added: 0, removed: 0 };
+
+  const campaignIds = campaigns.map((c) => c.id);
+  // Owner set for cross-brand safety: only accounts owned by one of THIS
+  // set's campaign owners can qualify (see combineUsedAccounts).
+  const campaignOwnerIds: ReadonlySet<string> = new Set(campaigns.map((c) => c.userId));
+  const { byCampaign: accountsByCampaign, postedRows } =
+    await loadAccountsUsedByCampaigns(campaignIds, campaignOwnerIds);
+  const excludeOwners = new Set(opts.excludeOwnerIds ?? []);
+
+  // Campaigns owned by an excluded owner (e.g. the brand org itself) are not
+  // sync RECIPIENTS: the pre-scoping sync dropped the brand owner from the
+  // creator set entirely ("not cross-posted as inspiration either way"), so
+  // brand-owned campaigns never gained or lost rows here. Preserve that —
+  // they still count for SOURCING (an account attached to the brand's master
+  // campaign is used by the group), but we neither add links to them nor
+  // remove links from them.
+  const receivingCampaigns = campaigns.filter((c) => !excludeOwners.has(c.userId));
+  const receivingCampaignIds = receivingCampaigns.map((c) => c.id);
+
+  // Expected accounts per campaign (deduped by platform+username).
+  const expectedByCampaign = new Map<string, ScopedAccount[]>();
+  const allExpected: AccountKey[] = [];
+  for (const c of receivingCampaigns) {
+    const expected = collectExpectedAccounts(c, campaigns, accountsByCampaign, excludeOwners);
+    expectedByCampaign.set(c.id, expected);
+    for (const acc of expected) {
+      allExpected.push({ platform: acc.platform, username: acc.username });
+    }
+  }
+
+  const { resolved: publicCreatorMap, failed: resolutionFailures } =
+    await resolvePublicCreators(dedupeAccounts(allExpected));
+
+  // DELETE-BLOCKING guard (fix for the mass-delete bug): if ANY expected
+  // account failed to resolve to a PublicCreator, the keep-set built below
+  // (expectedPcIds) is incomplete — running the diff-based reconcile now could
+  // delete legitimate CAMPAIGN rows whose accounts merely failed to resolve
+  // (e.g. a provider/DB outage). Defer removal to the next healthy reconcile;
+  // upserts of the accounts that DID resolve still proceed. A genuinely-empty
+  // candidate set (allExpected.length === 0 with zero failures) is NOT blocked
+  // — real cleanup (a member left the group, an account was detached) must
+  // still run, so the guard keys off failures, not emptiness.
+  const canRemoveStale = opts.removeStale && resolutionFailures === 0;
+  if (opts.removeStale && resolutionFailures > 0) {
+    console.warn(
+      `[brand-inspiration] skipping stale-link removal: ${resolutionFailures} account resolution failure(s) — keep-set incomplete, deletes deferred to next reconcile`,
+    );
+  }
+
+  // Existing PUBLIC_CREATOR links for the receiving campaigns — ALL origins,
+  // so an expected account the brand already tracks manually isn't re-linked
+  // (which would flip its origin to CAMPAIGN and make it sync-managed).
+  const existing = await prisma.campaignRefreshLink.findMany({
+    where: {
+      campaignId: { in: receivingCampaignIds },
+      target: { kind: "PUBLIC_CREATOR", publicCreatorId: { not: null } },
+    },
+    select: {
+      id: true,
+      campaignId: true,
+      origin: true,
+      target: { select: { publicCreatorId: true } },
+    },
+  });
+  const existingByCampaign = new Map<string, Map<string, { id: string; origin: string }>>();
+  for (const row of existing) {
+    const pcId = row.target.publicCreatorId;
+    if (!pcId) continue;
+    let map = existingByCampaign.get(row.campaignId);
+    if (!map) {
+      map = new Map();
+      existingByCampaign.set(row.campaignId, map);
+    }
+    map.set(pcId, { id: row.id, origin: row.origin });
+  }
+
+  // STALE-SNAPSHOT guard (reconcile-vs-move race): an account can be moved to
+  // another campaign while this sync runs — the initial snapshot would then
+  // re-add a link that the move's own reconcile just cleaned. Re-verify the
+  // attachment leg with ONE fresh read just before the add writes, and skip
+  // adds whose account no longer qualifies. Posting-derived expectations
+  // can't go stale this way (posts don't move), so the posted snapshot is
+  // reused. On failure, fall back to the snapshot (pre-guard behavior) —
+  // never fail the whole sync over the refinement.
+  let freshExpectedKeys: Map<string, Set<string>> | null = null;
+  if (allExpected.length > 0) {
+    try {
+      const freshAttached = await loadAttachedAccountRows(campaignIds);
+      const freshByCampaign = combineUsedAccounts(freshAttached, postedRows, campaignOwnerIds);
+      freshExpectedKeys = new Map(
+        receivingCampaigns.map((c) => [
+          c.id,
+          new Set(
+            collectExpectedAccounts(c, campaigns, freshByCampaign, excludeOwners).map(
+              (acc) => accountKey(acc.platform, acc.username),
+            ),
+          ),
+        ]),
+      );
+    } catch (err) {
+      console.error(
+        "[brand-inspiration] fresh attachment re-verify failed — falling back to snapshot:",
+        err,
+      );
+    }
+  }
+
+  let added = 0;
+  const toRemove: string[] = [];
+
+  for (const c of receivingCampaigns) {
+    const expected = expectedByCampaign.get(c.id) ?? [];
+    const existingMap = existingByCampaign.get(c.id) ?? new Map<string, { id: string; origin: string }>();
+    const expectedPcIds = new Set<string>();
+
+    for (const acc of expected) {
+      const key = accountKey(acc.platform, acc.username);
+      const pc = publicCreatorMap.get(key);
+      if (!pc) continue;
+      // pc.id is the ADOPTED identity row — the shared target's CURRENT row
+      // when a target exists (mixed-case legacy rows included). Every
+      // existing link for the handle resolves through that one target, so
+      // keep-set and already-linked checks stay aligned with what links
+      // actually render.
+      expectedPcIds.add(pc.id);
+      if (!existingMap.has(pc.id)) {
+        // Skip adds that failed the fresh re-verify (account moved away
+        // mid-run). Deliberately NOT removed from the keep-set: removal of
+        // its now-stale links converges on the next reconcile.
+        if (freshExpectedKeys && !freshExpectedKeys.get(c.id)?.has(key)) continue;
+        await upsertCampaignRefreshLink(c.id, pc.id, acc.platform, acc.username);
+        added += 1;
+      }
+    }
+
+    if (canRemoveStale) {
+      for (const [pcId, row] of existingMap.entries()) {
+        // Only sync-managed rows are ours to remove — never MANUAL rows.
+        if (row.origin !== "CAMPAIGN") continue;
+        if (!expectedPcIds.has(pcId)) toRemove.push(row.id);
+      }
+    }
+  }
+
+  let removed = 0;
+  if (toRemove.length > 0) {
+    const res = await prisma.campaignRefreshLink.deleteMany({
+      where: { id: { in: toRemove } },
+    });
+    removed = res.count;
+  }
+
+  return { added, removed };
+}
+
+// ─── Brand-scoped sync ─────────────────────────────────────────────────────
+
 /**
  * Sync inspiration sources between this creator and all OTHER creators in the
- * brand. Idempotent and bidirectional. Works for ANY brand-creator pair.
- *
- * - Adds this creator's connected accounts to all other brand creators' campaigns
- * - Adds all other brand creators' connected accounts to THIS creator's campaign
+ * brand's campaign groups. Idempotent and bidirectional; add-only (stale rows
+ * are cleaned by the daily reconcile). Only campaign-scoped accounts qualify.
  */
 export async function syncBrandInspirationForCreator(
   brandId: string,
@@ -40,76 +393,31 @@ export async function syncBrandInspirationForCreator(
 ): Promise<void> {
   try {
     // Membership is the source of truth for "who is in this brand".
-    const memberships = await prisma.brandMembership.findMany({
-      where: { brandId },
-      select: { creatorId: true },
-    });
-    const memberIds = memberships.map((m) => m.creatorId);
+    const [memberships, brandCampaigns] = await Promise.all([
+      prisma.brandMembership.findMany({
+        where: { brandId },
+        select: { creatorId: true },
+      }),
+      prisma.campaign.findMany({
+        where: { brandId },
+        select: CAMPAIGN_GROUP_SELECT,
+      }),
+    ]);
 
-    // Creator may not have a BrandMembership yet (legacy: only had a brand campaign),
-    // so also consider campaign.userId.
-    const brandCampaigns = await prisma.campaign.findMany({
-      where: { brandId },
-      select: { id: true, userId: true },
-    });
-
-    const allBrandCreatorIds = new Set<string>(memberIds);
+    // Creator may not have a BrandMembership yet (legacy: only had a brand
+    // campaign), so also consider campaign.userId.
+    const allBrandCreatorIds = new Set<string>(memberships.map((m) => m.creatorId));
     for (const c of brandCampaigns) allBrandCreatorIds.add(c.userId);
     // Brand owner accounts should not be cross-posted as inspiration either way.
     allBrandCreatorIds.delete(brandId);
 
     if (!allBrandCreatorIds.has(creatorId)) return;
+    if (allBrandCreatorIds.size < 2) return; // no other creators → nothing to sync
 
-    const otherCreatorIds = [...allBrandCreatorIds].filter((id) => id !== creatorId);
-    if (otherCreatorIds.length === 0) return;
-
-    // This creator's brand campaigns (where this creator is the owner)
-    const thisCreatorCampaigns = brandCampaigns.filter((c) => c.userId === creatorId);
-    const thisCampaignIds = thisCreatorCampaigns.map((c) => c.id);
-
-    // Other creators' brand campaigns
-    const otherCreatorCampaigns = brandCampaigns.filter((c) =>
-      otherCreatorIds.includes(c.userId),
-    );
-    const otherCampaignIds = otherCreatorCampaigns.map((c) => c.id);
-
-    // Load connected accounts for both sides in parallel (avoid N+1)
-    const [thisCreatorAccounts, otherCreatorsAccounts] = await Promise.all([
-      prisma.connectedAccount.findMany({
-        where: { userId: creatorId, disconnectedAt: null },
-        select: { platform: true, username: true },
-      }),
-      prisma.connectedAccount.findMany({
-        where: { userId: { in: otherCreatorIds }, disconnectedAt: null },
-        select: { platform: true, username: true },
-      }),
-    ]);
-
-    // Dedupe accounts by (platform, username)
-    const thisAccounts = dedupeAccounts(thisCreatorAccounts);
-    const otherAccounts = dedupeAccounts(otherCreatorsAccounts);
-
-    // Upsert PublicCreator for every distinct account we'll reference.
-    const allAccounts = dedupeAccounts([...thisAccounts, ...otherAccounts]);
-    const publicCreatorMap = await upsertPublicCreators(allAccounts);
-
-    // 1. This creator's accounts → every other brand creator's campaign
-    for (const campaignId of otherCampaignIds) {
-      for (const acc of thisAccounts) {
-        const pc = publicCreatorMap.get(accountKey(acc.platform, acc.username));
-        if (!pc) continue;
-        await upsertCampaignRefreshLink(campaignId, pc.id, acc.platform, acc.username);
-      }
-    }
-
-    // 2. Other creators' accounts → this creator's campaigns
-    for (const campaignId of thisCampaignIds) {
-      for (const acc of otherAccounts) {
-        const pc = publicCreatorMap.get(accountKey(acc.platform, acc.username));
-        if (!pc) continue;
-        await upsertCampaignRefreshLink(campaignId, pc.id, acc.platform, acc.username);
-      }
-    }
+    await syncCampaignSetInspiration(brandCampaigns, {
+      excludeOwnerIds: [brandId],
+      removeStale: false,
+    });
   } catch (err) {
     // Never block the caller's lifecycle event on inspiration-sync failures.
     console.error("[brand-inspiration] syncBrandInspirationForCreator failed:", err);
@@ -118,7 +426,7 @@ export async function syncBrandInspirationForCreator(
 
 /**
  * Remove this creator's social accounts from all OTHER brand creators'
- * inspiration sources.
+ * inspiration sources. Only touches sync-managed (origin=CAMPAIGN) rows.
  *
  * @param scope Pass `{ platform, username }` to remove just one account
  *   (used when a single account is disconnected). Omit to remove ALL of this
@@ -149,20 +457,25 @@ export async function removeCreatorFromBrandInspiration(
     if (accountsToRemove.length === 0) return;
 
     // Resolve PublicCreator IDs (existing only — no upsert; we're deleting).
+    // Case-insensitive: legacy sync rows may carry mixed-case usernames.
     const pcs = await prisma.publicCreator.findMany({
       where: {
         OR: accountsToRemove.map((a) => ({
           platform: a.platform,
-          username: a.username,
+          username: {
+            equals: normalizeInspirationUsername(a.username),
+            mode: "insensitive" as const,
+          },
         })),
       },
-      select: { id: true, platform: true, username: true },
+      select: { id: true },
     });
     const pcIds = pcs.map((p) => p.id);
     if (pcIds.length === 0) return;
 
     await deleteCampaignRefreshLinks({
       campaignId: { in: otherCampaignIds },
+      origin: "CAMPAIGN",
       target: { publicCreatorId: { in: pcIds } },
     });
   } catch (err) {
@@ -172,7 +485,8 @@ export async function removeCreatorFromBrandInspiration(
 
 /**
  * Remove all OTHER brand creators from THIS creator's campaigns' inspiration
- * sources. Used when the creator leaves the brand entirely.
+ * sources. Used when the creator leaves the brand entirely. Only touches
+ * sync-managed (origin=CAMPAIGN) rows.
  */
 export async function clearBrandInspirationForCreator(
   brandId: string,
@@ -187,35 +501,12 @@ export async function clearBrandInspirationForCreator(
     const thisCampaignIds = thisCampaigns.map((c) => c.id);
     if (thisCampaignIds.length === 0) return;
 
-    // Gather every other brand creator's connected account → PublicCreator.
-    const brandMemberCampaigns = await prisma.campaign.findMany({
-      where: { brandId, userId: { not: creatorId } },
-      select: { userId: true },
-    });
-    const otherCreatorIds = [
-      ...new Set(brandMemberCampaigns.map((c) => c.userId).filter((id) => id !== brandId)),
-    ];
-    if (otherCreatorIds.length === 0) return;
-
-    const otherAccounts = await prisma.connectedAccount.findMany({
-      where: { userId: { in: otherCreatorIds } },
-      select: { platform: true, username: true },
-    });
-    const deduped = dedupeAccounts(otherAccounts);
-    if (deduped.length === 0) return;
-
-    const pcs = await prisma.publicCreator.findMany({
-      where: {
-        OR: deduped.map((a) => ({ platform: a.platform, username: a.username })),
-      },
-      select: { id: true },
-    });
-    const pcIds = pcs.map((p) => p.id);
-    if (pcIds.length === 0) return;
-
+    // Every sync-managed link on this creator's campaigns came from the brand
+    // sync — clear them all (manual rows are preserved by the origin filter).
     await deleteCampaignRefreshLinks({
       campaignId: { in: thisCampaignIds },
-      target: { publicCreatorId: { in: pcIds } },
+      origin: "CAMPAIGN",
+      target: { kind: "PUBLIC_CREATOR" },
     });
   } catch (err) {
     console.error("[brand-inspiration] clearBrandInspirationForCreator failed:", err);
@@ -223,8 +514,11 @@ export async function clearBrandInspirationForCreator(
 }
 
 /**
- * Daily reconciliation — walks all brand memberships and ensures inspiration
- * sources match current state. Batches reads to avoid N+1.
+ * Daily reconciliation — walks all brands with brand-linked campaigns and
+ * ensures origin=CAMPAIGN inspiration links match the corrected campaign
+ * scope: missing links are added, links that no longer qualify (account
+ * detached / disconnected / placeholder / never campaign-scoped in the first
+ * place) are REMOVED. Idempotent; never touches origin=MANUAL rows.
  */
 export async function reconcileAllBrandInspirations(): Promise<{
   brandsScanned: number;
@@ -264,202 +558,38 @@ export async function reconcileAllBrandInspirations(): Promise<{
 async function reconcileOneBrand(
   brandId: string,
 ): Promise<{ added: number; removed: number }> {
-  // Load all data for this brand in batched queries.
-  const [brandCampaigns, memberships] = await Promise.all([
-    prisma.campaign.findMany({
-      where: { brandId },
-      select: { id: true, userId: true },
-    }),
-    prisma.brandMembership.findMany({
-      where: { brandId },
-      select: { creatorId: true },
-    }),
-  ]);
-
-  // Expected creators = campaign.userId (excl. brand owner) ∪ membership.creatorId.
-  const expectedCreatorIds = new Set<string>();
-  for (const c of brandCampaigns) {
-    if (c.userId !== brandId) expectedCreatorIds.add(c.userId);
-  }
-  for (const m of memberships) expectedCreatorIds.add(m.creatorId);
-
-  if (expectedCreatorIds.size === 0) {
-    return { added: 0, removed: 0 };
-  }
-
-  const creatorIds = [...expectedCreatorIds];
-  const campaignIds = brandCampaigns.map((c) => c.id);
-
-  // All connected accounts for brand creators
-  const accounts = await prisma.connectedAccount.findMany({
-    where: { userId: { in: creatorIds }, disconnectedAt: null },
-    select: { userId: true, platform: true, username: true },
+  const brandCampaigns = await prisma.campaign.findMany({
+    where: { brandId },
+    select: CAMPAIGN_GROUP_SELECT,
   });
+  if (brandCampaigns.length === 0) return { added: 0, removed: 0 };
 
-  // Group accounts by creator
-  const accountsByCreator = new Map<string, AccountKey[]>();
-  for (const a of accounts) {
-    const list = accountsByCreator.get(a.userId) ?? [];
-    list.push({ platform: a.platform, username: a.username });
-    accountsByCreator.set(a.userId, list);
-  }
-
-  // Distinct account set (global for this brand)
-  const allAccounts = dedupeAccounts(
-    accounts.map((a) => ({ platform: a.platform, username: a.username })),
-  );
-  const publicCreatorMap = await upsertPublicCreators(allAccounts);
-
-  // Build map: creatorId → set of PublicCreator.id
-  const pcIdsByCreator = new Map<string, Set<string>>();
-  for (const [creatorId, accs] of accountsByCreator.entries()) {
-    const set = new Set<string>();
-    for (const a of accs) {
-      const pc = publicCreatorMap.get(accountKey(a.platform, a.username));
-      if (pc) set.add(pc.id);
-    }
-    pcIdsByCreator.set(creatorId, set);
-  }
-
-  // Compute expected state: for each campaign owned by creator X, expected
-  // PublicCreator IDs = union of PublicCreators from every OTHER brand creator.
-  const campaignOwners = new Map<string, string>();
-  for (const c of brandCampaigns) campaignOwners.set(c.id, c.userId);
-
-  const expected = new Map<string, Set<string>>(); // campaignId → Set<pcId>
-  for (const c of brandCampaigns) {
-    const expectedForCampaign = new Set<string>();
-    for (const otherCreatorId of creatorIds) {
-      if (otherCreatorId === c.userId) continue;
-      const pcIds = pcIdsByCreator.get(otherCreatorId);
-      if (!pcIds) continue;
-      for (const id of pcIds) expectedForCampaign.add(id);
-    }
-    expected.set(c.id, expectedForCampaign);
-  }
-
-  const existing = await prisma.campaignRefreshLink.findMany({
-    where: {
-      campaignId: { in: campaignIds },
-      target: { kind: "PUBLIC_CREATOR", publicCreatorId: { not: null } },
-    },
-    select: {
-      id: true,
-      campaignId: true,
-      target: { select: { publicCreatorId: true } },
-    },
+  return syncCampaignSetInspiration(brandCampaigns, {
+    excludeOwnerIds: [brandId],
+    removeStale: true,
   });
+}
 
-  const existingByCampaign = new Map<string, Map<string, { id: string }>>();
-  for (const row of existing) {
-    const pcId = row.target.publicCreatorId;
-    if (!pcId) continue;
-    let map = existingByCampaign.get(row.campaignId);
-    if (!map) {
-      map = new Map();
-      existingByCampaign.set(row.campaignId, map);
-    }
-    map.set(pcId, { id: row.id });
+/**
+ * Reconcile a single brand immediately (e.g. after an account is detached
+ * from a campaign) instead of waiting for the daily cron. Error-safe.
+ */
+export async function reconcileBrandInspiration(
+  brandId: string,
+): Promise<{ added: number; removed: number; ok: boolean }> {
+  try {
+    const result = await reconcileOneBrand(brandId);
+    return { ...result, ok: true };
+  } catch (err) {
+    console.error(
+      `[brand-inspiration] reconcileBrandInspiration failed for ${brandId}:`,
+      err,
+    );
+    // Swallowed for resilience (lifecycle callers must not fail on cleanup),
+    // but flagged — routes surface `ok: false` as a non-fatal warning instead
+    // of silently reporting success while stale links remain.
+    return { added: 0, removed: 0, ok: false };
   }
-
-  // Diff: additions and removals
-  const toAdd: Array<{
-    campaignId: string;
-    publicCreatorId: string;
-    platform: Platform;
-    username: string;
-  }> = [];
-  const toRemove: string[] = []; // CampaignRefreshLink.id list
-
-  // Reverse PublicCreator map for (platform, username) lookup when building adds
-  const pcIdToInfo = new Map<string, { platform: Platform; username: string }>();
-  for (const [_key, pc] of publicCreatorMap.entries()) {
-    pcIdToInfo.set(pc.id, { platform: pc.platform, username: pc.username });
-  }
-
-  for (const [campaignId, expectedSet] of expected.entries()) {
-    const existingMap = existingByCampaign.get(campaignId) ?? new Map();
-
-    // Missing (expected but not in db) → add
-    for (const pcId of expectedSet) {
-      if (!existingMap.has(pcId)) {
-        const info = pcIdToInfo.get(pcId);
-        if (info) {
-          toAdd.push({
-            campaignId,
-            publicCreatorId: pcId,
-            platform: info.platform,
-            username: info.username,
-          });
-        }
-      }
-    }
-
-    // Orphaned (in db but not expected AND owner has no matching account) → remove
-    // Only remove rows that originated from brand-sync; heuristic: if the pcId
-    // corresponds to one of the brand-creator accounts we tracked, it was ours
-    // to manage. This avoids nuking manually-added inspiration sources.
-    const ownerCreatorId = campaignOwners.get(campaignId);
-    for (const [pcId, row] of existingMap.entries()) {
-      if (expectedSet.has(pcId)) continue;
-      // Is this pcId associated with any current brand creator (other than owner)?
-      let belongsToBrandCreator = false;
-      for (const [otherId, pcSet] of pcIdsByCreator.entries()) {
-        if (otherId === ownerCreatorId) continue;
-        if (pcSet.has(pcId)) {
-          belongsToBrandCreator = true;
-          break;
-        }
-      }
-      // Also: if PublicCreator matches an account of a creator who USED to be
-      // in the brand but is no longer, we still want to remove it — but we
-      // only know that via a historical lookup. Since we're reconciling to
-      // "expected" which already reflects current state, any pc that matches
-      // a PublicCreator of a past brand creator still in publicCreatorMap
-      // won't appear here (they won't be in pcIdsByCreator). So we rely on
-      // the `platform+username` on the InspirationSource row matching a known
-      // past brand-creator account — but without historical data, we instead
-      // remove any orphan whose (platform, username) matches a PublicCreator
-      // we know is a social account (any brand creator past or present). For
-      // safety, we only remove if belongsToBrandCreator is false AND the row
-      // has a legacy platform/username that looks like a brand-creator
-      // leftover. To keep the behavior predictable and scope-limited, we
-      // remove the orphan only when the PublicCreator is in our reconcile
-      // space (i.e. was recently referenced by a brand creator) — this covers
-      // the common drift cases (disconnected account, left-brand creator).
-      if (!belongsToBrandCreator && pcIdToInfo.has(pcId)) {
-        toRemove.push(row.id);
-      }
-    }
-  }
-
-  // Execute adds + removes (in a transaction for atomicity)
-  if (toAdd.length === 0 && toRemove.length === 0) {
-    return { added: 0, removed: 0 };
-  }
-
-  await prisma.$transaction(async (tx) => {
-    for (const row of toAdd) {
-      try {
-        await linkPublicCreatorToCampaign({
-          campaignId: row.campaignId,
-          publicCreatorId: row.publicCreatorId,
-          platform: row.platform,
-          username: row.username,
-          origin: "CAMPAIGN",
-        });
-      } catch {
-        // Ignore unique constraint races
-      }
-    }
-    if (toRemove.length > 0) {
-      await tx.campaignRefreshLink.deleteMany({
-        where: { id: { in: toRemove } },
-      });
-    }
-  });
-
-  return { added: toAdd.length, removed: toRemove.length };
 }
 
 // ─── Internal helpers ─────────────────────────────────────────────────────
@@ -476,12 +606,83 @@ function dedupeAccounts(list: AccountKey[]): AccountKey[] {
   return out;
 }
 
-async function upsertPublicCreators(
+type PublicCreatorMap = Map<
+  string,
+  { id: string; platform: Platform; username: string }
+>;
+
+/**
+ * Result of resolving expected accounts to PublicCreator rows.
+ *
+ * `resolved` holds ONE identity row per account key: the shared
+ * RefreshTarget's CURRENT PublicCreator row when a target exists (mixed-case
+ * legacy rows included), else the exact-lowercase row (created on demand).
+ *
+ * `failed` counts accounts whose resolution threw: a non-zero value means the
+ * map is INCOMPLETE, so the caller must NOT run the diff-based delete (an
+ * incomplete keep-set would mass-delete legitimate CAMPAIGN rows). Successful
+ * resolutions in `resolved` may still be upserted.
+ */
+type PublicCreatorResolution = { resolved: PublicCreatorMap; failed: number };
+
+/**
+ * Mirror of lib/refresh/targets.ts `publicCreatorDedupKey` — kept local so
+ * test mocks of that module don't have to re-export it. The format is a DB
+ * key (RefreshTarget.dedupKey) and cannot change without a data migration.
+ */
+function publicCreatorDedupKeyFor(platform: Platform, username: string): string {
+  return `pc:${platform}:${username.toLowerCase()}`;
+}
+
+async function resolvePublicCreators(
   accounts: AccountKey[],
-): Promise<Map<string, { id: string; platform: Platform; username: string }>> {
-  const map = new Map<string, { id: string; platform: Platform; username: string }>();
+): Promise<PublicCreatorResolution> {
+  const resolved: PublicCreatorMap = new Map();
+  if (accounts.length === 0) return { resolved, failed: 0 };
+
+  // Identity resolution goes through RefreshTarget.dedupKey — the lowercased,
+  // UNIQUELY-INDEXED handle identity of the refresh system. A target's
+  // current PublicCreator row is ADOPTED as the identity: every existing link
+  // for the handle renders through that ONE target, so adopting keeps the
+  // keep-set exactly aligned with what links resolve to (legacy mixed-case
+  // rows included) — and the lookup is an indexed `IN`, not a
+  // case-insensitive scan (PublicCreator.username has no lower() index).
+  const accountByDedupKey = new Map<string, AccountKey>(
+    accounts.map((a) => [publicCreatorDedupKeyFor(a.platform, a.username), a]),
+  );
+  try {
+    const targets = await prisma.refreshTarget.findMany({
+      where: { dedupKey: { in: [...accountByDedupKey.keys()] } },
+      select: { dedupKey: true, publicCreatorId: true },
+    });
+    for (const t of targets) {
+      const acc = accountByDedupKey.get(t.dedupKey);
+      // A target without a row is anomalous — fall through to the upsert
+      // path below (the link step's repair-only write re-adopts the row).
+      if (!acc || !t.publicCreatorId) continue;
+      resolved.set(accountKey(acc.platform, acc.username), {
+        id: t.publicCreatorId,
+        platform: acc.platform,
+        username: acc.username,
+      });
+    }
+  } catch (err) {
+    // Lookup outage — every account counts as failed so the caller's
+    // delete-blocking guard kicks in (an unknown identity set is an unsafe
+    // keep-set).
+    console.error("[brand-inspiration] refresh target lookup failed:", err);
+    return { resolved, failed: accounts.length };
+  }
+
+  let failed = 0;
   for (const a of accounts) {
+    const key = accountKey(a.platform, a.username);
+    if (resolved.has(key)) continue;
     try {
+      // No target yet → no links exist for this handle, so nothing can be
+      // orphaned: resolve/create the exact-lowercase row (usernames here are
+      // lowercase-normalized), same as the manual-add route. Uses the
+      // exact-case @@unique([platform, username]) index.
       const pc = await prisma.publicCreator.upsert({
         where: {
           platform_username: { platform: a.platform, username: a.username },
@@ -489,16 +690,20 @@ async function upsertPublicCreators(
         create: { platform: a.platform, username: a.username },
         update: {},
       });
-      map.set(accountKey(a.platform, a.username), {
-        id: pc.id,
-        platform: a.platform,
-        username: a.username,
-      });
-    } catch {
-      // Ignore individual upsert failures — continue with the rest.
+      resolved.set(key, { id: pc.id, platform: a.platform, username: a.username });
+    } catch (err) {
+      // Track — never swallow. A broad resolution outage (provider/DB) would
+      // otherwise yield an empty keep-set and let the reconcile mass-delete
+      // every legitimate CAMPAIGN row. syncCampaignSetInspiration blocks the
+      // delete step whenever `failed > 0`.
+      failed += 1;
+      console.error(
+        `[brand-inspiration] publicCreator upsert failed for ${a.platform}:${a.username}:`,
+        err,
+      );
     }
   }
-  return map;
+  return { resolved, failed };
 }
 
 async function upsertCampaignRefreshLink(
@@ -521,12 +726,16 @@ async function upsertCampaignRefreshLink(
   await stampInspirationCreatorNicheFromCampaign(campaignId, publicCreatorId);
 }
 
+// ─── Group-scoped sync (standalone masters, no brand) ─────────────────────
+
 /**
  * GROUP-scoped inspiration sync — the brandless-master analogue of
  * syncBrandInspirationForCreator. Members of one master campaign group (rows
  * with masterCampaignId = the master) become each other's inspiration sources
  * even when no brand org exists (standalone masters, owner 2026-07-01).
- * Idempotent + bidirectional; errors never block the caller.
+ * Same campaign scoping as the brand sync: only accounts attached to or
+ * posting for a member campaign qualify. Idempotent + bidirectional; errors
+ * never block the caller.
  */
 export async function syncGroupInspirationForCreator(
   masterCampaignId: string,
@@ -535,47 +744,12 @@ export async function syncGroupInspirationForCreator(
   try {
     const members = await prisma.campaign.findMany({
       where: { masterCampaignId, archivedAt: null },
-      select: { id: true, userId: true },
+      select: CAMPAIGN_GROUP_SELECT,
     });
     const memberIds = [...new Set(members.map((m) => m.userId))];
     if (!memberIds.includes(creatorId) || memberIds.length < 2) return;
-    const otherIds = memberIds.filter((id) => id !== creatorId);
 
-    const [mine, theirs] = await Promise.all([
-      prisma.connectedAccount.findMany({
-        where: { userId: creatorId, disconnectedAt: null },
-        select: { platform: true, username: true },
-      }),
-      prisma.connectedAccount.findMany({
-        where: { userId: { in: otherIds }, disconnectedAt: null },
-        select: { platform: true, username: true },
-      }),
-    ]);
-    const myAccounts = dedupeAccounts(mine);
-    const otherAccounts = dedupeAccounts(theirs);
-    const pcMap = await upsertPublicCreators(
-      dedupeAccounts([...myAccounts, ...otherAccounts]),
-    );
-
-    const myCampaignIds = members
-      .filter((m) => m.userId === creatorId)
-      .map((m) => m.id);
-    const otherCampaignIds = members
-      .filter((m) => m.userId !== creatorId)
-      .map((m) => m.id);
-
-    for (const campaignId of otherCampaignIds) {
-      for (const acc of myAccounts) {
-        const pc = pcMap.get(accountKey(acc.platform, acc.username));
-        if (pc) await upsertCampaignRefreshLink(campaignId, pc.id, acc.platform, acc.username);
-      }
-    }
-    for (const campaignId of myCampaignIds) {
-      for (const acc of otherAccounts) {
-        const pc = pcMap.get(accountKey(acc.platform, acc.username));
-        if (pc) await upsertCampaignRefreshLink(campaignId, pc.id, acc.platform, acc.username);
-      }
-    }
+    await syncCampaignSetInspiration(members, { removeStale: false });
   } catch (err) {
     console.error("[brand-inspiration] syncGroupInspirationForCreator failed:", err);
   }
@@ -612,44 +786,62 @@ export async function syncAllGroupInspirationsForCreator(
 }
 
 /**
- * Daily reconciliation for standalone master campaign groups (brandId null).
- * Walks every master with 2+ member campaigns and re-runs the bidirectional
- * inspiration sync for each member. Catches drift from missed lifecycle
- * events (pre-feature groups, OAuth paths that skipped group sync, etc.).
- */
-
-/**
- * Reconcile inspiration for a single master campaign group. Idempotent.
+ * Reconcile inspiration for a single master campaign group. Diff-based and
+ * idempotent: adds missing campaign-scoped links AND removes sync-managed
+ * rows that no longer qualify (never MANUAL rows). `syncsRun` counts the
+ * distinct member creators covered (kept for API compatibility).
  */
 export async function reconcileGroupInspiration(
   masterCampaignId: string,
-): Promise<{ syncsRun: number }> {
-  let syncsRun = 0;
+): Promise<{
+  syncsRun: number;
+  sourcesAdded: number;
+  sourcesRemoved: number;
+  ok: boolean;
+}> {
   try {
     const members = await prisma.campaign.findMany({
       where: { masterCampaignId, archivedAt: null },
-      select: { userId: true },
+      select: CAMPAIGN_GROUP_SELECT,
     });
-    const memberIds = [...new Set(members.map((m) => m.userId))];
-    for (const userId of memberIds) {
-      await syncGroupInspirationForCreator(masterCampaignId, userId);
-      syncsRun += 1;
+    if (members.length === 0) {
+      return { syncsRun: 0, sourcesAdded: 0, sourcesRemoved: 0, ok: true };
     }
+    const memberIds = [...new Set(members.map((m) => m.userId))];
+    const result = await syncCampaignSetInspiration(members, { removeStale: true });
+    return {
+      syncsRun: memberIds.length,
+      sourcesAdded: result.added,
+      sourcesRemoved: result.removed,
+      ok: true,
+    };
   } catch (err) {
     console.error(
       `[brand-inspiration] reconcileGroupInspiration failed for ${masterCampaignId}:`,
       err,
     );
+    // Swallowed for resilience (cron/lifecycle callers), but flagged — routes
+    // surface `ok: false` as a non-fatal warning instead of silent success.
+    return { syncsRun: 0, sourcesAdded: 0, sourcesRemoved: 0, ok: false };
   }
-  return { syncsRun };
 }
 
+/**
+ * Daily reconciliation for master campaign groups. Walks every master with
+ * member campaigns and diffs each group against the corrected campaign scope
+ * (including single-member groups, so stale rows from departed members get
+ * cleaned up). Catches drift from missed lifecycle events.
+ */
 export async function reconcileAllGroupInspirations(): Promise<{
   groupsScanned: number;
   syncsRun: number;
+  sourcesAdded: number;
+  sourcesRemoved: number;
 }> {
   let groupsScanned = 0;
   let syncsRun = 0;
+  let sourcesAdded = 0;
+  let sourcesRemoved = 0;
 
   const distinctMasters = await prisma.campaign.findMany({
     where: { masterCampaignId: { not: null }, archivedAt: null },
@@ -660,18 +852,14 @@ export async function reconcileAllGroupInspirations(): Promise<{
   for (const { masterCampaignId } of distinctMasters) {
     if (!masterCampaignId) continue;
     try {
-      const members = await prisma.campaign.findMany({
-        where: { masterCampaignId, archivedAt: null },
-        select: { userId: true },
-      });
-      const memberIds = [...new Set(members.map((m) => m.userId))];
-      if (memberIds.length < 2) continue;
-
-      groupsScanned += 1;
-      for (const userId of memberIds) {
-        await syncGroupInspirationForCreator(masterCampaignId, userId);
-        syncsRun += 1;
+      const result = await reconcileGroupInspiration(masterCampaignId);
+      if (result.syncsRun === 0 && result.sourcesAdded === 0 && result.sourcesRemoved === 0) {
+        continue;
       }
+      groupsScanned += 1;
+      syncsRun += result.syncsRun;
+      sourcesAdded += result.sourcesAdded;
+      sourcesRemoved += result.sourcesRemoved;
     } catch (err) {
       console.error(
         `[brand-inspiration] group reconcile failed for master ${masterCampaignId}:`,
@@ -680,7 +868,7 @@ export async function reconcileAllGroupInspirations(): Promise<{
     }
   }
 
-  return { groupsScanned, syncsRun };
+  return { groupsScanned, syncsRun, sourcesAdded, sourcesRemoved };
 }
 
 // ─── Backwards compatibility ──────────────────────────────────────────────

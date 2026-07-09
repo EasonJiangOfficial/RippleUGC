@@ -54,6 +54,20 @@ vi.mock("@/lib/prisma", () => {
         for (const k of Object.keys(select)) if (select[k]) out[k] = (u as any)[k] ?? null;
         return out;
       }),
+      updateMany: vi.fn(async ({ where, data }: any) => {
+        // Supports the accept route's idempotent onboarding flip:
+        // where: { id, onboardingCompleted: false }.
+        const u = store.users.get(where.id);
+        if (!u) return { count: 0 };
+        if (
+          where.onboardingCompleted !== undefined &&
+          Boolean((u as any).onboardingCompleted) !== where.onboardingCompleted
+        ) {
+          return { count: 0 };
+        }
+        store.users.set(where.id, { ...u, ...data });
+        return { count: 1 };
+      }),
     },
     campaign: {
       findFirst: vi.fn(async ({ where, orderBy }: any) => {
@@ -184,13 +198,6 @@ vi.mock("@/lib/prisma", () => {
           ...m,
           creator: store.users.get(m.creatorId) ?? null,
         }));
-
-vi.mock("@/lib/refresh/targets", () => ({
-  linkPublicCreatorToCampaign: vi.fn(async () => "link-1"),
-  deleteCampaignRefreshLinks: vi.fn(async () => 0),
-}));
-
-
       }),
       upsert: vi.fn(async ({ where, create }: any) => {
         const key = `${where.brandId_creatorId.brandId}:${where.brandId_creatorId.creatorId}`;
@@ -279,6 +286,11 @@ vi.mock("@/lib/refresh/targets", () => ({
 // test isn't about the cap (it's about invite → membership → creators list), so
 // always-allow. Dedicated cap-gating coverage lives in
 // app/api/invites/[token]/accept/__tests__/cap-gating.test.ts.
+vi.mock("@/lib/refresh/targets", () => ({
+  linkPublicCreatorToCampaign: vi.fn(async () => "link-1"),
+  deleteCampaignRefreshLinks: vi.fn(async () => 0),
+}));
+
 vi.mock("@/lib/plan", () => ({
   canCreateCampaign: vi.fn(async () => ({ allowed: true })),
 }));
