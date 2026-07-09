@@ -27,6 +27,9 @@ const prismaMock = vi.hoisted(() => ({
     count: vi.fn(),
     findMany: vi.fn(),
     create: vi.fn(),
+    // Compensation delete for the create+link atomicity (W3): a link failure
+    // rolls the just-created row back so no orphan survives.
+    delete: vi.fn(),
     // Prefix-collision probe for mintUltraScriptPostId (unique RUGC code mint).
     findFirst: vi.fn(),
   },
@@ -80,6 +83,7 @@ beforeEach(() => {
   prismaMock.scheduledPost.count.mockResolvedValue(0);
   prismaMock.scheduledPost.findMany.mockResolvedValue([]);
   prismaMock.scheduledPost.create.mockResolvedValue({ id: "post-1" });
+  prismaMock.scheduledPost.delete.mockResolvedValue({ id: "post-1" });
   // No RUGC prefix collision by default → the code mint succeeds first try.
   prismaMock.scheduledPost.findFirst.mockResolvedValue(null);
   prismaMock.campaignRefreshLink.findMany.mockResolvedValue([]);
@@ -122,6 +126,12 @@ describe("runUltraScriptDrop — per-campaign isolation (4.0)", () => {
     expect(summary.campaignsFailed).toBe(0);
     expect(summary.slotsFailed).toBe(1);
     expect(summary.slotConflicts).toBe(0);
+    // W3 atomicity: camp-A's link throw COMPENSATED the just-created row — no
+    // orphan script row is left behind (deleted exactly once, for that row).
+    expect(prismaMock.scheduledPost.delete).toHaveBeenCalledTimes(1);
+    expect(prismaMock.scheduledPost.delete.mock.calls[0][0]).toEqual({
+      where: { id: "post-1" },
+    });
     // Both campaigns were attempted (loop did not abort at the first throw).
     expect(h.linkReferenceVideo).toHaveBeenCalledTimes(2);
     // Exactly one alert, entity-scoped to the FAILED campaign.
@@ -204,9 +214,11 @@ describe("runUltraScriptDrop — caption hashtag stripping (4.1)", () => {
     expect(data.description).not.toContain("#");
     // The script (from transcript) is untouched by the strip.
     expect(data.script).toBe("Say hello and smile");
-    // W1: a script row occupies a VA grid slot → stamped vaGridManaged so the
-    // narrowed partial slot-unique index constrains it.
-    expect(data.vaGridManaged).toBe(true);
+    // W1 (gate correction): a script row is created UNFLAGGED — it does NOT enter
+    // the managed scheduling protocol until its first dispatch (which stamps the
+    // flag). So the create must NOT set vaGridManaged (stays default false), which
+    // is what keeps the daily drop off the partial slot-unique index entirely.
+    expect(data.vaGridManaged).toBeUndefined();
   });
 
   it("a hashtag-only caption strips to empty but the row still drops on its script", async () => {
@@ -300,7 +312,7 @@ describe("runUltraScriptDrop — per-slot isolation (W3)", () => {
     expect(alert.entityId).toBe("camp-A");
   });
 
-  it("a slot-unique collision is classified DISTINCTLY — counted as a conflict, NOT alerted as an unhandled error", async () => {
+  it("a slot-unique collision is classified DISTINCTLY — counted as a conflict + a WARN alert, NEVER a WORKER_UNHANDLED_ERROR", async () => {
     prismaMock.user.findMany.mockResolvedValue([
       {
         id: "u1",
@@ -321,8 +333,17 @@ describe("runUltraScriptDrop — per-slot isolation (W3)", () => {
     expect(summary.slotsFailed).toBe(0);
     expect(summary.rowsCreated).toBe(0);
     expect(summary.campaignsFailed).toBe(0);
-    // …and it is NOT escalated as a WORKER_UNHANDLED_ERROR alert (the distinction).
-    expect(h.recordAlert).not.toHaveBeenCalled();
+    // The create failed BEFORE the row persisted → nothing to compensate.
+    expect(prismaMock.scheduledPost.delete).not.toHaveBeenCalled();
+    // …and it is surfaced as a DISTINCT WARN alert (ULTRA_SLOT_CONFLICT),
+    // entity-scoped per campaign — NEVER escalated to a WORKER_UNHANDLED_ERROR.
+    expect(h.recordAlert).toHaveBeenCalledTimes(1);
+    const alert = h.recordAlert.mock.calls[0][0];
+    expect(alert.severity).toBe("WARN");
+    expect(alert.code).toBe("ULTRA_SLOT_CONFLICT");
+    expect(alert.code).not.toBe("WORKER_UNHANDLED_ERROR");
+    expect(alert.entityType).toBe("campaign");
+    expect(alert.entityId).toBe("camp-A");
   });
 
   it("an error BEFORE the slot loop still fails the whole campaign (outer isolation intact)", async () => {

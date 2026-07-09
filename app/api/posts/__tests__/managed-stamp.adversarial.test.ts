@@ -157,4 +157,28 @@ describe("POST /api/posts — vaGridManaged stamp (W1)", () => {
     expect(store.created).toHaveLength(1);
     expect(store.created[0].vaGridManaged).toBeUndefined();
   });
+
+  it("the VA-context FALLBACK path (createManagedUltraPost returns vaUserId: null) STILL stamps vaGridManaged", async () => {
+    // A misconfigured VA/profile makes createManagedUltraPost fall back (no grid
+    // resolved) → it returns vaUserId: null with no warmup leads. The row still
+    // ENTERED the managed protocol, so it must be stamped so the partial
+    // slot-unique index constrains it. Assert the stamp is independent of the
+    // resolved-slot / vaUserId result.
+    snapMocks.isVaGridManaged.mockReturnValue(true);
+    snapMocks.createManagedUltraPost.mockImplementation(
+      async (args: { createPost: (tx: unknown, slot: Date) => Promise<Record<string, unknown>> }) => {
+        const slot = new Date(Date.now() + 3 * 60 * 60 * 1000);
+        const post = await args.createPost(db, slot);
+        return { ok: true, post, slot, vaUserId: null, warmupPreMin: null, warmupPostMin: null };
+      },
+    );
+
+    const res = await POST(req());
+    expect(res.status).toBe(201);
+
+    expect(snapMocks.createManagedUltraPost).toHaveBeenCalledTimes(1);
+    expect(store.created).toHaveLength(1);
+    // The DECISIVE property: even with vaUserId null (fallback), the row is stamped.
+    expect(store.created[0].vaGridManaged).toBe(true);
+  });
 });

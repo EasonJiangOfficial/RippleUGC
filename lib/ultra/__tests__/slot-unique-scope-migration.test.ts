@@ -6,12 +6,18 @@
  * routine same-instant collisions between NORMAL non-Ultra planner/drive
  * placeholders (prod: 68 duplicate occupying rows) now break ensure-daily-rows,
  * the non-managed create, script-drop, and drive-fill. This migration NARROWS the
- * index to VA-grid-managed rows via a new `vaGridManaged` discriminator.
+ * invariant to VA-grid-managed rows via a new `vaGridManaged` discriminator.
  *
- * File-level assertions (no DB): the migration is the additive column + a
- * same-NAME index rebuild whose predicate ANDs `vaGridManaged`; it sorts AFTER
- * the original; the schema declares the column; and isSlotConflictError still
- * recognizes the (unchanged) index name so the re-snap retry keeps working.
+ * File-level assertions (no DB), per the review-gate ruling:
+ *   • the additive `vaGridManaged BOOLEAN NOT NULL DEFAULT false` column,
+ *   • a NEW-name index `..._vaGrid_active_key` whose predicate ANDs
+ *     `vaGridManaged IS TRUE`, CREATED BEFORE the old one is dropped (so the
+ *     invariant is never absent), then a DROP of the old `..._active_key`,
+ *   • no data-migration / pre-deploy scan (the narrowed index starts empty),
+ *   • the migration sorts AFTER the original + is timestamp-unique,
+ *   • the schema declares the column, and
+ *   • isSlotConflictError is repointed to the NEW index name (keeping the
+ *     scheduledAt+campaignId fallbacks).
  */
 import { describe, it, expect } from "vitest";
 import * as fs from "node:fs";
@@ -22,8 +28,9 @@ import { isSlotConflictError } from "@/lib/ultra/snap-schedule";
 const REPO_ROOT = path.resolve(__dirname, "../../..");
 const MIGRATIONS_DIR = path.join(REPO_ROOT, "prisma/migrations");
 const ORIGINAL = "20260708170000_ultra_inc9_slot_unique";
-const SCOPE = "20260708180000_ultra_inc9_slot_unique_scope";
-const INDEX_NAME = "ScheduledPost_campaignId_scheduledAt_active_key";
+const SCOPE = "20260708180000_scope_va_grid_slot_unique";
+const OLD_INDEX_NAME = "ScheduledPost_campaignId_scheduledAt_active_key";
+const NEW_INDEX_NAME = "ScheduledPost_campaignId_scheduledAt_vaGrid_active_key";
 
 /** SQL statements with `--` comment lines stripped + whitespace collapsed. */
 function migrationStatements(dir: string): string[] {
@@ -46,7 +53,7 @@ function scheduledPostModelBlock(): string {
 }
 
 describe("Inc 9 slot-unique SCOPE migration — narrow to vaGridManaged", () => {
-  it("adds the vaGridManaged discriminator, drops the old index, recreates it SAME-NAME with the vaGridManaged predicate", () => {
+  it("adds the vaGridManaged discriminator, creates the NEW-name narrowed index, then drops the old GLOBAL one", () => {
     const statements = migrationStatements(SCOPE);
 
     const addColumn = statements.find((s) => /ALTER TABLE .*ADD COLUMN/i.test(s));
@@ -55,20 +62,28 @@ describe("Inc 9 slot-unique SCOPE migration — narrow to vaGridManaged", () => 
     // unflagged, so the narrowed index starts empty (no pre-deploy scan needed).
     expect(addColumn!).toMatch(/"vaGridManaged"\s+BOOLEAN\s+NOT NULL\s+DEFAULT\s+false/i);
 
+    const create = statements.find((s) => /^CREATE UNIQUE INDEX/i.test(s));
+    expect(create, "must create the narrowed unique index").toBeDefined();
+    // NEW name — the predicate changed (a genuinely different constraint), so it
+    // gets its own name; isSlotConflictError is repointed to it.
+    expect(create!).toContain(`"${NEW_INDEX_NAME}"`);
+    // SAME columns + order as the original.
+    expect(create!).toMatch(/ON "ScheduledPost"\("campaignId", "scheduledAt"\)/);
+    // Narrowed predicate: vaGridManaged IS TRUE AND campaignId NOT NULL AND occupying status.
+    expect(create!).toMatch(/WHERE .*"vaGridManaged" IS TRUE/i);
+    expect(create!).toMatch(/AND "campaignId" IS NOT NULL/i);
+    expect(create!).toMatch(/"status" IN \('SCHEDULED', 'PENDING_APPROVAL', 'PUBLISHING'\)/);
+
     const drop = statements.find((s) => /^DROP INDEX/i.test(s));
     expect(drop, "must drop the old GLOBAL index").toBeDefined();
-    expect(drop!).toContain(`"${INDEX_NAME}"`);
+    expect(drop!).toContain(`"${OLD_INDEX_NAME}"`);
 
-    const create = statements.find((s) => /^CREATE UNIQUE INDEX/i.test(s));
-    expect(create, "must recreate the unique index").toBeDefined();
-    // SAME name (so SLOT_UNIQUE_INDEX / isSlotConflictError stay valid).
-    expect(create!).toContain(`"${INDEX_NAME}"`);
-    // SAME columns + order.
-    expect(create!).toMatch(/ON "ScheduledPost"\("campaignId", "scheduledAt"\)/);
-    // Narrowed predicate: campaignId NOT NULL AND vaGridManaged AND occupying status.
-    expect(create!).toMatch(/WHERE .*"campaignId" IS NOT NULL/i);
-    expect(create!).toMatch(/AND "vaGridManaged"/i);
-    expect(create!).toMatch(/"status" IN \('SCHEDULED', 'PENDING_APPROVAL', 'PUBLISHING'\)/);
+    // DECISIVE (gate ruling): the NEW index is created BEFORE the old one is
+    // dropped, so the slot-unique invariant is never absent for even one statement.
+    const createIdx = statements.findIndex((s) => /^CREATE UNIQUE INDEX/i.test(s));
+    const dropIdx = statements.findIndex((s) => /^DROP INDEX/i.test(s));
+    expect(createIdx).toBeGreaterThanOrEqual(0);
+    expect(dropIdx).toBeGreaterThan(createIdx);
   });
 
   it("has EXACTLY the three expected statements (no stray writes / data migration)", () => {
@@ -93,16 +108,27 @@ describe("Inc 9 slot-unique SCOPE migration — narrow to vaGridManaged", () => 
     expect(dirs.filter((d) => d !== SCOPE && d.slice(0, 14) === scopeTs)).toEqual([]);
   });
 
+  it("does NOT edit the already-deployed original Inc-9 migration (still same-name global index)", () => {
+    // The original migration must remain untouched — a new migration re-scopes the
+    // invariant; editing a deployed migration would drift the migration history.
+    const original = migrationStatements(ORIGINAL);
+    const create = original.find((s) => /^CREATE UNIQUE INDEX/i.test(s));
+    expect(create, "original migration still creates its index").toBeDefined();
+    expect(create!).toContain(`"${OLD_INDEX_NAME}"`);
+    // The original never referenced vaGridManaged (the column did not exist yet).
+    expect(original.join(" ")).not.toMatch(/vaGridManaged/i);
+  });
+
   it("schema.prisma declares vaGridManaged Boolean @default(false) on ScheduledPost", () => {
     const block = scheduledPostModelBlock();
     expect(block).toMatch(/vaGridManaged\s+Boolean\s+@default\(false\)/);
   });
 
-  it("isSlotConflictError still matches the (unchanged) index name — string, array, and message forms", () => {
+  it("isSlotConflictError matches the NEW index name — string, array, and message forms; still matches the old name via fallback", () => {
     const stringTarget = new Prisma.PrismaClientKnownRequestError("Unique constraint failed", {
       code: "P2002",
       clientVersion: "6.19.3",
-      meta: { target: INDEX_NAME },
+      meta: { target: NEW_INDEX_NAME },
     });
     expect(isSlotConflictError(stringTarget)).toBe(true);
 
@@ -114,10 +140,19 @@ describe("Inc 9 slot-unique SCOPE migration — narrow to vaGridManaged", () => 
     expect(isSlotConflictError(arrayTarget)).toBe(true);
 
     const messageOnly = new Prisma.PrismaClientKnownRequestError(
-      `Unique constraint failed on the constraint: \`${INDEX_NAME}\``,
+      `Unique constraint failed on the constraint: \`${NEW_INDEX_NAME}\``,
       { code: "P2002", clientVersion: "6.19.3" },
     );
     expect(isSlotConflictError(messageOnly)).toBe(true);
+
+    // The OLD name still contains "scheduledAt", so an in-flight P2002 during the
+    // deploy window (old index still live) is caught by the string fallback.
+    const oldNameTarget = new Prisma.PrismaClientKnownRequestError("Unique constraint failed", {
+      code: "P2002",
+      clientVersion: "6.19.3",
+      meta: { target: OLD_INDEX_NAME },
+    });
+    expect(isSlotConflictError(oldNameTarget)).toBe(true);
 
     // A DIFFERENT P2002 (the Video drive-dedupe) must NOT be treated as a slot conflict.
     const other = new Prisma.PrismaClientKnownRequestError("Unique constraint failed", {

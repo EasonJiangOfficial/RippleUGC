@@ -28,14 +28,14 @@ const MS_PER_MIN = 60_000;
  * status. PRE = [slot − warmupPreMin, slot]; POST = [slot, slot + warmupPostMin].
  *
  * The upsert `update` DELIBERATELY never writes `status` — so a re-dispatch can
- * never demote a DONE (or in-flight) warmup back to PENDING. The ONE case that
- * needs a status change is a task previously swept MISSED (its old window
- * elapsed before the VA warmed up) that is now re-timed to a window still in the
- * FUTURE: it must become claimable again. That is handled by a SEPARATE,
- * MISSED-scoped reset (below), so DONE/PENDING are never touched by it. Without
- * it, the MISSED task stays unclaimable forever — the MISSED sweep only advances
- * PENDING → MISSED, and the VA UI hides MISSED, so a re-dispatched slot would
- * have no warmup coverage.
+ * never demote a DONE (or in-flight) warmup back to PENDING. Reopening a task for
+ * a re-timed window is handled by a SEPARATE reset (below, W2): it preserves ONLY
+ * DONE and, for every other state whose NEW window is still in the FUTURE, sets
+ * status PENDING and CLEARS `claimedAt`/`completedAt`. This reopens both a task
+ * previously swept MISSED (else it stays unclaimable forever — the sweep only
+ * advances PENDING → MISSED and the VA UI hides MISSED) and a CLAIMED task (status
+ * PENDING but `claimedAt` stamped, which a status-only reset would leave stuck on
+ * the departed slot), while never touching a genuinely completed (DONE) warmup.
  *
  * `client` lets dispatch run this INSIDE its atomic $transaction (pass `tx`) so
  * the two rows commit together with the claim + target promotion, or not at all.
@@ -71,14 +71,24 @@ export async function mintWarmupTasks(
       update: { windowStart: w.start, windowEnd: w.end, vaUserId },
     });
 
-    // Re-dispatch reset: revive ONLY a MISSED task, and ONLY when its NEW window
-    // is still ahead of `now`. Scoped to status=MISSED so a DONE stays DONE and a
-    // PENDING stays PENDING; gated on `w.end > now` so a past-window re-mint never
-    // resurrects a genuinely-missed task.
+    // Re-dispatch reset (W2): a reschedule re-times this window, so any prior
+    // occupancy of it is stale. Preserve ONLY a DONE warmup (the VA genuinely
+    // completed it); for EVERY OTHER existing state reset to PENDING and CLEAR the
+    // claim/completion stamps. This covers two broken cases the old MISSED-only,
+    // status-only reset left behind:
+    //   • a MISSED task (swept when its OLD window elapsed) re-timed to a FUTURE
+    //     window — must become claimable again, and
+    //   • a CLAIMED task — status is PENDING but `claimedAt` is stamped (the ULTRA
+    //     claim only stamps claimedAt, never a "CLAIMED" status), so a status-only
+    //     reset would leave the old VA's claim on a slot that has since moved,
+    //     making the task unclaimable by the reassigned VA.
+    // Gated on `w.end > now` so a genuinely-past re-mint never resurrects an
+    // elapsed task. DONE is excluded here (and the upsert `update` never demotes a
+    // DONE), so a completed warmup is never touched.
     if (w.end.getTime() > now.getTime()) {
       await client.vaWarmupTask.updateMany({
-        where: { scheduledPostId, kind: w.kind, status: "MISSED" },
-        data: { status: "PENDING" },
+        where: { scheduledPostId, kind: w.kind, status: { not: "DONE" } },
+        data: { status: "PENDING", claimedAt: null, completedAt: null },
       });
     }
   }

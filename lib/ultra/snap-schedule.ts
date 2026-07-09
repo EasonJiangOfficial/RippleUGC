@@ -159,8 +159,14 @@ async function snapCore(
   }
 }
 
-/** The raw partial-unique index name (see the Inc 9 migration). */
-const SLOT_UNIQUE_INDEX = "ScheduledPost_campaignId_scheduledAt_active_key";
+/**
+ * The raw partial-unique index name (see 20260708180000_scope_va_grid_slot_unique).
+ * Renamed from the original GLOBAL `..._active_key` when the invariant was scoped
+ * to `vaGridManaged` rows — the `scheduledAt`+`campaignId` meta.target fallbacks
+ * below keep matching either name, so an in-flight P2002 during deploy is caught
+ * regardless of which index it came from.
+ */
+const SLOT_UNIQUE_INDEX = "ScheduledPost_campaignId_scheduledAt_vaGrid_active_key";
 
 /**
  * Is `err` the (campaignId, scheduledAt) occupying-slot unique violation? Used

@@ -327,6 +327,12 @@ async function processCampaign(args: {
       // (lib/drive/ready-import.ts), so a plain cuid's ~46s time-bucket prefix
       // collided every same-drop row onto one code and HELD every READY file.
       const id = await mintUltraScriptPostId();
+      // Script-drop rows are created UNFLAGGED (vaGridManaged defaults false): a
+      // script row does NOT enter the managed scheduling protocol until its FIRST
+      // dispatch, which stamps the flag on its atomic PENDING_APPROVAL→SCHEDULED
+      // claim. So it is NOT constrained by the partial slot-unique index at create
+      // time — this is what removes the daily drop's P2002 exposure entirely (a
+      // routine same-instant collision no longer aborts the drop).
       const post = await prisma.scheduledPost.create({
         data: {
           id,
@@ -339,29 +345,58 @@ async function processCampaign(args: {
           creativePhase: "NOT_STARTED",
           ultraScriptDroppedAt: now,
           sortOrder: INITIAL_TOP_SORT_ORDER + offsetBase + slot,
-          // Inc 9: a script row occupies a VA grid slot → constrain it under the
-          // narrowed partial slot-unique index (which now ANDs vaGridManaged).
-          vaGridManaged: true,
         },
       });
 
-      await linkReferenceVideo(
-        post.id,
-        ReferenceVideoType.PUBLIC_CREATOR_VIDEO,
-        video.id,
-        userId,
-      );
+      // Atomicity (W3): the create + reference-video link is one logical unit.
+      // linkReferenceVideo runs on the top-level client (it needs the committed
+      // row), so on a link failure we COMPENSATE — delete the just-created row so
+      // a script row is NEVER persisted without its reference video (an orphan the
+      // deficit count would treat as filled). The link's only writes are columns
+      // on THIS row, so deleting it rolls the whole slot back; then rethrow to the
+      // per-slot classifier below.
+      try {
+        await linkReferenceVideo(
+          post.id,
+          ReferenceVideoType.PUBLIC_CREATOR_VIDEO,
+          video.id,
+          userId,
+        );
+      } catch (linkErr) {
+        await prisma.scheduledPost
+          .delete({ where: { id: post.id } })
+          .catch((delErr) => {
+            console.error(
+              `[ultra-script-drop] compensation delete failed for orphan ${post.id} after a link error — manual cleanup may be needed:`,
+              delErr,
+            );
+          });
+        throw linkErr;
+      }
       created += 1;
     } catch (err) {
       if (isSlotConflictError(err)) {
         // Benign race: the slot-unique index (campaignId, scheduledAt) caught an
-        // exact-instant collision. Distinct, LOW-severity signal — NOT a
-        // WORKER_UNHANDLED_ERROR alert; just log + count + move to the next slot.
+        // exact-instant collision. Distinct, WARN-level signal — NEVER a
+        // WORKER_UNHANDLED_ERROR alert. Count it apart, fire a DISTINCT WARN alert
+        // (entity-scoped per campaign so it dedupes), and move to the next slot.
+        // After W1 narrowed the index to vaGridManaged rows, a script row (created
+        // UNFLAGGED) can no longer hit this in prod — kept as defensive
+        // classification so a future flagged-at-create regression stays visible.
         slotConflicts += 1;
         console.warn(
           `[ultra-script-drop] slot ${slot} for campaign ${campaign.id} hit the slot-unique index (instant already occupied) — skipping this slot:`,
           err instanceof Error ? err.message : err,
         );
+        await recordAlert({
+          severity: "WARN",
+          source: ALERT_SOURCES.WORKER_PROCESS,
+          code: ALERT_CODES.ULTRA_SLOT_CONFLICT,
+          message: `Ultra script-drop slot ${slot} for campaign ${campaign.name} hit the slot-unique index (instant already occupied) — skipped, loop continued.`,
+          error: err,
+          entityType: "campaign",
+          entityId: campaign.id,
+        });
         continue;
       }
       // Genuine per-slot failure: isolate it, alert for triage (entity-scoped per

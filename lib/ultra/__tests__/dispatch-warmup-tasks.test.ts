@@ -275,6 +275,10 @@ describe("dispatchUltraPost — warmup tasks anchored to the real scheduler slot
       editorState: "DONE",
       videoId: "vid-1",
     });
+    // D2 (scoped slot index): the claim STAMPS vaGridManaged — the row enters the
+    // managed scheduling protocol here, so the partial slot-unique index (WHERE
+    // vaGridManaged IS TRUE) constrains it from this dispatch on.
+    expect(claim.data.vaGridManaged).toBe(true);
     const slot: Date = claim.data.scheduledAt;
     expect(res.scheduledAt).toEqual(slot);
 
