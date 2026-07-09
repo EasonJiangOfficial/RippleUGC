@@ -103,6 +103,11 @@ export function classifyRoute(pathname: string): RouteClassification {
   // /retry-result (NOT /posts/*, which is a guarded creator prefix) precisely
   // so it can be public. See app/retry-result/page.tsx + the retry-link route.
   const isRetryResult = pathname === "/retry-result";
+  // The /fable design showcase (parallel landing rebuild by Claude Fable 5)
+  // and its /fable/guide making-of page: public marketing surfaces, always
+  // shell-less (they carry their own nav + footer).
+  const isFableShowcase =
+    pathname === "/fable" || pathname.startsWith("/fable/");
   const isOnboarding =
     pathname === "/onboarding" || pathname === "/onboarding/brand";
   // The editor dashboard — always shell-less (see isEditor doc above).
@@ -122,7 +127,8 @@ export function classifyRoute(pathname: string): RouteClassification {
     isPortfolioMaker ||
     isPortfolioRelay ||
     isMarketplace ||
-    isRetryResult;
+    isRetryResult ||
+    isFableShowcase;
 
   return {
     isPublicPage,
