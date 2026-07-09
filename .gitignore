@@ -176,3 +176,6 @@ CLAUDE.local.md
 .claude/skills/ui-ux-pro-max/scripts/__pycache__/
 
 RippleUGC/
+
+# user-local WIP script — must never be committed
+scripts/scrape-viral-reel-playbook.ts
