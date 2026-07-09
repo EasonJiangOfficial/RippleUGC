@@ -12,9 +12,13 @@
  * time byte-for-byte. This is the load-bearing rail.
  *
  * Reuses the SAME pure grid the dispatch path uses (`buildDayGrids` +
- * `onBrandApproval`), so a requested time that already equals a free grid minute
- * is honored verbatim and anything else snaps forward. Prisma READS only — safe
- * in the Next.js app; never imports worker code.
+ * `onBrandApproval`). The result is always a VA-grid slot at/after the request —
+ * NEVER the raw requested instant: `onBrandApproval` enforces the warmup lead
+ * (a slot the request is already AT cannot fit the pre-post warmup, so it
+ * advances to the next qualifying one) and applies the deterministic ±3-min
+ * anti-fingerprint jitter. So a managed request is "snapped to the grid," not
+ * "honored to the minute" — the byte-for-byte rail is the NON-managed path only.
+ * Prisma READS only — safe in the Next.js app; never imports worker code.
  */
 
 import {
