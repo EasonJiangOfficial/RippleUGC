@@ -680,16 +680,32 @@ async function resolvePublicCreators(
     if (resolved.has(key)) continue;
     try {
       // No target yet → no links exist for this handle, so nothing can be
-      // orphaned: resolve/create the exact-lowercase row (usernames here are
-      // lowercase-normalized), same as the manual-add route. Uses the
-      // exact-case @@unique([platform, username]) index.
-      const pc = await prisma.publicCreator.upsert({
+      // orphaned. ADOPT an existing row for the handle CASE-INSENSITIVELY
+      // (a legacy target-less mixed-case PublicCreator shares the
+      // lower(username) identity of this lowercase-normalized handle) instead
+      // of forking a parallel lowercase row that shadows it — the lookup is
+      // backed by the lower(username) index. Only a genuinely-new handle
+      // creates the exact-lowercase row, atomically (race-safe on the
+      // lowercase key) via the @@unique([platform, username]) index, same as
+      // the manual-add route. Non-repointing invariant preserved: no existing
+      // row's identity is moved — the link step just anchors a NEW target on
+      // whichever row already represents the handle.
+      const existingPc = await prisma.publicCreator.findFirst({
         where: {
-          platform_username: { platform: a.platform, username: a.username },
+          platform: a.platform,
+          username: { equals: a.username, mode: "insensitive" as const },
         },
-        create: { platform: a.platform, username: a.username },
-        update: {},
+        select: { id: true, username: true },
       });
+      const pc =
+        existingPc ??
+        (await prisma.publicCreator.upsert({
+          where: {
+            platform_username: { platform: a.platform, username: a.username },
+          },
+          create: { platform: a.platform, username: a.username },
+          update: {},
+        }));
       resolved.set(key, { id: pc.id, platform: a.platform, username: a.username });
     } catch (err) {
       // Track — never swallow. A broad resolution outage (provider/DB) would

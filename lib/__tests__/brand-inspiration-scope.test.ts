@@ -533,6 +533,51 @@ describe("scope (ix): adding a missing link never repoints a shared mixed-case t
   });
 });
 
+describe("scope (x): a TARGET-LESS mixed-case row is ADOPTED on link, never forked", () => {
+  it("adopts the existing mixed-case PublicCreator instead of creating a lowercase parallel", async () => {
+    seedBrandP();
+    // A PublicCreator row for beschy's handle already exists with raw casing
+    // (e.g. seeded by an earlier popular-creator sync) but has NO
+    // RefreshTarget / inspiration link yet — the exact gap where the old
+    // fallback (upsert by exact-lowercase platform_username) would MISS this
+    // row and fork a parallel lowercase "beschy_phrasly" row, rendering the
+    // empty forked row while orphaning this one.
+    const mixedPc = addPublicCreator(store, "INSTAGRAM", "Beschy_Phrasly");
+
+    const result = await reconcileAllBrandInspirations();
+
+    // camp-j gains beschy's handle — ADOPTING the pre-existing mixed-case row.
+    const jLinks = linksForCampaign(store, "camp-j");
+    expect(jLinks).toHaveLength(1);
+    expect(linkPublicCreatorId(store, jLinks[0])).toBe(mixedPc.id);
+    expect(linkUsernames(store, "camp-j")).toEqual(["Beschy_Phrasly"]);
+
+    // No parallel lowercase row was forked next to the adopted mixed-case one.
+    expect(store.publicCreators.get("INSTAGRAM:beschy_phrasly")).toBeUndefined();
+
+    // The other direction still syncs normally (jordan_ig into camp-b) and both
+    // adds are counted.
+    expect(linkUsernames(store, "camp-b")).toEqual(["jordan_ig"]);
+    expect(result.sourcesAdded).toBe(2);
+    expect(result.sourcesRemoved).toBe(0);
+  });
+
+  it("still creates the exact-lowercase row when NO row exists for the handle", async () => {
+    // Control: with no pre-existing PublicCreator for beschy's handle, the
+    // fallback must still mint the lowercase row (no adopt candidate).
+    seedBrandP();
+
+    await reconcileAllBrandInspirations();
+
+    const forked = store.publicCreators.get("INSTAGRAM:beschy_phrasly");
+    expect(forked).toBeDefined();
+    const jLinks = linksForCampaign(store, "camp-j");
+    expect(jLinks).toHaveLength(1);
+    expect(linkPublicCreatorId(store, jLinks[0])).toBe(forked!.id);
+    expect(linkUsernames(store, "camp-j")).toEqual(["beschy_phrasly"]);
+  });
+});
+
 describe("reconcile-vs-move race: stale snapshot never re-adds a moved account", () => {
   it("skips adding a link whose account moved away between snapshot and add", async () => {
     addCampaign(store, { id: "camp-a", userId: "a", brandId: "brand-1" });

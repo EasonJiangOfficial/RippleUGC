@@ -5,7 +5,12 @@
  * membership model (Phase 5). Legacy InspirationSource is removed.
  */
 import { prisma } from "@/lib/prisma";
-import type { InspirationOrigin, Platform, Prisma } from "@prisma/client";
+import type {
+  InspirationOrigin,
+  Platform,
+  Prisma,
+  PublicCreator,
+} from "@prisma/client";
 
 export function publicCreatorDedupKey(
   platform: Platform,
@@ -40,13 +45,73 @@ export async function ensurePublicCreatorTarget(
   // Repair-only write: a PUBLIC_CREATOR target without a row (anomalous —
   // the relation cascades on delete) may adopt the caller's row. This never
   // moves a LIVE pointer, so it cannot repoint existing links' identity.
+  //
+  // GUARDED compare-and-set (fixes the check-then-update race): two writers
+  // can both read a null pointer before either writes and both fire the repair.
+  // Benign today (they write the same publicCreatorId), but the plain `update`
+  // is a lost-update-shaped write. The `updateMany` with `publicCreatorId:
+  // null` in the predicate makes it a true CAS — only the writer that still
+  // sees a null pointer repairs it; a racing writer that already set the row
+  // matches 0 rows and no-ops, so it can NEVER overwrite a now-live pointer.
+  // Preserves the non-repointing invariant even under concurrency.
   if (row.publicCreatorId === null) {
-    await prisma.refreshTarget.update({
-      where: { dedupKey },
+    await prisma.refreshTarget.updateMany({
+      where: { dedupKey, publicCreatorId: null },
       data: { publicCreatorId },
     });
   }
   return row.id;
+}
+
+/**
+ * Resolve the shared PublicCreator IDENTITY for a handle — the row every
+ * existing link for the handle already renders through — so callers scrape and
+ * link that row instead of forking a parallel lowercase row that a legacy
+ * mixed-case row would shadow. Resolution happens BEFORE any scrape.
+ *
+ *   1. If a RefreshTarget already exists for the (lowercased) dedupKey, ADOPT
+ *      its current PublicCreator row (legacy mixed-case rows included). That is
+ *      the identity all of the handle's links render through — the same
+ *      non-repointing adoption ensurePublicCreatorTarget performs.
+ *   2. Else adopt an existing PublicCreator for the handle CASE-INSENSITIVELY
+ *      (backed by the lower(username) index) rather than forking a parallel
+ *      lowercase row next to a legacy mixed-case one.
+ *   3. Else create the exact-lowercase row (input is expected pre-normalized).
+ *
+ * `created` is true only when step 3 minted a brand-new row — callers use it to
+ * decide whether to clear a prior scrapeError before re-scraping.
+ */
+export async function resolvePublicCreatorIdentity(
+  platform: Platform,
+  username: string,
+): Promise<{ creator: PublicCreator; created: boolean }> {
+  const dedupKey = publicCreatorDedupKey(platform, username);
+
+  // (1) Target-first: adopt whatever row the handle's links already resolve to.
+  const target = await prisma.refreshTarget.findUnique({
+    where: { dedupKey },
+    select: { publicCreatorId: true },
+  });
+  if (target?.publicCreatorId) {
+    const creator = await prisma.publicCreator.findUnique({
+      where: { id: target.publicCreatorId },
+    });
+    if (creator) return { creator, created: false };
+  }
+
+  // (2) No live target row → adopt an existing row for the handle
+  //     case-insensitively (a legacy mixed-case row shares this handle's
+  //     lower(username) identity) instead of forking a lowercase parallel.
+  const existing = await prisma.publicCreator.findFirst({
+    where: { platform, username: { equals: username, mode: "insensitive" } },
+  });
+  if (existing) return { creator: existing, created: false };
+
+  // (3) Brand-new handle → create the exact-lowercase row.
+  const creator = await prisma.publicCreator.create({
+    data: { platform, username },
+  });
+  return { creator, created: true };
 }
 
 export async function linkTargetToCampaign(

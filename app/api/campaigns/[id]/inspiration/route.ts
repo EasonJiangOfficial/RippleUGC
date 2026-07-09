@@ -12,6 +12,7 @@ import { stampInspirationCreatorNicheFromCampaign } from "@/lib/campaign/niche-s
 import {
   findCampaignLinkByPublicCreator,
   linkPublicCreatorToCampaign,
+  resolvePublicCreatorIdentity,
 } from "@/lib/refresh/targets";
 import {
   getCampaignInspirationSourceByLinkId,
@@ -93,15 +94,19 @@ export async function POST(req: NextRequest, { params }: Params) {
 
   const { username, platform } = parsed.data;
 
-  // Find or create the shared PublicCreator
-  const existingCreator = await prisma.publicCreator.findUnique({
-    where: { platform_username: { platform, username } },
-  });
-
-  const isNewCreator = !existingCreator;
-  const creator = existingCreator ?? await prisma.publicCreator.create({
-    data: { platform, username },
-  });
+  // Resolve the shared PublicCreator IDENTITY FIRST (target-first, then a
+  // case-insensitive adopt), so every step below — the duplicate check, the
+  // scrape, the link, the niche stamp — operates on the row the campaign link
+  // will actually render. The old code created/looked up the exact-lowercase
+  // row and scraped + niche-stamped it BEFORE linking; when a legacy
+  // mixed-case target already owned the handle, linkPublicCreatorToCampaign
+  // adopted THAT row, so the freshly-forked lowercase row was scraped for
+  // nothing (wasted RapidAPI call) and the visible source pointed at a stale
+  // row. Resolving identity up front makes the scrape hit the adopted row.
+  const { creator, created: isNewCreator } = await resolvePublicCreatorIdentity(
+    platform,
+    username,
+  );
 
   // Check for duplicate link in this campaign
   const existing = await findCampaignLinkByPublicCreator(id, creator.id);

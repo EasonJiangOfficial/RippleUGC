@@ -150,6 +150,16 @@ export async function scheduleTransientRetryIfEligible(
     exhausted: false,
   };
 
+  // max=0 FULLY DISABLES the feature: it must neither auto-retry NOR report
+  // `exhausted`. Reporting exhausted here would make every caller fire the
+  // "we gave up, retry manually" give-up signal for a feature that never
+  // engaged — the exact false alarm this guard prevents. Short-circuit BEFORE
+  // the DB read (nothing this path could have scheduled exists) and never touch
+  // `autoRetryAt` (a stale value can only come from the SEPARATE cap-retry
+  // feature, which owns its own clearing). max>0 semantics are untouched: the
+  // `>=` budget check below still reports exhausted once the count is spent.
+  if (MAX_TRANSIENT_AUTO_RETRIES <= 0) return none;
+
   const target = await prisma.postTarget.findUnique({
     where: { id: targetId },
     select: { status: true, autoRetryCount: true, providerPostId: true },
@@ -212,20 +222,60 @@ export async function notifyTransientRetryExhausted(
 ): Promise<void> {
   const { userId, postId, targetId, label } = params;
 
-  await prisma.postLog
-    .create({
-      data: {
-        scheduledPostId: postId,
-        level: "WARN",
-        message: `We retried ${label} automatically but the provider kept failing — automatic retries are exhausted. Use Retry to try again manually.`,
-      },
+  // Single source of truth for the WARN copy — also used as the dedupe probe
+  // below, so the lookup and the write can never drift apart. The label is
+  // per-target (PLATFORM @username, unique within a post), so this string
+  // uniquely identifies THIS target's exhaustion line in the Activity Log.
+  const exhaustionMessage = `We retried ${label} automatically but the provider kept failing — automatic retries are exhausted. Use Retry to try again manually.`;
+
+  // DEDUPE PER EXHAUSTION EPISODE (not per attempt). The inbox notification is
+  // already idempotent per target (dedupeKey `publish-transient-gaveup:<id>`),
+  // but the Activity-Log write is not — so repeated MANUAL retries that re-hit
+  // the SAME already-spent budget would append a duplicate WARN line every
+  // time. We suppress that here: skip the write when an exhaustion line for
+  // this target already exists AND no publish has happened since it (which
+  // would open a genuinely NEW outage episode that DOES deserve its own line).
+  //
+  // Episode boundary = the target's `publishedAt`: a FAILED→PUBLISHED→FAILED
+  // cycle sets publishedAt AFTER the prior exhaustion, so a fresh failure logs
+  // again; a repeat retry with no publish since does not. This uses only the
+  // real PostTarget column, so it holds for EVERY caller (manual route, worker,
+  // batch), not just message-string matches. Best-effort: if the probe throws,
+  // fall through and WRITE — a rare duplicate is safer than a silent give-up.
+  let alreadyLoggedThisEpisode = false;
+  const lastExhaustion = await prisma.postLog
+    .findFirst({
+      where: { scheduledPostId: postId, level: "WARN", message: exhaustionMessage },
+      orderBy: { createdAt: "desc" },
+      select: { createdAt: true },
     })
-    .catch((e) =>
-      console.error(
-        `[transient-retry] failed to write exhaustion log for target ${targetId}:`,
-        e instanceof Error ? e.message : e,
-      ),
-    );
+    .catch(() => null);
+  if (lastExhaustion) {
+    const target = await prisma.postTarget
+      .findUnique({ where: { id: targetId }, select: { publishedAt: true } })
+      .catch(() => null);
+    const publishedSinceLastExhaustion =
+      target?.publishedAt != null &&
+      target.publishedAt.getTime() > lastExhaustion.createdAt.getTime();
+    alreadyLoggedThisEpisode = !publishedSinceLastExhaustion;
+  }
+
+  if (!alreadyLoggedThisEpisode) {
+    await prisma.postLog
+      .create({
+        data: {
+          scheduledPostId: postId,
+          level: "WARN",
+          message: exhaustionMessage,
+        },
+      })
+      .catch((e) =>
+        console.error(
+          `[transient-retry] failed to write exhaustion log for target ${targetId}:`,
+          e instanceof Error ? e.message : e,
+        ),
+      );
+  }
 
   await notifyPublishAutoRetryGaveUp({ userId, postId, targetId }).catch((e) =>
     console.error(

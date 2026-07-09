@@ -24,6 +24,7 @@ const mocks = vi.hoisted(() => ({
     },
     postLog: {
       create: vi.fn(),
+      findFirst: vi.fn(),
     },
   },
   notifyPublishAutoRetryGaveUp: vi.fn(),
@@ -64,6 +65,8 @@ beforeEach(() => {
   vi.clearAllMocks();
   mocks.prisma.postTarget.update.mockResolvedValue({});
   mocks.prisma.postLog.create.mockResolvedValue({});
+  // Default: no prior exhaustion line exists → the give-up handler writes.
+  mocks.prisma.postLog.findFirst.mockResolvedValue(null);
   mocks.notifyPublishAutoRetryGaveUp.mockResolvedValue({ ok: true });
 });
 
@@ -282,6 +285,91 @@ describe("MAX_TRANSIENT_AUTO_RETRIES — env clamp [0, 3]", () => {
   });
 });
 
+describe("scheduleTransientRetryIfEligible — max is read from env at load", () => {
+  const ENV_KEY = "PUBLISH_TRANSIENT_MAX_AUTO_RETRIES";
+  let saved: string | undefined;
+
+  beforeEach(() => {
+    saved = process.env[ENV_KEY];
+  });
+
+  afterEach(() => {
+    if (saved === undefined) delete process.env[ENV_KEY];
+    else process.env[ENV_KEY] = saved;
+    vi.resetModules();
+  });
+
+  // The budget is read ONCE at module load, so each case sets env then
+  // re-imports to observe the runtime behavior under that budget. The prisma /
+  // notification mocks are module-level vi.mock factories over the hoisted
+  // `mocks` object, so they re-apply to the freshly imported module.
+  async function loadModule(envValue: string) {
+    process.env[ENV_KEY] = envValue;
+    vi.resetModules();
+    return import("@/lib/posts/transient-retry");
+  }
+
+  it("max=0 fully DISABLES: no schedule, no `exhausted`, and NO DB read at all", async () => {
+    const mod = await loadModule("0");
+    expect(mod.MAX_TRANSIENT_AUTO_RETRIES).toBe(0);
+
+    // A target that WOULD be exhaustion-eligible under any max>0 (still FAILED,
+    // no providerPostId). Under max=0 it must be a pure no-op — the feature
+    // never engaged, so there is nothing to auto-retry AND nothing to give up
+    // on. (findUnique is stubbed only to prove it is NEVER consulted.)
+    mocks.prisma.postTarget.findUnique.mockResolvedValue({
+      status: "FAILED",
+      autoRetryCount: 0,
+      providerPostId: null,
+    });
+
+    const res = await mod.scheduleTransientRetryIfEligible("t1", NOW);
+
+    // exhausted:false is EXACTLY what makes every caller skip
+    // notifyTransientRetryExhausted → zero give-up notifications. scheduled:false
+    // with no update → zero retry enqueues. Both absences asserted below.
+    expect(res).toEqual({ scheduled: false, nextAt: null, exhausted: false });
+    expect(mocks.prisma.postTarget.update).not.toHaveBeenCalled();
+    expect(mocks.prisma.postTarget.findUnique).not.toHaveBeenCalled();
+  });
+
+  it("max=1 is unchanged: exactly one scheduled attempt, then `exhausted` (give-up allowed)", async () => {
+    const mod = await loadModule("1");
+    expect(mod.MAX_TRANSIENT_AUTO_RETRIES).toBe(1);
+
+    // count=0 → budget remains → schedule the single allowed attempt.
+    mocks.prisma.postTarget.findUnique.mockResolvedValueOnce({
+      status: "FAILED",
+      autoRetryCount: 0,
+      providerPostId: null,
+    });
+    const first = await mod.scheduleTransientRetryIfEligible("t1", NOW);
+    expect(first.scheduled).toBe(true);
+    expect(first.exhausted).toBe(false);
+    expect(mocks.prisma.postTarget.update).toHaveBeenCalledWith({
+      where: { id: "t1" },
+      data: {
+        autoRetryAt: expect.any(Date),
+        autoRetryCount: { increment: 1 },
+      },
+    });
+
+    // count=1 → budget spent → exhausted:true (the give-up IS legitimate here,
+    // unlike max=0) and the stale autoRetryAt is cleared.
+    mocks.prisma.postTarget.findUnique.mockResolvedValueOnce({
+      status: "FAILED",
+      autoRetryCount: 1,
+      providerPostId: null,
+    });
+    const second = await mod.scheduleTransientRetryIfEligible("t1", NOW);
+    expect(second).toEqual({ scheduled: false, nextAt: null, exhausted: true });
+    expect(mocks.prisma.postTarget.update).toHaveBeenCalledWith({
+      where: { id: "t1" },
+      data: { autoRetryAt: null },
+    });
+  });
+});
+
 describe("notifyTransientRetryExhausted — shared give-up handler", () => {
   const params = {
     userId: "user-1",
@@ -330,5 +418,81 @@ describe("notifyTransientRetryExhausted — shared give-up handler", () => {
 
     await expect(notifyTransientRetryExhausted(params)).resolves.toBeUndefined();
     expect(mocks.prisma.postLog.create).toHaveBeenCalledTimes(1);
+  });
+
+  describe("Activity-Log dedupe — one WARN per exhaustion EPISODE, not per attempt", () => {
+    it("3 exhausted retries with NO publish between them → exactly ONE WARN row", async () => {
+      // First give-up finds no prior line → writes. The next two find the line
+      // already there and (publishedAt null → never republished) skip it. The
+      // inbox notification still fires each time (it is deduped internally).
+      const t0 = new Date(NOW);
+      mocks.prisma.postLog.findFirst
+        .mockResolvedValueOnce(null) // attempt 1: no prior exhaustion → write
+        .mockResolvedValue({ createdAt: t0 }); // attempts 2,3: line exists
+      // Target never republished since the first exhaustion → same episode.
+      mocks.prisma.postTarget.findUnique.mockResolvedValue({ publishedAt: null });
+
+      await notifyTransientRetryExhausted(params);
+      await notifyTransientRetryExhausted(params);
+      await notifyTransientRetryExhausted(params);
+
+      expect(mocks.prisma.postLog.create).toHaveBeenCalledTimes(1);
+      // The probe scopes to THIS target's exact WARN copy, newest-first.
+      expect(mocks.prisma.postLog.findFirst).toHaveBeenCalledWith({
+        where: {
+          scheduledPostId: "sp_1",
+          level: "WARN",
+          message: expect.stringMatching(
+            /INSTAGRAM @alice.*automatic retries are exhausted/,
+          ),
+        },
+        orderBy: { createdAt: "desc" },
+        select: { createdAt: true },
+      });
+      // Give-up notification fired on every call (its own dedupe handles spam).
+      expect(mocks.notifyPublishAutoRetryGaveUp).toHaveBeenCalledTimes(3);
+    });
+
+    it("a NEW episode — a publish AFTER the last exhaustion, then a fresh failure — DOES write a second row", async () => {
+      const lastExhaustionAt = new Date(NOW);
+      mocks.prisma.postLog.findFirst.mockResolvedValue({
+        createdAt: lastExhaustionAt,
+      });
+      // The target went live AFTER that exhaustion (publishedAt > it), then
+      // failed transiently again → a genuinely new outage → log it again.
+      mocks.prisma.postTarget.findUnique.mockResolvedValue({
+        publishedAt: new Date(NOW + 60_000),
+      });
+
+      await notifyTransientRetryExhausted(params);
+
+      expect(mocks.prisma.postLog.create).toHaveBeenCalledTimes(1);
+    });
+
+    it("does NOT write when the only publish predates the last exhaustion (still the same episode)", async () => {
+      mocks.prisma.postLog.findFirst.mockResolvedValue({
+        createdAt: new Date(NOW),
+      });
+      // publishedAt is OLDER than the last exhaustion → no republish since →
+      // same episode → suppress the duplicate line.
+      mocks.prisma.postTarget.findUnique.mockResolvedValue({
+        publishedAt: new Date(NOW - 60_000),
+      });
+
+      await notifyTransientRetryExhausted(params);
+
+      expect(mocks.prisma.postLog.create).not.toHaveBeenCalled();
+      // The inbox give-up still fires — only the Activity-Log write is skipped.
+      expect(mocks.notifyPublishAutoRetryGaveUp).toHaveBeenCalledTimes(1);
+    });
+
+    it("BEST-EFFORT: a failing dedupe probe falls through and WRITES (never a silent give-up)", async () => {
+      mocks.prisma.postLog.findFirst.mockRejectedValueOnce(new Error("db down"));
+
+      await notifyTransientRetryExhausted(params);
+
+      // Probe threw → treated as "no prior line" → the WARN is still written.
+      expect(mocks.prisma.postLog.create).toHaveBeenCalledTimes(1);
+    });
   });
 });

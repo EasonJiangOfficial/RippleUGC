@@ -1,17 +1,27 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
 const upsertTarget = vi.hoisted(() => vi.fn());
-const updateTarget = vi.hoisted(() => vi.fn());
+const updateManyTarget = vi.hoisted(() => vi.fn());
+const findUniqueTarget = vi.hoisted(() => vi.fn());
 const upsertLink = vi.hoisted(() => vi.fn());
 const findTarget = vi.hoisted(() => vi.fn());
 const deleteMany = vi.hoisted(() => vi.fn());
+const findUniquePc = vi.hoisted(() => vi.fn());
+const findFirstPc = vi.hoisted(() => vi.fn());
+const createPc = vi.hoisted(() => vi.fn());
 
 vi.mock("@/lib/prisma", () => ({
   prisma: {
     refreshTarget: {
       upsert: upsertTarget,
-      update: updateTarget,
+      updateMany: updateManyTarget,
+      findUnique: findUniqueTarget,
       findFirst: findTarget,
+    },
+    publicCreator: {
+      findUnique: findUniquePc,
+      findFirst: findFirstPc,
+      create: createPc,
     },
     campaignRefreshLink: {
       upsert: upsertLink,
@@ -28,15 +38,20 @@ import {
   linkTargetToCampaign,
   linkPublicCreatorToCampaign,
   unlinkPublicCreatorFromCampaign,
+  resolvePublicCreatorIdentity,
 } from "@/lib/refresh/targets";
 
 beforeEach(() => {
   vi.clearAllMocks();
   upsertTarget.mockResolvedValue({ id: "target-1", publicCreatorId: "pc-1" });
-  updateTarget.mockResolvedValue({ id: "target-1" });
+  updateManyTarget.mockResolvedValue({ count: 1 });
+  findUniqueTarget.mockResolvedValue(null);
   upsertLink.mockResolvedValue({ id: "link-1" });
   findTarget.mockResolvedValue({ id: "target-1" });
   deleteMany.mockResolvedValue({ count: 1 });
+  findUniquePc.mockResolvedValue(null);
+  findFirstPc.mockResolvedValue(null);
+  createPc.mockResolvedValue({ id: "pc-new", platform: "INSTAGRAM", username: "creator" });
 });
 
 describe("publicCreatorDedupKey", () => {
@@ -103,19 +118,132 @@ describe("ensurePublicCreatorTarget is non-repointing", () => {
       }),
     );
     // …and no repair write fires while the target still has a live row.
-    expect(updateTarget).not.toHaveBeenCalled();
+    expect(updateManyTarget).not.toHaveBeenCalled();
   });
 
-  it("repairs an ORPHANED target (null publicCreatorId) with the caller's row", async () => {
+  it("repairs an ORPHANED target (null publicCreatorId) via a guarded CAS updateMany", async () => {
     upsertTarget.mockResolvedValueOnce({ id: "target-9", publicCreatorId: null });
 
     const targetId = await ensurePublicCreatorTarget("pc-1", "INSTAGRAM", "creator");
 
     expect(targetId).toBe("target-9");
-    expect(updateTarget).toHaveBeenCalledWith({
-      where: { dedupKey: "pc:INSTAGRAM:creator" },
+    // Compare-and-set: the predicate carries `publicCreatorId: null` so only a
+    // still-orphaned row is repaired — NOT a plain update (lost-update-shaped).
+    expect(updateManyTarget).toHaveBeenCalledWith({
+      where: { dedupKey: "pc:INSTAGRAM:creator", publicCreatorId: null },
       data: { publicCreatorId: "pc-1" },
     });
+  });
+
+  it("CAS repair matching 0 rows (concurrent repairer already set it) never repoints", async () => {
+    // Two writers both saw a null pointer on their upsert read. The second to
+    // run finds the row already repaired: the CAS predicate matches 0 rows.
+    upsertTarget.mockResolvedValueOnce({ id: "target-9", publicCreatorId: null });
+    updateManyTarget.mockResolvedValueOnce({ count: 0 });
+
+    const targetId = await ensurePublicCreatorTarget("pc-late", "INSTAGRAM", "creator");
+
+    // The repair still targets ONLY still-null rows — the count-0 result means
+    // the concurrent writer's live pointer was left intact (no repoint).
+    expect(targetId).toBe("target-9");
+    expect(updateManyTarget).toHaveBeenCalledTimes(1);
+    expect(updateManyTarget).toHaveBeenCalledWith({
+      where: { dedupKey: "pc:INSTAGRAM:creator", publicCreatorId: null },
+      data: { publicCreatorId: "pc-late" },
+    });
+  });
+});
+
+describe("resolvePublicCreatorIdentity (target-first identity adopt)", () => {
+  it("(1) adopts the target's CURRENT PublicCreator row when a target exists", async () => {
+    // A legacy mixed-case row already owns the handle via the shared dedupKey.
+    findUniqueTarget.mockResolvedValueOnce({ publicCreatorId: "pc-mixed" });
+    findUniquePc.mockResolvedValueOnce({
+      id: "pc-mixed",
+      platform: "INSTAGRAM",
+      username: "Beschy_Phrasly",
+    });
+
+    const { creator, created } = await resolvePublicCreatorIdentity(
+      "INSTAGRAM",
+      "beschy_phrasly",
+    );
+
+    expect(created).toBe(false);
+    expect(creator.id).toBe("pc-mixed");
+    expect(creator.username).toBe("Beschy_Phrasly");
+    // Target-first short-circuits: no fork, no create.
+    expect(findFirstPc).not.toHaveBeenCalled();
+    expect(createPc).not.toHaveBeenCalled();
+  });
+
+  it("(2) adopts an existing mixed-case row CASE-INSENSITIVELY when no target exists", async () => {
+    findUniqueTarget.mockResolvedValueOnce(null);
+    findFirstPc.mockResolvedValueOnce({
+      id: "pc-mixed",
+      platform: "INSTAGRAM",
+      username: "Beschy_Phrasly",
+    });
+
+    const { creator, created } = await resolvePublicCreatorIdentity(
+      "INSTAGRAM",
+      "beschy_phrasly",
+    );
+
+    expect(created).toBe(false);
+    expect(creator.id).toBe("pc-mixed");
+    // The adopt lookup is case-insensitive (lower(username) index).
+    expect(findFirstPc).toHaveBeenCalledWith({
+      where: {
+        platform: "INSTAGRAM",
+        username: { equals: "beschy_phrasly", mode: "insensitive" },
+      },
+    });
+    // No parallel lowercase row is forked.
+    expect(createPc).not.toHaveBeenCalled();
+  });
+
+  it("(3) creates the exact-lowercase row only when nothing exists for the handle", async () => {
+    findUniqueTarget.mockResolvedValueOnce(null);
+    findFirstPc.mockResolvedValueOnce(null);
+    createPc.mockResolvedValueOnce({
+      id: "pc-new",
+      platform: "INSTAGRAM",
+      username: "brandnew",
+    });
+
+    const { creator, created } = await resolvePublicCreatorIdentity(
+      "INSTAGRAM",
+      "brandnew",
+    );
+
+    expect(created).toBe(true);
+    expect(creator.id).toBe("pc-new");
+    expect(createPc).toHaveBeenCalledWith({
+      data: { platform: "INSTAGRAM", username: "brandnew" },
+    });
+  });
+
+  it("falls through to the adopt path when a target row exists but its PublicCreator is gone", async () => {
+    // Anomalous: dedupKey target present but its row was deleted. Must not
+    // return null — fall through to the case-insensitive adopt / create.
+    findUniqueTarget.mockResolvedValueOnce({ publicCreatorId: "pc-ghost" });
+    findUniquePc.mockResolvedValueOnce(null);
+    findFirstPc.mockResolvedValueOnce(null);
+    createPc.mockResolvedValueOnce({
+      id: "pc-new",
+      platform: "TIKTOK",
+      username: "handle",
+    });
+
+    const { creator, created } = await resolvePublicCreatorIdentity(
+      "TIKTOK",
+      "handle",
+    );
+
+    expect(created).toBe(true);
+    expect(creator.id).toBe("pc-new");
+    expect(findFirstPc).toHaveBeenCalled();
   });
 });
 
