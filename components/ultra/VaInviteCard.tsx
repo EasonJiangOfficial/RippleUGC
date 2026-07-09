@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { GlassCard } from "@/components/ui/GlassCard";
 import { Button } from "@/components/ui/Button";
-import { Loader2, UserPlus } from "lucide-react";
+import { Loader2, UserPlus, X } from "lucide-react";
 import { useToast } from "@/lib/toast-context";
 
 interface PendingInvite {
@@ -22,13 +22,14 @@ export function VaInviteCard({
   const toast = useToast();
   const [email, setEmail] = useState("");
   const [submitting, setSubmitting] = useState(false);
+  const [revokingId, setRevokingId] = useState<string | null>(null);
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!email.trim() || submitting) return;
     setSubmitting(true);
     try {
-      const res = await fetch("/api/va/invites", {
+      const res = await fetch("/api/ultra/va-invites", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ email: email.trim() }),
@@ -45,6 +46,29 @@ export function VaInviteCard({
       toast.error("Could not send invite");
     } finally {
       setSubmitting(false);
+    }
+  };
+
+  const revoke = async (inviteId: string) => {
+    if (revokingId) return;
+    setRevokingId(inviteId);
+    try {
+      const res = await fetch("/api/ultra/va-invites", {
+        method: "DELETE",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ inviteId }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        toast.error(data.error ?? "Could not revoke invite");
+        return;
+      }
+      toast.success("Invite revoked");
+      onChanged?.();
+    } catch {
+      toast.error("Could not revoke invite");
+    } finally {
+      setRevokingId(null);
     }
   };
 
@@ -75,10 +99,26 @@ export function VaInviteCard({
       {invites.length > 0 && (
         <div className="rounded-xl border border-themed/60 divide-y divide-themed/40">
           {invites.map((inv) => (
-            <div key={inv.id} className="px-3 py-2.5 text-sm flex justify-between gap-3">
+            <div key={inv.id} className="px-3 py-2.5 text-sm flex items-center justify-between gap-3">
               <span className="text-themed truncate">{inv.vaEmail}</span>
-              <span className="text-themed-dim shrink-0 text-xs">
-                Expires {new Date(inv.expiresAt).toLocaleDateString("en-US", { month: "short", day: "numeric" })}
+              <span className="flex items-center gap-2 shrink-0">
+                <span className="text-themed-dim text-xs">
+                  Expires {new Date(inv.expiresAt).toLocaleDateString("en-US", { month: "short", day: "numeric" })}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => void revoke(inv.id)}
+                  disabled={revokingId !== null}
+                  aria-label={`Revoke invite for ${inv.vaEmail}`}
+                  title="Revoke invite"
+                  className="rounded-md p-1 text-themed-dim hover:text-red-500 hover:bg-red-500/10 disabled:opacity-50"
+                >
+                  {revokingId === inv.id ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <X className="h-3.5 w-3.5" />
+                  )}
+                </button>
               </span>
             </div>
           ))}

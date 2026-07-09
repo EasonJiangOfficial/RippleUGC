@@ -51,5 +51,7 @@ export function vaInviteMessageKey(inviteId: string): string {
 }
 
 export function vaInviteAcceptUrl(token: string): string {
-  return `${appUrl()}/va/invites/${encodeURIComponent(token)}`;
+  // Top-level accept page (NOT under /va/* — the confined VA workspace would
+  // bounce the not-yet-VA recipient before they could accept; Inc 9).
+  return `${appUrl()}/va-invite/${encodeURIComponent(token)}`;
 }

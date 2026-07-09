@@ -104,6 +104,40 @@ describe("computeFingerprint", () => {
     const b = computeFingerprint("cron/alert-cleanup", "WORKER_STALLED", "ServiceHeartbeat", "popular-creator-enrich");
     expect(a).not.toBe(b);
   });
+
+  // ── Inc 9 (Codex MED) — Ultra legacy-sub cancel failures must be per-user ──
+  it("Ultra legacy-sub cancel failures for different creators do NOT collide", () => {
+    const userA = computeFingerprint(
+      ALERT_SOURCES.API_ADMIN_ULTRA_APPROVE,
+      ALERT_CODES.ULTRA_LEGACY_SUB_CANCEL_FAILED,
+      "user",
+      "creator-A",
+    );
+    const userB = computeFingerprint(
+      ALERT_SOURCES.API_ADMIN_ULTRA_APPROVE,
+      ALERT_CODES.ULTRA_LEGACY_SUB_CANCEL_FAILED,
+      "user",
+      "creator-B",
+    );
+    // Per-user fingerprints → two stuck creators produce two distinct alert
+    // rows instead of the later one dedupe-overwriting the earlier.
+    expect(userA).not.toBe(userB);
+    // Without the entity refs they WOULD collapse onto one source:code row —
+    // proving the entityType/entityId scoping is what prevents the overwrite.
+    const legacyShared = computeFingerprint(
+      ALERT_SOURCES.API_ADMIN_ULTRA_APPROVE,
+      ALERT_CODES.ULTRA_LEGACY_SUB_CANCEL_FAILED,
+    );
+    expect(
+      computeFingerprint(
+        ALERT_SOURCES.API_ADMIN_ULTRA_APPROVE,
+        ALERT_CODES.ULTRA_LEGACY_SUB_CANCEL_FAILED,
+        undefined,
+        undefined,
+      ),
+    ).toBe(legacyShared);
+    expect(userA).not.toBe(legacyShared);
+  });
 });
 
 // ─── nextRingBuffer (pure helper) ───────────────────────────────────────────

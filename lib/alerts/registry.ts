@@ -69,6 +69,9 @@ export const ALERT_SOURCES = {
   API_POSTS_UPDATE: "api/posts/[id] (PATCH)",
   API_ADMIN_INSPIRATION_DISCOVER_FORMATS: "api/admin/inspiration/discover-formats",
   API_ADMIN_INSPIRATION_SYNC_POPULAR_CREATORS: "api/admin/inspiration/sync-popular-creators",
+  // ULTRA admin ops (Inc 9) — the Ultra-approve route cancels the creator's
+  // legacy PRO/MAX Stripe subscription; cancel failures are alerted here.
+  API_ADMIN_ULTRA_APPROVE: "api/admin/ultra/applications/[id] (PATCH)",
   API_RESEND_WEBHOOK: "api/resend/webhook",
   // External provider integrations called from inside library code
   PROVIDER_POST_FOR_ME: "provider/post-for-me",
@@ -171,6 +174,11 @@ export const ALERT_CODES = {
   // ULTRA editor pool (Inc 6b): a task sat AVAILABLE past the unclaimed SLA
   // (~2h) — admin visibility that the pool is not being drained.
   EDITOR_POOL_TASK_UNCLAIMED: "EDITOR_POOL_TASK_UNCLAIMED",
+  // ULTRA admin approve (Inc 9): the legacy PRO/MAX Stripe subscription could
+  // not be canceled. The plan already flipped to ULTRA (approval is never
+  // blocked by Stripe) — an operator must cancel the subscription manually to
+  // stop double-billing.
+  ULTRA_LEGACY_SUB_CANCEL_FAILED: "ULTRA_LEGACY_SUB_CANCEL_FAILED",
   // ULTRA Drive READY import (Inc 8): a READY file was imported as a Video but
   // could NOT be code-matched to a script row (no/ambiguous RUGC code, wrong
   // campaign, row already filled, attach race, no publishable targets) — held

@@ -47,7 +47,7 @@ export default function UltraDashboardPage() {
       setApplyData(applyJson);
 
       if (applyJson.status === "APPROVED" || applyJson.plan === "ULTRA") {
-        const vaRes = await fetch("/api/va/invites");
+        const vaRes = await fetch("/api/ultra/va-invites");
         if (vaRes.ok) setVaData(await vaRes.json());
       } else {
         setVaData(null);

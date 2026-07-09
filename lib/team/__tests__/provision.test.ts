@@ -38,7 +38,11 @@ vi.mock("@/lib/email/team-credentials", () => ({
   sendTeamAddedEmail: mocks.sendTeamAddedEmail,
 }));
 
-import { inviteTeamMember, generateTeamPassword } from "@/lib/team/provision";
+import {
+  inviteTeamMember,
+  generateTeamPassword,
+  attachTeamMemberTx,
+} from "@/lib/team/provision";
 
 const ORG_ID = "brand-1";
 const INVITER_ID = "owner-user";
@@ -379,5 +383,128 @@ describe("inviteTeamMember — existing account (coaching alongside)", () => {
     const result = await inviteTeamMember(baseParams());
     expect(result).toEqual({ status: "conflict" });
     expect(mocks.sendTeamAddedEmail).not.toHaveBeenCalled();
+  });
+});
+
+describe("attachTeamMemberTx — in-tx seat attach (round-3 MED-LOW: seat-role guard)", () => {
+  // attachTeamMemberTx takes the CALLER'S tx client — build a fresh one per
+  // test so assertions are precise. `update` is included ONLY to prove the
+  // role-conflict path never silently rewrites an existing seat's role.
+  function makeTx() {
+    return {
+      brandTeamMember: {
+        findUnique: vi.fn(),
+        create: vi.fn(),
+        update: vi.fn(),
+      },
+    };
+  }
+  type Tx = ReturnType<typeof makeTx>;
+  const asTxClient = (tx: Tx) => tx as unknown as Parameters<typeof attachTeamMemberTx>[0];
+
+  it("creates the seat with the requested role when no membership exists", async () => {
+    const tx = makeTx();
+    tx.brandTeamMember.findUnique.mockResolvedValue(null);
+    tx.brandTeamMember.create.mockResolvedValue({ id: "seat-1" });
+
+    const result = await attachTeamMemberTx(asTxClient(tx), {
+      orgId: ORG_ID,
+      userId: "va-user",
+      role: "VA",
+    });
+
+    expect(result).toEqual({ status: "added", memberId: "seat-1" });
+    expect(tx.brandTeamMember.create).toHaveBeenCalledExactlyOnceWith({
+      data: {
+        brandId: ORG_ID,
+        userId: "va-user",
+        role: "VA",
+        // Real defaultEmailOnCreatorAlertsForRole: true for non-editor roles.
+        emailOnCreatorAlerts: true,
+      },
+      select: { id: true },
+    });
+  });
+
+  it("returns already-member for an existing seat with the SAME role (no writes)", async () => {
+    const tx = makeTx();
+    tx.brandTeamMember.findUnique.mockResolvedValue({
+      id: "seat-1",
+      role: "VA",
+    });
+
+    const result = await attachTeamMemberTx(asTxClient(tx), {
+      orgId: ORG_ID,
+      userId: "va-user",
+      role: "VA",
+    });
+
+    expect(result).toEqual({ status: "already-member", memberId: "seat-1" });
+    expect(tx.brandTeamMember.create).not.toHaveBeenCalled();
+    expect(tx.brandTeamMember.update).not.toHaveBeenCalled();
+  });
+
+  it.each(["MANAGER", "EDITOR", "HEAD_EDITOR"])(
+    "returns role-conflict for an existing %s seat and NEVER rewrites the role (fail closed)",
+    async (existingRole) => {
+      const tx = makeTx();
+      tx.brandTeamMember.findUnique.mockResolvedValue({
+        id: "seat-1",
+        role: existingRole,
+      });
+
+      const result = await attachTeamMemberTx(asTxClient(tx), {
+        orgId: ORG_ID,
+        userId: "staff-user",
+        role: "VA",
+      });
+
+      // requireVa (lib/va/auth.ts) authorizes off a role:"VA" row — a
+      // different-role seat must NOT be reported as a usable /va seat, and
+      // must NOT be silently downgraded/rewritten.
+      expect(result).toEqual({
+        status: "role-conflict",
+        memberId: "seat-1",
+        existingRole,
+      });
+      expect(tx.brandTeamMember.create).not.toHaveBeenCalled();
+      expect(tx.brandTeamMember.update).not.toHaveBeenCalled();
+    },
+  );
+
+  it("reads the existing seat's ROLE (not just its id) so the guard can actually fire", async () => {
+    const tx = makeTx();
+    tx.brandTeamMember.findUnique.mockResolvedValue(null);
+    tx.brandTeamMember.create.mockResolvedValue({ id: "seat-1" });
+
+    await attachTeamMemberTx(asTxClient(tx), {
+      orgId: ORG_ID,
+      userId: "va-user",
+      role: "VA",
+    });
+
+    expect(tx.brandTeamMember.findUnique).toHaveBeenCalledExactlyOnceWith({
+      where: { brandId_userId: { brandId: ORG_ID, userId: "va-user" } },
+      select: { id: true, role: true },
+    });
+  });
+
+  it("propagates a P2002 create race so the caller's tx rolls back (single-winner)", async () => {
+    const tx = makeTx();
+    tx.brandTeamMember.findUnique.mockResolvedValue(null);
+    tx.brandTeamMember.create.mockRejectedValue(
+      new Prisma.PrismaClientKnownRequestError("unique", {
+        code: "P2002",
+        clientVersion: "test",
+      }),
+    );
+
+    await expect(
+      attachTeamMemberTx(asTxClient(tx), {
+        orgId: ORG_ID,
+        userId: "va-user",
+        role: "VA",
+      }),
+    ).rejects.toMatchObject({ code: "P2002" });
   });
 });

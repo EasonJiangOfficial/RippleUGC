@@ -39,6 +39,12 @@ function sanitizeWatchFolder(wf: {
   campaignId: string;
   folderId: string;
   folderName: string;
+  // ULTRA two-folder flow (Inc 8/9): RAW = creator uploads, READY = VA-edited;
+  // the watcher imports Ultra videos ONLY from READY (?? folderId fallback).
+  rawFolderId: string | null;
+  rawFolderName: string | null;
+  readyFolderId: string | null;
+  readyFolderName: string | null;
   lastCheckedAt: Date | null;
   isActive: boolean;
   scheduleInterval: number | null;
@@ -67,6 +73,10 @@ function sanitizeWatchFolder(wf: {
     campaignId: wf.campaignId,
     folderId: wf.folderId,
     folderName: wf.folderName,
+    rawFolderId: wf.rawFolderId,
+    rawFolderName: wf.rawFolderName,
+    readyFolderId: wf.readyFolderId,
+    readyFolderName: wf.readyFolderName,
     lastCheckedAt: wf.lastCheckedAt,
     isActive: wf.isActive,
     scheduleInterval: wf.scheduleInterval,
@@ -178,6 +188,12 @@ const DRIVE_FOLDER_ID = z
 const createSchema = z.object({
   folderId: DRIVE_FOLDER_ID,
   folderName: z.string().min(1),
+  // ULTRA two-folder flow — optional so the classic single-folder setup is
+  // untouched. Ids share the folderId charset pin (Drive `q=` query safety).
+  rawFolderId: DRIVE_FOLDER_ID.optional(),
+  rawFolderName: z.string().min(1).optional(),
+  readyFolderId: DRIVE_FOLDER_ID.optional(),
+  readyFolderName: z.string().min(1).optional(),
   scheduleInterval: z.number().int().positive().optional(),
   scheduleStartTime: z.string().regex(/^\d{2}:\d{2}$/).optional(),
   customTimes: z.array(z.string()).optional(),
@@ -219,6 +235,7 @@ export async function POST(
   const {
     folderId, folderName, scheduleInterval, scheduleStartTime, customTimes,
     timezone,
+    rawFolderId, rawFolderName, readyFolderId, readyFolderName,
     postToAccountIds, autoApprove,
     youtubePrivacy, youtubeCategoryId, youtubeMadeForKids,
     tiktokPrivacyLevel, tiktokAllowComment, tiktokAllowDuet, tiktokAllowStitch,
@@ -241,6 +258,14 @@ export async function POST(
     ...(igTrialReelType !== undefined ? { igTrialReelType } : {}),
   };
 
+  // ULTRA two-folder fields (only include if provided — additive).
+  const ultraFolderFields = {
+    ...(rawFolderId !== undefined ? { rawFolderId } : {}),
+    ...(rawFolderName !== undefined ? { rawFolderName } : {}),
+    ...(readyFolderId !== undefined ? { readyFolderId } : {}),
+    ...(readyFolderName !== undefined ? { readyFolderName } : {}),
+  };
+
   // Check if a watch folder already exists for this campaign (may have been
   // created during OAuth with empty folder info)
   const existing = await prisma.driveWatchFolder.findUnique({
@@ -260,6 +285,7 @@ export async function POST(
           autoApprove: autoApprove ?? true,
           isActive: true,
           ...platformDefaults,
+          ...ultraFolderFields,
         },
       })
     : await prisma.driveWatchFolder.create({
@@ -276,6 +302,7 @@ export async function POST(
           isActive: true,
           lastCheckedAt: new Date(),
           ...platformDefaults,
+          ...ultraFolderFields,
         },
       });
 
@@ -287,6 +314,12 @@ export async function POST(
 const patchSchema = z.object({
   folderId: DRIVE_FOLDER_ID.optional(),
   folderName: z.string().min(1).optional(),
+  // ULTRA two-folder flow (null clears → back to single-folder behavior).
+  // Flows through the generic `value !== undefined` loop below.
+  rawFolderId: DRIVE_FOLDER_ID.nullable().optional(),
+  rawFolderName: z.string().min(1).nullable().optional(),
+  readyFolderId: DRIVE_FOLDER_ID.nullable().optional(),
+  readyFolderName: z.string().min(1).nullable().optional(),
   scheduleInterval: z.number().int().positive().nullable().optional(),
   scheduleStartTime: z.string().regex(/^\d{2}:\d{2}$/).nullable().optional(),
   customTimes: z.array(z.string()).nullable().optional(),

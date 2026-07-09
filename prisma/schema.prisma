@@ -3870,9 +3870,14 @@ model WarmupEntitlement {
 }
 
 /// ULTRA: magic-link invite for a creator's dedicated VA account.
+/// Raw tokens are NEVER stored (Inc 9 hardening): `tokenHash` is the SHA-256
+/// hex of the raw emailed token and is the ONLY lookup key; the legacy
+/// `token` column holds the same digest (kept NOT NULL @unique additively —
+/// backfilled by 20260708150000_ultra_inc9_va_invite_token_hash).
 model VaInvite {
   id            String    @id @default(cuid())
   token         String    @unique
+  tokenHash     String?   @unique
   vaEmail       String
   creatorUserId String
   expiresAt     DateTime
