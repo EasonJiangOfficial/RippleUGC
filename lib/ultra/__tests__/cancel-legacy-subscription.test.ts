@@ -47,10 +47,11 @@ vi.mock("@/lib/plan", () => ({
 
 import { cancelLegacyStripeSubscription } from "@/lib/ultra/cancel-legacy-subscription";
 
-function sub(id: string, priceId: string, customer?: string) {
+function sub(id: string, priceId: string, customer?: string, status = "active") {
   return {
     id,
     customer,
+    status,
     items: { data: [{ price: { id: priceId } }] },
   };
 }
@@ -140,6 +141,7 @@ describe("cancelLegacyStripeSubscription — direct path (retrieve + verify)", (
     retrieveMock.mockResolvedValue({
       id: "sub_legacy",
       customer: { id: "cus_1" },
+      status: "active",
       items: { data: [{ price: { id: "price_max_monthly" } }] },
     });
     cancelMock.mockResolvedValue({});
@@ -154,6 +156,39 @@ describe("cancelLegacyStripeSubscription — direct path (retrieve + verify)", (
     expect(cancelMock).toHaveBeenCalledExactlyOnceWith("sub_legacy", {
       prorate: false,
     });
+  });
+
+  it("ALREADY-canceled stored sub → success WITHOUT a cancel call (no false ERROR alert) — round-3 LOW (a)", async () => {
+    // Canceling a canceled sub throws in Stripe; the helper must short-circuit
+    // and still return the id so the caller clears the stale billing pointer.
+    retrieveMock.mockResolvedValue(
+      sub("sub_legacy", "price_pro", "cus_1", "canceled"),
+    );
+
+    const result = await cancelLegacyStripeSubscription({
+      userId: "u1",
+      stripeCustomerId: "cus_1",
+      stripeSubscriptionId: "sub_legacy",
+    });
+
+    expect(result).toEqual({ ok: true, canceled: ["sub_legacy"] });
+    expect(cancelMock).not.toHaveBeenCalled();
+    expect(listMock).not.toHaveBeenCalled();
+  });
+
+  it("already-canceled but FOREIGN-customer sub still refuses (ownership check runs first)", async () => {
+    retrieveMock.mockResolvedValue(
+      sub("sub_legacy", "price_pro", "cus_other", "canceled"),
+    );
+
+    const result = await cancelLegacyStripeSubscription({
+      userId: "u1",
+      stripeCustomerId: "cus_1",
+      stripeSubscriptionId: "sub_legacy",
+    });
+
+    expect(result.ok).toBe(false);
+    expect(cancelMock).not.toHaveBeenCalled();
   });
 });
 
@@ -176,9 +211,12 @@ describe("cancelLegacyStripeSubscription — fallback path (customer list)", () 
 
     // EXACTLY the legacy plan sub id — nothing else.
     expect(result).toEqual({ ok: true, canceled: ["sub_plan"] });
+    // Round-3 LOW (b): list "all" (a past_due/unpaid/trialing legacy sub
+    // still invoices and must not survive an active-only sweep), then filter
+    // to still-billable statuses in code.
     expect(listMock).toHaveBeenCalledExactlyOnceWith({
       customer: "cus_1",
-      status: "active",
+      status: "all",
       limit: 10,
     });
     expect(cancelMock).toHaveBeenCalledExactlyOnceWith("sub_plan", {
@@ -186,6 +224,55 @@ describe("cancelLegacyStripeSubscription — fallback path (customer list)", () 
     });
     // The retrieve/direct path is never used on the sentinel fallback.
     expect(retrieveMock).not.toHaveBeenCalled();
+  });
+
+  it("PAST_DUE / UNPAID / TRIALING legacy subs are swept too (they still bill) — round-3 LOW (b)", async () => {
+    listMock.mockResolvedValue({
+      data: [
+        sub("sub_pastdue", "price_pro", undefined, "past_due"),
+        sub("sub_unpaid", "price_max_monthly", undefined, "unpaid"),
+        sub("sub_trialing", "price_pro_yearly", undefined, "trialing"),
+        sub("sub_ultra", "price_ultra", undefined, "active"),
+      ],
+    });
+    cancelMock.mockResolvedValue({});
+
+    const result = await cancelLegacyStripeSubscription({
+      userId: "u1",
+      stripeCustomerId: "cus_1",
+      stripeSubscriptionId: null,
+    });
+
+    expect(result.ok).toBe(true);
+    if (result.ok) {
+      expect(result.canceled.sort()).toEqual([
+        "sub_pastdue",
+        "sub_trialing",
+        "sub_unpaid",
+      ]);
+    }
+    expect(cancelMock).toHaveBeenCalledTimes(3);
+    expect(cancelMock).not.toHaveBeenCalledWith("sub_ultra", { prorate: false });
+  });
+
+  it("TERMINAL / never-started legacy subs from the 'all' list are NOT canceled (cancel would throw)", async () => {
+    listMock.mockResolvedValue({
+      data: [
+        sub("sub_dead", "price_pro", undefined, "canceled"),
+        sub("sub_expired", "price_max_monthly", undefined, "incomplete_expired"),
+        sub("sub_incomplete", "price_pro", undefined, "incomplete"),
+        sub("sub_paused", "price_pro", undefined, "paused"),
+      ],
+    });
+
+    const result = await cancelLegacyStripeSubscription({
+      userId: "u1",
+      stripeCustomerId: "cus_1",
+      stripeSubscriptionId: null,
+    });
+
+    expect(result).toEqual({ ok: true, canceled: [] });
+    expect(cancelMock).not.toHaveBeenCalled();
   });
 
   it("cancels MULTIPLE legacy plan subs but leaves the Ultra sub alone", async () => {

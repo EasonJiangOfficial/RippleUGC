@@ -9,6 +9,7 @@
  * manual then.
  */
 import { NextRequest, NextResponse } from "next/server";
+import type { UltraApplicationStatus } from "@prisma/client";
 import { z } from "zod";
 import { requireAdmin } from "@/lib/admin-auth";
 import { prisma } from "@/lib/prisma";
@@ -82,17 +83,30 @@ export async function PATCH(
   const status = ACTION_TO_STATUS[parsed.data.action];
   const reviewedAt = new Date();
 
+  // Statuses a decision may claim FROM. Approve/reject must claim from BOTH
+  // pre-decision statuses: the apply route creates qualified applicants
+  // directly at WAITLISTED (app/api/ultra/apply/route.ts — status:
+  // lead.qualified ? "WAITLISTED" : "PENDING") and the admin Waitlist button
+  // parks apps there — with a PENDING-only claim those rows would 409 forever
+  // (this PATCH is the only plan:"ULTRA" write path). The waitlist action
+  // keeps claiming from PENDING only, so waitlisting a WAITLISTED (or
+  // decided) app stays an idempotent 409 no-op.
+  const claimableStatuses: UltraApplicationStatus[] =
+    parsed.data.action === "waitlist"
+      ? ["PENDING"]
+      : ["PENDING", "WAITLISTED"];
+
   // Atomic FIRST-DECISION claim (idempotency guard). The transition is a
-  // compare-and-set on the PENDING pre-decision status via updateMany: exactly
-  // one caller flips PENDING → decided (count 1); a double-click / concurrent
-  // approve finds count 0 and is a no-op. This is what stops the Stripe cancel
-  // from running twice and the decision email from being re-sent. The winning
-  // claim also returns the user's POST-CLAIM billing pointers (read inside the
-  // same tx off the plan flip) so the cancel below acts on fresh state, not the
-  // pre-transaction snapshot.
+  // compare-and-set on the pre-decision statuses via updateMany: exactly
+  // one caller flips pre-decision → decided (count 1); a double-click /
+  // concurrent approve finds count 0 and is a no-op. This is what stops the
+  // Stripe cancel from running twice and the decision email from being
+  // re-sent. The winning claim also returns the user's POST-CLAIM billing
+  // pointers (read inside the same tx off the plan flip) so the cancel below
+  // acts on fresh state, not the pre-transaction snapshot.
   const claim = await prisma.$transaction(async (tx) => {
     const { count } = await tx.ultraApplication.updateMany({
-      where: { id, status: "PENDING" },
+      where: { id, status: { in: claimableStatuses } },
       data: {
         status,
         notes: parsed.data.notes ?? application.notes,

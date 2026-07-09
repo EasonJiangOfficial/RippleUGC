@@ -349,14 +349,17 @@ describe("sentinel fallback path (operator-granted user with a stray paid sub)",
       data: [
         {
           id: "sub_stray_plan",
+          status: "active",
           items: { data: [{ price: { id: "price_pro_monthly" } }] },
         },
         {
           id: "sub_ultra_new",
+          status: "active",
           items: { data: [{ price: { id: "price_ultra" } }] },
         },
         {
           id: "sub_warmup_addon",
+          status: "active",
           items: { data: [{ price: { id: "price_warmup" } }] },
         },
       ],

@@ -98,6 +98,24 @@ export async function middleware(req: NextRequest) {
   const isPublicCalendarFeed =
     req.method === "GET" && /^\/api\/va\/calendar\/[^/]+$/.test(pathname);
 
+  // VA-invite accept surface (Inc 9): an EXISTING staffer (VA — or EDITOR /
+  // HEAD_EDITOR invited as a VA) accepting a creator's invite hits paths
+  // OUTSIDE their confinement surface — the landing page at /va-invite/[token]
+  // and the /api/ultra/va-invites/[token](/accept) routes — and would
+  // otherwise be bounced/403'd by the role-confinement gates below. Exempt
+  // exactly those three shapes (method + single-token-segment), mirroring the
+  // isPublicCalendarFeed tight-scoping: the creator-facing collection root
+  // (POST/GET-list/DELETE-revoke on /api/ultra/va-invites) stays confined.
+  // The routes enforce their own auth/validity; tokens are hashed at rest.
+  // Defined here — ABOVE the editor gate — so BOTH the editor and VA blocks
+  // can exempt it (an editor invited as a VA must reach the accept flow too).
+  const isVaInviteAcceptSurface =
+    (req.method === "GET" && /^\/va-invite\/[^/]+$/.test(pathname)) ||
+    (req.method === "GET" &&
+      /^\/api\/ultra\/va-invites\/[^/]+$/.test(pathname)) ||
+    (req.method === "POST" &&
+      /^\/api\/ultra\/va-invites\/[^/]+\/accept$/.test(pathname));
+
   // ── Feature B (Portfolio Maker) gate ────────────────────────────────────────
   // Portfolio Maker ships dark until its infrastructure is provisioned
   // (Railway worker, Vercel token, Claude credential, wildcard DNS, Stripe
@@ -203,7 +221,15 @@ export async function middleware(req: NextRequest) {
       const isEditorSurface = isEditorPage || isEditorApi;
       const isAuthApi = pathname.startsWith("/api/auth");
       const adminActingAs = req.cookies.has(ADMIN_IMPERSONATION_COOKIE);
-      if (!isEditorSurface && !isAuthApi && !adminActingAs) {
+      // isVaInviteAcceptSurface: an EDITOR/HEAD_EDITOR invited as a VA must
+      // reach the invite landing page + accept POST (same exemption as the VA
+      // block below) instead of being bounced to /editor / 403'd.
+      if (
+        !isEditorSurface &&
+        !isAuthApi &&
+        !adminActingAs &&
+        !isVaInviteAcceptSurface
+      ) {
         if (pathname.startsWith("/api/")) {
           return NextResponse.json({ error: "Forbidden" }, { status: 403 });
         }
@@ -246,20 +272,10 @@ export async function middleware(req: NextRequest) {
   // The public ICS feed (isPublicCalendarFeed, defined above) bypasses the VA
   // blanket for its EXACT GET path only — token-authed in the route.
   //
-  // VA-invite accept surface (Inc 9): an EXISTING VA accepting a SECOND
-  // creator's invite hits paths OUTSIDE /va|/api/va — the landing page at
-  // /va-invite/[token] and the /api/ultra/va-invites/[token](/accept) routes —
-  // and would otherwise be bounced/403'd by the VA confinement below. Exempt
-  // exactly those three shapes (method + single-token-segment), mirroring the
-  // isPublicCalendarFeed tight-scoping: the creator-facing collection root
-  // (POST/GET-list/DELETE-revoke on /api/ultra/va-invites) stays confined.
-  // The routes enforce their own auth/validity; tokens are hashed at rest.
-  const isVaInviteAcceptSurface =
-    (req.method === "GET" && /^\/va-invite\/[^/]+$/.test(pathname)) ||
-    (req.method === "GET" &&
-      /^\/api\/ultra\/va-invites\/[^/]+$/.test(pathname)) ||
-    (req.method === "POST" &&
-      /^\/api\/ultra\/va-invites\/[^/]+\/accept$/.test(pathname));
+  // The VA-invite accept surface (isVaInviteAcceptSurface, defined above the
+  // editor gate so both blocks share it) is exempted below: an EXISTING VA
+  // accepting a SECOND creator's invite hits paths OUTSIDE /va|/api/va and
+  // would otherwise be bounced/403'd by the VA confinement.
   {
     const token = await getToken({
       req,

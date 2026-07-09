@@ -35,7 +35,9 @@ const mockPrisma = vi.hoisted(() => ({
 }));
 // Split provisioning: the /va seat is attached INSIDE the tx; the added-email
 // is the only post-commit best-effort side effect.
-type AttachResult = { status: "added" | "already-member"; memberId: string };
+type AttachResult =
+  | { status: "added" | "already-member"; memberId: string }
+  | { status: "role-conflict"; memberId: string; existingRole: string };
 const mockAttach = vi.hoisted(() =>
   vi.fn(
     async (_tx: unknown, _params: unknown): Promise<AttachResult> => ({
@@ -252,13 +254,42 @@ describe("accept — atomic org-attach + seat provisioning (the lockout fix)", (
     expect(mockNotifyAdded).not.toHaveBeenCalled();
   });
 
-  it("seat insert FAILURE in-tx → 409, invite UNCONSUMED, no post-commit email (rollback)", async () => {
-    mockAttach.mockRejectedValueOnce(new Error("BrandTeamMember insert failed"));
+  it("seat insert RACE (P2002) in-tx → retryable 409, invite UNCONSUMED, no post-commit email (rollback)", async () => {
+    mockAttach.mockRejectedValueOnce(
+      Object.assign(new Error("BrandTeamMember insert failed"), {
+        code: "P2002",
+      }),
+    );
     const res = await accept();
-    // Non-AcceptError bubbles to the retryable 409.
+    // A unique-constraint race maps to the retryable 409.
     expect(res.status).toBe(409);
     // The invite claim is AFTER the attach, so it never ran — invite unconsumed.
     // In a real DB the VaAssignment.create is rolled back with the tx.
+    expect(mockTx.vaInvite.updateMany).not.toHaveBeenCalled();
+    expect(mockNotifyAdded).not.toHaveBeenCalled();
+  });
+
+  it("seat insert failure that is NOT contention (DB outage) → 500, invite UNCONSUMED, no email", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    mockAttach.mockRejectedValueOnce(new Error("connection refused"));
+    const res = await accept();
+    // Round-3 LOW (c): only P2002/P2034 are retryable 409s — a real outage
+    // must surface as 500, not a lying "try again".
+    expect(res.status).toBe(500);
+    expect(mockTx.vaInvite.updateMany).not.toHaveBeenCalled();
+    expect(mockNotifyAdded).not.toHaveBeenCalled();
+  });
+
+  it("MANAGER-seat invitee → fail-closed 409 BEFORE the claim; invite stays retryable (round-3 MED-LOW)", async () => {
+    mockAttach.mockResolvedValueOnce({
+      status: "role-conflict",
+      memberId: "m1",
+      existingRole: "MANAGER",
+    });
+    const res = await accept();
+    expect(res.status).toBe(409);
+    expect((await res.json()).error).toMatch(/different staff role \(MANAGER\)/i);
+    // Fail-closed BEFORE consumption: acceptedAt claim never ran, no email.
     expect(mockTx.vaInvite.updateMany).not.toHaveBeenCalled();
     expect(mockNotifyAdded).not.toHaveBeenCalled();
   });

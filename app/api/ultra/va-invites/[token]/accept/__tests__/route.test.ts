@@ -13,7 +13,9 @@ const mockPrisma = vi.hoisted(() => ({
 }));
 // Split helper: the /va seat is now attached INSIDE the tx; the added-email is
 // the only post-commit best-effort side effect.
-type AttachResult = { status: "added" | "already-member"; memberId: string };
+type AttachResult =
+  | { status: "added" | "already-member"; memberId: string }
+  | { status: "role-conflict"; memberId: string; existingRole: string };
 const mockAttach = vi.hoisted(() =>
   vi.fn(
     async (_tx: unknown, _params: unknown): Promise<AttachResult> => ({
@@ -179,13 +181,74 @@ describe("POST /api/ultra/va-invites/[token]/accept", () => {
     expect(mockAttach).not.toHaveBeenCalled();
   });
 
-  it("team-seat insert failure → 409 and the invite is NOT consumed (rolls back)", async () => {
-    mockAttach.mockRejectedValueOnce(new Error("insert blew up"));
+  it("team-seat P2002 insert race → retryable 409 and the invite is NOT consumed (rolls back)", async () => {
+    mockAttach.mockRejectedValueOnce(
+      Object.assign(new Error("unique constraint"), { code: "P2002" }),
+    );
     const res = await accept();
-    // Non-AcceptError inside the tx maps to a retryable 409.
+    // A unique-constraint RACE inside the tx maps to a retryable 409.
     expect(res.status).toBe(409);
     // The invite claim runs AFTER the attach, so it never fired — the invite
     // stays unconsumed and the whole tx rolls back (VaAssignment discarded).
+    expect(mockTx.vaInvite.updateMany).not.toHaveBeenCalled();
+    expect(mockNotifyAdded).not.toHaveBeenCalled();
+  });
+
+  it("NON-retryable failure (real DB outage) → 500, not a lying 'try again' 409; nothing consumed", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    mockAttach.mockRejectedValueOnce(new Error("connection refused"));
+    const res = await accept();
+    expect(res.status).toBe(500);
+    const body = await res.json();
+    expect(body.error).toMatch(/something went wrong/i);
+    expect(mockTx.vaInvite.updateMany).not.toHaveBeenCalled();
+    expect(mockNotifyAdded).not.toHaveBeenCalled();
+  });
+
+  it("P2034 serialization conflict from the tx → retryable 409", async () => {
+    mockPrisma.$transaction.mockRejectedValueOnce(
+      Object.assign(new Error("could not serialize access"), { code: "P2034" }),
+    );
+    const res = await accept();
+    expect(res.status).toBe(409);
+    const body = await res.json();
+    expect(body.error).toMatch(/try again/i);
+    expect(mockNotifyAdded).not.toHaveBeenCalled();
+  });
+
+  it("MANAGER-seat member accepting a VA invite → fail-closed 409, invite NOT consumed, no email", async () => {
+    // The invited account already staffs the org as MANAGER: the schema
+    // allows one seat per (org, user), requireVa needs role "VA", and the
+    // role must never be silently rewritten — so the accept fails closed
+    // BEFORE the invite claim and the link stays retryable.
+    mockAttach.mockResolvedValueOnce({
+      status: "role-conflict",
+      memberId: "m1",
+      existingRole: "MANAGER",
+    });
+    const res = await accept();
+    expect(res.status).toBe(409);
+    const body = await res.json();
+    expect(body.error).toContain("MANAGER");
+    expect(body.error).toMatch(/different staff role/i);
+    // The claim runs after the attach — the thrown AcceptError aborts the tx,
+    // so the invite was never consumed and the VaAssignment rolls back.
+    expect(mockTx.vaInvite.updateMany).not.toHaveBeenCalled();
+    expect(mockNotifyAdded).not.toHaveBeenCalled();
+  });
+
+  it("idempotent re-accept self-heal ALSO fails closed on a different-role seat (409, no email)", async () => {
+    mockTx.vaAssignment.findUnique.mockResolvedValueOnce({ vaUserId: "va-1" });
+    mockAttach.mockResolvedValueOnce({
+      status: "role-conflict",
+      memberId: "m1",
+      existingRole: "EDITOR",
+    });
+    const res = await accept();
+    expect(res.status).toBe(409);
+    const body = await res.json();
+    expect(body.error).toContain("EDITOR");
+    expect(mockTx.vaAssignment.create).not.toHaveBeenCalled();
     expect(mockTx.vaInvite.updateMany).not.toHaveBeenCalled();
     expect(mockNotifyAdded).not.toHaveBeenCalled();
   });

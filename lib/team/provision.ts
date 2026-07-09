@@ -311,7 +311,18 @@ export async function inviteTeamMember(
 
 export type AttachTeamMemberResult =
   | { status: "already-member"; memberId: string }
-  | { status: "added"; memberId: string };
+  | { status: "added"; memberId: string }
+  /**
+   * The user already holds a DIFFERENT-role seat in this org. The schema
+   * allows exactly ONE BrandTeamMember row per (brandId, userId) — role
+   * coexistence is impossible — and silently rewriting the role would either
+   * downgrade a higher role (MANAGER → VA) or strip another workspace's
+   * access (EDITOR → VA, flipping their middleware confinement). Fail closed:
+   * the caller must NOT treat the seat as provisioned (e.g. a VA-invite
+   * accept must 409 WITHOUT consuming the invite) and an admin resolves the
+   * seat manually.
+   */
+  | { status: "role-conflict"; memberId: string; existingRole: string };
 
 /**
  * Idempotently attach an EXISTING user to an org as a team member, using the
@@ -326,7 +337,12 @@ export type AttachTeamMemberResult =
  * account (they are the acting session user), and the "you've been added"
  * email is a post-commit best-effort side effect (see notifyTeamMemberAdded).
  *
- * An existing membership returns `already-member` (no duplicate row, no email).
+ * An existing membership with the SAME role returns `already-member` (no
+ * duplicate row, no email). An existing membership with a DIFFERENT role
+ * returns `role-conflict` and touches NOTHING — `requireVa`
+ * (lib/va/auth.ts resolveVaCreatorIds) authorizes off a BrandTeamMember row
+ * with role "VA", so e.g. a MANAGER seat does NOT grant /va, and we refuse to
+ * silently rewrite roles (see AttachTeamMemberResult).
  * Any genuine insert failure — a P2002 create race, or a vanished org FK —
  * PROPAGATES so the caller's transaction rolls back. (We do NOT swallow P2002
  * here: inside a Postgres tx a constraint violation aborts the transaction, so
@@ -345,9 +361,18 @@ export async function attachTeamMemberTx(
 
   const existing = await tx.brandTeamMember.findUnique({
     where: { brandId_userId: { brandId: orgId, userId } },
-    select: { id: true },
+    select: { id: true, role: true },
   });
-  if (existing) return { status: "already-member", memberId: existing.id };
+  if (existing) {
+    if (existing.role !== role) {
+      return {
+        status: "role-conflict",
+        memberId: existing.id,
+        existingRole: existing.role,
+      };
+    }
+    return { status: "already-member", memberId: existing.id };
+  }
 
   const row = await tx.brandTeamMember.create({
     data: {

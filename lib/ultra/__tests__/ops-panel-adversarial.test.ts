@@ -98,10 +98,9 @@ function rosterInput(): OpsPanelInput {
         scheduledPost: { userId: "c-miss" },
       },
     ],
-    missedTasks: [
-      { scheduledPost: { userId: "c-miss" } },
-      { scheduledPost: { userId: "c-miss" } },
-      { scheduledPost: { userId: "c-full" } },
+    missedCounts: [
+      { userId: "c-miss", count: 2 },
+      { userId: "c-full", count: 1 },
     ],
     campaigns: [
       campaign({ id: "camp-f", name: "Fully Set", userId: "c-full" }),
@@ -203,10 +202,7 @@ describe("buildOpsRows — realistic three-creator roster", () => {
         },
         ...input.upcomingPosts,
       ],
-      missedTasks: [
-        ...input.missedTasks,
-        { scheduledPost: { userId: "intruder" } },
-      ],
+      missedCounts: [...input.missedCounts, { userId: "intruder", count: 9 }],
       campaigns: [
         ...input.campaigns,
         campaign({
@@ -254,7 +250,7 @@ describe("config warnings — fire exactly when missing, clear when set", () => 
       vaProfileVaIds: withVa ? ["va-1"] : [],
       upcomingPosts: [],
       todayTasks: [],
-      missedTasks: [],
+      missedCounts: [],
       campaigns,
     };
   }
@@ -347,7 +343,7 @@ describe("config warnings — fire exactly when missing, clear when set", () => 
       vaProfileVaIds: ["va-1", "va-2"],
       upcomingPosts: [],
       todayTasks: [],
-      missedTasks: [],
+      missedCounts: [],
       campaigns: [
         campaign({ name: "Fine", userId: "c-full" }),
         campaign({

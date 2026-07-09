@@ -40,6 +40,36 @@ class AcceptError extends Error {
   }
 }
 
+/**
+ * Retryable-contention Prisma codes: P2002 (unique-constraint race — two VAs
+ * racing the same creator / the same seat) and P2034 (Serializable isolation
+ * write conflict). Duck-typed on `code` (the repo convention — see
+ * app/api/brand/creators/[id]/matching/_prisma-errors.ts) so it works across
+ * Prisma client instances and under unit-test mocks alike.
+ */
+function isRetryablePrismaError(err: unknown): boolean {
+  if (typeof err !== "object" || err === null || !("code" in err)) return false;
+  const code = (err as { code?: unknown }).code;
+  return code === "P2002" || code === "P2034";
+}
+
+/**
+ * The invited account already holds a NON-VA staff seat in the creator's org.
+ * Shared by both attach call sites; the accept fails 409 BEFORE the invite is
+ * consumed (the AcceptError aborts + rolls back the tx), so the link stays
+ * retryable once an admin resolves the seat. See attachTeamMemberTx —
+ * requireVa authorizes off a role:"VA" BrandTeamMember row, so completing the
+ * accept with e.g. a MANAGER seat would leave the VA assigned-but-locked-out
+ * of /va, and rewriting the role would silently downgrade/strip their
+ * existing access.
+ */
+function roleConflictError(existingRole: string): AcceptError {
+  return new AcceptError(
+    409,
+    `Your account already holds a different staff role (${existingRole}) in this creator's organization. Ask the admin to resolve your seat, then retry this invite link.`,
+  );
+}
+
 export async function POST(
   _req: NextRequest,
   ctx: { params: Promise<{ token: string }> },
@@ -131,11 +161,15 @@ export async function POST(
           if (existingForCreator.vaUserId === userId) {
             // Idempotent re-accept by the SAME VA: create no new assignment and
             // do not re-consume, but SELF-HEAL the /va seat if it went missing.
+            // A different-role seat cannot be healed — fail closed (409).
             const seat = await attachTeamMemberTx(tx, {
               orgId,
               userId: userId!,
               role: "VA",
             });
+            if (seat.status === "role-conflict") {
+              throw roleConflictError(seat.existingRole);
+            }
             return {
               creatorName: invite.creator.name,
               seatCreated: seat.status === "added",
@@ -162,12 +196,18 @@ export async function POST(
 
         // Provision the /va seat IN THE SAME TX: a failure (org FK gone, insert
         // race) rolls back the VaAssignment AND the invite claim below, so the
-        // VA is never left assigned-but-seatless with a burned invite.
+        // VA is never left assigned-but-seatless with a burned invite. A
+        // different-role seat (e.g. MANAGER) can't grant /va — fail closed
+        // BEFORE the claim below so the invite stays unconsumed (the thrown
+        // AcceptError also rolls back the VaAssignment above).
         const seat = await attachTeamMemberTx(tx, {
           orgId,
           userId: userId!,
           role: "VA",
         });
+        if (seat.status === "role-conflict") {
+          throw roleConflictError(seat.existingRole);
+        }
 
         const claim = await tx.vaInvite.updateMany({
           where: { id: invite.id, acceptedAt: null },
@@ -192,9 +232,21 @@ export async function POST(
     if (e instanceof AcceptError) {
       return NextResponse.json({ error: e.message }, { status: e.status });
     }
+    // Retryable contention ONLY (P2002 unique race / P2034 serialization
+    // conflict) maps to 409 "try again". Everything else — a real DB outage,
+    // a bug — is NOT retryable-by-the-user: log it and 500 per the
+    // surrounding routes' conventions instead of telling the VA to retry
+    // into an outage. Either way the tx rolled back: nothing was consumed.
+    if (isRetryablePrismaError(e)) {
+      return NextResponse.json(
+        { error: "That assignment changed, please try again" },
+        { status: 409 },
+      );
+    }
+    console.error("[va-invite-accept] unexpected failure:", e);
     return NextResponse.json(
-      { error: "That assignment changed, please try again" },
-      { status: 409 },
+      { error: "Something went wrong accepting this invite" },
+      { status: 500 },
     );
   }
 

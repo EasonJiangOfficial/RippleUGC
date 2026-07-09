@@ -45,8 +45,14 @@ export interface OpsWarmupTaskInput {
   scheduledPost: { userId: string };
 }
 
-export interface OpsMissedTaskInput {
-  scheduledPost: { userId: string };
+/**
+ * Per-creator all-time MISSED total, COUNTED IN THE DB by the route (one
+ * prisma.count per roster creator) — historical MISSED rows are never fetched
+ * into JS.
+ */
+export interface OpsMissedCountInput {
+  userId: string;
+  count: number;
 }
 
 export interface OpsCampaignInput {
@@ -72,8 +78,8 @@ export interface OpsPanelInput {
   upcomingPosts: OpsScheduledPostInput[];
   /** Warmup tasks whose window starts today (UTC day — see route TODO). */
   todayTasks: OpsWarmupTaskInput[];
-  /** All-time MISSED warmup tasks for the roster. */
-  missedTasks: OpsMissedTaskInput[];
+  /** Per-creator all-time MISSED totals (DB-counted; ≤1 entry per creator). */
+  missedCounts: OpsMissedCountInput[];
   /** Active (non-archived) campaigns owned by the roster. */
   campaigns: OpsCampaignInput[];
 }
@@ -159,11 +165,11 @@ export function buildOpsRows(input: OpsPanelInput): OpsCreatorRow[] {
     todayTasksByCreator.set(task.scheduledPost.userId, [...list, task]);
   }
 
-  const missedByCreator = new Map<string, number>();
-  for (const task of input.missedTasks) {
-    const id = task.scheduledPost.userId;
-    missedByCreator.set(id, (missedByCreator.get(id) ?? 0) + 1);
-  }
+  // Foreign/ghost userIds are dropped implicitly: rows are built by mapping
+  // over `creators`, so an entry for a non-roster user never surfaces.
+  const missedByCreator = new Map<string, number>(
+    input.missedCounts.map((entry) => [entry.userId, entry.count]),
+  );
 
   const campaignsByCreator = new Map<string, OpsCampaignInput[]>();
   for (const campaign of input.campaigns) {

@@ -104,6 +104,74 @@ describe("middleware — VA-invite accept surface, EXISTING VA (second invite)",
   });
 });
 
+describe("middleware — VA-invite accept surface, EDITOR staff invited as VA (round-3 MED fix)", () => {
+  // An EDITOR/HEAD_EDITOR staffer invited as a VA hits the accept surface
+  // OUTSIDE /editor|/api/editor — without the exemption the editor
+  // confinement redirects the page to /editor and 403s the accept POST,
+  // making the invite un-acceptable for editor staff.
+  const EDITOR_TOKEN = {
+    role: "CREATOR",
+    teamMemberships: [{ role: "EDITOR", orgType: "BRAND" }],
+  };
+  const HEAD_EDITOR_TOKEN = {
+    role: "CREATOR",
+    teamMemberships: [{ role: "HEAD_EDITOR", orgType: "BRAND" }],
+  };
+
+  for (const [label, token] of [
+    ["EDITOR", EDITOR_TOKEN],
+    ["HEAD_EDITOR", HEAD_EDITOR_TOKEN],
+  ] as const) {
+    it(`lets a logged-in ${label} open the /va-invite/[token] landing page (no /editor bounce)`, async () => {
+      mockGetToken.mockResolvedValue(token);
+      const res = await middleware(reqFor("/va-invite/rawTok123"));
+      expect(res.headers.get("location")).toBeNull();
+      expect(res.status).toBe(200);
+    });
+
+    it(`lets a logged-in ${label} GET the invite details API`, async () => {
+      mockGetToken.mockResolvedValue(token);
+      const res = await middleware(reqFor("/api/ultra/va-invites/rawTok123"));
+      expect(res.status).toBe(200);
+    });
+
+    it(`lets a logged-in ${label} POST the accept API`, async () => {
+      mockGetToken.mockResolvedValue(token);
+      const res = await middleware(
+        reqFor("/api/ultra/va-invites/rawTok123/accept", "POST"),
+      );
+      expect(res.status).toBe(200);
+    });
+  }
+
+  it("keeps an EDITOR confined everywhere else (unrelated API still 403)", async () => {
+    mockGetToken.mockResolvedValue(EDITOR_TOKEN);
+    const res = await middleware(reqFor("/api/campaigns", "GET"));
+    expect(res.status).toBe(403);
+  });
+
+  it("keeps an EDITOR confined off unrelated pages (redirected to /editor)", async () => {
+    mockGetToken.mockResolvedValue(EDITOR_TOKEN);
+    const res = await middleware(reqFor("/dashboard"));
+    expect(res.status).toBe(307);
+    expect(res.headers.get("location") ?? "").toContain("/editor");
+  });
+
+  it("keeps the creator-facing collection root CONFINED for an EDITOR (POST create)", async () => {
+    mockGetToken.mockResolvedValue(EDITOR_TOKEN);
+    const res = await middleware(reqFor("/api/ultra/va-invites", "POST"));
+    expect(res.status).toBe(403);
+  });
+
+  it("does NOT exempt deeper sub-paths for an EDITOR (single token segment only)", async () => {
+    mockGetToken.mockResolvedValue(EDITOR_TOKEN);
+    const res = await middleware(
+      reqFor("/api/ultra/va-invites/rawTok123/accept/extra", "POST"),
+    );
+    expect(res.status).toBe(403);
+  });
+});
+
 describe("middleware — VA-invite accept surface, NON-VA callers pass untouched", () => {
   it("anonymous GET of the landing page is not redirected (page handles sign-in)", async () => {
     mockGetToken.mockResolvedValue(null);

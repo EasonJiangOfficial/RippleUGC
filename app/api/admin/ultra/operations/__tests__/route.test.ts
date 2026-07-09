@@ -17,6 +17,7 @@ const userFindMany = vi.hoisted(() => vi.fn());
 const vaAssignmentFindMany = vi.hoisted(() => vi.fn());
 const scheduledPostFindMany = vi.hoisted(() => vi.fn());
 const vaWarmupTaskFindMany = vi.hoisted(() => vi.fn());
+const vaWarmupTaskCount = vi.hoisted(() => vi.fn());
 const campaignFindMany = vi.hoisted(() => vi.fn());
 const vaProfileFindMany = vi.hoisted(() => vi.fn());
 
@@ -25,7 +26,10 @@ vi.mock("@/lib/prisma", () => ({
     user: { findMany: (...a: unknown[]) => userFindMany(...a) },
     vaAssignment: { findMany: (...a: unknown[]) => vaAssignmentFindMany(...a) },
     scheduledPost: { findMany: (...a: unknown[]) => scheduledPostFindMany(...a) },
-    vaWarmupTask: { findMany: (...a: unknown[]) => vaWarmupTaskFindMany(...a) },
+    vaWarmupTask: {
+      findMany: (...a: unknown[]) => vaWarmupTaskFindMany(...a),
+      count: (...a: unknown[]) => vaWarmupTaskCount(...a),
+    },
     campaign: { findMany: (...a: unknown[]) => campaignFindMany(...a) },
     vaProfile: { findMany: (...a: unknown[]) => vaProfileFindMany(...a) },
   },
@@ -43,6 +47,7 @@ function emptyData() {
   vaAssignmentFindMany.mockResolvedValue([]);
   scheduledPostFindMany.mockResolvedValue([]);
   vaWarmupTaskFindMany.mockResolvedValue([]);
+  vaWarmupTaskCount.mockResolvedValue(0);
   campaignFindMany.mockResolvedValue([]);
   vaProfileFindMany.mockResolvedValue([]);
 }
@@ -88,6 +93,7 @@ describe("empty roster", () => {
     expect(vaAssignmentFindMany).not.toHaveBeenCalled();
     expect(scheduledPostFindMany).not.toHaveBeenCalled();
     expect(vaWarmupTaskFindMany).not.toHaveBeenCalled();
+    expect(vaWarmupTaskCount).not.toHaveBeenCalled();
     expect(campaignFindMany).not.toHaveBeenCalled();
     expect(vaProfileFindMany).not.toHaveBeenCalled();
   });
@@ -121,24 +127,17 @@ describe("query scoping + response shape", () => {
         campaignId: "camp-1",
       },
     ]);
-    // First vaWarmupTask call = today's window, second = all-time MISSED.
-    vaWarmupTaskFindMany.mockImplementation((args: unknown) => {
-      const where = (args as { where: { status?: string } }).where;
-      if (where.status === "MISSED") {
-        return Promise.resolve([
-          { scheduledPost: { userId: "creator-1" } },
-          { scheduledPost: { userId: "creator-1" } },
-        ]);
-      }
-      return Promise.resolve([
-        {
-          kind: "PRE",
-          status: "DONE",
-          windowStart: new Date("2026-07-08T14:50:00.000Z"),
-          scheduledPost: { userId: "creator-1" },
-        },
-      ]);
-    });
+    // findMany serves today's window only; the all-time MISSED total is a
+    // per-creator DB count (round-3 LOW (d) — no row fetch).
+    vaWarmupTaskFindMany.mockResolvedValue([
+      {
+        kind: "PRE",
+        status: "DONE",
+        windowStart: new Date("2026-07-08T14:50:00.000Z"),
+        scheduledPost: { userId: "creator-1" },
+      },
+    ]);
+    vaWarmupTaskCount.mockResolvedValue(2);
     campaignFindMany.mockResolvedValue([
       {
         id: "camp-1",
@@ -191,30 +190,30 @@ describe("query scoping + response shape", () => {
       select: { userId: true, scheduledAt: true, campaignId: true },
     });
 
-    // Today window: [utc start, utc start + 24h), roster-scoped.
-    const todayCall = vaWarmupTaskFindMany.mock.calls.find(
-      (c) => !(c[0] as { where: { status?: string } }).where.status,
-    )![0] as {
+    // Today window: [utc start, utc start + 24h), roster-scoped. findMany is
+    // now the ONLY vaWarmupTask row fetch (misses are DB-counted).
+    expect(vaWarmupTaskFindMany).toHaveBeenCalledTimes(1);
+    const todayCall = vaWarmupTaskFindMany.mock.calls[0][0] as {
       where: {
+        status?: string;
         scheduledPost: { userId: { in: string[] } };
         windowStart: { gte: Date; lt: Date };
       };
     };
+    expect(todayCall.where.status).toBeUndefined();
     expect(todayCall.where.scheduledPost.userId.in).toEqual(["creator-1"]);
     const { gte, lt } = todayCall.where.windowStart;
     expect(gte.toISOString()).toMatch(/T00:00:00\.000Z$/);
     expect(lt.getTime() - gte.getTime()).toBe(24 * 60 * 60 * 1000);
 
-    // Missed query: status MISSED + roster-scoped (all-time, no window).
-    const missedCall = vaWarmupTaskFindMany.mock.calls.find(
-      (c) => (c[0] as { where: { status?: string } }).where.status === "MISSED",
-    )![0];
-    expect(missedCall).toEqual({
+    // Missed total: a DB COUNT per roster creator — status MISSED, scoped to
+    // exactly that creator, no select (no rows fetched).
+    expect(vaWarmupTaskCount).toHaveBeenCalledTimes(1);
+    expect(vaWarmupTaskCount).toHaveBeenCalledWith({
       where: {
         status: "MISSED",
-        scheduledPost: { userId: { in: ["creator-1"] } },
+        scheduledPost: { userId: "creator-1" },
       },
-      select: { scheduledPost: { select: { userId: true } } },
     });
 
     // Campaigns: active only (archivedAt null), with the folder columns.
@@ -318,19 +317,17 @@ describe("query scoping + response shape", () => {
       CREATOR,
       { id: "creator-2", name: null, email: "bob@x.com" },
     ]);
-    vaWarmupTaskFindMany.mockImplementation((args: unknown) => {
-      const where = (args as { where: { status?: string } }).where;
-      if (where.status === "MISSED") {
-        return Promise.resolve([
-          { scheduledPost: { userId: "creator-2" } },
-          { scheduledPost: { userId: "creator-2" } },
-          { scheduledPost: { userId: "creator-2" } },
-        ]);
-      }
-      return Promise.resolve([]);
+    vaWarmupTaskCount.mockImplementation((args: unknown) => {
+      const where = (args as { where: { scheduledPost: { userId: string } } })
+        .where;
+      return Promise.resolve(
+        where.scheduledPost.userId === "creator-2" ? 3 : 0,
+      );
     });
     const res = await GET();
     const body = await res.json();
+    // One count per roster creator, each pinned to a single creator id.
+    expect(vaWarmupTaskCount).toHaveBeenCalledTimes(2);
     const rowA = body.creators.find(
       (r: { creatorId: string }) => r.creatorId === "creator-1",
     );

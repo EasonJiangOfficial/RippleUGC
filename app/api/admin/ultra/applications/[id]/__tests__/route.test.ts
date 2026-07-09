@@ -104,7 +104,7 @@ describe("PATCH /api/admin/ultra/applications/[id]", () => {
     expect(sendEmailMock).toHaveBeenCalledTimes(1);
   });
 
-  it("claims the decision via compare-and-set on PENDING status", async () => {
+  it("approve claims via compare-and-set from BOTH pre-decision statuses (PENDING + WAITLISTED)", async () => {
     await PATCH(makeReq({ action: "approve" }), {
       params: Promise.resolve({ id: "app-1" }),
     });
@@ -112,7 +112,35 @@ describe("PATCH /api/admin/ultra/applications/[id]", () => {
     const call = txMock.ultraApplication.updateMany.mock.calls[0][0] as {
       where: Record<string, unknown>;
     };
-    expect(call.where).toMatchObject({ id: "app-1", status: "PENDING" });
+    // Decided statuses (APPROVED/REJECTED) must NOT be claimable — the claim
+    // enumerates exactly the two pre-decision statuses.
+    expect(call.where).toEqual({
+      id: "app-1",
+      status: { in: ["PENDING", "WAITLISTED"] },
+    });
+  });
+
+  it("reject claims from BOTH pre-decision statuses too", async () => {
+    await PATCH(makeReq({ action: "reject" }), {
+      params: Promise.resolve({ id: "app-1" }),
+    });
+    const call = txMock.ultraApplication.updateMany.mock.calls[0][0] as {
+      where: Record<string, unknown>;
+    };
+    expect(call.where).toEqual({
+      id: "app-1",
+      status: { in: ["PENDING", "WAITLISTED"] },
+    });
+  });
+
+  it("waitlist claims from PENDING ONLY (waitlisting a waitlisted app can never match)", async () => {
+    await PATCH(makeReq({ action: "waitlist" }), {
+      params: Promise.resolve({ id: "app-1" }),
+    });
+    const call = txMock.ultraApplication.updateMany.mock.calls[0][0] as {
+      where: Record<string, unknown>;
+    };
+    expect(call.where).toEqual({ id: "app-1", status: { in: ["PENDING"] } });
   });
 
   it("rejects brand org applicants with 400", async () => {
@@ -135,6 +163,148 @@ describe("PATCH /api/admin/ultra/applications/[id]", () => {
     expect(res.status).toBe(200);
     expect(txMock.user.update).not.toHaveBeenCalled();
     expect(sendEmailMock).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("PATCH — WAITLISTED applications stay decidable (round-3 HIGH fix)", () => {
+  // The apply route creates qualified applicants directly at WAITLISTED and
+  // the admin Waitlist button parks apps there. This PATCH is the ONLY
+  // plan:"ULTRA" write path — WAITLISTED must never be terminal.
+  const waitlistedApp = { ...baseApp, status: "WAITLISTED" };
+
+  it("WAITLISTED → approve succeeds: claim matches, plan flips, reviewedAt + reviewer stamped", async () => {
+    findUniqueMock.mockResolvedValueOnce(waitlistedApp);
+    // count:1 — the { in: [PENDING, WAITLISTED] } claim matches the row.
+    txMock.ultraApplication.updateMany.mockResolvedValueOnce({ count: 1 });
+
+    const res = await PATCH(makeReq({ action: "approve" }), {
+      params: Promise.resolve({ id: "app-1" }),
+    });
+
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ ok: true, status: "APPROVED" });
+    const call = txMock.ultraApplication.updateMany.mock.calls[0][0] as {
+      where: Record<string, unknown>;
+      data: Record<string, unknown>;
+    };
+    expect(call.where).toEqual({
+      id: "app-1",
+      status: { in: ["PENDING", "WAITLISTED"] },
+    });
+    expect(call.data).toMatchObject({
+      status: "APPROVED",
+      reviewedAt: expect.any(Date),
+      reviewedByAdminId: "admin-1",
+    });
+    // The winning claim flips the plan exactly like a PENDING approve.
+    expect(txMock.user.update).toHaveBeenCalledTimes(1);
+    expect(txMock.user.update).toHaveBeenCalledWith({
+      where: { id: "u-creator" },
+      data: { plan: "ULTRA", trialDecisionMade: true },
+      select: { stripeCustomerId: true, stripeSubscriptionId: true },
+    });
+    expect(cancelLegacyMock).toHaveBeenCalledTimes(1);
+    expect(sendEmailMock).toHaveBeenCalledTimes(1);
+    expect(sendEmailMock).toHaveBeenCalledWith(
+      expect.objectContaining({ decision: "APPROVED" }),
+    );
+  });
+
+  it("WAITLISTED → reject succeeds: reviewedAt stamped, NO plan flip, decision email sent", async () => {
+    findUniqueMock.mockResolvedValueOnce(waitlistedApp);
+    txMock.ultraApplication.updateMany.mockResolvedValueOnce({ count: 1 });
+
+    const res = await PATCH(makeReq({ action: "reject" }), {
+      params: Promise.resolve({ id: "app-1" }),
+    });
+
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ ok: true, status: "REJECTED" });
+    const call = txMock.ultraApplication.updateMany.mock.calls[0][0] as {
+      data: Record<string, unknown>;
+    };
+    expect(call.data).toMatchObject({
+      status: "REJECTED",
+      reviewedAt: expect.any(Date),
+      reviewedByAdminId: "admin-1",
+    });
+    expect(txMock.user.update).not.toHaveBeenCalled();
+    expect(cancelLegacyMock).not.toHaveBeenCalled();
+    expect(sendEmailMock).toHaveBeenCalledTimes(1);
+    expect(sendEmailMock).toHaveBeenCalledWith(
+      expect.objectContaining({ decision: "REJECTED" }),
+    );
+  });
+
+  it("APPROVED → approve is still 409 (decided rows can't match the claim) and writes NOTHING else", async () => {
+    findUniqueMock.mockResolvedValueOnce({ ...baseApp, status: "APPROVED" });
+    // Decided row: the pre-decision-status claim matches 0 rows.
+    txMock.ultraApplication.updateMany.mockResolvedValueOnce({ count: 0 });
+
+    const res = await PATCH(makeReq({ action: "approve" }), {
+      params: Promise.resolve({ id: "app-1" }),
+    });
+
+    expect(res.status).toBe(409);
+    expect(txMock.user.update).not.toHaveBeenCalled();
+    expect(cancelLegacyMock).not.toHaveBeenCalled();
+    expect(userUpdateManyMock).not.toHaveBeenCalled();
+    expect(sendEmailMock).not.toHaveBeenCalled();
+    expect(recordAlertMock).not.toHaveBeenCalled();
+    expect(notifyAdminsMock).not.toHaveBeenCalled();
+  });
+
+  it("REJECTED → reject is still 409 and writes NOTHING else", async () => {
+    findUniqueMock.mockResolvedValueOnce({ ...baseApp, status: "REJECTED" });
+    txMock.ultraApplication.updateMany.mockResolvedValueOnce({ count: 0 });
+
+    const res = await PATCH(makeReq({ action: "reject" }), {
+      params: Promise.resolve({ id: "app-1" }),
+    });
+
+    expect(res.status).toBe(409);
+    expect(txMock.user.update).not.toHaveBeenCalled();
+    expect(sendEmailMock).not.toHaveBeenCalled();
+  });
+
+  it("WAITLISTED → waitlist is a 409 no-op (PENDING-only claim finds count 0) with no email", async () => {
+    findUniqueMock.mockResolvedValueOnce(waitlistedApp);
+    // The waitlist claim is PENDING-only, so a WAITLISTED row matches 0.
+    txMock.ultraApplication.updateMany.mockResolvedValueOnce({ count: 0 });
+
+    const res = await PATCH(makeReq({ action: "waitlist" }), {
+      params: Promise.resolve({ id: "app-1" }),
+    });
+
+    expect(res.status).toBe(409);
+    const call = txMock.ultraApplication.updateMany.mock.calls[0][0] as {
+      where: Record<string, unknown>;
+    };
+    expect(call.where).toEqual({ id: "app-1", status: { in: ["PENDING"] } });
+    expect(txMock.user.update).not.toHaveBeenCalled();
+    expect(cancelLegacyMock).not.toHaveBeenCalled();
+    expect(sendEmailMock).not.toHaveBeenCalled();
+  });
+
+  it("double-approve race on a WAITLISTED app: loser (count 0) → 409, cancel + email run EXACTLY once", async () => {
+    findUniqueMock.mockResolvedValue(waitlistedApp);
+    txMock.ultraApplication.updateMany
+      .mockResolvedValueOnce({ count: 1 })
+      .mockResolvedValueOnce({ count: 0 });
+
+    const first = await PATCH(makeReq({ action: "approve" }), {
+      params: Promise.resolve({ id: "app-1" }),
+    });
+    const second = await PATCH(makeReq({ action: "approve" }), {
+      params: Promise.resolve({ id: "app-1" }),
+    });
+
+    expect(first.status).toBe(200);
+    expect(second.status).toBe(409);
+    expect(txMock.user.update).toHaveBeenCalledTimes(1);
+    expect(cancelLegacyMock).toHaveBeenCalledTimes(1);
+    expect(sendEmailMock).toHaveBeenCalledTimes(1);
+    findUniqueMock.mockResolvedValue(baseApp);
   });
 });
 

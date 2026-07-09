@@ -152,8 +152,10 @@ export function AdminUltraOpsPanel() {
                     className="h-3.5 w-3.5 text-amber-500 dark:text-amber-400"
                     aria-hidden
                   />
-                  {row.warnings.map((warning) => (
-                    <Badge key={warning} variant="warning">
+                  {/* Key includes the index: two same-named campaigns emit
+                      IDENTICAL warning strings, so the string alone collides. */}
+                  {row.warnings.map((warning, i) => (
+                    <Badge key={`${i}-${warning}`} variant="warning">
                       {warning}
                     </Badge>
                   ))}

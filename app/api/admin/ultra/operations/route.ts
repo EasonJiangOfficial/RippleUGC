@@ -42,7 +42,7 @@ export async function GET(): Promise<NextResponse> {
 
   const creatorIds = creators.map((c) => c.id);
 
-  const [assignments, upcomingPosts, todayTasks, missedTasks, campaigns] =
+  const [assignments, upcomingPosts, todayTasks, missedCounts, campaigns] =
     await Promise.all([
       prisma.vaAssignment.findMany({
         where: { creatorUserId: { in: creatorIds } },
@@ -74,14 +74,23 @@ export async function GET(): Promise<NextResponse> {
           scheduledPost: { select: { userId: true } },
         },
       }),
-      // All-time MISSED count — cheap via the [status, windowEnd] index.
-      prisma.vaWarmupTask.findMany({
-        where: {
-          status: "MISSED",
-          scheduledPost: { userId: { in: creatorIds } },
-        },
-        select: { scheduledPost: { select: { userId: true } } },
-      }),
+      // All-time MISSED count per creator — COUNTED IN THE DB (one cheap
+      // indexed count per roster creator via the [status, windowEnd] index),
+      // never by fetching every historical MISSED row into JS. groupBy can't
+      // reach the relation's userId (VaWarmupTask has no creator column), so
+      // a per-creator prisma.count is the roster-bounded equivalent — the
+      // Ultra roster is pilot-small, and this stays O(roster), not O(rows).
+      Promise.all(
+        creatorIds.map(async (creatorId) => ({
+          userId: creatorId,
+          count: await prisma.vaWarmupTask.count({
+            where: {
+              status: "MISSED",
+              scheduledPost: { userId: creatorId },
+            },
+          }),
+        })),
+      ),
       prisma.campaign.findMany({
         where: { userId: { in: creatorIds }, archivedAt: null },
         select: {
@@ -114,7 +123,7 @@ export async function GET(): Promise<NextResponse> {
     vaProfileVaIds: vaProfiles.map((p) => p.vaUserId),
     upcomingPosts,
     todayTasks,
-    missedTasks,
+    missedCounts,
     campaigns,
   });
 

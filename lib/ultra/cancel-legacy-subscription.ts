@@ -92,6 +92,15 @@ export async function cancelLegacyStripeSubscription(
         };
       }
 
+      // Already canceled in Stripe (e.g. the webhook or a manual dashboard
+      // cancel beat us): calling `cancel` again THROWS, which would surface a
+      // false "cancel it manually" ERROR alert for a sub that is already
+      // dead. Treat it as success and return the id so the caller's guarded
+      // cleanup clears the stale billing pointer.
+      if (subscription.status === "canceled") {
+        return { ok: true, canceled: [stripeSubscriptionId] };
+      }
+
       // `subscriptions.del` does not exist in stripe v20 — `cancel` with
       // prorate:false is the proven in-repo call (lib/plan.ts:545).
       await stripe.subscriptions.cancel(stripeSubscriptionId, {
@@ -102,19 +111,35 @@ export async function cancelLegacyStripeSubscription(
 
     // Stored id is null or the ADMIN_OVERRIDE sentinel ("admin-override",
     // lib/plan.ts) — not a real `sub_` id. The customer record may still hold
-    // an active legacy plan subscription (e.g. an operator-granted user who
-    // previously paid), so fall back to listing active subs and cancel ONLY
-    // the ones on a known legacy PRO/MAX price — never the new Ultra sub and
-    // never the VA-warmup add-on.
+    // a live legacy plan subscription (e.g. an operator-granted user who
+    // previously paid), so fall back to listing the customer's subs and
+    // cancel ONLY the ones on a known legacy PRO/MAX price — never the new
+    // Ultra sub and never the VA-warmup add-on.
     if (!stripeCustomerId) return { ok: true, canceled: [] };
 
+    // status:"all" + explicit still-billable filter, NOT status:"active": a
+    // past_due / unpaid / trialing legacy sub still invoices (or will) and
+    // would survive an active-only sweep, leaving the creator double-billed.
+    // Stripe list semantics (SDK v20 SubscriptionListParams.status): "all"
+    // returns every status; we then keep exactly the states that can still
+    // bill. Terminal states (canceled, incomplete_expired) and never-started
+    // ones (incomplete, paused) are excluded — canceling a canceled sub
+    // throws.
+    const CANCELABLE_STATUSES = [
+      "active",
+      "past_due",
+      "trialing",
+      "unpaid",
+    ] as const;
     const subs = await stripe.subscriptions.list({
       customer: stripeCustomerId,
-      status: "active",
+      status: "all",
       limit: 10,
     });
-    const legacyPlanSubs = subs.data.filter((sub) =>
-      isLegacyPlanPriceId(sub.items?.data?.[0]?.price?.id ?? null),
+    const legacyPlanSubs = subs.data.filter(
+      (sub) =>
+        (CANCELABLE_STATUSES as readonly string[]).includes(sub.status) &&
+        isLegacyPlanPriceId(sub.items?.data?.[0]?.price?.id ?? null),
     );
     await Promise.all(
       legacyPlanSubs.map((sub) =>

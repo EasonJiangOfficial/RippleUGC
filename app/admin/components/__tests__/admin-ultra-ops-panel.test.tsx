@@ -113,4 +113,33 @@ describe("AdminUltraOpsPanel", () => {
       expect(screen.getByRole("alert")).toHaveTextContent("Forbidden");
     });
   });
+
+  it("renders IDENTICAL warnings (same-named campaigns) as separate badges without a React key collision", async () => {
+    // Two campaigns both named "Summer" both missing the READY folder emit
+    // the exact same warning string — key={warning} alone would collide
+    // (round-3 LOW (d)). React reports duplicate keys via console.error.
+    const consoleErrorSpy = vi
+      .spyOn(console, "error")
+      .mockImplementation(() => {});
+    const dupWarning = "Summer: READY folder not configured";
+    fetchMock.mockResolvedValue(
+      jsonResponse({
+        generatedAt: new Date().toISOString(),
+        creators: [{ ...ROW, warnings: [dupWarning, dupWarning] }],
+      }),
+    );
+
+    render(<AdminUltraOpsPanel />);
+
+    await waitFor(() => {
+      expect(screen.getAllByText(dupWarning)).toHaveLength(2);
+    });
+    const keyCollisions = consoleErrorSpy.mock.calls.filter((args) =>
+      args.some(
+        (a) => typeof a === "string" && a.includes("same key"),
+      ),
+    );
+    expect(keyCollisions).toEqual([]);
+    consoleErrorSpy.mockRestore();
+  });
 });

@@ -20,6 +20,7 @@ const userFindMany = vi.hoisted(() => vi.fn());
 const vaAssignmentFindMany = vi.hoisted(() => vi.fn());
 const scheduledPostFindMany = vi.hoisted(() => vi.fn());
 const vaWarmupTaskFindMany = vi.hoisted(() => vi.fn());
+const vaWarmupTaskCount = vi.hoisted(() => vi.fn());
 const campaignFindMany = vi.hoisted(() => vi.fn());
 const vaProfileFindMany = vi.hoisted(() => vi.fn());
 
@@ -28,7 +29,10 @@ vi.mock("@/lib/prisma", () => ({
     user: { findMany: (...a: unknown[]) => userFindMany(...a) },
     vaAssignment: { findMany: (...a: unknown[]) => vaAssignmentFindMany(...a) },
     scheduledPost: { findMany: (...a: unknown[]) => scheduledPostFindMany(...a) },
-    vaWarmupTask: { findMany: (...a: unknown[]) => vaWarmupTaskFindMany(...a) },
+    vaWarmupTask: {
+      findMany: (...a: unknown[]) => vaWarmupTaskFindMany(...a),
+      count: (...a: unknown[]) => vaWarmupTaskCount(...a),
+    },
     campaign: { findMany: (...a: unknown[]) => campaignFindMany(...a) },
     vaProfile: { findMany: (...a: unknown[]) => vaProfileFindMany(...a) },
   },
@@ -41,6 +45,7 @@ const ALL_QUERY_MOCKS = [
   vaAssignmentFindMany,
   scheduledPostFindMany,
   vaWarmupTaskFindMany,
+  vaWarmupTaskCount,
   campaignFindMany,
   vaProfileFindMany,
 ];
@@ -52,6 +57,7 @@ beforeEach(() => {
   vaAssignmentFindMany.mockResolvedValue([]);
   scheduledPostFindMany.mockResolvedValue([]);
   vaWarmupTaskFindMany.mockResolvedValue([]);
+  vaWarmupTaskCount.mockResolvedValue(0);
   campaignFindMany.mockResolvedValue([]);
   vaProfileFindMany.mockResolvedValue([]);
 });
@@ -113,13 +119,30 @@ describe("roster + query scoping (IDOR surface)", () => {
         where: { userId: { in: ids }, archivedAt: null },
       }),
     );
-    // Both vaWarmupTask queries (today window + all-time MISSED) are scoped.
-    expect(vaWarmupTaskFindMany).toHaveBeenCalledTimes(2);
-    for (const call of vaWarmupTaskFindMany.mock.calls) {
-      const where = (
-        call[0] as { where: { scheduledPost: { userId: { in: string[] } } } }
-      ).where;
-      expect(where.scheduledPost.userId.in).toEqual(ids);
+    // The today-window row query is roster-scoped…
+    expect(vaWarmupTaskFindMany).toHaveBeenCalledTimes(1);
+    const todayWhere = (
+      vaWarmupTaskFindMany.mock.calls[0][0] as {
+        where: { scheduledPost: { userId: { in: string[] } } };
+      }
+    ).where;
+    expect(todayWhere.scheduledPost.userId.in).toEqual(ids);
+    // …and the all-time MISSED total is ONE DB count per roster creator,
+    // each pinned to a single roster id (never an unscoped count).
+    expect(vaWarmupTaskCount).toHaveBeenCalledTimes(ids.length);
+    const countedIds = vaWarmupTaskCount.mock.calls.map(
+      (call) =>
+        (
+          call[0] as {
+            where: { status: string; scheduledPost: { userId: string } };
+          }
+        ).where.scheduledPost.userId,
+    );
+    expect(countedIds.sort()).toEqual([...ids].sort());
+    for (const call of vaWarmupTaskCount.mock.calls) {
+      expect(
+        (call[0] as { where: { status: string } }).where.status,
+      ).toBe("MISSED");
     }
   });
 
@@ -138,20 +161,17 @@ describe("roster + query scoping (IDOR surface)", () => {
         campaignId: "camp-a",
       },
     ]);
-    vaWarmupTaskFindMany.mockImplementation((args: unknown) => {
-      const where = (args as { where: { status?: string } }).where;
-      if (where.status === "MISSED") {
-        return Promise.resolve([{ scheduledPost: { userId: "u-foreign" } }]);
-      }
-      return Promise.resolve([
-        {
-          kind: "PRE",
-          status: "PENDING",
-          windowStart: new Date("2026-07-08T11:40:00.000Z"),
-          scheduledPost: { userId: "u-foreign" },
-        },
-      ]);
-    });
+    // Today-window rows leak a foreign user; the per-creator MISSED counts
+    // are pinned to roster ids by construction (count where userId = <id>),
+    // so the leak surface is the row query only.
+    vaWarmupTaskFindMany.mockResolvedValue([
+      {
+        kind: "PRE",
+        status: "PENDING",
+        windowStart: new Date("2026-07-08T11:40:00.000Z"),
+        scheduledPost: { userId: "u-foreign" },
+      },
+    ]);
     campaignFindMany.mockResolvedValue([
       {
         id: "camp-foreign",
@@ -222,6 +242,7 @@ describe("roster + query scoping (IDOR surface)", () => {
     expect(vaAssignmentFindMany).not.toHaveBeenCalled();
     expect(scheduledPostFindMany).not.toHaveBeenCalled();
     expect(vaWarmupTaskFindMany).not.toHaveBeenCalled();
+    expect(vaWarmupTaskCount).not.toHaveBeenCalled();
     expect(campaignFindMany).not.toHaveBeenCalled();
     expect(vaProfileFindMany).not.toHaveBeenCalled();
   });

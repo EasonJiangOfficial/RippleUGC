@@ -27,7 +27,7 @@ function baseInput(overrides: Partial<OpsPanelInput> = {}): OpsPanelInput {
     vaProfileVaIds: [],
     upcomingPosts: [],
     todayTasks: [],
-    missedTasks: [],
+    missedCounts: [],
     campaigns: [],
     ...overrides,
   };
@@ -259,14 +259,13 @@ describe("buildOpsRows — next post / today tasks / missed count", () => {
     ]);
   });
 
-  it("counts MISSED per creator — other creators' misses are excluded", () => {
+  it("maps the DB-counted MISSED totals per creator — other creators' counts are excluded", () => {
     const rows = buildOpsRows(
       baseInput({
         creators: [CREATOR_A, CREATOR_B],
-        missedTasks: [
-          { scheduledPost: { userId: CREATOR_A.id } },
-          { scheduledPost: { userId: CREATOR_A.id } },
-          { scheduledPost: { userId: CREATOR_B.id } },
+        missedCounts: [
+          { userId: CREATOR_A.id, count: 2 },
+          { userId: CREATOR_B.id, count: 1 },
         ],
       }),
     );
@@ -274,11 +273,21 @@ describe("buildOpsRows — next post / today tasks / missed count", () => {
     expect(rows.find((r) => r.creatorId === CREATOR_B.id)!.missedCount).toBe(1);
   });
 
+  it("defaults missedCount to 0 for a creator with no count entry", () => {
+    const rows = buildOpsRows(
+      baseInput({
+        creators: [CREATOR_A, CREATOR_B],
+        missedCounts: [{ userId: CREATOR_A.id, count: 5 }],
+      }),
+    );
+    expect(rows.find((r) => r.creatorId === CREATOR_B.id)!.missedCount).toBe(0);
+  });
+
   it("returns an empty list for an empty roster and does not invent rows", () => {
     const rows = buildOpsRows(
       baseInput({
         creators: [],
-        missedTasks: [{ scheduledPost: { userId: "ghost" } }],
+        missedCounts: [{ userId: "ghost", count: 7 }],
       }),
     );
     expect(rows).toEqual([]);
