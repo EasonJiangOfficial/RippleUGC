@@ -99,6 +99,15 @@ export interface InspoStore {
    * simulates a provider/DB resolution outage (delete-blocking guard tests).
    */
   publicCreatorUpsertThrowsFor: Set<string>;
+  /** Counts connectedAccount.findMany calls (see onConnectedAccountFindMany). */
+  connectedAccountFindManyCalls: number;
+  /**
+   * Invoked at the START of every connectedAccount.findMany with the 1-based
+   * call number — lets tests mutate the store BETWEEN the sync's snapshot
+   * read (call 1) and its fresh re-verify read (call 2) to simulate an
+   * account being moved mid-run (reconcile-vs-move race tests).
+   */
+  onConnectedAccountFindMany: ((call: number) => void) | null;
 }
 
 const singleton: InspoStore = {
@@ -112,6 +121,8 @@ const singleton: InspoStore = {
   seq: 0,
   campaignFindManyThrowsForBrand: null,
   publicCreatorUpsertThrowsFor: new Set(),
+  connectedAccountFindManyCalls: 0,
+  onConnectedAccountFindMany: null,
 };
 
 export function getStore(): InspoStore {
@@ -129,6 +140,8 @@ export function resetStore(store: InspoStore = singleton): void {
   store.seq = 0;
   store.campaignFindManyThrowsForBrand = null;
   store.publicCreatorUpsertThrowsFor.clear();
+  store.connectedAccountFindManyCalls = 0;
+  store.onConnectedAccountFindMany = null;
 }
 
 // ─── Target identity (mirrors lib/refresh/targets.ts) ─────────────────────
@@ -139,8 +152,10 @@ function dedupKeyFor(platform: string, username: string): string {
 }
 
 /**
- * Mirrors ensurePublicCreatorTarget: upsert by dedupKey; an existing target
- * is REPOINTED to the given PublicCreator row (`update: { publicCreatorId }`).
+ * Mirrors ensurePublicCreatorTarget: upsert by dedupKey — NON-REPOINTING. An
+ * existing target keeps its current PublicCreator row (production writes
+ * nothing on the conflict arm); only a genuinely-new dedupKey creates a
+ * target with the caller's row.
  */
 function ensureTarget(
   store: InspoStore,
@@ -150,10 +165,7 @@ function ensureTarget(
 ): StoreRefreshTarget {
   const key = dedupKeyFor(platform, username);
   const existing = store.refreshTargets.get(key);
-  if (existing) {
-    existing.publicCreatorId = publicCreatorId;
-    return existing;
-  }
+  if (existing) return existing;
   const rec: StoreRefreshTarget = { id: `rt-${++store.seq}`, publicCreatorId };
   store.refreshTargets.set(key, rec);
   return rec;
@@ -403,6 +415,8 @@ export function createPrismaMock(store: InspoStore) {
     },
     connectedAccount: {
       findMany: async ({ where, select }: any = {}) => {
+        store.connectedAccountFindManyCalls += 1;
+        store.onConnectedAccountFindMany?.(store.connectedAccountFindManyCalls);
         let list = [...store.accounts];
         if (where?.userId !== undefined) {
           list = list.filter((a) => matchScalarOrOps(a.userId, where.userId));
@@ -451,6 +465,20 @@ export function createPrismaMock(store: InspoStore) {
             username: x.account.username,
           },
         }));
+      },
+    },
+    refreshTarget: {
+      // The sync resolves handle identities by dedupKey (`in` lookup) and
+      // adopts the target's CURRENT PublicCreator row.
+      findMany: async ({ where }: any = {}) => {
+        const out: { dedupKey: string; publicCreatorId: string | null }[] = [];
+        for (const [dedupKey, t] of store.refreshTargets.entries()) {
+          if (where?.dedupKey !== undefined && !matchScalarOrOps(dedupKey, where.dedupKey)) {
+            continue;
+          }
+          out.push({ dedupKey, publicCreatorId: t.publicCreatorId });
+        }
+        return out;
       },
     },
     publicCreator: {

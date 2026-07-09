@@ -126,6 +126,11 @@ vi.mock("@/lib/prisma", () => {
       // loadAccountsUsedByCampaigns always resolves empty.
       findMany: async () => [],
     },
+    refreshTarget: {
+      // No RefreshTarget rows are modeled — identity resolution always falls
+      // through to the publicCreator upsert path.
+      findMany: async () => [],
+    },
     publicCreator: {
       upsert: async ({ where, create }: any) => {
         const key = `${where.platform_username.platform}:${where.platform_username.username}`;

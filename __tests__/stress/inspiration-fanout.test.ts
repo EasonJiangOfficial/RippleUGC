@@ -76,6 +76,11 @@ vi.mock("@/lib/prisma", () => {
       // scheduled-post targets are modeled.
       findMany: vi.fn(async () => []),
     },
+    refreshTarget: {
+      // No RefreshTarget rows are modeled — identity resolution always falls
+      // through to the publicCreator upsert path.
+      findMany: vi.fn(async () => []),
+    },
     publicCreator: {
       upsert: vi.fn(async ({ where, create }: { where: { platform_username: { platform: string; username: string } }; create: Record<string, unknown> }) => {
         const key = `${where.platform_username.platform}:${where.platform_username.username.toLowerCase()}`;

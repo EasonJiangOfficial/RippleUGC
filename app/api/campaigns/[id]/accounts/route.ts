@@ -95,18 +95,32 @@ export async function POST(req: NextRequest, { params }: Params) {
   // like the detach route does (the sync above is add-only, so this is needed
   // even when both campaigns share a brand). An account that still has posts
   // targeting the old campaign keeps qualifying via PostTarget.
+  const warnings: string[] = [];
   const previousCampaignId = account.campaignId;
   if (previousCampaignId && previousCampaignId !== campaignId) {
     const previousCampaign = await prisma.campaign.findUnique({
       where: { id: previousCampaignId },
       select: { brandId: true, masterCampaignId: true },
     });
+    // The reconcile helpers swallow their own errors but report ok — the move
+    // itself succeeded, so a failed cleanup is a non-fatal warning, never a
+    // route failure (the daily reconcile converges the stale links later).
     if (previousCampaign?.brandId) {
-      await reconcileBrandInspiration(previousCampaign.brandId);
+      const result = await reconcileBrandInspiration(previousCampaign.brandId);
+      if (!result.ok) {
+        warnings.push(
+          "Inspiration cleanup for the previous campaign failed — stale Same-Campaign Creators may remain until the daily reconcile.",
+        );
+      }
     } else if (previousCampaign?.masterCampaignId) {
-      await reconcileGroupInspiration(previousCampaign.masterCampaignId);
+      const result = await reconcileGroupInspiration(previousCampaign.masterCampaignId);
+      if (!result.ok) {
+        warnings.push(
+          "Inspiration cleanup for the previous campaign group failed — stale Same-Campaign Creators may remain until the daily reconcile.",
+        );
+      }
     }
   }
 
-  return NextResponse.json(updated);
+  return NextResponse.json(warnings.length > 0 ? { ...updated, warnings } : updated);
 }

@@ -40,6 +40,7 @@ import {
   syncBrandInspirationForCreator,
   syncGroupInspirationForCreator,
   reconcileAllBrandInspirations,
+  reconcileBrandInspiration,
   reconcileGroupInspiration,
   removeCreatorFromBrandInspiration,
 } from "@/lib/brand-inspiration";
@@ -488,6 +489,118 @@ describe("scope (viii): legacy mixed-case PublicCreator rows survive reconcile",
     expect(linkUsernames(store, "camp-j")).toEqual(["Beschy_Phrasly"]);
     // The other direction still syncs normally.
     expect(linkUsernames(store, "camp-b")).toEqual(["jordan_ig"]);
+  });
+});
+
+describe("scope (ix): adding a missing link never repoints a shared mixed-case target", () => {
+  it("campaign B gains the link while campaign A's MANUAL link keeps its mixed-case row", async () => {
+    seedBrandP();
+    addCampaign(store, { id: "camp-k", userId: "kim", brandId: "brand-P" });
+    addMembership(store, "brand-P", "kim");
+    // Both casings of beschy's handle coexist as PublicCreator rows
+    // (exact-case unique key). Jordan MANUALLY tracks the handle — his link's
+    // shared target points at the MIXED-case row (with its scrape history).
+    const mixedPc = addPublicCreator(store, "INSTAGRAM", "Beschy_Phrasly");
+    addPublicCreator(store, "INSTAGRAM", "beschy_phrasly");
+    const manualLink = addRefreshLink(store, {
+      campaignId: "camp-j",
+      publicCreatorId: mixedPc.id,
+      platform: "INSTAGRAM",
+      username: "Beschy_Phrasly",
+      origin: "MANUAL",
+    });
+
+    // camp-k is missing the link — the reconcile adds it.
+    const result = await reconcileAllBrandInspirations();
+
+    // camp-k gained links for its peers' accounts (beschy's handle + jordan's
+    // own account), ADOPTING the target's current (mixed-case) row for the
+    // shared handle rather than the lowercase one…
+    expect(linkUsernames(store, "camp-k")).toEqual(["Beschy_Phrasly", "jordan_ig"]);
+    const kBeschyLink = linksForCampaign(store, "camp-k").find(
+      (l) => linkPublicCreatorId(store, l) === mixedPc.id,
+    );
+    expect(kBeschyLink).toBeDefined();
+    // …and camp-j's MANUAL link still renders the mixed-case row: the shared
+    // dedupKey target was NOT repointed onto the lowercase row by the add.
+    const jLinks = linksForCampaign(store, "camp-j");
+    expect(jLinks).toHaveLength(1);
+    expect(jLinks[0].id).toBe(manualLink.id);
+    expect(jLinks[0].origin).toBe("MANUAL");
+    expect(linkPublicCreatorId(store, jLinks[0])).toBe(mixedPc.id);
+    expect(linkUsernames(store, "camp-j")).toEqual(["Beschy_Phrasly"]);
+    expect(result.sourcesRemoved).toBe(0);
+  });
+});
+
+describe("reconcile-vs-move race: stale snapshot never re-adds a moved account", () => {
+  it("skips adding a link whose account moved away between snapshot and add", async () => {
+    addCampaign(store, { id: "camp-a", userId: "a", brandId: "brand-1" });
+    addCampaign(store, { id: "camp-b", userId: "b", brandId: "brand-1" });
+    addMembership(store, "brand-1", "a");
+    addMembership(store, "brand-1", "b");
+    const acct = addAccount(store, {
+      userId: "a",
+      platform: "INSTAGRAM",
+      username: "a_ig",
+      campaignId: "camp-a",
+    });
+
+    // The account is moved off camp-a AFTER the reconcile's initial snapshot
+    // read (call 1) but BEFORE its fresh re-verify read (call 2) — exactly
+    // the window where the move route's own reconcile already cleaned peers.
+    store.onConnectedAccountFindMany = (call) => {
+      if (call === 2) acct.campaignId = null;
+    };
+
+    const result = await reconcileAllBrandInspirations();
+
+    // The stale snapshot must NOT re-add a_ig into camp-b.
+    expect(result.sourcesAdded).toBe(0);
+    expect(linkUsernames(store, "camp-b")).toEqual([]);
+  });
+
+  it("adds normally when the account did not move (fresh read confirms)", async () => {
+    addCampaign(store, { id: "camp-a", userId: "a", brandId: "brand-1" });
+    addCampaign(store, { id: "camp-b", userId: "b", brandId: "brand-1" });
+    addMembership(store, "brand-1", "a");
+    addMembership(store, "brand-1", "b");
+    addAccount(store, {
+      userId: "a",
+      platform: "INSTAGRAM",
+      username: "a_ig",
+      campaignId: "camp-a",
+    });
+
+    const result = await reconcileAllBrandInspirations();
+
+    expect(result.sourcesAdded).toBe(1);
+    expect(linkUsernames(store, "camp-b")).toEqual(["a_ig"]);
+  });
+});
+
+describe("reconcileBrandInspiration surfaces failures via ok", () => {
+  it("reports ok:false (zero counts) when the underlying reconcile throws", async () => {
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      store.campaignFindManyThrowsForBrand = "brand-broken";
+
+      const result = await reconcileBrandInspiration("brand-broken");
+
+      expect(result).toEqual({ added: 0, removed: 0, ok: false });
+      expect(errorSpy).toHaveBeenCalled();
+    } finally {
+      errorSpy.mockRestore();
+    }
+  });
+
+  it("reports ok:true on a healthy reconcile", async () => {
+    seedBrandP();
+
+    const result = await reconcileBrandInspiration("brand-P");
+
+    expect(result.ok).toBe(true);
+    expect(result.added).toBe(2); // beschy_phrasly→camp-j, jordan_ig→camp-b
   });
 });
 

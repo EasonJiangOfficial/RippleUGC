@@ -38,11 +38,27 @@ export async function DELETE(_req: NextRequest, { params }: Params) {
     where: { id: campaignId },
     select: { brandId: true, masterCampaignId: true },
   });
+  // The reconcile helpers swallow their own errors but report ok — the detach
+  // itself succeeded, so a failed cleanup is a non-fatal warning, never a
+  // route failure (the daily reconcile converges the stale links later).
+  const warnings: string[] = [];
   if (campaign?.brandId) {
-    await reconcileBrandInspiration(campaign.brandId);
+    const result = await reconcileBrandInspiration(campaign.brandId);
+    if (!result.ok) {
+      warnings.push(
+        "Inspiration cleanup failed — stale Same-Campaign Creators may remain until the daily reconcile.",
+      );
+    }
   } else if (campaign?.masterCampaignId) {
-    await reconcileGroupInspiration(campaign.masterCampaignId);
+    const result = await reconcileGroupInspiration(campaign.masterCampaignId);
+    if (!result.ok) {
+      warnings.push(
+        "Inspiration cleanup failed — stale Same-Campaign Creators may remain until the daily reconcile.",
+      );
+    }
   }
 
-  return NextResponse.json({ success: true });
+  return NextResponse.json(
+    warnings.length > 0 ? { success: true, warnings } : { success: true },
+  );
 }

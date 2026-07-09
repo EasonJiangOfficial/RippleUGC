@@ -27,9 +27,25 @@ export async function ensurePublicCreatorTarget(
       dedupKey,
       publicCreatorId,
     },
-    update: { publicCreatorId },
-    select: { id: true },
+    // NON-REPOINTING: the lowercased dedupKey is shared by every casing of a
+    // handle, and every campaign's links for that handle render through this
+    // ONE target. Writing publicCreatorId on the conflict arm would silently
+    // move ALL of those links (manual ones included) onto the caller's row
+    // and detach the current row's scrape history. An existing target keeps
+    // its row — callers ADOPT it as the handle's identity (the sync resolves
+    // identities through the target first; see lib/brand-inspiration.ts).
+    update: {},
+    select: { id: true, publicCreatorId: true },
   });
+  // Repair-only write: a PUBLIC_CREATOR target without a row (anomalous —
+  // the relation cascades on delete) may adopt the caller's row. This never
+  // moves a LIVE pointer, so it cannot repoint existing links' identity.
+  if (row.publicCreatorId === null) {
+    await prisma.refreshTarget.update({
+      where: { dedupKey },
+      data: { publicCreatorId },
+    });
+  }
   return row.id;
 }
 
