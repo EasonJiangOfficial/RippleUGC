@@ -13,7 +13,8 @@ import { prisma } from "@/lib/prisma";
 import { postQueue, enqueuePostReminder } from "@/lib/queue";
 import { scheduleVaWarmupRemindersForUltraPost } from "@/lib/va/warmup-reminder";
 import type { PublishJobData } from "@/lib/queue";
-import { canCreatePost, incrementPostUsage, requireProUser } from "@/lib/plan";
+import { canCreatePost, incrementPostUsage, requireProUser, EFFECTIVE_PLAN_SELECT, type EffectivePlanUser } from "@/lib/plan";
+import { snapUltraScheduledAt, isVaGridManaged } from "@/lib/ultra/snap-schedule";
 import { checkRateLimit } from "@/lib/rate-limit";
 import { isValidYouTubeCategoryId } from "@/lib/youtube/categories";
 import { assertCompleteVideoDownload } from "@/lib/posting/video-download-integrity";
@@ -167,6 +168,13 @@ export async function POST(req: NextRequest) {
   const { files } = parsed.data;
   const results: BatchResult[] = [];
 
+  // Inc 5b: load the creator's effective plan ONCE — used to gate the ULTRA
+  // VA-grid snap per file. Non-ULTRA keeps the raw client time byte-for-byte.
+  const planUser = await prisma.user.findUnique({
+    where: { id: userId! },
+    select: EFFECTIVE_PLAN_SELECT,
+  });
+
   for (const file of files) {
     // Tracks the Supabase object once uploaded, so we can delete it if a later
     // step (Video/ScheduledPost create) throws — otherwise it orphans forever.
@@ -314,6 +322,31 @@ export async function POST(req: NextRequest) {
         continue;
       }
 
+      // Inc 5b — VAs never choose posting times. An ULTRA-managed brand row is
+      // SNAPPED FORWARD to the first free VA-grid slot at/after the requested
+      // time; a genuinely un-schedulable request becomes a per-file 409-equivalent
+      // error (this batch route returns a results[] array, not a top-level 409).
+      // Non-ULTRA (and ULTRA own/community) files keep the raw client time.
+      let effectiveScheduledAt = new Date(file.scheduledAt);
+      if (isVaGridManaged(planUser as EffectivePlanUser | null, campaign)) {
+        const snap = await snapUltraScheduledAt({
+          campaignId: campaign.id,
+          creatorUserId: userId!,
+          requestedAt: effectiveScheduledAt,
+        });
+        if ("conflict" in snap) {
+          results.push({
+            filename: file.filename,
+            videoId: "",
+            postId: "",
+            status: "error",
+            error: "No available VA posting slot for this campaign — capacity/backlog.",
+          });
+          continue;
+        }
+        effectiveScheduledAt = snap.slot;
+      }
+
       // Download from Google Drive
       const { buffer, contentType, expectedBytes } = await downloadFromDrive(file.driveFileId);
 
@@ -372,8 +405,10 @@ export async function POST(req: NextRequest) {
         throw err;
       }
 
-      // Create ScheduledPost + PostTargets
-      const scheduledDate = new Date(file.scheduledAt);
+      // Create ScheduledPost + PostTargets. `effectiveScheduledAt` is the raw
+      // client time for everyone EXCEPT ULTRA-managed brand rows, which were
+      // snapped to the VA grid above.
+      const scheduledDate = effectiveScheduledAt;
 
       // Auto Feedback: hold the post at PENDING_APPROVAL when the brand has
       // force-enabled approval on this brand-managed campaign; else SCHEDULED.
