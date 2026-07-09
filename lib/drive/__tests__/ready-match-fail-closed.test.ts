@@ -46,6 +46,8 @@ const ROW = {
   campaignId: "camp-1",
   videoId: null as string | null,
   status: "SCHEDULED",
+  creativePhase: "EDITING",
+  editorState: "IN_PROGRESS",
   hashtags: null as string | null,
 };
 const SEED = { connectedAccountId: "acct-1" };
@@ -169,6 +171,9 @@ describe("match-first attaches the RIGHT row with the exact VA-queue state", () 
       id: ROW.id,
       videoId: null, // never claim an already-filled row
       status: { in: ["SCHEDULED", "PENDING_APPROVAL"] },
+      // Fix #1: the CAS is a compare-and-set on the exact observed phase.
+      creativePhase: "EDITING",
+      editorState: "IN_PROGRESS",
     });
     expect(cas.data).toEqual({
       videoId: "vid-1",
@@ -299,6 +304,18 @@ describe("fail-closed holds — no attach, no overwrite, hold + alert", () => {
     expect(result).toEqual({ outcome: "held", reason: "not-attachable" });
     expectNoRowWrites();
     expectHoldRecorded("not-attachable", "ERROR");
+  });
+
+  it("row already delivered (FEEDBACK/DONE at an attachable status) → held wrong-phase, NEVER re-stamped", async () => {
+    // status still SCHEDULED/PENDING_APPROVAL (the old status-only guard let this
+    // through) but the editor already signalled done — the phase guard fails closed.
+    mocks.prisma.scheduledPost.findMany.mockResolvedValue([
+      { ...ROW, status: "PENDING_APPROVAL", creativePhase: "FEEDBACK", editorState: "DONE" },
+    ]);
+    const result = await importUltraReadyFile(INPUT);
+    expect(result).toEqual({ outcome: "held", reason: "wrong-phase" });
+    expectNoRowWrites();
+    expectHoldRecorded("wrong-phase", "ERROR");
   });
 
   it("CAS races to 0 rows (filled concurrently) → held attach-conflict WARN, targets + EditTask untouched", async () => {

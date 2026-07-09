@@ -60,6 +60,56 @@ export const ATTACHABLE_ROW_STATUSES = [
 
 export type AttachableRowStatus = (typeof ATTACHABLE_ROW_STATUSES)[number];
 
+/**
+ * The (creativePhase, editorState) pairs a videoless Ultra script row can
+ * legitimately hold WHILE STILL AWAITING an editor's cut — derived from the
+ * real production flow, not guessed:
+ *
+ *   • script-drop (lib/ultra/script-drop.ts) creates the row NOT_STARTED /
+ *     NOT_STARTED (creativePhase default + editorState default).
+ *   • the shared-pool ACCEPT (lib/editor/pool.ts `acceptEditTask`) moves it to
+ *     EDITING / IN_PROGRESS — Ultra rows have no creator FILMING→HAND_OFF click,
+ *     so accept IS the phase entry.
+ *   • a VA NEEDS_CHANGES revision (lib/footage/workflow `planFootageTransition`
+ *     REQUEST_REVISION, applied by lib/va/brand-decision) resets it to
+ *     EDITING / NOT_STARTED before the editor re-accepts.
+ *
+ * NOT_STARTED/NOT_STARTED is kept attachable ON PURPOSE: an editor may export a
+ * finished cut to Drive WITHOUT first clicking ACCEPT in the pool (the import's
+ * `editTaskSubmitArgs` already flips a never-accepted AVAILABLE task to
+ * SUBMITTED), so a fresh row must still be fillable — otherwise a real delivery
+ * fail-closes forever (the dedupe marker blocks a rename-and-retry).
+ *
+ * Once the row reaches creativePhase FEEDBACK or editorState DONE the editor has
+ * already SIGNALLED the cut is done; a Drive file arriving THEN is ambiguous and
+ * must HOLD (never re-stamp/overwrite a delivered row). Every terminal /
+ * creator-side phase (FILMING, POSTED, ERROR) also holds. Enforced in BOTH the
+ * matcher (wrong-phase → fail-closed hold) AND the attach compare-and-set.
+ */
+export const ATTACHABLE_PHASE_STATES = [
+  { creativePhase: "NOT_STARTED", editorState: "NOT_STARTED" },
+  { creativePhase: "EDITING", editorState: "NOT_STARTED" },
+  { creativePhase: "EDITING", editorState: "IN_PROGRESS" },
+] as const;
+
+/**
+ * The CreativePhase values a matched row can carry (the whitelist's
+ * creativePhases). Kept as a literal union — both are real `CreativePhase` enum
+ * members — so the CAS where clause stays assignable to Prisma without importing
+ * the generated enum (this module is deliberately prisma-import-free).
+ */
+export type AttachableCreativePhase = "NOT_STARTED" | "EDITING";
+
+/** True only for a (creativePhase, editorState) pair in ATTACHABLE_PHASE_STATES. */
+export function isAttachablePhaseState(
+  creativePhase: string,
+  editorState: string,
+): boolean {
+  return ATTACHABLE_PHASE_STATES.some(
+    (s) => s.creativePhase === creativePhase && s.editorState === editorState,
+  );
+}
+
 export interface CodeCandidateQueryArgs {
   readonly where: {
     readonly userId: string;
@@ -73,6 +123,9 @@ export interface CodeCandidateQueryArgs {
     readonly campaignId: true;
     readonly videoId: true;
     readonly status: true;
+    /** Needed so the matcher can fail-closed on a wrong editing phase. */
+    readonly creativePhase: true;
+    readonly editorState: true;
     readonly hashtags: true;
   };
   readonly take: number;
@@ -99,6 +152,8 @@ export function codeCandidateQueryArgs(
       campaignId: true,
       videoId: true,
       status: true,
+      creativePhase: true,
+      editorState: true,
       hashtags: true,
     },
     take: 3,
@@ -112,6 +167,8 @@ export interface ScriptRowCandidate {
   readonly campaignId: string | null;
   readonly videoId: string | null;
   readonly status: string;
+  readonly creativePhase: string;
+  readonly editorState: string;
   readonly hashtags: string | null;
 }
 
@@ -122,6 +179,7 @@ export type ReadyHoldReason =
   | "campaign-mismatch" // the row belongs to a DIFFERENT campaign than this folder
   | "already-filled" // the row already holds a video — never overwrite
   | "not-attachable" // the row is in a terminal / non-claimable status
+  | "wrong-phase" // the row is not in an attachable creativePhase/editorState
   | "attach-conflict" // the atomic CAS matched 0 rows (concurrent mutation)
   | "no-targets"; // neither the row nor the folder yields a publishable target
 
@@ -190,6 +248,17 @@ export function matchReadyFileToScriptRow(
       detail: `Row ${row.id} is ${row.status} — not in an attachable state.`,
     };
   }
+  // Phase guard (defense-in-depth over `status`): the row must be AWAITING an
+  // editor's cut (see ATTACHABLE_PHASE_STATES). A row already at FEEDBACK/DONE
+  // (editor signalled done) or any terminal / creator-side phase fails closed —
+  // the attach must never re-stamp a delivered/stale row to FEEDBACK/DONE.
+  if (!isAttachablePhaseState(row.creativePhase, row.editorState)) {
+    return {
+      kind: "hold",
+      reason: "wrong-phase",
+      detail: `Row ${row.id} is ${row.creativePhase}/${row.editorState} — not an attachable editing phase (no longer awaiting a cut).`,
+    };
+  }
   return { kind: "match", row };
 }
 
@@ -201,6 +270,15 @@ export interface AttachCasInput {
   readonly now: Date;
   /** Pre-resolved via resolveFillHashtags(row.hashtags, campaign defaults). */
   readonly hashtags: string | null;
+  /**
+   * The EXACT editing phase the matcher observed on the row. The CAS is a true
+   * compare-and-set: it only claims the row if it is STILL in this phase, so a
+   * concurrent pool-submit / accept / revision between the candidate read and
+   * the transaction (which would drift the phase) makes the update match 0 rows
+   * → attach-conflict hold, never a blind re-stamp to FEEDBACK/DONE.
+   */
+  readonly expectedCreativePhase: AttachableCreativePhase;
+  readonly expectedEditorState: string;
 }
 
 export interface AttachCasArgs {
@@ -209,6 +287,9 @@ export interface AttachCasArgs {
     /** Never overwrite / double-attach: only a still-videoless row is ours. */
     readonly videoId: null;
     readonly status: { readonly in: AttachableRowStatus[] };
+    /** Compare-and-set on the exact editing phase read by the matcher. */
+    readonly creativePhase: AttachableCreativePhase;
+    readonly editorState: string;
   };
   readonly data: {
     readonly videoId: string;
@@ -237,6 +318,8 @@ export function attachCasArgs(input: AttachCasInput): AttachCasArgs {
       id: input.postId,
       videoId: null,
       status: { in: [...ATTACHABLE_ROW_STATUSES] },
+      creativePhase: input.expectedCreativePhase,
+      editorState: input.expectedEditorState,
     },
     data: {
       videoId: input.videoId,
@@ -264,9 +347,11 @@ export interface EditTaskSubmitArgs {
 /**
  * Idempotent EditTask flip inside the attach transaction: the import IS the
  * proof the cut was delivered, so a forgot-to-click-submit editor's CLAIMED
- * task (or a never-claimed AVAILABLE one) flips to SUBMITTED. count 0 is fine
- * — the editor already submitted via pool-submit (whose FEEDBACK
- * normalization makes the reverse order safe too). DONE is never touched.
+ * task (or a never-claimed AVAILABLE one) flips to SUBMITTED. count 0 is fine —
+ * the task may have no row (never minted) or already be SUBMITTED/DONE. Note the
+ * inverse race — a pool-submit that ALREADY drove the ROW to FEEDBACK/DONE — is
+ * caught EARLIER by the matcher's wrong-phase hold, so the attach (and this
+ * flip) never runs on top of an editor-submitted row. DONE is never touched.
  * String literals (not lib/editor/pool constants) keep this module
  * prisma-import-free; the values are pinned by tests on both sides.
  */
@@ -283,16 +368,45 @@ export function editTaskSubmitArgs(
 // ─── Shared P2002 detection (dedupe unique on Video) ─────────────────────────
 
 /**
- * True for a Prisma unique-constraint violation (P2002). With the additive
- * `@@unique([userId, driveFileId])` on Video, two overlapping poll ticks that
- * both try to import the same Drive file race safely: the loser's create
- * throws P2002 → "already imported" no-op (clean up the duplicate upload,
- * skip the file).
+ * True ONLY for the additive `@@unique([userId, driveFileId])` dedupe violation
+ * — the one P2002 that means "this Drive file was already imported by this
+ * user" and is therefore a safe already-imported no-op (skip + free the
+ * duplicate upload). Two overlapping poll ticks importing the same file race on
+ * this and the loser lands here.
+ *
+ * CRITICAL: `Video.storagePath` is ALSO `@unique`, so a bare `code === "P2002"`
+ * check would MISCLASSIFY a storagePath collision as already-imported. The
+ * caller then deletes the just-uploaded storage object — and for a storagePath
+ * clash that object can belong to an EXISTING Video (silent data loss). Any
+ * other P2002 (or a P2002 whose target we can't confirm) must therefore
+ * propagate as a real error and must NOT trigger the delete.
+ *
+ * Prisma reports the violated constraint in `meta.target`, whose shape varies by
+ * connector/version — either the column-name array (`["userId","driveFileId"]`)
+ * or the index-name string (`"Video_userId_driveFileId_key"`). Both are matched
+ * defensively; an absent/unknown target fails closed (returns false).
  */
-export function isUniqueConstraintViolation(err: unknown): boolean {
-  return (
-    typeof err === "object" &&
-    err !== null &&
-    (err as { code?: unknown }).code === "P2002"
-  );
+export function isDriveFileDedupeViolation(err: unknown): boolean {
+  if (
+    typeof err !== "object" ||
+    err === null ||
+    (err as { code?: unknown }).code !== "P2002"
+  ) {
+    return false;
+  }
+  const target = (err as { meta?: { target?: unknown } }).meta?.target;
+  if (Array.isArray(target)) {
+    // Column-array shape: exactly the (userId, driveFileId) composite, any order.
+    return (
+      target.length === 2 &&
+      target.includes("userId") &&
+      target.includes("driveFileId")
+    );
+  }
+  if (typeof target === "string") {
+    // Index-name shape, e.g. "Video_userId_driveFileId_key": both halves present.
+    return target.includes("userId") && target.includes("driveFileId");
+  }
+  // Unknown / absent target — cannot confirm the dedupe unique → fail closed.
+  return false;
 }

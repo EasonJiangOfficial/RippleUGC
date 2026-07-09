@@ -42,6 +42,12 @@ export interface ScopedApprovalPost {
   readonly description: string | null;
   readonly script: string | null;
   readonly scheduledAt: Date;
+  /**
+   * Ultra script-drop provenance (null on every manually-created / non-Ultra
+   * row). Gates the Inc-8 revision video-clear: only an Ultra SCRIPT row has a
+   * Drive READY re-import path, so only it may safely drop its video.
+   */
+  readonly ultraScriptDroppedAt: Date | null;
 }
 
 export type BrandDecisionResult =
@@ -71,6 +77,7 @@ export async function loadScopedApprovalPost(
       description: true,
       script: true,
       scheduledAt: true,
+      ultraScriptDroppedAt: true,
     },
   });
   if (!post) return null;
@@ -144,6 +151,23 @@ export async function requestBrandRevision(
     return { ok: false, status: plan.status, message: plan.message };
   }
 
+  // Inc 8 (plan §1): a revision CLEARS an ULTRA SCRIPT row's video so the
+  // editor's re-exported READY file (same RUGC code) can re-fill it via the
+  // drive-watch importer — without this the code-matched re-import would fail
+  // closed forever on the "already-filled" hold.
+  //
+  // SCOPED to Ultra script rows ONLY (ultraScriptDroppedAt != null). This route
+  // is reachable for ANY VA-assigned creator (no ULTRA plan gate here or on the
+  // approval queue), and a non-Ultra / manually-created post has NO READY
+  // re-import path — clearing its videoId on a revision would strand the video
+  // forever. Non-script posts therefore keep today's behavior: the video stays
+  // attached through the revision. Clearing the FK never deletes the Video row
+  // itself (deleting the Video would cascade away the post).
+  const clearVideoOnRevision =
+    post.ultraScriptDroppedAt != null
+      ? { videoId: null, filledFromDriveAt: null }
+      : {};
+
   const res = await prisma.scheduledPost.updateMany({
     where: {
       id: post.id,
@@ -154,13 +178,7 @@ export async function requestBrandRevision(
       ...plan.patch,
       footageApprovedAt: null,
       vaDecidedAt: new Date(),
-      // Inc 8 (plan §1): a revision CLEARS the row's video so the editor's
-      // re-exported READY file (same RUGC code) can re-fill it — without this
-      // the code-matched re-import would fail closed forever on the
-      // "already-filled" hold. Clearing the FK never deletes the old Video
-      // row itself (deleting the Video would cascade away the post).
-      videoId: null,
-      filledFromDriveAt: null,
+      ...clearVideoOnRevision,
     },
   });
   if (res.count === 0) {

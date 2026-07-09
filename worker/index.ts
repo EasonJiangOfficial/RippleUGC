@@ -75,8 +75,9 @@ import {
   type SlotCandidate,
   type SlotFillStore,
 } from "@/lib/drive/slot-fill";
-import { isUniqueConstraintViolation } from "@/lib/drive/ready-import";
+import { isDriveFileDedupeViolation } from "@/lib/drive/ready-import";
 import { importUltraReadyFile } from "@/lib/drive/ready-attach";
+import { shouldSkipPollForNoPublishableTargets } from "@/lib/drive/publishability-gate";
 import { isVideoFile } from "@/lib/drive/video-file";
 import {
   getValidDriveAccessToken,
@@ -3806,7 +3807,14 @@ async function processDriveWatchFolder(
         folder.youtubeMadeForKids !== null &&
         folder.youtubeMadeForKids !== undefined),
   );
-  if (!anyPublishable) {
+  // NON-Ultra ONLY bails here (the spend guardrail). ULTRA folders MUST NOT skip
+  // on publishability (Inc 8 fix): an Ultra READY file has to be downloaded +
+  // imported (dedupe marker set) and run through the RUGC match→attach/hold path
+  // regardless — Ultra rows are held at PENDING_APPROVAL and only receive real
+  // posting targets when the VA approves (dispatchUltraPost), so publishability
+  // at import time is irrelevant. Skipping would make the READY file invisible:
+  // never imported/deduped, never held/alerted.
+  if (shouldSkipPollForNoPublishableTargets({ anyPublishable, isUltra })) {
     console.warn(
       `${label} ${files.length} new file(s) found but NO selected account is publishable with the folder's current settings — skipping download until TikTok privacy / YouTube made-for-kids defaults are configured.`,
     );
@@ -3875,7 +3883,10 @@ async function processDriveWatchFolder(
           },
         })
         .catch((err: unknown) => {
-          if (isUniqueConstraintViolation(err)) return null;
+          // ONLY the (userId, driveFileId) dedupe unique is an already-imported
+          // no-op. A storagePath P2002 (also @unique) must propagate — deleting
+          // its object below would remove an EXISTING Video's file (Inc 8 fix).
+          if (isDriveFileDedupeViolation(err)) return null;
           throw err;
         });
       if (!video) {

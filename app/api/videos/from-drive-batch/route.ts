@@ -19,7 +19,7 @@ import { isValidYouTubeCategoryId } from "@/lib/youtube/categories";
 import { assertCompleteVideoDownload } from "@/lib/posting/video-download-integrity";
 import { postNeedsApproval } from "@/lib/approval/gate";
 import { notifyApprovalRequest } from "@/lib/messaging";
-import { isUniqueConstraintViolation } from "@/lib/drive/ready-import";
+import { isDriveFileDedupeViolation } from "@/lib/drive/ready-import";
 
 const MAX_SIZE = 500 * 1024 * 1024; // 500 MB
 
@@ -361,7 +361,10 @@ export async function POST(req: NextRequest) {
           },
         });
       } catch (err) {
-        if (isUniqueConstraintViolation(err)) {
+        // ONLY the (userId, driveFileId) dedupe unique means already-imported.
+        // A storagePath P2002 (also @unique on Video) must surface as its own
+        // error, never masked as "already imported" (Inc 8 fix).
+        if (isDriveFileDedupeViolation(err)) {
           throw new Error(
             `"${file.filename}" was already imported from Google Drive.`,
           );

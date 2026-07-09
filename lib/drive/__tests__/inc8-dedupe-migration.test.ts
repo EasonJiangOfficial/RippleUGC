@@ -332,6 +332,47 @@ describe("POST /api/videos/from-drive-batch — re-import P2002 is an already-im
     expect(db.scheduledPost.create).not.toHaveBeenCalled();
     expect(storageMocks.deleteStorageObject).toHaveBeenCalledTimes(1);
   });
+
+  // Fix #4: Video.storagePath is ALSO @unique. A storagePath P2002 must NEVER be
+  // classified as already-imported — only the (userId, driveFileId) composite is.
+  it("a storagePath P2002 is NOT already-imported — surfaces its own error, never masked", async () => {
+    db.video.create.mockRejectedValue(
+      Object.assign(
+        new Error("Unique constraint failed on the fields: (`storagePath`)"),
+        { code: "P2002", meta: { target: ["storagePath"] } },
+      ),
+    );
+
+    const res = await POST(batchRequest());
+    const json = (await res.json()) as {
+      results: Array<{ status: string; error?: string }>;
+    };
+
+    expect(json.results[0].status).toBe("error");
+    expect(json.results[0].error).not.toMatch(/already imported/i);
+    expect(json.results[0].error).toMatch(/storagePath/i);
+    expect(db.scheduledPost.create).not.toHaveBeenCalled();
+    // (Batch route uploads to a FRESH cuid path, so freeing this tick's orphan is
+    // safe here — unlike the worker, where a storagePath clash must NOT delete.)
+  });
+
+  it("the index-name shape of the dedupe P2002 is still recognized as already-imported", async () => {
+    db.video.create.mockRejectedValue(
+      Object.assign(
+        new Error("Unique constraint failed"),
+        { code: "P2002", meta: { target: "Video_userId_driveFileId_key" } },
+      ),
+    );
+
+    const res = await POST(batchRequest());
+    const json = (await res.json()) as {
+      results: Array<{ status: string; error?: string }>;
+    };
+
+    expect(json.results[0].status).toBe("error");
+    expect(json.results[0].error).toMatch(/already imported/i);
+    expect(db.scheduledPost.create).not.toHaveBeenCalled();
+  });
 });
 
 // ═════════════════════════════════════════════════════════════════════════════
@@ -863,6 +904,53 @@ describe("Inc 8 seam — editor READY upload → VA approval queue", () => {
     const queue = await getVaApprovalQueue([CREATOR]);
     expect(queue.map((q) => q.id)).toEqual([ROW_ID]);
     expect(queue[0].video?.id).toBe("v3");
+  });
+
+  it("a row already at FEEDBACK/DONE (editor pre-submitted, still videoless) → wrong-phase HOLD, never re-stamped or queued", async () => {
+    // status stays SCHEDULED + videoId null (the OLD status/videoId guards would
+    // have let this attach). The Fix #1 phase guard fails closed instead.
+    Object.assign(theRow(), { creativePhase: "FEEDBACK", editorState: "DONE" });
+
+    const result = await importUltraReadyFile(importInput({ videoId: "v2" }));
+    expect(result).toEqual({ outcome: "held", reason: "wrong-phase" });
+
+    const row = theRow();
+    expect(row.videoId).toBeNull(); // never attached
+    expect(row.creativePhase).toBe("FEEDBACK");
+    expect(row.editorState).toBe("DONE");
+    expect(db.scheduledPost.updateMany).not.toHaveBeenCalled();
+    expect(store.targets).toEqual([]);
+    expect(holdMock).toHaveBeenCalledWith(
+      expect.objectContaining({ videoId: "v2", reason: "wrong-phase" }),
+    );
+    // status SCHEDULED anyway → not in the VA queue; the alert is the only signal.
+    expect(await getVaApprovalQueue([CREATOR])).toEqual([]);
+  });
+
+  it("MUTATION GUARD: a phase drift (→ FEEDBACK/DONE) between candidate read and CAS, videoId STILL null → attach-conflict, not attached", async () => {
+    // The honest store evaluates the CAS where clause. A rival pool-submit drives
+    // the row past editing AFTER the candidate read but leaves videoId + status
+    // unchanged — ONLY the creativePhase/editorState compare-and-set can catch it.
+    // Deleting that condition from attachCasArgs.where makes this WRONGLY attach.
+    const inner = db.$transaction.getMockImplementation()!;
+    db.$transaction.mockImplementationOnce(
+      async (fn: (tx: typeof db) => Promise<unknown>) => {
+        Object.assign(theRow(), { creativePhase: "FEEDBACK", editorState: "DONE" });
+        return inner(fn);
+      },
+    );
+
+    const result = await importUltraReadyFile(importInput({ videoId: "v1" }));
+    expect(result).toEqual({ outcome: "held", reason: "attach-conflict" });
+
+    const row = theRow();
+    expect(row.videoId).toBeNull(); // never attached on top of the drift
+    expect(store.targets).toEqual([]);
+    expect(store.editTasks[0]).toMatchObject({ status: "CLAIMED", submittedAt: null });
+    expect(await getVaApprovalQueue([CREATOR])).toEqual([]);
+    expect(holdMock).toHaveBeenCalledWith(
+      expect.objectContaining({ videoId: "v1", reason: "attach-conflict" }),
+    );
   });
 
   it("attach to a NON-brand (own) campaign row succeeds but the money-scoped VA queue excludes it", async () => {

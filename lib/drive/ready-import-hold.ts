@@ -47,6 +47,7 @@ const REASON_LABEL: Record<ReadyHoldReason, string> = {
   "campaign-mismatch": "its script row belongs to a different campaign",
   "already-filled": "its script row already has a video attached",
   "not-attachable": "its script row is no longer awaiting a video",
+  "wrong-phase": "its script row is no longer in an editable state (a cut was already delivered or it is past editing)",
   "attach-conflict": "its script row changed while attaching",
   "no-targets": "no publishable account is configured for the folder",
 };

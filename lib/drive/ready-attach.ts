@@ -36,6 +36,7 @@ import {
   editTaskSubmitArgs,
   matchReadyFileToScriptRow,
   parseRugcCode,
+  type AttachableCreativePhase,
   type ReadyHoldReason,
   type ScriptRowCandidate,
 } from "@/lib/drive/ready-import";
@@ -144,6 +145,8 @@ async function loadCodeCandidates(
       campaignId: true,
       videoId: true,
       status: true,
+      creativePhase: true,
+      editorState: true,
       hashtags: true,
     },
     take: args.take,
@@ -179,6 +182,13 @@ export async function attachReadyVideoToScriptRow(
           videoId: input.videoId,
           now: input.now,
           hashtags: input.hashtags,
+          // Compare-and-set on the EXACT phase the matcher observed — a phase
+          // drift between the candidate read and here (pool-submit / revision /
+          // accept) makes this match 0 rows → attach-conflict, never a re-stamp.
+          // The matcher only returns a match for an ATTACHABLE_PHASE_STATES row,
+          // so row.creativePhase is guaranteed to be NOT_STARTED | EDITING.
+          expectedCreativePhase: input.row.creativePhase as AttachableCreativePhase,
+          expectedEditorState: input.row.editorState,
         }),
       );
       if (cas.count !== 1) throw new AttachAbort("attach-conflict");

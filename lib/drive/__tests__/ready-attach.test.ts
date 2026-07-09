@@ -60,6 +60,8 @@ const h = vi.hoisted(() => {
       id: string;
       videoId?: string | null;
       status?: { in: string[] };
+      creativePhase?: string;
+      editorState?: string;
     };
     data: Record<string, unknown>;
   }) => {
@@ -69,7 +71,12 @@ const h = vi.hoisted(() => {
       (p) =>
         p.id === args.where.id &&
         (!("videoId" in args.where) || p.videoId === args.where.videoId) &&
-        (!args.where.status || args.where.status.in.includes(p.status)),
+        (!args.where.status || args.where.status.in.includes(p.status)) &&
+        // Honor the Fix #1 compare-and-set on the exact editing phase.
+        (args.where.creativePhase === undefined ||
+          p.creativePhase === args.where.creativePhase) &&
+        (args.where.editorState === undefined ||
+          p.editorState === args.where.editorState),
     );
     for (const p of matches) Object.assign(p, args.data);
     return Promise.resolve({ count: matches.length });
@@ -146,6 +153,8 @@ const h = vi.hoisted(() => {
             campaignId: p.campaignId,
             videoId: p.videoId,
             status: p.status,
+            creativePhase: p.creativePhase,
+            editorState: p.editorState,
             hashtags: p.hashtags,
           }));
         hooks.afterFindMany?.();
@@ -219,7 +228,7 @@ function seedRow(overrides: Partial<(typeof h.state.posts)[number]> = {}) {
     videoId: null,
     status: "SCHEDULED",
     creativePhase: "EDITING",
-    editorState: "CLAIMED",
+    editorState: "IN_PROGRESS",
     editDoneAt: null,
     filledFromDriveAt: null,
     hashtags: null,
@@ -408,6 +417,35 @@ describe("attach-conflict — concurrent fill between candidate read and CAS", (
     );
   });
 
+  it("phase drift between candidate read and CAS (pool-submit → FEEDBACK/DONE, still videoless) → attach-conflict, NOT re-stamped", async () => {
+    // The matcher reads the row as EDITING/IN_PROGRESS (attachable). A rival
+    // pool-submit then drives it to FEEDBACK/DONE with videoId STILL null and
+    // status STILL SCHEDULED — so ONLY the phase compare-and-set can catch it.
+    // This is the mutation guard: strip creativePhase/editorState from the CAS
+    // where and this wrongly attaches (count 1) instead of holding.
+    seedRow();
+    seedTask("CLAIMED");
+    h.hooks.afterFindMany = () => {
+      h.state.posts[0].creativePhase = "FEEDBACK";
+      h.state.posts[0].editorState = "DONE";
+      // videoId + status intentionally UNCHANGED — the old guards would pass.
+    };
+
+    const result = await importUltraReadyFile(baseInput());
+    expect(result).toEqual({ outcome: "held", reason: "attach-conflict" });
+
+    // The editor's FEEDBACK/DONE row is untouched — never overwritten/attached.
+    expect(h.state.posts[0].videoId).toBeNull();
+    expect(h.state.posts[0].creativePhase).toBe("FEEDBACK");
+    expect(h.state.posts[0].editorState).toBe("DONE");
+    expect(h.state.targets).toHaveLength(0);
+    expect(h.state.editTasks[0].status).toBe("CLAIMED");
+    expect(h.calls.opLog).toEqual(["scheduledPost.updateMany"]);
+    expect(h.recordAlert).toHaveBeenCalledWith(
+      expect.objectContaining({ severity: "WARN", context: expect.objectContaining({ reason: "attach-conflict" }) }),
+    );
+  });
+
   it("attachReadyVideoToScriptRow with a stale non-attachable row → conflict, no write", async () => {
     seedRow({ status: "PUBLISHED", videoId: null });
     const result = await attachReadyVideoToScriptRow({
@@ -417,6 +455,8 @@ describe("attach-conflict — concurrent fill between candidate read and CAS", (
         campaignId: "camp-1",
         videoId: null,
         status: "SCHEDULED",
+        creativePhase: "EDITING",
+        editorState: "IN_PROGRESS",
         hashtags: null,
       },
       videoId: "vid-new",
@@ -444,7 +484,7 @@ describe("no-targets — CAS succeeded, then abort ROLLS EVERYTHING back", () =>
     expect(row.videoId).toBeNull();
     expect(row.status).toBe("SCHEDULED");
     expect(row.creativePhase).toBe("EDITING");
-    expect(row.editorState).toBe("CLAIMED");
+    expect(row.editorState).toBe("IN_PROGRESS");
     expect(row.editDoneAt).toBeNull();
     expect(row.filledFromDriveAt).toBeNull();
     expect(row.hashtags).toBeNull();
