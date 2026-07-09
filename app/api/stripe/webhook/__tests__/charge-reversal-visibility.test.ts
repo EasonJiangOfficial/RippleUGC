@@ -1,16 +1,18 @@
 /**
- * B2 — minimal refund/dispute visibility for PLATFORM (plan + portfolio)
- * charges.
+ * B2 — refund/dispute visibility for PLATFORM (plan + portfolio) charges.
  *
- * A refund or chargeback on a PLAN or Portfolio charge silently leaves the user
- * with paid access. The webhook now:
- *   - handles `charge.refunded` (previously no case) → resolve customer → user
- *     → WARN alert (no auto-downgrade);
- *   - extends `charge.dispute.created`: a dispute that matched NO Connect
- *     funding row is a PLATFORM charge → ERROR alert. A matched Connect FUNDING
- *     dispute is handled by the funding worker and never double-alerts.
+ * Corrected contract (gate round): the Connect-vs-platform split is decided by
+ * `event.account`, NOT by "did a funding row match".
+ *   - `event.account` SET  → Connect / connected-account reversal. The funding
+ *     worker owns disputes; refunds are the connected account's own activity.
+ *     No platform plan/portfolio alert.
+ *   - `event.account` UNSET → PLATFORM charge. Match a Portfolio one-time charge
+ *     by `stripePaymentIntentId` first (suppressing the intentional
+ *     entitled-owner refund where `paidAt` is null), else a plan subscription
+ *     charge by the User's `stripeCustomerId`. Alert-only (no auto-downgrade).
  *
- * No plan mutation happens in this round — the alert is the deliverable.
+ * `charge.refunded` is now retry-on-failure (it has a real handler), so a
+ * transient failure returns 500 and Stripe redelivers.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { NextRequest } from "next/server";
@@ -30,6 +32,7 @@ vi.mock("@/lib/stripe", () => ({
 }));
 
 const mockUserFindFirst = vi.fn();
+const mockPortfolioFindFirst = vi.fn();
 const mockStripeEventUpsert = vi.fn();
 const mockStripeEventUpdate = vi.fn();
 vi.mock("@/lib/prisma", () => ({
@@ -40,7 +43,11 @@ vi.mock("@/lib/prisma", () => ({
       update: vi.fn(),
       updateMany: vi.fn(),
     },
-    portfolio: { findUnique: vi.fn() },
+    portfolio: {
+      findFirst: (...args: unknown[]) => mockPortfolioFindFirst(...args),
+      findUnique: vi.fn(),
+      update: vi.fn(),
+    },
     portfolioJob: { create: vi.fn(), update: vi.fn() },
     stripeEvent: {
       upsert: (...args: unknown[]) => mockStripeEventUpsert(...args),
@@ -71,7 +78,10 @@ vi.mock("@/lib/stripe/connect-payouts-worker", () => ({
   handlePayoutTransferEvent: vi.fn(),
 }));
 
-vi.mock("@/lib/portfolio/lifecycle", () => ({ markPaid: vi.fn() }));
+vi.mock("@/lib/portfolio/lifecycle", () => ({
+  markPaid: vi.fn(),
+  markPortfolioPaidFree: vi.fn(),
+}));
 vi.mock("@/lib/portfolio/queue", () => ({ enqueuePortfolioJob: vi.fn() }));
 const mockRecordAlert = vi.fn();
 vi.mock("@/lib/alerts/record", () => ({
@@ -101,18 +111,139 @@ beforeEach(() => {
   mockStripeEventUpdate.mockResolvedValue({});
   mockInsertLedger.mockResolvedValue({ inserted: true, succeeded: false });
   mockMarkLedgerProcessed.mockResolvedValue({});
+  mockHandleFundingDispute.mockResolvedValue({ count: 0 });
+  mockRecordAlert.mockResolvedValue(undefined);
+  mockPortfolioFindFirst.mockResolvedValue(null);
+  mockUserFindFirst.mockResolvedValue(null);
 });
 
-describe("charge.refunded — platform plan/portfolio refund visibility", () => {
-  it("resolves customer → user and records ONE WARN alert with the user id", async () => {
+describe("charge.dispute.created — Connect vs platform split on event.account", () => {
+  it("Connect dispute (event.account set) → funding handler, NO plan alert", async () => {
     mockConstructEvent.mockReturnValue({
-      id: "evt_refund",
+      id: "evt_dispute_connect",
+      type: "charge.dispute.created",
+      account: "acct_123",
+      livemode: false,
+      data: { object: { id: "dp_conn", charge: "ch_conn" } },
+    });
+
+    const res = await POST(makeReq());
+
+    expect(res.status).toBe(200);
+    expect(mockHandleFundingDispute).toHaveBeenCalledTimes(1);
+    expect(mockHandleFundingDispute).toHaveBeenCalledWith(
+      expect.objectContaining({ id: "dp_conn" }),
+    );
+    // A Connect dispute never resolves a platform entity or fires an alert.
+    expect(mockChargeRetrieve).not.toHaveBeenCalled();
+    expect(mockPortfolioFindFirst).not.toHaveBeenCalled();
+    expect(mockUserFindFirst).not.toHaveBeenCalled();
+    expect(mockRecordAlert).not.toHaveBeenCalled();
+  });
+
+  it("platform subscription dispute (no event.account) → ERROR plan alert, funding handler NOT called", async () => {
+    mockConstructEvent.mockReturnValue({
+      id: "evt_dispute_platform",
+      type: "charge.dispute.created",
+      livemode: false,
+      data: { object: { id: "dp_plan", charge: "ch_plan" } },
+    });
+    mockChargeRetrieve.mockResolvedValue({
+      id: "ch_plan",
+      payment_intent: "pi_plan",
+      customer: "cus_paid",
+    });
+    mockPortfolioFindFirst.mockResolvedValue(null); // PI matches no portfolio
+    mockUserFindFirst.mockResolvedValue({
+      id: "u_paid",
+      plan: "MAX",
+      email: "paid@test.com",
+    });
+
+    const res = await POST(makeReq());
+
+    expect(res.status).toBe(200);
+    // Platform dispute: NOT routed through the funding handler.
+    expect(mockHandleFundingDispute).not.toHaveBeenCalled();
+    expect(mockChargeRetrieve).toHaveBeenCalledWith("ch_plan");
+    expect(mockPortfolioFindFirst).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { stripePaymentIntentId: "pi_plan" },
+      }),
+    );
+    expect(mockRecordAlert).toHaveBeenCalledTimes(1);
+    expect(mockRecordAlert).toHaveBeenCalledWith(
+      expect.objectContaining({
+        severity: "ERROR",
+        source: ALERT_SOURCES.API_STRIPE_WEBHOOK,
+        code: ALERT_CODES.STRIPE_PLAN_CHARGE_REVERSED,
+        entityType: "user",
+        entityId: "u_paid",
+        context: expect.objectContaining({
+          kind: "disputed",
+          plan: "MAX",
+          customerId: "cus_paid",
+        }),
+      }),
+    );
+  });
+
+  it("platform portfolio dispute (PI matches a portfolio) → ERROR portfolio-scoped alert", async () => {
+    mockConstructEvent.mockReturnValue({
+      id: "evt_dispute_portfolio",
+      type: "charge.dispute.created",
+      livemode: false,
+      data: { object: { id: "dp_pf", charge: "ch_pf" } },
+    });
+    mockChargeRetrieve.mockResolvedValue({
+      id: "ch_pf",
+      payment_intent: "pi_pf",
+      customer: null,
+    });
+    mockPortfolioFindFirst.mockResolvedValue({
+      id: "pf_1",
+      status: "PAID",
+      paidAt: new Date("2026-01-01"),
+    });
+
+    const res = await POST(makeReq());
+
+    expect(res.status).toBe(200);
+    expect(mockHandleFundingDispute).not.toHaveBeenCalled();
+    // A matched portfolio short-circuits before the user lookup.
+    expect(mockUserFindFirst).not.toHaveBeenCalled();
+    expect(mockRecordAlert).toHaveBeenCalledTimes(1);
+    expect(mockRecordAlert).toHaveBeenCalledWith(
+      expect.objectContaining({
+        severity: "ERROR",
+        code: ALERT_CODES.STRIPE_PLAN_CHARGE_REVERSED,
+        entityType: "portfolio",
+        entityId: "pf_1",
+        context: expect.objectContaining({
+          kind: "disputed",
+          paymentIntentId: "pi_pf",
+        }),
+      }),
+    );
+  });
+});
+
+describe("charge.refunded — platform plan/portfolio visibility", () => {
+  it("platform plan refund (no event.account, no portfolio match) → ONE WARN user alert", async () => {
+    mockConstructEvent.mockReturnValue({
+      id: "evt_refund_plan",
       type: "charge.refunded",
       livemode: false,
       data: {
-        object: { id: "ch_1", customer: "cus_paid", amount_refunded: 2900 },
+        object: {
+          id: "ch_1",
+          payment_intent: "pi_1",
+          customer: "cus_paid",
+          amount_refunded: 2900,
+        },
       },
     });
+    mockPortfolioFindFirst.mockResolvedValue(null);
     mockUserFindFirst.mockResolvedValue({
       id: "u_paid",
       plan: "PRO",
@@ -129,101 +260,111 @@ describe("charge.refunded — platform plan/portfolio refund visibility", () => 
     expect(mockRecordAlert).toHaveBeenCalledWith(
       expect.objectContaining({
         severity: "WARN",
-        source: ALERT_SOURCES.API_STRIPE_WEBHOOK,
         code: ALERT_CODES.STRIPE_PLAN_CHARGE_REVERSED,
         entityType: "user",
         entityId: "u_paid",
-        context: expect.objectContaining({
-          customerId: "cus_paid",
-          chargeId: "ch_1",
-          plan: "PRO",
-          kind: "refunded",
-        }),
+        context: expect.objectContaining({ kind: "refunded", plan: "PRO" }),
       }),
     );
   });
 
-  it("unknown customer (no user maps) → no alert, no crash, 200", async () => {
+  it("portfolio refund with paidAt null → NO alert (intentional entitled-owner refund), never reaches user lookup", async () => {
+    mockConstructEvent.mockReturnValue({
+      id: "evt_refund_pf_free",
+      type: "charge.refunded",
+      livemode: false,
+      data: { object: { id: "ch_pf_free", payment_intent: "pi_pf_free", customer: null } },
+    });
+    mockPortfolioFindFirst.mockResolvedValue({
+      id: "pf_free",
+      status: "PAID",
+      paidAt: null,
+    });
+
+    const res = await POST(makeReq());
+
+    expect(res.status).toBe(200);
+    expect(mockPortfolioFindFirst).toHaveBeenCalledTimes(1);
+    expect(mockUserFindFirst).not.toHaveBeenCalled();
+    expect(mockRecordAlert).not.toHaveBeenCalled();
+  });
+
+  it("portfolio refund with paidAt set → WARN portfolio-scoped alert", async () => {
+    mockConstructEvent.mockReturnValue({
+      id: "evt_refund_pf_paid",
+      type: "charge.refunded",
+      livemode: false,
+      data: { object: { id: "ch_pf_paid", payment_intent: "pi_pf_paid", customer: null } },
+    });
+    mockPortfolioFindFirst.mockResolvedValue({
+      id: "pf_paid",
+      status: "PAID",
+      paidAt: new Date("2026-02-02"),
+    });
+
+    const res = await POST(makeReq());
+
+    expect(res.status).toBe(200);
+    expect(mockUserFindFirst).not.toHaveBeenCalled();
+    expect(mockRecordAlert).toHaveBeenCalledTimes(1);
+    expect(mockRecordAlert).toHaveBeenCalledWith(
+      expect.objectContaining({
+        severity: "WARN",
+        code: ALERT_CODES.STRIPE_PLAN_CHARGE_REVERSED,
+        entityType: "portfolio",
+        entityId: "pf_paid",
+        context: expect.objectContaining({ kind: "refunded" }),
+      }),
+    );
+  });
+
+  it("connected-account refund (event.account set) → NO alert, no lookups", async () => {
+    mockConstructEvent.mockReturnValue({
+      id: "evt_refund_connect",
+      type: "charge.refunded",
+      account: "acct_99",
+      livemode: false,
+      data: { object: { id: "ch_conn", payment_intent: "pi_c", customer: "cus_c" } },
+    });
+
+    const res = await POST(makeReq());
+
+    expect(res.status).toBe(200);
+    expect(mockPortfolioFindFirst).not.toHaveBeenCalled();
+    expect(mockUserFindFirst).not.toHaveBeenCalled();
+    expect(mockRecordAlert).not.toHaveBeenCalled();
+  });
+
+  it("unknown customer (no portfolio, no user) → no alert, no crash, 200", async () => {
     mockConstructEvent.mockReturnValue({
       id: "evt_refund_unknown",
       type: "charge.refunded",
       livemode: false,
-      data: { object: { id: "ch_2", customer: "cus_stranger" } },
+      data: { object: { id: "ch_2", payment_intent: "pi_2", customer: "cus_stranger" } },
     });
+    mockPortfolioFindFirst.mockResolvedValue(null);
     mockUserFindFirst.mockResolvedValue(null);
 
     const res = await POST(makeReq());
 
     expect(res.status).toBe(200);
-    expect(mockUserFindFirst).toHaveBeenCalledTimes(1);
     expect(mockRecordAlert).not.toHaveBeenCalled();
   });
 
-  it("charge with NO customer → skipped before any lookup, no alert, 200", async () => {
+  it("refunded handler failure → retried (500) per the new retry-on-failure policy", async () => {
     mockConstructEvent.mockReturnValue({
-      id: "evt_refund_nocust",
+      id: "evt_refund_err",
       type: "charge.refunded",
       livemode: false,
-      data: { object: { id: "ch_3" } },
+      data: { object: { id: "ch_err", payment_intent: "pi_err", customer: "cus_err" } },
     });
+    mockPortfolioFindFirst.mockResolvedValue(null);
+    // Transient DB failure while resolving the plan user → handler throws.
+    mockUserFindFirst.mockRejectedValueOnce(new Error("db unavailable"));
 
     const res = await POST(makeReq());
 
-    expect(res.status).toBe(200);
-    expect(mockUserFindFirst).not.toHaveBeenCalled();
-    expect(mockRecordAlert).not.toHaveBeenCalled();
-  });
-});
-
-describe("charge.dispute.created — platform vs Connect funding", () => {
-  it("PLATFORM dispute (no funding row matched) → ERROR alert for the user", async () => {
-    mockHandleFundingDispute.mockResolvedValue({ count: 0 }); // not a funding charge
-    mockConstructEvent.mockReturnValue({
-      id: "evt_dispute_platform",
-      type: "charge.dispute.created",
-      livemode: false,
-      data: { object: { id: "dp_1", charge: "ch_plan" } },
-    });
-    mockChargeRetrieve.mockResolvedValue({ id: "ch_plan", customer: "cus_paid" });
-    mockUserFindFirst.mockResolvedValue({
-      id: "u_paid",
-      plan: "MAX",
-      email: "paid@test.com",
-    });
-
-    const res = await POST(makeReq());
-
-    expect(res.status).toBe(200);
-    expect(mockHandleFundingDispute).toHaveBeenCalledTimes(1);
-    expect(mockChargeRetrieve).toHaveBeenCalledWith("ch_plan");
-    expect(mockRecordAlert).toHaveBeenCalledTimes(1);
-    expect(mockRecordAlert).toHaveBeenCalledWith(
-      expect.objectContaining({
-        severity: "ERROR",
-        code: ALERT_CODES.STRIPE_PLAN_CHARGE_REVERSED,
-        entityType: "user",
-        entityId: "u_paid",
-        context: expect.objectContaining({ kind: "disputed", plan: "MAX" }),
-      }),
-    );
-  });
-
-  it("Connect FUNDING dispute (funding row matched) → NO platform alert (path unchanged)", async () => {
-    mockHandleFundingDispute.mockResolvedValue({ count: 1 }); // funding charge
-    mockConstructEvent.mockReturnValue({
-      id: "evt_dispute_funding",
-      type: "charge.dispute.created",
-      livemode: false,
-      data: { object: { id: "dp_2", charge: "ch_funding" } },
-    });
-
-    const res = await POST(makeReq());
-
-    expect(res.status).toBe(200);
-    expect(mockHandleFundingDispute).toHaveBeenCalledTimes(1);
-    // A matched funding dispute never resolves a user or fires a platform alert.
-    expect(mockChargeRetrieve).not.toHaveBeenCalled();
-    expect(mockUserFindFirst).not.toHaveBeenCalled();
-    expect(mockRecordAlert).not.toHaveBeenCalled();
+    // retry-on-failure → 500 so Stripe redelivers rather than dropping the alert.
+    expect(res.status).toBe(500);
   });
 });

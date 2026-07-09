@@ -201,7 +201,8 @@ describe("POST /api/pricing/decision/pro", () => {
   it("blocks an ULTRA user with 400 and never touches Stripe (B1)", async () => {
     // Approval NULLS stripeSubscriptionId, so the `sub_`-prefix "already
     // subscribed" check would let an Ultra user through and double-bill. The
-    // shared assertCheckoutAllowed block short-circuits before any Stripe call.
+    // shared assertSelfServePlanCheckoutAllowed block short-circuits before any
+    // Stripe call.
     mockUserFindUnique.mockResolvedValue({
       id: "u1",
       email: "ultra@test.com",

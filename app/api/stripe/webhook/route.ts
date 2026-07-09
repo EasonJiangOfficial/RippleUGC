@@ -139,6 +139,22 @@ async function handlePortfolioPayment(
           e,
         );
       }
+      // B2: stamp the refunded PI on the row (paidAt stays null via
+      // markPortfolioPaidFree) so the subsequent `charge.refunded` webhook can
+      // match this portfolio and recognise it as the INTENTIONAL refund we just
+      // issued — suppressing a false-positive reversal alert. Best-effort: a
+      // failed stamp only costs a benign alert, never the webhook.
+      await prisma.portfolio
+        .update({
+          where: { id: portfolioId },
+          data: { stripePaymentIntentId: pi },
+        })
+        .catch((e) => {
+          console.error(
+            `[stripe/webhook] portfolio ${portfolioId} refund PI stamp failed`,
+            e,
+          );
+        });
     }
     await markPortfolioPaidFree(portfolioId);
     return;
@@ -583,23 +599,85 @@ function chargeCustomerId(charge: Stripe.Charge): string | null {
     : null;
 }
 
+/** The PaymentIntent id on a charge — a bare id, an expanded PI, or null. */
+function chargePaymentIntentId(charge: Stripe.Charge): string | null {
+  const pi = charge.payment_intent;
+  if (!pi) return null;
+  if (typeof pi === "string") return pi;
+  return typeof pi === "object" && "id" in pi ? (pi.id as string) : null;
+}
+
 /**
  * B2 — minimal PLATFORM (non-Connect) refund/dispute visibility. A refund or
- * chargeback on a PLAN or Portfolio charge silently leaves the user with paid
- * access. We deliberately do NOT auto-downgrade here (a refund can be partial /
- * goodwill, and a dispute may still be won): resolve the charge's customer →
- * user and record an alert so an operator reviews access. Connect FUNDING
- * disputes are routed to handleFundingChargeDisputeCreated and never reach this
- * platform alert (the caller only invokes it when no funding row matched).
+ * chargeback on a PLAN or Portfolio charge silently leaves the buyer with paid
+ * access / a live site. We deliberately do NOT auto-downgrade (a refund can be
+ * partial / goodwill, and a dispute may still be won): resolve the charge to the
+ * owning ENTITY and record an entity-scoped alert so an operator reviews access.
+ *
+ * Two platform surfaces, matched in priority order:
+ *   1. Portfolio one-time charge — matched by `stripePaymentIntentId`. A refund
+ *      on a portfolio whose `paidAt` is null is the INTENTIONAL entitled-owner
+ *      refund the webhook itself issues (see checkout.session.completed →
+ *      markPortfolioPaidFree) — that is not an anomaly, so it is SUPPRESSED.
+ *   2. Platform subscription (PRO/MAX) charge — matched by the User's
+ *      `stripeCustomerId`.
+ *
+ * Callers only invoke this for PLATFORM events (no `event.account`). Connect /
+ * connected-account reversals are handled on the Connect side and never reach
+ * this platform alert.
  */
 async function alertPlatformChargeReversal(
   charge: Stripe.Charge | null,
   kind: "refunded" | "disputed",
 ): Promise<void> {
-  const customerId = charge ? chargeCustomerId(charge) : null;
+  if (!charge) {
+    console.warn(
+      `[stripe/webhook] charge ${kind} with no resolvable charge — nothing to review`,
+    );
+    return;
+  }
+
+  const severity = kind === "disputed" ? "ERROR" : "WARN";
+
+  // 1. Portfolio one-time charge, matched by PaymentIntent id.
+  const paymentIntentId = chargePaymentIntentId(charge);
+  if (paymentIntentId) {
+    const portfolio = await prisma.portfolio.findFirst({
+      where: { stripePaymentIntentId: paymentIntentId },
+      select: { id: true, status: true, paidAt: true },
+    });
+    if (portfolio) {
+      // Intentional entitled-owner refund (markPortfolioPaidFree leaves paidAt
+      // null) — the webhook issued this refund on purpose; do not alert.
+      if (kind === "refunded" && portfolio.paidAt === null) {
+        console.log(
+          `[stripe/webhook] portfolio ${portfolio.id} refund with paidAt=null — intentional entitled-owner refund, no alert`,
+        );
+        return;
+      }
+      await recordAlert({
+        severity,
+        source: ALERT_SOURCES.API_STRIPE_WEBHOOK,
+        code: ALERT_CODES.STRIPE_PLAN_CHARGE_REVERSED,
+        message: `Portfolio charge ${kind} for portfolio ${portfolio.id} (${portfolio.status}) — review whether the site should stay live`,
+        entityType: "portfolio",
+        entityId: portfolio.id,
+        context: {
+          paymentIntentId,
+          chargeId: charge.id,
+          portfolioStatus: portfolio.status,
+          kind,
+        },
+      });
+      return;
+    }
+  }
+
+  // 2. Platform subscription (plan) charge, matched by customer id.
+  const customerId = chargeCustomerId(charge);
   if (!customerId) {
     console.warn(
-      `[stripe/webhook] charge ${kind} with no resolvable customer — nothing to review`,
+      `[stripe/webhook] charge ${kind} (${charge.id}) matched no portfolio and has no customer — nothing to review`,
     );
     return;
   }
@@ -616,15 +694,15 @@ async function alertPlatformChargeReversal(
     return;
   }
   await recordAlert({
-    severity: kind === "disputed" ? "ERROR" : "WARN",
+    severity,
     source: ALERT_SOURCES.API_STRIPE_WEBHOOK,
     code: ALERT_CODES.STRIPE_PLAN_CHARGE_REVERSED,
-    message: `Plan/portfolio charge ${kind} for user ${user.id} (plan ${user.plan}) — review whether paid access should be revoked`,
+    message: `Plan charge ${kind} for user ${user.id} (plan ${user.plan}) — review whether paid access should be revoked`,
     entityType: "user",
     entityId: user.id,
     context: {
       customerId,
-      chargeId: charge?.id ?? null,
+      chargeId: charge.id,
       plan: user.plan,
       kind,
     },
@@ -672,28 +750,38 @@ async function dispatchStripeEvent(event: Stripe.Event): Promise<void> {
 
     case "charge.dispute.created": {
       const dispute = event.data.object as Stripe.Dispute;
-      // Connect FUNDING disputes (a brand's ACH debit) route here first.
-      const { count } = await handleFundingChargeDisputeCreated(dispute);
-      // B2: a dispute that matched NO Connect funding row is a PLATFORM charge
-      // (a PLAN or Portfolio charge). Resolve customer → user and alert so paid
-      // access can be reviewed. A matched funding dispute never double-alerts.
-      if (count === 0) {
-        const chargeId = disputeChargeId(dispute);
-        let charge: Stripe.Charge | null = null;
-        if (chargeId) {
-          charge =
-            typeof dispute.charge === "object" && dispute.charge !== null
-              ? (dispute.charge as Stripe.Charge)
-              : await stripe.charges.retrieve(chargeId);
-        }
-        await alertPlatformChargeReversal(charge, "disputed");
+      // B2: branch Connect-vs-platform on `event.account`, NOT on "did a funding
+      // row match". A Connect (connected-account) dispute carries event.account
+      // and is the funding/Connect worker's domain — running the platform
+      // plan/portfolio alert on it would resolve the wrong entity. A PLATFORM
+      // dispute (no event.account) is a PLAN or Portfolio charge.
+      if (event.account) {
+        await handleFundingChargeDisputeCreated(dispute);
+        break;
       }
+      const chargeId = disputeChargeId(dispute);
+      let charge: Stripe.Charge | null = null;
+      if (chargeId) {
+        charge =
+          typeof dispute.charge === "object" && dispute.charge !== null
+            ? (dispute.charge as Stripe.Charge)
+            : await stripe.charges.retrieve(chargeId);
+      }
+      await alertPlatformChargeReversal(charge, "disputed");
       break;
     }
 
-    // B2: a refund on a PLAN or Portfolio charge silently leaves the user with
+    // B2: a refund on a PLAN or Portfolio charge silently leaves the buyer with
     // paid access. Alert-first (no auto-downgrade) so an operator reviews it.
     case "charge.refunded": {
+      // Same event.account split: a connected-account refund is the creator's
+      // own Stripe activity, not a platform plan/portfolio charge — no alert.
+      if (event.account) {
+        console.log(
+          `[stripe/webhook] charge.refunded on connected account ${event.account} — not a platform charge, no plan alert`,
+        );
+        break;
+      }
       await alertPlatformChargeReversal(
         event.data.object as Stripe.Charge,
         "refunded",

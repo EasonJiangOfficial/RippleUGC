@@ -383,15 +383,18 @@ describe("Stripe webhook idempotency + per-event policy", () => {
     expect(res1.status).toBe(500);
 
     // Attempt 2 — handler succeeds → 200, ledger marks succeeded.
-    // activatePro now resolves the customer via findMany (exactly one match).
-    // status:"active" so the new invoice.paid guard re-grants the plan.
+    // status:"active" so the new invoice.paid guard re-grants the plan. The
+    // A1 neutralizer AND activatePro each resolve the customer via findMany, so
+    // the mock must answer BOTH calls (persistent value, like the other tests).
+    // A non-ULTRA user (no plan field) makes the neutralizer no-op and lets
+    // activatePro grant, exactly as in production.
     mockSubRetrieve.mockResolvedValueOnce({
       id: "sub_xyz",
       status: "active",
       items: { data: [{ price: { id: "price_1" } }] },
       cancel_at: null,
     });
-    mockUserFindMany.mockResolvedValueOnce([{ id: "user_1" }]);
+    mockUserFindMany.mockResolvedValue([{ id: "user_1" }]);
     mockUserUpdate.mockResolvedValueOnce({});
 
     const res2 = await POST(makeReq("sig"));

@@ -47,11 +47,12 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "Invalid interval" }, { status: 400 });
   }
 
-  // NOTE (B1): the ULTRA self-serve-checkout block (lib/billing/checkout-guard
-  // assertCheckoutAllowed) is deliberately NOT applied here. The VA-warmup
-  // ADD-ON is a SEPARATE subscription an Ultra ORG is allowed to buy — gating it
-  // on the org owner's ULTRA plan would wrongly block a legitimate add-on
-  // purchase. The add-on's own idempotency guard below prevents double-billing.
+  // NOTE (B1): the ULTRA self-serve-plan-checkout block
+  // (lib/stripe/checkout-guard assertSelfServePlanCheckoutAllowed) is
+  // deliberately NOT applied here. The VA-warmup ADD-ON is a SEPARATE
+  // subscription an Ultra ORG is allowed to buy — gating it on the org owner's
+  // ULTRA plan would wrongly block a legitimate add-on purchase. The add-on's
+  // own idempotency guard below prevents double-billing.
 
   // Already entitled → nothing to buy (idempotent, avoids a duplicate add-on
   // subscription that would double-bill the org).

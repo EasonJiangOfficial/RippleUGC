@@ -174,10 +174,13 @@ export async function POST(req: NextRequest) {
   // {PENDING, WAITLISTED}) → double side effects. Only a genuinely re-appliable
   // row (REJECTED / WAITLISTED) is ever overwritten.
   //
-  // B4 (open product question — see PR body): a legitimate re-apply KEEPS the
-  // reset of reviewedAt/reviewedByAdminId so the row reads as un-reviewed again
-  // (the admin UI treats reviewedAt=null as "needs review"); preserving prior
-  // review metadata on a fresh application would show a stale reviewer.
+  // B4 (DEFERRED by the review gate — owner decision, not a pilot blocker): a
+  // legitimate re-apply KEEPS the reset of reviewedAt/reviewedByAdminId so the
+  // row reads as un-reviewed again (the admin UI treats reviewedAt=null as
+  // "needs review"). `notes` is REPLACED with the fresh applicant data — we do
+  // NOT overload it to preserve prior rejection text. Retaining prior-decision
+  // history (immutable prior-decision fields + a reapply cooldown + a migration)
+  // is intentionally out of scope this round pending an owner call; see PR body.
   const reapplied = await prisma.ultraApplication.updateMany({
     where: { userId: userId!, status: { in: ["REJECTED", "WAITLISTED"] } },
     data: {

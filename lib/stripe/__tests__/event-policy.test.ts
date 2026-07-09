@@ -25,6 +25,9 @@ describe("getStripeEventPolicy", () => {
       "customer.subscription.trial_will_end",
       "payout.paid",
       "payout.failed",
+      // B2: charge.refunded gained a real handler (platform refund/dispute
+      // visibility alert) — a transient failure must be retried, not dropped.
+      "charge.refunded",
     ];
     for (const t of retryEvents) {
       expect(getStripeEventPolicy(t)).toBe("retry-on-failure");
@@ -32,7 +35,6 @@ describe("getStripeEventPolicy", () => {
   });
 
   it("returns ack-on-failure for informational events", () => {
-    expect(getStripeEventPolicy("charge.refunded")).toBe("ack-on-failure");
     expect(getStripeEventPolicy("customer.created")).toBe("ack-on-failure");
     expect(getStripeEventPolicy("customer.updated")).toBe("ack-on-failure");
   });
