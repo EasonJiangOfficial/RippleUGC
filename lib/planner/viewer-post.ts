@@ -76,6 +76,16 @@ export interface ViewerPlannerPost {
   readonly referenceVideoType: "TREND_VIDEO" | "PUBLIC_CREATOR_VIDEO" | null;
   readonly referenceVideoId: string | null;
   readonly referenceVideoSnapshot: unknown;
+  // ─── Editor timing (Ultra Inc 8, req F/H) — MONEY-FREE, all optional ──────
+  // ACCUMULATED net editing ms across every revision round + the accumulated
+  // closed-break count (both stored on ScheduledPost, emitted by the editor
+  // planner projection). `openBreak` is the currently OPEN break if the post is
+  // paused (presence = paused) — attached per-post by the editor planner, never
+  // by the pure projection. Surfaces that don't compute these leave them
+  // undefined; the shape is money-free (net time + counts, never any pay field).
+  readonly editNetMs?: number | null;
+  readonly editBreakCount?: number | null;
+  readonly openBreak?: { readonly id: string; readonly startedAt: string } | null;
 }
 
 export interface ViewerPlanner {

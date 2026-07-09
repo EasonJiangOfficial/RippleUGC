@@ -6,15 +6,20 @@ import type { WorkspaceOverviewTile } from "./types";
 export interface WorkspaceOverviewTilesProps {
   tiles: WorkspaceOverviewTile[];
   loading?: boolean;
-  columns?: 2 | 3 | 4 | 6;
+  columns?: 2 | 3 | 4 | 6 | 7 | 8;
   className?: string;
 }
 
+// Each option reflows INTENTIONALLY at narrow widths (a clean 2-/4-wide grid)
+// instead of orphaning a single tile onto a second row with a truncated label.
+// 7 and 8 only reach a single row at xl so long labels get their full width.
 const COL_CLASS: Record<NonNullable<WorkspaceOverviewTilesProps["columns"]>, string> = {
   2: "grid-cols-2",
   3: "grid-cols-2 sm:grid-cols-3",
   4: "grid-cols-2 sm:grid-cols-4",
   6: "grid-cols-2 sm:grid-cols-3 lg:grid-cols-6",
+  7: "grid-cols-2 sm:grid-cols-4 xl:grid-cols-7",
+  8: "grid-cols-2 sm:grid-cols-4 xl:grid-cols-8",
 };
 
 export function WorkspaceOverviewTiles({
@@ -43,7 +48,7 @@ export function WorkspaceOverviewTiles({
   return (
     <GlassCard className={`p-0 overflow-hidden ${className ?? ""}`}>
       <div
-        className={`grid ${COL_CLASS[columns]} divide-x divide-y sm:divide-y-0 divide-[var(--glass-border)]`}
+        className={`grid ${COL_CLASS[columns]} divide-x divide-y divide-[var(--glass-border)]`}
       >
         {tiles.map((tile) => {
           const Icon = tile.icon;
@@ -51,7 +56,11 @@ export function WorkspaceOverviewTiles({
             <div key={tile.label} className="flex items-center gap-3 p-4 2xl:p-5">
               <Icon className={`h-4 w-4 shrink-0 ${tile.colorClass ?? "text-themed"}`} />
               <div className="min-w-0">
-                <p className="truncate text-xs text-[var(--glass-text-dim)]">{tile.label}</p>
+                {/* Wrap (never truncate) so a long label like "Completed this
+                    week" stays fully legible at every width. */}
+                <p className="text-xs leading-tight text-[var(--glass-text-dim)]">
+                  {tile.label}
+                </p>
                 <p className="text-lg font-semibold tabular-nums text-themed 2xl:text-xl">
                   {tile.value}
                 </p>

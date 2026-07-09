@@ -305,6 +305,8 @@ model User {
   // from your Ultra script rows; as an editor, the tasks you claimed. Additive.
   editTasksAsCreator  EditTask[]         @relation("EditTaskCreator")
   editTasksAsEditor   EditTask[]         @relation("EditTaskEditor")
+  // ULTRA Inc 8: editing breaks this user took as the acting editor. Additive.
+  editBreaks          EditBreak[]        @relation("EditBreakEditor")
   preferredEditorFor  BrandMembership[] @relation("PreferredEditorMembership")
 
   // Paid VA-warmup add-on entitlement for this org (VA product, #172). One row
@@ -816,6 +818,14 @@ model ScheduledPost {
   /// Set when the creator approves the edit while still in FEEDBACK.
   /// POSTED is reserved for when the worker confirms a live publish.
   footageApprovedAt DateTime?
+  /// ACCUMULATED net editing time (ms) across ALL revision rounds. Each FINISH
+  /// adds max(0, (editDoneAt − editStartedAt) − Σ closed breaks for the round).
+  /// Stored (not derived) because a revision cycle NULLS editStartedAt/editDoneAt,
+  /// so a cross-round total cannot be recomputed from the volatile stamps alone.
+  /// Additive, defaulted 0 — pre-existing rows backfill safely. MONEY-FREE.
+  editNetMs      Int       @default(0)
+  /// ACCUMULATED count of CLOSED breaks across all rounds (for "N breaks" copy).
+  editBreakCount Int       @default(0)
 
   // ─── ULTRA VA brand-approval workflow ─────────────────────────────────────
   // VA accountability timestamps for the async brand-approval loop (§3): when
@@ -848,6 +858,8 @@ model ScheduledPost {
   // ULTRA shared editor POOL (Inc 6b): the 1:1 claimable pool task minted from
   // this Ultra script row. Additive; null on every non-Ultra / pre-mint row.
   editTask           EditTask?
+  // ULTRA Inc 8: durable Pause/Resume break log for this post's editing. Additive.
+  editBreaks         EditBreak[]
 
   @@index([userId])
   @@index([campaignId])
@@ -3960,6 +3972,42 @@ model EditTask {
   // Bare status scan (system sweeps) + stale-claim sweep (CLAIMED + claimedAt).
   @@index([status])
   @@index([status, claimedAt])
+}
+
+/// Durable editor "break" tracking (Ultra Inc 8 — Pause/Resume editing).
+///
+/// A NEW additive table — it does NOT add an `editorState` value nor touch the
+/// footage state machine. While an editor has a row IN_PROGRESS they may Pause
+/// (opens a break: `endedAt` null) and Resume (closes it: `endedAt` set). A
+/// paused post STAYS in the EDITING creative phase — only its open break marks
+/// it paused. Net editing time = (editDoneAt − editStartedAt) − Σ closed breaks
+/// for the session; the accumulated total lives on ScheduledPost.editNetMs.
+///
+/// MONEY-FREE: pure workflow timestamps, never any pay/earnings field.
+/// A partial unique index (endedAt IS NULL) — added in the migration, not
+/// expressible in Prisma schema — guarantees at most ONE open break per post.
+model EditBreak {
+  id              String    @id @default(cuid())
+  /// Which post's editing session this break belongs to.
+  scheduledPostId String
+  /// Which editor took the break (the acting editor at pause time).
+  editorUserId    String
+  /// Snapshot of ScheduledPost.editRevisionCount at break start — pins the break
+  /// to its editing ROUND, which survives the timestamp reset a revision cycle
+  /// (footage REQUEST_REVISION) performs on editStartedAt/editDoneAt.
+  editRevisionCount Int     @default(0)
+  startedAt       DateTime  @default(now())
+  /// Null = OPEN break (post is currently paused). Set = the break is closed.
+  endedAt         DateTime?
+  createdAt       DateTime  @default(now())
+
+  post   ScheduledPost @relation(fields: [scheduledPostId], references: [id], onDelete: Cascade)
+  editor User          @relation("EditBreakEditor", fields: [editorUserId], references: [id], onDelete: Cascade)
+
+  @@index([scheduledPostId])
+  // Fast "open break?" lookup + Σ closed breaks per post.
+  @@index([scheduledPostId, endedAt])
+  @@index([editorUserId])
 }
 
 /// Ultra application lead — captured from the "Apply for Ultra" modal on the

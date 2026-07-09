@@ -10,6 +10,7 @@
 import { describe, it, expect } from "vitest";
 import {
   computeEditorProductivity,
+  resolveEditDurationMs,
   type EditedPostRow,
   type EditorMeta,
 } from "@/lib/editor/analytics";
@@ -108,6 +109,54 @@ describe("computeEditorProductivity · edges", () => {
     ];
     const out = computeEditorProductivity(rows, editors);
     expect(out.map((e) => e.userId)).toEqual(["ed-2", "ed-1"]);
+  });
+});
+
+describe("resolveEditDurationMs · net of breaks (req F)", () => {
+  it("prefers a positive stored editNetMs over the gross stamp delta", () => {
+    // gross = 30 min, but net (after breaks) = 20 min → use net.
+    const ms = resolveEditDurationMs({
+      editStartedAt: new Date(0),
+      editDoneAt: new Date(30 * 60_000),
+      editNetMs: 20 * 60_000,
+    });
+    expect(ms).toBe(20 * 60_000);
+  });
+
+  it("falls back to gross for a legacy row with editNetMs 0", () => {
+    const ms = resolveEditDurationMs({
+      editStartedAt: new Date(0),
+      editDoneAt: new Date(15 * 60_000),
+      editNetMs: 0,
+    });
+    expect(ms).toBe(15 * 60_000);
+  });
+
+  it("returns net even when stamps are missing (survives a revision reset)", () => {
+    const ms = resolveEditDurationMs({
+      editStartedAt: null,
+      editDoneAt: null,
+      editNetMs: 12 * 60_000,
+    });
+    expect(ms).toBe(12 * 60_000);
+  });
+
+  it("returns null when neither net nor valid stamps exist", () => {
+    expect(
+      resolveEditDurationMs({ editStartedAt: null, editDoneAt: null }),
+    ).toBeNull();
+  });
+});
+
+describe("computeEditorProductivity · averages net of breaks (req F)", () => {
+  it("averages the NET durations, not the gross stamp deltas", () => {
+    const rows: EditedPostRow[] = [
+      // gross 40m / net 30m, and gross 20m / net 10m → mean net = 20m.
+      { editedByUserId: "ed-1", editorState: "DONE", editStartedAt: new Date(0), editDoneAt: new Date(40 * 60_000), editNetMs: 30 * 60_000 },
+      { editedByUserId: "ed-1", editorState: "DONE", editStartedAt: new Date(0), editDoneAt: new Date(20 * 60_000), editNetMs: 10 * 60_000 },
+    ];
+    const out = computeEditorProductivity(rows, [editors[0]]);
+    expect(out[0].avgEditMs).toBe(20 * 60_000);
   });
 });
 

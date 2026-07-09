@@ -29,6 +29,33 @@ export interface EditedPostRow {
   editStartedAt: Date | null;
   editDoneAt: Date | null;
   editRevisionCount?: number;
+  /**
+   * ACCUMULATED net editing ms (gross − Σ closed breaks, summed across every
+   * revision round), stored at FINISH. When present and > 0 it is the
+   * authoritative duration for the average (req F: net of breaks). Legacy DONE
+   * rows edited before Ultra Inc 8 carry 0 → we fall back to the gross stamp
+   * delta so their averages don't collapse.
+   */
+  editNetMs?: number;
+}
+
+/**
+ * Resolve ONE DONE row's editing duration in ms, NET of breaks (req F):
+ *   - `editNetMs` when it is a positive stored value (net of that round's
+ *     breaks, accumulated across re-edits) — authoritative, and the ONLY value
+ *     that survives a revision cycle nulling the stamps.
+ *   - otherwise the gross `editDoneAt − editStartedAt` (legacy rows / rows that
+ *     recorded no net), guarding missing stamps and clock skew.
+ * Returns `null` when no valid duration can be derived (excluded from the mean).
+ */
+export function resolveEditDurationMs(
+  row: Pick<EditedPostRow, "editStartedAt" | "editDoneAt" | "editNetMs">,
+): number | null {
+  if (row.editNetMs != null && row.editNetMs > 0) return row.editNetMs;
+  if (!row.editStartedAt || !row.editDoneAt) return null;
+  const ms = row.editDoneAt.getTime() - row.editStartedAt.getTime();
+  if (!Number.isFinite(ms) || ms < 0) return null;
+  return ms;
 }
 
 /** Per-editor productivity — MONEY-FREE (no earnings fields, ever). */
@@ -40,8 +67,9 @@ export interface EditorProductivity {
   /** Count of DONE rows credited to this editor (period-scoped by the caller). */
   videosEdited: number;
   /**
-   * Mean edit duration in milliseconds over DONE rows that have BOTH stamps.
-   * `null` when there is no such row (avoids NaN / a fake 0-ms average).
+   * Mean edit duration in ms over DONE rows, NET of breaks (req F): each row
+   * contributes its stored `editNetMs` when positive, else the gross stamp
+   * delta. `null` when no row yields a valid duration (avoids NaN / fake 0-ms).
    */
   avgEditMs: number | null;
 }
@@ -75,9 +103,8 @@ export function computeEditorProductivity(
     const doneRows = doneByEditor.get(editor.userId) ?? [];
     const durations: number[] = [];
     for (const row of doneRows) {
-      if (!row.editStartedAt || !row.editDoneAt) continue; // missing stamp → excluded
-      const ms = row.editDoneAt.getTime() - row.editStartedAt.getTime();
-      if (!Number.isFinite(ms) || ms < 0) continue; // guard clock skew / bad data
+      const ms = resolveEditDurationMs(row); // NET of breaks (req F)
+      if (ms == null) continue; // missing stamp / clock skew → excluded
       durations.push(ms);
     }
     const avgEditMs =
@@ -148,6 +175,7 @@ export async function getEditorProductivity(
       editorState: true,
       editStartedAt: true,
       editDoneAt: true,
+      editNetMs: true, // req F: prefer stored net-of-breaks duration
     },
   });
 
@@ -206,6 +234,7 @@ export async function getEditorSelfPerformance(
         editStartedAt: true,
         editDoneAt: true,
         editRevisionCount: true,
+        editNetMs: true, // req F: prefer stored net-of-breaks duration
       },
     }),
     prisma.scheduledPost.count({

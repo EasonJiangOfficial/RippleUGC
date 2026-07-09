@@ -10,6 +10,13 @@ import { VideoThumbnail } from "@/components/posts/VideoThumbnail";
 import { WorkspacePeriodTabs } from "@/components/workspace/dashboard/WorkspacePeriodTabs";
 import { WorkspaceOverviewTiles } from "@/components/workspace/dashboard/WorkspaceOverviewTiles";
 import { formatDurationMs } from "@/components/workspace/dashboard/format";
+import { ReadOnlyPostDetail } from "@/components/posts/ReadOnlyPostDetail";
+import {
+  CompletedVideosSection,
+  type CompletedPost,
+} from "@/components/team/CompletedVideosSection";
+// formatEditTimeLabel now lives inside CompletedVideosSection.
+import type { ViewerPlannerPost } from "@/lib/planner/viewer-post";
 import type { WorkspacePeriod } from "@/lib/workspace/period";
 
 interface EditorVideo {
@@ -66,6 +73,8 @@ export function LeaderEditorDetailView({
   const [period, setPeriod] = useState<WorkspacePeriod>("30d");
   const [editor, setEditor] = useState<EditorHead | null>(null);
   const [students, setStudents] = useState<EditorStudent[]>([]);
+  const [completedPosts, setCompletedPosts] = useState<CompletedPost[]>([]);
+  const [selectedPost, setSelectedPost] = useState<ViewerPlannerPost | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -79,9 +88,11 @@ export function LeaderEditorDetailView({
       const data = (await res.json()) as {
         editor?: EditorHead;
         students?: EditorStudent[];
+        completedPosts?: CompletedPost[];
       };
       setEditor(data.editor ?? null);
       setStudents(data.students ?? []);
+      setCompletedPosts(data.completedPosts ?? []);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Something went wrong");
     } finally {
@@ -211,6 +222,16 @@ export function LeaderEditorDetailView({
           ))
         )}
       </div>
+
+      {/* Completed videos drill-down (requirement G) — extracted for cohesion. */}
+      <CompletedVideosSection posts={completedPosts} onSelect={setSelectedPost} />
+
+      {/* Shared read-only detail (requirement B/G) — money-free, no mutations. */}
+      <ReadOnlyPostDetail
+        post={selectedPost}
+        open={selectedPost !== null}
+        onClose={() => setSelectedPost(null)}
+      />
     </div>
   );
 }

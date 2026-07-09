@@ -10,6 +10,7 @@
 import { prisma } from "@/lib/prisma";
 import {
   getEditorSelfPerformance,
+  resolveEditDurationMs,
   type EditorSelfPerformance,
   type EditedPostRow,
 } from "@/lib/editor/analytics";
@@ -18,6 +19,12 @@ import {
   emptyEditorQueueSnapshot,
   type EditorQueueSnapshot,
 } from "@/lib/editor/queue";
+import {
+  VIEWER_POST_SELECT,
+  projectViewerPost,
+  type ProjectableScheduledPost,
+} from "@/lib/planner/viewer-projection";
+import type { ViewerPlannerPost } from "@/lib/planner/viewer-post";
 import { dayKeysInWindow, toDateKey } from "@/lib/workspace/date-keys";
 import type { WorkspacePeriod } from "@/lib/workspace/period";
 
@@ -47,6 +54,19 @@ export interface EditorRecentActivity {
   title: string;
   studentName: string | null;
   editDoneAt: Date;
+  // ─── Ultra Inc 8 activity depth (req H) — MONEY-FREE enrichment ────────────
+  /** Campaign the finished post belongs to (subtitle context). */
+  campaignName: string | null;
+  /** Uploaded-video id → the feed renders a VideoThumbnail. */
+  thumbnailVideoId: string | null;
+  /** Preloaded thumbnail URL (instant paint). */
+  thumbnailUrl: string | null;
+  /** Accumulated net editing ms (for the "took 42m" duration label). */
+  editNetMs: number;
+  /** Accumulated closed-break count (for the "· 2 breaks" suffix). */
+  editBreakCount: number;
+  /** Money-free post payload → clicking the row opens the read-only detail. */
+  post: ViewerPlannerPost;
 }
 
 export interface EditorDashboard {
@@ -80,9 +100,8 @@ function computeStudentEditStats(
   const doneRows = rows.filter((r) => r.editorState === "DONE");
   const durations: number[] = [];
   for (const row of doneRows) {
-    if (!row.editStartedAt || !row.editDoneAt) continue;
-    const ms = row.editDoneAt.getTime() - row.editStartedAt.getTime();
-    if (!Number.isFinite(ms) || ms < 0) continue;
+    const ms = resolveEditDurationMs(row); // NET of breaks (req F)
+    if (ms == null) continue;
     durations.push(ms);
   }
   return {
@@ -150,6 +169,7 @@ export async function getEditorDashboard(
         editorState: true,
         editStartedAt: true,
         editDoneAt: true,
+        editNetMs: true, // req F: student avg is net of breaks
       },
     }),
     prisma.scheduledPost.findMany({
@@ -168,9 +188,11 @@ export async function getEditorDashboard(
         userId: { in: creatorUserIds },
         editDoneAt: { not: null },
       },
+      // Reuse the money-free planner projection (VIEWER_POST_SELECT) so the feed
+      // row carries a full ViewerPlannerPost for click-to-open, PLUS editDoneAt +
+      // the student name for the message/subtitle. Never widens to any pay field.
       select: {
-        id: true,
-        description: true,
+        ...VIEWER_POST_SELECT,
         editDoneAt: true,
         user: { select: { name: true } },
       },
@@ -212,12 +234,26 @@ export async function getEditorDashboard(
 
   const recentActivity: EditorRecentActivity[] = recentRows
     .filter((r): r is typeof r & { editDoneAt: Date } => r.editDoneAt != null)
-    .map((r) => ({
-      postId: r.id,
-      title: r.description,
-      studentName: r.user.name,
-      editDoneAt: r.editDoneAt,
-    }));
+    .map((r) => {
+      // Admins/editors get NO raw download link in the activity payload
+      // (includeVideoUrl=false); the read-only detail still streams by video id.
+      const post = projectViewerPost(
+        r as unknown as ProjectableScheduledPost,
+        false,
+      );
+      return {
+        postId: r.id,
+        title: r.description ?? "",
+        studentName: r.user.name,
+        editDoneAt: r.editDoneAt,
+        campaignName: r.campaign?.name ?? null,
+        thumbnailVideoId: post.video?.id ?? null,
+        thumbnailUrl: post.video?.thumbnailUrl ?? null,
+        editNetMs: post.editNetMs ?? 0,
+        editBreakCount: post.editBreakCount ?? 0,
+        post,
+      };
+    });
 
   return {
     period,

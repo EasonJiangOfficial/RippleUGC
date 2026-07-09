@@ -4,14 +4,20 @@
  *
  * This feeds the read-mostly planner mounted on /editor (components/posts/
  * PlannerViewerBoard.tsx via PostPlannerTable viewerRole="EDITOR"). It mirrors
- * lib/editor/videos.ts (same EDITING filter + same assignment scoping) but
- * returns the planner-shaped `{ campaigns, posts }` the reused planner consumes.
+ * lib/editor/videos.ts (same assignment scoping) but returns the planner-shaped
+ * `{ campaigns, posts }` the reused planner consumes.
+ *
+ * SECTIONS (req C): the board shows BOTH the EDITING section (in-flight work)
+ * AND the FEEDBACK section (posts the editor finished, awaiting the creator's
+ * review). The board groups by `creativePhase`, so surfacing FEEDBACK is purely
+ * this data-source widening — the editor's write guards (Start/Pause/Finish in
+ * lib/editor/workflow.ts) still reject any non-EDITING row, so FEEDBACK rows are
+ * effectively read-only/DONE on the board.
  *
  * IDOR: every query is bounded to the caller's assigned `creatorUserIds` — the
  * exact set requireEditor() resolved (assigned to THIS editor AND still a member
- * of THIS org). A NOT_STARTED row, or a post owned by a creator outside the set,
- * can never appear: the `creativePhase: "EDITING"` + `userId: { in: ... }` where
- * clause excludes both at the database.
+ * of THIS org). A post owned by a creator outside the set can never appear: the
+ * `userId: { in: ... }` where clause excludes it at the database.
  *
  * MONEY-SAFETY: the projection (VIEWER_POST_SELECT) selects no hashtags, no
  * PostTarget / connected account, and no pay/earnings column.
@@ -36,16 +42,38 @@ export async function getEditorPlanner(
   if (creatorUserIds.length === 0) return { campaigns: [], posts: [] };
 
   const rows = (await prisma.scheduledPost.findMany({
-    // "EDITING" is the ONLY phase an editor may see — the creator hands a row
-    // off by moving it into EDITING; NOT_STARTED / FILMING / FEEDBACK / POSTED
-    // are all excluded. String literal to avoid depending on the generated enum.
+    // EDITING (in-flight) + FEEDBACK (finished, awaiting review) are the two
+    // phases the editor board sections on (req C). NOT_STARTED / FILMING /
+    // POSTED stay excluded. String literals to avoid depending on the enum type.
     where: {
       userId: { in: creatorUserIds },
-      creativePhase: "EDITING",
+      creativePhase: { in: ["EDITING", "FEEDBACK"] },
     },
     select: VIEWER_POST_SELECT,
     orderBy: [{ sortOrder: "desc" }, { scheduledAt: "asc" }],
   })) as unknown as ProjectableScheduledPost[];
 
-  return buildViewerPlanner(rows, /* includeVideoUrl */ true);
+  const planner = buildViewerPlanner(rows, /* includeVideoUrl */ true);
+
+  // Attach the currently-OPEN break per post (req D pause affordance): a single
+  // query over the visible posts. A paused post carries `openBreak`; the board
+  // renders "Resume editing" for it and stays in the EDITING section.
+  const postIds = planner.posts.map((p) => p.id);
+  if (postIds.length === 0) return planner;
+
+  const openBreaks = await prisma.editBreak.findMany({
+    where: { scheduledPostId: { in: postIds }, endedAt: null },
+    select: { id: true, scheduledPostId: true, startedAt: true },
+  });
+  if (openBreaks.length === 0) return planner;
+
+  const openByPost = new Map(openBreaks.map((b) => [b.scheduledPostId, b]));
+  const posts = planner.posts.map((p) => {
+    const ob = openByPost.get(p.id);
+    return ob
+      ? { ...p, openBreak: { id: ob.id, startedAt: ob.startedAt.toISOString() } }
+      : p;
+  });
+
+  return { ...planner, posts };
 }
