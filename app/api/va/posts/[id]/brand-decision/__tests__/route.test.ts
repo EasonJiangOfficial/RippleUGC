@@ -390,6 +390,25 @@ describe("brand-decision — NEEDS_CHANGES routes to the editor, never schedules
     expect(mockCancelReminder).toHaveBeenCalledWith(POST_ID);
   });
 
+  // CODEX-711 finding #2: the revision must RESET the "sent to brand" stamp.
+  // Otherwise `vaSentToBrandAt` from the previous cut survives, and when the
+  // editor's re-exported READY cut re-attaches (FEEDBACK/DONE) the row re-enters
+  // the VA queue still rendering a stale "Sent ✓ waiting Nh" chip
+  // (VaBrandApprovalCard) — the VA would think the NEW cut was already sent.
+  it("clears the stale vaSentToBrandAt in the revision write (no phantom 'Sent' on re-entry)", async () => {
+    const res = await call(POST_ID, { action: "NEEDS_CHANGES", note: "redo the CTA" });
+    expect(res.status).toBe(200);
+
+    // Same guarded write as the phase reset — it must carry vaSentToBrandAt:null.
+    const patch = updateManyCallWith("vaSentToBrandAt");
+    expect(patch).toBeTruthy();
+    expect(patch.where).toMatchObject({ id: POST_ID, status: "PENDING_APPROVAL" });
+    expect(patch.data).toMatchObject({ creativePhase: "EDITING", vaSentToBrandAt: null });
+    expect(patch.data.vaSentToBrandAt).toBeNull();
+    // vaDecidedAt records THIS decision and never renders in the queue card — set, not cleared.
+    expect(patch.data.vaDecidedAt).toBeInstanceOf(Date);
+  });
+
   it("workflow precondition fails (editor not DONE) → 409, NO write, NO notify", async () => {
     mockPrisma.scheduledPost.findFirst.mockResolvedValue(
       heldPost({ editorState: "IN_PROGRESS" }),
