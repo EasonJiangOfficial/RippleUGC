@@ -1,5 +1,14 @@
 "use client";
 
+/**
+ * /va-invite/[token] — VA invite landing/accept page.
+ *
+ * Relocated from /va/invites/[token] (Inc 9): everything under /va/* is the
+ * confined VA workspace — the middleware bounced the invited person (not yet
+ * a VA) to /dashboard before they could ever accept. This top-level path
+ * mirrors the /team-invite/[token] accept-page pattern and talks to the
+ * unblanketed /api/ultra/va-invites/* routes.
+ */
 import { useEffect, useState, use } from "react";
 import { useSession } from "next-auth/react";
 import { useRouter } from "next/navigation";
@@ -17,7 +26,7 @@ interface VaInviteDetails {
   expired: boolean;
   accepted: boolean;
   creatorStillUltra: boolean;
-  creator: { name: string | null; email: string };
+  creator: { name: string | null };
 }
 
 export default function VaInviteLandingPage({
@@ -39,7 +48,7 @@ export default function VaInviteLandingPage({
     let cancelled = false;
     async function load() {
       try {
-        const res = await fetch(`/api/va/invites/${token}`);
+        const res = await fetch(`/api/ultra/va-invites/${token}`);
         const data = await res.json();
         if (cancelled) return;
         if (!res.ok) setLoadError(data.error ?? "Invite not found");
@@ -60,7 +69,7 @@ export default function VaInviteLandingPage({
   const handleAccept = async () => {
     setAccepting(true);
     try {
-      const res = await fetch(`/api/va/invites/${token}/accept`, { method: "POST" });
+      const res = await fetch(`/api/ultra/va-invites/${token}/accept`, { method: "POST" });
       const data = await res.json();
       if (!res.ok) {
         toast.error(data.error ?? "Could not accept invite");
@@ -125,7 +134,7 @@ export default function VaInviteLandingPage({
   }
 
   const creatorLabel = invite.creator.name?.trim() || "a Ripple Ultra creator";
-  const loginHref = `/login?callbackUrl=${encodeURIComponent(`/va/invites/${token}`)}`;
+  const loginHref = `/login?callbackUrl=${encodeURIComponent(`/va-invite/${token}`)}`;
 
   return (
     <div className="min-h-screen flex items-center justify-center p-4 bg-[var(--background)]">

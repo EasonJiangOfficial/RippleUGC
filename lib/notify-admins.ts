@@ -47,7 +47,13 @@ export async function notifyAdminsInApp(
         title: input.title,
         body: input.body,
         linkUrl: input.linkUrl,
-        dedupeKey: input.dedupeKey,
+        // Per-RECIPIENT dedupe key. Notification.dedupeKey is GLOBALLY @unique,
+        // so a single shared key across the fan-out lets only the FIRST admin's
+        // row insert — every other admin collides (P2002 → silent deduped
+        // no-op) and is NEVER notified. Scoping the key to the admin id keeps
+        // idempotency PER admin (a re-fire of the same event still no-ops for
+        // each recipient) while reaching all of them.
+        dedupeKey: input.dedupeKey ? `${input.dedupeKey}:${a.id}` : undefined,
       }).catch(() => null),
     ),
   );

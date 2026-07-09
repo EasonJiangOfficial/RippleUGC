@@ -15,6 +15,7 @@ import {
 } from "lucide-react";
 import { Badge } from "@/components/ui/Badge";
 import { AdminSectionHeader } from "./AdminSectionHeader";
+import { AdminUltraOpsPanel } from "./AdminUltraOpsPanel";
 import { AdminVaShiftCard } from "./AdminVaShiftCard";
 import {
   readAdminApiResponse,
@@ -289,6 +290,9 @@ export default function AdminUltraTab() {
         </p>
       )}
 
+      {/* Today's operations — the daily surface, so it leads the tab */}
+      <AdminUltraOpsPanel />
+
       {/* Applications queue */}
       <div className="rounded-xl border border-themed bg-[var(--surface)] p-6 space-y-4">
         <AdminSectionHeader
@@ -327,7 +331,11 @@ export default function AdminUltraTab() {
                     Applied {new Date(app.appliedAt).toLocaleDateString()}
                   </p>
                 </div>
-                {app.status === "PENDING" && (
+                {/* PENDING and WAITLISTED are both pre-decision: approve/
+                    reject stay available for waitlisted apps (the API claims
+                    from either status). Waitlist itself only applies to
+                    PENDING — the API 409s a waitlist-of-waitlisted. */}
+                {(app.status === "PENDING" || app.status === "WAITLISTED") && (
                   <div className="flex flex-wrap gap-2">
                     <button
                       type="button"
@@ -338,15 +346,17 @@ export default function AdminUltraTab() {
                       {actingId === app.id ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <CheckCircle2 className="h-3.5 w-3.5" />}
                       Approve
                     </button>
-                    <button
-                      type="button"
-                      disabled={actingId === app.id}
-                      onClick={() => void handleApplicationAction(app.id, "waitlist")}
-                      className="inline-flex items-center gap-1 rounded-lg bg-blue-500/15 px-3 py-1.5 text-xs font-medium text-blue-400 hover:bg-blue-500/25 disabled:opacity-50"
-                    >
-                      <Clock className="h-3.5 w-3.5" />
-                      Waitlist
-                    </button>
+                    {app.status === "PENDING" && (
+                      <button
+                        type="button"
+                        disabled={actingId === app.id}
+                        onClick={() => void handleApplicationAction(app.id, "waitlist")}
+                        className="inline-flex items-center gap-1 rounded-lg bg-blue-500/15 px-3 py-1.5 text-xs font-medium text-blue-400 hover:bg-blue-500/25 disabled:opacity-50"
+                      >
+                        <Clock className="h-3.5 w-3.5" />
+                        Waitlist
+                      </button>
+                    )}
                     <button
                       type="button"
                       disabled={actingId === app.id}

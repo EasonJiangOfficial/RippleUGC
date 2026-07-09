@@ -1,8 +1,16 @@
 /**
- * GET /api/va/invites/[token] — public invite details for the VA landing page.
+ * GET /api/ultra/va-invites/[token] — public invite details for the VA
+ * landing page (/va-invite/[token]).
+ *
+ * Relocated from /api/va/invites/[token] (Inc 9) — the /api/va/* middleware
+ * blanket 403'd the invited person before they held a VA seat. Lookup is by
+ * SHA-256 digest of the URL token (raw tokens are never stored), and the
+ * response is minimized: no creator email, only the display name the invite
+ * email already showed.
  */
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
+import { hashInviteToken } from "@/lib/va/invite-token";
 
 export async function GET(
   _req: Request,
@@ -11,9 +19,9 @@ export async function GET(
   const { token } = await ctx.params;
 
   const invite = await prisma.vaInvite.findUnique({
-    where: { token },
+    where: { tokenHash: hashInviteToken(token) },
     include: {
-      creator: { select: { name: true, email: true, plan: true } },
+      creator: { select: { name: true, plan: true } },
     },
   });
 
@@ -36,7 +44,6 @@ export async function GET(
       creatorStillUltra,
       creator: {
         name: invite.creator.name,
-        email: invite.creator.email,
       },
     },
   });

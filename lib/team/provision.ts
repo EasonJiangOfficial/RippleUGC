@@ -309,6 +309,98 @@ export async function inviteTeamMember(
   };
 }
 
+export type AttachTeamMemberResult =
+  | { status: "already-member"; memberId: string }
+  | { status: "added"; memberId: string }
+  /**
+   * The user already holds a DIFFERENT-role seat in this org. The schema
+   * allows exactly ONE BrandTeamMember row per (brandId, userId) — role
+   * coexistence is impossible — and silently rewriting the role would either
+   * downgrade a higher role (MANAGER → VA) or strip another workspace's
+   * access (EDITOR → VA, flipping their middleware confinement). Fail closed:
+   * the caller must NOT treat the seat as provisioned (e.g. a VA-invite
+   * accept must 409 WITHOUT consuming the invite) and an admin resolves the
+   * seat manually.
+   */
+  | { status: "role-conflict"; memberId: string; existingRole: string };
+
+/**
+ * Idempotently attach an EXISTING user to an org as a team member, using the
+ * CALLER'S transaction client so the membership row commits ATOMICALLY with the
+ * caller's other writes. This is the in-transaction half of inviteTeamMember's
+ * existing-account path, split out so a VA-invite accept can create the
+ * VaAssignment, consume the invite, AND provision the /va seat in one tx — a
+ * failure rolls the whole thing back instead of stranding the VA without a
+ * BrandTeamMember seat (requireVa needs it).
+ *
+ * Does NOT provision accounts or send email — the invitee already has an
+ * account (they are the acting session user), and the "you've been added"
+ * email is a post-commit best-effort side effect (see notifyTeamMemberAdded).
+ *
+ * An existing membership with the SAME role returns `already-member` (no
+ * duplicate row, no email). An existing membership with a DIFFERENT role
+ * returns `role-conflict` and touches NOTHING — `requireVa`
+ * (lib/va/auth.ts resolveVaCreatorIds) authorizes off a BrandTeamMember row
+ * with role "VA", so e.g. a MANAGER seat does NOT grant /va, and we refuse to
+ * silently rewrite roles (see AttachTeamMemberResult).
+ * Any genuine insert failure — a P2002 create race, or a vanished org FK —
+ * PROPAGATES so the caller's transaction rolls back. (We do NOT swallow P2002
+ * here: inside a Postgres tx a constraint violation aborts the transaction, so
+ * recovering by re-querying is unsafe; letting it bubble gives correct
+ * single-winner semantics.)
+ */
+export async function attachTeamMemberTx(
+  tx: Prisma.TransactionClient,
+  params: {
+    orgId: string;
+    userId: string;
+    role: "MANAGER" | "VA" | "EDITOR" | "HEAD_EDITOR";
+  },
+): Promise<AttachTeamMemberResult> {
+  const { orgId, userId, role } = params;
+
+  const existing = await tx.brandTeamMember.findUnique({
+    where: { brandId_userId: { brandId: orgId, userId } },
+    select: { id: true, role: true },
+  });
+  if (existing) {
+    if (existing.role !== role) {
+      return {
+        status: "role-conflict",
+        memberId: existing.id,
+        existingRole: existing.role,
+      };
+    }
+    return { status: "already-member", memberId: existing.id };
+  }
+
+  const row = await tx.brandTeamMember.create({
+    data: {
+      brandId: orgId,
+      userId,
+      role,
+      emailOnCreatorAlerts: defaultEmailOnCreatorAlertsForRole(role),
+    },
+    select: { id: true },
+  });
+  return { status: "added", memberId: row.id };
+}
+
+/**
+ * Best-effort "you've been added to the team" email for an EXISTING member who
+ * was just attached in a transaction (e.g. a VA accepting an invite). Split out
+ * of inviteTeamMember so the membership row commits in the caller's tx while
+ * this side effect stays POST-commit. Never throws; returns delivery status.
+ */
+export async function notifyTeamMemberAdded(params: {
+  to: string;
+  orgId: string;
+  orgName: string;
+  orgKind: TeamOrgKind;
+}): Promise<boolean> {
+  return sendTeamEmail(() => sendTeamAddedEmail(params));
+}
+
 /**
  * Run an email send, converting failure into a boolean. The catch logs WHICH
  * send failed but never the email body/params (the credentials body contains

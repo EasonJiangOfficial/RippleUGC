@@ -198,6 +198,10 @@ function fullRow(overrides: Record<string, unknown> = {}) {
     campaignId: CAMPAIGN_ID,
     folderId: "abc123_-",
     folderName: "My Folder",
+    rawFolderId: null,
+    rawFolderName: null,
+    readyFolderId: null,
+    readyFolderName: null,
     lastCheckedAt: new Date(),
     isActive: true,
     scheduleInterval: null,
@@ -315,6 +319,137 @@ describe("igTrialReelType folder default — POST/PATCH round trip", () => {
     });
     expect(res.status).toBe(400);
     expect(prismaMock.driveWatchFolder.update).not.toHaveBeenCalled();
+  });
+});
+
+// ─── ULTRA two-folder flow (rawFolderId / readyFolderId) — Inc 9 ─────────────
+//
+// RAW = creator uploads, READY = VA-edited; the watcher imports Ultra videos
+// ONLY from READY (?? folderId). These are OPTIONAL additive fields: the ids
+// must obey the same charset pin as folderId (Drive `q=` query safety), they
+// must round-trip through create/patch/sanitize, and PATCH null must clear.
+
+describe("ULTRA rawFolderId/readyFolderId — validation + round trip", () => {
+  beforeEach(() => {
+    prismaMock.campaign.findFirst.mockResolvedValue({
+      id: CAMPAIGN_ID,
+      userId: USER_ID,
+      archivedAt: null,
+    });
+  });
+
+  it("POST rejects a rawFolderId with an invalid charset (400, no DB write)", async () => {
+    prismaMock.driveWatchFolder.findUnique.mockResolvedValue(null);
+    const res = await POST(
+      makeReq({ ...validCreateBody, rawFolderId: "bad id'); drop--" }),
+      { params },
+    );
+    expect(res.status).toBe(400);
+    expect(prismaMock.driveWatchFolder.create).not.toHaveBeenCalled();
+    expect(prismaMock.driveWatchFolder.update).not.toHaveBeenCalled();
+  });
+
+  it("PATCH rejects a readyFolderId with an invalid charset (400, no DB write)", async () => {
+    prismaMock.driveWatchFolder.findUnique.mockResolvedValue(fullRow());
+    const res = await PATCH(
+      makePatchReq({ readyFolderId: "https://drive.google.com/x" }),
+      { params },
+    );
+    expect(res.status).toBe(400);
+    expect(prismaMock.driveWatchFolder.update).not.toHaveBeenCalled();
+  });
+
+  it("POST persists both folder ids + names and echoes them in the sanitized response", async () => {
+    prismaMock.driveWatchFolder.findUnique.mockResolvedValue(null);
+    prismaMock.driveWatchFolder.create.mockResolvedValue(
+      fullRow({
+        rawFolderId: "raw_123-",
+        rawFolderName: "RAW",
+        readyFolderId: "ready_456-",
+        readyFolderName: "READY",
+      }),
+    );
+
+    const res = await POST(
+      makeReq({
+        ...validCreateBody,
+        rawFolderId: "raw_123-",
+        rawFolderName: "RAW",
+        readyFolderId: "ready_456-",
+        readyFolderName: "READY",
+      }),
+      { params },
+    );
+    expect(res.status).toBe(201);
+    expect(prismaMock.driveWatchFolder.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        rawFolderId: "raw_123-",
+        rawFolderName: "RAW",
+        readyFolderId: "ready_456-",
+        readyFolderName: "READY",
+      }),
+    });
+    const body = await res.json();
+    expect(body.rawFolderId).toBe("raw_123-");
+    expect(body.rawFolderName).toBe("RAW");
+    expect(body.readyFolderId).toBe("ready_456-");
+    expect(body.readyFolderName).toBe("READY");
+  });
+
+  it("POST without the fields does not write the columns (single-folder setups untouched)", async () => {
+    prismaMock.driveWatchFolder.findUnique.mockResolvedValue(null);
+    prismaMock.driveWatchFolder.create.mockResolvedValue(fullRow());
+
+    const res = await POST(makeReq(validCreateBody), { params });
+    expect(res.status).toBe(201);
+    const data = prismaMock.driveWatchFolder.create.mock.calls[0][0].data;
+    expect("rawFolderId" in data).toBe(false);
+    expect("rawFolderName" in data).toBe(false);
+    expect("readyFolderId" in data).toBe(false);
+    expect("readyFolderName" in data).toBe(false);
+    const body = await res.json();
+    expect(body.rawFolderId).toBeNull();
+    expect(body.readyFolderId).toBeNull();
+  });
+
+  it("PATCH sets readyFolderId and echoes it back", async () => {
+    prismaMock.driveWatchFolder.findUnique.mockResolvedValue(fullRow());
+    prismaMock.driveWatchFolder.update.mockResolvedValue(
+      fullRow({ readyFolderId: "ready_456-", readyFolderName: "READY" }),
+    );
+
+    const res = await PATCH(
+      makePatchReq({ readyFolderId: "ready_456-", readyFolderName: "READY" }),
+      { params },
+    );
+    expect(res.status).toBe(200);
+    expect(prismaMock.driveWatchFolder.update).toHaveBeenCalledWith({
+      where: { campaignId: CAMPAIGN_ID },
+      data: { readyFolderId: "ready_456-", readyFolderName: "READY" },
+    });
+    const body = await res.json();
+    expect(body.readyFolderId).toBe("ready_456-");
+    expect(body.readyFolderName).toBe("READY");
+  });
+
+  it("PATCH with nulls clears both folders (back to single-folder behavior)", async () => {
+    prismaMock.driveWatchFolder.findUnique.mockResolvedValue(
+      fullRow({ rawFolderId: "raw_123-", readyFolderId: "ready_456-" }),
+    );
+    prismaMock.driveWatchFolder.update.mockResolvedValue(fullRow());
+
+    const res = await PATCH(
+      makePatchReq({ rawFolderId: null, readyFolderId: null }),
+      { params },
+    );
+    expect(res.status).toBe(200);
+    expect(prismaMock.driveWatchFolder.update).toHaveBeenCalledWith({
+      where: { campaignId: CAMPAIGN_ID },
+      data: { rawFolderId: null, readyFolderId: null },
+    });
+    const body = await res.json();
+    expect(body.rawFolderId).toBeNull();
+    expect(body.readyFolderId).toBeNull();
   });
 });
 

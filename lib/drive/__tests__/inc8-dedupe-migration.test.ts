@@ -176,20 +176,24 @@ describe("Inc 8 dedupe migration — additive-only + schema/SQL consistency", ()
     }
   });
 
-  it("migration timestamp sorts strictly AFTER every other migration", () => {
+  it("migration timestamp is unique repo-wide (deterministic deploy order)", () => {
+    // NOTE deliberately durable: migrations authored AFTER Inc 8 are expected
+    // to sort later — asserting "Inc 8 is the newest migration" would
+    // time-bomb the suite on the first later increment (it did: #707's
+    // 20260708150000 landed on main after this file was authored). The real
+    // invariant is that no OTHER migration shares Inc 8's exact 14-digit
+    // timestamp, which is what would make `migrate deploy` order ambiguous.
     const dirs = fs
       .readdirSync(MIGRATIONS_DIR, { withFileTypes: true })
       .filter((d) => d.isDirectory() && /^\d{14}_/.test(d.name))
       .map((d) => d.name)
       .sort();
     expect(dirs).toContain(INC8_MIGRATION);
-    expect(dirs[dirs.length - 1]).toBe(INC8_MIGRATION);
-    // Strictly greater — a duplicated timestamp would make deploy order racy.
     const inc8Ts = INC8_MIGRATION.slice(0, 14);
-    const others = dirs.filter((d) => d !== INC8_MIGRATION);
-    for (const other of others) {
-      expect(other.slice(0, 14) < inc8Ts).toBe(true);
-    }
+    const sameTs = dirs.filter(
+      (d) => d !== INC8_MIGRATION && d.slice(0, 14) === inc8Ts,
+    );
+    expect(sameTs).toEqual([]);
   });
 });
 
