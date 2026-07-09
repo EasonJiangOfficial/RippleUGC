@@ -12,9 +12,13 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 
 const mocks = vi.hoisted(() => {
   const tx = {
-    scheduledPost: { updateMany: vi.fn() },
+    scheduledPost: { updateMany: vi.fn(), findUnique: vi.fn() },
     postTarget: { count: vi.fn(), createMany: vi.fn(), updateMany: vi.fn() },
     editTask: { updateMany: vi.fn() },
+    // The attach locks + re-reads the row and settles its edit breaks
+    // (lib/editor/locked-post.ts).
+    editBreak: { findMany: vi.fn(), updateMany: vi.fn() },
+    $queryRaw: vi.fn(),
   };
   return {
     tx,
@@ -49,6 +53,12 @@ const ROW = {
   creativePhase: "EDITING",
   editorState: "IN_PROGRESS",
   hashtags: null as string | null,
+  // Break/net-time accumulators — non-null with default 0 in the schema, so a
+  // locked re-read always sees numbers. The attach finishes this IN_PROGRESS
+  // round, so it accounts them onto the CAS write.
+  editStartedAt: null as Date | null,
+  editNetMs: 0,
+  editBreakCount: 0,
 };
 const SEED = { connectedAccountId: "acct-1" };
 const INPUT = {
@@ -67,6 +77,12 @@ beforeEach(() => {
   mocks.prisma.scheduledPost.findMany.mockResolvedValue([ROW]);
   mocks.prisma.vaAssignment.findUnique.mockResolvedValue({ vaUserId: "va-9" });
   mocks.tx.scheduledPost.updateMany.mockResolvedValue({ count: 1 });
+  // Row lock + locked re-read: the pre-CAS editorState (IN_PROGRESS here)
+  // decides whether the attach accounts for this round's break time.
+  mocks.tx.$queryRaw.mockResolvedValue([]);
+  mocks.tx.scheduledPost.findUnique.mockResolvedValue(ROW);
+  mocks.tx.editBreak.findMany.mockResolvedValue([]);
+  mocks.tx.editBreak.updateMany.mockResolvedValue({ count: 0 });
   mocks.tx.postTarget.count.mockResolvedValue(0);
   mocks.tx.postTarget.createMany.mockResolvedValue({ count: 1 });
   mocks.tx.postTarget.updateMany.mockResolvedValue({ count: 0 });
@@ -189,6 +205,10 @@ describe("match-first attaches the RIGHT row with the exact VA-queue state", () 
       editDoneAt: NOW,
       filledFromDriveAt: NOW,
       hashtags: "#brand #ad", // row hashtags null → campaign default
+      // The attach IS the finishing act for this IN_PROGRESS row, so it merges
+      // the round's break accounting. No editStartedAt and no breaks → 0 net.
+      editNetMs: 0,
+      editBreakCount: 0,
     });
     // Rail B9 + caption rule: toEqual above already proves NO scheduledAt,
     // NO publishJobId, NO description key sneaks into the attach write.
