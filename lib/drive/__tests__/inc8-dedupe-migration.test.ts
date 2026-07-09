@@ -36,12 +36,16 @@ import { NextRequest } from "next/server";
 const db = vi.hoisted(() => ({
   scheduledPost: {
     findMany: vi.fn(),
+    findUnique: vi.fn(),
     updateMany: vi.fn(),
     create: vi.fn(),
     update: vi.fn(),
   },
   postTarget: { count: vi.fn(), createMany: vi.fn(), updateMany: vi.fn() },
   editTask: { updateMany: vi.fn() },
+  // The attach path locks + re-reads the post row and settles its edit breaks
+  // (lib/editor/locked-post.ts, added with the break/net-time state machine).
+  editBreak: { findMany: vi.fn(), updateMany: vi.fn() },
   video: { create: vi.fn() },
   connectedAccount: { findMany: vi.fn() },
   campaign: { findFirst: vi.fn() },
@@ -49,6 +53,8 @@ const db = vi.hoisted(() => ({
   // ULTRA VA-grid snap. Non-ULTRA (null → not managed) keeps the raw time, so
   // these dedupe cases are unaffected.
   user: { findUnique: vi.fn().mockResolvedValue(null) },
+  // `SELECT ... FOR UPDATE` row lock taken by lockEditPostRow.
+  $queryRaw: vi.fn(),
   $transaction: vi.fn(),
 }));
 vi.mock("@/lib/prisma", () => ({ prisma: db }));
@@ -690,6 +696,19 @@ function installSeamStore(): void {
       return { count: matched.length };
     },
   );
+
+  // The attach path's row lock + locked re-read. `$queryRaw` is the bare
+  // `SELECT ... FOR UPDATE`; the re-read must see live store state so the
+  // pre-CAS editorState decides whether the attach accounts for break time.
+  db.$queryRaw.mockResolvedValue([]);
+  db.scheduledPost.findUnique.mockImplementation(
+    async (args: { where: { id: string } }) =>
+      store.posts.find((p) => p.id === args.where.id) ?? null,
+  );
+  // No breaks in these dedupe seams: the attach closes nothing and the
+  // accumulators stay at their defaults.
+  db.editBreak.findMany.mockResolvedValue([]);
+  db.editBreak.updateMany.mockResolvedValue({ count: 0 });
 
   // Real transactional semantics: snapshot before, restore on throw. The
   // no-targets / CAS-abort tests FAIL if the attach code stops running its
