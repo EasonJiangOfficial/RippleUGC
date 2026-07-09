@@ -154,6 +154,13 @@ export async function requestBrandRevision(
       ...plan.patch,
       footageApprovedAt: null,
       vaDecidedAt: new Date(),
+      // Inc 8 (plan §1): a revision CLEARS the row's video so the editor's
+      // re-exported READY file (same RUGC code) can re-fill it — without this
+      // the code-matched re-import would fail closed forever on the
+      // "already-filled" hold. Clearing the FK never deletes the old Video
+      // row itself (deleting the Video would cascade away the post).
+      videoId: null,
+      filledFromDriveAt: null,
     },
   });
   if (res.count === 0) {

@@ -171,6 +171,16 @@ export const ALERT_CODES = {
   // ULTRA editor pool (Inc 6b): a task sat AVAILABLE past the unclaimed SLA
   // (~2h) — admin visibility that the pool is not being drained.
   EDITOR_POOL_TASK_UNCLAIMED: "EDITOR_POOL_TASK_UNCLAIMED",
+  // ULTRA Drive READY import (Inc 8): a READY file was imported as a Video but
+  // could NOT be code-matched to a script row (no/ambiguous RUGC code, wrong
+  // campaign, row already filled, attach race, no publishable targets) — held
+  // unattached, needs manual resolution. Entity-scoped per video; `context`
+  // carries the specific reason.
+  DRIVE_READY_UNMATCHED_IMPORT: "DRIVE_READY_UNMATCHED_IMPORT",
+  // ULTRA Drive watch (Inc 8, fail-closed): an ULTRA folder has NO READY
+  // folder configured — the poll SKIPS it entirely (never falls back to the
+  // legacy single folder, which may be RAW) until admin sets readyFolderId.
+  DRIVE_READY_FOLDER_MISSING: "DRIVE_READY_FOLDER_MISSING",
   // API routes
   ROUTE_UNHANDLED_ERROR: "ROUTE_UNHANDLED_ERROR",
   ROUTE_VALIDATION_FAILED: "ROUTE_VALIDATION_FAILED",

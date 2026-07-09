@@ -19,6 +19,7 @@ import { isValidYouTubeCategoryId } from "@/lib/youtube/categories";
 import { assertCompleteVideoDownload } from "@/lib/posting/video-download-integrity";
 import { postNeedsApproval } from "@/lib/approval/gate";
 import { notifyApprovalRequest } from "@/lib/messaging";
+import { isUniqueConstraintViolation } from "@/lib/drive/ready-import";
 
 const MAX_SIZE = 500 * 1024 * 1024; // 500 MB
 
@@ -343,17 +344,30 @@ export async function POST(req: NextRequest) {
       // Create Video record. Persist driveFileId so the auto-watch worker's
       // dedup recognizes batch-imported files and never re-imports them as
       // duplicates (the watcher lists the whole folder and skips known IDs).
-      await prisma.video.create({
-        data: {
-          id: videoId,
-          userId: userId!,
-          filename: file.filename,
-          storagePath,
-          sizeBytes: BigInt(buffer.length),
-          mimeType,
-          driveFileId: file.driveFileId,
-        },
-      });
+      // The @@unique([userId, driveFileId]) index (Inc 8) turns a re-import
+      // race (double-submit, or this route racing the drive-watch poll) into
+      // a P2002 → surface a clear per-file "already imported" error; the
+      // outer catch frees the duplicate upload.
+      try {
+        await prisma.video.create({
+          data: {
+            id: videoId,
+            userId: userId!,
+            filename: file.filename,
+            storagePath,
+            sizeBytes: BigInt(buffer.length),
+            mimeType,
+            driveFileId: file.driveFileId,
+          },
+        });
+      } catch (err) {
+        if (isUniqueConstraintViolation(err)) {
+          throw new Error(
+            `"${file.filename}" was already imported from Google Drive.`,
+          );
+        }
+        throw err;
+      }
 
       // Create ScheduledPost + PostTargets
       const scheduledDate = new Date(file.scheduledAt);

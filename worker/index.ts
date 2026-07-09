@@ -75,6 +75,8 @@ import {
   type SlotCandidate,
   type SlotFillStore,
 } from "@/lib/drive/slot-fill";
+import { isUniqueConstraintViolation } from "@/lib/drive/ready-import";
+import { importUltraReadyFile } from "@/lib/drive/ready-attach";
 import { isVideoFile } from "@/lib/drive/video-file";
 import {
   getValidDriveAccessToken,
@@ -3609,6 +3611,27 @@ async function processDriveWatchFolder(
   const isUltra = isUltraCreator(folder.user.plan);
   const importFolderId = resolveDriveImportFolderId(folder, isUltra);
 
+  // FAIL-CLOSED (Inc 8): an ULTRA folder without a configured READY folder is
+  // never polled. The old `?? folderId` fallback silently imported from the
+  // legacy single folder — which for Ultra may be the RAW inbox, the one
+  // folder the importer must never touch. Alert admin (deduped per folder)
+  // and skip until readyFolderId is set.
+  if (!importFolderId) {
+    console.warn(
+      `${label} ULTRA folder has no READY folder configured — skipping import (fail-closed)`,
+    );
+    await recordAlert({
+      severity: "ERROR",
+      source: ALERT_SOURCES.DRIVE_WATCH,
+      code: ALERT_CODES.DRIVE_READY_FOLDER_MISSING,
+      message: `ULTRA drive-watch folder "${folder.folderName}" has no READY folder configured — imports are paused (fail-closed) until readyFolderId is set.`,
+      entityType: "driveWatchFolder",
+      entityId: folder.id,
+      context: { campaignId: folder.campaignId, userId: folder.userId },
+    });
+    return;
+  }
+
   // 0. Never import into a soft-archived campaign. The poll query already
   // filters these out, but guard here too (defense-in-depth) so a direct call
   // or a campaign archived mid-poll can never create scheduledPosts that
@@ -3836,17 +3859,37 @@ async function processDriveWatchFolder(
       await uploadBuffer(storagePath, buffer, file.mimeType);
       console.log(`${label} Uploaded "${file.name}" to storage`);
 
-      // Create Video record (with driveFileId for dedup)
-      const video = await prisma.video.create({
-        data: {
-          userId: folder.userId,
-          filename: file.name,
-          storagePath,
-          sizeBytes: BigInt(file.size || "0"),
-          mimeType: file.mimeType,
-          driveFileId: file.id,
-        },
-      });
+      // Create Video record (with driveFileId for dedup). The additive
+      // @@unique([userId, driveFileId]) makes two overlapping poll ticks
+      // race-safe: the loser's create throws P2002 = already imported →
+      // free THIS tick's duplicate upload and skip the file (Inc 8).
+      const video = await prisma.video
+        .create({
+          data: {
+            userId: folder.userId,
+            filename: file.name,
+            storagePath,
+            sizeBytes: BigInt(file.size || "0"),
+            mimeType: file.mimeType,
+            driveFileId: file.id,
+          },
+        })
+        .catch((err: unknown) => {
+          if (isUniqueConstraintViolation(err)) return null;
+          throw err;
+        });
+      if (!video) {
+        console.warn(
+          `${label} "${file.name}" was already imported by a concurrent tick (P2002) — skipping`,
+        );
+        await deleteStorageObject(storagePath).catch((e) =>
+          console.warn(
+            `${label} Failed to delete duplicate storage object ${storagePath}:`,
+            e,
+          ),
+        );
+        continue;
+      }
 
       // Build caption from filename (without extension)
       const filenameWithoutExt = file.name.replace(/\.[^/.]+$/, "");
@@ -3881,6 +3924,47 @@ async function processDriveWatchFolder(
         youtubeTitle,
         label,
       );
+
+      // ── ULTRA READY import: RUGC code match FIRST (Inc 8) ──────────────
+      // An Ultra READY export is matched to its script row by the anchored
+      // RUGC-<code> filename prefix and attached in ONE guarded transaction:
+      // videoId + PENDING_APPROVAL + FEEDBACK/DONE (the exact state the VA
+      // approval queue expects) + the idempotent EditTask SUBMITTED flip.
+      // NEVER scheduled and NEVER a publish job here (rail B9 — dispatch
+      // happens only at VA approval via dispatchUltraPost). Any fail-closed
+      // hold keeps the imported Video (dedupe marker) but attaches nothing
+      // and alerts admin + the assigned VA. Ultra files never fall through
+      // to the legacy caption fill / new-row paths below; non-Ultra folders
+      // keep byte-identical legacy behavior.
+      if (isUltra) {
+        const ultraSeeds = buildDriveTargetSeeds(
+          folder,
+          postToAccounts,
+          "PENDING_APPROVAL",
+          youtubeTitle,
+          label,
+        );
+        const readyResult = await importUltraReadyFile({
+          videoId: video.id,
+          fileName: file.name,
+          folderId: folder.id,
+          creatorUserId: folder.userId,
+          campaignId: folder.campaignId,
+          campaignDefaultHashtags: folder.campaign.defaultHashtags,
+          targetSeeds: ultraSeeds,
+          now,
+        });
+        if (readyResult.outcome === "attached") {
+          console.log(
+            `${label} Attached "${file.name}" to script row ${readyResult.postId} → VA approval queue (PENDING_APPROVAL)`,
+          );
+        } else {
+          console.warn(
+            `${label} HELD "${file.name}" (${readyResult.reason}) — video ${video.id} imported but NOT attached; see the DRIVE_READY_UNMATCHED_IMPORT alert`,
+          );
+        }
+        continue;
+      }
 
       // ── Drive fills your plan ──────────────────────────────────────────
       // BEFORE creating a new row, try to attach this video to the OPEN

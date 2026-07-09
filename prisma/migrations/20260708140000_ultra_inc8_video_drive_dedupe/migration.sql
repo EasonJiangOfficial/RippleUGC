@@ -1,0 +1,26 @@
+-- ULTRA managed tier — Increment 8: Drive READY import linkage — dedupe unique
+-- (.claude/plan/ultra-workflow-v2.md §1 / §5.7 / Phase E, ultra-build-log.md Inc 8).
+--
+-- ADDITIVE ONLY: one unique index on the existing, already-RLS-covered Video
+-- table (locked by 20260707130000_enable_rls_all_public_tables_v4 — no RLS
+-- stanza needed here). No DROP, no RENAME, no NOT-NULL change, no data write.
+-- Safe to `migrate deploy` on prod. Generated DB-free via `prisma migrate diff`.
+--
+-- Why: `driveFileId` is the PER-USER Google Drive import marker. Two
+-- overlapping drive-watch poll ticks (or a poll racing the from-drive-batch
+-- route) could both pass the read-side dedupe and double-create the Video →
+-- double-post. With this unique, the loser's create throws P2002, which the
+-- import sites treat as "already imported" (clean up the duplicate upload,
+-- skip the file). Postgres treats NULLs as distinct, so manual uploads
+-- (driveFileId NULL) are unaffected. Per-user (not global) because a Drive
+-- file shared between two creators may legitimately import once per user.
+-- The existing bare @@index([driveFileId]) is kept for the id-only lookups.
+--
+-- PRE-DEPLOY CHECK: CREATE UNIQUE INDEX fails if prod already holds duplicate
+-- (userId, driveFileId) pairs — scan first:
+--   SELECT "userId", "driveFileId", COUNT(*) FROM "Video"
+--   WHERE "driveFileId" IS NOT NULL
+--   GROUP BY 1, 2 HAVING COUNT(*) > 1;
+
+-- CreateIndex
+CREATE UNIQUE INDEX "Video_userId_driveFileId_key" ON "Video"("userId", "driveFileId");
