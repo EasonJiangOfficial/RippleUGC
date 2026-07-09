@@ -39,6 +39,8 @@ function row(over: Partial<ProjectableScheduledPost> = {}): ProjectableScheduled
     campaignId: "camp-1",
     sortOrder: 42,
     editorState: "IN_PROGRESS",
+    editNetMs: 0,
+    editBreakCount: 0,
     referenceVideoType: "TREND_VIDEO",
     referenceVideoId: "ref-1",
     referenceVideoSnapshot: { title: "Ref", thumbnailUrl: null },
@@ -111,8 +113,8 @@ describe("projectViewerPost", () => {
       { ...row(), hashtags: "#leak", targets: [{ id: "t1" }] } as unknown as ProjectableScheduledPost,
       true,
     );
-    expect((smuggled as Record<string, unknown>).hashtags).toBeUndefined();
-    expect((smuggled as Record<string, unknown>).targets).toBeUndefined();
+    expect((smuggled as unknown as Record<string, unknown>).hashtags).toBeUndefined();
+    expect((smuggled as unknown as Record<string, unknown>).targets).toBeUndefined();
   });
 
   it("editors get the raw video url; the thumbnail is always present", () => {

@@ -373,26 +373,44 @@ export interface GetNextScheduleTimeForVAArgs {
   workingHours: VaWorkingHours;
   dailyVideos: number;
   now: Date;
-  /** Absolute instants already reserved (all VA-managed creators). */
-  existingScheduledTimes: readonly Date[];
+  /**
+   * ALL of the VA's reserved instants across every managed creator/campaign.
+   * Used ONLY for the VA-wide guard that never double-books the VA at one
+   * minute across campaigns (Inc 5b cap-starvation split, plan gotcha C.7).
+   */
+  vaGlobalScheduled: readonly Date[];
+  /**
+   * ONLY this campaign's reserved instants (a subset of vaGlobalScheduled).
+   * Used ONLY for the per-campaign daily cap so a busy VA (posts from OTHER
+   * creators/campaigns) can never starve THIS campaign's remaining quota.
+   */
+  campaignOccupied: readonly Date[];
 }
 
 /**
  * Next open slot for a ULTRA drive import — evenly spaced across the VA's
  * working window in their IANA timezone. Skips non-working days, past times
  * (5-min publish buffer), and minute-level conflicts with existing posts.
+ *
+ * Inc 5b split (plan gotcha C.7): the per-campaign daily cap counts ONLY this
+ * campaign's posts (`campaignOccupied`), while the minute-level double-booking
+ * guard is VA-wide (`vaGlobalScheduled`). Merging them (the pre-Inc-5b bug) let
+ * another campaign's post on a shared slot minute trip THIS campaign's cap with
+ * zero of its own posts placed. The two sets are NEVER re-merged.
  */
 export function getNextScheduleTimeForVA(
   args: GetNextScheduleTimeForVAArgs,
 ): Date | null {
-  const { timezone, workingHours, dailyVideos, now, existingScheduledTimes } =
+  const { timezone, workingHours, dailyVideos, now, vaGlobalScheduled, campaignOccupied } =
     args;
   const perDayCap = Math.max(1, dailyVideos);
   const slots = buildVaSlotTimes(dailyVideos, workingHours);
   if (slots.length === 0) return null;
 
   const workingDays = new Set(workingHours.days);
-  const occupied = new Set(existingScheduledTimes.map(slotKey));
+  // Per-campaign cap set (THIS campaign only) vs VA-wide double-book set.
+  const campOcc = new Set(campaignOccupied.map(slotKey));
+  const vaOcc = new Set(vaGlobalScheduled.map(slotKey));
   const minTimeMs = now.getTime() + 5 * 60 * 1000;
   const startCal = calendarDate(now, timezone);
 
@@ -409,10 +427,11 @@ export function getNextScheduleTimeForVA(
         slot.minute,
         timezone,
       );
-      if (occupied.has(slotKey(candidate))) {
-        filledToday++;
-        continue;
-      }
+      const key = slotKey(candidate);
+      // Per-campaign cap: ONLY this campaign's posts count toward the cap.
+      if (campOcc.has(key)) filledToday++;
+      // VA-wide: never place a second post at the same minute for this VA.
+      if (vaOcc.has(key)) continue;
       if (firstOpen === null && candidate.getTime() >= minTimeMs) {
         firstOpen = candidate;
       }

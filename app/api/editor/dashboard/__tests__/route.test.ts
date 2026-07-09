@@ -57,6 +57,12 @@ beforeEach(() => {
         title: "Launch clip",
         studentName: "Alice",
         editDoneAt: new Date("2026-07-06T12:00:00.000Z"),
+        campaignName: "Summer",
+        thumbnailVideoId: "vid-1",
+        thumbnailUrl: "https://cdn.example.com/thumbs/vid-1.jpg",
+        editNetMs: 42 * 60_000,
+        editBreakCount: 2,
+        post: { id: "post-1", editorState: "DONE", video: { id: "vid-1" } },
       },
     ],
   });
@@ -93,11 +99,18 @@ describe("GET /api/editor/dashboard", () => {
       { label: "Not started editing", count: 1, colorClass: "bg-slate-400" },
       { label: "Editing", count: 1, colorClass: "bg-indigo-500" },
     ]);
-    expect(body.activity[0]).toEqual({
+    // Req H: the activity row is enriched (subtitle, duration label, thumbnail,
+    // click-to-open post) — not just message/timestamp.
+    expect(body.activity[0]).toMatchObject({
       id: "post-1",
       message: "Alice finished Launch clip",
       timestamp: "2026-07-06T12:00:00.000Z",
+      subtitle: "Summer · Alice",
+      durationLabel: "took 42m · 2 breaks",
+      thumbnailVideoId: "vid-1",
+      thumbnailUrl: "https://cdn.example.com/thumbs/vid-1.jpg",
     });
+    expect(body.activity[0].post.id).toBe("post-1");
     expect(mockGetEditorDashboard).toHaveBeenCalledWith(
       "ed1",
       ["cA"],

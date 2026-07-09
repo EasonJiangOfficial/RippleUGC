@@ -179,6 +179,39 @@ async function usedReferenceIdsToday(
   );
 }
 
+/**
+ * Prisma `where` for TODAY's already-dropped count that the deficit is measured
+ * against. Inc 5b: LATE rows (unfilmed past their VA-tz day end, `isLate=true`)
+ * are EXCLUDED so yesterday's misses never consume today's quota — the deficit
+ * refills to `dailyVideos` and the rollover doesn't eat the next day's drop.
+ *
+ * WHY this is load-bearing: script-drop windows are UTC (`tzOffsetMinutes=0`)
+ * while LATE is decided at the VA-tz day end. A row dropped at e.g. 02:00 UTC
+ * (prior-evening Pacific) whose Pacific film day ends at 08:00 UTC gets marked
+ * LATE by the ~5-min sweep yet its `ultraScriptDroppedAt` still falls inside
+ * TODAY's UTC window — so without `isLate: false` it is double-counted here and
+ * silently steals a slot from today's drop.
+ *
+ * Exported so the exclusion is unit-testable without spinning the whole drop.
+ */
+export function droppedTodayCountWhere(
+  userId: string,
+  campaignId: string,
+  window: { startUtc: Date; endUtc: Date },
+): {
+  userId: string;
+  campaignId: string;
+  ultraScriptDroppedAt: { gte: Date; lt: Date };
+  isLate: false;
+} {
+  return {
+    userId,
+    campaignId,
+    ultraScriptDroppedAt: { gte: window.startUtc, lt: window.endUtc },
+    isLate: false,
+  };
+}
+
 async function processCampaign(args: {
   userId: string;
   userEmail: string | null;
@@ -203,11 +236,7 @@ async function processCampaign(args: {
   }
 
   const droppedToday = await prisma.scheduledPost.count({
-    where: {
-      userId,
-      campaignId: campaign.id,
-      ultraScriptDroppedAt: { gte: window.startUtc, lt: window.endUtc },
-    },
+    where: droppedTodayCountWhere(userId, campaign.id, window),
   });
   const deficit = Math.max(0, campaign.dailyVideos - droppedToday);
   if (deficit === 0) return { created: 0, emailed: false, skippedNoInspiration: false };

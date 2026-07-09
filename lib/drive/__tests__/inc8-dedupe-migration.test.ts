@@ -45,6 +45,10 @@ const db = vi.hoisted(() => ({
   video: { create: vi.fn() },
   connectedAccount: { findMany: vi.fn() },
   campaign: { findFirst: vi.fn() },
+  // Inc 5b: the batch route loads the creator's effective plan to gate the
+  // ULTRA VA-grid snap. Non-ULTRA (null → not managed) keeps the raw time, so
+  // these dedupe cases are unaffected.
+  user: { findUnique: vi.fn().mockResolvedValue(null) },
   $transaction: vi.fn(),
 }));
 vi.mock("@/lib/prisma", () => ({ prisma: db }));
@@ -86,6 +90,9 @@ const planMocks = vi.hoisted(() => ({
   requireProUser: vi.fn(),
   canCreatePost: vi.fn(),
   incrementPostUsage: vi.fn(),
+  // Inc 5b: consumed by the batch route's plan load + snap gate.
+  EFFECTIVE_PLAN_SELECT: {},
+  effectivePlan: vi.fn().mockReturnValue("PRO"),
 }));
 vi.mock("@/lib/plan", () => planMocks);
 

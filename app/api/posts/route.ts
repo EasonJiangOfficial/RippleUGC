@@ -9,7 +9,8 @@ import { resolveActingUserId } from "@/lib/community";
 import { prisma } from "@/lib/prisma";
 import { postQueue, enqueuePostReminder } from "@/lib/queue";
 import type { PublishJobData } from "@/lib/queue";
-import { canCreatePost, incrementPostUsage, EFFECTIVE_PLAN_SELECT } from "@/lib/plan";
+import { canCreatePost, incrementPostUsage, EFFECTIVE_PLAN_SELECT, type EffectivePlanUser } from "@/lib/plan";
+import { snapUltraScheduledAt, isVaGridManaged } from "@/lib/ultra/snap-schedule";
 import { checkRateLimit } from "@/lib/rate-limit";
 import { getPublicUrl } from "@/lib/storage";
 import { isValidYouTubeCategoryId } from "@/lib/youtube/categories";
@@ -264,6 +265,31 @@ export async function POST(req: NextRequest) {
   if (postNow && !needsLeadTime) {
     scheduledDate = new Date(Date.now() + minBufferMs);
   }
+
+  // Inc 5b — VAs never choose posting times. An ULTRA creator's post into a
+  // VA-managed brand campaign is SNAPPED FORWARD to the first free VA-grid slot
+  // at/after the requested time; a genuinely un-schedulable request 409s. This
+  // is strictly gated on effectivePlan === ULTRA && brand-sponsored campaign, so
+  // FREE/PRO/MAX (and ULTRA own/community) rows keep the raw client time here,
+  // byte-for-byte.
+  if (isVaGridManaged(planUser as EffectivePlanUser | null, postCampaign)) {
+    const snap = await snapUltraScheduledAt({
+      campaignId: postCampaign!.id,
+      creatorUserId: userId!,
+      requestedAt: scheduledDate,
+    });
+    if ("conflict" in snap) {
+      return NextResponse.json(
+        {
+          error: "No available VA posting slot for this campaign — capacity/backlog.",
+          reason: "no-slot",
+        },
+        { status: 409 },
+      );
+    }
+    scheduledDate = snap.slot;
+  }
+
   if (scheduledDate.getTime() - Date.now() < minBufferMs) {
     return NextResponse.json(
       { error: `Posts must be scheduled at least ${minBufferLabel} in the future` },

@@ -189,6 +189,7 @@ import {
   scheduleVaWarmupRemindersForUltraPost,
 } from "@/lib/va/warmup-reminder";
 import { runUltraScriptDrop } from "./ultra-script-drop";
+import { runUltraLateRollover } from "@/lib/ultra/late-rollover";
 
 function effectivePlanForWarmups(user: {
   plan: string;
@@ -2034,6 +2035,24 @@ cron.schedule("*/5 * * * *", () => {
 });
 console.log("[editor-pool] mint + stale-sweep crons registered (every 5m)");
 
+// ─── ULTRA LATE rollover + admin backlog alert (Inc 5b) ──────────────────────
+//
+// Marks unfilmed Ultra script rows LATE once their VA-tz film day has ended (so
+// yesterday's misses never consume today's script-drop quota — the deficit count
+// excludes isLate rows) and fires a per-creator admin alert at ≥3 LATE-unfilmed
+// rows. Prisma-only lib logic (never worker imports); run every 5 minutes.
+cron.schedule("*/5 * * * *", () => {
+  void safeWithCronLock("ultra-late-backlog-sweep", 5 * 60 * 1000, async () => {
+    const summary = await runUltraLateRollover();
+    if (summary.markedLate > 0 || summary.alertsFired > 0) {
+      console.log(
+        `[cron] ultra-late-backlog-sweep: ${summary.markedLate} marked LATE, ${summary.alertsFired} backlog alert(s)`,
+      );
+    }
+  });
+});
+console.log("[ultra-late-backlog] sweep cron registered (every 5m)");
+
 // ─── Engagement worker ───────────────────────────────────────────────────────
 
 const engagementWorker = new Worker<EngagementJobData>(
@@ -3504,12 +3523,22 @@ type DriveWatchFolderWithRelations = Awaited<
 interface VaDriveScheduleContext {
   timezone: string;
   workingHours: VaWorkingHours;
-  /** Mutable — grows as this poll tick schedules more posts. */
-  existingScheduledTimes: Date[];
+  /**
+   * ALL the VA's reserved instants (every managed creator/campaign). Used for
+   * the VA-wide minute double-book guard. Mutable — grows as this poll tick
+   * schedules more posts.
+   */
+  vaGlobalScheduled: Date[];
+  /**
+   * ONLY this campaign's reserved instants (a subset of vaGlobalScheduled).
+   * Used for the per-campaign daily cap (Inc 5b cap-starvation split). Mutable.
+   */
+  campaignOccupied: Date[];
 }
 
 async function loadVaDriveScheduleContext(
   creatorUserId: string,
+  campaignId: string,
   now: Date,
 ): Promise<VaDriveScheduleContext> {
   const assignment = await prisma.vaAssignment.findUnique({
@@ -3528,10 +3557,25 @@ async function loadVaDriveScheduleContext(
     : [creatorUserId];
 
   const vaTodayStart = startOfDayInstant(now, timezone);
-  const existing = await prisma.scheduledPost.findMany({
+  const occupyingStatuses = ["SCHEDULED", "PENDING_APPROVAL", "PUBLISHING"] as const;
+
+  // VA-GLOBAL: every managed creator/campaign — the VA-wide double-book set.
+  const vaGlobalRows = await prisma.scheduledPost.findMany({
     where: {
       userId: { in: managedCreatorIds },
-      status: { in: ["SCHEDULED", "PENDING_APPROVAL", "PUBLISHING"] },
+      status: { in: [...occupyingStatuses] },
+      scheduledAt: { gte: vaTodayStart },
+    },
+    select: { scheduledAt: true },
+  });
+
+  // CAMPAIGN-SCOPED: the SAME query narrowed to THIS campaign — the per-campaign
+  // cap set. Never derived from the VA-global set (Inc 5b: no merged set).
+  const campaignRows = await prisma.scheduledPost.findMany({
+    where: {
+      userId: { in: managedCreatorIds },
+      campaignId,
+      status: { in: [...occupyingStatuses] },
       scheduledAt: { gte: vaTodayStart },
     },
     select: { scheduledAt: true },
@@ -3540,7 +3584,8 @@ async function loadVaDriveScheduleContext(
   return {
     timezone,
     workingHours,
-    existingScheduledTimes: existing.map((row) => row.scheduledAt),
+    vaGlobalScheduled: vaGlobalRows.map((row) => row.scheduledAt),
+    campaignOccupied: campaignRows.map((row) => row.scheduledAt),
   };
 }
 
@@ -3559,7 +3604,8 @@ function resolveDriveNextScheduleTime(args: {
       workingHours: args.vaContext.workingHours,
       dailyVideos: args.folder.campaign.dailyVideos,
       now: args.now,
-      existingScheduledTimes: args.vaContext.existingScheduledTimes,
+      vaGlobalScheduled: args.vaContext.vaGlobalScheduled,
+      campaignOccupied: args.vaContext.campaignOccupied,
     });
   }
   return getNextScheduleTime(
@@ -3589,7 +3635,9 @@ function trackDriveScheduledTime(args: {
     Math.max(args.lastScheduledAt.getTime(), args.scheduleTime.getTime()),
   );
   if (args.isUltra && args.vaContext) {
-    args.vaContext.existingScheduledTimes.push(args.scheduleTime);
+    // The just-scheduled row belongs to BOTH the VA (global) and THIS campaign.
+    args.vaContext.vaGlobalScheduled.push(args.scheduleTime);
+    args.vaContext.campaignOccupied.push(args.scheduleTime);
     return {
       lastScheduledAt: nextLast,
       scheduledTodayCount: args.scheduledTodayCount,
@@ -3739,7 +3787,9 @@ async function processDriveWatchFolder(
   // + client auto-heal populate it for existing folders.
   const now = new Date();
   const tz = folder.timezone;
-  const vaContext = isUltra ? await loadVaDriveScheduleContext(folder.userId, now) : null;
+  const vaContext = isUltra
+    ? await loadVaDriveScheduleContext(folder.userId, folder.campaignId, now)
+    : null;
   const slots = parseCustomTimes(folder.customTimes);
   const isCustomMode = !isUltra && slots.length > 0;
 

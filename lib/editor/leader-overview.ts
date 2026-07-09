@@ -12,6 +12,12 @@ import {
   type EditorVideoRow,
 } from "@/lib/editor/videos";
 import { EDITOR_STAFF_ROLES } from "@/lib/editor/session";
+import {
+  VIEWER_POST_SELECT,
+  projectViewerPost,
+  type ProjectableScheduledPost,
+} from "@/lib/planner/viewer-projection";
+import type { ViewerPlannerPost } from "@/lib/planner/viewer-post";
 
 export interface LeaderEditorOverviewRow extends EditorProductivity {
   assignedStudents: number;
@@ -76,9 +82,80 @@ export interface LeaderEditorDetailStudent {
   videos: EditorVideoRow[];
 }
 
+/**
+ * One post an editor has COMPLETED (req G drill-down). MONEY-FREE — net editing
+ * time + closed-break count only, never any pay field. `post` is the money-free
+ * `ViewerPlannerPost` (built with includeVideoUrl=false so admins get no raw
+ * download) used to open the shared read-only detail on click.
+ */
+export interface LeaderCompletedPost {
+  id: string;
+  description: string | null;
+  editNetMs: number | null;
+  editBreakCount: number | null;
+  editDoneAt: string | null;
+  editRevisionCount: number | null;
+  campaign: { id: string; name: string } | null;
+  studentName: string | null;
+  video: { id: string; thumbnailUrl: string | null } | null;
+  post: ViewerPlannerPost;
+}
+
 export interface LeaderEditorDetail {
   editor: LeaderEditorOverviewRow;
   students: LeaderEditorDetailStudent[];
+  /** Every post this editor has finished (newest-first). Req G drill-down. */
+  completedPosts: LeaderCompletedPost[];
+}
+
+/**
+ * Resolve an editor's COMPLETED (DONE) posts within an org, newest-first, each
+ * with its per-post NET editing time + break count and a money-free
+ * ViewerPlannerPost for click-to-open.
+ *
+ * Doubly org-scoped, mirroring getEditorProductivity: credited to THIS editor
+ * (editedByUserId) AND the post's CREATOR is a current member of THIS org. An
+ * editor's work in another org can never leak in.
+ */
+export async function getOrgEditorCompletedPosts(
+  orgId: string,
+  editorUserId: string,
+  opts: { since?: Date } = {},
+): Promise<LeaderCompletedPost[]> {
+  const rows = await prisma.scheduledPost.findMany({
+    where: {
+      editedByUserId: editorUserId,
+      editorState: "DONE",
+      user: { creatorMemberships: { some: { brandId: orgId } } },
+      ...(opts.since ? { editDoneAt: { gte: opts.since } } : {}),
+    },
+    select: {
+      ...VIEWER_POST_SELECT,
+      editDoneAt: true,
+      editRevisionCount: true,
+      user: { select: { name: true } },
+    },
+    orderBy: { editDoneAt: "desc" },
+  });
+
+  return rows.map((r) => {
+    // includeVideoUrl=false — admins never receive the raw asset URL.
+    const post = projectViewerPost(r as unknown as ProjectableScheduledPost, false);
+    return {
+      id: r.id,
+      description: r.description,
+      editNetMs: r.editNetMs,
+      editBreakCount: r.editBreakCount,
+      editDoneAt: r.editDoneAt ? r.editDoneAt.toISOString() : null,
+      editRevisionCount: r.editRevisionCount,
+      campaign: r.campaign ? { id: r.campaign.id, name: r.campaign.name } : null,
+      studentName: r.user?.name ?? null,
+      video: post.video
+        ? { id: post.video.id, thumbnailUrl: post.video.thumbnailUrl }
+        : null,
+      post,
+    };
+  });
 }
 
 export async function getOrgEditorDetail(
@@ -98,9 +175,10 @@ export async function getOrgEditorDetail(
   });
   const creatorUserIds = assignments.map((a) => a.creatorUserId);
 
-  const [overviewRows, students] = await Promise.all([
+  const [overviewRows, students, completedPosts] = await Promise.all([
     getOrgEditorsOverview(orgId, opts),
     getEditorStudents(creatorUserIds),
+    getOrgEditorCompletedPosts(orgId, editorUserId, opts),
   ]);
 
   let editor = overviewRows.find((row) => row.userId === editorUserId);
@@ -132,5 +210,6 @@ export async function getOrgEditorDetail(
       inEditing: s.videos.length,
       videos: s.videos,
     })),
+    completedPosts,
   };
 }

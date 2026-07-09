@@ -1,23 +1,27 @@
 /**
- * Integration tests for PATCH /api/editor/videos/[id] — the editor Start/Finish
- * workflow route.
+ * Integration tests for PATCH /api/editor/videos/[id] — the editor
+ * Start / Pause / Resume / Finish workflow route.
  *
  * Only `@/lib/editor/auth` (the guard) and `@/lib/prisma` (the data boundary)
- * are mocked; the REAL `planEditorTransition` state machine runs over the
- * mocked row so the route's guards + writes are exercised end-to-end.
+ * are mocked; the REAL `planEditorTransition` + `planBreakTransition` state
+ * machines run over the mocked rows so the route's guards + writes are exercised
+ * end-to-end. `$transaction` runs its callback against the same mocked client.
  *
  * Pinned:
  *  - AUTH: the guard's error response passes straight through (no DB read).
- *  - IDOR / assignment-scope (critical, negative): Start/Finish on a post whose
+ *  - IDOR / assignment-scope (critical, negative): any action on a post whose
  *    creator is NOT in the editor's assigned set → 403 and NO write.
  *  - State machine: START stamps IN_PROGRESS + editStartedAt + editedByUserId;
  *    FINISH stamps DONE + editDoneAt AND flips creativePhase → FEEDBACK;
  *    Finish-before-Start → 409 no write; double-Start / double-Finish → 200 no
  *    write.
- *  - CONCURRENCY (Codex HIGH): the write is a COMPARE-AND-SET (`updateMany`
- *    guarded on the exact planned-from editorState + creativePhase). A stale /
- *    concurrent FINISH whose guard matches 0 rows must NOT double-write — it
- *    returns the authoritative already-transitioned state.
+ *  - PAUSE/RESUME (req D): PAUSE opens an EditBreak only for an IN_PROGRESS row;
+ *    RESUME closes the open break; both are idempotent on repeat; PAUSE on a
+ *    NOT_STARTED / DONE row → 409 and NO break write; the row NEVER changes
+ *    editorState (a paused post stays IN_PROGRESS).
+ *  - CONCURRENCY: the FINISH write is a COMPARE-AND-SET (`updateMany` guarded on
+ *    the exact planned-from editorState + creativePhase). A stale/concurrent
+ *    FINISH whose guard matches 0 rows must NOT double-write.
  *  - MONEY-FREE: the success payload carries no earnings key.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
@@ -30,6 +34,13 @@ vi.mock("@/lib/editor/auth", () => ({
 
 const mockPrisma = vi.hoisted(() => ({
   scheduledPost: { findUnique: vi.fn(), updateMany: vi.fn() },
+  editBreak: {
+    findFirst: vi.fn(),
+    findMany: vi.fn(),
+    create: vi.fn(),
+    updateMany: vi.fn(),
+  },
+  $transaction: vi.fn(),
 }));
 vi.mock("@/lib/prisma", () => ({ prisma: mockPrisma }));
 
@@ -61,6 +72,9 @@ function post(over: Record<string, unknown> = {}) {
     editStartedAt: null,
     editDoneAt: null,
     editedByUserId: null,
+    editNetMs: 0,
+    editBreakCount: 0,
+    editRevisionCount: 0,
     ...over,
   };
 }
@@ -68,11 +82,20 @@ function post(over: Record<string, unknown> = {}) {
 beforeEach(() => {
   vi.clearAllMocks();
   mockRequireEditor.mockResolvedValue(editorOk);
-  // Default: both the planning read and the authoritative re-read return the
-  // same row (tests that care about the re-read override with mockResolvedValueOnce).
+  // Default: every findUnique (initial load, tx re-read, respondReload) returns
+  // the same row; tests that care override with mockResolvedValueOnce.
   mockPrisma.scheduledPost.findUnique.mockResolvedValue(post());
   // Default: the compare-and-set matched exactly one row (we won the write).
   mockPrisma.scheduledPost.updateMany.mockResolvedValue({ count: 1 });
+  // EditBreak defaults: no open break, no closed breaks this session.
+  mockPrisma.editBreak.findFirst.mockResolvedValue(null);
+  mockPrisma.editBreak.findMany.mockResolvedValue([]);
+  mockPrisma.editBreak.create.mockResolvedValue({ id: "brk-1" });
+  mockPrisma.editBreak.updateMany.mockResolvedValue({ count: 0 });
+  // $transaction runs the callback against the same mocked client.
+  mockPrisma.$transaction.mockImplementation(
+    async (fn: (tx: typeof mockPrisma) => unknown) => fn(mockPrisma),
+  );
 });
 
 describe("auth", () => {
@@ -113,6 +136,15 @@ describe("assignment-scope security (negative)", () => {
     expect(mockPrisma.scheduledPost.updateMany).not.toHaveBeenCalled();
   });
 
+  it("403s Pause on a post whose creator is NOT assigned, and opens NO break", async () => {
+    mockPrisma.scheduledPost.findUnique.mockResolvedValue(
+      post({ userId: "creator-x", editorState: "IN_PROGRESS" }),
+    );
+    const res = await PATCH(req({ action: "PAUSE" }), params);
+    expect(res.status).toBe(403);
+    expect(mockPrisma.editBreak.create).not.toHaveBeenCalled();
+  });
+
   it("403s Finish on a post whose creator is NOT assigned, and does NOT write", async () => {
     mockPrisma.scheduledPost.findUnique.mockResolvedValue(
       post({ userId: "creator-x", editorState: "IN_PROGRESS" }),
@@ -148,6 +180,111 @@ describe("START", () => {
   });
 });
 
+describe("PAUSE / RESUME (req D)", () => {
+  it("PAUSE on an IN_PROGRESS row opens a break for THIS editor + revision round, no state change", async () => {
+    mockPrisma.scheduledPost.findUnique.mockResolvedValue(
+      post({ editorState: "IN_PROGRESS", editRevisionCount: 2 }),
+    );
+    const res = await PATCH(req({ action: "PAUSE" }), params);
+    expect(res.status).toBe(200);
+    const call = mockPrisma.editBreak.create.mock.calls[0]![0];
+    expect(call.data.scheduledPostId).toBe("post-1");
+    expect(call.data.editorUserId).toBe("editor-1");
+    expect(call.data.editRevisionCount).toBe(2);
+    expect(call.data.startedAt).toBeInstanceOf(Date);
+    // A pause NEVER changes editorState (no footage-state-machine touch).
+    expect(mockPrisma.scheduledPost.updateMany).not.toHaveBeenCalled();
+  });
+
+  it("PAUSE on a NOT_STARTED row → 409 and opens NO break", async () => {
+    const res = await PATCH(req({ action: "PAUSE" }), params); // default NOT_STARTED
+    expect(res.status).toBe(409);
+    expect(mockPrisma.editBreak.create).not.toHaveBeenCalled();
+  });
+
+  it("PAUSE on a DONE row → 409 and opens NO break", async () => {
+    mockPrisma.scheduledPost.findUnique.mockResolvedValue(
+      post({ editorState: "DONE", creativePhase: "FEEDBACK" }),
+    );
+    const res = await PATCH(req({ action: "PAUSE" }), params);
+    expect(res.status).toBe(409);
+    expect(mockPrisma.editBreak.create).not.toHaveBeenCalled();
+  });
+
+  it("double-PAUSE (already paused) is an idempotent no-op → 200, no second break", async () => {
+    mockPrisma.scheduledPost.findUnique.mockResolvedValue(
+      post({ editorState: "IN_PROGRESS" }),
+    );
+    mockPrisma.editBreak.findFirst.mockResolvedValue({
+      id: "brk-open",
+      startedAt: new Date("2026-07-06T10:00:00.000Z"),
+    }); // already open
+    const res = await PATCH(req({ action: "PAUSE" }), params);
+    expect(res.status).toBe(200);
+    expect(mockPrisma.editBreak.create).not.toHaveBeenCalled();
+  });
+
+  it("a concurrent PAUSE that hits the partial-unique index (P2002) is swallowed as already-paused", async () => {
+    mockPrisma.scheduledPost.findUnique.mockResolvedValue(
+      post({ editorState: "IN_PROGRESS" }),
+    );
+    const { Prisma } = await import("@prisma/client");
+    mockPrisma.editBreak.create.mockRejectedValue(
+      new Prisma.PrismaClientKnownRequestError("dup", {
+        code: "P2002",
+        clientVersion: "6",
+      }),
+    );
+    const res = await PATCH(req({ action: "PAUSE" }), params);
+    expect(res.status).toBe(200); // race → treated as already paused
+  });
+
+  it("RESUME with an open break closes it (endedAt set), no state change", async () => {
+    mockPrisma.scheduledPost.findUnique.mockResolvedValue(
+      post({ editorState: "IN_PROGRESS" }),
+    );
+    mockPrisma.editBreak.findFirst.mockResolvedValue({
+      id: "brk-open",
+      startedAt: new Date("2026-07-06T10:00:00.000Z"),
+    });
+    mockPrisma.editBreak.updateMany.mockResolvedValue({ count: 1 });
+    const res = await PATCH(req({ action: "RESUME" }), params);
+    expect(res.status).toBe(200);
+    const call = mockPrisma.editBreak.updateMany.mock.calls[0]![0];
+    expect(call.where.scheduledPostId).toBe("post-1");
+    expect(call.where.endedAt).toBeNull();
+    expect(call.data.endedAt).toBeInstanceOf(Date);
+    expect(mockPrisma.scheduledPost.updateMany).not.toHaveBeenCalled();
+  });
+
+  it("RESUME with NO open break is an idempotent no-op → 200, no write", async () => {
+    mockPrisma.scheduledPost.findUnique.mockResolvedValue(
+      post({ editorState: "IN_PROGRESS" }),
+    );
+    // findFirst default null → not paused.
+    const res = await PATCH(req({ action: "RESUME" }), params);
+    expect(res.status).toBe(200);
+    expect(mockPrisma.editBreak.updateMany).not.toHaveBeenCalled();
+  });
+
+  it("the response surfaces the currently-open break so the client can render Resume", async () => {
+    mockPrisma.scheduledPost.findUnique.mockResolvedValue(
+      post({ editorState: "IN_PROGRESS" }),
+    );
+    // On respondReload, an open break exists.
+    const started = new Date("2026-07-06T10:00:00.000Z");
+    mockPrisma.editBreak.findFirst
+      .mockResolvedValueOnce(null) // the PAUSE existence check
+      .mockResolvedValueOnce({ id: "brk-9", startedAt: started }); // respondReload
+    const res = await PATCH(req({ action: "PAUSE" }), params);
+    const body = await res.json();
+    expect(body.openBreak).toEqual({
+      id: "brk-9",
+      startedAt: started.toISOString(),
+    });
+  });
+});
+
 describe("FINISH", () => {
   it("from IN_PROGRESS → DONE, stamps editDoneAt AND flips phase to FEEDBACK, guarded on IN_PROGRESS", async () => {
     mockPrisma.scheduledPost.findUnique.mockResolvedValue(
@@ -162,14 +299,37 @@ describe("FINISH", () => {
     // Compare-and-set guard prevents a concurrent FINISH from also writing.
     expect(call.where.editorState).toBe("IN_PROGRESS");
     expect(call.where.creativePhase).toBe("EDITING");
+    // FINISH first closes any OPEN break so the paused interval counts.
+    expect(mockPrisma.editBreak.updateMany).toHaveBeenCalledWith({
+      where: { scheduledPostId: "post-1", endedAt: null },
+      data: { endedAt: expect.any(Date) },
+    });
+  });
+
+  it("accumulates this session's NET time (gross − closed breaks) onto editNetMs", async () => {
+    const start = new Date("2026-07-06T11:00:00.000Z");
+    mockPrisma.scheduledPost.findUnique.mockResolvedValue(
+      post({ editorState: "IN_PROGRESS", editStartedAt: start, editNetMs: 60_000, editBreakCount: 1 }),
+    );
+    // One 5-minute closed break this session.
+    mockPrisma.editBreak.findMany.mockResolvedValue([
+      { startedAt: start, endedAt: new Date(start.getTime() + 5 * 60_000) },
+    ]);
+    const res = await PATCH(req({ action: "FINISH" }), params);
+    expect(res.status).toBe(200);
+    const call = mockPrisma.scheduledPost.updateMany.mock.calls[0]![0];
+    // net this round = (now − start) − 5m breaks, + 60_000 prior. It is strictly
+    // greater than the prior 60_000 and the break count grew by exactly 1.
+    expect(call.data.editNetMs).toBeGreaterThan(60_000);
+    expect(call.data.editBreakCount).toBe(2);
   });
 
   it("concurrent/stale FINISH: compare-and-set matches 0 rows → 200, NO double-write, returns the already-DONE state", async () => {
-    // Planning read sees IN_PROGRESS, but another request already moved it to
-    // DONE, so the guarded updateMany matches nothing (count 0). editDoneAt must
-    // NOT be overwritten — the response reflects the authoritative DONE state.
     const already = new Date("2026-07-03T02:00:00Z");
+    // #1 load IN_PROGRESS, #2 tx re-read still IN_PROGRESS (race not yet
+    // committed), #3 respondReload sees the committed DONE state.
     mockPrisma.scheduledPost.findUnique
+      .mockResolvedValueOnce(post({ editorState: "IN_PROGRESS" }))
       .mockResolvedValueOnce(post({ editorState: "IN_PROGRESS" }))
       .mockResolvedValueOnce(
         post({ editorState: "DONE", creativePhase: "FEEDBACK", editDoneAt: already }),
@@ -185,6 +345,16 @@ describe("FINISH", () => {
     const body = await res.json();
     expect(body.editorState).toBe("DONE");
     expect(body.editDoneAt).toBe(already.toISOString());
+  });
+
+  it("tx re-read already DONE (lost the race before write) → NO scheduledPost write", async () => {
+    mockPrisma.scheduledPost.findUnique
+      .mockResolvedValueOnce(post({ editorState: "IN_PROGRESS" })) // load
+      .mockResolvedValueOnce(post({ editorState: "DONE", creativePhase: "FEEDBACK" })) // tx re-read
+      .mockResolvedValueOnce(post({ editorState: "DONE", creativePhase: "FEEDBACK" })); // respondReload
+    const res = await PATCH(req({ action: "FINISH" }), params);
+    expect(res.status).toBe(200);
+    expect(mockPrisma.scheduledPost.updateMany).not.toHaveBeenCalled();
   });
 
   it("Finish before Start (NOT_STARTED) → 409 and NO write", async () => {

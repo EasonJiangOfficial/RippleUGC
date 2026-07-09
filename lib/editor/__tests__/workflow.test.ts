@@ -76,8 +76,36 @@ describe("planEditorTransition · FINISH", () => {
         editDoneAt: CTX.now,
         creativePhase: "FEEDBACK",
         footageApprovedAt: null,
+        // No start stamp + no session breaks in CTX → 0 net accumulated.
+        editNetMs: 0,
+        editBreakCount: 0,
       },
     });
+  });
+
+  it("FINISH accumulates NET time (gross − breaks) onto prior editNetMs + break count", () => {
+    const start = new Date("2026-07-03T11:00:00Z"); // 60 min before CTX.now
+    const plan = planEditorTransition(
+      {
+        editorState: "IN_PROGRESS",
+        creativePhase: "EDITING",
+        editStartedAt: start,
+        editNetMs: 5 * 60_000, // prior round already banked 5 min
+        editBreakCount: 1,
+      },
+      "FINISH",
+      {
+        ...CTX,
+        sessionBreakMs: 10 * 60_000, // 10 min paused this round
+        sessionBreakCount: 2,
+      },
+    );
+    expect(plan.ok).toBe(true);
+    if (plan.ok) {
+      // gross 60m − 10m breaks = 50m net this round, + 5m prior = 55m.
+      expect(plan.patch.editNetMs).toBe(55 * 60_000);
+      expect(plan.patch.editBreakCount).toBe(3); // 1 prior + 2 this round
+    }
   });
 
   it("cannot Finish before Start (NOT_STARTED → 409, no phase flip)", () => {

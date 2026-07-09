@@ -17,7 +17,8 @@ const NOW = new Date("2026-06-15T14:00:00.000Z");
 interface VaContext {
   timezone: string;
   workingHours: typeof DEFAULT_VA_WORKING_HOURS;
-  existingScheduledTimes: Date[];
+  vaGlobalScheduled: Date[];
+  campaignOccupied: Date[];
 }
 
 function resolveDriveNextScheduleTimeMirror(args: {
@@ -41,7 +42,8 @@ function resolveDriveNextScheduleTimeMirror(args: {
       workingHours: args.vaContext.workingHours,
       dailyVideos: args.folder.campaign.dailyVideos,
       now: args.now,
-      existingScheduledTimes: args.vaContext.existingScheduledTimes,
+      vaGlobalScheduled: args.vaContext.vaGlobalScheduled,
+      campaignOccupied: args.vaContext.campaignOccupied,
     });
   }
   return getNextScheduleTime(
@@ -108,7 +110,8 @@ describe("ULTRA drive scheduling mirror", () => {
     const vaContext: VaContext = {
       timezone: TZ,
       workingHours: DEFAULT_VA_WORKING_HOURS,
-      existingScheduledTimes: [],
+      vaGlobalScheduled: [],
+      campaignOccupied: [],
     };
     const ultraTime = resolveDriveNextScheduleTimeMirror({
       isUltra: true,
@@ -132,7 +135,8 @@ describe("ULTRA drive scheduling mirror", () => {
     // Interval mode chains +2h from lastScheduledAt (NOW) → 16:00 UTC
     expect(maxTime!.toISOString()).toBe("2026-06-15T16:00:00.000Z");
     // Second VA slot in the same batch must advance to 13:00 PDT
-    vaContext.existingScheduledTimes.push(ultraTime!);
+    vaContext.vaGlobalScheduled.push(ultraTime!);
+    vaContext.campaignOccupied.push(ultraTime!);
     const ultraSecond = resolveDriveNextScheduleTimeMirror({
       isUltra: true,
       vaContext,
@@ -159,7 +163,8 @@ describe("ULTRA drive scheduling mirror", () => {
     const vaContext: VaContext = {
       timezone: TZ,
       workingHours: DEFAULT_VA_WORKING_HOURS,
-      existingScheduledTimes: [],
+      vaGlobalScheduled: [],
+      campaignOccupied: [],
     };
     const times: Date[] = [];
     for (let i = 0; i < 3; i++) {
@@ -174,7 +179,8 @@ describe("ULTRA drive scheduling mirror", () => {
       });
       expect(t).not.toBeNull();
       times.push(t!);
-      vaContext.existingScheduledTimes.push(t!);
+      vaContext.vaGlobalScheduled.push(t!);
+      vaContext.campaignOccupied.push(t!);
     }
     expect(new Set(times.map(slotKey)).size).toBe(3);
   });
