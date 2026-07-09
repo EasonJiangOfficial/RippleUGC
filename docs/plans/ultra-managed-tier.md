@@ -1,6 +1,48 @@
 # Plan: ULTRA managed creator tier (multi-model synthesis)
 
-> **Planning only — not built.** Synthesized from two parallel drafts: **Codex** (backend: data model, cron, auth, edge cases, tests) + **Gemini** (frontend/UX: dashboards, admin, nav, design tokens), each grounded in the real codebase. Backend follows Codex; frontend follows Gemini; synthesis decisions + owner-facing forks are called out inline.
+> **STATUS (2026-07-08): BUILT through Increment 9 and merged to `main`.** This
+> original synthesis doc is kept for historical/architecture context. The
+> **canonical, current spec** for the managed pipeline is
+> `.claude/plan/ultra-workflow-v2.md` (post-meeting refinement — it supersedes
+> the workflow/automation sections below). The end-to-end pilot runbook is
+> `docs/plans/ultra-pilot-smoke.md`. See the **Shipped reality** section
+> immediately below for what actually landed and where the semantics changed.
+>
+> Originally synthesized from two parallel drafts: **Codex** (backend: data model, cron, auth, edge cases, tests) + **Gemini** (frontend/UX: dashboards, admin, nav, design tokens), each grounded in the real codebase. Backend follows Codex; frontend follows Gemini; synthesis decisions + owner-facing forks are called out inline.
+
+## Shipped reality (Ultra Inc 1-10, verified against `main` @ bbfaf000)
+
+The pilot was rebuilt from the v2 plan as ten dependency-ordered increments.
+Merged PRs and final semantics (each claim verified against the code path, not
+the plan):
+
+| Inc | What shipped | Merged | Key code |
+|-----|--------------|--------|----------|
+| 1 | Pure grid+fill scheduler (buildDayGrids + onBrandApproval + stagger/gap/lunch/jitter/capacity) | PR #697 | `lib/va/schedule/` |
+| 2 | Foundation migration: `VaProfile`, `Campaign.postIntervalMin`, `VaAssignment.vpnRegion`, `VaWarmupTask`, `ScheduledPost.{vaSentToBrandAt,vaDecidedAt,isLate}` | PR #698 | `prisma/migrations/20260708120000_ultra_inc2_foundation` |
+| 3 | Dispatch choke point `dispatchUltraPost` (atomic claim → schedule → publish job → mint PRE/POST tasks → reminders) | PR #699 | `lib/ultra/dispatch.ts`, `schedule-context.ts`, `dispatch-effects.ts` |
+| 4 | VA brand-approval queue: `POST /api/va/posts/[id]/brand-decision` (SENT/APPROVED/NEEDS_CHANGES) + `VaBrandApprovalCard` + `/va/approvals` | PR #700 | `lib/va/brand-decision.ts`, `lib/va/approval-queue.ts` |
+| 5 | Admin VA-profile shift editor + capacity/phase guard + read-only VA hours card | PR #701 | `app/api/admin/ultra/va-profile`, `lib/ultra/va-capacity.ts` |
+| 6 | VA posting runsheet `/va/today` (List↔Agenda) + atomic claim/complete + worker MISSED sweep | PR #702 | `lib/va/runsheet.ts`, `lib/va/warmup-missed-sweep.ts` |
+| 6b | Editor pool queue: `EditTask` + Uber-accept + stale nudges + revision note | PR #704 | `lib/editor/pool.ts`, `pool-mint.ts`, `pool-queue.ts` |
+| 7 | Token-guarded ICS feed `GET /api/va/calendar/[token]` (HMAC over `NEXTAUTH_SECRET`) + Add-to-Google-Calendar card | PR #703 | `lib/va/calendar.ts`, `lib/va/calendar-token.ts` |
+| 8 | Drive READY import linkage: RUGC code match-first, unmatched-hold (fail-closed), `readyFolderId` write path, `@@unique([userId,driveFileId])` + P2002 | PR #711 | `lib/drive/ready-import.ts`, `ready-attach.ts`, `ready-import-hold.ts` |
+| 9 | Admin "Today's operations" panel + Stripe legacy-sub cancel-on-approve + VA-invite hardening (hashed tokens, relocated accept surface) + Drive folder config | PR #712 | `app/api/admin/ultra/operations`, `lib/ultra/cancel-legacy-subscription.ts`, `lib/va/invite-token.ts` |
+| 10 | Docs sweep + pilot smoke runbook (this pass) | (this branch) | `docs/plans/ultra-pilot-smoke.md` |
+
+**Late design changes since the original synthesis (all verified in code):**
+- **Warmup granularity = PER POST** (resolves the ⚠ on the "VA warmup granularity" line below). One contiguous block per post: PRE `[T−10, T]` + POST `[T, T+5]`, minted as two `VaWarmupTask` rows keyed `@@unique([scheduledPostId, kind])`. <!-- prisma VaWarmupTask kind PRE|POST; lib/ultra/dispatch.ts mintWarmupTasks -->
+- **VA brand approval is the ONE gate** (creator QC cut): all Ultra content is brand-campaign content, so the VA approves on the brand's behalf. Approval routes through `handleApprovalDecision(APPROVED)` → `dispatchUltraPost`. <!-- app/api/va/posts/[id]/brand-decision/route.ts -->
+- **RUGC linkage code is DERIVED, not stored**: `RUGC-` + first 6 chars of the `ScheduledPost` cuid, uppercased (`lib/editor/pool.ts` `rugcCode`); the editor names the READY export file with it; import matches code-first, fail-closed on no/ambiguous match. <!-- lib/drive/ready-import.ts RUGC_FILENAME_RE = /^RUGC[-_ ]?([A-Za-z0-9]{6})(?![A-Za-z0-9])/i -->
+- **videoId-keyed attach whitelist + OR-form CAS** (Inc 8): the READY import attaches only to a videoless row whose (status, phase) is in the attachable set, as ONE `updateMany` OR-guard, so benign accept/submit races don't false-hold. <!-- lib/drive/ready-attach.ts ATTACHABLE_PHASE_STATES -->
+- **WAITLISTED applications are decidable** (Inc 9): approve/reject claim from BOTH `PENDING` and `WAITLISTED` (qualified applicants are created directly at `WAITLISTED`); waitlist claims from `PENDING` only. Approve cancels the legacy PRO/MAX Stripe sub outside the DB tx (fail-open: approval stands, admin alert on cancel failure). <!-- app/api/admin/ultra/applications/[id]/route.ts claimableStatuses -->
+- **Token-hash invites** (Inc 9): raw invite tokens are never stored; `VaInvite.tokenHash` = SHA-256 of the emailed token, and the accept surface moved OFF the `/api/va/*` blanket to `/va-invite/[token]` + `/api/ultra/va-invites/*` (middleware-exempted). <!-- middleware.ts isVaInviteAcceptSurface -->
+
+**Not yet in `main` at this doc's base (target-state, pending merge):**
+- **LATE rollover / cap-starvation split (Inc 5b):** unfilmed script rows persist flagged `isLate` and are EXCLUDED from the next day's deficit count so the full `dailyVideos` of new scripts still drops; the scheduler context splits `campaignOccupied` from `vaGlobalScheduled` (fixes cap starvation). The `ScheduledPost.isLate` column exists (Inc 2) but the rollover/deficit-exclusion logic **lands with #713**. <!-- lands with #713: verified no isLate deficit logic in lib/ultra/script-drop.ts at bbfaf000 -->
+- **Editor pause/resume breaks + net edit time (`EditBreak`):** durable pause tracking so per-post net edit time excludes break windows; **lands with #714** (editor-dashboard parity). <!-- lands with #714: no model EditBreak in schema at bbfaf000 -->
+
+---
 
 ## Context
 
@@ -20,7 +62,7 @@ A new **ULTRA** tier above MAX — a *managed, done-for-you* service. The creato
 - **⚠ VA = a dedicated account.** `AccountRole` is single-valued, so a VA account cannot also be a creator/brand (Codex risk #5). Recommended: VA is its own login (simplest; avoids middleware/JWT ambiguity). Confirm.
 - **⚠ Apply flow: in-app vs Calendly.** The landing + `/pricing/decide` "Apply for Ultra" bands currently bounce to `NEXT_PUBLIC_CALENDLY_URL`. Gemini recommends an **in-app apply page** for authenticated creators (`/dashboard/ultra`) writing `UltraApplication`; keep Calendly for anonymous landing visitors. Recommended: in-app for authed, Calendly fallback for anon.
 - **⚠ Script-drop provenance (fixes the top risk).** `ScheduledPost` has no Ultra marker today, so "count rows created today" would collide with manually-created rows (Codex risk #1; Gemini independently proposed a marker). **Synthesis: add `ScheduledPost.ultraScriptDroppedAt DateTime?`** — the deficit counts only rows with this stamp, and the planner shows a "Script to film" chip on them. This is the single most important correctness fix.
-- **⚠ VA warmup granularity.** Codex's plan notifies the VA **per post** (pre + post). The `docs/plans/warmup-va-economics.md` analysis showed **once-per-account-per-shift is ~5× cheaper**. Confirm per-post vs per-shift before Phase 3.
+- **✅ VA warmup granularity, DECIDED: per post** (was ⚠; owner-decided 2026-07-07, shipped Inc 2/3). One contiguous block per post: PRE `[T−10, T]` (VPN + Chrome-profile login + ~5-min scroll) + POST `[T, T+5]` (engage right after go-live), minted as two `VaWarmupTask` rows. The `docs/plans/warmup-va-economics.md` ~5× cost delta is accepted for the pilot; capacity is priced as `Σ dailyVideos × 15 min ≤ usable shift`.
 - **⚠ Ultra limits/price.** `PLAN_LIMITS.ULTRA` (postsPerDay/campaigns — a number or unlimited?) and the Stripe price amount are yours to set; only the price-ID env wiring is in scope.
 
 ## Data model — one additive migration (Codex)

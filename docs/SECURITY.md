@@ -24,9 +24,25 @@ is missing it (excluding `_prisma_migrations`):
 - `prisma/migrations/20260630000000_enable_rls_all_public_tables_v3` — v3 catalog re-scan.
 - `prisma/migrations/20260707130000_enable_rls_all_public_tables_v4` — v4 catch-up (UltraLead, refresh-system, referral, EditorTrendAlert, VaTrendAlert, SponsoredCampaignClick, CreatorReferralCode).
 
+**Ultra managed-tier tables (Inc 1-9) enable RLS INLINE in their own creation
+migrations.** The per-table `ENABLE ROW LEVEL SECURITY` + `REVOKE ALL FROM
+anon, authenticated` block was copied into each `CREATE TABLE` migration rather
+than deferred to a later catch-up, so no `_v5` re-scan was needed:
+
+- `VaProfile`, `VaWarmupTask`: `20260708120000_ultra_inc2_foundation` (RLS enabled inline). <!-- migration.sql: ALTER TABLE "VaProfile"/"VaWarmupTask" ENABLE ROW LEVEL SECURITY + REVOKE ALL -->
+- `EditTask`: `20260708130000_ultra_inc6b_edit_task` (RLS enabled inline). <!-- migration.sql: ALTER TABLE "public"."EditTask" ENABLE ROW LEVEL SECURITY + REVOKE ALL -->
+- `UltraApplication`, `VaAssignment`, `VaInvite`: `20260702200000_ultra_phase0` (RLS enabled inline). `WarmupTask`: `20260703130000_va_warmup_queue`. `WarmupEntitlement`: `20260703180000_warmup_entitlement`.
+- `VaInvite.tokenHash`: `20260708153000_ultra_inc9_va_invite_token_hash` is a column ADD on the already-RLS-covered `VaInvite` table (no new table, so no new RLS policy). It stores the SHA-256 hex of the raw emailed token and overwrites the legacy `token` column with the same digest, so **no raw invite token remains at rest** (see the migration header + `lib/va/invite-token.ts`). <!-- migration UPDATE "VaInvite" SET token = tokenHash -->
+
+> **Pending (lands with #714, editor-dashboard parity):** the `EditBreak` table
+> (durable editor pause/resume tracking for net edit time) is NOT in `main` at
+> the Inc-10 base (bbfaf000). When #714 merges, confirm its creation migration
+> enables RLS inline (v4 pattern) and add it to the list above. <!-- verified absent: no `model EditBreak` in prisma/schema.prisma at bbfaf000; present only on branch 504e84e3 -->
+
 **When you add a new table:** either rely on replaying the catalog-driven
 migration above, or copy its `DO $$ … pg_tables WHERE rowsecurity = false …`
-block into a fresh migration. Do not hand-maintain a table list.
+block into a fresh migration (or the inline per-table block the Ultra
+migrations use). Do not hand-maintain a table list.
 
 ### Who bypasses RLS (by design)
 
