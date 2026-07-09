@@ -18,9 +18,18 @@
  * advances to the next qualifying one) and applies the deterministic ±3-min
  * anti-fingerprint jitter. So a managed request is "snapped to the grid," not
  * "honored to the minute" — the byte-for-byte rail is the NON-managed path only.
- * Prisma READS only — safe in the Next.js app; never imports worker code.
+ *
+ * CONCURRENCY (Inc 9 fix): slot selection + row write is a non-atomic
+ * read→pick→write. `createManagedUltraPost` runs the whole snap+create as ONE
+ * `$transaction` under a per-VA advisory lock, so two overlapping creates for
+ * the same VA serialize and the second re-snaps around the first's now-committed
+ * row (never onto the SAME slot). A partial-unique index on
+ * (campaignId, scheduledAt) + a bounded P2002 re-snap retry is the DB backstop.
+ * `snapUltraScheduledAt` stays as the pure/standalone snap (unit-tested directly).
  */
 
+import { Prisma } from "@prisma/client";
+import { prisma } from "@/lib/prisma";
 import {
   effectivePlan,
   type EffectivePlanUser,
@@ -35,7 +44,11 @@ import {
   NoQualifyingSlotError,
   instantToLocal,
 } from "@/lib/va/schedule";
-import { loadUltraSnapContext } from "@/lib/ultra/schedule-context";
+import {
+  loadUltraSnapContext,
+  acquireVaSlotLockForCreator,
+  type UltraSnapContext,
+} from "@/lib/ultra/schedule-context";
 
 /**
  * Is this row VA-grid managed (so its time must be snapped, not client-chosen)?
@@ -87,33 +100,190 @@ function toDateISO(instant: Date, timezone: string): string {
  */
 export async function snapUltraScheduledAt(
   args: SnapUltraArgs,
+  client: typeof prisma | Prisma.TransactionClient = prisma,
 ): Promise<SnapUltraResult> {
+  const core = await snapCore(args, client);
+  if (core.kind === "conflict") return { conflict: true };
+  return { slot: core.slot };
+}
+
+/**
+ * The shared snap core: load the VA context (via `client` so it can run under an
+ * advisory lock in a tx), materialize the grid, and pick the slot.
+ *   - `slot`     → a real grid slot + the resolved `ctx` (vaUserId + warmup mins).
+ *   - `conflict` → the horizon is genuinely exhausted (NoQualifyingSlotError).
+ *   - `fallback` → a VA/profile/grid misconfig; keep the requested time so
+ *                  post creation is never blocked (no `ctx`, so no warmup mint).
+ */
+type SnapCoreResult =
+  | { readonly kind: "slot"; readonly slot: Date; readonly ctx: UltraSnapContext }
+  | { readonly kind: "fallback"; readonly slot: Date }
+  | { readonly kind: "conflict" };
+
+async function snapCore(
+  args: SnapUltraArgs,
+  client: typeof prisma | Prisma.TransactionClient,
+): Promise<SnapCoreResult> {
   const now = args.now ?? new Date();
   const anchor = new Date(Math.max(now.getTime(), args.requestedAt.getTime()));
+  let ctx: UltraSnapContext;
   try {
-    const ctx = await loadUltraSnapContext(args.creatorUserId, args.campaignId, now);
-    const grids = buildDayGrids(
-      ctx.profile,
-      ctx.campaigns,
-      toDateISO(anchor, ctx.profile.timezone),
+    ctx = await loadUltraSnapContext(args.creatorUserId, args.campaignId, now, client);
+  } catch (err) {
+    // No VA / no VaProfile — don't block creation; keep the requested time.
+    console.warn(
+      `[ultra/snap] falling back to requested time (no VA context) for campaign ${args.campaignId}:`,
+      err instanceof Error ? err.message : err,
     );
+    return { kind: "fallback", slot: args.requestedAt };
+  }
+  try {
     const slot = onBrandApproval({
       campaignId: args.campaignId,
       videoId: `snap-${args.campaignId}-${anchor.getTime()}`,
-      grids,
+      grids: buildDayGrids(ctx.profile, ctx.campaigns, toDateISO(anchor, ctx.profile.timezone)),
       placedTimesUtc: ctx.placedTimesUtc,
       lastPostOnAccountUtc: ctx.lastPostOnAccountUtc,
       nowUtc: anchor,
       profile: ctx.profile,
     });
-    return { slot };
+    return { kind: "slot", slot, ctx };
   } catch (err) {
-    if (err instanceof NoQualifyingSlotError) return { conflict: true };
+    if (err instanceof NoQualifyingSlotError) return { kind: "conflict" };
     // Misconfiguration / no grid — don't block creation; keep the requested time.
     console.warn(
       `[ultra/snap] falling back to requested time for campaign ${args.campaignId}:`,
       err instanceof Error ? err.message : err,
     );
-    return { slot: args.requestedAt };
+    return { kind: "fallback", slot: args.requestedAt };
   }
+}
+
+/** The raw partial-unique index name (see the Inc 9 migration). */
+const SLOT_UNIQUE_INDEX = "ScheduledPost_campaignId_scheduledAt_active_key";
+
+/**
+ * Is `err` the (campaignId, scheduledAt) occupying-slot unique violation? Used
+ * to trigger the defense-in-depth re-snap retry — every OTHER P2002 (e.g. the
+ * Video drive-dedupe) must propagate untouched.
+ */
+export function isSlotConflictError(err: unknown): boolean {
+  if (!(err instanceof Prisma.PrismaClientKnownRequestError)) return false;
+  if (err.code !== "P2002") return false;
+  const target = err.meta?.target;
+  if (typeof target === "string") {
+    return target === SLOT_UNIQUE_INDEX || target.includes("scheduledAt");
+  }
+  if (Array.isArray(target)) {
+    return target.includes("scheduledAt") && target.includes("campaignId");
+  }
+  // Some drivers omit meta.target for a raw partial-index violation — fall back
+  // to matching the constraint name in the message.
+  return typeof err.message === "string" && err.message.includes(SLOT_UNIQUE_INDEX);
+}
+
+/** Injectable clock + the create callback for {@link createManagedUltraPost}. */
+export interface ManagedCreateArgs<T> {
+  readonly campaignId: string;
+  readonly creatorUserId: string;
+  /** The client-requested time to snap forward from. */
+  readonly requestedAt: Date;
+  /** Injectable clock (defaults to now). */
+  readonly now?: Date;
+  /**
+   * Create the ScheduledPost (+ targets) at the assigned `scheduledAt`, INSIDE
+   * the same transaction that holds the per-VA advisory lock. Kept as a callback
+   * so each route persists its own row shape while sharing the serialization.
+   */
+  readonly createPost: (
+    tx: Prisma.TransactionClient,
+    scheduledAt: Date,
+  ) => Promise<T>;
+}
+
+export type ManagedCreateResult<T> =
+  | {
+      readonly ok: true;
+      readonly post: T;
+      readonly slot: Date;
+      /**
+       * Present only when the VA context resolved (real grid slot) — the caller
+       * mints the PRE/POST warmup tasks with these. `null` on a misconfig
+       * fallback (no VA/profile), where there is nothing to mint.
+       */
+      readonly vaUserId: string | null;
+      readonly warmupPreMin: number | null;
+      readonly warmupPostMin: number | null;
+    }
+  | { readonly conflict: true };
+
+const MAX_SLOT_CONFLICT_RETRIES = 4;
+
+/**
+ * Serialize a VA-grid-managed post's snap + create as ONE atomic unit so two
+ * concurrent creates for the SAME VA can never land on the same slot (Inc 9
+ * fix). Runs `acquireVaSlotLockForCreator` → `snapCore` (placed-pool read) →
+ * `createPost` inside a single `$transaction`; the second waiter re-snaps around
+ * the first's now-committed row. A P2002 on the partial-unique slot index (a
+ * duplicate the lock somehow missed) triggers a bounded re-snap retry.
+ *
+ * Any slow work (Drive download/upload) MUST run BEFORE this so the lock is held
+ * only for the fast snap+insert, never for network I/O.
+ */
+export async function createManagedUltraPost<T>(
+  args: ManagedCreateArgs<T>,
+): Promise<ManagedCreateResult<T>> {
+  for (let attempt = 1; attempt <= MAX_SLOT_CONFLICT_RETRIES; attempt += 1) {
+    try {
+      return await prisma.$transaction(async (tx) => {
+        // (1) Per-VA lock FIRST so the placed-pool read below reflects any sibling
+        //     that committed just before us (best-effort on raw-less unit mocks).
+        await acquireVaSlotLockForCreator(tx, args.creatorUserId);
+        // (2) Snap UNDER the lock — reads the placed pool via `tx`.
+        const core = await snapCore(
+          {
+            campaignId: args.campaignId,
+            creatorUserId: args.creatorUserId,
+            requestedAt: args.requestedAt,
+            now: args.now,
+          },
+          tx,
+        );
+        if (core.kind === "conflict") {
+          return { conflict: true } as const;
+        }
+        const slot = core.slot;
+        const post = await args.createPost(tx, slot);
+        if (core.kind === "slot") {
+          return {
+            ok: true as const,
+            post,
+            slot,
+            vaUserId: core.ctx.vaUserId,
+            warmupPreMin: core.ctx.profile.warmupPreMin,
+            warmupPostMin: core.ctx.profile.warmupPostMin,
+          };
+        }
+        return {
+          ok: true as const,
+          post,
+          slot,
+          vaUserId: null,
+          warmupPreMin: null,
+          warmupPostMin: null,
+        };
+      });
+    } catch (err) {
+      // Defense-in-depth: the partial-unique index caught an exact-instant
+      // duplicate the advisory lock missed. Re-run the whole locked snap+create
+      // so the re-snap sees the now-committed sibling and picks a fresh slot.
+      // Bounded so a genuine persistent conflict still surfaces to the caller.
+      if (isSlotConflictError(err) && attempt < MAX_SLOT_CONFLICT_RETRIES) {
+        continue;
+      }
+      throw err;
+    }
+  }
+  // Unreachable: the loop returns or throws on the final attempt.
+  throw new Error("createManagedUltraPost: exhausted slot-conflict retries");
 }

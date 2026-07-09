@@ -323,6 +323,13 @@ export async function ensureDailyRows(
           campaignId: campaign.id,
           videoId: null,
           targets: { none: {} },
+          // Only LIVE unfilled drafts count toward the anti-runaway cap.
+          // Dismissed auto-shells are soft-cancelled (status → CANCELLED, a
+          // terminal state) while keeping videoId=null + no targets, so without
+          // this predicate they'd match forever and permanently freeze daily
+          // generation once ≥ MAX_UNFILLED_AUTO_ROWS accumulate. Excluding them
+          // restores the documented "delete/dismiss to recover" path.
+          status: { not: "CANCELLED" },
         },
       });
       if (unfilledCount >= MAX_UNFILLED_AUTO_ROWS) continue;
@@ -336,7 +343,12 @@ export async function ensureDailyRows(
       for (let slot = 0; slot < toCreate; slot++) {
         const scheduledAt = slotScheduledAtUtc(
           today,
-          slot,
+          // Number new rows into the UNFILLED remainder of the day, not from 0.
+          // An incremental same-day fill (deficit>0 with todayCount>0, e.g. a
+          // mid-day dailyVideos raise or a deleted row) must not restart at
+          // 09:00 and clone an existing slot — mirrors script-drop's
+          // `droppedToday + slot`.
+          todayCount + slot,
           campaign.dailyVideos,
           tzOffsetMinutes,
         );

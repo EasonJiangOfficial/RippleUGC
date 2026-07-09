@@ -79,6 +79,9 @@ vi.mock("@/lib/redis-pubsub", () => ({
 
 vi.mock("@/lib/ultra/schedule-context", () => ({
   loadUltraScheduleContext: (...a: unknown[]) => h.loadUltraScheduleContext(...a),
+  // Best-effort per-VA advisory lock — a no-op in this mock (no raw SQL); the
+  // serialization itself is proven in the dedicated concurrency suite.
+  acquireVaSlotLockForCreator: async () => {},
 }));
 
 vi.mock("@/lib/notification-service", () => ({
@@ -197,6 +200,10 @@ function guardRow() {
     campaignId: CAMPAIGN_ID,
     videoId: "vid-1",
     status: db.postStatus,
+    // Brand-ready footage state: editor finished (creativePhase FEEDBACK,
+    // editorState DONE) so the Inc 9 footage-readiness guard passes.
+    creativePhase: "FEEDBACK",
+    editorState: "DONE",
     // effectivePlan(user) === "ULTRA"
     user: {
       plan: "ULTRA",

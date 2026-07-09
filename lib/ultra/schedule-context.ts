@@ -167,6 +167,36 @@ export type PrismaClientOrTx = typeof prisma | Prisma.TransactionClient;
  * FAIL-CLOSED brand filter: `brandId` set + `brand.orgType != COMMUNITY` +
  * `dailyVideos > 0` (community/personal campaigns never occupy a VA grid).
  */
+/**
+ * Serialize per-VA slot selection with a Postgres transaction-scoped advisory
+ * lock keyed on the VA that manages `creatorUserId`. MUST be the FIRST statement
+ * inside a `$transaction` that then reads the placed pool and creates/claims the
+ * row, so a concurrent create/dispatch for the SAME VA queues behind us and
+ * re-reads our committed slot — closing the non-atomic read→pick→write race that
+ * let two overlapping requests pick the SAME grid slot. Auto-released at
+ * COMMIT/ROLLBACK.
+ *
+ * Best-effort by design: a `tx` without `$executeRaw` (the lighter unit mocks)
+ * skips the lock — on real Postgres the advisory lock is the primary guard, and
+ * the partial-unique index on (campaignId, scheduledAt) + P2002 re-snap retry
+ * remain the DB-level backstop. A creator with no VA assigned no-ops (the
+ * caller's context loader surfaces that misconfig).
+ */
+export async function acquireVaSlotLockForCreator(
+  tx: PrismaClientOrTx,
+  creatorUserId: string,
+): Promise<void> {
+  if (typeof (tx as { $executeRaw?: unknown }).$executeRaw !== "function") return;
+  const assignment = await tx.vaAssignment.findUnique({
+    where: { creatorUserId },
+    select: { vaUserId: true },
+  });
+  if (!assignment) return;
+  await tx.$executeRaw(
+    Prisma.sql`SELECT pg_advisory_xact_lock(hashtextextended(${`ultra-va-slot:${assignment.vaUserId}`}, 0))`,
+  );
+}
+
 export async function loadVaRosterCampaignSlots(
   managedCreatorIds: readonly string[],
   client: PrismaClientOrTx = prisma,
@@ -219,8 +249,9 @@ function computeDayStartUtc(now: Date, timezone: string): Date {
 export async function loadUltraScheduleContext(
   postId: string,
   now: Date = new Date(),
+  client: PrismaClientOrTx = prisma,
 ): Promise<UltraScheduleContext> {
-  const post = await prisma.scheduledPost.findUnique({
+  const post = await client.scheduledPost.findUnique({
     where: { id: postId },
     select: { id: true, userId: true, campaignId: true },
   });
@@ -233,7 +264,7 @@ export async function loadUltraScheduleContext(
     );
   }
 
-  const assignment = await prisma.vaAssignment.findUnique({
+  const assignment = await client.vaAssignment.findUnique({
     where: { creatorUserId: post.userId },
     select: { vaUserId: true, vpnRegion: true },
   });
@@ -245,7 +276,7 @@ export async function loadUltraScheduleContext(
   const { vaUserId, vpnRegion } = assignment;
 
   // The VA's whole managed roster (2–3 creators). Includes this creator.
-  const managed = await prisma.vaAssignment.findMany({
+  const managed = await client.vaAssignment.findMany({
     where: { vaUserId },
     select: { creatorUserId: true },
   });
@@ -254,7 +285,7 @@ export async function loadUltraScheduleContext(
   // REQUIRE the VaProfile row — a missing row is a real misconfiguration, not a
   // cue to schedule on silent default hours. Dispatch catches this throw → admin
   // alert + the post stays PENDING_APPROVAL for config repair.
-  const vaProfileRow = await prisma.vaProfile.findUnique({
+  const vaProfileRow = await client.vaProfile.findUnique({
     where: { vaUserId },
     select: { timezone: true, workingHours: true },
   });
@@ -268,12 +299,12 @@ export async function loadUltraScheduleContext(
   // Active brand campaigns across the VA's roster → CampaignSlot[] (shared query
   // so the admin capacity guard sees the same roster). The campaignOccupied vs
   // vaGlobalScheduled split is Inc 5b.
-  const campaigns = await loadVaRosterCampaignSlots(managedCreatorIds);
+  const campaigns = await loadVaRosterCampaignSlots(managedCreatorIds, client);
 
   // VA-global placed pool for the stagger check — today onward, excluding the
   // post being dispatched so it never collides with itself.
   const dayStartUtc = computeDayStartUtc(now, profile.timezone);
-  const placedRows = await prisma.scheduledPost.findMany({
+  const placedRows = await client.scheduledPost.findMany({
     where: {
       userId: { in: managedCreatorIds },
       status: { in: [...OCCUPYING_STATUSES] },
@@ -285,7 +316,7 @@ export async function loadUltraScheduleContext(
   const placedTimesUtc = placedRows.map((r) => r.scheduledAt);
 
   // Most recent prior post on THIS campaign's account (same-account 120-min gap).
-  const lastRow = await prisma.scheduledPost.findFirst({
+  const lastRow = await client.scheduledPost.findFirst({
     where: {
       campaignId: post.campaignId,
       id: { not: postId },
@@ -315,6 +346,9 @@ export async function loadUltraScheduleContext(
  * rather than a postId. Prisma READS only.
  */
 export interface UltraSnapContext {
+  /** The assigned VA (User.id) — the advisory-lock key AND the owner of the
+   *  PRE/POST warmup tasks the non-approval create path mints (Inc 9 fix). */
+  readonly vaUserId: string;
   readonly profile: VaShiftProfile;
   readonly campaigns: readonly CampaignSlot[];
   readonly placedTimesUtc: readonly Date[];
@@ -334,8 +368,9 @@ export async function loadUltraSnapContext(
   creatorUserId: string,
   campaignId: string,
   now: Date = new Date(),
+  client: PrismaClientOrTx = prisma,
 ): Promise<UltraSnapContext> {
-  const assignment = await prisma.vaAssignment.findUnique({
+  const assignment = await client.vaAssignment.findUnique({
     where: { creatorUserId },
     select: { vaUserId: true },
   });
@@ -346,13 +381,13 @@ export async function loadUltraSnapContext(
   }
   const { vaUserId } = assignment;
 
-  const managed = await prisma.vaAssignment.findMany({
+  const managed = await client.vaAssignment.findMany({
     where: { vaUserId },
     select: { creatorUserId: true },
   });
   const managedCreatorIds = managed.map((m) => m.creatorUserId);
 
-  const vaProfileRow = await prisma.vaProfile.findUnique({
+  const vaProfileRow = await client.vaProfile.findUnique({
     where: { vaUserId },
     select: { timezone: true, workingHours: true },
   });
@@ -363,10 +398,10 @@ export async function loadUltraSnapContext(
   }
   const profile = buildShiftProfile(vaProfileRow);
 
-  const campaigns = await loadVaRosterCampaignSlots(managedCreatorIds);
+  const campaigns = await loadVaRosterCampaignSlots(managedCreatorIds, client);
 
   const dayStartUtc = computeDayStartUtc(now, profile.timezone);
-  const placedRows = await prisma.scheduledPost.findMany({
+  const placedRows = await client.scheduledPost.findMany({
     where: {
       userId: { in: managedCreatorIds },
       status: { in: [...OCCUPYING_STATUSES] },
@@ -376,7 +411,7 @@ export async function loadUltraSnapContext(
   });
   const placedTimesUtc = placedRows.map((r) => r.scheduledAt);
 
-  const lastRow = await prisma.scheduledPost.findFirst({
+  const lastRow = await client.scheduledPost.findFirst({
     where: {
       campaignId,
       scheduledAt: { lt: now },
@@ -387,5 +422,5 @@ export async function loadUltraSnapContext(
   });
   const lastPostOnAccountUtc = lastRow?.scheduledAt ?? null;
 
-  return { profile, campaigns, placedTimesUtc, lastPostOnAccountUtc };
+  return { vaUserId, profile, campaigns, placedTimesUtc, lastPostOnAccountUtc };
 }

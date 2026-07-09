@@ -208,6 +208,9 @@ function brandApprovedPostRow() {
     campaignId: CAMPAIGN_ID,
     videoId: "vid-1",
     status: "PENDING_APPROVAL",
+    // Brand-ready footage (editor finished) so the Inc 9 footage guard passes.
+    creativePhase: "FEEDBACK",
+    editorState: "DONE",
     // effectivePlan(user) — plan ULTRA passes straight through.
     user: {
       plan: "ULTRA",

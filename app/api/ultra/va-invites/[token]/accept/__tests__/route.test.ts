@@ -7,6 +7,7 @@ const mockTx = vi.hoisted(() => ({
   vaInvite: { findUnique: vi.fn(), updateMany: vi.fn() },
   vaAssignment: { findUnique: vi.fn(), count: vi.fn(), create: vi.fn() },
   user: { findUnique: vi.fn() },
+  brandTeamMember: { findFirst: vi.fn() },
 }));
 const mockPrisma = vi.hoisted(() => ({
   $transaction: vi.fn(async (fn: (tx: typeof mockTx) => Promise<unknown>) => fn(mockTx)),
@@ -73,6 +74,7 @@ beforeEach(() => {
   );
   mockTx.vaAssignment.findUnique.mockResolvedValue(null);
   mockTx.vaAssignment.count.mockResolvedValue(0);
+  mockTx.brandTeamMember.findFirst.mockResolvedValue(null);
   mockTx.vaInvite.updateMany.mockResolvedValue({ count: 1 });
   mockTx.user.findUnique.mockResolvedValue({ brandName: "Acme", name: "Acme", orgType: "BRAND" });
   mockAttach.mockResolvedValue({ status: "added", memberId: "m1" });
@@ -138,20 +140,40 @@ describe("POST /api/ultra/va-invites/[token]/accept", () => {
     });
   });
 
-  it("does NOT re-email on an idempotent re-accept where the seat already exists", async () => {
-    // Same VA already holds the creator; the seat is already present.
+  it("CONSUMES the invite but does NOT re-email on a same-VA success path where the seat already exists", async () => {
+    // Same VA already holds the creator (admin pre-assigned before the invite
+    // was accepted); the seat is already present.
     mockTx.vaAssignment.findUnique.mockResolvedValueOnce({ vaUserId: "va-1" });
     mockAttach.mockResolvedValueOnce({ status: "already-member", memberId: "m1" });
     const res = await accept();
     expect(res.status).toBe(200);
     expect(mockTx.vaAssignment.create).not.toHaveBeenCalled();
-    expect(mockTx.vaInvite.updateMany).not.toHaveBeenCalled();
-    // Self-heal still ensures the seat, but no duplicate email.
+    // The invite MUST be consumed on this success path: otherwise it stays
+    // acceptedAt:null — listed, revocable, and token-valid until expiry.
+    expect(mockTx.vaInvite.updateMany).toHaveBeenCalledTimes(1);
+    expect(mockTx.vaInvite.updateMany).toHaveBeenCalledWith({
+      where: { id: "inv1", acceptedAt: null },
+      data: { acceptedAt: expect.any(Date) },
+    });
+    // Self-heal still ensures the seat, but no duplicate email (seat existed).
     expect(mockAttach).toHaveBeenCalledWith(mockTx, {
       orgId: "brand-1",
       userId: "va-1",
       role: "VA",
     });
+    expect(mockNotifyAdded).not.toHaveBeenCalled();
+  });
+
+  it("same-VA success path 409s when the acceptedAt claim is LOST to a concurrent accept (count 0)", async () => {
+    // Admin pre-assigned this VA; a concurrent accept consumed the invite
+    // between our read and the guarded claim. count 0 → 409, tx rolls back.
+    mockTx.vaAssignment.findUnique.mockResolvedValueOnce({ vaUserId: "va-1" });
+    mockTx.vaInvite.updateMany.mockResolvedValueOnce({ count: 0 });
+    const res = await accept();
+    expect(res.status).toBe(409);
+    const body = await res.json();
+    expect(body.error).toMatch(/already accepted/i);
+    // No post-commit email on a lost claim.
     expect(mockNotifyAdded).not.toHaveBeenCalled();
   });
 

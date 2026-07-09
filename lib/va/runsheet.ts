@@ -24,6 +24,7 @@ import { VA_MIN_GAP } from "@/lib/va/schedule/types";
 import {
   instantToLocal,
   localMinToUtc,
+  startOfLocalDayUtc,
   addCalendarDays,
 } from "@/lib/va/schedule/tz";
 
@@ -145,9 +146,11 @@ export async function getVaRunsheet(
   const timezone = profile?.timezone ?? DEFAULT_TIMEZONE;
 
   // Local-day boundaries → UTC instants (DST-correct via the schedule tz math).
+  // Use the gap-TOLERANT day-boundary helper: in zones whose clocks jump at
+  // local midnight the throwing localMinToUtc(…, 0, …) would 500 the runsheet.
   const { cal } = instantToLocal(date, timezone);
-  const dayStart = localMinToUtc(cal, 0, timezone);
-  const dayEnd = localMinToUtc(addCalendarDays(cal, 1), 0, timezone);
+  const dayStart = startOfLocalDayUtc(cal, timezone);
+  const dayEnd = startOfLocalDayUtc(addCalendarDays(cal, 1), timezone);
 
   const lunch: RunsheetLunch[] = parseBreaks(profile?.workingHours).map((b) => ({
     start: localMinToUtc(cal, b.startMin, timezone).toISOString(),
@@ -193,9 +196,11 @@ export async function getVaWarmupEvents(
   });
   const timezone = profile?.timezone ?? DEFAULT_TIMEZONE;
 
+  // Gap-tolerant day boundaries (see getVaRunsheet) so the ICS feed never 500s
+  // on a spring-forward-at-midnight zone.
   const { cal } = instantToLocal(from, timezone);
-  const windowStart = localMinToUtc(cal, 0, timezone);
-  const windowEnd = localMinToUtc(addCalendarDays(cal, days), 0, timezone);
+  const windowStart = startOfLocalDayUtc(cal, timezone);
+  const windowEnd = startOfLocalDayUtc(addCalendarDays(cal, days), timezone);
 
   return loadWarmupRows(vaUserId, creatorIds, windowStart, windowEnd);
 }

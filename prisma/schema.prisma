@@ -867,6 +867,13 @@ model ScheduledPost {
   // ULTRA Inc 8: durable Pause/Resume break log for this post's editing. Additive.
   editBreaks         EditBreak[]
 
+  // Inc 9: a PARTIAL unique index on (campaignId, scheduledAt) over the
+  // OCCUPYING statuses (SCHEDULED | PENDING_APPROVAL | PUBLISHING), WHERE
+  // campaignId IS NOT NULL, is created via raw SQL migration
+  // (20260708170000_ultra_inc9_slot_unique) — Prisma cannot express partial
+  // uniques. It is the DB backstop for the per-VA advisory-lock serialization:
+  // it blocks two occupying rows on the same campaign at the EXACT same instant,
+  // which the create/dispatch paths catch as a P2002 and retry with a re-snap.
   @@index([userId])
   @@index([campaignId])
   @@index([videoId])

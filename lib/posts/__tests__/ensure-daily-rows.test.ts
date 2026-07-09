@@ -411,6 +411,80 @@ describe("ensureDailyRows", () => {
     expect(arg.data).toHaveLength(6);
   });
 
+  it("anti-runaway cap ignores CANCELLED (dismissed) auto-shells — counts only LIVE unfilled drafts", async () => {
+    // Regression for the silent per-campaign freeze: dismissed auto-shells are
+    // soft-cancelled (status → CANCELLED, terminal) while keeping videoId=null +
+    // no targets. Without a status predicate they'd match the cap query forever
+    // and permanently stop daily generation once ≥ MAX_UNFILLED accumulate.
+    mocks.prisma.campaign.findMany.mockResolvedValue([
+      {
+        id: "camp-1",
+        dailyVideos: 3,
+        createdAt: new Date("2026-06-01T00:00:00Z"),
+        masterCampaignId: null,
+      },
+    ]);
+    mocks.prisma.scheduledPost.count
+      .mockResolvedValueOnce(0) // today's window count → deficit 3
+      .mockResolvedValueOnce(0); // LIVE unfilled drafts (CANCELLED excluded)
+
+    const res = await ensureDailyRows({
+      userId: "u1",
+      today: "2026-06-18",
+      tzOffsetMinutes: 0,
+    });
+
+    expect(res.created).toBe(3);
+    // Load-bearing: the cap query EXCLUDES CANCELLED so dismissing a shell drops
+    // it from the count and lets generation resume (the documented recovery path).
+    const capWhere = mocks.prisma.scheduledPost.count.mock.calls[1][0].where;
+    expect(capWhere.status).toEqual({ not: "CANCELLED" });
+    // The other cap predicates still stand (empty, unfilled drafts).
+    expect(capWhere.videoId).toBeNull();
+    expect(capWhere.targets).toEqual({ none: {} });
+    expect(capWhere.userId).toBe("u1");
+    expect(capWhere.campaignId).toBe("camp-1");
+  });
+
+  it("incremental same-day fill numbers slots from todayCount — never clones the 09:00 slot", async () => {
+    // deficit>0 with todayCount>0 (a mid-day dailyVideos raise, or a deleted
+    // row). New rows must land in the UNFILLED remainder of the day, not restart
+    // at 09:00 and duplicate an already-present slot.
+    mocks.prisma.campaign.findMany.mockResolvedValue([
+      {
+        id: "camp-1",
+        dailyVideos: 3,
+        createdAt: new Date("2026-06-01T00:00:00Z"),
+        masterCampaignId: null,
+      },
+    ]);
+    mocks.prisma.scheduledPost.count
+      .mockResolvedValueOnce(1) // one row already today (the 09:00 slot) → deficit 2
+      .mockResolvedValueOnce(1); // LIVE unfilled (under cap)
+    mocks.prisma.scheduledPost.createMany.mockResolvedValue({ count: 2 });
+
+    const res = await ensureDailyRows({
+      userId: "u1",
+      today: "2026-06-18",
+      tzOffsetMinutes: 0,
+    });
+
+    expect(res.created).toBe(2);
+    const arg = mocks.prisma.scheduledPost.createMany.mock.calls[0][0];
+    const times = arg.data.map((r: { scheduledAt: Date }) =>
+      r.scheduledAt.toISOString(),
+    );
+    // Slots numbered todayCount+slot = 1,2 → 13:00, 17:00 (perDay=3 steps 4h).
+    expect(times).toEqual([
+      "2026-06-18T13:00:00.000Z",
+      "2026-06-18T17:00:00.000Z",
+    ]);
+    // The regression guard: the already-present 09:00 slot is NOT recreated.
+    expect(times).not.toContain("2026-06-18T09:00:00.000Z");
+    // Newly-created times are distinct from each other.
+    expect(new Set(times).size).toBe(times.length);
+  });
+
   it("soft-cancels legacy empty shells tied to isMaster templates on run", async () => {
     mocks.prisma.campaign.findMany.mockResolvedValue([
       {

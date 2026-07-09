@@ -137,7 +137,7 @@ describe("POST /api/stripe/webhook — ULTRA replay never clobbers the plan", ()
     expect(data.trialDecisionMade).toBe(true);
   });
 
-  it("checkout.session.completed replay keeps ULTRA even when the price maps to MAX", async () => {
+  it("checkout.session.completed REPLAY (approval-canceled sub) keeps ULTRA even when the price maps to MAX", async () => {
     mockConstructEvent.mockReturnValue({
       id: "evt_ultra_checkout",
       type: "checkout.session.completed",
@@ -149,7 +149,12 @@ describe("POST /api/stripe/webhook — ULTRA replay never clobbers the plan", ()
         },
       },
     });
-    mockSubRetrieve.mockResolvedValue(legacySub);
+    // A redelivered completed-Checkout for the sub the approval ALREADY canceled
+    // retrieves a canceled sub — inert, so the double-billing guard falls
+    // through and preserveUltra keeps the plan (billing re-stamp is a harmless
+    // pilot residual; the LIVE-sub double-billing case is pinned separately in
+    // ultra-double-billing.test.ts).
+    mockSubRetrieve.mockResolvedValue({ ...legacySub, status: "canceled" });
     mockPlanForPriceId.mockReturnValue("MAX");
 
     const res = await POST(makeReq("{}"));

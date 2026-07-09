@@ -1,14 +1,16 @@
 /**
  * app/api/posts/__tests__/snap-wiring.adversarial.test.ts
  *
- * Inc 5b merge-gate — the REAL POST /api/posts snap WIRING (snap LOGIC lives in
- * lib/ultra/__tests__/snap-schedule*.test.ts). Fully self-contained mocks so it
- * passes in ISOLATION (the sibling flow test relies on cross-file mock leakage
- * for prisma.user — this one does not). Proves:
+ * Inc 5b/9 merge-gate — the REAL POST /api/posts snap+create WIRING (the locked
+ * snap LOGIC lives in lib/ultra/__tests__/snap-schedule*.test.ts). Fully
+ * self-contained mocks so it passes in ISOLATION. Proves:
  *   - a managed row whose grid is exhausted returns HTTP 409 with the EXACT
- *     { reason: "no-slot" } body, and creates NO ScheduledPost;
- *   - a non-managed row persists scheduledAt BYTE-IDENTICAL (ms precision);
- *   - a managed row that snaps persists the SNAPPED slot, not the client time.
+ *     { reason: "no-slot" } body, creates NO ScheduledPost, consumes no usage;
+ *   - a non-managed row persists scheduledAt BYTE-IDENTICAL (ms precision) via a
+ *     plain create — the locked `createManagedUltraPost` is NEVER invoked;
+ *   - a managed row that snaps persists the SNAPPED slot (from the locked create
+ *     helper), not the client time, AND mints the PRE/POST warmup tasks (S.gap0);
+ *   - the gate is fed the loaded planUser + the resolved campaign.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { NextRequest } from "next/server";
@@ -18,6 +20,31 @@ const store = vi.hoisted(() => ({
   seq: 0,
 }));
 
+// Shared create impl — used by BOTH the plain (non-managed) prisma.scheduledPost
+// .create AND the managed createManagedUltraPost mock's createPost callback, so
+// every persisted row lands in the same store at its RESOLVED scheduledAt.
+const txStub = vi.hoisted(() => ({
+  scheduledPost: {
+    create: async ({ data }: { data: Record<string, unknown> }) => {
+      const id = `id-${++store.seq}`;
+      const rec = { id, ...data, targets: [], user: { name: "C", email: "c@x.com" } };
+      store.posts.push(rec);
+      return rec;
+    },
+    update: async ({
+      where,
+      data,
+    }: {
+      where: { id: string };
+      data: Record<string, unknown>;
+    }) => {
+      const p = store.posts.find((x) => x.id === where.id);
+      if (p) Object.assign(p, data);
+      return p;
+    },
+  },
+}));
+
 vi.mock("@/lib/session", () => ({
   requireSession: vi.fn(async () => ({ userId: "creator-1", error: null })),
 }));
@@ -25,9 +52,12 @@ vi.mock("@/lib/community", () => ({ resolveActingUserId: vi.fn() }));
 
 const snapMocks = vi.hoisted(() => ({
   isVaGridManaged: vi.fn(),
-  snapUltraScheduledAt: vi.fn(),
+  createManagedUltraPost: vi.fn(),
 }));
 vi.mock("@/lib/ultra/snap-schedule", () => snapMocks);
+
+const mintMock = vi.hoisted(() => vi.fn(async () => {}));
+vi.mock("@/lib/ultra/dispatch-effects", () => ({ mintWarmupTasks: mintMock }));
 
 const planMocks = vi.hoisted(() => ({
   canCreatePost: vi.fn(async () => ({ allowed: true })),
@@ -86,19 +116,7 @@ vi.mock("@/lib/prisma", () => ({
         return out;
       }),
     },
-    scheduledPost: {
-      create: vi.fn(async ({ data }: { data: Record<string, unknown> }) => {
-        const id = `id-${++store.seq}`;
-        const rec = { id, ...data, targets: [], user: { name: "C", email: "c@x.com" } };
-        store.posts.push(rec);
-        return rec;
-      }),
-      update: vi.fn(async ({ where, data }: { where: { id: string }; data: Record<string, unknown> }) => {
-        const p = store.posts.find((x) => x.id === where.id);
-        if (p) Object.assign(p, data);
-        return p;
-      }),
-    },
+    scheduledPost: txStub.scheduledPost,
   },
 }));
 
@@ -146,8 +164,9 @@ beforeEach(() => {
   store.posts.length = 0;
   store.seq = 0;
   queueAdd.mockClear();
+  mintMock.mockClear();
   snapMocks.isVaGridManaged.mockReset();
-  snapMocks.snapUltraScheduledAt.mockReset();
+  snapMocks.createManagedUltraPost.mockReset();
   planMocks.incrementPostUsage.mockClear();
   dbState.planUser = { id: "creator-1", plan: "ULTRA" };
 });
@@ -156,7 +175,7 @@ describe("POST /api/posts — snap wiring", () => {
   it("managed grid exhausted → 409 { reason: 'no-slot' }, NO post created", async () => {
     dbState.campaign = { ...BRAND_CAMPAIGN };
     snapMocks.isVaGridManaged.mockReturnValue(true);
-    snapMocks.snapUltraScheduledAt.mockResolvedValue({ conflict: true });
+    snapMocks.createManagedUltraPost.mockResolvedValue({ conflict: true });
 
     const res = await POST(req("camp-brand", futureIsoWithMs("321")));
     expect(res.status).toBe(409);
@@ -170,42 +189,76 @@ describe("POST /api/posts — snap wiring", () => {
     expect(queueAdd).not.toHaveBeenCalled();
   });
 
-  it("NON-managed persists scheduledAt BYTE-IDENTICAL (ms precision), snap never called", async () => {
+  it("NON-managed persists scheduledAt BYTE-IDENTICAL (ms precision), createManagedUltraPost never called", async () => {
     dbState.campaign = { ...OWN_CAMPAIGN };
     snapMocks.isVaGridManaged.mockReturnValue(false);
     const iso = futureIsoWithMs("789");
 
     const res = await POST(req("camp-own", iso));
     expect(res.status).toBe(201);
-    expect(snapMocks.snapUltraScheduledAt).not.toHaveBeenCalled();
+    // The locked create helper was NEVER invoked for a non-managed row.
+    expect(snapMocks.createManagedUltraPost).not.toHaveBeenCalled();
     expect(store.posts).toHaveLength(1);
     const scheduledAt = store.posts[0].scheduledAt as Date;
     expect(scheduledAt.getTime()).toBe(new Date(iso).getTime());
     expect(scheduledAt.getMilliseconds()).toBe(789);
+    // Non-managed rows never mint VA warmup tasks.
+    expect(mintMock).not.toHaveBeenCalled();
   });
 
-  it("managed + snap success persists the SNAPPED slot, not the client time", async () => {
+  it("managed + snap success persists the SNAPPED slot (not the client time) and mints warmup tasks", async () => {
     dbState.campaign = { ...BRAND_CAMPAIGN };
     const requestedIso = futureIsoWithMs("654");
     const snappedSlot = new Date(Date.now() + 2 * 60 * 60 * 1000);
     snapMocks.isVaGridManaged.mockReturnValue(true);
-    snapMocks.snapUltraScheduledAt.mockResolvedValue({ slot: snappedSlot });
+    // Faithfully run the route's createPost callback at the snapped slot so the
+    // persisted row reflects the locked helper's assigned time.
+    snapMocks.createManagedUltraPost.mockImplementation(
+      async (args: {
+        requestedAt: Date;
+        createPost: (tx: unknown, slot: Date) => Promise<Record<string, unknown>>;
+      }) => {
+        const post = await args.createPost(txStub, snappedSlot);
+        return {
+          ok: true,
+          post,
+          slot: snappedSlot,
+          vaUserId: "va-1",
+          warmupPreMin: 10,
+          warmupPostMin: 5,
+        };
+      },
+    );
 
     const res = await POST(req("camp-brand", requestedIso));
     expect(res.status).toBe(201);
 
-    const snapArg = snapMocks.snapUltraScheduledAt.mock.calls[0][0] as {
+    const managedArg = snapMocks.createManagedUltraPost.mock.calls[0][0] as {
       campaignId: string;
       creatorUserId: string;
       requestedAt: Date;
     };
-    expect(snapArg.campaignId).toBe("camp-brand");
-    expect(snapArg.creatorUserId).toBe("creator-1");
-    expect(snapArg.requestedAt.getTime()).toBe(new Date(requestedIso).getTime());
+    expect(managedArg.campaignId).toBe("camp-brand");
+    expect(managedArg.creatorUserId).toBe("creator-1");
+    expect(managedArg.requestedAt.getTime()).toBe(new Date(requestedIso).getTime());
 
     const scheduledAt = store.posts[0].scheduledAt as Date;
     expect(scheduledAt.getTime()).toBe(snappedSlot.getTime());
     expect(scheduledAt.getTime()).not.toBe(new Date(requestedIso).getTime());
+
+    // S.gap0: a VA-grid-managed NON-approval create mints the PRE/POST warmup
+    // tasks (owned by the resolved VA, anchored to the SNAPPED slot).
+    expect(mintMock).toHaveBeenCalledTimes(1);
+    const [postId, vaUserId, slotArg, mins] = mintMock.mock.calls[0] as unknown as [
+      string,
+      string,
+      Date,
+      { warmupPreMin: number; warmupPostMin: number },
+    ];
+    expect(postId).toBe(store.posts[0].id);
+    expect(vaUserId).toBe("va-1");
+    expect(slotArg.getTime()).toBe(snappedSlot.getTime());
+    expect(mins).toEqual({ warmupPreMin: 10, warmupPostMin: 5 });
   });
 
   it("feeds the gate the loaded planUser + the resolved campaign", async () => {

@@ -6,6 +6,7 @@
  */
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
+import { Prisma } from "@prisma/client";
 import { createId } from "@paralleldrive/cuid2";
 import { requireSession } from "@/lib/session";
 import { uploadBuffer, deleteStorageObject } from "@/lib/storage";
@@ -14,7 +15,8 @@ import { postQueue, enqueuePostReminder } from "@/lib/queue";
 import { scheduleVaWarmupRemindersForUltraPost } from "@/lib/va/warmup-reminder";
 import type { PublishJobData } from "@/lib/queue";
 import { canCreatePost, incrementPostUsage, requireProUser, EFFECTIVE_PLAN_SELECT, type EffectivePlanUser } from "@/lib/plan";
-import { snapUltraScheduledAt, isVaGridManaged } from "@/lib/ultra/snap-schedule";
+import { createManagedUltraPost, isVaGridManaged } from "@/lib/ultra/snap-schedule";
+import { mintWarmupTasks } from "@/lib/ultra/dispatch-effects";
 import { checkRateLimit } from "@/lib/rate-limit";
 import { isValidYouTubeCategoryId } from "@/lib/youtube/categories";
 import { assertCompleteVideoDownload } from "@/lib/posting/video-download-integrity";
@@ -322,30 +324,13 @@ export async function POST(req: NextRequest) {
         continue;
       }
 
-      // Inc 5b — VAs never choose posting times. An ULTRA-managed brand row is
-      // SNAPPED FORWARD to the first free VA-grid slot at/after the requested
-      // time; a genuinely un-schedulable request becomes a per-file 409-equivalent
-      // error (this batch route returns a results[] array, not a top-level 409).
-      // Non-ULTRA (and ULTRA own/community) files keep the raw client time.
-      let effectiveScheduledAt = new Date(file.scheduledAt);
-      if (isVaGridManaged(planUser as EffectivePlanUser | null, campaign)) {
-        const snap = await snapUltraScheduledAt({
-          campaignId: campaign.id,
-          creatorUserId: userId!,
-          requestedAt: effectiveScheduledAt,
-        });
-        if ("conflict" in snap) {
-          results.push({
-            filename: file.filename,
-            videoId: "",
-            postId: "",
-            status: "error",
-            error: "No available VA posting slot for this campaign — capacity/backlog.",
-          });
-          continue;
-        }
-        effectiveScheduledAt = snap.slot;
-      }
+      // Inc 5b/9 — VAs never choose posting times. An ULTRA-managed brand row is
+      // SNAPPED to the VA grid inside an advisory-locked create tx below, so two
+      // concurrent Drive imports for the same VA can't land on the same slot. The
+      // Drive download/upload runs BEFORE that lock (never hold the lock across
+      // network I/O). Non-ULTRA (and ULTRA own/community) files keep the raw time.
+      const managed = isVaGridManaged(planUser as EffectivePlanUser | null, campaign);
+      const requestedAt = new Date(file.scheduledAt);
 
       // Download from Google Drive
       const { buffer, contentType, expectedBytes } = await downloadFromDrive(file.driveFileId);
@@ -405,23 +390,19 @@ export async function POST(req: NextRequest) {
         throw err;
       }
 
-      // Create ScheduledPost + PostTargets. `effectiveScheduledAt` is the raw
-      // client time for everyone EXCEPT ULTRA-managed brand rows, which were
-      // snapped to the VA grid above.
-      const scheduledDate = effectiveScheduledAt;
-
       // Auto Feedback: hold the post at PENDING_APPROVAL when the brand has
       // force-enabled approval on this brand-managed campaign; else SCHEDULED.
       // Brand-managed ONLY (own/community campaigns never held — fail-closed).
       const needsApproval = postNeedsApproval(campaign);
       const initialStatus = needsApproval ? "PENDING_APPROVAL" : "SCHEDULED";
 
-      const post = await prisma.scheduledPost.create({
-        data: {
+      const buildData = (
+        scheduledAt: Date,
+      ): Prisma.ScheduledPostUncheckedCreateInput => ({
           userId: userId!,
           videoId,
           description: file.description ?? "",
-          scheduledAt: scheduledDate,
+          scheduledAt,
           status: initialStatus,
           ...(file.hashtags ? { hashtags: file.hashtags } : {}),
           campaignId: file.campaignId,
@@ -455,8 +436,57 @@ export async function POST(req: NextRequest) {
               };
             }),
           },
-        },
       });
+      const createScheduledPost = (
+        db: typeof prisma | Prisma.TransactionClient,
+        scheduledAt: Date,
+      ) => db.scheduledPost.create({ data: buildData(scheduledAt) });
+
+      // VA-managed rows: snap + create as ONE advisory-locked unit (Inc 9). The
+      // Drive download/upload already ran above, so the lock covers only the fast
+      // snap+insert. A genuinely exhausted grid → per-file error; undo the Video
+      // we just created (row + storage) so the SAME Drive file can be re-imported
+      // later (the (userId, driveFileId) unique would otherwise block a retry).
+      let post: Awaited<ReturnType<typeof createScheduledPost>>;
+      let scheduledDate = requestedAt;
+      let warmupMintVaUserId: string | null = null;
+      let warmupPreMin: number | null = null;
+      let warmupPostMin: number | null = null;
+      if (managed) {
+        const result = await createManagedUltraPost({
+          campaignId: campaign.id,
+          creatorUserId: userId!,
+          requestedAt,
+          createPost: (tx, slot) => createScheduledPost(tx, slot),
+        });
+        if ("conflict" in result) {
+          await prisma.video.delete({ where: { id: videoId } }).catch(() => {});
+          if (uploadedPath) {
+            await deleteStorageObject(uploadedPath).catch((e) =>
+              console.warn(
+                `[from-drive-batch] Failed to delete orphaned storage object ${uploadedPath}:`,
+                e,
+              ),
+            );
+            uploadedPath = null;
+          }
+          results.push({
+            filename: file.filename,
+            videoId: "",
+            postId: "",
+            status: "error",
+            error: "No available VA posting slot for this campaign — capacity/backlog.",
+          });
+          continue;
+        }
+        post = result.post;
+        scheduledDate = result.slot;
+        warmupMintVaUserId = result.vaUserId;
+        warmupPreMin = result.warmupPreMin;
+        warmupPostMin = result.warmupPostMin;
+      } else {
+        post = await createScheduledPost(prisma, requestedAt);
+      }
 
       await incrementPostUsage(userId!);
 
@@ -498,6 +528,18 @@ export async function POST(req: NextRequest) {
           scheduledDate,
           userId!,
         );
+
+        // Inc 9 (S.gap0): a VA-grid-managed NON-approval import occupies a VA
+        // grid slot but produced NO VaWarmupTask rows (only brand-APPROVED posts
+        // are minted by dispatchUltraPost), so it was invisible to the VA
+        // runsheet AND the MISSED sweep. Mint the PRE/POST rows here (idempotent
+        // upsert) so the structured warmup accountability covers it.
+        if (warmupMintVaUserId && warmupPreMin != null && warmupPostMin != null) {
+          await mintWarmupTasks(post.id, warmupMintVaUserId, scheduledDate, {
+            warmupPreMin,
+            warmupPostMin,
+          });
+        }
       }
 
       results.push({

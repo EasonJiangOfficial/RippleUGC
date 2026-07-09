@@ -112,6 +112,56 @@ export function zonedWallTimeToUtc(
   return new Date(utc);
 }
 
+/**
+ * UTC instant for the START of a local calendar day, TOLERANT of a spring-
+ * forward gap at midnight.
+ *
+ * `zonedWallTimeToUtc` / `localMinToUtc` deliberately THROW on a nonexistent
+ * wall time so a mis-typed slot minute can never be silently mapped to the wrong
+ * instant. A day boundary is different: it is machinery, not a user-chosen
+ * minute, and it must NEVER fail. In the rare IANA zones whose clocks jump at
+ * local midnight (e.g. America/Havana / America/Santiago on their spring-forward
+ * date, Asia/Beirut 2026-03-29), 00:00 does not exist — `localMinToUtc(cal, 0)`
+ * would throw and 500 the whole day's runsheet + ICS feed (refuter 1.1). This
+ * helper runs the same DST-correct two-pass but, instead of the round-trip
+ * guard, resolves a gap to the TRANSITION INSTANT — the first wall minute that
+ * actually exists on that local day (e.g. 01:00 when clocks jump 00:00->01:00),
+ * the correct lower bound for a day-window read. The transition instant is the
+ * LATER of the two two-pass candidates (`naiveUtc - off1` vs `naiveUtc - off2`):
+ * for a UTC-negative zone (America/Havana) `naiveUtc - off2` actually renders as
+ * the PREVIOUS day's 23:00, so it must NOT be returned blindly.
+ *
+ * On every non-gap day (including a fall-back overlap, where midnight exists)
+ * this returns EXACTLY the same instant as `localMinToUtc(cal, 0, timeZone)`.
+ */
+export function startOfLocalDayUtc(
+  cal: CalendarDate,
+  timeZone: string,
+): Date {
+  const naiveUtc = Date.UTC(cal.year, cal.month - 1, cal.day, 0, 0);
+  const off1 = tzOffsetMs(new Date(naiveUtc), timeZone);
+  const c1 = naiveUtc - off1;
+  const off2 = tzOffsetMs(new Date(c1), timeZone);
+  // No DST transition straddles the boundary -> single unambiguous midnight.
+  if (off2 === off1) return new Date(c1);
+
+  const c2 = naiveUtc - off2;
+  // A transition sits at the boundary. If local midnight still EXISTS (fall-back
+  // overlap), c2 is that instant (the earlier occurrence) -> match localMinToUtc.
+  // If midnight does NOT exist (spring-forward gap), the day begins at the
+  // transition instant, which is the LATER candidate and renders as the first
+  // wall minute that exists (e.g. 01:00) rather than throwing.
+  const back = zoneParts(new Date(c2), timeZone);
+  const c2IsMidnight =
+    back.year === cal.year &&
+    back.month === cal.month &&
+    back.day === cal.day &&
+    back.hour === 0 &&
+    back.minute === 0;
+  if (c2IsMidnight) return new Date(c2);
+  return new Date(Math.max(c1, c2));
+}
+
 /** Parse a strict "YYYY-MM-DD" date string into a CalendarDate. */
 export function parseDateISO(dateISO: string): CalendarDate {
   const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dateISO);

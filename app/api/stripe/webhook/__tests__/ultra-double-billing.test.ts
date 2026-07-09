@@ -1,0 +1,276 @@
+/**
+ * AREA stripe (Codex Inc 9 finding) — ULTRA double-billing guard at the webhook.
+ *
+ * A creator can open a PRO/MAX Checkout session BEFORE their Ultra application
+ * is approved and complete it AFTER. The admin approve runs the one-shot
+ * legacy-sub cancel against the billing pointers that existed AT approval time,
+ * so it never sees this Checkout's brand-new subscription. When the Checkout
+ * completes, `checkout.session.completed` (or the async settle) fires for a
+ * BRAND-NEW live PRO/MAX sub — `activatePro` would keep plan=ULTRA yet leave
+ * that sub live and billing (double-billing).
+ *
+ * These tests pin the neutralization: a completed-Checkout that resolves to an
+ * ULTRA user whose just-created subscription is a genuinely BILLABLE legacy
+ * PRO/MAX sub is CANCELED immediately, alerted, and NEVER recorded as the
+ * ULTRA user's billing pointer (activatePro is skipped). A non-ULTRA user, or
+ * an already-canceled REPLAY, is untouched.
+ */
+import { describe, it, expect, vi, beforeEach } from "vitest";
+import { NextRequest } from "next/server";
+
+const mockConstructEvent = vi.fn();
+const mockSubRetrieve = vi.fn();
+const mockSubCancel = vi.fn();
+const mockPlanForPriceId = vi.fn();
+vi.mock("@/lib/stripe", () => ({
+  isWarmupPriceId: () => false,
+  planForPriceId: (...args: unknown[]) => mockPlanForPriceId(...args),
+  stripe: {
+    webhooks: {
+      constructEvent: (...args: unknown[]) => mockConstructEvent(...args),
+    },
+    subscriptions: {
+      retrieve: (...args: unknown[]) => mockSubRetrieve(...args),
+      cancel: (...args: unknown[]) => mockSubCancel(...args),
+    },
+  },
+}));
+
+const mockUserFindMany = vi.fn();
+const mockUserUpdate = vi.fn();
+const mockUserUpdateMany = vi.fn();
+const mockStripeEventUpsert = vi.fn();
+const mockStripeEventUpdate = vi.fn();
+vi.mock("@/lib/prisma", () => ({
+  prisma: {
+    user: {
+      findFirst: vi.fn(),
+      findMany: (...args: unknown[]) => mockUserFindMany(...args),
+      update: (...args: unknown[]) => mockUserUpdate(...args),
+      updateMany: (...args: unknown[]) => mockUserUpdateMany(...args),
+    },
+    stripeEvent: {
+      upsert: (...args: unknown[]) => mockStripeEventUpsert(...args),
+      update: (...args: unknown[]) => mockStripeEventUpdate(...args),
+    },
+  },
+}));
+
+vi.mock("@/lib/portfolio/lifecycle", () => ({ markPaid: vi.fn() }));
+vi.mock("@/lib/portfolio/queue", () => ({ enqueuePortfolioJob: vi.fn() }));
+const mockRecordAlert = vi.fn();
+vi.mock("@/lib/alerts/record", () => ({
+  recordAlert: (...args: unknown[]) => mockRecordAlert(...args),
+}));
+const mockRestoreCampaigns = vi.fn();
+vi.mock("@/lib/campaign-archive", () => ({
+  restoreCampaignsOnUpgrade: (...args: unknown[]) =>
+    mockRestoreCampaigns(...args),
+}));
+
+import { POST } from "../route";
+import { ALERT_CODES, ALERT_SOURCES } from "@/lib/alerts/registry";
+
+function makeReq(body: string): NextRequest {
+  const headers = new Headers();
+  headers.set("stripe-signature", "sig");
+  return new NextRequest("https://example.com/api/stripe/webhook", {
+    method: "POST",
+    headers,
+    body,
+  });
+}
+
+const ultraUser = { id: "u_ultra", plan: "ULTRA" };
+
+/** A brand-new live PRO sub minted by the Checkout the creator opened pre-approval. */
+const liveProSub = {
+  id: "sub_new_live",
+  status: "active",
+  cancel_at: null,
+  created: 1_700_000_000,
+  customer: "cus_ultra",
+  items: { data: [{ price: { id: "price_pro_monthly" } }] },
+};
+
+function checkoutEvent(type: string, id: string) {
+  return {
+    id,
+    type,
+    data: {
+      object: {
+        mode: "subscription",
+        customer: "cus_ultra",
+        subscription: "sub_new_live",
+        payment_status: "paid",
+      },
+    },
+  };
+}
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  vi.spyOn(console, "log").mockImplementation(() => {});
+  vi.spyOn(console, "warn").mockImplementation(() => {});
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  process.env.STRIPE_WEBHOOK_SECRET = "whsec_test";
+  mockStripeEventUpsert.mockResolvedValue({ id: "ledger_row", succeeded: false });
+  mockStripeEventUpdate.mockResolvedValue({});
+  mockPlanForPriceId.mockReturnValue("PRO");
+  mockUserFindMany.mockResolvedValue([ultraUser]);
+  mockUserUpdate.mockResolvedValue({});
+  mockUserUpdateMany.mockResolvedValue({ count: 0 });
+  mockSubRetrieve.mockResolvedValue(liveProSub);
+  mockSubCancel.mockResolvedValue({});
+  mockRestoreCampaigns.mockResolvedValue(undefined);
+});
+
+describe("checkout.session.completed — ULTRA double-billing guard", () => {
+  it("cancels the LIVE legacy PRO sub, records NO billing pointer, and WARN-alerts", async () => {
+    mockConstructEvent.mockReturnValue(
+      checkoutEvent("checkout.session.completed", "evt_dbl_pro"),
+    );
+
+    const res = await POST(makeReq("{}"));
+
+    expect(res.status).toBe(200);
+    // The just-created live sub is canceled EXACTLY once — this stops the
+    // double-billing at the source.
+    expect(mockSubCancel).toHaveBeenCalledTimes(1);
+    expect(mockSubCancel).toHaveBeenCalledWith("sub_new_live", {
+      prorate: false,
+    });
+    // activatePro is SKIPPED — the live self-serve sub is never re-stamped as
+    // the ULTRA user's billing pointer.
+    expect(mockUserUpdate).not.toHaveBeenCalled();
+    expect(mockUserUpdateMany).not.toHaveBeenCalled();
+    // Admin visibility (auto-remediated → WARN), entity-scoped to the creator.
+    expect(mockRecordAlert).toHaveBeenCalledTimes(1);
+    expect(mockRecordAlert).toHaveBeenCalledWith(
+      expect.objectContaining({
+        severity: "WARN",
+        source: ALERT_SOURCES.API_STRIPE_WEBHOOK,
+        code: ALERT_CODES.ULTRA_LEGACY_SUB_CANCEL_FAILED,
+        entityType: "user",
+        entityId: "u_ultra",
+        context: expect.objectContaining({
+          subscriptionId: "sub_new_live",
+          plan: "PRO",
+          status: "active",
+        }),
+      }),
+    );
+  });
+
+  it("also neutralizes on checkout.session.async_payment_succeeded (a trialing MAX sub)", async () => {
+    mockConstructEvent.mockReturnValue(
+      checkoutEvent("checkout.session.async_payment_succeeded", "evt_dbl_async"),
+    );
+    mockSubRetrieve.mockResolvedValue({
+      ...liveProSub,
+      status: "trialing",
+      items: { data: [{ price: { id: "price_max_monthly" } }] },
+    });
+    mockPlanForPriceId.mockReturnValue("MAX");
+
+    const res = await POST(makeReq("{}"));
+
+    expect(res.status).toBe(200);
+    expect(mockSubCancel).toHaveBeenCalledExactlyOnceWith("sub_new_live", {
+      prorate: false,
+    });
+    expect(mockUserUpdate).not.toHaveBeenCalled();
+    expect(mockRecordAlert).toHaveBeenCalledWith(
+      expect.objectContaining({ severity: "WARN", entityId: "u_ultra" }),
+    );
+  });
+
+  it("cancel FAILURE → CRITICAL alert, still SKIPS activatePro (never records the live sub)", async () => {
+    mockConstructEvent.mockReturnValue(
+      checkoutEvent("checkout.session.completed", "evt_dbl_fail"),
+    );
+    mockSubCancel.mockRejectedValue(new Error("Stripe API is unreachable"));
+
+    const res = await POST(makeReq("{}"));
+
+    // The handler still acks (the guard caught the error itself); the sub is
+    // STILL LIVE, so this is a CRITICAL manual-action alert.
+    expect(res.status).toBe(200);
+    expect(mockSubCancel).toHaveBeenCalledTimes(1);
+    expect(mockUserUpdate).not.toHaveBeenCalled();
+    expect(mockRecordAlert).toHaveBeenCalledTimes(1);
+    expect(mockRecordAlert).toHaveBeenCalledWith(
+      expect.objectContaining({
+        severity: "CRITICAL",
+        code: ALERT_CODES.ULTRA_LEGACY_SUB_CANCEL_FAILED,
+        entityType: "user",
+        entityId: "u_ultra",
+      }),
+    );
+  });
+
+  it("already-canceled RACE during cancel (resource_missing) → WARN, not CRITICAL, still skips activatePro", async () => {
+    mockConstructEvent.mockReturnValue(
+      checkoutEvent("checkout.session.completed", "evt_dbl_race"),
+    );
+    mockSubCancel.mockRejectedValue(
+      Object.assign(new Error("No such subscription: sub_new_live"), {
+        code: "resource_missing",
+      }),
+    );
+
+    const res = await POST(makeReq("{}"));
+
+    expect(res.status).toBe(200);
+    expect(mockUserUpdate).not.toHaveBeenCalled();
+    expect(mockRecordAlert).toHaveBeenCalledTimes(1);
+    expect(mockRecordAlert).toHaveBeenCalledWith(
+      expect.objectContaining({ severity: "WARN", entityId: "u_ultra" }),
+    );
+  });
+});
+
+describe("checkout.session.completed — guard does NOT fire when it shouldn't", () => {
+  it("NON-ULTRA user completing a PRO Checkout activates normally (no cancel)", async () => {
+    mockConstructEvent.mockReturnValue(
+      checkoutEvent("checkout.session.completed", "evt_free_pro"),
+    );
+    mockUserFindMany.mockResolvedValue([
+      { id: "u_free", plan: "FREE", stripeCustomerId: "cus_ultra" },
+    ]);
+
+    const res = await POST(makeReq("{}"));
+
+    expect(res.status).toBe(200);
+    // Never cancel a legitimate self-serve purchase.
+    expect(mockSubCancel).not.toHaveBeenCalled();
+    // Normal activation: plan flips to PRO.
+    expect(mockUserUpdate).toHaveBeenCalledTimes(1);
+    expect(mockUserUpdate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ plan: "PRO" }),
+      }),
+    );
+    expect(mockRecordAlert).not.toHaveBeenCalled();
+  });
+
+  it("ULTRA user + a CANCELED sub (delayed replay) → no cancel, no alert, preserveUltra re-stamps", async () => {
+    mockConstructEvent.mockReturnValue(
+      checkoutEvent("checkout.session.completed", "evt_ultra_replay"),
+    );
+    mockSubRetrieve.mockResolvedValue({ ...liveProSub, status: "canceled" });
+
+    const res = await POST(makeReq("{}"));
+
+    expect(res.status).toBe(200);
+    // A dead sub is inert — the guard does nothing; activatePro's preserveUltra
+    // path re-stamps the (harmless) pointer with NO plan key.
+    expect(mockSubCancel).not.toHaveBeenCalled();
+    expect(mockRecordAlert).not.toHaveBeenCalled();
+    expect(mockUserUpdate).toHaveBeenCalledTimes(1);
+    const { data } = mockUserUpdate.mock.calls[0][0] as {
+      data: Record<string, unknown>;
+    };
+    expect("plan" in data).toBe(false);
+  });
+});

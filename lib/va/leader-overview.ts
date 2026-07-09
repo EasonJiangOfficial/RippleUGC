@@ -129,8 +129,17 @@ export async function getOrgVaDetail(
     };
   }
 
+  // Double-scope by org (mirror resolveVaCreatorIds / getOrgVasOverview): only
+  // creators who are members of THIS org may surface in the leader drill-down.
+  // Without the `creator.creatorMemberships.some.brandId` intersection, an
+  // (admin-created) cross-org VaAssignment would leak a foreign creator's
+  // id/name/email/image to an org-A manager — a cross-tenant IDOR. VaAssignment
+  // has no brandId column, so the membership relation is the only org anchor.
   const assignments = await prisma.vaAssignment.findMany({
-    where: { vaUserId },
+    where: {
+      vaUserId,
+      creator: { creatorMemberships: { some: { brandId: orgId } } },
+    },
     select: { creatorUserId: true },
   });
   const creatorIds = assignments.map((a) => a.creatorUserId);

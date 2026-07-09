@@ -159,9 +159,14 @@ export async function POST(
         });
         if (existingForCreator) {
           if (existingForCreator.vaUserId === userId) {
-            // Idempotent re-accept by the SAME VA: create no new assignment and
-            // do not re-consume, but SELF-HEAL the /va seat if it went missing.
-            // A different-role seat cannot be healed — fail closed (409).
+            // SAME VA + an existing assignment while the invite is STILL
+            // unconsumed (invite.acceptedAt was null above, else a 410 already
+            // fired) — i.e. an admin pre-assigned this VA before the invite was
+            // accepted. Create no new assignment, but SELF-HEAL the /va seat if
+            // it went missing (a different-role seat cannot be healed — fail
+            // closed 409), then CONSUME the invite: without the claim it stays
+            // acceptedAt:null — still listed, revocable, and token-valid until
+            // expiry despite this successful accept.
             const seat = await attachTeamMemberTx(tx, {
               orgId,
               userId: userId!,
@@ -169,6 +174,16 @@ export async function POST(
             });
             if (seat.status === "role-conflict") {
               throw roleConflictError(seat.existingRole);
+            }
+            // Atomic acceptedAt claim (guarded acceptedAt:null) — runs AFTER the
+            // 409 role-conflict guard (409-before-consume) and inside the same
+            // serializable tx, mirroring the primary claim below.
+            const claim = await tx.vaInvite.updateMany({
+              where: { id: invite.id, acceptedAt: null },
+              data: { acceptedAt: new Date() },
+            });
+            if (claim.count === 0) {
+              throw new AcceptError(409, "Invite was already accepted");
             }
             return {
               creatorName: invite.creator.name,
@@ -180,6 +195,27 @@ export async function POST(
             };
           }
           throw new AcceptError(409, "This creator already has a VA assigned");
+        }
+
+        // Cross-org fail-closed: attachTeamMemberTx's role-conflict guard below
+        // only sees a NON-VA seat in THIS creator's org (keyed brandId_userId).
+        // An EDITOR/HEAD_EDITOR seat the invitee holds in a DIFFERENT Ultra org
+        // is invisible to it, so the accept would otherwise mint a dual
+        // editor+VA identity: loadTeamMembershipClaims puts BOTH seats on the
+        // JWT, the middleware editor gate wins on /va, and the VA is bounced to
+        // /editor forever — with their single VA slot permanently burned. Fail
+        // closed BEFORE the VaAssignment.create + invite claim (the thrown
+        // AcceptError aborts the tx) so nothing is consumed and the link stays
+        // retryable once an admin resolves the editor seat.
+        const editorSeat = await tx.brandTeamMember.findFirst({
+          where: { userId: userId!, role: { in: ["EDITOR", "HEAD_EDITOR"] } },
+          select: { role: true },
+        });
+        if (editorSeat) {
+          throw new AcceptError(
+            409,
+            "Your account is an editor on another Ripple team and cannot also be a VA — ask the admin to resolve your seats, then retry this invite link.",
+          );
         }
 
         const vaCount = await tx.vaAssignment.count({ where: { vaUserId: userId! } });

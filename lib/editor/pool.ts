@@ -21,6 +21,8 @@
  * MONEY-FREE: only workflow state + accountability stamps are ever written.
  * lib-only: safe to import from both Next.js routes and the worker.
  */
+import { randomInt } from "crypto";
+import { createId } from "@paralleldrive/cuid2";
 import { prisma } from "@/lib/prisma";
 
 export { submitEditTask } from "@/lib/editor/pool-submit";
@@ -43,9 +45,74 @@ export type PoolResult =
   | { ok: true }
   | { ok: false; status: 403 | 404 | 409; message: string };
 
-/** Display code for a pool row: `RUGC-<6 chars of postId>` (Inc-8 canonical). */
+/**
+ * Display code for a pool row: `RUGC-<first 6 chars of postId>` (Inc-8
+ * canonical). The code is DERIVED from the ScheduledPost id — NOT stored — so
+ * every existing prod row stays valid. For Ultra script rows the first 6 chars
+ * are a genuinely-unique code minted by `mintUltraScriptPostId` at row-creation
+ * time (see below); the Drive READY importer matches the file to its row via
+ * `id startsWith code` (lib/drive/ready-import.ts), so a unique 6-char prefix is
+ * exactly what keeps two same-day rows from colliding onto one code.
+ */
 export function rugcCode(scheduledPostId: string): string {
   return `RUGC-${scheduledPostId.slice(0, 6).toUpperCase()}`;
+}
+
+/**
+ * The 6-char RUGC code alphabet: lowercase alphanumeric with the visually
+ * ambiguous glyphs removed (`0 1 i l o`), so a code read off the editor queue
+ * (`RUGC-XXXXXX`, uppercased) can never be mistyped into a Drive filename. 31
+ * symbols → 31^6 ≈ 8.9e8 codes. Lowercase because cuids are lowercase and the
+ * importer lowercases the parsed code before `id startsWith` (ready-import.ts).
+ */
+export const RUGC_CODE_ALPHABET = "23456789abcdefghjkmnpqrstuvwxyz";
+export const RUGC_CODE_LENGTH = 6;
+/** Give up after this many prefix collisions rather than mint a colliding code. */
+export const RUGC_ID_MINT_MAX_ATTEMPTS = 8;
+
+/**
+ * A fresh random 6-char RUGC code from the unambiguous alphabet, drawn with a
+ * CSPRNG (`crypto.randomInt` — unbiased modulo). Pure; the DB-collision retry
+ * lives in `mintUltraScriptPostId`.
+ */
+export function generateRugcCode(): string {
+  let code = "";
+  for (let i = 0; i < RUGC_CODE_LENGTH; i += 1) {
+    code += RUGC_CODE_ALPHABET[randomInt(RUGC_CODE_ALPHABET.length)];
+  }
+  return code;
+}
+
+/**
+ * Mint a ScheduledPost id whose FIRST 6 chars are a genuinely-unique RUGC code.
+ *
+ * The Drive READY importer resolves a file to its script row purely by
+ * `id startsWith <parsed code>` (lib/drive/ready-import.ts `codeCandidateQueryArgs`),
+ * so the id prefix IS the code. The legacy id was a bare `cuid()` whose first 6
+ * chars are a ~46s time bucket → any two rows minted in the same drop shared a
+ * prefix → the importer saw >1 candidate and fail-closed-HELD every READY file
+ * forever (the CRITICAL bug). This makes the prefix a random code and RETRIES on
+ * the (rare) DB prefix collision so distinct rows never share one, then appends a
+ * `cuid2` tail so the full id stays globally unique regardless of the code draw.
+ *
+ * `generate` is injectable so a test can force a collision → retry deterministic.
+ * Throws after `RUGC_ID_MINT_MAX_ATTEMPTS` exhausted rather than silently mint a
+ * colliding code (fail-closed) — astronomically unlikely with an 8.9e8 space.
+ */
+export async function mintUltraScriptPostId(
+  generate: () => string = generateRugcCode,
+): Promise<string> {
+  for (let attempt = 0; attempt < RUGC_ID_MINT_MAX_ATTEMPTS; attempt += 1) {
+    const code = generate();
+    const clash = await prisma.scheduledPost.findFirst({
+      where: { id: { startsWith: code } },
+      select: { id: true },
+    });
+    if (!clash) return `${code}${createId()}`;
+  }
+  throw new Error(
+    `mintUltraScriptPostId: no unique RUGC code after ${RUGC_ID_MINT_MAX_ATTEMPTS} attempts`,
+  );
 }
 
 export interface MintResult {
@@ -167,11 +234,21 @@ export async function acceptEditTask(
 }
 
 /**
- * VA NEEDS_CHANGES re-open. UPSERT the pool task back into an actionable state
- * carrying the VA's note + the post's new editRevisionCount — routes to the
- * SAME editor (stays CLAIMED) when it had one, else re-opens AVAILABLE. Clears
- * submittedAt + lastNudgedAt so the stale sweep + queue treat it as fresh work.
- * Persists the WHY on the durable row (closes the Inc-4 ephemeral-note gap).
+ * VA NEEDS_CHANGES re-open. Re-open the EXISTING pool task back into an
+ * actionable state carrying the VA's note + the post's new editRevisionCount —
+ * routes to the SAME editor (stays CLAIMED) when it had one, else re-opens
+ * AVAILABLE. NO-OP when the post has no pool task (a non-Ultra / manually-created
+ * post can reach the VA queue via the ungated per-creator editor flow, but the
+ * pool is an ADDITIVE Ultra-only layer — it must never mint a task for one,
+ * which would surface a phantom AVAILABLE row to the org's pool editors and
+ * inflate the global stale-unclaimed admin alert forever).
+ *
+ * Clears submittedAt + lastNudgedAt AND (on the CLAIMED route) resets claimedAt
+ * so the 6h stale-claim sweep (lib/editor/stale-nudge.ts, keyed on `claimedAt <
+ * now-6h`) restarts its window from the revision moment — otherwise a task
+ * claimed >6h ago is falsely nudged ("you claimed this over 6 hours ago") within
+ * one sweep tick of receiving fresh revision work. Persists the WHY on the
+ * durable row (closes the Inc-4 ephemeral-note gap).
  */
 export async function reopenEditTaskForRevision(
   scheduledPostId: string,
@@ -183,44 +260,24 @@ export async function reopenEditTaskForRevision(
     select: { id: true, editorUserId: true },
   });
 
-  if (!existing) {
-    const post = await prisma.scheduledPost.findUnique({
-      where: { id: scheduledPostId },
-      select: {
-        userId: true,
-        campaignId: true,
-        campaign: { select: { brandId: true } },
-      },
-    });
-    if (!post) return;
-    await prisma.editTask
-      .create({
-        data: {
-          scheduledPostId,
-          creatorUserId: post.userId,
-          campaignId: post.campaignId,
-          brandId: post.campaign?.brandId ?? null,
-          status: EDIT_TASK_STATUS.AVAILABLE,
-          revisionNote: note,
-          editRevisionCount: revisionCount,
-        },
-      })
-      .catch((err) => {
-        if (!isUniqueViolation(err)) throw err;
-      });
-    return;
-  }
+  // Pool tasks are minted ONLY for Ultra script rows (lib/editor/pool-mint.ts).
+  // No task ⇒ this post never entered the pool ⇒ re-open is a true no-op.
+  if (!existing) return;
 
+  const routeToClaimed = Boolean(existing.editorUserId);
   await prisma.editTask.update({
     where: { id: existing.id },
     data: {
-      status: existing.editorUserId
+      status: routeToClaimed
         ? EDIT_TASK_STATUS.CLAIMED
         : EDIT_TASK_STATUS.AVAILABLE,
       revisionNote: note,
       editRevisionCount: revisionCount,
       submittedAt: null,
       lastNudgedAt: null,
+      // Reset the stale-claim clock ONLY when it stays with an editor (CLAIMED);
+      // the AVAILABLE route has no editor, so claimedAt is left untouched.
+      ...(routeToClaimed ? { claimedAt: new Date() } : {}),
     },
   });
 }
