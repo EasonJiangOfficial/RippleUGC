@@ -33,11 +33,7 @@ than deferred to a later catch-up, so no `_v5` re-scan was needed:
 - `EditTask`: `20260708130000_ultra_inc6b_edit_task` (RLS enabled inline). <!-- migration.sql: ALTER TABLE "public"."EditTask" ENABLE ROW LEVEL SECURITY + REVOKE ALL -->
 - `UltraApplication`, `VaAssignment`, `VaInvite`: `20260702200000_ultra_phase0` (RLS enabled inline). `WarmupTask`: `20260703130000_va_warmup_queue`. `WarmupEntitlement`: `20260703180000_warmup_entitlement`.
 - `VaInvite.tokenHash`: `20260708153000_ultra_inc9_va_invite_token_hash` is a column ADD on the already-RLS-covered `VaInvite` table (no new table, so no new RLS policy). It stores the SHA-256 hex of the raw emailed token and overwrites the legacy `token` column with the same digest, so **no raw invite token remains at rest** (see the migration header + `lib/va/invite-token.ts`). <!-- migration UPDATE "VaInvite" SET token = tokenHash -->
-
-> **Pending (lands with #714, editor-dashboard parity):** the `EditBreak` table
-> (durable editor pause/resume tracking for net edit time) is NOT in `main` at
-> the Inc-10 base (bbfaf000). When #714 merges, confirm its creation migration
-> enables RLS inline (v4 pattern) and add it to the list above. <!-- verified absent: no `model EditBreak` in prisma/schema.prisma at bbfaf000; present only on branch 504e84e3 -->
+- `EditBreak` (durable editor pause/resume tracking for per-post net edit time, PR #714): `20260708160000_ultra_inc8_edit_break` (RLS enabled inline, v4 pattern: `ALTER TABLE "public"."EditBreak" ENABLE ROW LEVEL SECURITY` + `REVOKE ALL ... FROM anon, authenticated`). Two new DEFAULTED columns (`ScheduledPost.editNetMs`/`editBreakCount`) are additive, no new table, no RLS impact. <!-- prisma/migrations/20260708160000_ultra_inc8_edit_break/migration.sql (both the RLS block and the migration header confirm this) -->
 
 **When you add a new table:** either rely on replaying the catalog-driven
 migration above, or copy its `DO $$ … pg_tables WHERE rowsecurity = false …`

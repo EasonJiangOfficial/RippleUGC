@@ -9,9 +9,10 @@
 > result, and the table/field to check when it fails. Steps that need
 > **owner-created accounts / real external services** are marked
 > **[OWNER-SETUP]**; the whole system is built first, then the owner creates the
-> pilot accounts and runs this. Semantics verified against `main` @ bbfaf000
-> (Inc 1-9). Two behaviors marked **[lands with #713]** / **[lands with #714]**
-> are target-state pending merge.
+> pilot accounts and runs this. Semantics verified against `main` @ 824c1a92 /
+> 01cdf9b7 (Inc 1-9 plus the Inc 5b LATE-rollover/snap-schedule work in PR #713
+> and the Inc 9b `EditBreak` editor-dashboard-parity work in PR #714, both now
+> merged).
 >
 > Canonical spec: `.claude/plan/ultra-workflow-v2.md`. VA operating SOP (Chrome
 > profiles, VPN, brand contacts): `docs/sop/va-ultra-sop.md` (owner-maintained,
@@ -93,11 +94,13 @@ distributed cron lock. <!-- worker/index.ts:2528 -->
 **Deficit + rollover semantics:**
 - Re-running the cron the same UTC day is a no-op once the deficit is met (the
   marker + day-keyed email make extra ticks idempotent).
-- **[lands with #713]** An unfilmed row from a prior day persists flagged
-  `isLate` and is EXCLUDED from the deficit, so the next day still drops the FULL
-  `dailyVideos` of new scripts. At bbfaf000 the `isLate` column exists but the
-  rollover exclusion is not wired - until #713, a stale open row would under-count
-  the next day's deficit. <!-- ScheduledPost.isLate exists; no deficit-exclusion in script-drop.ts yet -->
+- An unfilmed row (`videoId=null`, `status=SCHEDULED`) from a prior day is
+  flipped `isLate=true` by the `runUltraLateRollover` sweep once its scheduled
+  film day has ended in the assigned VA's timezone, and the deficit count
+  EXCLUDES `isLate=true` rows, so the next day still drops the FULL
+  `dailyVideos` of new scripts - a stale open row never steals tomorrow's quota.
+  A per-creator admin backlog alert fires at 3+ unfilmed LATE rows.
+  <!-- lib/ultra/late-rollover.ts runUltraLateRollover, isRowLate, LATE_BACKLOG_ALERT_THRESHOLD=3; lib/ultra/script-drop.ts:197 droppedTodayCountWhere isLate:false -->
 
 **Failure checks:** no rows -> table `ScheduledPost` filter
 `ultraScriptDroppedAt IS NOT NULL` for the creator/campaign today; if empty,
@@ -140,9 +143,11 @@ non-COMMUNITY brand. <!-- lib/editor/pool-mint.ts; worker/index.ts:2018 editor-p
 - Every pool editor of that org (`BrandTeamMember` role EDITOR/HEAD_EDITOR) gets
   an in-app notification `EDITOR_POOL_TASK_AVAILABLE` linking to `/editor/queue`
   (dedupe-keyed `editor-pool-available:{postId}:{userId}`). <!-- notifyPoolEditors -->
-- Stale nudges (`editor-pool-stale-sweep`, every 5 min): unclaimed too long ->
-  admin alert; claimed-but-unfinished -> editor reminder (cooldown via
-  `lastNudgedAt`). <!-- worker/index.ts:2026; lib/editor/stale-nudge.ts -->
+- Stale nudges (`editor-pool-stale-sweep`, every 5 min): AVAILABLE for **>2h**
+  unclaimed -> ONE admin alert (`recordAlert` dedupes by source+code);
+  CLAIMED for **>6h** unfinished -> editor reminder notification, re-nudged at
+  most once per **6h cooldown** (`lastNudgedAt`, atomic per-task guard so two
+  concurrent ticks can't double-notify). <!-- lib/editor/stale-nudge.ts:20-22 CLAIMED_STALE_MS=6h, NUDGE_COOLDOWN_MS=6h, UNCLAIMED_STALE_MS=2h; worker/index.ts:2027 -->
 
 **Failure checks:** no task -> table `EditTask` by `scheduledPostId`; if absent,
 re-check the row is `NOT_STARTED` + `videoId null` + campaign has a non-COMMUNITY
@@ -260,6 +265,14 @@ rows (PRE/POST). After commit it enqueues the publish job (self-heals via
 `recoverOverdueScheduledPosts` if enqueue fails) and fires creator + VA reminders
 (immediate "warm up now" if the pre-window already opened). It NEVER throws.
 <!-- lib/ultra/dispatch.ts runUltraDispatch -->
+
+**VA reminder lead + deep link:** the VA pre-reminder is threaded the RESOLVED
+`warmupPreMin` from the dispatched slot's `VaShiftProfile` (default 10 min,
+`WARMUP_PRE`) so it fires at exactly the PRE warmup task's `windowStart`
+(`slot − warmupPreMin`), not the unrelated `SiteSettings.prePostScrollMin`
+default a bare call to `scheduleVaWarmupRemindersForUltraPost` would otherwise
+use. Both the in-app notification and the reminder email deep-link to
+`/va/today#task-{postId}` (the runsheet task row anchor). <!-- lib/ultra/dispatch-effects.ts refireReminders passing {preLeadMin: warmupPreMin, postLeadMin: warmupPostMin}; lib/va/warmup-reminder.ts:126 preRunAt = scheduledAt − preMin, :250 url = `${appUrl()}/va/today#task-${postId}`, :306 linkUrl same shape -->
 
 **Slot algorithm (`onBrandApproval`, pure):** drop the video into its campaign's
 next free grid slot where (1) warmup is still doable
@@ -428,6 +441,7 @@ post interval unset). Use it as the single-pane cross-check for every step above
 | `editor-pool-stale-sweep` | every 5 min | stale nudges (step 3) |
 | `va-warmup-missed-sweep` | every 5 min | mark MISSED (step 11) |
 | `scheduled-overdue-recovery` | every 5 min | re-enqueue missed publish jobs (step 10) |
+| `ultra-late-backlog-sweep` | every 5 min | mark unfilmed rows `isLate` + admin backlog alert (step 1) |
 | `drive-token-refresh` | every 45 min | keep Google tokens fresh |
 
 ## Appendix B - the full happy path in one line
