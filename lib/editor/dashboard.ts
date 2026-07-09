@@ -170,6 +170,7 @@ export async function getEditorDashboard(
         editStartedAt: true,
         editDoneAt: true,
         editNetMs: true, // req F: student avg is net of breaks
+        editBreakCount: true, // F5: disambiguates a genuine-zero net from legacy
       },
     }),
     prisma.scheduledPost.findMany({

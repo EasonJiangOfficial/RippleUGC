@@ -20,7 +20,7 @@
  * merely "does not throw". A should-pass test that fails on real code is a
  * REAL bug (reported, not weakened).
  */
-import { describe, it, expect, beforeEach, vi } from "vitest";
+import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 
 // ── In-memory Prisma stores ────────────────────────────────────────────────
 type Row = Record<string, unknown>;
@@ -28,6 +28,7 @@ type Row = Record<string, unknown>;
 const store = vi.hoisted(() => ({
   editTasks: [] as Row[],
   posts: [] as Row[],
+  breaks: [] as Row[],
   idSeq: 0,
 }));
 
@@ -121,6 +122,29 @@ const mockPrisma = vi.hoisted(() => ({
       return { count: hit.length };
     }),
   },
+  // F1/F2: the submit now locks the ScheduledPost row (SELECT … FOR UPDATE) and
+  // closes/accounts EditBreak rows. The lock is a no-op read; editBreak defaults
+  // to "no breaks" (tests that exercise accounting seed store.breaks).
+  $queryRaw: vi.fn(async () => []),
+  editBreak: {
+    updateMany: vi.fn(async ({ where, data }: { where: Row; data: Row }) => {
+      const open = store.breaks.filter(
+        (b) =>
+          b.scheduledPostId === where.scheduledPostId && b.endedAt === null,
+      );
+      open.forEach((b) => Object.assign(b, data));
+      return { count: open.length };
+    }),
+    findMany: vi.fn(async ({ where }: { where: Row }) => {
+      const gte = (where.startedAt as { gte?: Date } | undefined)?.gte;
+      return store.breaks.filter(
+        (b) =>
+          b.scheduledPostId === where.scheduledPostId &&
+          b.endedAt !== null &&
+          (gte == null || (b.startedAt as Date).getTime() >= gte.getTime()),
+      );
+    }),
+  },
   // Interactive transaction: run the callback against the SAME in-memory store,
   // but SNAPSHOT first so a throw inside the callback ROLLS BACK every write —
   // faithfully modelling Prisma's all-or-nothing $transaction semantics (which
@@ -129,6 +153,7 @@ const mockPrisma = vi.hoisted(() => ({
   $transaction: vi.fn(async (fn: (tx: unknown) => Promise<unknown>) => {
     const snapEdit = store.editTasks.map((r) => ({ ...r }));
     const snapPost = store.posts.map((r) => ({ ...r }));
+    const snapBreak = store.breaks.map((r) => ({ ...r }));
     try {
       return await fn(mockPrisma);
     } catch (err) {
@@ -136,6 +161,8 @@ const mockPrisma = vi.hoisted(() => ({
       store.editTasks.push(...snapEdit);
       store.posts.length = 0;
       store.posts.push(...snapPost);
+      store.breaks.length = 0;
+      store.breaks.push(...snapBreak);
       throw err;
     }
   }),
@@ -165,15 +192,25 @@ function seedPost(overrides: Row = {}): Row {
     creativePhase: "EDITING",
     editStartedAt: new Date("2026-01-01T00:00:00Z"),
     editedByUserId: "editor-1",
+    editNetMs: 0, // F2: accumulator base (columns default 0)
+    editBreakCount: 0,
     ...overrides,
   };
   store.posts.push(post);
   return post;
 }
 
+/** Seed a break for sp-1 (F2 accounting tests). */
+function seedBreak(startedAt: Date, endedAt: Date | null): Row {
+  const b: Row = { id: `brk-${++store.idSeq}`, scheduledPostId: "sp-1", startedAt, endedAt };
+  store.breaks.push(b);
+  return b;
+}
+
 beforeEach(() => {
   store.editTasks.length = 0;
   store.posts.length = 0;
+  store.breaks.length = 0;
   store.idSeq = 0;
   vi.clearAllMocks();
 });
@@ -591,6 +628,116 @@ describe("submitEditTask — pool submit reaches the VA queue", () => {
     expect(store.editTasks[0].submittedAt).toBeInstanceOf(Date);
     expect(store.posts[0].editorState).toBe("DONE");
     expect(store.posts[0].creativePhase).toBe("FEEDBACK");
+  });
+});
+
+// ─────────────────────────────────────────────────────────────────────────
+// 3b. submitEditTask — F2 net-time accounting on the LOCKED row (post-#714)
+//
+// Before F2 a successful submit wrote editNetMs / editBreakCount = 0 (it never
+// read the accumulators nor closed breaks). These pin the real accumulation:
+// prior + (now − start − Σ breaks), the self-start stamp used as the base, and
+// the FEEDBACK-normalizer branch running the SAME close+accumulate path.
+// ─────────────────────────────────────────────────────────────────────────
+describe("submitEditTask — F2 net-time accounting on the locked row", () => {
+  const BRAND_A = "brand-1";
+  const FIXED = new Date("2026-07-08T12:00:00.000Z");
+  const MIN = 60_000;
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.setSystemTime(FIXED); // freeze the submit's `now` so net math is EXACT
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  function seedClaimedTask(overrides: Row = {}): Row {
+    const t: Row = {
+      id: "et-1",
+      scheduledPostId: "sp-1",
+      editorUserId: "editor-1",
+      brandId: BRAND_A,
+      status: "CLAIMED",
+      submittedAt: null,
+      ...overrides,
+    };
+    store.editTasks.push(t);
+    return t;
+  }
+
+  it("accepted task: editNetMs = prior + (now − start − Σ closed breaks); editBreakCount accumulates", async () => {
+    seedClaimedTask();
+    const start = new Date(FIXED.getTime() - 30 * MIN); // 30m gross this round
+    seedPost({
+      editorState: "IN_PROGRESS",
+      creativePhase: "EDITING",
+      editStartedAt: start,
+      editNetMs: 3 * MIN, // prior accumulated total
+      editBreakCount: 2,
+    });
+    // one 5-minute CLOSED break inside the session
+    seedBreak(new Date(FIXED.getTime() - 25 * MIN), new Date(FIXED.getTime() - 20 * MIN));
+
+    const res = await submitEditTask("et-1", "editor-1", BRAND_A);
+    expect(res).toEqual({ ok: true });
+
+    const post = store.posts[0];
+    expect(post.editorState).toBe("DONE");
+    expect(post.creativePhase).toBe("FEEDBACK");
+    // net this round = 30m − 5m = 25m; total = 3m prior + 25m = 28m.
+    expect(post.editNetMs).toBe(28 * MIN);
+    expect(post.editBreakCount).toBe(3); // 2 prior + 1 this round
+  });
+
+  it("self-start path nets from the STAMPED start (net 0, no breaks) — never writes NaN/negative", async () => {
+    seedClaimedTask({ editorUserId: "editor-2" });
+    // A revision reset left the post NOT_STARTED with a null start.
+    seedPost({
+      editorState: "NOT_STARTED",
+      creativePhase: "EDITING",
+      editStartedAt: null,
+      editedByUserId: null,
+      editNetMs: 0,
+      editBreakCount: 0,
+    });
+
+    const res = await submitEditTask("et-1", "editor-2", BRAND_A);
+    expect(res).toEqual({ ok: true });
+
+    const post = store.posts[0];
+    expect(post.editStartedAt).toEqual(FIXED); // self-start stamped `now`
+    expect(post.editedByUserId).toBe("editor-2");
+    // net = now − now = 0, no breaks → total stays 0 (NOT the raw null-start bug).
+    expect(post.editNetMs).toBe(0);
+    expect(post.editBreakCount).toBe(0);
+  });
+
+  it("FEEDBACK-normalizer branch ALSO closes an open break + accumulates (no second bypass)", async () => {
+    // Row drifted to FEEDBACK while still IN_PROGRESS → the normalizer path.
+    seedClaimedTask();
+    const start = new Date(FIXED.getTime() - 40 * MIN);
+    seedPost({
+      editorState: "IN_PROGRESS",
+      creativePhase: "FEEDBACK",
+      editStartedAt: start,
+      editNetMs: MIN, // 1m prior
+      editBreakCount: 1,
+    });
+    // an OPEN break [now−10m, —] must be closed to now and its 10m netted out.
+    seedBreak(new Date(FIXED.getTime() - 10 * MIN), null);
+
+    const res = await submitEditTask("et-1", "editor-1", BRAND_A);
+    expect(res).toEqual({ ok: true });
+
+    const post = store.posts[0];
+    expect(post.editorState).toBe("DONE");
+    expect(post.creativePhase).toBe("FEEDBACK");
+    // net = 40m gross − 10m break = 30m; total = 1m + 30m = 31m; count 1+1 = 2.
+    expect(post.editNetMs).toBe(31 * MIN);
+    expect(post.editBreakCount).toBe(2);
+    // the open break was persisted CLOSED at now (no orphan on the DONE row).
+    expect(store.breaks[0].endedAt).toEqual(FIXED);
   });
 });
 

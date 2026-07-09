@@ -6,6 +6,11 @@
 import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { planEditorTransition } from "@/lib/editor/workflow";
+import { computeSessionNetMs } from "@/lib/editor/breaks";
+import {
+  lockEditPostRow,
+  closeAndSummarizeSessionBreaks,
+} from "@/lib/editor/locked-post";
 import {
   EDIT_TASK_STATUS,
   EDITING,
@@ -127,6 +132,14 @@ async function classifyClaimMiss(
  * compare-and-set that MUST match exactly one row. A rejected plan or a missed
  * compare-and-set throws `SubmitAbort(409)` so the whole submit rolls back —
  * the post-update failure is never swallowed.
+ *
+ * F1/F2 (post-#714 audit): all accounting runs against the LOCKED, authoritative
+ * row (`lockEditPostRow`) — never the initial stale select — and the finish
+ * closes open breaks + accumulates net-time so `editNetMs` / `editBreakCount`
+ * grow instead of being written as 0. The FEEDBACK normalizer runs the SAME
+ * close+accumulate path so a phase-drifted row is not a second bypass. The
+ * ScheduledPost lock is taken AFTER the caller's EditTask claim, preserving the
+ * EditTask -> ScheduledPost order the deadlock-recovery contract relies on.
  */
 async function driveSubmitPostToFeedback(
   tx: Tx,
@@ -134,40 +147,59 @@ async function driveSubmitPostToFeedback(
   editorUserId: string,
   now: Date,
 ): Promise<void> {
-  const post = await tx.scheduledPost.findUnique({
-    where: { id: scheduledPostId },
-    select: { editorState: true, creativePhase: true, editStartedAt: true },
-  });
-  if (!post) throw new SubmitAbort(409, POST_NOT_SUBMITTABLE);
+  const locked = await lockEditPostRow(tx, scheduledPostId);
+  if (!locked) throw new SubmitAbort(409, POST_NOT_SUBMITTABLE);
 
-  let editorState: string = post.editorState;
-  if (editorState === NOT_STARTED && post.creativePhase === EDITING) {
+  let editorState: string = locked.editorState;
+  // After a self-start the effective session start is the value we stamped, not
+  // the (null) pre-select — use it for both the break filter and the net.
+  let sessionStartedAt: Date | null = locked.editStartedAt;
+  if (editorState === NOT_STARTED && locked.creativePhase === EDITING) {
+    const startStamp = locked.editStartedAt ?? now;
     const started = await tx.scheduledPost.updateMany({
       where: { id: scheduledPostId, editorState: NOT_STARTED, creativePhase: EDITING },
       data: {
         editorState: IN_PROGRESS,
-        editStartedAt: post.editStartedAt ?? now,
+        editStartedAt: startStamp,
         editedByUserId: editorUserId,
       },
     });
-    if (started.count > 0) editorState = IN_PROGRESS;
+    if (started.count > 0) {
+      editorState = IN_PROGRESS;
+      sessionStartedAt = startStamp;
+    }
   }
 
-  const plan = planEditorTransition(
-    { editorState, creativePhase: post.creativePhase },
+  // Verdict only (ok / idempotent / reject) — independent of break accounting.
+  const verdict = planEditorTransition(
+    { editorState, creativePhase: locked.creativePhase },
     "FINISH",
     { now, editorUserId },
   );
-  if (!plan.ok) {
+  if (!verdict.ok) {
     // Post already at FEEDBACK but editorState never reached DONE (a drive
     // import / creator-side flow advanced the phase mid-edit): the work product
     // already progressed past editing, so submit COMMITS idempotently and
     // normalizes editorState → DONE — a 409 here would wedge the task forever
-    // (un-submittable, un-releasable). Codex re-gate finding #3.
-    if (post.creativePhase === FEEDBACK) {
+    // (un-submittable, un-releasable). Codex re-gate finding #3. F2: this branch
+    // must ALSO close + account breaks, else it is a second net-time bypass.
+    if (locked.creativePhase === FEEDBACK) {
+      const { closedMs, closedCount } = await closeAndSummarizeSessionBreaks(
+        tx,
+        scheduledPostId,
+        sessionStartedAt,
+        now,
+      );
+      const sessionNetMs = computeSessionNetMs(sessionStartedAt, now, closedMs);
       const normalized = await tx.scheduledPost.updateMany({
         where: { id: scheduledPostId, creativePhase: FEEDBACK, editorState },
-        data: { editorState: DONE, editDoneAt: now, editedByUserId: editorUserId },
+        data: {
+          editorState: DONE,
+          editDoneAt: now,
+          editedByUserId: editorUserId,
+          editNetMs: locked.editNetMs + sessionNetMs,
+          editBreakCount: locked.editBreakCount + closedCount,
+        },
       });
       if (normalized.count !== 1) throw new SubmitAbort(409, POST_NOT_SUBMITTABLE);
       return;
@@ -175,7 +207,28 @@ async function driveSubmitPostToFeedback(
     throw new SubmitAbort(409, POST_NOT_SUBMITTABLE);
   }
   // Post already FEEDBACK/DONE — the task flip stands, nothing to re-stamp.
-  if (plan.idempotent) return;
+  if (verdict.idempotent) return;
+
+  // Real EDITING → FEEDBACK/DONE finish: close breaks + accumulate net so the
+  // running totals grow (the plan's patch adds sessionNet onto priorNet).
+  const { closedMs, closedCount } = await closeAndSummarizeSessionBreaks(
+    tx,
+    scheduledPostId,
+    sessionStartedAt,
+    now,
+  );
+  const plan = planEditorTransition(
+    {
+      editorState,
+      creativePhase: locked.creativePhase,
+      editStartedAt: sessionStartedAt,
+      editNetMs: locked.editNetMs,
+      editBreakCount: locked.editBreakCount,
+    },
+    "FINISH",
+    { now, editorUserId, sessionBreakMs: closedMs, sessionBreakCount: closedCount },
+  );
+  if (!plan.ok || plan.idempotent) throw new SubmitAbort(409, POST_NOT_SUBMITTABLE);
 
   const applied = await tx.scheduledPost.updateMany({
     where: { id: scheduledPostId, editorState, creativePhase: EDITING },

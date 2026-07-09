@@ -37,10 +37,19 @@ import {
   editTaskSubmitArgs,
   matchReadyFileToScriptRow,
   parseRugcCode,
+  type AttachAccounting,
   type ReadyHoldReason,
   type ScriptRowCandidate,
 } from "@/lib/drive/ready-import";
 import { recordReadyImportHold } from "@/lib/drive/ready-import-hold";
+import {
+  lockEditPostRow,
+  summarizeAttachSessionBreaks,
+} from "@/lib/editor/locked-post";
+import { computeSessionNetMs } from "@/lib/editor/breaks";
+
+/** Terminal editor sub-state — a row past editing must not be re-accounted. */
+const EDITOR_DONE = "DONE";
 
 /**
  * A PostTarget seed from the worker's buildDriveTargetSeeds — everything but
@@ -175,6 +184,33 @@ export async function attachReadyVideoToScriptRow(
 ): Promise<AttachReadyVideoResult> {
   try {
     await prisma.$transaction(async (tx) => {
+      // (0) F1/F3 — LOCK + re-read the authoritative pre-CAS state. The lock
+      // serializes this attach against a concurrent route FINISH / pool submit
+      // on the SAME post (ScheduledPost → EditTask order, preserving the Inc-8
+      // deadlock-recovery contract). The pre-state decides accounting: after the
+      // CAS writes DONE we can no longer tell whether this attach COMPLETED an
+      // in-progress edit (must account) or landed after pool-submit already
+      // finished (must NOT re-count, and must preserve the original editDoneAt).
+      const pre = await lockEditPostRow(tx, input.row.id);
+
+      // Accounting only when the attach itself is the finishing act. When the row
+      // is already DONE (submit-before-poll), `accounting` stays null → the CAS
+      // omits editDoneAt/editNetMs/editBreakCount, preserving the earlier finish.
+      let accounting: AttachAccounting | null = null;
+      if (pre && pre.editorState !== EDITOR_DONE) {
+        const { closedMs, closedCount } = await summarizeAttachSessionBreaks(
+          tx,
+          input.row.id,
+          pre.editStartedAt,
+          input.now,
+        );
+        accounting = {
+          editNetMs:
+            pre.editNetMs + computeSessionNetMs(pre.editStartedAt, input.now, closedMs),
+          editBreakCount: pre.editBreakCount + closedCount,
+        };
+      }
+
       // (1) The CAS claim — ONE guarded updateMany: still-videoless, status in
       // the attachable set, AND phase anywhere in the ATTACHABLE_PHASE_STATES
       // whitelist (OR). A benign transition since the candidate read (pool
@@ -187,9 +223,19 @@ export async function attachReadyVideoToScriptRow(
           videoId: input.videoId,
           now: input.now,
           hashtags: input.hashtags,
+          accounting,
         }),
       );
       if (cas.count !== 1) throw new AttachAbort("attach-conflict");
+
+      // Now that the CAS landed DONE, close any still-open break to `now`. On the
+      // accounting path this persists the break we just counted; on the
+      // attach-only (already-DONE) path it repairs a legacy orphan open break for
+      // the UI WITHOUT changing accumulators (its time was never added).
+      await tx.editBreak.updateMany({
+        where: { scheduledPostId: input.row.id, endedAt: null },
+        data: { endedAt: input.now },
+      });
 
       // (2) Targets. Script rows are created with NO PostTargets, so the
       // normal path seeds them from the folder config, forced to

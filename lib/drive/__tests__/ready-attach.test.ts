@@ -26,7 +26,11 @@ const h = vi.hoisted(() => {
     status: string;
     creativePhase: string;
     editorState: string;
+    editStartedAt: Date | null;
     editDoneAt: Date | null;
+    editNetMs: number;
+    editBreakCount: number;
+    editRevisionCount: number;
     filledFromDriveAt: Date | null;
     hashtags: string | null;
     scheduledAt: Date | null;
@@ -43,10 +47,16 @@ const h = vi.hoisted(() => {
     status: string;
     submittedAt: Date | null;
   }
+  interface BreakRow {
+    scheduledPostId: string;
+    startedAt: Date;
+    endedAt: Date | null;
+  }
   const state = {
     posts: [] as PostRow[],
     targets: [] as TargetRow[],
     editTasks: [] as TaskRow[],
+    breaks: [] as BreakRow[],
   };
   const calls = {
     txCount: 0,
@@ -93,7 +103,49 @@ const h = vi.hoisted(() => {
   };
 
   const txClient = {
-    scheduledPost: { updateMany: applyPostUpdateMany },
+    // F1/F3: lockEditPostRow = SELECT … FOR UPDATE ($queryRaw) + a re-read
+    // (findUnique). Both are the LOCK/READ layer, NOT mutations — they are
+    // deliberately kept OUT of opLog, which tracks the WRITE sequence so the
+    // "CAS is the first scheduledPost write" invariant stays assertable.
+    $queryRaw: (..._a: unknown[]) => Promise.resolve([] as unknown[]),
+    scheduledPost: {
+      findUnique: (args: { where: { id: string } }) =>
+        Promise.resolve(
+          state.posts.find((p) => p.id === args.where.id) ?? null,
+        ),
+      updateMany: applyPostUpdateMany,
+    },
+    editBreak: {
+      // Read (no opLog): both open + closed breaks in the session window, so
+      // summarizeAttachSessionBreaks can treat an open break as closing at now.
+      findMany: (args: {
+        where: { scheduledPostId: string; startedAt?: { gte: Date } };
+      }) => {
+        const gte = args.where.startedAt?.gte;
+        return Promise.resolve(
+          state.breaks.filter(
+            (b) =>
+              b.scheduledPostId === args.where.scheduledPostId &&
+              (gte == null || b.startedAt.getTime() >= gte.getTime()),
+          ),
+        );
+      },
+      // Write (opLog): close any open break AFTER the CAS (persist the counted
+      // break / repair a legacy orphan on an already-DONE row).
+      updateMany: (args: {
+        where: { scheduledPostId: string; endedAt: null };
+        data: { endedAt: Date };
+      }) => {
+        calls.opLog.push("editBreak.updateMany");
+        const open = state.breaks.filter(
+          (b) =>
+            b.scheduledPostId === args.where.scheduledPostId &&
+            b.endedAt === null,
+        );
+        for (const b of open) b.endedAt = args.data.endedAt;
+        return Promise.resolve({ count: open.length });
+      },
+    },
     postTarget: {
       count: (args: { where: { scheduledPostId: string } }) => {
         calls.opLog.push("postTarget.count");
@@ -183,6 +235,7 @@ const h = vi.hoisted(() => {
         state.posts = snapshot.posts; // rollback
         state.targets = snapshot.targets;
         state.editTasks = snapshot.editTasks;
+        state.breaks = snapshot.breaks;
         throw err;
       }
     },
@@ -201,6 +254,7 @@ const h = vi.hoisted(() => {
       state.posts = [];
       state.targets = [];
       state.editTasks = [];
+      state.breaks = [];
       calls.txCount = 0;
       calls.opLog = [];
       calls.updateDatas = [];
@@ -239,7 +293,11 @@ function seedRow(overrides: Partial<(typeof h.state.posts)[number]> = {}) {
     status: "SCHEDULED",
     creativePhase: "EDITING",
     editorState: "IN_PROGRESS",
+    editStartedAt: null,
     editDoneAt: null,
+    editNetMs: 0,
+    editBreakCount: 0,
+    editRevisionCount: 0,
     filledFromDriveAt: null,
     hashtags: null,
     scheduledAt: PLANNED_AT,
@@ -251,6 +309,10 @@ function seedRow(overrides: Partial<(typeof h.state.posts)[number]> = {}) {
 
 function seedTask(status: string, submittedAt: Date | null = null) {
   h.state.editTasks.push({ scheduledPostId: ROW_ID, status, submittedAt });
+}
+
+function seedBreak(startedAt: Date, endedAt: Date | null = null) {
+  h.state.breaks.push({ scheduledPostId: ROW_ID, startedAt, endedAt });
 }
 
 // A seed smuggling status:"SCHEDULED" — the attach MUST force PENDING_APPROVAL.
@@ -328,10 +390,12 @@ describe("importUltraReadyFile — happy path", () => {
       { scheduledPostId: ROW_ID, status: "SUBMITTED", submittedAt: NOW },
     ]);
 
-    // ONE transaction, all three writes inside it, CAS first
+    // ONE transaction, CAS is STILL the first write; the F3 break-close follows
+    // it (persisting the counted break), then targets + the EditTask flip.
     expect(h.calls.txCount).toBe(1);
     expect(h.calls.opLog).toEqual([
       "scheduledPost.updateMany",
+      "editBreak.updateMany",
       "postTarget.count",
       "postTarget.createMany",
       "editTask.updateMany",
@@ -575,6 +639,91 @@ describe("no-targets — CAS succeeded, then abort ROLLS EVERYTHING back", () =>
     expect(h.recordAlert).toHaveBeenCalledWith(
       expect.objectContaining({ severity: "ERROR", entityId: "vid-new" }),
     );
+  });
+});
+
+describe("F3 — net accounting merged (mid-edit) vs preserved (already DONE)", () => {
+  const MIN = 60_000;
+
+  it("pre-state EDITING/IN_PROGRESS: attach IS the finish → merges editDoneAt + net/break accounting", async () => {
+    // The editor uploaded to READY without clicking Done in-app: the attach
+    // completes the edit, so it must stamp editDoneAt=now AND accumulate the
+    // net (gross − breaks) onto editNetMs / editBreakCount.
+    seedRow({
+      creativePhase: "EDITING",
+      editorState: "IN_PROGRESS",
+      editStartedAt: new Date(NOW.getTime() - 30 * MIN), // 30m gross
+      editNetMs: 2 * MIN, // prior accumulated
+      editBreakCount: 1,
+    });
+    seedTask("CLAIMED");
+    // one 5m CLOSED break within the session
+    seedBreak(new Date(NOW.getTime() - 25 * MIN), new Date(NOW.getTime() - 20 * MIN));
+
+    const result = await importUltraReadyFile(baseInput());
+    expect(result).toEqual({ outcome: "attached", postId: ROW_ID });
+
+    const row = h.state.posts[0];
+    expect(row.videoId).toBe("vid-new");
+    expect(row.editorState).toBe("DONE");
+    expect(row.creativePhase).toBe("FEEDBACK");
+    expect(row.editDoneAt).toEqual(NOW); // finishing act stamps now
+    // net this round = 30m − 5m = 25m; total = 2m + 25m = 27m; count 1+1 = 2.
+    expect(row.editNetMs).toBe(27 * MIN);
+    expect(row.editBreakCount).toBe(2);
+  });
+
+  it("pre-state FEEDBACK/DONE (submit-before-poll): attach-ONLY preserves editDoneAt/editNetMs/editBreakCount byte-for-byte", async () => {
+    // Pool submit already finished this row (net accounted, editDoneAt stamped).
+    // The attach must NOT re-count and must NOT overwrite editDoneAt with attach
+    // time (the pre-F3 bug clobbered it).
+    const submitDoneAt = new Date(NOW.getTime() - 60 * MIN);
+    seedRow({
+      creativePhase: "FEEDBACK",
+      editorState: "DONE",
+      editStartedAt: new Date(NOW.getTime() - 90 * MIN),
+      editDoneAt: submitDoneAt,
+      editNetMs: 42 * MIN,
+      editBreakCount: 3,
+    });
+    seedTask("SUBMITTED", new Date(NOW.getTime() - 61 * MIN));
+
+    const result = await importUltraReadyFile(baseInput());
+    expect(result).toEqual({ outcome: "attached", postId: ROW_ID });
+
+    const row = h.state.posts[0];
+    expect(row.videoId).toBe("vid-new");
+    expect(row.status).toBe("PENDING_APPROVAL");
+    // The earlier finish's values survive UNCHANGED — never re-stamped/re-counted.
+    expect(row.editDoneAt).toEqual(submitDoneAt);
+    expect(row.editNetMs).toBe(42 * MIN);
+    expect(row.editBreakCount).toBe(3);
+  });
+
+  it("pre-state DONE with a legacy OPEN orphan break: the orphan is CLOSED (UI repair) but accumulators are UNCHANGED", async () => {
+    const submitDoneAt = new Date(NOW.getTime() - 60 * MIN);
+    seedRow({
+      creativePhase: "FEEDBACK",
+      editorState: "DONE",
+      editStartedAt: new Date(NOW.getTime() - 90 * MIN),
+      editDoneAt: submitDoneAt,
+      editNetMs: 10 * MIN,
+      editBreakCount: 2,
+    });
+    seedTask("SUBMITTED", new Date(NOW.getTime() - 61 * MIN));
+    // A stranded OPEN break on an already-DONE row (would render "paused" forever).
+    seedBreak(new Date(NOW.getTime() - 15 * MIN), null);
+
+    const result = await importUltraReadyFile(baseInput());
+    expect(result.outcome).toBe("attached");
+
+    const row = h.state.posts[0];
+    // Accumulators are PRESERVED — the orphan's time is NOT added.
+    expect(row.editNetMs).toBe(10 * MIN);
+    expect(row.editBreakCount).toBe(2);
+    expect(row.editDoneAt).toEqual(submitDoneAt);
+    // But the orphan is closed to now so the UI stops showing the row as paused.
+    expect(h.state.breaks[0].endedAt).toEqual(NOW);
   });
 });
 

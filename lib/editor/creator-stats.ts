@@ -3,7 +3,10 @@
  * MONEY-FREE: edit counts + durations only.
  */
 import { prisma } from "@/lib/prisma";
-import type { EditedPostRow } from "@/lib/editor/analytics";
+import {
+  resolveEditDurationMs,
+  type EditedPostRow,
+} from "@/lib/editor/analytics";
 
 export interface EditorCreatorStats {
   videosEdited: number;
@@ -11,15 +14,20 @@ export interface EditorCreatorStats {
   inEditingNow: number;
 }
 
+/**
+ * F6: reuse the shared `resolveEditDurationMs` so the per-student page averages
+ * NET-of-breaks durations (incl. F5's genuine-zero rule) identical to the editor
+ * dashboard / productivity resolver — not raw stamp deltas, which over-count
+ * break time and collapse to null on a revision-reset row that nulled its stamps.
+ */
 function computeEditStats(
   rows: readonly EditedPostRow[],
 ): Pick<EditorCreatorStats, "videosEdited" | "avgEditMs"> {
   const doneRows = rows.filter((r) => r.editorState === "DONE");
   const durations: number[] = [];
   for (const row of doneRows) {
-    if (!row.editStartedAt || !row.editDoneAt) continue;
-    const ms = row.editDoneAt.getTime() - row.editStartedAt.getTime();
-    if (!Number.isFinite(ms) || ms < 0) continue;
+    const ms = resolveEditDurationMs(row); // NET of breaks (req F / F5)
+    if (ms == null) continue;
     durations.push(ms);
   }
   return {
@@ -49,6 +57,8 @@ export async function getEditorCreatorStats(
         editorState: true,
         editStartedAt: true,
         editDoneAt: true,
+        editNetMs: true, // F6: prefer stored net-of-breaks duration
+        editBreakCount: true, // F5: disambiguates a genuine-zero net from legacy
       },
     }),
     prisma.scheduledPost.count({

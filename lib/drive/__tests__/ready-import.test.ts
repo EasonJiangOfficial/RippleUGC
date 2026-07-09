@@ -113,28 +113,67 @@ describe("isAttachablePhaseState — the derived whitelist", () => {
 
 describe("arg shapes", () => {
   const now = new Date("2026-07-08T12:00:00Z");
+  const CAS_WHERE = {
+    id: "p1",
+    videoId: null,
+    status: { in: ["SCHEDULED", "PENDING_APPROVAL"] },
+    OR: [
+      { creativePhase: "NOT_STARTED", editorState: "NOT_STARTED" },
+      { creativePhase: "EDITING", editorState: "NOT_STARTED" },
+      { creativePhase: "EDITING", editorState: "IN_PROGRESS" },
+      { creativePhase: "FEEDBACK", editorState: "DONE" },
+    ],
+  };
+
   it("attachCasArgs pins the CAS contract: videoId null + status + the WHOLE phase whitelist as an OR", () => {
     // Re-gate #2: the where carries ALL four whitelist pairs (not the exact
     // observed phase) so a benign transition between match-read and CAS still
     // attaches; genuine conflicts (videoId set / status flipped / non-whitelist
     // phase) still match 0 rows. ONE updateMany — no read-then-write.
-    expect(attachCasArgs({ postId: "p1", videoId: "v1", now, hashtags: "#x" })).toEqual({
-      where: {
-        id: "p1",
-        videoId: null,
-        status: { in: ["SCHEDULED", "PENDING_APPROVAL"] },
-        OR: [
-          { creativePhase: "NOT_STARTED", editorState: "NOT_STARTED" },
-          { creativePhase: "EDITING", editorState: "NOT_STARTED" },
-          { creativePhase: "EDITING", editorState: "IN_PROGRESS" },
-          { creativePhase: "FEEDBACK", editorState: "DONE" },
-        ],
-      },
-      data: {
-        videoId: "v1", status: "PENDING_APPROVAL", creativePhase: "FEEDBACK",
-        editorState: "DONE", editDoneAt: now, filledFromDriveAt: now, hashtags: "#x",
-      },
+    // The where is INVARIANT across both accounting branches (F3).
+    expect(
+      attachCasArgs({ postId: "p1", videoId: "v1", now, hashtags: "#x", accounting: null }).where,
+    ).toEqual(CAS_WHERE);
+  });
+
+  it("F3 accounting path (pre-state mid-edit): merges editDoneAt + net/break totals into the attach", () => {
+    // When the attach IS the finishing act, the FINISH accounting rides along in
+    // the SAME guarded write: editDoneAt=now plus the ABSOLUTE accumulated totals.
+    const args = attachCasArgs({
+      postId: "p1",
+      videoId: "v1",
+      now,
+      hashtags: "#x",
+      accounting: { editNetMs: 42 * 60_000, editBreakCount: 3 },
     });
+    expect(args.data).toEqual({
+      videoId: "v1",
+      status: "PENDING_APPROVAL",
+      creativePhase: "FEEDBACK",
+      editorState: "DONE",
+      editDoneAt: now,
+      filledFromDriveAt: now,
+      hashtags: "#x",
+      editNetMs: 42 * 60_000,
+      editBreakCount: 3,
+    });
+  });
+
+  it("F3 attach-only path (pre-state already DONE): OMITS editDoneAt/editNetMs/editBreakCount so the earlier finish is preserved", () => {
+    // Submit-before-poll already stamped editDoneAt + the net totals; the attach
+    // must NOT overwrite them (the pre-F3 bug clobbered editDoneAt with attach time).
+    const args = attachCasArgs({ postId: "p1", videoId: "v1", now, hashtags: "#x", accounting: null });
+    expect(args.data).toEqual({
+      videoId: "v1",
+      status: "PENDING_APPROVAL",
+      creativePhase: "FEEDBACK",
+      editorState: "DONE",
+      filledFromDriveAt: now,
+      hashtags: "#x",
+    });
+    expect(args.data).not.toHaveProperty("editDoneAt");
+    expect(args.data).not.toHaveProperty("editNetMs");
+    expect(args.data).not.toHaveProperty("editBreakCount");
   });
   it("editTaskSubmitArgs pins the idempotent SUBMITTED flip", () => {
     expect(editTaskSubmitArgs("p1", now)).toEqual({
