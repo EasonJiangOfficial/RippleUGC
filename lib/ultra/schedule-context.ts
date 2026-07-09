@@ -308,3 +308,84 @@ export async function loadUltraScheduleContext(
     lastPostOnAccountUtc,
   };
 }
+
+/**
+ * The subset of {@link UltraScheduleContext} the CREATE-time snap (Inc 5b) needs
+ * — no post row exists yet, so this is keyed by (creatorUserId, campaignId)
+ * rather than a postId. Prisma READS only.
+ */
+export interface UltraSnapContext {
+  readonly profile: VaShiftProfile;
+  readonly campaigns: readonly CampaignSlot[];
+  readonly placedTimesUtc: readonly Date[];
+  readonly lastPostOnAccountUtc: Date | null;
+}
+
+/**
+ * Load the grid-scheduling context for a post that does NOT exist yet (manual
+ * create / Drive batch import). Mirrors {@link loadUltraScheduleContext}'s reads
+ * but takes the campaign + creator directly.
+ *
+ * @throws Error when the creator has no VA assigned or the VA has no VaProfile
+ *         row — the snap caller catches this and falls back to the requested
+ *         time (a brand-held post gets its real slot at VA approval anyway).
+ */
+export async function loadUltraSnapContext(
+  creatorUserId: string,
+  campaignId: string,
+  now: Date = new Date(),
+): Promise<UltraSnapContext> {
+  const assignment = await prisma.vaAssignment.findUnique({
+    where: { creatorUserId },
+    select: { vaUserId: true },
+  });
+  if (!assignment) {
+    throw new Error(
+      `loadUltraSnapContext: creator ${creatorUserId} has no VA assigned`,
+    );
+  }
+  const { vaUserId } = assignment;
+
+  const managed = await prisma.vaAssignment.findMany({
+    where: { vaUserId },
+    select: { creatorUserId: true },
+  });
+  const managedCreatorIds = managed.map((m) => m.creatorUserId);
+
+  const vaProfileRow = await prisma.vaProfile.findUnique({
+    where: { vaUserId },
+    select: { timezone: true, workingHours: true },
+  });
+  if (vaProfileRow == null) {
+    throw new Error(
+      `loadUltraSnapContext: VA ${vaUserId} has no VaProfile row — cannot snap`,
+    );
+  }
+  const profile = buildShiftProfile(vaProfileRow);
+
+  const campaigns = await loadVaRosterCampaignSlots(managedCreatorIds);
+
+  const dayStartUtc = computeDayStartUtc(now, profile.timezone);
+  const placedRows = await prisma.scheduledPost.findMany({
+    where: {
+      userId: { in: managedCreatorIds },
+      status: { in: [...OCCUPYING_STATUSES] },
+      scheduledAt: { gte: dayStartUtc },
+    },
+    select: { scheduledAt: true },
+  });
+  const placedTimesUtc = placedRows.map((r) => r.scheduledAt);
+
+  const lastRow = await prisma.scheduledPost.findFirst({
+    where: {
+      campaignId,
+      scheduledAt: { lt: now },
+      status: { in: [...PRIOR_POST_STATUSES] },
+    },
+    orderBy: { scheduledAt: "desc" },
+    select: { scheduledAt: true },
+  });
+  const lastPostOnAccountUtc = lastRow?.scheduledAt ?? null;
+
+  return { profile, campaigns, placedTimesUtc, lastPostOnAccountUtc };
+}

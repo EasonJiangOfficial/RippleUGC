@@ -59,6 +59,9 @@ export const ALERT_SOURCES = {
   CRON_STRIPE_CONNECT_PAYOUTS: "cron/stripe-connect-payouts",
   // ULTRA editor pool stale sweep (Inc 6b) — unclaimed >2h admin alerts.
   CRON_EDITOR_POOL_STALE_SWEEP: "cron/editor-pool-stale-sweep",
+  // ULTRA late-rollover sweep (Inc 5b) — marks unfilmed script rows LATE past
+  // their VA-tz day end and alerts admin per creator when the backlog builds.
+  CRON_ULTRA_LATE_BACKLOG: "cron/ultra-late-backlog",
   // API routes — only the ones we actively wrap with withRouteAlerts
   API_STRIPE_WEBHOOK: "api/stripe/webhook",
   API_STRIPE_CHECKOUT: "api/stripe/checkout",
@@ -174,6 +177,11 @@ export const ALERT_CODES = {
   // ULTRA editor pool (Inc 6b): a task sat AVAILABLE past the unclaimed SLA
   // (~2h) — admin visibility that the pool is not being drained.
   EDITOR_POOL_TASK_UNCLAIMED: "EDITOR_POOL_TASK_UNCLAIMED",
+  // ULTRA late-rollover backlog (Inc 5b): a creator has ≥3 unfilmed Ultra script
+  // rows whose VA-tz film day has ended (isLate=true, videoId=null). Entity-scoped
+  // per creator so it dedupes across 5-min sweep ticks; `context` carries count +
+  // oldest age. WARN (backlog, not an outage).
+  ULTRA_LATE_BACKLOG: "ULTRA_LATE_BACKLOG",
   // ULTRA admin approve (Inc 9): the legacy PRO/MAX Stripe subscription could
   // not be canceled. The plan already flipped to ULTRA (approval is never
   // blocked by Stripe) — an operator must cancel the subscription manually to
