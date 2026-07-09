@@ -192,12 +192,14 @@ describe("resolvePublicCreatorIdentity (target-first identity adopt)", () => {
 
     expect(created).toBe(false);
     expect(creator.id).toBe("pc-mixed");
-    // The adopt lookup is case-insensitive (lower(username) index).
+    // The adopt lookup is case-insensitive (lower(username) index) AND ordered
+    // deterministically (#SEC-7 — always adopt the oldest case-duplicate).
     expect(findFirstPc).toHaveBeenCalledWith({
       where: {
         platform: "INSTAGRAM",
         username: { equals: "beschy_phrasly", mode: "insensitive" },
       },
+      orderBy: { createdAt: "asc" },
     });
     // No parallel lowercase row is forked.
     expect(createPc).not.toHaveBeenCalled();
@@ -244,6 +246,108 @@ describe("resolvePublicCreatorIdentity (target-first identity adopt)", () => {
     expect(created).toBe(true);
     expect(creator.id).toBe("pc-new");
     expect(findFirstPc).toHaveBeenCalled();
+  });
+});
+
+// ─── #SEC-7 deterministic case-duplicate adoption ─────────────────────────────
+//
+// The step-2 case-insensitive lookup had no orderBy. With pre-existing
+// case-duplicate legacy rows (e.g. "Beschy" AND "beschy") that select would
+// adopt an ARBITRARY row — a different one per call — silently forking scrape
+// history. The lookup now orders by createdAt asc so it always adopts the OLDEST.
+
+describe("#SEC-7 resolvePublicCreatorIdentity — deterministic oldest-row adoption", () => {
+  it("orders the case-insensitive adopt by createdAt asc (adopts the OLDEST duplicate)", async () => {
+    findUniqueTarget.mockResolvedValueOnce(null); // no target → step 2
+    // Whatever the DB returns for the ordered query is THE oldest row.
+    findFirstPc.mockResolvedValueOnce({
+      id: "pc-oldest",
+      platform: "INSTAGRAM",
+      username: "Beschy",
+    });
+
+    const { creator, created } = await resolvePublicCreatorIdentity(
+      "INSTAGRAM",
+      "beschy",
+    );
+
+    expect(created).toBe(false);
+    expect(creator.id).toBe("pc-oldest");
+    // The determinism is the orderBy — assert it is passed so the DB, not luck,
+    // decides which case-duplicate wins.
+    expect(findFirstPc).toHaveBeenCalledWith({
+      where: {
+        platform: "INSTAGRAM",
+        username: { equals: "beschy", mode: "insensitive" },
+      },
+      orderBy: { createdAt: "asc" },
+    });
+  });
+});
+
+// ─── #SEC-6 publicCreator create race (P2002) ─────────────────────────────────
+//
+// Two concurrent first-time adds of the same handle race on
+// @@unique([platform, username]). The loser's create used to throw straight out
+// (500). It must instead adopt the winner via the same case-insensitive lookup.
+
+describe("#SEC-6 resolvePublicCreatorIdentity — create race adopts the winner", () => {
+  it("a P2002 on create re-resolves to the winning row (no throw, created:false)", async () => {
+    findUniqueTarget.mockResolvedValueOnce(null); // no target row
+    // Step 2: nothing yet (both racers saw an empty handle) → proceed to create.
+    findFirstPc.mockResolvedValueOnce(null);
+    // create loses the race → unique violation.
+    createPc.mockRejectedValueOnce(
+      Object.assign(new Error("Unique constraint failed"), { code: "P2002" }),
+    );
+    // Re-lookup after the P2002 finds the winner the racer committed.
+    findFirstPc.mockResolvedValueOnce({
+      id: "pc-winner",
+      platform: "INSTAGRAM",
+      username: "creator",
+    });
+
+    const { creator, created } = await resolvePublicCreatorIdentity(
+      "INSTAGRAM",
+      "creator",
+    );
+
+    expect(created).toBe(false);
+    expect(creator.id).toBe("pc-winner");
+    // Exactly one create attempt; the re-lookup is deterministic (oldest wins).
+    expect(createPc).toHaveBeenCalledTimes(1);
+    expect(findFirstPc).toHaveBeenLastCalledWith({
+      where: {
+        platform: "INSTAGRAM",
+        username: { equals: "creator", mode: "insensitive" },
+      },
+      orderBy: { createdAt: "asc" },
+    });
+  });
+
+  it("a NON-P2002 create error still propagates (not swallowed)", async () => {
+    findUniqueTarget.mockResolvedValueOnce(null);
+    findFirstPc.mockResolvedValueOnce(null);
+    createPc.mockRejectedValueOnce(
+      Object.assign(new Error("connection reset"), { code: "P1001" }),
+    );
+
+    await expect(
+      resolvePublicCreatorIdentity("INSTAGRAM", "creator"),
+    ).rejects.toThrow(/connection reset/);
+  });
+
+  it("a P2002 with NO winner found on re-lookup still throws (anomalous, not silently null)", async () => {
+    findUniqueTarget.mockResolvedValueOnce(null);
+    findFirstPc.mockResolvedValueOnce(null); // step 2: none
+    createPc.mockRejectedValueOnce(
+      Object.assign(new Error("Unique constraint failed"), { code: "P2002" }),
+    );
+    findFirstPc.mockResolvedValueOnce(null); // re-lookup: still none → rethrow
+
+    await expect(
+      resolvePublicCreatorIdentity("INSTAGRAM", "creator"),
+    ).rejects.toThrow(/Unique constraint failed/);
   });
 });
 

@@ -21,20 +21,55 @@ import { z } from "zod";
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
-/** One ULTRA folder id to verify against Drive before it is persisted. */
+/** One Drive folder id to verify against Drive before it is persisted. */
 interface DriveFolderCheck {
-  readonly field: "rawFolderId" | "readyFolderId";
+  readonly field: "folderId" | "rawFolderId" | "readyFolderId";
   readonly id: string;
 }
 
 type FolderFieldError = { readonly code: string; readonly message: string };
 
 type DriveFolderVerification =
-  | { readonly ok: true; readonly warning: string | null }
+  | {
+      readonly ok: true;
+      readonly warning: string | null;
+      // True ONLY when a real credential was resolved AND every checked id was
+      // successfully resolved against Drive (no fail-open). The credential-swap
+      // TOCTOU guard on the final write (#SEC-5) keys off this: a fail-open save
+      // validated nothing, so there is no account-A-vs-account-B mismatch to
+      // guard against.
+      readonly verified: boolean;
+    }
   | {
       readonly ok: false;
       readonly fieldErrors: Readonly<Record<string, FolderFieldError>>;
     };
+
+/**
+ * A DEFINITIVE Google Drive "permission denied" (HTTP 403). Structural check so
+ * this route needn't import axios. A 403 means the connected Google account
+ * genuinely cannot access the folder — it will NEVER be able to import from it —
+ * so it is a TERMINAL validation error (like a 404), NOT a transient outage.
+ * Every OTHER thrown status (401 token-expired, 5xx, network) stays fail-open.
+ */
+function isDrivePermissionDenied(err: unknown): boolean {
+  return (
+    typeof err === "object" &&
+    err !== null &&
+    "response" in err &&
+    (err as { response?: { status?: number } }).response?.status === 403
+  );
+}
+
+/** Prisma "record not found" (P2025) — the credential-swap guard's 0-row miss. */
+function isRecordNotFoundError(err: unknown): boolean {
+  return (
+    typeof err === "object" &&
+    err !== null &&
+    "code" in err &&
+    (err as { code?: string }).code === "P2025"
+  );
+}
 
 /**
  * Save-time verification for the ULTRA rawFolderId/readyFolderId ids (#712 LOW).
@@ -48,8 +83,14 @@ type DriveFolderVerification =
  * Drive outage or a not-yet-connected Drive. So when the credential is missing
  * (`credentialFolderRowId` null, or Drive not connected) OR Drive itself is
  * unreachable (network / 5xx / 401), we return `ok:true` with a `warning` the
- * caller surfaces, and the save proceeds. Only a DEFINITIVE Drive answer —
- * 404 / trashed / non-folder mimeType — produces a hard per-field error (422).
+ * caller surfaces, and the save proceeds. A DEFINITIVE Drive answer —
+ * 404 / trashed / non-folder mimeType / 403 permission-denied (#SEC-3) —
+ * produces a hard per-field error (422).
+ *
+ * 403 IS TERMINAL, 401 IS NOT: a 403 means the connected Google account is not
+ * allowed to see the folder (it will never import), so it is rejected like a
+ * 404. A 401 (token expired) is a transient credential problem — it stays
+ * fail-open, same as a 5xx / network error.
  *
  * `credentialFolderRowId` is the existing DriveWatchFolder row id that holds the
  * Google credentials (null when no row exists yet — Drive never connected).
@@ -58,13 +99,14 @@ async function verifyDriveFolders(
   credentialFolderRowId: string | null,
   checks: readonly DriveFolderCheck[],
 ): Promise<DriveFolderVerification> {
-  if (checks.length === 0) return { ok: true, warning: null };
+  if (checks.length === 0) return { ok: true, warning: null, verified: false };
 
   if (!credentialFolderRowId) {
     return {
       ok: true,
       warning:
         "Drive folder ids were saved WITHOUT verification: Google Drive is not connected for this campaign yet.",
+      verified: false,
     };
   }
 
@@ -80,13 +122,30 @@ async function verifyDriveFolders(
     return {
       ok: true,
       warning: `Drive folder ids were saved WITHOUT verification: ${reason}.`,
+      verified: false,
     };
   }
 
   const fieldErrors: Record<string, FolderFieldError> = {};
   try {
     for (const { field, id } of checks) {
-      const meta = await getDriveFileMetadata(accessToken, id);
+      let meta;
+      try {
+        meta = await getDriveFileMetadata(accessToken, id);
+      } catch (err) {
+        // #SEC-3: a DEFINITIVE 403 is a terminal field error (the account
+        // cannot access this folder). Every OTHER throw (401 / 5xx / network)
+        // is transient/ambiguous → rethrow to the outer fail-open catch.
+        if (isDrivePermissionDenied(err)) {
+          fieldErrors[field] = {
+            code: "PERMISSION_DENIED",
+            message:
+              "Your connected Google account cannot access this Drive folder. Check that it is shared with the connected account.",
+          };
+          continue;
+        }
+        throw err;
+      }
       if (!meta || meta.trashed) {
         fieldErrors[field] = {
           code: "NOT_FOUND",
@@ -105,11 +164,12 @@ async function verifyDriveFolders(
       ok: true,
       warning:
         "Drive folder ids were saved WITHOUT full verification: Google Drive is unavailable.",
+      verified: false,
     };
   }
 
   if (Object.keys(fieldErrors).length > 0) return { ok: false, fieldErrors };
-  return { ok: true, warning: null };
+  return { ok: true, warning: null, verified: true };
 }
 
 async function verifyCampaignOwnership(campaignId: string, userId: string) {
@@ -342,6 +402,23 @@ export async function POST(
     igTrialReelType,
   } = parsed.data;
 
+  // #SEC-1 (cross-tenant publish): every id in postToAccountIds MUST belong to
+  // the caller. Without this, a Pro user could POST another org's
+  // connectedAccount id here; the drive-watch worker loads targets by id and
+  // publishes this campaign's imported videos onto the FOREIGN social account.
+  // Mirror the ownership check the normal post routes already enforce
+  // (app/api/posts/[id]/route.ts) — reject with 422 and persist NOTHING.
+  const ownedAccounts = await prisma.connectedAccount.findMany({
+    where: { id: { in: postToAccountIds }, userId: userId! },
+    select: { id: true },
+  });
+  if (ownedAccounts.length !== postToAccountIds.length) {
+    return NextResponse.json(
+      { error: "One or more accounts not found" },
+      { status: 422 },
+    );
+  }
+
   // Build the per-platform defaults object (only include if provided)
   const platformDefaults = {
     ...(timezone !== undefined ? { timezone } : {}),
@@ -378,6 +455,11 @@ export async function POST(
   const postChecks: DriveFolderCheck[] = [];
   if (rawFolderId !== undefined) postChecks.push({ field: "rawFolderId", id: rawFolderId });
   if (readyFolderId !== undefined) postChecks.push({ field: "readyFolderId", id: readyFolderId });
+  // #SEC-4: the worker imports from `readyFolderId ?? folderId`, so when READY
+  // is not set the legacy `folderId` IS the effective import source and must be
+  // verified too. Previously it got only charset validation, so a nonexistent
+  // id — or a FILE id — saved cleanly and only failed at poll time.
+  if (readyFolderId === undefined) postChecks.push({ field: "folderId", id: folderId });
   const verification = await verifyDriveFolders(existing?.id ?? null, postChecks);
   if (!verification.ok) {
     return NextResponse.json(
@@ -386,9 +468,23 @@ export async function POST(
     );
   }
 
-  const watchFolder = existing
-    ? await prisma.driveWatchFolder.update({
-        where: { campaignId: id },
+  // #SEC-5: pin the credential identity between validate and write. A concurrent
+  // OAuth reconnect rotates driveRefreshToken (a plain token REFRESH only swaps
+  // the short-lived access token, so guarding on the refresh token never
+  // false-positives on our own refresh). If it changed since we read `existing`,
+  // the folder ids we just validated against account-A's Drive would be written
+  // against account-B's credentials — make the write conditional so that 0-row
+  // miss becomes a 409 retry instead. Only guard a real verified save.
+  const postCredentialGuard =
+    existing && verification.verified && typeof existing.driveRefreshToken === "string"
+      ? { driveRefreshToken: existing.driveRefreshToken }
+      : {};
+
+  let watchFolder;
+  if (existing) {
+    try {
+      watchFolder = await prisma.driveWatchFolder.update({
+        where: { campaignId: id, ...postCredentialGuard },
         data: {
           folderId,
           folderName,
@@ -398,27 +494,38 @@ export async function POST(
           postToAccountIds,
           autoApprove: autoApprove ?? true,
           isActive: true,
-          ...platformDefaults,
-          ...ultraFolderFields,
-        },
-      })
-    : await prisma.driveWatchFolder.create({
-        data: {
-          userId: userId!,
-          campaignId: id,
-          folderId,
-          folderName,
-          scheduleInterval: scheduleInterval ?? null,
-          scheduleStartTime: scheduleStartTime ?? null,
-          customTimes: customTimes ? JSON.stringify(customTimes) : null,
-          postToAccountIds,
-          autoApprove: autoApprove ?? true,
-          isActive: true,
-          lastCheckedAt: new Date(),
           ...platformDefaults,
           ...ultraFolderFields,
         },
       });
+    } catch (err) {
+      if (isRecordNotFoundError(err)) {
+        return NextResponse.json(
+          { error: "Drive account changed during save, please retry" },
+          { status: 409 },
+        );
+      }
+      throw err;
+    }
+  } else {
+    watchFolder = await prisma.driveWatchFolder.create({
+      data: {
+        userId: userId!,
+        campaignId: id,
+        folderId,
+        folderName,
+        scheduleInterval: scheduleInterval ?? null,
+        scheduleStartTime: scheduleStartTime ?? null,
+        customTimes: customTimes ? JSON.stringify(customTimes) : null,
+        postToAccountIds,
+        autoApprove: autoApprove ?? true,
+        isActive: true,
+        lastCheckedAt: new Date(),
+        ...platformDefaults,
+        ...ultraFolderFields,
+      },
+    });
+  }
 
   const postPayload = sanitizeWatchFolder(watchFolder);
   return NextResponse.json(
@@ -506,6 +613,24 @@ export async function PATCH(
     );
   }
 
+  // #SEC-1 (cross-tenant publish): a PATCH can REPOINT postToAccountIds. When it
+  // does, every id must belong to the caller — otherwise this campaign's imported
+  // videos would publish onto a foreign org's social account on the next poll.
+  // Only validate when the field is present (partial update). Reject 422, no write.
+  if (parsed.data.postToAccountIds !== undefined) {
+    const ids = parsed.data.postToAccountIds;
+    const ownedAccounts = await prisma.connectedAccount.findMany({
+      where: { id: { in: ids }, userId: userId! },
+      select: { id: true },
+    });
+    if (ownedAccounts.length !== ids.length) {
+      return NextResponse.json(
+        { error: "One or more accounts not found" },
+        { status: 422 },
+      );
+    }
+  }
+
   const data: Record<string, unknown> = {};
   const { customTimes, ...rest } = parsed.data;
 
@@ -530,6 +655,17 @@ export async function PATCH(
   if (typeof parsed.data.readyFolderId === "string") {
     patchChecks.push({ field: "readyFolderId", id: parsed.data.readyFolderId });
   }
+  // #SEC-4: verify a newly-set `folderId` when it will be the effective import
+  // source after this patch — i.e. there is no READY id (explicit value if the
+  // patch provides one, else the existing row's). READY (?? folderId) wins, so
+  // folderId only needs verifying when READY is absent.
+  const readyAfterPatch =
+    parsed.data.readyFolderId !== undefined
+      ? parsed.data.readyFolderId
+      : existing.readyFolderId;
+  if (typeof parsed.data.folderId === "string" && !readyAfterPatch) {
+    patchChecks.push({ field: "folderId", id: parsed.data.folderId });
+  }
   const verification = await verifyDriveFolders(existing.id, patchChecks);
   if (!verification.ok) {
     return NextResponse.json(
@@ -538,10 +674,28 @@ export async function PATCH(
     );
   }
 
-  const updated = await prisma.driveWatchFolder.update({
-    where: { campaignId: id },
-    data,
-  });
+  // #SEC-5: guard the write against a mid-save credential swap (see the POST
+  // handler for the full rationale). Only a real verified save is guarded.
+  const patchCredentialGuard =
+    verification.verified && typeof existing.driveRefreshToken === "string"
+      ? { driveRefreshToken: existing.driveRefreshToken }
+      : {};
+
+  let updated;
+  try {
+    updated = await prisma.driveWatchFolder.update({
+      where: { campaignId: id, ...patchCredentialGuard },
+      data,
+    });
+  } catch (err) {
+    if (isRecordNotFoundError(err)) {
+      return NextResponse.json(
+        { error: "Drive account changed during save, please retry" },
+        { status: 409 },
+      );
+    }
+    throw err;
+  }
 
   const patchPayload = sanitizeWatchFolder(updated);
   return NextResponse.json(

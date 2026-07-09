@@ -29,6 +29,7 @@ const {
   resolveActingUserIdMock: vi.fn(),
   prismaMock: {
     campaign: { findFirst: vi.fn() },
+    connectedAccount: { findMany: vi.fn() },
     driveWatchFolder: {
       findUnique: vi.fn(),
       create: vi.fn(),
@@ -72,6 +73,13 @@ beforeEach(() => {
   requireProUserMock.mockResolvedValue({ userId: USER_ID, error: null });
   requireSessionMock.mockResolvedValue({ userId: USER_ID, error: null });
   resolveActingUserIdMock.mockResolvedValue({ actingUserId: USER_ID, error: null });
+  // Default #SEC-1 ownership check: every requested account id is owned by the
+  // caller (echo one row per requested id). Foreign-account tests override this
+  // to return fewer rows.
+  prismaMock.connectedAccount.findMany.mockImplementation(
+    async ({ where }: { where: { id: { in: string[] } } }) =>
+      where.id.in.map((id) => ({ id })),
+  );
 });
 
 describe("POST /api/campaigns/[id]/drive-watch — Pro gate + archived target", () => {
@@ -141,6 +149,150 @@ describe("POST /api/campaigns/[id]/drive-watch — Pro gate + archived target", 
     const res = await POST(makeReq(validCreateBody), { params });
     expect(res.status).toBe(201);
     expect(prismaMock.driveWatchFolder.create).toHaveBeenCalled();
+  });
+});
+
+// ─── #SEC-1 cross-tenant publish — postToAccountIds ownership ─────────────────
+//
+// EXPLOIT (verified): a Pro user POSTs their OWN campaign's drive-watch with
+// postToAccountIds pointing at ANOTHER org's connectedAccount id. The worker
+// then loads targets by id and publishes this campaign's imported videos onto
+// the foreign social account. The route MUST reject any id the caller does not
+// own — with 422 and ZERO persistence — on both create (POST) and repoint (PATCH).
+
+describe("#SEC-1 POST — postToAccountIds must be owned by the caller", () => {
+  beforeEach(() => {
+    prismaMock.campaign.findFirst.mockResolvedValue({
+      id: CAMPAIGN_ID,
+      userId: USER_ID,
+      archivedAt: null,
+    });
+    prismaMock.driveWatchFolder.findUnique.mockResolvedValue(null);
+  });
+
+  it("rejects a FOREIGN connectedAccount id (422, nothing persisted)", async () => {
+    // The owner does not own "org-B-acct" → ownership lookup returns 0 rows.
+    prismaMock.connectedAccount.findMany.mockResolvedValue([]);
+
+    const res = await POST(
+      makeReq({ ...validCreateBody, postToAccountIds: ["org-B-acct"] }),
+      { params },
+    );
+
+    expect(res.status).toBe(422);
+    const body = await res.json();
+    expect(body.error).toMatch(/accounts not found/i);
+    // The ownership query is scoped to the caller's userId.
+    expect(prismaMock.connectedAccount.findMany).toHaveBeenCalledWith({
+      where: { id: { in: ["org-B-acct"] }, userId: USER_ID },
+      select: { id: true },
+    });
+    // NOTHING persisted — no DriveFolderConfig row created or updated.
+    expect(prismaMock.driveWatchFolder.create).not.toHaveBeenCalled();
+    expect(prismaMock.driveWatchFolder.update).not.toHaveBeenCalled();
+  });
+
+  it("rejects a MIX of owned + foreign ids (422, nothing persisted)", async () => {
+    // Only the owned id resolves; the foreign one is absent → length mismatch.
+    prismaMock.connectedAccount.findMany.mockResolvedValue([{ id: "acct-1" }]);
+
+    const res = await POST(
+      makeReq({ ...validCreateBody, postToAccountIds: ["acct-1", "org-B-acct"] }),
+      { params },
+    );
+
+    expect(res.status).toBe(422);
+    expect(prismaMock.driveWatchFolder.create).not.toHaveBeenCalled();
+    expect(prismaMock.driveWatchFolder.update).not.toHaveBeenCalled();
+  });
+
+  it("persists when ALL ids are owned (201)", async () => {
+    prismaMock.connectedAccount.findMany.mockResolvedValue([
+      { id: "acct-1" },
+      { id: "acct-2" },
+    ]);
+    prismaMock.driveWatchFolder.create.mockResolvedValue({
+      ...fullRow({ postToAccountIds: ["acct-1", "acct-2"] }),
+    });
+
+    const res = await POST(
+      makeReq({ ...validCreateBody, postToAccountIds: ["acct-1", "acct-2"] }),
+      { params },
+    );
+
+    expect(res.status).toBe(201);
+    expect(prismaMock.driveWatchFolder.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({ postToAccountIds: ["acct-1", "acct-2"] }),
+    });
+  });
+});
+
+describe("#SEC-1 PATCH — repointing postToAccountIds must be owned", () => {
+  beforeEach(() => {
+    prismaMock.campaign.findFirst.mockResolvedValue({
+      id: CAMPAIGN_ID,
+      userId: USER_ID,
+      archivedAt: null,
+    });
+    prismaMock.driveWatchFolder.findUnique.mockResolvedValue(fullRow());
+  });
+
+  it("rejects repointing to a FOREIGN account id (422, no update)", async () => {
+    prismaMock.connectedAccount.findMany.mockResolvedValue([]);
+
+    const res = await PATCH(
+      makePatchReq({ postToAccountIds: ["org-B-acct"] }),
+      { params },
+    );
+
+    expect(res.status).toBe(422);
+    expect(prismaMock.connectedAccount.findMany).toHaveBeenCalledWith({
+      where: { id: { in: ["org-B-acct"] }, userId: USER_ID },
+      select: { id: true },
+    });
+    expect(prismaMock.driveWatchFolder.update).not.toHaveBeenCalled();
+  });
+
+  it("rejects a MIX of owned + foreign ids (422, no update)", async () => {
+    prismaMock.connectedAccount.findMany.mockResolvedValue([{ id: "acct-1" }]);
+
+    const res = await PATCH(
+      makePatchReq({ postToAccountIds: ["acct-1", "org-B-acct"] }),
+      { params },
+    );
+
+    expect(res.status).toBe(422);
+    expect(prismaMock.driveWatchFolder.update).not.toHaveBeenCalled();
+  });
+
+  it("allows repointing to all-owned ids (200)", async () => {
+    prismaMock.connectedAccount.findMany.mockResolvedValue([
+      { id: "acct-1" },
+      { id: "acct-2" },
+    ]);
+    prismaMock.driveWatchFolder.update.mockResolvedValue(
+      fullRow({ postToAccountIds: ["acct-1", "acct-2"] }),
+    );
+
+    const res = await PATCH(
+      makePatchReq({ postToAccountIds: ["acct-1", "acct-2"] }),
+      { params },
+    );
+
+    expect(res.status).toBe(200);
+    expect(prismaMock.driveWatchFolder.update).toHaveBeenCalledWith({
+      where: { campaignId: CAMPAIGN_ID },
+      data: { postToAccountIds: ["acct-1", "acct-2"] },
+    });
+  });
+
+  it("does NOT run the ownership query when postToAccountIds is absent", async () => {
+    prismaMock.driveWatchFolder.update.mockResolvedValue(fullRow());
+
+    const res = await PATCH(makePatchReq({ isActive: false }), { params });
+
+    expect(res.status).toBe(200);
+    expect(prismaMock.connectedAccount.findMany).not.toHaveBeenCalled();
   });
 });
 
