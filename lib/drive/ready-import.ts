@@ -61,44 +61,54 @@ export const ATTACHABLE_ROW_STATUSES = [
 export type AttachableRowStatus = (typeof ATTACHABLE_ROW_STATUSES)[number];
 
 /**
- * The (creativePhase, editorState) pairs a videoless Ultra script row can
- * legitimately hold WHILE STILL AWAITING an editor's cut — derived from the
- * real production flow, not guessed:
+ * The (creativePhase, editorState) pairs a VIDEOLESS Ultra script row
+ * legitimately passes through — derived from the real production flow:
  *
- *   • script-drop (lib/ultra/script-drop.ts) creates the row NOT_STARTED /
- *     NOT_STARTED (creativePhase default + editorState default).
- *   • the shared-pool ACCEPT (lib/editor/pool.ts `acceptEditTask`) moves it to
- *     EDITING / IN_PROGRESS — Ultra rows have no creator FILMING→HAND_OFF click,
+ *   • NOT_STARTED / NOT_STARTED — script-drop (lib/ultra/script-drop.ts)
+ *     creates the row (creativePhase default + editorState default).
+ *   • EDITING / IN_PROGRESS — the shared-pool ACCEPT (lib/editor/pool.ts
+ *     `acceptEditTask`); Ultra rows have no creator FILMING→HAND_OFF click,
  *     so accept IS the phase entry.
- *   • a VA NEEDS_CHANGES revision (lib/footage/workflow `planFootageTransition`
- *     REQUEST_REVISION, applied by lib/va/brand-decision) resets it to
- *     EDITING / NOT_STARTED before the editor re-accepts.
+ *   • EDITING / NOT_STARTED — a VA NEEDS_CHANGES revision (lib/footage/workflow
+ *     `planFootageTransition` REQUEST_REVISION, applied by
+ *     lib/va/brand-decision) resets it here before the editor re-accepts.
+ *   • FEEDBACK / DONE — SUBMIT-BEFORE-POLL (Inc 6b): the editor pool submit
+ *     (app/api/editor/tasks/[id]/submit → lib/editor/pool-submit.ts) drives the
+ *     post to FEEDBACK/DONE WITHOUT attaching a video — the route doc itself
+ *     says the row "fully reach[es] the queue once the Inc-8 READY import
+ *     attaches the video". An editor who uploads to READY then clicks Done
+ *     before the 2-min poll lands here; holding it would strand the delivery
+ *     forever (the dedupe marker blocks a rename-and-retry).
+ *
+ * "ALREADY DELIVERED" IS KEYED OFF videoId, NOT PHASE: a row with videoId set
+ * hits the matcher's `already-filled` hold and the CAS `videoId: null` guard
+ * regardless of phase. This whitelist only rejects phases a videoless awaiting
+ * row can never legitimately hold: creator-side FILMING (script rows never
+ * film), terminal POSTED / ERROR, and impossible combos (EDITING/DONE,
+ * NOT_STARTED/IN_PROGRESS, FEEDBACK without DONE). Enforced in BOTH the matcher
+ * (wrong-phase → fail-closed hold) AND the attach compare-and-set, where it is
+ * an OR of ALL four pairs so a benign transition WITHIN the whitelist between
+ * the match read and the CAS still attaches (see attachCasArgs).
  *
  * NOT_STARTED/NOT_STARTED is kept attachable ON PURPOSE: an editor may export a
  * finished cut to Drive WITHOUT first clicking ACCEPT in the pool (the import's
  * `editTaskSubmitArgs` already flips a never-accepted AVAILABLE task to
- * SUBMITTED), so a fresh row must still be fillable — otherwise a real delivery
- * fail-closes forever (the dedupe marker blocks a rename-and-retry).
- *
- * Once the row reaches creativePhase FEEDBACK or editorState DONE the editor has
- * already SIGNALLED the cut is done; a Drive file arriving THEN is ambiguous and
- * must HOLD (never re-stamp/overwrite a delivered row). Every terminal /
- * creator-side phase (FILMING, POSTED, ERROR) also holds. Enforced in BOTH the
- * matcher (wrong-phase → fail-closed hold) AND the attach compare-and-set.
+ * SUBMITTED), so a fresh row must still be fillable.
  */
 export const ATTACHABLE_PHASE_STATES = [
   { creativePhase: "NOT_STARTED", editorState: "NOT_STARTED" },
   { creativePhase: "EDITING", editorState: "NOT_STARTED" },
   { creativePhase: "EDITING", editorState: "IN_PROGRESS" },
+  { creativePhase: "FEEDBACK", editorState: "DONE" },
 ] as const;
 
 /**
  * The CreativePhase values a matched row can carry (the whitelist's
- * creativePhases). Kept as a literal union — both are real `CreativePhase` enum
+ * creativePhases). Kept as a literal union — all are real `CreativePhase` enum
  * members — so the CAS where clause stays assignable to Prisma without importing
  * the generated enum (this module is deliberately prisma-import-free).
  */
-export type AttachableCreativePhase = "NOT_STARTED" | "EDITING";
+export type AttachableCreativePhase = "NOT_STARTED" | "EDITING" | "FEEDBACK";
 
 /** True only for a (creativePhase, editorState) pair in ATTACHABLE_PHASE_STATES. */
 export function isAttachablePhaseState(
@@ -179,7 +189,7 @@ export type ReadyHoldReason =
   | "campaign-mismatch" // the row belongs to a DIFFERENT campaign than this folder
   | "already-filled" // the row already holds a video — never overwrite
   | "not-attachable" // the row is in a terminal / non-claimable status
-  | "wrong-phase" // the row is not in an attachable creativePhase/editorState
+  | "wrong-phase" // the row's phase is outside the videoless-awaiting whitelist
   | "attach-conflict" // the atomic CAS matched 0 rows (concurrent mutation)
   | "no-targets"; // neither the row nor the folder yields a publishable target
 
@@ -248,15 +258,18 @@ export function matchReadyFileToScriptRow(
       detail: `Row ${row.id} is ${row.status} — not in an attachable state.`,
     };
   }
-  // Phase guard (defense-in-depth over `status`): the row must be AWAITING an
-  // editor's cut (see ATTACHABLE_PHASE_STATES). A row already at FEEDBACK/DONE
-  // (editor signalled done) or any terminal / creator-side phase fails closed —
-  // the attach must never re-stamp a delivered/stale row to FEEDBACK/DONE.
+  // Phase guard (defense-in-depth over `status` + `videoId`): the row must be
+  // in a phase a VIDEOLESS awaiting row can legitimately hold (see
+  // ATTACHABLE_PHASE_STATES — including FEEDBACK/DONE, the Inc 6b
+  // submit-before-poll state). "Already delivered" was handled ABOVE by the
+  // videoId check; this only rejects creator-side / terminal / impossible
+  // phases (FILMING, POSTED, ERROR, EDITING/DONE, …) — e.g. a row manually
+  // dragged out of the editing pipeline in the planner.
   if (!isAttachablePhaseState(row.creativePhase, row.editorState)) {
     return {
       kind: "hold",
       reason: "wrong-phase",
-      detail: `Row ${row.id} is ${row.creativePhase}/${row.editorState} — not an attachable editing phase (no longer awaiting a cut).`,
+      detail: `Row ${row.id} is ${row.creativePhase}/${row.editorState} — not a phase a videoless script row awaiting a cut can hold.`,
     };
   }
   return { kind: "match", row };
@@ -270,15 +283,6 @@ export interface AttachCasInput {
   readonly now: Date;
   /** Pre-resolved via resolveFillHashtags(row.hashtags, campaign defaults). */
   readonly hashtags: string | null;
-  /**
-   * The EXACT editing phase the matcher observed on the row. The CAS is a true
-   * compare-and-set: it only claims the row if it is STILL in this phase, so a
-   * concurrent pool-submit / accept / revision between the candidate read and
-   * the transaction (which would drift the phase) makes the update match 0 rows
-   * → attach-conflict hold, never a blind re-stamp to FEEDBACK/DONE.
-   */
-  readonly expectedCreativePhase: AttachableCreativePhase;
-  readonly expectedEditorState: string;
 }
 
 export interface AttachCasArgs {
@@ -287,9 +291,21 @@ export interface AttachCasArgs {
     /** Never overwrite / double-attach: only a still-videoless row is ours. */
     readonly videoId: null;
     readonly status: { readonly in: AttachableRowStatus[] };
-    /** Compare-and-set on the exact editing phase read by the matcher. */
-    readonly creativePhase: AttachableCreativePhase;
-    readonly editorState: string;
+    /**
+     * The WHOLE attachable-phase whitelist as an OR — NOT the exact phase the
+     * matcher observed. A legitimate transition between the candidate read and
+     * this CAS (pool accept NOT_STARTED→EDITING/IN_PROGRESS, pool submit
+     * EDITING→FEEDBACK/DONE) keeps the row inside the whitelist, so the attach
+     * still lands atomically instead of false-holding a benign race (which
+     * would strand the delivery — the dedupe marker blocks retries). count 0
+     * then only remains for GENUINE conflicts: videoId got set, status left
+     * the attachable set, the row left the whitelist (e.g. planner drag to
+     * FILMING/POSTED), or the row is gone → attach-conflict hold is correct.
+     */
+    readonly OR: Array<{
+      readonly creativePhase: AttachableCreativePhase;
+      readonly editorState: string;
+    }>;
   };
   readonly data: {
     readonly videoId: string;
@@ -305,12 +321,13 @@ export interface AttachCasArgs {
 
 /**
  * updateMany args for the atomic attach claim: exactly the state the VA
- * approval queue (lib/va/approval-queue.ts) and Inc-3 dispatch expect. The
- * row's own caption is deliberately NOT touched (an Ultra caption is the
- * reference caption stamped at script-drop; a filename is never a caption).
- * count !== 1 → the row changed underneath us → the whole attach aborts and
- * the file HOLDS. `isLate` is intentionally untouched (a late row filling
- * late is designed behavior).
+ * approval queue (lib/va/approval-queue.ts) and Inc-3 dispatch expect. ONE
+ * guarded updateMany — never read-then-write. The row's own caption is
+ * deliberately NOT touched (an Ultra caption is the reference caption stamped
+ * at script-drop; a filename is never a caption). count !== 1 → the row
+ * genuinely changed underneath us (videoId set / status flipped / phase left
+ * the whitelist) → the whole attach aborts and the file HOLDS. `isLate` is
+ * intentionally untouched (a late row filling late is designed behavior).
  */
 export function attachCasArgs(input: AttachCasInput): AttachCasArgs {
   return {
@@ -318,8 +335,7 @@ export function attachCasArgs(input: AttachCasInput): AttachCasArgs {
       id: input.postId,
       videoId: null,
       status: { in: [...ATTACHABLE_ROW_STATUSES] },
-      creativePhase: input.expectedCreativePhase,
-      editorState: input.expectedEditorState,
+      OR: ATTACHABLE_PHASE_STATES.map((s) => ({ ...s })),
     },
     data: {
       videoId: input.videoId,
@@ -347,11 +363,11 @@ export interface EditTaskSubmitArgs {
 /**
  * Idempotent EditTask flip inside the attach transaction: the import IS the
  * proof the cut was delivered, so a forgot-to-click-submit editor's CLAIMED
- * task (or a never-claimed AVAILABLE one) flips to SUBMITTED. count 0 is fine —
- * the task may have no row (never minted) or already be SUBMITTED/DONE. Note the
- * inverse race — a pool-submit that ALREADY drove the ROW to FEEDBACK/DONE — is
- * caught EARLIER by the matcher's wrong-phase hold, so the attach (and this
- * flip) never runs on top of an editor-submitted row. DONE is never touched.
+ * task (or a never-claimed AVAILABLE one) flips to SUBMITTED. count 0 is a
+ * NO-OP, never an error — in the SUBMIT-BEFORE-POLL order (editor clicked Done
+ * first, Inc 6b already flipped the task SUBMITTED and drove the row to
+ * FEEDBACK/DONE) the attach still proceeds and this guarded update simply
+ * matches nothing, preserving the original submittedAt. DONE is never touched.
  * String literals (not lib/editor/pool constants) keep this module
  * prisma-import-free; the values are pinned by tests on both sides.
  */

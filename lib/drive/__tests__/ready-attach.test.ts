@@ -62,6 +62,7 @@ const h = vi.hoisted(() => {
       status?: { in: string[] };
       creativePhase?: string;
       editorState?: string;
+      OR?: Array<{ creativePhase?: string; editorState?: string }>;
     };
     data: Record<string, unknown>;
   }) => {
@@ -72,11 +73,20 @@ const h = vi.hoisted(() => {
         p.id === args.where.id &&
         (!("videoId" in args.where) || p.videoId === args.where.videoId) &&
         (!args.where.status || args.where.status.in.includes(p.status)) &&
-        // Honor the Fix #1 compare-and-set on the exact editing phase.
         (args.where.creativePhase === undefined ||
           p.creativePhase === args.where.creativePhase) &&
         (args.where.editorState === undefined ||
-          p.editorState === args.where.editorState),
+          p.editorState === args.where.editorState) &&
+        // Honor the re-gate #2 phase-whitelist OR: the row must match at
+        // least one (creativePhase, editorState) branch.
+        (!args.where.OR ||
+          args.where.OR.some(
+            (branch) =>
+              (branch.creativePhase === undefined ||
+                p.creativePhase === branch.creativePhase) &&
+              (branch.editorState === undefined ||
+                p.editorState === branch.editorState),
+          )),
     );
     for (const p of matches) Object.assign(p, args.data);
     return Promise.resolve({ count: matches.length });
@@ -361,6 +371,33 @@ describe("importUltraReadyFile — happy path", () => {
     expect(h.state.editTasks[0].status).toBe("DONE");
   });
 
+  it("SUBMIT-BEFORE-POLL: row already FEEDBACK/DONE (videoless) + EditTask SUBMITTED → attaches, task untouched", async () => {
+    // Inc 6b: the editor uploaded to READY then clicked Done BEFORE the 2-min
+    // poll — pool-submit drove the row to FEEDBACK/DONE (no video) and flipped
+    // the task SUBMITTED. The import must complete the delivery, not hold it.
+    const submittedAt = new Date("2026-07-08T13:30:00Z");
+    seedRow({ creativePhase: "FEEDBACK", editorState: "DONE" });
+    seedTask("SUBMITTED", submittedAt);
+
+    const result = await importUltraReadyFile(baseInput());
+    expect(result).toEqual({ outcome: "attached", postId: ROW_ID });
+
+    const row = h.state.posts[0];
+    expect(row.videoId).toBe("vid-new");
+    expect(row.status).toBe("PENDING_APPROVAL");
+    expect(row.creativePhase).toBe("FEEDBACK");
+    expect(row.editorState).toBe("DONE");
+    expect(row.publishJobId).toBeNull(); // rail B9
+    // The SUBMITTED task is a no-op for the idempotent flip — not an error,
+    // and the editor's original submittedAt survives.
+    expect(h.state.editTasks[0]).toEqual({
+      scheduledPostId: ROW_ID,
+      status: "SUBMITTED",
+      submittedAt,
+    });
+    expect(h.recordAlert).not.toHaveBeenCalled();
+  });
+
   it("a row that already has targets gets them ALIGNED, never duplicated", async () => {
     seedRow();
     seedTask("CLAIMED");
@@ -417,27 +454,66 @@ describe("attach-conflict — concurrent fill between candidate read and CAS", (
     );
   });
 
-  it("phase drift between candidate read and CAS (pool-submit → FEEDBACK/DONE, still videoless) → attach-conflict, NOT re-stamped", async () => {
-    // The matcher reads the row as EDITING/IN_PROGRESS (attachable). A rival
-    // pool-submit then drives it to FEEDBACK/DONE with videoId STILL null and
-    // status STILL SCHEDULED — so ONLY the phase compare-and-set can catch it.
-    // This is the mutation guard: strip creativePhase/editorState from the CAS
-    // where and this wrongly attaches (count 1) instead of holding.
-    seedRow();
-    seedTask("CLAIMED");
+  // Re-gate #2 REWROTE the round-1 test here: it asserted that a pool-submit
+  // drift to FEEDBACK/DONE between match-read and CAS must attach-conflict.
+  // That pinned a FALSE hold — FEEDBACK/DONE videoless is a legitimate awaiting
+  // state (submit-before-poll) and holding it stranded the delivery (the dedupe
+  // marker blocks retries). The OR-form CAS attaches through BENIGN transitions
+  // and only holds when the row leaves the whitelist / gains a video.
+  it("BENIGN race: pool-submit drives EDITING→FEEDBACK/DONE (videoless) between read and CAS → attach still SUCCEEDS", async () => {
+    seedRow(); // matcher observes EDITING/IN_PROGRESS
+    seedTask("SUBMITTED", new Date("2026-07-08T13:00:00Z")); // submit also flipped the task
     h.hooks.afterFindMany = () => {
       h.state.posts[0].creativePhase = "FEEDBACK";
       h.state.posts[0].editorState = "DONE";
-      // videoId + status intentionally UNCHANGED — the old guards would pass.
+    };
+
+    const result = await importUltraReadyFile(baseInput());
+    expect(result).toEqual({ outcome: "attached", postId: ROW_ID });
+    expect(h.state.posts[0].videoId).toBe("vid-new");
+    expect(h.state.posts[0].status).toBe("PENDING_APPROVAL");
+    expect(h.state.posts[0].creativePhase).toBe("FEEDBACK");
+    expect(h.state.posts[0].editorState).toBe("DONE");
+    // Task already SUBMITTED → the guarded flip no-ops, submittedAt preserved.
+    expect(h.state.editTasks[0]).toEqual({
+      scheduledPostId: ROW_ID,
+      status: "SUBMITTED",
+      submittedAt: new Date("2026-07-08T13:00:00Z"),
+    });
+    expect(h.recordAlert).not.toHaveBeenCalled();
+  });
+
+  it("BENIGN race: pool-accept drives NOT_STARTED→EDITING/IN_PROGRESS between read and CAS → attach still SUCCEEDS", async () => {
+    seedRow({ creativePhase: "NOT_STARTED", editorState: "NOT_STARTED" });
+    seedTask("AVAILABLE");
+    h.hooks.afterFindMany = () => {
+      h.state.posts[0].creativePhase = "EDITING";
+      h.state.posts[0].editorState = "IN_PROGRESS";
+    };
+
+    const result = await importUltraReadyFile(baseInput());
+    expect(result).toEqual({ outcome: "attached", postId: ROW_ID });
+    expect(h.state.posts[0].videoId).toBe("vid-new");
+    expect(h.state.posts[0].creativePhase).toBe("FEEDBACK");
+    expect(h.state.posts[0].editorState).toBe("DONE");
+    expect(h.recordAlert).not.toHaveBeenCalled();
+  });
+
+  it("MUTATION GUARD (OR-form): drift OUT of the whitelist (planner drag → FILMING, videoless) → attach-conflict, NOT attached", async () => {
+    // videoId stays null and status stays SCHEDULED — ONLY the phase-whitelist
+    // OR in the CAS where can catch this. Removing the OR-set from
+    // attachCasArgs.where makes this wrongly attach (count 1) → test fails.
+    seedRow();
+    seedTask("CLAIMED");
+    h.hooks.afterFindMany = () => {
+      h.state.posts[0].creativePhase = "FILMING";
+      h.state.posts[0].editorState = "NOT_STARTED";
     };
 
     const result = await importUltraReadyFile(baseInput());
     expect(result).toEqual({ outcome: "held", reason: "attach-conflict" });
-
-    // The editor's FEEDBACK/DONE row is untouched — never overwritten/attached.
     expect(h.state.posts[0].videoId).toBeNull();
-    expect(h.state.posts[0].creativePhase).toBe("FEEDBACK");
-    expect(h.state.posts[0].editorState).toBe("DONE");
+    expect(h.state.posts[0].creativePhase).toBe("FILMING");
     expect(h.state.targets).toHaveLength(0);
     expect(h.state.editTasks[0].status).toBe("CLAIMED");
     expect(h.calls.opLog).toEqual(["scheduledPost.updateMany"]);

@@ -559,6 +559,13 @@ function rowMatches(r: StoreRow, where: Record<string, unknown>): boolean {
         if (c.not === null && r.ultraScriptDroppedAt === null) return false;
         break;
       }
+      case "OR": {
+        // Prisma OR: at least one sub-where must match (evaluated honestly —
+        // the re-gate #2 CAS carries the phase whitelist through this key).
+        const branches = cond as Array<Record<string, unknown>>;
+        if (!branches.some((branch) => rowMatches(r, branch))) return false;
+        break;
+      }
       case "campaign": {
         const c = cond as {
           brandId?: { not: null };
@@ -906,32 +913,55 @@ describe("Inc 8 seam — editor READY upload → VA approval queue", () => {
     expect(queue[0].video?.id).toBe("v3");
   });
 
-  it("a row already at FEEDBACK/DONE (editor pre-submitted, still videoless) → wrong-phase HOLD, never re-stamped or queued", async () => {
-    // status stays SCHEDULED + videoId null (the OLD status/videoId guards would
-    // have let this attach). The Fix #1 phase guard fails closed instead.
+  // Re-gate #2 REPLACED the round-1 "FEEDBACK/DONE → wrong-phase HOLD" test:
+  // it pinned broken behavior. FEEDBACK/DONE videoless is the DOCUMENTED Inc 6b
+  // submit-before-poll state (pool-submit drives the row there WITHOUT a video;
+  // the submit route doc says it "fully reach[es] the queue once the Inc-8
+  // READY import attaches the video"). Holding it stranded the delivery — the
+  // dedupe marker blocks any retry. This is the gate-demanded INTEGRATION test.
+  it("SUBMIT-BEFORE-POLL seam: editor uploads READY then clicks Done first (row FEEDBACK/DONE videoless, task SUBMITTED) → poll import ATTACHES → VA queue", async () => {
+    const editorSubmittedAt = new Date("2026-07-08T11:45:00.000Z");
+    // pool-submit already ran: row driven to FEEDBACK/DONE (status untouched,
+    // still SCHEDULED, no video), EditTask flipped SUBMITTED.
     Object.assign(theRow(), { creativePhase: "FEEDBACK", editorState: "DONE" });
+    store.editTasks[0] = {
+      id: "et-1",
+      scheduledPostId: ROW_ID,
+      status: "SUBMITTED",
+      submittedAt: editorSubmittedAt,
+    };
+    expect(await getVaApprovalQueue([CREATOR])).toEqual([]); // no video yet
 
-    const result = await importUltraReadyFile(importInput({ videoId: "v2" }));
-    expect(result).toEqual({ outcome: "held", reason: "wrong-phase" });
+    const result = await importUltraReadyFile(importInput({ videoId: "v1" }));
+    expect(result).toEqual({ outcome: "attached", postId: ROW_ID });
+    expect(holdMock).not.toHaveBeenCalled();
 
+    // Exact delivered state.
     const row = theRow();
-    expect(row.videoId).toBeNull(); // never attached
+    expect(row.videoId).toBe("v1");
+    expect(row.status).toBe("PENDING_APPROVAL");
     expect(row.creativePhase).toBe("FEEDBACK");
     expect(row.editorState).toBe("DONE");
-    expect(db.scheduledPost.updateMany).not.toHaveBeenCalled();
-    expect(store.targets).toEqual([]);
-    expect(holdMock).toHaveBeenCalledWith(
-      expect.objectContaining({ videoId: "v2", reason: "wrong-phase" }),
-    );
-    // status SCHEDULED anyway → not in the VA queue; the alert is the only signal.
-    expect(await getVaApprovalQueue([CREATOR])).toEqual([]);
+    expect(row.publishJobId).toBeNull(); // rail B9
+    // Idempotent EditTask flip: already SUBMITTED → no-op, not an error; the
+    // editor's original submittedAt survives.
+    expect(store.editTasks[0]).toEqual({
+      id: "et-1",
+      scheduledPostId: ROW_ID,
+      status: "SUBMITTED",
+      submittedAt: editorSubmittedAt,
+    });
+
+    // The REAL VA-queue predicate now selects the row.
+    const queue = await getVaApprovalQueue([CREATOR]);
+    expect(queue.map((q) => q.id)).toEqual([ROW_ID]);
+    expect(queue[0].video?.id).toBe("v1");
   });
 
-  it("MUTATION GUARD: a phase drift (→ FEEDBACK/DONE) between candidate read and CAS, videoId STILL null → attach-conflict, not attached", async () => {
-    // The honest store evaluates the CAS where clause. A rival pool-submit drives
-    // the row past editing AFTER the candidate read but leaves videoId + status
-    // unchanged — ONLY the creativePhase/editorState compare-and-set can catch it.
-    // Deleting that condition from attachCasArgs.where makes this WRONGLY attach.
+  // Race simulations (re-gate #2): benign phase transitions between the match
+  // read and the CAS must ATTACH (OR-form whitelist); only a videoId gain or a
+  // non-whitelist drift may hold.
+  it("BENIGN race: pool-submit lands between match-read and CAS (→ FEEDBACK/DONE, videoless) → attach still succeeds", async () => {
     const inner = db.$transaction.getMockImplementation()!;
     db.$transaction.mockImplementationOnce(
       async (fn: (tx: typeof db) => Promise<unknown>) => {
@@ -941,10 +971,47 @@ describe("Inc 8 seam — editor READY upload → VA approval queue", () => {
     );
 
     const result = await importUltraReadyFile(importInput({ videoId: "v1" }));
+    expect(result).toEqual({ outcome: "attached", postId: ROW_ID });
+    expect(theRow().videoId).toBe("v1");
+    expect(theRow().status).toBe("PENDING_APPROVAL");
+    expect(holdMock).not.toHaveBeenCalled();
+    expect((await getVaApprovalQueue([CREATOR])).map((q) => q.id)).toEqual([ROW_ID]);
+  });
+
+  it("BENIGN race: pool-accept lands between match-read and CAS (NOT_STARTED → EDITING/IN_PROGRESS) → attach still succeeds", async () => {
+    Object.assign(theRow(), { creativePhase: "NOT_STARTED", editorState: "NOT_STARTED" });
+    const inner = db.$transaction.getMockImplementation()!;
+    db.$transaction.mockImplementationOnce(
+      async (fn: (tx: typeof db) => Promise<unknown>) => {
+        Object.assign(theRow(), { creativePhase: "EDITING", editorState: "IN_PROGRESS" });
+        return inner(fn);
+      },
+    );
+
+    const result = await importUltraReadyFile(importInput({ videoId: "v1" }));
+    expect(result).toEqual({ outcome: "attached", postId: ROW_ID });
+    expect(theRow().videoId).toBe("v1");
+    expect(holdMock).not.toHaveBeenCalled();
+  });
+
+  it("MUTATION GUARD (OR-form): drift OUT of the whitelist (planner drag → FILMING, videoId still null) → attach-conflict, not attached", async () => {
+    // The honest store evaluates the CAS where clause. videoId stays null and
+    // status stays SCHEDULED — ONLY the phase-whitelist OR can catch this.
+    // Removing the OR-set from attachCasArgs.where makes this WRONGLY attach.
+    const inner = db.$transaction.getMockImplementation()!;
+    db.$transaction.mockImplementationOnce(
+      async (fn: (tx: typeof db) => Promise<unknown>) => {
+        Object.assign(theRow(), { creativePhase: "FILMING", editorState: "NOT_STARTED" });
+        return inner(fn);
+      },
+    );
+
+    const result = await importUltraReadyFile(importInput({ videoId: "v1" }));
     expect(result).toEqual({ outcome: "held", reason: "attach-conflict" });
 
     const row = theRow();
     expect(row.videoId).toBeNull(); // never attached on top of the drift
+    expect(row.creativePhase).toBe("FILMING");
     expect(store.targets).toEqual([]);
     expect(store.editTasks[0]).toMatchObject({ status: "CLAIMED", submittedAt: null });
     expect(await getVaApprovalQueue([CREATOR])).toEqual([]);

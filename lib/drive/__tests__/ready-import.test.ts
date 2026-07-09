@@ -55,27 +55,32 @@ describe("matchReadyFileToScriptRow", () => {
     expect(matchReadyFileToScriptRow([rev], "AB12CD", "camp1").kind).toBe("match");
   });
 
-  // ── Inc 8 fix #1: creativePhase/editorState phase guard ──────────────────
-  it("attaches the three legitimate pre-delivery editing states", () => {
+  // ── Inc 8 phase guard (re-gate #2: whitelist keyed off videoId, not phase) ─
+  it("attaches all four legitimate videoless states", () => {
     const fresh = { ...row, creativePhase: "NOT_STARTED", editorState: "NOT_STARTED" };
     const revisionReset = { ...row, creativePhase: "EDITING", editorState: "NOT_STARTED" };
     const editing = { ...row, creativePhase: "EDITING", editorState: "IN_PROGRESS" };
+    // Submit-before-poll (Inc 6b): pool-submit drove the row to FEEDBACK/DONE
+    // WITHOUT a video — the documented "awaiting the READY import" state.
+    const submittedFirst = { ...row, creativePhase: "FEEDBACK", editorState: "DONE" };
     expect(matchReadyFileToScriptRow([fresh], "AB12CD", "camp1").kind).toBe("match");
     expect(matchReadyFileToScriptRow([revisionReset], "AB12CD", "camp1").kind).toBe("match");
     expect(matchReadyFileToScriptRow([editing], "AB12CD", "camp1").kind).toBe("match");
+    expect(matchReadyFileToScriptRow([submittedFirst], "AB12CD", "camp1").kind).toBe("match");
   });
-  it("HOLDS (wrong-phase) an already-delivered FEEDBACK/DONE row — never re-stamps a done cut", () => {
-    const done = { ...row, creativePhase: "FEEDBACK", editorState: "DONE" };
-    expect(matchReadyFileToScriptRow([done], "AB12CD", "camp1")).toMatchObject({
+  it("already-delivered is keyed off videoId: FEEDBACK/DONE WITH a video → already-filled hold", () => {
+    // Re-gate #2 semantics: phase never signals delivery — the videoId does.
+    const delivered = { ...row, creativePhase: "FEEDBACK", editorState: "DONE", videoId: "v-old" };
+    expect(matchReadyFileToScriptRow([delivered], "AB12CD", "camp1")).toMatchObject({
       kind: "hold",
-      reason: "wrong-phase",
+      reason: "already-filled",
     });
   });
-  it("HOLDS (wrong-phase) every non-attachable phase, even at an attachable status", () => {
+  it("HOLDS (wrong-phase) every phase outside the videoless-awaiting whitelist", () => {
     for (const [creativePhase, editorState] of [
-      ["FEEDBACK", "IN_PROGRESS"], // mid-revision, not done
-      ["FEEDBACK", "DONE"], // delivered
-      ["FILMING", "NOT_STARTED"], // creator-side phase — never an Ultra script row
+      ["FEEDBACK", "IN_PROGRESS"], // not a documented awaiting state (mid-drift)
+      ["FEEDBACK", "NOT_STARTED"], // ditto
+      ["FILMING", "NOT_STARTED"], // creator-side phase — script rows never film
       ["POSTED", "DONE"], // terminal
       ["ERROR", "NOT_STARTED"], // terminal
       ["EDITING", "DONE"], // impossible combo — fail closed
@@ -91,56 +96,45 @@ describe("matchReadyFileToScriptRow", () => {
 });
 
 describe("isAttachablePhaseState — the derived whitelist", () => {
-  it("is exactly the three pre-delivery editing states", () => {
-    expect(isAttachablePhaseState("NOT_STARTED", "NOT_STARTED")).toBe(true);
-    expect(isAttachablePhaseState("EDITING", "NOT_STARTED")).toBe(true);
-    expect(isAttachablePhaseState("EDITING", "IN_PROGRESS")).toBe(true);
-    // Anything past editing, terminal, or an impossible combo is rejected.
-    expect(isAttachablePhaseState("FEEDBACK", "DONE")).toBe(false);
+  it("is exactly the four states a videoless script row passes through", () => {
+    expect(isAttachablePhaseState("NOT_STARTED", "NOT_STARTED")).toBe(true); // script-drop mint
+    expect(isAttachablePhaseState("EDITING", "NOT_STARTED")).toBe(true); // revision reset
+    expect(isAttachablePhaseState("EDITING", "IN_PROGRESS")).toBe(true); // pool accept
+    expect(isAttachablePhaseState("FEEDBACK", "DONE")).toBe(true); // submit-before-poll (Inc 6b)
+    // Outside the pipeline, terminal, or an impossible combo is rejected.
+    expect(isAttachablePhaseState("FEEDBACK", "IN_PROGRESS")).toBe(false);
     expect(isAttachablePhaseState("EDITING", "DONE")).toBe(false);
     expect(isAttachablePhaseState("NOT_STARTED", "IN_PROGRESS")).toBe(false);
+    expect(isAttachablePhaseState("FILMING", "NOT_STARTED")).toBe(false);
     expect(isAttachablePhaseState("POSTED", "DONE")).toBe(false);
+    expect(isAttachablePhaseState("ERROR", "NOT_STARTED")).toBe(false);
   });
 });
 
 describe("arg shapes", () => {
   const now = new Date("2026-07-08T12:00:00Z");
-  it("attachCasArgs pins the CAS contract, incl. the expected-phase compare-and-set", () => {
-    expect(
-      attachCasArgs({
-        postId: "p1",
-        videoId: "v1",
-        now,
-        hashtags: "#x",
-        expectedCreativePhase: "EDITING",
-        expectedEditorState: "IN_PROGRESS",
-      }),
-    ).toEqual({
+  it("attachCasArgs pins the CAS contract: videoId null + status + the WHOLE phase whitelist as an OR", () => {
+    // Re-gate #2: the where carries ALL four whitelist pairs (not the exact
+    // observed phase) so a benign transition between match-read and CAS still
+    // attaches; genuine conflicts (videoId set / status flipped / non-whitelist
+    // phase) still match 0 rows. ONE updateMany — no read-then-write.
+    expect(attachCasArgs({ postId: "p1", videoId: "v1", now, hashtags: "#x" })).toEqual({
       where: {
         id: "p1",
         videoId: null,
         status: { in: ["SCHEDULED", "PENDING_APPROVAL"] },
-        // The state guard — a true compare-and-set on the observed phase.
-        creativePhase: "EDITING",
-        editorState: "IN_PROGRESS",
+        OR: [
+          { creativePhase: "NOT_STARTED", editorState: "NOT_STARTED" },
+          { creativePhase: "EDITING", editorState: "NOT_STARTED" },
+          { creativePhase: "EDITING", editorState: "IN_PROGRESS" },
+          { creativePhase: "FEEDBACK", editorState: "DONE" },
+        ],
       },
       data: {
         videoId: "v1", status: "PENDING_APPROVAL", creativePhase: "FEEDBACK",
         editorState: "DONE", editDoneAt: now, filledFromDriveAt: now, hashtags: "#x",
       },
     });
-  });
-  it("attachCasArgs carries whatever phase the matcher observed (fresh row)", () => {
-    const where = attachCasArgs({
-      postId: "p1",
-      videoId: "v1",
-      now,
-      hashtags: null,
-      expectedCreativePhase: "NOT_STARTED",
-      expectedEditorState: "NOT_STARTED",
-    }).where;
-    expect(where.creativePhase).toBe("NOT_STARTED");
-    expect(where.editorState).toBe("NOT_STARTED");
   });
   it("editTaskSubmitArgs pins the idempotent SUBMITTED flip", () => {
     expect(editTaskSubmitArgs("p1", now)).toEqual({

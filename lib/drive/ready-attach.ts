@@ -11,9 +11,10 @@
  *
  * THE ATTACH TRANSACTION (all-or-nothing, SubmitAbort-sentinel pattern from
  * lib/editor/pool-submit.ts):
- *   (1) compare-and-set on the row (videoId null + status attachable) →
- *       videoId + PENDING_APPROVAL + FEEDBACK + DONE + editDoneAt +
- *       filledFromDriveAt + resolved hashtags. count !== 1 → abort → hold.
+ *   (1) compare-and-set on the row (videoId null + status attachable + phase
+ *       within the ATTACHABLE_PHASE_STATES whitelist, as an OR) → videoId +
+ *       PENDING_APPROVAL + FEEDBACK + DONE + editDoneAt + filledFromDriveAt +
+ *       resolved hashtags. count !== 1 → abort → hold.
  *   (2) PostTargets: script rows have none → createMany from the folder's
  *       seeds FORCED to PENDING_APPROVAL (zero seeds → abort → hold); a row
  *       that somehow has its own targets gets them aligned instead.
@@ -36,7 +37,6 @@ import {
   editTaskSubmitArgs,
   matchReadyFileToScriptRow,
   parseRugcCode,
-  type AttachableCreativePhase,
   type ReadyHoldReason,
   type ScriptRowCandidate,
 } from "@/lib/drive/ready-import";
@@ -175,20 +175,18 @@ export async function attachReadyVideoToScriptRow(
 ): Promise<AttachReadyVideoResult> {
   try {
     await prisma.$transaction(async (tx) => {
-      // (1) The CAS claim — only a still-videoless, still-attachable row.
+      // (1) The CAS claim — ONE guarded updateMany: still-videoless, status in
+      // the attachable set, AND phase anywhere in the ATTACHABLE_PHASE_STATES
+      // whitelist (OR). A benign transition since the candidate read (pool
+      // accept, pool submit → FEEDBACK/DONE) stays inside the whitelist and
+      // still attaches; count 0 only remains for genuine conflicts (videoId
+      // set / status flipped / phase left the whitelist / row gone) → hold.
       const cas = await tx.scheduledPost.updateMany(
         attachCasArgs({
           postId: input.row.id,
           videoId: input.videoId,
           now: input.now,
           hashtags: input.hashtags,
-          // Compare-and-set on the EXACT phase the matcher observed — a phase
-          // drift between the candidate read and here (pool-submit / revision /
-          // accept) makes this match 0 rows → attach-conflict, never a re-stamp.
-          // The matcher only returns a match for an ATTACHABLE_PHASE_STATES row,
-          // so row.creativePhase is guaranteed to be NOT_STARTED | EDITING.
-          expectedCreativePhase: input.row.creativePhase as AttachableCreativePhase,
-          expectedEditorState: input.row.editorState,
         }),
       );
       if (cas.count !== 1) throw new AttachAbort("attach-conflict");

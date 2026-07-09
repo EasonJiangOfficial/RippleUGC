@@ -171,9 +171,15 @@ describe("match-first attaches the RIGHT row with the exact VA-queue state", () 
       id: ROW.id,
       videoId: null, // never claim an already-filled row
       status: { in: ["SCHEDULED", "PENDING_APPROVAL"] },
-      // Fix #1: the CAS is a compare-and-set on the exact observed phase.
-      creativePhase: "EDITING",
-      editorState: "IN_PROGRESS",
+      // Re-gate #2: the phase guard is the WHOLE whitelist as an OR, so a
+      // benign transition between match-read and CAS still attaches while a
+      // non-whitelist drift still matches 0 rows.
+      OR: [
+        { creativePhase: "NOT_STARTED", editorState: "NOT_STARTED" },
+        { creativePhase: "EDITING", editorState: "NOT_STARTED" },
+        { creativePhase: "EDITING", editorState: "IN_PROGRESS" },
+        { creativePhase: "FEEDBACK", editorState: "DONE" },
+      ],
     });
     expect(cas.data).toEqual({
       videoId: "vid-1",
@@ -306,11 +312,34 @@ describe("fail-closed holds — no attach, no overwrite, hold + alert", () => {
     expectHoldRecorded("not-attachable", "ERROR");
   });
 
-  it("row already delivered (FEEDBACK/DONE at an attachable status) → held wrong-phase, NEVER re-stamped", async () => {
-    // status still SCHEDULED/PENDING_APPROVAL (the old status-only guard let this
-    // through) but the editor already signalled done — the phase guard fails closed.
+  // Re-gate #2 REPLACED the round-1 "FEEDBACK/DONE → wrong-phase hold" test: it
+  // pinned broken behavior. FEEDBACK/DONE *videoless* is the Inc 6b
+  // submit-before-poll state (pool-submit never attaches a video) — holding it
+  // stranded the delivery forever. "Already delivered" is keyed off videoId.
+  it("submit-before-poll: a VIDEOLESS FEEDBACK/DONE row (editor clicked Done first) ATTACHES", async () => {
     mocks.prisma.scheduledPost.findMany.mockResolvedValue([
-      { ...ROW, status: "PENDING_APPROVAL", creativePhase: "FEEDBACK", editorState: "DONE" },
+      { ...ROW, creativePhase: "FEEDBACK", editorState: "DONE" },
+    ]);
+    const result = await importUltraReadyFile(INPUT);
+    expect(result).toEqual({ outcome: "attached", postId: ROW.id });
+    expect(mocks.recordAlert).not.toHaveBeenCalled();
+  });
+
+  it("FEEDBACK/DONE row WITH a video (genuinely delivered) → held already-filled, NEVER re-stamped", async () => {
+    mocks.prisma.scheduledPost.findMany.mockResolvedValue([
+      { ...ROW, videoId: "vid-old", creativePhase: "FEEDBACK", editorState: "DONE" },
+    ]);
+    const result = await importUltraReadyFile(INPUT);
+    expect(result).toEqual({ outcome: "held", reason: "already-filled" });
+    expectNoRowWrites();
+    expectHoldRecorded("already-filled", "WARN");
+  });
+
+  it("row dragged out of the editing pipeline (FILMING) → held wrong-phase", async () => {
+    // The planner lets a creator move phases freely; a script row moved to a
+    // creator-side phase is outside the videoless-awaiting whitelist.
+    mocks.prisma.scheduledPost.findMany.mockResolvedValue([
+      { ...ROW, creativePhase: "FILMING", editorState: "NOT_STARTED" },
     ]);
     const result = await importUltraReadyFile(INPUT);
     expect(result).toEqual({ outcome: "held", reason: "wrong-phase" });

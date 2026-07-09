@@ -11,7 +11,8 @@
 import "dotenv/config";
 import { Worker, Job } from "bullmq";
 import { prisma } from "@/lib/prisma";
-import { createSignedDownloadUrl, uploadBuffer, getPublicUrl, deleteStorageObject, ensureVideoStoragePath, ensureVideoStoragePathInBucket, storagePathHasFileExtension } from "@/lib/storage";
+import { createSignedDownloadUrl, uploadBuffer, getPublicUrl, deleteStorageObject, ensureVideoStoragePathInBucket, storagePathHasFileExtension } from "@/lib/storage";
+import { buildDriveImportStoragePath } from "@/lib/drive/import-storage-path";
 import { publishForAccount, syncPostsForAccount } from "@/lib/providers";
 import { type IgTrialReelType } from "@/lib/providers/types";
 import { resolveNonAdminProvider } from "@/lib/providers/registry";
@@ -3858,10 +3859,15 @@ async function processDriveWatchFolder(
         filename: file.name,
       });
 
-      // Upload to S3 — ensure the object key has a video extension so
-      // platform media fetchers accept the publish URL.
-      const storagePath = ensureVideoStoragePath(
-        `${folder.userId}/${Date.now()}-${file.name}`,
+      // Upload to S3 with a COLLISION-PROOF key (Inc 8 re-gate: the PutObject
+      // below is unconditional and runs BEFORE Video.create, so a key that
+      // matched an existing Video.storagePath would overwrite that Video's
+      // object before P2002 could fire — the uuid component makes a collision
+      // impossible by construction). ensureVideoStoragePath (inside) keeps the
+      // video extension so platform media fetchers accept the publish URL.
+      const storagePath = buildDriveImportStoragePath(
+        folder.userId,
+        file.name,
         file.mimeType,
       );
       await uploadBuffer(storagePath, buffer, file.mimeType);
