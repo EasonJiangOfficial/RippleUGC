@@ -94,6 +94,9 @@ function heldPost(overrides: Record<string, unknown> = {}) {
     description: "Nike spring cut",
     script: "hook / body / cta",
     scheduledAt: new Date("2026-07-10T15:00:00.000Z"),
+    // Non-Ultra by default (manually-created / non-script). Ultra tests override
+    // with a Date to exercise the scoped revision video-clear (Fix #2).
+    ultraScriptDroppedAt: null,
     ...overrides,
   };
 }
@@ -454,6 +457,44 @@ describe("brand-decision — NEEDS_CHANGES routes to the editor, never schedules
     expect(mockNotifyEditors).toHaveBeenCalledWith(
       expect.objectContaining({ creatorUserId: "cA", postId: POST_ID, note: undefined }),
     );
+  });
+
+  // ── Inc 8 fix #2: the revision video-clear is SCOPED to Ultra script rows ──
+  // The clear lets the editor's re-exported READY file re-fill the row. A
+  // non-Ultra / non-script post has NO READY re-import path, so clearing its
+  // videoId on a revision would strand the video forever — it must stay attached.
+  it("INC8 FIX 2: an ULTRA script row (ultraScriptDroppedAt set) CLEARS videoId + filledFromDriveAt", async () => {
+    mockPrisma.scheduledPost.findFirst.mockResolvedValue(
+      heldPost({ ultraScriptDroppedAt: new Date("2026-07-07T09:00:00.000Z") }),
+    );
+
+    const res = await call(POST_ID, { action: "NEEDS_CHANGES", note: "re-cut the intro" });
+    expect(res.status).toBe(200);
+
+    const patch = updateManyCallWith("creativePhase");
+    expect(patch).toBeTruthy();
+    // Both the video FK and its provenance stamp are dropped so the RUGC-code
+    // re-import doesn't fail closed on the "already-filled" hold.
+    expect(patch.data).toMatchObject({ videoId: null, filledFromDriveAt: null });
+    expect(Object.prototype.hasOwnProperty.call(patch.data, "videoId")).toBe(true);
+    expect(Object.prototype.hasOwnProperty.call(patch.data, "filledFromDriveAt")).toBe(true);
+    // The footage reset still applies alongside the clear.
+    expect(patch.data).toMatchObject({ creativePhase: "EDITING", editorState: "NOT_STARTED" });
+  });
+
+  it("INC8 FIX 2: a NON-Ultra post (ultraScriptDroppedAt null) KEEPS its video through the revision", async () => {
+    // Default heldPost() is non-Ultra (ultraScriptDroppedAt null).
+    const res = await call(POST_ID, { action: "NEEDS_CHANGES", note: "re-cut the intro" });
+    expect(res.status).toBe(200);
+
+    const patch = updateManyCallWith("creativePhase");
+    expect(patch).toBeTruthy();
+    // The video FK is NEVER touched — no non-Ultra READY path exists to refill it.
+    expect(Object.prototype.hasOwnProperty.call(patch.data, "videoId")).toBe(false);
+    expect(Object.prototype.hasOwnProperty.call(patch.data, "filledFromDriveAt")).toBe(false);
+    // The footage reset (back to the editor) still happens.
+    expect(patch.data).toMatchObject({ creativePhase: "EDITING", editorState: "NOT_STARTED" });
+    expect(mockHandleApprovalDecision).not.toHaveBeenCalled();
   });
 });
 

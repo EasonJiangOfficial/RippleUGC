@@ -211,19 +211,23 @@ describe("getNextScheduleTime — custom slots: dailyVideos cap boundaries", () 
     expect(t2.getHours()).toBe(9);
   });
 
-  it("dailyVideos larger than the slot list caps at the slot count (no overflow)", () => {
+  it("dailyVideos larger than the slot list regenerates the even spread (stale-slots contract, PR #659)", () => {
+    // resolveEffectiveCustomSlots treats a saved slot list SHORTER than
+    // dailyVideos as stale config and regenerates buildEvenSpreadCustomTimes
+    // (dailyVideos) — pinned in schedule-time.test.ts "regenerates spread…".
+    // dailyVideos=4 over the 09-21 window -> step 3h -> 09,12,15,18; the day
+    // fills all 4, then the 5th allocation rolls to the next day's 09:00.
     const now = new Date(2026, 5, 2, 6, 0, 0);
     const last = new Date(2026, 5, 2, 5, 0, 0);
     const times: Date[] = [];
     const occupied = new Set<number>();
-    for (let i = 0; i < 4; i++) {
-      const t = getNextScheduleTime('["09:00","12:00"]', null, null, last, 99, 0, null, now, occupied)!;
+    for (let i = 0; i < 5; i++) {
+      const t = getNextScheduleTime('["09:00","12:00"]', null, null, last, 4, 0, null, now, occupied)!;
       times.push(t);
       occupied.add(minuteKey(t));
     }
-    // Only 2 slots/day exist -> 09,12 today then 09,12 tomorrow.
-    expect(times.map((t) => t.getHours())).toEqual([9, 12, 9, 12]);
-    expect(times.map((t) => t.getDate())).toEqual([2, 2, 3, 3]);
+    expect(times.map((t) => t.getHours())).toEqual([9, 12, 15, 18, 9]);
+    expect(times.map((t) => t.getDate())).toEqual([2, 2, 2, 2, 3]);
   });
 });
 

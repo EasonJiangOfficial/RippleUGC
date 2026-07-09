@@ -33,6 +33,10 @@ const scheduledPostCreateMock = vi.fn();
 const scheduledPostUpdateMock = vi.fn();
 const postQueueAddMock = vi.fn();
 const enqueuePostReminderMock = vi.fn();
+// The success path awaits scheduleVaWarmupRemindersForUltraPost, which looks
+// the creator up (prisma.user.findUnique + EFFECTIVE_PLAN_SELECT) to
+// short-circuit on plan — a PRO user makes the Ultra VA-reminder helper no-op.
+const userFindUniqueMock = vi.fn();
 
 vi.mock("@/lib/session", () => ({
   requireSession: () => requireSessionMock(),
@@ -47,6 +51,15 @@ vi.mock("@/lib/plan", () => ({
   incrementPostUsage: (...args: unknown[]) => incrementPostUsageMock(...args),
   // Drive batch import is now Pro-gated server-side (requireProUser).
   requireProUser: (...args: unknown[]) => requireProUserMock(...args),
+  // Used by the (transitively imported) Ultra VA warmup-reminder helper to
+  // short-circuit on the creator's plan — PRO/FREE means no-op.
+  EFFECTIVE_PLAN_SELECT: {
+    plan: true,
+    trialEndsAt: true,
+    stripeSubscriptionId: true,
+    trialDecisionMade: true,
+  },
+  effectivePlan: (user: { plan: string }) => user.plan,
 }));
 
 vi.mock("@/lib/storage", () => ({
@@ -68,6 +81,9 @@ vi.mock("@/lib/prisma", () => ({
     scheduledPost: {
       create: (args: unknown) => scheduledPostCreateMock(args),
       update: (args: unknown) => scheduledPostUpdateMock(args),
+    },
+    user: {
+      findUnique: (args: unknown) => userFindUniqueMock(args),
     },
   },
 }));
@@ -159,6 +175,13 @@ beforeEach(() => {
   scheduledPostUpdateMock.mockResolvedValue({ id: "post-1" });
   postQueueAddMock.mockResolvedValue(undefined);
   enqueuePostReminderMock.mockResolvedValue(undefined);
+  // Non-ULTRA creator: the awaited Ultra VA-reminder helper must no-op.
+  userFindUniqueMock.mockResolvedValue({
+    plan: "PRO",
+    trialEndsAt: null,
+    stripeSubscriptionId: "sub_1",
+    trialDecisionMade: true,
+  });
 });
 
 describe("POST /api/videos/from-drive-batch — download-integrity gate", () => {
