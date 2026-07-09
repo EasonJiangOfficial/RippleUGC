@@ -21,7 +21,9 @@ import { WorkspaceOverviewTiles } from "./WorkspaceOverviewTiles";
 import { WorkspacePersonBreakdown } from "./WorkspacePersonBreakdown";
 import { WorkspaceActivityFeed } from "./WorkspaceActivityFeed";
 import { WorkspaceQueueBars } from "./WorkspaceQueueBars";
-import type { EditorDashboardResponse } from "./types";
+import { ReadOnlyPostDetail } from "@/components/posts/ReadOnlyPostDetail";
+import type { ViewerPlannerPost } from "@/lib/planner/viewer-post";
+import type { EditorDashboardResponse, WorkspaceActivityItem } from "./types";
 import { formatDurationMs } from "./format";
 
 const WorkspaceTrendChart = dynamic(
@@ -69,6 +71,14 @@ export function EditorDashboardView({ initialData = null }: EditorDashboardViewP
   const [students, setStudents] = useState<EditorStudent[] | null>(null);
   const [loading, setLoading] = useState(!initialData);
   const [error, setError] = useState<string | null>(null);
+  const [selectedPost, setSelectedPost] = useState<ViewerPlannerPost | null>(null);
+
+  // Requirement H: an activity row click opens the SAME read-only detail as the
+  // planner board — reusing the money-free viewer, not a bespoke one. Only rows
+  // the backend enriched with a money-free `post` are click-to-open.
+  const onSelectActivity = useCallback((item: WorkspaceActivityItem) => {
+    if (item.post) setSelectedPost(item.post);
+  }, []);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -219,7 +229,7 @@ export function EditorDashboardView({ initialData = null }: EditorDashboardViewP
         <WorkspacePeriodTabs value={period} onChange={setPeriod} />
       </div>
 
-      <WorkspaceOverviewTiles tiles={overviewTiles} loading={loading} columns={6} />
+      <WorkspaceOverviewTiles tiles={overviewTiles} loading={loading} columns={7} />
 
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
         <WorkspaceTrendChart
@@ -244,8 +254,18 @@ export function EditorDashboardView({ initialData = null }: EditorDashboardViewP
           footerHref="/editor/overall"
           footerLabel="View overall queue"
         />
-        <WorkspaceActivityFeed items={dashboard?.activity ?? []} loading={loading} />
+        <WorkspaceActivityFeed
+          items={dashboard?.activity ?? []}
+          loading={loading}
+          onSelect={onSelectActivity}
+        />
       </div>
+
+      <ReadOnlyPostDetail
+        post={selectedPost}
+        open={selectedPost !== null}
+        onClose={() => setSelectedPost(null)}
+      />
 
       <div>
         <h2 className="mb-4 text-lg font-semibold text-themed">Your students</h2>

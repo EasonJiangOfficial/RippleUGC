@@ -2,11 +2,17 @@
  * PATCH /api/editor/videos/[id] — the editor's per-row workflow controls on
  * ONE of their assigned students' EDITING-phase videos.
  *
- * Two actions drive the row through NOT_STARTED -> IN_PROGRESS -> DONE:
+ * Four actions:
  *   { action: "START" }  — begin editing (stamps editStartedAt + editedByUserId)
- *   { action: "FINISH" } — done editing: stamps editDoneAt AND flips the
- *                          creator's creativePhase EDITING -> FEEDBACK (the same
- *                          single transition the old "Send to Feedback" made).
+ *   { action: "PAUSE" }  — open a durable EditBreak (post STAYS in EDITING; the
+ *                          open break is what marks it paused — no editorState /
+ *                          footage-state-machine change).
+ *   { action: "RESUME" } — close the open EditBreak.
+ *   { action: "FINISH" } — done editing: stamps editDoneAt, accumulates this
+ *                          round's NET time (gross − Σ closed breaks) onto the
+ *                          durable editNetMs, AND flips the creator's
+ *                          creativePhase EDITING -> FEEDBACK (the same single
+ *                          transition the old "Send to Feedback" made).
  *
  * Triple-guarded:
  *   1. AUTH   — requireEditor (401 anon / 403 non-editor), DB-asserted role.
@@ -25,12 +31,25 @@ import { z } from "zod";
 import { requireEditor } from "@/lib/editor/auth";
 import { prisma } from "@/lib/prisma";
 import { planEditorTransition } from "@/lib/editor/workflow";
+import { summarizeSessionBreaks, planBreakTransition } from "@/lib/editor/breaks";
+import { Prisma } from "@prisma/client";
 
 type Params = { params: Promise<{ id: string }> };
 
 const bodySchema = z.object({
-  action: z.enum(["START", "FINISH"]),
+  action: z.enum(["START", "FINISH", "PAUSE", "RESUME"]),
 });
+
+/** Authoritative row shape returned to the caller after any transition. */
+const CURRENT_SELECT = {
+  id: true,
+  editorState: true,
+  creativePhase: true,
+  editStartedAt: true,
+  editDoneAt: true,
+  editNetMs: true,
+  editBreakCount: true,
+} as const;
 
 export async function PATCH(req: NextRequest, { params }: Params) {
   const { userId, creatorUserIds, error } = await requireEditor();
@@ -57,6 +76,9 @@ export async function PATCH(req: NextRequest, { params }: Params) {
       editStartedAt: true,
       editDoneAt: true,
       editedByUserId: true,
+      editNetMs: true,
+      editBreakCount: true,
+      editRevisionCount: true,
     },
   });
 
@@ -69,63 +91,187 @@ export async function PATCH(req: NextRequest, { params }: Params) {
     return NextResponse.json({ error: "Forbidden" }, { status: 403 });
   }
 
-  const plan = planEditorTransition(
-    { editorState: post.editorState, creativePhase: post.creativePhase as string },
-    action,
-    { now: new Date(), editorUserId: userId },
-  );
+  const now = new Date();
 
-  if (!plan.ok) {
-    return NextResponse.json({ error: plan.message }, { status: plan.status });
-  }
-
-  // Idempotent repeat (double-Start / double-Finish) — nothing to write.
-  if (plan.idempotent) {
-    return NextResponse.json({
-      id: post.id,
-      editorState: post.editorState,
-      creativePhase: post.creativePhase,
-      editStartedAt: post.editStartedAt,
-      editDoneAt: post.editDoneAt,
+  // ─── PAUSE / RESUME — open/close a durable EditBreak (req D) ────────────────
+  //
+  // A break is a NEW additive concept: it NEVER changes editorState and NEVER
+  // touches the footage state machine — a paused post STAYS IN_PROGRESS in the
+  // EDITING phase, only its OPEN break marks it paused. The pure
+  // `planBreakTransition` enforces "only an IN_PROGRESS row may pause/resume"
+  // and collapses double-Pause / double-Resume to idempotent no-ops.
+  if (action === "PAUSE" || action === "RESUME") {
+    const openBreak = await prisma.editBreak.findFirst({
+      where: { scheduledPostId: id, endedAt: null },
+      select: { id: true },
     });
+
+    const plan = planBreakTransition(
+      { editorState: post.editorState, hasOpenBreak: openBreak !== null },
+      action,
+    );
+    if (!plan.ok) {
+      return NextResponse.json({ error: plan.message }, { status: plan.status });
+    }
+
+    if (!plan.idempotent && plan.op === "OPEN") {
+      // Open a new break. The partial-unique index (endedAt IS NULL) rejects a
+      // concurrent second Pause on the same post — treat that race as an
+      // idempotent success (the post is already paused).
+      try {
+        await prisma.editBreak.create({
+          data: {
+            scheduledPostId: id,
+            editorUserId: userId,
+            editRevisionCount: post.editRevisionCount,
+            startedAt: now,
+          },
+        });
+      } catch (err) {
+        if (
+          !(err instanceof Prisma.PrismaClientKnownRequestError) ||
+          err.code !== "P2002"
+        ) {
+          throw err;
+        }
+      }
+    } else if (!plan.idempotent && plan.op === "CLOSE") {
+      // Close the open break. updateMany is a no-op if the break was already
+      // closed by a concurrent Resume/Finish (0 rows) — safe.
+      await prisma.editBreak.updateMany({
+        where: { scheduledPostId: id, endedAt: null },
+        data: { endedAt: now },
+      });
+    }
+
+    return respondReload(id);
   }
 
-  // Compare-and-set: the write only lands if the row is STILL in the exact
-  // (editorState, creativePhase) the transition was planned from. This enforces
-  // the state machine at WRITE time, so two concurrent/stale FINISH requests
-  // can't both apply the patch and overwrite `editDoneAt` — the second's guard
-  // no longer matches (row already moved to DONE), so it writes nothing. Under
-  // READ COMMITTED the second updateMany blocks on the first's row lock, then
-  // re-evaluates against the committed state → count 0. (Codex HIGH.)
-  const claim = await prisma.scheduledPost.updateMany({
-    where: {
-      id,
-      editorState: post.editorState,
-      // Use the enum value directly (NOT `as string`) — the Prisma `where`
-      // types the enum field as CreativePhase, so a plain string is rejected.
-      creativePhase: post.creativePhase,
-    },
-    data: plan.patch,
+  // ─── START — no break math; keep the lean single compare-and-set path ──────
+  if (action === "START") {
+    const plan = planEditorTransition(
+      { editorState: post.editorState, creativePhase: post.creativePhase },
+      "START",
+      { now, editorUserId: userId },
+    );
+    if (!plan.ok) {
+      return NextResponse.json({ error: plan.message }, { status: plan.status });
+    }
+    if (plan.idempotent) return respondReload(id);
+
+    await prisma.scheduledPost.updateMany({
+      where: { id, editorState: post.editorState, creativePhase: post.creativePhase },
+      data: plan.patch,
+    });
+    return respondReload(id);
+  }
+
+  // ─── FINISH — accumulate this session's NET time (net of breaks) ───────────
+  //
+  // The break-close + net accumulation + the EDITING→FEEDBACK flip must be
+  // ATOMIC, so they run in one transaction. Guard FIRST (the ok/idempotent/
+  // reject decision does NOT depend on breaks), then — only when we truly
+  // transition — close any OPEN break (its [start, now] interval becomes a
+  // counted break), sum the session's closed breaks, and compare-and-set.
+  const guard = planEditorTransition(
+    { editorState: post.editorState, creativePhase: post.creativePhase },
+    "FINISH",
+    { now, editorUserId: userId },
+  );
+  if (!guard.ok) {
+    return NextResponse.json({ error: guard.message }, { status: guard.status });
+  }
+  if (guard.idempotent) return respondReload(id);
+
+  await prisma.$transaction(async (tx) => {
+    // Re-read the accumulation base inside the tx (authoritative under the row
+    // lock the compare-and-set will take).
+    const row = await tx.scheduledPost.findUnique({
+      where: { id },
+      select: {
+        editorState: true,
+        creativePhase: true,
+        editStartedAt: true,
+        editNetMs: true,
+        editBreakCount: true,
+      },
+    });
+    // Re-check the guard against the committed state — a concurrent FINISH may
+    // have moved the row to DONE while we were deciding.
+    if (!row || row.editorState !== "IN_PROGRESS" || row.creativePhase !== post.creativePhase) {
+      return;
+    }
+
+    // Close any OPEN break so the paused interval counts against the net.
+    await tx.editBreak.updateMany({
+      where: { scheduledPostId: id, endedAt: null },
+      data: { endedAt: now },
+    });
+
+    // Sum the CLOSED breaks that started within THIS session (this round).
+    const closed = await tx.editBreak.findMany({
+      where: {
+        scheduledPostId: id,
+        endedAt: { not: null },
+        ...(row.editStartedAt ? { startedAt: { gte: row.editStartedAt } } : {}),
+      },
+      select: { startedAt: true, endedAt: true },
+    });
+    const { closedMs, closedCount } = summarizeSessionBreaks(
+      closed,
+      row.editStartedAt,
+    );
+
+    const plan = planEditorTransition(
+      {
+        editorState: row.editorState,
+        creativePhase: row.creativePhase,
+        editStartedAt: row.editStartedAt,
+        editNetMs: row.editNetMs,
+        editBreakCount: row.editBreakCount,
+      },
+      "FINISH",
+      {
+        now,
+        editorUserId: userId,
+        sessionBreakMs: closedMs,
+        sessionBreakCount: closedCount,
+      },
+    );
+    if (!plan.ok || plan.idempotent) return;
+
+    // Compare-and-set: only lands while the row is STILL the exact state the
+    // transition was planned from — a second concurrent FINISH writes nothing.
+    await tx.scheduledPost.updateMany({
+      where: { id, editorState: row.editorState, creativePhase: row.creativePhase },
+      data: plan.patch,
+    });
   });
 
-  // Return the AUTHORITATIVE current row whether we won the compare-and-set
-  // (claim.count === 1) or a concurrent request already applied the transition
-  // (claim.count === 0) — either way the exactly-once guarantee holds and the
-  // caller gets the true state.
-  const current = await prisma.scheduledPost.findUnique({
-    where: { id },
-    select: {
-      id: true,
-      editorState: true,
-      creativePhase: true,
-      editStartedAt: true,
-      editDoneAt: true,
-    },
-  });
+  return respondReload(id);
+}
 
+/**
+ * Re-read + return the AUTHORITATIVE current row after any transition (or an
+ * idempotent no-op). Includes the currently-OPEN break so the client can render
+ * the Pause/Resume affordance. MONEY-FREE: workflow state + timings only.
+ */
+async function respondReload(id: string) {
+  const [current, openBreak] = await Promise.all([
+    prisma.scheduledPost.findUnique({ where: { id }, select: CURRENT_SELECT }),
+    prisma.editBreak.findFirst({
+      where: { scheduledPostId: id, endedAt: null },
+      select: { id: true, startedAt: true },
+      orderBy: { startedAt: "asc" },
+    }),
+  ]);
   if (!current) {
     return NextResponse.json({ error: "Not found" }, { status: 404 });
   }
-
-  return NextResponse.json(current);
+  return NextResponse.json({
+    ...current,
+    openBreak: openBreak
+      ? { id: openBreak.id, startedAt: openBreak.startedAt.toISOString() }
+      : null,
+  });
 }

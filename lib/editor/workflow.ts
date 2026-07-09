@@ -16,6 +16,8 @@
  * MONEY-FREE: this module only ever reasons about workflow state + timestamps.
  */
 
+import { computeSessionNetMs } from "@/lib/editor/breaks";
+
 export const EDITOR_STATES = ["NOT_STARTED", "IN_PROGRESS", "DONE"] as const;
 export type EditorState = (typeof EDITOR_STATES)[number];
 
@@ -25,12 +27,26 @@ export type EditorAction = "START" | "FINISH";
 export interface EditorRowState {
   editorState: string;
   creativePhase: string;
+  /** When editing started this round — the base for the session net at FINISH. */
+  editStartedAt?: Date | null;
+  /** ACCUMULATED net editing ms from prior rounds (survives revision resets). */
+  editNetMs?: number;
+  /** ACCUMULATED closed-break count from prior rounds. */
+  editBreakCount?: number;
 }
 
 /** Context for the stamps a transition writes. */
 export interface EditorTransitionCtx {
   now: Date;
   editorUserId: string;
+  /**
+   * Σ ms of CLOSED breaks taken during the CURRENT session (this round). The
+   * route computes it from the EditBreak rows (incl. any open break it closes
+   * on FINISH) and passes it here so the net stays pure. Defaults to 0.
+   */
+  sessionBreakMs?: number;
+  /** Count of CLOSED breaks in the current session (added to editBreakCount). */
+  sessionBreakCount?: number;
 }
 
 /** The Prisma `data` patch a successful (non-idempotent) transition writes. */
@@ -42,6 +58,13 @@ export interface EditorTransitionPatch {
   creativePhase?: "FEEDBACK";
   /** Cleared when a fresh edit round starts. */
   footageApprovedAt?: null;
+  /**
+   * ACCUMULATED net editing ms after this FINISH (prior rounds + this session's
+   * net). Absolute value — safe under the route's compare-and-set.
+   */
+  editNetMs?: number;
+  /** ACCUMULATED closed-break count after this FINISH. */
+  editBreakCount?: number;
 }
 
 export type EditorTransitionPlan =
@@ -127,6 +150,19 @@ export function planEditorTransition(
       message: "Only a video in the Editing phase can be sent to Feedback.",
     };
   }
+  // Accumulate this session's NET editing time onto the durable running total.
+  // A revision cycle NULLS editStartedAt/editDoneAt but LEAVES editNetMs intact,
+  // so the next FINISH ADDS the new round → total edit effort accumulates across
+  // re-edits (it can never be recomputed from the volatile stamps alone).
+  const sessionBreakMs = ctx.sessionBreakMs ?? 0;
+  const sessionNetMs = computeSessionNetMs(
+    current.editStartedAt ?? null,
+    ctx.now,
+    sessionBreakMs,
+  );
+  const priorNetMs = current.editNetMs ?? 0;
+  const priorBreakCount = current.editBreakCount ?? 0;
+
   return {
     ok: true,
     idempotent: false,
@@ -137,6 +173,8 @@ export function planEditorTransition(
       creativePhase: "FEEDBACK",
       // A new feedback round invalidates any prior creator approval.
       footageApprovedAt: null,
+      editNetMs: priorNetMs + sessionNetMs,
+      editBreakCount: priorBreakCount + (ctx.sessionBreakCount ?? 0),
     },
   };
 }

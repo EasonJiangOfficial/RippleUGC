@@ -2,11 +2,12 @@
  * Tests for `getEditorPlanner` — the editor RESTRICTED planner read path.
  *
  * Pinned (negative where it matters):
- *  - Queries ONLY creativePhase EDITING (NOT_STARTED / FILMING / FEEDBACK /
- *    POSTED are excluded), scoped to the passed creatorUserIds (IDOR).
+ *  - Queries the EDITING + FEEDBACK sections (req C), scoped to the passed
+ *    creatorUserIds (IDOR); NOT_STARTED / FILMING / POSTED are excluded.
  *  - The prisma select never asks for hashtags / targets / accounts / pay.
  *  - Empty assignment set short-circuits (no DB read).
  *  - Editors get the raw video url; the projected rows carry no leaky key.
+ *  - A paused post surfaces its open break (req D affordance).
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
@@ -16,6 +17,7 @@ vi.mock("@/lib/storage", () => ({
 
 const mockPrisma = vi.hoisted(() => ({
   scheduledPost: { findMany: vi.fn() },
+  editBreak: { findMany: vi.fn() },
 }));
 vi.mock("@/lib/prisma", () => ({ prisma: mockPrisma }));
 
@@ -33,6 +35,8 @@ function dbRow(over: Record<string, unknown> = {}) {
     campaignId: "camp-1",
     sortOrder: 10,
     editorState: "NOT_STARTED",
+    editNetMs: 0,
+    editBreakCount: 0,
     referenceVideoType: "TREND_VIDEO",
     referenceVideoId: "ref-1",
     referenceVideoSnapshot: { title: "Ref" },
@@ -57,14 +61,38 @@ function dbRow(over: Record<string, unknown> = {}) {
 beforeEach(() => {
   vi.clearAllMocks();
   mockPrisma.scheduledPost.findMany.mockResolvedValue([dbRow()]);
+  mockPrisma.editBreak.findMany.mockResolvedValue([]);
 });
 
 describe("getEditorPlanner", () => {
-  it("queries ONLY EDITING rows, scoped to the passed creatorUserIds", async () => {
+  it("queries the EDITING + FEEDBACK sections, scoped to the passed creatorUserIds", async () => {
     await getEditorPlanner(["creator-a", "creator-b"]);
     const arg = mockPrisma.scheduledPost.findMany.mock.calls[0][0];
-    expect(arg.where.creativePhase).toBe("EDITING");
+    expect(arg.where.creativePhase).toEqual({ in: ["EDITING", "FEEDBACK"] });
     expect(arg.where.userId).toEqual({ in: ["creator-a", "creator-b"] });
+  });
+
+  it("attaches the OPEN break to a paused post (req D affordance)", async () => {
+    mockPrisma.editBreak.findMany.mockResolvedValue([
+      {
+        id: "brk-1",
+        scheduledPostId: "post-1",
+        startedAt: new Date("2026-07-03T10:00:00Z"),
+      },
+    ]);
+    const out = await getEditorPlanner(["creator-a"]);
+    expect(out.posts[0].openBreak).toEqual({
+      id: "brk-1",
+      startedAt: "2026-07-03T10:00:00.000Z",
+    });
+  });
+
+  it("leaves openBreak undefined when the post is not paused", async () => {
+    const out = await getEditorPlanner(["creator-a"]);
+    expect(out.posts[0].openBreak).toBeUndefined();
+    // No open breaks in the DB → we don't even issue the break query pointlessly,
+    // but when the post list is non-empty we do (and it returns []).
+    expect(mockPrisma.editBreak.findMany).toHaveBeenCalledTimes(1);
   });
 
   it("never selects hashtags / targets / connected accounts", async () => {

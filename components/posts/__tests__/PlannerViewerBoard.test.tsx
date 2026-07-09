@@ -7,11 +7,14 @@
  * carrying an account @handle, NONE of it may reach the DOM — the board never
  * reads those fields.
  *
- * Pinned:
- *  - SHOWS reference video + caption + script (read-only).
+ * Pinned (parity — requirements A/B/E):
+ *  - SHOWS reference video + caption (read-only) ON THE ROW.
+ *  - The SCRIPT is REMOVED from the row (req A) and only appears inside the
+ *    read-only detail opened by clicking the row (req B).
  *  - HIDES hashtags + connected-account handles + every posting control.
- *  - EDITOR: gets the video link + Start/Finish edit action; clicking Start
- *    PATCHes /api/editor/videos/[id] and advances the row to "Finish".
+ *  - EDITOR: gets the video link + Start action; clicking Start PATCHes
+ *    /api/editor/videos/[id] and advances the row to the "Move to Feedback"
+ *    finish affordance (req E — same FINISH transition as the button).
  *  - VA: read-only — NO Start/Finish, NO raw-video link.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
@@ -88,20 +91,21 @@ beforeEach(() => {
 });
 
 describe("PlannerViewerBoard — EDITOR", () => {
-  it("shows reference + caption + script, and HIDES hashtags + account handle", async () => {
+  it("shows reference + caption on the row, KEEPS the script OFF the row, and HIDES hashtags + account handle", async () => {
     mockFetchOnceWith(plannerPayload("https://cdn.example.com/clip.mp4"));
     render(<PlannerViewerBoard dataEndpoint="/api/editor/planner" viewerRole="EDITOR" />);
 
-    // Shown (read-only)
+    // Shown on the row (read-only)
     expect(await screen.findByTestId("viewer-caption")).toHaveTextContent(
       "Buy our SUMMER sale now",
-    );
-    expect(screen.getByTestId("viewer-script")).toHaveTextContent(
-      "Open with a hook about the heat",
     );
     const ref = screen.getByTestId("viewer-reference");
     expect(ref).toHaveTextContent("Viral dance clip");
     expect(ref).toHaveAttribute("href", "https://www.tiktok.com/@x/video/123");
+
+    // Req A: the SCRIPT is removed from the row — it must NOT be in the DOM
+    // until the read-only detail is opened.
+    expect(screen.queryByText("Open with a hook about the heat")).toBeNull();
 
     // HIDDEN — the poisoned hashtag + account handle never reach the DOM.
     expect(screen.queryByText(/leaktag/i)).toBeNull();
@@ -114,14 +118,34 @@ describe("PlannerViewerBoard — EDITOR", () => {
     ).toBeNull();
   });
 
-  it("gives editors the raw video link + a Start editing action", async () => {
+  it("req B: clicking the row opens the read-only detail with the script (still no posting controls)", async () => {
+    mockFetchOnceWith(plannerPayload("https://cdn.example.com/clip.mp4"));
+    render(<PlannerViewerBoard dataEndpoint="/api/editor/planner" viewerRole="EDITOR" />);
+
+    const row = await screen.findByTestId("planner-viewer-row");
+    fireEvent.click(row);
+
+    // The detail (Modal) surfaces the script that the row deliberately omits.
+    expect(
+      await screen.findByText("Open with a hook about the heat"),
+    ).toBeInTheDocument();
+    // Read-only: still no posting controls leaked into the detail.
+    expect(
+      screen.queryByRole("button", { name: /publish|schedule|post now|submit for/i }),
+    ).toBeNull();
+    // Money-safety holds in the detail too.
+    expect(screen.queryByText(/secret_handle/)).toBeNull();
+    expect(screen.queryByText(/leaktag/i)).toBeNull();
+  });
+
+  it("gives editors the raw video link + a Start action that advances to the Feedback move (req E)", async () => {
     const fetchMock = mockFetchOnceWith(plannerPayload("https://cdn.example.com/clip.mp4"));
     render(<PlannerViewerBoard dataEndpoint="/api/editor/planner" viewerRole="EDITOR" />);
 
     const link = await screen.findByTestId("viewer-video-link");
     expect(link).toHaveAttribute("href", "https://cdn.example.com/clip.mp4");
 
-    const start = screen.getByRole("button", { name: /start editing/i });
+    const start = screen.getByTestId("viewer-start-editing");
     fireEvent.click(start);
 
     // PATCHes the editor workflow route with START.
@@ -134,29 +158,28 @@ describe("PlannerViewerBoard — EDITOR", () => {
         }),
       );
     });
-    // Row advances to the Finish state.
-    expect(
-      await screen.findByRole("button", { name: /finish · send to feedback/i }),
-    ).toBeInTheDocument();
+    // Row advances to the "Move to Feedback" finish affordance (req E: this
+    // button IS the move action — same FINISH transition as the creator board).
+    const moveBtn = await screen.findByTestId("viewer-move-feedback");
+    expect(moveBtn).toHaveTextContent(/move to feedback/i);
   });
 });
 
 describe("PlannerViewerBoard — VA", () => {
-  it("is fully read-only: no Start/Finish action and no raw-video link", async () => {
+  it("is fully read-only: caption on the row, NO script on the row, no Start/Finish, no raw-video link", async () => {
     mockFetchOnceWith(plannerPayload(null));
     render(<PlannerViewerBoard dataEndpoint="/api/va/planner" viewerRole="VA" />);
 
-    // Still shows the read fields.
+    // Still shows the read field on the row.
     expect(await screen.findByTestId("viewer-caption")).toHaveTextContent(
       "Buy our SUMMER sale now",
     );
-    expect(screen.getByTestId("viewer-script")).toHaveTextContent(
-      "Open with a hook about the heat",
-    );
+    // Req A: no script on the row for VAs either.
+    expect(screen.queryByText("Open with a hook about the heat")).toBeNull();
 
     // No edit actions, no video file access, no posting.
     expect(screen.queryByRole("button", { name: /start editing/i })).toBeNull();
-    expect(screen.queryByRole("button", { name: /finish/i })).toBeNull();
+    expect(screen.queryByTestId("viewer-move-feedback")).toBeNull();
     expect(screen.queryByTestId("viewer-video-link")).toBeNull();
     expect(screen.queryByText(/secret_handle/)).toBeNull();
     expect(screen.queryByText(/leaktag/i)).toBeNull();

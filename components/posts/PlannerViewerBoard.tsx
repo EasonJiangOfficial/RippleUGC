@@ -28,21 +28,23 @@
  */
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
+  ArrowRight,
   CalendarDays,
   ChevronRight,
   Clock,
   ExternalLink,
-  FileText,
   Film,
   Inbox,
+  Pause,
   Play,
-  Send,
   Video as VideoIcon,
 } from "lucide-react";
 import { format, parseISO } from "date-fns";
 import { GlassCard } from "@/components/ui/GlassCard";
 import { Spinner } from "@/components/ui/Spinner";
 import { VideoThumbnail } from "@/components/posts/VideoThumbnail";
+import { ReadOnlyPostDetail } from "@/components/posts/ReadOnlyPostDetail";
+import { formatEditTimeLabel, readTiming } from "@/components/posts/viewerPostTiming";
 import {
   groupPosts,
   PHASE_PILL_STYLES,
@@ -186,6 +188,14 @@ interface ViewerRowProps {
   readonly pending: boolean;
   readonly onStart: (postId: string) => void;
   readonly onFinish: (postId: string) => void;
+  readonly onPause: (postId: string) => void;
+  readonly onResume: (postId: string) => void;
+  readonly onOpen: (post: ViewerPlannerPost) => void;
+}
+
+/** Stops a nested control's click from also opening the read-only detail. */
+function stop(e: React.MouseEvent) {
+  e.stopPropagation();
 }
 
 function ViewerRow({
@@ -195,16 +205,30 @@ function ViewerRow({
   pending,
   onStart,
   onFinish,
+  onPause,
+  onResume,
+  onOpen,
 }: ViewerRowProps) {
   const videoUrl = safeExternalHref(post.video?.url ?? null);
   const editorState = post.editorState;
   const badge = EDITOR_STATE_BADGE[editorState] ?? EDITOR_STATE_BADGE.NOT_STARTED;
+  const editTime = formatEditTimeLabel(readTiming(post));
+  const isPaused = Boolean(post.openBreak);
 
   return (
     <div
-      role="row"
+      role="button"
+      tabIndex={0}
       data-testid="planner-viewer-row"
-      className="flex flex-col gap-3 rounded-xl border border-themed bg-white p-3 dark:bg-white/[0.04] sm:flex-row sm:items-start"
+      aria-label={`Open post details: ${firstLine(post.description)}`}
+      onClick={() => onOpen(post)}
+      onKeyDown={(e) => {
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          onOpen(post);
+        }
+      }}
+      className="flex cursor-pointer flex-col gap-3 rounded-xl border border-themed bg-white p-3 text-left transition-colors hover:border-[var(--color-primary)]/40 hover:bg-black/[0.02] dark:bg-white/[0.04] dark:hover:bg-white/[0.06] sm:flex-row sm:items-start"
       style={{ borderLeft: `3px solid ${brandColor}` }}
     >
       {/* Thumbnail — the creator's own uploaded video. */}
@@ -228,37 +252,29 @@ function ViewerRow({
           {firstLine(post.description)}
         </p>
 
-        {/* Meta line — schedule + reference, NO platforms/accounts. */}
+        {/* Meta line — schedule + reference, NO platforms/accounts. Script is
+            NOT shown on the row anymore (requirement A); it lives in the
+            read-only detail opened by clicking the row. */}
         <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1">
           <span className="inline-flex items-center gap-1 text-[11px] text-themed-dim">
             <CalendarDays className="h-3 w-3" />
             {formatScheduled(post.scheduledAt)}
           </span>
-          <ReferenceChip post={post} />
+          <span onClick={stop}>
+            <ReferenceChip post={post} />
+          </span>
+          {editTime && (
+            <span
+              className="inline-flex items-center gap-1 text-[11px] text-themed-muted"
+              data-testid="viewer-edit-time"
+            >
+              <Clock className="h-3 w-3" />
+              {editTime}
+            </span>
+          )}
         </div>
 
-        {/* Script (read-only). */}
-        {post.script && post.script.trim() ? (
-          <p
-            className="mt-2 whitespace-pre-wrap text-xs text-themed-muted line-clamp-3"
-            data-testid="viewer-script"
-          >
-            <span className="inline-flex items-center gap-1 font-medium text-themed">
-              <FileText className="h-3 w-3" />
-              Script
-            </span>{" "}
-            {post.script}
-          </p>
-        ) : (
-          <p
-            className="mt-2 text-xs text-themed-dim"
-            data-testid="viewer-script-empty"
-          >
-            No script yet.
-          </p>
-        )}
-
-        {/* Editor-only action row: video link + Start/Finish. No posting. */}
+        {/* Editor-only action row: video link + Start/Move. No posting. */}
         {viewerRole === "EDITOR" && (
           <div className="mt-3 flex flex-wrap items-center gap-2">
             <span
@@ -271,6 +287,7 @@ function ViewerRow({
                 href={videoUrl}
                 target="_blank"
                 rel="noopener noreferrer"
+                onClick={stop}
                 data-testid="viewer-video-link"
                 className="inline-flex items-center gap-1 text-[11px] font-medium text-[var(--color-primary)] hover:underline"
               >
@@ -278,26 +295,74 @@ function ViewerRow({
                 Open video
               </a>
             )}
-            {editorState === "NOT_STARTED" ? (
+            {editorState === "NOT_STARTED" && (
               <button
                 type="button"
-                onClick={() => onStart(post.id)}
+                onClick={(e) => {
+                  stop(e);
+                  onStart(post.id);
+                }}
                 disabled={pending}
+                data-testid="viewer-start-editing"
                 className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--color-primary)] px-2.5 py-1.5 text-xs font-medium text-white transition hover:opacity-90 disabled:opacity-60"
               >
                 <Play className="h-3.5 w-3.5" />
                 {pending ? "Starting…" : "Start editing"}
               </button>
-            ) : (
-              <button
-                type="button"
-                onClick={() => onFinish(post.id)}
-                disabled={pending}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--color-primary)] px-2.5 py-1.5 text-xs font-medium text-white transition hover:opacity-90 disabled:opacity-60"
-              >
-                <Send className="h-3.5 w-3.5" />
-                {pending ? "Sending…" : "Finish · Send to Feedback"}
-              </button>
+            )}
+            {editorState === "IN_PROGRESS" && (
+              <>
+                {isPaused && (
+                  <span
+                    className="inline-flex items-center rounded-full bg-amber-500/15 px-2 py-0.5 text-[11px] font-medium text-amber-600 dark:text-amber-300"
+                    data-testid="viewer-paused-chip"
+                  >
+                    Paused
+                  </span>
+                )}
+                {isPaused ? (
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      stop(e);
+                      onResume(post.id);
+                    }}
+                    disabled={pending}
+                    data-testid="viewer-resume-editing"
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-themed px-2.5 py-1.5 text-xs font-medium text-themed transition hover:bg-black/[0.04] disabled:opacity-60 dark:hover:bg-white/[0.06]"
+                  >
+                    <Play className="h-3.5 w-3.5" />
+                    {pending ? "Resuming…" : "Resume editing"}
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      stop(e);
+                      onPause(post.id);
+                    }}
+                    disabled={pending}
+                    data-testid="viewer-pause-editing"
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-themed px-2.5 py-1.5 text-xs font-medium text-themed transition hover:bg-black/[0.04] disabled:opacity-60 dark:hover:bg-white/[0.06]"
+                  >
+                    <Pause className="h-3.5 w-3.5" />
+                    {pending ? "Pausing…" : "Pause editing"}
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    stop(e);
+                    onFinish(post.id);
+                  }}
+                  disabled={pending}
+                  data-testid="viewer-move-feedback"
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--color-primary)] px-2.5 py-1.5 text-xs font-medium text-white transition hover:opacity-90 disabled:opacity-60"
+                >
+                  <ArrowRight className="h-3.5 w-3.5" />
+                  {pending ? "Moving…" : "Move to Feedback"}
+                </button>
+              </>
             )}
           </div>
         )}
@@ -315,6 +380,9 @@ interface PhaseSectionProps {
   readonly pendingId: string | null;
   readonly onStart: (postId: string) => void;
   readonly onFinish: (postId: string) => void;
+  readonly onPause: (postId: string) => void;
+  readonly onResume: (postId: string) => void;
+  readonly onOpen: (post: ViewerPlannerPost) => void;
 }
 
 function PhaseSection({
@@ -324,6 +392,9 @@ function PhaseSection({
   pendingId,
   onStart,
   onFinish,
+  onPause,
+  onResume,
+  onOpen,
 }: PhaseSectionProps) {
   const [expanded, setExpanded] = useState(true);
   const pill = PHASE_PILL_STYLES[group.phase];
@@ -383,6 +454,9 @@ function PhaseSection({
                       pending={pendingId === p.id}
                       onStart={onStart}
                       onFinish={onFinish}
+                      onPause={onPause}
+                      onResume={onResume}
+                      onOpen={onOpen}
                     />
                   );
                 })}
@@ -404,6 +478,7 @@ export function PlannerViewerBoard({
   const [data, setData] = useState<ViewerPlanner | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [pendingId, setPendingId] = useState<string | null>(null);
+  const [selected, setSelected] = useState<ViewerPlannerPost | null>(null);
 
   useEffect(() => {
     let active = true;
@@ -473,6 +548,70 @@ export function PlannerViewerBoard({
     }
   }, []);
 
+  // Pause / Resume — open/close a durable EditBreak (req D). A paused post STAYS
+  // IN_PROGRESS in the EDITING section; only its open break flips the affordance.
+  // The board tracks the open break locally (the PATCH response is authoritative
+  // server-side) so the row re-renders Pause <-> Resume without a full reload.
+  const pauseEditing = useCallback(async (postId: string) => {
+    setPendingId(postId);
+    try {
+      const res = await fetch(`/api/editor/videos/${postId}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "PAUSE" }),
+      });
+      if (!res.ok) return;
+      setData((prev) =>
+        prev
+          ? {
+              ...prev,
+              posts: prev.posts.map((p) =>
+                p.id === postId
+                  ? {
+                      ...p,
+                      openBreak: {
+                        id: `local-${postId}`,
+                        startedAt: new Date().toISOString(),
+                      },
+                    }
+                  : p,
+              ),
+            }
+          : prev,
+      );
+    } catch {
+      /* leave state unchanged — the editor can retry */
+    } finally {
+      setPendingId(null);
+    }
+  }, []);
+
+  const resumeEditing = useCallback(async (postId: string) => {
+    setPendingId(postId);
+    try {
+      const res = await fetch(`/api/editor/videos/${postId}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "RESUME" }),
+      });
+      if (!res.ok) return;
+      setData((prev) =>
+        prev
+          ? {
+              ...prev,
+              posts: prev.posts.map((p) =>
+                p.id === postId ? { ...p, openBreak: null } : p,
+              ),
+            }
+          : prev,
+      );
+    } catch {
+      /* leave state unchanged — the editor can retry */
+    } finally {
+      setPendingId(null);
+    }
+  }, []);
+
   const finishEditing = useCallback(async (postId: string) => {
     setPendingId(postId);
     try {
@@ -482,11 +621,21 @@ export function PlannerViewerBoard({
         body: JSON.stringify({ action: "FINISH" }),
       });
       if (!res.ok) return;
-      // FINISH flips the creator's phase EDITING → FEEDBACK, so the row leaves
-      // the editor planner's EDITING bucket.
+      // FINISH flips the creator's phase EDITING → FEEDBACK. The board now shows
+      // BOTH sections (requirement C), so the row MOVES from the EDITING section
+      // into the FEEDBACK section (requirement E — same transition as the button)
+      // rather than disappearing. Re-group happens automatically off the updated
+      // creativePhase/editorState.
       setData((prev) =>
         prev
-          ? { ...prev, posts: prev.posts.filter((p) => p.id !== postId) }
+          ? {
+              ...prev,
+              posts: prev.posts.map((p) =>
+                p.id === postId
+                  ? { ...p, editorState: "DONE", creativePhase: "FEEDBACK" }
+                  : p,
+              ),
+            }
           : prev,
       );
     } catch {
@@ -545,8 +694,18 @@ export function PlannerViewerBoard({
           pendingId={pendingId}
           onStart={startEditing}
           onFinish={finishEditing}
+          onPause={pauseEditing}
+          onResume={resumeEditing}
+          onOpen={setSelected}
         />
       ))}
+
+      {/* Read-only detail (requirement B) — reuse of the money-free viewer. */}
+      <ReadOnlyPostDetail
+        post={selected}
+        open={selected !== null}
+        onClose={() => setSelected(null)}
+      />
     </div>
   );
 }

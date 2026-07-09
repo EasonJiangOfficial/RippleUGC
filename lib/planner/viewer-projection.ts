@@ -40,6 +40,9 @@ export const VIEWER_POST_SELECT = {
   campaignId: true,
   sortOrder: true,
   editorState: true,
+  // Editor timing (Ultra Inc 8, req F/H) — MONEY-FREE net ms + break count.
+  editNetMs: true,
+  editBreakCount: true,
   referenceVideoType: true,
   referenceVideoId: true,
   referenceVideoSnapshot: true,
@@ -75,6 +78,8 @@ export interface ProjectableScheduledPost {
   campaignId: string | null;
   sortOrder: number | null;
   editorState: string;
+  editNetMs: number;
+  editBreakCount: number;
   referenceVideoType: "TREND_VIDEO" | "PUBLIC_CREATOR_VIDEO" | null;
   referenceVideoId: string | null;
   referenceVideoSnapshot: unknown;
@@ -129,6 +134,11 @@ export function projectViewerPost(
     campaignId: row.campaignId,
     sortOrder: row.sortOrder,
     editorState: coerceEditorState(row.editorState),
+    // MONEY-FREE editor timing — accumulated net ms + closed-break count. The
+    // OPEN break (paused affordance) is NOT known here; the editor planner
+    // attaches it after a separate EditBreak query.
+    editNetMs: row.editNetMs,
+    editBreakCount: row.editBreakCount,
     video: row.video
       ? {
           id: row.video.id,

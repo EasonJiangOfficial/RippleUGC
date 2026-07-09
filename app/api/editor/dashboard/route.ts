@@ -7,6 +7,7 @@ import {
   editorQueueTotal,
 } from "@/lib/editor/queue";
 import { parseWorkspacePeriod } from "@/lib/workspace/period";
+import { formatEditTimeLabel } from "@/components/posts/viewerPostTiming";
 import type {
   EditorDashboardResponse,
   WorkspaceQueueBar,
@@ -50,13 +51,26 @@ function toResponse(dashboard: EditorDashboard): EditorDashboardResponse {
       ],
     })),
     queue,
-    activity: dashboard.recentActivity.map((activity) => ({
-      id: activity.postId,
-      message: `${activity.studentName ?? "Student"} finished ${truncateTitle(
-        activity.title,
-      )}`,
-      timestamp: activity.editDoneAt.toISOString(),
-    })),
+    activity: dashboard.recentActivity.map((activity) => {
+      const subtitle = [activity.campaignName, activity.studentName]
+        .filter((part): part is string => Boolean(part))
+        .join(" · ");
+      return {
+        id: activity.postId,
+        message: `${activity.studentName ?? "Student"} finished ${truncateTitle(
+          activity.title,
+        )}`,
+        timestamp: activity.editDoneAt.toISOString(),
+        subtitle: subtitle || null,
+        durationLabel: formatEditTimeLabel({
+          editNetMs: activity.editNetMs,
+          editBreakCount: activity.editBreakCount,
+        }),
+        thumbnailVideoId: activity.thumbnailVideoId,
+        thumbnailUrl: activity.thumbnailUrl,
+        post: activity.post,
+      };
+    }),
   };
 }
 

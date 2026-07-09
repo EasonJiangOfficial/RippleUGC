@@ -1,5 +1,6 @@
 import type { LucideIcon } from "lucide-react";
 import type { WorkspacePeriod } from "@/lib/workspace/period";
+import type { ViewerPlannerPost } from "@/lib/planner/viewer-post";
 
 export interface WorkspaceOverviewTile {
   label: string;
@@ -39,6 +40,20 @@ export interface WorkspaceActivityItem {
   message: string;
   timestamp: string;
   href?: string;
+  // ─── Ultra Inc 8 editor activity depth (requirement H) ────────────────────
+  // ALL optional so the VA dashboard, which also renders WorkspaceActivityItem,
+  // is unaffected. The editor dashboard backend populates these to render a
+  // richer, click-to-open row.
+  /** Uploaded-video id → renders a VideoThumbnail on the left of the row. */
+  thumbnailVideoId?: string | null;
+  /** Preloaded JPEG thumbnail URL for the video (instant paint). */
+  thumbnailUrl?: string | null;
+  /** Secondary line, e.g. "Acme · Jane Doe". */
+  subtitle?: string | null;
+  /** Duration/breaks label, e.g. "took 42m · 2 breaks". */
+  durationLabel?: string | null;
+  /** Money-free post payload → clicking the row opens the read-only detail. */
+  post?: ViewerPlannerPost | null;
 }
 
 export interface EditorDashboardOverview {
