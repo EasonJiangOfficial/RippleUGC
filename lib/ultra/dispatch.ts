@@ -47,6 +47,7 @@ import {
 } from "@/lib/va/schedule";
 import {
   loadUltraScheduleContext,
+  acquireVaSlotLockForCreator,
   type UltraScheduleContext,
 } from "@/lib/ultra/schedule-context";
 import {
@@ -68,12 +69,29 @@ class LostDispatchRaceError extends Error {
   }
 }
 
+/**
+ * Sentinel thrown INSIDE the dispatch transaction when the post's campaign is
+ * paused (dailyVideos 0 → no VA-grid slot). Distinct from the horizon-exhausted
+ * NoQualifyingSlotError: a paused campaign is an intentional brand action, NOT
+ * an ops/capacity failure, so it must resolve to a clean, NON-alerting outcome
+ * (no misleading "no posting slot" admin email) — the post stays PENDING_APPROVAL
+ * with an actionable VA message.
+ */
+class CampaignPausedError extends Error {
+  constructor() {
+    super("ultra dispatch: campaign is paused (0 daily videos)");
+    this.name = "CampaignPausedError";
+  }
+}
+
 /** Why a dispatch attempt resolved the way it did (diagnostic; callers gate on `ok`). */
 export type DispatchUltraReason =
   | "scheduled"
   | "not-ultra"
   | "no-video"
+  | "not-ready"
   | "already-dispatched"
+  | "campaign-paused"
   | "no-slot";
 
 /** Result of a dispatch attempt. `ok` is true ONLY for the atomic-claim winner. */
@@ -143,6 +161,13 @@ async function runUltraDispatch(
       campaignId: true,
       videoId: true,
       status: true,
+      // Footage-readiness gate (Inc 9): a non-script row sent back for revision
+      // is (creativePhase EDITING, editorState NOT_STARTED) with videoId RETAINED
+      // and status STILL PENDING_APPROVAL — a live Discord/Slack approve or an
+      // on-site TOCTOU could otherwise schedule the STALE cut. Read fresh here so
+      // the check sees any concurrent requestBrandRevision that already committed.
+      creativePhase: true,
+      editorState: true,
       user: { select: EFFECTIVE_PLAN_SELECT },
       campaign: {
         select: { brandId: true, brand: { select: { orgType: true } } },
@@ -169,48 +194,66 @@ async function runUltraDispatch(
       error: `Post is already ${post.status}`,
     };
   }
-
-  // ── Compute the grid slot (pure scheduler). ────────────────────────────────
-  let ctx: UltraScheduleContext;
-  let slot: Date;
-  try {
-    ctx = await loadUltraScheduleContext(postId, now);
-    const grids = buildDayGrids(
-      ctx.profile,
-      ctx.campaigns,
-      toDateISO(now, ctx.profile.timezone),
-    );
-    slot = onBrandApproval({
-      campaignId: post.campaignId,
-      videoId: postId,
-      grids,
-      placedTimesUtc: ctx.placedTimesUtc,
-      lastPostOnAccountUtc: ctx.lastPostOnAccountUtc,
-      nowUtc: now,
-      profile: ctx.profile,
-    });
-  } catch (err) {
-    const message = err instanceof Error ? err.message : "scheduling failed";
-    await alertAdminDispatchFailed(postId, message).catch(() => {});
-    if (err instanceof NoQualifyingSlotError) {
-      return {
-        ok: false,
-        reason: "no-slot",
-        error: "No available posting slot — capacity/backlog issue.",
-      };
-    }
-    return { ok: false, error: message };
+  // Footage-readiness gate: only a brand-READY cut (editor finished →
+  // creativePhase FEEDBACK, editorState DONE) may be scheduled. This mirrors the
+  // on-site VA route's precondition (app/api/va/posts/[id]/brand-decision), but
+  // enforced HERE at the single choke point so it ALSO covers the Discord/Slack
+  // webhook (which has no footage gate) and defeats the revise-then-approve
+  // TOCTOU that a snapshot-based route gate cannot catch. A post mid-revision
+  // stays PENDING_APPROVAL, retryable once the editor re-finishes it.
+  if (post.creativePhase !== "FEEDBACK" || post.editorState !== "DONE") {
+    return {
+      ok: false,
+      reason: "not-ready",
+      error: "Post was sent back for revision and is not brand-ready.",
+    };
   }
 
-  // ── Atomic unit: claim + promote targets + mint tasks in ONE transaction. ──
-  // Either ALL of {status SCHEDULED, targets promoted, PRE/POST tasks minted}
-  // commit, or NONE do (the post stays PENDING_APPROVAL → fully retryable), so a
-  // mid-write failure never leaves a SCHEDULED row with un-promoted targets (the
-  // worker refuses those) or missing tasks. The publish job is enqueued AFTER.
+  // The campaign is non-null past the guard above — capture it as a `string` so
+  // the closure below (which loses property narrowing) can pass it to the pure
+  // scheduler without a non-null assertion.
+  const campaignId = post.campaignId;
+
+  // ── Locked schedule + atomic claim in ONE transaction (Inc 9 race fix). ────
+  // Slot selection (placed-pool read → pick) AND the claim/promote/mint run
+  // UNDER a per-VA advisory lock, so two concurrent dispatches for the same VA
+  // serialize: the second re-reads the first's committed slot instead of both
+  // picking the same one. Either ALL of {status SCHEDULED, targets promoted,
+  // PRE/POST tasks minted} commit, or NONE do (the post stays PENDING_APPROVAL →
+  // fully retryable). The publish job is enqueued AFTER the commit.
+  let committed: { ctx: UltraScheduleContext; slot: Date };
   const jobId = `post-${postId}-${Date.now()}`;
   try {
-    await prisma.$transaction(async (tx) => {
-      // (a) Conditional claim (idempotency gate + publishJobId CAS + time authority).
+    committed = await prisma.$transaction(async (tx) => {
+      // (a) Serialize per-VA BEFORE reading the placed pool.
+      await acquireVaSlotLockForCreator(tx, post.userId);
+
+      // (b) Load the context + pick the slot UNDER the lock (reads via `tx`).
+      const ctx = await loadUltraScheduleContext(postId, now, tx);
+
+      // Paused campaign: dailyVideos 0 drops it from the VA roster → no grid.
+      // Surface a DISTINCT, NON-alerting outcome (caught below) rather than
+      // letting onBrandApproval throw a generic "no grid" error that would spam
+      // a misleading admin capacity alert. The post stays PENDING_APPROVAL.
+      if (!ctx.campaigns.some((c) => c.campaignId === campaignId)) {
+        throw new CampaignPausedError();
+      }
+
+      const slot = onBrandApproval({
+        campaignId,
+        videoId: postId,
+        grids: buildDayGrids(
+          ctx.profile,
+          ctx.campaigns,
+          toDateISO(now, ctx.profile.timezone),
+        ),
+        placedTimesUtc: ctx.placedTimesUtc,
+        lastPostOnAccountUtc: ctx.lastPostOnAccountUtc,
+        nowUtc: now,
+        profile: ctx.profile,
+      });
+
+      // (c) Conditional claim (idempotency gate + publishJobId CAS + time authority).
       const claim = await tx.scheduledPost.updateMany({
         where: { id: postId, status: "PENDING_APPROVAL" },
         data: {
@@ -225,16 +268,29 @@ async function runUltraDispatch(
       // tx with a sentinel so NOTHING commits; the loser is not an error.
       if (claim.count === 0) throw new LostDispatchRaceError();
 
-      // (b) Promote the post's targets so the worker will publish them.
+      // (d) Promote the post's targets so the worker will publish them.
       await tx.postTarget.updateMany({
         where: { scheduledPostId: postId, status: "PENDING_APPROVAL" },
         data: { status: "SCHEDULED" },
       });
 
-      // (c) Mint the two PRE/POST warmup tasks in the SAME unit.
+      // (e) Mint the two PRE/POST warmup tasks in the SAME unit.
       await mintWarmupTasks(postId, ctx.vaUserId, slot, ctx.profile, tx);
+
+      return { ctx, slot };
     });
   } catch (err) {
+    // Paused campaign — intentional brand action, NOT an ops failure. Clean,
+    // NON-alerting outcome; the post stays PENDING_APPROVAL for the VA to retry
+    // once the brand resumes the campaign.
+    if (err instanceof CampaignPausedError) {
+      return {
+        ok: false,
+        reason: "campaign-paused",
+        error: "Campaign is paused (0 daily videos) — resume it to schedule this post.",
+      };
+    }
+    // Lost the atomic-claim race (replay / concurrent dispatch already claimed).
     if (err instanceof LostDispatchRaceError) {
       const fresh = await prisma.scheduledPost.findUnique({
         where: { id: postId },
@@ -246,12 +302,25 @@ async function runUltraDispatch(
         error: `Post is already ${fresh?.status ?? "not pending approval"}`,
       };
     }
-    // A genuine DB failure inside the tx → nothing committed, post still
-    // PENDING_APPROVAL (retryable). Surface + alert; never a half-scheduled row.
-    const message = err instanceof Error ? err.message : "dispatch transaction failed";
+    // Horizon genuinely exhausted → real capacity/backlog. Alert ops.
+    if (err instanceof NoQualifyingSlotError) {
+      await alertAdminDispatchFailed(postId, err.message).catch(() => {});
+      return {
+        ok: false,
+        reason: "no-slot",
+        error: "No available posting slot — capacity/backlog issue.",
+      };
+    }
+    // Any other failure — a scheduling misconfig (missing VA/profile, malformed
+    // hours) OR a genuine DB write failure inside the tx. Nothing committed (the
+    // tx rolled back) → the post stays PENDING_APPROVAL, fully retryable. Alert
+    // ops with the cause + surface the message; never a half-scheduled row.
+    const message = err instanceof Error ? err.message : "dispatch failed";
     await alertAdminDispatchFailed(postId, message, err).catch(() => {});
     return { ok: false, error: message };
   }
+
+  const { ctx, slot } = committed;
 
   // ── Committed. Enqueue the publish job; SELF-HEAL (never revert) on failure. ──
   // The tx already persisted a CONSISTENT post (SCHEDULED + targets promoted +

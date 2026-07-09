@@ -52,6 +52,7 @@ vi.mock("@/lib/email/outbox", () => ({
 import {
   enqueueVaWarmupReminder,
   scheduleVaWarmupRemindersForUltraPost,
+  enqueueVaPostWarmupReminderAfterPublish,
   cancelVaWarmupReminderJobs,
   vaWarmupReminderJobId,
 } from "@/lib/va/warmup-reminder";
@@ -201,6 +202,95 @@ describe("scheduleVaWarmupRemindersForUltraPost", () => {
     );
     // The explicit lead is used verbatim — SiteSettings is never consulted.
     expect(siteSettingsFindUnique).not.toHaveBeenCalled();
+  });
+});
+
+describe("enqueueVaPostWarmupReminderAfterPublish — fires near the window START, decoupled from window length (refuter 1.3)", () => {
+  const SETTLE_MS = 60_000; // the fixed post-publish settle delay
+  const ultraUser = {
+    plan: "ULTRA" as const,
+    trialEndsAt: null,
+    stripeSubscriptionId: null,
+    trialDecisionMade: true,
+  };
+
+  it("enqueues the POST reminder at a small FIXED settle after publish — not SiteSettings.postPostScrollMin", async () => {
+    userFindUnique.mockResolvedValue(ultraUser);
+    vaAssignmentFindUnique.mockResolvedValue({ vaUserId: "va-1" });
+    // postPostScrollMin is 5 (== the default POST window length). If the code
+    // still sourced the delay from it the reminder would fire 5 min out; the fix
+    // must ignore it and use the 60s settle.
+    siteSettingsFindUnique.mockResolvedValue({
+      prePostScrollMin: 5,
+      postPostScrollMin: 5,
+    });
+    const now = Date.parse("2026-07-06T12:00:00.000Z");
+
+    await enqueueVaPostWarmupReminderAfterPublish("post-1", "creator-1", now);
+
+    expect(vaWarmupReminderQueueAdd).toHaveBeenCalledTimes(1);
+    expect(vaWarmupReminderQueueAdd).toHaveBeenCalledWith(
+      "va-warmup-reminder",
+      { scheduledPostId: "post-1", kind: "post" },
+      { delay: SETTLE_MS, jobId: "ultra-va-warmup-post:post-1" },
+    );
+    // The SiteSettings desync source is never even consulted for the delay.
+    expect(siteSettingsFindUnique).not.toHaveBeenCalled();
+  });
+
+  it("the reminder lands STRICTLY BEFORE the POST window closes under equal 5/5 defaults (the core bug)", async () => {
+    userFindUnique.mockResolvedValue(ultraUser);
+    vaAssignmentFindUnique.mockResolvedValue({ vaUserId: "va-1" });
+
+    // Model the window the sweep enforces: window = [slot, slot + warmupPostMin].
+    // warmupPostMin default = 5 (VaProfile.workingHours.postPostScrollMin).
+    const warmupPostMin = 5;
+    const slot = Date.parse("2026-07-06T15:00:00.000Z");
+    const windowEnd = slot + warmupPostMin * 60_000;
+    // Published on time: publishInstant == slot, and the reminder is enqueued at
+    // publish with now == publishInstant.
+    const now = slot;
+
+    await enqueueVaPostWarmupReminderAfterPublish("post-1", "creator-1", now);
+
+    const { delay } = vaWarmupReminderQueueAdd.mock.calls[0][2] as {
+      delay: number;
+    };
+    const runAt = now + delay;
+    // FIXED: reminder fires 60s in, ~4 min before the window closes.
+    expect(runAt).toBeLessThan(windowEnd);
+    expect(windowEnd - runAt).toBe(4 * 60_000);
+    // Regression guard: the OLD delay (== postPostScrollMin, 5 min) landed AT the
+    // close, by which point the 60s sweep has already flipped the task to MISSED.
+    const oldRunAt = now + warmupPostMin * 60_000;
+    expect(oldRunAt).toBe(windowEnd);
+    expect(runAt).not.toBe(oldRunAt);
+  });
+
+  it("no-ops when the creator is not ULTRA", async () => {
+    userFindUnique.mockResolvedValue({
+      plan: "MAX",
+      trialEndsAt: null,
+      stripeSubscriptionId: "sub_x",
+      trialDecisionMade: true,
+    });
+    await enqueueVaPostWarmupReminderAfterPublish(
+      "post-1",
+      "creator-1",
+      Date.parse("2026-07-06T15:00:00.000Z"),
+    );
+    expect(vaWarmupReminderQueueAdd).not.toHaveBeenCalled();
+  });
+
+  it("no-ops when no VA is assigned", async () => {
+    userFindUnique.mockResolvedValue(ultraUser);
+    vaAssignmentFindUnique.mockResolvedValue(null);
+    await enqueueVaPostWarmupReminderAfterPublish(
+      "post-1",
+      "creator-1",
+      Date.parse("2026-07-06T15:00:00.000Z"),
+    );
+    expect(vaWarmupReminderQueueAdd).not.toHaveBeenCalled();
   });
 });
 

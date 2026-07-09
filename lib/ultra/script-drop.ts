@@ -15,8 +15,11 @@ import {
   isCampaignEligibleForDay,
 } from "@/lib/posts/ensure-daily-rows";
 import { INITIAL_TOP_SORT_ORDER } from "@/lib/planner/sort-order";
-import { clampScript } from "@/lib/posts/constants";
+import { clampScript, stripHashtags } from "@/lib/posts/constants";
 import { linkReferenceVideo } from "@/lib/posts/reference-video";
+import { mintUltraScriptPostId } from "@/lib/editor/pool";
+import { recordAlert } from "@/lib/alerts/record";
+import { ALERT_SOURCES, ALERT_CODES } from "@/lib/alerts/registry";
 import { listCampaignInspirationSourcesFromTargets } from "@/lib/refresh/inspiration-read";
 import { enqueueEmail } from "@/lib/email/outbox";
 import {
@@ -52,6 +55,8 @@ export interface UltraScriptDropSummary {
   rowsCreated: number;
   emailsEnqueued: number;
   skippedNoInspiration: number;
+  /** Campaigns whose processing threw and were isolated (loop continued). */
+  campaignsFailed: number;
 }
 
 interface InspirationVideoRow {
@@ -281,11 +286,21 @@ async function processCampaign(args: {
 
     const rawScript = scriptTextFromVideo(video);
     const script = rawScript ? clampScript(rawScript) : null;
-    const description = captionTextFromVideo(video).slice(0, 2200);
+    // Strip hashtags to match the owner's manual-attach caption decision
+    // (reference-video.ts auto-fill). stripHashtags only trims/shrinks, so the
+    // 2200 bound still holds; a hashtag-only caption strips to "" and is caught
+    // by the `!script && !description` guard below.
+    const description = stripHashtags(captionTextFromVideo(video)).slice(0, 2200);
     if (!script && !description) continue;
 
+    // Mint the id with a genuinely-unique 6-char RUGC prefix. The Drive READY
+    // importer resolves a file to its row via `id startsWith <code>`
+    // (lib/drive/ready-import.ts), so a plain cuid's ~46s time-bucket prefix
+    // collided every same-drop row onto one code and HELD every READY file.
+    const id = await mintUltraScriptPostId();
     const post = await prisma.scheduledPost.create({
       data: {
+        id,
         userId,
         campaignId: campaign.id,
         description,
@@ -368,6 +383,7 @@ export async function runUltraScriptDrop(
     rowsCreated: 0,
     emailsEnqueued: 0,
     skippedNoInspiration: 0,
+    campaignsFailed: 0,
   };
 
   for (const user of ultraUsers) {
@@ -375,18 +391,42 @@ export async function runUltraScriptDrop(
     summary.creators += 1;
     for (const campaign of user.campaigns) {
       summary.campaigns += 1;
-      const result = await processCampaign({
-        userId: user.id,
-        userEmail: user.email,
-        userName: user.name,
-        campaign,
-        today,
-        now,
-        dayKey,
-      });
-      summary.rowsCreated += result.created;
-      if (result.emailed) summary.emailsEnqueued += 1;
-      if (result.skippedNoInspiration) summary.skippedNoInspiration += 1;
+      // Per-campaign isolation: a single creator's throw (a transient DB error,
+      // a deleted reference row, etc.) must NOT abort the loop and zero out the
+      // day for every LATER creator. Alert per failure (entity-scoped so it
+      // dedupes per campaign) and continue — mirrors the dispatch never-throws
+      // isolation pattern. recordAlert is contractually non-throwing.
+      try {
+        const result = await processCampaign({
+          userId: user.id,
+          userEmail: user.email,
+          userName: user.name,
+          campaign,
+          today,
+          now,
+          dayKey,
+        });
+        summary.rowsCreated += result.created;
+        if (result.emailed) summary.emailsEnqueued += 1;
+        if (result.skippedNoInspiration) summary.skippedNoInspiration += 1;
+      } catch (err) {
+        summary.campaignsFailed += 1;
+        console.error(
+          `[ultra-script-drop] campaign ${campaign.id} failed — continuing:`,
+          err,
+        );
+        await recordAlert({
+          severity: "ERROR",
+          source: ALERT_SOURCES.WORKER_PROCESS,
+          code: ALERT_CODES.WORKER_UNHANDLED_ERROR,
+          message: `Ultra script-drop failed for campaign ${campaign.name}: ${
+            err instanceof Error ? err.message : String(err)
+          }`,
+          error: err,
+          entityType: "campaign",
+          entityId: campaign.id,
+        });
+      }
     }
   }
 

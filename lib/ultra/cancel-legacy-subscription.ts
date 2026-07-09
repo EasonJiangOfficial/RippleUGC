@@ -29,8 +29,46 @@
  *     Ultra subscription and the org's VA-warmup ADD-ON (a separate Stripe
  *     subscription, see lib/stripe.ts WARMUP_ADDON) both survive.
  */
+import type Stripe from "stripe";
 import { isRealStripeSubscriptionId } from "@/lib/plan";
 import { getStripe, isLegacyPlanPriceId } from "@/lib/stripe";
+
+/**
+ * status:"all" Stripe list semantics (SDK v20 SubscriptionListParams.status)
+ * return every status; only these can still bill. Terminal states (canceled,
+ * incomplete_expired) and never-started ones (incomplete, paused) are excluded
+ * — calling `cancel` on any of them THROWS in Stripe. Module-scoped so BOTH the
+ * direct (retrieve) path and the customer-list fallback share one allowlist.
+ */
+const CANCELABLE_STATUSES: readonly string[] = [
+  "active",
+  "past_due",
+  "trialing",
+  "unpaid",
+];
+
+/**
+ * A Stripe cancel that fails because the subscription is ALREADY canceled (a
+ * webhook / dashboard / concurrent approve beat us between retrieve/list and
+ * cancel) or no longer exists is a benign no-op, not a failure: the sub is
+ * already dead, so surfacing a "cancel it manually" ERROR alert would be a
+ * false positive. Duck-typed on Stripe's `code`/message (repo convention — see
+ * lib/stripe-customer.ts `resource_missing`) so it holds across SDK instances
+ * and unit-test mocks. Any OTHER error (outage, auth, rate-limit) is a genuine
+ * failure and must NOT be swallowed.
+ */
+function isAlreadyCanceledStripeError(err: unknown): boolean {
+  if (typeof err !== "object" || err === null) return false;
+  const code = (err as { code?: unknown }).code;
+  if (code === "resource_missing") return true;
+  const message = (err as { message?: unknown }).message;
+  return (
+    typeof message === "string" &&
+    /already[\s-]+(been[\s-]+)?canceled|no such subscription|canceled subscription/i.test(
+      message,
+    )
+  );
+}
 
 export interface CancelLegacySubscriptionInput {
   userId: string;
@@ -92,20 +130,32 @@ export async function cancelLegacyStripeSubscription(
         };
       }
 
-      // Already canceled in Stripe (e.g. the webhook or a manual dashboard
-      // cancel beat us): calling `cancel` again THROWS, which would surface a
-      // false "cancel it manually" ERROR alert for a sub that is already
-      // dead. Treat it as success and return the id so the caller's guarded
-      // cleanup clears the stale billing pointer.
-      if (subscription.status === "canceled") {
+      // Terminal / never-started stored sub (canceled, incomplete_expired,
+      // incomplete, paused): calling `cancel` again THROWS, which would surface
+      // a false "cancel it manually" ERROR alert for a sub that is already dead
+      // / not billing. Treat ANY non-cancelable status as success and return the
+      // id so the caller's guarded cleanup clears the stale billing pointer.
+      // Mirrors the fallback path's CANCELABLE_STATUSES allowlist (an
+      // async/SCA PRO checkout can persist an 'incomplete' sub id that later
+      // expires to incomplete_expired, and the webhook activatePro path does
+      // not guard on payment status).
+      if (!CANCELABLE_STATUSES.includes(subscription.status)) {
         return { ok: true, canceled: [stripeSubscriptionId] };
       }
 
       // `subscriptions.del` does not exist in stripe v20 — `cancel` with
-      // prorate:false is the proven in-repo call (lib/plan.ts:545).
-      await stripe.subscriptions.cancel(stripeSubscriptionId, {
-        prorate: false,
-      });
+      // prorate:false is the proven in-repo call (lib/plan.ts:545). TOCTOU
+      // race: retrieve showed a billable status but a concurrent
+      // webhook/dashboard cancel landed first, so `cancel` throws an
+      // already-canceled error — treat that as success, not a false failure
+      // alert. Any other error propagates to the outer catch (ok:false).
+      try {
+        await stripe.subscriptions.cancel(stripeSubscriptionId, {
+          prorate: false,
+        });
+      } catch (err) {
+        if (!isAlreadyCanceledStripeError(err)) throw err;
+      }
       return { ok: true, canceled: [stripeSubscriptionId] };
     }
 
@@ -117,36 +167,68 @@ export async function cancelLegacyStripeSubscription(
     // Ultra sub and never the VA-warmup add-on.
     if (!stripeCustomerId) return { ok: true, canceled: [] };
 
-    // status:"all" + explicit still-billable filter, NOT status:"active": a
-    // past_due / unpaid / trialing legacy sub still invoices (or will) and
-    // would survive an active-only sweep, leaving the creator double-billed.
-    // Stripe list semantics (SDK v20 SubscriptionListParams.status): "all"
-    // returns every status; we then keep exactly the states that can still
-    // bill. Terminal states (canceled, incomplete_expired) and never-started
-    // ones (incomplete, paused) are excluded — canceling a canceled sub
-    // throws.
-    const CANCELABLE_STATUSES = [
-      "active",
-      "past_due",
-      "trialing",
-      "unpaid",
-    ] as const;
-    const subs = await stripe.subscriptions.list({
-      customer: stripeCustomerId,
-      status: "all",
-      limit: 10,
-    });
-    const legacyPlanSubs = subs.data.filter(
-      (sub) =>
-        (CANCELABLE_STATUSES as readonly string[]).includes(sub.status) &&
-        isLegacyPlanPriceId(sub.items?.data?.[0]?.price?.id ?? null),
-    );
-    await Promise.all(
+    // status:"all" + explicit still-billable filter (CANCELABLE_STATUSES), NOT
+    // status:"active": a past_due / unpaid / trialing legacy sub still invoices
+    // (or will) and would survive an active-only sweep, leaving the creator
+    // double-billed.
+    //
+    // Paginate through ALL pages (explicit starting_after loop, Stripe list
+    // semantics): a single-page sweep (limit:10) silently leaves a billable
+    // legacy PRO/MAX sub on a LATER page invoicing forever. The FIRST call
+    // carries no `starting_after` (byte-identical to the prior single-page
+    // call); each subsequent page pins the last id of the previous one.
+    const legacyPlanSubs: Stripe.Subscription[] = [];
+    let startingAfter: string | undefined;
+    for (;;) {
+      const page = await stripe.subscriptions.list({
+        customer: stripeCustomerId,
+        status: "all",
+        limit: 10,
+        ...(startingAfter ? { starting_after: startingAfter } : {}),
+      });
+      for (const sub of page.data) {
+        if (
+          CANCELABLE_STATUSES.includes(sub.status) &&
+          isLegacyPlanPriceId(sub.items?.data?.[0]?.price?.id ?? null)
+        ) {
+          legacyPlanSubs.push(sub);
+        }
+      }
+      if (!page.has_more || page.data.length === 0) break;
+      startingAfter = page.data[page.data.length - 1].id;
+    }
+    // Promise.allSettled (NOT Promise.all): one cancel rejecting — e.g. a
+    // concurrent webhook already canceled that sub between list and cancel —
+    // must NOT discard the successful cancels of the sibling legacy subs (an
+    // all-or-nothing Promise.all would reject the whole batch and report a
+    // false total failure while OTHER subs were in fact canceled). An
+    // already-canceled rejection counts as canceled; only a GENUINE cancel
+    // failure flips ok:false (and even then the siblings were still canceled in
+    // Stripe — their requests were dispatched).
+    const results = await Promise.allSettled(
       legacyPlanSubs.map((sub) =>
         stripe.subscriptions.cancel(sub.id, { prorate: false }),
       ),
     );
-    return { ok: true, canceled: legacyPlanSubs.map((sub) => sub.id) };
+    const canceled: string[] = [];
+    let genuineError: unknown = null;
+    results.forEach((result, i) => {
+      const subId = legacyPlanSubs[i].id;
+      if (
+        result.status === "fulfilled" ||
+        isAlreadyCanceledStripeError(result.reason)
+      ) {
+        canceled.push(subId);
+      } else if (!genuineError) {
+        genuineError = result.reason;
+      }
+    });
+    if (genuineError) {
+      throw genuineError instanceof Error
+        ? genuineError
+        : new Error(String(genuineError));
+    }
+    return { ok: true, canceled };
   } catch (err) {
     console.error(
       `[cancelLegacyStripeSubscription] Failed for user ${userId}:`,

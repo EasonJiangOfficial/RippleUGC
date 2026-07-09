@@ -28,6 +28,7 @@ const mockTx = vi.hoisted(() => ({
   vaInvite: { findUnique: vi.fn(), updateMany: vi.fn() },
   vaAssignment: { findUnique: vi.fn(), count: vi.fn(), create: vi.fn() },
   user: { findUnique: vi.fn() },
+  brandTeamMember: { findFirst: vi.fn() },
 }));
 const mockTransaction = vi.hoisted(() => vi.fn());
 const mockPrisma = vi.hoisted(() => ({
@@ -117,6 +118,7 @@ beforeEach(() => {
   armDb(makeInvite());
   mockTx.vaAssignment.findUnique.mockResolvedValue(null);
   mockTx.vaAssignment.count.mockResolvedValue(0);
+  mockTx.brandTeamMember.findFirst.mockResolvedValue(null);
   mockTx.vaInvite.updateMany.mockResolvedValue({ count: 1 });
   mockTx.user.findUnique.mockResolvedValue({
     brandName: "Acme Brand",
@@ -294,19 +296,101 @@ describe("accept — atomic org-attach + seat provisioning (the lockout fix)", (
     expect(mockNotifyAdded).not.toHaveBeenCalled();
   });
 
-  it("self-heals a missing seat on idempotent re-accept WITHOUT re-emailing", async () => {
+  it("CROSS-ORG editor seat → fail-closed 409 BEFORE any assignment/claim; slot NOT burned, invite retryable", async () => {
+    // The invitee already holds an EDITOR seat in a DIFFERENT Ultra org. That
+    // seat is invisible to attachTeamMemberTx's same-org role-conflict check,
+    // so without the precheck the accept would mint a dual editor+VA identity
+    // and permanently lock the VA out of /va with a burned slot. Fail closed.
+    mockTx.brandTeamMember.findFirst.mockResolvedValueOnce({ role: "EDITOR" });
+    const res = await accept();
+    expect(res.status).toBe(409);
+    expect((await res.json()).error).toMatch(/editor on another Ripple team/i);
+    // Nothing consumed: the check runs BEFORE create + attach + claim.
+    expect(mockTx.vaAssignment.create).not.toHaveBeenCalled();
+    expect(mockAttach).not.toHaveBeenCalled();
+    expect(mockTx.vaInvite.updateMany).not.toHaveBeenCalled();
+    expect(mockNotifyAdded).not.toHaveBeenCalled();
+    // Queried by the confined-role set only — never a blanket membership scan.
+    expect(mockTx.brandTeamMember.findFirst).toHaveBeenCalledWith({
+      where: { userId: "va-1", role: { in: ["EDITOR", "HEAD_EDITOR"] } },
+      select: { role: true },
+    });
+  });
+
+  it("HEAD_EDITOR cross-org seat is equally fail-closed", async () => {
+    mockTx.brandTeamMember.findFirst.mockResolvedValueOnce({ role: "HEAD_EDITOR" });
+    const res = await accept();
+    expect(res.status).toBe(409);
+    expect(mockTx.vaAssignment.create).not.toHaveBeenCalled();
+    expect(mockTx.vaInvite.updateMany).not.toHaveBeenCalled();
+  });
+
+  it("a pure creator with NO editor seat still accepts (precheck is a no-op)", async () => {
+    // Negative control: the precheck must not block a legitimate first-time VA.
+    mockTx.brandTeamMember.findFirst.mockResolvedValueOnce(null);
+    const res = await accept();
+    expect(res.status).toBe(200);
+    expect(mockTx.vaAssignment.create).toHaveBeenCalledTimes(1);
+    expect(mockTx.vaInvite.updateMany).toHaveBeenCalledTimes(1);
+  });
+
+  it("self-heals a missing seat on a same-VA success path and CONSUMES the invite WITHOUT re-emailing", async () => {
     mockTx.vaAssignment.findUnique.mockResolvedValue({ vaUserId: "va-1" });
     // Seat already existed → attach reports already-member.
     mockAttach.mockResolvedValueOnce({ status: "already-member", memberId: "m1" });
     const res = await accept();
     expect(res.status).toBe(200);
     expect(mockTx.vaAssignment.create).not.toHaveBeenCalled();
-    expect(mockTx.vaInvite.updateMany).not.toHaveBeenCalled();
+    // The invite IS consumed on this success path (guarded acceptedAt claim).
+    expect(mockTx.vaInvite.updateMany).toHaveBeenCalledWith({
+      where: { id: "inv-1", acceptedAt: null },
+      data: { acceptedAt: expect.any(Date) },
+    });
     expect(mockAttach).toHaveBeenCalledWith(mockTx, {
       orgId: "brand-1",
       userId: "va-1",
       role: "VA",
     });
+    expect(mockNotifyAdded).not.toHaveBeenCalled();
+  });
+
+  it("admin pre-assigned the SAME VA before acceptance → accept consumes the invite so it stops being listed/revocable", async () => {
+    // The finding: an admin created the VaAssignment out-of-band while the
+    // invite was still PENDING. The accept previously returned success from
+    // this branch BEFORE the claim, leaving acceptedAt:null — so the invite
+    // stayed listed (GET), revocable (DELETE), and token-valid until expiry.
+    mockTx.vaAssignment.findUnique.mockResolvedValueOnce({ vaUserId: "va-1" });
+    // A NEW /va seat is minted during self-heal (assignment existed, seat did not).
+    mockAttach.mockResolvedValueOnce({ status: "added", memberId: "m2" });
+    const res = await accept();
+    expect(res.status).toBe(200);
+    expect((await res.json()).success).toBe(true);
+    // No duplicate assignment; the invite is consumed exactly once with the
+    // guarded (acceptedAt:null) claim so a redelivered accept 410s.
+    expect(mockTx.vaAssignment.create).not.toHaveBeenCalled();
+    expect(mockTx.vaInvite.updateMany).toHaveBeenCalledTimes(1);
+    expect(mockTx.vaInvite.updateMany).toHaveBeenCalledWith({
+      where: { id: "inv-1", acceptedAt: null },
+      data: { acceptedAt: expect.any(Date) },
+    });
+    // A genuinely new seat → the added-email fires once.
+    expect(mockNotifyAdded).toHaveBeenCalledTimes(1);
+  });
+
+  it("same-VA success path still fails closed 409 BEFORE the claim on a different-role seat (409-before-consume preserved)", async () => {
+    // Ordering pin: the role-conflict 409 must precede the new acceptedAt claim,
+    // so a MANAGER-seat holder does not get the invite silently consumed.
+    mockTx.vaAssignment.findUnique.mockResolvedValueOnce({ vaUserId: "va-1" });
+    mockAttach.mockResolvedValueOnce({
+      status: "role-conflict",
+      memberId: "m1",
+      existingRole: "MANAGER",
+    });
+    const res = await accept();
+    expect(res.status).toBe(409);
+    expect((await res.json()).error).toMatch(/different staff role \(MANAGER\)/i);
+    // Claim never ran — the invite stays retryable once the seat is resolved.
+    expect(mockTx.vaInvite.updateMany).not.toHaveBeenCalled();
     expect(mockNotifyAdded).not.toHaveBeenCalled();
   });
 });
@@ -371,12 +455,13 @@ describe("accept — realistic negatives, each proving nothing was consumed", ()
     expectNothingConsumed();
   });
 
-  it("is idempotent for the SAME VA re-accepting (200, but no new assignment/consume)", async () => {
+  it("SAME VA success path: 200 with no new assignment, but the invite IS consumed", async () => {
     mockTx.vaAssignment.findUnique.mockResolvedValue({ vaUserId: "va-1" });
     const res = await accept();
     expect(res.status).toBe(200);
     expect(mockTx.vaAssignment.create).not.toHaveBeenCalled();
-    expect(mockTx.vaInvite.updateMany).not.toHaveBeenCalled();
+    // Consumes the invite so it can't be re-listed / revoked after acceptance.
+    expect(mockTx.vaInvite.updateMany).toHaveBeenCalledTimes(1);
   });
 
   it("409s at the 3-creator VA cap", async () => {

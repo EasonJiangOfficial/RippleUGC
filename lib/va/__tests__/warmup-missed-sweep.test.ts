@@ -15,12 +15,25 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 
 type Status = "PENDING" | "DONE" | "MISSED";
 
+/** ScheduledPost.status values relevant to the sweep's relation filter. */
+type PostStatus =
+  | "PENDING_APPROVAL"
+  | "SCHEDULED"
+  | "PUBLISHING"
+  | "PUBLISHED"
+  | "PARTIALLY_PUBLISHED"
+  | "FAILED"
+  | "CANCELLED"
+  | "REJECTED";
+
 interface Row {
   id: string;
   status: Status;
   claimedAt: Date | null;
   completedAt: Date | null;
   windowEnd: Date;
+  /** The to-one ScheduledPost relation. Every real task HAS one (required FK). */
+  scheduledPost?: { status: PostStatus };
 }
 
 const state = vi.hoisted(() => ({ rows: [] as Row[] }));
@@ -32,6 +45,29 @@ const state = vi.hoisted(() => ({ rows: [] as Row[] }));
  */
 function matches(row: Row, where: Record<string, unknown>): boolean {
   for (const [key, cond] of Object.entries(where)) {
+    // Relation filter: `scheduledPost: { status: { notIn: [...] } }`. A to-one
+    // relation filter is an INNER JOIN constraint — a row survives only if its
+    // related ScheduledPost also satisfies the sub-where. Every real task has a
+    // required FK to a post; a row that omits it here defaults to a normal
+    // publishable post (SCHEDULED) so pre-existing fixtures behave unchanged.
+    if (key === "scheduledPost") {
+      const rel = row.scheduledPost ?? { status: "SCHEDULED" as PostStatus };
+      const sub = cond as Record<string, unknown>;
+      for (const [rk, rc] of Object.entries(sub)) {
+        const rv = (rel as unknown as Record<string, unknown>)[rk];
+        if (
+          typeof rc === "object" &&
+          rc !== null &&
+          "notIn" in (rc as Record<string, unknown>)
+        ) {
+          const excluded = (rc as { notIn: unknown[] }).notIn;
+          if (excluded.includes(rv)) return false;
+          continue;
+        }
+        if (rv !== rc) return false;
+      }
+      continue;
+    }
     const value = (row as unknown as Record<string, unknown>)[key];
     if (cond === null) {
       // `claimedAt: null` → column IS NULL
@@ -286,6 +322,82 @@ describe("markMissedWarmupTasks — mixed table, exact selectivity", () => {
     expect(call.data).toEqual({ status: "MISSED" });
     expect(call.where).toMatchObject({ status: "PENDING", claimedAt: null });
     expect(call.where.windowEnd).toHaveProperty("lt");
+    // The relation filter that excludes non-publishing posts is present.
+    expect(call.where.scheduledPost).toEqual({
+      status: { notIn: ["CANCELLED", "REJECTED", "FAILED"] },
+    });
+  });
+});
+
+describe("markMissedWarmupTasks — excludes tasks whose post will never publish", () => {
+  const closedPending = (id: string, status: PostStatus): Row => ({
+    id,
+    status: "PENDING",
+    claimedAt: null,
+    completedAt: null,
+    windowEnd: t(-5 * MIN), // window closed 5 min ago
+    scheduledPost: { status },
+  });
+
+  it("does NOT mark a closed/unclaimed task whose post is CANCELLED (no false MISSED)", async () => {
+    state.rows = [closedPending("cancelled", "CANCELLED")];
+    const res = await markMissedWarmupTasks(NOW);
+    // The post was cancelled — its warmup window closing is not a silent miss.
+    expect(res).toEqual({ missed: 0 });
+    expect(statusOf("cancelled")).toBe("PENDING");
+  });
+
+  it("does NOT mark a task whose post is REJECTED", async () => {
+    state.rows = [closedPending("rejected", "REJECTED")];
+    const res = await markMissedWarmupTasks(NOW);
+    expect(res).toEqual({ missed: 0 });
+    expect(statusOf("rejected")).toBe("PENDING");
+  });
+
+  it("does NOT mark a task whose post is FAILED", async () => {
+    state.rows = [closedPending("failed", "FAILED")];
+    const res = await markMissedWarmupTasks(NOW);
+    expect(res).toEqual({ missed: 0 });
+    expect(statusOf("failed")).toBe("PENDING");
+  });
+
+  it("DOES mark a task whose post is still SCHEDULED (a genuine silent miss)", async () => {
+    state.rows = [closedPending("scheduled", "SCHEDULED")];
+    const res = await markMissedWarmupTasks(NOW);
+    expect(res).toEqual({ missed: 1 });
+    expect(statusOf("scheduled")).toBe("MISSED");
+  });
+
+  it("DOES mark tasks for PUBLISHING / PUBLISHED / PARTIALLY_PUBLISHED / PENDING_APPROVAL posts", async () => {
+    state.rows = [
+      closedPending("publishing", "PUBLISHING"),
+      closedPending("published", "PUBLISHED"),
+      closedPending("partial", "PARTIALLY_PUBLISHED"),
+      closedPending("pending_approval", "PENDING_APPROVAL"),
+    ];
+    const res = await markMissedWarmupTasks(NOW);
+    expect(res).toEqual({ missed: 4 });
+    expect(statusOf("publishing")).toBe("MISSED");
+    expect(statusOf("published")).toBe("MISSED");
+    expect(statusOf("partial")).toBe("MISSED");
+    expect(statusOf("pending_approval")).toBe("MISSED");
+  });
+
+  it("in a mixed table marks EXACTLY the publishable-post rows and skips the dead-post ones", async () => {
+    state.rows = [
+      closedPending("live_a", "SCHEDULED"),
+      closedPending("dead_cancel", "CANCELLED"),
+      closedPending("live_b", "PUBLISHED"),
+      closedPending("dead_reject", "REJECTED"),
+      closedPending("dead_fail", "FAILED"),
+    ];
+    const res = await markMissedWarmupTasks(NOW);
+    expect(res).toEqual({ missed: 2 });
+    expect(statusOf("live_a")).toBe("MISSED");
+    expect(statusOf("live_b")).toBe("MISSED");
+    expect(statusOf("dead_cancel")).toBe("PENDING");
+    expect(statusOf("dead_reject")).toBe("PENDING");
+    expect(statusOf("dead_fail")).toBe("PENDING");
   });
 });
 

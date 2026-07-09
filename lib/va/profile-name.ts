@@ -44,16 +44,27 @@ function sanitizeSegment(raw: string | null | undefined, fallback: string): stri
 }
 
 /**
- * Return the name only if it's a usable {Student} segment. A blank/whitespace
- * name or an email-shaped one (`alex@example.com`, which would leak the
- * local-part as `Alexexamplecom-...`) is treated as MISSING so the @handle
- * fallback wins (Codex MEDIUM).
+ * Return the name only if it's a usable {Student} segment. Treated as MISSING
+ * (so the @handle fallback wins) when the name is:
+ *   - blank/whitespace, or
+ *   - email-shaped (`alex@example.com`, which would leak the local-part as
+ *     `Alexexamplecom-...`), or
+ *   - non-Latin / punctuation-only such that it does NOT SURVIVE segment
+ *     sanitization (e.g. `王伟`, `محمد`, `!!!`) — those strip to an empty
+ *     token and would otherwise silently collapse to the shared `Student`
+ *     fallback, colliding two distinct creators onto one profile label and
+ *     discarding a perfectly-usable ASCII @handle (Codex MEDIUM + refuter 1.2).
  */
 function usableName(raw: string | null | undefined): string | undefined {
   if (typeof raw !== "string") return undefined;
   const trimmed = raw.trim();
   if (trimmed.length === 0) return undefined;
   if (trimmed.includes("@")) return undefined;
+  // Mirror sanitizeSegment's reduction: a name that yields no ASCII
+  // alphanumerics after taking the first token + stripping non-[a-zA-Z0-9]
+  // is unusable — fall through to the @handle rather than to `Student`.
+  const firstToken = trimmed.split(/\s+/)[0] ?? "";
+  if (firstToken.replace(/[^a-zA-Z0-9]/g, "").length === 0) return undefined;
   return raw;
 }
 

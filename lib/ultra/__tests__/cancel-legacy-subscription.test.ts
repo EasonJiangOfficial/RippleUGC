@@ -190,6 +190,73 @@ describe("cancelLegacyStripeSubscription — direct path (retrieve + verify)", (
     expect(result.ok).toBe(false);
     expect(cancelMock).not.toHaveBeenCalled();
   });
+
+  it("INCOMPLETE_EXPIRED stored sub → success WITHOUT a cancel call (terminal, canceling would throw) — round-4 [3.2]", async () => {
+    // An async/SCA PRO checkout can persist an 'incomplete' sub id that later
+    // expires. cancel() on incomplete_expired THROWS in Stripe → the direct
+    // path must short-circuit like 'canceled', NOT fall to the ok:false catch
+    // that fires a false "cancel it manually" alert for a dead sub.
+    retrieveMock.mockResolvedValue(
+      sub("sub_legacy", "price_pro", "cus_1", "incomplete_expired"),
+    );
+
+    const result = await cancelLegacyStripeSubscription({
+      userId: "u1",
+      stripeCustomerId: "cus_1",
+      stripeSubscriptionId: "sub_legacy",
+    });
+
+    expect(result).toEqual({ ok: true, canceled: ["sub_legacy"] });
+    expect(cancelMock).not.toHaveBeenCalled();
+  });
+
+  it.each(["incomplete", "paused"])(
+    "non-billable stored status %s → success without cancel (mirrors fallback allowlist)",
+    async (status) => {
+      retrieveMock.mockResolvedValue(
+        sub("sub_legacy", "price_pro", "cus_1", status),
+      );
+      const result = await cancelLegacyStripeSubscription({
+        userId: "u1",
+        stripeCustomerId: "cus_1",
+        stripeSubscriptionId: "sub_legacy",
+      });
+      expect(result).toEqual({ ok: true, canceled: ["sub_legacy"] });
+      expect(cancelMock).not.toHaveBeenCalled();
+    },
+  );
+
+  it("TOCTOU race: retrieve shows ACTIVE but cancel throws already-canceled → success, NOT a false failure — round-4 [3.2]", async () => {
+    // A concurrent webhook/dashboard cancel landed between retrieve and cancel.
+    retrieveMock.mockResolvedValue(sub("sub_legacy", "price_pro", "cus_1", "active"));
+    cancelMock.mockRejectedValue(
+      Object.assign(new Error("No such subscription: sub_legacy"), {
+        code: "resource_missing",
+      }),
+    );
+
+    const result = await cancelLegacyStripeSubscription({
+      userId: "u1",
+      stripeCustomerId: "cus_1",
+      stripeSubscriptionId: "sub_legacy",
+    });
+
+    expect(result).toEqual({ ok: true, canceled: ["sub_legacy"] });
+    expect(cancelMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("a GENUINE cancel failure on an active sub still surfaces ok:false (not swallowed as a race)", async () => {
+    retrieveMock.mockResolvedValue(sub("sub_legacy", "price_pro", "cus_1", "active"));
+    cancelMock.mockRejectedValue(new Error("Stripe API is unreachable"));
+
+    const result = await cancelLegacyStripeSubscription({
+      userId: "u1",
+      stripeCustomerId: "cus_1",
+      stripeSubscriptionId: "sub_legacy",
+    });
+
+    expect(result).toEqual({ ok: false, error: "Stripe API is unreachable" });
+  });
 });
 
 describe("cancelLegacyStripeSubscription — fallback path (customer list)", () => {
@@ -312,6 +379,62 @@ describe("cancelLegacyStripeSubscription — fallback path (customer list)", () 
     expect(cancelMock).not.toHaveBeenCalled();
   });
 
+  it("one legacy sub already-canceled mid-sweep (race) → the OTHER is still canceled, ok:true both ids — round-4 [3.4]", async () => {
+    // Promise.allSettled, not Promise.all: a concurrent webhook canceling one
+    // sub between list and cancel must NOT discard the sibling's real cancel.
+    listMock.mockResolvedValue({
+      data: [
+        sub("sub_pro", "price_pro"),
+        sub("sub_max", "price_max_monthly"),
+      ],
+    });
+    cancelMock.mockImplementation(async (id: string) => {
+      if (id === "sub_pro") {
+        throw Object.assign(new Error("subscription already canceled"), {
+          code: "resource_missing",
+        });
+      }
+      return {};
+    });
+
+    const result = await cancelLegacyStripeSubscription({
+      userId: "u1",
+      stripeCustomerId: "cus_1",
+      stripeSubscriptionId: null,
+    });
+
+    expect(result.ok).toBe(true);
+    if (result.ok) expect(result.canceled.sort()).toEqual(["sub_max", "sub_pro"]);
+    // BOTH cancels were dispatched (all-or-nothing would have skipped none, but
+    // Promise.all would have rejected the batch and returned ok:false).
+    expect(cancelMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("a GENUINE cancel failure in the sweep → ok:false, but the sibling was still dispatched — round-4 [3.4]", async () => {
+    listMock.mockResolvedValue({
+      data: [
+        sub("sub_pro", "price_pro"),
+        sub("sub_max", "price_max_monthly"),
+      ],
+    });
+    cancelMock.mockImplementation(async (id: string) => {
+      if (id === "sub_pro") throw new Error("Stripe API is unreachable");
+      return {};
+    });
+
+    const result = await cancelLegacyStripeSubscription({
+      userId: "u1",
+      stripeCustomerId: "cus_1",
+      stripeSubscriptionId: null,
+    });
+
+    expect(result).toEqual({ ok: false, error: "Stripe API is unreachable" });
+    // allSettled dispatched BOTH before surfacing the failure — the live sibling
+    // (sub_max) cancel actually happened in Stripe, no double-billing left.
+    expect(cancelMock).toHaveBeenCalledTimes(2);
+    expect(cancelMock).toHaveBeenCalledWith("sub_max", { prorate: false });
+  });
+
   it("no sub id and no customer id → nothing to cancel, no Stripe calls at all", async () => {
     const result = await cancelLegacyStripeSubscription({
       userId: "u1",
@@ -323,6 +446,73 @@ describe("cancelLegacyStripeSubscription — fallback path (customer list)", () 
     expect(cancelMock).not.toHaveBeenCalled();
     expect(listMock).not.toHaveBeenCalled();
     expect(retrieveMock).not.toHaveBeenCalled();
+  });
+
+  it("PAGINATES all pages — a billable legacy sub on a LATER page is still canceled (round-fix)", async () => {
+    // Page 1 is has_more:true and carries ONLY non-legacy subs (Ultra + warmup).
+    // A single-page sweep (the pre-fix limit:10 with no starting_after) would
+    // return canceled:[] and leave the page-2 legacy PRO sub invoicing forever.
+    listMock
+      .mockResolvedValueOnce({
+        data: [
+          sub("sub_ultra", "price_ultra"),
+          sub("sub_warmup", "price_warmup"),
+        ],
+        has_more: true,
+      })
+      .mockResolvedValueOnce({
+        data: [sub("sub_late_pro", "price_pro_monthly")],
+        has_more: false,
+      });
+    cancelMock.mockResolvedValue({});
+
+    const result = await cancelLegacyStripeSubscription({
+      userId: "u1",
+      stripeCustomerId: "cus_1",
+      stripeSubscriptionId: null,
+    });
+
+    expect(result).toEqual({ ok: true, canceled: ["sub_late_pro"] });
+    // Two list calls: the FIRST carries no starting_after; the SECOND pins the
+    // last id of page 1.
+    expect(listMock).toHaveBeenCalledTimes(2);
+    expect(listMock).toHaveBeenNthCalledWith(1, {
+      customer: "cus_1",
+      status: "all",
+      limit: 10,
+    });
+    expect(listMock).toHaveBeenNthCalledWith(2, {
+      customer: "cus_1",
+      status: "all",
+      limit: 10,
+      starting_after: "sub_warmup",
+    });
+    expect(cancelMock).toHaveBeenCalledExactlyOnceWith("sub_late_pro", {
+      prorate: false,
+    });
+  });
+
+  it("stops paginating when has_more is false — a single page makes exactly ONE list call (no starting_after)", async () => {
+    // Regression pin for the first-call args: the loop must not append
+    // starting_after on the first page, and must not loop past has_more:false.
+    listMock.mockResolvedValue({
+      data: [sub("sub_plan", "price_pro")],
+      has_more: false,
+    });
+    cancelMock.mockResolvedValue({});
+
+    const result = await cancelLegacyStripeSubscription({
+      userId: "u1",
+      stripeCustomerId: "cus_1",
+      stripeSubscriptionId: null,
+    });
+
+    expect(result).toEqual({ ok: true, canceled: ["sub_plan"] });
+    expect(listMock).toHaveBeenCalledExactlyOnceWith({
+      customer: "cus_1",
+      status: "all",
+      limit: 10,
+    });
   });
 });
 

@@ -168,6 +168,37 @@ export async function PATCH(
           },
         });
       }
+
+      // FOUND-NOTHING is not silent success: an approvee who has a real Stripe
+      // customer AND whose PRE-approval plan was a paying tier (PRO/MAX) but for
+      // whom the (now-paginated) legacy cancel found NO sub to cancel is a
+      // billing anomaly (an orphaned paid plan with no live Stripe sub, or one
+      // the allowlist refused) worth an admin glance — a WARN, not an error.
+      // Excluded (no false positives): FREE approvees, and OPERATOR-granted
+      // PRO/MAX with NO stripeCustomerId (never billed through Stripe, so
+      // nothing to cancel is expected). Entity-scoped per creator so it dedupes.
+      // Pairs with the cancel-helper's paginated fallback: a billable legacy sub
+      // can no longer hide on a later list page.
+      if (
+        cancelResult.canceled.length === 0 &&
+        stripeCustomerId !== null &&
+        (application.user.plan === "PRO" || application.user.plan === "MAX")
+      ) {
+        await recordAlert({
+          severity: "WARN",
+          source: ALERT_SOURCES.API_ADMIN_ULTRA_APPROVE,
+          code: ALERT_CODES.ULTRA_LEGACY_SUB_CANCEL_FAILED,
+          message: `Ultra approve for user ${application.userId}: no legacy Stripe subscription was found to cancel despite a prior ${application.user.plan} plan — verify no orphaned billing remains`,
+          entityType: "user",
+          entityId: application.userId,
+          context: {
+            userId: application.userId,
+            priorPlan: application.user.plan,
+            customerId: stripeCustomerId,
+            subscriptionId: stripeSubscriptionId,
+          },
+        });
+      }
     } else {
       // Approval stands (plan already ULTRA) — billing cleanup is manual.
       // recordAlert + notifyAdminsInApp both never throw by contract.
@@ -200,13 +231,40 @@ export async function PATCH(
     }
   }
 
-  await sendUltraApplicationEmail({
-    userId: application.userId,
-    to: application.user.email,
-    creatorName: application.user.name,
-    decision: status,
-    reviewedAt,
-  });
+  // Decision email is a POST-decision best-effort side effect: the decision has
+  // already committed (the updateMany claim above), so an email/outbox failure
+  // must NEVER turn a committed approval into a 500. A 500 here would tell the
+  // admin the action failed, yet a re-PATCH matches 0 pre-decision rows →
+  // 409 "already decided" with NO email re-sent and NO outbox row for the
+  // drainer to retry, silently dropping the notice AND (on approve) leaving the
+  // legacy-sub cancel already done. Mirror the never-fatal cancel-failure
+  // branch: alert best-effort (recordAlert never throws) and still return 200.
+  try {
+    await sendUltraApplicationEmail({
+      userId: application.userId,
+      to: application.user.email,
+      creatorName: application.user.name,
+      decision: status,
+      reviewedAt,
+    });
+  } catch (emailError) {
+    await recordAlert({
+      severity: "ERROR",
+      source: ALERT_SOURCES.API_ADMIN_ULTRA_APPROVE,
+      code: ALERT_CODES.EMAIL_DELIVERY_FAILED,
+      message: `Ultra ${status} decision email for user ${application.userId} failed to enqueue — the decision stands; notify the creator manually`,
+      entityType: "user",
+      entityId: application.userId,
+      context: {
+        userId: application.userId,
+        decision: status,
+        error:
+          emailError instanceof Error
+            ? emailError.message
+            : String(emailError),
+      },
+    });
+  }
 
   return NextResponse.json({ ok: true, status });
 }

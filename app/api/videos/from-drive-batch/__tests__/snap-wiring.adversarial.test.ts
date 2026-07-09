@@ -1,23 +1,40 @@
 /**
  * app/api/videos/from-drive-batch/__tests__/snap-wiring.adversarial.test.ts
  *
- * Inc 5b merge-gate — the REAL batch route's snap WIRING (snap LOGIC is covered
- * by lib/ultra/__tests__/snap-schedule*.test.ts). Drives POST end-to-end with a
- * controllable `@/lib/ultra/snap-schedule` to prove:
+ * Inc 5b/9 merge-gate — the REAL batch route's snap+create WIRING (the locked
+ * snap LOGIC is covered by lib/ultra/__tests__/snap-schedule*.test.ts). Drives
+ * POST end-to-end with a controllable `@/lib/ultra/snap-schedule` to prove:
  *   - non-managed rows persist scheduledAt BYTE-IDENTICAL to new Date(scheduledAt)
- *     — millisecond precision, never touched;
+ *     — millisecond precision, never touched, createManagedUltraPost NOT called;
  *   - a managed row whose grid is exhausted yields a PER-FILE error result (the
- *     batch route never returns a top-level 409), and OTHER files in the same
- *     batch are still processed;
- *   - a managed row that snaps persists the SNAPPED slot, not the client time;
+ *     batch route never returns a top-level 409), OTHER files still process, AND
+ *     the already-uploaded Video is undone (row + storage) so a retry works;
+ *   - a managed row that snaps persists the SNAPPED slot (from the locked helper),
+ *     not the client time, and mints the PRE/POST warmup tasks (S.gap0);
  *   - the gate is fed the loaded planUser + the per-file campaign.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { NextRequest } from "next/server";
 
+const store = vi.hoisted(() => ({ posts: [] as Array<Record<string, unknown>>, seq: 0 }));
+
+// Shared create impl — used by BOTH the plain (non-managed) prisma.scheduledPost
+// .create AND the managed createManagedUltraPost mock's createPost callback.
+const txStub = vi.hoisted(() => ({
+  scheduledPost: {
+    create: async ({ data }: { data: Record<string, unknown> }) => {
+      const id = `post-${++store.seq}`;
+      const rec = { id, ...data };
+      store.posts.push(rec);
+      return rec;
+    },
+    update: async () => ({}),
+  },
+}));
+
 const db = vi.hoisted(() => ({
-  scheduledPost: { create: vi.fn(), update: vi.fn() },
-  video: { create: vi.fn() },
+  scheduledPost: txStub.scheduledPost,
+  video: { create: vi.fn(), delete: vi.fn() },
   connectedAccount: { findMany: vi.fn() },
   campaign: { findFirst: vi.fn() },
   user: { findUnique: vi.fn() },
@@ -35,9 +52,12 @@ const snapMocks = vi.hoisted(() => ({
       campaign.brand?.orgType != null &&
       campaign.brand.orgType !== "COMMUNITY",
   ),
-  snapUltraScheduledAt: vi.fn(),
+  createManagedUltraPost: vi.fn(),
 }));
 vi.mock("@/lib/ultra/snap-schedule", () => snapMocks);
+
+const mintMock = vi.hoisted(() => vi.fn(async () => {}));
+vi.mock("@/lib/ultra/dispatch-effects", () => ({ mintWarmupTasks: mintMock }));
 
 const planMocks = vi.hoisted(() => ({
   requireProUser: vi.fn(),
@@ -130,6 +150,8 @@ function batchReq(files: Array<Record<string, unknown>>): NextRequest {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  store.posts.length = 0;
+  store.seq = 0;
   planMocks.requireProUser.mockResolvedValue({ userId: USER_ID, error: null });
   planMocks.canCreatePost.mockResolvedValue({ allowed: true });
   planMocks.incrementPostUsage.mockResolvedValue(undefined);
@@ -142,21 +164,14 @@ beforeEach(() => {
     where.id === "camp-brand" ? BRAND_CAMPAIGN : where.id === "camp-own" ? OWN_CAMPAIGN : null,
   );
   db.video.create.mockResolvedValue({ id: "vid-x" });
-  db.scheduledPost.create.mockImplementation(async ({ data }: { data: { scheduledAt: Date } }) => ({
-    id: "post-x",
-    userId: USER_ID,
-    scheduledAt: data.scheduledAt,
-    status: "SCHEDULED",
-    videoId: "vid-x",
-  }));
-  db.scheduledPost.update.mockResolvedValue({ id: "post-x" });
+  db.video.delete.mockResolvedValue({ id: "vid-x" });
   storageMocks.uploadBuffer.mockResolvedValue(undefined);
   storageMocks.deleteStorageObject.mockResolvedValue(undefined);
   queueMocks.postQueueAdd.mockResolvedValue(undefined);
   queueMocks.enqueuePostReminder.mockResolvedValue(undefined);
   warmupMock.mockResolvedValue(undefined);
-  // Default: no snap needed (overridden per test).
-  snapMocks.snapUltraScheduledAt.mockResolvedValue({ conflict: true });
+  // Default: managed rows conflict (overridden per test).
+  snapMocks.createManagedUltraPost.mockResolvedValue({ conflict: true });
   vi.stubGlobal("fetch", vi.fn().mockResolvedValue(driveResponse(fakeMp4())));
 });
 
@@ -180,17 +195,19 @@ describe("from-drive-batch snap wiring", () => {
 
     expect(res.status).toBe(200);
     expect(json.results[0].status).toBe("success");
-    // The snap was NEVER invoked for a non-managed row.
-    expect(snapMocks.snapUltraScheduledAt).not.toHaveBeenCalled();
+    // The locked create helper was NEVER invoked for a non-managed row.
+    expect(snapMocks.createManagedUltraPost).not.toHaveBeenCalled();
     // scheduledAt is byte-identical to new Date(iso) — millisecond field intact.
-    expect(db.scheduledPost.create).toHaveBeenCalledTimes(1);
-    const created = db.scheduledPost.create.mock.calls[0][0].data as { scheduledAt: Date };
-    expect(created.scheduledAt.getTime()).toBe(new Date(iso).getTime());
-    expect(created.scheduledAt.getMilliseconds()).toBe(789);
+    expect(store.posts).toHaveLength(1);
+    const created = store.posts[0].scheduledAt as Date;
+    expect(created.getTime()).toBe(new Date(iso).getTime());
+    expect(created.getMilliseconds()).toBe(789);
+    // Non-managed rows never mint VA warmup tasks.
+    expect(mintMock).not.toHaveBeenCalled();
   });
 
-  it("MANAGED grid exhausted → PER-FILE error (no top-level 409) AND other files still processed", async () => {
-    snapMocks.snapUltraScheduledAt.mockResolvedValue({ conflict: true });
+  it("MANAGED grid exhausted → PER-FILE error (no top-level 409), other files processed, uploaded Video undone", async () => {
+    snapMocks.createManagedUltraPost.mockResolvedValue({ conflict: true });
     const ownIso = futureIsoWithMs("123");
 
     const res = await POST(
@@ -218,14 +235,15 @@ describe("from-drive-batch snap wiring", () => {
 
     // Exactly ONE post created (the own file); the conflicted brand file created
     // no ScheduledPost and consumed no plan usage.
-    expect(db.scheduledPost.create).toHaveBeenCalledTimes(1);
-    const created = db.scheduledPost.create.mock.calls[0][0].data as {
-      campaignId: string;
-      scheduledAt: Date;
-    };
-    expect(created.campaignId).toBe("camp-own");
-    expect(created.scheduledAt.getTime()).toBe(new Date(ownIso).getTime());
+    expect(store.posts).toHaveLength(1);
+    expect(store.posts[0].campaignId).toBe("camp-own");
+    expect((store.posts[0].scheduledAt as Date).getTime()).toBe(new Date(ownIso).getTime());
     expect(planMocks.incrementPostUsage).toHaveBeenCalledTimes(1);
+
+    // The conflicted brand file's already-uploaded Video is UNDONE (row +
+    // storage) so the same Drive file can be re-imported after resume.
+    expect(db.video.delete).toHaveBeenCalledTimes(1);
+    expect(storageMocks.deleteStorageObject).toHaveBeenCalledTimes(1);
 
     // The gate saw the loaded planUser + the per-file campaign.
     expect(snapMocks.isVaGridManaged).toHaveBeenCalledWith(
@@ -234,10 +252,25 @@ describe("from-drive-batch snap wiring", () => {
     );
   });
 
-  it("MANAGED + snap success persists the SNAPPED slot, not the client time", async () => {
+  it("MANAGED + snap success persists the SNAPPED slot (not the client time) and mints warmup tasks", async () => {
     const requestedIso = futureIsoWithMs("456");
     const snappedSlot = new Date(Date.now() + 3 * 60 * 60 * 1000); // 3h out, distinct
-    snapMocks.snapUltraScheduledAt.mockResolvedValue({ slot: snappedSlot });
+    snapMocks.createManagedUltraPost.mockImplementation(
+      async (args: {
+        requestedAt: Date;
+        createPost: (tx: unknown, slot: Date) => Promise<Record<string, unknown>>;
+      }) => {
+        const post = await args.createPost(txStub, snappedSlot);
+        return {
+          ok: true,
+          post,
+          slot: snappedSlot,
+          vaUserId: "va-1",
+          warmupPreMin: 10,
+          warmupPostMin: 5,
+        };
+      },
+    );
 
     const res = await POST(
       batchReq([file({ filename: "brand.mp4", campaignId: "camp-brand", scheduledAt: requestedIso })]),
@@ -245,20 +278,32 @@ describe("from-drive-batch snap wiring", () => {
     const json = (await res.json()) as { results: Array<{ status: string }> };
     expect(json.results[0].status).toBe("success");
 
-    // The snap was called with the requested time, and the SNAPPED slot was
+    // The helper was called with the requested time, and the SNAPPED slot was
     // persisted — the raw client time must NOT survive for a managed row.
-    expect(snapMocks.snapUltraScheduledAt).toHaveBeenCalledTimes(1);
-    const snapArg = snapMocks.snapUltraScheduledAt.mock.calls[0][0] as {
+    expect(snapMocks.createManagedUltraPost).toHaveBeenCalledTimes(1);
+    const managedArg = snapMocks.createManagedUltraPost.mock.calls[0][0] as {
       campaignId: string;
       creatorUserId: string;
       requestedAt: Date;
     };
-    expect(snapArg.campaignId).toBe("camp-brand");
-    expect(snapArg.creatorUserId).toBe(USER_ID);
-    expect(snapArg.requestedAt.getTime()).toBe(new Date(requestedIso).getTime());
+    expect(managedArg.campaignId).toBe("camp-brand");
+    expect(managedArg.creatorUserId).toBe(USER_ID);
+    expect(managedArg.requestedAt.getTime()).toBe(new Date(requestedIso).getTime());
 
-    const created = db.scheduledPost.create.mock.calls[0][0].data as { scheduledAt: Date };
-    expect(created.scheduledAt.getTime()).toBe(snappedSlot.getTime());
-    expect(created.scheduledAt.getTime()).not.toBe(new Date(requestedIso).getTime());
+    expect((store.posts[0].scheduledAt as Date).getTime()).toBe(snappedSlot.getTime());
+    expect((store.posts[0].scheduledAt as Date).getTime()).not.toBe(new Date(requestedIso).getTime());
+
+    // S.gap0: a VA-grid-managed NON-approval import mints PRE/POST warmup tasks
+    // anchored to the SNAPPED slot, owned by the resolved VA.
+    expect(mintMock).toHaveBeenCalledTimes(1);
+    const [, vaUserId, slotArg, mins] = mintMock.mock.calls[0] as unknown as [
+      string,
+      string,
+      Date,
+      { warmupPreMin: number; warmupPostMin: number },
+    ];
+    expect(vaUserId).toBe("va-1");
+    expect(slotArg.getTime()).toBe(snappedSlot.getTime());
+    expect(mins).toEqual({ warmupPreMin: 10, warmupPostMin: 5 });
   });
 });

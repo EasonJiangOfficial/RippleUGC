@@ -153,7 +153,7 @@ describe("replayed activation events for the canceled legacy sub keep ULTRA", ()
     expect(mockUserUpdateMany).not.toHaveBeenCalled();
   });
 
-  it("checkout.session.completed replay keeps ULTRA even when the price maps to MAX", async () => {
+  it("checkout.session.completed REPLAY (approval-canceled sub) keeps ULTRA even when the price maps to MAX", async () => {
     mockConstructEvent.mockReturnValue({
       id: "evt_replay_checkout",
       type: "checkout.session.completed",
@@ -165,8 +165,14 @@ describe("replayed activation events for the canceled legacy sub keep ULTRA", ()
         },
       },
     });
+    // A redelivered completed-Checkout retrieves the sub the approval already
+    // canceled → status "canceled" (inert). The double-billing guard only acts
+    // on a still-BILLABLE sub, so this falls through to the preserveUltra
+    // re-stamp exactly as before. The LIVE double-billing case is pinned in
+    // ultra-double-billing.test.ts.
     mockSubRetrieve.mockResolvedValue({
       ...legacySub,
+      status: "canceled",
       items: { data: [{ price: { id: "price_max_monthly" } }] },
     });
     mockPlanForPriceId.mockReturnValue("MAX");

@@ -37,6 +37,8 @@ interface PostRow {
   userId: string;
   campaignId: string;
   videoId: string | null;
+  creativePhase: string;
+  editorState: string;
   user: unknown;
   campaign: unknown;
 }
@@ -113,6 +115,7 @@ vi.mock("@/lib/redis-pubsub", () => ({
 }));
 vi.mock("@/lib/ultra/schedule-context", () => ({
   loadUltraScheduleContext: (...a: unknown[]) => h.loadUltraScheduleContext(...a),
+  acquireVaSlotLockForCreator: async () => {},
 }));
 vi.mock("@/lib/ultra/dispatch-effects", () => ({
   mintWarmupTasks: (...a: unknown[]) => h.mintWarmupTasks(...a),
@@ -163,6 +166,8 @@ function seedHeldPost(): void {
     userId: CREATOR_ID,
     campaignId: CAMPAIGN_ID,
     videoId: "vid-1",
+    creativePhase: "FEEDBACK",
+    editorState: "DONE",
     user: { plan: "ULTRA", trialEndsAt: null, stripeSubscriptionId: null, trialDecisionMade: true },
     campaign: { brandId: "brand-1", brand: { orgType: "BRAND" } },
   } satisfies PostRow;

@@ -323,7 +323,14 @@ function seedRoster() {
 
 function seedHeldPost(
   id: string,
-  opts: { user?: any; campaign?: any; videoId?: string | null; scheduledAt?: Date } = {},
+  opts: {
+    user?: any;
+    campaign?: any;
+    videoId?: string | null;
+    scheduledAt?: Date;
+    creativePhase?: string;
+    editorState?: string;
+  } = {},
 ) {
   const scheduledAt = opts.scheduledAt ?? new Date(NOW.getTime() + 60 * MS_MIN);
   store.posts.set(id, {
@@ -336,6 +343,10 @@ function seedHeldPost(
     publishJobId: null,
     rejectionReason: null,
     vaDecidedAt: null,
+    // Brand-ready footage (editor finished) so the Inc 9 dispatch footage guard
+    // passes — a mid-revision post (EDITING/NOT_STARTED) is refused as not-ready.
+    creativePhase: opts.creativePhase ?? "FEEDBACK",
+    editorState: opts.editorState ?? "DONE",
     description: "A brand video",
     user: opts.user ?? ULTRA_USER,
     campaign: opts.campaign ?? BRAND_CAMPAIGN,

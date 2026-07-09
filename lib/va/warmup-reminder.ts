@@ -83,13 +83,21 @@ async function loadPrePostScrollMin(): Promise<number> {
   return settings?.prePostScrollMin ?? 5;
 }
 
-async function loadPostPostScrollMin(): Promise<number> {
-  const settings = await prisma.siteSettings.findUnique({
-    where: { id: "default" },
-    select: { postPostScrollMin: true },
-  });
-  return settings?.postPostScrollMin ?? 5;
-}
+/**
+ * Fixed settle delay (ms) between publish and the POST warmup reminder.
+ *
+ * The POST warmup window is `[slot, slot + warmupPostMin]` and its length is
+ * driven by VaProfile.workingHours.postPostScrollMin (default 5 min). The
+ * reminder delay MUST NOT be sourced from any value whose default equals that
+ * window length: with the old `SiteSettings.postPostScrollMin` (also default 5)
+ * the reminder fired at `publishInstant + 5min >= slot + 5min = windowEnd`, i.e.
+ * always AT or AFTER the window closed — by which point the 60s sweep has
+ * already flipped the still-unclaimed task to the terminal MISSED status, so the
+ * nudge could never be acted on. A small fixed settle instead lands the reminder
+ * near the window START, leaving the VA the bulk of the window to claim/complete
+ * before the sweep (refuter 1.3).
+ */
+const POST_WARMUP_REMINDER_SETTLE_MS = 60_000;
 
 /**
  * Schedule pre + post VA reminders for an ULTRA creator's post.
@@ -131,7 +139,9 @@ export async function scheduleVaWarmupRemindersForUltraPost(
 
 /**
  * Enqueue the post-publish VA warmup reminder immediately after go-live.
- * Uses SiteSettings.postPostScrollMin as a short delay from publish time.
+ * Fires a small fixed settle after publish (POST_WARMUP_REMINDER_SETTLE_MS) so
+ * it lands near the START of the `[slot, slot + warmupPostMin]` window — NOT at
+ * its tail — giving the VA time to claim/complete before the MISSED sweep.
  */
 export async function enqueueVaPostWarmupReminderAfterPublish(
   postId: string,
@@ -150,8 +160,7 @@ export async function enqueueVaPostWarmupReminderAfterPublish(
   });
   if (!assignment) return;
 
-  const postMin = await loadPostPostScrollMin();
-  const runAt = new Date(now + postMin * 60_000);
+  const runAt = new Date(now + POST_WARMUP_REMINDER_SETTLE_MS);
   await enqueueVaWarmupReminder(postId, runAt, "post", now);
 }
 

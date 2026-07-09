@@ -129,9 +129,12 @@ beforeEach(() => {
     stripeSubscriptionId: "sub_legacy_123",
   });
   // Direct-path retrieve returns a sub owned by the creator on a legacy price.
+  // status is ALWAYS present on a real Stripe subscription; the cancel path
+  // only proceeds for a still-billable status (CANCELABLE_STATUSES).
   stripeRetrieveMock.mockResolvedValue({
     id: "sub_legacy_123",
     customer: "cus_legacy",
+    status: "active",
     items: { data: [{ price: { id: "price_pro" } }] },
   });
   stripeCancelMock.mockResolvedValue({});
@@ -311,6 +314,120 @@ describe("Stripe API failure during approve", () => {
       }),
     );
     expect(notifyAdminsMock).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("decision email failure must NOT undo a committed approval — round-4 [3.3]", () => {
+  it("email enqueue throws AFTER the ULTRA flip + cancel → still 200 APPROVED, alert fired, cancel NOT re-run", async () => {
+    // A transient DB blip in the outbox insert re-throws from enqueueEmail. The
+    // decision + legacy-sub cancel already committed; a 500 here would be a lie
+    // (a re-PATCH 409s "already decided" with NO email retry), so the route must
+    // swallow the email failure, alert, and return the committed 200.
+    sendEmailMock.mockRejectedValueOnce(new Error("outbox insert deadlock"));
+
+    const res = await PATCH(makeReq({ action: "approve" }), ctx);
+
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ ok: true, status: "APPROVED" });
+    // The legacy sub was still canceled exactly once (billing state correct).
+    expect(stripeCancelMock).toHaveBeenCalledTimes(1);
+    // The email failure is surfaced as an alert, not a 500.
+    expect(recordAlertMock).toHaveBeenCalledTimes(1);
+    expect(recordAlertMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        code: ALERT_CODES.EMAIL_DELIVERY_FAILED,
+        source: ALERT_SOURCES.API_ADMIN_ULTRA_APPROVE,
+        entityType: "user",
+        entityId: "u-creator",
+        context: expect.objectContaining({
+          decision: "APPROVED",
+          error: "outbox insert deadlock",
+        }),
+      }),
+    );
+    expect(sendEmailMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("email failure on a REJECT (no Stripe path) still returns 200 and alerts", async () => {
+    sendEmailMock.mockRejectedValueOnce(new Error("provider down"));
+
+    const res = await PATCH(makeReq({ action: "reject" }), ctx);
+
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ ok: true, status: "REJECTED" });
+    // Reject never touches Stripe.
+    expect(stripeCancelMock).not.toHaveBeenCalled();
+    expect(stripeRetrieveMock).not.toHaveBeenCalled();
+    expect(recordAlertMock).toHaveBeenCalledTimes(1);
+    expect(recordAlertMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        code: ALERT_CODES.EMAIL_DELIVERY_FAILED,
+        context: expect.objectContaining({ decision: "REJECTED" }),
+      }),
+    );
+  });
+});
+
+describe("approve found-nothing is NOT silent success (Codex finding — WARN)", () => {
+  it("prior PRO plan but the paginated cancel found NO legacy sub → WARN alert, still 200 APPROVED", async () => {
+    findUniqueMock.mockResolvedValueOnce({
+      ...baseApp,
+      user: { ...baseApp.user, plan: "PRO", stripeSubscriptionId: null },
+    });
+    txMock.user.update.mockResolvedValueOnce({
+      stripeCustomerId: "cus_legacy",
+      stripeSubscriptionId: null,
+    });
+    // The customer holds only an Ultra sub — nothing on a legacy PLAN price.
+    stripeListMock.mockResolvedValueOnce({
+      data: [
+        {
+          id: "sub_ultra_new",
+          status: "active",
+          items: { data: [{ price: { id: "price_ultra" } }] },
+        },
+      ],
+    });
+
+    const res = await PATCH(makeReq({ action: "approve" }), ctx);
+
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ ok: true, status: "APPROVED" });
+    // Nothing cancelable, but a PAYING approvee with no live sub is an anomaly.
+    expect(stripeCancelMock).not.toHaveBeenCalled();
+    expect(recordAlertMock).toHaveBeenCalledTimes(1);
+    expect(recordAlertMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        severity: "WARN",
+        source: ALERT_SOURCES.API_ADMIN_ULTRA_APPROVE,
+        code: ALERT_CODES.ULTRA_LEGACY_SUB_CANCEL_FAILED,
+        entityType: "user",
+        entityId: "u-creator",
+        context: expect.objectContaining({ priorPlan: "PRO" }),
+      }),
+    );
+  });
+
+  it("prior FREE plan with nothing to cancel → NO WARN (no false positive)", async () => {
+    findUniqueMock.mockResolvedValueOnce({
+      ...baseApp,
+      user: {
+        ...baseApp.user,
+        plan: "FREE",
+        stripeCustomerId: null,
+        stripeSubscriptionId: null,
+      },
+    });
+    txMock.user.update.mockResolvedValueOnce({
+      stripeCustomerId: null,
+      stripeSubscriptionId: null,
+    });
+
+    const res = await PATCH(makeReq({ action: "approve" }), ctx);
+
+    expect(res.status).toBe(200);
+    expect(stripeListMock).not.toHaveBeenCalled();
+    expect(recordAlertMock).not.toHaveBeenCalled();
   });
 });
 

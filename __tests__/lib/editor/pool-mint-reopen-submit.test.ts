@@ -100,6 +100,21 @@ const mockPrisma = vi.hoisted(() => ({
       // Emulate the `campaign: { select: { brandId } }` include.
       return { ...p, campaign: p.campaignId ? { brandId: p.brandId } : null };
     }),
+    // Prefix-collision probe for mintUltraScriptPostId: supports the exact
+    // `{ id: { startsWith } }` shape the importer + the mint use.
+    findFirst: vi.fn(async ({ where }: { where: Row }) => {
+      const idClause = where.id as { startsWith?: string } | undefined;
+      const sw =
+        idClause && typeof idClause === "object" ? idClause.startsWith : undefined;
+      if (typeof sw === "string") {
+        return (
+          store.posts.find(
+            (r) => typeof r.id === "string" && (r.id as string).startsWith(sw),
+          ) ?? null
+        );
+      }
+      return store.posts.find((r) => matches(r, where)) ?? null;
+    }),
     updateMany: vi.fn(async ({ where, data }: { where: Row; data: Row }) => {
       const hit = store.posts.filter((r) => matches(r, where));
       hit.forEach((r) => Object.assign(r, data));
@@ -133,6 +148,10 @@ import {
   mintEditTask,
   reopenEditTaskForRevision,
   submitEditTask,
+  generateRugcCode,
+  mintUltraScriptPostId,
+  rugcCode,
+  RUGC_ID_MINT_MAX_ATTEMPTS,
 } from "@/lib/editor/pool";
 
 function seedPost(overrides: Row = {}): Row {
@@ -275,20 +294,76 @@ describe("reopenEditTaskForRevision — Inc-4 NEEDS_CHANGES re-open", () => {
     expect(row.submittedAt).toBeNull();
   });
 
-  it("mints a FRESH AVAILABLE durable row with the note when no task exists yet", async () => {
+  it("is a NO-OP when the post EXISTS but has NO pool task yet — never mints a phantom Ultra task for a non-Ultra post", async () => {
+    // Pool tasks are minted ONLY for Ultra rows (pool-mint gates on plan=ULTRA).
+    // A non-Ultra / manually-created post can still reach the VA queue via the
+    // ungated per-creator editor flow — but re-open must NOT conjure a task for
+    // it. A phantom AVAILABLE row would surface to the org's pool editors AND
+    // inflate the GLOBAL stale-unclaimed admin alert with work nothing clears.
     seedPost({ userId: "creator-9", campaignId: "camp-9", brandId: "brand-9" });
 
     await reopenEditTaskForRevision("sp-1", "Add captions", 1);
 
-    expect(store.editTasks).toHaveLength(1);
+    expect(store.editTasks).toHaveLength(0); // NO task created
+    expect(mockPrisma.editTask.create).not.toHaveBeenCalled();
+    expect(mockPrisma.editTask.update).not.toHaveBeenCalled();
+  });
+
+  it("STALE-CLOCK: routing back to CLAIMED RESETS claimedAt so a >6h-old claim isn't instantly false-nudged", async () => {
+    // The task was CLAIMED long before the VA bounced it back. The 6h stale-claim
+    // sweep (stale-nudge.ts) keys on `claimedAt < now-6h`; if re-open leaves the
+    // original claim time, the very next 5-min tick fires a false "you claimed
+    // this over 6 hours ago" nudge on fresh revision work.
+    const staleClaim = new Date("2026-07-08T00:00:00.000Z");
+    store.editTasks.push({
+      id: "et-12",
+      scheduledPostId: "sp-1",
+      editorUserId: "editor-7", // still owns it → CLAIMED route
+      status: "SUBMITTED",
+      revisionNote: "old note",
+      editRevisionCount: 1,
+      submittedAt: new Date(),
+      claimedAt: staleClaim,
+      lastNudgedAt: null,
+    });
+
+    const before = Date.now();
+    await reopenEditTaskForRevision("sp-1", "Recut the intro", 2);
+    const after = Date.now();
+
     const row = store.editTasks[0];
-    expect(row.scheduledPostId).toBe("sp-1");
-    expect(row.creatorUserId).toBe("creator-9");
-    expect(row.campaignId).toBe("camp-9");
-    expect(row.brandId).toBe("brand-9");
+    expect(row.status).toBe("CLAIMED");
+    expect(row.editorUserId).toBe("editor-7");
+    expect(row.claimedAt).toBeInstanceOf(Date);
+    // Reset to the revision moment — NOT the original claim time.
+    expect((row.claimedAt as Date).getTime()).not.toBe(staleClaim.getTime());
+    expect((row.claimedAt as Date).getTime()).toBeGreaterThanOrEqual(before);
+    expect((row.claimedAt as Date).getTime()).toBeLessThanOrEqual(after);
+    expect(row.lastNudgedAt).toBeNull(); // cooldown reset too
+  });
+
+  it("does NOT touch claimedAt on the AVAILABLE route (no editor holds it)", async () => {
+    // The stale-claim sweep only nudges status=CLAIMED, so an AVAILABLE row's
+    // claimedAt is inert — leave it exactly as-is (only the CLAIMED route resets).
+    const priorClaim = new Date("2026-06-01T00:00:00.000Z");
+    store.editTasks.push({
+      id: "et-13",
+      scheduledPostId: "sp-1",
+      editorUserId: null, // no editor → AVAILABLE route
+      status: "SUBMITTED",
+      revisionNote: null,
+      editRevisionCount: 0,
+      submittedAt: new Date(),
+      claimedAt: priorClaim,
+      lastNudgedAt: new Date(),
+    });
+
+    await reopenEditTaskForRevision("sp-1", "Back to the pool", 1);
+
+    const row = store.editTasks[0];
     expect(row.status).toBe("AVAILABLE");
-    expect(row.revisionNote).toBe("Add captions"); // note carried onto the new row
-    expect(row.editRevisionCount).toBe(1);
+    expect(row.claimedAt).toEqual(priorClaim); // untouched on the AVAILABLE route
+    expect(row.lastNudgedAt).toBeNull(); // still cleared for the queue
   });
 
   it("is a NO-OP when neither an EditTask nor the post row exists (nothing created)", async () => {
@@ -516,5 +591,71 @@ describe("submitEditTask — pool submit reaches the VA queue", () => {
     expect(store.editTasks[0].submittedAt).toBeInstanceOf(Date);
     expect(store.posts[0].editorState).toBe("DONE");
     expect(store.posts[0].creativePhase).toBe("FEEDBACK");
+  });
+});
+
+// ─────────────────────────────────────────────────────────────────────────
+// 4. mintUltraScriptPostId — genuinely-unique RUGC code (Inc-8 CRITICAL)
+//
+// The Drive READY importer resolves a file to its script row PURELY by
+// `id startsWith <parsed 6-char code>` (lib/drive/ready-import.ts). A bare cuid
+// id's first 6 chars are a ~46s time bucket, so every row in one script-drop
+// shared a prefix → the importer saw >1 candidate and fail-closed-HELD every
+// READY file forever. The mint now gives each row a unique unambiguous code
+// prefix (DB-collision retried), keeping the DERIVED display code intact so
+// existing prod codes stay valid.
+// ─────────────────────────────────────────────────────────────────────────
+describe("mintUltraScriptPostId — unique RUGC code prefix", () => {
+  it("generateRugcCode draws 6 chars ONLY from the unambiguous alphabet (never 0/1/i/l/o)", () => {
+    for (let i = 0; i < 500; i += 1) {
+      const code = generateRugcCode();
+      expect(code).toHaveLength(6);
+      expect(code).toMatch(/^[23456789abcdefghjkmnpqrstuvwxyz]{6}$/);
+      expect(code).not.toMatch(/[01ilo]/); // the removed ambiguous glyphs
+    }
+  });
+
+  it("mints id = <unique code><cuid2 tail>; the DERIVED display code round-trips to the mint", async () => {
+    // No existing row → no prefix collision → the first draw wins on probe #1.
+    const id = await mintUltraScriptPostId(() => "abcdef");
+
+    expect(id.startsWith("abcdef")).toBe(true);
+    expect(id.length).toBeGreaterThan(6); // a high-entropy tail was appended
+    // The whole contract hinges on this: the importer matches `id startsWith
+    // code` and the queue derives the SAME code back for display.
+    expect(rugcCode(id)).toBe("RUGC-ABCDEF");
+    expect(mockPrisma.scheduledPost.findFirst).toHaveBeenCalledTimes(1);
+    expect(mockPrisma.scheduledPost.findFirst).toHaveBeenCalledWith({
+      where: { id: { startsWith: "abcdef" } },
+      select: { id: true },
+    });
+  });
+
+  it("RETRIES past a DB prefix collision so two same-tick rows get DISTINCT codes", async () => {
+    // Row #1 already minted with the `abcdef` prefix (same drop, same tick).
+    store.posts.push({ id: "abcdefZZZZZZZZ", userId: "creator-1" });
+    // Row #2's first draw collides with it; its second draw is free.
+    const draws = ["abcdef", "ghjkmn"];
+    let n = 0;
+    const id = await mintUltraScriptPostId(() => draws[n++] as string);
+
+    expect(id.startsWith("ghjkmn")).toBe(true); // retried onto the free code
+    expect(id.startsWith("abcdef")).toBe(false);
+    // Two probes: collide on abcdef, then confirm ghjkmn is free.
+    expect(mockPrisma.scheduledPost.findFirst).toHaveBeenCalledTimes(2);
+    // Distinct DISPLAY codes — the collision that HELD every READY file is gone.
+    expect(rugcCode("abcdefZZZZZZZZ")).not.toBe(rugcCode(id));
+  });
+
+  it("FAIL-CLOSED: throws (never mints a colliding code) when every draw collides", async () => {
+    store.posts.push({ id: "abcdefTAILTAIL", userId: "creator-1" });
+    // Always draw the one prefix that is already taken → never resolves free.
+    await expect(mintUltraScriptPostId(() => "abcdef")).rejects.toThrow(
+      /no unique RUGC code/,
+    );
+    // Bounded retry budget — it stopped rather than spinning forever.
+    expect(mockPrisma.scheduledPost.findFirst).toHaveBeenCalledTimes(
+      RUGC_ID_MINT_MAX_ATTEMPTS,
+    );
   });
 });

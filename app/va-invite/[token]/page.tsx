@@ -36,7 +36,7 @@ export default function VaInviteLandingPage({
 }) {
   const { token } = use(params);
   const router = useRouter();
-  const { data: session, status: authStatus } = useSession();
+  const { data: session, status: authStatus, update } = useSession();
   const toast = useToast();
 
   const [invite, setInvite] = useState<VaInviteDetails | null>(null);
@@ -76,6 +76,11 @@ export default function VaInviteLandingPage({
         return;
       }
       toast.success(`You're now ${invite?.creator.name ?? "the creator"}'s VA`);
+      // Refresh the JWT (loadTeamMembershipClaims re-reads the DB via the
+      // "update" trigger) BEFORE navigating: the new VA membership must be on
+      // the cookie so the middleware VA gate lets /va render instead of
+      // bouncing the still-stale session to /dashboard.
+      await update();
       router.push(data.redirectTo ?? "/va");
     } catch {
       toast.error("Could not accept invite");
