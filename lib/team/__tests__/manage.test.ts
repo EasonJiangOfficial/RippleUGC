@@ -7,8 +7,9 @@
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
-const mocks = vi.hoisted(() => ({
-  prisma: {
+const mocks = vi.hoisted(() => {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const prisma: any = {
     user: { findUnique: vi.fn() },
     brandTeamMember: {
       findUnique: vi.fn(),
@@ -17,8 +18,25 @@ const mocks = vi.hoisted(() => ({
       update: vi.fn(),
       delete: vi.fn(),
     },
-  },
-}));
+    // DE1: removeTeamMember now wraps the seat delete + editor-task detach in ONE
+    // transaction. These are the boundaries detachEditorFromOrg (via
+    // lockEditPostRow) touches — defaults make it a no-op (no CLAIMED tasks) so
+    // the pre-existing non-editor removal tests are unchanged.
+    editTask: {
+      findMany: vi.fn(async () => []),
+      updateMany: vi.fn(async () => ({ count: 0 })),
+    },
+    editBreak: { updateMany: vi.fn(async () => ({ count: 0 })) },
+    scheduledPost: {
+      findUnique: vi.fn(async () => null),
+      updateMany: vi.fn(async () => ({ count: 0 })),
+    },
+    $queryRaw: vi.fn(async () => []),
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    $transaction: vi.fn(async (fn: (tx: any) => unknown) => fn(prisma)),
+  };
+  return { prisma };
+});
 
 vi.mock("@/lib/prisma", () => ({ prisma: mocks.prisma }));
 
@@ -393,5 +411,127 @@ describe("removeTeamMember", () => {
     expect(mocks.prisma.brandTeamMember.delete).toHaveBeenCalledWith({
       where: { id: "m-1" },
     });
+  });
+
+  // ── DE1: removing an editor seat detaches their CLAIMED pool tasks ─────────
+  it.each(["EDITOR", "HEAD_EDITOR"] as const)(
+    "removing a %s seat with a CLAIMED task + open break: task → AVAILABLE, post reset, break closed",
+    async (role) => {
+      mocks.prisma.brandTeamMember.findUnique.mockResolvedValue({
+        brandId: ORG_ID,
+        userId: "editor-gone",
+        role,
+      });
+      mocks.prisma.brandTeamMember.delete.mockResolvedValue({});
+      // The departed editor holds ONE CLAIMED task in this org.
+      mocks.prisma.editTask.findMany.mockResolvedValue([
+        { id: "et-1", scheduledPostId: "sp-1" },
+      ]);
+      // lockEditPostRow re-reads the post under the FOR UPDATE lock.
+      mocks.prisma.scheduledPost.findUnique.mockResolvedValue({
+        id: "sp-1",
+        editorState: "IN_PROGRESS",
+        creativePhase: "EDITING",
+        editStartedAt: new Date("2026-07-01T00:00:00.000Z"),
+        editDoneAt: null,
+        editNetMs: 42_000,
+        editBreakCount: 1,
+        editRevisionCount: 2,
+        editedByUserId: "editor-gone",
+      });
+      mocks.prisma.editBreak.updateMany.mockResolvedValue({ count: 1 });
+      mocks.prisma.scheduledPost.updateMany.mockResolvedValue({ count: 1 });
+      mocks.prisma.editTask.updateMany.mockResolvedValue({ count: 1 });
+
+      const res = await removeTeamMember(ORG_ID, "m-ed", "owner");
+
+      expect(res).toEqual({ status: "removed" });
+      // The seat was deleted AND the detach ran inside one transaction.
+      expect(mocks.prisma.$transaction).toHaveBeenCalledTimes(1);
+      expect(mocks.prisma.brandTeamMember.delete).toHaveBeenCalledWith({
+        where: { id: "m-ed" },
+      });
+      // Only THIS editor's CLAIMED tasks in THIS org are detached.
+      expect(mocks.prisma.editTask.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: {
+            editorUserId: "editor-gone",
+            brandId: ORG_ID,
+            status: "CLAIMED",
+          },
+        }),
+      );
+      // Open break closed (endedAt stamped), no accumulator change.
+      const brk = mocks.prisma.editBreak.updateMany.mock.calls[0]![0];
+      expect(brk.where).toEqual({ scheduledPostId: "sp-1", endedAt: null });
+      expect(brk.data.endedAt).toBeInstanceOf(Date);
+      // Post editor session reset so a NEW editor self-starts clean.
+      const reset = mocks.prisma.scheduledPost.updateMany.mock.calls[0]![0];
+      expect(reset.where).toMatchObject({
+        id: "sp-1",
+        editorState: "IN_PROGRESS",
+        editedByUserId: "editor-gone",
+      });
+      expect(reset.data).toEqual({
+        editorState: "NOT_STARTED",
+        editStartedAt: null,
+        editedByUserId: null,
+      });
+      // Task reopened AVAILABLE, editor detached, revision note PRESERVED (not in data).
+      const reopen = mocks.prisma.editTask.updateMany.mock.calls[0]![0];
+      expect(reopen.where).toMatchObject({
+        id: "et-1",
+        status: "CLAIMED",
+        editorUserId: "editor-gone",
+      });
+      expect(reopen.data).toEqual({
+        status: "AVAILABLE",
+        editorUserId: null,
+        claimedAt: null,
+        lastNudgedAt: null,
+      });
+      // revisionNote is NEVER written → the WHY on the durable row survives.
+      expect(
+        Object.prototype.hasOwnProperty.call(reopen.data, "revisionNote"),
+      ).toBe(false);
+    },
+  );
+
+  it("removing a NON-editor seat (MANAGER) does NOT run the editor-detach", async () => {
+    mocks.prisma.brandTeamMember.findUnique.mockResolvedValue({
+      brandId: ORG_ID,
+      userId: "coach-1",
+      role: "MANAGER",
+    });
+    mocks.prisma.brandTeamMember.delete.mockResolvedValue({});
+
+    const res = await removeTeamMember(ORG_ID, "m-mgr", "owner");
+
+    expect(res).toEqual({ status: "removed" });
+    expect(mocks.prisma.brandTeamMember.delete).toHaveBeenCalledWith({
+      where: { id: "m-mgr" },
+    });
+    // No pool-task detach for a non-editor seat.
+    expect(mocks.prisma.editTask.findMany).not.toHaveBeenCalled();
+    expect(mocks.prisma.editTask.updateMany).not.toHaveBeenCalled();
+  });
+
+  it("removing an EDITOR with NO claimed tasks is a clean no-op detach (just the delete)", async () => {
+    mocks.prisma.brandTeamMember.findUnique.mockResolvedValue({
+      brandId: ORG_ID,
+      userId: "editor-idle",
+      role: "EDITOR",
+    });
+    mocks.prisma.brandTeamMember.delete.mockResolvedValue({});
+    mocks.prisma.editTask.findMany.mockResolvedValue([]); // holds nothing
+
+    const res = await removeTeamMember(ORG_ID, "m-idle", "owner");
+
+    expect(res).toEqual({ status: "removed" });
+    expect(mocks.prisma.editTask.findMany).toHaveBeenCalledTimes(1);
+    // Nothing to reopen / reset / close.
+    expect(mocks.prisma.editTask.updateMany).not.toHaveBeenCalled();
+    expect(mocks.prisma.scheduledPost.updateMany).not.toHaveBeenCalled();
+    expect(mocks.prisma.editBreak.updateMany).not.toHaveBeenCalled();
   });
 });

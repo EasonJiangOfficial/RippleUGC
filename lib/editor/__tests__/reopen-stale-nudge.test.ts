@@ -97,6 +97,11 @@ const prismaMock = vi.hoisted(() => ({
       return store.editTasks.filter((t) => whereMatch(t, where)).length;
     }),
   },
+  // Recovery backstop: the sweep verifies the claimant still holds an editor seat
+  // before nudging. Default: no seat found (overridden per-test).
+  brandTeamMember: {
+    findFirst: vi.fn(async (_args: { where: Row }) => null as Row | null),
+  },
 }));
 
 vi.mock("@/lib/prisma", () => ({ prisma: prismaMock }));
@@ -165,5 +170,67 @@ describe("reopen → stale-nudge: a reopened claim is NOT falsely nudged", () =>
     // Task B got its cooldown stamp (it WAS nudged) — proves the sweep is live.
     const taskB = store.editTasks.find((t) => t.id === "et-B") as Row;
     expect(taskB.lastNudgedAt).toBeInstanceOf(Date);
+  });
+});
+
+describe("stale-nudge recovery: a DEPARTED editor's stale claim is reopened, not nudged", () => {
+  it("reopens a departed editor's task AVAILABLE (no nudge) while STILL nudging an active editor's stale claim", async () => {
+    // Both tasks are 12h-stale and carry a brandId so the seat check runs.
+    prismaMock.brandTeamMember.findFirst.mockImplementation(
+      async ({ where }: { where: Row }) =>
+        where.userId === "editor-live" ? ({ id: "m-live" } as Row) : null,
+    );
+
+    // Departed editor — no active seat → must be reopened, NOT nudged.
+    store.editTasks.push({
+      id: "et-dep",
+      scheduledPostId: "sp-dep",
+      editorUserId: "editor-gone",
+      brandId: "brand-1",
+      status: "CLAIMED",
+      claimedAt: new Date(Date.now() - 12 * H),
+      submittedAt: null,
+      revisionNote: "Recut the intro",
+      lastNudgedAt: null,
+      scheduledPost: { description: "Departed edit", script: null },
+    });
+    // Active editor — still a seat → nudged as usual (the sweep stays live).
+    store.editTasks.push({
+      id: "et-live",
+      scheduledPostId: "sp-live",
+      editorUserId: "editor-live",
+      brandId: "brand-1",
+      status: "CLAIMED",
+      claimedAt: new Date(Date.now() - 12 * H),
+      submittedAt: null,
+      revisionNote: null,
+      lastNudgedAt: null,
+      scheduledPost: { description: "Active edit", script: null },
+    });
+
+    const summary = await sweepStalePoolTasks();
+
+    // Only the ACTIVE editor was nudged; the departed one never.
+    expect(summary.nudged).toBe(1);
+    expect(h.createNotification).toHaveBeenCalledTimes(1);
+    const notified = h.createNotification.mock.calls.map(
+      (c) => (c[0] as { userId: string }).userId,
+    );
+    expect(notified).toEqual(["editor-live"]);
+    expect(notified).not.toContain("editor-gone");
+
+    // The departed editor's task was thrown back to the pool (note preserved).
+    const dep = store.editTasks.find((t) => t.id === "et-dep") as Row;
+    expect(dep.status).toBe("AVAILABLE");
+    expect(dep.editorUserId).toBeNull();
+    expect(dep.claimedAt).toBeNull();
+    expect(dep.revisionNote).toBe("Recut the intro"); // the WHY survives
+    expect(dep.lastNudgedAt).toBeNull(); // never stamped (never nudged)
+
+    // The active editor's task stays CLAIMED and gets its cooldown stamp.
+    const live = store.editTasks.find((t) => t.id === "et-live") as Row;
+    expect(live.status).toBe("CLAIMED");
+    expect(live.editorUserId).toBe("editor-live");
+    expect(live.lastNudgedAt).toBeInstanceOf(Date);
   });
 });

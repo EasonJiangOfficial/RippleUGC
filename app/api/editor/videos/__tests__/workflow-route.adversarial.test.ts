@@ -291,6 +291,90 @@ describe("FINISH — EXACT net = (finish − start) − Σ breaks, open break at
   });
 });
 
+describe("S12 — session ownership: one editor can't drive another's live session", () => {
+  // The acting editor is editorOk.userId = "editor-1". "editor-A" owns the
+  // session (both share creator-a, so the IDOR/creator-scope guard PASSES — the
+  // ONLY thing that stops editor-1 is the new session-ownership check on the
+  // LOCK-HELD editedByUserId).
+  function ownedByOther(over: Record<string, unknown> = {}) {
+    return post({
+      editorState: "IN_PROGRESS",
+      editedByUserId: "editor-A",
+      ...over,
+    });
+  }
+
+  it("FINISH on another editor's IN_PROGRESS session → 403, NO state flip, NO break close", async () => {
+    mockPrisma.scheduledPost.findUnique.mockResolvedValue(
+      ownedByOther({ editStartedAt: new Date(FIXED.getTime() - 30 * MIN) }),
+    );
+    const res = await PATCH(req({ action: "FINISH" }), params);
+
+    expect(res.status).toBe(403);
+    expect(await res.json()).toEqual({ error: "Another editor owns this session" });
+    // The session owner's state is untouched: no DONE flip, no break-close write.
+    expect(mockPrisma.scheduledPost.updateMany).not.toHaveBeenCalled();
+    expect(mockPrisma.editBreak.updateMany).not.toHaveBeenCalled();
+    // The check happened UNDER the lock (inside the tx), so it can't race.
+    expect(mockPrisma.$transaction).toHaveBeenCalledTimes(1);
+    expect(mockPrisma.$queryRaw).toHaveBeenCalled();
+  });
+
+  it("PAUSE on another editor's session → 403, opens NO break", async () => {
+    mockPrisma.scheduledPost.findUnique.mockResolvedValue(ownedByOther());
+    const res = await PATCH(req({ action: "PAUSE" }), params);
+
+    expect(res.status).toBe(403);
+    expect(await res.json()).toEqual({ error: "Another editor owns this session" });
+    expect(mockPrisma.editBreak.create).not.toHaveBeenCalled();
+    expect(mockPrisma.scheduledPost.updateMany).not.toHaveBeenCalled();
+  });
+
+  it("RESUME on another editor's session → 403, closes NOTHING (their open break survives)", async () => {
+    mockPrisma.scheduledPost.findUnique.mockResolvedValue(ownedByOther());
+    // The owner has an open break; the interloper must NOT be able to close it.
+    mockPrisma.editBreak.findFirst.mockResolvedValue({
+      id: "brk-owner",
+      startedAt: new Date(FIXED.getTime() - 10 * MIN),
+    });
+    const res = await PATCH(req({ action: "RESUME" }), params);
+
+    expect(res.status).toBe(403);
+    expect(mockPrisma.editBreak.updateMany).not.toHaveBeenCalled();
+  });
+
+  it("POSITIVE CONTROL: the OWNER (editedByUserId === acting) finishes their OWN session normally", async () => {
+    mockPrisma.scheduledPost.findUnique.mockResolvedValue(
+      post({
+        editorState: "IN_PROGRESS",
+        editedByUserId: "editor-1", // the acting editor OWNS it
+        editStartedAt: new Date(FIXED.getTime() - 20 * MIN),
+        editNetMs: 0,
+        editBreakCount: 0,
+      }),
+    );
+    mockPrisma.editBreak.findMany.mockResolvedValue([]);
+    const res = await PATCH(req({ action: "FINISH" }), params);
+
+    expect(res.status).toBe(200);
+    const data = mockPrisma.scheduledPost.updateMany.mock.calls[0]![0].data;
+    expect(data.editorState).toBe("DONE");
+    expect(data.creativePhase).toBe("FEEDBACK");
+    expect(data.editNetMs).toBe(20 * MIN); // 20m gross, no breaks
+  });
+
+  it("a null-owner IN_PROGRESS row (unowned / legacy) is NOT blocked — the state machine still governs it", async () => {
+    // editedByUserId null means "unowned": the ownership gate must not fire (it
+    // would wedge legacy rows). PAUSE proceeds and opens a break for the actor.
+    mockPrisma.scheduledPost.findUnique.mockResolvedValue(
+      post({ editorState: "IN_PROGRESS", editedByUserId: null }),
+    );
+    const res = await PATCH(req({ action: "PAUSE" }), params);
+    expect(res.status).toBe(200);
+    expect(mockPrisma.editBreak.create).toHaveBeenCalled();
+  });
+});
+
 describe("F1 — locked-post serialization (post-#714 audit)", () => {
   it("PAUSE loses the race to a concurrent FINISH: the LOCKED re-read sees DONE → 409, NO break row created", async () => {
     // The initial (pre-lock) load still shows IN_PROGRESS — the stale view a

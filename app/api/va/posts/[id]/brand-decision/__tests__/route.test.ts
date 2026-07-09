@@ -31,6 +31,12 @@ const mockPrisma = vi.hoisted(() => ({
     findUnique: vi.fn(),
   },
   user: { findUnique: vi.fn() },
+  // S10: the revision write + pool re-open now run in ONE transaction. These are
+  // the boundaries reopenEditTaskForRevision touches; the default in beforeEach
+  // makes the re-open a no-op (non-Ultra post has no pool task) so it commits.
+  editTask: { findUnique: vi.fn(), update: vi.fn() },
+  brandTeamMember: { findFirst: vi.fn() },
+  $transaction: vi.fn(),
 }));
 vi.mock("@/lib/prisma", () => ({ prisma: mockPrisma }));
 
@@ -122,6 +128,14 @@ beforeEach(() => {
   mockNotifyEditors.mockResolvedValue(undefined);
   mockCancelWarmup.mockResolvedValue(undefined);
   mockCancelReminder.mockResolvedValue(undefined);
+  // Default: the held post is non-Ultra → no pool task → re-open is a no-op that
+  // commits with the revision. The tx runs its callback against the same client.
+  mockPrisma.editTask.findUnique.mockResolvedValue(null);
+  mockPrisma.editTask.update.mockResolvedValue({});
+  mockPrisma.brandTeamMember.findFirst.mockResolvedValue(null);
+  mockPrisma.$transaction.mockImplementation(
+    async (fn: (tx: typeof mockPrisma) => unknown) => fn(mockPrisma),
+  );
 });
 
 // ── Auth / guard / validation ────────────────────────────────────────────────

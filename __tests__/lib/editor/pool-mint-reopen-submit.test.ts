@@ -122,6 +122,12 @@ const mockPrisma = vi.hoisted(() => ({
       return { count: hit.length };
     }),
   },
+  // DE2: reopenEditTaskForRevision verifies the claimed editor still holds an
+  // active EDITOR/HEAD_EDITOR seat before routing a revision to them. Default:
+  // still a member (tests that exercise the departed-editor path override it).
+  brandTeamMember: {
+    findFirst: vi.fn(async () => ({ id: "m-active" }) as Row | null),
+  },
   // F1/F2: the submit now locks the ScheduledPost row (SELECT … FOR UPDATE) and
   // closes/accounts EditBreak rows. The lock is a no-op read; editBreak defaults
   // to "no breaks" (tests that exercise accounting seed store.breaks).
@@ -262,14 +268,29 @@ describe("mintEditTask — RAW-arrival mint (idempotent)", () => {
     expect(store.editTasks).toHaveLength(0);
   });
 
-  it("snapshots brandId=null when the post has no campaign (Ultra row without brand link)", async () => {
+  it("DE4 fail-closed: a NULL-brand row is NEVER minted (an org-less task is a permanent pool phantom)", async () => {
+    // Before DE4 this minted an AVAILABLE task with brandId=null — invisible to
+    // the org pool read (filters on brandId) AND unacceptable (accept filters on
+    // brandId) YET counted forever in the global stale-unclaimed admin alert.
     seedPost({ campaignId: null, brandId: null });
 
     const res = await mintEditTask("sp-1");
 
-    expect(res.created).toBe(true);
-    expect(store.editTasks[0].brandId).toBeNull();
-    expect(store.editTasks[0].campaignId).toBeNull();
+    expect(res).toEqual({ created: false, editTaskId: null, reason: "no-brand" });
+    expect(store.editTasks).toHaveLength(0);
+    // Fail-closed BEFORE the insert — never even attempts to create the row.
+    expect(mockPrisma.editTask.create).not.toHaveBeenCalled();
+  });
+
+  it("DE4: a post whose campaign has a null brandId is ALSO fail-closed (not just missing campaign)", async () => {
+    seedPost({ campaignId: "camp-x", brandId: null }); // campaign exists, brand link null
+
+    const res = await mintEditTask("sp-1");
+
+    expect(res.created).toBe(false);
+    expect(res.reason).toBe("no-brand");
+    expect(store.editTasks).toHaveLength(0);
+    expect(mockPrisma.editTask.create).not.toHaveBeenCalled();
   });
 
   it("RETHROWS a non-unique DB error (does not silently swallow it as idempotent)", async () => {
@@ -428,6 +449,78 @@ describe("reopenEditTaskForRevision — Inc-4 NEEDS_CHANGES re-open", () => {
     expect(store.editTasks[0].revisionNote).toBeNull(); // prior note cleared
     expect(store.editTasks[0].editRevisionCount).toBe(1);
     expect(store.editTasks[0].status).toBe("AVAILABLE");
+  });
+
+  // ── DE2: never route a revision to a DEPARTED editor ──────────────────────
+  it("DE2: a DEPARTED editor's revision is thrown back to the pool (AVAILABLE, editor detached, note kept)", async () => {
+    // The editor who held this task has LEFT the org. Routing the revision to
+    // them (CLAIMED) would hide it (the pool hides CLAIMED) and nudge someone who
+    // is gone. It must re-open AVAILABLE so any editor can pick up the revision.
+    mockPrisma.brandTeamMember.findFirst.mockResolvedValueOnce(null); // no seat
+    const staleClaim = new Date("2026-07-01T00:00:00.000Z");
+    store.editTasks.push({
+      id: "et-dep",
+      scheduledPostId: "sp-1",
+      editorUserId: "editor-gone",
+      brandId: "brand-1",
+      status: "SUBMITTED",
+      revisionNote: "old",
+      editRevisionCount: 1,
+      submittedAt: new Date(),
+      claimedAt: staleClaim,
+      lastNudgedAt: new Date(),
+    });
+
+    await reopenEditTaskForRevision("sp-1", "Fix the pacing", 2);
+
+    const row = store.editTasks[0];
+    expect(row.status).toBe("AVAILABLE"); // back to the pool, not routed invisibly
+    expect(row.editorUserId).toBeNull(); // departed editor detached
+    expect(row.claimedAt).toBeNull(); // stale-claim clock cleared
+    expect(row.revisionNote).toBe("Fix the pacing"); // the WHY survives
+    expect(row.editRevisionCount).toBe(2);
+    expect(row.submittedAt).toBeNull();
+    // The seat was verified against the task's brand + the departed editor.
+    expect(mockPrisma.brandTeamMember.findFirst).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({
+          brandId: "brand-1",
+          userId: "editor-gone",
+          role: { in: ["EDITOR", "HEAD_EDITOR"] },
+        }),
+      }),
+    );
+  });
+
+  it("DE2: an ACTIVE editor's revision stays CLAIMED with them (claimedAt reset) — unchanged routing", async () => {
+    mockPrisma.brandTeamMember.findFirst.mockResolvedValueOnce({ id: "m-1" }); // still a seat
+    const staleClaim = new Date("2026-07-01T00:00:00.000Z");
+    store.editTasks.push({
+      id: "et-live",
+      scheduledPostId: "sp-1",
+      editorUserId: "editor-live",
+      brandId: "brand-1",
+      status: "SUBMITTED",
+      revisionNote: "old",
+      editRevisionCount: 1,
+      submittedAt: new Date(),
+      claimedAt: staleClaim,
+      lastNudgedAt: null,
+    });
+
+    const before = Date.now();
+    await reopenEditTaskForRevision("sp-1", "Tighten the CTA", 2);
+    const after = Date.now();
+
+    const row = store.editTasks[0];
+    expect(row.status).toBe("CLAIMED"); // stays with the active editor
+    expect(row.editorUserId).toBe("editor-live"); // NOT detached
+    expect(row.revisionNote).toBe("Tighten the CTA");
+    expect(row.editRevisionCount).toBe(2);
+    // claimedAt reset to the revision moment (not the original stale claim).
+    expect((row.claimedAt as Date).getTime()).not.toBe(staleClaim.getTime());
+    expect((row.claimedAt as Date).getTime()).toBeGreaterThanOrEqual(before);
+    expect((row.claimedAt as Date).getTime()).toBeLessThanOrEqual(after);
   });
 });
 

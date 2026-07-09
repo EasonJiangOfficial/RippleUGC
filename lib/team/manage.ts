@@ -13,6 +13,7 @@
  */
 import { prisma } from "@/lib/prisma";
 import type { TeamMemberSummary } from "@/lib/team/provision";
+import { detachEditorFromOrg } from "@/lib/editor/detach";
 
 /** One row of the team list — the org owner plus each membership. */
 export interface TeamListEntry {
@@ -251,6 +252,13 @@ export type RemoveMemberResult =
  * locking themself out by accident); the row must belong to the caller's org.
  * Removing a coaching-only account's last membership leaves the User row
  * intact — the account simply has no workspace until re-invited.
+ *
+ * DE1: removing an EDITOR / HEAD_EDITOR seat first detaches any pool task that
+ * editor still holds (CLAIMED) back into the org pool — atomically with the seat
+ * delete — so a departed editor's claimed edits are never stranded (invisible to
+ * the pool, nudged at a user who has left). This is the ONLY editor-seat removal
+ * path in the app (both the brand and community team routes call it; org/account
+ * deletion cascades the rows via Prisma relations rather than deleting one seat).
  */
 export async function removeTeamMember(
   orgId: string,
@@ -259,7 +267,7 @@ export async function removeTeamMember(
 ): Promise<RemoveMemberResult> {
   const member = await prisma.brandTeamMember.findUnique({
     where: { id: memberId },
-    select: { brandId: true, userId: true },
+    select: { brandId: true, userId: true, role: true },
   });
   if (!member || member.brandId !== orgId) {
     return { status: "not-found" };
@@ -268,6 +276,12 @@ export async function removeTeamMember(
     return { status: "self" };
   }
 
-  await prisma.brandTeamMember.delete({ where: { id: memberId } });
+  const isEditorSeat = member.role === "EDITOR" || member.role === "HEAD_EDITOR";
+  await prisma.$transaction(async (tx) => {
+    await tx.brandTeamMember.delete({ where: { id: memberId } });
+    if (isEditorSeat) {
+      await detachEditorFromOrg(tx, member.userId, orgId);
+    }
+  });
   return { status: "removed" };
 }

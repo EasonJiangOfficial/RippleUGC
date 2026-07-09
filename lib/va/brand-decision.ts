@@ -55,6 +55,18 @@ export type BrandDecisionResult =
   | { ok: false; status: 404 | 409 | 400; message: string };
 
 /**
+ * Control-flow sentinel for the revision `$transaction`: the guarded post write
+ * matched 0 rows (a concurrent decision moved the post out of PENDING_APPROVAL).
+ * Throwing it rolls the transaction back and maps to the existing 409 shape.
+ */
+class RevisionConflict extends Error {
+  constructor() {
+    super("revision-conflict");
+    this.name = "RevisionConflict";
+  }
+}
+
+/**
  * Load a post scoped to the VA's assigned creators, regardless of status. Null
  * when out of scope OR nonexistent — the route maps both to 404 (no id
  * enumeration). An empty scope can never match.
@@ -168,46 +180,66 @@ export async function requestBrandRevision(
       ? { videoId: null, filledFromDriveAt: null }
       : {};
 
-  const res = await prisma.scheduledPost.updateMany({
-    where: {
-      id: post.id,
-      userId: { in: [...creatorIds] },
-      status: "PENDING_APPROVAL",
-    },
-    data: {
-      ...plan.patch,
-      footageApprovedAt: null,
-      vaDecidedAt: new Date(),
-      // Inc 8 (codex-711 finding #2): a revision RESETS the "sent to brand"
-      // accountability stamp. Without this, `vaSentToBrandAt` from the PREVIOUS
-      // cut survives the revision, and when the editor's re-exported READY cut
-      // re-attaches (creativePhase FEEDBACK / editorState DONE) the row re-enters
-      // the VA approval queue still rendering a stale "Sent ✓ waiting Nh" chip
-      // (VaBrandApprovalCard) — the VA would think the NEW cut was already sent.
-      // Clearing it here (the brand-decision write is the owner; the READY
-      // re-attach in lib/drive is intentionally untouched) makes the revised cut
-      // re-enter clean; a fresh SENT stamps a new time. vaDecidedAt is NOT reset
-      // — it is set above to record THIS decision and is never rendered in the
-      // queue card, so it can't mislead.
-      vaSentToBrandAt: null,
-      ...clearVideoOnRevision,
-    },
-  });
-  if (res.count === 0) {
+  // S10: the post transition AND the pool-task re-open must be ATOMIC. Before
+  // this, the post updateMany committed first and the re-open was best-effort
+  // (`.catch(()=>{})`) — a re-open failure left the post EDITING while the task
+  // stayed SUBMITTED: invisible to every queue (the pool hides non-AVAILABLE/
+  // non-CLAIMED rows; the stale-nudge keys on CLAIMED), so the revision silently
+  // vanished. Now both run in ONE transaction: a 0-row guarded write OR a re-open
+  // failure rolls the WHOLE revision back, and the VA gets the existing retryable
+  // 409 so they can re-submit. The no-task no-op (non-Ultra rows) lives INSIDE
+  // reopenEditTaskForRevision, so a manually-created post still commits cleanly.
+  try {
+    await prisma.$transaction(async (tx) => {
+      const res = await tx.scheduledPost.updateMany({
+        where: {
+          id: post.id,
+          userId: { in: [...creatorIds] },
+          status: "PENDING_APPROVAL",
+        },
+        data: {
+          ...plan.patch,
+          footageApprovedAt: null,
+          vaDecidedAt: new Date(),
+          // Inc 8 (codex-711 finding #2): a revision RESETS the "sent to brand"
+          // accountability stamp. Without this, `vaSentToBrandAt` from the
+          // PREVIOUS cut survives the revision, and when the editor's re-exported
+          // READY cut re-attaches (creativePhase FEEDBACK / editorState DONE) the
+          // row re-enters the VA approval queue still rendering a stale "Sent ✓
+          // waiting Nh" chip (VaBrandApprovalCard) — the VA would think the NEW
+          // cut was already sent. Clearing it here (the brand-decision write is
+          // the owner; the READY re-attach in lib/drive is intentionally
+          // untouched) makes the revised cut re-enter clean; a fresh SENT stamps
+          // a new time. vaDecidedAt is NOT reset — it records THIS decision and is
+          // never rendered in the queue card, so it can't mislead.
+          vaSentToBrandAt: null,
+          ...clearVideoOnRevision,
+        },
+      });
+      if (res.count === 0) {
+        // Concurrent decision moved the post out of PENDING_APPROVAL — roll back.
+        throw new RevisionConflict();
+      }
+
+      // ULTRA shared editor POOL (Inc 6b): re-open the durable pool task carrying
+      // the VA's note + the post's NEW editRevisionCount so the editor sees WHY on
+      // /editor/queue (closes the Inc-4 ephemeral-note gap). Runs on the SAME `tx`
+      // so a failure rolls the post transition back too. No-op when the post has
+      // no pool task (non-Ultra keeps its per-creator EditorAssignment flow).
+      await reopenEditTaskForRevision(
+        post.id,
+        note?.trim() || null,
+        plan.patch.editRevisionCount ?? post.editRevisionCount + 1,
+        tx,
+      );
+    });
+  } catch {
+    // Either the guarded write missed (RevisionConflict) OR the re-open threw:
+    // both rolled the whole revision back (post STILL PENDING_APPROVAL, task
+    // untouched). Surface the existing retryable conflict shape so the VA retries
+    // — never a silent half-commit that strands the task behind an EDITING post.
     return { ok: false, status: 409, message: "Post is no longer pending approval" };
   }
-
-  // ULTRA shared editor POOL (Inc 6b): re-open the durable pool task carrying
-  // the VA's note + the post's NEW editRevisionCount so the editor sees WHY on
-  // /editor/queue (closes the Inc-4 ephemeral-note gap — the note was previously
-  // only in a transient notification). Best-effort: a pool failure (or a
-  // non-Ultra post with no task) never fails the VA decision. No-op when the
-  // post has no pool task (non-Ultra keeps its per-creator EditorAssignment flow).
-  await reopenEditTaskForRevision(
-    post.id,
-    note?.trim() || null,
-    plan.patch.editRevisionCount ?? post.editRevisionCount + 1,
-  ).catch(() => {});
 
   // Best-effort side effects — a notify/cancel failure never fails the decision.
   // The VA's "Needs changes" note (already trimmed + length-capped at the route)

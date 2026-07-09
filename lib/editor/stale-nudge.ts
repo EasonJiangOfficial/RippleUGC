@@ -64,6 +64,7 @@ async function nudgeStaleClaimed(now: Date): Promise<number> {
     select: {
       id: true,
       editorUserId: true,
+      brandId: true,
       scheduledPost: { select: { description: true, script: true } },
     },
   });
@@ -71,6 +72,39 @@ async function nudgeStaleClaimed(now: Date): Promise<number> {
   let nudged = 0;
   for (const task of stale) {
     if (!task.editorUserId) continue;
+
+    // Recovery backstop (DE1/DE2): never nudge a DEPARTED editor. If the claimant
+    // no longer holds an active EDITOR/HEAD_EDITOR seat in the task's org, reopen
+    // the task AVAILABLE (detach the departed editor, keep the revision note) so
+    // the work re-enters the pool instead of pinging someone who has left. A null
+    // brandId can't be verified (DE4 blocks minting those) — nudge as before.
+    if (task.brandId) {
+      const stillMember = await prisma.brandTeamMember.findFirst({
+        where: {
+          brandId: task.brandId,
+          userId: task.editorUserId,
+          role: { in: ["EDITOR", "HEAD_EDITOR"] },
+        },
+        select: { id: true },
+      });
+      if (!stillMember) {
+        await prisma.editTask.updateMany({
+          where: {
+            id: task.id,
+            status: "CLAIMED",
+            editorUserId: task.editorUserId,
+          },
+          data: {
+            status: "AVAILABLE",
+            editorUserId: null,
+            claimedAt: null,
+            lastNudgedAt: null,
+          },
+        });
+        continue;
+      }
+    }
+
     // Atomic cooldown guard: only one tick wins the stamp for this task.
     const claim = await prisma.editTask.updateMany({
       where: {

@@ -46,6 +46,13 @@ export interface LockedEditPost {
   editBreakCount: number;
   /** Snapshot stamped onto a break opened this round (pins it to the round). */
   editRevisionCount: number;
+  /**
+   * The editor who OWNS the active editing session (stamped at START / accept).
+   * S12: PAUSE/RESUME/FINISH compare this LOCK-HELD value to the acting editor so
+   * one editor can't drive another editor's live session. Null on an unstarted /
+   * revision-reset row (unowned — the state machine gates those on its own).
+   */
+  editedByUserId: string | null;
 }
 
 /**
@@ -73,6 +80,7 @@ export async function lockEditPostRow(
       editNetMs: true,
       editBreakCount: true,
       editRevisionCount: true,
+      editedByUserId: true,
     },
   });
   return row;
