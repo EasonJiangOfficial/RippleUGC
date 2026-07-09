@@ -4,8 +4,13 @@
  * Models exactly the tables/queries the campaign-scoped inspiration sync
  * touches: Campaign (brand/master grouping), BrandMembership,
  * ConnectedAccount (campaign attachment), PostTarget→ScheduledPost
- * (campaign posting activity), PublicCreator, CampaignRefreshLink (origin
- * MANUAL vs CAMPAIGN).
+ * (campaign posting activity), PublicCreator, RefreshTarget (lowercased
+ * dedupKey — ONE target per platform+handle identity, repointable to a
+ * different PublicCreator row like production's upsert), and
+ * CampaignRefreshLink keyed by (campaignId, targetId) with origin MANUAL vs
+ * CAMPAIGN. PublicCreator's unique key is exact-case (mixed-case legacy rows
+ * can coexist with the lowercase row for one handle), while dedupKey
+ * lowercases — both mirrored here so casing bugs are reproducible.
  *
  * Usage (per test file — the singleton is per-file thanks to fork pooling):
  *
@@ -57,11 +62,23 @@ export interface StorePublicCreator {
   username: string;
 }
 
+/**
+ * Mirrors RefreshTarget for PUBLIC_CREATOR targets: exactly ONE row per
+ * lowercased `pc:PLATFORM:username` dedupKey, whose publicCreatorId is
+ * REPOINTED on upsert (production `update: { publicCreatorId }`).
+ */
+export interface StoreRefreshTarget {
+  id: string;
+  publicCreatorId: string;
+}
+
 export interface StoreRefreshLink {
   id: string;
   campaignId: string;
-  publicCreatorId: string | null;
+  /** The shared RefreshTarget this link renders through (production join). */
+  targetId: string;
   platform: TestPlatform | null;
+  /** Username at seed/create time — rendering resolves via the target. */
   username: string | null;
   origin: TestOrigin;
 }
@@ -72,7 +89,8 @@ export interface InspoStore {
   accounts: StoreAccount[];
   postTargets: StorePostTarget[];
   publicCreators: Map<string, StorePublicCreator>; // key: PLATFORM:username (exact case)
-  refreshLinks: Map<string, StoreRefreshLink>; // key: campaignId:publicCreatorId
+  refreshTargets: Map<string, StoreRefreshTarget>; // key: dedupKey (lowercased)
+  refreshLinks: Map<string, StoreRefreshLink>; // key: campaignId:targetId
   seq: number;
   /** Make campaign.findMany throw for this brandId (error-isolation tests). */
   campaignFindManyThrowsForBrand: string | null;
@@ -89,6 +107,7 @@ const singleton: InspoStore = {
   accounts: [],
   postTargets: [],
   publicCreators: new Map(),
+  refreshTargets: new Map(),
   refreshLinks: new Map(),
   seq: 0,
   campaignFindManyThrowsForBrand: null,
@@ -105,10 +124,58 @@ export function resetStore(store: InspoStore = singleton): void {
   store.accounts.length = 0;
   store.postTargets.length = 0;
   store.publicCreators.clear();
+  store.refreshTargets.clear();
   store.refreshLinks.clear();
   store.seq = 0;
   store.campaignFindManyThrowsForBrand = null;
   store.publicCreatorUpsertThrowsFor.clear();
+}
+
+// ─── Target identity (mirrors lib/refresh/targets.ts) ─────────────────────
+
+/** Production publicCreatorDedupKey: lowercased, one target per identity. */
+function dedupKeyFor(platform: string, username: string): string {
+  return `pc:${platform}:${username.toLowerCase()}`;
+}
+
+/**
+ * Mirrors ensurePublicCreatorTarget: upsert by dedupKey; an existing target
+ * is REPOINTED to the given PublicCreator row (`update: { publicCreatorId }`).
+ */
+function ensureTarget(
+  store: InspoStore,
+  publicCreatorId: string,
+  platform: string,
+  username: string,
+): StoreRefreshTarget {
+  const key = dedupKeyFor(platform, username);
+  const existing = store.refreshTargets.get(key);
+  if (existing) {
+    existing.publicCreatorId = publicCreatorId;
+    return existing;
+  }
+  const rec: StoreRefreshTarget = { id: `rt-${++store.seq}`, publicCreatorId };
+  store.refreshTargets.set(key, rec);
+  return rec;
+}
+
+function targetById(store: InspoStore, targetId: string): StoreRefreshTarget | null {
+  for (const t of store.refreshTargets.values()) {
+    if (t.id === targetId) return t;
+  }
+  return null;
+}
+
+/** The link's CURRENT PublicCreator id, resolved through its target. */
+export function linkPublicCreatorId(store: InspoStore, link: StoreRefreshLink): string | null {
+  return targetById(store, link.targetId)?.publicCreatorId ?? null;
+}
+
+function publicCreatorById(store: InspoStore, id: string): StorePublicCreator | null {
+  for (const pc of store.publicCreators.values()) {
+    if (pc.id === id) return pc;
+  }
+  return null;
 }
 
 // ─── Seed helpers ──────────────────────────────────────────────────────────
@@ -194,7 +261,12 @@ export function failPublicCreatorUpsert(
   store.publicCreatorUpsertThrowsFor.add(`${platform}:${username}`);
 }
 
-/** Seed an existing inspiration link (e.g. pre-fix over-synced rows). */
+/**
+ * Seed an existing inspiration link (e.g. pre-fix over-synced rows). Routes
+ * through the shared RefreshTarget like production — seeding a second link
+ * for the same campaign + (platform, lowercased username) identity throws,
+ * because the dedupKey makes that state impossible in production.
+ */
 export function addRefreshLink(
   store: InspoStore,
   link: {
@@ -205,15 +277,23 @@ export function addRefreshLink(
     origin: TestOrigin;
   },
 ): StoreRefreshLink {
+  const target = ensureTarget(store, link.publicCreatorId, link.platform, link.username);
+  const key = `${link.campaignId}:${target.id}`;
+  if (store.refreshLinks.has(key)) {
+    throw new Error(
+      `Fixture impossible in production: ${link.campaignId} already links ` +
+        `${dedupKeyFor(link.platform, link.username)} (one link per campaign+target)`,
+    );
+  }
   const row: StoreRefreshLink = {
     id: `link-${++store.seq}`,
     campaignId: link.campaignId,
-    publicCreatorId: link.publicCreatorId,
+    targetId: target.id,
     platform: link.platform,
     username: link.username,
     origin: link.origin,
   };
-  store.refreshLinks.set(`${row.campaignId}:${row.publicCreatorId}`, row);
+  store.refreshLinks.set(key, row);
   return row;
 }
 
@@ -223,9 +303,14 @@ export function linksForCampaign(store: InspoStore, campaignId: string): StoreRe
   return [...store.refreshLinks.values()].filter((r) => r.campaignId === campaignId);
 }
 
+/** Rendered usernames: resolved through target → PublicCreator, like the read path. */
 export function linkUsernames(store: InspoStore, campaignId: string): string[] {
   return linksForCampaign(store, campaignId)
-    .map((r) => r.username ?? "")
+    .map((r) => {
+      const pcId = linkPublicCreatorId(store, r);
+      const pc = pcId ? publicCreatorById(store, pcId) : null;
+      return pc?.username ?? r.username ?? "";
+    })
     .sort();
 }
 
@@ -407,16 +492,18 @@ export function createPrismaMock(store: InspoStore) {
         if (where?.origin !== undefined) {
           list = list.filter((r) => matchScalarOrOps(r.origin, where.origin));
         }
+        // publicCreatorId resolves through the shared target (production join)
+        // — NOT a value frozen on the link row at creation time.
         if (where?.target?.publicCreatorId !== undefined) {
           list = list.filter((r) =>
-            matchScalarOrOps(r.publicCreatorId, where.target.publicCreatorId),
+            matchScalarOrOps(linkPublicCreatorId(store, r), where.target.publicCreatorId),
           );
         }
         return list.map((r) => ({
           id: r.id,
           campaignId: r.campaignId,
           origin: r.origin,
-          target: { publicCreatorId: r.publicCreatorId },
+          target: { publicCreatorId: linkPublicCreatorId(store, r) },
         }));
       },
       deleteMany: async ({ where }: any) => {
@@ -451,7 +538,15 @@ export function createTargetsMock(store: InspoStore) {
       username: string;
       origin: TestOrigin;
     }): Promise<string> => {
-      const key = `${input.campaignId}:${input.publicCreatorId}`;
+      // Mirrors ensurePublicCreatorTarget: the lowercased dedupKey resolves to
+      // ONE shared target, repointed to the given PublicCreator row.
+      const target = ensureTarget(
+        store,
+        input.publicCreatorId,
+        input.platform,
+        input.username,
+      );
+      const key = `${input.campaignId}:${target.id}`;
       const existing = store.refreshLinks.get(key);
       if (existing) {
         // Mirrors linkTargetToCampaign's origin-keyed upsert update arm:
@@ -463,7 +558,7 @@ export function createTargetsMock(store: InspoStore) {
       const rec: StoreRefreshLink = {
         id: `link-${++store.seq}`,
         campaignId: input.campaignId,
-        publicCreatorId: input.publicCreatorId,
+        targetId: target.id,
         platform: input.platform as TestPlatform,
         username: input.username,
         origin: input.origin,
@@ -477,7 +572,9 @@ export function createTargetsMock(store: InspoStore) {
         if (where?.campaignId !== undefined && !matchScalarOrOps(row.campaignId, where.campaignId)) continue;
         if (where?.origin !== undefined && !matchScalarOrOps(row.origin, where.origin)) continue;
         if (where?.target?.publicCreatorId !== undefined) {
-          if (!matchScalarOrOps(row.publicCreatorId, where.target.publicCreatorId)) continue;
+          // Resolve through the target — a repointed target matches its
+          // CURRENT PublicCreator row, exactly like the production join.
+          if (!matchScalarOrOps(linkPublicCreatorId(store, row), where.target.publicCreatorId)) continue;
         }
         // where.target.kind is always PUBLIC_CREATOR in this store — every
         // stored link is a public-creator link, so no extra filtering needed.

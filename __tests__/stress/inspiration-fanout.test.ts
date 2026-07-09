@@ -85,10 +85,17 @@ vi.mock("@/lib/prisma", () => {
         return rec;
       }),
       findMany: vi.fn(async ({ where }: { where?: Record<string, unknown> }) => {
-        const or = (where?.OR ?? []) as Array<{ platform: string; username: string }>;
+        // Username conditions arrive as plain strings or as the sync's
+        // case-insensitive shape { equals, mode: "insensitive" } — the store
+        // keys are lowercased, so both reduce to a lowercase key lookup.
+        const or = (where?.OR ?? []) as Array<{
+          platform: string;
+          username: string | { equals: string };
+        }>;
         const out: Record<string, unknown>[] = [];
         for (const { platform, username } of or) {
-          const key = `${platform}:${username.toLowerCase()}`;
+          const raw = typeof username === "string" ? username : username.equals;
+          const key = `${platform}:${raw.toLowerCase()}`;
           const pc = store.publicCreators.get(key);
           if (pc) out.push(pc);
         }

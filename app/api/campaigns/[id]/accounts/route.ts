@@ -9,6 +9,8 @@ import { requireSession } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
 import { triggerMatchIfCampaignCrossPlatform } from "@/lib/matching/trigger";
 import {
+  reconcileBrandInspiration,
+  reconcileGroupInspiration,
   syncBrandInspirationForCreator,
   syncGroupInspirationForCreator,
 } from "@/lib/brand-inspiration";
@@ -86,6 +88,24 @@ export async function POST(req: NextRequest, { params }: Params) {
     await syncBrandInspirationForCreator(campaign.brandId, userId!);
   } else if (campaign.masterCampaignId) {
     await syncGroupInspirationForCreator(campaign.masterCampaignId, userId!);
+  }
+
+  // Moving the account here from ANOTHER campaign un-scopes it there — drop
+  // it from the OLD campaign's peers' sync-managed rows right away, exactly
+  // like the detach route does (the sync above is add-only, so this is needed
+  // even when both campaigns share a brand). An account that still has posts
+  // targeting the old campaign keeps qualifying via PostTarget.
+  const previousCampaignId = account.campaignId;
+  if (previousCampaignId && previousCampaignId !== campaignId) {
+    const previousCampaign = await prisma.campaign.findUnique({
+      where: { id: previousCampaignId },
+      select: { brandId: true, masterCampaignId: true },
+    });
+    if (previousCampaign?.brandId) {
+      await reconcileBrandInspiration(previousCampaign.brandId);
+    } else if (previousCampaign?.masterCampaignId) {
+      await reconcileGroupInspiration(previousCampaign.masterCampaignId);
+    }
   }
 
   return NextResponse.json(updated);

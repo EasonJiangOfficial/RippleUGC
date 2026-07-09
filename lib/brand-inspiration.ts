@@ -191,8 +191,11 @@ async function syncCampaignSetInspiration(
     expectedByCampaign.set(c.id, expected);
   }
 
-  const { resolved: publicCreatorMap, failed: resolutionFailures } =
-    await upsertPublicCreators(dedupeAccounts(allExpected));
+  const {
+    resolved: publicCreatorMap,
+    aliasIds: pcAliasIdsByKey,
+    failed: resolutionFailures,
+  } = await upsertPublicCreators(dedupeAccounts(allExpected));
 
   // DELETE-BLOCKING guard (fix for the mass-delete bug): if ANY expected
   // account failed to resolve to a PublicCreator, the keep-set built below
@@ -246,10 +249,20 @@ async function syncCampaignSetInspiration(
     const expectedPcIds = new Set<string>();
 
     for (const acc of expected) {
-      const pc = publicCreatorMap.get(accountKey(acc.platform, acc.username));
+      const key = accountKey(acc.platform, acc.username);
+      const pc = publicCreatorMap.get(key);
       if (!pc) continue;
-      expectedPcIds.add(pc.id);
-      if (!existingMap.has(pc.id)) {
+      // Keep-set covers EVERY row id for this identity, case-insensitively —
+      // a link pointing at a legacy mixed-case PublicCreator row for a kept
+      // handle must never be reconciled away just because the canonical row
+      // differs (PublicCreator's unique key is exact-case).
+      const idsForIdentity = pcAliasIdsByKey.get(key) ?? [pc.id];
+      for (const id of idsForIdentity) expectedPcIds.add(id);
+      // Already linked under ANY casing counts as linked — re-linking would
+      // upsert the shared (lowercased) RefreshTarget dedupKey and needlessly
+      // repoint it away from the row the link currently renders.
+      const alreadyLinked = idsForIdentity.some((id) => existingMap.has(id));
+      if (!alreadyLinked) {
         await upsertCampaignRefreshLink(c.id, pc.id, acc.platform, acc.username);
         added += 1;
       }
@@ -503,20 +516,75 @@ type PublicCreatorMap = Map<
 >;
 
 /**
- * Result of resolving expected accounts to PublicCreator rows. `failed`
- * counts accounts whose upsert threw: a non-zero value means the resolved map
- * is INCOMPLETE, so the caller must NOT run the diff-based delete (an
+ * Result of resolving expected accounts to PublicCreator rows.
+ *
+ * `resolved` holds ONE canonical row per account identity (used when creating
+ * new links); `aliasIds` holds EVERY PublicCreator row id matching the
+ * identity case-insensitively. PublicCreator's unique key is exact-case, so a
+ * legacy mixed-case row ("BeschyLifts") can coexist with the normalized
+ * lowercase row for the same handle — the reconcile keep-set must cover ALL
+ * of them or it would delete still-valid links pointing at the legacy row.
+ *
+ * `failed` counts accounts whose resolution threw: a non-zero value means the
+ * maps are INCOMPLETE, so the caller must NOT run the diff-based delete (an
  * incomplete keep-set would mass-delete legitimate CAMPAIGN rows). Successful
  * resolutions in `resolved` may still be upserted.
  */
-type PublicCreatorResolution = { resolved: PublicCreatorMap; failed: number };
+type PublicCreatorResolution = {
+  resolved: PublicCreatorMap;
+  aliasIds: ReadonlyMap<string, readonly string[]>;
+  failed: number;
+};
 
 async function upsertPublicCreators(
   accounts: AccountKey[],
 ): Promise<PublicCreatorResolution> {
   const resolved: PublicCreatorMap = new Map();
+  const aliasIds = new Map<string, string[]>();
+  if (accounts.length === 0) return { resolved, aliasIds, failed: 0 };
+
+  // Resolve case-INsensitively first and reuse an existing row of ANY casing
+  // as the canonical identity — never fork a parallel lowercase row next to a
+  // legacy mixed-case one (that would orphan the legacy row's links and
+  // scrape history). Usernames in `accounts` are already lowercase-normalized.
+  let existingRows: { id: string; platform: Platform; username: string }[];
+  try {
+    existingRows = await prisma.publicCreator.findMany({
+      where: {
+        OR: accounts.map((a) => ({
+          platform: a.platform,
+          username: { equals: a.username, mode: "insensitive" as const },
+        })),
+      },
+      select: { id: true, platform: true, username: true },
+    });
+  } catch (err) {
+    // Lookup outage — every account counts as failed so the caller's
+    // delete-blocking guard kicks in (an unknown alias set is an unsafe
+    // keep-set).
+    console.error("[brand-inspiration] publicCreator lookup failed:", err);
+    return { resolved, aliasIds, failed: accounts.length };
+  }
+
+  for (const row of existingRows) {
+    const key = accountKey(row.platform, row.username);
+    const ids = aliasIds.get(key);
+    if (ids) ids.push(row.id);
+    else aliasIds.set(key, [row.id]);
+    // Prefer the exact-lowercase row as canonical when multiple casings exist.
+    if (!resolved.has(key) || row.username === row.username.toLowerCase()) {
+      resolved.set(key, {
+        id: row.id,
+        platform: row.platform,
+        username: row.username,
+      });
+    }
+  }
+
   let failed = 0;
   for (const a of accounts) {
+    const key = accountKey(a.platform, a.username);
+    if (resolved.has(key)) continue;
     try {
       const pc = await prisma.publicCreator.upsert({
         where: {
@@ -525,11 +593,8 @@ async function upsertPublicCreators(
         create: { platform: a.platform, username: a.username },
         update: {},
       });
-      resolved.set(accountKey(a.platform, a.username), {
-        id: pc.id,
-        platform: a.platform,
-        username: a.username,
-      });
+      resolved.set(key, { id: pc.id, platform: a.platform, username: a.username });
+      aliasIds.set(key, [pc.id]);
     } catch (err) {
       // Track — never swallow. A broad resolution outage (provider/DB) would
       // otherwise yield an empty keep-set and let the reconcile mass-delete
@@ -542,7 +607,7 @@ async function upsertPublicCreators(
       );
     }
   }
-  return { resolved, failed };
+  return { resolved, aliasIds, failed };
 }
 
 async function upsertCampaignRefreshLink(

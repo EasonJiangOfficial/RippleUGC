@@ -32,6 +32,7 @@ import {
   addPublicCreator,
   addRefreshLink,
   failPublicCreatorUpsert,
+  linkPublicCreatorId,
   linksForCampaign,
   linkUsernames,
 } from "./helpers/brand-inspiration-store";
@@ -360,6 +361,11 @@ describe("group sync scoping", () => {
 describe("removeCreatorFromBrandInspiration (disconnect flow)", () => {
   it("removes legacy mixed-case sync rows case-insensitively but leaves MANUAL rows", async () => {
     seedBrandP();
+    // A third brand member whose campaign manually tracks the same handle.
+    // (One campaign can only hold ONE link per handle — the lowercased
+    // RefreshTarget dedupKey — so the MANUAL row lives on another campaign.)
+    addCampaign(store, { id: "camp-k", userId: "kim", brandId: "brand-P" });
+    addMembership(store, "brand-P", "kim");
     // Legacy sync row created by the old code with the raw-cased username.
     const legacyPc = addPublicCreator(store, "TIKTOK", "BeschyLifts");
     addRefreshLink(store, {
@@ -369,9 +375,9 @@ describe("removeCreatorFromBrandInspiration (disconnect flow)", () => {
       username: "BeschyLifts",
       origin: "CAMPAIGN",
     });
-    // Jordan ALSO manually tracks the same handle — must survive.
+    // Kim manually tracks the same handle (lowercase row) — must survive.
     addRefreshLink(store, {
-      campaignId: "camp-j",
+      campaignId: "camp-k",
       publicCreatorId: addPublicCreator(store, "TIKTOK", "beschylifts").id,
       platform: "TIKTOK",
       username: "beschylifts",
@@ -383,7 +389,10 @@ describe("removeCreatorFromBrandInspiration (disconnect flow)", () => {
       username: "BeschyLifts",
     });
 
-    const remaining = linksForCampaign(store, "camp-j");
+    // The sync-managed row is gone from camp-j…
+    expect(linksForCampaign(store, "camp-j")).toHaveLength(0);
+    // …but the MANUAL row for the same handle is untouched.
+    const remaining = linksForCampaign(store, "camp-k");
     expect(remaining).toHaveLength(1);
     expect(remaining[0].origin).toBe("MANUAL");
   });
@@ -444,6 +453,41 @@ describe("scope (vii): brand-owned campaigns are not sync recipients", () => {
     // creator accounts were added, and its existing row was not reconciled away.
     expect(linkUsernames(store, "camp-own")).toEqual(["admin_seeded"]);
     expect(result.sourcesRemoved).toBe(0);
+  });
+});
+
+describe("scope (viii): legacy mixed-case PublicCreator rows survive reconcile", () => {
+  it("keeps a live CAMPAIGN link whose PublicCreator row is mixed-case — no delete, no duplicate", async () => {
+    seedBrandP();
+    // Legacy identity row stored with raw casing (PublicCreator's unique key
+    // is exact-case) + a still-valid Same-Campaign link on camp-j for
+    // beschy's campaign-attached account. The sync resolves the handle
+    // lowercase-normalized — that must NOT orphan this row or its link.
+    const legacyPc = addPublicCreator(store, "INSTAGRAM", "Beschy_Phrasly");
+    const seeded = addRefreshLink(store, {
+      campaignId: "camp-j",
+      publicCreatorId: legacyPc.id,
+      platform: "INSTAGRAM",
+      username: "Beschy_Phrasly",
+      origin: "CAMPAIGN",
+    });
+
+    const result = await reconcileAllBrandInspirations();
+
+    // The link is kept — not deleted for pointing at the mixed-case row —
+    // and not duplicated (one link per campaign + lowercased dedupKey).
+    expect(result.sourcesRemoved).toBe(0);
+    const links = linksForCampaign(store, "camp-j");
+    expect(links).toHaveLength(1);
+    expect(links[0].id).toBe(seeded.id);
+    expect(links[0].origin).toBe("CAMPAIGN");
+    // The legacy row keeps serving the identity (still renders through the
+    // shared target) — no parallel lowercase row was forked next to it.
+    expect(linkPublicCreatorId(store, links[0])).toBe(legacyPc.id);
+    expect(store.publicCreators.get("INSTAGRAM:beschy_phrasly")).toBeUndefined();
+    expect(linkUsernames(store, "camp-j")).toEqual(["Beschy_Phrasly"]);
+    // The other direction still syncs normally.
+    expect(linkUsernames(store, "camp-b")).toEqual(["jordan_ig"]);
   });
 });
 
