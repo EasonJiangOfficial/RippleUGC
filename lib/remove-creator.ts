@@ -63,6 +63,8 @@
  */
 import { prisma } from "@/lib/prisma";
 import type { Prisma } from "@prisma/client";
+import { cleanupCreatorPoolTasks } from "@/lib/editor/pool-org-cleanup";
+import { transferOrCancelVaWarmup } from "@/lib/va/warmup-transfer";
 
 type Tx = Prisma.TransactionClient;
 
@@ -162,6 +164,18 @@ export async function removeCreatorFromOrg(
     const payout = await tx.creatorPayoutInfo.deleteMany({
       where: { creatorId, brandId: orgId },
     });
+
+    // 4b. (A2) Tear down the creator's Ultra pool + warmup work FOR THIS ORG, the
+    //     same class of stranded rows the org-move route reconciles. Without this
+    //     a full removal leaves the creator's AVAILABLE/CLAIMED EditTasks
+    //     claimable by this org's editors and their per-post/daily warmup tasks
+    //     stamped with a VA who no longer manages them. Scoped to `brandId: orgId`
+    //     (NOT `{ not: … }`) so an org the creator still belongs to is untouched;
+    //     the warmup cancel is org-agnostic (the creator's VA link is 1:1 and the
+    //     removal drops their membership in THIS org). Side-effect teardown — not
+    //     part of the reported counts.
+    await cleanupCreatorPoolTasks(tx, { creatorUserId: creatorId, brandId: orgId });
+    await transferOrCancelVaWarmup(tx, { creatorUserId: creatorId });
 
     // 5. Bidirectional inspiration cleanup, scoped to this org.
     const removedInspirationSources = await cleanupBrandInspiration(

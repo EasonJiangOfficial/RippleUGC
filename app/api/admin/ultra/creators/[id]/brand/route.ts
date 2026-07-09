@@ -5,6 +5,8 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { requireAdmin } from "@/lib/admin-auth";
 import { prisma } from "@/lib/prisma";
+import { cleanupCreatorPoolTasks } from "@/lib/editor/pool-org-cleanup";
+import { transferOrCancelVaWarmup } from "@/lib/va/warmup-transfer";
 
 const patchSchema = z.object({
   brandId: z.string().min(1).nullable(),
@@ -82,6 +84,43 @@ export async function PATCH(
       await tx.editorAssignment.deleteMany({
         where: { creatorUserId: creatorId },
       });
+
+      // Only when LEAVING a real old org (a move or a detach — NOT a null→org
+      // first assignment) is there stranded work to tear down. Deleting the
+      // assignment rows above is not enough: the per-post artifacts denormalize
+      // the org id at mint and don't self-heal.
+      if (creator.brandId) {
+        // (S1 a/b) Void/delete the creator's OPEN pool tasks under every org
+        // EXCEPT the new one. EditTask.brandId is denormalized at mint and is
+        // NOT cleared by the campaign unlink below, so without this an old-org
+        // editor keeps LISTING the moved creator's script AND can still
+        // Uber-ACCEPT it (a claim stamps the post EDITING under an old-org
+        // editor). `{ not: brandId }` = every org but the new one; on a detach
+        // (brandId=null) that is `{ not: null }` = ALL org-linked tasks, matching
+        // the "purge every membership" detach semantics above. The accept-side
+        // re-verification is added separately in the editor round (lib/editor/
+        // pool.ts) — this is the read/mint-side reconciliation + the pool-read
+        // membership predicate in lib/editor/pool-queue.ts.
+        await cleanupCreatorPoolTasks(tx, {
+          creatorUserId: creatorId,
+          brandId: { not: brandId },
+        });
+
+        // (S1 c) Unlink the creator's OLD-org campaigns — clear brandId, exactly
+        // as lib/remove-creator.ts does (step 3). This drops them out of the old
+        // brand's rollups and (with the account still attached) stops the org's
+        // brand-scoped aggregates counting them.
+        await tx.campaign.updateMany({
+          where: { userId: creatorId, brandId: creator.brandId },
+          data: { brandId: null },
+        });
+
+        // (A3) Cancel the old VA's pending warmup work for this creator — the
+        // same shared teardown the va-assignments DELETE and remove-creator use.
+        // The VaAssignment was already deleted above, so this runs in UNASSIGN
+        // (cancel) mode: delete actionable per-post + today/future daily rows.
+        await transferOrCancelVaWarmup(tx, { creatorUserId: creatorId });
+      }
     }
 
     if (brandId) {

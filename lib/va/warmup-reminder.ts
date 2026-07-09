@@ -183,7 +183,7 @@ async function loadReminderContext(
       userId: true,
       scheduledAt: true,
       campaign: { select: { name: true } },
-      user: { select: { name: true, plan: true } },
+      user: { select: { name: true, ...EFFECTIVE_PLAN_SELECT } },
       targets: {
         select: {
           connectedAccount: {
@@ -194,6 +194,18 @@ async function loadReminderContext(
     },
   });
   if (!post) return null;
+
+  // (VA-3) Re-assert the ULTRA entitlement at FIRE time, not just at enqueue. A
+  // delayed reminder can fire minutes/hours after it was scheduled — if the
+  // creator downgraded (or their trial lapsed) in between, VA warmup is no longer
+  // a paid feature and the reminder must NOT go out. effectivePlan() folds in the
+  // trial/Stripe state, so this catches a lapse the raw `plan` column would miss.
+  if (effectivePlan(post.user as EffectivePlanUser) !== "ULTRA") {
+    console.warn(
+      `[va-warmup-reminder] skipping ${postId}: creator ${post.userId} is no longer ULTRA at fire time`,
+    );
+    return null;
+  }
 
   const assignment = await prisma.vaAssignment.findUnique({
     where: { creatorUserId: post.userId },

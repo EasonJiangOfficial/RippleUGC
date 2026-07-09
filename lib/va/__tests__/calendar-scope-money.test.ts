@@ -283,7 +283,13 @@ describe("buildWarmupIcs — IDOR scoping (real resolver + real runsheet read)",
     const taskWhere = (mockPrisma.vaWarmupTask.findMany.mock.calls[0][0] as WhereArg)
       .where;
     expect(taskWhere.vaUserId).toBe(VA_A);
-    expect(taskWhere.scheduledPost).toEqual({ userId: { in: ["cA"] } });
+    // Double-scope (IDOR) AND dead-post exclusion — the calendar feed shares
+    // loadWarmupRows with the runsheet, so CANCELLED/REJECTED/FAILED posts drop
+    // out of the ICS feed too.
+    expect(taskWhere.scheduledPost).toEqual({
+      userId: { in: ["cA"] },
+      status: { notIn: ["CANCELLED", "REJECTED", "FAILED"] },
+    });
     expect(taskWhere.windowStart!.gte.toISOString()).toBe("2026-07-08T00:00:00.000Z");
     expect(taskWhere.windowStart!.lt.toISOString()).toBe("2026-07-22T00:00:00.000Z");
 
