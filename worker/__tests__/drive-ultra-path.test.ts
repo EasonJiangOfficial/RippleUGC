@@ -9,6 +9,7 @@ import {
   isUltraCreator,
   resolveDriveImportFolderId,
 } from "@/lib/drive/va-working-hours";
+import { shouldSkipPollForNoPublishableTargets } from "@/lib/drive/publishability-gate";
 
 const TZ = "America/Los_Angeles";
 const NOW = new Date("2026-06-15T14:00:00.000Z");
@@ -66,6 +67,31 @@ describe("ULTRA drive folder selection", () => {
     expect(isUltraCreator("ULTRA")).toBe(true);
     expect(resolveDriveImportFolderId(folder, true)).toBe("ready-123");
     expect(resolveDriveImportFolderId(folder, true)).not.toBe(folder.rawFolderId);
+  });
+});
+
+// ── Inc 8 fix #3: the publishability early-return must not blind the Ultra
+// READY import. A no-publishable-target folder used to `return` BEFORE download
+// / Video.create, so the Ultra READY file was neither imported/deduped nor
+// held/alerted — invisible. Ultra now always runs the import→match→attach/hold
+// path (targets are assigned later at VA approval); non-Ultra still bails.
+describe("ULTRA publishability gate (fix #3)", () => {
+  it("ULTRA never skips the poll on publishability — imports + holds even with zero publishable targets", () => {
+    expect(
+      shouldSkipPollForNoPublishableTargets({ anyPublishable: false, isUltra: true }),
+    ).toBe(false);
+    expect(
+      shouldSkipPollForNoPublishableTargets({ anyPublishable: true, isUltra: true }),
+    ).toBe(false);
+  });
+
+  it("NON-Ultra still bails when nothing is publishable (spend guardrail preserved)", () => {
+    expect(
+      shouldSkipPollForNoPublishableTargets({ anyPublishable: false, isUltra: false }),
+    ).toBe(true);
+    expect(
+      shouldSkipPollForNoPublishableTargets({ anyPublishable: true, isUltra: false }),
+    ).toBe(false);
   });
 });
 

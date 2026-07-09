@@ -68,7 +68,12 @@ export function resolveVaWorkingHours(
 
 /**
  * Google Drive folder to poll for auto-import.
- * ULTRA watches the READY folder only (never raw).
+ *
+ * ULTRA watches the READY folder ONLY (never raw) — and FAILS CLOSED (Inc 8):
+ * an Ultra folder with no `readyFolderId` returns null, meaning "skip this
+ * folder + alert admin". The previous `?? folderId` fallback silently imported
+ * from the legacy single folder, which for Ultra may be the RAW inbox — the
+ * one folder the importer must never touch.
  */
 export function resolveDriveImportFolderId(
   folder: {
@@ -77,8 +82,8 @@ export function resolveDriveImportFolderId(
     rawFolderId: string | null;
   },
   isUltra: boolean,
-): string {
-  if (isUltra) return folder.readyFolderId ?? folder.folderId;
+): string | null {
+  if (isUltra) return folder.readyFolderId;
   return folder.folderId;
 }
 

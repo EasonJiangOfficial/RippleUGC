@@ -48,10 +48,13 @@ describe("resolveDriveImportFolderId", () => {
     expect(resolveDriveImportFolderId(folder, true)).toBe("ready-folder");
   });
 
-  it("ULTRA falls back to folderId when readyFolderId is null", () => {
+  it("ULTRA with no readyFolderId FAILS CLOSED (null = skip import, never the legacy folder)", () => {
+    // Inc 8: the legacy single folder may be the RAW inbox for Ultra — falling
+    // back to it violated the never-import-raw rule. The worker treats null as
+    // "skip this folder + record a DRIVE_READY_FOLDER_MISSING alert".
     expect(
       resolveDriveImportFolderId({ ...folder, readyFolderId: null }, true),
-    ).toBe("legacy-folder");
+    ).toBeNull();
   });
 
   it("non-ULTRA keeps watching folderId", () => {

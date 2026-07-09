@@ -5,6 +5,10 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireSession } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
+import {
+  reconcileBrandInspiration,
+  reconcileGroupInspiration,
+} from "@/lib/brand-inspiration";
 
 type Params = { params: Promise<{ id: string; accountId: string }> };
 
@@ -26,5 +30,35 @@ export async function DELETE(_req: NextRequest, { params }: Params) {
     data: { campaignId: null },
   });
 
-  return NextResponse.json({ success: true });
+  // The account is no longer campaign-scoped — drop it from campaign-mates'
+  // sync-managed "Same-Campaign Creators" rows now instead of waiting for the
+  // daily reconcile cron. (Both helpers swallow their own errors; an account
+  // that still has posts targeting the campaign keeps qualifying.)
+  const campaign = await prisma.campaign.findUnique({
+    where: { id: campaignId },
+    select: { brandId: true, masterCampaignId: true },
+  });
+  // The reconcile helpers swallow their own errors but report ok — the detach
+  // itself succeeded, so a failed cleanup is a non-fatal warning, never a
+  // route failure (the daily reconcile converges the stale links later).
+  const warnings: string[] = [];
+  if (campaign?.brandId) {
+    const result = await reconcileBrandInspiration(campaign.brandId);
+    if (!result.ok) {
+      warnings.push(
+        "Inspiration cleanup failed — stale Same-Campaign Creators may remain until the daily reconcile.",
+      );
+    }
+  } else if (campaign?.masterCampaignId) {
+    const result = await reconcileGroupInspiration(campaign.masterCampaignId);
+    if (!result.ok) {
+      warnings.push(
+        "Inspiration cleanup failed — stale Same-Campaign Creators may remain until the daily reconcile.",
+      );
+    }
+  }
+
+  return NextResponse.json(
+    warnings.length > 0 ? { success: true, warnings } : { success: true },
+  );
 }

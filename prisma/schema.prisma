@@ -676,6 +676,12 @@ model Video {
   scheduledPosts ScheduledPost[]
   unifiedVideos  UnifiedVideo[]
 
+  // Per-user Drive import dedupe (Inc 8): two overlapping poll ticks that both
+  // import the same Drive file race safely — the loser's create hits P2002 =
+  // "already imported" no-op. Postgres treats NULLs as distinct, so manual
+  // uploads (driveFileId null) are unaffected. Per-USER (not global) because a
+  // Drive file shared between two creators may legitimately import once each.
+  @@unique([userId, driveFileId])
   @@index([driveFileId])
 }
 
