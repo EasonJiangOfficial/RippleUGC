@@ -138,6 +138,11 @@ export const ALERT_CODES = {
   STRIPE_MULTIPLE_USERS_PER_CUSTOMER: "STRIPE_MULTIPLE_USERS_PER_CUSTOMER",
   STRIPE_INVOICE_PAID_NO_SUBSCRIPTION: "STRIPE_INVOICE_PAID_NO_SUBSCRIPTION",
   STRIPE_UNMAPPED_PRICE_ID: "STRIPE_UNMAPPED_PRICE_ID",
+  // B2 (refund/dispute visibility): a PLATFORM plan/portfolio charge was
+  // refunded or disputed. Alert-first — no auto-downgrade — so an operator
+  // reviews whether the user's paid access should be revoked. Entity-scoped
+  // per user so it dedupes. Connect FUNDING disputes use a different path.
+  STRIPE_PLAN_CHARGE_REVERSED: "STRIPE_PLAN_CHARGE_REVERSED",
   STRIPE_RECONCILIATION_DIVERGENCE: "STRIPE_RECONCILIATION_DIVERGENCE",
   STRIPE_RECONCILIATION_FETCH_FAILED: "STRIPE_RECONCILIATION_FETCH_FAILED",
   // Plan sync (lib/plan.ts syncPlanFromStripe)

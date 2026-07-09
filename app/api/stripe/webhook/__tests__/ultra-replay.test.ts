@@ -108,7 +108,7 @@ beforeEach(() => {
 });
 
 describe("POST /api/stripe/webhook — ULTRA replay never clobbers the plan", () => {
-  it("invoice.paid replay for a legacy sub keeps plan ULTRA (update data has no plan key)", async () => {
+  it("invoice.paid replay for the approval-CANCELED legacy sub is inert — no write, plan stays ULTRA", async () => {
     mockConstructEvent.mockReturnValue({
       id: "evt_ultra_inv",
       type: "invoice.paid",
@@ -122,19 +122,19 @@ describe("POST /api/stripe/webhook — ULTRA replay never clobbers the plan", ()
         },
       },
     });
-    mockSubRetrieve.mockResolvedValue(legacySub);
+    // Realistic replay: the admin approve already canceled the legacy sub, so a
+    // late invoice.paid redelivery retrieves it as `canceled`. The invoice.paid
+    // live-status gate skips a non-active/trialing sub BEFORE any activation —
+    // so no re-stamp, no downgrade, and the A1 double-billing neutralizer is
+    // never reached (a canceled sub is inert). Plan stays ULTRA. (The LIVE-sub
+    // double-billing case via invoice.paid is pinned in ultra-double-billing.)
+    mockSubRetrieve.mockResolvedValue({ ...legacySub, status: "canceled" });
 
     const res = await POST(makeReq("{}"));
 
     expect(res.status).toBe(200);
-    expect(mockUserUpdate).toHaveBeenCalledTimes(1);
-    const { data } = mockUserUpdate.mock.calls[0][0] as {
-      data: Record<string, unknown>;
-    };
-    // preserveUltra: the plan key MUST be absent — billing metadata may still
-    // be re-stamped (documented pilot residual), but the plan never moves.
-    expect("plan" in data).toBe(false);
-    expect(data.trialDecisionMade).toBe(true);
+    expect(mockUserUpdate).not.toHaveBeenCalled();
+    expect(mockUserUpdateMany).not.toHaveBeenCalled();
   });
 
   it("checkout.session.completed REPLAY (approval-canceled sub) keeps ULTRA even when the price maps to MAX", async () => {

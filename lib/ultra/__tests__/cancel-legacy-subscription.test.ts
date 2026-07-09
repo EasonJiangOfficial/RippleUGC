@@ -59,10 +59,15 @@ function sub(id: string, priceId: string, customer?: string, status = "active") 
 beforeEach(() => {
   vi.clearAllMocks();
   vi.spyOn(console, "error").mockImplementation(() => {});
+  // S4: the customer-wide scan ALWAYS runs after the direct-pointer inspection.
+  // Default it to an empty customer (no coexisting legacy sub) so a test that
+  // only exercises the direct pointer doesn't crash on an unmocked list; tests
+  // that need a coexisting sub override this.
+  listMock.mockResolvedValue({ data: [], has_more: false });
 });
 
 describe("cancelLegacyStripeSubscription — direct path (retrieve + verify)", () => {
-  it("cancels a real sub_ id ONLY after verifying customer + legacy price; never lists", async () => {
+  it("cancels a real sub_ id after verifying customer + legacy price, then runs the (empty) customer scan", async () => {
     retrieveMock.mockResolvedValue(sub("sub_legacy", "price_pro", "cus_1"));
     cancelMock.mockResolvedValue({});
 
@@ -77,27 +82,56 @@ describe("cancelLegacyStripeSubscription — direct path (retrieve + verify)", (
     expect(cancelMock).toHaveBeenCalledExactlyOnceWith("sub_legacy", {
       prorate: false,
     });
-    expect(listMock).not.toHaveBeenCalled();
+    // S4: the customer-wide scan ALWAYS runs (finds nothing else here).
+    expect(listMock).toHaveBeenCalledExactlyOnceWith({
+      customer: "cus_1",
+      status: "all",
+      limit: 10,
+    });
   });
 
-  it("REFUSES to cancel when the retrieved sub belongs to a DIFFERENT customer", async () => {
-    // Stored id points at a sub whose customer is not the creator's — could be
-    // a re-pointed / foreign subscription. Must not cancel it.
-    retrieveMock.mockResolvedValue(sub("sub_legacy", "price_pro", "cus_someone_else"));
+  it("does NOT cancel a foreign-customer pointer, but the scan still cancels a coexisting legacy sub (S4)", async () => {
+    // The stored pointer belongs to a DIFFERENT customer (re-pointed / foreign)
+    // — it is NEVER canceled. The old code returned early here, MISSING the
+    // creator's own coexisting billable legacy sub. Now the scan runs and
+    // cancels it; the foreign pointer stays untouched.
+    retrieveMock.mockResolvedValue(sub("sub_foreign", "price_pro", "cus_someone_else"));
+    listMock.mockResolvedValue({
+      data: [sub("sub_real_legacy", "price_pro", "cus_1", "active")],
+      has_more: false,
+    });
+    cancelMock.mockResolvedValue({});
 
     const result = await cancelLegacyStripeSubscription({
       userId: "u1",
       stripeCustomerId: "cus_1",
-      stripeSubscriptionId: "sub_legacy",
+      stripeSubscriptionId: "sub_foreign",
     });
 
-    expect(result.ok).toBe(false);
-    if (!result.ok) expect(result.error).toMatch(/does not belong/i);
-    expect(cancelMock).not.toHaveBeenCalled();
-    expect(listMock).not.toHaveBeenCalled();
+    expect(result).toEqual({ ok: true, canceled: ["sub_real_legacy"] });
+    // The foreign pointer is protected — only the creator's real legacy sub is canceled.
+    expect(cancelMock).toHaveBeenCalledExactlyOnceWith("sub_real_legacy", {
+      prorate: false,
+    });
+    expect(cancelMock).not.toHaveBeenCalledWith("sub_foreign", { prorate: false });
   });
 
-  it("REFUSES to cancel when the retrieved sub is NOT on a legacy PRO/MAX price (e.g. the new Ultra sub)", async () => {
+  it("foreign-customer pointer with NO coexisting legacy sub → ok:true, nothing canceled (pointer protected)", async () => {
+    retrieveMock.mockResolvedValue(sub("sub_foreign", "price_pro", "cus_someone_else"));
+
+    const result = await cancelLegacyStripeSubscription({
+      userId: "u1",
+      stripeCustomerId: "cus_1",
+      stripeSubscriptionId: "sub_foreign",
+    });
+
+    expect(result).toEqual({ ok: true, canceled: [] });
+    expect(cancelMock).not.toHaveBeenCalled();
+    // The scan ran (found nothing) — the foreign sub was never touched.
+    expect(listMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("does NOT cancel a NON-legacy-price pointer (e.g. the new Ultra sub); scan still runs", async () => {
     retrieveMock.mockResolvedValue(sub("sub_ultra", "price_ultra", "cus_1"));
 
     const result = await cancelLegacyStripeSubscription({
@@ -106,12 +140,12 @@ describe("cancelLegacyStripeSubscription — direct path (retrieve + verify)", (
       stripeSubscriptionId: "sub_ultra",
     });
 
-    expect(result.ok).toBe(false);
-    if (!result.ok) expect(result.error).toMatch(/legacy PRO\/MAX price/i);
+    expect(result).toEqual({ ok: true, canceled: [] });
     expect(cancelMock).not.toHaveBeenCalled();
+    expect(listMock).toHaveBeenCalledTimes(1);
   });
 
-  it("REFUSES to cancel a warmup add-on that was wrongly stored as the plan sub id", async () => {
+  it("does NOT cancel a warmup add-on wrongly stored as the plan sub id; scan still runs", async () => {
     retrieveMock.mockResolvedValue(sub("sub_warmup", "price_warmup", "cus_1"));
 
     const result = await cancelLegacyStripeSubscription({
@@ -120,11 +154,11 @@ describe("cancelLegacyStripeSubscription — direct path (retrieve + verify)", (
       stripeSubscriptionId: "sub_warmup",
     });
 
-    expect(result.ok).toBe(false);
+    expect(result).toEqual({ ok: true, canceled: [] });
     expect(cancelMock).not.toHaveBeenCalled();
   });
 
-  it("REFUSES when the creator has a stored sub id but NO customer id (ownership unverifiable)", async () => {
+  it("stored sub id but NO customer id → cannot verify or scan → ok:true, nothing canceled", async () => {
     retrieveMock.mockResolvedValue(sub("sub_legacy", "price_pro", "cus_1"));
 
     const result = await cancelLegacyStripeSubscription({
@@ -133,8 +167,11 @@ describe("cancelLegacyStripeSubscription — direct path (retrieve + verify)", (
       stripeSubscriptionId: "sub_legacy",
     });
 
-    expect(result.ok).toBe(false);
+    expect(result).toEqual({ ok: true, canceled: [] });
+    // Ownership is unverifiable (no customer) → the pointer is NOT canceled, and
+    // there is no customer to scan. The caller's found-nothing WARN covers this.
     expect(cancelMock).not.toHaveBeenCalled();
+    expect(listMock).not.toHaveBeenCalled();
   });
 
   it("handles an EXPANDED customer object on the retrieved sub", async () => {
@@ -158,12 +195,17 @@ describe("cancelLegacyStripeSubscription — direct path (retrieve + verify)", (
     });
   });
 
-  it("ALREADY-canceled stored sub → success WITHOUT a cancel call (no false ERROR alert) — round-3 LOW (a)", async () => {
+  it("ALREADY-canceled stored sub → success WITHOUT a cancel call, scan skips it (round-3 LOW a)", async () => {
     // Canceling a canceled sub throws in Stripe; the helper must short-circuit
     // and still return the id so the caller clears the stale billing pointer.
+    // The list returns the same (terminal) sub — it is skipped as already-inspected.
     retrieveMock.mockResolvedValue(
       sub("sub_legacy", "price_pro", "cus_1", "canceled"),
     );
+    listMock.mockResolvedValue({
+      data: [sub("sub_legacy", "price_pro", "cus_1", "canceled")],
+      has_more: false,
+    });
 
     const result = await cancelLegacyStripeSubscription({
       userId: "u1",
@@ -173,29 +215,13 @@ describe("cancelLegacyStripeSubscription — direct path (retrieve + verify)", (
 
     expect(result).toEqual({ ok: true, canceled: ["sub_legacy"] });
     expect(cancelMock).not.toHaveBeenCalled();
-    expect(listMock).not.toHaveBeenCalled();
-  });
-
-  it("already-canceled but FOREIGN-customer sub still refuses (ownership check runs first)", async () => {
-    retrieveMock.mockResolvedValue(
-      sub("sub_legacy", "price_pro", "cus_other", "canceled"),
-    );
-
-    const result = await cancelLegacyStripeSubscription({
-      userId: "u1",
-      stripeCustomerId: "cus_1",
-      stripeSubscriptionId: "sub_legacy",
-    });
-
-    expect(result.ok).toBe(false);
-    expect(cancelMock).not.toHaveBeenCalled();
   });
 
   it("INCOMPLETE_EXPIRED stored sub → success WITHOUT a cancel call (terminal, canceling would throw) — round-4 [3.2]", async () => {
     // An async/SCA PRO checkout can persist an 'incomplete' sub id that later
     // expires. cancel() on incomplete_expired THROWS in Stripe → the direct
-    // path must short-circuit like 'canceled', NOT fall to the ok:false catch
-    // that fires a false "cancel it manually" alert for a dead sub.
+    // path treats a terminal owned-legacy sub as canceled and returns its id
+    // (so the caller clears the stale pointer) WITHOUT a cancel call.
     retrieveMock.mockResolvedValue(
       sub("sub_legacy", "price_pro", "cus_1", "incomplete_expired"),
     );
@@ -245,7 +271,7 @@ describe("cancelLegacyStripeSubscription — direct path (retrieve + verify)", (
     expect(cancelMock).toHaveBeenCalledTimes(1);
   });
 
-  it("a GENUINE cancel failure on an active sub still surfaces ok:false (not swallowed as a race)", async () => {
+  it("a GENUINE cancel failure on the direct pointer still surfaces ok:false (not swallowed as a race)", async () => {
     retrieveMock.mockResolvedValue(sub("sub_legacy", "price_pro", "cus_1", "active"));
     cancelMock.mockRejectedValue(new Error("Stripe API is unreachable"));
 
@@ -255,7 +281,66 @@ describe("cancelLegacyStripeSubscription — direct path (retrieve + verify)", (
       stripeSubscriptionId: "sub_legacy",
     });
 
+    // The scan runs (empty), then the genuine phase-1 error surfaces as ok:false.
     expect(result).toEqual({ ok: false, error: "Stripe API is unreachable" });
+  });
+
+  it("legacy pointer + a SECOND legacy sub on page 2 → both canceled, deduped (S4)", async () => {
+    // The direct pointer (sub_legacy) is canceled in phase 1; the scan finds a
+    // SECOND legacy sub on a later page and cancels it too. The pointer, which
+    // also appears in the list, is skipped (already inspected) — no double-count.
+    retrieveMock.mockResolvedValue(sub("sub_legacy", "price_pro", "cus_1", "active"));
+    listMock
+      .mockResolvedValueOnce({
+        data: [sub("sub_legacy", "price_pro", "cus_1", "active")],
+        has_more: true,
+      })
+      .mockResolvedValueOnce({
+        data: [sub("sub_second", "price_max_monthly", "cus_1", "active")],
+        has_more: false,
+      });
+    cancelMock.mockResolvedValue({});
+
+    const result = await cancelLegacyStripeSubscription({
+      userId: "u1",
+      stripeCustomerId: "cus_1",
+      stripeSubscriptionId: "sub_legacy",
+    });
+
+    expect(result.ok).toBe(true);
+    if (result.ok) {
+      expect(result.canceled.sort()).toEqual(["sub_legacy", "sub_second"]);
+    }
+    // sub_legacy canceled once (phase 1), sub_second once (phase 2) — the list
+    // copy of sub_legacy is skipped, never re-canceled.
+    expect(cancelMock).toHaveBeenCalledWith("sub_legacy", { prorate: false });
+    expect(cancelMock).toHaveBeenCalledWith("sub_second", { prorate: false });
+    expect(cancelMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("genuine cancel failure in the scan → ok:false, but the direct-pointer cancel was recorded (S4)", async () => {
+    // Phase 1 cancels the pointer; the scan finds a coexisting legacy sub whose
+    // cancel GENUINELY fails → ok:false, yet the pointer cancel was dispatched.
+    retrieveMock.mockResolvedValue(sub("sub_legacy", "price_pro", "cus_1", "active"));
+    listMock.mockResolvedValue({
+      data: [sub("sub_second", "price_pro", "cus_1", "active")],
+      has_more: false,
+    });
+    cancelMock.mockImplementation(async (id: string) => {
+      if (id === "sub_second") throw new Error("Stripe API is unreachable");
+      return {};
+    });
+
+    const result = await cancelLegacyStripeSubscription({
+      userId: "u1",
+      stripeCustomerId: "cus_1",
+      stripeSubscriptionId: "sub_legacy",
+    });
+
+    expect(result).toEqual({ ok: false, error: "Stripe API is unreachable" });
+    // Both cancels were dispatched — the pointer's cancel actually happened.
+    expect(cancelMock).toHaveBeenCalledWith("sub_legacy", { prorate: false });
+    expect(cancelMock).toHaveBeenCalledWith("sub_second", { prorate: false });
   });
 });
 

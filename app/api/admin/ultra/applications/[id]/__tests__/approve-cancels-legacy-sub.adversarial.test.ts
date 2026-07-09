@@ -156,9 +156,10 @@ describe("approve WITH an active legacy sub (real helper, mocked Stripe)", () =>
     expect(stripeCancelMock).toHaveBeenCalledWith("sub_legacy_123", {
       prorate: false,
     });
-    // Direct-id path must never fall back to a customer-wide list (which
-    // could sweep up the warmup add-on).
-    expect(stripeListMock).not.toHaveBeenCalled();
+    // S4: the customer-wide scan ALWAYS runs after the direct pointer (to catch
+    // a coexisting billable legacy sub); here it finds nothing (empty list) and
+    // the warmup add-on / Ultra sub are excluded by the legacy-price allowlist.
+    expect(stripeListMock).toHaveBeenCalledTimes(1);
 
     // Hard rail: the Stripe call runs OUTSIDE and AFTER the DB transaction.
     expect(txMock.user.update).toHaveBeenCalledWith({
@@ -191,29 +192,50 @@ describe("approve WITH an active legacy sub (real helper, mocked Stripe)", () =>
     expect(sendEmailMock).toHaveBeenCalledTimes(1);
   });
 
-  it("REFUSES + alerts (no cancel) when the retrieved sub belongs to a different customer", async () => {
+  it("protects a FOREIGN-customer pointer but the scan still cancels the creator's coexisting legacy sub (S4)", async () => {
+    // The stored pointer belongs to a DIFFERENT customer → it must NEVER be
+    // canceled. The old code returned ok:false early here, MISSING the
+    // creator's own coexisting billable legacy sub. Now the customer-wide scan
+    // runs and cancels it; the foreign pointer stays untouched.
     stripeRetrieveMock.mockResolvedValueOnce({
       id: "sub_legacy_123",
       customer: "cus_someone_else",
+      status: "active",
       items: { data: [{ price: { id: "price_pro" } }] },
+    });
+    stripeListMock.mockResolvedValueOnce({
+      data: [
+        {
+          id: "sub_coexisting_legacy",
+          status: "active",
+          items: { data: [{ price: { id: "price_pro_monthly" } }] },
+        },
+      ],
     });
 
     const res = await PATCH(makeReq({ action: "approve" }), ctx);
 
-    // Approval still stands, but the mismatched sub is NOT canceled.
     expect(res.status).toBe(200);
-    expect(stripeCancelMock).not.toHaveBeenCalled();
-    expect(userUpdateManyMock).not.toHaveBeenCalled();
-    // ok:false → alert fires once with the distinct refusal reason.
-    expect(recordAlertMock).toHaveBeenCalledTimes(1);
-    expect(recordAlertMock).toHaveBeenCalledWith(
-      expect.objectContaining({
-        code: ALERT_CODES.ULTRA_LEGACY_SUB_CANCEL_FAILED,
-        context: expect.objectContaining({
-          error: expect.stringMatching(/does not belong/i),
-        }),
-      }),
+    // The creator's real legacy sub is canceled; the foreign pointer is not.
+    expect(stripeCancelMock).toHaveBeenCalledExactlyOnceWith(
+      "sub_coexisting_legacy",
+      { prorate: false },
     );
+    expect(stripeCancelMock).not.toHaveBeenCalledWith("sub_legacy_123", {
+      prorate: false,
+    });
+    // cancelResult.ok:true with a canceled id → no refusal ERROR alert, and the
+    // guarded cleanup pins the canceled id (which is not the stored pointer, so
+    // it matches 0 rows — the stored pointer survives, correctly).
+    expect(userUpdateManyMock).toHaveBeenCalledWith({
+      where: { id: "u-creator", stripeSubscriptionId: "sub_coexisting_legacy" },
+      data: {
+        stripeSubscriptionId: null,
+        stripePriceId: null,
+        planExpiresAt: null,
+      },
+    });
+    expect(recordAlertMock).not.toHaveBeenCalled();
   });
 });
 

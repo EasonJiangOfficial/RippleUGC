@@ -17,17 +17,26 @@
  * path): it swallows errors (no failure signal for the caller's alert) and
  * its customer-level fallback blanket-cancels EVERY active subscription.
  *
- * Ownership + allowlist guard (do NOT define "legacy" as "not warmup"):
- *   - Direct path: the stored `sub_` id is RETRIEVED from Stripe first and
- *     canceled ONLY when it belongs to THIS creator's customer AND its price
- *     is a known legacy PRO/MAX plan price (`isLegacyPlanPriceId`). Any
- *     mismatch (wrong customer, the new Ultra sub, the warmup add-on, an
- *     unmapped price) → NO cancel, `ok:false` with a distinct reason so the
- *     caller alerts. A stored id must never be trusted blindly.
- *   - Fallback path: the same allowlist filters the customer's active subs —
- *     only known legacy PRO/MAX plan subscriptions are canceled. The new
+ * Two phases run on EVERY call (S4 — a coexisting billable legacy sub must
+ * never be missed just because the stored pointer is foreign / non-legacy):
+ *   - Phase 1 (direct pointer): a stored `sub_` id is RETRIEVED from Stripe and
+ *     canceled ONLY when it belongs to THIS creator's customer AND sits on a
+ *     known legacy PRO/MAX price (`isLegacyPlanPriceId`). A foreign customer,
+ *     the new Ultra sub, the warmup add-on, or an unmapped price is left
+ *     UNTOUCHED — but does NOT short-circuit the function. A retrieve FAILURE
+ *     (outage) still aborts to `ok:false` so the caller alerts.
+ *   - Phase 2 (customer-wide scan): ALWAYS runs when a customer id is known,
+ *     regardless of phase 1's outcome, skipping the already-inspected pointer.
+ *     The same allowlist filters the customer's subs (paginated, status:"all")
+ *     so only known legacy PRO/MAX plan subscriptions are canceled — the new
  *     Ultra subscription and the org's VA-warmup ADD-ON (a separate Stripe
  *     subscription, see lib/stripe.ts WARMUP_ADDON) both survive.
+ *
+ * Canceled ids from both phases are merged + deduped. `ok:false` is returned
+ * ONLY on a GENUINE cancel/list error from either phase (an already-canceled
+ * race is tolerated as success). A refused (non-legacy / foreign) pointer with
+ * no other legacy sub is `ok:true` with an empty list — the caller's
+ * found-nothing WARN (approve route) provides the residual visibility.
  */
 import type Stripe from "stripe";
 import { isRealStripeSubscriptionId } from "@/lib/plan";
@@ -102,133 +111,126 @@ export async function cancelLegacyStripeSubscription(
 
   try {
     const stripe = getStripe();
+    // Merged, deduped canceled ids from BOTH phases.
+    const canceled = new Set<string>();
+    // The first GENUINE cancel/list error from either phase — surfaced as
+    // ok:false so the caller alerts. An already-canceled race is NOT genuine.
+    let genuineError: unknown = null;
+    // The stored pointer id inspected directly in phase 1 — skipped by the
+    // phase-2 scan so we never double-cancel or double-count it.
+    let inspectedPointerId: string | null = null;
 
+    // ── Phase 1: direct pointer inspection ──────────────────────────────────
+    // NEVER trust the stored id blindly. Retrieve it and cancel ONLY when it
+    // still belongs to THIS creator's customer AND sits on a known legacy
+    // PRO/MAX price. A foreign customer, the new Ultra sub, the warmup add-on,
+    // or an unmapped price is left UNTOUCHED — but does NOT return early: the
+    // customer-wide scan below still runs (S4). A retrieve FAILURE (outage)
+    // aborts to the outer catch (ok:false) rather than sweeping blind.
     if (isRealStripeSubscriptionId(stripeSubscriptionId)) {
-      // NEVER trust the stored id blindly. Retrieve it and cancel ONLY when it
-      // still belongs to THIS creator's customer AND sits on a known legacy
-      // PRO/MAX price. This refuses to touch the new Ultra sub, the warmup
-      // add-on, a re-pointed/foreign subscription, or an unmapped price.
+      inspectedPointerId = stripeSubscriptionId;
       const subscription =
         await stripe.subscriptions.retrieve(stripeSubscriptionId);
       const subCustomerId = stripeCustomerFromSub(subscription);
       const subPriceId = subscription.items?.data?.[0]?.price?.id ?? null;
 
-      if (!stripeCustomerId || subCustomerId !== stripeCustomerId) {
-        return {
-          ok: false,
-          error: `stored subscription ${stripeSubscriptionId} does not belong to the creator's Stripe customer (sub customer=${
-            subCustomerId ?? "<none>"
-          }, expected=${stripeCustomerId ?? "<none>"}) — refusing to cancel`,
-        };
-      }
-      if (!isLegacyPlanPriceId(subPriceId)) {
-        return {
-          ok: false,
-          error: `stored subscription ${stripeSubscriptionId} is not on a known legacy PRO/MAX price (price=${
-            subPriceId ?? "<none>"
-          }) — refusing to cancel`,
-        };
-      }
-
-      // Terminal / never-started stored sub (canceled, incomplete_expired,
-      // incomplete, paused): calling `cancel` again THROWS, which would surface
-      // a false "cancel it manually" ERROR alert for a sub that is already dead
-      // / not billing. Treat ANY non-cancelable status as success and return the
-      // id so the caller's guarded cleanup clears the stale billing pointer.
-      // Mirrors the fallback path's CANCELABLE_STATUSES allowlist (an
-      // async/SCA PRO checkout can persist an 'incomplete' sub id that later
-      // expires to incomplete_expired, and the webhook activatePro path does
-      // not guard on payment status).
-      if (!CANCELABLE_STATUSES.includes(subscription.status)) {
-        return { ok: true, canceled: [stripeSubscriptionId] };
-      }
-
-      // `subscriptions.del` does not exist in stripe v20 — `cancel` with
-      // prorate:false is the proven in-repo call (lib/plan.ts:545). TOCTOU
-      // race: retrieve showed a billable status but a concurrent
-      // webhook/dashboard cancel landed first, so `cancel` throws an
-      // already-canceled error — treat that as success, not a false failure
-      // alert. Any other error propagates to the outer catch (ok:false).
-      try {
-        await stripe.subscriptions.cancel(stripeSubscriptionId, {
-          prorate: false,
-        });
-      } catch (err) {
-        if (!isAlreadyCanceledStripeError(err)) throw err;
-      }
-      return { ok: true, canceled: [stripeSubscriptionId] };
-    }
-
-    // Stored id is null or the ADMIN_OVERRIDE sentinel ("admin-override",
-    // lib/plan.ts) — not a real `sub_` id. The customer record may still hold
-    // a live legacy plan subscription (e.g. an operator-granted user who
-    // previously paid), so fall back to listing the customer's subs and
-    // cancel ONLY the ones on a known legacy PRO/MAX price — never the new
-    // Ultra sub and never the VA-warmup add-on.
-    if (!stripeCustomerId) return { ok: true, canceled: [] };
-
-    // status:"all" + explicit still-billable filter (CANCELABLE_STATUSES), NOT
-    // status:"active": a past_due / unpaid / trialing legacy sub still invoices
-    // (or will) and would survive an active-only sweep, leaving the creator
-    // double-billed.
-    //
-    // Paginate through ALL pages (explicit starting_after loop, Stripe list
-    // semantics): a single-page sweep (limit:10) silently leaves a billable
-    // legacy PRO/MAX sub on a LATER page invoicing forever. The FIRST call
-    // carries no `starting_after` (byte-identical to the prior single-page
-    // call); each subsequent page pins the last id of the previous one.
-    const legacyPlanSubs: Stripe.Subscription[] = [];
-    let startingAfter: string | undefined;
-    for (;;) {
-      const page = await stripe.subscriptions.list({
-        customer: stripeCustomerId,
-        status: "all",
-        limit: 10,
-        ...(startingAfter ? { starting_after: startingAfter } : {}),
-      });
-      for (const sub of page.data) {
-        if (
-          CANCELABLE_STATUSES.includes(sub.status) &&
-          isLegacyPlanPriceId(sub.items?.data?.[0]?.price?.id ?? null)
-        ) {
-          legacyPlanSubs.push(sub);
+      const ownedLegacy =
+        !!stripeCustomerId &&
+        subCustomerId === stripeCustomerId &&
+        isLegacyPlanPriceId(subPriceId);
+      if (ownedLegacy) {
+        if (!CANCELABLE_STATUSES.includes(subscription.status)) {
+          // Terminal / never-started stored sub (canceled, incomplete_expired,
+          // incomplete, paused): calling `cancel` again THROWS. Treat as
+          // canceled and record the id so the caller clears the stale pointer.
+          canceled.add(stripeSubscriptionId);
+        } else {
+          // `subscriptions.del` does not exist in stripe v20 — `cancel` with
+          // prorate:false is the proven in-repo call. TOCTOU race: a concurrent
+          // webhook/dashboard cancel landed first → already-canceled error is
+          // success, not a false failure. Any other error is genuine.
+          try {
+            await stripe.subscriptions.cancel(stripeSubscriptionId, {
+              prorate: false,
+            });
+            canceled.add(stripeSubscriptionId);
+          } catch (err) {
+            if (isAlreadyCanceledStripeError(err)) {
+              canceled.add(stripeSubscriptionId);
+            } else if (!genuineError) {
+              genuineError = err;
+            }
+          }
         }
       }
-      if (!page.has_more || page.data.length === 0) break;
-      startingAfter = page.data[page.data.length - 1].id;
     }
-    // Promise.allSettled (NOT Promise.all): one cancel rejecting — e.g. a
-    // concurrent webhook already canceled that sub between list and cancel —
-    // must NOT discard the successful cancels of the sibling legacy subs (an
-    // all-or-nothing Promise.all would reject the whole batch and report a
-    // false total failure while OTHER subs were in fact canceled). An
-    // already-canceled rejection counts as canceled; only a GENUINE cancel
-    // failure flips ok:false (and even then the siblings were still canceled in
-    // Stripe — their requests were dispatched).
-    const results = await Promise.allSettled(
-      legacyPlanSubs.map((sub) =>
-        stripe.subscriptions.cancel(sub.id, { prorate: false }),
-      ),
-    );
-    const canceled: string[] = [];
-    let genuineError: unknown = null;
-    results.forEach((result, i) => {
-      const subId = legacyPlanSubs[i].id;
-      if (
-        result.status === "fulfilled" ||
-        isAlreadyCanceledStripeError(result.reason)
-      ) {
-        canceled.push(subId);
-      } else if (!genuineError) {
-        genuineError = result.reason;
+
+    // ── Phase 2: customer-wide legacy scan (ALWAYS runs when a customer is
+    // known — whatever phase 1's outcome, S4) ───────────────────────────────
+    // The customer record may still hold a billable legacy plan subscription
+    // the direct pointer missed (a foreign/non-legacy/stale pointer, or a
+    // SECOND legacy sub). Cancel ONLY known legacy PRO/MAX prices — never the
+    // new Ultra sub, never the VA-warmup add-on.
+    if (stripeCustomerId) {
+      // status:"all" + explicit still-billable filter (CANCELABLE_STATUSES),
+      // NOT status:"active": a past_due / unpaid / trialing legacy sub still
+      // invoices and would survive an active-only sweep.
+      //
+      // Paginate through ALL pages: a single-page sweep (limit:10) silently
+      // leaves a billable legacy PRO/MAX sub on a LATER page invoicing forever.
+      // The FIRST call carries no `starting_after`; each subsequent page pins
+      // the last id of the previous one.
+      const legacyPlanSubs: Stripe.Subscription[] = [];
+      let startingAfter: string | undefined;
+      for (;;) {
+        const page = await stripe.subscriptions.list({
+          customer: stripeCustomerId,
+          status: "all",
+          limit: 10,
+          ...(startingAfter ? { starting_after: startingAfter } : {}),
+        });
+        for (const sub of page.data) {
+          // Skip the pointer phase 1 already inspected (dedup + no re-cancel).
+          if (sub.id === inspectedPointerId) continue;
+          if (
+            CANCELABLE_STATUSES.includes(sub.status) &&
+            isLegacyPlanPriceId(sub.items?.data?.[0]?.price?.id ?? null)
+          ) {
+            legacyPlanSubs.push(sub);
+          }
+        }
+        if (!page.has_more || page.data.length === 0) break;
+        startingAfter = page.data[page.data.length - 1].id;
       }
-    });
+      // Promise.allSettled (NOT Promise.all): one cancel rejecting — e.g. a
+      // concurrent webhook already canceled that sub between list and cancel —
+      // must NOT discard the successful cancels of the sibling legacy subs. An
+      // already-canceled rejection counts as canceled; only a GENUINE cancel
+      // failure flips ok:false (the siblings were still dispatched to Stripe).
+      const results = await Promise.allSettled(
+        legacyPlanSubs.map((sub) =>
+          stripe.subscriptions.cancel(sub.id, { prorate: false }),
+        ),
+      );
+      results.forEach((result, i) => {
+        const subId = legacyPlanSubs[i].id;
+        if (
+          result.status === "fulfilled" ||
+          isAlreadyCanceledStripeError(result.reason)
+        ) {
+          canceled.add(subId);
+        } else if (!genuineError) {
+          genuineError = result.reason;
+        }
+      });
+    }
+
     if (genuineError) {
       throw genuineError instanceof Error
         ? genuineError
         : new Error(String(genuineError));
     }
-    return { ok: true, canceled };
+    return { ok: true, canceled: [...canceled] };
   } catch (err) {
     console.error(
       `[cancelLegacyStripeSubscription] Failed for user ${userId}:`,

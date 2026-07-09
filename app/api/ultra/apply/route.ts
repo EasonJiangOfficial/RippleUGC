@@ -2,6 +2,7 @@
  * GET/POST /api/ultra/apply — in-app Ultra application for authenticated creators.
  */
 import { NextRequest, NextResponse } from "next/server";
+import { Prisma, type UltraApplicationStatus } from "@prisma/client";
 import { z } from "zod";
 import { requireSession } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
@@ -147,27 +148,92 @@ export async function POST(req: NextRequest) {
     lead.qualified,
   );
 
-  const application = await prisma.ultraApplication.upsert({
-    where: { userId: userId! },
-    create: {
-      userId: userId!,
-      status: lead.qualified ? "WAITLISTED" : "PENDING",
-      notes,
-    },
-    update: {
-      status: lead.qualified ? "WAITLISTED" : "PENDING",
+  const newStatus: UltraApplicationStatus = lead.qualified
+    ? "WAITLISTED"
+    : "PENDING";
+  const applicationSelect = {
+    id: true,
+    status: true,
+    appliedAt: true,
+    notes: true,
+  } as const;
+  type ApplicationRow = {
+    id: string;
+    status: UltraApplicationStatus;
+    appliedAt: Date;
+    notes: string | null;
+  };
+  const decidedResponse = () =>
+    NextResponse.json({ error: "Application already decided" }, { status: 409 });
+
+  // S8: a status-CONDITIONAL write (compare-and-set), NOT a blind upsert. The
+  // eligibility guards above are separate reads; an admin `approve` can commit
+  // between them and this write. A blind upsert would reset the just-APPROVED
+  // row back to WAITLISTED/PENDING and NULL reviewedAt/reviewedByAdminId,
+  // resurrecting it into a re-approvable state (the approve route claims from
+  // {PENDING, WAITLISTED}) → double side effects. Only a genuinely re-appliable
+  // row (REJECTED / WAITLISTED) is ever overwritten.
+  //
+  // B4 (open product question — see PR body): a legitimate re-apply KEEPS the
+  // reset of reviewedAt/reviewedByAdminId so the row reads as un-reviewed again
+  // (the admin UI treats reviewedAt=null as "needs review"); preserving prior
+  // review metadata on a fresh application would show a stale reviewer.
+  const reapplied = await prisma.ultraApplication.updateMany({
+    where: { userId: userId!, status: { in: ["REJECTED", "WAITLISTED"] } },
+    data: {
+      status: newStatus,
       notes,
       appliedAt: new Date(),
       reviewedAt: null,
       reviewedByAdminId: null,
     },
-    select: {
-      id: true,
-      status: true,
-      appliedAt: true,
-      notes: true,
-    },
   });
+
+  let application: ApplicationRow;
+  if (reapplied.count === 0) {
+    // No re-appliable row matched. Either the application raced into a decided
+    // state (APPROVED / plan flipped to ULTRA) after our guard read, or there
+    // is simply no row yet (a brand-new applicant).
+    const [current, freshUser] = await Promise.all([
+      prisma.ultraApplication.findUnique({
+        where: { userId: userId! },
+        select: applicationSelect,
+      }),
+      prisma.user.findUnique({
+        where: { id: userId! },
+        select: { plan: true },
+      }),
+    ]);
+    if (current || freshUser?.plan === "ULTRA") {
+      // A decision already landed (APPROVED / ULTRA) or a row exists in a
+      // non-reappliable state — never resurrect it.
+      return decidedResponse();
+    }
+    // Genuinely new applicant → create. A concurrent create loses the unique
+    // (userId) race with P2002 → treat as already-decided rather than 500.
+    try {
+      application = await prisma.ultraApplication.create({
+        data: { userId: userId!, status: newStatus, notes },
+        select: applicationSelect,
+      });
+    } catch (err) {
+      if (
+        err instanceof Prisma.PrismaClientKnownRequestError &&
+        err.code === "P2002"
+      ) {
+        return decidedResponse();
+      }
+      throw err;
+    }
+  } else {
+    // Re-apply committed — re-read the fresh row for the response shape.
+    const updated = await prisma.ultraApplication.findUnique({
+      where: { userId: userId! },
+      select: applicationSelect,
+    });
+    if (!updated) return decidedResponse();
+    application = updated;
+  }
 
   if (user?.email) {
     const { subject, html } = buildUltraApplicationReceivedEmail({

@@ -216,6 +216,15 @@ describe("POST /api/stripe/webhook — hardening", () => {
         },
       },
     });
+    // S3: the created lane re-retrieves the LIVE sub and branches on its
+    // CURRENT status (a stale created(active) can't resurrect a canceled sub).
+    mockSubRetrieve.mockResolvedValue({
+      id: "sub_new",
+      customer: "cus_1",
+      status: "active",
+      cancel_at: null,
+      items: { data: [{ price: { id: "price_pro" } }] },
+    });
     mockPlanForPriceId.mockReturnValue("PRO");
     mockUserUpdate.mockResolvedValue({});
 
@@ -243,6 +252,13 @@ describe("POST /api/stripe/webhook — hardening", () => {
           items: { data: [{ price: { id: "price_pro" } }] },
         },
       },
+    });
+    // S3: the LIVE sub is still incomplete → not active/trialing → no activation.
+    mockSubRetrieve.mockResolvedValue({
+      id: "sub_new",
+      customer: "cus_1",
+      status: "incomplete",
+      items: { data: [{ price: { id: "price_pro" } }] },
     });
 
     const res = await POST(makeReq());
