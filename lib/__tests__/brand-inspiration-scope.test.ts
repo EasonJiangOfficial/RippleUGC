@@ -417,6 +417,36 @@ describe("scope (vi): stale / cross-brand PostTarget accounts are excluded", () 
   });
 });
 
+describe("scope (vii): brand-owned campaigns are not sync recipients", () => {
+  it("neither adds links to nor removes links from a campaign owned by the brand org", async () => {
+    seedBrandP();
+    // The brand org's own campaign sits in the same brand set. Pre-scoping
+    // behavior: the brand owner was dropped from the sync entirely, so this
+    // campaign never gained or lost rows — that must be preserved.
+    addCampaign(store, { id: "camp-own", userId: "brand-P", brandId: "brand-P" });
+    // A pre-existing CAMPAIGN row on the brand campaign (e.g. admin-seeded)
+    // must survive the reconcile untouched.
+    const seededPc = addPublicCreator(store, "INSTAGRAM", "admin_seeded");
+    addRefreshLink(store, {
+      campaignId: "camp-own",
+      publicCreatorId: seededPc.id,
+      platform: "INSTAGRAM",
+      username: "admin_seeded",
+      origin: "CAMPAIGN",
+    });
+
+    const result = await reconcileAllBrandInspirations();
+
+    // Creators still sync to each other…
+    expect(linkUsernames(store, "camp-b")).toEqual(["jordan_ig"]);
+    expect(linkUsernames(store, "camp-j")).toEqual(["beschy_phrasly"]);
+    // …but the brand-owned campaign is untouched in BOTH directions: no
+    // creator accounts were added, and its existing row was not reconciled away.
+    expect(linkUsernames(store, "camp-own")).toEqual(["admin_seeded"]);
+    expect(result.sourcesRemoved).toBe(0);
+  });
+});
+
 describe("delete-blocking guard: resolution failures never mass-delete CAMPAIGN rows", () => {
   /** Seed a stale CAMPAIGN row on camp-j that a HEALTHY reconcile would delete. */
   function seedStaleRow(): void {

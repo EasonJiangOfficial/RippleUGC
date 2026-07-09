@@ -160,10 +160,20 @@ async function syncCampaignSetInspiration(
   const accountsByCampaign = await loadAccountsUsedByCampaigns(campaignIds, campaignOwnerIds);
   const excludeOwners = new Set(opts.excludeOwnerIds ?? []);
 
+  // Campaigns owned by an excluded owner (e.g. the brand org itself) are not
+  // sync RECIPIENTS: the pre-scoping sync dropped the brand owner from the
+  // creator set entirely ("not cross-posted as inspiration either way"), so
+  // brand-owned campaigns never gained or lost rows here. Preserve that —
+  // they still count for SOURCING (an account attached to the brand's master
+  // campaign is used by the group), but we neither add links to them nor
+  // remove links from them.
+  const receivingCampaigns = campaigns.filter((c) => !excludeOwners.has(c.userId));
+  const receivingCampaignIds = receivingCampaigns.map((c) => c.id);
+
   // Expected accounts per campaign (deduped by platform+username).
   const expectedByCampaign = new Map<string, ScopedAccount[]>();
   const allExpected: AccountKey[] = [];
-  for (const c of campaigns) {
+  for (const c of receivingCampaigns) {
     const peers = peerCampaignIdsFor(c, campaigns);
     const seen = new Set<string>();
     const expected: ScopedAccount[] = [];
@@ -200,12 +210,12 @@ async function syncCampaignSetInspiration(
     );
   }
 
-  // Existing PUBLIC_CREATOR links for these campaigns — ALL origins, so an
-  // expected account the brand already tracks manually isn't re-linked (which
-  // would flip its origin to CAMPAIGN and make it sync-managed).
+  // Existing PUBLIC_CREATOR links for the receiving campaigns — ALL origins,
+  // so an expected account the brand already tracks manually isn't re-linked
+  // (which would flip its origin to CAMPAIGN and make it sync-managed).
   const existing = await prisma.campaignRefreshLink.findMany({
     where: {
-      campaignId: { in: campaignIds },
+      campaignId: { in: receivingCampaignIds },
       target: { kind: "PUBLIC_CREATOR", publicCreatorId: { not: null } },
     },
     select: {
@@ -230,7 +240,7 @@ async function syncCampaignSetInspiration(
   let added = 0;
   const toRemove: string[] = [];
 
-  for (const c of campaigns) {
+  for (const c of receivingCampaigns) {
     const expected = expectedByCampaign.get(c.id) ?? [];
     const existingMap = existingByCampaign.get(c.id) ?? new Map<string, { id: string; origin: string }>();
     const expectedPcIds = new Set<string>();
