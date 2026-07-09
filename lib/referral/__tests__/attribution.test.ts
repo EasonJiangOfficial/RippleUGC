@@ -187,7 +187,13 @@ describe("recordConversion", () => {
     fraudFlags: [],
   };
 
-  const invoice = { payment_intent: "pi_1", customer: "cus_1" } as Stripe.Invoice;
+  // Current Stripe.Invoice shape (payment_intent moved off Invoice onto
+  // invoice.payments.data[].payment.payment_intent) — matches what the webhook
+  // actually passes and what getPaymentMethodFingerprintFromInvoice reads.
+  const invoice = {
+    id: "in_1",
+    payments: { data: [{ payment: { payment_intent: "pi_1" } }] },
+  } as Stripe.Invoice;
 
   beforeEach(() => {
     mockPrisma.referralAttribution.findUnique.mockResolvedValue(signedUp);

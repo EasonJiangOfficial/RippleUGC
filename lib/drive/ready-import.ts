@@ -277,12 +277,34 @@ export function matchReadyFileToScriptRow(
 
 // ─── Attach compare-and-set arg shapes (executed in lib/drive/ready-attach) ──
 
+/**
+ * The FINISH accounting merged into an attach that COMPLETES an in-progress edit
+ * (pre-state EDITING/*, NOT_STARTED/*). When ABSENT (pre-state already
+ * FEEDBACK/DONE — pool submit won the race), the attach is attach-ONLY: it
+ * preserves the existing editDoneAt/editNetMs/editBreakCount instead of
+ * overwriting them (F3). Computed by the caller under the post lock from the
+ * closed + open breaks.
+ */
+export interface AttachAccounting {
+  /** Absolute accumulated net-ms after this finish (priorNet + this session). */
+  readonly editNetMs: number;
+  /** Absolute accumulated closed-break count after this finish. */
+  readonly editBreakCount: number;
+}
+
 export interface AttachCasInput {
   readonly postId: string;
   readonly videoId: string;
   readonly now: Date;
   /** Pre-resolved via resolveFillHashtags(row.hashtags, campaign defaults). */
   readonly hashtags: string | null;
+  /**
+   * FINISH accounting to merge (pre-state was mid-edit) → stamps editDoneAt=now
+   * plus the accumulated net/break totals. `null` when the row is ALREADY
+   * FEEDBACK/DONE (submit-before-poll): attach only, preserving the existing
+   * editDoneAt/editNetMs/editBreakCount byte-for-byte (F3).
+   */
+  readonly accounting: AttachAccounting | null;
 }
 
 export interface AttachCasArgs {
@@ -313,9 +335,14 @@ export interface AttachCasArgs {
     readonly status: "PENDING_APPROVAL";
     readonly creativePhase: "FEEDBACK";
     readonly editorState: "DONE";
-    readonly editDoneAt: Date;
+    /** Stamped ONLY on the accounting path; omitted (preserved) on attach-only. */
+    readonly editDoneAt?: Date;
     readonly filledFromDriveAt: Date;
     readonly hashtags: string | null;
+    /** Accumulated net-ms — merged ONLY on the accounting path. */
+    readonly editNetMs?: number;
+    /** Accumulated break count — merged ONLY on the accounting path. */
+    readonly editBreakCount?: number;
   };
 }
 
@@ -328,6 +355,11 @@ export interface AttachCasArgs {
  * genuinely changed underneath us (videoId set / status flipped / phase left
  * the whitelist) → the whole attach aborts and the file HOLDS. `isLate` is
  * intentionally untouched (a late row filling late is designed behavior).
+ *
+ * F3: editDoneAt/editNetMs/editBreakCount are merged ONLY when `accounting` is
+ * present (the attach is the finishing act). When null (the row is already
+ * FEEDBACK/DONE from pool submit), those columns are OMITTED so the earlier
+ * finish's values are preserved rather than overwritten with attach time.
  */
 export function attachCasArgs(input: AttachCasInput): AttachCasArgs {
   return {
@@ -342,9 +374,15 @@ export function attachCasArgs(input: AttachCasInput): AttachCasArgs {
       status: "PENDING_APPROVAL",
       creativePhase: "FEEDBACK",
       editorState: "DONE",
-      editDoneAt: input.now,
       filledFromDriveAt: input.now,
       hashtags: input.hashtags,
+      ...(input.accounting
+        ? {
+            editDoneAt: input.now,
+            editNetMs: input.accounting.editNetMs,
+            editBreakCount: input.accounting.editBreakCount,
+          }
+        : {}),
     },
   };
 }

@@ -119,6 +119,8 @@ describe("worker — buildYouTubePublishOptions", () => {
     const opts = buildYouTubePublishOptions(
       makeTarget({ youtubeTitle: "Explicit Title" }),
       "caption first line\nrest",
+      null,
+      null,
     );
     expect(opts.title).toBe("Explicit Title");
   });
@@ -137,6 +139,8 @@ describe("worker — buildYouTubePublishOptions", () => {
     const opts = buildYouTubePublishOptions(
       makeTarget({ youtubeTitle: "  Padded Title  " }),
       "caption",
+      null,
+      null,
     );
     expect(opts.title).toBe("Padded Title");
   });
@@ -145,6 +149,8 @@ describe("worker — buildYouTubePublishOptions", () => {
     const opts = buildYouTubePublishOptions(
       makeTarget({ youtubeTitle: null }),
       "Caption line one\nCaption line two",
+      null,
+      null,
     );
     expect(opts.title).toBe("Caption line one");
   });
@@ -153,6 +159,8 @@ describe("worker — buildYouTubePublishOptions", () => {
     const opts = buildYouTubePublishOptions(
       makeTarget({ youtubeTitle: "" }),
       "First caption line",
+      null,
+      null,
     );
     expect(opts.title).toBe("First caption line");
   });
@@ -161,6 +169,8 @@ describe("worker — buildYouTubePublishOptions", () => {
     const opts = buildYouTubePublishOptions(
       makeTarget({ youtubeTitle: null }),
       "",
+      null,
+      null,
     );
     expect(opts.title).toBe("Untitled");
   });
@@ -180,6 +190,8 @@ describe("worker — buildYouTubePublishOptions", () => {
       const opts = buildYouTubePublishOptions(
         makeTarget({ youtubePrivacy: p }),
         "c",
+        null,
+        null,
       );
       expect(opts.privacyStatus).toBe(p);
     }
@@ -189,6 +201,8 @@ describe("worker — buildYouTubePublishOptions", () => {
     const opts = buildYouTubePublishOptions(
       makeTarget({ youtubePrivacy: null }),
       "c",
+      null,
+      null,
     );
     expect(opts.privacyStatus).toBe("public");
   });
@@ -197,6 +211,8 @@ describe("worker — buildYouTubePublishOptions", () => {
     const opts = buildYouTubePublishOptions(
       makeTarget({ youtubeCategoryId: "27" }),
       "c",
+      null,
+      null,
     );
     expect(opts.categoryId).toBe("27");
   });
@@ -206,6 +222,8 @@ describe("worker — buildYouTubePublishOptions", () => {
     const opts = buildYouTubePublishOptions(
       makeTarget({ youtubeCategoryId: null }),
       "c",
+      null,
+      null,
     );
     expect(opts.categoryId).toBe("24");
   });
@@ -214,6 +232,8 @@ describe("worker — buildYouTubePublishOptions", () => {
     const opts = buildYouTubePublishOptions(
       makeTarget({ youtubeMadeForKids: true }),
       "c",
+      null,
+      null,
     );
     expect(opts.madeForKids).toBe(true);
   });
@@ -222,6 +242,8 @@ describe("worker — buildYouTubePublishOptions", () => {
     const opts = buildYouTubePublishOptions(
       makeTarget({ youtubeMadeForKids: false }),
       "c",
+      null,
+      null,
     );
     expect(opts.madeForKids).toBe(false);
   });

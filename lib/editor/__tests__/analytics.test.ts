@@ -148,6 +148,65 @@ describe("resolveEditDurationMs · net of breaks (req F)", () => {
   });
 });
 
+describe("resolveEditDurationMs · F5 genuine-zero rule (breakCount disambiguates net 0)", () => {
+  it("(netMs 5m, breakCount 0) → 5m (positive net is authoritative)", () => {
+    expect(
+      resolveEditDurationMs({
+        editStartedAt: new Date(0),
+        editDoneAt: new Date(60 * 60_000),
+        editNetMs: 5 * 60_000,
+        editBreakCount: 0,
+      }),
+    ).toBe(5 * 60_000);
+  });
+
+  it("(netMs 0, breakCount 2) → 0 (AUTHORITATIVE genuine all-break zero, NOT gross)", () => {
+    // Gross stamps span 60m, but the whole session was breaks → real net is 0.
+    // The pre-F5 resolver would have fallen back to 60m gross here (a bug).
+    expect(
+      resolveEditDurationMs({
+        editStartedAt: new Date(0),
+        editDoneAt: new Date(60 * 60_000),
+        editNetMs: 0,
+        editBreakCount: 2,
+      }),
+    ).toBe(0);
+  });
+
+  it("(netMs 0, breakCount 0, stamps 60m apart) → 60m gross (legacy/defaulted row)", () => {
+    expect(
+      resolveEditDurationMs({
+        editStartedAt: new Date(0),
+        editDoneAt: new Date(60 * 60_000),
+        editNetMs: 0,
+        editBreakCount: 0,
+      }),
+    ).toBe(60 * 60_000);
+  });
+
+  it("(netMs 0, breakCount 2) but NEGATIVE/missing stamps still returns the genuine 0 (net wins over stamps)", () => {
+    expect(
+      resolveEditDurationMs({
+        editStartedAt: null,
+        editDoneAt: null,
+        editNetMs: 0,
+        editBreakCount: 2,
+      }),
+    ).toBe(0);
+  });
+
+  it("(netMs 0, breakCount 0) with a NEGATIVE gross (clock skew) → null (excluded)", () => {
+    expect(
+      resolveEditDurationMs({
+        editStartedAt: new Date(60 * 60_000),
+        editDoneAt: new Date(0), // done before started
+        editNetMs: 0,
+        editBreakCount: 0,
+      }),
+    ).toBeNull();
+  });
+});
+
 describe("computeEditorProductivity · averages net of breaks (req F)", () => {
   it("averages the NET durations, not the gross stamp deltas", () => {
     const rows: EditedPostRow[] = [

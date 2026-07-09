@@ -40,6 +40,9 @@ const mockPrisma = vi.hoisted(() => ({
     create: vi.fn(),
     updateMany: vi.fn(),
   },
+  // F1: PAUSE/RESUME/FINISH now take a SELECT … FOR UPDATE lock on the post row
+  // (lockEditPostRow) inside the transaction before touching any break/state.
+  $queryRaw: vi.fn(),
   $transaction: vi.fn(),
 }));
 vi.mock("@/lib/prisma", () => ({ prisma: mockPrisma }));

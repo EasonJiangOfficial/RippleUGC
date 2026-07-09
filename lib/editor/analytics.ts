@@ -37,21 +37,33 @@ export interface EditedPostRow {
    * delta so their averages don't collapse.
    */
   editNetMs?: number;
+  /**
+   * ACCUMULATED closed-break count. It DISAMBIGUATES a stored `editNetMs === 0`:
+   * with breakCount > 0 the zero is an AUTHORITATIVE genuine zero (an all-break
+   * session that netted no editing time); with breakCount === 0 the zero is a
+   * legacy/defaulted row that never recorded a net, so we fall back to gross (F5).
+   */
+  editBreakCount?: number;
 }
 
 /**
- * Resolve ONE DONE row's editing duration in ms, NET of breaks (req F):
- *   - `editNetMs` when it is a positive stored value (net of that round's
- *     breaks, accumulated across re-edits) — authoritative, and the ONLY value
- *     that survives a revision cycle nulling the stamps.
- *   - otherwise the gross `editDoneAt − editStartedAt` (legacy rows / rows that
- *     recorded no net), guarding missing stamps and clock skew.
+ * Resolve ONE DONE row's editing duration in ms, NET of breaks (req F / F5):
+ *   - `editNetMs > 0`                       → authoritative (net of breaks,
+ *     accumulated across re-edits; survives a revision cycle nulling the stamps).
+ *   - `editNetMs === 0 && editBreakCount > 0` → authoritative GENUINE zero: the
+ *     session was entirely breaks, so the real net is 0 (return 0, do NOT fall
+ *     back to the gross stamp delta which would over-count the break time).
+ *   - `editBreakCount === 0` (or editNetMs absent) → gross `editDoneAt −
+ *     editStartedAt` (legacy/defaulted rows), guarding missing stamps + skew.
  * Returns `null` when no valid duration can be derived (excluded from the mean).
  */
 export function resolveEditDurationMs(
-  row: Pick<EditedPostRow, "editStartedAt" | "editDoneAt" | "editNetMs">,
+  row: Pick<EditedPostRow, "editStartedAt" | "editDoneAt" | "editNetMs" | "editBreakCount">,
 ): number | null {
   if (row.editNetMs != null && row.editNetMs > 0) return row.editNetMs;
+  // Genuine zero: a net of exactly 0 backed by at least one recorded break is a
+  // real all-break session, not a legacy row missing its net.
+  if (row.editNetMs === 0 && (row.editBreakCount ?? 0) > 0) return 0;
   if (!row.editStartedAt || !row.editDoneAt) return null;
   const ms = row.editDoneAt.getTime() - row.editStartedAt.getTime();
   if (!Number.isFinite(ms) || ms < 0) return null;
@@ -176,6 +188,7 @@ export async function getEditorProductivity(
       editStartedAt: true,
       editDoneAt: true,
       editNetMs: true, // req F: prefer stored net-of-breaks duration
+      editBreakCount: true, // F5: disambiguates a genuine-zero net from legacy
     },
   });
 
@@ -235,6 +248,7 @@ export async function getEditorSelfPerformance(
         editDoneAt: true,
         editRevisionCount: true,
         editNetMs: true, // req F: prefer stored net-of-breaks duration
+        editBreakCount: true, // F5: disambiguates a genuine-zero net from legacy
       },
     }),
     prisma.scheduledPost.count({

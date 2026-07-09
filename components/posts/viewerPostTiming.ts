@@ -32,14 +32,20 @@ export function readTiming(post: ViewerPlannerPost): ViewerPostTiming {
 
 /**
  * "took 42m · 2 breaks" style label for a finished/accumulated edit, or `null`
- * when there is no net time to show (never-edited / still zero).
+ * when there is no net time to show (never-edited).
+ *
+ * F5: a GENUINE zero — `editNetMs === 0` with a recorded break — is a real
+ * all-break session and MUST render ("took 0s · N breaks"), NOT be suppressed.
+ * Only a null/absent net (never edited) or a legacy zero with no breaks is hidden.
  */
 export function formatEditTimeLabel(
   t: Pick<ViewerPostTiming, "editNetMs" | "editBreakCount">,
 ): string | null {
-  if (t.editNetMs == null || t.editNetMs <= 0) return null;
-  const dur = formatDurationMs(t.editNetMs);
+  const net = t.editNetMs;
   const breaks = t.editBreakCount ?? 0;
+  const isGenuineZero = net === 0 && breaks > 0;
+  if (net == null || (net <= 0 && !isGenuineZero)) return null;
+  const dur = formatDurationMs(net);
   if (breaks <= 0) return `took ${dur}`;
   return `took ${dur} · ${breaks} ${breaks === 1 ? "break" : "breaks"}`;
 }

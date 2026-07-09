@@ -35,6 +35,9 @@ const mockPrisma = vi.hoisted(() => ({
     create: vi.fn(),
     updateMany: vi.fn(),
   },
+  // F1: PAUSE/RESUME/FINISH now lock the post row (SELECT … FOR UPDATE) inside
+  // the transaction before any break read/write — see lockEditPostRow.
+  $queryRaw: vi.fn(),
   $transaction: vi.fn(),
 }));
 vi.mock("@/lib/prisma", () => ({ prisma: mockPrisma }));
@@ -285,5 +288,60 @@ describe("FINISH — EXACT net = (finish − start) − Σ breaks, open break at
     const res = await PATCH(req({ action: "FINISH" }), params); // default NOT_STARTED
     expect(res.status).toBe(409);
     expect(mockPrisma.scheduledPost.updateMany).not.toHaveBeenCalled();
+  });
+});
+
+describe("F1 — locked-post serialization (post-#714 audit)", () => {
+  it("PAUSE loses the race to a concurrent FINISH: the LOCKED re-read sees DONE → 409, NO break row created", async () => {
+    // The initial (pre-lock) load still shows IN_PROGRESS — the stale view a
+    // PAUSE would have trusted before F1. But a concurrent FINISH committed
+    // DONE/FEEDBACK first; the SELECT … FOR UPDATE re-read inside the tx sees
+    // that authoritative state, so PAUSE must refuse and open NOTHING.
+    mockPrisma.scheduledPost.findUnique
+      .mockResolvedValueOnce(post({ editorState: "IN_PROGRESS" })) // outer load (stale)
+      .mockResolvedValueOnce(
+        post({ editorState: "DONE", creativePhase: "FEEDBACK" }), // LOCKED re-read (authoritative)
+      );
+
+    const res = await PATCH(req({ action: "PAUSE" }), params);
+
+    expect(res.status).toBe(409);
+    expect(await res.json()).toEqual({
+      error: "Only a video you're actively editing can be paused.",
+    });
+    // The whole point: NO durable break row was opened on a finished post.
+    expect(mockPrisma.editBreak.create).not.toHaveBeenCalled();
+    // The lock WAS taken inside a transaction (that is what saw the DONE state).
+    expect(mockPrisma.$transaction).toHaveBeenCalledTimes(1);
+    expect(mockPrisma.$queryRaw).toHaveBeenCalled();
+  });
+
+  it("RESUME closes its break UNDER the post lock — the FOR UPDATE lock is acquired BEFORE the close write", async () => {
+    // A FINISH summarizing breaks takes the SAME row lock, so it can never
+    // interleave with this close: the closed break is seen exactly once and no
+    // orphan open break survives on the finished row. We pin the invariant that
+    // makes that true: the lock precedes the close in the SAME transaction.
+    mockPrisma.scheduledPost.findUnique.mockResolvedValue(
+      post({ editorState: "IN_PROGRESS" }),
+    );
+    mockPrisma.editBreak.findFirst.mockResolvedValue({
+      id: "brk-open",
+      startedAt: new Date(FIXED.getTime() - 10 * MIN),
+    });
+    mockPrisma.editBreak.updateMany.mockResolvedValue({ count: 1 });
+
+    const res = await PATCH(req({ action: "RESUME" }), params);
+    expect(res.status).toBe(200);
+
+    expect(mockPrisma.$transaction).toHaveBeenCalledTimes(1);
+    // Lock BEFORE the close — the serialization guarantee, in call order.
+    const lockOrder = mockPrisma.$queryRaw.mock.invocationCallOrder[0]!;
+    const closeOrder = mockPrisma.editBreak.updateMany.mock.invocationCallOrder[0]!;
+    expect(lockOrder).toBeLessThan(closeOrder);
+    // And the close is still scoped to the ONE open break.
+    expect(mockPrisma.editBreak.updateMany.mock.calls[0]![0].where).toEqual({
+      scheduledPostId: "post-1",
+      endedAt: null,
+    });
   });
 });
