@@ -91,6 +91,12 @@ interface DriveWatchConfig {
   campaignId: string;
   folderId: string;
   folderName: string;
+  // ULTRA two-folder flow: RAW = creator uploads, READY = VA-edited; the
+  // watcher imports Ultra videos ONLY from READY (?? folderId fallback).
+  rawFolderId: string | null;
+  rawFolderName: string | null;
+  readyFolderId: string | null;
+  readyFolderName: string | null;
   lastCheckedAt: string | null;
   isActive: boolean;
   scheduleInterval: number | null;
@@ -126,6 +132,23 @@ interface DriveWatchConfig {
 interface DriveFolder {
   id: string;
   name: string;
+}
+
+// Same charset the server pins for Drive folder ids (drive-watch route's
+// DRIVE_FOLDER_ID zod) — checked client-side so a typo fails with a clear
+// toast instead of a generic 400.
+const DRIVE_FOLDER_ID_RE = /^[a-zA-Z0-9_-]+$/;
+
+/**
+ * Accepts either a full Drive folder link or a bare folder id; returns the id,
+ * or null when the input is blank. An invalid charset passes through so the
+ * caller can reject it with a message.
+ */
+function parseDriveFolderInput(value: string): string | null {
+  const trimmed = value.trim();
+  if (!trimmed) return null;
+  const match = trimmed.match(/\/folders\/([a-zA-Z0-9_-]+)/);
+  return match ? match[1] : trimmed;
 }
 
 /**
@@ -304,6 +327,9 @@ export default function CreatePostPage() {
   const [selectedFolderId, setSelectedFolderId] = useState("");
   const [selectedFolderName, setSelectedFolderName] = useState("");
   const [folderLinkInput, setFolderLinkInput] = useState("");
+  // ULTRA two-folder flow (optional inputs — link or bare id, blank = unset)
+  const [rawFolderInput, setRawFolderInput] = useState("");
+  const [readyFolderInput, setReadyFolderInput] = useState("");
   const [scheduleMode, setScheduleMode] = useState<"interval" | "custom">("interval");
   const [scheduleInterval, setScheduleInterval] = useState(3);
   const [scheduleStartTime, setScheduleStartTime] = useState("09:00");
@@ -381,6 +407,8 @@ export default function CreatePostPage() {
         if (data) {
           setSelectedFolderId(data.folderId);
           setSelectedFolderName(data.folderName);
+          setRawFolderInput(data.rawFolderId ?? "");
+          setReadyFolderInput(data.readyFolderId ?? "");
           setShowFolderPicker(!data.folderId);
           setAutoApprove(data.autoApprove);
           setDriveSelectedAccounts(new Set(data.postToAccountIds));
@@ -426,6 +454,8 @@ export default function CreatePostPage() {
           // Reset form for new config
           setSelectedFolderId("");
           setSelectedFolderName("");
+          setRawFolderInput("");
+          setReadyFolderInput("");
           setAutoApprove(true);
           setScheduleMode("interval");
           setScheduleInterval(3);
@@ -602,6 +632,8 @@ export default function CreatePostPage() {
       setDriveWatch(null);
       setSelectedFolderId("");
       setSelectedFolderName("");
+      setRawFolderInput("");
+      setReadyFolderInput("");
       setDriveFolders([]);
       toast.success("Google Drive disconnected.");
     } catch {
@@ -628,6 +660,19 @@ export default function CreatePostPage() {
     }
     if (driveSelectedAccounts.size === 0) {
       toast.error("Select at least one account.");
+      return;
+    }
+
+    // ULTRA two-folder flow (optional): parse + validate the RAW/READY inputs
+    // before any network call so a bad link fails with a specific message.
+    const rawFolderId = parseDriveFolderInput(rawFolderInput);
+    const readyFolderId = parseDriveFolderInput(readyFolderInput);
+    if (rawFolderId && !DRIVE_FOLDER_ID_RE.test(rawFolderId)) {
+      toast.error("RAW folder: paste a Drive folder link or a valid folder ID.");
+      return;
+    }
+    if (readyFolderId && !DRIVE_FOLDER_ID_RE.test(readyFolderId)) {
+      toast.error("READY folder: paste a Drive folder link or a valid folder ID.");
       return;
     }
 
@@ -672,6 +717,17 @@ export default function CreatePostPage() {
         timezone:
           Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC",
       };
+
+      // ULTRA two-folder fields. PATCH sends explicit nulls so clearing an
+      // input actually clears the column; POST omits blanks (createSchema
+      // has no nullable variant — the columns just stay unset).
+      if (driveWatch) {
+        body.rawFolderId = rawFolderId;
+        body.readyFolderId = readyFolderId;
+      } else {
+        if (rawFolderId) body.rawFolderId = rawFolderId;
+        if (readyFolderId) body.readyFolderId = readyFolderId;
+      }
 
       if (scheduleMode === "interval") {
         body.scheduleInterval = scheduleInterval * 60; // convert hours to minutes
@@ -1028,6 +1084,36 @@ export default function CreatePostPage() {
                           )}
                         </div>
                       )}
+
+                      {/* ULTRA two-folder flow (optional): the creator films
+                          into RAW, the VA moves edited videos into READY —
+                          the watcher imports Ultra videos ONLY from READY. */}
+                      <div className="grid gap-2 sm:grid-cols-2">
+                        <label className="block">
+                          <span className="text-xs text-themed-dim">
+                            RAW folder link or ID (Ultra, optional)
+                          </span>
+                          <input
+                            type="text"
+                            value={rawFolderInput}
+                            onChange={(e) => setRawFolderInput(e.target.value)}
+                            placeholder="https://drive.google.com/drive/folders/..."
+                            className="mt-1 w-full bg-black/5 dark:bg-white/5 border border-themed rounded-lg px-3 py-2 text-themed text-xs focus:outline-none focus:ring-1 focus:ring-blue-500 transition-all"
+                          />
+                        </label>
+                        <label className="block">
+                          <span className="text-xs text-themed-dim">
+                            READY folder link or ID (Ultra, optional)
+                          </span>
+                          <input
+                            type="text"
+                            value={readyFolderInput}
+                            onChange={(e) => setReadyFolderInput(e.target.value)}
+                            placeholder="https://drive.google.com/drive/folders/..."
+                            className="mt-1 w-full bg-black/5 dark:bg-white/5 border border-themed rounded-lg px-3 py-2 text-themed text-xs focus:outline-none focus:ring-1 focus:ring-blue-500 transition-all"
+                          />
+                        </label>
+                      </div>
                     </div>
                   )}
 

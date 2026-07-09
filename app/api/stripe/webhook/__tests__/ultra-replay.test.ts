@@ -1,0 +1,216 @@
+/**
+ * ULTRA replay pins for POST /api/stripe/webhook (Inc 9).
+ *
+ * After an admin Ultra-approve cancels the creator's legacy PRO/MAX
+ * subscription, delayed/replayed Stripe events for that legacy sub MUST NOT
+ * clobber the ULTRA plan. Pins the three existing guards:
+ *   1. activatePro `preserveUltra` — the user.update data carries NO `plan`
+ *      key for an ULTRA user (checkout.session.completed / invoice.paid).
+ *   2. deactivatePro plan pin — the guarded updateMany WHERE pins
+ *      plan IN (PRO, MAX), so an ULTRA user matches 0 rows on
+ *      customer.subscription.deleted replay.
+ *   3. (syncPlanFromStripe's ULTRA early return is pinned in
+ *      lib/__tests__/sync-plan-from-stripe.test.ts.)
+ */
+import { describe, it, expect, vi, beforeEach } from "vitest";
+import { NextRequest } from "next/server";
+
+// ── Mock stripe ────────────────────────────────────────────────────────────
+const mockConstructEvent = vi.fn();
+const mockSubRetrieve = vi.fn();
+const mockPlanForPriceId = vi.fn();
+vi.mock("@/lib/stripe", () => ({
+  isWarmupPriceId: () => false,
+  planForPriceId: (...args: unknown[]) => mockPlanForPriceId(...args),
+  stripe: {
+    webhooks: {
+      constructEvent: (...args: unknown[]) => mockConstructEvent(...args),
+    },
+    subscriptions: {
+      retrieve: (...args: unknown[]) => mockSubRetrieve(...args),
+    },
+  },
+}));
+
+// ── Mock prisma ────────────────────────────────────────────────────────────
+const mockUserFindMany = vi.fn();
+const mockUserUpdate = vi.fn();
+const mockUserUpdateMany = vi.fn();
+const mockStripeEventUpsert = vi.fn();
+const mockStripeEventUpdate = vi.fn();
+vi.mock("@/lib/prisma", () => ({
+  prisma: {
+    user: {
+      findFirst: vi.fn(),
+      findMany: (...args: unknown[]) => mockUserFindMany(...args),
+      update: (...args: unknown[]) => mockUserUpdate(...args),
+      updateMany: (...args: unknown[]) => mockUserUpdateMany(...args),
+    },
+    stripeEvent: {
+      upsert: (...args: unknown[]) => mockStripeEventUpsert(...args),
+      update: (...args: unknown[]) => mockStripeEventUpdate(...args),
+    },
+  },
+}));
+
+// ── Mock downstream side-effects ───────────────────────────────────────────
+vi.mock("@/lib/portfolio/lifecycle", () => ({ markPaid: vi.fn() }));
+vi.mock("@/lib/portfolio/queue", () => ({ enqueuePortfolioJob: vi.fn() }));
+const mockRecordAlert = vi.fn();
+vi.mock("@/lib/alerts/record", () => ({
+  recordAlert: (...args: unknown[]) => mockRecordAlert(...args),
+}));
+const mockRestoreCampaigns = vi.fn();
+vi.mock("@/lib/campaign-archive", () => ({
+  restoreCampaignsOnUpgrade: (...args: unknown[]) =>
+    mockRestoreCampaigns(...args),
+}));
+
+import { POST } from "../route";
+
+function makeReq(body: string): NextRequest {
+  const headers = new Headers();
+  headers.set("stripe-signature", "sig");
+  return new NextRequest("https://example.com/api/stripe/webhook", {
+    method: "POST",
+    headers,
+    body,
+  });
+}
+
+const ultraUser = {
+  id: "u_ultra",
+  plan: "ULTRA",
+  stripeCustomerId: "cus_ultra",
+  stripeSubscriptionId: null,
+};
+
+const legacySub = {
+  id: "sub_legacy",
+  status: "active",
+  cancel_at: null,
+  created: 1_700_000_000,
+  customer: "cus_ultra",
+  items: { data: [{ price: { id: "price_pro_monthly" } }] },
+};
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  vi.spyOn(console, "log").mockImplementation(() => {});
+  vi.spyOn(console, "warn").mockImplementation(() => {});
+  process.env.STRIPE_WEBHOOK_SECRET = "whsec_test";
+  mockStripeEventUpsert.mockResolvedValue({ id: "ledger_1", succeeded: false });
+  mockStripeEventUpdate.mockResolvedValue({});
+  mockPlanForPriceId.mockReturnValue("PRO");
+  mockUserFindMany.mockResolvedValue([ultraUser]);
+  mockUserUpdate.mockResolvedValue({});
+  mockRestoreCampaigns.mockResolvedValue(undefined);
+});
+
+describe("POST /api/stripe/webhook — ULTRA replay never clobbers the plan", () => {
+  it("invoice.paid replay for a legacy sub keeps plan ULTRA (update data has no plan key)", async () => {
+    mockConstructEvent.mockReturnValue({
+      id: "evt_ultra_inv",
+      type: "invoice.paid",
+      data: {
+        object: {
+          customer: "cus_ultra",
+          amount_paid: 0,
+          parent: {
+            subscription_details: { subscription: "sub_legacy" },
+          },
+        },
+      },
+    });
+    mockSubRetrieve.mockResolvedValue(legacySub);
+
+    const res = await POST(makeReq("{}"));
+
+    expect(res.status).toBe(200);
+    expect(mockUserUpdate).toHaveBeenCalledTimes(1);
+    const { data } = mockUserUpdate.mock.calls[0][0] as {
+      data: Record<string, unknown>;
+    };
+    // preserveUltra: the plan key MUST be absent — billing metadata may still
+    // be re-stamped (documented pilot residual), but the plan never moves.
+    expect("plan" in data).toBe(false);
+    expect(data.trialDecisionMade).toBe(true);
+  });
+
+  it("checkout.session.completed replay keeps ULTRA even when the price maps to MAX", async () => {
+    mockConstructEvent.mockReturnValue({
+      id: "evt_ultra_checkout",
+      type: "checkout.session.completed",
+      data: {
+        object: {
+          mode: "subscription",
+          customer: "cus_ultra",
+          subscription: "sub_legacy",
+        },
+      },
+    });
+    mockSubRetrieve.mockResolvedValue(legacySub);
+    mockPlanForPriceId.mockReturnValue("MAX");
+
+    const res = await POST(makeReq("{}"));
+
+    expect(res.status).toBe(200);
+    expect(mockUserUpdate).toHaveBeenCalledTimes(1);
+    const { data } = mockUserUpdate.mock.calls[0][0] as {
+      data: Record<string, unknown>;
+    };
+    expect("plan" in data).toBe(false);
+  });
+
+  it("customer.subscription.deleted replay matches 0 rows — the WHERE pins plan PRO/MAX", async () => {
+    mockConstructEvent.mockReturnValue({
+      id: "evt_ultra_del",
+      type: "customer.subscription.deleted",
+      data: {
+        object: { id: "sub_legacy", customer: "cus_ultra", status: "canceled" },
+      },
+    });
+    // The ULTRA user's row never matches the plan-pinned WHERE.
+    mockUserUpdateMany.mockResolvedValue({ count: 0 });
+
+    const res = await POST(makeReq("{}"));
+
+    expect(res.status).toBe(200);
+    expect(mockUserUpdateMany).toHaveBeenCalledTimes(1);
+    const { where } = mockUserUpdateMany.mock.calls[0][0] as {
+      where: Record<string, unknown>;
+    };
+    expect(where).toMatchObject({
+      id: "u_ultra",
+      stripeSubscriptionId: "sub_legacy",
+      plan: { in: ["PRO", "MAX"] },
+    });
+    // count === 0 is logged and skipped — no downgrade write ever lands.
+    expect(mockUserUpdate).not.toHaveBeenCalled();
+  });
+
+  it("customer.subscription.updated (status canceled) replay also downgrades nothing for ULTRA", async () => {
+    mockConstructEvent.mockReturnValue({
+      id: "evt_ultra_upd",
+      type: "customer.subscription.updated",
+      data: {
+        object: {
+          id: "sub_legacy",
+          customer: "cus_ultra",
+          status: "canceled",
+          items: { data: [{ price: { id: "price_pro_monthly" } }] },
+        },
+      },
+    });
+    mockUserUpdateMany.mockResolvedValue({ count: 0 });
+
+    const res = await POST(makeReq("{}"));
+
+    expect(res.status).toBe(200);
+    const { where } = mockUserUpdateMany.mock.calls[0][0] as {
+      where: Record<string, unknown>;
+    };
+    expect(where).toMatchObject({ plan: { in: ["PRO", "MAX"] } });
+    expect(mockUserUpdate).not.toHaveBeenCalled();
+  });
+});

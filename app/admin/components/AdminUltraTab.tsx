@@ -15,6 +15,7 @@ import {
 } from "lucide-react";
 import { Badge } from "@/components/ui/Badge";
 import { AdminSectionHeader } from "./AdminSectionHeader";
+import { AdminUltraOpsPanel } from "./AdminUltraOpsPanel";
 import { AdminVaShiftCard } from "./AdminVaShiftCard";
 import {
   readAdminApiResponse,
@@ -288,6 +289,9 @@ export default function AdminUltraTab() {
           {error}
         </p>
       )}
+
+      {/* Today's operations — the daily surface, so it leads the tab */}
+      <AdminUltraOpsPanel />
 
       {/* Applications queue */}
       <div className="rounded-xl border border-themed bg-[var(--surface)] p-6 space-y-4">
