@@ -159,8 +159,21 @@ export async function runUltraLateRollover(
     }
 
     if (lateIds.length > 0) {
+      // TOCTOU guard: between the findMany scan above and this write, a
+      // ready-import can atomically attach a video and flip the row to
+      // PENDING_APPROVAL. Re-check the four fields that can legally change in
+      // that window (ultraScriptDroppedAt is immutable provenance, so it is
+      // not repeated) so a row that stopped being an open unfilmed candidate
+      // is never stamped isLate. `scheduledAt` need not be repeated — it never
+      // changes, and the JS boundary check above already refined it.
       const res = await prisma.scheduledPost.updateMany({
-        where: { id: { in: lateIds } },
+        where: {
+          id: { in: lateIds },
+          ultraScriptDroppedAt: { not: null },
+          videoId: null,
+          isLate: false,
+          status: OPEN_SCRIPT_STATUS,
+        },
         data: { isLate: true },
       });
       markedLate = res.count;

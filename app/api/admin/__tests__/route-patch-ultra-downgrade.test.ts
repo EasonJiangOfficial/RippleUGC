@@ -12,8 +12,13 @@
  * The prisma fake below is STAGING/COMMIT: writes land in a staging copy and
  * are committed only if the $transaction callback resolves — so a throwing
  * backfill leaves the plan write rolled back (transactional-invariant test).
- * findMany honors the where-clause, so the both-null / active / owner guards
- * are exercised for real.
+ * findMany honors the where-clause, so the both-null / owner guards are
+ * exercised for real.
+ *
+ * NOT filtered on isActive (deliberately, matching demoteUltraDriveFolders'
+ * contract): PATCH /api/campaigns/[id]/drive-watch can reactivate a legacy
+ * both-null row with no re-remediation, so this backfill must reach inactive
+ * rows too — see lib/drive/demote-ultra-folders.ts's docblock.
  */
 import { describe, it, expect, beforeEach, vi } from "vitest";
 import { NextRequest } from "next/server";
@@ -84,7 +89,6 @@ vi.mock("@/lib/prisma", () => ({
           findMany: (args: {
             where: {
               userId: string;
-              isActive: boolean;
               rawFolderId: null;
               readyFolderId: null;
             };
@@ -122,18 +126,16 @@ vi.mock("@/lib/prisma", () => ({
           async findMany(args: {
             where: {
               userId: string;
-              isActive: boolean;
               rawFolderId: null;
               readyFolderId: null;
             };
             select: { id: true; folderId: true };
           }): Promise<Array<{ id: string; folderId: string }>> {
-            const { userId, isActive, rawFolderId, readyFolderId } = args.where;
+            const { userId, rawFolderId, readyFolderId } = args.where;
             return stagedFolders
               .filter(
                 (r) =>
                   r.userId === userId &&
-                  r.isActive === isActive &&
                   r.rawFolderId === rawFolderId &&
                   r.readyFolderId === readyFolderId,
               )
@@ -224,6 +226,24 @@ describe("PATCH /api/admin — ULTRA→non-ULTRA backfills legacy drive folders"
     expect(res.status).toBe(200);
     expect(h.store.user.plan).toBe("FREE");
     expect(h.store.folders[0].rawFolderId).toBe("raw-2");
+  });
+
+  it("Finding 1 regression: an INACTIVE legacy real folder is ALSO backfilled (reactivation via PATCH has no re-remediation)", async () => {
+    h.store.folders = [legacyUltraFolder({ id: "f-inactive", isActive: false, folderId: "raw-3" })];
+    const res = await PATCH(patchReq({ userId: "u-1", plan: "PRO" }));
+    expect(res.status).toBe(200);
+    expect(h.store.user.plan).toBe("PRO");
+
+    const folder = h.store.folders[0];
+    expect(folder.rawFolderId).toBe("raw-3");
+    // Even after a later self-serve reactivation (isActive → true, rawFolderId
+    // untouched by that PATCH), the row is already fail-closed.
+    expect(
+      resolveDriveImportFolderId(
+        { folderId: folder.folderId, rawFolderId: folder.rawFolderId, readyFolderId: folder.readyFolderId },
+        false,
+      ),
+    ).toBeNull();
   });
 
   it("does NOT clobber a downgraded creator's already-configured READY folder", async () => {

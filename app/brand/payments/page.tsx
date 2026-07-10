@@ -255,6 +255,45 @@ function getStatusBadgeVariant(status: string): BadgeProps["variant"] {
   return map[status] ?? "glass";
 }
 
+/**
+ * Wrong-cycle guardrail — real production incident (see CLAUDE.md): payday
+ * auto-creates the NEXT cycle, which sorts to the top of the periodEnd-DESC
+ * list while nearly empty. A brand can click "Snapshot views now" / "Close
+ * Pay Cycle & Pay" on that brand-new cycle while the actually-completed
+ * cycle sits OPEN right below with nothing to flag the mismatch.
+ *
+ * Trap condition for a target cycle `target` at click time:
+ *  - `target` just started: now - periodStart < 48h (strict <, so exactly
+ *    48h does NOT trap).
+ *  - AND another OPEN cycle `O` exists whose periodEnd <= now (completed,
+ *    but still open) — periodEnd === now counts as completed.
+ * When multiple candidates qualify, suggest the one with the LATEST
+ * periodEnd. Returns null when no trap applies (identical, byte-for-byte,
+ * to a no-op guardrail).
+ */
+const WRONG_CYCLE_JUST_STARTED_MS = 48 * 60 * 60 * 1000;
+
+function findWrongCycleSuggestion(
+  target: PayCycleData,
+  allCycles: PayCycleData[],
+): PayCycleData | null {
+  const now = Date.now();
+  const targetStart = Date.parse(target.periodStart);
+  if (!(now - targetStart < WRONG_CYCLE_JUST_STARTED_MS)) return null;
+
+  const candidates = allCycles.filter(
+    (c) =>
+      c.id !== target.id &&
+      c.status === "OPEN" &&
+      Date.parse(c.periodEnd) <= now,
+  );
+  if (candidates.length === 0) return null;
+
+  return candidates.reduce((latest, c) =>
+    Date.parse(c.periodEnd) > Date.parse(latest.periodEnd) ? c : latest,
+  );
+}
+
 function cycleStatusBadge(status: string) {
   switch (status) {
     case "OPEN":
@@ -311,6 +350,14 @@ export default function BrandCreatorPaymentsPage() {
   const [closingId, setClosingId] = useState<string | null>(null);
   const [confirmCloseCycle, setConfirmCloseCycle] =
     useState<PayCycleData | null>(null);
+  // Wrong-cycle guardrail warning — shown BEFORE the snapshot POST or the
+  // close-confirm modal when the trap condition holds (see
+  // findWrongCycleSuggestion above). null = no warning showing.
+  const [wrongCycleWarning, setWrongCycleWarning] = useState<{
+    action: "snapshot" | "close";
+    target: PayCycleData;
+    suggested: PayCycleData;
+  } | null>(null);
 
   const [newCampaignId, setNewCampaignId] = useState("");
   const [newFrequency, setNewFrequency] =
@@ -784,6 +831,54 @@ export default function BrandCreatorPaymentsPage() {
       toast.error("Failed to snapshot views");
     } finally {
       setSnapshottingId(null);
+    }
+  };
+
+  // Click-time guard in front of "Snapshot views now": if the trap holds,
+  // hold the POST and ask which cycle the brand meant instead.
+  const handleSnapshotClick = (cycle: PayCycleData) => {
+    const suggested = findWrongCycleSuggestion(cycle, payCycles);
+    if (suggested) {
+      setWrongCycleWarning({ action: "snapshot", target: cycle, suggested });
+      return;
+    }
+    handleSnapshotViews(cycle.id);
+  };
+
+  // Click-time guard in front of "Close Pay Cycle & Pay": if the trap holds,
+  // show the warning BEFORE the existing close-confirm modal.
+  const handleCloseCycleClick = (cycle: PayCycleData) => {
+    const suggested = findWrongCycleSuggestion(cycle, payCycles);
+    if (suggested) {
+      setWrongCycleWarning({ action: "close", target: cycle, suggested });
+      return;
+    }
+    setConfirmCloseCycle(cycle);
+  };
+
+  // Warning primary action — "Snapshot/Close {O} instead": swap the acted-on
+  // cycle to the suggested one.
+  const handleWrongCyclePrimary = () => {
+    if (!wrongCycleWarning) return;
+    const { action, suggested } = wrongCycleWarning;
+    setWrongCycleWarning(null);
+    if (action === "snapshot") {
+      handleSnapshotViews(suggested.id);
+    } else {
+      setConfirmCloseCycle(suggested);
+    }
+  };
+
+  // Warning secondary action — "Continue with this cycle": proceed with the
+  // originally-clicked target, unchanged.
+  const handleWrongCycleSecondary = () => {
+    if (!wrongCycleWarning) return;
+    const { action, target } = wrongCycleWarning;
+    setWrongCycleWarning(null);
+    if (action === "snapshot") {
+      handleSnapshotViews(target.id);
+    } else {
+      setConfirmCloseCycle(target);
     }
   };
 
@@ -1615,7 +1710,7 @@ export default function BrandCreatorPaymentsPage() {
                             <Button
                               size="sm"
                               variant="ghost"
-                              onClick={() => handleSnapshotViews(cycle.id)}
+                              onClick={() => handleSnapshotClick(cycle)}
                               isLoading={snapshottingId === cycle.id}
                               title="Freeze the views counted right now, with a timestamp, as proof of what was paid"
                             >
@@ -1626,7 +1721,7 @@ export default function BrandCreatorPaymentsPage() {
                               <Button
                                 size="sm"
                                 variant="secondary"
-                                onClick={() => setConfirmCloseCycle(cycle)}
+                                onClick={() => handleCloseCycleClick(cycle)}
                                 isLoading={closingId === cycle.id}
                               >
                                 <Lock className="w-3.5 h-3.5 mr-1.5" />
@@ -1944,6 +2039,58 @@ export default function BrandCreatorPaymentsPage() {
           fetchPayments();
         }}
       />
+
+      {/* Wrong-cycle guardrail — shown BEFORE the snapshot POST fires or the
+          close-confirm modal opens, when the brand just clicked a
+          just-started cycle while a completed cycle is still open (real
+          incident, see CLAUDE.md). Client-side only, no API changes. */}
+      <Modal
+        isOpen={wrongCycleWarning !== null}
+        onClose={() => setWrongCycleWarning(null)}
+        title="Wrong cycle?"
+      >
+        {wrongCycleWarning && (
+          <div className="space-y-5">
+            <div className="flex gap-3">
+              <div className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-amber-500/15 text-amber-500">
+                <AlertOctagon className="h-5 w-5" />
+              </div>
+              <p className="text-sm leading-relaxed text-themed-muted">
+                <span className="font-semibold text-themed">
+                  {formatCycleRange(wrongCycleWarning.target)}
+                </span>{" "}
+                started{" "}
+                {formatUtcCalendarDate(
+                  wrongCycleWarning.target.periodStart,
+                  "MMM d, yyyy",
+                )}{" "}
+                — but the completed cycle{" "}
+                <span className="font-semibold text-themed">
+                  {formatCycleRange(wrongCycleWarning.suggested)}
+                </span>{" "}
+                is still open. Which one did you mean?
+              </p>
+            </div>
+            <div className="flex flex-col gap-2 sm:flex-row sm:justify-end">
+              <Button
+                variant="secondary"
+                size="sm"
+                onClick={handleWrongCycleSecondary}
+              >
+                Continue with this cycle
+              </Button>
+              <Button
+                variant="primary"
+                size="sm"
+                onClick={handleWrongCyclePrimary}
+              >
+                {wrongCycleWarning.action === "snapshot" ? "Snapshot" : "Close"}{" "}
+                {formatCycleRange(wrongCycleWarning.suggested)} instead
+              </Button>
+            </div>
+          </div>
+        )}
+      </Modal>
 
       {/* Close Pay Cycle & Pay — explicit confirm before the close triggers the
           ACH debit + Stripe Connect payouts (no silent auto-pay). */}
