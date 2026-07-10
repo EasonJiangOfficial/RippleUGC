@@ -376,6 +376,59 @@ describe("Accounts page — connect-flow loading lifecycle", () => {
     expect(openOAuthPopupMock).not.toHaveBeenCalled();
   });
 
+  it("stops polling (no more fetches) once the component unmounts mid-poll", async () => {
+    // Regression guard for the CI unhandled-rejection class of bug:
+    // `runConnectPolling`'s phase-2 loop had no mounted check, so when the
+    // page unmounted mid-poll the loop kept sleeping + fetching +
+    // setState-ing on a dead component (in CI this surfaced as a
+    // `ReferenceError: window is not defined` during worker teardown,
+    // because jsdom was torn down while the loop was still running).
+    const accountsRef = { current: [] as AccountFixture[] };
+    const fetchMock = installFetch(accountsRef);
+    openOAuthPopupMock.mockReturnValue({ closed: false });
+
+    const { unmount } = render(<AccountsPage />);
+    await waitFor(() =>
+      expect(screen.getByText("Connect Instagram")).toBeInTheDocument(),
+    );
+
+    fireEvent.click(screen.getByText("Connect Instagram"));
+    fireEvent.click(screen.getByText(/I understand/i));
+
+    // Land the account row (still syncing — mediaCount stays null forever
+    // in this test, so phase 2's stable-count target is never reached and
+    // the loop would otherwise keep running for the full mocked
+    // CONNECT_PHASE2_MAX_ATTEMPTS × CONNECT_POLL_INTERVAL_MS ≈ 3s).
+    accountsRef.current = [makeAccount({ mediaCount: null })];
+    fireEvent(
+      window,
+      new MessageEvent("message", {
+        origin: window.location.origin,
+        data: {
+          type: "oauth_complete",
+          platform: "instagram",
+          success: true,
+          ts: Date.now(),
+        },
+      }),
+    );
+
+    // Get into phase 2 (the unbounded feed-scrape poll) before unmounting.
+    await waitFor(() =>
+      expect(screen.getByText(/Syncing/i)).toBeInTheDocument(),
+    );
+
+    const callsAtUnmount = fetchMock.mock.calls.length;
+    unmount();
+
+    // Real poll interval is mocked to 15ms; wait many multiples of it to
+    // prove the loop is NOT still firing fetch calls (or touching state)
+    // on a component that's gone.
+    await new Promise((r) => setTimeout(r, 300));
+
+    expect(fetchMock.mock.calls.length).toBe(callsAtUnmount);
+  });
+
   it("MOBILE return: detects ?success=<platform> on mount and surfaces the account without a refresh", async () => {
     // After the mobile full-page redirect, the OAuth callback lands the
     // browser back on /accounts?success=instagram. With no popup, the

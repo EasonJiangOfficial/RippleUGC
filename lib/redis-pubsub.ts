@@ -34,6 +34,23 @@ export function getPublisher(): IORedis {
       maxRetriesPerRequest: null,
       lazyConnect: true,
     });
+    // Swallow connection-level errors — ioredis emits 'error' on every
+    // reconnect blip. Without a listener here, ioredis falls back to its
+    // own internal "[ioredis] Unhandled error event" console output on
+    // EVERY retry attempt for as long as this (module-level, never-closed)
+    // client exists — which, in an environment with no reachable Redis
+    // (e.g. CI), fires repeatedly and indefinitely, well after whichever
+    // test happened to trigger the connection has finished. That stray,
+    // asynchronous console output landing after a vitest worker tears down
+    // its environment is exactly what produced the
+    // `EnvironmentTeardownError: ... "onUserConsoleLog" was pending` class
+    // of unhandled error. Mirrors the same idiom used by every other
+    // ioredis client in this codebase (lib/cron-lock.ts, lib/oauth-state.ts,
+    // lib/drive/access-token.ts, lib/alerts/throttle.ts, etc.) — this file
+    // was the one outlier missing it.
+    pubClient.on("error", (err: Error) => {
+      console.error("[redis-pubsub] Publisher connection error:", err.message);
+    });
     pubClient.connect().catch(() => {});
   }
   return pubClient;
@@ -45,6 +62,10 @@ export function createSubscriber(): IORedis {
     ...parseRedisOpts(),
     maxRetriesPerRequest: null,
     lazyConnect: true,
+  });
+  // See getPublisher() above — same rationale, same idiom.
+  sub.on("error", (err: Error) => {
+    console.error("[redis-pubsub] Subscriber connection error:", err.message);
   });
   sub.connect().catch(() => {});
   return sub;

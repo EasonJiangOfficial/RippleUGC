@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState, useRef } from "react";
+import { useCallback, useEffect, useLayoutEffect, useState, useRef } from "react";
 import { useSearchParams } from "next/navigation";
 import { GlassCard } from "@/components/ui/GlassCard";
 import { Button } from "@/components/ui/Button";
@@ -105,6 +105,28 @@ export function AccountsContent() {
   // + the hard-cap timeout know a connect is still pending so they only
   // act when no completion signal has arrived yet.
   const oauthPendingRef = useRef(false);
+  // Flips false on unmount. `runConnectPolling`'s phase-1/phase-2 loops
+  // check this immediately after every `await` and bail out rather than
+  // keep sleeping + fetching + calling setState on a component the user
+  // has already navigated away from (mirrors the `mountedRef` idiom in
+  // lib/hooks/useExampleVideoPolling.ts / components/alerts/useUnreadAlerts.ts).
+  //
+  // Deliberately `useLayoutEffect`, NOT `useEffect`, here: a passive effect's
+  // cleanup is scheduled through React's Scheduler and is NOT guaranteed to
+  // run synchronously with unmount (confirmed empirically — under real CPU
+  // contention, e.g. a full 13k-test vitest run, several already-in-flight
+  // 15ms poll ticks fired fetch() before a useEffect-based flag flipped,
+  // because the passive-effect flush lagged the unmount by more than one
+  // tick). A layout effect's cleanup runs synchronously during React's
+  // commit phase, so the flag is guaranteed false before `unmount()` (or
+  // the next paint) returns, closing that window.
+  const isMountedRef = useRef(true);
+  useLayoutEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
 
   // Track every timer the connect flow spawns so we can clear them on
   // unmount + once polling concludes — otherwise the popup-closed interval
@@ -472,11 +494,16 @@ export function AccountsContent() {
       // avoid a stale closure inside the OAuth-listener effect.
       let newId: string | null = null;
       const before = new Set((await fetchAccounts()).map((a) => a.id));
+      // Bail immediately if the page was navigated away from while that
+      // first fetch was in flight — no point starting the poll loop.
+      if (!isMountedRef.current) return;
       for (let i = 0; i < CONNECT_PHASE1_MAX_ATTEMPTS && !newId; i++) {
         await fetch("/api/accounts/sync-from-pfm", { method: "POST" }).catch(
           () => {},
         );
+        if (!isMountedRef.current) return;
         const data = await fetchAccounts();
+        if (!isMountedRef.current) return;
         const fresh = data.find(
           (a) => a.platform.toUpperCase() === P && !before.has(a.id),
         );
@@ -486,11 +513,15 @@ export function AccountsContent() {
           fresh?.id ??
           data.find((a) => a.platform.toUpperCase() === P)?.id ??
           null;
-        if (!newId)
+        if (!newId) {
           await new Promise((r) => setTimeout(r, CONNECT_POLL_INTERVAL_MS));
+          // Component may have unmounted during the sleep — re-check
+          // before the next iteration fires another fetch.
+          if (!isMountedRef.current) return;
+        }
       }
-      setConnectingPlatform(null);
-      if (!newId) return;
+      if (isMountedRef.current) setConnectingPlatform(null);
+      if (!newId || !isMountedRef.current) return;
       // Phase 2 — sync: posts scrape in the background. Poll until the
       // account's post count stops climbing (data-driven, not a fixed
       // timer) so the loading bar clears as soon as the feed is in. The
@@ -502,7 +533,12 @@ export function AccountsContent() {
       let prevMediaCount = -1;
       for (let i = 0; ; i++) {
         await new Promise((r) => setTimeout(r, CONNECT_POLL_INTERVAL_MS));
+        // The component may have unmounted while we slept — bail out
+        // BEFORE firing the next fetch, rather than keep polling (and
+        // touching state) on a page the user has already left.
+        if (!isMountedRef.current) return;
         const data = await fetchAccounts();
+        if (!isMountedRef.current) return;
         const count = data.find((a) => a.id === newId)?.mediaCount ?? 0;
         stableCount = nextStableCount({
           count,
@@ -522,9 +558,11 @@ export function AccountsContent() {
         }
       }
     } finally {
-      setConnectingPlatform(null);
-      if (pollingActiveRef.current) {
-        setSyncingAccountIds(new Set());
+      if (isMountedRef.current) {
+        setConnectingPlatform(null);
+        if (pollingActiveRef.current) {
+          setSyncingAccountIds(new Set());
+        }
       }
       pollingActiveRef.current = false;
       // Watchdog timers from startConnect are obsolete once polling
