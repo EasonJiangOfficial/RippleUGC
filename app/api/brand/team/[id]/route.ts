@@ -18,6 +18,7 @@ import {
   removeTeamMember,
   setTeamMemberAlertEmailPref,
 } from "@/lib/team/manage";
+import { CROSS_ORG_STAFF_ERROR } from "@/lib/team/seat-conflict";
 
 const patchSchema = z
   .object({
@@ -81,6 +82,12 @@ export async function PATCH(
       return NextResponse.json(
         { error: "Team member not found" },
         { status: 404 },
+      );
+    }
+    if (result.status === "cross-org-staff") {
+      return NextResponse.json(
+        { error: CROSS_ORG_STAFF_ERROR },
+        { status: 409 },
       );
     }
     member = result.member;
