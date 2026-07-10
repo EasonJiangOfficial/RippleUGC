@@ -33,6 +33,7 @@ import {
   screen,
   fireEvent,
   waitFor,
+  act,
 } from "@testing-library/react";
 
 // --- Mocks ---------------------------------------------------------------
@@ -59,8 +60,31 @@ vi.mock("@/lib/oauth-popup", () => ({
 // Mutable so a test can simulate landing on /accounts?success=<platform>
 // after the mobile full-page OAuth redirect returns.
 let searchParamsString = "";
+// Memoized so repeated calls with an unchanged `searchParamsString` return
+// the SAME URLSearchParams reference — real Next.js `useSearchParams()`
+// does this too (it's stable across re-renders unless the URL actually
+// changes). Without this, `new URLSearchParams(...)` on every call
+// manufactures a fresh object reference every render; the page's
+// `useEffect(..., [searchParams])` (app/accounts/page.tsx) then sees a
+// "changed" dependency on EVERY render and re-fires unconditionally —
+// fetchAccounts() -> setAccounts() -> re-render -> new reference -> re-fire,
+// forever. Real timers + `waitFor` mask this (a test only needs its
+// condition to become true once; the background infinite loop doesn't
+// visibly hang it), but anything that drives the render loop to a fully
+// SETTLED/idle state — e.g. `act()` flushing fake timers, which loops until
+// there's no more pending work — spins the CPU at 100% forever, which is
+// exactly what surfaced this while writing the fake-timer unmount test
+// below. This is a test-mock correctness fix, not a production change.
+let cachedSearchParamsInput: string | null = null;
+let cachedSearchParams: URLSearchParams | null = null;
 vi.mock("next/navigation", () => ({
-  useSearchParams: () => new URLSearchParams(searchParamsString),
+  useSearchParams: () => {
+    if (cachedSearchParams === null || cachedSearchParamsInput !== searchParamsString) {
+      cachedSearchParamsInput = searchParamsString;
+      cachedSearchParams = new URLSearchParams(searchParamsString);
+    }
+    return cachedSearchParams;
+  },
 }));
 
 const toastSuccess = vi.fn();
@@ -228,12 +252,19 @@ describe("Accounts page — connect-flow loading lifecycle", () => {
     vi.clearAllMocks();
     forceRedirectMobile = false;
     searchParamsString = "";
+    cachedSearchParamsInput = null;
+    cachedSearchParams = null;
     vi.spyOn(console, "error").mockImplementation(() => {});
     vi.spyOn(console, "warn").mockImplementation(() => {});
   });
 
   afterEach(() => {
     vi.unstubAllGlobals();
+    // Defensive: the fake-timer test below always restores real timers
+    // itself (in a finally), but this is a second backstop so a mid-test
+    // throw can never leak fake timers into a later test in this file (the
+    // rest of this suite relies on real timers per the file's own docblock).
+    vi.useRealTimers();
     vi.restoreAllMocks();
   });
 
@@ -383,50 +414,101 @@ describe("Accounts page — connect-flow loading lifecycle", () => {
     // setState-ing on a dead component (in CI this surfaced as a
     // `ReferenceError: window is not defined` during worker teardown,
     // because jsdom was torn down while the loop was still running).
-    const accountsRef = { current: [] as AccountFixture[] };
-    const fetchMock = installFetch(accountsRef);
-    openOAuthPopupMock.mockReturnValue({ closed: false });
+    //
+    // Driven ENTIRELY with fake timers (no real sleeps anywhere) — a
+    // previous real-timer version of this test (a fixed-duration
+    // `await new Promise((r) => setTimeout(r, 300))` after unmount) was
+    // itself load-sensitive: under heavy CPU contention it observed a
+    // nonzero number of extra fetches, which is exactly the flakiness this
+    // suite exists to remove, not reproduce. Fake timers make "did anything
+    // fire after unmount" a fact we control deterministically, not a race
+    // against the machine's real clock. This test intentionally does NOT
+    // use RTL's `waitFor` (which polls via a real `setTimeout` internally,
+    // and would deadlock against faked timers) — it advances fake timers
+    // explicitly and asserts on synchronous DOM/mock state instead, mirroring
+    // __tests__/components/ReferenceVideoViewerTranscriptPolling.component.test.tsx's
+    // established fake-timer pattern in this codebase.
+    vi.useFakeTimers();
+    try {
+      const accountsRef = { current: [] as AccountFixture[] };
+      const fetchMock = installFetch(accountsRef);
+      openOAuthPopupMock.mockReturnValue({ closed: false });
 
-    const { unmount } = render(<AccountsPage />);
-    await waitFor(() =>
-      expect(screen.getByText("Connect Instagram")).toBeInTheDocument(),
-    );
+      // Counts only the actual GET /api/accounts polling calls
+      // `fetchAccounts()` makes — excludes /api/user/plan, /api/campaigns,
+      // and /api/accounts/sync-from-pfm (which also contains the
+      // "/api/accounts" substring) so the assertion isolates exactly the
+      // calls the poll loop is responsible for.
+      const accountsPollCalls = () =>
+        fetchMock.mock.calls.filter((c) => {
+          const url = typeof c[0] === "string" ? c[0] : c[0]?.toString();
+          return url === "/api/accounts";
+        }).length;
 
-    fireEvent.click(screen.getByText("Connect Instagram"));
-    fireEvent.click(screen.getByText(/I understand/i));
+      const { unmount } = render(<AccountsPage />);
+      // Flush the mount effect's fetch chains (microtasks resolve on their
+      // own; this also lets React commit the resulting state).
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(0);
+      });
+      const connectBtn = screen.getByText("Connect Instagram");
 
-    // Land the account row (still syncing — mediaCount stays null forever
-    // in this test, so phase 2's stable-count target is never reached and
-    // the loop would otherwise keep running for the full mocked
-    // CONNECT_PHASE2_MAX_ATTEMPTS × CONNECT_POLL_INTERVAL_MS ≈ 3s).
-    accountsRef.current = [makeAccount({ mediaCount: null })];
-    fireEvent(
-      window,
-      new MessageEvent("message", {
-        origin: window.location.origin,
-        data: {
-          type: "oauth_complete",
-          platform: "instagram",
-          success: true,
-          ts: Date.now(),
-        },
-      }),
-    );
+      await act(async () => {
+        fireEvent.click(connectBtn);
+      });
+      await act(async () => {
+        fireEvent.click(screen.getByText(/I understand/i));
+      });
 
-    // Get into phase 2 (the unbounded feed-scrape poll) before unmounting.
-    await waitFor(() =>
-      expect(screen.getByText(/Syncing/i)).toBeInTheDocument(),
-    );
+      // Land the account row (still syncing — mediaCount stays null forever
+      // in this test, so phase 2's stable-count target is never reached and
+      // the loop would otherwise keep running for the full mocked
+      // CONNECT_PHASE2_MAX_ATTEMPTS × CONNECT_POLL_INTERVAL_MS = 3s).
+      accountsRef.current = [makeAccount({ mediaCount: null })];
+      await act(async () => {
+        fireEvent(
+          window,
+          new MessageEvent("message", {
+            origin: window.location.origin,
+            data: {
+              type: "oauth_complete",
+              platform: "instagram",
+              success: true,
+              ts: Date.now(),
+            },
+          }),
+        );
+        // Phase 1 resolves off microtasks (no sleep needed to find an
+        // already-existing account row), landing directly in phase 2 —
+        // flush that chain.
+        await vi.advanceTimersByTimeAsync(0);
+      });
 
-    const callsAtUnmount = fetchMock.mock.calls.length;
-    unmount();
+      // Confirms we actually reached phase 2 (the unbounded feed-scrape
+      // poll) before unmounting — this is the scenario the original bug
+      // report was about.
+      expect(screen.getByText(/Syncing/i)).toBeInTheDocument();
 
-    // Real poll interval is mocked to 15ms; wait many multiples of it to
-    // prove the loop is NOT still firing fetch calls (or touching state)
-    // on a component that's gone.
-    await new Promise((r) => setTimeout(r, 300));
+      const atUnmount = accountsPollCalls();
+      unmount();
 
-    expect(fetchMock.mock.calls.length).toBe(callsAtUnmount);
+      // Advance far past CONNECT_PHASE2_MAX_ATTEMPTS (mocked to 200) ×
+      // CONNECT_POLL_INTERVAL_MS (mocked to 15ms) = 3,000ms of poll loop
+      // lifetime — 20s of fake time gives the loop every opportunity to
+      // fire additional iterations (and therefore additional fetches) if
+      // its unmount guards were broken, regardless of what the real clock
+      // or system load is doing.
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(20_000);
+      });
+
+      // Zero additional calls, whatever the machine is doing — not a range,
+      // not a magic number, a delta against the exact count captured the
+      // instant before unmount.
+      expect(accountsPollCalls()).toBe(atUnmount);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("MOBILE return: detects ?success=<platform> on mount and surfaces the account without a refresh", async () => {
