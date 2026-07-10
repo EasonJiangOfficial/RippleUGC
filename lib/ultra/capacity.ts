@@ -3,16 +3,23 @@ import { VA_MAX_CREATORS } from "@/lib/va/auth";
 /**
  * Sum of remaining VA creator slots platform-wide.
  * Each VA contributes max(0, cap − assignmentCount), including VAs with zero assignments.
+ *
+ * The per-VA cap is that VA's own `VaProfile.maxCreators` when present in
+ * `maxByVa`, else `maxPerVa` (the platform default, VA_MAX_CREATORS). A VA with
+ * no profile row therefore contributes the default cap, matching the assignment
+ * gates' `resolveVaMaxCreators(null)` fallback.
  */
 export function computeVaCapacityRemaining(
   vaUserIds: readonly string[],
   assignmentCountsByVa: ReadonlyMap<string, number>,
   maxPerVa: number = VA_MAX_CREATORS,
+  maxByVa?: ReadonlyMap<string, number>,
 ): number {
   let total = 0;
   for (const vaUserId of vaUserIds) {
     const count = assignmentCountsByVa.get(vaUserId) ?? 0;
-    total += Math.max(0, maxPerVa - count);
+    const cap = maxByVa?.get(vaUserId) ?? maxPerVa;
+    total += Math.max(0, cap - count);
   }
   return total;
 }

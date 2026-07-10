@@ -41,10 +41,9 @@ describe("resolveDriveImportFolderId", () => {
   const folder = {
     folderId: "legacy-folder",
     readyFolderId: "ready-folder",
-    rawFolderId: "raw-folder",
   };
 
-  it("ULTRA watches readyFolderId, never rawFolderId", () => {
+  it("ULTRA watches readyFolderId", () => {
     expect(resolveDriveImportFolderId(folder, true)).toBe("ready-folder");
   });
 
@@ -57,8 +56,14 @@ describe("resolveDriveImportFolderId", () => {
     ).toBeNull();
   });
 
-  it("non-ULTRA keeps watching folderId", () => {
-    expect(resolveDriveImportFolderId(folder, false)).toBe("legacy-folder");
+  it("non-ULTRA honors a configured readyFolderId (opt-in two-folder flow)", () => {
+    expect(resolveDriveImportFolderId(folder, false)).toBe("ready-folder");
+  });
+
+  it("non-ULTRA with no readyFolderId watches folderId (the default)", () => {
+    expect(
+      resolveDriveImportFolderId({ ...folder, readyFolderId: null }, false),
+    ).toBe("legacy-folder");
   });
 });
 

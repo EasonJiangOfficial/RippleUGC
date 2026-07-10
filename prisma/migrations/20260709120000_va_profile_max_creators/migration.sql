@@ -1,0 +1,14 @@
+-- Per-VA configurable creator capacity (default 3).
+--
+-- Adds VaProfile.maxCreators: the maximum number of creators a single VA may be
+-- assigned. Previously this was the hard-coded constant VA_MAX_CREATORS = 3
+-- (lib/va/session.ts); it is now configurable per VA from the admin UI, with 3
+-- kept as the DEFAULT (the fallback when a VA has no VaProfile row —
+-- resolveVaMaxCreators(null) === 3).
+--
+-- ADDITIVE-ONLY: a new NOT NULL column with a DEFAULT of 3. Every existing row
+-- backfills to 3 (the prior constant), so behavior is unchanged on deploy. There
+-- is NO destructive change, NO DROP, NO RENAME, and NO data precondition — so no
+-- pre-deploy scan is required. RLS grants are table-scoped and already cover the
+-- new column (VaProfile was locked down in 20260708120000_ultra_inc2_foundation).
+ALTER TABLE "VaProfile" ADD COLUMN "maxCreators" INTEGER NOT NULL DEFAULT 3;

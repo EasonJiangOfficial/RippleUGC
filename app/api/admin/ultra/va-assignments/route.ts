@@ -6,7 +6,7 @@ import { Prisma } from "@prisma/client";
 import { z } from "zod";
 import { requireAdmin } from "@/lib/admin-auth";
 import { prisma } from "@/lib/prisma";
-import { VA_ROLE, VA_MAX_CREATORS } from "@/lib/va/auth";
+import { VA_ROLE, VA_MAX_CREATORS, resolveVaMaxCreators } from "@/lib/va/auth";
 import { countAssignmentsByVa } from "@/lib/ultra/capacity";
 import {
   checkVaCapacity,
@@ -42,6 +42,15 @@ export async function GET() {
 
   const countsByVa = countAssignmentsByVa(assignments);
 
+  // Per-VA configurable cap — the tab renders each VA's OWN maxCreators (not the
+  // constant). VAs without a profile row fall back to the default via
+  // resolveVaMaxCreators(null).
+  const profiles = await prisma.vaProfile.findMany({
+    where: { vaUserId: { in: vaMembers.map((m) => m.userId) } },
+    select: { vaUserId: true, maxCreators: true },
+  });
+  const maxByVa = new Map(profiles.map((p) => [p.vaUserId, p.maxCreators]));
+
   return NextResponse.json({
     vas: vaMembers.map((m) => ({
       userId: m.userId,
@@ -49,6 +58,9 @@ export async function GET() {
       email: m.user.email,
       orgName: m.brand.brandName,
       assignedCount: countsByVa.get(m.userId) ?? 0,
+      maxCreators: resolveVaMaxCreators(
+        maxByVa.has(m.userId) ? { maxCreators: maxByVa.get(m.userId)! } : null,
+      ),
     })),
     creators: ultraCreators,
     assignments: assignments.map((a) => ({
@@ -150,11 +162,23 @@ export async function POST(req: NextRequest) {
         // this point, so the target VA's count/roster correctly EXCLUDES them.
         const isReassign = Boolean(existingForCreator);
 
+        // Load the VA's profile — including their CONFIGURABLE creator cap
+        // (maxCreators) — INSIDE this Serializable tx, so the cap compared
+        // against the in-tx count below is the VA's own value and a concurrent
+        // assignment can't push past it. `resolveVaMaxCreators(null)` falls back
+        // to the default VA_MAX_CREATORS when the VA has no profile row (that
+        // case is then rejected by the shift precondition just after).
+        const vaProfile = await tx.vaProfile.findUnique({
+          where: { vaUserId },
+          select: { id: true, maxCreators: true },
+        });
+        const cap = resolveVaMaxCreators(vaProfile);
+
         const count = await tx.vaAssignment.count({ where: { vaUserId } });
-        if (count >= VA_MAX_CREATORS) {
+        if (count >= cap) {
           throw new AssignError(
             409,
-            `A VA can manage at most ${VA_MAX_CREATORS} creators`,
+            `A VA can manage at most ${cap} creators`,
           );
         }
 
@@ -163,10 +187,6 @@ export async function POST(req: NextRequest) {
         // post for that VA, so the mutating guard must not accept what dispatch
         // rejects (do NOT auto-create a default shift — that resurrects the
         // silent-wrong-hours bug Inc-3 made dispatch throw on).
-        const vaProfile = await tx.vaProfile.findUnique({
-          where: { vaUserId },
-          select: { id: true },
-        });
         if (!vaProfile) {
           throw new AssignError(
             409,

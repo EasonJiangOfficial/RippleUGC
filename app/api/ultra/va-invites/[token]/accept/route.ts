@@ -23,7 +23,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { Prisma } from "@prisma/client";
 import { requireSession } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
-import { VA_MAX_CREATORS } from "@/lib/va/auth";
+import { resolveVaMaxCreators } from "@/lib/va/auth";
 import {
   attachTeamMemberTx,
   notifyTeamMemberAdded,
@@ -255,11 +255,20 @@ export async function POST(
           );
         }
 
+        // Per-VA cap: honor THIS VA's configurable maxCreators (VaProfile), not
+        // the constant. Loaded IN-TX alongside the count so a concurrent accept
+        // can't exceed it. A VA accepting their first invite has no profile row
+        // yet — resolveVaMaxCreators(null) falls back to the default cap.
+        const acceptorProfile = await tx.vaProfile.findUnique({
+          where: { vaUserId: userId! },
+          select: { maxCreators: true },
+        });
+        const cap = resolveVaMaxCreators(acceptorProfile);
         const vaCount = await tx.vaAssignment.count({ where: { vaUserId: userId! } });
-        if (vaCount >= VA_MAX_CREATORS) {
+        if (vaCount >= cap) {
           throw new AcceptError(
             409,
-            `A VA can manage at most ${VA_MAX_CREATORS} creators`,
+            `A VA can manage at most ${cap} creators`,
           );
         }
 

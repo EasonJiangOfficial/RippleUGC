@@ -67,6 +67,7 @@ interface VaRow {
   email: string;
   orgName: string | null;
   assignedCount: number;
+  maxCreators: number;
 }
 
 interface VaAssignmentRow {
@@ -104,6 +105,8 @@ export default function AdminUltraTab() {
   const [selectedVaCreatorId, setSelectedVaCreatorId] = useState("");
   const [vaLoading, setVaLoading] = useState(false);
   const [vaAssigning, setVaAssigning] = useState(false);
+  const [capDraft, setCapDraft] = useState<number | null>(null);
+  const [capSaving, setCapSaving] = useState(false);
 
   const loadApplications = useCallback(async () => {
     setLoading(true);
@@ -266,6 +269,35 @@ export default function AdminUltraTab() {
 
   const selectedVa = vas.find((v) => v.userId === selectedVaId);
   const vaSlotsUsed = selectedVa?.assignedCount ?? 0;
+  const vaCap = selectedVa?.maxCreators ?? VA_MAX_CREATORS;
+
+  // Keep the cap editor in sync with the selected VA's current cap.
+  useEffect(() => {
+    setCapDraft(selectedVa ? selectedVa.maxCreators : null);
+  }, [selectedVa]);
+
+  const handleSaveMaxCreators = async () => {
+    if (!selectedVaId || capDraft == null || capDraft === selectedVa?.maxCreators) {
+      return;
+    }
+    setCapSaving(true);
+    try {
+      const res = await fetch("/api/admin/ultra/va-profile", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ vaUserId: selectedVaId, maxCreators: capDraft }),
+      });
+      await readAdminApiResponse(res);
+      await loadVaData();
+      await loadApplications();
+    } catch (err) {
+      alert(describeAdminApiError(err));
+      // Revert the draft to the persisted value on failure.
+      setCapDraft(selectedVa ? selectedVa.maxCreators : null);
+    } finally {
+      setCapSaving(false);
+    }
+  };
 
   if (loading) {
     return (
@@ -477,7 +509,7 @@ export default function AdminUltraTab() {
           meta={
             selectedVa ? (
               <Badge variant="default" className="tabular-nums">
-                {vaSlotsUsed} of {VA_MAX_CREATORS} slots
+                {vaSlotsUsed} of {vaCap} slots
               </Badge>
             ) : null
           }
@@ -498,7 +530,7 @@ export default function AdminUltraTab() {
                   <option value="">Select VA…</option>
                   {vas.map((v) => (
                     <option key={v.userId} value={v.userId}>
-                      {v.name || v.email} ({v.assignedCount}/{VA_MAX_CREATORS})
+                      {v.name || v.email} ({v.assignedCount}/{v.maxCreators})
                     </option>
                   ))}
                 </select>
@@ -527,7 +559,7 @@ export default function AdminUltraTab() {
                 !selectedVaId ||
                 !selectedVaCreatorId ||
                 vaAssigning ||
-                vaSlotsUsed >= VA_MAX_CREATORS
+                vaSlotsUsed >= vaCap
               }
               onClick={() => void handleVaAssign()}
               className="glass-button-primary inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-sm font-semibold text-white disabled:opacity-50"
@@ -535,6 +567,49 @@ export default function AdminUltraTab() {
               {vaAssigning ? <Loader2 className="h-4 w-4 animate-spin" /> : <Link2 className="h-4 w-4" />}
               Assign to VA
             </button>
+
+            {/* Per-VA creator cap editor (admin-configurable, default 3). */}
+            {selectedVa && (
+              <div className="flex flex-wrap items-end gap-3 border-t border-themed pt-4">
+                <label className="block space-y-1">
+                  <span className="text-xs font-medium text-themed-muted">
+                    Creator cap for {selectedVa.name || selectedVa.email}
+                  </span>
+                  <input
+                    type="number"
+                    min={1}
+                    max={10}
+                    step={1}
+                    value={capDraft ?? ""}
+                    onChange={(e) => {
+                      const n = Number.parseInt(e.target.value, 10);
+                      setCapDraft(Number.isNaN(n) ? null : n);
+                    }}
+                    className="glass-input h-10 w-24 rounded-lg border border-themed bg-[var(--surface-secondary)] px-3 text-sm text-themed tabular-nums"
+                    aria-label="Creator cap"
+                  />
+                </label>
+                <button
+                  type="button"
+                  disabled={
+                    capSaving ||
+                    capDraft == null ||
+                    capDraft < 1 ||
+                    capDraft > 10 ||
+                    capDraft === selectedVa.maxCreators
+                  }
+                  onClick={() => void handleSaveMaxCreators()}
+                  className="inline-flex h-10 items-center gap-1.5 rounded-xl border border-themed px-4 text-sm font-medium text-themed-muted hover:text-themed disabled:opacity-50"
+                >
+                  {capSaving ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
+                  Save cap
+                </button>
+                <p className="w-full text-xs text-themed-dim">
+                  Between 1 and 10. Lowering below the {vaSlotsUsed} creators this
+                  VA already manages is rejected — reassign first.
+                </p>
+              </div>
+            )}
 
             {assignments.length > 0 && (
               <div className="space-y-2 border-t border-themed pt-4">

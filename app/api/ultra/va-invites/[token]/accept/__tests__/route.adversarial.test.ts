@@ -27,6 +27,7 @@ const mockRequireSession = vi.hoisted(() => vi.fn());
 const mockTx = vi.hoisted(() => ({
   vaInvite: { findUnique: vi.fn(), updateMany: vi.fn() },
   vaAssignment: { findUnique: vi.fn(), count: vi.fn(), create: vi.fn() },
+  vaProfile: { findUnique: vi.fn() },
   user: { findUnique: vi.fn() },
   brandTeamMember: { findFirst: vi.fn() },
 }));
@@ -118,6 +119,7 @@ beforeEach(() => {
   armDb(makeInvite());
   mockTx.vaAssignment.findUnique.mockResolvedValue(null);
   mockTx.vaAssignment.count.mockResolvedValue(0);
+  mockTx.vaProfile.findUnique.mockResolvedValue(null);
   mockTx.brandTeamMember.findFirst.mockResolvedValue(null);
   mockTx.vaInvite.updateMany.mockResolvedValue({ count: 1 });
   mockTx.user.findUnique.mockResolvedValue({
