@@ -149,9 +149,13 @@ export const WorkspaceSidebarContent = ({
             />
           )}
           {navItems.map((item) => {
+            // The landing route matches EXACTLY (so it does not stay active
+            // on a nested route under it); every other item matches by
+            // prefix, with a slash boundary so e.g. "/va/today" does not
+            // match "/va/todayx".
             const isActive =
-              item.href.endsWith("/dashboard")
-                ? pathname === item.href || pathname === homeHref
+              item.href === homeHref
+                ? pathname === item.href
                 : pathname === item.href || pathname.startsWith(`${item.href}/`);
             return (
               <Link

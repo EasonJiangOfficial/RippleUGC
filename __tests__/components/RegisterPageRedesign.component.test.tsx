@@ -47,9 +47,9 @@ function jsonResponse(status: number, body: unknown) {
 }
 
 async function fillForm(user: ReturnType<typeof userEvent.setup>, email = "jane@example.com") {
-  await user.type(screen.getByPlaceholderText("Full Name"), "Jane");
-  await user.type(screen.getByPlaceholderText("Email address"), email);
-  await user.type(screen.getByPlaceholderText("Password"), "password123");
+  await user.type(screen.getByLabelText("Full Name"), "Jane");
+  await user.type(screen.getByLabelText("Email address"), email);
+  await user.type(screen.getByLabelText("Password"), "password123");
 }
 
 beforeEach(() => {
@@ -135,14 +135,14 @@ describe("RegisterPage (redesigned) form submission", () => {
     const user = userEvent.setup();
     render(<RegisterPage />);
 
-    expect(screen.getByPlaceholderText("Full Name")).toBeRequired();
-    expect(screen.getByPlaceholderText("Email address")).toBeRequired();
-    expect(screen.getByPlaceholderText("Password")).toBeRequired();
+    expect(screen.getByLabelText("Full Name")).toBeRequired();
+    expect(screen.getByLabelText("Email address")).toBeRequired();
+    expect(screen.getByLabelText("Password")).toBeRequired();
 
     await user.click(screen.getByRole("button", { name: "Continue" }));
 
     expect(fetchMock).not.toHaveBeenCalled();
-    expect(screen.getByPlaceholderText("Full Name")).toBeInvalid();
+    expect(screen.getByLabelText("Full Name")).toBeInvalid();
   });
 });
 
@@ -152,7 +152,7 @@ describe("RegisterPage (redesigned) Google OAuth and chrome", () => {
     render(<RegisterPage />);
 
     await user.click(
-      screen.getByRole("button", { name: /continue with google/i }),
+      screen.getByRole("button", { name: /sign up with google/i }),
     );
 
     await waitFor(() =>
