@@ -1978,7 +1978,11 @@ model BrandMembership {
   // (floor(ms/86_400_000)) of the last successful send — the per-day idempotency
   // marker, stamped ONLY after a clean send (mirrors roadmapInactiveAlertedAt).
   // See worker/daily-discord-digest.ts.
-  discordDigestEnabled Boolean @default(false)
+  //
+  // Default flipped false -> true 2026-07-10 (owner directive: on for every
+  // creator by default). See migration 20260710090000_discord_digest_default_on,
+  // which also backfills every EXISTING row to true.
+  discordDigestEnabled Boolean @default(true)
   discordDigestSentDay Int?
 
   // Creator's preferred editor within this org (visible to leaders + editors).
