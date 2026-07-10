@@ -156,6 +156,11 @@ vi.mock("@/lib/prisma", () => {
         }
         return { count };
       }),
+      // The F5/F7 locked transitions scan for live (PUBLISHING/PUBLISHED) targets
+      // under the row lock before demoting/deleting.
+      findMany: vi.fn(async ({ where }: any) =>
+        store.targets.filter((t) => matchWhere(t, where)).map((t) => ({ ...t })),
+      ),
     },
     vaWarmupTask: {
       upsert: vi.fn(async ({ where, create, update }: any) => {
@@ -231,6 +236,10 @@ vi.mock("@/lib/prisma", () => {
     video: { findUnique: vi.fn(async () => null), delete: vi.fn(async () => ({})) },
     creatorApprovalChannel: { findUnique: vi.fn(async () => null) },
     campaignMessaging: { findMany: vi.fn(async () => []), findUnique: vi.fn(async () => null) },
+    // The F5/F7 locked transitions take the row's `SELECT … FOR UPDATE` lock; the
+    // raw probe is a no-op in the mock (the $transaction below runs the callback
+    // with this same client as `tx`).
+    $queryRaw: vi.fn(async () => []),
     // Faithful interactive transaction: snapshot the in-memory store, run the
     // callback with the same client as `tx`, and RESTORE the store on throw so a
     // claim/promote/mint failure (or the claim-loss sentinel) truly rolls back —

@@ -1354,9 +1354,12 @@ export async function PATCH(req: NextRequest, { params }: Params) {
     : "SCHEDULED";
 
   // The SINGLE status the parent row will HOLD after this PATCH's write — the
-  // one place the four status-transition branches are resolved (later wins):
+  // one place the status-transition branches are resolved (later wins):
   // a validated caller status → FAILED-reschedule requeueStatus → campaign-move
-  // re-hold → held-post release. `undefined` means "leave post.status unchanged".
+  // re-hold. `undefined` means "leave post.status unchanged". NOTE: held-post
+  // RELEASE is intentionally NOT resolved here (see the F5 note below) — it flips
+  // to SCHEDULED inside its own locked transaction so status + fresh job commit
+  // together and the row is never observable as (SCHEDULED, stale-job).
   // BOTH consumers read this one value: the parent write (baseUpdateData.status
   // below) AND the new target rows (targetRows.status in the retarget path), so
   // the parent and its targets can never be written to divergent statuses.
@@ -1370,9 +1373,15 @@ export async function PATCH(req: NextRequest, { params }: Params) {
   if (isCampaignMoveWhileHoldable && reHoldForApproval && !isReschedule) {
     resolvedStatusUpdate = "PENDING_APPROVAL";
   }
-  if (releaseFromHold) {
-    resolvedStatusUpdate = "SCHEDULED";
-  }
+  // Codex F5 (release gap): the held-post RELEASE deliberately does NOT flip the
+  // parent status here. If it did, the #752 parent write would commit the row as
+  // SCHEDULED while still carrying its stale pre-hold publishJobId (baseUpdateData
+  // never touches publishJobId), and in the gap before the fresh job is minted a
+  // retained old job could claim the now-SCHEDULED parent (the PENDING_APPROVAL
+  // early-return no longer protects it). Instead the release flips status AND mints
+  // the fresh job in ONE locked transaction below, so the row is never observable
+  // as (SCHEDULED, stale-job). The parent write therefore leaves a release at
+  // post.status (PENDING_APPROVAL) until that tx commits.
   const resolvedStatus: PostStatus = resolvedStatusUpdate ?? post.status;
 
   // The base update payload — EVERYTHING the PATCH mutates EXCEPT scheduledAt.
@@ -1405,9 +1414,11 @@ export async function PATCH(req: NextRequest, { params }: Params) {
     // can't publish past the brand gate. Otherwise the user-supplied SCHEDULED
     // / CANCELLED is honoured verbatim.
     // Status transition — resolved ONCE above into resolvedStatusUpdate (caller
-    // status → FAILED-reschedule requeueStatus → campaign-move re-hold →
-    // held-post release). `undefined` leaves post.status unchanged. The retarget
-    // path's targetRows.status reads the SAME resolvedStatus so they never diverge.
+    // status → FAILED-reschedule requeueStatus → campaign-move re-hold).
+    // `undefined` leaves post.status unchanged (this includes a held-post RELEASE,
+    // which stays PENDING_APPROVAL here and flips to SCHEDULED inside its own
+    // locked tx). The retarget path's targetRows.status reads the SAME
+    // resolvedStatus so they never diverge.
     ...(resolvedStatusUpdate !== undefined ? { status: resolvedStatusUpdate } : {}),
     // Creative-production phase. Independent of status — purely a
     // content-creation workflow tag. No transition matrix; any value
@@ -2083,26 +2094,92 @@ export async function PATCH(req: NextRequest, { params }: Params) {
   // the brand via /api/posts/[id]/approve (handleApprovalDecision). A creator
   // can drop a held post (→ CANCELLED) but can never publish past the gate.
   if (reHoldForApproval) {
-    await prisma.postTarget.updateMany({
-      where: { scheduledPostId: id },
-      data: { status: "PENDING_APPROVAL" },
-    });
-    // Clear any stale publish job from the prior SCHEDULED/FAILED life so the
-    // worker can't pick it up while the post is held.
-    if (post.publishJobId) {
-      // CAS the publishJobId clear on the (id, status, publishJobId) tuple the
-      // parent write just committed: status = resolvedStatus (PENDING_APPROVAL
-      // for a re-hold), publishJobId still post.publishJobId (the parent CAS
-      // never touched it). If a concurrent writer re-armed the row since the
-      // top-of-handler read — e.g. the brand /approve released this held post to
-      // SCHEDULED under a FRESH publish job — this matches 0 rows and we 409
-      // BEFORE removing the BullMQ job, so we never null out a publishJobId that
-      // now owns a live/scheduled publish (which would strand it unpublishable).
-      const reHoldClearCas = await prisma.scheduledPost.updateMany({
-        where: { id, status: resolvedStatus, publishJobId: post.publishJobId },
-        data: { publishJobId: null },
+    // ─── Parent-first LOCKED re-hold (Codex F5) ────────────────────────────────
+    //
+    // The #752 parent write already flipped this row to PENDING_APPROVAL
+    // (resolvedStatus) without touching publishJobId. The target demote + stale
+    // job clear must run UNDER the parent row lock and must NEVER touch a live or
+    // in-flight target. The OLD sequence had two holes:
+    //   • F5-A: the demote had NO status filter, so it reset even a PUBLISHED
+    //     target (with a providerPostId) back to PENDING_APPROVAL. A later brand
+    //     approval re-promoted it and the worker DOUBLE-POSTED — and the demote
+    //     ran BEFORE the CAS, so the corruption survived even the 409 path.
+    //   • F5-B: between the parent write and here a concurrent brand /approve (or
+    //     Ultra dispatch) could release the post to SCHEDULED under a fresh job;
+    //     the unfiltered demote then stomped those fresh SCHEDULED targets and
+    //     the reHoldClearCas 409'd only afterwards.
+    // Fold the reHoldClearCas predicate INTO a `SELECT … FOR UPDATE` tx (the same
+    // primitive the retarget path uses): re-read the tuple under the lock, 409 if
+    // it moved, 409 if ANY target is PUBLISHING/PUBLISHED, else demote the
+    // demotable targets + clear the stale job ATOMICALLY. Every BullMQ side effect
+    // stays OUTSIDE and AFTER the commit (#752's "409 before any queue side
+    // effect" invariant).
+    const reHold = await prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT "id" FROM "ScheduledPost" WHERE "id" = ${id} FOR UPDATE`;
+      const locked = await tx.scheduledPost.findUnique({
+        where: { id },
+        select: { status: true, publishJobId: true },
       });
-      if (reHoldClearCas.count !== 1) return concurrentPublishConflictResponse();
+      if (!locked) return { ok: false as const, reason: "gone" as const };
+      // The parent write committed (resolvedStatus, post.publishJobId — untouched).
+      // A mismatch means a concurrent writer re-armed the row (e.g. /approve
+      // released it to SCHEDULED under a fresh job) — abort so we never null a live
+      // job nor stomp fresh targets.
+      if (
+        locked.status !== resolvedStatus ||
+        locked.publishJobId !== post.publishJobId
+      ) {
+        return { ok: false as const, reason: "stale" as const };
+      }
+      // Never demote a live/in-flight target — that is the F5-A double-post.
+      const liveTargets = await tx.postTarget.findMany({
+        where: {
+          scheduledPostId: id,
+          status: { in: ["PUBLISHING", "PUBLISHED"] },
+        },
+        select: { status: true },
+      });
+      if (liveTargets.length > 0) {
+        return {
+          ok: false as const,
+          reason: "live" as const,
+          liveCount: liveTargets.length,
+        };
+      }
+      // All targets are demotable — pin them to PENDING_APPROVAL and clear the
+      // stale publish job in the SAME locked write window so no interleaving can
+      // observe parent-moved-targets-not (or vice versa). By-id writes are safe
+      // here: the FOR UPDATE lock + the re-read above ARE the compare-and-set.
+      await tx.postTarget.updateMany({
+        where: { scheduledPostId: id },
+        data: { status: "PENDING_APPROVAL" },
+      });
+      if (post.publishJobId) {
+        await tx.scheduledPost.update({
+          where: { id },
+          data: { publishJobId: null },
+        });
+      }
+      return { ok: true as const };
+    });
+    if (!reHold.ok) {
+      if (reHold.reason === "gone") {
+        return NextResponse.json({ error: "Not found" }, { status: 404 });
+      }
+      if (reHold.reason === "live") {
+        // Demoting a live target was refused — the corrupted-row shape behind the
+        // still-unattributed double-post. Leave a server trail (matches the file's
+        // console.warn convention; no BullMQ/target was touched — the tx rolled
+        // back before any write).
+        console.warn(
+          `[posts] re-hold refused for ${id}: ${reHold.liveCount} target(s) already publishing/published — not demoted.`,
+        );
+      }
+      return concurrentPublishConflictResponse();
+    }
+    // Stale publish-job removal now that the row is committed PENDING_APPROVAL with
+    // a null job — the worker can no longer claim it regardless of this cleanup.
+    if (post.publishJobId) {
       try {
         const stale = await postQueue.getJob(post.publishJobId);
         if (stale) await stale.remove();
@@ -2150,52 +2227,105 @@ export async function PATCH(req: NextRequest, { params }: Params) {
     }
   }
 
+  // ─── Parent-first LOCKED release (Codex F5) ──────────────────────────────────
+  //
   // Bugbot release ("Campaign move leaves held posts stuck"): a HELD post moved
-  // off approval is released back to SCHEDULED. The parent row was already
-  // flipped to SCHEDULED in the update above; here we (1) flip its held targets
-  // to SCHEDULED and (2) enqueue a publish job against its EXISTING scheduledAt
-  // so it actually publishes — the normal canEnqueue path below requires a fresh
-  // `newDate` and so never fires on a bare campaign move. Mirrors the brand
-  // /approve release (handleApprovalDecision): a passed-due post gets a 5-min
-  // buffer, and on enqueue failure we roll the row back to PENDING_APPROVAL so
-  // nothing is left SCHEDULED with a phantom publishJobId. Skipped for tutorial
-  // posts (never enqueued) and drafts (no video) — those just drop the hold.
+  // off approval is released back to SCHEDULED. Unlike the old code, the parent
+  // write above did NOT flip the status (see the F5 note at resolvedStatusUpdate)
+  // — the row is still PENDING_APPROVAL here. This closes two holes:
+  //   • the release gap: flipping to SCHEDULED in the parent write left the row
+  //     briefly (SCHEDULED, stale-job); a retained old job could claim it before
+  //     the fresh job was minted. Now status + fresh job commit TOGETHER in one
+  //     locked write, so the row is never observable as (SCHEDULED, stale-job).
+  //   • the bare-flag target promote: the old promote ran on `releaseFromHold`
+  //     even when releaseEligible was false and OUTSIDE any lock. Now it runs
+  //     under the FOR UPDATE lock, and never touches a live/in-flight target.
+  // Mirrors the brand /approve release (handleApprovalDecision): a passed-due post
+  // gets a 5-min buffer, and on enqueue failure we roll the row back to
+  // PENDING_APPROVAL so nothing is left SCHEDULED with a phantom publishJobId.
+  // Tutorial posts (never enqueued) and drafts (no video) just drop the hold: they
+  // still flip to SCHEDULED under the lock but mint NO job.
   const releaseEligible =
     releaseFromHold &&
     !isTutorialPost &&
     Boolean(updated.videoId) &&
     (await prisma.postTarget.count({ where: { scheduledPostId: id } })) > 0;
   if (releaseFromHold) {
-    await prisma.postTarget.updateMany({
-      where: { scheduledPostId: id, status: "PENDING_APPROVAL" },
-      data: { status: "SCHEDULED" },
-    });
-  }
-  if (releaseEligible) {
     const RELEASE_BUFFER_MS = 5 * 60 * 1000;
     const timeUntilScheduled = updated.scheduledAt.getTime() - Date.now();
     const scheduledTimePassed = timeUntilScheduled <= 0;
     const releaseJobId = `post-${id}-${Date.now()}`;
-    const newScheduledAt = scheduledTimePassed
-      ? new Date(Date.now() + RELEASE_BUFFER_MS)
-      : null;
-    // CAS the fresh publish job (+ buffered time when past-due) onto the
-    // (id, status, publishJobId) tuple the parent write committed: status =
-    // resolvedStatus (SCHEDULED for a release), publishJobId still
-    // post.publishJobId (a held post carries a null/stale id the parent CAS did
-    // not touch). Between that parent write flipping the row to SCHEDULED and
-    // here, a worker could claim and publish it — if it did (status or
-    // publishJobId moved) this matches 0 rows → 409 BEFORE any BullMQ side
-    // effect, so we never re-time or re-job a post that already went live.
-    const releaseCas = await prisma.scheduledPost.updateMany({
-      where: { id, status: resolvedStatus, publishJobId: post.publishJobId },
-      data: {
-        publishJobId: releaseJobId,
-        ...(newScheduledAt ? { scheduledAt: newScheduledAt } : {}),
-      },
+    const newScheduledAt =
+      releaseEligible && scheduledTimePassed
+        ? new Date(Date.now() + RELEASE_BUFFER_MS)
+        : null;
+    // Flip status → SCHEDULED, promote the held targets, and (when eligible) mint
+    // the fresh publish job — ALL under the parent row lock. Re-read the tuple the
+    // parent write committed (post.status is still PENDING_APPROVAL because the
+    // release does not flip it above); a mismatch means a worker/approve moved the
+    // row since, so 409 BEFORE any BullMQ side effect and never re-time/re-job a
+    // post that already went live. Never promote a live/in-flight target.
+    const release = await prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT "id" FROM "ScheduledPost" WHERE "id" = ${id} FOR UPDATE`;
+      const locked = await tx.scheduledPost.findUnique({
+        where: { id },
+        select: { status: true, publishJobId: true },
+      });
+      if (!locked) return { ok: false as const, reason: "gone" as const };
+      if (
+        locked.status !== post.status ||
+        locked.publishJobId !== post.publishJobId
+      ) {
+        return { ok: false as const, reason: "stale" as const };
+      }
+      const liveTargets = await tx.postTarget.findMany({
+        where: {
+          scheduledPostId: id,
+          status: { in: ["PUBLISHING", "PUBLISHED"] },
+        },
+        select: { status: true },
+      });
+      if (liveTargets.length > 0) {
+        return {
+          ok: false as const,
+          reason: "live" as const,
+          liveCount: liveTargets.length,
+        };
+      }
+      await tx.postTarget.updateMany({
+        where: { scheduledPostId: id, status: "PENDING_APPROVAL" },
+        data: { status: "SCHEDULED" },
+      });
+      // status + fresh job (or a null job for a non-eligible drop-the-hold) commit
+      // in ONE write — the row is never (SCHEDULED, stale-job).
+      const row = await tx.scheduledPost.update({
+        where: { id },
+        data: {
+          status: "SCHEDULED",
+          ...(releaseEligible
+            ? {
+                publishJobId: releaseJobId,
+                ...(newScheduledAt ? { scheduledAt: newScheduledAt } : {}),
+              }
+            : { publishJobId: null }),
+        },
+      });
+      return { ok: true as const, row };
     });
-    if (releaseCas.count !== 1) return concurrentPublishConflictResponse();
-    // Clear any stale job from the post's pre-hold life now that we own the row.
+    if (!release.ok) {
+      if (release.reason === "gone") {
+        return NextResponse.json({ error: "Not found" }, { status: 404 });
+      }
+      if (release.reason === "live") {
+        console.warn(
+          `[posts] release refused for ${id}: ${release.liveCount} target(s) already publishing/published — not promoted.`,
+        );
+      }
+      return concurrentPublishConflictResponse();
+    }
+    // Adopt the locked row so the SSE event + response reflect the released state.
+    updated = release.row;
+    // Stale pre-hold job removal now that the row committed with a fresh/null job.
     if (post.publishJobId) {
       try {
         const stale = await postQueue.getJob(post.publishJobId);
@@ -2204,36 +2334,38 @@ export async function PATCH(req: NextRequest, { params }: Params) {
         /* job may be gone/active — publishJobId mismatch guard aborts it */
       }
     }
-    try {
-      await postQueue.add(
-        "publish-post",
-        { scheduledPostId: id },
-        {
-          delay: scheduledTimePassed ? RELEASE_BUFFER_MS : timeUntilScheduled,
-          jobId: releaseJobId,
-        },
-      );
-      await enqueuePostReminder(id, newScheduledAt ?? updated.scheduledAt);
-      await cancelVaWarmupReminderJobs(id);
-      await scheduleVaWarmupRemindersForUltraPost(
-        id,
-        newScheduledAt ?? updated.scheduledAt,
-        userId!,
-      );
-    } catch (err) {
-      // Enqueue failed — roll the row back to PENDING_APPROVAL (scoped to the
-      // job we just minted) so the post isn't stranded SCHEDULED with a phantom
-      // publishJobId. The held targets above stay SCHEDULED, but a held post can
-      // still be re-released by re-saving; leaving them is harmless (the worker
-      // only acts on the parent status). Logged, never thrown.
-      await prisma.scheduledPost.updateMany({
-        where: { id, status: "SCHEDULED", publishJobId: releaseJobId },
-        data: { status: "PENDING_APPROVAL", publishJobId: null },
-      });
-      console.error(
-        `[posts] release enqueue failed for ${id}; reset to PENDING_APPROVAL (retryable):`,
-        err,
-      );
+    if (releaseEligible) {
+      try {
+        await postQueue.add(
+          "publish-post",
+          { scheduledPostId: id },
+          {
+            delay: scheduledTimePassed ? RELEASE_BUFFER_MS : timeUntilScheduled,
+            jobId: releaseJobId,
+          },
+        );
+        await enqueuePostReminder(id, newScheduledAt ?? updated.scheduledAt);
+        await cancelVaWarmupReminderJobs(id);
+        await scheduleVaWarmupRemindersForUltraPost(
+          id,
+          newScheduledAt ?? updated.scheduledAt,
+          userId!,
+        );
+      } catch (err) {
+        // Enqueue failed — roll the row back to PENDING_APPROVAL (scoped to the
+        // job we just minted) so the post isn't stranded SCHEDULED with a phantom
+        // publishJobId. The promoted targets stay SCHEDULED, but a held post can
+        // still be re-released by re-saving; leaving them is harmless (the worker
+        // only acts on the parent status). Logged, never thrown.
+        await prisma.scheduledPost.updateMany({
+          where: { id, status: "SCHEDULED", publishJobId: releaseJobId },
+          data: { status: "PENDING_APPROVAL", publishJobId: null },
+        });
+        console.error(
+          `[posts] release enqueue failed for ${id}; reset to PENDING_APPROVAL (retryable):`,
+          err,
+        );
+      }
     }
     publishPostEvent(id, { status: "SCHEDULED" });
   }
@@ -2487,6 +2619,97 @@ export async function DELETE(_req: NextRequest, { params }: Params) {
     if (dismissCas.count !== 1) return concurrentPublishConflictResponse();
     publishPostEvent(id, { status: "CANCELLED" });
     return NextResponse.json({ success: true, dismissed: true });
+  }
+
+  // ─── Parent-first LOCKED cancellation gate (Codex F7) ────────────────────────
+  //
+  // The main hard-delete below removes BullMQ jobs, deletes the storage object,
+  // and cascade-deletes the row + its targets. NONE of that was guarded: a parent
+  // in PUBLISHING (worker mid-flight — the provider may already have accepted the
+  // upload) passed the PUBLISHED/PARTIALLY_PUBLISHED gate above, and a plain
+  // TOCTOU (row read SCHEDULED, worker claims it during the storage round-trip)
+  // deleted the row anyway — cascade wiped the in-flight target, the worker's
+  // PUBLISHED persist then hit a missing row, and the platform post was left live
+  // with no tracking record and its storage already gone.
+  //
+  // Gate it under the parent row lock: re-read the tuple, 409 if the parent is
+  // PUBLISHING/PUBLISHED/PARTIALLY_PUBLISHED, if the tuple moved since the
+  // top-of-handler read, or if ANY target is PUBLISHING/PUBLISHED. Then NEUTRALIZE
+  // the row against worker claims INSIDE the tx — status CANCELLED + publishJobId
+  // null makes it unclaimable the instant the tx commits (a worker claim needs
+  // status ∈ {SCHEDULED, PUBLISHING} AND a matching job id). Only AFTER that do we
+  // touch BullMQ / storage / the hard delete. CANCELLED is intentionally NOT
+  // rejected so a retry after a storage failure still deletes the (now CANCELLED)
+  // row. BEHAVIOUR CHANGE: if the storage delete later fails, the post is left
+  // CANCELLED-but-present (was: aborted with the row intact at its old status) —
+  // the DELETE is retryable and the CANCELLED row passes this gate on re-entry.
+  const cancelGate = await prisma.$transaction(async (tx) => {
+    await tx.$queryRaw`SELECT "id" FROM "ScheduledPost" WHERE "id" = ${id} FOR UPDATE`;
+    const locked = await tx.scheduledPost.findUnique({
+      where: { id },
+      select: { status: true, publishJobId: true },
+    });
+    if (!locked) return { ok: false as const, reason: "gone" as const };
+    // A worker claimed/published it since the read (or it was already published in
+    // a race the top gate missed) — never delete a live/in-flight publication.
+    if (
+      locked.status === "PUBLISHING" ||
+      locked.status === "PUBLISHED" ||
+      locked.status === "PARTIALLY_PUBLISHED"
+    ) {
+      return { ok: false as const, reason: "live-parent" as const };
+    }
+    // The tuple moved since the top-of-handler read (e.g. a concurrent reschedule
+    // rotated the job, or another actor cancelled it) — 409 and let the client
+    // refetch. A CANCELLED re-entry matches (post.status was re-read as CANCELLED).
+    if (
+      locked.status !== post.status ||
+      locked.publishJobId !== post.publishJobId
+    ) {
+      return { ok: false as const, reason: "stale" as const };
+    }
+    const liveTargets = await tx.postTarget.findMany({
+      where: {
+        scheduledPostId: id,
+        status: { in: ["PUBLISHING", "PUBLISHED"] },
+      },
+      select: { status: true },
+    });
+    if (liveTargets.length > 0) {
+      return {
+        ok: false as const,
+        reason: "live-target" as const,
+        liveCount: liveTargets.length,
+      };
+    }
+    // Neutralize against worker claims before any external side effect.
+    await tx.scheduledPost.update({
+      where: { id },
+      data: { status: "CANCELLED", publishJobId: null },
+    });
+    return { ok: true as const };
+  });
+  if (!cancelGate.ok) {
+    if (cancelGate.reason === "gone") {
+      return NextResponse.json({ error: "Not found" }, { status: 404 });
+    }
+    if (
+      cancelGate.reason === "live-parent" ||
+      cancelGate.reason === "live-target"
+    ) {
+      console.warn(
+        `[posts] delete refused for ${id}: a publish is in progress (${cancelGate.reason}).`,
+      );
+      return NextResponse.json(
+        {
+          error:
+            "This post is being published right now and cannot be deleted. Refresh and try again.",
+        },
+        { status: 409 },
+      );
+    }
+    // stale — the row moved since the read; the client should refetch and retry.
+    return concurrentPublishConflictResponse();
   }
 
   // Remove queued publish job (non-fatal if Redis is down)

@@ -36,6 +36,7 @@ const {
   postTargetUpdateManyMock,
   postTargetCountMock,
   postNeedsApprovalMock,
+  txQueryRawMock,
 } = vi.hoisted(() => ({
   requireSessionMock: vi.fn(),
   updateManyMock: vi.fn(),
@@ -47,6 +48,10 @@ const {
   postTargetUpdateManyMock: vi.fn(),
   postTargetCountMock: vi.fn(),
   postNeedsApprovalMock: vi.fn(),
+  // The FOR UPDATE probe inside the F5/F7 locked transactions. Overriding it lets
+  // a test inject a concurrent writer that committed just before the lock was
+  // acquired (the locked re-read then sees the moved tuple).
+  txQueryRawMock: vi.fn(),
   prismaMock: {
     scheduledPost: {
       findFirst: vi.fn(),
@@ -59,6 +64,12 @@ const {
     postTarget: { findMany: vi.fn(), updateMany: vi.fn(), count: vi.fn() },
     engagementSession: { findMany: vi.fn(), updateMany: vi.fn() },
     user: { findUnique: vi.fn() },
+    // Re-hold / release / delete now run their target + job mutations inside a
+    // `SELECT … FOR UPDATE` transaction. The mock delegates every tx method to the
+    // SAME stateful prismaMock methods so `currentRow` stays the single source of
+    // truth and the recording spies (updateManyMock, postTargetUpdateManyMock,
+    // updateMock, findUniqueMock) still fire exactly as they do outside a tx.
+    $transaction: vi.fn(),
   },
 }));
 
@@ -220,6 +231,29 @@ beforeEach(() => {
   postQueueAddMock.mockResolvedValue(undefined);
   postQueueRemoveMock.mockResolvedValue(undefined);
   postNeedsApprovalMock.mockReturnValue(false);
+
+  // Default: the FOR UPDATE probe is a no-op (no concurrent writer). Tests that
+  // model a race override it to mutate `currentRow` before the locked re-read.
+  txQueryRawMock.mockResolvedValue([]);
+  // Delegate every tx method to the same stateful prismaMock methods so the CAS,
+  // the by-id job clear/flip, and the target demote/promote all operate on the one
+  // `currentRow` and record on the same spies as the non-tx paths.
+  prismaMock.$transaction.mockImplementation(
+    async (fn: (tx: unknown) => Promise<unknown>) =>
+      fn({
+        $queryRaw: txQueryRawMock,
+        scheduledPost: {
+          findUnique: prismaMock.scheduledPost.findUnique,
+          update: prismaMock.scheduledPost.update,
+          updateMany: prismaMock.scheduledPost.updateMany,
+        },
+        postTarget: {
+          findMany: prismaMock.postTarget.findMany,
+          updateMany: prismaMock.postTarget.updateMany,
+          count: prismaMock.postTarget.count,
+        },
+      }),
+  );
 });
 
 /** publishJobId values written by ANY updateMany data payload, in order. */
@@ -441,13 +475,14 @@ describe("PATCH /api/posts/[id] — parent write CAS against a concurrent publis
     expect(workerTargetClaim(targetStatusAfterRollup)).toBe(0);
   });
 
-  it("RE-HOLD clobber: a brand /approve that re-armed the held post under a fresh job between the parent write and the re-hold publishJobId clear is NOT nulled out — 409, the approve's job survives", async () => {
+  it("RE-HOLD clobber (F5-B): a brand /approve that released the held post under a fresh job before the re-hold acquired its FOR UPDATE lock → the locked re-read 409s BEFORE any target demote, the approve's job + fresh targets survive", async () => {
     // Approval-required reschedule of a FAILED post → the parent write re-holds it
-    // to PENDING_APPROVAL, then the re-hold path clears the stale publishJobId.
-    // Concurrently the brand /approve releases the post to SCHEDULED under a FRESH
-    // job. If that lands between the parent write and the clear, the OLD
-    // unconditional `update({ publishJobId: null })` erases the approve's job,
-    // stranding an approved post unpublishable (the worker can't find its job).
+    // to PENDING_APPROVAL. The re-hold's target demote + stale-job clear now run in
+    // a `SELECT … FOR UPDATE` tx. Concurrently the brand /approve releases the post
+    // to SCHEDULED under a FRESH job. Model it committing just before the re-hold
+    // acquires the lock (the FOR UPDATE probe): the locked re-read sees the moved
+    // tuple and 409s WITHOUT demoting a single target (the old unfiltered demote
+    // would have stomped the approve's fresh SCHEDULED targets and its job).
     currentRow = makeRow({ status: "FAILED", publishJobId: OLD_JOB, campaignId: "cmp-1" });
     staleRead = { ...currentRow };
     prismaMock.campaign.findUnique.mockResolvedValue({
@@ -458,35 +493,34 @@ describe("PATCH /api/posts/[id] — parent write CAS against a concurrent publis
       brand: { orgType: "BRAND" },
     });
     postNeedsApprovalMock.mockReturnValue(true);
-    // The brand /approve lands exactly when the re-hold flips its targets to
-    // PENDING_APPROVAL: it releases the row to SCHEDULED under a NEWER job.
-    prismaMock.postTarget.updateMany.mockImplementation(
-      (a: { where: Record<string, unknown>; data: { status?: string } }) => {
-        postTargetUpdateManyMock(a);
-        if (a.data?.status === "PENDING_APPROVAL") {
-          currentRow = { ...currentRow, status: "SCHEDULED", publishJobId: NEWER_JOB };
-        }
-        return Promise.resolve({ count: 1 });
-      },
-    );
+    // The brand /approve commits exactly as the re-hold tx takes the row lock: the
+    // row is now SCHEDULED under a NEWER job with SCHEDULED targets.
+    txQueryRawMock.mockImplementation(async () => {
+      currentRow = { ...currentRow, status: "SCHEDULED", publishJobId: NEWER_JOB };
+      return [];
+    });
 
     const res = await PATCH(makeReq({ scheduledAt: futureIso() }), { params });
 
     expect(res.status).toBe(409);
-    // The approve's fresh job is intact — the re-hold clear refused to null it.
+    // The approve's fresh job is intact — the re-hold refused to null it.
     expect(currentRow.publishJobId).toBe(NEWER_JOB);
     expect(currentRow.status).toBe("SCHEDULED");
+    // NO target was demoted — the tx rolled back before the demote (the F5-B fix:
+    // never stomp a concurrently-released post's fresh targets).
+    expect(postTargetUpdateManyMock).not.toHaveBeenCalled();
     // Nothing was queued over the released post.
     expect(postQueueAddMock).not.toHaveBeenCalled();
   });
 
-  it("RELEASE clobber: a worker that published the just-released post before the release enqueue is NOT re-timed/re-jobbed — 409, no phantom delayed job", async () => {
-    // A HELD (PENDING_APPROVAL) post is moved onto a non-approval campaign, so the
-    // parent write RELEASES it to SCHEDULED; the release path then mints a fresh
-    // job (+buffered time). Concurrently a worker claims the now-SCHEDULED row and
-    // publishes it. If that lands before the release CAS, the OLD unconditional
-    // update stamps a future scheduledAt + new job onto a PUBLISHED post — a
-    // phantom delayed job over a live post. The CAS must refuse (409).
+  it("RELEASE clobber (F5-C): a worker that published the just-released post before the release tx took its lock is NOT re-timed/re-jobbed — the locked re-read 409s, no promote, no phantom delayed job", async () => {
+    // A HELD (PENDING_APPROVAL) post is moved onto a non-approval campaign. The
+    // release now flips status → SCHEDULED, promotes the targets, and mints the
+    // fresh job ALL inside a `SELECT … FOR UPDATE` tx (the parent write no longer
+    // flips the status). Concurrently a worker claims the row and publishes it.
+    // Model it committing just before the release tx takes the lock: the locked
+    // re-read sees PUBLISHED ≠ PENDING_APPROVAL and 409s BEFORE any promote/enqueue,
+    // so no phantom delayed job is queued over the live post.
     currentRow = makeRow({ status: "PENDING_APPROVAL", publishJobId: OLD_JOB, campaignId: "cmp-old" });
     staleRead = { ...currentRow };
     prismaMock.campaign.findFirst.mockResolvedValue({ id: "cmp-new" });
@@ -498,22 +532,16 @@ describe("PATCH /api/posts/[id] — parent write CAS against a concurrent publis
       brand: { orgType: "BRAND" },
     });
     postNeedsApprovalMock.mockReturnValue(false);
-    // The worker publishes exactly when the release flips its held targets to
-    // SCHEDULED: the row rolls up to PUBLISHED under a NEWER job.
-    prismaMock.postTarget.updateMany.mockImplementation(
-      (a: { where: Record<string, unknown>; data: { status?: string } }) => {
-        postTargetUpdateManyMock(a);
-        if (a.data?.status === "SCHEDULED") {
-          currentRow = {
-            ...currentRow,
-            status: "PUBLISHED",
-            publishJobId: NEWER_JOB,
-            creativePhase: "POSTED",
-          };
-        }
-        return Promise.resolve({ count: 1 });
-      },
-    );
+    // The worker publishes exactly as the release tx takes the row lock.
+    txQueryRawMock.mockImplementation(async () => {
+      currentRow = {
+        ...currentRow,
+        status: "PUBLISHED",
+        publishJobId: NEWER_JOB,
+        creativePhase: "POSTED",
+      };
+      return [];
+    });
 
     const res = await PATCH(makeReq({ campaignId: "cmp-new" }), { params });
 
@@ -521,6 +549,8 @@ describe("PATCH /api/posts/[id] — parent write CAS against a concurrent publis
     // The published row keeps its own job and is not re-timed to the future.
     expect(currentRow.status).toBe("PUBLISHED");
     expect(currentRow.publishJobId).toBe(NEWER_JOB);
+    // No target was promoted (the tx rolled back before the promote).
+    expect(postTargetUpdateManyMock).not.toHaveBeenCalled();
     // No delayed publish job leaked over the live post.
     expect(postQueueAddMock).not.toHaveBeenCalled();
   });

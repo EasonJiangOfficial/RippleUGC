@@ -323,14 +323,22 @@ beforeEach(() => {
   postTargetUpdateManyMock.mockResolvedValue({ count: 0 });
   postTargetCountMock.mockResolvedValue(0);
   postTargetFindManyMock.mockResolvedValue([]);
-  // In-tx lock read: the parent is still EDITABLE and owned by the same publish
-  // job the handler read at the top, and no target is live → the CAS passes and
-  // the delete+createMany replacement runs (the retarget-cas suite covers the
-  // rejection paths). The raw FOR UPDATE lock is a no-op in the mock.
+  // In-tx lock read (retarget re-read AND the F5/F7 re-hold/release/delete
+  // re-reads). It must reflect the SAME committed state the handler's other reads
+  // see: the base row merged with whatever the #752 parent CAS just wrote — so a
+  // re-hold sees PENDING_APPROVAL, a release sees the still-PENDING_APPROVAL row,
+  // and a retarget (no plain-CAS write, capturedParentData stays {}) sees the
+  // editable base read. Mirrors scheduledPostFindUniqueMock above so every locked
+  // tuple check passes for these editable, unclaimed posts (the rejection paths
+  // are covered in retarget-cas / rehold-release-delete-atomicity). The raw FOR
+  // UPDATE lock is a no-op in the mock.
   txQueryRawMock.mockResolvedValue([]);
-  scheduledPostTxFindUniqueMock.mockResolvedValue({
-    status: "SCHEDULED",
-    publishJobId: SCHEDULED_POST.publishJobId,
+  scheduledPostTxFindUniqueMock.mockImplementation(() => {
+    const merged = { ...(capturedPostRead ?? SCHEDULED_POST), ...capturedParentData };
+    return Promise.resolve({
+      status: merged.status,
+      publishJobId: merged.publishJobId,
+    });
   });
   engagementSessionFindManyMock.mockResolvedValue([]);
   engagementSessionUpdateManyMock.mockResolvedValue({ count: 0 });
@@ -1109,12 +1117,20 @@ describe("PATCH /api/posts/[id] — re-queue resets stale targets", () => {
     );
     expect(res.status).toBe(200);
 
-    // Parent is released to SCHEDULED (never stays PENDING_APPROVAL).
-    const statusWrites = scheduledPostUpdateManyMock.mock.calls
+    // Parent is released to SCHEDULED (never stays PENDING_APPROVAL). Under the F5
+    // fix this flip happens INSIDE the release's FOR UPDATE tx
+    // (tx.scheduledPost.update), together with the fresh job — so the row is never
+    // observable as (SCHEDULED, stale-job). The plain #752 parent write
+    // (updateMany) deliberately carries NO status for a release: the row stays
+    // PENDING_APPROVAL until the locked tx flips it.
+    const txStatusWrites = scheduledPostTxUpdateMock.mock.calls
+      .map((c) => (c[0] as { data?: { status?: string } }).data?.status)
+      .filter(Boolean);
+    expect(txStatusWrites).toContain("SCHEDULED");
+    const parentUpdateManyStatuses = scheduledPostUpdateManyMock.mock.calls
       .map((c) => c[0].data?.status)
       .filter(Boolean);
-    expect(statusWrites).toContain("SCHEDULED");
-    expect(statusWrites).not.toContain("PENDING_APPROVAL");
+    expect(parentUpdateManyStatuses).not.toContain("PENDING_APPROVAL");
 
     // Held targets are flipped to SCHEDULED so the worker can claim them.
     expect(postTargetUpdateManyMock).toHaveBeenCalledWith({
