@@ -28,6 +28,7 @@ import {
 import { PostPlannerTable } from "@/components/posts/PostPlannerTable";
 import { PlannerSlideout } from "@/components/posts/PlannerSlideout";
 import { DriveUploaderInstructions } from "@/components/posts/DriveUploaderInstructions";
+import { DriveReadyFolderField } from "@/components/posts/DriveReadyFolderField";
 import { PerformanceGraph } from "@/components/posts/PerformanceGraph";
 import { PostCalendar } from "@/components/posts/PostCalendar";
 import {
@@ -284,6 +285,10 @@ export default function CreatePostPage() {
   // ─── Plan status state ─────────────────────────────────────────────────────
   const [uploadLimit, setUploadLimit] = useState<UploadLimit | null>(null);
   const [isPro, setIsPro] = useState(false);
+  // Drives the READY-subfolder field's fail-closed state: an Ultra folder with
+  // no READY subfolder has its imports PAUSED (lib/drive/va-working-hours.ts),
+  // so the field is forced open with a warning instead of hidden.
+  const [isUltra, setIsUltra] = useState(false);
 
   useEffect(() => {
     fetch("/api/user/plan")
@@ -291,6 +296,7 @@ export default function CreatePostPage() {
       .then((data) => {
         if (data?.uploads) setUploadLimit(data.uploads);
         setIsPro(data?.isPro || data?.trial?.isTrialing || false);
+        setIsUltra(data?.isUltra ?? false);
       })
       .catch(() => {});
   }, []);
@@ -349,6 +355,8 @@ export default function CreatePostPage() {
     DEFAULT_INSTAGRAM_SETTINGS,
   );
   const [driveSaving, setDriveSaving] = useState(false);
+  // In-flight guard for the non-Ultra "Clear READY subfolder" escape hatch.
+  const [clearingReady, setClearingReady] = useState(false);
   const [showInstructions, setShowInstructions] = useState(false);
   // Resolved client-side (in an effect) to avoid an SSR/client hydration
   // mismatch — this is the timezone the custom/start times will be saved in.
@@ -801,6 +809,33 @@ export default function CreatePostPage() {
     }
   };
 
+  // Clear a legacy READY subfolder for a non-Ultra folder. A stale READY
+  // silently narrows imports (resolveDriveImportFolderId returns
+  // `readyFolderId ?? folderId` for non-Ultra), so this is the escape hatch:
+  // persist an explicit null and drop the editable buffer so a later save
+  // cannot re-add it. The PATCH loop writes `readyFolderId: null` because it
+  // includes every field that is not `undefined`.
+  const handleClearReadyFolder = async () => {
+    if (!driveCampaignId || !driveWatch) return;
+    setClearingReady(true);
+    try {
+      const res = await fetch(`/api/campaigns/${driveCampaignId}/drive-watch`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ readyFolderId: null }),
+      });
+      if (!res.ok) throw new Error("Failed to clear");
+      const updated = (await res.json()) as DriveWatchConfig;
+      setDriveWatch(updated);
+      setReadyFolderInput("");
+      toast.success("READY subfolder cleared. Importing from the linked folder.");
+    } catch {
+      toast.error("Failed to clear the READY subfolder.");
+    } finally {
+      setClearingReady(false);
+    }
+  };
+
   const handleUpdateCustomTime = (index: number, value: string) => {
     const next = [...customTimes];
     next[index] = value;
@@ -1074,26 +1109,23 @@ export default function CreatePostPage() {
                         </div>
                       )}
 
-                      {/* Optional two-folder flow: point READY at a subfolder
-                          and only it is imported, so the folder above can hold
-                          works in progress. Leave it blank to import from the
-                          folder above. */}
-                      <label className="block">
-                        <span className="text-xs text-themed-dim">
-                          READY folder link or ID (optional)
-                        </span>
-                        <input
-                          type="text"
-                          value={readyFolderInput}
-                          onChange={(e) => setReadyFolderInput(e.target.value)}
-                          placeholder="https://drive.google.com/drive/folders/..."
-                          className="mt-1 w-full bg-black/5 dark:bg-white/5 border border-themed rounded-lg px-3 py-2 text-themed text-xs focus:outline-none focus:ring-1 focus:ring-blue-500 transition-all"
-                        />
-                        <span className="mt-1 block text-[11px] text-themed-dim">
-                          Only videos in this folder are imported. Leave blank to
-                          import everything from the folder above.
-                        </span>
-                      </label>
+                      {/* READY subfolder is offered to Ultra only (no non-Ultra
+                          use case). Ultra: collapsed summary + Change when set,
+                          or a forced input + paused-imports warning when unset
+                          (fail-closed). Non-Ultra: nothing, unless a legacy
+                          value exists, in which case a read-only line + Clear
+                          escape hatch. Keyed by campaign so the reveal resets
+                          when switching folders. */}
+                      <DriveReadyFolderField
+                        key={driveCampaignId}
+                        isUltra={isUltra}
+                        readyFolderId={driveWatch?.readyFolderId ?? null}
+                        readyFolderName={driveWatch?.readyFolderName ?? null}
+                        value={readyFolderInput}
+                        onChange={setReadyFolderInput}
+                        onClear={handleClearReadyFolder}
+                        clearing={clearingReady}
+                      />
                     </div>
                   )}
 

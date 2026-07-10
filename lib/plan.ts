@@ -789,6 +789,16 @@ export function impersonationViewPlanStatus() {
     planExpiresAt: null,
     isPro: true,
     isMax: true,
+    // A leader "viewing as" a creator is never an Ultra creator themselves —
+    // the view is read-only (middleware blocks non-GET), so failing closed to
+    // the non-Ultra rendering path (e.g. hiding the Drive READY-folder field)
+    // is correct. Explicit `false` rather than omitted: an absent field here
+    // reads as `undefined`, which happens to coerce the same way today, but a
+    // future strict consumer (`data.isUltra === true` instead of truthy-check)
+    // would silently misbehave on an omitted key. See isUltraCreator()
+    // (lib/drive/va-working-hours.ts) for the source-of-truth comparison this
+    // mirrors (`plan === "ULTRA"`).
+    isUltra: false,
     isAdmin: false,
     // Not a real trial — a leader viewing-as is not on a creator trial. Leaving
     // these false avoids the Sidebar rendering trial countdown CTAs over the
