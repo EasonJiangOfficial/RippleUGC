@@ -3,15 +3,19 @@
  * into a BRAND-linked master (owner directive 2026-07-10).
  *
  * The transaction callback is RUN (unlike the group route test, which stubs it
- * out) so the per-replica re-point / archive payloads can be asserted exactly.
- * Prisma is mocked in memory; the $transaction mock hands the callback the same
- * client, so `tx.*` and top-level `prisma.*` share these spies.
+ * out) so the per-replica re-point / archive / membership payloads can be
+ * asserted exactly. Prisma is mocked in memory as TWO DISTINCT clients — a root
+ * client (only `campaign.findUnique`, `brandMembership.upsert`, `$transaction`)
+ * and the transaction client the `$transaction` callback receives (campaign
+ * findMany/findFirst/update, counts, brandMembership.upsert). This split lets
+ * the tests assert the membership upsert happens on the TX client (i.e. inside
+ * the transaction), never on root.
  *
  * CONCERN (sim-vs-live): every assertion runs against the in-memory prisma
  * mock — NOT a real Postgres. The partial unique index (userId, name) WHERE
- * archivedAt IS NULL, the interactive-transaction isolation/timeout, the
- * ConnectedAccount 1-per-platform unique, and cascade/SetNull FK behavior are
- * therefore NOT exercised here — only the app-level branch logic is.
+ * archivedAt IS NULL, the interactive-transaction isolation/timeout/rollback,
+ * the ConnectedAccount 1-per-platform unique, and cascade/SetNull FK behavior
+ * are therefore NOT exercised here — only the app-level branch logic is.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { NextRequest, NextResponse } from "next/server";
@@ -33,7 +37,7 @@ vi.mock("@/lib/campaign/niche-stamp", () => ({
   stampCreatorNicheFromCampaign: (...a: unknown[]) => stampNicheMock(...a),
 }));
 
-// ─── Prisma (in-memory) ──────────────────────────────────────────────────────
+// ─── Prisma (in-memory; root vs transaction client split) ────────────────────
 type Camp = {
   id: string;
   userId: string;
@@ -65,32 +69,43 @@ const cfg = vi.hoisted(() => ({
   replicaCounts: {} as Record<string, { accounts: number; posts: number }>,
 }));
 
-const findUnique = vi.hoisted(() => vi.fn());
-const findMany = vi.hoisted(() => vi.fn());
-const findFirst = vi.hoisted(() => vi.fn());
-const update = vi.hoisted(() => vi.fn());
-const accountCount = vi.hoisted(() => vi.fn());
-const postCount = vi.hoisted(() => vi.fn());
-const membershipUpsert = vi.hoisted(() => vi.fn());
+// root client spies
+const rootFindUnique = vi.hoisted(() => vi.fn());
+const rootMembershipUpsert = vi.hoisted(() => vi.fn());
+// transaction client spies
+const txFindMany = vi.hoisted(() => vi.fn());
+const txFindFirst = vi.hoisted(() => vi.fn());
+const txUpdate = vi.hoisted(() => vi.fn());
+const txAccountCount = vi.hoisted(() => vi.fn());
+const txPostCount = vi.hoisted(() => vi.fn());
+const txMembershipUpsert = vi.hoisted(() => vi.fn());
 const txMock = vi.hoisted(() => vi.fn());
 
 vi.mock("@/lib/prisma", () => {
-  const client = {
+  const tx = {
     campaign: {
-      findUnique: (...a: unknown[]) => findUnique(...a),
-      findMany: (...a: unknown[]) => findMany(...a),
-      findFirst: (...a: unknown[]) => findFirst(...a),
-      update: (...a: unknown[]) => update(...a),
+      findMany: (...a: unknown[]) => txFindMany(...a),
+      findFirst: (...a: unknown[]) => txFindFirst(...a),
+      update: (...a: unknown[]) => txUpdate(...a),
     },
-    connectedAccount: { count: (...a: unknown[]) => accountCount(...a) },
-    platformPost: { count: (...a: unknown[]) => postCount(...a) },
-    brandMembership: { upsert: (...a: unknown[]) => membershipUpsert(...a) },
-    $transaction: (fn: (tx: unknown) => unknown) => {
+    connectedAccount: { count: (...a: unknown[]) => txAccountCount(...a) },
+    platformPost: { count: (...a: unknown[]) => txPostCount(...a) },
+    brandMembership: { upsert: (...a: unknown[]) => txMembershipUpsert(...a) },
+  };
+  const root = {
+    // Root exposes ONLY what the route uses outside the tx. If the route ever
+    // calls (e.g.) prisma.campaign.findMany on root, it TypeErrors here —
+    // proving those calls belong to the tx client.
+    campaign: {
+      findUnique: (...a: unknown[]) => rootFindUnique(...a),
+    },
+    brandMembership: { upsert: (...a: unknown[]) => rootMembershipUpsert(...a) },
+    $transaction: (fn: (client: unknown) => unknown) => {
       txMock();
-      return fn(client);
+      return fn(tx);
     },
   };
-  return { prisma: client };
+  return { prisma: root };
 });
 
 import { POST } from "../route";
@@ -130,14 +145,14 @@ const REPLICAS: Replica[] = [
   { id: "rep-b", userId: "creator-b", name: "Axle", user: { name: "Creator B", email: "b@x.com" } },
 ];
 
-// helpers over update.mock.calls
+// helpers over txUpdate.mock.calls
 type UpdateCall = [{ where: { id: string }; data: Record<string, unknown> }];
 const repointOf = (id: string) =>
-  (update.mock.calls as UpdateCall[]).find(
+  (txUpdate.mock.calls as UpdateCall[]).find(
     (c) => c[0].where.id === id && "masterCampaignId" in c[0].data,
   );
 const archiveOf = (id: string) =>
-  (update.mock.calls as UpdateCall[]).find(
+  (txUpdate.mock.calls as UpdateCall[]).find(
     (c) => c[0].where.id === id && "archivedAt" in c[0].data,
   );
 
@@ -153,29 +168,30 @@ beforeEach(() => {
   cfg.nameClashOwners = new Set();
   cfg.replicaCounts = {};
 
-  findUnique.mockImplementation(async ({ where }: { where: { id: string } }) => {
+  rootFindUnique.mockImplementation(async ({ where }: { where: { id: string } }) => {
     if (where.id === cfg.sourceId) return cfg.source;
     if (where.id === cfg.targetId) return cfg.target;
     return null;
   });
-  findMany.mockImplementation(async () => cfg.replicas);
-  findFirst.mockImplementation(
+  txFindMany.mockImplementation(async () => cfg.replicas);
+  txFindFirst.mockImplementation(
     async ({ where }: { where: { userId: string; OR?: unknown; name?: string } }) => {
       // existingInTarget scan (carries an OR + brandId); nameClash scan (carries name, no OR).
       if (where.OR) return cfg.ownersInTarget.has(where.userId) ? { id: `exist-${where.userId}` } : null;
       return cfg.nameClashOwners.has(where.userId) ? { id: `clash-${where.userId}` } : null;
     },
   );
-  accountCount.mockImplementation(
+  txAccountCount.mockImplementation(
     async ({ where }: { where: { campaignId: string } }) =>
       cfg.replicaCounts[where.campaignId]?.accounts ?? 0,
   );
-  postCount.mockImplementation(
+  txPostCount.mockImplementation(
     async ({ where }: { where: { connectedAccount: { campaignId: string } } }) =>
       cfg.replicaCounts[where.connectedAccount.campaignId]?.posts ?? 0,
   );
-  update.mockResolvedValue({});
-  membershipUpsert.mockResolvedValue({});
+  txUpdate.mockResolvedValue({});
+  txMembershipUpsert.mockResolvedValue({});
+  rootMembershipUpsert.mockResolvedValue({});
   syncBrandInspirationMock.mockResolvedValue(undefined);
   stampNicheMock.mockResolvedValue(undefined);
 });
@@ -208,18 +224,20 @@ describe("POST /api/admin/campaigns/[id]/absorb — happy path (1)", () => {
       logo: "logo-abc",
     });
 
-    // Membership upsert for the TARGET brand, both creators (no join request).
-    expect(membershipUpsert).toHaveBeenCalledTimes(2);
-    expect(membershipUpsert).toHaveBeenCalledWith({
+    // Membership upsert for the TARGET brand, both creators — on the TX client
+    // (in the transaction), never on root.
+    expect(txMembershipUpsert).toHaveBeenCalledTimes(2);
+    expect(txMembershipUpsert).toHaveBeenCalledWith({
       where: { brandId_creatorId: { brandId: "brand-1", creatorId: "creator-a" } },
       create: { brandId: "brand-1", creatorId: "creator-a" },
       update: {},
     });
-    expect(membershipUpsert).toHaveBeenCalledWith({
+    expect(txMembershipUpsert).toHaveBeenCalledWith({
       where: { brandId_creatorId: { brandId: "brand-1", creatorId: "creator-b" } },
       create: { brandId: "brand-1", creatorId: "creator-b" },
       update: {},
     });
+    expect(rootMembershipUpsert).not.toHaveBeenCalled();
 
     // Inspiration + niche side effects per re-pointed creator (target has a niche).
     expect(syncBrandInspirationMock).toHaveBeenCalledWith("brand-1", "creator-a");
@@ -231,6 +249,41 @@ describe("POST /api/admin/campaigns/[id]/absorb — happy path (1)", () => {
     const src = archiveOf("src-1")![0].data;
     expect(src.archivedAt).toBeInstanceOf(Date);
     expect(src.isJoinable).toBe(false);
+  });
+});
+
+describe("POST /api/admin/campaigns/[id]/absorb — membership is in the transaction (a)", () => {
+  it("upserts membership on the TRANSACTION client for each re-pointed creator — never on root prisma", async () => {
+    await call({ targetMasterId: "tgt-1" });
+    // Reachable ONLY via the tx client the $transaction callback receives, so a
+    // call proves the upsert ran INSIDE the interactive transaction.
+    expect(txMembershipUpsert).toHaveBeenCalledTimes(2);
+    expect(txMembershipUpsert).toHaveBeenCalledWith({
+      where: { brandId_creatorId: { brandId: "brand-1", creatorId: "creator-a" } },
+      create: { brandId: "brand-1", creatorId: "creator-a" },
+      update: {},
+    });
+    expect(rootMembershipUpsert).not.toHaveBeenCalled();
+    expect(txMock).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("POST /api/admin/campaigns/[id]/absorb — logo re-brand guard (2b)", () => {
+  it("target WITH a logo → re-point payload carries logo:target.logo (replace the image)", async () => {
+    await call({ targetMasterId: "tgt-1" });
+    expect(repointOf("rep-a")![0].data).toHaveProperty("logo", "logo-abc");
+  });
+
+  it("target WITHOUT a logo → re-point payload has NO logo key (replica keeps its own)", async () => {
+    cfg.target = { ...TARGET, logo: null };
+    await call({ targetMasterId: "tgt-1" });
+    const data = repointOf("rep-a")![0].data;
+    expect(data).not.toHaveProperty("logo");
+    // Everything else still re-pointed — only the (absent) logo differs.
+    expect(Object.keys(data).sort()).toEqual(["brandId", "masterCampaignId", "name"]);
+    expect(data.brandId).toBe("brand-1");
+    expect(data.masterCampaignId).toBe("tgt-1");
+    expect(data.name).toBe("Axle Platform");
   });
 });
 
@@ -277,7 +330,8 @@ describe("POST /api/admin/campaigns/[id]/absorb — owner already in target (3, 
     expect(archived.archivedAt).toBeInstanceOf(Date);
     expect(archived.archiveReason).toBe("ABSORBED_DUPLICATE");
     // No membership for an archived (not re-pointed) creator.
-    expect(membershipUpsert).not.toHaveBeenCalled();
+    expect(txMembershipUpsert).not.toHaveBeenCalled();
+    expect(rootMembershipUpsert).not.toHaveBeenCalled();
   });
 
   it("(4) NON-empty duplicate is untouched (no update), listed in skipped with a reason", async () => {
@@ -300,16 +354,17 @@ describe("POST /api/admin/campaigns/[id]/absorb — owner already in target (3, 
     // The ONLY update is the source archive — the replica was never touched.
     expect(repointOf("rep-a")).toBeUndefined();
     expect(archiveOf("rep-a")).toBeUndefined();
-    const updates = (update.mock.calls as UpdateCall[]).map((c) => c[0].where.id);
+    const updates = (txUpdate.mock.calls as UpdateCall[]).map((c) => c[0].where.id);
     expect(updates).toEqual(["src-1"]);
-    expect(membershipUpsert).not.toHaveBeenCalled();
+    expect(txMembershipUpsert).not.toHaveBeenCalled();
   });
 });
 
 describe("POST /api/admin/campaigns/[id]/absorb — guards (5): 4xx + ZERO writes", () => {
   function assertNoWrites() {
-    expect(update).not.toHaveBeenCalled();
-    expect(membershipUpsert).not.toHaveBeenCalled();
+    expect(txUpdate).not.toHaveBeenCalled();
+    expect(txMembershipUpsert).not.toHaveBeenCalled();
+    expect(rootMembershipUpsert).not.toHaveBeenCalled();
     expect(txMock).not.toHaveBeenCalled();
   }
 
@@ -445,6 +500,6 @@ describe("POST /api/admin/campaigns/[id]/absorb — source archived even when no
     expect(src.archivedAt).toBeInstanceOf(Date);
     expect(src.archiveReason).toBe("ABSORBED");
     expect(src.isJoinable).toBe(false);
-    expect(membershipUpsert).not.toHaveBeenCalled();
+    expect(txMembershipUpsert).not.toHaveBeenCalled();
   });
 });

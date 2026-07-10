@@ -226,8 +226,23 @@ export async function POST(req: NextRequest, { params }: Params) {
           masterCampaignId: target.id,
           brandId: targetBrandId,
           name: nextName,
-          logo: target.logo,
+          // Only re-brand the image when the TARGET actually HAS one — a brand
+          // master without a logo must not CLEAR the replica's own logo
+          // ("replace the image" needs an image to replace with).
+          ...(target.logo != null ? { logo: target.logo } : {}),
         },
+      });
+      // Membership is load-bearing (the brand creators list reads it) — upsert
+      // it INSIDE the tx, atomically with the re-point + source archive, so a
+      // failure rolls the whole absorb back instead of leaving a re-pointed
+      // creator who isn't a member (and a source already archived, which would
+      // make a retry 404). Idempotent on (brandId, creatorId).
+      await tx.brandMembership.upsert({
+        where: {
+          brandId_creatorId: { brandId: targetBrandId, creatorId: replica.userId },
+        },
+        create: { brandId: targetBrandId, creatorId: replica.userId },
+        update: {},
       });
       absorbed += 1;
       repointed.push({ campaignId: replica.id, ownerId: replica.userId });
@@ -244,18 +259,12 @@ export async function POST(req: NextRequest, { params }: Params) {
     return { absorbed, archivedEmpty, skipped, keptName, repointed };
   });
 
-  // Post-tx, per RE-POINTED creator. Membership FIRST (load-bearing: the brand
-  // creators list reads it) — awaited like join-campaign, not swallowed. Then
-  // the group route's best-effort side effects: instant mutual inspiration (no
-  // lifecycle hook fires on a brandId write) + fill-if-null niche stamp.
+  // Post-tx, per RE-POINTED creator — the group route's best-effort side
+  // effects ONLY (membership is committed in the tx above). Instant mutual
+  // inspiration (no lifecycle hook fires on a brandId write) + fill-if-null
+  // niche stamp; both swallowed + reconciled daily, so a hiccup never 500s an
+  // absorb that already committed.
   for (const r of result.repointed) {
-    await prisma.brandMembership.upsert({
-      where: {
-        brandId_creatorId: { brandId: targetBrandId, creatorId: r.ownerId },
-      },
-      create: { brandId: targetBrandId, creatorId: r.ownerId },
-      update: {},
-    });
     await syncBrandInspirationForCreator(targetBrandId, r.ownerId).catch((e) =>
       console.error("[campaigns/absorb] inspiration sync failed:", e),
     );
