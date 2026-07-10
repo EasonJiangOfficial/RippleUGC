@@ -62,6 +62,10 @@ export const ALERT_SOURCES = {
   // ULTRA late-rollover sweep (Inc 5b) — marks unfilmed script rows LATE past
   // their VA-tz day end and alerts admin per creator when the backlog builds.
   CRON_ULTRA_LATE_BACKLOG: "cron/ultra-late-backlog",
+  // Overdue-SCHEDULED recovery sweep (worker/index.ts, every 60s;
+  // lib/posts/recover-scheduled.ts) — surfaces posts stranded past the
+  // auto-publish window + genuinely-abandoned videoless shells.
+  CRON_SCHEDULED_RECOVERY: "cron/scheduled-recovery",
   // API routes — only the ones we actively wrap with withRouteAlerts
   API_STRIPE_WEBHOOK: "api/stripe/webhook",
   API_STRIPE_CHECKOUT: "api/stripe/checkout",
@@ -208,6 +212,19 @@ export const ALERT_CODES = {
   // re-snap; script-drop skips the slot and moves on), so this is a WARN, NEVER a
   // WORKER_UNHANDLED_ERROR — it must stay visible for triage without paging.
   ULTRA_SLOT_CONFLICT: "ULTRA_SLOT_CONFLICT",
+  // Overdue-SCHEDULED recovery sweep (lib/posts/recover-scheduled.ts). Both are
+  // aggregate-per-sweep WARN backlogs (operator-attention, not a runtime
+  // failure), deduped on the (source, code) fingerprint so a persistent backlog
+  // collapses into occurrenceCount across the 60s ticks instead of spamming.
+  // STRANDED: SCHEDULED posts overdue beyond MAX_OVERDUE_MS — never
+  // auto-published (too stale for a silent late post); each needs a human
+  // decision (publish late or cancel).
+  SCHEDULED_POSTS_STRANDED: "SCHEDULED_POSTS_STRANDED",
+  // ABANDONED: videoless/targetless SCHEDULED shells with NO campaign, script,
+  // reference video, or Ultra provenance — genuine partial-create/abandoned
+  // rows. (Rows that DO carry those signals are awaiting footage, not junk, and
+  // are INFO-logged, not alerted.)
+  SCHEDULED_SHELLS_ABANDONED: "SCHEDULED_SHELLS_ABANDONED",
   // API routes
   ROUTE_UNHANDLED_ERROR: "ROUTE_UNHANDLED_ERROR",
   ROUTE_VALIDATION_FAILED: "ROUTE_VALIDATION_FAILED",

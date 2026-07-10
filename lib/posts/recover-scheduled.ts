@@ -46,6 +46,8 @@ import {
   enqueuePostReminder,
   type PublishJobData,
 } from "@/lib/queue";
+import { recordAlert, resolveAlert } from "@/lib/alerts/record";
+import { ALERT_SOURCES, ALERT_CODES } from "@/lib/alerts/registry";
 
 /**
  * How far past `scheduledAt` a post must be before the sweep treats it as
@@ -77,23 +79,40 @@ export const MAX_OVERDUE_MS = ((): number => {
 /** Max rows one sweep tick processes (keeps a backlog from monopolizing a tick). */
 const SWEEP_BATCH = 100;
 
+/**
+ * Bounded id sample folded into a stranded/abandoned alert's context. The
+ * separate `count()` carries the TRUE total, so this cap never under-reports —
+ * it only limits how many ids ride along for triage.
+ */
+const ALERT_SAMPLE_IDS = 20;
+
 export interface RecoverResult {
   /** Overdue rows examined this tick (after the grace cutoff, before the cap). */
   scanned: number;
   /** Rows this tick claimed + re-enqueued. */
   reEnqueued: number;
   /**
-   * SCHEDULED rows overdue beyond MAX_OVERDUE_MS — surfaced for manual review,
-   * never auto-published. Counted by a separate capped read (≤ 50; a value of
-   * 50 means "at least 50"), so they can't starve the recovery cap.
+   * SCHEDULED rows overdue beyond MAX_OVERDUE_MS — stranded for a human
+   * decision, never auto-published. This is the TRUE total (a `count()`), NOT a
+   * capped sample size, so an operator never under-reads the backlog. Alerted.
    */
   skippedAncient: number;
   /**
-   * Overdue SCHEDULED rows in-window with no video or no targets — abandoned
-   * /partial-create shells the worker can never publish. Counted and surfaced,
-   * never re-enqueued (re-enqueuing loops on a guaranteed precondition failure).
+   * In-window overdue SCHEDULED rows with no video/targets that ARE awaiting
+   * footage: Ultra script-drop slots (ultraScriptDroppedAt / script / reference
+   * set — lib/ultra/script-drop.ts) and planner grid slots (campaignId set —
+   * lib/posts/ensure-daily-rows.ts) are created videoless + targetless ON
+   * PURPOSE. The worker can't publish them YET — not junk. INFO-surfaced,
+   * never re-enqueued, never alerted.
    */
-  skippedUnpublishable: number;
+  skippedAwaitingProduction: number;
+  /**
+   * In-window overdue SCHEDULED shells the worker can never publish AND that
+   * carry NO sign of active production (no campaign, script, reference video,
+   * or Ultra provenance) — genuine abandoned/partial-create rows. Surfaced +
+   * alerted, never re-enqueued.
+   */
+  skippedAbandoned: number;
   /** Ids re-enqueued (for logging / alerting). */
   recoveredIds: string[];
 }
@@ -184,9 +203,17 @@ export async function recoverOverdueScheduledPosts(
   // throws its `videoId` / `targets.length > 0` preconditions, the job fails,
   // the row stays SCHEDULED, and the next tick re-enqueues it forever — a tight
   // loop that also spams publish-failure alerts. These shells were silently
-  // stuck before this sweep existed; we leave them as-is (surfaced via the
-  // count below), not in an endless retry. A real post always has a video +
-  // targets from its create transaction, so this never skips a genuine row.
+  // stuck before this sweep existed; we leave them as-is (split + surfaced via
+  // the awaiting-production vs abandoned counts below), not in an endless retry.
+  //
+  // NOT "always junk" (this used to claim a real post always has a video +
+  // targets, so a skip never hit a genuine row — that was FALSE): Ultra
+  // script-drop rows (lib/ultra/script-drop.ts) and planner grid slots
+  // (lib/posts/ensure-daily-rows.ts) are created videoless AND targetless ON
+  // PURPOSE — footage doesn't exist yet. They are skipped because the worker
+  // cannot publish them YET, not because they are abandoned. The counts below
+  // separate those "awaiting footage" rows (INFO) from genuine abandoned shells
+  // (WARN + alert) so an operator draws the right conclusion.
   const publishableWhere = {
     status: "SCHEDULED" as const,
     scheduledAt: { lte: cutoff, gte: floor },
@@ -223,45 +250,138 @@ export async function recoverOverdueScheduledPosts(
     );
   }
 
-  // Surface (never auto-publish) posts overdue beyond the cap — content that
-  // stale needs a human decision, not a silent late post. A separate, capped
-  // read keeps their ids queryable in the logs without spamming per row.
-  const ancient = await prisma.scheduledPost.findMany({
+  // ── Non-recoverable buckets — surfaced + alerted, NEVER auto-published ─────
+  // Three distinct conditions the sweep must make VISIBLE. Before this each was
+  // a bare console line no operator ever saw (D2). None of these is re-enqueued.
+
+  // (1) ANCIENT — overdue beyond MAX_OVERDUE_MS. Deliberately NOT auto-published:
+  // content that stale needs a human decision, not a silent late post (see the
+  // module docblock — that stance is KEPT). The defect fixed here is that nobody
+  // was told, so the decision never got made. `count()` is the TRUE total; the
+  // bounded sample only feeds the log + alert context (D3 — never the count).
+  const skippedAncient = await prisma.scheduledPost.count({
     where: { status: "SCHEDULED", scheduledAt: { lt: floor } },
-    orderBy: { scheduledAt: "asc" },
-    take: 50,
-    select: { id: true },
   });
-  if (ancient.length > 0) {
+  const overdueDays = Math.round(MAX_OVERDUE_MS / (24 * 60 * 60 * 1000));
+  if (skippedAncient > 0) {
+    const sample = await prisma.scheduledPost.findMany({
+      where: { status: "SCHEDULED", scheduledAt: { lt: floor } },
+      orderBy: { scheduledAt: "asc" },
+      take: ALERT_SAMPLE_IDS,
+      select: { id: true },
+    });
+    const sampleIds = sample.map((r) => r.id);
     console.warn(
-      `[scheduled-recovery] ${ancient.length}${ancient.length === 50 ? "+" : ""} SCHEDULED post(s) overdue by more than ` +
-        `${Math.round(MAX_OVERDUE_MS / (24 * 60 * 60 * 1000))}d — NOT auto-published (stale; needs manual review): ` +
-        ancient.map((a) => a.id).join(", "),
+      `[scheduled-recovery] ${skippedAncient} SCHEDULED post(s) overdue by more than ${overdueDays}d — ` +
+        `NOT auto-published (stale; needs manual review). Sample: ${sampleIds.join(", ")}` +
+        (skippedAncient > sampleIds.length ? ` (+${skippedAncient - sampleIds.length} more)` : ""),
+    );
+    await recordAlert({
+      severity: "WARN",
+      source: ALERT_SOURCES.CRON_SCHEDULED_RECOVERY,
+      code: ALERT_CODES.SCHEDULED_POSTS_STRANDED,
+      message:
+        `${skippedAncient} SCHEDULED post(s) overdue by more than ${overdueDays}d were NOT auto-published — ` +
+        `each needs a human decision (publish late or cancel).`,
+      context: { count: skippedAncient, overdueDays, sampleIds },
+    });
+  } else {
+    // Cleared → close any open incident so a later recurrence reopens fresh
+    // (recordAlert's ON CONFLICT bumps reopenCount). Idempotent no-op when
+    // nothing is open — mirrors lib/ultra/late-rollover.ts's D3 lifecycle.
+    await resolveAlert({
+      source: ALERT_SOURCES.CRON_SCHEDULED_RECOVERY,
+      code: ALERT_CODES.SCHEDULED_POSTS_STRANDED,
+    });
+  }
+
+  // (2) AWAITING PRODUCTION — in-window videoless/targetless rows that carry a
+  // sign of active production: an Ultra script-drop marker (ultraScriptDroppedAt),
+  // a written script, a linked reference video, or a live campaignId (planner
+  // grid slots). The worker can't publish them YET; this is EXPECTED, so it is an
+  // INFO log, NEVER an alert.
+  const skippedAwaitingProduction = await prisma.scheduledPost.count({
+    where: {
+      status: "SCHEDULED",
+      scheduledAt: { lte: cutoff, gte: floor },
+      AND: [
+        { OR: [{ videoId: null }, { targets: { none: {} } }] },
+        {
+          OR: [
+            { campaignId: { not: null } },
+            { ultraScriptDroppedAt: { not: null } },
+            { script: { not: null } },
+            { referenceVideoId: { not: null } },
+          ],
+        },
+      ],
+    },
+  });
+  if (skippedAwaitingProduction > 0) {
+    console.log(
+      `[scheduled-recovery] ${skippedAwaitingProduction} overdue SCHEDULED post(s) are awaiting footage ` +
+        `(Ultra script slots / planner grid rows) — no video/targets yet, correctly not published.`,
     );
   }
 
-  // Surface overdue SCHEDULED shells the worker can never publish (no video or
-  // no targets — abandoned/partial creates). We deliberately do NOT re-enqueue
-  // them (that just loops on a guaranteed precondition failure); count them so
-  // they're visible without spamming.
-  const unpublishable = await prisma.scheduledPost.count({
+  // (3) ABANDONED — in-window videoless/targetless shells with NONE of the
+  // awaiting-production signals (no campaign, script, reference, or Ultra
+  // provenance): genuine partial-create/abandoned rows. WARN + alert. Only THESE
+  // may be called "likely abandoned".
+  const skippedAbandoned = await prisma.scheduledPost.count({
     where: {
       status: "SCHEDULED",
       scheduledAt: { lte: cutoff, gte: floor },
       OR: [{ videoId: null }, { targets: { none: {} } }],
+      campaignId: null,
+      ultraScriptDroppedAt: null,
+      script: null,
+      referenceVideoId: null,
     },
   });
-  if (unpublishable > 0) {
+  if (skippedAbandoned > 0) {
+    const sample = await prisma.scheduledPost.findMany({
+      where: {
+        status: "SCHEDULED",
+        scheduledAt: { lte: cutoff, gte: floor },
+        OR: [{ videoId: null }, { targets: { none: {} } }],
+        campaignId: null,
+        ultraScriptDroppedAt: null,
+        script: null,
+        referenceVideoId: null,
+      },
+      orderBy: { scheduledAt: "asc" },
+      take: ALERT_SAMPLE_IDS,
+      select: { id: true },
+    });
+    const sampleIds = sample.map((r) => r.id);
     console.warn(
-      `[scheduled-recovery] ${unpublishable} overdue SCHEDULED post(s) have no video/targets — not publishable, skipped (likely abandoned drafts)`,
+      `[scheduled-recovery] ${skippedAbandoned} overdue SCHEDULED shell(s) with no video/targets and no ` +
+        `campaign/script/reference — likely abandoned drafts, not publishable. Sample: ${sampleIds.join(", ")}` +
+        (skippedAbandoned > sampleIds.length ? ` (+${skippedAbandoned - sampleIds.length} more)` : ""),
     );
+    await recordAlert({
+      severity: "WARN",
+      source: ALERT_SOURCES.CRON_SCHEDULED_RECOVERY,
+      code: ALERT_CODES.SCHEDULED_SHELLS_ABANDONED,
+      message:
+        `${skippedAbandoned} overdue SCHEDULED shell(s) have no video/targets and no sign of active ` +
+        `production (no campaign, script, reference video, or Ultra provenance) — likely abandoned.`,
+      context: { count: skippedAbandoned, sampleIds },
+    });
+  } else {
+    await resolveAlert({
+      source: ALERT_SOURCES.CRON_SCHEDULED_RECOVERY,
+      code: ALERT_CODES.SCHEDULED_SHELLS_ABANDONED,
+    });
   }
 
   return {
     scanned: overdue.length,
     reEnqueued,
-    skippedAncient: ancient.length,
-    skippedUnpublishable: unpublishable,
+    skippedAncient,
+    skippedAwaitingProduction,
+    skippedAbandoned,
     recoveredIds,
   };
 }
