@@ -26,7 +26,12 @@ const mocks = vi.hoisted(() => {
       findMany: vi.fn(async () => []),
       updateMany: vi.fn(async () => ({ count: 0 })),
     },
-    editBreak: { updateMany: vi.fn(async () => ({ count: 0 })) },
+    // closeAndSummarizeSessionBreaks (via detach) closes the open break AND
+    // re-reads this session's CLOSED breaks — both surfaces are needed.
+    editBreak: {
+      updateMany: vi.fn(async () => ({ count: 0 })),
+      findMany: vi.fn(async () => []),
+    },
     scheduledPost: {
       findUnique: vi.fn(async () => null),
       updateMany: vi.fn(async () => ({ count: 0 })),
@@ -284,6 +289,14 @@ describe("changeTeamRole", () => {
         editedByUserId: "editor-gone",
       });
       mocks.prisma.editBreak.updateMany.mockResolvedValue({ count: 1 });
+      // One CLOSED in-session break (started at/after editStartedAt) — folded
+      // into editBreakCount so the departed editor's break is counted once.
+      mocks.prisma.editBreak.findMany.mockResolvedValue([
+        {
+          startedAt: new Date("2026-07-01T00:05:00.000Z"),
+          endedAt: new Date("2026-07-01T00:10:00.000Z"),
+        },
+      ]);
       mocks.prisma.scheduledPost.updateMany.mockResolvedValue({ count: 1 });
       mocks.prisma.editTask.updateMany.mockResolvedValue({ count: 1 });
 
@@ -314,15 +327,20 @@ describe("changeTeamRole", () => {
       expect(
         Object.prototype.hasOwnProperty.call(reopen.data, "revisionNote"),
       ).toBe(false);
-      // Post session reset to EDITING/NOT_STARTED, stamps cleared, break closed,
-      // accumulators untouched.
+      // Post session reset to EDITING/NOT_STARTED, stamps cleared, break closed.
       const reset = mocks.prisma.scheduledPost.updateMany.mock.calls[0]![0];
-      expect(reset.data).toEqual({
+      expect(reset.data).toMatchObject({
         creativePhase: "EDITING",
         editorState: "NOT_STARTED",
         editStartedAt: null,
         editedByUserId: null,
       });
+      // (G4) The departed editor's session is now ACCUMULATED, not discarded:
+      // prior editBreakCount 1 + this session's 1 closed break = 2; net is the
+      // prior 42s plus this session's positive contribution.
+      expect(reset.data.editBreakCount).toBe(2);
+      expect(typeof reset.data.editNetMs).toBe("number");
+      expect(reset.data.editNetMs).toBeGreaterThan(42_000);
       const brk = mocks.prisma.editBreak.updateMany.mock.calls[0]![0];
       expect(brk.data).toEqual({ endedAt: expect.any(Date) });
     },
@@ -563,6 +581,13 @@ describe("removeTeamMember", () => {
         editedByUserId: "editor-gone",
       });
       mocks.prisma.editBreak.updateMany.mockResolvedValue({ count: 1 });
+      // One CLOSED in-session break, folded into editBreakCount exactly once.
+      mocks.prisma.editBreak.findMany.mockResolvedValue([
+        {
+          startedAt: new Date("2026-07-01T00:05:00.000Z"),
+          endedAt: new Date("2026-07-01T00:10:00.000Z"),
+        },
+      ]);
       mocks.prisma.scheduledPost.updateMany.mockResolvedValue({ count: 1 });
       mocks.prisma.editTask.updateMany.mockResolvedValue({ count: 1 });
 
@@ -584,8 +609,8 @@ describe("removeTeamMember", () => {
           },
         }),
       );
-      // Open break closed (endedAt stamped) — and ONLY endedAt: the accumulators
-      // (editNetMs / editBreakCount) are never touched by the break-close.
+      // Open break closed (endedAt stamped) — the break-close write itself only
+      // touches endedAt (the accumulators are written by the post reset below).
       const brk = mocks.prisma.editBreak.updateMany.mock.calls[0]![0];
       expect(brk.where).toEqual({ scheduledPostId: "sp-1", endedAt: null });
       expect(brk.data).toEqual({ endedAt: expect.any(Date) });
@@ -597,16 +622,18 @@ describe("removeTeamMember", () => {
         editorState: "IN_PROGRESS",
         editedByUserId: "editor-gone",
       });
-      expect(reset.data).toEqual({
+      expect(reset.data).toMatchObject({
         creativePhase: "EDITING",
         editorState: "NOT_STARTED",
         editStartedAt: null,
         editedByUserId: null,
       });
-      // Accumulators are NEVER written — the departed editor's partial round is
-      // neither credited nor discarded (the next editor accumulates on top).
-      expect(reset.data).not.toHaveProperty("editNetMs");
-      expect(reset.data).not.toHaveProperty("editBreakCount");
+      // (G4) Accumulators ARE now written — the departed editor's partial round is
+      // CREDITED (prior 1 break + this session's 1 = 2; net = prior 42s + session),
+      // not silently discarded.
+      expect(reset.data.editBreakCount).toBe(2);
+      expect(typeof reset.data.editNetMs).toBe("number");
+      expect(reset.data.editNetMs).toBeGreaterThan(42_000);
       // Task reopened AVAILABLE, editor detached, revision note PRESERVED (not in data).
       const reopen = mocks.prisma.editTask.updateMany.mock.calls[0]![0];
       expect(reopen.where).toMatchObject({

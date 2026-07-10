@@ -84,9 +84,15 @@ describe("removeCreatorFromOrg", () => {
     );
     mockPrisma.campaign.updateMany.mockResolvedValue({ count: 1 });
     mockPrisma.connectedAccount.updateMany.mockResolvedValue({ count: 2 });
-    mockPrisma.connectedAccount.findMany.mockResolvedValue([
-      { platform: "TIKTOK", username: "creator" },
-    ]);
+    // Two distinct findMany call shapes: (1) G1 org-scope account-id resolution
+    // (`select: { id }`, keyed on campaignId ∈ this org's campaigns) and (2) the
+    // inspiration resolution (`select: { platform, username }`). Branch on select.
+    mockPrisma.connectedAccount.findMany.mockImplementation(
+      async ({ select }: { select?: { id?: boolean } }) => {
+        if (select?.id) return [{ id: "acc-this" }];
+        return [{ platform: "TIKTOK", username: "creator" }];
+      },
+    );
     mockPrisma.creatorPayoutInfo.deleteMany.mockResolvedValue({ count: 1 });
     mockPrisma.publicCreator.findMany.mockResolvedValue([{ id: "pc-1" }]);
     mockPrisma.campaignRefreshLink.deleteMany.mockResolvedValue({ count: 3 });
@@ -179,24 +185,30 @@ describe("removeCreatorFromOrg", () => {
     });
   });
 
-  it("(A2) CANCELS the creator's pending per-post warmup + clears today/future daily rows", async () => {
+  it("(A2/G1) CANCELS the creator's pending per-post warmup + clears today/future daily rows, SCOPED to THIS org", async () => {
     await removeCreatorFromOrg(ORG, CREATOR);
 
     // Pure unassign (no toVaUserId) → per-post PENDING, window-not-past rows are
-    // DELETED (never transferred), scoped to the creator's posts.
+    // DELETED (never transferred), scoped to the creator's posts IN THIS ORG's
+    // campaigns (so a sibling brand the creator still belongs to is untouched).
     const perPost = mockPrisma.vaWarmupTask.deleteMany.mock.calls[0]![0];
-    expect(perPost.where.scheduledPost).toEqual({ userId: CREATOR });
+    expect(perPost.where.scheduledPost).toEqual({
+      userId: CREATOR,
+      campaignId: { in: ["camp-this"] },
+    });
     expect(perPost.where.status).toBe("PENDING");
     expect(perPost.where.windowEnd).toHaveProperty("gte");
     // Never transfers on a removal.
     expect(mockPrisma.vaWarmupTask.updateMany).not.toHaveBeenCalled();
 
-    // Daily WarmupTask: today/future UNCLAIMED rows deleted for the creator.
+    // Daily WarmupTask: today/future UNCLAIMED rows deleted for the creator,
+    // scoped to THIS org's connected accounts (resolved before the detach).
     const daily = mockPrisma.warmupTask.deleteMany.mock.calls[0]![0];
     expect(daily.where.creatorUserId).toBe(CREATOR);
     expect(daily.where.status).toBe("PENDING");
     expect(daily.where.claimedAt).toBeNull();
     expect(daily.where.day).toHaveProperty("gte");
+    expect(daily.where.connectedAccountId).toEqual({ in: ["acc-this"] });
   });
 
   it("(A2) skips ALL teardown on a non-member no-op (nothing to clean)", async () => {
