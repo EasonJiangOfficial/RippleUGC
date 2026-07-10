@@ -1,0 +1,450 @@
+/**
+ * Tests for POST /api/admin/campaigns/[id]/absorb — fold a STANDALONE master
+ * into a BRAND-linked master (owner directive 2026-07-10).
+ *
+ * The transaction callback is RUN (unlike the group route test, which stubs it
+ * out) so the per-replica re-point / archive payloads can be asserted exactly.
+ * Prisma is mocked in memory; the $transaction mock hands the callback the same
+ * client, so `tx.*` and top-level `prisma.*` share these spies.
+ *
+ * CONCERN (sim-vs-live): every assertion runs against the in-memory prisma
+ * mock — NOT a real Postgres. The partial unique index (userId, name) WHERE
+ * archivedAt IS NULL, the interactive-transaction isolation/timeout, the
+ * ConnectedAccount 1-per-platform unique, and cascade/SetNull FK behavior are
+ * therefore NOT exercised here — only the app-level branch logic is.
+ */
+import { describe, it, expect, vi, beforeEach } from "vitest";
+import { NextRequest, NextResponse } from "next/server";
+
+// ─── Auth ────────────────────────────────────────────────────────────────────
+const requireAdminMock = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/admin-auth", () => ({
+  requireAdmin: (...args: unknown[]) => requireAdminMock(...args),
+}));
+
+// ─── Post-tx side effects ────────────────────────────────────────────────────
+const syncBrandInspirationMock = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/brand-inspiration", () => ({
+  syncBrandInspirationForCreator: (...a: unknown[]) => syncBrandInspirationMock(...a),
+}));
+
+const stampNicheMock = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/campaign/niche-stamp", () => ({
+  stampCreatorNicheFromCampaign: (...a: unknown[]) => stampNicheMock(...a),
+}));
+
+// ─── Prisma (in-memory) ──────────────────────────────────────────────────────
+type Camp = {
+  id: string;
+  userId: string;
+  brandId: string | null;
+  isMaster: boolean;
+  archivedAt: Date | null;
+  name: string;
+  logo?: string | null;
+  nicheId?: string | null;
+};
+type Replica = {
+  id: string;
+  userId: string;
+  name: string;
+  user: { name: string | null; email: string };
+};
+
+const cfg = vi.hoisted(() => ({
+  sourceId: "src-1",
+  targetId: "tgt-1",
+  source: null as Camp | null,
+  target: null as Camp | null,
+  replicas: [] as Replica[],
+  // owners who ALREADY hold an active campaign under the target master
+  ownersInTarget: new Set<string>(),
+  // owners who ALREADY hold ANOTHER active campaign named target.name
+  nameClashOwners: new Set<string>(),
+  // per-replica emptiness: replicaId -> { accounts, posts }
+  replicaCounts: {} as Record<string, { accounts: number; posts: number }>,
+}));
+
+const findUnique = vi.hoisted(() => vi.fn());
+const findMany = vi.hoisted(() => vi.fn());
+const findFirst = vi.hoisted(() => vi.fn());
+const update = vi.hoisted(() => vi.fn());
+const accountCount = vi.hoisted(() => vi.fn());
+const postCount = vi.hoisted(() => vi.fn());
+const membershipUpsert = vi.hoisted(() => vi.fn());
+const txMock = vi.hoisted(() => vi.fn());
+
+vi.mock("@/lib/prisma", () => {
+  const client = {
+    campaign: {
+      findUnique: (...a: unknown[]) => findUnique(...a),
+      findMany: (...a: unknown[]) => findMany(...a),
+      findFirst: (...a: unknown[]) => findFirst(...a),
+      update: (...a: unknown[]) => update(...a),
+    },
+    connectedAccount: { count: (...a: unknown[]) => accountCount(...a) },
+    platformPost: { count: (...a: unknown[]) => postCount(...a) },
+    brandMembership: { upsert: (...a: unknown[]) => membershipUpsert(...a) },
+    $transaction: (fn: (tx: unknown) => unknown) => {
+      txMock();
+      return fn(client);
+    },
+  };
+  return { prisma: client };
+});
+
+import { POST } from "../route";
+
+function makeReq(body: unknown): NextRequest {
+  return new NextRequest("http://localhost/api/admin/campaigns/src-1/absorb", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(body),
+  });
+}
+
+function call(body: unknown, id = "src-1") {
+  return POST(makeReq(body), { params: Promise.resolve({ id }) });
+}
+
+const SOURCE: Camp = {
+  id: "src-1",
+  userId: "admin-1",
+  brandId: null,
+  isMaster: true,
+  archivedAt: null,
+  name: "Axle",
+};
+const TARGET: Camp = {
+  id: "tgt-1",
+  userId: "brand-1",
+  brandId: "brand-1",
+  isMaster: true,
+  archivedAt: null,
+  name: "Axle Platform",
+  logo: "logo-abc",
+  nicheId: "niche-1",
+};
+const REPLICAS: Replica[] = [
+  { id: "rep-a", userId: "creator-a", name: "Axle", user: { name: "Creator A", email: "a@x.com" } },
+  { id: "rep-b", userId: "creator-b", name: "Axle", user: { name: "Creator B", email: "b@x.com" } },
+];
+
+// helpers over update.mock.calls
+type UpdateCall = [{ where: { id: string }; data: Record<string, unknown> }];
+const repointOf = (id: string) =>
+  (update.mock.calls as UpdateCall[]).find(
+    (c) => c[0].where.id === id && "masterCampaignId" in c[0].data,
+  );
+const archiveOf = (id: string) =>
+  (update.mock.calls as UpdateCall[]).find(
+    (c) => c[0].where.id === id && "archivedAt" in c[0].data,
+  );
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  requireAdminMock.mockResolvedValue({ userId: "admin-1", error: null });
+  cfg.sourceId = "src-1";
+  cfg.targetId = "tgt-1";
+  cfg.source = { ...SOURCE };
+  cfg.target = { ...TARGET };
+  cfg.replicas = REPLICAS.map((r) => ({ ...r }));
+  cfg.ownersInTarget = new Set();
+  cfg.nameClashOwners = new Set();
+  cfg.replicaCounts = {};
+
+  findUnique.mockImplementation(async ({ where }: { where: { id: string } }) => {
+    if (where.id === cfg.sourceId) return cfg.source;
+    if (where.id === cfg.targetId) return cfg.target;
+    return null;
+  });
+  findMany.mockImplementation(async () => cfg.replicas);
+  findFirst.mockImplementation(
+    async ({ where }: { where: { userId: string; OR?: unknown; name?: string } }) => {
+      // existingInTarget scan (carries an OR + brandId); nameClash scan (carries name, no OR).
+      if (where.OR) return cfg.ownersInTarget.has(where.userId) ? { id: `exist-${where.userId}` } : null;
+      return cfg.nameClashOwners.has(where.userId) ? { id: `clash-${where.userId}` } : null;
+    },
+  );
+  accountCount.mockImplementation(
+    async ({ where }: { where: { campaignId: string } }) =>
+      cfg.replicaCounts[where.campaignId]?.accounts ?? 0,
+  );
+  postCount.mockImplementation(
+    async ({ where }: { where: { connectedAccount: { campaignId: string } } }) =>
+      cfg.replicaCounts[where.connectedAccount.campaignId]?.posts ?? 0,
+  );
+  update.mockResolvedValue({});
+  membershipUpsert.mockResolvedValue({});
+  syncBrandInspirationMock.mockResolvedValue(undefined);
+  stampNicheMock.mockResolvedValue(undefined);
+});
+
+describe("POST /api/admin/campaigns/[id]/absorb — happy path (1)", () => {
+  it("re-points both replicas with the EXACT brand/master/name/logo payload, upserts membership, archives source", async () => {
+    const res = await call({ targetMasterId: "tgt-1" });
+    expect(res.status).toBe(200);
+    const json = await res.json();
+    expect(json).toEqual({
+      absorbed: 2,
+      archivedEmpty: 0,
+      skipped: [],
+      keptName: [],
+      sourceArchived: true,
+    });
+
+    // EXACT re-point payload — brandId, masterCampaignId, name, logo, and NOTHING
+    // else (no pay fields — folded-in creators keep their own lanes).
+    expect(repointOf("rep-a")![0].data).toEqual({
+      masterCampaignId: "tgt-1",
+      brandId: "brand-1",
+      name: "Axle Platform",
+      logo: "logo-abc",
+    });
+    expect(repointOf("rep-b")![0].data).toEqual({
+      masterCampaignId: "tgt-1",
+      brandId: "brand-1",
+      name: "Axle Platform",
+      logo: "logo-abc",
+    });
+
+    // Membership upsert for the TARGET brand, both creators (no join request).
+    expect(membershipUpsert).toHaveBeenCalledTimes(2);
+    expect(membershipUpsert).toHaveBeenCalledWith({
+      where: { brandId_creatorId: { brandId: "brand-1", creatorId: "creator-a" } },
+      create: { brandId: "brand-1", creatorId: "creator-a" },
+      update: {},
+    });
+    expect(membershipUpsert).toHaveBeenCalledWith({
+      where: { brandId_creatorId: { brandId: "brand-1", creatorId: "creator-b" } },
+      create: { brandId: "brand-1", creatorId: "creator-b" },
+      update: {},
+    });
+
+    // Inspiration + niche side effects per re-pointed creator (target has a niche).
+    expect(syncBrandInspirationMock).toHaveBeenCalledWith("brand-1", "creator-a");
+    expect(syncBrandInspirationMock).toHaveBeenCalledWith("brand-1", "creator-b");
+    expect(stampNicheMock).toHaveBeenCalledWith("rep-a", "creator-a");
+    expect(stampNicheMock).toHaveBeenCalledWith("rep-b", "creator-b");
+
+    // SOURCE archived (closes it to joins) — archivedAt + isJoinable:false.
+    const src = archiveOf("src-1")![0].data;
+    expect(src.archivedAt).toBeInstanceOf(Date);
+    expect(src.isJoinable).toBe(false);
+  });
+});
+
+describe("POST /api/admin/campaigns/[id]/absorb — name collision (2)", () => {
+  it("re-points the clashing replica WITHOUT rename (in keptName); the other still renamed", async () => {
+    cfg.nameClashOwners = new Set(["creator-a"]); // creator-a already owns an active "Axle Platform"
+
+    const res = await call({ targetMasterId: "tgt-1" });
+    expect(res.status).toBe(200);
+    const json = await res.json();
+
+    // creator-a: brand/master/logo re-pointed, but name KEPT (its own "Axle").
+    expect(repointOf("rep-a")![0].data).toEqual({
+      masterCampaignId: "tgt-1",
+      brandId: "brand-1",
+      name: "Axle", // original replica name — NOT target.name
+      logo: "logo-abc",
+    });
+    // creator-b: renamed to the master name.
+    expect(repointOf("rep-b")![0].data.name).toBe("Axle Platform");
+
+    expect(json.absorbed).toBe(2);
+    expect(json.keptName).toEqual([{ campaignId: "rep-a", ownerName: "Creator A" }]);
+    expect(json.sourceArchived).toBe(true);
+  });
+});
+
+describe("POST /api/admin/campaigns/[id]/absorb — owner already in target (3, 4)", () => {
+  it("(3) EMPTY duplicate is archived (archivedAt set), NOT re-pointed, counted archivedEmpty", async () => {
+    cfg.replicas = [REPLICAS[0]].map((r) => ({ ...r })); // just creator-a
+    cfg.ownersInTarget = new Set(["creator-a"]);
+    cfg.replicaCounts = { "rep-a": { accounts: 0, posts: 0 } };
+
+    const res = await call({ targetMasterId: "tgt-1" });
+    expect(res.status).toBe(200);
+    const json = await res.json();
+
+    expect(json.absorbed).toBe(0);
+    expect(json.archivedEmpty).toBe(1);
+    expect(json.skipped).toEqual([]);
+    // rep-a archived, NOT re-pointed.
+    expect(repointOf("rep-a")).toBeUndefined();
+    const archived = archiveOf("rep-a")![0].data;
+    expect(archived.archivedAt).toBeInstanceOf(Date);
+    expect(archived.archiveReason).toBe("ABSORBED_DUPLICATE");
+    // No membership for an archived (not re-pointed) creator.
+    expect(membershipUpsert).not.toHaveBeenCalled();
+  });
+
+  it("(4) NON-empty duplicate is untouched (no update), listed in skipped with a reason", async () => {
+    cfg.replicas = [REPLICAS[0]].map((r) => ({ ...r }));
+    cfg.ownersInTarget = new Set(["creator-a"]);
+    cfg.replicaCounts = { "rep-a": { accounts: 1, posts: 5 } };
+
+    const res = await call({ targetMasterId: "tgt-1" });
+    expect(res.status).toBe(200);
+    const json = await res.json();
+
+    expect(json.absorbed).toBe(0);
+    expect(json.archivedEmpty).toBe(0);
+    expect(json.skipped).toHaveLength(1);
+    expect(json.skipped[0].campaignId).toBe("rep-a");
+    expect(json.skipped[0].ownerName).toBe("Creator A");
+    expect(json.skipped[0].reason).toMatch(/1 account/);
+    expect(json.skipped[0].reason).toMatch(/5 post/);
+
+    // The ONLY update is the source archive — the replica was never touched.
+    expect(repointOf("rep-a")).toBeUndefined();
+    expect(archiveOf("rep-a")).toBeUndefined();
+    const updates = (update.mock.calls as UpdateCall[]).map((c) => c[0].where.id);
+    expect(updates).toEqual(["src-1"]);
+    expect(membershipUpsert).not.toHaveBeenCalled();
+  });
+});
+
+describe("POST /api/admin/campaigns/[id]/absorb — guards (5): 4xx + ZERO writes", () => {
+  function assertNoWrites() {
+    expect(update).not.toHaveBeenCalled();
+    expect(membershipUpsert).not.toHaveBeenCalled();
+    expect(txMock).not.toHaveBeenCalled();
+  }
+
+  it("non-admin → 403, no writes", async () => {
+    requireAdminMock.mockResolvedValue({
+      userId: null,
+      error: NextResponse.json({ error: "Forbidden" }, { status: 403 }),
+    });
+    const res = await call({ targetMasterId: "tgt-1" });
+    expect(res.status).toBe(403);
+    assertNoWrites();
+  });
+
+  it("target === source → 400, no writes", async () => {
+    const res = await call({ targetMasterId: "src-1" });
+    expect(res.status).toBe(400);
+    assertNoWrites();
+  });
+
+  it("source not found → 404, no writes", async () => {
+    cfg.source = null;
+    const res = await call({ targetMasterId: "tgt-1" });
+    expect(res.status).toBe(404);
+    assertNoWrites();
+  });
+
+  it("source is brand-linked (not standalone) → 400, no writes", async () => {
+    cfg.source = { ...SOURCE, brandId: "brand-9" };
+    const res = await call({ targetMasterId: "tgt-1" });
+    expect(res.status).toBe(400);
+    assertNoWrites();
+  });
+
+  it("source is not a master → 400, no writes", async () => {
+    cfg.source = { ...SOURCE, isMaster: false };
+    const res = await call({ targetMasterId: "tgt-1" });
+    expect(res.status).toBe(400);
+    assertNoWrites();
+  });
+
+  it("source already archived → 404, no writes", async () => {
+    cfg.source = { ...SOURCE, archivedAt: new Date() };
+    const res = await call({ targetMasterId: "tgt-1" });
+    expect(res.status).toBe(404);
+    assertNoWrites();
+  });
+
+  it("target not found → 404, no writes", async () => {
+    cfg.target = null;
+    const res = await call({ targetMasterId: "tgt-1" });
+    expect(res.status).toBe(404);
+    assertNoWrites();
+  });
+
+  it("target is standalone (brandId null) → 400, no writes", async () => {
+    cfg.target = { ...TARGET, brandId: null };
+    const res = await call({ targetMasterId: "tgt-1" });
+    expect(res.status).toBe(400);
+    assertNoWrites();
+  });
+
+  it("target brandId set but userId != brandId (not a brand master shape) → 400, no writes", async () => {
+    cfg.target = { ...TARGET, userId: "someone-else" };
+    const res = await call({ targetMasterId: "tgt-1" });
+    expect(res.status).toBe(400);
+    assertNoWrites();
+  });
+
+  it("target already archived → 404, no writes", async () => {
+    cfg.target = { ...TARGET, archivedAt: new Date() };
+    const res = await call({ targetMasterId: "tgt-1" });
+    expect(res.status).toBe(404);
+    assertNoWrites();
+  });
+
+  it("missing targetMasterId (zod) → 400, no writes", async () => {
+    const res = await call({});
+    expect(res.status).toBe(400);
+    assertNoWrites();
+  });
+
+  it("unknown key (zod .strict) → 400, no writes", async () => {
+    const res = await call({ targetMasterId: "tgt-1", extra: true });
+    expect(res.status).toBe(400);
+    assertNoWrites();
+  });
+});
+
+describe("POST /api/admin/campaigns/[id]/absorb — pay NOT copied (6)", () => {
+  it("the re-point payload carries NO pay fields", async () => {
+    await call({ targetMasterId: "tgt-1" });
+    const data = repointOf("rep-a")![0].data;
+    const PAY = [
+      "paymentPerVideo",
+      "basePayMinViews",
+      "viewBonuses",
+      "viewBonusMode",
+      "cpmRate",
+      "cpmViewUnit",
+      "cpmCapViews",
+      "cpmTiers",
+      "cpmMode",
+      "cpmMinViews",
+    ];
+    for (const k of PAY) expect(data).not.toHaveProperty(k);
+    expect(Object.keys(data).sort()).toEqual(["brandId", "logo", "masterCampaignId", "name"]);
+  });
+});
+
+describe("POST /api/admin/campaigns/[id]/absorb — source archived even when nothing re-pointed (7)", () => {
+  it("all replicas skipped/archived → source STILL archived, sourceArchived true", async () => {
+    cfg.replicas = [
+      { id: "rep-a", userId: "creator-a", name: "Axle", user: { name: "Creator A", email: "a@x.com" } },
+      { id: "rep-b", userId: "creator-b", name: "Axle", user: { name: "Creator B", email: "b@x.com" } },
+    ];
+    cfg.ownersInTarget = new Set(["creator-a", "creator-b"]);
+    cfg.replicaCounts = {
+      "rep-a": { accounts: 2, posts: 0 }, // non-empty → skipped
+      "rep-b": { accounts: 0, posts: 0 }, // empty → archived
+    };
+
+    const res = await call({ targetMasterId: "tgt-1" });
+    expect(res.status).toBe(200);
+    const json = await res.json();
+
+    expect(json.absorbed).toBe(0);
+    expect(json.archivedEmpty).toBe(1);
+    expect(json.skipped).toHaveLength(1);
+    expect(json.sourceArchived).toBe(true);
+
+    // The trap master is killed regardless.
+    const src = archiveOf("src-1")![0].data;
+    expect(src.archivedAt).toBeInstanceOf(Date);
+    expect(src.archiveReason).toBe("ABSORBED");
+    expect(src.isJoinable).toBe(false);
+    expect(membershipUpsert).not.toHaveBeenCalled();
+  });
+});
