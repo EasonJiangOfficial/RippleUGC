@@ -554,4 +554,77 @@ describe("PATCH /api/posts/[id] — parent write CAS against a concurrent publis
     expect(currentRow.status).toBe("PUBLISHED");
     expect(currentRow.publishJobId).toBe(NEWER_JOB);
   });
+
+  it("INVARIANT (warmup clear, reschedule path): route.ts:2355 writes EXACTLY { warmupScheduled: false } — never status/publishJobId/scheduledAt", async () => {
+    // route.ts:2355 clears warmupScheduled on a reschedule whose warmup-eligible
+    // targets dropped to zero. It is deliberately left UN-CAS'd — safe ONLY
+    // because its payload touches nothing but the boolean flag (it therefore
+    // cannot manufacture the published-but-SCHEDULED class). Pin that with an
+    // EXACT-object assertion so a future edit adding a status/publishJobId/
+    // scheduledAt key to the payload goes red.
+    currentRow = makeRow({ status: "FAILED", publishJobId: OLD_JOB, warmupScheduled: true });
+    staleRead = { ...currentRow };
+    // canEnqueue target count > 0, but ZERO warmup-eligible targets (the eligible
+    // query carries a connectedAccount filter) → the flag is recomputed to false.
+    prismaMock.postTarget.count.mockImplementation(
+      (a: { where?: { connectedAccount?: unknown } }) => {
+        postTargetCountMock();
+        return Promise.resolve(a?.where?.connectedAccount ? 0 : 1);
+      },
+    );
+
+    const res = await PATCH(makeReq({ scheduledAt: futureIso() }), { params });
+
+    expect(res.status).toBe(200);
+    // The ONLY by-id scheduledPost.update in the reschedule path is this clear.
+    expect(updateMock).toHaveBeenCalledTimes(1);
+    expect(updateMock).toHaveBeenCalledWith({
+      where: { id: POST_ID },
+      data: { warmupScheduled: false },
+    });
+  });
+
+  it("INVARIANT (warmup clear, CANCELLED path): route.ts:2375 writes EXACTLY { warmupScheduled: false }", async () => {
+    // Same invariant on the status=CANCELLED branch — the only by-id parent write
+    // left in that path, and safe only because it carries the flag and nothing else.
+    currentRow = makeRow({
+      status: "SCHEDULED",
+      publishJobId: OLD_JOB,
+      scheduledAt: new Date(Date.now() + 60 * 60 * 1000),
+      warmupScheduled: true,
+    });
+    staleRead = { ...currentRow };
+
+    const res = await PATCH(makeReq({ status: "CANCELLED" }), { params });
+
+    expect(res.status).toBe(200);
+    expect(updateMock).toHaveBeenCalledTimes(1);
+    expect(updateMock).toHaveBeenCalledWith({
+      where: { id: POST_ID },
+      data: { warmupScheduled: false },
+    });
+  });
+
+  it("INVARIANT (parent write): the reschedule parent-write payload carries NO publishJobId key — the reHold/release CAS predicates depend on it", async () => {
+    // reHold/release CAS on `publishJobId: post.publishJobId` ASSUMES the parent
+    // write never changes publishJobId (baseUpdateData omits it). If a future edit
+    // adds publishJobId to baseUpdateData, those predicates go stale and every
+    // reHold/release 409s forever. Pin it: the status-bearing parent write must
+    // carry no publishJobId key. Self-mutating baseUpdateData to add one reddens.
+    currentRow = makeRow({ status: "FAILED", publishJobId: OLD_JOB });
+    staleRead = { ...currentRow };
+
+    const res = await PATCH(makeReq({ scheduledAt: futureIso() }), { params });
+
+    expect(res.status).toBe(200);
+    // The parent write is the CAS whose data carries the resolved status; the
+    // fresh-job enqueue CAS carries publishJobId and NO status — never confuse them.
+    const dataPayloads = updateManyMock.mock.calls.map(
+      (c) => (c[0] as { data: Record<string, unknown> }).data,
+    );
+    const parentData = dataPayloads.find((d) => "status" in d);
+    expect(parentData).toBeDefined();
+    expect(parentData?.status).toBe("SCHEDULED");
+    expect(Boolean(parentData && "publishJobId" in parentData)).toBe(false);
+  });
 });
