@@ -328,7 +328,6 @@ export default function CreatePostPage() {
   const [selectedFolderName, setSelectedFolderName] = useState("");
   const [folderLinkInput, setFolderLinkInput] = useState("");
   // ULTRA two-folder flow (optional inputs — link or bare id, blank = unset)
-  const [rawFolderInput, setRawFolderInput] = useState("");
   const [readyFolderInput, setReadyFolderInput] = useState("");
   const [scheduleMode, setScheduleMode] = useState<"interval" | "custom">("interval");
   const [scheduleInterval, setScheduleInterval] = useState(3);
@@ -407,7 +406,6 @@ export default function CreatePostPage() {
         if (data) {
           setSelectedFolderId(data.folderId);
           setSelectedFolderName(data.folderName);
-          setRawFolderInput(data.rawFolderId ?? "");
           setReadyFolderInput(data.readyFolderId ?? "");
           setShowFolderPicker(!data.folderId);
           setAutoApprove(data.autoApprove);
@@ -454,7 +452,6 @@ export default function CreatePostPage() {
           // Reset form for new config
           setSelectedFolderId("");
           setSelectedFolderName("");
-          setRawFolderInput("");
           setReadyFolderInput("");
           setAutoApprove(true);
           setScheduleMode("interval");
@@ -632,7 +629,6 @@ export default function CreatePostPage() {
       setDriveWatch(null);
       setSelectedFolderId("");
       setSelectedFolderName("");
-      setRawFolderInput("");
       setReadyFolderInput("");
       setDriveFolders([]);
       toast.success("Google Drive disconnected.");
@@ -663,14 +659,9 @@ export default function CreatePostPage() {
       return;
     }
 
-    // ULTRA two-folder flow (optional): parse + validate the RAW/READY inputs
-    // before any network call so a bad link fails with a specific message.
-    const rawFolderId = parseDriveFolderInput(rawFolderInput);
+    // Optional READY subfolder: parse + validate before any network call so a
+    // bad link fails with a specific message.
     const readyFolderId = parseDriveFolderInput(readyFolderInput);
-    if (rawFolderId && !DRIVE_FOLDER_ID_RE.test(rawFolderId)) {
-      toast.error("RAW folder: paste a Drive folder link or a valid folder ID.");
-      return;
-    }
     if (readyFolderId && !DRIVE_FOLDER_ID_RE.test(readyFolderId)) {
       toast.error("READY folder: paste a Drive folder link or a valid folder ID.");
       return;
@@ -718,15 +709,13 @@ export default function CreatePostPage() {
           Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC",
       };
 
-      // ULTRA two-folder fields. PATCH sends explicit nulls so clearing an
-      // input actually clears the column; POST omits blanks (createSchema
-      // has no nullable variant — the columns just stay unset).
+      // PATCH sends an explicit null so clearing the input actually clears the
+      // column; POST omits a blank (createSchema has no nullable variant — the
+      // column just stays unset).
       if (driveWatch) {
-        body.rawFolderId = rawFolderId;
         body.readyFolderId = readyFolderId;
-      } else {
-        if (rawFolderId) body.rawFolderId = rawFolderId;
-        if (readyFolderId) body.readyFolderId = readyFolderId;
+      } else if (readyFolderId) {
+        body.readyFolderId = readyFolderId;
       }
 
       if (scheduleMode === "interval") {
@@ -1085,35 +1074,26 @@ export default function CreatePostPage() {
                         </div>
                       )}
 
-                      {/* ULTRA two-folder flow (optional): the creator films
-                          into RAW, the VA moves edited videos into READY —
-                          the watcher imports Ultra videos ONLY from READY. */}
-                      <div className="grid gap-2 sm:grid-cols-2">
-                        <label className="block">
-                          <span className="text-xs text-themed-dim">
-                            RAW folder link or ID (Ultra, optional)
-                          </span>
-                          <input
-                            type="text"
-                            value={rawFolderInput}
-                            onChange={(e) => setRawFolderInput(e.target.value)}
-                            placeholder="https://drive.google.com/drive/folders/..."
-                            className="mt-1 w-full bg-black/5 dark:bg-white/5 border border-themed rounded-lg px-3 py-2 text-themed text-xs focus:outline-none focus:ring-1 focus:ring-blue-500 transition-all"
-                          />
-                        </label>
-                        <label className="block">
-                          <span className="text-xs text-themed-dim">
-                            READY folder link or ID (Ultra, optional)
-                          </span>
-                          <input
-                            type="text"
-                            value={readyFolderInput}
-                            onChange={(e) => setReadyFolderInput(e.target.value)}
-                            placeholder="https://drive.google.com/drive/folders/..."
-                            className="mt-1 w-full bg-black/5 dark:bg-white/5 border border-themed rounded-lg px-3 py-2 text-themed text-xs focus:outline-none focus:ring-1 focus:ring-blue-500 transition-all"
-                          />
-                        </label>
-                      </div>
+                      {/* Optional two-folder flow: point READY at a subfolder
+                          and only it is imported, so the folder above can hold
+                          works in progress. Leave it blank to import from the
+                          folder above. */}
+                      <label className="block">
+                        <span className="text-xs text-themed-dim">
+                          READY folder link or ID (optional)
+                        </span>
+                        <input
+                          type="text"
+                          value={readyFolderInput}
+                          onChange={(e) => setReadyFolderInput(e.target.value)}
+                          placeholder="https://drive.google.com/drive/folders/..."
+                          className="mt-1 w-full bg-black/5 dark:bg-white/5 border border-themed rounded-lg px-3 py-2 text-themed text-xs focus:outline-none focus:ring-1 focus:ring-blue-500 transition-all"
+                        />
+                        <span className="mt-1 block text-[11px] text-themed-dim">
+                          Only videos in this folder are imported. Leave blank to
+                          import everything from the folder above.
+                        </span>
+                      </label>
                     </div>
                   )}
 

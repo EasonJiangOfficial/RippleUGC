@@ -69,22 +69,25 @@ export function resolveVaWorkingHours(
 /**
  * Google Drive folder to poll for auto-import.
  *
- * ULTRA watches the READY folder ONLY (never raw) — and FAILS CLOSED (Inc 8):
- * an Ultra folder with no `readyFolderId` returns null, meaning "skip this
- * folder + alert admin". The previous `?? folderId` fallback silently imported
- * from the legacy single folder, which for Ultra may be the RAW inbox — the
- * one folder the importer must never touch.
+ * ULTRA watches the READY folder ONLY — and FAILS CLOSED (Inc 8): an Ultra
+ * folder with no `readyFolderId` returns null, meaning "skip this folder +
+ * alert admin". The previous `?? folderId` fallback silently imported from the
+ * legacy single folder, which on a managed campaign holds unedited footage —
+ * the one folder the importer must never touch.
+ *
+ * Every OTHER plan may opt into the same split: set a READY folder and only it
+ * is polled, leaving the main folder as a staging area. Leave it unset (the
+ * default) and the main folder is polled, exactly as before.
  */
 export function resolveDriveImportFolderId(
   folder: {
     folderId: string;
     readyFolderId: string | null;
-    rawFolderId: string | null;
   },
   isUltra: boolean,
 ): string | null {
   if (isUltra) return folder.readyFolderId;
-  return folder.folderId;
+  return folder.readyFolderId ?? folder.folderId;
 }
 
 export function isUltraCreator(plan: string): boolean {
