@@ -88,6 +88,10 @@ export const ALERT_SOURCES = {
   INTERNAL_NOTIFICATIONS: "internal/notifications",
   INTERNAL_ALERTS: "internal/alerts",
   INTERNAL_PLAN_SYNC: "internal/plan-sync",
+  // Anti-trial-recycle enforcement (lib/connected-account/trial-fingerprint.ts).
+  // Platform-agnostic (called from every OAuth callback), so it gets its own
+  // subsystem source rather than borrowing a per-platform OAuth source.
+  INTERNAL_TRIAL_RECYCLE: "internal/trial-recycle",
   // Anomaly detector (Phase C) — lib/alerts/anomaly-check.ts records
   // influx/spike/outage anomalies under this source.
   INTERNAL_ANOMALY: "internal/anomaly",
@@ -212,6 +216,14 @@ export const ALERT_CODES = {
   // re-snap; script-drop skips the slot and moves on), so this is a WARN, NEVER a
   // WORKER_UNHANDLED_ERROR — it must stay visible for triage without paging.
   ULTRA_SLOT_CONFLICT: "ULTRA_SLOT_CONFLICT",
+  // ULTRA anti-recycle exemption (owner directive 2026-07-10): a comped ULTRA
+  // creator connected a social account previously fingerprinted to a non-paying
+  // user. The automatic trial-recycle guard would have dropped them to FREE, but
+  // ULTRA may be downgraded ONLY from the admin side — so the drop is SUPPRESSED
+  // and their trial is left intact. Alert-first (no auto-action) so an operator
+  // can review whether the comp is being abused. Entity-scoped per user so it
+  // dedupes across repeated reconnect attempts.
+  ULTRA_TRIAL_RECYCLE_BLOCKED: "ULTRA_TRIAL_RECYCLE_BLOCKED",
   // Overdue-SCHEDULED recovery sweep (lib/posts/recover-scheduled.ts). Both are
   // aggregate-per-sweep WARN backlogs (operator-attention, not a runtime
   // failure), deduped on the (source, code) fingerprint so a persistent backlog

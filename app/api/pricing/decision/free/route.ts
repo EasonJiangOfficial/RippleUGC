@@ -40,6 +40,30 @@ export async function POST() {
     return NextResponse.json({ error: "User not found" }, { status: 404 });
   }
 
+  // ULTRA is an operator-granted, done-for-you managed comp tier — never
+  // self-serve. Owner directive (2026-07-10): an ULTRA creator may be
+  // downgraded ONLY from the admin side. Self-downgrading here would strand a
+  // managed creator's in-production content. Refuse BEFORE any mutation — no
+  // Stripe cancel, no plan write — with a non-leaking, managed-plan-aware
+  // message that routes the creator to their operator rather than a raw error.
+  // (This endpoint was reachable for ULTRA because trialDecisionMade=true skips
+  // the idempotent gate below and the admin-override sentinel is not a real
+  // Stripe sub, so neither guard protected an ULTRA creator.)
+  //
+  // Capture this BEFORE the refusal so the type isn't narrowed away — the
+  // fail-closed backfill wiring below reuses it (always false once ULTRA is
+  // refused, but retained as defence-in-depth; see the transaction).
+  const isUltra = user.plan === "ULTRA";
+  if (isUltra) {
+    return NextResponse.json(
+      {
+        error:
+          "Your plan is managed by your RippleUGC operator and can't be changed here. Please contact your operator to make changes to your plan.",
+      },
+      { status: 409 },
+    );
+  }
+
   // Idempotent: a user who already decided just gets a no-op success.
   if (!user.trialDecisionMade && !needsTrialDecision(user)) {
     // Not actually due a decision (e.g. trial still active, or a paid
@@ -57,10 +81,14 @@ export async function POST() {
   // ULTRA → FREE is a fail-closed trigger: in the SAME transaction as the plan
   // write, backfill the creator's legacy drive-watch folders so a `folderId`
   // still pointing at the ULTRA RAW inbox can never be auto-imported once
-  // `isUltra` flips false. (An ULTRA creator should arguably never reach this
-  // self-service endpoint — see the CONCERN — but if the plan write happens the
-  // remediation must ride with it, atomically.)
-  const demotedFromUltra = user.plan === "ULTRA";
+  // `isUltra` flips false.
+  //
+  // DEFENCE-IN-DEPTH: ULTRA is now refused above, so `demotedFromUltra` is
+  // always false here and this backfill never runs today. It is retained (per
+  // #751) so that if the ULTRA refusal is ever removed, an ULTRA → FREE plan
+  // write here would STILL atomically remediate the folders. Do NOT delete it
+  // as "dead code".
+  const demotedFromUltra = isUltra;
   await prisma.$transaction(async (tx) => {
     await tx.user.update({
       where: { id: userId! },
