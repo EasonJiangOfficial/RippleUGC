@@ -62,6 +62,8 @@ import {
   slotKey,
 } from "@/lib/drive/schedule-time";
 import {
+  driveImportSkipAlertMessage,
+  driveWatchFolderLabel,
   isUltraCreator,
   resolveDriveImportFolderId,
   resolveVaWorkingHours,
@@ -3658,24 +3660,28 @@ function trackDriveScheduledTime(args: {
 async function processDriveWatchFolder(
   folder: DriveWatchFolderWithRelations
 ): Promise<void> {
-  const label = `[drive-watch] [${folder.folderName}]`;
+  const label = `[drive-watch] [${driveWatchFolderLabel(folder)}]`;
   const isUltra = isUltraCreator(folder.user.plan);
   const importFolderId = resolveDriveImportFolderId(folder, isUltra);
 
-  // FAIL-CLOSED (Inc 8): an ULTRA folder without a configured READY folder is
-  // never polled. The old `?? folderId` fallback silently imported from the
-  // legacy single folder — which for Ultra may be the RAW inbox, the one
-  // folder the importer must never touch. Alert admin (deduped per folder)
-  // and skip until readyFolderId is set.
+  // FAIL-CLOSED (Inc 8 + raw-guard): never import from a folder KNOWN to be the
+  // RAW inbox, the one folder the importer must never touch. resolveDriveImport
+  // returns null when the config is unsafe — no READY folder, or a READY folder
+  // that aliases the RAW/main folder — for ULTRA *and* for a downgraded creator
+  // whose config still knows about a RAW inbox (Path 2: a routine admin plan
+  // change flips User.plan off ULTRA while folderId still points at raw
+  // footage). Alert admin (deduped per folder) with a message that names WHICH
+  // misconfiguration it is, and skip until it is fixed.
   if (!importFolderId) {
-    console.warn(
-      `${label} ULTRA folder has no READY folder configured — skipping import (fail-closed)`,
-    );
+    const message =
+      driveImportSkipAlertMessage(folder, isUltra) ??
+      `drive-watch folder "${driveWatchFolderLabel(folder)}" — auto-import paused (fail-closed).`;
+    console.warn(`${label} ${message}`);
     await recordAlert({
       severity: "ERROR",
       source: ALERT_SOURCES.DRIVE_WATCH,
       code: ALERT_CODES.DRIVE_READY_FOLDER_MISSING,
-      message: `ULTRA drive-watch folder "${folder.folderName}" has no READY folder configured — imports are paused (fail-closed) until readyFolderId is set.`,
+      message,
       entityType: "driveWatchFolder",
       entityId: folder.id,
       context: { campaignId: folder.campaignId, userId: folder.userId },
