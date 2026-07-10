@@ -83,7 +83,16 @@ vi.mock("@/lib/plan", () => ({
     typeof id === "string" && id.startsWith("sub_"),
 }));
 
+// The ULTRA exemption raises an operator alert instead of dropping the creator.
+// Mock recordAlert so we can assert it fires without the real alert machinery
+// (prisma raw SQL, throttle/redact) running in a unit test.
+const mockRecordAlert = vi.fn();
+vi.mock("@/lib/alerts/record", () => ({
+  recordAlert: (...args: unknown[]) => mockRecordAlert(...args),
+}));
+
 import { recordFingerprintAndEnforce } from "../trial-fingerprint";
+import { ALERT_CODES, ALERT_SOURCES } from "@/lib/alerts/registry";
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -145,10 +154,13 @@ describe("recordFingerprintAndEnforce", () => {
     expect(prismaMock.socialAccountFingerprint.findUnique).not.toHaveBeenCalled();
   });
 
-  it("recycle-dropping an ULTRA connecting user backfills their legacy drive folder", async () => {
-    // Different-user recycle (original not paying) → drop to FREE. The
-    // connecting user is currently ULTRA, so this is an ULTRA→FREE transition
-    // and the fail-closed drive backfill must run in the same transaction.
+  it("REGRESSION: an ULTRA connecting user is NOT recycled — no write, alert raised, recycled=false", async () => {
+    // Recycle candidate (different user, original not paying) BUT the connecting
+    // account is a managed ULTRA comp. Owner directive 2026-07-10: ULTRA may be
+    // downgraded ONLY from the admin side. Before the fix this dropped the
+    // creator to FREE (revoking their trial) purely for connecting a social
+    // account. After: the drop is suppressed, an operator alert preserves the
+    // abuse signal, and the plan is left untouched.
     prismaMock.socialAccountFingerprint.findUnique.mockResolvedValue({
       firstUserId: "u-old",
     });
@@ -168,11 +180,46 @@ describe("recordFingerprintAndEnforce", () => {
 
     const res = await recordFingerprintAndEnforce(args);
 
-    expect(res.recycled).toBe(true);
-    expect(prismaMock.user.update).toHaveBeenCalledWith({
-      where: { id: "u-new" },
-      data: { plan: "FREE", trialEndsAt: null, trialDecisionMade: true },
-    });
-    expect(folderStore.rows[0].rawFolderId).toBe("raw-inbox");
+    // Truthful "no recycle" so the OAuth caller treats the connect as a clean
+    // success (no trial_recycled notice, no trial revoked, no half-state).
+    expect(res.recycled).toBe(false);
+    // NOTHING mutated: no plan write, no folder backfill.
+    expect(prismaMock.user.update).not.toHaveBeenCalled();
+    expect(folderStore.rows[0].rawFolderId).toBeNull();
+    // The abuse signal is preserved as an operator-facing alert, entity-scoped
+    // to the creator so repeat reconnects dedupe.
+    expect(mockRecordAlert).toHaveBeenCalledTimes(1);
+    expect(mockRecordAlert).toHaveBeenCalledWith(
+      expect.objectContaining({
+        source: ALERT_SOURCES.INTERNAL_TRIAL_RECYCLE,
+        code: ALERT_CODES.ULTRA_TRIAL_RECYCLE_BLOCKED,
+        entityType: "User",
+        entityId: "u-new",
+      }),
+    );
   });
+
+  it.each(["FREE", "PRO", "MAX"] as const)(
+    "a %s connecting user is STILL recycled to FREE (non-ULTRA is unaffected), no alert",
+    async (connectingPlan) => {
+      // Non-regression: the ULTRA exemption must not leak to ordinary tiers — a
+      // FREE/PRO/MAX connecting account recycling a non-paying original is still
+      // dropped to FREE exactly as before, with no ULTRA alert raised.
+      prismaMock.socialAccountFingerprint.findUnique.mockResolvedValue({
+        firstUserId: "u-old",
+      });
+      prismaMock.user.findUnique
+        .mockResolvedValueOnce({ stripeSubscriptionId: null }) // original owner
+        .mockResolvedValueOnce({ plan: connectingPlan }); // connecting user's plan
+
+      const res = await recordFingerprintAndEnforce(args);
+
+      expect(res.recycled).toBe(true);
+      expect(prismaMock.user.update).toHaveBeenCalledWith({
+        where: { id: "u-new" },
+        data: { plan: "FREE", trialEndsAt: null, trialDecisionMade: true },
+      });
+      expect(mockRecordAlert).not.toHaveBeenCalled();
+    },
+  );
 });
