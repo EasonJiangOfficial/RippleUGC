@@ -1,0 +1,322 @@
+/**
+ * lib/va/__tests__/brand-decision-revision-atomic.test.ts — S10.
+ *
+ * requestBrandRevision must apply the post transition (PENDING_APPROVAL → the
+ * footage REQUEST_REVISION patch) AND re-open the durable pool task carrying the
+ * VA note ATOMICALLY. Before S10 the post write committed first and the re-open
+ * was best-effort (`.catch(()=>{})`): a re-open failure left the post EDITING
+ * while the task stayed SUBMITTED — invisible to EVERY queue (the pool hides
+ * non-AVAILABLE/CLAIMED rows; the stale-nudge keys on CLAIMED), so the revision
+ * silently vanished.
+ *
+ * These tests run the REAL pure `planFootageTransition` over a faithful in-memory
+ * store whose `$transaction` SNAPSHOTS + ROLLS BACK on any throw, exactly like
+ * Prisma's all-or-nothing semantics — so a rolled-back revision is observable.
+ */
+import { describe, it, expect, vi, beforeEach } from "vitest";
+
+type Row = Record<string, unknown>;
+
+const store = vi.hoisted(() => ({
+  posts: [] as Row[],
+  editTasks: [] as Row[],
+  members: [] as Row[],
+  // Injected failure: when set, editTask.update throws (models a re-open failure).
+  failEditTaskUpdate: false,
+}));
+
+function whereMatch(row: Row, where: Row): boolean {
+  return Object.entries(where).every(([k, v]) => {
+    if (v !== null && typeof v === "object" && !(v instanceof Date)) {
+      const cond = v as Record<string, unknown>;
+      if ("in" in cond) return (cond.in as unknown[]).includes(row[k]);
+    }
+    return row[k] === v;
+  });
+}
+
+const mockPrisma = vi.hoisted(() => ({
+  scheduledPost: {
+    updateMany: vi.fn(async ({ where, data }: { where: Row; data: Row }) => {
+      const hits = store.posts.filter((p) => whereMatch(p, where));
+      hits.forEach((p) => Object.assign(p, data));
+      return { count: hits.length };
+    }),
+  },
+  editTask: {
+    findUnique: vi.fn(
+      async ({ where }: { where: Row }) =>
+        store.editTasks.find((t) => whereMatch(t, where)) ?? null,
+    ),
+    update: vi.fn(async ({ where, data }: { where: Row; data: Row }) => {
+      if (store.failEditTaskUpdate) throw new Error("pool re-open failed (DB down)");
+      const row = store.editTasks.find((t) => whereMatch(t, where));
+      if (!row) throw new Error("Record to update not found.");
+      Object.assign(row, data);
+      return { ...row };
+    }),
+  },
+  brandTeamMember: {
+    findFirst: vi.fn(
+      async ({ where }: { where: Row }) =>
+        store.members.find((m) => whereMatch(m, where)) ?? null,
+    ),
+  },
+  // Interactive transaction with SNAPSHOT + ROLLBACK on throw — the whole point
+  // of S10: a re-open failure must undo the committed post transition.
+  $transaction: vi.fn(async (fn: (tx: unknown) => Promise<unknown>) => {
+    const snapPosts = store.posts.map((r) => ({ ...r }));
+    const snapTasks = store.editTasks.map((r) => ({ ...r }));
+    try {
+      return await fn(mockPrisma);
+    } catch (err) {
+      store.posts.length = 0;
+      store.posts.push(...snapPosts);
+      store.editTasks.length = 0;
+      store.editTasks.push(...snapTasks);
+      throw err;
+    }
+  }),
+}));
+
+vi.mock("@/lib/prisma", () => ({ prisma: mockPrisma }));
+
+// Best-effort side effects — mocked so a failure in them can't mask the decision.
+const h = vi.hoisted(() => ({
+  notify: vi.fn(async (..._a: unknown[]) => undefined),
+  cancelWarmup: vi.fn(async (..._a: unknown[]) => undefined),
+  cancelReminder: vi.fn(async (..._a: unknown[]) => undefined),
+}));
+vi.mock("@/lib/notification-service", () => ({
+  notifyEditorsRevisionRequested: (...a: unknown[]) => h.notify(...a),
+}));
+vi.mock("@/lib/va/warmup-reminder", () => ({
+  cancelVaWarmupReminderJobs: (...a: unknown[]) => h.cancelWarmup(...a),
+}));
+vi.mock("@/lib/queue", () => ({
+  cancelPostReminderJob: (...a: unknown[]) => h.cancelReminder(...a),
+}));
+
+import { requestBrandRevision, type ScopedApprovalPost } from "@/lib/va/brand-decision";
+
+const CREATOR = "creator-1";
+const CREATORS = [CREATOR];
+
+/** A brand-ready held post (FEEDBACK / DONE) the VA is about to bounce back. */
+function scopedPost(over: Partial<ScopedApprovalPost> = {}): ScopedApprovalPost {
+  return {
+    id: "sp-1",
+    userId: CREATOR,
+    status: "PENDING_APPROVAL",
+    creativePhase: "FEEDBACK",
+    editorState: "DONE",
+    editRevisionCount: 1,
+    footageApprovedAt: new Date("2026-07-01T00:00:00.000Z"),
+    description: "Nike cut",
+    script: "hook/body/cta",
+    scheduledAt: new Date("2026-07-10T15:00:00.000Z"),
+    ultraScriptDroppedAt: null,
+    ...over,
+  };
+}
+
+/** Seed the DB row that backs the scoped post (what the guarded write mutates). */
+function seedPostRow(over: Row = {}): Row {
+  const row: Row = {
+    id: "sp-1",
+    userId: CREATOR,
+    status: "PENDING_APPROVAL",
+    creativePhase: "FEEDBACK",
+    editorState: "DONE",
+    editRevisionCount: 1,
+    footageApprovedAt: new Date("2026-07-01T00:00:00.000Z"),
+    vaSentToBrandAt: new Date("2026-07-02T00:00:00.000Z"),
+    vaDecidedAt: null,
+    ...over,
+  };
+  store.posts.push(row);
+  return row;
+}
+
+beforeEach(() => {
+  store.posts.length = 0;
+  store.editTasks.length = 0;
+  store.members.length = 0;
+  store.failEditTaskUpdate = false;
+  vi.clearAllMocks();
+});
+
+describe("requestBrandRevision — S10 atomic post-transition + pool re-open", () => {
+  it("SUCCESS commits BOTH: post → EDITING (revision bumped) AND the task re-opens", async () => {
+    seedPostRow();
+    store.editTasks.push({
+      id: "et-1",
+      scheduledPostId: "sp-1",
+      editorUserId: null, // unclaimed → re-opens AVAILABLE
+      brandId: "brand-1",
+      status: "SUBMITTED",
+      revisionNote: null,
+      editRevisionCount: 1,
+      submittedAt: new Date(),
+      lastNudgedAt: new Date(),
+      claimedAt: null,
+    });
+
+    const res = await requestBrandRevision(scopedPost(), CREATORS, "Recut the hook");
+
+    expect(res).toEqual({ ok: true });
+    // Post transition committed.
+    const post = store.posts[0];
+    expect(post.creativePhase).toBe("EDITING");
+    expect(post.editorState).toBe("NOT_STARTED");
+    expect(post.editRevisionCount).toBe(2);
+    expect(post.footageApprovedAt).toBeNull();
+    expect(post.vaSentToBrandAt).toBeNull(); // stale "sent" chip cleared
+    expect(post.vaDecidedAt).toBeInstanceOf(Date);
+    // Pool re-open committed IN THE SAME transaction.
+    const task = store.editTasks[0];
+    expect(task.status).toBe("AVAILABLE");
+    expect(task.revisionNote).toBe("Recut the hook"); // the WHY persisted
+    expect(task.editRevisionCount).toBe(2);
+    expect(task.submittedAt).toBeNull();
+    // Exactly ONE transaction wrapped both writes.
+    expect(mockPrisma.$transaction).toHaveBeenCalledTimes(1);
+    // Best-effort notify fired OUTSIDE the tx.
+    expect(h.notify).toHaveBeenCalledTimes(1);
+  });
+
+  it("RE-OPEN FAILURE rolls the WHOLE revision back: post STILL PENDING_APPROVAL, task STILL SUBMITTED, retryable 409", async () => {
+    seedPostRow();
+    store.editTasks.push({
+      id: "et-1",
+      scheduledPostId: "sp-1",
+      editorUserId: null,
+      brandId: "brand-1",
+      status: "SUBMITTED",
+      revisionNote: null,
+      editRevisionCount: 1,
+      submittedAt: new Date("2026-07-03T00:00:00.000Z"),
+      lastNudgedAt: null,
+      claimedAt: null,
+    });
+    store.failEditTaskUpdate = true; // the re-open throws inside the tx
+
+    const res = await requestBrandRevision(scopedPost(), CREATORS, "Recut the hook");
+
+    // Retryable conflict shape — never a silent half-commit.
+    expect(res).toEqual({
+      ok: false,
+      status: 409,
+      message: "Post is no longer pending approval",
+    });
+    // ROLLED BACK: the post never moved out of PENDING_APPROVAL / FEEDBACK/DONE.
+    const post = store.posts[0];
+    expect(post.status).toBe("PENDING_APPROVAL");
+    expect(post.creativePhase).toBe("FEEDBACK");
+    expect(post.editorState).toBe("DONE");
+    expect(post.editRevisionCount).toBe(1); // NOT bumped
+    expect(post.footageApprovedAt).toEqual(new Date("2026-07-01T00:00:00.000Z"));
+    expect(post.vaSentToBrandAt).toEqual(new Date("2026-07-02T00:00:00.000Z"));
+    // And the task is untouched — still SUBMITTED (invisible-strand averted).
+    const task = store.editTasks[0];
+    expect(task.status).toBe("SUBMITTED");
+    expect(task.revisionNote).toBeNull();
+    expect(task.editRevisionCount).toBe(1);
+    // A rolled-back decision must NOT fire the editor notify.
+    expect(h.notify).not.toHaveBeenCalled();
+  });
+
+  it("NO-TASK revision (non-pool / non-Ultra row) commits the post transition and is unaffected", async () => {
+    seedPostRow();
+    // No editTask for sp-1 at all → re-open is a true no-op, the post still moves.
+
+    const res = await requestBrandRevision(scopedPost(), CREATORS, "Add captions");
+
+    expect(res).toEqual({ ok: true });
+    const post = store.posts[0];
+    expect(post.creativePhase).toBe("EDITING");
+    expect(post.editRevisionCount).toBe(2);
+    // Never conjured a phantom pool task for a non-Ultra post.
+    expect(store.editTasks).toHaveLength(0);
+    expect(mockPrisma.editTask.update).not.toHaveBeenCalled();
+  });
+
+  it("guarded write MISS (concurrent decision moved the post) → 409, no task re-open", async () => {
+    // The DB row is already SCHEDULED — the status-guarded updateMany matches 0.
+    seedPostRow({ status: "SCHEDULED" });
+    store.editTasks.push({
+      id: "et-1",
+      scheduledPostId: "sp-1",
+      editorUserId: null,
+      brandId: "brand-1",
+      status: "SUBMITTED",
+      revisionNote: null,
+      editRevisionCount: 1,
+      submittedAt: new Date(),
+      claimedAt: null,
+      lastNudgedAt: null,
+    });
+
+    const res = await requestBrandRevision(scopedPost(), CREATORS, "too late");
+
+    expect(res).toEqual({
+      ok: false,
+      status: 409,
+      message: "Post is no longer pending approval",
+    });
+    // The task was never re-opened (rolled back with the 0-row guard).
+    expect(store.editTasks[0].status).toBe("SUBMITTED");
+    expect(mockPrisma.editTask.update).not.toHaveBeenCalled();
+    expect(h.notify).not.toHaveBeenCalled();
+  });
+});
+
+describe("requestBrandRevision — A5 idempotent revision bump under concurrent NEEDS_CHANGES", () => {
+  it("two revisions racing off the SAME snapshot bump editRevisionCount exactly once and re-open once", async () => {
+    seedPostRow(); // editRevisionCount 1, status PENDING_APPROVAL
+    store.editTasks.push({
+      id: "et-1",
+      scheduledPostId: "sp-1",
+      editorUserId: null, // unclaimed → re-opens AVAILABLE
+      brandId: "brand-1",
+      status: "SUBMITTED",
+      revisionNote: null,
+      editRevisionCount: 1,
+      submittedAt: new Date(),
+      lastNudgedAt: new Date(),
+      claimedAt: null,
+    });
+
+    // Both requests loaded the SAME snapshot (editRevisionCount 1) before either
+    // committed — the classic double-submit / concurrent-decision race. The
+    // REQUEST_REVISION patch does NOT move `status` out of PENDING_APPROVAL, so a
+    // status-only guard would let BOTH through; only the editRevisionCount pin
+    // stops the second.
+    const snapshot = scopedPost();
+
+    const first = await requestBrandRevision(snapshot, CREATORS, "Recut the hook");
+    expect(first).toEqual({ ok: true });
+
+    const second = await requestBrandRevision(snapshot, CREATORS, "Recut again");
+    expect(second).toEqual({
+      ok: false,
+      status: 409,
+      message: "Post is no longer pending approval",
+    });
+
+    // EXACTLY ONE bump — never 3, never a re-applied reset.
+    const post = store.posts[0];
+    expect(post.editRevisionCount).toBe(2);
+    expect(post.creativePhase).toBe("EDITING");
+    // The task re-opened exactly once and kept the FIRST note (second was a no-op).
+    const task = store.editTasks[0];
+    expect(task.status).toBe("AVAILABLE");
+    expect(task.editRevisionCount).toBe(2);
+    expect(task.revisionNote).toBe("Recut the hook");
+    // The durable re-open ran once; the editor was notified once.
+    expect(mockPrisma.editTask.update).toHaveBeenCalledTimes(1);
+    expect(h.notify).toHaveBeenCalledTimes(1);
+    // Two transactions were ATTEMPTED (one committed, one rolled back).
+    expect(mockPrisma.$transaction).toHaveBeenCalledTimes(2);
+  });
+});

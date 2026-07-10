@@ -23,6 +23,7 @@
  */
 import { randomInt } from "crypto";
 import { createId } from "@paralleldrive/cuid2";
+import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 
 export { submitEditTask } from "@/lib/editor/pool-submit";
@@ -32,10 +33,35 @@ export const EDIT_TASK_STATUS = {
   CLAIMED: "CLAIMED",
   SUBMITTED: "SUBMITTED",
   DONE: "DONE",
+  /**
+   * TERMINAL void state (S11 / A6): a task whose linked script row was CANCELLED
+   * (or otherwise reached a dead post status) by the creator. It leaves the pool
+   * entirely — the AVAILABLE bucket, the CLAIMED bucket, AND the stale sweeps all
+   * key on the live statuses above, so a VOID task surfaces to nobody and inflates
+   * no alert. Stored in the same free-form String status column (no migration).
+   */
+  VOID: "VOID",
 } as const;
 
 export type EditTaskStatus =
   (typeof EDIT_TASK_STATUS)[keyof typeof EDIT_TASK_STATUS];
+
+/**
+ * ScheduledPost statuses that mean the video is DEAD — an editor must never be
+ * routed onto one (S11). A pool accept whose linked post is in one of these
+ * voids the claim instead of stranding a CLAIMED task on a video that will never
+ * publish. Mirrors the creator-cancel void hook (A6).
+ */
+export const DEAD_POST_STATUSES = [
+  "CANCELLED",
+  "FAILED",
+  "PUBLISHED",
+  "PARTIALLY_PUBLISHED",
+] as const;
+
+/** A Prisma client OR an interactive-transaction client — reopen/accept run on
+ *  either, so a caller can compose them into a larger atomic transaction. */
+type PrismaOrTx = typeof prisma | Prisma.TransactionClient;
 
 export const EDITING = "EDITING";
 export const NOT_STARTED = "NOT_STARTED";
@@ -118,6 +144,8 @@ export async function mintUltraScriptPostId(
 export interface MintResult {
   readonly created: boolean;
   readonly editTaskId: string | null;
+  /** Why the mint was skipped (diagnostic only): `no-brand` when fail-closed. */
+  readonly reason?: "no-brand";
 }
 
 /**
@@ -125,6 +153,14 @@ export interface MintResult {
  * row to snapshot creator/campaign/brand, then creates the 1:1 task. A re-poll
  * of the same row collides on the `scheduledPostId` unique index → P2002 → a
  * no-op (created:false). Never throws on the duplicate path.
+ *
+ * DE4 (fail-closed): the pool is ADDITIVELY org-scoped on `brandId` — an
+ * AVAILABLE task with a NULL brandId is unacceptable (acceptEditTask filters on
+ * brandId), invisible to the org pool read (pool-queue filters on brandId), YET
+ * still counts toward the global stale-unclaimed admin alert forever. So a row
+ * that resolves no brand is NEVER minted; the sweep caller already only feeds
+ * branded rows (pool-mint.ts filters `campaign.brandId != null`), making this
+ * currently-unreachable — but the export is public, so it fails closed here too.
  */
 export async function mintEditTask(
   scheduledPostId: string,
@@ -141,13 +177,19 @@ export async function mintEditTask(
   });
   if (!post) return { created: false, editTaskId: null };
 
+  const brandId = post.campaign?.brandId ?? null;
+  if (brandId === null) {
+    // Never mint an org-less task — it would be a permanent phantom in the pool.
+    return { created: false, editTaskId: null, reason: "no-brand" };
+  }
+
   try {
     const created = await prisma.editTask.create({
       data: {
         scheduledPostId: post.id,
         creatorUserId: post.userId,
         campaignId: post.campaignId,
-        brandId: post.campaign?.brandId ?? null,
+        brandId,
         status: EDIT_TASK_STATUS.AVAILABLE,
         editRevisionCount: post.editRevisionCount,
       },
@@ -168,69 +210,144 @@ export interface AcceptedTask {
   readonly creatorUserId: string;
 }
 
+type AcceptFailure = { ok: false; status: 404 | 409; message: string };
+
 /**
- * Uber-ACCEPT — the atomic claim. `updateMany` guarded on
- * (status=AVAILABLE, editorUserId=null, brandId=actingOrg): count 0 means the
- * task was already claimed by another editor OR is out of the editor's org
- * (IDOR) OR does not exist → 409/404. On a win, the linked post enters
- * EDITING/IN_PROGRESS with the START stamps (editStartedAt + editedByUserId) so
- * the existing editor board + productivity analytics credit this editor.
+ * Uber-ACCEPT — the atomic claim, ATOMIC with the post's validated phase entry
+ * (S11). ONE `$transaction`:
+ *   (a) claim the task — `updateMany` guarded on (status=AVAILABLE,
+ *       editorUserId=null, brandId=actingOrg): count 0 means the task was already
+ *       claimed by another editor OR is out of the editor's org (IDOR) OR does
+ *       not exist → 409/404.
+ *   (b) enter the linked post into EDITING/IN_PROGRESS with the START stamps,
+ *       guarded on editorState=NOT_STARTED AND a LIVE post status (not
+ *       CANCELLED/FAILED/PUBLISHED/PARTIALLY_PUBLISHED). Ultra rows have no
+ *       creator FILMING→HAND_OFF click, so accept IS the phase entry.
+ *   (c) if that transition matches 0 rows, re-read the post to learn WHY: a DEAD
+ *       post (creator CANCELLED it) → VOID the just-won claim so it leaves the
+ *       pool AND return 409 (the whole thing committed as VOID, so the transient
+ *       CLAIMED never persists); a LIVE post already past NOT_STARTED (a benign
+ *       re-claim / concurrent stamp) → the claim stands and the START stamp is a
+ *       legitimate no-op, exactly as before. The transition failure is NEVER
+ *       swallowed silently — it is classified, not `.catch(()=>{})`'d.
  */
 export async function acceptEditTask(
   editTaskId: string,
   editorUserId: string,
   brandId: string,
-): Promise<AcceptedTask | { ok: false; status: 404 | 409; message: string }> {
+): Promise<AcceptedTask | AcceptFailure> {
   const now = new Date();
-  const claim = await prisma.editTask.updateMany({
-    where: {
-      id: editTaskId,
-      status: EDIT_TASK_STATUS.AVAILABLE,
-      editorUserId: null,
-      brandId,
-    },
-    data: {
-      status: EDIT_TASK_STATUS.CLAIMED,
-      editorUserId,
-      claimedAt: now,
-    },
-  });
-  if (claim.count === 0) {
-    // Distinguish "gone" from "already claimed" without leaking cross-org ids.
-    const exists = await prisma.editTask.findFirst({
-      where: { id: editTaskId, brandId },
-      select: { id: true },
+  return prisma.$transaction<AcceptedTask | AcceptFailure>(async (tx) => {
+    // (a) The atomic claim.
+    const claim = await tx.editTask.updateMany({
+      where: {
+        id: editTaskId,
+        status: EDIT_TASK_STATUS.AVAILABLE,
+        editorUserId: null,
+        brandId,
+      },
+      data: {
+        status: EDIT_TASK_STATUS.CLAIMED,
+        editorUserId,
+        claimedAt: now,
+      },
     });
-    return exists
-      ? { ok: false, status: 409, message: "Another editor already claimed this task." }
-      : { ok: false, status: 404, message: "Task not found." };
-  }
+    if (claim.count === 0) {
+      // Distinguish "gone" from "already claimed" without leaking cross-org ids.
+      const exists = await tx.editTask.findFirst({
+        where: { id: editTaskId, brandId },
+        select: { id: true },
+      });
+      return exists
+        ? { ok: false, status: 409, message: "Another editor already claimed this task." }
+        : { ok: false, status: 404, message: "Task not found." };
+    }
 
-  const task = await prisma.editTask.findUnique({
-    where: { id: editTaskId },
-    select: { scheduledPostId: true, creatorUserId: true },
-  });
-  if (!task) {
-    return { ok: false, status: 404, message: "Task not found." };
-  }
+    const task = await tx.editTask.findUnique({
+      where: { id: editTaskId },
+      select: { scheduledPostId: true, creatorUserId: true },
+    });
+    if (!task) {
+      return { ok: false, status: 404, message: "Task not found." };
+    }
 
-  // Enter the post into EDITING/IN_PROGRESS with the START stamps. Ultra rows
-  // have no creator FILMING→HAND_OFF click, so accept IS the phase entry. A
-  // re-claimed revision row is already EDITING; the guard on editorState
-  // NOT_STARTED makes this a no-op if it somehow already moved.
-  await prisma.scheduledPost
-    .updateMany({
-      where: { id: task.scheduledPostId, editorState: NOT_STARTED },
+    // (b) Enter the post into EDITING/IN_PROGRESS — guarded on NOT_STARTED AND a
+    // live status so a creator-CANCELLED video can never be dragged into EDITING.
+    const moved = await tx.scheduledPost.updateMany({
+      where: {
+        id: task.scheduledPostId,
+        editorState: NOT_STARTED,
+        status: { notIn: [...DEAD_POST_STATUSES] },
+      },
       data: {
         creativePhase: EDITING,
         editorState: IN_PROGRESS,
         editStartedAt: now,
         editedByUserId: editorUserId,
       },
-    })
-    .catch(() => ({ count: 0 }));
+    });
 
-  return { ok: true, scheduledPostId: task.scheduledPostId, creatorUserId: task.creatorUserId };
+    if (moved.count === 0) {
+      // (c) Classify the miss: dead post → void the claim + 409; live but already
+      // moved → the claim stands and the START stamp is a no-op (never re-stamp).
+      const postState = await tx.scheduledPost.findUnique({
+        where: { id: task.scheduledPostId },
+        select: { status: true },
+      });
+      const dead =
+        !postState ||
+        (DEAD_POST_STATUSES as readonly string[]).includes(postState.status);
+      if (dead) {
+        // Void the claim we just won so it leaves the pool. Committing this write
+        // (rather than throwing to roll back to AVAILABLE) is the point: an
+        // AVAILABLE task on a cancelled post would be re-offered to the next
+        // editor forever. The transient CLAIMED state is overwritten in the SAME
+        // transaction, so no observer ever sees it committed.
+        await tx.editTask.updateMany({
+          where: { id: editTaskId, status: EDIT_TASK_STATUS.CLAIMED, editorUserId },
+          data: {
+            status: EDIT_TASK_STATUS.VOID,
+            editorUserId: null,
+            claimedAt: null,
+          },
+        });
+        return {
+          ok: false,
+          status: 409,
+          message: "This video was cancelled by the creator.",
+        };
+      }
+      // Live post already past NOT_STARTED — benign re-claim; keep the claim.
+    }
+
+    return { ok: true, scheduledPostId: task.scheduledPostId, creatorUserId: task.creatorUserId };
+  });
+}
+
+/**
+ * A6 — creator-cancel void hook. When a creator CANCELS a script row, its pool
+ * task must leave the editor pool. Voids the row's AVAILABLE task (so it stops
+ * being offered) AND any CLAIMED task (an editor can never submit a cancelled
+ * post, so leaving it CLAIMED would strand it + the editor's board forever).
+ * Terminal (SUBMITTED/DONE/already-VOID) tasks are left untouched — the work
+ * product already left the pool. Idempotent + best-effort: a non-pool post
+ * (no task, or a non-Ultra row) matches 0 rows. Returns the count voided.
+ */
+export async function voidPoolTaskForCancelledPost(
+  scheduledPostId: string,
+): Promise<number> {
+  const res = await prisma.editTask.updateMany({
+    where: {
+      scheduledPostId,
+      status: { in: [EDIT_TASK_STATUS.AVAILABLE, EDIT_TASK_STATUS.CLAIMED] },
+    },
+    data: {
+      status: EDIT_TASK_STATUS.VOID,
+      editorUserId: null,
+      claimedAt: null,
+    },
+  });
+  return res.count;
 }
 
 /**
@@ -254,18 +371,42 @@ export async function reopenEditTaskForRevision(
   scheduledPostId: string,
   note: string | null,
   revisionCount: number,
+  client: PrismaOrTx = prisma,
 ): Promise<void> {
-  const existing = await prisma.editTask.findUnique({
+  const existing = await client.editTask.findUnique({
     where: { scheduledPostId },
-    select: { id: true, editorUserId: true },
+    select: { id: true, editorUserId: true, brandId: true },
   });
 
   // Pool tasks are minted ONLY for Ultra script rows (lib/editor/pool-mint.ts).
   // No task ⇒ this post never entered the pool ⇒ re-open is a true no-op.
   if (!existing) return;
 
-  const routeToClaimed = Boolean(existing.editorUserId);
-  await prisma.editTask.update({
+  const wasClaimed = Boolean(existing.editorUserId);
+  let routeToClaimed = wasClaimed;
+
+  // DE2: never route a revision to a DEPARTED editor. A claimed task whose editor
+  // no longer holds an active EDITOR/HEAD_EDITOR seat in the task's org would get
+  // the revision INVISIBLY (the pool hides CLAIMED; the stale-nudge notifies the
+  // departed editor). Verify the seat first; if gone, throw it back to the pool
+  // (AVAILABLE) so any editor can pick up the revision. A null brandId can't be
+  // verified (and DE4 now blocks minting those) — treat it as before (stay
+  // CLAIMED) so legacy no-brand rows aren't silently orphaned.
+  if (wasClaimed && existing.editorUserId && existing.brandId) {
+    const stillMember = await client.brandTeamMember.findFirst({
+      where: {
+        brandId: existing.brandId,
+        userId: existing.editorUserId,
+        role: { in: ["EDITOR", "HEAD_EDITOR"] },
+      },
+      select: { id: true },
+    });
+    if (!stillMember) routeToClaimed = false;
+  }
+
+  const departedEditorReopen = wasClaimed && !routeToClaimed;
+
+  await client.editTask.update({
     where: { id: existing.id },
     data: {
       status: routeToClaimed
@@ -275,9 +416,15 @@ export async function reopenEditTaskForRevision(
       editRevisionCount: revisionCount,
       submittedAt: null,
       lastNudgedAt: null,
-      // Reset the stale-claim clock ONLY when it stays with an editor (CLAIMED);
-      // the AVAILABLE route has no editor, so claimedAt is left untouched.
-      ...(routeToClaimed ? { claimedAt: new Date() } : {}),
+      // Stays with its editor → reset the stale-claim clock to now. Departed
+      // editor → detach it (editorUserId + claimedAt null) so it re-enters the
+      // pool clean. An ALREADY-unclaimed task → leave editorUserId/claimedAt as
+      // they are (the stale sweep only ever reads CLAIMED rows' claimedAt).
+      ...(routeToClaimed
+        ? { claimedAt: new Date() }
+        : departedEditorReopen
+          ? { editorUserId: null, claimedAt: null }
+          : {}),
     },
   });
 }

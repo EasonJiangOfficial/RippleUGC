@@ -128,6 +128,19 @@ export async function PATCH(req: NextRequest, { params }: Params) {
       );
       if (!plan.ok) return { status: plan.status, message: plan.message };
 
+      // S12: session ownership — only the editor who owns the ACTIVE session may
+      // pause/resume it. Checked on the LOCK-HELD `editedByUserId` so it can't
+      // race a concurrent FINISH. A null owner never reaches here (an unstarted
+      // row is already rejected by planBreakTransition above), so this fires only
+      // for a genuinely owned session driven by a DIFFERENT editor → 403, and it
+      // sits BEFORE any break write so nothing is opened/closed on refusal.
+      if (locked.editedByUserId != null && locked.editedByUserId !== userId) {
+        return {
+          status: 403 as const,
+          message: "Another editor owns this session",
+        };
+      }
+
       if (!plan.idempotent && plan.op === "OPEN") {
         // Open a new break. The lock already serializes concurrent PAUSEs, but
         // keep the partial-unique-index (endedAt IS NULL) P2002 swallow as
@@ -207,7 +220,7 @@ export async function PATCH(req: NextRequest, { params }: Params) {
   }
   if (guard.idempotent) return respondReload(id);
 
-  await prisma.$transaction(async (tx) => {
+  const finishOutcome = await prisma.$transaction(async (tx) => {
     // F1: LOCK FIRST — take the post's write lock and re-read under it BEFORE
     // touching any break row. This closes the residual window where the old code
     // closed breaks before acquiring the lock: a PAUSE could insert between the
@@ -216,7 +229,15 @@ export async function PATCH(req: NextRequest, { params }: Params) {
     // Re-check the guard against the committed, lock-held state — a concurrent
     // FINISH may have moved the row to DONE while we were deciding.
     if (!row || row.editorState !== "IN_PROGRESS" || row.creativePhase !== post.creativePhase) {
-      return;
+      return { status: 200 as const };
+    }
+
+    // S12: session ownership — only the editor who owns the active session may
+    // finish it (compared on the LOCK-HELD row so it can't race). A null owner is
+    // unowned (allowed — the phase guard above already gated it); a DIFFERENT
+    // owner is refused BEFORE any break-close or state flip → no write at all.
+    if (row.editedByUserId != null && row.editedByUserId !== userId) {
+      return { status: 403 as const };
     }
 
     // Close any OPEN break so the paused interval counts, then sum THIS session's
@@ -244,7 +265,7 @@ export async function PATCH(req: NextRequest, { params }: Params) {
         sessionBreakCount: closedCount,
       },
     );
-    if (!plan.ok || plan.idempotent) return;
+    if (!plan.ok || plan.idempotent) return { status: 200 as const };
 
     // Compare-and-set: only lands while the row is STILL the exact state the
     // transition was planned from — a second concurrent FINISH writes nothing.
@@ -252,7 +273,15 @@ export async function PATCH(req: NextRequest, { params }: Params) {
       where: { id, editorState: row.editorState, creativePhase: row.creativePhase },
       data: plan.patch,
     });
+    return { status: 200 as const };
   });
+
+  if (finishOutcome.status === 403) {
+    return NextResponse.json(
+      { error: "Another editor owns this session" },
+      { status: 403 },
+    );
+  }
 
   return respondReload(id);
 }
