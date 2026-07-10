@@ -106,6 +106,21 @@ vi.mock("@/lib/prisma", () => {
         }
         return out;
       }),
+      // lib/brand-inspiration.ts:693 looks up an existing PublicCreator by
+      // lower(username) before upserting a lowercase row. The store keys are
+      // already lowercased, so a case-insensitive equals reduces to the same
+      // lowercase key lookup as findMany. Returns the stored row or null.
+      findFirst: vi.fn(async ({ where }: { where?: Record<string, unknown> }) => {
+        const platform = where?.platform as string | undefined;
+        const cond = where?.username as
+          | string
+          | { equals?: string; mode?: string }
+          | undefined;
+        const raw = typeof cond === "string" ? cond : cond?.equals;
+        if (platform === undefined || raw === undefined) return null;
+        const key = `${platform}:${raw.toLowerCase()}`;
+        return store.publicCreators.get(key) ?? null;
+      }),
     },
     campaignRefreshLink: {
       // The diff-based sync reads existing links before adding missing ones.

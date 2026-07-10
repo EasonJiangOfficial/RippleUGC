@@ -165,6 +165,35 @@ vi.mock("@/lib/prisma", () => {
         }
         return out;
       },
+      // lib/brand-inspiration.ts:693 ADOPTS an existing target-less
+      // PublicCreator by lower(username) before forking a lowercase row:
+      //   where: { platform, username: { equals, mode: "insensitive" } }
+      // Return the first case-insensitively-matching stored row (or null) so
+      // the adopt-vs-fork branch is exercised for real. A plain-string username
+      // is matched exactly, mirroring the findMany above.
+      findFirst: async ({
+        where,
+      }: {
+        where?: {
+          platform?: PublicCreatorRow["platform"];
+          username?: string | { equals?: string; mode?: string };
+        };
+      }): Promise<PublicCreatorRow | null> => {
+        const platform = where?.platform;
+        const cond = where?.username;
+        const uname = typeof cond === "string" ? cond : cond?.equals;
+        const insensitive =
+          typeof cond === "object" && cond?.mode === "insensitive";
+        if (platform === undefined || uname === undefined) return null;
+        for (const pc of store.publicCreators.values()) {
+          if (pc.platform !== platform) continue;
+          const matches = insensitive
+            ? pc.username.toLowerCase() === uname.toLowerCase()
+            : pc.username === uname;
+          if (matches) return { ...pc };
+        }
+        return null;
+      },
     },
     campaignRefreshLink: {
       findMany: async ({ where }: any = {}) => {

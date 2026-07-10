@@ -36,7 +36,16 @@ vi.mock("@/lib/team/invite-link-http", () => ({
   requireTeamInviteManager: (...a: unknown[]) => requireTeamInviteManagerMock(...a),
 }));
 
-vi.mock("@/lib/team/manage", () => ({ listTeam: mocks.listTeam }));
+// GET /api/brand/team resolves the caller's true membership role (route:20,42).
+// Mirror the real logic (lib/team/manage.ts:98): the org account itself is
+// OWNER, any other member defaults to MANAGER.
+vi.mock("@/lib/team/manage", () => ({
+  listTeam: mocks.listTeam,
+  resolveViewerMembershipRole: vi.fn(
+    async (orgId: string, userId: string): Promise<string> =>
+      userId === orgId ? "OWNER" : "MANAGER",
+  ),
+}));
 
 import { GET, POST } from "@/app/api/brand/team/route";
 import { NextRequest } from "next/server";
