@@ -218,6 +218,43 @@ export async function POST(
           );
         }
 
+        // (S5) Cross-org VA fail-closed: a VA seat this invitee already holds in
+        // a DIFFERENT org is invisible to attachTeamMemberTx's role-conflict
+        // guard (keyed brandId_userId on THIS org) — so the accept would mint a
+        // second org's seat + assignment and consume the invite, yet
+        // resolveVaCreatorIds (lib/va/auth.ts) resolves ONLY the OLDEST VA org.
+        // The org-B work would be invisible AND the single VA slot burned. Fail
+        // BEFORE the create + claim (the thrown AcceptError rolls back the tx) so
+        // nothing is consumed and the link stays retryable once an admin resolves
+        // the other seat.
+        const crossOrgVaSeat = await tx.brandTeamMember.findFirst({
+          where: { userId: userId!, role: "VA", brandId: { not: orgId } },
+          select: { id: true },
+        });
+        if (crossOrgVaSeat) {
+          throw new AcceptError(
+            409,
+            "You're already a VA on another Ripple team and can manage only one team's creators — ask the admin to resolve your seats, then retry this invite link.",
+          );
+        }
+
+        // (VA-1) An ULTRA creator must not become a VA: sessionIsVa()
+        // (lib/va/session.ts) would then hard-confine THIS account to /va via
+        // middleware, locking the paying creator out of their own dashboard. Read
+        // the acting user's plan IN-TX and fail closed BEFORE any write so the
+        // invite stays unconsumed and retryable. (ULTRA is operator-granted and
+        // never trial-downgraded, so the raw plan is authoritative here.)
+        const acceptor = await tx.user.findUnique({
+          where: { id: userId! },
+          select: { plan: true },
+        });
+        if (acceptor?.plan === "ULTRA") {
+          throw new AcceptError(
+            409,
+            "You're an Ultra creator — your account can't also be a VA, or you'd lose access to your own dashboard. Have someone else accept this invite.",
+          );
+        }
+
         const vaCount = await tx.vaAssignment.count({ where: { vaUserId: userId! } });
         if (vaCount >= VA_MAX_CREATORS) {
           throw new AcceptError(

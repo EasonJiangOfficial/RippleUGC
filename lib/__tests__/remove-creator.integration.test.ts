@@ -205,13 +205,27 @@ const mockPrisma = vi.hoisted(() => ({
       async ({
         where,
       }: {
-        where: { OR: { platform: string; username: string }[] };
+        // The real code passes `username: { equals, mode: "insensitive" }` (see
+        // lib/remove-creator.ts publicCreatorIdsForUsers). Emulate BOTH a raw
+        // string and that case-insensitive object shape so the match reflects the
+        // DB's lower(username) semantics — this mock previously compared the
+        // object to a string and silently returned nothing (pre-existing bug that
+        // made removedInspirationSources read 0).
+        where: {
+          OR: {
+            platform: string;
+            username: string | { equals: string; mode?: string };
+          }[];
+        };
       }) =>
         db.publicCreators
           .filter((pc) =>
-            where.OR.some(
-              (o) => o.platform === pc.platform && o.username === pc.username,
-            ),
+            where.OR.some((o) => {
+              if (o.platform !== pc.platform) return false;
+              const uname =
+                typeof o.username === "string" ? o.username : o.username.equals;
+              return uname.toLowerCase() === pc.username.toLowerCase();
+            }),
           )
           .map((pc) => ({ id: pc.id })),
     ),
@@ -280,6 +294,21 @@ const mockPrisma = vi.hoisted(() => ({
       },
     ),
   },
+  // (A2) Ultra pool + warmup teardown surfaces. These fixtures carry no Ultra
+  // pool/warmup rows, so the cleanup is a no-op here (its selectivity is covered
+  // by the pool-org-cleanup + warmup-transfer unit tests) — stubs keep the
+  // end-to-end removal exercising the same shared teardown path in production.
+  editTask: {
+    findMany: vi.fn(async () => []),
+    updateMany: vi.fn(async () => ({ count: 0 })),
+    deleteMany: vi.fn(async () => ({ count: 0 })),
+  },
+  scheduledPost: { updateMany: vi.fn(async () => ({ count: 0 })) },
+  vaWarmupTask: {
+    updateMany: vi.fn(async () => ({ count: 0 })),
+    deleteMany: vi.fn(async () => ({ count: 0 })),
+  },
+  warmupTask: { deleteMany: vi.fn(async () => ({ count: 0 })) },
 }));
 
 vi.mock("@/lib/prisma", () => ({ prisma: mockPrisma }));

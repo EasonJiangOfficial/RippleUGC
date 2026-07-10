@@ -12,6 +12,7 @@ import {
   checkVaCapacity,
   capacityRejectionMessage,
 } from "@/lib/ultra/va-capacity";
+import { transferOrCancelVaWarmup } from "@/lib/va/warmup-transfer";
 
 /** GET — all VAs, Ultra creators, and current assignments. */
 export async function GET() {
@@ -104,7 +105,7 @@ export async function POST(req: NextRequest) {
           }),
           tx.user.findUnique({
             where: { id: creatorUserId },
-            select: { id: true, plan: true, role: true },
+            select: { id: true, plan: true, role: true, brandId: true },
           }),
         ]);
         if (!vaSeat) throw new AssignError(404, "VA not found");
@@ -112,17 +113,42 @@ export async function POST(req: NextRequest) {
           throw new AssignError(404, "Ultra creator not found");
         }
 
-        const existingForCreator = await tx.vaAssignment.findUnique({
-          where: { creatorUserId },
-          select: { vaUserId: true },
-        });
-        if (existingForCreator) {
-          if (existingForCreator.vaUserId === vaUserId) return;
+        // (S6) ORG MATCH: the VA seat must be in the SAME org the creator belongs
+        // to. requireVa (lib/va/auth.ts) scopes a VA's creators by BOTH assignment
+        // AND org membership, and dispatch mints warmup/edit tasks per that org —
+        // so a cross-org assignment produces work the VA can NEVER see (invisible
+        // tasks, requireVa excludes them). A creator with no org is unassignable.
+        if (!creator.brandId) {
           throw new AssignError(
             409,
-            "This creator is already assigned to another VA",
+            "This creator has no organization yet — set the creator's brand before assigning a VA.",
           );
         }
+        const orgVaSeat = await tx.brandTeamMember.findFirst({
+          where: { userId: vaUserId, role: VA_ROLE, brandId: creator.brandId },
+          select: { id: true },
+        });
+        if (!orgVaSeat) {
+          throw new AssignError(
+            409,
+            "That VA belongs to a different organization than this creator.",
+          );
+        }
+
+        const existingForCreator = await tx.vaAssignment.findUnique({
+          where: { creatorUserId },
+          select: { id: true, vaUserId: true },
+        });
+        // Idempotent no-op: already this exact VA.
+        if (existingForCreator && existingForCreator.vaUserId === vaUserId) {
+          return;
+        }
+        // (S7) REASSIGN when a DIFFERENT VA currently holds the creator: the
+        // capacity/profile guards below apply to the NEW VA, then we move the
+        // assignment AND transfer the warmup work in ONE tx (see the update +
+        // transferOrCancelVaWarmup below). The creator is still on the old VA at
+        // this point, so the target VA's count/roster correctly EXCLUDES them.
+        const isReassign = Boolean(existingForCreator);
 
         const count = await tx.vaAssignment.count({ where: { vaUserId } });
         if (count >= VA_MAX_CREATORS) {
@@ -163,7 +189,22 @@ export async function POST(req: NextRequest) {
           throw new AssignError(409, capacityRejectionMessage(report));
         }
 
-        await tx.vaAssignment.create({ data: { vaUserId, creatorUserId } });
+        if (isReassign) {
+          // Move the (unique) assignment to the new VA and transfer the creator's
+          // actionable warmup work so it doesn't stay stranded under the old VA
+          // (per-post VaWarmupTask.vaUserId is denormalized; the daily
+          // [connectedAccountId, day] unique would block re-mint for the new VA).
+          await tx.vaAssignment.update({
+            where: { creatorUserId },
+            data: { vaUserId },
+          });
+          await transferOrCancelVaWarmup(tx, {
+            creatorUserId,
+            toVaUserId: vaUserId,
+          });
+        } else {
+          await tx.vaAssignment.create({ data: { vaUserId, creatorUserId } });
+        }
       },
       { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
     );
@@ -205,6 +246,14 @@ export async function DELETE(req: NextRequest) {
     return NextResponse.json({ error: "Assignment not found" }, { status: 404 });
   }
 
-  await prisma.vaAssignment.delete({ where: { id: assignment.id } });
+  // (S7 UNASSIGN) Delete the assignment AND cancel the creator's stranded warmup
+  // work in ONE tx: without this the per-post VaWarmupTask rows keep vaUserId=A
+  // (now invisible — A is no longer assigned) and the daily WarmupTask rows sit
+  // unclaimed under a VA who no longer manages the creator. Terminal
+  // (DONE/MISSED/window-past) rows are preserved for accounting.
+  await prisma.$transaction(async (tx) => {
+    await tx.vaAssignment.delete({ where: { id: assignment.id } });
+    await transferOrCancelVaWarmup(tx, { creatorUserId });
+  });
   return NextResponse.json({ ok: true });
 }

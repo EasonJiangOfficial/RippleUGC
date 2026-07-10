@@ -324,4 +324,70 @@ describe("POST /api/ultra/va-invites/[token]/accept", () => {
     expect(mockTx.vaInvite.updateMany).not.toHaveBeenCalled();
     expect(mockAttach).not.toHaveBeenCalled();
   });
+
+  it("(S5) 409s BEFORE any write when the invitee already holds a VA seat in a DIFFERENT org", async () => {
+    // Editor-seat probe (role in EDITOR/HEAD_EDITOR) → null; the cross-org VA
+    // probe (role VA, brandId != this org) → a seat exists. requireVa would
+    // resolve only the OLDEST VA org, making org-B work invisible AND burning the
+    // single VA slot — so fail closed before create/attach/claim.
+    mockTx.brandTeamMember.findFirst.mockImplementation(
+      async (args: { where: { role?: unknown } }) =>
+        args.where.role === "VA" ? { id: "other-org-va-seat" } : null,
+    );
+    const res = await accept();
+    expect(res.status).toBe(409);
+    const body = await res.json();
+    expect(body.error).toMatch(/already a VA on another Ripple team/i);
+    expect(mockTx.vaAssignment.create).not.toHaveBeenCalled();
+    expect(mockTx.vaInvite.updateMany).not.toHaveBeenCalled();
+    expect(mockAttach).not.toHaveBeenCalled();
+    // The cross-org probe explicitly excludes THIS creator's org.
+    const vaProbe = mockTx.brandTeamMember.findFirst.mock.calls.find(
+      (c) => (c[0] as { where: { role?: unknown } }).where.role === "VA",
+    );
+    expect((vaProbe![0] as { where: unknown }).where).toEqual({
+      userId: "va-1",
+      role: "VA",
+      brandId: { not: "brand-1" },
+    });
+  });
+
+  it("(S5) an in-org VA seat does NOT trip the cross-org guard (a re-accept for the SAME org still works)", async () => {
+    // The cross-org probe (brandId != orgId) finds nothing; a seat in THIS org is
+    // legitimate and handled by attachTeamMemberTx, not this guard.
+    mockTx.brandTeamMember.findFirst.mockResolvedValue(null);
+    const res = await accept();
+    expect(res.status).toBe(200);
+    expect(mockTx.vaAssignment.create).toHaveBeenCalled();
+  });
+
+  it("(VA-1) 409s BEFORE any write when the acceptor is an ULTRA creator (self-lockout guard)", async () => {
+    // The org lookup (by the creator's brandId) returns the org shape; the
+    // acceptor lookup (by the session userId) returns plan ULTRA → 409.
+    mockTx.user.findUnique.mockImplementation(
+      async (args: { where: { id: string } }) =>
+        args.where.id === "va-1"
+          ? { plan: "ULTRA" }
+          : { brandName: "Acme", name: "Acme", orgType: "BRAND" },
+    );
+    const res = await accept();
+    expect(res.status).toBe(409);
+    const body = await res.json();
+    expect(body.error).toMatch(/Ultra creator/i);
+    expect(mockTx.vaAssignment.create).not.toHaveBeenCalled();
+    expect(mockTx.vaInvite.updateMany).not.toHaveBeenCalled();
+    expect(mockAttach).not.toHaveBeenCalled();
+  });
+
+  it("(VA-1) a NON-ultra acceptor (plan MAX) passes the plan guard and completes", async () => {
+    mockTx.user.findUnique.mockImplementation(
+      async (args: { where: { id: string } }) =>
+        args.where.id === "va-1"
+          ? { plan: "MAX" }
+          : { brandName: "Acme", name: "Acme", orgType: "BRAND" },
+    );
+    const res = await accept();
+    expect(res.status).toBe(200);
+    expect(mockTx.vaAssignment.create).toHaveBeenCalled();
+  });
 });

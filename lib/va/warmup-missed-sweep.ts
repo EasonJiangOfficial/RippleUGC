@@ -18,6 +18,7 @@
  * Next.js code.
  */
 import { prisma } from "@/lib/prisma";
+import { NON_PUBLISHABLE_WARMUP_POST_STATUSES } from "@/lib/va/warmup-shared";
 
 export interface MissedSweepSummary {
   readonly missed: number;
@@ -43,8 +44,13 @@ export async function markMissedWarmupTasks(
       // runsheet). The VaWarmupTask rows are left PENDING on cancel (no
       // delete/cascade fires on a status change), so filter them out here at
       // the single sweep chokepoint. `scheduledPost` is a required to-one
-      // relation, so a relation filter is a safe inner-join constraint.
-      scheduledPost: { status: { notIn: ["CANCELLED", "REJECTED", "FAILED"] } },
+      // relation, so a relation filter is a safe inner-join constraint. The
+      // excluded-status list is the SHARED NON_PUBLISHABLE_WARMUP_POST_STATUSES
+      // constant so the runsheet read (lib/va/runsheet.ts) filters on the exact
+      // same set.
+      scheduledPost: {
+        status: { notIn: [...NON_PUBLISHABLE_WARMUP_POST_STATUSES] },
+      },
     },
     data: { status: "MISSED" },
   });
