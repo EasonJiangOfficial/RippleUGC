@@ -28,6 +28,7 @@ import {
 import { PostPlannerTable } from "@/components/posts/PostPlannerTable";
 import { PlannerSlideout } from "@/components/posts/PlannerSlideout";
 import { DriveUploaderInstructions } from "@/components/posts/DriveUploaderInstructions";
+import { DriveReadyFolderField } from "@/components/posts/DriveReadyFolderField";
 import { PerformanceGraph } from "@/components/posts/PerformanceGraph";
 import { PostCalendar } from "@/components/posts/PostCalendar";
 import {
@@ -284,6 +285,10 @@ export default function CreatePostPage() {
   // ─── Plan status state ─────────────────────────────────────────────────────
   const [uploadLimit, setUploadLimit] = useState<UploadLimit | null>(null);
   const [isPro, setIsPro] = useState(false);
+  // Drives the READY-subfolder field's fail-closed state: an Ultra folder with
+  // no READY subfolder has its imports PAUSED (lib/drive/va-working-hours.ts),
+  // so the field is forced open with a warning instead of hidden.
+  const [isUltra, setIsUltra] = useState(false);
 
   useEffect(() => {
     fetch("/api/user/plan")
@@ -291,6 +296,7 @@ export default function CreatePostPage() {
       .then((data) => {
         if (data?.uploads) setUploadLimit(data.uploads);
         setIsPro(data?.isPro || data?.trial?.isTrialing || false);
+        setIsUltra(data?.isUltra || false);
       })
       .catch(() => {});
   }, []);
@@ -1074,26 +1080,20 @@ export default function CreatePostPage() {
                         </div>
                       )}
 
-                      {/* Optional two-folder flow: point READY at a subfolder
-                          and only it is imported, so the folder above can hold
-                          works in progress. Leave it blank to import from the
-                          folder above. */}
-                      <label className="block">
-                        <span className="text-xs text-themed-dim">
-                          READY folder link or ID (optional)
-                        </span>
-                        <input
-                          type="text"
-                          value={readyFolderInput}
-                          onChange={(e) => setReadyFolderInput(e.target.value)}
-                          placeholder="https://drive.google.com/drive/folders/..."
-                          className="mt-1 w-full bg-black/5 dark:bg-white/5 border border-themed rounded-lg px-3 py-2 text-themed text-xs focus:outline-none focus:ring-1 focus:ring-blue-500 transition-all"
-                        />
-                        <span className="mt-1 block text-[11px] text-themed-dim">
-                          Only videos in this folder are imported. Leave blank to
-                          import everything from the folder above.
-                        </span>
-                      </label>
+                      {/* READY subfolder narrows importing to a subfolder of
+                          the folder linked above. Hidden behind a compact
+                          summary once a folder is connected, but forced open
+                          (with a paused-imports warning) when an Ultra folder
+                          has no READY subfolder set and fails closed. Keyed by
+                          campaign so the reveal resets when switching folders. */}
+                      <DriveReadyFolderField
+                        key={driveCampaignId}
+                        isUltra={isUltra}
+                        readyFolderId={driveWatch?.readyFolderId ?? null}
+                        readyFolderName={driveWatch?.readyFolderName ?? null}
+                        value={readyFolderInput}
+                        onChange={setReadyFolderInput}
+                      />
                     </div>
                   )}
 
