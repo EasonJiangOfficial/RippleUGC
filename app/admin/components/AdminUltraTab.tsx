@@ -17,6 +17,7 @@ import { Badge } from "@/components/ui/Badge";
 import { AdminSectionHeader } from "./AdminSectionHeader";
 import { AdminUltraOpsPanel } from "./AdminUltraOpsPanel";
 import { AdminVaShiftCard } from "./AdminVaShiftCard";
+import { AdminInHouseStaffCard } from "./AdminInHouseStaffCard";
 import {
   readAdminApiResponse,
   describeAdminApiError,
@@ -497,6 +498,16 @@ export default function AdminUltraTab() {
           </button>
         </div>
       </div>
+
+      {/* In-house staff (editors + VAs) — creating a VA here makes it selectable
+          in the VA assignments card below. */}
+      <AdminInHouseStaffCard
+        brands={brands}
+        onStaffChange={() => {
+          void loadVaData();
+          void loadApplications();
+        }}
+      />
 
       {/* VA assignments */}
       <div className="rounded-xl border border-themed bg-[var(--surface)] p-6 space-y-4">
