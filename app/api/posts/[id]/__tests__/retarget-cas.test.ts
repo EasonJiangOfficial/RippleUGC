@@ -340,4 +340,36 @@ describe("PATCH /api/posts/[id] — retarget CAS against a concurrent publish", 
     expect(prismaMock.$transaction).not.toHaveBeenCalled();
     expect(deleteManyMock).not.toHaveBeenCalled();
   });
+
+  it("single source of truth: the resolved status drives BOTH the parent write AND the new target rows", async () => {
+    // A FAILED post retargeted WITH a new time is a reschedule → resolvedStatus =
+    // requeueStatus = SCHEDULED. That ONE derivation feeds BOTH the folded parent
+    // write (baseUpdateData.status) and every new target row (targetRows.status),
+    // so parent and targets can never be written to divergent statuses. Mutating
+    // the single status derivation reddens BOTH assertions below together.
+    prismaMock.scheduledPost.findFirst.mockResolvedValue(makePost({ status: "FAILED" }));
+    txUpdateMock.mockResolvedValue(makeUpdated({ status: "SCHEDULED" }));
+    setTx({ locked: { status: "FAILED", publishJobId: OLD_JOB } });
+
+    const res = await PATCH(
+      makeReq({ postToAccountIds: [IG_ID], scheduledAt: FUTURE_AT.toISOString() }),
+      { params },
+    );
+
+    expect(res.status).toBe(200);
+    // The folded FOR UPDATE parent write AND every new target row read the SAME
+    // single derivation. Asserting both halves in ONE toEqual means a change to
+    // that derivation reddens the parent-write status and the target-row status
+    // TOGETHER — the divergence the two-sources-of-truth bug could hide.
+    const parentData = txUpdateMock.mock.calls[0][0].data as { status?: string };
+    const createdRows = createManyMock.mock.calls[0][0].data as Array<{ status: string }>;
+    expect(createdRows).toHaveLength(1);
+    expect({
+      parentWriteStatus: parentData.status,
+      targetRowStatuses: createdRows.map((r) => r.status),
+    }).toEqual({
+      parentWriteStatus: "SCHEDULED",
+      targetRowStatuses: ["SCHEDULED"],
+    });
+  });
 });

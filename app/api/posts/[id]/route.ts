@@ -1353,6 +1353,28 @@ export async function PATCH(req: NextRequest, { params }: Params) {
     ? "PENDING_APPROVAL"
     : "SCHEDULED";
 
+  // The SINGLE status the parent row will HOLD after this PATCH's write — the
+  // one place the four status-transition branches are resolved (later wins):
+  // a validated caller status → FAILED-reschedule requeueStatus → campaign-move
+  // re-hold → held-post release. `undefined` means "leave post.status unchanged".
+  // BOTH consumers read this one value: the parent write (baseUpdateData.status
+  // below) AND the new target rows (targetRows.status in the retarget path), so
+  // the parent and its targets can never be written to divergent statuses.
+  let resolvedStatusUpdate: PostStatus | undefined;
+  if (nextStatus && !isReschedule && nextStatus !== post.status) {
+    resolvedStatusUpdate = nextStatus === "SCHEDULED" ? requeueStatus : nextStatus;
+  }
+  if (isReschedule) {
+    resolvedStatusUpdate = requeueStatus;
+  }
+  if (isCampaignMoveWhileHoldable && reHoldForApproval && !isReschedule) {
+    resolvedStatusUpdate = "PENDING_APPROVAL";
+  }
+  if (releaseFromHold) {
+    resolvedStatusUpdate = "SCHEDULED";
+  }
+  const resolvedStatus: PostStatus = resolvedStatusUpdate ?? post.status;
+
   // The base update payload — EVERYTHING the PATCH mutates EXCEPT scheduledAt.
   // scheduledAt is written per-path below so a VA-grid-managed reschedule can
   // SNAP it to the grid under the advisory lock (D1), while every other path
@@ -1382,9 +1404,11 @@ export async function PATCH(req: NextRequest, { params }: Params) {
     // campaign is rewritten to PENDING_APPROVAL (requeueStatus) so the creator
     // can't publish past the brand gate. Otherwise the user-supplied SCHEDULED
     // / CANCELLED is honoured verbatim.
-    ...(nextStatus && !isReschedule && nextStatus !== post.status
-      ? { status: nextStatus === "SCHEDULED" ? requeueStatus : nextStatus }
-      : {}),
+    // Status transition — resolved ONCE above into resolvedStatusUpdate (caller
+    // status → FAILED-reschedule requeueStatus → campaign-move re-hold →
+    // held-post release). `undefined` leaves post.status unchanged. The retarget
+    // path's targetRows.status reads the SAME resolvedStatus so they never diverge.
+    ...(resolvedStatusUpdate !== undefined ? { status: resolvedStatusUpdate } : {}),
     // Creative-production phase. Independent of status — purely a
     // content-creation workflow tag. No transition matrix; any value
     // accepted (zod restricts the literal set). The worker auto-syncs
@@ -1404,48 +1428,7 @@ export async function PATCH(req: NextRequest, { params }: Params) {
     ...(sortOrder !== undefined ? { sortOrder } : {}),
     // Manual "Posted" URLs: persisted as JSON for the sync worker.
     ...(manualPostUrls ? { manualPostUrls: manualPostUrls as object } : {}),
-    // Reset status when rescheduling a failed post. F2 re-hold: if the
-    // campaign force-enables approval, the reschedule RE-ENTERS
-    // PENDING_APPROVAL (requeueStatus) instead of SCHEDULED — the worker never
-    // publishes it; only the brand's /approve releases it.
-    ...(isReschedule ? { status: requeueStatus } : {}),
-    // Bugbot re-hold: a bare campaign MOVE (no status change, no reschedule)
-    // onto an approval-required brand campaign must flip the post to
-    // PENDING_APPROVAL so its existing publish job is cancelled below and the
-    // worker never claims it. The two status writes above don't cover this
-    // path (nextStatus is unchanged / undefined and isReschedule is false), so
-    // pin it explicitly when isCampaignMoveWhileHoldable drove the re-hold.
-    ...(isCampaignMoveWhileHoldable && reHoldForApproval && !isReschedule
-      ? { status: "PENDING_APPROVAL" as PostStatus }
-      : {}),
-    // Bugbot release: the symmetric case — a HELD post moved/detached onto a
-    // campaign that no longer needs approval is RELEASED to SCHEDULED so it
-    // can publish (its targets + publish job are set below). Without this the
-    // post stays PENDING_APPROVAL forever with no approve path.
-    ...(releaseFromHold ? { status: "SCHEDULED" as PostStatus } : {}),
   };
-
-  // The single status the parent row will HOLD after this PATCH's write. Mirrors
-  // the four conditional status branches in baseUpdateData above, in the SAME
-  // precedence (later wins): a validated caller status → FAILED-reschedule
-  // requeueStatus → campaign-move re-hold → held-post release. `undefined` means
-  // "leave post.status unchanged". The retarget path builds its new target rows
-  // BEFORE committing the parent write inside its FOR UPDATE transaction, so it
-  // needs the destination status here rather than reading it back off `updated`.
-  let resolvedStatusUpdate: PostStatus | undefined;
-  if (nextStatus && !isReschedule && nextStatus !== post.status) {
-    resolvedStatusUpdate = nextStatus === "SCHEDULED" ? requeueStatus : nextStatus;
-  }
-  if (isReschedule) {
-    resolvedStatusUpdate = requeueStatus;
-  }
-  if (isCampaignMoveWhileHoldable && reHoldForApproval && !isReschedule) {
-    resolvedStatusUpdate = "PENDING_APPROVAL";
-  }
-  if (releaseFromHold) {
-    resolvedStatusUpdate = "SCHEDULED";
-  }
-  const resolvedStatus: PostStatus = resolvedStatusUpdate ?? post.status;
 
   // ─── Inc 5b/9 (D1) — VA-grid-managed reschedule: snap + per-VA lock ───────
   //
@@ -2107,16 +2090,25 @@ export async function PATCH(req: NextRequest, { params }: Params) {
     // Clear any stale publish job from the prior SCHEDULED/FAILED life so the
     // worker can't pick it up while the post is held.
     if (post.publishJobId) {
+      // CAS the publishJobId clear on the (id, status, publishJobId) tuple the
+      // parent write just committed: status = resolvedStatus (PENDING_APPROVAL
+      // for a re-hold), publishJobId still post.publishJobId (the parent CAS
+      // never touched it). If a concurrent writer re-armed the row since the
+      // top-of-handler read — e.g. the brand /approve released this held post to
+      // SCHEDULED under a FRESH publish job — this matches 0 rows and we 409
+      // BEFORE removing the BullMQ job, so we never null out a publishJobId that
+      // now owns a live/scheduled publish (which would strand it unpublishable).
+      const reHoldClearCas = await prisma.scheduledPost.updateMany({
+        where: { id, status: resolvedStatus, publishJobId: post.publishJobId },
+        data: { publishJobId: null },
+      });
+      if (reHoldClearCas.count !== 1) return concurrentPublishConflictResponse();
       try {
         const stale = await postQueue.getJob(post.publishJobId);
         if (stale) await stale.remove();
       } catch {
         /* job may be gone/active — publishJobId mismatch guard aborts it */
       }
-      await prisma.scheduledPost.update({
-        where: { id },
-        data: { publishJobId: null },
-      });
     }
     // Re-holding an approved Ultra post invalidates its dispatched VA warmup
     // reminders — cancel them here too (the other reHold/cancel sites already do
@@ -2184,7 +2176,26 @@ export async function PATCH(req: NextRequest, { params }: Params) {
     const timeUntilScheduled = updated.scheduledAt.getTime() - Date.now();
     const scheduledTimePassed = timeUntilScheduled <= 0;
     const releaseJobId = `post-${id}-${Date.now()}`;
-    // Clear any stale job from the post's pre-hold life before minting a new one.
+    const newScheduledAt = scheduledTimePassed
+      ? new Date(Date.now() + RELEASE_BUFFER_MS)
+      : null;
+    // CAS the fresh publish job (+ buffered time when past-due) onto the
+    // (id, status, publishJobId) tuple the parent write committed: status =
+    // resolvedStatus (SCHEDULED for a release), publishJobId still
+    // post.publishJobId (a held post carries a null/stale id the parent CAS did
+    // not touch). Between that parent write flipping the row to SCHEDULED and
+    // here, a worker could claim and publish it — if it did (status or
+    // publishJobId moved) this matches 0 rows → 409 BEFORE any BullMQ side
+    // effect, so we never re-time or re-job a post that already went live.
+    const releaseCas = await prisma.scheduledPost.updateMany({
+      where: { id, status: resolvedStatus, publishJobId: post.publishJobId },
+      data: {
+        publishJobId: releaseJobId,
+        ...(newScheduledAt ? { scheduledAt: newScheduledAt } : {}),
+      },
+    });
+    if (releaseCas.count !== 1) return concurrentPublishConflictResponse();
+    // Clear any stale job from the post's pre-hold life now that we own the row.
     if (post.publishJobId) {
       try {
         const stale = await postQueue.getJob(post.publishJobId);
@@ -2193,16 +2204,6 @@ export async function PATCH(req: NextRequest, { params }: Params) {
         /* job may be gone/active — publishJobId mismatch guard aborts it */
       }
     }
-    const newScheduledAt = scheduledTimePassed
-      ? new Date(Date.now() + RELEASE_BUFFER_MS)
-      : null;
-    await prisma.scheduledPost.update({
-      where: { id },
-      data: {
-        publishJobId: releaseJobId,
-        ...(newScheduledAt ? { scheduledAt: newScheduledAt } : {}),
-      },
-    });
     try {
       await postQueue.add(
         "publish-post",
@@ -2472,10 +2473,18 @@ export async function DELETE(_req: NextRequest, { params }: Params) {
       targetCount: post._count.targets,
     })
   ) {
-    await prisma.scheduledPost.update({
-      where: { id },
+    // CAS the soft-cancel on the (id, status, publishJobId) tuple read above so a
+    // concurrent publish that flipped this row to PUBLISHED since the read cannot
+    // be clobbered back to CANCELLED. An auto-generated shell has no video and no
+    // targets so it is not itself publishable (PUBLISHED/PARTIALLY_PUBLISHED are
+    // also rejected up top), but this closes the TOCTOU by construction: any
+    // status/job change since the read → 0 rows → 409, never an unconditional
+    // CANCELLED stamp over a live post.
+    const dismissCas = await prisma.scheduledPost.updateMany({
+      where: { id, status: post.status, publishJobId: post.publishJobId },
       data: { status: "CANCELLED" },
     });
+    if (dismissCas.count !== 1) return concurrentPublishConflictResponse();
     publishPostEvent(id, { status: "CANCELLED" });
     return NextResponse.json({ success: true, dismissed: true });
   }

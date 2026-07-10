@@ -45,6 +45,12 @@ const scheduledPostDeleteMock = vi.fn();
 // mirroring how Postgres returns the post-write row.
 let capturedPostRead: Record<string, unknown> | null = null;
 let capturedParentData: Record<string, unknown> = {};
+// Narrow shape of the Prisma-style write arg the mocks below destructure — a
+// row-keyed `where` plus an opaque `data` payload (no `any`).
+interface MockWriteArg {
+  where: { id: string };
+  data: Record<string, unknown>;
+}
 // The retarget now re-reads the parent UNDER a `SELECT … FOR UPDATE` lock and
 // CAS-checks status + publishJobId before the delete+createMany. These two
 // mocks back the in-transaction lock read; defaulted (see beforeEach) to an
@@ -292,7 +298,7 @@ beforeEach(() => {
   // Parent CAS: default to a winning compare-and-set (count 1). Capture the
   // written data so the refetch reflects it. The concurrent-publish rejection
   // paths (count 0) are covered in the patch-parent-cas race suite.
-  scheduledPostUpdateManyMock.mockImplementation(({ data }: any) => {
+  scheduledPostUpdateManyMock.mockImplementation(({ data }: MockWriteArg) => {
     capturedParentData = { ...capturedParentData, ...data };
     return Promise.resolve({ count: 1 });
   });
@@ -301,7 +307,7 @@ beforeEach(() => {
     Promise.resolve({ ...(capturedPostRead ?? SCHEDULED_POST), ...capturedParentData }),
   );
   // Retarget parent write, folded into the FOR UPDATE transaction.
-  scheduledPostTxUpdateMock.mockImplementation(({ where, data }: any) =>
+  scheduledPostTxUpdateMock.mockImplementation(({ where, data }: MockWriteArg) =>
     Promise.resolve({ ...(capturedPostRead ?? SCHEDULED_POST), ...data, id: where.id }),
   );
   scheduledPostDeleteMock.mockResolvedValue(SCHEDULED_POST);

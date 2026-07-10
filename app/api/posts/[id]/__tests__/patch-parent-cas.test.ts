@@ -105,7 +105,7 @@ vi.mock("@/lib/notification-service", () => ({
 }));
 vi.mock("@/lib/alerts/record", () => ({ recordAlert: vi.fn() }));
 
-import { PATCH } from "@/app/api/posts/[id]/route";
+import { PATCH, DELETE } from "@/app/api/posts/[id]/route";
 
 const USER_ID = "user-1";
 const POST_ID = "post-1";
@@ -439,5 +439,119 @@ describe("PATCH /api/posts/[id] — parent write CAS against a concurrent publis
     expect(currentRow.status).toBe("PUBLISHED");
     expect(workerParentClaim(phantomJobId)).toBe(0);
     expect(workerTargetClaim(targetStatusAfterRollup)).toBe(0);
+  });
+
+  it("RE-HOLD clobber: a brand /approve that re-armed the held post under a fresh job between the parent write and the re-hold publishJobId clear is NOT nulled out — 409, the approve's job survives", async () => {
+    // Approval-required reschedule of a FAILED post → the parent write re-holds it
+    // to PENDING_APPROVAL, then the re-hold path clears the stale publishJobId.
+    // Concurrently the brand /approve releases the post to SCHEDULED under a FRESH
+    // job. If that lands between the parent write and the clear, the OLD
+    // unconditional `update({ publishJobId: null })` erases the approve's job,
+    // stranding an approved post unpublishable (the worker can't find its job).
+    currentRow = makeRow({ status: "FAILED", publishJobId: OLD_JOB, campaignId: "cmp-1" });
+    staleRead = { ...currentRow };
+    prismaMock.campaign.findUnique.mockResolvedValue({
+      id: "cmp-1",
+      brandId: "brand-1",
+      requireApproval: true,
+      approvalMode: "ON_SITE",
+      brand: { orgType: "BRAND" },
+    });
+    postNeedsApprovalMock.mockReturnValue(true);
+    // The brand /approve lands exactly when the re-hold flips its targets to
+    // PENDING_APPROVAL: it releases the row to SCHEDULED under a NEWER job.
+    prismaMock.postTarget.updateMany.mockImplementation(
+      (a: { where: Record<string, unknown>; data: { status?: string } }) => {
+        postTargetUpdateManyMock(a);
+        if (a.data?.status === "PENDING_APPROVAL") {
+          currentRow = { ...currentRow, status: "SCHEDULED", publishJobId: NEWER_JOB };
+        }
+        return Promise.resolve({ count: 1 });
+      },
+    );
+
+    const res = await PATCH(makeReq({ scheduledAt: futureIso() }), { params });
+
+    expect(res.status).toBe(409);
+    // The approve's fresh job is intact — the re-hold clear refused to null it.
+    expect(currentRow.publishJobId).toBe(NEWER_JOB);
+    expect(currentRow.status).toBe("SCHEDULED");
+    // Nothing was queued over the released post.
+    expect(postQueueAddMock).not.toHaveBeenCalled();
+  });
+
+  it("RELEASE clobber: a worker that published the just-released post before the release enqueue is NOT re-timed/re-jobbed — 409, no phantom delayed job", async () => {
+    // A HELD (PENDING_APPROVAL) post is moved onto a non-approval campaign, so the
+    // parent write RELEASES it to SCHEDULED; the release path then mints a fresh
+    // job (+buffered time). Concurrently a worker claims the now-SCHEDULED row and
+    // publishes it. If that lands before the release CAS, the OLD unconditional
+    // update stamps a future scheduledAt + new job onto a PUBLISHED post — a
+    // phantom delayed job over a live post. The CAS must refuse (409).
+    currentRow = makeRow({ status: "PENDING_APPROVAL", publishJobId: OLD_JOB, campaignId: "cmp-old" });
+    staleRead = { ...currentRow };
+    prismaMock.campaign.findFirst.mockResolvedValue({ id: "cmp-new" });
+    prismaMock.campaign.findUnique.mockResolvedValue({
+      id: "cmp-new",
+      brandId: "brand-1",
+      requireApproval: false,
+      approvalMode: "ON_SITE",
+      brand: { orgType: "BRAND" },
+    });
+    postNeedsApprovalMock.mockReturnValue(false);
+    // The worker publishes exactly when the release flips its held targets to
+    // SCHEDULED: the row rolls up to PUBLISHED under a NEWER job.
+    prismaMock.postTarget.updateMany.mockImplementation(
+      (a: { where: Record<string, unknown>; data: { status?: string } }) => {
+        postTargetUpdateManyMock(a);
+        if (a.data?.status === "SCHEDULED") {
+          currentRow = {
+            ...currentRow,
+            status: "PUBLISHED",
+            publishJobId: NEWER_JOB,
+            creativePhase: "POSTED",
+          };
+        }
+        return Promise.resolve({ count: 1 });
+      },
+    );
+
+    const res = await PATCH(makeReq({ campaignId: "cmp-new" }), { params });
+
+    expect(res.status).toBe(409);
+    // The published row keeps its own job and is not re-timed to the future.
+    expect(currentRow.status).toBe("PUBLISHED");
+    expect(currentRow.publishJobId).toBe(NEWER_JOB);
+    // No delayed publish job leaked over the live post.
+    expect(postQueueAddMock).not.toHaveBeenCalled();
+  });
+
+  it("DELETE dismiss clobber: an auto-shell that a concurrent publish flipped to PUBLISHED between the read and the soft-cancel is NOT clobbered to CANCELLED — 409", async () => {
+    // DELETE soft-cancels an empty auto-generated planner shell. A shell has no
+    // video and no targets so it is not itself publishable, but a TOCTOU (video +
+    // targets attached, then published, between the read and the write) would let
+    // the OLD unconditional update stamp CANCELLED over a PUBLISHED row — strictly
+    // worse than the bug this PR fixes. The CAS refuses (409).
+    prismaMock.scheduledPost.findFirst.mockResolvedValueOnce({
+      id: POST_ID,
+      userId: USER_ID,
+      status: "SCHEDULED",
+      publishJobId: null,
+      videoId: null,
+      creativePhase: "NOT_STARTED",
+      description: "",
+      video: null,
+      engagementSessions: [],
+      _count: { targets: 0 },
+    });
+    // By the time the soft-cancel writes, the row is live (PUBLISHED under a job).
+    currentRow = makeRow({ status: "PUBLISHED", publishJobId: NEWER_JOB, creativePhase: "POSTED" });
+
+    const req = new NextRequest(`http://localhost/api/posts/${POST_ID}`, { method: "DELETE" });
+    const res = await DELETE(req, { params });
+
+    expect(res.status).toBe(409);
+    // The live row was NOT clobbered back to CANCELLED.
+    expect(currentRow.status).toBe("PUBLISHED");
+    expect(currentRow.publishJobId).toBe(NEWER_JOB);
   });
 });
