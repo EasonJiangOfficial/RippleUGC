@@ -187,27 +187,68 @@ describe("middleware — VA session blanket vs. calendar-feed exemption", () => 
     expect(res.status).toBe(401);
   });
 
-  it("does NOT weaken the impersonation mutation guard for the feed path (non-GET still blocked when session-less)", async () => {
-    // A POST to the feed path is not a real flow, but proves the exemption did
-    // not disable the always-on non-GET checks that precede the VA blanket.
+  it("session-less POST to the feed path is BLOCKED 401 by the VA blanket — the exemption is GET-only", async () => {
+    // The public-feed exemption is GET-only: middleware.ts:99 gates it on
+    // `req.method === "GET"`. A session-less POST therefore does NOT match the
+    // exemption (`isPublicCalendarFeed` is false), so it stays behind the VA
+    // blanket and, with no session token, is rejected 401
+    // (middleware.ts:310 → :314). The route only exports GET; this proves the
+    // middleware opens no non-GET hole for the feed path.
     mockGetToken.mockResolvedValue(null);
     const token = signCalendarToken("va-1");
-    // No impersonation cookie → the mutation guard passes; a session-less POST
-    // to /api/va/calendar/* is exempt from the VA blanket, so it passes too.
-    // (Documents that the exemption is method-agnostic at the blanket layer;
-    // the ROUTE itself only exports GET.)
+    // No impersonation cookie → the always-on mutation guard passes, so the
+    // request reaches the VA blanket and is refused THERE (401), not earlier.
     const res = await middleware(req(`/api/va/calendar/${token}`, "POST"));
-    expect(res.status).toBe(200);
+    expect(res.status).toBe(401);
   });
 
-  it("a LOGGED-IN VA hitting the feed path in-browser is currently 403'd (documented behavior)", async () => {
-    // The exemption removed the feed from the VA's OWN surface, so a session
-    // that IS a VA gets bounced (403 for API). Harmless for the real flow
-    // (calendar apps are session-less), but see suspected-bug note.
+  it("a LOGGED-IN VA hitting the feed path passes the blanket; the route self-authorizes by token", async () => {
+    // The exemption is deliberately session-agnostic for the EXACT GET feed
+    // path: a session that IS a VA opening the URL in-browser is let through the
+    // VA blanket exactly like a session-less calendar client, because
+    // middleware.ts:295 `isVa && !isPublicCalendarFeed` is `true && !true` =
+    // false. The route then does its OWN HMAC-token auth — there is no bug.
     mockGetToken.mockResolvedValue({ role: "CREATOR", teamMemberships: [{ role: "VA" }] });
     const token = signCalendarToken("va-1");
     const res = await middleware(req(`/api/va/calendar/${token}`));
-    expect(res.status).toBe(403);
+    expect(res.status).toBe(200);
+  });
+
+  it("a FORGED-token GET is passed by the middleware but 404'd by the route — the exemption is token-blind; the route is the guard", async () => {
+    // The middleware exemption matches on path SHAPE (single segment) + GET
+    // only — it cannot verify the HMAC, so it lets ANY token-shaped GET through
+    // (middleware.ts:98-99). Authorization is the ROUTE's job: a forged token
+    // verifies to null → 404 and the ICS builder is never reached. This proves
+    // the pass-through is NOT itself an authorization: the exemption does not
+    // short-circuit a bad token to a served 200.
+    mockGetToken.mockResolvedValue(null); // calendar clients send no session
+    const good = signCalendarToken("va-1");
+    const [body] = good.split(".");
+    const forged = `${body}.${"A".repeat(43)}`; // valid shape, wrong signature
+
+    // Middleware: token-blind pass-through (NextResponse.next), never 401/403.
+    const mwRes = await middleware(req(`/api/va/calendar/${forged}`));
+    expect(mwRes.status).toBe(200);
+    expect(mwRes.status).not.toBe(401);
+    expect(mwRes.status).not.toBe(403);
+
+    // Route: the real guard rejects the forged token — 404, builder untouched.
+    mockBuildIcs.mockResolvedValue("BEGIN:VCALENDAR\r\nEND:VCALENDAR\r\n");
+    const routeRes = await callFeed(forged);
+    expect(routeRes.status).toBe(404);
+    expect(mockBuildIcs).not.toHaveBeenCalled();
+  });
+
+  it("a SUB-PATH GET /api/va/calendar/<token>/extra does NOT match the single-segment exemption and stays gated (401)", async () => {
+    // The exemption regex is single-segment (`[^/]+$`, middleware.ts:99): an
+    // extra path segment does not match, so `isPublicCalendarFeed` is false and
+    // the request falls under the VA blanket. Session-less → 401
+    // (middleware.ts:310 → :314). Guards against a broadened/`startsWith`
+    // exemption that would leak calendar sub-paths past the role gate.
+    mockGetToken.mockResolvedValue(null);
+    const token = signCalendarToken("va-1");
+    const res = await middleware(req(`/api/va/calendar/${token}/extra`));
+    expect(res.status).toBe(401);
   });
 });
 
