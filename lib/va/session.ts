@@ -18,8 +18,24 @@ export const VA_TEAM_ROLE = "VA" as const;
 /** The VA workspace landing route. */
 export const VA_HOME = "/va" as const;
 
-/** Hard cap on creators a single VA manages (enforced at assignment time). */
+/**
+ * DEFAULT cap on creators a single VA manages, and the fallback when a VA has no
+ * VaProfile row. The effective cap is now per-VA (VaProfile.maxCreators) —
+ * resolve it with `resolveVaMaxCreators`, which falls back to this constant.
+ */
 export const VA_MAX_CREATORS = 3;
+
+/**
+ * The effective per-VA creator cap: the VA's own `VaProfile.maxCreators` when a
+ * profile row exists, else the default `VA_MAX_CREATORS`. Pure + client-safe —
+ * every server capacity gate loads the profile INSIDE its transaction and passes
+ * it here, so the cap compared against the in-tx count is always the VA's own.
+ */
+export function resolveVaMaxCreators(
+  profile: { maxCreators: number } | null | undefined,
+): number {
+  return profile?.maxCreators ?? VA_MAX_CREATORS;
+}
 
 /** Minimal membership-claim shape carried on the session/JWT. */
 export interface VaMembershipClaim {

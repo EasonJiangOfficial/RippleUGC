@@ -23,7 +23,7 @@ import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { requireBrandSession } from "@/lib/brand-auth";
 import { requireTeamInviteManager } from "@/lib/team/invite-link-http";
-import { VA_ROLE, VA_MAX_CREATORS } from "@/lib/va/auth";
+import { VA_ROLE, VA_MAX_CREATORS, resolveVaMaxCreators } from "@/lib/va/auth";
 
 /** GET — the org's VAs, assignable creators, and existing VA↔creator links. */
 export async function GET() {
@@ -139,12 +139,19 @@ export async function POST(req: NextRequest) {
           );
         }
 
-        // Cap: a VA manages at most VA_MAX_CREATORS.
+        // Cap: a VA manages at most their configurable maxCreators (VaProfile),
+        // falling back to the default when no profile row exists. Loaded IN-TX
+        // with the count so a concurrent assign can't exceed the cap.
+        const vaProfile = await tx.vaProfile.findUnique({
+          where: { vaUserId },
+          select: { maxCreators: true },
+        });
+        const cap = resolveVaMaxCreators(vaProfile);
         const count = await tx.vaAssignment.count({ where: { vaUserId } });
-        if (count >= VA_MAX_CREATORS) {
+        if (count >= cap) {
           throw new AssignError(
             409,
-            `A VA can manage at most ${VA_MAX_CREATORS} creators`,
+            `A VA can manage at most ${cap} creators`,
           );
         }
 

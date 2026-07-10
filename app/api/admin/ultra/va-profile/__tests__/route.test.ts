@@ -30,7 +30,9 @@ vi.mock("@/lib/admin-auth", () => ({
 // ── prisma (shared by the route + real va-capacity + real schedule-context) ──
 const vaProfileFindUniqueMock = vi.hoisted(() => vi.fn());
 const vaProfileUpsertMock = vi.hoisted(() => vi.fn());
+const vaProfileUpdateMock = vi.hoisted(() => vi.fn());
 const vaAssignmentFindManyMock = vi.hoisted(() => vi.fn());
+const vaAssignmentCountMock = vi.hoisted(() => vi.fn());
 const campaignFindManyMock = vi.hoisted(() => vi.fn());
 const brandTeamFindFirstMock = vi.hoisted(() => vi.fn());
 const transactionMock = vi.hoisted(() => vi.fn());
@@ -40,15 +42,19 @@ vi.mock("@/lib/prisma", () => ({
     vaProfile: {
       findUnique: (...a: unknown[]) => vaProfileFindUniqueMock(...a),
       upsert: (...a: unknown[]) => vaProfileUpsertMock(...a),
+      update: (...a: unknown[]) => vaProfileUpdateMock(...a),
     },
-    vaAssignment: { findMany: (...a: unknown[]) => vaAssignmentFindManyMock(...a) },
+    vaAssignment: {
+      findMany: (...a: unknown[]) => vaAssignmentFindManyMock(...a),
+      count: (...a: unknown[]) => vaAssignmentCountMock(...a),
+    },
     campaign: { findMany: (...a: unknown[]) => campaignFindManyMock(...a) },
     brandTeamMember: { findFirst: (...a: unknown[]) => brandTeamFindFirstMock(...a) },
     $transaction: (...a: unknown[]) => transactionMock(...a),
   },
 }));
 
-import { GET, PUT } from "../route";
+import { GET, PUT, PATCH } from "../route";
 import { buildShiftProfile } from "@/lib/ultra/schedule-context";
 
 const ADMIN_OK = { userId: "admin-1", error: null };
@@ -378,6 +384,130 @@ describe("GET — returns profile + a live capacity report", () => {
     expect(body.capacity.requiredMinutes).toBe(600);
     expect(body.capacity.timeFeasible).toBe(false);
     expect(body.capacity.ok).toBe(false);
+  });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// PATCH — the per-VA creator cap (maxCreators). Admin-only; the lower-below-count
+// guard must never orphan assignments; the count is read INSIDE the tx.
+// ─────────────────────────────────────────────────────────────────────────────
+function patchReq(body: unknown): NextRequest {
+  return new NextRequest("http://localhost/api/admin/ultra/va-profile", {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: typeof body === "string" ? body : JSON.stringify(body),
+  });
+}
+
+/** Wire the tx client the PATCH handler runs its cap update inside. */
+function wirePatchTx() {
+  transactionMock.mockImplementation((fn: any) =>
+    fn({
+      brandTeamMember: { findFirst: (...a: unknown[]) => brandTeamFindFirstMock(...a) },
+      vaProfile: {
+        findUnique: (...a: unknown[]) => vaProfileFindUniqueMock(...a),
+        update: (...a: unknown[]) => vaProfileUpdateMock(...a),
+      },
+      vaAssignment: { count: (...a: unknown[]) => vaAssignmentCountMock(...a) },
+    }),
+  );
+}
+
+describe("PATCH — per-VA creator cap (maxCreators)", () => {
+  beforeEach(() => {
+    // VA seat with an existing profile holding 2 assignments by default.
+    brandTeamFindFirstMock.mockResolvedValue({ id: "seat-1" });
+    vaProfileFindUniqueMock.mockResolvedValue({ id: "prof-1" });
+    vaAssignmentCountMock.mockResolvedValue(2);
+    vaProfileUpdateMock.mockResolvedValue({ maxCreators: 5 });
+    wirePatchTx();
+  });
+
+  it("raises the cap and persists inside a Serializable tx", async () => {
+    const res = await PATCH(patchReq({ vaUserId: "va-1", maxCreators: 5 }));
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body).toEqual({ ok: true, maxCreators: 5 });
+    expect(vaProfileUpdateMock).toHaveBeenCalledWith({
+      where: { vaUserId: "va-1" },
+      data: { maxCreators: 5 },
+      select: { maxCreators: true },
+    });
+    // The gating count was read from the tx client (Serializable) — closes the
+    // race with a concurrent assignment slipping the VA over the new cap.
+    expect(vaAssignmentCountMock).toHaveBeenCalledWith({ where: { vaUserId: "va-1" } });
+    expect(transactionMock.mock.calls[0][1]).toEqual({
+      isolationLevel: Prisma.TransactionIsolationLevel.Serializable,
+    });
+  });
+
+  it("409s (no write) when lowering the cap below the current assignment count", async () => {
+    vaAssignmentCountMock.mockResolvedValue(3); // VA already holds 3
+    const res = await PATCH(patchReq({ vaUserId: "va-1", maxCreators: 2 }));
+    expect(res.status).toBe(409);
+    const body = await res.json();
+    expect(body.error).toMatch(/currently manages 3 creators/i);
+    expect(body.error).toMatch(/reassign 1/i);
+    expect(vaProfileUpdateMock).not.toHaveBeenCalled();
+  });
+
+  it("allows lowering the cap DOWN TO the exact current count (boundary)", async () => {
+    vaAssignmentCountMock.mockResolvedValue(3);
+    vaProfileUpdateMock.mockResolvedValue({ maxCreators: 3 });
+    const res = await PATCH(patchReq({ vaUserId: "va-1", maxCreators: 3 }));
+    expect(res.status).toBe(200);
+    expect(vaProfileUpdateMock).toHaveBeenCalled();
+  });
+
+  it("404s when the VA has no profile row yet (shift must be set first — no silent default shift)", async () => {
+    vaProfileFindUniqueMock.mockResolvedValue(null);
+    const res = await PATCH(patchReq({ vaUserId: "va-1", maxCreators: 5 }));
+    expect(res.status).toBe(404);
+    const body = await res.json();
+    expect(body.error).toMatch(/set this VA's shift/i);
+    expect(vaProfileUpdateMock).not.toHaveBeenCalled();
+  });
+
+  it("404s when the target is not a VA staff seat", async () => {
+    brandTeamFindFirstMock.mockResolvedValue(null);
+    const res = await PATCH(patchReq({ vaUserId: "not-a-va", maxCreators: 5 }));
+    expect(res.status).toBe(404);
+    const body = await res.json();
+    expect(body.error).toBe("VA not found");
+    expect(vaProfileUpdateMock).not.toHaveBeenCalled();
+  });
+
+  it("403s a non-admin BEFORE reading the body or writing", async () => {
+    requireAdminMock.mockResolvedValue({ userId: null, error: NextResponse403() });
+    const res = await PATCH(patchReq({ vaUserId: "va-1", maxCreators: 5 }));
+    expect(res.status).toBe(403);
+    expect(transactionMock).not.toHaveBeenCalled();
+    expect(vaProfileUpdateMock).not.toHaveBeenCalled();
+  });
+
+  it("rejects 0 / -1 / 11 / 3.5 with 400 and NEVER writes (zod int 1..10)", async () => {
+    for (const bad of [0, -1, 11, 3.5]) {
+      vi.clearAllMocks();
+      requireAdminMock.mockResolvedValue(ADMIN_OK);
+      wirePatchTx();
+      const res = await PATCH(patchReq({ vaUserId: "va-1", maxCreators: bad }));
+      expect(res.status).toBe(400);
+      expect(transactionMock).not.toHaveBeenCalled();
+      expect(vaProfileUpdateMock).not.toHaveBeenCalled();
+    }
+  });
+
+  it('rejects a STRING "3" (not a number) with 400', async () => {
+    const res = await PATCH(patchReq({ vaUserId: "va-1", maxCreators: "3" }));
+    expect(res.status).toBe(400);
+    expect(transactionMock).not.toHaveBeenCalled();
+    expect(vaProfileUpdateMock).not.toHaveBeenCalled();
+  });
+
+  it("rejects a non-JSON body with 400", async () => {
+    const res = await PATCH(patchReq("this is not json{{{"));
+    expect(res.status).toBe(400);
+    expect(vaProfileUpdateMock).not.toHaveBeenCalled();
   });
 });
 

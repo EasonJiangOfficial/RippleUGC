@@ -3776,6 +3776,11 @@ model VaProfile {
   vaUser       User     @relation(fields: [vaUserId], references: [id], onDelete: Cascade)
   timezone     String   @default("America/Los_Angeles")
   workingHours Json?
+  // Per-VA creator capacity — the max creators this VA may be assigned. Defaults
+  // to 3 (the former hard-coded VA_MAX_CREATORS constant); admin-configurable.
+  // The fallback when a VA has no VaProfile row is still VA_MAX_CREATORS (see
+  // resolveVaMaxCreators in lib/va/session.ts).
+  maxCreators  Int      @default(3)
   createdAt    DateTime @default(now())
   updatedAt    DateTime @updatedAt
 }

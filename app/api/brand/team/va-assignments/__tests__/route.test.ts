@@ -16,6 +16,7 @@ const mocks = vi.hoisted(() => ({
       create: vi.fn(),
       delete: vi.fn(),
     },
+    vaProfile: { findUnique: vi.fn() },
     $transaction: vi.fn(),
   },
 }));
@@ -81,6 +82,7 @@ beforeEach(() => {
   mocks.prisma.vaAssignment.findUnique.mockResolvedValue(null);
   mocks.prisma.vaAssignment.count.mockResolvedValue(0);
   mocks.prisma.vaAssignment.create.mockResolvedValue({ id: "va-a-1" });
+  mocks.prisma.vaProfile.findUnique.mockResolvedValue(null); // default cap 3
 });
 
 describe("GET /api/brand/team/va-assignments", () => {
@@ -127,5 +129,29 @@ describe("POST /api/brand/team/va-assignments", () => {
     );
     expect(res.status).toBe(403);
     expect(mocks.prisma.$transaction).not.toHaveBeenCalled();
+  });
+
+  it("409s at the DEFAULT cap of 3 (no profile row) without creating", async () => {
+    mocks.prisma.vaAssignment.count.mockResolvedValue(3);
+    const res = await POST(postReq({ vaUserId: "va-1", creatorUserId: "cr-1" }));
+    expect(res.status).toBe(409);
+    const body = await res.json();
+    expect(body.error).toBe("A VA can manage at most 3 creators");
+    expect(mocks.prisma.vaAssignment.create).not.toHaveBeenCalled();
+  });
+
+  it("honors a RAISED per-VA cap (maxCreators=5): a 5th assignment is admitted", async () => {
+    mocks.prisma.vaProfile.findUnique.mockResolvedValue({ maxCreators: 5 });
+    mocks.prisma.vaAssignment.count.mockResolvedValue(4);
+    const res = await POST(postReq({ vaUserId: "va-1", creatorUserId: "cr-1" }));
+    expect(res.status).toBe(200);
+    expect(mocks.prisma.vaAssignment.create).toHaveBeenCalledWith({
+      data: { vaUserId: "va-1", creatorUserId: "cr-1" },
+    });
+    // The cap was read from the VA's profile INSIDE the tx.
+    expect(mocks.prisma.vaProfile.findUnique).toHaveBeenCalledWith({
+      where: { vaUserId: "va-1" },
+      select: { maxCreators: true },
+    });
   });
 });

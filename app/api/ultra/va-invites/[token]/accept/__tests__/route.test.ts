@@ -6,6 +6,7 @@ const mockRequireSession = vi.hoisted(() => vi.fn());
 const mockTx = vi.hoisted(() => ({
   vaInvite: { findUnique: vi.fn(), updateMany: vi.fn() },
   vaAssignment: { findUnique: vi.fn(), count: vi.fn(), create: vi.fn() },
+  vaProfile: { findUnique: vi.fn() },
   user: { findUnique: vi.fn() },
   brandTeamMember: { findFirst: vi.fn() },
 }));
@@ -74,6 +75,8 @@ beforeEach(() => {
   );
   mockTx.vaAssignment.findUnique.mockResolvedValue(null);
   mockTx.vaAssignment.count.mockResolvedValue(0);
+  // Default: no profile row → resolveVaMaxCreators(null) === default cap (3).
+  mockTx.vaProfile.findUnique.mockResolvedValue(null);
   mockTx.brandTeamMember.findFirst.mockResolvedValue(null);
   mockTx.vaInvite.updateMany.mockResolvedValue({ count: 1 });
   mockTx.user.findUnique.mockResolvedValue({ brandName: "Acme", name: "Acme", orgType: "BRAND" });
@@ -321,6 +324,37 @@ describe("POST /api/ultra/va-invites/[token]/accept", () => {
     const res = await accept();
     expect(res.status).toBe(409);
     expect(mockTx.vaAssignment.create).not.toHaveBeenCalled();
+    expect(mockTx.vaInvite.updateMany).not.toHaveBeenCalled();
+    expect(mockAttach).not.toHaveBeenCalled();
+  });
+
+  it("honors a RAISED per-VA cap: a VA with maxCreators=5 holding 4 can still accept (not the constant 3)", async () => {
+    // Under the old hard-coded cap of 3 this would 409 at count 4 — the raised
+    // per-VA maxCreators must let it through and consume the invite.
+    mockTx.vaProfile.findUnique.mockResolvedValue({ maxCreators: 5 });
+    mockTx.vaAssignment.count.mockResolvedValue(4);
+    const res = await accept();
+    expect(res.status).toBe(200);
+    expect(mockTx.vaAssignment.create).toHaveBeenCalledWith({
+      data: { vaUserId: "va-1", creatorUserId: "creator-1" },
+    });
+    expect(mockTx.vaInvite.updateMany).toHaveBeenCalledTimes(1);
+    // The cap check read the VA's OWN profile inside the tx.
+    expect(mockTx.vaProfile.findUnique).toHaveBeenCalledWith({
+      where: { vaUserId: "va-1" },
+      select: { maxCreators: true },
+    });
+  });
+
+  it("enforces a LOWERED per-VA cap: a VA at maxCreators=2 holding 2 is 409'd and the invite is NOT consumed", async () => {
+    mockTx.vaProfile.findUnique.mockResolvedValue({ maxCreators: 2 });
+    mockTx.vaAssignment.count.mockResolvedValue(2);
+    const res = await accept();
+    expect(res.status).toBe(409);
+    const body = await res.json();
+    expect(body.error).toBe("A VA can manage at most 2 creators");
+    expect(mockTx.vaAssignment.create).not.toHaveBeenCalled();
+    // 409-before-consume: the invite stays retryable.
     expect(mockTx.vaInvite.updateMany).not.toHaveBeenCalled();
     expect(mockAttach).not.toHaveBeenCalled();
   });
