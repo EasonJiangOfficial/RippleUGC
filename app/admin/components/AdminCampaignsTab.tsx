@@ -150,6 +150,22 @@ export default function AdminCampaignsTab() {
   const [groupingKey, setGroupingKey] = useState<string | null>(null);
   const [groupMsg, setGroupMsg] = useState<string | null>(null);
 
+  // Arbitrary multi-select (owner 2026-07-10: "combine whatever campaigns I
+  // want... even if they don't have the same name"). Independent of the
+  // fuzzy-cluster preview above — any row, any name, can be checked here.
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+  const [selectMasterName, setSelectMasterName] = useState("");
+  // Default CHECKED — the owner explicitly wants replace-with-master-name.
+  const [selectRename, setSelectRename] = useState(true);
+  const [selectGrouping, setSelectGrouping] = useState(false);
+  // Separate from groupMsg (the fuzzy-cluster flow's message): that message
+  // lives INSIDE the "clusters.length > 0" block, so it disappears once the
+  // grouped rows leave the ungrouped list. This flow clears selectedIds on
+  // success, which would hide a message nested in the same toolbar — keep
+  // this one in its own always-rendered slot instead.
+  const [selectGroupMsg, setSelectGroupMsg] = useState<string | null>(null);
+  const prevSelectedSize = useRef(0);
+
   // Editor
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [editor, setEditor] = useState<EditorState | null>(null);
@@ -465,6 +481,71 @@ export default function AdminCampaignsTab() {
     },
     [groupBrandId, groupColor, groupingKey, load],
   );
+
+  // Default the master-name input to the FIRST row selected (chronologically
+  // — not re-derived on every later selection, so typing a custom name and
+  // then adding a second row doesn't clobber it).
+  useEffect(() => {
+    if (prevSelectedSize.current === 0 && selectedIds.size > 0) {
+      const first = ungrouped.find((r) => selectedIds.has(r.id));
+      setSelectMasterName(first?.name ?? "");
+    }
+    if (selectedIds.size === 0) {
+      setSelectMasterName("");
+    }
+    prevSelectedSize.current = selectedIds.size;
+  }, [selectedIds, ungrouped]);
+
+  const toggleSelected = useCallback((id: string) => {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) {
+        next.delete(id);
+      } else {
+        next.add(id);
+      }
+      return next;
+    });
+  }, []);
+
+  const handleGroupSelected = useCallback(async () => {
+    const ids = Array.from(selectedIds);
+    const name = selectMasterName.trim();
+    if (ids.length === 0 || !name || selectGrouping) return;
+    setSelectGrouping(true);
+    setSelectGroupMsg(null);
+    try {
+      const res = await fetch("/api/admin/campaigns/group", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          campaignIds: ids,
+          brandId: groupBrandId || null,
+          masterName: name,
+          color: groupColor,
+          renameReplicas: selectRename,
+        }),
+      });
+      const body = (await res.json().catch(() => null)) as
+        | { error?: unknown; grouped?: number; renamed?: number }
+        | null;
+      if (!res.ok) {
+        throw new Error(
+          typeof body?.error === "string" ? body.error : "Grouping failed",
+        );
+      }
+      const renamedNote = selectRename && body?.renamed ? ` (${body.renamed} renamed)` : "";
+      setSelectGroupMsg(
+        `Grouped ${body?.grouped ?? ids.length} campaigns into one master.${renamedNote}`,
+      );
+      setSelectedIds(new Set());
+      await load();
+    } catch (err) {
+      setSelectGroupMsg(err instanceof Error ? err.message : "Grouping failed");
+    } finally {
+      setSelectGrouping(false);
+    }
+  }, [selectedIds, selectMasterName, selectRename, groupBrandId, groupColor, selectGrouping, load]);
 
   // Cluster the ungrouped manual campaigns by NAME SIMILARITY (shared
   // token-overlap scorer — catches spacing/punctuation/small-word variants,
@@ -995,10 +1076,80 @@ export default function AdminCampaignsTab() {
           Ungrouped creator campaigns ({ungrouped.length})
         </h2>
         <p className="text-xs text-themed-dim mb-4">
-          Optional: merge creator-made campaigns that share a name into one master.
-          To launch a new joinable campaign from scratch, use &ldquo;Create open
-          campaign&rdquo; above — grouping is not required.
+          Optional: merge creator-made campaigns that share a name into one master, or
+          check any rows below — same name or not — and group them yourself. To launch
+          a new joinable campaign from scratch, use &ldquo;Create open campaign&rdquo;
+          above — grouping is not required.
         </p>
+        {selectedIds.size > 0 && (
+          <div className="mb-4 space-y-2 rounded-lg border border-blue-500/40 bg-blue-500/5 p-3">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-xs font-medium text-themed">
+                {selectedIds.size} selected
+              </span>
+              <input
+                value={selectMasterName}
+                onChange={(e) => setSelectMasterName(e.target.value)}
+                placeholder="Master name"
+                aria-label="Master name"
+                className="min-w-[160px] flex-1 rounded-lg border border-themed bg-transparent px-2 py-1 text-xs text-themed focus:outline-none focus:ring-2 focus:ring-blue-600/40"
+              />
+              <select
+                value={groupBrandId}
+                onChange={(e) => setGroupBrandId(e.target.value)}
+                aria-label="Group under brand"
+                className="rounded-lg border border-themed bg-transparent px-2 py-1 text-xs text-themed focus:outline-none focus:ring-2 focus:ring-blue-600/40"
+              >
+                <option value="">Standalone (no brand)</option>
+                {brands.map((b) => (
+                  <option key={b.id} value={b.id}>
+                    {b.label}
+                  </option>
+                ))}
+              </select>
+              <input
+                type="color"
+                value={groupColor}
+                onChange={(e) => setGroupColor(e.target.value)}
+                aria-label="Master campaign color"
+                className="h-6 w-8 cursor-pointer rounded border border-themed bg-transparent p-0.5"
+              />
+              <button
+                onClick={() => void handleGroupSelected()}
+                disabled={selectGrouping || !selectMasterName.trim()}
+                className="ml-auto px-2.5 py-1 rounded-lg bg-blue-600 text-white text-[11px] font-medium disabled:opacity-40 hover:bg-blue-500 transition-colors"
+              >
+                {selectGrouping ? "Grouping…" : `Group ${selectedIds.size} selected`}
+              </button>
+              <button
+                type="button"
+                onClick={() => setSelectedIds(new Set())}
+                className="text-[11px] text-themed-dim hover:text-themed transition-colors"
+              >
+                Clear
+              </button>
+            </div>
+            <label className="inline-flex items-center gap-2 text-xs text-themed cursor-pointer">
+              <input
+                type="checkbox"
+                checked={selectRename}
+                onChange={(e) => setSelectRename(e.target.checked)}
+                className="rounded border-themed"
+              />
+              Rename creators&apos; campaigns to the master name
+            </label>
+          </div>
+        )}
+        {/* Rendered OUTSIDE the selectedIds>0 block: handleGroupSelected
+            clears the selection on success, which would otherwise hide this
+            message the instant it appears. */}
+        {selectGroupMsg && (
+          <p
+            className={`mb-4 text-xs ${selectGroupMsg.startsWith("Grouped") ? "text-emerald-500" : "text-red-500"}`}
+          >
+            {selectGroupMsg}
+          </p>
+        )}
         {clusters.length > 0 && (
           <div className="mb-4 space-y-2">
             <div className="flex flex-wrap items-center gap-2">
@@ -1069,6 +1220,13 @@ export default function AdminCampaignsTab() {
         <div className="max-h-64 overflow-y-auto space-y-1">
           {ungrouped.map((c) => (
             <div key={c.id} className="flex items-center gap-3 px-2 py-1.5 rounded-lg text-sm">
+              <input
+                type="checkbox"
+                checked={selectedIds.has(c.id)}
+                onChange={() => toggleSelected(c.id)}
+                aria-label={`Select ${c.name}`}
+                className="rounded border-themed"
+              />
               <span className="w-2.5 h-2.5 rounded-full shrink-0" style={{ backgroundColor: c.color }} />
               <span className="text-themed truncate">{c.name}</span>
               <span className="text-xs text-themed-dim truncate">{c.owner.label}</span>
