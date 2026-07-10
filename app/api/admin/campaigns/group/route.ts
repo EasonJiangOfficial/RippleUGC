@@ -2,18 +2,24 @@
  * POST /api/admin/campaigns/group — fuzzy-merge grouping (Phase 1b; plan:
  * docs/plans/admin-campaigns-and-join.md).
  *
- * Turns N creator-made MANUAL campaigns (same/similar names) into one brand
- * master group. RE-POINT, never copy: each creator's campaign row keeps its
- * id, name, posts, accounts, and metrics — only `brandId` +
- * `masterCampaignId` are written (plus an OPT-IN pay copy). Body:
+ * Turns N creator-made MANUAL campaigns — regardless of name; the admin can
+ * combine ANY selection, not just same/similar-name clusters — into one
+ * brand master group. RE-POINT, never copy: each creator's campaign row
+ * keeps its id, posts, accounts, and metrics — only `brandId` +
+ * `masterCampaignId` are written (plus an OPT-IN pay copy and an OPT-IN
+ * rename). Body:
  *
  *   {
  *     campaignIds: string[],      // manual campaigns to group (≥1)
  *     brandId: string,            // existing brand org to group under
  *     masterName?: string,        // master campaign name (default: first campaign's)
  *     nicheId?: string,           // set on the master (creators inherit via stamp)
- *     copyPay?: boolean           // default FALSE — a fresh master has blank pay
- *   }                             //   and copying would wipe creators' settings
+ *     copyPay?: boolean,          // default FALSE — a fresh master has blank pay
+ *                                 //   and copying would wipe creators' settings
+ *     renameReplicas?: boolean    // default FALSE — when true, each grouped
+ *   }                             //   row's `name` is overwritten with the
+ *                                 //   resolved master name (owner 2026-07-10:
+ *                                 //   "replace it with the master group name")
  *
  * Per grouped creator (after the tx): BrandMembership upsert +
  * syncBrandInspirationForCreator (instant mutual inspiration — the daily
@@ -44,6 +50,10 @@ const schema = z
       .regex(/^#[0-9a-fA-F]{6}$/, "Must be a valid hex color")
       .optional(),
     copyPay: z.boolean().optional(),
+    // Opt-in: overwrite each grouped row's own `name` with the resolved
+    // master name. Default false preserves the pre-existing rename-nothing
+    // behavior for the fuzzy-cluster flow.
+    renameReplicas: z.boolean().optional(),
   })
   .strict();
 
@@ -64,7 +74,8 @@ export async function POST(req: NextRequest) {
       { status: 400 },
     );
   }
-  const { campaignIds, brandId, masterName, nicheId, color, copyPay } = parsed.data;
+  const { campaignIds, brandId, masterName, nicheId, color, copyPay, renameReplicas } =
+    parsed.data;
 
   if (brandId) {
     const brand = await prisma.user.findFirst({
@@ -142,6 +153,10 @@ export async function POST(req: NextRequest) {
   // owns another active campaign with the master's exact name would make any
   // later master-rename propagation collide with the (userId, name) partial
   // unique — and that per-replica failure is swallowed. Reject up front.
+  // This check is UNCONDITIONAL (runs whether or not renameReplicas is set):
+  // it's cheap, and gating it on renameReplicas would let a same-name
+  // collision slip through on a request that happens not to opt into the
+  // rename yet — masterName is still resolved and meaningful either way.
   const nameCollisions = await prisma.campaign.findMany({
     where: {
       name,
@@ -274,6 +289,12 @@ export async function POST(req: NextRequest) {
           data: {
             brandId: brandId ?? null,
             masterCampaignId: master!.id,
+            // Opt-in: replace the creator's own campaign name with the
+            // resolved master name (owner 2026-07-10 — grouping dissimilar
+            // names is expected; "just replace it with the master group
+            // name"). The name-collision precheck above already guarantees
+            // no other active campaign for these owners holds this name.
+            ...(renameReplicas ? { name } : {}),
             // Full mirror of the master's pay lane (JsonNull CLEARS a bonus
             // lane the master doesn't use — `?? undefined` would wrongly keep
             // the creator's old values on a copy the admin opted into).
@@ -331,8 +352,18 @@ export async function POST(req: NextRequest) {
     );
   }
 
+  // Backward-compatible response shape: `renamed` is additive (existing
+  // callers reading masterId/grouped are unaffected). Computed from the
+  // pre-tx snapshot — a row only counts as renamed if its ORIGINAL name
+  // differed from the resolved master name (renaming a row that already
+  // matched is a no-op, not a rename).
+  const renamed = renameReplicas
+    ? campaigns.filter((c) => c.name !== name).length
+    : 0;
+
   return NextResponse.json({
     masterId,
     grouped: campaigns.length,
+    renamed,
   });
 }

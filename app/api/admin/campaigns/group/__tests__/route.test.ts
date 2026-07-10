@@ -217,3 +217,239 @@ describe("POST /api/admin/campaigns/group — masters are exempt from the same-n
     expect(prisma.campaign.findFirst).not.toHaveBeenCalled();
   });
 });
+
+// ─── "Group ANY campaigns" — arbitrary selection + opt-in rename ───────────
+//
+// The tests above stub $transaction to return a bare masterId WITHOUT ever
+// invoking the callback — fine for asserting post-tx side-effect behavior,
+// but useless for the rename feature, which writes `name` INSIDE the tx.
+// These tests instead let $transaction actually invoke its callback against
+// a small fake `tx` client so the campaign.update() calls (and their `name`
+// field) can be inspected directly.
+describe("POST /api/admin/campaigns/group — group ANY campaigns (arbitrary names) + renameReplicas", () => {
+  // Three DIFFERENTLY-NAMED manual campaigns from three distinct creators —
+  // exactly the owner's "combine whatever campaigns I want... even if they
+  // don't have the same name" case.
+  const DISSIMILAR_TRIO: Camp[] = [
+    { id: "camp-x", name: "Summer Push", userId: "creator-x", brandId: null, masterCampaignId: null },
+    { id: "camp-y", name: "Fall Drop v2", userId: "creator-y", brandId: null, masterCampaignId: null },
+    { id: "camp-z", name: "misc campaign", userId: "creator-z", brandId: null, masterCampaignId: null },
+  ];
+
+  function makeTxClient() {
+    return {
+      campaign: {
+        // No pre-existing master under this name — a fresh one is created.
+        findFirst: vi.fn(async () => null),
+        create: vi.fn(async ({ data }: { data: Record<string, unknown> }) => ({
+          id: "master-new",
+          ...data,
+        })),
+        update: vi.fn(async ({ where, data }: { where: { id: string }; data: Record<string, unknown> }) => ({
+          id: where.id,
+          ...data,
+        })),
+        findUnique: vi.fn(async () => null),
+      },
+      brandMembership: { upsert: vi.fn(async () => ({})) },
+    };
+  }
+
+  beforeEach(() => {
+    cfg.campaigns = DISSIMILAR_TRIO.map((c) => ({ ...c }));
+    cfg.nameCollisions = [];
+  });
+
+  it("1. renameReplicas:true + masterName renames ALL THREE dissimilar-named rows to the master name, and the response reports the renamed count", async () => {
+    const txClient = makeTxClient();
+    txMock.mockImplementation((cb: (tx: unknown) => unknown) => cb(txClient));
+
+    const res = await POST(
+      makeReq({
+        campaignIds: ["camp-x", "camp-y", "camp-z"],
+        brandId: null,
+        masterName: "Axle Platform",
+        renameReplicas: true,
+      }),
+    );
+
+    expect(res.status).toBe(200);
+    const json = await res.json();
+    expect(json.masterId).toBe("master-new");
+    expect(json.grouped).toBe(3);
+    expect(json.renamed).toBe(3);
+
+    // The master itself was created with the master name.
+    expect(txClient.campaign.create).toHaveBeenCalledWith(
+      expect.objectContaining({ data: expect.objectContaining({ name: "Axle Platform" }) }),
+    );
+    // Every grouped row's update carries brandId/masterCampaignId AND name.
+    expect(txClient.campaign.update).toHaveBeenCalledTimes(3);
+    for (const id of ["camp-x", "camp-y", "camp-z"]) {
+      expect(txClient.campaign.update).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: { id },
+          data: expect.objectContaining({
+            brandId: null,
+            masterCampaignId: "master-new",
+            name: "Axle Platform",
+          }),
+        }),
+      );
+    }
+  });
+
+  it("2a. renameReplicas omitted → member names are UNCHANGED (no `name` key written)", async () => {
+    const txClient = makeTxClient();
+    txMock.mockImplementation((cb: (tx: unknown) => unknown) => cb(txClient));
+
+    const res = await POST(
+      makeReq({
+        campaignIds: ["camp-x", "camp-y", "camp-z"],
+        brandId: null,
+        masterName: "Axle Platform",
+        // renameReplicas omitted entirely
+      }),
+    );
+
+    expect(res.status).toBe(200);
+    const json = await res.json();
+    expect(json.renamed).toBe(0);
+    expect(txClient.campaign.update).toHaveBeenCalledTimes(3);
+    for (const call of txClient.campaign.update.mock.calls) {
+      const data = call[0].data as Record<string, unknown>;
+      expect("name" in data).toBe(false);
+    }
+  });
+
+  it("2b. renameReplicas:false explicitly → member names are UNCHANGED (no `name` key written)", async () => {
+    const txClient = makeTxClient();
+    txMock.mockImplementation((cb: (tx: unknown) => unknown) => cb(txClient));
+
+    const res = await POST(
+      makeReq({
+        campaignIds: ["camp-x", "camp-y", "camp-z"],
+        brandId: null,
+        masterName: "Axle Platform",
+        renameReplicas: false,
+      }),
+    );
+
+    expect(res.status).toBe(200);
+    const json = await res.json();
+    expect(json.renamed).toBe(0);
+    for (const call of txClient.campaign.update.mock.calls) {
+      const data = call[0].data as Record<string, unknown>;
+      expect("name" in data).toBe(false);
+    }
+  });
+
+  it("3. name collision (a selected creator already owns another active campaign named the master name) → 409 BEFORE any write", async () => {
+    // creator-x also owns "camp-other" already named "Axle Platform".
+    cfg.nameCollisions = [{ user: { name: "Creator X", email: "x@example.com" } }];
+    const txClient = makeTxClient();
+    txMock.mockImplementation((cb: (tx: unknown) => unknown) => cb(txClient));
+
+    const res = await POST(
+      makeReq({
+        campaignIds: ["camp-x", "camp-y", "camp-z"],
+        brandId: null,
+        masterName: "Axle Platform",
+        renameReplicas: true,
+      }),
+    );
+
+    expect(res.status).toBe(409);
+    const json = await res.json();
+    expect(json.error).toContain("Axle Platform");
+
+    // No write happened at all — the transaction was never entered, so no
+    // row was re-pointed OR renamed.
+    expect(txMock).not.toHaveBeenCalled();
+    expect(txClient.campaign.update).not.toHaveBeenCalled();
+    expect(txClient.campaign.create).not.toHaveBeenCalled();
+  });
+
+  it("4a. brand-linked row still 409s with renameReplicas:true (no write)", async () => {
+    cfg.campaigns = [
+      { id: "camp-x", name: "Summer Push", userId: "creator-x", brandId: "brand-9", masterCampaignId: null },
+      { id: "camp-y", name: "Fall Drop v2", userId: "creator-y", brandId: null, masterCampaignId: null },
+    ];
+    const txClient = makeTxClient();
+    txMock.mockImplementation((cb: (tx: unknown) => unknown) => cb(txClient));
+
+    const res = await POST(
+      makeReq({
+        campaignIds: ["camp-x", "camp-y"],
+        brandId: null,
+        masterName: "Axle Platform",
+        renameReplicas: true,
+      }),
+    );
+
+    expect(res.status).toBe(409);
+    expect(txMock).not.toHaveBeenCalled();
+  });
+
+  it("4b. already-grouped row still 409s with renameReplicas:true (no write)", async () => {
+    cfg.campaigns = [
+      { id: "camp-x", name: "Summer Push", userId: "creator-x", brandId: null, masterCampaignId: "master-old" },
+      { id: "camp-y", name: "Fall Drop v2", userId: "creator-y", brandId: null, masterCampaignId: null },
+    ];
+    const txClient = makeTxClient();
+    txMock.mockImplementation((cb: (tx: unknown) => unknown) => cb(txClient));
+
+    const res = await POST(
+      makeReq({
+        campaignIds: ["camp-x", "camp-y"],
+        brandId: null,
+        masterName: "Axle Platform",
+        renameReplicas: true,
+      }),
+    );
+
+    expect(res.status).toBe(409);
+    expect(txMock).not.toHaveBeenCalled();
+  });
+
+  it("4c. same-creator-twice still 409s with renameReplicas:true (no write)", async () => {
+    cfg.campaigns = [
+      { id: "camp-x", name: "Summer Push", userId: "creator-x", brandId: null, masterCampaignId: null },
+      { id: "camp-y", name: "Fall Drop v2", userId: "creator-x", brandId: null, masterCampaignId: null },
+    ];
+    const txClient = makeTxClient();
+    txMock.mockImplementation((cb: (tx: unknown) => unknown) => cb(txClient));
+
+    const res = await POST(
+      makeReq({
+        campaignIds: ["camp-x", "camp-y"],
+        brandId: null,
+        masterName: "Axle Platform",
+        renameReplicas: true,
+      }),
+    );
+
+    expect(res.status).toBe(409);
+    expect(txMock).not.toHaveBeenCalled();
+  });
+
+  it("5. archived selected row → 404, unchanged by renameReplicas", async () => {
+    // Only 2 of the 3 requested ids come back (the 3rd is archived, filtered
+    // out by the route's `archivedAt: null` query).
+    cfg.campaigns = DISSIMILAR_TRIO.slice(0, 2).map((c) => ({ ...c }));
+    const txClient = makeTxClient();
+    txMock.mockImplementation((cb: (tx: unknown) => unknown) => cb(txClient));
+
+    const res = await POST(
+      makeReq({
+        campaignIds: ["camp-x", "camp-y", "camp-z"],
+        brandId: null,
+        masterName: "Axle Platform",
+        renameReplicas: true,
+      }),
+    );
+
+    expect(res.status).toBe(404);
+    expect(txMock).not.toHaveBeenCalled();
+  });
+});
