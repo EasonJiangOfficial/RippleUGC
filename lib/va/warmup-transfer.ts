@@ -19,7 +19,22 @@
  *   - UNASSIGN (`toVaUserId` null/omitted): delete the actionable per-post tasks
  *     (no VA owns the creator anymore) and the same daily rows.
  *
- * NOT touched in EITHER mode (accountability is preserved):
+ * ORG SCOPE (`scope` set): a creator can belong to MULTIPLE brands
+ * (`BrandMembership @@unique([brandId, creatorId])`), and removing them from ONE
+ * org must NOT touch the warmup work they still owe another brand where they
+ * remain a member. When `scope` is passed, the teardown is restricted to work on
+ * that ONE org's campaigns:
+ *   - per-post via `ScheduledPost.campaignId ∈ scope.campaignIds`;
+ *   - daily via `WarmupTask.connectedAccountId ∈ scope.connectedAccountIds`.
+ * OMIT `scope` for a GLOBAL VA change (admin va-assignments) or a full de-org
+ * move (org-move deletes the VaAssignment AND every non-target membership), where
+ * ALL of the creator's pending warmup must be reconciled. The daily scope is keyed
+ * by connectedAccountId rather than campaignId because the remove-creator caller
+ * NULLS `ConnectedAccount.campaignId` in the same tx BEFORE this runs — the
+ * account→campaign link is gone by call time, so the caller resolves the org's
+ * account ids up-front and passes them here.
+ *
+ * NOT touched in ANY mode (accountability is preserved):
  *   - DONE per-post tasks (a completed warmup) and any window-past PENDING task
  *     (the sweep marks those MISSED and they stay with the ORIGINAL VA), and
  *   - CLAIMED/DONE daily rows (a VA already started that day's work).
@@ -53,16 +68,32 @@ export async function transferOrCancelVaWarmup(
     toVaUserId?: string | null;
     /** Injectable clock (window + day-index comparisons). Default `new Date()`. */
     now?: Date;
+    /**
+     * Restrict the teardown to ONE org's warmup work (leaving other brands the
+     * creator still belongs to untouched). Omit for a GLOBAL reconciliation.
+     * `campaignIds` scopes the per-post rows (via ScheduledPost.campaignId);
+     * `connectedAccountIds` scopes the daily rows (resolved by the caller BEFORE
+     * it nulls ConnectedAccount.campaignId). Empty arrays match nothing.
+     */
+    scope?: {
+      readonly campaignIds: readonly string[];
+      readonly connectedAccountIds: readonly string[];
+    };
   },
 ): Promise<VaWarmupTransferResult> {
   const now = params.now ?? new Date();
-  const { creatorUserId, toVaUserId } = params;
+  const { creatorUserId, toVaUserId, scope } = params;
 
   // ACTIONABLE per-post tasks only: still PENDING AND the window not yet fully
   // closed. `windowEnd >= now` excludes rows the sweep will (or did) flip MISSED
-  // — those terminal accountability rows stay with the original VA.
+  // — those terminal accountability rows stay with the original VA. When `scope`
+  // is set, only this org's posts (ScheduledPost.campaignId ∈ campaignIds) are
+  // reconciled, so a sibling brand's warmup for the same creator survives.
   const perPostWhere: Prisma.VaWarmupTaskWhereInput = {
-    scheduledPost: { userId: creatorUserId },
+    scheduledPost: {
+      userId: creatorUserId,
+      ...(scope ? { campaignId: { in: [...scope.campaignIds] } } : {}),
+    },
     status: "PENDING",
     windowEnd: { gte: now },
   };
@@ -87,6 +118,8 @@ export async function transferOrCancelVaWarmup(
   // accounts so the [connectedAccountId, day] unique no longer blocks re-mint. On
   // reassign the daily generator re-creates them for the new VA; on unassign they
   // simply stop existing. CLAIMED/DONE rows (a VA already started) are preserved.
+  // When `scope` is set, only rows for THIS org's accounts are cleared — a sibling
+  // brand's daily warmup for the same creator survives.
   const dayIndex = warmupDayIndex(now);
   const daily = await tx.warmupTask.deleteMany({
     where: {
@@ -94,6 +127,9 @@ export async function transferOrCancelVaWarmup(
       day: { gte: dayIndex },
       status: "PENDING",
       claimedAt: null,
+      ...(scope
+        ? { connectedAccountId: { in: [...scope.connectedAccountIds] } }
+        : {}),
     },
   });
 

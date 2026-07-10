@@ -79,14 +79,21 @@ export interface EnqueueEmailResult {
  * Insert a PENDING outbox row. Idempotent on messageKey — re-calling with
  * the same key returns the existing row with `deduped: true`. Does NOT
  * call any provider; the worker picks the row up on its next tick.
+ *
+ * Pass `client` (a `$transaction` tx) to insert the outbox row INSIDE the
+ * caller's transaction so the enqueue is atomic with the caller's own writes —
+ * if the caller's tx rolls back, the row is never inserted (and vice versa). The
+ * VA-invite re-send uses this so a failed enqueue rolls back the token rotation
+ * (G3). Defaults to the global client for the common fire-and-forget case.
  */
 export async function enqueueEmail(
   input: EnqueueEmailInput,
+  client: Prisma.TransactionClient = prisma,
 ): Promise<EnqueueEmailResult> {
   // Try-insert first; on unique-key violation fall back to the existing row.
   // This avoids the read-then-write race where two parallel callers both
   // miss the existing row.
-  const existing = await prisma.emailOutbox.findUnique({
+  const existing = await client.emailOutbox.findUnique({
     where: { messageKey: input.messageKey },
     select: { id: true },
   });
@@ -95,7 +102,7 @@ export async function enqueueEmail(
   }
 
   try {
-    const row = await prisma.emailOutbox.create({
+    const row = await client.emailOutbox.create({
       data: {
         messageKey: input.messageKey,
         to: input.to,
@@ -109,8 +116,10 @@ export async function enqueueEmail(
     return { outboxId: row.id, deduped: false };
   } catch (err) {
     // Race: a parallel writer inserted the row between findUnique and
-    // create. Look it up again and treat as deduped.
-    const dup = await prisma.emailOutbox.findUnique({
+    // create. Look it up again and treat as deduped. (When `client` is a tx
+    // that has already aborted, this lookup re-throws — correct: the caller's
+    // whole tx must roll back rather than proceed on a half-applied insert.)
+    const dup = await client.emailOutbox.findUnique({
       where: { messageKey: input.messageKey },
       select: { id: true },
     });

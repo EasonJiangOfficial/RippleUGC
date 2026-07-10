@@ -198,21 +198,34 @@ export async function POST(req: NextRequest) {
     const rawToken = generateInviteToken();
     const tokenHash = hashInviteToken(rawToken);
     const expiresAt = new Date(now.getTime() + INVITE_TTL_MS);
-    const invite = await prisma.vaInvite.update({
-      where: { id: existingInvite.id },
-      data: { token: tokenHash, tokenHash, expiresAt },
-      select: { id: true, vaEmail: true, expiresAt: true },
-    });
     const { subject, html } = buildVaInviteEmail({
       creatorName: creator.name,
       acceptUrl: vaInviteAcceptUrl(rawToken),
-      expiresAt: invite.expiresAt,
+      expiresAt,
     });
-    await enqueueEmail({
-      messageKey: `${vaInviteMessageKey(invite.id)}:resend:${tokenHash.slice(0, 12)}`,
-      to: vaEmail,
-      subject,
-      html,
+    // (G3) Rotate the token AND queue the re-send email ATOMICALLY. The raw
+    // token is unrecoverable (only its hash is stored), so rotating invalidates
+    // the recipient's original link; if the outbox insert then failed, the user
+    // would be stranded with a dead link and NO replacement email. Threading the
+    // tx into enqueueEmail makes the EmailOutbox insert part of the SAME
+    // transaction as the rotation — an enqueue failure rolls the rotation back,
+    // leaving the original link valid. A second re-send re-rotates + re-enqueues.
+    const invite = await prisma.$transaction(async (tx) => {
+      const rotated = await tx.vaInvite.update({
+        where: { id: existingInvite.id },
+        data: { token: tokenHash, tokenHash, expiresAt },
+        select: { id: true, vaEmail: true, expiresAt: true },
+      });
+      await enqueueEmail(
+        {
+          messageKey: `${vaInviteMessageKey(rotated.id)}:resend:${tokenHash.slice(0, 12)}`,
+          to: vaEmail,
+          subject,
+          html,
+        },
+        tx,
+      );
+      return rotated;
     });
     return NextResponse.json({
       invite: {

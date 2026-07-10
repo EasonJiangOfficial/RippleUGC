@@ -4,10 +4,15 @@ import { hashInviteToken } from "@/lib/va/invite-token";
 
 const mockRequireSession = vi.hoisted(() => vi.fn());
 const mockEnqueue = vi.hoisted(() =>
-  vi.fn(async (_input: { messageKey: string; to: string; subject: string; html: string }) => ({
-    outboxId: "o1",
-    deduped: false,
-  })),
+  vi.fn(
+    async (
+      _input: { messageKey: string; to: string; subject: string; html: string },
+      _tx?: unknown,
+    ) => ({
+      outboxId: "o1",
+      deduped: false,
+    }),
+  ),
 );
 const mockPrisma = vi.hoisted(() => ({
   user: { findUnique: vi.fn() },
@@ -250,6 +255,52 @@ describe("POST /api/ultra/va-invites", () => {
     // The response shape is the same 200 { invite } as a fresh mint.
     const body = await res.json();
     expect(body.invite.id).toBe("inv-existing");
+  });
+
+  it("(G3) re-send: a THROWING outbox insert ROLLS BACK the token rotation — old link stays valid, no rotated-but-unsent invite", async () => {
+    mockPrisma.vaInvite.findFirst.mockResolvedValue({ id: "inv-existing" });
+
+    // Model tx atomicity: the rotation is STAGED inside the callback and only
+    // COMMITTED if the whole callback (rotation + enqueue) resolves. A thrown
+    // enqueue leaves the committed hash untouched — the real DB would roll back.
+    let committedTokenHash = "ORIGINAL_HASH_do_not_rotate";
+    let stagedTokenHash: string | undefined;
+    const txUpdate = vi.fn(
+      async ({ data }: { data: { tokenHash: string } }) => {
+        stagedTokenHash = data.tokenHash;
+        return {
+          id: "inv-existing",
+          vaEmail: "va@test.com",
+          expiresAt: new Date("2026-07-20"),
+        };
+      },
+    );
+    mockPrisma.$transaction.mockImplementation(
+      async (cb: (tx: typeof mockPrisma) => unknown) => {
+        const tx = {
+          ...mockPrisma,
+          vaInvite: { ...mockPrisma.vaInvite, update: txUpdate },
+        };
+        const result = await cb(tx); // rejects if enqueue throws → no commit
+        committedTokenHash = stagedTokenHash ?? committedTokenHash;
+        return result;
+      },
+    );
+
+    // The outbox insert fails mid-transaction (e.g. a DB error).
+    mockEnqueue.mockRejectedValueOnce(new Error("EmailOutbox insert failed"));
+
+    // The handler surfaces the failure (framework → 5xx). Critically, the token
+    // rotation is NOT committed, so the recipient's original link still resolves.
+    await expect(POST(postReq({ email: "va@test.com" }))).rejects.toThrow(
+      /EmailOutbox insert failed/,
+    );
+    expect(committedTokenHash).toBe("ORIGINAL_HASH_do_not_rotate");
+    // It DID attempt a fresh rotation inside the tx (proving the enqueue rode the
+    // SAME tx), but the commit was gated on the enqueue, which threw.
+    expect(stagedTokenHash).toMatch(/^[0-9a-f]{64}$/);
+    // enqueue was invoked with the tx client as its 2nd argument (atomic path).
+    expect(mockEnqueue.mock.calls[0]?.[1]).toBeDefined();
   });
 
   it("(VA-2 b) dedupe is scoped to unexpired + unaccepted invites for THIS address", async () => {

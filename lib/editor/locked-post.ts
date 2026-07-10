@@ -19,9 +19,15 @@
  * LOCK ORDER (preserved from the Inc-8 deadlock-recovery contract):
  *   - Drive attach:  ScheduledPost -> EditTask
  *   - pool submit:   EditTask -> ScheduledPost
+ *   - task detach:   EditTask -> ScheduledPost  (G5 — reopen the task row FIRST,
+ *                    then take this ScheduledPost lock; matches pool-submit so
+ *                    detach vs. submit on the same (task, post) can't deadlock)
  * so this helper only ever adds the ScheduledPost lock; callers keep their
- * existing EditTask ordering. See lib/db/tx-conflict.ts + lib/ultra/
- * ready-import-recovery.ts — the P2034/40P01 recovery path is intentional.
+ * existing EditTask ordering. Drive attach's ScheduledPost->EditTask inversion
+ * (its CAS-first order is pinned by unmodifiable tests) is the ONE case that
+ * survives via the P2034/40P01 retry — see lib/db/tx-conflict.ts + lib/ultra/
+ * ready-import-recovery.ts; detach has no such constraint, so it NORMALIZES
+ * instead of retrying.
  *
  * MONEY-FREE: only workflow state + timestamps + break accumulators.
  */

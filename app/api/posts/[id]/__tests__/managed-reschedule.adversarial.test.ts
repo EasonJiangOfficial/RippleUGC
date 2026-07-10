@@ -31,6 +31,7 @@ interface PostRow {
   creativePhase: string;
   sortOrder: number;
   footageApprovedAt: Date | null;
+  vaGridManaged: boolean;
 }
 
 const store = vi.hoisted(() => ({ post: null as PostRow | null }));
@@ -150,6 +151,7 @@ function basePost(over: Partial<PostRow> = {}): PostRow {
     creativePhase: "FILMING",
     sortOrder: 0,
     footageApprovedAt: null,
+    vaGridManaged: false,
     ...over,
   };
 }
@@ -303,5 +305,74 @@ describe("PATCH /api/posts/[id] — VA-grid-managed reschedule", () => {
     // never re-enqueued at the raw client time on a paused campaign.
     expect(store.post!.scheduledAt.getTime()).toBe(before);
     expect(queueAdd).not.toHaveBeenCalled();
+  });
+});
+
+// ── G6 — the PATCH path must STAMP vaGridManaged (PR #728 regression) ─────────
+// #723's rule: the flag means "entered the managed scheduling protocol", not
+// "a grid resolved". Before this fix baseUpdateData never touched the flag, so a
+// reschedule/move INTO a managed campaign stayed false (excluded from the partial
+// unique DB backstop), and a flagged row moved OUT to a non-managed campaign kept
+// true (a false P2002 that blocks a legitimate managed post in the new campaign).
+describe("PATCH /api/posts/[id] — vaGridManaged stamping (G6)", () => {
+  it("(a) moving an UNFLAGGED post INTO a managed campaign ends vaGridManaged = TRUE", async () => {
+    store.post = basePost({ campaignId: "camp-own", vaGridManaged: false });
+    snapMocks.isVaGridManaged.mockReturnValue(true); // final campaign IS managed
+    snapMocks.rescheduleManagedUltraPost.mockImplementation(
+      snapTo(new Date(Date.now() + 4 * 60 * 60 * 1000)),
+    );
+
+    const res = await PATCH(makeReq({ campaignId: "camp-brand" }), { params });
+    expect(res.status).toBe(200);
+    expect(store.post!.vaGridManaged).toBe(true);
+    expect(store.post!.campaignId).toBe("camp-brand");
+  });
+
+  it("(b) moving a FLAGGED row OUT to a non-managed campaign CLEARS it to FALSE (the false-P2002 case)", async () => {
+    store.post = basePost({ campaignId: "camp-brand", vaGridManaged: true });
+    snapMocks.isVaGridManaged.mockReturnValue(false); // final campaign is own/non-managed
+
+    const res = await PATCH(makeReq({ campaignId: "camp-own" }), { params });
+    expect(res.status).toBe(200);
+    // Without the clear, the row keeps vaGridManaged=true and spuriously occupies
+    // camp-own's slot-unique index → a false P2002 for a real managed post.
+    expect(store.post!.vaGridManaged).toBe(false);
+    expect(store.post!.campaignId).toBe("camp-own");
+  });
+
+  it("(c) a plain NON-managed reschedule NEVER sets the flag (stays false)", async () => {
+    store.post = basePost({ vaGridManaged: false });
+    snapMocks.isVaGridManaged.mockReturnValue(false);
+
+    const res = await PATCH(makeReq({ scheduledAt: futureIso(90 * 60 * 1000) }), { params });
+    expect(res.status).toBe(200);
+    expect(store.post!.vaGridManaged).toBe(false);
+  });
+
+  it("(d) a managed reschedule (time change on a managed campaign) ends vaGridManaged = TRUE", async () => {
+    store.post = basePost({ campaignId: "camp-brand", vaGridManaged: false }); // legacy pre-migration row
+    snapMocks.isVaGridManaged.mockReturnValue(true);
+    snapMocks.rescheduleManagedUltraPost.mockImplementation(
+      snapTo(new Date(Date.now() + 3 * 60 * 60 * 1000)),
+    );
+
+    const res = await PATCH(makeReq({ scheduledAt: futureIso(60 * 60 * 1000) }), { params });
+    expect(res.status).toBe(200);
+    // A legacy row rescheduled in place now ENTERS the protocol → flag set true.
+    expect(store.post!.vaGridManaged).toBe(true);
+  });
+
+  it("(e) a pure CONTENT edit (no schedule/campaign change) leaves a managed flag UNTOUCHED", async () => {
+    store.post = basePost({ campaignId: "camp-brand", vaGridManaged: true });
+    snapMocks.isVaGridManaged.mockReturnValue(false); // must not even be consulted
+
+    const res = await PATCH(makeReq({ description: "just fixing a typo" }), { params });
+    expect(res.status).toBe(200);
+    // A description edit does NOT touch schedule/campaign, so the flag must be
+    // left exactly as it was — a content edit can't silently un-manage a row.
+    expect(store.post!.vaGridManaged).toBe(true);
+    expect(store.post!.description).toBe("just fixing a typo");
+    // The managed gate is never even evaluated for a non-schedule/campaign PATCH.
+    expect(snapMocks.isVaGridManaged).not.toHaveBeenCalled();
   });
 });

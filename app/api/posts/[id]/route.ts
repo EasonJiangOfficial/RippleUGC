@@ -1444,7 +1444,14 @@ export async function PATCH(req: NextRequest, { params }: Params) {
       updatePost: (tx, slot) =>
         tx.scheduledPost.update({
           where: { id },
-          data: { ...baseUpdateData, scheduledAt: slot },
+          // (G6) The row is entering / staying in the managed scheduling
+          // protocol — stamp vaGridManaged so it is covered by the partial
+          // unique index (#723's DB backstop). Without this, a reschedule /
+          // campaign-move INTO a managed campaign, or a legacy pre-migration
+          // row, stays false and is silently excluded from the slot-unique
+          // guard for the dispatch / no-VA-lock paths the advisory lock can't
+          // serialize.
+          data: { ...baseUpdateData, scheduledAt: slot, vaGridManaged: true },
         }),
     });
     if ("conflict" in managed) {
@@ -1477,7 +1484,18 @@ export async function PATCH(req: NextRequest, { params }: Params) {
   } else {
     updated = await prisma.scheduledPost.update({
       where: { id },
-      data: { ...baseUpdateData, ...(newDate ? { scheduledAt: newDate } : {}) },
+      data: {
+        ...baseUpdateData,
+        ...(newDate ? { scheduledAt: newDate } : {}),
+        // (G6) On a schedule/campaign PATCH that is NOT managed, stamp the flag
+        // false so the row leaves the managed protocol. This CLEARS a prior
+        // `true` when a flagged row is moved OUT to a non-managed (but non-null)
+        // campaign — otherwise it keeps occupying the NEW campaign's partial
+        // unique index and blocks a legitimate managed post (a false P2002). A
+        // pure content/DnD edit (no schedule or campaign change) leaves the flag
+        // untouched so a description edit can't silently un-manage a row.
+        ...(touchesScheduleOrCampaign ? { vaGridManaged: false } : {}),
+      },
     });
   }
 
