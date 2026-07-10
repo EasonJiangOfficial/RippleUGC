@@ -92,11 +92,22 @@ export interface RecoverResult {
   /** Rows this tick claimed + re-enqueued. */
   reEnqueued: number;
   /**
-   * SCHEDULED rows overdue beyond MAX_OVERDUE_MS — stranded for a human
-   * decision, never auto-published. This is the TRUE total (a `count()`), NOT a
-   * capped sample size, so an operator never under-reads the backlog. Alerted.
+   * ANCIENT + PUBLISHABLE: SCHEDULED rows overdue beyond MAX_OVERDUE_MS that the
+   * worker COULD publish (non-null video AND >=1 target) but never will — a
+   * finished, ready video the creator scheduled that is now stranded (a genuine,
+   * private content loss). This is the TRUE total (a `count()`), NOT a capped
+   * sample size. THIS is the count the SCHEDULED_POSTS_STRANDED alert fires on:
+   * each needs a human decision (publish late or cancel).
    */
-  skippedAncient: number;
+  skippedAncientPublishable: number;
+  /**
+   * ANCIENT + NOT PUBLISHABLE: SCHEDULED rows overdue beyond MAX_OVERDUE_MS with
+   * no video and/or no targets — Ultra script shells / planner grid slots that
+   * were never started, NOT stranded content. TRUE total (a `count()`).
+   * INFO-logged only, NEVER alerted — paging an operator about unstarted script
+   * slots is the noise this split removes.
+   */
+  skippedAncientAwaitingProduction: number;
   /**
    * In-window overdue SCHEDULED rows with no video/targets that ARE awaiting
    * footage: Ultra script-drop slots (ultraScriptDroppedAt / script / reference
@@ -256,34 +267,61 @@ export async function recoverOverdueScheduledPosts(
 
   // (1) ANCIENT — overdue beyond MAX_OVERDUE_MS. Deliberately NOT auto-published:
   // content that stale needs a human decision, not a silent late post (see the
-  // module docblock — that stance is KEPT). The defect fixed here is that nobody
-  // was told, so the decision never got made. `count()` is the TRUE total; the
-  // bounded sample only feeds the log + alert context (D3 — never the count).
-  const skippedAncient = await prisma.scheduledPost.count({
-    where: { status: "SCHEDULED", scheduledAt: { lt: floor } },
+  // module docblock — that stance is KEPT). Split by the SAME publishability
+  // predicate the recovery query uses, because the two halves mean different
+  // things to an operator:
+  //   - PUBLISHABLE (non-null video AND >=1 target): a finished, ready video the
+  //     creator scheduled that will now never auto-publish — a genuine, private
+  //     content loss. THIS is what the STRANDED alert must page on.
+  //   - NOT PUBLISHABLE (videoless/targetless): Ultra script shells / planner
+  //     grid slots that were never started — supposed to sit waiting for footage,
+  //     NOT stranded content. Paging on these buries the real losses in noise, so
+  //     they are INFO-logged only, never alerted.
+  // Each is a TRUE `count()`; the bounded sample only ever feeds the alert
+  // context (D3 — never the count). The two `where`s are mutually exclusive and
+  // together exhaust the ancient set (publishable = video AND targets; the
+  // complement = videoless OR targetless).
+  const ancientPublishableWhere = {
+    status: "SCHEDULED" as const,
+    scheduledAt: { lt: floor },
+    videoId: { not: null },
+    targets: { some: {} },
+  };
+  const skippedAncientPublishable = await prisma.scheduledPost.count({
+    where: ancientPublishableWhere,
+  });
+  const skippedAncientAwaitingProduction = await prisma.scheduledPost.count({
+    where: {
+      status: "SCHEDULED",
+      scheduledAt: { lt: floor },
+      OR: [{ videoId: null }, { targets: { none: {} } }],
+    },
   });
   const overdueDays = Math.round(MAX_OVERDUE_MS / (24 * 60 * 60 * 1000));
-  if (skippedAncient > 0) {
+  if (skippedAncientPublishable > 0) {
     const sample = await prisma.scheduledPost.findMany({
-      where: { status: "SCHEDULED", scheduledAt: { lt: floor } },
+      where: ancientPublishableWhere,
       orderBy: { scheduledAt: "asc" },
       take: ALERT_SAMPLE_IDS,
       select: { id: true },
     });
     const sampleIds = sample.map((r) => r.id);
     console.warn(
-      `[scheduled-recovery] ${skippedAncient} SCHEDULED post(s) overdue by more than ${overdueDays}d — ` +
-        `NOT auto-published (stale; needs manual review). Sample: ${sampleIds.join(", ")}` +
-        (skippedAncient > sampleIds.length ? ` (+${skippedAncient - sampleIds.length} more)` : ""),
+      `[scheduled-recovery] ${skippedAncientPublishable} PUBLISHABLE SCHEDULED post(s) (video + targets) ` +
+        `overdue by more than ${overdueDays}d — NOT auto-published (stale; needs manual review). ` +
+        `Sample: ${sampleIds.join(", ")}` +
+        (skippedAncientPublishable > sampleIds.length
+          ? ` (+${skippedAncientPublishable - sampleIds.length} more)`
+          : ""),
     );
     await recordAlert({
       severity: "WARN",
       source: ALERT_SOURCES.CRON_SCHEDULED_RECOVERY,
       code: ALERT_CODES.SCHEDULED_POSTS_STRANDED,
       message:
-        `${skippedAncient} SCHEDULED post(s) overdue by more than ${overdueDays}d were NOT auto-published — ` +
-        `each needs a human decision (publish late or cancel).`,
-      context: { count: skippedAncient, overdueDays, sampleIds },
+        `${skippedAncientPublishable} publishable SCHEDULED post(s) (finished video + targets) overdue by ` +
+        `more than ${overdueDays}d were NOT auto-published — each needs a human decision (publish late or cancel).`,
+      context: { count: skippedAncientPublishable, overdueDays, sampleIds },
     });
   } else {
     // Cleared → close any open incident so a later recurrence reopens fresh
@@ -293,6 +331,15 @@ export async function recoverOverdueScheduledPosts(
       source: ALERT_SOURCES.CRON_SCHEDULED_RECOVERY,
       code: ALERT_CODES.SCHEDULED_POSTS_STRANDED,
     });
+  }
+  // Ancient videoless/targetless shells are unstarted work, not stranded
+  // content — INFO only, NEVER alerted (that is the noise this split removes).
+  if (skippedAncientAwaitingProduction > 0) {
+    console.log(
+      `[scheduled-recovery] ${skippedAncientAwaitingProduction} SCHEDULED shell(s) overdue by more than ` +
+        `${overdueDays}d have no video/targets (Ultra script slots / planner grid rows) — unstarted work, ` +
+        `not stranded content; not alerted.`,
+    );
   }
 
   // (2) AWAITING PRODUCTION — in-window videoless/targetless rows that carry a
@@ -379,7 +426,8 @@ export async function recoverOverdueScheduledPosts(
   return {
     scanned: overdue.length,
     reEnqueued,
-    skippedAncient,
+    skippedAncientPublishable,
+    skippedAncientAwaitingProduction,
     skippedAwaitingProduction,
     skippedAbandoned,
     recoveredIds,
