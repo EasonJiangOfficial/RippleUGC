@@ -24,6 +24,7 @@ const {
   prismaMock,
   txQueryRawMock,
   txLockedFindUniqueMock,
+  txUpdateMock,
   txLiveFindManyMock,
   deleteManyMock,
   createManyMock,
@@ -34,6 +35,7 @@ const {
   requireSessionMock: vi.fn(),
   txQueryRawMock: vi.fn(),
   txLockedFindUniqueMock: vi.fn(),
+  txUpdateMock: vi.fn(),
   txLiveFindManyMock: vi.fn(),
   deleteManyMock: vi.fn(),
   createManyMock: vi.fn(),
@@ -41,7 +43,10 @@ const {
   postQueueGetJobMock: vi.fn(),
   recordAlertMock: vi.fn(),
   prismaMock: {
-    scheduledPost: { findFirst: vi.fn(), update: vi.fn() },
+    // The parent write for the retarget path is folded into the FOR UPDATE
+    // transaction (tx.scheduledPost.update); the fresh-publishJobId enqueue write
+    // is a CAS'd updateMany. Both are backed here.
+    scheduledPost: { findFirst: vi.fn(), update: vi.fn(), updateMany: vi.fn() },
     campaign: { findFirst: vi.fn(), findUnique: vi.fn() },
     connectedAccount: { findMany: vi.fn() },
     postTarget: { findMany: vi.fn(), count: vi.fn() },
@@ -157,6 +162,10 @@ beforeEach(() => {
 
   prismaMock.scheduledPost.findFirst.mockResolvedValue(makePost());
   prismaMock.scheduledPost.update.mockResolvedValue(makeUpdated());
+  // Parent write folded into the retarget transaction.
+  txUpdateMock.mockResolvedValue(makeUpdated());
+  // Fresh-publishJobId enqueue CAS (C2 re-arm) — default a winning update.
+  prismaMock.scheduledPost.updateMany.mockResolvedValue({ count: 1 });
   prismaMock.connectedAccount.findMany.mockResolvedValue([
     { id: IG_ID, platform: "INSTAGRAM", username: "creator" },
   ]);
@@ -174,7 +183,10 @@ beforeEach(() => {
     async (fn: (tx: unknown) => Promise<unknown>) =>
       fn({
         $queryRaw: txQueryRawMock,
-        scheduledPost: { findUnique: txLockedFindUniqueMock },
+        scheduledPost: {
+          findUnique: txLockedFindUniqueMock,
+          update: txUpdateMock,
+        },
         postTarget: {
           findMany: txLiveFindManyMock,
           deleteMany: deleteManyMock,
@@ -259,8 +271,8 @@ describe("PATCH /api/posts/[id] — retarget CAS against a concurrent publish", 
     const newJobId = jobOpts.jobId as string;
     expect(newJobId).toMatch(/^post-post-1-\d+$/);
     expect(newJobId).not.toBe(OLD_JOB);
-    // ...and persisted to the row.
-    const jobIdWrites = prismaMock.scheduledPost.update.mock.calls
+    // ...and persisted to the row via the CAS'd enqueue write (updateMany).
+    const jobIdWrites = prismaMock.scheduledPost.updateMany.mock.calls
       .map((c) => (c[0] as { data?: { publishJobId?: string } }).data?.publishJobId)
       .filter((v): v is string => typeof v === "string");
     expect(jobIdWrites).toContain(newJobId);
@@ -305,7 +317,10 @@ describe("PATCH /api/posts/[id] — retarget CAS against a concurrent publish", 
 
   it("editable non-SCHEDULED (FAILED) still retargets, but does NOT re-arm a publish job", async () => {
     prismaMock.scheduledPost.findFirst.mockResolvedValue(makePost({ status: "FAILED" }));
-    prismaMock.scheduledPost.update.mockResolvedValue(makeUpdated({ status: "FAILED" }));
+    // The retarget parent write is folded into the FOR UPDATE transaction, so the
+    // returned (updated) row comes from tx.scheduledPost.update — it must reflect
+    // the still-FAILED status so the C2 re-arm (SCHEDULED-only) does NOT fire.
+    txUpdateMock.mockResolvedValue(makeUpdated({ status: "FAILED" }));
     setTx({ locked: { status: "FAILED", publishJobId: OLD_JOB } });
 
     const res = await PATCH(makeReq({ postToAccountIds: [IG_ID] }), { params });

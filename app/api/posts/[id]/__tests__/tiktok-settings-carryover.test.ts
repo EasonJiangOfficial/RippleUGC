@@ -122,6 +122,15 @@ beforeEach(() => {
             status: "SCHEDULED",
             publishJobId: undefined,
           })),
+          // The parent write is folded into this FOR UPDATE transaction. Return a
+          // row WITHOUT scheduledAt so the pure-retarget C2 re-arm leaves
+          // effectiveScheduledAt undefined (no publish job needed here).
+          update: vi.fn(async () => ({
+            id: POST_ID,
+            userId: USER_ID,
+            status: "SCHEDULED",
+            campaignId: null,
+          })),
         },
         postTarget: {
           deleteMany: vi.fn(),
