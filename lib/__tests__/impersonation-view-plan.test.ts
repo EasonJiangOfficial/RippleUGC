@@ -32,6 +32,14 @@ describe("impersonationViewPlanStatus — full read-only view grant", () => {
     expect(impersonationViewPlanStatus().isAdmin).toBe(false);
   });
 
+  it("is NOT flagged as Ultra — a leader viewing-as is not an Ultra creator", () => {
+    // Explicit false (not merely absent): the Drive READY-folder field
+    // (DriveReadyFolderField, keyed off isUltra) must fail closed while
+    // impersonating, since the view is read-only and the leader is not the
+    // Ultra creator being viewed.
+    expect(impersonationViewPlanStatus().isUltra).toBe(false);
+  });
+
   it("flags itself as an impersonation grant", () => {
     expect(impersonationViewPlanStatus().impersonating).toBe(true);
   });
@@ -67,6 +75,7 @@ describe("impersonationViewPlanStatus — full read-only view grant", () => {
       "storedPlan",
       "isPro",
       "isMax",
+      "isUltra",
       "isAdmin",
       "trialUser",
       "limits",

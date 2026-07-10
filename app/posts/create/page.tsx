@@ -296,7 +296,7 @@ export default function CreatePostPage() {
       .then((data) => {
         if (data?.uploads) setUploadLimit(data.uploads);
         setIsPro(data?.isPro || data?.trial?.isTrialing || false);
-        setIsUltra(data?.isUltra || false);
+        setIsUltra(data?.isUltra ?? false);
       })
       .catch(() => {});
   }, []);
