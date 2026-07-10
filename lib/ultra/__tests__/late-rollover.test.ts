@@ -34,6 +34,16 @@ const store = vi.hoisted(() => ({
   profiles: [] as { vaUserId: string; timezone: string }[],
 }));
 
+// Named (not inline) so Finding 8's TOCTOU test can attach a one-shot
+// `mockImplementationOnce` that mutates a row mid-flight, simulating a
+// concurrent ready-import attach landing in the real await window between the
+// candidate scan and the updateMany write.
+const vaProfileFindManyMock = vi.hoisted(() =>
+  vi.fn(async (args: { where: { vaUserId: { in: string[] } } }) =>
+    store.profiles.filter((p) => args.where.vaUserId.in.includes(p.vaUserId)),
+  ),
+);
+
 function inList(v: unknown, clause: unknown): boolean {
   if (clause && typeof clause === "object" && "in" in (clause as object)) {
     return (clause as { in: unknown[] }).in.includes(v);
@@ -68,15 +78,15 @@ vi.mock("@/lib/prisma", () => ({
       findMany: vi.fn(async (args: { where: Record<string, unknown> }) =>
         store.rows.filter((r) => matchesRow(r, args.where)).map((r) => ({ ...r })),
       ),
+      // TOCTOU-honoring: applies the FULL where clause (not just `id`), so a
+      // row that changed shape between findMany and updateMany (e.g. filled
+      // with a video and flipped to PENDING_APPROVAL) is excluded from the
+      // write exactly like the real re-checked predicate would exclude it.
       updateMany: vi.fn(
-        async (args: {
-          where: { id: { in: string[] } };
-          data: { isLate: boolean };
-        }) => {
-          const ids = new Set(args.where.id.in);
+        async (args: { where: Record<string, unknown>; data: { isLate: boolean } }) => {
           let count = 0;
           for (const r of store.rows) {
-            if (ids.has(r.id)) {
+            if (matchesRow(r, args.where)) {
               r.isLate = args.data.isLate;
               count += 1;
             }
@@ -93,9 +103,7 @@ vi.mock("@/lib/prisma", () => ({
       ),
     },
     vaProfile: {
-      findMany: vi.fn(async (args: { where: { vaUserId: { in: string[] } } }) =>
-        store.profiles.filter((p) => args.where.vaUserId.in.includes(p.vaUserId)),
-      ),
+      findMany: vaProfileFindManyMock,
     },
     // D3: fireBacklogAlerts scans open ULTRA_LATE_BACKLOG alerts to auto-resolve
     // recovered creators. No open alerts in these fixtures → never resolves.
@@ -120,6 +128,10 @@ function reset(): void {
   store.profiles = [];
   recordAlertMock.mockClear();
   resolveAlertMock.mockClear();
+  vaProfileFindManyMock.mockClear();
+  vaProfileFindManyMock.mockImplementation(async (args) =>
+    store.profiles.filter((p) => args.where.vaUserId.in.includes(p.vaUserId)),
+  );
 }
 
 beforeEach(reset);
@@ -219,6 +231,36 @@ describe("runUltraLateRollover — mark", () => {
     store.rows = [scriptRow({ id: "no-va" })];
     const summary = await runUltraLateRollover(NOW);
     expect(summary.markedLate).toBe(1);
+  });
+
+  it("Finding 8 (TOCTOU): a row that gets filled + flips to PENDING_APPROVAL between the scan and the write is NOT marked late", async () => {
+    store.profiles = [{ vaUserId: "va-1", timezone: PACIFIC }];
+    store.assignments = [{ creatorUserId: "creator-1", vaUserId: "va-1" }];
+    const racing = scriptRow({ id: "racing" });
+    const stillOpen = scriptRow({ id: "still-open" });
+    store.rows = [racing, stillOpen];
+
+    // Simulate a concurrent ready-import attach landing in the real await
+    // window between the findMany scan and the updateMany write (this fake
+    // injects it into the vaProfile lookup that runs in between — the exact
+    // await point doesn't matter, only that the row's shape changes mid-flight
+    // and the write must not blindly trust the ID it captured at scan time).
+    vaProfileFindManyMock.mockImplementationOnce(async (args) => {
+      const row = store.rows.find((r) => r.id === "racing")!;
+      row.videoId = "vid-attached-midflight";
+      row.status = "PENDING_APPROVAL";
+      return store.profiles.filter((p) => args.where.vaUserId.in.includes(p.vaUserId));
+    });
+
+    const summary = await runUltraLateRollover(NOW);
+    // Both rows were open candidates at scan time...
+    expect(summary.inspected).toBe(2);
+    // ...but only the genuinely-still-open row is marked. If the updateMany
+    // where-clause were ID-only (the pre-fix behavior), 'racing' would ALSO
+    // flip to isLate even though it no longer matches the candidate shape.
+    expect(summary.markedLate).toBe(1);
+    expect(store.rows.find((r) => r.id === "racing")!.isLate).toBe(false);
+    expect(store.rows.find((r) => r.id === "still-open")!.isLate).toBe(true);
   });
 });
 

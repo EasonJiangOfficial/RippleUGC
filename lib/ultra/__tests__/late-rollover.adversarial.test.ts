@@ -76,12 +76,15 @@ vi.mock("@/lib/prisma", () => ({
       findMany: vi.fn(async (args: { where: Record<string, unknown> }) =>
         store.rows.filter((r) => matchesRow(r, args.where)).map((r) => ({ ...r })),
       ),
+      // TOCTOU-honoring: applies the FULL where clause (not just `id`), so a
+      // row that changed shape between findMany and updateMany (e.g. filled
+      // with a video and flipped to PENDING_APPROVAL) is excluded from the
+      // write exactly like the real re-checked predicate would exclude it.
       updateMany: vi.fn(
-        async (args: { where: { id: { in: string[] } }; data: { isLate: boolean } }) => {
-          const ids = new Set(args.where.id.in);
+        async (args: { where: Record<string, unknown>; data: { isLate: boolean } }) => {
           let count = 0;
           for (const r of store.rows) {
-            if (ids.has(r.id)) {
+            if (matchesRow(r, args.where)) {
               r.isLate = args.data.isLate;
               count += 1;
             }

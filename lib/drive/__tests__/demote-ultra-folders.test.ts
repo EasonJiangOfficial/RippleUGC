@@ -3,9 +3,13 @@
  * backfill run when a user leaves ULTRA.
  *
  * The fixture is a where-HONORING in-memory transaction fake: findMany applies
- * the exact where-clause the helper passes (userId + isActive + both-null), so
- * a guard that wrongly matched a populated or inactive or foreign row would be
- * caught here at runtime — not a dumb spy that returns whatever it's told.
+ * the exact where-clause the helper passes (userId + both-null), so a guard
+ * that wrongly matched a populated or foreign row would be caught here at
+ * runtime — not a dumb spy that returns whatever it's told. `isActive` is
+ * deliberately NOT part of the where (see demote-ultra-folders.ts's docblock:
+ * inactive rows are backfilled too, since reactivation via PATCH never
+ * re-remediates), so fixtures set `isActive` freely without it constraining
+ * matches.
  *
  * It also satisfies the helper's DriveFolderBackfillTx contract structurally,
  * with NO `as unknown as` cast (rail).
@@ -138,13 +142,31 @@ describe("demoteUltraDriveFolders — never touches rows it must not", () => {
     expect(rows.find((r) => r.id === "f-legacy")?.rawFolderId).toBe("legacy");
   });
 
-  it("does NOT touch INACTIVE rows (worker only polls isActive folders; avoids pausing a future reconfigure)", async () => {
+  it("DOES backfill an inactive REAL folder (reactivation is a one-PATCH self-serve action with no re-remediation)", async () => {
+    // Regression for the #751-class hole: PATCH /api/campaigns/[id]/drive-watch
+    // accepts `{ isActive: true }` alone with no folder re-verification, so an
+    // inactive legacy both-null row pointing at a real raw-footage folder must
+    // be backfilled NOW — leaving it untouched would let a downgraded creator
+    // reactivate straight into the unremediated `?? folderId` fallback.
     const { tx, rows } = makeFakeTx([
-      bothNullActive({ id: "f-inactive", isActive: false, folderId: "stub" }),
+      bothNullActive({ id: "f-inactive", isActive: false, folderId: "raw-inbox" }),
     ]);
     const n = await demoteUltraDriveFolders(tx, "u-1");
-    expect(n).toBe(0);
-    expect(rows[0].rawFolderId).toBeNull();
+    expect(n).toBe(1);
+    expect(rows[0].rawFolderId).toBe("raw-inbox");
+    // Simulate the reactivation PATCH (isActive flips true, rawFolderId
+    // untouched — the route only sets fields explicitly provided) and confirm
+    // the resolver now fail-closes instead of falling through to raw footage.
+    expect(
+      resolveDriveImportFolderId(
+        {
+          folderId: rows[0].folderId,
+          rawFolderId: rows[0].rawFolderId,
+          readyFolderId: rows[0].readyFolderId,
+        },
+        false,
+      ),
+    ).toBeNull();
   });
 
   it("skips a stub with folderId '' (not importable; would only pause a future setup)", async () => {
@@ -154,6 +176,32 @@ describe("demoteUltraDriveFolders — never touches rows it must not", () => {
     const n = await demoteUltraDriveFolders(tx, "u-1");
     expect(n).toBe(0);
     expect(rows[0].rawFolderId).toBeNull();
+  });
+
+  it("skips an INACTIVE stub with folderId '' too (the '' check, not isActive, is what protects stubs)", async () => {
+    const { tx, rows } = makeFakeTx([
+      bothNullActive({ id: "f-empty-inactive", isActive: false, folderId: "" }),
+    ]);
+    const n = await demoteUltraDriveFolders(tx, "u-1");
+    expect(n).toBe(0);
+    expect(rows[0].rawFolderId).toBeNull();
+  });
+
+  it("does NOT clobber an INACTIVE folder that already has rawFolderId + readyFolderId set", async () => {
+    const populatedInactive: FakeFolderRow = {
+      id: "f-ready-inactive",
+      userId: "u-1",
+      isActive: false,
+      folderId: "main",
+      rawFolderId: "raw",
+      readyFolderId: "ready",
+    };
+    const { tx, rows } = makeFakeTx([populatedInactive]);
+    const n = await demoteUltraDriveFolders(tx, "u-1");
+    expect(n).toBe(0);
+    const after = rows.find((r) => r.id === "f-ready-inactive");
+    expect(after?.rawFolderId).toBe("raw"); // NOT clobbered
+    expect(after?.readyFolderId).toBe("ready");
   });
 
   it("only touches the downgraded user's rows, never another user's", async () => {
