@@ -22,6 +22,7 @@ const {
   resolveActingUserIdMock: vi.fn(),
   prismaMock: {
     campaign: { findFirst: vi.fn() },
+    connectedAccount: { findMany: vi.fn() },
     driveWatchFolder: {
       findUnique: vi.fn(),
       create: vi.fn(),
@@ -121,6 +122,11 @@ beforeEach(() => {
     userId: USER_ID,
     archivedAt: null,
   });
+  // #SEC-1 ownership check defaults to all-owned (echo one row per requested id).
+  prismaMock.connectedAccount.findMany.mockImplementation(
+    async ({ where }: { where: { id: { in: string[] } } }) =>
+      where.id.in.map((id) => ({ id })),
+  );
 });
 
 describe("garbage folder ids are rejected 400 with NO DB write", () => {

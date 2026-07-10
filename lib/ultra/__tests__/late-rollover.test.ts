@@ -11,7 +11,11 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
 const recordAlertMock = vi.hoisted(() => vi.fn());
-vi.mock("@/lib/alerts/record", () => ({ recordAlert: recordAlertMock }));
+const resolveAlertMock = vi.hoisted(() => vi.fn(async () => 0));
+vi.mock("@/lib/alerts/record", () => ({
+  recordAlert: recordAlertMock,
+  resolveAlert: resolveAlertMock,
+}));
 
 interface FakeRow {
   id: string;
@@ -93,6 +97,11 @@ vi.mock("@/lib/prisma", () => ({
         store.profiles.filter((p) => args.where.vaUserId.in.includes(p.vaUserId)),
       ),
     },
+    // D3: fireBacklogAlerts scans open ULTRA_LATE_BACKLOG alerts to auto-resolve
+    // recovered creators. No open alerts in these fixtures → never resolves.
+    systemAlert: {
+      findMany: vi.fn(async () => []),
+    },
   },
 }));
 
@@ -110,6 +119,7 @@ function reset(): void {
   store.assignments = [];
   store.profiles = [];
   recordAlertMock.mockClear();
+  resolveAlertMock.mockClear();
 }
 
 beforeEach(reset);

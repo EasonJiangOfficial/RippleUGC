@@ -290,6 +290,58 @@ export async function recordAlert(input: RecordAlertInput): Promise<void> {
   }
 }
 
+export interface ResolveAlertInput {
+  source: AlertSource;
+  code: AlertCode;
+  /** Entity pointer — MUST match what the corresponding recordAlert used, so the
+   *  fingerprint (which folds entityType+entityId) resolves the SAME row. */
+  entityType?: string;
+  entityId?: string;
+  /** Audit label for who/what closed the row (defaults to `auto/<source>`). */
+  resolvedBy?: string;
+}
+
+/**
+ * Resolve (close) the open SystemAlert matched by its (source, code[, entityType,
+ * entityId]) fingerprint. The counterpart to {@link recordAlert}: when the
+ * condition that fired an entity-scoped alert has recovered, close the row so a
+ * LATER genuine recurrence reopens as a fresh incident (recordAlert's ON CONFLICT
+ * clears resolvedAt + bumps reopenCount) instead of being deduped against a stale
+ * still-open row.
+ *
+ * Contract (mirrors recordAlert): NEVER throws, bounded by RECORD_TIMEOUT_MS.
+ * Only flips rows that are currently open (`resolvedAt IS NULL`) so it is
+ * idempotent — a second call on an already-resolved incident is a no-op. Returns
+ * the number of rows resolved (0 when there was no open incident).
+ */
+export async function resolveAlert(input: ResolveAlertInput): Promise<number> {
+  try {
+    const fingerprint = computeFingerprint(
+      input.source,
+      input.code,
+      input.entityType,
+      input.entityId,
+    );
+    const res = await withTimeout(
+      prisma.systemAlert.updateMany({
+        where: { fingerprint, resolvedAt: null },
+        data: {
+          resolvedAt: new Date(),
+          resolvedBy: input.resolvedBy ?? `auto/${input.source}`,
+        },
+      }),
+      RECORD_TIMEOUT_MS,
+    );
+    return res.count;
+  } catch (err) {
+    const errMsg = err instanceof Error ? err.message : String(err);
+    console.error(
+      `[alerts] resolveAlert dropped (${input.source}:${input.code}): ${errMsg}`,
+    );
+    return 0;
+  }
+}
+
 /** Match the redactor's MAX_STRING_LEN so messages don't bypass the cap. */
 function clipMessage(s: string): string {
   const MAX = 2_048;

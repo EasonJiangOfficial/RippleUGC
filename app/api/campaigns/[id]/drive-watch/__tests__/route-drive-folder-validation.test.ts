@@ -36,6 +36,7 @@ const {
     resolveActingUserIdMock: vi.fn(),
     prismaMock: {
       campaign: { findFirst: vi.fn() },
+      connectedAccount: { findMany: vi.fn() },
       driveWatchFolder: {
         findUnique: vi.fn(),
         create: vi.fn(),
@@ -158,8 +159,22 @@ beforeEach(() => {
     userId: USER_ID,
     archivedAt: null,
   });
+  // #SEC-1 ownership check defaults to all-owned (echo one row per requested id)
+  // so these Drive-validation tests exercise the folder-verification path.
+  prismaMock.connectedAccount.findMany.mockImplementation(
+    async ({ where }: { where: { id: { in: string[] } } }) =>
+      where.id.in.map((id) => ({ id })),
+  );
   getValidDriveAccessTokenMock.mockResolvedValue("ya29.token");
 });
+
+/** An axios-shaped Drive error carrying an HTTP status (for the 403/401 paths). */
+function driveHttpError(status: number): Error {
+  return Object.assign(new Error(`HTTP ${status}`), {
+    isAxiosError: true,
+    response: { status },
+  });
+}
 
 describe("valid Drive FOLDER id saves (verification passes, no warning)", () => {
   it("POST onto a connected row: verifies both ids then persists them exactly", async () => {
@@ -419,17 +434,283 @@ describe("Drive credential / network failure → FAIL OPEN (save + warning)", ()
   });
 });
 
-describe("classic single-folder flow is untouched (no ultra ids → no verification)", () => {
-  it("POST without raw/ready ids never calls Drive and saves cleanly", async () => {
-    prismaMock.driveWatchFolder.findUnique.mockResolvedValue(null);
-    prismaMock.driveWatchFolder.create.mockResolvedValue(connectedRow());
+// ─── #SEC-4 — the legacy `folderId` is now existence-validated too ────────────
+//
+// The worker imports from `readyFolderId ?? folderId`, so when READY is absent
+// the legacy `folderId` IS the effective import source. Previously it got only
+// charset validation, so a nonexistent id — or a FILE id — saved cleanly and
+// only failed at poll time. Now it is resolved against Drive like RAW/READY.
+
+describe("#SEC-4 legacy folderId is existence-validated when it is the import source", () => {
+  it("POST: a nonexistent folderId (Drive 404) → 422, nothing persisted", async () => {
+    prismaMock.driveWatchFolder.findUnique.mockResolvedValue(connectedRow());
+    getDriveFileMetadataMock.mockResolvedValue(null); // 404 → null
 
     const res = await POST(makePostReq(validCreateBody), { params });
 
-    expect(res.status).toBe(201);
-    expect(getValidDriveAccessTokenMock).not.toHaveBeenCalled();
-    expect(getDriveFileMetadataMock).not.toHaveBeenCalled();
+    expect(res.status).toBe(422);
     const body = await res.json();
-    expect(body.driveValidationWarning).toBeUndefined();
+    expect(body.fieldErrors.folderId.code).toBe("NOT_FOUND");
+    // folderId was the id checked against Drive.
+    expect(getDriveFileMetadataMock).toHaveBeenCalledWith("ya29.token", "abc123_-");
+    expect(prismaMock.driveWatchFolder.create).not.toHaveBeenCalled();
+    expect(prismaMock.driveWatchFolder.update).not.toHaveBeenCalled();
+  });
+
+  it("POST: a FILE id as folderId (not-a-folder) → 422, nothing persisted", async () => {
+    prismaMock.driveWatchFolder.findUnique.mockResolvedValue(connectedRow());
+    getDriveFileMetadataMock.mockResolvedValue(
+      folderMeta({ mimeType: "video/mp4", name: "clip.mp4" }),
+    );
+
+    const res = await POST(makePostReq(validCreateBody), { params });
+
+    expect(res.status).toBe(422);
+    const body = await res.json();
+    expect(body.fieldErrors.folderId.code).toBe("NOT_A_FOLDER");
+    expect(prismaMock.driveWatchFolder.update).not.toHaveBeenCalled();
+  });
+
+  it("POST: a valid folderId (real folder) saves (200 on existing row)", async () => {
+    prismaMock.driveWatchFolder.findUnique.mockResolvedValue(connectedRow());
+    getDriveFileMetadataMock.mockResolvedValue(folderMeta({ id: "abc123_-" }));
+    prismaMock.driveWatchFolder.update.mockResolvedValue(connectedRow());
+
+    const res = await POST(makePostReq(validCreateBody), { params });
+
+    expect(res.status).toBe(200);
+    expect(getDriveFileMetadataMock).toHaveBeenCalledWith("ya29.token", "abc123_-");
+    expect(prismaMock.driveWatchFolder.update).toHaveBeenCalled();
+  });
+
+  it("POST: folderId is NOT re-verified when a READY id is provided (READY wins)", async () => {
+    prismaMock.driveWatchFolder.findUnique.mockResolvedValue(connectedRow());
+    getDriveFileMetadataMock.mockResolvedValue(folderMeta());
+    prismaMock.driveWatchFolder.update.mockResolvedValue(
+      connectedRow({ readyFolderId: "READY_id-02" }),
+    );
+
+    const res = await POST(
+      makePostReq({ ...validCreateBody, readyFolderId: "READY_id-02" }),
+      { params },
+    );
+
+    expect(res.status).toBe(200);
+    // Exactly ONE metadata call — for READY only, NOT folderId.
+    expect(getDriveFileMetadataMock).toHaveBeenCalledExactlyOnceWith(
+      "ya29.token",
+      "READY_id-02",
+    );
+  });
+
+  it("PATCH: a nonexistent folderId with no READY → 422, no write", async () => {
+    // Existing row has no readyFolderId → folderId is the effective source.
+    prismaMock.driveWatchFolder.findUnique.mockResolvedValue(
+      connectedRow({ readyFolderId: null }),
+    );
+    getDriveFileMetadataMock.mockResolvedValue(null); // 404
+
+    const res = await PATCH(makePatchReq({ folderId: "new_folder-99" }), {
+      params,
+    });
+
+    expect(res.status).toBe(422);
+    const body = await res.json();
+    expect(body.fieldErrors.folderId.code).toBe("NOT_FOUND");
+    expect(prismaMock.driveWatchFolder.update).not.toHaveBeenCalled();
+  });
+
+  it("PATCH: folderId is NOT verified when an existing READY id remains the source", async () => {
+    prismaMock.driveWatchFolder.findUnique.mockResolvedValue(
+      connectedRow({ readyFolderId: "READY_id-02" }),
+    );
+    prismaMock.driveWatchFolder.update.mockResolvedValue(
+      connectedRow({ readyFolderId: "READY_id-02", folderId: "new_folder-99" }),
+    );
+
+    const res = await PATCH(makePatchReq({ folderId: "new_folder-99" }), {
+      params,
+    });
+
+    expect(res.status).toBe(200);
+    // No metadata call — READY is still the source, folderId is not verified.
+    expect(getDriveFileMetadataMock).not.toHaveBeenCalled();
+  });
+});
+
+// ─── #SEC-3 — a DEFINITIVE Drive 403 is TERMINAL, not fail-open ───────────────
+//
+// verifyDriveFolders used to swallow EVERY getDriveFileMetadata throw as a
+// transient outage. A 403 permission-denied means the connected account simply
+// cannot see the folder — it will never import — so it must reject (422). Only
+// 401 / 5xx / network stay fail-open (documented, intentional).
+
+describe("#SEC-3 Drive 403 permission-denied → terminal 422", () => {
+  it("POST: 403 on readyFolderId → 422, config not persisted", async () => {
+    prismaMock.driveWatchFolder.findUnique.mockResolvedValue(connectedRow());
+    getDriveFileMetadataMock.mockRejectedValue(driveHttpError(403));
+
+    const res = await POST(
+      makePostReq({ ...validCreateBody, readyFolderId: "READY_id-02" }),
+      { params },
+    );
+
+    expect(res.status).toBe(422);
+    const body = await res.json();
+    expect(body.fieldErrors.readyFolderId.code).toBe("PERMISSION_DENIED");
+    expect(prismaMock.driveWatchFolder.update).not.toHaveBeenCalled();
+    expect(prismaMock.driveWatchFolder.create).not.toHaveBeenCalled();
+  });
+
+  it("POST: a 401 (token expired) STILL fails open with a warning (unchanged)", async () => {
+    prismaMock.driveWatchFolder.findUnique.mockResolvedValue(connectedRow());
+    getDriveFileMetadataMock.mockRejectedValue(driveHttpError(401));
+    prismaMock.driveWatchFolder.update.mockResolvedValue(
+      connectedRow({ readyFolderId: "READY_id-02" }),
+    );
+
+    const res = await POST(
+      makePostReq({ ...validCreateBody, readyFolderId: "READY_id-02" }),
+      { params },
+    );
+
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.driveValidationWarning).toContain("unavailable");
+    expect(prismaMock.driveWatchFolder.update).toHaveBeenCalled();
+  });
+
+  it("POST: a 500 (server error) STILL fails open with a warning (unchanged)", async () => {
+    prismaMock.driveWatchFolder.findUnique.mockResolvedValue(connectedRow());
+    getDriveFileMetadataMock.mockRejectedValue(driveHttpError(500));
+    prismaMock.driveWatchFolder.update.mockResolvedValue(
+      connectedRow({ readyFolderId: "READY_id-02" }),
+    );
+
+    const res = await POST(
+      makePostReq({ ...validCreateBody, readyFolderId: "READY_id-02" }),
+      { params },
+    );
+
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.driveValidationWarning).toContain("unavailable");
+  });
+
+  it("PATCH: 403 on rawFolderId → 422, no write", async () => {
+    prismaMock.driveWatchFolder.findUnique.mockResolvedValue(connectedRow());
+    getDriveFileMetadataMock.mockRejectedValue(driveHttpError(403));
+
+    const res = await PATCH(makePatchReq({ rawFolderId: "RAW_id-01" }), {
+      params,
+    });
+
+    expect(res.status).toBe(422);
+    const body = await res.json();
+    expect(body.fieldErrors.rawFolderId.code).toBe("PERMISSION_DENIED");
+    expect(prismaMock.driveWatchFolder.update).not.toHaveBeenCalled();
+  });
+});
+
+// ─── #SEC-5 — validate-vs-write credential TOCTOU guard ───────────────────────
+//
+// A concurrent OAuth reconnect can rotate the folder's driveRefreshToken between
+// the moment we validate ids against account-A's Drive and the moment we persist.
+// The write is made conditional on the refresh token being unchanged; a 0-row
+// miss becomes a 409 rather than persisting account-A-validated ids against
+// account-B credentials. A plain token REFRESH (same refresh token) is unaffected.
+
+describe("#SEC-5 credential swap between validate and write → 409", () => {
+  it("POST: refresh token rotated mid-save (guarded update matches 0 rows) → 409, not persisted", async () => {
+    // Connected row carries a refresh token → the guard pins it.
+    prismaMock.driveWatchFolder.findUnique.mockResolvedValue(
+      connectedRow({ driveRefreshToken: "enc-refresh-A" }),
+    );
+    getDriveFileMetadataMock.mockResolvedValue(folderMeta());
+    // The reconnect changed driveRefreshToken → the guarded update finds no row.
+    prismaMock.driveWatchFolder.update.mockRejectedValue(
+      Object.assign(new Error("Record to update not found."), { code: "P2025" }),
+    );
+
+    const res = await POST(
+      makePostReq({ ...validCreateBody, readyFolderId: "READY_id-02" }),
+      { params },
+    );
+
+    expect(res.status).toBe(409);
+    const body = await res.json();
+    expect(body.error).toMatch(/Drive account changed/i);
+    // The write was attempted with the credential guard on the where clause.
+    expect(prismaMock.driveWatchFolder.update).toHaveBeenCalledWith({
+      where: { campaignId: CAMPAIGN_ID, driveRefreshToken: "enc-refresh-A" },
+      data: expect.objectContaining({ readyFolderId: "READY_id-02" }),
+    });
+  });
+
+  it("POST: normal verified save with a refresh token persists with the guard (200)", async () => {
+    prismaMock.driveWatchFolder.findUnique.mockResolvedValue(
+      connectedRow({ driveRefreshToken: "enc-refresh-A" }),
+    );
+    getDriveFileMetadataMock.mockResolvedValue(folderMeta());
+    prismaMock.driveWatchFolder.update.mockResolvedValue(
+      connectedRow({
+        driveRefreshToken: "enc-refresh-A",
+        readyFolderId: "READY_id-02",
+      }),
+    );
+
+    const res = await POST(
+      makePostReq({ ...validCreateBody, readyFolderId: "READY_id-02" }),
+      { params },
+    );
+
+    expect(res.status).toBe(200);
+    expect(prismaMock.driveWatchFolder.update).toHaveBeenCalledWith({
+      where: { campaignId: CAMPAIGN_ID, driveRefreshToken: "enc-refresh-A" },
+      data: expect.objectContaining({ readyFolderId: "READY_id-02" }),
+    });
+  });
+
+  it("PATCH: refresh token rotated mid-save → 409, not persisted", async () => {
+    prismaMock.driveWatchFolder.findUnique.mockResolvedValue(
+      connectedRow({ driveRefreshToken: "enc-refresh-A" }),
+    );
+    getDriveFileMetadataMock.mockResolvedValue(folderMeta());
+    prismaMock.driveWatchFolder.update.mockRejectedValue(
+      Object.assign(new Error("Record to update not found."), { code: "P2025" }),
+    );
+
+    const res = await PATCH(makePatchReq({ readyFolderId: "READY_id-02" }), {
+      params,
+    });
+
+    expect(res.status).toBe(409);
+    const body = await res.json();
+    expect(body.error).toMatch(/Drive account changed/i);
+  });
+
+  it("fail-open save (no verification) is NOT guarded — plain where, no false 409", async () => {
+    // No credential resolves (DriveNotConnected) → verified:false → no guard,
+    // even though the row has a refresh token.
+    prismaMock.driveWatchFolder.findUnique.mockResolvedValue(
+      connectedRow({ driveRefreshToken: "enc-refresh-A" }),
+    );
+    getValidDriveAccessTokenMock.mockRejectedValue(
+      new DriveNotConnectedError("no refresh token usable"),
+    );
+    prismaMock.driveWatchFolder.update.mockResolvedValue(
+      connectedRow({ readyFolderId: "READY_id-02" }),
+    );
+
+    const res = await PATCH(makePatchReq({ readyFolderId: "READY_id-02" }), {
+      params,
+    });
+
+    expect(res.status).toBe(200);
+    // Plain where — the driveRefreshToken guard is absent on an unverified save.
+    expect(prismaMock.driveWatchFolder.update).toHaveBeenCalledWith({
+      where: { campaignId: CAMPAIGN_ID },
+      data: { readyFolderId: "READY_id-02" },
+    });
   });
 });

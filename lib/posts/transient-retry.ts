@@ -118,6 +118,35 @@ export function isTransientPublishError(err: unknown): boolean {
   return isRetryablePfmError(err);
 }
 
+/**
+ * Providers whose publish path records an upstream operation id (providerPostId)
+ * that the retry path can look up and ADOPT (findExistingPfmPostByExternalId +
+ * getPostForMePublishStatus). The `providerPostId === null` double-post guard in
+ * {@link scheduleTransientRetryIfEligible} ONLY protects these providers.
+ *
+ * WHY THIS GATE EXISTS: `onProviderPostCreated` — the only thing that records a
+ * providerPostId — is called exclusively by POST_FOR_ME. The DIRECT providers
+ * (META_DIRECT / TIKTOK_DIRECT / YOUTUBE_DIRECT) publish through our own platform
+ * apps and NEVER record an upstream id, so their null-guard is structurally
+ * vacuous. A DIRECT `/media_publish` that SUCCEEDS but whose HTTP response is
+ * lost lands the target FAILED with providerPostId null — "eligible" by the old
+ * guard — and an auto-retry would publish a SECOND copy. So auto-retry is gated
+ * to orphan-adoptable providers only; a DIRECT failure stays FAILED with the
+ * caller's ERROR log for a human to decide via manual Retry.
+ */
+const AUTO_RETRY_ELIGIBLE_PROVIDERS: ReadonlySet<string> = new Set(["POST_FOR_ME"]);
+
+/**
+ * True when `provider` is safe to AUTOMATICALLY retry — i.e. it records an
+ * upstream op id so the null-guard actually prevents a double-publish. Anything
+ * else (DIRECT providers, an unknown/absent provider) is auto-retry-ineligible.
+ */
+export function providerSupportsAutoRetry(
+  provider: string | null | undefined,
+): boolean {
+  return provider != null && AUTO_RETRY_ELIGIBLE_PROVIDERS.has(provider);
+}
+
 export interface TransientRetrySchedule {
   /** True iff a new automatic attempt was scheduled by this call. */
   scheduled: boolean;
@@ -162,10 +191,24 @@ export async function scheduleTransientRetryIfEligible(
 
   const target = await prisma.postTarget.findUnique({
     where: { id: targetId },
-    select: { status: true, autoRetryCount: true, providerPostId: true },
+    select: {
+      status: true,
+      autoRetryCount: true,
+      providerPostId: true,
+      connectedAccount: { select: { provider: true } },
+    },
   });
 
   if (!target || target.status !== "FAILED") return none;
+
+  // PROVIDER CAPABILITY GATE (double-publish safety — see
+  // AUTO_RETRY_ELIGIBLE_PROVIDERS). The providerPostId null-guard below only
+  // protects providers that record an upstream op id. A DIRECT provider records
+  // none, so auto-retrying its transiently-FAILED target risks a SECOND live
+  // post. Never auto-schedule those (return `none`, NOT `exhausted` — retries
+  // never engaged, so there is nothing to "give up" on); the caller already
+  // logged the ERROR and the target stays FAILED for a human to retry manually.
+  if (!providerSupportsAutoRetry(target.connectedAccount?.provider)) return none;
 
   // A recorded providerPostId means a PFM post may exist for this target —
   // the manual-retry path knows how to adopt it safely, but an automatic
