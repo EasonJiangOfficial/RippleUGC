@@ -172,6 +172,39 @@ async function verifyDriveFolders(
   return { ok: true, warning: null, verified: true };
 }
 
+/**
+ * R2 (raw-guard write-time): the READY import folder must NEVER alias the main
+ * (`folderId`) or RAW (`rawFolderId`) folder. Importing the main folder risks
+ * publishing unedited footage, and the RAW inbox is the one folder the importer
+ * must never touch. Validated on the EFFECTIVE post-merge values (see the POST
+ * / PATCH handlers) so a PATCH that sets ONLY readyFolderId to the already-
+ * stored folderId is still rejected — the body-only-validation hole. Returns a
+ * field error to surface (422), or null when the config is safe.
+ */
+function checkReadyFolderDistinct(effective: {
+  folderId: string;
+  rawFolderId: string | null;
+  readyFolderId: string | null;
+}): FolderFieldError | null {
+  const { folderId, rawFolderId, readyFolderId } = effective;
+  if (readyFolderId === null) return null;
+  if (readyFolderId === folderId) {
+    return {
+      code: "READY_ALIASES_MAIN",
+      message:
+        "The READY folder must be different from the main folder — importing from the main folder risks publishing unedited footage.",
+    };
+  }
+  if (rawFolderId !== null && readyFolderId === rawFolderId) {
+    return {
+      code: "READY_ALIASES_RAW",
+      message:
+        "The READY folder must be different from the RAW folder — the RAW inbox holds unedited uploads that must never be imported.",
+    };
+  }
+  return null;
+}
+
 async function verifyCampaignOwnership(campaignId: string, userId: string) {
   const campaign = await prisma.campaign.findFirst({
     where: { id: campaignId, userId },
@@ -448,6 +481,27 @@ export async function POST(
     where: { campaignId: id },
   });
 
+  // R2 (raw-guard): reject a config whose EFFECTIVE (post-merge) READY folder
+  // aliases the main or RAW folder — that would auto-import unedited footage.
+  // POST always overwrites folderId; rawFolderId/readyFolderId are additive on
+  // update, so they fall back to the existing row when this body omits them.
+  const postAliasError = checkReadyFolderDistinct({
+    folderId,
+    rawFolderId:
+      rawFolderId !== undefined ? rawFolderId : existing?.rawFolderId ?? null,
+    readyFolderId:
+      readyFolderId !== undefined ? readyFolderId : existing?.readyFolderId ?? null,
+  });
+  if (postAliasError) {
+    return NextResponse.json(
+      {
+        error: "Drive folder validation failed",
+        fieldErrors: { readyFolderId: postAliasError },
+      },
+      { status: 422 },
+    );
+  }
+
   // #712: verify the provided ULTRA folder ids against Drive BEFORE writing, so
   // a typo'd id is caught here (422) instead of silently failing later at poll
   // time. The credential lives on the existing DriveWatchFolder row (created at
@@ -643,6 +697,32 @@ export async function PATCH(
 
   if (customTimes !== undefined) {
     data.customTimes = customTimes ? JSON.stringify(customTimes) : null;
+  }
+
+  // R2 (raw-guard): reject a config whose EFFECTIVE (post-merge) READY folder
+  // aliases the main or RAW folder. Merge the body over the STORED row first —
+  // a PATCH that sets ONLY readyFolderId to the already-stored folderId is the
+  // body-only-validation hole and must still be rejected.
+  const patchAliasError = checkReadyFolderDistinct({
+    folderId:
+      parsed.data.folderId !== undefined ? parsed.data.folderId : existing.folderId,
+    rawFolderId:
+      parsed.data.rawFolderId !== undefined
+        ? parsed.data.rawFolderId
+        : existing.rawFolderId,
+    readyFolderId:
+      parsed.data.readyFolderId !== undefined
+        ? parsed.data.readyFolderId
+        : existing.readyFolderId,
+  });
+  if (patchAliasError) {
+    return NextResponse.json(
+      {
+        error: "Drive folder validation failed",
+        fieldErrors: { readyFolderId: patchAliasError },
+      },
+      { status: 422 },
+    );
   }
 
   // #712: verify any newly-SET ULTRA folder id (string) against Drive before
