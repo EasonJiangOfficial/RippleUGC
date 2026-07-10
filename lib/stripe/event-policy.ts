@@ -31,7 +31,6 @@ export const STRIPE_EVENT_POLICY: Record<string, StripeEventPolicy> = {
   "customer.subscription.created": "retry-on-failure",
   "customer.subscription.updated": "retry-on-failure",
   "customer.subscription.deleted": "retry-on-failure",
-  "customer.subscription.trial_will_end": "retry-on-failure",
   // payouts / Connect
   "account.updated": "retry-on-failure",
   "payment_intent.succeeded": "retry-on-failure",
@@ -51,6 +50,14 @@ export const STRIPE_EVENT_POLICY: Record<string, StripeEventPolicy> = {
   // informational — no local state to keep in sync
   "customer.created": "ack-on-failure",
   "customer.updated": "ack-on-failure",
+  // `trial_will_end` fires 3 days before a Stripe trial lapses. RippleUGC's only
+  // trial (MAX) is granted WITHOUT a Stripe subscription — its expiry is driven
+  // by the daily trial-end cron (worker/index.ts), so this event mutates NO
+  // local state and is a deliberate documented no-op (see the dispatch switch).
+  // It is therefore INFORMATIONAL → ack-on-failure: acking prevents a 3-day
+  // retry storm, and if a throwing handler is ever added it must be reclassified
+  // to retry-on-failure at that point (it is not billing-critical today).
+  "customer.subscription.trial_will_end": "ack-on-failure",
 };
 
 export const STRIPE_CONNECT_EVENT_TYPES = [

@@ -2,6 +2,7 @@
  * #181 — debug-requests route is GET-only (archive is read-only).
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
+import { NextRequest } from "next/server";
 
 const mockRequireAdmin = vi.hoisted(() => vi.fn());
 const mockPrisma = vi.hoisted(() => ({
@@ -25,7 +26,7 @@ beforeEach(() => {
 
 describe("GET /api/admin/debug-requests", () => {
   it("returns paginated archive data", async () => {
-    const req = new Request("http://localhost/api/admin/debug-requests?page=1");
+    const req = new NextRequest("http://localhost/api/admin/debug-requests?page=1");
     const res = await route.GET(req);
     expect(res.status).toBe(200);
     const body = await res.json();
@@ -37,7 +38,7 @@ describe("GET /api/admin/debug-requests", () => {
     mockRequireAdmin.mockResolvedValueOnce({
       error: new Response(JSON.stringify({ error: "Unauthorized" }), { status: 401 }),
     });
-    const res = await route.GET(new Request("http://localhost/api/admin/debug-requests"));
+    const res = await route.GET(new NextRequest("http://localhost/api/admin/debug-requests"));
     expect(res.status).toBe(401);
   });
 });

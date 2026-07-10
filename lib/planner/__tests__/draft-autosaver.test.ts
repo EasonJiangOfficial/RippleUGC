@@ -28,7 +28,13 @@ function manualClock() {
 }
 
 function mockFetch() {
-  return vi.fn(async () => ({ ok: true }) as Response);
+  // Typed to `fetch`'s call signature so `mock.calls[i]` is the real
+  // [input, init?] tuple — a bare `vi.fn(async () => …)` infers a zero-arg
+  // signature, so `calls[i][0]`/`[i][1]` would be indexing an empty tuple.
+  return vi.fn(
+    async (_input: RequestInfo | URL, _init?: RequestInit) =>
+      ({ ok: true }) as Response,
+  );
 }
 const bodyOf = (f: ReturnType<typeof mockFetch>, i = 0) =>
   JSON.parse((f.mock.calls[i][1] as RequestInit).body as string);

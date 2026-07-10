@@ -7,7 +7,7 @@ const mockGetServerSession = vi.fn();
 const mockResolveActingUserId = vi.fn();
 const mockGetCreatorOnboardingRoadmap = vi.fn();
 
-vi.mock("next/navigation", () => ({ redirect: (...args: unknown[]) => mockRedirect(...args) }));
+vi.mock("next/navigation", () => ({ redirect: (url: string) => mockRedirect(url) }));
 vi.mock("next-auth", () => ({ getServerSession: () => mockGetServerSession() }));
 vi.mock("@/lib/community/acting-user", () => ({
   resolveActingUserId: () => mockResolveActingUserId(),

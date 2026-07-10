@@ -22,7 +22,6 @@ describe("getStripeEventPolicy", () => {
       "customer.subscription.created",
       "customer.subscription.updated",
       "customer.subscription.deleted",
-      "customer.subscription.trial_will_end",
       "payout.paid",
       "payout.failed",
       // B2: charge.refunded gained a real handler (platform refund/dispute
@@ -37,6 +36,12 @@ describe("getStripeEventPolicy", () => {
   it("returns ack-on-failure for informational events", () => {
     expect(getStripeEventPolicy("customer.created")).toBe("ack-on-failure");
     expect(getStripeEventPolicy("customer.updated")).toBe("ack-on-failure");
+    // trial_will_end mutates NO local state (the MAX trial has no Stripe sub;
+    // expiry runs off the daily trial-end cron), so by this file's own rule
+    // — informational events are ack-on-failure — it must NOT be retryable.
+    expect(getStripeEventPolicy("customer.subscription.trial_will_end")).toBe(
+      "ack-on-failure",
+    );
   });
 
   it("defaults unknown events to ack-on-failure (safer default)", () => {

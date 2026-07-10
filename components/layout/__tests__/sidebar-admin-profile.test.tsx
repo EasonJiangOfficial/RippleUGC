@@ -42,7 +42,9 @@ vi.mock("@/lib/admin/use-admin-impersonation", () => ({
 
 import { SidebarContent } from "@/components/layout/Sidebar";
 
-const fetchMock = vi.fn(() => Promise.resolve({ ok: true, json: () => Promise.resolve({}) }));
+const fetchMock = vi.fn((_url: RequestInfo | URL) =>
+  Promise.resolve({ ok: true, json: () => Promise.resolve({}) }),
+);
 
 beforeEach(() => {
   vi.clearAllMocks();

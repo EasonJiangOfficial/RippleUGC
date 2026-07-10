@@ -10,9 +10,14 @@
  * All derivation lives in lib/ultra/ops-panel.ts (pure, prisma-free); this
  * route only runs the cheapest queries and shapes nothing itself.
  *
- * TODO (post-pilot): the "today" window is the UTC day (utcStartOfDay), not
- * the VA's shift timezone — refine to the VaProfile timezone once the panel
- * graduates from pilot.
+ * F1 (per-VA "today"): a creator's "today" is their assigned VA's LOCAL
+ * calendar day (VaProfile.timezone), not the UTC day — a Tokyo/Pacific VA whose
+ * warmup window straddles UTC midnight would otherwise see the wrong day. This
+ * route can't know each creator's local day, so it fetches warmup tasks over a
+ * 3-UTC-day SUPERSET ([todayStart − 24h, todayStart + 48h)) that covers every
+ * IANA offset (UTC−12…+14), and buildOpsRows clamps each creator's tasks to
+ * their VA-local day (UTC fallback when the VA has no profile). The superset is
+ * O(roster × 3 days) at pilot scale — cheap, and the module is authoritative.
  */
 import { NextResponse } from "next/server";
 import { requireAdmin } from "@/lib/admin-auth";
@@ -28,7 +33,11 @@ export async function GET(): Promise<NextResponse> {
 
   const now = new Date();
   const todayStart = utcStartOfDay(now);
-  const todayEnd = new Date(todayStart.getTime() + DAY_MS);
+  // 3-UTC-day superset around today so no VA-local "today" is missed regardless
+  // of timezone (UTC−12…+14). buildOpsRows does the authoritative per-creator
+  // local-day clamp; over-fetching one day on each side is cheap at pilot scale.
+  const fetchWindowStart = new Date(todayStart.getTime() - DAY_MS);
+  const fetchWindowEnd = new Date(todayStart.getTime() + 2 * DAY_MS);
 
   const creators = await prisma.user.findMany({
     where: { plan: "ULTRA", role: "CREATOR" },
@@ -65,7 +74,7 @@ export async function GET(): Promise<NextResponse> {
       prisma.vaWarmupTask.findMany({
         where: {
           scheduledPost: { userId: { in: creatorIds } },
-          windowStart: { gte: todayStart, lt: todayEnd },
+          windowStart: { gte: fetchWindowStart, lt: fetchWindowEnd },
         },
         select: {
           kind: true,
@@ -113,14 +122,15 @@ export async function GET(): Promise<NextResponse> {
     vaIds.length > 0
       ? await prisma.vaProfile.findMany({
           where: { vaUserId: { in: vaIds } },
-          select: { vaUserId: true },
+          select: { vaUserId: true, timezone: true },
         })
       : [];
 
   const rows = buildOpsRows({
     creators,
     assignments,
-    vaProfileVaIds: vaProfiles.map((p) => p.vaUserId),
+    vaProfiles,
+    now,
     upcomingPosts,
     todayTasks,
     missedCounts,

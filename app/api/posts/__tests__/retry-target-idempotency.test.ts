@@ -57,7 +57,7 @@ vi.mock("@/lib/providers", () => ({
 }));
 
 const mockGetPostForMePublishStatus = vi.fn();
-const mockFindExistingPfmPost = vi.fn(async () => null);
+const mockFindExistingPfmPost = vi.fn(async (..._a: unknown[]) => null);
 vi.mock("@/lib/providers/post-for-me", () => ({
   getPostForMePublishStatus: (...a: unknown[]) =>
     mockGetPostForMePublishStatus(...a),

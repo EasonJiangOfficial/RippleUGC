@@ -55,7 +55,10 @@ function rosterInput(): OpsPanelInput {
       { creatorUserId: "c-full", vaUserId: "va-1", va: VA_OK },
       { creatorUserId: "c-miss", vaUserId: "va-2", va: VA_NOPROF },
     ],
-    vaProfileVaIds: ["va-1"], // va-2 has NO profile
+    // va-1 has a profile (UTC → the 2026-07-08 UTC-day tasks below all show);
+    // va-2 has NO profile (falls back to UTC too).
+    vaProfiles: [{ vaUserId: "va-1", timezone: "UTC" }],
+    now: new Date("2026-07-08T12:00:00.000Z"),
     upcomingPosts: [
       // ASC order across the roster (route contract) — c-full's earliest
       // post is at 10:00; the 09:00 post belongs to c-miss and must NOT
@@ -247,7 +250,8 @@ describe("config warnings — fire exactly when missing, clear when set", () => 
       assignments: withVa
         ? [{ creatorUserId: "c-full", vaUserId: "va-1", va: VA_OK }]
         : [],
-      vaProfileVaIds: withVa ? ["va-1"] : [],
+      vaProfiles: withVa ? [{ vaUserId: "va-1", timezone: "UTC" }] : [],
+      now: new Date("2026-07-08T12:00:00.000Z"),
       upcomingPosts: [],
       todayTasks: [],
       missedCounts: [],
@@ -340,7 +344,11 @@ describe("config warnings — fire exactly when missing, clear when set", () => 
         { creatorUserId: "c-full", vaUserId: "va-1", va: VA_OK },
         { creatorUserId: "c-miss", vaUserId: "va-2", va: VA_NOPROF },
       ],
-      vaProfileVaIds: ["va-1", "va-2"],
+      vaProfiles: [
+        { vaUserId: "va-1", timezone: "UTC" },
+        { vaUserId: "va-2", timezone: "UTC" },
+      ],
+      now: new Date("2026-07-08T12:00:00.000Z"),
       upcomingPosts: [],
       todayTasks: [],
       missedCounts: [],

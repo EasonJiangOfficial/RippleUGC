@@ -1113,6 +1113,16 @@ async function dispatchStripeEvent(event: Stripe.Event): Promise<void> {
       break;
     }
 
+    // `trial_will_end` (Stripe's 3-day trial-lapse warning) is a DELIBERATE
+    // no-op: the only RippleUGC trial (MAX) is granted without a Stripe
+    // subscription, and its expiry is driven by the daily trial-end cron
+    // (worker/index.ts). Handled explicitly — rather than falling through the
+    // switch — so it acks 200 with NO plan mutation, and so a future maintainer
+    // sees it is intentionally unhandled (not forgotten). Do NOT add a
+    // trial-ending email here. Policy: ack-on-failure (lib/stripe/event-policy.ts).
+    case "customer.subscription.trial_will_end":
+      break;
+
     case "invoice.payment_failed": {
       const invoice = event.data.object as Stripe.Invoice;
       if (!invoice.customer) break;

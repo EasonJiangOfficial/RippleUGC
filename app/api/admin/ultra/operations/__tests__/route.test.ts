@@ -127,13 +127,16 @@ describe("query scoping + response shape", () => {
         campaignId: "camp-1",
       },
     ]);
-    // findMany serves today's window only; the all-time MISSED total is a
-    // per-creator DB count (round-3 LOW (d) — no row fetch).
+    // findMany serves a 3-day superset; buildOpsRows clamps to the creator's
+    // VA-local day. The VA's timezone is UTC (mock below), so a task at the
+    // request instant is always within today's UTC window — use `now` so the
+    // echo assertion is independent of the wall clock the test runs at.
+    const taskNow = new Date();
     vaWarmupTaskFindMany.mockResolvedValue([
       {
         kind: "PRE",
         status: "DONE",
-        windowStart: new Date("2026-07-08T14:50:00.000Z"),
+        windowStart: taskNow,
         scheduledPost: { userId: "creator-1" },
       },
     ]);
@@ -153,7 +156,9 @@ describe("query scoping + response shape", () => {
         },
       },
     ]);
-    vaProfileFindMany.mockResolvedValue([{ vaUserId: "va-1" }]);
+    vaProfileFindMany.mockResolvedValue([
+      { vaUserId: "va-1", timezone: "UTC" },
+    ]);
 
     const res = await GET();
     expect(res.status).toBe(200);
@@ -170,7 +175,7 @@ describe("query scoping + response shape", () => {
           {
             kind: "PRE",
             status: "DONE",
-            windowStart: "2026-07-08T14:50:00.000Z",
+            windowStart: taskNow.toISOString(),
           },
         ],
         missedCount: 2,
@@ -190,8 +195,10 @@ describe("query scoping + response shape", () => {
       select: { userId: true, scheduledAt: true, campaignId: true },
     });
 
-    // Today window: [utc start, utc start + 24h), roster-scoped. findMany is
-    // now the ONLY vaWarmupTask row fetch (misses are DB-counted).
+    // Fetch window: a 3-UTC-day SUPERSET ([todayStart − 24h, todayStart + 48h))
+    // so no VA-local "today" is missed; buildOpsRows does the per-creator clamp.
+    // Still roster-scoped, and the ONLY vaWarmupTask row fetch (misses are
+    // DB-counted).
     expect(vaWarmupTaskFindMany).toHaveBeenCalledTimes(1);
     const todayCall = vaWarmupTaskFindMany.mock.calls[0][0] as {
       where: {
@@ -203,8 +210,10 @@ describe("query scoping + response shape", () => {
     expect(todayCall.where.status).toBeUndefined();
     expect(todayCall.where.scheduledPost.userId.in).toEqual(["creator-1"]);
     const { gte, lt } = todayCall.where.windowStart;
+    // Bounds land on UTC midnight and span exactly three UTC days.
     expect(gte.toISOString()).toMatch(/T00:00:00\.000Z$/);
-    expect(lt.getTime() - gte.getTime()).toBe(24 * 60 * 60 * 1000);
+    expect(lt.toISOString()).toMatch(/T00:00:00\.000Z$/);
+    expect(lt.getTime() - gte.getTime()).toBe(3 * 24 * 60 * 60 * 1000);
 
     // Missed total: a DB COUNT per roster creator — status MISSED, scoped to
     // exactly that creator, no select (no rows fetched).
@@ -232,10 +241,10 @@ describe("query scoping + response shape", () => {
       },
     });
 
-    // VaProfile presence checked for the assigned VA ids.
+    // VaProfile presence + shift timezone fetched for the assigned VA ids.
     expect(vaProfileFindMany).toHaveBeenCalledWith({
       where: { vaUserId: { in: ["va-1"] } },
-      select: { vaUserId: true },
+      select: { vaUserId: true, timezone: true },
     });
   });
 
@@ -273,7 +282,9 @@ describe("query scoping + response shape", () => {
         va: { name: "Vera", email: "vera@va.com" },
       },
     ]);
-    vaProfileFindMany.mockResolvedValue([{ vaUserId: "va-1" }]);
+    vaProfileFindMany.mockResolvedValue([
+      { vaUserId: "va-1", timezone: "UTC" },
+    ]);
     campaignFindMany.mockResolvedValue([
       {
         id: "camp-1",
@@ -305,7 +316,9 @@ describe("query scoping + response shape", () => {
         va: { name: "Vera", email: "vera@va.com" },
       },
     ]);
-    vaProfileFindMany.mockResolvedValue([{ vaUserId: "va-1" }]);
+    vaProfileFindMany.mockResolvedValue([
+      { vaUserId: "va-1", timezone: "UTC" },
+    ]);
     campaignFindMany.mockResolvedValue([]);
     const res = await GET();
     const body = await res.json();

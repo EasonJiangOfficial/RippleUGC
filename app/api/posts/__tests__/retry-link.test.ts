@@ -21,7 +21,7 @@ vi.mock("@/lib/prisma", () => ({
   prisma: { postTarget: { findFirst: async () => store.target } },
 }));
 
-const mockEnqueueRetryTarget = vi.fn(async () => {});
+const mockEnqueueRetryTarget = vi.fn(async (..._a: unknown[]) => {});
 vi.mock("@/lib/queue", () => ({
   enqueueRetryTarget: (...a: unknown[]) => mockEnqueueRetryTarget(...a),
 }));

@@ -3,8 +3,8 @@ import { NextRequest } from "next/server";
 import { Prisma } from "@prisma/client";
 
 const mockRequireSession = vi.hoisted(() => vi.fn());
-const mockEnqueue = vi.hoisted(() => vi.fn(async () => ({ outboxId: "o1", deduped: false })));
-const mockGetBlock = vi.hoisted(() => vi.fn(async () => null));
+const mockEnqueue = vi.hoisted(() => vi.fn(async (..._a: unknown[]) => ({ outboxId: "o1", deduped: false })));
+const mockGetBlock = vi.hoisted(() => vi.fn(async (..._a: unknown[]): Promise<string | null> => null));
 const mockPrisma = vi.hoisted(() => ({
   ultraApplication: {
     findUnique: vi.fn(),
@@ -96,7 +96,7 @@ describe("POST /api/ultra/apply", () => {
     expect(mockPrisma.ultraApplication.upsert).not.toHaveBeenCalled();
     expect(mockPrisma.ultraApplication.create).toHaveBeenCalledTimes(1);
     expect(mockEnqueue).toHaveBeenCalledTimes(1);
-    expect(mockEnqueue.mock.calls[0][0].messageKey).toBe("ultra-application-received:u1");
+    expect((mockEnqueue.mock.calls[0][0] as { messageKey: string }).messageKey).toBe("ultra-application-received:u1");
   });
 
   it("S8: an admin approve committed mid-flight → 409, NEVER resurrects the row", async () => {

@@ -9,7 +9,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 const mockFindMany = vi.hoisted(() => vi.fn());
 const mockUpdate = vi.hoisted(() => vi.fn());
 const mockUpsert = vi.hoisted(() => vi.fn());
-const mockTx = vi.hoisted(() => vi.fn(async (ops: unknown[]) => ops));
+const mockTx = vi.hoisted(() => vi.fn(async (...ops: unknown[]) => ops[0]));
 
 vi.mock("@/lib/prisma", () => ({
   prisma: {
