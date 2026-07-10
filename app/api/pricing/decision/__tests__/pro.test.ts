@@ -197,4 +197,28 @@ describe("POST /api/pricing/decision/pro", () => {
     const res = await POST(makeReq({ interval: "yearly" }));
     expect(res.status).toBe(404);
   });
+
+  it("blocks an ULTRA user with 400 and never touches Stripe (B1)", async () => {
+    // Approval NULLS stripeSubscriptionId, so the `sub_`-prefix "already
+    // subscribed" check would let an Ultra user through and double-bill. The
+    // shared assertSelfServePlanCheckoutAllowed block short-circuits before any
+    // Stripe call.
+    mockUserFindUnique.mockResolvedValue({
+      id: "u1",
+      email: "ultra@test.com",
+      name: "Ultra Creator",
+      plan: "ULTRA",
+      stripeCustomerId: "cus_ultra",
+      stripeSubscriptionId: null,
+      trialDecisionMade: true,
+    });
+
+    const res = await POST(makeReq({ interval: "yearly" }));
+
+    expect(res.status).toBe(400);
+    expect((await res.json()).error).toMatch(/managed plan|contact support/i);
+    expect(mockGetOrCreateCustomer).not.toHaveBeenCalled();
+    expect(mockCheckoutCreate).not.toHaveBeenCalled();
+    expect(mockUserUpdate).not.toHaveBeenCalled();
+  });
 });

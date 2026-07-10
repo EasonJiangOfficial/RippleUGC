@@ -42,8 +42,13 @@ export const STRIPE_EVENT_POLICY: Record<string, StripeEventPolicy> = {
   "transfer.updated": "retry-on-failure",
   "payout.paid": "retry-on-failure",
   "payout.failed": "retry-on-failure",
+  // B2: charge.refunded now has a REAL handler (platform plan/portfolio refund
+  // visibility → entity-scoped alert). A transient failure (DB blip while
+  // resolving the entity, recordAlert failure) must be retried so the reversal
+  // alert is not silently dropped — otherwise a refunded/charged-back plan
+  // leaves paid access live with no operator signal.
+  "charge.refunded": "retry-on-failure",
   // informational — no local state to keep in sync
-  "charge.refunded": "ack-on-failure",
   "customer.created": "ack-on-failure",
   "customer.updated": "ack-on-failure",
 };

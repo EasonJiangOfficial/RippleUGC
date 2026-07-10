@@ -139,6 +139,22 @@ async function handlePortfolioPayment(
           e,
         );
       }
+      // B2: stamp the refunded PI on the row (paidAt stays null via
+      // markPortfolioPaidFree) so the subsequent `charge.refunded` webhook can
+      // match this portfolio and recognise it as the INTENTIONAL refund we just
+      // issued — suppressing a false-positive reversal alert. Best-effort: a
+      // failed stamp only costs a benign alert, never the webhook.
+      await prisma.portfolio
+        .update({
+          where: { id: portfolioId },
+          data: { stripePaymentIntentId: pi },
+        })
+        .catch((e) => {
+          console.error(
+            `[stripe/webhook] portfolio ${portfolioId} refund PI stamp failed`,
+            e,
+          );
+        });
     }
     await markPortfolioPaidFree(portfolioId);
     return;
@@ -539,6 +555,160 @@ async function neutralizeUltraLegacyCheckoutSub(
   return true;
 }
 
+/**
+ * S3 — retrieve the LIVE subscription for a lane that must branch on the
+ * CURRENT status rather than the (possibly stale) event snapshot. Stripe
+ * retries deliveries OUT OF ORDER for up to 3 days, so a delayed
+ * created/updated(active) can carry a snapshot that says "active" for a sub
+ * that has since been canceled/deleted. Returns the live subscription, or null
+ * when it no longer exists (resource_missing → treat as canceled/no-op). Any
+ * OTHER retrieve error propagates so the retry-on-failure policy redelivers.
+ */
+async function retrieveLiveSubscriptionOrNull(
+  subscriptionId: string,
+): Promise<Stripe.Subscription | null> {
+  try {
+    return await stripe.subscriptions.retrieve(subscriptionId);
+  } catch (err) {
+    if (
+      err !== null &&
+      typeof err === "object" &&
+      "code" in err &&
+      (err as { code?: unknown }).code === "resource_missing"
+    ) {
+      return null;
+    }
+    throw err;
+  }
+}
+
+/** The charge id behind a dispute — a bare id string or an expanded Charge. */
+function disputeChargeId(dispute: Stripe.Dispute): string | null {
+  const { charge } = dispute;
+  if (!charge) return null;
+  return typeof charge === "string" ? charge : (charge.id ?? null);
+}
+
+/** The customer id on a charge — a bare id, an expanded customer, or null. */
+function chargeCustomerId(charge: Stripe.Charge): string | null {
+  const { customer } = charge;
+  if (!customer) return null;
+  if (typeof customer === "string") return customer;
+  return typeof customer === "object" && "id" in customer
+    ? (customer.id as string)
+    : null;
+}
+
+/** The PaymentIntent id on a charge — a bare id, an expanded PI, or null. */
+function chargePaymentIntentId(charge: Stripe.Charge): string | null {
+  const pi = charge.payment_intent;
+  if (!pi) return null;
+  if (typeof pi === "string") return pi;
+  return typeof pi === "object" && "id" in pi ? (pi.id as string) : null;
+}
+
+/**
+ * B2 — minimal PLATFORM (non-Connect) refund/dispute visibility. A refund or
+ * chargeback on a PLAN or Portfolio charge silently leaves the buyer with paid
+ * access / a live site. We deliberately do NOT auto-downgrade (a refund can be
+ * partial / goodwill, and a dispute may still be won): resolve the charge to the
+ * owning ENTITY and record an entity-scoped alert so an operator reviews access.
+ *
+ * Two platform surfaces, matched in priority order:
+ *   1. Portfolio one-time charge — matched by `stripePaymentIntentId`. A refund
+ *      on a portfolio whose `paidAt` is null is the INTENTIONAL entitled-owner
+ *      refund the webhook itself issues (see checkout.session.completed →
+ *      markPortfolioPaidFree) — that is not an anomaly, so it is SUPPRESSED.
+ *   2. Platform subscription (PRO/MAX) charge — matched by the User's
+ *      `stripeCustomerId`.
+ *
+ * Callers only invoke this for PLATFORM events (no `event.account`). Connect /
+ * connected-account reversals are handled on the Connect side and never reach
+ * this platform alert.
+ */
+async function alertPlatformChargeReversal(
+  charge: Stripe.Charge | null,
+  kind: "refunded" | "disputed",
+): Promise<void> {
+  if (!charge) {
+    console.warn(
+      `[stripe/webhook] charge ${kind} with no resolvable charge — nothing to review`,
+    );
+    return;
+  }
+
+  const severity = kind === "disputed" ? "ERROR" : "WARN";
+
+  // 1. Portfolio one-time charge, matched by PaymentIntent id.
+  const paymentIntentId = chargePaymentIntentId(charge);
+  if (paymentIntentId) {
+    const portfolio = await prisma.portfolio.findFirst({
+      where: { stripePaymentIntentId: paymentIntentId },
+      select: { id: true, status: true, paidAt: true },
+    });
+    if (portfolio) {
+      // Intentional entitled-owner refund (markPortfolioPaidFree leaves paidAt
+      // null) — the webhook issued this refund on purpose; do not alert.
+      if (kind === "refunded" && portfolio.paidAt === null) {
+        console.log(
+          `[stripe/webhook] portfolio ${portfolio.id} refund with paidAt=null — intentional entitled-owner refund, no alert`,
+        );
+        return;
+      }
+      await recordAlert({
+        severity,
+        source: ALERT_SOURCES.API_STRIPE_WEBHOOK,
+        code: ALERT_CODES.STRIPE_PLAN_CHARGE_REVERSED,
+        message: `Portfolio charge ${kind} for portfolio ${portfolio.id} (${portfolio.status}) — review whether the site should stay live`,
+        entityType: "portfolio",
+        entityId: portfolio.id,
+        context: {
+          paymentIntentId,
+          chargeId: charge.id,
+          portfolioStatus: portfolio.status,
+          kind,
+        },
+      });
+      return;
+    }
+  }
+
+  // 2. Platform subscription (plan) charge, matched by customer id.
+  const customerId = chargeCustomerId(charge);
+  if (!customerId) {
+    console.warn(
+      `[stripe/webhook] charge ${kind} (${charge.id}) matched no portfolio and has no customer — nothing to review`,
+    );
+    return;
+  }
+  const user = await prisma.user.findFirst({
+    where: { stripeCustomerId: customerId },
+    select: { id: true, plan: true, email: true },
+  });
+  if (!user) {
+    // Not one of our plan/portfolio customers (e.g. a brand funding-source
+    // customer, or a customer we don't track) — logged skip, no crash.
+    console.warn(
+      `[stripe/webhook] charge ${kind} for unknown customer ${customerId} — skipping (no user maps to it)`,
+    );
+    return;
+  }
+  await recordAlert({
+    severity,
+    source: ALERT_SOURCES.API_STRIPE_WEBHOOK,
+    code: ALERT_CODES.STRIPE_PLAN_CHARGE_REVERSED,
+    message: `Plan charge ${kind} for user ${user.id} (plan ${user.plan}) — review whether paid access should be revoked`,
+    entityType: "user",
+    entityId: user.id,
+    context: {
+      customerId,
+      chargeId: charge.id,
+      plan: user.plan,
+      kind,
+    },
+  });
+}
+
 function appStripeLivemode(): boolean {
   return process.env.STRIPE_SECRET_KEY?.startsWith("sk_live_") === true;
 }
@@ -579,8 +749,42 @@ async function dispatchStripeEvent(event: Stripe.Event): Promise<void> {
     }
 
     case "charge.dispute.created": {
-      await handleFundingChargeDisputeCreated(
-        event.data.object as Stripe.Dispute,
+      const dispute = event.data.object as Stripe.Dispute;
+      // B2: branch Connect-vs-platform on `event.account`, NOT on "did a funding
+      // row match". A Connect (connected-account) dispute carries event.account
+      // and is the funding/Connect worker's domain — running the platform
+      // plan/portfolio alert on it would resolve the wrong entity. A PLATFORM
+      // dispute (no event.account) is a PLAN or Portfolio charge.
+      if (event.account) {
+        await handleFundingChargeDisputeCreated(dispute);
+        break;
+      }
+      const chargeId = disputeChargeId(dispute);
+      let charge: Stripe.Charge | null = null;
+      if (chargeId) {
+        charge =
+          typeof dispute.charge === "object" && dispute.charge !== null
+            ? (dispute.charge as Stripe.Charge)
+            : await stripe.charges.retrieve(chargeId);
+      }
+      await alertPlatformChargeReversal(charge, "disputed");
+      break;
+    }
+
+    // B2: a refund on a PLAN or Portfolio charge silently leaves the buyer with
+    // paid access. Alert-first (no auto-downgrade) so an operator reviews it.
+    case "charge.refunded": {
+      // Same event.account split: a connected-account refund is the creator's
+      // own Stripe activity, not a platform plan/portfolio charge — no alert.
+      if (event.account) {
+        console.log(
+          `[stripe/webhook] charge.refunded on connected account ${event.account} — not a platform charge, no plan alert`,
+        );
+        break;
+      }
+      await alertPlatformChargeReversal(
+        event.data.object as Stripe.Charge,
+        "refunded",
       );
       break;
     }
@@ -707,7 +911,13 @@ async function dispatchStripeEvent(event: Stripe.Event): Promise<void> {
     // here too (active/trialing only) so a paid subscription is honored even if
     // those redundant events are dropped. activatePro is idempotent.
     case "customer.subscription.created": {
-      const subscription = event.data.object as Stripe.Subscription;
+      const eventSub = event.data.object as Stripe.Subscription;
+      // S3: the created event can be a delayed, out-of-order retry (Stripe
+      // redelivers for up to 3 days). Retrieve the LIVE subscription and branch
+      // on its CURRENT status so a stale created(active) can never (re)activate
+      // a sub Stripe has since canceled/deleted. resource_missing → no-op.
+      const subscription = await retrieveLiveSubscriptionOrNull(eventSub.id);
+      if (!subscription) break;
       if (
         subscription.status === "active" ||
         subscription.status === "trialing"
@@ -717,6 +927,17 @@ async function dispatchStripeEvent(event: Stripe.Event): Promise<void> {
             subscription.customer as string,
             subscription,
             "activate",
+          )
+        ) {
+          break;
+        }
+        // A1: an ULTRA creator's pre-approval legacy PRO/MAX Checkout can also
+        // activate via this lane — neutralize the live legacy sub before
+        // activatePro so it is never recorded on top of Ultra (double-billing).
+        if (
+          await neutralizeUltraLegacyCheckoutSub(
+            subscription.customer as string,
+            subscription,
           )
         ) {
           break;
@@ -771,6 +992,19 @@ async function dispatchStripeEvent(event: Stripe.Event): Promise<void> {
           invoice.customer as string,
           subscription,
           "activate",
+        )
+      ) {
+        break;
+      }
+      // A1: gate the invoice.paid activation lane with the same double-billing
+      // neutralizer the checkout lanes use — an ULTRA creator's live legacy
+      // PRO/MAX sub must never be (re)recorded on top of Ultra. The subscription
+      // here is already the freshly-retrieved live object (live-status gated
+      // above), so this neutralizes on current status.
+      if (
+        await neutralizeUltraLegacyCheckoutSub(
+          invoice.customer as string,
+          subscription,
         )
       ) {
         break;
@@ -844,8 +1078,19 @@ async function dispatchStripeEvent(event: Stripe.Event): Promise<void> {
         subscription.status === "active" ||
         subscription.status === "trialing"
       ) {
-        // activatePro stores planExpiresAt from cancel_at when cancel_at_period_end is true
-        await activatePro(subscription.customer as string, subscription);
+        // S3: this updated event can be a delayed, out-of-order retry — e.g. an
+        // OLDER updated(active) redelivered AFTER a subscription.deleted already
+        // downgraded the user to FREE. Acting on the stale "active" snapshot
+        // would resurrect PRO/MAX with a dead sub id. Re-retrieve the LIVE
+        // subscription and branch on its CURRENT status; only a still
+        // active/trialing sub (re)activates. resource_missing / since-canceled →
+        // no-op (the deactivation lanes already ran and stay unchanged).
+        const live = await retrieveLiveSubscriptionOrNull(subscription.id);
+        if (!live) break;
+        if (live.status === "active" || live.status === "trialing") {
+          // activatePro stores planExpiresAt from cancel_at when cancel_at_period_end is true
+          await activatePro(subscription.customer as string, live);
+        }
       }
       // `past_due` (and other transient states) intentionally fall through —
       // no plan change while dunning is in progress.

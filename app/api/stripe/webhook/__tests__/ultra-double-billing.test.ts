@@ -274,3 +274,108 @@ describe("checkout.session.completed — guard does NOT fire when it shouldn't",
     expect("plan" in data).toBe(false);
   });
 });
+
+// ── A1: the neutralizer is now wired into the created + invoice.paid lanes ──
+// (previously only the two checkout.session.* cases), so an ULTRA creator's
+// pre-approval legacy Checkout that activates via those lanes can no longer
+// record a live legacy sub on top of Ultra and double-bill.
+describe("customer.subscription.created — ULTRA double-billing guard (A1)", () => {
+  function createdEvent(id: string) {
+    return {
+      id,
+      type: "customer.subscription.created",
+      data: {
+        object: {
+          id: "sub_new_live",
+          customer: "cus_ultra",
+          status: "active",
+          cancel_at: null,
+          created: 1_700_000_000,
+          items: { data: [{ price: { id: "price_pro_monthly" } }] },
+        },
+      },
+    };
+  }
+
+  it("cancels the LIVE legacy sub arriving via the created lane, skips activatePro, WARN-alerts", async () => {
+    mockConstructEvent.mockReturnValue(createdEvent("evt_created_dbl"));
+    // S3 retrieve returns the live active PRO sub (beforeEach default).
+
+    const res = await POST(makeReq("{}"));
+
+    expect(res.status).toBe(200);
+    expect(mockSubCancel).toHaveBeenCalledExactlyOnceWith("sub_new_live", {
+      prorate: false,
+    });
+    expect(mockUserUpdate).not.toHaveBeenCalled();
+    expect(mockUserUpdateMany).not.toHaveBeenCalled();
+    expect(mockRecordAlert).toHaveBeenCalledTimes(1);
+    expect(mockRecordAlert).toHaveBeenCalledWith(
+      expect.objectContaining({
+        severity: "WARN",
+        code: ALERT_CODES.ULTRA_LEGACY_SUB_CANCEL_FAILED,
+        entityType: "user",
+        entityId: "u_ultra",
+        context: expect.objectContaining({
+          subscriptionId: "sub_new_live",
+          plan: "PRO",
+          status: "active",
+        }),
+      }),
+    );
+  });
+
+  it("NON-ULTRA user via the created lane activates normally (no cancel, no alert)", async () => {
+    mockConstructEvent.mockReturnValue(createdEvent("evt_created_free"));
+    mockUserFindMany.mockResolvedValue([
+      { id: "u_free", plan: "FREE", stripeCustomerId: "cus_ultra" },
+    ]);
+
+    const res = await POST(makeReq("{}"));
+
+    expect(res.status).toBe(200);
+    expect(mockSubCancel).not.toHaveBeenCalled();
+    expect(mockUserUpdate).toHaveBeenCalledTimes(1);
+    expect(mockUserUpdate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ plan: "PRO" }),
+      }),
+    );
+    expect(mockRecordAlert).not.toHaveBeenCalled();
+  });
+});
+
+describe("invoice.paid — ULTRA double-billing guard (A1)", () => {
+  it("cancels the LIVE legacy sub arriving via invoice.paid, skips activatePro, WARN-alerts", async () => {
+    mockConstructEvent.mockReturnValue({
+      id: "evt_inv_dbl",
+      type: "invoice.paid",
+      data: {
+        object: {
+          customer: "cus_ultra",
+          amount_paid: 0,
+          parent: {
+            subscription_details: { subscription: "sub_new_live" },
+          },
+        },
+      },
+    });
+    // invoice.paid retrieves the sub (live active PRO, beforeEach default),
+    // passes the live-status gate, then the neutralizer cancels it.
+
+    const res = await POST(makeReq("{}"));
+
+    expect(res.status).toBe(200);
+    expect(mockSubCancel).toHaveBeenCalledExactlyOnceWith("sub_new_live", {
+      prorate: false,
+    });
+    expect(mockUserUpdate).not.toHaveBeenCalled();
+    expect(mockRecordAlert).toHaveBeenCalledWith(
+      expect.objectContaining({
+        severity: "WARN",
+        code: ALERT_CODES.ULTRA_LEGACY_SUB_CANCEL_FAILED,
+        entityId: "u_ultra",
+      }),
+    );
+  });
+});

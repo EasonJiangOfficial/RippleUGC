@@ -113,7 +113,7 @@ beforeEach(() => {
 });
 
 describe("replayed activation events for the canceled legacy sub keep ULTRA", () => {
-  it("invoice.paid replay: exact update payload — billing re-stamped, NO plan key", async () => {
+  it("invoice.paid replay of the approval-CANCELED legacy sub is inert — no write, plan stays ULTRA", async () => {
     mockConstructEvent.mockReturnValue({
       id: "evt_replay_invoice",
       type: "invoice.paid",
@@ -127,7 +127,13 @@ describe("replayed activation events for the canceled legacy sub keep ULTRA", ()
         },
       },
     });
-    mockSubRetrieve.mockResolvedValue(legacySub);
+    // Realistic replay: the legacy sub was canceled at approval, so a late
+    // invoice.paid redelivery retrieves it as `canceled`. The invoice.paid
+    // live-status gate skips it BEFORE any activation — no re-stamp, no
+    // downgrade. Under A1 the double-billing neutralizer only fires on a
+    // still-BILLABLE sub (pinned in ultra-double-billing.test.ts); a canceled
+    // replay is inert. Plan stays ULTRA either way.
+    mockSubRetrieve.mockResolvedValue({ ...legacySub, status: "canceled" });
 
     const res = await POST(makeReq("{}"));
 
@@ -138,18 +144,8 @@ describe("replayed activation events for the canceled legacy sub keep ULTRA", ()
         where: { stripeEventId: "evt_replay_invoice" },
       }),
     );
-    // EXACT payload: if preserveUltra ever breaks, `plan: "PRO"` appears here
-    // and toEqual fails — no toMatchObject escape hatch.
-    expect(mockUserUpdate).toHaveBeenCalledTimes(1);
-    expect(mockUserUpdate).toHaveBeenCalledWith({
-      where: { id: "u_ultra" },
-      data: {
-        stripeSubscriptionId: "sub_legacy_123",
-        stripePriceId: "price_pro_monthly",
-        planExpiresAt: null,
-        trialDecisionMade: true,
-      },
-    });
+    // A since-canceled sub never (re)stamps billing nor downgrades ULTRA.
+    expect(mockUserUpdate).not.toHaveBeenCalled();
     expect(mockUserUpdateMany).not.toHaveBeenCalled();
   });
 
@@ -206,6 +202,18 @@ describe("replayed activation events for the canceled legacy sub keep ULTRA", ()
           items: { data: [{ price: { id: "price_pro_monthly" } }] },
         },
       },
+    });
+    // S3: the updated-active lane re-retrieves the LIVE sub. This lane is NOT
+    // neutralized (A1 gates only created + invoice.paid), so a still-active
+    // legacy sub for an ULTRA user re-stamps via preserveUltra exactly as before
+    // — the plan key stays absent. The live retrieve returns the same active sub.
+    mockSubRetrieve.mockResolvedValue({
+      id: "sub_legacy_123",
+      customer: "cus_ultra",
+      status: "active",
+      cancel_at: null,
+      created: 1_700_000_000,
+      items: { data: [{ price: { id: "price_pro_monthly" } }] },
     });
 
     const res = await POST(makeReq("{}"));

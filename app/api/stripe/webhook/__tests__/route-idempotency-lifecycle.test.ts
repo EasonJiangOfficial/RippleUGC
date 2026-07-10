@@ -211,6 +211,11 @@ describe("POST /api/stripe/webhook — idempotency + lifecycle edges", () => {
       type: "customer.subscription.updated",
       data: { object: sub({ id: "sub_live", status: "active", cancel_at: cancelAt }) },
     });
+    // S3: the updated-active lane re-retrieves the LIVE sub and activates on the
+    // fresh object — planExpiresAt comes from the LIVE sub's cancel_at.
+    mockSubRetrieve.mockResolvedValue(
+      sub({ id: "sub_live", status: "active", cancel_at: cancelAt }),
+    );
 
     const res = await POST(makeReq());
 
@@ -259,6 +264,7 @@ describe("POST /api/stripe/webhook — idempotency + lifecycle edges", () => {
       type: "customer.subscription.created",
       data: { object: sub({ status: "active" }) },
     });
+    mockSubRetrieve.mockResolvedValue(sub({ status: "active" }));
     mockUserFindMany.mockResolvedValue([{ id: "user_1" }, { id: "user_2" }]);
 
     const res = await POST(makeReq());
@@ -279,6 +285,9 @@ describe("POST /api/stripe/webhook — idempotency + lifecycle edges", () => {
       type: "customer.subscription.created",
       data: { object: sub({ status: "active", items: { data: [{ price: { id: "price_x" } }] } }) },
     });
+    mockSubRetrieve.mockResolvedValue(
+      sub({ status: "active", items: { data: [{ price: { id: "price_x" } }] } }),
+    );
     mockPlanForPriceId.mockReturnValue(null);
 
     const res = await POST(makeReq());
@@ -296,6 +305,7 @@ describe("POST /api/stripe/webhook — idempotency + lifecycle edges", () => {
       type: "customer.subscription.created",
       data: { object: sub({ status: "active" }) },
     });
+    mockSubRetrieve.mockResolvedValue(sub({ status: "active" }));
     mockUserFindMany.mockResolvedValue([]);
 
     const res = await POST(makeReq());
