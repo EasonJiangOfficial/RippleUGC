@@ -15,7 +15,12 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
+      # tsc OOMs on the default heap (~2GB on a 7GB private-repo runner) for a
+      # project this size. Scoped to this step only: vitest forks a worker pool,
+      # and a 5GB ceiling per worker would exhaust the box.
       - name: Type check
         run: npx tsc --noEmit
+        env:
+          NODE_OPTIONS: --max-old-space-size=5120
       - name: Unit + integration tests (full suite — never scoped)
         run: npx vitest run

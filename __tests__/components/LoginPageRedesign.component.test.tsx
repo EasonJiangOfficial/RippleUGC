@@ -181,7 +181,7 @@ describe("LoginPage (redesigned) Google OAuth", () => {
     render(<LoginPage />);
 
     await user.click(
-      screen.getByRole("button", { name: /continue with google/i }),
+      screen.getByRole("button", { name: /sign in with google/i }),
     );
 
     await waitFor(() =>
@@ -199,7 +199,7 @@ describe("LoginPage (redesigned) Google OAuth", () => {
     render(<LoginPage />);
 
     await user.click(
-      screen.getByRole("button", { name: /continue with google/i }),
+      screen.getByRole("button", { name: /sign in with google/i }),
     );
 
     await waitFor(() =>
