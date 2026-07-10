@@ -360,13 +360,13 @@ describe("POST /api/ultra/va-invites/[token]/accept", () => {
   });
 
   it("(S5) 409s BEFORE any write when the invitee already holds a VA seat in a DIFFERENT org", async () => {
-    // Editor-seat probe (role in EDITOR/HEAD_EDITOR) → null; the cross-org VA
-    // probe (role VA, brandId != this org) → a seat exists. requireVa would
-    // resolve only the OLDEST VA org, making org-B work invisible AND burning the
-    // single VA slot — so fail closed before create/attach/claim.
+    // A single shared cross-org probe (role in VA/EDITOR/HEAD_EDITOR, brandId !=
+    // this org) finds the org-B VA seat. requireVa would resolve only the OLDEST
+    // VA org, making org-B work invisible AND burning the single VA slot — so
+    // fail closed before create/attach/claim.
     mockTx.brandTeamMember.findFirst.mockImplementation(
-      async (args: { where: { role?: unknown } }) =>
-        args.where.role === "VA" ? { id: "other-org-va-seat" } : null,
+      async (args: { where: { role?: { in?: string[] } } }) =>
+        args.where.role?.in?.includes("VA") ? { role: "VA" } : null,
     );
     const res = await accept();
     expect(res.status).toBe(409);
@@ -375,14 +375,16 @@ describe("POST /api/ultra/va-invites/[token]/accept", () => {
     expect(mockTx.vaAssignment.create).not.toHaveBeenCalled();
     expect(mockTx.vaInvite.updateMany).not.toHaveBeenCalled();
     expect(mockAttach).not.toHaveBeenCalled();
-    // The cross-org probe explicitly excludes THIS creator's org.
-    const vaProbe = mockTx.brandTeamMember.findFirst.mock.calls.find(
-      (c) => (c[0] as { where: { role?: unknown } }).where.role === "VA",
-    );
-    expect((vaProbe![0] as { where: unknown }).where).toEqual({
-      userId: "va-1",
-      role: "VA",
-      brandId: { not: "brand-1" },
+    // Routed through the shared findCrossOrgConfinedSeat predicate: the confined
+    // role set, scoped to EXCLUDE this creator's org (the same-org exclusion is
+    // load-bearing — an in-org seat must NOT trip this guard).
+    expect(mockTx.brandTeamMember.findFirst).toHaveBeenCalledWith({
+      where: {
+        userId: "va-1",
+        role: { in: ["VA", "EDITOR", "HEAD_EDITOR"] },
+        brandId: { not: "brand-1" },
+      },
+      select: { role: true },
     });
   });
 

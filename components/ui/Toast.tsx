@@ -4,7 +4,7 @@ import React from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import { X, CheckCircle, AlertTriangle, AlertCircle, Info } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { useToast, type ToastItem } from "@/lib/toast-context";
+import { useToast, useToastList, type ToastItem } from "@/lib/toast-context";
 
 const typeConfig = {
   success: {
@@ -78,7 +78,8 @@ function ToastItemComponent({ toast, onDismiss }: ToastItemProps) {
 }
 
 export function ToastContainer() {
-  const { toasts, dismiss } = useToast();
+  const toasts = useToastList();
+  const { dismiss } = useToast();
 
   return (
     <div className="fixed top-4 right-4 z-[9999] flex flex-col gap-2 w-full max-w-sm pointer-events-none">
