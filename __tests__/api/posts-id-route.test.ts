@@ -155,6 +155,18 @@ vi.mock("@/lib/queue", () => ({
 const canCreatePostMock = vi.fn();
 vi.mock("@/lib/plan", () => ({
   canCreatePost: (...args: unknown[]) => canCreatePostMock(...args),
+  // The reschedule path selects the creator's effective plan to decide whether
+  // the row is VA-grid managed (D1).
+  EFFECTIVE_PLAN_SELECT: {},
+}));
+
+// D1: every row in this suite is a plain (non-managed) post, so the PATCH must
+// keep the raw client time and never take the per-VA slot lock. Stub the snap
+// module NON-managed — a managed reschedule is covered by
+// app/api/posts/[id]/__tests__/managed-reschedule.adversarial.test.ts.
+vi.mock("@/lib/ultra/snap-schedule", () => ({
+  isVaGridManaged: vi.fn(() => false),
+  rescheduleManagedUltraPost: vi.fn(),
 }));
 
 vi.mock("@/lib/redis-pubsub", () => ({
