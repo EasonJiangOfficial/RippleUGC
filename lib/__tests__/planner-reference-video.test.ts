@@ -42,6 +42,8 @@ function trend(
     videoUrl: `https://example.com/${id}.mp4`,
     platform: "tiktok",
     createdAt: "2026-05-01T00:00:00.000Z",
+    viewCount: 0,
+    likeCount: 0,
     ...overrides,
   };
 }
@@ -58,6 +60,8 @@ function pcv(
     videoUrl: null,
     platform: "instagram",
     createdAt: "2026-05-01T00:00:00.000Z",
+    viewCount: 0,
+    likeCount: 0,
     ...overrides,
   };
 }

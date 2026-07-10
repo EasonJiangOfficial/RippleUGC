@@ -9,7 +9,9 @@ import { render, screen, fireEvent } from "@testing-library/react";
 import { AlertCard, alertChipText } from "@/components/alerts/AlertCard";
 import type { CreatorTrendAlertDTO } from "@/lib/alerts/creator-trends/types";
 
-function alert(over: Partial<CreatorTrendAlertDTO> = {}): CreatorTrendAlertDTO {
+function alert(
+  over: Partial<CreatorTrendAlertDTO> = {},
+): CreatorTrendAlertDTO & { subjectKind: "creator" } {
   return {
     id: "alert-1",
     creatorId: "creator-a",
@@ -26,6 +28,10 @@ function alert(over: Partial<CreatorTrendAlertDTO> = {}): CreatorTrendAlertDTO {
     lastTriggeredAt: "2026-06-10T05:30:00.000Z",
     createdAt: "2026-06-10T05:30:00.000Z",
     ...over,
+    // AlertCard takes an OrgTrendAlertDTO (a discriminated union); the creator
+    // arm carries subjectKind: "creator". Kept after ...over so an override can
+    // never drop the discriminator.
+    subjectKind: "creator",
   };
 }
 

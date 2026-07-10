@@ -65,6 +65,19 @@ export function CreatorWorkspaceHub() {
       ? TABS
       : TABS.filter((t) => t.id !== "roadmap");
 
+  // Derive the ACTIVE tab DURING render by clamping `tab` to a currently-visible
+  // tab, instead of snapping it in a post-render effect. This guarantees a
+  // hidden tab's panel is never rendered — not even for the single frame between
+  // the Roadmap tab hiding (counts resolve → hasRoadmapContent becomes false)
+  // and an effect re-rendering. That transient frame used to render the Roadmap
+  // panel (RoadmapNextUpCard) with no Roadmap button: a real UI flash, and the
+  // source of the CreatorWorkspaceHub test flake (a `waitFor` that only awaited
+  // the button's removal could sample the frame before the snap effect ran, so
+  // `queryByTestId("roadmap-next-up")` intermittently still found the card).
+  // `tab` state still drives user clicks and the default-tab selection below.
+  const activeTab: TabId =
+    visibleTabs.find((t) => t.id === tab)?.id ?? visibleTabs[0]?.id ?? "todos";
+
   useEffect(() => {
     if (onboardingLoading) return;
 
@@ -168,14 +181,6 @@ export function CreatorWorkspaceHub() {
     setDefaultTabSet(true);
   }, [counts, defaultTabSet, onboardingLoading, roadmap, focusMode]);
 
-  // If the active tab disappears (e.g. the Roadmap tab hides once counts show
-  // no visible roadmap), snap to the first tab that still exists.
-  useEffect(() => {
-    if (!visibleTabs.some((t) => t.id === tab)) {
-      setTab(visibleTabs[0]?.id ?? "todos");
-    }
-  }, [visibleTabs, tab]);
-
   const badges = useMemo(() => {
     const incompleteSteps = roadmap ? Math.max(0, roadmap.total - roadmap.done) : 0;
     return {
@@ -207,7 +212,7 @@ export function CreatorWorkspaceHub() {
                 type="button"
                 onClick={() => setTab(id)}
                 className={`inline-flex items-center gap-1.5 border-b-2 px-4 py-2.5 text-sm font-medium transition ${
-                  tab === id
+                  activeTab === id
                     ? "border-[var(--color-primary)] text-themed"
                     : "border-transparent text-themed-muted hover:text-themed"
                 }`}
@@ -225,19 +230,19 @@ export function CreatorWorkspaceHub() {
       )}
 
       <div className={`space-y-4 ${visibleTabs.length > 1 ? "p-5" : "p-0"}`}>
-        {tab === "roadmap" && (
+        {activeTab === "roadmap" && (
           <>
             <CreatorOnboardingRoadmapCard compact={!focusMode} />
             <RoadmapNextUpCard />
           </>
         )}
-        {tab === "todos" && (
+        {activeTab === "todos" && (
           <>
             <CreatorTodoCard />
             <MyTodosCard />
           </>
         )}
-        {tab === "weekly-goals" && (
+        {activeTab === "weekly-goals" && (
           <>
             <AssignedWeeklyGoalsCard />
             <MyWeeklyGoalsCard />

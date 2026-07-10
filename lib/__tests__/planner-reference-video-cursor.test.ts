@@ -32,6 +32,8 @@ function card(
     videoUrl: null,
     platform: "tiktok",
     createdAt,
+    viewCount: 0,
+    likeCount: 0,
   };
 }
 

@@ -182,6 +182,7 @@ import { runWeeklyGoalReminders } from "./weekly-goal-reminders";
 import { runDailyDiscordDigest } from "./daily-discord-digest";
 import { generateDailyWarmupTasks } from "@/lib/va/warmup-queue";
 import { markMissedWarmupTasks } from "@/lib/va/warmup-missed-sweep";
+import { sweepOrphanedVideos } from "@/lib/ultra/orphan-video-sweep";
 import { mintPoolTasksForOpenUltraRows } from "@/lib/editor/pool-mint";
 import { sweepStalePoolTasks } from "@/lib/editor/stale-nudge";
 import {
@@ -2053,6 +2054,28 @@ cron.schedule("*/5 * * * *", () => {
   });
 });
 console.log("[ultra-late-backlog] sweep cron registered (every 5m)");
+
+// ─── ULTRA orphaned-video reconciliation sweep (F2) ──────────────────────────
+//
+// A VA revision on an Ultra SCRIPT row nulls ScheduledPost.videoId so the
+// re-exported READY cut can re-fill it (lib/va/brand-decision.ts); the old Video
+// row + its storage object are left for this sweep rather than deleted inline
+// (an inline delete could cascade-remove a post a racing re-attach just pointed
+// back at the row). Reclaims Video rows referenced by ZERO ScheduledPost AND
+// ZERO UnifiedVideo rows and older than a 24h safety window, re-checking the
+// referrers inside each delete transaction. Daily is ample: the window is 24h
+// and this is pure hygiene. Prisma-only lib logic (never worker imports).
+cron.schedule("45 3 * * *", () => {
+  void safeWithCronLock("ultra-orphan-video-sweep", 15 * 60 * 1000, async () => {
+    const summary = await sweepOrphanedVideos();
+    if (summary.deleted > 0 || summary.skipped > 0 || summary.storageFailed > 0) {
+      console.log(
+        `[cron] ultra-orphan-video-sweep: ${summary.deleted} reclaimed (${summary.storageDeleted} storage obj deleted, ${summary.storageFailed} storage delete failed), ${summary.skipped} skipped (re-attached mid-sweep)`,
+      );
+    }
+  });
+});
+console.log("[ultra-orphan-video] reclamation sweep cron registered (daily 03:45 UTC)");
 
 // ─── Engagement worker ───────────────────────────────────────────────────────
 

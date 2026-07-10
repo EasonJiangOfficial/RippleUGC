@@ -28,6 +28,12 @@ export const BRAND_ORG_TYPE = "BRAND" as const;
 /** The membership claim shape carried on the session/JWT. */
 export interface WorkspaceMembership {
   orgType?: string;
+  // Team-membership claims surfaced on the session carry the BrandTeamMember
+  // role (VA / EDITOR / MANAGER / …). hasBrandMembership only reads orgType,
+  // but the same claim shape flows into the editor/VA session guards
+  // (sessionIsVa / sessionIsEditor read `role`) via AccountHomeUser, so the
+  // type declares it (optional — a bare BRAND-org claim may omit it).
+  role?: string;
 }
 
 export type WorkspaceKind = typeof BRAND_ORG_TYPE | typeof COMMUNITY_ORG_TYPE;

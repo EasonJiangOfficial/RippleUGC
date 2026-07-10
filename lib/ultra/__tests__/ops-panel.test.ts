@@ -20,11 +20,16 @@ const CREATOR_B = { id: "creator-b", name: null, email: "bob@x.com" };
 
 const VA_1 = { name: "Vera", email: "vera@va.com" };
 
+// A fixed "now" so the default (UTC-fallback) window is the 2026-07-08 UTC day —
+// every task fixture below uses 2026-07-08 windowStart values.
+const NOW = new Date("2026-07-08T12:00:00.000Z");
+
 function baseInput(overrides: Partial<OpsPanelInput> = {}): OpsPanelInput {
   return {
     creators: [CREATOR_A],
     assignments: [],
-    vaProfileVaIds: [],
+    vaProfiles: [],
+    now: NOW,
     upcomingPosts: [],
     todayTasks: [],
     missedCounts: [],
@@ -66,7 +71,7 @@ describe("buildOpsRows — VA warnings", () => {
         assignments: [
           { creatorUserId: CREATOR_A.id, vaUserId: "va-1", va: VA_1 },
         ],
-        vaProfileVaIds: [], // profile missing
+        vaProfiles: [], // profile missing
       }),
     );
     expect(rows[0].va).toEqual({ name: "Vera", email: "vera@va.com" });
@@ -81,7 +86,7 @@ describe("buildOpsRows — VA warnings", () => {
         assignments: [
           { creatorUserId: CREATOR_A.id, vaUserId: "va-1", va: VA_1 },
         ],
-        vaProfileVaIds: ["va-1"],
+        vaProfiles: [{ vaUserId: "va-1", timezone: "UTC" }],
       }),
     );
     expect(rows[0].warnings).toEqual([]);
@@ -93,7 +98,7 @@ describe("buildOpsRows — VA warnings", () => {
         assignments: [
           { creatorUserId: CREATOR_A.id, vaUserId: "va-1", va: VA_1 },
         ],
-        vaProfileVaIds: ["va-other"],
+        vaProfiles: [{ vaUserId: "va-other", timezone: "UTC" }],
       }),
     );
     expect(rows[0].warnings).toEqual([WARN_NO_VA_PROFILE]);
@@ -103,7 +108,7 @@ describe("buildOpsRows — VA warnings", () => {
 describe("buildOpsRows — campaign config warnings", () => {
   const withVa = {
     assignments: [{ creatorUserId: CREATOR_A.id, vaUserId: "va-1", va: VA_1 }],
-    vaProfileVaIds: ["va-1"],
+    vaProfiles: [{ vaUserId: "va-1", timezone: "UTC" }],
   };
 
   it("warns 'READY folder not configured' when the folder exists but readyFolderId is null (holds every Ultra import)", () => {
@@ -312,5 +317,105 @@ describe("buildOpsRows — next post / today tasks / missed count", () => {
     buildOpsRows(input);
     expect(tasks[0].kind).toBe("POST"); // original order untouched
     expect(input.todayTasks).toBe(tasks);
+  });
+});
+
+describe("buildOpsRows — per-VA local-day windowing (F1)", () => {
+  // now = 02:00 UTC on 2026-07-08. In Asia/Tokyo (UTC+9) that is 11:00 on
+  // 2026-07-08, whose LOCAL day is [2026-07-07T15:00Z, 2026-07-08T15:00Z) — a
+  // window that straddles UTC midnight. The two tasks below sit on OPPOSITE
+  // sides of that straddle, so UTC-day logic and Tokyo-day logic disagree on
+  // BOTH of them, proving the clamp is the VA's local day, not the UTC day.
+  const NOW_0200Z = new Date("2026-07-08T02:00:00.000Z");
+  // 2026-07-07T20:00Z = 2026-07-08T05:00 JST → the VA's today (early morning),
+  // but UTC-2026-07-07 → a naive UTC-day panel would WRONGLY drop it.
+  const TASK_TOKYO_MORNING = {
+    kind: "PRE" as const,
+    status: "DONE" as const,
+    windowStart: new Date("2026-07-07T20:00:00.000Z"),
+    scheduledPost: { userId: CREATOR_A.id },
+  };
+  // 2026-07-08T18:00Z = 2026-07-09T03:00 JST → the VA's TOMORROW, but
+  // UTC-2026-07-08 → a naive UTC-day panel would WRONGLY show it as "today".
+  const TASK_UTC_TODAY = {
+    kind: "POST" as const,
+    status: "PENDING" as const,
+    windowStart: new Date("2026-07-08T18:00:00.000Z"),
+    scheduledPost: { userId: CREATOR_A.id },
+  };
+  const assignA = [
+    { creatorUserId: CREATOR_A.id, vaUserId: "va-1", va: VA_1 },
+  ];
+
+  it("a Tokyo VA whose window crosses UTC midnight sees today's task, not yesterday's/tomorrow's", () => {
+    const rows = buildOpsRows(
+      baseInput({
+        now: NOW_0200Z,
+        assignments: assignA,
+        vaProfiles: [{ vaUserId: "va-1", timezone: "Asia/Tokyo" }],
+        todayTasks: [TASK_UTC_TODAY, TASK_TOKYO_MORNING],
+      }),
+    );
+    // Only the Tokyo-local-today task survives — the 18:00Z task is the VA's
+    // tomorrow and is clamped out.
+    expect(rows[0].todayTasks).toEqual([
+      { kind: "PRE", status: "DONE", windowStart: "2026-07-07T20:00:00.000Z" },
+    ]);
+  });
+
+  it("a UTC VA is unchanged: the UTC-day task shows, the pre-midnight one is excluded", () => {
+    const rows = buildOpsRows(
+      baseInput({
+        now: NOW_0200Z,
+        assignments: assignA,
+        vaProfiles: [{ vaUserId: "va-1", timezone: "UTC" }],
+        todayTasks: [TASK_UTC_TODAY, TASK_TOKYO_MORNING],
+      }),
+    );
+    // Mirror image of the Tokyo case: UTC day [2026-07-08T00:00Z, +24h).
+    expect(rows[0].todayTasks).toEqual([
+      { kind: "POST", status: "PENDING", windowStart: "2026-07-08T18:00:00.000Z" },
+    ]);
+  });
+
+  it("a VA with no profile falls back to the UTC day (and still warns)", () => {
+    const rows = buildOpsRows(
+      baseInput({
+        now: NOW_0200Z,
+        assignments: assignA,
+        vaProfiles: [], // assigned, but the VA has no VaProfile → UTC fallback
+        todayTasks: [TASK_UTC_TODAY, TASK_TOKYO_MORNING],
+      }),
+    );
+    expect(rows[0].todayTasks).toEqual([
+      { kind: "POST", status: "PENDING", windowStart: "2026-07-08T18:00:00.000Z" },
+    ]);
+    expect(rows[0].warnings).toEqual([WARN_NO_VA_PROFILE]);
+  });
+
+  it("MISSED totals are byte-identical regardless of the VA timezone (windowing never touches them)", () => {
+    const tokyo = buildOpsRows(
+      baseInput({
+        now: NOW_0200Z,
+        assignments: assignA,
+        vaProfiles: [{ vaUserId: "va-1", timezone: "Asia/Tokyo" }],
+        todayTasks: [TASK_UTC_TODAY, TASK_TOKYO_MORNING],
+        missedCounts: [{ userId: CREATOR_A.id, count: 7 }],
+      }),
+    );
+    const utc = buildOpsRows(
+      baseInput({
+        now: NOW_0200Z,
+        assignments: assignA,
+        vaProfiles: [{ vaUserId: "va-1", timezone: "UTC" }],
+        todayTasks: [TASK_UTC_TODAY, TASK_TOKYO_MORNING],
+        missedCounts: [{ userId: CREATOR_A.id, count: 7 }],
+      }),
+    );
+    // Same all-time MISSED count even though the two zones clamp DIFFERENT
+    // today-task sets (Tokyo shows the 20:00Z task, UTC shows the 18:00Z task).
+    expect(tokyo[0].missedCount).toBe(7);
+    expect(utc[0].missedCount).toBe(7);
+    expect(tokyo[0].todayTasks).not.toEqual(utc[0].todayTasks);
   });
 });

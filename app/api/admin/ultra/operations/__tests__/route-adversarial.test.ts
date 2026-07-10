@@ -220,12 +220,14 @@ describe("roster + query scoping (IDOR surface)", () => {
         va: { name: "Vera", email: "vera@va.com" },
       },
     ]);
-    vaProfileFindMany.mockResolvedValue([{ vaUserId: "va-shared" }]);
+    vaProfileFindMany.mockResolvedValue([
+      { vaUserId: "va-shared", timezone: "UTC" },
+    ]);
     const res = await GET();
     expect(vaProfileFindMany).toHaveBeenCalledTimes(1);
     expect(vaProfileFindMany).toHaveBeenCalledWith({
       where: { vaUserId: { in: ["va-shared"] } },
-      select: { vaUserId: true },
+      select: { vaUserId: true, timezone: true },
     });
     const body = await res.json();
     for (const row of body.creators) {

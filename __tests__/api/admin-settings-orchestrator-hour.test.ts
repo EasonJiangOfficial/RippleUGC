@@ -2,6 +2,7 @@
  * Phase 1 — refreshOrchestratorHour dual-writes legacy hour columns on PATCH.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
+import { NextRequest } from "next/server";
 
 const mockRequireAdmin = vi.hoisted(() => vi.fn());
 const mockInvalidate = vi.hoisted(() => vi.fn());
@@ -52,7 +53,7 @@ beforeEach(() => {
 
 describe("PATCH /api/admin/settings — refreshOrchestratorHour", () => {
   it("dual-writes inspirationRefreshHour and autoRefreshHour when orchestrator hour is set", async () => {
-    const req = new Request("http://localhost/api/admin/settings", {
+    const req = new NextRequest("http://localhost/api/admin/settings", {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ refreshOrchestratorHour: 8 }),
@@ -73,7 +74,7 @@ describe("PATCH /api/admin/settings — refreshOrchestratorHour", () => {
   });
 
   it("does not overwrite legacy hours when orchestrator hour is omitted", async () => {
-    const req = new Request("http://localhost/api/admin/settings", {
+    const req = new NextRequest("http://localhost/api/admin/settings", {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ inspirationMaxScrapePerRun: 50 }),

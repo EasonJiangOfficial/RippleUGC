@@ -16,7 +16,21 @@
  * readyFolderId/rawFolderId columns (they exist in schema); it must NOT
  * import lib/drive/ready-import (not in this base). The readyFolderId
  * ?? folderId resolution precedent lives in lib/drive/va-working-hours.ts.
+ *
+ * F1 (per-VA "today"): "today's warmup tasks" is each creator's LOCAL calendar
+ * day in their assigned VA's `VaProfile.timezone`, NOT the UTC day. A Tokyo /
+ * Pacific VA whose warmup window straddles UTC midnight would otherwise see the
+ * wrong day's chips (or miss one). The route fetches a 3-UTC-day SUPERSET and
+ * this module is the AUTHORITATIVE per-creator filter: it clamps each creator's
+ * tasks to `[startOfLocalDayUtc(today), startOfLocalDayUtc(tomorrow))` in that
+ * creator's timezone, falling back to UTC when the creator has no VA or the VA
+ * has no profile. MISSED totals are all-time and are NOT windowed (unchanged).
  */
+import {
+  instantToLocal,
+  startOfLocalDayUtc,
+  addCalendarDays,
+} from "@/lib/va/schedule/tz";
 
 // ─── Input shapes (route query selections) ───────────────────────────────────
 
@@ -69,14 +83,30 @@ export interface OpsCampaignInput {
   } | null;
 }
 
+/**
+ * A VA's VaProfile row — presence gates the "no shift profile" warning, and
+ * `timezone` (IANA, never null: the column defaults to America/Los_Angeles)
+ * defines the creator's local "today" window (F1).
+ */
+export interface OpsVaProfileInput {
+  vaUserId: string;
+  timezone: string;
+}
+
 export interface OpsPanelInput {
   creators: OpsCreatorInput[];
   assignments: OpsVaAssignmentInput[];
-  /** vaUserIds that HAVE a VaProfile row (shift/timezone configured). */
-  vaProfileVaIds: string[];
+  /** The assigned VAs that HAVE a VaProfile row (presence + shift timezone). */
+  vaProfiles: OpsVaProfileInput[];
+  /** The instant "today" is computed against (the route's request time). */
+  now: Date;
   /** Upcoming SCHEDULED posts (videoId set, scheduledAt >= now), ASC order. */
   upcomingPosts: OpsScheduledPostInput[];
-  /** Warmup tasks whose window starts today (UTC day — see route TODO). */
+  /**
+   * Warmup tasks over a 3-UTC-day SUPERSET around today (the route can't know
+   * each creator's local day, so it over-fetches). This module clamps them to
+   * each creator's VA-local calendar day — see the F1 note in the file header.
+   */
   todayTasks: OpsWarmupTaskInput[];
   /** Per-creator all-time MISSED totals (DB-counted; ≤1 entry per creator). */
   missedCounts: OpsMissedCountInput[];
@@ -144,12 +174,44 @@ function campaignWarnings(campaigns: OpsCampaignInput[]): string[] {
     });
 }
 
+/** UTC half-open bounds of the local calendar day containing `now` in `tz`. */
+interface DayWindow {
+  readonly startMs: number;
+  readonly endMs: number;
+}
+
+/**
+ * `[startOfLocalDayUtc(today), startOfLocalDayUtc(tomorrow))` in `timeZone`,
+ * as epoch-ms bounds. `startOfLocalDayUtc` is gap-tolerant (never throws), so a
+ * DST spring-forward at local midnight can't 500 the panel. "UTC" is a valid
+ * IANA zone → the fallback path returns the plain UTC day.
+ */
+function localDayWindow(now: Date, timeZone: string): DayWindow {
+  const { cal } = instantToLocal(now, timeZone);
+  return {
+    startMs: startOfLocalDayUtc(cal, timeZone).getTime(),
+    endMs: startOfLocalDayUtc(addCalendarDays(cal, 1), timeZone).getTime(),
+  };
+}
+
 /** Build the per-creator operations rows. Pure — no I/O, no mutation. */
 export function buildOpsRows(input: OpsPanelInput): OpsCreatorRow[] {
   const assignmentByCreator = new Map(
     input.assignments.map((a) => [a.creatorUserId, a]),
   );
-  const profileVaIds = new Set(input.vaProfileVaIds);
+  const tzByVa = new Map(input.vaProfiles.map((p) => [p.vaUserId, p.timezone]));
+  const profileVaIds = new Set(input.vaProfiles.map((p) => p.vaUserId));
+
+  // Memoize the local-day window per distinct timezone (many creators share a
+  // VA / timezone at pilot scale) — the two-pass DST math runs once per zone.
+  const windowByTz = new Map<string, DayWindow>();
+  const windowFor = (timeZone: string): DayWindow => {
+    const cached = windowByTz.get(timeZone);
+    if (cached) return cached;
+    const w = localDayWindow(input.now, timeZone);
+    windowByTz.set(timeZone, w);
+    return w;
+  };
 
   // First upcoming post per creator (input is sorted ASC by scheduledAt).
   const nextPostByCreator = new Map<string, Date>();
@@ -186,9 +248,22 @@ export function buildOpsRows(input: OpsPanelInput): OpsCreatorRow[] {
         ? [WARN_NO_VA_PROFILE]
         : [];
 
-    const tasks = [...(todayTasksByCreator.get(creator.id) ?? [])].sort(
-      (a, b) => a.windowStart.getTime() - b.windowStart.getTime(),
-    );
+    // "Today" is the creator's VA-local calendar day. Fall back to UTC when the
+    // creator has no VA, or the VA has no profile (hence no timezone). The route
+    // over-fetches a 3-day superset, so this clamp is what actually scopes the
+    // chips to the right local day (F1).
+    const timeZone =
+      assignment && tzByVa.has(assignment.vaUserId)
+        ? tzByVa.get(assignment.vaUserId)!
+        : "UTC";
+    const { startMs, endMs } = windowFor(timeZone);
+
+    const tasks = [...(todayTasksByCreator.get(creator.id) ?? [])]
+      .filter((t) => {
+        const w = t.windowStart.getTime();
+        return w >= startMs && w < endMs;
+      })
+      .sort((a, b) => a.windowStart.getTime() - b.windowStart.getTime());
 
     return {
       creatorId: creator.id,

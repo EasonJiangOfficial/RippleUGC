@@ -75,7 +75,7 @@ describe("getEditorStudentVideos", () => {
 
   it("queries ONLY EDITING rows for the one creator", async () => {
     await getEditorStudentVideos(["creator-a"], "creator-a");
-    const where = mockPrisma.scheduledPost.findMany.mock.calls.at(-1)[0].where;
+    const where = mockPrisma.scheduledPost.findMany.mock.calls.at(-1)![0].where;
     expect(where.userId).toBe("creator-a");
     expect(where.creativePhase).toBe("EDITING");
   });

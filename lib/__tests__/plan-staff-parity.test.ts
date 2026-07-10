@@ -75,7 +75,7 @@ describe("Staff org parity — editor/VA auth is not plan-gated", () => {
     expect(src).toContain("Editor &amp; VA team seats are org features");
     expect(src).not.toContain("Auto editing");
     expect(src).not.toContain("Auto scripting");
-    expect(src).not.toMatch(/Auto warm-up.*Ultra only/s);
+    expect(src).not.toMatch(/Auto warm-up[\s\S]*Ultra only/);
   });
 
   it("lib/plan.ts documents org-staff parity invariant", () => {

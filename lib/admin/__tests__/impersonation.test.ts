@@ -257,7 +257,7 @@ describe("startAdminImpersonation", () => {
         isCoachingAccount: true,
         teamMemberships: [{ role: "MANAGER", orgType: "BRAND" }],
       },
-    ] as const;
+    ];
     for (const user of cases) {
       expect(targetHomePath(user)).toBe(resolveAccountHomePath(user));
     }

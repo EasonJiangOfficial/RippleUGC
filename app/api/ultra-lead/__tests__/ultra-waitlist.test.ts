@@ -22,35 +22,13 @@ const store = vi.hoisted(() => ({
   waitlistThrows: false,
 }));
 
-const mockLeadCreate = vi.fn(async () => ({}));
-const mockWaitlistUpsert = vi.fn(async () => {
+const mockLeadCreate = vi.fn(async (..._a: unknown[]) => ({}));
+const mockWaitlistUpsert = vi.fn(async (..._a: unknown[]) => {
   if (store.waitlistThrows) throw new Error("db down");
   return {};
-  it("qualified waitlist syncs email to Resend segment (best-effort)", async () => {
-    const res = await POST(req(QUALIFIED));
-    const data = await res.json();
-    expect(data.waitlisted).toBe(true);
-    expect(mockResendSync).toHaveBeenCalledTimes(1);
-    expect(mockResendSync.mock.calls[0][0]).toEqual({
-      email: "big@creator.com",
-      userId: null,
-    });
-  });
-
-  it("does NOT sync to Resend when unqualified", async () => {
-    await POST(req({ ...QUALIFIED, monthlyRevenue: 100 }));
-    expect(mockResendSync).not.toHaveBeenCalled();
-  });
-
-  it("does NOT sync to Resend when waitlist DB upsert fails", async () => {
-    store.waitlistThrows = true;
-    await POST(req(QUALIFIED));
-    expect(mockResendSync).not.toHaveBeenCalled();
-  });
-
 });
-const mockCampaignCount = vi.fn(async () => store.campaignCount);
-const mockResendSync = vi.fn(async () => ({ synced: true }));
+const mockCampaignCount = vi.fn(async (..._a: unknown[]) => store.campaignCount);
+const mockResendSync = vi.fn(async (..._a: unknown[]) => ({ synced: true }));
 
 vi.mock("@/lib/prisma", () => ({
   prisma: {
@@ -203,5 +181,27 @@ describe("ultra-lead → waitlist", () => {
     expect(mockLeadCreate).toHaveBeenCalledTimes(1);
     expect(mockWaitlistUpsert).toHaveBeenCalledTimes(1);
     expect(data).toEqual({ qualified: true, waitlisted: false });
+  });
+
+  it("qualified waitlist syncs email to Resend segment (best-effort)", async () => {
+    const res = await POST(req(QUALIFIED));
+    const data = await res.json();
+    expect(data.waitlisted).toBe(true);
+    expect(mockResendSync).toHaveBeenCalledTimes(1);
+    expect(mockResendSync.mock.calls[0][0]).toEqual({
+      email: "big@creator.com",
+      userId: null,
+    });
+  });
+
+  it("does NOT sync to Resend when unqualified", async () => {
+    await POST(req({ ...QUALIFIED, monthlyRevenue: 100 }));
+    expect(mockResendSync).not.toHaveBeenCalled();
+  });
+
+  it("does NOT sync to Resend when waitlist DB upsert fails", async () => {
+    store.waitlistThrows = true;
+    await POST(req(QUALIFIED));
+    expect(mockResendSync).not.toHaveBeenCalled();
   });
 });

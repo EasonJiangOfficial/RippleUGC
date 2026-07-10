@@ -35,7 +35,9 @@ import {
 } from "@/components/alerts/AlertNotificationStrip";
 import type { CreatorTrendAlertDTO } from "@/lib/alerts/creator-trends/types";
 
-function dto(over: Partial<CreatorTrendAlertDTO>): CreatorTrendAlertDTO {
+function dto(
+  over: Partial<CreatorTrendAlertDTO>,
+): CreatorTrendAlertDTO & { subjectKind: "creator" } {
   return {
     id: "a",
     creatorId: "c",
@@ -52,6 +54,9 @@ function dto(over: Partial<CreatorTrendAlertDTO>): CreatorTrendAlertDTO {
     lastTriggeredAt: "2026-06-10T05:30:00.000Z",
     createdAt: "2026-06-10T05:30:00.000Z",
     ...over,
+    // orderStripAlerts takes OrgTrendAlertDTO[]; the creator arm is discriminated
+    // by subjectKind. Kept after ...over so an override can't drop it.
+    subjectKind: "creator",
   };
 }
 

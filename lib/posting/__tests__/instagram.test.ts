@@ -9,7 +9,7 @@
  * These tests verify the exact API surface RippleUGC will demonstrate
  * during Meta App Review (instagram_business_content_publish).
  */
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 
 const mockAxiosPost = vi.fn();
 const mockAxiosGet = vi.fn();
