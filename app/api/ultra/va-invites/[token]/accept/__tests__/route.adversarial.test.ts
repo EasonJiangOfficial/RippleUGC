@@ -312,9 +312,15 @@ describe("accept — atomic org-attach + seat provisioning (the lockout fix)", (
     expect(mockAttach).not.toHaveBeenCalled();
     expect(mockTx.vaInvite.updateMany).not.toHaveBeenCalled();
     expect(mockNotifyAdded).not.toHaveBeenCalled();
-    // Queried by the confined-role set only — never a blanket membership scan.
+    // Routed through the shared findCrossOrgConfinedSeat predicate: the confined
+    // role set (VA + editors), scoped `brandId != this org` — never a blanket
+    // membership scan, and the same-org exclusion is load-bearing.
     expect(mockTx.brandTeamMember.findFirst).toHaveBeenCalledWith({
-      where: { userId: "va-1", role: { in: ["EDITOR", "HEAD_EDITOR"] } },
+      where: {
+        userId: "va-1",
+        role: { in: ["VA", "EDITOR", "HEAD_EDITOR"] },
+        brandId: { not: "brand-1" },
+      },
       select: { role: true },
     });
   });

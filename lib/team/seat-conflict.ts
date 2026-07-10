@@ -25,6 +25,7 @@
  * accept route (app/api/ultra/va-invites/[token]/accept/route.ts) and the admin
  * Ultra-staff route. A later PR could route all four through this helper.
  */
+import type { Prisma, PrismaClient } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 
 /** BrandTeamMember roles that confine an account to one workspace + one org. */
@@ -46,19 +47,26 @@ export const CROSS_ORG_STAFF_ERROR =
   "This account already staffs another Ripple team and can hold only one VA or editor workspace. Ask an admin to resolve their seats first.";
 
 /**
- * Does `userId` already hold a confined-workspace staff seat (VA/EDITOR/
- * HEAD_EDITOR) in an org OTHER than `orgId`? Returns the conflicting seat's
- * role when so (informative for callers/logging), else null.
- *
- * `brandId: { not: orgId }` is load-bearing: a seat in THIS org is never a
- * conflict, so an idempotent same-org re-invite / same-org role swap is allowed
- * — the guard blocks only a SECOND org's confined seat.
+ * Either the Prisma singleton or an interactive-transaction client — so the
+ * SAME cross-org predicate serves a standalone check (base client) and an
+ * in-transaction check that must read/roll-back atomically with a caller's
+ * other writes (mirrors lib/publish-guard.ts's `PrismaLike`).
  */
-export async function findCrossOrgConfinedSeat(
+type PrismaLike = PrismaClient | Prisma.TransactionClient;
+
+/**
+ * Single source of the cross-org confined-seat predicate. `brandId: { not:
+ * orgId }` is load-bearing: a seat in THIS org is never a conflict, so an
+ * idempotent same-org re-invite / same-org role swap is allowed — the guard
+ * blocks only a SECOND org's confined seat. The role `in` filter excludes
+ * MANAGER (not workspace-confined). Runs on whichever client the caller passes.
+ */
+async function queryCrossOrgConfinedSeat(
+  client: PrismaLike,
   orgId: string,
   userId: string,
 ): Promise<ConfinedStaffRole | null> {
-  const seat = await prisma.brandTeamMember.findFirst({
+  const seat = await client.brandTeamMember.findFirst({
     where: {
       userId,
       role: { in: [...CONFINED_STAFF_ROLES] },
@@ -68,4 +76,33 @@ export async function findCrossOrgConfinedSeat(
   });
   if (!seat) return null;
   return isConfinedStaffRole(seat.role) ? seat.role : null;
+}
+
+/**
+ * Does `userId` already hold a confined-workspace staff seat (VA/EDITOR/
+ * HEAD_EDITOR) in an org OTHER than `orgId`? Returns the conflicting seat's
+ * role when so (informative for callers/logging), else null. Reads on the base
+ * Prisma singleton — use {@link findCrossOrgConfinedSeatTx} inside a
+ * transaction.
+ */
+export async function findCrossOrgConfinedSeat(
+  orgId: string,
+  userId: string,
+): Promise<ConfinedStaffRole | null> {
+  return queryCrossOrgConfinedSeat(prisma, orgId, userId);
+}
+
+/**
+ * In-transaction variant of {@link findCrossOrgConfinedSeat}: runs the SAME
+ * predicate on the CALLER'S `$transaction` client so the read joins the caller's
+ * transaction rather than opening a separate connection. Required by the Ultra
+ * VA-invite accept route, where the guard must fail closed and roll back
+ * atomically with the VaAssignment / seat / invite-claim writes it precedes.
+ */
+export async function findCrossOrgConfinedSeatTx(
+  tx: Prisma.TransactionClient,
+  orgId: string,
+  userId: string,
+): Promise<ConfinedStaffRole | null> {
+  return queryCrossOrgConfinedSeat(tx, orgId, userId);
 }
