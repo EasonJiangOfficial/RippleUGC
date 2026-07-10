@@ -19,6 +19,21 @@ vi.mock("@/lib/session", () => ({
 const mockUserFindUnique = vi.fn();
 const mockUserUpdate = vi.fn();
 const mockConnectedAccountUpdateMany = vi.fn();
+
+// The route now wraps the plan write + the ULTRA drive-folder backfill in one
+// interactive transaction. The folder store is where-HONORING so a backfill can
+// be asserted for real; tx.user.update IS mockUserUpdate so existing assertions
+// on the plan write are unchanged.
+interface FreeTestFolder {
+  id: string;
+  userId: string;
+  isActive: boolean;
+  folderId: string;
+  rawFolderId: string | null;
+  readyFolderId: string | null;
+}
+const folderStore = vi.hoisted(() => ({ rows: [] as FreeTestFolder[] }));
+
 vi.mock("@/lib/prisma", () => ({
   prisma: {
     user: {
@@ -28,6 +43,53 @@ vi.mock("@/lib/prisma", () => ({
     connectedAccount: {
       updateMany: (...a: unknown[]) => mockConnectedAccountUpdateMany(...a),
     },
+    $transaction: async (
+      cb: (tx: {
+        user: { update: (a: unknown) => unknown };
+        driveWatchFolder: {
+          findMany: (args: {
+            where: {
+              userId: string;
+              isActive: boolean;
+              rawFolderId: null;
+              readyFolderId: null;
+            };
+            select: { id: true; folderId: true };
+          }) => Promise<Array<{ id: string; folderId: string }>>;
+          update: (args: {
+            where: { id: string };
+            data: { rawFolderId: string };
+          }) => Promise<unknown>;
+        };
+      }) => Promise<unknown>,
+    ) =>
+      cb({
+        user: { update: (a: unknown) => mockUserUpdate(a) },
+        driveWatchFolder: {
+          async findMany(args) {
+            const { userId, isActive, rawFolderId, readyFolderId } = args.where;
+            return folderStore.rows
+              .filter(
+                (r) =>
+                  r.userId === userId &&
+                  r.isActive === isActive &&
+                  r.rawFolderId === rawFolderId &&
+                  r.readyFolderId === readyFolderId,
+              )
+              .map((r) => ({ id: r.id, folderId: r.folderId }));
+          },
+          async update(args) {
+            const idx = folderStore.rows.findIndex(
+              (r) => r.id === args.where.id,
+            );
+            folderStore.rows[idx] = {
+              ...folderStore.rows[idx],
+              rawFolderId: args.data.rawFolderId,
+            };
+            return folderStore.rows[idx];
+          },
+        },
+      }),
   },
 }));
 
@@ -49,6 +111,7 @@ describe("POST /api/pricing/decision/free", () => {
     mockUserUpdate.mockResolvedValue({});
     mockConnectedAccountUpdateMany.mockResolvedValue({ count: 0 });
     mockCancelStripeSubscription.mockResolvedValue(undefined);
+    folderStore.rows = [];
   });
 
   it("rejects an unauthenticated caller with 401", async () => {
@@ -166,5 +229,55 @@ describe("POST /api/pricing/decision/free", () => {
     mockUserFindUnique.mockResolvedValue(null);
     const res = await POST();
     expect(res.status).toBe(404);
+  });
+
+  describe("ULTRA → FREE fail-closed drive backfill", () => {
+    it("an ULTRA creator hitting this endpoint backfills their legacy both-null folder", async () => {
+      mockUserFindUnique.mockResolvedValue({
+        plan: "ULTRA",
+        stripeSubscriptionId: "admin-override",
+        trialEndsAt: EXPIRED,
+        trialDecisionMade: true,
+      });
+      folderStore.rows = [
+        {
+          id: "f-legacy",
+          userId: "u1",
+          isActive: true,
+          folderId: "raw-inbox",
+          rawFolderId: null,
+          readyFolderId: null,
+        },
+      ];
+
+      const res = await POST();
+
+      expect(res.status).toBe(200);
+      expect(folderStore.rows[0].rawFolderId).toBe("raw-inbox");
+    });
+
+    it("a non-ULTRA (PRO) downgrade does NOT touch the folder", async () => {
+      mockUserFindUnique.mockResolvedValue({
+        plan: "PRO",
+        stripeSubscriptionId: null,
+        trialEndsAt: EXPIRED,
+        trialDecisionMade: false,
+      });
+      folderStore.rows = [
+        {
+          id: "f-solo",
+          userId: "u1",
+          isActive: true,
+          folderId: "solo",
+          rawFolderId: null,
+          readyFolderId: null,
+        },
+      ];
+
+      const res = await POST();
+
+      expect(res.status).toBe(200);
+      expect(folderStore.rows[0].rawFolderId).toBeNull();
+    });
   });
 });

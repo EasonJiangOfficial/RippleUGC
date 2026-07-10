@@ -11,6 +11,7 @@ import { toNum } from "@/lib/money";
 import { startOfDay, subDays } from "date-fns";
 import { requireAdmin } from "@/lib/admin-auth";
 import { ADMIN_OVERRIDE_SUBSCRIPTION_ID, cancelStripeSubscription } from "@/lib/plan";
+import { demoteUltraDriveFolders } from "@/lib/drive/demote-ultra-folders";
 import { z } from "zod";
 import { PRICING } from "@/lib/pricing-display";
 import { PLANS } from "@/lib/stripe";
@@ -566,9 +567,27 @@ export async function PATCH(req: NextRequest) {
     }
   }
 
-  await prisma.user.update({
-    where: { id: userId },
-    data: updateData,
+  // ULTRA → non-ULTRA is a fail-closed trigger. In the SAME transaction as the
+  // plan write, backfill this creator's legacy drive-watch folders so a
+  // `folderId` that may still point at the ULTRA RAW inbox can never be
+  // auto-imported (and published, unedited) once `isUltra` flips false. The
+  // plan write and the folder backfill MUST be atomic — a user must never be
+  // left non-ULTRA with unremediated folders. `updateData.plan` captures BOTH
+  // the explicit `plan` path and the `trialDays` path (which writes plan
+  // "MAX"/"FREE"); the schema forbids sending both at once.
+  const demotedFromUltra =
+    user.plan === "ULTRA" &&
+    typeof updateData.plan === "string" &&
+    updateData.plan !== "ULTRA";
+
+  await prisma.$transaction(async (tx) => {
+    await tx.user.update({
+      where: { id: userId },
+      data: updateData,
+    });
+    if (demotedFromUltra) {
+      await demoteUltraDriveFolders(tx, userId);
+    }
   });
 
   if (plan !== undefined) {
