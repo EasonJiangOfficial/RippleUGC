@@ -212,7 +212,7 @@ function makeAccount(over: Partial<AccountFixture> = {}): AccountFixture {
  * scrape landing posts over time.
  */
 function installFetch(accountsRef: { current: AccountFixture[] }) {
-  const fetchMock = vi.fn((input: RequestInfo | URL) => {
+  const fetchMock = vi.fn((input: RequestInfo | URL, _init?: RequestInit) => {
     const url = typeof input === "string" ? input : input.toString();
     if (url.includes("/api/user/plan")) {
       return Promise.resolve({
@@ -509,6 +509,50 @@ describe("Accounts page — connect-flow loading lifecycle", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it("threads the mount-scoped AbortSignal into the mount effect's own fetchAccounts() calls (not just runConnectPolling's)", async () => {
+    // Regression guard for the #745 follow-up: the mount effect makes TWO
+    // of its own fetchAccounts() calls — one chained after
+    // /api/accounts/sync-from-pfm resolves, one fired directly — neither of
+    // which threaded the mount-scoped AbortSignal, unlike runConnectPolling's
+    // calls. An in-flight request from either call site would previously
+    // only be gated by the isMountedRef boolean check (which stops the JS
+    // from acting on the response) rather than actually cancelled at the
+    // network layer (which stops the browser from continuing to process a
+    // request already in flight) — the exact class of bug #745 fixed for
+    // runConnectPolling elsewhere in this file.
+    const accountsRef = { current: [] as AccountFixture[] };
+    const fetchMock = installFetch(accountsRef);
+    openOAuthPopupMock.mockReturnValue({ closed: false });
+
+    const { unmount } = render(<AccountsPage />);
+    await waitFor(() =>
+      expect(screen.getByText("Connect Instagram")).toBeInTheDocument(),
+    );
+
+    // Isolate the exact-match "/api/accounts" GETs the mount effect makes
+    // (not /api/accounts/sync-from-pfm, /api/user/plan, or /api/campaigns).
+    const accountsGetCalls = fetchMock.mock.calls.filter((c) => {
+      const url = typeof c[0] === "string" ? c[0] : c[0]?.toString();
+      return url === "/api/accounts";
+    });
+    // Both of the mount effect's own fetchAccounts() calls (the chained one
+    // and the direct one) should have fired and landed by this point.
+    expect(accountsGetCalls.length).toBeGreaterThanOrEqual(2);
+
+    // Every one of those calls must carry the mount-scoped AbortSignal.
+    for (const [, init] of accountsGetCalls) {
+      expect(init?.signal).toBeInstanceOf(AbortSignal);
+      expect(init?.signal?.aborted).toBe(false);
+    }
+
+    // Unmounting fires the SAME controller's .abort() (useLayoutEffect
+    // cleanup) — the signal captured above (same object reference the
+    // fetch call was made with) must now read as aborted.
+    unmount();
+    const [, firstInit] = accountsGetCalls[0];
+    expect(firstInit?.signal?.aborted).toBe(true);
   });
 
   it("MOBILE return: detects ?success=<platform> on mount and surfaces the account without a refresh", async () => {
