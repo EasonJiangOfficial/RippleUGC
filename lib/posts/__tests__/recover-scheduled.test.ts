@@ -49,7 +49,19 @@ const mocks = vi.hoisted(() => ({
  */
 function installFindMany(opts: {
   recoverable?: ReturnType<typeof overdueRow>[];
+  /**
+   * Legacy id-only ancient-publishable (STRANDED) fixture. Returned for BOTH the
+   * oldest and newest reads; a synthetic `scheduledAt` is attached so the
+   * age-spread context + the `scheduledAt` select never see undefined.
+   */
   ancientSample?: { id: string }[];
+  /**
+   * Full set of ancient-publishable (STRANDED) rows in the "DB" (id +
+   * scheduledAt). When provided, the stranded reads are modeled faithfully (sorted
+   * per `orderBy`, sliced by `take`), so oldest-first vs newest-first return
+   * DIFFERENT rows — what lets the both-ends stranded sample be exercised for real.
+   */
+  ancientRows?: { id: string; scheduledAt: Date }[];
   /**
    * Legacy id-only abandoned fixture. Returned for BOTH the oldest and newest
    * abandoned reads; a synthetic `scheduledAt` is attached so the age-spread
@@ -65,27 +77,38 @@ function installFindMany(opts: {
    */
   abandonedRows?: { id: string; scheduledAt: Date }[];
 }) {
+  const orderSliced = (
+    rows: { id: string; scheduledAt: Date }[],
+    args: { orderBy?: { scheduledAt?: "asc" | "desc" }; take?: number },
+  ) => {
+    const dir = args.orderBy?.scheduledAt === "desc" ? "desc" : "asc";
+    const sorted = [...rows].sort((a, b) =>
+      dir === "desc"
+        ? b.scheduledAt.getTime() - a.scheduledAt.getTime()
+        : a.scheduledAt.getTime() - b.scheduledAt.getTime(),
+    );
+    return typeof args.take === "number" ? sorted.slice(0, args.take) : sorted;
+  };
   mocks.prisma.scheduledPost.findMany.mockImplementation(async (args: {
     where: { scheduledAt?: { gte?: Date; lt?: Date }; campaignId?: unknown };
     orderBy?: { scheduledAt?: "asc" | "desc" };
     take?: number;
   }) => {
     const sa = args.where.scheduledAt ?? {};
-    // ANCIENT publishable id sample: a bare `lt` floor (no `gte`).
+    // ANCIENT publishable (STRANDED) sample: a bare `lt` floor (no `gte`).
     if (sa.lt !== undefined && sa.gte === undefined) {
-      return opts.ancientSample ?? [];
+      if (opts.ancientRows) return orderSliced(opts.ancientRows, args);
+      // Legacy id-only fixture: synthesize a scheduledAt (order-insensitive) and
+      // honor `take` so a large fixture can't exceed the cap.
+      const legacy = (opts.ancientSample ?? []).map((r, i) => ({
+        id: r.id,
+        scheduledAt: new Date(NOW - MAX_OVERDUE_MS - (i + 1) * 60 * 1000),
+      }));
+      return typeof args.take === "number" ? legacy.slice(0, args.take) : legacy;
     }
     // ABANDONED sample: an in-window/ancient shell requiring campaignId = null.
     if (args.where.campaignId === null) {
-      if (opts.abandonedRows) {
-        const dir = args.orderBy?.scheduledAt === "desc" ? "desc" : "asc";
-        const sorted = [...opts.abandonedRows].sort((a, b) =>
-          dir === "desc"
-            ? b.scheduledAt.getTime() - a.scheduledAt.getTime()
-            : a.scheduledAt.getTime() - b.scheduledAt.getTime(),
-        );
-        return typeof args.take === "number" ? sorted.slice(0, args.take) : sorted;
-      }
+      if (opts.abandonedRows) return orderSliced(opts.abandonedRows, args);
       // Legacy id-only fixtures: synthesize a scheduledAt (order-insensitive by
       // construction) and honor `take` so a large fixture can't exceed the cap.
       const legacy = (opts.abandonedSample ?? []).map((r, i) => ({
@@ -183,6 +206,7 @@ vi.mock("@/lib/alerts/record", () => ({
 import {
   reEnqueueScheduledPublish,
   recoverOverdueScheduledPosts,
+  sampleBothEnds,
   OVERDUE_GRACE_MS,
   MAX_OVERDUE_MS,
   EARLY_REENQUEUE_BUFFER_MS,
@@ -785,16 +809,25 @@ describe("recoverOverdueScheduledPosts", () => {
     ]);
     expect(awaitingCountCall![0].where.OR).toBeUndefined();
 
-    // The alert's id SAMPLE (a findMany) is bounded and ALSO publishability-filtered.
-    const sampleCall = mocks.prisma.scheduledPost.findMany.mock.calls.find(
+    // The alert's id SAMPLE is now TWO findMany reads (oldest-first + newest-first),
+    // BOTH publishability-filtered, with `take`s that sum to ALERT_SAMPLE_IDS and
+    // `select: { id, scheduledAt }` (scheduledAt feeds the age-spread context).
+    const sampleCalls = mocks.prisma.scheduledPost.findMany.mock.calls.filter(
       (c) =>
         c[0].where.scheduledAt?.lt !== undefined &&
         c[0].where.scheduledAt?.gte === undefined,
     );
-    expect(sampleCall).toBeDefined();
-    expect(sampleCall![0].where.videoId).toEqual({ not: null });
-    expect(sampleCall![0].where.targets).toEqual({ some: {} });
-    expect(sampleCall![0].take).toBe(20); // ALERT_SAMPLE_IDS cap
+    expect(sampleCalls).toHaveLength(2);
+    for (const [c] of sampleCalls) {
+      expect(c.where.videoId).toEqual({ not: null });
+      expect(c.where.targets).toEqual({ some: {} });
+      expect(c.select).toEqual({ id: true, scheduledAt: true });
+    }
+    const oldestRead = sampleCalls.find((c) => c[0].orderBy?.scheduledAt === "asc");
+    const newestRead = sampleCalls.find((c) => c[0].orderBy?.scheduledAt === "desc");
+    expect(oldestRead).toBeDefined();
+    expect(newestRead).toBeDefined();
+    expect(oldestRead![0].take + newestRead![0].take).toBe(20); // ALERT_SAMPLE_IDS cap
   });
 
   it("an ancient Ultra script shell (videoId null, no targets, ultraScriptDroppedAt set) is counted as awaiting-production, is ABSENT from the alert id sample, and does NOT contribute to the STRANDED count", async () => {
@@ -820,12 +853,92 @@ describe("recoverOverdueScheduledPosts", () => {
     expect(resolvedStranded).toHaveLength(1);
   });
 
+  // ── Both-ends STRANDED sample: the newest-stranded row must stay visible ────
+  //
+  // The stranded set is ancient-only (`scheduledAt < floor`) and monotonically
+  // growing — a row enters when it crosses the 7-day floor and never leaves on its
+  // own. A post that becomes stranded TODAY is the NEWEST member, so an oldest-first
+  // `take: 20` buries it forever while the count climbs. This is the higher-stakes
+  // sibling of the abandoned-sample bug: a stranded row is a FINISHED video with
+  // real targets that needs a human decision, not a videoless draft.
+
+  it("REGRESSION (newest stranded hidden): with 21 ancient publishable rows, the MOST-recently-stranded id MUST appear in the STRANDED alert sampleIds — an oldest-first take:20 buries it", async () => {
+    // str-0 is closest to the floor (1h below) = the newest-stranded; str-20 is the
+    // oldest (21h below the floor).
+    const rows = Array.from({ length: 21 }, (_, i) => ({
+      id: `str-${i}`,
+      scheduledAt: new Date(NOW - MAX_OVERDUE_MS - (i + 1) * 60 * 60 * 1000),
+    }));
+    installCount({ ancientPublishable: 21 });
+    installFindMany({ recoverable: [], ancientRows: rows });
+
+    const res = await recoverOverdueScheduledPosts(NOW);
+    expect(res.skippedAncientPublishable).toBe(21);
+
+    const strandedAlerts = mocks.recordAlert.mock.calls.filter(
+      (c) => c[0].code === ALERT_CODES.SCHEDULED_POSTS_STRANDED,
+    );
+    expect(strandedAlerts).toHaveLength(1);
+    const sampleIds: string[] = strandedAlerts[0][0].context.sampleIds;
+    // The decisive assertion: the most-recently-stranded post is visible.
+    expect(sampleIds).toContain("str-0");
+    // The oldest is represented too (the aged incident isn't dropped).
+    expect(sampleIds).toContain("str-20");
+    expect(sampleIds.length).toBeLessThanOrEqual(20);
+  });
+
+  it("the STRANDED sample is deduped by id and capped at ALERT_SAMPLE_IDS — fewer than 20 rows collapse to the distinct set", async () => {
+    const rows = Array.from({ length: 7 }, (_, i) => ({
+      id: `p${i}`,
+      scheduledAt: new Date(NOW - MAX_OVERDUE_MS - (i + 1) * 60 * 60 * 1000),
+    }));
+    installCount({ ancientPublishable: 7 });
+    installFindMany({ recoverable: [], ancientRows: rows });
+
+    const res = await recoverOverdueScheduledPosts(NOW);
+    expect(res.skippedAncientPublishable).toBe(7);
+
+    const alert = mocks.recordAlert.mock.calls.find(
+      (c) => c[0].code === ALERT_CODES.SCHEDULED_POSTS_STRANDED,
+    )![0];
+    const sampleIds: string[] = alert.context.sampleIds;
+    expect(new Set(sampleIds).size).toBe(sampleIds.length); // no duplicate ids
+    expect(sampleIds).toHaveLength(7); // the full distinct set, not 14
+    expect(sampleIds.length).toBeLessThanOrEqual(20);
+  });
+
+  it("the STRANDED alert context carries the sampled age spread (oldest/newest scheduledAt)", async () => {
+    const rows = Array.from({ length: 30 }, (_, i) => ({
+      id: `q${i}`,
+      scheduledAt: new Date(NOW - MAX_OVERDUE_MS - (i + 1) * 24 * 60 * 60 * 1000),
+    }));
+    installCount({ ancientPublishable: 30 });
+    installFindMany({ recoverable: [], ancientRows: rows });
+
+    await recoverOverdueScheduledPosts(NOW);
+
+    const alert = mocks.recordAlert.mock.calls.find(
+      (c) => c[0].code === ALERT_CODES.SCHEDULED_POSTS_STRANDED,
+    )![0];
+    const sampleIds: string[] = alert.context.sampleIds;
+    expect(sampleIds).toHaveLength(20); // 10 oldest + 10 newest, disjoint at 30 rows
+    // q0 = newest (1d below floor), q29 = oldest (30d below floor).
+    expect(alert.context.newestScheduledAt).toBe(rows[0].scheduledAt.toISOString());
+    expect(alert.context.oldestScheduledAt).toBe(rows[29].scheduledAt.toISOString());
+  });
+
   it("MIXED 60 publishable + 60 shells: the STRANDED alert count is the TRUE publishable total (60) — not 120 (missing filter) and not the 20-id sample cap", async () => {
     // The decisive regression: it catches BOTH the missing publishability filter
     // (which counts all 120 ancient rows) AND a sample-vs-count swap (which
     // reports the 20-id sample length).
     installCount({ ancientPublishable: 60, ancientAwaiting: 60, awaiting: 0, abandoned: 0 });
-    installFindMany({ recoverable: [], ancientSample: sampleIds(20) });
+    // 60 distinct-age publishable rows so the two ends (10 oldest + 10 newest) are
+    // disjoint and the bounded sample is exactly 20.
+    const strandedRows = Array.from({ length: 60 }, (_, i) => ({
+      id: `pub-${i}`,
+      scheduledAt: new Date(NOW - MAX_OVERDUE_MS - (i + 1) * 60 * 60 * 1000),
+    }));
+    installFindMany({ recoverable: [], ancientRows: strandedRows });
 
     const res = await recoverOverdueScheduledPosts(NOW);
 
@@ -839,6 +952,7 @@ describe("recoverOverdueScheduledPosts", () => {
     const alert = strandedAlerts[0][0];
     expect(alert.context.count).toBe(60); // TRUE publishable count — NOT 120, NOT 20
     expect(alert.context.sampleIds).toHaveLength(20); // bounded sample, <= ALERT_SAMPLE_IDS
+    expect(new Set(alert.context.sampleIds).size).toBe(20); // deduped, distinct
     // Exactly one alert — the 60 awaiting-production shells raise none.
     expect(mocks.recordAlert).toHaveBeenCalledTimes(1);
   });
@@ -945,6 +1059,101 @@ describe("recoverOverdueScheduledPosts", () => {
     expect(mocks.prisma.scheduledPost.updateMany).not.toHaveBeenCalled();
     expect(mocks.postQueue.add).not.toHaveBeenCalled();
     expect(mocks.recordAlert).not.toHaveBeenCalled();
+  });
+});
+
+// ─── sampleBothEnds — the shared both-ends sampler (unit) ───────────────────
+//
+// Models real Postgres ordering + limit over a declared row set, so these tests
+// exercise the dedupe/cap/age-spread logic directly, independent of the sweep.
+
+describe("sampleBothEnds", () => {
+  // A row set, newest-first ids d0..d{n-1} (d0 is the most recent).
+  function ageRows(n: number): { id: string; scheduledAt: Date }[] {
+    return Array.from({ length: n }, (_, i) => ({
+      id: `d${i}`,
+      scheduledAt: new Date(NOW - (i + 1) * 24 * 60 * 60 * 1000),
+    }));
+  }
+  function installRows(rows: { id: string; scheduledAt: Date }[]) {
+    mocks.prisma.scheduledPost.findMany.mockImplementation(async (args: {
+      orderBy?: { scheduledAt?: "asc" | "desc" };
+      take?: number;
+    }) => {
+      const dir = args.orderBy?.scheduledAt === "desc" ? "desc" : "asc";
+      const sorted = [...rows].sort((a, b) =>
+        dir === "desc"
+          ? b.scheduledAt.getTime() - a.scheduledAt.getTime()
+          : a.scheduledAt.getTime() - b.scheduledAt.getTime(),
+      );
+      return typeof args.take === "number" ? sorted.slice(0, args.take) : sorted;
+    });
+  }
+  const WHERE = {} as Parameters<typeof sampleBothEnds>[0];
+
+  it("empty set → no ids and null age spread", async () => {
+    installRows([]);
+    const r = await sampleBothEnds(WHERE, 20);
+    expect(r.sampleIds).toEqual([]);
+    expect(r.oldestScheduledAt).toBeNull();
+    expect(r.newestScheduledAt).toBeNull();
+  });
+
+  it("fewer rows than limit → the FULL distinct set (halves overlap, deduped), age spread = min/max of all", async () => {
+    const rows = ageRows(6);
+    installRows(rows);
+    const r = await sampleBothEnds(WHERE, 20);
+    expect(new Set(r.sampleIds).size).toBe(r.sampleIds.length); // no dups
+    expect(r.sampleIds.length).toBe(6);
+    expect(new Set(r.sampleIds)).toEqual(new Set(rows.map((x) => x.id)));
+    expect(r.newestScheduledAt).toBe(rows[0].scheduledAt.toISOString()); // d0 newest
+    expect(r.oldestScheduledAt).toBe(rows[5].scheduledAt.toISOString()); // d5 oldest
+  });
+
+  it("exactly `limit` rows → all `limit` ids, disjoint halves, no duplicates", async () => {
+    const rows = ageRows(20);
+    installRows(rows);
+    const r = await sampleBothEnds(WHERE, 20);
+    expect(r.sampleIds).toHaveLength(20);
+    expect(new Set(r.sampleIds).size).toBe(20);
+    expect(new Set(r.sampleIds)).toEqual(new Set(rows.map((x) => x.id)));
+  });
+
+  it("more rows than limit → capped at `limit`; only the oldest half + newest half surface, the MIDDLE is omitted", async () => {
+    const rows = ageRows(50);
+    installRows(rows);
+    const r = await sampleBothEnds(WHERE, 20);
+    expect(r.sampleIds).toHaveLength(20);
+    expect(new Set(r.sampleIds).size).toBe(20);
+    // Newest 10: d0..d9. Oldest 10: d49..d40. A middle row (d25) is NOT sampled.
+    expect(r.sampleIds).toContain("d0"); // newest
+    expect(r.sampleIds).toContain("d49"); // oldest
+    expect(r.sampleIds).not.toContain("d25"); // middle omitted
+    expect(r.newestScheduledAt).toBe(rows[0].scheduledAt.toISOString());
+    expect(r.oldestScheduledAt).toBe(rows[49].scheduledAt.toISOString());
+  });
+
+  it("overlap between halves at an ODD count → no duplicate ids, newest end gets the extra slot", async () => {
+    // limit 5 → oldestTake=2, newestTake=3. 4 rows → halves overlap.
+    const rows = ageRows(4);
+    installRows(rows);
+    const r = await sampleBothEnds(WHERE, 5);
+    expect(new Set(r.sampleIds).size).toBe(r.sampleIds.length);
+    expect(r.sampleIds.length).toBe(4); // all distinct rows, capped ok
+    expect(new Set(r.sampleIds)).toEqual(new Set(["d0", "d1", "d2", "d3"]));
+  });
+
+  it("issues exactly two reads — oldest-first + newest-first — whose takes sum to `limit`", async () => {
+    installRows(ageRows(3));
+    await sampleBothEnds(WHERE, 20);
+    const calls = mocks.prisma.scheduledPost.findMany.mock.calls;
+    expect(calls).toHaveLength(2);
+    const asc = calls.find((c) => c[0].orderBy?.scheduledAt === "asc");
+    const desc = calls.find((c) => c[0].orderBy?.scheduledAt === "desc");
+    expect(asc).toBeDefined();
+    expect(desc).toBeDefined();
+    expect(asc![0].take + desc![0].take).toBe(20);
+    expect(asc![0].select).toEqual({ id: true, scheduledAt: true });
   });
 });
 

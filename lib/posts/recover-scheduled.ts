@@ -40,6 +40,7 @@
  * and aborts. Only the job whose id matches the current `publishJobId` can ever
  * publish — re-enqueuing can therefore never cause a duplicate post.
  */
+import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import {
   postQueue,
@@ -82,10 +83,11 @@ const SWEEP_BATCH = 100;
 /**
  * Bounded id sample folded into a stranded/abandoned alert's context. The
  * separate `count()` carries the TRUE total, so this cap never under-reports —
- * it only limits how many ids ride along for triage. For the abandoned alert
- * (whose count spans all ages) this budget is split across BOTH ends of the age
- * range — the oldest half and the newest half — so a freshly abandoned row is
- * never hidden behind a wall of ancient shells.
+ * it only limits how many ids ride along for triage. Both alerts draw this sample
+ * via {@link sampleBothEnds}, which splits the budget across BOTH ends of the age
+ * range — the oldest half and the newest half — so a freshly stranded/abandoned
+ * row (always the NEWEST member of an age-skewed, growing set) is never hidden
+ * behind a wall of the twenty earliest-scheduled rows.
  */
 const ALERT_SAMPLE_IDS = 20;
 
@@ -199,6 +201,75 @@ export async function reEnqueueScheduledPublish(opts: {
     .catch(() => {});
 
   return true;
+}
+
+export interface BothEndsSample {
+  /** Deduped ids, oldest-first, never more than `limit`. */
+  sampleIds: string[];
+  /** ISO timestamp of the OLDEST sampled row (null when the set is empty). */
+  oldestScheduledAt: string | null;
+  /** ISO timestamp of the NEWEST sampled row (null when the set is empty). */
+  newestScheduledAt: string | null;
+}
+
+/**
+ * Draw a bounded, age-representative id sample for an alert whose underlying set
+ * is age-skewed and monotonically growing — the ancient-only STRANDED set (rows
+ * enter as they cross the 7-day floor and never leave on their own) and the
+ * age-unbounded ABANDONED set. Reading the oldest `limit` rows ALONE pins the
+ * sample to the earliest-scheduled rows forever, so a row that becomes
+ * stranded/abandoned TODAY — by definition the NEWEST member of the set — can
+ * never appear while the `count()` silently climbs. Instead read BOTH ends: the
+ * oldest half and the newest half, then dedupe by id (the two halves overlap and
+ * collapse when fewer than `limit` rows exist).
+ *
+ * The caller's own `count()` carries the TRUE total, so a capped sample never
+ * under-reports — `(+N more)` stays honest as `count - sampleIds.length`.
+ * Returns the deduped ids plus the age spread of the SAMPLED rows, so triage sees
+ * how old the oldest and newest surfaced rows are without a second DB round-trip.
+ *
+ * NOTE: the oldest + newest reads are two independent queries (not one
+ * transaction), so under concurrent inserts/resolves the halves can reflect a row
+ * that changed between them — acceptable for an informational sample (the count
+ * is the authority). Odd `limit` gives the extra slot to the NEWEST end.
+ */
+export async function sampleBothEnds(
+  where: Prisma.ScheduledPostWhereInput,
+  limit: number,
+): Promise<BothEndsSample> {
+  const oldestTake = Math.floor(limit / 2);
+  const newestTake = limit - oldestTake;
+  const [oldestRows, newestRows] = await Promise.all([
+    prisma.scheduledPost.findMany({
+      where,
+      orderBy: { scheduledAt: "asc" },
+      take: oldestTake,
+      select: { id: true, scheduledAt: true },
+    }),
+    prisma.scheduledPost.findMany({
+      where,
+      orderBy: { scheduledAt: "desc" },
+      take: newestTake,
+      select: { id: true, scheduledAt: true },
+    }),
+  ]);
+  // Dedupe by id, preserving age order (oldest-first). A Map keeps the first
+  // scheduledAt seen per id; the result can never exceed `limit`.
+  const sampledById = new Map<string, Date>();
+  for (const row of [...oldestRows, ...newestRows]) {
+    if (!sampledById.has(row.id)) sampledById.set(row.id, row.scheduledAt);
+  }
+  const sampleIds = [...sampledById.keys()];
+  const sampledTimes = [...sampledById.values()].map((d) => d.getTime());
+  const oldestScheduledAt =
+    sampledTimes.length > 0
+      ? new Date(Math.min(...sampledTimes)).toISOString()
+      : null;
+  const newestScheduledAt =
+    sampledTimes.length > 0
+      ? new Date(Math.max(...sampledTimes)).toISOString()
+      : null;
+  return { sampleIds, oldestScheduledAt, newestScheduledAt };
 }
 
 /**
@@ -324,17 +395,15 @@ export async function recoverOverdueScheduledPosts(
   });
   const overdueDays = Math.round(MAX_OVERDUE_MS / (24 * 60 * 60 * 1000));
   if (skippedAncientPublishable > 0) {
-    const sample = await prisma.scheduledPost.findMany({
-      where: ancientPublishableWhere,
-      orderBy: { scheduledAt: "asc" },
-      take: ALERT_SAMPLE_IDS,
-      select: { id: true },
-    });
-    const sampleIds = sample.map((r) => r.id);
+    // Both-ends sample: the ancient-publishable set is ancient-only and
+    // monotonically growing, so a post that becomes stranded TODAY is its NEWEST
+    // member — an oldest-first `take` would bury it forever (see sampleBothEnds).
+    const { sampleIds, oldestScheduledAt, newestScheduledAt } =
+      await sampleBothEnds(ancientPublishableWhere, ALERT_SAMPLE_IDS);
     console.warn(
       `[scheduled-recovery] ${skippedAncientPublishable} PUBLISHABLE SCHEDULED post(s) (video + targets) ` +
         `overdue by more than ${overdueDays}d — NOT auto-published (stale; needs manual review). ` +
-        `Sample: ${sampleIds.join(", ")}` +
+        `Sample (oldest+newest, ${sampleIds.length} of ${skippedAncientPublishable}): ${sampleIds.join(", ")}` +
         (skippedAncientPublishable > sampleIds.length
           ? ` (+${skippedAncientPublishable - sampleIds.length} more)`
           : ""),
@@ -346,7 +415,13 @@ export async function recoverOverdueScheduledPosts(
       message:
         `${skippedAncientPublishable} publishable SCHEDULED post(s) (finished video + targets) overdue by ` +
         `more than ${overdueDays}d were NOT auto-published — each needs a human decision (publish late or cancel).`,
-      context: { count: skippedAncientPublishable, overdueDays, sampleIds },
+      context: {
+        count: skippedAncientPublishable,
+        overdueDays,
+        sampleIds,
+        oldestScheduledAt,
+        newestScheduledAt,
+      },
     });
   } else {
     // Cleared → close any open incident so a later recurrence reopens fresh
@@ -437,46 +512,13 @@ export async function recoverOverdueScheduledPosts(
       script: null,
       referenceVideoId: null,
     };
-    // Sample BOTH ends of the age range, not just the oldest. The count spans all
-    // ages (`lte: cutoff`, no floor), so a single oldest-first `take:
-    // ALERT_SAMPLE_IDS` lets ~20 ancient shells permanently occupy the sample and
-    // makes a shell abandoned TODAY invisible in the alert payload even as the
-    // count climbs — and the sample IS the actionable content of this alert. Read
-    // the oldest half and the newest half, then dedupe by id (the two halves
-    // overlap and collapse when there are fewer than ALERT_SAMPLE_IDS rows total).
-    // The `count()` above still carries the TRUE total, so `(+N more)` stays honest.
-    const oldestTake = Math.floor(ALERT_SAMPLE_IDS / 2);
-    const newestTake = ALERT_SAMPLE_IDS - oldestTake;
-    const [oldestRows, newestRows] = await Promise.all([
-      prisma.scheduledPost.findMany({
-        where: abandonedSampleWhere,
-        orderBy: { scheduledAt: "asc" },
-        take: oldestTake,
-        select: { id: true, scheduledAt: true },
-      }),
-      prisma.scheduledPost.findMany({
-        where: abandonedSampleWhere,
-        orderBy: { scheduledAt: "desc" },
-        take: newestTake,
-        select: { id: true, scheduledAt: true },
-      }),
-    ]);
-    // Dedupe by id, preserving age order (oldest-first). A Map keeps the first
-    // scheduledAt seen per id, and the sample can never exceed ALERT_SAMPLE_IDS.
-    const sampledById = new Map<string, Date>();
-    for (const row of [...oldestRows, ...newestRows]) {
-      if (!sampledById.has(row.id)) sampledById.set(row.id, row.scheduledAt);
-    }
-    const sampleIds = [...sampledById.keys()];
-    const sampledTimes = [...sampledById.values()].map((d) => d.getTime());
-    const oldestScheduledAt =
-      sampledTimes.length > 0
-        ? new Date(Math.min(...sampledTimes)).toISOString()
-        : null;
-    const newestScheduledAt =
-      sampledTimes.length > 0
-        ? new Date(Math.max(...sampledTimes)).toISOString()
-        : null;
+    // Both-ends sample: the count spans all ages (`lte: cutoff`, no floor), so a
+    // single oldest-first `take` would let ~20 ancient shells occupy the sample
+    // forever and hide a shell abandoned TODAY — the sample IS the actionable
+    // content of this alert (see sampleBothEnds). The `count()` above carries the
+    // TRUE total, so `(+N more)` stays honest.
+    const { sampleIds, oldestScheduledAt, newestScheduledAt } =
+      await sampleBothEnds(abandonedSampleWhere, ALERT_SAMPLE_IDS);
     console.warn(
       `[scheduled-recovery] ${skippedAbandoned} overdue SCHEDULED shell(s) with no video/targets and no ` +
         `campaign/script/reference — likely abandoned drafts, not publishable. Sample (oldest+newest, ` +
