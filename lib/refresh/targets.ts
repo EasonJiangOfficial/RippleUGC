@@ -19,6 +19,16 @@ export function publicCreatorDedupKey(
   return `pc:${platform}:${username.toLowerCase()}`;
 }
 
+/** Prisma unique-constraint violation (P2002) — structural, no runtime import. */
+function isUniqueConstraintViolation(err: unknown): boolean {
+  return (
+    typeof err === "object" &&
+    err !== null &&
+    "code" in err &&
+    (err as { code?: string }).code === "P2002"
+  );
+}
+
 export async function ensurePublicCreatorTarget(
   publicCreatorId: string,
   platform: Platform,
@@ -102,16 +112,35 @@ export async function resolvePublicCreatorIdentity(
   // (2) No live target row → adopt an existing row for the handle
   //     case-insensitively (a legacy mixed-case row shares this handle's
   //     lower(username) identity) instead of forking a lowercase parallel.
+  //     #SEC-7: order deterministically. Without orderBy, pre-existing
+  //     case-duplicate legacy rows would let findFirst adopt an ARBITRARY row's
+  //     scrape history — a different one per call. Always adopt the OLDEST.
   const existing = await prisma.publicCreator.findFirst({
     where: { platform, username: { equals: username, mode: "insensitive" } },
+    orderBy: { createdAt: "asc" },
   });
   if (existing) return { creator: existing, created: false };
 
-  // (3) Brand-new handle → create the exact-lowercase row.
-  const creator = await prisma.publicCreator.create({
-    data: { platform, username },
-  });
-  return { creator, created: true };
+  // (3) Brand-new handle → create the exact-lowercase row. #SEC-6: two
+  //     concurrent first-time adds of the same handle race on the
+  //     @@unique([platform, username]) index — the loser's create throws P2002.
+  //     Instead of 500ing, adopt the winner via the same case-insensitive
+  //     lookup (steps 1/2 semantics), so the race resolves to the one shared row.
+  try {
+    const creator = await prisma.publicCreator.create({
+      data: { platform, username },
+    });
+    return { creator, created: true };
+  } catch (err) {
+    if (isUniqueConstraintViolation(err)) {
+      const winner = await prisma.publicCreator.findFirst({
+        where: { platform, username: { equals: username, mode: "insensitive" } },
+        orderBy: { createdAt: "asc" },
+      });
+      if (winner) return { creator: winner, created: false };
+    }
+    throw err;
+  }
 }
 
 export async function linkTargetToCampaign(
