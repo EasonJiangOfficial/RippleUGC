@@ -150,29 +150,127 @@ describe("pickCommentForAccount", () => {
     }
   });
 
-  it("biases toward the account voice: primary voice picks dominate", () => {
-    // For a given seed, 70% of picks should come from that seed's primary
-    // voice. Sample 500 picks and check the dominant voice matches.
-    const seed = "voice-bias-test";
-    const voice = getAccountVoice(seed);
-    // Import voice pools via the module's private surface? We only export
-    // getCommentPool (the full pool), so we verify via frequency instead.
-    const counts: Record<string, number> = {};
-    for (let i = 0; i < 500; i++) {
-      const c = pickCommentForAccount(seed);
-      counts[c] = (counts[c] ?? 0) + 1;
+  describe("branch + index determinism (replaces a 500-draw bias-sampling test)", () => {
+    // The old test sampled 500 picks and asserted maxHits >= 8. That check
+    // only ever asserts the machinery RAN — it does not prove the 70/30
+    // branch split or either pool's index math is correct. Proof: inverting
+    // `Math.random() < 0.7` to `> 0.7` in comments.ts (production swap,
+    // reverted immediately after) was caught 0/20 runs by the old test —
+    // every account's voice bias could flip and this suite would stay green
+    // forever. Below asserts the exact branch taken and the exact entry
+    // selected for a stubbed Math.random() sequence, so an inverted
+    // comparison, a boundary off-by-one, or an index off-by-one all fail on
+    // the FIRST run, deterministically.
+    //
+    // Voice pool sizes (HYPE=26, RELATABLE=24, UNDERRATED=16, QUESTION=17,
+    // SHORT=19, EMOJI=18) are counted directly from comments.ts, in the same
+    // order DEFAULT_COMMENTS concatenates them
+    // (...HYPE,...RELATABLE,...UNDERRATED,...QUESTION,...SHORT,...EMOJI).
+    // Self-checked below against the exported DEFAULT_COMMENTS.length so a
+    // future pool resize fails this check loudly instead of silently
+    // corrupting the index math further down.
+    const VOICE_ORDER = [
+      "hype",
+      "relatable",
+      "underrated",
+      "question",
+      "short",
+      "emoji",
+    ] as const;
+    const VOICE_SIZES: Record<(typeof VOICE_ORDER)[number], number> = {
+      hype: 26,
+      relatable: 24,
+      underrated: 16,
+      question: 17,
+      short: 19,
+      emoji: 18,
+    };
+
+    function voicePool(
+      voice: (typeof VOICE_ORDER)[number],
+    ): readonly string[] {
+      let offset = 0;
+      for (const key of VOICE_ORDER) {
+        if (key === voice) {
+          return DEFAULT_COMMENTS.slice(offset, offset + VOICE_SIZES[key]);
+        }
+        offset += VOICE_SIZES[key];
+      }
+      throw new Error(`unknown voice: ${voice}`);
     }
-    // The sum of counts should equal 500
-    expect(Object.values(counts).reduce((a, b) => a + b, 0)).toBe(500);
-    // Voice bias check: the 70% primary-voice sample should put at least
-    // one comment above a uniform-distribution baseline. With 100+ pool
-    // size, uniform baseline per comment would be ~5 hits; with voice bias
-    // and ~20 entries per voice, each primary-voice entry should average
-    // ~17 hits (350/20). So at least one entry should hit 10+.
-    const maxHits = Math.max(...Object.values(counts));
-    expect(maxHits).toBeGreaterThanOrEqual(8);
-    // Silence unused-var warning in CI
-    expect(voice.length).toBeGreaterThan(0);
+
+    afterEach(() => {
+      vi.restoreAllMocks();
+    });
+
+    it("VOICE_SIZES matches DEFAULT_COMMENTS's real composition (self-check)", () => {
+      const total = VOICE_ORDER.reduce((sum, key) => sum + VOICE_SIZES[key], 0);
+      expect(total).toBe(DEFAULT_COMMENTS.length);
+    });
+
+    it("primary branch (< 0.7): selects the primary voice's pool[0]", () => {
+      const seed = "voice-bias-test";
+      const voice = getAccountVoice(seed); // real seededRng, not stubbed
+      const pool = voicePool(voice);
+      vi.spyOn(Math, "random")
+        .mockReturnValueOnce(0) // branch draw: 0 < 0.7 → primary
+        .mockReturnValueOnce(randomAt(0, pool.length)); // index draw
+      expect(pickCommentForAccount(seed)).toBe(pool[0]);
+    });
+
+    it("primary branch (< 0.7): selects the primary voice's pool[length-1]", () => {
+      const seed = "voice-bias-test";
+      const voice = getAccountVoice(seed);
+      const pool = voicePool(voice);
+      vi.spyOn(Math, "random")
+        .mockReturnValueOnce(0.699999999) // branch draw: strictly < 0.7
+        .mockReturnValueOnce(randomAt(pool.length - 1, pool.length));
+      expect(pickCommentForAccount(seed)).toBe(pool[pool.length - 1]);
+    });
+
+    it("boundary: a branch draw of exactly 0.7 takes the FALLBACK branch (< 0.7 is false at 0.7)", () => {
+      const seed = "voice-bias-test";
+      vi.spyOn(Math, "random")
+        .mockReturnValueOnce(0.7)
+        .mockReturnValueOnce(randomAt(0, DEFAULT_COMMENTS.length));
+      expect(pickCommentForAccount(seed)).toBe(DEFAULT_COMMENTS[0]);
+    });
+
+    it("boundary: a branch draw of 0.699999999 (just under 0.7) still takes the PRIMARY branch", () => {
+      const seed = "voice-bias-test";
+      const voice = getAccountVoice(seed);
+      const pool = voicePool(voice);
+      vi.spyOn(Math, "random")
+        .mockReturnValueOnce(0.699999999)
+        .mockReturnValueOnce(randomAt(0, pool.length));
+      expect(pickCommentForAccount(seed)).toBe(pool[0]);
+    });
+
+    it("boundary: a branch draw of 0.700000001 (just over 0.7) takes the FALLBACK branch", () => {
+      const seed = "voice-bias-test";
+      vi.spyOn(Math, "random")
+        .mockReturnValueOnce(0.700000001)
+        .mockReturnValueOnce(randomAt(0, DEFAULT_COMMENTS.length));
+      expect(pickCommentForAccount(seed)).toBe(DEFAULT_COMMENTS[0]);
+    });
+
+    it("fallback branch (>= 0.7): selects fallback[0] when no custom is provided", () => {
+      const seed = "voice-bias-test";
+      vi.spyOn(Math, "random")
+        .mockReturnValueOnce(0.99)
+        .mockReturnValueOnce(randomAt(0, DEFAULT_COMMENTS.length));
+      expect(pickCommentForAccount(seed)).toBe(DEFAULT_COMMENTS[0]);
+    });
+
+    it("fallback branch (>= 0.7): selects fallback[length-1], reaching a merged custom entry", () => {
+      const seed = "voice-bias-test";
+      const custom = ["CUSTOM-BOUNDARY-ENTRY"];
+      const fallbackLength = DEFAULT_COMMENTS.length + custom.length;
+      vi.spyOn(Math, "random")
+        .mockReturnValueOnce(0.99)
+        .mockReturnValueOnce(randomAt(fallbackLength - 1, fallbackLength));
+      expect(pickCommentForAccount(seed, custom)).toBe("CUSTOM-BOUNDARY-ENTRY");
+    });
   });
 });
 
