@@ -164,24 +164,47 @@ export async function retryPublishTarget(params: {
   // Atomic claim + campaign-delete TOCTOU guard, run as one interactive
   // transaction so it serializes against dissolveCampaign(). See the original
   // route comment for the full race analysis.
+  //
+  // LOCK-ORDER CONTRACT — parent → target (row locks acquired PARENT FIRST):
+  // this transaction takes the ScheduledPost (parent) row lock BEFORE the
+  // PostTarget (child) row lock, the SAME order as the retarget PATCH tx
+  // (app/api/posts/[id]/route.ts, which does SELECT ... FOR UPDATE on the parent
+  // then deleteMany/recreate on the targets) and the worker's publishJobId-gated
+  // parent claim. Two writers that always acquire these two locks in the same
+  // order can never form a deadlock cycle. Previously this tx claimed the target
+  // FIRST (updateMany) and only THEN touched the parent — the opposite order —
+  // so a retry racing a retarget could deadlock (PostgreSQL 40P01) and surface a
+  // 500 to the creator.
   type ClaimOutcome =
     | { kind: "ok" }
     | { kind: "claim-lost" }
     | { kind: "campaign-gone"; reason: string };
 
   const outcome: ClaimOutcome = await prisma.$transaction(async (tx) => {
+    // (1) Acquire the PARENT row lock FIRST — a lock-only SELECT ... FOR UPDATE,
+    // NOT a write. Using a lock-only read (rather than moving the updatedAt touch
+    // up here) means a claim-lost outcome — where the target was snatched by a
+    // concurrent claim between the read above and this tx — commits NO spurious
+    // parent updatedAt bump. The updatedAt touch still happens below, once the
+    // claim is won, exactly as before. Matches the retarget tx's FOR UPDATE
+    // primitive so the two establish the same parent→target lock order.
+    await tx.$queryRaw`SELECT "id" FROM "ScheduledPost" WHERE "id" = ${postId} FOR UPDATE`;
+
+    // (2) Claim the target FAILED → PUBLISHING (child row lock, now taken AFTER
+    // the parent). Predicate unchanged: a lost race → count 0 → claim-lost.
     const claim = await tx.postTarget.updateMany({
       where: { id: targetId, status: "FAILED" },
       data: { status: "PUBLISHING" },
     });
     if (claim.count === 0) return { kind: "claim-lost" };
 
-    // Touch the PARENT post's updatedAt so a retry that then strands the target
-    // in PUBLISHING (worker dies mid-publish, or PFM accepted-but-poll-timed-out)
-    // enters the stuck-PUBLISHING recovery window. Recovery scans by
+    // (3) Touch the PARENT post's updatedAt so a retry that then strands the
+    // target in PUBLISHING (worker dies mid-publish, or PFM accepted-but-poll-
+    // timed-out) enters the stuck-PUBLISHING recovery window. Recovery scans by
     // scheduledPost.updatedAt ∈ [now-24h, now-3min]; the claim only mutates the
     // PostTarget, so WITHOUT this a retry of an OLD post (parent updatedAt > 24h)
-    // would be invisible to recovery and stuck "posting" forever.
+    // would be invisible to recovery and stuck "posting" forever. The parent row
+    // lock is already held (step 1), so this write acquires no new lock.
     await tx.scheduledPost.update({
       where: { id: postId },
       data: { updatedAt: new Date() },

@@ -75,13 +75,42 @@ const store = vi.hoisted(() => ({
   post: null as any,
   account: null as any,
   postLogs: [] as Array<{ level: string; message: string }>,
+  // Ordered log of the claim transaction's lock/write operations, used to pin
+  // the parent → target lock-acquisition order (deadlock-cycle fix). Each label
+  // is pushed by the corresponding prisma mock method below.
+  txCalls: [] as string[],
+  // When true, the atomic FAILED→PUBLISHING claim reports count 0 — simulating a
+  // concurrent claim that won the race between the pre-tx read and this tx. Lets
+  // a test exercise the in-tx claim-lost branch (the pre-tx status guard already
+  // returns 409 for a target that is non-FAILED at read time, so it never
+  // reaches the tx).
+  forceClaimLost: false,
 }));
 
 vi.mock("@/lib/prisma", () => {
   const prisma = {
+    // Lock-only parent read (SELECT "id" FROM "ScheduledPost" ... FOR UPDATE)
+    // that the claim tx issues FIRST to establish parent → target lock order.
+    // Records "scheduledPost.forUpdate" (or "queryRaw:other" for any other raw
+    // query) so tests can pin the acquisition order.
+    $queryRaw: async (
+      strings: TemplateStringsArray,
+      ..._values: unknown[]
+    ): Promise<unknown[]> => {
+      const sql = Array.from(strings).join(" ");
+      store.txCalls.push(
+        /ScheduledPost/i.test(sql) && /FOR UPDATE/i.test(sql)
+          ? "scheduledPost.forUpdate"
+          : "queryRaw:other",
+      );
+      return [];
+    },
     scheduledPost: {
       findFirst: async () => store.post,
-      update: async () => store.post,
+      update: async () => {
+        store.txCalls.push("scheduledPost.update");
+        return store.post;
+      },
     },
     postTarget: {
       findFirst: async () =>
@@ -89,6 +118,10 @@ vi.mock("@/lib/prisma", () => {
           ? { ...store.target, connectedAccount: store.account }
           : null,
       updateMany: async ({ where, data }: any) => {
+        store.txCalls.push("postTarget.updateMany");
+        // Simulate a lost claim race: the target was FAILED at the pre-tx read
+        // but a concurrent claim flipped it before this updateMany ran.
+        if (store.forceClaimLost) return { count: 0 };
         const t = store.target;
         const idOk = where.id === undefined || t.id === where.id;
         const statusOk =
@@ -112,7 +145,12 @@ vi.mock("@/lib/prisma", () => {
         { status: store.target.status, _count: { _all: 1 } },
       ],
     },
-    connectedAccount: { update: async () => store.account },
+    connectedAccount: {
+      update: async () => {
+        store.txCalls.push("connectedAccount.update");
+        return store.account;
+      },
+    },
     postLog: {
       create: async ({ data }: any) => {
         store.postLogs.push({ level: data.level, message: data.message });
@@ -123,7 +161,12 @@ vi.mock("@/lib/prisma", () => {
       findFirst: async () => null,
     },
     user: { findUnique: async () => ({ adminRole: null }) },
-    $transaction: async (fn: (tx: unknown) => Promise<unknown>) => fn(prisma),
+    $transaction: async (fn: (tx: unknown) => Promise<unknown>) => {
+      store.txCalls.push("tx:begin");
+      const result = await fn(prisma);
+      store.txCalls.push("tx:commit");
+      return result;
+    },
   };
   return { prisma };
 });
@@ -156,6 +199,8 @@ function makeTarget(overrides: Record<string, unknown> = {}) {
 beforeEach(() => {
   vi.clearAllMocks();
   store.postLogs = [];
+  store.txCalls = [];
+  store.forceClaimLost = false;
   mockScheduleTransientRetry.mockResolvedValue({
     scheduled: true,
     nextAt: new Date(Date.now() + 10 * 60 * 1000),
@@ -304,6 +349,88 @@ describe("retryPublishTarget — result mapping", () => {
     if (!r.ok) expect(r.code).toBeUndefined();
     // Our own invariants / content rejections are not transient — never scheduled.
     expect(mockScheduleTransientRetry).not.toHaveBeenCalled();
+  });
+});
+
+describe("retryPublishTarget — claim tx lock order (parent → target, no deadlock cycle)", () => {
+  it("acquires the PARENT row lock (SELECT ... FOR UPDATE) BEFORE the target claim updateMany", async () => {
+    store.target = makeTarget({ providerPostId: null });
+    mockPublishForAccount.mockResolvedValue({
+      platformPostId: "tt_new",
+      providerPostId: "sp_pfm_new",
+    });
+
+    const r = await retryPublishTarget({ postId: "sp_1", targetId: "pt_1" });
+    expect(r).toEqual({ ok: true, platformPostId: "tt_new" });
+
+    const iBegin = store.txCalls.indexOf("tx:begin");
+    const iLock = store.txCalls.indexOf("scheduledPost.forUpdate");
+    const iClaim = store.txCalls.indexOf("postTarget.updateMany");
+    const iCommit = store.txCalls.indexOf("tx:commit");
+
+    // The parent lock is the FIRST db op inside the tx, and it precedes the
+    // child (target) claim. This is the same parent → target order the retarget
+    // PATCH tx uses, so the two can never form a deadlock cycle.
+    expect(iBegin).toBeGreaterThanOrEqual(0);
+    expect(iLock).toBe(iBegin + 1);
+    expect(iLock).toBeLessThan(iClaim);
+    // Both lock acquisitions happen inside the same transaction.
+    expect(iClaim).toBeLessThan(iCommit);
+    expect(store.txCalls).not.toContain("queryRaw:other");
+  });
+
+  it("on a WON claim, bumps parent.updatedAt and touches the connectedAccount — both INSIDE the tx, both AFTER the claim", async () => {
+    store.target = makeTarget({ providerPostId: null });
+    mockPublishForAccount.mockResolvedValue({
+      platformPostId: "tt_new",
+      providerPostId: "sp_pfm_new",
+    });
+
+    await retryPublishTarget({ postId: "sp_1", targetId: "pt_1" });
+
+    const iBegin = store.txCalls.indexOf("tx:begin");
+    const iCommit = store.txCalls.indexOf("tx:commit");
+    const iClaim = store.txCalls.indexOf("postTarget.updateMany");
+    // The parent updatedAt bump is the FIRST scheduledPost.update (a second one
+    // is the post-tx roll-up finalStatus write, which must land AFTER commit).
+    const iBump = store.txCalls.indexOf("scheduledPost.update");
+    const iAcct = store.txCalls.indexOf("connectedAccount.update");
+
+    // Recovery-window bump preserved: still written, still after the claim,
+    // still before commit.
+    expect(iBump).toBeGreaterThan(iClaim);
+    expect(iBump).toBeLessThan(iCommit);
+    // dissolveCampaign serialization touch preserved: connectedAccount write is
+    // inside the tx.
+    expect(iAcct).toBeGreaterThan(iBegin);
+    expect(iAcct).toBeLessThan(iCommit);
+    // The roll-up finalStatus write is a SECOND scheduledPost.update, after tx.
+    const lastBump = store.txCalls.lastIndexOf("scheduledPost.update");
+    expect(lastBump).toBeGreaterThan(iCommit);
+  });
+
+  it("claim-lost short-circuits AFTER taking the parent lock but WITHOUT the parent updatedAt write or connectedAccount touch", async () => {
+    // Target is FAILED at the pre-tx read (passes the status guard), then a
+    // concurrent claim wins the race → the in-tx updateMany reports count 0.
+    store.target = makeTarget({ status: "FAILED", providerPostId: null });
+    store.forceClaimLost = true;
+
+    const r = await retryPublishTarget({ postId: "sp_1", targetId: "pt_1" });
+
+    // Same 409 claim-lost outcome as before.
+    expect(r).toMatchObject({ ok: false, status: 409 });
+    if (!r.ok) expect(r.error).toMatch(/can no longer be retried/i);
+    expect(mockPublishForAccount).not.toHaveBeenCalled();
+
+    // The parent lock WAS acquired first (order preserved even on the lost race)…
+    const iLock = store.txCalls.indexOf("scheduledPost.forUpdate");
+    const iClaim = store.txCalls.indexOf("postTarget.updateMany");
+    expect(iLock).toBeGreaterThanOrEqual(0);
+    expect(iLock).toBeLessThan(iClaim);
+    // …but because the lock is a read-only SELECT ... FOR UPDATE, a lost claim
+    // commits NO spurious parent updatedAt bump and NO connectedAccount touch.
+    expect(store.txCalls).not.toContain("scheduledPost.update");
+    expect(store.txCalls).not.toContain("connectedAccount.update");
   });
 });
 
