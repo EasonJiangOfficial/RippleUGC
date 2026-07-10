@@ -9,8 +9,8 @@
  * framer-motion is mocked with a CACHED per-tag proxy — uncached proxies
  * remount subtrees on every render (known flake source).
  */
-import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render, screen, fireEvent, waitFor } from "@testing-library/react";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { act, render, screen, fireEvent, waitFor } from "@testing-library/react";
 
 vi.mock("framer-motion", () => {
   const React = require("react");
@@ -326,5 +326,135 @@ describe("AlertsPageClient · optimistic actions", () => {
       ).length;
       expect(listFetchesAfter).toBe(listFetchesBefore + 1);
     });
+  });
+});
+
+describe("AlertsPageClient · unmount abort (regression)", () => {
+  // The list-fetch effect has no real timer of its own — the async work is
+  // pure promise/microtask ordering. Fake timers + advanceTimersByTimeAsync(0)
+  // (the pattern already used in AlertNotificationStrip.test.tsx) flush that
+  // deterministically without any real sleep, which is the whole point: the
+  // bug this guards was a REAL-timer race (a still-pending fetch resolving
+  // after teardown), so the regression test must not itself depend on real
+  // wall-clock scheduling.
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  // The component's OTHER effect (the Discord connection probe) also calls
+  // the same global fetch spy — filter it out so counts below track only the
+  // alerts-list endpoint under test.
+  const alertsCalls = () =>
+    fetchMock.mock.calls.filter((c) => String(c[0]).includes("/alerts?"));
+
+  it("aborts the in-flight fetch on unmount and updates no state afterward", async () => {
+    let resolveFetch: ((value: unknown) => void) | undefined;
+    let capturedSignal: AbortSignal | undefined;
+    fetchMock.mockImplementation((url: string, init?: RequestInit) => {
+      if (!String(url).includes("/alerts?")) {
+        return Promise.resolve({ ok: false, json: () => Promise.resolve({}) });
+      }
+      capturedSignal = init?.signal ?? undefined;
+      return new Promise((resolve) => {
+        resolveFetch = resolve;
+      });
+    });
+
+    const consoleErrorSpy = vi
+      .spyOn(console, "error")
+      .mockImplementation(() => {});
+
+    const { unmount } = render(<AlertsPageClient variant="brand" />);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+
+    expect(alertsCalls()).toHaveLength(1);
+    expect(capturedSignal?.aborted).toBe(false);
+
+    unmount();
+
+    // The cleanup must abort synchronously on teardown.
+    expect(capturedSignal?.aborted).toBe(true);
+
+    // Resolve the still-pending fetch AFTER unmount — this is exactly the
+    // race the fix must close: nothing downstream may touch state or issue
+    // another fetch.
+    await act(async () => {
+      resolveFetch?.({ ok: true, json: () => Promise.resolve(payload()) });
+      await vi.advanceTimersByTimeAsync(0);
+    });
+
+    expect(alertsCalls()).toHaveLength(1); // no fetch caused by unmounting
+
+    const badWarning = consoleErrorSpy.mock.calls.find((args) =>
+      args.some(
+        (a) =>
+          typeof a === "string" &&
+          /unmounted component|not wrapped in act/i.test(a),
+      ),
+    );
+    expect(badWarning).toBeUndefined();
+
+    consoleErrorSpy.mockRestore();
+  });
+
+  it("swallows AbortError cleanly on a superseded request — no error UI", async () => {
+    let secondSignal: AbortSignal | undefined;
+    fetchMock.mockImplementation((url: string, init?: RequestInit) => {
+      if (!String(url).includes("/alerts?")) {
+        return Promise.resolve({ ok: false, json: () => Promise.resolve({}) });
+      }
+      const alertsCallIndex = alertsCalls().length; // includes this call
+      if (alertsCallIndex === 2) {
+        // The request the upcoming filter change will supersede: it never
+        // resolves on its own, only when its own signal is aborted — the
+        // same contract real `fetch`/undici honor on AbortController.abort().
+        secondSignal = init?.signal ?? undefined;
+        return new Promise((_resolve, reject) => {
+          secondSignal?.addEventListener("abort", () => {
+            reject(
+              new DOMException("The operation was aborted.", "AbortError"),
+            );
+          });
+        });
+      }
+      return Promise.resolve({
+        ok: true,
+        json: () => Promise.resolve(payload()),
+      });
+    });
+
+    render(<AlertsPageClient variant="brand" />);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(screen.getByText("Views surging week-over-week")).toBeTruthy();
+
+    // First filter click issues the alerts call that's wired to hang until
+    // aborted (the 2nd alerts call overall).
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Unread" }));
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(secondSignal).toBeDefined();
+    expect(secondSignal?.aborted).toBe(false);
+
+    // Second, quick filter click supersedes it — its effect cleanup aborts
+    // the hung request's controller before the next one (which resolves
+    // normally) starts.
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Wins" }));
+      await vi.advanceTimersByTimeAsync(0);
+    });
+
+    expect(secondSignal?.aborted).toBe(true);
+    // The aborted request must never surface as an error state.
+    expect(screen.queryByText(/could not load alerts/i)).toBeNull();
+    expect(screen.getByText("Views surging week-over-week")).toBeTruthy();
   });
 });
