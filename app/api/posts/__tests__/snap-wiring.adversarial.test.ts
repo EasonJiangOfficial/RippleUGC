@@ -189,6 +189,24 @@ describe("POST /api/posts — snap wiring", () => {
     expect(queueAdd).not.toHaveBeenCalled();
   });
 
+  it("managed + PAUSED campaign → 409 { reason: 'campaign-paused' }, NO post created (E3)", async () => {
+    dbState.campaign = { ...BRAND_CAMPAIGN };
+    snapMocks.isVaGridManaged.mockReturnValue(true);
+    snapMocks.createManagedUltraPost.mockResolvedValue({ paused: true });
+
+    const res = await POST(req("camp-brand", futureIsoWithMs("321")));
+    expect(res.status).toBe(409);
+    const json = (await res.json()) as { reason?: string; error?: string };
+    expect(json.reason).toBe("campaign-paused");
+    expect(json.error).toMatch(/paused/i);
+
+    // Same hard invariant as the conflict path: nothing persisted, no usage, no
+    // enqueue — a paused campaign is a clean hold, never a raw-time success.
+    expect(store.posts).toHaveLength(0);
+    expect(planMocks.incrementPostUsage).not.toHaveBeenCalled();
+    expect(queueAdd).not.toHaveBeenCalled();
+  });
+
   it("NON-managed persists scheduledAt BYTE-IDENTICAL (ms precision), createManagedUltraPost never called", async () => {
     dbState.campaign = { ...OWN_CAMPAIGN };
     snapMocks.isVaGridManaged.mockReturnValue(false);

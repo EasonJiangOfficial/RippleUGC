@@ -38,7 +38,15 @@ interface PostRec {
  * lock. `createImpl` is the row-create the test's `createPost` callback drives
  * (so a test can inject a one-shot P2002).
  */
-function makeFakePrisma(createImpl?: (data: Record<string, unknown>, store: PostRec[]) => PostRec) {
+function makeFakePrisma(
+  createImpl?: (data: Record<string, unknown>, store: PostRec[]) => PostRec,
+  opts?: {
+    // The VA-roster rows `loadVaRosterCampaignSlots` returns. Default: the active
+    // CAMPAIGN. Override with [] to model a PAUSED campaign (dailyVideos=0), which
+    // the real roster query would drop → the campaign is absent from ctx.campaigns.
+    roster?: Array<{ id: string; userId: string; dailyVideos: number; postIntervalMin: number }>;
+  },
+) {
   const store: PostRec[] = [];
   let seq = 0;
   // key → tail of the FIFO wait chain (resolves when the current holder releases).
@@ -56,9 +64,10 @@ function makeFakePrisma(createImpl?: (data: Record<string, unknown>, store: Post
         where.vaUserId === VA ? { timezone: "America/Los_Angeles", workingHours: null } : null,
     },
     campaign: {
-      findMany: async () => [
-        { id: CAMPAIGN, userId: CREATOR, dailyVideos: 3, postIntervalMin: 120 },
-      ],
+      findMany: async () =>
+        opts?.roster ?? [
+          { id: CAMPAIGN, userId: CREATOR, dailyVideos: 3, postIntervalMin: 120 },
+        ],
     },
     scheduledPost: {
       // Placed pool (the stagger read that MUST reflect a committed sibling).
@@ -205,6 +214,91 @@ describe("createManagedUltraPost — per-VA slot serialization (S.bug0)", () => 
     expect("conflict" in result).toBe(false);
     expect((result as { ok: boolean }).ok).toBe(true);
     expect(store).toHaveLength(1);
+
+    vi.doUnmock("@/lib/prisma");
+    vi.resetModules();
+  });
+
+  it("a PAUSED campaign (dailyVideos=0 → absent from the roster) returns { paused: true } and persists NOTHING (E3)", async () => {
+    // The VA context loads (VA + VaProfile exist) but the roster query yields no
+    // slot for this campaign — it's paused. There is NO grid to snap onto, so the
+    // helper must HOLD (paused): never run createPost, never persist a raw-time row.
+    let created = 0;
+    const { prisma, store } = makeFakePrisma(
+      (data, s) => {
+        created += 1;
+        const rec: PostRec = {
+          id: `p-${s.length + 1}`,
+          scheduledAt: data.scheduledAt as Date,
+          campaignId: data.campaignId as string,
+          userId: data.userId as string,
+          status: (data.status as string) ?? "SCHEDULED",
+        };
+        s.push(rec);
+        return rec;
+      },
+      { roster: [] },
+    );
+
+    vi.doMock("@/lib/prisma", () => ({ prisma }));
+    vi.resetModules();
+    const { createManagedUltraPost } = await import("@/lib/ultra/snap-schedule");
+
+    const result = await createManagedUltraPost({
+      campaignId: CAMPAIGN,
+      creatorUserId: CREATOR,
+      requestedAt: NOW,
+      now: NOW,
+      createPost: (tx: any, slot: Date) =>
+        tx.scheduledPost.create({
+          data: { scheduledAt: slot, campaignId: CAMPAIGN, userId: CREATOR, status: "SCHEDULED" },
+        }),
+    });
+
+    expect("paused" in result).toBe(true);
+    // NOT misreported as a horizon conflict, and NOT an ok/persisted result.
+    expect("conflict" in result).toBe(false);
+    expect("ok" in result).toBe(false);
+    // The create callback NEVER ran and nothing was persisted.
+    expect(created).toBe(0);
+    expect(store).toHaveLength(0);
+
+    vi.doUnmock("@/lib/prisma");
+    vi.resetModules();
+  });
+
+  it("no-VA creator → the REAL loadUltraSnapContext throws → FALLBACK: post created at the REQUESTED time, vaUserId null (E3 keeps this)", async () => {
+    // The ONLY fallback E3 preserves: a genuine misconfig where the creator has no
+    // VA assigned. loadUltraSnapContext (REAL) throws → snapCore's first catch
+    // keeps the requested time so post creation is NEVER blocked (distinct from a
+    // paused campaign, which HOLDS). The throw originates in production code, so it
+    // exercises the exact catch the routes rely on.
+    const { prisma, store } = makeFakePrisma();
+    vi.doMock("@/lib/prisma", () => ({ prisma }));
+    vi.resetModules();
+    const { createManagedUltraPost } = await import("@/lib/ultra/snap-schedule");
+
+    const result = await createManagedUltraPost({
+      // A creator the fake has no VaAssignment for → loadUltraSnapContext throws.
+      campaignId: CAMPAIGN,
+      creatorUserId: "creator-without-va",
+      requestedAt: NOW,
+      now: NOW,
+      createPost: (tx: any, slot: Date) =>
+        tx.scheduledPost.create({
+          data: { scheduledAt: slot, campaignId: CAMPAIGN, userId: "creator-without-va", status: "SCHEDULED" },
+        }),
+    });
+
+    // Fallback: creation is NOT blocked — the row lands at the RAW requested time,
+    // with no resolved VA context (vaUserId null → the caller mints no warmup).
+    expect("paused" in result).toBe(false);
+    expect("conflict" in result).toBe(false);
+    expect((result as { ok: boolean }).ok).toBe(true);
+    expect((result as { vaUserId: string | null }).vaUserId).toBeNull();
+    expect((result as { slot: Date }).slot.getTime()).toBe(NOW.getTime());
+    expect(store).toHaveLength(1);
+    expect(store[0].scheduledAt.getTime()).toBe(NOW.getTime());
 
     vi.doUnmock("@/lib/prisma");
     vi.resetModules();

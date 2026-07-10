@@ -448,6 +448,18 @@ export async function POST(req: NextRequest) {
         { status: 409 },
       );
     }
+    if ("paused" in managed) {
+      // Campaign paused (dailyVideos = 0) — no VA grid to snap onto (E3). Hold the
+      // post with an actionable 409; nothing was persisted or enqueued (the snap
+      // returned before the row create), and no admin capacity alert is raised.
+      return NextResponse.json(
+        {
+          error: "Campaign is paused — resume it to schedule this post.",
+          reason: "campaign-paused",
+        },
+        { status: 409 },
+      );
+    }
     post = managed.post;
     // Side effects below (enqueue delay, reminders, warmup mint) use the SNAPPED
     // slot, not the raw client time.

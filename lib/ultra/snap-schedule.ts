@@ -74,8 +74,16 @@ export interface SnapUltraArgs {
   readonly now?: Date;
 }
 
-/** `{ slot }` = the assigned grid instant; `{ conflict: true }` = 409 (no slot). */
-export type SnapUltraResult = { readonly slot: Date } | { readonly conflict: true };
+/**
+ * `{ slot }`     = the assigned grid instant;
+ * `{ conflict }` = 409 (grid horizon exhausted, no free slot);
+ * `{ paused }`   = the campaign is paused (dailyVideos = 0) so it has no grid —
+ *                 a clean hold, never a raw-time success (E3).
+ */
+export type SnapUltraResult =
+  | { readonly slot: Date }
+  | { readonly conflict: true }
+  | { readonly paused: true };
 
 function pad2(n: number): string {
   return String(n).padStart(2, "0");
@@ -104,6 +112,7 @@ export async function snapUltraScheduledAt(
 ): Promise<SnapUltraResult> {
   const core = await snapCore(args, client);
   if (core.kind === "conflict") return { conflict: true };
+  if (core.kind === "paused") return { paused: true };
   return { slot: core.slot };
 }
 
@@ -112,13 +121,18 @@ export async function snapUltraScheduledAt(
  * advisory lock in a tx), materialize the grid, and pick the slot.
  *   - `slot`     → a real grid slot + the resolved `ctx` (vaUserId + warmup mins).
  *   - `conflict` → the horizon is genuinely exhausted (NoQualifyingSlotError).
- *   - `fallback` → a VA/profile/grid misconfig; keep the requested time so
- *                  post creation is never blocked (no `ctx`, so no warmup mint).
+ *   - `paused`   → the campaign is paused (dailyVideos = 0) so it is absent from
+ *                  the VA roster and has no grid; a clean hold, never a raw-time
+ *                  success and never an admin capacity alert (E3).
+ *   - `fallback` → a genuine VA/profile misconfig (no VA / no VaProfile); keep the
+ *                  requested time so post creation is never blocked (no `ctx`, so
+ *                  no warmup mint).
  */
 type SnapCoreResult =
   | { readonly kind: "slot"; readonly slot: Date; readonly ctx: UltraSnapContext }
   | { readonly kind: "fallback"; readonly slot: Date }
-  | { readonly kind: "conflict" };
+  | { readonly kind: "conflict" }
+  | { readonly kind: "paused" };
 
 async function snapCore(
   args: SnapUltraArgs,
@@ -136,6 +150,18 @@ async function snapCore(
       err instanceof Error ? err.message : err,
     );
     return { kind: "fallback", slot: args.requestedAt };
+  }
+  // E3: the VA context loaded (VA + VaProfile exist), but this campaign is ABSENT
+  // from the roster. `loadVaRosterCampaignSlots` only drops a managed brand
+  // campaign (the caller already gated on `isVaGridManaged` + non-archived) when
+  // `dailyVideos = 0` — i.e. it is PAUSED. With no grid to snap onto, the old code
+  // let `onBrandApproval` throw a plain error → `fallback` → the create routes
+  // persisted AND enqueued the RAW creator-chosen time. Surface an explicit
+  // `paused` result instead so the caller holds the post (409) with an actionable
+  // message — never a raw-time success, never an admin capacity alert. The genuine
+  // no-VA / no-VaProfile misconfig above still falls back, unchanged.
+  if (!ctx.campaigns.some((c) => c.campaignId === args.campaignId)) {
+    return { kind: "paused" };
   }
   try {
     const slot = onBrandApproval({
@@ -221,7 +247,10 @@ export type ManagedCreateResult<T> =
       readonly warmupPreMin: number | null;
       readonly warmupPostMin: number | null;
     }
-  | { readonly conflict: true };
+  | { readonly conflict: true }
+  /** The campaign is paused (dailyVideos = 0) — a clean hold (E3). Nothing was
+   *  persisted or enqueued; the caller returns a 409 with an actionable message. */
+  | { readonly paused: true };
 
 const MAX_SLOT_CONFLICT_RETRIES = 4;
 
@@ -257,6 +286,13 @@ export async function createManagedUltraPost<T>(
         );
         if (core.kind === "conflict") {
           return { conflict: true } as const;
+        }
+        if (core.kind === "paused") {
+          // Paused campaign (dailyVideos = 0) — no grid to snap onto. Return
+          // WITHOUT creating/updating anything (E3): the caller surfaces a clean
+          // 409 hold, never a raw-time success. The tx only took the advisory
+          // lock + reads, so committing here is a harmless no-op.
+          return { paused: true } as const;
         }
         const slot = core.slot;
         const post = await args.createPost(tx, slot);
@@ -354,6 +390,13 @@ export async function rescheduleManagedUltraPost<T>(
         );
         if (core.kind === "conflict") {
           return { conflict: true } as const;
+        }
+        if (core.kind === "paused") {
+          // Paused campaign (dailyVideos = 0) — no grid to snap onto. Return
+          // WITHOUT creating/updating anything (E3): the caller surfaces a clean
+          // 409 hold, never a raw-time success. The tx only took the advisory
+          // lock + reads, so committing here is a harmless no-op.
+          return { paused: true } as const;
         }
         const slot = core.slot;
         const post = await args.updatePost(tx, slot);
