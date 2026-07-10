@@ -66,6 +66,31 @@ interface InspSource {
   campaignId: string;
   publicCreatorId: string;
 }
+// (G1) warmup surfaces, modelled faithfully so the org-scoped teardown can be
+// proven end-to-end: a per-post VaWarmupTask reaches a brand only via its
+// ScheduledPost.campaignId; a daily WarmupTask via its ConnectedAccount.
+interface SPostRow {
+  id: string;
+  userId: string;
+  campaignId: string | null;
+}
+interface VaWarmupRow {
+  id: string;
+  scheduledPostId: string;
+  vaUserId: string;
+  status: "PENDING" | "DONE" | "MISSED";
+  claimedAt: Date | null;
+  windowEnd: Date;
+}
+interface DailyWarmupRow {
+  id: string;
+  creatorUserId: string;
+  connectedAccountId: string;
+  vaUserId: string;
+  day: number;
+  status: "PENDING" | "CLAIMED" | "DONE";
+  claimedAt: Date | null;
+}
 
 const db = vi.hoisted(() => ({
   memberships: [] as Membership[],
@@ -76,6 +101,9 @@ const db = vi.hoisted(() => ({
   payouts: [] as PayoutInfo[],
   publicCreators: [] as PublicCreatorRow[],
   refreshLinks: [] as InspSource[],
+  scheduledPosts: [] as SPostRow[],
+  vaWarmupTasks: [] as VaWarmupRow[],
+  warmupTasks: [] as DailyWarmupRow[],
 }));
 
 function accountById(id: string): Account | undefined {
@@ -150,10 +178,39 @@ const mockPrisma = vi.hoisted(() => ({
   },
   connectedAccount: {
     findMany: vi.fn(
-      async ({ where }: { where: { userId: { in: string[] } } }) =>
-        db.accounts
-          .filter((a) => where.userId.in.includes(a.userId))
-          .map((a) => ({ platform: a.platform, username: a.username })),
+      async ({
+        where,
+        select,
+      }: {
+        where: {
+          userId: string | { in: string[] };
+          campaignId?: { in: string[] };
+        };
+        select?: { id?: boolean };
+      }) => {
+        // (G1) org-scope account-id resolution: userId is a bare string and
+        // campaignId ∈ this org's campaigns; returns account ids for the daily
+        // warmup scope. Runs BEFORE the detach nulls campaignId.
+        if (select?.id) {
+          const camps = where.campaignId?.in ?? [];
+          return db.accounts
+            .filter(
+              (a) =>
+                a.userId === where.userId &&
+                a.campaignId !== null &&
+                camps.includes(a.campaignId),
+            )
+            .map((a) => ({ id: a.id }));
+        }
+        // Inspiration resolution: userId ∈ ids → platform/username.
+        const ids =
+          typeof where.userId === "string"
+            ? [where.userId]
+            : where.userId.in;
+        return db.accounts
+          .filter((a) => ids.includes(a.userId))
+          .map((a) => ({ platform: a.platform, username: a.username }));
+      },
     ),
     updateMany: vi.fn(
       async ({
@@ -294,21 +351,79 @@ const mockPrisma = vi.hoisted(() => ({
       },
     ),
   },
-  // (A2) Ultra pool + warmup teardown surfaces. These fixtures carry no Ultra
-  // pool/warmup rows, so the cleanup is a no-op here (its selectivity is covered
-  // by the pool-org-cleanup + warmup-transfer unit tests) — stubs keep the
-  // end-to-end removal exercising the same shared teardown path in production.
+  // (A2) Ultra pool teardown surfaces — no pool rows in these fixtures, so the
+  // EditTask/ScheduledPost cleanup is a no-op (selectivity covered by the
+  // pool-org-cleanup unit tests).
   editTask: {
     findMany: vi.fn(async () => []),
     updateMany: vi.fn(async () => ({ count: 0 })),
     deleteMany: vi.fn(async () => ({ count: 0 })),
   },
   scheduledPost: { updateMany: vi.fn(async () => ({ count: 0 })) },
+  // (G1) Warmup teardown, modelled faithfully so org scoping is provable
+  // end-to-end. removeCreatorFromOrg only ever UNASSIGNS (deleteMany), never
+  // transfers — updateMany stays a no-op but is asserted un-called by the test.
   vaWarmupTask: {
     updateMany: vi.fn(async () => ({ count: 0 })),
-    deleteMany: vi.fn(async () => ({ count: 0 })),
+    deleteMany: vi.fn(
+      async ({
+        where,
+      }: {
+        where: {
+          scheduledPost: { userId: string; campaignId?: { in: string[] } };
+          status: string;
+          windowEnd: { gte: Date };
+        };
+      }) => {
+        const before = db.vaWarmupTasks.length;
+        db.vaWarmupTasks = db.vaWarmupTasks.filter((w) => {
+          const sp = db.scheduledPosts.find((p) => p.id === w.scheduledPostId);
+          if (!sp) return true; // orphan — keep
+          const rel = where.scheduledPost;
+          if (sp.userId !== rel.userId) return true;
+          if (
+            rel.campaignId &&
+            !(sp.campaignId !== null && rel.campaignId.in.includes(sp.campaignId))
+          )
+            return true;
+          if (w.status !== where.status) return true;
+          if (!(w.windowEnd.getTime() >= where.windowEnd.gte.getTime())) return true;
+          return false; // fully matched → delete
+        });
+        return { count: before - db.vaWarmupTasks.length };
+      },
+    ),
   },
-  warmupTask: { deleteMany: vi.fn(async () => ({ count: 0 })) },
+  warmupTask: {
+    deleteMany: vi.fn(
+      async ({
+        where,
+      }: {
+        where: {
+          creatorUserId: string;
+          day: { gte: number };
+          status: string;
+          claimedAt: null;
+          connectedAccountId?: { in: string[] };
+        };
+      }) => {
+        const before = db.warmupTasks.length;
+        db.warmupTasks = db.warmupTasks.filter((w) => {
+          if (w.creatorUserId !== where.creatorUserId) return true;
+          if (!(w.day >= where.day.gte)) return true;
+          if (w.status !== where.status) return true;
+          if (where.claimedAt === null && w.claimedAt !== null) return true;
+          if (
+            where.connectedAccountId &&
+            !where.connectedAccountId.in.includes(w.connectedAccountId)
+          )
+            return true;
+          return false; // fully matched → delete
+        });
+        return { count: before - db.warmupTasks.length };
+      },
+    ),
+  },
 }));
 
 vi.mock("@/lib/prisma", () => ({ prisma: mockPrisma }));
@@ -383,6 +498,22 @@ function seed() {
     { id: "is-2", campaignId: "camp-org", publicCreatorId: "pc-other" },
     // Decoy: an inspiration link in the OTHER org's campaign — must survive.
     { id: "is-3", campaignId: "camp-other", publicCreatorId: "pc-other" },
+  ];
+  // (G1) Warmup work in BOTH brands the creator belongs to. Removing them from
+  // ORG must delete ONLY ORG's pending warmup and leave OTHER_ORG's intact.
+  db.scheduledPosts = [
+    { id: "sp-org", userId: CREATOR, campaignId: "camp-org" },
+    { id: "sp-other", userId: CREATOR, campaignId: "camp-other" },
+  ];
+  const futureWindow = new Date(Date.now() + 3_600_000);
+  db.vaWarmupTasks = [
+    { id: "vw-org", scheduledPostId: "sp-org", vaUserId: "va-1", status: "PENDING", claimedAt: null, windowEnd: futureWindow },
+    { id: "vw-other", scheduledPostId: "sp-other", vaUserId: "va-1", status: "PENDING", claimedAt: null, windowEnd: futureWindow },
+  ];
+  const dayNow = Math.floor(Date.now() / 86_400_000);
+  db.warmupTasks = [
+    { id: "wt-org", creatorUserId: CREATOR, connectedAccountId: "acc-1", vaUserId: "va-1", day: dayNow + 1, status: "PENDING", claimedAt: null },
+    { id: "wt-other", creatorUserId: CREATOR, connectedAccountId: "acc-2", vaUserId: "va-1", day: dayNow + 1, status: "PENDING", claimedAt: null },
   ];
 }
 
@@ -460,6 +591,24 @@ describe("remove-creator end-to-end", () => {
     expect(await getCommunityMemberIds(OTHER_ORG)).toContain(CREATOR);
     // …and their OTHER-org views still count.
     expect(await brandScopedViews(OTHER_ORG)).toBe(500);
+  });
+
+  it("(G1) removing from ORG deletes ONLY this org's pending warmup; the creator's OTHER-brand warmup survives", async () => {
+    await removeCreatorFromOrg(ORG, CREATOR);
+
+    // Per-post: ORG's warmup (on camp-org's post) is gone; the OTHER brand's
+    // (on camp-other's post) SURVIVES — the creator is still a member there and
+    // dispatch won't re-mint an already-scheduled post.
+    expect(db.vaWarmupTasks.find((w) => w.id === "vw-org")).toBeUndefined();
+    expect(db.vaWarmupTasks.find((w) => w.id === "vw-other")).toBeDefined();
+
+    // Daily: ORG's account (acc-1) warmup is gone; the OTHER brand's account
+    // (acc-2) warmup SURVIVES.
+    expect(db.warmupTasks.find((w) => w.id === "wt-org")).toBeUndefined();
+    expect(db.warmupTasks.find((w) => w.id === "wt-other")).toBeDefined();
+
+    // Removal never TRANSFERS warmup (pure unassign), only deletes.
+    expect(mockPrisma.vaWarmupTask.updateMany).not.toHaveBeenCalled();
   });
 
   it("concurrent/double remove is safe: second call is removed:false with no re-work, no throw", async () => {

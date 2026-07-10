@@ -128,6 +128,19 @@ export async function removeCreatorFromOrg(
     });
     const creatorCampaignIds = creatorCampaigns.map((c) => c.id);
 
+    // Resolve the creator's connected-account ids on THIS org's campaigns BEFORE
+    // the detach below nulls their `campaignId`. The daily-warmup teardown is
+    // scoped by these account ids (see transferOrCancelVaWarmup's `scope`), and
+    // the account→campaign link is gone once step 2 detaches them, so it must be
+    // captured up-front while the link still exists.
+    const orgAccounts = creatorCampaignIds.length
+      ? await tx.connectedAccount.findMany({
+          where: { userId: creatorId, campaignId: { in: creatorCampaignIds } },
+          select: { id: true },
+        })
+      : [];
+    const orgConnectedAccountIds = orgAccounts.map((a) => a.id);
+
     // 2. Detach the creator's accounts attached to one of THIS org's own
     //    campaigns. Scoped via the campaign relation (`campaign.brandId ===
     //    orgId`) so we never touch the creator's accounts on ANOTHER brand's
@@ -165,17 +178,28 @@ export async function removeCreatorFromOrg(
       where: { creatorId, brandId: orgId },
     });
 
-    // 4b. (A2) Tear down the creator's Ultra pool + warmup work FOR THIS ORG, the
-    //     same class of stranded rows the org-move route reconciles. Without this
-    //     a full removal leaves the creator's AVAILABLE/CLAIMED EditTasks
-    //     claimable by this org's editors and their per-post/daily warmup tasks
-    //     stamped with a VA who no longer manages them. Scoped to `brandId: orgId`
-    //     (NOT `{ not: … }`) so an org the creator still belongs to is untouched;
-    //     the warmup cancel is org-agnostic (the creator's VA link is 1:1 and the
-    //     removal drops their membership in THIS org). Side-effect teardown — not
-    //     part of the reported counts.
+    // 4b. (A2/G1) Tear down the creator's Ultra pool + warmup work FOR THIS ORG.
+    //     Without this a full removal leaves the creator's AVAILABLE/CLAIMED
+    //     EditTasks claimable by this org's editors and their per-post/daily
+    //     warmup tasks stamped with a VA who no longer manages them.
+    //
+    //     BOTH teardowns are ORG-SCOPED. The pool cleanup keys on `brandId: orgId`
+    //     (NOT `{ not: … }`). The warmup teardown MUST be scoped too: a creator's
+    //     VA link is 1:1, but that does NOT make their warmup single-brand — a
+    //     creator who belongs to brands A and B has pending warmup for posts in
+    //     BOTH, and removing them from A must not delete B's (they remain a B
+    //     member, VaAssignment is untouched here, and dispatch does not re-mint
+    //     already-scheduled posts). So scope the warmup to THIS org's campaigns
+    //     (per-post) and accounts (daily). Side-effect teardown — not part of the
+    //     reported counts.
     await cleanupCreatorPoolTasks(tx, { creatorUserId: creatorId, brandId: orgId });
-    await transferOrCancelVaWarmup(tx, { creatorUserId: creatorId });
+    await transferOrCancelVaWarmup(tx, {
+      creatorUserId: creatorId,
+      scope: {
+        campaignIds: creatorCampaignIds,
+        connectedAccountIds: orgConnectedAccountIds,
+      },
+    });
 
     // 5. Bidirectional inspiration cleanup, scoped to this org.
     const removedInspirationSources = await cleanupBrandInspiration(

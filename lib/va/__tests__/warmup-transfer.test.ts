@@ -23,7 +23,7 @@ interface PerPostRow {
   status: "PENDING" | "DONE" | "MISSED";
   claimedAt: Date | null;
   windowEnd: Date;
-  post: { userId: string };
+  post: { userId: string; campaignId?: string };
 }
 interface DailyRow {
   id: string;
@@ -32,11 +32,20 @@ interface DailyRow {
   day: number;
   status: "PENDING" | "CLAIMED" | "DONE";
   claimedAt: Date | null;
+  connectedAccountId?: string;
 }
 
 function perPostMatches(row: PerPostRow, where: Record<string, unknown>): boolean {
-  const rel = where.scheduledPost as { userId?: string } | undefined;
+  const rel = where.scheduledPost as
+    | { userId?: string; campaignId?: { in?: string[] } }
+    | undefined;
   if (rel?.userId !== undefined && row.post.userId !== rel.userId) return false;
+  // (G1) org scope: ScheduledPost.campaignId ∈ campaignIds.
+  if (
+    rel?.campaignId?.in !== undefined &&
+    !rel.campaignId.in.includes(row.post.campaignId ?? "")
+  )
+    return false;
   if (where.status !== undefined && row.status !== where.status) return false;
   const we = where.windowEnd as { gte?: Date } | undefined;
   if (we?.gte && !(row.windowEnd.getTime() >= we.gte.getTime())) return false;
@@ -48,6 +57,13 @@ function dailyMatches(row: DailyRow, where: Record<string, unknown>): boolean {
   if (where.claimedAt === null && row.claimedAt !== null) return false;
   const day = where.day as { gte?: number } | undefined;
   if (day?.gte !== undefined && !(row.day >= day.gte)) return false;
+  // (G1) org scope: WarmupTask.connectedAccountId ∈ connectedAccountIds.
+  const acct = where.connectedAccountId as { in?: string[] } | undefined;
+  if (
+    acct?.in !== undefined &&
+    !acct.in.includes(row.connectedAccountId ?? "")
+  )
+    return false;
   return true;
 }
 
@@ -175,5 +191,85 @@ describe("transferOrCancelVaWarmup — UNASSIGN (no toVaUserId)", () => {
     expect(past).toBeDefined();
     expect(past!.vaUserId).toBe("va-A");
     expect(past!.status).toBe("PENDING");
+  });
+});
+
+// (G1) A creator can belong to MULTIPLE brands; removing them from ONE brand must
+// only reconcile THAT brand's warmup and leave the sibling brand's work intact.
+const CAMP_A = "camp-A";
+const CAMP_B = "camp-B";
+const ACC_A = "acc-A";
+const ACC_B = "acc-B";
+
+function seedScopedPerPost(): PerPostRow[] {
+  return [
+    // brand A — this org, must be reconciled
+    { id: "ppA_open", vaUserId: "va-1", status: "PENDING", claimedAt: null, windowEnd: t(30), post: { userId: CREATOR, campaignId: CAMP_A } },
+    // brand B — sibling org, must SURVIVE (the whole point of G1)
+    { id: "ppB_open", vaUserId: "va-1", status: "PENDING", claimedAt: null, windowEnd: t(30), post: { userId: CREATOR, campaignId: CAMP_B } },
+    // brand A but DONE — a completed warmup stays regardless of scope
+    { id: "ppA_done", vaUserId: "va-1", status: "DONE", claimedAt: t(-40), windowEnd: t(-30), post: { userId: CREATOR, campaignId: CAMP_A } },
+    // brand A but window-past (about to be MISSED) — stays for accountability
+    { id: "ppA_past", vaUserId: "va-1", status: "PENDING", claimedAt: null, windowEnd: t(-10), post: { userId: CREATOR, campaignId: CAMP_A } },
+  ];
+}
+function seedScopedDaily(): DailyRow[] {
+  return [
+    { id: "dA_today", creatorUserId: CREATOR, vaUserId: "va-1", day: DAY_NOW, status: "PENDING", claimedAt: null, connectedAccountId: ACC_A },
+    { id: "dB_today", creatorUserId: CREATOR, vaUserId: "va-1", day: DAY_NOW, status: "PENDING", claimedAt: null, connectedAccountId: ACC_B },
+    { id: "dA_future", creatorUserId: CREATOR, vaUserId: "va-1", day: DAY_NOW + 3, status: "PENDING", claimedAt: null, connectedAccountId: ACC_A },
+  ];
+}
+
+describe("transferOrCancelVaWarmup — ORG SCOPE (remove from ONE brand of many)", () => {
+  it("UNASSIGN scoped to brand A deletes ONLY brand A's actionable per-post + daily; brand B's SURVIVE (exact ids)", async () => {
+    const tx = makeTx(seedScopedPerPost(), seedScopedDaily());
+    const res = await transferOrCancelVaWarmup(tx as never, {
+      creatorUserId: CREATOR,
+      now: NOW,
+      scope: { campaignIds: [CAMP_A], connectedAccountIds: [ACC_A] },
+    });
+
+    // Brand A's actionable per-post row is gone; brand B's SURVIVES.
+    expect(tx.perPost.find((r) => r.id === "ppA_open")).toBeUndefined();
+    const survivorB = tx.perPost.find((r) => r.id === "ppB_open");
+    expect(survivorB).toBeDefined();
+    expect(survivorB!.vaUserId).toBe("va-1");
+    // Brand A's DONE + window-past rows are never touched (accountability).
+    expect(tx.perPost.find((r) => r.id === "ppA_done")).toBeDefined();
+    expect(tx.perPost.find((r) => r.id === "ppA_past")).toBeDefined();
+    expect(res.perPostCancelled).toBe(1);
+
+    // Daily: only brand A's account rows cleared; brand B's daily SURVIVES.
+    const remaining = tx.daily.map((d) => d.id).sort();
+    expect(remaining).toEqual(["dB_today"]);
+    expect(res.dailyCleared).toBe(2);
+  });
+
+  it("REASSIGN scoped to brand A moves ONLY brand A's actionable rows to the new VA; brand B's stay on the old VA", async () => {
+    const tx = makeTx(seedScopedPerPost(), seedScopedDaily());
+    const res = await transferOrCancelVaWarmup(tx as never, {
+      creatorUserId: CREATOR,
+      toVaUserId: "va-2",
+      now: NOW,
+      scope: { campaignIds: [CAMP_A], connectedAccountIds: [ACC_A] },
+    });
+    expect(tx.perPost.find((r) => r.id === "ppA_open")!.vaUserId).toBe("va-2");
+    // Brand B stays with the original VA — a per-brand VA change must not bleed.
+    expect(tx.perPost.find((r) => r.id === "ppB_open")!.vaUserId).toBe("va-1");
+    expect(res.perPostTransferred).toBe(1);
+  });
+
+  it("empty scope arrays reconcile NOTHING (no org campaigns/accounts ⇒ no warmup deleted)", async () => {
+    const tx = makeTx(seedScopedPerPost(), seedScopedDaily());
+    const res = await transferOrCancelVaWarmup(tx as never, {
+      creatorUserId: CREATOR,
+      now: NOW,
+      scope: { campaignIds: [], connectedAccountIds: [] },
+    });
+    expect(res.perPostCancelled).toBe(0);
+    expect(res.dailyCleared).toBe(0);
+    expect(tx.perPost).toHaveLength(4);
+    expect(tx.daily).toHaveLength(3);
   });
 });

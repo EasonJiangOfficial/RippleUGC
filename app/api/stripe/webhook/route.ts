@@ -459,6 +459,45 @@ function isAlreadyCanceledStripeError(err: unknown): boolean {
 }
 
 /**
+ * Classify a `subscriptions.cancel` failure that is NOT an already-canceled
+ * no-op (that benign case is handled by {@link isAlreadyCanceledStripeError}
+ * upstream). A genuinely TRANSIENT failure — network/timeout (no HTTP
+ * response), rate-limit (429), or a Stripe/gateway 5xx — WILL likely succeed on
+ * a later attempt, so the caller RETHROWS it: the webhook returns 500 for its
+ * retry-on-failure policy and Stripe redelivers, re-attempting the cancel until
+ * the live legacy sub is gone (otherwise it double-bills forever). A hard,
+ * non-retryable 4xx (bad request / auth / permission / card) fails identically
+ * on every retry, so it is TERMINAL — the caller alerts for manual action and
+ * acks instead of hammering Stripe for ~3 days.
+ *
+ * Fail SAFE: an unrecognized error defaults to RETRYABLE. For real money we
+ * would rather retry a cancel than silently drop it. Duck-typed on `statusCode`
+ * / `type` (repo convention) so it holds across SDK instances and test mocks.
+ */
+function isRetryableStripeCancelError(err: unknown): boolean {
+  if (typeof err !== "object" || err === null) return true; // unknown → retry
+  const e = err as { statusCode?: unknown; type?: unknown };
+  const status = typeof e.statusCode === "number" ? e.statusCode : undefined;
+  if (status !== undefined) {
+    if (status === 429 || status >= 500) return true; // rate-limit / 5xx → retry
+    if (status >= 400) return false; // hard 4xx → terminal
+  }
+  const type = typeof e.type === "string" ? e.type : undefined;
+  if (type === "StripeConnectionError" || type === "StripeAPIError" || type === "StripeRateLimitError") {
+    return true; // no response / 5xx / 429
+  }
+  if (
+    type === "StripeInvalidRequestError" ||
+    type === "StripeAuthenticationError" ||
+    type === "StripePermissionError" ||
+    type === "StripeCardError"
+  ) {
+    return false; // deterministic client error → same failure every retry
+  }
+  return true; // no status, no recognized type → treat as transient (retry)
+}
+
+/**
  * DOUBLE-BILLING GUARD (Codex Inc 9 finding): a creator can open a PRO/MAX
  * Checkout session BEFORE their Ultra application is approved and complete it
  * AFTER. The admin approve runs the ONE-SHOT legacy-sub cancel against the
@@ -513,14 +552,17 @@ async function neutralizeUltraLegacyCheckoutSub(
     await stripe.subscriptions.cancel(subscription.id, { prorate: false });
   } catch (err) {
     if (!isAlreadyCanceledStripeError(err)) {
-      // The self-serve sub is STILL LIVE and billing on top of Ultra — an
-      // operator must cancel it manually. Alert LOUD and still skip activatePro
-      // so we never record a live self-serve sub on an ULTRA user.
+      // The self-serve sub is STILL LIVE and billing on top of Ultra. NEVER fall
+      // through to activatePro in EITHER branch below — we must not record a live
+      // self-serve sub on an ULTRA user.
+      const retryable = isRetryableStripeCancelError(err);
       await recordAlert({
         severity: "CRITICAL",
         source: ALERT_SOURCES.API_STRIPE_WEBHOOK,
         code: ALERT_CODES.ULTRA_LEGACY_SUB_CANCEL_FAILED,
-        message: `ULTRA user ${user.id} completed a legacy ${plan} Checkout (sub ${subscription.id}) but the auto-cancel FAILED — cancel it manually in Stripe to stop double-billing`,
+        message: retryable
+          ? `ULTRA user ${user.id} completed a legacy ${plan} Checkout (sub ${subscription.id}) — the auto-cancel hit a TRANSIENT error; the webhook will 500 so Stripe redelivers and re-attempts the cancel (double-billing not yet stopped)`
+          : `ULTRA user ${user.id} completed a legacy ${plan} Checkout (sub ${subscription.id}) but the auto-cancel FAILED with a non-retryable error — cancel it manually in Stripe to stop double-billing`,
         entityType: "user",
         entityId: user.id,
         error: err,
@@ -529,8 +571,20 @@ async function neutralizeUltraLegacyCheckoutSub(
           subscriptionId: subscription.id,
           plan,
           status: subscription.status,
+          retryable,
         },
       });
+      if (retryable) {
+        // (G2) Rethrow so the webhook returns 500 for this retry-on-failure lane
+        // → Stripe redelivers and the neutralizer re-attempts the cancel on the
+        // next delivery, returning true/200 once it succeeds. A prior version
+        // swallowed this (return true), so the ledger was marked succeeded and a
+        // transient failure left the legacy sub billing an ULTRA creator forever.
+        throw err;
+      }
+      // Non-retryable hard 4xx: identical failure on every retry → TERMINAL.
+      // Ack (skip activatePro, don't retry for 3 days); the CRITICAL alert above
+      // drives the manual cancel.
       return true;
     }
   }

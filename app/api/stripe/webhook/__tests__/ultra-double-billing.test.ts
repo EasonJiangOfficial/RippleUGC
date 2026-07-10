@@ -185,26 +185,78 @@ describe("checkout.session.completed — ULTRA double-billing guard", () => {
     );
   });
 
-  it("cancel FAILURE → CRITICAL alert, still SKIPS activatePro (never records the live sub)", async () => {
+  it("(G2) TRANSIENT cancel failure → RETHROWS: 500, CRITICAL alert once, activatePro NOT called, ledger NOT marked succeeded", async () => {
     mockConstructEvent.mockReturnValue(
       checkoutEvent("checkout.session.completed", "evt_dbl_fail"),
     );
+    // A transient / unclassified failure (no statusCode, no type) — e.g. the
+    // Stripe API is unreachable. A prior version SWALLOWED this (return true →
+    // ledger succeeded → Stripe never redelivers), leaving the legacy sub
+    // billing the ULTRA creator forever. It MUST now retry.
     mockSubCancel.mockRejectedValue(new Error("Stripe API is unreachable"));
 
     const res = await POST(makeReq("{}"));
 
-    // The handler still acks (the guard caught the error itself); the sub is
-    // STILL LIVE, so this is a CRITICAL manual-action alert.
-    expect(res.status).toBe(200);
+    // retry-on-failure lane → 500 so Stripe redelivers and re-attempts the cancel.
+    expect(res.status).toBe(500);
     expect(mockSubCancel).toHaveBeenCalledTimes(1);
+    // activatePro is never reached (the rethrow exits before it) — the live
+    // self-serve sub is never recorded as the ULTRA user's billing pointer.
     expect(mockUserUpdate).not.toHaveBeenCalled();
-    expect(mockRecordAlert).toHaveBeenCalledTimes(1);
-    expect(mockRecordAlert).toHaveBeenCalledWith(
+    expect(mockUserUpdateMany).not.toHaveBeenCalled();
+    // The neutralizer's CRITICAL alert is recorded EXACTLY once. The dispatch
+    // catch adds a SEPARATE ERROR handler-failed alert, so assert on the
+    // CRITICAL severity specifically rather than the total count.
+    const criticalCalls = mockRecordAlert.mock.calls.filter(
+      ([a]) => (a as { severity?: string }).severity === "CRITICAL",
+    );
+    expect(criticalCalls).toHaveLength(1);
+    expect(criticalCalls[0]![0]).toEqual(
       expect.objectContaining({
-        severity: "CRITICAL",
         code: ALERT_CODES.ULTRA_LEGACY_SUB_CANCEL_FAILED,
         entityType: "user",
         entityId: "u_ultra",
+        context: expect.objectContaining({ retryable: true }),
+      }),
+    );
+    // The ledger is NEVER marked succeeded on the failure path (so the
+    // redelivery re-runs the handler instead of fast-pathing to 200).
+    const succeededWrites = mockStripeEventUpdate.mock.calls.filter(
+      ([arg]) =>
+        (arg as { data?: { succeeded?: boolean } }).data?.succeeded === true,
+    );
+    expect(succeededWrites).toHaveLength(0);
+  });
+
+  it("(G2) NON-retryable hard 4xx cancel failure → TERMINAL: 200 (no 3-day retry), CRITICAL alert, activatePro NOT called", async () => {
+    mockConstructEvent.mockReturnValue(
+      checkoutEvent("checkout.session.completed", "evt_dbl_4xx"),
+    );
+    // A deterministic client error (400) fails identically on every retry, so
+    // the guard alerts for manual action and ACKS rather than hammering Stripe
+    // for ~3 days.
+    mockSubCancel.mockRejectedValue(
+      Object.assign(new Error("Cannot cancel a subscription in this state"), {
+        statusCode: 400,
+        type: "StripeInvalidRequestError",
+      }),
+    );
+
+    const res = await POST(makeReq("{}"));
+
+    expect(res.status).toBe(200);
+    expect(mockSubCancel).toHaveBeenCalledTimes(1);
+    // Still never records the live sub as the ULTRA billing pointer.
+    expect(mockUserUpdate).not.toHaveBeenCalled();
+    const criticalCalls = mockRecordAlert.mock.calls.filter(
+      ([a]) => (a as { severity?: string }).severity === "CRITICAL",
+    );
+    expect(criticalCalls).toHaveLength(1);
+    expect(criticalCalls[0]![0]).toEqual(
+      expect.objectContaining({
+        code: ALERT_CODES.ULTRA_LEGACY_SUB_CANCEL_FAILED,
+        entityId: "u_ultra",
+        context: expect.objectContaining({ retryable: false }),
       }),
     );
   });
