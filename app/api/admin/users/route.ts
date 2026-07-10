@@ -38,10 +38,9 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "User not found." }, { status: 404 });
   }
 
-  const { fingerprintsRepointed } = await restoreTrialAndClearFingerprints(
-    parsed.data.userId,
-  );
-  return NextResponse.json({ ok: true, fingerprintsRepointed });
+  const { fingerprintsRepointed, trialRestored } =
+    await restoreTrialAndClearFingerprints(parsed.data.userId);
+  return NextResponse.json({ ok: true, fingerprintsRepointed, trialRestored });
 }
 
 export async function DELETE(req: NextRequest) {
