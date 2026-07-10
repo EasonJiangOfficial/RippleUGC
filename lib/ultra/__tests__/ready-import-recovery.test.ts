@@ -107,20 +107,39 @@ describe("recoverFromReadyImportThrow — transient deadlock: hold + free marker
   });
 });
 
-describe("recoverFromReadyImportThrow — non-transient: rethrow, NEVER delete the Video", () => {
-  it("a plain runtime error → rethrow, no alert, no deletes (marker kept = file stays held)", async () => {
-    const out = await recoverFromReadyImportThrow({
-      ...BASE,
-      error: new Error("Supabase upload boom"),
-    });
+describe("recoverFromReadyImportThrow — non-transient: alert + rethrow, NEVER delete the Video", () => {
+  it("a plain runtime error → ONE ERROR alert (marker kept, no deletes) then rethrow (S9)", async () => {
+    // The old behavior was SILENT: the surviving (userId, driveFileId) marker
+    // blocks every future poll, so the delivery strands with no operator signal.
+    // Now a non-transient attach failure files an ERROR alert BEFORE rethrowing —
+    // without touching the safe keep-Video-and-marker default.
+    const err = new Error("Supabase upload boom");
+    const out = await recoverFromReadyImportThrow({ ...BASE, error: err });
 
     expect(out).toEqual({ kind: "rethrow" });
-    expect(h.recordAlert).not.toHaveBeenCalled();
+
+    // Exactly ONE ERROR alert — entity-scoped to the stranded video, drive-watch
+    // source, distinct reason from the WARN deadlock-recovered path.
+    expect(h.recordAlert).toHaveBeenCalledTimes(1);
+    expect(h.recordAlert).toHaveBeenCalledWith(
+      expect.objectContaining({
+        severity: "ERROR",
+        source: "worker/drive-watch",
+        code: "DRIVE_READY_UNMATCHED_IMPORT",
+        entityType: "video",
+        entityId: "vid-1",
+        error: err,
+        context: expect.objectContaining({ reason: "attach-failed-nontransient" }),
+      }),
+    );
+
+    // Safe default preserved: the Video + its dedupe marker are KEPT (never delete
+    // on an error we can't prove is a retryable deadlock).
     expect(h.deleteStorageObject).not.toHaveBeenCalled();
     expect(h.videoDelete).not.toHaveBeenCalled();
   });
 
-  it("a P2002 dedupe unique violation → rethrow, Video NOT deleted (never destroy a real import)", async () => {
+  it("a P2002 dedupe unique violation → ERROR alert + rethrow, Video NOT deleted (never destroy a real import)", async () => {
     const out = await recoverFromReadyImportThrow({
       ...BASE,
       error: Object.assign(new Error("Unique constraint failed"), {
@@ -130,6 +149,14 @@ describe("recoverFromReadyImportThrow — non-transient: rethrow, NEVER delete t
     });
 
     expect(out).toEqual({ kind: "rethrow" });
+    // A non-transient P2002 is still made VISIBLE (ERROR), but the Video survives.
+    expect(h.recordAlert).toHaveBeenCalledTimes(1);
+    expect(h.recordAlert.mock.calls[0][0]).toEqual(
+      expect.objectContaining({
+        severity: "ERROR",
+        context: expect.objectContaining({ reason: "attach-failed-nontransient" }),
+      }),
+    );
     expect(h.videoDelete).not.toHaveBeenCalled();
   });
 });

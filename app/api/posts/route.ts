@@ -370,6 +370,10 @@ export async function POST(req: NextRequest) {
       ...(hashtags ? { hashtags } : {}),
       ...(firstComment ? { firstComment } : {}),
       ...(campaignId ? { campaignId } : {}),
+      // Inc 9: only a VA-grid-managed row occupies a VA slot, so ONLY it is
+      // constrained by the (narrowed) partial slot-unique index. Non-managed
+      // rows stay unflagged (default false) → free to share an instant.
+      ...(isManaged ? { vaGridManaged: true } : {}),
       targets: {
         create: accounts.map((a) => {
           const tiktok =

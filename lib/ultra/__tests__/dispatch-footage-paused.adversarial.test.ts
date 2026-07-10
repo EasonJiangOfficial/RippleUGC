@@ -35,6 +35,7 @@ const h = vi.hoisted(() => ({
   postTargetUpdateMany: vi.fn(),
   vaWarmupTaskUpsert: vi.fn(),
   vaWarmupTaskDeleteMany: vi.fn(),
+  vaWarmupTaskUpdateMany: vi.fn(),
   postQueueAdd: vi.fn(),
   enqueuePostReminder: vi.fn(),
   cancelPostReminderJob: vi.fn(),
@@ -62,6 +63,7 @@ vi.mock("@/lib/prisma", () => {
     vaWarmupTask: {
       upsert: (...a: unknown[]) => h.vaWarmupTaskUpsert(...a),
       deleteMany: (...a: unknown[]) => h.vaWarmupTaskDeleteMany(...a),
+      updateMany: (...a: unknown[]) => h.vaWarmupTaskUpdateMany(...a),
     },
     // Interactive tx: same mock as `tx`; a callback throw rejects (real rollback
     // discards the no-op writes — none happen before the guards here anyway).
@@ -246,6 +248,7 @@ beforeEach(() => {
   h.postTargetUpdateMany.mockResolvedValue({ count: 1 });
   h.vaWarmupTaskUpsert.mockResolvedValue({});
   h.vaWarmupTaskDeleteMany.mockResolvedValue({ count: 2 });
+  h.vaWarmupTaskUpdateMany.mockResolvedValue({ count: 0 });
   h.enqueuePostReminder.mockResolvedValue(undefined);
   h.cancelPostReminderJob.mockResolvedValue(undefined);
   h.cancelVaWarmupReminderJobs.mockResolvedValue(undefined);

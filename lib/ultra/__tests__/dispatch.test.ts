@@ -28,6 +28,7 @@ const h = vi.hoisted(() => ({
   postTargetUpdateMany: vi.fn(),
   vaWarmupTaskUpsert: vi.fn(),
   vaWarmupTaskDeleteMany: vi.fn(),
+  vaWarmupTaskUpdateMany: vi.fn(),
   // Queue
   postQueueAdd: vi.fn(),
   enqueuePostReminder: vi.fn(),
@@ -57,6 +58,7 @@ vi.mock("@/lib/prisma", () => {
     vaWarmupTask: {
       upsert: (...a: unknown[]) => h.vaWarmupTaskUpsert(...a),
       deleteMany: (...a: unknown[]) => h.vaWarmupTaskDeleteMany(...a),
+      updateMany: (...a: unknown[]) => h.vaWarmupTaskUpdateMany(...a),
     },
     // Interactive transaction: run the callback with the SAME mock as `tx` so
     // claim/promote/mint route through the spies above. The claim's sentinel
@@ -254,6 +256,9 @@ beforeEach(() => {
   h.postTargetUpdateMany.mockResolvedValue({ count: 1 });
   h.vaWarmupTaskUpsert.mockResolvedValue({});
   h.vaWarmupTaskDeleteMany.mockResolvedValue({ count: 2 });
+  // Inc 9 / W2: mintWarmupTasks now also fires a MISSED-scoped reset updateMany
+  // (a no-op here — no MISSED rows). Default it so the mint step runs cleanly.
+  h.vaWarmupTaskUpdateMany.mockResolvedValue({ count: 0 });
   h.enqueuePostReminder.mockResolvedValue(undefined);
   h.cancelPostReminderJob.mockResolvedValue(undefined);
   h.cancelVaWarmupReminderJobs.mockResolvedValue(undefined);
@@ -303,7 +308,13 @@ describe("dispatchUltraPost — happy path", () => {
         vaDecidedAt: Date;
       };
     };
-    expect(arg.where).toEqual({ id: POST_ID, status: "PENDING_APPROVAL" });
+    expect(arg.where).toEqual({
+      id: POST_ID,
+      status: "PENDING_APPROVAL",
+      creativePhase: "FEEDBACK",
+      editorState: "DONE",
+      videoId: "vid-1",
+    });
     expect(arg.data.status).toBe("SCHEDULED");
     expect(arg.data.scheduledAt.getTime()).toBe(EXPECTED_SLOT.getTime());
     expect(arg.data.vaDecidedAt.getTime()).toBe(NOW.getTime());

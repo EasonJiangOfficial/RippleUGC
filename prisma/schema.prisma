@@ -845,6 +845,18 @@ model ScheduledPost {
   // video finally arrives. Default false; only ULTRA script rows set it. See
   // .claude/plan/ultra-workflow-v2.md §2.2.
   isLate          Boolean   @default(false)
+  // Inc 9 (slot-index scoping): discriminator for the PARTIAL slot-unique index
+  // ScheduledPost_campaignId_scheduledAt_vaGrid_active_key on (campaignId,
+  // scheduledAt). ONLY VA-grid-managed rows (ULTRA creator into a brand campaign,
+  // snapped to the VA grid) are constrained — the index predicate ANDs
+  // `vaGridManaged IS TRUE`. Non-managed planner/drive placeholders freely share
+  // an instant (68 duplicate NORMAL rows in prod broke ensure-daily / create /
+  // script-drop / drive-fill under the previously-GLOBAL index). Default false;
+  // stamped true when a row ENTERS the managed scheduling protocol (managed
+  // create paths + dispatch's atomic PENDING_APPROVAL→SCHEDULED claim). Script
+  // rows are created UNFLAGGED and acquire the flag later at dispatch. See
+  // migration 20260708180000_scope_va_grid_slot_unique.
+  vaGridManaged   Boolean   @default(false)
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -869,11 +881,16 @@ model ScheduledPost {
 
   // Inc 9: a PARTIAL unique index on (campaignId, scheduledAt) over the
   // OCCUPYING statuses (SCHEDULED | PENDING_APPROVAL | PUBLISHING), WHERE
-  // campaignId IS NOT NULL, is created via raw SQL migration
-  // (20260708170000_ultra_inc9_slot_unique) — Prisma cannot express partial
-  // uniques. It is the DB backstop for the per-VA advisory-lock serialization:
-  // it blocks two occupying rows on the same campaign at the EXACT same instant,
-  // which the create/dispatch paths catch as a P2002 and retry with a re-snap.
+  // campaignId IS NOT NULL AND vaGridManaged IS TRUE, is created via raw SQL
+  // migration — Prisma cannot express partial uniques. The GLOBAL index
+  // (20260708170000_ultra_inc9_slot_unique) was REPLACED by the vaGridManaged-
+  // scoped index ScheduledPost_campaignId_scheduledAt_vaGrid_active_key in
+  // 20260708180000_scope_va_grid_slot_unique (new index created first, old one
+  // dropped after). It is the DB backstop for the per-VA advisory-lock
+  // serialization: it blocks two VA-grid-managed rows on the same campaign at the
+  // EXACT same instant, which the create/dispatch paths catch as a P2002 and
+  // retry with a re-snap. Non-managed rows (planner/drive placeholders) are NOT
+  // constrained.
   @@index([userId])
   @@index([campaignId])
   @@index([videoId])

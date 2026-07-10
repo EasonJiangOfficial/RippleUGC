@@ -406,6 +406,10 @@ export async function POST(req: NextRequest) {
           status: initialStatus,
           ...(file.hashtags ? { hashtags: file.hashtags } : {}),
           campaignId: file.campaignId,
+          // Inc 9: a VA-grid-managed import occupies a VA slot → flag it so the
+          // narrowed partial slot-unique index constrains it. Non-managed Drive
+          // imports keep the raw time and stay unflagged (free to collide).
+          ...(managed ? { vaGridManaged: true } : {}),
           targets: {
             create: accounts.map((a) => {
               const tiktok =

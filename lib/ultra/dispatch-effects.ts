@@ -24,12 +24,24 @@ const MS_PER_MIN = 60_000;
 /**
  * Idempotently mint the PRE/POST warmup tasks. Upsert (not create) keyed on the
  * unique [scheduledPostId, kind] so a re-dispatch/reschedule re-times the
- * windows without a P2002 and without resetting an already-DONE task's status.
- * PRE = [slot − warmupPreMin, slot]; POST = [slot, slot + warmupPostMin].
+ * windows without a P2002 and without resetting an already-progressed task's
+ * status. PRE = [slot − warmupPreMin, slot]; POST = [slot, slot + warmupPostMin].
+ *
+ * The upsert `update` DELIBERATELY never writes `status` — so a re-dispatch can
+ * never demote a DONE (or in-flight) warmup back to PENDING. Reopening a task for
+ * a re-timed window is handled by a SEPARATE reset (below, W2): it preserves ONLY
+ * DONE and, for every other state whose NEW window is still in the FUTURE, sets
+ * status PENDING and CLEARS `claimedAt`/`completedAt`. This reopens both a task
+ * previously swept MISSED (else it stays unclaimable forever — the sweep only
+ * advances PENDING → MISSED and the VA UI hides MISSED) and a CLAIMED task (status
+ * PENDING but `claimedAt` stamped, which a status-only reset would leave stuck on
+ * the departed slot), while never touching a genuinely completed (DONE) warmup.
  *
  * `client` lets dispatch run this INSIDE its atomic $transaction (pass `tx`) so
  * the two rows commit together with the claim + target promotion, or not at all.
- * Defaults to the top-level `prisma` for standalone callers/tests.
+ * Defaults to the top-level `prisma` for standalone callers/tests. `now` gates
+ * the MISSED reset on the NEW window still being in the future (injectable for
+ * deterministic tests; defaults to the real clock).
  */
 export async function mintWarmupTasks(
   scheduledPostId: string,
@@ -37,6 +49,7 @@ export async function mintWarmupTasks(
   slot: Date,
   profile: { warmupPreMin: number; warmupPostMin: number },
   client: Prisma.TransactionClient = prisma,
+  now: Date = new Date(),
 ): Promise<void> {
   const preStart = new Date(slot.getTime() - profile.warmupPreMin * MS_PER_MIN);
   const postEnd = new Date(slot.getTime() + profile.warmupPostMin * MS_PER_MIN);
@@ -57,6 +70,27 @@ export async function mintWarmupTasks(
       },
       update: { windowStart: w.start, windowEnd: w.end, vaUserId },
     });
+
+    // Re-dispatch reset (W2): a reschedule re-times this window, so any prior
+    // occupancy of it is stale. Preserve ONLY a DONE warmup (the VA genuinely
+    // completed it); for EVERY OTHER existing state reset to PENDING and CLEAR the
+    // claim/completion stamps. This covers two broken cases the old MISSED-only,
+    // status-only reset left behind:
+    //   • a MISSED task (swept when its OLD window elapsed) re-timed to a FUTURE
+    //     window — must become claimable again, and
+    //   • a CLAIMED task — status is PENDING but `claimedAt` is stamped (the ULTRA
+    //     claim only stamps claimedAt, never a "CLAIMED" status), so a status-only
+    //     reset would leave the old VA's claim on a slot that has since moved,
+    //     making the task unclaimable by the reassigned VA.
+    // Gated on `w.end > now` so a genuinely-past re-mint never resurrects an
+    // elapsed task. DONE is excluded here (and the upsert `update` never demotes a
+    // DONE), so a completed warmup is never touched.
+    if (w.end.getTime() > now.getTime()) {
+      await client.vaWarmupTask.updateMany({
+        where: { scheduledPostId, kind: w.kind, status: { not: "DONE" } },
+        data: { status: "PENDING", claimedAt: null, completedAt: null },
+      });
+    }
   }
 }
 

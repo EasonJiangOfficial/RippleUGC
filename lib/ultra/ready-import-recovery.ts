@@ -27,7 +27,12 @@
  * Any NON-transient error returns `{ kind: "rethrow" }`: the caller rethrows
  * it to the per-file catch, which keeps today's behavior (Video + marker
  * survive, the file simply stays held for a human) — we must never delete a
- * Video on a bug/infra error we can't prove is a safe-to-retry deadlock.
+ * Video on a bug/infra error we can't prove is a safe-to-retry deadlock. But
+ * that path was SILENT: the surviving `(userId, driveFileId)` marker makes every
+ * later poll skip the file, so the delivery strands with the video attached to
+ * NOTHING and no operator signal. So before rethrowing we record an ERROR-level
+ * alert (entity = the stranded video) — visible triage without touching the
+ * safe keep-Video-and-marker default (S9).
  *
  * lib-only (the worker imports it; never a Next.js page).
  */
@@ -66,6 +71,31 @@ export async function recoverFromReadyImportThrow(
   input: ReadyImportRecoveryInput,
 ): Promise<ReadyImportRecoveryOutcome> {
   if (!isRetryableTxConflict(input.error)) {
+    // Non-transient attach failure: we CANNOT prove it is a safe-to-retry
+    // deadlock, so the Video + its dedupe marker are KEPT (the safe default —
+    // never destroy a real import on an error we don't understand). But that
+    // silently strands the delivery (the marker blocks every future poll), so
+    // file an ERROR alert first. Entity-scoped to the video → one row per
+    // stranded file; recordAlert never throws, so the rethrow below is
+    // unaffected. Reuses the DRIVE_READY_UNMATCHED_IMPORT code (a held,
+    // unattached READY import needing manual resolution); `context.reason`
+    // distinguishes it from the WARN deadlock-recovered path.
+    await recordAlert({
+      severity: "ERROR",
+      source: ALERT_SOURCES.DRIVE_WATCH,
+      code: ALERT_CODES.DRIVE_READY_UNMATCHED_IMPORT,
+      message: `ULTRA READY import FAILED to attach "${input.fileName}" with a non-retryable error — the pre-created video was KEPT (its dedupe marker blocks re-import), so the delivery is stranded and needs manual resolution.`,
+      error: input.error,
+      entityType: "video",
+      entityId: input.videoId,
+      context: {
+        fileName: input.fileName,
+        folderId: input.folderId,
+        campaignId: input.campaignId,
+        creatorUserId: input.creatorUserId,
+        reason: "attach-failed-nontransient",
+      },
+    });
     return { kind: "rethrow" };
   }
 
