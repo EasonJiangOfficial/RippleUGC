@@ -82,7 +82,10 @@ const SWEEP_BATCH = 100;
 /**
  * Bounded id sample folded into a stranded/abandoned alert's context. The
  * separate `count()` carries the TRUE total, so this cap never under-reports —
- * it only limits how many ids ride along for triage.
+ * it only limits how many ids ride along for triage. For the abandoned alert
+ * (whose count spans all ages) this budget is split across BOTH ends of the age
+ * range — the oldest half and the newest half — so a freshly abandoned row is
+ * never hidden behind a wall of ancient shells.
  */
 const ALERT_SAMPLE_IDS = 20;
 
@@ -425,24 +428,59 @@ export async function recoverOverdueScheduledPosts(
     },
   });
   if (skippedAbandoned > 0) {
-    const sample = await prisma.scheduledPost.findMany({
-      where: {
-        status: "SCHEDULED",
-        scheduledAt: { lte: cutoff },
-        OR: [{ videoId: null }, { targets: { none: {} } }],
-        campaignId: null,
-        ultraScriptDroppedAt: null,
-        script: null,
-        referenceVideoId: null,
-      },
-      orderBy: { scheduledAt: "asc" },
-      take: ALERT_SAMPLE_IDS,
-      select: { id: true },
-    });
-    const sampleIds = sample.map((r) => r.id);
+    const abandonedSampleWhere = {
+      status: "SCHEDULED" as const,
+      scheduledAt: { lte: cutoff },
+      OR: [{ videoId: null }, { targets: { none: {} } }],
+      campaignId: null,
+      ultraScriptDroppedAt: null,
+      script: null,
+      referenceVideoId: null,
+    };
+    // Sample BOTH ends of the age range, not just the oldest. The count spans all
+    // ages (`lte: cutoff`, no floor), so a single oldest-first `take:
+    // ALERT_SAMPLE_IDS` lets ~20 ancient shells permanently occupy the sample and
+    // makes a shell abandoned TODAY invisible in the alert payload even as the
+    // count climbs — and the sample IS the actionable content of this alert. Read
+    // the oldest half and the newest half, then dedupe by id (the two halves
+    // overlap and collapse when there are fewer than ALERT_SAMPLE_IDS rows total).
+    // The `count()` above still carries the TRUE total, so `(+N more)` stays honest.
+    const oldestTake = Math.floor(ALERT_SAMPLE_IDS / 2);
+    const newestTake = ALERT_SAMPLE_IDS - oldestTake;
+    const [oldestRows, newestRows] = await Promise.all([
+      prisma.scheduledPost.findMany({
+        where: abandonedSampleWhere,
+        orderBy: { scheduledAt: "asc" },
+        take: oldestTake,
+        select: { id: true, scheduledAt: true },
+      }),
+      prisma.scheduledPost.findMany({
+        where: abandonedSampleWhere,
+        orderBy: { scheduledAt: "desc" },
+        take: newestTake,
+        select: { id: true, scheduledAt: true },
+      }),
+    ]);
+    // Dedupe by id, preserving age order (oldest-first). A Map keeps the first
+    // scheduledAt seen per id, and the sample can never exceed ALERT_SAMPLE_IDS.
+    const sampledById = new Map<string, Date>();
+    for (const row of [...oldestRows, ...newestRows]) {
+      if (!sampledById.has(row.id)) sampledById.set(row.id, row.scheduledAt);
+    }
+    const sampleIds = [...sampledById.keys()];
+    const sampledTimes = [...sampledById.values()].map((d) => d.getTime());
+    const oldestScheduledAt =
+      sampledTimes.length > 0
+        ? new Date(Math.min(...sampledTimes)).toISOString()
+        : null;
+    const newestScheduledAt =
+      sampledTimes.length > 0
+        ? new Date(Math.max(...sampledTimes)).toISOString()
+        : null;
     console.warn(
       `[scheduled-recovery] ${skippedAbandoned} overdue SCHEDULED shell(s) with no video/targets and no ` +
-        `campaign/script/reference — likely abandoned drafts, not publishable. Sample: ${sampleIds.join(", ")}` +
+        `campaign/script/reference — likely abandoned drafts, not publishable. Sample (oldest+newest, ` +
+        `${sampleIds.length} of ${skippedAbandoned}): ${sampleIds.join(", ")}` +
         (skippedAbandoned > sampleIds.length ? ` (+${skippedAbandoned - sampleIds.length} more)` : ""),
     );
     await recordAlert({
@@ -452,7 +490,12 @@ export async function recoverOverdueScheduledPosts(
       message:
         `${skippedAbandoned} overdue SCHEDULED shell(s) have no video/targets and no sign of active ` +
         `production (no campaign, script, reference video, or Ultra provenance) — likely abandoned.`,
-      context: { count: skippedAbandoned, sampleIds },
+      context: {
+        count: skippedAbandoned,
+        sampleIds,
+        oldestScheduledAt,
+        newestScheduledAt,
+      },
     });
   } else {
     await resolveAlert({
