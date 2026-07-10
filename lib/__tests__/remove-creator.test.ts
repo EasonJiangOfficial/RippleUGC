@@ -40,6 +40,16 @@ const mockPrisma = vi.hoisted(() => {
     campaignRefreshLink: {
       deleteMany: vi.fn(),
     },
+    // (A2) Ultra pool + warmup teardown surfaces (side-effect cleanup — not part
+    // of the reported RemoveCreatorResult counts).
+    editTask: {
+      findMany: vi.fn(),
+      updateMany: vi.fn(),
+      deleteMany: vi.fn(),
+    },
+    scheduledPost: { updateMany: vi.fn() },
+    vaWarmupTask: { updateMany: vi.fn(), deleteMany: vi.fn() },
+    warmupTask: { deleteMany: vi.fn() },
     // Present so a test can assert they are NEVER called (data preserved).
     user: { delete: vi.fn() },
     video: { deleteMany: vi.fn() },
@@ -80,6 +90,14 @@ describe("removeCreatorFromOrg", () => {
     mockPrisma.creatorPayoutInfo.deleteMany.mockResolvedValue({ count: 1 });
     mockPrisma.publicCreator.findMany.mockResolvedValue([{ id: "pc-1" }]);
     mockPrisma.campaignRefreshLink.deleteMany.mockResolvedValue({ count: 3 });
+    // A2 teardown defaults: no open pool tasks, nothing to clear.
+    mockPrisma.editTask.findMany.mockResolvedValue([]);
+    mockPrisma.editTask.updateMany.mockResolvedValue({ count: 0 });
+    mockPrisma.editTask.deleteMany.mockResolvedValue({ count: 0 });
+    mockPrisma.scheduledPost.updateMany.mockResolvedValue({ count: 0 });
+    mockPrisma.vaWarmupTask.updateMany.mockResolvedValue({ count: 0 });
+    mockPrisma.vaWarmupTask.deleteMany.mockResolvedValue({ count: 0 });
+    mockPrisma.warmupTask.deleteMany.mockResolvedValue({ count: 0 });
   });
 
   it("deletes the membership row via deleteMany keyed on (orgId, creatorId)", async () => {
@@ -119,6 +137,77 @@ describe("removeCreatorFromOrg", () => {
     });
   });
 
+  it("(A2) VOIDS a CLAIMED pool task (→ DONE) + resets its post, and DELETES AVAILABLE ones, scoped to THIS org", async () => {
+    // One claimed pool task the creator holds in THIS org: it must be voided
+    // (not left claimable) and its post's editor stamps reset so a fresh org can
+    // re-drive it.
+    mockPrisma.editTask.findMany.mockResolvedValue([
+      { id: "et-claimed", scheduledPostId: "post-claimed" },
+    ]);
+
+    await removeCreatorFromOrg(ORG, CREATOR);
+
+    // CLAIMED lookup is scoped to (creator, THIS org, status CLAIMED).
+    expect(mockPrisma.editTask.findMany).toHaveBeenCalledWith({
+      where: { creatorUserId: CREATOR, brandId: ORG, status: "CLAIMED" },
+      select: { id: true, scheduledPostId: true },
+    });
+    // Void → DONE (removes it from every editor queue).
+    expect(mockPrisma.editTask.updateMany).toHaveBeenCalledWith({
+      where: { id: { in: ["et-claimed"] } },
+      data: { status: "DONE" },
+    });
+    // Linked post's editor state machine reset so a new org re-enters cleanly.
+    expect(mockPrisma.scheduledPost.updateMany).toHaveBeenCalledWith({
+      where: { id: { in: ["post-claimed"] } },
+      data: { editorState: "NOT_STARTED", editStartedAt: null, editedByUserId: null },
+    });
+    // AVAILABLE ones are deleted outright, scoped to (creator, THIS org).
+    expect(mockPrisma.editTask.deleteMany).toHaveBeenCalledWith({
+      where: { creatorUserId: CREATOR, brandId: ORG, status: "AVAILABLE" },
+    });
+  });
+
+  it("(A2) does NOT void/reset when the creator has no open pool tasks in this org", async () => {
+    await removeCreatorFromOrg(ORG, CREATOR);
+    // No claimed rows → no void updateMany, no post reset.
+    expect(mockPrisma.editTask.updateMany).not.toHaveBeenCalled();
+    expect(mockPrisma.scheduledPost.updateMany).not.toHaveBeenCalled();
+    // AVAILABLE delete still runs (deleteMany is a safe no-op at count 0).
+    expect(mockPrisma.editTask.deleteMany).toHaveBeenCalledWith({
+      where: { creatorUserId: CREATOR, brandId: ORG, status: "AVAILABLE" },
+    });
+  });
+
+  it("(A2) CANCELS the creator's pending per-post warmup + clears today/future daily rows", async () => {
+    await removeCreatorFromOrg(ORG, CREATOR);
+
+    // Pure unassign (no toVaUserId) → per-post PENDING, window-not-past rows are
+    // DELETED (never transferred), scoped to the creator's posts.
+    const perPost = mockPrisma.vaWarmupTask.deleteMany.mock.calls[0]![0];
+    expect(perPost.where.scheduledPost).toEqual({ userId: CREATOR });
+    expect(perPost.where.status).toBe("PENDING");
+    expect(perPost.where.windowEnd).toHaveProperty("gte");
+    // Never transfers on a removal.
+    expect(mockPrisma.vaWarmupTask.updateMany).not.toHaveBeenCalled();
+
+    // Daily WarmupTask: today/future UNCLAIMED rows deleted for the creator.
+    const daily = mockPrisma.warmupTask.deleteMany.mock.calls[0]![0];
+    expect(daily.where.creatorUserId).toBe(CREATOR);
+    expect(daily.where.status).toBe("PENDING");
+    expect(daily.where.claimedAt).toBeNull();
+    expect(daily.where.day).toHaveProperty("gte");
+  });
+
+  it("(A2) skips ALL teardown on a non-member no-op (nothing to clean)", async () => {
+    mockPrisma.brandMembership.deleteMany.mockResolvedValue({ count: 0 });
+    await removeCreatorFromOrg(ORG, "not-a-member");
+    expect(mockPrisma.editTask.findMany).not.toHaveBeenCalled();
+    expect(mockPrisma.editTask.deleteMany).not.toHaveBeenCalled();
+    expect(mockPrisma.vaWarmupTask.deleteMany).not.toHaveBeenCalled();
+    expect(mockPrisma.warmupTask.deleteMany).not.toHaveBeenCalled();
+  });
+
   it("removes the creator's CreatorPayoutInfo for THIS org only", async () => {
     const result = await removeCreatorFromOrg(ORG, CREATOR);
 
@@ -143,6 +232,8 @@ describe("removeCreatorFromOrg", () => {
       where: {
         campaignId: { in: ["camp-other"] },
         target: { publicCreatorId: { in: ["pc-1"] } },
+        // (#715/6) origin-scoped: MANUAL links are never swept by roster removal.
+        origin: "CAMPAIGN",
       },
     });
     // (b) other creators removed from THIS creator's brand campaigns
@@ -150,8 +241,24 @@ describe("removeCreatorFromOrg", () => {
       where: {
         campaignId: { in: ["camp-this"] },
         target: { publicCreatorId: { in: ["pc-1"] } },
+        origin: "CAMPAIGN",
       },
     });
+  });
+
+  it("(#715/6) NEVER sweeps a MANUAL inspiration link — both deleteMany calls are origin-scoped to CAMPAIGN", async () => {
+    // A MANUAL link is another creator's hand-added, intentionally-tracked source.
+    // Roster removal only reverses the auto-synced CAMPAIGN-origin links, so EVERY
+    // campaignRefreshLink.deleteMany the removal issues MUST carry origin:CAMPAIGN
+    // — otherwise a MANUAL link on another creator's campaign would be collateral.
+    await removeCreatorFromOrg(ORG, CREATOR);
+    const wheres = mockPrisma.campaignRefreshLink.deleteMany.mock.calls.map(
+      (c) => c[0].where,
+    );
+    expect(wheres.length).toBeGreaterThan(0);
+    for (const where of wheres) {
+      expect(where.origin).toBe("CAMPAIGN");
+    }
   });
 
   it("resolves inspiration PublicCreators CASE-INSENSITIVELY (mixed-case account handles)", async () => {

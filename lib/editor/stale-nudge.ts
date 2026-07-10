@@ -28,19 +28,48 @@ const MAX_SWEEP = 200;
 export interface StaleSweepSummary {
   readonly nudged: number;
   readonly unclaimedStale: number;
+  /**
+   * CLAIMED tasks with a NULL editor (orphaned by the EditTask.editor FK's
+   * onDelete: SetNull when the claiming user is deleted) reopened AVAILABLE.
+   */
+  readonly orphanReopened: number;
 }
 
 /**
- * Nudge claimed-but-unfinished tasks + alert on long-unclaimed tasks.
+ * Nudge claimed-but-unfinished tasks + alert on long-unclaimed tasks, and first
+ * recover any editor-less CLAIMED orphans back into the pool.
  *
  * @param now the sweep instant (injectable for tests); default `new Date()`.
  */
 export async function sweepStalePoolTasks(
   now: Date = new Date(),
 ): Promise<StaleSweepSummary> {
+  // Recover editor-less orphans BEFORE the nudge pass so a task the sweep would
+  // otherwise ignore (null editor → un-nudgeable) is back in the AVAILABLE pool.
+  const orphanReopened = await reopenOrphanedClaimed();
   const nudged = await nudgeStaleClaimed(now);
   const unclaimedStale = await alertStaleUnclaimed(now);
-  return { nudged, unclaimedStale };
+  return { nudged, unclaimedStale, orphanReopened };
+}
+
+/**
+ * Reopen every CLAIMED task whose `editorUserId` is null. A committed CLAIMED
+ * task ALWAYS has a non-null editor (the atomic accept sets status + editor
+ * together) — the ONLY way one goes null is the `EditTask.editor` FK's
+ * `onDelete: SetNull` firing when the claiming user is deleted, which leaves the
+ * task CLAIMED-but-editor-less: invisible to the pool read (which surfaces
+ * AVAILABLE) and un-nudgeable (the nudge pass skips null editors). Throw every
+ * such orphan back to AVAILABLE so it re-enters the pool; `revisionNote` and
+ * `editRevisionCount` are preserved so the WHY survives the hand-off. One bulk
+ * `updateMany` guarded on (status=CLAIMED, editorUserId=null) is atomic and
+ * idempotent — a concurrent tick that already reopened a row writes 0.
+ */
+async function reopenOrphanedClaimed(): Promise<number> {
+  const res = await prisma.editTask.updateMany({
+    where: { status: "CLAIMED", editorUserId: null },
+    data: { status: "AVAILABLE", claimedAt: null, lastNudgedAt: null },
+  });
+  return res.count;
 }
 
 /**
@@ -64,6 +93,7 @@ async function nudgeStaleClaimed(now: Date): Promise<number> {
     select: {
       id: true,
       editorUserId: true,
+      brandId: true,
       scheduledPost: { select: { description: true, script: true } },
     },
   });
@@ -71,6 +101,39 @@ async function nudgeStaleClaimed(now: Date): Promise<number> {
   let nudged = 0;
   for (const task of stale) {
     if (!task.editorUserId) continue;
+
+    // Recovery backstop (DE1/DE2): never nudge a DEPARTED editor. If the claimant
+    // no longer holds an active EDITOR/HEAD_EDITOR seat in the task's org, reopen
+    // the task AVAILABLE (detach the departed editor, keep the revision note) so
+    // the work re-enters the pool instead of pinging someone who has left. A null
+    // brandId can't be verified (DE4 blocks minting those) — nudge as before.
+    if (task.brandId) {
+      const stillMember = await prisma.brandTeamMember.findFirst({
+        where: {
+          brandId: task.brandId,
+          userId: task.editorUserId,
+          role: { in: ["EDITOR", "HEAD_EDITOR"] },
+        },
+        select: { id: true },
+      });
+      if (!stillMember) {
+        await prisma.editTask.updateMany({
+          where: {
+            id: task.id,
+            status: "CLAIMED",
+            editorUserId: task.editorUserId,
+          },
+          data: {
+            status: "AVAILABLE",
+            editorUserId: null,
+            claimedAt: null,
+            lastNudgedAt: null,
+          },
+        });
+        continue;
+      }
+    }
+
     // Atomic cooldown guard: only one tick wins the stamp for this task.
     const claim = await prisma.editTask.updateMany({
       where: {

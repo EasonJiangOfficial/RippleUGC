@@ -174,6 +174,8 @@ type StoredTask = {
   editRevisionCount: number;
   claimedAt: Date | null;
   createdAt: Date;
+  /** Orgs the creator holds a BrandMembership in — backs the S1(d) predicate. */
+  creatorOrgs: string[];
   creator: { id: string; name: string | null };
   campaign: { id: string; name: string; brand: { name: string | null } | null } | null;
   scheduledPost: {
@@ -188,11 +190,19 @@ const captured = vi.hoisted(
   () => ({ calls: [] as Array<{ where: Record<string, unknown>; select: unknown; take: number; orderBy: unknown }> }),
 );
 
-/** Equality-match every top-level scalar key in the where clause. */
+/** Equality-match every scalar key, plus the S1(d) creator-membership relation. */
 function matchesWhere(t: StoredTask, where: Record<string, unknown>): boolean {
-  return Object.entries(where).every(
-    ([k, v]) => (t as unknown as Record<string, unknown>)[k] === v,
-  );
+  return Object.entries(where).every(([k, v]) => {
+    if (k === "creator") {
+      // Faithful `creator: { creatorMemberships: { some: { brandId } } }` — the
+      // task's creator must STILL hold a membership in the acting org.
+      const brandId = (
+        v as { creatorMemberships: { some: { brandId: string } } }
+      ).creatorMemberships.some.brandId;
+      return t.creatorOrgs.includes(brandId);
+    }
+    return (t as unknown as Record<string, unknown>)[k] === v;
+  });
 }
 
 const mockPrisma = vi.hoisted(() => ({
@@ -235,6 +245,9 @@ function makeTask(over: Partial<StoredTask>): StoredTask {
     editRevisionCount: 0,
     claimedAt: null,
     createdAt: new Date("2026-07-08T00:00:00.000Z"),
+    // Default: the creator is a member of BOTH orgs used in these fixtures, so
+    // the S1(d) predicate passes unless a test overrides creatorOrgs.
+    creatorOrgs: ["brand-1", "brand-2"],
     creator: { id: "creator-1", name: "Ava" },
     campaign: { id: "camp-1", name: "Summer", brand: { name: "Acme" } },
     scheduledPost: { script: "hook line", description: "caption text", referenceVideoSnapshot: null },
@@ -291,7 +304,14 @@ describe("getEditorPoolQueue — IDOR scoping", () => {
       (c) => c.where.status === "CLAIMED",
     )?.where;
 
-    expect(availWhere).toEqual({ brandId: "brand-1", status: "AVAILABLE" });
+    // Both buckets ALSO carry the S1(d) live creator-membership predicate so a
+    // moved/removed creator's stranded task can never surface in the pool read.
+    const creatorInOrg = { creatorMemberships: { some: { brandId: "brand-1" } } };
+    expect(availWhere).toEqual({
+      brandId: "brand-1",
+      status: "AVAILABLE",
+      creator: creatorInOrg,
+    });
     // The claimed bucket keys on BOTH brandId (org) AND editorUserId (ownership).
     // Owner-only would surface the tasks this editor's id holds in a DIFFERENT
     // org (cross-org leak, FIX 2); org-only would surface OTHER editors' claimed
@@ -300,8 +320,22 @@ describe("getEditorPoolQueue — IDOR scoping", () => {
       brandId: "brand-1",
       editorUserId: "editor-A",
       status: "CLAIMED",
+      creator: creatorInOrg,
     });
     expect(claimWhere).toHaveProperty("brandId", "brand-1");
+  });
+
+  it("(S1 d) EXCLUDES a task whose creator has LEFT the acting org — even an AVAILABLE brand-1 row", async () => {
+    store.tasks = [
+      // brandId still says brand-1 (denormalized, not yet reconciled), but the
+      // creator no longer holds a brand-1 membership → must NOT surface.
+      makeTask({ id: "stranded", scheduledPostId: "p-s", status: "AVAILABLE", brandId: "brand-1", editorUserId: null, creatorOrgs: ["brand-2"] }),
+      // a legitimately in-org creator's task DOES surface.
+      makeTask({ id: "legit", scheduledPostId: "p-l", status: "AVAILABLE", brandId: "brand-1", editorUserId: null, creatorOrgs: ["brand-1"] }),
+    ];
+    const queue = await getEditorPoolQueue("editor-A", "brand-1");
+    expect(queue.available.map((r) => r.id)).toEqual(["legit"]);
+    expect(queue.available.map((r) => r.id)).not.toContain("stranded");
   });
 
   it("FIX 2 — a multi-org editor's claimed bucket EXCLUDES the task their own id claimed in ANOTHER org", async () => {
@@ -513,12 +547,14 @@ describe("GET /api/editor/queue — auth gate + scope pass-through", () => {
     expect(body.available.map((r) => r.id)).toEqual(["avail-b1"]);
     expect(body.claimed.map((r) => r.id)).toEqual(["claim-me"]);
 
-    // The real query used the session scope, not a caller-supplied one.
+    // The real query used the session scope, not a caller-supplied one — plus the
+    // S1(d) live creator-membership predicate on top.
     const claimWhere = captured.calls.find((c) => c.where.status === "CLAIMED")?.where;
     expect(claimWhere).toEqual({
       brandId: "brand-1",
       editorUserId: "editor-A",
       status: "CLAIMED",
+      creator: { creatorMemberships: { some: { brandId: "brand-1" } } },
     });
   });
 });

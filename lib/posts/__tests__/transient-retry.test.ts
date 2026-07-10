@@ -40,6 +40,7 @@ import {
   isTransientPublishError,
   scheduleTransientRetryIfEligible,
   notifyTransientRetryExhausted,
+  providerSupportsAutoRetry,
   transientRetryDelayMs,
   MAX_TRANSIENT_AUTO_RETRIES,
   TRANSIENT_RETRY_BASE_DELAY_MS,
@@ -125,6 +126,7 @@ describe("scheduleTransientRetryIfEligible", () => {
       status: "FAILED",
       autoRetryCount: 0,
       providerPostId: null,
+      connectedAccount: { provider: "POST_FOR_ME" },
     });
 
     const res = await scheduleTransientRetryIfEligible("t1", NOW);
@@ -148,6 +150,7 @@ describe("scheduleTransientRetryIfEligible", () => {
       status: "FAILED",
       autoRetryCount: 1,
       providerPostId: null,
+      connectedAccount: { provider: "POST_FOR_ME" },
     });
 
     const res = await scheduleTransientRetryIfEligible("t1", NOW);
@@ -163,6 +166,7 @@ describe("scheduleTransientRetryIfEligible", () => {
       status: "FAILED",
       autoRetryCount: 0,
       providerPostId: "pfm_post_1",
+      connectedAccount: { provider: "POST_FOR_ME" },
     });
 
     const res = await scheduleTransientRetryIfEligible("t1", NOW);
@@ -199,6 +203,7 @@ describe("scheduleTransientRetryIfEligible", () => {
       status: "FAILED",
       autoRetryCount: MAX_TRANSIENT_AUTO_RETRIES,
       providerPostId: null,
+      connectedAccount: { provider: "POST_FOR_ME" },
     });
 
     const res = await scheduleTransientRetryIfEligible("t1", NOW);
@@ -219,6 +224,7 @@ describe("scheduleTransientRetryIfEligible", () => {
       status: "FAILED",
       autoRetryCount: count,
       providerPostId: null,
+      connectedAccount: { provider: "POST_FOR_ME" },
     }));
     mocks.prisma.postTarget.update.mockImplementation(async ({ data }: any) => {
       if (data.autoRetryCount?.increment) count += data.autoRetryCount.increment;
@@ -232,6 +238,76 @@ describe("scheduleTransientRetryIfEligible", () => {
     }
 
     expect(scheduled).toBe(MAX_TRANSIENT_AUTO_RETRIES);
+  });
+});
+
+// ─── #SEC-2 provider capability gate (double-publish safety) ──────────────────
+//
+// onProviderPostCreated (the ONLY writer of providerPostId) is called
+// exclusively by POST_FOR_ME, so the providerPostId null-guard is structurally
+// vacuous for the DIRECT providers. A META_DIRECT /media_publish that SUCCEEDS
+// but whose HTTP response is lost lands the target FAILED with providerPostId
+// null — "eligible" by the null-guard alone — and an auto-retry publishes a
+// SECOND Reel. The scheduler must refuse to auto-schedule DIRECT providers.
+
+describe("providerSupportsAutoRetry — capability allowlist", () => {
+  it("only POST_FOR_ME is auto-retry-eligible", () => {
+    expect(providerSupportsAutoRetry("POST_FOR_ME")).toBe(true);
+  });
+
+  it("DIRECT providers are NOT auto-retry-eligible", () => {
+    expect(providerSupportsAutoRetry("META_DIRECT")).toBe(false);
+    expect(providerSupportsAutoRetry("TIKTOK_DIRECT")).toBe(false);
+    expect(providerSupportsAutoRetry("YOUTUBE_DIRECT")).toBe(false);
+  });
+
+  it("an unknown / absent provider is NOT auto-retry-eligible (fail closed)", () => {
+    expect(providerSupportsAutoRetry("SOME_FUTURE_PROVIDER")).toBe(false);
+    expect(providerSupportsAutoRetry(null)).toBe(false);
+    expect(providerSupportsAutoRetry(undefined)).toBe(false);
+  });
+});
+
+describe("scheduleTransientRetryIfEligible — DIRECT providers are never auto-scheduled", () => {
+  for (const provider of ["META_DIRECT", "TIKTOK_DIRECT", "YOUTUBE_DIRECT"]) {
+    it(`${provider}: transient FAILURE (no providerPostId) → NO retry, NO republish`, async () => {
+      // Exactly the shape that WOULD be eligible for POST_FOR_ME: still FAILED,
+      // budget remaining, no upstream id. The gate blocks it on provider alone.
+      mocks.prisma.postTarget.findUnique.mockResolvedValue({
+        status: "FAILED",
+        autoRetryCount: 0,
+        providerPostId: null,
+        connectedAccount: { provider },
+      });
+
+      const res = await scheduleTransientRetryIfEligible("t1", NOW);
+
+      // scheduled:false → no re-publish enqueued. exhausted:false → callers do
+      // NOT fire the "we gave up" give-up handler (retries never engaged); the
+      // target stays FAILED with the caller's ERROR log for a manual decision.
+      expect(res).toEqual({ scheduled: false, nextAt: null, exhausted: false });
+      expect(mocks.prisma.postTarget.update).not.toHaveBeenCalled();
+    });
+  }
+
+  it("POST_FOR_ME with the SAME shape DOES schedule (control — proves the gate is provider-specific)", async () => {
+    mocks.prisma.postTarget.findUnique.mockResolvedValue({
+      status: "FAILED",
+      autoRetryCount: 0,
+      providerPostId: null,
+      connectedAccount: { provider: "POST_FOR_ME" },
+    });
+
+    const res = await scheduleTransientRetryIfEligible("t1", NOW);
+
+    expect(res.scheduled).toBe(true);
+    expect(mocks.prisma.postTarget.update).toHaveBeenCalledWith({
+      where: { id: "t1" },
+      data: {
+        autoRetryAt: new Date(NOW + TRANSIENT_RETRY_BASE_DELAY_MS),
+        autoRetryCount: { increment: 1 },
+      },
+    });
   });
 });
 
@@ -321,6 +397,7 @@ describe("scheduleTransientRetryIfEligible — max is read from env at load", ()
       status: "FAILED",
       autoRetryCount: 0,
       providerPostId: null,
+      connectedAccount: { provider: "POST_FOR_ME" },
     });
 
     const res = await mod.scheduleTransientRetryIfEligible("t1", NOW);
@@ -342,6 +419,7 @@ describe("scheduleTransientRetryIfEligible — max is read from env at load", ()
       status: "FAILED",
       autoRetryCount: 0,
       providerPostId: null,
+      connectedAccount: { provider: "POST_FOR_ME" },
     });
     const first = await mod.scheduleTransientRetryIfEligible("t1", NOW);
     expect(first.scheduled).toBe(true);
@@ -360,6 +438,7 @@ describe("scheduleTransientRetryIfEligible — max is read from env at load", ()
       status: "FAILED",
       autoRetryCount: 1,
       providerPostId: null,
+      connectedAccount: { provider: "POST_FOR_ME" },
     });
     const second = await mod.scheduleTransientRetryIfEligible("t1", NOW);
     expect(second).toEqual({ scheduled: false, nextAt: null, exhausted: true });

@@ -3845,7 +3845,12 @@ async function processDriveWatchFolder(
   // re-downloaded + re-uploaded (and orphaned in S3) on every 2-min poll until
   // settings were configured. Bail before the expensive work.
   const folderAccounts = await prisma.connectedAccount.findMany({
-    where: { id: { in: folder.postToAccountIds }, disconnectedAt: null },
+    // #SEC-1 (cross-tenant publish, belt-and-suspenders): scope by the folder
+    // owner so a postToAccountIds entry that belongs to another org can never
+    // resolve to a publishable target — even if a foreign id slipped past the
+    // route's ownership check. The route now rejects foreign ids up front; this
+    // is the defense-in-depth backstop on the worker's own load.
+    where: { id: { in: folder.postToAccountIds }, userId: folder.userId, disconnectedAt: null },
     select: { platform: true },
   });
   const anyPublishable = folderAccounts.some(
@@ -3976,7 +3981,10 @@ async function processDriveWatchFolder(
       // Shared by BOTH the slot-fill path (planned row without its own
       // targets) and the new-row path below.
       const postToAccounts = await prisma.connectedAccount.findMany({
-        where: { id: { in: folder.postToAccountIds }, disconnectedAt: null },
+        // #SEC-1 (cross-tenant publish, belt-and-suspenders): owner-scoped so a
+        // foreign connectedAccount id can never become a live PostTarget on
+        // another org's social account. See the folderAccounts load above.
+        where: { id: { in: folder.postToAccountIds }, userId: folder.userId, disconnectedAt: null },
         select: { id: true, platform: true, username: true },
       });
 

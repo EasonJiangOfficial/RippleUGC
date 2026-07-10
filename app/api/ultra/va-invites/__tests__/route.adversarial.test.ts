@@ -22,17 +22,33 @@ import { createHash } from "crypto";
 const mockRequireSession = vi.hoisted(() => vi.fn());
 const mockPrisma = vi.hoisted(() => ({
   user: { findUnique: vi.fn() },
-  vaInvite: { create: vi.fn(), findMany: vi.fn(), deleteMany: vi.fn() },
+  vaInvite: {
+    create: vi.fn(),
+    findMany: vi.fn(),
+    findFirst: vi.fn(),
+    count: vi.fn(),
+    update: vi.fn(),
+    deleteMany: vi.fn(),
+  },
   vaAssignment: { findUnique: vi.fn() },
+  // Serializable pending-cap runs count+create in a $transaction; passthrough so
+  // the callback sees the same method mocks (the raw-token assertions still hold).
+  $transaction: vi.fn(),
 }));
 const mockEnqueueEmail = vi.hoisted(() =>
   vi.fn(async (_input: unknown) => ({ deduped: false })),
+);
+const mockCheckRateLimit = vi.hoisted(() =>
+  vi.fn(async (..._a: unknown[]) => ({ allowed: true, remaining: 9, retryAfterSec: 0 })),
 );
 
 vi.mock("@/lib/session", () => ({ requireSession: () => mockRequireSession() }));
 vi.mock("@/lib/prisma", () => ({ prisma: mockPrisma }));
 vi.mock("@/lib/email/outbox", () => ({
   enqueueEmail: (input: unknown) => mockEnqueueEmail(input),
+}));
+vi.mock("@/lib/rate-limit", () => ({
+  checkRateLimit: (...a: unknown[]) => mockCheckRateLimit(...a),
 }));
 
 import { GET, POST, DELETE } from "../route";
@@ -69,6 +85,9 @@ beforeEach(() => {
   mockPrisma.user.findUnique.mockResolvedValue(CREATOR);
   mockPrisma.vaAssignment.findUnique.mockResolvedValue(null);
   mockPrisma.vaInvite.findMany.mockResolvedValue([]);
+  mockPrisma.vaInvite.findFirst.mockResolvedValue(null); // no same-email dupe
+  mockPrisma.vaInvite.count.mockResolvedValue(0); // under the pending cap
+  mockCheckRateLimit.mockResolvedValue({ allowed: true, remaining: 9, retryAfterSec: 0 });
   mockPrisma.vaInvite.create.mockImplementation(
     async (args: { data: { vaEmail: string; expiresAt: Date } }) => ({
       id: "inv-new",
@@ -77,6 +96,9 @@ beforeEach(() => {
     }),
   );
   mockPrisma.vaInvite.deleteMany.mockResolvedValue({ count: 1 });
+  mockPrisma.$transaction.mockImplementation(
+    async (cb: (tx: typeof mockPrisma) => unknown) => cb(mockPrisma),
+  );
 });
 
 describe("POST /api/ultra/va-invites — no raw token at rest", () => {

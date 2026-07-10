@@ -48,6 +48,8 @@ type ScheduledPostRow = {
   editorState: string;
   editStartedAt: Date | null;
   editedByUserId: string | null;
+  /** PostStatus — S11 voids a claim whose post is dead (CANCELLED/FAILED/…). */
+  status?: string;
 };
 
 const store = vi.hoisted(() => ({
@@ -55,12 +57,25 @@ const store = vi.hoisted(() => ({
   posts: new Map<string, Record<string, unknown>>(),
 }));
 
-/** Does a stored row satisfy every key present in a Prisma `where` clause? */
+/** Does a stored row satisfy every key present in a Prisma `where` clause?
+ *  Understands flat equality (incl. explicit null) plus the `{ in }` / `{ notIn }`
+ *  operators the S11 atomic accept uses on the linked post's status + the void. */
 function whereMatches(
   row: Record<string, unknown>,
   where: Record<string, unknown>,
 ): boolean {
-  return Object.entries(where).every(([k, v]) => row[k] === v);
+  return Object.entries(where).every(([k, v]) => {
+    if (v !== null && typeof v === "object" && !(v instanceof Date)) {
+      const cond = v as Record<string, unknown>;
+      if ("notIn" in cond) {
+        return !(cond.notIn as unknown[]).includes(row[k]);
+      }
+      if ("in" in cond) {
+        return (cond.in as unknown[]).includes(row[k]);
+      }
+    }
+    return row[k] === v;
+  });
 }
 
 const mockPrisma = vi.hoisted(() => ({
@@ -122,6 +137,13 @@ const mockPrisma = vi.hoisted(() => ({
         store.posts.get(where.id) ?? null,
     ),
   },
+  // S11: accept is now ONE interactive transaction (claim + validated post entry
+  // + void-on-cancel). The mock runs the callback against the same in-memory
+  // client; the writes mutate the shared store immediately (no internal awaits),
+  // preserving the deterministic compare-and-set the race tests rely on.
+  $transaction: vi.fn(
+    async (fn: (tx: typeof mockPrisma) => unknown) => fn(mockPrisma),
+  ),
 }));
 
 vi.mock("@/lib/prisma", () => ({ prisma: mockPrisma }));
@@ -133,7 +155,7 @@ vi.mock("@/lib/editor/auth", () => ({
 }));
 
 import { NextResponse } from "next/server";
-import { acceptEditTask } from "@/lib/editor/pool";
+import { acceptEditTask, voidPoolTaskForCancelledPost } from "@/lib/editor/pool";
 import { POST as acceptRoute } from "@/app/api/editor/tasks/[id]/accept/route";
 
 // ── Seed helpers ────────────────────────────────────────────────────────────
@@ -354,6 +376,149 @@ describe("acceptEditTask — atomic Uber-ACCEPT", () => {
     // second updateMany (no accidental retry that could double-claim).
     expect(mockPrisma.editTask.updateMany).toHaveBeenCalledTimes(1);
     expect(mockPrisma.editTask.findFirst).toHaveBeenCalledTimes(1);
+  });
+});
+
+// ── S11: accept must validate the post atomically (void a cancelled claim) ──
+describe("acceptEditTask — S11 atomic post validation + cancel-void", () => {
+  const DEAD = ["CANCELLED", "FAILED", "PUBLISHED", "PARTIALLY_PUBLISHED"] as const;
+
+  it.each(DEAD)(
+    "accepting a task whose post is %s → task VOIDED (leaves the pool), post UNTOUCHED, 409",
+    async (deadStatus) => {
+      seedTask(); // AVAILABLE
+      seedPost({ status: deadStatus, editorState: "NOT_STARTED" });
+
+      const res = await acceptEditTask("task-1", "editor-1", BRAND_A);
+
+      // The creator-cancel message + a retryable 409 (never a silent claim).
+      expect(res).toEqual({
+        ok: false,
+        status: 409,
+        message: "This video was cancelled by the creator.",
+      });
+
+      // The task did NOT persist as CLAIMED — it was voided out of the pool.
+      const task = getTask();
+      expect(task.status).toBe("VOID");
+      expect(task.editorUserId).toBeNull();
+      expect(task.claimedAt).toBeNull();
+
+      // The dead post was NEVER dragged into EDITING/IN_PROGRESS.
+      const p = getPost();
+      expect(p.status).toBe(deadStatus);
+      expect(p.editorState).toBe("NOT_STARTED");
+      expect(p.editedByUserId).toBeNull();
+      expect(p.creativePhase).toBe("NOT_STARTED");
+    },
+  );
+
+  it("a VOIDED task can never be re-accepted (409 not-found-ish), it stays out of the pool", async () => {
+    seedTask({ status: "VOID", editorUserId: null, claimedAt: null });
+    seedPost({ status: "CANCELLED" });
+
+    const res = await acceptEditTask("task-1", "editor-2", BRAND_A);
+
+    // Not AVAILABLE → claim misses → in-org but not claimable → 409, never re-claimed.
+    expect(res.ok).toBe(false);
+    expect((res as { status: number }).status).toBe(409);
+    expect(getTask().status).toBe("VOID");
+    expect(getTask().editorUserId).toBeNull();
+  });
+
+  it("a LIVE post already past NOT_STARTED still lets the claim stand (no void, no re-stamp) — S11 does NOT over-void", async () => {
+    // The pre-S11 behavior for a benign already-moving live post must survive:
+    // the claim succeeds and the START stamp is a no-op (not stolen, not voided).
+    seedTask();
+    seedPost({
+      status: "SCHEDULED", // a LIVE status (not in the dead set)
+      creativePhase: "EDITING",
+      editorState: "IN_PROGRESS",
+      editStartedAt: new Date("2026-01-01T00:00:00Z"),
+      editedByUserId: "editor-original",
+    });
+
+    const res = await acceptEditTask("task-1", "editor-late", BRAND_A);
+
+    expect(res.ok).toBe(true);
+    const task = getTask();
+    expect(task.status).toBe("CLAIMED"); // claim stands — NOT voided
+    expect(task.editorUserId).toBe("editor-late");
+    const p = getPost();
+    expect(p.editedByUserId).toBe("editor-original"); // stamp not stolen
+    expect(p.editStartedAt).toEqual(new Date("2026-01-01T00:00:00Z"));
+  });
+
+  it("the transition + void run in ONE transaction (atomic accept)", async () => {
+    seedTask();
+    seedPost({ status: "CANCELLED" });
+
+    await acceptEditTask("task-1", "editor-1", BRAND_A);
+
+    // Exactly one transaction wrapped claim → validate → void.
+    expect(mockPrisma.$transaction).toHaveBeenCalledTimes(1);
+  });
+
+  it("a NORMAL accept (live NOT_STARTED post) is unchanged: CLAIMED + post IN_PROGRESS, never voided", async () => {
+    seedTask();
+    seedPost({ status: "PENDING_APPROVAL", editorState: "NOT_STARTED" });
+
+    const res = await acceptEditTask("task-1", "editor-1", BRAND_A);
+
+    expect(res).toEqual({
+      ok: true,
+      scheduledPostId: "post-1",
+      creatorUserId: "creator-1",
+    });
+    expect(getTask().status).toBe("CLAIMED");
+    expect(getPost().editorState).toBe("IN_PROGRESS");
+    expect(getPost().editedByUserId).toBe("editor-1");
+  });
+});
+
+// ── A6: creator-cancel voids the pool task ──────────────────────────────────
+describe("voidPoolTaskForCancelledPost — A6 creator-cancel hook", () => {
+  it("voids an AVAILABLE task for the post (leaves the pool)", async () => {
+    seedTask({ status: "AVAILABLE", editorUserId: null, claimedAt: null });
+
+    const voided = await voidPoolTaskForCancelledPost("post-1");
+
+    expect(voided).toBe(1);
+    expect(getTask().status).toBe("VOID");
+  });
+
+  it("voids a CLAIMED task too (an editor can never submit a cancelled post → no strand)", async () => {
+    seedTask({
+      status: "CLAIMED",
+      editorUserId: "editor-1",
+      claimedAt: new Date("2026-01-01T00:00:00Z"),
+    });
+
+    const voided = await voidPoolTaskForCancelledPost("post-1");
+
+    expect(voided).toBe(1);
+    const task = getTask();
+    expect(task.status).toBe("VOID");
+    expect(task.editorUserId).toBeNull();
+    expect(task.claimedAt).toBeNull();
+  });
+
+  it.each(["SUBMITTED", "DONE", "VOID"] as const)(
+    "leaves a terminal %s task UNTOUCHED (already out of the pool)",
+    async (terminal) => {
+      seedTask({ status: terminal, editorUserId: "editor-1" });
+
+      const voided = await voidPoolTaskForCancelledPost("post-1");
+
+      expect(voided).toBe(0);
+      expect(getTask().status).toBe(terminal);
+    },
+  );
+
+  it("is a no-op (0) for a post with NO pool task (non-Ultra row)", async () => {
+    const voided = await voidPoolTaskForCancelledPost("ghost-post");
+    expect(voided).toBe(0);
+    expect(store.editTasks.size).toBe(0);
   });
 });
 
