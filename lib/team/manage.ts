@@ -15,6 +15,10 @@ import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import type { TeamMemberSummary } from "@/lib/team/provision";
 import { detachEditorFromOrg } from "@/lib/editor/task-detach";
+import {
+  findCrossOrgConfinedSeat,
+  isConfinedStaffRole,
+} from "@/lib/team/seat-conflict";
 
 /** One row of the team list — the org owner plus each membership. */
 export interface TeamListEntry {
@@ -125,6 +129,14 @@ async function canManageMemberAlertPrefs(
 
 export type ChangeRoleResult =
   | { status: "not-found" }
+  /**
+   * The member already holds a CONFINED-workspace staff seat (VA/EDITOR/
+   * HEAD_EDITOR) in a DIFFERENT org and this change would promote them into a
+   * second such seat. Refused for the same reason the invite door refuses it
+   * (lib/team/seat-conflict.ts) — otherwise the invite guard is trivially
+   * bypassed by inviting as MANAGER then promoting.
+   */
+  | { status: "cross-org-staff" }
   | { status: "updated"; member: TeamMemberSummary };
 
 type TeamRole = "OWNER" | "MANAGER" | "EDITOR" | "HEAD_EDITOR" | "VA";
@@ -201,6 +213,22 @@ export async function changeTeamRole(
   });
   if (!member || member.brandId !== orgId) {
     return { status: "not-found" };
+  }
+
+  // Cross-org confined-workspace guard (mirrors the invite door): promoting a
+  // member INTO a VA/EDITOR/HEAD_EDITOR seat must refuse when they already hold
+  // such a seat in another org — else the invite guard is bypassed by inviting
+  // as MANAGER then promoting here. Scoped `brandId != orgId`, so re-asserting
+  // the member's EXISTING same-org confined role is unaffected; MANAGER/OWNER
+  // targets are not confined and never blocked.
+  if (isConfinedStaffRole(role)) {
+    const conflictingRole = await findCrossOrgConfinedSeat(
+      orgId,
+      member.userId,
+    );
+    if (conflictingRole) {
+      return { status: "cross-org-staff" };
+    }
   }
 
   const detaching = isEditorRole(member.role) && !isEditorRole(role);
