@@ -10,12 +10,72 @@
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
-const { prismaMock } = vi.hoisted(() => ({
-  prismaMock: {
+interface FpTestFolder {
+  id: string;
+  userId: string;
+  isActive: boolean;
+  folderId: string;
+  rawFolderId: string | null;
+  readyFolderId: string | null;
+}
+const { prismaMock, folderStore } = vi.hoisted(() => {
+  const store = { rows: [] as FpTestFolder[] };
+  const userUpdate = vi.fn();
+  // The recycle path now runs the plan write + the ULTRA drive-folder backfill
+  // in one interactive transaction. tx.user.update IS the same spy as
+  // prismaMock.user.update, so existing assertions on the FREE write are
+  // unchanged; the folder store is where-HONORING so a backfill is real.
+  const mock = {
     socialAccountFingerprint: { findUnique: vi.fn(), create: vi.fn() },
-    user: { findUnique: vi.fn(), update: vi.fn() },
-  },
-}));
+    user: { findUnique: vi.fn(), update: userUpdate },
+    $transaction: async (
+      cb: (tx: {
+        user: { update: (a: unknown) => unknown };
+        driveWatchFolder: {
+          findMany: (args: {
+            where: {
+              userId: string;
+              isActive: boolean;
+              rawFolderId: null;
+              readyFolderId: null;
+            };
+            select: { id: true; folderId: true };
+          }) => Promise<Array<{ id: string; folderId: string }>>;
+          update: (args: {
+            where: { id: string };
+            data: { rawFolderId: string };
+          }) => Promise<unknown>;
+        };
+      }) => Promise<unknown>,
+    ) =>
+      cb({
+        user: { update: (a: unknown) => userUpdate(a) },
+        driveWatchFolder: {
+          async findMany(args) {
+            const { userId, isActive, rawFolderId, readyFolderId } = args.where;
+            return store.rows
+              .filter(
+                (r) =>
+                  r.userId === userId &&
+                  r.isActive === isActive &&
+                  r.rawFolderId === rawFolderId &&
+                  r.readyFolderId === readyFolderId,
+              )
+              .map((r) => ({ id: r.id, folderId: r.folderId }));
+          },
+          async update(args) {
+            const idx = store.rows.findIndex((r) => r.id === args.where.id);
+            store.rows[idx] = {
+              ...store.rows[idx],
+              rawFolderId: args.data.rawFolderId,
+            };
+            return store.rows[idx];
+          },
+        },
+      }),
+  };
+  return { prismaMock: mock, folderStore: store };
+});
 vi.mock("@/lib/prisma", () => ({ prisma: prismaMock }));
 // Real behavior, isolated from lib/plan's heavy imports.
 vi.mock("@/lib/plan", () => ({
@@ -29,6 +89,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   prismaMock.socialAccountFingerprint.create.mockResolvedValue({});
   prismaMock.user.update.mockResolvedValue({});
+  folderStore.rows = [];
 });
 
 const args = { platform: "TIKTOK" as const, platformUserId: "open-1", userId: "u-new" };
@@ -82,5 +143,36 @@ describe("recordFingerprintAndEnforce", () => {
     const res = await recordFingerprintAndEnforce({ ...args, platformUserId: "" });
     expect(res.recycled).toBe(false);
     expect(prismaMock.socialAccountFingerprint.findUnique).not.toHaveBeenCalled();
+  });
+
+  it("recycle-dropping an ULTRA connecting user backfills their legacy drive folder", async () => {
+    // Different-user recycle (original not paying) → drop to FREE. The
+    // connecting user is currently ULTRA, so this is an ULTRA→FREE transition
+    // and the fail-closed drive backfill must run in the same transaction.
+    prismaMock.socialAccountFingerprint.findUnique.mockResolvedValue({
+      firstUserId: "u-old",
+    });
+    prismaMock.user.findUnique
+      .mockResolvedValueOnce({ stripeSubscriptionId: null }) // original owner
+      .mockResolvedValueOnce({ plan: "ULTRA" }); // connecting user's plan
+    folderStore.rows = [
+      {
+        id: "f-legacy",
+        userId: "u-new",
+        isActive: true,
+        folderId: "raw-inbox",
+        rawFolderId: null,
+        readyFolderId: null,
+      },
+    ];
+
+    const res = await recordFingerprintAndEnforce(args);
+
+    expect(res.recycled).toBe(true);
+    expect(prismaMock.user.update).toHaveBeenCalledWith({
+      where: { id: "u-new" },
+      data: { plan: "FREE", trialEndsAt: null, trialDecisionMade: true },
+    });
+    expect(folderStore.rows[0].rawFolderId).toBe("raw-inbox");
   });
 });
