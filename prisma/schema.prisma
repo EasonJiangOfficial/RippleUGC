@@ -2100,7 +2100,7 @@ model BrandTeamMember {
   id                   String   @id @default(cuid())
   brandId              String
   userId               String
-  role                 String   @default("MANAGER") // OWNER | MANAGER
+  role                 String   @default("MANAGER") // OWNER | MANAGER | EDITOR | HEAD_EDITOR | VA
   invitedAt            DateTime @default(now())
   /// Per-MEMBERSHIP opt-out for the nightly creator-trend digest email
   /// (worker/creator-trend-alerts.ts) — the same user can opt in on one org
