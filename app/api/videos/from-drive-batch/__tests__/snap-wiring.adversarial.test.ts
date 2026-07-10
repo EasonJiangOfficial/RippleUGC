@@ -313,3 +313,71 @@ describe("from-drive-batch snap wiring", () => {
     expect(mins).toEqual({ warmupPreMin: 10, warmupPostMin: 5 });
   });
 });
+
+describe("from-drive-batch — managed-aware 5-min buffer (E2)", () => {
+  const soonIso = () => new Date(Date.now() + 60 * 1000).toISOString(); // +1 min
+
+  it("MANAGED file at now+1min is NOT rejected — the snap owns the timing (no buffer error)", async () => {
+    const snappedSlot = new Date(Date.now() + 3 * 60 * 60 * 1000);
+    snapMocks.createManagedUltraPost.mockImplementation(
+      async (args: {
+        createPost: (tx: unknown, slot: Date) => Promise<Record<string, unknown>>;
+      }) => {
+        const post = await args.createPost(txStub, snappedSlot);
+        return { ok: true, post, slot: snappedSlot, vaUserId: "va-1", warmupPreMin: 10, warmupPostMin: 5 };
+      },
+    );
+
+    const res = await POST(batchReq([file({ campaignId: "camp-brand", scheduledAt: soonIso() })]));
+    const json = (await res.json()) as { results: Array<{ status: string; error?: string }> };
+
+    // A managed file at +1min would have hit the old unconditional buffer error;
+    // now it is snapped forward instead (mirrors #719 on the manual create path).
+    expect(json.results[0].status).toBe("success");
+    expect(json.results[0].error).toBeUndefined();
+    expect(snapMocks.createManagedUltraPost).toHaveBeenCalledTimes(1);
+    // Persisted at the SNAPPED slot (never the +1min client time) and flagged.
+    expect(store.posts).toHaveLength(1);
+    expect((store.posts[0].scheduledAt as Date).getTime()).toBe(snappedSlot.getTime());
+    expect(store.posts[0].vaGridManaged).toBe(true);
+  });
+
+  it("NON-managed file at now+1min STILL gets the 5-min buffer error; the snap helper is never called", async () => {
+    const res = await POST(batchReq([file({ campaignId: "camp-own", scheduledAt: soonIso() })]));
+    const json = (await res.json()) as { results: Array<{ status: string; error?: string }> };
+
+    expect(json.results[0].status).toBe("error");
+    expect(json.results[0].error).toMatch(/5 minutes in the future/i);
+    // Rejected BEFORE any snap, download, or persistence — the byte-for-byte rail.
+    expect(snapMocks.createManagedUltraPost).not.toHaveBeenCalled();
+    expect(store.posts).toHaveLength(0);
+    expect(planMocks.incrementPostUsage).not.toHaveBeenCalled();
+  });
+});
+
+describe("from-drive-batch — paused campaign hold (E3)", () => {
+  it("MANAGED + paused campaign → per-file error, NO post/usage, uploaded Video undone (row + storage)", async () => {
+    snapMocks.createManagedUltraPost.mockResolvedValue({ paused: true });
+
+    const res = await POST(batchReq([file({ filename: "brand.mp4", campaignId: "camp-brand" })]));
+    const json = (await res.json()) as {
+      results: Array<{ filename: string; status: string; error?: string; postId: string }>;
+    };
+
+    // Top-level 200 with a per-file error — NEVER a raw-time success, NEVER a 409.
+    expect(res.status).toBe(200);
+    expect(json.results[0].status).toBe("error");
+    expect(json.results[0].error).toMatch(/paused/i);
+    expect(json.results[0].postId).toBe("");
+
+    // Nothing persisted; the plan cap is untouched and no publish job is enqueued.
+    expect(store.posts).toHaveLength(0);
+    expect(planMocks.incrementPostUsage).not.toHaveBeenCalled();
+    expect(queueMocks.postQueueAdd).not.toHaveBeenCalled();
+
+    // The just-uploaded Video is undone (row + storage) so the SAME Drive file
+    // re-imports cleanly once the campaign is resumed.
+    expect(db.video.delete).toHaveBeenCalledTimes(1);
+    expect(storageMocks.deleteStorageObject).toHaveBeenCalledTimes(1);
+  });
+});

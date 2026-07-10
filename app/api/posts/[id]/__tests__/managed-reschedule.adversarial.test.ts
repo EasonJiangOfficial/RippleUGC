@@ -287,4 +287,21 @@ describe("PATCH /api/posts/[id] — VA-grid-managed reschedule", () => {
     expect(store.post!.scheduledAt.getTime()).toBe(before);
     expect(queueAdd).not.toHaveBeenCalled();
   });
+
+  it("PAUSED campaign → 409 { reason: 'campaign-paused' }, NOTHING written, NO publish job enqueued (E3)", async () => {
+    snapMocks.isVaGridManaged.mockReturnValue(true);
+    snapMocks.rescheduleManagedUltraPost.mockResolvedValue({ paused: true });
+    const before = store.post!.scheduledAt.getTime();
+
+    const res = await PATCH(makeReq({ scheduledAt: futureIso(60 * 60 * 1000) }), { params });
+    expect(res.status).toBe(409);
+    const json = (await res.json()) as { reason?: string; error?: string };
+    expect(json.reason).toBe("campaign-paused");
+    expect(json.error).toMatch(/paused/i);
+
+    // Hard invariant: the reschedule held — scheduledAt unchanged, no re-enqueue,
+    // never re-enqueued at the raw client time on a paused campaign.
+    expect(store.post!.scheduledAt.getTime()).toBe(before);
+    expect(queueAdd).not.toHaveBeenCalled();
+  });
 });

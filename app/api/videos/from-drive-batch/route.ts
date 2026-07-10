@@ -181,24 +181,22 @@ export async function POST(req: NextRequest) {
     // Tracks the Supabase object once uploaded, so we can delete it if a later
     // step (Video/ScheduledPost create) throws — otherwise it orphans forever.
     let uploadedPath: string | null = null;
+    // Flips true the instant the durable rows (Video + ScheduledPost) are both
+    // committed. Past that point a later failure (enqueue/reminder/warmup mint)
+    // must NEVER delete the uploaded media: the post points at it and the
+    // (userId, driveFileId) dedupe marker survives, so deleting would strand a
+    // live post on missing media AND make the file un-re-importable (E1).
+    let persisted = false;
     try {
-      // Bound the client-supplied schedule time server-side BEFORE doing any
-      // work. A past (or too-soon) time would clamp delayMs to 0 and publish
-      // immediately, bypassing the warm-up window; a far-future time parks a
-      // BullMQ delayed job in Redis indefinitely. Reject both, mirroring the
-      // worker scheduler's 5-min publish buffer.
+      // Bound the client-supplied schedule time server-side. A far-future time
+      // parks a BullMQ delayed job in Redis indefinitely, so cap the horizon for
+      // ALL files (managed or not — a managed row's snapped slot also derives
+      // from this anchor). The too-SOON (5-min buffer) FLOOR is applied later
+      // (after managed detection), gated on !managed: a VA-grid-managed file is
+      // snapped forward by createManagedUltraPost, so a soon client time is
+      // pushed to the next qualifying slot rather than rejected (E2, mirrors #719).
       const scheduledMs = new Date(file.scheduledAt).getTime();
       const nowMs = Date.now();
-      if (scheduledMs - nowMs < MIN_SCHEDULE_BUFFER_MS) {
-        results.push({
-          filename: file.filename,
-          videoId: "",
-          postId: "",
-          status: "error",
-          error: "Schedule time must be at least 5 minutes in the future.",
-        });
-        continue;
-      }
       if (scheduledMs - nowMs > MAX_SCHEDULE_HORIZON_MS) {
         results.push({
           filename: file.filename,
@@ -330,6 +328,25 @@ export async function POST(req: NextRequest) {
       // Drive download/upload runs BEFORE that lock (never hold the lock across
       // network I/O). Non-ULTRA (and ULTRA own/community) files keep the raw time.
       const managed = isVaGridManaged(planUser as EffectivePlanUser | null, campaign);
+
+      // Too-SOON floor — NON-managed (client-time) path ONLY. PR #719 gated this
+      // on the manual create path (app/api/posts/route.ts); the batch path never
+      // got it. A managed file's time is assigned by the VA-grid snap below
+      // (onBrandApproval already guarantees slot − now ≥ 5-min buffer + warmup
+      // lead), so a soon client time is snapped forward, never rejected. A
+      // non-managed file at now+1min still gets the buffer error, exactly as before.
+      // (scheduledMs/nowMs captured above with the horizon cap — reuse them.)
+      if (!managed && scheduledMs - nowMs < MIN_SCHEDULE_BUFFER_MS) {
+        results.push({
+          filename: file.filename,
+          videoId: "",
+          postId: "",
+          status: "error",
+          error: "Schedule time must be at least 5 minutes in the future.",
+        });
+        continue;
+      }
+
       const requestedAt = new Date(file.scheduledAt);
 
       // Download from Google Drive
@@ -483,6 +500,31 @@ export async function POST(req: NextRequest) {
           });
           continue;
         }
+        if ("paused" in result) {
+          // The campaign is paused (dailyVideos = 0) — it's dropped from the VA
+          // roster, so there is NO grid to snap onto. Never persist the raw
+          // client time (E3) and never mint an admin capacity alert. Undo the
+          // just-uploaded Video (row + storage) exactly like the conflict path so
+          // the SAME Drive file re-imports cleanly once the campaign is resumed.
+          await prisma.video.delete({ where: { id: videoId } }).catch(() => {});
+          if (uploadedPath) {
+            await deleteStorageObject(uploadedPath).catch((e) =>
+              console.warn(
+                `[from-drive-batch] Failed to delete orphaned storage object ${uploadedPath}:`,
+                e,
+              ),
+            );
+            uploadedPath = null;
+          }
+          results.push({
+            filename: file.filename,
+            videoId: "",
+            postId: "",
+            status: "error",
+            error: "Campaign is paused — resume it to schedule this post.",
+          });
+          continue;
+        }
         post = result.post;
         scheduledDate = result.slot;
         warmupMintVaUserId = result.vaUserId;
@@ -491,6 +533,11 @@ export async function POST(req: NextRequest) {
       } else {
         post = await createScheduledPost(prisma, requestedAt);
       }
+
+      // Durable rows (Video + ScheduledPost) are now BOTH committed. From here on
+      // a failure must NOT delete the uploaded media (E1) — the catch below checks
+      // this flag before cleaning up storage.
+      persisted = true;
 
       await incrementPostUsage(userId!);
 
@@ -554,9 +601,13 @@ export async function POST(req: NextRequest) {
       });
     } catch (err) {
       console.error(`[from-drive-batch] Error processing ${file.filename}:`, err);
-      // Clean up the uploaded object if a later step failed, so we don't leak
-      // orphaned storage that nothing references.
-      if (uploadedPath) {
+      // Clean up the uploaded object ONLY when no durable rows were committed
+      // (E1). Once `persisted` is true the Video + ScheduledPost exist and point
+      // at this object: a post-commit failure (enqueue/reminder/warmup mint) must
+      // leave the media intact so the recoverable post isn't stranded and the
+      // (userId, driveFileId) dedupe marker keeps matching real media. A pre-commit
+      // failure still frees the orphan exactly as before.
+      if (uploadedPath && !persisted) {
         await deleteStorageObject(uploadedPath).catch((e) =>
           console.warn(`[from-drive-batch] Failed to delete orphaned storage object ${uploadedPath}:`, e)
         );

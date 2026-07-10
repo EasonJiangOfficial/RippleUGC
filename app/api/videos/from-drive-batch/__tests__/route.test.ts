@@ -344,3 +344,66 @@ describe("POST /api/videos/from-drive-batch — scheduledAt bounds (LOW)", () =>
     expect(postQueueAddMock).toHaveBeenCalledTimes(1);
   });
 });
+
+describe("POST /api/videos/from-drive-batch — storage cleanup vs. persistence (E1)", () => {
+  function okDriveFetch() {
+    const mp4 = fakeMp4(4096);
+    const fetchMock = vi.fn().mockResolvedValue(
+      driveResponse(mp4, { "content-type": "video/mp4", "content-length": String(mp4.length) }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    return fetchMock;
+  }
+
+  it("PRESERVES storage when the BullMQ enqueue fails AFTER the Video + ScheduledPost commit", async () => {
+    okDriveFetch();
+    // The Video + ScheduledPost + publishJobId update all succeed; only the
+    // delayed-job enqueue throws (e.g. Redis down).
+    postQueueAddMock.mockRejectedValueOnce(new Error("redis unavailable"));
+
+    const res = await POST(makeRequest());
+    const json = await res.json();
+
+    // The file surfaces as an error (the enqueue failed) ...
+    expect(res.status).toBe(200);
+    expect(json.results[0].status).toBe("error");
+    // ... but the durable rows WERE committed and the plan cap consumed.
+    expect(videoCreateMock).toHaveBeenCalledTimes(1);
+    expect(scheduledPostCreateMock).toHaveBeenCalledTimes(1);
+    expect(incrementPostUsageMock).toHaveBeenCalledTimes(1);
+    // CRITICAL (E1): the uploaded media is NOT deleted. The committed post points
+    // at it and the (userId, driveFileId) dedupe marker still matches real media,
+    // so a later poll neither strands the post on missing media nor re-imports it.
+    expect(deleteStorageObjectMock).not.toHaveBeenCalled();
+  });
+
+  it("PRESERVES storage when a post-commit reminder step fails (any failure past persistence)", async () => {
+    okDriveFetch();
+    // Enqueue succeeds; the warm-up reminder (a later post-commit step) throws.
+    enqueuePostReminderMock.mockRejectedValueOnce(new Error("reminder queue down"));
+
+    const res = await POST(makeRequest());
+    const json = await res.json();
+
+    expect(json.results[0].status).toBe("error");
+    expect(scheduledPostCreateMock).toHaveBeenCalledTimes(1);
+    // Invariant: durable rows exist ⇒ storage is never deleted.
+    expect(deleteStorageObjectMock).not.toHaveBeenCalled();
+  });
+
+  it("STILL deletes storage when the ScheduledPost create throws (pre-commit failure — unchanged)", async () => {
+    okDriveFetch();
+    // Upload + Video.create succeed; the ScheduledPost create throws → NO durable
+    // post exists, so the orphaned upload MUST be freed exactly as before.
+    scheduledPostCreateMock.mockRejectedValueOnce(new Error("db write failed"));
+
+    const res = await POST(makeRequest());
+    const json = await res.json();
+
+    expect(json.results[0].status).toBe("error");
+    expect(uploadBufferMock).toHaveBeenCalledTimes(1);
+    // Storage freed exactly once; the plan cap was NOT consumed (no durable post).
+    expect(deleteStorageObjectMock).toHaveBeenCalledTimes(1);
+    expect(incrementPostUsageMock).not.toHaveBeenCalled();
+  });
+});

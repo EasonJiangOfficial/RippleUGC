@@ -1459,6 +1459,19 @@ export async function PATCH(req: NextRequest, { params }: Params) {
         { status: 409 },
       );
     }
+    if ("paused" in managed) {
+      // Campaign paused (dailyVideos = 0) — no VA grid to snap onto (E3). Hold the
+      // reschedule with an actionable 409; nothing was written (the snap returned
+      // before the update) and no admin capacity alert is raised. Mirrors the
+      // create path so a paused campaign can never re-enqueue a raw client time.
+      return NextResponse.json(
+        {
+          error: "Campaign is paused — resume it to schedule this post.",
+          reason: "campaign-paused",
+        },
+        { status: 409 },
+      );
+    }
     updated = managed.post;
     effectiveScheduledAt = managed.slot;
   } else {

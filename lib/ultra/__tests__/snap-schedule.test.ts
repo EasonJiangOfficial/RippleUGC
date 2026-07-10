@@ -182,11 +182,14 @@ describe("snapUltraScheduledAt — conflict (409)", () => {
   });
 });
 
-describe("snapUltraScheduledAt — fallback (non-conflict errors keep the request)", () => {
-  it("keeps the requested time when the campaign has no grid (misconfig)", async () => {
-    // Empty roster → buildDayGrids returns no grid for c1 → onBrandApproval
-    // throws a PLAIN Error (not NoQualifyingSlotError). That must fall back to
-    // the requested time, never a 409.
+describe("snapUltraScheduledAt — PAUSED campaign (E3: absent from the VA roster)", () => {
+  // `loadVaRosterCampaignSlots` drops a managed brand campaign when
+  // dailyVideos = 0 (paused), so the campaign is ABSENT from ctx.campaigns. The
+  // OLD behavior let onBrandApproval throw a plain error → `fallback` → the
+  // create routes persisted AND enqueued the RAW creator-chosen time on a paused
+  // campaign (never intended). It must now surface an explicit `paused` HOLD —
+  // never a raw-time slot, never a 409 conflict, never an admin capacity alert.
+  it("returns { paused: true } when the campaign is absent from the roster (empty roster)", async () => {
     loadCtx.mockResolvedValue({
       profile: PROFILE,
       campaigns: [],
@@ -201,24 +204,39 @@ describe("snapUltraScheduledAt — fallback (non-conflict errors keep the reques
       requestedAt,
       now,
     });
-    expect(res).toEqual({ slot: requestedAt });
-  });
-
-  it("does NOT convert a plain misconfig error into a 409 conflict", async () => {
-    loadCtx.mockResolvedValue({
-      profile: PROFILE,
-      campaigns: [],
-      placedTimesUtc: [],
-      lastPostOnAccountUtc: null,
-    });
-    const now = new Date("2026-06-15T15:00:00.000Z");
-    const requestedAt = new Date("2026-06-15T18:30:00.000Z");
-    const res = await snapUltraScheduledAt({
-      campaignId: "c1",
-      creatorUserId: "u1",
-      requestedAt,
-      now,
-    });
+    expect(res).toEqual({ paused: true });
+    // Load-bearing: the raw client time is NEVER returned for a paused campaign,
+    // and it is NOT misreported as a horizon-exhaustion conflict.
+    expect("slot" in res).toBe(false);
     expect("conflict" in res).toBe(false);
   });
+
+  it("detects pause PER-CAMPAIGN: a roster holding OTHER campaigns but not this one still holds", async () => {
+    // The VA also manages an ACTIVE sibling campaign (c-other), but THIS campaign
+    // (c1) is paused → absent. Proves the detection is a per-campaign membership
+    // check, not merely an empty-roster shortcut.
+    loadCtx.mockResolvedValue({
+      profile: PROFILE,
+      campaigns: [{ ...CAMPAIGN_C1, campaignId: "c-other", accountKey: "c-other" }],
+      placedTimesUtc: [],
+      lastPostOnAccountUtc: null,
+    });
+    const now = new Date("2026-06-15T15:00:00.000Z");
+    const requestedAt = new Date("2026-06-15T18:30:00.000Z");
+    const res = await snapUltraScheduledAt({
+      campaignId: "c1",
+      creatorUserId: "u1",
+      requestedAt,
+      now,
+    });
+    expect(res).toEqual({ paused: true });
+  });
 });
+
+// NOTE: the "missing VA / no VaProfile → fallback (requested time kept)" contract
+// that E3 explicitly PRESERVES is covered at the helper level in
+// lib/ultra/__tests__/slot-serialization.adversarial.test.ts ("no-VA creator →
+// fallback"), where the REAL loadUltraSnapContext throws from PRODUCTION code and
+// snapCore's first catch handles it. Forcing that throw from a MOCK here trips
+// vitest v4's test-originated-error guard (the production onBrandApproval throw
+// the old empty-roster tests relied on did not), so the assertion lives there.
