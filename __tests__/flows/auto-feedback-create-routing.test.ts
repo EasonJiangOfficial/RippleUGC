@@ -29,6 +29,15 @@ vi.mock("@/lib/community", () => ({ resolveActingUserId: vi.fn() }));
 vi.mock("@/lib/plan", () => ({
   canCreatePost: async () => ({ allowed: true }),
   incrementPostUsage: async () => {},
+  // POST /api/posts selects the creator's effective-plan fields (route:160-163)
+  // and passes the row to isVaGridManaged + shouldScheduleWarmupAtCreation,
+  // which call the REAL effectivePlan (lib/ultra/snap-schedule.ts:64,
+  // lib/posts/warmup-gate.ts:31). These flows use a plain non-ULTRA creator, so
+  // resolve to the stored plan (defaulting FREE) — never ULTRA — so the row is
+  // "not managed" and the bot-warmup gate is "allowed".
+  EFFECTIVE_PLAN_SELECT: {},
+  effectivePlan: (user: { plan?: string } | null | undefined) =>
+    user?.plan ?? "FREE",
 }));
 vi.mock("@/lib/rate-limit", () => ({ checkRateLimit: async () => ({ allowed: true }) }));
 vi.mock("@/lib/storage", () => ({ getPublicUrl: (p: string) => `https://pub/${p}` }));
@@ -44,6 +53,17 @@ vi.mock("@/lib/prisma", () => {
   const genId = () => `id-${++store.seq}`;
   return {
     prisma: {
+      // POST /api/posts:160 selects the creator's effective-plan fields via
+      // prisma.user.findUnique. A real creator row is returned (non-ULTRA, no
+      // active trial) so the managed-grid + warmup gates resolve to plain.
+      user: {
+        findUnique: vi.fn(async () => ({
+          plan: "FREE",
+          trialEndsAt: null,
+          stripeSubscriptionId: null,
+          trialDecisionMade: true,
+        })),
+      },
       video: {
         findFirst: vi.fn(async ({ where }: any) => {
           const v = store.videos.get(where.id);
