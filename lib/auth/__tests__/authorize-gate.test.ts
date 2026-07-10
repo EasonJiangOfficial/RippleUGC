@@ -114,7 +114,27 @@ describe("passesTwoFactorGate", () => {
 
   it("ignores a tampered rc_device cookie (treated as new device → deny)", async () => {
     const token = await signDeviceToken("dev");
-    const tampered = `${DEVICE_COOKIE}=${token.slice(0, -1)}X`;
+    // Tamper the PAYLOAD segment, never the last character of the SIGNATURE
+    // segment. HS256's signature is 32 raw bytes -> 43 base64url characters;
+    // 42 of those chars carry 252 significant bits and the 43rd carries only
+    // 4 significant bits (+2 don't-care padding bits) — 4 of the 64 base64url
+    // characters decode to the same 4-bit prefix, so the theoretical
+    // collision rate for a fixed substitution char ("X") is ~1/16 (6.25%).
+    // Measured directly against this repo's own jose + secret: 40/500 (8.0%)
+    // and, independently, 30/500 (6.0%) and 2/50 (4.0%) via the actual vitest
+    // harness (self-mutation check) — consistent with each other and with
+    // the ~6.25% theoretical rate, i.e. this is a real, load-INDEPENDENT,
+    // reproducible ~1-in-16 flake, not a timing issue. That fraction of the
+    // time, the "tampered" token still decodes to a byte-identical, VALID
+    // signature and verifyDeviceToken wrongly returns the real deviceId,
+    // which is exactly the intermittent failure this test used to produce.
+    // The header/payload segments have no such ambiguity: jose computes the
+    // HMAC over the literal `header.payload` STRING (not decoded bytes), so
+    // changing any character there changes the signing input and ALWAYS
+    // invalidates the signature. Do not "simplify" this back to slicing the
+    // signature segment.
+    const [h, p, s] = token.split(".");
+    const tampered = `${DEVICE_COOKIE}=${h}.${p.slice(0, -1)}${p.endsWith("A") ? "B" : "A"}.${s}`;
     expect(
       await passesTwoFactorGate("u1", { cookie: tampered, "x-real-ip": "1.2.3.4" }),
     ).toBe(false);
