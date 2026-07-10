@@ -257,6 +257,21 @@ describe("POST validation", () => {
     expect(tx.user.create).toHaveBeenCalledTimes(1);
   });
 
+  it("a 400 short-password validation error NEVER echoes the submitted plaintext", async () => {
+    // The zod min(12) failure is the exact "does a validation issue echo the
+    // received value?" vector. The route serialises only i.message, so the
+    // distinctive plaintext must appear NOWHERE in the 400 body. Safe today —
+    // this locks it so a future switch to echoing i.received/i.input goes red.
+    const SHORT_SECRET = "leak-me-42"; // 10 chars → trips min(12); distinctive
+    const res = await POST(postReq(editorBody({ password: SHORT_SECRET })));
+    expect(res.status).toBe(400);
+    const raw = JSON.stringify(await res.json());
+    expect(raw).not.toContain(SHORT_SECRET);
+    // And it still returns the safe, value-free message.
+    expect(raw).toMatch(/12 characters/i);
+    expectNoWrite();
+  });
+
   it("role OWNER → 400 and role MANAGER → 400 (allowlist is EDITOR/HEAD_EDITOR/VA only)", async () => {
     for (const role of ["OWNER", "MANAGER"]) {
       vi.clearAllMocks();
@@ -564,17 +579,24 @@ describe("DELETE revoke", () => {
     assignCount?: number;
     del?: ReturnType<typeof vi.fn>;
     count?: ReturnType<typeof vi.fn>;
+    userDelete?: ReturnType<typeof vi.fn>;
   }) {
     const del = over.del ?? vi.fn().mockResolvedValue({ id: "seat-1" });
     const count = over.count ?? vi.fn().mockResolvedValue(over.assignCount ?? 0);
+    // The tx client exposes a `user.delete` delegate so a test can PROVE the
+    // route never deletes the User row on a seat revoke. (The old assertion
+    // watched user *create*, which a rogue user.delete would sail right past.)
+    const userDelete = over.userDelete ?? vi.fn().mockResolvedValue({ id: "u-gone" });
     return {
       brandTeamMember: {
         findUnique: vi.fn().mockResolvedValue(over.seat === undefined ? { id: "seat-1", role: "EDITOR" } : over.seat),
         delete: del,
       },
       vaAssignment: { count },
+      user: { delete: userDelete },
       _del: del,
       _count: count,
+      _userDel: userDelete,
     };
   }
 
@@ -608,13 +630,18 @@ describe("DELETE revoke", () => {
     expect(tx._del).not.toHaveBeenCalled();
   });
 
-  it("revoking a CLEAN editor seat → 200, deletes ONLY the seat (User preserved)", async () => {
+  it("revoking a CLEAN editor seat → 200, deletes ONLY the seat (User row NEVER deleted)", async () => {
     const tx = makeDelTx({ seat: { id: "seat-9", role: "EDITOR" }, del: vi.fn().mockResolvedValue({ id: "seat-9" }) });
     wireTx(tx);
     const res = await DELETE(delReq({ userId: "ed-1", brandId: "brand-1" }));
     expect(res.status).toBe(200);
     expect(tx._del).toHaveBeenCalledWith({ where: { id: "seat-9" } });
-    // The route has NO user.delete path — the User row is preserved.
+    // The credential-bearing User row must survive a seat revoke. Assert the tx
+    // user.delete delegate was NEVER invoked — if production ever added a
+    // tx.user.delete(...), THIS assertion (unlike the old user-*create* one)
+    // goes red.
+    expect(tx._userDel).not.toHaveBeenCalled();
+    // Belt-and-suspenders: no top-level user create on this path either.
     expect(userCreateTopLevelMock).not.toHaveBeenCalled();
   });
 
@@ -625,5 +652,53 @@ describe("DELETE revoke", () => {
     expect(res.status).toBe(200);
     expect(tx._count).toHaveBeenCalledWith({ where: { vaUserId: "va-1" } });
     expect(tx._del).toHaveBeenCalledWith({ where: { id: "seat-1" } });
+  });
+
+  // ── F2: this surface must NOT revoke governance seats (MANAGER / OWNER). ────
+  it("revoking a MANAGER seat is REFUSED → 404, seat NOT deleted (governance role protected)", async () => {
+    const tx = makeDelTx({ seat: { id: "seat-mgr", role: "MANAGER" } });
+    wireTx(tx);
+    const res = await DELETE(delReq({ userId: "mgr-1", brandId: "brand-1" }));
+    expect(res.status).toBe(404);
+    // The seat must survive — deleting a delegated manager here bypasses the
+    // owner-only removal route and its self-removal guard.
+    expect(tx._del).not.toHaveBeenCalled();
+    // The VA-assignment guard must not even run for a non-staff seat.
+    expect(tx._count).not.toHaveBeenCalled();
+    // The 404 body is identical to a genuinely-absent seat → no role leak.
+    const body = await res.json();
+    expect(body.error).toBe("Staff seat not found.");
+  });
+
+  it("revoking a delegated OWNER seat is REFUSED → 404, seat NOT deleted", async () => {
+    const tx = makeDelTx({ seat: { id: "seat-own", role: "OWNER" } });
+    wireTx(tx);
+    const res = await DELETE(delReq({ userId: "own-1", brandId: "brand-1" }));
+    expect(res.status).toBe(404);
+    expect(tx._del).not.toHaveBeenCalled();
+    expect(tx._count).not.toHaveBeenCalled();
+  });
+
+  // ── F5: a Serializable/unique write conflict on the delete → 409, not 500. ──
+  it("a P2034 serialization conflict on the seat delete → 409 (not an unhandled 500)", async () => {
+    const del = vi
+      .fn()
+      .mockRejectedValue(Object.assign(new Error("write conflict"), { code: "P2034" }));
+    const tx = makeDelTx({ seat: { id: "seat-1", role: "EDITOR" }, del });
+    wireTx(tx);
+    const res = await DELETE(delReq({ userId: "ed-1", brandId: "brand-1" }));
+    expect(res.status).toBe(409);
+    const body = await res.json();
+    expect(body.error).toMatch(/concurrent|retry/i);
+  });
+
+  it("a P2002 unique race on the seat delete → 409 (not an unhandled 500)", async () => {
+    const del = vi
+      .fn()
+      .mockRejectedValue(Object.assign(new Error("dup"), { code: "P2002" }));
+    const tx = makeDelTx({ seat: { id: "seat-1", role: "EDITOR" }, del });
+    wireTx(tx);
+    const res = await DELETE(delReq({ userId: "ed-1", brandId: "brand-1" }));
+    expect(res.status).toBe(409);
   });
 });

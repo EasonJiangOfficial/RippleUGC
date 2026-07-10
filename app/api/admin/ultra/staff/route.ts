@@ -50,6 +50,14 @@ const STAFF_ROLES = ["EDITOR", "HEAD_EDITOR", "VA"] as const;
 type StaffRole = (typeof STAFF_ROLES)[number];
 
 /**
+ * Membership set for "is this arbitrary string a staff role?" checks — e.g. a
+ * `seat.role` read from the DB (BrandTeamMember.role is a plain String that can
+ * hold OWNER | MANAGER | EDITOR | HEAD_EDITOR | VA). Typed `ReadonlySet<string>`
+ * so `.has(seat.role)` type-checks against a `string` WITHOUT a lossy cast.
+ */
+const STAFF_ROLE_SET: ReadonlySet<string> = new Set(STAFF_ROLES);
+
+/**
  * Canonicalise an email the SAME way lib/email/outbox.ts:57 (normaliseEmail)
  * and the login boundary (lib/auth/credentials.ts) do — trim + lowercase — so
  * a staff email created here resolves to the exact row a later login looks up.
@@ -331,8 +339,24 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
 // GET ?brandId=… — list an org's EDITOR/HEAD_EDITOR/VA seats. NEVER passwordHash.
 // ─────────────────────────────────────────────────────────────────────────────
 export async function GET(req: NextRequest): Promise<NextResponse> {
-  const { error } = await requireAdmin();
+  const { userId: adminUserId, error } = await requireAdmin();
   if (error) return error;
+
+  // Fail-closed read cap (defense in depth). Listing is non-mutating, so this is
+  // deliberately LOOSER than the 20/hour mint cap — 120/minute per admin is
+  // ample for a staff-list UI while still bounding scripted enumeration. Own
+  // key, independent of create/revoke. failClosed → a Redis outage denies.
+  const rl = await checkRateLimit(`admin-staff-list:${adminUserId}`, {
+    maxRequests: 120,
+    windowSec: 60,
+    failClosed: true,
+  });
+  if (!rl.allowed) {
+    return NextResponse.json(
+      { error: "Too many requests — try again shortly." },
+      { status: 429 },
+    );
+  }
 
   const brandId = req.nextUrl.searchParams.get("brandId");
   if (!brandId) {
@@ -340,7 +364,7 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
   }
 
   const seats = await prisma.brandTeamMember.findMany({
-    where: { brandId, role: { in: STAFF_ROLES as unknown as string[] } },
+    where: { brandId, role: { in: [...STAFF_ROLES] } },
     select: {
       userId: true,
       role: true,
@@ -387,8 +411,24 @@ const revokeSchema = z.object({
 });
 
 export async function DELETE(req: NextRequest): Promise<NextResponse> {
-  const { error } = await requireAdmin();
+  const { userId: adminUserId, error } = await requireAdmin();
   if (error) return error;
+
+  // Fail-closed revoke cap (defense in depth). Revocation is destructive, so a
+  // tighter cap than reads — 30/hour per admin, its own key, independent of the
+  // create limiter. failClosed → a Redis outage denies rather than waving
+  // through unbounded seat deletion.
+  const rl = await checkRateLimit(`admin-staff-revoke:${adminUserId}`, {
+    maxRequests: 30,
+    windowSec: 3600,
+    failClosed: true,
+  });
+  if (!rl.allowed) {
+    return NextResponse.json(
+      { error: "Too many revoke attempts — try again later." },
+      { status: 429 },
+    );
+  }
 
   let body: unknown;
   try {
@@ -415,6 +455,19 @@ export async function DELETE(req: NextRequest): Promise<NextResponse> {
         });
         if (!seat) throw new StaffError(404, "Staff seat not found.");
 
+        // This surface revokes IN-HOUSE PRODUCTION staff ONLY (editors + VAs).
+        // A MANAGER or delegated-OWNER seat is a governance role that belongs to
+        // the owner-only removal route (app/api/brand/team/[id]) — silently
+        // deleting one here would strip an org of a delegated manager with no
+        // audit trail and no self-removal guard. Treat a non-staff seat as if no
+        // staff seat exists: the SAME 404 body as a genuinely-absent seat, so
+        // the response reveals nothing about which privileged role the user
+        // actually holds (a 409 "cannot revoke a manager here" would confirm the
+        // seat exists — an enumeration leak this route must not create).
+        if (!STAFF_ROLE_SET.has(seat.role)) {
+          throw new StaffError(404, "Staff seat not found.");
+        }
+
         // A VA with live assignments must not be revoked out from under the
         // creators they manage — read the count INSIDE the tx so a concurrent
         // assignment can't slip past. The admin reassigns those creators first.
@@ -440,6 +493,16 @@ export async function DELETE(req: NextRequest): Promise<NextResponse> {
   } catch (e) {
     if (e instanceof StaffError) {
       return NextResponse.json({ error: e.message }, { status: e.status });
+    }
+    // A Serializable write-conflict (P2034) or unique race (P2002) on a
+    // concurrent revoke is retryable contention, not a server fault — map it to
+    // 409 exactly like POST (same isRetryableWrite helper), never an unhandled
+    // 500.
+    if (isRetryableWrite(e)) {
+      return NextResponse.json(
+        { error: "This seat is being modified concurrently — please retry." },
+        { status: 409 },
+      );
     }
     throw e;
   }
