@@ -33,6 +33,9 @@ const {
       // loads the destination campaign by id to decide whether to re-hold.
       findUnique: vi.fn(),
     },
+    // D1: the reschedule/campaign-move path loads the creator's effective plan
+    // to decide VA-grid-managed snapping.
+    user: { findUnique: vi.fn() },
     connectedAccount: { findMany: vi.fn() },
     postTarget: { findMany: vi.fn() },
   },
@@ -55,7 +58,13 @@ vi.mock("@/lib/storage", () => ({
   deleteStorageObject: vi.fn(),
   getPublicUrl: vi.fn(),
 }));
-vi.mock("@/lib/plan", () => ({ canCreatePost: vi.fn() }));
+vi.mock("@/lib/plan", () => ({ canCreatePost: vi.fn(), EFFECTIVE_PLAN_SELECT: {} }));
+// D1: this suite is about archived-campaign scoping, not VA-grid snapping — keep
+// the row NON-managed so the reassignment behaves exactly as before.
+vi.mock("@/lib/ultra/snap-schedule", () => ({
+  isVaGridManaged: vi.fn(() => false),
+  rescheduleManagedUltraPost: vi.fn(),
+}));
 
 import { PATCH } from "@/app/api/posts/[id]/route";
 
@@ -123,6 +132,9 @@ beforeEach(() => {
       brand: null,
     }),
   );
+
+  // Non-ULTRA creator → isVaGridManaged short-circuits to false regardless.
+  prismaMock.user.findUnique.mockResolvedValue({ id: USER_ID, plan: "FREE" });
 
   prismaMock.scheduledPost.update.mockResolvedValue({
     id: POST_ID,
