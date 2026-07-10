@@ -355,6 +355,8 @@ export default function CreatePostPage() {
     DEFAULT_INSTAGRAM_SETTINGS,
   );
   const [driveSaving, setDriveSaving] = useState(false);
+  // In-flight guard for the non-Ultra "Clear READY subfolder" escape hatch.
+  const [clearingReady, setClearingReady] = useState(false);
   const [showInstructions, setShowInstructions] = useState(false);
   // Resolved client-side (in an effect) to avoid an SSR/client hydration
   // mismatch — this is the timezone the custom/start times will be saved in.
@@ -807,6 +809,33 @@ export default function CreatePostPage() {
     }
   };
 
+  // Clear a legacy READY subfolder for a non-Ultra folder. A stale READY
+  // silently narrows imports (resolveDriveImportFolderId returns
+  // `readyFolderId ?? folderId` for non-Ultra), so this is the escape hatch:
+  // persist an explicit null and drop the editable buffer so a later save
+  // cannot re-add it. The PATCH loop writes `readyFolderId: null` because it
+  // includes every field that is not `undefined`.
+  const handleClearReadyFolder = async () => {
+    if (!driveCampaignId || !driveWatch) return;
+    setClearingReady(true);
+    try {
+      const res = await fetch(`/api/campaigns/${driveCampaignId}/drive-watch`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ readyFolderId: null }),
+      });
+      if (!res.ok) throw new Error("Failed to clear");
+      const updated = (await res.json()) as DriveWatchConfig;
+      setDriveWatch(updated);
+      setReadyFolderInput("");
+      toast.success("READY subfolder cleared. Importing from the linked folder.");
+    } catch {
+      toast.error("Failed to clear the READY subfolder.");
+    } finally {
+      setClearingReady(false);
+    }
+  };
+
   const handleUpdateCustomTime = (index: number, value: string) => {
     const next = [...customTimes];
     next[index] = value;
@@ -1080,12 +1109,13 @@ export default function CreatePostPage() {
                         </div>
                       )}
 
-                      {/* READY subfolder narrows importing to a subfolder of
-                          the folder linked above. Hidden behind a compact
-                          summary once a folder is connected, but forced open
-                          (with a paused-imports warning) when an Ultra folder
-                          has no READY subfolder set and fails closed. Keyed by
-                          campaign so the reveal resets when switching folders. */}
+                      {/* READY subfolder is offered to Ultra only (no non-Ultra
+                          use case). Ultra: collapsed summary + Change when set,
+                          or a forced input + paused-imports warning when unset
+                          (fail-closed). Non-Ultra: nothing, unless a legacy
+                          value exists, in which case a read-only line + Clear
+                          escape hatch. Keyed by campaign so the reveal resets
+                          when switching folders. */}
                       <DriveReadyFolderField
                         key={driveCampaignId}
                         isUltra={isUltra}
@@ -1093,6 +1123,8 @@ export default function CreatePostPage() {
                         readyFolderName={driveWatch?.readyFolderName ?? null}
                         value={readyFolderInput}
                         onChange={setReadyFolderInput}
+                        onClear={handleClearReadyFolder}
+                        clearing={clearingReady}
                       />
                     </div>
                   )}

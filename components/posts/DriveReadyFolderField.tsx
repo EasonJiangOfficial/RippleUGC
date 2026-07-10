@@ -6,37 +6,49 @@ import { AlertTriangle } from "lucide-react";
 /**
  * READY-subfolder field for the Drive Auto-Post card (app/posts/create).
  *
- * The linked Drive folder is imported as-is by default. Pointing READY at a
- * subfolder narrows importing to just that subfolder, leaving the linked
- * folder free to hold works in progress. This field is that opt-in.
+ * A READY subfolder narrows importing to a subfolder of the folder already
+ * linked above, leaving the linked folder free to hold works in progress.
  *
- * Visibility rules (a bare input under an already-linked folder confused
- * owners, so it is hidden once a folder is connected):
- *   1. Not connected: this component is not rendered (the caller handles it).
- *   2. Connected + READY set: a compact read-only summary; "Change" reveals
- *      the pre-filled input.
- *   3. Connected + READY unset + NOT Ultra: a quiet line, "Set a READY
- *      subfolder" reveals the input. Blank is a valid, working state.
- *   4. Connected + READY unset + IS Ultra: the input is forced open and can
- *      never be collapsed, with a paused-imports warning. Ultra fails closed:
- *      the linked folder is the raw inbox the importer must never touch, so
- *      with no READY subfolder set there is nothing safe to import.
+ * The field is only meaningful for Ultra (managed) creators, so it is offered
+ * ONLY to them. Rendering rules (this component is caller-gated: the page
+ * mounts it only in the connected branch):
+ *
+ *   NON-ULTRA
+ *     A. No READY subfolder set (the normal case): render nothing. There is no
+ *        non-Ultra use case for a READY subfolder.
+ *     B. A READY subfolder is already set (legacy — the field used to be shown
+ *        to everyone): a read-only summary plus a "Clear" escape hatch. No edit
+ *        input. Rationale: resolveDriveImportFolderId returns
+ *        `readyFolderId ?? folderId` for non-Ultra, so a stale READY silently
+ *        narrows imports. Hiding it outright would leave such a user "Watching"
+ *        with nothing importing and no way to discover or undo it; Clear is the
+ *        minimum escape hatch. onClear persists `readyFolderId: null`.
+ *
+ *   ULTRA
+ *     - READY set: a compact summary; "Change" reveals the pre-filled input.
+ *     - READY unset: the input is forced open and can never be collapsed, with
+ *       a paused-imports warning. Ultra fails closed
+ *       (lib/drive/va-working-hours.ts): the linked folder is the raw inbox the
+ *       importer must never touch, so with no READY subfolder there is nothing
+ *       safe to import.
  *
  * Owner copy rules: no em/en dashes, and do not name the Ultra plan in the
- * non-Ultra copy.
+ * non-Ultra (Clear) copy.
  */
 
-export const READY_FIELD_LABEL_COPY =
-  "READY subfolder of the folder above (optional)";
+export const READY_FIELD_LABEL_COPY = "READY subfolder of the folder above";
 
 export const READY_FIELD_HELPER_COPY =
-  "Imports only from this subfolder of the folder you linked above. Leave blank to import everything from that folder.";
-
-export const READY_UNSET_HINT_COPY = "Importing from the folder above.";
+  "Imports pull only from this subfolder of the folder you linked above.";
 
 export const READY_SET_REVEAL_COPY = "Change";
 
-export const READY_UNSET_REVEAL_COPY = "Set a READY subfolder";
+export const READY_CLEAR_COPY = "Clear";
+
+export const READY_LEGACY_SUMMARY_PREFIX = "Only importing from subfolder:";
+
+export const READY_CLEAR_HELPER_COPY =
+  "This folder only imports from a READY subfolder set earlier. Clear it to import everything from the folder above again.";
 
 /**
  * Ultra-only, shown when no READY subfolder is set. May explain that imports
@@ -52,10 +64,14 @@ interface DriveReadyFolderFieldProps {
   readyFolderId: string | null;
   /** Persisted READY subfolder display name, if the save flow captured one. */
   readyFolderName: string | null;
-  /** Editable buffer value (a Drive folder link or a bare folder id). */
+  /** Editable buffer value (a Drive folder link or a bare folder id). Ultra only. */
   value: string;
-  /** Update the editable buffer. */
+  /** Update the editable buffer (Ultra input). */
   onChange: (value: string) => void;
+  /** Persist `readyFolderId: null` (non-Ultra legacy escape hatch). */
+  onClear: () => void;
+  /** Disables the Clear control while the clearing PATCH is in flight. */
+  clearing?: boolean;
 }
 
 function truncateFolderId(id: string): string {
@@ -68,21 +84,53 @@ export function DriveReadyFolderField({
   readyFolderName,
   value,
   onChange,
+  onClear,
+  clearing = false,
 }: DriveReadyFolderFieldProps) {
   const [showInput, setShowInput] = useState(false);
 
   const readyIsSet = readyFolderId !== null && readyFolderId.length > 0;
-  // Ultra with no READY subfolder fails closed (imports paused). The input
-  // must stay visible in that state and can never be collapsed away.
-  const forced = isUltra && !readyIsSet;
-  const inputVisible = forced || showInput;
-
   const summary =
     readyFolderName && readyFolderName.length > 0
       ? readyFolderName
       : readyFolderId
         ? truncateFolderId(readyFolderId)
         : "";
+
+  // ── Non-Ultra ──────────────────────────────────────────────────────────────
+  if (!isUltra) {
+    // Case A: nothing set, no non-Ultra use case — do not render the field.
+    if (!readyIsSet) return null;
+
+    // Case B: legacy value present — read-only summary + Clear escape hatch.
+    return (
+      <div className="space-y-1.5" data-testid="drive-ready-folder-field">
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-xs text-themed-dim truncate">
+            {READY_LEGACY_SUMMARY_PREFIX}{" "}
+            <span className="font-medium text-themed-muted">{summary}</span>
+          </span>
+          <button
+            type="button"
+            onClick={onClear}
+            disabled={clearing}
+            className="flex-shrink-0 text-[11px] font-medium text-blue-500 hover:text-blue-400 transition-colors disabled:opacity-50"
+          >
+            {READY_CLEAR_COPY}
+          </button>
+        </div>
+        <span className="block text-[11px] text-themed-dim">
+          {READY_CLEAR_HELPER_COPY}
+        </span>
+      </div>
+    );
+  }
+
+  // ── Ultra ────────────────────────────────────────────────────────────────────
+  // No READY subfolder ⇒ imports paused (fail-closed). The input must stay
+  // visible in that state and can never be collapsed away.
+  const forced = !readyIsSet;
+  const inputVisible = forced || showInput;
 
   return (
     <div className="space-y-2" data-testid="drive-ready-folder-field">
@@ -108,19 +156,6 @@ export function DriveReadyFolderField({
             className="flex-shrink-0 text-[11px] font-medium text-blue-500 hover:text-blue-400 transition-colors"
           >
             {READY_SET_REVEAL_COPY}
-          </button>
-        </div>
-      )}
-
-      {!inputVisible && !readyIsSet && (
-        <div className="flex items-center justify-between gap-2">
-          <span className="text-xs text-themed-dim">{READY_UNSET_HINT_COPY}</span>
-          <button
-            type="button"
-            onClick={() => setShowInput(true)}
-            className="flex-shrink-0 text-[11px] font-medium text-blue-500 hover:text-blue-400 transition-colors"
-          >
-            {READY_UNSET_REVEAL_COPY}
           </button>
         </div>
       )}

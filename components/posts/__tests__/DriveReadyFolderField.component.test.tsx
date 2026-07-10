@@ -6,112 +6,159 @@ import {
   DriveReadyFolderField,
   READY_FIELD_LABEL_COPY,
   READY_ULTRA_PAUSED_COPY,
-  READY_UNSET_REVEAL_COPY,
   READY_SET_REVEAL_COPY,
+  READY_CLEAR_COPY,
+  READY_LEGACY_SUMMARY_PREFIX,
 } from "../DriveReadyFolderField";
 
+const READY_ID = "1AbCdEfGhIjKlMnOpQrStUvWxYz012345";
+
 /**
- * The four states the field must render (app/posts/create Drive card):
- *   1. Not connected: field not rendered (caller-gated) — verified indirectly
- *      via states 2-4, which are the only ones this component draws.
- *   2. Connected + READY set: compact summary, no bare input until "Change".
- *   3. Connected + READY unset + NOT Ultra: quiet line, no bare input until
- *      "Set a READY subfolder".
- *   4. Connected + READY unset + IS Ultra: input forced open + paused warning.
+ * Spec (owner: "dont show ready folder to non ultra users"):
+ *   1. NON-Ultra + no READY  ⇒ the field is not rendered at all.
+ *   2. NON-Ultra + READY set ⇒ read-only summary + Clear, NO text input.
+ *   3. Ultra + no READY      ⇒ input forced visible + paused warning (LOAD-BEARING).
+ *   4. Ultra + READY set     ⇒ collapsed summary; Change reveals the input.
+ *   5. Not connected         ⇒ caller-gated (the page mounts this component
+ *      only in the connected branch; the not-connected branch shows the Connect
+ *      button, unchanged). Represented here by the Ultra-unset render, which is
+ *      the "input shown" state the caller mounts.
  */
 
+const noop = () => {};
+
 describe("DriveReadyFolderField", () => {
-  // ── State 2: connected + READY already set ────────────────────────────────
-  describe("READY already set (state 2)", () => {
-    it("shows a read-only summary and NO bare input until Change is clicked", async () => {
-      render(
-        <DriveReadyFolderField
-          isUltra={false}
-          readyFolderId="1AbCdEfGhIjKlMnOpQrStUvWxYz012345"
-          readyFolderName={null}
-          value="1AbCdEfGhIjKlMnOpQrStUvWxYz012345"
-          onChange={() => {}}
-        />,
-      );
-
-      // Compact summary line is present, truncated id shown.
-      expect(screen.getByText(/READY subfolder:/i)).toBeInTheDocument();
-      expect(screen.getByText(/1AbCdEfGhIjKlMnO\.\.\./)).toBeInTheDocument();
-      // No bare input rendered while collapsed.
-      expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
-      // No paused warning for a non-Ultra, READY-set folder.
-      expect(screen.queryByRole("alert")).not.toBeInTheDocument();
-
-      // Reveal it.
-      await userEvent.click(
-        screen.getByRole("button", { name: READY_SET_REVEAL_COPY }),
-      );
-      const input = screen.getByRole("textbox");
-      expect(input).toBeInTheDocument();
-      // Pre-filled with the current value.
-      expect(input).toHaveValue("1AbCdEfGhIjKlMnOpQrStUvWxYz012345");
-      expect(screen.getByText(READY_FIELD_LABEL_COPY)).toBeInTheDocument();
-    });
-
-    it("prefers the saved folder NAME over the id in the summary", () => {
-      render(
-        <DriveReadyFolderField
-          isUltra={false}
-          readyFolderId="1AbCdEfGhIjKlMnOpQrStUvWxYz012345"
-          readyFolderName="Ready to post"
-          value="1AbCdEfGhIjKlMnOpQrStUvWxYz012345"
-          onChange={() => {}}
-        />,
-      );
-      expect(screen.getByText("Ready to post")).toBeInTheDocument();
-      expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
-    });
-  });
-
-  // ── State 3: connected + READY unset + NOT Ultra ──────────────────────────
-  describe("READY unset, not Ultra (state 3)", () => {
-    it("shows a quiet line and NO bare input until Set a READY subfolder is clicked", async () => {
-      render(
-        <DriveReadyFolderField
-          isUltra={false}
-          readyFolderId={null}
-          readyFolderName={null}
-          value=""
-          onChange={() => {}}
-        />,
-      );
-
-      // Quiet line pointing at the linked folder; no forced warning; no input.
-      expect(screen.getByText(/Importing from the folder above/i)).toBeInTheDocument();
-      expect(screen.queryByRole("alert")).not.toBeInTheDocument();
-      expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
-
-      // Reveal the (optional) input.
-      await userEvent.click(
-        screen.getByRole("button", { name: READY_UNSET_REVEAL_COPY }),
-      );
-      expect(screen.getByRole("textbox")).toBeInTheDocument();
-      expect(screen.getByText(READY_FIELD_LABEL_COPY)).toBeInTheDocument();
-      // Still no paused warning: blank is a valid working state here.
-      expect(screen.queryByRole("alert")).not.toBeInTheDocument();
-    });
-
-    it("never names the Ultra plan in the non-Ultra copy", () => {
+  // ── State 1: non-Ultra + no READY → absent ────────────────────────────────
+  describe("non-Ultra, no READY (state 1)", () => {
+    it("renders NOTHING — no field, no input, no reveal, no summary", () => {
       const { container } = render(
         <DriveReadyFolderField
           isUltra={false}
           readyFolderId={null}
           readyFolderName={null}
           value=""
-          onChange={() => {}}
+          onChange={noop}
+          onClear={noop}
+        />,
+      );
+      expect(container).toBeEmptyDOMElement();
+      expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
+      expect(screen.queryByRole("button")).not.toBeInTheDocument();
+      expect(
+        screen.queryByTestId("drive-ready-folder-field"),
+      ).not.toBeInTheDocument();
+    });
+
+    it("still renders nothing when the buffer value is non-empty but nothing is persisted", () => {
+      // The editable buffer is Ultra-only; a non-Ultra user with no saved READY
+      // must never surface the field regardless of transient buffer state.
+      const { container } = render(
+        <DriveReadyFolderField
+          isUltra={false}
+          readyFolderId={null}
+          readyFolderName={null}
+          value="https://drive.google.com/drive/folders/xyz"
+          onChange={noop}
+          onClear={noop}
+        />,
+      );
+      expect(container).toBeEmptyDOMElement();
+    });
+  });
+
+  // ── State 2: non-Ultra + READY set → read-only + Clear ─────────────────────
+  describe("non-Ultra, legacy READY set (state 2)", () => {
+    it("shows a read-only summary + Clear and NO text input", () => {
+      render(
+        <DriveReadyFolderField
+          isUltra={false}
+          readyFolderId={READY_ID}
+          readyFolderName={null}
+          value={READY_ID}
+          onChange={noop}
+          onClear={noop}
+        />,
+      );
+      // Read-only summary with truncated id.
+      expect(
+        screen.getByText(
+          new RegExp(READY_LEGACY_SUMMARY_PREFIX.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")),
+        ),
+      ).toBeInTheDocument();
+      expect(screen.getByText(/1AbCdEfGhIjKlMnO\.\.\./)).toBeInTheDocument();
+      // Clear escape hatch present.
+      expect(
+        screen.getByRole("button", { name: READY_CLEAR_COPY }),
+      ).toBeInTheDocument();
+      // NO edit input, NO Change, NO paused warning.
+      expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
+      expect(
+        screen.queryByRole("button", { name: READY_SET_REVEAL_COPY }),
+      ).not.toBeInTheDocument();
+      expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    });
+
+    it("calls onClear when Clear is clicked, and disables it while clearing", async () => {
+      const onClear = vi.fn();
+      const { rerender } = render(
+        <DriveReadyFolderField
+          isUltra={false}
+          readyFolderId={READY_ID}
+          readyFolderName={null}
+          value={READY_ID}
+          onChange={noop}
+          onClear={onClear}
+        />,
+      );
+      await userEvent.click(screen.getByRole("button", { name: READY_CLEAR_COPY }));
+      expect(onClear).toHaveBeenCalledTimes(1);
+
+      rerender(
+        <DriveReadyFolderField
+          isUltra={false}
+          readyFolderId={READY_ID}
+          readyFolderName={null}
+          value={READY_ID}
+          onChange={noop}
+          onClear={onClear}
+          clearing={true}
+        />,
+      );
+      expect(screen.getByRole("button", { name: READY_CLEAR_COPY })).toBeDisabled();
+    });
+
+    it("prefers the saved folder NAME over the id in the summary", () => {
+      render(
+        <DriveReadyFolderField
+          isUltra={false}
+          readyFolderId={READY_ID}
+          readyFolderName="Ready to post"
+          value={READY_ID}
+          onChange={noop}
+          onClear={noop}
+        />,
+      );
+      expect(screen.getByText("Ready to post")).toBeInTheDocument();
+      expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
+    });
+
+    it("never names the Ultra plan in the non-Ultra copy", () => {
+      const { container } = render(
+        <DriveReadyFolderField
+          isUltra={false}
+          readyFolderId={READY_ID}
+          readyFolderName={null}
+          value={READY_ID}
+          onChange={noop}
+          onClear={noop}
         />,
       );
       expect(container.textContent?.toLowerCase()).not.toContain("ultra");
     });
   });
 
-  // ── State 4: connected + READY unset + IS Ultra (LOAD-BEARING) ─────────────
-  describe("READY unset, IS Ultra — fail closed (state 4)", () => {
+  // ── State 3: Ultra + no READY → forced input + warning (LOAD-BEARING) ──────
+  describe("Ultra, no READY — fail closed (state 3, LOAD-BEARING)", () => {
     it("forces the input visible AND renders the paused-imports warning", () => {
       render(
         <DriveReadyFolderField
@@ -119,49 +166,28 @@ describe("DriveReadyFolderField", () => {
           readyFolderId={null}
           readyFolderName={null}
           value=""
-          onChange={() => {}}
+          onChange={noop}
+          onClear={noop}
         />,
       );
-
-      // The input is un-collapsed with no reveal click required.
-      const input = screen.getByRole("textbox");
-      expect(input).toBeInTheDocument();
+      // Input un-collapsed with no reveal click required.
+      expect(screen.getByRole("textbox")).toBeInTheDocument();
       expect(screen.getByText(READY_FIELD_LABEL_COPY)).toBeInTheDocument();
-
-      // The paused-imports warning renders.
+      // Paused-imports warning renders.
       const alert = screen.getByRole("alert");
       expect(alert).toBeInTheDocument();
       expect(alert).toHaveTextContent(READY_ULTRA_PAUSED_COPY);
       expect(alert.textContent?.toLowerCase()).toContain("paused");
-
-      // There is NO reveal control to collapse it away.
-      expect(
-        screen.queryByRole("button", { name: READY_UNSET_REVEAL_COPY }),
-      ).not.toBeInTheDocument();
+      // Cannot be collapsed: no reveal control, no Clear.
       expect(
         screen.queryByRole("button", { name: READY_SET_REVEAL_COPY }),
       ).not.toBeInTheDocument();
-    });
-
-    it("does NOT force the input once the Ultra folder has a READY subfolder set", () => {
-      render(
-        <DriveReadyFolderField
-          isUltra={true}
-          readyFolderId="1AbCdEfGhIjKlMnOpQrStUvWxYz012345"
-          readyFolderName={null}
-          value="1AbCdEfGhIjKlMnOpQrStUvWxYz012345"
-          onChange={() => {}}
-        />,
-      );
-      // Back to the compact summary (state 2) — no warning, no bare input.
-      expect(screen.queryByRole("alert")).not.toBeInTheDocument();
-      expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
       expect(
-        screen.getByRole("button", { name: READY_SET_REVEAL_COPY }),
-      ).toBeInTheDocument();
+        screen.queryByRole("button", { name: READY_CLEAR_COPY }),
+      ).not.toBeInTheDocument();
     });
 
-    it("wires the input to onChange", async () => {
+    it("wires the forced input to onChange", async () => {
       const onChange = vi.fn();
       render(
         <DriveReadyFolderField
@@ -170,10 +196,61 @@ describe("DriveReadyFolderField", () => {
           readyFolderName={null}
           value=""
           onChange={onChange}
+          onClear={noop}
         />,
       );
       await userEvent.type(screen.getByRole("textbox"), "x");
       expect(onChange).toHaveBeenCalledWith("x");
+    });
+  });
+
+  // ── State 4: Ultra + READY set → collapsed summary + Change ────────────────
+  describe("Ultra, READY set (state 4)", () => {
+    it("shows a collapsed summary and NO input until Change is clicked", async () => {
+      render(
+        <DriveReadyFolderField
+          isUltra={true}
+          readyFolderId={READY_ID}
+          readyFolderName={null}
+          value={READY_ID}
+          onChange={noop}
+          onClear={noop}
+        />,
+      );
+      // Collapsed summary; no warning; no bare input.
+      expect(screen.getByText(/READY subfolder:/i)).toBeInTheDocument();
+      expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+      expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
+      // No Clear for Ultra (Change edits instead).
+      expect(
+        screen.queryByRole("button", { name: READY_CLEAR_COPY }),
+      ).not.toBeInTheDocument();
+
+      // Change reveals the pre-filled input.
+      await userEvent.click(
+        screen.getByRole("button", { name: READY_SET_REVEAL_COPY }),
+      );
+      const input = screen.getByRole("textbox");
+      expect(input).toBeInTheDocument();
+      expect(input).toHaveValue(READY_ID);
+      expect(screen.getByText(READY_FIELD_LABEL_COPY)).toBeInTheDocument();
+    });
+  });
+
+  // ── State 5: caller-gated "input shown" (Ultra-unset is what the caller mounts) ──
+  describe("caller-gated input-shown state (state 5)", () => {
+    it("shows the input in the Ultra-unset state the connected caller mounts", () => {
+      render(
+        <DriveReadyFolderField
+          isUltra={true}
+          readyFolderId={null}
+          readyFolderName={null}
+          value=""
+          onChange={noop}
+          onClear={noop}
+        />,
+      );
+      expect(screen.getByRole("textbox")).toBeInTheDocument();
     });
   });
 });
