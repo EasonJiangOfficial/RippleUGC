@@ -7,7 +7,7 @@
  *   - voice choices distributed across the pool of voices (not always "hype")
  *   - custom comments mergeable without corrupting defaults
  */
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi, afterEach } from "vitest";
 import {
   DEFAULT_COMMENTS,
   getCommentPool,
@@ -15,6 +15,20 @@ import {
   pickCommentForAccount,
   getAccountVoice,
 } from "../comments";
+
+/**
+ * Drives `Math.random()` to land exactly on `index` out of `poolLength`
+ * entries, i.e. makes `Math.floor(Math.random() * poolLength) === index`.
+ * Using the midpoint `(index + 0.5) / poolLength` (rather than `index /
+ * poolLength`) is deliberate: the naive division/re-multiplication round
+ * trip is NOT exact in IEEE-754 for every (index, poolLength) pair — e.g.
+ * for poolLength=121, index=31, `31/121` re-multiplied by 121 floors back
+ * to 30, one below the target. The midpoint keeps the product safely away
+ * from the floor boundary regardless of rounding direction.
+ */
+function randomAt(index: number, poolLength: number): number {
+  return (index + 0.5) / poolLength;
+}
 
 describe("DEFAULT_COMMENTS pool", () => {
   it("contains at least 100 comments (was 9 before hardening)", () => {
@@ -35,20 +49,63 @@ describe("DEFAULT_COMMENTS pool", () => {
 });
 
 describe("pickRandomComment", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
   it("returns an entry from the default pool when no custom provided", () => {
+    // Safe by construction, not by luck: with no custom comments the pool
+    // IS DEFAULT_COMMENTS, so every valid index (0..length-1) is a member —
+    // this holds for whatever real Math.random() returns, no stubbing needed.
     for (let i = 0; i < 20; i++) {
       const c = pickRandomComment();
       expect(DEFAULT_COMMENTS).toContain(c);
     }
   });
 
-  it("can return a custom comment when provided", () => {
+  it("selects DEFAULT_COMMENTS[0] when the RNG lands on index 0 (no custom)", () => {
+    vi.spyOn(Math, "random").mockReturnValue(
+      randomAt(0, DEFAULT_COMMENTS.length),
+    );
+    expect(pickRandomComment()).toBe(DEFAULT_COMMENTS[0]);
+  });
+
+  it("selects the last default entry when the RNG lands on the top index (no custom)", () => {
+    const n = DEFAULT_COMMENTS.length;
+    vi.spyOn(Math, "random").mockReturnValue(randomAt(n - 1, n));
+    expect(pickRandomComment()).toBe(DEFAULT_COMMENTS[n - 1]);
+  });
+
+  it("deterministically returns the custom comment when the RNG lands on its index", () => {
+    // Replaces a 500-draw sampling loop (`expected 12 to be 3`-class flake:
+    // with pool.length=121, a single custom entry is missed by all 500 draws
+    // with probability (120/121)^500 ≈ 1.577% — a merge-blocking-gate flake
+    // waiting to happen). The custom entry is appended LAST by
+    // `pickRandomComment`'s own pool construction, so its index is always
+    // `pool.length - 1` — drive the RNG there directly instead of hoping
+    // enough draws land on it.
     const custom = ["my-unique-custom-XYZ-123"];
-    const picks = new Set<string>();
-    for (let i = 0; i < 500; i++) {
-      picks.add(pickRandomComment(custom));
+    const poolLength = DEFAULT_COMMENTS.length + custom.length;
+    vi.spyOn(Math, "random").mockReturnValue(
+      randomAt(poolLength - 1, poolLength),
+    );
+    expect(pickRandomComment(custom)).toBe("my-unique-custom-XYZ-123");
+  });
+
+  it("draws from exactly [...DEFAULT_COMMENTS, ...custom] — every index is reachable by construction", () => {
+    // Proves the contract the old sampling test was groping at (reachability
+    // of the whole merged pool) by exhaustive index arithmetic instead of
+    // statistical sampling: for every possible Math.random() output bucket,
+    // the corresponding pool entry (default OR custom) comes back exactly.
+    const custom = ["extra-alpha", "extra-beta"];
+    const pool = [...DEFAULT_COMMENTS, ...custom];
+    expect(pool.length).toBe(DEFAULT_COMMENTS.length + custom.length);
+
+    const spy = vi.spyOn(Math, "random");
+    for (let index = 0; index < pool.length; index++) {
+      spy.mockReturnValue(randomAt(index, pool.length));
+      expect(pickRandomComment(custom)).toBe(pool[index]);
     }
-    expect(picks.has("my-unique-custom-XYZ-123")).toBe(true);
   });
 });
 
