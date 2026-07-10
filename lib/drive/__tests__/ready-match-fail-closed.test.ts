@@ -399,6 +399,7 @@ describe("fail-closed holds — no attach, no overwrite, hold + alert", () => {
 describe("non-Ultra folder resolution", () => {
   const folder = {
     folderId: "legacy-main",
+    rawFolderId: null,
     readyFolderId: "ready-1",
   };
   it("non-Ultra imports from a configured READY folder (opt-in two-folder flow)", () => {

@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState, useRef } from "react";
+import { useCallback, useEffect, useLayoutEffect, useState, useRef } from "react";
 import { useSearchParams } from "next/navigation";
 import { GlassCard } from "@/components/ui/GlassCard";
 import { Button } from "@/components/ui/Button";
@@ -105,6 +105,43 @@ export function AccountsContent() {
   // + the hard-cap timeout know a connect is still pending so they only
   // act when no completion signal has arrived yet.
   const oauthPendingRef = useRef(false);
+  // Flips false on unmount. `runConnectPolling`'s phase-1/phase-2 loops
+  // check this immediately after every `await` and bail out rather than
+  // keep sleeping + fetching + calling setState on a component the user
+  // has already navigated away from (mirrors the `mountedRef` idiom in
+  // lib/hooks/useExampleVideoPolling.ts / components/alerts/useUnreadAlerts.ts).
+  // This is a belt, not the only thing holding the trousers: the
+  // AbortController below is what actually stops in-flight network work;
+  // this flag stops the JS driving further loop iterations / setState.
+  //
+  // Deliberately `useLayoutEffect`, NOT `useEffect`, here: a passive effect's
+  // cleanup is scheduled through React's Scheduler and is NOT guaranteed to
+  // run synchronously with unmount (confirmed empirically — under real CPU
+  // contention, e.g. a full 13k-test vitest run, several already-in-flight
+  // 15ms poll ticks fired fetch() before a useEffect-based flag flipped,
+  // because the passive-effect flush lagged the unmount by more than one
+  // tick). A layout effect's cleanup runs synchronously during React's
+  // commit phase, so the flag is guaranteed false before `unmount()` (or
+  // the next paint) returns, closing that window.
+  const isMountedRef = useRef(true);
+  // Created in the SAME effect that owns isMountedRef, so both flip in the
+  // same synchronous tick on unmount. `runConnectPolling` threads this
+  // signal into every `fetchAccounts()` call it makes, so an in-flight
+  // request is actually cancelled on unmount rather than merely gated by a
+  // boolean check after the fact — a boolean guard can stop the JS from
+  // acting on a response, but it can't stop the browser from continuing to
+  // process (and eventually resolve) a network request that was already
+  // dispatched before the check ran.
+  const abortControllerRef = useRef<AbortController | null>(null);
+  useLayoutEffect(() => {
+    isMountedRef.current = true;
+    const controller = new AbortController();
+    abortControllerRef.current = controller;
+    return () => {
+      isMountedRef.current = false;
+      controller.abort();
+    };
+  }, []);
 
   // Track every timer the connect flow spawns so we can clear them on
   // unmount + once polling concludes — otherwise the popup-closed interval
@@ -345,19 +382,31 @@ export function AccountsContent() {
   }, []);
 
   // Returns the fresh accounts list so the post-connect polling loop can
-  // inspect it without waiting on a React state flush.
-  const fetchAccounts = async (): Promise<ConnectedAccount[]> => {
+  // inspect it without waiting on a React state flush. Accepts an optional
+  // AbortSignal — runConnectPolling threads through the mount-scoped
+  // controller's signal so this request is actually cancelled (not merely
+  // ignored) if the component unmounts while it's in flight.
+  const fetchAccounts = async (
+    signal?: AbortSignal,
+  ): Promise<ConnectedAccount[]> => {
     try {
-      const res = await fetch("/api/accounts");
+      const res = await fetch("/api/accounts", { signal });
       if (res.ok) {
         const data = (await res.json()) as ConnectedAccount[];
         setAccounts(data);
         return data;
       }
     } catch (err) {
+      if (err instanceof DOMException && err.name === "AbortError") {
+        // Clean exit — the component unmounted while this request was in
+        // flight. Expected, not an error; don't log it, and skip the
+        // setState below (isMountedRef is already false by the time an
+        // abort fires, since both flip in the same unmount tick).
+        return [];
+      }
       console.error(err);
     } finally {
-      setIsLoading(false);
+      if (isMountedRef.current) setIsLoading(false);
     }
     return [];
   };
@@ -450,6 +499,10 @@ export function AccountsContent() {
   // refetching while its feed scrapes — account + posts appear with no
   // manual refresh.
   const runConnectPolling = async (platformRaw: string) => {
+    // Guard the very entry point too — an event (postMessage/storage/focus)
+    // that fires in the same tick as unmount, before its listener's cleanup
+    // has run, must not even start the loop.
+    if (!isMountedRef.current) return;
     const P = platformRaw.toUpperCase() as
       | "INSTAGRAM"
       | "TIKTOK"
@@ -466,17 +519,27 @@ export function AccountsContent() {
     if (pollingActiveRef.current) return;
     pollingActiveRef.current = true;
     setConnectingPlatform(P);
+    const signal = abortControllerRef.current?.signal;
     try {
       // Phase 1 — connect: reconcile + wait for the account row.
       // `before` is captured from a fresh fetch (not React state) to
-      // avoid a stale closure inside the OAuth-listener effect.
+      // avoid a stale closure inside the OAuth-listener effect. The
+      // mount-scoped AbortSignal is threaded through so this request is
+      // actually cancelled — not just ignored — if unmount happens while
+      // it's in flight.
       let newId: string | null = null;
-      const before = new Set((await fetchAccounts()).map((a) => a.id));
+      const before = new Set((await fetchAccounts(signal)).map((a) => a.id));
+      // Bail immediately if the page was navigated away from while that
+      // first fetch was in flight — no point starting the poll loop.
+      if (!isMountedRef.current) return;
       for (let i = 0; i < CONNECT_PHASE1_MAX_ATTEMPTS && !newId; i++) {
-        await fetch("/api/accounts/sync-from-pfm", { method: "POST" }).catch(
-          () => {},
-        );
-        const data = await fetchAccounts();
+        await fetch("/api/accounts/sync-from-pfm", {
+          method: "POST",
+          signal,
+        }).catch(() => {});
+        if (!isMountedRef.current) return;
+        const data = await fetchAccounts(signal);
+        if (!isMountedRef.current) return;
         const fresh = data.find(
           (a) => a.platform.toUpperCase() === P && !before.has(a.id),
         );
@@ -486,11 +549,15 @@ export function AccountsContent() {
           fresh?.id ??
           data.find((a) => a.platform.toUpperCase() === P)?.id ??
           null;
-        if (!newId)
+        if (!newId) {
           await new Promise((r) => setTimeout(r, CONNECT_POLL_INTERVAL_MS));
+          // Component may have unmounted during the sleep — re-check
+          // before the next iteration fires another fetch.
+          if (!isMountedRef.current) return;
+        }
       }
-      setConnectingPlatform(null);
-      if (!newId) return;
+      if (isMountedRef.current) setConnectingPlatform(null);
+      if (!newId || !isMountedRef.current) return;
       // Phase 2 — sync: posts scrape in the background. Poll until the
       // account's post count stops climbing (data-driven, not a fixed
       // timer) so the loading bar clears as soon as the feed is in. The
@@ -502,7 +569,12 @@ export function AccountsContent() {
       let prevMediaCount = -1;
       for (let i = 0; ; i++) {
         await new Promise((r) => setTimeout(r, CONNECT_POLL_INTERVAL_MS));
-        const data = await fetchAccounts();
+        // The component may have unmounted while we slept — bail out
+        // BEFORE firing the next fetch, rather than keep polling (and
+        // touching state) on a page the user has already left.
+        if (!isMountedRef.current) return;
+        const data = await fetchAccounts(signal);
+        if (!isMountedRef.current) return;
         const count = data.find((a) => a.id === newId)?.mediaCount ?? 0;
         stableCount = nextStableCount({
           count,
@@ -522,9 +594,11 @@ export function AccountsContent() {
         }
       }
     } finally {
-      setConnectingPlatform(null);
-      if (pollingActiveRef.current) {
-        setSyncingAccountIds(new Set());
+      if (isMountedRef.current) {
+        setConnectingPlatform(null);
+        if (pollingActiveRef.current) {
+          setSyncingAccountIds(new Set());
+        }
       }
       pollingActiveRef.current = false;
       // Watchdog timers from startConnect are obsolete once polling
