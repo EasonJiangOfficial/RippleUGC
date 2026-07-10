@@ -29,12 +29,21 @@ const { mockState, ioRedisCtor } = vi.hoisted(() => {
     now: number;
     throwOnNextCall: boolean;
     callLog: string[];
+    /**
+     * Handlers registered via `client.on("error", handler)`. The real
+     * ioredis client invokes these when the socket errors (e.g. ECONNREFUSED
+     * during an outage); this in-memory mock never emits real socket
+     * errors, so tests that want to exercise the handler itself must fetch
+     * it from here and invoke it directly.
+     */
+    errorHandlers: Array<(err: Error) => void>;
   };
   const state: State = {
     store: new Map(),
     now: 1_700_000_000_000,
     throwOnNextCall: false,
     callLog: [],
+    errorHandlers: [],
   };
 
   function reapExpired(): void {
@@ -52,7 +61,10 @@ const { mockState, ioRedisCtor } = vi.hoisted(() => {
   }
 
   class MockRedis {
-    on(): this {
+    on(event: string, handler: (...args: unknown[]) => void): this {
+      if (event === "error") {
+        state.errorHandlers.push(handler as (err: Error) => void);
+      }
       return this;
     }
     async connect(): Promise<void> {
@@ -133,6 +145,7 @@ beforeEach(() => {
   mockState.now = 1_700_000_000_000;
   mockState.throwOnNextCall = false;
   mockState.callLog = [];
+  mockState.errorHandlers = [];
   __resetThrottleClientForTests();
 });
 
@@ -273,6 +286,43 @@ describe("shouldRecordAlert — Redis failure (fail-open)", () => {
     const consoleErr = vi.spyOn(console, "error").mockImplementation(() => {});
     mockState.throwOnNextCall = true;
     await expect(shouldRecordAlert("fp_no_throw")).resolves.toBeDefined();
+    consoleErr.mockRestore();
+  });
+});
+
+// ─── client.on("error", ...) handler — must be genuinely silent ────────────
+//
+// Regression guard: the handler's comment claimed "don't log every single
+// blip" while the code logged EVERY blip via console.error. On a long-lived
+// client during a real Redis outage, ioredis re-emits the 'error' event on
+// every retry — unbounded console spam. shouldRecordAlert's own catch block
+// (covered above) already logs the user-facing failure once per call; the
+// `client.on("error", ...)` handler exists ONLY to stop the unhandled-'error'
+// event from crashing the process (Node's default behavior for an
+// unhandled 'error' event is to throw). It must never itself log.
+describe("throttle client's on('error', ...) handler", () => {
+  it("is registered and does not throw when the client emits 'error'", async () => {
+    // Force client construction (the handler is registered inside
+    // getThrottleClient(), which is called from shouldRecordAlert).
+    await shouldRecordAlert("fp_construct_client");
+    expect(mockState.errorHandlers.length).toBeGreaterThan(0);
+
+    expect(() => {
+      for (const handler of mockState.errorHandlers) {
+        handler(new Error("ECONNREFUSED 127.0.0.1:6379"));
+      }
+    }).not.toThrow();
+  });
+
+  it("does NOT call console.error when the client emits 'error' (genuinely silent, not just non-throwing)", async () => {
+    await shouldRecordAlert("fp_silent_handler");
+    expect(mockState.errorHandlers.length).toBeGreaterThan(0);
+
+    const consoleErr = vi.spyOn(console, "error").mockImplementation(() => {});
+    for (const handler of mockState.errorHandlers) {
+      handler(new Error("read ECONNRESET"));
+    }
+    expect(consoleErr).not.toHaveBeenCalled();
     consoleErr.mockRestore();
   });
 });
