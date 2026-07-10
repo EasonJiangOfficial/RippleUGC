@@ -31,6 +31,14 @@ const requireSessionMock = vi.fn();
 const scheduledPostFindFirstMock = vi.fn();
 const scheduledPostUpdateMock = vi.fn();
 const scheduledPostDeleteMock = vi.fn();
+// The retarget now re-reads the parent UNDER a `SELECT … FOR UPDATE` lock and
+// CAS-checks status + publishJobId before the delete+createMany. These two
+// mocks back the in-transaction lock read; defaulted (see beforeEach) to an
+// EDITABLE, unclaimed re-read so the atomic replacement still runs for these
+// (editable, unclaimed) posts — the CAS-rejection paths are covered in
+// app/api/posts/[id]/__tests__/retarget-cas.test.ts.
+const scheduledPostTxFindUniqueMock = vi.fn();
+const txQueryRawMock = vi.fn();
 const videoFindFirstMock = vi.fn();
 const videoDeleteMock = vi.fn();
 const connectedAccountFindManyMock = vi.fn();
@@ -67,6 +75,12 @@ vi.mock("@/lib/session", () => ({
 const prismaTransactionMock = vi.fn(async (arg: unknown) => {
   if (typeof arg === "function") {
     const tx = {
+      // The retarget takes the parent row's write lock (raw SELECT … FOR UPDATE)
+      // then re-reads status + publishJobId before delete+createMany.
+      $queryRaw: (...a: unknown[]) => txQueryRawMock(...a),
+      scheduledPost: {
+        findUnique: (a: unknown) => scheduledPostTxFindUniqueMock(a),
+      },
       postTarget: {
         create: (a: unknown) => postTargetCreateMock(a),
         createMany: (a: unknown) => postTargetCreateManyMock(a),
@@ -262,6 +276,15 @@ beforeEach(() => {
   postTargetUpdateManyMock.mockResolvedValue({ count: 0 });
   postTargetCountMock.mockResolvedValue(0);
   postTargetFindManyMock.mockResolvedValue([]);
+  // In-tx lock read: the parent is still EDITABLE and owned by the same publish
+  // job the handler read at the top, and no target is live → the CAS passes and
+  // the delete+createMany replacement runs (the retarget-cas suite covers the
+  // rejection paths). The raw FOR UPDATE lock is a no-op in the mock.
+  txQueryRawMock.mockResolvedValue([]);
+  scheduledPostTxFindUniqueMock.mockResolvedValue({
+    status: "SCHEDULED",
+    publishJobId: SCHEDULED_POST.publishJobId,
+  });
   engagementSessionFindManyMock.mockResolvedValue([]);
   engagementSessionUpdateManyMock.mockResolvedValue({ count: 0 });
   cancelWarmupJobsMock.mockResolvedValue(undefined);

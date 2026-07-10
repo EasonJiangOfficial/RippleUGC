@@ -12,6 +12,69 @@
 
 import { afterEach, vi } from 'vitest';
 
+// Global guard: no test may ever construct a REAL ioredis client via
+// lib/redis-pubsub.ts. That module's getPublisher() returns a module-level,
+// never-closed client; six production modules (lib/capacity/instrument.ts,
+// lib/capacity/counters.ts, lib/capacity/collectors.ts,
+// lib/scrape/looter2-budget.ts, lib/inspiration/asr-budget.ts,
+// lib/engagement/warmup-bot.ts) plus createSubscriber() (used by
+// app/api/posts/[id]/events/route.ts and
+// app/api/engagement/warmup/[sessionId]/live/route.ts) all reach it. In an
+// environment with no reachable Redis (CI has none), that client's 'error'
+// event fires repeatedly for as long as the process lives, and a stray
+// console write from one of those retries landing after a vitest worker
+// tears down its environment produces
+// `EnvironmentTeardownError: ... "onUserConsoleLog" was pending` — an
+// unhandled error with ZERO failing tests (`N passed | 0 failed`, exit 1).
+//
+// Per-file `vi.mock("@/lib/redis-pubsub", ...)` mocks already exist in the
+// test files that directly exercise these modules (e.g.
+// lib/capacity/__tests__/counters.test.ts, the lib/scrape/__tests__ suite,
+// the five lib/providers/__tests__/post-for-me-*.test.ts files) — those
+// stay as explicit, self-documenting per-file coverage. This global mock is
+// the backstop: any test file that reaches one of these modules WITHOUT its
+// own mock (a future test, or the one gap found in
+// worker/__tests__/popular-creator-daily-sync-budget.test.ts, which imports
+// the real looter2-budget module and today happens not to build a client)
+// gets a safe stub instead of a real connection attempt. A per-file
+// `vi.mock` for the same module path is hoisted within that file and takes
+// precedence over this setup-file mock for that file's module graph, so
+// this does not fight the existing per-file mocks.
+//
+// Deliberately a STUB, not a throwing guard: lib/capacity/counters.ts's
+// readUsageStrict() and lib/capacity/collectors.ts's zrange-based readers
+// call getPublisher() without a try/catch (unlike incrUsage and
+// captureRapidApiHeaders, which already guard it) — a getPublisher() that
+// THROWS under vitest would break those call sites in any test that
+// exercises them without its own mock. A stub client that resolves to inert
+// defaults (empty string/array, 0, "OK") is safe everywhere: every consumer
+// already treats "no data" as a legitimate Redis-came-back-empty result.
+const redisPubsubStubClient = {
+  on: () => redisPubsubStubClient,
+  connect: async () => undefined,
+  quit: async () => 'OK',
+  disconnect: () => undefined,
+  subscribe: async () => 0,
+  unsubscribe: async () => 0,
+  get: async () => null,
+  set: async () => 'OK',
+  incr: async () => 1,
+  incrby: async () => 1,
+  expire: async () => 1,
+  getdel: async () => null,
+  del: async () => 0,
+  zadd: async () => 1,
+  zrange: async () => [] as string[],
+  zrem: async () => 1,
+  info: async () => '',
+  publish: async () => 0,
+};
+vi.mock('@/lib/redis-pubsub', () => ({
+  getPublisher: () => redisPubsubStubClient,
+  createSubscriber: () => redisPubsubStubClient,
+  publishPostEvent: () => undefined,
+}));
+
 // Only run jsdom-specific setup when we're actually in a jsdom env.
 if (typeof window !== 'undefined') {
   // jest-dom matchers (toBeInTheDocument, toHaveClass, etc.)

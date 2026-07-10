@@ -34,6 +34,35 @@ export function getPublisher(): IORedis {
       maxRetriesPerRequest: null,
       lazyConnect: true,
     });
+    // Attach a listener so 'error' events don't crash the process (Node's
+    // default for an unhandled 'error' event is to throw). This client is
+    // module-level and never closed, so ioredis will keep re-emitting
+    // 'error' on every reconnect attempt for as long as the process is
+    // alive when Redis is unreachable (e.g. CI, local dev without Redis).
+    // Deliberately SILENT (no console.error at all) — matching the
+    // long-lived-client idiom in lib/rate-limit.ts
+    // (`redis.on("error", () => {})`) — not a "log the first one" compromise.
+    // A never-closed client emits 'error' indefinitely while Redis stays
+    // unreachable; logging even once per client instance is still unbounded
+    // volume across the many short-lived test/worker processes that
+    // construct one, and callers that need visibility already get it
+    // (publishPostEvent's own catch blocks log a user-facing failure).
+    //
+    // IMPORTANT — what this handler does NOT do: it does not, by itself,
+    // prevent the `EnvironmentTeardownError: ... "onUserConsoleLog" was
+    // pending` class of CI failure. That failure comes from a stray
+    // asynchronous console WRITE landing after a vitest worker tears down —
+    // going silent here removes this file's OWN writes as a source, but a
+    // real client would still be constructed and attempt real (failing)
+    // network I/O for as long as the process lives. What actually stops
+    // that is (a) the per-file `vi.mock("@/lib/capacity/instrument", ...)`
+    // in the five lib/providers/__tests__/post-for-me-*.test.ts files and
+    // (b) the global `vi.mock("@/lib/redis-pubsub", ...)` backstop in
+    // vitest.setup.ts — both prevent a real ioredis client from ever being
+    // constructed under vitest in the first place. This handler's actual
+    // job is narrower: make an unreachable Redis fail safely (no crash, no
+    // console spam) in ANY environment, test or production.
+    pubClient.on("error", () => {});
     pubClient.connect().catch(() => {});
   }
   return pubClient;
@@ -46,6 +75,13 @@ export function createSubscriber(): IORedis {
     maxRetriesPerRequest: null,
     lazyConnect: true,
   });
+  // See getPublisher() above for the full rationale — silent, not a
+  // log-the-first-one compromise. Each call here creates a fresh,
+  // per-request client (one per SSE connection — see
+  // app/api/posts/[id]/events/route.ts,
+  // app/api/engagement/warmup/[sessionId]/live/route.ts); the route handlers
+  // own reporting a failed subscribe to the caller.
+  sub.on("error", () => {});
   sub.connect().catch(() => {});
   return sub;
 }

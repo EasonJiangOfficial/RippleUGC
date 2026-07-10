@@ -108,9 +108,28 @@ beforeEach(() => {
   );
 
   // Run the transaction body against a tx whose createMany we can inspect.
+  // The retarget now re-reads the parent under a FOR UPDATE lock and CAS-checks
+  // status + publishJobId before delete+createMany; provide that tx surface. The
+  // re-read is EDITABLE + unclaimed (SCHEDULED, publishJobId matches the
+  // undefined on the findFirst post) and no target is live, so the replacement
+  // still runs and the carry-over assertions below hold.
   prismaMock.$transaction.mockImplementation(
     async (fn: (tx: unknown) => Promise<unknown>) =>
-      fn({ postTarget: { deleteMany: vi.fn(), createMany: createManyMock } }),
+      fn({
+        $queryRaw: vi.fn(),
+        scheduledPost: {
+          findUnique: vi.fn(async () => ({
+            status: "SCHEDULED",
+            publishJobId: undefined,
+          })),
+        },
+        postTarget: {
+          deleteMany: vi.fn(),
+          createMany: createManyMock,
+          // Live-target scan (status ∈ PUBLISHING/PUBLISHED) — none here.
+          findMany: prismaMock.postTarget.findMany,
+        },
+      }),
   );
 });
 

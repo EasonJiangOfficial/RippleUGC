@@ -228,6 +228,14 @@ export const ALERT_CODES = {
   // API routes
   ROUTE_UNHANDLED_ERROR: "ROUTE_UNHANDLED_ERROR",
   ROUTE_VALIDATION_FAILED: "ROUTE_VALIDATION_FAILED",
+  // PATCH /api/posts/[id] retarget (accounts edit) collided with a concurrent
+  // publish: under the parent row lock the post had left the editable set, its
+  // publishJobId had changed, or an existing target was already
+  // PUBLISHING/PUBLISHED. The retarget was REFUSED (409) rather than deleting
+  // the record of a live/in-flight post. Entity-scoped per post; `context`
+  // carries the collision reason + any live-target summary. WARN — the user is
+  // told to retry, nothing is corrupted.
+  POST_RETARGET_PUBLISH_CONFLICT: "POST_RETARGET_PUBLISH_CONFLICT",
   // Client-side (browser) errors — ingested via /api/client-errors. The alert
   // `code` is one of these STABLE failure-mode literals; the route path + error
   // name are folded into the alert's entityType/entityId so the same failure on

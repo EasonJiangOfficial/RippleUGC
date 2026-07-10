@@ -66,28 +66,134 @@ export function resolveVaWorkingHours(
   return { timezone, workingHours };
 }
 
+/** The three Drive folder ids that decide where auto-import reads from. */
+export interface DriveImportFolderConfig {
+  /** Legacy/main folder id (always present, may be the empty string pre-setup). */
+  folderId: string;
+  /** RAW inbox id (creator uploads) — the one folder the importer must NEVER read. */
+  rawFolderId: string | null;
+  /** VA-edited READY folder id — the only folder ULTRA is ever polled from. */
+  readyFolderId: string | null;
+}
+
 /**
- * Google Drive folder to poll for auto-import.
+ * Why auto-import was paused (fail-closed) for a folder. Lets the worker alert
+ * name the exact misconfiguration an operator must fix.
+ */
+export type DriveImportSkipReason =
+  | "no-ready-folder"
+  | "ready-aliases-raw"
+  | "ready-aliases-main";
+
+type DriveImportOutcome =
+  | { kind: "import"; folderId: string }
+  | { kind: "skip"; reason: DriveImportSkipReason };
+
+/**
+ * The ONE invariant, decided in one place: never import from a folder KNOWN to
+ * be the RAW inbox, regardless of plan.
  *
- * ULTRA watches the READY folder ONLY — and FAILS CLOSED (Inc 8): an Ultra
- * folder with no `readyFolderId` returns null, meaning "skip this folder +
- * alert admin". The previous `?? folderId` fallback silently imported from the
- * legacy single folder, which on a managed campaign holds unedited footage —
- * the one folder the importer must never touch.
+ * ULTRA imports ONLY from a dedicated READY folder distinct from BOTH the
+ * main folder and the RAW inbox; anything else pauses (fail-closed).
  *
- * Every OTHER plan may opt into the same split: set a READY folder and only it
- * is polled, leaving the main folder as a staging area. Leave it unset (the
- * default) and the main folder is polled, exactly as before.
+ * NON-ULTRA: a config that KNOWS about a RAW inbox (`rawFolderId` set) must
+ * never fall back to the bare `folderId`. That legacy `?? folderId` fallback is
+ * exactly the post-downgrade hole (Path 2): an ULTRA creator whose plan is
+ * flipped to a normal tier by a routine admin action, while `folderId` still
+ * points at the RAW inbox, would otherwise start importing unedited footage.
+ * Require a READY folder distinct from the RAW inbox, or pause.
+ *
+ * An ordinary user with NO RAW inbox concept (`rawFolderId` null) is unchanged:
+ * a configured READY folder wins, else the main folder is polled — exactly as
+ * before, so single-folder users are never broken.
+ */
+function resolveDriveImport(
+  folder: DriveImportFolderConfig,
+  isUltra: boolean,
+): DriveImportOutcome {
+  const { folderId, rawFolderId, readyFolderId } = folder;
+
+  if (isUltra) {
+    if (readyFolderId === null) return { kind: "skip", reason: "no-ready-folder" };
+    if (readyFolderId === folderId) {
+      return { kind: "skip", reason: "ready-aliases-main" };
+    }
+    if (rawFolderId !== null && readyFolderId === rawFolderId) {
+      return { kind: "skip", reason: "ready-aliases-raw" };
+    }
+    return { kind: "import", folderId: readyFolderId };
+  }
+
+  if (rawFolderId !== null) {
+    if (readyFolderId === null) return { kind: "skip", reason: "no-ready-folder" };
+    if (readyFolderId === rawFolderId) {
+      return { kind: "skip", reason: "ready-aliases-raw" };
+    }
+    return { kind: "import", folderId: readyFolderId };
+  }
+
+  return { kind: "import", folderId: readyFolderId ?? folderId };
+}
+
+/**
+ * Google Drive folder to poll for auto-import — or `null` to skip this folder
+ * entirely (fail-closed). See {@link resolveDriveImport} for the decision table.
  */
 export function resolveDriveImportFolderId(
-  folder: {
-    folderId: string;
-    readyFolderId: string | null;
-  },
+  folder: DriveImportFolderConfig,
   isUltra: boolean,
 ): string | null {
-  if (isUltra) return folder.readyFolderId;
-  return folder.readyFolderId ?? folder.folderId;
+  const outcome = resolveDriveImport(folder, isUltra);
+  return outcome.kind === "import" ? outcome.folderId : null;
+}
+
+/**
+ * The skip reason when {@link resolveDriveImportFolderId} returns null, else
+ * null. Derived from the SAME decision as the resolver so the two never drift.
+ */
+export function resolveDriveImportSkipReason(
+  folder: DriveImportFolderConfig,
+  isUltra: boolean,
+): DriveImportSkipReason | null {
+  const outcome = resolveDriveImport(folder, isUltra);
+  return outcome.kind === "skip" ? outcome.reason : null;
+}
+
+/**
+ * Human display label for a watch folder in logs/alerts. `folderName` is the
+ * empty string on rows created at OAuth before a folder is picked, which
+ * rendered as `[drive-watch] []`; fall back to the folderId so an operator can
+ * still identify the folder.
+ */
+export function driveWatchFolderLabel(folder: {
+  folderName: string | null;
+  folderId: string;
+}): string {
+  const name = folder.folderName;
+  return name !== null && name.trim().length > 0 ? name : folder.folderId;
+}
+
+/**
+ * Operator-facing fail-closed alert message when auto-import is paused for a
+ * folder, or `null` when the folder is importable. The message DISTINGUISHES
+ * the misconfiguration (no READY folder vs. READY aliases the RAW inbox vs.
+ * READY aliases the main folder) so the operator knows what to fix, and always
+ * identifies the folder by name-or-id (never a blank `[]`).
+ */
+export function driveImportSkipAlertMessage(
+  folder: DriveImportFolderConfig & { folderName: string | null },
+  isUltra: boolean,
+): string | null {
+  const reason = resolveDriveImportSkipReason(folder, isUltra);
+  if (reason === null) return null;
+  const label = driveWatchFolderLabel(folder);
+  const plan = isUltra ? "ULTRA " : "";
+  const messagesByReason: Record<DriveImportSkipReason, string> = {
+    "ready-aliases-raw": `${plan}drive-watch folder "${label}" has a READY folder that ALIASES the RAW inbox — auto-import is paused (fail-closed) so unedited RAW footage is never published. Point readyFolderId at a folder distinct from rawFolderId.`,
+    "ready-aliases-main": `${plan}drive-watch folder "${label}" has a READY folder equal to the main folder — auto-import is paused (fail-closed). Point readyFolderId at a dedicated READY folder.`,
+    "no-ready-folder": `${plan}drive-watch folder "${label}" has no READY folder configured — auto-import is paused (fail-closed) until readyFolderId is set.`,
+  };
+  return messagesByReason[reason];
 }
 
 export function isUltraCreator(plan: string): boolean {

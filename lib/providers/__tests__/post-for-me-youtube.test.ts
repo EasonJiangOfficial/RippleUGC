@@ -57,6 +57,23 @@ vi.mock("@/lib/prisma", () => ({
   },
 }));
 
+// publish() fires `meterPostForMePublish()` fire-and-forget (by design — it's
+// capacity metering, never awaited on the hot path). Unmocked, that reaches a
+// REAL `getPublisher()` ioredis client (lib/redis-pubsub.ts) with no closing
+// hook anywhere in this suite — a real, unmocked, never-closed connection
+// that outlives every test in this file. In an environment with no reachable
+// Redis (CI has none), ioredis's own reconnect-retry logging fires
+// indefinitely on that dangling client, long after this test file — and
+// often the whole vitest worker — has moved on, producing exactly the
+// `EnvironmentTeardownError: ... "onUserConsoleLog" was pending` class of
+// unhandled error. Mock it so no real Redis connection is ever attempted.
+vi.mock("@/lib/capacity/instrument", async () => {
+  const actual = await vi.importActual<
+    typeof import("@/lib/capacity/instrument")
+  >("@/lib/capacity/instrument");
+  return { ...actual, meterPostForMePublish: vi.fn() };
+});
+
 function makeAccount(
   overrides: Partial<ConnectedAccount> = {},
 ): ConnectedAccount {
