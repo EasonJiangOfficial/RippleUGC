@@ -237,8 +237,15 @@ describe("changeTeamRole", () => {
 
       expect(result.status).toBe("updated");
       if (result.status === "updated") expect(result.member.role).toBe(role);
-      // Only the OWNER branch queries the current owner — EDITOR/VA must not.
-      expect(mocks.prisma.brandTeamMember.findFirst).not.toHaveBeenCalled();
+      // Only the OWNER branch runs the ownership-transfer demote LOOKUP
+      // (role:"OWNER" in THIS org) — EDITOR/VA must not. (The X2 cross-org
+      // confined-seat guard DOES run one findFirst for these confined targets,
+      // keyed brandId:{not} — that is a different query, not the owner demote.)
+      expect(mocks.prisma.brandTeamMember.findFirst).not.toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: expect.objectContaining({ role: "OWNER" }),
+        }),
+      );
       expect(mocks.prisma.brandTeamMember.update).toHaveBeenCalledTimes(1);
       expect(mocks.prisma.brandTeamMember.update).toHaveBeenCalledWith(
         expect.objectContaining({
@@ -386,6 +393,143 @@ describe("changeTeamRole", () => {
     expect(result.status).toBe("updated");
     expect(mocks.prisma.$transaction).not.toHaveBeenCalled();
     expect(mocks.prisma.editTask.findMany).not.toHaveBeenCalled();
+  });
+});
+
+describe("changeTeamRole — cross-org confined-seat guard (X2)", () => {
+  it("refuses promoting a MANAGER to VA when the member is a VA in ANOTHER org (role NOT rewritten)", async () => {
+    // ── Self-mutation sentinel #2: remove the X2 guard and this MUST fail. ──
+    mocks.prisma.brandTeamMember.findUnique.mockResolvedValue({
+      brandId: ORG_ID,
+      userId: "u-dual",
+      role: "MANAGER",
+    });
+    // The member's existing confined seat lives in a DIFFERENT org.
+    mocks.prisma.brandTeamMember.findFirst.mockResolvedValue({ role: "VA" });
+    // Present, but must NOT be called while the guard holds.
+    mocks.prisma.brandTeamMember.update.mockResolvedValue({
+      id: "m-dual",
+      userId: "u-dual",
+      role: "VA",
+      user: { name: "Dual", email: "d@example.com", image: null },
+    });
+
+    const result = await changeTeamRole(ORG_ID, "m-dual", "VA");
+
+    expect(result).toEqual({ status: "cross-org-staff" });
+    // The guard queried OTHER orgs only (brandId: { not: this org }).
+    expect(mocks.prisma.brandTeamMember.findFirst).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({
+          userId: "u-dual",
+          role: { in: ["VA", "EDITOR", "HEAD_EDITOR"] },
+          brandId: { not: ORG_ID },
+        }),
+      }),
+    );
+    // Fail closed: the seat's role is NOT rewritten.
+    expect(mocks.prisma.brandTeamMember.update).not.toHaveBeenCalled();
+  });
+
+  it("refuses promoting to EDITOR when the member is an EDITOR in another org (editors gated too)", async () => {
+    mocks.prisma.brandTeamMember.findUnique.mockResolvedValue({
+      brandId: ORG_ID,
+      userId: "u-ed",
+      role: "MANAGER",
+    });
+    mocks.prisma.brandTeamMember.findFirst.mockResolvedValue({ role: "EDITOR" });
+
+    const result = await changeTeamRole(ORG_ID, "m-ed", "EDITOR");
+
+    expect(result).toEqual({ status: "cross-org-staff" });
+    expect(mocks.prisma.brandTeamMember.update).not.toHaveBeenCalled();
+  });
+
+  it("ALLOWS promoting to VA when the member holds NO confined seat elsewhere", async () => {
+    mocks.prisma.brandTeamMember.findUnique.mockResolvedValue({
+      brandId: ORG_ID,
+      userId: "u-solo",
+      role: "MANAGER",
+    });
+    mocks.prisma.brandTeamMember.findFirst.mockResolvedValue(null);
+    mocks.prisma.brandTeamMember.update.mockResolvedValue({
+      id: "m-solo",
+      userId: "u-solo",
+      role: "VA",
+      user: { name: "Solo", email: "s@example.com", image: null },
+    });
+
+    const result = await changeTeamRole(ORG_ID, "m-solo", "VA");
+
+    expect(result.status).toBe("updated");
+    if (result.status === "updated") expect(result.member.role).toBe("VA");
+    expect(mocks.prisma.brandTeamMember.update).toHaveBeenCalledTimes(1);
+  });
+
+  it("SCOPED (not a blanket ban): re-asserting VA in the SAME org succeeds when that is the member's only VA seat", async () => {
+    // ── Self-mutation sentinel #3: broaden the guard to "any VA seat exists"
+    // (drop brandId:{not}) and this MUST fail. The findFirst mock RESPECTS the
+    // brandId:{not} scope, so the member's OWN same-org VA seat is excluded by
+    // the real query and no conflict fires. ──
+    const table = [{ userId: "u-va", brandId: ORG_ID, role: "VA" }];
+    mocks.prisma.brandTeamMember.findFirst.mockImplementation(
+      async ({
+        where,
+      }: {
+        where: {
+          userId?: string;
+          role?: { in?: string[] };
+          brandId?: { not?: string };
+        };
+      }) => {
+        const hit = table.find(
+          (r) =>
+            (where.userId === undefined || r.userId === where.userId) &&
+            (where.role?.in === undefined || where.role.in.includes(r.role)) &&
+            (where.brandId?.not === undefined ||
+              r.brandId !== where.brandId.not),
+        );
+        return hit ? { role: hit.role } : null;
+      },
+    );
+    mocks.prisma.brandTeamMember.findUnique.mockResolvedValue({
+      brandId: ORG_ID,
+      userId: "u-va",
+      role: "VA",
+    });
+    mocks.prisma.brandTeamMember.update.mockResolvedValue({
+      id: "m-va",
+      userId: "u-va",
+      role: "VA",
+      user: { name: "VA", email: "va@example.com", image: null },
+    });
+
+    const result = await changeTeamRole(ORG_ID, "m-va", "VA");
+
+    // Same-org seat excluded by brandId:{not} → no conflict → the update runs.
+    expect(result.status).toBe("updated");
+    expect(mocks.prisma.brandTeamMember.update).toHaveBeenCalledTimes(1);
+  });
+
+  it("does NOT run the cross-org guard when the target role is MANAGER (de-confining is allowed)", async () => {
+    mocks.prisma.brandTeamMember.findUnique.mockResolvedValue({
+      brandId: ORG_ID,
+      userId: "u-demote",
+      role: "VA",
+    });
+    mocks.prisma.brandTeamMember.update.mockResolvedValue({
+      id: "m-demote",
+      userId: "u-demote",
+      role: "MANAGER",
+      user: { name: "Ex VA", email: "x@example.com", image: null },
+    });
+
+    const result = await changeTeamRole(ORG_ID, "m-demote", "MANAGER");
+
+    expect(result.status).toBe("updated");
+    // MANAGER is not confined → the guard never queries other orgs.
+    expect(mocks.prisma.brandTeamMember.findFirst).not.toHaveBeenCalled();
+    expect(mocks.prisma.brandTeamMember.update).toHaveBeenCalledTimes(1);
   });
 });
 

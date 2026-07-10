@@ -20,7 +20,14 @@ import { Prisma } from "@prisma/client";
 const mocks = vi.hoisted(() => ({
   prisma: {
     user: { findUnique: vi.fn() },
-    brandTeamMember: { findUnique: vi.fn(), create: vi.fn() },
+    brandTeamMember: {
+      findUnique: vi.fn(),
+      // findFirst backs the cross-org confined-seat guard
+      // (lib/team/seat-conflict.ts). Default (unmocked) → undefined → no
+      // cross-org seat, so the pre-existing MANAGER paths are unchanged.
+      findFirst: vi.fn(),
+      create: vi.fn(),
+    },
     $transaction: vi.fn(),
   },
   // tx mirror handed to the $transaction callback
@@ -383,6 +390,138 @@ describe("inviteTeamMember — existing account (coaching alongside)", () => {
     const result = await inviteTeamMember(baseParams());
     expect(result).toEqual({ status: "conflict" });
     expect(mocks.sendTeamAddedEmail).not.toHaveBeenCalled();
+  });
+});
+
+describe("inviteTeamMember — cross-org confined-seat guard (X1)", () => {
+  /** Existing account with NO seat in THIS org (so the guard is reached). */
+  function wireExistingNoLocalSeat(userId = "u-dual") {
+    mocks.prisma.user.findUnique.mockResolvedValue({
+      id: userId,
+      name: "Dual Staff",
+      email: "coach@example.com",
+      image: null,
+    });
+    mocks.prisma.brandTeamMember.findUnique.mockResolvedValue(null);
+    mocks.prisma.brandTeamMember.create.mockResolvedValue({
+      id: "m-created",
+      userId,
+      role: "VA",
+      user: { name: "Dual Staff", email: "coach@example.com", image: null },
+    });
+    mocks.sendTeamAddedEmail.mockResolvedValue(undefined);
+  }
+
+  it("refuses a VA invite when the account is ALREADY a VA in ANOTHER org (no row, no email)", async () => {
+    // ── Self-mutation sentinel #1: remove the X1 guard and this MUST fail. ──
+    wireExistingNoLocalSeat();
+    // The account's existing confined seat lives in a DIFFERENT org.
+    mocks.prisma.brandTeamMember.findFirst.mockResolvedValue({ role: "VA" });
+
+    const result = await inviteTeamMember(baseParams({ role: "VA" }));
+
+    expect(result).toEqual({ status: "cross-org-staff" });
+    // The guard queried OTHER orgs only (brandId: { not: this org }).
+    expect(mocks.prisma.brandTeamMember.findFirst).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({
+          userId: "u-dual",
+          role: { in: ["VA", "EDITOR", "HEAD_EDITOR"] },
+          brandId: { not: ORG_ID },
+        }),
+      }),
+    );
+    // NO org-B seat is created and NO "you've been added" email is sent.
+    expect(mocks.prisma.brandTeamMember.create).not.toHaveBeenCalled();
+    expect(mocks.sendTeamAddedEmail).not.toHaveBeenCalled();
+  });
+
+  it.each(["EDITOR", "HEAD_EDITOR"] as const)(
+    "refuses an %s invite when the account holds that editor seat in another org (editors resolve oldest-seat too)",
+    async (role) => {
+      wireExistingNoLocalSeat("u-editor");
+      mocks.prisma.brandTeamMember.findFirst.mockResolvedValue({ role });
+
+      const result = await inviteTeamMember(baseParams({ role }));
+
+      expect(result).toEqual({ status: "cross-org-staff" });
+      expect(mocks.prisma.brandTeamMember.create).not.toHaveBeenCalled();
+    },
+  );
+
+  it("refuses cross-ROLE too: a VA in org A invited as EDITOR in org B is a conflict", async () => {
+    wireExistingNoLocalSeat("u-va");
+    // The other-org seat is a VA; this invite is for an EDITOR seat. Both are
+    // confined workspaces that resolve one oldest seat, so mixing them across
+    // orgs is the same burned-slot trap (middleware would pin them to /editor).
+    mocks.prisma.brandTeamMember.findFirst.mockResolvedValue({ role: "VA" });
+
+    const result = await inviteTeamMember(baseParams({ role: "EDITOR" }));
+
+    expect(result).toEqual({ status: "cross-org-staff" });
+    expect(mocks.prisma.brandTeamMember.create).not.toHaveBeenCalled();
+  });
+
+  it("ALLOWS a MANAGER invite even when the account is a VA in another org (managers are not confined)", async () => {
+    mocks.prisma.user.findUnique.mockResolvedValue({
+      id: "u-va",
+      name: "Casey",
+      email: "coach@example.com",
+      image: null,
+    });
+    mocks.prisma.brandTeamMember.findUnique.mockResolvedValue(null);
+    mocks.prisma.brandTeamMember.create.mockResolvedValue({
+      id: "m-mgr",
+      userId: "u-va",
+      role: "MANAGER",
+      user: { name: "Casey", email: "coach@example.com", image: null },
+    });
+    mocks.sendTeamAddedEmail.mockResolvedValue(undefined);
+    // A cross-org VA seat exists — but a MANAGER invite must not even LOOK.
+    mocks.prisma.brandTeamMember.findFirst.mockResolvedValue({ role: "VA" });
+
+    const result = await inviteTeamMember(baseParams({ role: "MANAGER" }));
+
+    expect(result.status).toBe("added");
+    // MANAGER is not a confined role → the guard is skipped entirely.
+    expect(mocks.prisma.brandTeamMember.findFirst).not.toHaveBeenCalled();
+    expect(mocks.prisma.brandTeamMember.create).toHaveBeenCalledTimes(1);
+  });
+
+  it("ALLOWS a brand-new email invited as VA (no prior seat anywhere)", async () => {
+    wireNewAccountPath();
+    mocks.tx.brandTeamMember.create.mockResolvedValue({
+      id: "m-new",
+      userId: "u-new",
+      role: "VA",
+    });
+
+    const result = await inviteTeamMember(baseParams({ role: "VA" }));
+
+    expect(result.status).toBe("added");
+    // New-account provisioning never touches the cross-org guard (there is no
+    // pre-existing account to conflict with).
+    expect(mocks.prisma.brandTeamMember.findFirst).not.toHaveBeenCalled();
+  });
+
+  it("idempotent same-org re-invite of a VA → already-member, guard never reached", async () => {
+    // U is already a VA in THIS org. Re-inviting to the SAME org short-circuits
+    // at already-member BEFORE the guard, so no 409 and the guard's scope is
+    // never even queried. (The guard's brandId:{not} scoping itself is proven
+    // in seat-conflict.test.ts + the changeTeamRole same-org re-assert test.)
+    mocks.prisma.user.findUnique.mockResolvedValue({
+      id: "u-va",
+      name: "Casey",
+      email: "coach@example.com",
+      image: null,
+    });
+    mocks.prisma.brandTeamMember.findUnique.mockResolvedValue({ id: "m-1" });
+
+    const result = await inviteTeamMember(baseParams({ role: "VA" }));
+
+    expect(result).toEqual({ status: "already-member", memberId: "m-1" });
+    expect(mocks.prisma.brandTeamMember.findFirst).not.toHaveBeenCalled();
+    expect(mocks.prisma.brandTeamMember.create).not.toHaveBeenCalled();
   });
 });
 

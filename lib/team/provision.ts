@@ -35,6 +35,10 @@ import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { defaultEmailOnCreatorAlertsForRole } from "@/lib/team/manage";
 import {
+  findCrossOrgConfinedSeat,
+  isConfinedStaffRole,
+} from "@/lib/team/seat-conflict";
+import {
   sendTeamCredentialsEmail,
   sendTeamAddedEmail,
   type TeamOrgKind,
@@ -98,6 +102,16 @@ export type InviteTeamMemberResult =
   | { status: "already-member"; memberId: string }
   /** Lost a creation race (unique constraint) — safe to surface as conflict. */
   | { status: "conflict" }
+  /**
+   * The invitee already holds a CONFINED-workspace staff seat (VA/EDITOR/
+   * HEAD_EDITOR) in a DIFFERENT org, and this invite would grant a second such
+   * seat. Refused because the /va and /editor workspaces resolve a single
+   * OLDEST seat (lib/team/seat-conflict.ts), so the second org's work would be
+   * silently invisible and the slot burned. A distinct variant (not `conflict`)
+   * so the route can surface the actionable, constraint-naming 409 instead of
+   * the transient "raced another change" retry copy. Managers are unaffected.
+   */
+  | { status: "cross-org-staff" }
   /** Membership created (and, for new emails, an account provisioned). */
   | {
       status: "added";
@@ -205,6 +219,23 @@ export async function inviteTeamMember(
       // Idempotent re-invite: the membership row already links this account
       // to the org. Do NOT touch their password and do NOT re-email.
       return { status: "already-member", memberId: existingMember.id };
+    }
+
+    // Cross-org confined-workspace guard: VA/EDITOR/HEAD_EDITOR each resolve the
+    // acting org from the OLDEST such seat and confine the account to one
+    // workspace, so granting a SECOND such seat in another org silently buries
+    // this org's work (see lib/team/seat-conflict.ts). Refuse it. Checked AFTER
+    // the same-org already-member short-circuit and scoped `brandId != orgId`,
+    // so an idempotent same-org re-invite is unaffected; MANAGER is not confined
+    // and is never blocked here.
+    if (isConfinedStaffRole(role)) {
+      const conflictingRole = await findCrossOrgConfinedSeat(
+        orgId,
+        existingUser.id,
+      );
+      if (conflictingRole) {
+        return { status: "cross-org-staff" };
+      }
     }
 
     // EXISTING account: add the membership ALONGSIDE whatever the account

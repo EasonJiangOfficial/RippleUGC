@@ -23,6 +23,7 @@ import {
   inviteTeamMember,
   type InviteTeamMemberResult,
 } from "@/lib/team/provision";
+import { CROSS_ORG_STAFF_ERROR } from "@/lib/team/seat-conflict";
 import { COMMUNITY_ORG_TYPE } from "@/lib/community/constants";
 
 /**
@@ -74,6 +75,11 @@ function inviteResponse(result: InviteTeamMemberResult): NextResponse {
     case "conflict":
       return NextResponse.json(
         { error: "This invite raced another change, please try again" },
+        { status: 409 },
+      );
+    case "cross-org-staff":
+      return NextResponse.json(
+        { error: CROSS_ORG_STAFF_ERROR },
         { status: 409 },
       );
     case "added": {
