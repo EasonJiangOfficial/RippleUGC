@@ -99,12 +99,14 @@ function getThrottleClient(): IORedis {
       // outage — instead we error out and fail open in shouldRecordAlert.
       enableOfflineQueue: false,
     });
-    client.on("error", (err: Error) => {
-      // Don't log every single blip — ioredis re-emits these on every retry.
-      // shouldRecordAlert's catch block already logs the user-facing failure.
-      // This handler exists solely to prevent the 'error' event from crashing
-      // the Node process (Node default: unhandled 'error' → throw).
-      console.error("[alerts/throttle] Redis connection error:", err.message);
+    client.on("error", () => {
+      // Genuinely silent — do NOT log every blip. ioredis re-emits this
+      // event on every retry, so during a Redis outage this handler would
+      // otherwise spam the console unboundedly for a long-lived client.
+      // shouldRecordAlert's catch block (below) already logs the
+      // user-facing failure once per call. This handler exists solely to
+      // prevent the 'error' event from crashing the Node process (Node
+      // default: unhandled 'error' event → throw).
     });
     client.connect().catch((err: unknown) => {
       const msg = err instanceof Error ? err.message : "unknown";

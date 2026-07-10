@@ -125,13 +125,14 @@ export function AccountsContent() {
   // the next paint) returns, closing that window.
   const isMountedRef = useRef(true);
   // Created in the SAME effect that owns isMountedRef, so both flip in the
-  // same synchronous tick on unmount. `runConnectPolling` threads this
-  // signal into every `fetchAccounts()` call it makes, so an in-flight
-  // request is actually cancelled on unmount rather than merely gated by a
-  // boolean check after the fact — a boolean guard can stop the JS from
-  // acting on a response, but it can't stop the browser from continuing to
-  // process (and eventually resolve) a network request that was already
-  // dispatched before the check ran.
+  // same synchronous tick on unmount. Every `fetchAccounts()` call site in
+  // this component — the mount effect's two calls, the modal's onSuccess
+  // callback, and runConnectPolling's calls — threads this signal, so an
+  // in-flight request is actually cancelled on unmount rather than merely
+  // gated by a boolean check after the fact — a boolean guard can stop the
+  // JS from acting on a response, but it can't stop the browser from
+  // continuing to process (and eventually resolve) a network request that
+  // was already dispatched before the check ran.
   const abortControllerRef = useRef<AbortController | null>(null);
   useLayoutEffect(() => {
     isMountedRef.current = true;
@@ -177,10 +178,10 @@ export function AccountsContent() {
     // returns 503 cleanly for admin users / when POST_FOR_ME_API_KEY isn't
     // set, and is idempotent otherwise.
     fetch("/api/accounts/sync-from-pfm", { method: "POST" })
-      .then(() => fetchAccounts())
+      .then(() => fetchAccounts(abortControllerRef.current?.signal))
       .catch(() => {});
 
-    fetchAccounts();
+    fetchAccounts(abortControllerRef.current?.signal);
     fetchCampaigns();
 
     // Show toast from OAuth redirect query params
@@ -1159,7 +1160,7 @@ export function AccountsContent() {
             cookieExpiresInDays: a.cookieExpiresInDays,
           }))}
           onClose={() => setShowBatchLink(false)}
-          onSuccess={() => fetchAccounts()}
+          onSuccess={() => fetchAccounts(abortControllerRef.current?.signal)}
         />
       )}
 
