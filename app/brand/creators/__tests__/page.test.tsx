@@ -14,7 +14,7 @@
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen, waitFor, fireEvent, act } from "@testing-library/react";
-import { ToastProvider, useToast } from "@/lib/toast-context";
+import { ToastProvider, useToastList } from "@/lib/toast-context";
 
 // framer-motion → plain elements, CACHED per tag (an uncached Proxy mock
 // returns a new component per render and remounts the whole subtree).
@@ -93,7 +93,7 @@ import BrandCreatorsPage from "@/app/brand/creators/page";
 
 /** Counts live toasts straight from the real toast context. */
 function ToastProbe() {
-  const { toasts } = useToast();
+  const toasts = useToastList();
   return <div data-testid="toast-count">{toasts.length}</div>;
 }
 
