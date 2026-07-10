@@ -101,11 +101,15 @@ export interface RecoverResult {
    */
   skippedAncientPublishable: number;
   /**
-   * ANCIENT + NOT PUBLISHABLE: SCHEDULED rows overdue beyond MAX_OVERDUE_MS with
-   * no video and/or no targets — Ultra script shells / planner grid slots that
-   * were never started, NOT stranded content. TRUE total (a `count()`).
-   * INFO-logged only, NEVER alerted — paging an operator about unstarted script
-   * slots is the noise this split removes.
+   * ANCIENT + NOT PUBLISHABLE + STILL MID-PIPELINE: SCHEDULED rows overdue beyond
+   * MAX_OVERDUE_MS with no video and/or no targets that ALSO carry an
+   * active-production marker (campaignId / ultraScriptDroppedAt / script /
+   * referenceVideoId) — Ultra script shells / planner grid slots that were never
+   * finished but are legitimately mid-pipeline, NOT stranded content and NOT
+   * abandoned. TRUE total (a `count()`). INFO-logged only, NEVER alerted — paging an
+   * operator about unstarted script slots is the noise this split removes.
+   * MARKERLESS ancient shells are excluded here: they are genuine abandoned rows and
+   * fold into `skippedAbandoned` (whose window has no floor bound).
    */
   skippedAncientAwaitingProduction: number;
   /**
@@ -118,10 +122,13 @@ export interface RecoverResult {
    */
   skippedAwaitingProduction: number;
   /**
-   * In-window overdue SCHEDULED shells the worker can never publish AND that
-   * carry NO sign of active production (no campaign, script, reference video,
-   * or Ultra provenance) — genuine abandoned/partial-create rows. Surfaced +
-   * alerted, never re-enqueued.
+   * Overdue SCHEDULED shells the worker can never publish (videoless/targetless)
+   * AND that carry NO sign of active production (no campaign, script, reference
+   * video, or Ultra provenance) — genuine abandoned/partial-create rows. Spans
+   * in-window AND ancient (`scheduledAt <= cutoff`, with NO lower floor bound) so
+   * the WARN alert persists as long as the broken row does, instead of flipping to
+   * RESOLVED the moment the row merely ages past the MAX_OVERDUE_MS floor. Surfaced
+   * + alerted, never re-enqueued.
    */
   skippedAbandoned: number;
   /** Ids re-enqueued (for logging / alerting). */
@@ -267,20 +274,25 @@ export async function recoverOverdueScheduledPosts(
 
   // (1) ANCIENT — overdue beyond MAX_OVERDUE_MS. Deliberately NOT auto-published:
   // content that stale needs a human decision, not a silent late post (see the
-  // module docblock — that stance is KEPT). Split by the SAME publishability
-  // predicate the recovery query uses, because the two halves mean different
-  // things to an operator:
+  // module docblock — that stance is KEPT). The ancient set splits THREE ways, and
+  // each part means something different to an operator:
   //   - PUBLISHABLE (non-null video AND >=1 target): a finished, ready video the
   //     creator scheduled that will now never auto-publish — a genuine, private
-  //     content loss. THIS is what the STRANDED alert must page on.
-  //   - NOT PUBLISHABLE (videoless/targetless): Ultra script shells / planner
-  //     grid slots that were never started — supposed to sit waiting for footage,
-  //     NOT stranded content. Paging on these buries the real losses in noise, so
-  //     they are INFO-logged only, never alerted.
-  // Each is a TRUE `count()`; the bounded sample only ever feeds the alert
-  // context (D3 — never the count). The two `where`s are mutually exclusive and
-  // together exhaust the ancient set (publishable = video AND targets; the
-  // complement = videoless OR targetless).
+  //     content loss. THIS is what the STRANDED alert must page on. (Counted here.)
+  //   - AWAITING PRODUCTION (videoless/targetless AND carrying an active-production
+  //     marker — campaign, script, reference, or Ultra provenance): Ultra script
+  //     shells / planner grid slots that were never finished but ARE legitimately
+  //     mid-pipeline. INFO-logged only, never alerted. (Counted here.)
+  //   - ABANDONED, MARKERLESS (videoless/targetless AND no marker at all): a genuine
+  //     partial-create. NOT counted here — it folds into the age-unbounded
+  //     `skippedAbandoned` count below (window `lte: cutoff`, spanning in-window AND
+  //     ancient), so an abandoned shell keeps its WARN alert as it ages past the
+  //     floor instead of silently flipping to RESOLVED just because it got old.
+  // Both counts here are TRUE `count()`s; the bounded sample only ever feeds the
+  // alert context (D3 — never the count). Publishable and awaiting-with-marker are
+  // mutually exclusive (video+targets vs videoless/targetless), and together with
+  // the ancient markerless rows owned by `skippedAbandoned` they exhaust the ancient
+  // set with no row counted twice.
   const ancientPublishableWhere = {
     status: "SCHEDULED" as const,
     scheduledAt: { lt: floor },
@@ -294,7 +306,17 @@ export async function recoverOverdueScheduledPosts(
     where: {
       status: "SCHEDULED",
       scheduledAt: { lt: floor },
-      OR: [{ videoId: null }, { targets: { none: {} } }],
+      AND: [
+        { OR: [{ videoId: null }, { targets: { none: {} } }] },
+        {
+          OR: [
+            { campaignId: { not: null } },
+            { ultraScriptDroppedAt: { not: null } },
+            { script: { not: null } },
+            { referenceVideoId: { not: null } },
+          ],
+        },
+      ],
     },
   });
   const overdueDays = Math.round(MAX_OVERDUE_MS / (24 * 60 * 60 * 1000));
@@ -332,13 +354,16 @@ export async function recoverOverdueScheduledPosts(
       code: ALERT_CODES.SCHEDULED_POSTS_STRANDED,
     });
   }
-  // Ancient videoless/targetless shells are unstarted work, not stranded
-  // content — INFO only, NEVER alerted (that is the noise this split removes).
+  // Ancient videoless/targetless shells that STILL carry an active-production
+  // marker (Ultra script slots / planner grid rows) are mid-pipeline work, not
+  // stranded content — INFO only, NEVER alerted (that is the noise this split
+  // removes). Markerless ancient shells are NOT counted here; they are genuine
+  // abandoned rows and fold into `skippedAbandoned` below.
   if (skippedAncientAwaitingProduction > 0) {
     console.log(
       `[scheduled-recovery] ${skippedAncientAwaitingProduction} SCHEDULED shell(s) overdue by more than ` +
-        `${overdueDays}d have no video/targets (Ultra script slots / planner grid rows) — unstarted work, ` +
-        `not stranded content; not alerted.`,
+        `${overdueDays}d have no video/targets but still carry a live campaign/script/reference/Ultra marker ` +
+        `(Ultra script slots / planner grid rows) — mid-pipeline work, not stranded content; not alerted.`,
     );
   }
 
@@ -371,14 +396,27 @@ export async function recoverOverdueScheduledPosts(
     );
   }
 
-  // (3) ABANDONED — in-window videoless/targetless shells with NONE of the
-  // awaiting-production signals (no campaign, script, reference, or Ultra
-  // provenance): genuine partial-create/abandoned rows. WARN + alert. Only THESE
-  // may be called "likely abandoned".
+  // (3) ABANDONED — videoless/targetless shells with NONE of the awaiting-production
+  // signals (no campaign, script, reference, or Ultra provenance): genuine
+  // partial-create/abandoned rows. WARN + a single aggregate alert. Only THESE may be
+  // called "likely abandoned".
+  //
+  // The window here is `lte: cutoff` with NO lower `floor` bound ON PURPOSE. An
+  // abandoned shell is abandoned regardless of age, so the SAME broken row must keep
+  // its alert as it crosses the MAX_OVERDUE_MS floor. Clamping this to `gte: floor`
+  // (as the in-window awaiting/publishable buckets are) made `skippedAbandoned` drop
+  // to 0 the moment the row aged past the floor, firing resolveAlert and telling the
+  // operator the problem went away — it hadn't; only the row's age changed. Spanning
+  // in-window AND ancient makes the alert persist until the row is genuinely gone.
+  // (Ancient markerless rows therefore live HERE, not in
+  // `skippedAncientAwaitingProduction`, which now requires a marker.) One WARN alert,
+  // not two: the operator's action — investigate/delete the partial-create — is the
+  // same whether the shell is 3 days or 30 days old, and the message claims no time
+  // window, so folding in-window + ancient into one count stays truthful.
   const skippedAbandoned = await prisma.scheduledPost.count({
     where: {
       status: "SCHEDULED",
-      scheduledAt: { lte: cutoff, gte: floor },
+      scheduledAt: { lte: cutoff },
       OR: [{ videoId: null }, { targets: { none: {} } }],
       campaignId: null,
       ultraScriptDroppedAt: null,
@@ -390,7 +428,7 @@ export async function recoverOverdueScheduledPosts(
     const sample = await prisma.scheduledPost.findMany({
       where: {
         status: "SCHEDULED",
-        scheduledAt: { lte: cutoff, gte: floor },
+        scheduledAt: { lte: cutoff },
         OR: [{ videoId: null }, { targets: { none: {} } }],
         campaignId: null,
         ultraScriptDroppedAt: null,
