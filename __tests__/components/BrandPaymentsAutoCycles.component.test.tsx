@@ -22,7 +22,13 @@
  * Deterministic: all network access is stubbed, no DB/Redis.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import {
+  render,
+  screen,
+  fireEvent,
+  waitFor,
+  act,
+} from '@testing-library/react';
 import { ToastProvider } from '@/lib/toast-context';
 import { ToastWrapper } from '@/components/ui/ToastWrapper';
 import BrandPaymentsPage from '@/app/brand/payments/page';
@@ -314,24 +320,46 @@ describe('BrandPaymentsPage — auto/manual coexistence copy in the modal', () =
       screen.getByRole('button', { name: /save payment settings/i }),
     );
 
+    // savePaymentSettings fires this refetch without awaiting it (fire and
+    // forget — see app/brand/payments/page.tsx). The call itself is
+    // registered synchronously (the mock pushes onto fetchCalls before any
+    // await), so this assertion resolves near-instantly regardless of load
+    // and still fails fast if the refetch is genuinely never fired.
     await waitFor(() => {
       const listFetches = fetchCalls.filter(
-        (c) =>
-          c.method === 'GET' && c.url.startsWith('/api/brand/campaigns'),
+        (c) => c.method === 'GET' && c.url.startsWith('/api/brand/campaigns'),
       );
       expect(listFetches.length).toBeGreaterThanOrEqual(2);
     });
 
-    const campaignSelect = await openNewCycleModal();
-    fireEvent.change(campaignSelect, { target: { value: 'camp-1' } });
-
-    await waitFor(() => {
-      expect(
-        screen.getByText(
-          /cycles are created automatically for this campaign/i,
-        ),
-      ).toBeTruthy();
+    // The refetch above is only known to have been DISPATCHED, not resolved
+    // and applied to state — fetchCampaigns's chain (fetch -> .json() ->
+    // setCampaigns) is pure promise/microtask ordering with no real timer
+    // anywhere in it. Rather than let the next findBy* race a real clock for
+    // however many ticks that chain happens to need, drain it deterministically:
+    // a single 0ms macrotask is guaranteed to run after every microtask queued
+    // so far (Node/browsers always fully empty the microtask queue before
+    // advancing to the next timer phase), so this has no timeout ceiling to
+    // blow past under CPU contention — it simply waits for the real work to
+    // finish, however long that takes in wall-clock terms.
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
     });
+
+    // campaigns state is now guaranteed to reflect the refetched list, so
+    // opening the modal and reading the helper text are synchronous from
+    // here — no waitFor/findBy* needed for either.
+    const buttons = screen.getAllByRole('button', { name: /new pay cycle/i });
+    fireEvent.click(buttons[0]);
+    const placeholder = screen.getByRole('option', {
+      name: 'Select campaign...',
+    });
+    const campaignSelect = placeholder.closest('select') as HTMLSelectElement;
+
+    fireEvent.change(campaignSelect, { target: { value: 'camp-1' } });
+    expect(
+      screen.getByText(/cycles are created automatically for this campaign/i),
+    ).toBeTruthy();
   });
 });
 
