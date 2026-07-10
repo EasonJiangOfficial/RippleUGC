@@ -287,3 +287,99 @@ export async function createManagedUltraPost<T>(
   // Unreachable: the loop returns or throws on the final attempt.
   throw new Error("createManagedUltraPost: exhausted slot-conflict retries");
 }
+
+/** Injectable clock + the UPDATE callback for {@link rescheduleManagedUltraPost}. */
+export interface ManagedRescheduleArgs<T> {
+  readonly campaignId: string;
+  readonly creatorUserId: string;
+  /** The client-requested time to snap forward from. */
+  readonly requestedAt: Date;
+  /** Injectable clock (defaults to now). */
+  readonly now?: Date;
+  /**
+   * Persist the ScheduledPost patch AT the assigned `scheduledAt`, INSIDE the
+   * same transaction that holds the per-VA advisory lock. Kept as a callback so
+   * the route applies its full edit payload (description/status/campaign/…) while
+   * sharing the exact snap + serialization + re-snap the CREATE path uses.
+   */
+  readonly updatePost: (
+    tx: Prisma.TransactionClient,
+    scheduledAt: Date,
+  ) => Promise<T>;
+}
+
+/** Same result shape as {@link createManagedUltraPost}. */
+export type ManagedRescheduleResult<T> = ManagedCreateResult<T>;
+
+/**
+ * The EDIT-path sibling of {@link createManagedUltraPost} (Inc 5b/9 — D1).
+ *
+ * The CREATE route already snaps + advisory-locks a VA-grid-managed ULTRA brand
+ * post (PR #719); the PATCH reschedule / campaign-move path never did, so a
+ * managed post could be moved to ANY time off the VA grid. This runs the same
+ * `acquireVaSlotLockForCreator` → `snapCore` (placed-pool read under the lock) →
+ * caller UPDATE at the SNAPPED slot as ONE `$transaction`, with the identical
+ * bounded P2002 re-snap retry, so a concurrent create/reschedule for the SAME VA
+ * serializes and re-snaps around the committed sibling instead of colliding.
+ *
+ * DELIBERATELY standalone (not factored through `createManagedUltraPost`) so it
+ * stays decoupled from that export — a concurrent round also edits this file's
+ * create path. It only reuses the stable in-module `snapCore` /
+ * `acquireVaSlotLockForCreator` / `isSlotConflictError` / retry-bound primitives.
+ */
+export async function rescheduleManagedUltraPost<T>(
+  args: ManagedRescheduleArgs<T>,
+): Promise<ManagedRescheduleResult<T>> {
+  for (let attempt = 1; attempt <= MAX_SLOT_CONFLICT_RETRIES; attempt += 1) {
+    try {
+      return await prisma.$transaction(async (tx) => {
+        // (1) Per-VA lock FIRST so the placed-pool read reflects any sibling that
+        //     committed just before us (best-effort on raw-less unit mocks).
+        await acquireVaSlotLockForCreator(tx, args.creatorUserId);
+        // (2) Snap UNDER the lock — reads the placed pool via `tx`.
+        const core = await snapCore(
+          {
+            campaignId: args.campaignId,
+            creatorUserId: args.creatorUserId,
+            requestedAt: args.requestedAt,
+            now: args.now,
+          },
+          tx,
+        );
+        if (core.kind === "conflict") {
+          return { conflict: true } as const;
+        }
+        const slot = core.slot;
+        const post = await args.updatePost(tx, slot);
+        if (core.kind === "slot") {
+          return {
+            ok: true as const,
+            post,
+            slot,
+            vaUserId: core.ctx.vaUserId,
+            warmupPreMin: core.ctx.profile.warmupPreMin,
+            warmupPostMin: core.ctx.profile.warmupPostMin,
+          };
+        }
+        return {
+          ok: true as const,
+          post,
+          slot,
+          vaUserId: null,
+          warmupPreMin: null,
+          warmupPostMin: null,
+        };
+      });
+    } catch (err) {
+      // Defense-in-depth: a P2002 on the partial-unique slot index the advisory
+      // lock somehow missed → re-run the whole locked snap+update so the re-snap
+      // sees the now-committed sibling. Bounded so a genuine conflict surfaces.
+      if (isSlotConflictError(err) && attempt < MAX_SLOT_CONFLICT_RETRIES) {
+        continue;
+      }
+      throw err;
+    }
+  }
+  // Unreachable: the loop returns or throws on the final attempt.
+  throw new Error("rescheduleManagedUltraPost: exhausted slot-conflict retries");
+}

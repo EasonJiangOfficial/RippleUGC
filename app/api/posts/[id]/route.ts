@@ -5,7 +5,7 @@
  */
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
-import { Prisma } from "@prisma/client";
+import { Prisma, type ScheduledPost } from "@prisma/client";
 import { requireSession } from "@/lib/session";
 import { resolveActingUserId } from "@/lib/community";
 import { prisma } from "@/lib/prisma";
@@ -37,7 +37,15 @@ import {
   explainBlockedTransition,
   type PostStatus,
 } from "@/lib/posts/status-transitions";
-import { canCreatePost } from "@/lib/plan";
+import {
+  canCreatePost,
+  EFFECTIVE_PLAN_SELECT,
+  type EffectivePlanUser,
+} from "@/lib/plan";
+import {
+  isVaGridManaged,
+  rescheduleManagedUltraPost,
+} from "@/lib/ultra/snap-schedule";
 import { postNeedsApproval } from "@/lib/approval/gate";
 import { notifyApprovalRequest } from "@/lib/messaging";
 import {
@@ -1313,81 +1321,152 @@ export async function PATCH(req: NextRequest, { params }: Params) {
     ? "PENDING_APPROVAL"
     : "SCHEDULED";
 
-  const updated = await prisma.scheduledPost.update({
-    where: { id },
-    data: {
-      // Codex HIGH 4: use `!== undefined` so an explicit empty string
-      // clears the description (matches the hashtags/script pattern
-      // below). The truthy check would silently drop "" → keep prior.
-      ...(description !== undefined ? { description } : {}),
-      ...(hashtags !== undefined ? { hashtags: hashtags ?? null } : {}),
-      ...(script !== undefined ? { script: script ?? null } : {}),
-      ...(newDate ? { scheduledAt: newDate } : {}),
-      ...(videoId ? { videoId } : {}),
-      // Campaign reassignment — typically used by the blank-draft save
-      // when the user picks a campaign in the slideout. Validate
-      // ownership before writing (a crafted request must not bind one
-      // user's post to another user's campaign).
-      ...(nextCampaignId !== undefined
-        ? { campaignId: nextCampaignId }
-        : {}),
-      // Manual status override from Stages planner — zod-restricted to
-      // SCHEDULED / CANCELLED so users can't force PUBLISHED / PENDING_APPROVAL.
-      // Reschedule path still sets status below; it takes precedence over a
-      // passed-in status to avoid contradictory intents on the same request.
-      // Transition rules are enforced above by isValidStatusTransition — only a
-      // validated forward move reaches here. No-ops (from === to) are skipped to
-      // avoid a pointless write + SSE fan-out.
-      //
-      // F2 re-hold: a REJECTED → SCHEDULED re-queue on an approval-required
-      // campaign is rewritten to PENDING_APPROVAL (requeueStatus) so the creator
-      // can't publish past the brand gate. Otherwise the user-supplied SCHEDULED
-      // / CANCELLED is honoured verbatim.
-      ...(nextStatus && !isReschedule && nextStatus !== post.status
-        ? { status: nextStatus === "SCHEDULED" ? requeueStatus : nextStatus }
-        : {}),
-      // Creative-production phase. Independent of status — purely a
-      // content-creation workflow tag. No transition matrix; any value
-      // accepted (zod restricts the literal set). The worker auto-syncs
-      // `POSTED` on full publish and `ERROR` on partial publish.
-      ...(footageWorkflowPatch ?? {}),
-      ...(creativePhase !== undefined && footageAction === undefined
-        ? {
-            creativePhase,
-            ...(creativePhase !== "FEEDBACK" ? { footageApprovedAt: null } : {}),
-          }
-        : {}),
-      // FIX 4 — planner DnD sort order. The client computes a midpoint
-      // between adjacent rows and PATCHes the moved row; the server
-      // just persists the integer. Cross-phase moves combine `sortOrder`
-      // with `creativePhase` in the SAME request so the move appears
-      // atomically in the destination section.
-      ...(sortOrder !== undefined ? { sortOrder } : {}),
-      // Manual "Posted" URLs: persisted as JSON for the sync worker.
-      ...(manualPostUrls
-        ? { manualPostUrls: manualPostUrls as object }
-        : {}),
-      // Reset status when rescheduling a failed post. F2 re-hold: if the
-      // campaign force-enables approval, the reschedule RE-ENTERS
-      // PENDING_APPROVAL (requeueStatus) instead of SCHEDULED — the worker never
-      // publishes it; only the brand's /approve releases it.
-      ...(isReschedule ? { status: requeueStatus } : {}),
-      // Bugbot re-hold: a bare campaign MOVE (no status change, no reschedule)
-      // onto an approval-required brand campaign must flip the post to
-      // PENDING_APPROVAL so its existing publish job is cancelled below and the
-      // worker never claims it. The two status writes above don't cover this
-      // path (nextStatus is unchanged / undefined and isReschedule is false), so
-      // pin it explicitly when isCampaignMoveWhileHoldable drove the re-hold.
-      ...(isCampaignMoveWhileHoldable && reHoldForApproval && !isReschedule
-        ? { status: "PENDING_APPROVAL" as PostStatus }
-        : {}),
-      // Bugbot release: the symmetric case — a HELD post moved/detached onto a
-      // campaign that no longer needs approval is RELEASED to SCHEDULED so it
-      // can publish (its targets + publish job are set below). Without this the
-      // post stays PENDING_APPROVAL forever with no approve path.
-      ...(releaseFromHold ? { status: "SCHEDULED" as PostStatus } : {}),
-    },
-  });
+  // The base update payload — EVERYTHING the PATCH mutates EXCEPT scheduledAt.
+  // scheduledAt is written per-path below so a VA-grid-managed reschedule can
+  // SNAP it to the grid under the advisory lock (D1), while every other path
+  // keeps writing the raw client time byte-for-byte.
+  const baseUpdateData: Prisma.ScheduledPostUncheckedUpdateInput = {
+    // Codex HIGH 4: use `!== undefined` so an explicit empty string
+    // clears the description (matches the hashtags/script pattern
+    // below). The truthy check would silently drop "" → keep prior.
+    ...(description !== undefined ? { description } : {}),
+    ...(hashtags !== undefined ? { hashtags: hashtags ?? null } : {}),
+    ...(script !== undefined ? { script: script ?? null } : {}),
+    ...(videoId ? { videoId } : {}),
+    // Campaign reassignment — typically used by the blank-draft save
+    // when the user picks a campaign in the slideout. Validate
+    // ownership before writing (a crafted request must not bind one
+    // user's post to another user's campaign).
+    ...(nextCampaignId !== undefined ? { campaignId: nextCampaignId } : {}),
+    // Manual status override from Stages planner — zod-restricted to
+    // SCHEDULED / CANCELLED so users can't force PUBLISHED / PENDING_APPROVAL.
+    // Reschedule path still sets status below; it takes precedence over a
+    // passed-in status to avoid contradictory intents on the same request.
+    // Transition rules are enforced above by isValidStatusTransition — only a
+    // validated forward move reaches here. No-ops (from === to) are skipped to
+    // avoid a pointless write + SSE fan-out.
+    //
+    // F2 re-hold: a REJECTED → SCHEDULED re-queue on an approval-required
+    // campaign is rewritten to PENDING_APPROVAL (requeueStatus) so the creator
+    // can't publish past the brand gate. Otherwise the user-supplied SCHEDULED
+    // / CANCELLED is honoured verbatim.
+    ...(nextStatus && !isReschedule && nextStatus !== post.status
+      ? { status: nextStatus === "SCHEDULED" ? requeueStatus : nextStatus }
+      : {}),
+    // Creative-production phase. Independent of status — purely a
+    // content-creation workflow tag. No transition matrix; any value
+    // accepted (zod restricts the literal set). The worker auto-syncs
+    // `POSTED` on full publish and `ERROR` on partial publish.
+    ...(footageWorkflowPatch ?? {}),
+    ...(creativePhase !== undefined && footageAction === undefined
+      ? {
+          creativePhase,
+          ...(creativePhase !== "FEEDBACK" ? { footageApprovedAt: null } : {}),
+        }
+      : {}),
+    // FIX 4 — planner DnD sort order. The client computes a midpoint
+    // between adjacent rows and PATCHes the moved row; the server
+    // just persists the integer. Cross-phase moves combine `sortOrder`
+    // with `creativePhase` in the SAME request so the move appears
+    // atomically in the destination section.
+    ...(sortOrder !== undefined ? { sortOrder } : {}),
+    // Manual "Posted" URLs: persisted as JSON for the sync worker.
+    ...(manualPostUrls ? { manualPostUrls: manualPostUrls as object } : {}),
+    // Reset status when rescheduling a failed post. F2 re-hold: if the
+    // campaign force-enables approval, the reschedule RE-ENTERS
+    // PENDING_APPROVAL (requeueStatus) instead of SCHEDULED — the worker never
+    // publishes it; only the brand's /approve releases it.
+    ...(isReschedule ? { status: requeueStatus } : {}),
+    // Bugbot re-hold: a bare campaign MOVE (no status change, no reschedule)
+    // onto an approval-required brand campaign must flip the post to
+    // PENDING_APPROVAL so its existing publish job is cancelled below and the
+    // worker never claims it. The two status writes above don't cover this
+    // path (nextStatus is unchanged / undefined and isReschedule is false), so
+    // pin it explicitly when isCampaignMoveWhileHoldable drove the re-hold.
+    ...(isCampaignMoveWhileHoldable && reHoldForApproval && !isReschedule
+      ? { status: "PENDING_APPROVAL" as PostStatus }
+      : {}),
+    // Bugbot release: the symmetric case — a HELD post moved/detached onto a
+    // campaign that no longer needs approval is RELEASED to SCHEDULED so it
+    // can publish (its targets + publish job are set below). Without this the
+    // post stays PENDING_APPROVAL forever with no approve path.
+    ...(releaseFromHold ? { status: "SCHEDULED" as PostStatus } : {}),
+  };
+
+  // ─── Inc 5b/9 (D1) — VA-grid-managed reschedule: snap + per-VA lock ───────
+  //
+  // A VA-grid-managed ULTRA brand post (VAs never choose times, plan §7) whose
+  // scheduledAt AND/OR campaign changes must be SNAPPED forward to the first free
+  // VA-grid slot under the per-VA advisory lock — mirroring the CREATE path that
+  // PR #719 fixed. The EDIT path was never covered: a managed post could be
+  // PATCHed to ANY time or moved into a managed campaign off-grid, then re-enqueued
+  // at that raw time (the slot-unique index only catches an EXACT same-slot
+  // collision, not a stagger/gap violation). The gate is STRICT: FREE/PRO/MAX,
+  // ULTRA own/community, and a move OUT to a non-managed campaign all keep the raw
+  // client time byte-for-byte (isVaGridManaged → false). `finalCampaignId`
+  // accounts for a campaign move; a detach (null) is never managed.
+  const finalCampaignIdForSnap =
+    nextCampaignId !== undefined ? nextCampaignId : post.campaignId;
+  const campaignChangedForSnap =
+    nextCampaignId !== undefined && nextCampaignId !== post.campaignId;
+  const touchesScheduleOrCampaign =
+    newDate !== undefined || campaignChangedForSnap;
+  let managedSnap = false;
+  if (touchesScheduleOrCampaign && finalCampaignIdForSnap) {
+    const [planUser, snapCampaign] = await Promise.all([
+      prisma.user.findUnique({
+        where: { id: userId! },
+        select: EFFECTIVE_PLAN_SELECT,
+      }),
+      prisma.campaign.findUnique({
+        where: { id: finalCampaignIdForSnap },
+        select: { id: true, brandId: true, brand: { select: { orgType: true } } },
+      }),
+    ]);
+    managedSnap = isVaGridManaged(
+      planUser as EffectivePlanUser | null,
+      snapCampaign,
+    );
+  }
+
+  // `effectiveScheduledAt` is the time actually written + used for the publish-job
+  // re-enqueue: the SNAPPED grid slot for a managed row, else the raw client time.
+  let updated: ScheduledPost;
+  let effectiveScheduledAt: Date | undefined = newDate;
+  if (managedSnap) {
+    // Snap + write as ONE advisory-locked transaction (never the raw newDate).
+    // A managed row with no scheduledAt change (campaign-only move INTO a managed
+    // campaign) still snaps from its existing time so it lands on the VA grid.
+    const managed = await rescheduleManagedUltraPost({
+      campaignId: finalCampaignIdForSnap!,
+      creatorUserId: userId!,
+      requestedAt: newDate ?? post.scheduledAt,
+      updatePost: (tx, slot) =>
+        tx.scheduledPost.update({
+          where: { id },
+          data: { ...baseUpdateData, scheduledAt: slot },
+        }),
+    });
+    if ("conflict" in managed) {
+      // Horizon exhausted — surface the SAME shape the create path uses. Nothing
+      // was written (the tx rolled back) and no publish job is enqueued.
+      return NextResponse.json(
+        {
+          error:
+            "No available VA posting slot for this campaign — capacity/backlog.",
+          reason: "no-slot",
+        },
+        { status: 409 },
+      );
+    }
+    updated = managed.post;
+    effectiveScheduledAt = managed.slot;
+  } else {
+    updated = await prisma.scheduledPost.update({
+      where: { id },
+      data: { ...baseUpdateData, ...(newDate ? { scheduledAt: newDate } : {}) },
+    });
+  }
 
   // Update post targets (accounts) if provided.
   //
@@ -1892,15 +1971,20 @@ export async function PATCH(req: NextRequest, { params }: Params) {
   // only the brand's /approve does. Gate canEnqueue on !reHoldForApproval.
   // releaseFromHold has its own enqueue above, so exclude it here to avoid a
   // double-enqueue when a release coincides with a fresh scheduledAt.
+  // D1: key the re-enqueue on `effectiveScheduledAt` (the SNAPPED slot for a
+  // managed row, else the raw client time) — NOT `newDate`. This also covers a
+  // managed campaign-move-only edit (no client time change) whose snap shifted
+  // the row onto a fresh grid slot: the stale publish job must be re-timed to
+  // the snapped instant rather than left at the old time.
   const canEnqueue =
     !isTutorialPost &&
     !reHoldForApproval &&
     !releaseFromHold &&
-    Boolean(newDate) &&
+    Boolean(effectiveScheduledAt) &&
     (updated.status === "SCHEDULED" || isReschedule) &&
     Boolean(updated.videoId) &&
     (await prisma.postTarget.count({ where: { scheduledPostId: id } })) > 0;
-  if (canEnqueue && newDate) {
+  if (canEnqueue && effectiveScheduledAt) {
     try {
       // HARDENING (MEDIUM — correct jobId lookup): every enqueue site uses a
       // VERSIONED jobId `post-<id>-<Date.now()>` (see POST /api/posts, the
@@ -1925,7 +2009,7 @@ export async function PATCH(req: NextRequest, { params }: Params) {
       data: { publishJobId: newJobId },
     });
 
-    const delayMs = Math.max(0, newDate.getTime() - Date.now());
+    const delayMs = Math.max(0, effectiveScheduledAt.getTime() - Date.now());
     await postQueue.add(
       "publish-post",
       { scheduledPostId: id },
@@ -1937,8 +2021,8 @@ export async function PATCH(req: NextRequest, { params }: Params) {
     // clear it before re-adding) then re-enqueue against the new time.
     await cancelPostReminderJob(id);
     await cancelVaWarmupReminderJobs(id);
-    await enqueuePostReminder(id, newDate);
-    await scheduleVaWarmupRemindersForUltraPost(id, newDate, userId!);
+    await enqueuePostReminder(id, effectiveScheduledAt);
+    await scheduleVaWarmupRemindersForUltraPost(id, effectiveScheduledAt, userId!);
 
     // Cancel any running warmup sessions for this post
     const runningWarmups = await prisma.engagementSession.findMany({
@@ -2035,7 +2119,11 @@ export async function PATCH(req: NextRequest, { params }: Params) {
     creativePhase: updated.creativePhase,
     sortOrder: updated.sortOrder,
     footageApprovedAt: updated.footageApprovedAt?.toISOString() ?? null,
-    ...(newDate ? { scheduledAt: newDate.toISOString() } : {}),
+    // Emit the SNAPPED slot (effectiveScheduledAt), not the raw client time, so
+    // the planner shows the actual stored time for a VA-grid-managed reschedule.
+    ...(effectiveScheduledAt
+      ? { scheduledAt: effectiveScheduledAt.toISOString() }
+      : {}),
   });
 
   // Editor/VA team-staff notifications (best-effort, money-free).
