@@ -396,16 +396,20 @@ describe("fail-closed holds — no attach, no overwrite, hold + alert", () => {
   });
 });
 
-describe("non-Ultra folders keep legacy behavior", () => {
+describe("non-Ultra folder resolution", () => {
   const folder = {
     folderId: "legacy-main",
     readyFolderId: "ready-1",
-    rawFolderId: "raw-1",
   };
-  it("non-Ultra imports from the legacy folderId even when READY/RAW are configured", () => {
-    expect(resolveDriveImportFolderId(folder, false)).toBe("legacy-main");
+  it("non-Ultra imports from a configured READY folder (opt-in two-folder flow)", () => {
+    expect(resolveDriveImportFolderId(folder, false)).toBe("ready-1");
   });
-  it("Ultra without a READY folder fails closed (null), never RAW, never legacy", () => {
+  it("non-Ultra with no READY folder imports from the main folder", () => {
+    expect(
+      resolveDriveImportFolderId({ ...folder, readyFolderId: null }, false),
+    ).toBe("legacy-main");
+  });
+  it("Ultra without a READY folder fails closed (null), never the main folder", () => {
     expect(
       resolveDriveImportFolderId({ ...folder, readyFolderId: null }, true),
     ).toBeNull();
