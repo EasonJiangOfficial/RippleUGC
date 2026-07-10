@@ -17,6 +17,11 @@ const {
     scheduledPost: {
       findFirst: vi.fn(),
       update: vi.fn(),
+      // The parent write is now a CAS (updateMany on id+status+publishJobId) plus
+      // a findUnique refetch. Each test configures the written row via
+      // `update.mockResolvedValue`; findUnique reuses it (see beforeEach).
+      updateMany: vi.fn(),
+      findUnique: vi.fn(),
     },
     postTarget: {
       findMany: vi.fn(),
@@ -87,6 +92,12 @@ beforeEach(() => {
   prismaMock.postTarget.findMany.mockResolvedValue([]);
   prismaMock.postTarget.count.mockResolvedValue(1);
   prismaMock.engagementSession.findMany.mockResolvedValue([]);
+  // Parent CAS: default a winning compare-and-set. The refetch returns the same
+  // row each test configures via `scheduledPost.update.mockResolvedValue(...)`.
+  prismaMock.scheduledPost.updateMany.mockResolvedValue({ count: 1 });
+  prismaMock.scheduledPost.findUnique.mockImplementation((args: unknown) =>
+    prismaMock.scheduledPost.update(args),
+  );
 });
 
 describe("PATCH /api/posts/[id] — editor/VA notification wiring", () => {

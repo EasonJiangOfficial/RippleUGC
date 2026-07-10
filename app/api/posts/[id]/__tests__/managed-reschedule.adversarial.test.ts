@@ -48,6 +48,20 @@ const txStub = vi.hoisted(() => ({
       if (store.post && store.post.id === where.id) Object.assign(store.post, data);
       return store.post;
     },
+    // The parent write is now a compare-and-set (updateMany) + a findUnique
+    // refetch — both on the shared `store.post`. Here (no concurrent publish) the
+    // CAS always matches, so updateMany applies the data and reports count 1.
+    updateMany: async ({
+      where,
+      data,
+    }: {
+      where: { id: string };
+      data: Record<string, unknown>;
+    }) => {
+      if (store.post && store.post.id === where.id) Object.assign(store.post, data);
+      return { count: 1 };
+    },
+    findUnique: async () => store.post,
   },
 }));
 
@@ -104,6 +118,10 @@ vi.mock("@/lib/prisma", () => ({
     scheduledPost: {
       findFirst: vi.fn(async () => store.post),
       update: txStub.scheduledPost.update,
+      // Non-managed (regular) parent write: CAS updateMany + findUnique refetch,
+      // both on the shared `store.post`.
+      updateMany: txStub.scheduledPost.updateMany,
+      findUnique: txStub.scheduledPost.findUnique,
     },
     user: { findUnique: vi.fn(async () => dbState.planUser) },
     campaign: {

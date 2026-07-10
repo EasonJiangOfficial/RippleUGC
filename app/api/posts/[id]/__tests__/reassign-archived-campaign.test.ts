@@ -25,6 +25,10 @@ const {
     scheduledPost: {
       findFirst: vi.fn(),
       update: vi.fn(),
+      // The parent write is now a CAS (updateMany on id+status+publishJobId)
+      // followed by a findUnique refetch.
+      updateMany: vi.fn(),
+      findUnique: vi.fn(),
     },
     campaign: {
       findFirst: vi.fn(),
@@ -142,6 +146,16 @@ beforeEach(() => {
     status: "SCHEDULED",
     campaignId: "active-camp",
   });
+  // Parent CAS defaults: a winning compare-and-set + the refetched row.
+  prismaMock.scheduledPost.updateMany.mockResolvedValue({ count: 1 });
+  prismaMock.scheduledPost.findUnique.mockResolvedValue({
+    id: POST_ID,
+    userId: USER_ID,
+    status: "SCHEDULED",
+    description: "a real post",
+    videoId: "vid-1",
+    campaignId: "active-camp",
+  });
   prismaMock.postTarget.findMany.mockResolvedValue([]);
 });
 
@@ -165,15 +179,17 @@ describe("PATCH /api/posts/[id] — reassign to archived campaign", () => {
     const body = await res.json();
     expect(body.error).toMatch(/campaign not found/i);
     // The archived campaign must never be persisted onto the post.
+    expect(prismaMock.scheduledPost.updateMany).not.toHaveBeenCalled();
     expect(prismaMock.scheduledPost.update).not.toHaveBeenCalled();
   });
 
   it("still allows reassigning to an ACTIVE campaign", async () => {
     const res = await PATCH(makeReq({ campaignId: "active-camp" }), { params });
     expect(res.status).toBe(200);
-    expect(prismaMock.scheduledPost.update).toHaveBeenCalledWith(
+    // The parent write is now a CAS on the (id, status, publishJobId) tuple.
+    expect(prismaMock.scheduledPost.updateMany).toHaveBeenCalledWith(
       expect.objectContaining({
-        where: { id: POST_ID },
+        where: expect.objectContaining({ id: POST_ID }),
         data: expect.objectContaining({ campaignId: "active-camp" }),
       }),
     );

@@ -1013,6 +1013,36 @@ async function handlePlatformPostFallback(id: string, userId: string) {
 
 // ─── PATCH ────────────────────────────────────────────────────────────────────
 
+/**
+ * Thrown by the managed-reschedule CAS callback when the compare-and-set on the
+ * `(id, status, publishJobId)` tuple read at the top of the handler matches 0
+ * rows — i.e. a concurrent publish / retry roll-up changed the parent since the
+ * read. Throwing rolls the advisory-locked snap transaction back (nothing is
+ * written) so the route can surface a clean 409 instead of clobbering the row.
+ */
+class ConcurrentPublishConflictError extends Error {
+  constructor() {
+    super("post changed underneath the PATCH");
+    this.name = "ConcurrentPublishConflictError";
+  }
+}
+
+/**
+ * The 409 returned when a parent-mutating PATCH loses the compare-and-set: the
+ * post changed underneath the request (most likely it just published). The
+ * client should refetch — it must not silently retry the same stale write.
+ */
+function concurrentPublishConflictResponse(): NextResponse {
+  return NextResponse.json(
+    {
+      error:
+        "This post changed while you were editing it — it may have just published. Refresh and try again.",
+      reason: "stale-write",
+    },
+    { status: 409 },
+  );
+}
+
 export async function PATCH(req: NextRequest, { params }: Params) {
   const { userId, error } = await requireSession();
   if (error) return error;
@@ -1323,6 +1353,28 @@ export async function PATCH(req: NextRequest, { params }: Params) {
     ? "PENDING_APPROVAL"
     : "SCHEDULED";
 
+  // The SINGLE status the parent row will HOLD after this PATCH's write — the
+  // one place the four status-transition branches are resolved (later wins):
+  // a validated caller status → FAILED-reschedule requeueStatus → campaign-move
+  // re-hold → held-post release. `undefined` means "leave post.status unchanged".
+  // BOTH consumers read this one value: the parent write (baseUpdateData.status
+  // below) AND the new target rows (targetRows.status in the retarget path), so
+  // the parent and its targets can never be written to divergent statuses.
+  let resolvedStatusUpdate: PostStatus | undefined;
+  if (nextStatus && !isReschedule && nextStatus !== post.status) {
+    resolvedStatusUpdate = nextStatus === "SCHEDULED" ? requeueStatus : nextStatus;
+  }
+  if (isReschedule) {
+    resolvedStatusUpdate = requeueStatus;
+  }
+  if (isCampaignMoveWhileHoldable && reHoldForApproval && !isReschedule) {
+    resolvedStatusUpdate = "PENDING_APPROVAL";
+  }
+  if (releaseFromHold) {
+    resolvedStatusUpdate = "SCHEDULED";
+  }
+  const resolvedStatus: PostStatus = resolvedStatusUpdate ?? post.status;
+
   // The base update payload — EVERYTHING the PATCH mutates EXCEPT scheduledAt.
   // scheduledAt is written per-path below so a VA-grid-managed reschedule can
   // SNAP it to the grid under the advisory lock (D1), while every other path
@@ -1352,9 +1404,11 @@ export async function PATCH(req: NextRequest, { params }: Params) {
     // campaign is rewritten to PENDING_APPROVAL (requeueStatus) so the creator
     // can't publish past the brand gate. Otherwise the user-supplied SCHEDULED
     // / CANCELLED is honoured verbatim.
-    ...(nextStatus && !isReschedule && nextStatus !== post.status
-      ? { status: nextStatus === "SCHEDULED" ? requeueStatus : nextStatus }
-      : {}),
+    // Status transition — resolved ONCE above into resolvedStatusUpdate (caller
+    // status → FAILED-reschedule requeueStatus → campaign-move re-hold →
+    // held-post release). `undefined` leaves post.status unchanged. The retarget
+    // path's targetRows.status reads the SAME resolvedStatus so they never diverge.
+    ...(resolvedStatusUpdate !== undefined ? { status: resolvedStatusUpdate } : {}),
     // Creative-production phase. Independent of status — purely a
     // content-creation workflow tag. No transition matrix; any value
     // accepted (zod restricts the literal set). The worker auto-syncs
@@ -1374,25 +1428,6 @@ export async function PATCH(req: NextRequest, { params }: Params) {
     ...(sortOrder !== undefined ? { sortOrder } : {}),
     // Manual "Posted" URLs: persisted as JSON for the sync worker.
     ...(manualPostUrls ? { manualPostUrls: manualPostUrls as object } : {}),
-    // Reset status when rescheduling a failed post. F2 re-hold: if the
-    // campaign force-enables approval, the reschedule RE-ENTERS
-    // PENDING_APPROVAL (requeueStatus) instead of SCHEDULED — the worker never
-    // publishes it; only the brand's /approve releases it.
-    ...(isReschedule ? { status: requeueStatus } : {}),
-    // Bugbot re-hold: a bare campaign MOVE (no status change, no reschedule)
-    // onto an approval-required brand campaign must flip the post to
-    // PENDING_APPROVAL so its existing publish job is cancelled below and the
-    // worker never claims it. The two status writes above don't cover this
-    // path (nextStatus is unchanged / undefined and isReschedule is false), so
-    // pin it explicitly when isCampaignMoveWhileHoldable drove the re-hold.
-    ...(isCampaignMoveWhileHoldable && reHoldForApproval && !isReschedule
-      ? { status: "PENDING_APPROVAL" as PostStatus }
-      : {}),
-    // Bugbot release: the symmetric case — a HELD post moved/detached onto a
-    // campaign that no longer needs approval is RELEASED to SCHEDULED so it
-    // can publish (its targets + publish job are set below). Without this the
-    // post stays PENDING_APPROVAL forever with no approve path.
-    ...(releaseFromHold ? { status: "SCHEDULED" as PostStatus } : {}),
   };
 
   // ─── Inc 5b/9 (D1) — VA-grid-managed reschedule: snap + per-VA lock ───────
@@ -1435,6 +1470,11 @@ export async function PATCH(req: NextRequest, { params }: Params) {
   // re-enqueue: the SNAPPED grid slot for a managed row, else the raw client time.
   let updated: ScheduledPost;
   let effectiveScheduledAt: Date | undefined = newDate;
+  // The accounts-retarget path (postToAccountIds present) folds its parent write
+  // INTO the FOR UPDATE transaction below (so the row lock covers the parent
+  // write AND the target swap), and assigns `updated` from its result. Every
+  // other path writes the parent here, compare-and-set on the
+  // (id, status, publishJobId) tuple read at the top of the handler.
   if (managedSnap) {
     // Snap + write as ONE advisory-locked transaction (never the raw newDate).
     // A managed row with no scheduledAt change (campaign-only move INTO a managed
@@ -1443,9 +1483,14 @@ export async function PATCH(req: NextRequest, { params }: Params) {
       campaignId: finalCampaignIdForSnap!,
       creatorUserId: userId!,
       requestedAt: newDate ?? post.scheduledAt,
-      updatePost: (tx, slot) =>
-        tx.scheduledPost.update({
-          where: { id },
+      updatePost: async (tx, slot) => {
+        // CAS the managed parent write on the tuple read at the top of the
+        // handler, INSIDE the advisory-locked snap transaction. If a concurrent
+        // publish / retry roll-up changed status or publishJobId since that read,
+        // updateMany matches 0 rows → throw so the whole tx rolls back and the
+        // route surfaces a 409 — never overwrite a PUBLISHED roll-up.
+        const cas = await tx.scheduledPost.updateMany({
+          where: { id, status: post.status, publishJobId: post.publishJobId },
           // (G6) The row is entering / staying in the managed scheduling
           // protocol — stamp vaGridManaged so it is covered by the partial
           // unique index (#723's DB backstop). Without this, a reschedule /
@@ -1454,8 +1499,21 @@ export async function PATCH(req: NextRequest, { params }: Params) {
           // guard for the dispatch / no-VA-lock paths the advisory lock can't
           // serialize.
           data: { ...baseUpdateData, scheduledAt: slot, vaGridManaged: true },
-        }),
+        });
+        if (cas.count !== 1) throw new ConcurrentPublishConflictError();
+        const row = await tx.scheduledPost.findUnique({ where: { id } });
+        if (!row) throw new ConcurrentPublishConflictError();
+        return row;
+      },
+    }).catch((err: unknown) => {
+      if (err instanceof ConcurrentPublishConflictError) {
+        return { casConflict: true } as const;
+      }
+      throw err;
     });
+    if ("casConflict" in managed) {
+      return concurrentPublishConflictResponse();
+    }
     if ("conflict" in managed) {
       // Horizon exhausted — surface the SAME shape the create path uses. Nothing
       // was written (the tx rolled back) and no publish job is enqueued.
@@ -1483,9 +1541,16 @@ export async function PATCH(req: NextRequest, { params }: Params) {
     }
     updated = managed.post;
     effectiveScheduledAt = managed.slot;
-  } else {
-    updated = await prisma.scheduledPost.update({
-      where: { id },
+  } else if (postToAccountIds === undefined) {
+    // Regular (non-managed, non-retarget) parent write — compare-and-set on the
+    // (id, status, publishJobId) tuple read at the top of the handler. If a
+    // concurrent publish / retry roll-up landed since that read, updateMany
+    // matches 0 rows and we 409 BEFORE any target write, job removal, or enqueue
+    // (there are none before this point). This closes the live
+    // "published-but-still-SCHEDULED" bug: a retry that rolled the parent up to
+    // PUBLISHED first can no longer be overwritten back to SCHEDULED here.
+    const cas = await prisma.scheduledPost.updateMany({
+      where: { id, status: post.status, publishJobId: post.publishJobId },
       data: {
         ...baseUpdateData,
         ...(newDate ? { scheduledAt: newDate } : {}),
@@ -1499,6 +1564,17 @@ export async function PATCH(req: NextRequest, { params }: Params) {
         ...(touchesScheduleOrCampaign ? { vaGridManaged: false } : {}),
       },
     });
+    if (cas.count !== 1) return concurrentPublishConflictResponse();
+    const row = await prisma.scheduledPost.findUnique({ where: { id } });
+    if (!row) return NextResponse.json({ error: "Not found" }, { status: 404 });
+    updated = row;
+  } else {
+    // Retarget (postToAccountIds present): the parent write is folded into the
+    // FOR UPDATE transaction below, which reassigns `updated` from its result (or
+    // the handler returns a 409/404 before `updated` is read). Seed it with the
+    // top-of-handler read so it is definitely assigned; that seed is always
+    // overwritten by the transaction's authoritative row.
+    updated = post;
   }
 
   // Update post targets (accounts) if provided.
@@ -1688,7 +1764,10 @@ export async function PATCH(req: NextRequest, { params }: Params) {
       return {
         scheduledPostId: id,
         connectedAccountId: account.id,
-        status: updated.status,
+        // The status the parent row is being written to (resolvedStatus). The
+        // retarget path builds these rows BEFORE the parent write commits inside
+        // the FOR UPDATE transaction below, so it cannot read `updated.status`.
+        status: resolvedStatus,
         ...(tiktok
           ? {
               tiktokPrivacyLevel: tiktok.privacyLevel,
@@ -1771,9 +1850,32 @@ export async function PATCH(req: NextRequest, { params }: Params) {
       if (liveTargets.length > 0) {
         return { ok: false as const, reason: "live" as const, liveTargets };
       }
+      // Fold the parent write INTO this FOR UPDATE transaction so the row lock
+      // covers BOTH the parent status/scheduledAt write and the target swap — a
+      // concurrent publish cannot slip between them. The checks above (status in
+      // the editable set + publishJobId unchanged since the top-of-handler read +
+      // no live target) ARE the compare-and-set for this path. A managed row
+      // already wrote its parent inside the advisory-locked snap transaction
+      // above and is re-verified by those same checks, so only the non-managed
+      // retarget writes the parent here.
+      let row: ScheduledPost;
+      if (managedSnap) {
+        const existing = await tx.scheduledPost.findUnique({ where: { id } });
+        if (!existing) return { ok: false as const, reason: "gone" as const };
+        row = existing;
+      } else {
+        row = await tx.scheduledPost.update({
+          where: { id },
+          data: {
+            ...baseUpdateData,
+            ...(newDate ? { scheduledAt: newDate } : {}),
+            ...(touchesScheduleOrCampaign ? { vaGridManaged: false } : {}),
+          },
+        });
+      }
       await tx.postTarget.deleteMany({ where: { scheduledPostId: id } });
       await tx.postTarget.createMany({ data: targetRows });
-      return { ok: true as const };
+      return { ok: true as const, row };
     });
 
     if (!retarget.ok) {
@@ -1815,6 +1917,11 @@ export async function PATCH(req: NextRequest, { params }: Params) {
           : "This post is being published right now and cannot be retargeted. Refresh and try again.";
       return NextResponse.json({ error: clientMessage }, { status: 409 });
     }
+
+    // The parent write for the retarget path happened inside the transaction
+    // above (folded under the FOR UPDATE lock). Adopt its returned row as
+    // `updated` for the rest of the handler.
+    updated = retarget.row;
 
     // C2 — re-arm publication after the target set changed. A retarget on a
     // SCHEDULED post left the queued publish job pointing at target rows that no
@@ -1983,16 +2090,25 @@ export async function PATCH(req: NextRequest, { params }: Params) {
     // Clear any stale publish job from the prior SCHEDULED/FAILED life so the
     // worker can't pick it up while the post is held.
     if (post.publishJobId) {
+      // CAS the publishJobId clear on the (id, status, publishJobId) tuple the
+      // parent write just committed: status = resolvedStatus (PENDING_APPROVAL
+      // for a re-hold), publishJobId still post.publishJobId (the parent CAS
+      // never touched it). If a concurrent writer re-armed the row since the
+      // top-of-handler read — e.g. the brand /approve released this held post to
+      // SCHEDULED under a FRESH publish job — this matches 0 rows and we 409
+      // BEFORE removing the BullMQ job, so we never null out a publishJobId that
+      // now owns a live/scheduled publish (which would strand it unpublishable).
+      const reHoldClearCas = await prisma.scheduledPost.updateMany({
+        where: { id, status: resolvedStatus, publishJobId: post.publishJobId },
+        data: { publishJobId: null },
+      });
+      if (reHoldClearCas.count !== 1) return concurrentPublishConflictResponse();
       try {
         const stale = await postQueue.getJob(post.publishJobId);
         if (stale) await stale.remove();
       } catch {
         /* job may be gone/active — publishJobId mismatch guard aborts it */
       }
-      await prisma.scheduledPost.update({
-        where: { id },
-        data: { publishJobId: null },
-      });
     }
     // Re-holding an approved Ultra post invalidates its dispatched VA warmup
     // reminders — cancel them here too (the other reHold/cancel sites already do
@@ -2060,7 +2176,26 @@ export async function PATCH(req: NextRequest, { params }: Params) {
     const timeUntilScheduled = updated.scheduledAt.getTime() - Date.now();
     const scheduledTimePassed = timeUntilScheduled <= 0;
     const releaseJobId = `post-${id}-${Date.now()}`;
-    // Clear any stale job from the post's pre-hold life before minting a new one.
+    const newScheduledAt = scheduledTimePassed
+      ? new Date(Date.now() + RELEASE_BUFFER_MS)
+      : null;
+    // CAS the fresh publish job (+ buffered time when past-due) onto the
+    // (id, status, publishJobId) tuple the parent write committed: status =
+    // resolvedStatus (SCHEDULED for a release), publishJobId still
+    // post.publishJobId (a held post carries a null/stale id the parent CAS did
+    // not touch). Between that parent write flipping the row to SCHEDULED and
+    // here, a worker could claim and publish it — if it did (status or
+    // publishJobId moved) this matches 0 rows → 409 BEFORE any BullMQ side
+    // effect, so we never re-time or re-job a post that already went live.
+    const releaseCas = await prisma.scheduledPost.updateMany({
+      where: { id, status: resolvedStatus, publishJobId: post.publishJobId },
+      data: {
+        publishJobId: releaseJobId,
+        ...(newScheduledAt ? { scheduledAt: newScheduledAt } : {}),
+      },
+    });
+    if (releaseCas.count !== 1) return concurrentPublishConflictResponse();
+    // Clear any stale job from the post's pre-hold life now that we own the row.
     if (post.publishJobId) {
       try {
         const stale = await postQueue.getJob(post.publishJobId);
@@ -2069,16 +2204,6 @@ export async function PATCH(req: NextRequest, { params }: Params) {
         /* job may be gone/active — publishJobId mismatch guard aborts it */
       }
     }
-    const newScheduledAt = scheduledTimePassed
-      ? new Date(Date.now() + RELEASE_BUFFER_MS)
-      : null;
-    await prisma.scheduledPost.update({
-      where: { id },
-      data: {
-        publishJobId: releaseJobId,
-        ...(newScheduledAt ? { scheduledAt: newScheduledAt } : {}),
-      },
-    });
     try {
       await postQueue.add(
         "publish-post",
@@ -2131,101 +2256,110 @@ export async function PATCH(req: NextRequest, { params }: Params) {
     Boolean(updated.videoId) &&
     (await prisma.postTarget.count({ where: { scheduledPostId: id } })) > 0;
   if (canEnqueue && effectiveScheduledAt) {
-    try {
-      // HARDENING (MEDIUM — correct jobId lookup): every enqueue site uses a
-      // VERSIONED jobId `post-<id>-<Date.now()>` (see POST /api/posts, the
-      // re-enqueue just below, and the drive-watch worker). The old lookup
-      // used the un-versioned `post-${id}`, which can NEVER match, so the
-      // stale delayed/active job was never removed — it survived in Redis and
-      // only got neutralised later by the worker's publishJobId-mismatch guard
-      // (wasted job + alert churn on the hot reschedule path). Use the row's
-      // stored versioned id instead so the real job is removed here.
-      if (post.publishJobId) {
-        const job = await postQueue.getJob(post.publishJobId);
-        if (job) await job.remove();
-      }
-    } catch {
-      // Job may not exist or be active — that's fine, publishJobId mismatch will abort it
-    }
-
-    // Use a versioned jobId so stale active jobs detect the mismatch and abort
+    // Use a versioned jobId so stale active jobs detect the mismatch and abort.
     const newJobId = `post-${id}-${Date.now()}`;
-    await prisma.scheduledPost.update({
-      where: { id },
+    // CAS the fresh publishJobId onto the row BEFORE touching BullMQ (requirement:
+    // no queue side effect precedes a successful compare-and-set). The predicate
+    // is the status this PATCH wrote plus the publishJobId it preserved from the
+    // top-of-handler read (the parent CAS-write above never changed publishJobId).
+    // If a concurrent publish / retry roll-up landed between the parent write and
+    // here, the row's status/publishJobId no longer match → 0 rows → we skip the
+    // ENTIRE enqueue, so we never queue a delayed job over a live/PUBLISHED post
+    // (which would leak a phantom job) nor re-time reminders for a published post.
+    const jobCas = await prisma.scheduledPost.updateMany({
+      where: { id, status: updated.status, publishJobId: post.publishJobId },
       data: { publishJobId: newJobId },
     });
+    if (jobCas.count === 1) {
+      try {
+        // HARDENING (MEDIUM — correct jobId lookup): every enqueue site uses a
+        // VERSIONED jobId `post-<id>-<Date.now()>` (see POST /api/posts, the
+        // re-enqueue just below, and the drive-watch worker). The old lookup
+        // used the un-versioned `post-${id}`, which can NEVER match, so the
+        // stale delayed/active job was never removed — it survived in Redis and
+        // only got neutralised later by the worker's publishJobId-mismatch guard
+        // (wasted job + alert churn on the hot reschedule path). Use the row's
+        // stored versioned id instead so the real job is removed here.
+        if (post.publishJobId) {
+          const job = await postQueue.getJob(post.publishJobId);
+          if (job) await job.remove();
+        }
+      } catch {
+        // Job may not exist or be active — that's fine, publishJobId mismatch will abort it
+      }
 
-    const delayMs = Math.max(0, effectiveScheduledAt.getTime() - Date.now());
-    await postQueue.add(
-      "publish-post",
-      { scheduledPostId: id },
-      { delay: delayMs, jobId: newJobId }
-    );
+      const delayMs = Math.max(0, effectiveScheduledAt.getTime() - Date.now());
+      await postQueue.add(
+        "publish-post",
+        { scheduledPostId: id },
+        { delay: delayMs, jobId: newJobId }
+      );
 
-    // Re-time the warm-up reminder for the new publish time: remove the old
-    // delayed reminder (BullMQ treats a duplicate jobId as a no-op, so we must
-    // clear it before re-adding) then re-enqueue against the new time.
-    await cancelPostReminderJob(id);
-    await cancelVaWarmupReminderJobs(id);
-    await enqueuePostReminder(id, effectiveScheduledAt);
-    await scheduleVaWarmupRemindersForUltraPost(id, effectiveScheduledAt, userId!);
+      // Re-time the warm-up reminder for the new publish time: remove the old
+      // delayed reminder (BullMQ treats a duplicate jobId as a no-op, so we must
+      // clear it before re-adding) then re-enqueue against the new time.
+      await cancelPostReminderJob(id);
+      await cancelVaWarmupReminderJobs(id);
+      await enqueuePostReminder(id, effectiveScheduledAt);
+      await scheduleVaWarmupRemindersForUltraPost(id, effectiveScheduledAt, userId!);
 
-    // Cancel any running warmup sessions for this post
-    const runningWarmups = await prisma.engagementSession.findMany({
-      where: { scheduledPostId: id, status: { in: ["PENDING", "RUNNING"] } },
-    });
-    if (runningWarmups.length > 0) {
-      await prisma.engagementSession.updateMany({
-        where: { id: { in: runningWarmups.map((s) => s.id) } },
-        data: { status: "CANCELLED" },
+      // Cancel any running warmup sessions for this post
+      const runningWarmups = await prisma.engagementSession.findMany({
+        where: { scheduledPostId: id, status: { in: ["PENDING", "RUNNING"] } },
       });
-    }
-
-    // Re-time warmup for the NEW publish time.
-    //
-    // Warmup is enqueued by the publish worker AT publish time, gated on
-    // `warmupScheduled` (worker/index.ts is the single warmup-enqueue site).
-    // So re-timing warmup is just: (1) remove any warmup jobs already queued
-    // for this post (e.g. a FAILED-post retry that already enqueued warmup at
-    // its old publish time — those `warmup-pre/post-<id>-<acct>` jobs must not
-    // fire against the stale time) and (2) keep `warmupScheduled` accurate so
-    // the next publish run re-enqueues warmup against the new time. Without
-    // step (1), a stale warmup job from the prior attempt would still be
-    // sitting in the queue tied to the old schedule.
-    try {
-      await cancelWarmupJobs(id);
-    } catch (err) {
-      console.warn(`[posts] Failed to cancel stale warmup jobs on reschedule for ${id}:`, err);
-    }
-
-    // Recompute whether this post still wants warmup, using the SAME
-    // eligibility the worker uses (autoWarmup + cookies on a browser-bot
-    // platform). A previously-warmup-scheduled post whose only eligible
-    // accounts were removed should stop being treated as warmup-scheduled;
-    // conversely, a reschedule that now includes eligible accounts on a post
-    // that already had the flag stays scheduled. We never silently TURN ON
-    // warmup the user opted out of — only posts that already had
-    // `warmupScheduled` true (the per-post runWarmup decision) are kept, and
-    // we clear it when no eligible target remains.
-    if (updated.warmupScheduled) {
-      const eligibleTargets = await prisma.postTarget.count({
-        where: {
-          scheduledPostId: id,
-          connectedAccount: {
-            autoWarmup: true,
-            browserCookies: { not: null },
-            platform: { in: ["INSTAGRAM", "TIKTOK"] },
-          },
-        },
-      });
-      if (eligibleTargets === 0) {
-        await prisma.scheduledPost.update({
-          where: { id },
-          data: { warmupScheduled: false },
+      if (runningWarmups.length > 0) {
+        await prisma.engagementSession.updateMany({
+          where: { id: { in: runningWarmups.map((s) => s.id) } },
+          data: { status: "CANCELLED" },
         });
       }
-      // else: leave warmupScheduled=true — the worker re-enqueues warmup at
-      // the new publish time on the next publish-post run.
+
+      // Re-time warmup for the NEW publish time.
+      //
+      // Warmup is enqueued by the publish worker AT publish time, gated on
+      // `warmupScheduled` (worker/index.ts is the single warmup-enqueue site).
+      // So re-timing warmup is just: (1) remove any warmup jobs already queued
+      // for this post (e.g. a FAILED-post retry that already enqueued warmup at
+      // its old publish time — those `warmup-pre/post-<id>-<acct>` jobs must not
+      // fire against the stale time) and (2) keep `warmupScheduled` accurate so
+      // the next publish run re-enqueues warmup against the new time. Without
+      // step (1), a stale warmup job from the prior attempt would still be
+      // sitting in the queue tied to the old schedule.
+      try {
+        await cancelWarmupJobs(id);
+      } catch (err) {
+        console.warn(`[posts] Failed to cancel stale warmup jobs on reschedule for ${id}:`, err);
+      }
+
+      // Recompute whether this post still wants warmup, using the SAME
+      // eligibility the worker uses (autoWarmup + cookies on a browser-bot
+      // platform). A previously-warmup-scheduled post whose only eligible
+      // accounts were removed should stop being treated as warmup-scheduled;
+      // conversely, a reschedule that now includes eligible accounts on a post
+      // that already had the flag stays scheduled. We never silently TURN ON
+      // warmup the user opted out of — only posts that already had
+      // `warmupScheduled` true (the per-post runWarmup decision) are kept, and
+      // we clear it when no eligible target remains.
+      if (updated.warmupScheduled) {
+        const eligibleTargets = await prisma.postTarget.count({
+          where: {
+            scheduledPostId: id,
+            connectedAccount: {
+              autoWarmup: true,
+              browserCookies: { not: null },
+              platform: { in: ["INSTAGRAM", "TIKTOK"] },
+            },
+          },
+        });
+        if (eligibleTargets === 0) {
+          await prisma.scheduledPost.update({
+            where: { id },
+            data: { warmupScheduled: false },
+          });
+        }
+        // else: leave warmupScheduled=true — the worker re-enqueues warmup at
+        // the new publish time on the next publish-post run.
+      }
     }
   }
 
@@ -2339,10 +2473,18 @@ export async function DELETE(_req: NextRequest, { params }: Params) {
       targetCount: post._count.targets,
     })
   ) {
-    await prisma.scheduledPost.update({
-      where: { id },
+    // CAS the soft-cancel on the (id, status, publishJobId) tuple read above so a
+    // concurrent publish that flipped this row to PUBLISHED since the read cannot
+    // be clobbered back to CANCELLED. An auto-generated shell has no video and no
+    // targets so it is not itself publishable (PUBLISHED/PARTIALLY_PUBLISHED are
+    // also rejected up top), but this closes the TOCTOU by construction: any
+    // status/job change since the read → 0 rows → 409, never an unconditional
+    // CANCELLED stamp over a live post.
+    const dismissCas = await prisma.scheduledPost.updateMany({
+      where: { id, status: post.status, publishJobId: post.publishJobId },
       data: { status: "CANCELLED" },
     });
+    if (dismissCas.count !== 1) return concurrentPublishConflictResponse();
     publishPostEvent(id, { status: "CANCELLED" });
     return NextResponse.json({ success: true, dismissed: true });
   }

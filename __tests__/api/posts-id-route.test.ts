@@ -30,7 +30,27 @@ import { NextRequest } from "next/server";
 const requireSessionMock = vi.fn();
 const scheduledPostFindFirstMock = vi.fn();
 const scheduledPostUpdateMock = vi.fn();
+// The parent write is now a compare-and-set: `prisma.scheduledPost.updateMany`
+// on the (id, status, publishJobId) tuple read at the top of the handler,
+// followed by a `findUnique` refetch to load the written row. The fresh
+// publishJobId enqueue write is ALSO a CAS'd updateMany. These mocks back both.
+const scheduledPostUpdateManyMock = vi.fn();
+const scheduledPostFindUniqueMock = vi.fn();
+// The retarget path folds its parent write INTO the FOR UPDATE transaction, so
+// the tx client exposes `scheduledPost.update` too.
+const scheduledPostTxUpdateMock = vi.fn();
 const scheduledPostDeleteMock = vi.fn();
+// Captured so the `findUnique` refetch (and the in-tx retarget update) return a
+// row reflecting BOTH the per-test post (findFirst) and the parent-write data —
+// mirroring how Postgres returns the post-write row.
+let capturedPostRead: Record<string, unknown> | null = null;
+let capturedParentData: Record<string, unknown> = {};
+// Narrow shape of the Prisma-style write arg the mocks below destructure — a
+// row-keyed `where` plus an opaque `data` payload (no `any`).
+interface MockWriteArg {
+  where: { id: string };
+  data: Record<string, unknown>;
+}
 // The retarget now re-reads the parent UNDER a `SELECT … FOR UPDATE` lock and
 // CAS-checks status + publishJobId before the delete+createMany. These two
 // mocks back the in-transaction lock read; defaulted (see beforeEach) to an
@@ -80,6 +100,8 @@ const prismaTransactionMock = vi.fn(async (arg: unknown) => {
       $queryRaw: (...a: unknown[]) => txQueryRawMock(...a),
       scheduledPost: {
         findUnique: (a: unknown) => scheduledPostTxFindUniqueMock(a),
+        // Retarget folds the parent write into the FOR UPDATE transaction.
+        update: (a: unknown) => scheduledPostTxUpdateMock(a),
       },
       postTarget: {
         create: (a: unknown) => postTargetCreateMock(a),
@@ -99,8 +121,16 @@ vi.mock("@/lib/prisma", () => ({
   prisma: {
     $transaction: (arg: unknown) => prismaTransactionMock(arg),
     scheduledPost: {
-      findFirst: (args: unknown) => scheduledPostFindFirstMock(args),
+      // Capture the read so the refetch merges the parent-write data onto the
+      // SAME row the handler read (per test), not a fixed fixture.
+      findFirst: async (args: unknown) => {
+        const r = await scheduledPostFindFirstMock(args);
+        capturedPostRead = r as Record<string, unknown> | null;
+        return r;
+      },
       update: (args: unknown) => scheduledPostUpdateMock(args),
+      updateMany: (args: unknown) => scheduledPostUpdateManyMock(args),
+      findUnique: (args: unknown) => scheduledPostFindUniqueMock(args),
       delete: (args: unknown) => scheduledPostDeleteMock(args),
     },
     video: {
@@ -259,9 +289,26 @@ const PUBLISHED_POST = {
 beforeEach(() => {
   vi.clearAllMocks();
   requireSessionMock.mockResolvedValue({ userId: "user-1", error: null });
+  capturedPostRead = SCHEDULED_POST;
+  capturedParentData = {};
   scheduledPostFindFirstMock.mockResolvedValue(SCHEDULED_POST);
   scheduledPostUpdateMock.mockImplementation(({ where, data }: any) =>
     Promise.resolve({ ...SCHEDULED_POST, ...data, id: where.id }),
+  );
+  // Parent CAS: default to a winning compare-and-set (count 1). Capture the
+  // written data so the refetch reflects it. The concurrent-publish rejection
+  // paths (count 0) are covered in the patch-parent-cas race suite.
+  scheduledPostUpdateManyMock.mockImplementation(({ data }: MockWriteArg) => {
+    capturedParentData = { ...capturedParentData, ...data };
+    return Promise.resolve({ count: 1 });
+  });
+  // Refetch after the parent CAS: the row the handler wrote (base read + data).
+  scheduledPostFindUniqueMock.mockImplementation(() =>
+    Promise.resolve({ ...(capturedPostRead ?? SCHEDULED_POST), ...capturedParentData }),
+  );
+  // Retarget parent write, folded into the FOR UPDATE transaction.
+  scheduledPostTxUpdateMock.mockImplementation(({ where, data }: MockWriteArg) =>
+    Promise.resolve({ ...(capturedPostRead ?? SCHEDULED_POST), ...data, id: where.id }),
   );
   scheduledPostDeleteMock.mockResolvedValue(SCHEDULED_POST);
   postQueueGetJobMock.mockResolvedValue(null);
@@ -376,9 +423,11 @@ describe("PATCH /api/posts/[id] — editable-status guard", () => {
       params: Promise.resolve({ id: "post-2" }),
     });
     expect(res.status).toBe(200);
-    expect(scheduledPostUpdateMock).toHaveBeenCalledWith(
+    // The parent write is now a CAS: updateMany on the (id, status, publishJobId)
+    // tuple read at the top of the handler, with the same data payload.
+    expect(scheduledPostUpdateManyMock).toHaveBeenCalledWith(
       expect.objectContaining({
-        where: { id: "post-2" },
+        where: expect.objectContaining({ id: "post-2" }),
         data: expect.objectContaining({ creativePhase: "FILMING" }),
       }),
     );
@@ -404,7 +453,7 @@ describe("PATCH /api/posts/[id] — scheduledAt time buffer", () => {
       params: Promise.resolve({ id: "post-1" }),
     });
     expect(res.status).toBe(200);
-    expect(scheduledPostUpdateMock).toHaveBeenCalled();
+    expect(scheduledPostUpdateManyMock).toHaveBeenCalled();
   });
 });
 
@@ -538,7 +587,7 @@ describe("PATCH /api/posts/[id] — Codex review regressions", () => {
       params: Promise.resolve({ id: "post-1" }),
     });
     expect(res.status).toBe(200);
-    const updateArgs = scheduledPostUpdateMock.mock.calls[0][0];
+    const updateArgs = scheduledPostUpdateManyMock.mock.calls[0][0];
     expect(Object.prototype.hasOwnProperty.call(updateArgs.data, "description")).toBe(true);
     expect(updateArgs.data.description).toBe("new");
   });
@@ -756,6 +805,7 @@ describe("PATCH /api/posts/[id] — Auto Feedback PENDING_APPROVAL guards", () =
     );
     expect(res.status).toBe(400);
     // No write, no enqueue.
+    expect(scheduledPostUpdateManyMock).not.toHaveBeenCalled();
     expect(scheduledPostUpdateMock).not.toHaveBeenCalled();
     expect(postQueueAddMock).not.toHaveBeenCalled();
   });
@@ -773,6 +823,7 @@ describe("PATCH /api/posts/[id] — Auto Feedback PENDING_APPROVAL guards", () =
     expect(body.to).toBe("SCHEDULED");
     // Critically: the post was NOT released and NO publish job was enqueued —
     // only the brand's /approve can release a held post.
+    expect(scheduledPostUpdateManyMock).not.toHaveBeenCalled();
     expect(scheduledPostUpdateMock).not.toHaveBeenCalled();
     expect(postQueueAddMock).not.toHaveBeenCalled();
   });
@@ -787,7 +838,7 @@ describe("PATCH /api/posts/[id] — Auto Feedback PENDING_APPROVAL guards", () =
       { params: Promise.resolve({ id: "post-held" }) },
     );
     expect(res.status).toBe(200);
-    const updateArgs = scheduledPostUpdateMock.mock.calls[0][0];
+    const updateArgs = scheduledPostUpdateManyMock.mock.calls[0][0];
     expect(updateArgs.data.status).toBe("CANCELLED");
     // Dropping a held post never enqueues a publish job.
     expect(postQueueAddMock).not.toHaveBeenCalled();
@@ -817,7 +868,7 @@ describe("PATCH /api/posts/[id] — Auto Feedback PENDING_APPROVAL guards", () =
     expect(res.status).toBe(200);
 
     // The persisted status is PENDING_APPROVAL — NOT SCHEDULED.
-    const statusWrites = scheduledPostUpdateMock.mock.calls
+    const statusWrites = scheduledPostUpdateManyMock.mock.calls
       .map((c) => c[0].data?.status)
       .filter(Boolean);
     expect(statusWrites).toContain("PENDING_APPROVAL");
@@ -848,7 +899,7 @@ describe("PATCH /api/posts/[id] — Auto Feedback PENDING_APPROVAL guards", () =
     );
     expect(res.status).toBe(200);
 
-    const statusWrites = scheduledPostUpdateMock.mock.calls
+    const statusWrites = scheduledPostUpdateManyMock.mock.calls
       .map((c) => c[0].data?.status)
       .filter(Boolean);
     expect(statusWrites).toContain("SCHEDULED");
@@ -896,7 +947,7 @@ describe("PATCH /api/posts/[id] — re-queue resets stale targets", () => {
     expect(res.status).toBe(200);
 
     // Parent moves to SCHEDULED…
-    const statusWrites = scheduledPostUpdateMock.mock.calls
+    const statusWrites = scheduledPostUpdateManyMock.mock.calls
       .map((c) => c[0].data?.status)
       .filter(Boolean);
     expect(statusWrites).toContain("SCHEDULED");
@@ -933,7 +984,7 @@ describe("PATCH /api/posts/[id] — re-queue resets stale targets", () => {
     expect(res.status).toBe(200);
 
     // Parent re-enters PENDING_APPROVAL, never SCHEDULED, and never enqueues.
-    const statusWrites = scheduledPostUpdateMock.mock.calls
+    const statusWrites = scheduledPostUpdateManyMock.mock.calls
       .map((c) => c[0].data?.status)
       .filter(Boolean);
     expect(statusWrites).toContain("PENDING_APPROVAL");
@@ -996,7 +1047,7 @@ describe("PATCH /api/posts/[id] — re-queue resets stale targets", () => {
 
     // Parent is pinned to PENDING_APPROVAL (never left SCHEDULED) and never
     // enqueues a new publish job.
-    const statusWrites = scheduledPostUpdateMock.mock.calls
+    const statusWrites = scheduledPostUpdateManyMock.mock.calls
       .map((c) => c[0].data?.status)
       .filter(Boolean);
     expect(statusWrites).toContain("PENDING_APPROVAL");
@@ -1059,7 +1110,7 @@ describe("PATCH /api/posts/[id] — re-queue resets stale targets", () => {
     expect(res.status).toBe(200);
 
     // Parent is released to SCHEDULED (never stays PENDING_APPROVAL).
-    const statusWrites = scheduledPostUpdateMock.mock.calls
+    const statusWrites = scheduledPostUpdateManyMock.mock.calls
       .map((c) => c[0].data?.status)
       .filter(Boolean);
     expect(statusWrites).toContain("SCHEDULED");
