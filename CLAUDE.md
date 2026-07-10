@@ -11,10 +11,15 @@
 - Ignore failed checks from other integrations unless they block merge in GitHub branch protection.
 
 ## CI
-- `Tests` GitHub Action (tsc --noEmit + full `npx vitest run`) runs on every PR. **Advisory for
-  now** — the suite is red as of 2026-07-10 (5 tsc errors; VA calendar token-auth test expects
-  403, gets 200). Do NOT treat it as merge-blocking until it is green; once green, wait for it
-  exactly like the Vercel check before merging.
+- `Tests` GitHub Action (tsc --noEmit + full `npx vitest run`) runs on every PR. **It is GREEN as
+  of 2026-07-10 (#739) and is now MERGE-BLOCKING for agents**: wait for `test` to pass exactly like
+  the `Vercel` / `ripple-ugc` check before squash-merging. A red `test` means STOP, not "advisory".
+  (It takes ~13 min — the full suite is ~13k tests. Poll, don't skip it.)
+- The action looked permanently red for a different reason than anyone assumed: `npx tsc --noEmit`
+  was exhausting Node's default heap (~2GB on a 7GB private-repo runner) and dying before a single
+  test ran. Fixed by raising `NODE_OPTIONS=--max-old-space-size=5120` on the Type check step only —
+  vitest forks a worker pool, and a 5GB ceiling *per worker* would exhaust the runner.
 - Test runs are always the FULL `npx vitest run`, never a scoped glob — scoped runs merged red
-  twice (#721, #728) by missing suites that import the changed module.
+  twice (#721, #728) by missing suites that import the changed module. Run it in the FOREGROUND;
+  backgrounding it and waiting for a completion event stalls forever.
 
