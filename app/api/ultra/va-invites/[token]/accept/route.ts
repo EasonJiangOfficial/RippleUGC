@@ -29,6 +29,10 @@ import {
   notifyTeamMemberAdded,
   type TeamOrgKind,
 } from "@/lib/team/provision";
+import {
+  findCrossOrgConfinedSeatTx,
+  type ConfinedStaffRole,
+} from "@/lib/team/seat-conflict";
 import { hashInviteToken } from "@/lib/va/invite-token";
 
 class AcceptError extends Error {
@@ -67,6 +71,28 @@ function roleConflictError(existingRole: string): AcceptError {
   return new AcceptError(
     409,
     `Your account already holds a different staff role (${existingRole}) in this creator's organization. Ask the admin to resolve your seat, then retry this invite link.`,
+  );
+}
+
+/**
+ * The acting account already holds a confined-workspace staff seat (VA / EDITOR
+ * / HEAD_EDITOR) in a DIFFERENT org — surfaced by the shared
+ * findCrossOrgConfinedSeat predicate (lib/team/seat-conflict.ts), which is
+ * invisible to attachTeamMemberTx's same-org (brandId_userId) role-conflict
+ * guard. Distinct, role-specific 409 remediation copy — an editor and a VA need
+ * different instructions — and both fail closed BEFORE the invite is consumed,
+ * so the link stays retryable once an admin resolves the other seat.
+ */
+function crossOrgConfinedSeatError(role: ConfinedStaffRole): AcceptError {
+  if (role === "VA") {
+    return new AcceptError(
+      409,
+      "You're already a VA on another Ripple team and can manage only one team's creators — ask the admin to resolve your seats, then retry this invite link.",
+    );
+  }
+  return new AcceptError(
+    409,
+    "Your account is an editor on another Ripple team and cannot also be a VA — ask the admin to resolve your seats, then retry this invite link.",
   );
 }
 
@@ -153,6 +179,49 @@ export async function POST(
         const orgKind: TeamOrgKind =
           org.orgType === "COMMUNITY" ? "COMMUNITY" : "BRAND";
 
+        // ─── Acting-user preconditions (hoisted ABOVE the existingForCreator
+        // branch) ─────────────────────────────────────────────────────────────
+        // These are preconditions on the ACTING USER, independent of assignment
+        // state, so they MUST run on EVERY branch — including the self-heal path,
+        // whose attach+claim would otherwise consume the invite before any of
+        // them ran. They fire BEFORE the first write and the invite claim, so a
+        // thrown AcceptError rolls the whole serializable tx back and the invite
+        // stays UNCONSUMED and retryable (the "409-before-consume" invariant the
+        // comments below and at the primary claim depend on).
+
+        // Cross-org confined-seat fail-close: a VA/EDITOR/HEAD_EDITOR seat this
+        // account already holds in a DIFFERENT Ultra org is invisible to
+        // attachTeamMemberTx's role-conflict guard (keyed brandId_userId on THIS
+        // org). Accepting anyway would mint a SECOND confined identity:
+        // loadTeamMembershipClaims puts BOTH seats on the JWT, the middleware
+        // editor gate wins on /va and bounces the account to /editor forever, and
+        // resolveVaCreatorIds (lib/va/auth.ts) resolves only the OLDEST VA org so
+        // a second VA org's work is invisible — either way the single VA slot is
+        // burned. Routed through the shared findCrossOrgConfinedSeat predicate
+        // (lib/team/seat-conflict.ts); the tx variant so the read joins THIS
+        // serializable transaction rather than a separate connection.
+        const crossOrgSeat = await findCrossOrgConfinedSeatTx(tx, orgId, userId!);
+        if (crossOrgSeat) {
+          throw crossOrgConfinedSeatError(crossOrgSeat);
+        }
+
+        // (VA-1) An ULTRA creator must not become a VA: sessionIsVa()
+        // (lib/va/session.ts) would then hard-confine THIS account to /va via
+        // middleware, locking the paying creator out of their own dashboard. Read
+        // the acting user's plan IN-TX and fail closed BEFORE any write. (ULTRA is
+        // operator-granted and never trial-downgraded, so the raw plan is
+        // authoritative here.)
+        const acceptor = await tx.user.findUnique({
+          where: { id: userId! },
+          select: { plan: true },
+        });
+        if (acceptor?.plan === "ULTRA") {
+          throw new AcceptError(
+            409,
+            "You're an Ultra creator — your account can't also be a VA, or you'd lose access to your own dashboard. Have someone else accept this invite.",
+          );
+        }
+
         const existingForCreator = await tx.vaAssignment.findUnique({
           where: { creatorUserId: invite.creatorUserId },
           select: { vaUserId: true },
@@ -195,64 +264,6 @@ export async function POST(
             };
           }
           throw new AcceptError(409, "This creator already has a VA assigned");
-        }
-
-        // Cross-org fail-closed: attachTeamMemberTx's role-conflict guard below
-        // only sees a NON-VA seat in THIS creator's org (keyed brandId_userId).
-        // An EDITOR/HEAD_EDITOR seat the invitee holds in a DIFFERENT Ultra org
-        // is invisible to it, so the accept would otherwise mint a dual
-        // editor+VA identity: loadTeamMembershipClaims puts BOTH seats on the
-        // JWT, the middleware editor gate wins on /va, and the VA is bounced to
-        // /editor forever — with their single VA slot permanently burned. Fail
-        // closed BEFORE the VaAssignment.create + invite claim (the thrown
-        // AcceptError aborts the tx) so nothing is consumed and the link stays
-        // retryable once an admin resolves the editor seat.
-        const editorSeat = await tx.brandTeamMember.findFirst({
-          where: { userId: userId!, role: { in: ["EDITOR", "HEAD_EDITOR"] } },
-          select: { role: true },
-        });
-        if (editorSeat) {
-          throw new AcceptError(
-            409,
-            "Your account is an editor on another Ripple team and cannot also be a VA — ask the admin to resolve your seats, then retry this invite link.",
-          );
-        }
-
-        // (S5) Cross-org VA fail-closed: a VA seat this invitee already holds in
-        // a DIFFERENT org is invisible to attachTeamMemberTx's role-conflict
-        // guard (keyed brandId_userId on THIS org) — so the accept would mint a
-        // second org's seat + assignment and consume the invite, yet
-        // resolveVaCreatorIds (lib/va/auth.ts) resolves ONLY the OLDEST VA org.
-        // The org-B work would be invisible AND the single VA slot burned. Fail
-        // BEFORE the create + claim (the thrown AcceptError rolls back the tx) so
-        // nothing is consumed and the link stays retryable once an admin resolves
-        // the other seat.
-        const crossOrgVaSeat = await tx.brandTeamMember.findFirst({
-          where: { userId: userId!, role: "VA", brandId: { not: orgId } },
-          select: { id: true },
-        });
-        if (crossOrgVaSeat) {
-          throw new AcceptError(
-            409,
-            "You're already a VA on another Ripple team and can manage only one team's creators — ask the admin to resolve your seats, then retry this invite link.",
-          );
-        }
-
-        // (VA-1) An ULTRA creator must not become a VA: sessionIsVa()
-        // (lib/va/session.ts) would then hard-confine THIS account to /va via
-        // middleware, locking the paying creator out of their own dashboard. Read
-        // the acting user's plan IN-TX and fail closed BEFORE any write so the
-        // invite stays unconsumed and retryable. (ULTRA is operator-granted and
-        // never trial-downgraded, so the raw plan is authoritative here.)
-        const acceptor = await tx.user.findUnique({
-          where: { id: userId! },
-          select: { plan: true },
-        });
-        if (acceptor?.plan === "ULTRA") {
-          throw new AcceptError(
-            409,
-            "You're an Ultra creator — your account can't also be a VA, or you'd lose access to your own dashboard. Have someone else accept this invite.",
-          );
         }
 
         // Per-VA cap: honor THIS VA's configurable maxCreators (VaProfile), not

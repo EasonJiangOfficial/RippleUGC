@@ -27,10 +27,15 @@ vi.mock("@/lib/prisma", () => ({
 
 import {
   findCrossOrgConfinedSeat,
+  findCrossOrgConfinedSeatTx,
   isConfinedStaffRole,
   CONFINED_STAFF_ROLES,
   CROSS_ORG_STAFF_ERROR,
 } from "@/lib/team/seat-conflict";
+// The mocked singleton (its type is still PrismaClient, so it stands in for a
+// Prisma.TransactionClient without a cast) — lets the tx variant be exercised
+// against the SAME where-respecting findFirst fake.
+import { prisma } from "@/lib/prisma";
 
 const USER = "u-1";
 
@@ -114,5 +119,37 @@ describe("findCrossOrgConfinedSeat", () => {
   it("returns null when the account holds no seats at all", async () => {
     state.rows = [];
     expect(await findCrossOrgConfinedSeat("org-B", USER)).toBeNull();
+  });
+});
+
+describe("findCrossOrgConfinedSeatTx (in-transaction variant)", () => {
+  it("applies the IDENTICAL predicate on the passed client — cross-org confined seat detected", async () => {
+    state.rows = [{ userId: USER, brandId: "org-A", role: "HEAD_EDITOR" }];
+    expect(await findCrossOrgConfinedSeatTx(prisma, "org-B", USER)).toBe(
+      "HEAD_EDITOR",
+    );
+  });
+
+  it("keeps the `brandId: { not }` scope: a SAME-org seat is not a conflict", async () => {
+    state.rows = [{ userId: USER, brandId: "org-A", role: "VA" }];
+    expect(await findCrossOrgConfinedSeatTx(prisma, "org-A", USER)).toBeNull();
+  });
+
+  it("keeps the role `in` filter: a cross-org MANAGER seat is ignored", async () => {
+    state.rows = [{ userId: USER, brandId: "org-A", role: "MANAGER" }];
+    expect(await findCrossOrgConfinedSeatTx(prisma, "org-B", USER)).toBeNull();
+  });
+
+  it("builds the exact where/select the base variant does", async () => {
+    state.rows = [];
+    await findCrossOrgConfinedSeatTx(prisma, "org-B", USER);
+    expect(findFirst).toHaveBeenCalledWith({
+      where: {
+        userId: USER,
+        role: { in: ["VA", "EDITOR", "HEAD_EDITOR"] },
+        brandId: { not: "org-B" },
+      },
+      select: { role: true },
+    });
   });
 });
