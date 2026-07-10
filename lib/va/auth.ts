@@ -28,9 +28,9 @@ import { NextResponse } from "next/server";
 import { authOptions } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { resolveEffectiveSession } from "@/lib/admin/effective-user";
-import { VA_MAX_CREATORS } from "@/lib/va/session";
+import { VA_MAX_CREATORS, resolveVaMaxCreators } from "@/lib/va/session";
 
-export { VA_MAX_CREATORS };
+export { VA_MAX_CREATORS, resolveVaMaxCreators };
 
 /** BrandTeamMember.role value marking a virtual-assistant staff seat. */
 export const VA_ROLE = "VA" as const;

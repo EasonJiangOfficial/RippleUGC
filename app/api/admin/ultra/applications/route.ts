@@ -55,7 +55,20 @@ export async function GET() {
 
   const countsByVa = countAssignmentsByVa(assignments);
   const vaUserIds = [...new Set(vaMembers.map((m) => m.userId))];
-  const capacityRemaining = computeVaCapacityRemaining(vaUserIds, countsByVa);
+
+  // Per-VA configurable caps — a VA whose cap was raised/lowered contributes
+  // their OWN remaining slots (VAs without a profile fall back to the default).
+  const profiles = await prisma.vaProfile.findMany({
+    where: { vaUserId: { in: vaUserIds } },
+    select: { vaUserId: true, maxCreators: true },
+  });
+  const maxByVa = new Map(profiles.map((p) => [p.vaUserId, p.maxCreators]));
+  const capacityRemaining = computeVaCapacityRemaining(
+    vaUserIds,
+    countsByVa,
+    VA_MAX_CREATORS,
+    maxByVa,
+  );
 
   return NextResponse.json({
     applications: applications.map((a) => ({

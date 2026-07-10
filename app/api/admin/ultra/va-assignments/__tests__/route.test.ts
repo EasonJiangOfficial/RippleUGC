@@ -13,6 +13,7 @@ const vaFindUniqueMock = vi.hoisted(() => vi.fn());
 const vaCountMock = vi.hoisted(() => vi.fn());
 const vaCreateMock = vi.hoisted(() => vi.fn());
 const vaDeleteMock = vi.hoisted(() => vi.fn());
+const vaProfileFindManyMock = vi.hoisted(() => vi.fn());
 const transactionMock = vi.hoisted(() => vi.fn());
 
 vi.mock("@/lib/prisma", () => ({
@@ -26,6 +27,7 @@ vi.mock("@/lib/prisma", () => ({
       create: (...a: unknown[]) => vaCreateMock(...a),
       delete: (...a: unknown[]) => vaDeleteMock(...a),
     },
+    vaProfile: { findMany: (...a: unknown[]) => vaProfileFindManyMock(...a) },
     $transaction: (...a: unknown[]) => transactionMock(...a),
   },
 }));
@@ -38,6 +40,7 @@ beforeEach(() => {
   brandTeamFindManyMock.mockResolvedValue([]);
   userFindManyMock.mockResolvedValue([]);
   vaFindManyMock.mockResolvedValue([]);
+  vaProfileFindManyMock.mockResolvedValue([]);
 });
 
 describe("GET /api/admin/ultra/va-assignments", () => {
@@ -46,6 +49,27 @@ describe("GET /api/admin/ultra/va-assignments", () => {
     expect(res.status).toBe(200);
     const body = await res.json();
     expect(body.maxPerVa).toBe(3);
+  });
+
+  it("surfaces each VA's OWN maxCreators in the read model (per-VA cap, default 3)", async () => {
+    brandTeamFindManyMock.mockResolvedValue([
+      { userId: "va-1", user: { name: "A", email: "a@x.com" }, brand: { brandName: "Org1" } },
+      { userId: "va-2", user: { name: "B", email: "b@x.com" }, brand: { brandName: "Org2" } },
+    ]);
+    // va-1 has a raised cap of 5; va-2 has no profile row → default 3.
+    vaProfileFindManyMock.mockResolvedValue([{ vaUserId: "va-1", maxCreators: 5 }]);
+    const res = await GET();
+    const body = await res.json();
+    const byId = Object.fromEntries(
+      body.vas.map((v: { userId: string; maxCreators: number }) => [v.userId, v.maxCreators]),
+    );
+    expect(byId["va-1"]).toBe(5);
+    expect(byId["va-2"]).toBe(3);
+    // The read model queries profiles for exactly the listed VAs.
+    expect(vaProfileFindManyMock).toHaveBeenCalledWith({
+      where: { vaUserId: { in: ["va-1", "va-2"] } },
+      select: { vaUserId: true, maxCreators: true },
+    });
   });
 });
 
@@ -232,6 +256,90 @@ describe("POST /api/admin/ultra/va-assignments", () => {
     expect(vaCreateMock).not.toHaveBeenCalled();
     const body = await res.json();
     expect(body.error).toContain("over shift capacity");
+  });
+
+  it("rejects (409) at the DEFAULT cap of 3 (profile without an explicit maxCreators)", async () => {
+    const tx = makeTx({ vaCount: 3 }); // default profile → resolveVaMaxCreators → 3
+    transactionMock.mockImplementation(async (fn: (t: unknown) => Promise<void>) => fn(tx));
+
+    const res = await POST(postReq({ vaUserId: "va-1", creatorUserId: "creator-1" }));
+    expect(res.status).toBe(409);
+    const body = await res.json();
+    expect(body.error).toBe("A VA can manage at most 3 creators");
+    expect(vaCreateMock).not.toHaveBeenCalled();
+  });
+
+  it("honors a RAISED cap: maxCreators=5 lets a 4th (and 5th) assignment succeed", async () => {
+    const tx = makeTx({
+      vaCount: 4,
+      profile: {
+        id: "prof-1",
+        timezone: "America/Los_Angeles",
+        workingHours: { start: "09:00", end: "17:00" },
+        maxCreators: 5,
+      },
+    });
+    transactionMock.mockImplementation(async (fn: (t: unknown) => Promise<void>) => fn(tx));
+
+    const res = await POST(postReq({ vaUserId: "va-1", creatorUserId: "creator-1" }));
+    expect(res.status).toBe(200);
+    expect(vaCreateMock).toHaveBeenCalledWith({
+      data: { vaUserId: "va-1", creatorUserId: "creator-1" },
+    });
+    // The cap load reads the VA's OWN profile (incl. maxCreators) inside the tx.
+    expect(tx.vaProfile.findUnique).toHaveBeenCalledWith({
+      where: { vaUserId: "va-1" },
+      select: { id: true, maxCreators: true },
+    });
+  });
+
+  it("rejects the 6th assignment (409) when maxCreators=5 and the VA already holds 5", async () => {
+    const tx = makeTx({
+      vaCount: 5,
+      profile: {
+        id: "prof-1",
+        timezone: "America/Los_Angeles",
+        workingHours: { start: "09:00", end: "17:00" },
+        maxCreators: 5,
+      },
+    });
+    transactionMock.mockImplementation(async (fn: (t: unknown) => Promise<void>) => fn(tx));
+
+    const res = await POST(postReq({ vaUserId: "va-1", creatorUserId: "creator-1" }));
+    expect(res.status).toBe(409);
+    const body = await res.json();
+    expect(body.error).toBe("A VA can manage at most 5 creators");
+    expect(vaCreateMock).not.toHaveBeenCalled();
+  });
+
+  it("CONCURRENCY: cap + count are both read from the TX client, so a VA at cap−1 admits exactly one of two racers", async () => {
+    const raisedProfile = {
+      id: "prof-1",
+      timezone: "America/Los_Angeles",
+      workingHours: { start: "09:00", end: "17:00" },
+      maxCreators: 5,
+    };
+
+    // Racer A commits first: it sees count 4 (cap−1) → assignment created.
+    const txA = makeTx({ vaCount: 4, profile: raisedProfile });
+    transactionMock.mockImplementationOnce(async (fn: (t: unknown) => Promise<void>) => fn(txA));
+    const resA = await POST(postReq({ vaUserId: "va-1", creatorUserId: "creator-A" }));
+    expect(resA.status).toBe(200);
+    expect(vaCreateMock).toHaveBeenCalledTimes(1);
+    // The gating count was read from the tx client (Serializable), not a stale
+    // pre-tx snapshot — this is what closes the over-cap race.
+    expect(txA.vaAssignment.count).toHaveBeenCalledWith({ where: { vaUserId: "va-1" } });
+    expect(txA.vaProfile.findUnique).toHaveBeenCalled();
+
+    // Racer B serializes AFTER A: it re-reads the now-committed count 5 (== cap)
+    // inside its own tx → 409, no second create.
+    const txB = makeTx({ vaCount: 5, profile: raisedProfile });
+    transactionMock.mockImplementationOnce(async (fn: (t: unknown) => Promise<void>) => fn(txB));
+    const resB = await POST(postReq({ vaUserId: "va-1", creatorUserId: "creator-B" }));
+    expect(resB.status).toBe(409);
+    expect(txB.vaAssignment.count).toHaveBeenCalledWith({ where: { vaUserId: "va-1" } });
+    // Still exactly one create across both racers.
+    expect(vaCreateMock).toHaveBeenCalledTimes(1);
   });
 });
 
