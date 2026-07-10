@@ -131,6 +131,11 @@ function makeTarget(overrides: Partial<TargetRow> = {}): TargetRow {
 
 vi.mock("@/lib/prisma", () => {
   const prisma = {
+    // Lock-only parent read the claim tx issues FIRST (SELECT "id" FROM
+    // "ScheduledPost" ... FOR UPDATE) to take the parent row lock before the
+    // target claim — the parent → target lock order that prevents a deadlock
+    // cycle with the retarget PATCH tx. Returns no rows; the engine ignores them.
+    $queryRaw: async () => [],
     scheduledPost: {
       findFirst: async () => store.post,
       update: async () => store.post,

@@ -9,14 +9,19 @@
  * the surface that shows the alerts now.
  * Community: the Discord connection card (its per-member digest routing).
  *
- * Both variants also get the AlertRoutingMatrix — the Phase-2 per-alert-type
- * auto-ping grid plus the shared Wins channel picker (self-hiding until Discord
- * is connected). The per-alert manual "Ping Discord" lives on each AlertCard.
+ * Both variants also get:
+ *  - AlertsDigestToggle — the brand/community-WIDE "Daily Discord digest" bulk
+ *    on/off control (org-kind-agnostic; same component, same endpoint for both
+ *    variants since the digest worker already serves both org kinds).
+ *  - AlertRoutingMatrix — the Phase-2 per-alert-type auto-ping grid plus the
+ *    shared Wins channel picker (self-hiding until Discord is connected). The
+ *    per-alert manual "Ping Discord" lives on each AlertCard.
  */
 import { MessageSquare } from "lucide-react";
 import { GlassCard } from "@/components/ui/GlassCard";
 import { MessagingSettingsCard } from "@/components/brand/messaging/MessagingSettingsCard";
 import { MessagingIntegrationCard } from "@/components/brand/messaging/MessagingIntegrationCard";
+import { AlertsDigestToggle } from "./AlertsDigestToggle";
 import { AlertRoutingMatrix } from "./AlertRoutingMatrix";
 import type { AlertsVariant } from "./useUnreadAlerts";
 
@@ -43,6 +48,8 @@ export function AlertsDiscordCard({ variant }: AlertsDiscordCardProps) {
           <MessagingIntegrationCard platform="DISCORD" />
         </GlassCard>
       )}
+
+      <AlertsDigestToggle />
 
       <AlertRoutingMatrix />
     </div>
