@@ -664,11 +664,19 @@ export default function AdminPage() {
         alert(data.error ?? "Failed to restore trial");
         return;
       }
-      setCreatorList((prev) =>
-        prev.map((u) => (u.id === id ? { ...u, plan: "MAX" } : u)),
-      );
+      // Only reflect a plan change when the server actually restored the trial
+      // (the user was FREE). For any other plan the plan write is skipped, so
+      // claiming "trial restored" / flipping the row to MAX would be a lie.
+      if (data.trialRestored) {
+        setCreatorList((prev) =>
+          prev.map((u) => (u.id === id ? { ...u, plan: "MAX" } : u)),
+        );
+      }
+      const fpMsg = `${data.fingerprintsRepointed ?? 0} fingerprint(s) re-pointed.`;
       alert(
-        `Trial restored. ${data.fingerprintsRepointed ?? 0} fingerprint(s) re-pointed.`,
+        data.trialRestored
+          ? `Trial restored. ${fpMsg}`
+          : `Plan left unchanged (only a FREE recycle-drop is restored). ${fpMsg}`,
       );
     } catch {
       alert("Failed to restore trial");

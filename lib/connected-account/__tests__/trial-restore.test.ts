@@ -15,23 +15,42 @@ import { restoreTrialAndClearFingerprints } from "@/lib/connected-account/trial-
 
 const NOW = new Date("2026-06-19T00:00:00.000Z");
 
+// The two "real" connected accounts plus one blank-id account that must be
+// skipped by the :56 guard (count must reflect only real re-points).
+const CONNECTED = [
+  { platform: "TIKTOK", platformUserId: "tt1" },
+  { platform: "INSTAGRAM", platformUserId: "ig1" },
+  { platform: "YOUTUBE", platformUserId: "" }, // skipped — no platformUserId
+];
+
+// A findUnique row. Default is the EXACT shape the recycle guard leaves behind:
+// plan=FREE, trialEndsAt=null, trialDecisionMade=true. `plan` is the only field
+// the function reads, but we keep the fixture honest to the guard-drop shape.
+function guardDroppedUser(
+  overrides: {
+    plan?: string;
+    connectedAccounts?: Array<{ platform: string; platformUserId: string }>;
+  } = {},
+) {
+  return {
+    id: "u1",
+    plan: overrides.plan ?? "FREE",
+    trialEndsAt: null,
+    trialDecisionMade: true,
+    connectedAccounts: overrides.connectedAccounts ?? CONNECTED,
+  };
+}
+
 beforeEach(() => {
   vi.clearAllMocks();
-  prismaMock.user.findUnique.mockResolvedValue({
-    id: "u1",
-    connectedAccounts: [
-      { platform: "TIKTOK", platformUserId: "tt1" },
-      { platform: "INSTAGRAM", platformUserId: "ig1" },
-      { platform: "YOUTUBE", platformUserId: "" }, // skipped — no platformUserId
-    ],
-  });
+  prismaMock.user.findUnique.mockResolvedValue(guardDroppedUser());
   prismaMock.user.update.mockResolvedValue({});
   prismaMock.socialAccountFingerprint.upsert.mockResolvedValue({});
 });
 
 describe("restoreTrialAndClearFingerprints (admin trial-recycle override)", () => {
   it("restores an active MAX trial (plan MAX, future trialEndsAt, not decided)", async () => {
-    await restoreTrialAndClearFingerprints("u1", NOW);
+    const res = await restoreTrialAndClearFingerprints("u1", NOW);
     expect(prismaMock.user.update).toHaveBeenCalledWith({
       where: { id: "u1" },
       data: {
@@ -40,6 +59,9 @@ describe("restoreTrialAndClearFingerprints (admin trial-recycle override)", () =
         trialDecisionMade: false,
       },
     });
+    // The trialEndsAt is the exact fixed-now arithmetic, and the result flags
+    // that the plan write ran.
+    expect(res).toEqual({ fingerprintsRepointed: 2, trialRestored: true });
   });
 
   it("re-points each connected social fingerprint to this user (skips blank ids)", async () => {
@@ -63,5 +85,49 @@ describe("restoreTrialAndClearFingerprints (admin trial-recycle override)", () =
       restoreTrialAndClearFingerprints("missing"),
     ).rejects.toThrow(/not found/i);
     expect(prismaMock.user.update).not.toHaveBeenCalled();
+  });
+
+  // ─── The plan-clobber guard (post-#756: ULTRA is admin-only-downgrade) ──────
+
+  it("REGRESSION: ULTRA user — plan/trial write is SKIPPED entirely, fingerprints still re-pointed", async () => {
+    prismaMock.user.findUnique.mockResolvedValue(
+      guardDroppedUser({ plan: "ULTRA" }),
+    );
+    const res = await restoreTrialAndClearFingerprints("u1", NOW);
+    // No silent ULTRA→MAX downgrade: prisma.user.update must never be reached.
+    expect(prismaMock.user.update).not.toHaveBeenCalled();
+    // Fingerprint re-pointing is plan-independent and still runs (2 real ids).
+    expect(prismaMock.socialAccountFingerprint.upsert).toHaveBeenCalledTimes(2);
+    expect(res).toEqual({ fingerprintsRepointed: 2, trialRestored: false });
+  });
+
+  it("REGRESSION: PRO subscriber — plan/trial write is SKIPPED, fingerprints still re-pointed", async () => {
+    prismaMock.user.findUnique.mockResolvedValue(
+      guardDroppedUser({ plan: "PRO" }),
+    );
+    const res = await restoreTrialAndClearFingerprints("u1", NOW);
+    expect(prismaMock.user.update).not.toHaveBeenCalled();
+    expect(prismaMock.socialAccountFingerprint.upsert).toHaveBeenCalledTimes(2);
+    expect(res).toEqual({ fingerprintsRepointed: 2, trialRestored: false });
+  });
+
+  it("REGRESSION: MAX subscriber — plan/trial write is SKIPPED (no Stripe desync), fingerprints still re-pointed", async () => {
+    prismaMock.user.findUnique.mockResolvedValue(
+      guardDroppedUser({ plan: "MAX" }),
+    );
+    const res = await restoreTrialAndClearFingerprints("u1", NOW);
+    expect(prismaMock.user.update).not.toHaveBeenCalled();
+    expect(prismaMock.socialAccountFingerprint.upsert).toHaveBeenCalledTimes(2);
+    expect(res).toEqual({ fingerprintsRepointed: 2, trialRestored: false });
+  });
+
+  it("FREE user with zero connected accounts — trial still restored, 0 re-points", async () => {
+    prismaMock.user.findUnique.mockResolvedValue(
+      guardDroppedUser({ plan: "FREE", connectedAccounts: [] }),
+    );
+    const res = await restoreTrialAndClearFingerprints("u1", NOW);
+    expect(prismaMock.user.update).toHaveBeenCalledTimes(1);
+    expect(prismaMock.socialAccountFingerprint.upsert).not.toHaveBeenCalled();
+    expect(res).toEqual({ fingerprintsRepointed: 0, trialRestored: true });
   });
 });
