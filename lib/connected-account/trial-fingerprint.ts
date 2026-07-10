@@ -28,6 +28,7 @@
  */
 import { prisma } from "@/lib/prisma";
 import { isRealStripeSubscriptionId } from "@/lib/plan";
+import { demoteUltraDriveFolders } from "@/lib/drive/demote-ultra-folders";
 import type { Platform } from "@prisma/client";
 
 export interface FingerprintArgs {
@@ -87,9 +88,26 @@ export async function recordFingerprintAndEnforce(
   // Recycle → drop the connecting account to FREE (revoke its fresh trial).
   // trialDecisionMade=true so they settle as a normal FREE user rather than
   // getting force-redirected into the expired-trial decision flow.
-  await prisma.user.update({
+  //
+  // A currently-ULTRA connecting user is an ULTRA → FREE transition, which is a
+  // fail-closed drive trigger: backfill their legacy drive-watch folders in the
+  // SAME transaction as the plan write so a `folderId` still pointing at the
+  // ULTRA RAW inbox can never be auto-imported once `isUltra` flips false. The
+  // extra plan read + transaction run ONLY on the (rare) recycle branch, so the
+  // common connect path is unchanged.
+  const connecting = await prisma.user.findUnique({
     where: { id: userId },
-    data: { plan: "FREE", trialEndsAt: null, trialDecisionMade: true },
+    select: { plan: true },
+  });
+  const demotedFromUltra = connecting?.plan === "ULTRA";
+  await prisma.$transaction(async (tx) => {
+    await tx.user.update({
+      where: { id: userId },
+      data: { plan: "FREE", trialEndsAt: null, trialDecisionMade: true },
+    });
+    if (demotedFromUltra) {
+      await demoteUltraDriveFolders(tx, userId);
+    }
   });
   return { recycled: true };
 }

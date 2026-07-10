@@ -11,14 +11,28 @@ vi.mock("@/lib/admin-auth", () => ({
 
 const findUniqueMock = vi.hoisted(() => vi.fn());
 const updateMock = vi.hoisted(() => vi.fn());
+const driveFindManyMock = vi.hoisted(() => vi.fn());
+const driveUpdateMock = vi.hoisted(() => vi.fn());
 const cancelStripeSubscriptionMock = vi.hoisted(() => vi.fn());
 
+// The route now wraps the plan write + the ULTRA drive-folder backfill in one
+// interactive transaction. Mock $transaction to run the callback against a tx
+// whose user.update IS updateMock (so existing assertions hold unchanged) and
+// whose driveWatchFolder methods are spies (default: no legacy folders).
 vi.mock("@/lib/prisma", () => ({
   prisma: {
     user: {
       findUnique: (...args: unknown[]) => findUniqueMock(...args),
       update: (...args: unknown[]) => updateMock(...args),
     },
+    $transaction: (cb: (tx: unknown) => unknown) =>
+      cb({
+        user: { update: (...args: unknown[]) => updateMock(...args) },
+        driveWatchFolder: {
+          findMany: (...args: unknown[]) => driveFindManyMock(...args),
+          update: (...args: unknown[]) => driveUpdateMock(...args),
+        },
+      }),
   },
 }));
 
@@ -47,6 +61,8 @@ beforeEach(() => {
     stripeSubscriptionId: null,
   });
   updateMock.mockResolvedValue({});
+  driveFindManyMock.mockResolvedValue([]);
+  driveUpdateMock.mockResolvedValue({});
 });
 
 describe("PATCH /api/admin — emailOnOpsAlerts", () => {

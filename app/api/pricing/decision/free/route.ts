@@ -16,6 +16,7 @@ import { guardAdminImpersonation } from "@/lib/admin/impersonation";
 import { prisma } from "@/lib/prisma";
 import { needsTrialDecision } from "@/lib/trial-gate";
 import { cancelStripeSubscription, isRealStripeSubscriptionId } from "@/lib/plan";
+import { demoteUltraDriveFolders } from "@/lib/drive/demote-ultra-folders";
 
 export async function POST() {
   const { userId, error } = await requireSession();
@@ -53,15 +54,27 @@ export async function POST() {
     await cancelStripeSubscription(userId!);
   }
 
-  await prisma.user.update({
-    where: { id: userId! },
-    data: {
-      plan: "FREE",
-      trialDecisionMade: true,
-      stripeSubscriptionId: null,
-      stripePriceId: null,
-      planExpiresAt: null,
-    },
+  // ULTRA → FREE is a fail-closed trigger: in the SAME transaction as the plan
+  // write, backfill the creator's legacy drive-watch folders so a `folderId`
+  // still pointing at the ULTRA RAW inbox can never be auto-imported once
+  // `isUltra` flips false. (An ULTRA creator should arguably never reach this
+  // self-service endpoint — see the CONCERN — but if the plan write happens the
+  // remediation must ride with it, atomically.)
+  const demotedFromUltra = user.plan === "ULTRA";
+  await prisma.$transaction(async (tx) => {
+    await tx.user.update({
+      where: { id: userId! },
+      data: {
+        plan: "FREE",
+        trialDecisionMade: true,
+        stripeSubscriptionId: null,
+        stripePriceId: null,
+        planExpiresAt: null,
+      },
+    });
+    if (demotedFromUltra) {
+      await demoteUltraDriveFolders(tx, userId!);
+    }
   });
 
   // Auto warmup is a Pro-only feature — disable it on every connected
