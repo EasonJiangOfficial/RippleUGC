@@ -202,6 +202,12 @@ export const ALERT_CODES = {
   // folder configured — the poll SKIPS it entirely (never falls back to the
   // legacy single folder, which may be RAW) until admin sets readyFolderId.
   DRIVE_READY_FOLDER_MISSING: "DRIVE_READY_FOLDER_MISSING",
+  // ULTRA slot serialization (Inc 9): a managed row hit the partial slot-unique
+  // index — two occupying rows on the same (campaignId, scheduledAt) instant that
+  // the per-VA advisory lock missed. BENIGN by design (the create/dispatch paths
+  // re-snap; script-drop skips the slot and moves on), so this is a WARN, NEVER a
+  // WORKER_UNHANDLED_ERROR — it must stay visible for triage without paging.
+  ULTRA_SLOT_CONFLICT: "ULTRA_SLOT_CONFLICT",
   // API routes
   ROUTE_UNHANDLED_ERROR: "ROUTE_UNHANDLED_ERROR",
   ROUTE_VALIDATION_FAILED: "ROUTE_VALIDATION_FAILED",

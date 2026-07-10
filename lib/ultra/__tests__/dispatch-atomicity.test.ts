@@ -28,6 +28,12 @@ const MIN = 60_000;
 const h = vi.hoisted(() => ({
   throwOnPromote: false,
   throwOnUpsert: false,
+  // Slot-unique P2002 injection for the dispatch re-snap retry (D3): the next
+  // `slotConflictClaims` claim writes (data.status === "SCHEDULED") throw `slotP2002`
+  // BEFORE mutating the store, so the tx rolls back clean and the bounded re-snap
+  // loop re-runs the whole locked transaction.
+  slotConflictClaims: 0,
+  slotP2002: null as unknown,
   postQueueAdd: vi.fn(),
   enqueuePostReminder: vi.fn(),
   cancelPostReminderJob: vi.fn(),
@@ -99,6 +105,13 @@ vi.mock("@/lib/prisma", () => {
             eq((p as unknown as Record<string, unknown>)[k], v),
           );
           if (!matches) return { count: 0 };
+          // Injected slot-unique P2002 on the CLAIM (the SCHEDULED write) → drives
+          // the bounded re-snap retry. Thrown BEFORE any mutation so the tx rolls
+          // back clean (nothing half-committed).
+          if (h.slotConflictClaims > 0 && data.status === "SCHEDULED") {
+            h.slotConflictClaims -= 1;
+            throw h.slotP2002;
+          }
           Object.assign(p, data);
           return { count: 1 };
         },
@@ -161,6 +174,31 @@ vi.mock("@/lib/prisma", () => {
           return { count: before - (store.warmupTasks as WarmupRow[]).length };
         },
       ),
+      // W2 MISSED-scoped reset: flip matching (scheduledPostId, kind, status)
+      // rows' fields. Faithful — no MISSED rows are seeded here, so it is a no-op,
+      // but it models the real delegate so the mint step runs unchanged.
+      updateMany: vi.fn(
+        async ({
+          where,
+          data,
+        }: {
+          where: { scheduledPostId: string; kind?: string; status?: string };
+          data: Partial<WarmupRow>;
+        }) => {
+          let count = 0;
+          for (const t of store.warmupTasks as WarmupRow[]) {
+            if (
+              t.scheduledPostId === where.scheduledPostId &&
+              (where.kind === undefined || t.kind === where.kind) &&
+              (where.status === undefined || t.status === where.status)
+            ) {
+              Object.assign(t, data);
+              count += 1;
+            }
+          }
+          return { count };
+        },
+      ),
     },
     // Faithful interactive tx: snapshot → run → restore-on-throw (real rollback).
     $transaction: vi.fn(async (fn: (tx: unknown) => Promise<unknown>) => {
@@ -211,9 +249,25 @@ vi.mock("@/lib/email/outbox", () => ({
 vi.mock("@/lib/email/brand", () => ({ emailShell: (s: string) => s }));
 vi.mock("@/lib/email/video-card", () => ({ escapeHtml: (s: string) => s }));
 
+import { Prisma } from "@prisma/client";
 import { dispatchUltraPost } from "@/lib/ultra/dispatch";
 import { prisma } from "@/lib/prisma";
-import type { VaShiftProfile, CampaignSlot } from "@/lib/va/schedule";
+import {
+  buildDayGrids,
+  onBrandApproval,
+  instantToLocal,
+  type VaShiftProfile,
+  type CampaignSlot,
+} from "@/lib/va/schedule";
+
+/** A slot-unique P2002 targeting the (renamed) partial index. */
+function slotConflictP2002(): Prisma.PrismaClientKnownRequestError {
+  return new Prisma.PrismaClientKnownRequestError("Unique constraint failed", {
+    code: "P2002",
+    clientVersion: "test",
+    meta: { target: "ScheduledPost_campaignId_scheduledAt_vaGrid_active_key" },
+  });
+}
 
 /** The mocked upsert spy (for asserting mint-then-delete call counts). */
 const upsertSpy = prisma.vaWarmupTask.upsert as unknown as {
@@ -281,6 +335,8 @@ beforeEach(() => {
   vi.clearAllMocks();
   h.throwOnPromote = false;
   h.throwOnUpsert = false;
+  h.slotConflictClaims = 0;
+  h.slotP2002 = slotConflictP2002();
   seedHeldPost();
   h.loadUltraScheduleContext.mockResolvedValue(CTX);
   h.postQueueAdd.mockResolvedValue({ id: "job" });
@@ -380,6 +436,116 @@ describe("dispatchUltraPost — enqueue fails after the tx commits (self-heal)",
     expect(h.enqueueEmail).toHaveBeenCalledTimes(1);
     const emailArg = h.enqueueEmail.mock.calls[0][0] as { messageKey: string };
     expect(emailArg.messageKey).toContain(POST_ID);
+    errSpy.mockRestore();
+  });
+});
+
+// ─── (v) Slot-conflict on the claim → bounded re-snap retry (D3). ──────────────
+// The dispatch claim now STAMPS vaGridManaged (the row enters the managed
+// protocol), so it can hit the partial slot-unique index. On that P2002 the WHOLE
+// locked tx re-runs so the re-snap sees the now-committed sibling and picks a
+// fresh slot. The real scheduler (dailyVideos 3) yields a DIFFERENT slot once a
+// sibling occupies the first — proving the retry re-snaps, not blindly re-tries.
+function toDateISO(now: Date, tz: string): string {
+  const { cal } = instantToLocal(now, tz);
+  const p = (n: number) => String(n).padStart(2, "0");
+  return `${cal.year}-${p(cal.month)}-${p(cal.day)}`;
+}
+const RESNAP_CAMPAIGNS: readonly CampaignSlot[] = [
+  { campaignId: CAMPAIGN_ID, creatorId: CREATOR_ID, dailyVideos: 3, intervalMin: 120, accountKey: CAMPAIGN_ID },
+];
+function resnapSlot(placed: readonly Date[]): Date {
+  return onBrandApproval({
+    campaignId: CAMPAIGN_ID,
+    videoId: POST_ID,
+    grids: buildDayGrids(PROFILE, RESNAP_CAMPAIGNS, toDateISO(NOW, PROFILE.timezone)),
+    placedTimesUtc: placed,
+    lastPostOnAccountUtc: null,
+    nowUtc: NOW,
+    profile: PROFILE,
+  });
+}
+const RESNAP_FIRST = resnapSlot([]);
+const RESNAP_SECOND = resnapSlot([RESNAP_FIRST]);
+const CTX_RESNAP_1 = { ...CTX, campaigns: RESNAP_CAMPAIGNS, placedTimesUtc: [] as readonly Date[] };
+const CTX_RESNAP_2 = {
+  ...CTX,
+  campaigns: RESNAP_CAMPAIGNS,
+  placedTimesUtc: [RESNAP_FIRST] as readonly Date[],
+};
+
+/** Recorded (where,data) of every dispatch CLAIM (scheduledPost.updateMany). */
+function claimCalls(): Array<{ data: { status: string; scheduledAt: Date } }> {
+  return (
+    prisma.scheduledPost.updateMany as unknown as {
+      mock: { calls: Array<[{ data: { status: string; scheduledAt: Date } }]> };
+    }
+  ).mock.calls.map((c) => c[0]);
+}
+
+describe("dispatchUltraPost — one-shot slot-conflict on the claim (re-snap retry)", () => {
+  it("a single P2002 re-snaps EXACTLY once and commits on a DIFFERENT slot", async () => {
+    // Sanity: an occupied first slot forces the scheduler to a different second one.
+    expect(RESNAP_SECOND.getTime()).not.toBe(RESNAP_FIRST.getTime());
+
+    // Attempt 1: empty pool → picks RESNAP_FIRST, claim throws P2002.
+    // Attempt 2: sibling placed → picks RESNAP_SECOND, claim commits.
+    h.loadUltraScheduleContext
+      .mockResolvedValueOnce(CTX_RESNAP_1)
+      .mockResolvedValue(CTX_RESNAP_2);
+    h.slotConflictClaims = 1;
+
+    const res = await dispatchUltraPost({ postId: POST_ID, now: NOW });
+
+    expect(res.ok).toBe(true);
+    expect(res.scheduledAt?.getTime()).toBe(RESNAP_SECOND.getTime());
+
+    // EXACTLY two claim attempts — the one that conflicted + the one that won.
+    const calls = claimCalls();
+    expect(calls).toHaveLength(2);
+    // The re-snap picked a DIFFERENT slot the 2nd time (not a blind re-try).
+    expect(calls[0].data.scheduledAt.getTime()).toBe(RESNAP_FIRST.getTime());
+    expect(calls[1].data.scheduledAt.getTime()).toBe(RESNAP_SECOND.getTime());
+    expect(calls[0].data.scheduledAt.getTime()).not.toBe(
+      calls[1].data.scheduledAt.getTime(),
+    );
+
+    // The committed unit stands: post SCHEDULED at the re-snapped slot, both
+    // warmup tasks minted, exactly one publish job.
+    expect(postRow().status).toBe("SCHEDULED");
+    expect(postRow().scheduledAt?.getTime()).toBe(RESNAP_SECOND.getTime());
+    expect(warmupRows()).toHaveLength(2);
+    expect(h.postQueueAdd).toHaveBeenCalledTimes(1);
+    expect(h.slotConflictClaims).toBe(0);
+  });
+});
+
+describe("dispatchUltraPost — persistent slot-conflict (bounded retry exhausts)", () => {
+  it("every claim conflicts → bounded attempts, retryable error, NOTHING half-committed", async () => {
+    // Any valid context; the injected conflict fires on every claim.
+    h.loadUltraScheduleContext.mockResolvedValue(CTX_RESNAP_2);
+    h.slotConflictClaims = 99; // far exceeds the bound → every attempt conflicts
+    const errSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+
+    const res = await dispatchUltraPost({ postId: POST_ID, now: NOW });
+
+    // Retryable failure (generic tx failure), NOT ok and NOT a lost-race reason.
+    expect(res.ok).toBe(false);
+    expect(res.reason).toBeUndefined();
+    expect(res.error).toBeTruthy();
+
+    // Bounded: EXACTLY MAX_DISPATCH_SLOT_CONFLICT_RETRIES (4) claim attempts.
+    expect(claimCalls()).toHaveLength(4);
+
+    // Nothing half-committed — the tx rolled back on every conflict.
+    expect(postRow().status).toBe("PENDING_APPROVAL");
+    expect(postRow().publishJobId).toBeNull();
+    expect(postRow().scheduledAt).toBeNull();
+    expect(targetRows().every((t) => t.status === "PENDING_APPROVAL")).toBe(true);
+    expect(warmupRows()).toHaveLength(0);
+    expect(h.postQueueAdd).not.toHaveBeenCalled();
+    // Ops is alerted once the bounded retries exhaust (the enqueued alert email).
+    expect(h.enqueueEmail).toHaveBeenCalledTimes(1);
     errSpy.mockRestore();
   });
 });

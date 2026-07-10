@@ -111,11 +111,33 @@ describe("getVaRunsheet — IDOR / scoping", () => {
     expect(mockPrisma.vaWarmupTask.findMany).toHaveBeenCalledTimes(1);
     const arg = mockPrisma.vaWarmupTask.findMany.mock.calls[0][0];
     expect(arg.where.vaUserId).toBe(VA);
-    expect(arg.where.scheduledPost).toEqual({ userId: { in: ["cA", "cB"] } });
+    // Double-scope (IDOR) AND dead-post exclusion in ONE relation filter:
+    // creatorIds membership PLUS status notIn the shared
+    // NON_PUBLISHABLE_WARMUP_POST_STATUSES.
+    expect(arg.where.scheduledPost).toEqual({
+      userId: { in: ["cA", "cB"] },
+      status: { notIn: ["CANCELLED", "REJECTED", "FAILED"] },
+    });
     // Local-day window (UTC tz → UTC midnight boundaries).
     expect(arg.where.windowStart.gte.toISOString()).toBe("2026-07-08T00:00:00.000Z");
     expect(arg.where.windowStart.lt.toISOString()).toBe("2026-07-09T00:00:00.000Z");
     expect(arg.orderBy).toEqual([{ windowStart: "asc" }]);
+  });
+
+  it("EXCLUDES dead-post warmup tasks (CANCELLED/REJECTED/FAILED) — a post that will never publish has no runsheet work (CS1)", async () => {
+    // The query filter is what enforces this (the DB applies notIn); assert the
+    // exact excluded-status set lands on the relation filter, matching the
+    // missed-sweep's shared NON_PUBLISHABLE_WARMUP_POST_STATUSES so the two read
+    // paths never drift.
+    await getVaRunsheet(VA, ["cA"], NOON);
+    const arg = mockPrisma.vaWarmupTask.findMany.mock.calls[0][0];
+    expect(arg.where.scheduledPost.status).toEqual({
+      notIn: ["CANCELLED", "REJECTED", "FAILED"],
+    });
+    // An ACTIVE post's warmup is NOT excluded — the filter is notIn, not a hard
+    // status equality, so SCHEDULED/PUBLISHED/etc. still surface.
+    expect(arg.where.scheduledPost.status.notIn).not.toContain("SCHEDULED");
+    expect(arg.where.scheduledPost.status.notIn).not.toContain("PUBLISHED");
   });
 
   it("empty creatorIds short-circuits: no task/assignment queries, empty rows, but day meta intact", async () => {

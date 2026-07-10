@@ -131,12 +131,25 @@ export async function getEditorPoolQueue(
   brandId: string,
 ): Promise<EditorPoolQueue> {
   if (!brandId) return { available: [], claimed: [] };
+  // DEFENSE-IN-DEPTH (round-b S1 d): require the task's creator to STILL hold a
+  // membership in the acting org. EditTask.brandId is denormalized at mint and is
+  // reconciled on an org move/removal, but this live predicate is the standing
+  // net: a task whose creator has since left the org (a moved creator, a race
+  // against the reconciliation tx, a stale row) never surfaces in the pool read,
+  // so it can't be listed OR selected for accept. Mirrors the double-scope
+  // resolveVaCreatorIds uses for the VA runsheet.
+  const creatorInOrg = { creator: { creatorMemberships: { some: { brandId } } } };
   const [available, claimed] = await Promise.all([
-    loadTasks({ brandId, status: EDIT_TASK_STATUS.AVAILABLE }),
+    loadTasks({ brandId, status: EDIT_TASK_STATUS.AVAILABLE, ...creatorInOrg }),
     // Claimed bucket is scoped by BOTH brandId AND editorUserId: a multi-org
     // editor acting under this org must never see the tasks their own id holds
     // in a DIFFERENT org (creator/script/caption/revision-note cross-org leak).
-    loadTasks({ brandId, editorUserId, status: EDIT_TASK_STATUS.CLAIMED }),
+    loadTasks({
+      brandId,
+      editorUserId,
+      status: EDIT_TASK_STATUS.CLAIMED,
+      ...creatorInOrg,
+    }),
   ]);
   return {
     available: available.map(toRow),
