@@ -22,7 +22,7 @@
  * creator detail page; community → "View as" session). Money- and email-free
  * by type.
  */
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import {
   AccountHandle,
   fmtCompact,
@@ -46,6 +46,18 @@ interface RankedCreatorRowsProps {
 }
 
 const MEDALS = ["gold", "silver", "bronze"] as const;
+
+/** NUL is not a legal character in a creatorId, so it's a safe join separator
+ *  for deriving a stable roster identity from the ordered id sequence. */
+const ROSTER_KEY_SEPARATOR = "\u0000";
+
+/** Stable identity for "this roster, in this order" — used to tell a genuine
+ *  roster change / metric re-sort (ids or their order differ) apart from a
+ *  refetch that merely hands back a NEW array with the SAME creators in the
+ *  SAME order. */
+function rosterKeyOf(entries: ReadonlyArray<CreatorLeaderboardEntry>): string {
+  return entries.map((entry) => entry.creatorId).join(ROSTER_KEY_SEPARATOR);
+}
 
 /** Rank chips — gold #1 keeps the deliberate "top" accent; #2/#3 (and the rest)
  *  are neutralized to the themed surface chip (off-palette silver/bronze tints
@@ -150,15 +162,36 @@ export function RankedCreatorRows({
   onSelect,
   pageSize = RANKED_ROWS_PAGE_SIZE,
 }: RankedCreatorRowsProps) {
+  const rosterKey = rosterKeyOf(entries);
   const [visibleCount, setVisibleCount] = useState(pageSize);
+  // Tracks the roster/pageSize this component last reset FOR — compared
+  // against the current render below ("Adjusting state when a prop changes",
+  // per React's own docs on storing info from previous renders). Seeding it
+  // with the CURRENT values means the very first render never counts as "a
+  // change" — no reset fires on mount, so there is no extra render pass for
+  // callers to race against.
+  const [lastReset, setLastReset] = useState({ rosterKey, pageSize });
 
-  // A new roster (window change / metric re-sort produces a NEW array) resets
-  // the collapse depth so the expansion never carries over unpredictably.
-  useEffect(() => {
+  // Reset the collapse depth when the roster ACTUALLY changes (different
+  // creator ids, or the same ids in a different order — e.g. a metric
+  // re-sort) or when `pageSize` changes. A refetch that merely hands back a
+  // NEW array with the SAME creators in the SAME order must NOT collapse an
+  // already-expanded list — array identity alone is not roster identity.
+  //
+  // This runs synchronously during render (not a useEffect): calling setState
+  // here re-renders immediately, before commit, so there is no async gap in
+  // which a user interaction (e.g. clicking "Show more") can land between
+  // "roster changed" and "collapse depth reset" and get silently clobbered.
+  if (lastReset.rosterKey !== rosterKey || lastReset.pageSize !== pageSize) {
+    setLastReset({ rosterKey, pageSize });
     setVisibleCount(pageSize);
-  }, [entries, pageSize]);
+  }
 
-  const visible = entries.slice(0, visibleCount);
+  // Defensive floor: a roster that shrinks below the current collapse depth
+  // (even without a key change, e.g. pageSize shrinking past entries.length)
+  // must never slice past the end or claim more "remaining" rows than exist.
+  const boundedVisibleCount = Math.min(visibleCount, entries.length);
+  const visible = entries.slice(0, boundedVisibleCount);
   const remaining = entries.length - visible.length;
 
   const rowClass =
