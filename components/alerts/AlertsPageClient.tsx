@@ -67,7 +67,7 @@ export function AlertsPageClient({ variant }: AlertsPageClientProps) {
     variant === "brand" ? "/brand/dashboard" : "/community/dashboard";
 
   const fetchAlerts = useCallback(
-    async (f: AlertsFilters, p: number) => {
+    async (f: AlertsFilters, p: number, signal?: AbortSignal) => {
       const reqId = ++requestIdRef.current;
       setIsLoading(true);
       try {
@@ -78,21 +78,32 @@ export function AlertsPageClient({ variant }: AlertsPageClientProps) {
           limit: String(PAGE_SIZE),
         });
         if (f.creatorId !== "all") params.set("creatorId", f.creatorId);
-        const res = await fetch(`${base}?${params.toString()}`);
+        const res = await fetch(`${base}?${params.toString()}`, { signal });
+        if (signal?.aborted) return;
         if (!res.ok) {
           const body = await res
             .json()
             .catch(() => ({ error: "Request failed" }));
+          if (signal?.aborted) return;
           throw new Error(body.error ?? `HTTP ${res.status}`);
         }
         const json: AlertsListPayload = await res.json();
-        if (reqId !== requestIdRef.current) return;
+        if (signal?.aborted || reqId !== requestIdRef.current) return;
         setData(json);
         setError("");
       } catch (err: unknown) {
+        // Abort is a clean exit, not a failure — never surface it as an
+        // error, and never touch state a torn-down effect no longer owns.
+        if (
+          signal?.aborted ||
+          (err instanceof DOMException && err.name === "AbortError")
+        ) {
+          return;
+        }
         if (reqId !== requestIdRef.current) return;
         setError(err instanceof Error ? err.message : "Failed to load alerts");
       } finally {
+        if (signal?.aborted) return;
         if (reqId === requestIdRef.current) setIsLoading(false);
       }
     },
@@ -100,7 +111,17 @@ export function AlertsPageClient({ variant }: AlertsPageClientProps) {
   );
 
   useEffect(() => {
-    fetchAlerts(filters, page);
+    // A new filters/page re-run supersedes whatever is in flight, and
+    // unmount must stop it outright — otherwise a still-pending response
+    // resolves after teardown and calls setData/setError/setIsLoading on a
+    // component that no longer exists. requestIdRef (above) still guards the
+    // Retry button and refillIfPageEmptied's direct fetchAlerts calls below,
+    // which aren't wrapped in their own controller.
+    const controller = new AbortController();
+    fetchAlerts(filters, page, controller.signal);
+    return () => {
+      controller.abort();
+    };
   }, [fetchAlerts, filters, page]);
 
   // Load the org's Discord connection state once (for the per-card Ping action).
