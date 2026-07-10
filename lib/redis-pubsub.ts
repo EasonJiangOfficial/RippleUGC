@@ -7,7 +7,6 @@
 import IORedis from "ioredis";
 
 let pubClient: IORedis | null = null;
-let publisherErrorLogged = false;
 
 function getRedisUrl(): string {
   return process.env.REDIS_URL || "redis://localhost:6379";
@@ -40,26 +39,30 @@ export function getPublisher(): IORedis {
     // module-level and never closed, so ioredis will keep re-emitting
     // 'error' on every reconnect attempt for as long as the process is
     // alive when Redis is unreachable (e.g. CI, local dev without Redis).
-    // Per the long-lived-client idiom used elsewhere in this codebase (see
-    // lib/rate-limit.ts's `redis.on("error", () => {})`), we deliberately do
-    // NOT console.error on every retry — logging every blip from a
-    // never-closed client is unbounded console volume for as long as the
-    // process runs, which is a startup-log/log-flooding concern on its own
-    // merits, independent of any test harness. We log the first occurrence
-    // only (latched) so an operator still sees that something's wrong, then
-    // go silent. NOTE: what actually eliminates the real-Redis client from
-    // ever being constructed during the test suite is the
-    // `vi.mock("@/lib/capacity/instrument", ...)` added to the five
-    // lib/providers/__tests__/post-for-me-*.test.ts files — that stops
-    // `getPublisher()` from ever running under vitest. This handler's job is
-    // solely to make an unreachable Redis fail safely in any environment
-    // (test or production), not to suppress test-runner console output.
-    pubClient.on("error", (err: Error) => {
-      if (!publisherErrorLogged) {
-        publisherErrorLogged = true;
-        console.error("[redis-pubsub] Publisher connection error:", err.message);
-      }
-    });
+    // Deliberately SILENT (no console.error at all) — matching the
+    // long-lived-client idiom in lib/rate-limit.ts
+    // (`redis.on("error", () => {})`) — not a "log the first one" compromise.
+    // A never-closed client emits 'error' indefinitely while Redis stays
+    // unreachable; logging even once per client instance is still unbounded
+    // volume across the many short-lived test/worker processes that
+    // construct one, and callers that need visibility already get it
+    // (publishPostEvent's own catch blocks log a user-facing failure).
+    //
+    // IMPORTANT — what this handler does NOT do: it does not, by itself,
+    // prevent the `EnvironmentTeardownError: ... "onUserConsoleLog" was
+    // pending` class of CI failure. That failure comes from a stray
+    // asynchronous console WRITE landing after a vitest worker tears down —
+    // going silent here removes this file's OWN writes as a source, but a
+    // real client would still be constructed and attempt real (failing)
+    // network I/O for as long as the process lives. What actually stops
+    // that is (a) the per-file `vi.mock("@/lib/capacity/instrument", ...)`
+    // in the five lib/providers/__tests__/post-for-me-*.test.ts files and
+    // (b) the global `vi.mock("@/lib/redis-pubsub", ...)` backstop in
+    // vitest.setup.ts — both prevent a real ioredis client from ever being
+    // constructed under vitest in the first place. This handler's actual
+    // job is narrower: make an unreachable Redis fail safely (no crash, no
+    // console spam) in ANY environment, test or production.
+    pubClient.on("error", () => {});
     pubClient.connect().catch(() => {});
   }
   return pubClient;
@@ -72,19 +75,13 @@ export function createSubscriber(): IORedis {
     maxRetriesPerRequest: null,
     lazyConnect: true,
   });
-  // See getPublisher() above for the full rationale. Each call here creates
-  // a fresh, per-request client (one per SSE connection — see
-  // app/api/posts/[id]/events/route.ts, app/api/engagement/warmup/[sessionId]/live/route.ts),
-  // so the latch is scoped to this instance: log the first error on THIS
-  // subscriber once, then go silent for the rest of its (typically short)
-  // lifetime, rather than flooding the console on every retry.
-  let subscriberErrorLogged = false;
-  sub.on("error", (err: Error) => {
-    if (!subscriberErrorLogged) {
-      subscriberErrorLogged = true;
-      console.error("[redis-pubsub] Subscriber connection error:", err.message);
-    }
-  });
+  // See getPublisher() above for the full rationale — silent, not a
+  // log-the-first-one compromise. Each call here creates a fresh,
+  // per-request client (one per SSE connection — see
+  // app/api/posts/[id]/events/route.ts,
+  // app/api/engagement/warmup/[sessionId]/live/route.ts); the route handlers
+  // own reporting a failed subscribe to the caller.
+  sub.on("error", () => {});
   sub.connect().catch(() => {});
   return sub;
 }
