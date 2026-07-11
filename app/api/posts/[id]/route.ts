@@ -1103,6 +1103,20 @@ export async function PATCH(req: NextRequest, { params }: Params) {
     }
   }
 
+  // Durable "iterations per brand" ledger (owner directive 2026-07-10): only
+  // REQUEST_REVISION bumps editRevisionCount (HAND_OFF resets it to 0; APPROVE
+  // never touches it), so resolve the post's denormalized brand ONLY for that
+  // action — a single cheap lookup, done once, outside the write transaction
+  // below (the transaction itself only needs to WRITE, not join Campaign).
+  let revisionEventBrandId: string | null = null;
+  if (footageAction === "REQUEST_REVISION" && post.campaignId) {
+    const revisionCampaign = await prisma.campaign.findUnique({
+      where: { id: post.campaignId },
+      select: { brandId: true },
+    });
+    revisionEventBrandId = revisionCampaign?.brandId ?? null;
+  }
+
   // Determine the OTHER fields the caller is also trying to change. The
   // editable-statuses guard is BYPASSED only when the request is
   // creativePhase-only (or creativePhase + manualPostUrls — manualPostUrls
@@ -1560,21 +1574,55 @@ export async function PATCH(req: NextRequest, { params }: Params) {
     // (there are none before this point). This closes the live
     // "published-but-still-SCHEDULED" bug: a retry that rolled the parent up to
     // PUBLISHED first can no longer be overwritten back to SCHEDULED here.
-    const cas = await prisma.scheduledPost.updateMany({
-      where: { id, status: post.status, publishJobId: post.publishJobId },
-      data: {
-        ...baseUpdateData,
-        ...(newDate ? { scheduledAt: newDate } : {}),
-        // (G6) On a schedule/campaign PATCH that is NOT managed, stamp the flag
-        // false so the row leaves the managed protocol. This CLEARS a prior
-        // `true` when a flagged row is moved OUT to a non-managed (but non-null)
-        // campaign — otherwise it keeps occupying the NEW campaign's partial
-        // unique index and blocks a legitimate managed post (a false P2002). A
-        // pure content/DnD edit (no schedule or campaign change) leaves the flag
-        // untouched so a description edit can't silently un-manage a row.
-        ...(touchesScheduleOrCampaign ? { vaGridManaged: false } : {}),
-      },
-    });
+    const casData = {
+      ...baseUpdateData,
+      ...(newDate ? { scheduledAt: newDate } : {}),
+      // (G6) On a schedule/campaign PATCH that is NOT managed, stamp the flag
+      // false so the row leaves the managed protocol. This CLEARS a prior
+      // `true` when a flagged row is moved OUT to a non-managed (but non-null)
+      // campaign — otherwise it keeps occupying the NEW campaign's partial
+      // unique index and blocks a legitimate managed post (a false P2002). A
+      // pure content/DnD edit (no schedule or campaign change) leaves the flag
+      // untouched so a description edit can't silently un-manage a row.
+      ...(touchesScheduleOrCampaign ? { vaGridManaged: false } : {}),
+    };
+    // Durable "iterations per brand" ledger (owner directive 2026-07-10): a
+    // CREATOR self-revision (footageAction REQUEST_REVISION) bumps
+    // editRevisionCount via the SAME footage state machine the VA's
+    // brand-decision revision path uses (lib/footage/workflow.ts). Wrap the
+    // guarded parent write + the event write in ONE transaction so a crash
+    // between the two can never orphan the counter bump without its event.
+    // CONCERN: footageAction is only ever sent ALONE by the current UI
+    // (components/posts/FootageWorkflowActions.tsx) — the managed-snap
+    // (line ~1503) and retarget (below, folded into its own tx) branches are
+    // NOT instrumented; a REQUEST_REVISION combined with a schedule/campaign
+    // move or an account retarget in the same PATCH would commit the revision
+    // without an event. Not reachable from any current UI, but the API
+    // accepts the combination.
+    const cas =
+      footageAction === "REQUEST_REVISION"
+        ? await prisma.$transaction(async (tx) => {
+            const res = await tx.scheduledPost.updateMany({
+              where: { id, status: post.status, publishJobId: post.publishJobId },
+              data: casData,
+            });
+            if (res.count === 1) {
+              await tx.postRevisionEvent.create({
+                data: {
+                  scheduledPostId: id,
+                  source: "CREATOR",
+                  note: null,
+                  requestedByUserId: userId!,
+                  brandId: revisionEventBrandId,
+                },
+              });
+            }
+            return res;
+          })
+        : await prisma.scheduledPost.updateMany({
+            where: { id, status: post.status, publishJobId: post.publishJobId },
+            data: casData,
+          });
     if (cas.count !== 1) return concurrentPublishConflictResponse();
     const row = await prisma.scheduledPost.findUnique({ where: { id } });
     if (!row) return NextResponse.json({ error: "Not found" }, { status: 404 });

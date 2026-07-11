@@ -17,6 +17,7 @@ import { Badge } from "@/components/ui/Badge";
 import { AdminSectionHeader } from "./AdminSectionHeader";
 import { AdminUltraOpsPanel } from "./AdminUltraOpsPanel";
 import { AdminVaShiftCard } from "./AdminVaShiftCard";
+import { AdminRevisionStatsCard } from "./AdminRevisionStatsCard";
 import {
   readAdminApiResponse,
   describeAdminApiError,
@@ -654,6 +655,10 @@ export default function AdminUltraTab() {
           vaLabel={selectedVa?.name || selectedVa?.email || "this VA"}
         />
       )}
+
+      {/* Revision iterations rollup (owner directive 2026-07-10) — self-contained,
+          fetches its own data, no state threaded from this tab. */}
+      <AdminRevisionStatsCard />
     </motion.div>
   );
 }

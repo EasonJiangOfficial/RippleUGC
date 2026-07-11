@@ -366,6 +366,21 @@ function ViewerRow({
             )}
           </div>
         )}
+
+        {/* Non-Ultra durable revision note (owner directive 2026-07-10): the
+            latest PostRevisionEvent note for this post, mirroring how the
+            Ultra shared pool (EditorQueueView) surfaces EditTask.revisionNote.
+            Only ever populated on the EDITOR planner projection (VA/creator
+            boards leave it undefined — see lib/editor/planner.ts). */}
+        {viewerRole === "EDITOR" && post.latestRevisionNote && (
+          <div
+            data-testid="viewer-revision-note"
+            className="mt-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-600 dark:text-amber-300"
+          >
+            <span className="font-semibold">Changes requested:</span>{" "}
+            {post.latestRevisionNote}
+          </div>
+        )}
       </div>
     </div>
   );

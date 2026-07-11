@@ -884,6 +884,9 @@ model ScheduledPost {
   editTask           EditTask?
   // ULTRA Inc 8: durable Pause/Resume break log for this post's editing. Additive.
   editBreaks         EditBreak[]
+  // Durable revision-iteration ledger (owner directive 2026-07-10): one row per
+  // revision request against this post, regardless of source. Additive.
+  revisionEvents     PostRevisionEvent[]
 
   // Inc 9: a PARTIAL unique index on (campaignId, scheduledAt) over the
   // OCCUPYING statuses (SCHEDULED | PENDING_APPROVAL | PUBLISHING), WHERE
@@ -4058,6 +4061,54 @@ model EditBreak {
   // Fast "open break?" lookup + Σ closed breaks per post.
   @@index([scheduledPostId, endedAt])
   @@index([editorUserId])
+}
+
+/// Durable revision-iteration ledger (owner directive 2026-07-10: "iterations
+/// per brand should be tracked"). One row per revision REQUEST against a post,
+/// regardless of source — written atomically, in the SAME transaction, as the
+/// footage REQUEST_REVISION patch that bumps ScheduledPost.editRevisionCount.
+///
+/// NO BACKFILL: `editRevisionCount` pre-dates this table and CONFLATES
+/// VA/brand-driven revisions with creator self-revisions (lib/footage/
+/// workflow.ts's REQUEST_REVISION transition is shared by both), so history
+/// cannot be disambiguated after the fact. Counts here start at deploy.
+///
+/// MONEY-FREE: no pay/earnings field, ever.
+model PostRevisionEvent {
+  id              String   @id @default(cuid())
+  scheduledPostId String
+  /// "VA_BRAND" (a VA recorded the brand's NEEDS_CHANGES decision via
+  /// POST /api/va/posts/[id]/brand-decision) | "BRAND_DIRECT" (reserved for the
+  /// brand's own on-site decision surface — as of this migration that surface
+  /// (POST /api/posts/[id]/reject) is a TERMINAL rejection, not a revision, so
+  /// no code path writes this value yet) | "CREATOR" (the creator's own footage
+  /// REQUEST_REVISION via PATCH /api/posts/[id]). Free-form string — matches
+  /// the codebase convention for source/role discriminators (e.g.
+  /// BrandTeamMember.role, EditTask.status).
+  source            String
+  /// The requester's note (VA's "Needs changes" text, or null for a
+  /// CREATOR self-revision, which carries no note field today).
+  note              String?  @db.Text
+  /// Who requested the revision (the acting VA, or the creator themselves).
+  /// No FK — a loose identifier, matching ApprovalRecord-style actor fields;
+  /// the row must survive the actor's account being deleted.
+  requestedByUserId String?
+  /// Denormalized Campaign.brandId at write time (Campaign.brandId, not a
+  /// relation — mirrors the EditTask.brandId denormalization pattern so the
+  /// admin rollup never has to join through Campaign). Null for a non-brand
+  /// post (e.g. an Ultra creator's own-content post with no sponsoring brand).
+  /// The "by brand" admin rollup excludes null; the "by creator" rollup
+  /// INCLUDES null-brandId VA-driven events (owner correction 2026-07-10: Ultra
+  /// is Ripple's own creator offer, not brand-exclusive).
+  brandId           String?
+  createdAt         DateTime @default(now())
+
+  scheduledPost ScheduledPost @relation(fields: [scheduledPostId], references: [id], onDelete: Cascade)
+
+  // Admin "by brand" rollup: brandId + createdAt range/order.
+  @@index([brandId, createdAt])
+  // Per-post history + "latest note for this post" lookup.
+  @@index([scheduledPostId, createdAt])
 }
 
 /// Ultra application lead — captured from the "Apply for Ultra" modal on the
