@@ -1195,6 +1195,18 @@ model PlatformPost {
   // so each target maps to at most one PlatformPost.
   scheduledPostTargetId String? @unique
 
+  // Wall-clock instant this row's viewCount was last WRITTEN FROM A PROVIDER
+  // fetch (IG/TikTok/YouTube direct sync, or the Post for Me feed sync incl.
+  // reconcile + phantom-promotion). Stamped ONLY when view data was actually
+  // pulled for the post — never on unrelated column writes (e.g. the frozen
+  // update branch, which skips viewCount, leaves this untouched; the initial
+  // publish mint via track-published-post writes viewCount 0 with NO fetch and
+  // is likewise NOT stamped). Powers the payments-page "views last refreshed
+  // ~X ago" freshness signal so a brand knows if a snapshot would count stale
+  // views. Nullable + no backfill: legacy rows read null (UI falls back to
+  // updatedAt) and heal to a real timestamp on their next provider sync.
+  viewsSyncedAt DateTime?
+
   connectedAccount    ConnectedAccount  @relation(fields: [connectedAccountId], references: [id], onDelete: Cascade)
   scheduledPostTarget PostTarget?       @relation(fields: [scheduledPostTargetId], references: [id], onDelete: SetNull)
   hash                PlatformPostHash?

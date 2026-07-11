@@ -49,8 +49,12 @@ interface RosterCreator {
   id: string;
   name: string | null;
   image: string | null;
-  /** Connected accounts on THIS brand's campaign — the handle chips. */
-  accounts: { platform: string; username: string | null }[];
+  /**
+   * Connected accounts on THIS brand's campaign — the handle chips. `id` drives
+   * the client-side per-account "Refresh views" loop (POST
+   * /api/brand/pay-cycles/[id]/refresh-views, one account at a time).
+   */
+  accounts: { id: string; platform: string; username: string | null }[];
   videoCount: number;
   totalViews: number;
   basePay: number;
@@ -61,6 +65,15 @@ interface RosterCreator {
   payoutStatus: PayoutStatus;
   /** True when a persisted PayCycleEntry exists for this creator + cycle. */
   hasEntry: boolean;
+  /**
+   * Freshness watermark for this creator's counted views: the MAX
+   * PlatformPost.viewsSyncedAt across their in-lens accounts' posts, falling
+   * back to the MAX post.updatedAt when no row has ever been stamped (legacy
+   * rows). null when the creator has no in-lens posts at all. The payments-page
+   * snapshot flow renders "views last refreshed ~X ago" from this and warns
+   * when it is stale (older than 6h), so a brand can refresh before capturing.
+   */
+  viewsSyncedAt: string | null;
   /**
    * Stripe Connect payout-pipeline chip status. ONLY present when
    * STRIPE_CONNECT_ENABLED — omitted entirely otherwise so the roster UI
@@ -101,7 +114,7 @@ export async function GET(_req: NextRequest, { params }: Params) {
 
   const mode: "live" | "frozen" = payCycle.status === "OPEN" ? "live" : "frozen";
 
-  const [accounts, entries, payments] = await Promise.all([
+  const [accounts, entries, payments, freshnessRows] = await Promise.all([
     // Handle chips: live accounts on THIS brand's campaign only — the same
     // no-IDOR scope as the videos route (cross-brand accounts never leak).
     creatorIds.length === 0
@@ -112,7 +125,7 @@ export async function GET(_req: NextRequest, { params }: Params) {
             campaign: { brandId: brandId! },
             disconnectedAt: null,
           },
-          select: { userId: true, platform: true, username: true },
+          select: { id: true, userId: true, platform: true, username: true },
           orderBy: { platform: "asc" },
         }),
     prisma.payCycleEntry.findMany({
@@ -131,18 +144,52 @@ export async function GET(_req: NextRequest, { params }: Params) {
       where: { payCycleId, brandId: brandId! },
       select: { creatorId: true, status: true },
     }),
+    // View-freshness watermark per in-lens account: the MAX viewsSyncedAt and
+    // MAX updatedAt of that account's PlatformPosts. Grouped by account (Prisma
+    // can't group by a relation field), then rolled up to the creator below.
+    creatorIds.length === 0
+      ? []
+      : prisma.platformPost.groupBy({
+          by: ["connectedAccountId"],
+          where: {
+            connectedAccount: {
+              userId: { in: creatorIds },
+              campaign: { brandId: brandId! },
+              disconnectedAt: null,
+            },
+          },
+          _max: { viewsSyncedAt: true, updatedAt: true },
+        }),
   ]);
 
   const accountsByCreator = new Map<
     string,
-    { platform: string; username: string | null }[]
+    { id: string; platform: string; username: string | null }[]
   >();
+  // accountId → creatorId, for rolling the per-account freshness up to creators.
+  const creatorByAccountId = new Map<string, string>();
   for (const acc of accounts) {
+    creatorByAccountId.set(acc.id, acc.userId);
     const list = accountsByCreator.get(acc.userId) ?? [];
     accountsByCreator.set(acc.userId, [
       ...list,
-      { platform: acc.platform, username: acc.username },
+      { id: acc.id, platform: acc.platform, username: acc.username },
     ]);
+  }
+
+  // Roll each account's freshness up to its creator: the freshest viewsSyncedAt
+  // across the creator's in-lens accounts, falling back to the freshest
+  // updatedAt when nothing has ever been stamped (legacy rows). null-safe.
+  const freshnessByCreator = new Map<string, Date>();
+  for (const row of freshnessRows) {
+    const creatorId = creatorByAccountId.get(row.connectedAccountId);
+    if (!creatorId) continue;
+    const candidate = row._max.viewsSyncedAt ?? row._max.updatedAt;
+    if (!candidate) continue;
+    const existing = freshnessByCreator.get(creatorId);
+    if (!existing || candidate.getTime() > existing.getTime()) {
+      freshnessByCreator.set(creatorId, candidate);
+    }
   }
 
   const entryByCreator = new Map(entries.map((e) => [e.creatorId, e]));
@@ -180,6 +227,7 @@ export async function GET(_req: NextRequest, { params }: Params) {
 
   const creators: RosterCreator[] = memberships.map((m, i) => {
     const entry = entryByCreator.get(m.creatorId);
+    const fresh = freshnessByCreator.get(m.creatorId);
     const base = {
       id: m.creator.id,
       name: m.creator.name,
@@ -187,6 +235,7 @@ export async function GET(_req: NextRequest, { params }: Params) {
       accounts: accountsByCreator.get(m.creatorId) ?? [],
       payoutStatus: toPayoutStatus(paymentStatusByCreator.get(m.creatorId)),
       hasEntry: entry !== undefined,
+      viewsSyncedAt: fresh ? fresh.toISOString() : null,
       ...(connectByCreator
         ? { connectStatus: connectByCreator.get(m.creatorId) }
         : {}),

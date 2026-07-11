@@ -177,8 +177,21 @@ export async function createPayCycle(params: {
   });
 }
 
-export async function calculatePayCycleEntries(payCycleId: string): Promise<void> {
-  const payCycle = await prisma.payCycle.findUnique({
+/**
+ * Recompute a pay cycle's materialized PayCycleEntry rows (and totalAmount)
+ * from the current window on its row. `db` defaults to the module `prisma`
+ * client; pass a `Prisma.TransactionClient` (a `tx`) to run the whole recompute
+ * INSIDE a caller's transaction — the capture-anchored snapshot uses this to
+ * re-derive a next cycle's entries in the SAME atomic step that moves its
+ * periodStart, so the entries can never drift from the row's window. Every
+ * query/write below routes through `db`, so a `tx` keeps them all in one
+ * transaction; the default keeps closePayCycle's behavior byte-identical.
+ */
+export async function calculatePayCycleEntries(
+  payCycleId: string,
+  db: Prisma.TransactionClient = prisma,
+): Promise<void> {
+  const payCycle = await db.payCycle.findUnique({
     where: { id: payCycleId },
     include: {
       campaign: { select: payCycleEarningsCampaignSelect },
@@ -197,7 +210,7 @@ export async function calculatePayCycleEntries(payCycleId: string): Promise<void
   // plain numbers for the per-video rate (a single rate; accumulation below
   // uses Decimal). Defensive ?? on the cpm fields keeps legacy/partial
   // campaign shapes (tests, old fixtures) at "no CPM" instead of NaN.
-  const posts = await prisma.scheduledPost.findMany({
+  const posts = await db.scheduledPost.findMany({
     where: {
       campaign: { brandId: payCycle.brandId },
       // PARTIALLY_PUBLISHED posts (added 2026-05-21) have live targets that
@@ -252,7 +265,7 @@ export async function calculatePayCycleEntries(payCycleId: string): Promise<void
 
   const platformPostRows = platformPostKeys.length === 0
     ? []
-    : await prisma.platformPost.findMany({
+    : await db.platformPost.findMany({
         where: {
           connectedAccount: {
             campaign: { brandId: payCycle.brandId },
@@ -391,7 +404,7 @@ export async function calculatePayCycleEntries(payCycleId: string): Promise<void
   // posts all left the period since the last calc won't be in the recomputed
   // set; without this their old entry survives and closePayCycle still pays it.
   const activeCreatorIds = Array.from(creatorVideoGroups.keys());
-  await prisma.payCycleEntry.deleteMany({
+  await db.payCycleEntry.deleteMany({
     where: {
       payCycleId,
       creatorId: { notIn: activeCreatorIds.length > 0 ? activeCreatorIds : ["__none__"] },
@@ -432,7 +445,7 @@ export async function calculatePayCycleEntries(payCycleId: string): Promise<void
     const cpmPay = agg.cpmPay;
     const totalPay = agg.totalPay;
 
-    await prisma.payCycleEntry.upsert({
+    await db.payCycleEntry.upsert({
       where: { payCycleId_creatorId: { payCycleId, creatorId } },
       update: {
         videoCount,
@@ -459,11 +472,11 @@ export async function calculatePayCycleEntries(payCycleId: string): Promise<void
   // not the in-memory `totalAmount` accumulator. After the stale-row deletion
   // above, the persisted set is the source of truth — the brand-facing
   // payCycle.totalAmount must equal the sum of what closePayCycle will pay.
-  const persisted = await prisma.payCycleEntry.aggregate({
+  const persisted = await db.payCycleEntry.aggregate({
     where: { payCycleId },
     _sum: { totalPay: true },
   });
-  await prisma.payCycle.update({
+  await db.payCycle.update({
     where: { id: payCycleId },
     data: { totalAmount: persisted._sum.totalPay ?? 0 },
   });

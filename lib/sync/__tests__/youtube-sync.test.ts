@@ -699,3 +699,43 @@ describe("syncYouTubePosts — mediaCount population during sync", () => {
     expect(result.errors).toBe(0);
   });
 });
+
+describe("syncYouTubePosts — viewsSyncedAt stamp (test 12, YouTube path)", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it("stamps viewsSyncedAt on BOTH create and the non-frozen update branch", async () => {
+    vi.mocked(axios.get)
+      .mockResolvedValueOnce(mockSearchResponse(["vid-fresh"]))
+      .mockResolvedValueOnce(
+        mockVideosResponse([
+          { id: "vid-fresh", publishedAt: new Date().toISOString(), viewCount: "1234" },
+        ]),
+      );
+    vi.mocked(prisma.platformPost.upsert).mockResolvedValueOnce({} as never);
+
+    await syncYouTubePosts(MOCK_ACCOUNT_ID, MOCK_CHANNEL_ID, MOCK_ACCESS_TOKEN, 30);
+
+    const call = vi.mocked(prisma.platformPost.upsert).mock.calls[0]![0];
+    expect((call.create as Record<string, unknown>).viewsSyncedAt).toBeInstanceOf(Date);
+    expect((call.create as Record<string, unknown>).viewCount).toBe(1234);
+    expect((call.update as Record<string, unknown>).viewsSyncedAt).toBeInstanceOf(Date);
+    expect((call.update as Record<string, unknown>).viewCount).toBe(1234);
+  });
+
+  it("does NOT stamp viewsSyncedAt on the FROZEN update branch", async () => {
+    const old = new Date(Date.now() - 100 * 24 * 60 * 60 * 1000).toISOString();
+    vi.mocked(axios.get)
+      .mockResolvedValueOnce(mockSearchResponse(["vid-old"]))
+      .mockResolvedValueOnce(mockVideosResponse([{ id: "vid-old", publishedAt: old }]));
+    vi.mocked(prisma.platformPost.upsert).mockResolvedValueOnce({} as never);
+
+    await syncYouTubePosts(MOCK_ACCOUNT_ID, MOCK_CHANNEL_ID, MOCK_ACCESS_TOKEN, 30);
+
+    const call = vi.mocked(prisma.platformPost.upsert).mock.calls[0]![0];
+    expect((call.update as Record<string, unknown>).viewsSyncedAt).toBeUndefined();
+    expect((call.update as Record<string, unknown>).viewCount).toBeUndefined();
+    expect((call.update as Record<string, unknown>).viewsFrozen).toBe(true);
+  });
+});

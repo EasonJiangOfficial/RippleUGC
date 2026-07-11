@@ -693,6 +693,9 @@ export const postForMeProvider: PostingProvider = {
                   savedCount: metrics.savedCount,
                   postedAt,
                   viewsFrozen: false,
+                  // viewCount here comes from this feed fetch's metrics —
+                  // stamp the freshness watermark on the promoted row too.
+                  viewsSyncedAt: new Date(),
                 },
               });
               if (claim.count > 0) {
@@ -740,6 +743,9 @@ export const postForMeProvider: PostingProvider = {
             shareCount: metrics.shareCount,
             savedCount: metrics.savedCount,
             postedAt,
+            // viewCount above came from this feed fetch's metrics — stamp the
+            // freshness watermark (CREATE always ingests provider view data).
+            viewsSyncedAt: new Date(),
             // A post FIRST SEEN at high views is history, not a fresh
             // milestone crossing — seed the marker at its current tier (null
             // below 5k) so the congrats cron only emails FUTURE growth.
@@ -763,6 +769,10 @@ export const postForMeProvider: PostingProvider = {
             shareCount: metrics.shareCount,
             savedCount: metrics.savedCount,
             viewsFrozen: false,
+            // viewCount above came from this feed fetch's metrics — stamp the
+            // freshness watermark on every provider view UPDATE too. (PFM has
+            // no frozen-skip branch; the feed always carries current metrics.)
+            viewsSyncedAt: new Date(),
           },
         });
         synced++;

@@ -18,7 +18,7 @@ const mocks = vi.hoisted(() => ({
     connectedAccount: { findMany: vi.fn() },
     payCycleEntry: { findMany: vi.fn() },
     payment: { findMany: vi.fn() },
-    platformPost: { findMany: vi.fn() },
+    platformPost: { findMany: vi.fn(), groupBy: vi.fn() },
     payCycleFunding: { findUnique: vi.fn() },
     connectedPayoutAccount: { findMany: vi.fn() },
     payoutTransfer: { findMany: vi.fn() },
@@ -80,6 +80,9 @@ beforeEach(() => {
   mocks.prisma.payCycleEntry.findMany.mockResolvedValue([]);
   mocks.prisma.payment.findMany.mockResolvedValue([]);
   mocks.prisma.platformPost.findMany.mockResolvedValue([]);
+  // Per-creator view-freshness roll-up (max viewsSyncedAt/updatedAt). Empty →
+  // no freshness data; connectStatus derivation is independent of it.
+  mocks.prisma.platformPost.groupBy.mockResolvedValue([]);
   // Funds are available for the cycle.
   mocks.prisma.payCycleFunding.findUnique.mockResolvedValue({
     status: "FUNDS_AVAILABLE",

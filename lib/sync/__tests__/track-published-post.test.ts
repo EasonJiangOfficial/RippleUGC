@@ -88,6 +88,10 @@ describe("trackPublishedPost", () => {
     expect(create.scheduledPostTargetId).toBe("tgt-1");
     expect(create.platformPostId).toBe("ig-media-123");
     expect(create.platform).toBe("INSTAGRAM");
+    // NEGATIVE (test 12): the publish mint writes viewCount 0 with NO provider
+    // view fetch, so it must NOT stamp the freshness watermark viewsSyncedAt —
+    // only a real provider view pull stamps it.
+    expect(create.viewsSyncedAt).toBeUndefined();
   });
 
   it("seeds a null milestone marker on CREATE (0 views = eligible for future crossings)", async () => {

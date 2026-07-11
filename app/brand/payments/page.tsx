@@ -237,6 +237,18 @@ function formatUtcCalendarDate(iso: string, fmtStr: string): string {
   return format(local, fmtStr);
 }
 
+/**
+ * True once we are on/after a cycle's payday (now >= periodEnd). The capture-
+ * anchored "count views through now" option only appears from payday onward —
+ * before then, extending the window would count views a full period early.
+ */
+function isPayCyclePayday(
+  cycle: Pick<PayCycleData, "periodEnd">,
+  nowMs: number = Date.now(),
+): boolean {
+  return nowMs >= Date.parse(cycle.periodEnd);
+}
+
 function formatCycleRange(cycle: Pick<PayCycleData, "periodStart" | "periodEnd">): string {
   return `${formatUtcCalendarDate(cycle.periodStart, "MMM d")} to ${formatUtcCalendarDate(
     cycle.periodEnd,
@@ -813,19 +825,44 @@ export default function BrandCreatorPaymentsPage() {
   // "Snapshot views now" — freeze the counted views for this cycle with a
   // timestamp so a creator's later view gains can't dispute what was paid.
   const [snapshottingId, setSnapshottingId] = useState<string | null>(null);
-  const handleSnapshotViews = async (payCycleId: string) => {
+  // Per-cycle "count views through this moment" opt-in (payday capture). Checked
+  // by default on payday; undefined = the default. Missing/false → legacy
+  // window-fixed snapshot.
+  const [captureThrough, setCaptureThrough] = useState<Record<string, boolean>>(
+    {},
+  );
+  // Whether a snapshot of THIS cycle should count through the capture moment:
+  // only on/after payday, only OPEN, and only when the (default-checked) option
+  // is checked.
+  const wantsCaptureThrough = (cycle: PayCycleData): boolean =>
+    cycle.status === "OPEN" &&
+    isPayCyclePayday(cycle) &&
+    (captureThrough[cycle.id] ?? true);
+
+  const handleSnapshotViews = async (
+    payCycleId: string,
+    includeThroughCapture = false,
+  ) => {
     setSnapshottingId(payCycleId);
     try {
       const res = await fetch(
         `/api/brand/pay-cycles/${payCycleId}/snapshot`,
-        { method: "POST" },
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ includeThroughCapture }),
+        },
       );
       if (!res.ok) {
         const data = await res.json().catch(() => ({}));
         toast.error(data.error ?? "Failed to snapshot views");
         return;
       }
-      toast.success("Views snapshotted — timestamped for your records");
+      toast.success(
+        includeThroughCapture
+          ? "Views snapshotted through now — today's posts are counted"
+          : "Views snapshotted — timestamped for your records",
+      );
       fetchPayCycles();
     } catch {
       toast.error("Failed to snapshot views");
@@ -842,7 +879,7 @@ export default function BrandCreatorPaymentsPage() {
       setWrongCycleWarning({ action: "snapshot", target: cycle, suggested });
       return;
     }
-    handleSnapshotViews(cycle.id);
+    handleSnapshotViews(cycle.id, wantsCaptureThrough(cycle));
   };
 
   // Click-time guard in front of "Close Pay Cycle & Pay": if the trap holds,
@@ -863,7 +900,7 @@ export default function BrandCreatorPaymentsPage() {
     const { action, suggested } = wrongCycleWarning;
     setWrongCycleWarning(null);
     if (action === "snapshot") {
-      handleSnapshotViews(suggested.id);
+      handleSnapshotViews(suggested.id, wantsCaptureThrough(suggested));
     } else {
       setConfirmCloseCycle(suggested);
     }
@@ -876,7 +913,7 @@ export default function BrandCreatorPaymentsPage() {
     const { action, target } = wrongCycleWarning;
     setWrongCycleWarning(null);
     if (action === "snapshot") {
-      handleSnapshotViews(target.id);
+      handleSnapshotViews(target.id, wantsCaptureThrough(target));
     } else {
       setConfirmCloseCycle(target);
     }
@@ -1707,6 +1744,26 @@ export default function BrandCreatorPaymentsPage() {
                             )}
                           </p>
                           <div className="flex items-center gap-2">
+                            {cycle.status === "OPEN" &&
+                              isPayCyclePayday(cycle) && (
+                                <label
+                                  className="flex items-center gap-1.5 text-[11px] text-themed-muted cursor-pointer select-none"
+                                  title="Counts views through the moment you snapshot — including today's posts up to now. Anything posted after this snapshot rolls into the next cycle."
+                                >
+                                  <input
+                                    type="checkbox"
+                                    checked={captureThrough[cycle.id] ?? true}
+                                    onChange={(e) =>
+                                      setCaptureThrough((prev) => ({
+                                        ...prev,
+                                        [cycle.id]: e.target.checked,
+                                      }))
+                                    }
+                                    className="h-3.5 w-3.5 rounded border-themed accent-blue-500"
+                                  />
+                                  Count views through now
+                                </label>
+                              )}
                             <Button
                               size="sm"
                               variant="ghost"
