@@ -35,8 +35,10 @@ export interface BrandFeedbackCardProps {
    * True only for a genuine brand-sponsored post. Drives the heading: a
    * brand-sponsored post shows "Brand feedback"; an Ultra creator's own /
    * community post was reviewed by the Ripple team (the VA), so it shows
-   * "Ripple team feedback". Defaults to true (brand) when omitted so existing
-   * brand callers are unchanged.
+   * "Ripple team feedback". Fail-closed: defaults to false (Ripple team copy)
+   * when omitted/stale, matching isBrandSponsoredCampaign's fail-closed
+   * convention (lib/posts/warmup-gate.ts) — a missing flag must never imply
+   * an unverified brand relationship.
    */
   readonly isBrandSponsored?: boolean;
 }
@@ -53,7 +55,7 @@ export function BrandFeedbackCard({
   status,
   rejectionReason,
   decision,
-  isBrandSponsored = true,
+  isBrandSponsored = false,
 }: BrandFeedbackCardProps) {
   if (status !== "REJECTED") return null;
 

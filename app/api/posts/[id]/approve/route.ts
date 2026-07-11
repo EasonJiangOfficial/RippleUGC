@@ -82,7 +82,7 @@ export async function POST(
     null,
     "APPROVED",
     userId,
-    actor?.name ?? actor?.email ?? "Brand",
+    actor?.name ?? "Brand",
   );
 
   if (!result.success) {

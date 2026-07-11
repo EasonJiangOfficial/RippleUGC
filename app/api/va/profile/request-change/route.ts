@@ -52,7 +52,7 @@ export async function POST(req: Request): Promise<NextResponse> {
     where: { id: vaUserId },
     select: { name: true, email: true },
   });
-  const who = va?.name ?? va?.email ?? "A VA";
+  const who = va?.name ?? "A VA";
   const detail = parsed.message ? `: "${parsed.message}"` : ".";
 
   await notifyAdminsInApp({

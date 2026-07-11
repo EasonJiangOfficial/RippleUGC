@@ -403,8 +403,14 @@ export async function reopenEditTaskForRevision(
   // the revision INVISIBLY (the pool hides CLAIMED; the stale-nudge notifies the
   // departed editor). Verify the seat first; if gone, throw it back to the pool
   // (AVAILABLE) so any editor can pick up the revision. A null brandId can't be
-  // verified (and DE4 now blocks minting those) — treat it as before (stay
-  // CLAIMED) so legacy no-brand rows aren't silently orphaned.
+  // verified this way — as of #774, brand-null Ultra mints ARE allowed (for
+  // Ultra-managed creators posting their own/community content); those tasks
+  // are unclaimable via the in-app editor board (pool-queue/accept are
+  // brand-scoped) and drain only via the Drive READY import, so treat the seat
+  // as unverifiable and leave the task as-is (stay CLAIMED) rather than
+  // orphaning it. They're also excluded from the stale-unclaimed admin alert
+  // (lib/editor/stale-nudge.ts) since sitting AVAILABLE for hours/days is
+  // expected for these, not a signal of a stuck pool.
   if (wasClaimed && existing.editorUserId && existing.brandId) {
     const stillMember = await client.brandTeamMember.findFirst({
       where: {

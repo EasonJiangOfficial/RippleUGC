@@ -1381,7 +1381,7 @@ export default function PostDetailPage() {
         status={post.status}
         rejectionReason={post.rejectionReason}
         decision={post.approvalDecision}
-        isBrandSponsored={post.isBrandSponsored ?? true}
+        isBrandSponsored={post.isBrandSponsored ?? false}
       />
 
       {/* ─── Comment thread ───────────────────────────────────────────────── */}
