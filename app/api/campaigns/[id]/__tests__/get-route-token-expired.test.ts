@@ -1,0 +1,164 @@
+/**
+ * Tests for GET /api/campaigns/[id] — the tokenExpired computation for
+ * connectedAccounts (PR #782 round-1 fix, LOW finding).
+ *
+ * Before this fix, POST_FOR_ME accounts always reported `tokenExpired: false`
+ * regardless of `needsReauthAt` — so a flagged-dead PFM account showed no
+ * Reconnect affordance on the campaign detail page even though the accounts
+ * list page (app/api/accounts/route.ts) correctly showed it. This mirrors
+ * that route's `needsReauthAt != null` computation for PFM and leaves
+ * direct-provider (non-PFM) tokenExpiresAt-based logic untouched.
+ */
+import { describe, it, expect, vi, beforeEach } from "vitest";
+import { NextRequest } from "next/server";
+
+const mocks = vi.hoisted(() => ({
+  resolveActingUserId: vi.fn(),
+  prisma: {
+    campaign: { findFirst: vi.fn(), findUnique: vi.fn() },
+  },
+}));
+
+vi.mock("@/lib/community", () => ({
+  resolveActingUserId: (...args: unknown[]) => mocks.resolveActingUserId(...args),
+}));
+vi.mock("@/lib/prisma", () => ({ prisma: mocks.prisma }));
+vi.mock("@/lib/storage", () => ({
+  getPublicUrl: (k: string) => `https://public/${k}`,
+}));
+vi.mock("@/lib/resolve-image", () => ({
+  resolveDisplayImage: vi.fn().mockResolvedValue(null),
+}));
+vi.mock("@/lib/campaign-delete", () => ({
+  dissolveCampaign: vi.fn(),
+  CampaignDeleteBlockedError: class extends Error {},
+}));
+
+import { GET } from "@/app/api/campaigns/[id]/route";
+
+const USER_ID = "user-1";
+const CAMPAIGN_ID = "camp-1";
+
+function params() {
+  return { params: Promise.resolve({ id: CAMPAIGN_ID }) };
+}
+
+function baseCampaign(overrides: Record<string, unknown> = {}) {
+  return {
+    id: CAMPAIGN_ID,
+    userId: USER_ID,
+    logo: null,
+    masterCampaignId: null,
+    brand: null,
+    connectedAccounts: [],
+    scheduledPosts: [],
+    _count: { scheduledPosts: 0, connectedAccounts: 0 },
+    paymentPerVideo: null,
+    cpmRate: null,
+    ...overrides,
+  };
+}
+
+function pfmAccount(overrides: Record<string, unknown> = {}) {
+  return {
+    id: "acct-1",
+    platform: "TIKTOK",
+    username: "creator",
+    platformUserId: "tt-1",
+    provider: "POST_FOR_ME",
+    tokenExpiresAt: null,
+    needsReauthAt: null,
+    cookieLinkedAt: null,
+    cookieExpiresAt: null,
+    autoWarmup: false,
+    createdAt: new Date("2026-01-01T00:00:00Z"),
+    ...overrides,
+  };
+}
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  mocks.resolveActingUserId.mockResolvedValue({ actingUserId: USER_ID, error: null });
+});
+
+describe("GET /api/campaigns/[id] — tokenExpired for PFM accounts", () => {
+  it("reports tokenExpired true when the PFM account is flagged (needsReauthAt set)", async () => {
+    mocks.prisma.campaign.findFirst.mockResolvedValue(
+      baseCampaign({
+        connectedAccounts: [
+          pfmAccount({ needsReauthAt: new Date("2026-07-01T00:00:00Z") }),
+        ],
+      }),
+    );
+
+    const res = await GET(new NextRequest(`http://localhost/api/campaigns/${CAMPAIGN_ID}`), params());
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.connectedAccounts).toHaveLength(1);
+    expect(body.connectedAccounts[0].tokenExpired).toBe(true);
+    expect(body.connectedAccounts[0].tokenExpiresInDays).toBeNull();
+  });
+
+  it("reports tokenExpired false when the PFM account is unflagged (needsReauthAt null)", async () => {
+    mocks.prisma.campaign.findFirst.mockResolvedValue(
+      baseCampaign({
+        connectedAccounts: [pfmAccount({ needsReauthAt: null })],
+      }),
+    );
+
+    const res = await GET(new NextRequest(`http://localhost/api/campaigns/${CAMPAIGN_ID}`), params());
+    const body = await res.json();
+    expect(body.connectedAccounts[0].tokenExpired).toBe(false);
+  });
+
+  it("never leaks the raw needsReauthAt timestamp in the response", async () => {
+    mocks.prisma.campaign.findFirst.mockResolvedValue(
+      baseCampaign({
+        connectedAccounts: [
+          pfmAccount({ needsReauthAt: new Date("2026-07-01T00:00:00Z") }),
+        ],
+      }),
+    );
+
+    const res = await GET(new NextRequest(`http://localhost/api/campaigns/${CAMPAIGN_ID}`), params());
+    const body = await res.json();
+    expect(body.connectedAccounts[0]).not.toHaveProperty("needsReauthAt");
+  });
+
+  it("leaves direct-provider (non-PFM) tokenExpired logic on tokenExpiresAt unchanged", async () => {
+    mocks.prisma.campaign.findFirst.mockResolvedValue(
+      baseCampaign({
+        connectedAccounts: [
+          {
+            id: "acct-2",
+            platform: "INSTAGRAM",
+            username: "creator2",
+            platformUserId: "ig-1",
+            provider: "INSTAGRAM",
+            // Direct provider: needsReauthAt is set (shouldn't matter — only
+            // PFM rows read it), but tokenExpiresAt is in the future.
+            tokenExpiresAt: new Date(Date.now() + 1000 * 60 * 60 * 24 * 30),
+            needsReauthAt: new Date("2026-01-01T00:00:00Z"),
+            cookieLinkedAt: null,
+            cookieExpiresAt: null,
+            autoWarmup: false,
+            createdAt: new Date("2026-01-01T00:00:00Z"),
+          },
+        ],
+      }),
+    );
+
+    const res = await GET(new NextRequest(`http://localhost/api/campaigns/${CAMPAIGN_ID}`), params());
+    const body = await res.json();
+    // Direct provider ignores needsReauthAt entirely — tokenExpiresAt in the
+    // future means not expired.
+    expect(body.connectedAccounts[0].tokenExpired).toBe(false);
+  });
+
+  it("returns 404 when the campaign doesn't belong to the acting user", async () => {
+    mocks.prisma.campaign.findFirst.mockResolvedValue(null);
+
+    const res = await GET(new NextRequest(`http://localhost/api/campaigns/${CAMPAIGN_ID}`), params());
+    expect(res.status).toBe(404);
+  });
+});

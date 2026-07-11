@@ -626,6 +626,18 @@ model ConnectedAccount {
 
   disconnectedAt DateTime? // soft-delete: set when user disconnects, cleared on reconnect
 
+  // Reconnect surfacing for HARD provider-credential failures (dead refresh
+  // token, revoked permission, invalidated session) that the worker publish
+  // path detects in PostLog but that `tokenExpiresAt` can't represent for
+  // POST_FOR_ME accounts (PFM manages refresh internally, so our
+  // tokenExpiresAt is always null for them — see the tokenExpired
+  // computation in app/api/accounts/route.ts). Null = presumed healthy.
+  // Stamped the FIRST time a hard failure is classified (see
+  // lib/posts/needs-reauth.ts); cleared on the next successful publish to
+  // this account or when it reconciles through a completed re-auth
+  // (lib/providers/pfm-reconcile.ts upsert).
+  needsReauthAt DateTime?
+
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 

@@ -143,6 +143,14 @@ import {
   scheduleTransientRetryIfEligible,
   notifyTransientRetryExhausted,
 } from "@/lib/posts/transient-retry";
+import {
+  stampNeedsReauthIfHardFailure,
+  clearNeedsReauth,
+} from "@/lib/posts/needs-reauth";
+import {
+  buildTokenExpiryWhereClause,
+  groupExpiringAccountsByEmail,
+} from "@/lib/posts/token-expiry-scan";
 import { summarizePublishOutcome } from "@/lib/posts/publish-summary";
 import { creativePhaseForPublishOutcome } from "@/lib/planner/publish-creative-phase";
 import { recoverCapDeferredTargets } from "@/lib/posts/cap-retry-sweep";
@@ -1180,6 +1188,16 @@ const worker = PUBLISH_WORKER_DISABLED ? null : new Worker<PublishJobData>(
           },
         });
 
+        // A successful publish is live proof the credential is healthy —
+        // clear any prior needsReauthAt flag (health-sweep #40). Best-effort:
+        // this must never fail an already-live publish.
+        await clearNeedsReauth(account.id).catch((e) => {
+          console.error(
+            `[publish] failed to clear needsReauthAt for account ${account.id}:`,
+            e instanceof Error ? e.message : e,
+          );
+        });
+
         // Register the just-published post as a PlatformPost immediately so
         // it is tracked (views / earnings / matching) identically to a
         // scraped post from the moment it goes live — instead of only
@@ -1281,6 +1299,21 @@ const worker = PUBLISH_WORKER_DISABLED ? null : new Worker<PublishJobData>(
         });
 
         await log("ERROR", `[${i + 1}/${post.targets.length}] Failed ${label}: ${message} | HTTP ${httpStatus} | API: ${apiResponse}`);
+
+        // Hard provider-credential failure (dead refresh token, invalidated/
+        // revoked session)? Flag the account for reconnect (health-sweep #40)
+        // — first detection wins, never re-stamped by a later failure of the
+        // same still-broken account. Best-effort: must not abort the publish
+        // loop.
+        await stampNeedsReauthIfHardFailure(
+          account.id,
+          `${message} ${apiResponse}`,
+        ).catch((e) => {
+          console.error(
+            `[publish] failed to stamp needsReauthAt for account ${account.id}:`,
+            e instanceof Error ? e.message : e,
+          );
+        });
 
         // TikTok's 24h active-creator cap is transient — schedule an automatic
         // re-publish for after the window resets instead of stranding the
@@ -2359,15 +2392,16 @@ cron.schedule("0 9 * * *", () => {
       //   - Skip soft-disconnected accounts (disconnectedAt set): the user has
       //     already removed them; a reconnect nudge would be noise. Mirrors the
       //     token-refresh cron's `disconnectedAt: null` filter (lib/token-refresh.ts:152).
-      //   - Skip POST_FOR_ME accounts: their tokens are managed by the Post for
-      //     Me aggregator, not by a user-reconnectable OAuth flow — there is no
-      //     reconnect action the user can take, so a daily reconnect email is wrong.
+      //   - POST_FOR_ME accounts: their tokens are managed by the Post for Me
+      //     aggregator (routine refresh needs no user action), BUT a hard
+      //     provider-credential failure PFM's refresh can't recover from
+      //     (dead refresh token, revoked permission, invalidated session) DOES
+      //     need a reconnect — those accounts are stamped
+      //     ConnectedAccount.needsReauthAt by the worker publish path
+      //     (lib/posts/needs-reauth.ts, health-sweep #40) and included here
+      //     instead of blanket-excluded (see buildTokenExpiryWhereClause).
       const expiringAccounts = await prisma.connectedAccount.findMany({
-        where: {
-          tokenExpiresAt: { lte: sevenDaysFromNow },
-          disconnectedAt: null,
-          provider: { not: "POST_FOR_ME" },
-        },
+        where: buildTokenExpiryWhereClause(sevenDaysFromNow),
         include: {
           user: { select: { email: true } },
         },
@@ -2376,21 +2410,7 @@ cron.schedule("0 9 * * *", () => {
       if (expiringAccounts.length === 0) return;
 
       // Group by user email
-      const byUser = new Map<string, Array<{ platform: string; username: string; daysUntilExpiry: number }>>();
-      for (const account of expiringAccounts) {
-        if (!account.user.email) continue;
-        const daysLeft = Math.max(
-          0,
-          Math.ceil((account.tokenExpiresAt!.getTime() - now.getTime()) / (1000 * 60 * 60 * 24))
-        );
-        const list = byUser.get(account.user.email) ?? [];
-        list.push({
-          platform: account.platform,
-          username: account.username,
-          daysUntilExpiry: daysLeft,
-        });
-        byUser.set(account.user.email, list);
-      }
+      const byUser = groupExpiringAccountsByEmail(expiringAccounts, now);
 
       // Send one email per user
       for (const [email, accounts] of byUser) {

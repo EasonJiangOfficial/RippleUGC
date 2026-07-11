@@ -98,6 +98,7 @@ function makeAccount(overrides: Partial<ConnectedAccount> = {}): ConnectedAccoun
     autoWarmup: false,
     proxyUrl: null,
     fingerprintSeed: null,
+    needsReauthAt: null,
     ...overrides,
   };
 }
