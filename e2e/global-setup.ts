@@ -10,6 +10,7 @@ import path from "path";
 dotenv.config({ path: path.resolve(process.cwd(), ".env.local") });
 
 import { PrismaClient } from "@prisma/client";
+import { boundedDatasourcesFromEnv } from "@/lib/prisma-pool-bound";
 import bcrypt from "bcryptjs";
 
 const TEST_EMAIL = process.env.TEST_USER_EMAIL || "e2e-test@example.com";
@@ -17,7 +18,7 @@ const TEST_PASSWORD = process.env.TEST_USER_PASSWORD || "TestPassword123!";
 const TEST_NAME = process.env.TEST_USER_NAME || "E2E Test User";
 
 async function globalSetup() {
-  const prisma = new PrismaClient();
+  const prisma = new PrismaClient(boundedDatasourcesFromEnv());
 
   try {
     const passwordHash = await bcrypt.hash(TEST_PASSWORD, 12);
