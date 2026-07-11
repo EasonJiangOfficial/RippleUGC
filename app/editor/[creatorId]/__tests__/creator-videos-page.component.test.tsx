@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, waitFor } from "@testing-library/react";
+import { ToastProvider } from "@/lib/toast-context";
 
 vi.mock("next/navigation", () => ({
   useParams: () => ({ creatorId: "cA" }),
@@ -24,6 +25,16 @@ function jsonResponse(status: number, body: unknown) {
   } as Response;
 }
 
+// The page now renders <DriveFoldersCard>, which uses useToast() — a real
+// ToastProvider must wrap it exactly as the app root (AppLayout) does in prod.
+function renderPage() {
+  return render(
+    <ToastProvider>
+      <EditorStudentPlannerPage />
+    </ToastProvider>,
+  );
+}
+
 beforeEach(() => {
   vi.stubGlobal("fetch", fetchMock);
   fetchMock.mockReset();
@@ -35,14 +46,21 @@ afterEach(() => {
 
 describe("EditorStudentPlannerPage", () => {
   it("loads the student head and mounts the scoped planner board", async () => {
-    fetchMock.mockResolvedValue(
-      jsonResponse(200, {
-        student: { id: "cA", name: "Ann", email: "a@x.com" },
-        videos: [],
-      }),
-    );
+    // Route by URL: the videos endpoint returns the student head; the new
+    // drive-watch endpoint returns an empty config list.
+    fetchMock.mockImplementation((url: string) => {
+      if (url.includes("/drive-watch")) {
+        return Promise.resolve(jsonResponse(200, { configs: [] }));
+      }
+      return Promise.resolve(
+        jsonResponse(200, {
+          student: { id: "cA", name: "Ann", email: "a@x.com" },
+          videos: [],
+        }),
+      );
+    });
 
-    render(<EditorStudentPlannerPage />);
+    renderPage();
 
     await waitFor(() =>
       expect(fetchMock).toHaveBeenCalledWith("/api/editor/creators/cA/videos"),
@@ -58,7 +76,7 @@ describe("EditorStudentPlannerPage", () => {
   it("surfaces not-assigned message on 404", async () => {
     fetchMock.mockResolvedValue(jsonResponse(404, { error: "Student not found" }));
 
-    render(<EditorStudentPlannerPage />);
+    renderPage();
 
     expect(
       await screen.findByText(/isn't assigned to you/i),
