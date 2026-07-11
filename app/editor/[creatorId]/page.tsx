@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { useParams } from "next/navigation";
 import { Film, Timer, Video } from "lucide-react";
 import { PlannerViewerBoard } from "@/components/posts/PlannerViewerBoard";
+import { DriveFoldersCard } from "@/components/editor/DriveFoldersCard";
 import { GlassCard } from "@/components/ui/GlassCard";
 import { Spinner } from "@/components/ui/Spinner";
 import { WorkspacePersonStatsBand } from "@/components/workspace/dashboard/WorkspacePersonStatsBand";
@@ -134,6 +135,8 @@ export default function EditorStudentPlannerPage() {
         dataEndpoint={plannerEndpoint}
         viewerRole="EDITOR"
       />
+
+      {creatorId ? <DriveFoldersCard creatorId={creatorId} /> : null}
     </div>
   );
 }
