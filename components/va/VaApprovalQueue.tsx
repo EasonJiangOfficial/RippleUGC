@@ -1,9 +1,10 @@
 "use client";
 
 /**
- * VaApprovalQueue — the front-loaded brand-approval surface for `/va/approvals`
- * (Ultra Inc 4, plan §3 Phase 1). Fetches the VA's PENDING_APPROVAL brand
- * videos, renders a VaBrandApprovalCard per row, and owns the network calls +
+ * VaApprovalQueue — the approval surface for `/va/approvals` (Ultra Inc 4,
+ * plan §3 Phase 1). Fetches the VA's PENDING_APPROVAL videos across their
+ * assigned creators (brand-sponsored or not — Ultra is Ripple's own creator
+ * offer), renders a VaBrandApprovalCard per row, and owns the network calls +
  * optimistic drop on a decision. MONEY-FREE.
  */
 
@@ -100,10 +101,11 @@ export function VaApprovalQueue() {
   return (
     <div className="mx-auto w-full max-w-3xl px-4 py-6 sm:px-6">
       <header className="mb-5">
-        <h1 className="text-xl font-semibold text-themed">Brand approvals</h1>
+        <h1 className="text-xl font-semibold text-themed">Approvals</h1>
         <p className="mt-1 text-sm text-themed-muted">
-          Send each day&apos;s cut to the brand, then record their decision.
-          Approving schedules the post; needs-changes sends it back to the editor.
+          Review each day&apos;s cut from your creators. Approving schedules the
+          post; needs-changes sends it back to the editor. For brand-sponsored
+          posts you can also share the cut to the brand first.
         </p>
       </header>
 

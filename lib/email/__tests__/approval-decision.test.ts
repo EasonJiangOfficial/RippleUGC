@@ -19,6 +19,7 @@ function base(overrides: Partial<Parameters<typeof buildApprovalDecisionEmail>[0
     reason: null,
     decidedByName: "Acme Brand",
     automatic: false,
+    hasBrand: true,
     ...overrides,
   };
 }
@@ -84,6 +85,18 @@ describe("reason block", () => {
     expect(html).not.toContain("Brand feedback");
     expect(html).not.toContain("No reason provided");
   });
+
+  it("heading is 'Brand feedback' for a brand-sponsored reject", () => {
+    const { html } = buildApprovalDecisionEmail(base({ hasBrand: true, reason: "fix it" }));
+    expect(html).toContain("Brand feedback");
+    expect(html).not.toContain("Ripple team feedback");
+  });
+
+  it("heading is 'Ripple team feedback' for a brandless (Ultra-managed) reject — never 'Brand feedback'", () => {
+    const { html } = buildApprovalDecisionEmail(base({ hasBrand: false, reason: "fix it" }));
+    expect(html).toContain("Ripple team feedback");
+    expect(html).not.toContain("Brand feedback");
+  });
 });
 
 describe("body copy", () => {
@@ -118,6 +131,35 @@ describe("body copy", () => {
     expect(html).not.toContain("<b>Evil</b>");
     expect(html).not.toContain("<i>Bad</i>");
     expect(html).toContain("&lt;b&gt;Evil&lt;/b&gt;");
+  });
+});
+
+describe("reviewer footnote (brand vs Ultra-managed)", () => {
+  // Test 16: a brand-sponsored post says "a brand reviewed"; an ULTRA creator's
+  // own / community post (hasBrand:false) says "your Ripple team reviewed" —
+  // never "a brand". Asserted on BOTH decisions and BOTH directions.
+  it("brand-sponsored → 'a brand reviewed' on approve + reject", () => {
+    const approved = buildApprovalDecisionEmail(
+      base({ decision: "APPROVED", hasBrand: true }),
+    ).html;
+    expect(approved).toContain("a brand reviewed a post");
+    expect(approved).not.toContain("your Ripple team reviewed");
+
+    const rejected = buildApprovalDecisionEmail(base({ hasBrand: true })).html;
+    expect(rejected).toContain("a brand reviewed a post");
+    expect(rejected).not.toContain("your Ripple team reviewed");
+  });
+
+  it("brandless (Ultra-managed) → 'your Ripple team reviewed', never 'a brand'", () => {
+    const approved = buildApprovalDecisionEmail(
+      base({ decision: "APPROVED", hasBrand: false }),
+    ).html;
+    expect(approved).toContain("your Ripple team reviewed a post");
+    expect(approved).not.toContain("a brand reviewed a post");
+
+    const rejected = buildApprovalDecisionEmail(base({ hasBrand: false })).html;
+    expect(rejected).toContain("your Ripple team reviewed a post");
+    expect(rejected).not.toContain("a brand reviewed a post");
   });
 });
 

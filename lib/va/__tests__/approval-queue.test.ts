@@ -1,18 +1,23 @@
 /**
  * getVaApprovalQueue — the /va/approvals read model (Ultra Inc 4, plan §3).
  *
- * FIX 1 regression: a post kicked back to editing via NEEDS_CHANGES keeps
- * status PENDING_APPROVAL but flips to creativePhase EDITING / editorState reset.
- * It MUST drop out of the queue so a VA can never approve the stale cut
- * mid-revision. Only a brand-ready cut (creativePhase FEEDBACK + editorState
- * DONE) is listed.
+ * NEW PREDICATE (owner product model): the Ultra tier is Ripple's own creator
+ * offer, unrelated to brands — the VA approves EVERY held cut of their assigned
+ * creators, brand-sponsored or not. The queue is scoped by ROSTER
+ * (`userId ∈ creatorIds`) + footage readiness (PENDING_APPROVAL, creativePhase
+ * FEEDBACK, editorState DONE), and NO LONGER by the campaign's brand shape.
  *
- * The prisma boundary is faked with a REAL predicate over the WHERE clause the
- * code builds — so this fails (an EDITING/mid-edit row leaks into the list) if
- * the readiness filter is ever dropped. It is a behavioral inclusion/exclusion
- * check, not a where-shape snapshot.
+ * This suite exists to FAIL if the retired brand-sponsored campaign filter
+ * (`campaign: { brandId != null, brand.orgType != COMMUNITY }`) is ever
+ * reintroduced: the fake prisma boundary evaluates a `campaign` WHERE clause if
+ * the code emits one, so restoring the old filter would drop the non-brand and
+ * community rows and turn the "non-brand post APPEARS" cases RED (mutation
+ * anchor). It also pins the FIX 1 footage-readiness gate (a mid-revision cut
+ * must never be approvable) and the IDOR short-circuit.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
+
+const COMMUNITY = "COMMUNITY";
 
 interface Row {
   readonly id: string;
@@ -30,7 +35,8 @@ interface Row {
     readonly id: string;
     readonly name: string;
     readonly brandContactNote: string | null;
-    readonly brand: { readonly name: string } | null;
+    readonly brandId: string | null;
+    readonly brand: { readonly name: string; readonly orgType: string } | null;
   } | null;
   readonly video: {
     readonly id: string;
@@ -51,6 +57,11 @@ interface QueueWhere {
   readonly creativePhase?: string;
   readonly editorState?: string;
   readonly userId?: { readonly in?: readonly string[] };
+  // Present ONLY if the retired brand filter is reintroduced (mutation anchor).
+  readonly campaign?: {
+    readonly brandId?: { readonly not?: null };
+    readonly brand?: { readonly orgType?: { readonly not?: string } };
+  };
 }
 
 function row(overrides: Partial<Row> = {}): Row {
@@ -66,19 +77,49 @@ function row(overrides: Partial<Row> = {}): Row {
     vaSentToBrandAt: null,
     vaDecidedAt: null,
     user: { id: "cA", name: "Casey" },
-    campaign: { id: "c1", name: "Nike", brandContactNote: null, brand: { name: "Nike" } },
+    campaign: {
+      id: "c1",
+      name: "Nike",
+      brandContactNote: null,
+      brandId: "brand-1",
+      brand: { name: "Nike", orgType: "AGENCY" },
+    },
     video: { id: "v1", filename: "a.mp4", storagePath: null },
     targets: [],
     ...overrides,
   };
 }
 
-// Same creator, same brand-sponsored campaign, same PENDING_APPROVAL status —
-// the ONLY thing separating them is footage readiness.
+/** A creator's OWN campaign — no brand at all (brandId null). */
+const OWN_CAMPAIGN = {
+  id: "c-own",
+  name: "My personal series",
+  brandContactNote: null,
+  brandId: null,
+  brand: null,
+} as const;
+
+/** A community-program campaign — has a brand row but orgType COMMUNITY. */
+const COMMUNITY_CAMPAIGN = {
+  id: "c-comm",
+  name: "Community drop",
+  brandContactNote: null,
+  brandId: "brand-comm",
+  brand: { name: "Some Community", orgType: COMMUNITY },
+} as const;
+
+// Assigned creator cA: a brand-ready BRAND post, a brand-ready OWN (non-brand)
+// post, and a brand-ready COMMUNITY post — all three now belong in the queue.
+// Plus two NOT-ready cuts (footage gate) and one UNASSIGNED creator's post.
 const DATASET: readonly Row[] = [
-  row({ id: "p-ready", creativePhase: "FEEDBACK", editorState: "DONE" }),
+  row({ id: "p-brand", campaign: row().campaign }),
+  row({ id: "p-own", campaign: OWN_CAMPAIGN }),
+  row({ id: "p-community", campaign: COMMUNITY_CAMPAIGN }),
   row({ id: "p-editing", creativePhase: "EDITING", editorState: "NOT_STARTED" }),
   row({ id: "p-midedit", creativePhase: "FEEDBACK", editorState: "IN_PROGRESS" }),
+  // Another VA's creator (cZ) — a perfectly brand-ready held post that must NEVER
+  // surface for cA's roster even though it is on the ULTRA pipeline.
+  row({ id: "p-other-va", userId: "cZ", campaign: OWN_CAMPAIGN }),
 ];
 
 function matches(where: QueueWhere, r: Row): boolean {
@@ -86,6 +127,14 @@ function matches(where: QueueWhere, r: Row): boolean {
   if (where.creativePhase !== undefined && r.creativePhase !== where.creativePhase) return false;
   if (where.editorState !== undefined && r.editorState !== where.editorState) return false;
   if (where.userId?.in && !where.userId.in.includes(r.userId)) return false;
+  // The RETIRED brand filter. Only evaluated if the code re-emits it (mutation
+  // anchor) — production no longer sends a `campaign` clause, so all brand
+  // shapes pass.
+  if (where.campaign) {
+    if (where.campaign.brandId?.not === null && r.campaign?.brandId == null) return false;
+    const notOrg = where.campaign.brand?.orgType?.not;
+    if (notOrg !== undefined && (r.campaign?.brand?.orgType ?? null) === notOrg) return false;
+  }
   return true;
 }
 
@@ -94,7 +143,6 @@ vi.mock("@/lib/prisma", () => ({ prisma: mockPrisma }));
 
 const mockSignedUrl = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/storage", () => ({ createSignedDownloadUrl: mockSignedUrl }));
-vi.mock("@/lib/community/constants", () => ({ COMMUNITY_ORG_TYPE: "COMMUNITY" }));
 
 import { getVaApprovalQueue } from "../approval-queue";
 
@@ -107,35 +155,62 @@ beforeEach(() => {
   );
 });
 
-describe("getVaApprovalQueue — FIX 1 footage-readiness filter", () => {
-  it("lists ONLY the brand-ready (FEEDBACK/DONE) post; EDITING & mid-edit drop out", async () => {
-    const rows = await getVaApprovalQueue(["cA"]);
+describe("getVaApprovalQueue — roster predicate (brand coupling retired)", () => {
+  it("lists an assigned ULTRA creator's NON-brand (own campaign) held post — mutation anchor", async () => {
+    // MUTATION PROOF: restoring the old brand filter drops p-own → this fails.
+    const ids = (await getVaApprovalQueue(["cA"])).map((r) => r.id);
+    expect(ids).toContain("p-own");
+  });
 
-    const ids = rows.map((r) => r.id);
-    expect(ids).toEqual(["p-ready"]);
-    // The stale/rejected cut and the mid-edit cut are NOT approvable from here.
+  it("still lists the assigned creator's brand-sponsored held post (regression)", async () => {
+    const ids = (await getVaApprovalQueue(["cA"])).map((r) => r.id);
+    expect(ids).toContain("p-brand");
+  });
+
+  it("lists an assigned creator's COMMUNITY-program held post (brand filter would have dropped it)", async () => {
+    const ids = (await getVaApprovalQueue(["cA"])).map((r) => r.id);
+    expect(ids).toContain("p-community");
+  });
+
+  it("stamps isBrandSponsored per row: true for a real brand, false for own + community", async () => {
+    const rows = await getVaApprovalQueue(["cA"]);
+    const byId = new Map(rows.map((r) => [r.id, r]));
+    expect(byId.get("p-brand")?.isBrandSponsored).toBe(true);
+    expect(byId.get("p-own")?.isBrandSponsored).toBe(false);
+    expect(byId.get("p-community")?.isBrandSponsored).toBe(false);
+  });
+
+  it("drops NOT-ready cuts — EDITING and mid-edit never appear (FIX 1 footage gate)", async () => {
+    const ids = (await getVaApprovalQueue(["cA"])).map((r) => r.id);
     expect(ids).not.toContain("p-editing");
     expect(ids).not.toContain("p-midedit");
   });
 
-  it("pins status=PENDING_APPROVAL + creativePhase=FEEDBACK + editorState=DONE in the query", async () => {
-    await getVaApprovalQueue(["cA"]);
+  it("cross-tenant: another VA's creator (cZ) never surfaces for cA's roster, even on ULTRA", async () => {
+    const ids = (await getVaApprovalQueue(["cA"])).map((r) => r.id);
+    expect(ids).not.toContain("p-other-va");
+    // And scoping is symmetric — cZ's roster sees only cZ's post.
+    const zIds = (await getVaApprovalQueue(["cZ"])).map((r) => r.id);
+    expect(zIds).toEqual(["p-other-va"]);
+  });
 
-    expect(mockPrisma.scheduledPost.findMany).toHaveBeenCalledWith(
-      expect.objectContaining({
-        where: expect.objectContaining({
-          status: "PENDING_APPROVAL",
-          creativePhase: "FEEDBACK",
-          editorState: "DONE",
-          userId: { in: ["cA"] },
-        }),
-      }),
-    );
+  it("pins status + creativePhase + editorState + roster userId in the query (no brand clause)", async () => {
+    await getVaApprovalQueue(["cA"]);
+    const call = mockPrisma.scheduledPost.findMany.mock.calls.at(-1)![0] as {
+      where: QueueWhere;
+    };
+    expect(call.where).toMatchObject({
+      status: "PENDING_APPROVAL",
+      creativePhase: "FEEDBACK",
+      editorState: "DONE",
+      userId: { in: ["cA"] },
+    });
+    // The retired brand filter must NOT be emitted.
+    expect(call.where.campaign).toBeUndefined();
   });
 
   it("empty assignment scope → [] with NO DB read (IDOR short-circuit preserved)", async () => {
     const rows = await getVaApprovalQueue([]);
-
     expect(rows).toEqual([]);
     expect(mockPrisma.scheduledPost.findMany).not.toHaveBeenCalled();
   });

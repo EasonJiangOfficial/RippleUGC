@@ -42,6 +42,7 @@ function makeRow(overrides: Partial<VaApprovalQueueRow> = {}): VaApprovalQueueRo
     createdAt: '2026-07-30T00:00:00.000Z',
     vaSentToBrandAt: null,
     vaDecidedAt: null,
+    isBrandSponsored: true,
     student: { id: 'creator-9', name: 'Jordan Rivera' },
     campaign: {
       id: 'camp-1',
@@ -178,6 +179,72 @@ describe('<VaBrandApprovalCard /> — money-free read model rendering', () => {
     );
 
     expect(screen.getByText('No caption')).toBeInTheDocument();
+  });
+});
+
+describe('<VaBrandApprovalCard /> — brandless (Ultra own/community) post hides brand affordances', () => {
+  // TEST 13: an ULTRA creator's OWN / community post has no brand to hand off to.
+  // The brand chip, "Send to brand" affordance, and brand-contact note are ALL
+  // hidden; the VA still approves / requests changes as their OWN decision.
+  function brandlessRow(): VaApprovalQueueRow {
+    return makeRow({
+      isBrandSponsored: false,
+      campaign: {
+        id: 'camp-own',
+        name: 'My personal series',
+        brandName: null,
+        // A contact note could linger on the row; it must STILL be hidden.
+        brandContactNote: '#somewhere on Slack',
+      },
+    });
+  }
+
+  it('does NOT render the "Send to brand" button, brand chip, or contact note', () => {
+    render(
+      <VaBrandApprovalCard
+        post={brandlessRow()}
+        onApprove={noop}
+        onNeedsChanges={noop}
+        onSendToBrand={noop}
+      />,
+    );
+
+    expect(screen.queryByRole('button', { name: /send to brand/i })).not.toBeInTheDocument();
+    expect(screen.queryByText(/copies a shareable link/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Send to:/)).not.toBeInTheDocument();
+    // No brand/campaign chip either (neither the brand name nor the campaign name).
+    expect(screen.queryByText('My personal series')).not.toBeInTheDocument();
+  });
+
+  it('STILL renders Approve + Needs changes (the VA approves on their own)', () => {
+    render(
+      <VaBrandApprovalCard
+        post={brandlessRow()}
+        onApprove={noop}
+        onNeedsChanges={noop}
+        onSendToBrand={noop}
+      />,
+    );
+
+    expect(screen.getByRole('button', { name: /approve/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /needs changes/i })).toBeInTheDocument();
+    // The video preview + caption + platforms still render.
+    expect(screen.getByTestId('va-approval-video')).toBeInTheDocument();
+    expect(screen.getByText('@jordan.creates')).toBeInTheDocument();
+  });
+
+  it('a brand-sponsored post is UNCHANGED — chip + send-to-brand still present (regression, test 14)', () => {
+    render(
+      <VaBrandApprovalCard
+        post={makeRow()}
+        onApprove={noop}
+        onNeedsChanges={noop}
+        onSendToBrand={noop}
+      />,
+    );
+
+    expect(screen.getByText('Acme Skincare')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /send to brand/i })).toBeInTheDocument();
   });
 });
 

@@ -30,11 +30,10 @@ import { decrypt } from "@/lib/encrypt";
 import { postQueue, type PublishJobData } from "@/lib/queue";
 import { publishPostEvent } from "@/lib/redis-pubsub";
 import {
-  effectivePlan,
   EFFECTIVE_PLAN_SELECT,
   type EffectivePlanUser,
 } from "@/lib/plan";
-import { isBrandSponsoredCampaign } from "@/lib/posts/warmup-gate";
+import { isUltraManagedCreator } from "@/lib/ultra/managed";
 import { dispatchUltraPost } from "@/lib/ultra/dispatch";
 import { createSignedDownloadUrl } from "@/lib/storage";
 import { sendApprovalDecisionEmail } from "@/lib/email/approval-decision";
@@ -410,17 +409,15 @@ export async function handleApprovalDecision(
       id: true,
       status: true,
       scheduledAt: true,
-      // Ultra brand-dispatch detection (see the APPROVED branch): the creator's
-      // effective plan + the campaign's brand/orgType decide whether the approval
-      // routes through the dispatch choke point. TRAP C1: userId must be selected
-      // so dispatch can resolve the VA/campaign roster.
+      // Ultra-managed dispatch detection (see the APPROVED branch): the creator's
+      // effective PLAN alone decides whether the approval routes through the
+      // dispatch choke point (Ultra is Ripple's own creator offer, not a brand
+      // concept). TRAP C1: userId must be selected so dispatch can resolve the
+      // VA/campaign roster.
       userId: true,
       campaignId: true,
       videoId: true,
       user: { select: EFFECTIVE_PLAN_SELECT },
-      campaign: {
-        select: { brandId: true, brand: { select: { orgType: true } } },
-      },
     },
   });
 
@@ -451,25 +448,27 @@ export async function handleApprovalDecision(
     }
   }
 
-  // ULTRA brand-sponsored approvals route through the single dispatch choke
-  // point (lib/ultra/dispatch): it owns the atomic PENDING_APPROVAL → SCHEDULED
-  // claim, assigns the grid posting time, enqueues the publish job, mints the
-  // VA warmup tasks (PRE/POST), and fires the creator + VA reminders. On success
-  // we SKIP the legacy claim/enqueue block and fall through to the shared
-  // winner-only tail below (ApprovalRecord stamp + decision email + platform
-  // message edits). Every FREE/PRO/MAX (and non-brand) approval keeps the legacy
-  // behavior verbatim — the branch is strictly Ultra-scoped (§6 / TRAP B12).
-  // `post.user` is a required relation (always present for a real row), but a
-  // caller/test with a narrower mock may omit it — fall back to the legacy path
-  // rather than throw. Cast acknowledges that runtime reality.
+  // An ULTRA creator's approvals route through the single dispatch choke point
+  // (lib/ultra/dispatch): it owns the atomic PENDING_APPROVAL → SCHEDULED claim,
+  // assigns the grid posting time, enqueues the publish job, mints the VA warmup
+  // tasks (PRE/POST), and fires the creator + VA reminders. On success we SKIP
+  // the legacy claim/enqueue block and fall through to the shared winner-only
+  // tail below (ApprovalRecord stamp + decision email + platform message edits).
+  //
+  // PRODUCT MODEL (owner): Ultra is Ripple's own creator offer, NOT a brand
+  // concept — so the route keys off the creator's PLAN, not the campaign's brand
+  // shape. An Ultra creator's own / community post now dispatches exactly like a
+  // brand-sponsored one (retiring the old `isBrandSponsoredCampaign` coupling).
+  // Every FREE/PRO/MAX approval keeps the legacy behavior verbatim — the branch
+  // is strictly Ultra-scoped (§6 / TRAP B12). `post.user` is a required relation
+  // (always present for a real row), but a caller/test with a narrower mock may
+  // omit it — isUltraManagedCreator fails closed to the legacy path (never
+  // throws). Cast acknowledges that runtime reality.
   const planUser = post.user as EffectivePlanUser | null | undefined;
-  const isUltraBrandApprove =
-    decision === "APPROVED" &&
-    planUser != null &&
-    effectivePlan(planUser) === "ULTRA" &&
-    isBrandSponsoredCampaign(post.campaign);
+  const isUltraManagedApprove =
+    decision === "APPROVED" && isUltraManagedCreator(planUser);
 
-  if (isUltraBrandApprove) {
+  if (isUltraManagedApprove) {
     // Belt-and-suspenders: dispatchUltraPost is contractually non-throwing (it
     // resolves every failure to a result), but never let an unexpected escape
     // crash the approval handler — degrade to a retryable failure instead.

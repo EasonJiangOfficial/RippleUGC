@@ -2,9 +2,10 @@
  * lib/ultra/__tests__/snap-schedule.test.ts — Inc 5b CREATE-time VA-grid snap.
  *
  * Realistic coverage:
- *   - Gating: ONLY ULTRA + brand-sponsored campaigns are managed. FREE/PRO/MAX,
- *     ULTRA own/community, and a missing plan are NOT — the caller keeps the raw
- *     client time (byte-identical rail).
+ *   - Gating: EVERY ULTRA creator's post is managed (brand, community, or own
+ *     campaign alike — Ultra is Ripple's own creator offer, not a brand concept).
+ *     FREE/PRO/MAX and a missing plan are NOT managed — those callers keep the
+ *     raw client time (byte-identical rail).
  *   - Snap forward to the first free qualifying grid slot.
  *   - 409 (conflict) when the grid horizon is genuinely exhausted.
  *   - Fallback to the requested time on a VA/profile misconfiguration.
@@ -74,23 +75,32 @@ const COMMUNITY = { brandId: "b1", brand: { orgType: COMMUNITY_ORG_TYPE } };
 
 beforeEach(() => loadCtx.mockReset());
 
-describe("isVaGridManaged — strict gating", () => {
+describe("isVaGridManaged — plan-only gating (brand coupling retired)", () => {
+  // TEST 12 (both directions). The predicate is now the creator's PLAN alone;
+  // the campaign's brand shape is irrelevant. An Ultra creator's community/own
+  // post is grid-managed exactly like a brand post.
   it("ULTRA + brand-sponsored campaign → managed", () => {
     expect(isVaGridManaged(ultraUser(), BRAND)).toBe(true);
   });
 
-  it("ULTRA + community campaign → NOT managed", () => {
-    expect(isVaGridManaged(ultraUser(), COMMUNITY)).toBe(false);
+  it("ULTRA + community campaign → NOW managed (was NOT, pre-debrand)", () => {
+    expect(isVaGridManaged(ultraUser(), COMMUNITY)).toBe(true);
   });
 
-  it("ULTRA + own (no brand) campaign → NOT managed", () => {
-    expect(isVaGridManaged(ultraUser(), { brandId: null, brand: null })).toBe(false);
+  it("ULTRA + own (no brand) campaign → NOW managed (was NOT, pre-debrand)", () => {
+    expect(isVaGridManaged(ultraUser(), { brandId: null, brand: null })).toBe(true);
   });
 
-  it("PRO / MAX / FREE + brand campaign → NOT managed", () => {
+  it("ULTRA with no campaign argument → still managed (plan-only decision)", () => {
+    expect(isVaGridManaged(ultraUser())).toBe(true);
+  });
+
+  it("PRO / MAX / FREE → NOT managed regardless of campaign (mutation anchor)", () => {
     expect(isVaGridManaged(planUser("PRO"), BRAND)).toBe(false);
     expect(isVaGridManaged(planUser("MAX"), BRAND)).toBe(false);
     expect(isVaGridManaged(planUser("FREE"), BRAND)).toBe(false);
+    // Even on a brandless own campaign, a non-Ultra creator is never managed.
+    expect(isVaGridManaged(planUser("PRO"), { brandId: null, brand: null })).toBe(false);
   });
 
   it("missing plan user → NOT managed", () => {

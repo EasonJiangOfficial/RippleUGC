@@ -313,6 +313,48 @@ describe("requestBrandRevision — S10 atomic post-transition + pool re-open", (
     expect(h.notify).not.toHaveBeenCalled();
   });
 
+  it("NON-BRAND post deny STILL writes the revision event (source VA_BRAND, brandId null) + resets phase (test 17)", async () => {
+    // OWNER DEBRAND: an ULTRA creator's own / community post has no brand, but
+    // "Needs changes" must behave identically — the post resets to EDITING and a
+    // durable VA_BRAND revision event is written (brandId null, so the per-brand
+    // rollup excludes it while the per-creator rollup still counts it).
+    seedPostRow();
+    store.editTasks.push({
+      id: "et-own",
+      scheduledPostId: "sp-1",
+      editorUserId: null,
+      brandId: null,
+      status: "SUBMITTED",
+      revisionNote: null,
+      editRevisionCount: 1,
+      submittedAt: new Date(),
+      lastNudgedAt: null,
+      claimedAt: null,
+    });
+
+    const res = await requestBrandRevision(
+      scopedPost({ campaignBrandId: null }),
+      CREATORS,
+      VA_USER_ID,
+      "Tighten the intro",
+    );
+
+    expect(res).toEqual({ ok: true });
+    const post = store.posts[0];
+    expect(post.creativePhase).toBe("EDITING");
+    expect(post.editorState).toBe("NOT_STARTED");
+    expect(post.editRevisionCount).toBe(2);
+    // The durable event is written with a NULL brandId (never dropped).
+    expect(store.events).toHaveLength(1);
+    expect(store.events[0]).toMatchObject({
+      scheduledPostId: "sp-1",
+      source: "VA_BRAND",
+      note: "Tighten the intro",
+      requestedByUserId: VA_USER_ID,
+      brandId: null,
+    });
+  });
+
   it("guarded write MISS (concurrent decision moved the post) → 409, no task re-open", async () => {
     // The DB row is already SCHEDULED — the status-guarded updateMany matches 0.
     seedPostRow({ status: "SCHEDULED" });

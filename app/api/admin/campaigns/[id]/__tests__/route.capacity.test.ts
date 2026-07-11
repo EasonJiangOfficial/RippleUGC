@@ -101,10 +101,20 @@ const LONG_SHIFT = {
 
 interface State {
   target: Record<string, unknown> | null;
-  // `orgType` models the affected row's brand.orgType so the mock can honor the
-  // route's dispatch-schedulable predicate (drop COMMUNITY rows). Undefined ⇒ a
-  // normal brand campaign that stays schedulable.
-  affected: Array<{ id: string; userId: string; dailyVideos: number; postIntervalMin: number | null; orgType?: string }>;
+  // The mock HONESTLY evaluates the route's schedulable predicate against these
+  // fields so a reverted predicate is caught (mutation anchor):
+  //   NEW: `plan` (the owner's plan; the route filters user.plan == ULTRA).
+  //        Undefined ⇒ treated as ULTRA (a VA-managed creator's campaign).
+  //   OLD: `brandId` + `orgType` (brand-sponsored: brandId set + non-COMMUNITY).
+  affected: Array<{
+    id: string;
+    userId: string;
+    dailyVideos: number;
+    postIntervalMin: number | null;
+    plan?: string;
+    brandId?: string | null;
+    orgType?: string;
+  }>;
   vaRows: Array<{ vaUserId: string }>;
   managedByVa: Record<string, Array<{ creatorUserId: string }>>;
   profileByVa: Record<string, unknown>;
@@ -147,14 +157,28 @@ beforeEach(() => {
       const rows = inList.flatMap((cid) => state.rosterByCreator[cid] ?? []);
       return Promise.resolve(rows);
     }
-    // Affected-campaigns guard query (has the dispatch schedulable predicate) or
-    // a post-update replica lookup. Honor `brand.orgType != COMMUNITY` so a
-    // community edit yields an empty affected set → guard skipped, matching the
-    // real DB filter the route relies on.
-    const rows =
-      "brand" in where
-        ? state.affected.filter((r) => r.orgType !== COMMUNITY_ORG_TYPE)
-        : state.affected;
+    // Affected-campaigns guard query. HONESTLY evaluate the schedulable predicate
+    // the route emits so a reverted predicate is caught (mutation anchor):
+    //   NEW: user.plan == ULTRA   OLD: brandId != null && brand.orgType != COMMUNITY
+    const planReq = (where.user as { plan?: string } | undefined)?.plan;
+    // `brandId` is a bare string in the master branch (scope filter, not a
+    // predicate); the OLD non-master predicate is `{ not: null }`. Only the latter
+    // is a schedulable filter, so evaluate it only when it's that object shape.
+    const brandIdCond = where.brandId;
+    const brandIdNotNull =
+      typeof brandIdCond === "object" &&
+      brandIdCond !== null &&
+      "not" in brandIdCond &&
+      (brandIdCond as { not?: null }).not === null;
+    const notOrg = (where.brand as { orgType?: { not?: string } } | undefined)?.orgType?.not;
+    const rows = state.affected.filter((r) => {
+      // NEW plan predicate — undefined plan is treated as a VA-managed ULTRA creator.
+      if (planReq !== undefined && (r.plan ?? "ULTRA") !== planReq) return false;
+      // OLD brand-sponsored predicate (present only if the route predicate reverts).
+      if (brandIdNotNull && (r.brandId ?? null) === null) return false;
+      if (notOrg !== undefined && (r.orgType ?? null) === notOrg) return false;
+      return true;
+    });
     return Promise.resolve(rows);
   });
 
@@ -387,31 +411,85 @@ describe("PATCH campaigns capacity guard — non-managed & authz", () => {
   });
 });
 
-describe("PATCH campaigns capacity guard — community / non-schedulable edits", () => {
-  it("SKIPS the guard for a COMMUNITY-brand campaign even when its creator is VA-managed", async () => {
-    // Dispatch (loadVaRosterCampaignSlots) never puts a community campaign on a
-    // VA grid, so the edit CANNOT affect any VA's capacity. The route's
-    // schedulable predicate drops it → affected empty → guard never runs, and an
-    // otherwise wildly-over-capacity raise (40 videos) still COMMITS.
-    state.target = creatorReplica({ brandId: "brand_comm" });
-    state.affected = [
-      {
-        id: "camp_r",
-        userId: "creator_r",
-        dailyVideos: 2,
-        postIntervalMin: 120,
-        orgType: COMMUNITY_ORG_TYPE,
-      },
-    ];
-    // The creator IS VA-managed with a tiny shift — proving the SKIP is due to
-    // the community predicate, not an absent VA/roster.
+describe("PATCH campaigns capacity guard — schedulable predicate (Ultra plan, brand-free)", () => {
+  // The predicate that decides whether a dailyVideos raise consumes VA capacity
+  // keys on the creator's PLAN (== ULTRA) — the SAME shared predicate
+  // loadVaRosterCampaignSlots uses for the roster — NOT brand-sponsorship. Ultra
+  // is Ripple's own creator offer, so an Ultra creator's own / community / brand
+  // campaign ALL occupy the VA grid; a non-Ultra creator's campaign never does.
+  // The RETIRED brand-sponsored filter (brandId set + non-COMMUNITY brand) wrongly
+  // SKIPPED an Ultra creator's own / community campaigns — which DO consume VA
+  // capacity — so an over-capacity raise on them slipped through: the stuck-state
+  // bug this PR fixes. Reverting the route predicate to that filter turns the
+  // first two tests RED (their rows are brandId-null / community).
+
+  // Wire va1 (tight 120-min shift) managing creator_r; the affected row's plan /
+  // brand fields drive the route's schedulable predicate (honestly evaluated by
+  // the campaignFindMany mock above).
+  function wireManagedVa(affectedRow: State["affected"][number]) {
+    state.target = creatorReplica({ brandId: affectedRow.brandId ?? null });
+    state.affected = [affectedRow];
     state.vaRows = [{ vaUserId: "va1" }];
     state.managedByVa = { va1: [{ creatorUserId: "creator_r" }] };
-    state.profileByVa = { va1: SHORT_SHIFT };
+    state.profileByVa = { va1: SHORT_SHIFT }; // 120 usable minutes
     state.rosterByCreator = {
       creator_r: [{ id: "camp_r", userId: "creator_r", dailyVideos: 2, postIntervalMin: 120 }],
     };
+  }
 
+  it("GUARDS an Ultra creator's NON-brand campaign — a full VA 409s the raise (seam proof)", async () => {
+    // brandId null + plan ULTRA. The retired brand filter DROPPED this row
+    // (brandId null) and skipped the guard, letting a wildly-over-capacity raise
+    // commit. The plan predicate now HITS the guard → 409, no write.
+    wireManagedVa({
+      id: "camp_r",
+      userId: "creator_r",
+      dailyVideos: 2,
+      postIntervalMin: 120,
+      plan: "ULTRA",
+      brandId: null,
+    });
+    const res = await PATCH(patch("camp_r", { dailyVideos: 40 }), params("camp_r"));
+    expect(res.status).toBe(409); // 40 × 15 = 600 min > 120 usable
+    const body = await res.json();
+    expect(body.error).toContain("over shift capacity");
+    expect(guardSpy).toHaveBeenCalledTimes(1);
+    expect(p.campaignUpdate).not.toHaveBeenCalled();
+  });
+
+  it("GUARDS an Ultra creator's COMMUNITY campaign (was skipped under the retired brand filter)", async () => {
+    // Community brand + plan ULTRA. The retired filter dropped community rows
+    // (orgType == COMMUNITY) and skipped the guard; under the plan predicate the
+    // Ultra creator's community campaign occupies the VA grid → the guard runs.
+    wireManagedVa({
+      id: "camp_r",
+      userId: "creator_r",
+      dailyVideos: 2,
+      postIntervalMin: 120,
+      plan: "ULTRA",
+      brandId: "brand_comm",
+      orgType: COMMUNITY_ORG_TYPE,
+    });
+    const res = await PATCH(patch("camp_r", { dailyVideos: 40 }), params("camp_r"));
+    expect(res.status).toBe(409);
+    const body = await res.json();
+    expect(body.error).toContain("over shift capacity");
+    expect(guardSpy).toHaveBeenCalledTimes(1);
+    expect(p.campaignUpdate).not.toHaveBeenCalled();
+  });
+
+  it("SKIPS a non-Ultra creator's campaign even when VA-managed (edit commits)", async () => {
+    // plan != ULTRA. The creator is NOT on Ripple's VA-managed roster, so editing
+    // their campaign can't affect any VA grid — affected is empty, the guard never
+    // runs, and an otherwise wildly-over-capacity raise (40 videos) COMMITS.
+    wireManagedVa({
+      id: "camp_r",
+      userId: "creator_r",
+      dailyVideos: 2,
+      postIntervalMin: 120,
+      plan: "PRO",
+      brandId: null,
+    });
     const res = await PATCH(patch("camp_r", { dailyVideos: 40 }), params("camp_r"));
     expect(res.status).toBe(200);
     expect(guardSpy).not.toHaveBeenCalled();

@@ -615,7 +615,11 @@ function materialize(r: StoreRow) {
           id: campaign.id,
           name: campaign.name,
           brandContactNote: campaign.brandContactNote,
-          brand: campaign.brand ? { name: campaign.brand.name } : null,
+          // brandId + brand.orgType back the queue's isBrandSponsored derivation.
+          brandId: campaign.brandId,
+          brand: campaign.brand
+            ? { name: campaign.brand.name, orgType: campaign.brand.orgType }
+            : null,
         }
       : null,
     video: r.videoId ? store.videos[r.videoId] ?? null : null,
@@ -1050,7 +1054,7 @@ describe("Inc 8 seam — editor READY upload → VA approval queue", () => {
     );
   });
 
-  it("attach to a NON-brand (own) campaign row succeeds but the money-scoped VA queue excludes it", async () => {
+  it("attach to a NON-brand (own) campaign row succeeds AND now appears in the VA queue (debrand)", async () => {
     Object.assign(theRow(), { campaignId: "camp-own" });
 
     const result = await importUltraReadyFile(
@@ -1059,7 +1063,12 @@ describe("Inc 8 seam — editor READY upload → VA approval queue", () => {
     expect(result).toEqual({ outcome: "attached", postId: ROW_ID });
     expect(theRow().status).toBe("PENDING_APPROVAL");
 
-    // Brand-sponsored-only queue predicate: brandId null drops out.
-    expect(await getVaApprovalQueue([CREATOR])).toEqual([]);
+    // OWNER DEBRAND: the brand-sponsored-only queue predicate is retired. An
+    // ULTRA creator's own (non-brand) post is now visible to the assigned VA,
+    // flagged isBrandSponsored:false so the card drops the brand affordances.
+    const queue = await getVaApprovalQueue([CREATOR]);
+    expect(queue.map((q) => q.id)).toEqual([ROW_ID]);
+    expect(queue[0].isBrandSponsored).toBe(false);
+    expect(queue[0].campaign?.brandName ?? null).toBeNull();
   });
 });

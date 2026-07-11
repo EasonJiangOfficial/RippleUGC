@@ -30,14 +30,9 @@
 
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
-import {
-  effectivePlan,
-  type EffectivePlanUser,
-} from "@/lib/plan";
-import {
-  isBrandSponsoredCampaign,
-  type BrandSponsoredCampaignInput,
-} from "@/lib/posts/warmup-gate";
+import { type EffectivePlanUser } from "@/lib/plan";
+import { isUltraManagedCreator } from "@/lib/ultra/managed";
+import { type BrandSponsoredCampaignInput } from "@/lib/posts/warmup-gate";
 import {
   buildDayGrids,
   onBrandApproval,
@@ -52,17 +47,23 @@ import {
 
 /**
  * Is this row VA-grid managed (so its time must be snapped, not client-chosen)?
- * Managed iff the creator's effective plan is ULTRA AND the campaign is a
- * VA-occupying brand campaign (brandId set + non-COMMUNITY brand). Mirrors
- * `loadVaRosterCampaignSlots`' filter + `dispatchUltraPost`'s guard.
+ *
+ * PRODUCT MODEL (owner): the Ultra tier is Ripple's own creator offer — the
+ * creator only films; the VA + editors handle scheduling. So EVERY post of an
+ * ULTRA creator is grid-managed, brand-sponsored or not (the old
+ * brand-campaign requirement is retired). Managed iff the creator's effective
+ * plan is ULTRA, via the shared `isUltraManagedCreator` predicate. Mirrors
+ * `loadVaRosterCampaignSlots`' plan filter + `dispatchUltraPost`'s guard.
+ *
+ * `campaign` is retained in the signature (call sites pass it) but no longer
+ * consulted — the decision is plan-only.
  */
 export function isVaGridManaged(
   planUser: EffectivePlanUser | null | undefined,
-  campaign: BrandSponsoredCampaignInput | null | undefined,
+  campaign?: BrandSponsoredCampaignInput | null | undefined,
 ): boolean {
-  if (!planUser) return false;
-  if (effectivePlan(planUser) !== "ULTRA") return false;
-  return isBrandSponsoredCampaign(campaign);
+  void campaign;
+  return isUltraManagedCreator(planUser);
 }
 
 export interface SnapUltraArgs {
