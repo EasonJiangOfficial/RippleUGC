@@ -51,7 +51,10 @@ import {
   popularCreatorEnrichQueue,
   type PopularCreatorDailySyncJobData,
 } from "@/lib/queue";
-import { syncCreator } from "@/lib/popular-creator-sync";
+import {
+  syncCreator,
+  POPULAR_OR_LINKED_SELECTION_WHERE,
+} from "@/lib/popular-creator-sync";
 import { Looter2BudgetExhaustedError } from "@/lib/scrape/looter2-budget";
 import { upsertEnrichmentBatch } from "@/lib/inspiration/enrichment-batch-run";
 import { getWorkerConnection as getRedisConnection } from "@/lib/redis-connection";
@@ -116,18 +119,29 @@ async function runDailySync(
     };
   }
 
-  // Coverage note (script-drop freshness): the tick's target set is every
-  // PublicCreator that is EITHER admin-flagged isPopular=true OR linked into
-  // at least one campaign as an inspiration source (PublicCreator →
-  // refreshTargets → RefreshTarget → campaignLinks → CampaignRefreshLink).
-  // Historically this only covered isPopular creators, but
-  // lib/ultra/script-drop.ts (via lib/refresh/inspiration-read.ts::
-  // listCampaignInspirationSourcesFromTargets) reads inspiration videos from
-  // EVERY campaign-linked PublicCreator regardless of isPopular — so a
-  // creator that's linked-but-not-popular was silently excluded from the
-  // daily refresh loop even though scripts were drawing on its (stale)
-  // videos. syncCreator() enforces the matching guard (popular OR linked;
-  // neither ⇒ skipped) — see lib/popular-creator-sync.ts.
+  // Coverage note (freshness for campaign-linked inspiration sources): the
+  // tick's target set is every PublicCreator that is EITHER admin-flagged
+  // isPopular=true OR linked into at least one ACTIVE campaign as an
+  // inspiration source (PublicCreator → refreshTargets → RefreshTarget →
+  // campaignLinks → CampaignRefreshLink → campaign; "active" = not
+  // soft-archived, not a master/template campaign). This predicate is
+  // DELIBERATELY PLAN-AGNOSTIC, not a mirror of
+  // lib/ultra/script-drop.ts::runUltraScriptDrop's own (stricter) campaign
+  // filter — see ELIGIBLE_CAMPAIGN_LINK_WHERE's doc comment in
+  // lib/popular-creator-sync.ts for why (short version: there are zero
+  // ULTRA-plan campaigns in prod today, so mirroring script-drop's filter
+  // exactly would select zero creators and make this a no-op; today's
+  // campaign-linked creators serve brand-tier inspiration surfaces). A
+  // soft-archived/master campaign keeps its CampaignRefreshLink row alive
+  // (only a hard delete cascades), so a naive "linked to ANY campaign" check
+  // would daily-scrape creators whose only link is dead weight. See
+  // POPULAR_OR_LINKED_SELECTION_WHERE + ELIGIBLE_CAMPAIGN_LINK_WHERE in
+  // lib/popular-creator-sync.ts — THE SAME exported object also backs
+  // syncCreator's own guard, so the two can never drift apart. That shape
+  // also excludes YOUTUBE/FACEBOOK at the where-level: syncCreator skips
+  // both anyway, so this just stops re-selecting + re-pacing (2s/creator)
+  // through creators that can never do anything but skip — a pure
+  // efficiency change, behavior-preserving for those creators.
   //
   // The scoped (admin manual-trigger) branch below intentionally stays
   // isPopular-only: its caller (app/api/admin/inspiration/
@@ -141,12 +155,7 @@ async function runDailySync(
         select: { id: true, username: true, platform: true },
       })
     : await prisma.publicCreator.findMany({
-        where: {
-          OR: [
-            { isPopular: true },
-            { refreshTargets: { some: { campaignLinks: { some: {} } } } },
-          ],
-        },
+        where: POPULAR_OR_LINKED_SELECTION_WHERE,
         orderBy: { lastScrapedAt: "asc" },
         select: { id: true, username: true, platform: true },
       });
@@ -307,8 +316,20 @@ const popularCreatorDailySyncWorker = new Worker<PopularCreatorDailySyncJobData>
     // hit the scrape APIs; running two of these in parallel would burn
     // through rate limits.
     concurrency: 1,
-    // 90s × 44 creators ≈ 90 min worst case. Stall window is comfortably
-    // larger so a long-running tick doesn't get re-claimed.
+    // The tick population is no longer a fixed ~44 (39 isPopular + minimal
+    // overlap) now that the selection also covers creators linked into at
+    // least one ACTIVE campaign as an inspiration source (see
+    // POPULAR_OR_LINKED_SELECTION_WHERE in lib/popular-creator-sync.ts) — it
+    // will grow/shrink as campaigns get created, archived, or converted to
+    // masters. What actually protects a long-running tick from being
+    // reclaimed isn't this fixed stalledInterval math — it's BullMQ's own
+    // lock auto-renewal (the Worker renews its job lock on an interval while
+    // actively processing, well before lockDuration expires), which keeps an
+    // in-progress job's lock alive regardless of how long the tick runs.
+    // stalledInterval only controls how often BullMQ checks for jobs whose
+    // lock WASN'T renewed (a crashed/hung worker), so it's kept generous
+    // here mainly to avoid false-positive stall detection during the
+    // per-creator 2s pacing, not as a ceiling on total tick duration.
     stalledInterval: 30 * 60 * 1000,
     maxStalledCount: 1,
   },

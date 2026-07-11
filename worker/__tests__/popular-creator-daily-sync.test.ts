@@ -125,15 +125,29 @@ interface CreatorFixture {
   isPopular: boolean;
   lastScrapedAt: Date | null;
   // Mirrors syncCreator's `select: { refreshTargets: { select: { campaignLinks
-  // ... } } }` shape — a non-empty campaignLinks array on ANY refreshTarget
-  // means "linked into a campaign as an inspiration source". Defaults to
+  // ... } } }` shape. The REAL query applies a `where: { campaign:
+  // ELIGIBLE_CAMPAIGN_LINK_WHERE }` filter on campaignLinks server-side
+  // (archivedAt: null, isMaster: false), so a non-empty campaignLinks array
+  // here means "linked to an ACTIVE campaign" — a creator linked ONLY to an
+  // archived/master campaign would come back with an EMPTY campaignLinks
+  // array too (same shape as NOT_LINKED below), because the DB already
+  // filtered it out before syncCreator ever sees the row. Defaults to
   // not-linked so existing isPopular-driven fixtures are unaffected.
   refreshTargets: Array<{ campaignLinks: Array<{ id: string }> }>;
 }
 
-/** Shorthand for a creator linked into one campaign as an inspiration source. */
+/** Shorthand for a creator linked into one ACTIVE campaign as an inspiration source. */
 const LINKED = [{ campaignLinks: [{ id: "link-1" }] }];
-/** Shorthand for a creator with no campaign-link relation at all. */
+/**
+ * Shorthand for a creator with NO eligible campaign-link relation. Models
+ * BOTH "no campaign link at all" AND "linked only to an archived/master
+ * campaign" — both produce this exact empty shape once the real query's
+ * `where: { campaign: ELIGIBLE_CAMPAIGN_LINK_WHERE }` filter has run, since
+ * mocking Prisma here can't itself evaluate that filter. See
+ * "guard's findUnique select applies ELIGIBLE_CAMPAIGN_LINK_WHERE" below for
+ * the test that actually pins the filter shape (mutation-sensitive to a
+ * revert back to "any campaign").
+ */
 const NOT_LINKED: Array<{ campaignLinks: Array<{ id: string }> }> = [];
 
 function creator(overrides: Partial<CreatorFixture> = {}): CreatorFixture {
@@ -340,6 +354,21 @@ describe("syncCreator", () => {
     expect(tiktokScrapeMock).not.toHaveBeenCalled();
   });
 
+  it("skips a creator whose ONLY campaign link is to an archived campaign (DB-side ELIGIBLE_CAMPAIGN_LINK_WHERE filter already excluded it, so campaignLinks comes back empty)", async () => {
+    prismaMock.publicCreator.findUnique.mockResolvedValueOnce(
+      // Modeled as NOT_LINKED (empty campaignLinks) — see that constant's doc
+      // comment: this is exactly what the real query returns for a creator
+      // whose only CampaignRefreshLink points at an archived campaign, since
+      // the `where: { campaign: { archivedAt: null, isMaster: false } }`
+      // filter on campaignLinks excludes it before syncCreator sees the row.
+      creator({ isPopular: false, refreshTargets: NOT_LINKED }),
+    );
+    const result = await syncCreator("c1");
+    expect(result.skipped).toBe(true);
+    expect(result.skipReason).toBe("not-popular-or-linked");
+    expect(igScrapeMock).not.toHaveBeenCalled();
+  });
+
   it("accepts a campaign-linked (non-popular) creator — does NOT skip", async () => {
     prismaMock.publicCreator.findUnique.mockResolvedValueOnce(
       creator({ isPopular: false, refreshTargets: LINKED }),
@@ -352,6 +381,49 @@ describe("syncCreator", () => {
     expect(result.skipReason).toBeUndefined();
     expect(result.newVideoCount).toBe(1);
     expect(igScrapeMock).toHaveBeenCalled();
+  });
+
+  it("accepts a creator linked to an ACTIVE campaign regardless of the campaign owner's plan (guard is plan-agnostic by design — see ELIGIBLE_CAMPAIGN_LINK_WHERE's doc comment)", async () => {
+    // The fixture/mock can't itself evaluate a real `user.plan` filter (there
+    // isn't one in ELIGIBLE_CAMPAIGN_LINK_WHERE) — this test documents the
+    // INTENT: a non-Ultra (e.g. FREE-plan-owned) active campaign link must
+    // still count, unlike a stricter script-drop-mirror predicate would.
+    prismaMock.publicCreator.findUnique.mockResolvedValueOnce(
+      creator({
+        id: "c1",
+        username: "linked_to_free_plan_campaign",
+        isPopular: false,
+        refreshTargets: LINKED,
+      }),
+    );
+    igScrapeMock.mockResolvedValueOnce([video("v1")]);
+    prismaMock.publicCreatorVideo.findMany.mockResolvedValueOnce([]);
+
+    const result = await syncCreator("c1");
+    expect(result.skipped).toBeFalsy();
+    expect(result.newVideoCount).toBe(1);
+  });
+
+  it("guard's findUnique select applies ELIGIBLE_CAMPAIGN_LINK_WHERE (archivedAt: null, isMaster: false) on campaignLinks — mutation-sensitive to a revert back to \"any campaign\"", async () => {
+    prismaMock.publicCreator.findUnique.mockResolvedValueOnce(
+      creator({ isPopular: false, refreshTargets: NOT_LINKED }),
+    );
+    await syncCreator("c1");
+
+    expect(prismaMock.publicCreator.findUnique).toHaveBeenCalledWith(
+      expect.objectContaining({
+        select: expect.objectContaining({
+          refreshTargets: expect.objectContaining({
+            select: expect.objectContaining({
+              campaignLinks: expect.objectContaining({
+                where: { campaign: { archivedAt: null, isMaster: false } },
+                take: 1,
+              }),
+            }),
+          }),
+        }),
+      }),
+    );
   });
 
   it("still skips YouTube even when the creator is campaign-linked (linked does not unlock YouTube)", async () => {
@@ -664,13 +736,14 @@ async function runTickForTest(opts: {
   }
 
   // Mirrors worker/popular-creator-daily-sync.ts's real selection where-shape
-  // (OR: isPopular OR campaign-linked). Kept in sync manually — the actual
-  // regression coverage for this shape lives in
-  // popular-creator-daily-sync-selection.test.ts, which imports the REAL
-  // runDailySync so a revert in production code turns THAT test red; this
-  // driver mirror is only a convenience for the other tick-semantics tests
-  // below (enqueue behavior, error handling, ENABLED flag, etc.) and does not
-  // itself catch a production regression in the where clause.
+  // (platform notIn YOUTUBE/FACEBOOK AND OR: isPopular OR linked-to-an-ACTIVE-
+  // campaign). Kept in sync manually — the actual regression coverage for
+  // this shape lives in popular-creator-daily-sync-selection.test.ts, which
+  // imports the REAL runDailySync so a revert in production code turns THAT
+  // test red; this driver mirror is only a convenience for the other
+  // tick-semantics tests below (enqueue behavior, error handling, ENABLED
+  // flag, etc.) and does not itself catch a production regression in the
+  // where clause.
   const creators = opts.scopedCreatorId
     ? await prismaMock.publicCreator.findMany({
         where: { id: opts.scopedCreatorId, isPopular: true },
@@ -678,9 +751,18 @@ async function runTickForTest(opts: {
       })
     : await prismaMock.publicCreator.findMany({
         where: {
+          platform: { notIn: ["YOUTUBE", "FACEBOOK"] },
           OR: [
             { isPopular: true },
-            { refreshTargets: { some: { campaignLinks: { some: {} } } } },
+            {
+              refreshTargets: {
+                some: {
+                  campaignLinks: {
+                    some: { campaign: { archivedAt: null, isMaster: false } },
+                  },
+                },
+              },
+            },
           ],
         },
         orderBy: { lastScrapedAt: "asc" },
@@ -816,7 +898,7 @@ describe("daily sync tick (driver)", () => {
     );
   });
 
-  it("popular creator synced; selection findMany uses the OR(isPopular, campaign-linked) shape", async () => {
+  it("popular creator synced; selection findMany uses the platform-notIn + OR(isPopular, linked-to-active-campaign) shape", async () => {
     prismaMock.publicCreator.findMany.mockResolvedValueOnce([
       creator({ id: "c1", isPopular: true }),
     ]);
@@ -834,9 +916,18 @@ describe("daily sync tick (driver)", () => {
     expect(prismaMock.publicCreator.findMany).toHaveBeenCalledWith(
       expect.objectContaining({
         where: {
+          platform: { notIn: ["YOUTUBE", "FACEBOOK"] },
           OR: [
             { isPopular: true },
-            { refreshTargets: { some: { campaignLinks: { some: {} } } } },
+            {
+              refreshTargets: {
+                some: {
+                  campaignLinks: {
+                    some: { campaign: { archivedAt: null, isMaster: false } },
+                  },
+                },
+              },
+            },
           ],
         },
       }),

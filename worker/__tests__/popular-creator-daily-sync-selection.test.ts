@@ -1,14 +1,21 @@
 /**
  * Selection-shape tests for worker/popular-creator-daily-sync.ts's
  * runDailySync — the daily tick now targets creators that are EITHER
- * isPopular=true OR linked into a campaign as an inspiration source
- * (PublicCreator → refreshTargets → RefreshTarget → campaignLinks →
- * CampaignRefreshLink), because lib/ultra/script-drop.ts (via
- * lib/refresh/inspiration-read.ts::listCampaignInspirationSourcesFromTargets)
+ * isPopular=true OR linked into an ACTIVE (non-archived, non-master)
+ * campaign as an inspiration source (PublicCreator → refreshTargets →
+ * RefreshTarget → campaignLinks → CampaignRefreshLink → campaign), because
+ * lib/refresh/inspiration-read.ts (::listCampaignInspirationSourcesFromTargets)
  * reads inspiration videos from every campaign-linked creator regardless of
  * isPopular. Previously this tick only covered isPopular creators, so a
- * linked-but-not-popular creator's videos went stale even though scripts kept
- * drawing on them.
+ * linked-but-not-popular creator's videos went stale even though those
+ * campaign-inspiration surfaces kept drawing on them.
+ *
+ * The active-campaign predicate (ELIGIBLE_CAMPAIGN_LINK_WHERE in
+ * lib/popular-creator-sync.ts) is DELIBERATELY PLAN-AGNOSTIC: it does NOT
+ * mirror lib/ultra/script-drop.ts's own (stricter) campaign filter, because
+ * there are zero ULTRA-plan campaigns in prod as of this PR (Ultra is
+ * pre-launch) — requiring that filter here would select zero creators. It
+ * only excludes a campaign that's soft-archived or a master/template.
  *
  * Unlike popular-creator-daily-sync.test.ts's in-test "driver" (which
  * replicates the outer loop and therefore can't catch a regression in the
@@ -99,9 +106,18 @@ import { runDailySync } from "../popular-creator-daily-sync";
 
 /** The exact where-shape the tick is expected to pass for the non-scoped tick. */
 const EXPECTED_SELECTION_WHERE = {
+  platform: { notIn: ["YOUTUBE", "FACEBOOK"] },
   OR: [
     { isPopular: true },
-    { refreshTargets: { some: { campaignLinks: { some: {} } } } },
+    {
+      refreshTargets: {
+        some: {
+          campaignLinks: {
+            some: { campaign: { archivedAt: null, isMaster: false } },
+          },
+        },
+      },
+    },
   ],
 };
 
@@ -139,7 +155,7 @@ beforeEach(() => {
 });
 
 describe("runDailySync — creator selection where-shape", () => {
-  it("non-scoped tick queries with the OR(isPopular, campaign-linked) where-shape", async () => {
+  it("non-scoped tick queries with platform-notIn(YOUTUBE,FACEBOOK) AND OR(isPopular, linked-to-active-campaign) where-shape", async () => {
     prismaMock.publicCreator.findMany.mockResolvedValueOnce([]);
 
     await runDailySync();
