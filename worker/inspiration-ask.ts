@@ -28,6 +28,7 @@ import {
   attachWorkerEventAlerts,
 } from "@/lib/alerts/wrappers";
 import { ALERT_SOURCES, ALERT_CODES } from "@/lib/alerts/registry";
+import { INSPIRATION_ASK_DISABLED } from "@/lib/feature-flags";
 
 
 /** Hard timeout for one Claude CLI run — a grounded RAG answer is quick. */
@@ -35,6 +36,17 @@ const CLI_TIMEOUT_MS = 3 * 60 * 1000;
 /** Friendly message persisted when the answer cannot be produced. */
 const FAILED_ANSWER =
   "The research assistant ran into a problem answering this question. Please try again.";
+
+// INSPIRATION_ASK_DISABLED (imported above from lib/feature-flags.ts, the
+// shared owner-decision kill switch — see that file for the full rationale)
+// gates BOTH the CLI self-install at boot (`ensureClaudeCli`) and the
+// per-job Claude invocation below. The BullMQ Worker itself stays registered
+// so jobs still drain off the "inspiration-ask" queue (marked completed, not
+// failed/retried) instead of piling up unprocessed in Redis — this is the
+// second guard behind the API route's 503 (POST /api/inspiration/ask), in
+// case a job was already queued before the flag flipped on. Nothing else in
+// the inspiration channel (scraping, trend ingest, transcription) is
+// touched by this flag.
 
 /** Ensure the `claude` CLI is on PATH — best-effort install if missing. */
 function ensureClaudeCli(): void {
@@ -115,6 +127,13 @@ const inspirationAskWorker = new Worker<InspirationAskJobData>(
       },
     },
     async (job: Job<InspirationAskJobData>) => {
+    if (INSPIRATION_ASK_DISABLED) {
+      console.log(
+        "[inspiration-ask] disabled by owner 2026-07-11 (Claude CLI quota)",
+      );
+      return;
+    }
+
     const { askQueryId, question, context } = job.data;
     console.log(`[inspiration-ask] answering query ${askQueryId}`);
 
@@ -176,7 +195,9 @@ inspirationAskWorker.on("failed", (job, err) => {
   }
 });
 
-ensureClaudeCli();
+if (!INSPIRATION_ASK_DISABLED) {
+  ensureClaudeCli();
+}
 
 console.log("[inspiration-ask] Ready — listening for inspiration-ask jobs");
 

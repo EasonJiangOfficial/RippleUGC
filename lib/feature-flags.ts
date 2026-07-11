@@ -144,6 +144,32 @@ export const REFERRAL_PROGRAM_ENABLED: boolean =
   process.env.REFERRAL_PROGRAM_ENABLED === "true";
 
 /**
+ * Inspiration Ask agent (Claude CLI RAG chat) master kill-switch — owner
+ * decision 2026-07-11. The Claude CLI's weekly subscription quota is
+ * exhausted in prod (`worker/inspiration-ask: Claude CLI failed (1): You've
+ * hit your weekly limit`, recurring ×10 in logs) and will keep failing on
+ * every job until billing/quota is sorted.
+ *
+ * Lives here (not in worker/) so `app/api/inspiration/ask/route.ts` can
+ * import it directly — the repo rule is "never import worker code into the
+ * Next.js app", and this file is the shared, both-sides-safe home for
+ * exactly that kind of flag (see WARMUP_FEATURE_ENABLED above for the same
+ * pattern).
+ *
+ * Wired at two seams so the feature fails FAST instead of silently:
+ *   - API: `POST /api/inspiration/ask` returns 503 before creating a
+ *     TrendAskQuery row or enqueueing a job — no orphaned "pending" rows
+ *     that spin forever waiting for a worker that will never answer them.
+ *   - worker: `worker/inspiration-ask.ts`'s job processor short-circuits
+ *     (logs once, returns) without touching Prisma or spawning the Claude
+ *     CLI — a second guard in case a job was already queued before this
+ *     flag flipped on, or enqueued by a client racing the 503.
+ *
+ * Flip to `false` once the Claude CLI quota/billing story is resolved.
+ */
+export const INSPIRATION_ASK_DISABLED: boolean = true;
+
+/**
  * Client mirror for referral nav visibility. The page and APIs still gate on
  * {@link REFERRAL_PROGRAM_ENABLED} plus the admin toggle via
  * `isReferralProgramActive()`.
