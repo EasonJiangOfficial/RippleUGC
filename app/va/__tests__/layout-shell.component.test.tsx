@@ -10,7 +10,13 @@ vi.mock("next-auth/react", () => ({
 }));
 
 vi.mock("@/lib/admin/use-admin-impersonation", () => ({
-  useAdminImpersonationStatus: () => ({ impersonating: false, loading: false }),
+  useAdminImpersonationStatus: () => ({
+    impersonating: false,
+    target: null,
+    loading: false,
+    status: "not-impersonating",
+    retry: vi.fn(),
+  }),
 }));
 
 vi.mock("next/navigation", () => ({
