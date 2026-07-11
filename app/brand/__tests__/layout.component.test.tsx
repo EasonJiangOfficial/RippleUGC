@@ -1,0 +1,175 @@
+// @vitest-environment jsdom
+/**
+ * BrandLayout route-group guard — resilience of the admin act-as gate.
+ *
+ * The admin's OWN session carries no brand claims, so an admin acting-as a
+ * brand is admitted SOLELY on a CONFIRMED impersonating status. The bug: when
+ * that status check was UNKNOWN (cold serverless start), the old guard blanked
+ * (`return null`) and redirected to /community/dashboard. These tests pin the
+ * three behaviors: CONFIRMED (children / legit redirect), UNKNOWN (a
+ * determinate "Verifying" / error card, NO redirect, NO children), and the
+ * security invariant (no brand children on any non-confirmed state for a
+ * no-access session).
+ */
+import { describe, it, expect, vi, beforeEach } from "vitest";
+import { render, screen, fireEvent } from "@testing-library/react";
+import type { AdminImpersonationStatusState } from "@/lib/admin/use-admin-impersonation";
+
+// --- Controllable mocks -----------------------------------------------------
+let sessionState: { status: string; data: { user: unknown } | null };
+let hookState: AdminImpersonationStatusState;
+const push = vi.fn();
+const retry = vi.fn();
+
+vi.mock("next-auth/react", () => ({
+  useSession: () => sessionState,
+}));
+
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({ push }),
+}));
+
+vi.mock("@/lib/admin/use-admin-impersonation", () => ({
+  useAdminImpersonationStatus: () => hookState,
+}));
+
+// BrandThemeInjector pulls in the real impersonation hook + framer-motion —
+// irrelevant to the guard decision, so stub it to a marker.
+vi.mock("@/components/brand/BrandThemeInjector", () => ({
+  BrandThemeInjector: () => <div data-testid="brand-theme-injector" />,
+}));
+
+import BrandLayout from "@/app/brand/layout";
+
+// --- Fixtures ---------------------------------------------------------------
+const BRAND_USER = { role: "BRAND", orgType: "BRAND" };
+// The owner-admin session in the bug: no brand membership, a COMMUNITY seat —
+// so sessionHasBrandAccess is false and the legit bounce is /community/dashboard.
+const ADMIN_NO_BRAND = {
+  role: "ADMIN",
+  teamMemberships: [{ orgType: "COMMUNITY" }],
+};
+
+const TARGET = {
+  id: "u-1",
+  name: "Creator",
+  email: "c@x.com",
+  image: null,
+  role: "CREATOR",
+  orgType: "BRAND",
+  brandName: null,
+  isCoachingAccount: false,
+  teamMemberships: [],
+};
+
+const hook = (
+  over: Partial<AdminImpersonationStatusState>,
+): AdminImpersonationStatusState => ({
+  impersonating: false,
+  target: null,
+  loading: false,
+  status: "not-impersonating",
+  retry,
+  ...over,
+});
+
+const authed = (user: unknown) => ({ status: "authenticated", data: { user } });
+
+const renderLayout = () =>
+  render(
+    <BrandLayout>
+      <div>brand-content</div>
+    </BrandLayout>,
+  );
+
+beforeEach(() => {
+  push.mockReset();
+  retry.mockReset();
+  sessionState = authed(ADMIN_NO_BRAND);
+  hookState = hook({});
+});
+
+describe("BrandLayout — admin act-as gate resilience", () => {
+  // (6) UNKNOWN (loading) for an admin mid-check → Verifying, no redirect, no children.
+  it("admin w/o brand access + UNKNOWN(loading) → Verifying screen, no redirect, no children", () => {
+    sessionState = authed(ADMIN_NO_BRAND);
+    hookState = hook({ status: "loading", loading: true });
+
+    renderLayout();
+
+    expect(screen.getByText("Verifying access…")).toBeInTheDocument();
+    expect(screen.queryByText("brand-content")).not.toBeInTheDocument();
+    expect(push).not.toHaveBeenCalled();
+  });
+
+  // (7) Terminal error → error card with a working Retry, no redirect, no children.
+  it("admin w/o brand access + terminal error → error card + Retry, no redirect, no children", () => {
+    sessionState = authed(ADMIN_NO_BRAND);
+    hookState = hook({ status: "error" });
+
+    renderLayout();
+
+    expect(screen.getByText("Couldn't verify access")).toBeInTheDocument();
+    expect(screen.queryByText("brand-content")).not.toBeInTheDocument();
+    expect(push).not.toHaveBeenCalled();
+
+    const retryBtn = screen.getByRole("button", { name: "Retry" });
+    fireEvent.click(retryBtn);
+    expect(retry).toHaveBeenCalledTimes(1);
+
+    // A route back to admin is offered (no auto-redirect).
+    expect(screen.getByRole("link", { name: "Back to admin" })).toHaveAttribute(
+      "href",
+      "/admin",
+    );
+  });
+
+  // (8) CONFIRMED not-impersonating + no access → the legit bounce (regression).
+  it("admin w/o brand access + confirmed not-impersonating → redirects to /community/dashboard, no children", () => {
+    sessionState = authed(ADMIN_NO_BRAND);
+    hookState = hook({ status: "not-impersonating" });
+
+    renderLayout();
+
+    expect(push).toHaveBeenCalledWith("/community/dashboard");
+    expect(screen.queryByText("brand-content")).not.toBeInTheDocument();
+  });
+
+  // (9) CONFIRMED impersonating → children render (regression).
+  it("admin + confirmed impersonating → renders children, no redirect", () => {
+    sessionState = authed(ADMIN_NO_BRAND);
+    hookState = hook({ status: "impersonating", impersonating: true, target: TARGET });
+
+    renderLayout();
+
+    expect(screen.getByText("brand-content")).toBeInTheDocument();
+    expect(screen.getByTestId("brand-theme-injector")).toBeInTheDocument();
+    expect(push).not.toHaveBeenCalled();
+  });
+
+  // (10) A real brand user is unaffected by hook state — children even on error.
+  it("brand user (session-carried access) → children render even when the status endpoint errors", () => {
+    sessionState = authed(BRAND_USER);
+    hookState = hook({ status: "error" });
+
+    renderLayout();
+
+    expect(screen.getByText("brand-content")).toBeInTheDocument();
+    expect(push).not.toHaveBeenCalled();
+  });
+
+  // (11) SECURITY: no brand children for a no-access session on EITHER
+  // non-confirmed state (loading or error).
+  it("security: no-access session never renders brand children while UNKNOWN or errored", () => {
+    for (const status of ["loading", "error"] as const) {
+      push.mockReset();
+      sessionState = authed(ADMIN_NO_BRAND);
+      hookState = hook({ status, loading: status === "loading" });
+
+      const { unmount } = renderLayout();
+      expect(screen.queryByText("brand-content")).not.toBeInTheDocument();
+      expect(push).not.toHaveBeenCalled();
+      unmount();
+    }
+  });
+});
