@@ -2,7 +2,8 @@
  * Inspect TrendingFormat example videos to see if thumbnails exist.
  */
 import { PrismaClient } from "@prisma/client";
-const prisma = new PrismaClient();
+import { boundedDatasourcesFromEnv } from "@/lib/prisma-pool-bound";
+const prisma = new PrismaClient(boundedDatasourcesFromEnv());
 
 async function main(): Promise<void> {
   const examples = await prisma.trendingFormatExampleVideo.findMany({

@@ -11,8 +11,9 @@
  * real number but the card renders 0).
  */
 import { PrismaClient } from "@prisma/client";
+import { boundedDatasourcesFromEnv } from "@/lib/prisma-pool-bound";
 
-const prisma = new PrismaClient();
+const prisma = new PrismaClient(boundedDatasourcesFromEnv());
 
 async function main() {
   // ─── TrendVideo (Inspiration v2 — hashtag-driven) ──────────────────────────

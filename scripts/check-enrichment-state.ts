@@ -3,7 +3,8 @@
  * Run after PR #53 to confirm whether the worker is producing data.
  */
 import { PrismaClient } from "@prisma/client";
-const prisma = new PrismaClient();
+import { boundedDatasourcesFromEnv } from "@/lib/prisma-pool-bound";
+const prisma = new PrismaClient(boundedDatasourcesFromEnv());
 
 async function main(): Promise<void> {
   const [total, enriched, withHook, withTranscript, popularTotal, popularEnriched] = await Promise.all([
