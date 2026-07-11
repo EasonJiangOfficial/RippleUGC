@@ -1,12 +1,22 @@
 /**
  * Popular-creator daily sync worker — research-agent overhaul follow-up.
  *
- * A BullMQ repeatable job ticks every ~3 days (was 24h — see SYNC_INTERVAL_MS),
- * walks every PublicCreator flagged isPopular = true, and runs an incremental
- * scrape via {@link syncCreator}. Newly-inserted PublicCreatorVideo ids are
- * pushed into popularCreatorEnrichQueue so they get transcribed + embedded
- * promptly instead of waiting for the enrich worker's 15-minute tick to
- * discover them.
+ * A BullMQ repeatable job ticks every 24h (see SYNC_INTERVAL_MS), walks every
+ * PublicCreator flagged isPopular = true, and runs an incremental scrape via
+ * {@link syncCreator}. Newly-inserted PublicCreatorVideo ids are pushed into
+ * popularCreatorEnrichQueue so they get transcribed + embedded promptly
+ * instead of waiting for the enrich worker's 15-minute tick to discover them.
+ *
+ * Owner decision (2026-07-11): the daily script-drop pipeline needs
+ * popular-creator metadata that's fresh every day, not every ~3 days — so
+ * the tick cadence moved back to 24h. The looter2 bulk-tier budget gate
+ * (lib/scrape/looter2-budget.ts) still protects interactive/user-triggered
+ * scrapes: bulk-tier calls (this worker included) defer once today's spend
+ * hits 80% of the daily limit, and any creators skipped that way are simply
+ * picked up on the NEXT tick, oldest-`lastScrapedAt`-first (see the
+ * Looter2BudgetExhaustedError handling below). Owner is raising the RapidAPI
+ * Instagram plan limit if the ~3x call-volume increase from daily (vs.
+ * every-3-days) needs more daily/monthly headroom.
  *
  * The first sync of a creator is a FULL backfill; every sync after that uses
  * a 7-day window and soft-retires older rows so the metric-refresh worker
@@ -47,16 +57,20 @@ import { upsertEnrichmentBatch } from "@/lib/inspiration/enrichment-batch-run";
 import { getWorkerConnection as getRedisConnection } from "@/lib/redis-connection";
 
 /**
- * How often the repeatable sync job ticks. Default every 3 days (was daily):
- * after the initial full backfill, subsequent syncs only re-scrape the last
- * 7 days, so a daily cadence was over-polling. A ~3-day cadence still keeps
- * recent-video metadata fresh well inside the 7-day retention window while
- * cutting the bulk-tier looter2 burn so user-triggered "interactive" scrapes
- * always have headroom. Env-overridable via POPULAR_CREATOR_SYNC_INTERVAL_MS.
+ * How often the repeatable sync job ticks. Default every 24h (owner decision,
+ * 2026-07-11): the daily script-drop pipeline needs popular-creator metadata
+ * refreshed daily, not every ~3 days. This does re-scrape the same 7-day
+ * overlap window more often, which raises the bulk-tier looter2 call volume
+ * roughly 3x versus the old cadence — but the budget gate
+ * (lib/scrape/looter2-budget.ts) still defers bulk-tier calls at 80% of the
+ * daily limit so user-triggered "interactive" scrapes keep headroom, and any
+ * deferred creators are simply picked up on the next tick, oldest-first
+ * (orderBy lastScrapedAt asc). Env-overridable via
+ * POPULAR_CREATOR_SYNC_INTERVAL_MS.
  */
 const SYNC_INTERVAL_MS =
   Number(process.env.POPULAR_CREATOR_SYNC_INTERVAL_MS) ||
-  3 * 24 * 60 * 60 * 1000;
+  24 * 60 * 60 * 1000;
 /** Cap on videos pulled per creator per tick — bounds API spend. */
 const PER_CREATOR_VIDEO_LIMIT = 20;
 /**
