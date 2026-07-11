@@ -17,6 +17,7 @@ import { recordAlert } from "@/lib/alerts/record";
 import { ALERT_CODES, ALERT_SOURCES } from "@/lib/alerts/registry";
 import { notifyAdminsInApp } from "@/lib/notify-admins";
 import { cancelLegacyStripeSubscription } from "@/lib/ultra/cancel-legacy-subscription";
+import { getOrCreatePlatformOrg } from "@/lib/platform-org";
 import { sendUltraApplicationEmail, type UltraApplicationDecision } from "@/lib/email/ultra-application";
 
 const patchSchema = z.object({
@@ -63,6 +64,9 @@ export async function PATCH(
           name: true,
           role: true,
           plan: true,
+          // Current org — the approve attaches the creator to the platform org
+          // only when this is null (never overwrite a different org).
+          brandId: true,
           stripeCustomerId: true,
           stripeSubscriptionId: true,
         },
@@ -122,6 +126,32 @@ export async function PATCH(
         data: { plan: "ULTRA", trialDecisionMade: true },
         select: { stripeCustomerId: true, stripeSubscriptionId: true },
       });
+
+      // Attach the freshly-approved Ultra creator to the Ripple PLATFORM org,
+      // ATOMICALLY with the approval (same claim tx). Ultra creators are
+      // Ripple's managed clients, so they belong to the platform org — this is
+      // what makes them assignable to platform VAs/editors with no extra admin
+      // step. The membership upsert is idempotent; User.brandId is stamped ONLY
+      // when currently null, so an existing (possibly different) org is NEVER
+      // overwritten. getOrCreatePlatformOrg lazily creates the org if needed.
+      const platformOrg = await getOrCreatePlatformOrg(tx);
+      await tx.brandMembership.upsert({
+        where: {
+          brandId_creatorId: {
+            brandId: platformOrg.id,
+            creatorId: application.userId,
+          },
+        },
+        create: { brandId: platformOrg.id, creatorId: application.userId },
+        update: {},
+      });
+      if (application.user.brandId === null) {
+        await tx.user.update({
+          where: { id: application.userId },
+          data: { brandId: platformOrg.id },
+        });
+      }
+
       return { claimed: true as const, billing: updated };
     }
     return { claimed: true as const, billing: null };

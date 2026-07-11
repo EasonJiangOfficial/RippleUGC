@@ -13,6 +13,7 @@ import {
   capacityRejectionMessage,
 } from "@/lib/ultra/va-capacity";
 import { transferOrCancelVaWarmup } from "@/lib/va/warmup-transfer";
+import { isPlatformOrgId } from "@/lib/platform-org";
 
 /** GET — all VAs, Ultra creators, and current assignments. */
 export async function GET() {
@@ -111,9 +112,13 @@ export async function POST(req: NextRequest) {
     await prisma.$transaction(
       async (tx) => {
         const [vaSeat, creator] = await Promise.all([
+          // The VA's OLDEST seat resolves their org (matches resolveVaCreatorIds
+          // in lib/va/auth.ts); we need its brandId to tell a platform seat from
+          // a legacy brand-org seat.
           tx.brandTeamMember.findFirst({
             where: { userId: vaUserId, role: VA_ROLE },
-            select: { id: true },
+            select: { id: true, brandId: true },
+            orderBy: { invitedAt: "asc" },
           }),
           tx.user.findUnique({
             where: { id: creatorUserId },
@@ -125,26 +130,59 @@ export async function POST(req: NextRequest) {
           throw new AssignError(404, "Ultra creator not found");
         }
 
-        // (S6) ORG MATCH: the VA seat must be in the SAME org the creator belongs
-        // to. requireVa (lib/va/auth.ts) scopes a VA's creators by BOTH assignment
-        // AND org membership, and dispatch mints warmup/edit tasks per that org —
-        // so a cross-org assignment produces work the VA can NEVER see (invisible
-        // tasks, requireVa excludes them). A creator with no org is unassignable.
-        if (!creator.brandId) {
-          throw new AssignError(
-            409,
-            "This creator has no organization yet — set the creator's brand before assigning a VA.",
-          );
-        }
-        const orgVaSeat = await tx.brandTeamMember.findFirst({
-          where: { userId: vaUserId, role: VA_ROLE, brandId: creator.brandId },
-          select: { id: true },
-        });
-        if (!orgVaSeat) {
-          throw new AssignError(
-            409,
-            "That VA belongs to a different organization than this creator.",
-          );
+        // (S6 / platform) ORG MATCH. requireVa (lib/va/auth.ts) scopes a VA's
+        // creators by BOTH assignment AND org membership, and dispatch mints
+        // warmup/edit tasks per that org — so the VA seat's org and the creator's
+        // org MUST agree or the work is invisible.
+        //
+        // Ultra staff seats live under the Ripple PLATFORM org, and a creator a
+        // platform VA manages belongs to Ripple too. So when the VA seat IS the
+        // platform org we ATTACH the creator to it as part of this assignment —
+        // covering both a creator with no org yet AND healing a missing
+        // membership when they are already on the platform org. A LEGACY
+        // brand-org VA seat keeps the strict pre-set-org rule (no auto-attach).
+        const seatIsPlatform = await isPlatformOrgId(tx, vaSeat.brandId);
+
+        // The platform-org attach to commit in THIS tx — but ONLY after every
+        // rejection below (capacity, shift, phase) has had its chance to fire, so
+        // a rejected assignment never leaves a membership/brandId side effect
+        // behind (the #753 lesson). null → no auto-attach (legacy path).
+        let autoAttach: { orgId: string; setCreatorBrandId: boolean } | null =
+          null;
+
+        if (seatIsPlatform) {
+          // vaSeat.brandId IS the platform org id (the seat lives under it).
+          const platformOrgId = vaSeat.brandId!;
+          if (creator.brandId && creator.brandId !== platformOrgId) {
+            // The creator is committed to a DIFFERENT org — never steal them.
+            throw new AssignError(
+              409,
+              "That VA belongs to a different organization than this creator.",
+            );
+          }
+          autoAttach = {
+            orgId: platformOrgId,
+            // Stamp User.brandId only when currently null — never overwrite.
+            setCreatorBrandId: creator.brandId === null,
+          };
+        } else {
+          // LEGACY brand-org VA seat — behavior UNCHANGED (both original 409s).
+          if (!creator.brandId) {
+            throw new AssignError(
+              409,
+              "This creator has no organization yet — set the creator's brand before assigning a VA.",
+            );
+          }
+          const orgVaSeat = await tx.brandTeamMember.findFirst({
+            where: { userId: vaUserId, role: VA_ROLE, brandId: creator.brandId },
+            select: { id: true },
+          });
+          if (!orgVaSeat) {
+            throw new AssignError(
+              409,
+              "That VA belongs to a different organization than this creator.",
+            );
+          }
         }
 
         const existingForCreator = await tx.vaAssignment.findUnique({
@@ -207,6 +245,29 @@ export async function POST(req: NextRequest) {
         );
         if (!report.ok) {
           throw new AssignError(409, capacityRejectionMessage(report));
+        }
+
+        // Platform-org auto-attach — committed HERE, AFTER every rejection above
+        // has passed, so a rejected assignment never strands a membership or a
+        // creator.brandId write (#753). The membership upsert is idempotent, so
+        // it heals a missing platform membership without duplicating a row.
+        if (autoAttach) {
+          await tx.brandMembership.upsert({
+            where: {
+              brandId_creatorId: {
+                brandId: autoAttach.orgId,
+                creatorId: creatorUserId,
+              },
+            },
+            create: { brandId: autoAttach.orgId, creatorId: creatorUserId },
+            update: {},
+          });
+          if (autoAttach.setCreatorBrandId) {
+            await tx.user.update({
+              where: { id: creatorUserId },
+              data: { brandId: autoAttach.orgId },
+            });
+          }
         }
 
         if (isReassign) {

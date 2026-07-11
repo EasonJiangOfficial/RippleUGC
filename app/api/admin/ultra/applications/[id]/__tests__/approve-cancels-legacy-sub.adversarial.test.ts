@@ -28,7 +28,11 @@ const findUniqueMock = vi.hoisted(() => vi.fn());
 const userUpdateManyMock = vi.hoisted(() => vi.fn());
 const txMock = vi.hoisted(() => ({
   ultraApplication: { updateMany: vi.fn() },
-  user: { update: vi.fn() },
+  // The approve path now attaches the creator to the Ripple platform org via
+  // getOrCreatePlatformOrg (REAL): user.findFirst/update/create + a membership
+  // upsert. See lib/platform-org.ts.
+  user: { update: vi.fn(), findFirst: vi.fn(), create: vi.fn() },
+  brandMembership: { upsert: vi.fn() },
 }));
 const transactionMock = vi.hoisted(() =>
   vi.fn(async (fn: (tx: typeof txMock) => Promise<unknown>) => fn(txMock)),
@@ -98,6 +102,10 @@ const baseApp = {
     name: "Creator",
     role: "CREATOR",
     plan: "PRO",
+    // Already on the platform org by default → the approve attach never stamps
+    // brandId, so existing user.update assertions are unaffected. Membership
+    // upsert (idempotent) still runs, separate from user.update.
+    brandId: "platform-org",
     stripeCustomerId: "cus_legacy",
     stripeSubscriptionId: "sub_legacy_123",
   },
@@ -128,6 +136,11 @@ beforeEach(() => {
     stripeCustomerId: "cus_legacy",
     stripeSubscriptionId: "sub_legacy_123",
   });
+  // Platform org already exists + flagged → getOrCreatePlatformOrg returns it
+  // (path a: no create, no stamp). Membership upsert is idempotent.
+  txMock.user.findFirst.mockResolvedValue({ id: "platform-org", isPlatformOrg: true });
+  txMock.user.create.mockResolvedValue({ id: "platform-org", isPlatformOrg: true });
+  txMock.brandMembership.upsert.mockResolvedValue({ id: "mem-1" });
   // Direct-path retrieve returns a sub owned by the creator on a legacy price.
   // status is ALWAYS present on a real Stripe subscription; the cancel path
   // only proceeds for a still-billable status (CANCELABLE_STATUSES).

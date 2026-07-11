@@ -343,6 +343,177 @@ describe("POST /api/admin/ultra/va-assignments", () => {
   });
 });
 
+// ─────────────────────────────────────────────────────────────────────────────
+// POST — Ripple PLATFORM-org VA seats auto-attach the creator (isPlatformOrgId is
+// REAL; the fake tx's user.findUnique answers BOTH the creator lookup and the
+// seat-org flag probe by args). Legacy brand-org seats keep the strict rule.
+// ─────────────────────────────────────────────────────────────────────────────
+describe("POST platform-org auto-attach", () => {
+  function makePlatformVaTx(opts: {
+    seatBrandId?: string | null;
+    seatOrgIsPlatform?: boolean;
+    creator?: { id: string; plan: string; role: string; brandId: string | null } | null;
+    existingAssignment?: { id: string; vaUserId: string } | null;
+    vaCount?: number;
+    profile?: unknown;
+    campaigns?: unknown[];
+  } = {}) {
+    const seatBrandId =
+      opts.seatBrandId === undefined ? "platform-1" : opts.seatBrandId;
+    const seatOrgIsPlatform = opts.seatOrgIsPlatform ?? true;
+    const creator =
+      opts.creator === undefined
+        ? { id: "creator-1", plan: "ULTRA", role: "CREATOR", brandId: null }
+        : opts.creator;
+
+    const membershipUpsert = vi.fn().mockResolvedValue({ id: "mem-1" });
+    const userUpdate = vi.fn().mockResolvedValue({ id: "creator-1" });
+    const vaCreate = vi.fn().mockResolvedValue({ id: "assign-1" });
+    const vaUpdate = vi.fn().mockResolvedValue({ id: "assign-1" });
+    const vaWarmupUpdateMany = vi.fn().mockResolvedValue({ count: 0 });
+    const vaWarmupDeleteMany = vi.fn().mockResolvedValue({ count: 0 });
+    const warmupDeleteMany = vi.fn().mockResolvedValue({ count: 0 });
+
+    const userFindUnique = vi.fn(
+      async (args: { where: { id: string }; select?: { isPlatformOrg?: boolean } }) => {
+        // isPlatformOrgId probes the seat org's flag.
+        if (args.where.id === seatBrandId && args.select?.isPlatformOrg) {
+          return { isPlatformOrg: seatOrgIsPlatform };
+        }
+        if (args.where.id === "creator-1") return creator;
+        return null;
+      },
+    );
+
+    const tx = {
+      brandTeamMember: {
+        findFirst: vi.fn(async (args: { where: { brandId?: string } }) => {
+          // vaSeat probe (no brandId) → returns the seat WITH its brandId.
+          if (!args.where.brandId) return { id: "seat-any", brandId: seatBrandId };
+          // legacy org-scoped probe.
+          return args.where.brandId === seatBrandId ? { id: "seat-org" } : null;
+        }),
+      },
+      user: { findUnique: userFindUnique, update: userUpdate },
+      brandMembership: { upsert: membershipUpsert },
+      vaAssignment: {
+        findUnique: vi.fn().mockResolvedValue(opts.existingAssignment ?? null),
+        count: vi.fn().mockResolvedValue(opts.vaCount ?? 1),
+        findMany: vi.fn().mockResolvedValue([{ creatorUserId: "creator-1" }]),
+        create: vaCreate,
+        update: vaUpdate,
+      },
+      vaProfile: {
+        findUnique: vi.fn().mockResolvedValue(
+          opts.profile === undefined
+            ? { id: "prof-1", timezone: "America/Los_Angeles", workingHours: { start: "09:00", end: "17:00" } }
+            : opts.profile,
+        ),
+      },
+      campaign: {
+        findMany: vi.fn().mockResolvedValue(
+          opts.campaigns ?? [
+            { id: "camp-1", userId: "creator-1", dailyVideos: 2, postIntervalMin: 120 },
+          ],
+        ),
+      },
+      vaWarmupTask: { updateMany: vaWarmupUpdateMany, deleteMany: vaWarmupDeleteMany },
+      warmupTask: { deleteMany: warmupDeleteMany },
+      _spies: { membershipUpsert, userUpdate, vaCreate, vaUpdate },
+    };
+    return tx;
+  }
+
+  it("(10) platform VA seat + ULTRA creator with NO org → assignment + membership upsert + brandId stamped (all three)", async () => {
+    const tx = makePlatformVaTx({ vaCount: 0 });
+    transactionMock.mockImplementation(async (fn: (t: unknown) => Promise<void>) => fn(tx));
+    const res = await POST(postReq({ vaUserId: "va-1", creatorUserId: "creator-1" }));
+    expect(res.status).toBe(200);
+    expect(tx._spies.membershipUpsert).toHaveBeenCalledWith({
+      where: { brandId_creatorId: { brandId: "platform-1", creatorId: "creator-1" } },
+      create: { brandId: "platform-1", creatorId: "creator-1" },
+      update: {},
+    });
+    expect(tx._spies.userUpdate).toHaveBeenCalledWith({
+      where: { id: "creator-1" },
+      data: { brandId: "platform-1" },
+    });
+    expect(tx._spies.vaCreate).toHaveBeenCalledWith({
+      data: { vaUserId: "va-1", creatorUserId: "creator-1" },
+    });
+  });
+
+  it("(11) platform VA seat + creator ALREADY on platform (membership drift) → membership HEALED, assignment created, brandId UNTOUCHED", async () => {
+    const tx = makePlatformVaTx({
+      creator: { id: "creator-1", plan: "ULTRA", role: "CREATOR", brandId: "platform-1" },
+      vaCount: 0,
+    });
+    transactionMock.mockImplementation(async (fn: (t: unknown) => Promise<void>) => fn(tx));
+    const res = await POST(postReq({ vaUserId: "va-1", creatorUserId: "creator-1" }));
+    expect(res.status).toBe(200);
+    expect(tx._spies.membershipUpsert).toHaveBeenCalledTimes(1);
+    // brandId already the platform org → never overwritten.
+    expect(tx._spies.userUpdate).not.toHaveBeenCalled();
+    expect(tx._spies.vaCreate).toHaveBeenCalledTimes(1);
+  });
+
+  it("(12) platform VA seat + creator committed to a DIFFERENT org → 409 and NO membership/brandId writes", async () => {
+    const tx = makePlatformVaTx({
+      creator: { id: "creator-1", plan: "ULTRA", role: "CREATOR", brandId: "other-org" },
+      vaCount: 0,
+    });
+    transactionMock.mockImplementation(async (fn: (t: unknown) => Promise<void>) => fn(tx));
+    const res = await POST(postReq({ vaUserId: "va-1", creatorUserId: "creator-1" }));
+    expect(res.status).toBe(409);
+    expect((await res.json()).error).toMatch(/different organization/i);
+    expect(tx._spies.membershipUpsert).not.toHaveBeenCalled();
+    expect(tx._spies.userUpdate).not.toHaveBeenCalled();
+    expect(tx._spies.vaCreate).not.toHaveBeenCalled();
+  });
+
+  it("(13) LEGACY (non-platform) VA seat + creator with NO org → 409 unchanged, NO auto-attach writes", async () => {
+    const tx = makePlatformVaTx({
+      seatBrandId: "brand-legacy",
+      seatOrgIsPlatform: false,
+      creator: { id: "creator-1", plan: "ULTRA", role: "CREATOR", brandId: null },
+      vaCount: 0,
+    });
+    transactionMock.mockImplementation(async (fn: (t: unknown) => Promise<void>) => fn(tx));
+    const res = await POST(postReq({ vaUserId: "va-1", creatorUserId: "creator-1" }));
+    expect(res.status).toBe(409);
+    expect((await res.json()).error).toMatch(/no organization/i);
+    expect(tx._spies.membershipUpsert).not.toHaveBeenCalled();
+    expect(tx._spies.userUpdate).not.toHaveBeenCalled();
+  });
+
+  it("(14) platform VA seat at CAPACITY → 409 AND no membership/brandId side effects (checks fire BEFORE auto-attach — #753)", async () => {
+    const tx = makePlatformVaTx({
+      creator: { id: "creator-1", plan: "ULTRA", role: "CREATOR", brandId: null },
+      vaCount: 3, // default cap 3 → 3 >= 3 rejects
+      profile: { id: "prof-1", timezone: "America/Los_Angeles", workingHours: { start: "09:00", end: "17:00" } },
+    });
+    transactionMock.mockImplementation(async (fn: (t: unknown) => Promise<void>) => fn(tx));
+    const res = await POST(postReq({ vaUserId: "va-1", creatorUserId: "creator-1" }));
+    expect(res.status).toBe(409);
+    expect((await res.json()).error).toMatch(/at most 3 creators/i);
+    expect(tx._spies.membershipUpsert).not.toHaveBeenCalled();
+    expect(tx._spies.userUpdate).not.toHaveBeenCalled();
+    expect(tx._spies.vaCreate).not.toHaveBeenCalled();
+  });
+
+  it("(15) non-ULTRA creator → 404 unchanged, NO writes", async () => {
+    const tx = makePlatformVaTx({
+      creator: { id: "creator-1", plan: "PRO", role: "CREATOR", brandId: null },
+    });
+    transactionMock.mockImplementation(async (fn: (t: unknown) => Promise<void>) => fn(tx));
+    const res = await POST(postReq({ vaUserId: "va-1", creatorUserId: "creator-1" }));
+    expect(res.status).toBe(404);
+    expect((await res.json()).error).toMatch(/Ultra creator not found/i);
+    expect(tx._spies.membershipUpsert).not.toHaveBeenCalled();
+    expect(tx._spies.vaCreate).not.toHaveBeenCalled();
+  });
+});
+
 describe("DELETE /api/admin/ultra/va-assignments", () => {
   it("deletes assignment by creatorUserId AND cancels the creator's stranded warmup in one tx", async () => {
     vaFindUniqueMock.mockResolvedValue({ id: "assign-1" });

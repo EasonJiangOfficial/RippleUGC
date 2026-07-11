@@ -162,6 +162,12 @@ model User {
   // Org sub-type. Only meaningful when role == BRAND. COMMUNITY orgs are
   // metrics-only (no posting/payouts/pay-cycles). See community-feature.md.
   orgType          OrgType     @default(BRAND)
+  // The single "Ripple" platform org that ULTRA in-house staff (editors + VAs)
+  // are provisioned under — Ultra is a done-for-you tier Ripple runs, not a
+  // per-brand feature, so staff work for Ripple, not for any external brand.
+  // Enforced unique-true by a partial index (migration 20260710120000) so at
+  // most ONE org can be the platform org. See lib/platform-org.ts.
+  isPlatformOrg    Boolean     @default(false)
 
   // ─── Creator Marketplace (auto-listing) ─────────────────────────────────────
   // Every CREATOR-role user appears in the public marketplace by default; their

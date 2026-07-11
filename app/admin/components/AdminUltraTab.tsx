@@ -502,7 +502,6 @@ export default function AdminUltraTab() {
       {/* In-house staff (editors + VAs) — creating a VA here makes it selectable
           in the VA assignments card below. */}
       <AdminInHouseStaffCard
-        brands={brands}
         onStaffChange={() => {
           void loadVaData();
           void loadApplications();
