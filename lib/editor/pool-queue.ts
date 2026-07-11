@@ -43,6 +43,9 @@ export interface EditorPoolRow {
   readonly editRevisionCount: number;
   readonly claimedAt: string | null;
   readonly createdAt: string;
+  /** ISO instant the creator's RAW footage was detected, or null if not yet.
+   *  Drives the "Footage ready" badge + the footage-first sort of AVAILABLE. */
+  readonly footageReadyAt: string | null;
   /** Deep-link to the editor's per-creator board (script + reference pairing). */
   readonly boardHref: string;
 }
@@ -67,6 +70,7 @@ function loadTasks(where: Record<string, unknown>) {
       editRevisionCount: true,
       claimedAt: true,
       createdAt: true,
+      footageReadyAt: true,
       creator: { select: { id: true, name: true } },
       campaign: {
         select: { id: true, name: true, brand: { select: { name: true } } },
@@ -118,8 +122,33 @@ function toRow(task: RawTask): EditorPoolRow {
     editRevisionCount: task.editRevisionCount,
     claimedAt: task.claimedAt ? task.claimedAt.toISOString() : null,
     createdAt: task.createdAt.toISOString(),
+    footageReadyAt: task.footageReadyAt ? task.footageReadyAt.toISOString() : null,
     boardHref: `/editor/${task.creator.id}`,
   };
+}
+
+/**
+ * Sort the AVAILABLE pool so tasks whose RAW footage has ARRIVED float to the
+ * top — an editor claiming from the top is claiming work they can start now,
+ * not a task still waiting on filming. Footage-ready rows first (oldest footage
+ * first, so nothing starves), then the rest in their existing createdAt order.
+ * A stable, deterministic key — never randomised.
+ */
+function sortFootageReadyFirst(rows: readonly EditorPoolRow[]): EditorPoolRow[] {
+  return [...rows].sort((a, b) => {
+    const aReady = a.footageReadyAt !== null;
+    const bReady = b.footageReadyAt !== null;
+    if (aReady !== bReady) return aReady ? -1 : 1;
+    if (aReady && bReady) {
+      // Both ready → earliest footage first (a.footageReadyAt/b are non-null here).
+      const diff =
+        Date.parse(a.footageReadyAt as string) -
+        Date.parse(b.footageReadyAt as string);
+      if (diff !== 0) return diff;
+    }
+    // Tie-break (and the not-ready bucket): preserve createdAt-ascending order.
+    return Date.parse(a.createdAt) - Date.parse(b.createdAt);
+  });
 }
 
 /**
@@ -152,7 +181,10 @@ export async function getEditorPoolQueue(
     }),
   ]);
   return {
-    available: available.map(toRow),
+    // Footage-ready AVAILABLE tasks first (see sortFootageReadyFirst). The
+    // CLAIMED bucket keeps its createdAt order — an editor's own board, not a
+    // claim queue, so footage-first sorting there would only reshuffle noise.
+    available: sortFootageReadyFirst(available.map(toRow)),
     claimed: claimed.map(toRow),
   };
 }
