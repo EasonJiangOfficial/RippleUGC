@@ -113,14 +113,17 @@ export async function POST(
   // as !success and the post stays PENDING_APPROVAL (retryable).
   const actor = await prisma.user.findUnique({
     where: { id: vaUserId },
-    select: { name: true, email: true },
+    select: { name: true },
   });
   const result = await handleApprovalDecision(
     id,
     null,
     "APPROVED",
     vaUserId,
-    actor?.name ?? actor?.email ?? "VA",
+    // NEVER fall back to the actor's email: decidedByName is rendered to the
+    // CREATOR ("approved by …" in the decision email / Slack / Discord), so a
+    // nameless VA's raw email would leak. Fall through to the neutral "VA" label.
+    actor?.name ?? "VA",
   );
 
   if (!result.success) {

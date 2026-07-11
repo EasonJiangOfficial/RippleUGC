@@ -35,6 +35,7 @@ import { requireSession } from "@/lib/session";
 import { resolveActingUserId } from "@/lib/community/acting-user";
 import { prisma } from "@/lib/prisma";
 import { getPublicUrl } from "@/lib/storage";
+import { isBrandSponsoredCampaign } from "@/lib/posts/warmup-gate";
 import type {
   CampaignFeedbackItem,
   CampaignFeedbackResponse,
@@ -77,7 +78,14 @@ export async function GET(
   //    the program-leaderboard route; own campaigns have no shared feedback).
   const campaign = await prisma.campaign.findUnique({
     where: { id: campaignId },
-    select: { id: true, userId: true, brandId: true },
+    select: {
+      id: true,
+      userId: true,
+      brandId: true,
+      // orgType feeds isBrandSponsoredCampaign so the feed heading distinguishes
+      // a genuine brand-sponsored campaign from an Ultra community campaign.
+      brand: { select: { orgType: true } },
+    },
   });
   if (!campaign || !campaign.brandId) {
     return NextResponse.json(
@@ -86,6 +94,7 @@ export async function GET(
     );
   }
   const brandId = campaign.brandId;
+  const isBrandSponsored = isBrandSponsoredCampaign(campaign);
 
   // 3. AUTHZ — member of THIS brand campaign only: campaign-row owner, the
   //    brand itself, or a BrandMembership holder. Checked server-side from the
@@ -135,7 +144,7 @@ export async function GET(
   });
   const programCampaignIds = programCampaigns.map((c) => c.id);
   if (programCampaignIds.length === 0) {
-    const empty: CampaignFeedbackResponse = { items: [] };
+    const empty: CampaignFeedbackResponse = { items: [], isBrandSponsored };
     return NextResponse.json(empty);
   }
 
@@ -209,6 +218,7 @@ export async function GET(
   items.sort((a, b) => b.decidedAt.localeCompare(a.decidedAt));
   const response: CampaignFeedbackResponse = {
     items: items.slice(0, FEEDBACK_FEED_LIMIT),
+    isBrandSponsored,
   };
   return NextResponse.json(response);
 }

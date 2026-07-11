@@ -139,6 +139,12 @@ interface PostData {
     readonly paymentPerVideo: number | null;
     readonly viewBonuses: { views: number; bonus: number }[] | null;
   } | null;
+  /**
+   * True only for a genuine brand-sponsored post. Drives the rejection-feedback
+   * card heading ("Brand feedback" vs "Ripple team feedback"). Optional so
+   * older cached payloads still typecheck — the card defaults to the brand copy.
+   */
+  readonly isBrandSponsored?: boolean;
   readonly targets: readonly PostTarget[];
   readonly logs: readonly PostLog[];
   readonly engagementSessions?: readonly EngagementSession[];
@@ -1375,6 +1381,7 @@ export default function PostDetailPage() {
         status={post.status}
         rejectionReason={post.rejectionReason}
         decision={post.approvalDecision}
+        isBrandSponsored={post.isBrandSponsored ?? true}
       />
 
       {/* ─── Comment thread ───────────────────────────────────────────────── */}

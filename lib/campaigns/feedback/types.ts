@@ -31,4 +31,12 @@ export interface CampaignFeedbackItem {
 /** GET /api/campaigns/[id]/feedback response. */
 export interface CampaignFeedbackResponse {
   readonly items: readonly CampaignFeedbackItem[];
+  /**
+   * True only for a genuine brand-sponsored campaign (brandId set + non-COMMUNITY
+   * brand). Drives the feed heading: "Brand feedback" for a brand-sponsored
+   * campaign, "Ripple team feedback" for an Ultra creator's community campaign
+   * (the VA/Ripple team reviewed it, not a brand). Optional so an older cached
+   * payload still typechecks — the feed defaults to the brand heading when absent.
+   */
+  readonly isBrandSponsored?: boolean;
 }
