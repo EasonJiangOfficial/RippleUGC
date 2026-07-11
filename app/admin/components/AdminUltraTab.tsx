@@ -410,7 +410,7 @@ export default function AdminUltraTab() {
       <div className="rounded-xl border border-themed bg-[var(--surface)] p-6 space-y-4">
         <AdminSectionHeader
           eyebrow="Ultra managed"
-          title="Assign <em>brand</em>"
+          title={<>Assign <em>brand</em></>}
           description="Group an Ultra creator under a brand org. Suggestions are ranked by campaign-name overlap — confirm manually."
           icon={Building2}
           accent="blue"
@@ -506,7 +506,7 @@ export default function AdminUltraTab() {
       <div className="rounded-xl border border-themed bg-[var(--surface)] p-6 space-y-4">
         <AdminSectionHeader
           eyebrow="Ultra managed"
-          title="VA <em>assignments</em>"
+          title={<>VA <em>assignments</em></>}
           description="Pair a VA staff seat with Ultra creators. Each VA manages at most three creators."
           icon={Users}
           accent="emerald"
