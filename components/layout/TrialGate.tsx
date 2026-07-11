@@ -1,9 +1,10 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect } from "react";
 import { useRouter, usePathname } from "next/navigation";
 import { useSession } from "next-auth/react";
 import { Spinner } from "@/components/ui/Spinner";
+import { PlanStatusProvider, usePlanStatus } from "@/lib/plan/use-plan-status";
 
 /**
  * Trial-end pricing-decision gate.
@@ -17,77 +18,65 @@ import { Spinner } from "@/components/ui/Spinner";
  * Brand accounts have no trial/plan and are never gated. The gate also skips
  * onboarding (a brand-new user is not past their trial) and never runs on
  * /pricing/decide itself.
+ *
+ * The actual GET /api/user/plan fetch (with capped exponential-backoff retry
+ * for transient failures) lives in the shared lib/plan/use-plan-status hook.
+ * TrialGate owns the PlanStatusProvider here so ReconcileGate -- always
+ * rendered as this component's descendant -- reads the SAME resolved payload
+ * instead of issuing its own duplicate fetch every navigation.
  */
 export function TrialGate({ children }: { children: React.ReactNode }) {
   const { data: session, status } = useSession();
+  const role = (session?.user as { role?: string } | undefined)?.role;
+  // Only authenticated creator accounts can be trial-gated -- skip the fetch
+  // entirely for BRAND / not-yet-authenticated, rather than hitting a
+  // saturating endpoint for accounts that never consume the result.
+  const enabled = status === "authenticated" && role !== "BRAND";
+
+  return (
+    <PlanStatusProvider enabled={enabled}>
+      <TrialGateContent status={status} role={role}>
+        {children}
+      </TrialGateContent>
+    </PlanStatusProvider>
+  );
+}
+
+function TrialGateContent({
+  status,
+  role,
+  children,
+}: {
+  status: "authenticated" | "loading" | "unauthenticated";
+  role: string | undefined;
+  children: React.ReactNode;
+}) {
   const router = useRouter();
   const pathname = usePathname();
-  // "checking" until the plan API answers; "blocked" once we know a redirect
-  // is happening; "clear" when the user may proceed; "error" when the plan
-  // check failed — we fail CLOSED (never render children) and offer a retry.
-  const [gateState, setGateState] = useState<
-    "checking" | "blocked" | "clear" | "error"
-  >("checking");
-  // Bumping this re-runs the effect to retry a failed plan check.
-  const [retryNonce, setRetryNonce] = useState(0);
+  const planStatus = usePlanStatus();
 
-  const role = (session?.user as { role?: string } | undefined)?.role;
+  const gated = status === "authenticated" && role !== "BRAND";
+  const needsDecision =
+    planStatus.phase === "resolved" && planStatus.data?.needsDecision === true;
 
   useEffect(() => {
-    // Only authenticated creator accounts can be trial-gated.
-    if (status !== "authenticated") return;
-    if (role === "BRAND") {
-      setGateState("clear");
-      return;
+    if (!gated) return;
+    if (needsDecision) {
+      router.replace("/pricing/decide");
     }
+    // pathname is intentionally included so a redirect fires again if a
+    // trial expires mid-session and the user has since navigated away from
+    // the decision page.
+  }, [gated, needsDecision, router, pathname]);
 
-    let cancelled = false;
-    // Re-check from scratch on navigation / retry — never leave a stale
-    // "clear" that could let gated content through after a failure.
-    setGateState("checking");
+  // While unauthenticated/loading, AppLayout handles its own redirects --
+  // let its children through unchanged.
+  if (!gated) return <>{children}</>;
 
-    fetch("/api/user/plan", { cache: "no-store" })
-      .then((res) => {
-        if (!res.ok) {
-          // A non-2xx response is a failed check — we cannot prove the user
-          // is allowed, so fail closed rather than assume access.
-          throw new Error(`plan check failed: ${res.status}`);
-        }
-        return res.json();
-      })
-      .then((data) => {
-        if (cancelled) return;
-        if (data?.needsDecision) {
-          setGateState("blocked");
-          router.replace("/pricing/decide");
-        } else {
-          setGateState("clear");
-        }
-      })
-      .catch((err) => {
-        // Fail CLOSED — a plan-check error must NEVER bypass the gate (that
-        // would be a paywall hole). Keep the gate blocking and surface a
-        // retry instead of unblocking the user.
-        if (cancelled) return;
-        console.error("[TrialGate] plan check failed:", err);
-        setGateState("error");
-      });
-
-    return () => {
-      cancelled = true;
-    };
-    // pathname is intentionally included so the gate re-checks on navigation,
-    // catching a trial that expires mid-session. retryNonce re-runs the check
-    // when the user clicks "Try again".
-  }, [status, role, router, pathname, retryNonce]);
-
-  // While unauthenticated/loading, AppLayout handles its own redirects — let
-  // its children through unchanged.
-  if (status !== "authenticated") return <>{children}</>;
-
-  // Failed plan check — blocked with a retry affordance. We do NOT render the
-  // gated children here; the only way forward is a successful re-check.
-  if (gateState === "error") {
+  // Failed plan check (retries exhausted, or a definitive non-retryable
+  // failure) -- blocked with a retry affordance. We do NOT render the gated
+  // children here; the only way forward is a successful re-check.
+  if (planStatus.phase === "error") {
     return (
       <div className="flex min-h-[60vh] flex-col items-center justify-center gap-4 text-center">
         <p className="text-sm text-neutral-600">
@@ -95,7 +84,7 @@ export function TrialGate({ children }: { children: React.ReactNode }) {
         </p>
         <button
           type="button"
-          onClick={() => setRetryNonce((n) => n + 1)}
+          onClick={planStatus.retry}
           className="rounded-md border border-neutral-300 px-4 py-2 text-sm font-medium text-neutral-800 hover:bg-neutral-50"
         >
           Try again
@@ -104,7 +93,7 @@ export function TrialGate({ children }: { children: React.ReactNode }) {
     );
   }
 
-  if (gateState !== "clear") {
+  if (planStatus.phase !== "resolved" || needsDecision) {
     return (
       <div className="flex min-h-[60vh] items-center justify-center">
         <Spinner size="lg" />
