@@ -1,22 +1,25 @@
 // @vitest-environment jsdom
 /**
- * TrialGate — fail-CLOSED behavior (BLOCKER 9).
+ * TrialGate — fail-CLOSED behavior (BLOCKER 9), now with capped
+ * exponential-backoff retry for transient plan-check failures.
  *
  * The gate checks /api/user/plan to decide whether to force a user to the
- * pricing-decision page. A plan-check FAILURE (network error or non-2xx)
- * must NEVER unblock the user — that would be a paywall hole. These tests
- * assert the gate fails closed: it renders a retry affordance, not the
- * gated children, on error; and only renders children once the check
- * succeeds with needsDecision=false.
+ * pricing-decision page. A plan-check FAILURE (network error, 5xx, 429) is
+ * retried with the same capped backoff as lib/admin/use-admin-impersonation.ts
+ * (500ms -> 8s cap, ~30s budget) before it is ever surfaced as an error — a
+ * single bursty transient 500 must NOT wall off the whole app. Retry
+ * exhaustion, or a DEFINITIVE non-retryable failure (401/403/404), still
+ * renders the existing retry affordance, never the gated children. Only a
+ * definitive successful check unblocks the user.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { render, screen, waitFor } from "@testing-library/react";
-import userEvent from "@testing-library/user-event";
+import { render, screen, fireEvent, act } from "@testing-library/react";
 
 const mockReplace = vi.fn();
+let currentPathname = "/dashboard";
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ replace: mockReplace }),
-  usePathname: () => "/dashboard",
+  usePathname: () => currentPathname,
 }));
 
 // Authenticated creator (non-brand) — the only account type that is gated.
@@ -32,100 +35,188 @@ import { TrialGate } from "@/components/layout/TrialGate";
 
 const GATED = <div>gated content</div>;
 
+const ok = (body: Record<string, unknown>) => ({
+  ok: true,
+  status: 200,
+  json: async () => body,
+});
+const status = (code: number) => ({ ok: false, status: code });
+
+async function flush(ms = 0) {
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(ms);
+  });
+}
+
 describe("<TrialGate /> — fail closed on plan-check failure", () => {
   beforeEach(() => {
+    currentPathname = "/dashboard";
+    vi.useFakeTimers();
     vi.clearAllMocks();
     vi.spyOn(console, "error").mockImplementation(() => {});
   });
 
   afterEach(() => {
+    vi.useRealTimers();
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
   });
 
-  it("does NOT render gated content when the plan fetch rejects (network error)", async () => {
-    vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new Error("network down")));
+  it("does NOT render gated content while retries are in flight (network error), then shows the retry card once the budget is spent", async () => {
+    const fetchMock = vi.fn().mockRejectedValue(new Error("network down"));
+    vi.stubGlobal("fetch", fetchMock);
 
     render(<TrialGate>{GATED}</TrialGate>);
+    await flush(0);
 
-    await waitFor(() => {
-      expect(screen.getByRole("button", { name: "Try again" })).toBeInTheDocument();
-    });
+    // Still retrying -- bare spinner, no error card, no gated content yet.
+    expect(screen.getByTestId("spinner")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Try again" })).not.toBeInTheDocument();
+    expect(screen.queryByText("gated content")).not.toBeInTheDocument();
+
+    // Spend the ~30s budget.
+    await flush(31_500);
+
+    expect(screen.getByRole("button", { name: "Try again" })).toBeInTheDocument();
     // The paywall hole would be the gated content showing — it must NOT.
     expect(screen.queryByText("gated content")).not.toBeInTheDocument();
   });
 
-  it("does NOT render gated content when the plan API returns a non-2xx status", async () => {
-    vi.stubGlobal(
-      "fetch",
-      vi.fn().mockResolvedValue({ ok: false, status: 500 } as unknown as Response),
-    );
+  it("does NOT render gated content when the plan API returns a repeated 500, after exhausting retries", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(status(500));
+    vi.stubGlobal("fetch", fetchMock);
 
     render(<TrialGate>{GATED}</TrialGate>);
+    await flush(0);
+    await flush(31_500);
 
-    await waitFor(() => {
-      expect(screen.getByRole("button", { name: "Try again" })).toBeInTheDocument();
-    });
+    expect(screen.getByRole("button", { name: "Try again" })).toBeInTheDocument();
     expect(screen.queryByText("gated content")).not.toBeInTheDocument();
+    // Growing backoff means well under 30 attempts for a 30s/500ms-8s budget.
+    expect(fetchMock.mock.calls.length).toBeGreaterThan(1);
+    expect(fetchMock.mock.calls.length).toBeLessThan(15);
   });
 
-  it("renders gated content after a successful retry following an error", async () => {
-    // Phase flag instead of mockRejectedValueOnce: the mount effect can fire
-    // the plan check more than once (effect re-run / StrictMode), which would
-    // consume the single "once" rejection and let a later call resolve —
-    // intermittently skipping the error state this test depends on. Failing
-    // every call until the retry click makes the error state deterministic.
+  it("a transient 500 followed by a 200 retries once and renders gated content (no error card ever shown)", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(status(500))
+      .mockResolvedValueOnce(ok({ needsDecision: false }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    render(<TrialGate>{GATED}</TrialGate>);
+    await flush(0);
+    expect(screen.queryByRole("button", { name: "Try again" })).not.toBeInTheDocument();
+
+    await flush(500); // base retry delay
+    expect(screen.getByText("gated content")).toBeInTheDocument();
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("renders gated content after a successful retry following exhausted retries, and 'Try again' restarts with a fresh budget", async () => {
     let shouldFail = true;
     const fetchMock = vi.fn(async () => {
-      if (shouldFail) throw new Error("network down");
-      return {
-        ok: true,
-        json: async () => ({ needsDecision: false }),
-      } as unknown as Response;
+      if (shouldFail) return status(500);
+      return ok({ needsDecision: false });
     });
     vi.stubGlobal("fetch", fetchMock);
 
     render(<TrialGate>{GATED}</TrialGate>);
+    await flush(0);
+    await flush(31_500); // exhaust the full budget -> error card
 
-    const retry = await screen.findByRole("button", { name: "Try again" });
+    expect(screen.getByRole("button", { name: "Try again" })).toBeInTheDocument();
     expect(screen.queryByText("gated content")).not.toBeInTheDocument();
+    const callsAtError = fetchMock.mock.calls.length;
 
-    shouldFail = false; // the retry (and any subsequent check) now succeeds
-    await userEvent.click(retry);
+    shouldFail = false; // server recovers
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    await flush(0);
 
-    await screen.findByText("gated content");
+    // Fresh budget: the retry succeeds on its own first attempt, not by
+    // resuming a stale cycle -- exactly one more call was made.
+    expect(fetchMock.mock.calls.length).toBe(callsAtError + 1);
+    expect(screen.getByText("gated content")).toBeInTheDocument();
   });
 
-  it("renders gated content when the check succeeds with needsDecision=false", async () => {
-    vi.stubGlobal(
-      "fetch",
-      vi.fn().mockResolvedValue({
-        ok: true,
-        json: vi.fn().mockResolvedValue({ needsDecision: false }),
-      } as unknown as Response),
-    );
+  it("renders gated content when the check succeeds with needsDecision=false (single fetch, no retries)", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(ok({ needsDecision: false }));
+    vi.stubGlobal("fetch", fetchMock);
 
     render(<TrialGate>{GATED}</TrialGate>);
+    await flush(0);
 
-    await waitFor(() => {
-      expect(screen.getByText("gated content")).toBeInTheDocument();
-    });
+    expect(screen.getByText("gated content")).toBeInTheDocument();
+
+    // No retries fire after a definitive 2xx, even if time passes.
+    await flush(60_000);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
   it("blocks (no gated content) and redirects when a decision is needed", async () => {
-    vi.stubGlobal(
-      "fetch",
-      vi.fn().mockResolvedValue({
-        ok: true,
-        json: vi.fn().mockResolvedValue({ needsDecision: true }),
-      } as unknown as Response),
-    );
+    const fetchMock = vi.fn().mockResolvedValue(ok({ needsDecision: true }));
+    vi.stubGlobal("fetch", fetchMock);
 
     render(<TrialGate>{GATED}</TrialGate>);
+    await flush(0);
 
-    await waitFor(() => {
-      expect(mockReplace).toHaveBeenCalledWith("/pricing/decide");
-    });
+    expect(mockReplace).toHaveBeenCalledWith("/pricing/decide");
     expect(screen.queryByText("gated content")).not.toBeInTheDocument();
+  });
+
+  it("a definitive 401 fails immediately with NO retry (unlike a 500)", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(status(401));
+    vi.stubGlobal("fetch", fetchMock);
+
+    render(<TrialGate>{GATED}</TrialGate>);
+    await flush(0);
+
+    expect(screen.getByRole("button", { name: "Try again" })).toBeInTheDocument();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    // No retry ever scheduled for a definitive 401.
+    await flush(60_000);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("unmounting mid-backoff cancels the pending retry cleanly (no post-unmount state update)", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(status(500));
+    vi.stubGlobal("fetch", fetchMock);
+
+    const { unmount } = render(<TrialGate>{GATED}</TrialGate>);
+    await flush(0);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    unmount();
+
+    // Advancing past the scheduled retry after unmount must not throw (no
+    // "update on an unmounted component" warning) and must not fetch again.
+    await flush(60_000);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(console.error).not.toHaveBeenCalledWith(
+      expect.stringContaining("not wrapped in act"),
+    );
+  });
+
+  it("a pathname change mid-backoff cancels the stale cycle and restarts fresh", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(status(500));
+    vi.stubGlobal("fetch", fetchMock);
+
+    const { rerender } = render(<TrialGate>{GATED}</TrialGate>);
+    await flush(0);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    // Navigate before the 500ms retry fires.
+    currentPathname = "/other-page";
+    rerender(<TrialGate>{GATED}</TrialGate>);
+    await flush(0);
+
+    // Only the new cycle's immediate attempt fires -- the stale timer from
+    // the old cycle must not ALSO fire independently.
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(screen.getByTestId("spinner")).toBeInTheDocument();
+
+    await flush(500);
+    expect(fetchMock).toHaveBeenCalledTimes(3);
   });
 });
