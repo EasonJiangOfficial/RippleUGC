@@ -14,8 +14,9 @@
  *   - Sample of recent IG and TikTok captions for manual inspection
  */
 import { PrismaClient } from "@prisma/client";
+import { boundedDatasourcesFromEnv } from "@/lib/prisma-pool-bound";
 
-const prisma = new PrismaClient();
+const prisma = new PrismaClient(boundedDatasourcesFromEnv());
 
 async function main() {
   const email = process.argv[2];

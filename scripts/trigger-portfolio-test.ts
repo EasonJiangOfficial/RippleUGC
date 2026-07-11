@@ -1,8 +1,9 @@
 import { PrismaClient } from "@prisma/client";
+import { boundedDatasourcesFromEnv } from "@/lib/prisma-pool-bound";
 import { enqueuePortfolioJob } from "@/lib/portfolio/queue";
 const PORTFOLIO_ID = "cmphfarkb0000la04uv22f5xm";
 (async () => {
-  const p = new PrismaClient();
+  const p = new PrismaClient(boundedDatasourcesFromEnv());
   const stuck = await p.portfolioJob.findMany({ where: { portfolioId: PORTFOLIO_ID, status: { in: ["QUEUED", "RUNNING"] } } });
   for (const j of stuck) await p.portfolioJob.update({ where: { id: j.id }, data: { status: "FAILED", finishedAt: new Date(), errorMessage: "Reset" } });
   await p.portfolio.update({ where: { id: PORTFOLIO_ID }, data: { status: "GENERATION_FAILED", generationError: "Reset" } });

@@ -3,8 +3,9 @@
  * platform + creator, and pull a sample to see what they look like.
  */
 import { PrismaClient } from "@prisma/client";
+import { boundedDatasourcesFromEnv } from "@/lib/prisma-pool-bound";
 
-const prisma = new PrismaClient();
+const prisma = new PrismaClient(boundedDatasourcesFromEnv());
 
 async function main() {
   // Pull all zero-view rows
