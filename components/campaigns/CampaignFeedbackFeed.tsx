@@ -144,6 +144,15 @@ export function CampaignFeedbackFeed({ campaignId }: { campaignId: string }) {
   if (loading) return null;
   if (!data) return null;
 
+  // Community / own Ultra campaigns are reviewed by the Ripple team (the VA),
+  // not a brand — the API returns isBrandSponsored=false for those. Absent
+  // (older cached payload) → default to the brand heading.
+  const brandSponsored = data.isBrandSponsored !== false;
+  const feedbackLabel = brandSponsored ? "Brand feedback" : "Ripple team feedback";
+  const emptyLabel = brandSponsored
+    ? "No brand feedback yet. When the brand leaves feedback on a submission, it shows up here for the whole campaign."
+    : "No feedback yet. When the Ripple team leaves feedback on a submission, it shows up here for the whole campaign.";
+
   return (
     <motion.div
       initial={{ opacity: 0, y: 14 }}
@@ -161,7 +170,7 @@ export function CampaignFeedbackFeed({ campaignId }: { campaignId: string }) {
         </span>
         <div className="flex-1 min-w-0">
           <h3 className="text-[15px] font-semibold tracking-tight text-themed">
-            Brand feedback
+            {feedbackLabel}
           </h3>
           <p className="text-xs text-themed-dim mt-0.5">
             Recent feedback across this campaign, shared so everyone can learn
@@ -175,8 +184,7 @@ export function CampaignFeedbackFeed({ campaignId }: { campaignId: string }) {
           data-testid="campaign-feedback-empty"
           className="px-5 py-6 text-sm text-themed-dim"
         >
-          No brand feedback yet. When the brand leaves feedback on a
-          submission, it shows up here for the whole campaign.
+          {emptyLabel}
         </p>
       ) : (
         <div className="p-4 space-y-3">

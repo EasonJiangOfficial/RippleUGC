@@ -383,11 +383,25 @@ export interface SharedFeedbackInfo {
   readonly creatorName: string;
   /** The rejected post's caption (may be empty). */
   readonly caption: string;
-  /** The brand's (already normalized) reject reason. */
+  /** The (already normalized) reject reason. */
   readonly reason: string;
   readonly campaignName: string;
   /** Public thumbnail URL of the submitted video, when one exists. */
   readonly thumbnailUrl: string | null;
+  /**
+   * True only for a genuine brand-sponsored campaign (isBrandSponsoredCampaign).
+   * Drives the message title: a brand-sponsored post's feedback came from "a
+   * brand"; an Ultra creator's own / community post was reviewed by the Ripple
+   * team (the VA), so it reads "Ripple team feedback".
+   */
+  readonly isBrandSponsored: boolean;
+}
+
+/** Shared-feedback message title, keyed on whether the campaign is brand-sponsored. */
+export function sharedFeedbackTitle(isBrandSponsored: boolean): string {
+  return isBrandSponsored
+    ? "Brand feedback on a recent submission"
+    : "Ripple team feedback on a recent submission";
 }
 
 /**
@@ -403,7 +417,7 @@ export async function sendFeedbackMessage(
   info: SharedFeedbackInfo,
 ): Promise<string> {
   const embed = {
-    title: "Brand feedback on a recent submission",
+    title: sharedFeedbackTitle(info.isBrandSponsored),
     description: clamp(quoteReason(info.reason), 4096),
     color: 0xf59e0b, // amber: a learning resource, not an alert
     fields: [

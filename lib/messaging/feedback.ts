@@ -23,6 +23,7 @@
 import { prisma } from "@/lib/prisma";
 import { decrypt } from "@/lib/encrypt";
 import { getPublicUrl } from "@/lib/storage";
+import { isBrandSponsoredCampaign } from "@/lib/posts/warmup-gate";
 import * as discord from "./discord";
 import * as slack from "./slack";
 import { resolveMessagingSourceCampaignId } from "./source-campaign";
@@ -55,7 +56,16 @@ export async function postSharedRejectionFeedback(
         description: true,
         campaignId: true,
         user: { select: { name: true } },
-        campaign: { select: { name: true } },
+        // brandId + brand.orgType feed isBrandSponsoredCampaign so the message
+        // title says "Brand feedback" only for a genuine brand-sponsored post;
+        // an Ultra own / community post reads "Ripple team feedback".
+        campaign: {
+          select: {
+            name: true,
+            brandId: true,
+            brand: { select: { orgType: true } },
+          },
+        },
         video: { select: { thumbnailPath: true } },
       },
     });
@@ -84,6 +94,7 @@ export async function postSharedRejectionFeedback(
       reason,
       campaignName: post.campaign?.name ?? "Campaign",
       thumbnailUrl,
+      isBrandSponsored: isBrandSponsoredCampaign(post.campaign),
     };
 
     for (const integration of integrations) {
