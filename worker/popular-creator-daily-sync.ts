@@ -1,12 +1,22 @@
 /**
  * Popular-creator daily sync worker — research-agent overhaul follow-up.
  *
- * A BullMQ repeatable job ticks every ~3 days (was 24h — see SYNC_INTERVAL_MS),
- * walks every PublicCreator flagged isPopular = true, and runs an incremental
- * scrape via {@link syncCreator}. Newly-inserted PublicCreatorVideo ids are
- * pushed into popularCreatorEnrichQueue so they get transcribed + embedded
- * promptly instead of waiting for the enrich worker's 15-minute tick to
- * discover them.
+ * A BullMQ repeatable job ticks every 24h (see SYNC_INTERVAL_MS), walks every
+ * PublicCreator flagged isPopular = true, and runs an incremental scrape via
+ * {@link syncCreator}. Newly-inserted PublicCreatorVideo ids are pushed into
+ * popularCreatorEnrichQueue so they get transcribed + embedded promptly
+ * instead of waiting for the enrich worker's 15-minute tick to discover them.
+ *
+ * Owner decision (2026-07-11): the daily script-drop pipeline needs
+ * popular-creator metadata that's fresh every day, not every ~3 days — so
+ * the tick cadence moved back to 24h. The looter2 bulk-tier budget gate
+ * (lib/scrape/looter2-budget.ts) still protects interactive/user-triggered
+ * scrapes: bulk-tier calls (this worker included) defer once today's spend
+ * hits 80% of the daily limit, and any creators skipped that way are simply
+ * picked up on the NEXT tick, oldest-`lastScrapedAt`-first (see the
+ * Looter2BudgetExhaustedError handling below). Owner is raising the RapidAPI
+ * Instagram plan limit if the ~3x call-volume increase from daily (vs.
+ * every-3-days) needs more daily/monthly headroom.
  *
  * The first sync of a creator is a FULL backfill; every sync after that uses
  * a 7-day window and soft-retires older rows so the metric-refresh worker
@@ -41,22 +51,29 @@ import {
   popularCreatorEnrichQueue,
   type PopularCreatorDailySyncJobData,
 } from "@/lib/queue";
-import { syncCreator } from "@/lib/popular-creator-sync";
+import {
+  syncCreator,
+  POPULAR_OR_LINKED_SELECTION_WHERE,
+} from "@/lib/popular-creator-sync";
 import { Looter2BudgetExhaustedError } from "@/lib/scrape/looter2-budget";
 import { upsertEnrichmentBatch } from "@/lib/inspiration/enrichment-batch-run";
 import { getWorkerConnection as getRedisConnection } from "@/lib/redis-connection";
 
 /**
- * How often the repeatable sync job ticks. Default every 3 days (was daily):
- * after the initial full backfill, subsequent syncs only re-scrape the last
- * 7 days, so a daily cadence was over-polling. A ~3-day cadence still keeps
- * recent-video metadata fresh well inside the 7-day retention window while
- * cutting the bulk-tier looter2 burn so user-triggered "interactive" scrapes
- * always have headroom. Env-overridable via POPULAR_CREATOR_SYNC_INTERVAL_MS.
+ * How often the repeatable sync job ticks. Default every 24h (owner decision,
+ * 2026-07-11): the daily script-drop pipeline needs popular-creator metadata
+ * refreshed daily, not every ~3 days. This does re-scrape the same 7-day
+ * overlap window more often, which raises the bulk-tier looter2 call volume
+ * roughly 3x versus the old cadence — but the budget gate
+ * (lib/scrape/looter2-budget.ts) still defers bulk-tier calls at 80% of the
+ * daily limit so user-triggered "interactive" scrapes keep headroom, and any
+ * deferred creators are simply picked up on the next tick, oldest-first
+ * (orderBy lastScrapedAt asc). Env-overridable via
+ * POPULAR_CREATOR_SYNC_INTERVAL_MS.
  */
 const SYNC_INTERVAL_MS =
   Number(process.env.POPULAR_CREATOR_SYNC_INTERVAL_MS) ||
-  3 * 24 * 60 * 60 * 1000;
+  24 * 60 * 60 * 1000;
 /** Cap on videos pulled per creator per tick — bounds API spend. */
 const PER_CREATOR_VIDEO_LIMIT = 20;
 /**
@@ -102,20 +119,50 @@ async function runDailySync(
     };
   }
 
+  // Coverage note (freshness for campaign-linked inspiration sources): the
+  // tick's target set is every PublicCreator that is EITHER admin-flagged
+  // isPopular=true OR linked into at least one ACTIVE campaign as an
+  // inspiration source (PublicCreator → refreshTargets → RefreshTarget →
+  // campaignLinks → CampaignRefreshLink → campaign; "active" = not
+  // soft-archived, not a master/template campaign). This predicate is
+  // DELIBERATELY PLAN-AGNOSTIC, not a mirror of
+  // lib/ultra/script-drop.ts::runUltraScriptDrop's own (stricter) campaign
+  // filter — see ELIGIBLE_CAMPAIGN_LINK_WHERE's doc comment in
+  // lib/popular-creator-sync.ts for why (short version: there are zero
+  // ULTRA-plan campaigns in prod today, so mirroring script-drop's filter
+  // exactly would select zero creators and make this a no-op; today's
+  // campaign-linked creators serve brand-tier inspiration surfaces). A
+  // soft-archived/master campaign keeps its CampaignRefreshLink row alive
+  // (only a hard delete cascades), so a naive "linked to ANY campaign" check
+  // would daily-scrape creators whose only link is dead weight. See
+  // POPULAR_OR_LINKED_SELECTION_WHERE + ELIGIBLE_CAMPAIGN_LINK_WHERE in
+  // lib/popular-creator-sync.ts — THE SAME exported object also backs
+  // syncCreator's own guard, so the two can never drift apart. That shape
+  // also excludes YOUTUBE/FACEBOOK at the where-level: syncCreator skips
+  // both anyway, so this just stops re-selecting + re-pacing (2s/creator)
+  // through creators that can never do anything but skip — a pure
+  // efficiency change, behavior-preserving for those creators.
+  //
+  // The scoped (admin manual-trigger) branch below intentionally stays
+  // isPopular-only: its caller (app/api/admin/inspiration/
+  // sync-popular-creators/route.ts) validates the target is isPopular
+  // up-front and 400s otherwise ("Toggle the popular flag first"), so
+  // widening this branch would silently disagree with that caller's own
+  // contract. See CONCERNS in the PR description.
   const creators = scopedCreatorId
     ? await prisma.publicCreator.findMany({
         where: { id: scopedCreatorId, isPopular: true },
         select: { id: true, username: true, platform: true },
       })
     : await prisma.publicCreator.findMany({
-        where: { isPopular: true },
+        where: POPULAR_OR_LINKED_SELECTION_WHERE,
         orderBy: { lastScrapedAt: "asc" },
         select: { id: true, username: true, platform: true },
       });
 
   if (creators.length === 0) {
     console.log(
-      `[popular-creator-daily-sync] tick=${new Date().toISOString()} creators_synced=0 new_videos=0 errors=0 (no popular creators${
+      `[popular-creator-daily-sync] tick=${new Date().toISOString()} creators_synced=0 new_videos=0 errors=0 (no popular/campaign-linked creators${
         scopedCreatorId ? ` matching id=${scopedCreatorId}` : ""
       })`,
     );
@@ -269,8 +316,20 @@ const popularCreatorDailySyncWorker = new Worker<PopularCreatorDailySyncJobData>
     // hit the scrape APIs; running two of these in parallel would burn
     // through rate limits.
     concurrency: 1,
-    // 90s × 44 creators ≈ 90 min worst case. Stall window is comfortably
-    // larger so a long-running tick doesn't get re-claimed.
+    // The tick population is no longer a fixed ~44 (39 isPopular + minimal
+    // overlap) now that the selection also covers creators linked into at
+    // least one ACTIVE campaign as an inspiration source (see
+    // POPULAR_OR_LINKED_SELECTION_WHERE in lib/popular-creator-sync.ts) — it
+    // will grow/shrink as campaigns get created, archived, or converted to
+    // masters. What actually protects a long-running tick from being
+    // reclaimed isn't this fixed stalledInterval math — it's BullMQ's own
+    // lock auto-renewal (the Worker renews its job lock on an interval while
+    // actively processing, well before lockDuration expires), which keeps an
+    // in-progress job's lock alive regardless of how long the tick runs.
+    // stalledInterval only controls how often BullMQ checks for jobs whose
+    // lock WASN'T renewed (a crashed/hung worker), so it's kept generous
+    // here mainly to avoid false-positive stall detection during the
+    // per-creator 2s pacing, not as a ceiling on total tick duration.
     stalledInterval: 30 * 60 * 1000,
     maxStalledCount: 1,
   },

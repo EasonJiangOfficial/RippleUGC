@@ -182,7 +182,14 @@ export async function reconcilePfmAccounts(args: {
    * otherwise keeps the existing campaign account and orphans the new pick.
    */
   connectedPlatform?: Platform | null;
-  /** When set, only upsert these PFM account ids (list fetch still drives disconnect healing). */
+  /**
+   * When set (non-empty), only upsert these PFM account ids (list fetch
+   * still drives disconnect healing). This is also the ONLY evidence strong
+   * enough to clear `needsReauthAt` (see the clear-gate comment below) — it
+   * comes from PFM's OAuth-callback redirect, i.e. genuine proof that THIS
+   * exact account was just re-authenticated, not merely that some account on
+   * the clicked platform happens to still be in PFM's list.
+   */
   providerAccountIds?: string[];
 }): Promise<ReconcileResult> {
   const { userId, attachCampaignId, connectedPlatform = null, providerAccountIds } = args;
@@ -215,6 +222,11 @@ export async function reconcilePfmAccounts(args: {
   const pfmAccounts = upsertFilter
     ? allPfmAccounts.filter((sa) => upsertFilter.has(sa.id))
     : allPfmAccounts;
+  // Genuine per-account reconnect evidence: the caller (OAuth callback) named
+  // the EXACT PFM account id(s) it just walked through auth for, so pfmAccounts
+  // above is already narrowed to only those. Bare `connectedPlatform` match is
+  // NOT sufficient evidence on its own — see the needsReauthAt clear-gate below.
+  const reconnectIdentityConfirmed = upsertFilter !== null;
   if (upsertFilter && pfmAccounts.length === 0) {
     console.warn(
       "[pfm-reconcile] callback accountIds were not present in PFM list response",
@@ -369,6 +381,43 @@ export async function reconcilePfmAccounts(args: {
         // row is orphaned. Never move an account already on a campaign.
         ...(canAttach && attachCampaignId && existing?.campaignId == null
           ? { campaignId: attachCampaignId }
+          : {}),
+        // Clear needsReauthAt (health-sweep #40) ONLY with affirmative,
+        // per-ACCOUNT evidence that THIS row was just re-authenticated —
+        // never on bare platform-match (verifier finding, PR #782 round 1).
+        //
+        // Bare `connectedPlatform != null && platform === connectedPlatform`
+        // is NOT enough: PFM's /social-accounts list can report an account
+        // "status: connected" even though its underlying refresh token is the
+        // exact thing that died (the whole bug this column exists to catch —
+        // see the comment above). Two concrete ways that bit us:
+        //  1. app/campaigns/[id]/page.tsx's popup-closed watchdog calls
+        //     POST /api/accounts/sync-from-pfm?...&platform=<P> on EVERY
+        //     connect attempt — including one the user CANCELLED without
+        //     completing auth. That request reaches this function with
+        //     connectedPlatform set but no providerAccountIds (the browser
+        //     never learns PFM's account id), so bare platform-match would
+        //     clear a still-dead account's flag on a no-op popup close.
+        //  2. A user with TWO accounts on one platform (one healthy, one
+        //     flagged dead): reconnecting the healthy one still shares
+        //     `connectedPlatform`, so bare platform-match would clear the
+        //     OTHER, still-broken account's flag too.
+        // `reconnectIdentityConfirmed` (providerAccountIds supplied, so
+        // pfmAccounts above is already filtered down to just those PFM
+        // account ids) is the only signal that distinguishes "this exact
+        // account was just walked through OAuth" from "some account on this
+        // platform is still in PFM's list". It comes from the OAuth
+        // callback route reading accountIds off PFM's redirect — genuine
+        // per-account proof, not a caller-supplied guess. sync-from-pfm
+        // (passive AND connect-poll) never has that evidence and so can
+        // never clear the flag; the fast-path clear only fires from the
+        // callback. Absent that, the flag still self-heals on the next
+        // successful publish attempt (lib/posts/needs-reauth.ts) — slower,
+        // but never wrong.
+        ...(reconnectIdentityConfirmed &&
+        connectedPlatform != null &&
+        platform === connectedPlatform
+          ? { needsReauthAt: null }
           : {}),
       },
     });

@@ -3,12 +3,20 @@
  * scrape + upsert logic. Used by:
  *
  *   - worker/popular-creator-daily-sync.ts  — daily tick over every popular
- *     creator. Enqueues newly-inserted PublicCreatorVideo ids into
- *     popularCreatorEnrichQueue so they get transcribed/embedded same-day
- *     instead of waiting for the 15-min enrich tick to notice them.
+ *     OR active-campaign-linked-as-inspiration-source creator. Enqueues
+ *     newly-inserted PublicCreatorVideo ids into popularCreatorEnrichQueue so
+ *     they get transcribed/embedded same-day instead of waiting for the
+ *     15-min enrich tick to notice them.
  *
  *   - app/api/admin/inspiration/sync-popular-creators/route.ts  — admin
  *     one-shot trigger (all popular creators, or scoped to a single id).
+ *
+ * Coverage guard: {@link syncCreator} accepts a creator that is isPopular
+ * OR linked into an ACTIVE (non-archived, non-master) campaign as an
+ * inspiration source (see {@link ELIGIBLE_CAMPAIGN_LINK_WHERE} — deliberately
+ * PLAN-AGNOSTIC, see that constant's doc comment for why), and skips (reason
+ * "not-popular-or-linked") anything that is neither — see the guard's own
+ * doc comment for why this exists.
  *
  * Design notes
  * ────────────
@@ -51,6 +59,7 @@
  * scrapeQueue worker already lacks a YouTube branch). Marked TODO inline.
  */
 import { prisma } from "@/lib/prisma";
+import type { Prisma } from "@prisma/client";
 import {
   scrapeInstagramViaRapidApi,
   scrapeInstagramViaWebApi,
@@ -59,6 +68,84 @@ import { Looter2BudgetExhaustedError } from "@/lib/scrape/looter2-budget";
 import { scrapeTikTokInspiration } from "@/lib/scrape/tiktok-inspiration";
 import type { InspirationVideoData } from "@/lib/scrape/instagram-inspiration";
 import { mirrorThumbnails } from "@/lib/inspiration/thumbnail-mirror";
+
+/**
+ * SHARED eligibility predicate — the single source of truth for "is this
+ * PublicCreator's campaign link to a campaign worth keeping fresh?"
+ *
+ * INTENTIONALLY PLAN-AGNOSTIC — this is NOT a mirror of
+ * lib/ultra/script-drop.ts's own campaign filter, and that's deliberate, not
+ * an oversight. script-drop additionally requires `dailyVideos > 0` AND the
+ * campaign owner on `ULTRA_MANAGED_PLAN` (lib/ultra/managed.ts) — but as of
+ * this PR there are ZERO campaigns owned by an ULTRA-plan user in prod (the
+ * Ultra tier is pre-launch), so a predicate that also required those two
+ * fields would select ZERO of the 242 campaign-linked creators and make this
+ * PR a no-op. Today, campaign-linked PublicCreator rows serve BRAND-tier
+ * campaign inspiration surfaces (any plan), not script-drop.
+ *
+ * So this predicate only cuts the UNAMBIGUOUS waste: a creator linked ONLY
+ * to a soft-archived or master (template, not a real running campaign)
+ * campaign. A soft-archive keeps its CampaignRefreshLink rows alive (only a
+ * hard delete cascades them away), so without this filter a creator whose
+ * only link is to an archived/master campaign gets daily-scraped for
+ * nothing. Every creator serving an ACTIVE campaign — of ANY plan — is kept.
+ * This also means the predicate will automatically start covering Ultra
+ * campaigns' own inspiration sources the moment Ultra campaigns exist and
+ * pick up CampaignRefreshLink rows, with no further code change needed here.
+ * Revisit narrowing further (e.g. re-adding the dailyVideos/plan filter, or
+ * scoping to script-drop specifically) once Ultra campaigns actually carry
+ * inspiration links in prod.
+ *
+ * BOTH the daily-sync selection where-shape (below) and syncCreator's own
+ * guard reference THIS SAME object (never a re-typed literal), so they
+ * cannot drift apart — see {@link CAMPAIGN_LINKED_INSPIRATION_WHERE} and the
+ * guard in {@link syncCreator}.
+ */
+export const ELIGIBLE_CAMPAIGN_LINK_WHERE: Prisma.CampaignWhereInput = {
+  archivedAt: null,
+  isMaster: false,
+};
+
+/**
+ * Prisma filter: a PublicCreator that is linked into at least one active
+ * (non-archived, non-master) campaign as an inspiration source
+ * (PublicCreator → refreshTargets → RefreshTarget → campaignLinks →
+ * CampaignRefreshLink → campaign). Used both as an `OR` arm in the
+ * daily-sync selection and (via the same nested shape) inside syncCreator's
+ * own existence-check select.
+ */
+export const CAMPAIGN_LINKED_INSPIRATION_WHERE: Prisma.PublicCreatorWhereInput = {
+  refreshTargets: {
+    some: {
+      campaignLinks: {
+        some: { campaign: ELIGIBLE_CAMPAIGN_LINK_WHERE },
+      },
+    },
+  },
+};
+
+/**
+ * Platforms syncCreator can NEVER actually scrape. YOUTUBE falls through to
+ * an explicit skip inside syncCreator; FACEBOOK falls through to the
+ * defensive `unsupported-platform:` fallback. Excluding them at the
+ * selection where-level stops the daily tick from re-selecting + re-pacing
+ * (2s per creator) through creators that can never do anything but skip.
+ * Purely an efficiency change: behavior for those creators is unchanged
+ * (they were always skipped downstream), just no longer re-selected.
+ */
+const UNSYNCABLE_PLATFORMS = ["YOUTUBE", "FACEBOOK"] as const;
+
+/**
+ * Full selection where-shape for the daily-sync tick's non-scoped findMany:
+ * isPopular OR linked to an eligible campaign, excluding platforms that can
+ * never actually sync. Exported so worker/popular-creator-daily-sync.ts
+ * imports this SAME object rather than re-typing it (lib → worker is the
+ * only allowed import direction between these two modules).
+ */
+export const POPULAR_OR_LINKED_SELECTION_WHERE: Prisma.PublicCreatorWhereInput = {
+  platform: { notIn: [...UNSYNCABLE_PLATFORMS] },
+  OR: [{ isPopular: true }, CAMPAIGN_LINKED_INSPIRATION_WHERE],
+};
 
 /**
  * Returns true only when `arr` is a non-empty array. Mirrors the guard in
@@ -372,6 +459,24 @@ export async function syncCreator(
       username: true,
       isPopular: true,
       lastScrapedAt: true,
+      // Needed only to evaluate the "campaign-linked" branch of the guard
+      // below — do we count as an inspiration source for at least one
+      // ACTIVE campaign (see ELIGIBLE_CAMPAIGN_LINK_WHERE)? The `where` on
+      // campaignLinks pushes the eligibility filter into the DB query
+      // itself, so a non-empty result here already means "linked to an
+      // active campaign", not just "linked to something". `take: 1` DOES
+      // fetch one real row (bounded to at most 1) — it is not a zero-row
+      // existence probe; the fetched row's `id` is discarded, only
+      // `.length > 0` is used below.
+      refreshTargets: {
+        select: {
+          campaignLinks: {
+            where: { campaign: ELIGIBLE_CAMPAIGN_LINK_WHERE },
+            select: { id: true },
+            take: 1,
+          },
+        },
+      },
     },
   });
 
@@ -390,7 +495,29 @@ export async function syncCreator(
     };
   }
 
-  if (!creator.isPopular) {
+  // Coverage guard (freshness for campaign-linked inspiration sources): this
+  // worker used to gate purely on isPopular. lib/refresh/inspiration-read.ts
+  // (::listCampaignInspirationSourcesFromTargets) reads inspiration videos
+  // from every campaign-linked PublicCreator regardless of isPopular, so a
+  // linked-but-not-popular creator's videos were feeding brand-tier
+  // inspiration surfaces while never getting refreshed here. Accept a
+  // creator when it is EITHER isPopular OR linked into at least one ACTIVE
+  // campaign as an inspiration source (the `campaignLinks` sub-select above
+  // already applied that filter via ELIGIBLE_CAMPAIGN_LINK_WHERE — a link to
+  // a soft-archived or master campaign does NOT count, since a soft-archive
+  // keeps the CampaignRefreshLink row alive; only a hard delete cascades it
+  // away). This predicate is deliberately PLAN-AGNOSTIC — see
+  // ELIGIBLE_CAMPAIGN_LINK_WHERE's doc comment for why it does NOT also
+  // require an Ultra-plan owner or dailyVideos > 0. A creator that is
+  // NEITHER popular nor actively-linked is still skipped — this guard
+  // exists to keep arbitrary/no-longer-relevant PublicCreator rows (e.g.
+  // one-off lookups from an old feature, or a creator whose only campaign
+  // link has since archived) from silently burning scrape budget on every
+  // tick.
+  const isCampaignLinked = creator.refreshTargets.some(
+    (rt) => rt.campaignLinks.length > 0,
+  );
+  if (!creator.isPopular && !isCampaignLinked) {
     return {
       creatorId: creator.id,
       platform: creator.platform,
@@ -401,7 +528,7 @@ export async function syncCreator(
       initialSync: false,
       retiredVideoCount: 0,
       skipped: true,
-      skipReason: "not-popular",
+      skipReason: "not-popular-or-linked",
     };
   }
 

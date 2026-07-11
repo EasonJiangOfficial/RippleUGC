@@ -626,6 +626,18 @@ model ConnectedAccount {
 
   disconnectedAt DateTime? // soft-delete: set when user disconnects, cleared on reconnect
 
+  // Reconnect surfacing for HARD provider-credential failures (dead refresh
+  // token, revoked permission, invalidated session) that the worker publish
+  // path detects in PostLog but that `tokenExpiresAt` can't represent for
+  // POST_FOR_ME accounts (PFM manages refresh internally, so our
+  // tokenExpiresAt is always null for them — see the tokenExpired
+  // computation in app/api/accounts/route.ts). Null = presumed healthy.
+  // Stamped the FIRST time a hard failure is classified (see
+  // lib/posts/needs-reauth.ts); cleared on the next successful publish to
+  // this account or when it reconciles through a completed re-auth
+  // (lib/providers/pfm-reconcile.ts upsert).
+  needsReauthAt DateTime?
+
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
@@ -1880,6 +1892,14 @@ model DriveWatchFolder {
   rawFolderName   String?
   readyFolderId   String?
   readyFolderName String?
+
+  // RAW-arrival footage-ready cursor (Ultra). The high-water `createdTime` of
+  // RAW files already seen by the metadata-only RAW poll (worker drive-watch,
+  // pollRawFolderForFootage). A RAW file with `createdTime > rawCursorAt` is
+  // "new" → it triggers the creator's footage-ready mint/stamp/notify, then the
+  // cursor advances. Null = never polled → the FIRST poll treats every RAW file
+  // as new. RAW is metadata-only — this cursor never causes a download/import.
+  rawCursorAt     DateTime?
 
   lastCheckedAt DateTime?
   isActive      Boolean   @default(true)
@@ -4015,6 +4035,12 @@ model EditTask {
   editorUserId      String?
   claimedAt         DateTime?
   submittedAt       DateTime?
+  /// First instant the creator's RAW footage was detected in Drive (metadata-only
+  /// RAW poll, worker drive-watch). Set ONCE (null→now) while the task is
+  /// AVAILABLE or CLAIMED; a re-poll never overwrites it, and DONE/SUBMITTED/VOID
+  /// tasks are never stamped. Powers the "footage ready" editor-queue badge +
+  /// footage-first sort. Null = footage not yet detected for this task's creator.
+  footageReadyAt    DateTime?
   /// The VA's "Needs changes" note, persisted on re-open so the editor sees WHY.
   revisionNote      String?   @db.Text
   /// Mirrors ScheduledPost.editRevisionCount at re-open time.

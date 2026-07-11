@@ -5,14 +5,25 @@
  * worker (worker/popular-creator-daily-sync.ts) consumes. Two modes:
  *
  *   POST /api/admin/inspiration/sync-popular-creators
- *     Triggers a sync over every popular creator (isPopular = true). The
- *     worker paces 2 seconds between creators to stay under platform
- *     rate-limits, so a ~44-creator run takes ~90 seconds.
+ *     Triggers a sync over the worker's FULL non-scoped selection — every
+ *     isPopular=true creator OR creator linked into an ACTIVE (non-archived,
+ *     non-master) campaign as an inspiration source (see
+ *     POPULAR_OR_LINKED_SELECTION_WHERE in lib/popular-creator-sync.ts; NOT
+ *     just isPopular anymore, and deliberately plan-agnostic — see that
+ *     constant's doc comment). The worker paces 2 seconds between creators
+ *     to stay under platform rate-limits, so total run time scales with
+ *     that combined population, not a fixed creator count.
  *
  *   POST /api/admin/inspiration/sync-popular-creators?creatorId=<id>
- *     Triggers a sync scoped to a single creator id. The creator must be
- *     flagged isPopular = true (the worker filters non-popular creators
- *     defensively; this endpoint validates up front for a cleaner 4xx).
+ *     Triggers a sync scoped to a single creator id. Unlike the non-scoped
+ *     mode above, this path INTENTIONALLY stays isPopular-only — the creator
+ *     must be flagged isPopular = true (the worker filters non-popular
+ *     creators defensively; this endpoint validates up front for a cleaner
+ *     4xx). Not widened to the campaign-linked criteria: an admin
+ *     manually re-syncing one creator by id is expected to already know
+ *     it's a popular creator, and this route's own validation message
+ *     ("Toggle the popular flag first") would otherwise be misleading for a
+ *     linked-but-not-popular creator.
  *
  * Returns `{ queued: true, scope: "all" | <creatorId> }` on success.
  *
@@ -43,9 +54,10 @@ export async function POST(req: NextRequest) {
   const creatorId =
     req.nextUrl.searchParams.get("creatorId")?.trim() || undefined;
 
-  // Validate scoped-id up front for a clean 404 — the worker would also
-  // skip it via syncCreator's isPopular guard, but pushing a job we know
-  // is a no-op is wasted queue churn.
+  // Validate scoped-id up front for a clean 404 — the worker's own
+  // findMany({ where: { id: scopedCreatorId, isPopular: true } }) would also
+  // return nothing for a non-popular creator (see runDailySync), but pushing
+  // a job we already know is a no-op is wasted queue churn.
   if (creatorId) {
     const creator = await prisma.publicCreator.findUnique({
       where: { id: creatorId },

@@ -86,6 +86,10 @@ const igCreator = {
   isPopular: true,
   // Recent so the cursor window captures freshly-dated videos.
   lastScrapedAt: new Date("2026-06-01T00:00:00Z"),
+  // syncCreator's coverage guard (popular OR campaign-linked) selects this
+  // field; isPopular=true already satisfies the guard so an empty relation
+  // is inert for these fallback-chain tests.
+  refreshTargets: [] as Array<{ campaignLinks: Array<{ id: string }> }>,
 };
 
 /** A scraped video dated `now` so it always passes the cursor filter. */

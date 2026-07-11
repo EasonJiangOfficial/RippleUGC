@@ -66,9 +66,17 @@ import {
   driveWatchFolderLabel,
   isUltraCreator,
   resolveDriveImportFolderId,
+  resolveRawPollFolderId,
   resolveVaWorkingHours,
   type VaWorkingHours,
 } from "@/lib/drive/va-working-hours";
+import {
+  signalRawFootageArrived,
+  restampFootageReadyForCreator,
+  filterNewRawFiles,
+  nextRawCursor,
+  type RawDriveFileMeta,
+} from "@/lib/editor/raw-footage-signal";
 import {
   claimMatchingOpenSlot,
   resolveFillCaption,
@@ -135,6 +143,14 @@ import {
   scheduleTransientRetryIfEligible,
   notifyTransientRetryExhausted,
 } from "@/lib/posts/transient-retry";
+import {
+  stampNeedsReauthIfHardFailure,
+  clearNeedsReauth,
+} from "@/lib/posts/needs-reauth";
+import {
+  buildTokenExpiryWhereClause,
+  groupExpiringAccountsByEmail,
+} from "@/lib/posts/token-expiry-scan";
 import { summarizePublishOutcome } from "@/lib/posts/publish-summary";
 import { creativePhaseForPublishOutcome } from "@/lib/planner/publish-creative-phase";
 import { recoverCapDeferredTargets } from "@/lib/posts/cap-retry-sweep";
@@ -1172,6 +1188,16 @@ const worker = PUBLISH_WORKER_DISABLED ? null : new Worker<PublishJobData>(
           },
         });
 
+        // A successful publish is live proof the credential is healthy —
+        // clear any prior needsReauthAt flag (health-sweep #40). Best-effort:
+        // this must never fail an already-live publish.
+        await clearNeedsReauth(account.id).catch((e) => {
+          console.error(
+            `[publish] failed to clear needsReauthAt for account ${account.id}:`,
+            e instanceof Error ? e.message : e,
+          );
+        });
+
         // Register the just-published post as a PlatformPost immediately so
         // it is tracked (views / earnings / matching) identically to a
         // scraped post from the moment it goes live — instead of only
@@ -1273,6 +1299,21 @@ const worker = PUBLISH_WORKER_DISABLED ? null : new Worker<PublishJobData>(
         });
 
         await log("ERROR", `[${i + 1}/${post.targets.length}] Failed ${label}: ${message} | HTTP ${httpStatus} | API: ${apiResponse}`);
+
+        // Hard provider-credential failure (dead refresh token, invalidated/
+        // revoked session)? Flag the account for reconnect (health-sweep #40)
+        // — first detection wins, never re-stamped by a later failure of the
+        // same still-broken account. Best-effort: must not abort the publish
+        // loop.
+        await stampNeedsReauthIfHardFailure(
+          account.id,
+          `${message} ${apiResponse}`,
+        ).catch((e) => {
+          console.error(
+            `[publish] failed to stamp needsReauthAt for account ${account.id}:`,
+            e instanceof Error ? e.message : e,
+          );
+        });
 
         // TikTok's 24h active-creator cap is transient — schedule an automatic
         // re-publish for after the window resets instead of stranding the
@@ -2378,15 +2419,16 @@ cron.schedule("0 9 * * *", () => {
       //   - Skip soft-disconnected accounts (disconnectedAt set): the user has
       //     already removed them; a reconnect nudge would be noise. Mirrors the
       //     token-refresh cron's `disconnectedAt: null` filter (lib/token-refresh.ts:152).
-      //   - Skip POST_FOR_ME accounts: their tokens are managed by the Post for
-      //     Me aggregator, not by a user-reconnectable OAuth flow — there is no
-      //     reconnect action the user can take, so a daily reconnect email is wrong.
+      //   - POST_FOR_ME accounts: their tokens are managed by the Post for Me
+      //     aggregator (routine refresh needs no user action), BUT a hard
+      //     provider-credential failure PFM's refresh can't recover from
+      //     (dead refresh token, revoked permission, invalidated session) DOES
+      //     need a reconnect — those accounts are stamped
+      //     ConnectedAccount.needsReauthAt by the worker publish path
+      //     (lib/posts/needs-reauth.ts, health-sweep #40) and included here
+      //     instead of blanket-excluded (see buildTokenExpiryWhereClause).
       const expiringAccounts = await prisma.connectedAccount.findMany({
-        where: {
-          tokenExpiresAt: { lte: sevenDaysFromNow },
-          disconnectedAt: null,
-          provider: { not: "POST_FOR_ME" },
-        },
+        where: buildTokenExpiryWhereClause(sevenDaysFromNow),
         include: {
           user: { select: { email: true } },
         },
@@ -2395,21 +2437,7 @@ cron.schedule("0 9 * * *", () => {
       if (expiringAccounts.length === 0) return;
 
       // Group by user email
-      const byUser = new Map<string, Array<{ platform: string; username: string; daysUntilExpiry: number }>>();
-      for (const account of expiringAccounts) {
-        if (!account.user.email) continue;
-        const daysLeft = Math.max(
-          0,
-          Math.ceil((account.tokenExpiresAt!.getTime() - now.getTime()) / (1000 * 60 * 60 * 24))
-        );
-        const list = byUser.get(account.user.email) ?? [];
-        list.push({
-          platform: account.platform,
-          username: account.username,
-          daysUntilExpiry: daysLeft,
-        });
-        byUser.set(account.user.email, list);
-      }
+      const byUser = groupExpiringAccountsByEmail(expiringAccounts, now);
 
       // Send one email per user
       for (const [email, accounts] of byUser) {
@@ -3424,6 +3452,19 @@ const driveWatchWorker = new Worker(
           `[drive-watch] Error processing folder "${folder.folderName}" (${folder.id}): ${message}`
         );
       }
+      // RAW-arrival footage signal (Ultra) — rides THIS same folder iteration
+      // (no sibling repeatable job → no duplicate token handling). Kept in its
+      // OWN try/catch and AFTER the READY import so a RAW-poll failure can never
+      // break the import path, and it still runs when READY import fail-closes
+      // (e.g. no readyFolderId): footage in RAW must ping editors regardless.
+      try {
+        await pollRawFolderForFootage(folder);
+      } catch (err) {
+        const message = err instanceof Error ? err.message : "Unknown error";
+        console.error(
+          `[drive-watch] RAW footage-signal error for folder "${folder.folderName}" (${folder.id}): ${message}`
+        );
+      }
     }
 
     console.log("[drive-watch] Poll cycle complete");
@@ -3682,6 +3723,112 @@ function trackDriveScheduledTime(args: {
     scheduledTodayCount++;
   }
   return { lastScheduledAt: nextLast, scheduledTodayCount };
+}
+
+/**
+ * The ULTRA RAW-arrival footage signal — a METADATA-ONLY poll of the creator's
+ * Drive RAW inbox that auto-populates the editor pool when raw footage lands.
+ * NEVER downloads, imports, or creates a Video row from a RAW file (the
+ * never-import-raw invariant): it lists file metadata only, and on NEW files
+ * hands off to lib/editor/raw-footage-signal (mint → stamp footageReadyAt →
+ * notify the creator's editors → orphan alert).
+ *
+ * Guards (all fail-soft, all skip silently — a mis-configured/idle folder must
+ * not error): non-Ultra creator, no/blank rawFolderId, or a rawFolderId that
+ * aliases the main or READY folder → skip (resolveRawPollFolderId). Missing
+ * Drive tokens → skip. New-file detection keys off DriveWatchFolder.rawCursorAt:
+ * files with createdTime > cursor are new; the cursor advances to the listing's
+ * high-water mark AFTER a successful signal (so a signal failure re-processes
+ * next tick — safe, the downstream is idempotent).
+ *
+ * LATE-MINT backstop (Inc F1): the cursor gate above can go permanently empty
+ * (every file already seen) while a script row dropped AFTER footage arrived
+ * still needs the signal — its task is minted footageReadyAt=null by the
+ * periodic sweep, and the newFiles-gated path below would never fire again for
+ * it. So EVERY tick whose listing is non-empty (regardless of newFiles/cursor)
+ * also runs {@link restampFootageReadyForCreator}, which stamps+notifies only
+ * this creator's still-null live tasks (idempotent: null-guard + notify-dedupe,
+ * same as the first-arrival path) — no mint, no orphan alert. An empty listing
+ * short-circuits above this, so a tick with zero live files stamps nothing.
+ */
+async function pollRawFolderForFootage(
+  folder: DriveWatchFolderWithRelations,
+): Promise<void> {
+  const isUltra = isUltraCreator(folder.user.plan);
+  const rawFolderId = resolveRawPollFolderId(folder, isUltra);
+  if (!rawFolderId) return; // not Ultra, or RAW unset/aliases main/READY
+
+  if (!folder.driveAccessToken || !folder.driveRefreshToken) return;
+
+  const label = `[drive-watch] [${driveWatchFolderLabel(folder)}] [raw]`;
+  const accessToken = await getValidDriveAccessToken(folder.id);
+
+  // Metadata-only listing of the RAW inbox — mirrors the READY listing shape
+  // (same fields/paging) but NEVER downloads. Video files only (mime OR ext).
+  const collected: DriveFile[] = [];
+  let pageToken: string | undefined;
+  let pages = 0;
+  do {
+    const params = new URLSearchParams({
+      q: `'${rawFolderId}' in parents and trashed = false`,
+      fields: "nextPageToken,files(id,name,mimeType,size,createdTime,webContentLink)",
+      orderBy: "createdTime",
+      pageSize: "1000",
+      includeItemsFromAllDrives: "true",
+      supportsAllDrives: "true",
+    });
+    if (pageToken) params.set("pageToken", pageToken);
+
+    const driveRes = await fetch(
+      `https://www.googleapis.com/drive/v3/files?${params.toString()}`,
+      { headers: { Authorization: `Bearer ${accessToken}` } },
+    );
+    if (!driveRes.ok) {
+      const errBody = await driveRes.text();
+      throw new Error(`Drive RAW API error ${driveRes.status}: ${errBody}`);
+    }
+    const driveData = await driveRes.json();
+    for (const f of (driveData.files ?? []) as DriveFile[]) collected.push(f);
+    pageToken = driveData.nextPageToken;
+    pages += 1;
+  } while (pageToken && pages < 20);
+
+  const rawFiles: RawDriveFileMeta[] = collected
+    .filter((f) => isVideoFile(f.name, f.mimeType))
+    .map((f) => ({ id: f.id, createdTime: f.createdTime }));
+
+  if (rawFiles.length === 0) return; // empty inbox → nothing to signal, stamp, or advance
+
+  // Re-stamp sweep — ground truth is the CURRENT (non-empty) listing, not the
+  // cursor. Runs on EVERY tick reaching this point, independent of newFiles
+  // below, so a late-minted task (row dropped after the cursor already passed
+  // every file) still gets stamped+notified. See the function doc: no mint, no
+  // orphan alert, and re-running it once everything is stamped is a no-op.
+  await restampFootageReadyForCreator({ creatorUserId: folder.userId });
+
+  const cursor = folder.rawCursorAt ? new Date(folder.rawCursorAt) : null;
+  const newFiles = filterNewRawFiles(rawFiles, cursor);
+  if (newFiles.length === 0) return; // all already seen → cursor unchanged, nothing else to do
+
+  console.log(
+    `${label} ${rawFiles.length} raw video(s), ${newFiles.length} new since cursor — signalling footage-ready`,
+  );
+
+  // Hand off to the (idempotent) mint/stamp/notify/orphan logic, THEN advance the
+  // cursor. Ordering matters: if the signal throws, the cursor is NOT advanced, so
+  // the files are re-processed next tick (all downstream writes are idempotent).
+  await signalRawFootageArrived({
+    creatorUserId: folder.userId,
+    newFileCount: newFiles.length,
+    driveWatchFolderId: folder.id,
+    campaignId: folder.campaignId,
+  });
+
+  const advanced = nextRawCursor(rawFiles, cursor);
+  await prisma.driveWatchFolder.update({
+    where: { id: folder.id },
+    data: { rawCursorAt: advanced },
+  });
 }
 
 async function processDriveWatchFolder(

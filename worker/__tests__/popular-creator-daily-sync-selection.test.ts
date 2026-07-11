@@ -1,0 +1,220 @@
+/**
+ * Selection-shape tests for worker/popular-creator-daily-sync.ts's
+ * runDailySync — the daily tick now targets creators that are EITHER
+ * isPopular=true OR linked into an ACTIVE (non-archived, non-master)
+ * campaign as an inspiration source (PublicCreator → refreshTargets →
+ * RefreshTarget → campaignLinks → CampaignRefreshLink → campaign), because
+ * lib/refresh/inspiration-read.ts (::listCampaignInspirationSourcesFromTargets)
+ * reads inspiration videos from every campaign-linked creator regardless of
+ * isPopular. Previously this tick only covered isPopular creators, so a
+ * linked-but-not-popular creator's videos went stale even though those
+ * campaign-inspiration surfaces kept drawing on them.
+ *
+ * The active-campaign predicate (ELIGIBLE_CAMPAIGN_LINK_WHERE in
+ * lib/popular-creator-sync.ts) is DELIBERATELY PLAN-AGNOSTIC: it does NOT
+ * mirror lib/ultra/script-drop.ts's own (stricter) campaign filter, because
+ * there are zero ULTRA-plan campaigns in prod as of this PR (Ultra is
+ * pre-launch) — requiring that filter here would select zero creators. It
+ * only excludes a campaign that's soft-archived or a master/template.
+ *
+ * Unlike popular-creator-daily-sync.test.ts's in-test "driver" (which
+ * replicates the outer loop and therefore can't catch a regression in the
+ * REAL worker's `where` clause), this file imports the REAL `runDailySync` —
+ * same pattern as popular-creator-daily-sync-budget.test.ts — with the BullMQ
+ * surface mocked at the module boundary, so a revert of the actual
+ * production `where` shape makes these assertions fail.
+ */
+import { describe, it, expect, vi, beforeEach } from "vitest";
+
+const {
+  prismaMock,
+  igScrapeMock,
+  igWebScrapeMock,
+  tiktokScrapeMock,
+  dailySyncQueueMock,
+  enrichQueueMock,
+  upsertBatchMock,
+} = vi.hoisted(() => ({
+  prismaMock: {
+    publicCreator: {
+      findUnique: vi.fn(),
+      findMany: vi.fn(),
+      update: vi.fn(),
+    },
+    publicCreatorVideo: {
+      count: vi.fn(),
+      findMany: vi.fn(),
+      upsert: vi.fn(),
+      updateMany: vi.fn(),
+    },
+    scheduledPost: {
+      findMany: vi.fn(),
+    },
+  },
+  igScrapeMock: vi.fn(),
+  igWebScrapeMock: vi.fn(),
+  tiktokScrapeMock: vi.fn(),
+  dailySyncQueueMock: {
+    getRepeatableJobs: vi.fn(async () => []),
+    removeRepeatableByKey: vi.fn(async () => undefined),
+    add: vi.fn(async () => ({ id: "tick" })),
+  },
+  enrichQueueMock: {
+    add: vi.fn(async () => ({ id: "j1" })),
+  },
+  upsertBatchMock: vi.fn<(arg: unknown) => Promise<undefined>>(
+    async () => undefined,
+  ),
+}));
+
+// BullMQ worker registration is an import side effect — stub it out.
+vi.mock("bullmq", () => ({
+  Worker: class {
+    on() {
+      return this;
+    }
+  },
+  Job: class {},
+}));
+vi.mock("@/lib/queue", () => ({
+  popularCreatorDailySyncQueue: dailySyncQueueMock,
+  popularCreatorEnrichQueue: enrichQueueMock,
+}));
+vi.mock("@/lib/redis-connection", () => ({
+  getWorkerConnection: () => ({}),
+}));
+
+vi.mock("@/lib/prisma", () => ({ prisma: prismaMock }));
+vi.mock("@/lib/scrape/instagram-inspiration", () => ({
+  scrapeInstagramViaRapidApi: (...args: unknown[]) => igScrapeMock(...args),
+  scrapeInstagramViaWebApi: (...args: unknown[]) => igWebScrapeMock(...args),
+}));
+vi.mock("@/lib/scrape/tiktok-inspiration", () => ({
+  scrapeTikTokInspiration: (...args: unknown[]) => tiktokScrapeMock(...args),
+}));
+vi.mock("@/lib/inspiration/thumbnail-mirror", () => ({
+  mirrorThumbnails: async (
+    items: ReadonlyArray<{ key: string; url: string | null }>,
+  ) => items.map((it) => it.url),
+}));
+vi.mock("@/lib/inspiration/enrichment-batch-run", () => ({
+  upsertEnrichmentBatch: (arg: unknown) => upsertBatchMock(arg),
+}));
+
+// Import AFTER mocks.
+import { runDailySync } from "../popular-creator-daily-sync";
+
+/** The exact where-shape the tick is expected to pass for the non-scoped tick. */
+const EXPECTED_SELECTION_WHERE = {
+  platform: { notIn: ["YOUTUBE", "FACEBOOK"] },
+  OR: [
+    { isPopular: true },
+    {
+      refreshTargets: {
+        some: {
+          campaignLinks: {
+            some: { campaign: { archivedAt: null, isMaster: false } },
+          },
+        },
+      },
+    },
+  ],
+};
+
+function video(id: string) {
+  return {
+    platformVideoId: id,
+    caption: `caption ${id}`,
+    thumbnailUrl: `https://cdn/${id}.jpg`,
+    mediaUrl: `https://cdn/${id}.mp4`,
+    postUrl: `https://example.com/${id}`,
+    viewCount: 1000,
+    likeCount: 50,
+    commentCount: 5,
+    postedAt: new Date(Date.now() - 60 * 60 * 1000),
+  };
+}
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  prismaMock.publicCreatorVideo.upsert.mockImplementation(
+    async ({
+      where,
+    }: {
+      where: {
+        creatorId_platformVideoId: { creatorId: string; platformVideoId: string };
+      };
+    }) => ({ id: `row-${where.creatorId_platformVideoId.platformVideoId}` }),
+  );
+  prismaMock.publicCreator.update.mockResolvedValue({ id: "x" });
+  prismaMock.publicCreatorVideo.count.mockResolvedValue(5);
+  prismaMock.publicCreatorVideo.findMany.mockResolvedValue([]);
+  prismaMock.publicCreatorVideo.updateMany.mockResolvedValue({ count: 0 });
+  prismaMock.scheduledPost.findMany.mockResolvedValue([]);
+  process.env.RAPIDAPI_KEY = "test-key";
+});
+
+describe("runDailySync — creator selection where-shape", () => {
+  it("non-scoped tick queries with platform-notIn(YOUTUBE,FACEBOOK) AND OR(isPopular, linked-to-active-campaign) where-shape", async () => {
+    prismaMock.publicCreator.findMany.mockResolvedValueOnce([]);
+
+    await runDailySync();
+
+    expect(prismaMock.publicCreator.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: EXPECTED_SELECTION_WHERE,
+        orderBy: { lastScrapedAt: "asc" },
+      }),
+    );
+  });
+
+  it("scoped (admin manual-trigger) tick stays isPopular-only — matches its caller's up-front validation", async () => {
+    prismaMock.publicCreator.findMany.mockResolvedValueOnce([]);
+
+    await runDailySync("scoped-id");
+
+    expect(prismaMock.publicCreator.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { id: "scoped-id", isPopular: true },
+      }),
+    );
+  });
+
+  it("a popular-only creator AND a campaign-linked-only creator returned by the selection BOTH sync (end-to-end through the widened guard)", async () => {
+    const popularOnly = {
+      id: "pop-1",
+      platform: "INSTAGRAM" as const,
+      username: "popular_alice",
+      isPopular: true,
+      lastScrapedAt: new Date(Date.now() - 24 * 60 * 60 * 1000),
+      refreshTargets: [],
+    };
+    const linkedOnly = {
+      id: "linked-1",
+      platform: "INSTAGRAM" as const,
+      username: "linked_bob",
+      isPopular: false,
+      lastScrapedAt: new Date(Date.now() - 24 * 60 * 60 * 1000),
+      refreshTargets: [{ campaignLinks: [{ id: "link-1" }] }],
+    };
+    // The selection findMany itself isn't re-filtered by the mock (that's the
+    // real DB's job — verified by the where-shape assertion above); here we
+    // verify that WHATEVER the selection returns, a linked-only creator makes
+    // it all the way through syncCreator's own guard instead of being
+    // silently skipped as "not-popular".
+    prismaMock.publicCreator.findMany.mockResolvedValueOnce([
+      popularOnly,
+      linkedOnly,
+    ]);
+    prismaMock.publicCreator.findUnique.mockResolvedValueOnce(popularOnly);
+    igScrapeMock.mockResolvedValueOnce([video("v1")]);
+    prismaMock.publicCreator.findUnique.mockResolvedValueOnce(linkedOnly);
+    igScrapeMock.mockResolvedValueOnce([video("v2")]);
+
+    const result = await runDailySync();
+
+    expect(result.creatorsSynced).toBe(2);
+    expect(result.errors).toBe(0);
+    expect(igScrapeMock).toHaveBeenCalledTimes(2);
+  });
+});

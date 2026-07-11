@@ -210,6 +210,12 @@ export const ALERT_CODES = {
   // folder configured — the poll SKIPS it entirely (never falls back to the
   // legacy single folder, which may be RAW) until admin sets readyFolderId.
   DRIVE_READY_FOLDER_MISSING: "DRIVE_READY_FOLDER_MISSING",
+  // ULTRA RAW-arrival footage signal: the metadata-only RAW poll saw NEW footage
+  // for an Ultra creator who has ZERO open script rows AND zero live pool tasks
+  // (nothing to attach the footage to). Non-ERROR (WARN) — footage arrived early
+  // / a script row was cancelled, not a runtime failure. Entity-scoped per creator
+  // so it dedupes across poll ticks; `context` carries the new-file count.
+  ULTRA_RAW_WITHOUT_OPEN_ROW: "ULTRA_RAW_WITHOUT_OPEN_ROW",
   // ULTRA slot serialization (Inc 9): a managed row hit the partial slot-unique
   // index — two occupying rows on the same (campaignId, scheduledAt) instant that
   // the per-VA advisory lock missed. BENIGN by design (the create/dispatch paths

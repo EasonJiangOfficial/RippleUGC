@@ -25,11 +25,17 @@ export async function GET(req: NextRequest) {
       platform: true,
       username: true,
       platformUserId: true,
-      // provider is needed so we can skip the tokenExpired computation
-      // for POST_FOR_ME accounts (PFM auto-refreshes underlying tokens,
-      // so OUR tokenExpiresAt is meaningless for those rows).
+      // provider is needed so we can skip the tokenExpiresAt-based
+      // tokenExpired computation for POST_FOR_ME accounts (PFM auto-refreshes
+      // underlying tokens, so OUR tokenExpiresAt is meaningless for those
+      // rows) and use needsReauthAt instead (health-sweep #40).
       provider: true,
       tokenExpiresAt: true,
+      // Health-sweep #40: PFM's transparent refresh covers routine token
+      // refresh but NOT a dead refresh token / revoked permission /
+      // invalidated session — the worker publish path stamps this when it
+      // classifies one of those (lib/posts/needs-reauth.ts).
+      needsReauthAt: true,
       cookieLinkedAt: true,
       cookieExpiresAt: true,
       autoWarmup: true,
@@ -59,21 +65,27 @@ export async function GET(req: NextRequest) {
 
   return NextResponse.json(
     accounts.map((a) => {
-      // Strip the encrypted proxyUrl before sending to client — only expose
-      // a boolean so UI can show "configured / not configured".
-      const { proxyUrl, profileSyncedAt, _count, ...rest } = a;
+      // Strip the encrypted proxyUrl and the raw needsReauthAt timestamp
+      // before sending to client — needsReauthAt only drives the computed
+      // tokenExpired boolean below; the response contract doesn't otherwise
+      // expose it.
+      const { proxyUrl, profileSyncedAt, needsReauthAt, _count, ...rest } = a;
       return {
         ...rest,
         // Fall back to synced PlatformPost count when upstream mediaCount
         // is absent (POST_FOR_ME accounts).
         mediaCount: a.mediaCount ?? _count.platformPosts,
-        // POST_FOR_ME accounts: PFM handles refresh transparently — our
-        // tokenExpiresAt is null and meaningless. Always report not-expired.
-        // Direct accounts: TikTok access tokens expire every 24h, so we
-        // give a 24h grace window past expiry (one refresh cycle).
+        // POST_FOR_ME accounts: PFM handles routine refresh transparently —
+        // our tokenExpiresAt is null and meaningless, so tokenExpired instead
+        // reflects needsReauthAt, stamped by the worker publish path when it
+        // classifies a HARD provider-credential failure PFM's refresh can't
+        // recover from (dead refresh token, revoked permission, invalidated
+        // session — health-sweep #40). Direct accounts: TikTok access tokens
+        // expire every 24h, so we give a 24h grace window past expiry (one
+        // refresh cycle).
         tokenExpired:
           a.provider === "POST_FOR_ME"
-            ? false
+            ? needsReauthAt != null
             : a.tokenExpiresAt
               ? a.platform.toUpperCase() === "TIKTOK"
                 ? isBefore(addHours(a.tokenExpiresAt, 24), new Date())
