@@ -8,11 +8,12 @@
  * (matching is reversible via manual unmatch, so this is safe to run).
  */
 import { PrismaClient } from "@prisma/client";
+import { boundedDatasourcesFromEnv } from "@/lib/prisma-pool-bound";
 import { generateHashes } from "@/lib/matching/hash";
 import { matchByHash } from "@/lib/matching/match";
 import { matchByCaption } from "@/lib/matching/caption-match";
 
-const prisma = new PrismaClient();
+const prisma = new PrismaClient(boundedDatasourcesFromEnv());
 
 function short(s: string | null, n = 50): string {
   if (!s) return "(no caption)";

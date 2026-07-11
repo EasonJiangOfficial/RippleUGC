@@ -16,9 +16,10 @@
  *   npx dotenv -e .env.local -- npx tsx scripts/test-pfm-publish.ts <email>
  */
 import { PrismaClient } from "@prisma/client";
+import { boundedDatasourcesFromEnv } from "@/lib/prisma-pool-bound";
 import axios, { isAxiosError } from "axios";
 
-const prisma = new PrismaClient();
+const prisma = new PrismaClient(boundedDatasourcesFromEnv());
 
 // A small public test video — only used for the URL field; never
 // actually fetched because isDraft:true means PFM doesn't process the

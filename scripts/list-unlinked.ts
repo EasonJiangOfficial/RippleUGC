@@ -3,8 +3,9 @@
  * Shows captions side-by-side so we can spot manual pairs the matcher missed.
  */
 import { PrismaClient } from "@prisma/client";
+import { boundedDatasourcesFromEnv } from "@/lib/prisma-pool-bound";
 
-const prisma = new PrismaClient();
+const prisma = new PrismaClient(boundedDatasourcesFromEnv());
 
 async function main() {
   const email = process.argv[2];

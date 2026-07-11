@@ -377,9 +377,19 @@ const DRIVE_FOLDER_ID = z
   .min(1)
   .regex(/^[a-zA-Z0-9_-]+$/, "Invalid Drive folder id");
 
+// A folder DISPLAY NAME must not be blank/whitespace-only in practice — a
+// name of "   " would pass a bare `z.string().min(1)` (length 1) while still
+// rendering as an unidentifiable blank in the UI/alerts. Same charset is NOT
+// pinned here (display names are never interpolated into a Drive query), only
+// the "must contain a non-whitespace character" invariant.
+const FOLDER_NAME = z
+  .string()
+  .min(1)
+  .refine((s) => s.trim().length > 0, { message: "Folder name cannot be blank" });
+
 const createSchema = z.object({
   folderId: DRIVE_FOLDER_ID,
-  folderName: z.string().min(1),
+  folderName: FOLDER_NAME,
   // ULTRA two-folder flow — optional so the classic single-folder setup is
   // untouched. Ids share the folderId charset pin (Drive `q=` query safety).
   rawFolderId: DRIVE_FOLDER_ID.optional(),
@@ -594,7 +604,7 @@ export async function POST(
 
 const patchSchema = z.object({
   folderId: DRIVE_FOLDER_ID.optional(),
-  folderName: z.string().min(1).optional(),
+  folderName: FOLDER_NAME.optional(),
   // ULTRA two-folder flow (null clears → back to single-folder behavior).
   // Flows through the generic `value !== undefined` loop below.
   rawFolderId: DRIVE_FOLDER_ID.nullable().optional(),
@@ -663,6 +673,44 @@ export async function PATCH(
   if (!parsed.success) {
     return NextResponse.json(
       { error: "Invalid input", details: parsed.error.flatten() },
+      { status: 400 },
+    );
+  }
+
+  // BOUNDARY (2026-07-11 alert-storm incident): the OAuth callback creates a
+  // stub row (folderId: "", isActive: false) before a folder is picked (see
+  // app/api/oauth/google-drive/callback/route.ts). This PATCH endpoint
+  // intentionally accepts `{ isActive: true }` alone with no other field —
+  // see lib/drive/demote-ultra-folders.ts's docblock for the reactivation
+  // flow this enables — so without this guard a client (the "Resume" button
+  // in app/posts/create/page.tsx is NOT gated on a folder being selected) can
+  // flip that stub active with NO folder the worker could ever import from,
+  // reproducing the corrupt production shape (folderId "", isActive true)
+  // that fails closed every ~2 min poll and floods DRIVE_READY_FOLDER_MISSING
+  // with a blank message. Compute the EFFECTIVE (post-merge) isActive +
+  // folder columns and reject activation when there is no usable folder id at
+  // all — mirrors the resolver's own "no import target" shape
+  // (lib/drive/va-working-hours.ts's `folder-not-selected` skip reason).
+  const effectiveIsActive =
+    parsed.data.isActive !== undefined ? parsed.data.isActive : existing.isActive;
+  const effectiveFolderId =
+    parsed.data.folderId !== undefined ? parsed.data.folderId : existing.folderId;
+  const effectiveRawFolderId =
+    parsed.data.rawFolderId !== undefined ? parsed.data.rawFolderId : existing.rawFolderId;
+  const effectiveReadyFolderId =
+    parsed.data.readyFolderId !== undefined
+      ? parsed.data.readyFolderId
+      : existing.readyFolderId;
+  const noUsableFolder =
+    effectiveRawFolderId === null &&
+    effectiveReadyFolderId === null &&
+    effectiveFolderId.trim().length === 0;
+  if (effectiveIsActive && noUsableFolder) {
+    return NextResponse.json(
+      {
+        error:
+          "Cannot activate auto-import: no Drive folder has been selected for this campaign yet. Set folderId (or readyFolderId) before activating.",
+      },
       { status: 400 },
     );
   }

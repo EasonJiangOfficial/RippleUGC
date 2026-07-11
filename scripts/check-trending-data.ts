@@ -7,8 +7,9 @@
  *   - Niche total
  */
 import { PrismaClient } from "@prisma/client";
+import { boundedDatasourcesFromEnv } from "@/lib/prisma-pool-bound";
 
-const prisma = new PrismaClient();
+const prisma = new PrismaClient(boundedDatasourcesFromEnv());
 const days = (d: number) => new Date(Date.now() - d * 24 * 60 * 60 * 1000);
 
 async function main(): Promise<void> {
