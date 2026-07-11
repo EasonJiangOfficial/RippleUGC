@@ -394,6 +394,46 @@ describe("dispatchUltraPost — happy path", () => {
   });
 });
 
+// ─── Non-brand ULTRA post gets the FULL managed treatment (debrand) ──────────
+describe("dispatchUltraPost — non-brand ULTRA post (owner debrand)", () => {
+  // TEST 9: an ULTRA creator's OWN / community campaign (no brand) must dispatch
+  // exactly like a brand one — atomic claim WITH vaGridManaged:true, grid slot,
+  // exactly one publish job, exactly two warmup tasks, targets promoted. The old
+  // isBrandSponsoredCampaign guard would have rejected this as "not-ultra".
+  beforeEach(() => {
+    h.scheduledPostFindUnique.mockImplementation(async () => ({
+      ...guardRow(),
+      // No brand at all — the creator's OWN campaign.
+      campaign: { brandId: null, brand: null },
+    }));
+  });
+
+  it("claims PENDING_APPROVAL→SCHEDULED and STAMPS vaGridManaged:true", async () => {
+    const res = await dispatchUltraPost({ postId: POST_ID, now: NOW });
+    expect(res.ok).toBe(true);
+    expect(res.reason).toBe("scheduled");
+
+    const claim = h.scheduledPostUpdateMany.mock.calls.find(
+      (c) => (c[0] as { where: { status?: string } }).where.status === "PENDING_APPROVAL",
+    );
+    expect(claim).toBeDefined();
+    const arg = claim![0] as {
+      data: { status: string; scheduledAt: Date; vaGridManaged: boolean; vaDecidedAt: Date };
+    };
+    expect(arg.data.status).toBe("SCHEDULED");
+    expect(arg.data.vaGridManaged).toBe(true);
+    expect(arg.data.scheduledAt.getTime()).toBe(EXPECTED_SLOT.getTime());
+    expect(arg.data.vaDecidedAt.getTime()).toBe(NOW.getTime());
+  });
+
+  it("mints EXACTLY TWO warmup tasks, promotes targets, and enqueues ONE publish job", async () => {
+    await dispatchUltraPost({ postId: POST_ID, now: NOW });
+    expect(h.vaWarmupTaskUpsert).toHaveBeenCalledTimes(2);
+    expect(h.postTargetUpdateMany).toHaveBeenCalledTimes(1);
+    expect(h.postQueueAdd).toHaveBeenCalledTimes(1);
+  });
+});
+
 // ─── Idempotency ─────────────────────────────────────────────────────────────
 describe("dispatchUltraPost — idempotency", () => {
   it("re-dispatching the SAME post creates NO 2nd job and NO duplicate tasks (status guard)", async () => {

@@ -21,6 +21,7 @@
  */
 import { prisma } from "@/lib/prisma";
 import { enqueueEmail } from "@/lib/email/outbox";
+import { isBrandSponsoredCampaign } from "@/lib/posts/warmup-gate";
 import {
   EMAIL_BRAND,
   emailShell,
@@ -74,6 +75,18 @@ export interface ApprovalDecisionEmailContent {
   readonly decidedByName: string | null;
   /** True for the approval-timeout auto-decision (AUTO_APPROVE/AUTO_REJECT). */
   readonly automatic: boolean;
+  /**
+   * True only when the post is genuinely brand-sponsored. Drives the reviewer
+   * footnote: a brand-sponsored post was reviewed by "a brand"; an ULTRA
+   * creator's own / community post was reviewed by "your Ripple team" (the VA).
+   */
+  readonly hasBrand: boolean;
+}
+
+/** Who reviewed the post, for the closing footnote copy. */
+function reviewerFootnote(hasBrand: boolean): string {
+  const reviewer = hasBrand ? "a brand" : "your Ripple team";
+  return `You're receiving this because ${reviewer} reviewed a post you scheduled through RippleUGC.`;
 }
 
 /** Small muted "details" line: campaign · caption · platforms. */
@@ -133,7 +146,7 @@ export function buildApprovalDecisionEmail(
          <p style="color:${EMAIL_BRAND.body};margin:0 0 16px;line-height:1.55;font-size:15px;">${lead}</p>
          ${detailsBlock(content)}
          ${emailButton(esc(postUrl), "View post in RippleUGC")}
-         ${emailFootnote("You're receiving this because a brand reviewed a post you scheduled through RippleUGC.")}`,
+         ${emailFootnote(reviewerFootnote(content.hasBrand))}`,
         560,
       ),
     };
@@ -151,7 +164,7 @@ export function buildApprovalDecisionEmail(
        ${reasonBlock(content.reason)}
        ${detailsBlock(content)}
        ${emailButton(esc(postUrl), "View feedback in RippleUGC")}
-       ${emailFootnote("You're receiving this because a brand reviewed a post you scheduled through RippleUGC.")}`,
+       ${emailFootnote(reviewerFootnote(content.hasBrand))}`,
       560,
     ),
   };
@@ -187,7 +200,15 @@ export async function sendApprovalDecisionEmail(
       id: true,
       description: true,
       user: { select: { email: true } },
-      campaign: { select: { name: true } },
+      // brandId + brand.orgType feed isBrandSponsoredCampaign so the reviewer
+      // footnote says "a brand" only for a genuine brand-sponsored post.
+      campaign: {
+        select: {
+          name: true,
+          brandId: true,
+          brand: { select: { orgType: true } },
+        },
+      },
       targets: {
         select: { connectedAccount: { select: { platform: true } } },
       },
@@ -218,6 +239,7 @@ export async function sendApprovalDecisionEmail(
     reason: params.decision === "REJECTED" ? (params.reason ?? null) : null,
     decidedByName: params.decidedByName ?? null,
     automatic: params.automatic ?? false,
+    hasBrand: isBrandSponsoredCampaign(post.campaign),
   });
 
   await enqueueEmail({

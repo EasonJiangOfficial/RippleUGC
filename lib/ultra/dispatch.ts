@@ -34,11 +34,10 @@ import { prisma } from "@/lib/prisma";
 import { postQueue, type PublishJobData } from "@/lib/queue";
 import { publishPostEvent } from "@/lib/redis-pubsub";
 import {
-  effectivePlan,
   EFFECTIVE_PLAN_SELECT,
   type EffectivePlanUser,
 } from "@/lib/plan";
-import { isBrandSponsoredCampaign } from "@/lib/posts/warmup-gate";
+import { isUltraManagedCreator } from "@/lib/ultra/managed";
 import {
   buildDayGrids,
   onBrandApproval,
@@ -184,20 +183,19 @@ async function runUltraDispatch(
       creativePhase: true,
       editorState: true,
       user: { select: EFFECTIVE_PLAN_SELECT },
-      campaign: {
-        select: { brandId: true, brand: { select: { orgType: true } } },
-      },
     },
   });
   if (!post) return { ok: false, error: "Post not found" };
   if (!post.campaignId) {
     return { ok: false, reason: "not-ultra", error: "Post has no campaign" };
   }
-  if (effectivePlan(post.user as EffectivePlanUser) !== "ULTRA") {
+  // PRODUCT MODEL (owner): dispatch is gated on the creator's PLAN alone. Ultra
+  // is Ripple's own creator offer — an Ultra creator's own / community post is
+  // dispatched exactly like a brand-sponsored one (the old
+  // isBrandSponsoredCampaign gate is retired). Non-Ultra creators never reach
+  // this choke point (handleApprovalDecision keeps them on the legacy path).
+  if (!isUltraManagedCreator(post.user as EffectivePlanUser)) {
     return { ok: false, reason: "not-ultra", error: "Creator is not on the Ultra plan" };
-  }
-  if (!isBrandSponsoredCampaign(post.campaign)) {
-    return { ok: false, reason: "not-ultra", error: "Not a brand-sponsored campaign" };
   }
   if (!post.videoId) {
     return { ok: false, reason: "no-video", error: "Post has no video attached" };

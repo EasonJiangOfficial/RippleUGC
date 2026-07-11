@@ -1,17 +1,23 @@
 "use client";
 
 /**
- * VaBrandApprovalCard — one held Ultra post in the VA brand-approval queue
- * (Inc 4, plan §3 Phase 1). Forked from components/brand/approvals/ApprovalCard.
+ * VaBrandApprovalCard — one held Ultra post in the VA approval queue (Inc 4,
+ * plan §3 Phase 1). Forked from components/brand/approvals/ApprovalCard.
  *
- * Renders a 9:16 signed-URL video preview, the student + brand/campaign label,
+ * Renders a 9:16 signed-URL video preview, the student + campaign label,
  * scheduled time, target platforms (@handle), and the caption, plus:
+ *   - Approve (primary) and Needs changes (danger → inline note textarea →
+ *     confirm) controls — the VA's OWN decision on the held cut.
+ *
+ * BRAND-SPONSORED posts (`post.isBrandSponsored`) ALSO get the brand affordances:
+ *   - a brand chip;
  *   - a "Send to brand" affordance that copies a shareable signed link + a
  *     one-line "here's today's video for {brand}" message and stamps
  *     vaSentToBrandAt (shows the per-campaign brand-contact note + a
- *     "Sent ✓ / Waiting Nh" chip);
- *   - Approve (primary, on the brand's behalf) and Needs changes (danger →
- *     inline note textarea → confirm) controls.
+ *     "Sent ✓ / Waiting Nh" chip).
+ * For an ULTRA creator's OWN / community post (no brand) those affordances are
+ * hidden — the Ultra tier is Ripple's own creator offer, so the VA simply
+ * approves or requests changes without any brand hand-off.
  *
  * Presentational: the parent (VaApprovalQueue) owns the network calls +
  * optimistic drop. MONEY-FREE — no pay/token fields are rendered.
@@ -161,7 +167,7 @@ export function VaBrandApprovalCard({
             <UserIcon className="w-4 h-4 text-themed-dim" />
             {post.student.name?.trim() || "Creator"}
           </span>
-          {post.campaign && (
+          {post.isBrandSponsored && post.campaign && (
             <span className="inline-flex items-center rounded-md bg-blue-500/15 text-blue-700 dark:text-blue-300 px-2 py-0.5 text-xs font-medium">
               {post.campaign.brandName?.trim() || post.campaign.name}
             </span>
@@ -194,42 +200,46 @@ export function VaBrandApprovalCard({
           )}
         </p>
 
-        {/* Send-to-brand affordance */}
-        <div className="flex flex-col gap-1.5 rounded-xl surface-secondary border border-themed px-3 py-2">
-          <div className="flex flex-wrap items-center gap-2">
-            <Button
-              variant="secondary"
-              size="sm"
-              onClick={handleSend}
-              isLoading={busy === "send"}
-              disabled={busy !== null}
-            >
-              <Send className="w-4 h-4 mr-1.5" />
-              {copied ? "Copied link!" : "Send to brand"}
-            </Button>
-            {post.vaSentToBrandAt ? (
-              <span className="inline-flex items-center gap-1 text-xs text-emerald-600 dark:text-emerald-400">
-                <Check className="w-3.5 h-3.5" />
-                Sent
-                {waitingHours !== null && waitingHours > 0 && (
-                  <span className="inline-flex items-center gap-1 text-themed-dim">
-                    <Clock className="w-3 h-3" />
-                    waiting {waitingHours}h
-                  </span>
-                )}
-              </span>
-            ) : (
-              <span className="text-xs text-themed-dim">
-                Copies a shareable link + one-liner for the brand's chat
-              </span>
+        {/* Send-to-brand affordance — brand-sponsored posts only. An ULTRA
+            creator's own / community post has no brand to hand off to, so the
+            VA simply approves or requests changes below. */}
+        {post.isBrandSponsored && (
+          <div className="flex flex-col gap-1.5 rounded-xl surface-secondary border border-themed px-3 py-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <Button
+                variant="secondary"
+                size="sm"
+                onClick={handleSend}
+                isLoading={busy === "send"}
+                disabled={busy !== null}
+              >
+                <Send className="w-4 h-4 mr-1.5" />
+                {copied ? "Copied link!" : "Send to brand"}
+              </Button>
+              {post.vaSentToBrandAt ? (
+                <span className="inline-flex items-center gap-1 text-xs text-emerald-600 dark:text-emerald-400">
+                  <Check className="w-3.5 h-3.5" />
+                  Sent
+                  {waitingHours !== null && waitingHours > 0 && (
+                    <span className="inline-flex items-center gap-1 text-themed-dim">
+                      <Clock className="w-3 h-3" />
+                      waiting {waitingHours}h
+                    </span>
+                  )}
+                </span>
+              ) : (
+                <span className="text-xs text-themed-dim">
+                  Copies a shareable link + one-liner for the brand's chat
+                </span>
+              )}
+            </div>
+            {post.campaign?.brandContactNote?.trim() && (
+              <p className="text-xs text-themed-muted">
+                Send to: {post.campaign.brandContactNote.trim()}
+              </p>
             )}
           </div>
-          {post.campaign?.brandContactNote?.trim() && (
-            <p className="text-xs text-themed-muted">
-              Send to: {post.campaign.brandContactNote.trim()}
-            </p>
-          )}
-        </div>
+        )}
 
         {/* Decision controls */}
         {!needsChanges ? (
