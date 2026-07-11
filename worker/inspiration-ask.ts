@@ -36,6 +36,21 @@ const CLI_TIMEOUT_MS = 3 * 60 * 1000;
 const FAILED_ANSWER =
   "The research assistant ran into a problem answering this question. Please try again.";
 
+/**
+ * Disabled by owner 2026-07-11: the Claude CLI weekly subscription quota is
+ * exhausted in prod (`worker/inspiration-ask: Claude CLI failed (1): You've
+ * hit your weekly limit · resets Jul 8`, seen ×10 in the logs) and will keep
+ * recurring on every job until the quota/billing story is sorted. Gates BOTH
+ * the CLI self-install at boot (`ensureClaudeCli`) and the per-job Claude
+ * invocation below. The BullMQ Worker itself stays registered so jobs still
+ * drain off the "inspiration-ask" queue (marked completed, not failed/
+ * retried) instead of piling up unprocessed in Redis. Nothing else in the
+ * inspiration channel (scraping, trend ingest, transcription) is touched by
+ * this flag. Flip back to `false` once the CLI quota/billing story is
+ * resolved — the rest of the pipeline below is untouched and ready to go.
+ */
+const INSPIRATION_ASK_DISABLED = true;
+
 /** Ensure the `claude` CLI is on PATH — best-effort install if missing. */
 function ensureClaudeCli(): void {
   try {
@@ -115,6 +130,13 @@ const inspirationAskWorker = new Worker<InspirationAskJobData>(
       },
     },
     async (job: Job<InspirationAskJobData>) => {
+    if (INSPIRATION_ASK_DISABLED) {
+      console.log(
+        "[inspiration-ask] disabled by owner 2026-07-11 (Claude CLI quota)",
+      );
+      return;
+    }
+
     const { askQueryId, question, context } = job.data;
     console.log(`[inspiration-ask] answering query ${askQueryId}`);
 
@@ -176,7 +198,9 @@ inspirationAskWorker.on("failed", (job, err) => {
   }
 });
 
-ensureClaudeCli();
+if (!INSPIRATION_ASK_DISABLED) {
+  ensureClaudeCli();
+}
 
 console.log("[inspiration-ask] Ready — listening for inspiration-ask jobs");
 
