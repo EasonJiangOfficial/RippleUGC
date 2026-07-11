@@ -361,6 +361,20 @@ describe("PaymentsCreatorRoster — rows", () => {
       await screen.findByText(/no creators in your program yet/i),
     ).toBeInTheDocument();
   });
+
+  it("labels the cycle window in UTC with an inclusive last day, not the raw local-tz periodEnd", async () => {
+    // Real bug (owner-reported, prod-confirmed): OPEN_START/OPEN_END are UTC
+    // midnights (May 1 / Jun 1 exclusive), and the old cycleOptionLabel
+    // rendered them with date-fns `format(new Date(iso))` — local timezone,
+    // NOT UTC. This pins the fixed header copy: the inclusive last day is
+    // the UTC calendar day BEFORE the exclusive periodEnd (May 31, not Jun 1
+    // and never a local-tz-shifted Apr 30 / May 31).
+    installFetch();
+    render(<PaymentsCreatorRoster cycle={CYCLES[0]} />);
+    expect(
+      await screen.findByText(/Owed by creator for May 1 to May 31, 2026/),
+    ).toBeInTheDocument();
+  });
 });
 
 describe("PaymentsCreatorRoster — lazy windowed expansion", () => {
