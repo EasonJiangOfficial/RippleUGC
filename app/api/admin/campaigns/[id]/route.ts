@@ -39,7 +39,7 @@ import {
   MissingVaProfileError,
 } from "@/lib/ultra/va-capacity";
 import { DEFAULT_INTERVAL, type CapacityReport } from "@/lib/va/schedule";
-import { COMMUNITY_ORG_TYPE } from "@/lib/community/constants";
+import { ULTRA_MANAGED_PLAN } from "@/lib/ultra/managed";
 
 // Propagated fields whose change warrants alerting the creator (the pay lane
 // only — silent for name/color/hashtag edits).
@@ -347,12 +347,17 @@ export async function PATCH(req: NextRequest, { params }: Params) {
     const editIsMaster =
       campaign.isMaster ||
       (campaign.brandId !== null && campaign.userId === campaign.brandId);
-    // Only DISPATCH-SCHEDULABLE campaigns occupy a VA grid: the SAME predicate
-    // loadVaRosterCampaignSlots (schedule-context.ts) uses — brandId set AND
-    // brand.orgType != COMMUNITY. Editing a community/non-brand campaign can
-    // never affect any VA grid, so restricting `affected` to schedulable rows
-    // both SKIPS the guard entirely for such an edit (affected empty) and keeps
-    // community/non-brand rows out of overrideCampaigns for a schedulable one.
+    // Only DISPATCH-SCHEDULABLE campaigns occupy a VA grid: the SAME shared
+    // predicate loadVaRosterCampaignSlots (schedule-context.ts) uses — the
+    // campaign's OWNER is on the ULTRA plan (isUltraManagedPlan). Ultra is
+    // Ripple's own creator offer, so an Ultra creator's own / community / brand
+    // campaign ALL occupy the VA grid; a non-Ultra creator's campaign never does.
+    // Editing a non-Ultra creator's campaign can't affect any VA grid, so
+    // restricting `affected` to Ultra-owned rows both SKIPS the guard entirely
+    // for such an edit (affected empty) and keeps non-Ultra rows out of
+    // overrideCampaigns for a managed one. (The old brand-sponsored filter —
+    // brandId set + non-COMMUNITY brand — is retired; it undercounted an Ultra
+    // creator's own / community campaigns, which DO consume VA capacity.)
     const affectedWhere =
       editIsMaster && campaign.brandId
         ? {
@@ -363,12 +368,11 @@ export async function PATCH(req: NextRequest, { params }: Params) {
               { masterCampaignId: campaign.id },
               { masterCampaignId: null, name: campaign.name },
             ],
-            brand: { orgType: { not: COMMUNITY_ORG_TYPE } },
+            user: { plan: ULTRA_MANAGED_PLAN },
           }
         : {
             id: campaign.id,
-            brandId: { not: null },
-            brand: { orgType: { not: COMMUNITY_ORG_TYPE } },
+            user: { plan: ULTRA_MANAGED_PLAN },
           };
     const affected = await prisma.campaign.findMany({
       where: affectedWhere,

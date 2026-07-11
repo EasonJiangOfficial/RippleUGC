@@ -85,6 +85,18 @@ describe("reason block", () => {
     expect(html).not.toContain("Brand feedback");
     expect(html).not.toContain("No reason provided");
   });
+
+  it("heading is 'Brand feedback' for a brand-sponsored reject", () => {
+    const { html } = buildApprovalDecisionEmail(base({ hasBrand: true, reason: "fix it" }));
+    expect(html).toContain("Brand feedback");
+    expect(html).not.toContain("Ripple team feedback");
+  });
+
+  it("heading is 'Ripple team feedback' for a brandless (Ultra-managed) reject — never 'Brand feedback'", () => {
+    const { html } = buildApprovalDecisionEmail(base({ hasBrand: false, reason: "fix it" }));
+    expect(html).toContain("Ripple team feedback");
+    expect(html).not.toContain("Brand feedback");
+  });
 });
 
 describe("body copy", () => {

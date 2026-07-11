@@ -112,12 +112,19 @@ function detailsBlock(content: ApprovalDecisionEmailContent): string {
   return `<table style="width:100%;border-collapse:collapse;background:${EMAIL_BRAND.surface};border:1px solid ${EMAIL_BRAND.border};border-radius:8px;margin:0 0 16px;padding:0;"><tbody><tr><td style="padding:12px 16px;"><table style="width:100%;border-collapse:collapse;"><tbody>${rows.join("")}</tbody></table></td></tr></tbody></table>`;
 }
 
-/** The brand's reason, in a quoted block — or the explicit "No reason provided". */
-function reasonBlock(reason: string | null): string {
+/**
+ * The reviewer's reason, in a quoted block — or the explicit "No reason
+ * provided". The heading matches WHO reviewed: a brand-sponsored post shows
+ * "Brand feedback"; an ULTRA creator's own / community post shows "Ripple team
+ * feedback" (the VA reviewed it, not a brand) — kept in lockstep with the
+ * reviewer footnote.
+ */
+function reasonBlock(reason: string | null, hasBrand: boolean): string {
+  const heading = hasBrand ? "Brand feedback" : "Ripple team feedback";
   const inner = reason
     ? `<p style="margin:0;color:${EMAIL_BRAND.ink};font-size:14px;line-height:1.55;white-space:pre-wrap;">${esc(reason)}</p>`
     : `<p style="margin:0;color:${EMAIL_BRAND.faint};font-size:14px;line-height:1.55;font-style:italic;">No reason provided</p>`;
-  return `<div style="border-left:3px solid ${EMAIL_BRAND.danger};background:${EMAIL_BRAND.surface};padding:12px 16px;border-radius:0 8px 8px 0;margin:0 0 16px;"><p style="margin:0 0 6px;color:${EMAIL_BRAND.faint};font-size:12px;font-weight:600;letter-spacing:0.5px;text-transform:uppercase;">Brand feedback</p>${inner}</div>`;
+  return `<div style="border-left:3px solid ${EMAIL_BRAND.danger};background:${EMAIL_BRAND.surface};padding:12px 16px;border-radius:0 8px 8px 0;margin:0 0 16px;"><p style="margin:0 0 6px;color:${EMAIL_BRAND.faint};font-size:12px;font-weight:600;letter-spacing:0.5px;text-transform:uppercase;">${heading}</p>${inner}</div>`;
 }
 
 /**
@@ -161,7 +168,7 @@ export function buildApprovalDecisionEmail(
       `${emailEyebrow("RippleUGC", EMAIL_BRAND.danger)}
        ${emailHeading("Your post needs changes")}
        <p style="color:${EMAIL_BRAND.body};margin:0 0 16px;line-height:1.55;font-size:15px;">${lead}</p>
-       ${reasonBlock(content.reason)}
+       ${reasonBlock(content.reason, content.hasBrand)}
        ${detailsBlock(content)}
        ${emailButton(esc(postUrl), "View feedback in RippleUGC")}
        ${emailFootnote(reviewerFootnote(content.hasBrand))}`,
