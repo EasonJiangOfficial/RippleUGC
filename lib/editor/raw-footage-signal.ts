@@ -27,6 +27,12 @@
  *   (4) ALERTING (non-ERROR) when footage arrived but the creator has ZERO open
  *       rows AND zero live tasks — footage with nothing to attach to, staff-visible.
  *
+ * A separate {@link restampFootageReadyForCreator} covers the LATE-MINT gap: a
+ * script row dropped AFTER the cursor has already passed every RAW file would
+ * otherwise never receive the signal (the cursor-gated path above only fires on
+ * NEW files). The worker calls it on every tick whose RAW listing is non-empty,
+ * independent of the cursor — stamp+notify only, no mint, no orphan alert.
+ *
  * lib-only: imported by the worker drive-watch poll. Never imports Next.js.
  */
 import { prisma } from "@/lib/prisma";
@@ -104,28 +110,15 @@ export interface RawFootageSignalSummary {
 }
 
 /**
- * React to RAW footage arriving for one Ultra creator. See the module doc for the
- * mint → stamp → notify → orphan-alert contract. Idempotent by construction: a
- * second call for the same creator with no new footage re-mints nothing (P2002),
- * re-stamps nothing (the null-guard), and re-notifies nothing (empty stamp set).
+ * Shared stamp+notify core for BOTH the first-arrival signal and the re-stamp
+ * sweep below. Select the not-yet-stamped set FIRST (for the notify targets),
+ * then stamp with the same null-guard so the write is idempotent even under a
+ * concurrent tick, then notify once per (task, editor), deduped.
  */
-export async function signalRawFootageArrived(args: {
-  creatorUserId: string;
-  /** Count of NEW raw files that triggered this call — for the orphan alert only. */
-  newFileCount: number;
-  driveWatchFolderId?: string;
-  campaignId?: string | null;
-  now?: Date;
-}): Promise<RawFootageSignalSummary> {
-  const { creatorUserId, newFileCount } = args;
-  const now = args.now ?? new Date();
-
-  // (1) Mint AVAILABLE tasks for the creator's still-open script rows.
-  const { minted } = await mintOpenUltraRowsForCreator(creatorUserId);
-
-  // (2) Stamp footageReadyAt ONCE on every live task of this creator. Select the
-  // not-yet-stamped set FIRST (for the notify targets), then stamp with the same
-  // null-guard so the write is idempotent even under a concurrent tick.
+async function stampAndNotifyLiveTasks(
+  creatorUserId: string,
+  now: Date,
+): Promise<{ stamped: number; notified: number }> {
   const toStamp = await prisma.editTask.findMany({
     where: {
       creatorUserId,
@@ -148,7 +141,6 @@ export async function signalRawFootageArrived(args: {
     stamped = res.count;
   }
 
-  // (3) Notify the creator's editors — once per (task, editor), deduped.
   let notified = 0;
   if (toStamp.length > 0) {
     const targets = await resolveFootageNotifyTargets(creatorUserId);
@@ -167,6 +159,32 @@ export async function signalRawFootageArrived(args: {
       }
     }
   }
+
+  return { stamped, notified };
+}
+
+/**
+ * React to RAW footage arriving for one Ultra creator. See the module doc for the
+ * mint → stamp → notify → orphan-alert contract. Idempotent by construction: a
+ * second call for the same creator with no new footage re-mints nothing (P2002),
+ * re-stamps nothing (the null-guard), and re-notifies nothing (empty stamp set).
+ */
+export async function signalRawFootageArrived(args: {
+  creatorUserId: string;
+  /** Count of NEW raw files that triggered this call — for the orphan alert only. */
+  newFileCount: number;
+  driveWatchFolderId?: string;
+  campaignId?: string | null;
+  now?: Date;
+}): Promise<RawFootageSignalSummary> {
+  const { creatorUserId, newFileCount } = args;
+  const now = args.now ?? new Date();
+
+  // (1) Mint AVAILABLE tasks for the creator's still-open script rows.
+  const { minted } = await mintOpenUltraRowsForCreator(creatorUserId);
+
+  // (2)+(3) Stamp footageReadyAt ONCE on every live task, notify editors.
+  const { stamped, notified } = await stampAndNotifyLiveTasks(creatorUserId, now);
 
   // (4) Orphan: footage arrived but nothing live to attach it to. If any open row
   // existed it was minted above → a live task exists → not an orphan. So a zero
@@ -193,6 +211,44 @@ export async function signalRawFootageArrived(args: {
   }
 
   return { minted, stamped, notified, orphan };
+}
+
+export interface FootageRestampSummary {
+  /** Tasks whose footageReadyAt transitioned null→now this call. */
+  readonly stamped: number;
+  /** In-app notifications successfully created/deduped this call (task × editor). */
+  readonly notified: number;
+}
+
+/**
+ * The re-stamp sweep (Inc F1 finding): ground truth is the CURRENT RAW listing,
+ * not the cursor. A script row DROPPED AFTER footage already arrived is a gap
+ * the cursor-gated {@link signalRawFootageArrived} path can never close on its
+ * own — once the cursor advances past every file in the folder,
+ * `filterNewRawFiles` returns `[]` forever, so a task minted afterwards by the
+ * periodic sweep (footageReadyAt=null) would otherwise never get stamped even
+ * though footage physically sits in RAW.
+ *
+ * Call this whenever the worker's RAW listing is NON-EMPTY, regardless of the
+ * cursor/new-file count — it stamps + notifies only THIS creator's still-null
+ * live (AVAILABLE/CLAIMED) tasks, via the exact same null-guard + notify-dedupe
+ * as the first-arrival path, so a repeat call with nothing new to stamp is a
+ * total no-op. Deliberately narrower than {@link signalRawFootageArrived}:
+ * does NOT mint (the periodic sweep / the first-arrival path's own mint cover
+ * that) and does NOT run the orphan alert (that stays scoped to genuinely-NEW
+ * footage arrivals — this sweep runs on every non-empty tick, so re-running it
+ * would spam the alert for a creator who simply has no open row at all).
+ *
+ * Callers MUST only invoke this for an already Ultra-fenced creator/folder
+ * (the worker's rawFolderId resolution gates on isUltraCreator before this is
+ * ever reached) — this function does not re-check plan.
+ */
+export async function restampFootageReadyForCreator(args: {
+  creatorUserId: string;
+  now?: Date;
+}): Promise<FootageRestampSummary> {
+  const now = args.now ?? new Date();
+  return stampAndNotifyLiveTasks(args.creatorUserId, now);
 }
 
 /**

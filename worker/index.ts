@@ -72,6 +72,7 @@ import {
 } from "@/lib/drive/va-working-hours";
 import {
   signalRawFootageArrived,
+  restampFootageReadyForCreator,
   filterNewRawFiles,
   nextRawCursor,
   type RawDriveFileMeta,
@@ -3692,6 +3693,16 @@ function trackDriveScheduledTime(args: {
  * files with createdTime > cursor are new; the cursor advances to the listing's
  * high-water mark AFTER a successful signal (so a signal failure re-processes
  * next tick — safe, the downstream is idempotent).
+ *
+ * LATE-MINT backstop (Inc F1): the cursor gate above can go permanently empty
+ * (every file already seen) while a script row dropped AFTER footage arrived
+ * still needs the signal — its task is minted footageReadyAt=null by the
+ * periodic sweep, and the newFiles-gated path below would never fire again for
+ * it. So EVERY tick whose listing is non-empty (regardless of newFiles/cursor)
+ * also runs {@link restampFootageReadyForCreator}, which stamps+notifies only
+ * this creator's still-null live tasks (idempotent: null-guard + notify-dedupe,
+ * same as the first-arrival path) — no mint, no orphan alert. An empty listing
+ * short-circuits above this, so a tick with zero live files stamps nothing.
  */
 async function pollRawFolderForFootage(
   folder: DriveWatchFolderWithRelations,
@@ -3739,11 +3750,18 @@ async function pollRawFolderForFootage(
     .filter((f) => isVideoFile(f.name, f.mimeType))
     .map((f) => ({ id: f.id, createdTime: f.createdTime }));
 
-  if (rawFiles.length === 0) return; // empty inbox → nothing to signal or advance
+  if (rawFiles.length === 0) return; // empty inbox → nothing to signal, stamp, or advance
+
+  // Re-stamp sweep — ground truth is the CURRENT (non-empty) listing, not the
+  // cursor. Runs on EVERY tick reaching this point, independent of newFiles
+  // below, so a late-minted task (row dropped after the cursor already passed
+  // every file) still gets stamped+notified. See the function doc: no mint, no
+  // orphan alert, and re-running it once everything is stamped is a no-op.
+  await restampFootageReadyForCreator({ creatorUserId: folder.userId });
 
   const cursor = folder.rawCursorAt ? new Date(folder.rawCursorAt) : null;
   const newFiles = filterNewRawFiles(rawFiles, cursor);
-  if (newFiles.length === 0) return; // all already seen → no re-stamp, no re-notify
+  if (newFiles.length === 0) return; // all already seen → cursor unchanged, nothing else to do
 
   console.log(
     `${label} ${rawFiles.length} raw video(s), ${newFiles.length} new since cursor — signalling footage-ready`,

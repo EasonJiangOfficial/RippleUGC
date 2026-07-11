@@ -12,7 +12,15 @@ type Row = Record<string, unknown>;
 
 const store = vi.hoisted(() => ({ rows: [] as Row[] }));
 const h = vi.hoisted(() => ({
-  mintEditTask: vi.fn(async (_id: string) => ({ created: true, editTaskId: "et" })),
+  // Typed to match the real MintResult (`editTaskId: string | null`) so a
+  // mockImplementation modeling the P2002 no-op (`created: false, editTaskId:
+  // null`) type-checks — the literal-typed inference here was too narrow.
+  mintEditTask: vi.fn(
+    async (_id: string): Promise<{ created: boolean; editTaskId: string | null }> => ({
+      created: true,
+      editTaskId: "et",
+    }),
+  ),
   createNotification: vi.fn(async (_i: Row) => ({ ok: true })),
 }));
 

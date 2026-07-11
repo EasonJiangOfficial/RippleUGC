@@ -103,6 +103,7 @@ vi.mock("@/lib/editor/pool-mint", () => ({
 
 import {
   signalRawFootageArrived,
+  restampFootageReadyForCreator,
   filterNewRawFiles,
   nextRawCursor,
 } from "@/lib/editor/raw-footage-signal";
@@ -324,5 +325,99 @@ describe("signalRawFootageArrived — stamp once, notify once, orphan alert", ()
 
     expect(summary.minted).toBe(4);
     expect(h.mintOpenUltraRowsForCreator).toHaveBeenCalledWith("creator-1");
+  });
+});
+
+// ─── restampFootageReadyForCreator — the late-mint re-stamp sweep (F1 fix) ──
+//
+// A script row DROPPED AFTER footage already arrived: the cursor has already
+// passed every RAW file (filterNewRawFiles returns [] forever), so the
+// newFiles-gated signalRawFootageArrived path above never fires again for it.
+// The worker now calls this sweep on every tick whose RAW listing is
+// non-empty, independent of the cursor, so a task minted afterwards (by the
+// periodic 5-min sweep, footageReadyAt=null) still gets stamped + notified.
+
+describe("restampFootageReadyForCreator — the late-mint re-stamp sweep", () => {
+  const NOW = new Date("2026-07-11T10:00:00.000Z");
+
+  it("AC1: late-dropped row — stamps the unstamped open task and notifies its editor once, even with no new footage this tick", async () => {
+    store.editTasks.push(availableTask("et-late", "sp-late"));
+    store.editorAssignments.push({ creatorUserId: "creator-1", editorUserId: "editor-1" });
+
+    const summary = await restampFootageReadyForCreator({
+      creatorUserId: "creator-1",
+      now: NOW,
+    });
+
+    expect(summary).toEqual({ stamped: 1, notified: 1 });
+    expect(store.editTasks[0].footageReadyAt).toEqual(NOW);
+    expect(h.createNotification).toHaveBeenCalledTimes(1);
+    expect((h.createNotification.mock.calls[0][0] as Row).dedupeKey).toBe(
+      "editor-footage-ready:sp-late:editor-1",
+    );
+
+    // Narrower than signalRawFootageArrived by design: no mint, no orphan alert.
+    expect(h.mintOpenUltraRowsForCreator).not.toHaveBeenCalled();
+    expect(h.recordAlert).not.toHaveBeenCalled();
+  });
+
+  it("AC2: the SAME tick repeated re-stamps NOTHING and re-notifies NOBODY (dedupe + null-guard)", async () => {
+    store.editTasks.push(availableTask("et-late", "sp-late"));
+    store.editorAssignments.push({ creatorUserId: "creator-1", editorUserId: "editor-1" });
+
+    await restampFootageReadyForCreator({ creatorUserId: "creator-1", now: NOW });
+    const firstStamp = store.editTasks[0].footageReadyAt;
+    vi.clearAllMocks();
+
+    const LATER = new Date("2026-07-11T20:00:00.000Z");
+    const summary = await restampFootageReadyForCreator({
+      creatorUserId: "creator-1",
+      now: LATER,
+    });
+
+    expect(summary).toEqual({ stamped: 0, notified: 0 });
+    expect(prismaMock.editTask.updateMany).not.toHaveBeenCalled();
+    expect(store.editTasks[0].footageReadyAt).toEqual(firstStamp); // NOT overwritten
+    expect(h.createNotification).not.toHaveBeenCalled();
+  });
+
+  it("a creator with NO unstamped live tasks is a total no-op (nothing to stamp, nobody to notify)", async () => {
+    store.editTasks.push({ ...availableTask("et-1", "sp-1"), footageReadyAt: NOW });
+
+    const summary = await restampFootageReadyForCreator({
+      creatorUserId: "creator-1",
+      now: new Date("2026-07-11T11:00:00.000Z"),
+    });
+
+    expect(summary).toEqual({ stamped: 0, notified: 0 });
+    expect(h.createNotification).not.toHaveBeenCalled();
+  });
+
+  it("never stamps DONE / SUBMITTED / VOID tasks — only AVAILABLE / CLAIMED", async () => {
+    store.editTasks.push(
+      { id: "et-done", scheduledPostId: "sp-done", creatorUserId: "creator-1", status: "DONE", footageReadyAt: null },
+      { id: "et-void", scheduledPostId: "sp-void", creatorUserId: "creator-1", status: "VOID", footageReadyAt: null },
+    );
+
+    const summary = await restampFootageReadyForCreator({
+      creatorUserId: "creator-1",
+      now: NOW,
+    });
+
+    expect(summary).toEqual({ stamped: 0, notified: 0 });
+    for (const t of store.editTasks) expect(t.footageReadyAt).toBeNull();
+  });
+
+  it("scopes to the given creatorUserId only — a different creator's unstamped task is untouched", async () => {
+    store.editTasks.push(
+      availableTask("et-mine", "sp-mine"),
+      { ...availableTask("et-other", "sp-other"), creatorUserId: "creator-2" },
+    );
+    store.editorAssignments.push({ creatorUserId: "creator-1", editorUserId: "editor-1" });
+
+    await restampFootageReadyForCreator({ creatorUserId: "creator-1", now: NOW });
+
+    expect(store.editTasks.find((t) => t.id === "et-mine")!.footageReadyAt).toEqual(NOW);
+    expect(store.editTasks.find((t) => t.id === "et-other")!.footageReadyAt).toBeNull();
   });
 });
