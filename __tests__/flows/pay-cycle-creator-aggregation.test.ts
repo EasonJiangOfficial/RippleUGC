@@ -258,6 +258,12 @@ vi.mock("@/lib/prisma", () => {
     creatorPayoutInfo: {
       findUnique: vi.fn(async () => null),
     },
+    // Manual pay-cycle create now runs its overlap RE-CHECK + create inside a
+    // boundary-lock transaction. Pass this same in-memory client through as the
+    // tx so the create still lands in the store (self-ref, resolved lazily at
+    // call time). There is no $executeRaw here, so the best-effort advisory lock
+    // no-ops; the in-tx payCycle.findFirst re-check (returns null) is what runs.
+    $transaction: async (fn: any) => fn(prisma),
   };
   return { prisma };
 });

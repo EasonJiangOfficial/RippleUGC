@@ -97,9 +97,18 @@ const mockPrisma = vi.hoisted(() => {
     payment: {
       count: vi.fn(async ({ where }: { where: Row }) => {
         store.callOrder.push("settled-count");
-        const statuses = (where.status as Row).in as string[];
+        // The gate now counts ANY Payment for the next cycle (no status filter).
+        // Stay tolerant of a status filter too, so an accidental narrowing in the
+        // route would be caught by the PENDING-payment test rather than a mock
+        // crash masking it.
+        const statusFilter = (where.status as Row | undefined)?.in as
+          | string[]
+          | undefined;
         return store.payments.filter(
-          (p) => p.payCycleId === where.payCycleId && statuses.includes(p.status as string),
+          (p) =>
+            p.payCycleId === where.payCycleId &&
+            (statusFilter === undefined ||
+              statusFilter.includes(p.status as string)),
         ).length;
       }),
     },
@@ -116,8 +125,13 @@ const mockPrisma = vi.hoisted(() => {
         return ids.map((id) => ({ id, name: `Name ${id}` }));
       }),
     },
-    // Interactive transaction with SNAPSHOT + ROLLBACK on throw.
-    $transaction: vi.fn(async (fn: (tx: unknown) => Promise<unknown>) => {
+    // Interactive transaction with SNAPSHOT + ROLLBACK on throw. The 2nd param
+    // (Prisma tx options: { timeout, maxWait }) is accepted so tests can assert
+    // it was passed, though this in-memory tx ignores it.
+    $transaction: vi.fn(async (
+      fn: (tx: unknown) => Promise<unknown>,
+      _opts?: unknown,
+    ) => {
       const snapCycles = store.cycles.map((r) => ({ ...r }));
       const snapSnaps = store.snapshots.map((r) => ({ ...r }));
       const snapPays = store.payments.map((r) => ({ ...r }));
@@ -315,14 +329,37 @@ describe("mid-cycle + legacy API compat (tests 4, 5)", () => {
 });
 
 describe("next-cycle rules (tests 6, 7, 8)", () => {
-  it("CLOSED next with a $0 entry and ZERO settled payments: allowed, boundaries moved, entries recomputed in-tx", async () => {
+  it("CLOSED next with NO Payment rows (real 're-slice an empty closed cycle' case): allowed, boundaries moved, entries recomputed in-tx", async () => {
     store.cycles.push(targetRow(), nextRow({ status: "CLOSED" }));
-    // A $0 entry / no SENT|CONFIRMED payment on the next cycle.
+    // A cycle closed while $0-owed mints NO Payment rows (closePayCycle skips
+    // $0 entries) — the ONE case where moving its start is safe. Assert there
+    // genuinely are zero payments, then that the boundary still moves.
+    expect(store.payments).toHaveLength(0);
     const res = await POST(req({ includeThroughCapture: true }), params());
     expect(res.status).toBe(200);
     expect((next().periodStart as Date).getTime()).toBe(CAPTURE.getTime());
     // Derived entries recomputed inside the tx to reflect the new window.
     expect(store.recomputeCalls).toEqual([NEXT_ID]);
+  });
+
+  it("next has a PENDING (materialized-but-unpaid) payment: 409 and ZERO writes (sequential-overpay guard)", async () => {
+    // The path the OLD SENT/CONFIRMED-only gate MISSED: closePayCycle MATERIALIZES
+    // a PENDING Payment from the next cycle's current window. Moving its start now
+    // would leave that PENDING amount computed from the wider pre-move window — a
+    // sequential overpay (close(next) -> capture(current) -> pay(next)). Any
+    // Payment row, including a PENDING one, must refuse the move.
+    store.cycles.push(targetRow(), nextRow({ status: "CLOSED" }));
+    store.payments.push({ payCycleId: NEXT_ID, status: "PENDING" });
+
+    const res = await POST(req({ includeThroughCapture: true }), params());
+    expect(res.status).toBe(409);
+    const body = await res.json();
+    expect(body.error).toMatch(/payments prepared/i);
+    // Nothing moved, nothing recomputed, no snapshot.
+    expect((target().periodEnd as Date).getTime()).toBe(PAYDAY.getTime());
+    expect((next().periodStart as Date).getTime()).toBe(PAYDAY.getTime());
+    expect(store.snapshots).toHaveLength(0);
+    expect(store.recomputeCalls).toEqual([]);
   });
 
   it("next has a SENT payment: 409 and ZERO writes (no snapshot, no boundary change, no recompute)", async () => {
@@ -583,6 +620,23 @@ describe("advisory lock ordering (concurrency C1/C2/C3)", () => {
     expect(lockAt).toBeLessThan(store.callOrder.indexOf("findFirst-next"));
     expect(lockAt).toBeLessThan(store.callOrder.indexOf("later-count"));
     expect(lockAt).toBeLessThan(store.callOrder.indexOf("settled-count"));
+  });
+});
+
+describe("capture transaction options (HARDENING 4 — big-roster timeout)", () => {
+  it("runs the capture $transaction with explicit timeout/maxWait so a large roster can't abort on the 5s interactive-tx default", async () => {
+    store.cycles.push(targetRow(), nextRow());
+    const res = await POST(req({ includeThroughCapture: true }), params());
+    expect(res.status).toBe(200);
+
+    // The tx holds the boundary lock across calculatePayCycleEntries (reads every
+    // post + upserts a row per creator); the default 5s ceiling would abort a big
+    // roster mid-capture. Assert the explicit options are passed as the 2nd arg.
+    expect(mockPrisma.$transaction).toHaveBeenCalledTimes(1);
+    expect(mockPrisma.$transaction.mock.calls[0][1]).toEqual({
+      timeout: 30_000,
+      maxWait: 5_000,
+    });
   });
 });
 

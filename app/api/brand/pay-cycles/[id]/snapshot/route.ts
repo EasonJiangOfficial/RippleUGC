@@ -35,10 +35,13 @@ import { toNum } from "@/lib/money";
  * Both boundaries move to the SAME instant, so the [gte, lt) fence-post contract
  * (lib/pay-cycle-service calculatePayCycleEntries) is preserved: a post at
  * exactly captureTime is EXCLUDED from this cycle (lt) and counted by the next
- * (gte) — never double-counted, never dropped. The next cycle is blocked ONLY by
- * a REAL settled payment (SENT/CONFIRMED); a CLOSED next with none is allowed and
- * its derived PayCycleEntry rows are recomputed IN THE SAME TX (invariant:
- * entries always reflect the row's current window).
+ * (gte) — never double-counted, never dropped. The next cycle is blocked when it
+ * carries ANY Payment row (any status): closePayCycle mints a PENDING payment per
+ * owed creator from the next cycle's CURRENT window, and moving its start would
+ * leave that payment computed from the wider pre-move window — a sequential
+ * overpay. A next with NO payments (e.g. closed while $0-owed) is allowed and its
+ * derived PayCycleEntry rows are recomputed IN THE SAME TX (invariant: entries
+ * always reflect the row's current window).
  *
  * Absent/false `includeThroughCapture`, or mid-cycle (now < periodEnd), keeps the
  * legacy behavior byte-for-byte (window = the cycle row, no boundary moves) — so
@@ -280,20 +283,25 @@ export async function POST(
         }
 
         if (next) {
-          // Blocked ONLY by a REAL settled payment (money already left). A
-          // CLOSED next with a $0 entry and no settled payment is fine — nobody
-          // was paid, so re-slicing its window pays no one differently. Read
-          // under the lock so a concurrent settle can't slip in after (C3).
-          const settled = await tx.payment.count({
-            where: {
-              payCycleId: next.id,
-              status: { in: ["SENT", "CONFIRMED"] },
-            },
+          // Blocked when the next cycle has ANY Payment row (any status), not
+          // just a settled one. `closePayCycle` MATERIALIZES a PENDING Payment
+          // per owed creator from the next cycle's window AT CLOSE (it skips
+          // only $0-owed entries — pay-cycle-service.ts:526). Moving
+          // next.periodStart forward here recomputes its PayCycleEntry rows but
+          // NOT those already-minted Payment amounts, so a still-PENDING payment
+          // computed from the PRE-move (wider) window would later be paid ON TOP
+          // of what the shrunk window now owes — a sequential OVERPAY, no race
+          // needed: close(next) -> capture(current) -> pay(next). Refuse if next
+          // carries any Payment; a next mistakenly closed while $0-owed mints
+          // none, so the real "re-slice an empty closed cycle" case still works.
+          // Read under the lock so a concurrent settle/close can't slip in (C3).
+          const prepared = await tx.payment.count({
+            where: { payCycleId: next.id },
           });
-          if (settled > 0) {
+          if (prepared > 0) {
             throw new CaptureError(
               409,
-              "The next pay cycle already has a creator who has been paid, so this cycle's end date can't be moved. Close and pay this cycle as-is, or snapshot without extending.",
+              "The next pay cycle already has payments prepared from its current window — pay or void them, or re-close that cycle, before extending this one into it.",
             );
           }
 
@@ -326,6 +334,15 @@ export async function POST(
 
       // Create the immutable snapshot LAST so any failure above discards it too.
       return tx.payCycleViewSnapshot.create(snapshotCreateArgs);
+    }, {
+      // This tx holds the campaign boundary lock across calculatePayCycleEntries
+      // (which reads every post + upserts a row per creator). On a large roster
+      // that can exceed Prisma's default 5s interactive-tx timeout and abort a
+      // legitimate capture. Give it 30s of run time and up to 5s to acquire a
+      // connection from the pool. Serialization is unaffected — the advisory
+      // lock still forces one boundary writer per campaign at a time.
+      timeout: 30_000,
+      maxWait: 5_000,
     });
 
     return NextResponse.json({

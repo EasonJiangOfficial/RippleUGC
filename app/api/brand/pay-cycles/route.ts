@@ -13,8 +13,19 @@ import {
   CUSTOM_CYCLE_MAX_DAYS,
   customCycleTooLong,
 } from "@/lib/pay-cycle-dates";
+import { acquirePayCycleBoundaryLock } from "@/lib/pay-cycle-boundary-lock";
 import { toNum } from "@/lib/money";
 import { blockIfCommunityOrg } from "@/lib/community";
+
+/** In-tx signal that an OPEN cycle overlapping the requested window already
+ *  exists (re-checked under the boundary lock). Thrown inside the create
+ *  transaction so the whole thing rolls back, then mapped to a 409 outside. */
+class OverlapError extends Error {
+  constructor() {
+    super("An overlapping open pay cycle exists");
+    this.name = "OverlapError";
+  }
+}
 // Status mapping shared with GET /api/brand/pay-cycles/[id]/roster — the
 // cycle list and the payments-page creator roster must agree on "paid".
 import { toPayoutStatus } from "@/lib/payout-status";
@@ -300,6 +311,11 @@ export async function POST(req: NextRequest) {
   // Existing invariant, applied to every frequency including CUSTOM: a new
   // cycle must not overlap an OPEN cycle of the same campaign. Overlap with
   // CLOSED/PAID cycles is (and stays) allowed.
+  //
+  // Fast-path pre-check (UNLOCKED, not authoritative): reject the common case
+  // cheaply before opening a transaction. A concurrent capture-extend or
+  // auto-create could move/mint an OPEN cycle into our window between here and
+  // the write, so the real guard is the in-tx re-check under the boundary lock.
   const overlapping = await prisma.payCycle.findFirst({
     where: {
       campaignId,
@@ -313,17 +329,46 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "An overlapping open pay cycle exists" }, { status: 409 });
   }
 
-  const payCycle = await createPayCycle({
-    campaignId,
-    brandId,
-    frequency,
-    periodStart,
-    periodEnd,
-  });
+  // Authoritative create: take the SAME campaign boundary lock every other
+  // boundary writer uses (capture-extend, auto-create, the payout settle
+  // claim), RE-RUN the overlap check under it, and create in ONE atomic step.
+  // Without this, two manual creates — or a manual create racing a
+  // capture-extend that just moved a boundary into this window — both pass the
+  // unlocked pre-check and mint overlapping OPEN cycles for the same campaign,
+  // so a post in the overlap is counted (and paid) by both.
+  try {
+    const payCycle = await prisma.$transaction(async (tx) => {
+      await acquirePayCycleBoundaryLock(tx, campaignId);
 
-  // A freshly created cycle has no entries and no payments yet — pass an empty
-  // status map so totalOwed serializes to 0.
-  return NextResponse.json(serializePayCycle(payCycle, new Map()), {
-    status: 201,
-  });
+      const conflict = await tx.payCycle.findFirst({
+        where: {
+          campaignId,
+          status: "OPEN",
+          periodStart: { lte: periodEnd },
+          periodEnd: { gte: periodStart },
+        },
+        select: { id: true },
+      });
+      if (conflict) throw new OverlapError();
+
+      return createPayCycle(
+        { campaignId, brandId, frequency, periodStart, periodEnd },
+        tx,
+      );
+    });
+
+    // A freshly created cycle has no entries and no payments yet — pass an empty
+    // status map so totalOwed serializes to 0.
+    return NextResponse.json(serializePayCycle(payCycle, new Map()), {
+      status: 201,
+    });
+  } catch (err) {
+    if (err instanceof OverlapError) {
+      return NextResponse.json(
+        { error: "An overlapping open pay cycle exists" },
+        { status: 409 },
+      );
+    }
+    throw err;
+  }
 }

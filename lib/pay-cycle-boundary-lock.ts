@@ -32,11 +32,33 @@ export function payCycleBoundaryLockKey(campaignId: string): string {
   return `pay-cycle-boundary:${campaignId}`;
 }
 
+// Keys we've already warned about being skipped, so a mock-heavy test run (or a
+// misconfigured client) doesn't flood the logs. The signal — "the boundary lock
+// was SKIPPED for this campaign" — only needs saying once per key per process.
+const warnedSkippedKeys = new Set<string>();
+
 export async function acquirePayCycleBoundaryLock(
   tx: Prisma.TransactionClient,
   campaignId: string,
 ): Promise<void> {
-  if (typeof (tx as { $executeRaw?: unknown }).$executeRaw !== "function") return;
+  if (typeof (tx as { $executeRaw?: unknown }).$executeRaw !== "function") {
+    // Best-effort by design (see the doc comment): a `tx` without `$executeRaw`
+    // (the lighter unit-test mocks) can't take the advisory lock, so we skip it.
+    // But on real Postgres this lock is the PRIMARY double-pay guard — a genuine
+    // client that somehow lacks `$executeRaw` would run every boundary move
+    // unserialized and silently. Warn once per key so that never passes unseen,
+    // while keeping the skip (unit mocks depend on it).
+    const key = payCycleBoundaryLockKey(campaignId);
+    if (!warnedSkippedKeys.has(key)) {
+      warnedSkippedKeys.add(key);
+      console.warn(
+        `[pay-cycle-boundary-lock] advisory lock SKIPPED for ${key}: tx has no $executeRaw. ` +
+          `On real Postgres this is the primary guard against pay-cycle double-pays; ` +
+          `only unit-test mocks should ever reach this path.`,
+      );
+    }
+    return;
+  }
   await tx.$executeRaw(
     Prisma.sql`SELECT pg_advisory_xact_lock(hashtextextended(${payCycleBoundaryLockKey(
       campaignId,
