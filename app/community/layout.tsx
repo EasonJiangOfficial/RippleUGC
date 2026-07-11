@@ -17,12 +17,24 @@
  * client-side defense in depth. API routes re-verify membership + `orgType`
  * server-side via `requireCommunityLeader()` (the token may be stale). See
  * docs/plans/community-feature.md.
+ *
+ * Resilience: an admin acting-as a community carries no community claims and
+ * is admitted SOLELY on a CONFIRMED impersonating status. When that check is
+ * UNKNOWN (cold serverless start / transient latency) the guard must NOT blank
+ * the surface and redirect — it shows a determinate "Verifying access…" screen
+ * while unresolved and a Retry card on a terminal error. A redirect fires ONLY
+ * on a CONFIRMED not-impersonating result for a session lacking community
+ * access. (The old `return null` + redirect on an exhausted check was the
+ * brand/community blank-page bug.)
  */
 import { useEffect } from "react";
 import { useSession } from "next-auth/react";
 import { usePathname, useRouter } from "next/navigation";
-import { Spinner } from "@/components/ui/Spinner";
 import { BrandThemeInjector } from "@/components/brand/BrandThemeInjector";
+import {
+  AccessCheckFailedCard,
+  VerifyingAccessScreen,
+} from "@/components/access/ImpersonationGuardStates";
 import { useAdminImpersonationStatus } from "@/lib/admin/use-admin-impersonation";
 import {
   sessionHasCommunityAccess,
@@ -44,13 +56,12 @@ export default function CommunityLayout({
   // null, making the branded community login page unreachable). Bugbot #211.
   const isPublicRoute = pathname === "/community/login";
 
-  // Admin "Log in as": the admin's OWN session carries no community claims,
-  // so this client guard would bounce them off /community/* while acting as a
-  // community. While a live act-as session is in effect, admit — the server
-  // guards (requireCommunityLeader) authorize the TARGET on every API call,
-  // so this gate stays UX-only defense in depth.
-  const { impersonating: adminActingAs, loading: adminActAsLoading } =
+  const { status: adminActAs, retry: retryAdminActAs } =
     useAdminImpersonationStatus();
+
+  const user = session?.user as WorkspaceSessionUser | undefined;
+  const hasCommunityAccess = sessionHasCommunityAccess(user);
+  const confirmedImpersonating = adminActAs === "impersonating";
 
   useEffect(() => {
     if (isPublicRoute) return;
@@ -58,42 +69,56 @@ export default function CommunityLayout({
       router.push("/login");
       return;
     }
-    if (adminActAsLoading || adminActingAs) return;
-    if (status === "authenticated") {
-      const user = session?.user as WorkspaceSessionUser | undefined;
-      if (!sessionHasCommunityAccess(user)) {
-        router.push("/dashboard");
-      }
-    }
-  }, [status, session, router, isPublicRoute, adminActingAs, adminActAsLoading]);
+    if (status !== "authenticated") return;
+
+    // Session-carried access needs no act-as check.
+    if (hasCommunityAccess) return;
+
+    // Redirect ONLY on a CONFIRMED not-impersonating result. "loading" and
+    // terminal "error" leave the act-as state UNKNOWN — bouncing there is the
+    // blank-redirect bug, so we wait / show a card instead.
+    if (adminActAs !== "not-impersonating") return;
+
+    router.push("/dashboard");
+  }, [
+    status,
+    session,
+    router,
+    isPublicRoute,
+    hasCommunityAccess,
+    adminActAs,
+    user,
+  ]);
 
   if (isPublicRoute) {
     return <>{children}</>;
   }
 
+  // Access confirmed — render the workspace.
   if (
-    status === "loading" ||
-    (status === "authenticated" && adminActAsLoading)
+    status === "authenticated" &&
+    (hasCommunityAccess || confirmedImpersonating)
   ) {
     return (
-      <div className="flex min-h-screen items-center justify-center">
-        <Spinner size="lg" />
-      </div>
+      <>
+        <BrandThemeInjector workspace="community" />
+        {children}
+      </>
     );
   }
 
-  const user = session?.user as WorkspaceSessionUser | undefined;
+  // Terminal act-as error for an admin mid-check (no session-carried access):
+  // show a Retry card instead of blanking. NO redirect.
   if (
-    status === "unauthenticated" ||
-    (!sessionHasCommunityAccess(user) && !adminActingAs)
+    status === "authenticated" &&
+    !hasCommunityAccess &&
+    adminActAs === "error"
   ) {
-    return null;
+    return <AccessCheckFailedCard onRetry={retryAdminActAs} />;
   }
 
-  return (
-    <>
-      <BrandThemeInjector workspace="community" />
-      {children}
-    </>
-  );
+  // Everything still-deciding — session loading, act-as check loading, an
+  // unauthenticated redirect in flight, or a confirmed-not-impersonating
+  // bounce in flight — shows a determinate wait screen, NEVER a blank null.
+  return <VerifyingAccessScreen />;
 }
