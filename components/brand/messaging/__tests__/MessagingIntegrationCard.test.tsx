@@ -8,9 +8,24 @@
  *     (same state OAuth lands in — the channel mapping section appears)
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { render, screen, fireEvent, waitFor } from "@testing-library/react";
+import {
+  configure,
+  render,
+  screen,
+  fireEvent,
+  waitFor,
+} from "@testing-library/react";
 import { MessagingIntegrationCard } from "@/components/brand/messaging/MessagingIntegrationCard";
 import { ToastProvider } from "@/lib/toast-context";
+
+// The "flips to Connected" case is a genuinely multi-hop async chain: a POST
+// save, then a reload that fires 3 GETs via Promise.all, then a re-render.
+// All on real timers with mocked-but-still-async promises. Under full-suite
+// parallel CPU contention the default 1000ms asyncUtilTimeout can starve
+// before that chain settles even though nothing is actually broken (the
+// sibling flake to AlertsPageClient's — same shape, same fix: give the wait
+// real headroom, file-scoped, without touching what's asserted).
+configure({ asyncUtilTimeout: 5000 });
 
 // Cache the passthrough per tag — an uncached Proxy mock remounts subtrees on
 // every render (see framer-motion mock remounts note).
