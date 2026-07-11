@@ -26,11 +26,19 @@ import { ALERT_SOURCES } from "@/lib/alerts/registry";
  * (RapidAPI is the primary; yt-dlp is the safety net when RapidAPI is
  * unavailable or returns nothing usable).
  *
+ * PINNED per owner decision 2026-07-11 (see worker/scrape.ts for the full
+ * rationale + trade-off note — same YT_DLP_VERSION, kept in sync manually).
+ * This install is install-if-absent only (no daily self-update), so pinning
+ * here is just the version constant below — nothing else changes.
+ *
  * Mirrors the install pattern from worker/scrape.ts: idempotent — if yt-dlp
- * is already present (Dockerfile install, dev env, etc.) this is a no-op.
- * Failure is non-fatal — example-video jobs continue to work via RapidAPI;
- * only the fallback path is degraded.
+ * is already present (dev env, etc.) this is a no-op. Failure is non-fatal —
+ * example-video jobs continue to work via RapidAPI; only the fallback path
+ * is degraded.
  */
+const YT_DLP_VERSION = "2026.07.04"; // latest stable as of 2026-07-11 — https://github.com/yt-dlp/yt-dlp/releases/tag/2026.07.04
+const YT_DLP_URL = `https://github.com/yt-dlp/yt-dlp/releases/download/${YT_DLP_VERSION}/yt-dlp`;
+
 function ensureYtDlpInstalled(): void {
   try {
     execSync("which yt-dlp", { stdio: "ignore" });
@@ -39,21 +47,25 @@ function ensureYtDlpInstalled(): void {
   } catch {
     // Not on PATH — try to install.
   }
-  console.log("[example-video] Installing yt-dlp...");
+  console.log(`[example-video] Installing yt-dlp ${YT_DLP_VERSION}...`);
   try {
     execSync(
-      "curl --fail --location --max-time 30 https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp -o /usr/local/bin/yt-dlp && chmod +x /usr/local/bin/yt-dlp",
+      `curl --fail --location --max-time 30 ${YT_DLP_URL} -o /usr/local/bin/yt-dlp && chmod +x /usr/local/bin/yt-dlp`,
       { stdio: "inherit" },
     );
-    console.log("[example-video] yt-dlp installed to /usr/local/bin ✓");
+    console.log(
+      `[example-video] yt-dlp ${YT_DLP_VERSION} installed to /usr/local/bin ✓`,
+    );
   } catch {
     try {
       execSync(
-        "curl --fail --location --max-time 30 https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp -o /tmp/yt-dlp && chmod +x /tmp/yt-dlp",
+        `curl --fail --location --max-time 30 ${YT_DLP_URL} -o /tmp/yt-dlp && chmod +x /tmp/yt-dlp`,
         { stdio: "inherit" },
       );
       process.env.PATH = `/tmp:${process.env.PATH}`;
-      console.log("[example-video] yt-dlp installed to /tmp ✓");
+      console.log(
+        `[example-video] yt-dlp ${YT_DLP_VERSION} installed to /tmp ✓`,
+      );
     } catch {
       console.warn(
         "[example-video] Could not install yt-dlp — fallback metadata path disabled, relying on RapidAPI",

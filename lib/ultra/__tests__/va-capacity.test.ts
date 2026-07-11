@@ -179,3 +179,49 @@ describe("checkVaCapacity — requireProfile (mutating callers)", () => {
     expect(report.usableMinutes).toBe(120);
   });
 });
+
+describe("checkVaCapacity — the shift is PER-VA, not system-wide", () => {
+  // The "not system wide" core: two VAs with the SAME roster but DIFFERENT shifts
+  // must produce DIFFERENT capacity verdicts. If a consumer read a shared/global
+  // shift instead of each VA's own VaProfile.workingHours, both would return the
+  // same usableMinutes and this test would fail (mutation-smoke target).
+  it("two VAs, identical roster, different shifts → different verdicts", async () => {
+    // Identical roster for BOTH VAs: one creator, one campaign at 4 videos/day.
+    // 4 × VA_MIN_GAP(15) = 60 required minutes.
+    p.vaAssignmentFindMany.mockResolvedValue([{ creatorUserId: "c1" }]);
+    p.campaignFindMany.mockResolvedValue([campaign("camp_a", "c1", 4)]);
+    // The ONLY difference is each VA's own shift, read per-VA by vaUserId.
+    p.vaProfileFindUnique.mockImplementation(
+      (args: { where: { vaUserId: string } }) =>
+        Promise.resolve(
+          args.where.vaUserId === "va_tight"
+            ? { timezone: "America/Los_Angeles", workingHours: { start: "09:00", end: "09:30" } } // 30 usable
+            : { timezone: "America/Los_Angeles", workingHours: { start: "09:00", end: "17:00" } }, // 480 usable
+        ),
+    );
+
+    const tight = await checkVaCapacity("va_tight");
+    const roomy = await checkVaCapacity("va_roomy");
+
+    // Same roster (60 required), but the per-VA shift flips the verdict.
+    expect(tight.usableMinutes).toBe(30);
+    expect(tight.requiredMinutes).toBe(60);
+    expect(tight.timeFeasible).toBe(false);
+    expect(tight.ok).toBe(false);
+
+    expect(roomy.usableMinutes).toBe(480);
+    expect(roomy.requiredMinutes).toBe(60);
+    expect(roomy.timeFeasible).toBe(true);
+    expect(roomy.ok).toBe(true);
+
+    // The read was scoped to each VA's own row (not a shared constant).
+    expect(p.vaProfileFindUnique).toHaveBeenCalledWith({
+      where: { vaUserId: "va_tight" },
+      select: { timezone: true, workingHours: true },
+    });
+    expect(p.vaProfileFindUnique).toHaveBeenCalledWith({
+      where: { vaUserId: "va_roomy" },
+      select: { timezone: true, workingHours: true },
+    });
+  });
+});
