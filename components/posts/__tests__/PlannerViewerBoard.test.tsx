@@ -185,3 +185,48 @@ describe("PlannerViewerBoard — VA", () => {
     expect(screen.queryByText(/leaktag/i)).toBeNull();
   });
 });
+
+// ── Durable revision note (owner directive 2026-07-10) — non-Ultra gap fix ──
+describe("PlannerViewerBoard — latestRevisionNote (EDITOR only)", () => {
+  function payloadWithNote(latestRevisionNote: string | null | undefined) {
+    const payload = plannerPayload(null);
+    return {
+      ...payload,
+      posts: [{ ...payload.posts[0], latestRevisionNote }],
+    };
+  }
+
+  it("EDITOR sees the 'Changes requested' note when the post carries one", async () => {
+    mockFetchOnceWith(payloadWithNote("Tighten the hook"));
+    render(<PlannerViewerBoard dataEndpoint="/api/editor/planner" viewerRole="EDITOR" />);
+
+    const note = await screen.findByTestId("viewer-revision-note");
+    expect(note).toHaveTextContent("Changes requested:");
+    expect(note).toHaveTextContent("Tighten the hook");
+  });
+
+  it("EDITOR sees NOTHING when latestRevisionNote is null (never renders an empty box)", async () => {
+    mockFetchOnceWith(payloadWithNote(null));
+    render(<PlannerViewerBoard dataEndpoint="/api/editor/planner" viewerRole="EDITOR" />);
+
+    await screen.findByTestId("viewer-caption");
+    expect(screen.queryByTestId("viewer-revision-note")).toBeNull();
+  });
+
+  it("EDITOR sees NOTHING when latestRevisionNote is undefined (field absent — VA/creator posts never carry it)", async () => {
+    mockFetchOnceWith(plannerPayload(null)); // no latestRevisionNote key at all
+    render(<PlannerViewerBoard dataEndpoint="/api/editor/planner" viewerRole="EDITOR" />);
+
+    await screen.findByTestId("viewer-caption");
+    expect(screen.queryByTestId("viewer-revision-note")).toBeNull();
+  });
+
+  it("VA NEVER renders the revision note even if the payload carried one (defense in depth — role-gated)", async () => {
+    mockFetchOnceWith(payloadWithNote("Should never show for a VA"));
+    render(<PlannerViewerBoard dataEndpoint="/api/va/planner" viewerRole="VA" />);
+
+    await screen.findByTestId("viewer-caption");
+    expect(screen.queryByTestId("viewer-revision-note")).toBeNull();
+    expect(screen.queryByText("Should never show for a VA")).toBeNull();
+  });
+});

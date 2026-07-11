@@ -48,6 +48,12 @@ export interface ScopedApprovalPost {
    * Drive READY re-import path, so only it may safely drop its video.
    */
   readonly ultraScriptDroppedAt: Date | null;
+  /**
+   * Denormalized Campaign.brandId (owner directive 2026-07-10: revision
+   * iterations per brand). Null when the post has no campaign, or the
+   * campaign has no sponsoring brand.
+   */
+  readonly campaignBrandId: string | null;
 }
 
 export type BrandDecisionResult =
@@ -90,10 +96,16 @@ export async function loadScopedApprovalPost(
       script: true,
       scheduledAt: true,
       ultraScriptDroppedAt: true,
+      campaign: { select: { brandId: true } },
     },
   });
   if (!post) return null;
-  return { ...post, creativePhase: post.creativePhase as string };
+  const { campaign, ...rest } = post;
+  return {
+    ...rest,
+    creativePhase: rest.creativePhase as string,
+    campaignBrandId: campaign?.brandId ?? null,
+  };
 }
 
 /**
@@ -141,12 +153,14 @@ export async function stampBrandApproved(
 /**
  * NEEDS_CHANGES → REQUEST_REVISION back to the editor. Atomically releases the
  * approval hold (guarded on PENDING_APPROVAL + scope), applies the footage
- * REQUEST_REVISION patch + vaDecidedAt, then fires best-effort editor notify +
- * reminder-job cancellation.
+ * REQUEST_REVISION patch + vaDecidedAt, re-opens the pool task, AND records a
+ * durable PostRevisionEvent (source VA_BRAND) — ALL in the same transaction —
+ * then fires best-effort editor notify + reminder-job cancellation.
  */
 export async function requestBrandRevision(
   post: ScopedApprovalPost,
   creatorIds: readonly string[],
+  vaUserId: string,
   note?: string,
 ): Promise<BrandDecisionResult> {
   const plan = planFootageTransition(
@@ -242,6 +256,23 @@ export async function requestBrandRevision(
         plan.patch.editRevisionCount ?? post.editRevisionCount + 1,
         tx,
       );
+
+      // Durable "iterations per brand" ledger (owner directive 2026-07-10):
+      // ONE event per revision request, written in the SAME transaction as the
+      // guarded post write above — a crash between the two can never orphan
+      // the editRevisionCount bump without its event, or vice versa. brandId is
+      // the denormalized Campaign.brandId resolved at load time (null for a
+      // non-brand post — the "by creator" admin rollup still includes it; the
+      // "by brand" rollup excludes it).
+      await tx.postRevisionEvent.create({
+        data: {
+          scheduledPostId: post.id,
+          source: "VA_BRAND",
+          note: note?.trim() || null,
+          requestedByUserId: vaUserId,
+          brandId: post.campaignBrandId,
+        },
+      });
     });
   } catch {
     // Either the guarded write missed (RevisionConflict) OR the re-open threw:

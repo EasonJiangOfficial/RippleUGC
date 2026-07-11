@@ -78,7 +78,7 @@ export async function POST(
   // check below — double-gating here would mask its specific error text. Thread
   // the (already trimmed, ≤1000) VA note through to the editor notification.
   if (parsed.action === "NEEDS_CHANGES") {
-    const res = await requestBrandRevision(post, creatorIds, parsed.note);
+    const res = await requestBrandRevision(post, creatorIds, vaUserId, parsed.note);
     if (!res.ok) {
       return NextResponse.json({ error: res.message }, { status: res.status });
     }
