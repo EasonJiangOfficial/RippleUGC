@@ -503,6 +503,8 @@ async function maybePrepareStripeConnectPayouts(payCycleId: string): Promise<voi
 export async function closePayCycle(
   payCycleId: string,
 ): Promise<ClosedPayCycle> {
+  // Read once OUTSIDE the tx for the campaign id we lock on and a fast-fail
+  // guard. The authoritative status re-check happens under the lock below.
   const payCycle = await prisma.payCycle.findUnique({
     where: { id: payCycleId },
   });
@@ -510,108 +512,126 @@ export async function closePayCycle(
   if (!payCycle) throw new Error("Pay cycle not found");
   if (payCycle.status !== "OPEN") throw new Error("Pay cycle is not open");
 
-  await calculatePayCycleEntries(payCycleId);
+  const closed = await prisma.$transaction(
+    async (tx) => {
+      // Serialize every money-minting step of this close against a concurrent
+      // capture-extend / auto-create / settle on the SAME campaign: take the
+      // boundary lock FIRST, so calculatePayCycleEntries + the Payment writes
+      // below run against a window no peer can move until this commits. Without
+      // it, a capture could re-slice the window mid-close and the materialised
+      // Payment rows would reflect a stale window (panel HARDENING 3). The lock
+      // is released at COMMIT/ROLLBACK.
+      await acquirePayCycleBoundaryLock(tx, payCycle.campaignId);
 
-  // Materialise Payment records for each entry so the brand can trigger
-  // payouts from the Payments tab. Pull the creator's saved method when
-  // available; fall back to PAYPAL so the record still exists — the Pay
-  // Now UI will flag missing info at payout time.
-  const entries = await prisma.payCycleEntry.findMany({
-    where: { payCycleId },
-    select: { creatorId: true, totalPay: true },
-  });
-
-  for (const entry of entries) {
-    // entry.totalPay is a Prisma.Decimal — use Decimal comparison, not `<=`.
-    if (entry.totalPay.lte(0)) continue;
-
-    const info = await prisma.creatorPayoutInfo.findUnique({
-      where: {
-        creatorId_brandId: {
-          creatorId: entry.creatorId,
-          brandId: payCycle.brandId,
-        },
-      },
-      select: { method: true },
-    });
-    const method = info?.method ?? "PAYPAL";
-
-    // Idempotent on re-close: gate on (payCycleId, creatorId). If a Payment
-    // already exists for this cycle, update its amount (which may have shifted
-    // because of override edits since the last close) instead of creating a
-    // duplicate. Matching on `amount` was unsafe — override edits change the
-    // total and would have produced a second Payment row.
-    const existing = await prisma.payment.findFirst({
-      where: {
-        payCycleId,
-        creatorId: entry.creatorId,
-        status: { in: ["PENDING", "APPROVED"] },
-      },
-      select: { id: true, amount: true },
-    });
-    if (existing) {
-      // Both amounts are Prisma.Decimal — `.equals()` is an exact value
-      // compare. The old `!==` was a reference compare on Float values and
-      // could spuriously fire / miss (audit P1-8).
-      if (!existing.amount.equals(entry.totalPay)) {
-        await prisma.payment.update({
-          where: { id: existing.id },
-          data: { amount: entry.totalPay },
-        });
-      }
-      continue;
-    }
-
-    try {
-      await prisma.payment.create({
-        data: {
-          brandId: payCycle.brandId,
-          creatorId: entry.creatorId,
-          campaignId: payCycle.campaignId,
-          payCycleId,
-          amount: entry.totalPay,
-          currency: "USD",
-          method,
-          status: "PENDING",
-        },
+      // Re-read status UNDER the lock: a concurrent close could have flipped it
+      // between the fast-fail read above and here — never mint twice.
+      const current = await tx.payCycle.findUnique({
+        where: { id: payCycleId },
+        select: { status: true },
       });
-    } catch (err) {
-      // P2002 = a concurrent close (or retry) already inserted the Payment
-      // for this (payCycleId, creatorId). The partial unique index added in
-      // migration 20260521_pay_cycle_money_safety makes this race a no-op
-      // instead of a duplicate-money bug (architecture P0-3). Re-read and
-      // reconcile the amount if it drifted, then move on.
-      if (
-        err instanceof Prisma.PrismaClientKnownRequestError &&
-        err.code === "P2002"
-      ) {
-        const dup = await prisma.payment.findFirst({
-          where: { payCycleId, creatorId: entry.creatorId },
-          select: { id: true, amount: true, status: true },
-        });
-        if (
-          dup &&
-          !dup.amount.equals(entry.totalPay) &&
-          (dup.status === "PENDING" || dup.status === "APPROVED")
-        ) {
-          await prisma.payment.update({
-            where: { id: dup.id },
-            data: { amount: entry.totalPay },
-          });
-        }
-        continue;
-      }
-      throw err;
-    }
-  }
+      if (!current) throw new Error("Pay cycle not found");
+      if (current.status !== "OPEN") throw new Error("Pay cycle is not open");
 
+      // Recompute the materialised entries IN THIS TX (calculatePayCycleEntries
+      // is tx-aware since round 1) so they can't drift from the locked window.
+      await calculatePayCycleEntries(payCycleId, tx);
+
+      const entries = await tx.payCycleEntry.findMany({
+        where: { payCycleId },
+        select: { creatorId: true, totalPay: true },
+      });
+
+      // READ-BASED reconcile (replaces the old create-catch-P2002 loop, whose
+      // post-catch follow-up queries would die on Postgres 25P02 once the
+      // interactive tx is poisoned by the constraint violation). Load the ONE
+      // existing Payment per (payCycleId, creatorId) — the partial unique index
+      // Payment_payCycleId_creatorId_key guarantees at most one — up front, then
+      // decide per creator with NO reliance on constraint violations for control
+      // flow. Under the advisory lock this read is race-free; a genuinely
+      // unexpected P2002 (should be unreachable) simply propagates and rolls the
+      // whole close back — the correct defensive posture.
+      const existingPayments = await tx.payment.findMany({
+        where: { payCycleId },
+        select: { id: true, creatorId: true, amount: true, status: true },
+      });
+      const existingByCreator = new Map(
+        existingPayments.map((p) => [p.creatorId, p]),
+      );
+
+      for (const entry of entries) {
+        // entry.totalPay is a Prisma.Decimal — use Decimal comparison, not `<=`.
+        if (entry.totalPay.lte(0)) continue;
+
+        const existing = existingByCreator.get(entry.creatorId);
+        if (existing) {
+          // Reconcile a drifted amount ONLY on a still-editable payout
+          // (PENDING/APPROVED) — never retro-edit a SENT/CONFIRMED/FAILED row.
+          // This mirrors BOTH old branches exactly: the existing-check updated a
+          // PENDING/APPROVED row, and the P2002-dup branch updated only when the
+          // dup was PENDING/APPROVED. `.equals()` is an exact Decimal value
+          // compare; the old `!==` was a reference compare that could spuriously
+          // fire/miss (audit P1-8). Update sets ONLY `amount`, as before.
+          if (
+            (existing.status === "PENDING" || existing.status === "APPROVED") &&
+            !existing.amount.equals(entry.totalPay)
+          ) {
+            await tx.payment.update({
+              where: { id: existing.id },
+              data: { amount: entry.totalPay },
+            });
+          }
+          continue;
+        }
+
+        // No Payment row yet — materialise a PENDING one. Pull the creator's
+        // saved method; fall back to PAYPAL so the record still exists — the Pay
+        // Now UI flags missing info at payout time. (Resolved only on the create
+        // path, since `method` is used only here; the old code resolved it for
+        // every entry, but the value was never read on the reconcile path.)
+        const info = await tx.creatorPayoutInfo.findUnique({
+          where: {
+            creatorId_brandId: {
+              creatorId: entry.creatorId,
+              brandId: payCycle.brandId,
+            },
+          },
+          select: { method: true },
+        });
+        const method = info?.method ?? "PAYPAL";
+
+        await tx.payment.create({
+          data: {
+            brandId: payCycle.brandId,
+            creatorId: entry.creatorId,
+            campaignId: payCycle.campaignId,
+            payCycleId,
+            amount: entry.totalPay,
+            currency: "USD",
+            method,
+            status: "PENDING",
+          },
+        });
+      }
+
+      return tx.payCycle.update({
+        where: { id: payCycleId },
+        data: { status: "CLOSED", closedAt: new Date() },
+        include: { entries: { include: { creator: { select: { name: true, image: true } } } } },
+      });
+    },
+    // The tx holds the boundary lock across calculatePayCycleEntries (reads
+    // every post + upserts a row per creator) and a Payment write per creator;
+    // on a large roster that can exceed Prisma's default 5s interactive-tx
+    // timeout and abort a legitimate close. Give it 30s of run time and up to 5s
+    // to acquire a pooled connection (HARDENING 4).
+    { timeout: 30_000, maxWait: 5_000 },
+  );
+
+  // Stripe Connect prep is DB-only + flag-gated (off in prod) and must run on a
+  // COMMITTED cycle — keep it AFTER the tx so it never holds the boundary lock.
   await maybePrepareStripeConnectPayouts(payCycleId);
 
-  return prisma.payCycle.update({
-    where: { id: payCycleId },
-    data: { status: "CLOSED", closedAt: new Date() },
-    include: { entries: { include: { creator: { select: { name: true, image: true } } } } },
-  });
+  return closed;
 }
 
 /**

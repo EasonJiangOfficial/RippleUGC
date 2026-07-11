@@ -247,8 +247,14 @@ vi.mock("@/lib/prisma", () => {
         }));
       }),
       aggregate: vi.fn(async () => ({ _sum: { amount: 0 } })),
-      // closePayCycle (Phase C / WS-F) creates Payment rows per entry
+      // closePayCycle (Phase C / WS-F) creates Payment rows per entry. Its
+      // read-based reconcile loads existing rows for the cycle via findMany.
       findFirst: vi.fn(async () => null),
+      findMany: vi.fn(async ({ where }: any) => {
+        return [...store.payments.values()].filter(
+          (p: any) => !where?.payCycleId || p.payCycleId === where.payCycleId,
+        );
+      }),
       create: vi.fn(async ({ data }: any) => {
         const rec = { ...data, id: genId(), createdAt: new Date(), status: data.status ?? "PENDING" };
         store.payments.set(rec.id, rec);

@@ -7,6 +7,8 @@ vi.mock("@/lib/feature-flags", () => ({
 
 const mockPrisma = vi.hoisted(() => ({
   $transaction: vi.fn(),
+  // closePayCycle takes the best-effort boundary lock via tx.$executeRaw first.
+  $executeRaw: vi.fn(async () => 0),
   payCycle: {
     findUnique: vi.fn(),
     update: vi.fn(),
@@ -22,6 +24,7 @@ const mockPrisma = vi.hoisted(() => ({
   creatorPayoutInfo: { findUnique: vi.fn() },
   payment: {
     findFirst: vi.fn(),
+    findMany: vi.fn(),
     create: vi.fn(),
     update: vi.fn(),
     updateMany: vi.fn(),
@@ -98,6 +101,8 @@ describe("closePayCycle — Stripe Connect Phase 3 hook", () => {
     mockPrisma.payCycle.update.mockResolvedValue({ id: "cycle-1", totalAmount: dec("150.00"), entries: [] });
     mockPrisma.creatorPayoutInfo.findUnique.mockResolvedValue(null);
     mockPrisma.payment.findFirst.mockResolvedValue(null);
+    // Read-based reconcile loads existing payments once; default to none.
+    mockPrisma.payment.findMany.mockResolvedValue([]);
     mockPrisma.payment.create.mockResolvedValue({});
     mockPrisma.payment.update.mockResolvedValue({});
     // TOCTOU Payment-lock + reconciliation reads added by the Connect close

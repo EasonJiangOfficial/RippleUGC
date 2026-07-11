@@ -14,36 +14,48 @@
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
-const mockPrisma = vi.hoisted(() => ({
-  payCycle: {
-    findUnique: vi.fn(),
-    update: vi.fn(),
-  },
-  payCycleEntry: {
-    findMany: vi.fn(),
-    upsert: vi.fn(),
-    deleteMany: vi.fn(),
-    aggregate: vi.fn(),
-  },
-  scheduledPost: {
-    findMany: vi.fn(),
-  },
-  platformPost: {
-    findMany: vi.fn(),
-  },
-  creatorPayoutInfo: {
-    findUnique: vi.fn(),
-  },
-  payment: {
-    findFirst: vi.fn(),
-    create: vi.fn(),
-    update: vi.fn(),
-  },
-}));
+const mockPrisma = vi.hoisted(() => {
+  const mp: any = {
+    payCycle: {
+      findUnique: vi.fn(),
+      update: vi.fn(),
+    },
+    payCycleEntry: {
+      findMany: vi.fn(),
+      upsert: vi.fn(),
+      deleteMany: vi.fn(),
+      aggregate: vi.fn(),
+    },
+    scheduledPost: {
+      findMany: vi.fn(),
+    },
+    platformPost: {
+      findMany: vi.fn(),
+    },
+    creatorPayoutInfo: {
+      findUnique: vi.fn(),
+    },
+    payment: {
+      findFirst: vi.fn(),
+      findMany: vi.fn(),
+      create: vi.fn(),
+      update: vi.fn(),
+    },
+    // Best-effort advisory boundary lock: the REAL acquirePayCycleBoundaryLock
+    // (not mocked) calls tx.$executeRaw — a no-op spy lets it "take" and be
+    // asserted (lock-key / lock-first test).
+    $executeRaw: vi.fn(async (_q?: unknown) => 0),
+  };
+  // closePayCycle now mints + closes in ONE interactive tx; passthrough so
+  // tx === mp and every tx.* call routes to these same spies.
+  mp.$transaction = vi.fn(async (fn: (tx: unknown) => unknown) => fn(mp));
+  return mp;
+});
 
 vi.mock("@/lib/prisma", () => ({ prisma: mockPrisma }));
 
 import { closePayCycle, calculatePayCycleEntries } from "@/lib/pay-cycle-service";
+import { payCycleBoundaryLockKey } from "@/lib/pay-cycle-boundary-lock";
 import { Prisma } from "@prisma/client";
 
 function dec(value: number | string): Prisma.Decimal {
@@ -312,6 +324,9 @@ describe("closePayCycle — Payment materialisation, idempotency & races", () =>
     mockPrisma.payCycleEntry.aggregate.mockResolvedValue({ _sum: { totalPay: dec(0) } });
     mockPrisma.payCycle.update.mockResolvedValue({ id: "pc-1", entries: [] });
     mockPrisma.payment.findFirst.mockResolvedValue(null);
+    // Read-based reconcile loads existing payments once via findMany; default to
+    // none so a plain close takes the create path.
+    mockPrisma.payment.findMany.mockResolvedValue([]);
     mockPrisma.payment.create.mockResolvedValue({});
     mockPrisma.payment.update.mockResolvedValue({});
     mockPrisma.creatorPayoutInfo.findUnique.mockResolvedValue(null);
@@ -379,12 +394,17 @@ describe("closePayCycle — Payment materialisation, idempotency & races", () =>
     expect(data.method).toBe("PAYPAL");
   });
 
+  // ── read-based reconcile (replaces the create-catch-P2002 loop) ────────────
+  // The reconcile branch now loads the ONE existing Payment per (payCycleId,
+  // creatorId) via payment.findMany (the partial unique index guarantees at most
+  // one), then decides per creator — no constraint-violation control flow. Every
+  // BEHAVIORAL assertion of the old existing-check + P2002-recovery path is kept.
+
   it("idempotent re-close: an existing PENDING Payment with the SAME amount is left untouched", async () => {
     setupClose([{ creatorId: "creator-1", totalPay: dec("42.50") }]);
-    mockPrisma.payment.findFirst.mockResolvedValue({
-      id: "existing-pay",
-      amount: dec("42.50"),
-    });
+    mockPrisma.payment.findMany.mockResolvedValue([
+      { id: "existing-pay", creatorId: "creator-1", amount: dec("42.50"), status: "PENDING" },
+    ]);
 
     await closePayCycle("pc-1");
 
@@ -395,10 +415,9 @@ describe("closePayCycle — Payment materialisation, idempotency & races", () =>
 
   it("re-close reconciles a DRIFTED amount via update (override edited since last close)", async () => {
     setupClose([{ creatorId: "creator-1", totalPay: dec("50.00") }]);
-    mockPrisma.payment.findFirst.mockResolvedValue({
-      id: "existing-pay",
-      amount: dec("42.50"), // stale — total changed since last close
-    });
+    mockPrisma.payment.findMany.mockResolvedValue([
+      { id: "existing-pay", creatorId: "creator-1", amount: dec("42.50"), status: "PENDING" }, // stale
+    ]);
 
     await closePayCycle("pc-1");
 
@@ -407,88 +426,128 @@ describe("closePayCycle — Payment materialisation, idempotency & races", () =>
     const upd = mockPrisma.payment.update.mock.calls[0][0];
     expect(upd.where.id).toBe("existing-pay");
     expect(money(upd.data.amount)).toBe(50);
+    // Update touches ONLY the amount field (mirrors the old catch-path exactly).
+    expect(Object.keys(upd.data)).toEqual(["amount"]);
   });
 
   it("Decimal equality uses value, not reference: 42.50 vs new Decimal(42.5) is NOT an update", async () => {
     setupClose([{ creatorId: "creator-1", totalPay: dec("42.5") }]);
-    mockPrisma.payment.findFirst.mockResolvedValue({
-      id: "existing-pay",
-      amount: dec("42.50"), // value-equal but a different Decimal instance
-    });
+    mockPrisma.payment.findMany.mockResolvedValue([
+      { id: "existing-pay", creatorId: "creator-1", amount: dec("42.50"), status: "PENDING" }, // value-equal
+    ]);
 
     await closePayCycle("pc-1");
 
     expect(mockPrisma.payment.update).not.toHaveBeenCalled();
   });
 
-  it("P2002 on concurrent create is recovered: re-reads the winner and reconciles amount if drifted", async () => {
+  it("a drifted APPROVED payment is also reconciled in place (still-editable status), never duplicated", async () => {
     setupClose([{ creatorId: "creator-1", totalPay: dec("99.00") }]);
-    // No existing PENDING/APPROVED at first check.
-    mockPrisma.payment.findFirst
-      .mockResolvedValueOnce(null) // existing-check before create
-      .mockResolvedValueOnce({
-        // the row another writer inserted, with a stale amount
-        id: "dup-pay",
-        amount: dec("80.00"),
-        status: "PENDING",
-      });
-    const p2002 = new Prisma.PrismaClientKnownRequestError("dup", {
-      code: "P2002",
-      clientVersion: "x",
-    });
-    mockPrisma.payment.create.mockRejectedValue(p2002);
+    mockPrisma.payment.findMany.mockResolvedValue([
+      { id: "appr-pay", creatorId: "creator-1", amount: dec("80.00"), status: "APPROVED" },
+    ]);
 
     await closePayCycle("pc-1");
 
-    // The race is a no-op for money: it reconciles the winner's amount, not a 2nd row.
+    // Reconciles the winner's amount, not a 2nd row — the money no-op the old
+    // P2002-recovery guaranteed.
+    expect(mockPrisma.payment.create).not.toHaveBeenCalled();
     expect(mockPrisma.payment.update).toHaveBeenCalledTimes(1);
     const upd = mockPrisma.payment.update.mock.calls[0][0];
-    expect(upd.where.id).toBe("dup-pay");
+    expect(upd.where.id).toBe("appr-pay");
     expect(money(upd.data.amount)).toBe(99);
   });
 
-  it("P2002 race where the winner amount already matches → no update (pure no-op)", async () => {
-    setupClose([{ creatorId: "creator-1", totalPay: dec("99.00") }]);
-    mockPrisma.payment.findFirst
-      .mockResolvedValueOnce(null)
-      .mockResolvedValueOnce({ id: "dup-pay", amount: dec("99.00"), status: "PENDING" });
-    const p2002 = new Prisma.PrismaClientKnownRequestError("dup", {
-      code: "P2002",
-      clientVersion: "x",
-    });
-    mockPrisma.payment.create.mockRejectedValue(p2002);
-
-    await closePayCycle("pc-1");
-
-    expect(mockPrisma.payment.update).not.toHaveBeenCalled();
-  });
-
-  it("P2002 race where the winner is already CONFIRMED → does NOT downgrade its amount", async () => {
-    // A confirmed payout must never be retro-edited by a losing concurrent close.
+  it("an existing CONFIRMED payout is NEVER downgraded (no retro-edit of settled money)", async () => {
+    // The critical invariant the old P2002-CONFIRMED branch protected: a settled
+    // payout must never be retro-edited by a re-close computing a lower total.
     setupClose([{ creatorId: "creator-1", totalPay: dec("120.00") }]);
-    mockPrisma.payment.findFirst
-      .mockResolvedValueOnce(null)
-      .mockResolvedValueOnce({ id: "dup-pay", amount: dec("99.00"), status: "CONFIRMED" });
-    const p2002 = new Prisma.PrismaClientKnownRequestError("dup", {
-      code: "P2002",
-      clientVersion: "x",
-    });
-    mockPrisma.payment.create.mockRejectedValue(p2002);
+    mockPrisma.payment.findMany.mockResolvedValue([
+      { id: "settled-pay", creatorId: "creator-1", amount: dec("99.00"), status: "CONFIRMED" },
+    ]);
 
     await closePayCycle("pc-1");
 
     expect(mockPrisma.payment.update).not.toHaveBeenCalled();
+    // And it does NOT create a duplicate row either (the creator already has one).
+    expect(mockPrisma.payment.create).not.toHaveBeenCalled();
   });
 
-  it("a non-P2002 create error is rethrown (not silently swallowed)", async () => {
+  it("a Payment create error propagates and rolls the whole close back (not swallowed)", async () => {
     setupClose([{ creatorId: "creator-1", totalPay: dec("10.00") }]);
+    mockPrisma.payment.findMany.mockResolvedValue([]); // no existing → create path
     const other = new Prisma.PrismaClientKnownRequestError("boom", {
       code: "P2010",
       clientVersion: "x",
     });
     mockPrisma.payment.create.mockRejectedValue(other);
 
+    // The error escapes the tx (rolling it back on real Postgres); closePayCycle
+    // rejects rather than silently swallowing it.
     await expect(closePayCycle("pc-1")).rejects.toBe(other);
+  });
+
+  it("legacy partial state: a mix of pre-existing payments is reconciled in place — updated not duplicated — and the close still succeeds", async () => {
+    // A cycle left half-closed (a pre-transactional-era crash, or any re-close):
+    //   creator-drift   → a PENDING row whose amount drifted → updated in place
+    //   creator-settled → a CONFIRMED row → left untouched (no downgrade)
+    //   creator-new     → no row yet → a fresh PENDING is created
+    setupClose([
+      { creatorId: "creator-drift", totalPay: dec("50.00") },
+      { creatorId: "creator-settled", totalPay: dec("70.00") },
+      { creatorId: "creator-new", totalPay: dec("30.00") },
+    ]);
+    mockPrisma.payment.findMany.mockResolvedValue([
+      { id: "pay-drift", creatorId: "creator-drift", amount: dec("42.50"), status: "PENDING" },
+      { id: "pay-settled", creatorId: "creator-settled", amount: dec("60.00"), status: "CONFIRMED" },
+    ]);
+
+    const closed = await closePayCycle("pc-1");
+
+    // Exactly ONE update (the drifted PENDING → 50).
+    expect(mockPrisma.payment.update).toHaveBeenCalledTimes(1);
+    const upd = mockPrisma.payment.update.mock.calls[0][0];
+    expect(upd.where.id).toBe("pay-drift");
+    expect(money(upd.data.amount)).toBe(50);
+    // The settled row is never targeted by an update (no downgrade).
+    const updatedIds = mockPrisma.payment.update.mock.calls.map(
+      (c: Array<{ where: { id: string } }>) => c[0].where.id,
+    );
+    expect(updatedIds).not.toContain("pay-settled");
+    // Exactly ONE create — only the brand-new creator, never a duplicate for the
+    // two who already had rows.
+    expect(mockPrisma.payment.create).toHaveBeenCalledTimes(1);
+    const created = mockPrisma.payment.create.mock.calls[0][0].data;
+    expect(created.creatorId).toBe("creator-new");
+    expect(money(created.amount)).toBe(30);
+    expect(created.status).toBe("PENDING");
+    // And the close completes (returns the CLOSED cycle).
+    expect(closed).toBeDefined();
+  });
+
+  it("takes the campaign boundary lock FIRST — keyed on the cycle's campaign, before any mint read", async () => {
+    setupClose([{ creatorId: "creator-1", totalPay: dec("10.00") }]);
+    mockPrisma.payment.findMany.mockResolvedValue([]);
+
+    await closePayCycle("pc-1");
+
+    // The REAL acquirePayCycleBoundaryLock ran against the tx's $executeRaw,
+    // keyed on this cycle's campaign (makePayCycle → campaignId "camp-1").
+    expect(mockPrisma.$executeRaw).toHaveBeenCalledTimes(1);
+    const sql = mockPrisma.$executeRaw.mock.calls[0]?.[0] as unknown as {
+      values: unknown[];
+    };
+    expect(sql.values).toContain(payCycleBoundaryLockKey("camp-1"));
+
+    // Lock is taken BEFORE the entries read AND the existing-payments read, so no
+    // peer can move the window between the reads and the mint.
+    const lockOrder = mockPrisma.$executeRaw.mock.invocationCallOrder[0];
+    expect(lockOrder).toBeLessThan(
+      mockPrisma.payCycleEntry.findMany.mock.invocationCallOrder[0],
+    );
+    expect(lockOrder).toBeLessThan(
+      mockPrisma.payment.findMany.mock.invocationCallOrder[0],
+    );
   });
 
   it("marks the cycle CLOSED with a closedAt timestamp after materialising payments", async () => {

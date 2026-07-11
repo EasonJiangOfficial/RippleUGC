@@ -20,7 +20,12 @@ const store = vi.hoisted(() => ({
 }));
 
 vi.mock("@/lib/prisma", () => {
-  const prisma = {
+  const prisma: any = {
+    // closePayCycle mints + closes in ONE interactive tx under the boundary
+    // lock; passthrough so tx === prisma and $executeRaw takes the (best-effort)
+    // lock. Self-ref resolves lazily at call time.
+    $transaction: (fn: (tx: unknown) => unknown) => fn(prisma),
+    $executeRaw: vi.fn(async () => 0),
     payCycle: {
       findUnique: vi.fn(async ({ where, include }: any) => {
         const pc = store.payCycles.get(where.id);
@@ -122,6 +127,12 @@ vi.mock("@/lib/prisma", () => {
               p.creatorId === where.creatorId &&
               where.status.in.includes(p.status),
           ) ?? null
+        );
+      }),
+      // Read-based reconcile loads all existing payments for the cycle at once.
+      findMany: vi.fn(async ({ where }: any) => {
+        return [...store.payments.values()].filter(
+          (p) => !where?.payCycleId || p.payCycleId === where.payCycleId,
         );
       }),
       update: vi.fn(async ({ where, data }: any) => {
