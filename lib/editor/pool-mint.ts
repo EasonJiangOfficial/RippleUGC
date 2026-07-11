@@ -27,6 +27,32 @@ export interface PoolMintSummary {
 }
 
 /**
+ * The eligibility predicate for "open Ultra script row that still needs a pool
+ * task" — the SINGLE source of truth shared by the global 5-min sweep
+ * ({@link mintPoolTasksForOpenUltraRows}) and the per-creator RAW-arrival mint
+ * ({@link mintOpenUltraRowsForCreator}) so the two can never drift.
+ *
+ * Eligibility keys on the CREATOR'S PLAN, never the campaign's brand shape
+ * (owner: Ultra is Ripple's own creator offer, unrelated to brands). The retired
+ * `campaign: { brandId not null, brand.orgType not COMMUNITY }` predicate is GONE
+ * so an Ultra creator's OWN (brand-null) and COMMUNITY rows are swept too —
+ * mintEditTask fail-closes only for NON-Ultra creators.
+ *
+ * `creatorUserId` narrows the sweep to one creator (the RAW-arrival path); omit
+ * it for the global sweep.
+ */
+function openUltraScriptRowWhere(creatorUserId?: string): Record<string, unknown> {
+  return {
+    ultraScriptDroppedAt: { not: null },
+    videoId: null,
+    creativePhase: "NOT_STARTED",
+    editTask: { is: null },
+    user: { plan: ULTRA_MANAGED_PLAN },
+    ...(creatorUserId ? { userId: creatorUserId } : {}),
+  };
+}
+
+/**
  * Find open Ultra script rows without a pool task and mint AVAILABLE tasks. On
  * a fresh mint, notify every editor of that row's org (best-effort, dedupe-
  * keyed per task+editor so a re-sweep can't spam). Returns the count actually
@@ -34,18 +60,7 @@ export interface PoolMintSummary {
  */
 export async function mintPoolTasksForOpenUltraRows(): Promise<PoolMintSummary> {
   const rows = await prisma.scheduledPost.findMany({
-    where: {
-      ultraScriptDroppedAt: { not: null },
-      videoId: null,
-      creativePhase: "NOT_STARTED",
-      editTask: { is: null },
-      // Eligibility keys on the CREATOR'S PLAN, never the campaign's brand shape
-      // (owner: Ultra is Ripple's own creator offer, unrelated to brands). The
-      // retired `campaign: { brandId not null, brand.orgType not COMMUNITY }`
-      // predicate is GONE so an Ultra creator's OWN (brand-null) and COMMUNITY
-      // rows are swept too — mintEditTask fail-closes only for NON-Ultra creators.
-      user: { plan: ULTRA_MANAGED_PLAN },
-    },
+    where: openUltraScriptRowWhere(),
     orderBy: { createdAt: "asc" },
     take: MAX_MINT,
     select: {
@@ -107,4 +122,35 @@ async function notifyPoolEditors(
       dedupeKey: `editor-pool-available:${scheduledPostId}:${userId}`,
     }).catch(() => {});
   }
+}
+
+/**
+ * The per-creator RAW-arrival mint. Mints an AVAILABLE pool task for every OPEN
+ * Ultra script row belonging to `creatorUserId` that does not yet have one
+ * (idempotent — {@link mintEditTask} is a P2002 no-op on a re-run). Returns the
+ * count actually created.
+ *
+ * Deliberately does NOT call {@link notifyPoolEditors}: the RAW-arrival flow
+ * (lib/editor/raw-footage-signal.ts) sends its OWN footage-ready notification —
+ * stamping every live task and pinging the creator's assigned editors (with a
+ * platform-org fallback) — which supersedes the mint's per-row org ping and,
+ * unlike it, also covers the common brand-null own-content case. Keeping the two
+ * notifications separate here avoids double-pinging on the same footage event.
+ */
+export async function mintOpenUltraRowsForCreator(
+  creatorUserId: string,
+): Promise<PoolMintSummary> {
+  const rows = await prisma.scheduledPost.findMany({
+    where: openUltraScriptRowWhere(creatorUserId),
+    orderBy: { createdAt: "asc" },
+    take: MAX_MINT,
+    select: { id: true },
+  });
+
+  let minted = 0;
+  for (const row of rows) {
+    const result = await mintEditTask(row.id);
+    if (result.created) minted += 1;
+  }
+  return { minted };
 }

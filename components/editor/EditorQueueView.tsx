@@ -12,7 +12,7 @@
  */
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
-import { AlertTriangle, ExternalLink, Film, Inbox } from "lucide-react";
+import { AlertTriangle, Clapperboard, ExternalLink, Film, Inbox } from "lucide-react";
 import { GlassCard } from "@/components/ui/GlassCard";
 import { Spinner } from "@/components/ui/Spinner";
 import type { EditorPoolQueue, EditorPoolRow } from "@/lib/editor/pool-queue";
@@ -160,6 +160,11 @@ function PoolRowCard({
             <span className="truncate text-sm font-medium text-[var(--foreground)]">
               {row.creator.name ?? "Creator"}
             </span>
+            {row.footageReadyAt && (
+              <span className="inline-flex items-center gap-1 rounded bg-emerald-500/15 px-2 py-0.5 text-xs font-medium text-emerald-400">
+                <Clapperboard className="h-3 w-3" /> Footage ready
+              </span>
+            )}
           </div>
           <p className="mt-1 truncate text-xs text-[var(--muted-foreground)]">
             {row.campaign?.name ?? "Campaign"}
