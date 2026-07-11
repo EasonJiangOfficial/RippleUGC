@@ -103,6 +103,11 @@ function creator(id: string, username: string) {
     username,
     isPopular: true,
     lastScrapedAt: new Date(Date.now() - 24 * 60 * 60 * 1000),
+    // syncCreator's coverage guard (popular OR campaign-linked) selects this
+    // field; these fixtures are all isPopular=true so an empty relation is
+    // inert here — see popular-creator-daily-sync-selection.test.ts for the
+    // linked-only-creator coverage.
+    refreshTargets: [] as Array<{ campaignLinks: Array<{ id: string }> }>,
   };
 }
 

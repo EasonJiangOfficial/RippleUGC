@@ -3,12 +3,18 @@
  * scrape + upsert logic. Used by:
  *
  *   - worker/popular-creator-daily-sync.ts  — daily tick over every popular
- *     creator. Enqueues newly-inserted PublicCreatorVideo ids into
- *     popularCreatorEnrichQueue so they get transcribed/embedded same-day
- *     instead of waiting for the 15-min enrich tick to notice them.
+ *     OR campaign-linked-as-inspiration-source creator. Enqueues
+ *     newly-inserted PublicCreatorVideo ids into popularCreatorEnrichQueue so
+ *     they get transcribed/embedded same-day instead of waiting for the
+ *     15-min enrich tick to notice them.
  *
  *   - app/api/admin/inspiration/sync-popular-creators/route.ts  — admin
  *     one-shot trigger (all popular creators, or scoped to a single id).
+ *
+ * Coverage guard: {@link syncCreator} accepts a creator that is isPopular
+ * OR linked into a campaign as an inspiration source, and skips (reason
+ * "not-popular-or-linked") anything that is neither — see the guard's own
+ * doc comment for why this exists.
  *
  * Design notes
  * ────────────
@@ -372,6 +378,14 @@ export async function syncCreator(
       username: true,
       isPopular: true,
       lastScrapedAt: true,
+      // Needed only to evaluate the "campaign-linked" branch of the guard
+      // below — do we count as an inspiration source for at least one
+      // campaign? `some: {}` on both hops is a pure existence check (no rows
+      // are ever fetched into memory beyond the boolean `_count`-style probe
+      // Prisma performs for `select` on a to-many relation used as `true`).
+      refreshTargets: {
+        select: { campaignLinks: { select: { id: true }, take: 1 } },
+      },
     },
   });
 
@@ -390,7 +404,21 @@ export async function syncCreator(
     };
   }
 
-  if (!creator.isPopular) {
+  // Coverage guard (script-drop freshness): this worker used to gate purely
+  // on isPopular. lib/ultra/script-drop.ts pulls inspiration videos from
+  // EVERY campaign-linked PublicCreator regardless of isPopular (see
+  // lib/refresh/inspiration-read.ts::listCampaignInspirationSourcesFromTargets),
+  // so a linked-but-not-popular creator's videos were feeding scripts while
+  // never getting refreshed here. Accept a creator when it is EITHER
+  // isPopular OR linked into at least one campaign as an inspiration source.
+  // A creator that is NEITHER is still skipped — this guard exists to keep
+  // arbitrary/no-longer-relevant PublicCreator rows (e.g. one-off lookups
+  // from an old feature, or a creator whose only campaign link was since
+  // removed) from silently burning scrape budget on every tick.
+  const isCampaignLinked = creator.refreshTargets.some(
+    (rt) => rt.campaignLinks.length > 0,
+  );
+  if (!creator.isPopular && !isCampaignLinked) {
     return {
       creatorId: creator.id,
       platform: creator.platform,
@@ -401,7 +429,7 @@ export async function syncCreator(
       initialSync: false,
       retiredVideoCount: 0,
       skipped: true,
-      skipReason: "not-popular",
+      skipReason: "not-popular-or-linked",
     };
   }
 

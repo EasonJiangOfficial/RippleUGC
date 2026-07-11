@@ -102,20 +102,44 @@ async function runDailySync(
     };
   }
 
+  // Coverage note (script-drop freshness): the tick's target set is every
+  // PublicCreator that is EITHER admin-flagged isPopular=true OR linked into
+  // at least one campaign as an inspiration source (PublicCreator →
+  // refreshTargets → RefreshTarget → campaignLinks → CampaignRefreshLink).
+  // Historically this only covered isPopular creators, but
+  // lib/ultra/script-drop.ts (via lib/refresh/inspiration-read.ts::
+  // listCampaignInspirationSourcesFromTargets) reads inspiration videos from
+  // EVERY campaign-linked PublicCreator regardless of isPopular — so a
+  // creator that's linked-but-not-popular was silently excluded from the
+  // daily refresh loop even though scripts were drawing on its (stale)
+  // videos. syncCreator() enforces the matching guard (popular OR linked;
+  // neither ⇒ skipped) — see lib/popular-creator-sync.ts.
+  //
+  // The scoped (admin manual-trigger) branch below intentionally stays
+  // isPopular-only: its caller (app/api/admin/inspiration/
+  // sync-popular-creators/route.ts) validates the target is isPopular
+  // up-front and 400s otherwise ("Toggle the popular flag first"), so
+  // widening this branch would silently disagree with that caller's own
+  // contract. See CONCERNS in the PR description.
   const creators = scopedCreatorId
     ? await prisma.publicCreator.findMany({
         where: { id: scopedCreatorId, isPopular: true },
         select: { id: true, username: true, platform: true },
       })
     : await prisma.publicCreator.findMany({
-        where: { isPopular: true },
+        where: {
+          OR: [
+            { isPopular: true },
+            { refreshTargets: { some: { campaignLinks: { some: {} } } } },
+          ],
+        },
         orderBy: { lastScrapedAt: "asc" },
         select: { id: true, username: true, platform: true },
       });
 
   if (creators.length === 0) {
     console.log(
-      `[popular-creator-daily-sync] tick=${new Date().toISOString()} creators_synced=0 new_videos=0 errors=0 (no popular creators${
+      `[popular-creator-daily-sync] tick=${new Date().toISOString()} creators_synced=0 new_videos=0 errors=0 (no popular/campaign-linked creators${
         scopedCreatorId ? ` matching id=${scopedCreatorId}` : ""
       })`,
     );

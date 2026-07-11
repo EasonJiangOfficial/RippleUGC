@@ -120,11 +120,21 @@ function video(id: string, overrides: Partial<VideoFixture> = {}): VideoFixture 
 
 interface CreatorFixture {
   id: string;
-  platform: "INSTAGRAM" | "TIKTOK" | "YOUTUBE";
+  platform: "INSTAGRAM" | "TIKTOK" | "YOUTUBE" | "FACEBOOK";
   username: string;
   isPopular: boolean;
   lastScrapedAt: Date | null;
+  // Mirrors syncCreator's `select: { refreshTargets: { select: { campaignLinks
+  // ... } } }` shape — a non-empty campaignLinks array on ANY refreshTarget
+  // means "linked into a campaign as an inspiration source". Defaults to
+  // not-linked so existing isPopular-driven fixtures are unaffected.
+  refreshTargets: Array<{ campaignLinks: Array<{ id: string }> }>;
 }
+
+/** Shorthand for a creator linked into one campaign as an inspiration source. */
+const LINKED = [{ campaignLinks: [{ id: "link-1" }] }];
+/** Shorthand for a creator with no campaign-link relation at all. */
+const NOT_LINKED: Array<{ campaignLinks: Array<{ id: string }> }> = [];
 
 function creator(overrides: Partial<CreatorFixture> = {}): CreatorFixture {
   return {
@@ -133,6 +143,7 @@ function creator(overrides: Partial<CreatorFixture> = {}): CreatorFixture {
     username: "alice",
     isPopular: true,
     lastScrapedAt: new Date(Date.now() - 24 * 60 * 60 * 1000),
+    refreshTargets: NOT_LINKED,
     ...overrides,
   };
 }
@@ -318,15 +329,38 @@ describe("syncCreator", () => {
     expect(prismaMock.publicCreatorVideo.upsert).not.toHaveBeenCalled();
   });
 
-  it("skips non-popular creators with skipReason=not-popular", async () => {
+  it("skips a creator that is NEITHER popular NOR campaign-linked, with skipReason=not-popular-or-linked", async () => {
     prismaMock.publicCreator.findUnique.mockResolvedValueOnce(
-      creator({ isPopular: false }),
+      creator({ isPopular: false, refreshTargets: NOT_LINKED }),
     );
     const result = await syncCreator("c1");
     expect(result.skipped).toBe(true);
-    expect(result.skipReason).toBe("not-popular");
+    expect(result.skipReason).toBe("not-popular-or-linked");
     expect(igScrapeMock).not.toHaveBeenCalled();
     expect(tiktokScrapeMock).not.toHaveBeenCalled();
+  });
+
+  it("accepts a campaign-linked (non-popular) creator — does NOT skip", async () => {
+    prismaMock.publicCreator.findUnique.mockResolvedValueOnce(
+      creator({ isPopular: false, refreshTargets: LINKED }),
+    );
+    igScrapeMock.mockResolvedValueOnce([video("v1")]);
+    prismaMock.publicCreatorVideo.findMany.mockResolvedValueOnce([]);
+
+    const result = await syncCreator("c1");
+    expect(result.skipped).toBeFalsy();
+    expect(result.skipReason).toBeUndefined();
+    expect(result.newVideoCount).toBe(1);
+    expect(igScrapeMock).toHaveBeenCalled();
+  });
+
+  it("still skips YouTube even when the creator is campaign-linked (linked does not unlock YouTube)", async () => {
+    prismaMock.publicCreator.findUnique.mockResolvedValueOnce(
+      creator({ platform: "YOUTUBE", isPopular: false, refreshTargets: LINKED }),
+    );
+    const result = await syncCreator("c1");
+    expect(result.skipped).toBe(true);
+    expect(result.skipReason).toBe("youtube-not-implemented");
   });
 
   it("skips YouTube creators with TODO marker", async () => {
@@ -336,6 +370,18 @@ describe("syncCreator", () => {
     const result = await syncCreator("c1");
     expect(result.skipped).toBe(true);
     expect(result.skipReason).toBe("youtube-not-implemented");
+  });
+
+  it("FACEBOOK creators (even campaign-linked) fall through to the defensive unsupported-platform skip — no scrape attempt, no error (documents current behavior; FB support is NOT implemented by this change)", async () => {
+    prismaMock.publicCreator.findUnique.mockResolvedValueOnce(
+      creator({ platform: "FACEBOOK", isPopular: false, refreshTargets: LINKED }),
+    );
+    const result = await syncCreator("c1");
+    expect(result.skipped).toBe(true);
+    expect(result.skipReason).toBe("unsupported-platform:FACEBOOK");
+    expect(result.error).toBeUndefined();
+    expect(igScrapeMock).not.toHaveBeenCalled();
+    expect(tiktokScrapeMock).not.toHaveBeenCalled();
   });
 
   it("handles missing creator gracefully", async () => {
@@ -617,13 +663,26 @@ async function runTickForTest(opts: {
     return { creatorsSynced: 0, newVideos: 0, errors: 0, newVideoIds: [] };
   }
 
+  // Mirrors worker/popular-creator-daily-sync.ts's real selection where-shape
+  // (OR: isPopular OR campaign-linked). Kept in sync manually — the actual
+  // regression coverage for this shape lives in
+  // popular-creator-daily-sync-selection.test.ts, which imports the REAL
+  // runDailySync so a revert in production code turns THAT test red; this
+  // driver mirror is only a convenience for the other tick-semantics tests
+  // below (enqueue behavior, error handling, ENABLED flag, etc.) and does not
+  // itself catch a production regression in the where clause.
   const creators = opts.scopedCreatorId
     ? await prismaMock.publicCreator.findMany({
         where: { id: opts.scopedCreatorId, isPopular: true },
         select: { id: true, username: true, platform: true },
       })
     : await prismaMock.publicCreator.findMany({
-        where: { isPopular: true },
+        where: {
+          OR: [
+            { isPopular: true },
+            { refreshTargets: { some: { campaignLinks: { some: {} } } } },
+          ],
+        },
         orderBy: { lastScrapedAt: "asc" },
         select: { id: true, username: true, platform: true },
       });
@@ -757,9 +816,7 @@ describe("daily sync tick (driver)", () => {
     );
   });
 
-  it("non-popular creator skipped (findMany filters them out)", async () => {
-    // Driver's findMany filter excludes non-popular creators. Simulate by
-    // returning only popular ones.
+  it("popular creator synced; selection findMany uses the OR(isPopular, campaign-linked) shape", async () => {
     prismaMock.publicCreator.findMany.mockResolvedValueOnce([
       creator({ id: "c1", isPopular: true }),
     ]);
@@ -774,10 +831,14 @@ describe("daily sync tick (driver)", () => {
     const tick = await runTickForTest({ enabled: true, queue });
 
     expect(tick.creatorsSynced).toBe(1);
-    // Verify the findMany was called with isPopular: true.
     expect(prismaMock.publicCreator.findMany).toHaveBeenCalledWith(
       expect.objectContaining({
-        where: expect.objectContaining({ isPopular: true }),
+        where: {
+          OR: [
+            { isPopular: true },
+            { refreshTargets: { some: { campaignLinks: { some: {} } } } },
+          ],
+        },
       }),
     );
   });
