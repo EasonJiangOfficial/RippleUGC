@@ -10,7 +10,11 @@ const findUniqueMock = vi.hoisted(() => vi.fn());
 const userUpdateManyMock = vi.hoisted(() => vi.fn());
 const txMock = vi.hoisted(() => ({
   ultraApplication: { updateMany: vi.fn() },
-  user: { update: vi.fn() },
+  // getOrCreatePlatformOrg (REAL) runs on the approve path: user.findFirst
+  // (flagged/"Ripple" probes), user.update (stamp), user.create (lazy create);
+  // brandMembership.upsert attaches the creator to the platform org.
+  user: { update: vi.fn(), findFirst: vi.fn(), create: vi.fn() },
+  brandMembership: { upsert: vi.fn() },
 }));
 const transactionMock = vi.hoisted(() =>
   vi.fn(async (fn: (tx: typeof txMock) => Promise<unknown>) => fn(txMock)),
@@ -60,6 +64,10 @@ const baseApp = {
     name: "Creator",
     role: "CREATOR",
     plan: "MAX",
+    // Already on the platform org by default → the approve attach never stamps
+    // brandId, so the existing user.update call-count-1 assertions hold. The
+    // membership upsert (idempotent) still runs but is separate from user.update.
+    brandId: "platform-org",
     stripeCustomerId: "cus_1",
     stripeSubscriptionId: "sub_legacy",
   },
@@ -86,6 +94,11 @@ beforeEach(() => {
     stripeCustomerId: "cus_1",
     stripeSubscriptionId: "sub_legacy",
   });
+  // Platform org already exists + flagged → getOrCreatePlatformOrg returns it
+  // with NO create/stamp (path a). Membership upsert is a no-op-ish idempotent.
+  txMock.user.findFirst.mockResolvedValue({ id: "platform-org", isPlatformOrg: true });
+  txMock.user.create.mockResolvedValue({ id: "platform-org", isPlatformOrg: true });
+  txMock.brandMembership.upsert.mockResolvedValue({ id: "mem-1" });
   cancelLegacyMock.mockResolvedValue({ ok: true, canceled: ["sub_legacy"] });
   userUpdateManyMock.mockResolvedValue({ count: 1 });
 });
@@ -472,5 +485,105 @@ describe("PATCH approve — legacy Stripe subscription cancel (Inc 9)", () => {
     expect(res.status).toBe(200);
     expect(cancelLegacyMock).not.toHaveBeenCalled();
     expect(userUpdateManyMock).not.toHaveBeenCalled();
+  });
+});
+
+describe("PATCH approve — Ripple platform-org attach (Ultra creators belong to Ripple)", () => {
+  it("(19) approve attaches the creator to the platform org: membership upserted + brandId stamped when null", async () => {
+    findUniqueMock.mockResolvedValueOnce({
+      ...baseApp,
+      user: { ...baseApp.user, brandId: null },
+    });
+    const res = await PATCH(makeReq({ action: "approve" }), {
+      params: Promise.resolve({ id: "app-1" }),
+    });
+    expect(res.status).toBe(200);
+    expect(txMock.brandMembership.upsert).toHaveBeenCalledWith({
+      where: {
+        brandId_creatorId: { brandId: "platform-org", creatorId: "u-creator" },
+      },
+      create: { brandId: "platform-org", creatorId: "u-creator" },
+      update: {},
+    });
+    // brandId was null → stamped to the platform org (a SECOND user.update).
+    expect(txMock.user.update).toHaveBeenCalledWith({
+      where: { id: "u-creator" },
+      data: { brandId: "platform-org" },
+    });
+  });
+
+  it("(20) approve when the creator is already on a DIFFERENT org → membership upserted, brandId NOT overwritten", async () => {
+    findUniqueMock.mockResolvedValueOnce({
+      ...baseApp,
+      user: { ...baseApp.user, brandId: "other-org" },
+    });
+    const res = await PATCH(makeReq({ action: "approve" }), {
+      params: Promise.resolve({ id: "app-1" }),
+    });
+    expect(res.status).toBe(200);
+    expect(txMock.brandMembership.upsert).toHaveBeenCalledTimes(1);
+    // brandId already set → NEVER stamped. No user.update carried a brandId.
+    const brandIdWrites = txMock.user.update.mock.calls.filter((c) =>
+      Object.prototype.hasOwnProperty.call(
+        (c[0] as { data: Record<string, unknown> }).data,
+        "brandId",
+      ),
+    );
+    expect(brandIdWrites).toHaveLength(0);
+    // The plan flip still ran exactly once.
+    expect(txMock.user.update).toHaveBeenCalledWith({
+      where: { id: "u-creator" },
+      data: { plan: "ULTRA", trialDecisionMade: true },
+      select: { stripeCustomerId: true, stripeSubscriptionId: true },
+    });
+  });
+
+  it("(21) approve with NO platform org anywhere → the platform org is lazily CREATED (non-loginable), then the creator attached", async () => {
+    findUniqueMock.mockResolvedValueOnce({
+      ...baseApp,
+      user: { ...baseApp.user, brandId: null },
+    });
+    // No flagged org and no "Ripple" org → getOrCreatePlatformOrg reaches CREATE.
+    txMock.user.findFirst.mockResolvedValue(null);
+    txMock.user.create.mockResolvedValue({ id: "platform-new", isPlatformOrg: true });
+
+    const res = await PATCH(makeReq({ action: "approve" }), {
+      params: Promise.resolve({ id: "app-1" }),
+    });
+    expect(res.status).toBe(200);
+    expect(txMock.user.create).toHaveBeenCalledTimes(1);
+    const orgArg = txMock.user.create.mock.calls[0][0] as {
+      data: Record<string, unknown>;
+    };
+    expect(orgArg.data.isPlatformOrg).toBe(true);
+    expect(orgArg.data.role).toBe("BRAND");
+    expect(orgArg.data.orgType).toBe("BRAND");
+    // Non-loginable: a REAL random bcrypt cost-12 hash.
+    expect(orgArg.data.passwordHash).toMatch(/^\$2[aby]\$12\$/);
+    // Membership + brandId attach to the NEWLY created org.
+    expect(txMock.brandMembership.upsert).toHaveBeenCalledWith({
+      where: {
+        brandId_creatorId: { brandId: "platform-new", creatorId: "u-creator" },
+      },
+      create: { brandId: "platform-new", creatorId: "u-creator" },
+      update: {},
+    });
+    expect(txMock.user.update).toHaveBeenCalledWith({
+      where: { id: "u-creator" },
+      data: { brandId: "platform-new" },
+    });
+  });
+
+  it("reject does NOT attach the creator to the platform org", async () => {
+    findUniqueMock.mockResolvedValueOnce({
+      ...baseApp,
+      user: { ...baseApp.user, brandId: null },
+    });
+    const res = await PATCH(makeReq({ action: "reject" }), {
+      params: Promise.resolve({ id: "app-1" }),
+    });
+    expect(res.status).toBe(200);
+    expect(txMock.brandMembership.upsert).not.toHaveBeenCalled();
+    expect(txMock.user.update).not.toHaveBeenCalled();
   });
 });
