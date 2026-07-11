@@ -41,36 +41,56 @@ const state = vi.hoisted(() => ({
   failNextCreateWithP2002: false,
 }));
 
-const mockPrisma = vi.hoisted(() => ({
-  campaign: {
-    findMany: vi.fn(async () => state.campaigns),
-  },
-  payCycle: {
-    create: vi.fn(
-      async ({
-        data,
-      }: {
-        data: (typeof state.created)[number];
-      }) => {
-        if (state.failNextCreateWithP2002) {
-          state.failNextCreateWithP2002 = false;
-          throw new Prisma.PrismaClientKnownRequestError("unique", {
-            code: "P2002",
-            clientVersion: "test",
-          });
-        }
-        state.created.push(data);
-        return { id: `pc-${state.created.length}`, ...data };
-      },
-    ),
-  },
-  // Tripwires: the sweep must NEVER close cycles or touch payments.
-  payment: {
-    create: vi.fn(async () => {
-      throw new Error("autoCreatePayCycles must never create Payment rows");
-    }),
-  },
-}));
+const mockPrisma = vi.hoisted(() => {
+  const mp = {
+    campaign: {
+      findMany: vi.fn(async () => state.campaigns),
+    },
+    payCycle: {
+      // Auto-create now RE-READS the latest periodEnd under the boundary lock
+      // (the preloaded campaign.payCycles[0] may be stale w.r.t. a concurrent
+      // capture-extend). Mirror the preloaded value for the queried campaign.
+      findFirst: vi.fn(async ({ where }: { where: { campaignId: string } }) => {
+        const c = state.campaigns.find(
+          (x) => (x as { id?: string }).id === where.campaignId,
+        ) as { payCycles?: Array<{ periodEnd: Date }> } | undefined;
+        const last = c?.payCycles?.[0];
+        return last ? { periodEnd: last.periodEnd } : null;
+      }),
+      create: vi.fn(
+        async ({
+          data,
+        }: {
+          data: (typeof state.created)[number];
+        }) => {
+          if (state.failNextCreateWithP2002) {
+            state.failNextCreateWithP2002 = false;
+            throw new Prisma.PrismaClientKnownRequestError("unique", {
+              code: "P2002",
+              clientVersion: "test",
+            });
+          }
+          state.created.push(data);
+          return { id: `pc-${state.created.length}`, ...data };
+        },
+      ),
+    },
+    // Tripwires: the sweep must NEVER close cycles or touch payments.
+    payment: {
+      create: vi.fn(async () => {
+        throw new Error("autoCreatePayCycles must never create Payment rows");
+      }),
+    },
+    // The real acquirePayCycleBoundaryLock calls tx.$executeRaw — record it so a
+    // test can assert the boundary lock is taken with the campaign key.
+    $executeRaw: vi.fn(async (_q?: unknown) => 0),
+    // Auto-create mints under prisma.$transaction holding the campaign boundary
+    // lock; pass the same mock as the tx client so the findFirst/create spies
+    // observe the in-tx calls.
+    $transaction: vi.fn(async (fn: (tx: unknown) => Promise<unknown>) => fn(mp)),
+  };
+  return mp;
+});
 
 vi.mock("@/lib/prisma", () => ({ prisma: mockPrisma }));
 
@@ -93,6 +113,30 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.useRealTimers();
+});
+
+describe("autoCreatePayCycles — boundary lock (concurrency C1)", () => {
+  it("takes the campaign boundary lock (keyed on campaignId) before minting", async () => {
+    seed({
+      id: "camp-lock",
+      userId: "brand-1",
+      brandId: "brand-1",
+      payCycleFrequency: "MONTHLY",
+      payCycleAnchorDay: 1,
+      payCycleAnchorWeekday: null,
+      payCycles: [],
+    });
+
+    await autoCreatePayCycles();
+
+    // A cycle was minted, and the advisory lock for THIS campaign was taken.
+    expect(state.created).toHaveLength(1);
+    expect(mockPrisma.$executeRaw).toHaveBeenCalledTimes(1);
+    const lockArg = mockPrisma.$executeRaw.mock.calls[0]?.[0] as unknown as {
+      values: unknown[];
+    };
+    expect(lockArg.values).toContain("pay-cycle-boundary:camp-lock");
+  });
 });
 
 describe("autoCreatePayCycles — anchored creation", () => {

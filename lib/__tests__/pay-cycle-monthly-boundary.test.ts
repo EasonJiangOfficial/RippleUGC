@@ -36,23 +36,39 @@ const state = vi.hoisted(() => ({
   created: [] as Array<{ periodStart: Date; periodEnd: Date; frequency: string }>,
 }));
 
-const mockPrisma = vi.hoisted(() => ({
-  campaign: {
-    findMany: vi.fn(async () => state.campaigns),
-  },
-  payCycle: {
-    create: vi.fn(
-      async ({ data }: { data: { periodStart: Date; periodEnd: Date; frequency: string } }) => {
-        state.created.push({
-          periodStart: data.periodStart,
-          periodEnd: data.periodEnd,
-          frequency: data.frequency,
-        });
-        return { id: `pc-${state.created.length}`, ...data };
-      },
-    ),
-  },
-}));
+const mockPrisma = vi.hoisted(() => {
+  const mp = {
+    campaign: {
+      findMany: vi.fn(async () => state.campaigns),
+    },
+    payCycle: {
+      // In-tx re-read of the latest periodEnd under the boundary lock — mirror
+      // the preloaded campaign.payCycles[0] for the queried campaign.
+      findFirst: vi.fn(async ({ where }: { where: { campaignId: string } }) => {
+        const c = state.campaigns.find(
+          (x) => (x as { id?: string }).id === where.campaignId,
+        ) as { payCycles?: Array<{ periodEnd: Date }> } | undefined;
+        const last = c?.payCycles?.[0];
+        return last ? { periodEnd: last.periodEnd } : null;
+      }),
+      create: vi.fn(
+        async ({ data }: { data: { periodStart: Date; periodEnd: Date; frequency: string } }) => {
+          state.created.push({
+            periodStart: data.periodStart,
+            periodEnd: data.periodEnd,
+            frequency: data.frequency,
+          });
+          return { id: `pc-${state.created.length}`, ...data };
+        },
+      ),
+    },
+    // Auto-create mints under prisma.$transaction holding the boundary lock;
+    // pass the same mock as the tx client. The lock ($executeRaw) is absent, so
+    // the best-effort helper skips it at the unit level.
+    $transaction: vi.fn(async (fn: (tx: unknown) => Promise<unknown>) => fn(mp)),
+  };
+  return mp;
+});
 
 vi.mock("@/lib/prisma", () => ({ prisma: mockPrisma }));
 

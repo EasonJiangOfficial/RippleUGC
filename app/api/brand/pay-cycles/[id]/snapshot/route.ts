@@ -8,6 +8,7 @@ import {
   calculatePayCycleEntries,
   payCycleEarningsCampaignSelect,
 } from "@/lib/pay-cycle-service";
+import { acquirePayCycleBoundaryLock } from "@/lib/pay-cycle-boundary-lock";
 import { toNum } from "@/lib/money";
 
 /**
@@ -119,6 +120,25 @@ export async function POST(
     includeThroughCapture &&
     captureTime >= payCycle.periodEnd &&
     payCycle.status === "OPEN";
+
+  // SECURITY (money mutation): the capture path MOVES pay-cycle boundaries and
+  // re-slices what each creator is owed — an OWNER-only action, gated exactly
+  // like closePayCycle (close/route.ts: raw session userId must equal the
+  // brand/org root). requireBrandSession returns userId === brandId only for
+  // the org owner; a MANAGER (or co-owner team seat) has userId !== brandId.
+  // Such users may still take a plain LEGACY snapshot (no mutation) below —
+  // only the window-extending capture is denied. This also keeps capturedById
+  // (= brandId, the org root) honest.
+  if (capture && brand.userId !== brandId) {
+    return NextResponse.json(
+      {
+        error:
+          "Only the brand owner can extend a pay cycle's window. Snapshot without extending, or ask the owner.",
+      },
+      { status: 403 },
+    );
+  }
+
   const upperBound = capture ? captureTime : payCycle.periodEnd;
 
   // Compute the live per-creator views/owed for the chosen window — the same
@@ -183,10 +203,20 @@ export async function POST(
   // the WHOLE thing back: no boundary move, no snapshot row.
   try {
     const snapshot = await prisma.$transaction(async (tx) => {
-      // (i) Re-read the target WITH ITS CURRENT boundaries inside the tx. This
-      // is the double-click race guard: if a prior capture already extended
-      // periodEnd, we recompute against the current row and never move a
-      // boundary BACKWARD (newEnd = max(captureTime, current end)).
+      // (0) SERIALIZE all boundary work for this campaign BEFORE reading any
+      // state we will act on. Every writer that can move a pay-cycle boundary
+      // or settle a payment (auto-create, the payout settle claim) takes this
+      // same advisory lock keyed on campaignId first, so the guards below read
+      // a state no concurrent writer can mutate until this tx commits. Without
+      // it, READ COMMITTED lets two captures move a boundary backward (C2), a
+      // capture and auto-create overlap (C1), and a payment settle between the
+      // settled-count and the boundary write (C3) — all confirmed double-pays.
+      await acquirePayCycleBoundaryLock(tx, payCycle.campaignId);
+
+      // (i) Re-read the target WITH ITS CURRENT boundaries inside the tx (under
+      // the lock). Double-click race guard: if a prior capture already extended
+      // periodEnd, recompute against the current row and never move a boundary
+      // BACKWARD (newEnd = max(captureTime, current end)).
       const current = await tx.payCycle.findUnique({
         where: { id: payCycle.id },
         select: {
@@ -222,13 +252,38 @@ export async function POST(
             periodStart: current.periodEnd,
             id: { not: current.id },
           },
-          select: { id: true, status: true },
+          select: { id: true, status: true, periodEnd: true },
         });
+
+        // (iii) FRONTIER GUARD (correctness — double-pay). Capture may extend
+        // ONLY the campaign's LATEST cycle. Brands that don't close on time
+        // accumulate several OPEN past-payday cycles, each showing the default-
+        // checked capture box. Extending a STALE cycle to `captureTime` would
+        // push its end PAST the adjacent cycle's own end (inverting that window)
+        // and overlap the cycle after it — every post in the overlap paid
+        // twice. Refuse whenever the target is not the frontier: captureTime is
+        // at/after the adjacent next cycle's end, OR any same-campaign cycle
+        // starts strictly after this one's current end. Fail-safe: a plain
+        // legacy snapshot (no extension) still works.
+        const laterSiblings = await tx.payCycle.count({
+          where: {
+            campaignId: current.campaignId,
+            periodStart: { gt: current.periodEnd },
+            id: { not: current.id },
+          },
+        });
+        if ((next && captureTime.getTime() >= next.periodEnd.getTime()) || laterSiblings > 0) {
+          throw new CaptureError(
+            409,
+            "This isn't the campaign's most recent pay cycle, so extending it would overlap a later cycle. Snapshot the latest ended cycle instead.",
+          );
+        }
 
         if (next) {
           // Blocked ONLY by a REAL settled payment (money already left). A
           // CLOSED next with a $0 entry and no settled payment is fine — nobody
-          // was paid, so re-slicing its window pays no one differently.
+          // was paid, so re-slicing its window pays no one differently. Read
+          // under the lock so a concurrent settle can't slip in after (C3).
           const settled = await tx.payment.count({
             where: {
               payCycleId: next.id,
@@ -259,7 +314,8 @@ export async function POST(
 
         // Extend the target LAST among the mutations so a next-cycle failure
         // above rolls back cleanly. Auto-create can never mint an overlapping
-        // cycle afterward: nextAutoCycleWindow sets periodStart = max(lastEnd,
+        // cycle afterward: it takes the SAME advisory lock, and
+        // nextAutoCycleWindow sets periodStart = max(lastEnd,
         // boundaryAtOrBefore(now)) and never backfills, so the next auto window
         // starts at or after this new `newEnd` (see lib/pay-cycle-dates.ts).
         await tx.payCycle.update({

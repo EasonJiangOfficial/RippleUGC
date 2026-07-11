@@ -16,26 +16,40 @@ vi.mock("@/lib/brand-auth", () => ({
 }));
 
 // ── Mock Prisma ────────────────────────────────────────────────────────────
-const mockPrisma = vi.hoisted(() => ({
-  payment: {
-    findUnique: vi.fn(),
-    update: vi.fn(),
-    updateMany: vi.fn(async (_args?: unknown) => ({ count: 1 })),
-  },
-  creatorPayoutInfo: {
-    findUnique: vi.fn(),
-  },
-  paymentTransaction: {
-    upsert: vi.fn(),
-  },
-  // Consumed by the community gating guard (blockIfCommunityOrg). Default to a
-  // normal BRAND org so the guard passes through.
-  user: {
-    findUnique: vi.fn(async () => ({ orgType: "BRAND" })),
-  },
-  // Consumed by the Connect double-pay guard (isConnectManagedPayout).
-  payoutTransfer: { findUnique: vi.fn() },
-}));
+const mockPrisma = vi.hoisted(() => {
+  // The settle claim now runs inside prisma.$transaction under the campaign
+  // boundary lock. updateMany is SHARED between the tx client and the top-level
+  // client so existing `mockPrisma.payment.updateMany` assertions still observe
+  // the claim. txExecuteRaw records the advisory-lock statement.
+  const paymentUpdateMany = vi.fn(async (_args?: unknown) => ({ count: 1 }));
+  const txExecuteRaw = vi.fn(async (_q?: unknown) => 0);
+  const tx = {
+    payment: { updateMany: paymentUpdateMany },
+    $executeRaw: txExecuteRaw,
+  };
+  return {
+    __tx: tx,
+    payment: {
+      findUnique: vi.fn(),
+      update: vi.fn(),
+      updateMany: paymentUpdateMany,
+    },
+    creatorPayoutInfo: {
+      findUnique: vi.fn(),
+    },
+    paymentTransaction: {
+      upsert: vi.fn(),
+    },
+    // Consumed by the community gating guard (blockIfCommunityOrg). Default to a
+    // normal BRAND org so the guard passes through.
+    user: {
+      findUnique: vi.fn(async () => ({ orgType: "BRAND" })),
+    },
+    // Consumed by the Connect double-pay guard (isConnectManagedPayout).
+    payoutTransfer: { findUnique: vi.fn() },
+    $transaction: vi.fn(async (fn: (db: typeof tx) => Promise<unknown>) => fn(tx)),
+  };
+});
 
 vi.mock("@/lib/prisma", () => ({
   prisma: mockPrisma,
@@ -249,6 +263,25 @@ describe("POST /api/brand/payments/[id]/payout/paypal", () => {
     const body = await res.json();
     expect(body.error).toMatch(/PayPal info/i);
     expect(mockSendPayPalPayout).not.toHaveBeenCalled();
+  });
+
+  it("settle claim takes the campaign boundary lock (panel C3) keyed on the cycle's campaignId", async () => {
+    // The payment's OWNING cycle is on campaign camp-9 — the lock key.
+    mockPrisma.payment.findUnique.mockResolvedValue(
+      basePayment({ payCycleId: "pc-1", payCycle: { campaignId: "camp-9" } }),
+    );
+
+    const res = await POST(req(), ctx("pay-1"));
+    expect(res.status).toBe(200);
+
+    // The advisory lock was taken on the tx client with the campaign key, inside
+    // the same $transaction as the claim's updateMany.
+    expect(mockPrisma.__tx.$executeRaw).toHaveBeenCalledTimes(1);
+    const lockArg = mockPrisma.__tx.$executeRaw.mock.calls[0]?.[0] as unknown as {
+      values: unknown[];
+    };
+    expect(lockArg.values).toContain("pay-cycle-boundary:camp-9");
+    expect(mockPrisma.payment.updateMany).toHaveBeenCalledTimes(1);
   });
 
   it("happy path: updates Payment to SENT, sets providerPayoutId, upserts PaymentTransaction, notifies creator", async () => {

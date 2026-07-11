@@ -22,6 +22,7 @@ import {
 } from "@/lib/video-earnings";
 import { STRIPE_CONNECT_ENABLED } from "@/lib/feature-flags";
 import { prepareStripeConnectPayoutsForCycle } from "@/lib/stripe/connect-payouts-worker";
+import { acquirePayCycleBoundaryLock } from "@/lib/pay-cycle-boundary-lock";
 
 export const payCycleEarningsCampaignSelect = {
   id: true,
@@ -156,16 +157,22 @@ export async function calculateLivePayCycleOwedEntries(params: {
 // Campaign.payCycleFrequency (the auto-rollover cadence consumed by
 // autoCreatePayCycles below) stays preset-only, so custom cycles never
 // auto-roll over — the brand creates the next one when this one closes.
-export async function createPayCycle(params: {
-  campaignId: string;
-  brandId: string;
-  // Stored verbatim on PayCycle.frequency (a label). Accepts the manual-create
-  // set plus DAYS_OF_MONTH for the recurring days-of-month cadence.
-  frequency: PayCycleCreateFrequency | AutoPayCycleFrequency;
-  periodStart: Date;
-  periodEnd: Date;
-}): Promise<PayCycle> {
-  return prisma.payCycle.create({
+export async function createPayCycle(
+  params: {
+    campaignId: string;
+    brandId: string;
+    // Stored verbatim on PayCycle.frequency (a label). Accepts the manual-create
+    // set plus DAYS_OF_MONTH for the recurring days-of-month cadence.
+    frequency: PayCycleCreateFrequency | AutoPayCycleFrequency;
+    periodStart: Date;
+    periodEnd: Date;
+  },
+  // Pass a `tx` to create INSIDE a caller's transaction — auto-create mints the
+  // row under the campaign boundary lock so it can't race a capture-extend.
+  // Default keeps the standalone (manual-create) behavior byte-identical.
+  db: Prisma.TransactionClient = prisma,
+): Promise<PayCycle> {
+  return db.payCycle.create({
     data: {
       campaignId: params.campaignId,
       brandId: params.brandId,
@@ -677,31 +684,35 @@ export async function ensureBrandPayCycles(brandId: string): Promise<void> {
     return;
   }
 
-  const last = await prisma.payCycle.findFirst({
-    where: { campaignId: campaign.id },
-    orderBy: { periodEnd: "desc" },
-    select: { periodEnd: true },
-  });
   const now = new Date();
-  const lastEnd = last?.periodEnd ?? null;
-  if (lastEnd && lastEnd > now) return; // an open/future cycle already covers now
-
-  const { periodStart, periodEnd } = nextAutoCycleWindow({
-    frequency,
-    lastEnd,
-    now,
-    anchorDay,
-    anchorWeekday: campaign.payCycleAnchorWeekday ?? null,
-    anchorDays: campaign.payCycleAnchorDays ?? null,
-  });
-
   try {
-    await createPayCycle({
-      campaignId: campaign.id,
-      brandId,
-      frequency,
-      periodStart,
-      periodEnd,
+    await prisma.$transaction(async (tx) => {
+      // Serialize against a concurrent capture-extend on this campaign (and the
+      // worker sweep): take the boundary lock FIRST, then read the CURRENT
+      // latest periodEnd under it, so the window we mint starts from a boundary
+      // no peer can move until this commits (panel C1). The lock is released at
+      // COMMIT/ROLLBACK.
+      await acquirePayCycleBoundaryLock(tx, campaign.id);
+      const last = await tx.payCycle.findFirst({
+        where: { campaignId: campaign.id },
+        orderBy: { periodEnd: "desc" },
+        select: { periodEnd: true },
+      });
+      const lastEnd = last?.periodEnd ?? null;
+      if (lastEnd && lastEnd > now) return; // an open/future cycle already covers now
+
+      const { periodStart, periodEnd } = nextAutoCycleWindow({
+        frequency,
+        lastEnd,
+        now,
+        anchorDay,
+        anchorWeekday: campaign.payCycleAnchorWeekday ?? null,
+        anchorDays: campaign.payCycleAnchorDays ?? null,
+      });
+      await createPayCycle(
+        { campaignId: campaign.id, brandId, frequency, periodStart, periodEnd },
+        tx,
+      );
     });
   } catch (err) {
     // P2002 on (campaignId, periodStart): a concurrent request or the sweep
@@ -764,28 +775,44 @@ export async function autoCreatePayCycles(): Promise<void> {
       continue;
     }
 
-    const lastEnd = campaign.payCycles[0]?.periodEnd ?? null;
-    if (lastEnd && lastEnd > now) continue;
+    // Fast-path skip on the PRELOADED latest end (stale-tolerant): if it already
+    // covers now, nothing to mint. The authoritative re-read happens under the
+    // lock below, so a boundary a capture-extend just moved can't cause an
+    // overlapping mint.
+    const preloadEnd = campaign.payCycles[0]?.periodEnd ?? null;
+    if (preloadEnd && preloadEnd > now) continue;
 
-    // Because calculatePayCycleEntries uses `lt: periodEnd` (exclusive upper
-    // bound), a window starting exactly at the previous periodEnd has no
-    // overlap and no gap — the boundary millisecond belongs to the NEW cycle.
-    const { periodStart, periodEnd } = nextAutoCycleWindow({
-      frequency,
-      lastEnd,
-      now,
-      anchorDay: campaign.payCycleAnchorDay ?? null,
-      anchorWeekday: campaign.payCycleAnchorWeekday ?? null,
-      anchorDays: campaign.payCycleAnchorDays ?? null,
-    });
-
+    const brandId = campaign.brandId;
     try {
-      await createPayCycle({
-        campaignId: campaign.id,
-        brandId: campaign.brandId,
-        frequency,
-        periodStart,
-        periodEnd,
+      await prisma.$transaction(async (tx) => {
+        // Serialize against a concurrent capture-extend on this campaign (panel
+        // C1): lock FIRST, then re-read the CURRENT latest periodEnd under the
+        // lock — the preloaded value may be stale w.r.t. a capture that moved
+        // the boundary between the findMany above and here.
+        await acquirePayCycleBoundaryLock(tx, campaign.id);
+        const last = await tx.payCycle.findFirst({
+          where: { campaignId: campaign.id },
+          orderBy: { periodEnd: "desc" },
+          select: { periodEnd: true },
+        });
+        const lastEnd = last?.periodEnd ?? null;
+        if (lastEnd && lastEnd > now) return;
+
+        // Because calculatePayCycleEntries uses `lt: periodEnd` (exclusive upper
+        // bound), a window starting exactly at the previous periodEnd has no
+        // overlap and no gap — the boundary millisecond belongs to the NEW cycle.
+        const { periodStart, periodEnd } = nextAutoCycleWindow({
+          frequency,
+          lastEnd,
+          now,
+          anchorDay: campaign.payCycleAnchorDay ?? null,
+          anchorWeekday: campaign.payCycleAnchorWeekday ?? null,
+          anchorDays: campaign.payCycleAnchorDays ?? null,
+        });
+        await createPayCycle(
+          { campaignId: campaign.id, brandId, frequency, periodStart, periodEnd },
+          tx,
+        );
       });
     } catch (err) {
       // P2002 on the (campaignId, periodStart) unique index added in

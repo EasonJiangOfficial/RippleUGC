@@ -27,6 +27,11 @@ const store = vi.hoisted(() => ({
   failUpdateForId: null as string | null,
   // Records calculatePayCycleEntries(nextId, tx) calls for assertions.
   recomputeCalls: [] as string[],
+  // Ordered log of in-tx operations, so we can assert the advisory lock is taken
+  // BEFORE any guard read (frontier / settled-count). Pushed by the mock's
+  // $executeRaw (lock), payCycle.findFirst (next), payCycle.count (later
+  // siblings) and payment.count (settled).
+  callOrder: [] as string[],
 }));
 
 const mockPrisma = vi.hoisted(() => {
@@ -38,6 +43,7 @@ const mockPrisma = vi.hoisted(() => {
         return row ? { ...row } : null;
       }),
       findFirst: vi.fn(async ({ where }: { where: Row }) => {
+        store.callOrder.push("findFirst-next");
         const ps = where.periodStart as Date;
         const notId = (where.id as Row | undefined)?.not;
         const row = store.cycles.find(
@@ -47,6 +53,22 @@ const mockPrisma = vi.hoisted(() => {
             c.id !== notId,
         );
         return row ? { ...row } : null;
+      }),
+      // Frontier guard: count same-campaign cycles that start strictly AFTER the
+      // target's current end (a non-empty result means the target is stale).
+      count: vi.fn(async ({ where }: { where: Row }) => {
+        const notId = (where.id as Row | undefined)?.not;
+        const psGt = (where.periodStart as Row | undefined)?.gt as
+          | Date
+          | undefined;
+        store.callOrder.push("later-count");
+        return store.cycles.filter(
+          (c) =>
+            c.campaignId === where.campaignId &&
+            c.id !== notId &&
+            psGt !== undefined &&
+            (c.periodStart as Date).getTime() > psGt.getTime(),
+        ).length;
       }),
       update: vi.fn(async ({ where, data }: { where: Row; data: Row }) => {
         if (store.failUpdateForId && where.id === store.failUpdateForId) {
@@ -74,12 +96,20 @@ const mockPrisma = vi.hoisted(() => {
     },
     payment: {
       count: vi.fn(async ({ where }: { where: Row }) => {
+        store.callOrder.push("settled-count");
         const statuses = (where.status as Row).in as string[];
         return store.payments.filter(
           (p) => p.payCycleId === where.payCycleId && statuses.includes(p.status as string),
         ).length;
       }),
     },
+    // Advisory boundary lock. The real acquirePayCycleBoundaryLock (NOT mocked)
+    // calls tx.$executeRaw; recording it lets us assert the lock is taken FIRST,
+    // before any guard read.
+    $executeRaw: vi.fn(async () => {
+      store.callOrder.push("lock");
+      return 0;
+    }),
     user: {
       findMany: vi.fn(async ({ where }: { where: Row }) => {
         const ids = (where.id as Row).in as string[];
@@ -186,7 +216,14 @@ beforeEach(() => {
   store.payments.length = 0;
   store.failUpdateForId = null;
   store.recomputeCalls.length = 0;
-  auth.requireBrandSession.mockResolvedValue({ brandId: BRAND_ID, error: null });
+  store.callOrder.length = 0;
+  // Default caller is the brand OWNER (userId === brandId) — the capture path is
+  // owner-gated; a manager (userId !== brandId) is exercised separately.
+  auth.requireBrandSession.mockResolvedValue({
+    userId: BRAND_ID,
+    brandId: BRAND_ID,
+    error: null,
+  });
   auth.blockIfCommunityOrg.mockResolvedValue(null);
   // Two creators: 150k views/$50 and 80k/$25 → totals 230k / $75.
   svc.calculateLivePayCycleOwedEntries.mockResolvedValue(
@@ -437,7 +474,11 @@ describe("brand-generic: a SECOND, differently-shaped brand with MULTIPLE campai
 
   beforeEach(() => {
     vi.setSystemTime(B2_CAPTURE);
-    auth.requireBrandSession.mockResolvedValue({ brandId: BRAND_2, error: null });
+    auth.requireBrandSession.mockResolvedValue({
+      userId: BRAND_2,
+      brandId: BRAND_2,
+      error: null,
+    });
   });
 
   it("capture-anchors the second brand's weekly cycle; its OTHER campaign is untouched", async () => {
@@ -482,6 +523,101 @@ describe("brand-generic: a SECOND, differently-shaped brand with MULTIPLE campai
     expect((b2("b2-x-next").periodStart as Date).getTime()).toBe(B2_PAYDAY.getTime());
     expect(store.recomputeCalls).toEqual([]);
     expect(store.snapshots).toHaveLength(0);
+  });
+});
+
+describe("frontier guard — stale-cycle capture is refused (Finding 1, double-pay)", () => {
+  const MAY1 = new Date("2026-05-01T00:00:00.000Z");
+  const JUN1 = new Date("2026-06-01T00:00:00.000Z");
+  const JUL1 = new Date("2026-07-01T00:00:00.000Z");
+  const AUG1 = new Date("2026-08-01T00:00:00.000Z");
+  const campA = { id: CAMPAIGN_A, paymentPerVideo: 25 };
+
+  it("3 coexisting OPEN cycles, capture the OLDEST: 409, NO boundary move, NO inverted window", async () => {
+    // A brand that never closed: May, June, July cycles all OPEN; now = Jul 10.
+    const may: Row = { id: TARGET_ID, brandId: BRAND_ID, campaignId: CAMPAIGN_A, status: "OPEN", periodStart: MAY1, periodEnd: JUN1, campaign: campA };
+    const jun: Row = { id: "cycle-jun", brandId: BRAND_ID, campaignId: CAMPAIGN_A, status: "OPEN", periodStart: JUN1, periodEnd: JUL1, campaign: campA };
+    const jul: Row = { id: "cycle-jul", brandId: BRAND_ID, campaignId: CAMPAIGN_A, status: "OPEN", periodStart: JUL1, periodEnd: AUG1, campaign: campA };
+    store.cycles.push(may, jun, jul);
+
+    const res = await POST(req({ includeThroughCapture: true }), params(TARGET_ID));
+    expect(res.status).toBe(409);
+
+    // NOTHING moved: the May cycle is NOT extended to Jul 10 (which would invert
+    // June's window [Jul10, Jul1) and overlap July → double-pay). All three rows
+    // are byte-for-byte unchanged, and no snapshot/recompute happened.
+    expect((store.cycles.find((c) => c.id === TARGET_ID)!.periodEnd as Date).getTime()).toBe(JUN1.getTime());
+    expect((store.cycles.find((c) => c.id === "cycle-jun")!.periodStart as Date).getTime()).toBe(JUN1.getTime());
+    expect((store.cycles.find((c) => c.id === "cycle-jul")!.periodStart as Date).getTime()).toBe(JUL1.getTime());
+    expect(store.snapshots).toHaveLength(0);
+    expect(store.recomputeCalls).toEqual([]);
+  });
+
+  it("captureTime >= the adjacent next cycle's periodEnd: 409, zero writes", async () => {
+    // Target ends at payday midnight; the next cycle is a SHORT window ending at
+    // Jul 10 12:00 — before the Jul 10 15:00 capture. Extending would swallow the
+    // whole next cycle. No later sibling exists, so ONLY the captureTime>=next.end
+    // condition fires.
+    const shortNextEnd = new Date("2026-07-10T12:00:00.000Z");
+    const tgt: Row = { id: TARGET_ID, brandId: BRAND_ID, campaignId: CAMPAIGN_A, status: "OPEN", periodStart: new Date("2026-06-30T00:00:00.000Z"), periodEnd: PAYDAY, campaign: campA };
+    const nxt: Row = { id: NEXT_ID, brandId: BRAND_ID, campaignId: CAMPAIGN_A, status: "CLOSED", periodStart: PAYDAY, periodEnd: shortNextEnd, campaign: campA };
+    store.cycles.push(tgt, nxt);
+
+    const res = await POST(req({ includeThroughCapture: true }), params(TARGET_ID));
+    expect(res.status).toBe(409);
+    expect((store.cycles.find((c) => c.id === TARGET_ID)!.periodEnd as Date).getTime()).toBe(PAYDAY.getTime());
+    expect((store.cycles.find((c) => c.id === NEXT_ID)!.periodStart as Date).getTime()).toBe(PAYDAY.getTime());
+    expect(store.snapshots).toHaveLength(0);
+  });
+});
+
+describe("advisory lock ordering (concurrency C1/C2/C3)", () => {
+  it("the boundary lock is taken FIRST — before the frontier/next reads and the settled-count", async () => {
+    store.cycles.push(targetRow(), nextRow()); // CLOSED next, no settled payment
+    const res = await POST(req({ includeThroughCapture: true }), params());
+    expect(res.status).toBe(200);
+
+    // The lock is the very first in-tx operation, and precedes every guard read.
+    expect(store.callOrder[0]).toBe("lock");
+    const lockAt = store.callOrder.indexOf("lock");
+    expect(lockAt).toBeLessThan(store.callOrder.indexOf("findFirst-next"));
+    expect(lockAt).toBeLessThan(store.callOrder.indexOf("later-count"));
+    expect(lockAt).toBeLessThan(store.callOrder.indexOf("settled-count"));
+  });
+});
+
+describe("owner-only capture gate (Security Q4)", () => {
+  it("a MANAGER (userId !== brandId) is DENIED the capture branch (403), nothing mutated", async () => {
+    auth.requireBrandSession.mockResolvedValue({
+      userId: "manager-1",
+      brandId: BRAND_ID,
+      error: null,
+    });
+    store.cycles.push(targetRow(), nextRow());
+
+    const res = await POST(req({ includeThroughCapture: true }), params());
+    expect(res.status).toBe(403);
+    // No boundary move, no snapshot — the gate short-circuits before the tx.
+    expect((target().periodEnd as Date).getTime()).toBe(PAYDAY.getTime());
+    expect((next().periodStart as Date).getTime()).toBe(PAYDAY.getTime());
+    expect(store.snapshots).toHaveLength(0);
+    expect(mockPrisma.$transaction).not.toHaveBeenCalled();
+  });
+
+  it("the SAME manager may still take a plain LEGACY snapshot (no extension): 200", async () => {
+    auth.requireBrandSession.mockResolvedValue({
+      userId: "manager-1",
+      brandId: BRAND_ID,
+      error: null,
+    });
+    store.cycles.push(targetRow(), nextRow());
+
+    // No includeThroughCapture → legacy path, no boundary move, allowed.
+    const res = await POST(req(), params());
+    expect(res.status).toBe(200);
+    expect(store.snapshots).toHaveLength(1);
+    expect((target().periodEnd as Date).getTime()).toBe(PAYDAY.getTime());
+    expect(mockPrisma.$transaction).not.toHaveBeenCalled();
   });
 });
 

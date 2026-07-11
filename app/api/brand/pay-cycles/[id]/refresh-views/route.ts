@@ -51,20 +51,24 @@ export async function POST(
   // no existence leak, same guard as the snapshot/roster routes).
   const payCycle = await prisma.payCycle.findUnique({
     where: { id: payCycleId },
-    select: { brandId: true },
+    select: { brandId: true, campaignId: true },
   });
   if (!payCycle || payCycle.brandId !== brandId!) {
     return NextResponse.json({ error: "Pay cycle not found" }, { status: 404 });
   }
 
-  // The account must be in THIS brand's pay lens: attached to a campaign owned
-  // by the brand and currently connected. A creator's personal/no-campaign or
-  // another brand's account never matches this scope → 404 (no cross-tenant
-  // sync, no existence leak).
+  // The account must be in THIS CYCLE's pay lens: attached to the SAME campaign
+  // as the cycle (not merely the same brand) and currently connected. Scoping
+  // to the cycle's own campaign — not brand-wide — means an account from a
+  // DIFFERENT campaign of the same brand can't be refreshed through this
+  // cycle's route. A creator's personal/no-campaign or another brand's account
+  // never matches → 404 (no cross-campaign/cross-tenant sync, no existence
+  // leak). The cycle already belongs to the caller's brand (checked above), so
+  // this stays within the brand.
   const account = await prisma.connectedAccount.findFirst({
     where: {
       id: accountId,
-      campaign: { brandId: brandId! },
+      campaignId: payCycle.campaignId,
       disconnectedAt: null,
     },
   });
@@ -78,6 +82,9 @@ export async function POST(
   const rl = await checkRateLimit(`brand-refresh-views:${accountId}`, {
     maxRequests: 5,
     windowSec: 60 * 60,
+    // Money-adjacent spend guardrail (each refresh = a full paid feed drain):
+    // if Redis is unavailable, DENY rather than allow unbounded provider spend.
+    failClosed: true,
   });
   if (!rl.allowed) {
     return NextResponse.json(

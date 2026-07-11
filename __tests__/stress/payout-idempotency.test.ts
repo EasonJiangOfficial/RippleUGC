@@ -111,6 +111,12 @@ vi.mock("@/lib/prisma", () => {
     user: {
       findUnique: vi.fn(async () => ({ orgType: "BRAND" })),
     },
+    // The settle claim now runs inside prisma.$transaction (under the campaign
+    // boundary lock). Pass the SAME store-backed client as the tx so the atomic
+    // conditional updateMany is unchanged — the interleaving semantics this
+    // stress test exercises are preserved. The tx has no $executeRaw and the
+    // seeded payment has no payCycle, so the best-effort boundary lock no-ops.
+    $transaction: vi.fn(async (fn: (tx: any) => Promise<unknown>) => fn(prisma)),
   };
   return { prisma };
 });

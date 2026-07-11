@@ -31,6 +31,7 @@ import { POST } from "../route";
 
 const BRAND_ID = "brand-1";
 const CYCLE_ID = "cycle-1";
+const CAMPAIGN_ID = "camp-1";
 const ACCOUNT_ID = "acc-1";
 const SYNCED_AT = new Date("2026-07-10T15:00:00.000Z");
 
@@ -52,7 +53,10 @@ function params(id = CYCLE_ID) {
 beforeEach(() => {
   vi.clearAllMocks();
   mocks.requireBrandSession.mockResolvedValue({ brandId: BRAND_ID, error: null });
-  mocks.prisma.payCycle.findUnique.mockResolvedValue({ brandId: BRAND_ID });
+  mocks.prisma.payCycle.findUnique.mockResolvedValue({
+    brandId: BRAND_ID,
+    campaignId: CAMPAIGN_ID,
+  });
   mocks.prisma.connectedAccount.findFirst.mockResolvedValue({
     id: ACCOUNT_ID,
     userId: "creator-1",
@@ -95,17 +99,37 @@ describe("POST refresh-views — validation & authz", () => {
     mocks.prisma.connectedAccount.findFirst.mockResolvedValue(null);
     const res = await POST(req({ accountId: "foreign-acc" }), params());
     expect(res.status).toBe(404);
-    // The lens is enforced in the query: campaign.brandId === brandId, connected.
+    // The lens is enforced in the query and scoped to the CYCLE's own campaign
+    // (not brand-wide): campaignId === the path cycle's campaign, connected.
     expect(mocks.prisma.connectedAccount.findFirst).toHaveBeenCalledWith(
       expect.objectContaining({
         where: {
           id: "foreign-acc",
-          campaign: { brandId: BRAND_ID },
+          campaignId: CAMPAIGN_ID,
           disconnectedAt: null,
         },
       }),
     );
     expect(mocks.ensureFreshAccountToken).not.toHaveBeenCalled();
+    expect(mocks.syncPostsForAccount).not.toHaveBeenCalled();
+  });
+
+  it("404 for an account on a DIFFERENT campaign of the SAME brand (Security #4 — cycle-campaign scope)", async () => {
+    // The cycle belongs to camp-1; an account that lives on camp-2 (same brand)
+    // must not be refreshable through THIS cycle's route. The scoped lens query
+    // returns nothing for it → 404, no sync.
+    mocks.prisma.connectedAccount.findFirst.mockResolvedValue(null);
+    const res = await POST(req({ accountId: "other-campaign-acc" }), params());
+    expect(res.status).toBe(404);
+    expect(mocks.prisma.connectedAccount.findFirst).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: {
+          id: "other-campaign-acc",
+          campaignId: CAMPAIGN_ID,
+          disconnectedAt: null,
+        },
+      }),
+    );
     expect(mocks.syncPostsForAccount).not.toHaveBeenCalled();
   });
 });
@@ -117,10 +141,11 @@ describe("POST refresh-views — rate limit & happy path", () => {
     expect(res.status).toBe(429);
     expect(res.headers.get("Retry-After")).toBe("1800");
     expect(mocks.syncPostsForAccount).not.toHaveBeenCalled();
-    // Keyed per account, 5/hour.
+    // Keyed per account, 5/hour, and FAIL-CLOSED (Security #3): a Redis outage
+    // denies rather than allowing unbounded paid provider spend.
     expect(mocks.checkRateLimit).toHaveBeenCalledWith(
       `brand-refresh-views:${ACCOUNT_ID}`,
-      { maxRequests: 5, windowSec: 3600 },
+      { maxRequests: 5, windowSec: 3600, failClosed: true },
     );
   });
 
