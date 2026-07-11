@@ -42,6 +42,9 @@ vi.mock("@/lib/team/provision", () => ({
 
 // ── prisma ───────────────────────────────────────────────────────────────────
 const userFindUniqueMock = vi.hoisted(() => vi.fn());
+// Top-level (non-tx) findFirst — the platform-org preCheck (POST) and the GET
+// default-to-platform lookup both go through it.
+const userFindFirstMock = vi.hoisted(() => vi.fn());
 const userCreateTopLevelMock = vi.hoisted(() => vi.fn()); // must NEVER be called
 const btmFindFirstMock = vi.hoisted(() => vi.fn());
 const btmFindManyMock = vi.hoisted(() => vi.fn());
@@ -52,6 +55,7 @@ vi.mock("@/lib/prisma", () => ({
   prisma: {
     user: {
       findUnique: (...a: unknown[]) => userFindUniqueMock(...a),
+      findFirst: (...a: unknown[]) => userFindFirstMock(...a),
       create: (...a: unknown[]) => userCreateTopLevelMock(...a),
     },
     brandTeamMember: {
@@ -74,7 +78,7 @@ function unauthorized(): { userId: null; error: NextResponse } {
   return { userId: null, error: NextResponse.json({ error: "Unauthorized" }, { status: 401 }) };
 }
 
-let orgRow: { id: string; role: string } | null;
+let orgRow: { id: string; role: string; orgType?: string } | null;
 let existingUserRow: { id: string } | null;
 
 /** A fake tx client for the POST path (User + VaProfile writes). */
@@ -140,13 +144,15 @@ beforeEach(() => {
   vi.clearAllMocks();
   requireAdminMock.mockResolvedValue(ADMIN_OK);
   checkRateLimitMock.mockResolvedValue({ allowed: true, remaining: 19, retryAfterSec: 0 });
-  orgRow = { id: "brand-1", role: "BRAND" };
+  // Explicit-brandId org lookups now require orgType BRAND too (the tightening).
+  orgRow = { id: "brand-1", role: "BRAND", orgType: "BRAND" };
   existingUserRow = null;
   userFindUniqueMock.mockImplementation((args: { where?: { id?: string; email?: string } }) => {
     if (args.where?.id !== undefined) return Promise.resolve(orgRow);
     if (args.where?.email !== undefined) return Promise.resolve(existingUserRow);
     return Promise.resolve(null);
   });
+  userFindFirstMock.mockResolvedValue(null); // no platform org by default
   btmFindFirstMock.mockResolvedValue(null); // no cross-org seat by default
   mockAttach.mockResolvedValue({ status: "added", memberId: "seat-1" });
   consoleSpies = [
@@ -210,6 +216,7 @@ describe("POST rate limit", () => {
   });
 
   it("requests a FAIL-CLOSED limiter keyed per admin (20/hour)", async () => {
+    wireTx(makePostTx()); // the first (allowed) POST runs to a real 200
     await POST(postReq(editorBody()));
     expect(checkRateLimitMock).toHaveBeenCalledWith("admin-staff-create:admin-1", {
       maxRequests: 20,
@@ -246,7 +253,8 @@ describe("POST validation", () => {
     requireAdminMock.mockResolvedValue(ADMIN_OK);
     checkRateLimitMock.mockResolvedValue({ allowed: true });
     userFindUniqueMock.mockImplementation((args: { where?: { id?: string; email?: string } }) => {
-      if (args.where?.id !== undefined) return Promise.resolve({ id: "brand-1", role: "BRAND" });
+      if (args.where?.id !== undefined)
+        return Promise.resolve({ id: "brand-1", role: "BRAND", orgType: "BRAND" });
       return Promise.resolve(null);
     });
     mockAttach.mockResolvedValue({ status: "added", memberId: "seat-1" });
@@ -528,6 +536,187 @@ describe("POST VA profile + atomicity", () => {
 });
 
 // ─────────────────────────────────────────────────────────────────────────────
+// POST — platform org (NO brandId) + the orgType tightening on explicit brandId.
+// getOrCreatePlatformOrg is REAL here (only @/lib/prisma is mocked), so the fake
+// tx must expose user.findFirst/update/create for its (a) reuse / (b) stamp /
+// (c) create branches. The seat writer stays mocked (mockAttach).
+// ─────────────────────────────────────────────────────────────────────────────
+describe("POST platform org", () => {
+  /** Body with NO brandId → server resolves the Ripple platform org. */
+  function platformEditorBody(over: Record<string, unknown> = {}) {
+    return { email: "editor@x.com", password: GOOD_PW, role: "EDITOR", ...over };
+  }
+
+  /**
+   * A fake Serializable-tx client for the platform path. `user.create` is shared
+   * by BOTH the platform-org insert (data.isPlatformOrg === true) and the staff
+   * account insert, so it routes by that flag; `_orgCreate`/`_staffCreate` spy on
+   * each half. `user.findFirst` answers the flagged probe (and its post-race
+   * refetch) and the "Ripple"-name probe.
+   */
+  function makePlatformTx(opts: {
+    flagged?: { id: string } | null;
+    ripple?: { id: string } | null;
+    orgCreateThrows?: unknown;
+    refetchWinner?: { id: string } | null;
+  } = {}) {
+    const orgCreate = vi.fn();
+    const staffCreate = vi.fn().mockResolvedValue({ id: "new-user-1" });
+    const vaProfileCreate = vi.fn().mockResolvedValue({ id: "prof-1" });
+    const userUpdate = vi.fn(async (args: { where: { id: string } }) => ({
+      id: args.where.id,
+      isPlatformOrg: true,
+    }));
+    let flaggedProbes = 0;
+    const userFindFirst = vi.fn(
+      async (args: { where?: { isPlatformOrg?: boolean } }) => {
+        if (args.where?.isPlatformOrg === true) {
+          flaggedProbes += 1;
+          // First probe = path (a); a second = the post-race refetch.
+          return flaggedProbes === 1
+            ? opts.flagged ?? null
+            : opts.refetchWinner ?? null;
+        }
+        return opts.ripple ?? null; // the "Ripple"-name probe (path b)
+      },
+    );
+    const userCreate = vi.fn(
+      async (args: { data?: { isPlatformOrg?: boolean } }) => {
+        if (args?.data?.isPlatformOrg === true) {
+          orgCreate(args);
+          if (opts.orgCreateThrows) throw opts.orgCreateThrows;
+          return { id: "platform-created", isPlatformOrg: true };
+        }
+        return staffCreate(args);
+      },
+    );
+    return {
+      user: { findFirst: userFindFirst, update: userUpdate, create: userCreate },
+      vaProfile: { create: vaProfileCreate },
+      _orgCreate: orgCreate,
+      _staffCreate: staffCreate,
+      _userUpdate: userUpdate,
+      _vaProfileCreate: vaProfileCreate,
+    };
+  }
+
+  it("(1a) no brandId + NO platform org → CREATES the platform org (flagged, non-loginable) + seat", async () => {
+    userFindFirstMock.mockResolvedValue(null); // preCheck: none flagged
+    const tx = makePlatformTx({ flagged: null, ripple: null });
+    wireTx(tx);
+    const res = await POST(postReq(platformEditorBody()));
+    expect(res.status).toBe(200);
+    // Exactly one org row, with the non-loginable BRAND/BRAND shape.
+    expect(tx._orgCreate).toHaveBeenCalledTimes(1);
+    const orgArg = tx._orgCreate.mock.calls[0][0] as {
+      data: Record<string, unknown>;
+    };
+    expect(orgArg.data.role).toBe("BRAND");
+    expect(orgArg.data.orgType).toBe("BRAND");
+    expect(orgArg.data.isPlatformOrg).toBe(true);
+    expect(orgArg.data.brandName).toBe("Ripple");
+    expect(orgArg.data.email).toBe("platform-org@ripple.internal");
+    // Non-loginable: a REAL random bcrypt cost-12 hash — never a constant/plaintext.
+    expect(orgArg.data.passwordHash).toMatch(/^\$2[aby]\$12\$/);
+    // The seat attaches to the CREATED platform org id.
+    expect(mockAttach).toHaveBeenCalledTimes(1);
+    expect(mockAttach.mock.calls[0][1]).toEqual({
+      orgId: "platform-created",
+      userId: "new-user-1",
+      role: "EDITOR",
+    });
+    const body = await res.json();
+    expect(body.brandId).toBe("platform-created");
+  });
+
+  it("(1b) a second staff create REUSES the platform org — NO second org row is created", async () => {
+    userFindFirstMock.mockResolvedValue({ id: "platform-1" });
+    const tx = makePlatformTx({ flagged: { id: "platform-1" } });
+    wireTx(tx);
+    const res = await POST(postReq(platformEditorBody({ email: "e2@x.com" })));
+    expect(res.status).toBe(200);
+    expect(tx._orgCreate).not.toHaveBeenCalled(); // reused, not re-created
+    expect(tx._userUpdate).not.toHaveBeenCalled(); // nothing to stamp
+    expect(mockAttach.mock.calls[0][1].orgId).toBe("platform-1");
+    expect((await res.json()).brandId).toBe("platform-1");
+  });
+
+  it('(2) no brandId + an UNFLAGGED "Ripple" org exists → STAMPS it, creates NO new org', async () => {
+    userFindFirstMock.mockResolvedValue(null);
+    const tx = makePlatformTx({ flagged: null, ripple: { id: "ripple-legacy" } });
+    wireTx(tx);
+    const res = await POST(postReq(platformEditorBody()));
+    expect(res.status).toBe(200);
+    expect(tx._userUpdate).toHaveBeenCalledWith({
+      where: { id: "ripple-legacy" },
+      data: { isPlatformOrg: true },
+      select: { id: true, isPlatformOrg: true },
+    });
+    expect(tx._orgCreate).not.toHaveBeenCalled();
+    expect(mockAttach.mock.calls[0][1].orgId).toBe("ripple-legacy");
+  });
+
+  it("(3) no brandId + a FLAGGED platform org exists → uses it (no org create, no stamp)", async () => {
+    userFindFirstMock.mockResolvedValue({ id: "platform-1" });
+    const tx = makePlatformTx({ flagged: { id: "platform-1" } });
+    wireTx(tx);
+    const res = await POST(postReq(platformEditorBody()));
+    expect(res.status).toBe(200);
+    expect(tx._orgCreate).not.toHaveBeenCalled();
+    expect(tx._userUpdate).not.toHaveBeenCalled();
+    expect(mockAttach.mock.calls[0][1].orgId).toBe("platform-1");
+  });
+
+  it("(5) explicit brandId of a COMMUNITY org → 404 (orgType tightening), NO write", async () => {
+    orgRow = { id: "brand-1", role: "BRAND", orgType: "COMMUNITY" };
+    const res = await POST(postReq(editorBody())); // editorBody carries brandId brand-1
+    expect(res.status).toBe(404);
+    expect((await res.json()).error).toMatch(/not found/i);
+    expectNoWrite();
+  });
+
+  it("(7) create RACE: the org insert throws a unique violation → refetch the winner, ONE org, seat still created", async () => {
+    userFindFirstMock.mockResolvedValue(null);
+    const tx = makePlatformTx({
+      flagged: null,
+      ripple: null,
+      orgCreateThrows: Object.assign(new Error("dup"), { code: "P2002" }),
+      refetchWinner: { id: "platform-winner" },
+    });
+    wireTx(tx);
+    const res = await POST(postReq(platformEditorBody()));
+    expect(res.status).toBe(200);
+    // Attempted the create once, raced, then adopted the concurrent winner.
+    expect(tx._orgCreate).toHaveBeenCalledTimes(1);
+    expect(mockAttach.mock.calls[0][1].orgId).toBe("platform-winner");
+    expect((await res.json()).brandId).toBe("platform-winner");
+  });
+
+  it("(VA, no brandId) → creates the platform org, the seat, AND the VaProfile", async () => {
+    userFindFirstMock.mockResolvedValue(null);
+    const tx = makePlatformTx({ flagged: null, ripple: null });
+    wireTx(tx);
+    const res = await POST(
+      postReq({
+        email: "va@x.com",
+        password: GOOD_PW,
+        role: "VA",
+        timezone: "America/Los_Angeles",
+        workingHours: { start: "09:00", end: "17:00" },
+      }),
+    );
+    expect(res.status).toBe(200);
+    expect(tx._orgCreate).toHaveBeenCalledTimes(1);
+    expect(mockAttach.mock.calls[0][1]).toEqual({
+      orgId: "platform-created",
+      userId: "new-user-1",
+      role: "VA",
+    });
+    expect(tx._vaProfileCreate).toHaveBeenCalledTimes(1);
+  });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
 // GET — list seats, never passwordHash
 // ─────────────────────────────────────────────────────────────────────────────
 describe("GET list", () => {
@@ -537,9 +726,42 @@ describe("GET list", () => {
     expect(res.status).toBe(403);
   });
 
-  it("400s when brandId is absent", async () => {
+  it("defaults to the platform org when brandId is absent — empty (200) when none exists yet, NOT 400", async () => {
+    userFindFirstMock.mockResolvedValue(null); // no platform org yet
     const res = await GET(getReq());
-    expect(res.status).toBe(400);
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body).toEqual({ staff: [], brandId: null });
+    // With no org resolved, the seat list query never runs.
+    expect(btmFindManyMock).not.toHaveBeenCalled();
+  });
+
+  it("lists the PLATFORM org's seats when brandId is absent and a platform org exists (returns its id for revoke)", async () => {
+    userFindFirstMock.mockResolvedValue({ id: "platform-1" });
+    btmFindManyMock.mockResolvedValue([
+      {
+        userId: "ed-1",
+        role: "EDITOR",
+        invitedAt: new Date("2026-01-03T00:00:00Z"),
+        user: { email: "ed@x.com", name: "Ed" },
+      },
+    ]);
+    vaProfileFindManyMock.mockResolvedValue([]);
+    const res = await GET(getReq());
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    // The seat query is scoped to the RESOLVED platform org.
+    expect(userFindFirstMock).toHaveBeenCalledWith({
+      where: { isPlatformOrg: true },
+      select: { id: true },
+    });
+    expect(btmFindManyMock.mock.calls[0][0].where).toEqual({
+      brandId: "platform-1",
+      role: { in: ["EDITOR", "HEAD_EDITOR", "VA"] },
+    });
+    // The resolved org id is returned so the card can revoke against it.
+    expect(body.brandId).toBe("platform-1");
+    expect(body.staff).toHaveLength(1);
   });
 
   it("returns EDITOR/HEAD_EDITOR/VA seats with hasVaProfile, and NEVER selects passwordHash", async () => {

@@ -189,4 +189,16 @@ describe("AdminUltraTab — application queue actions per status", () => {
       );
     });
   });
+
+  it("does NOT render the in-house staff card (creation moved to the Manage tab)", async () => {
+    render(<AdminUltraTab />);
+    await waitFor(() => {
+      expect(screen.getByText("pending@x.com")).toBeInTheDocument();
+    });
+    // Staff creation now lives on Manage — the Ultra tab must not show it.
+    expect(
+      screen.queryByRole("button", { name: /create staff account/i }),
+    ).toBeNull();
+    expect(screen.queryByText(/In-house/i)).toBeNull();
+  });
 });

@@ -8,13 +8,6 @@ import {
   describeAdminApiError,
 } from "@/lib/admin/api-fetch";
 
-/** Org row shape reused from AdminUltraTab's `brands` list. */
-interface BrandRow {
-  id: string;
-  email: string;
-  brandName: string | null;
-}
-
 interface StaffRow {
   userId: string;
   email: string;
@@ -64,34 +57,23 @@ function timezoneOptions(): string[] {
 const DEFAULT_TZ = "America/Los_Angeles";
 
 interface AdminInHouseStaffCardProps {
-  brands: BrandRow[];
   /** Called after a create/revoke so the parent can refresh VA rosters. */
   onStaffChange?: () => void;
 }
 
 /**
  * In-house staff provisioning card (Ultra). Mint an EDITOR / HEAD_EDITOR / VA
- * account with a chosen email + password and attach it to a chosen org. The
- * org dropdown default-selects the "Ripple" org (case-insensitive) when one
- * exists; the password is `type="password"` with `autoComplete="new-password"`
- * and is NEVER rendered back, logged, or put in a URL.
+ * account with a chosen email + password. Staff are ALWAYS created under the
+ * Ripple PLATFORM org — Ultra is a done-for-you tier Ripple runs, so staff work
+ * for Ripple, not for any external brand — so there is NO org selector. The
+ * password is `type="password"` with `autoComplete="new-password"` and is NEVER
+ * rendered back, logged, or put in a URL.
  */
 export function AdminInHouseStaffCard({
-  brands,
   onStaffChange,
 }: AdminInHouseStaffCardProps) {
   const tzOptions = useMemo(timezoneOptions, []);
 
-  // Default-select the org literally named "Ripple" (case-insensitive) — never
-  // a hardcoded id, so it works across environments/seeds.
-  const rippleOrgId = useMemo(() => {
-    const match = brands.find(
-      (b) => (b.brandName ?? "").trim().toLowerCase() === "ripple",
-    );
-    return match?.id ?? "";
-  }, [brands]);
-
-  const [brandId, setBrandId] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [confirm, setConfirm] = useState("");
@@ -108,24 +90,22 @@ export function AdminInHouseStaffCard({
   const [staff, setStaff] = useState<StaffRow[]>([]);
   const [staffLoading, setStaffLoading] = useState(false);
   const [revokingId, setRevokingId] = useState<string | null>(null);
+  // The resolved platform org id, returned by the staff GET — needed to revoke
+  // a seat (DELETE requires brandId). null until the first load resolves it.
+  const [platformOrgId, setPlatformOrgId] = useState<string | null>(null);
 
-  // Once the org list arrives, preselect Ripple if the admin hasn't chosen yet.
-  useEffect(() => {
-    if (!brandId && rippleOrgId) setBrandId(rippleOrgId);
-  }, [rippleOrgId, brandId]);
-
-  const loadStaff = useCallback(async (orgId: string) => {
-    if (!orgId) {
-      setStaff([]);
-      return;
-    }
+  const loadStaff = useCallback(async () => {
     setStaffLoading(true);
     try {
-      const res = await fetch(
-        `/api/admin/ultra/staff?brandId=${encodeURIComponent(orgId)}`,
-      );
-      const data = await readAdminApiResponse<{ staff: StaffRow[] }>(res);
+      // No brandId param — the API defaults to the Ripple platform org and
+      // returns its resolved id so revoke can target it.
+      const res = await fetch("/api/admin/ultra/staff");
+      const data = await readAdminApiResponse<{
+        staff: StaffRow[];
+        brandId: string | null;
+      }>(res);
       setStaff(data?.staff ?? []);
+      setPlatformOrgId(data?.brandId ?? null);
     } catch (err) {
       setFormError(describeAdminApiError(err));
       setStaff([]);
@@ -135,13 +115,12 @@ export function AdminInHouseStaffCard({
   }, []);
 
   useEffect(() => {
-    void loadStaff(brandId);
-  }, [brandId, loadStaff]);
+    void loadStaff();
+  }, [loadStaff]);
 
   const passwordTooShort = password.length > 0 && password.length < 12;
   const passwordMismatch = confirm.length > 0 && password !== confirm;
   const canSubmit =
-    !!brandId &&
     email.trim().length > 0 &&
     password.length >= 12 &&
     password === confirm &&
@@ -159,17 +138,13 @@ export function AdminInHouseStaffCard({
       setFormError("Passwords do not match.");
       return;
     }
-    if (!brandId) {
-      setFormError("Select an organization first.");
-      return;
-    }
 
     setSubmitting(true);
     try {
+      // No brandId — the server creates the staffer under the Ripple platform org.
       const payload: Record<string, unknown> = {
         email: email.trim(),
         password,
-        brandId,
         role,
       };
       if (name.trim()) payload.name = name.trim();
@@ -193,7 +168,7 @@ export function AdminInHouseStaffCard({
       setEmail("");
       setName("");
       setFormOk(`${ROLE_LABELS[role]} account created.`);
-      await loadStaff(brandId);
+      await loadStaff();
       onStaffChange?.();
     } catch (err) {
       setFormError(describeAdminApiError(err));
@@ -203,6 +178,7 @@ export function AdminInHouseStaffCard({
   };
 
   const handleRevoke = async (userId: string) => {
+    if (!platformOrgId) return;
     setRevokingId(userId);
     setFormError(null);
     setFormOk(null);
@@ -210,10 +186,10 @@ export function AdminInHouseStaffCard({
       const res = await fetch("/api/admin/ultra/staff", {
         method: "DELETE",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ userId, brandId }),
+        body: JSON.stringify({ userId, brandId: platformOrgId }),
       });
       await readAdminApiResponse(res);
-      await loadStaff(brandId);
+      await loadStaff();
       onStaffChange?.();
     } catch (err) {
       setFormError(describeAdminApiError(err));
@@ -227,10 +203,12 @@ export function AdminInHouseStaffCard({
       <AdminSectionHeader
         eyebrow="Ultra managed"
         title={<>In-house <em>staff</em></>}
-        description="Create in-house editor and VA accounts with a custom email + password and attach them to an org."
+        description="Create in-house editor and VA accounts with a custom email + password."
         icon={UserPlus}
         accent="emerald"
       />
+      {/* People-language, not org-language: the platform org is invisible
+          plumbing (owner directive). */}
 
       {formError && (
         <p
@@ -246,31 +224,11 @@ export function AdminInHouseStaffCard({
         </p>
       )}
 
-      {brands.length === 0 || !rippleOrgId ? (
-        <p className="text-xs text-themed-muted">
-          {brands.length === 0
-            ? "No organizations exist yet — create one from the Manage tab first."
-            : 'No org named "Ripple" found — pick an org below, or create one from the Manage tab.'}
-        </p>
-      ) : null}
+      <p className="text-xs text-themed-muted">
+        Staff work for Ripple — assign them to creators after creating.
+      </p>
 
       <div className="grid gap-4 md:grid-cols-2">
-        <label className="block space-y-1">
-          <span className="text-xs font-medium text-themed-muted">Organization</span>
-          <select
-            value={brandId}
-            onChange={(e) => setBrandId(e.target.value)}
-            className={inputCls}
-          >
-            <option value="">Select organization…</option>
-            {brands.map((b) => (
-              <option key={b.id} value={b.id}>
-                {b.brandName || b.email}
-              </option>
-            ))}
-          </select>
-        </label>
-
         <label className="block space-y-1">
           <span className="text-xs font-medium text-themed-muted">Role</span>
           <select
@@ -399,7 +357,7 @@ export function AdminInHouseStaffCard({
         Create staff account
       </button>
 
-      {/* Existing staff for the selected org */}
+      {/* Existing in-house staff */}
       <div className="space-y-2 border-t border-themed pt-4">
         <p className="text-xs font-medium text-themed-muted">
           Existing in-house staff
@@ -408,7 +366,7 @@ export function AdminInHouseStaffCard({
           <p className="text-xs text-themed-muted">Loading staff…</p>
         ) : staff.length === 0 ? (
           <p className="text-xs text-themed-dim">
-            No editor or VA seats for this org yet.
+            No editor or VA seats yet.
           </p>
         ) : (
           staff.map((s) => (

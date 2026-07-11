@@ -12,6 +12,7 @@
  */
 import { prisma } from "@/lib/prisma";
 import { EDITOR_STAFF_ROLES, EDITOR_TEAM_ROLE } from "@/lib/editor/session";
+import { isPlatformOrgId } from "@/lib/platform-org";
 
 export interface OrgAccount {
   userId: string;
@@ -103,8 +104,57 @@ export async function assignEditorToStudent(
   ]);
 
   if (!editorMembership) return { status: "invalid-editor" };
-  if (!studentMembership) return { status: "invalid-student" };
 
+  // A missing student membership is normally fatal (invalid-student). EXCEPTION:
+  // when the acting org is the Ripple PLATFORM org, an Ultra creator who is
+  // unattached (or already on the platform org) is AUTO-ATTACHED to it as part
+  // of this assignment — Ultra creators belong to Ripple, so requiring a
+  // separate pre-attach step would make the editor link fail for exactly the
+  // creators this org exists to serve. Non-platform orgs keep the strict rule.
+  if (!studentMembership) {
+    const actingIsPlatform = await isPlatformOrgId(prisma, brandId);
+    if (!actingIsPlatform) return { status: "invalid-student" };
+
+    const student = await prisma.user.findUnique({
+      where: { id: creatorUserId },
+      select: { plan: true, brandId: true },
+    });
+    // Only an Ultra creator who is unattached OR already on this platform org —
+    // never steal a creator committed to a different org.
+    if (
+      !student ||
+      student.plan !== "ULTRA" ||
+      (student.brandId !== null && student.brandId !== brandId)
+    ) {
+      return { status: "invalid-student" };
+    }
+
+    // Auto-attach + the assignment in ONE tx: a failure rolls back both, never
+    // stranding a half-attached student. Stamp User.brandId only when null.
+    const setStudentBrandId = student.brandId === null;
+    const row = await prisma.$transaction(async (tx) => {
+      await tx.brandMembership.upsert({
+        where: { brandId_creatorId: { brandId, creatorId: creatorUserId } },
+        create: { brandId, creatorId: creatorUserId },
+        update: {},
+      });
+      if (setStudentBrandId) {
+        await tx.user.update({
+          where: { id: creatorUserId },
+          data: { brandId },
+        });
+      }
+      return tx.editorAssignment.upsert({
+        where: { editorUserId_creatorUserId: { editorUserId, creatorUserId } },
+        create: { brandId, editorUserId, creatorUserId },
+        update: {},
+        select: { id: true },
+      });
+    });
+    return { status: "ok", id: row.id };
+  }
+
+  // Normal path — the student is already a member of the acting org. UNCHANGED.
   const row = await prisma.editorAssignment.upsert({
     where: {
       editorUserId_creatorUserId: { editorUserId, creatorUserId },

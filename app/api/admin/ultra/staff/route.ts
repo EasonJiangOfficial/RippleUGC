@@ -34,6 +34,7 @@ import { requireAdmin } from "@/lib/admin-auth";
 import { prisma } from "@/lib/prisma";
 import { checkRateLimit } from "@/lib/rate-limit";
 import { attachTeamMemberTx } from "@/lib/team/provision";
+import { getOrCreatePlatformOrg } from "@/lib/platform-org";
 import { buildShiftProfile } from "@/lib/ultra/schedule-context";
 import {
   adminWorkingHoursSchema,
@@ -79,7 +80,10 @@ const baseStaffFields = {
   // a weak staff password is a wider blast radius than a self-serve signup.
   password: z.string().min(12, "Password must be at least 12 characters long"),
   name: z.string().trim().min(1).max(120).optional(),
-  brandId: z.string().min(1, "brandId is required"),
+  // OPTIONAL: omitting it provisions the staffer under the Ripple PLATFORM org
+  // (getOrCreatePlatformOrg) — Ultra staff work for Ripple, not an external
+  // brand. An explicit brandId still attaches to that (BRAND/BRAND-only) org.
+  brandId: z.string().min(1).optional(),
 };
 
 /**
@@ -175,20 +179,40 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
     );
   }
   const data: StaffCreateInput = parsed.data;
-  const { email, password, brandId, role } = data;
+  const { email, password, role } = data;
+  const explicitBrandId = data.brandId;
   const displayName = data.name?.trim() || nameFromEmail(email);
 
-  // (5) The target org must be a LIVE brand org (User with role BRAND — covers
-  //     both BRAND and COMMUNITY orgType, which are both role=BRAND).
-  const org = await prisma.user.findUnique({
-    where: { id: brandId },
-    select: { id: true, role: true },
-  });
-  if (!org || org.role !== "BRAND") {
-    return NextResponse.json(
-      { error: "Organization not found." },
-      { status: 404 },
-    );
+  // (5) Resolve the org this seat attaches to.
+  //  - EXPLICIT brandId → it MUST be a live BRAND-TYPE org (role BRAND AND
+  //    orgType BRAND). The orgType check closes the latent hole where a
+  //    metrics-only COMMUNITY org could receive a production staff seat (the
+  //    dropdown never offered one, but the API must not trust that).
+  //  - OMITTED → the Ripple PLATFORM org (Ultra staff work for Ripple, not an
+  //    external brand). We only READ any EXISTING platform org here, to scope
+  //    the cross-org guard below; the authoritative resolve-or-CREATE happens
+  //    INSIDE the seat-write tx (getOrCreatePlatformOrg) so a lazily-created org
+  //    commits atomically with the seat. `preCheckOrgId` is null only on the
+  //    first-ever platform staff mint (no platform org exists yet).
+  let preCheckOrgId: string | null;
+  if (explicitBrandId) {
+    const org = await prisma.user.findUnique({
+      where: { id: explicitBrandId },
+      select: { id: true, role: true, orgType: true },
+    });
+    if (!org || org.role !== "BRAND" || org.orgType !== "BRAND") {
+      return NextResponse.json(
+        { error: "Organization not found." },
+        { status: 404 },
+      );
+    }
+    preCheckOrgId = org.id;
+  } else {
+    const platform = await prisma.user.findFirst({
+      where: { isPlatformOrg: true },
+      select: { id: true },
+    });
+    preCheckOrgId = platform?.id ?? null;
   }
 
   // (6/7) Existing-email handling. This route MINTS fresh accounts, so ANY
@@ -208,7 +232,10 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
         where: {
           userId: existing.id,
           role: { in: ["VA", "EDITOR", "HEAD_EDITOR"] },
-          brandId: { not: brandId },
+          // Exclude the TARGET org's own seat. On the first-ever platform mint
+          // (no platform org yet → preCheckOrgId null) there is nothing to
+          // exclude, so ANY existing staff seat counts as cross-org.
+          ...(preCheckOrgId ? { brandId: { not: preCheckOrgId } } : {}),
         },
         select: { id: true },
       });
@@ -256,10 +283,17 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
   const passwordHash = await bcrypt.hash(password, BCRYPT_COST);
 
   // (8) Account + seat (+ VaProfile) in ONE Serializable tx.
-  let userId: string;
+  let result: { userId: string; orgId: string };
   try {
-    userId = await prisma.$transaction(
+    result = await prisma.$transaction(
       async (tx) => {
+        // Resolve the seat org INSIDE the tx: an explicit brand is used as-is,
+        // otherwise the platform org is resolved-or-created here so a lazily
+        // created "Ripple" org commits ATOMICALLY with the seat (a rollback
+        // leaves no orphan org). getOrCreatePlatformOrg reuses the existing
+        // flagged/"Ripple" org on every call after the first.
+        const orgId = explicitBrandId ?? (await getOrCreatePlatformOrg(tx)).id;
+
         const user = await tx.user.create({
           data: {
             email,
@@ -280,7 +314,7 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
 
         // Reuse the shared atomic seat writer — do NOT hand-roll a second path.
         const seat = await attachTeamMemberTx(tx, {
-          orgId: brandId,
+          orgId,
           userId: user.id,
           role,
         });
@@ -307,7 +341,7 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
           });
         }
 
-        return user.id;
+        return { userId: user.id, orgId };
       },
       { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
     );
@@ -331,8 +365,15 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
     );
   }
 
-  // Response carries NO password and NO hash — only the safe identifiers.
-  return NextResponse.json({ ok: true, userId, email, role, brandId });
+  // Response carries NO password and NO hash — only the safe identifiers. The
+  // returned brandId is the RESOLVED org (the platform org when none was given).
+  return NextResponse.json({
+    ok: true,
+    userId: result.userId,
+    email,
+    role,
+    brandId: result.orgId,
+  });
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -358,9 +399,23 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
     );
   }
 
-  const brandId = req.nextUrl.searchParams.get("brandId");
+  // Default to the Ripple PLATFORM org when no org is specified — the staff card
+  // no longer picks one (staff belong to Ripple). A LIST never creates the org:
+  // if none exists yet there are simply no seats to show. An explicit brandId
+  // still lists that org's seats exactly as before.
+  const brandIdParam = req.nextUrl.searchParams.get("brandId");
+  let brandId = brandIdParam;
   if (!brandId) {
-    return NextResponse.json({ error: "brandId is required" }, { status: 400 });
+    const platform = await prisma.user.findFirst({
+      where: { isPlatformOrg: true },
+      select: { id: true },
+    });
+    if (!platform) {
+      // No platform org yet → no seats, and no org id for the card to revoke
+      // against (there is nothing to revoke).
+      return NextResponse.json({ staff: [], brandId: null });
+    }
+    brandId = platform.id;
   }
 
   const seats = await prisma.brandTeamMember.findMany({
@@ -397,7 +452,9 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
     hasVaProfile: s.role === "VA" ? withProfile.has(s.userId) : false,
   }));
 
-  return NextResponse.json({ staff });
+  // Return the resolved org id so the card can revoke a seat (DELETE requires
+  // brandId) without a separate org lookup — the card no longer selects one.
+  return NextResponse.json({ staff, brandId });
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
