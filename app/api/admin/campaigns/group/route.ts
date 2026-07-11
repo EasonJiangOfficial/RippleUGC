@@ -25,6 +25,50 @@
  * syncBrandInspirationForCreator (instant mutual inspiration — the daily
  * reconcile alone would lag 24h) + campaign-niche stamp. Guard: two selected
  * campaigns owned by the SAME creator are rejected.
+ *
+ * ── Add to an EXISTING master (owner directive 2026-07-10: "also allow
+ * ungrouped campaigns to be absorbed into grouped master campaigns") ──
+ *
+ * Alternative body shape — pass `targetMasterId` INSTEAD of
+ * masterName/nicheId/color/copyPay/brandId (the target master already defines
+ * all of those; combining either 400s):
+ *
+ *   { campaignIds: string[], targetMasterId: string, renameReplicas?: boolean }
+ *
+ * targetMasterId must be an ACTIVE master (brand-linked: brandId set AND
+ * userId == brandId, OR standalone: isMaster true AND brandId null) — 404 if
+ * missing/archived, 400 if it isn't a master shape. This mirrors the absorb
+ * route's (#765) per-row hardening rather than the fresh-master creation
+ * above: for each selected campaign, sequentially (not Promise.all — a later
+ * row's owner-already-in-target check must see an earlier row's write in the
+ * SAME transaction):
+ *
+ *   - Owner already has an active campaign under the target (exact
+ *     masterCampaignId link, OR the legacy same-name/unlinked fallback, same
+ *     brandId as the target) → that's a duplicate of THIS selected row.
+ *     Empty (0 connected accounts, 0 posts) → soft-archived
+ *     (archiveReason ABSORBED_DUPLICATE). Otherwise left untouched and
+ *     reported in `skipped` (account moves are 1-per-platform; admin resolves
+ *     manually).
+ *   - Otherwise: RE-POINT — masterCampaignId = target.id, brandId =
+ *     target.brandId (null for a standalone target). renameReplicas (opt-in,
+ *     default false at the API) gates a full rebrand: true → name =
+ *     target.name (kept as the row's own name — reported in `keptName` — if
+ *     that would collide with ANOTHER active campaign the owner already
+ *     holds) AND logo = target.logo when the target actually has one; false →
+ *     link only, no name/logo write. NO pay copy ever on this path — absorbed
+ *     creators keep their own pay lanes, matching the absorb route.
+ *     BrandMembership upsert happens IN-tx, but ONLY for brand-linked targets
+ *     (a standalone target has no brand to join — mirrors
+ *     lib/campaign/join-campaign.ts's `if (master.brandId)`).
+ *
+ * Post-tx, best-effort, brand-linked targets ONLY (mirrors absorb): per
+ * RE-POINTED creator, syncBrandInspirationForCreator + (if the target has a
+ * niche) stampCreatorNicheFromCampaign.
+ *
+ * Response is backward-compatible: { masterId, grouped, renamed,
+ * archivedEmpty, skipped, keptName }. The existing new-master flow (no
+ * targetMasterId) is byte-identical to before.
  */
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
@@ -54,6 +98,10 @@ const schema = z
     // master name. Default false preserves the pre-existing rename-nothing
     // behavior for the fuzzy-cluster flow.
     renameReplicas: z.boolean().optional(),
+    // Add-to-existing-master mode (owner 2026-07-10): mutually exclusive with
+    // masterName/nicheId/color/copyPay/brandId — the target master already
+    // defines all of those.
+    targetMasterId: z.string().min(1).optional(),
   })
   .strict();
 
@@ -74,8 +122,44 @@ export async function POST(req: NextRequest) {
       { status: 400 },
     );
   }
-  const { campaignIds, brandId, masterName, nicheId, color, copyPay, renameReplicas } =
-    parsed.data;
+  const {
+    campaignIds,
+    brandId,
+    masterName,
+    nicheId,
+    color,
+    copyPay,
+    renameReplicas,
+    targetMasterId,
+  } = parsed.data;
+
+  if (targetMasterId !== undefined) {
+    const conflicting = (
+      [
+        ["masterName", masterName],
+        ["nicheId", nicheId],
+        ["color", color],
+        ["copyPay", copyPay],
+        ["brandId", brandId],
+      ] as const
+    )
+      .filter(([, v]) => v !== undefined)
+      .map(([k]) => k);
+    if (conflicting.length > 0) {
+      return NextResponse.json(
+        {
+          error: `targetMasterId can't be combined with ${conflicting.join(", ")} — the target master already defines these.`,
+        },
+        { status: 400 },
+      );
+    }
+    if (campaignIds.includes(targetMasterId)) {
+      return NextResponse.json(
+        { error: "Target master cannot be one of the selected campaigns." },
+        { status: 400 },
+      );
+    }
+  }
 
   if (brandId) {
     const brand = await prisma.user.findFirst({
@@ -100,7 +184,18 @@ export async function POST(req: NextRequest) {
     // Pay lane included to seed a NEW master with the group's consensus pay
     // (uniform → shared structure, mixed → most common). Member rows are
     // NEVER rewritten — creators legitimately run different rates.
-    select: { id: true, name: true, userId: true, brandId: true, masterCampaignId: true, ...PAY_LANE_SELECT },
+    select: {
+      id: true,
+      name: true,
+      userId: true,
+      brandId: true,
+      masterCampaignId: true,
+      // Only consumed by the add-to-existing-master path below (skipped/
+      // keptName reasons need an owner label) — harmless extra data for the
+      // new-master flow, which never reads it.
+      user: { select: { name: true, email: true } },
+      ...PAY_LANE_SELECT,
+    },
   });
   if (campaigns.length !== campaignIds.length) {
     return NextResponse.json(
@@ -137,6 +232,160 @@ export async function POST(req: NextRequest) {
       },
       { status: 409 },
     );
+  }
+
+  // ── Add to an EXISTING master (owner 2026-07-10) ──────────────────────────
+  if (targetMasterId !== undefined) {
+    const target = await prisma.campaign.findUnique({
+      where: { id: targetMasterId },
+      select: {
+        id: true,
+        userId: true,
+        brandId: true,
+        name: true,
+        logo: true,
+        nicheId: true,
+        isMaster: true,
+        archivedAt: true,
+      },
+    });
+    if (!target || target.archivedAt !== null) {
+      return NextResponse.json(
+        { error: "Target master not found (or already archived)." },
+        { status: 404 },
+      );
+    }
+    const isBrandLinkedMaster = target.brandId !== null && target.userId === target.brandId;
+    const isStandaloneMaster = target.isMaster && target.brandId === null;
+    if (!isBrandLinkedMaster && !isStandaloneMaster) {
+      return NextResponse.json(
+        { error: "Target must be an active master campaign." },
+        { status: 400 },
+      );
+    }
+    const targetBrandId = target.brandId;
+    const now = new Date();
+
+    // Everything structural in ONE interactive transaction, mirroring the
+    // absorb route (#765): per-row duplicate/re-point decisions are read
+    // sequentially (not Promise.all) so a later row can see an earlier row's
+    // write within the same tx.
+    const result = await prisma.$transaction(async (tx) => {
+      let grouped = 0;
+      let renamed = 0;
+      let archivedEmpty = 0;
+      const skipped: { campaignId: string; ownerName: string; reason: string }[] = [];
+      const keptName: { campaignId: string; ownerName: string }[] = [];
+      const linked: { campaignId: string; ownerId: string }[] = [];
+
+      for (const c of campaigns) {
+        const ownerName = c.user.name || c.user.email;
+
+        // Does this owner ALREADY have an active campaign under the TARGET
+        // master? Exact masterCampaignId link OR the legacy same-name/unlinked
+        // fallback (matches the absorb route's existingInTarget scan).
+        const existingInTarget = await tx.campaign.findFirst({
+          where: {
+            userId: c.userId,
+            archivedAt: null,
+            id: { not: c.id },
+            brandId: targetBrandId,
+            OR: [{ masterCampaignId: target.id }, { masterCampaignId: null, name: target.name }],
+          },
+          select: { id: true },
+        });
+
+        if (existingInTarget) {
+          // Duplicate of an already-linked row: archive ONLY if truly empty —
+          // no attached accounts and no posts. Otherwise leave it for a
+          // manual move (account rows carry a 1-per-platform unique).
+          const [accountCount, postCount] = await Promise.all([
+            tx.connectedAccount.count({ where: { campaignId: c.id } }),
+            tx.platformPost.count({ where: { connectedAccount: { campaignId: c.id } } }),
+          ]);
+          if (accountCount === 0 && postCount === 0) {
+            await tx.campaign.update({
+              where: { id: c.id },
+              data: { archivedAt: now, archiveReason: "ABSORBED_DUPLICATE" },
+            });
+            archivedEmpty += 1;
+          } else {
+            skipped.push({
+              campaignId: c.id,
+              ownerName,
+              reason: `Owner already has a campaign under "${target.name}"; this duplicate has ${accountCount} account(s) and ${postCount} post(s) — move manually (accounts are limited to one per platform).`,
+            });
+          }
+          continue;
+        }
+
+        // RE-POINT. renameReplicas gates a full rebrand (name + logo); false
+        // links the row without touching either. On a name clash (the owner
+        // already holds ANOTHER active campaign named target.name) the row
+        // keeps its own name — recorded in keptName — but the logo (when the
+        // target has one) still applies, exactly like the absorb route.
+        const nameClash = renameReplicas
+          ? await tx.campaign.findFirst({
+              where: { userId: c.userId, name: target.name, archivedAt: null, id: { not: c.id } },
+              select: { id: true },
+            })
+          : null;
+        const nextName = renameReplicas ? (nameClash ? c.name : target.name) : undefined;
+
+        await tx.campaign.update({
+          where: { id: c.id },
+          data: {
+            masterCampaignId: target.id,
+            brandId: targetBrandId,
+            ...(nextName !== undefined ? { name: nextName } : {}),
+            ...(renameReplicas && target.logo != null ? { logo: target.logo } : {}),
+          },
+        });
+        // Membership is load-bearing (the brand creators list reads it) —
+        // upsert IN-tx, but only for brand-linked targets: a standalone
+        // target has no brand to join (mirrors join-campaign.ts's
+        // `if (master.brandId)`).
+        if (targetBrandId) {
+          await tx.brandMembership.upsert({
+            where: { brandId_creatorId: { brandId: targetBrandId, creatorId: c.userId } },
+            create: { brandId: targetBrandId, creatorId: c.userId },
+            update: {},
+          });
+        }
+        grouped += 1;
+        linked.push({ campaignId: c.id, ownerId: c.userId });
+        if (renameReplicas && nameClash) keptName.push({ campaignId: c.id, ownerName });
+        if (nextName === target.name && c.name !== target.name) renamed += 1;
+      }
+
+      return { grouped, renamed, archivedEmpty, skipped, keptName, linked };
+    });
+
+    // Post-tx side effects, best-effort, BRAND-LINKED TARGETS ONLY (mirrors
+    // absorb — a standalone target has no brand-inspiration relationship to
+    // sync). Per RE-POINTED creator: instant mutual inspiration (no lifecycle
+    // hook fires on a brandId write) + fill-if-null niche stamp.
+    if (targetBrandId) {
+      for (const l of result.linked) {
+        await syncBrandInspirationForCreator(targetBrandId, l.ownerId).catch((e) =>
+          console.error("[campaigns/group] inspiration sync failed:", e),
+        );
+        if (target.nicheId) {
+          await stampCreatorNicheFromCampaign(l.campaignId, l.ownerId).catch((e) =>
+            console.error("[campaigns/group] niche stamp failed:", e),
+          );
+        }
+      }
+    }
+
+    return NextResponse.json({
+      masterId: target.id,
+      grouped: result.grouped,
+      renamed: result.renamed,
+      archivedEmpty: result.archivedEmpty,
+      skipped: result.skipped,
+      keptName: result.keptName,
+    });
   }
 
   if (nicheId) {

@@ -158,6 +158,15 @@ export default function AdminCampaignsTab() {
   // Default CHECKED — the owner explicitly wants replace-with-master-name.
   const [selectRename, setSelectRename] = useState(true);
   const [selectGrouping, setSelectGrouping] = useState(false);
+  // Target mode for the selection toolbar (owner 2026-07-10: "also allow
+  // ungrouped campaigns to be absorbed into grouped master campaigns"):
+  // "new" (default, pre-existing behavior — a fresh or same-name master) or
+  // "existing" (POST targetMasterId — add straight into a chosen master, no
+  // masterName/brand/color/nicheId/copyPay, since the target already defines
+  // all of those).
+  type SelectTargetMode = "new" | "existing";
+  const [selectMode, setSelectMode] = useState<SelectTargetMode>("new");
+  const [selectTargetMasterId, setSelectTargetMasterId] = useState("");
   // Separate from groupMsg (the fuzzy-cluster flow's message): that message
   // lives INSIDE the "clusters.length > 0" block, so it disappears once the
   // grouped rows leave the ungrouped list. This flow clears selectedIds on
@@ -564,6 +573,7 @@ export default function AdminCampaignsTab() {
     }
     if (selectedIds.size === 0) {
       setSelectMasterName("");
+      setSelectTargetMasterId("");
     }
     prevSelectedSize.current = selectedIds.size;
   }, [selectedIds, ungrouped]);
@@ -583,23 +593,39 @@ export default function AdminCampaignsTab() {
   const handleGroupSelected = useCallback(async () => {
     const ids = Array.from(selectedIds);
     const name = selectMasterName.trim();
-    if (ids.length === 0 || !name || selectGrouping) return;
+    if (ids.length === 0 || selectGrouping) return;
+    if (selectMode === "existing" ? !selectTargetMasterId : !name) return;
     setSelectGrouping(true);
     setSelectGroupMsg(null);
     try {
       const res = await fetch("/api/admin/campaigns/group", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          campaignIds: ids,
-          brandId: groupBrandId || null,
-          masterName: name,
-          color: groupColor,
-          renameReplicas: selectRename,
-        }),
+        body: JSON.stringify(
+          selectMode === "existing"
+            ? {
+                campaignIds: ids,
+                targetMasterId: selectTargetMasterId,
+                renameReplicas: selectRename,
+              }
+            : {
+                campaignIds: ids,
+                brandId: groupBrandId || null,
+                masterName: name,
+                color: groupColor,
+                renameReplicas: selectRename,
+              },
+        ),
       });
       const body = (await res.json().catch(() => null)) as
-        | { error?: unknown; grouped?: number; renamed?: number }
+        | {
+            error?: unknown;
+            grouped?: number;
+            renamed?: number;
+            archivedEmpty?: number;
+            skipped?: { campaignId: string; ownerName: string; reason: string }[];
+            keptName?: { campaignId: string; ownerName: string }[];
+          }
         | null;
       if (!res.ok) {
         throw new Error(
@@ -607,17 +633,52 @@ export default function AdminCampaignsTab() {
         );
       }
       const renamedNote = selectRename && body?.renamed ? ` (${body.renamed} renamed)` : "";
+      // Additive summary — only ever non-empty on the add-to-existing-master
+      // path (the new-master path's response never sets these fields), so
+      // the pre-existing "Grouped N campaigns into one master.(renamed)"
+      // message is untouched for that flow.
+      const extraParts: string[] = [];
+      const keptCount = body?.keptName?.length ?? 0;
+      if (keptCount > 0) {
+        extraParts.push(`${keptCount} kept its own name (name already taken)`);
+      }
+      const archivedCount = body?.archivedEmpty ?? 0;
+      if (archivedCount > 0) {
+        extraParts.push(
+          `${archivedCount} empty duplicate${archivedCount === 1 ? "" : "s"} archived`,
+        );
+      }
+      const skippedRows = body?.skipped ?? [];
+      if (skippedRows.length > 0) {
+        extraParts.push(
+          `${skippedRows.length} skipped — ${skippedRows
+            .map((s) => `${s.ownerName}: ${s.reason}`)
+            .join(" | ")}`,
+        );
+      }
+      const extraNote = extraParts.length > 0 ? ` ${extraParts.join("; ")}.` : "";
       setSelectGroupMsg(
-        `Grouped ${body?.grouped ?? ids.length} campaigns into one master.${renamedNote}`,
+        `Grouped ${body?.grouped ?? ids.length} campaigns into one master.${renamedNote}${extraNote}`,
       );
       setSelectedIds(new Set());
+      setSelectTargetMasterId("");
       await load();
     } catch (err) {
       setSelectGroupMsg(err instanceof Error ? err.message : "Grouping failed");
     } finally {
       setSelectGrouping(false);
     }
-  }, [selectedIds, selectMasterName, selectRename, groupBrandId, groupColor, selectGrouping, load]);
+  }, [
+    selectedIds,
+    selectMode,
+    selectTargetMasterId,
+    selectMasterName,
+    selectRename,
+    groupBrandId,
+    groupColor,
+    selectGrouping,
+    load,
+  ]);
 
   // Cluster the ungrouped manual campaigns by NAME SIMILARITY (shared
   // token-overlap scorer — catches spacing/punctuation/small-word variants,
@@ -1213,48 +1274,91 @@ export default function AdminCampaignsTab() {
               <span className="text-xs font-medium text-themed">
                 {selectedIds.size} selected
               </span>
-              <input
-                value={selectMasterName}
-                onChange={(e) => setSelectMasterName(e.target.value)}
-                placeholder="Master name"
-                aria-label="Master name"
-                className="min-w-[160px] flex-1 rounded-lg border border-themed bg-transparent px-2 py-1 text-xs text-themed focus:outline-none focus:ring-2 focus:ring-blue-600/40"
-              />
               <select
-                value={groupBrandId}
-                onChange={(e) => setGroupBrandId(e.target.value)}
-                aria-label="Group under brand"
+                value={selectMode}
+                onChange={(e) => setSelectMode(e.target.value as "new" | "existing")}
+                aria-label="Group target mode"
                 className="rounded-lg border border-themed bg-transparent px-2 py-1 text-xs text-themed focus:outline-none focus:ring-2 focus:ring-blue-600/40"
               >
-                <option value="">Standalone (no brand)</option>
-                {brands.map((b) => (
-                  <option key={b.id} value={b.id}>
-                    {b.label}
-                  </option>
-                ))}
+                <option value="new">New master</option>
+                <option value="existing">Add to existing master</option>
               </select>
-              <input
-                type="color"
-                value={groupColor}
-                onChange={(e) => setGroupColor(e.target.value)}
-                aria-label="Master campaign color"
-                className="h-6 w-8 cursor-pointer rounded border border-themed bg-transparent p-0.5"
-              />
-              <button
-                onClick={() => void handleGroupSelected()}
-                disabled={selectGrouping || !selectMasterName.trim()}
-                className="ml-auto px-2.5 py-1 rounded-lg bg-blue-600 text-white text-[11px] font-medium disabled:opacity-40 hover:bg-blue-500 transition-colors"
-              >
-                {selectGrouping ? "Grouping…" : `Group ${selectedIds.size} selected`}
-              </button>
-              <button
-                type="button"
-                onClick={() => setSelectedIds(new Set())}
-                className="text-[11px] text-themed-dim hover:text-themed transition-colors"
-              >
-                Clear
-              </button>
             </div>
+            {selectMode === "new" ? (
+              <div className="flex flex-wrap items-center gap-2">
+                <input
+                  value={selectMasterName}
+                  onChange={(e) => setSelectMasterName(e.target.value)}
+                  placeholder="Master name"
+                  aria-label="Master name"
+                  className="min-w-[160px] flex-1 rounded-lg border border-themed bg-transparent px-2 py-1 text-xs text-themed focus:outline-none focus:ring-2 focus:ring-blue-600/40"
+                />
+                <select
+                  value={groupBrandId}
+                  onChange={(e) => setGroupBrandId(e.target.value)}
+                  aria-label="Group under brand"
+                  className="rounded-lg border border-themed bg-transparent px-2 py-1 text-xs text-themed focus:outline-none focus:ring-2 focus:ring-blue-600/40"
+                >
+                  <option value="">Standalone (no brand)</option>
+                  {brands.map((b) => (
+                    <option key={b.id} value={b.id}>
+                      {b.label}
+                    </option>
+                  ))}
+                </select>
+                <input
+                  type="color"
+                  value={groupColor}
+                  onChange={(e) => setGroupColor(e.target.value)}
+                  aria-label="Master campaign color"
+                  className="h-6 w-8 cursor-pointer rounded border border-themed bg-transparent p-0.5"
+                />
+                <button
+                  onClick={() => void handleGroupSelected()}
+                  disabled={selectGrouping || !selectMasterName.trim()}
+                  className="ml-auto px-2.5 py-1 rounded-lg bg-blue-600 text-white text-[11px] font-medium disabled:opacity-40 hover:bg-blue-500 transition-colors"
+                >
+                  {selectGrouping ? "Grouping…" : `Group ${selectedIds.size} selected`}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSelectedIds(new Set())}
+                  className="text-[11px] text-themed-dim hover:text-themed transition-colors"
+                >
+                  Clear
+                </button>
+              </div>
+            ) : (
+              <div className="flex flex-wrap items-center gap-2">
+                <select
+                  value={selectTargetMasterId}
+                  onChange={(e) => setSelectTargetMasterId(e.target.value)}
+                  aria-label="Add to existing master"
+                  className="min-w-[200px] flex-1 rounded-lg border border-themed bg-transparent px-2 py-1 text-xs text-themed focus:outline-none focus:ring-2 focus:ring-blue-600/40"
+                >
+                  <option value="">Select a master…</option>
+                  {masters.map((m) => (
+                    <option key={m.id} value={m.id}>
+                      {m.name} · {m.brandId ? m.brandLabel : "Standalone"}
+                    </option>
+                  ))}
+                </select>
+                <button
+                  onClick={() => void handleGroupSelected()}
+                  disabled={selectGrouping || !selectTargetMasterId}
+                  className="ml-auto px-2.5 py-1 rounded-lg bg-blue-600 text-white text-[11px] font-medium disabled:opacity-40 hover:bg-blue-500 transition-colors"
+                >
+                  {selectGrouping ? "Grouping…" : `Group ${selectedIds.size} selected`}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSelectedIds(new Set())}
+                  className="text-[11px] text-themed-dim hover:text-themed transition-colors"
+                >
+                  Clear
+                </button>
+              </div>
+            )}
             <label className="inline-flex items-center gap-2 text-xs text-themed cursor-pointer">
               <input
                 type="checkbox"
