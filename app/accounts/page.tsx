@@ -78,6 +78,27 @@ interface ConnectedAccount {
   fbPageName: string | null;
 }
 
+/**
+ * True when the account row should show the "Reconnect" button (instead of
+ * the delete button) in the connected-accounts list.
+ *
+ * Health-sweep #40: this used to also require `platform !== TIKTOK`,
+ * excluding TikTok entirely — a leftover from when TikTok's OWN tokens
+ * auto-refreshed and a flagged TikTok row was assumed to be a false alarm.
+ * That's no longer true for a PFM TikTok account with a genuinely dead
+ * refresh token (tokenExpired is now honest for those — see
+ * app/api/accounts/route.ts's needsReauthAt-driven computation) and the
+ * Connect flow already re-runs cleanly for TikTok (recon-verified:
+ * app/api/oauth/tiktok/route.ts routes non-admin TikTok connects through the
+ * same PFM hosted-auth flow used for every other platform), so the
+ * exclusion is removed — any flagged platform now gets the button.
+ */
+export function shouldShowReconnectButton(
+  account: Pick<ConnectedAccount, "tokenExpired">,
+): boolean {
+  return account.tokenExpired;
+}
+
 export function AccountsContent() {
   const searchParams = useSearchParams();
   const [accounts, setAccounts] = useState<ConnectedAccount[]>([]);
@@ -1112,7 +1133,7 @@ export function AccountsContent() {
                   <span className="text-xs text-themed-dim truncate min-w-0">
                     Connected {format(new Date(account.createdAt), "MMM d")}
                   </span>
-                  {account.tokenExpired && account.platform.toUpperCase() !== "TIKTOK" ? (
+                  {shouldShowReconnectButton(account) ? (
                     <Button
                       size="sm"
                       className="h-8 px-3 shrink-0 w-full sm:w-auto"

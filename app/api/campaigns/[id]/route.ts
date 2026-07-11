@@ -111,6 +111,12 @@ export async function GET(_req: NextRequest, { params }: Params) {
           platformUserId: true,
           provider: true,
           tokenExpiresAt: true,
+          // Health-sweep #40: PFM's transparent refresh covers routine token
+          // refresh but NOT a dead refresh token / revoked permission /
+          // invalidated session — the worker publish path stamps this when
+          // it classifies one of those (lib/posts/needs-reauth.ts). Mirrors
+          // the select in app/api/accounts/route.ts.
+          needsReauthAt: true,
           cookieLinkedAt: true,
           cookieExpiresAt: true,
           autoWarmup: true,
@@ -196,39 +202,48 @@ export async function GET(_req: NextRequest, { params }: Params) {
     paymentPerVideo: toNumOrNull(campaign.paymentPerVideo),
     cpmRate: toNumOrNull(campaign.cpmRate),
     scheduledPosts: postsWithThumbnails,
-    connectedAccounts: campaign.connectedAccounts.map((a) => ({
-      ...a,
-      // TikTok access tokens expire every 24h. Normally the worker refreshes
-      // them via the refresh token; if it can't (refresh token revoked, app
-      // un-authorized, etc.) the access token stays expired and posting will
-      // fail. Surface that honestly so users can reconnect — for TikTok we
-      // give a 24h grace window past expiry (one refresh cycle) before
-      // flagging, so transient gaps don't alarm.
-      // POST_FOR_ME accounts: PFM auto-refreshes the underlying platform
-      // token (TikTok's 24h access token gets refreshed transparently).
-      // Our tokenExpiresAt is null + meaningless — always report not expired.
-      tokenExpired:
-        a.provider === "POST_FOR_ME"
-          ? false
-          : a.tokenExpiresAt
-            ? a.platform.toUpperCase() === "TIKTOK"
-              ? isBefore(addHours(a.tokenExpiresAt, 24), new Date())
-              : isBefore(a.tokenExpiresAt, new Date())
-            : false,
-      tokenExpiresInDays:
-        a.provider === "POST_FOR_ME"
-          ? null
-          : a.tokenExpiresAt
-            ? differenceInDays(a.tokenExpiresAt, new Date())
-            : null,
-      cookieLinked: !!a.cookieLinkedAt,
-      cookieExpired: a.cookieExpiresAt
-        ? isBefore(a.cookieExpiresAt, new Date())
-        : false,
-      cookieExpiresInDays: a.cookieExpiresAt
-        ? differenceInDays(a.cookieExpiresAt, new Date())
-        : null,
-    })),
+    connectedAccounts: campaign.connectedAccounts.map((a) => {
+      // Strip the raw needsReauthAt timestamp before sending to the client —
+      // it only drives the computed tokenExpired boolean below; the response
+      // contract doesn't otherwise expose it (mirrors app/api/accounts/route.ts).
+      const { needsReauthAt, ...rest } = a;
+      return {
+        ...rest,
+        // TikTok access tokens expire every 24h. Normally the worker refreshes
+        // them via the refresh token; if it can't (refresh token revoked, app
+        // un-authorized, etc.) the access token stays expired and posting will
+        // fail. Surface that honestly so users can reconnect — for TikTok we
+        // give a 24h grace window past expiry (one refresh cycle) before
+        // flagging, so transient gaps don't alarm.
+        // POST_FOR_ME accounts: PFM handles routine refresh transparently —
+        // our tokenExpiresAt is null and meaningless, so tokenExpired instead
+        // reflects needsReauthAt, stamped by the worker publish path when it
+        // classifies a HARD provider-credential failure PFM's refresh can't
+        // recover from (dead refresh token, revoked permission, invalidated
+        // session — health-sweep #40).
+        tokenExpired:
+          a.provider === "POST_FOR_ME"
+            ? needsReauthAt != null
+            : a.tokenExpiresAt
+              ? a.platform.toUpperCase() === "TIKTOK"
+                ? isBefore(addHours(a.tokenExpiresAt, 24), new Date())
+                : isBefore(a.tokenExpiresAt, new Date())
+              : false,
+        tokenExpiresInDays:
+          a.provider === "POST_FOR_ME"
+            ? null
+            : a.tokenExpiresAt
+              ? differenceInDays(a.tokenExpiresAt, new Date())
+              : null,
+        cookieLinked: !!a.cookieLinkedAt,
+        cookieExpired: a.cookieExpiresAt
+          ? isBefore(a.cookieExpiresAt, new Date())
+          : false,
+        cookieExpiresInDays: a.cookieExpiresAt
+          ? differenceInDays(a.cookieExpiresAt, new Date())
+          : null,
+      };
+    }),
   };
 
   return NextResponse.json(enrichedCampaign);
