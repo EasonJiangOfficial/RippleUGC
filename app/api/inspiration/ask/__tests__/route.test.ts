@@ -25,6 +25,12 @@ const {
   };
 });
 
+// Mutable feature-flag mock — tests flip INSPIRATION_ASK_DISABLED per case
+// instead of reading the real (hardcoded true) export, matching the
+// worker/inspiration-ask.test.ts pattern.
+const featureFlags = vi.hoisted(() => ({ INSPIRATION_ASK_DISABLED: false }));
+vi.mock("@/lib/feature-flags", () => featureFlags);
+
 vi.mock("@/lib/plan", () => ({ requireMaxUser: requireMaxUserMock }));
 vi.mock("@/lib/prisma", () => ({
   prisma: {
@@ -78,6 +84,7 @@ const citation = {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  featureFlags.INSPIRATION_ASK_DISABLED = false;
 });
 
 describe("GET /api/inspiration/ask", () => {
@@ -252,5 +259,53 @@ describe("POST /api/inspiration/ask", () => {
     retrieveAskContextMock.mockRejectedValue(new Error("db exploded"));
     const res = await POST(makeReq({ question: "What hooks work?" }));
     expect(res.status).toBe(500);
+  });
+
+  describe("owner kill switch — INSPIRATION_ASK_DISABLED (2026-07-11)", () => {
+    it("returns 503 and creates no row / enqueues nothing when disabled", async () => {
+      featureFlags.INSPIRATION_ASK_DISABLED = true;
+      requireMaxUserMock.mockResolvedValue({ userId: "u1", error: null });
+
+      const res = await POST(makeReq({ question: "What hooks work best?" }));
+
+      expect(res.status).toBe(503);
+      const body = await res.json();
+      expect(typeof body.error).toBe("string");
+      expect(body.error.length).toBeGreaterThan(0);
+
+      // Fails fast — never reaches retrieval, row creation, or the queue.
+      expect(retrieveAskContextMock).not.toHaveBeenCalled();
+      expect(trendAskQueryCreateMock).not.toHaveBeenCalled();
+      expect(askQueueAddMock).not.toHaveBeenCalled();
+    });
+
+    it("resumes the normal happy path once the flag flips back to false", async () => {
+      // Mutation smoke check, inline: the same request that 503s above must
+      // go through the full happy path once disabled flips off.
+      featureFlags.INSPIRATION_ASK_DISABLED = false;
+      requireMaxUserMock.mockResolvedValue({ userId: "u1", error: null });
+      retrieveAskContextMock.mockResolvedValue({
+        citations: [citation],
+        videoBlocks: ["[1] ..."],
+      });
+      trendAskQueryCreateMock.mockResolvedValue({ id: "q1", status: "pending" });
+
+      const res = await POST(makeReq({ question: "What hooks work best?" }));
+
+      expect(res.status).toBe(200);
+      expect(trendAskQueryCreateMock).toHaveBeenCalledTimes(1);
+      expect(askQueueAddMock).toHaveBeenCalledTimes(1);
+    });
+
+    it("does not gate GET (history reading stays available while disabled)", async () => {
+      featureFlags.INSPIRATION_ASK_DISABLED = true;
+      requireMaxUserMock.mockResolvedValue({ userId: "u1", error: null });
+      trendAskQueryFindManyMock.mockResolvedValue([]);
+
+      const res = await GET(makeGetReq());
+
+      expect(res.status).toBe(200);
+      expect(trendAskQueryFindManyMock).toHaveBeenCalled();
+    });
   });
 });

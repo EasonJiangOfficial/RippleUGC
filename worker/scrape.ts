@@ -26,15 +26,26 @@ import { ALERT_SOURCES, ALERT_CODES } from "@/lib/alerts/registry";
 
 // yt-dlp resolves TikTok/Instagram direct media URLs — needed for TikTok
 // scraping AND reference-video transcription. Instagram/TikTok change their
-// web APIs often, so a months-stale binary silently STOPS extracting
-// Instagram (the resolve returns nothing → "Could not download the video").
-// The old code installed yt-dlp only when the binary was ABSENT, so a
-// long-running worker kept whatever version it first downloaded forever. Now
-// we keep it current: self-update an existing binary, install the latest if
-// missing, and refresh daily so a worker up for weeks isn't stuck on a stale
-// extractor.
-const YT_DLP_URL =
-  "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp";
+// web APIs often, so a stale binary silently STOPS extracting (the resolve
+// returns nothing → "Could not download the video").
+//
+// PINNED per owner decision 2026-07-11: TikTok scraping was fully dead in
+// prod (`ERROR: No working app info is available` ×32 — the classic
+// stale-yt-dlp-vs-TikTok signature), so the owner asked to bump to the
+// current latest stable release AND pin that exact version for reproducible
+// builds, instead of floating on `/releases/latest/download`.
+//
+// TRADE-OFF vs. the previous design (flagged, not silently dropped): this
+// file used to self-update to WHATEVER'S NEWEST daily (`yt-dlp -U` / re-curl
+// `/releases/latest/download`), specifically because Instagram/TikTok API
+// churn makes a stale extractor a recurring failure mode. Pinning means a
+// FUTURE TikTok/IG API change will need a new yt-dlp version bump + PR +
+// redeploy — it will NOT self-heal within 24h like before. The daily check
+// below now only guards against the binary going missing/corrupted
+// (ephemeral filesystem, disk pressure); it always reinstalls the SAME
+// pinned version, never "whatever's newest".
+const YT_DLP_VERSION = "2026.07.04"; // latest stable as of 2026-07-11 — https://github.com/yt-dlp/yt-dlp/releases/tag/2026.07.04
+const YT_DLP_URL = `https://github.com/yt-dlp/yt-dlp/releases/download/${YT_DLP_VERSION}/yt-dlp`;
 
 /** Resolve the yt-dlp binary path (PATH first, then the /tmp fallback). */
 function ytDlpBinary(): string | null {
@@ -46,14 +57,16 @@ function ytDlpBinary(): string | null {
   }
 }
 
-/** Download the latest yt-dlp — /usr/local/bin, falling back to /tmp. */
-function installLatestYtDlp(): void {
+/** Download the PINNED yt-dlp release — /usr/local/bin, falling back to /tmp. */
+function installPinnedYtDlp(): void {
   try {
     execSync(
       `curl -fL --max-time 120 ${YT_DLP_URL} -o /usr/local/bin/yt-dlp && chmod +x /usr/local/bin/yt-dlp`,
       { stdio: "inherit" },
     );
-    console.log("[scrape-worker] yt-dlp (latest) installed to /usr/local/bin ✓");
+    console.log(
+      `[scrape-worker] yt-dlp ${YT_DLP_VERSION} installed to /usr/local/bin ✓`,
+    );
   } catch {
     try {
       execSync(
@@ -61,7 +74,9 @@ function installLatestYtDlp(): void {
         { stdio: "inherit" },
       );
       process.env.PATH = `/tmp:${process.env.PATH}`;
-      console.log("[scrape-worker] yt-dlp (latest) installed to /tmp ✓");
+      console.log(
+        `[scrape-worker] yt-dlp ${YT_DLP_VERSION} installed to /tmp ✓`,
+      );
     } catch {
       console.warn(
         "[scrape-worker] Failed to install yt-dlp — TikTok/Instagram resolution degraded",
@@ -70,29 +85,34 @@ function installLatestYtDlp(): void {
   }
 }
 
-/** Keep yt-dlp current: self-update if present, else install latest. */
-function ensureLatestYtDlp(): void {
-  const bin = ytDlpBinary();
-  if (!bin) {
-    installLatestYtDlp();
-    return;
-  }
+/** True iff the installed binary is exactly the pinned YT_DLP_VERSION. */
+function isPinnedVersionInstalled(bin: string): boolean {
   try {
-    // `-U` self-replaces the standalone binary: a no-op when already current,
-    // and the actual fix for a stale one.
-    execSync(`${bin} -U`, { stdio: "inherit", timeout: 120_000 });
-    console.log("[scrape-worker] yt-dlp self-updated to latest ✓");
+    const version = execSync(`${bin} --version`, { encoding: "utf8" }).trim();
+    return version === YT_DLP_VERSION;
   } catch {
-    // -U can fail (network blip / non-standalone build) — re-install latest.
-    console.warn("[scrape-worker] yt-dlp -U failed; re-installing latest");
-    installLatestYtDlp();
+    return false;
   }
 }
 
-ensureLatestYtDlp();
-// Refresh daily so a long-running worker keeps a current extractor. unref so
-// this timer alone never keeps the process alive (BullMQ holds it open).
-setInterval(ensureLatestYtDlp, 24 * 60 * 60 * 1000).unref();
+/**
+ * Ensure the PINNED yt-dlp release is installed. Reinstalls the SAME pinned
+ * version if the binary is missing or has drifted (e.g. hand-updated) — this
+ * never moves to a newer release on its own; bumping YT_DLP_VERSION is a
+ * deliberate code change.
+ */
+function ensurePinnedYtDlp(): void {
+  const bin = ytDlpBinary();
+  if (!bin || !isPinnedVersionInstalled(bin)) {
+    installPinnedYtDlp();
+  }
+}
+
+ensurePinnedYtDlp();
+// Daily self-heal against the binary going missing/corrupted. unref so this
+// timer alone never keeps the process alive (BullMQ holds it open). Always
+// reinstalls the pinned YT_DLP_VERSION above — see the trade-off note.
+setInterval(ensurePinnedYtDlp, 24 * 60 * 60 * 1000).unref();
 
 // ─── Redis connection ────────────────────────────────────────────────────────
 
