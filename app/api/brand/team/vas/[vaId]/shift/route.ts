@@ -11,30 +11,43 @@
  *          and round-tripped through buildShiftProfile before persisting, so a
  *          brand write can never leave the row in the throw-on-dispatch state.
  *
- * HARD FENCES (a brand manager may edit ONLY a VA seated in THEIR OWN brand org):
+ * HARD FENCES (a brand manager may edit ONLY a NON-ULTRA VA of THEIR OWN brand):
  *   1. requireOrgManager — a TRUE owner/manager of the acting org (the session
  *      `teamRole` collapses VA/EDITOR to MANAGER, so this re-reads the raw role;
  *      a VA/EDITOR/non-member is denied 403). The org id is resolved SERVER-SIDE.
- *   2. PLATFORM FENCE — the target VA's CANONICAL org must NOT be the platform
- *      org. Ultra staff (platform-org VAs) are admin-only and never editable
- *      through the brand surface. 404 (never reveal existence).
- *   3. CROSS-BRAND FENCE — the target VA's CANONICAL seat (their OLDEST VA
+ *   2. ULTRA FENCE — the target VA must not be Ultra staff, decided by the
+ *      SEMANTIC boundary (NOT the oldest-seat flag, which is violable). The VA is
+ *      404'd when EITHER:
+ *        (a) they hold ANY platform-org VA seat (any seat, not just the oldest —
+ *            closes the mixed-seat evasion), OR
+ *        (b) they manage ANY plan=ULTRA creator via VaAssignment. This is the
+ *            load-bearing half: an Ultra creator can be homed to a real BRAND org
+ *            (admin creators/[id]/brand) and assigned to a brand-org VA (admin
+ *            va-assignments legacy branch); Ultra dispatch then times that
+ *            creator off the VA's global VaProfile.workingHours
+ *            (schedule-context.ts:295-304), resolved via VaAssignment — NOT via
+ *            seat. So a brand-org VA that manages an Ultra creator must NOT be
+ *            shift-editable here, even though isPlatformOrg is false for its seat.
+ *   3. CROSS-BRAND FENCE — the VA's CANONICAL seat (their OLDEST VA
  *      BrandTeamMember, the same oldest-seat-wins resolution `resolveVaCreatorIds`
- *      uses — a VA's workspace + scheduling resolve to that org) must be THIS org.
- *      Another brand's VA therefore 404s (never reveal). The client never supplies
- *      an org id, so neither fence can be spoofed.
+ *      uses to decide WHICH org owns the VA) must be THIS org. Another brand's VA
+ *      404s (never reveal). The client never supplies an org id, so nothing here
+ *      can be spoofed.
+ *
+ * Every rejection is the uniform 404 "VA not found" — no new oracle.
  *
  * SHIFT SHRINK is allowed with no capacity block (mirrors the admin PUT, which is
- * also advisory): a genuinely non-ultra VA's roster contributes ZERO ULTRA grid
- * demand (loadVaRosterCampaignSlots filters plan=ULTRA), so a capacity guard
- * could never meaningfully fire for the exact VAs this route governs.
+ * also advisory). NOTE: this is safe ONLY because the Ultra fence above removes
+ * every VA whose shift times a paying Ultra creator — the remaining VAs have no
+ * Ultra dispatch to squeeze. (The plan=ULTRA capacity MATH filter is NOT what
+ * makes this safe: dispatch TIMING reads the shift unconditionally.)
  */
 import { NextRequest, NextResponse } from "next/server";
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { requireOrgManager } from "@/lib/community/auth";
-import { isPlatformOrgId } from "@/lib/platform-org";
 import { VA_ROLE } from "@/lib/va/auth";
+import { ULTRA_MANAGED_PLAN } from "@/lib/ultra/managed";
 import { buildShiftProfile } from "@/lib/ultra/schedule-context";
 import {
   vaShiftBodySchema,
@@ -43,9 +56,11 @@ import {
 
 /**
  * Resolve the acting brand manager's org, then confirm the target VA is one this
- * org may edit: a non-Ultra VA whose CANONICAL (oldest) seat is THIS org. Returns
+ * org may edit: a NON-Ultra VA whose CANONICAL (oldest) seat is THIS org. Returns
  * the org id on success, or a NextResponse to short-circuit with. A single
- * chokepoint so GET and PUT fence identically.
+ * chokepoint so GET and PUT fence identically. See the file header for why the
+ * Ultra test is semantic (any platform seat OR any Ultra-creator assignment)
+ * rather than an oldest-seat flag.
  */
 async function resolveEditableBrandVa(
   vaId: string,
@@ -57,8 +72,8 @@ async function resolveEditableBrandVa(
     NextResponse.json({ error: "VA not found" }, { status: 404 });
 
   // Oldest VA seat wins (mirrors resolveVaCreatorIds / seat-conflict semantics):
-  // a VA's workspace + scheduling resolve to their OLDEST VA membership, so a
-  // second, newer seat in THIS org must NOT grant edit rights.
+  // a VA's workspace resolves to their OLDEST VA membership. Used ONLY to decide
+  // WHICH brand may edit — never as the Ultra test (see below).
   const seat = await prisma.brandTeamMember.findFirst({
     where: { userId: vaId, role: VA_ROLE },
     select: { brandId: true },
@@ -67,12 +82,24 @@ async function resolveEditableBrandVa(
   // Not a VA at all → never reveal.
   if (!seat) return { error: notFound() };
 
-  // PLATFORM FENCE: Ultra staff (a platform-org VA) are admin-only — never
-  // editable through the brand surface, regardless of the acting org. 404 so the
-  // Ultra VA's existence is never revealed.
-  if (await isPlatformOrgId(prisma, seat.brandId)) {
-    return { error: notFound() };
-  }
+  // ULTRA FENCE (a): ANY platform-org VA seat — not just the oldest — makes this
+  // Ultra staff. Closes the mixed-seat evasion (older brand seat + newer platform
+  // seat) that an oldest-seat check would miss.
+  const platformSeat = await prisma.brandTeamMember.findFirst({
+    where: { userId: vaId, role: VA_ROLE, brand: { isPlatformOrg: true } },
+    select: { id: true },
+  });
+  if (platformSeat) return { error: notFound() };
+
+  // ULTRA FENCE (b) — LOAD-BEARING: the VA manages a paying Ultra creator, whose
+  // dispatch is TIMED off this VA's global VaProfile.workingHours (resolved via
+  // VaAssignment, not seat). A brand-org VA can hold such an assignment while its
+  // seat is non-platform, so this is the fence the oldest-seat flag misses.
+  const ultraAssignment = await prisma.vaAssignment.findFirst({
+    where: { vaUserId: vaId, creator: { plan: ULTRA_MANAGED_PLAN } },
+    select: { id: true },
+  });
+  if (ultraAssignment) return { error: notFound() };
 
   // CROSS-BRAND FENCE: the VA's canonical org must be the acting brand — another
   // brand's VA is invisible here.
