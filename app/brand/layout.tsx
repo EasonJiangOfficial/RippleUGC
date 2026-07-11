@@ -11,6 +11,8 @@
  *    grant NOTHING — fail closed (Bugbot: a stale token must not open the
  *    brand workspace). Claims refresh on every sign-in and via the ~5-min
  *    role re-check, so the lock-out window is minutes.
+ *  - ADMIN act-as: an admin acting-as a brand carries NO brand claims of their
+ *    own, so they are admitted SOLELY on a CONFIRMED impersonating status.
  *
  * COMMUNITY-home sessions (community org accounts, and members with
  * community memberships but NO brand membership) are bounced to the
@@ -18,12 +20,23 @@
  * lives in lib/team/workspace.ts. This is client-side defense in depth —
  * API routes re-verify membership server-side via `requireBrandSession`
  * (which reads BrandTeamMember rows from the DB).
+ *
+ * Resilience: the act-as check can be UNKNOWN (cold serverless start /
+ * transient latency). The guard must NOT blank the surface and redirect on an
+ * UNKNOWN result — that is the blank-page bug (an admin mid-check would be
+ * bounced to /community/dashboard). It renders a determinate "Verifying
+ * access…" screen while the check is unresolved, and an error card with Retry
+ * on a terminal error. A redirect fires ONLY on a CONFIRMED not-impersonating
+ * result for a session that also lacks brand access.
  */
 import { useEffect } from "react";
 import { useSession } from "next-auth/react";
 import { useRouter } from "next/navigation";
-import { Spinner } from "@/components/ui/Spinner";
 import { BrandThemeInjector } from "@/components/brand/BrandThemeInjector";
+import {
+  AccessCheckFailedCard,
+  VerifyingAccessScreen,
+} from "@/components/access/ImpersonationGuardStates";
 import { useAdminImpersonationStatus } from "@/lib/admin/use-admin-impersonation";
 import {
   sessionBelongsInCommunity,
@@ -39,57 +52,61 @@ export default function BrandLayout({
   const { data: session, status } = useSession();
   const router = useRouter();
 
-  // Admin "Log in as": the admin's OWN session carries no brand claims, so
-  // this client guard would bounce them off /brand/* while acting as a brand.
-  // While a live act-as session is in effect, admit and wait for the status
-  // to resolve before deciding (avoids a redirect flicker). The server guards
-  // (requireBrandSession) authorize the TARGET on every API call — this gate
-  // stays UX-only defense in depth.
-  const { impersonating: adminActingAs, loading: adminActAsLoading } =
+  const { status: adminActAs, retry: retryAdminActAs } =
     useAdminImpersonationStatus();
+
+  const user = session?.user as WorkspaceSessionUser | undefined;
+  const hasBrandAccess = sessionHasBrandAccess(user);
+  const confirmedImpersonating = adminActAs === "impersonating";
 
   useEffect(() => {
     if (status === "unauthenticated") {
       router.push("/login");
       return;
     }
+    if (status !== "authenticated") return;
 
-    if (adminActAsLoading || adminActingAs) return;
+    // Session-carried access needs no act-as check.
+    if (hasBrandAccess) return;
 
-    if (status === "authenticated") {
-      const user = session?.user as WorkspaceSessionUser | undefined;
-      if (sessionHasBrandAccess(user)) return;
-      // COMMUNITY orgs/leaders are metrics-only — bounce any /brand/* hit
-      // into the community app before the brand UI can render.
-      router.push(
-        sessionBelongsInCommunity(user) ? "/community/dashboard" : "/dashboard",
-      );
-    }
-  }, [status, session, router, adminActingAs, adminActAsLoading]);
+    // Redirect ONLY on a CONFIRMED not-impersonating result. While the act-as
+    // check is still "loading" or has terminally "error"-ed, we do NOT know
+    // whether a live act-as cookie is in effect — bouncing here is exactly the
+    // blank-redirect bug, so we wait/show a card instead.
+    if (adminActAs !== "not-impersonating") return;
 
+    // COMMUNITY orgs/leaders are metrics-only — bounce any /brand/* hit into
+    // the community app before the brand UI can render.
+    router.push(
+      sessionBelongsInCommunity(user) ? "/community/dashboard" : "/dashboard",
+    );
+  }, [status, session, router, hasBrandAccess, adminActAs, user]);
+
+  // Access confirmed — render the workspace.
   if (
-    status === "loading" ||
-    (status === "authenticated" && adminActAsLoading)
+    status === "authenticated" &&
+    (hasBrandAccess || confirmedImpersonating)
   ) {
     return (
-      <div className="flex min-h-screen items-center justify-center">
-        <Spinner size="lg" />
-      </div>
+      <>
+        <BrandThemeInjector workspace="brand" />
+        {children}
+      </>
     );
   }
 
-  const user = session?.user as WorkspaceSessionUser | undefined;
+  // Terminal act-as error for an admin mid-check (no session-carried access):
+  // show a Retry card instead of blanking. NO redirect.
   if (
-    status === "unauthenticated" ||
-    (!sessionHasBrandAccess(user) && !adminActingAs)
+    status === "authenticated" &&
+    !hasBrandAccess &&
+    adminActAs === "error"
   ) {
-    return null;
+    return <AccessCheckFailedCard onRetry={retryAdminActAs} />;
   }
 
-  return (
-    <>
-      <BrandThemeInjector workspace="brand" />
-      {children}
-    </>
-  );
+  // Everything still-deciding — session loading, act-as check loading, an
+  // unauthenticated redirect in flight, or a confirmed-not-impersonating
+  // bounce in flight — shows a determinate wait screen, NEVER a blank null.
+  return <VerifyingAccessScreen />;
 }
