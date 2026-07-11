@@ -16,6 +16,10 @@
  *   4. Returns the row id — the client polls GET /api/inspiration/ask/[id].
  *
  * Both routes are Max-gated. POST degrades gracefully:
+ *  - 503 when INSPIRATION_ASK_DISABLED (owner kill switch — Claude CLI quota
+ *    exhausted, see lib/feature-flags.ts) — returned BEFORE any TrendAskQuery
+ *    row is created or job enqueued, so disabled means fail-fast, not an
+ *    orphaned "pending" row the client polls forever.
  *  - 503 when OPENAI_API_KEY is missing (no embeddings → no retrieval).
  *  - When retrieval finds nothing, the row is created already `done` with a
  *    grounded "no data" answer (no job, no CLI call).
@@ -32,6 +36,7 @@ import {
   ASK_NO_RESULTS_ANSWER,
 } from "@/lib/inspiration/ask";
 import { MissingOpenAIKeyError } from "@/lib/inspiration/search";
+import { INSPIRATION_ASK_DISABLED } from "@/lib/feature-flags";
 
 const askSchema = z.object({
   question: z.string().trim().min(3, "Question is too short").max(1000),
@@ -81,6 +86,19 @@ export async function GET(req: NextRequest) {
 export async function POST(req: NextRequest) {
   const { userId, error } = await requireMaxUser();
   if (error) return error;
+
+  // Owner kill switch (2026-07-11): Claude CLI weekly quota exhausted — fail
+  // fast, BEFORE creating any TrendAskQuery row or touching the rate limit,
+  // instead of leaving the client polling a row that will never resolve.
+  if (INSPIRATION_ASK_DISABLED) {
+    return NextResponse.json(
+      {
+        error:
+          "The Ask research assistant is temporarily unavailable. Please try again later.",
+      },
+      { status: 503 },
+    );
+  }
 
   // Per-user rate limit (scenarios P0-6). Each Ask shells out to the Claude
   // CLI on the worker + runs pgvector retrieval — the free 7-day Pro trial is
