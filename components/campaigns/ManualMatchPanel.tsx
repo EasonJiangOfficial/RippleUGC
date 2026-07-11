@@ -2123,9 +2123,16 @@ function IrrelevantBadge({ by = null }: { by?: "BRAND" | "CREATOR" | null }) {
  * post lives on the member's personal account — visible, but display-only.
  */
 function OffCampaignBadge() {
+  // Personal / no-campaign posts are shown on the brand's creator profile for
+  // context but are DISPLAY-ONLY ($0). The CEO saw these videos on a creator's
+  // profile and expected them in the payout — so the badge names the reason
+  // explicitly: not attached to the brand's campaign, so not counted for pay.
   return (
-    <span className="inline-flex items-center rounded-full bg-[var(--surface-secondary)] px-1.5 py-0.5 text-[9px] font-medium text-themed-dim shrink-0">
-      Not on your campaign
+    <span
+      className="inline-flex items-center rounded-full bg-[var(--surface-secondary)] px-1.5 py-0.5 text-[9px] font-medium text-themed-dim shrink-0"
+      title="This video is on the creator's personal / unattached account, not one of your campaign's accounts — so it isn't counted toward their pay."
+    >
+      Not on your campaign — not counted for pay
     </span>
   );
 }

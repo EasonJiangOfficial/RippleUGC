@@ -24,7 +24,9 @@ const requireBrandSessionMock = vi.fn();
 const blockIfCommunityOrgMock = vi.fn();
 const userFindUniqueMock = vi.fn();
 const campaignFindUniqueMock = vi.fn();
-const payCycleFindFirstMock = vi.fn();
+const payCycleFindFirstMock = vi.fn(); // UNLOCKED fast-path pre-check
+const payCycleTxFindFirstMock = vi.fn(); // authoritative in-tx re-check (under the lock)
+const executeRawMock = vi.fn(async (_q?: unknown) => 0); // advisory-lock take
 const createPayCycleMock = vi.fn();
 
 vi.mock("@/lib/brand-auth", () => ({
@@ -40,15 +42,30 @@ vi.mock("@/lib/prisma", () => ({
     user: { findUnique: (args: unknown) => userFindUniqueMock(args) },
     campaign: { findUnique: (args: unknown) => campaignFindUniqueMock(args) },
     payCycle: { findFirst: (args: unknown) => payCycleFindFirstMock(args) },
+    // Authoritative create runs in a boundary-lock transaction. The tx client
+    // carries $executeRaw (so the REAL acquirePayCycleBoundaryLock takes the
+    // advisory lock against it) and its OWN payCycle.findFirst (the in-tx
+    // overlap re-check), kept SEPARATE from the unlocked pre-check so a race
+    // between the two can be simulated.
+    $transaction: async (fn: (tx: unknown) => unknown) =>
+      fn({
+        $executeRaw: (q: unknown) => executeRawMock(q),
+        payCycle: { findFirst: (args: unknown) => payCycleTxFindFirstMock(args) },
+      }),
   },
 }));
 
+// createPayCycle is called with the tx client as its 2nd arg on the create
+// path — forward it so tests can assert the create ran INSIDE the transaction.
 vi.mock("@/lib/pay-cycle-service", () => ({
-  createPayCycle: (params: unknown) => createPayCycleMock(params),
+  createPayCycle: (params: unknown, tx?: unknown) => createPayCycleMock(params, tx),
 }));
 
-// Import AFTER mocks are wired so the route picks up the mocked modules.
+// Import AFTER mocks are wired so the route picks up the mocked modules. The
+// boundary-lock module is intentionally NOT mocked: the REAL lock helper runs
+// against the tx client's $executeRaw above.
 import { POST } from "@/app/api/brand/pay-cycles/route";
+import { payCycleBoundaryLockKey } from "@/lib/pay-cycle-boundary-lock";
 
 // ─── Helpers ────────────────────────────────────────────────────────────────
 
@@ -82,7 +99,8 @@ beforeEach(() => {
   blockIfCommunityOrgMock.mockResolvedValue(null);
   userFindUniqueMock.mockResolvedValue({ role: "BRAND" });
   campaignFindUniqueMock.mockResolvedValue({ brandId: "brand-1" });
-  payCycleFindFirstMock.mockResolvedValue(null); // no overlapping OPEN cycle
+  payCycleFindFirstMock.mockResolvedValue(null); // no overlapping OPEN cycle (pre-check)
+  payCycleTxFindFirstMock.mockResolvedValue(null); // still none under the lock (in-tx re-check)
   createPayCycleMock.mockImplementation((params: Record<string, unknown>) =>
     Promise.resolve({
       id: "pc-new",
@@ -186,6 +204,53 @@ describe("POST /api/brand/pay-cycles — CUSTOM cycles", () => {
     const where = payCycleFindFirstMock.mock.calls[0][0].where;
     expect(where.campaignId).toBe("camp-1");
     expect(where.status).toBe("OPEN");
+  });
+
+  it("takes the campaign boundary lock and re-checks overlap INSIDE the transaction before creating", async () => {
+    const res = await POST(makeRequest(customBody()));
+    expect(res.status).toBe(201);
+
+    // The advisory boundary lock is taken (the REAL acquirePayCycleBoundaryLock
+    // ran against the tx client's $executeRaw), keyed on THIS campaign.
+    expect(executeRawMock).toHaveBeenCalledTimes(1);
+    const sql = executeRawMock.mock.calls[0]?.[0] as unknown as {
+      values: unknown[];
+    };
+    expect(sql.values).toContain(payCycleBoundaryLockKey("camp-1"));
+
+    // The AUTHORITATIVE overlap check runs INSIDE the tx (its own mock), scoped
+    // to OPEN cycles of the same campaign — not just the unlocked pre-check.
+    expect(payCycleTxFindFirstMock).toHaveBeenCalledTimes(1);
+    const txWhere = payCycleTxFindFirstMock.mock.calls[0][0].where;
+    expect(txWhere.campaignId).toBe("camp-1");
+    expect(txWhere.status).toBe("OPEN");
+
+    // The lock is taken BEFORE the in-tx re-check reads state (so no peer can
+    // mutate a boundary between the read and the create).
+    expect(executeRawMock.mock.invocationCallOrder[0]).toBeLessThan(
+      payCycleTxFindFirstMock.mock.invocationCallOrder[0],
+    );
+
+    // createPayCycle runs in the SAME tx: it receives the tx client as 2nd arg.
+    expect(createPayCycleMock).toHaveBeenCalledTimes(1);
+    expect(createPayCycleMock.mock.calls[0][1]).toBeDefined();
+  });
+
+  it("catches an OPEN cycle that appears AFTER the fast-path pre-check via the in-tx re-check → 409, no create", async () => {
+    // Pre-check is clear, but a concurrent writer (a capture-extend or another
+    // manual create) minted/moved an overlapping OPEN cycle before we took the
+    // lock. The authoritative in-tx re-check sees it and rolls the create back.
+    payCycleFindFirstMock.mockResolvedValue(null);
+    payCycleTxFindFirstMock.mockResolvedValue({ id: "pc-raced" });
+
+    const res = await POST(makeRequest(customBody()));
+    expect(res.status).toBe(409);
+    const body = await res.json();
+    expect(body.error).toMatch(/overlapping open pay cycle/i);
+
+    // We DID enter the tx and take the lock, but nothing was created.
+    expect(executeRawMock).toHaveBeenCalledTimes(1);
+    expect(createPayCycleMock).not.toHaveBeenCalled();
   });
 
   it("rejects invalid date strings with 400 instead of a Prisma 500", async () => {

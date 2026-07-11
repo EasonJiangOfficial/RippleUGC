@@ -211,6 +211,10 @@ export async function syncInstagramPosts(
           savedCount,
           postedAt,
           viewsFrozen: isFrozen,
+          // viewCount above was written from this Graph fetch — stamp the
+          // freshness watermark so the payments-page snapshot flow knows how
+          // stale the counted views are. CREATE always ingests provider data.
+          viewsSyncedAt: new Date(),
           // A post FIRST SEEN at high views is history, not a fresh milestone
           // crossing — seed the marker at its current tier (null below 5k) so
           // the congrats cron only emails FUTURE growth. CREATE only: the
@@ -232,8 +236,12 @@ export async function syncInstagramPosts(
           likeCount: item.like_count ?? 0,
           commentCount: item.comments_count ?? 0,
           // Skip viewCount refresh for frozen posts (rate-limit
-          // throttle). force=true bypasses this — see comment above.
-          ...(isFrozen ? { viewsFrozen: true } : { viewCount, viewsFrozen: false }),
+          // throttle). force=true bypasses this — see comment above. The
+          // frozen branch writes NO viewCount, so it must NOT stamp
+          // viewsSyncedAt; the non-frozen branch just fetched views, so it does.
+          ...(isFrozen
+            ? { viewsFrozen: true }
+            : { viewCount, viewsFrozen: false, viewsSyncedAt: new Date() }),
           // shareCount and savedCount are populated by a separate
           // insights-fetch path (planned), not by the cheap listing
           // sync. Don't overwrite existing values with 0 here.

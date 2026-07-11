@@ -76,7 +76,7 @@ interface RosterCreator {
   id: string;
   name: string | null;
   image: string | null;
-  accounts: { platform: string; username: string | null }[];
+  accounts: { id: string; platform: string; username: string | null }[];
   videoCount: number;
   totalViews: number;
   basePay: number;
@@ -85,6 +85,13 @@ interface RosterCreator {
   totalPay: number;
   payoutStatus: RosterPayoutStatus;
   hasEntry: boolean;
+  /**
+   * Freshness watermark for this creator's counted views (max viewsSyncedAt
+   * across their in-lens accounts, falling back to max post.updatedAt). null
+   * when they have no in-lens posts. Drives the "views last refreshed ~X ago"
+   * signal so a brand can refresh stale views before snapshotting.
+   */
+  viewsSyncedAt: string | null;
   /** Stripe Connect chip — undefined when the feature flag is off. */
   connectStatus?: ConnectChipStatus;
 }
@@ -105,6 +112,52 @@ function fmtViews(n: number): string {
   if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
   if (n >= 1_000) return `${(n / 1_000).toFixed(1)}K`;
   return n.toLocaleString();
+}
+
+/** Views are considered STALE for pay-snapshot purposes after 6 hours. */
+const VIEWS_STALE_MS = 6 * 60 * 60 * 1000;
+
+/** Compact "how long ago" for a freshness timestamp — "just now" / "3h ago". */
+function formatAgo(iso: string, nowMs: number = Date.now()): string {
+  const deltaMs = nowMs - new Date(iso).getTime();
+  if (!Number.isFinite(deltaMs) || deltaMs < 60_000) return "just now";
+  const mins = Math.floor(deltaMs / 60_000);
+  if (mins < 60) return `${mins}m ago`;
+  const hours = Math.floor(mins / 60);
+  if (hours < 24) return `${hours}h ago`;
+  const days = Math.floor(hours / 24);
+  return `${days}d ago`;
+}
+
+/**
+ * The cycle-level view-freshness signal, rolled up from the creators' per-
+ * creator watermarks: the OLDEST (min) viewsSyncedAt across creators who have
+ * connected accounts. `stale` is true when that oldest point is older than 6h,
+ * OR when a creator with accounts has never been stamped (null) — both mean a
+ * snapshot right now might count stale views. `oldest` is null when no creator
+ * has any in-lens account/post yet.
+ */
+function computeRosterFreshness(
+  creators: RosterCreator[],
+  nowMs: number = Date.now(),
+): { oldest: string | null; stale: boolean } {
+  let oldestMs = Infinity;
+  let oldestIso: string | null = null;
+  let sawNull = false;
+  for (const c of creators) {
+    if (c.accounts.length === 0) continue; // no accounts → nothing to refresh
+    if (!c.viewsSyncedAt) {
+      sawNull = true;
+      continue;
+    }
+    const ms = new Date(c.viewsSyncedAt).getTime();
+    if (Number.isFinite(ms) && ms < oldestMs) {
+      oldestMs = ms;
+      oldestIso = c.viewsSyncedAt;
+    }
+  }
+  const stale = sawNull || (oldestIso !== null && nowMs - oldestMs > VIEWS_STALE_MS);
+  return { oldest: oldestIso, stale };
 }
 
 function payoutBadge(status: RosterPayoutStatus) {
@@ -174,11 +227,17 @@ export function PaymentsCreatorRoster({ cycle }: PaymentsCreatorRosterProps) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [expandedId, setExpandedId] = useState<string | null>(null);
+  // Per-account "Refresh views" loop progress. null = not refreshing.
+  const [refreshProgress, setRefreshProgress] = useState<{
+    done: number;
+    total: number;
+  } | null>(null);
 
   useEffect(() => {
     setRoster(null);
     setError("");
     setExpandedId(null);
+    setRefreshProgress(null);
   }, [cycle.id]);
 
   // Monotonic request id: rapid cycle switches fire overlapping fetches, and
@@ -225,7 +284,43 @@ export function PaymentsCreatorRoster({ cycle }: PaymentsCreatorRosterProps) {
     void fetchRoster(true);
   }, [fetchRoster]);
 
+  // "Refresh views" — pull fresh views for every in-lens account in this cycle,
+  // ONE account per request (serverless-timeout-safe by construction), then
+  // reload the roster so the freshness + owed totals reflect the new views.
+  // Rate-limited (429) or errored accounts are skipped so one stuck account
+  // never blocks the rest.
+  const handleRefreshViews = useCallback(async () => {
+    if (!roster) return;
+    const accountIds = roster.creators.flatMap((c) => c.accounts.map((a) => a.id));
+    if (accountIds.length === 0) return;
+    setRefreshProgress({ done: 0, total: accountIds.length });
+    for (let i = 0; i < accountIds.length; i++) {
+      try {
+        await fetch(
+          `/api/brand/pay-cycles/${encodeURIComponent(cycle.id)}/refresh-views`,
+          {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ accountId: accountIds[i] }),
+          },
+        );
+      } catch {
+        // Skip a failed/blocked account — refresh the rest.
+      }
+      setRefreshProgress({ done: i + 1, total: accountIds.length });
+    }
+    await fetchRoster(true);
+    setRefreshProgress(null);
+  }, [roster, cycle.id, fetchRoster]);
+
   const frozen = roster?.mode === "frozen";
+  const refreshing = refreshProgress !== null;
+  const freshness = roster
+    ? computeRosterFreshness(roster.creators)
+    : { oldest: null as string | null, stale: false };
+  const hasAnyAccount = roster
+    ? roster.creators.some((c) => c.accounts.length > 0)
+    : false;
 
   return (
     <div>
@@ -268,6 +363,62 @@ export function PaymentsCreatorRoster({ cycle }: PaymentsCreatorRosterProps) {
               ? "Amounts are locked from when this cycle closed. The video lists below are live and may differ if matches or flags changed since."
               : "Live owed totals for this open cycle. Amounts lock in when the cycle closes."}
           </p>
+
+          {/* View-freshness banner. Views sync ~once a day in the background, so
+              a payout snapshot can lag the real platform counts. Surface how
+              fresh the counted views are and, when stale, a one-click refresh
+              (per account, in a loop) to pull current numbers before capturing. */}
+          {hasAnyAccount && (
+            <div
+              data-testid="views-freshness"
+              className={`mb-3 flex flex-col gap-2 rounded-lg border px-3 py-2 sm:flex-row sm:items-center sm:justify-between ${
+                freshness.stale
+                  ? "border-amber-300/60 bg-amber-50/70 dark:border-amber-500/30 dark:bg-amber-500/10"
+                  : "border-themed bg-white/40 dark:bg-white/5"
+              }`}
+            >
+              <div className="min-w-0 text-xs">
+                {refreshing ? (
+                  <span className="text-themed-muted">
+                    Refreshing views… {refreshProgress?.done ?? 0}/
+                    {refreshProgress?.total ?? 0} accounts
+                  </span>
+                ) : (
+                  <>
+                    <span
+                      className={
+                        freshness.stale
+                          ? "font-medium text-amber-700 dark:text-amber-300"
+                          : "text-themed-muted"
+                      }
+                    >
+                      {freshness.oldest
+                        ? `Views last refreshed ${formatAgo(freshness.oldest)}`
+                        : "Views haven't been refreshed yet"}
+                    </span>
+                    {freshness.stale && (
+                      <span className="block text-themed-dim">
+                        Refresh before you snapshot so today&apos;s views are
+                        counted.
+                      </span>
+                    )}
+                  </>
+                )}
+              </div>
+              <Button
+                variant={freshness.stale ? "primary" : "secondary"}
+                size="sm"
+                onClick={handleRefreshViews}
+                disabled={refreshing || readOnly}
+                isLoading={refreshing}
+                className="shrink-0"
+              >
+                {!refreshing && <RefreshCw className="h-3.5 w-3.5 mr-1.5" />}
+                Refresh views
+              </Button>
+            </div>
+          )}
+
           {roster.creators.map((creator) => {
             const expanded = expandedId === creator.id;
             return (
@@ -315,6 +466,13 @@ export function PaymentsCreatorRoster({ cycle }: PaymentsCreatorRosterProps) {
                               @{acc.username ?? "unknown"}
                             </span>
                           ))
+                        )}
+                        {creator.accounts.length > 0 && (
+                          <span className="text-[10px] text-themed-dim">
+                            {creator.viewsSyncedAt
+                              ? `views ${formatAgo(creator.viewsSyncedAt)}`
+                              : "views not refreshed"}
+                          </span>
                         )}
                       </div>
                     </div>

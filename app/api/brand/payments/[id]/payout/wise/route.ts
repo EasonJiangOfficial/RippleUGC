@@ -22,6 +22,7 @@ import { createNotification } from "@/lib/notification-service";
 import { sendWisePayout } from "@/lib/payout/wise-payouts";
 import { blockIfCommunityOrg } from "@/lib/community";
 import { isConnectManagedPayout } from "@/lib/stripe/connect-guard";
+import { acquirePayCycleBoundaryLock } from "@/lib/pay-cycle-boundary-lock";
 
 interface WisePayoutDetails {
   wiseEmail?: string;
@@ -57,6 +58,9 @@ export async function POST(
     where: { id: paymentId, brandId: brandId! },
     include: {
       creator: { select: { id: true, name: true, email: true } },
+      // The OWNING cycle's campaignId — the boundary-lock key the claim takes to
+      // serialize against a capture-extend on this campaign (panel C3).
+      payCycle: { select: { campaignId: true } },
     },
   });
 
@@ -131,15 +135,24 @@ export async function POST(
   const recipientName = payment.creator.name?.trim() || payment.creator.email || "Creator";
 
   // ── Atomic claim: flip status to SENT only if still PENDING/APPROVED ────
-  // Prevents duplicate Wise transfer attempts under concurrent "Pay Now" clicks.
-  const claim = await prisma.payment.updateMany({
-    where: {
-      id: payment.id,
-      brandId: brandId!,
-      status: { in: ["PENDING", "APPROVED"] },
-      OR: [{ provider: null }, { provider: "WISE" }],
-    },
-    data: { status: "SENT", provider: "WISE", sentAt: new Date() },
+  // Prevents duplicate Wise transfer attempts under concurrent "Pay Now" clicks
+  // AND — under the campaign boundary lock — serializes against a capture-extend
+  // on the same campaign so the settled payment can't slip in between the
+  // capture's settled-count read and its boundary write (panel C3, double-pay).
+  const campaignIdForLock = payment.payCycle?.campaignId ?? null;
+  const claim = await prisma.$transaction(async (tx) => {
+    if (campaignIdForLock) {
+      await acquirePayCycleBoundaryLock(tx, campaignIdForLock);
+    }
+    return tx.payment.updateMany({
+      where: {
+        id: payment.id,
+        brandId: brandId!,
+        status: { in: ["PENDING", "APPROVED"] },
+        OR: [{ provider: null }, { provider: "WISE" }],
+      },
+      data: { status: "SENT", provider: "WISE", sentAt: new Date() },
+    });
   });
 
   if (claim.count === 0) {

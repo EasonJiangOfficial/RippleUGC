@@ -261,6 +261,9 @@ export async function syncYouTubePosts(
           commentCount,
           postedAt: publishedAt,
           viewsFrozen: isFrozen,
+          // viewCount above came from this videos.list fetch — stamp the
+          // freshness watermark (CREATE always ingests provider view data).
+          viewsSyncedAt: new Date(),
           // A post FIRST SEEN at high views is history, not a fresh milestone
           // crossing — seed the marker at its current tier (null below 5k) so
           // the congrats cron only emails FUTURE growth. CREATE only: the
@@ -272,7 +275,11 @@ export async function syncYouTubePosts(
           mediaUrl: pickThumbnailUrl(video.snippet),
           likeCount,
           commentCount,
-          ...(isFrozen ? { viewsFrozen: true } : { viewCount }),
+          // Frozen branch writes NO viewCount → must NOT stamp viewsSyncedAt;
+          // the non-frozen branch just fetched views, so it stamps.
+          ...(isFrozen
+            ? { viewsFrozen: true }
+            : { viewCount, viewsSyncedAt: new Date() }),
         },
       });
       synced++;

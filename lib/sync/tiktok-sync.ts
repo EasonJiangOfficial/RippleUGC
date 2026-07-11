@@ -155,6 +155,9 @@ export async function syncTikTokPosts(
           // endpoint — leave as 0 (matches the schema default).
           postedAt,
           viewsFrozen: isFrozen,
+          // viewCount above came from this /video/list fetch — stamp the
+          // freshness watermark (CREATE always ingests provider view data).
+          viewsSyncedAt: new Date(),
           // A post FIRST SEEN at high views is history, not a fresh milestone
           // crossing — seed the marker at its current tier (null below 5k) so
           // the congrats cron only emails FUTURE growth. CREATE only: the
@@ -170,12 +173,15 @@ export async function syncTikTokPosts(
           mediaUrl: video.cover_image_url ?? null,
           likeCount: video.like_count ?? 0,
           commentCount: video.comment_count ?? 0,
+          // Frozen branch writes NO viewCount → must NOT stamp viewsSyncedAt;
+          // the non-frozen branch just fetched views, so it stamps.
           ...(isFrozen
             ? { viewsFrozen: true }
             : {
                 viewCount: video.view_count ?? 0,
                 shareCount: video.share_count ?? 0,
                 viewsFrozen: false,
+                viewsSyncedAt: new Date(),
               }),
         },
       });

@@ -26,7 +26,7 @@ const mocks = vi.hoisted(() => ({
     connectedAccount: { findMany: vi.fn() },
     payCycleEntry: { findMany: vi.fn() },
     payment: { findMany: vi.fn() },
-    platformPost: { findMany: vi.fn() },
+    platformPost: { findMany: vi.fn(), groupBy: vi.fn() },
     // Stripe Connect models — only queried on the flag-ON path.
     payCycleFunding: { findUnique: vi.fn() },
     connectedPayoutAccount: { findMany: vi.fn() },
@@ -133,13 +133,14 @@ beforeEach(() => {
     membership("creator-c", "Cara"),
   ]);
   mocks.prisma.connectedAccount.findMany.mockResolvedValue([
-    { userId: "creator-a", platform: "INSTAGRAM", username: "alice_ig" },
-    { userId: "creator-a", platform: "TIKTOK", username: "alice_tt" },
-    { userId: "creator-b", platform: "TIKTOK", username: "bob_tt" },
+    { id: "acc-a-ig", userId: "creator-a", platform: "INSTAGRAM", username: "alice_ig" },
+    { id: "acc-a-tt", userId: "creator-a", platform: "TIKTOK", username: "alice_tt" },
+    { id: "acc-b-tt", userId: "creator-b", platform: "TIKTOK", username: "bob_tt" },
   ]);
   mocks.prisma.payCycleEntry.findMany.mockResolvedValue([]);
   mocks.prisma.payment.findMany.mockResolvedValue([]);
   mocks.prisma.platformPost.findMany.mockResolvedValue([]);
+  mocks.prisma.platformPost.groupBy.mockResolvedValue([]);
 });
 
 describe("GET /api/brand/pay-cycles/[id]/roster — authz", () => {
@@ -194,8 +195,8 @@ describe("GET /api/brand/pay-cycles/[id]/roster — scoping", () => {
       (c: { id: string }) => c.id === "creator-a",
     );
     expect(alice.accounts).toEqual([
-      { platform: "INSTAGRAM", username: "alice_ig" },
-      { platform: "TIKTOK", username: "alice_tt" },
+      { id: "acc-a-ig", platform: "INSTAGRAM", username: "alice_ig" },
+      { id: "acc-a-tt", platform: "TIKTOK", username: "alice_tt" },
     ]);
   });
 
@@ -424,5 +425,58 @@ describe("GET /api/brand/pay-cycles/[id]/roster — Stripe Connect flag OFF", ()
     for (const c of body.creators) {
       expect(c.connectStatus).toBeUndefined();
     }
+  });
+});
+
+describe("GET /api/brand/pay-cycles/[id]/roster — view freshness (test 14a)", () => {
+  const V1 = new Date("2026-05-20T10:00:00.000Z"); // fresher
+  const V0 = new Date("2026-05-19T10:00:00.000Z"); // older
+  const U0 = new Date("2026-05-18T10:00:00.000Z"); // updatedAt fallback
+
+  it("rolls per-account groupBy up to per-creator MAX viewsSyncedAt, and scopes the groupBy to the brand lens", async () => {
+    mocks.prisma.platformPost.groupBy.mockResolvedValue([
+      { connectedAccountId: "acc-a-ig", _max: { viewsSyncedAt: V0, updatedAt: U0 } },
+      { connectedAccountId: "acc-a-tt", _max: { viewsSyncedAt: V1, updatedAt: U0 } },
+      { connectedAccountId: "acc-b-tt", _max: { viewsSyncedAt: null, updatedAt: U0 } },
+    ]);
+
+    const res = await GET(req(), params());
+    expect(res.status).toBe(200);
+
+    // Scoped to the SAME no-IDOR lens as the account/post queries.
+    expect(mocks.prisma.platformPost.groupBy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        by: ["connectedAccountId"],
+        where: {
+          connectedAccount: {
+            userId: { in: ["creator-a", "creator-b", "creator-c"] },
+            campaign: { brandId: BRAND_ID },
+            disconnectedAt: null,
+          },
+        },
+        _max: { viewsSyncedAt: true, updatedAt: true },
+      }),
+    );
+
+    const body = await res.json();
+    const alice = body.creators.find((c: { id: string }) => c.id === "creator-a");
+    // Alice's freshest of her two accounts (V1 > V0).
+    expect(alice.viewsSyncedAt).toBe(V1.toISOString());
+    // Bob's only account has never been stamped → falls back to updatedAt.
+    const bob = body.creators.find((c: { id: string }) => c.id === "creator-b");
+    expect(bob.viewsSyncedAt).toBe(U0.toISOString());
+    // Cara has no accounts/posts at all → null (no in-lens posts).
+    const cara = body.creators.find((c: { id: string }) => c.id === "creator-c");
+    expect(cara.viewsSyncedAt).toBeNull();
+  });
+
+  it("null-safe: a creator with in-lens posts but neither viewsSyncedAt nor updatedAt reads null", async () => {
+    mocks.prisma.platformPost.groupBy.mockResolvedValue([
+      { connectedAccountId: "acc-a-ig", _max: { viewsSyncedAt: null, updatedAt: null } },
+    ]);
+    const res = await GET(req(), params());
+    const body = await res.json();
+    const alice = body.creators.find((c: { id: string }) => c.id === "creator-a");
+    expect(alice.viewsSyncedAt).toBeNull();
   });
 });

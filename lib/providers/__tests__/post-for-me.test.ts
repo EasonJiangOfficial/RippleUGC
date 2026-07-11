@@ -529,7 +529,16 @@ describe("POST_FOR_ME provider", () => {
 
       expect(result).toEqual({ synced: 1, errors: 0 });
       const upsertCall = mockPlatformPostUpsert.mock.calls[0][0] as {
-        create: { viewCount: number; likeCount: number; commentCount: number; shareCount: number; savedCount: number; mediaUrl: string };
+        create: {
+          viewCount: number;
+          likeCount: number;
+          commentCount: number;
+          shareCount: number;
+          savedCount: number;
+          mediaUrl: string;
+          viewsSyncedAt: unknown;
+        };
+        update: { viewCount: number; viewsSyncedAt: unknown };
       };
       expect(upsertCall.create).toMatchObject({
         viewCount: 1000,
@@ -540,6 +549,11 @@ describe("POST_FOR_ME provider", () => {
         // prefers thumbnail over media url
         mediaUrl: "https://cdn/thumb.jpg",
       });
+      // viewsSyncedAt freshness stamp (test 12, PFM path): viewCount came from
+      // this feed fetch's metrics on BOTH the create and the update branch —
+      // PFM has no frozen-skip branch, so both stamp.
+      expect(upsertCall.create.viewsSyncedAt).toBeInstanceOf(Date);
+      expect(upsertCall.update.viewsSyncedAt).toBeInstanceOf(Date);
     });
 
     it("normalizes TikTok consumer metrics shape (*_count + no saved)", async () => {

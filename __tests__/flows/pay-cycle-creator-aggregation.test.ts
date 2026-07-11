@@ -247,8 +247,14 @@ vi.mock("@/lib/prisma", () => {
         }));
       }),
       aggregate: vi.fn(async () => ({ _sum: { amount: 0 } })),
-      // closePayCycle (Phase C / WS-F) creates Payment rows per entry
+      // closePayCycle (Phase C / WS-F) creates Payment rows per entry. Its
+      // read-based reconcile loads existing rows for the cycle via findMany.
       findFirst: vi.fn(async () => null),
+      findMany: vi.fn(async ({ where }: any) => {
+        return [...store.payments.values()].filter(
+          (p: any) => !where?.payCycleId || p.payCycleId === where.payCycleId,
+        );
+      }),
       create: vi.fn(async ({ data }: any) => {
         const rec = { ...data, id: genId(), createdAt: new Date(), status: data.status ?? "PENDING" };
         store.payments.set(rec.id, rec);
@@ -258,6 +264,12 @@ vi.mock("@/lib/prisma", () => {
     creatorPayoutInfo: {
       findUnique: vi.fn(async () => null),
     },
+    // Manual pay-cycle create now runs its overlap RE-CHECK + create inside a
+    // boundary-lock transaction. Pass this same in-memory client through as the
+    // tx so the create still lands in the store (self-ref, resolved lazily at
+    // call time). There is no $executeRaw here, so the best-effort advisory lock
+    // no-ops; the in-tx payCycle.findFirst re-check (returns null) is what runs.
+    $transaction: async (fn: any) => fn(prisma),
   };
   return { prisma };
 });

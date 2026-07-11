@@ -12,15 +12,23 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 const mockRequireBrandSession = vi.hoisted(() => vi.fn());
 
 const mockPrisma = vi.hoisted(() => {
+  // The settle claim now runs inside prisma.$transaction under the campaign
+  // boundary lock. updateMany is SHARED between the tx client and the top-level
+  // client so existing `mockPrisma.payment.updateMany` assertions still observe
+  // the claim. txExecuteRaw records the advisory-lock statement (the real
+  // acquirePayCycleBoundaryLock calls tx.$executeRaw).
+  const paymentUpdateMany = vi.fn(async () => ({ count: 1 }));
+  const txExecuteRaw = vi.fn(async (_q?: unknown) => 0);
   const tx = {
-    payment: { update: vi.fn() },
+    payment: { update: vi.fn(), updateMany: paymentUpdateMany },
     paymentTransaction: { upsert: vi.fn() },
+    $executeRaw: txExecuteRaw,
   };
   return {
     __tx: tx,
     payment: {
       findFirst: vi.fn(),
-      updateMany: vi.fn(async () => ({ count: 1 })),
+      updateMany: paymentUpdateMany,
     },
     creatorPayoutInfo: { findUnique: vi.fn() },
     // Consumed by the Connect double-pay guard (isConnectManagedPayout).
@@ -28,9 +36,7 @@ const mockPrisma = vi.hoisted(() => {
     // Consumed by the community gating guard (blockIfCommunityOrg). Default to
     // a normal BRAND org so the guard passes through.
     user: { findUnique: vi.fn(async () => ({ orgType: "BRAND" })) },
-    $transaction: vi.fn(async (fn: (db: typeof tx) => Promise<void>) => {
-      await fn(tx);
-    }),
+    $transaction: vi.fn(async (fn: (db: typeof tx) => Promise<unknown>) => fn(tx)),
   };
 });
 
@@ -288,6 +294,30 @@ describe("POST /api/brand/payments/[id]/payout/wise", () => {
         type: "PAYMENT_SENT",
       }),
     );
+  });
+
+  it("settle claim takes the campaign boundary lock (panel C3) keyed on the cycle's campaignId", async () => {
+    mockRequireBrandSession.mockResolvedValue(successSession());
+    mockPrisma.payment.findFirst.mockResolvedValue(
+      // The payment's OWNING cycle is on campaign camp-9 — the lock key.
+      validPayment({ payCycleId: "pc-1", payCycle: { campaignId: "camp-9" } }),
+    );
+    // Not Connect-managed → the legacy Wise lane proceeds to the claim.
+    mockPrisma.payoutTransfer.findUnique.mockResolvedValue(null);
+    mockPrisma.creatorPayoutInfo.findUnique.mockResolvedValue(validPayoutInfo());
+    mockSendWisePayout.mockResolvedValue({ ok: true, transferId: 1 });
+
+    const res = await POST(makeRequest(), makeParams("pay-1"));
+    expect(res.status).toBe(200);
+
+    // The advisory lock was taken on the tx client with the campaign key, and
+    // BEFORE the claim's updateMany (both run inside the same $transaction).
+    expect(mockPrisma.__tx.$executeRaw).toHaveBeenCalledTimes(1);
+    const lockArg = mockPrisma.__tx.$executeRaw.mock.calls[0]?.[0] as unknown as {
+      values: unknown[];
+    };
+    expect(lockArg.values).toContain("pay-cycle-boundary:camp-9");
+    expect(mockPrisma.payment.updateMany).toHaveBeenCalled();
   });
 
   it("502 with FAILED status when sendWisePayout returns ok=false; brand notified", async () => {

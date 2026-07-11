@@ -44,30 +44,38 @@ const state = vi.hoisted(() => ({
   failNextCreateWithP2002: false,
 }));
 
-const mockPrisma = vi.hoisted(() => ({
-  campaign: {
-    update: vi.fn(async ({ data }: { data: Record<string, unknown> }) => {
-      state.updates.push(data);
-      return {};
-    }),
-  },
-  payCycle: {
-    findFirst: vi.fn(async () => state.lastCycle),
-    create: vi.fn(
-      async ({ data }: { data: (typeof state.created)[number] }) => {
-        if (state.failNextCreateWithP2002) {
-          state.failNextCreateWithP2002 = false;
-          throw new Prisma.PrismaClientKnownRequestError("unique", {
-            code: "P2002",
-            clientVersion: "test",
-          });
-        }
-        state.created.push(data);
-        return data;
-      },
-    ),
-  },
-}));
+const mockPrisma = vi.hoisted(() => {
+  const mp = {
+    campaign: {
+      update: vi.fn(async ({ data }: { data: Record<string, unknown> }) => {
+        state.updates.push(data);
+        return {};
+      }),
+    },
+    payCycle: {
+      findFirst: vi.fn(async () => state.lastCycle),
+      create: vi.fn(
+        async ({ data }: { data: (typeof state.created)[number] }) => {
+          if (state.failNextCreateWithP2002) {
+            state.failNextCreateWithP2002 = false;
+            throw new Prisma.PrismaClientKnownRequestError("unique", {
+              code: "P2002",
+              clientVersion: "test",
+            });
+          }
+          state.created.push(data);
+          return data;
+        },
+      ),
+    },
+    // ensureBrandPayCycles now reads the latest end + mints under
+    // prisma.$transaction holding the campaign boundary lock; pass the same mock
+    // as the tx client so the findFirst/create spies observe the in-tx calls.
+    // The lock ($executeRaw) is absent, so the best-effort helper skips it.
+    $transaction: vi.fn(async (fn: (tx: unknown) => Promise<unknown>) => fn(mp)),
+  };
+  return mp;
+});
 
 vi.mock("@/lib/prisma", () => ({ prisma: mockPrisma }));
 vi.mock("@/lib/brand-campaign", () => ({

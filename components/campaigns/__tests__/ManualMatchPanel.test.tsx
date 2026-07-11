@@ -32,7 +32,7 @@
  * (the real one needs the app-shell provider).
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render, screen, fireEvent, waitFor } from "@testing-library/react";
+import { render, screen, fireEvent, waitFor, within } from "@testing-library/react";
 
 const state = vi.hoisted(() => ({
   toast: { success: vi.fn(), error: vi.fn(), warning: vi.fn(), info: vi.fn() },
@@ -417,7 +417,9 @@ describe("ManualMatchPanel — member visibility (onCampaign: false posts)", () 
       expect(screen.getByText("@ig_user")).toBeInTheDocument();
     });
     expect(screen.getByText("@tt_user")).toBeInTheDocument();
-    expect(screen.getAllByText("Not on your campaign").length).toBeGreaterThan(0);
+    expect(
+      screen.getAllByText("Not on your campaign — not counted for pay").length,
+    ).toBeGreaterThan(0);
   });
 
   it("hides EVERY mutation control on a group touching a personal account", async () => {
@@ -468,7 +470,9 @@ describe("ManualMatchPanel — member visibility (onCampaign: false posts)", () 
       .getByText("@tt_solo")
       .closest("button") as HTMLButtonElement;
     expect(personalCard.disabled).toBe(true);
-    expect(screen.getByText("Not on your campaign")).toBeInTheDocument();
+    expect(
+      screen.getByText("Not on your campaign — not counted for pay"),
+    ).toBeInTheDocument();
     // The on-campaign post stays selectable.
     const brandCard = screen
       .getByText("@ig_solo")
@@ -476,6 +480,19 @@ describe("ManualMatchPanel — member visibility (onCampaign: false posts)", () 
     expect(brandCard.disabled).toBe(false);
     // Exactly ONE irrelevant control: the on-campaign card's.
     expect(screen.getAllByText(/mark irrelevant/i)).toHaveLength(1);
+
+    // Test 16 — the label is SCOPED to off-campaign rows only. The badge lives
+    // inside the off-campaign card and is ABSENT from the on-campaign card, so
+    // an attached post is never mislabeled as unpaid.
+    const personalCardBtn = screen
+      .getByText("@tt_solo")
+      .closest("button") as HTMLButtonElement;
+    expect(
+      within(personalCardBtn).getByText("Not on your campaign — not counted for pay"),
+    ).toBeInTheDocument();
+    expect(
+      within(brandCard).queryByText("Not on your campaign — not counted for pay"),
+    ).toBeNull();
   });
 });
 

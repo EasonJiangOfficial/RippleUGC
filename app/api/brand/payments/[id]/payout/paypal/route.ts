@@ -25,6 +25,7 @@ import { createNotification } from "@/lib/notification-service";
 import { sendPayPalPayout } from "@/lib/payout/paypal-payouts";
 import { blockIfCommunityOrg } from "@/lib/community";
 import { isConnectManagedPayout } from "@/lib/stripe/connect-guard";
+import { acquirePayCycleBoundaryLock } from "@/lib/pay-cycle-boundary-lock";
 
 interface CreatorPayoutDetails {
   paypalEmail?: string;
@@ -51,6 +52,10 @@ export async function POST(
       brand: { select: { id: true, name: true, email: true } },
       creator: { select: { id: true, name: true, email: true } },
       campaign: { select: { id: true, name: true } },
+      // The OWNING cycle's campaignId — the key for the boundary lock the claim
+      // takes so a concurrent capture-extend on this campaign can't interleave
+      // between the capture's settled-count and this PENDING->SENT flip (C3).
+      payCycle: { select: { campaignId: true } },
     },
   });
 
@@ -120,17 +125,26 @@ export async function POST(
     );
   }
 
-  // ── Atomic claim: flip status to PROCESSING only if still PENDING/APPROVED ──
-  // Prevents duplicate provider calls under concurrent "Pay Now" clicks.
-  // The first claim wins; subsequent concurrent requests see count=0 and bail.
-  const claim = await prisma.payment.updateMany({
-    where: {
-      id: payment.id,
-      brandId: brandId!,
-      status: { in: ["PENDING", "APPROVED"] },
-      OR: [{ provider: null }, { provider: "PAYPAL" }],
-    },
-    data: { status: "SENT", provider: "PAYPAL", sentAt: new Date() },
+  // ── Atomic claim: flip status to SENT only if still PENDING/APPROVED ──
+  // Prevents duplicate provider calls under concurrent "Pay Now" clicks (the
+  // first claim wins; concurrent requests see count=0 and bail) AND — under the
+  // campaign boundary lock — serializes against a capture-extend on the same
+  // campaign so the settled payment can't slip in between the capture's
+  // settled-count read and its boundary write (panel C3, double-pay).
+  const campaignIdForLock = payment.payCycle?.campaignId ?? null;
+  const claim = await prisma.$transaction(async (tx) => {
+    if (campaignIdForLock) {
+      await acquirePayCycleBoundaryLock(tx, campaignIdForLock);
+    }
+    return tx.payment.updateMany({
+      where: {
+        id: payment.id,
+        brandId: brandId!,
+        status: { in: ["PENDING", "APPROVED"] },
+        OR: [{ provider: null }, { provider: "PAYPAL" }],
+      },
+      data: { status: "SENT", provider: "PAYPAL", sentAt: new Date() },
+    });
   });
 
   if (claim.count === 0) {
