@@ -7,6 +7,7 @@ import { Users, Building2, Users2, Trash2, Loader2, LogIn, RotateCcw } from "luc
 import type { AdminStats } from "./AdminUI";
 import CreateOrgCard from "./CreateOrgCard";
 import { AdminInHouseStaffCard } from "./AdminInHouseStaffCard";
+import { AdminStaffAssignmentsCard } from "./AdminStaffAssignmentsCard";
 import type { CreateOrgForm } from "./createOrgForm";
 
 // ─── Props ──────────────────────────────────────────────────────────────────
@@ -83,6 +84,13 @@ export default function AdminManageTab({
           org and later assigned to campaigns/brands or to Ultra creators. Lives
           here on Manage (not the Ultra tab) so staff creation is central. */}
       <AdminInHouseStaffCard onStaffChange={onLoadStats} />
+
+      {/* ── Assign in-house staff to Ultra creators ───────────── */}
+      {/* Per-staff-member assignment management (Task #27): pair a created VA or
+          editor with the Ultra creators they manage. Brand-CAMPAIGN assignment
+          for normal brand staff is intentionally deferred — a platform-seated
+          staffer can't hold a second confined brand seat (lib/team/seat-conflict.ts). */}
+      <AdminStaffAssignmentsCard />
 
       {/* ── Brand / Community Lists ───────────────────────────── */}
       {stats && stats.brands.brandList.length > 0 && (() => {
