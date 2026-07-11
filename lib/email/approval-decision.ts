@@ -21,6 +21,7 @@
  */
 import { prisma } from "@/lib/prisma";
 import { enqueueEmail } from "@/lib/email/outbox";
+import { isBrandSponsoredCampaign } from "@/lib/posts/warmup-gate";
 import {
   EMAIL_BRAND,
   emailShell,
@@ -74,6 +75,18 @@ export interface ApprovalDecisionEmailContent {
   readonly decidedByName: string | null;
   /** True for the approval-timeout auto-decision (AUTO_APPROVE/AUTO_REJECT). */
   readonly automatic: boolean;
+  /**
+   * True only when the post is genuinely brand-sponsored. Drives the reviewer
+   * footnote: a brand-sponsored post was reviewed by "a brand"; an ULTRA
+   * creator's own / community post was reviewed by "your Ripple team" (the VA).
+   */
+  readonly hasBrand: boolean;
+}
+
+/** Who reviewed the post, for the closing footnote copy. */
+function reviewerFootnote(hasBrand: boolean): string {
+  const reviewer = hasBrand ? "a brand" : "your Ripple team";
+  return `You're receiving this because ${reviewer} reviewed a post you scheduled through RippleUGC.`;
 }
 
 /** Small muted "details" line: campaign · caption · platforms. */
@@ -99,12 +112,19 @@ function detailsBlock(content: ApprovalDecisionEmailContent): string {
   return `<table style="width:100%;border-collapse:collapse;background:${EMAIL_BRAND.surface};border:1px solid ${EMAIL_BRAND.border};border-radius:8px;margin:0 0 16px;padding:0;"><tbody><tr><td style="padding:12px 16px;"><table style="width:100%;border-collapse:collapse;"><tbody>${rows.join("")}</tbody></table></td></tr></tbody></table>`;
 }
 
-/** The brand's reason, in a quoted block — or the explicit "No reason provided". */
-function reasonBlock(reason: string | null): string {
+/**
+ * The reviewer's reason, in a quoted block — or the explicit "No reason
+ * provided". The heading matches WHO reviewed: a brand-sponsored post shows
+ * "Brand feedback"; an ULTRA creator's own / community post shows "Ripple team
+ * feedback" (the VA reviewed it, not a brand) — kept in lockstep with the
+ * reviewer footnote.
+ */
+function reasonBlock(reason: string | null, hasBrand: boolean): string {
+  const heading = hasBrand ? "Brand feedback" : "Ripple team feedback";
   const inner = reason
     ? `<p style="margin:0;color:${EMAIL_BRAND.ink};font-size:14px;line-height:1.55;white-space:pre-wrap;">${esc(reason)}</p>`
     : `<p style="margin:0;color:${EMAIL_BRAND.faint};font-size:14px;line-height:1.55;font-style:italic;">No reason provided</p>`;
-  return `<div style="border-left:3px solid ${EMAIL_BRAND.danger};background:${EMAIL_BRAND.surface};padding:12px 16px;border-radius:0 8px 8px 0;margin:0 0 16px;"><p style="margin:0 0 6px;color:${EMAIL_BRAND.faint};font-size:12px;font-weight:600;letter-spacing:0.5px;text-transform:uppercase;">Brand feedback</p>${inner}</div>`;
+  return `<div style="border-left:3px solid ${EMAIL_BRAND.danger};background:${EMAIL_BRAND.surface};padding:12px 16px;border-radius:0 8px 8px 0;margin:0 0 16px;"><p style="margin:0 0 6px;color:${EMAIL_BRAND.faint};font-size:12px;font-weight:600;letter-spacing:0.5px;text-transform:uppercase;">${heading}</p>${inner}</div>`;
 }
 
 /**
@@ -133,7 +153,7 @@ export function buildApprovalDecisionEmail(
          <p style="color:${EMAIL_BRAND.body};margin:0 0 16px;line-height:1.55;font-size:15px;">${lead}</p>
          ${detailsBlock(content)}
          ${emailButton(esc(postUrl), "View post in RippleUGC")}
-         ${emailFootnote("You're receiving this because a brand reviewed a post you scheduled through RippleUGC.")}`,
+         ${emailFootnote(reviewerFootnote(content.hasBrand))}`,
         560,
       ),
     };
@@ -148,10 +168,10 @@ export function buildApprovalDecisionEmail(
       `${emailEyebrow("RippleUGC", EMAIL_BRAND.danger)}
        ${emailHeading("Your post needs changes")}
        <p style="color:${EMAIL_BRAND.body};margin:0 0 16px;line-height:1.55;font-size:15px;">${lead}</p>
-       ${reasonBlock(content.reason)}
+       ${reasonBlock(content.reason, content.hasBrand)}
        ${detailsBlock(content)}
        ${emailButton(esc(postUrl), "View feedback in RippleUGC")}
-       ${emailFootnote("You're receiving this because a brand reviewed a post you scheduled through RippleUGC.")}`,
+       ${emailFootnote(reviewerFootnote(content.hasBrand))}`,
       560,
     ),
   };
@@ -187,7 +207,15 @@ export async function sendApprovalDecisionEmail(
       id: true,
       description: true,
       user: { select: { email: true } },
-      campaign: { select: { name: true } },
+      // brandId + brand.orgType feed isBrandSponsoredCampaign so the reviewer
+      // footnote says "a brand" only for a genuine brand-sponsored post.
+      campaign: {
+        select: {
+          name: true,
+          brandId: true,
+          brand: { select: { orgType: true } },
+        },
+      },
       targets: {
         select: { connectedAccount: { select: { platform: true } } },
       },
@@ -218,6 +246,7 @@ export async function sendApprovalDecisionEmail(
     reason: params.decision === "REJECTED" ? (params.reason ?? null) : null,
     decidedByName: params.decidedByName ?? null,
     automatic: params.automatic ?? false,
+    hasBrand: isBrandSponsoredCampaign(post.campaign),
   });
 
   await enqueueEmail({

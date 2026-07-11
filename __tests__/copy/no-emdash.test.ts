@@ -123,6 +123,7 @@ describe("lib/email templates contain no em/en dashes", () => {
       reason: null,
       decidedByName: "Dana",
       automatic: false,
+      hasBrand: false,
     } as const;
 
     for (const content of [

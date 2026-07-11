@@ -22,10 +22,12 @@
  *     (= pure-scheduler slot), exactly two VaWarmupTask rows with exact
  *     [T-pre, T] / [T, T+post] windows, exactly one publish job enqueued with
  *     the versioned jobId, vaDecidedAt stamped, targets → SCHEDULED.
- *  B. NON-Ultra approval does NOT dispatch (legacy path): no warmup tasks, no
- *     vaDecidedAt, scheduledAt UNCHANGED — the discriminators that would flip if
- *     dispatch were wrongly invoked.  Same for an Ultra creator on a NON-brand
- *     (community) campaign.
+ *  B. Routing keys on the creator's PLAN, not the campaign's brand shape:
+ *     a NON-Ultra (MAX) approval does NOT dispatch (legacy path — no warmup
+ *     tasks, no vaDecidedAt, scheduledAt UNCHANGED), while an ULTRA creator on a
+ *     COMMUNITY (non-brand) campaign NOW DISPATCHES (warmup tasks minted,
+ *     vaDecidedAt stamped, scheduledAt snapped to a grid slot). The owner
+ *     product change: Ultra is Ripple's own creator offer, not a brand concept.
  *  C. Idempotent replay: a second approve is a no-op (no double-enqueue, no
  *     double-mint) and reports failure.
  *  D. Missing-VA misconfig: dispatch fails safe, post stays PENDING_APPROVAL,
@@ -338,6 +340,9 @@ function seedRoster() {
     archivedAt: null,
     brandId: "brand-1",
     brand: { orgType: "AGENCY" },
+    // The roster query now joins on the OWNER's plan (Ultra is Ripple's own
+    // creator offer — the brand shape no longer gates the grid).
+    user: { plan: "ULTRA" },
   });
 }
 
@@ -346,6 +351,7 @@ function seedHeldPost(
   opts: {
     user?: any;
     campaign?: any;
+    campaignId?: string;
     videoId?: string | null;
     scheduledAt?: Date;
     creativePhase?: string;
@@ -356,7 +362,7 @@ function seedHeldPost(
   store.posts.set(id, {
     id,
     userId: CREATOR,
-    campaignId: CAMPAIGN,
+    campaignId: opts.campaignId ?? CAMPAIGN,
     videoId: opts.videoId === undefined ? "vid-1" : opts.videoId,
     status: "PENDING_APPROVAL",
     scheduledAt,
@@ -483,9 +489,11 @@ describe("handleApprovalDecision — Ultra brand-sponsored APPROVED routes throu
   });
 });
 
-// ─── B. Non-Ultra / non-brand does NOT dispatch ─────────────────────────────────
-describe("handleApprovalDecision — non-Ultra / non-brand approvals bypass dispatch (legacy)", () => {
-  it("a MAX (non-Ultra) brand approval mints NO warmup tasks and keeps scheduledAt", async () => {
+// ─── B. Non-Ultra bypasses dispatch; Ultra (any campaign) dispatches ─────────────
+describe("handleApprovalDecision — routing keys on the creator's PLAN, not brand shape", () => {
+  it("a MAX (non-Ultra) brand approval mints NO warmup tasks and keeps scheduledAt (legacy)", async () => {
+    // REGRESSION (rewrite of the old wiring:479): a non-Ultra creator's brand
+    // post stays on the legacy path — Ultra is Ripple's own tier, not the brand's.
     seedRoster();
     const original = new Date(NOW.getTime() + 60 * MS_MIN);
     seedHeldPost("post-B", { user: MAX_USER, scheduledAt: original });
@@ -506,17 +514,71 @@ describe("handleApprovalDecision — non-Ultra / non-brand approvals bypass disp
     expect(queueAdd.mock.calls[0][1]).toEqual({ scheduledPostId: "post-B" });
   });
 
-  it("an ULTRA creator on a COMMUNITY (non-brand) campaign bypasses dispatch too", async () => {
-    seedRoster();
-    const original = new Date(NOW.getTime() + 60 * MS_MIN);
-    seedHeldPost("post-B2", { user: ULTRA_USER, campaign: COMMUNITY_CAMPAIGN, scheduledAt: original });
+  it("an ULTRA creator on a COMMUNITY (non-brand) campaign NOW DISPATCHES", async () => {
+    // DELIBERATE REWRITE of the old wiring:500 (which asserted BYPASS). OWNER
+    // PRODUCT CHANGE: the Ultra tier is Ripple's own creator offer, unrelated to
+    // brands — an Ultra creator's community/own post is scheduled + warmed by the
+    // VA grid exactly like a brand post. So the discriminators now flip TRUE:
+    // warmup tasks minted, vaDecidedAt stamped, scheduledAt replaced by a grid slot.
+    const COMM = "camp-comm";
+    store.vaAssignments.push({ creatorUserId: CREATOR, vaUserId: VA, vpnRegion: "us-west" });
+    store.vaProfiles.push({ vaUserId: VA, timezone: "UTC", workingHours: { start: "09:00", end: "17:00" } });
+    store.campaigns.push({
+      id: COMM, userId: CREATOR, dailyVideos: 3, postIntervalMin: 120,
+      archivedAt: null, brandId: "brand-comm", brand: { orgType: "COMMUNITY" },
+      user: { plan: "ULTRA" },
+    });
+    const seededAt = new Date(NOW.getTime() + 400 * MS_MIN); // 14:40Z — not a grid slot
+    seedHeldPost("post-B2", {
+      user: ULTRA_USER,
+      campaign: COMMUNITY_CAMPAIGN,
+      campaignId: COMM,
+      scheduledAt: seededAt,
+    });
 
     const res = await handleApprovalDecision("post-B2", null, "APPROVED", "brand-user", "Acme");
     expect(res.success).toBe(true);
+
     const row = store.posts.get("post-B2");
-    expect(store.warmupTasks).toHaveLength(0);
-    expect(row.vaDecidedAt).toBeNull();
-    expect(row.scheduledAt.getTime()).toBe(original.getTime());
+    expect(row.status).toBe("SCHEDULED");
+    // Dispatch WAS taken — the exact discriminators the old test asserted absent.
+    expect(store.warmupTasks).toHaveLength(2);
+    expect(row.vaDecidedAt).toBeInstanceOf(Date);
+    expect(row.vaDecidedAt.getTime()).toBe(NOW.getTime());
+    // Snapped onto the VA grid (NOT honored to the requested minute).
+    expect(row.scheduledAt.getTime()).not.toBe(seededAt.getTime());
+    expect(scheduleVaWarmupReminders).toHaveBeenCalledTimes(1);
+  });
+});
+
+// ─── B3. Webhook (Slack/Discord) approve routes on plan too ─────────────────────
+describe("handleApprovalDecision — a WEBHOOK approve dispatches a non-brand ULTRA post", () => {
+  it("SLACK approve of an ULTRA creator's community post reaches Ultra dispatch (test 15)", async () => {
+    // The webhook path is the SAME choke point as on-site — routing keys on the
+    // creator's plan, not the surface. An empty ApprovalRecord set means the
+    // message-edit tail no-ops, so this exercises the dispatch decision cleanly.
+    const COMM = "camp-comm-wh";
+    store.vaAssignments.push({ creatorUserId: CREATOR, vaUserId: VA, vpnRegion: "us-west" });
+    store.vaProfiles.push({ vaUserId: VA, timezone: "UTC", workingHours: { start: "09:00", end: "17:00" } });
+    store.campaigns.push({
+      id: COMM, userId: CREATOR, dailyVideos: 3, postIntervalMin: 120,
+      archivedAt: null, brandId: "brand-comm", brand: { orgType: "COMMUNITY" },
+      user: { plan: "ULTRA" },
+    });
+    seedHeldPost("post-wh", {
+      user: ULTRA_USER,
+      campaign: COMMUNITY_CAMPAIGN,
+      campaignId: COMM,
+      scheduledAt: new Date(NOW.getTime() + 400 * MS_MIN),
+    });
+
+    const res = await handleApprovalDecision("post-wh", "SLACK", "APPROVED", "va-user", "VA");
+    expect(res.success).toBe(true);
+
+    const row = store.posts.get("post-wh");
+    expect(row.status).toBe("SCHEDULED");
+    expect(store.warmupTasks).toHaveLength(2); // dispatch minted PRE/POST
+    expect(row.vaDecidedAt).toBeInstanceOf(Date);
   });
 });
 

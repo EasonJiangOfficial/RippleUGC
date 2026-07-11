@@ -21,7 +21,7 @@
 import { z } from "zod";
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
-import { COMMUNITY_ORG_TYPE } from "@/lib/community/constants";
+import { ULTRA_MANAGED_PLAN } from "@/lib/ultra/managed";
 import {
   instantToLocal,
   localMinToUtc,
@@ -206,8 +206,15 @@ export async function loadVaRosterCampaignSlots(
     where: {
       userId: { in: [...managedCreatorIds] },
       archivedAt: null,
-      brandId: { not: null },
-      brand: { orgType: { not: COMMUNITY_ORG_TYPE } },
+      // PRODUCT MODEL (owner): an ULTRA creator's posts are ALL VA-managed — the
+      // roster grid is built from every active campaign of the roster's ULTRA
+      // creators (own / community / brand alike). The old brand filter
+      // (`brandId != null` + non-COMMUNITY brand) is retired; we instead pin the
+      // OWNER's plan to ULTRA. Expressed as a DB join on `user.plan` — exact
+      // because ULTRA is never trial-derived (see lib/ultra/managed.ts). A
+      // non-ULTRA creator that happens to sit in the VA's roster contributes NO
+      // grid slots.
+      user: { plan: ULTRA_MANAGED_PLAN },
       dailyVideos: { gt: 0 },
     },
     select: {

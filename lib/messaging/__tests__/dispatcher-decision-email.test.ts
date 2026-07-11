@@ -295,7 +295,13 @@ describe("decision email — exactly once, correct content", () => {
     expect(input.subject).toBe("Your post needs changes");
     expect(input.messageKey).toMatch(/^approval-decision:post-e2:REJECTED:\d+$/);
     expect(input.html).toContain("https://app.rippleugc.test/posts/post-e2");
-    expect(input.html).toContain("Brand feedback");
+    // This fixture's campaign carries no brandId, so the post is NOT
+    // brand-sponsored: the reason block heading is the neutral "Ripple team
+    // feedback" (the VA/Ripple reviewed it), never "Brand feedback". Asserting
+    // the negative locks the hasBrand gate — a reverted gate would render the
+    // brand heading here and fail this test.
+    expect(input.html).toContain("Ripple team feedback");
+    expect(input.html).not.toContain("Brand feedback");
     // Reason present but HTML-escaped — never raw <script>.
     expect(input.html).not.toContain("<script>");
     expect(input.html).toContain("Needs &lt;script&gt;");
