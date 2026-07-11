@@ -86,6 +86,13 @@ export interface ViewerPlannerPost {
   readonly editNetMs?: number | null;
   readonly editBreakCount?: number | null;
   readonly openBreak?: { readonly id: string; readonly startedAt: string } | null;
+  // ─── Durable revision note (owner directive 2026-07-10) — MONEY-FREE ─────
+  // The most recent PostRevisionEvent.note for this post (any source), so a
+  // non-Ultra direct-assigned editor sees WHY a cut was sent back, mirroring
+  // EditTask.revisionNote for the Ultra shared pool. Attached per-post by the
+  // editor planner only (lib/editor/planner.ts), never by the pure
+  // projection — undefined on the VA / creator boards.
+  readonly latestRevisionNote?: string | null;
 }
 
 export interface ViewerPlanner {

@@ -61,18 +61,43 @@ export async function getEditorPlanner(
   const postIds = planner.posts.map((p) => p.id);
   if (postIds.length === 0) return planner;
 
-  const openBreaks = await prisma.editBreak.findMany({
-    where: { scheduledPostId: { in: postIds }, endedAt: null },
-    select: { id: true, scheduledPostId: true, startedAt: true },
-  });
-  if (openBreaks.length === 0) return planner;
+  // Durable revision note (owner directive 2026-07-10): the non-Ultra
+  // durability-gap fix — a direct-assigned editor (this restricted planner)
+  // has no EditTask.revisionNote (that's the Ultra shared-pool field, see
+  // components/editor/EditorQueueView.tsx). Thread the LATEST
+  // PostRevisionEvent note per visible post instead, from ANY source (VA
+  // brand decision or the creator's own self-revision).
+  const [openBreaks, revisionEvents] = await Promise.all([
+    prisma.editBreak.findMany({
+      where: { scheduledPostId: { in: postIds }, endedAt: null },
+      select: { id: true, scheduledPostId: true, startedAt: true },
+    }),
+    prisma.postRevisionEvent.findMany({
+      where: { scheduledPostId: { in: postIds } },
+      orderBy: { createdAt: "asc" },
+      select: { scheduledPostId: true, note: true },
+    }),
+  ]);
+  if (openBreaks.length === 0 && revisionEvents.length === 0) return planner;
 
   const openByPost = new Map(openBreaks.map((b) => [b.scheduledPostId, b]));
+  // Ascending order → the LAST write per post wins, so a later (even
+  // null-note) event correctly overrides an earlier one — "latest wins".
+  const latestNoteByPost = new Map<string, string | null>();
+  for (const ev of revisionEvents) {
+    latestNoteByPost.set(ev.scheduledPostId, ev.note);
+  }
+
   const posts = planner.posts.map((p) => {
     const ob = openByPost.get(p.id);
-    return ob
-      ? { ...p, openBreak: { id: ob.id, startedAt: ob.startedAt.toISOString() } }
-      : p;
+    const hasNote = latestNoteByPost.has(p.id);
+    return {
+      ...p,
+      ...(ob
+        ? { openBreak: { id: ob.id, startedAt: ob.startedAt.toISOString() } }
+        : {}),
+      ...(hasNote ? { latestRevisionNote: latestNoteByPost.get(p.id) } : {}),
+    };
   });
 
   return { ...planner, posts };

@@ -18,6 +18,9 @@ vi.mock("@/lib/storage", () => ({
 const mockPrisma = vi.hoisted(() => ({
   scheduledPost: { findMany: vi.fn() },
   editBreak: { findMany: vi.fn() },
+  // Durable revision note (owner directive 2026-07-10): the non-Ultra
+  // durability-gap fix.
+  postRevisionEvent: { findMany: vi.fn() },
 }));
 vi.mock("@/lib/prisma", () => ({ prisma: mockPrisma }));
 
@@ -62,6 +65,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   mockPrisma.scheduledPost.findMany.mockResolvedValue([dbRow()]);
   mockPrisma.editBreak.findMany.mockResolvedValue([]);
+  mockPrisma.postRevisionEvent.findMany.mockResolvedValue([]);
 });
 
 describe("getEditorPlanner", () => {
@@ -121,5 +125,50 @@ describe("getEditorPlanner", () => {
     const out = await getEditorPlanner(["creator-a"]);
     expect(out.posts[0].referenceVideoId).toBe("ref-1");
     expect(out.campaigns.map((c) => c.id)).toEqual(["camp-1"]);
+  });
+
+  // ── Durable revision note (owner directive 2026-07-10) — non-Ultra gap fix ──
+  describe("latestRevisionNote", () => {
+    it("leaves it undefined when the post has no revision events", async () => {
+      const out = await getEditorPlanner(["creator-a"]);
+      expect(out.posts[0].latestRevisionNote).toBeUndefined();
+    });
+
+    it("surfaces the single event's note", async () => {
+      mockPrisma.postRevisionEvent.findMany.mockResolvedValue([
+        { scheduledPostId: "post-1", note: "Tighten the hook" },
+      ]);
+      const out = await getEditorPlanner(["creator-a"]);
+      expect(out.posts[0].latestRevisionNote).toBe("Tighten the hook");
+    });
+
+    it("LATEST wins across multiple events (query orders ascending; last write in the map wins)", async () => {
+      mockPrisma.postRevisionEvent.findMany.mockResolvedValue([
+        { scheduledPostId: "post-1", note: "First note" },
+        { scheduledPostId: "post-1", note: "Second note" },
+        { scheduledPostId: "post-1", note: "Third (latest) note" },
+      ]);
+      const out = await getEditorPlanner(["creator-a"]);
+      expect(out.posts[0].latestRevisionNote).toBe("Third (latest) note");
+      // The query is ordered ascending so the LAST array element is the newest.
+      expect(mockPrisma.postRevisionEvent.findMany.mock.calls[0][0].orderBy).toEqual({
+        createdAt: "asc",
+      });
+    });
+
+    it("a later null-note event (e.g. a CREATOR self-revision) correctly OVERRIDES an earlier VA note", async () => {
+      mockPrisma.postRevisionEvent.findMany.mockResolvedValue([
+        { scheduledPostId: "post-1", note: "VA note from an earlier round" },
+        { scheduledPostId: "post-1", note: null },
+      ]);
+      const out = await getEditorPlanner(["creator-a"]);
+      expect(out.posts[0].latestRevisionNote).toBeNull();
+    });
+
+    it("only queries scheduledPostId IN the visible posts (IDOR-scoped, matches the openBreak query)", async () => {
+      await getEditorPlanner(["creator-a"]);
+      const arg = mockPrisma.postRevisionEvent.findMany.mock.calls[0][0];
+      expect(arg.where).toEqual({ scheduledPostId: { in: ["post-1"] } });
+    });
   });
 });
