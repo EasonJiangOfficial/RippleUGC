@@ -15,6 +15,7 @@ import { useCallback, useEffect, useState } from "react";
 import { Plus, X, UserPlus } from "lucide-react";
 import { GlassCard } from "@/components/ui/GlassCard";
 import { Spinner } from "@/components/ui/Spinner";
+import { VaShiftEditor } from "@/components/va/VaShiftEditor";
 
 interface Person {
   userId: string;
@@ -295,6 +296,13 @@ export function VaManager({
                     At the {data!.maxPerVa}-creator limit.
                   </p>
                 )}
+
+                {/* Per-VA shift editor — brand managers set their own VAs'
+                    working hours (Ultra/platform VAs never appear here). */}
+                <VaShiftEditor
+                  vaUserId={va.userId}
+                  vaLabel={va.name ?? va.email}
+                />
               </GlassCard>
             );
           })}
