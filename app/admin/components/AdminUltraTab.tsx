@@ -17,7 +17,6 @@ import { Badge } from "@/components/ui/Badge";
 import { AdminSectionHeader } from "./AdminSectionHeader";
 import { AdminUltraOpsPanel } from "./AdminUltraOpsPanel";
 import { AdminVaShiftCard } from "./AdminVaShiftCard";
-import { AdminInHouseStaffCard } from "./AdminInHouseStaffCard";
 import {
   readAdminApiResponse,
   describeAdminApiError,
@@ -499,14 +498,9 @@ export default function AdminUltraTab() {
         </div>
       </div>
 
-      {/* In-house staff (editors + VAs) — creating a VA here makes it selectable
-          in the VA assignments card below. */}
-      <AdminInHouseStaffCard
-        onStaffChange={() => {
-          void loadVaData();
-          void loadApplications();
-        }}
-      />
+      {/* In-house staff creation moved to the admin Manage tab (staff are minted
+          org-free under the Ripple platform org, then assigned to campaigns/
+          brands or to Ultra creators). See AdminManageTab. */}
 
       {/* VA assignments */}
       <div className="rounded-xl border border-themed bg-[var(--surface)] p-6 space-y-4">

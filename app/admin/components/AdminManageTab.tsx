@@ -6,6 +6,7 @@ import { COMMUNITY_ORG_TYPE } from "@/lib/community/constants";
 import { Users, Building2, Users2, Trash2, Loader2, LogIn, RotateCcw } from "lucide-react";
 import type { AdminStats } from "./AdminUI";
 import CreateOrgCard from "./CreateOrgCard";
+import { AdminInHouseStaffCard } from "./AdminInHouseStaffCard";
 import type { CreateOrgForm } from "./createOrgForm";
 
 // ─── Props ──────────────────────────────────────────────────────────────────
@@ -76,6 +77,12 @@ export default function AdminManageTab({
 
       {/* ── Create Community ──────────────────────────────────── */}
       <CreateOrgCard orgType={COMMUNITY_ORG_TYPE} onCreateBrand={onCreateBrand} onLoadStats={onLoadStats} />
+
+      {/* ── Create in-house staff (editors + VAs) ─────────────── */}
+      {/* Neutral, org-free creation: staff are minted under the Ripple platform
+          org and later assigned to campaigns/brands or to Ultra creators. Lives
+          here on Manage (not the Ultra tab) so staff creation is central. */}
+      <AdminInHouseStaffCard onStaffChange={onLoadStats} />
 
       {/* ── Brand / Community Lists ───────────────────────────── */}
       {stats && stats.brands.brandList.length > 0 && (() => {
