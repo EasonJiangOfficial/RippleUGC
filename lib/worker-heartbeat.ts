@@ -74,7 +74,18 @@ const STALE_THRESHOLDS: Record<ServiceName, number> = {
   // Creator trend alerts — runs daily at 05:30 UTC.
   "creator-trend-alerts":  25 * 60 * 60 * 1000,
   "editor-trend-alerts":  25 * 60 * 60 * 1000,
-  "va-trend-alerts":  25 * 60 * 60 * 1000,
+  // health-sweep finding 4: va-trend-alerts fires ONCE/24h (cron "0 6 * * *"),
+  // and unlike the other once-daily crons in this table this one is gated
+  // behind safeWithCronLock across 3 replicas racing the SAME tick — a 25h
+  // threshold left only a 1h margin over its exact 24h cadence, so ordinary
+  // node-cron drift / a replica restart right after a run / lock contention
+  // on a given day tripped a false CRITICAL "worker down" (measured oc 92)
+  // even though the process was fine and just ran a bit later that day.
+  // Widened to a 3h margin (still catches a genuine 1+ day outage promptly).
+  // Scoped to va-trend-alerts ONLY per the health-sweep finding — the other
+  // once-daily crons above share the same tight-margin shape and were NOT
+  // touched (out of this fix's scope; flagged as a follow-up concern).
+  "va-trend-alerts":  27 * 60 * 60 * 1000,
   // Weekly performance check-in emails — runs daily at 06:15 UTC.
   "creator-performance-emails": 25 * 60 * 60 * 1000,
   // Post view-milestone congrats emails — runs daily at 06:45 UTC.
@@ -89,6 +100,36 @@ const STALE_THRESHOLDS: Record<ServiceName, number> = {
   "stripe-connect-payouts": 2 * 60 * 60 * 1000,
   "referral-withdrawal-reconcile": 2 * 60 * 60 * 1000,
 };
+
+/**
+ * health-sweep finding 4 (idle-heartbeat false CRITICAL): `posting-bot`'s
+ * heartbeat used to be written ONLY from BullMQ `completed`/`failed`
+ * handlers — activity-only. A naturally quiet publish queue (zero due posts
+ * for hours) let the heartbeat go stale past its 6h threshold and fired a
+ * false CRITICAL "worker may be down" even though the process was healthy.
+ *
+ * The fix (wired in worker/index.ts's scheduled-overdue-recovery cron, which
+ * ticks every 60s regardless of whether any post is due) also writes an
+ * "alive" heartbeat from that MAIN LOOP tick. `shouldWriteIdleHeartbeat`
+ * throttles those writes to at most once per `IDLE_HEARTBEAT_INTERVAL_MS` —
+ * comfortably inside any service's staleness threshold (6h for posting-bot)
+ * — so a 60s-cadence loop doesn't hammer Redis on every tick.
+ *
+ * Pulled out as a pure, unit-testable helper because worker/index.ts itself
+ * can't be imported in tests (it has cron/BullMQ/Redis side effects at
+ * import time — see lib/posts/__tests__/recover-scheduled.test.ts's "worker
+ * too-early timing boundary" for the same constraint).
+ */
+export const IDLE_HEARTBEAT_INTERVAL_MS = 10 * 60 * 1000;
+
+/**
+ * True iff an idle main-loop tick at `now` should write an "alive" heartbeat,
+ * given `lastWriteAt` (the epoch ms of the last idle-heartbeat write, 0 if
+ * never written). PURE — no IO, no Date.now() call, so callers control time.
+ */
+export function shouldWriteIdleHeartbeat(lastWriteAt: number, now: number): boolean {
+  return now - lastWriteAt >= IDLE_HEARTBEAT_INTERVAL_MS;
+}
 
 let redisClient: IORedis | null = null;
 

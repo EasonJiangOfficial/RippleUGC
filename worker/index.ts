@@ -170,7 +170,7 @@ import cron from "node-cron";
 // every worker replica runs the same cron tick concurrently. `withCronLock`
 // ensures exactly one replica runs each tick across the whole deployment.
 import { withCronLock } from "@/lib/cron-lock";
-import { writeHeartbeat, writeWorkerStarted } from "@/lib/worker-heartbeat";
+import { writeHeartbeat, writeWorkerStarted, shouldWriteIdleHeartbeat } from "@/lib/worker-heartbeat";
 import type { ServiceName } from "@/lib/worker-heartbeat";
 import { runRefreshOrchestratorTick } from "./refresh-orchestrator-tick";
 import { evaluateAllCreatorTrends } from "./creator-trend-alerts";
@@ -1947,6 +1947,21 @@ if (!PUBLISH_WORKER_DISABLED) {
 // reEnqueueScheduledPublish CAS-swaps publishJobId, so any stale/in-flight job
 // for the same post no-ops its claim — re-enqueuing can't double-post. Runs on
 // the publish replica only (same gate as the stuck-PUBLISHING cron).
+// health-sweep finding 4 (idle-heartbeat false CRITICAL): the posting-bot
+// heartbeat was previously written ONLY from the BullMQ `completed`/`failed`
+// handlers above — activity-only. A naturally quiet publish queue (e.g.
+// 04:00–10:00Z with zero due posts) then let the heartbeat go stale past its
+// 6h threshold, firing a false CRITICAL "heartbeat stale — worker may be
+// down" plus a derived ANOMALY_OUTAGE, even though the process was healthy
+// and simply had nothing to publish. Fix: also write an "alive" heartbeat
+// from this cron's MAIN LOOP tick below (runs every 60s regardless of
+// whether any post is due — that's the "idle tick" this needs), throttled via
+// `shouldWriteIdleHeartbeat` (lib/worker-heartbeat.ts) so staleness now means
+// the PROCESS is gone, not that the queue was quiet. The per-job
+// completed/failed heartbeat writes above are UNCHANGED and still fire on
+// every publish.
+let lastIdleHeartbeatWriteAt = 0;
+
 if (!PUBLISH_WORKER_DISABLED) {
   // Boot sweep — heals rows already overdue from before this deploy (e.g. the
   // Drive rows re-slotted directly in the DB after #338).
@@ -1959,6 +1974,18 @@ if (!PUBLISH_WORKER_DISABLED) {
   cron.schedule("* * * * *", () => {
     void safeWithCronLock("scheduled-overdue-recovery", 5 * 60 * 1000, async () => {
       await recoverOverdueScheduledPosts();
+      // Idle-alive heartbeat — see the block comment above. Only the replica
+      // that wins the cron-lock writes it, mirroring how every other
+      // heartbeat in this file is a single fleet-wide signal, not per-replica.
+      const nowMs = Date.now();
+      if (shouldWriteIdleHeartbeat(lastIdleHeartbeatWriteAt, nowMs)) {
+        lastIdleHeartbeatWriteAt = nowMs;
+        await heartbeat(
+          "posting-bot",
+          "ok",
+          "Worker alive (idle main-loop tick — no publish activity required)",
+        );
+      }
     });
   });
   console.log("[scheduled-recovery] overdue-SCHEDULED recovery cron registered (every 60s)");

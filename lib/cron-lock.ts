@@ -125,6 +125,39 @@ function getLockClient(): IORedis {
 const KEY_PREFIX = "lock:cron:";
 
 /**
+ * "held by another replica — skipping" is EXPECTED, by-design noise with 3
+ * full-worker replicas (every replica's node-cron fires the same tick; only
+ * the lock winner runs `fn`) — measured at 1,610 of 3,006 worker log lines
+ * (health-sweep finding 5). Sampling it to at most once per lock `name` per
+ * hour still proves the lock is being contended/working without flooding
+ * stdout. Per-process, in-memory (not Redis-coordinated): each replica's own
+ * log volume is what this reduces, and replicas don't need to agree on when
+ * they last logged.
+ */
+const SKIP_LOG_SAMPLE_MS = 60 * 60 * 1000;
+const lastSkipLoggedAt = new Map<string, number>();
+
+/**
+ * True if this replica should emit the "held by another replica" log line
+ * for `name` right now — i.e. it never has, or the sample window elapsed
+ * since it last did. Side-effecting: records `now` as the new "last logged"
+ * time when it returns true.
+ */
+function shouldLogSkip(name: string, now: number): boolean {
+  const last = lastSkipLoggedAt.get(name);
+  if (last === undefined || now - last >= SKIP_LOG_SAMPLE_MS) {
+    lastSkipLoggedAt.set(name, now);
+    return true;
+  }
+  return false;
+}
+
+/** Test-only — reset the per-name skip-log sample state between test cases. */
+export function __resetCronLockSkipLogForTests(): void {
+  lastSkipLoggedAt.clear();
+}
+
+/**
  * Start a background heartbeat that periodically renews the lock TTL while
  * `fn` is still running. The renewal is token-checked (Lua RENEW_SCRIPT), so
  * if the lock expired and was re-acquired by another replica the heartbeat
@@ -224,8 +257,14 @@ export async function withCronLock<T>(
   }
 
   if (!acquired) {
-    // Another replica owns the lock for this window — skip silently.
-    console.log(`[cron-lock] "${name}" held by another replica — skipping`);
+    // Another replica owns the lock for this window — skip. Sampled to at
+    // most once per lock name per hour (see shouldLogSkip) — this is
+    // EXPECTED, by-design noise every tick with N>1 replicas, not an error.
+    if (shouldLogSkip(name, Date.now())) {
+      console.log(
+        `[cron-lock] "${name}" held by another replica — skipping (sampled at most 1/hr per lock)`,
+      );
+    }
     return { ran: false };
   }
 
