@@ -365,46 +365,52 @@ function sameUtcCalendarDay(a: Date, b: Date): boolean {
  * Format a pay-cycle window for display, entirely in UTC and independent of
  * the viewer's local timezone.
  *
- * periodStart/periodEnd are UTC-midnight ISO instants; periodEnd is an
- * EXCLUSIVE boundary (calculatePayCycleEntries filters `lt: periodEnd`), so
- * the last calendar day actually covered by the cycle is the UTC day BEFORE
- * periodEnd, not periodEnd's own calendar date. E.g. periodStart
- * 2026-06-30T00:00:00Z / periodEnd 2026-07-10T00:00:00Z displays as
- * "Jun 30 to Jul 9, 2026" — never "Jun 29 to Jul 9" (the local-tz bug this
- * replaces: date-fns `format(new Date(iso))` renders in the browser's local
- * timezone, so both UTC-midnight boundaries shifted back a day for any
- * viewer west of UTC) and never "Jun 30 to Jul 10" (treating the exclusive
- * boundary as if it were inclusive).
+ * periodStart/periodEnd are UTC-midnight ISO instants. This renders BOTH
+ * boundaries LITERALLY — periodStart's UTC calendar date to periodEnd's UTC
+ * calendar date — the same convention already used by the app's other two
+ * UTC-safe pay-cycle displays (`formatCycleRange` in
+ * app/brand/payments/page.tsx and `fmtCycleLabel` in
+ * app/brand/dashboard/BrandOverviewSection.tsx), and the convention that
+ * matches how a brand actually talks about a cycle's boundary dates (e.g. a
+ * DAYS_OF_MONTH cycle anchored on the 30th/10th reads "Jun 30 to Jul 10" —
+ * even though `calculatePayCycleEntries` treats periodEnd as an EXCLUSIVE
+ * upper bound internally, `lt: periodEnd`, for the payout math itself; that
+ * exclusivity is a payout-calculation detail, not part of the boundary-date
+ * display convention).
  *
- * A single UTC calendar day of coverage (periodEnd = periodStart + 1 day)
- * collapses to one date, e.g. "Jul 1, 2026", rather than "Jul 1 to Jul 1,
- * 2026".
+ * The ONLY defect this fixes is the local-timezone rendering bug: date-fns
+ * `format(new Date(iso))` (or any un-timezoned Date/Intl call) renders a
+ * UTC-midnight instant in the browser's LOCAL timezone, so a viewer west of
+ * UTC (e.g. PDT, UTC-7) saw both boundaries shifted back a calendar day —
+ * periodStart 2026-06-30T00:00:00Z / periodEnd 2026-07-10T00:00:00Z showed
+ * "Jun 29 to Jul 9" instead of the correct "Jun 30 to Jul 10". This helper
+ * reads only `getUTC*` fields — never the local-timezone `Date`
+ * constructor, `toLocaleDateString` without an explicit `timeZone`, or a
+ * locale-formatting library operating in local time — so the result is
+ * identical regardless of the viewer's (or test runner's) TZ, with no new
+ * dependency (no date-fns-tz needed).
+ *
+ * Degenerate case: if periodStart and periodEnd literally fall on the same
+ * UTC calendar day, the label collapses to one date, e.g. "Jul 1, 2026",
+ * rather than repeating it ("Jul 1 to Jul 1, 2026").
  *
  * A window that crosses a year boundary shows the year on BOTH ends, e.g.
- * "Dec 26, 2025 to Jan 5, 2026"; otherwise the year appears once, at the end.
- *
- * Implemented with plain `getUTC*` field extraction — never routes through
- * the local-timezone `Date` constructor, `toLocaleDateString` without an
- * explicit `timeZone`, or a locale-formatting library operating in local
- * time — so the result is identical regardless of the viewer's (or test
- * runner's) TZ, with no new dependency (no date-fns-tz needed).
+ * "Dec 26, 2025 to Jan 6, 2026"; otherwise the year appears once, at the end.
  */
 export function formatPayCycleWindow(
   periodStartIso: string,
   periodEndIso: string,
 ): string {
   const start = new Date(periodStartIso);
-  // periodEnd is exclusive; one millisecond before it lands on the last
-  // calendar day the cycle actually covers.
-  const lastDay = new Date(new Date(periodEndIso).getTime() - 1);
+  const end = new Date(periodEndIso);
 
-  if (sameUtcCalendarDay(start, lastDay)) {
-    return utcMonthDayYear(lastDay);
+  if (sameUtcCalendarDay(start, end)) {
+    return utcMonthDayYear(end);
   }
 
-  const sameYear = start.getUTCFullYear() === lastDay.getUTCFullYear();
+  const sameYear = start.getUTCFullYear() === end.getUTCFullYear();
   const startLabel = sameYear ? utcMonthDay(start) : utcMonthDayYear(start);
-  return `${startLabel} to ${utcMonthDayYear(lastDay)}`;
+  return `${startLabel} to ${utcMonthDayYear(end)}`;
 }
 
 export function nextAutoCycleWindow(params: {
