@@ -107,7 +107,7 @@ export function AdminRevisionStatsCard() {
     <div className="rounded-xl border border-themed bg-[var(--surface)] p-6 space-y-4">
       <AdminSectionHeader
         eyebrow="Ultra managed"
-        title="Revision <em>iterations</em>"
+        title={<>Revision <em>iterations</em></>}
         description="How many times a cut got sent back for changes — since counts here started tracking."
         icon={RotateCcw}
         accent="amber"
