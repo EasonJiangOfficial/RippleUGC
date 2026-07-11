@@ -195,6 +195,34 @@ export function resolveDriveImportSkipReason(
 }
 
 /**
+ * The RAW folder id to metadata-only-poll for a footage-ready signal — or `null`
+ * to skip this folder's RAW poll entirely.
+ *
+ * The RAW poll is ULTRA-ONLY (the owner's Ultra creators film → upload to their
+ * Drive RAW inbox; the poll surfaces that to editors). It is DELIBERATELY
+ * independent of the READY-import decision: even when READY import is paused
+ * (no readyFolderId configured), footage arriving in RAW must still ping editors.
+ * The ONE thing it will never do is confuse RAW with the READY or main folder —
+ * so it returns null when `rawFolderId` is null/blank OR aliases either of those
+ * (a mis-set config where all three point at one folder would otherwise re-signal
+ * on the very files the importer downloads). NEVER downloads/imports — this is a
+ * pure guard; the caller lists metadata only.
+ */
+export function resolveRawPollFolderId(
+  folder: DriveImportFolderConfig,
+  isUltra: boolean,
+): string | null {
+  if (!isUltra) return null;
+  const { folderId, rawFolderId, readyFolderId } = folder;
+  if (rawFolderId === null || isBlankFolderId(rawFolderId)) return null;
+  // Never poll a RAW id that is actually the main folder or the READY export
+  // folder — those are the importer's territory, not a raw-footage inbox.
+  if (rawFolderId === folderId) return null;
+  if (readyFolderId !== null && rawFolderId === readyFolderId) return null;
+  return rawFolderId;
+}
+
+/**
  * Human display label for a watch folder in logs/alerts. `folderName` is the
  * empty string on rows created at OAuth before a folder is picked, which
  * rendered as `[drive-watch] []`; fall back to the folderId so an operator can
