@@ -9,8 +9,9 @@
  * next auto window can only start AT OR AFTER captureTime — gapless and
  * overlap-free under the exclusive-upper-bound ([gte, lt)) contract.
  *
- * This is the exact Axle shape: DAYS_OF_MONTH [10, 20, 30] (10-day cycles), a
- * Jun30->Jul10 cycle extended by a capture at Jul 10 15:00.
+ * A representative 10-day-cadence brand: DAYS_OF_MONTH [10, 20, 30] (10-day
+ * cycles), a Jun30->Jul10 cycle extended by a capture at Jul 10 15:00. The
+ * cadence is illustrative — the invariant is brand-generic.
  */
 import { describe, it, expect } from "vitest";
 import { nextAutoCycleWindow } from "@/lib/pay-cycle-dates";
