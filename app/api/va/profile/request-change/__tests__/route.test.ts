@@ -103,6 +103,18 @@ describe("POST /api/va/profile/request-change — valid body", () => {
   });
 });
 
+describe("POST /api/va/profile/request-change — actor label never leaks the VA's email", () => {
+  it("falls to 'A VA' (never the email) when the VA has no name on file", async () => {
+    mockUserFindUnique.mockResolvedValue({ name: null, email: "val@x.com" });
+    const res = await POST(req(undefined));
+    expect(res.status).toBe(200);
+    expect(mockNotifyAdmins).toHaveBeenCalledTimes(1);
+    const arg = mockNotifyAdmins.mock.calls[0][0] as { body: string };
+    expect(arg.body).toBe("A VA requested a change to their shift.");
+    expect(arg.body).not.toContain("val@x.com");
+  });
+});
+
 describe("POST /api/va/profile/request-change — auth & rate limit gate", () => {
   it("returns the requireVa error and never reads a body or notifies", async () => {
     const { NextResponse } = await import("next/server");

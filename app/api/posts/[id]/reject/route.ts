@@ -82,7 +82,7 @@ export async function POST(
     null,
     "REJECTED",
     userId,
-    actor?.name ?? actor?.email ?? "Brand",
+    actor?.name ?? "Brand",
     undefined,
     { reason: reason ?? null },
   );

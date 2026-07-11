@@ -18,6 +18,7 @@ describe("BrandFeedbackCard", () => {
       <BrandFeedbackCard
         status="REJECTED"
         rejectionReason={"Too dark —\nplease re-shoot"}
+        isBrandSponsored={true}
       />,
     );
     expect(screen.getByTestId("brand-feedback-card")).toBeTruthy();
@@ -32,10 +33,10 @@ describe("BrandFeedbackCard", () => {
     expect(screen.getByText("No reason provided")).toBeTruthy();
   });
 
-  it("defaults to the 'Brand feedback' heading when isBrandSponsored is omitted (brand callers unchanged)", () => {
+  it("fails closed to the 'Ripple team feedback' heading when isBrandSponsored is omitted (never assumes brand)", () => {
     render(<BrandFeedbackCard status="REJECTED" rejectionReason="r" />);
-    expect(screen.getByText("Brand feedback")).toBeTruthy();
-    expect(screen.queryByText("Ripple team feedback")).toBeNull();
+    expect(screen.getByText("Ripple team feedback")).toBeTruthy();
+    expect(screen.queryByText("Brand feedback")).toBeNull();
   });
 
   it("shows 'Ripple team feedback' (never 'Brand feedback') for a NON-brand-sponsored post", () => {
