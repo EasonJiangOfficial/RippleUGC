@@ -201,6 +201,54 @@ describe("shared feedback channel — reasoned reject posts the community embed"
     expect(JSON.stringify(info)).not.toContain("creator@example.com");
   });
 
+  it("resolves isBrandSponsored=true for a genuine brand-sponsored campaign", async () => {
+    seedHeldPost("post-brand", {
+      campaign: {
+        name: "Summer Launch",
+        brandId: "brand-1",
+        brand: { orgType: "BRAND" },
+      },
+    });
+    seedDiscordIntegration();
+
+    await handleApprovalDecision(
+      "post-brand",
+      null,
+      "REJECTED",
+      "brand-1",
+      "Acme",
+      undefined,
+      { reason: "Fix the hook" },
+    );
+
+    const info = discordFeedbackSend.mock.calls[0][2] as { isBrandSponsored: boolean };
+    expect(info.isBrandSponsored).toBe(true);
+  });
+
+  it("resolves isBrandSponsored=false for a COMMUNITY campaign (Ripple-team feedback)", async () => {
+    seedHeldPost("post-comm", {
+      campaign: {
+        name: "Community Campaign",
+        brandId: "community-org",
+        brand: { orgType: "COMMUNITY" },
+      },
+    });
+    seedDiscordIntegration();
+
+    await handleApprovalDecision(
+      "post-comm",
+      null,
+      "REJECTED",
+      "brand-1",
+      "Acme",
+      undefined,
+      { reason: "Fix the hook" },
+    );
+
+    const info = discordFeedbackSend.mock.calls[0][2] as { isBrandSponsored: boolean };
+    expect(info.isBrandSponsored).toBe(false);
+  });
+
   it("sends via Slack for a SLACK row (Slack bot token)", async () => {
     seedHeldPost("post-2");
     store.integrations.push({

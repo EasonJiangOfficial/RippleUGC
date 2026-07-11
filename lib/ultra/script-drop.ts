@@ -8,7 +8,7 @@
  */
 import { ReferenceVideoType } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
-import { COMMUNITY_ORG_TYPE } from "@/lib/community/constants";
+import { ULTRA_MANAGED_PLAN } from "@/lib/ultra/managed";
 import {
   localDayWindowUtc,
   slotScheduledAtUtc,
@@ -450,7 +450,7 @@ export async function runUltraScriptDrop(
   const dayKey = utcDayKey(now);
 
   const ultraUsers = await prisma.user.findMany({
-    where: { plan: "ULTRA" },
+    where: { plan: ULTRA_MANAGED_PLAN },
     select: {
       id: true,
       email: true,
@@ -460,10 +460,12 @@ export async function runUltraScriptDrop(
           isMaster: false,
           archivedAt: null,
           dailyVideos: { gt: 0 },
-          OR: [
-            { brandId: null },
-            { brand: { orgType: { not: COMMUNITY_ORG_TYPE } } },
-          ],
+          // Eligibility keys on the creator's ULTRA plan (above), never the
+          // campaign's brand shape. The retired `OR: [{ brandId: null },
+          // { brand.orgType not COMMUNITY }]` predicate is GONE so an Ultra
+          // creator's OWN (brand-null) AND COMMUNITY campaigns drop scripts too,
+          // matching the debranded downstream seams (pool-mint, VA queue,
+          // dispatch). Only the non-brand campaign-eligibility guards remain.
         },
         select: {
           id: true,

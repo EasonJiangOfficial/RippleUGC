@@ -31,6 +31,16 @@ export interface BrandFeedbackCardProps {
   readonly rejectionReason: string | null;
   /** Latest decided ApprovalRecord (who/when), when available. */
   readonly decision?: BrandFeedbackDecision | null;
+  /**
+   * True only for a genuine brand-sponsored post. Drives the heading: a
+   * brand-sponsored post shows "Brand feedback"; an Ultra creator's own /
+   * community post was reviewed by the Ripple team (the VA), so it shows
+   * "Ripple team feedback". Fail-closed: defaults to false (Ripple team copy)
+   * when omitted/stale, matching isBrandSponsoredCampaign's fail-closed
+   * convention (lib/posts/warmup-gate.ts) — a missing flag must never imply
+   * an unverified brand relationship.
+   */
+  readonly isBrandSponsored?: boolean;
 }
 
 function safeDate(iso: string): string | null {
@@ -45,8 +55,11 @@ export function BrandFeedbackCard({
   status,
   rejectionReason,
   decision,
+  isBrandSponsored = false,
 }: BrandFeedbackCardProps) {
   if (status !== "REJECTED") return null;
+
+  const heading = isBrandSponsored ? "Brand feedback" : "Ripple team feedback";
 
   // Who/when only when the latest decision actually IS the rejection —
   // a stale APPROVED record from an earlier cycle must not be attributed.
@@ -68,7 +81,7 @@ export function BrandFeedbackCard({
     >
       <div className="flex items-center gap-2 mb-1.5">
         <XCircle className="w-4 h-4 text-red-400" />
-        <h3 className="text-sm font-semibold text-red-400">Brand feedback</h3>
+        <h3 className="text-sm font-semibold text-red-400">{heading}</h3>
       </div>
       {rejectionReason ? (
         <p className="text-sm text-red-300 leading-relaxed whitespace-pre-wrap break-words">

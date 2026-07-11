@@ -47,6 +47,7 @@ import {
   rescheduleManagedUltraPost,
 } from "@/lib/ultra/snap-schedule";
 import { postNeedsApproval } from "@/lib/approval/gate";
+import { isBrandSponsoredCampaign } from "@/lib/posts/warmup-gate";
 import { notifyApprovalRequest } from "@/lib/messaging";
 import {
   notifyEditorsRevisionRequested,
@@ -599,6 +600,11 @@ export async function GET(_req: NextRequest, { params }: Params) {
           cpmTiers: true,
           cpmMode: true,
           cpmMinViews: true,
+          // brandId + brand.orgType feed isBrandSponsoredCampaign so the
+          // creator's rejection-feedback card knows whether a brand reviewed it
+          // ("Brand feedback") or the Ripple team did ("Ripple team feedback").
+          brandId: true,
+          brand: { select: { orgType: true } },
         },
       },
       targets: {
@@ -758,11 +764,17 @@ export async function GET(_req: NextRequest, { params }: Params) {
     // relation array from the payload (`undefined` is stripped by JSON).
     approvalRecords: undefined,
     approvalDecision: post.approvalRecords[0] ?? null,
+    // True only for a genuine brand-sponsored post — the rejection-feedback card
+    // reads this to attribute feedback to the brand vs the Ripple team (VA).
+    isBrandSponsored: isBrandSponsoredCampaign(post.campaign),
     // post.campaign.paymentPerVideo is a Decimal money column — serialize
     // it so the client receives a plain number, not a quoted string (P1-8).
     campaign: post.campaign
       ? {
           ...post.campaign,
+          // The brand relation was selected only to compute isBrandSponsored
+          // above; drop it (and keep brandId) from the client payload.
+          brand: undefined,
           paymentPerVideo: toNumOrNull(post.campaign.paymentPerVideo),
           // cpmRate is the only other Decimal in the cpm field set — raw
           // Decimals stringify wrong in JSON (Bugbot).

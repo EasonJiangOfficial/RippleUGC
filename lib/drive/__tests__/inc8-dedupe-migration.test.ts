@@ -444,7 +444,7 @@ interface Store {
       brand: { name: string; orgType: string } | null;
     }
   >;
-  users: Record<string, { id: string; name: string | null }>;
+  users: Record<string, { id: string; name: string | null; plan?: string }>;
   accounts: Record<string, { platform: string; username: string | null }>;
 }
 
@@ -515,7 +515,10 @@ function freshStore(): Store {
         brand: { name: "Adidas", orgType: "BRAND" },
       },
     },
-    users: { [CREATOR]: { id: CREATOR, name: "Casey" } },
+    // CREATOR is an ULTRA creator — the debranded VA queue is fenced on
+    // `user: { plan: ULTRA }` (defense-in-depth), so a queued row's creator must
+    // be ULTRA to appear (a later downgrade would correctly hide it).
+    users: { [CREATOR]: { id: CREATOR, name: "Casey", plan: "ULTRA" } },
     accounts: {
       "acct-ig": { platform: "INSTAGRAM", username: "ig_user" },
       "acct-tt": { platform: "TIKTOK", username: "tt_user" },
@@ -595,6 +598,14 @@ function rowMatches(r: StoreRow, where: Record<string, unknown>): boolean {
           if (!campaign.brand) return false;
           if (campaign.brand.orgType === c.brand.orgType.not) return false;
         }
+        break;
+      }
+      case "user": {
+        // Debrand R4: the VA queue is fenced on the creator's plan
+        // (`user: { plan: ULTRA }`). Evaluate it against the joined user.
+        const c = cond as { plan?: string };
+        const u = store.users[r.userId];
+        if (c.plan !== undefined && (!u || u.plan !== c.plan)) return false;
         break;
       }
       default:

@@ -169,8 +169,17 @@ async function nudgeStaleClaimed(now: Date): Promise<number> {
  */
 async function alertStaleUnclaimed(now: Date): Promise<number> {
   const before = new Date(now.getTime() - UNCLAIMED_STALE_MS);
+  // brand-null (Ripple own-offer) Ultra tasks legitimately sit AVAILABLE for
+  // hours/days until the creator uploads to Drive READY — they're unclaimable
+  // via the in-app editor board by design (pool-queue/accept are brand-scoped),
+  // so counting them here would dilute the real unclaimed-pool signal. Excluded
+  // from this alert entirely (a separate own-content alert is a deferred item).
   const count = await prisma.editTask.count({
-    where: { status: "AVAILABLE", createdAt: { lt: before } },
+    where: {
+      status: "AVAILABLE",
+      createdAt: { lt: before },
+      brandId: { not: null },
+    },
   });
   if (count > 0) {
     await recordAlert({

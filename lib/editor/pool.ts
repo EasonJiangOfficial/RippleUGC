@@ -25,6 +25,8 @@ import { randomInt } from "crypto";
 import { createId } from "@paralleldrive/cuid2";
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
+import { EFFECTIVE_PLAN_SELECT } from "@/lib/plan";
+import { isUltraManagedCreator } from "@/lib/ultra/managed";
 
 export { submitEditTask } from "@/lib/editor/pool-submit";
 
@@ -154,13 +156,18 @@ export interface MintResult {
  * of the same row collides on the `scheduledPostId` unique index → P2002 → a
  * no-op (created:false). Never throws on the duplicate path.
  *
- * DE4 (fail-closed): the pool is ADDITIVELY org-scoped on `brandId` — an
- * AVAILABLE task with a NULL brandId is unacceptable (acceptEditTask filters on
- * brandId), invisible to the org pool read (pool-queue filters on brandId), YET
- * still counts toward the global stale-unclaimed admin alert forever. So a row
- * that resolves no brand is NEVER minted; the sweep caller already only feeds
- * branded rows (pool-mint.ts filters `campaign.brandId != null`), making this
- * currently-unreachable — but the export is public, so it fails closed here too.
+ * PRODUCT MODEL (owner): the Ultra tier is Ripple's own creator offer, unrelated
+ * to brands — an Ultra creator's OWN content has a brand-null campaign, and its
+ * cut must still flow to the VA queue. So the mint keys eligibility on the
+ * CREATOR'S PLAN (isUltraManagedCreator), NOT on the campaign's brand shape:
+ *   - Ultra-managed creator → mint even when brandId is null (own content) or
+ *     the brand is a COMMUNITY org (EditTask.brandId is nullable — the truthful
+ *     model, matching campaign.brandId null).
+ *   - NON-Ultra creator with a brand-null campaign → STILL fail-closed with
+ *     reason "no-brand" (the owner's explicit "thats separate"): a normal
+ *     brand-team edit task must never be an org-less phantom in the pool
+ *     (invisible to the brand pool read, unclaimable by a brand editor, yet
+ *     counting toward the global stale-unclaimed admin alert forever).
  */
 export async function mintEditTask(
   scheduledPostId: string,
@@ -173,13 +180,16 @@ export async function mintEditTask(
       campaignId: true,
       editRevisionCount: true,
       campaign: { select: { brandId: true } },
+      user: { select: EFFECTIVE_PLAN_SELECT },
     },
   });
   if (!post) return { created: false, editTaskId: null };
 
   const brandId = post.campaign?.brandId ?? null;
-  if (brandId === null) {
-    // Never mint an org-less task — it would be a permanent phantom in the pool.
+  if (brandId === null && !isUltraManagedCreator(post.user)) {
+    // Never mint an org-less task for a NON-Ultra (brand) creator — it would be
+    // a permanent phantom in the brand pool. Ultra-managed creators are exempt:
+    // their own content is legitimately brand-null and reaches the VA queue.
     return { created: false, editTaskId: null, reason: "no-brand" };
   }
 
@@ -218,7 +228,10 @@ type AcceptFailure = { ok: false; status: 404 | 409; message: string };
  *   (a) claim the task — `updateMany` guarded on (status=AVAILABLE,
  *       editorUserId=null, brandId=actingOrg): count 0 means the task was already
  *       claimed by another editor OR is out of the editor's org (IDOR) OR does
- *       not exist → 409/404.
+ *       not exist → 409/404. `brandId` is `string | null`: a brand-null Ultra
+ *       own-content task (minted only for an ULTRA-managed creator) is claimed by
+ *       passing `null`, which matches on `brandId IS NULL`; a branded task is
+ *       claimed with the editor's org id exactly as before.
  *   (b) enter the linked post into EDITING/IN_PROGRESS with the START stamps,
  *       guarded on editorState=NOT_STARTED AND a LIVE post status (not
  *       CANCELLED/FAILED/PUBLISHED/PARTIALLY_PUBLISHED). Ultra rows have no
@@ -234,7 +247,7 @@ type AcceptFailure = { ok: false; status: 404 | 409; message: string };
 export async function acceptEditTask(
   editTaskId: string,
   editorUserId: string,
-  brandId: string,
+  brandId: string | null,
 ): Promise<AcceptedTask | AcceptFailure> {
   const now = new Date();
   return prisma.$transaction<AcceptedTask | AcceptFailure>(async (tx) => {
@@ -390,8 +403,14 @@ export async function reopenEditTaskForRevision(
   // the revision INVISIBLY (the pool hides CLAIMED; the stale-nudge notifies the
   // departed editor). Verify the seat first; if gone, throw it back to the pool
   // (AVAILABLE) so any editor can pick up the revision. A null brandId can't be
-  // verified (and DE4 now blocks minting those) — treat it as before (stay
-  // CLAIMED) so legacy no-brand rows aren't silently orphaned.
+  // verified this way — as of #774, brand-null Ultra mints ARE allowed (for
+  // Ultra-managed creators posting their own/community content); those tasks
+  // are unclaimable via the in-app editor board (pool-queue/accept are
+  // brand-scoped) and drain only via the Drive READY import, so treat the seat
+  // as unverifiable and leave the task as-is (stay CLAIMED) rather than
+  // orphaning it. They're also excluded from the stale-unclaimed admin alert
+  // (lib/editor/stale-nudge.ts) since sitting AVAILABLE for hours/days is
+  // expected for these, not a signal of a stuck pool.
   if (wasClaimed && existing.editorUserId && existing.brandId) {
     const stillMember = await client.brandTeamMember.findFirst({
       where: {

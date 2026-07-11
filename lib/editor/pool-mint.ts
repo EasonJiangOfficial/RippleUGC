@@ -17,7 +17,7 @@
 import { prisma } from "@/lib/prisma";
 import { mintEditTask } from "@/lib/editor/pool";
 import { createNotification } from "@/lib/notification-service";
-import { COMMUNITY_ORG_TYPE } from "@/lib/community/constants";
+import { ULTRA_MANAGED_PLAN } from "@/lib/ultra/managed";
 
 /** Cap per sweep so a backlog can't build an unbounded mint batch. */
 const MAX_MINT = 200;
@@ -39,11 +39,12 @@ export async function mintPoolTasksForOpenUltraRows(): Promise<PoolMintSummary> 
       videoId: null,
       creativePhase: "NOT_STARTED",
       editTask: { is: null },
-      user: { plan: "ULTRA" },
-      campaign: {
-        brandId: { not: null },
-        brand: { orgType: { not: COMMUNITY_ORG_TYPE } },
-      },
+      // Eligibility keys on the CREATOR'S PLAN, never the campaign's brand shape
+      // (owner: Ultra is Ripple's own creator offer, unrelated to brands). The
+      // retired `campaign: { brandId not null, brand.orgType not COMMUNITY }`
+      // predicate is GONE so an Ultra creator's OWN (brand-null) and COMMUNITY
+      // rows are swept too — mintEditTask fail-closes only for NON-Ultra creators.
+      user: { plan: ULTRA_MANAGED_PLAN },
     },
     orderBy: { createdAt: "asc" },
     take: MAX_MINT,
@@ -62,6 +63,10 @@ export async function mintPoolTasksForOpenUltraRows(): Promise<PoolMintSummary> 
     minted += 1;
     const brandId = row.campaign?.brandId ?? null;
     if (brandId) {
+      // Brand / community rows notify that org's pool editors. A brand-null
+      // Ultra OWN-content row has no brand team to notify — the task is still
+      // minted (it reaches the VA queue via the Drive READY import, which sets
+      // PENDING_APPROVAL independently of the in-app pool read).
       await notifyPoolEditors(brandId, row.id, row.description || row.script || "");
     }
   }

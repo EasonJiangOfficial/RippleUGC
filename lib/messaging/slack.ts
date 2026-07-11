@@ -17,6 +17,7 @@
  */
 import { createHmac, timingSafeEqual } from "crypto";
 import type { ApprovalPostInfo, SharedFeedbackInfo } from "./discord";
+import { sharedFeedbackTitle } from "./discord";
 import { slackApiRequest } from "./http";
 import {
   buildSlackRejectModalMetadata,
@@ -229,12 +230,13 @@ export async function sendFeedbackMessage(
     .split("\n")
     .map((line) => `> ${line}`)
     .join("\n");
+  const title = sharedFeedbackTitle(info.isBrandSponsored);
   const blocks = [
     {
       type: "section",
       text: {
         type: "mrkdwn",
-        text: clamp(`*Brand feedback on a recent submission*\n${quoted}`, 3000),
+        text: clamp(`*${title}*\n${quoted}`, 3000),
       },
     },
     {
@@ -280,7 +282,7 @@ export async function sendFeedbackMessage(
       headers: { ...botAuth(botToken), "Content-Type": "application/json; charset=utf-8" },
       body: JSON.stringify({
         channel: channelId,
-        text: "Brand feedback on a recent submission",
+        text: title,
         blocks,
       }),
     },

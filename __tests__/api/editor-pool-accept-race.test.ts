@@ -476,6 +476,63 @@ describe("acceptEditTask — S11 atomic post validation + cancel-void", () => {
   });
 });
 
+// ── Debrand: a brand-null Ultra OWN-content task is claimable (brandId null) ──
+// mintEditTask only mints a brandId-null task for an ULTRA-managed creator, so a
+// null claim inherently targets an Ultra own-content task. The claim guard was
+// widened from `brandId: string` to `string | null`; passing null matches on
+// `brandId IS NULL` and the compare-and-set winner-take-all is preserved.
+describe("acceptEditTask — brand-null Ultra task (debrand)", () => {
+  it("claims a brandId-null task when the editor passes null → CLAIMED, post entered", async () => {
+    seedTask({ brandId: null });
+    seedPost();
+
+    const res = await acceptEditTask("task-1", "editor-1", null);
+
+    expect(res).toEqual({
+      ok: true,
+      scheduledPostId: "post-1",
+      creatorUserId: "creator-1",
+    });
+    const task = getTask();
+    expect(task.status).toBe("CLAIMED");
+    expect(task.editorUserId).toBe("editor-1");
+    expect(getPost().editorState).toBe("IN_PROGRESS");
+  });
+
+  it("two editors racing the SAME brand-null task → exactly ONE wins, the other 409", async () => {
+    seedTask({ brandId: null });
+    seedPost();
+
+    const [r1, r2] = await Promise.all([
+      acceptEditTask("task-1", "editor-1", null),
+      acceptEditTask("task-1", "editor-2", null),
+    ]);
+
+    expect([r1, r2].filter((r) => r.ok === true)).toHaveLength(1);
+    const loss = [r1, r2].find((r) => r.ok === false) as { ok: false; status: number };
+    expect(loss.status).toBe(409); // existed (IS NULL matched) → already-claimed, not 404
+    const task = getTask();
+    expect(task.status).toBe("CLAIMED");
+    expect(["editor-1", "editor-2"]).toContain(task.editorUserId);
+  });
+
+  it("still refuses a cross-editor re-claim of an already-CLAIMED brand-null task → 409, no steal", async () => {
+    seedTask({
+      brandId: null,
+      status: "CLAIMED",
+      editorUserId: "editor-1",
+      claimedAt: new Date("2026-01-01T00:00:00Z"),
+    });
+    seedPost({ editorState: "IN_PROGRESS", editedByUserId: "editor-1" });
+
+    const res = await acceptEditTask("task-1", "editor-2", null);
+
+    expect(res.ok).toBe(false);
+    expect((res as { status: number }).status).toBe(409);
+    expect(getTask().editorUserId).toBe("editor-1"); // not stolen
+  });
+});
+
 // ── A6: creator-cancel voids the pool task ──────────────────────────────────
 describe("voidPoolTaskForCancelledPost — A6 creator-cancel hook", () => {
   it("voids an AVAILABLE task for the post (leaves the pool)", async () => {

@@ -24,6 +24,9 @@ const notifySpy = vi.hoisted(() => vi.fn((..._a: any[]) => {}));
 const rejReasonUpdate = vi.hoisted(() => vi.fn((..._a: any[]) => {}));
 
 const store = vi.hoisted(() => ({ posts: new Map<string, any>() }));
+const actorUser = vi.hoisted(() => ({
+  value: { name: "Brand", email: "b@x.com" } as { name: string | null; email: string | null },
+}));
 
 vi.mock("@/lib/brand-auth", () => ({
   requireBrandSession: vi.fn(async () => {
@@ -56,7 +59,7 @@ vi.mock("@/lib/prisma", () => ({
       }),
     },
     user: {
-      findUnique: vi.fn(async () => ({ name: "Brand", email: "b@x.com" })),
+      findUnique: vi.fn(async () => actorUser.value),
     },
   },
 }));
@@ -101,6 +104,7 @@ beforeEach(() => {
   decisionSpy.mockClear();
   notifySpy.mockClear();
   rejReasonUpdate.mockClear();
+  actorUser.value = { name: "Brand", email: "b@x.com" };
 });
 
 describe("approve — happy path", () => {
@@ -144,6 +148,42 @@ describe("approve/reject — INT-13 IDOR guard", () => {
     const res = await approve(req(), ctx("p4"));
     expect(res.status).toBe(404);
     expect(decisionSpy).not.toHaveBeenCalled();
+  });
+});
+
+describe("approve/reject — actor label never leaks the actor's email", () => {
+  it("approve: a nameless actor decides as 'Brand', never the actor's email", async () => {
+    actorUser.value = { name: null, email: "b@x.com" };
+    store.posts.set("p1b", heldPost("p1b", "brand-1"));
+    const res = await approve(req(), ctx("p1b"));
+    expect(res.status).toBe(200);
+    expect(decisionSpy).toHaveBeenCalledWith(
+      "p1b",
+      null,
+      "APPROVED",
+      "brand-1",
+      "Brand",
+    );
+    const actorArg = decisionSpy.mock.calls[0][4];
+    expect(actorArg).not.toContain("b@x.com");
+  });
+
+  it("reject: a nameless actor decides as 'Brand', never the actor's email", async () => {
+    actorUser.value = { name: null, email: "b@x.com" };
+    store.posts.set("p3b", heldPost("p3b", "brand-1"));
+    const res = await reject(req({ reason: "no" }), ctx("p3b"));
+    expect(res.status).toBe(200);
+    expect(decisionSpy).toHaveBeenCalledWith(
+      "p3b",
+      null,
+      "REJECTED",
+      "brand-1",
+      "Brand",
+      undefined,
+      { reason: "no" },
+    );
+    const actorArg = decisionSpy.mock.calls[0][4];
+    expect(actorArg).not.toContain("b@x.com");
   });
 });
 

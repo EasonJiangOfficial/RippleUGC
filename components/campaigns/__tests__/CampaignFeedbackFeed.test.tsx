@@ -119,6 +119,46 @@ describe("CampaignFeedbackFeed", () => {
     expect(screen.queryAllByTestId("campaign-feedback-card")).toHaveLength(0);
   });
 
+  it("shows 'Ripple team feedback' (not 'Brand feedback') for a NON-brand-sponsored campaign", async () => {
+    // A community / own Ultra campaign: the VA (Ripple team) reviewed it, not a brand.
+    fetchMock.mockResolvedValue(
+      jsonRes({ ...TWO_ITEMS, isBrandSponsored: false }),
+    );
+    render(<CampaignFeedbackFeed campaignId="camp-1" />);
+
+    await waitFor(() =>
+      expect(screen.getByText("Ripple team feedback")).toBeInTheDocument(),
+    );
+    expect(screen.queryByText("Brand feedback")).not.toBeInTheDocument();
+    // The reason still renders — only the attribution copy changed.
+    expect(
+      screen.getByText("Hook is too slow. Cut the first 3 seconds."),
+    ).toBeInTheDocument();
+  });
+
+  it("brand-sponsored campaign (isBrandSponsored true) keeps 'Brand feedback'", async () => {
+    fetchMock.mockResolvedValue(
+      jsonRes({ ...TWO_ITEMS, isBrandSponsored: true }),
+    );
+    render(<CampaignFeedbackFeed campaignId="camp-1" />);
+
+    await waitFor(() =>
+      expect(screen.getByText("Brand feedback")).toBeInTheDocument(),
+    );
+    expect(screen.queryByText("Ripple team feedback")).not.toBeInTheDocument();
+  });
+
+  it("empty state uses Ripple copy for a non-brand-sponsored campaign", async () => {
+    fetchMock.mockResolvedValue(jsonRes({ items: [], isBrandSponsored: false }));
+    render(<CampaignFeedbackFeed campaignId="camp-1" />);
+
+    await waitFor(() =>
+      expect(screen.getByTestId("campaign-feedback-empty")).toBeInTheDocument(),
+    );
+    expect(screen.getByText(/no feedback yet/i)).toBeInTheDocument();
+    expect(screen.queryByText(/no brand feedback yet/i)).not.toBeInTheDocument();
+  });
+
   it("renders NOTHING when the API refuses (non-member 403)", async () => {
     fetchMock.mockResolvedValue(jsonRes({ error: "Forbidden" }, false, 403));
     const { container } = render(<CampaignFeedbackFeed campaignId="camp-1" />);

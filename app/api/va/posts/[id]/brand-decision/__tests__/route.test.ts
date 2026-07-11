@@ -334,7 +334,10 @@ describe("brand-decision — APPROVED", () => {
     expect(updateManyCallWith("vaDecidedAt")).toBeFalsy();
   });
 
-  it("resolves the VA display name, falling back to email when name is null", async () => {
+  // R7 (privacy): decidedByName is rendered to the CREATOR ("approved by …" in
+  // the decision email / Slack / Discord). A nameless VA must NEVER leak their
+  // raw email — the route falls through to the neutral "VA" label instead.
+  it("a nameless VA falls back to 'VA' and NEVER leaks their email (R7)", async () => {
     mockPrisma.user.findUnique.mockResolvedValue({ name: null, email: "val@org.com" });
 
     await call(POST_ID, { action: "APPROVED" });
@@ -344,7 +347,24 @@ describe("brand-decision — APPROVED", () => {
       null,
       "APPROVED",
       "va1",
-      "val@org.com",
+      "VA",
+    );
+    // The email must appear in NONE of the delegation arguments.
+    const args = mockHandleApprovalDecision.mock.calls[0];
+    expect(JSON.stringify(args)).not.toContain("val@org.com");
+  });
+
+  it("uses the VA's display NAME when present (unchanged)", async () => {
+    mockPrisma.user.findUnique.mockResolvedValue({ name: "Val the VA", email: "val@org.com" });
+
+    await call(POST_ID, { action: "APPROVED" });
+
+    expect(mockHandleApprovalDecision).toHaveBeenCalledWith(
+      POST_ID,
+      null,
+      "APPROVED",
+      "va1",
+      "Val the VA",
     );
   });
 
