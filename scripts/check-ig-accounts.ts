@@ -3,7 +3,8 @@
  * (POST_FOR_ME = posting only; direct META = insights-capable).
  */
 import { PrismaClient } from "@prisma/client";
-const prisma = new PrismaClient();
+import { boundedDatasourcesFromEnv } from "@/lib/prisma-pool-bound";
+const prisma = new PrismaClient(boundedDatasourcesFromEnv());
 async function main(): Promise<void> {
   const email = process.env.EMAIL ?? "easonjiangabc@gmail.com";
   const user = await prisma.user.findUnique({
