@@ -370,6 +370,22 @@ export async function reconcilePfmAccounts(args: {
         ...(canAttach && attachCampaignId && existing?.campaignId == null
           ? { campaignId: attachCampaignId }
           : {}),
+        // Clear needsReauthAt (health-sweep #40) ONLY when this row's
+        // platform is the one the user just ACTUALLY connected
+        // (connectedPlatform != null && platform === connectedPlatform) —
+        // mirroring canAttach/isJustConnected above. This function is ALSO
+        // called for a fully PASSIVE reconcile with connectedPlatform: null
+        // (app/accounts/page.tsx fires POST /api/accounts/sync-from-pfm with
+        // no platform param on EVERY page mount — see its useEffect comment).
+        // PFM's /social-accounts list can still report an account
+        // "status: connected" even though its underlying platform refresh
+        // token is the exact thing that died — that's the whole bug this
+        // column exists to catch. Clearing unconditionally here would let a
+        // user silently lose the reconnect flag just by loading the page,
+        // with no re-auth having happened at all.
+        ...(connectedPlatform != null && platform === connectedPlatform
+          ? { needsReauthAt: null }
+          : {}),
       },
     });
 

@@ -111,6 +111,95 @@ describe("reconcilePfmAccounts", () => {
   });
 });
 
+describe("reconcilePfmAccounts — needsReauthAt clearing (health-sweep #40)", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    process.env = { ...ORIGINAL_ENV, POST_FOR_ME_API_KEY: "pfm_test" };
+  });
+
+  afterEach(() => {
+    process.env = ORIGINAL_ENV;
+  });
+
+  function mockSingleTikTokAccount() {
+    mockAxiosGet.mockResolvedValueOnce({
+      data: {
+        data: [
+          {
+            id: "sa_tt",
+            platform: "tiktok",
+            username: "creator",
+            user_id: "tt-1",
+            status: "connected",
+          },
+        ],
+      },
+    });
+    // Existing, previously-flagged row.
+    mockFindUnique.mockResolvedValue({
+      id: "local-tt",
+      username: "creator",
+      campaignId: null,
+      needsReauthAt: new Date("2026-07-01T00:00:00Z"),
+    });
+    mockFindFirst.mockResolvedValue(null);
+    mockUpsert.mockImplementation(async (args) => ({
+      id: "local-tt",
+      platform: args.create.platform,
+      username: args.create.username,
+    }));
+    mockUpdateMany.mockResolvedValue({ count: 0 });
+  }
+
+  it("clears needsReauthAt when the reconcile is for the platform actually just connected", async () => {
+    mockSingleTikTokAccount();
+    const { reconcilePfmAccounts } = await import("../pfm-reconcile");
+
+    await reconcilePfmAccounts({
+      userId: "user-1",
+      attachCampaignId: null,
+      connectedPlatform: "TIKTOK",
+    });
+
+    expect(mockUpsert.mock.calls[0][0].update).toMatchObject({
+      needsReauthAt: null,
+    });
+  });
+
+  it("does NOT clear needsReauthAt on a passive reconcile (connectedPlatform: null) — merely loading /accounts must not silently un-flag a still-broken account", async () => {
+    mockSingleTikTokAccount();
+    const { reconcilePfmAccounts } = await import("../pfm-reconcile");
+
+    await reconcilePfmAccounts({
+      userId: "user-1",
+      attachCampaignId: null,
+      connectedPlatform: null,
+    });
+
+    expect(mockUpsert.mock.calls[0][0].update).not.toHaveProperty(
+      "needsReauthAt",
+    );
+  });
+
+  it("does NOT clear needsReauthAt for a DIFFERENT platform than the one just connected", async () => {
+    mockSingleTikTokAccount();
+    const { reconcilePfmAccounts } = await import("../pfm-reconcile");
+
+    // User just connected INSTAGRAM; this pass also reconciles the
+    // already-linked TikTok row returned by PFM's account list — that
+    // TikTok row must not get swept up in the clear.
+    await reconcilePfmAccounts({
+      userId: "user-1",
+      attachCampaignId: null,
+      connectedPlatform: "INSTAGRAM",
+    });
+
+    expect(mockUpsert.mock.calls[0][0].update).not.toHaveProperty(
+      "needsReauthAt",
+    );
+  });
+});
+
 describe("PFM TikTok profile normalization", () => {
   it("uses handle-shaped TikTok metadata and stores display_name separately", async () => {
     const {

@@ -107,6 +107,32 @@ vi.mock("@/lib/prisma", () => {
         const account = mocks.store.accounts.find((a) => a.id === where.id);
         return account ? { accessToken: account.accessToken } : null;
       },
+      // Backs lib/posts/needs-reauth.ts (stampNeedsReauthIfHardFailure /
+      // clearNeedsReauth), which applyBatchResult calls on every per-target
+      // success/failure. Mirrors postTarget.updateMany's where-matching so
+      // the null-guard idempotency (needsReauthAt: null in the WHERE) is
+      // exercised the same way it is in production.
+      updateMany: async ({ where, data }: any) => {
+        const matched = mocks.store.accounts.filter((account) => {
+          if (where.id !== undefined && account.id !== where.id) return false;
+          if ("needsReauthAt" in where) {
+            const cond = where.needsReauthAt;
+            if (cond === null && account.needsReauthAt != null) return false;
+            if (
+              cond &&
+              typeof cond === "object" &&
+              "not" in cond &&
+              cond.not === null &&
+              account.needsReauthAt == null
+            ) {
+              return false;
+            }
+          }
+          return true;
+        });
+        for (const account of matched) Object.assign(account, data);
+        return { count: matched.length };
+      },
     },
     $transaction: async (fn: (tx: unknown) => Promise<unknown>) => fn(prisma),
   };
@@ -153,6 +179,7 @@ function makeAccount(overrides: Partial<ConnectedAccount> = {}): ConnectedAccoun
     proxyUrl: null,
     fingerprintSeed: null,
     disconnectedAt: null,
+    needsReauthAt: null,
     createdAt: new Date("2026-06-25T12:00:00Z"),
     updatedAt: new Date("2026-06-25T12:00:00Z"),
     ...overrides,
@@ -364,6 +391,121 @@ describe("publishBatchForPost", () => {
     });
     expect(mocks.trackPublishedPost).toHaveBeenCalledTimes(1);
     expect(mocks.scheduleCapRetryIfEligible).not.toHaveBeenCalled();
+  });
+
+  describe("needsReauthAt stamping/clearing (health-sweep #40)", () => {
+    it("stamps needsReauthAt on the account whose demuxed result is a hard-credential failure", async () => {
+      const { accounts, targets } = setupTargets(["TIKTOK"]);
+      mockBatchResponse(
+        new Map<string, DemuxedBatchResult>([
+          ["sa_tiktok", { success: false, error: "Refresh token is invalid or expired" }],
+        ]),
+      );
+
+      await publishBatchForPost({
+        post: basePost,
+        targets,
+        videoUrl: "https://cdn.example.com/video.mp4",
+        finalCaption: "caption",
+        postDescription: "caption",
+        postHashtags: null,
+        campaignDefaultHashtags: null,
+        log: logFn(),
+      });
+
+      expect(accounts[0].needsReauthAt).toBeInstanceOf(Date);
+    });
+
+    it("does NOT stamp needsReauthAt for a transient (5xx/429-shaped) demuxed failure", async () => {
+      const { accounts, targets } = setupTargets(["INSTAGRAM"]);
+      mockBatchResponse(
+        new Map<string, DemuxedBatchResult>([
+          ["sa_instagram", { success: false, error: "HTTP 503 Service Unavailable" }],
+        ]),
+      );
+
+      await publishBatchForPost({
+        post: basePost,
+        targets,
+        videoUrl: "https://cdn.example.com/video.mp4",
+        finalCaption: "caption",
+        postDescription: "caption",
+        postHashtags: null,
+        campaignDefaultHashtags: null,
+        log: logFn(),
+      });
+
+      expect(accounts[0].needsReauthAt).toBeNull();
+    });
+
+    it("does NOT stamp needsReauthAt for a media-processing demuxed failure", async () => {
+      const { accounts, targets } = setupTargets(["YOUTUBE"]);
+      mockBatchResponse(
+        new Map<string, DemuxedBatchResult>([
+          ["sa_youtube", { success: false, error: "Video processing failed: unsupported codec" }],
+        ]),
+      );
+
+      await publishBatchForPost({
+        post: basePost,
+        targets,
+        videoUrl: "https://cdn.example.com/video.mp4",
+        finalCaption: "caption",
+        postDescription: "caption",
+        postHashtags: null,
+        campaignDefaultHashtags: null,
+        log: logFn(),
+      });
+
+      expect(accounts[0].needsReauthAt).toBeNull();
+    });
+
+    it("clears a previously-flagged account's needsReauthAt when its batched publish succeeds", async () => {
+      const { accounts, targets } = setupTargets(["TIKTOK"]);
+      accounts[0].needsReauthAt = new Date("2026-07-01T00:00:00Z");
+      mockBatchResponse(
+        new Map<string, DemuxedBatchResult>([
+          ["sa_tiktok", { success: true, platformPostId: "tt_ok" }],
+        ]),
+      );
+
+      await publishBatchForPost({
+        post: basePost,
+        targets,
+        videoUrl: "https://cdn.example.com/video.mp4",
+        finalCaption: "caption",
+        postDescription: "caption",
+        postHashtags: null,
+        campaignDefaultHashtags: null,
+        log: logFn(),
+      });
+
+      expect(accounts[0].needsReauthAt).toBeNull();
+    });
+
+    it("does NOT re-stamp (overwrite) an already-flagged account's needsReauthAt on a second hard failure", async () => {
+      const { accounts, targets } = setupTargets(["TIKTOK"]);
+      const original = new Date("2026-07-01T00:00:00Z");
+      accounts[0].needsReauthAt = original;
+      mockBatchResponse(
+        new Map<string, DemuxedBatchResult>([
+          ["sa_tiktok", { success: false, error: "Refresh token is invalid or expired" }],
+        ]),
+      );
+
+      await publishBatchForPost({
+        post: basePost,
+        targets,
+        videoUrl: "https://cdn.example.com/video.mp4",
+        finalCaption: "caption",
+        postDescription: "caption",
+        postHashtags: null,
+        campaignDefaultHashtags: null,
+        log: logFn(),
+      });
+
+      expect(accounts[0].needsReauthAt).toBe(original);
+    });
   });
 
   it("skips a claim-lost target and batches the remaining claimed target", async () => {
