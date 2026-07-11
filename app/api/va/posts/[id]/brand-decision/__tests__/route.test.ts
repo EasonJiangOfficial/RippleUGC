@@ -36,6 +36,9 @@ const mockPrisma = vi.hoisted(() => ({
   // makes the re-open a no-op (non-Ultra post has no pool task) so it commits.
   editTask: { findUnique: vi.fn(), update: vi.fn() },
   brandTeamMember: { findFirst: vi.fn() },
+  // Durable "iterations per brand" ledger (owner directive 2026-07-10): the
+  // revision tx also writes a PostRevisionEvent row (source VA_BRAND).
+  postRevisionEvent: { create: vi.fn() },
   $transaction: vi.fn(),
 }));
 vi.mock("@/lib/prisma", () => ({ prisma: mockPrisma }));
@@ -103,6 +106,9 @@ function heldPost(overrides: Record<string, unknown> = {}) {
     // Non-Ultra by default (manually-created / non-script). Ultra tests override
     // with a Date to exercise the scoped revision video-clear (Fix #2).
     ultraScriptDroppedAt: null,
+    // Denormalized at load time by loadScopedApprovalPost's `campaign.brandId`
+    // select (owner directive 2026-07-10 — revision iterations per brand).
+    campaign: { brandId: "brand-1" },
     ...overrides,
   };
 }
@@ -133,6 +139,7 @@ beforeEach(() => {
   mockPrisma.editTask.findUnique.mockResolvedValue(null);
   mockPrisma.editTask.update.mockResolvedValue({});
   mockPrisma.brandTeamMember.findFirst.mockResolvedValue(null);
+  mockPrisma.postRevisionEvent.create.mockResolvedValue({});
   mockPrisma.$transaction.mockImplementation(
     async (fn: (tx: typeof mockPrisma) => unknown) => fn(mockPrisma),
   );
@@ -528,6 +535,66 @@ describe("brand-decision — NEEDS_CHANGES routes to the editor, never schedules
     // The footage reset (back to the editor) still happens.
     expect(patch.data).toMatchObject({ creativePhase: "EDITING", editorState: "NOT_STARTED" });
     expect(mockHandleApprovalDecision).not.toHaveBeenCalled();
+  });
+});
+
+// ── PostRevisionEvent ledger (owner directive 2026-07-10) ────────────────────
+describe("brand-decision — durable PostRevisionEvent ledger", () => {
+  it("NEEDS_CHANGES creates exactly one event: source VA_BRAND, exact note, brandId, requestedByUserId, scheduledPostId", async () => {
+    const res = await call(POST_ID, { action: "NEEDS_CHANGES", note: "tighten the hook" });
+    expect(res.status).toBe(200);
+
+    expect(mockPrisma.postRevisionEvent.create).toHaveBeenCalledTimes(1);
+    expect(mockPrisma.postRevisionEvent.create).toHaveBeenCalledWith({
+      data: {
+        scheduledPostId: POST_ID,
+        source: "VA_BRAND",
+        note: "tighten the hook",
+        requestedByUserId: "va1",
+        brandId: "brand-1",
+      },
+    });
+  });
+
+  it("NEEDS_CHANGES with no note → event note is null (never undefined/empty string)", async () => {
+    await call(POST_ID, { action: "NEEDS_CHANGES" });
+
+    expect(mockPrisma.postRevisionEvent.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({ note: null }),
+    });
+  });
+
+  it("brandId is null when the post's campaign has no sponsoring brand", async () => {
+    mockPrisma.scheduledPost.findFirst.mockResolvedValue(
+      heldPost({ campaign: { brandId: null } }),
+    );
+
+    await call(POST_ID, { action: "NEEDS_CHANGES", note: "redo" });
+
+    expect(mockPrisma.postRevisionEvent.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({ brandId: null }),
+    });
+  });
+
+  it("APPROVED never writes a PostRevisionEvent", async () => {
+    const res = await call(POST_ID, { action: "APPROVED" });
+    expect(res.status).toBe(200);
+    expect(mockPrisma.postRevisionEvent.create).not.toHaveBeenCalled();
+  });
+
+  it("SENT never writes a PostRevisionEvent", async () => {
+    const res = await call(POST_ID, { action: "SENT" });
+    expect(res.status).toBe(200);
+    expect(mockPrisma.postRevisionEvent.create).not.toHaveBeenCalled();
+  });
+
+  it("revision write loses the guarded race (count 0) → 409, and NO event is written", async () => {
+    mockPrisma.scheduledPost.updateMany.mockResolvedValue({ count: 0 });
+
+    const res = await call(POST_ID, { action: "NEEDS_CHANGES", note: "too late" });
+
+    expect(res.status).toBe(409);
+    expect(mockPrisma.postRevisionEvent.create).not.toHaveBeenCalled();
   });
 });
 
