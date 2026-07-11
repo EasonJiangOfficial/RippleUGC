@@ -18,6 +18,14 @@
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
+// The disable flag now lives in lib/feature-flags.ts (shared with
+// app/api/inspiration/ask/route.ts, which must NOT import worker code — see
+// app/api/inspiration/ask/__tests__/route.test.ts for the route-side half of
+// this same flag's coverage). Mocked here (mutable) so this suite controls
+// it directly instead of depending on the real hardcoded value.
+const featureFlags = vi.hoisted(() => ({ INSPIRATION_ASK_DISABLED: true }));
+vi.mock("@/lib/feature-flags", () => featureFlags);
+
 // ─── Capture the processor fn passed to `new Worker(name, processor, opts)` ─
 const capturedWorkerArgs = vi.hoisted(() => ({
   name: undefined as string | undefined,
@@ -91,6 +99,7 @@ describe("worker/inspiration-ask — disabled by owner (Claude CLI quota)", () =
   beforeEach(() => {
     vi.resetModules();
     vi.clearAllMocks();
+    featureFlags.INSPIRATION_ASK_DISABLED = true;
   });
 
   it("registers the BullMQ worker (queue hygiene preserved)", async () => {
@@ -132,5 +141,32 @@ describe("worker/inspiration-ask — disabled by owner (Claude CLI quota)", () =
     expect(spawnSyncMock).not.toHaveBeenCalled();
 
     logSpy.mockRestore();
+  });
+
+  it("processes the real ask path once the flag flips back to false", async () => {
+    // Automated mutation check: the same fake job that short-circuits above
+    // must reach Prisma once disabled flips off.
+    featureFlags.INSPIRATION_ASK_DISABLED = false;
+    prismaMock.trendAskQuery.findUnique.mockResolvedValue(null);
+    await import("@/worker/inspiration-ask");
+
+    const fakeJob = {
+      id: "job-2",
+      data: {
+        askQueryId: "ask-2",
+        question: "What formats are trending?",
+        context: { videoBlocks: [] },
+      },
+    };
+
+    await capturedWorkerArgs.processor!(fakeJob);
+
+    // Real path reached: the row lookup fires (and, per the real code, the
+    // job returns early because the row is null — but the point is it got
+    // past the disabled guard this time).
+    expect(prismaMock.trendAskQuery.findUnique).toHaveBeenCalledWith({
+      where: { id: "ask-2" },
+      select: { id: true, status: true },
+    });
   });
 });

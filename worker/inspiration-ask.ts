@@ -28,6 +28,7 @@ import {
   attachWorkerEventAlerts,
 } from "@/lib/alerts/wrappers";
 import { ALERT_SOURCES, ALERT_CODES } from "@/lib/alerts/registry";
+import { INSPIRATION_ASK_DISABLED } from "@/lib/feature-flags";
 
 
 /** Hard timeout for one Claude CLI run — a grounded RAG answer is quick. */
@@ -36,20 +37,16 @@ const CLI_TIMEOUT_MS = 3 * 60 * 1000;
 const FAILED_ANSWER =
   "The research assistant ran into a problem answering this question. Please try again.";
 
-/**
- * Disabled by owner 2026-07-11: the Claude CLI weekly subscription quota is
- * exhausted in prod (`worker/inspiration-ask: Claude CLI failed (1): You've
- * hit your weekly limit · resets Jul 8`, seen ×10 in the logs) and will keep
- * recurring on every job until the quota/billing story is sorted. Gates BOTH
- * the CLI self-install at boot (`ensureClaudeCli`) and the per-job Claude
- * invocation below. The BullMQ Worker itself stays registered so jobs still
- * drain off the "inspiration-ask" queue (marked completed, not failed/
- * retried) instead of piling up unprocessed in Redis. Nothing else in the
- * inspiration channel (scraping, trend ingest, transcription) is touched by
- * this flag. Flip back to `false` once the CLI quota/billing story is
- * resolved — the rest of the pipeline below is untouched and ready to go.
- */
-const INSPIRATION_ASK_DISABLED = true;
+// INSPIRATION_ASK_DISABLED (imported above from lib/feature-flags.ts, the
+// shared owner-decision kill switch — see that file for the full rationale)
+// gates BOTH the CLI self-install at boot (`ensureClaudeCli`) and the
+// per-job Claude invocation below. The BullMQ Worker itself stays registered
+// so jobs still drain off the "inspiration-ask" queue (marked completed, not
+// failed/retried) instead of piling up unprocessed in Redis — this is the
+// second guard behind the API route's 503 (POST /api/inspiration/ask), in
+// case a job was already queued before the flag flipped on. Nothing else in
+// the inspiration channel (scraping, trend ingest, transcription) is
+// touched by this flag.
 
 /** Ensure the `claude` CLI is on PATH — best-effort install if missing. */
 function ensureClaudeCli(): void {
