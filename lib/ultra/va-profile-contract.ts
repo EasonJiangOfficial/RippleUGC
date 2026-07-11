@@ -124,16 +124,33 @@ export function isValidIanaTimezone(tz: string): boolean {
 }
 
 /**
- * The full admin PUT payload for the VaProfile writer. `workingHours: null`
- * means "use the default 09:00–17:00 shift" (the only legal fallback).
+ * The shift body WITHOUT a `vaUserId` — the shape a per-VA route where the
+ * target is already fixed by the URL path accepts (e.g. the brand-manager
+ * editor `PUT /api/brand/team/vas/[vaId]/shift`). Keeping the target OUT of the
+ * body is deliberate: the route resolves the VA from the authenticated,
+ * server-scoped path segment, so a client can never smuggle a different
+ * `vaUserId` past the seat/org fence. Same `timezone` + `workingHours` contract
+ * as the admin writer, so both surfaces persist an identical dispatch-safe shape.
  */
-export const vaProfilePayloadSchema = z.object({
-  vaUserId: z.string().min(1),
+export const vaShiftBodySchema = z.object({
   timezone: z
     .string()
     .min(1)
     .refine(isValidIanaTimezone, { message: "invalid IANA time zone" }),
   workingHours: adminWorkingHoursSchema.nullable(),
+});
+
+export type VaShiftBody = z.infer<typeof vaShiftBodySchema>;
+
+/**
+ * The full admin PUT payload for the VaProfile writer. `workingHours: null`
+ * means "use the default 09:00–17:00 shift" (the only legal fallback). Extends
+ * {@link vaShiftBodySchema} with the `vaUserId` the admin route carries in its
+ * body (the admin editor is not path-scoped to one VA), so the two writers share
+ * ONE validation source and can never drift.
+ */
+export const vaProfilePayloadSchema = vaShiftBodySchema.extend({
+  vaUserId: z.string().min(1),
 });
 
 export type VaProfilePayload = z.infer<typeof vaProfilePayloadSchema>;
