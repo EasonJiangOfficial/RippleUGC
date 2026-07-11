@@ -25,6 +25,10 @@ import {
   buildYouTubePublishTitle,
 } from "@/lib/posts/final-caption";
 import { formatPfmHttpError } from "@/lib/providers/pfm-errors";
+import {
+  stampNeedsReauthIfHardFailure,
+  clearNeedsReauth,
+} from "@/lib/posts/needs-reauth";
 
 type LogFn = (
   level: "INFO" | "WARN" | "ERROR",
@@ -501,6 +505,16 @@ async function applyBatchResult(args: {
       },
     });
 
+    // A successful publish is live proof the credential is healthy — clear
+    // any prior needsReauthAt flag (health-sweep #40). Best-effort: must
+    // never fail an already-live publish.
+    await clearNeedsReauth(account.id).catch((e) => {
+      console.error(
+        `[publish-batch] failed to clear needsReauthAt for account ${account.id}:`,
+        e instanceof Error ? e.message : e,
+      );
+    });
+
     try {
       await trackPublishedPost({
         postTargetId: target.id,
@@ -533,6 +547,19 @@ async function applyBatchResult(args: {
     await log(
       "ERROR",
       `[${position}/${total}] Failed ${label}: ${result.error}`,
+    );
+
+    // Hard provider-credential failure (dead refresh token, invalidated/
+    // revoked session)? Flag the account for reconnect (health-sweep #40) —
+    // first detection wins. Best-effort: must not change the publish
+    // outcome.
+    await stampNeedsReauthIfHardFailure(account.id, result.error).catch(
+      (e) => {
+        console.error(
+          `[publish-batch] failed to stamp needsReauthAt for account ${account.id}:`,
+          e instanceof Error ? e.message : e,
+        );
+      },
     );
 
     if (isTikTokRateCapError(result.error)) {
