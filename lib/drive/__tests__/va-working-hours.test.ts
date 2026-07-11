@@ -126,6 +126,65 @@ describe("resolveDriveImportFolderId — never import from a folder known to be 
       ),
     ).toBe("ready");
   });
+
+  // ── Blank folderId (2026-07-11 alert-storm incident) ──────────────────────
+  // The exact prod-corrupt shape: DriveWatchFolder rows persisted mid-setup
+  // (OAuth connected, folder never picked) with folderId "" AND folderName ""
+  // — see app/api/oauth/google-drive/callback/route.ts's stub-row create.
+  it("NON-ULTRA + blank folderId + no raw/ready → null (the exact prod-corrupt shape)", () => {
+    expect(
+      resolveDriveImportFolderId(
+        { folderId: "", rawFolderId: null, readyFolderId: null },
+        false,
+      ),
+    ).toBeNull();
+  });
+
+  it("NON-ULTRA + whitespace-only folderId + no raw/ready → null", () => {
+    expect(
+      resolveDriveImportFolderId(
+        { folderId: "   ", rawFolderId: null, readyFolderId: null },
+        false,
+      ),
+    ).toBeNull();
+  });
+
+  it("NON-ULTRA + blank readyFolderId (not null) + no raw → null, not the blank id", () => {
+    expect(
+      resolveDriveImportFolderId(
+        { folderId: "main", rawFolderId: null, readyFolderId: "" },
+        false,
+      ),
+    ).toBeNull();
+  });
+
+  it("ULTRA + blank readyFolderId (empty string, not null) → null", () => {
+    expect(
+      resolveDriveImportFolderId(
+        { folderId: "main", rawFolderId: "raw", readyFolderId: "" },
+        true,
+      ),
+    ).toBeNull();
+  });
+
+  it("NON-ULTRA + rawFolderId set + blank readyFolderId → null", () => {
+    expect(
+      resolveDriveImportFolderId(
+        { folderId: "main", rawFolderId: "raw", readyFolderId: "  " },
+        false,
+      ),
+    ).toBeNull();
+  });
+
+  // ── Regression guard: a legitimately configured folder still imports ──────
+  it("REGRESSION GUARD: a normal single-folder (non-blank) config is unaffected", () => {
+    expect(
+      resolveDriveImportFolderId(
+        { folderId: "legit-folder-id", rawFolderId: null, readyFolderId: null },
+        false,
+      ),
+    ).toBe("legit-folder-id");
+  });
 });
 
 describe("resolveDriveImportSkipReason — names the exact misconfiguration", () => {
@@ -165,31 +224,99 @@ describe("resolveDriveImportSkipReason — names the exact misconfiguration", ()
       ),
     ).toBeNull();
   });
+
+  // ── Resolver-drift regression: the two resolvers must NEVER disagree ──────
+  // Before the fix, resolveDriveImportFolderId returned "" (kind: "import")
+  // for this exact shape while this resolver returned null ("importable") —
+  // the worker's own falsy check then paused on `importFolderId=""`, but the
+  // alert message computed from a null skip reason came out blank. Both MUST
+  // now agree: a named skip reason whenever the folder id resolver returns
+  // null (or an empty/blank string).
+  it("names 'folder-not-selected' for the exact prod-corrupt shape (blank folderId, no raw/ready)", () => {
+    expect(
+      resolveDriveImportSkipReason(
+        { folderId: "", rawFolderId: null, readyFolderId: null },
+        false,
+      ),
+    ).toBe("folder-not-selected");
+  });
+
+  it("names 'folder-not-selected' for whitespace-only folderId", () => {
+    expect(
+      resolveDriveImportSkipReason(
+        { folderId: "   ", rawFolderId: null, readyFolderId: null },
+        false,
+      ),
+    ).toBe("folder-not-selected");
+  });
+
+  it("distinguishes 'no-ready-folder' (readyFolderId null) from 'folder-not-selected' (readyFolderId blank)", () => {
+    expect(
+      resolveDriveImportSkipReason(
+        { folderId: "main", rawFolderId: "raw", readyFolderId: null },
+        true,
+      ),
+    ).toBe("no-ready-folder");
+    expect(
+      resolveDriveImportSkipReason(
+        { folderId: "main", rawFolderId: "raw", readyFolderId: "" },
+        true,
+      ),
+    ).toBe("folder-not-selected");
+  });
 });
 
-describe("driveWatchFolderLabel — blank folderName falls back to folderId (no [] logs)", () => {
+describe("driveWatchFolderLabel — blank folderName falls back to folderId, then to row id (no [] logs)", () => {
   it("uses folderName when present", () => {
-    expect(driveWatchFolderLabel({ folderName: "My Folder", folderId: "fid-1" })).toBe(
-      "My Folder",
-    );
+    expect(
+      driveWatchFolderLabel({ folderName: "My Folder", folderId: "fid-1", id: "row-1" }),
+    ).toBe("My Folder");
   });
   it("falls back to folderId when folderName is the empty string", () => {
-    expect(driveWatchFolderLabel({ folderName: "", folderId: "fid-1" })).toBe("fid-1");
+    expect(driveWatchFolderLabel({ folderName: "", folderId: "fid-1", id: "row-1" })).toBe(
+      "fid-1",
+    );
   });
   it("falls back to folderId when folderName is whitespace-only or null", () => {
-    expect(driveWatchFolderLabel({ folderName: "   ", folderId: "fid-1" })).toBe("fid-1");
-    expect(driveWatchFolderLabel({ folderName: null, folderId: "fid-1" })).toBe("fid-1");
+    expect(
+      driveWatchFolderLabel({ folderName: "   ", folderId: "fid-1", id: "row-1" }),
+    ).toBe("fid-1");
+    expect(
+      driveWatchFolderLabel({ folderName: null, folderId: "fid-1", id: "row-1" }),
+    ).toBe("fid-1");
+  });
+  it("falls back to the row id when BOTH folderName and folderId are blank (the prod-corrupt shape)", () => {
+    expect(driveWatchFolderLabel({ folderName: "", folderId: "", id: "row-abc123" })).toBe(
+      "row row-abc123",
+    );
+    expect(
+      driveWatchFolderLabel({ folderName: "   ", folderId: "  ", id: "row-abc123" }),
+    ).toBe("row row-abc123");
   });
 });
 
 describe("driveImportSkipAlertMessage — the operator can tell which misconfiguration", () => {
   it("distinguishes 'no READY folder' from 'READY aliases RAW'", () => {
     const noReady = driveImportSkipAlertMessage(
-      { folderId: "main", folderName: "Main", rawFolderId: "raw", readyFolderId: null },
+      {
+        folderId: "main",
+        folderName: "Main",
+        rawFolderId: "raw",
+        readyFolderId: null,
+        id: "row-1",
+        userId: "user-1",
+      },
       true,
     );
     const aliasesRaw = driveImportSkipAlertMessage(
-      { folderId: "main", folderName: "Main", rawFolderId: "raw", readyFolderId: "raw" },
+      {
+        folderId: "main",
+        folderName: "Main",
+        rawFolderId: "raw",
+        readyFolderId: "raw",
+        id: "row-1",
+        userId: "user-1",
+      },
       true,
     );
     expect(noReady).not.toBeNull();
@@ -201,7 +328,14 @@ describe("driveImportSkipAlertMessage — the operator can tell which misconfigu
 
   it("renders folderId instead of a blank [] when folderName is empty", () => {
     const message = driveImportSkipAlertMessage(
-      { folderId: "fid-123", folderName: "", rawFolderId: "raw", readyFolderId: null },
+      {
+        folderId: "fid-123",
+        folderName: "",
+        rawFolderId: "raw",
+        readyFolderId: null,
+        id: "row-1",
+        userId: "user-1",
+      },
       true,
     );
     expect(message).toContain("fid-123");
@@ -211,10 +345,56 @@ describe("driveImportSkipAlertMessage — the operator can tell which misconfigu
   it("returns null when the folder is importable (no alert)", () => {
     expect(
       driveImportSkipAlertMessage(
-        { folderId: "main", folderName: "Main", rawFolderId: "raw", readyFolderId: "ready" },
+        {
+          folderId: "main",
+          folderName: "Main",
+          rawFolderId: "raw",
+          readyFolderId: "ready",
+          id: "row-1",
+          userId: "user-1",
+        },
         false,
       ),
     ).toBeNull();
+  });
+
+  // ── The exact prod-corrupt shape: NAMED, non-blank, identifies the row ────
+  it("names the row id + user id for the prod-corrupt shape — NEVER a blank message", () => {
+    const message = driveImportSkipAlertMessage(
+      {
+        folderId: "",
+        folderName: "",
+        rawFolderId: null,
+        readyFolderId: null,
+        id: "cljw8f9k30000abcd1234",
+        userId: "usr_9f8e7d6c5b",
+      },
+      false,
+    );
+    expect(message).not.toBeNull();
+    expect(message).not.toBe("");
+    expect(message!.trim().length).toBeGreaterThan(0);
+    expect(message).toContain("cljw8f9k30000abcd1234");
+    expect(message).toContain("usr_9f8e7d6c5b");
+    expect(message).not.toContain('""');
+    expect(message).not.toContain("[]");
+  });
+
+  it("names the row id + user id for whitespace-only folderId/folderName too", () => {
+    const message = driveImportSkipAlertMessage(
+      {
+        folderId: "   ",
+        folderName: "   ",
+        rawFolderId: null,
+        readyFolderId: null,
+        id: "row-ws",
+        userId: "user-ws",
+      },
+      false,
+    );
+    expect(message).not.toBeNull();
+    expect(message).toContain("row-ws");
+    expect(message).toContain("user-ws");
   });
 });
 
