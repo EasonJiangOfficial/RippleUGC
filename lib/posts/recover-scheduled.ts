@@ -243,13 +243,18 @@ export async function sampleBothEnds(
   const [oldestRows, newestRows] = await Promise.all([
     prisma.scheduledPost.findMany({
       where,
-      orderBy: { scheduledAt: "asc" },
+      // `id` is a secondary sort key: with >20 rows and tied `scheduledAt`
+      // values (plausible for bulk partial-creates), Postgres would otherwise
+      // return tied rows in unstable order tick-to-tick, churning the sampled
+      // id set and defeating the unchanged-set suppression fingerprint (see
+      // lib/alerts/unchanged-set-suppression.ts).
+      orderBy: [{ scheduledAt: "asc" }, { id: "asc" }],
       take: oldestTake,
       select: { id: true, scheduledAt: true },
     }),
     prisma.scheduledPost.findMany({
       where,
-      orderBy: { scheduledAt: "desc" },
+      orderBy: [{ scheduledAt: "desc" }, { id: "desc" }],
       take: newestTake,
       select: { id: true, scheduledAt: true },
     }),
