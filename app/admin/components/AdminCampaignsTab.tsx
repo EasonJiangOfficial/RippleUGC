@@ -465,14 +465,12 @@ export default function AdminCampaignsTab() {
   );
 
   const handleAbsorb = useCallback(
-    async (sourceId: string, targetId: string, targetLabel: string) => {
+    async (sourceId: string, targetId: string, targetLabel: string, sourceIsBrandLinked: boolean) => {
       if (!targetId || absorbing) return;
-      if (
-        !confirm(
-          `Absorb this standalone master into "${targetLabel}"? Its creator campaigns join that brand directly — no join request — each renamed and re-branded to the brand campaign. Empty duplicates are archived; this standalone master is archived. Reversible per-row.`,
-        )
-      )
-        return;
+      const confirmCopy = sourceIsBrandLinked
+        ? `Merge this brand master into "${targetLabel}" (same brand)? Its creator campaigns join that master directly — no join request — each renamed and re-branded to it. Empty duplicates are archived; this master is archived. Reversible per-row.`
+        : `Absorb this standalone master into "${targetLabel}"? Its creator campaigns join that brand directly — no join request — each renamed and re-branded to the brand campaign. Empty duplicates are archived; this standalone master is archived. Reversible per-row.`;
+      if (!confirm(confirmCopy)) return;
       setAbsorbing(true);
       setAbsorbMsg(null);
       try {
@@ -1158,51 +1156,68 @@ export default function AdminCampaignsTab() {
                     />
                   </div>
 
-                  {/* Absorb into a brand master — STANDALONE masters only. Folds
-                      this open-join master's creator campaigns into a brand's
-                      master (direct membership, rename + rebrand, empty dupes +
-                      source archived). Summary renders in the banner above. */}
-                  {!m.brandId && (
-                    <div className="pt-3 border-t border-themed space-y-2">
-                      <label className={labelCls}>Absorb into a brand master</label>
-                      <p className="text-[11px] text-themed-muted">
-                        Fold this standalone master into a brand&apos;s campaign: its{" "}
-                        {m.creatorCount} creator{m.creatorCount === 1 ? "" : "s"} join the
-                        brand directly (no join request), each re-pointed and renamed to
-                        the brand campaign; empty duplicates and this standalone master are
-                        archived.
-                      </p>
-                      <div className="flex flex-wrap items-center gap-2">
-                        <select
-                          aria-label="Absorb into brand master"
-                          value={absorbTargetId}
-                          onChange={(e) => setAbsorbTargetId(e.target.value)}
-                          className={inputCls("sm:w-72")}
-                        >
-                          <option value="">Select a brand master…</option>
-                          {masters
-                            .filter((t) => t.brandId !== null && t.id !== m.id)
-                            .map((t) => (
+                  {/* Absorb into a brand master — ANY active master (standalone
+                      OR brand-linked). Folds this master's creator campaigns
+                      into a brand's master (direct membership, rename +
+                      rebrand, empty dupes + source archived). A brand-linked
+                      source may ONLY target a master under its OWN brand — the
+                      route 400s cross-brand merges, so the picker pre-filters
+                      to the same restriction. Summary renders in the banner
+                      above. */}
+                  {(() => {
+                    const absorbTargets = masters.filter(
+                      (t) =>
+                        t.brandId !== null &&
+                        t.id !== m.id &&
+                        (m.brandId === null || m.brandId === t.brandId),
+                    );
+                    return (
+                      <div className="pt-3 border-t border-themed space-y-2">
+                        <label className={labelCls}>Absorb into a brand master</label>
+                        <p className="text-[11px] text-themed-muted">
+                          {m.brandId
+                            ? `Merge this brand master into another active master under the same brand ("${m.brandLabel}"): its `
+                            : "Fold this standalone master into a brand's campaign: its "}
+                          {m.creatorCount} creator{m.creatorCount === 1 ? "" : "s"} join the
+                          target brand directly (no join request), each re-pointed and
+                          renamed to the target campaign; empty duplicates and this master
+                          are archived.
+                        </p>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <select
+                            aria-label="Absorb into brand master"
+                            value={absorbTargetId}
+                            onChange={(e) => setAbsorbTargetId(e.target.value)}
+                            className={inputCls("sm:w-72")}
+                          >
+                            <option value="">Select a brand master…</option>
+                            {absorbTargets.map((t) => (
                               <option key={t.id} value={t.id}>
                                 {t.name} · {t.brandLabel}
                               </option>
                             ))}
-                        </select>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            const t = masters.find((x) => x.id === absorbTargetId);
-                            if (t)
-                              void handleAbsorb(m.id, t.id, `${t.name} · ${t.brandLabel}`);
-                          }}
-                          disabled={!absorbTargetId || absorbing}
-                          className="px-3 py-1.5 rounded-lg text-xs font-medium bg-amber-600 text-white disabled:opacity-40 hover:bg-amber-500 transition-colors"
-                        >
-                          {absorbing ? "Absorbing…" : "Absorb into brand"}
-                        </button>
+                          </select>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const t = absorbTargets.find((x) => x.id === absorbTargetId);
+                              if (t)
+                                void handleAbsorb(
+                                  m.id,
+                                  t.id,
+                                  `${t.name} · ${t.brandLabel}`,
+                                  m.brandId !== null,
+                                );
+                            }}
+                            disabled={!absorbTargetId || absorbing}
+                            className="px-3 py-1.5 rounded-lg text-xs font-medium bg-amber-600 text-white disabled:opacity-40 hover:bg-amber-500 transition-colors"
+                          >
+                            {absorbing ? "Absorbing…" : "Absorb into brand"}
+                          </button>
+                        </div>
                       </div>
-                    </div>
-                  )}
+                    );
+                  })()}
 
                   {/* Logo + actions */}
                   <div className="flex flex-wrap items-center gap-3 pt-2 border-t border-themed">
