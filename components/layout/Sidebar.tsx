@@ -35,6 +35,7 @@ import {
   Gift,
   Clock,
   Wrench,
+  Lock,
 } from "lucide-react";
 import { useSession } from "next-auth/react";
 import { fullLogout } from "@/lib/auth/logout";
@@ -50,7 +51,10 @@ import {
 } from "@/lib/team/workspace";
 import { useUnreadAlerts } from "@/components/alerts/useUnreadAlerts";
 import { useCreatorOnboardingRoadmap } from "@/components/creator/useCreatorOnboardingRoadmap";
-import { isNavUnlocked } from "@/lib/creator/onboarding-roadmap-shared";
+import {
+  navLockReason,
+  type CreatorOnboardingStep,
+} from "@/lib/creator/onboarding-roadmap-shared";
 
 type CreatorNavItem = {
   name: string;
@@ -58,7 +62,27 @@ type CreatorNavItem = {
   icon: typeof LayoutDashboard;
   proOnly?: boolean;
   locked?: boolean;
+  lockReason?: string;
 };
+
+/**
+ * Applies onboarding-roadmap gating to a creator nav item WITHOUT removing
+ * it from the list — the owner directive is "grey it out and explain what
+ * to do", never hide the destination. `steps` undefined (roadmap still
+ * loading) leaves the item unlocked so the nav doesn't flash a false-locked
+ * state before the first fetch resolves. `navLockReason` is the single
+ * source of truth (NAV_RULES + step titles) for both the locked flag and
+ * its human copy — no separate copy table lives in this component.
+ */
+function applyOnboardingLock(
+  item: CreatorNavItem,
+  steps: CreatorOnboardingStep[] | undefined,
+): CreatorNavItem {
+  if (!steps) return item;
+  const reason = navLockReason(item.href, steps);
+  if (!reason) return item;
+  return { ...item, locked: true, lockReason: reason };
+}
 
 const creatorCoreNavigation: CreatorNavItem[] = [
   { name: "Dashboard", href: "/dashboard", icon: LayoutDashboard },
@@ -323,19 +347,16 @@ export const SidebarContent = ({ onNavigate, onCollapse }: SidebarContentProps) 
     (hasBrandMembership(teamMemberships) ||
       hasCommunityMembership(teamMemberships));
 
-  const unlockedExtended = creatorExtendedNavigation.filter((item) => {
-    if (item.proOnly && !hasProAccess) return false;
-    if (creatorRoadmap?.steps) return isNavUnlocked(item.href, creatorRoadmap.steps);
-    return false;
-  });
+  // Onboarding-locked items STAY in the nav (owner directive: grey out +
+  // explain, never remove) — only the `proOnly` plan gate still filters
+  // items out entirely (unchanged, out of scope for the onboarding-lock work).
+  const extendedItems: CreatorNavItem[] = creatorExtendedNavigation
+    .filter((item) => !item.proOnly || hasProAccess)
+    .map((item) => applyOnboardingLock(item, creatorRoadmap?.steps));
   const creatorCoreItems: CreatorNavItem[] = creatorCoreNavigation
     .filter((item) => !item.proOnly || hasProAccess)
-    .filter((item) => {
-      const steps = creatorRoadmap?.steps;
-      if (!steps) return true;
-      return isNavUnlocked(item.href, steps);
-    });
-  const creatorItems: CreatorNavItem[] = [...creatorCoreItems, ...unlockedExtended];
+    .map((item) => applyOnboardingLock(item, creatorRoadmap?.steps));
+  const creatorItems: CreatorNavItem[] = [...creatorCoreItems, ...extendedItems];
 
   // Unread creator-trend-alert badges for the Alerts nav items. Polls ONLY
   // the workspace nav(s) actually shown (enabled flags) — creators and
@@ -388,10 +409,10 @@ export const SidebarContent = ({ onNavigate, onCollapse }: SidebarContentProps) 
                   ? [{ label: "Community", items: communityNavigation }]
                   : []),
               ]
-            : unlockedExtended.length > 0
+            : extendedItems.length > 0
               ? [
                   { label: null, items: creatorCoreItems },
-                  { label: "More", items: unlockedExtended },
+                  { label: "More", items: extendedItems },
                 ]
               : [{ label: null, items: creatorCoreItems }];
 
@@ -548,6 +569,7 @@ export const SidebarContent = ({ onNavigate, onCollapse }: SidebarContentProps) 
               )}
               {section.items.map((item) => {
                 const locked = Boolean((item as CreatorNavItem).locked);
+                const lockReason = (item as CreatorNavItem).lockReason ?? "Locked";
                 const isToolsRoute =
                   pathname === "/tools" ||
                   pathname.startsWith("/accounts") ||
@@ -568,7 +590,8 @@ export const SidebarContent = ({ onNavigate, onCollapse }: SidebarContentProps) 
                     href={locked ? "#" : item.href}
                     onClick={locked ? (e) => e.preventDefault() : onNavigate}
                     aria-disabled={locked || undefined}
-                    title={locked ? "Complete campaign setup to unlock" : undefined}
+                    title={locked ? lockReason : undefined}
+                    aria-label={locked ? `${item.name} — ${lockReason}` : undefined}
                     className={cn(
                       "group relative flex items-center gap-x-2.5 rounded-lg px-2.5 py-1.5 text-sm font-medium transition-colors duration-150",
                       locked && "opacity-40 cursor-not-allowed",
@@ -606,6 +629,15 @@ export const SidebarContent = ({ onNavigate, onCollapse }: SidebarContentProps) 
                       aria-hidden="true"
                     />
                     <span className="relative z-10">{item.name}</span>
+                    {locked && (
+                      <>
+                        <Lock
+                          className="relative z-10 ml-auto h-3 w-3 shrink-0 text-themed-dim"
+                          aria-hidden="true"
+                        />
+                        <span className="sr-only">{lockReason}</span>
+                      </>
+                    )}
                     {(alertsUnreadByHref[item.href] ?? 0) > 0 && (
                       <span
                         aria-label={`${alertsUnreadByHref[item.href]} unread alerts`}
