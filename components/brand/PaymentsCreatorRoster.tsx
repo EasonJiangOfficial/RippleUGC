@@ -25,7 +25,7 @@
  * the panel with that cycle's window.
  */
 import { useCallback, useEffect, useRef, useState } from "react";
-import { format } from "date-fns";
+import { formatPayCycleWindow } from "@/lib/pay-cycle-dates";
 import {
   ChevronDown,
   ChevronUp,
@@ -208,10 +208,7 @@ function PlatformChipIcon({ platform }: { platform: string }) {
 }
 
 function cycleOptionLabel(cycle: RosterCycleOption): string {
-  return `${format(new Date(cycle.periodStart), "MMM d")} to ${format(
-    new Date(cycle.periodEnd),
-    "MMM d, yyyy",
-  )}`;
+  return formatPayCycleWindow(cycle.periodStart, cycle.periodEnd);
 }
 
 // ─── Component ──────────────────────────────────────────────────────────────

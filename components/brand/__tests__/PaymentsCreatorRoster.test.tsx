@@ -361,6 +361,21 @@ describe("PaymentsCreatorRoster — rows", () => {
       await screen.findByText(/no creators in your program yet/i),
     ).toBeInTheDocument();
   });
+
+  it("labels the cycle window in UTC with the literal periodStart/periodEnd dates, not the raw local-tz shift", async () => {
+    // Real bug (owner-reported, prod-confirmed): OPEN_START/OPEN_END are UTC
+    // midnights (May 1 / Jun 1), and the old cycleOptionLabel rendered them
+    // with date-fns `format(new Date(iso))` — local timezone, NOT UTC. This
+    // pins the fixed header copy: the literal UTC calendar dates (May 1 /
+    // Jun 1), never a local-tz-shifted Apr 30 / May 31. Literal-boundary
+    // convention matches the app's other two UTC-safe pay-cycle displays
+    // (formatCycleRange, fmtCycleLabel).
+    installFetch();
+    render(<PaymentsCreatorRoster cycle={CYCLES[0]} />);
+    expect(
+      await screen.findByText(/Owed by creator for May 1 to Jun 1, 2026/),
+    ).toBeInTheDocument();
+  });
 });
 
 describe("PaymentsCreatorRoster — lazy windowed expansion", () => {
