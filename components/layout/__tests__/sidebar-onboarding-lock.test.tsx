@@ -1,0 +1,256 @@
+// @vitest-environment jsdom
+/**
+ * Sidebar · onboarding-roadmap nav locking.
+ *
+ * Owner directive: a creator page gated by the onboarding roadmap must STAY
+ * in the sidebar — greyed out, unclickable, with copy explaining what
+ * unlocks it — never disappear from the nav. This file pins that contract
+ * for the routes the sidebar actually links to (Finances, Tools, and the
+ * pro-gated Inspiration item); the full NAV_RULES → copy matrix (including
+ * routes reached only via the Tools hub tabs, e.g. /accounts,
+ * /dashboard/portfolio, /video-feedback) is pinned in
+ * lib/creator/__tests__/onboarding-roadmap-shared.test.ts.
+ *
+ * framer-motion is mocked with a CACHED per-tag proxy (uncached proxies
+ * remount subtrees per render — a known flake source, matches the other
+ * Sidebar test files in this directory).
+ */
+import { describe, it, expect, vi, beforeEach } from "vitest";
+import { render, screen, fireEvent, waitFor } from "@testing-library/react";
+import type { CreatorOnboardingStep } from "@/lib/creator/onboarding-roadmap-shared";
+
+vi.mock("framer-motion", () => {
+  const React = require("react");
+  const cache = new Map<string, unknown>();
+  const passthrough = (tag: string) => {
+    if (!cache.has(tag)) {
+      cache.set(
+        tag,
+        React.forwardRef((props: Record<string, unknown>, ref: unknown) => {
+          const { initial, animate, exit, transition, whileTap, layoutId, ...rest } = props;
+          return React.createElement(tag, { ...rest, ref });
+        }),
+      );
+    }
+    return cache.get(tag);
+  };
+  return {
+    AnimatePresence: ({ children }: { children: React.ReactNode }) => children,
+    LayoutGroup: ({ children }: { children: React.ReactNode }) => children,
+    motion: new Proxy({}, { get: (_t, tag: string) => passthrough(tag) }),
+  };
+});
+
+vi.mock("next/navigation", () => ({
+  usePathname: () => "/dashboard",
+  useRouter: () => ({ push: vi.fn(), replace: vi.fn(), prefetch: vi.fn() }),
+}));
+
+const mockUseSession = vi.hoisted(() => vi.fn());
+vi.mock("next-auth/react", () => ({ useSession: () => mockUseSession() }));
+vi.mock("@/lib/auth/logout", () => ({ fullLogout: vi.fn() }));
+vi.mock("@/lib/theme-context", () => ({ useTheme: () => ({ theme: "dark", toggle: vi.fn() }) }));
+vi.mock("@/lib/community/use-impersonation", () => ({
+  useImpersonationStatus: () => ({ impersonating: false, name: null, image: null }),
+}));
+vi.mock("@/lib/admin/use-admin-impersonation", () => ({
+  useAdminImpersonationStatus: () => ({ impersonating: false, target: null, loading: false }),
+}));
+
+const mockRoadmapHook = vi.hoisted(() => vi.fn());
+vi.mock("@/components/creator/useCreatorOnboardingRoadmap", () => ({
+  useCreatorOnboardingRoadmap: () => mockRoadmapHook(),
+}));
+
+import { SidebarContent } from "@/components/layout/Sidebar";
+
+/** Full 5-step set, all UNLOCKED by default — tests override the one step
+ * under examination via `overrides`. */
+function buildSteps(
+  overrides: Partial<Record<CreatorOnboardingStep["id"], Partial<CreatorOnboardingStep>>> = {},
+): CreatorOnboardingStep[] {
+  const base: CreatorOnboardingStep[] = [
+    { id: "campaign", title: "Set up your campaign", description: "d", href: "/campaigns", completed: true, skipped: false },
+    { id: "drive", title: "Connect Google Drive", description: "d", href: "/posts/create", completed: true, skipped: true },
+    { id: "accounts", title: "Connect your accounts", description: "d", href: "/accounts", completed: true, skipped: false },
+    { id: "plan", title: "Plan your first week", description: "d", href: "/posts/create", completed: true, skipped: false },
+    { id: "publish", title: "Publish your first video", description: "d", href: "/posts/create", completed: true, skipped: false },
+  ];
+  return base.map((s) => (overrides[s.id] ? { ...s, ...overrides[s.id] } : s));
+}
+
+function stubRoadmap(steps: CreatorOnboardingStep[] | null) {
+  mockRoadmapHook.mockReturnValue({
+    roadmap: steps ? { steps } : null,
+    loading: steps === null,
+    reload: vi.fn(),
+  });
+}
+
+const fetchMock = vi.fn((url: RequestInfo | URL) => {
+  if (String(url).includes("/api/user/plan")) {
+    return Promise.resolve({
+      ok: true,
+      json: () =>
+        Promise.resolve({
+          plan: "FREE",
+          trialUser: false,
+          trial: { isTrialing: false, trialExpired: false, daysLeft: 0 },
+        }),
+    });
+  }
+  return Promise.resolve({ ok: true, json: () => Promise.resolve({}) });
+});
+
+function stubPlan(plan: string) {
+  fetchMock.mockImplementation((url: RequestInfo | URL) => {
+    if (String(url).includes("/api/user/plan")) {
+      return Promise.resolve({
+        ok: true,
+        json: () =>
+          Promise.resolve({
+            plan,
+            trialUser: false,
+            trial: { isTrialing: false, trialExpired: false, daysLeft: 0 },
+          }),
+      });
+    }
+    return Promise.resolve({ ok: true, json: () => Promise.resolve({}) });
+  });
+}
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  vi.stubGlobal("fetch", fetchMock);
+  mockUseSession.mockReturnValue({
+    data: {
+      user: {
+        id: "creator-1",
+        role: "CREATOR",
+        name: "Jamie Creator",
+        email: "jamie@example.com",
+      },
+    },
+    status: "authenticated",
+  });
+  stubPlan("FREE");
+  stubRoadmap(buildSteps());
+});
+
+describe("Sidebar · onboarding-locked items are RENDERED, not absent", () => {
+  it.each([
+    ["Finances", "/finances", "accounts" as const, "Locked — Connect your accounts to unlock"],
+    ["Tools", "/tools", "publish" as const, "Locked — Publish your first video to unlock"],
+  ])("%s is present, greyed, and href-neutralized when %s is incomplete", (name, href, stepId, reason) => {
+    stubRoadmap(buildSteps({ [stepId]: { completed: false, skipped: false } }));
+    render(<SidebarContent />);
+
+    const link = screen.getByRole("link", { name: new RegExp(name, "i") });
+    expect(link).toBeTruthy();
+    expect(link.getAttribute("href")).toBe("#");
+    expect(link.getAttribute("aria-disabled")).toBe("true");
+    expect(link.getAttribute("title")).toBe(reason);
+    expect(link.className).toMatch(/opacity-40/);
+    expect(link.className).toMatch(/cursor-not-allowed/);
+    // Accessible label carries the reason for screen readers.
+    expect(link.getAttribute("aria-label")).toBe(`${name} — ${reason}`);
+    // sr-only text repeats the reason.
+    expect(link.textContent).toContain(reason);
+    // Lock icon (lucide) renders — same visual language as CreatorToolsHub's badge.
+    expect(link.querySelector("svg.lucide-lock")).toBeTruthy();
+  });
+});
+
+describe("Sidebar · clicking a locked item never navigates", () => {
+  it("Finances: preventDefault fires, onNavigate is NOT called", () => {
+    stubRoadmap(buildSteps({ accounts: { completed: false, skipped: false } }));
+    const onNavigate = vi.fn();
+    render(<SidebarContent onNavigate={onNavigate} />);
+
+    const link = screen.getByRole("link", { name: /finances/i });
+    const notPrevented = fireEvent.click(link);
+    // fireEvent returns false when a handler called preventDefault.
+    expect(notPrevented).toBe(false);
+    expect(onNavigate).not.toHaveBeenCalled();
+  });
+
+  it("Campaigns (unlocked, always-on item): click DOES call onNavigate — contrast case", () => {
+    const onNavigate = vi.fn();
+    render(<SidebarContent onNavigate={onNavigate} />);
+
+    const link = screen.getByRole("link", { name: /campaigns/i });
+    fireEvent.click(link);
+    expect(onNavigate).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("Sidebar · unlocked states render a normal link", () => {
+  it("completed required step unlocks Finances", () => {
+    stubRoadmap(buildSteps({ accounts: { completed: true, skipped: false } }));
+    render(<SidebarContent />);
+
+    const link = screen.getByRole("link", { name: "Finances" });
+    expect(link.getAttribute("href")).toBe("/finances");
+    expect(link.getAttribute("aria-disabled")).toBeNull();
+    expect(link.getAttribute("title")).toBeNull();
+    expect(link.querySelector("svg.lucide-lock")).toBeNull();
+  });
+
+  it("SKIPPED required step also unlocks (completed || skipped, not completed-only)", () => {
+    // The real roadmap builder never marks "accounts" skippable — this is a
+    // synthetic state exercising the isNavUnlocked/navLockReason contract's
+    // skip branch directly (their signature accepts skipped=true for any
+    // step id), not a state the app currently produces for this route.
+    stubRoadmap(buildSteps({ accounts: { completed: false, skipped: true } }));
+    render(<SidebarContent />);
+
+    const link = screen.getByRole("link", { name: "Finances" });
+    expect(link.getAttribute("href")).toBe("/finances");
+    expect(link.getAttribute("aria-disabled")).toBeNull();
+  });
+});
+
+describe("Sidebar · proOnly plan gate is UNCHANGED (regression pin)", () => {
+  it("Inspiration is ABSENT (not locked-visible) for a FREE creator, regardless of roadmap state", async () => {
+    stubPlan("FREE");
+    stubRoadmap(buildSteps({ plan: { completed: false, skipped: false } }));
+    render(<SidebarContent />);
+
+    await waitFor(() =>
+      expect(fetchMock.mock.calls.some((c) => String(c[0]).includes("/api/user/plan"))).toBe(true),
+    );
+    expect(screen.queryByRole("link", { name: /inspiration/i })).toBeNull();
+  });
+
+  it("Inspiration is present but LOCKED for a PRO creator who hasn't finished the plan step", async () => {
+    stubPlan("PRO");
+    stubRoadmap(buildSteps({ plan: { completed: false, skipped: false } }));
+    render(<SidebarContent />);
+
+    const link = await screen.findByRole("link", { name: /inspiration/i });
+    expect(link.getAttribute("href")).toBe("#");
+    expect(link.getAttribute("aria-disabled")).toBe("true");
+    expect(link.getAttribute("title")).toBe("Locked — Plan your first week to unlock");
+  });
+
+  it("Inspiration is a normal unlocked link for a PRO creator who finished the plan step", async () => {
+    stubPlan("PRO");
+    stubRoadmap(buildSteps({ plan: { completed: true, skipped: false } }));
+    render(<SidebarContent />);
+
+    const link = await screen.findByRole("link", { name: "Inspiration" });
+    expect(link.getAttribute("href")).toBe("/inspiration");
+    expect(link.getAttribute("aria-disabled")).toBeNull();
+  });
+});
+
+describe("Sidebar · roadmap still loading", () => {
+  it("renders items unlocked (no false-locked flash) while steps are null", () => {
+    stubRoadmap(null);
+    render(<SidebarContent />);
+
+    const link = screen.getByRole("link", { name: "Finances" });
+    expect(link.getAttribute("href")).toBe("/finances");
+    expect(link.getAttribute("aria-disabled")).toBeNull();
+  });
+});

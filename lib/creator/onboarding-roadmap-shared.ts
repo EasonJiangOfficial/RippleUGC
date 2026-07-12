@@ -144,6 +144,23 @@ export function isNavUnlocked(href: string, steps: CreatorOnboardingStep[]): boo
   return step.completed || step.skipped;
 }
 
+/**
+ * Human copy for a locked nav item — the single source of truth for WHY a
+ * route is gated, derived from NAV_RULES + the required step's title. Null
+ * means the route is unlocked (or ungated / the required step can't be
+ * found, mirroring `isNavUnlocked`'s fail-open behavior). Callers should
+ * treat a non-null result as "this item is locked" rather than maintaining
+ * a parallel locked check — there is exactly one rule table (NAV_RULES) and
+ * exactly one place that reads it for both the boolean and the copy.
+ */
+export function navLockReason(href: string, steps: CreatorOnboardingStep[]): string | null {
+  const need = NAV_RULES[href];
+  if (!need) return null;
+  const step = steps.find((s) => s.id === need);
+  if (!step || step.completed || step.skipped) return null;
+  return `Locked — ${step.title} to unlock`;
+}
+
 export function isStepComplete(steps: CreatorOnboardingStep[], id: CreatorOnboardingStepId): boolean {
   const step = steps.find((s) => s.id === id);
   return step ? step.completed || step.skipped : false;
