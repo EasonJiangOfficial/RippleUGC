@@ -65,6 +65,23 @@ export interface RollupBucket {
    * from all counting/baseline math — see `isSelfGeneratedRollup`.
    */
   synthetic?: boolean;
+  /**
+   * Driver-set marker: this bucket's fingerprint currently has an OPEN
+   * (unresolved) SystemAlert of its OWN — i.e. it is already a known, tracked
+   * condition (health-sweep finding 8: a chronic "drive-watch" re-alert storm
+   * fed the SPIKE detector's per-source input, firing a REDUNDANT
+   * ANOMALY_SPIKE about a rate the operator can already see via that
+   * fingerprint's own alert row). Excluded from the per-source SPIKE index
+   * (`sourceByBucket`/`sources` in `indexRollups`) — see
+   * `isExcludedFromSpikeInput`. Global INFLUX counting is UNAFFECTED (that
+   * hygiene fix is separate — auto-resolve, not exclusion; see
+   * anomaly-check.ts). The brand-new-fingerprint SPIKE arm also ignores this
+   * flag on purpose: a fingerprint's own originating alert is typically
+   * created in the SAME tick its first occurrence appears, so excluding
+   * `hasOpenAlert` there would wrongly hide genuinely new anomalies on their
+   * very first tick.
+   */
+  hasOpenAlert?: boolean;
 }
 
 /** An open anomaly SystemAlert the detector may decide to auto-resolve. */
@@ -152,11 +169,30 @@ export function isSelfGeneratedRollup(b: {
   return SELF_GENERATED_SOURCES.includes(b.source);
 }
 
+/**
+ * True when a rollup bucket's fingerprint already has an OPEN alert of its
+ * OWN and must be excluded from the per-source SPIKE index (health-sweep
+ * finding 8 — see the `hasOpenAlert` doc on `RollupBucket` for the full
+ * rationale). PURE — driver (anomaly-check.ts) sets the flag from a current
+ * SystemAlert.resolvedAt snapshot.
+ */
+export function isExcludedFromSpikeInput(b: { hasOpenAlert?: boolean }): boolean {
+  return b.hasOpenAlert === true;
+}
+
 interface RollupIndex {
   /** bucket → total count across all sources. */
   globalByBucket: Map<string, number>;
-  /** `${source}|${bucket}` → total count for that source in that bucket. */
+  /**
+   * `${source}|${bucket}` → total count for that source in that bucket,
+   * EXCLUDING buckets whose fingerprint already has an open alert (see
+   * `isExcludedFromSpikeInput`). This map feeds ONLY the per-source SPIKE
+   * math (rate threshold + its own baseline) — global INFLUX counting reads
+   * `globalByBucket` instead, which is unaffected by this exclusion.
+   */
   sourceByBucket: Map<string, number>;
+  /** Sources with at least one NON-excluded bucket — i.e. sources with some
+   *  genuinely-new-or-untracked signal for SPIKE to evaluate. */
   sources: Set<string>;
 }
 
@@ -168,6 +204,13 @@ function indexRollups(rollups: RollupBucket[]): RollupIndex {
     if (isSelfGeneratedRollup(r)) continue;
     const c = Number.isFinite(r.count) ? r.count : 0;
     globalByBucket.set(r.hourBucket, (globalByBucket.get(r.hourBucket) ?? 0) + c);
+    // SPIKE-input exclusion (health-sweep finding 8): a fingerprint that
+    // ALREADY has its own open alert is a known, already-tracked condition —
+    // counting it here would let SPIKE re-alert on the SAME incident forever
+    // (measured: 136 fires, baseline 0.0, for a chronic "drive-watch" storm).
+    // Scoped to sourceByBucket/sources only — globalByBucket (INFLUX) is
+    // untouched.
+    if (isExcludedFromSpikeInput(r)) continue;
     const sk = `${r.source}|${r.hourBucket}`;
     sourceByBucket.set(sk, (sourceByBucket.get(sk) ?? 0) + c);
     sources.add(r.source);
@@ -289,7 +332,13 @@ export function detectAnomalies(
     }
   }
 
-  for (const source of idx.sources) {
+  // Iterate the UNION of (non-excluded) sources + new-fingerprint sources:
+  // the new-fingerprint arm intentionally ignores `hasOpenAlert` (see the
+  // field doc), so a source whose ONLY rollup this hour is that brand-new,
+  // already-open-by-construction fingerprint must still be visited here even
+  // though `indexRollups` dropped it from `idx.sources`.
+  const spikeCandidateSources = new Set([...idx.sources, ...newErrorSpikeSources]);
+  for (const source of spikeCandidateSources) {
     const lastCount = idx.sourceByBucket.get(`${source}|${lastHour}`) ?? 0;
     const base = baseline.perSource[source] ?? 0;
     const spikeThreshold = SPIKE_MULTIPLIER * base;

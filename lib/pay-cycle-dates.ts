@@ -326,6 +326,93 @@ export function utcDayStart(d: Date): Date {
  * Legacy semantics (anchor null): periodStart = lastEnd ?? now, periodEnd =
  * periodStart + one period — byte-for-byte the pre-anchor behavior.
  */
+// ─── Display label (client-side rendering) ───────────────────────────────────
+
+const UTC_MONTH_ABBR = [
+  "Jan",
+  "Feb",
+  "Mar",
+  "Apr",
+  "May",
+  "Jun",
+  "Jul",
+  "Aug",
+  "Sep",
+  "Oct",
+  "Nov",
+  "Dec",
+] as const;
+
+/** "MMM d" from a Date's UTC calendar fields, e.g. "Jul 9". */
+function utcMonthDay(d: Date): string {
+  return `${UTC_MONTH_ABBR[d.getUTCMonth()]} ${d.getUTCDate()}`;
+}
+
+/** "MMM d, yyyy" from a Date's UTC calendar fields, e.g. "Jul 9, 2026". */
+function utcMonthDayYear(d: Date): string {
+  return `${utcMonthDay(d)}, ${d.getUTCFullYear()}`;
+}
+
+function sameUtcCalendarDay(a: Date, b: Date): boolean {
+  return (
+    a.getUTCFullYear() === b.getUTCFullYear() &&
+    a.getUTCMonth() === b.getUTCMonth() &&
+    a.getUTCDate() === b.getUTCDate()
+  );
+}
+
+/**
+ * Format a pay-cycle window for display, entirely in UTC and independent of
+ * the viewer's local timezone.
+ *
+ * periodStart/periodEnd are UTC-midnight ISO instants. This renders BOTH
+ * boundaries LITERALLY — periodStart's UTC calendar date to periodEnd's UTC
+ * calendar date — the same convention already used by the app's other two
+ * UTC-safe pay-cycle displays (`formatCycleRange` in
+ * app/brand/payments/page.tsx and `fmtCycleLabel` in
+ * app/brand/dashboard/BrandOverviewSection.tsx), and the convention that
+ * matches how a brand actually talks about a cycle's boundary dates (e.g. a
+ * DAYS_OF_MONTH cycle anchored on the 30th/10th reads "Jun 30 to Jul 10" —
+ * even though `calculatePayCycleEntries` treats periodEnd as an EXCLUSIVE
+ * upper bound internally, `lt: periodEnd`, for the payout math itself; that
+ * exclusivity is a payout-calculation detail, not part of the boundary-date
+ * display convention).
+ *
+ * The ONLY defect this fixes is the local-timezone rendering bug: date-fns
+ * `format(new Date(iso))` (or any un-timezoned Date/Intl call) renders a
+ * UTC-midnight instant in the browser's LOCAL timezone, so a viewer west of
+ * UTC (e.g. PDT, UTC-7) saw both boundaries shifted back a calendar day —
+ * periodStart 2026-06-30T00:00:00Z / periodEnd 2026-07-10T00:00:00Z showed
+ * "Jun 29 to Jul 9" instead of the correct "Jun 30 to Jul 10". This helper
+ * reads only `getUTC*` fields — never the local-timezone `Date`
+ * constructor, `toLocaleDateString` without an explicit `timeZone`, or a
+ * locale-formatting library operating in local time — so the result is
+ * identical regardless of the viewer's (or test runner's) TZ, with no new
+ * dependency (no date-fns-tz needed).
+ *
+ * Degenerate case: if periodStart and periodEnd literally fall on the same
+ * UTC calendar day, the label collapses to one date, e.g. "Jul 1, 2026",
+ * rather than repeating it ("Jul 1 to Jul 1, 2026").
+ *
+ * A window that crosses a year boundary shows the year on BOTH ends, e.g.
+ * "Dec 26, 2025 to Jan 6, 2026"; otherwise the year appears once, at the end.
+ */
+export function formatPayCycleWindow(
+  periodStartIso: string,
+  periodEndIso: string,
+): string {
+  const start = new Date(periodStartIso);
+  const end = new Date(periodEndIso);
+
+  if (sameUtcCalendarDay(start, end)) {
+    return utcMonthDayYear(end);
+  }
+
+  const sameYear = start.getUTCFullYear() === end.getUTCFullYear();
+  const startLabel = sameYear ? utcMonthDay(start) : utcMonthDayYear(start);
+  return `${startLabel} to ${utcMonthDayYear(end)}`;
+}
+
 export function nextAutoCycleWindow(params: {
   frequency: AutoPayCycleFrequency;
   /** MAX periodEnd across ALL of the campaign's cycles; null = no cycles. */

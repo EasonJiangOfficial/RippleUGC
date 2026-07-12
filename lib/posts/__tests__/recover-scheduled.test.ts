@@ -31,6 +31,12 @@ const mocks = vi.hoisted(() => ({
   prisma: {
     scheduledPost: { findMany: vi.fn(), updateMany: vi.fn(), count: vi.fn() },
     postLog: { create: vi.fn() },
+    // Read by lib/alerts/unchanged-set-suppression.ts (SCHEDULED_SHELLS_ABANDONED
+    // unchanged-set suppression). Defaults to "no prior alert row" in beforeEach
+    // so every existing skippedAbandoned>0 test keeps firing exactly as before —
+    // suppression only kicks in when a test explicitly installs a matching prior
+    // row (see the "unchanged-set suppression" describe block below).
+    systemAlert: { findUnique: vi.fn() },
   },
   postQueue: { add: vi.fn() },
   enqueuePostReminder: vi.fn(),
@@ -195,13 +201,21 @@ vi.mock("@/lib/queue", () => ({
   postQueue: mocks.postQueue,
   enqueuePostReminder: mocks.enqueuePostReminder,
 }));
-// record.ts pulls in prisma + redis (throttle/redact); mock it so the sweep's
-// alert calls are observable without a DB. The REGISTRY (pure constants) is
-// imported for real so the asserted source/code values are the true literals.
-vi.mock("@/lib/alerts/record", () => ({
-  recordAlert: mocks.recordAlert,
-  resolveAlert: mocks.resolveAlert,
-}));
+// record.ts pulls in prisma + redis (throttle/redact); mock recordAlert/
+// resolveAlert so the sweep's alert calls are observable without a DB.
+// computeFingerprint is kept REAL (imported via vi.importActual) — it's a
+// pure sha256 helper with no IO, and lib/alerts/unchanged-set-suppression.ts
+// (imported for real below) calls it directly.
+vi.mock("@/lib/alerts/record", async () => {
+  const actual = await vi.importActual<typeof import("@/lib/alerts/record")>(
+    "@/lib/alerts/record",
+  );
+  return {
+    ...actual,
+    recordAlert: mocks.recordAlert,
+    resolveAlert: mocks.resolveAlert,
+  };
+});
 
 import {
   reEnqueueScheduledPublish,
@@ -212,6 +226,7 @@ import {
   EARLY_REENQUEUE_BUFFER_MS,
 } from "@/lib/posts/recover-scheduled";
 import { ALERT_SOURCES, ALERT_CODES } from "@/lib/alerts/registry";
+import { hashIdSet } from "@/lib/alerts/unchanged-set-suppression";
 
 const NOW = new Date("2026-06-13T12:00:00.000Z").getTime();
 
@@ -221,6 +236,10 @@ beforeEach(() => {
   mocks.prisma.scheduledPost.findMany.mockResolvedValue([]);
   mocks.prisma.scheduledPost.count.mockResolvedValue(0);
   mocks.prisma.postLog.create.mockResolvedValue({});
+  // No prior alert row by default — the unchanged-set suppression check
+  // (SCHEDULED_SHELLS_ABANDONED) always proceeds unless a test installs a
+  // matching prior row (see the "unchanged-set suppression" tests below).
+  mocks.prisma.systemAlert.findUnique.mockResolvedValue(null);
   mocks.postQueue.add.mockResolvedValue({});
   mocks.enqueuePostReminder.mockResolvedValue(undefined);
   mocks.recordAlert.mockResolvedValue(undefined);
@@ -1059,6 +1078,170 @@ describe("recoverOverdueScheduledPosts", () => {
     expect(mocks.prisma.scheduledPost.updateMany).not.toHaveBeenCalled();
     expect(mocks.postQueue.add).not.toHaveBeenCalled();
     expect(mocks.recordAlert).not.toHaveBeenCalled();
+  });
+});
+
+// ─── SCHEDULED_SHELLS_ABANDONED — unchanged-set re-alert suppression ───────
+//
+// health-sweep finding 7: the sweep runs every ~60s and re-alerts the SAME
+// unchanged abandoned set every tick (production measured 1,752+ occurrences
+// for 17 unchanged rows). lib/alerts/unchanged-set-suppression.ts fixes this
+// by fingerprinting the set and skipping recordAlert when it hasn't changed
+// (short of the 24h heartbeat). These tests drive that integration end-to-end
+// through recoverOverdueScheduledPosts, with prisma.systemAlert.findUnique
+// standing in for "what the previous tick wrote".
+
+describe("SCHEDULED_SHELLS_ABANDONED — unchanged-set re-alert suppression", () => {
+  const HEARTBEAT_MS = 24 * 60 * 60 * 1000;
+
+  it("the SAME abandoned set on the very next tick fires exactly ONE alert total (the second tick is suppressed)", async () => {
+    installCount({ abandoned: 2, awaiting: 0 });
+    installFindMany({ abandonedSample: sampleIds(2) });
+
+    // Tick 1 — no prior row — fires and records a setFingerprint.
+    mocks.prisma.systemAlert.findUnique.mockResolvedValueOnce(null);
+    await recoverOverdueScheduledPosts(NOW);
+    const tick1Alert = mocks.recordAlert.mock.calls.find(
+      (c) => c[0].code === ALERT_CODES.SCHEDULED_SHELLS_ABANDONED,
+    );
+    expect(tick1Alert).toBeDefined();
+    const setFingerprint = tick1Alert![0].context.setFingerprint as string;
+    expect(typeof setFingerprint).toBe("string");
+    expect(setFingerprint.length).toBeGreaterThan(0);
+
+    // Tick 2, 60s later — SAME set (identical count + sample) — the "prior
+    // row" mirrors what tick 1 just wrote and is fresh (well inside 24h).
+    mocks.prisma.systemAlert.findUnique.mockResolvedValueOnce({
+      context: { setFingerprint },
+      lastSeenAt: new Date(NOW),
+      resolvedAt: null,
+    });
+    await recoverOverdueScheduledPosts(NOW + 60_000);
+
+    const abandonedAlerts = mocks.recordAlert.mock.calls.filter(
+      (c) => c[0].code === ALERT_CODES.SCHEDULED_SHELLS_ABANDONED,
+    );
+    expect(abandonedAlerts).toHaveLength(1); // still just tick 1's alert
+  });
+
+  it("the abandoned set CHANGES (a new shell appears) → the second tick fires again, NOT suppressed", async () => {
+    installCount({ abandoned: 2, awaiting: 0 });
+    installFindMany({ abandonedSample: sampleIds(2) });
+    mocks.prisma.systemAlert.findUnique.mockResolvedValueOnce(null);
+    await recoverOverdueScheduledPosts(NOW);
+    const tick1Alert = mocks.recordAlert.mock.calls.find(
+      (c) => c[0].code === ALERT_CODES.SCHEDULED_SHELLS_ABANDONED,
+    );
+    const oldFingerprint = tick1Alert![0].context.setFingerprint as string;
+
+    // Tick 2 — the set GREW to 3 (a new shell abandoned) — count differs, so
+    // the freshly-computed fingerprint differs from the stale one on the
+    // "prior row", even though that row is fresh and still open.
+    installCount({ abandoned: 3, awaiting: 0 });
+    installFindMany({ abandonedSample: sampleIds(3) });
+    mocks.prisma.systemAlert.findUnique.mockResolvedValueOnce({
+      context: { setFingerprint: oldFingerprint },
+      lastSeenAt: new Date(NOW),
+      resolvedAt: null,
+    });
+    await recoverOverdueScheduledPosts(NOW + 60_000);
+
+    const abandonedAlerts = mocks.recordAlert.mock.calls.filter(
+      (c) => c[0].code === ALERT_CODES.SCHEDULED_SHELLS_ABANDONED,
+    );
+    expect(abandonedAlerts).toHaveLength(2); // fired again — genuinely new info
+  });
+
+  it("the abandoned set SHRINKS (a shell clears) → the second tick fires again, NOT suppressed", async () => {
+    installCount({ abandoned: 3, awaiting: 0 });
+    installFindMany({ abandonedSample: sampleIds(3) });
+    mocks.prisma.systemAlert.findUnique.mockResolvedValueOnce(null);
+    await recoverOverdueScheduledPosts(NOW);
+    const tick1Alert = mocks.recordAlert.mock.calls.find(
+      (c) => c[0].code === ALERT_CODES.SCHEDULED_SHELLS_ABANDONED,
+    );
+    const oldFingerprint = tick1Alert![0].context.setFingerprint as string;
+
+    installCount({ abandoned: 2, awaiting: 0 });
+    installFindMany({ abandonedSample: sampleIds(2) });
+    mocks.prisma.systemAlert.findUnique.mockResolvedValueOnce({
+      context: { setFingerprint: oldFingerprint },
+      lastSeenAt: new Date(NOW),
+      resolvedAt: null,
+    });
+    await recoverOverdueScheduledPosts(NOW + 60_000);
+
+    const abandonedAlerts = mocks.recordAlert.mock.calls.filter(
+      (c) => c[0].code === ALERT_CODES.SCHEDULED_SHELLS_ABANDONED,
+    );
+    expect(abandonedAlerts).toHaveLength(2);
+  });
+
+  it("an UNCHANGED set still re-alerts once the 24h heartbeat window elapses — the incident never goes silent forever", async () => {
+    installCount({ abandoned: 2, awaiting: 0 });
+    installFindMany({ abandonedSample: sampleIds(2) });
+    mocks.prisma.systemAlert.findUnique.mockResolvedValueOnce(null);
+    await recoverOverdueScheduledPosts(NOW);
+    const tick1Alert = mocks.recordAlert.mock.calls.find(
+      (c) => c[0].code === ALERT_CODES.SCHEDULED_SHELLS_ABANDONED,
+    );
+    const setFingerprint = tick1Alert![0].context.setFingerprint as string;
+
+    // Same set, but the "prior row" was last seen exactly at tick 1's time —
+    // this tick lands just PAST the 24h heartbeat boundary.
+    mocks.prisma.systemAlert.findUnique.mockResolvedValueOnce({
+      context: { setFingerprint },
+      lastSeenAt: new Date(NOW),
+      resolvedAt: null,
+    });
+    await recoverOverdueScheduledPosts(NOW + HEARTBEAT_MS + 1);
+
+    const abandonedAlerts = mocks.recordAlert.mock.calls.filter(
+      (c) => c[0].code === ALERT_CODES.SCHEDULED_SHELLS_ABANDONED,
+    );
+    expect(abandonedAlerts).toHaveLength(2); // tick 1 + the 24h heartbeat re-alert
+  });
+
+  it("an UNCHANGED set well inside the 24h window is suppressed even across several ticks", async () => {
+    installCount({ abandoned: 2, awaiting: 0 });
+    installFindMany({ abandonedSample: sampleIds(2) });
+    mocks.prisma.systemAlert.findUnique.mockResolvedValueOnce(null);
+    await recoverOverdueScheduledPosts(NOW);
+    const tick1Alert = mocks.recordAlert.mock.calls.find(
+      (c) => c[0].code === ALERT_CODES.SCHEDULED_SHELLS_ABANDONED,
+    );
+    const setFingerprint = tick1Alert![0].context.setFingerprint as string;
+
+    for (let i = 1; i <= 5; i++) {
+      mocks.prisma.systemAlert.findUnique.mockResolvedValueOnce({
+        context: { setFingerprint },
+        lastSeenAt: new Date(NOW), // never advances — mirrors "no write happened"
+        resolvedAt: null,
+      });
+      await recoverOverdueScheduledPosts(NOW + i * 60_000);
+    }
+
+    const abandonedAlerts = mocks.recordAlert.mock.calls.filter(
+      (c) => c[0].code === ALERT_CODES.SCHEDULED_SHELLS_ABANDONED,
+    );
+    expect(abandonedAlerts).toHaveLength(1); // only tick 1 — 5 suppressed ticks
+  });
+
+  it("a RESOLVED prior incident is NOT suppressed — an operator-closed row must reopen on the next occurrence", async () => {
+    installCount({ abandoned: 2, awaiting: 0 });
+    installFindMany({ abandonedSample: sampleIds(2) });
+    const setFingerprint = hashIdSet(["s0", "s1", "count:2"]);
+    mocks.prisma.systemAlert.findUnique.mockResolvedValueOnce({
+      context: { setFingerprint },
+      lastSeenAt: new Date(NOW - 60_000),
+      resolvedAt: new Date(NOW - 30_000), // an operator resolved it
+    });
+    await recoverOverdueScheduledPosts(NOW);
+
+    const abandonedAlerts = mocks.recordAlert.mock.calls.filter(
+      (c) => c[0].code === ALERT_CODES.SCHEDULED_SHELLS_ABANDONED,
+    );
+    expect(abandonedAlerts).toHaveLength(1); // reopens, not suppressed
   });
 });
 
