@@ -1,6 +1,9 @@
 /**
- * Tests for POST /api/admin/campaigns/[id]/absorb — fold a STANDALONE master
- * into a BRAND-linked master (owner directive 2026-07-10).
+ * Tests for POST /api/admin/campaigns/[id]/absorb — fold a master (standalone
+ * OR brand-linked, same-brand-restricted) into a BRAND-linked master (owner
+ * directive 2026-07-10; generalized 2026-07-12 for master-to-master merges
+ * under the same brand — "its already a master campaign though I dont see an
+ * option to merge").
  *
  * The transaction callback is RUN (unlike the group route test, which stubs it
  * out) so the per-replica re-point / archive / membership payloads can be
@@ -143,6 +146,24 @@ const TARGET: Camp = {
 const REPLICAS: Replica[] = [
   { id: "rep-a", userId: "creator-a", name: "Axle", user: { name: "Creator A", email: "a@x.com" } },
   { id: "rep-b", userId: "creator-b", name: "Axle", user: { name: "Creator B", email: "b@x.com" } },
+];
+
+// A SECOND active brand-linked master under the SAME brand as TARGET — the
+// master-to-master merge case (owner: "its already a master campaign though
+// I dont see an option to merge").
+const SOURCE_BRANDED: Camp = {
+  id: "src-2",
+  userId: "brand-1",
+  brandId: "brand-1",
+  isMaster: true,
+  archivedAt: null,
+  name: "axle - car health tracker",
+};
+const REPLICAS_BRANDED: Replica[] = [
+  { id: "rep-a", userId: "creator-a", name: "Axle HQ A", user: { name: "Creator A", email: "a@x.com" } },
+  { id: "rep-b", userId: "creator-b", name: "Axle HQ B", user: { name: "Creator B", email: "b@x.com" } },
+  { id: "rep-c", userId: "creator-c", name: "Axle HQ C", user: { name: "Creator C", email: "c@x.com" } },
+  { id: "rep-d", userId: "creator-d", name: "Axle HQ D", user: { name: "Creator D", email: "d@x.com" } },
 ];
 
 // helpers over txUpdate.mock.calls
@@ -391,10 +412,31 @@ describe("POST /api/admin/campaigns/[id]/absorb — guards (5): 4xx + ZERO write
     assertNoWrites();
   });
 
-  it("source is brand-linked (not standalone) → 400, no writes", async () => {
+  it("source brand-linked to a DIFFERENT brand than target → 400 cross-brand, no writes", async () => {
     cfg.source = { ...SOURCE, brandId: "brand-9" };
     const res = await call({ targetMasterId: "tgt-1" });
     expect(res.status).toBe(400);
+    const json = await res.json();
+    expect(json.error).toMatch(/[Cc]ross-brand master merges are not supported/);
+    assertNoWrites();
+  });
+
+  it("source brand-linked to a DIFFERENT brand (explicit src-2 id) → 400 cross-brand, no writes, transaction never started", async () => {
+    cfg.sourceId = "src-2";
+    cfg.source = { ...SOURCE_BRANDED, brandId: "brand-9" }; // different brand than target's brand-1
+    const res = await call({ targetMasterId: "tgt-1" }, "src-2");
+    expect(res.status).toBe(400);
+    const json = await res.json();
+    expect(json.error).toMatch(/[Cc]ross-brand master merges are not supported/);
+    assertNoWrites();
+  });
+
+  it("brand-linked source, target missing → 404, no writes", async () => {
+    cfg.sourceId = "src-2";
+    cfg.source = { ...SOURCE_BRANDED };
+    cfg.target = null;
+    const res = await call({ targetMasterId: "tgt-1" }, "src-2");
+    expect(res.status).toBe(404);
     assertNoWrites();
   });
 
@@ -501,5 +543,94 @@ describe("POST /api/admin/campaigns/[id]/absorb — source archived even when no
     expect(src.archiveReason).toBe("ABSORBED");
     expect(src.isJoinable).toBe(false);
     expect(txMembershipUpsert).not.toHaveBeenCalled();
+  });
+});
+
+// ─── NEW: master-to-master merge under the SAME brand ───────────────────────
+// The owner's exact scenario: TWO active brand-linked masters under one
+// brand ("Axle Platform" + "axle - car health tracker"), no merge option
+// visible because neither qualified as a standalone SOURCE. This exercises
+// EVERY documented sub-behavior in ONE call against a brand-linked SOURCE:
+// re-point (exact fields), name-collision keptName, empty-duplicate archive,
+// non-empty-duplicate skip, source archive, and the membership upsert.
+describe("POST /api/admin/campaigns/[id]/absorb — same-brand master-to-master merge (NEW)", () => {
+  beforeEach(() => {
+    cfg.sourceId = "src-2";
+    cfg.source = { ...SOURCE_BRANDED }; // brandId: "brand-1" — SAME as target
+    cfg.replicas = REPLICAS_BRANDED.map((r) => ({ ...r }));
+    // creator-a already holds an active "Axle Platform" → keptName.
+    cfg.nameClashOwners = new Set(["creator-a"]);
+    // creator-c and creator-d already have an active campaign under TARGET.
+    cfg.ownersInTarget = new Set(["creator-c", "creator-d"]);
+    cfg.replicaCounts = {
+      "rep-c": { accounts: 0, posts: 0 }, // empty duplicate → archived
+      "rep-d": { accounts: 2, posts: 3 }, // non-empty duplicate → skipped
+    };
+  });
+
+  it("re-points, renames/keeps-name, archives empty dup, skips non-empty dup, archives source, upserts membership", async () => {
+    const res = await call({ targetMasterId: "tgt-1" }, "src-2");
+    expect(res.status).toBe(200);
+    const json = await res.json();
+
+    expect(json.absorbed).toBe(2); // rep-a (kept name) + rep-b (renamed)
+    expect(json.archivedEmpty).toBe(1); // rep-c
+    expect(json.skipped).toHaveLength(1); // rep-d
+    expect(json.skipped[0]).toMatchObject({ campaignId: "rep-d", ownerName: "Creator D" });
+    expect(json.keptName).toEqual([{ campaignId: "rep-a", ownerName: "Creator A" }]);
+    expect(json.sourceArchived).toBe(true);
+
+    // rep-a: EXACT re-point payload — name KEPT (its own), brand/master/logo re-pointed.
+    expect(repointOf("rep-a")![0].data).toEqual({
+      masterCampaignId: "tgt-1",
+      brandId: "brand-1",
+      name: "Axle HQ A", // original replica name — NOT target.name (collision)
+      logo: "logo-abc",
+    });
+    // rep-b: EXACT re-point payload — renamed to target.name.
+    expect(repointOf("rep-b")![0].data).toEqual({
+      masterCampaignId: "tgt-1",
+      brandId: "brand-1",
+      name: "Axle Platform",
+      logo: "logo-abc",
+    });
+
+    // rep-c: archived as an empty duplicate, NOT re-pointed.
+    expect(repointOf("rep-c")).toBeUndefined();
+    const archivedDup = archiveOf("rep-c")![0].data;
+    expect(archivedDup.archivedAt).toBeInstanceOf(Date);
+    expect(archivedDup.archiveReason).toBe("ABSORBED_DUPLICATE");
+
+    // rep-d: untouched — no update of any kind.
+    expect(repointOf("rep-d")).toBeUndefined();
+    expect(archiveOf("rep-d")).toBeUndefined();
+
+    // Membership upsert — SAME no-op-safe shape as the standalone path, ONLY
+    // for the two RE-POINTED creators (a, b) — never for the archived/skipped
+    // duplicate owners (c, d).
+    expect(txMembershipUpsert).toHaveBeenCalledTimes(2);
+    expect(txMembershipUpsert).toHaveBeenCalledWith({
+      where: { brandId_creatorId: { brandId: "brand-1", creatorId: "creator-a" } },
+      create: { brandId: "brand-1", creatorId: "creator-a" },
+      update: {},
+    });
+    expect(txMembershipUpsert).toHaveBeenCalledWith({
+      where: { brandId_creatorId: { brandId: "brand-1", creatorId: "creator-b" } },
+      create: { brandId: "brand-1", creatorId: "creator-b" },
+      update: {},
+    });
+    expect(rootMembershipUpsert).not.toHaveBeenCalled();
+
+    // SOURCE (the brand-linked master) archived exactly like the standalone path.
+    const src = archiveOf("src-2")![0].data;
+    expect(src.archivedAt).toBeInstanceOf(Date);
+    expect(src.archiveReason).toBe("ABSORBED");
+    expect(src.isJoinable).toBe(false);
+  });
+
+  it("no pay fields ever appear in a same-brand re-point payload", async () => {
+    await call({ targetMasterId: "tgt-1" }, "src-2");
+    const data = repointOf("rep-b")![0].data;
+    expect(Object.keys(data).sort()).toEqual(["brandId", "logo", "masterCampaignId", "name"]);
   });
 });
