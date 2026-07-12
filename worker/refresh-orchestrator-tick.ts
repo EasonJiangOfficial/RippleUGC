@@ -3,7 +3,7 @@
  * enqueue under one hourly decision + heartbeat. Legacy cron names in
  * worker/index.ts delegate here during the transition period.
  */
-import type { SiteSettings } from "@prisma/client";
+import type { Prisma, SiteSettings } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { syncPostsForAccount } from "@/lib/providers";
 import { generateHashes } from "@/lib/matching/hash";
@@ -19,6 +19,8 @@ import {
 } from "@/lib/worker-heartbeat";
 import { recordAlert } from "@/lib/alerts/record";
 import { ALERT_CODES, ALERT_SOURCES } from "@/lib/alerts/registry";
+import { POPULAR_OR_LINKED_SELECTION_WHERE } from "@/lib/popular-creator-sync";
+import { utcDateKey } from "@/lib/date-utc";
 
 const ORCHESTRATOR_LOCK_TTL_MS = 55 * 60 * 1000;
 
@@ -114,23 +116,95 @@ async function runAutoRefreshViewsJob(
   return { totalUsers, totalSynced, totalErrors };
 }
 
-async function runInspirationRefreshJob(
+/**
+ * ROTATION SCOPE — strays only (PR-A item 1).
+ *
+ * This tick used to select every non-YOUTUBE PublicCreator, oldest
+ * `lastScrapedAt` first. That double-scraped every isPopular / campaign-
+ * linked creator once the rotation cap allowed it — those are ALREADY
+ * covered daily by worker/popular-creator-daily-sync.ts (see
+ * POPULAR_OR_LINKED_SELECTION_WHERE), so this tick's job is now the
+ * complement: rotate through the "stray" creators (neither popular nor
+ * linked into an active campaign) that daily-sync never touches.
+ *
+ * The NOT(OR[...]) below reuses POPULAR_OR_LINKED_SELECTION_WHERE.OR
+ * directly (the SAME exported array daily-sync's own selection uses) so the
+ * two selections can never silently drift apart — see
+ * lib/popular-creator-sync.ts for the underlying predicates
+ * (ELIGIBLE_CAMPAIGN_LINK_WHERE / CAMPAIGN_LINKED_INSPIRATION_WHERE).
+ *
+ * FACEBOOK is also excluded here (in addition to YOUTUBE) — neither
+ * platform has a working per-account scraper (see the unsupported-platform
+ * branch in lib/scrape/refresh-public-creator.ts), so selecting them just
+ * burns rotation slots on creators that always no-op. Item 2 of this PR
+ * additionally stamps lastScrapedAt on that no-op path so any FACEBOOK rows
+ * that slip through some other selection path still rotate out instead of
+ * sorting oldest-first forever.
+ */
+export const STRAY_ROTATION_WHERE: Prisma.PublicCreatorWhereInput = {
+  platform: { notIn: ["YOUTUBE", "FACEBOOK"] },
+  NOT: { OR: POPULAR_OR_LINKED_SELECTION_WHERE.OR },
+};
+
+/** Exported for tests — otherwise only called from runRefreshOrchestratorTick. */
+export async function runInspirationRefreshJob(
   settings: SiteSettings,
 ): Promise<number> {
   const { scrapeQueue } = await import("@/lib/queue");
+  const cap = settings.inspirationMaxScrapePerRun;
   const creators = await prisma.publicCreator.findMany({
-    where: { platform: { not: "YOUTUBE" } },
+    where: STRAY_ROTATION_WHERE,
     orderBy: { lastScrapedAt: "asc" },
-    take: settings.inspirationMaxScrapePerRun,
+    take: cap,
     select: { id: true, username: true, platform: true },
   });
 
+  // Date-keyed jobId (PR-A item 7): a UTC date key instead of Date.now() so
+  // BullMQ's jobId dedupe actually dedupes a same-day re-fired tick (e.g. a
+  // catch-up run after a missed hourly tick) against an already-queued job
+  // for the same creator. If the queue's removeOnComplete setting keeps
+  // completed jobs around for the day, a same-day re-fire becomes a no-op —
+  // that is the DESIRED semantics here (never double-queue the same creator
+  // on the same UTC day), not a bug.
+  const dateKey = utcDateKey(new Date());
   for (const creator of creators) {
     await scrapeQueue.add(
       `daily-${creator.id}`,
       { creatorId: creator.id },
-      { jobId: `daily-${creator.id}-${Date.now()}` },
+      { jobId: `daily-${creator.id}-${dateKey}` },
     );
+  }
+
+  // Saturation signal: the cap was fully consumed this run — there may be
+  // stray creators still waiting behind it. Fire a WARN once (per tick) so
+  // an operator notices the rotation cap (SiteSettings.inspirationMaxScrapePerRun)
+  // needs raising, rather than the backlog silently growing forever behind a
+  // cap that can never fully drain it. A cheap count query (same where, no
+  // take) gives the exact remaining-uncovered number for the alert message.
+  if (cap > 0 && creators.length === cap) {
+    try {
+      const totalStrays = await prisma.publicCreator.count({
+        where: STRAY_ROTATION_WHERE,
+      });
+      const remaining = Math.max(0, totalStrays - creators.length);
+      await recordAlert({
+        severity: "WARN",
+        source: ALERT_SOURCES.CRON_INSPIRATION_REFRESH,
+        code: ALERT_CODES.INSPIRATION_ROTATION_SATURATED,
+        message:
+          `Inspiration rotation saturated: cap=${cap} reached this tick, ` +
+          `${remaining} stray creator(s) not covered. Raise ` +
+          `SiteSettings.inspirationMaxScrapePerRun if this persists.`,
+        context: { cap, totalStrays, remaining },
+      });
+    } catch (err) {
+      // The saturation alert is observability, not correctness — never let a
+      // count-query hiccup break the tick that already queued its creators.
+      console.warn(
+        "[refresh-orchestrator] Failed to compute/record rotation-saturation alert:",
+        err instanceof Error ? err.message : String(err),
+      );
+    }
   }
 
   return creators.length;

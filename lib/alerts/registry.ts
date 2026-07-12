@@ -136,6 +136,13 @@ export const ALERT_CODES = {
   // Scrape
   SCRAPE_FAILED: "SCRAPE_FAILED",
   SCRAPE_RATE_LIMITED: "SCRAPE_RATE_LIMITED",
+  // Inspiration rotation (daily refresh coverage, PR-A): the stray-creator
+  // rotation tick's per-run cap (SiteSettings.inspirationMaxScrapePerRun) was
+  // fully consumed — some stray creators were NOT covered this tick. WARN,
+  // not an outage: the next tick (oldest-lastScrapedAt-first) picks up the
+  // remainder, but a persistently-saturated rotation means the cap needs
+  // raising in admin SiteSettings. `context` carries cap/totalStrays/remaining.
+  INSPIRATION_ROTATION_SATURATED: "INSPIRATION_ROTATION_SATURATED",
   // OAuth
   OAUTH_TOKEN_EXCHANGE_FAILED: "OAUTH_TOKEN_EXCHANGE_FAILED",
   OAUTH_CALLBACK_INVALID: "OAUTH_CALLBACK_INVALID",

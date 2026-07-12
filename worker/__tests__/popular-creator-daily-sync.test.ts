@@ -471,7 +471,11 @@ describe("syncCreator", () => {
     prismaMock.publicCreatorVideo.findMany.mockResolvedValueOnce([]);
 
     const result = await syncCreator("c1");
-    expect(tiktokScrapeMock).toHaveBeenCalledWith("bob", 20);
+    // PR-A item 9 — lib/popular-creator-sync.ts's TikTok branch now passes
+    // tier "bulk" unconditionally (matching the Instagram branch's own
+    // precedent), regardless of whether this call originated from a cron
+    // tick or an admin-triggered manual sync.
+    expect(tiktokScrapeMock).toHaveBeenCalledWith("bob", 20, "bulk");
     expect(igScrapeMock).not.toHaveBeenCalled();
     expect(result.newVideoCount).toBe(1);
   });

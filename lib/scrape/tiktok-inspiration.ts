@@ -13,6 +13,11 @@ import {
   meterRapidApiRequest,
   captureRapidApiHeaders,
 } from "@/lib/capacity/instrument";
+import {
+  ensureTikTokApi23Budget,
+  TikTokApi23BudgetExhaustedError,
+  type TikTokApi23Tier,
+} from "./tiktok-api23-budget";
 
 /** Canonical RapidAPI host for the tiktok-api23 integration. */
 const TIKTOK_API23_HOST = "tiktok-api23.p.rapidapi.com";
@@ -63,10 +68,17 @@ const BROWSER_HEADERS: Record<string, string> = {
  *
  * @param username - The TikTok username (without @)
  * @param limit - Max videos to return (default 30)
+ * @param tier - PR-A item 9: tiktok-api23 daily-budget tier for the RapidAPI
+ *   fallback strategy (Strategy 2 below). Defaults to "interactive" (the
+ *   gate's own default) so existing user-triggered callers are unaffected.
+ *   Cron/discovery callers MUST pass "bulk" explicitly — see
+ *   lib/scrape/tiktok-api23-budget.ts. No-op for the other 3 strategies
+ *   (yt-dlp / profile-page / web API never call tiktok-api23).
  */
 export async function scrapeTikTokInspiration(
   username: string,
-  limit = 30
+  limit = 30,
+  tier: TikTokApi23Tier = "interactive",
 ): Promise<InspirationVideoData[]> {
   const cleanUsername = username.replace(/^@/, "");
   console.log(`[TikTok Inspiration] Scraping @${cleanUsername}`);
@@ -83,12 +95,26 @@ export async function scrapeTikTokInspiration(
   const rapidApiKey = process.env.RAPIDAPI_KEY;
   if (rapidApiKey) {
     try {
+      // PR-A item 9 — gate BEFORE the request fires (mirrors looter2's
+      // chokepoint pattern): a budget-exhausted tier logs a WARN and skips
+      // straight to Strategy 3/4 instead of attempting (and metering) the
+      // call. This is a "skip this strategy", not "abort the whole scrape"
+      // — scrapeTikTokInspiration's contract is a graceful multi-strategy
+      // fallback chain, so gate-block degrades exactly like any other
+      // Strategy-2 failure already does.
+      await ensureTikTokApi23Budget(tier);
       const videos = await scrapeFromRapidApi(cleanUsername, rapidApiKey, limit);
       if (videos.length > 0) return videos;
     } catch (err: unknown) {
-      console.warn(
-        `[TikTok Inspiration] RapidAPI scrape failed: ${err instanceof Error ? err.message : String(err)}`
-      );
+      if (err instanceof TikTokApi23BudgetExhaustedError) {
+        console.warn(
+          `[TikTok Inspiration] RapidAPI skipped — ${err.message}`,
+        );
+      } else {
+        console.warn(
+          `[TikTok Inspiration] RapidAPI scrape failed: ${err instanceof Error ? err.message : String(err)}`
+        );
+      }
     }
   }
 

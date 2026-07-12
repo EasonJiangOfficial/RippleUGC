@@ -48,6 +48,27 @@ const ENRICH_INTERVAL_MS =
 /** Default videos enriched per tick — small batches keep API spend bounded. */
 const DEFAULT_BATCH_SIZE = 20;
 /**
+ * PR-A item 4 (claim sentinel, made real) — how long a claim
+ * (`unEnrichableCheckedAt` stamped at claim time, see the "Atomic claim"
+ * comment below) blocks a row from being re-claimed by a DIFFERENT poll
+ * before it's considered stale and eligible again.
+ *
+ * MUST stay comfortably SHORTER than ENRICH_INTERVAL_MS: a video that
+ * transiently fails (network blip, 5xx — see classifyEnrichError) is left
+ * with `unEnrichable` untouched specifically so the NEXT tick retries it: if
+ * this window were >= the tick interval, that retry contract would break
+ * (the sentinel would still be "fresh" at the next tick and the row would
+ * never be re-picked). It must stay LONGER than any realistic single-video
+ * ASR+embedding round trip so a genuinely concurrent second replica (or a
+ * stalled-job retry that is actually still alive) can't re-claim a row the
+ * first replica is still actively processing — see the "Atomic claim"
+ * comment for the race this guards against. 5 minutes is comfortably above
+ * a normal per-video processing time and comfortably below the 15-minute
+ * default tick interval; env-overridable for ops tuning.
+ */
+const CLAIM_STALE_MS =
+  Number(process.env.POPULAR_CREATOR_ENRICH_CLAIM_STALE_MS) || 5 * 60 * 1000;
+/**
  * Skip ASR transcription for any video longer than this. TikTok shorts
  * max out around 60s, IG Reels at 90s — anything longer is almost certainly
  * long-form content where the per-video ASR spend isn't worth the marginal
@@ -119,19 +140,72 @@ const popularCreatorEnrichWorker = new Worker<PopularCreatorEnrichJobData>(
     // we *are* looking at it) so even after the transaction commits no
     // other worker will pick it up.
     //
+    // PR-A item 4 — that sentinel is now ENFORCED, not just written. Before
+    // this, nothing in the WHERE clause actually filtered on
+    // unEnrichableCheckedAt: FOR UPDATE SKIP LOCKED only protects rows while
+    // two transactions are LITERALLY overlapping in time (locks release on
+    // COMMIT) — it does nothing once the claiming transaction has committed
+    // but the outer loop is still mid-flight on that row's ASR/OpenAI calls.
+    // A second replica's poll, starting after that commit, would re-match
+    // the same row (enrichedAt is still null) and double-spend ASR/OpenAI on
+    // it. The claimSentinelFragment below closes that gap: a row claimed
+    // within the last CLAIM_STALE_MS is excluded from a fresh claim; once
+    // stale (crashed/abandoned claim, or — the common case — a transient
+    // failure intentionally left retryable for the next tick) it becomes
+    // claimable again. See CLAIM_STALE_MS's doc comment for the interval
+    // trade-off.
+    //
     // The pending array we return is the set this worker has exclusively
     // claimed.
+    const claimStaleCutoff = new Date(Date.now() - CLAIM_STALE_MS);
+    const claimSentinelFragment = Prisma.sql`
+      AND (
+        pcv."unEnrichableCheckedAt" IS NULL
+        OR pcv."unEnrichableCheckedAt" < ${claimStaleCutoff}
+      )
+    `;
     const filterFragment = job.data.videoIds?.length
       ? Prisma.sql`
           WHERE pcv."id" = ANY(${job.data.videoIds}::text[])
             AND pcv."enrichedAt" IS NULL
             AND pcv."unEnrichable" = false
+            ${claimSentinelFragment}
         `
       : Prisma.sql`
           INNER JOIN "PublicCreator" pc ON pc."id" = pcv."creatorId"
           WHERE pcv."enrichedAt" IS NULL
             AND pcv."unEnrichable" = false
-            AND pc."isPopular" = true
+            -- PR-A item 3 — widened from pc."isPopular" = true alone. This
+            -- is the SQL mirror of CAMPAIGN_LINKED_INSPIRATION_WHERE
+            -- (lib/popular-creator-sync.ts): a creator counts if it is
+            -- EITHER isPopular=true OR linked into at least one ACTIVE
+            -- (non-archived, non-master) campaign as an inspiration source
+            -- via RefreshTarget → CampaignRefreshLink → Campaign. Keep this
+            -- EXISTS clause structurally in sync with that Prisma predicate
+            -- — if one changes (e.g. the archivedAt/isMaster condition), the
+            -- other must change with it, or the two selections silently
+            -- drift apart. The enrichedAt IS NULL AND unEnrichable = false
+            -- filters above are untouched — enrichment stays strictly
+            -- once-per-video regardless of how wide the creator scope is.
+            -- Deliberately NOT widened to stray creators (neither popular
+            -- nor campaign-linked) — no consumer reads a stray's transcript
+            -- via this default poll. (A rotation-discovered stray video can
+            -- still get enriched exactly once via the explicit videoIds
+            -- branch above — see PR-A item 6 — which bypasses this scope
+            -- filter entirely; that is a distinct, bounded, per-batch
+            -- enqueue, not this recurring background poll.)
+            AND (
+              pc."isPopular" = true
+              OR EXISTS (
+                SELECT 1 FROM "RefreshTarget" rt
+                JOIN "CampaignRefreshLink" crl ON crl."targetId" = rt.id
+                JOIN "Campaign" c ON c.id = crl."campaignId"
+                WHERE rt."publicCreatorId" = pc.id
+                  AND c."archivedAt" IS NULL
+                  AND c."isMaster" = false
+              )
+            )
+            ${claimSentinelFragment}
         `;
 
     type ClaimedRow = {

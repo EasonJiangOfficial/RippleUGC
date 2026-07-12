@@ -54,6 +54,7 @@ import {
   attachWorkerEventAlerts,
 } from "@/lib/alerts/wrappers";
 import { ALERT_SOURCES, ALERT_CODES } from "@/lib/alerts/registry";
+import { POPULAR_OR_LINKED_SELECTION_WHERE } from "@/lib/popular-creator-sync";
 
 /** Per-run hard cap. Default 1000 — env-overridable. */
 const DEFAULT_DAILY_CAP =
@@ -131,7 +132,18 @@ export async function pickRefreshBatch(
           { lastMetricSyncAt: null },
           { lastMetricSyncAt: { lt: refreshedBefore } },
         ],
-        creator: { isPopular: true },
+        // PR-A item 5 — widened from `{ isPopular: true }` alone to the SAME
+        // popular-or-linked predicate worker/popular-creator-daily-sync.ts
+        // uses to select creators (POPULAR_OR_LINKED_SELECTION_WHERE,
+        // lib/popular-creator-sync.ts): isPopular=true OR linked into at
+        // least one ACTIVE (non-archived, non-master) campaign as an
+        // inspiration source. Before this, a linked-but-not-popular
+        // creator's videos — which lib/refresh/inspiration-read.ts serves to
+        // brand-tier campaign inspiration surfaces regardless of isPopular —
+        // never had their view/like/comment counts refreshed here. Reusing
+        // the exported predicate (not a re-typed literal) keeps the two
+        // selections from silently drifting apart.
+        creator: POPULAR_OR_LINKED_SELECTION_WHERE,
         // Skip soft-retired videos. After a creator's initial full backfill,
         // the daily-sync age-out stamps `retiredAt` on rows that fell outside
         // the 7-day retention window — they drop out of the refresh set, which
@@ -176,7 +188,12 @@ export async function refreshVideoMetrics(
   candidate: MetricRefreshCandidate,
 ): Promise<boolean> {
   try {
-    const meta = await fetchSingleVideo(candidate.postUrl);
+    // PR-A item 5 — this is a deferrable 1,000-call/day cron, not a
+    // user-triggered fetch. Without an explicit tier, fetchSingleVideo's
+    // Instagram path defaults to "interactive" (looter2.ts's own default),
+    // letting this cron eat the 20% headroom the looter2 budget gate
+    // reserves for real user scrapes. "bulk" defers at 80% instead.
+    const meta = await fetchSingleVideo(candidate.postUrl, { tier: "bulk" });
     if (!meta) {
       console.warn(
         `[popular-creator-metric-refresh] No metadata returned for ${candidate.creator.platform}:${candidate.platformVideoId} (id=${candidate.id})`,

@@ -15,6 +15,9 @@ import { scrapeTikTokInspiration } from "./tiktok-inspiration";
 import type { IncrementalSyncOptions } from "./incremental-sync";
 import { Looter2RateLimitError } from "./looter2";
 import { mirrorThumbnails } from "@/lib/inspiration/thumbnail-mirror";
+import { popularCreatorEnrichQueue } from "@/lib/queue";
+import { upsertEnrichmentBatch } from "@/lib/inspiration/enrichment-batch-run";
+import { utcDateKey } from "@/lib/date-utc";
 
 interface RefreshResult {
   creatorId: string;
@@ -105,6 +108,25 @@ export async function refreshPublicCreator(
       console.log(
         `[PublicCreator Refresh] Skipping ${creator.platform} @${creator.username} — per-account scraping is not implemented for this platform`,
       );
+      // PR-A item 2 (Facebook starvation fix): stamp lastScrapedAt (and
+      // NOTHING else — no scrapeError, no video writes) even though this
+      // path never scrapes. Without this, an unsupported-platform creator's
+      // lastScrapedAt never advances, so it sorts oldest-first FOREVER in
+      // any `orderBy: { lastScrapedAt: "asc" }` rotation selection and
+      // permanently occupies a rotation slot despite always no-op'ing here.
+      // Best-effort: a write failure must not turn a clean skip into an
+      // error result.
+      await prisma.publicCreator
+        .update({
+          where: { id: creator.id },
+          data: { lastScrapedAt: new Date() },
+        })
+        .catch((err: unknown) => {
+          console.warn(
+            `[PublicCreator Refresh] Failed to stamp lastScrapedAt on unsupported-platform skip for @${creator.username}:`,
+            err instanceof Error ? err.message : String(err),
+          );
+        });
       return {
         creatorId: creator.id,
         username: creator.username,
@@ -139,6 +161,13 @@ export async function refreshPublicCreator(
     );
 
     let upsertCount = 0;
+    // PR-A item 6 (rotation write parity): newly-INSERTED rows this run, so
+    // we can enqueue enrichment for them below — rotation-discovered videos
+    // previously never got transcripts because nothing enqueued them.
+    // `knownPlatformPostIds` was captured BEFORE this scrape ran (see above),
+    // so "not in that set" reliably means "brand-new row", without an extra
+    // query.
+    const newVideoIds: string[] = [];
     for (let i = 0; i < videosToUpsert.length; i++) {
       const video = videosToUpsert[i];
       // Defense-in-depth guard (mirrors instagram-inspiration.ts:747): skip any
@@ -156,7 +185,8 @@ export async function refreshPublicCreator(
         continue;
       }
       const thumbnailUrl = mirroredThumbnails[i];
-      await prisma.publicCreatorVideo.upsert({
+      const wasExisting = knownPlatformPostIds.has(video.platformVideoId);
+      const row = await prisma.publicCreatorVideo.upsert({
         where: {
           creatorId_platformVideoId: {
             creatorId: creator.id,
@@ -182,9 +212,19 @@ export async function refreshPublicCreator(
           viewCount: video.viewCount,
           likeCount: video.likeCount,
           commentCount: video.commentCount,
+          // PR-A item 6 (rotation write parity): lib/popular-creator-sync.ts's
+          // upsert already revives a soft-retired row on re-scrape (clears
+          // retiredAt). This engine touches the SAME PublicCreatorVideo rows
+          // (shared table, two writers) — without this the row's active/
+          // retired state would depend on which engine last wrote it, and a
+          // rotation-driven update could leave a row stuck `retiredAt`-stamped
+          // even though it was just re-observed as active.
+          retiredAt: null,
         },
+        select: { id: true },
       });
       upsertCount++;
+      if (!wasExisting) newVideoIds.push(row.id);
     }
 
     // Mark success
@@ -196,6 +236,38 @@ export async function refreshPublicCreator(
     console.log(
       `[PublicCreator Refresh] ${creator.platform} @${creator.username}: ${upsertCount} videos upserted`,
     );
+
+    // PR-A item 6 (rotation write parity, continued): enqueue enrichment for
+    // brand-new rows via the SAME explicit-videoIds job shape
+    // worker/popular-creator-daily-sync.ts uses, so rotation-discovered
+    // videos get transcripts instead of waiting indefinitely (nothing else
+    // ever re-scans a stray creator's videos — the enrich worker's default
+    // poll only covers isPopular/campaign-linked creators, see PR-A item 3).
+    // Best-effort: a queue hiccup here must not turn a successful scrape into
+    // an error result.
+    if (newVideoIds.length > 0) {
+      try {
+        await upsertEnrichmentBatch(newVideoIds);
+      } catch (err) {
+        console.warn(
+          `[PublicCreator Refresh] Failed to upsert EnrichmentBatchRun for ${newVideoIds.length} new videos (@${creator.username}):`,
+          err instanceof Error ? err.message : String(err),
+        );
+      }
+      try {
+        const dateKey = utcDateKey(new Date());
+        await popularCreatorEnrichQueue.add(
+          "rotation-enrich",
+          { videoIds: newVideoIds },
+          { jobId: `rotation-enrich-${creator.id}-${dateKey}` },
+        );
+      } catch (err) {
+        console.warn(
+          `[PublicCreator Refresh] Failed to enqueue enrichment for ${newVideoIds.length} new videos (@${creator.username}):`,
+          err instanceof Error ? err.message : String(err),
+        );
+      }
+    }
 
     return {
       creatorId: creator.id,
