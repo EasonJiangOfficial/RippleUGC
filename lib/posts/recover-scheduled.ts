@@ -49,6 +49,7 @@ import {
 } from "@/lib/queue";
 import { recordAlert, resolveAlert } from "@/lib/alerts/record";
 import { ALERT_SOURCES, ALERT_CODES } from "@/lib/alerts/registry";
+import { shouldSuppressUnchangedSetAlert } from "@/lib/alerts/unchanged-set-suppression";
 
 /**
  * How far past `scheduledAt` a post must be before the sweep treats it as
@@ -519,26 +520,56 @@ export async function recoverOverdueScheduledPosts(
     // TRUE total, so `(+N more)` stays honest.
     const { sampleIds, oldestScheduledAt, newestScheduledAt } =
       await sampleBothEnds(abandonedSampleWhere, ALERT_SAMPLE_IDS);
-    console.warn(
-      `[scheduled-recovery] ${skippedAbandoned} overdue SCHEDULED shell(s) with no video/targets and no ` +
-        `campaign/script/reference — likely abandoned drafts, not publishable. Sample (oldest+newest, ` +
-        `${sampleIds.length} of ${skippedAbandoned}): ${sampleIds.join(", ")}` +
-        (skippedAbandoned > sampleIds.length ? ` (+${skippedAbandoned - sampleIds.length} more)` : ""),
-    );
-    await recordAlert({
-      severity: "WARN",
+
+    // Unchanged-set suppression (health-sweep finding 7): the sweep runs every
+    // ~60s and this same broken set of shells doesn't change tick-to-tick, so
+    // without this check the alert fires ~1,440 times/day for NOTHING new
+    // (production measured 1,752+ occurrences for 17 unchanged rows).
+    //
+    // Fingerprint input = the bounded both-ends SAMPLE ids (already fetched
+    // above, no extra query) + the TRUE count. This deliberately reuses
+    // `sampleBothEnds`'s existing "count is authoritative, sample is bounded"
+    // design rather than issuing a THIRD findMany for the full id list: the
+    // production case this fixes (17 abandoned shells) fits entirely inside
+    // the 20-id sample, so it is exactly represented. The gap this leaves
+    // (documented, not hidden): if the TRUE set exceeds ALERT_SAMPLE_IDS and a
+    // member OUTSIDE the sampled ids is simultaneously replaced by a different
+    // one outside the sample (net-same count, net-same sampled ids), that
+    // swap would go undetected and this tick would be (wrongly) suppressed —
+    // a narrow edge case only possible once the abandoned backlog is already
+    // large. Re-alerts immediately on any change the sample OR the count can
+    // see, or every 24h as a heartbeat regardless — see
+    // lib/alerts/unchanged-set-suppression.ts.
+    const suppressDecision = await shouldSuppressUnchangedSetAlert({
       source: ALERT_SOURCES.CRON_SCHEDULED_RECOVERY,
       code: ALERT_CODES.SCHEDULED_SHELLS_ABANDONED,
-      message:
-        `${skippedAbandoned} overdue SCHEDULED shell(s) have no video/targets and no sign of active ` +
-        `production (no campaign, script, reference video, or Ultra provenance) — likely abandoned.`,
-      context: {
-        count: skippedAbandoned,
-        sampleIds,
-        oldestScheduledAt,
-        newestScheduledAt,
-      },
+      ids: [...sampleIds, `count:${skippedAbandoned}`],
+      now,
     });
+
+    if (!suppressDecision.suppress) {
+      console.warn(
+        `[scheduled-recovery] ${skippedAbandoned} overdue SCHEDULED shell(s) with no video/targets and no ` +
+          `campaign/script/reference — likely abandoned drafts, not publishable. Sample (oldest+newest, ` +
+          `${sampleIds.length} of ${skippedAbandoned}): ${sampleIds.join(", ")}` +
+          (skippedAbandoned > sampleIds.length ? ` (+${skippedAbandoned - sampleIds.length} more)` : ""),
+      );
+      await recordAlert({
+        severity: "WARN",
+        source: ALERT_SOURCES.CRON_SCHEDULED_RECOVERY,
+        code: ALERT_CODES.SCHEDULED_SHELLS_ABANDONED,
+        message:
+          `${skippedAbandoned} overdue SCHEDULED shell(s) have no video/targets and no sign of active ` +
+          `production (no campaign, script, reference video, or Ultra provenance) — likely abandoned.`,
+        context: {
+          count: skippedAbandoned,
+          sampleIds,
+          oldestScheduledAt,
+          newestScheduledAt,
+          setFingerprint: suppressDecision.setFingerprint,
+        },
+      });
+    }
   } else {
     await resolveAlert({
       source: ALERT_SOURCES.CRON_SCHEDULED_RECOVERY,

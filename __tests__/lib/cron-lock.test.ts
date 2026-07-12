@@ -50,7 +50,11 @@ vi.mock("ioredis", () => {
 // Import AFTER mocking so the module picks up our fake client.
 // closeCronLock resets the module-level `client` singleton, which lets each
 // test start fresh without re-importing.
-import { withCronLock, closeCronLock } from "@/lib/cron-lock";
+import {
+  withCronLock,
+  closeCronLock,
+  __resetCronLockSkipLogForTests,
+} from "@/lib/cron-lock";
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
 
@@ -70,6 +74,9 @@ beforeEach(() => {
   // Default connect/on stubs so getLockClient() doesn't throw.
   mockConnect.mockResolvedValue(undefined);
   mockOn.mockReturnValue(undefined);
+  // Fresh skip-log sample state per test — otherwise a prior test's "held by
+  // another replica" log would suppress this test's first log too.
+  __resetCronLockSkipLogForTests();
 });
 
 afterEach(async () => {
@@ -128,6 +135,83 @@ describe("withCronLock — held by another replica (normal skip)", () => {
     await withCronLock("test-job", 5_000, fn);
 
     expect(mockEval).not.toHaveBeenCalled();
+  });
+});
+
+describe("withCronLock — skip-log sampling (health-sweep finding 5)", () => {
+  // "held by another replica — skipping" is EXPECTED noise every tick with N
+  // replicas (1,610 of 3,006 worker log lines measured in production).
+  // Sampled to at most once per lock name per hour.
+  it("logs the FIRST skip for a lock name", async () => {
+    mockSet.mockResolvedValue(null);
+    const logSpy = vi.spyOn(console, "log").mockImplementation(() => {});
+    try {
+      await withCronLock("sampled-job", 5_000, vi.fn());
+      expect(logSpy).toHaveBeenCalledTimes(1);
+      expect(String(logSpy.mock.calls[0][0])).toContain(
+        '"sampled-job" held by another replica',
+      );
+    } finally {
+      logSpy.mockRestore();
+    }
+  });
+
+  it("SILENTLY skips a SECOND skip for the SAME lock name within the hour — no log line", async () => {
+    mockSet.mockResolvedValue(null);
+    const logSpy = vi.spyOn(console, "log").mockImplementation(() => {});
+    try {
+      await withCronLock("sampled-job", 5_000, vi.fn());
+      logSpy.mockClear();
+      // 5 minutes later — well within the 1hr sample window.
+      vi.setSystemTime(new Date(Date.now() + 5 * 60 * 1000));
+      await withCronLock("sampled-job", 5_000, vi.fn());
+      expect(logSpy).not.toHaveBeenCalled();
+    } finally {
+      logSpy.mockRestore();
+    }
+  });
+
+  it("logs AGAIN once the 1-hour sample window has elapsed", async () => {
+    mockSet.mockResolvedValue(null);
+    const logSpy = vi.spyOn(console, "log").mockImplementation(() => {});
+    try {
+      await withCronLock("sampled-job", 5_000, vi.fn());
+      logSpy.mockClear();
+      // 61 minutes later — past the 1hr window.
+      vi.setSystemTime(new Date(Date.now() + 61 * 60 * 1000));
+      await withCronLock("sampled-job", 5_000, vi.fn());
+      expect(logSpy).toHaveBeenCalledTimes(1);
+    } finally {
+      logSpy.mockRestore();
+    }
+  });
+
+  it("samples INDEPENDENTLY per lock name — a fresh name always logs its own first skip", async () => {
+    mockSet.mockResolvedValue(null);
+    const logSpy = vi.spyOn(console, "log").mockImplementation(() => {});
+    try {
+      await withCronLock("job-a", 5_000, vi.fn());
+      logSpy.mockClear();
+      await withCronLock("job-b", 5_000, vi.fn());
+      expect(logSpy).toHaveBeenCalledTimes(1);
+      expect(String(logSpy.mock.calls[0][0])).toContain('"job-b"');
+    } finally {
+      logSpy.mockRestore();
+    }
+  });
+
+  it("a SUCCESSFUL acquire never touches the skip-log sampler (only the not-acquired path logs)", async () => {
+    setupHappyPath();
+    const logSpy = vi.spyOn(console, "log").mockImplementation(() => {});
+    try {
+      await withCronLock("acquired-job", 5_000, vi.fn(() => Promise.resolve(undefined)));
+      const skipLogs = logSpy.mock.calls.filter((c) =>
+        String(c[0]).includes("held by another replica"),
+      );
+      expect(skipLogs).toHaveLength(0);
+    } finally {
+      logSpy.mockRestore();
+    }
   });
 });
 

@@ -79,6 +79,29 @@ export async function runAnomalyCheck(
     synthetic: r.fingerprint === SYNTHETIC_PROBE_FINGERPRINT,
   }));
 
+  // ── SPIKE-input exclusion (health-sweep finding 8) ──────────────────────────
+  // Snapshot which of THIS window's fingerprints currently carry an open
+  // (unresolved) SystemAlert of their own. Fold into every rollup row for that
+  // fingerprint (historical AND recent — the per-source baseline reads the
+  // SAME rows, so a chronically-open fingerprint must not poison it either).
+  // See lib/alerts/anomaly.ts `hasOpenAlert` / `isExcludedFromSpikeInput`.
+  const allFingerprints = new Set<string>();
+  for (const r of rollups) {
+    if (r.fingerprint) allFingerprints.add(r.fingerprint);
+  }
+  if (allFingerprints.size > 0) {
+    const openFpRows = await prisma.systemAlert.findMany({
+      where: { fingerprint: { in: [...allFingerprints] }, resolvedAt: null },
+      select: { fingerprint: true },
+    });
+    const openFpSet = new Set(openFpRows.map((r) => r.fingerprint));
+    if (openFpSet.size > 0) {
+      for (const r of rollups) {
+        if (r.fingerprint && openFpSet.has(r.fingerprint)) r.hasOpenAlert = true;
+      }
+    }
+  }
+
   // Attach severity for the two recent windows (needed for SPIKE new-error +
   // OUTAGE CRITICAL checks) by joining the underlying SystemAlert severities.
   const recentFps = new Set<string>();
@@ -218,6 +241,29 @@ export async function runAnomalyCheck(
       resolved += res.count;
     }
   }
+
+  // ── Auto-resolve stale hour-scoped ANOMALY_INFLUX rows (health-sweep
+  // finding 3) ────────────────────────────────────────────────────────────
+  // Unlike SPIKE/OUTAGE (persistent per-source entities with real hysteresis
+  // in the detector above), INFLUX's entityId IS the completed-hour bucket
+  // key ("YYYY-MM-DD-HH"). Once that hour has passed, NO future tick ever
+  // re-evaluates the SAME entityId/fingerprint again — detectAnomalies only
+  // ever fires/resolves for the CURRENT `lastHour`. Without this sweep a past
+  // window's INFLUX alert stays open forever (production measured 13 open
+  // rows). Resolve every OPEN influx row whose window isn't the one being
+  // evaluated THIS tick; the current lastHour's row (if still open/firing) is
+  // untouched here and is instead governed by detectAnomalies' own fire logic
+  // above.
+  const staleInflux = await prisma.systemAlert.updateMany({
+    where: {
+      source: ALERT_SOURCES.INTERNAL_ANOMALY,
+      code: ALERT_CODES.ANOMALY_INFLUX,
+      resolvedAt: null,
+      entityId: { not: lastHour },
+    },
+    data: { resolvedAt: now, resolvedBy: "auto/anomaly-detector-window-closed" },
+  });
+  resolved += staleInflux.count;
 
   return { scannedBuckets: rollups.length, fired, resolved };
 }
