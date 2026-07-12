@@ -134,4 +134,20 @@ if (typeof window !== 'undefined') {
   if (!HTMLElement.prototype.scrollIntoView) {
     HTMLElement.prototype.scrollIntoView = vi.fn();
   }
+
+  // jsdom's HTMLCanvasElement.getContext is unimplemented: every call logs
+  // "Error: Not implemented: HTMLCanvasElement.prototype.getContext" via
+  // jsdom's virtual console (returning null/undefined) — several components
+  // call it under jsdom (components/auth/RippleField.tsx,
+  // components/fable/ChannelCanvas.tsx, components/fable/CausticCanvas.tsx,
+  // components/posts/VideoThumbnail.tsx,
+  // components/posts/VideoUploadSection.tsx,
+  // components/posts/PlannerSlideout.tsx), so the trace prints on every full
+  // suite run and buries real output. Tests already pass either way — this
+  // is pure noise. Stub it so the RETURN VALUE stays identical (null) and
+  // only the console spam goes away: do NOT return a fake 2d context object,
+  // since components branch on `if (ctx)` and a truthy fake would flip that.
+  HTMLCanvasElement.prototype.getContext = vi.fn(
+    () => null,
+  ) as unknown as typeof HTMLCanvasElement.prototype.getContext;
 }
