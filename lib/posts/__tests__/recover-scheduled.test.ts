@@ -83,21 +83,36 @@ function installFindMany(opts: {
    */
   abandonedRows?: { id: string; scheduledAt: Date }[];
 }) {
+  // sampleBothEnds now sorts on a two-key orderBy array — [{ scheduledAt },
+  // { id }] — so the mock's own ordering direction lookup and the id
+  // tiebreaker below must model that array shape, not a single-key object.
   const orderSliced = (
     rows: { id: string; scheduledAt: Date }[],
-    args: { orderBy?: { scheduledAt?: "asc" | "desc" }; take?: number },
+    args: {
+      orderBy?:
+        | { scheduledAt?: "asc" | "desc" }
+        | { scheduledAt?: "asc" | "desc"; id?: "asc" | "desc" }[];
+      take?: number;
+    },
   ) => {
-    const dir = args.orderBy?.scheduledAt === "desc" ? "desc" : "asc";
-    const sorted = [...rows].sort((a, b) =>
-      dir === "desc"
-        ? b.scheduledAt.getTime() - a.scheduledAt.getTime()
-        : a.scheduledAt.getTime() - b.scheduledAt.getTime(),
-    );
+    const primaryOrder = Array.isArray(args.orderBy) ? args.orderBy[0] : args.orderBy;
+    const dir = primaryOrder?.scheduledAt === "desc" ? "desc" : "asc";
+    const sorted = [...rows].sort((a, b) => {
+      const scheduledDelta =
+        dir === "desc"
+          ? b.scheduledAt.getTime() - a.scheduledAt.getTime()
+          : a.scheduledAt.getTime() - b.scheduledAt.getTime();
+      if (scheduledDelta !== 0) return scheduledDelta;
+      // Tiebreaker mirrors the production `id` secondary sort.
+      return dir === "desc" ? b.id.localeCompare(a.id) : a.id.localeCompare(b.id);
+    });
     return typeof args.take === "number" ? sorted.slice(0, args.take) : sorted;
   };
   mocks.prisma.scheduledPost.findMany.mockImplementation(async (args: {
     where: { scheduledAt?: { gte?: Date; lt?: Date }; campaignId?: unknown };
-    orderBy?: { scheduledAt?: "asc" | "desc" };
+    orderBy?:
+      | { scheduledAt?: "asc" | "desc" }
+      | { scheduledAt?: "asc" | "desc"; id?: "asc" | "desc" }[];
     take?: number;
   }) => {
     const sa = args.where.scheduledAt ?? {};
@@ -569,10 +584,21 @@ describe("recoverOverdueScheduledPosts", () => {
       expect(c.where.scheduledAt.gte).toBeUndefined();
       expect(c.select).toEqual({ id: true, scheduledAt: true });
     }
-    const oldestRead = abandonedSampleCalls.find((c) => c[0].orderBy?.scheduledAt === "asc");
-    const newestRead = abandonedSampleCalls.find((c) => c[0].orderBy?.scheduledAt === "desc");
+    const oldestRead = abandonedSampleCalls.find(
+      (c) => c[0].orderBy?.[0]?.scheduledAt === "asc",
+    );
+    const newestRead = abandonedSampleCalls.find(
+      (c) => c[0].orderBy?.[0]?.scheduledAt === "desc",
+    );
     expect(oldestRead).toBeDefined();
     expect(newestRead).toBeDefined();
+    // Deterministic-tiebreaker regression (PR #783 finding): with tied
+    // scheduledAt values, an orderBy on scheduledAt alone lets Postgres return
+    // tied rows in unstable order tick-to-tick, churning the sampled id set
+    // and defeating the unchanged-set suppression fingerprint. `id` must be a
+    // secondary sort key on BOTH the oldest-first and newest-first reads.
+    expect(oldestRead![0].orderBy).toEqual([{ scheduledAt: "asc" }, { id: "asc" }]);
+    expect(newestRead![0].orderBy).toEqual([{ scheduledAt: "desc" }, { id: "desc" }]);
     expect(oldestRead![0].take + newestRead![0].take).toBe(20); // ALERT_SAMPLE_IDS
   });
 
@@ -842,10 +868,14 @@ describe("recoverOverdueScheduledPosts", () => {
       expect(c.where.targets).toEqual({ some: {} });
       expect(c.select).toEqual({ id: true, scheduledAt: true });
     }
-    const oldestRead = sampleCalls.find((c) => c[0].orderBy?.scheduledAt === "asc");
-    const newestRead = sampleCalls.find((c) => c[0].orderBy?.scheduledAt === "desc");
+    const oldestRead = sampleCalls.find((c) => c[0].orderBy?.[0]?.scheduledAt === "asc");
+    const newestRead = sampleCalls.find((c) => c[0].orderBy?.[0]?.scheduledAt === "desc");
     expect(oldestRead).toBeDefined();
     expect(newestRead).toBeDefined();
+    // Same deterministic-tiebreaker regression as the abandoned-shell sample:
+    // `id` must be a secondary sort key on both reads.
+    expect(oldestRead![0].orderBy).toEqual([{ scheduledAt: "asc" }, { id: "asc" }]);
+    expect(newestRead![0].orderBy).toEqual([{ scheduledAt: "desc" }, { id: "desc" }]);
     expect(oldestRead![0].take + newestRead![0].take).toBe(20); // ALERT_SAMPLE_IDS cap
   });
 
@@ -1260,15 +1290,19 @@ describe("sampleBothEnds", () => {
   }
   function installRows(rows: { id: string; scheduledAt: Date }[]) {
     mocks.prisma.scheduledPost.findMany.mockImplementation(async (args: {
-      orderBy?: { scheduledAt?: "asc" | "desc" };
+      orderBy?: { scheduledAt?: "asc" | "desc"; id?: "asc" | "desc" }[];
       take?: number;
     }) => {
-      const dir = args.orderBy?.scheduledAt === "desc" ? "desc" : "asc";
-      const sorted = [...rows].sort((a, b) =>
-        dir === "desc"
-          ? b.scheduledAt.getTime() - a.scheduledAt.getTime()
-          : a.scheduledAt.getTime() - b.scheduledAt.getTime(),
-      );
+      const dir = args.orderBy?.[0]?.scheduledAt === "desc" ? "desc" : "asc";
+      const sorted = [...rows].sort((a, b) => {
+        const scheduledDelta =
+          dir === "desc"
+            ? b.scheduledAt.getTime() - a.scheduledAt.getTime()
+            : a.scheduledAt.getTime() - b.scheduledAt.getTime();
+        if (scheduledDelta !== 0) return scheduledDelta;
+        // Tiebreaker mirrors the production `id` secondary sort.
+        return dir === "desc" ? b.id.localeCompare(a.id) : a.id.localeCompare(b.id);
+      });
       return typeof args.take === "number" ? sorted.slice(0, args.take) : sorted;
     });
   }
@@ -1331,12 +1365,22 @@ describe("sampleBothEnds", () => {
     await sampleBothEnds(WHERE, 20);
     const calls = mocks.prisma.scheduledPost.findMany.mock.calls;
     expect(calls).toHaveLength(2);
-    const asc = calls.find((c) => c[0].orderBy?.scheduledAt === "asc");
-    const desc = calls.find((c) => c[0].orderBy?.scheduledAt === "desc");
+    const asc = calls.find((c) => c[0].orderBy?.[0]?.scheduledAt === "asc");
+    const desc = calls.find((c) => c[0].orderBy?.[0]?.scheduledAt === "desc");
     expect(asc).toBeDefined();
     expect(desc).toBeDefined();
     expect(asc![0].take + desc![0].take).toBe(20);
     expect(asc![0].select).toEqual({ id: true, scheduledAt: true });
+  });
+
+  it("deterministic tiebreaker (PR #783 finding): both reads carry `id` as a secondary sort key, so tied scheduledAt values can't churn the sampled id set tick-to-tick", async () => {
+    installRows(ageRows(3));
+    await sampleBothEnds(WHERE, 20);
+    const calls = mocks.prisma.scheduledPost.findMany.mock.calls;
+    const asc = calls.find((c) => c[0].orderBy?.[0]?.scheduledAt === "asc");
+    const desc = calls.find((c) => c[0].orderBy?.[0]?.scheduledAt === "desc");
+    expect(asc![0].orderBy).toEqual([{ scheduledAt: "asc" }, { id: "asc" }]);
+    expect(desc![0].orderBy).toEqual([{ scheduledAt: "desc" }, { id: "desc" }]);
   });
 });
 
