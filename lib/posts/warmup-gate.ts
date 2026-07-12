@@ -4,18 +4,21 @@
  * worker, and the planner JSX all share ONE implementation that can be unit
  * tested directly (rather than each maintaining a private copy of the rule).
  *
- * Warmup flow (single-sourced):
+ * NOTE (2026-07-12): the automated warmup BOT was removed (owner decision: VAs
+ * do warmups, not a bot). The publish worker no longer enqueues warmup sessions
+ * at publish time, so `shouldEnqueueWarmupAtPublish` was deleted. The helpers
+ * below (`isWarmupEligibleAccount`, `shouldScheduleWarmupAtCreation`,
+ * `showCancelWarmupButton`) are retained for the creation route + planner UI,
+ * which still read/write `ScheduledPost.warmupScheduled`; that column is now
+ * inert data pending a schema-drop follow-up. `isBrandSponsoredCampaign` below
+ * is unrelated to warmup and stays as a general helper.
+ *
+ * Historical creation-path flow (still live, now bot-free):
  *   1. Creation route (POST /api/posts) records the per-post decision in
  *      `ScheduledPost.warmupScheduled` — true iff the user left warmup on
  *      (`runWarmup`) AND at least one selected account is warmup-eligible.
- *      It does NOT enqueue warmup jobs itself.
- *   2. The publish worker (worker/index.ts) is the SINGLE authoritative
- *      enqueue site. At publish time it enqueues warmup ONLY when
- *      `warmupScheduled` is still true, using postId-scoped jobIds that
- *      cancelWarmupJobs() can remove.
- *   3. Turning runWarmup off at creation, or clicking "Cancel warmup", clears
- *      `warmupScheduled`, so the worker enqueues nothing — the user's choice
- *      is honored end-to-end.
+ *   2. Turning runWarmup off at creation, or clicking "Cancel warmup", clears
+ *      `warmupScheduled`.
  */
 
 import { WARMUP_FEATURE_ENABLED } from "@/lib/feature-flags";
@@ -51,10 +54,13 @@ export function isWarmupEligibleAccount(
   account: WarmupEligibleAccountInput,
 ): boolean {
   // Feature shelved: no account is eligible while warmup is disabled. This is
-  // the single backend kill-switch — it cascades into both
-  // shouldScheduleWarmupAtCreation and shouldEnqueueWarmupAtPublish, so the
-  // creation route never marks a post warmup-scheduled and the worker never
-  // enqueues a session, regardless of the account's stored autoWarmup flag.
+  // the single backend kill-switch — it cascades into
+  // shouldScheduleWarmupAtCreation, so the creation route never marks a post
+  // warmup-scheduled, regardless of the account's stored autoWarmup flag.
+  // NOTE (2026-07-12): the automated warmup bot that consumed these decisions
+  // at publish time was removed (owner decision: VAs do warmups). This helper
+  // and shouldScheduleWarmupAtCreation are retained but no longer drive any
+  // bot; warmupScheduled is now inert data pending a schema follow-up.
   if (!WARMUP_FEATURE_ENABLED) return false;
   return (
     account.autoWarmup &&
@@ -76,21 +82,6 @@ export function shouldScheduleWarmupAtCreation(
 ): boolean {
   if (user && !isBotWarmupAllowed(user)) return false;
   return runWarmup && accounts.some(isWarmupEligibleAccount);
-}
-
-/**
- * Publish-worker gate: should the worker enqueue warmup for this post NOW?
- * True iff the per-post decision (`warmupScheduled`) is still set AND at least
- * one target account is eligible. `warmupScheduled === false` (runWarmup off at
- * creation, or "Cancel warmup" / cancel paths) hard-stops ALL warmup here.
- */
-export function shouldEnqueueWarmupAtPublish(
-  warmupScheduled: boolean,
-  accounts: readonly WarmupEligibleAccountInput[],
-  user?: EffectivePlanUser,
-): boolean {
-  if (user && !isBotWarmupAllowed(user)) return false;
-  return warmupScheduled && accounts.some(isWarmupEligibleAccount);
 }
 
 /**

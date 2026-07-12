@@ -160,7 +160,7 @@ flowchart TD
 | `va-warmup-reminder` | Per-post VA pre/post notifications |
 | `post-reminder` | Creator email ~7min before go-live |
 | `drive-watch` | Google Drive ready-folder polling (2min) |
-| `warmup-session` | Automated bot (disabled for ULTRA) |
+| ~~`warmup-session`~~ | REMOVED 2026-07-12 — automated warmup bot deleted (owner decision: VAs do warmups). worker/warmup.ts + Dockerfile.warmup gone. |
 
 ### 3.3 Built vs gaps
 

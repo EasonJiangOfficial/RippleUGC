@@ -159,13 +159,9 @@ import { recoverCapDeferredTargets } from "@/lib/posts/cap-retry-sweep";
 // from this file's old local copy.
 import { getWorkerConnection as getRedisConnection } from "@/lib/redis-connection";
 import { publishPostEvent } from "@/lib/redis-pubsub";
-import { canUploadVideo, PLAN_LIMITS, type Plan } from "@/lib/plan";
+import { canUploadVideo } from "@/lib/plan";
 import { precondition } from "@/lib/guards";
 import { verifyTargetCampaignIntact } from "@/lib/publish-guard";
-import {
-  isWarmupEligibleAccount,
-  shouldEnqueueWarmupAtPublish,
-} from "@/lib/posts/warmup-gate";
 import { postNeedsApproval } from "@/lib/approval/gate";
 import { generateHashes } from "@/lib/matching/hash";
 import { matchByHash } from "@/lib/matching/match";
@@ -211,35 +207,6 @@ import {
 import { runUltraScriptDrop } from "./ultra-script-drop";
 import { runUltraLateRollover } from "@/lib/ultra/late-rollover";
 
-function effectivePlanForWarmups(user: {
-  plan: string;
-  trialEndsAt: Date | null;
-}): Plan {
-  // Operator-managed tiers (ULTRA/ADMIN) resolve as-is BEFORE the trial
-  // branch: an in-trial ULTRA user must NOT fall through to MAX (25/day) —
-  // Ultra accounts are warmed by a human VA, and PLAN_LIMITS.ULTRA
-  // .warmupsPerDay = 0 hard-blocks the bot via the existing limit<=0 path.
-  if (user.plan === "ULTRA" || user.plan === "ADMIN") return user.plan as Plan;
-  if (user.trialEndsAt && user.trialEndsAt.getTime() > Date.now()) return "MAX";
-  return user.plan as Plan;
-}
-
-async function canQueueWarmupForUser(userId: string, plan: Plan): Promise<boolean> {
-  const limit = PLAN_LIMITS[plan].warmupsPerDay;
-  if (limit === Infinity) return true;
-  if (limit <= 0) return false;
-  const now = new Date();
-  const todayStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
-  const tomorrowStart = new Date(todayStart.getTime() + 24 * 60 * 60 * 1000);
-  const usedToday = await prisma.engagementSession.count({
-    where: {
-      createdAt: { gte: todayStart, lt: tomorrowStart },
-      sessionType: { in: ["pre-post", "post-post"] },
-      connectedAccount: { userId },
-    },
-  });
-  return usedToday < limit;
-}
 import {
   withWorkerAlerts,
   attachWorkerEventAlerts,
@@ -622,117 +589,11 @@ const worker = !publishActive ? null : new Worker<PublishJobData>(
     };
 
     await log("INFO", `Publishing started — ${post.targets.length} target(s)`);
-    const warmupPlan = effectivePlanForWarmups(post.user);
 
-    // Pre-post warmup: queue 5-min warmup for accounts with autoWarmup enabled.
-    // YouTube uses an API-only flow with no browser bot, so it never warms up.
-    //
-    // The worker is the SINGLE authoritative warmup-enqueue site (the
-    // creation route only records the per-post decision via `warmupScheduled`).
-    // Running warmup here — at publish time, with the loop below blocking the
-    // publish until the sessions finish — is the intended "warm up → post →
-    // warm up" sequence, which the fire-and-forget delayed-job approach in the
-    // creation route could not guarantee.
-    //
-    // Gated on `post.warmupScheduled` — the per-post authoritative decision set
-    // at creation time (app/api/posts/route.ts) and cleared by the
-    // "Cancel warmup" button (/api/posts/[id]/cancel-warmup) + the
-    // CANCELLED-status path. When warmup is turned off for this post
-    // (runWarmup=false at create, or cancelled later), the flag is false so this
-    // block enqueues NOTHING — the user's choice is respected end-to-end.
-    //
-    // jobIds are postId-scoped (`warmup-pre-<postId>-<accountId>`) so
-    // cancelWarmupJobs(postId) removes exactly these jobs.
-    const warmupCandidates = post.targets.map((t) => t.connectedAccount);
-    const warmupAccounts = shouldEnqueueWarmupAtPublish(
-      post.warmupScheduled,
-      warmupCandidates,
-      post.user,
-    )
-      ? warmupCandidates.filter(isWarmupEligibleAccount)
-      : [];
-
-    if (warmupAccounts.length > 0) {
-      await log("INFO", `Pre-post warmup for ${warmupAccounts.length} account(s)...`);
-      const { warmupQueue } = await import("@/lib/queue");
-      const warmupSessionIds: string[] = [];
-
-      for (const account of warmupAccounts) {
-        const withinWarmupCap = await canQueueWarmupForUser(account.userId, warmupPlan);
-        if (!withinWarmupCap) {
-          await log("WARN", `Daily auto-warmup limit reached for ${warmupPlan}; skipping remaining pre-post warmups`);
-          break;
-        }
-        const session = await prisma.engagementSession.create({
-          data: {
-            connectedAccountId: account.id,
-            scheduledPostId,
-            platform: account.platform,
-            sessionType: "pre-post",
-            status: "PENDING",
-          },
-        });
-        warmupSessionIds.push(session.id);
-        await warmupQueue.add(
-          "warmup-session",
-          {
-            connectedAccountId: account.id,
-            platform: account.platform as "INSTAGRAM" | "TIKTOK",
-            username: account.username,
-            scheduledPostId,
-            sessionType: "pre-post" as const,
-            // Honor the per-post recordWarmup toggle (set at creation time).
-            recordVideo: post.recordWarmup,
-          },
-          { jobId: `warmup-pre-${scheduledPostId}-${account.id}` },
-        );
-      }
-
-      // Wait for warmup sessions to complete (max 6 min timeout)
-      const warmupTimeout = 6 * 60 * 1000;
-      const warmupStart = Date.now();
-      while (Date.now() - warmupStart < warmupTimeout) {
-        const pending = await prisma.engagementSession.count({
-          where: { id: { in: warmupSessionIds }, status: { in: ["PENDING", "RUNNING"] } },
-        });
-        if (pending === 0) break;
-        await new Promise((r) => setTimeout(r, 5000));
-      }
-      await log("INFO", "Pre-post warmup complete");
-
-      // Re-check post status and publishJobId — it may have been cancelled/rescheduled during warmup
-      const freshPost = await prisma.scheduledPost.findUnique({
-        where: { id: scheduledPostId },
-        select: { status: true, publishJobId: true },
-      });
-      if (!freshPost) {
-        await log("INFO", "Post was deleted during warmup — aborting");
-        return;
-      }
-      if (!freshPost.publishJobId) {
-        await log(
-          "ERROR",
-          "Post lost its publishJobId during warmup — refusing to publish (possible race or data corruption)",
-        );
-        return;
-      }
-      if (job.id && freshPost.publishJobId !== job.id) {
-        await log("INFO", "Post was rescheduled during warmup — aborting (newer job will handle it)");
-        return;
-      }
-      if (freshPost.status === "CANCELLED") {
-        await log("INFO", "Post was cancelled during warmup — aborting");
-        return;
-      }
-      if (freshPost.status === "REJECTED") {
-        await log("INFO", "Post was rejected during warmup — aborting");
-        return;
-      }
-      if (freshPost.status !== "SCHEDULED" && freshPost.status !== "PUBLISHING") {
-        await log("WARN", `Post status changed to ${freshPost.status} during warmup — aborting`);
-        return;
-      }
-    }
+    // Auto-warmup bot removed (owner decision 2026-07-12: VAs do warmups, not a
+    // bot). The publish worker no longer enqueues pre-post warmup sessions or
+    // blocks on them; ULTRA VA warmup reminders are handled below via
+    // scheduleVaWarmupRemindersForUltraPost / the va-warmup-reminder queue.
 
     // Atomic claim (architecture P0-1 / scenarios P0-1): flip the post to
     // PUBLISHING only from a not-yet-finished state, gated on publishJobId.
@@ -1632,59 +1493,9 @@ const worker = !publishActive ? null : new Worker<PublishJobData>(
       console.error("[worker] Failed to enqueue VA post-warmup reminder:", e);
     }
 
-    // 6. Post-post warmup: queue 5-min warmup after publishing.
-    // `warmupAccounts` is already gated on post.warmupScheduled (see the
-    // pre-post block above), so a post with warmup turned off / cancelled
-    // never reaches here. jobIds are postId-scoped so cancelWarmupJobs can
-    // remove a not-yet-run post-post job.
-    if (warmupAccounts.length > 0) {
-      // The post is already finalized (PUBLISHED/PARTIALLY_PUBLISHED) at this
-      // point — post-post warmup is a best-effort, fire-and-forget follow-up.
-      // A transient DB/Redis error here (engagementSession.create,
-      // canQueueWarmupForUser, or warmupQueue.add) must NOT fail the publish
-      // job: a thrown error would let BullMQ retry the job, re-enter the
-      // processor on an already-PUBLISHED post, and surface a false
-      // PUBLISH_FAILED alert. Wrap the whole block like the email block above
-      // so the publish result is never poisoned by warmup-enqueue failures.
-      try {
-        await log("INFO", `Post-post warmup for ${warmupAccounts.length} account(s)...`);
-        const { warmupQueue } = await import("@/lib/queue");
-        for (const account of warmupAccounts) {
-          const withinWarmupCap = await canQueueWarmupForUser(account.userId, warmupPlan);
-          if (!withinWarmupCap) {
-            await log("WARN", `Daily auto-warmup limit reached for ${warmupPlan}; skipping remaining post-post warmups`);
-            break;
-          }
-          await prisma.engagementSession.create({
-            data: {
-              connectedAccountId: account.id,
-              scheduledPostId,
-              platform: account.platform,
-              sessionType: "post-post",
-              status: "PENDING",
-            },
-          });
-          await warmupQueue.add(
-            "warmup-session",
-            {
-              connectedAccountId: account.id,
-              platform: account.platform as "INSTAGRAM" | "TIKTOK",
-              username: account.username,
-              scheduledPostId,
-              sessionType: "post-post" as const,
-              // Honor the per-post recordWarmup toggle (set at creation time).
-              recordVideo: post.recordWarmup,
-            },
-            { jobId: `warmup-post-${scheduledPostId}-${account.id}` },
-          );
-        }
-        // Fire-and-forget — don't wait for post-post warmup
-      } catch (e) {
-        // Best-effort: never let a warmup-enqueue failure fail an already
-        // published post. Log and move on — the post is committed.
-        console.error("[worker] Failed to enqueue post-post warmup:", e);
-      }
-    }
+    // Post-post auto-warmup bot removed (owner decision 2026-07-12: VAs do
+    // warmups). The ULTRA VA post-warmup reminder is enqueued above via
+    // enqueueVaPostWarmupReminderAfterPublish.
   },
   ),
   // stalledInterval bumped from 5min → 10min (effective stalled threshold is
@@ -2605,8 +2416,9 @@ if (roles.has("housekeeping")) cron.schedule("0 8 * * *", () => {
 // skipDuplicates against @@unique([connectedAccountId, day]) means a re-run, or
 // a second worker replica winning the cron-lock race, never double-creates.
 //
-// DISTINCT from the automated engagement bot (warmupQueue / worker/warmup.ts):
-// this queue is worked by a human VA in the /va/warmup workspace.
+// This is the ONLY warmup path now: the automated warmup bot (worker/warmup.ts
+// + warmupQueue) was removed 2026-07-12 (owner decision). This queue is worked
+// by a human VA in the /va/warmup workspace.
 //
 // TODO: gate on the warmup add-on subscription once billing lands — see the
 // same TODO in lib/va/warmup-queue.ts. No billing today; generate for all
@@ -5004,18 +4816,18 @@ if (roles.has("enrich")) cron.schedule("0 * * * *", () => {
 // Mark *genuinely stale* engagement sessions (RUNNING/PENDING) as FAILED on
 // restart.
 //
-// IMPORTANT: the warmup bot runs as a SEPARATE Railway service (worker/warmup.ts
-// — never imported here), and the publish worker creates a session and then
-// awaits it for up to 6 minutes. A restart / rolling deploy / ON_FAILURE retry
-// of THIS main worker must NOT force-fail a session that is actively in flight
-// on another process — doing so corrupts a live warmup and permanently
-// mislabels the row FAILED.
+// This sweeps stale rows left by the MANUAL engagement-session flow
+// (app/api/accounts/[id]/engagement → the engagement-session worker below). The
+// automated pre/post-post warmup bot that also produced EngagementSession rows
+// was removed 2026-07-12 (owner decision: VAs do warmups). A restart / rolling
+// deploy / ON_FAILURE retry of THIS main worker must NOT force-fail a session
+// that is actively in flight on another process — doing so corrupts a live
+// session and permanently mislabels the row FAILED.
 //
 // We therefore only sweep sessions that have not been touched
-// (`updatedAt`) within the max plausible session runtime. The publish-side wait
-// loop is 6 min and the bot's own run adds more, so 15 min is a safe floor:
-// anything older than that cannot still be a healthy in-flight session, while
-// anything newer is left alone for its owning process to finish.
+// (`updatedAt`) within the max plausible session runtime. 15 min is a safe
+// floor: anything older than that cannot still be a healthy in-flight session,
+// while anything newer is left alone for its owning process to finish.
 const STALE_SESSION_MAX_RUNTIME_MS = 15 * 60 * 1000;
 if (roles.has("warmup")) (async () => {
   try {

@@ -8,7 +8,6 @@ vi.mock("@/lib/feature-flags", () => ({ WARMUP_FEATURE_ENABLED: true }));
 import {
   isBotWarmupAllowed,
   shouldScheduleWarmupAtCreation,
-  shouldEnqueueWarmupAtPublish,
   type WarmupEligibleAccountInput,
 } from "@/lib/posts/warmup-gate";
 import type { EffectivePlanUser } from "@/lib/plan";
@@ -48,12 +47,6 @@ describe("ULTRA bot block in warmup gates", () => {
     expect(shouldScheduleWarmupAtCreation(true, [eligibleIG], ultraUser)).toBe(
       false,
     );
-  });
-
-  it("does not enqueue bot warmup at publish for ULTRA", () => {
-    expect(
-      shouldEnqueueWarmupAtPublish(true, [eligibleIG], ultraUser),
-    ).toBe(false);
   });
 
   it("still schedules warmup for MAX when accounts are eligible", () => {

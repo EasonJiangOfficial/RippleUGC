@@ -149,6 +149,14 @@
 - VERIFIER: Unpaid completes -> ledger succeeded:460-468 -> never reprocessed; no async case. Low likelihood sync cards.
 
 ## [MEDIUM] warmup worker consumes jobs while shelved
+- RESOLVED-BY-REMOVAL (2026-07-12, owner decision — VAs do warmups, not a bot):
+  worker/warmup.ts, Dockerfile.warmup, and scripts/trigger-warmup.ts were
+  DELETED, and the publish worker's pre/post-post warmup enqueue blocks +
+  shouldEnqueueWarmupAtPublish were removed. There is no warmup-session consumer
+  or automated producer left, so this defense-in-depth gap is moot. (The
+  warmupQueue object + cancelWarmupJobs remain in lib/queue.ts as a stale-job
+  drainer; the manual /api/engagement/warmup route + engagement-session flow are
+  a SEPARATE flag-gated surface flagged for a Tier-B follow-up removal.)
 - FILE: worker/warmup.ts:153 (new Worker); body 165-302
 - REPRO: worker/warmup.ts never imports WARMUP_FEATURE_ENABLED. The Worker is constructed unconditionally (153) and the job body (165-302) only guards autoWarmup (184), browserCookies (189), cookie expiry (194), and canCreateWarmupSession (200). Any warmup-session job in Redis — a stale delayed job, or a manual enqueue — is consumed and drives Patchright Chromium via runWarmup.
 - FIX: Early-return in the handler at worker/warmup.ts:165 when !WARMUP_FEATURE_ENABLED; ideally skip constructing the Worker / scale the prepost-warmup service to zero.

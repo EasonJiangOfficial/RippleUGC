@@ -10,7 +10,6 @@
     "start": "next start",
     "lint": "next lint",
     "worker": "dotenv -e .env.local -- tsx watch worker/index.ts",
-    "warmup-worker": "dotenv -e .env.local -- tsx watch worker/warmup.ts",
     "portfolio-worker": "dotenv -e .env.local -- tsx watch worker/portfolio.ts",
     "test": "vitest run",
     "test:watch": "vitest",

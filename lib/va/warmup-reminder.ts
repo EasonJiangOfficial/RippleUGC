@@ -2,8 +2,9 @@
  * ULTRA per-post VA warmup reminders — delayed BullMQ jobs that notify the
  * assigned VA to warm a creator's accounts before/after each scheduled post.
  *
- * DISTINCT from lib/va/warmup-queue.ts (daily human checklist) and the shelved
- * automated bot (warmupQueue / worker/warmup.ts).
+ * DISTINCT from lib/va/warmup-queue.ts (daily human checklist). The automated
+ * warmup bot (warmupQueue / worker/warmup.ts) it was once contrasted with was
+ * REMOVED 2026-07-12 (owner decision — VAs do warmups, not a bot).
  */
 import type { Platform } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
