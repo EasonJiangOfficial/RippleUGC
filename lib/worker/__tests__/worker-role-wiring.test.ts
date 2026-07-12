@@ -1,0 +1,306 @@
+/**
+ * Source-scanning guard: worker/index.ts role gates must match ROLE_QUEUES.
+ *
+ * ## Why this file exists
+ *
+ * PR #791 (lib/worker/roles.ts) role-gated every registration site in
+ * worker/index.ts: 7 `new Worker(` sites, 11 role-gated `require()` calls,
+ * 38 cron registrations, and 2 gated boot IIFEs — all keyed off ROLE_QUEUES /
+ * the `roles` set parsed from WORKER_ROLES.
+ *
+ * The existing lib/worker/__tests__/worker-roles.test.ts only cross-checks
+ * ROLE_QUEUES / HEARTBEAT_OWNER against hardcoded literals — it never reads
+ * worker/index.ts. Two independent verifiers proved the resulting gap with a
+ * live mutation: flipping ONE worker's gate (match-videos from `publish` to
+ * `enrich`) left the entire suite green, because nothing actually reads
+ * index.ts and checks the gate token used at each construction site against
+ * what ROLE_QUEUES says should be there. A future mis-gate, or an entirely
+ * new ungated registration, would ship silently the same way.
+ *
+ * This file reads worker/index.ts AS TEXT (readFileSync, same convention as
+ * worker/__tests__/refresh-orchestrator-cron.test.ts) and asserts every
+ * registration site carries the gate ROLE_QUEUES says it should. It is a
+ * pragmatic string/regex scan, not an AST parse — by design, anchored on
+ * stable tokens (`new Worker(`, `roles.has("role")`, `publishActive`,
+ * `cron.schedule(`, `require("./module")`) so an unrelated refactor (renamed
+ * local variable, moved comment) does not make it flaky. Every pinned literal
+ * below documents exactly what change is expected to update it.
+ */
+import { describe, it, expect } from "vitest";
+import { readFileSync } from "node:fs";
+import path from "node:path";
+import { ALL_ROLES, ROLE_QUEUES, type WorkerRole } from "@/lib/worker/roles";
+
+const WORKER_INDEX_PATH = path.resolve(
+  __dirname,
+  "..",
+  "..",
+  "..",
+  "worker",
+  "index.ts",
+);
+const src = readFileSync(WORKER_INDEX_PATH, "utf8");
+const lines = src.split("\n");
+
+// Derived from roles.ts (the actual source of truth), NOT re-hardcoded here —
+// this file's job is to check index.ts against roles.ts, not to maintain a
+// third independent list of role names.
+const EVERY_ROLE: readonly WorkerRole[] = [...ALL_ROLES];
+
+/** queue name -> owning role, derived from ROLE_QUEUES. */
+const QUEUE_OWNER: Record<string, WorkerRole> = {};
+for (const role of EVERY_ROLE) {
+  for (const q of ROLE_QUEUES[role]) QUEUE_OWNER[q] = role;
+}
+
+// ─── 1. `new Worker(` construction sites ─────────────────────────────────────
+
+interface WorkerSite {
+  varName: string;
+  gateExpr: string;
+  lineNo: number;
+  queueName: string | null;
+}
+
+function extractWorkerSites(): WorkerSite[] {
+  // A real construction site is a top-level `const X = <gate> new Worker`
+  // declaration. This intentionally excludes the doc-comment at index.ts:407
+  // that mentions `new Worker("publish-post")` in backticks (comment lines
+  // don't match the `const ... =` shape).
+  const declRe = /^const\s+(\w+)\s*=\s*(.*new Worker)\b/;
+  const sites: WorkerSite[] = [];
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    if (!/new Worker\b/.test(line)) continue;
+    const trimmed = line.trim();
+    if (trimmed.startsWith("//")) continue;
+    const m = trimmed.match(declRe);
+    if (!m) continue;
+    const varName = m[1];
+    const gateExpr = m[2];
+
+    // Queue name is the first string literal after `new Worker` — on the
+    // same line (e.g. `new Worker("drive-watch",`) or one of the next few
+    // lines (e.g. `new Worker<PublishJobData>(\n  "publish-post",`).
+    let queueName: string | null = null;
+    for (let j = i; j < Math.min(i + 4, lines.length); j++) {
+      const searchIn =
+        j === i ? line.slice(line.indexOf("new Worker")) : lines[j];
+      const qm = searchIn.match(/"([a-z0-9-]+)"/);
+      if (qm) {
+        queueName = qm[1];
+        break;
+      }
+    }
+    sites.push({ varName, gateExpr, lineNo: i + 1, queueName });
+  }
+  return sites;
+}
+
+describe("worker/index.ts — new Worker( sites are gated per ROLE_QUEUES", () => {
+  const sites = extractWorkerSites();
+
+  it("finds exactly 7 new Worker( construction sites — pinned; update ONLY when a queue is added to/removed from ROLE_QUEUES (and update ROLE_QUEUES + this count together)", () => {
+    // Cross-check: every non-comment line mentioning `new Worker` must have
+    // been parsed as a site above. If this ever diverges from sites.length,
+    // the regex failed to parse a real construction site — that is a defect
+    // in THIS test, not license to silently accept an unparsed site.
+    const rawLines = lines.filter(
+      (l) => /new Worker\b/.test(l) && !l.trim().startsWith("//"),
+    );
+    expect(rawLines.length).toBe(sites.length);
+    expect(sites.length).toBe(7);
+  });
+
+  it("every site resolved a queue name (parse sanity)", () => {
+    for (const site of sites) {
+      expect(
+        site.queueName,
+        `worker/index.ts:${site.lineNo} (${site.varName}) — could not find a queue-name string literal near this new Worker( site`,
+      ).not.toBeNull();
+    }
+  });
+
+  it("every site's gate matches the ROLE_QUEUES owner of its queue, and no OTHER role's gate token is present", () => {
+    for (const site of sites) {
+      const queueName = site.queueName as string;
+      const role = QUEUE_OWNER[queueName];
+      expect(
+        role,
+        `worker/index.ts:${site.lineNo} — queue "${queueName}" (${site.varName}) is not owned by any role in ROLE_QUEUES`,
+      ).toBeDefined();
+
+      // The publish-post site (index.ts:441) gates on `publishActive`
+      // (roles.has("publish") && !PUBLISH_WORKER_DISABLED) rather than a bare
+      // roles.has("publish") — both are acceptable proof of the publish gate.
+      const expectedToken = `roles.has("${role}")`;
+      const hasExpected =
+        site.gateExpr.includes(expectedToken) ||
+        (role === "publish" && /\bpublishActive\b/.test(site.gateExpr));
+      expect(
+        hasExpected,
+        `worker/index.ts:${site.lineNo} (${site.varName}, queue "${queueName}") must gate on ${expectedToken}` +
+          (role === "publish" ? ' (or "publishActive")' : "") +
+          ` — got: ${JSON.stringify(site.gateExpr)}`,
+      ).toBe(true);
+
+      for (const otherRole of EVERY_ROLE) {
+        if (otherRole === role) continue;
+        const otherToken = `roles.has("${otherRole}")`;
+        expect(
+          site.gateExpr.includes(otherToken),
+          `worker/index.ts:${site.lineNo} (${site.varName}, queue "${queueName}") is owned by "${role}" but its gate references the WRONG role token ${otherToken} — got: ${JSON.stringify(site.gateExpr)}`,
+        ).toBe(false);
+      }
+    }
+  });
+});
+
+// ─── 2. cron.schedule( registration sites ────────────────────────────────────
+
+describe("worker/index.ts — cron.schedule( sites are role-gated", () => {
+  const cronLineIdxs: number[] = [];
+  lines.forEach((l, idx) => {
+    if (/cron\.schedule\(/.test(l)) cronLineIdxs.push(idx);
+  });
+
+  it("registers exactly 38 cron.schedule( sites — pinned; update ONLY when a cron is deliberately added to or removed from index.ts", () => {
+    expect(cronLineIdxs.length).toBe(38);
+  });
+
+  it("every cron.schedule( site is role-gated — either inline on the same line (`if (roles.has(\"role\")) cron.schedule(`) or wrapped by an `if (publishActive) {` / `if (roles.has(\"role\")) {` block opener within the preceding 15 lines", () => {
+    const LOOKBACK = 15;
+    const blockOpenerRe = /^if\s*\(\s*(roles\.has\("[a-z]+"\)|publishActive)\s*\)\s*\{$/;
+    for (const idx of cronLineIdxs) {
+      const line = lines[idx];
+      let gated = /roles\.has\(|publishActive/.test(line);
+      if (!gated) {
+        for (let back = 1; back <= LOOKBACK && idx - back >= 0; back++) {
+          const prev = lines[idx - back].trim();
+          if (blockOpenerRe.test(prev)) {
+            gated = true;
+            break;
+          }
+          // A bare closing brace this close above means we've already walked
+          // past the enclosing scope without finding a gate — stop looking.
+          if (prev === "}") break;
+        }
+      }
+      expect(
+        gated,
+        `worker/index.ts:${idx + 1} — cron.schedule( site has no roles.has(...)/publishActive gate on its own line or within ${LOOKBACK} preceding lines`,
+      ).toBe(true);
+    }
+  });
+});
+
+// ─── 3. role-gated require() sites ───────────────────────────────────────────
+
+describe("worker/index.ts — role-gated require() sites match ROLE_QUEUES", () => {
+  // Pinned module path -> gating role. Update this ONLY alongside a
+  // deliberate reassignment of that module's role in index.ts (and keep it
+  // consistent with REQUIRE_MODULE_QUEUES / ROLE_QUEUES below).
+  const REQUIRE_ROLE: Record<string, WorkerRole> = {
+    "./example-video": "enrich",
+    "./trend-ingest": "enrich",
+    "./trend-enrich": "enrich",
+    "./popular-creator-enrich": "enrich",
+    "./popular-creator-daily-sync": "enrich",
+    "./popular-creator-metric-refresh": "enrich",
+    "./format-discover": "enrich",
+    "./scrape": "scrape",
+    "./inspiration-ask": "enrich",
+    "./media-url-backfill": "housekeeping",
+    "./email-outbox": "housekeeping",
+  };
+
+  // Which queue(s) each required module registers (per the ROLE_QUEUES doc
+  // comments in lib/worker/roles.ts) — used to cross-check REQUIRE_ROLE
+  // against ROLE_QUEUES ownership rather than trusting REQUIRE_ROLE in
+  // isolation. Update alongside a module that starts/stops registering a
+  // queue.
+  const REQUIRE_MODULE_QUEUES: Record<string, readonly string[]> = {
+    "./example-video": ["fetch-example-video"],
+    "./trend-ingest": ["trend-ingest"],
+    "./trend-enrich": ["trend-enrich"],
+    "./popular-creator-enrich": ["popular-creator-enrich"],
+    "./popular-creator-daily-sync": ["popular-creator-daily-sync"],
+    "./popular-creator-metric-refresh": ["popular-creator-metric-refresh"],
+    "./format-discover": ["format-discover"],
+    "./scrape": ["scrape-creator", "transcribe-video"],
+    "./inspiration-ask": ["inspiration-ask"],
+    "./media-url-backfill": ["media-url-backfill"],
+    "./email-outbox": ["email-outbox"],
+  };
+
+  const requireRe =
+    /if\s*\(\s*roles\.has\("([a-z]+)"\)\s*\)\s*require\("([^"]+)"\)/g;
+  const found: Array<{ role: string; modPath: string }> = [];
+  let m: RegExpExecArray | null;
+  while ((m = requireRe.exec(src))) {
+    found.push({ role: m[1], modPath: m[2] });
+  }
+
+  it("finds exactly 11 role-gated require() sites — pinned; update ONLY when a role-gated module is added to/removed from index.ts", () => {
+    expect(found.length).toBe(11);
+    expect(found.map((f) => f.modPath).sort()).toEqual(
+      Object.keys(REQUIRE_ROLE).sort(),
+    );
+  });
+
+  it("every require() site's role in index.ts matches the pinned REQUIRE_ROLE map (catches a reassigned gate)", () => {
+    for (const { role, modPath } of found) {
+      expect(
+        REQUIRE_ROLE[modPath],
+        `require("${modPath}") appears in index.ts but has no entry in REQUIRE_ROLE — add it`,
+      ).toBeDefined();
+      expect(
+        role,
+        `require("${modPath}") is gated by role "${role}" in index.ts but REQUIRE_ROLE pins "${REQUIRE_ROLE[modPath]}"`,
+      ).toBe(REQUIRE_ROLE[modPath]);
+    }
+  });
+
+  it("REQUIRE_ROLE stays consistent with ROLE_QUEUES for every module that registers a queue", () => {
+    for (const [modPath, queues] of Object.entries(REQUIRE_MODULE_QUEUES)) {
+      for (const q of queues) {
+        const owner = QUEUE_OWNER[q];
+        expect(
+          owner,
+          `queue "${q}" (registered by ${modPath}) is not owned by any role in ROLE_QUEUES`,
+        ).toBeDefined();
+        expect(
+          REQUIRE_ROLE[modPath],
+          `REQUIRE_ROLE["${modPath}"] = "${REQUIRE_ROLE[modPath]}" must match ROLE_QUEUES owner "${owner}" of queue "${q}"`,
+        ).toBe(owner);
+      }
+    }
+  });
+});
+
+// ─── 4. writeWorkerStarted() stays unconditional ─────────────────────────────
+
+describe("worker/index.ts — writeWorkerStarted() stays unconditional", () => {
+  it("the call site exists exactly once and is NOT gated by roles.has(...) within its statement", () => {
+    // Exclude the named import line (`import { ..., writeWorkerStarted, ... }
+    // from "@/lib/worker-heartbeat";`), which never has a trailing `(`.
+    const callLines = lines
+      .map((l, idx) => ({ l, idx }))
+      .filter(({ l }) => /writeWorkerStarted\(\)/.test(l));
+
+    expect(
+      callLines.length,
+      "writeWorkerStarted() call site not found (or found more than once) in worker/index.ts",
+    ).toBe(1);
+
+    const { l: line, idx } = callLines[0];
+    expect(
+      line.trim().startsWith("if"),
+      `worker/index.ts:${idx + 1} — writeWorkerStarted() must not be gated behind an if(...) on its own statement line: ${JSON.stringify(line)}`,
+    ).toBe(false);
+    expect(
+      line,
+      `worker/index.ts:${idx + 1} — writeWorkerStarted() statement must not reference roles.has(...): ${JSON.stringify(line)}`,
+    ).not.toMatch(/roles\.has\(/);
+  });
+});
