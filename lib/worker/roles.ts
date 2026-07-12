@@ -1,0 +1,194 @@
+/**
+ * Worker role registry — env-gated registration for the BullMQ worker.
+ *
+ * ## Why this module exists
+ *
+ * `worker/index.ts` runs the FULL worker: 19 BullMQ workers + 38 crons. On
+ * Railway the same `railway.toml` start command boots that file on every
+ * service that does NOT set `WORKER_ROLE=portfolio` (Scheduler-Poster,
+ * Inspiration-Scraper, prepost-warmup), so all three run the entire worker.
+ *
+ * `WORKER_ROLES` (plural, comma-list) lets an operator assign each service a
+ * SUBSET of roles, gating REGISTRATION (construction) of the matching worker /
+ * cron groups. This module is the pure, side-effect-free core of that gate —
+ * importable in unit tests (unlike `worker/index.ts`, which has cron/BullMQ/
+ * Redis side-effects at import time and cannot be imported in a test).
+ *
+ * ## HARD RAIL — default is ALL (byte-identical to today)
+ *
+ * Unset / empty / whitespace-only `WORKER_ROLES` => ALL roles => the exact
+ * registration set that ships today. Activating a subset is a LATER, explicit
+ * Railway env change; importing/parsing here changes no deployed behavior.
+ *
+ * ## Fail-loud invariant
+ *
+ * An UNKNOWN token throws (naming the bad token + listing the valid roles).
+ * `worker/index.ts` catches the throw at boot, logs it, and `process.exit(1)`
+ * BEFORE any registration — Railway's `restartPolicyType = "ON_FAILURE"`
+ * surfaces the crash-loop. Rationale: a silent typo (`WORKER_ROLES=publsh`)
+ * that disabled a whole group would be a total silent outage; failing loud at
+ * boot is strictly safer than fanning out with a hole in coverage.
+ *
+ * ## Coverage invariant (documented here, enforced by the unit test)
+ *
+ * EVERY role must be active on at least ONE service, or that role's
+ * repeatable jobs / fan-outs silently die: a service that does not own a role
+ * neither registers NOR clears that queue's repeatables (correct — it just
+ * routes around it), so if NO service owns the role, nothing ever registers or
+ * re-registers its repeatables. The three guards against this are: (1) the
+ * fail-loud parse above, (2) DEFAULT=ALL, and (3) the boot announcement in
+ * `worker/index.ts` that prints the active role set and each skipped group.
+ */
+
+export type WorkerRole =
+  | "publish"
+  | "warmup"
+  | "scrape"
+  | "enrich"
+  | "housekeeping";
+
+/** Canonical ordered list of every valid role (also the announcement order). */
+const VALID_ROLES: readonly WorkerRole[] = [
+  "publish",
+  "warmup",
+  "scrape",
+  "enrich",
+  "housekeeping",
+];
+
+/**
+ * The full set of roles. Immutable (`ReadonlySet`) so callers cannot mutate the
+ * canonical default; `parseWorkerRoles` returns a fresh copy for the ALL case.
+ */
+export const ALL_ROLES: ReadonlySet<WorkerRole> = new Set<WorkerRole>(
+  VALID_ROLES,
+);
+
+/**
+ * Parse the `WORKER_ROLES` env into the active role set.
+ *
+ * - unset / empty / whitespace-only  => a FRESH copy of ALL_ROLES
+ * - case- and whitespace-tolerant (` Publish ,HOUSEKEEPING ` works)
+ * - dedups (`publish,publish` => {publish})
+ * - empty tokens between commas are ignored (`publish,,warmup` => {publish,warmup})
+ * - an UNKNOWN token THROWS, naming the bad token and listing the valid roles
+ *   (fail-loud — see module doc).
+ */
+export function parseWorkerRoles(env: string | undefined): Set<WorkerRole> {
+  if (env === undefined || env.trim().length === 0) {
+    return new Set<WorkerRole>(ALL_ROLES);
+  }
+
+  const tokens = env
+    .split(",")
+    .map((t) => t.trim().toLowerCase())
+    .filter((t) => t.length > 0);
+
+  // All tokens were empty/whitespace (e.g. ",,," or " , ") — treat as unset.
+  if (tokens.length === 0) {
+    return new Set<WorkerRole>(ALL_ROLES);
+  }
+
+  const result = new Set<WorkerRole>();
+  for (const token of tokens) {
+    if (!(VALID_ROLES as readonly string[]).includes(token)) {
+      throw new Error(
+        `Invalid WORKER_ROLES token "${token}". Valid roles: ${VALID_ROLES.join(", ")}.`,
+      );
+    }
+    result.add(token as WorkerRole);
+  }
+  return result;
+}
+
+/**
+ * Every BullMQ queue name REGISTERED BY `worker/index.ts` (directly or via a
+ * role-gated side-effect require), mapped to the single role that owns it.
+ * Keep in exact sync with the `new Worker("<name>")` sites under `worker/`
+ * that `index.ts` boots — the unit test asserts no orphan and no duplicate.
+ */
+export const ROLE_QUEUES: Record<WorkerRole, readonly string[]> = {
+  // Direct workers in index.ts: publish-post (:415), match-videos (:2216),
+  // post-reminder (:3484), va-warmup-reminder (:3570).
+  publish: ["publish-post", "match-videos", "post-reminder", "va-warmup-reminder"],
+  // engagement-session worker (index.ts :2129).
+  warmup: ["engagement-session"],
+  // drive-watch worker (index.ts :3411) + scrape.ts (scrape-creator,
+  // transcribe-video) loaded via the role-gated `require("./scrape")`.
+  scrape: ["drive-watch", "scrape-creator", "transcribe-video"],
+  // Eight side-effect modules required under the enrich role.
+  enrich: [
+    "fetch-example-video",
+    "trend-ingest",
+    "trend-enrich",
+    "popular-creator-enrich",
+    "popular-creator-daily-sync",
+    "popular-creator-metric-refresh",
+    "format-discover",
+    "inspiration-ask",
+  ],
+  // stripe-connect-payouts worker (index.ts :2276) + email-outbox +
+  // media-url-backfill required under housekeeping.
+  housekeeping: ["stripe-connect-payouts", "media-url-backfill", "email-outbox"],
+};
+
+/**
+ * Queue names that belong to a SEPARATE Railway entrypoint (NOT registered by
+ * `worker/index.ts`), listed so the coverage test can assert every known queue
+ * is accounted for somewhere.
+ *
+ * - `warmup-session` — worker/warmup.ts. Dormant orphan: no Railway service
+ *   runs it today (0 EngagementSession rows all-time). NOT gated by WORKER_ROLES.
+ * - `generate-portfolio` — worker/portfolio.ts. Booted only when
+ *   `WORKER_ROLE=portfolio` (worker/start.ts dispatch); never by index.ts.
+ */
+export const SEPARATE_ENTRYPOINT_QUEUES: readonly string[] = [
+  "warmup-session",
+  "generate-portfolio",
+];
+
+/**
+ * Which role writes each service heartbeat (every key of STALE_THRESHOLDS in
+ * lib/worker-heartbeat.ts). Mapped by the ACTUAL writer: e.g.
+ * "inspiration-scraper" / "auto-refresh-views" / "refresh-orchestrator" are all
+ * written from worker/refresh-orchestrator-tick.ts, which is driven by the
+ * enrich crons — so they belong to enrich, not scrape. If a role is inactive on
+ * every service, each heartbeat it owns goes stale and the health monitor flags
+ * it (the intended signal — see the coverage invariant in the module doc).
+ *
+ * NOTE: this is a `ServiceName`-keyed record; import `ServiceName` from
+ * lib/worker-heartbeat.ts to keep it exhaustive (the unit test asserts every
+ * STALE_THRESHOLDS key is present).
+ */
+import type { ServiceName } from "@/lib/worker-heartbeat";
+
+export const HEARTBEAT_OWNER: Record<ServiceName, WorkerRole> = {
+  // publish
+  "posting-bot": "publish",
+  // warmup
+  "engagement-bot": "warmup",
+  // scrape
+  "google-drive-watcher": "scrape",
+  // enrich — all written by the refresh-orchestrator funnel / enrich crons+worker
+  "inspiration-scraper": "enrich",
+  "inspiration-reconciler": "enrich",
+  "refresh-orchestrator": "enrich",
+  "auto-refresh-views": "enrich",
+  "popular-creator-metric-refresh": "enrich",
+  // housekeeping — the always-on ops/email/alert/payments group
+  "token-refresh": "housekeeping",
+  "alert-cleanup": "housekeeping",
+  "stripe-reconciliation": "housekeeping",
+  "health-alert-digest": "housekeeping",
+  "capacity-check": "housekeeping",
+  "creator-trend-alerts": "housekeeping",
+  "editor-trend-alerts": "housekeeping",
+  "va-trend-alerts": "housekeeping",
+  "creator-performance-emails": "housekeeping",
+  "post-milestone-emails": "housekeeping",
+  "auto-pay-cycles": "housekeeping",
+  "payday-view-refresh": "housekeeping",
+  "sapient-poll-sweep": "housekeeping",
+  "stripe-connect-payouts": "housekeeping",
+  "referral-withdrawal-reconcile": "housekeeping",
+};
