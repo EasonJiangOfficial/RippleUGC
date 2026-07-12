@@ -51,8 +51,10 @@ export interface AllHeartbeats {
   workerStartedAt: string | null;
 }
 
-// Expected max intervals per service (ms) — if lastRunAt is older, mark stale
-const STALE_THRESHOLDS: Record<ServiceName, number> = {
+// Expected max intervals per service (ms) — if lastRunAt is older, mark stale.
+// Exported so lib/worker/__tests__/worker-roles.test.ts can assert every
+// service key has a HEARTBEAT_OWNER (env-gated WORKER_ROLES coverage invariant).
+export const STALE_THRESHOLDS: Record<ServiceName, number> = {
   "posting-bot":           6 * 60 * 60 * 1000,  // 6 hours (might not have jobs)
   "engagement-bot":        6 * 60 * 60 * 1000,
   "google-drive-watcher":  10 * 60 * 1000,       // 10 min (polls every 2 min)

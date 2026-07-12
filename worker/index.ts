@@ -188,6 +188,7 @@ import cron from "node-cron";
 import { withCronLock } from "@/lib/cron-lock";
 import { writeHeartbeat, writeWorkerStarted, shouldWriteIdleHeartbeat } from "@/lib/worker-heartbeat";
 import type { ServiceName } from "@/lib/worker-heartbeat";
+import { parseWorkerRoles, ALL_ROLES, type WorkerRole } from "@/lib/worker/roles";
 import { runRefreshOrchestratorTick } from "./refresh-orchestrator-tick";
 import { evaluateAllCreatorTrends } from "./creator-trend-alerts";
 import { evaluateAllEditorTrends } from "./editor-trend-alerts";
@@ -254,48 +255,65 @@ import {
   runStripeConnectPayoutTracking,
   runStripeConnectTransferJob,
 } from "@/lib/stripe/connect-payouts-worker";
-// Side-effect import — registers the fetch-example-video BullMQ worker.
-import "./example-video";
-// Side-effect imports — Inspiration Creators v2: continuous trend ingestion +
-// enrichment workers (each registers its own repeatable scheduler job), and
-// the async Ask RAG worker (shells out to the Claude Code CLI).
-import "./trend-ingest";
-import "./trend-enrich";
-// Research-agent overhaul Phase 2.3: enriches PublicCreatorVideo rows for
-// popular-curator creators using the same pipeline as trend-enrich.
-import "./popular-creator-enrich";
-// Daily incremental sync over every popular creator — scrapes the latest
-// 20 videos per creator and enqueues newly-inserted rows for same-day
-// enrichment. Runs alongside (NOT in place of) the existing scrapeQueue
-// hourly cron, which still handles the broader public-creator pool.
-import "./popular-creator-daily-sync";
-// Tiered metric-refresh worker (post-mortem #4) — keeps view/like/comment
-// counts current on PublicCreatorVideo by picking videos whose
-// lastMetricSyncAt is past their tier interval, capped at
-// METRIC_REFRESH_DAILY_CAP per run. The side-effect import only registers
-// the worker; the daily 06:00 UTC cron below enqueues the tick.
-import "./popular-creator-metric-refresh";
-// Research-agent overhaul Phase 3: clusters enriched videos by embedding
-// cosine similarity and auto-publishes new TrendingFormat rows daily.
-import "./format-discover";
-// Side-effect import — registers the scrape-creator BullMQ worker that
-// processes the on-demand + cron-enqueued scrape queue (refreshPublicCreator).
-// Without this, NO process consuming the railway.toml start command
-// (worker/start.ts → worker/index.ts) runs the scrape worker, so inspiration
-// "add creator" scrapes sit unprocessed and tracked creators show 0 videos.
-// The scrape worker self-installs yt-dlp on boot (try/caught) and falls back
-// to RapidAPI; it needs RAPIDAPI_KEY on whatever service runs the main worker.
-import "./scrape";
-import "./inspiration-ask";
-// Post-mortem #2: re-scrapes rows whose `mediaUrl` was never captured and
-// either fixes the row or marks it `unEnrichable` so the enrich worker
-// stops re-scanning dead candidates every tick.
-import "./media-url-backfill";
-// Email outbox drain (post-mortem #12). Producers write to EmailOutbox via
-// lib/email/outbox.ts; this worker ticks every 60 s and calls the provider
-// chain. Decouples sender code from provider latency and enforces the
-// codex-revised ambiguous-result safeguard against double-sends.
-import "./email-outbox";
+// ─── WORKER_ROLES gate (health phase 2) ─────────────────────────────────────
+// Parse the plural WORKER_ROLES env ONCE, before ANY worker/cron registration.
+// Unset/empty/whitespace => ALL roles => byte-identical to today's registration
+// set (backward-compat HARD RAIL). An UNKNOWN token fails loud: log + exit(1)
+// BEFORE registering anything, so a typo can never silently disable a whole
+// group (Railway restartPolicyType=ON_FAILURE surfaces the crash-loop). The
+// pure parse/maps live in lib/worker/roles.ts (unit-tested; index.ts can't be
+// imported in a test because of its import-time cron/BullMQ/Redis side-effects).
+const roles: Set<WorkerRole> = (() => {
+  try {
+    return parseWorkerRoles(process.env.WORKER_ROLES);
+  } catch (err) {
+    console.error(
+      "[worker] FATAL: invalid WORKER_ROLES —",
+      err instanceof Error ? err.message : String(err),
+    );
+    process.exit(1);
+  }
+})();
+
+const rolesFromEnv =
+  process.env.WORKER_ROLES !== undefined &&
+  process.env.WORKER_ROLES.trim().length > 0;
+console.log(
+  `[worker] WORKER_ROLES active: ${[...roles].join(",")} (${rolesFromEnv ? "from env" : "DEFAULT=ALL"})`,
+);
+for (const role of ALL_ROLES) {
+  if (!roles.has(role)) {
+    console.log(`[worker] role '${role}' inactive — skipping its workers/crons`);
+  }
+}
+
+// Side-effect module registrations — formerly static `import "./x"` (which ran
+// unconditionally at module-load). Now role-gated SYNCHRONOUS require() calls,
+// kept in their ORIGINAL order so that when all roles are active the
+// registration sequence is byte-identical to before. require() runs each
+// module's side-effects synchronously in place; tsx/esbuild emit CJS output
+// here (no package.json "type":"module") so top-level `await import()` is
+// unavailable and a fire-and-forget dynamic `import()` would defer registration
+// into a later microtask — require preserves ordering exactly.
+//
+// enrich modules:
+if (roles.has("enrich")) require("./example-video");             // fetch-example-video worker
+// Inspiration Creators v2: continuous trend ingestion + enrichment workers
+// (each registers its own repeatable scheduler job) + the async Ask RAG worker.
+if (roles.has("enrich")) require("./trend-ingest");
+if (roles.has("enrich")) require("./trend-enrich");
+if (roles.has("enrich")) require("./popular-creator-enrich");    // Phase 2.3 enrich
+if (roles.has("enrich")) require("./popular-creator-daily-sync"); // daily incremental sync
+if (roles.has("enrich")) require("./popular-creator-metric-refresh"); // tiered metric refresh (post-mortem #4)
+if (roles.has("enrich")) require("./format-discover");           // Phase 3 format clustering
+// scrape modules (scrape-creator + transcribe-video) — without this NO process
+// on the railway.toml start command runs the scrape worker.
+if (roles.has("scrape")) require("./scrape");
+// enrich (kept in original file order):
+if (roles.has("enrich")) require("./inspiration-ask");
+// housekeeping modules:
+if (roles.has("housekeeping")) require("./media-url-backfill");  // post-mortem #2 re-scrape
+if (roles.has("housekeeping")) require("./email-outbox");        // post-mortem #12 outbox drain
 
 // ─── Process-level safety net (pre-launch hardening) ─────────────────────────
 // The crons below are scheduled as fire-and-forget `void safeWithCronLock(...)`.
@@ -404,7 +422,15 @@ const PUBLISH_WORKER_DISABLED =
   resolveNonAdminProvider() === "POST_FOR_ME" &&
   !process.env.POST_FOR_ME_API_KEY;
 
-if (PUBLISH_WORKER_DISABLED) {
+// WORKER_ROLES gate wraps OUTSIDE the existing keyless-replica gate: the
+// publish-post Worker + its recovery/retry crons register only when BOTH the
+// publish role is active on this service AND this replica has the provider key.
+const publishActive = roles.has("publish") && !PUBLISH_WORKER_DISABLED;
+
+if (!roles.has("publish")) {
+  // publish role inactive on this service — the WORKER_ROLES announcement above
+  // already logged the skip; do not emit the key-status line.
+} else if (PUBLISH_WORKER_DISABLED) {
   console.warn(
     "[worker] POST_FOR_ME_API_KEY missing on this replica — NOT registering publish-post Worker. Other workers (inspiration, engagement, drive-watch, crons) continue normally; publish jobs will route to a replica that has the key.",
   );
@@ -412,7 +438,7 @@ if (PUBLISH_WORKER_DISABLED) {
   console.log("[worker] publish-post Worker registered on this replica.");
 }
 
-const worker = PUBLISH_WORKER_DISABLED ? null : new Worker<PublishJobData>(
+const worker = !publishActive ? null : new Worker<PublishJobData>(
   "publish-post",
   withWorkerAlerts<PublishJobData, void>(
     {
@@ -1963,7 +1989,7 @@ async function recoverStuckPublishingTargets(): Promise<void> {
   }
 }
 
-if (!PUBLISH_WORKER_DISABLED) {
+if (publishActive) {
   // Run once at boot to settle any rows already stuck from before this deploy.
   void recoverStuckPublishingTargets().catch((e) =>
     console.error("[publish-recovery] boot sweep failed:", e instanceof Error ? e.message : e),
@@ -2003,7 +2029,7 @@ if (!PUBLISH_WORKER_DISABLED) {
 // every publish.
 let lastIdleHeartbeatWriteAt = 0;
 
-if (!PUBLISH_WORKER_DISABLED) {
+if (publishActive) {
   // Boot sweep — heals rows already overdue from before this deploy (e.g. the
   // Drive rows re-slotted directly in the DB after #338).
   void recoverOverdueScheduledPosts().catch((e) =>
@@ -2042,7 +2068,7 @@ if (!PUBLISH_WORKER_DISABLED) {
 // button, whose atomic FAILED→PUBLISHING claim makes a duplicate post
 // impossible. A 5-minute cadence is plenty for both schedules; runs on the
 // publish replica only (same gate as the recovery crons).
-if (!PUBLISH_WORKER_DISABLED) {
+if (publishActive) {
   // Boot sweep — replay any targets that came due while this worker was down.
   void recoverCapDeferredTargets().catch((e) =>
     console.error(
@@ -2066,7 +2092,7 @@ if (!PUBLISH_WORKER_DISABLED) {
 // becomes a surfaced datapoint on the runsheet + VA accountability. ONE atomic
 // updateMany (lib/va/warmup-missed-sweep.ts) — no read-then-write; a claimed
 // task is left PENDING. Every 60s so a closed window is caught promptly.
-cron.schedule("* * * * *", () => {
+if (roles.has("warmup")) cron.schedule("* * * * *", () => {
   void safeWithCronLock("va-warmup-missed-sweep", 5 * 60 * 1000, async () => {
     const summary = await markMissedWarmupTasks();
     if (summary.missed > 0) {
@@ -2076,7 +2102,7 @@ cron.schedule("* * * * *", () => {
     }
   });
 });
-console.log("[va-warmup-missed-sweep] cron registered (every 60s)");
+if (roles.has("warmup")) console.log("[va-warmup-missed-sweep] cron registered (every 60s)");
 
 // ─── ULTRA editor POOL: mint sweep + stale nudge (Inc 6b) ────────────────────
 //
@@ -2086,7 +2112,7 @@ console.log("[va-warmup-missed-sweep] cron registered (every 60s)");
 // opens tasks for open Ultra rows (the editor pairs clip↔row on their board).
 // stale: claimed >6h → editor reminder; unclaimed >2h → admin alert. Both are
 // GLOBAL system sweeps riding EditTask indexes; run every 5 minutes.
-cron.schedule("*/5 * * * *", () => {
+if (roles.has("housekeeping")) cron.schedule("*/5 * * * *", () => {
   void safeWithCronLock("editor-pool-mint", 5 * 60 * 1000, async () => {
     const summary = await mintPoolTasksForOpenUltraRows();
     if (summary.minted > 0) {
@@ -2094,7 +2120,7 @@ cron.schedule("*/5 * * * *", () => {
     }
   });
 });
-cron.schedule("*/5 * * * *", () => {
+if (roles.has("housekeeping")) cron.schedule("*/5 * * * *", () => {
   void safeWithCronLock("editor-pool-stale-sweep", 5 * 60 * 1000, async () => {
     const summary = await sweepStalePoolTasks();
     if (summary.nudged > 0 || summary.unclaimedStale > 0) {
@@ -2104,7 +2130,7 @@ cron.schedule("*/5 * * * *", () => {
     }
   });
 });
-console.log("[editor-pool] mint + stale-sweep crons registered (every 5m)");
+if (roles.has("housekeeping")) console.log("[editor-pool] mint + stale-sweep crons registered (every 5m)");
 
 // ─── ULTRA LATE rollover + admin backlog alert (Inc 5b) ──────────────────────
 //
@@ -2112,7 +2138,7 @@ console.log("[editor-pool] mint + stale-sweep crons registered (every 5m)");
 // yesterday's misses never consume today's script-drop quota — the deficit count
 // excludes isLate rows) and fires a per-creator admin alert at ≥3 LATE-unfilmed
 // rows. Prisma-only lib logic (never worker imports); run every 5 minutes.
-cron.schedule("*/5 * * * *", () => {
+if (roles.has("housekeeping")) cron.schedule("*/5 * * * *", () => {
   void safeWithCronLock("ultra-late-backlog-sweep", 5 * 60 * 1000, async () => {
     const summary = await runUltraLateRollover();
     if (summary.markedLate > 0 || summary.alertsFired > 0) {
@@ -2122,11 +2148,11 @@ cron.schedule("*/5 * * * *", () => {
     }
   });
 });
-console.log("[ultra-late-backlog] sweep cron registered (every 5m)");
+if (roles.has("housekeeping")) console.log("[ultra-late-backlog] sweep cron registered (every 5m)");
 
 // ─── Engagement worker ───────────────────────────────────────────────────────
 
-const engagementWorker = new Worker<EngagementJobData>(
+const engagementWorker = roles.has("warmup") ? new Worker<EngagementJobData>(
   "engagement-session",
   withWorkerAlerts<EngagementJobData, void>(
     {
@@ -2194,16 +2220,16 @@ const engagementWorker = new Worker<EngagementJobData>(
   },
   ),
   { connection: getRedisConnection(), concurrency: 2, stalledInterval: 5 * 60 * 1000, maxStalledCount: 2 }
-);
+) : null;
 
-attachWorkerEventAlerts(engagementWorker, ALERT_SOURCES.ENGAGEMENT);
+if (engagementWorker) attachWorkerEventAlerts(engagementWorker, ALERT_SOURCES.ENGAGEMENT);
 
-engagementWorker.on("completed", (job) => {
+engagementWorker?.on("completed", (job) => {
   console.log(`[engagement-worker] Job ${job.id} completed`);
   heartbeat("engagement-bot", "ok", `Session ${job.id} completed`);
 });
 
-engagementWorker.on("failed", (job, err) => {
+engagementWorker?.on("failed", (job, err) => {
   console.error(
     `[engagement-worker] Job ${job?.id} failed:`,
     err.message
@@ -2213,7 +2239,7 @@ engagementWorker.on("failed", (job, err) => {
 
 // ─── Video matching worker ──────────────────────────────────────────────────
 
-const matchWorker = new Worker<MatchJobData>(
+const matchWorker = roles.has("publish") ? new Worker<MatchJobData>(
   "match-videos",
   withWorkerAlerts<MatchJobData, void>(
     {
@@ -2259,21 +2285,21 @@ const matchWorker = new Worker<MatchJobData>(
   },
   ),
   { connection: getRedisConnection(), concurrency: 3, stalledInterval: 5 * 60 * 1000, maxStalledCount: 2 }
-);
+) : null;
 
-attachWorkerEventAlerts(matchWorker, ALERT_SOURCES.MATCH_VIDEOS);
+if (matchWorker) attachWorkerEventAlerts(matchWorker, ALERT_SOURCES.MATCH_VIDEOS);
 
-matchWorker.on("completed", (job) => {
+matchWorker?.on("completed", (job) => {
   console.log(`[match-worker] Job ${job.id} completed`);
 });
 
-matchWorker.on("failed", (job, err) => {
+matchWorker?.on("failed", (job, err) => {
   console.error(`[match-worker] Job ${job?.id} failed:`, err.message);
 });
 
 // ─── Stripe Connect payout worker ───────────────────────────────────────────
 
-const stripeConnectPayoutWorker = new Worker<StripeConnectPayoutJobData>(
+const stripeConnectPayoutWorker = roles.has("housekeeping") ? new Worker<StripeConnectPayoutJobData>(
   "stripe-connect-payouts",
   withWorkerAlerts<StripeConnectPayoutJobData, void>(
     {
@@ -2311,14 +2337,14 @@ const stripeConnectPayoutWorker = new Worker<StripeConnectPayoutJobData>(
     stalledInterval: 5 * 60 * 1000,
     maxStalledCount: 2,
   },
-);
+) : null;
 
-attachWorkerEventAlerts(
+if (stripeConnectPayoutWorker) attachWorkerEventAlerts(
   stripeConnectPayoutWorker,
   ALERT_SOURCES.STRIPE_CONNECT_PAYOUTS,
 );
 
-stripeConnectPayoutWorker.on("completed", (job) => {
+stripeConnectPayoutWorker?.on("completed", (job) => {
   console.log(`[stripe-connect-payouts] Job ${job.id} completed (${job.data.kind})`);
   heartbeat(
     "stripe-connect-payouts",
@@ -2327,7 +2353,7 @@ stripeConnectPayoutWorker.on("completed", (job) => {
   );
 });
 
-stripeConnectPayoutWorker.on("failed", (job, err) => {
+stripeConnectPayoutWorker?.on("failed", (job, err) => {
   console.error(
     `[stripe-connect-payouts] Job ${job?.id} failed (${job?.data.kind}):`,
     err.message,
@@ -2341,7 +2367,7 @@ stripeConnectPayoutWorker.on("failed", (job, err) => {
 
 // ─── Token refresh cron — runs daily at 02:00 ─────────────────────────────
 
-cron.schedule("0 2 * * *", () => {
+if (roles.has("housekeeping")) cron.schedule("0 2 * * *", () => {
   // 15 min TTL — refreshes every expiring token across all accounts; comfortably
   // covers the worst-case run while still auto-expiring on a crashed replica.
   void safeWithCronLock("token-refresh", 15 * 60 * 1000, async () => {
@@ -2368,7 +2394,7 @@ cron.schedule("0 2 * * *", () => {
 // Catches drift from missed lifecycle events (disconnects, brand-member
 // removals, mid-flight OAuth failures) and restores consistency.
 
-cron.schedule("0 4 * * *", () => {
+if (roles.has("enrich")) cron.schedule("0 4 * * *", () => {
   // 15 min TTL — scans every brand's inspiration sources; daily job with ample
   // headroom over its worst-case runtime.
   void safeWithCronLock("inspiration-reconciler", 15 * 60 * 1000, async () => {
@@ -2406,7 +2432,7 @@ cron.schedule("0 4 * * *", () => {
 
 // ─── Token expiry email alerts — runs daily at 09:00 ─────────────────────
 
-cron.schedule("0 9 * * *", () => {
+if (roles.has("housekeeping")) cron.schedule("0 9 * * *", () => {
   // 10 min TTL — one email per user with expiring tokens; bounded by email
   // provider throughput.
   void safeWithCronLock("token-expiry-alerts", 10 * 60 * 1000, async () => {
@@ -2473,7 +2499,7 @@ cron.schedule("0 9 * * *", () => {
 //   2. Trial just ended (within last 24h) → one-time "trial ended" email,
 //      prompting the user to make their pricing decision.
 // The narrow 24h windows keep each user from being emailed more than once.
-cron.schedule("30 9 * * *", () => {
+if (roles.has("housekeeping")) cron.schedule("30 9 * * *", () => {
   // 10 min TTL — one email per affected user; bounded by email throughput.
   void safeWithCronLock("trial-end-alerts", 10 * 60 * 1000, async () => {
     console.log("[cron] Checking for trials ending / just ended...");
@@ -2540,7 +2566,7 @@ cron.schedule("30 9 * * *", () => {
 // + outbox messageKey), so a retry or a tighter cadence never double-sends.
 // safeWithCronLock catches/logs errors.
 
-cron.schedule("0 14 * * *", () => {
+if (roles.has("housekeeping")) cron.schedule("0 14 * * *", () => {
   void safeWithCronLock("roadmap-reminder-emails", 10 * 60 * 1000, async () => {
     const summary = await runRoadmapReminderEmails();
     console.log(
@@ -2564,7 +2590,7 @@ cron.schedule("0 14 * * *", () => {
 // aborts the 14:00 reminder tick. Idempotent (per-member dueDay marker + a
 // per-(creator,day) view snapshot), so a retry never double-sends.
 
-cron.schedule("0 8 * * *", () => {
+if (roles.has("housekeeping")) cron.schedule("0 8 * * *", () => {
   void safeWithCronLock("daily-discord-digest", 10 * 60 * 1000, async () => {
     const summary = await runDailyDiscordDigest();
     console.log(
@@ -2585,7 +2611,7 @@ cron.schedule("0 8 * * *", () => {
 // TODO: gate on the warmup add-on subscription once billing lands — see the
 // same TODO in lib/va/warmup-queue.ts. No billing today; generate for all
 // active assignments.
-cron.schedule("15 8 * * *", () => {
+if (roles.has("warmup")) cron.schedule("15 8 * * *", () => {
   void safeWithCronLock("va-warmup-queue", 10 * 60 * 1000, async () => {
     try {
       const summary = await generateDailyWarmupTasks();
@@ -2602,7 +2628,7 @@ cron.schedule("15 8 * * *", () => {
 // ─── Ultra daily script-drop — runs daily at 07:00 UTC ───────────────────────
 // Drops real transcript/caption scripts into the planner for ULTRA creators.
 // Idempotent via ScheduledPost.ultraScriptDroppedAt + day-keyed email outbox.
-cron.schedule("0 7 * * *", () => {
+if (roles.has("housekeeping")) cron.schedule("0 7 * * *", () => {
   void safeWithCronLock("ultra-script-drop", 10 * 60 * 1000, async () => {
     try {
       const summary = await runUltraScriptDrop();
@@ -2628,7 +2654,7 @@ cron.schedule("0 7 * * *", () => {
 // Prunes old SystemAlert rows according to per-severity TTL + the soft total-
 // row cap. Keeps the alerts table bounded without operator intervention.
 
-cron.schedule("30 3 * * *", () => {
+if (roles.has("housekeeping")) cron.schedule("30 3 * * *", () => {
   // 10 min TTL — daily run; never overruns into the next day.
   void safeWithCronLock("alert-cleanup", 10 * 60 * 1000, async () => {
     console.log("[cron] Running alert cleanup...");
@@ -2665,7 +2691,7 @@ cron.schedule("30 3 * * *", () => {
 // status. Files alerts for divergence (e.g. local PRO but Stripe says canceled).
 // Does NOT auto-heal — divergences land in the admin UI for triage.
 
-cron.schedule("0 5 * * *", () => {
+if (roles.has("housekeeping")) cron.schedule("0 5 * * *", () => {
   // 15 min TTL — full sweep over every paying user; well under the daily cadence.
   void safeWithCronLock("stripe-reconciliation", 15 * 60 * 1000, async () => {
     // Reconcile needs a Stripe client. Worker services that don't carry
@@ -2728,7 +2754,7 @@ cron.schedule("0 5 * * *", () => {
 //    connected-account payout webhooks provide the PAID/FAILED terminal state.
 
 // ─── Referral withdrawal reconciliation — hourly stuck-transfer sweep ─────
-cron.schedule("35 * * * *", () => {
+if (roles.has("housekeeping")) cron.schedule("35 * * * *", () => {
   void safeWithCronLock("referral-withdrawal-reconcile", 20 * 60 * 1000, async () => {
     const start = Date.now();
     try {
@@ -2761,7 +2787,7 @@ cron.schedule("35 * * * *", () => {
   });
 });
 
-cron.schedule("20 * * * *", () => {
+if (roles.has("housekeeping")) cron.schedule("20 * * * *", () => {
   void safeWithCronLock("stripe-connect-payouts", 20 * 60 * 1000, async () => {
     const start = Date.now();
     if (process.env.STRIPE_CONNECT_ENABLED !== "true") {
@@ -2827,7 +2853,7 @@ cron.schedule("20 * * * *", () => {
 // always covers now) plus a (campaignId, periodStart) unique index, so the
 // lock TTL is a safety net, not a correctness requirement.
 
-cron.schedule("15 5 * * *", () => {
+if (roles.has("housekeeping")) cron.schedule("15 5 * * *", () => {
   // 10 min TTL — a single sweep over campaigns with auto cycles enabled.
   void safeWithCronLock("auto-pay-cycles", 10 * 60 * 1000, async () => {
     console.log("[cron] Running auto pay-cycle creation...");
@@ -2867,7 +2893,7 @@ cron.schedule("15 5 * * *", () => {
 // roster) — a deliberate, cost-bounded exception to the global daily
 // auto-view-sync being off. Killable via PAYDAY_VIEW_REFRESH_ENABLED=false.
 // Runs after auto-pay-cycles (05:15) so today's terminal cycles already exist.
-cron.schedule("0 7 * * *", () => {
+if (roles.has("housekeeping")) cron.schedule("0 7 * * *", () => {
   // 20 min TTL — sequential roster sync across every brand paying today.
   void safeWithCronLock("payday-view-refresh", 20 * 60 * 1000, async () => {
     const start = Date.now();
@@ -2917,7 +2943,7 @@ cron.schedule("0 7 * * *", () => {
 // Settles brain-response scans whose completion webhook never arrived (backstop
 // for /api/webhooks/sapient). Gated on SAPIENT_FEEDBACK_ENABLED; skips quietly
 // (no alert) when off so the worker doesn't fire a noise alert.
-cron.schedule("*/10 * * * *", () => {
+if (roles.has("housekeeping")) cron.schedule("*/10 * * * *", () => {
   void safeWithCronLock("sapient-poll-sweep", 5 * 60 * 1000, async () => {
     const start = Date.now();
     if (process.env.SAPIENT_FEEDBACK_ENABLED !== "true") {
@@ -2967,7 +2993,7 @@ cron.schedule("*/10 * * * *", () => {
 // (composite-unique upsert + cooldown-skip), so the lock TTL is a safety net,
 // not a correctness requirement.
 
-cron.schedule("30 5 * * *", () => {
+if (roles.has("housekeeping")) cron.schedule("30 5 * * *", () => {
   // 15 min TTL — full sweep over every org; well under the daily cadence.
   void safeWithCronLock("creator-trend-alerts", 15 * 60 * 1000, async () => {
     console.log("[cron] Running creator trend evaluation...");
@@ -3003,7 +3029,7 @@ cron.schedule("30 5 * * *", () => {
 // ─── Editor trend alerts — runs daily at 05:45 UTC ──────────────────────────
 // Evaluates editor queue/throughput alerts after creator-trend-alerts (05:30).
 
-cron.schedule("45 5 * * *", () => {
+if (roles.has("housekeeping")) cron.schedule("45 5 * * *", () => {
   void safeWithCronLock("editor-trend-alerts", 15 * 60 * 1000, async () => {
     console.log("[cron] Running editor trend evaluation...");
     const start = Date.now();
@@ -3036,7 +3062,7 @@ cron.schedule("45 5 * * *", () => {
 // ─── VA trend alerts — runs daily at 06:00 UTC ───────────────────────────────
 // Evaluates VA warmup/queue alerts after editor-trend-alerts (05:45).
 
-cron.schedule("0 6 * * *", () => {
+if (roles.has("housekeeping")) cron.schedule("0 6 * * *", () => {
   void safeWithCronLock("va-trend-alerts", 15 * 60 * 1000, async () => {
     console.log("[cron] Running VA trend evaluation...");
     const start = Date.now();
@@ -3079,7 +3105,7 @@ cron.schedule("0 6 * * *", () => {
 // the week are no-ops. 06:15 runs after the 05:30 trend cron so both read
 // the same UTC-day windows.
 
-cron.schedule("15 6 * * *", () => {
+if (roles.has("housekeeping")) cron.schedule("15 6 * * *", () => {
   // 15 min TTL — full creator sweep; well under the daily cadence.
   void safeWithCronLock("creator-performance-emails", 15 * 60 * 1000, async () => {
     console.log("[cron] Running creator performance check-in emails...");
@@ -3117,7 +3143,7 @@ cron.schedule("15 6 * * *", () => {
 // + the outbox messageKey make re-runs no-ops. Capped per run so a backfilled
 // view-sync can't blast thousands of emails at once.
 
-cron.schedule("45 6 * * *", () => {
+if (roles.has("housekeeping")) cron.schedule("45 6 * * *", () => {
   // 15 min TTL — capped sweep; well under the daily cadence.
   void safeWithCronLock("post-milestone-emails", 15 * 60 * 1000, async () => {
     console.log("[cron] Running post milestone congrats emails...");
@@ -3155,7 +3181,7 @@ cron.schedule("45 6 * * *", () => {
 // digest. All sends are deduped via the EmailOutbox messageKey so repeats and
 // replica races never double-send. The cron body itself is in lib/health/digest.ts.
 
-cron.schedule("*/10 * * * *", () => {
+if (roles.has("housekeeping")) cron.schedule("*/10 * * * *", () => {
   // 5 min TTL — well under the 10-min cadence.
   void safeWithCronLock("health-alert-digest", 5 * 60 * 1000, async () => {
     const start = Date.now();
@@ -3193,7 +3219,7 @@ cron.schedule("*/10 * * * *", () => {
 // Graceful degradation: an unreadable metric → "unknown", never a false 0/ok.
 // Writes a daily UsageSnapshot row for the runway slope. Body in lib/capacity/run.ts.
 
-cron.schedule("0 7 * * *", () => {
+if (roles.has("housekeeping")) cron.schedule("0 7 * * *", () => {
   // 10 min TTL — read-heavy but quick; daily run never overruns.
   void safeWithCronLock("capacity-check", 10 * 60 * 1000, async () => {
     console.log("[cron] Running provider capacity check...");
@@ -3231,7 +3257,7 @@ cron.schedule("0 7 * * *", () => {
 // silent-Redis-disconnect case that the per-worker `failed` + `stalled`
 // events miss.
 
-cron.schedule("*/15 * * * *", () => {
+if (roles.has("housekeeping")) cron.schedule("*/15 * * * *", () => {
   // 5 min TTL — well under the 15-min interval.
   void safeWithCronLock("heartbeat-staleness", 5 * 60 * 1000, async () => {
     try {
@@ -3255,7 +3281,7 @@ cron.schedule("*/15 * * * *", () => {
 // synthetic" — if the timestamp gets stale (> 60 min) the recordAlert
 // pipeline itself is degraded.
 
-cron.schedule("*/30 * * * *", () => {
+if (roles.has("housekeeping")) cron.schedule("*/30 * * * *", () => {
   // 5 min TTL — well under the 30-min interval.
   void safeWithCronLock("alert-health-probe", 5 * 60 * 1000, async () => {
     try {
@@ -3274,7 +3300,7 @@ cron.schedule("*/30 * * * *", () => {
 // UTC hour's AlertRollup bucket + advances its lastRolledCount cursor. Idempotent
 // (a re-run adds 0). Feeds the anomaly-check baseline. Body in lib/alerts/rollup.ts.
 
-cron.schedule("*/5 * * * *", () => {
+if (roles.has("housekeeping")) cron.schedule("*/5 * * * *", () => {
   // 4 min TTL — well under the 5-min cadence.
   void safeWithCronLock("alert-rollup", 4 * 60 * 1000, async () => {
     try {
@@ -3305,7 +3331,7 @@ cron.schedule("*/5 * * * *", () => {
 // pages the owner). Auto-resolves cleared anomalies (hysteresis). Pure detector
 // in lib/alerts/anomaly.ts; driver in lib/alerts/anomaly-check.ts.
 
-cron.schedule("*/10 * * * *", () => {
+if (roles.has("housekeeping")) cron.schedule("*/10 * * * *", () => {
   // 5 min TTL — well under the 10-min cadence.
   void safeWithCronLock("anomaly-check", 5 * 60 * 1000, async () => {
     try {
@@ -3333,7 +3359,7 @@ cron.schedule("*/10 * * * *", () => {
 // Single hourly tick replaces separate inspiration + auto-refresh enqueue logic.
 // Metric refresh and payday refresh stay on their own crons.
 
-cron.schedule("0 * * * *", () => {
+if (roles.has("enrich")) cron.schedule("0 * * * *", () => {
   // Lock lives inside runRefreshOrchestratorTick so legacy cron names can
   // delegate to the same body without double-acquiring refresh-orchestrator.
   void runRefreshOrchestratorTick();
@@ -3341,7 +3367,7 @@ cron.schedule("0 * * * *", () => {
 
 // ─── Inspiration cron (legacy name — delegates to orchestrator) ─────────────
 
-cron.schedule("0 * * * *", () => {
+if (roles.has("enrich")) cron.schedule("0 * * * *", () => {
   void safeWithCronLock("inspiration-refresh", 5 * 60 * 1000, async () => {
     await runRefreshOrchestratorTick();
   });
@@ -3354,7 +3380,7 @@ cron.schedule("0 * * * *", () => {
 // worker itself is registered via the side-effect import at the top of the
 // file (./popular-creator-metric-refresh).
 
-cron.schedule("0 6 * * *", () => {
+if (roles.has("enrich")) cron.schedule("0 6 * * *", () => {
   // 60 min TTL — worst case 1000 videos × 500 ms pace ≈ 9 min real time,
   // well under the lock window.
   void safeWithCronLock("popular-creator-metric-refresh", 60 * 60 * 1000, async () => {
@@ -3408,7 +3434,7 @@ interface DriveFile {
 
 // ─── Drive watch worker ─────────────────────────────────────────────────────
 
-const driveWatchWorker = new Worker(
+const driveWatchWorker = roles.has("scrape") ? new Worker(
   "drive-watch",
   withWorkerAlerts<unknown, void>(
     {
@@ -3471,9 +3497,9 @@ const driveWatchWorker = new Worker(
   },
   ),
   { connection: getRedisConnection(), concurrency: 1, stalledInterval: 5 * 60 * 1000, maxStalledCount: 2 }
-);
+) : null;
 
-attachWorkerEventAlerts(driveWatchWorker, ALERT_SOURCES.DRIVE_WATCH);
+if (driveWatchWorker) attachWorkerEventAlerts(driveWatchWorker, ALERT_SOURCES.DRIVE_WATCH);
 
 // ─── Post warm-up reminder worker ───────────────────────────────────────────
 // Fires ~5 min before a scheduled post goes live (enqueued by the scheduling
@@ -3481,7 +3507,7 @@ attachWorkerEventAlerts(driveWatchWorker, ALERT_SOURCES.DRIVE_WATCH);
 // warm them up. Writes to the EmailOutbox (idempotent), drained by the email
 // worker. A stale-guard skips posts that are no longer SCHEDULED (cancelled,
 // published, deleted, or rescheduled — reschedule removes + re-adds this job).
-const postReminderWorker = new Worker<PostReminderJobData, void>(
+const postReminderWorker = roles.has("publish") ? new Worker<PostReminderJobData, void>(
   "post-reminder",
   withWorkerAlerts<PostReminderJobData, void>(
     { source: ALERT_SOURCES.POST_REMINDER },
@@ -3562,12 +3588,12 @@ const postReminderWorker = new Worker<PostReminderJobData, void>(
     },
   ),
   { connection: getRedisConnection(), concurrency: 5 },
-);
+) : null;
 
-attachWorkerEventAlerts(postReminderWorker, ALERT_SOURCES.POST_REMINDER);
+if (postReminderWorker) attachWorkerEventAlerts(postReminderWorker, ALERT_SOURCES.POST_REMINDER);
 
 // ─── VA warmup reminder worker (ULTRA managed tier) ─────────────────────────
-const vaWarmupReminderWorker = new Worker<VaWarmupReminderJobData, void>(
+const vaWarmupReminderWorker = roles.has("publish") ? new Worker<VaWarmupReminderJobData, void>(
   "va-warmup-reminder",
   withWorkerAlerts<VaWarmupReminderJobData, void>(
     { source: ALERT_SOURCES.VA_WARMUP_REMINDER },
@@ -3577,8 +3603,8 @@ const vaWarmupReminderWorker = new Worker<VaWarmupReminderJobData, void>(
     },
   ),
   { connection: getRedisConnection(), concurrency: 5 },
-);
-attachWorkerEventAlerts(vaWarmupReminderWorker, ALERT_SOURCES.VA_WARMUP_REMINDER);
+) : null;
+if (vaWarmupReminderWorker) attachWorkerEventAlerts(vaWarmupReminderWorker, ALERT_SOURCES.VA_WARMUP_REMINDER);
 
 
 type DriveWatchFolderWithRelations = Awaited<
@@ -4872,12 +4898,12 @@ async function dispatchDriveImportedPost(args: {
   }
 }
 
-driveWatchWorker.on("completed", (job) => {
+driveWatchWorker?.on("completed", (job) => {
   console.log(`[drive-watch] Job ${job.id} completed`);
   heartbeat("google-drive-watcher", "ok", `Poll cycle completed`);
 });
 
-driveWatchWorker.on("failed", (job, err) => {
+driveWatchWorker?.on("failed", (job, err) => {
   console.error(`[drive-watch] Job ${job?.id} failed:`, err.message);
   heartbeat("google-drive-watcher", "error", `Poll failed: ${err.message}`);
 });
@@ -4896,7 +4922,7 @@ driveWatchWorker.on("failed", (job, err) => {
 //      — so a healthy poll is never flapped.
 const DRIVE_WATCH_POLL_NAME = "poll";
 const DRIVE_WATCH_POLL_INTERVAL_MS = 2 * 60 * 1000;
-(async () => {
+if (roles.has("scrape")) (async () => {
   // 5 min TTL: registration is a few Redis calls; well under any sane boot
   // cadence so it auto-expires long before the next replica boot.
   void safeWithCronLock("drive-watch-register", 5 * 60 * 1000, async () => {
@@ -4936,7 +4962,7 @@ const DRIVE_WATCH_POLL_INTERVAL_MS = 2 * 60 * 1000;
 // ─── Proactive Drive token refresh (every 45 min) ────────────────────────────
 // Google access tokens expire after 1 hour. Refresh proactively so the
 // poll job never hits a 401.
-cron.schedule("*/45 * * * *", () => {
+if (roles.has("housekeeping")) cron.schedule("*/45 * * * *", () => {
   // 20 min TTL — loops active Drive folders refreshing Google tokens. Kept well
   // below the 45 min interval so it auto-expires before the next tick.
   void safeWithCronLock("drive-token-refresh", 20 * 60 * 1000, async () => {
@@ -4968,7 +4994,7 @@ cron.schedule("*/45 * * * *", () => {
 
 // ─── Daily auto-refresh views (legacy name — delegates to orchestrator) ─────
 
-cron.schedule("0 * * * *", () => {
+if (roles.has("enrich")) cron.schedule("0 * * * *", () => {
   void safeWithCronLock("auto-refresh-views", 50 * 60 * 1000, async () => {
     await runRefreshOrchestratorTick();
   });
@@ -4991,7 +5017,7 @@ cron.schedule("0 * * * *", () => {
 // anything older than that cannot still be a healthy in-flight session, while
 // anything newer is left alone for its owning process to finish.
 const STALE_SESSION_MAX_RUNTIME_MS = 15 * 60 * 1000;
-(async () => {
+if (roles.has("warmup")) (async () => {
   try {
     const staleBefore = new Date(Date.now() - STALE_SESSION_MAX_RUNTIME_MS);
     const stale = await prisma.engagementSession.updateMany({

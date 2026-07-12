@@ -1,0 +1,232 @@
+/**
+ * Unit tests for lib/worker/roles.ts — the pure core of env-gated WORKER_ROLES
+ * registration.
+ *
+ * Covers:
+ *  - parseWorkerRoles: default-ALL (unset/empty/whitespace), exact subsets,
+ *    case/whitespace tolerance, dedup, empty-token skipping, and fail-loud on
+ *    unknown tokens.
+ *  - Coverage invariants: every BullMQ queue registered under worker/ is owned
+ *    exactly once (ROLE_QUEUES ∪ SEPARATE_ENTRYPOINT_QUEUES, no orphan/dupe),
+ *    and every STALE_THRESHOLDS heartbeat service has a HEARTBEAT_OWNER.
+ *
+ * roles.ts is intentionally side-effect-free so it imports cleanly here (unlike
+ * worker/index.ts, which registers crons/BullMQ workers at import time).
+ */
+import { describe, it, expect } from "vitest";
+import {
+  parseWorkerRoles,
+  ALL_ROLES,
+  ROLE_QUEUES,
+  SEPARATE_ENTRYPOINT_QUEUES,
+  HEARTBEAT_OWNER,
+  type WorkerRole,
+} from "@/lib/worker/roles";
+import { STALE_THRESHOLDS } from "@/lib/worker-heartbeat";
+
+const EVERY_ROLE: readonly WorkerRole[] = [
+  "publish",
+  "warmup",
+  "scrape",
+  "enrich",
+  "housekeeping",
+];
+
+/** Assert `set` contains EXACTLY `expected` and nothing else. */
+function expectExactly(set: Set<WorkerRole>, expected: WorkerRole[]): void {
+  expect([...set].sort()).toEqual([...expected].sort());
+  for (const role of EVERY_ROLE) {
+    expect(set.has(role)).toBe(expected.includes(role));
+  }
+}
+
+describe("parseWorkerRoles — default is ALL (backward-compat hard rail)", () => {
+  it("undefined => ALL roles", () => {
+    expectExactly(parseWorkerRoles(undefined), [...EVERY_ROLE]);
+  });
+
+  it("empty string => ALL roles", () => {
+    expectExactly(parseWorkerRoles(""), [...EVERY_ROLE]);
+  });
+
+  it("whitespace-only => ALL roles", () => {
+    expectExactly(parseWorkerRoles("   "), [...EVERY_ROLE]);
+  });
+
+  it("commas/whitespace with no real tokens (',,,' , ' , ') => ALL roles", () => {
+    expectExactly(parseWorkerRoles(",,,"), [...EVERY_ROLE]);
+    expectExactly(parseWorkerRoles(" , "), [...EVERY_ROLE]);
+  });
+
+  it("returns a FRESH set — mutating the result must not mutate ALL_ROLES", () => {
+    const parsed = parseWorkerRoles(undefined);
+    parsed.delete("publish");
+    expect(parsed.has("publish")).toBe(false);
+    // Canonical ALL_ROLES is unaffected.
+    expect(ALL_ROLES.has("publish")).toBe(true);
+    expect(ALL_ROLES.size).toBe(5);
+    // A subsequent parse still yields the full set.
+    expect(parseWorkerRoles(undefined).size).toBe(5);
+  });
+});
+
+describe("parseWorkerRoles — explicit subsets", () => {
+  it("'publish' => exactly {publish}", () => {
+    expectExactly(parseWorkerRoles("publish"), ["publish"]);
+  });
+
+  it("'publish,housekeeping' => exactly those two", () => {
+    expectExactly(parseWorkerRoles("publish,housekeeping"), [
+      "publish",
+      "housekeeping",
+    ]);
+  });
+
+  it("' Publish ,HOUSEKEEPING ' => case/whitespace tolerant", () => {
+    expectExactly(parseWorkerRoles(" Publish ,HOUSEKEEPING "), [
+      "publish",
+      "housekeeping",
+    ]);
+  });
+
+  it("'publish,,publish' => dedups + ignores empty tokens => {publish}", () => {
+    expectExactly(parseWorkerRoles("publish,,publish"), ["publish"]);
+  });
+
+  it("'warmup,scrape,enrich' => exactly those three (others absent)", () => {
+    const set = parseWorkerRoles("warmup,scrape,enrich");
+    expectExactly(set, ["warmup", "scrape", "enrich"]);
+    expect(set.has("publish")).toBe(false);
+    expect(set.has("housekeeping")).toBe(false);
+  });
+});
+
+describe("parseWorkerRoles — fail-loud on unknown tokens", () => {
+  it("'publish,bogus' THROWS, naming 'bogus' and listing valid roles", () => {
+    expect(() => parseWorkerRoles("publish,bogus")).toThrow(/bogus/);
+    // Message must also enumerate the valid roles so an operator can self-fix.
+    try {
+      parseWorkerRoles("publish,bogus");
+      throw new Error("expected parseWorkerRoles to throw");
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      expect(msg).toContain("bogus");
+      for (const role of EVERY_ROLE) expect(msg).toContain(role);
+    }
+  });
+
+  it("'bogus' (single unknown) THROWS", () => {
+    expect(() => parseWorkerRoles("bogus")).toThrow(/bogus/);
+  });
+
+  it("a typo of a real role ('publsh') THROWS (no fuzzy match)", () => {
+    expect(() => parseWorkerRoles("publsh")).toThrow(/publsh/);
+  });
+
+  it("case-normalized unknown ('  BOGUS ') THROWS with the normalized token", () => {
+    expect(() => parseWorkerRoles("  BOGUS ")).toThrow(/bogus/);
+  });
+});
+
+describe("coverage invariant — every worker/ BullMQ queue is owned exactly once", () => {
+  // The GROUND-TRUTH list of every `new Worker("<name>")` queue registered
+  // anywhere under worker/, enumerated as a literal (per the recon map):
+  //   19 registered by worker/index.ts (directly or via role-gated requires)
+  //   + warmup-session (worker/warmup.ts) + generate-portfolio (worker/portfolio.ts).
+  const ALL_KNOWN_QUEUES: readonly string[] = [
+    // index.ts direct workers
+    "publish-post",
+    "engagement-session",
+    "match-videos",
+    "stripe-connect-payouts",
+    "drive-watch",
+    "post-reminder",
+    "va-warmup-reminder",
+    // scrape.ts
+    "scrape-creator",
+    "transcribe-video",
+    // single-worker side-effect modules
+    "trend-ingest",
+    "trend-enrich",
+    "fetch-example-video",
+    "media-url-backfill",
+    "popular-creator-metric-refresh",
+    "popular-creator-enrich",
+    "popular-creator-daily-sync",
+    "inspiration-ask",
+    "format-discover",
+    "email-outbox",
+    // separate entrypoints
+    "warmup-session",
+    "generate-portfolio",
+  ];
+
+  const flatRoleQueues = EVERY_ROLE.flatMap((r) => ROLE_QUEUES[r]);
+  const owned = [...flatRoleQueues, ...SEPARATE_ENTRYPOINT_QUEUES];
+
+  it("index.ts registers exactly 19 queues across ROLE_QUEUES", () => {
+    expect(flatRoleQueues.length).toBe(19);
+  });
+
+  it("every known queue is owned by exactly one place (no orphan)", () => {
+    for (const q of ALL_KNOWN_QUEUES) {
+      const hits = owned.filter((x) => x === q);
+      expect(hits.length, `queue "${q}" must be owned exactly once`).toBe(1);
+    }
+  });
+
+  it("no queue is owned in more than one role / list (no dupe)", () => {
+    const seen = new Set<string>();
+    for (const q of owned) {
+      expect(seen.has(q), `queue "${q}" owned more than once`).toBe(false);
+      seen.add(q);
+    }
+    // ROLE_QUEUES and SEPARATE are disjoint.
+    for (const q of SEPARATE_ENTRYPOINT_QUEUES) {
+      expect(flatRoleQueues.includes(q)).toBe(false);
+    }
+  });
+
+  it("ROLE_QUEUES ∪ SEPARATE has no phantom entry outside the known set", () => {
+    for (const q of owned) {
+      expect(ALL_KNOWN_QUEUES.includes(q), `unexpected queue "${q}"`).toBe(true);
+    }
+    // and every known queue is accounted for
+    expect(owned.slice().sort()).toEqual([...ALL_KNOWN_QUEUES].sort());
+  });
+});
+
+describe("coverage invariant — every heartbeat service has an owner role", () => {
+  it("every STALE_THRESHOLDS ServiceName key has a HEARTBEAT_OWNER entry", () => {
+    const serviceKeys = Object.keys(STALE_THRESHOLDS);
+    // Sanity: STALE_THRESHOLDS is non-trivial.
+    expect(serviceKeys.length).toBeGreaterThanOrEqual(20);
+    for (const svc of serviceKeys) {
+      expect(
+        HEARTBEAT_OWNER[svc as keyof typeof HEARTBEAT_OWNER],
+        `heartbeat service "${svc}" has no HEARTBEAT_OWNER role`,
+      ).toBeDefined();
+    }
+  });
+
+  it("HEARTBEAT_OWNER has no phantom service not in STALE_THRESHOLDS", () => {
+    const serviceKeys = new Set(Object.keys(STALE_THRESHOLDS));
+    for (const svc of Object.keys(HEARTBEAT_OWNER)) {
+      expect(serviceKeys.has(svc), `phantom heartbeat owner "${svc}"`).toBe(true);
+    }
+  });
+
+  it("every HEARTBEAT_OWNER role is a valid WorkerRole", () => {
+    for (const role of Object.values(HEARTBEAT_OWNER)) {
+      expect(EVERY_ROLE.includes(role)).toBe(true);
+    }
+  });
+
+  it("every role owns at least one queue OR one heartbeat (no dead role)", () => {
+    for (const role of EVERY_ROLE) {
+      const ownsQueue = ROLE_QUEUES[role].length > 0;
+      const ownsHeartbeat = Object.values(HEARTBEAT_OWNER).includes(role);
+      expect(ownsQueue || ownsHeartbeat, `role "${role}" owns nothing`).toBe(true);
+    }
+  });
+});
