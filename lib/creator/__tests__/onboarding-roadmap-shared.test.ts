@@ -3,7 +3,9 @@ import {
   buildCreatorOnboardingRoadmap,
   isNavUnlocked,
   isStepComplete,
+  navLockReason,
   requiresDriveForPlan,
+  type CreatorOnboardingStep,
 } from "@/lib/creator/onboarding-roadmap-shared";
 
 const base = {
@@ -187,6 +189,124 @@ describe("isNavUnlocked", () => {
 
   it("fails open when step missing", () => {
     expect(isNavUnlocked("/finances", [])).toBe(true);
+  });
+});
+
+describe("navLockReason", () => {
+  const early = buildCreatorOnboardingRoadmap(base).steps;
+  const late = buildCreatorOnboardingRoadmap({
+    ...base,
+    campaignCount: 1,
+    driveLinked: true,
+    accountCount: 1,
+    plannedPostCount: 1,
+    publishedPostCount: 1,
+    requiresDrive: true,
+  }).steps;
+
+  // Parameterized over the exact NAV_RULES table (route → required step →
+  // required step's human title) — single source of truth pin. Adding a
+  // route to NAV_RULES without a matching case here is a real gap, not a
+  // false negative: this table IS the doc for "what should this say".
+  it.each([
+    ["/accounts", "Set up your campaign"],
+    ["/finances", "Connect your accounts"],
+    ["/inspiration", "Plan your first week"],
+    ["/tools", "Publish your first video"],
+    ["/video-feedback", "Publish your first video"],
+    ["/dashboard/portfolio", "Publish your first video"],
+    ["/referrals", "Publish your first video"],
+  ] as const)("%s → \"Locked — %s to unlock\" while incomplete", (href, stepTitle) => {
+    expect(navLockReason(href, early)).toBe(`Locked — ${stepTitle} to unlock`);
+  });
+
+  it.each([
+    "/accounts",
+    "/finances",
+    "/inspiration",
+    "/tools",
+    "/video-feedback",
+    "/dashboard/portfolio",
+    "/referrals",
+  ] as const)("%s → null once every step is completed", (href) => {
+    expect(navLockReason(href, late)).toBeNull();
+  });
+
+  it("/finances unlocks the moment ITS required step (accounts) — not campaign — completes", () => {
+    // campaign done, accounts NOT done: still locked (distinguishes the
+    // per-route required step from "any earlier step").
+    const midLocked = buildCreatorOnboardingRoadmap({
+      ...base,
+      campaignCount: 1,
+      driveLinked: true,
+      accountCount: 0,
+      requiresDrive: true,
+    }).steps;
+    expect(navLockReason("/finances", midLocked)).toBe(
+      "Locked — Connect your accounts to unlock",
+    );
+
+    const midUnlocked = buildCreatorOnboardingRoadmap({
+      ...base,
+      campaignCount: 1,
+      driveLinked: true,
+      accountCount: 1,
+      requiresDrive: true,
+    }).steps;
+    expect(navLockReason("/finances", midUnlocked)).toBeNull();
+  });
+
+  it("returns null when the required step is SKIPPED (not just completed)", () => {
+    // The real roadmap builder never marks "campaign" skippable (only
+    // "drive" can be skipped) — this synthetic step array exercises
+    // navLockReason's `completed || skipped` branch directly, proving skip
+    // alone (without completed=true) also unlocks.
+    const steps: CreatorOnboardingStep[] = [
+      {
+        id: "campaign",
+        title: "Set up your campaign",
+        description: "d",
+        href: "/campaigns",
+        completed: false,
+        skipped: true,
+      },
+    ];
+    expect(navLockReason("/accounts", steps)).toBeNull();
+  });
+
+  it("returns null for a route with no NAV_RULES entry", () => {
+    expect(navLockReason("/dashboard", early)).toBeNull();
+    expect(navLockReason("/campaigns", early)).toBeNull();
+  });
+
+  it("fails open (null) when the required step can't be found in steps", () => {
+    expect(navLockReason("/finances", [])).toBeNull();
+  });
+
+  it("mirrors isNavUnlocked exactly: reason is non-null iff isNavUnlocked is false", () => {
+    const mid = buildCreatorOnboardingRoadmap({
+      ...base,
+      campaignCount: 1,
+      driveLinked: true,
+      accountCount: 1,
+      plannedPostCount: 0,
+      requiresDrive: true,
+    }).steps;
+    const routes = [
+      "/accounts",
+      "/finances",
+      "/inspiration",
+      "/tools",
+      "/video-feedback",
+      "/dashboard/portfolio",
+      "/referrals",
+      "/dashboard",
+    ];
+    for (const href of routes) {
+      const unlocked = isNavUnlocked(href, mid);
+      const reason = navLockReason(href, mid);
+      expect(reason === null).toBe(unlocked);
+    }
   });
 });
 
