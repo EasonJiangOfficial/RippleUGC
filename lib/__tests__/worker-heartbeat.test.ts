@@ -12,7 +12,7 @@
  * No real Redis connection — ioredis is mocked so `readAllHeartbeats` reads a
  * fixture hash directly.
  */
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 
 // A real in-memory hash backs hset/hgetall/hget so the end-to-end idle-alive
 // scenario test below can actually round-trip writeHeartbeat → readAllHeartbeats
@@ -59,6 +59,24 @@ beforeEach(() => {
 });
 
 describe("readAllHeartbeats — va-trend-alerts staleness threshold (health-sweep finding 4)", () => {
+  // Pin the clock so the fixture's `Date.now() - Nh` (computed here) and
+  // readAllHeartbeats's OWN internal `Date.now()` call (computed later, inside
+  // the function under test) land on the exact same instant. Without this,
+  // any wall-clock time that elapses between the two calls pushes `age` past
+  // the boundary and flips the strict `>` comparison to stale=true on slower
+  // machines/CI runners — this bit CI run 29188677758 (passed locally on fast
+  // hardware where the window between the two Date.now() calls was sub-ms).
+  // Scoped to `toFake: ["Date"]` (not the full fake-timer surface) since
+  // nothing else in this describe block touches setTimeout/setInterval.
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-07-12T00:00:00.000Z"));
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
   it("a va-trend-alerts heartbeat 26h old is NOT stale (would have been stale under the old 25h threshold)", async () => {
     const lastRunAt = new Date(Date.now() - 26 * 60 * 60 * 1000).toISOString();
     mockHgetall.mockResolvedValue({
