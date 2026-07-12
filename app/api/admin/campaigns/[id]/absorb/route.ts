@@ -1,15 +1,24 @@
 /**
- * POST /api/admin/campaigns/[id]/absorb — merge a STANDALONE open-join master
- * into a BRAND-linked master (owner directive 2026-07-10).
+ * POST /api/admin/campaigns/[id]/absorb — merge a master campaign into a
+ * BRAND-linked master (owner directive 2026-07-10; generalized 2026-07-12 to
+ * also cover master-into-master consolidation under the SAME brand).
  *
  * The real-world trap: a standalone master ("Axle", isMaster + brandId null)
  * accrues open-join replicas whose brandId stays null — invisible to the
  * brand's pay cycles and rosters — while the brand also runs its own master
  * ("Axle Platform", userId == brandId). This route folds the standalone into
- * the brand:
+ * the brand. It ALSO covers a second shape the owner hit in practice: a brand
+ * ends up with TWO ACTIVE brand-linked masters under the same brand (e.g. a
+ * re-onboarding) and wants one folded into the other — same mechanics, gated
+ * to the SAME brand so a merge can never silently move a creator's campaign
+ * to a different brand:
  *
- *   SOURCE = campaign [id]: an ACTIVE standalone master (isMaster, brandId
- *     null, archivedAt null).
+ *   SOURCE = campaign [id]: an ACTIVE master (isMaster, archivedAt null)
+ *     that is EITHER standalone (brandId null — the original path) OR
+ *     brand-linked to the SAME brand as TARGET (source.brandId ===
+ *     target.brandId — the new path). A brand-linked SOURCE under a
+ *     DIFFERENT brand than TARGET 400s — cross-brand master merges are not
+ *     supported.
  *   TARGET = body.targetMasterId: an ACTIVE brand-linked master (brandId not
  *     null AND userId == brandId, archivedAt null). Must differ from SOURCE.
  *
@@ -77,7 +86,9 @@ export async function POST(req: NextRequest, { params }: Params) {
     );
   }
 
-  // SOURCE — the standalone master being folded in.
+  // SOURCE — the master being folded in. Eligibility (standalone vs.
+  // same-brand) is checked below, AFTER the target is loaded — the
+  // same-brand path needs target.brandId to compare against.
   const source = await prisma.campaign.findUnique({
     where: { id },
     select: {
@@ -98,12 +109,6 @@ export async function POST(req: NextRequest, { params }: Params) {
   if (!source.isMaster) {
     return NextResponse.json(
       { error: "Source is not a master campaign." },
-      { status: 400 },
-    );
-  }
-  if (source.brandId !== null) {
-    return NextResponse.json(
-      { error: "Source is not a standalone master (it is already brand-linked)." },
       { status: 400 },
     );
   }
@@ -136,6 +141,17 @@ export async function POST(req: NextRequest, { params }: Params) {
     );
   }
   const targetBrandId = target.brandId;
+
+  // SOURCE eligibility, now that target.brandId is known: standalone
+  // (brandId null) is always fine — the original path. Brand-linked is fine
+  // ONLY when it's the SAME brand as target — otherwise creators would
+  // silently change brands, which is never allowed.
+  if (source.brandId !== null && source.brandId !== targetBrandId) {
+    return NextResponse.json(
+      { error: "Cross-brand master merges are not supported." },
+      { status: 400 },
+    );
+  }
 
   const now = new Date();
 

@@ -1,9 +1,12 @@
 // @vitest-environment jsdom
 /**
- * "Absorb into brand" — a STANDALONE master's expanded editor gets a target
+ * "Absorb into brand" — an active master's expanded editor gets a target
  * selector (brand-linked masters) + an Absorb action (owner directive
  * 2026-07-10: "if I merge a brand one with an open one it just combines into
- * that brand one... the creator shouldnt have to request permission to join").
+ * that brand one... the creator shouldnt have to request permission to
+ * join"; generalized 2026-07-12 — "its already a master campaign though I
+ * dont see an option to merge" — a brand-linked source may ALSO merge into
+ * another active master, restricted to the SAME brand).
  *
  * This pins the UI wiring only: the action fires POST
  * /api/admin/campaigns/[id]/absorb with the chosen target, and the response
@@ -52,6 +55,39 @@ const BRAND_MASTER = {
   creatorCount: 11,
   createdAt: "2026-07-01T00:00:00.000Z",
 };
+// A SECOND active master under the SAME brand as BRAND_MASTER — the
+// master-to-master merge case (owner: "its already a master campaign though
+// I dont see an option to merge").
+const BRAND_MASTER_2 = {
+  id: "src-2",
+  brandId: "brand-1",
+  brandLabel: "Axle Co",
+  orgType: "STANDARD",
+  name: "axle - car health tracker",
+  description: null,
+  color: "#6366f1",
+  logo: null,
+  isJoinable: false,
+  niche: null,
+  creatorCount: 1,
+  createdAt: "2026-07-05T00:00:00.000Z",
+};
+// An active master under a DIFFERENT brand — must NEVER appear as a target
+// for BRAND_MASTER_2 (cross-brand merges are unsupported).
+const OTHER_BRAND_MASTER = {
+  id: "tgt-3",
+  brandId: "brand-2",
+  brandLabel: "Other Co",
+  orgType: "STANDARD",
+  name: "Other Platform",
+  description: null,
+  color: "#6366f1",
+  logo: null,
+  isJoinable: false,
+  niche: null,
+  creatorCount: 4,
+  createdAt: "2026-07-01T00:00:00.000Z",
+};
 
 const MASTER_DETAIL = {
   master: {
@@ -72,6 +108,8 @@ const MASTER_DETAIL = {
   groupHashtags: null,
 };
 
+const ALL_MASTERS = [STANDALONE, BRAND_MASTER, BRAND_MASTER_2, OTHER_BRAND_MASTER];
+
 beforeEach(() => {
   vi.stubGlobal("fetch", fetchMock);
   vi.spyOn(window, "confirm").mockReturnValue(true);
@@ -80,7 +118,7 @@ beforeEach(() => {
     const url = String(input);
     const method = init?.method ?? "GET";
     if (url === "/api/admin/campaigns" && method === "GET") {
-      return jsonResponse({ masters: [STANDALONE, BRAND_MASTER], ungrouped: [], brands: [] });
+      return jsonResponse({ masters: ALL_MASTERS, ungrouped: [], brands: [] });
     }
     if (url === "/api/admin/niches") {
       return jsonResponse({ niches: [] });
@@ -121,9 +159,13 @@ describe("AdminCampaignsTab — absorb a standalone master into a brand master",
       "Absorb into brand master",
     )) as HTMLSelectElement;
 
-    // The brand master is a selectable target; the standalone itself is not.
+    // Both brand masters (same or different brand) are selectable targets for
+    // a standalone source; the standalone itself is not.
     expect(
       screen.getByRole("option", { name: "Axle Platform · Axle Co" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("option", { name: "Other Platform · Other Co" }),
     ).toBeInTheDocument();
 
     fireEvent.change(select, { target: { value: "tgt-1" } });
@@ -155,10 +197,29 @@ describe("AdminCampaignsTab — absorb a standalone master into a brand master",
     expect(screen.getByText(/1 empty duplicate archived/)).toBeInTheDocument();
   });
 
-  it("does not offer Absorb on a brand-linked master (no selector in its editor)", async () => {
+  it("standalone source confirm copy does not claim same-brand merge", async () => {
+    const confirmSpy = vi.spyOn(window, "confirm").mockReturnValue(true);
     render(<AdminCampaignsTab />);
     await waitFor(() => {
-      expect(screen.getByText("Axle Platform")).toBeInTheDocument();
+      expect(screen.getAllByText("Axle").length).toBeGreaterThan(0);
+    });
+    fireEvent.click(screen.getAllByText("Axle")[0]);
+    const select = (await screen.findByLabelText(
+      "Absorb into brand master",
+    )) as HTMLSelectElement;
+    fireEvent.change(select, { target: { value: "tgt-1" } });
+    fireEvent.click(screen.getByRole("button", { name: "Absorb into brand" }));
+
+    await waitFor(() => expect(confirmSpy).toHaveBeenCalled());
+    const confirmText = confirmSpy.mock.calls[0][0] as string;
+    expect(confirmText).toMatch(/Absorb this standalone master/);
+    expect(confirmText).not.toMatch(/same brand/);
+  });
+
+  it("offers Absorb on a brand-linked master too, restricted to SAME-brand targets", async () => {
+    render(<AdminCampaignsTab />);
+    await waitFor(() => {
+      expect(screen.getByText("axle - car health tracker")).toBeInTheDocument();
     });
 
     // The brand master GET detail is fetched on expand; add a handler for it.
@@ -166,20 +227,102 @@ describe("AdminCampaignsTab — absorb a standalone master into a brand master",
       const url = String(input);
       const method = init?.method ?? "GET";
       if (url === "/api/admin/campaigns" && method === "GET") {
-        return jsonResponse({ masters: [STANDALONE, BRAND_MASTER], ungrouped: [], brands: [] });
+        return jsonResponse({ masters: ALL_MASTERS, ungrouped: [], brands: [] });
       }
       if (url === "/api/admin/niches") return jsonResponse({ niches: [] });
-      if (url === "/api/admin/campaigns/tgt-1" && method === "GET") {
+      if (url === "/api/admin/campaigns/src-2" && method === "GET") {
         return jsonResponse(MASTER_DETAIL);
+      }
+      if (url === "/api/admin/campaigns/src-2/absorb" && method === "POST") {
+        return jsonResponse({
+          absorbed: 1,
+          archivedEmpty: 0,
+          skipped: [],
+          keptName: [],
+          sourceArchived: true,
+        });
       }
       throw new Error(`unexpected fetch: ${method} ${url}`);
     });
 
-    fireEvent.click(screen.getByText("Axle Platform"));
-    // Its editor opens (Description label is editor-only) but NO absorb selector.
+    // Expand the SECOND brand-linked master ("axle - car health tracker",
+    // brand-1) — the exact scenario the owner hit: a brand-linked master
+    // with no merge option visible.
+    fireEvent.click(screen.getByText("axle - car health tracker"));
+    const select = (await screen.findByLabelText(
+      "Absorb into brand master",
+    )) as HTMLSelectElement;
+
+    // Same-brand target IS offered...
+    expect(
+      screen.getByRole("option", { name: "Axle Platform · Axle Co" }),
+    ).toBeInTheDocument();
+    // ...but the standalone (brandId null, wrong shape as a target) and the
+    // DIFFERENT-brand master are NOT offered as targets.
+    expect(screen.queryByRole("option", { name: /Axle$/ })).toBeNull();
+    expect(
+      screen.queryByRole("option", { name: "Other Platform · Other Co" }),
+    ).toBeNull();
+
+    fireEvent.change(select, { target: { value: "tgt-1" } });
+    fireEvent.click(screen.getByRole("button", { name: "Absorb into brand" }));
+
     await waitFor(() => {
-      expect(screen.getAllByText("Description").length).toBeGreaterThan(0);
+      expect(
+        fetchMock.mock.calls.some(
+          ([input, init]) =>
+            String(input) === "/api/admin/campaigns/src-2/absorb" &&
+            (init as RequestInit | undefined)?.method === "POST",
+        ),
+      ).toBe(true);
     });
-    expect(screen.queryByLabelText("Absorb into brand master")).toBeNull();
+    const absorbCall = fetchMock.mock.calls.find(
+      ([input, init]) =>
+        String(input) === "/api/admin/campaigns/src-2/absorb" &&
+        (init as RequestInit | undefined)?.method === "POST",
+    );
+    const body = JSON.parse((absorbCall![1] as RequestInit).body as string);
+    expect(body).toEqual({ targetMasterId: "tgt-1" });
+  });
+
+  it("brand-linked source confirm copy plainly describes a same-brand merge", async () => {
+    const confirmSpy = vi.spyOn(window, "confirm").mockReturnValue(true);
+    fetchMock.mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = init?.method ?? "GET";
+      if (url === "/api/admin/campaigns" && method === "GET") {
+        return jsonResponse({ masters: ALL_MASTERS, ungrouped: [], brands: [] });
+      }
+      if (url === "/api/admin/niches") return jsonResponse({ niches: [] });
+      if (url === "/api/admin/campaigns/src-2" && method === "GET") {
+        return jsonResponse(MASTER_DETAIL);
+      }
+      if (url === "/api/admin/campaigns/src-2/absorb" && method === "POST") {
+        return jsonResponse({
+          absorbed: 1,
+          archivedEmpty: 0,
+          skipped: [],
+          keptName: [],
+          sourceArchived: true,
+        });
+      }
+      throw new Error(`unexpected fetch: ${method} ${url}`);
+    });
+
+    render(<AdminCampaignsTab />);
+    await waitFor(() => {
+      expect(screen.getByText("axle - car health tracker")).toBeInTheDocument();
+    });
+    fireEvent.click(screen.getByText("axle - car health tracker"));
+    const select = (await screen.findByLabelText(
+      "Absorb into brand master",
+    )) as HTMLSelectElement;
+    fireEvent.change(select, { target: { value: "tgt-1" } });
+    fireEvent.click(screen.getByRole("button", { name: "Absorb into brand" }));
+
+    await waitFor(() => expect(confirmSpy).toHaveBeenCalled());
+    const confirmText = confirmSpy.mock.calls[0][0] as string;
+    expect(confirmText).toMatch(/Merge this brand master into/);
+    expect(confirmText).toMatch(/same brand/);
   });
 });
