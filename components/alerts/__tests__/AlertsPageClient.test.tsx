@@ -10,7 +10,26 @@
  * remount subtrees on every render (known flake source).
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { act, render, screen, fireEvent, waitFor } from "@testing-library/react";
+import {
+  act,
+  configure,
+  render,
+  screen,
+  fireEvent,
+  waitFor,
+} from "@testing-library/react";
+
+// Every test here mounts AlertsPageClient's FULL post-load tree, which
+// includes AlertsDiscordCard's heavy sibling subtree (2x
+// MessagingIntegrationCard each doing a 3-way Promise.all fetch,
+// AlertsDigestToggle, AlertRoutingMatrix). That's real extra commit + effect
+// work on top of the alerts-list render, so under full-suite parallel CPU
+// contention the default 1000ms asyncUtilTimeout can starve even when
+// nothing is actually broken (the general "waitFor timeout" flake class,
+// distinct from the call-count bug fixed below). Raising it file-scoped
+// gives real headroom without loosening any assertion — vitest's own
+// 30s testTimeout is still the hard ceiling if something is genuinely stuck.
+configure({ asyncUtilTimeout: 5000 });
 
 vi.mock("framer-motion", () => {
   const React = require("react");
@@ -308,9 +327,23 @@ describe("AlertsPageClient · optimistic actions", () => {
     await waitFor(() =>
       expect(screen.getByText("Views surging week-over-week")).toBeTruthy(),
     );
-    const listFetchesBefore = fetchMock.mock.calls.filter(
-      (c) => c[1]?.method !== "POST",
-    ).length;
+
+    // Scope the count to the alerts-LIST endpoint only. Once the list loads,
+    // AlertsDiscordCard mounts a large sibling tree (MessagingIntegrationCard
+    // x2, AlertsDigestToggle, AlertRoutingMatrix, the Discord connection
+    // probe) that fires its own independent, unmocked GET fetches against
+    // the SAME global fetch spy. Counting every non-POST call — as this test
+    // used to — absorbs however many of those unrelated fetches happen to
+    // have landed by the time each snapshot is taken, which is a race that
+    // depends on scheduling order and goes wide under parallel-suite CPU
+    // contention (observed locally as "expected 13 to be 3"). Filtering by
+    // the alerts-list URL makes the assertion track only what this test is
+    // actually about, exactly like alertsCalls() below in this same file.
+    const listFetches = () =>
+      fetchMock.mock.calls.filter(
+        (c) => c[1]?.method !== "POST" && String(c[0]).includes("/alerts?"),
+      ).length;
+    const listFetchesBefore = listFetches();
 
     fetchMock.mockResolvedValueOnce({
       ok: true,
@@ -321,10 +354,7 @@ describe("AlertsPageClient · optimistic actions", () => {
     // The optimistic removal empties the page with total still > 0 — the
     // client must refill rather than strand an empty list.
     await waitFor(() => {
-      const listFetchesAfter = fetchMock.mock.calls.filter(
-        (c) => c[1]?.method !== "POST",
-      ).length;
-      expect(listFetchesAfter).toBe(listFetchesBefore + 1);
+      expect(listFetches()).toBe(listFetchesBefore + 1);
     });
   });
 });
