@@ -11,7 +11,6 @@ vi.mock("@/lib/feature-flags", () => ({ WARMUP_FEATURE_ENABLED: false }));
 import {
   isWarmupEligibleAccount,
   shouldScheduleWarmupAtCreation,
-  shouldEnqueueWarmupAtPublish,
   type WarmupEligibleAccountInput,
 } from "@/lib/posts/warmup-gate";
 
@@ -28,9 +27,5 @@ describe("warmup kill switch (WARMUP_FEATURE_ENABLED=false)", () => {
 
   it("creation never marks a post warmup-scheduled, even with runWarmup=true", () => {
     expect(shouldScheduleWarmupAtCreation(true, [fullyEligible])).toBe(false);
-  });
-
-  it("worker never enqueues warmup, even with warmupScheduled=true", () => {
-    expect(shouldEnqueueWarmupAtPublish(true, [fullyEligible])).toBe(false);
   });
 });

@@ -4,9 +4,14 @@ ConnectedAccount (cookies/autoWarmup/profile) → accounts page, campaigns/[id] 
 Instagram OAuth (Instagram API with Instagram Login) → /api/oauth/instagram → instagram.com/oauth/authorize → /api/oauth/instagram/callback → token exchange (api.instagram.com → graph.instagram.com) → ConnectedAccount upsert + lib/instagram/profile.ts syncProfileForAccount + lib/sync/instagram-sync.ts
 Instagram Per-Post Insights → /posts/[id] page → /api/posts/[id]/insights → lib/instagram/insights.ts (fetchMediaInsights) → graph.instagram.com
 Instagram Account Insights (last 30 days) → /dashboard widget → /api/dashboard/instagram-insights → lib/instagram/insights.ts (fetchAccountInsights) → graph.instagram.com
-ScheduledPost (create) → PlannerSlideout → /api/posts (POST) → warmupQueue (pre-post) + postQueue → warmupQueue (post-post)
+ScheduledPost (create) → PlannerSlideout → /api/posts (POST) → postQueue
+<!-- REMOVED 2026-07-12 (owner decision: VAs do warmups, not a bot): the publish
+     worker no longer enqueues warmupQueue pre/post-post. worker/warmup.ts,
+     Dockerfile.warmup, and scripts/trigger-warmup.ts were deleted. warmupQueue
+     still exists in lib/queue.ts ONLY for cancelWarmupJobs (stale-job drain) —
+     no code enqueues warmup-session jobs anymore. The engagement-session queue
+     + manual engagement flow are a SEPARATE (flag-gated) surface, still present. -->
 EngagementSession (recordings) → engagement page → /api/engagement/sessions
-WarmupJobData → /api/engagement/warmup (manual) OR worker/index.ts (pre/post) → warmupQueue → worker/warmup.ts
 ScrapeJobData → /api/campaigns/[id]/inspiration (POST) OR worker/index.ts (daily cron) → scrapeQueue → worker/scrape.ts
 UserProfile → settings page, sidebar → /api/user/profile
 UserAvatar → settings page → /api/user/avatar → S3
@@ -73,7 +78,11 @@ Schedule post → BullMQ postQueue → worker/index.ts:
 4. Post-post warmup (fire-and-forget)
 5. Send failure email if needed
 
-## Warmup Anti-Detection Stack (2026 hardening)
+## Warmup Anti-Detection Stack (2026 hardening) — REMOVED 2026-07-12
+
+> The automated warmup bot (worker/warmup.ts) was DELETED per owner decision:
+> VAs perform warmups manually, not a bot. The section below is retained only as
+> a historical record of the deleted implementation.
 
 worker/warmup.ts uses layered mitigations to avoid shadowban / action blocks:
 

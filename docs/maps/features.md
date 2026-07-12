@@ -73,10 +73,9 @@ components/engagement/ProxyConfigModal.tsx → accounts page (per-account proxy 
   - DELETE /api/accounts/[id]/proxy — clear
   - hasProxy boolean surfaced in GET /api/accounts (plaintext never returned)
 
-Dockerfile.warmup → Railway warmup service build
-  - Installs both stock Chromium (Playwright default) AND Google Chrome stable
-  - Set WARMUP_USE_REAL_CHROME=true to opt into Patchright's strongest mode (uses real Chrome)
+<!-- REMOVED 2026-07-12 (owner decision: VAs do warmups, not a bot):
+     Dockerfile.warmup and worker/warmup.ts (the Railway warmup worker service
+     "chic-endurance") were DELETED. No warmup bot service exists anymore. -->
 
-worker/warmup.ts → Railway warmup worker service (chic-endurance)
 worker/scrape.ts → Railway scrape worker service (harmonious-intuition)
 worker/index.ts → Railway main worker service (RippleUGC)

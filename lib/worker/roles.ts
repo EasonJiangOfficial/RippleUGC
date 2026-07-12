@@ -137,13 +137,16 @@ export const ROLE_QUEUES: Record<WorkerRole, readonly string[]> = {
  * `worker/index.ts`), listed so the coverage test can assert every known queue
  * is accounted for somewhere.
  *
- * - `warmup-session` — worker/warmup.ts. Dormant orphan: no Railway service
- *   runs it today (0 EngagementSession rows all-time). NOT gated by WORKER_ROLES.
  * - `generate-portfolio` — worker/portfolio.ts. Booted only when
  *   `WORKER_ROLE=portfolio` (worker/start.ts dispatch); never by index.ts.
+ *
+ * NOTE (2026-07-12): `warmup-session` (worker/warmup.ts, the automated warmup
+ * bot) was removed here — owner decision that VAs, not a bot, do warmups.
+ * worker/warmup.ts + Dockerfile.warmup were deleted, so there is no separate
+ * warmup entrypoint to account for. The `warmup` role still owns the
+ * engagement-session worker + the VA warmup crons (see ROLE_QUEUES above).
  */
 export const SEPARATE_ENTRYPOINT_QUEUES: readonly string[] = [
-  "warmup-session",
   "generate-portfolio",
 ];
 

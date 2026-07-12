@@ -132,7 +132,9 @@ describe("coverage invariant — every worker/ BullMQ queue is owned exactly onc
   // The GROUND-TRUTH list of every `new Worker("<name>")` queue registered
   // anywhere under worker/, enumerated as a literal (per the recon map):
   //   19 registered by worker/index.ts (directly or via role-gated requires)
-  //   + warmup-session (worker/warmup.ts) + generate-portfolio (worker/portfolio.ts).
+  //   + generate-portfolio (worker/portfolio.ts).
+  // NOTE (2026-07-12): warmup-session (worker/warmup.ts) was removed — the
+  // automated warmup bot was deleted per owner decision (VAs do warmups).
   const ALL_KNOWN_QUEUES: readonly string[] = [
     // index.ts direct workers
     "publish-post",
@@ -157,7 +159,6 @@ describe("coverage invariant — every worker/ BullMQ queue is owned exactly onc
     "format-discover",
     "email-outbox",
     // separate entrypoints
-    "warmup-session",
     "generate-portfolio",
   ];
 

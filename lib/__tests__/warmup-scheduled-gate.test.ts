@@ -1,12 +1,15 @@
 /**
  * Unit tests for the shared warmup-gating helpers (lib/posts/warmup-gate.ts).
  *
- * These exercise the REAL logic that the creation route, the publish worker,
- * and the planner JSX all import — not a private mirror of each rule. The key
- * correctness property under test: `warmupScheduled === false` stops warmup at
- * BOTH the creation path (the flag is never set) AND the worker path (the
- * worker refuses to enqueue), so turning "Run warmup" off and clicking
- * "Cancel warmup" both reliably stop ALL warmup.
+ * These exercise the REAL logic that the creation route and the planner JSX
+ * import — not a private mirror of each rule. The key correctness property
+ * under test: `warmupScheduled === false` means the creation path never sets
+ * the flag, so turning "Run warmup" off and clicking "Cancel warmup" both
+ * reliably stop warmup scheduling.
+ *
+ * NOTE (2026-07-12): the automated warmup bot (and its publish-worker enqueue
+ * gate) was removed per owner decision — VAs do warmups. Worker-path assertions
+ * were deleted accordingly.
  */
 import { describe, it, expect, vi } from "vitest";
 
@@ -19,7 +22,6 @@ vi.mock("@/lib/feature-flags", () => ({ WARMUP_FEATURE_ENABLED: true }));
 import {
   isWarmupEligibleAccount,
   shouldScheduleWarmupAtCreation,
-  shouldEnqueueWarmupAtPublish,
   showCancelWarmupButton,
   type WarmupEligibleAccountInput,
 } from "@/lib/posts/warmup-gate";
@@ -89,56 +91,11 @@ describe("shouldScheduleWarmupAtCreation (creation path)", () => {
   });
 });
 
-// ─── Worker-path gate: shouldEnqueueWarmupAtPublish ──────────────────────────
-//
-// The publish worker enqueues warmup ONLY when this returns true.
-
-describe("shouldEnqueueWarmupAtPublish (worker path)", () => {
-  it("enqueues warmup when warmupScheduled is true and an eligible target exists", () => {
-    expect(shouldEnqueueWarmupAtPublish(true, [eligibleIG])).toBe(true);
-  });
-
-  it("does NOT enqueue warmup when warmupScheduled is false — even with eligible targets", () => {
-    // This is the core fix: warmupScheduled=false (runWarmup off OR cancel-warmup)
-    // hard-stops the worker from enqueuing, so cancellation actually works.
-    expect(shouldEnqueueWarmupAtPublish(false, [eligibleIG, eligibleTikTok])).toBe(false);
-  });
-
-  it("does NOT enqueue warmup when warmupScheduled is true but no eligible target remains", () => {
-    expect(
-      shouldEnqueueWarmupAtPublish(true, [{ ...eligibleIG, autoWarmup: false }]),
-    ).toBe(false);
-    expect(shouldEnqueueWarmupAtPublish(true, [])).toBe(false);
-  });
-});
-
-// ─── Cross-path invariant: warmupScheduled=false stops warmup EVERYWHERE ──────
-
-describe("warmupScheduled=false stops warmup at both creation and worker paths", () => {
-  const accounts = [eligibleIG, eligibleTikTok];
-
-  it("runWarmup=false → creation never sets the flag → worker never enqueues", () => {
-    // 1. Creation path: runWarmup off → flag is false.
-    const warmupScheduled = shouldScheduleWarmupAtCreation(false, accounts);
-    expect(warmupScheduled).toBe(false);
-
-    // 2. Worker path: given that false flag, the worker refuses to enqueue
-    //    regardless of how eligible the accounts are.
-    expect(shouldEnqueueWarmupAtPublish(warmupScheduled, accounts)).toBe(false);
-  });
-
-  it("cancel-warmup (flag cleared to false) → worker never enqueues on the next publish", () => {
-    // The cancel-warmup route + the CANCELLED-status path set warmupScheduled=false.
-    const afterCancel = false;
-    expect(shouldEnqueueWarmupAtPublish(afterCancel, accounts)).toBe(false);
-  });
-
-  it("happy path stays intact: runWarmup=true → flag true → worker enqueues", () => {
-    const warmupScheduled = shouldScheduleWarmupAtCreation(true, accounts);
-    expect(warmupScheduled).toBe(true);
-    expect(shouldEnqueueWarmupAtPublish(warmupScheduled, accounts)).toBe(true);
-  });
-});
+// NOTE (2026-07-12): the worker-path gate `shouldEnqueueWarmupAtPublish` and
+// the cross-path (creation→worker) invariant tests were removed here — the
+// automated warmup bot that enqueued at publish time was deleted (owner
+// decision: VAs do warmups). The creation-path gate `shouldScheduleWarmupAtCreation`
+// (still live; it writes ScheduledPost.warmupScheduled) stays covered above.
 
 // ─── Planner JSX gate: showCancelWarmupButton ────────────────────────────────
 //

@@ -1,10 +1,11 @@
 /**
  * HUMAN-in-the-loop DAILY warmup queue — generation + shared helpers.
  *
- * This is the VA product's manual warmup checklist (#172), DISTINCT from the
- * automated engagement bot (lib/posts/warmup-gate.ts / worker/warmup.ts /
- * warmupQueue). A VA logs into each assigned creator's IG/TikTok account and
- * warms it up by hand; each account gets ONE task per UTC day.
+ * This is the VA product's manual warmup checklist (#172). It is the ONLY
+ * warmup path now: the automated engagement/warmup bot (worker/warmup.ts +
+ * warmupQueue enqueue) was REMOVED 2026-07-12 (owner decision — VAs do
+ * warmups, not a bot). A VA logs into each assigned creator's IG/TikTok account
+ * and warms it up by hand; each account gets ONE task per UTC day.
  *
  * Eligibility deliberately does NOT reuse `isWarmupEligibleAccount` from
  * lib/posts/warmup-gate.ts: that predicate gates the *bot* and requires the
