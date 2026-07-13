@@ -116,6 +116,34 @@ export async function middleware(req: NextRequest) {
     (req.method === "POST" &&
       /^\/api\/ultra\/va-invites\/[^/]+\/accept$/.test(pathname));
 
+  // ── Creator-surface detection (hoisted) ─────────────────────────────────────
+  // The set of creator routes is computed ONCE up here so all three role gates
+  // below can reference it: the creator-route wall (which ejects a role=BRAND
+  // owner) AND the editor/VA confinement blocks (which — for a dual-account
+  // staffer with `isCreatorEnabled` — must EXEMPT these routes so the flag ADDS
+  // the creator surface on top of /editor|/va without removing anything).
+  const CREATOR_ROUTE_PREFIXES = [
+    "/dashboard",
+    "/accounts",
+    "/campaigns",
+    "/engagement",
+    "/finances",
+    "/posts",
+    "/settings",
+    "/tools",
+    "/video-feedback",
+  ];
+  // /onboarding is shared: creator flow at /onboarding, brand flow at /onboarding/brand.
+  // Redirect brand users away from /onboarding (creator tour) but not /onboarding/brand.
+  const isCreatorOnboarding =
+    pathname === "/onboarding" ||
+    (pathname.startsWith("/onboarding/") && !pathname.startsWith("/onboarding/brand"));
+  const isCreatorPage =
+    isCreatorOnboarding ||
+    CREATOR_ROUTE_PREFIXES.some(
+      (p) => pathname === p || pathname.startsWith(`${p}/`),
+    );
+
   // ── Feature B (Portfolio Maker) gate ────────────────────────────────────────
   // Portfolio Maker ships dark until its infrastructure is provisioned
   // (Railway worker, Vercel token, Claude credential, wildcard DNS, Stripe
@@ -221,6 +249,13 @@ export async function middleware(req: NextRequest) {
       const isEditorSurface = isEditorPage || isEditorApi;
       const isAuthApi = pathname.startsWith("/api/auth");
       const adminActingAs = req.cookies.has(ADMIN_IMPERSONATION_COOKIE);
+      // Dual-account exemption: an editor who opted INTO a creator account
+      // (`isCreatorEnabled`) keeps /editor AND gains the creator PAGE surfaces
+      // — so a creator PAGE is not bounced to /editor. The flag ADDS creator
+      // surfaces; it never removes editor access. Undefined/false ⇒ still
+      // confined (regression default). See CONCERNS: creator /api/* routes are
+      // NOT in isCreatorPage, so they remain 403'd for a flagged editor.
+      const editorCreatorExempt = isCreatorPage && token?.isCreatorEnabled === true;
       // isVaInviteAcceptSurface: an EDITOR/HEAD_EDITOR invited as a VA must
       // reach the invite landing page + accept POST (same exemption as the VA
       // block below) instead of being bounced to /editor / 403'd.
@@ -228,7 +263,8 @@ export async function middleware(req: NextRequest) {
         !isEditorSurface &&
         !isAuthApi &&
         !adminActingAs &&
-        !isVaInviteAcceptSurface
+        !isVaInviteAcceptSurface &&
+        !editorCreatorExempt
       ) {
         if (pathname.startsWith("/api/")) {
           return NextResponse.json({ error: "Forbidden" }, { status: 403 });
@@ -296,11 +332,17 @@ export async function middleware(req: NextRequest) {
       const isVaSurface = isVaPage || isVaApi;
       const isAuthApi = pathname.startsWith("/api/auth");
       const adminActingAs = req.cookies.has(ADMIN_IMPERSONATION_COOKIE);
+      // Dual-account exemption (mirrors the editor block): a VA who opted INTO
+      // a creator account (`isCreatorEnabled`) keeps /va AND gains the creator
+      // PAGE surfaces. Undefined/false ⇒ still confined. See CONCERNS: creator
+      // /api/* stays 403'd (not part of isCreatorPage).
+      const vaCreatorExempt = isCreatorPage && token?.isCreatorEnabled === true;
       if (
         !isVaSurface &&
         !isAuthApi &&
         !adminActingAs &&
-        !isVaInviteAcceptSurface
+        !isVaInviteAcceptSurface &&
+        !vaCreatorExempt
       ) {
         if (pathname.startsWith("/api/")) {
           return NextResponse.json({ error: "Forbidden" }, { status: 403 });
@@ -348,28 +390,8 @@ export async function middleware(req: NextRequest) {
   }
 
   // ── Creator route protection: redirect brand users to /brand/dashboard ─────
-  const CREATOR_ROUTE_PREFIXES = [
-    "/dashboard",
-    "/accounts",
-    "/campaigns",
-    "/engagement",
-    "/finances",
-    "/posts",
-    "/settings",
-    "/tools",
-    "/video-feedback",
-  ];
-  // /onboarding is shared: creator flow at /onboarding, brand flow at /onboarding/brand.
-  // Redirect brand users away from /onboarding (creator tour) but not /onboarding/brand.
-  const isCreatorOnboarding =
-    pathname === "/onboarding" ||
-    (pathname.startsWith("/onboarding/") && !pathname.startsWith("/onboarding/brand"));
-  const isCreatorPage =
-    isCreatorOnboarding ||
-    CREATOR_ROUTE_PREFIXES.some(
-      (p) => pathname === p || pathname.startsWith(`${p}/`),
-    );
-
+  // (CREATOR_ROUTE_PREFIXES / isCreatorOnboarding / isCreatorPage are computed
+  // once near the top of this function so the editor/VA gates can share them.)
   if (isCreatorPage) {
     const token = await getToken({
       req,
@@ -399,8 +421,13 @@ export async function middleware(req: NextRequest) {
     // pages. Edge runtime — NO Prisma here, so presence is the only check;
     // the full trust chain (signature + live-session binding + DB admin
     // re-check + live audit row) runs in the server guards on every request.
+    // Dual-account exemption: a role=BRAND owner who opted INTO a creator
+    // account (`isCreatorEnabled`) keeps full access to the creator surfaces —
+    // the flag ADDS them without touching brand access. Undefined/false ⇒
+    // still ejected (the regression-guarded default for every existing brand).
     if (
       (token.role as string | undefined) === "BRAND" &&
+      token.isCreatorEnabled !== true &&
       !req.cookies.has(IMPERSONATION_COOKIE) &&
       !req.cookies.has(ADMIN_IMPERSONATION_COOKIE)
     ) {

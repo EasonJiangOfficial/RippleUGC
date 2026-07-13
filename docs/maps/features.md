@@ -24,6 +24,24 @@ PlatformIcon (TikTokIcon, InstagramIcon) → app/dashboard/page.tsx, app/campaig
 BrandThemeInjector → app/brand/layout.tsx, app/community/layout.tsx (session-driven portal theming; logo swap is separate, in Sidebar)
 BrandThemeStyle → app/campaigns/[id]/page.tsx (brand-sponsored only), app/community-view/[communityId]/MemberLeaderboardClient.tsx, BrandThemeInjector (internal) — prop-driven theme-only mount, Ripple logo kept; CSS generation in lib/brand-theme.ts
 
+## Dual-account (brand-side humans who are ALSO creators)
+CreatorAccountCard → app/brand/settings/page.tsx (org OWNER only; POST/DELETE /api/user/enable-creator, then useSession().update())
+- `User.isCreatorEnabled` (default false) is the single opt-in flag. It ADDS the
+  creator surfaces on top of a brand owner's / team member's existing access; it
+  never removes anything, and disabling only re-locks (no creator data deleted).
+- JWT: claimed at all 3 lib/auth.ts set-points (sign-in, ~5-min re-check,
+  `update`) + session callback; middleware.ts reads `token.isCreatorEnabled`.
+- middleware.ts gates: the creator-route wall exempts a role=BRAND owner when
+  the flag is set; the EDITOR/HEAD_EDITOR + VA confinement blocks exempt the
+  CREATOR_ROUTE_PREFIXES (pages) when the flag is set. NOTE: creator `/api/*`
+  routes are NOT part of the page-prefix exemption, so a flagged editor/VA still
+  gets 403 on creator APIs from the confinement gate (owner-scoped follow-up).
+- Switcher: WorkspaceSidebar (/editor + /va shell) shows a "Creator" jump link
+  when `sessionCanSwitchToCreator` (brand access + flag) → /dashboard.
+  AppLayout no longer auto-homes a flagged coaching account off /dashboard.
+  KNOWN GAP: the creator Sidebar still renders brand/coach nav (not creator nav)
+  for a flagged BRAND owner / coaching account on /dashboard — see PR notes.
+
 ## Help Widget Components
 HelpWidget → components/help/HelpWidget.tsx (all authenticated pages via AppLayout)
 HelpChat → components/help/HelpChat.tsx (HelpWidget internal)
