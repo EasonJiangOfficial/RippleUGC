@@ -11,8 +11,9 @@ import { NextRequest, NextResponse } from "next/server";
 import { requireBrandSession } from "@/lib/brand-auth";
 import { blockIfCommunityOrg } from "@/lib/community/gating";
 import { markOrgTrendAlertRead } from "@/lib/alerts/org-trend-feed";
+import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
 
-export async function POST(
+async function postHandler(
   _req: NextRequest,
   { params }: { params: Promise<{ id: string }> },
 ) {
@@ -29,3 +30,5 @@ export async function POST(
   }
   return NextResponse.json({ success: true });
 }
+
+export const POST = withJsonErrorBoundary("brand/alerts/[id]/read POST", postHandler);

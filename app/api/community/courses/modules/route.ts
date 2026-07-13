@@ -9,6 +9,7 @@ import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { requireOrgLeader } from "@/lib/community/auth";
 import { findOwnedCourse, nextModuleSortOrder } from "@/lib/community/courses";
+import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
 
 const schema = z.object({
   courseId: z.string().min(1),
@@ -16,7 +17,7 @@ const schema = z.object({
   summary: z.string().max(2000).optional(),
 });
 
-export async function POST(req: NextRequest) {
+async function postHandler(req: NextRequest) {
   const { orgId, error } = await requireOrgLeader();
   if (error) return error;
 
@@ -42,3 +43,5 @@ export async function POST(req: NextRequest) {
   });
   return NextResponse.json({ module: courseModule }, { status: 201 });
 }
+
+export const POST = withJsonErrorBoundary("community/courses/modules POST", postHandler);

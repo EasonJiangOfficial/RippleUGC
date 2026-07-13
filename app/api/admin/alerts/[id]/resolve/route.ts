@@ -12,12 +12,13 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireAdmin } from "@/lib/admin-auth";
 import { prisma } from "@/lib/prisma";
+import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
 
 interface Params {
   params: Promise<{ id: string }>;
 }
 
-export async function POST(_req: NextRequest, ctx: Params): Promise<NextResponse> {
+async function postHandler(_req: NextRequest, ctx: Params): Promise<NextResponse> {
   const guard = await requireAdmin();
   if (guard.error) return guard.error;
 
@@ -50,3 +51,5 @@ export async function POST(_req: NextRequest, ctx: Params): Promise<NextResponse
   const row = await prisma.systemAlert.findUnique({ where: { id } });
   return NextResponse.json({ alreadyResolved: false, alert: row });
 }
+
+export const POST = withJsonErrorBoundary("admin/alerts/[id]/resolve POST", postHandler);

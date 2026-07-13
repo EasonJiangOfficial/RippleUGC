@@ -14,6 +14,7 @@ import { prisma } from "@/lib/prisma";
 import { requireAdmin } from "@/lib/admin-auth";
 import { getPublicUrl } from "@/lib/storage";
 import { normalizeSlug } from "@/lib/portfolio/slug";
+import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
 
 const createSchema = z.object({
   name: z.string().trim().min(1).max(120),
@@ -44,7 +45,7 @@ export async function GET() {
   });
 }
 
-export async function POST(req: NextRequest) {
+async function postHandler(req: NextRequest) {
   const { userId, error } = await requireAdmin();
   if (error) return error;
 
@@ -84,7 +85,9 @@ export async function POST(req: NextRequest) {
   return NextResponse.json({ brand });
 }
 
-export async function PATCH(req: NextRequest) {
+export const POST = withJsonErrorBoundary("admin/portfolio-brands POST", postHandler);
+
+async function patchHandler(req: NextRequest) {
   const { error } = await requireAdmin();
   if (error) return error;
 
@@ -124,7 +127,9 @@ export async function PATCH(req: NextRequest) {
   return NextResponse.json({ brand });
 }
 
-export async function DELETE(req: NextRequest) {
+export const PATCH = withJsonErrorBoundary("admin/portfolio-brands PATCH", patchHandler);
+
+async function deleteHandler(req: NextRequest) {
   const { error } = await requireAdmin();
   if (error) return error;
 
@@ -144,3 +149,5 @@ export async function DELETE(req: NextRequest) {
   await prisma.portfolioBrand.delete({ where: { id } });
   return NextResponse.json({ deleted: true });
 }
+
+export const DELETE = withJsonErrorBoundary("admin/portfolio-brands DELETE", deleteHandler);

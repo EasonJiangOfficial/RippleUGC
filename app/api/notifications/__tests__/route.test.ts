@@ -153,7 +153,7 @@ describe("PATCH /api/notifications/read", () => {
       headers: { "Content-Type": "application/json" },
     });
 
-    const res = await markRead(req);
+    const res = await markRead(req, {});
     const data = await res.json();
 
     expect(data.ok).toBe(true);
@@ -170,7 +170,7 @@ describe("PATCH /api/notifications/read", () => {
       headers: { "Content-Type": "application/json" },
     });
 
-    const res = await markRead(req);
+    const res = await markRead(req, {});
     const data = await res.json();
 
     expect(data.ok).toBe(true);
@@ -187,7 +187,7 @@ describe("PATCH /api/notifications/read", () => {
       headers: { "Content-Type": "application/json" },
     });
 
-    const res = await markRead(req);
+    const res = await markRead(req, {});
     const data = await res.json();
 
     // Falls back to marking all as read

@@ -1,0 +1,121 @@
+/**
+ * Shared JSON error boundary for App Router route handlers.
+ *
+ * Extracted from the fix in app/api/posts/[id]/route.ts (PR #800): a user hit
+ * "Failed to execute 'json' on 'Response': Unexpected end of JSON input"
+ * scheduling a post because an uncaught throw mid-handler (a Prisma call, a
+ * CAS callback rethrow, `req.json()` on a malformed body, ...) produced a
+ * response with NO body. The client's blind `res.json()` call then exploded
+ * with a raw parser SyntaxError instead of surfacing a real error message.
+ *
+ * `withJsonErrorBoundary` guarantees every response out of a wrapped handler
+ * has a JSON body: existing explicit `return`s (401/403/404/409/422/...) are
+ * completely untouched — this only intercepts what would otherwise escape
+ * uncaught. `parseJsonBody` is the matching helper for reading the request
+ * body: it throws `InvalidJsonBodyError` on a malformed or empty body, which
+ * the boundary recognizes and maps to 400 instead of falling through to the
+ * generic 500.
+ */
+import { NextRequest, NextResponse } from "next/server";
+
+/**
+ * Thrown by parseJsonBody when the request body is missing, empty, or not
+ * valid JSON. withJsonErrorBoundary special-cases this type and returns a
+ * 400 with a generic client-facing message; every other thrown error maps
+ * to a 500.
+ */
+export class InvalidJsonBodyError extends Error {
+  constructor(cause?: unknown) {
+    super("Invalid JSON body");
+    this.name = "InvalidJsonBodyError";
+    if (cause !== undefined) {
+      this.cause = cause;
+    }
+  }
+}
+
+/**
+ * Parse a request body as JSON, throwing InvalidJsonBodyError instead of
+ * letting `req.json()`'s SyntaxError (or the empty-body case) escape
+ * uncaught. Callers should not wrap this in their own try/catch — let
+ * withJsonErrorBoundary handle the 400 response.
+ *
+ * Typed on the base `Request` (not `NextRequest`) since only `.json()` is
+ * used — this keeps it callable from the handful of routes whose handler
+ * still declares the plain web-standard `Request` type.
+ */
+export async function parseJsonBody<T = unknown>(req: Request): Promise<T> {
+  try {
+    return (await req.json()) as T;
+  } catch (err) {
+    throw new InvalidJsonBodyError(err);
+  }
+}
+
+// The handler param type is deliberately NextRequest (not the wider `Request`):
+// a handler declaring the wider `Request` type is still assignable here (a
+// function that can handle any Request can handle a NextRequest), but the
+// reverse isn't true — so NextRequest is the type that accepts handlers
+// written either way.
+type RouteHandler<Ctx> = (req: NextRequest, ctx: Ctx) => Promise<NextResponse>;
+
+/**
+ * Best-effort extraction of dynamic route params for server-side error logs.
+ * Next 15 App Router handlers receive `{ params: Promise<Record<string,
+ * string>> }` as their second argument — if present, await and stringify it
+ * so the log line names which resource was being operated on. Never throws;
+ * falls back to an empty label.
+ */
+async function describeRouteCtx(ctx: unknown): Promise<string> {
+  if (
+    ctx &&
+    typeof ctx === "object" &&
+    "params" in ctx &&
+    (ctx as { params?: unknown }).params instanceof Promise
+  ) {
+    try {
+      const params = await (ctx as { params: Promise<unknown> }).params;
+      return ` (params ${JSON.stringify(params)})`;
+    } catch {
+      return "";
+    }
+  }
+  return "";
+}
+
+/**
+ * Wrap an App Router route handler so no throw can escape as a bodyless
+ * response. `routeLabel` identifies the route in server logs, e.g.
+ * `"posts/[id] PATCH"`.
+ *
+ * The RETURNED function's parameters are deliberately looser than the
+ * wrapped handler's own signature:
+ *   - `req` is typed as the base `Request` (not `NextRequest`) and is
+ *     optional, and `ctx` is optional too. Routes with no dynamic segment
+ *     (no `[id]`) often have single-arg or zero-arg handlers (`(req) => ...`
+ *     or `() => ...`), and their existing tests call the exported handler as
+ *     `POST(req)` or bare `POST()`; a couple of handlers even declare the
+ *     plain `Request` type instead of `NextRequest` and their tests
+ *     construct a raw `new Request(...)`. Requiring `NextRequest` and both
+ *     arguments here would break type-checking on every one of those
+ *     already-passing call sites. Next.js always invokes the real route
+ *     handler with a real `NextRequest` and both arguments in production, so
+ *     this looseness only matters for test ergonomics.
+ */
+export function withJsonErrorBoundary<Ctx = unknown>(
+  routeLabel: string,
+  handler: RouteHandler<Ctx>,
+): (req?: Request, ctx?: Ctx) => Promise<NextResponse> {
+  return async (req?: Request, ctx?: Ctx) => {
+    try {
+      return await handler(req as NextRequest, ctx as Ctx);
+    } catch (err: unknown) {
+      if (err instanceof InvalidJsonBodyError) {
+        return NextResponse.json({ error: "Invalid JSON body" }, { status: 400 });
+      }
+      const ctxLabel = await describeRouteCtx(ctx);
+      console.error(`[${routeLabel}]${ctxLabel} error:`, err);
+      return NextResponse.json({ error: "Internal server error" }, { status: 500 });
+    }
+  };
+}

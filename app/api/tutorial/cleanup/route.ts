@@ -15,10 +15,11 @@
 import { NextResponse } from "next/server";
 import { requireSession } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
+import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
 
 const TUTORIAL_PREFIX = "[Tutorial] ";
 
-export async function POST() {
+async function postHandler() {
   const { userId, error } = await requireSession();
   if (error) return error;
 
@@ -97,3 +98,5 @@ export async function POST() {
     },
   });
 }
+
+export const POST = withJsonErrorBoundary("tutorial/cleanup POST", postHandler);

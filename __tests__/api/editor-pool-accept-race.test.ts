@@ -154,7 +154,7 @@ vi.mock("@/lib/editor/auth", () => ({
   requireEditor: () => requireEditorMock(),
 }));
 
-import { NextResponse } from "next/server";
+import { NextRequest, NextResponse } from "next/server";
 import { acceptEditTask, voidPoolTaskForCancelledPost } from "@/lib/editor/pool";
 import { POST as acceptRoute } from "@/app/api/editor/tasks/[id]/accept/route";
 
@@ -582,7 +582,7 @@ describe("voidPoolTaskForCancelledPost — A6 creator-cancel hook", () => {
 // ── Route chokepoint: auth + IDOR before any claim ──────────────────────────
 describe("POST /api/editor/tasks/[id]/accept — auth guard", () => {
   function callRoute(id: string) {
-    return acceptRoute(new Request("http://localhost/api/editor/tasks/x/accept", {
+    return acceptRoute(new NextRequest("http://localhost/api/editor/tasks/x/accept", {
       method: "POST",
     }), { params: Promise.resolve({ id }) });
   }

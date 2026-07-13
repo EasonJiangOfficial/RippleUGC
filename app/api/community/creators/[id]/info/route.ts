@@ -14,6 +14,7 @@ import { prisma } from "@/lib/prisma";
 import { requireCommunityLeader } from "@/lib/community/auth";
 import { resolveMemberPortfolioUrl } from "@/lib/community/creator-info";
 import { resolveDigestDiscordStatus } from "@/lib/community/discord-digest";
+import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
 
 async function isMember(brandId: string, creatorId: string): Promise<boolean> {
   const m = await prisma.brandMembership.findUnique({
@@ -96,7 +97,7 @@ const patchSchema = z.object({
   discordDigestEnabled: z.boolean().optional(),
 });
 
-export async function PATCH(
+async function patchHandler(
   req: NextRequest,
   { params }: { params: Promise<{ id: string }> },
 ) {
@@ -138,3 +139,5 @@ export async function PATCH(
 
   return NextResponse.json({ ok: true });
 }
+
+export const PATCH = withJsonErrorBoundary("community/creators/[id]/info PATCH", patchHandler);

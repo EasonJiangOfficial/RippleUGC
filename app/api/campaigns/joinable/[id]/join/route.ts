@@ -10,10 +10,11 @@ import { NextRequest, NextResponse } from "next/server";
 import { requireSession } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
 import { joinBrandCampaign } from "@/lib/campaign/join-campaign";
+import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
 
 type Params = { params: Promise<{ id: string }> };
 
-export async function POST(_req: NextRequest, { params }: Params) {
+async function postHandler(_req: NextRequest, { params }: Params) {
   const { userId, error } = await requireSession();
   if (error) return error;
   const { id } = await params;
@@ -76,3 +77,5 @@ export async function POST(_req: NextRequest, { params }: Params) {
     { status: result.status === "created" ? 201 : 200 },
   );
 }
+
+export const POST = withJsonErrorBoundary("campaigns/joinable/[id]/join POST", postHandler);

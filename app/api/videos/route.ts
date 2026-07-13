@@ -6,6 +6,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { requireSession } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
 import { deleteStorageObject } from "@/lib/storage";
+import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
 
 export async function GET(_req: NextRequest) {
   const { userId, error } = await requireSession();
@@ -31,7 +32,7 @@ export async function GET(_req: NextRequest) {
   );
 }
 
-export async function DELETE(req: NextRequest) {
+async function deleteHandler(req: NextRequest) {
   const { userId, error } = await requireSession();
   if (error) return error;
 
@@ -53,3 +54,5 @@ export async function DELETE(req: NextRequest) {
 
   return NextResponse.json({ success: true });
 }
+
+export const DELETE = withJsonErrorBoundary("videos DELETE", deleteHandler);

@@ -152,9 +152,19 @@ beforeEach(() => {
     vi.fn(async (input: unknown) => {
       const url = typeof input === "string" ? input : String(input);
       if (url.includes("dashboard-leaderboard")) {
-        return { ok: true, json: async () => payload().leaderboard };
+        return {
+          ok: true,
+          json: async () => payload().leaderboard,
+          // safeJson (lib/safe-json.ts) reads the body via `.text()` first,
+          // not `.json()` — a real Response supports both, mock must too.
+          text: async () => JSON.stringify(payload().leaderboard),
+        };
       }
-      return { ok: true, json: async () => payload() };
+      return {
+        ok: true,
+        json: async () => payload(),
+        text: async () => JSON.stringify(payload()),
+      };
     }),
   );
 });

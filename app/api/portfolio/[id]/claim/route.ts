@@ -16,10 +16,11 @@ import { NextRequest, NextResponse } from "next/server";
 import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
+import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
 
 const normalizeEmail = (e: string): string => e.trim().toLowerCase();
 
-export async function POST(
+async function postHandler(
   _req: NextRequest,
   { params }: { params: Promise<{ id: string }> },
 ) {
@@ -84,3 +85,5 @@ export async function POST(
 
   return NextResponse.json({ claimed: true, slug: portfolio.slug });
 }
+
+export const POST = withJsonErrorBoundary("portfolio/[id]/claim POST", postHandler);

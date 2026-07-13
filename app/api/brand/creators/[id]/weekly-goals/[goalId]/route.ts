@@ -8,6 +8,7 @@ import {
   deleteAssignedWeeklyGoal,
 } from "@/lib/community/weekly-goals";
 import { requireBrandSession } from "@/lib/brand-auth";
+import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
 
 const patchSchema = z.object({
   title: z.string().trim().min(1).max(200).optional(),
@@ -15,7 +16,7 @@ const patchSchema = z.object({
   weekStartDate: z.coerce.date().optional(),
 }).refine((d) => d.title !== undefined || d.description !== undefined || d.weekStartDate !== undefined, { message: "No changes provided" });
 
-export async function PATCH(
+async function patchHandler(
   req: NextRequest,
   { params }: { params: Promise<{ id: string; goalId: string }> },
 ) {
@@ -37,7 +38,7 @@ export async function PATCH(
   return NextResponse.json({ ok: true });
 }
 
-export async function DELETE(
+async function deleteHandler(
   _req: NextRequest,
   { params }: { params: Promise<{ id: string; goalId: string }> },
 ) {
@@ -50,3 +51,6 @@ export async function DELETE(
   }
   return NextResponse.json({ ok: true });
 }
+
+export const PATCH = withJsonErrorBoundary("brand/creators/[id]/weekly-goals/[goalId] PATCH", patchHandler);
+export const DELETE = withJsonErrorBoundary("brand/creators/[id]/weekly-goals/[goalId] DELETE", deleteHandler);

@@ -8,10 +8,11 @@ import { refreshPublicCreator } from "@/lib/scrape/refresh-public-creator";
 import { checkRateLimit } from "@/lib/rate-limit";
 import { isSameUtcDay } from "@/lib/date-utc";
 import { listCampaignInspirationSources } from "@/lib/refresh/inspiration-read";
+import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
 
 type Params = { params: Promise<{ id: string }> };
 
-export async function POST(_req: NextRequest, { params }: Params) {
+async function postHandler(_req: NextRequest, { params }: Params) {
   const { userId, error } = await requireProUser();
   if (error) return error;
 
@@ -84,3 +85,5 @@ export async function POST(_req: NextRequest, { params }: Params) {
   console.log(`[Inspiration Scrape All] Campaign ${id}: ${results.length} creators refreshed`);
   return NextResponse.json({ sources: mapped, results });
 }
+
+export const POST = withJsonErrorBoundary("campaigns/[id]/inspiration/scrape-all POST", postHandler);

@@ -32,6 +32,10 @@ const post = (body: unknown) =>
     headers: { "content-type": "application/json" },
     body: JSON.stringify(body),
   });
+// POST takes no ctx (no dynamic segment), but the withJsonErrorBoundary
+// wrapper's TYPE always requires (req, ctx) — pass a throwaway ctx so call
+// sites still type-check.
+const callPost = (body: unknown) => POST(post(body), undefined);
 const patch = (body: unknown) =>
   new NextRequest("http://localhost/api/community/self-todos/t1", {
     method: "PATCH",
@@ -67,7 +71,7 @@ describe("GET /api/community/self-todos", () => {
 describe("POST /api/community/self-todos", () => {
   it("creates a to-do scoped to the session user, trimming description", async () => {
     svc.createSelfTodo.mockResolvedValue({ id: "new" });
-    const res = await POST(post({ title: "  Do it  ", description: "  note  ", dueDate: "2026-07-01" }));
+    const res = await callPost({ title: "  Do it  ", description: "  note  ", dueDate: "2026-07-01" });
     expect(res.status).toBe(201);
     expect(await res.json()).toEqual({ todo: { id: "new" } });
     expect(svc.createSelfTodo).toHaveBeenCalledWith(
@@ -77,28 +81,28 @@ describe("POST /api/community/self-todos", () => {
   });
 
   it("rejects a blank title (400)", async () => {
-    const res = await POST(post({ title: "   ", dueDate: "2026-07-01" }));
+    const res = await callPost({ title: "   ", dueDate: "2026-07-01" });
     expect(res.status).toBe(400);
     expect(svc.createSelfTodo).not.toHaveBeenCalled();
   });
 
   it("rejects a missing/blank dueDate (400 — not a 1970 epoch)", async () => {
-    const res = await POST(post({ title: "x", dueDate: "" }));
+    const res = await callPost({ title: "x", dueDate: "" });
     expect(res.status).toBe(400);
-    const res2 = await POST(post({ title: "x", dueDate: null }));
+    const res2 = await callPost({ title: "x", dueDate: null });
     expect(res2.status).toBe(400);
     expect(svc.createSelfTodo).not.toHaveBeenCalled();
   });
 
   it("rejects startDate after dueDate (400)", async () => {
-    const res = await POST(post({ title: "x", startDate: "2026-07-10", dueDate: "2026-07-01" }));
+    const res = await callPost({ title: "x", startDate: "2026-07-10", dueDate: "2026-07-01" });
     expect(res.status).toBe(400);
     expect(svc.createSelfTodo).not.toHaveBeenCalled();
   });
 
   it("passes a null description through when omitted", async () => {
     svc.createSelfTodo.mockResolvedValue({ id: "n" });
-    await POST(post({ title: "x", dueDate: "2026-07-01" }));
+    await callPost({ title: "x", dueDate: "2026-07-01" });
     expect(svc.createSelfTodo).toHaveBeenCalledWith(
       "me",
       expect.objectContaining({ description: null }),
@@ -110,7 +114,7 @@ describe("POST /api/community/self-todos", () => {
       userId: undefined,
       error: NextResponse.json({ error: "Unauthorized" }, { status: 401 }),
     });
-    const res = await POST(post({ title: "x", dueDate: "2026-07-01" }));
+    const res = await callPost({ title: "x", dueDate: "2026-07-01" });
     expect(res.status).toBe(401);
     expect(svc.createSelfTodo).not.toHaveBeenCalled();
   });
