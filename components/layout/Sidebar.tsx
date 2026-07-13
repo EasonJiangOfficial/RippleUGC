@@ -16,6 +16,8 @@ import {
   DollarSign,
   // Zap, // (hidden: auto-warmup feature disabled in UI — Engagement nav removed)
   ChevronUp,
+  Clapperboard,
+  Loader2,
   Sun,
   Moon,
   Sparkles,
@@ -49,6 +51,8 @@ import {
   hasCommunityMembership,
   resolveHomeWorkspace,
 } from "@/lib/team/workspace";
+import { toggleCreatorAccount } from "@/lib/creator/toggle-account";
+import { useToast } from "@/lib/toast-context";
 import { useUnreadAlerts } from "@/components/alerts/useUnreadAlerts";
 import { useCreatorOnboardingRoadmap } from "@/components/creator/useCreatorOnboardingRoadmap";
 import {
@@ -154,9 +158,11 @@ interface SidebarContentProps {
 
 export const SidebarContent = ({ onNavigate, onCollapse }: SidebarContentProps) => {
   const pathname = usePathname();
-  const { data: session } = useSession();
+  const { data: session, update } = useSession();
   const { theme, toggle } = useTheme();
+  const toast = useToast();
   const [menuOpen, setMenuOpen] = useState(false);
+  const [creatorSaving, setCreatorSaving] = useState(false);
   const [planData, setPlanData] = useState<PlanData>({ plan: "FREE" });
   const [planLoaded, setPlanLoaded] = useState(false);
   const { roadmap: creatorRoadmap } = useCreatorOnboardingRoadmap();
@@ -347,6 +353,39 @@ export const SidebarContent = ({ onNavigate, onCollapse }: SidebarContentProps) 
     (hasBrandMembership(teamMemberships) ||
       hasCommunityMembership(teamMemberships));
 
+  // Dual-account (round-3 combined nav): an org OWNER — a brand owner (isBrand
+  // with a non-community orgType) OR a community leader (isCommunity) — who has
+  // opted INTO a creator account gets their CREATOR nav ADDED to this sidebar
+  // alongside their brand/community nav (additive, no switcher / switch-back).
+  // If they have NOT opted in yet, they get an "Add creator account" button
+  // instead (POSTs /api/user/enable-creator, keyed to their own row). Both are
+  // scoped to the user's OWN session — never while impersonating or in an admin
+  // act-as, which render the TARGET's chrome and must not expose the viewer's
+  // opt-in. Staff (editor/VA) opt in from their own WorkspaceSidebar; on creator
+  // pages they render this sidebar but isBrand is false, so they never get the
+  // owner button/section here (no double affordance).
+  const isOwnOrgSession = isBrand && !impersonating && !actingTarget;
+  const ownIsCreatorEnabled =
+    isOwnOrgSession &&
+    (session?.user as { isCreatorEnabled?: boolean })?.isCreatorEnabled === true;
+  const canAddCreator = isOwnOrgSession && !ownIsCreatorEnabled;
+
+  const handleAddCreator = async () => {
+    if (creatorSaving) return;
+    setCreatorSaving(true);
+    const result = await toggleCreatorAccount(true, update);
+    setCreatorSaving(false);
+    if (!result.ok) {
+      toast.error(result.error);
+      return;
+    }
+    toast.success(
+      result.sessionRefreshed
+        ? "Creator account added — your creator tools are now in the sidebar."
+        : "Creator account added — it may take a few minutes to appear.",
+    );
+  };
+
   // Onboarding-locked items STAY in the nav (owner directive: grey out +
   // explain, never remove) — only the `proOnly` plan gate still filters
   // items out entirely (unchanged, out of scope for the onboarding-lock work).
@@ -396,9 +435,19 @@ export const SidebarContent = ({ onNavigate, onCollapse }: SidebarContentProps) 
     : coachOnlyNav
       ? [{ label: null, items: coachOnlyNav }]
       : isCommunity
-        ? [{ label: null, items: communityNavigation }]
+        ? ownIsCreatorEnabled
+          ? [
+              { label: "Community", items: communityNavigation },
+              { label: "Creator", items: creatorItems },
+            ]
+          : [{ label: null, items: communityNavigation }]
         : isBrand
-          ? [{ label: null, items: brandNavigation }]
+          ? ownIsCreatorEnabled
+            ? [
+                { label: "Brand", items: brandNavigation },
+                { label: "Creator", items: creatorItems },
+              ]
+            : [{ label: null, items: brandNavigation }]
           : isHybridCoach
             ? [
                 { label: "Creator", items: creatorItems },
@@ -654,6 +703,39 @@ export const SidebarContent = ({ onNavigate, onCollapse }: SidebarContentProps) 
             </div>
           ))}
         </LayoutGroup>
+
+        {/* Dual-account opt-in (round-3): an org owner / community leader who
+            has NOT yet added a creator account gets this button. Clicking it
+            flips their `isCreatorEnabled` (POST /api/user/enable-creator, keyed
+            to their own row) and refreshes the session, after which the creator
+            nav section above appears additively (no page switch). Editors/VAs
+            opt in from their own WorkspaceSidebar, never here. */}
+        {canAddCreator && (
+          <div className="mt-2 border-t border-themed/60 pt-2">
+            <button
+              type="button"
+              onClick={handleAddCreator}
+              disabled={creatorSaving}
+              data-testid="sidebar-creator-add"
+              className="group relative flex w-full items-center gap-x-2.5 rounded-lg px-2.5 py-1.5 text-sm font-medium text-themed-muted hover:bg-[var(--surface-hover)] hover:text-themed transition-colors duration-150 disabled:opacity-50 disabled:cursor-not-allowed"
+            >
+              {creatorSaving ? (
+                <Loader2
+                  className="relative z-10 h-[18px] w-[18px] shrink-0 animate-spin text-themed-dim"
+                  aria-hidden="true"
+                />
+              ) : (
+                <Clapperboard
+                  className="relative z-10 h-[18px] w-[18px] shrink-0 text-themed-dim group-hover:text-themed-muted transition-colors"
+                  aria-hidden="true"
+                />
+              )}
+              <span className="relative z-10 text-left">
+                Add creator account
+              </span>
+            </button>
+          </div>
+        )}
       </nav>
 
       {/* Footer stack — plan CTAs + profile menu. Pinned below the scrollable

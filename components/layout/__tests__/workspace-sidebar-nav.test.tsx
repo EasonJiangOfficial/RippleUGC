@@ -253,6 +253,13 @@ describe("WorkspaceSidebar · creator opt-in affordance (GAP A)", () => {
     role: "CREATOR",
     teamMemberships: [{ role: "EDITOR", orgType: "BRAND" }],
   };
+  // Round-3 dual accounts: a COMMUNITY-scoped staffer (editor/VA) renders through
+  // this SAME shell (/editor, /va — sessionIsEditor keys on role, not orgType),
+  // so the opt-in affordance must reach them exactly as it reaches brand staff.
+  const COMMUNITY_MEMBER: UserOverrides = {
+    role: "CREATOR",
+    teamMemberships: [{ role: "VA", orgType: "COMMUNITY" }],
+  };
 
   function renderSidebar() {
     return render(
@@ -277,6 +284,37 @@ describe("WorkspaceSidebar · creator opt-in affordance (GAP A)", () => {
     renderSidebar();
     expect(screen.getByTestId("workspace-creator-switch")).toBeTruthy();
     expect(screen.getByTestId("workspace-creator-disable")).toBeTruthy();
+    expect(screen.queryByTestId("workspace-creator-enable")).toBeNull();
+  });
+
+  it("shows the Enable affordance for a COMMUNITY team member WITHOUT a creator account (round-3)", () => {
+    stubSession({ ...COMMUNITY_MEMBER, isCreatorEnabled: false });
+    renderSidebar();
+    expect(screen.getByTestId("workspace-creator-enable")).toBeTruthy();
+    expect(screen.queryByTestId("workspace-creator-switch")).toBeNull();
+    expect(screen.queryByTestId("workspace-creator-disable")).toBeNull();
+  });
+
+  it("shows the switch + Disable action for a FLAGGED COMMUNITY team member (round-3)", () => {
+    stubSession({ ...COMMUNITY_MEMBER, isCreatorEnabled: true });
+    renderSidebar();
+    expect(screen.getByTestId("workspace-creator-switch")).toBeTruthy();
+    expect(screen.getByTestId("workspace-creator-disable")).toBeTruthy();
+    expect(screen.queryByTestId("workspace-creator-enable")).toBeNull();
+  });
+
+  it("never shows the staff Enable/Disable to the COMMUNITY OWNER (role BRAND, orgType COMMUNITY)", () => {
+    // A flagged community leader uses the /community/settings CreatorAccountCard,
+    // never the staff sidebar — mirrors the brand-owner exclusion below.
+    stubSession({ role: "BRAND", orgType: "COMMUNITY", isCreatorEnabled: true });
+    renderSidebar();
+    expect(screen.queryByTestId("workspace-creator-enable")).toBeNull();
+    expect(screen.queryByTestId("workspace-creator-disable")).toBeNull();
+  });
+
+  it("a COMMUNITY team member with a stale (missing orgType) membership is NOT eligible — fail closed", () => {
+    stubSession({ role: "CREATOR", isCreatorEnabled: false, teamMemberships: [{ role: "VA" }] });
+    renderSidebar();
     expect(screen.queryByTestId("workspace-creator-enable")).toBeNull();
   });
 

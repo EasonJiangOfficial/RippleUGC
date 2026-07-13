@@ -193,6 +193,48 @@ describe("dual-account wall — role=BRAND owner", () => {
   });
 });
 
+describe("dual-account wall — COMMUNITY owner (role=BRAND, orgType=COMMUNITY)", () => {
+  // Round-3 dual accounts: a community leader is role=BRAND. The middleware wall
+  // keys on ROLE, not orgType, so the community owner behaves IDENTICALLY to the
+  // brand owner — unflagged ⇒ ejected to /brand/dashboard, flagged ⇒ admitted to
+  // every creator route. (The redirect target is the shared /brand/dashboard
+  // eject; the /brand layout then re-homes a community session to /community.)
+  it("WITHOUT the flag, still ejects a community owner from EVERY creator route prefix", async () => {
+    mockGetToken.mockResolvedValue({ role: "BRAND", orgType: "COMMUNITY" });
+    for (const prefix of CREATOR_PAGE_PREFIXES) {
+      const res = await middleware(reqFor(prefix));
+      expect(res.status, `${prefix} should eject`).toBe(307);
+      expect(res.headers.get("location") ?? "").toContain("/brand/dashboard");
+    }
+  });
+
+  it("WITH isCreatorEnabled=true, admits a community owner to EVERY creator route prefix", async () => {
+    mockGetToken.mockResolvedValue({
+      role: "BRAND",
+      orgType: "COMMUNITY",
+      isCreatorEnabled: true,
+    });
+    for (const prefix of CREATOR_PAGE_PREFIXES) {
+      const res = await middleware(reqFor(prefix));
+      expect(res.headers.get("location"), `${prefix} should pass`).toBeNull();
+      expect(res.status, `${prefix} should pass`).toBe(200);
+    }
+  });
+
+  it("treats a non-true flag value on a community owner as locked (still ejected)", async () => {
+    for (const bad of [false, undefined, "true", 1, null]) {
+      mockGetToken.mockResolvedValue({
+        role: "BRAND",
+        orgType: "COMMUNITY",
+        isCreatorEnabled: bad,
+      });
+      const res = await middleware(reqFor("/dashboard"));
+      expect(res.status, `flag=${String(bad)} must stay locked`).toBe(307);
+      expect(res.headers.get("location") ?? "").toContain("/brand/dashboard");
+    }
+  });
+});
+
 describe("dual-account confinement — EDITOR / HEAD_EDITOR", () => {
   it("WITHOUT the flag, an editor is still bounced off a creator page to /editor", async () => {
     mockGetToken.mockResolvedValue(EDITOR_TOKEN_BASE);
@@ -398,6 +440,31 @@ describe("dual-account BOOTSTRAP — enable-creator reachable while UNFLAGGED", 
 
   it("an UNFLAGGED VA can POST /api/user/enable-creator through confinement", async () => {
     mockGetToken.mockResolvedValue(VA_TOKEN_BASE);
+    const res = await middleware(
+      reqFor("/api/user/enable-creator", undefined, "POST"),
+    );
+    expect(res.status).toBe(200);
+  });
+
+  it("a COMMUNITY-scoped editor can POST enable-creator through confinement (round-3, orgType-agnostic)", async () => {
+    // The editor/VA confinement keys on the membership ROLE (sessionIsEditor),
+    // never orgType, and the bootstrap is exempt unconditionally — so a
+    // community-scoped staffer reaches the opt-in exactly like a brand one.
+    mockGetToken.mockResolvedValue({
+      role: "CREATOR",
+      teamMemberships: [{ role: "EDITOR", orgType: "COMMUNITY" }],
+    });
+    const res = await middleware(
+      reqFor("/api/user/enable-creator", undefined, "POST"),
+    );
+    expect(res.status).toBe(200);
+  });
+
+  it("a COMMUNITY-scoped VA can POST enable-creator through confinement (round-3)", async () => {
+    mockGetToken.mockResolvedValue({
+      role: "CREATOR",
+      teamMemberships: [{ role: "VA", orgType: "COMMUNITY" }],
+    });
     const res = await middleware(
       reqFor("/api/user/enable-creator", undefined, "POST"),
     );
