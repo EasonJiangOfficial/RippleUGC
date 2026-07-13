@@ -26,6 +26,7 @@ import { fullLogout } from "@/lib/auth/logout";
 import { AnimatePresence, motion } from "framer-motion";
 import { useTheme } from "@/lib/theme-context";
 import { useUnreadAlerts } from "@/components/alerts/useUnreadAlerts";
+import { readableForegroundForGradient } from "@/lib/brand-theme";
 
 const brandNavigation = [
   { name: "Dashboard", href: "/brand/dashboard", icon: LayoutDashboard },
@@ -70,6 +71,11 @@ export const BrandSidebar = () => {
   const brandColors = user?.brandColors ?? null;
   const primaryColor = brandColors?.primary ?? "#3B82F6";
   const secondaryColor = brandColors?.secondary ?? "#06B6D4";
+  // Readable glyph color for the gradient tiles below (hardcoded `text-white`
+  // / `text-themed` was unreadable/inconsistent against a light two-stop
+  // brand gradient) — average the two stops' luminance against the same
+  // 0.6 threshold used for solid brand colors.
+  const gradientTextColor = readableForegroundForGradient(primaryColor, secondaryColor);
 
   // Close menu on outside click
   useEffect(() => {
@@ -109,7 +115,7 @@ export const BrandSidebar = () => {
               boxShadow: `0 4px 14px ${primaryColor}33`,
             }}
           >
-            <Building2 className="h-5 w-5 text-white" />
+            <Building2 className="h-5 w-5" style={{ color: gradientTextColor }} />
           </div>
           <span className="text-xl font-bold text-black dark:text-white">
             {brandName ?? "RippleUGC"}
@@ -225,9 +231,10 @@ export const BrandSidebar = () => {
           className="group flex w-full items-center gap-3 rounded-xl p-3 text-sm font-medium text-themed-muted hover:bg-themed-hover hover:text-themed transition-all duration-200"
         >
           <div
-            className="flex h-8 w-8 items-center justify-center rounded-lg border border-themed text-xs font-bold text-themed"
+            className="flex h-8 w-8 items-center justify-center rounded-lg border border-themed text-xs font-bold"
             style={{
               background: `linear-gradient(135deg, ${primaryColor}4D, ${secondaryColor}4D)`,
+              color: gradientTextColor,
             }}
           >
             {initials}
