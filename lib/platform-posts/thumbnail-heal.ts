@@ -35,7 +35,7 @@
  * route (requireBrandSession + member-visibility) and the creator route
  * (ownership) gate access before calling in. Keep it that way.
  */
-import axios from "axios";
+import axios, { type AxiosHeaderValue } from "axios";
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { decrypt } from "@/lib/encrypt";
@@ -94,6 +94,17 @@ export function __resetThumbnailHealStateForTests(): void {
 
 // ── Helpers ──────────────────────────────────────────────────────────────────
 
+/**
+ * Narrow an axios response header value down to the `Content-Type` string we
+ * actually want. Response `Content-Type` is always either a single string or
+ * absent — never a number/boolean/array/AxiosHeaders instance in practice —
+ * but axios's `AxiosHeaderValue` type is a union of all of those, so this
+ * narrows explicitly rather than assuming the shape.
+ */
+function resolveContentType(value: AxiosHeaderValue | undefined): string {
+  return typeof value === "string" ? value : "image/jpeg";
+}
+
 /** Fetch image bytes; null on any failure (expired signature, 4xx, timeout). */
 async function fetchImage(url: string): Promise<HealOutcome | null> {
   try {
@@ -108,7 +119,7 @@ async function fetchImage(url: string): Promise<HealOutcome | null> {
     if (res.status === 200 && res.data) {
       return {
         data: res.data,
-        contentType: res.headers["content-type"] ?? "image/jpeg",
+        contentType: resolveContentType(res.headers["content-type"]),
       };
     }
   } catch {
