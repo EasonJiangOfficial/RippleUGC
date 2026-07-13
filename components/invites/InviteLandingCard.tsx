@@ -4,6 +4,7 @@ import Link from "next/link";
 import { AlertCircle, DollarSign, LogIn, Sparkles, UserPlus } from "lucide-react";
 import { GlassCard } from "@/components/ui/GlassCard";
 import { Button } from "@/components/ui/Button";
+import { readableForeground } from "@/lib/brand-theme";
 
 export interface InviteLandingBrand {
   brandName: string;
@@ -43,6 +44,12 @@ export function InviteLandingCard({
   footer,
 }: InviteLandingCardProps) {
   const primaryColor = brand.brandColors?.primary ?? "#7c3aed";
+  // Raw hex driving hardcoded `text-white` glyphs/CTAs below is unreadable
+  // on light brand colors — compute the readable foreground per the shared
+  // WCAG rule instead. When no brand color is set, primaryColor falls back
+  // to the fixed violet default, whose readable foreground is white — so
+  // the "no brand color" appearance is unchanged.
+  const primaryTextColor = readableForeground(primaryColor);
 
   return (
     <GlassCard variant="glass" className="text-center">
@@ -55,8 +62,8 @@ export function InviteLandingCard({
         />
       ) : (
         <div
-          className="w-20 h-20 rounded-2xl mx-auto mb-4 flex items-center justify-center text-3xl font-bold text-white"
-          style={{ background: primaryColor }}
+          className="w-20 h-20 rounded-2xl mx-auto mb-4 flex items-center justify-center text-3xl font-bold"
+          style={{ background: primaryColor, color: primaryTextColor }}
         >
           {brand.brandName.charAt(0).toUpperCase()}
         </div>
@@ -97,7 +104,7 @@ export function InviteLandingCard({
           onClick={onPrimaryAction}
           isLoading={primaryLoading}
           className="w-full"
-          style={{ background: primaryColor }}
+          style={{ background: primaryColor, color: primaryTextColor }}
         >
           {primaryLabel}
         </Button>
@@ -129,7 +136,10 @@ export function InviteLandingCard({
             </Button>
           </Link>
           <Link href={registerHref} className="block">
-            <Button className="w-full" style={{ background: primaryColor }}>
+            <Button
+              className="w-full"
+              style={{ background: primaryColor, color: primaryTextColor }}
+            >
               <UserPlus className="w-4 h-4 mr-2" />
               {registerLabel}
             </Button>

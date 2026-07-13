@@ -17,7 +17,7 @@ import {
 import { DocumentList } from "@/components/brand/DocumentList";
 import { BrandThemeStyle } from "@/components/brand/BrandThemeStyle";
 import { CreatorPayoutPrompt } from "@/components/creator/CreatorPayoutPrompt";
-import { parseBrandThemeColors } from "@/lib/brand-theme";
+import { parseBrandThemeColors, readableForeground } from "@/lib/brand-theme";
 import { PayoutInfoCard } from "@/components/creator/PayoutInfoCard";
 import { CampaignIncomeOutlook } from "@/components/creator/CampaignIncomeOutlook";
 import { CampaignLeaderboard } from "@/components/campaigns/CampaignLeaderboard";
@@ -1515,6 +1515,9 @@ export default function CampaignDetailPage() {
   const hasGraphData = graphEntries.length > 0;
   const chartData = hasGraphData ? buildChartData(graphEntries, timeRange, chartPlatform) : (hasPosts ? buildChartData([], timeRange, chartPlatform) : buildPlaceholderData());
   const accentColor = campaign.color ?? "#2563eb";
+  // Readable text for the generated monogram fallback below (hardcoded
+  // `text-white` was unreadable on a light DB-snapshot campaign color).
+  const accentTextColor = readableForeground(accentColor);
   // Sponsoring brand's theme (brand campaigns only; null when the brand has no
   // usable theme → page renders exactly as before). Colors ONLY — the sidebar
   // keeps the RIPPLE logo, unlike the brand login experience.
@@ -1578,8 +1581,8 @@ export default function CampaignDetailPage() {
                 />
               ) : (
                 <div
-                  className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl text-lg font-bold text-white shadow-sm ring-1 ring-black/5 dark:ring-white/10"
-                  style={{ backgroundColor: accentColor }}
+                  className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl text-lg font-bold shadow-sm ring-1 ring-black/5 dark:ring-white/10"
+                  style={{ backgroundColor: accentColor, color: accentTextColor }}
                   role="img"
                   aria-label={`${headerOrgName || "Program"} logo`}
                 >
