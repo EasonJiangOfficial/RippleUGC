@@ -55,9 +55,9 @@ export async function claimWarmupTask(
   // (owner decision — VAs do warmups, not a bot). worker/warmup.ts + the
   // publish-worker warmupQueue enqueue were deleted, so a claim NEVER kicks off
   // any bot run — warmup is a purely human action. The old bot-run gate
-  // (`warmupBotEnabledForOrg` / `botRunEnabled` / WARMUP_FEATURE_ENABLED) and
-  // its entitlement plumbing (lib/warmup/entitlement.ts) are now dead and are
-  // flagged for a Tier-B follow-up cleanup.
+  // (formerly `warmupBotEnabledForOrg`) was removed in the Tier B follow-up
+  // cleanup; `botRunEnabled` / WARMUP_FEATURE_ENABLED are now inert data in
+  // lib/warmup/entitlement.ts, kept only pending a schema follow-up.
 
   return { ok: true };
 }

@@ -78,9 +78,9 @@ export function createSubscriber(): IORedis {
   // See getPublisher() above for the full rationale — silent, not a
   // log-the-first-one compromise. Each call here creates a fresh,
   // per-request client (one per SSE connection — see
-  // app/api/posts/[id]/events/route.ts,
-  // app/api/engagement/warmup/[sessionId]/live/route.ts); the route handlers
-  // own reporting a failed subscribe to the caller.
+  // app/api/posts/[id]/events/route.ts; the warmup-bot live-viewer SSE route
+  // that used to be the other caller was deleted in the Tier B warmup-strip
+  // cleanup); the route handlers own reporting a failed subscribe to the caller.
   sub.on("error", () => {});
   sub.connect().catch(() => {});
   return sub;

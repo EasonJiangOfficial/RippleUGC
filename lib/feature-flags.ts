@@ -57,16 +57,27 @@ export const PLANNER_OPTIMISTIC_DRAFTS: boolean =
  * SHELVED (2026-06): the headless-browser engagement bot (likes / follows /
  * comments / views via Patchright Chromium) is the highest account-ban-risk
  * surface in the product — exactly the "inauthentic automated behavior"
- * platforms suspend for. It is turned OFF end-to-end while we reassess:
- *   - backend: `isWarmupEligibleAccount` returns false, so neither the
- *     creation route marks a post warmup-scheduled nor the worker enqueues
- *     any warmup session — even for accounts that previously enabled it.
- *   - API: the enable + manual-trigger routes reject while this is false.
- *   - UI: the per-account toggle is greyed out; the /engagement page already
+ * platforms suspend for. Owner decision 2026-07-12: VAs do warmups by hand
+ * instead of a bot — see `lib/va/warmup-queue.ts` for the human replacement.
+ *
+ *   - backend: `isWarmupEligibleAccount` returns false while this flag is
+ *     off, so the creation route never marks a post warmup-scheduled.
+ *   - API: the auto-warmup enable route rejects while this is false.
+ *   - UI: the per-account toggle is greyed out; the /engagement page
  *     redirects to the dashboard.
  *
- * Flip to `true` (or unset the env override) to fully restore the feature —
- * no other code change is needed for the backend path.
+ * Tier B cleanup (this commit) went further and DELETED the bot engine
+ * (`lib/engagement/warmup-bot.ts`, `fingerprint.ts`, `humanize.ts`,
+ * `instagram-bot.ts`, `tiktok-bot.ts`, `comments.ts`), the engagement worker
+ * + its BullMQ consumer, and every route that only existed to feed the bot
+ * (`/api/engagement/warmup*`, `/api/accounts/[id]/engagement`,
+ * `/api/accounts/[id]/proxy`, `/api/engagement/session(s)`,
+ * `/api/engagement/link-popup`). Flipping this flag back to `true` no
+ * longer restores the feature by itself — restoring the bot now requires
+ * reverting the Tier B strip commit (or re-implementing the engine) IN
+ * ADDITION to flipping this flag. Schema fields (`autoWarmup`, `proxyUrl`,
+ * `fingerprintSeed`, `recordWarmup`, `warmupScheduled`, `recordingUrl`) were
+ * deliberately left in place so a revert has somewhere to write.
  */
 export const WARMUP_FEATURE_ENABLED: boolean =
   process.env.WARMUP_FEATURE_ENABLED === "true";
