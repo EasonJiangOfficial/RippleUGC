@@ -230,6 +230,9 @@ function installFetch(accountsRef: { current: AccountFixture[] }) {
       return Promise.resolve({
         ok: true,
         json: () => Promise.resolve(accountsRef.current),
+        // safeJson (lib/safe-json.ts) reads the body via `.text()` first,
+        // not `.json()` — a real Response supports both, mock must too.
+        text: () => Promise.resolve(JSON.stringify(accountsRef.current)),
       } as unknown as Response);
     }
     if (url.includes("/api/campaigns")) {
