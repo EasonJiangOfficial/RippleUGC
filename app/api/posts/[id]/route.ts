@@ -60,6 +60,7 @@ import { voidPoolTaskForCancelledPost } from "@/lib/editor/pool";
 import { recordAlert } from "@/lib/alerts/record";
 import { withJsonErrorBoundary, parseJsonBody } from "@/lib/api/json-boundary";
 import { ALERT_SOURCES, ALERT_CODES } from "@/lib/alerts/registry";
+import { isOrgRootBrandCampaign } from "@/lib/campaigns/creator-scope";
 
 const patchSchema = z.object({
   // Caption is optional and may be cleared to empty — a post can have no
@@ -1312,9 +1313,15 @@ async function patchHandler(req: NextRequest, { params }: Params) {
   if (nextCampaignId) {
     const campaign = await prisma.campaign.findFirst({
       where: { id: nextCampaignId, userId: userId!, archivedAt: null },
-      select: { id: true },
+      select: { id: true, userId: true, brandId: true },
     });
-    if (!campaign) {
+    // Dual-account F1: an `isCreatorEnabled` brand owner's session userId IS the
+    // brand id, so this ownership match ALSO matches the org's ROOT program
+    // campaign (userId === brandId). A post must never be REASSIGNED into it —
+    // once published there it would mint a pay-cycle entry with creatorId ===
+    // brandId. Reject with the SAME 404 as not-found (no enumeration signal).
+    // Mirrors the create-path guard in posts/route.ts.
+    if (!campaign || isOrgRootBrandCampaign(campaign)) {
       return NextResponse.json({ error: "Campaign not found" }, { status: 404 });
     }
   }

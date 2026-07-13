@@ -1147,3 +1147,149 @@ describe("calculateLivePayCycleOwedEntries", () => {
     });
   });
 });
+
+// ── Dual-account F1: self-payment backstop (creatorId === brandId) ───────────
+// Defense in depth. A published post whose userId equals the brand's own id
+// would pay the org to its own owner. The primary guards live upstream (GET
+// /api/campaigns + the POST/draft/move post paths); these tests pin the
+// last-line-of-defense in the pay-cycle math so it can NEVER mint such a payout.
+describe("pay-cycle self-payment backstop (dual-account F1)", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    const upsertedTotals = new Map<string, Prisma.Decimal>();
+    mockPrisma.payCycleEntry.upsert.mockImplementation(
+      async (args: { create?: { creatorId?: string; totalPay?: unknown } }) => {
+        const c = args.create;
+        if (c?.creatorId !== undefined) {
+          upsertedTotals.set(c.creatorId, new Prisma.Decimal(money(c.totalPay ?? 0)));
+        }
+        return {};
+      },
+    );
+    mockPrisma.payCycleEntry.deleteMany.mockResolvedValue({ count: 0 });
+    mockPrisma.payCycleEntry.aggregate.mockImplementation(async () => {
+      let sum = new Prisma.Decimal(0);
+      for (const v of upsertedTotals.values()) sum = sum.plus(v);
+      return { _sum: { totalPay: sum } };
+    });
+    mockPrisma.payCycle.update.mockResolvedValue({});
+    mockPrisma.platformPost.findMany.mockResolvedValue([]);
+  });
+
+  it("calculatePayCycleEntries DROPS the creatorId===brandId group and pays only real creators", async () => {
+    const errSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    const campaign = makeCampaign({ paymentPerVideo: 40 });
+    mockPrisma.payCycle.findUnique.mockResolvedValue(
+      makePayCycle(campaign, { brandId: "brand-1" }),
+    );
+    // The brand owner (userId === brandId) leaked a published post in AND a
+    // legit creator has real posts. Only the creator may be paid.
+    mockPrisma.scheduledPost.findMany.mockResolvedValue([
+      makePost("brand-1", [9999]), // self-payment attempt — must be dropped
+      makePost("creator-1", [500]),
+    ]);
+
+    await calculatePayCycleEntries("pc-1");
+
+    // Exactly ONE entry, for the real creator — never for the brand itself.
+    expect(mockPrisma.payCycleEntry.upsert).toHaveBeenCalledOnce();
+    const upsertCall = mockPrisma.payCycleEntry.upsert.mock.calls[0][0];
+    expect(upsertCall.create.creatorId).toBe("creator-1");
+    expect(money(upsertCall.create.totalPay)).toBe(40);
+
+    // The stale-row deleteMany must purge any historical brand self-entry: the
+    // active-creator set must NOT contain the brand id.
+    const deleteArg = mockPrisma.payCycleEntry.deleteMany.mock.calls[0][0];
+    expect(deleteArg.where.creatorId.notIn).toContain("creator-1");
+    expect(deleteArg.where.creatorId.notIn).not.toContain("brand-1");
+
+    // totalAmount reflects only the legitimate creator's pay.
+    const updateArg = mockPrisma.payCycle.update.mock.calls[0][0];
+    expect(money(updateArg.data.totalAmount)).toBe(40);
+
+    // The leak is logged LOUDLY for investigation.
+    expect(errSpy).toHaveBeenCalledWith(
+      expect.stringContaining("BLOCKED self-payment"),
+    );
+    errSpy.mockRestore();
+  });
+
+  it("calculatePayCycleEntries mints NOTHING when the ONLY posts are the brand's own", async () => {
+    const errSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    const campaign = makeCampaign({ paymentPerVideo: 40 });
+    mockPrisma.payCycle.findUnique.mockResolvedValue(
+      makePayCycle(campaign, { brandId: "brand-1" }),
+    );
+    mockPrisma.scheduledPost.findMany.mockResolvedValue([
+      makePost("brand-1", [1000]),
+      makePost("brand-1", [2000]),
+    ]);
+
+    await calculatePayCycleEntries("pc-1");
+
+    expect(mockPrisma.payCycleEntry.upsert).not.toHaveBeenCalled();
+    const updateArg = mockPrisma.payCycle.update.mock.calls[0][0];
+    expect(money(updateArg.data.totalAmount)).toBe(0);
+    expect(errSpy).toHaveBeenCalledWith(
+      expect.stringContaining("BLOCKED self-payment"),
+    );
+    errSpy.mockRestore();
+  });
+
+  it("calculateLivePayCycleOwedEntries omits the creatorId===brandId entry", async () => {
+    const errSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    const campaign = {
+      paymentPerVideo: new Prisma.Decimal(25),
+      basePayMinViews: 0,
+      viewBonuses: null,
+      viewBonusMode: "REPLACE",
+      cpmRate: null,
+      cpmViewUnit: 1000,
+      cpmCapViews: null,
+      cpmTiers: null,
+      cpmMode: "ADD",
+      cpmMinViews: null,
+    };
+    // Two platform posts: one owned by the brand itself (self-payment), one by a
+    // real creator. Only the creator's entry may appear.
+    const basePost = {
+      id: "pp",
+      platform: "TIKTOK",
+      viewCount: 5000,
+      mediaUrl: null,
+      postedAt: new Date("2026-06-03T00:00:00.000Z"),
+      excludeFromEarnings: false,
+      markedIrrelevantAt: null,
+      paymentPerVideoSnapshot: null,
+      basePayMinViewsSnapshot: 0,
+      viewBonusesSnapshot: null,
+      viewBonusModeSnapshot: "REPLACE",
+      cpmRateSnapshot: null,
+      cpmViewUnitSnapshot: 1000,
+      cpmCapViewsSnapshot: null,
+      cpmTiersSnapshot: null,
+      cpmModeSnapshot: "ADD",
+      cpmMinViewsSnapshot: null,
+      manualEarningsOverride: null,
+      unifiedVideoLink: null,
+    };
+    mockPrisma.platformPost.findMany.mockResolvedValue([
+      { ...basePost, id: "pp-brand", connectedAccount: { userId: "brand-1", campaign } },
+      { ...basePost, id: "pp-creator", connectedAccount: { userId: "creator-a", campaign } },
+    ]);
+
+    const entries = await calculateLivePayCycleOwedEntries({
+      brandId: "brand-1",
+      periodStart: new Date("2026-06-01T00:00:00.000Z"),
+      periodEnd: new Date("2026-06-15T00:00:00.000Z"),
+      campaign,
+    });
+
+    expect(entries.has("brand-1")).toBe(false);
+    expect(entries.get("creator-a")?.totalPay).toBe(25);
+    expect(errSpy).toHaveBeenCalledWith(
+      expect.stringContaining("BLOCKED self-payment"),
+    );
+    errSpy.mockRestore();
+  });
+});

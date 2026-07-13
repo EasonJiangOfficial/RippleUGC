@@ -116,6 +116,16 @@ function href(container: HTMLElement, path: string): Element | null {
   return container.querySelector(`a[href="${path}"]`);
 }
 
+// Section-divider labels ("Brand"/"Community"/"Creator"/"Admin"), read off the
+// DOM in render order — the ground truth for "which section renders above
+// which" (framer-motion's LayoutGroup mock is a passthrough, so this is the
+// real nav's DOM order, not an artifact of the mock).
+function sectionLabelOrder(container: HTMLElement): string[] {
+  return Array.from(
+    container.querySelectorAll('[data-testid="sidebar-nav"] > div > p'),
+  ).map((el) => el.textContent ?? "");
+}
+
 beforeEach(() => {
   vi.clearAllMocks();
   mockPathname = "/brand/dashboard";
@@ -155,6 +165,20 @@ describe("Sidebar · combined nav — BRAND owner", () => {
     expect(screen.getByText("Creator")).toBeTruthy();
     // Already a creator → no opt-in button.
     expect(screen.queryByTestId("sidebar-creator-add")).toBeNull();
+
+    // ORDER: Creator section renders ABOVE Brand (owner ask: creator nav
+    // settings sit above brand ones). Section-label order first...
+    expect(sectionLabelOrder(container)).toEqual(["Creator", "Brand"]);
+    // ...and the underlying DOM position of a creator item vs. a brand-only
+    // item agrees (creator link precedes the brand link in the document).
+    const creatorLink = href(container, "/campaigns");
+    const brandLink = href(container, "/brand/payments");
+    expect(creatorLink).toBeTruthy();
+    expect(brandLink).toBeTruthy();
+    expect(
+      creatorLink!.compareDocumentPosition(brandLink!) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
   });
 
   it("CROSS-ORG ISOLATION: a flagged brand owner gets NO community nav", () => {
@@ -206,6 +230,17 @@ describe("Sidebar · combined nav — COMMUNITY leader", () => {
     expect(screen.getByText("Community")).toBeTruthy();
     expect(screen.getByText("Creator")).toBeTruthy();
     expect(screen.queryByTestId("sidebar-creator-add")).toBeNull();
+
+    // ORDER: Creator section renders ABOVE Community, same as the Brand case.
+    expect(sectionLabelOrder(container)).toEqual(["Creator", "Community"]);
+    const creatorLink = href(container, "/campaigns");
+    const communityLink = href(container, "/community/leaderboard");
+    expect(creatorLink).toBeTruthy();
+    expect(communityLink).toBeTruthy();
+    expect(
+      creatorLink!.compareDocumentPosition(communityLink!) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
   });
 
   it("CROSS-ORG ISOLATION: a flagged community leader gets NO brand nav", () => {

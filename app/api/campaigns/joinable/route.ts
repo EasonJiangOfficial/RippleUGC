@@ -10,6 +10,7 @@
 import { NextResponse } from "next/server";
 import { requireSession } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
+import { isCreatorCapable } from "@/lib/creator/capability";
 import { toNumOrNull } from "@/lib/money";
 import { createSignedDownloadUrl } from "@/lib/storage";
 
@@ -45,12 +46,14 @@ export async function GET() {
   const { userId, error } = await requireSession();
   if (error) return error;
 
+  // Dual-account F2: creator-capable = classic CREATOR OR a BRAND owner/community
+  // leader who opted into a creator account (isCreatorEnabled). A non-capable
+  // account (dedicated VA, non-enabled BRAND) sees an empty list, not an error.
   const me = await prisma.user.findUnique({
     where: { id: userId! },
-    select: { role: true },
+    select: { role: true, isCreatorEnabled: true },
   });
-  if (!me || me.role !== "CREATOR") {
-    // Brands/communities don't join campaigns — empty list, not an error.
+  if (!isCreatorCapable(me)) {
     return NextResponse.json({ campaigns: [] });
   }
 
