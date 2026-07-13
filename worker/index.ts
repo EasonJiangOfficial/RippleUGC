@@ -102,7 +102,6 @@ import {
 } from "@/lib/posting/transcode-for-instagram";
 import { assertCompleteVideoDownload } from "@/lib/posting/video-download-integrity";
 import { type TikTokPrivacyLevel } from "@/lib/posting/tiktok";
-import { decrypt } from "@/lib/encrypt";
 import { refreshExpiringTokens, refreshAccountToken } from "@/lib/token-refresh";
 import {
   notifyPostPublished,
@@ -119,7 +118,6 @@ import {
 } from "@/lib/notifications";
 import type {
   PublishJobData,
-  EngagementJobData,
   MatchJobData,
   PostReminderJobData,
   VaWarmupReminderJobData,
@@ -171,8 +169,6 @@ import { trackPublishedPost } from "@/lib/sync/track-published-post";
 // Sync now flows through syncPostsForAccount (provider-routed). The
 // platform-specific helpers (YouTube/IG/TikTok) are reached via the
 // providers — no direct import needed in the worker.
-import { runInstagramEngagement } from "@/lib/engagement/instagram-bot";
-import { runTikTokEngagement } from "@/lib/engagement/tiktok-bot";
 import {
   reconcileAllBrandInspirations,
   reconcileAllGroupInspirations,
@@ -1962,91 +1958,14 @@ if (roles.has("housekeeping")) cron.schedule("*/5 * * * *", () => {
 if (roles.has("housekeeping")) console.log("[ultra-late-backlog] sweep cron registered (every 5m)");
 
 // ─── Engagement worker ───────────────────────────────────────────────────────
-
-const engagementWorker = roles.has("warmup") ? new Worker<EngagementJobData>(
-  "engagement-session",
-  withWorkerAlerts<EngagementJobData, void>(
-    {
-      source: ALERT_SOURCES.ENGAGEMENT,
-      buildContext: (job) => ({
-        sessionId: job.data.sessionId,
-        connectedAccountId: job.data.connectedAccountId,
-        platform: job.data.platform,
-        username: job.data.username,
-      }),
-    },
-    async (job: Job<EngagementJobData>) => {
-    const { sessionId, connectedAccountId, platform, username } = job.data;
-    console.log(
-      `[engagement-worker] Starting ${platform} session ${sessionId} for @${username}`
-    );
-
-    // Fetch browser cookies for this account
-    const account = await prisma.connectedAccount.findUnique({
-      where: { id: connectedAccountId },
-      select: { browserCookies: true, cookieExpiresAt: true },
-    });
-
-    let cookies: Array<{ name: string; value: string; domain: string; path: string }> | undefined;
-
-    if (account?.browserCookies) {
-      const isExpired = account.cookieExpiresAt && new Date() > account.cookieExpiresAt;
-      if (isExpired) {
-        console.warn(
-          `[engagement-worker] Cookies for @${username} expired on ${account.cookieExpiresAt?.toISOString()} — running without auth`
-        );
-      } else {
-        try {
-          cookies = JSON.parse(decrypt(account.browserCookies));
-          console.log(
-            `[engagement-worker] Loaded ${cookies!.length} browser cookies for @${username}`
-          );
-        } catch (err) {
-          console.error(`[engagement-worker] Failed to decrypt cookies for @${username}:`, err);
-        }
-      }
-    } else {
-      console.log(`[engagement-worker] No browser cookies linked for @${username} — skipping engagement session`);
-      await prisma.engagementSession.update({
-        where: { id: sessionId },
-        data: { status: "SKIPPED" },
-      });
-      return;
-    }
-
-    if (!cookies) {
-      console.log(`[engagement-worker] Cookies unavailable for @${username} (expired/decrypt failed) — skipping`);
-      await prisma.engagementSession.update({
-        where: { id: sessionId },
-        data: { status: "SKIPPED" },
-      });
-      return;
-    }
-
-    if (platform === "INSTAGRAM") {
-      await runInstagramEngagement({ sessionId, username, cookies });
-    } else {
-      await runTikTokEngagement({ sessionId, username, cookies });
-    }
-  },
-  ),
-  { connection: getRedisConnection(), concurrency: 2, stalledInterval: 5 * 60 * 1000, maxStalledCount: 2 }
-) : null;
-
-if (engagementWorker) attachWorkerEventAlerts(engagementWorker, ALERT_SOURCES.ENGAGEMENT);
-
-engagementWorker?.on("completed", (job) => {
-  console.log(`[engagement-worker] Job ${job.id} completed`);
-  heartbeat("engagement-bot", "ok", `Session ${job.id} completed`);
-});
-
-engagementWorker?.on("failed", (job, err) => {
-  console.error(
-    `[engagement-worker] Job ${job?.id} failed:`,
-    err.message
-  );
-  heartbeat("engagement-bot", "error", `Session ${job?.id} failed: ${err.message}`);
-});
+// REMOVED (Tier B warmup-strip, owner decision 2026-07-12: VAs do warmups, not
+// a bot). This Worker consumed the "engagement-session" BullMQ queue and ran
+// the browser-bot engine (lib/engagement/instagram-bot.ts / tiktok-bot.ts,
+// both deleted). Its only producer (POST /api/accounts/[id]/engagement) was
+// also deleted — it 403'd unconditionally under WARMUP_FEATURE_ENABLED=false
+// and had no live UI caller. `engagementQueue` itself stays exported from
+// lib/queue.ts: app/api/posts/[id]/route.ts still does a defensive
+// `engagementQueue.getJob(...)` lookup on post cancel/reschedule.
 
 // ─── Video matching worker ──────────────────────────────────────────────────
 
@@ -4813,41 +4732,11 @@ if (roles.has("enrich")) cron.schedule("0 * * * *", () => {
 });
 
 // ─── Stale session cleanup on startup ───────────────────────────────────────
-// Mark *genuinely stale* engagement sessions (RUNNING/PENDING) as FAILED on
-// restart.
-//
-// This sweeps stale rows left by the MANUAL engagement-session flow
-// (app/api/accounts/[id]/engagement → the engagement-session worker below). The
-// automated pre/post-post warmup bot that also produced EngagementSession rows
-// was removed 2026-07-12 (owner decision: VAs do warmups). A restart / rolling
-// deploy / ON_FAILURE retry of THIS main worker must NOT force-fail a session
-// that is actively in flight on another process — doing so corrupts a live
-// session and permanently mislabels the row FAILED.
-//
-// We therefore only sweep sessions that have not been touched
-// (`updatedAt`) within the max plausible session runtime. 15 min is a safe
-// floor: anything older than that cannot still be a healthy in-flight session,
-// while anything newer is left alone for its owning process to finish.
-const STALE_SESSION_MAX_RUNTIME_MS = 15 * 60 * 1000;
-if (roles.has("warmup")) (async () => {
-  try {
-    const staleBefore = new Date(Date.now() - STALE_SESSION_MAX_RUNTIME_MS);
-    const stale = await prisma.engagementSession.updateMany({
-      where: {
-        status: { in: ["RUNNING", "PENDING"] },
-        // Only reap sessions that haven't advanced in a long time — never
-        // touch one that another replica/service may still be running.
-        updatedAt: { lt: staleBefore },
-      },
-      data: { status: "FAILED", error: "Worker restarted — session was stale" },
-    });
-    if (stale.count > 0) {
-      console.log(`[worker] Cleaned up ${stale.count} stale engagement session(s)`);
-    }
-  } catch (err) {
-    console.error("[worker] Failed to clean up stale sessions:", err);
-  }
-})();
+// REMOVED (Tier B warmup-strip, owner decision 2026-07-12: VAs do warmups, not
+// a bot). This swept stale EngagementSession rows left by the manual
+// engagement-session flow / the automated bot, both now deleted along with
+// their only producers and consumer worker. EngagementSession rows are
+// historical data only now — nothing creates new ones.
 
 writeWorkerStarted().catch(() => {});
 console.log("[worker] Started. Waiting for jobs...");

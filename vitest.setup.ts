@@ -14,12 +14,12 @@ import { afterEach, vi } from 'vitest';
 
 // Global guard: no test may ever construct a REAL ioredis client via
 // lib/redis-pubsub.ts. That module's getPublisher() returns a module-level,
-// never-closed client; six production modules (lib/capacity/instrument.ts,
+// never-closed client; five production modules (lib/capacity/instrument.ts,
 // lib/capacity/counters.ts, lib/capacity/collectors.ts,
-// lib/scrape/looter2-budget.ts, lib/inspiration/asr-budget.ts,
-// lib/engagement/warmup-bot.ts) plus createSubscriber() (used by
-// app/api/posts/[id]/events/route.ts and
-// app/api/engagement/warmup/[sessionId]/live/route.ts) all reach it. In an
+// lib/scrape/looter2-budget.ts, lib/inspiration/asr-budget.ts) plus
+// createSubscriber() (used by app/api/posts/[id]/events/route.ts —
+// lib/engagement/warmup-bot.ts and its SSE live-viewer route were deleted in
+// the Tier B warmup-strip cleanup) all reach it. In an
 // environment with no reachable Redis (CI has none), that client's 'error'
 // event fires repeatedly for as long as the process lives, and a stray
 // console write from one of those retries landing after a vitest worker

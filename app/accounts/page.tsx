@@ -10,7 +10,6 @@ import { motion } from "framer-motion";
 import { Instagram, Trash2, ShieldAlert, RefreshCw, FolderOpen, Link2, Pencil } from "lucide-react";
 import { FacebookIcon, YouTubeIcon } from "@/components/ui/PlatformIcon";
 import { BatchLinkCookiesModal } from "@/components/engagement/BatchLinkCookiesModal";
-// import { ProxyConfigModal } from "@/components/engagement/ProxyConfigModal"; // re-enable when proxies ship
 import { format } from "date-fns";
 import { useToast } from "@/lib/toast-context";
 // (hidden: auto-warmup feature disabled in UI — Auto Warmup toggle row removed)
@@ -1189,22 +1188,10 @@ export function AccountsContent() {
           connect-initiation (header buttons + per-card Reconnect). */}
       <ConnectWarmupWarningModal {...connectWarningProps} />
 
-      {/* ProxyConfigModal — hidden for now; managed proxy pool is deferred.
-      <ProxyConfigModal
-        isOpen={proxyAccount !== null}
-        onClose={() => setProxyAccount(null)}
-        accountId={proxyAccount?.id ?? ""}
-        accountLabel={proxyAccount ? `@${proxyAccount.username || proxyAccount.platformUserId}` : ""}
-        hasProxy={proxyAccount?.hasProxy ?? false}
-        onSaved={(hasProxy) => {
-          if (proxyAccount) {
-            setAccounts((prev) =>
-              prev.map((a) => (a.id === proxyAccount.id ? { ...a, hasProxy } : a))
-            );
-          }
-        }}
-      />
-      */}
+      {/* ProxyConfigModal was deleted in the Tier B warmup-strip cleanup — its
+          only purpose was configuring a proxy for the (now-deleted) browser
+          engagement bot. The "Warmup Proxy" row above and this mount were
+          both already commented out with no live trigger. */}
     </div>
   );
 }

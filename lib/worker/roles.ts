@@ -111,8 +111,15 @@ export const ROLE_QUEUES: Record<WorkerRole, readonly string[]> = {
   // Direct workers in index.ts: publish-post (:415), match-videos (:2216),
   // post-reminder (:3484), va-warmup-reminder (:3570).
   publish: ["publish-post", "match-videos", "post-reminder", "va-warmup-reminder"],
-  // engagement-session worker (index.ts :2129).
-  warmup: ["engagement-session"],
+  // The engagement-session worker was removed in the Tier B warmup-strip
+  // cleanup (owner decision 2026-07-12: VAs do warmups, not a bot) — its only
+  // producer route was already dead. The `warmup` role now owns zero queues;
+  // it still gates the VA warmup crons (missed-sweep, daily-queue generation)
+  // and the "engagement-bot" heartbeat entry in HEARTBEAT_OWNER below (kept
+  // for the same reason: heartbeat-staleness.ts already suppresses that
+  // heartbeat while WARMUP_FEATURE_ENABLED is off, so this was already
+  // effectively unwritten before this cleanup).
+  warmup: [],
   // drive-watch worker (index.ts :3411) + scrape.ts (scrape-creator,
   // transcribe-video) loaded via the role-gated `require("./scrape")`.
   scrape: ["drive-watch", "scrape-creator", "transcribe-video"],
@@ -143,8 +150,10 @@ export const ROLE_QUEUES: Record<WorkerRole, readonly string[]> = {
  * NOTE (2026-07-12): `warmup-session` (worker/warmup.ts, the automated warmup
  * bot) was removed here — owner decision that VAs, not a bot, do warmups.
  * worker/warmup.ts + Dockerfile.warmup were deleted, so there is no separate
- * warmup entrypoint to account for. The `warmup` role still owns the
- * engagement-session worker + the VA warmup crons (see ROLE_QUEUES above).
+ * warmup entrypoint to account for. A later Tier B cleanup also removed the
+ * engagement-session worker itself (see ROLE_QUEUES above) — the `warmup`
+ * role now owns zero queues, only the VA warmup crons + the (already-inert)
+ * "engagement-bot" heartbeat entry.
  */
 export const SEPARATE_ENTRYPOINT_QUEUES: readonly string[] = [
   "generate-portfolio",
