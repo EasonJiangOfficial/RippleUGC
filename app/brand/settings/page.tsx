@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
 import { Spinner } from "@/components/ui/Spinner";
 import { useToast } from "@/lib/toast-context";
+import { safeJson } from "@/lib/safe-json";
 import { ApprovalModeCard } from "@/components/brand/approval/ApprovalModeCard";
 import { CreatorAlertEmailCard } from "@/components/settings/CreatorAlertEmailCard";
 import { Toggle } from "@/components/ui/Toggle";
@@ -130,9 +131,10 @@ export default function BrandSettingsPage() {
         fetch("/api/brand/campaign"),
       ]);
       if (!settingsRes.ok) throw new Error("Failed to fetch settings");
-      const raw = (await settingsRes.json()) as Partial<BrandSettings>;
+      const raw = await safeJson<Partial<BrandSettings>>(settingsRes);
+      if (raw === null) throw new Error("Settings API returned an empty/invalid body");
       const campaign: BrandCampaignResponse = campaignRes.ok
-        ? await campaignRes.json()
+        ? ((await safeJson<BrandCampaignResponse>(campaignRes)) ?? {})
         : {};
       const normalized: BrandSettings = {
         brandName: raw.brandName ?? "",

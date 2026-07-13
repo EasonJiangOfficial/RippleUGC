@@ -39,6 +39,7 @@ import {
   BUSY_STATUSES,
   saveBriefAndRegenerate,
 } from "@/lib/portfolio/edit-brief";
+import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
 
 async function authorize(
   req: NextRequest,
@@ -121,7 +122,7 @@ export async function GET(
 
 // ─── PUT: save edits + regenerate ───────────────────────────────────────────
 
-export async function PUT(
+async function putHandler(
   req: NextRequest,
   { params }: { params: Promise<{ id: string }> },
 ) {
@@ -187,3 +188,5 @@ export async function PUT(
   }
   return NextResponse.json({ saved: true, queued: true });
 }
+
+export const PUT = withJsonErrorBoundary("portfolio/[id]/brief PUT", putHandler);

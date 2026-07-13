@@ -12,10 +12,11 @@ import { prisma } from "@/lib/prisma";
 import { requireCommunityMember } from "@/lib/community/member-access";
 import { getStepForMember } from "@/lib/community/roadmap";
 import { recordRoadmapCompletion } from "@/lib/community/roadmap-completion";
+import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
 
 const schema = z.object({ completed: z.boolean() });
 
-export async function POST(
+async function postHandler(
   req: NextRequest,
   { params }: { params: Promise<{ id: string }> },
 ) {
@@ -55,3 +56,5 @@ export async function POST(
 
   return NextResponse.json({ completed: parsed.data.completed });
 }
+
+export const POST = withJsonErrorBoundary("community/roadmap/steps/[id]/check POST", postHandler);

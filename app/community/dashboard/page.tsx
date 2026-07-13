@@ -37,6 +37,7 @@ import { RefreshCw, AlertOctagon } from "lucide-react";
 import { GlassCard } from "@/components/ui/GlassCard";
 import { Button } from "@/components/ui/Button";
 import { useToast } from "@/lib/toast-context";
+import { safeJson } from "@/lib/safe-json";
 import { WindowedCreatorLeaderboard } from "@/components/leaderboard/WindowedCreatorLeaderboard";
 import type { CommunityLeaderboardEntry } from "@/lib/community/types";
 import type {
@@ -138,8 +139,9 @@ export default function CommunityDashboardPage() {
           .catch(() => ({ error: "Request failed" }));
         throw new Error(body.error ?? `HTTP ${res.status}`);
       }
-      const json: DashboardData = await res.json();
+      const json = await safeJson<DashboardData>(res);
       if (reqId !== requestIdRef.current) return; // superseded by a newer toggle
+      if (json === null) throw new Error("Dashboard API returned an empty/invalid body");
       setData(json);
       setError("");
     } catch (err: unknown) {

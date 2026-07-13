@@ -22,6 +22,7 @@ import {
   handleRevokeInviteLink,
   requireTeamInviteManager,
 } from "@/lib/team/invite-link-http";
+import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
 
 export async function GET() {
   const { userId, communityId, error } = await requireCommunityLeader();
@@ -31,7 +32,7 @@ export async function GET() {
   return handleListInviteLinks(communityId!);
 }
 
-export async function POST(req: NextRequest) {
+async function postHandler(req: NextRequest) {
   const { userId, communityId, error } = await requireCommunityLeader();
   if (error) return error;
   const denied = await requireTeamInviteManager(communityId!, userId!);
@@ -39,10 +40,14 @@ export async function POST(req: NextRequest) {
   return handleCreateInviteLink(req, communityId!, userId!);
 }
 
-export async function DELETE(req: NextRequest) {
+export const POST = withJsonErrorBoundary("community/team/invite-link POST", postHandler);
+
+async function deleteHandler(req: NextRequest) {
   const { userId, communityId, error } = await requireCommunityLeader();
   if (error) return error;
   const denied = await requireTeamInviteManager(communityId!, userId!);
   if (denied) return denied;
   return handleRevokeInviteLink(req, communityId!);
 }
+
+export const DELETE = withJsonErrorBoundary("community/team/invite-link DELETE", deleteHandler);

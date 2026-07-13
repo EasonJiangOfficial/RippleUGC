@@ -5,10 +5,11 @@ import { NextRequest, NextResponse } from "next/server";
 import { requireProUser } from "@/lib/plan";
 import { prisma } from "@/lib/prisma";
 import { enqueueTagRefresh } from "@/lib/refresh/enqueue-tag-refresh";
+import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
 
 type Params = { params: Promise<{ id: string }> };
 
-export async function POST(_req: NextRequest, { params }: Params) {
+async function postHandler(_req: NextRequest, { params }: Params) {
   const { userId, error } = await requireProUser();
   if (error) return error;
 
@@ -44,3 +45,5 @@ export async function POST(_req: NextRequest, { params }: Params) {
     ...result,
   });
 }
+
+export const POST = withJsonErrorBoundary("refresh/tags/[id]/refresh POST", postHandler);

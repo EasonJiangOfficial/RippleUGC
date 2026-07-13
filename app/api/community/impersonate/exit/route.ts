@@ -23,6 +23,7 @@ import { requireBrandSession } from "@/lib/brand-auth";
 import { prisma } from "@/lib/prisma";
 import { endImpersonation } from "@/lib/community";
 import { COMMUNITY_ORG_TYPE } from "@/lib/community/constants";
+import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
 
 const COMMUNITY_HOME = "/community/dashboard";
 const BRAND_HOME = "/brand/dashboard";
@@ -42,7 +43,7 @@ async function resolveLeaderHome(): Promise<string> {
   return org?.orgType === COMMUNITY_ORG_TYPE ? COMMUNITY_HOME : BRAND_HOME;
 }
 
-export async function POST() {
+async function postHandler() {
   const { error } = await requireSession();
   if (error) return error;
 
@@ -55,3 +56,5 @@ export async function POST() {
   }
   return res;
 }
+
+export const POST = withJsonErrorBoundary("community/impersonate/exit POST", postHandler);

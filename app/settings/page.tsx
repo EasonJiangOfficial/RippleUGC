@@ -13,6 +13,7 @@ import { PasswordSection } from "@/components/settings/PasswordSection";
 import { ConnectPayoutsCard } from "@/components/creator/ConnectPayoutsCard";
 import { useToast } from "@/lib/toast-context";
 import { useTheme } from "@/lib/theme-context";
+import { safeJson } from "@/lib/safe-json";
 import {
   User,
   Mail,
@@ -100,11 +101,15 @@ export default function SettingsPage() {
       Promise.all([
         fetch("/api/user/profile").then(async (r) => {
           if (!r.ok) throw new Error(`Profile API ${r.status}: ${await r.text()}`);
-          return r.json();
+          const data = await safeJson<UserProfile>(r);
+          if (data === null) throw new Error("Profile API returned an empty/invalid body");
+          return data;
         }),
         fetch("/api/accounts").then(async (r) => {
           if (!r.ok) throw new Error(`Accounts API ${r.status}: ${await r.text()}`);
-          return r.json();
+          const data = await safeJson<ConnectedAccount[]>(r);
+          if (data === null) throw new Error("Accounts API returned an empty/invalid body");
+          return data;
         }),
       ])
         .then(([profileData, accountsData]) => {
@@ -141,14 +146,18 @@ export default function SettingsPage() {
         body: JSON.stringify({ name: editName.trim() }),
       });
       if (res.ok) {
-        const updated = await res.json();
+        const updated = await safeJson<{ name: string | null }>(res);
+        if (updated === null) {
+          toast.error("Name update returned an unexpected response");
+          return;
+        }
         setProfile((prev) => (prev ? { ...prev, name: updated.name } : prev));
         // Refresh the NextAuth session so sidebar shows the new name
         await updateSession({ name: updated.name });
         toast.success("Name updated");
       } else {
-        const data = await res.json();
-        toast.error(data.error ?? "Failed to update name");
+        const data = await safeJson<{ error?: string }>(res);
+        toast.error(data?.error ?? `Failed to update name (HTTP ${res.status}).`);
       }
     } catch (err) {
       console.error("[Settings] Failed to update name:", err);

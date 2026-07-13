@@ -19,6 +19,7 @@ import { Spinner } from "@/components/ui/Spinner";
 import { CreatorAlertEmailCard } from "@/components/settings/CreatorAlertEmailCard";
 import { Toggle } from "@/components/ui/Toggle";
 import { useToast } from "@/lib/toast-context";
+import { safeJson } from "@/lib/safe-json";
 import {
   Building2,
   Globe,
@@ -96,7 +97,8 @@ export default function CommunitySettingsPage() {
     try {
       const res = await fetch("/api/community/settings");
       if (!res.ok) throw new Error("Failed to fetch settings");
-      const raw = (await res.json()) as Partial<CommunitySettings>;
+      const raw = await safeJson<Partial<CommunitySettings>>(res);
+      if (raw === null) throw new Error("Settings API returned an empty/invalid body");
       const normalized: CommunitySettings = {
         brandName: raw.brandName ?? "",
         name: raw.name ?? "",

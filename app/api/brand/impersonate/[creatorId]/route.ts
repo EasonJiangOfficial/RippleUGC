@@ -33,10 +33,11 @@ import { startImpersonation } from "@/lib/community";
 import { guardAdminImpersonation } from "@/lib/admin/impersonation";
 import { COMMUNITY_ORG_TYPE } from "@/lib/community/constants";
 import { prisma } from "@/lib/prisma";
+import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
 
 type Params = { params: Promise<{ creatorId: string }> };
 
-export async function POST(_req: NextRequest, { params }: Params) {
+async function postHandler(_req: NextRequest, { params }: Params) {
   // GUARDRAIL (no nesting): while an admin is logged in as a brand (admin
   // act-as), starting a read-only "View as" on top is blocked.
   const guarded = await guardAdminImpersonation();
@@ -88,3 +89,5 @@ export async function POST(_req: NextRequest, { params }: Params) {
   res.cookies.set(result.cookie);
   return res;
 }
+
+export const POST = withJsonErrorBoundary("brand/impersonate/[creatorId] POST", postHandler);
