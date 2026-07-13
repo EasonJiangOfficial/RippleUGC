@@ -140,6 +140,13 @@ describe("refreshPublicCreator — platform guard", () => {
     });
 
     await refreshPublicCreator("c-tt");
-    expect(tiktokScrape).toHaveBeenCalledWith("khabylame");
+    // verifier round 1, item 3 — tier is now threaded through to the TikTok
+    // scraper; the default (no tier arg passed to refreshPublicCreator)
+    // resolves to "interactive".
+    expect(tiktokScrape).toHaveBeenCalledWith(
+      "khabylame",
+      undefined,
+      "interactive",
+    );
   });
 });

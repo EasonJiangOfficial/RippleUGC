@@ -125,7 +125,19 @@ export async function getCampaignInspirationSourceByLinkId(
       target: {
         include: {
           publicCreator: {
-            include: { videos: { orderBy: { postedAt: "desc" } } },
+            include: {
+              // verifier round 1, item 7 (correctness F1) — the list-getter
+              // above (listCampaignInspirationSourcesFromTargets) filters
+              // out soft-retired videos via `retiredAt: null`; this
+              // single-link getter queried the SAME publicCreator.videos
+              // relation without that filter, so a GET-by-linkId returned a
+              // divergent DTO that could surface stale-metric retired rows
+              // the list surface deliberately excludes. Mirror the filter.
+              videos: {
+                where: { retiredAt: null },
+                orderBy: { postedAt: "desc" },
+              },
+            },
           },
         },
       },

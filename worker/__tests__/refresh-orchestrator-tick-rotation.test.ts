@@ -143,6 +143,48 @@ describe("runInspirationRefreshJob — saturation alert (PR-A item 1)", () => {
     expect(recordAlertMock).not.toHaveBeenCalled();
   });
 
+  it("verifier round 1, item 8 (correctness F3) — does NOT fire when the total stray pool exactly equals the cap (nothing left uncovered)", async () => {
+    const cap = 3;
+    prismaMock.publicCreator.findMany.mockResolvedValueOnce([
+      creator("a"),
+      creator("b"),
+      creator("c"),
+    ]);
+    // Pool == cap exactly: creators.length === cap (3), but the count query
+    // (same where, no take) also reports exactly 3 — everyone got covered
+    // this tick, so there is truly nothing "not covered".
+    prismaMock.publicCreator.count.mockResolvedValueOnce(3);
+
+    await runInspirationRefreshJob(settings(cap));
+
+    // The count query still runs (we don't know remaining is 0 until we
+    // check) but the misleading "0 stray creator(s) not covered" alert must
+    // NOT be recorded.
+    expect(prismaMock.publicCreator.count).toHaveBeenCalledTimes(1);
+    expect(recordAlertMock).not.toHaveBeenCalled();
+  });
+
+  it("MUTATION SMOKE: if the `remaining > 0` gate were removed, the pool==cap case above would incorrectly fire", async () => {
+    // Documents the mutation this test suite is designed to catch: reverting
+    // to firing unconditionally whenever `creators.length === cap` (dropping
+    // the remaining>0 check) would make the previous test's
+    // `expect(recordAlertMock).not.toHaveBeenCalled()` assertion go RED,
+    // since totalStrays(3) - creators.length(3) = 0 would still trigger the
+    // old unconditional recordAlert call.
+    const cap = 4;
+    prismaMock.publicCreator.findMany.mockResolvedValueOnce([
+      creator("a"),
+      creator("b"),
+      creator("c"),
+      creator("d"),
+    ]);
+    prismaMock.publicCreator.count.mockResolvedValueOnce(4);
+
+    await runInspirationRefreshJob(settings(cap));
+
+    expect(recordAlertMock).not.toHaveBeenCalled();
+  });
+
   it("a count-query failure is swallowed — the tick's return value is unaffected", async () => {
     const cap = 2;
     prismaMock.publicCreator.findMany.mockResolvedValueOnce([

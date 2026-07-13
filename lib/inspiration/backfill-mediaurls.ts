@@ -312,7 +312,13 @@ export async function runBackfill(
       scrapeInstagramViaRapidApi(username, 50, undefined, "bulk"));
   const ttScraper =
     options.scrapers?.tiktok ??
-    ((username: string) => scrapeTikTokInspiration(username, 50));
+    // verifier round 1, item 5 — backfill is the same deferrable
+    // maintenance batch as the IG scraper immediately above; the tiktok-
+    // api23 fallback strategy inside scrapeTikTokInspiration is budget-
+    // gated exactly like looter2 (see lib/scrape/tiktok-api23-budget.ts),
+    // so this call was missing the "bulk" tier the comment above already
+    // promises for the module as a whole.
+    ((username: string) => scrapeTikTokInspiration(username, 50, "bulk"));
 
   const candidates = await loadCandidates(
     table,

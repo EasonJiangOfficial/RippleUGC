@@ -235,7 +235,12 @@ describe("refreshPublicCreator — enqueues enrichment for newly-created videos 
       "rotation-enrich",
       { videoIds: ["row-v-new"] },
       expect.objectContaining({
-        jobId: expect.stringMatching(/^rotation-enrich-c2-\d{4}-\d{2}-\d{2}$/),
+        // verifier round 1, item 2: jobId now carries a trailing 12-hex-char
+        // content hash of the sorted new videoIds — see
+        // refresh-public-creator-jobid-hash.test.ts for dedicated coverage.
+        jobId: expect.stringMatching(
+          /^rotation-enrich-c2-\d{4}-\d{2}-\d{2}-[0-9a-f]{12}$/,
+        ),
       }),
     );
   });

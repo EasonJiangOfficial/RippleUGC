@@ -1151,6 +1151,14 @@ export async function fetchInstagramCreatorPostsViaRapidApiWithCutoff(
   handle: string,
   limit = 50,
   incremental?: IncrementalSyncOptions,
+  /**
+   * Looter2 daily-budget priority tier — threaded through to
+   * {@link scrapeInstagramViaRapidApiWithCutoff}. Defaults to "interactive"
+   * so existing (user-triggered) callers are unaffected; cron/bulk callers
+   * MUST pass "bulk" to defer at the 80% daily ceiling. See
+   * lib/scrape/looter2-budget.ts.
+   */
+  tier: Looter2Tier = "interactive",
 ): Promise<ScrapeIgRapidApiResult> {
-  return scrapeInstagramViaRapidApiWithCutoff(handle, limit, incremental);
+  return scrapeInstagramViaRapidApiWithCutoff(handle, limit, incremental, tier);
 }

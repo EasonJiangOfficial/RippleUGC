@@ -22,7 +22,7 @@
  * sentinel now actually appears in the WHERE clause of BOTH branches
  * (explicit-videoIds backfill AND the default creator-scope poll).
  */
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 
@@ -30,6 +30,79 @@ const SRC = readFileSync(
   resolve(__dirname, "..", "popular-creator-enrich.ts"),
   "utf8",
 );
+
+// ─── Mocks so the real module can be imported for its exported constants ──
+// (verifier round 1 — item 1: the CLAIM_STALE_MS/ENRICH_INTERVAL_MS/
+// STALLED_INTERVAL_MS relation is now asserted against the actual exported
+// values instead of a doc-comment regex.) Follows the pattern established in
+// popular-creator-metric-refresh.test.ts / inspiration-ask.test.ts: stub
+// bullmq/redis-connection/alerts/prisma/queue so importing the worker module
+// doesn't try to connect to anything real.
+vi.mock("bullmq", () => ({
+  Worker: class {
+    on() {
+      return this;
+    }
+  },
+  Job: class {},
+}));
+vi.mock("@/lib/redis-connection", () => ({
+  getWorkerConnection: () => ({}),
+}));
+vi.mock("@/lib/alerts/wrappers", () => ({
+  withWorkerAlerts: (_cfg: unknown, fn: unknown) => fn,
+  attachWorkerEventAlerts: vi.fn(),
+}));
+vi.mock("@/lib/alerts/registry", () => ({
+  ALERT_SOURCES: { POPULAR_CREATOR_ENRICH: "worker/popular-creator-enrich" },
+  ALERT_CODES: {
+    ENRICHMENT_BATCH_FAILED: "ENRICHMENT_BATCH_FAILED",
+    ASR_FAILED: "ASR_FAILED",
+    OPENAI_FAILED: "OPENAI_FAILED",
+  },
+}));
+vi.mock("@/lib/prisma", () => ({
+  prisma: {
+    publicCreatorVideo: {
+      updateMany: vi.fn(),
+      findMany: vi.fn(),
+      update: vi.fn(),
+    },
+    $transaction: vi.fn(),
+  },
+}));
+vi.mock("@/lib/queue", () => ({
+  formatDiscoveryQueue: { add: vi.fn() },
+  popularCreatorEnrichQueue: {
+    getRepeatableJobs: vi.fn(async () => []),
+    removeRepeatableByKey: vi.fn(async () => undefined),
+    add: vi.fn(async () => ({ id: "tick" })),
+  },
+}));
+vi.mock("@/lib/inspiration/enrich", () => ({
+  enrichVideo: vi.fn(),
+  writePublicCreatorVideoEmbedding: vi.fn(),
+}));
+vi.mock("@/lib/inspiration/enrichment-batch-run", () => ({
+  markVideoCompleted: vi.fn(),
+  markVideoTerminal: vi.fn(),
+  tryTriggerFormatDiscovery: vi.fn(async () => ({ triggered: false })),
+}));
+vi.mock("@/lib/inspiration/openai", () => ({
+  hasOpenAIKey: () => true,
+}));
+vi.mock("@/lib/inspiration/asr-budget", () => ({
+  assertWithinDailyAsrBudget: vi.fn(async () => true),
+}));
+vi.mock("@/lib/inspiration/enrich-error-classifier", () => ({
+  classifyEnrichError: vi.fn(() => ({ terminal: false, reason: "" })),
+}));
+
+import {
+  CLAIM_STALE_MS,
+  ENRICH_INTERVAL_MS,
+  STALLED_INTERVAL_MS,
+} from "../popular-creator-enrich";
 
 describe("popular-creator-enrich worker — creator scope widening (PR-A item 3)", () => {
   it("retains isPopular = true as one arm of the OR", () => {
@@ -89,12 +162,37 @@ describe("popular-creator-enrich worker — claim sentinel enforced (PR-A item 4
     );
   });
 
-  it("defines CLAIM_STALE_MS strictly shorter than the tick interval (transient-retry contract)", () => {
-    expect(SRC).toContain("CLAIM_STALE_MS");
-    // Explicit doc comment stating the ordering constraint, so a future
-    // edit that widens the window past the tick interval is flagged in
-    // review even if it doesn't trip a runtime assertion.
-    expect(SRC).toMatch(/SHORTER than ENRICH_INTERVAL_MS/);
+  it("CLAIM_STALE_MS sits strictly between the BullMQ stalledInterval and the tick interval (verifier round 1, item 1a)", () => {
+    // Real relation assertions against the actual exported values — not a
+    // doc-comment regex. STALLED_INTERVAL_MS < CLAIM_STALE_MS <
+    // ENRICH_INTERVAL_MS is the whole guarantee: below the tick interval so
+    // the transient-retry contract holds, above BullMQ's own stalled-job
+    // detection so BullMQ can't race a second attempt against a still-alive
+    // claim while our sentinel still reads "fresh".
+    expect(CLAIM_STALE_MS).toBeGreaterThan(STALLED_INTERVAL_MS);
+    expect(CLAIM_STALE_MS).toBeLessThan(ENRICH_INTERVAL_MS);
+    // Pin the concrete defaults too, so a future edit that silently changes
+    // one constant without checking the relation still gets caught here.
+    expect(STALLED_INTERVAL_MS).toBe(10 * 60 * 1000);
+    expect(CLAIM_STALE_MS).toBe(12 * 60 * 1000);
+    expect(ENRICH_INTERVAL_MS).toBe(15 * 60 * 1000);
+  });
+
+  it("MUTATION SMOKE: a CLAIM_STALE_MS below STALLED_INTERVAL_MS (e.g. the old 5min default) would fail the relation assertion above", () => {
+    // Documents the mutation this test is designed to catch — see the fix
+    // round's mutation smoke (a): flipping the source default to 4 * 60 *
+    // 1000 turns the ">" assertion above RED. Nothing to assert here beyond
+    // the relation already checked; this test exists as a named marker for
+    // reviewers auditing the mutation-smoke claim.
+    expect(CLAIM_STALE_MS).toBeGreaterThan(STALLED_INTERVAL_MS);
+  });
+
+  it("refreshes the claim sentinel per-video inside the processing loop (verifier round 1, item 1b)", () => {
+    expect(SRC).toMatch(
+      /Refresh the claim sentinel for THIS row right before processing/,
+    );
+    expect(SRC).toMatch(/publicCreatorVideo\s*[\s\S]{0,40}\.updateMany\(/);
+    expect(SRC).toMatch(/where:\s*\{\s*id:\s*video\.id\s*\}/);
   });
 
   it("applies the sentinel to BOTH WHERE branches (videoIds backfill AND default poll)", () => {

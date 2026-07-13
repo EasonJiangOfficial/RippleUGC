@@ -175,28 +175,38 @@ export async function runInspirationRefreshJob(
     );
   }
 
-  // Saturation signal: the cap was fully consumed this run — there may be
+  // Saturation signal: the cap was fully consumed this run — there MAY be
   // stray creators still waiting behind it. Fire a WARN once (per tick) so
   // an operator notices the rotation cap (SiteSettings.inspirationMaxScrapePerRun)
   // needs raising, rather than the backlog silently growing forever behind a
   // cap that can never fully drain it. A cheap count query (same where, no
   // take) gives the exact remaining-uncovered number for the alert message.
+  //
+  // verifier round 1, item 8 (correctness F3) — `creators.length === cap`
+  // alone is NOT saturation: when the total stray pool is EXACTLY equal to
+  // the cap (every stray got covered this tick, nothing left behind), the
+  // old code still fired the alert with a misleading "0 stray creator(s)
+  // not covered" message. The alert must reflect reality: only fire when
+  // there is a real backlog (`remaining > 0`), i.e. the count query strictly
+  // exceeds what this tick already queued.
   if (cap > 0 && creators.length === cap) {
     try {
       const totalStrays = await prisma.publicCreator.count({
         where: STRAY_ROTATION_WHERE,
       });
       const remaining = Math.max(0, totalStrays - creators.length);
-      await recordAlert({
-        severity: "WARN",
-        source: ALERT_SOURCES.CRON_INSPIRATION_REFRESH,
-        code: ALERT_CODES.INSPIRATION_ROTATION_SATURATED,
-        message:
-          `Inspiration rotation saturated: cap=${cap} reached this tick, ` +
-          `${remaining} stray creator(s) not covered. Raise ` +
-          `SiteSettings.inspirationMaxScrapePerRun if this persists.`,
-        context: { cap, totalStrays, remaining },
-      });
+      if (remaining > 0) {
+        await recordAlert({
+          severity: "WARN",
+          source: ALERT_SOURCES.CRON_INSPIRATION_REFRESH,
+          code: ALERT_CODES.INSPIRATION_ROTATION_SATURATED,
+          message:
+            `Inspiration rotation saturated: cap=${cap} reached this tick, ` +
+            `${remaining} stray creator(s) not covered. Raise ` +
+            `SiteSettings.inspirationMaxScrapePerRun if this persists.`,
+          context: { cap, totalStrays, remaining },
+        });
+      }
     } catch (err) {
       // The saturation alert is observability, not correctness — never let a
       // count-query hiccup break the tick that already queued its creators.
