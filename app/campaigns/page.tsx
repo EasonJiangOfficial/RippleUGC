@@ -13,7 +13,6 @@ import {
   Instagram,
   CalendarClock,
   X,
-  AlertCircle,
   CheckCircle2,
   Video as VideoIcon,
   TriangleAlert,
@@ -37,22 +36,6 @@ import {
 import { format, isSameDay, subDays } from "date-fns";
 import { useToast } from "@/lib/toast-context";
 import { categorizeCampaigns } from "@/lib/campaign-categories";
-
-const CAMPAIGN_COLORS = [
-  "#2563eb", "#3b82f6", "#8b5cf6", "#10b981",
-  "#f59e0b", "#ef4444", "#06b6d4", "#84cc16",
-];
-
-const COLOR_NAMES: Record<string, string> = {
-  "#2563eb": "Blue",
-  "#3b82f6": "Light blue",
-  "#8b5cf6": "Purple",
-  "#10b981": "Green",
-  "#f59e0b": "Amber",
-  "#ef4444": "Red",
-  "#06b6d4": "Cyan",
-  "#84cc16": "Lime",
-};
 
 type TimeRange = "7d" | "30d" | "90d";
 type ChartPlatform = "ALL" | "instagram" | "tiktok";
@@ -416,12 +399,6 @@ export default function CampaignsPage() {
   const [timeRange, setTimeRange] = useState<TimeRange>("30d");
   const [chartPlatform, setChartPlatform] = useState<ChartPlatform>("ALL");
 
-  // Create form
-  const [name, setName] = useState("");
-  const [color, setColor] = useState(CAMPAIGN_COLORS[0]);
-  const [isCreating, setIsCreating] = useState(false);
-  const [createError, setCreateError] = useState("");
-
   // Plan campaign cap (null = unlimited). Drives the "{used}/{limit}" label and
   // disables the create button at the limit. Fetched from /api/campaigns/limit
   // so it reflects the user's actual plan (Free 1, Pro 3, Max 10) — never a
@@ -542,32 +519,6 @@ export default function CampaignsPage() {
   const ttPosts = graphEntries.filter((e) =>
     (e.platforms ?? []).includes("tiktok")
   ).length;
-
-  const handleCreate = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setIsCreating(true);
-    setCreateError("");
-    try {
-      const body: Record<string, any> = { name, color };
-      const res = await fetch("/api/campaigns", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(body),
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || "Failed to create campaign");
-      setCampaigns((prev) => [...prev, data]);
-      toast.success("Campaign created");
-      // reset
-      setName(""); setColor(CAMPAIGN_COLORS[0]);
-      setShowCreate(false);
-    } catch (err: any) {
-      setCreateError(err.message);
-      toast.error(err.message || "Failed to create campaign");
-    } finally {
-      setIsCreating(false);
-    }
-  };
 
   const handleConfirmDelete = async () => {
     if (!campaignToDelete) return;
@@ -1087,62 +1038,42 @@ export default function CampaignsPage() {
                     })()}
                   </div>
                 ) : (
-                <form onSubmit={handleCreate} className="space-y-5">
-                  {createError && (
-                    <div className="p-3 bg-red-500/10 border border-red-500/30 rounded-xl flex items-center gap-2 text-red-700 dark:text-red-300 text-sm">
-                      <AlertCircle size={16} />
-                      <p>{createError}</p>
+                  // Create-your-own now routes into the guided multi-screen
+                  // wizard (the STANDARD creator campaign-creation flow, owner
+                  // feature #70) instead of the old one-shot name+color form.
+                  <div className="space-y-5 py-2 text-center">
+                    <div className="mx-auto w-12 h-12 rounded-full bg-blue-500/10 border border-blue-500/20 flex items-center justify-center">
+                      <Plus className="w-6 h-6 text-blue-500" />
                     </div>
-                  )}
-
-                  <Input
-                    type="text"
-                    placeholder="Campaign name"
-                    aria-label="Campaign name"
-                    value={name}
-                    onChange={(e) => setName(e.target.value)}
-                    required
-                  />
-
-                  <div>
-                    <p className="text-xs text-themed-dim mb-2">Pick a color</p>
-                    <div className="flex gap-2 flex-wrap">
-                      {CAMPAIGN_COLORS.map((c) => (
-                        <button
-                          key={c}
-                          type="button"
-                          onClick={() => setColor(c)}
-                          aria-label={`Select ${COLOR_NAMES[c] ?? c} color`}
-                          className="w-10 h-10 rounded-full transition-all border-2"
-                          style={{
-                            backgroundColor: c,
-                            borderColor: color === c ? "white" : "transparent",
-                            transform: color === c ? "scale(1.15)" : "scale(1)",
-                          }}
-                        />
-                      ))}
+                    <div className="space-y-1.5">
+                      <p className="text-sm font-medium text-themed">
+                        Set up your campaign step by step
+                      </p>
+                      <p className="text-xs text-themed-dim max-w-sm mx-auto">
+                        Name and color, default hashtags, daily posting cadence,
+                        pay structure, and connected accounts — one screen at a
+                        time. You can change any of it later.
+                      </p>
+                    </div>
+                    <div className="flex gap-3 pt-1">
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        className="flex-1"
+                        onClick={() => setShowCreate(false)}
+                      >
+                        Cancel
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="primary"
+                        className="flex-1"
+                        onClick={() => router.push("/campaigns/new")}
+                      >
+                        Start setup
+                      </Button>
                     </div>
                   </div>
-
-                  <div className="flex gap-3 pt-2">
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      className="flex-1"
-                      onClick={() => setShowCreate(false)}
-                    >
-                      Cancel
-                    </Button>
-                    <Button
-                      type="submit"
-                      variant="primary"
-                      className="flex-1"
-                      isLoading={isCreating}
-                    >
-                      Create
-                    </Button>
-                  </div>
-                </form>
                 )}
               </GlassCard>
             </motion.div>
