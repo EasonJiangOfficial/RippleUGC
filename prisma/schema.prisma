@@ -63,6 +63,16 @@ model User {
   // expired-trial user is force-redirected to /pricing/decide and cannot
   // use the rest of the app. The trial never auto-downgrades a plan.
   trialDecisionMade    Boolean   @default(false)
+  // Set ONCE, the first time this row enables the creator facet
+  // (POST /api/user/enable-creator) and we grant a fresh 7-day MAX trial so a
+  // brand-first / lapsed-trial user starts their creator account on MAX (not
+  // FREE). It is a ONE-SHOT marker: the grant fires only when this is null, so
+  // toggling the creator facet off (DELETE) and back on (POST) can NEVER
+  // re-arm the trial. Nullable, no default/backfill — an existing row that has
+  // never been granted a creator trial stays null. Distinct from
+  // `trialDecisionMade`/`trialEndsAt` on purpose: overloading those would
+  // corrupt the registration-trial and pricing-decision semantics.
+  creatorTrialGrantedAt DateTime?
   emailVerified        Boolean   @default(false)
   onboardingCompleted  Boolean   @default(false)
   verificationCode     String?

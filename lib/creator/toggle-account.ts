@@ -36,6 +36,15 @@ export type ToggleCreatorResult =
        * creator route (the session claim still reads the old value).
        */
       sessionRefreshed: boolean;
+      /**
+       * True ONLY when this enable ALSO granted a fresh 7-day MAX trial (a
+       * first-time creator-facet enable on a below-MAX account — owner directive
+       * #77). Omitted/absent otherwise, so callers can show "your MAX trial has
+       * started" copy only when it actually did. Never set on disable.
+       */
+      trialGranted?: boolean;
+      /** ISO end of the granted trial, when `trialGranted` is true. */
+      trialEndsAt?: string;
     }
   | {
       /** The DB write did NOT happen (network error or non-2xx response). */
@@ -87,6 +96,24 @@ export async function toggleCreatorAccount(
     return { ok: false, error: data.error ?? GENERIC_ERROR };
   }
 
+  // Read the success body for the (optional) MAX-trial grant signal. Best-effort:
+  // a malformed/empty body must never turn a landed write into a failure.
+  const body = (await res.json().catch(() => ({}))) as {
+    trialGranted?: boolean;
+    trialEndsAt?: string;
+  };
+
   const sessionRefreshed = await refreshSessionWithOneRetry(refresh);
+  // Only surface the grant on ENABLE, and only when the server actually granted
+  // — so callers show "MAX trial started" copy precisely when it happened.
+  if (enable && body.trialGranted === true) {
+    return {
+      ok: true,
+      enabled: true,
+      sessionRefreshed,
+      trialGranted: true,
+      ...(body.trialEndsAt ? { trialEndsAt: body.trialEndsAt } : {}),
+    };
+  }
   return { ok: true, enabled: enable, sessionRefreshed };
 }
