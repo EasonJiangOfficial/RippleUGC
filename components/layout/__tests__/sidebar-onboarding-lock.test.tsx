@@ -179,6 +179,14 @@ describe("Sidebar · clicking a locked item never navigates", () => {
     render(<SidebarContent onNavigate={onNavigate} />);
 
     const link = screen.getByRole("link", { name: /campaigns/i });
+    // Unlike the locked Finances case above, this item's click handler does
+    // NOT call preventDefault (by design — an unlocked item lets the real
+    // <a href> navigate). jsdom doesn't implement navigation, so clicking a
+    // real href here schedules a "Not implemented: navigation" error via a
+    // setTimeout that fires after this test ends. Stub jsdom's own default
+    // action; preventDefault only cancels the browser's built-in reaction,
+    // not other listeners, so onNavigate below still fires normally.
+    link.addEventListener("click", (e) => e.preventDefault());
     fireEvent.click(link);
     expect(onNavigate).toHaveBeenCalledTimes(1);
   });

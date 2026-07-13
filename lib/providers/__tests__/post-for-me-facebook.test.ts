@@ -32,6 +32,7 @@ const ORIGINAL_ENV = process.env;
 const mockAxiosPost = vi.fn();
 const mockAxiosGet = vi.fn();
 const mockPlatformPostUpsert = vi.fn();
+const mockPlatformPostUpdateMany = vi.fn();
 
 vi.mock("axios", async () => {
   const actual = await vi.importActual<typeof import("axios")>("axios");
@@ -57,6 +58,10 @@ vi.mock("@/lib/prisma", () => ({
       // Phantom-promotion existing-native lookup — null means "no native
       // row yet", so the loop falls through to the plain upsert.
       findUnique: async () => null,
+      // Legacy-composite-id self-heal (item 1 — FB id normalization): a
+      // rename claim on the pre-existing composite-form row, if any.
+      // Default resolves as "no legacy row found" (count: 0).
+      updateMany: (...args: unknown[]) => mockPlatformPostUpdateMany(...args),
     },
     // loadCampaignPaySnapshot (audit P0-1) — no campaign in these fixtures.
     connectedAccount: {
@@ -169,7 +174,10 @@ describe("POST_FOR_ME provider — Facebook", () => {
   describe("buildAuthRedirectUrl — platform slug", () => {
     it('sends platform: "facebook" to PFM /v1/social-accounts/auth-url', async () => {
       mockAxiosPost.mockResolvedValueOnce({
-        data: { url: "https://app.postforme.dev/auth/xyz", platform: "facebook" },
+        data: {
+          url: "https://app.postforme.dev/auth/xyz",
+          platform: "facebook",
+        },
       });
       const { postForMeProvider } = await import("../post-for-me");
 
@@ -185,7 +193,11 @@ describe("POST_FOR_ME provider — Facebook", () => {
       expect(endpoint).toBe(
         "https://api.postforme.dev/v1/social-accounts/auth-url",
       );
-      const b = body as { platform: string; external_id: string; permissions: string[] };
+      const b = body as {
+        platform: string;
+        external_id: string;
+        permissions: string[];
+      };
       // EXACT slug — must match PFM's CreateSocialAccountDto.platform enum.
       expect(b.platform).toBe("facebook");
       expect(b.external_id).toBe("user-001");
@@ -200,7 +212,11 @@ describe("POST_FOR_ME provider — Facebook", () => {
       mockAxiosGet.mockResolvedValueOnce({
         data: {
           data: [
-            { post_id: "sp_fb_1", success: true, platform_data: { id: "fb_vid_1" } },
+            {
+              post_id: "sp_fb_1",
+              success: true,
+              platform_data: { id: "fb_vid_1" },
+            },
           ],
         },
       });
@@ -226,7 +242,11 @@ describe("POST_FOR_ME provider — Facebook", () => {
       mockAxiosGet.mockResolvedValueOnce({
         data: {
           data: [
-            { post_id: "sp_fb_2", success: true, platform_data: { id: "fb_2" } },
+            {
+              post_id: "sp_fb_2",
+              success: true,
+              platform_data: { id: "fb_2" },
+            },
           ],
         },
       });
@@ -250,7 +270,11 @@ describe("POST_FOR_ME provider — Facebook", () => {
       mockAxiosGet.mockResolvedValueOnce({
         data: {
           data: [
-            { post_id: "sp_body", success: true, platform_data: { id: "fb_body" } },
+            {
+              post_id: "sp_body",
+              success: true,
+              platform_data: { id: "fb_body" },
+            },
           ],
         },
       });
@@ -279,7 +303,11 @@ describe("POST_FOR_ME provider — Facebook", () => {
       mockAxiosGet.mockResolvedValueOnce({
         data: {
           data: [
-            { post_id: "sp_stable", success: true, platform_data: { id: "fb_stable" } },
+            {
+              post_id: "sp_stable",
+              success: true,
+              platform_data: { id: "fb_stable" },
+            },
           ],
         },
       });
@@ -359,7 +387,10 @@ describe("POST_FOR_ME provider — Facebook", () => {
               posted_at: "2026-06-01T10:00:00Z",
               caption: "my fb reel",
               media: [
-                { url: "https://cdn/v.mp4", thumbnail_url: "https://cdn/t.jpg" },
+                {
+                  url: "https://cdn/v.mp4",
+                  thumbnail_url: "https://cdn/t.jpg",
+                },
               ],
               metrics: {
                 video_views: 12345,
@@ -501,6 +532,120 @@ describe("POST_FOR_ME provider — Facebook", () => {
       expect(upsert.create.viewCount).toBe(0);
       expect(upsert.create.likeCount).toBe(0);
       expect(upsert.create.savedCount).toBe(0);
+    });
+  });
+
+  describe("syncPosts — Facebook PlatformPost id normalization (item 1)", () => {
+    it("normalizes a composite <pageId>_<postId> feed id to the bare canonical id on write", async () => {
+      mockAxiosGet.mockResolvedValueOnce({
+        data: {
+          data: [
+            {
+              platform: "facebook",
+              // fb-page-123 (the mock account's platformUserId) + native id.
+              platform_post_id: "fb-page-123_fb_native_1",
+              posted_at: "2026-06-01T10:00:00Z",
+              caption: "composite-id post",
+              media: [],
+              metrics: {},
+            },
+          ],
+          meta: { cursor: null, has_more: false },
+        },
+      });
+      mockPlatformPostUpdateMany.mockResolvedValue({ count: 0 });
+      mockPlatformPostUpsert.mockResolvedValue({});
+      const { postForMeProvider } = await import("../post-for-me");
+
+      const result = await postForMeProvider.syncPosts(makeAccount());
+
+      expect(result).toEqual({ synced: 1, errors: 0 });
+      const upsert = mockPlatformPostUpsert.mock.calls[0][0] as {
+        where: {
+          connectedAccountId_platformPostId: { platformPostId: string };
+        };
+        create: { platformPostId: string };
+      };
+      // Canonical (bare) id everywhere — never the composite feed value.
+      expect(upsert.create.platformPostId).toBe("fb_native_1");
+      expect(
+        upsert.where.connectedAccountId_platformPostId.platformPostId,
+      ).toBe("fb_native_1");
+    });
+
+    it("leaves an already-bare feed id unchanged on write", async () => {
+      mockAxiosGet.mockResolvedValueOnce({
+        data: {
+          data: [
+            {
+              platform: "facebook",
+              platform_post_id: "fb_bare_native",
+              posted_at: "2026-06-01T10:00:00Z",
+              caption: "bare-id post",
+              media: [],
+              metrics: {},
+            },
+          ],
+          meta: { cursor: null, has_more: false },
+        },
+      });
+      mockPlatformPostUpdateMany.mockResolvedValue({ count: 0 });
+      mockPlatformPostUpsert.mockResolvedValue({});
+      const { postForMeProvider } = await import("../post-for-me");
+
+      await postForMeProvider.syncPosts(makeAccount());
+
+      const upsert = mockPlatformPostUpsert.mock.calls[0][0] as {
+        create: { platformPostId: string };
+      };
+      expect(upsert.create.platformPostId).toBe("fb_bare_native");
+    });
+
+    it("finds and heals a pre-existing legacy composite-form row instead of duplicating it", async () => {
+      mockAxiosGet.mockResolvedValueOnce({
+        data: {
+          data: [
+            {
+              platform: "facebook",
+              platform_post_id: "fb-page-123_fb_legacy_row",
+              posted_at: "2026-06-01T10:00:00Z",
+              caption: "legacy row healed",
+              media: [],
+              metrics: {},
+            },
+          ],
+          meta: { cursor: null, has_more: false },
+        },
+      });
+      // A row already exists under the legacy composite id (written before
+      // normalization landed) — the claim renames it to the canonical id.
+      mockPlatformPostUpdateMany.mockResolvedValue({ count: 1 });
+      mockPlatformPostUpsert.mockResolvedValue({});
+      const { postForMeProvider } = await import("../post-for-me");
+
+      const result = await postForMeProvider.syncPosts(makeAccount());
+
+      expect(result).toEqual({ synced: 1, errors: 0 });
+      // The rename claim targeted the LEGACY composite id and renamed it to
+      // the canonical bare id — this is what makes a pre-existing row
+      // "found" by the matcher rather than duplicated.
+      expect(mockPlatformPostUpdateMany).toHaveBeenCalledWith({
+        where: {
+          connectedAccountId: "acc-fb-1",
+          platformPostId: "fb-page-123_fb_legacy_row",
+        },
+        data: { platformPostId: "fb_legacy_row" },
+      });
+      // The subsequent upsert (which UPDATEs the now-renamed row rather than
+      // creating a second one) targets the canonical id too.
+      const upsert = mockPlatformPostUpsert.mock.calls[0][0] as {
+        where: {
+          connectedAccountId_platformPostId: { platformPostId: string };
+        };
+      };
+      expect(
+        upsert.where.connectedAccountId_platformPostId.platformPostId,
+      ).toBe("fb_legacy_row");
     });
   });
 });

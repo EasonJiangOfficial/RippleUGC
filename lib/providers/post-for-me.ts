@@ -59,6 +59,10 @@ import { pfmRequest } from "./pfm-request";
 import { isRetryablePfmError, isPfm429 } from "./pfm-backoff";
 import { PfmPublishPendingError } from "./pfm-errors";
 import {
+  legacyFacebookPlatformPostId,
+  normalizeFacebookPlatformPostId,
+} from "./normalize-facebook-post-id";
+import {
   buildBatchPublishBody,
   demuxBatchResults,
   type BatchPublishTarget,
@@ -117,10 +121,10 @@ function mapTikTokPrivacy(
 // ─── PFM response shapes (per OpenAPI spec) ──────────────────────────────────
 
 interface PfmSocialAccount {
-  id: string;                       // sa_* / spc_*
+  id: string; // sa_* / spc_*
   platform: string;
   username?: string | null;
-  user_id?: string | null;          // platform's user ID (IG/TT)
+  user_id?: string | null; // platform's user ID (IG/TT)
   profile_photo_url?: string | null;
   external_id?: string | null;
   status?: "connected" | "disconnected";
@@ -301,7 +305,10 @@ export type PostForMePublishStatus =
 // for existing importers (worker, retry-publish).
 export { PfmPublishPendingError };
 
-function buildExternalId(account: ConnectedAccount, options: PublishOptions): string {
+function buildExternalId(
+  account: ConnectedAccount,
+  options: PublishOptions,
+): string {
   return options.idempotencyKey
     ? `post-target-${options.idempotencyKey}`
     : `account-${account.id}`;
@@ -378,10 +385,9 @@ export const postForMeProvider: PostingProvider = {
         const data = err.response?.data;
         const detail =
           typeof data === "string" ? data : JSON.stringify(data ?? {});
-        console.error(
-          `[POST_FOR_ME auth-url] HTTP ${status}: ${detail}`,
-          { sentBody: body },
-        );
+        console.error(`[POST_FOR_ME auth-url] HTTP ${status}: ${detail}`, {
+          sentBody: body,
+        });
         throw new Error(`POST_FOR_ME auth-url ${status}: ${detail}`);
       }
       throw err;
@@ -591,10 +597,54 @@ export const postForMeProvider: PostingProvider = {
 
     for (const item of feed) {
       try {
-        const platformPostId = item.platform_post_id;
-        if (!platformPostId) {
+        const rawPlatformPostId = item.platform_post_id;
+        if (!rawPlatformPostId) {
           errors++;
           continue;
+        }
+        // Facebook: PFM's feed sometimes passes through Graph API's native
+        // composite `<pageId>_<postId>` Page-post id instead of the bare
+        // Reel/video id we publish with (see normalize-facebook-post-id.ts).
+        // Canonicalize here so every FB row lands on the same shape.
+        const platformPostId =
+          account.platform === "FACEBOOK"
+            ? normalizeFacebookPlatformPostId(
+                rawPlatformPostId,
+                account.platformUserId,
+              )
+            : rawPlatformPostId;
+        // Self-heal a pre-existing row written in the legacy composite
+        // shape (no data migration): if one exists under the composite id
+        // for this account, rename it to the canonical id so this sync
+        // updates it instead of creating a duplicate row for the same post.
+        if (account.platform === "FACEBOOK") {
+          const legacyId = legacyFacebookPlatformPostId(
+            platformPostId,
+            account.platformUserId,
+          );
+          if (legacyId && legacyId !== platformPostId) {
+            try {
+              await prisma.platformPost.updateMany({
+                where: {
+                  connectedAccountId: account.id,
+                  platformPostId: legacyId,
+                },
+                data: { platformPostId },
+              });
+            } catch (err) {
+              // P2002 = a canonical-id row already exists (this or another
+              // concurrent sync already renamed/created it) — fine, fall
+              // through to the upsert below, which updates it.
+              if (
+                !(
+                  err instanceof Prisma.PrismaClientKnownRequestError &&
+                  err.code === "P2002"
+                )
+              ) {
+                throw err;
+              }
+            }
+          }
         }
         const postedAt = item.posted_at ? new Date(item.posted_at) : new Date();
         const metrics = normalizeMetrics(item, account.platform);
@@ -611,7 +661,7 @@ export const postForMeProvider: PostingProvider = {
           account.platform === "YOUTUBE"
             ? mediaPrimary?.thumbnail_url?.trim() ||
               `https://i.ytimg.com/vi/${encodeURIComponent(platformPostId)}/hqdefault.jpg`
-            : mediaPrimary?.thumbnail_url ?? mediaPrimary?.url ?? null;
+            : (mediaPrimary?.thumbnail_url ?? mediaPrimary?.url ?? null);
         // PFM's canonical post URL (PlatformPostDto.platform_url). Trimmed +
         // coalesced so a blank string never overwrites a stored permalink.
         const permalinkUrl = item.platform_url?.trim() || null;
@@ -918,7 +968,9 @@ async function pollPostForMePublish(socialPostId: string): Promise<string> {
     if (!result) continue; // not yet recorded — keep polling
 
     if (result.success === false || result.error) {
-      throw new Error(`POST_FOR_ME publish failed: ${pfmFailureDetail(result)}`);
+      throw new Error(
+        `POST_FOR_ME publish failed: ${pfmFailureDetail(result)}`,
+      );
     }
 
     const platformPostId = result.platform_data?.id;
@@ -930,7 +982,9 @@ async function pollPostForMePublish(socialPostId: string): Promise<string> {
   // One final check before giving up: a failure reason may have landed just
   // before the deadline. Surface it instead of a bare "timeout" so the cause
   // (often a corrupt/rejected video) isn't lost.
-  const last = await fetchPostForMePublishResult(socialPostId).catch(() => null);
+  const last = await fetchPostForMePublishResult(socialPostId).catch(
+    () => null,
+  );
   const lastInfo = last?.error
     ? `; last status: ${pfmFailureDetail(last)}`
     : last?.success === false
