@@ -4,10 +4,12 @@
  *
  * All I/O is injected (scraper, transcriber, DB writers) so the suite runs with
  * zero network / DB traffic. The decision matrix is the load-bearing logic:
- * every terminal branch (dead / still-unfetchable / no-speech) must mark
- * unEnrichable EXACTLY once; every transient branch must leave the row alone;
- * and — the mutation-smoke property — a NON-media-fetch failure must NEVER
- * trigger a re-scrape.
+ * NO branch writes `unEnrichable` mid-flow — every POSITIVELY-permanent outcome
+ * (dead / no-speech) emits `markedUnEnrichable:false` and DEFERS its dead-letter
+ * to the caller's post-settle write, and every AMBIGUOUS/transient outcome
+ * (still-unfetchable / scrape- or ASR-transient) is left retryable; and — the
+ * mutation-smoke property — a NON-media-fetch failure must NEVER trigger a
+ * re-scrape.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
@@ -180,7 +182,7 @@ describe("recoverAndRetryTranscript — full orchestration", () => {
     expect(d.transcribe).toHaveBeenCalledTimes(1);
   });
 
-  it("still-unfetchable: fresh URL but retry STILL 403 → marked unEnrichable, not looped", async () => {
+  it("still-unfetchable: fresh URL but retry STILL 403 → left RETRYABLE, NOT dead-lettered (ambiguous)", async () => {
     const d = deps({
       scrapeInstagramPost: vi.fn().mockResolvedValue({ mediaUrl: "https://fresh/v.mp4" }),
       transcribe: vi.fn().mockResolvedValue(unfetchable),
@@ -189,8 +191,17 @@ describe("recoverAndRetryTranscript — full orchestration", () => {
 
     expect(res.decision).toBe("still-unfetchable");
     expect(res.transcript).toBeNull();
-    expect(res.markedUnEnrichable).toBe(true);
-    expect(d.markUnEnrichable).toHaveBeenCalledWith("row-1", RECOVERY_REASON.STILL_UNFETCHABLE);
+    // A fresh URL Groq still can't fetch is AMBIGUOUS (geo / private / a transient
+    // CDN 403 that slipped the exclusion filter), NOT proof the post is gone — so
+    // the row is left retryable and is NEVER marked unEnrichable (no mid-flow
+    // write, and the caller does not defer a mark either). Marking it here would
+    // both strand the row on a later transient enrichVideo throw AND permanently
+    // drop a still-live post.
+    expect(res.markedUnEnrichable).toBe(false);
+    expect(d.markUnEnrichable).not.toHaveBeenCalled();
+    // The fresh URL WAS persisted so a later retry is cheap.
+    expect(res.mediaUrl).toBe("https://fresh/v.mp4");
+    expect(d.persistMediaUrl).toHaveBeenCalledWith("row-1", "https://fresh/v.mp4");
     // Bounded: one scrape, one retry — never a second scrape/retry.
     expect(d.scrapeInstagramPost).toHaveBeenCalledTimes(1);
     expect(d.transcribe).toHaveBeenCalledTimes(1);
@@ -236,7 +247,7 @@ describe("recoverAndRetryTranscript — full orchestration", () => {
     expect(d.persistMediaUrl).toHaveBeenCalledWith("row-1", "https://fresh/v.mp4");
   });
 
-  it("dead: post CONFIRMED gone (permanent 404 throw) → marked unEnrichable, no persistMediaUrl", async () => {
+  it("dead: post CONFIRMED gone (permanent 404 throw) → DEFERS the mark (no mid-flow write), no persistMediaUrl", async () => {
     const d = deps({
       scrapeInstagramPost: vi.fn().mockRejectedValue(new Error("404 not found")),
       isPermanentScrapeError: () => true,
@@ -245,7 +256,15 @@ describe("recoverAndRetryTranscript — full orchestration", () => {
     const res = await recoverAndRetryTranscript(row(), d);
 
     expect(res.decision).toBe("dead");
-    expect(d.markUnEnrichable).toHaveBeenCalledWith("row-1", RECOVERY_REASON.DEAD);
+    // Positively-permanent, but the dead-letter is DEFERRED to post-settle
+    // (symmetric to no-speech): writing unEnrichable=true here would strand the
+    // row if a later enrichVideo step (persistScalars/persistEmbedding) threw
+    // transiently. The reason is carried on the decision so the CALLER writes it
+    // verbatim after a clean settle.
+    expect(res.markedUnEnrichable).toBe(false);
+    expect(res.reason).toBe(RECOVERY_REASON.DEAD);
+    expect(d.markUnEnrichable).not.toHaveBeenCalled();
+    // No re-scrape retry against a dead post; no fresh URL to persist.
     expect(d.persistMediaUrl).not.toHaveBeenCalled();
     expect(d.transcribe).not.toHaveBeenCalled();
   });

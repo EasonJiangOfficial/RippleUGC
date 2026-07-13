@@ -134,10 +134,17 @@ describe("enrichVideo + recovery (real detector chain)", () => {
     expect(vi.mocked(globalThis.fetch)).toHaveBeenCalledTimes(2);
   });
 
-  it("re-scrape CONFIRMS the post is gone (permanent 404 throw) → row marked unEnrichable, no transcript", async () => {
+  it("re-scrape CONFIRMS the post is gone (permanent 404 throw) → WORKER path defers the mark, settles via enrichedAt (no mid-flow unEnrichable strand)", async () => {
     mockGroqSequence([new Response("failed to retrieve media", { status: 403 })]);
     // A positively-permanent scrape failure (real isPermanentScrapeError sees
-    // "404"/"not found") is the ONLY thing that dead-letters through the real chain.
+    // "404"/"not found") → the `dead` decision. This is the WORKER shape:
+    // recoverAwareTranscribe is wired with NO deps (default prisma writer). The
+    // fix DEFERS the dead-letter — the recovery core no longer writes
+    // unEnrichable mid-flow. In the worker there is NO post-settle deferred mark,
+    // so the row is instead excluded by a clean settle stamping enrichedAt with a
+    // null transcript (the stored mediaUrl is still truthy, so enrichVideo's
+    // `!caption && !mediaUrl` early-return never fires). A transient downstream
+    // throw would then leave unEnrichable=false → retried, never stranded.
     vi.mocked(fetchInstagramPostViaRapidApi).mockRejectedValue(new Error("404 not found"));
 
     const p = persist();
@@ -146,12 +153,21 @@ describe("enrichVideo + recovery (real detector chain)", () => {
     });
 
     expect(res.hasTranscript).toBe(false);
-    // Marked unEnrichable so no loop re-attempts it.
-    expect(vi.mocked(prisma.publicCreatorVideo.update)).toHaveBeenCalledWith(
+    // The load-bearing anti-strand property: NO mid-flow unEnrichable=true flip in
+    // the worker path — that is exactly what stranded the row on a transient throw.
+    expect(vi.mocked(prisma.publicCreatorVideo.update)).not.toHaveBeenCalledWith(
       expect.objectContaining({
-        where: { id: "dead-1" },
         data: expect.objectContaining({ unEnrichable: true }),
       }),
+    );
+    // The row settles as "enriched, transcript-less": enrichedAt is stamped so the
+    // worker's `enrichedAt IS NULL` selector excludes it going forward.
+    expect(p.persistScalars).toHaveBeenCalledWith(
+      expect.objectContaining({ transcript: null, enrichedAt: expect.any(Date) }),
+    );
+    // No fresh mediaUrl was persisted (dead → no re-scrape retry).
+    expect(vi.mocked(prisma.publicCreatorVideo.update)).not.toHaveBeenCalledWith(
+      expect.objectContaining({ data: expect.objectContaining({ mediaUrl: expect.any(String) }) }),
     );
     // Only ONE ASR call (stored URL) — no retry against a dead post.
     expect(vi.mocked(globalThis.fetch)).toHaveBeenCalledTimes(1);
