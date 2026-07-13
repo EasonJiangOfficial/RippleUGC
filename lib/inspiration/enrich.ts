@@ -118,6 +118,13 @@ export interface EnrichableVideo {
    */
   platform?: string | null;
   platformVideoId?: string | null;
+  /**
+   * Direct link to the source post (shortcode-bearing). Consumed only by the
+   * re-scrape-on-stale-URL recovery override (`options.transcribe`) so it can
+   * re-resolve the CURRENT mediaUrl when the stored one has expired. Optional —
+   * callers that don't wire recovery never read it.
+   */
+  postUrl?: string | null;
 }
 
 export interface EnrichResult {
@@ -166,7 +173,18 @@ export interface EnrichPersist {
 export async function enrichVideo(
   video: EnrichableVideo,
   persist: EnrichPersist,
-  options: { skipTranscription?: boolean } = {},
+  options: {
+    skipTranscription?: boolean;
+    /**
+     * Override for the transcription step. When provided, it replaces the
+     * default `transcribeFromUrl(video.mediaUrl)` call — the popular-creator
+     * worker + transcript backfill pass `recoverAwareTranscribe` here so a
+     * stale/expired media URL is re-scraped and ASR retried once (see
+     * lib/inspiration/transcript-recovery.ts). Callers that omit it get the
+     * unchanged plain-transcription behaviour. Returns the transcript or null.
+     */
+    transcribe?: (video: EnrichableVideo) => Promise<string | null>;
+  } = {},
 ): Promise<EnrichResult> {
   // 0. Cross-table cached-transcript lookup — BEFORE any paid API call.
   //    The same (platform, platformVideoId) can land in multiple tables
@@ -254,7 +272,9 @@ export async function enrichVideo(
   //    guard — e.g., popular-creator videos > 180s).
   let transcript: string | null = video.transcript ?? null;
   if (!transcript && video.mediaUrl && !options.skipTranscription) {
-    transcript = await transcribeFromUrl(video.mediaUrl);
+    transcript = options.transcribe
+      ? await options.transcribe(video)
+      : await transcribeFromUrl(video.mediaUrl);
   }
 
   // 2. Hook.
