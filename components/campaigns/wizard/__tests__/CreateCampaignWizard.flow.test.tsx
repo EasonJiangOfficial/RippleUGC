@@ -117,9 +117,19 @@ function installFetch() {
       const method = init?.method ?? "GET";
       const body = init?.body ? JSON.parse(String(init.body)) : undefined;
       calls.push({ url, method, body });
+      if (url === "/api/campaigns/limit") {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({ used: 0, limit: null }),
+        } as Response;
+      }
       if (url === "/api/campaigns" && method === "POST") {
         store = { ...store, name: body.name, color: body.color };
         return { ok: true, status: 201, json: async () => ({ ...store }) } as Response;
+      }
+      if (url === "/api/campaigns/new1" && method === "GET") {
+        return { ok: true, status: 200, json: async () => ({ ...store }) } as Response;
       }
       if (url === "/api/campaigns/new1" && method === "PATCH") {
         store = { ...store, ...body };
@@ -134,14 +144,13 @@ describe("CreateCampaignWizard · driver flow", () => {
   beforeEach(() => {
     vi.restoreAllMocks();
     pushSpy.mockReset();
+    window.localStorage.clear();
     installFetch();
   });
 
   it("starts on Step 1 (create) and cannot advance without a created campaign", async () => {
     render(<CreateCampaignWizardPage />);
-    expect(
-      screen.getByRole("heading", { name: /create your campaign/i }),
-    ).toBeInTheDocument();
+    await screen.findByRole("heading", { name: /create your campaign/i });
     // No campaign was created, so no configuration step is rendered.
     expect(
       screen.queryByRole("heading", { name: /default hashtags/i }),
@@ -157,6 +166,7 @@ describe("CreateCampaignWizard · driver flow", () => {
     const user = userEvent.setup();
 
     // ── Step 1: create ────────────────────────────────────────────────
+    await screen.findByRole("heading", { name: /create your campaign/i });
     await user.type(screen.getByLabelText(/campaign name/i), "Study");
     await user.click(screen.getByRole("button", { name: /create campaign/i }));
 
@@ -219,12 +229,13 @@ describe("CreateCampaignWizard · driver flow", () => {
     expect((dailyPatches[0].body as { dailyVideos: number }).dailyVideos).toBe(3);
   });
 
-  it("exposes a Cancel exit that returns to /campaigns without creating anything", async () => {
+  it("Cancel before anything is created leaves straight to /campaigns (no confirm, no writes)", async () => {
     render(<CreateCampaignWizardPage />);
+    await screen.findByRole("heading", { name: /create your campaign/i });
     await userEvent.click(screen.getByRole("button", { name: /back to campaigns/i }));
     expect(pushSpy).toHaveBeenCalledWith("/campaigns");
-    expect(
-      calls.filter((c) => c.method === "POST"),
-    ).toHaveLength(0);
+    // No draft row exists yet, so there is nothing to keep/discard and no POST.
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(calls.filter((c) => c.method === "POST")).toHaveLength(0);
   });
 });

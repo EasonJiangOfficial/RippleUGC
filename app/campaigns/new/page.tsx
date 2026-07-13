@@ -15,10 +15,22 @@
  * never org-root) and each later step PATCHes it, exactly like onboarding. This
  * driver deliberately REUSES the onboarding leaf steps rather than forking that
  * funnel; only the shell, Step 1, and the review screen are create-specific.
+ *
+ * Abandonment handling (fix round 1):
+ *  - Resume: a localStorage draft (namespaced sibling of onboarding's) restores
+ *    an in-progress campaign after a refresh — re-fetched + ownership-checked,
+ *    cleared if the row is gone.
+ *  - Cancel is an explicit choice — Keep draft (resume later) vs Discard (delete
+ *    the Step-1 row so it stops counting against the plan cap).
+ *  - Cap pre-check: at the plan cap we show an upgrade screen instead of letting
+ *    the user fill a name into a guaranteed 403.
  */
 
-import React, { useCallback, useState } from "react";
+import React, { useCallback, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
+import { Spinner } from "@/components/ui/Spinner";
+import { GlassCard } from "@/components/ui/GlassCard";
+import { Button } from "@/components/ui/Button";
 import { CreateWizardShell } from "@/components/campaigns/wizard/CreateWizardChrome";
 import { StepBasics } from "@/components/campaigns/wizard/StepBasics";
 import { StepReview } from "@/components/campaigns/wizard/StepReview";
@@ -30,7 +42,12 @@ import {
   parseWizardCampaign,
   type WizardCampaign,
 } from "@/components/onboarding/wizard-core";
-import { clampCreateStep } from "@/components/campaigns/wizard/create-wizard-core";
+import {
+  clampCreateStep,
+  readCreateDraft,
+  storeCreateDraft,
+  clearCreateDraft,
+} from "@/components/campaigns/wizard/create-wizard-core";
 
 /** Pull a human-readable message out of an API error payload. */
 function apiErrorMessage(data: unknown, fallback: string): string {
@@ -45,21 +62,78 @@ function apiErrorMessage(data: unknown, fallback: string): string {
   return fallback;
 }
 
+type Phase = "loading" | "capped" | "ready";
+
 export default function CreateCampaignWizardPage() {
   const router = useRouter();
 
+  const [phase, setPhase] = useState<Phase>("loading");
   const [campaign, setCampaign] = useState<WizardCampaign | null>(null);
   const [step, setStep] = useState(1);
   const [finishing, setFinishing] = useState(false);
+  const [showExitConfirm, setShowExitConfirm] = useState(false);
+  const [discarding, setDiscarding] = useState(false);
 
-  const goToStep = useCallback((next: number) => {
-    setStep(clampCreateStep(next));
+  // Mount: resume a saved draft if one exists AND still belongs to the user;
+  // otherwise gate a fresh start behind the plan cap (same predicate the
+  // campaigns page uses to disable its "New Campaign" button).
+  useEffect(() => {
+    let cancelled = false;
+    void (async () => {
+      const draft = readCreateDraft();
+      if (draft) {
+        const resumed = await fetch(`/api/campaigns/${draft.campaignId}`)
+          .then((r) => (r.ok ? r.json() : null))
+          .catch(() => null);
+        if (cancelled) return;
+        const parsed = resumed ? parseWizardCampaign(resumed) : null;
+        // Resume only OWN, still-existing campaigns. A brand-linked or missing
+        // row (404 / archived / not owned) is not resumable here — clear it.
+        if (parsed && parsed.brandId === null) {
+          setCampaign(parsed);
+          setStep(clampCreateStep(draft.step));
+          setPhase("ready");
+          return;
+        }
+        clearCreateDraft();
+      }
+
+      // Fresh start → cap pre-check via /api/campaigns/limit ({ used, limit };
+      // limit null = unlimited). At the cap we render the upgrade screen.
+      const limit = await fetch("/api/campaigns/limit")
+        .then((r) => (r.ok ? r.json() : null))
+        .catch(() => null);
+      if (cancelled) return;
+      if (
+        limit &&
+        typeof limit.limit === "number" &&
+        typeof limit.used === "number" &&
+        limit.used >= limit.limit
+      ) {
+        setPhase("capped");
+        return;
+      }
+      setPhase("ready");
+    })();
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
-  // Step 1 → campaign created. Advance to the first configuration step.
+  const goToStep = useCallback(
+    (next: number) => {
+      const clamped = clampCreateStep(next);
+      setStep(clamped);
+      if (campaign) storeCreateDraft(campaign.id, clamped);
+    },
+    [campaign],
+  );
+
+  // Step 1 → campaign created. Persist the draft and advance to configuration.
   const handleCreated = useCallback((created: WizardCampaign) => {
     setCampaign(created);
     setStep(2);
+    storeCreateDraft(created.id, 2);
   }, []);
 
   // Shared PATCH for steps 2-4: saves onto the real campaign and merges the
@@ -76,8 +150,13 @@ export default function CreateCampaignWizardPage() {
         });
         const body: unknown = await res.json().catch(() => null);
         if (!res.ok) return apiErrorMessage(body, "Failed to save");
+        // A 2xx whose body we can't parse must NOT advance with stale local
+        // state — treat it as a step failure so the user retries.
         const updated = parseWizardCampaign(body);
-        setCampaign((prev) => updated ?? prev);
+        if (!updated) {
+          return "Saved, but the response was unexpected — please try again";
+        }
+        setCampaign(updated);
         return null;
       } catch {
         return "Failed to save — check your connection and try again";
@@ -89,58 +168,185 @@ export default function CreateCampaignWizardPage() {
   const handleFinish = useCallback(() => {
     if (finishing || !campaign) return;
     setFinishing(true);
+    clearCreateDraft();
     router.push(`/campaigns/${campaign.id}`);
   }, [finishing, campaign, router]);
 
-  const exit = useCallback(() => {
+  // Cancel is an explicit choice ONLY once a draft row exists; before Step 1
+  // creates anything there is nothing to keep or discard, so just leave.
+  const requestExit = useCallback(() => {
+    if (!campaign) {
+      router.push("/campaigns");
+      return;
+    }
+    setShowExitConfirm(true);
+  }, [campaign, router]);
+
+  // Keep draft: the localStorage marker + the DB row both persist, so
+  // /campaigns/new resumes them next time. Just leave.
+  const handleKeepDraft = useCallback(() => {
     router.push("/campaigns");
   }, [router]);
 
+  // Discard: delete the Step-1 row so it stops counting against the plan cap,
+  // clear the draft marker, then leave. DELETE detaches (not deletes) any
+  // connected accounts (lib/campaign-delete dissolveCampaign) and refuses only
+  // brand / active-post campaigns — neither applies to a fresh own draft.
+  const handleDiscardDraft = useCallback(async () => {
+    if (discarding) return;
+    setDiscarding(true);
+    if (campaign) {
+      await fetch(`/api/campaigns/${campaign.id}`, { method: "DELETE" }).catch(
+        () => {},
+      );
+    }
+    clearCreateDraft();
+    router.push("/campaigns");
+  }, [discarding, campaign, router]);
+
+  if (phase === "loading") {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-gray-50 dark:bg-[var(--background)]">
+        <div className="text-center">
+          <Spinner size="lg" />
+          <p className="mt-4 text-themed-muted text-sm animate-pulse">
+            Setting things up…
+          </p>
+        </div>
+      </div>
+    );
+  }
+
+  if (phase === "capped") {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-gray-50 dark:bg-[var(--background)] px-4">
+        <GlassCard className="w-full max-w-md p-8 text-center space-y-4">
+          <h1 className="text-xl font-bold text-themed">Campaign limit reached</h1>
+          <p className="text-sm text-themed-muted">
+            You&apos;ve used every campaign your current plan allows. Upgrade to
+            add more, or archive a campaign you no longer need.
+          </p>
+          <div className="flex gap-3 pt-2">
+            <Button
+              variant="ghost"
+              className="flex-1"
+              onClick={() => router.push("/campaigns")}
+            >
+              Back to campaigns
+            </Button>
+            <Button
+              variant="primary"
+              className="flex-1"
+              onClick={() => router.push("/pricing")}
+            >
+              Upgrade plan
+            </Button>
+          </div>
+        </GlassCard>
+      </div>
+    );
+  }
+
   return (
-    <CreateWizardShell step={step} onExit={exit}>
-      {step === 1 && <StepBasics onCreated={handleCreated} />}
-      {step === 2 && campaign && (
-        <StepHashtags
-          campaign={campaign}
-          onSave={saveCampaign}
-          onNext={() => goToStep(3)}
-        />
+    <>
+      <CreateWizardShell step={step} onExit={requestExit}>
+        {step === 1 && <StepBasics onCreated={handleCreated} />}
+        {step === 2 && campaign && (
+          <StepHashtags
+            campaign={campaign}
+            onSave={saveCampaign}
+            onNext={() => goToStep(3)}
+          />
+        )}
+        {step === 3 && campaign && (
+          <StepDailyLimit
+            campaign={campaign}
+            onSave={saveCampaign}
+            onNext={() => goToStep(4)}
+            onBack={() => goToStep(2)}
+          />
+        )}
+        {step === 4 && campaign && (
+          <StepPay
+            campaign={campaign}
+            onSave={saveCampaign}
+            onNext={() => goToStep(5)}
+            onBack={() => goToStep(3)}
+          />
+        )}
+        {step === 5 && campaign && (
+          <StepAccounts
+            campaign={campaign}
+            onNext={() => goToStep(6)}
+            onBack={() => goToStep(4)}
+          />
+        )}
+        {step === 6 && campaign && (
+          <StepReview
+            campaign={campaign}
+            onFinish={handleFinish}
+            onBack={() => goToStep(5)}
+            finishing={finishing}
+          />
+        )}
+        {step > 1 && !campaign && (
+          // Defensive: a step past 1 with no campaign can't render — restart.
+          <StepBasics onCreated={handleCreated} />
+        )}
+      </CreateWizardShell>
+
+      {showExitConfirm && campaign && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70 backdrop-blur-sm"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Leave campaign setup"
+          onClick={(e) => {
+            if (e.target === e.currentTarget && !discarding) {
+              setShowExitConfirm(false);
+            }
+          }}
+        >
+          <GlassCard className="w-full max-w-sm p-7 space-y-4">
+            <div className="text-center space-y-2">
+              <h2 className="text-lg font-bold text-themed">
+                Leave campaign setup?
+              </h2>
+              <p className="text-sm text-themed-muted">
+                Your progress on{" "}
+                <span className="font-semibold text-themed">
+                  &ldquo;{campaign.name}&rdquo;
+                </span>{" "}
+                is saved. Keep it to finish later, or discard it to remove the
+                campaign and free the slot.
+              </p>
+            </div>
+            <div className="flex flex-col gap-2 pt-1">
+              <Button
+                variant="primary"
+                onClick={handleKeepDraft}
+                disabled={discarding}
+              >
+                Keep draft
+              </Button>
+              <Button
+                variant="danger"
+                onClick={() => void handleDiscardDraft()}
+                isLoading={discarding}
+              >
+                Discard draft
+              </Button>
+              <Button
+                variant="ghost"
+                onClick={() => setShowExitConfirm(false)}
+                disabled={discarding}
+              >
+                Keep editing
+              </Button>
+            </div>
+          </GlassCard>
+        </div>
       )}
-      {step === 3 && campaign && (
-        <StepDailyLimit
-          campaign={campaign}
-          onSave={saveCampaign}
-          onNext={() => goToStep(4)}
-          onBack={() => goToStep(2)}
-        />
-      )}
-      {step === 4 && campaign && (
-        <StepPay
-          campaign={campaign}
-          onSave={saveCampaign}
-          onNext={() => goToStep(5)}
-          onBack={() => goToStep(3)}
-        />
-      )}
-      {step === 5 && campaign && (
-        <StepAccounts
-          campaign={campaign}
-          onNext={() => goToStep(6)}
-          onBack={() => goToStep(4)}
-        />
-      )}
-      {step === 6 && campaign && (
-        <StepReview
-          campaign={campaign}
-          onFinish={handleFinish}
-          onBack={() => goToStep(5)}
-          finishing={finishing}
-        />
-      )}
-      {step > 1 && !campaign && (
-        // Defensive: a step past 1 with no campaign can't render — restart.
-        <StepBasics onCreated={handleCreated} />
-      )}
-    </CreateWizardShell>
+    </>
   );
 }

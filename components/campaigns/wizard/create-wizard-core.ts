@@ -109,3 +109,59 @@ export function dailyVideosLabel(
     ? "1 video / day"
     : `${campaign.dailyVideos} videos / day`;
 }
+
+// ─── Draft resume (localStorage) ────────────────────────────────────────────
+
+/**
+ * A NAMESPACED SIBLING of onboarding's storeStep/readStoredStep. It reuses the
+ * exact same technique but under its OWN key so the two wizards never collide
+ * in localStorage — onboarding keeps "ripple-onboarding-progress" untouched.
+ * No new DB columns: a draft = the created campaign's id + the furthest step.
+ */
+const CREATE_DRAFT_KEY = "ripple-create-campaign-progress";
+
+export interface CreateDraft {
+  readonly campaignId: string;
+  readonly step: number;
+}
+
+function isBrowser(): boolean {
+  return typeof window !== "undefined";
+}
+
+/** Read the stored create-wizard draft (id + clamped step); null when absent. */
+export function readCreateDraft(): CreateDraft | null {
+  if (!isBrowser()) return null;
+  try {
+    const raw = window.localStorage.getItem(CREATE_DRAFT_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<CreateDraft>;
+    if (typeof parsed.campaignId !== "string" || typeof parsed.step !== "number") {
+      return null;
+    }
+    return { campaignId: parsed.campaignId, step: clampCreateStep(parsed.step) };
+  } catch {
+    return null;
+  }
+}
+
+/** Persist the furthest step reached for the draft campaign. */
+export function storeCreateDraft(campaignId: string, step: number): void {
+  if (!isBrowser()) return;
+  try {
+    const next: CreateDraft = { campaignId, step: clampCreateStep(step) };
+    window.localStorage.setItem(CREATE_DRAFT_KEY, JSON.stringify(next));
+  } catch {
+    // Storage unavailable (private mode) — resume silently falls back to fresh.
+  }
+}
+
+/** Clear the stored draft (on finish or discard). */
+export function clearCreateDraft(): void {
+  if (!isBrowser()) return;
+  try {
+    window.localStorage.removeItem(CREATE_DRAFT_KEY);
+  } catch {
+    // noop
+  }
+}
