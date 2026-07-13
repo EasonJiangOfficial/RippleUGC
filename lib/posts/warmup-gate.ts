@@ -7,18 +7,22 @@
  * NOTE (2026-07-12): the automated warmup BOT was removed (owner decision: VAs
  * do warmups, not a bot). The publish worker no longer enqueues warmup sessions
  * at publish time, so `shouldEnqueueWarmupAtPublish` was deleted. The helpers
- * below (`isWarmupEligibleAccount`, `shouldScheduleWarmupAtCreation`,
- * `showCancelWarmupButton`) are retained for the creation route + planner UI,
- * which still read/write `ScheduledPost.warmupScheduled`; that column is now
- * inert data pending a schema-drop follow-up. `isBrandSponsoredCampaign` below
- * is unrelated to warmup and stays as a general helper.
+ * below (`isWarmupEligibleAccount`, `shouldScheduleWarmupAtCreation`) are
+ * retained for the creation route, which still reads/writes
+ * `ScheduledPost.warmupScheduled`; that column is now inert data pending a
+ * schema-drop follow-up. `isBrandSponsoredCampaign` below is unrelated to
+ * warmup and stays as a general helper.
+ *
+ * Tier B cleanup (this commit) removed `showCancelWarmupButton` and the
+ * `POST /api/posts/[id]/cancel-warmup` route it gated — the planner's "Cancel
+ * warmup" button had already been hidden (its only call site was commented
+ * out) with no live path back to either.
  *
  * Historical creation-path flow (still live, now bot-free):
  *   1. Creation route (POST /api/posts) records the per-post decision in
  *      `ScheduledPost.warmupScheduled` — true iff the user left warmup on
  *      (`runWarmup`) AND at least one selected account is warmup-eligible.
- *   2. Turning runWarmup off at creation, or clicking "Cancel warmup", clears
- *      `warmupScheduled`.
+ *   2. Turning runWarmup off at creation clears `warmupScheduled`.
  */
 
 import { WARMUP_FEATURE_ENABLED } from "@/lib/feature-flags";
@@ -82,32 +86,6 @@ export function shouldScheduleWarmupAtCreation(
 ): boolean {
   if (user && !isBotWarmupAllowed(user)) return false;
   return runWarmup && accounts.some(isWarmupEligibleAccount);
-}
-
-/**
- * Planner JSX gate: should the "Cancel warmup" button be shown?
- * Single source of truth for the button-visibility rule in
- * components/posts/PlannerSlideout.tsx.
- */
-export function showCancelWarmupButton({
-  warmupScheduled,
-  status,
-  scheduledAt,
-  warmupCancelled,
-  now = new Date(),
-}: {
-  warmupScheduled: boolean;
-  status: string;
-  scheduledAt: string | Date;
-  warmupCancelled: boolean;
-  now?: Date;
-}): boolean {
-  return (
-    warmupScheduled &&
-    status === "SCHEDULED" &&
-    new Date(scheduledAt) > now &&
-    !warmupCancelled
-  );
 }
 
 /**

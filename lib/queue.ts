@@ -49,6 +49,13 @@ export async function enqueueRetryTarget(
 }
 
 // ─── Engagement queue ─────────────────────────────────────────────────────────
+// The producer (POST /api/accounts/[id]/engagement) and consumer (the worker's
+// engagement-session Worker + the browser-bot engine) were deleted in the
+// Tier B warmup-strip cleanup (owner decision 2026-07-12: VAs do warmups, not
+// a bot). The Queue instance stays — `app/api/posts/[id]/route.ts` still does
+// a defensive `engagementQueue.getJob(...)` lookup when cancelling/rescheduling
+// a post, mirroring `cancelWarmupJobs` below (harmless no-op now that nothing
+// ever enqueues into this queue, but safe to call).
 
 export const engagementQueue = new Queue("engagement-session", {
   connection: getRedisConnection(),
@@ -58,13 +65,6 @@ export const engagementQueue = new Queue("engagement-session", {
     removeOnFail: { count: 500 },
   },
 });
-
-export interface EngagementJobData {
-  sessionId: string;
-  connectedAccountId: string;
-  platform: "INSTAGRAM" | "TIKTOK";
-  username: string;
-}
 
 // ─── Video matching queue ───────────────────────────────────────────────────
 

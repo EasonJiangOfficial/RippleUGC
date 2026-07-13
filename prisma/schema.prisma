@@ -894,6 +894,15 @@ model ScheduledPost {
   // video finally arrives. Default false; only ULTRA script rows set it. See
   // .claude/plan/ultra-workflow-v2.md §2.2.
   isLate          Boolean   @default(false)
+  // Ultra viral-script P1 (3.1/3.3 provenance): when the script-drop engine
+  // picked this row's reference video FROM the niche-matched viral pool AND
+  // that video's enriched `format` label matched a currently-published
+  // TrendingFormat for the campaign's niche, this stamps that format's id —
+  // the "why this works" context P3 will surface on the planner row. Null on
+  // every tier-1/tier-2 pick and on all pre-existing rows. Loose by design,
+  // same as `referenceVideoId` above (no FK): TrendingFormat rows can be
+  // unpublished/deleted by an admin without cascading into a creator's post.
+  trendingFormatId String?
   // Inc 9 (slot-index scoping): discriminator for the PARTIAL slot-unique index
   // ScheduledPost_campaignId_scheduledAt_vaGrid_active_key on (campaignId,
   // scheduledAt). ONLY VA-grid-managed rows (ULTRA creator into a brand campaign,
@@ -951,6 +960,9 @@ model ScheduledPost {
   @@index([status, scheduledAt])
   @@index([creativePhase])
   @@index([referenceVideoType, referenceVideoId])
+  // Ultra viral-script P1 provenance lookup (future per-format pick counters,
+  // P4 observability) — sparse (mostly null), cheap to maintain.
+  @@index([trendingFormatId])
   // Hottest read path for the DnD planner — render order per phase
   // section is `ORDER BY sortOrder DESC`. See migration
   // 20260524_scheduled_post_sort_order.

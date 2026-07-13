@@ -4,10 +4,14 @@
  * The warmup product is sold as a SEPARATE Stripe subscription (its own price,
  * STRIPE_WARMUP_PRICE_ID) on the org's existing Stripe customer. `WarmupEntitlement`
  * is the org-scoped gate the rest of the app reads:
- *   - the daily HUMAN warmup queue generates only for ACTIVE orgs, and
- *   - the shelved warmup BOT runs only for an org that is BOTH active AND has
- *     opted in (`botRunEnabled`) AND under the global WARMUP_FEATURE_ENABLED
- *     kill-switch (so it stays OFF by default — three independent gates).
+ *   - the daily HUMAN warmup queue generates only for ACTIVE orgs.
+ *   - `botRunEnabled` was the leader opt-in for the automated warmup BOT.
+ *     The bot itself was deleted in the Tier B cleanup (owner decision
+ *     2026-07-12: VAs do warmups, not a bot) — `botRunEnabled` and its
+ *     read-side gate (formerly `warmupBotEnabledForOrg`, removed here) are
+ *     now inert data, kept only because the column stays pending a schema
+ *     follow-up. `setBotRunEnabled` below stays LIVE because the leader-facing
+ *     toggle route still writes it.
  *
  * MONEY-SAFETY: `active` (and the Stripe id/price/period columns) are written
  * EXCLUSIVELY here, from the Stripe webhook. There is deliberately NO exported
@@ -16,12 +20,11 @@
  * leader can never grant themselves warmup without the paid sub, and a VA can
  * never grant it at all.
  *
- * Server-only (imports prisma + feature flags).
+ * Server-only (imports prisma).
  */
 import { prisma } from "@/lib/prisma";
 import { recordAlert } from "@/lib/alerts/record";
 import { ALERT_SOURCES, ALERT_CODES } from "@/lib/alerts/registry";
-import { WARMUP_FEATURE_ENABLED } from "@/lib/feature-flags";
 
 /** Fields the webhook stamps when a warmup subscription becomes/stays active. */
 export interface WarmupEntitlementActivation {
@@ -75,23 +78,6 @@ export async function isWarmupEntitled(brandId: string): Promise<boolean> {
     select: { active: true },
   });
   return row?.active === true;
-}
-
-/**
- * Should the automated warmup BOT run for this org right now? THREE independent
- * gates, all required (so the bot is OFF by default):
- *   1. the org has an ACTIVE paid warmup entitlement,
- *   2. the leader has explicitly opted in (`botRunEnabled`), and
- *   3. the global WARMUP_FEATURE_ENABLED kill-switch is on.
- * FAIL-CLOSED on any missing piece.
- */
-export async function warmupBotEnabledForOrg(brandId: string): Promise<boolean> {
-  if (!WARMUP_FEATURE_ENABLED) return false;
-  const row = await prisma.warmupEntitlement.findUnique({
-    where: { brandId },
-    select: { active: true, botRunEnabled: true },
-  });
-  return row?.active === true && row?.botRunEnabled === true;
 }
 
 /**
