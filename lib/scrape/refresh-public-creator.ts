@@ -20,6 +20,7 @@ import { mirrorThumbnails } from "@/lib/inspiration/thumbnail-mirror";
 import { popularCreatorEnrichQueue } from "@/lib/queue";
 import { upsertEnrichmentBatch } from "@/lib/inspiration/enrichment-batch-run";
 import { utcDateKey } from "@/lib/date-utc";
+import { tryPfmPreferredRefresh } from "./pfm-preferred";
 
 interface RefreshResult {
   creatorId: string;
@@ -27,6 +28,8 @@ interface RefreshResult {
   platform: string;
   videosFound: number;
   error?: string;
+  /** PR-B observability — which source this refresh actually used. */
+  sourcedFrom?: "pfm" | "scrape";
 }
 
 /**
@@ -83,7 +86,36 @@ export async function refreshPublicCreator(
     );
     const incrementalSync: IncrementalSyncOptions = { knownPlatformPostIds };
 
-    if (creator.platform === "INSTAGRAM") {
+    // PFM-preferred branch (PR-B, owner directive: "if the account is
+    // connected with PostForMe it should just use that to refresh instead
+    // of scraping with RapidAPI"). Read-only against PlatformPost — never
+    // calls PFM directly and never touches a RapidAPI/tiktok-api23 budget
+    // counter. See lib/scrape/pfm-preferred.ts for the account-matching +
+    // id-reconciliation design. On success, `scrapedVideos` is populated
+    // exactly as a scrape result would be, so every downstream step below
+    // (thumbnail mirroring, upsert, enrichment enqueue) runs unchanged
+    // regardless of source.
+    let sourcedFrom: "pfm" | "scrape" = "scrape";
+    const pfmAttempt = await tryPfmPreferredRefresh(creator, knownPlatformPostIds);
+    if (pfmAttempt.usedPfm) {
+      scrapedVideos = pfmAttempt.videos;
+      sourcedFrom = "pfm";
+      console.log(
+        `[PublicCreator Refresh] ${creator.platform} @${creator.username}: ` +
+          `PFM-preferred path — sourced ${pfmAttempt.videos.length} video(s) from ` +
+          `PlatformPost (connectedAccount=${pfmAttempt.connectedAccountId})`,
+      );
+    } else {
+      console.log(
+        `[PublicCreator Refresh] ${creator.platform} @${creator.username}: ` +
+          `PFM path skipped (${pfmAttempt.reason}) — using scrape path`,
+      );
+    }
+
+    if (sourcedFrom === "pfm") {
+      // scrapedVideos already populated above — skip the scrape dispatch
+      // entirely (no RapidAPI/tiktok-api23 call, no budget-counter touch).
+    } else if (creator.platform === "INSTAGRAM") {
       if (!process.env.RAPIDAPI_KEY) {
         throw new Error(
           "Instagram Looter2 scraper is unavailable: RAPIDAPI_KEY is not configured.",
@@ -316,6 +348,7 @@ export async function refreshPublicCreator(
       username: creator.username,
       platform: creator.platform,
       videosFound: upsertCount,
+      sourcedFrom,
     };
   } catch (err: unknown) {
     const errMsg = err instanceof Error ? err.message : "Unknown error";
@@ -376,8 +409,14 @@ export async function refreshAllPublicCreators(
 
   const succeeded = results.filter((r) => !r.error).length;
   const failed = results.filter((r) => r.error).length;
+  // PR-B observability (item 4) — how many creators this run took the
+  // PFM-preferred path (free) vs the paid scrape path, mirroring the
+  // existing succeeded/failed logging idiom above.
+  const pfmSourced = results.filter((r) => r.sourcedFrom === "pfm").length;
+  const scrapeSourced = results.filter((r) => r.sourcedFrom === "scrape").length;
   console.log(
-    `[PublicCreator Bulk Refresh] Done: ${succeeded} succeeded, ${failed} failed`,
+    `[PublicCreator Bulk Refresh] Done: ${succeeded} succeeded, ${failed} failed ` +
+      `(source: ${pfmSourced} pfm, ${scrapeSourced} scrape)`,
   );
 
   return results;
