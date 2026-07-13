@@ -547,6 +547,11 @@ async function processCampaign(args: {
   }
 
   let created = 0;
+  // Ultra viral-script P3 (creator surface) — the FIRST successfully-created
+  // row's trendingFormatId this run, in slot order. Feeds the drop email's
+  // "today's format" line below; purely additive bookkeeping, no effect on
+  // which slots get created or what they contain.
+  let firstCreatedFormatId: string | null = null;
   const offsetBase = Date.now() % 1_000_000;
   for (let slot = 0; slot < picks.length; slot++) {
     // Per-slot isolation (W3): one slot's throw (a slot-unique collision, a
@@ -671,6 +676,11 @@ async function processCampaign(args: {
         throw linkErr;
       }
       created += 1;
+      // Ultra viral-script P3 — capture the FIRST created row's format for
+      // the drop email (see declaration above). Read-only bookkeeping.
+      if (firstCreatedFormatId === null && video.trendingFormatId) {
+        firstCreatedFormatId = video.trendingFormatId;
+      }
     } catch (err) {
       if (isSlotConflictError(err)) {
         // Benign race: the slot-unique index (campaignId, scheduledAt) caught an
@@ -720,10 +730,38 @@ async function processCampaign(args: {
 
   let emailed = false;
   if (created > 0 && args.userEmail) {
+    // Ultra viral-script P3 — resolve the first created row's format NAME
+    // for the email's "today's format" line. Independent of the P2
+    // hasOpenAIKey() gate above (trendingFormatId is stamped by P1
+    // regardless of whether the LLM ran) — reuses `formatMap` when the LLM
+    // step already fetched it, otherwise a single extra lookup. Best-effort:
+    // a failure here only omits the copy line, it never blocks the email.
+    let formatName: string | null = null;
+    if (firstCreatedFormatId) {
+      const cached = formatMap.get(firstCreatedFormatId);
+      if (cached) {
+        formatName = cached.name;
+      } else {
+        try {
+          const row = await prisma.trendingFormat.findUnique({
+            where: { id: firstCreatedFormatId },
+            select: { name: true },
+          });
+          formatName = row?.name ?? null;
+        } catch (err) {
+          console.warn(
+            `[ultra-script-drop] format-name lookup for the drop email failed for campaign ${campaign.id} — email will omit the format line:`,
+            err instanceof Error ? err.message : err,
+          );
+        }
+      }
+    }
+
     const { subject, html } = buildUltraScriptDropEmail({
       creatorName: args.userName,
       campaignName: campaign.name,
       scriptCount: created,
+      formatName,
     });
     await enqueueEmail({
       messageKey: ultraScriptDropMessageKey(userId, campaign.id, dayKey),

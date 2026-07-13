@@ -786,8 +786,22 @@ async function getHandler(_req: NextRequest, { params }: Params) {
     ? { ...post.video, sizeBytes: post.video.sizeBytes.toString() }
     : null;
 
+  // Ultra viral-script P3 (creator surface) — join TrendingFormat name +
+  // description when this row's script-drop pick matched a published format
+  // (P1 provenance, ScheduledPost.trendingFormatId). Single-row route, so
+  // this is one lookup at most — never a per-row loop. Null for every row
+  // with no trendingFormatId, and also for a stamped id whose TrendingFormat
+  // has since been deleted/unpublished.
+  const trendingFormat = post.trendingFormatId
+    ? await prisma.trendingFormat.findUnique({
+        where: { id: post.trendingFormatId },
+        select: { name: true, description: true },
+      })
+    : null;
+
   return NextResponse.json({
     ...post,
+    trendingFormat,
     // Surface the latest decision (who/when) as a single object; drop the raw
     // relation array from the payload (`undefined` is stripped by JSON).
     approvalRecords: undefined,
