@@ -11,11 +11,14 @@
  * every write to the SESSION user, so this card can only ever toggle the
  * viewer's own row.
  *
- * On toggle it POSTs/DELETEs /api/user/enable-creator, then calls
- * `useSession().update()` so the JWT `update` trigger (lib/auth.ts) re-reads
- * the flag immediately — the middleware creator-route wall lifts on the next
- * navigation instead of after the ~5-min role re-check. Optimistic with
- * rollback + toast on failure, mirroring CreatorAlertEmailCard.
+ * The session claim (`isCreatorEnabled`) is the single source of truth for the
+ * checkbox — there is NO optimistic local mirror. On toggle it persists via
+ * {@link toggleCreatorAccount} (POST/DELETE /api/user/enable-creator), then
+ * refreshes the session so the middleware creator-route wall lifts (or re-locks)
+ * on the next navigation instead of after the ~5-min role re-check. That refresh
+ * is retried once; if it still fails the DB flag is nonetheless persisted, so we
+ * report an accurate "may take a few minutes to activate" success rather than a
+ * misleading failure (round-2 NIT). Only a failed WRITE surfaces an error toast.
  */
 import { useState } from "react";
 import Link from "next/link";
@@ -24,6 +27,7 @@ import { GlassCard } from "@/components/ui/GlassCard";
 import { useToast } from "@/lib/toast-context";
 import { Clapperboard, ArrowRight } from "lucide-react";
 import { CREATOR_WORKSPACE_HOME } from "@/lib/team/workspace";
+import { toggleCreatorAccount } from "@/lib/creator/toggle-account";
 
 export function CreatorAccountCard() {
   const { data: session, update } = useSession();
@@ -42,27 +46,30 @@ export function CreatorAccountCard() {
 
   const handleToggle = async (next: boolean) => {
     setSaving(true);
-    try {
-      const res = await fetch("/api/user/enable-creator", {
-        method: next ? "POST" : "DELETE",
-      });
-      if (!res.ok) {
-        const data = await res.json().catch(() => ({}));
-        toast.error(data.error ?? "Failed to update creator account");
-        return;
-      }
-      // Refresh the JWT so the creator surfaces unlock (or re-lock) immediately.
-      await update();
+    const result = await toggleCreatorAccount(next, update);
+    setSaving(false);
+
+    if (!result.ok) {
+      // Only a failed WRITE is a real failure — nothing was persisted.
+      toast.error(result.error);
+      return;
+    }
+
+    if (result.sessionRefreshed) {
       toast.success(
         next
           ? "Creator account enabled — your creator dashboard is ready."
           : "Creator account disabled. Your creator data is untouched.",
       );
-    } catch (err) {
-      console.error("[CreatorAccountCard] Failed to update:", err);
-      toast.error("Failed to update creator account");
-    } finally {
-      setSaving(false);
+    } else {
+      // The write landed but the session refresh failed twice: the flag IS set;
+      // it just surfaces on the next periodic re-check. Accurate copy, not a
+      // misleading generic failure (round-2 NIT).
+      toast.success(
+        next
+          ? "Creator account enabled — access may take a few minutes to activate."
+          : "Creator account disabled — the change may take a few minutes to apply.",
+      );
     }
   };
 

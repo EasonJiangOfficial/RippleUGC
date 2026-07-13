@@ -123,6 +123,32 @@ export function sessionCanSwitchToCreator(
 }
 
 /**
+ * True when this session is a brand TEAM MEMBER seat (manager / editor / VA), as
+ * opposed to the org OWNER or a plain standalone creator.
+ *
+ * This is the eligibility rail for the staff-side "Enable creator account"
+ * affordance (WorkspaceSidebar): a team member with a verifiable BRAND-org
+ * membership qualifies. Both exclusions are load-bearing —
+ *   - the org OWNER (role "BRAND") opts in via the settings CreatorAccountCard,
+ *     NOT the staff sidebar (a delegated seat must never flip the owner's flag),
+ *   - a plain standalone creator has NO membership, so the affordance would be
+ *     meaningless (they are already a creator).
+ * A missing `orgType` claim grants nothing (fail closed; see module header) —
+ * the JWT refreshes on sign-in and the ~5-min role re-check.
+ *
+ * NOTE: this is opt-in ELIGIBILITY only, not access. Whether the flag actually
+ * unlocks anything is enforced by the middleware (the role=BRAND creator wall +
+ * the editor/VA confinement allowlist), never by this pure UI predicate.
+ */
+export function sessionIsBrandTeamMember(
+  user: WorkspaceSessionUser | undefined,
+): boolean {
+  if (!user) return false;
+  if (user.role === "BRAND") return false;
+  return hasBrandMembership(user.teamMemberships ?? []);
+}
+
+/**
  * True when this session may use the /community/* workspace: the community
  * org account itself (BRAND role + COMMUNITY orgType) or a team member with
  * ≥1 verifiable COMMUNITY-org membership. Server-side,

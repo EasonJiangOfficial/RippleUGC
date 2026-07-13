@@ -14,7 +14,7 @@
  * subtrees per render — a known flake source).
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render, screen, fireEvent } from "@testing-library/react";
+import { render, screen, fireEvent, waitFor } from "@testing-library/react";
 import { LayoutDashboard, Flame } from "lucide-react";
 
 vi.mock("framer-motion", () => {
@@ -47,14 +47,16 @@ vi.mock("framer-motion", () => {
   };
 });
 
+const mockPush = vi.hoisted(() => vi.fn());
 let mockPathname = "/editor";
 vi.mock("next/navigation", () => ({
   usePathname: () => mockPathname,
-  useRouter: () => ({ push: vi.fn(), replace: vi.fn(), prefetch: vi.fn() }),
+  useRouter: () => ({ push: mockPush, replace: vi.fn(), prefetch: vi.fn() }),
 }));
 
 const mockSignOut = vi.hoisted(() => vi.fn());
 const mockUseSession = vi.hoisted(() => vi.fn());
+const mockUpdate = vi.hoisted(() => vi.fn());
 vi.mock("next-auth/react", () => ({
   useSession: () => mockUseSession(),
   signOut: (...args: unknown[]) => mockSignOut(...args),
@@ -62,6 +64,17 @@ vi.mock("next-auth/react", () => ({
 
 vi.mock("@/lib/theme-context", () => ({
   useTheme: () => ({ theme: "dark", toggle: vi.fn() }),
+}));
+
+const mockToast = vi.hoisted(() => ({
+  success: vi.fn(),
+  error: vi.fn(),
+  warning: vi.fn(),
+  info: vi.fn(),
+  dismiss: vi.fn(),
+}));
+vi.mock("@/lib/toast-context", () => ({
+  useToast: () => mockToast,
 }));
 
 import {
@@ -208,6 +221,149 @@ describe("WorkspaceSidebar · VA chrome", () => {
     expect(
       screen.getByRole("link", { name: /warmup/i }).getAttribute("aria-current"),
     ).toBeNull();
+  });
+});
+
+describe("WorkspaceSidebar · creator opt-in affordance (GAP A)", () => {
+  type UserOverrides = {
+    role?: string;
+    orgType?: string;
+    isCreatorEnabled?: boolean;
+    teamMemberships?: { orgType?: string; role?: string }[];
+  };
+
+  function stubSession(overrides: UserOverrides) {
+    mockUpdate.mockResolvedValue(undefined);
+    mockUseSession.mockReturnValue({
+      data: {
+        user: {
+          id: "u-1",
+          name: "Sam Editor",
+          email: "sam@studio.test",
+          image: null,
+          ...overrides,
+        },
+      },
+      status: "authenticated",
+      update: mockUpdate,
+    });
+  }
+
+  const EDITOR_MEMBER: UserOverrides = {
+    role: "CREATOR",
+    teamMemberships: [{ role: "EDITOR", orgType: "BRAND" }],
+  };
+
+  function renderSidebar() {
+    return render(
+      <WorkspaceSidebarContent
+        roleLabel="Editor"
+        homeHref="/editor"
+        navItems={EDITOR_NAV}
+      />,
+    );
+  }
+
+  it("shows the Enable affordance for a brand team member WITHOUT a creator account — and NOT the switch/disable", () => {
+    stubSession({ ...EDITOR_MEMBER, isCreatorEnabled: false });
+    renderSidebar();
+    expect(screen.getByTestId("workspace-creator-enable")).toBeTruthy();
+    expect(screen.queryByTestId("workspace-creator-switch")).toBeNull();
+    expect(screen.queryByTestId("workspace-creator-disable")).toBeNull();
+  });
+
+  it("shows the switch + Disable action for a FLAGGED brand team member — and NOT the Enable affordance", () => {
+    stubSession({ ...EDITOR_MEMBER, isCreatorEnabled: true });
+    renderSidebar();
+    expect(screen.getByTestId("workspace-creator-switch")).toBeTruthy();
+    expect(screen.getByTestId("workspace-creator-disable")).toBeTruthy();
+    expect(screen.queryByTestId("workspace-creator-enable")).toBeNull();
+  });
+
+  it("shows NOTHING to a plain standalone creator (no team membership) — eligibility rail", () => {
+    // MUTATION SMOKE anchor (b): if eligibility is broadened to "everyone",
+    // this standalone creator would wrongly see the Enable affordance.
+    stubSession({ role: "CREATOR", isCreatorEnabled: false, teamMemberships: [] });
+    renderSidebar();
+    expect(screen.queryByTestId("workspace-creator-enable")).toBeNull();
+    expect(screen.queryByTestId("workspace-creator-switch")).toBeNull();
+    expect(screen.queryByTestId("workspace-creator-disable")).toBeNull();
+  });
+
+  it("never shows the staff Enable/Disable to the org OWNER (role BRAND) — the owner uses the settings card", () => {
+    // A flagged owner may see the convenience switch, but must NEVER get the
+    // team-member Enable/Disable actions here.
+    stubSession({ role: "BRAND", orgType: "BRAND", isCreatorEnabled: true });
+    renderSidebar();
+    expect(screen.queryByTestId("workspace-creator-enable")).toBeNull();
+    expect(screen.queryByTestId("workspace-creator-disable")).toBeNull();
+  });
+
+  it("a team member with a stale (missing orgType) membership claim is NOT eligible — fail closed", () => {
+    stubSession({ role: "CREATOR", isCreatorEnabled: false, teamMemberships: [{ role: "EDITOR" }] });
+    renderSidebar();
+    expect(screen.queryByTestId("workspace-creator-enable")).toBeNull();
+  });
+
+  // NOTE: `fetch` is STUBBED ok:true here, so this test proves the CLIENT wiring
+  // (POST → session refresh → navigate) but CANNOT prove the request survives the
+  // middleware editor/VA confinement. That real reachability — an UNFLAGGED
+  // editor/VA reaching /api/user/enable-creator through the confinement gate — is
+  // pinned by the companion middleware test:
+  //   __tests__/middleware-creator-dual-account.test.ts
+  //   → "dual-account BOOTSTRAP — enable-creator reachable while UNFLAGGED".
+  // A stubbed-fetch success must never again be mistaken for end-to-end reachability.
+  it("clicking Enable POSTs, refreshes the session, and jumps to the creator dashboard", async () => {
+    stubSession({ ...EDITOR_MEMBER, isCreatorEnabled: false });
+    renderSidebar();
+    fireEvent.click(screen.getByTestId("workspace-creator-enable"));
+
+    await waitFor(() =>
+      expect(fetchMock).toHaveBeenCalledWith("/api/user/enable-creator", {
+        method: "POST",
+      }),
+    );
+    await waitFor(() => expect(mockUpdate).toHaveBeenCalled());
+    await waitFor(() => expect(mockPush).toHaveBeenCalledWith("/dashboard"));
+    expect(mockToast.error).not.toHaveBeenCalled();
+  });
+
+  it("clicking Disable DELETEs and refreshes the session (re-locks)", async () => {
+    stubSession({ ...EDITOR_MEMBER, isCreatorEnabled: true });
+    renderSidebar();
+    fireEvent.click(screen.getByTestId("workspace-creator-disable"));
+
+    await waitFor(() =>
+      expect(fetchMock).toHaveBeenCalledWith("/api/user/enable-creator", {
+        method: "DELETE",
+      }),
+    );
+    await waitFor(() => expect(mockUpdate).toHaveBeenCalled());
+    // Disable stays in the staff workspace — no jump.
+    expect(mockPush).not.toHaveBeenCalled();
+  });
+
+  it("surfaces an error toast and does NOT navigate when the Enable write fails", async () => {
+    stubSession({ ...EDITOR_MEMBER, isCreatorEnabled: false });
+    fetchMock.mockResolvedValueOnce({
+      ok: false,
+      json: () => Promise.resolve({ error: "Failed to update creator account status" }),
+    });
+    renderSidebar();
+    fireEvent.click(screen.getByTestId("workspace-creator-enable"));
+
+    await waitFor(() =>
+      expect(mockToast.error).toHaveBeenCalledWith(
+        "Failed to update creator account status",
+      ),
+    );
+    expect(mockPush).not.toHaveBeenCalled();
+  });
+
+  it("the Enable affordance leaks no money/earnings/plan copy", () => {
+    stubSession({ ...EDITOR_MEMBER, isCreatorEnabled: false });
+    const { container } = renderSidebar();
+    expect(container.textContent ?? "").not.toMatch(FORBIDDEN);
   });
 });
 

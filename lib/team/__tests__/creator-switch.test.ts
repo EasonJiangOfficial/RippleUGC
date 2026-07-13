@@ -5,7 +5,11 @@
  * a pure creator) or brand access alone (no opt-in) must NOT surface the switch.
  */
 import { describe, it, expect } from "vitest";
-import { sessionCanSwitchToCreator, CREATOR_WORKSPACE_HOME } from "@/lib/team/workspace";
+import {
+  sessionCanSwitchToCreator,
+  sessionIsBrandTeamMember,
+  CREATOR_WORKSPACE_HOME,
+} from "@/lib/team/workspace";
 
 const brandMember = { orgType: "BRAND", role: "EDITOR" };
 const communityMember = { orgType: "COMMUNITY", role: "VA" };
@@ -81,5 +85,52 @@ describe("sessionCanSwitchToCreator", () => {
 
   it("routes to the creator dashboard", () => {
     expect(CREATOR_WORKSPACE_HOME).toBe("/dashboard");
+  });
+});
+
+describe("sessionIsBrandTeamMember — staff-sidebar Enable eligibility (GAP A)", () => {
+  it("true for a BRAND-org team member (manager/editor/VA), regardless of the flag", () => {
+    expect(
+      sessionIsBrandTeamMember({ role: "CREATOR", teamMemberships: [brandMember] }),
+    ).toBe(true);
+    // Eligibility is membership-only — the flag toggles the affordance's DIRECTION
+    // (enable vs disable) in the UI, not eligibility itself.
+    expect(
+      sessionIsBrandTeamMember({
+        role: "CREATOR",
+        isCreatorEnabled: true,
+        teamMemberships: [{ orgType: "BRAND", role: "MANAGER" }],
+      }),
+    ).toBe(true);
+  });
+
+  it("false for the org OWNER (role BRAND) — the owner opts in via the settings card", () => {
+    expect(
+      sessionIsBrandTeamMember({ role: "BRAND", orgType: "BRAND" }),
+    ).toBe(false);
+    expect(
+      sessionIsBrandTeamMember({ role: "BRAND", orgType: "BRAND", isCreatorEnabled: true }),
+    ).toBe(false);
+  });
+
+  it("false for a plain standalone creator (no membership) — affordance would be meaningless", () => {
+    expect(sessionIsBrandTeamMember({ role: "CREATOR", teamMemberships: [] })).toBe(false);
+    expect(sessionIsBrandTeamMember({ role: "CREATOR" })).toBe(false);
+  });
+
+  it("false for a community-only team member (brand membership required)", () => {
+    expect(
+      sessionIsBrandTeamMember({ role: "CREATOR", teamMemberships: [communityMember] }),
+    ).toBe(false);
+  });
+
+  it("false for a stale membership claim (missing orgType) — fail closed", () => {
+    expect(
+      sessionIsBrandTeamMember({ role: "CREATOR", teamMemberships: [staleMember] }),
+    ).toBe(false);
+  });
+
+  it("false for undefined", () => {
+    expect(sessionIsBrandTeamMember(undefined)).toBe(false);
   });
 });
