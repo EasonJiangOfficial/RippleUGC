@@ -17,6 +17,8 @@ import { Worker, Job } from "bullmq";
 import { prisma } from "@/lib/prisma";
 import { trendEnrichQueue, type TrendEnrichJobData } from "@/lib/queue";
 import { enrichTrendVideo } from "@/lib/inspiration/enrich";
+import { transcribeFromUrlWithOutcome } from "@/lib/inspiration/transcribe";
+import { openAsrMeter } from "@/lib/inspiration/asr-budget";
 import { hasOpenAIKey } from "@/lib/inspiration/openai";
 import { getWorkerConnection as getRedisConnection } from "@/lib/redis-connection";
 import {
@@ -86,8 +88,26 @@ const trendEnrichWorker = new Worker<TrendEnrichJobData>(
     let withTranscript = 0;
     let withEmbedding = 0;
     for (const video of pending) {
+      // Reserve a NOMINAL ASR minute up front so an over-budget day blocks
+      // transcription before the Groq call; the meter reconciles it to Groq's
+      // real reported duration after a successful transcribe, or refunds it
+      // when nothing was transcribed (cached row / no media / skipped). This is
+      // the SAME shared daily ASR cap the popular-creator worker + the
+      // post-transcribe route draw on. Declared before the try so `finally`
+      // always settles it, even on a throw.
+      const meter = await openAsrMeter();
       try {
-        const res = await enrichTrendVideo(video.id);
+        const res = await enrichTrendVideo(video.id, {
+          skipTranscription: !meter.allowed,
+          transcribe: async (v) => {
+            const outcome = await transcribeFromUrlWithOutcome(v.mediaUrl);
+            if (outcome.status === "ok") {
+              meter.onAsrDuration(outcome.durationSec ?? null);
+              return outcome.transcript;
+            }
+            return null;
+          },
+        });
         if (res.enriched) enriched++;
         if (res.hasTranscript) withTranscript++;
         if (res.hasEmbedding) withEmbedding++;
@@ -96,6 +116,10 @@ const trendEnrichWorker = new Worker<TrendEnrichJobData>(
           `[trend-enrich] Failed to enrich ${video.id}:`,
           err instanceof Error ? err.message : String(err),
         );
+      } finally {
+        // Reconcile to real minutes (or refund). settle() is best-effort and
+        // swallows its own Redis errors, so it never breaks the batch.
+        await meter.settle();
       }
     }
 

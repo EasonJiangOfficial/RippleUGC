@@ -171,10 +171,11 @@ export async function downloadMediaBytes(
 export async function transcribeBufferWithGroq(
   videoBuffer: ArrayBuffer,
 ): Promise<string> {
-  return requestGroqTranscription({
+  const { text } = await requestGroqTranscription({
     file: new Blob([videoBuffer], { type: "video/mp4" }),
     filename: "video.mp4",
   });
+  return text;
 }
 
 /**

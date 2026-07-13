@@ -107,6 +107,25 @@ export interface EnrichPersist {
   persistEmbedding: (embedding: number[]) => Promise<void>;
 }
 
+/** Optional overrides for {@link enrichVideo}'s transcription step. */
+export interface EnrichTranscribeOptions {
+  /**
+   * Skip ASR entirely (caption-only hook + format + embedding still run). The
+   * popular-creator worker sets this to enforce the shorts-only / over-budget
+   * guard without losing the rest of the enrichment.
+   */
+  skipTranscription?: boolean;
+  /**
+   * Override for the transcription step. When provided, it replaces the
+   * default `transcribeFromUrl(video.mediaUrl)` call — the popular-creator
+   * worker + transcript backfill pass `recoverAwareTranscribe` here so a
+   * stale/expired media URL is re-scraped and ASR retried once (see
+   * lib/inspiration/transcript-recovery.ts). Callers that omit it get the
+   * unchanged plain-transcription behaviour. Returns the transcript or null.
+   */
+  transcribe?: (video: EnrichableVideo) => Promise<string | null>;
+}
+
 /**
  * Run the enrichment pipeline against any `EnrichableVideo`. Each step
  * degrades gracefully:
@@ -127,18 +146,7 @@ export interface EnrichPersist {
 export async function enrichVideo(
   video: EnrichableVideo,
   persist: EnrichPersist,
-  options: {
-    skipTranscription?: boolean;
-    /**
-     * Override for the transcription step. When provided, it replaces the
-     * default `transcribeFromUrl(video.mediaUrl)` call — the popular-creator
-     * worker + transcript backfill pass `recoverAwareTranscribe` here so a
-     * stale/expired media URL is re-scraped and ASR retried once (see
-     * lib/inspiration/transcript-recovery.ts). Callers that omit it get the
-     * unchanged plain-transcription behaviour. Returns the transcript or null.
-     */
-    transcribe?: (video: EnrichableVideo) => Promise<string | null>;
-  } = {},
+  options: EnrichTranscribeOptions = {},
 ): Promise<EnrichResult> {
   // 0. Cross-table cached-transcript lookup — BEFORE any paid API call.
   //    The same (platform, platformVideoId) can land in multiple tables
@@ -284,8 +292,15 @@ export async function enrichVideo(
 /**
  * Enrich one TrendVideo. Thin wrapper kept for backwards compat with the
  * existing trend-enrich worker — the real work lives in `enrichVideo`.
+ *
+ * `options` forwards straight to `enrichVideo` so the trend-enrich worker can
+ * inject a budget-metered `transcribe` override (reserve → reconcile the daily
+ * ASR minutes) and/or `skipTranscription` when the day is over budget.
  */
-export async function enrichTrendVideo(trendVideoId: string): Promise<EnrichResult> {
+export async function enrichTrendVideo(
+  trendVideoId: string,
+  options: EnrichTranscribeOptions = {},
+): Promise<EnrichResult> {
   const video = await prisma.trendVideo.findUnique({
     where: { id: trendVideoId },
     select: {
@@ -327,6 +342,7 @@ export async function enrichTrendVideo(trendVideoId: string): Promise<EnrichResu
         await writeEmbedding(trendVideoId, embedding);
       },
     },
+    options,
   );
 }
 

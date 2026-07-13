@@ -259,6 +259,15 @@ export interface RecoverAndRetryDeps extends RecoverMediaUrlDeps {
   markUnEnrichable?: (id: string, reason: string) => Promise<void>;
   /** Observer for stats/reporting (the backfill tallies decisions here). */
   onDecision?: (result: RecoveryResult) => void;
+  /**
+   * Reports Groq's real reported audio length (seconds, or `null` when Groq
+   * didn't report it) each time an ASR call yields a usable transcript — the
+   * first-attempt success AND the post-re-scrape retry success both fire it,
+   * exactly once per usable transcript. The popular-creator worker wires this
+   * to its {@link AsrMeter} so the daily ASR budget reconciles a NOMINAL
+   * reservation to real minutes. Callers that omit it are unaffected.
+   */
+  onAsrDuration?: (sec: number | null) => void;
 }
 
 const defaultPersistMediaUrl = async (
@@ -387,6 +396,8 @@ export async function recoverAndRetryTranscript(
 
   if (retry.status === "ok") {
     logger.log(`[transcript-recovery] ${row.id}: recovered transcript after re-scrape`);
+    // Real ASR ran on the fresh URL — report its length for budget reconcile.
+    deps.onAsrDuration?.(retry.durationSec ?? null);
     return emit({
       decision: "recovered",
       transcript: retry.transcript,
@@ -515,7 +526,12 @@ export async function recoverAwareTranscribe(
   const transcribe = deps.transcribe ?? transcribeFromUrlWithOutcome;
 
   const first = await transcribe(video.mediaUrl);
-  if (first.status === "ok") return first.transcript;
+  if (first.status === "ok") {
+    // Stored URL transcribed on the first attempt — report Groq's real length
+    // for the daily ASR budget reconcile (no-op when no meter is wired).
+    deps.onAsrDuration?.(first.durationSec ?? null);
+    return first.transcript;
+  }
 
   if (first.status === "empty") {
     // Stored URL fetched fine, clip has no speech — terminal for RE-TRANSCRIPTION

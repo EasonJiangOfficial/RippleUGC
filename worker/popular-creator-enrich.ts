@@ -11,7 +11,9 @@
  *   - filters by `creator.isPopular = true`
  *   - skips ASR transcription on videos > 180s (cost guard — popular
  *     creators have full IGTV/long-form posts; we only want shorts data)
- *   - enforces a daily ASR-minutes budget via `assertWithinDailyAsrBudget`
+ *   - enforces a daily ASR-minutes budget via `openAsrMeter` (reserve a
+ *     nominal minute up front, reconcile to Groq's real reported duration
+ *     after the call, or refund it when nothing was transcribed)
  *
  * Runs on the Railway worker via a side-effect import from worker/index.ts.
  */
@@ -34,7 +36,7 @@ import {
   tryTriggerFormatDiscovery,
 } from "@/lib/inspiration/enrichment-batch-run";
 import { hasOpenAIKey } from "@/lib/inspiration/openai";
-import { assertWithinDailyAsrBudget } from "@/lib/inspiration/asr-budget";
+import { openAsrMeter, type AsrMeter } from "@/lib/inspiration/asr-budget";
 import { getWorkerConnection as getRedisConnection } from "@/lib/redis-connection";
 import {
   withWorkerAlerts,
@@ -334,6 +336,9 @@ const popularCreatorEnrichWorker = new Worker<PopularCreatorEnrichJobData>(
     let skippedBudget = 0;
 
     for (const video of pending) {
+      // Reserved BEFORE the try so the finally can settle it even if the row
+      // throws mid-enrichment (a leaked reservation would over-count the day).
+      let meter: AsrMeter | null = null;
       try {
         // Refresh the claim sentinel for THIS row right before processing it
         // — see CLAIM_STALE_MS's doc comment. A batch claim is stamped once,
@@ -360,10 +365,15 @@ const popularCreatorEnrichWorker = new Worker<PopularCreatorEnrichJobData>(
         // 180s cost guard — short-only.
         const overDuration =
           duration > 0 && duration > MAX_TRANSCRIBE_DURATION_SEC;
-        // Daily ASR-minutes cap.
-        const withinBudget = overDuration
-          ? true // we're not going to transcribe anyway
-          : await assertWithinDailyAsrBudget(duration);
+        // Daily ASR-minutes cap. Reserve a NOMINAL booking up front (before the
+        // Groq call) so an over-budget day blocks transcription; the meter
+        // reconciles it to Groq's REAL reported duration after the call, or
+        // refunds it if nothing was transcribed. Skip the reservation entirely
+        // when we already know we won't transcribe (over the duration cap).
+        meter = overDuration ? null : await openAsrMeter();
+        const withinBudget = meter ? meter.allowed : true;
+        // Captured as a const so the transcribe closure below narrows cleanly.
+        const onAsrDuration = meter?.onAsrDuration;
 
         if (overDuration) {
           console.log(
@@ -412,7 +422,13 @@ const popularCreatorEnrichWorker = new Worker<PopularCreatorEnrichJobData>(
             // the current mediaUrl via the single-post scrape and retry ASR once
             // — see lib/inspiration/transcript-recovery.ts. A non-media-fetch
             // failure (rate-limit / quota / timeout) never triggers a re-scrape.
-            transcribe: (v) => recoverAwareTranscribe(v),
+            // `onAsrDuration` reports Groq's real audio length so the meter can
+            // reconcile the nominal reservation to actual minutes.
+            transcribe: (v) =>
+              recoverAwareTranscribe(
+                v,
+                onAsrDuration ? { onAsrDuration } : {},
+              ),
           },
         );
 
@@ -480,6 +496,12 @@ const popularCreatorEnrichWorker = new Worker<PopularCreatorEnrichJobData>(
               : String(terminalErr),
           );
         });
+      } finally {
+        // Reconcile the daily-ASR reservation to the real minutes Groq
+        // reported (or refund it when nothing was transcribed). Runs on the
+        // success AND error paths so a downstream throw never leaks a booked
+        // reservation. settle() swallows its own Redis errors (best-effort).
+        if (meter) await meter.settle();
       }
     }
 

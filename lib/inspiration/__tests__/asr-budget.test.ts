@@ -23,6 +23,8 @@ vi.mock("@/lib/redis-pubsub", () => ({ getPublisher: getPublisherMock }));
 import {
   asrBudgetKey,
   reserveDailyAsrBudget,
+  openAsrMeter,
+  NOMINAL_ASR_SEC,
 } from "@/lib/inspiration/asr-budget";
 
 const ENV_KEYS = ["ASR_DAILY_MINUTES_LIMIT", "DEEPGRAM_DAILY_MINUTES_LIMIT"];
@@ -117,6 +119,145 @@ describe("reserveDailyAsrBudget — env resolution", () => {
     const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
     const r = await reserveDailyAsrBudget(120);
     expect(r.allowed).toBe(true);
+    // A failed-open reservation exposes no-op release/reconcile — safe to call.
+    await r.reconcile(30);
+    await r.release();
+    expect(redisMock.zadd).not.toHaveBeenCalled();
     warnSpy.mockRestore();
+  });
+});
+
+describe("reserveDailyAsrBudget — reconcile (rewrites the booked minutes)", () => {
+  it("reconcile ZADDs the SAME member to the real minutes and refreshes the TTL", async () => {
+    // Reserve 60s (1 min nominal). zrange shows only this member → under cap.
+    redisMock.zrange.mockResolvedValue(["member-1", "1"]);
+    const r = await reserveDailyAsrBudget(NOMINAL_ASR_SEC);
+    expect(r.allowed).toBe(true);
+
+    // The reserving ZADD used a unique member token at score 1 (60s/60).
+    const reserveCall = redisMock.zadd.mock.calls[0];
+    expect(reserveCall[1]).toBe(1);
+    const member = reserveCall[2];
+
+    redisMock.zadd.mockClear();
+    redisMock.expire.mockClear();
+
+    // Groq reported 135s of audio → reconcile rewrites the SAME member to
+    // 135/60 = 2.25 minutes (NON-ZERO, NOT the nominal), and re-expires 48h.
+    await r.reconcile(135);
+    expect(redisMock.zadd).toHaveBeenCalledTimes(1);
+    const reconcileCall = redisMock.zadd.mock.calls[0];
+    expect(reconcileCall[0]).toBe(reserveCall[0]); // same day key
+    expect(reconcileCall[1]).toBeCloseTo(135 / 60); // 2.25 min
+    expect(reconcileCall[2]).toBe(member); // SAME member → score update
+    expect(redisMock.expire).toHaveBeenCalledWith(reserveCall[0], 48 * 60 * 60);
+  });
+
+  it("reconcile does NOT re-enforce the cap (soft cap can overshoot)", async () => {
+    process.env.ASR_DAILY_MINUTES_LIMIT = "10";
+    redisMock.zrange.mockResolvedValue(["mine", "1"]);
+    const r = await reserveDailyAsrBudget(NOMINAL_ASR_SEC);
+    expect(r.allowed).toBe(true);
+    const member = redisMock.zadd.mock.calls[0][2];
+    redisMock.zrem.mockClear();
+
+    // Reconcile to 30 minutes (1800s) — far over the 10-min cap. It must NOT
+    // roll back (no zrem); the day may overshoot by the trailing row's length.
+    await r.reconcile(30 * 60);
+    expect(redisMock.zrem).not.toHaveBeenCalled();
+    expect(redisMock.zadd).toHaveBeenLastCalledWith(asrBudgetKey(), 30, member);
+  });
+
+  it("reconcile is best-effort — a Redis throw is swallowed", async () => {
+    redisMock.zrange.mockResolvedValue(["m", "1"]);
+    const r = await reserveDailyAsrBudget(NOMINAL_ASR_SEC);
+    redisMock.zadd.mockRejectedValueOnce(new Error("redis blip"));
+    await expect(r.reconcile(90)).resolves.toBeUndefined();
+  });
+
+  it("a rolled-back (over-budget) reservation has a no-op reconcile", async () => {
+    process.env.ASR_DAILY_MINUTES_LIMIT = "1";
+    redisMock.zrange.mockResolvedValue(["a", "9.5", "mine", "2"]);
+    const r = await reserveDailyAsrBudget(120);
+    expect(r.allowed).toBe(false);
+    redisMock.zadd.mockClear();
+    await r.reconcile(300);
+    expect(redisMock.zadd).not.toHaveBeenCalled();
+  });
+});
+
+describe("openAsrMeter — reserve nominal → reconcile / refund", () => {
+  it("reserves the nominal minute up front and is `allowed` under budget", async () => {
+    redisMock.zrange.mockResolvedValue(["m", "1"]);
+    const meter = await openAsrMeter();
+    expect(meter.allowed).toBe(true);
+    // Reserved NOMINAL_ASR_SEC → 1 minute.
+    expect(redisMock.zadd.mock.calls[0][1]).toBe(NOMINAL_ASR_SEC / 60);
+  });
+
+  it("settle() reconciles the booking to the reported duration (NON-ZERO)", async () => {
+    redisMock.zrange.mockResolvedValue(["m", "1"]);
+    const meter = await openAsrMeter();
+    const member = redisMock.zadd.mock.calls[0][2];
+    redisMock.zadd.mockClear();
+
+    meter.onAsrDuration(90); // Groq reported 90s
+    await meter.settle();
+
+    // 90/60 = 1.5 min written to the SAME member — the day now counts real,
+    // NON-ZERO minutes (the bug was a 0-minute booking that never tripped).
+    expect(redisMock.zadd).toHaveBeenCalledTimes(1);
+    expect(redisMock.zadd.mock.calls[0][1]).toBeCloseTo(1.5);
+    expect(redisMock.zadd.mock.calls[0][1]).toBeGreaterThan(0);
+    expect(redisMock.zadd.mock.calls[0][2]).toBe(member);
+  });
+
+  it("settle() REFUNDS (zrem) when no duration was ever reported (nothing transcribed)", async () => {
+    redisMock.zrange.mockResolvedValue(["m", "1"]);
+    const meter = await openAsrMeter();
+    const member = redisMock.zadd.mock.calls[0][2];
+    redisMock.zrem.mockClear();
+
+    // onAsrDuration never fired → cached/skipped/failed → refund the nominal.
+    await meter.settle();
+    expect(redisMock.zrem).toHaveBeenCalledWith(asrBudgetKey(), member);
+  });
+
+  it("settle() keeps the nominal booking when duration is reported null (unknown length)", async () => {
+    redisMock.zrange.mockResolvedValue(["m", "1"]);
+    const meter = await openAsrMeter();
+    redisMock.zadd.mockClear();
+    redisMock.zrem.mockClear();
+
+    meter.onAsrDuration(null); // transcribed, but Groq gave no duration
+    await meter.settle();
+    // Reconciled to NOMINAL (kept the 1-min hold), NOT refunded.
+    expect(redisMock.zrem).not.toHaveBeenCalled();
+    expect(redisMock.zadd.mock.calls[0][1]).toBe(NOMINAL_ASR_SEC / 60);
+  });
+
+  it("settle() is idempotent — a second call does nothing", async () => {
+    redisMock.zrange.mockResolvedValue(["m", "1"]);
+    const meter = await openAsrMeter();
+    meter.onAsrDuration(120);
+    await meter.settle();
+    redisMock.zadd.mockClear();
+    redisMock.zrem.mockClear();
+    await meter.settle();
+    expect(redisMock.zadd).not.toHaveBeenCalled();
+    expect(redisMock.zrem).not.toHaveBeenCalled();
+  });
+
+  it("an over-budget meter is not `allowed` and settle() books nothing", async () => {
+    process.env.ASR_DAILY_MINUTES_LIMIT = "1";
+    redisMock.zrange.mockResolvedValue(["a", "9.5", "mine", "1"]);
+    const meter = await openAsrMeter();
+    expect(meter.allowed).toBe(false);
+    redisMock.zadd.mockClear();
+    redisMock.zrem.mockClear();
+    meter.onAsrDuration(120);
+    await meter.settle();
+    expect(redisMock.zadd).not.toHaveBeenCalled();
+    expect(redisMock.zrem).not.toHaveBeenCalled();
   });
 });

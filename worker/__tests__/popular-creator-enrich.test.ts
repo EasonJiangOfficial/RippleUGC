@@ -15,6 +15,13 @@
  * the same enrichment seam via the public `enrichVideo` API + a mocked
  * `transcribeFromUrl` and a mocked `prisma.publicCreatorVideo.update`,
  * replicating the worker's call site exactly.
+ *
+ * SCOPE NOTE: this suite reimplements the loop with SYNTHETIC durations and a
+ * mocked budget helper, so it validates `enrichVideo`'s skip/persist behaviour
+ * but NOT the worker's real ASR-minutes accounting. The daily-budget accrual
+ * (reserve NOMINAL → reconcile to Groq's real reported duration) is covered
+ * end-to-end against the real chain in
+ * `popular-creator-enrich-asr-budget.test.ts`.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 

@@ -2,13 +2,17 @@
  * POST /api/posts/[id]/transcribe — transcribe the post's OWN uploaded video.
  *
  * Reuses the Inspiration pipeline's ASR (Groq) stack end-to-end:
- *   - lib/inspiration/transcribe.ts `transcribeFromUrl` — the lowest-level
- *     transcribe-by-URL helper (Groq fetches the media itself, so we only
- *     POST a URL; no local download, serverless-safe).
- *   - lib/inspiration/asr-budget.ts `assertWithinDailyAsrBudget` — the global
- *     daily ASR minutes cap. Intentionally the SAME Redis counter the
- *     Inspiration enrichment uses: both features draw on one ASR quota,
- *     so a shared cap is the correct cost guard (not inspiration-specific).
+ *   - lib/inspiration/transcribe.ts `transcribeFromUrlWithOutcome` — the
+ *     lowest-level transcribe-by-URL helper (Groq fetches the media itself, so
+ *     we only POST a URL; no local download, serverless-safe). We use the
+ *     structured-outcome variant so we can reconcile the daily budget to Groq's
+ *     real reported audio duration.
+ *   - lib/inspiration/asr-budget.ts `reserveDailyAsrBudget` — the global daily
+ *     ASR minutes cap. Intentionally the SAME Redis counter the Inspiration
+ *     enrichment uses: both features draw on one ASR quota, so a shared cap is
+ *     the correct cost guard (not inspiration-specific). We reserve a nominal
+ *     minute (or the known duration) up front and reconcile to the real
+ *     transcribed length after success.
  *   - plus a per-user sliding-window rate limit (lib/rate-limit) so a single
  *     creator can't burn the shared daily budget with force re-runs.
  *
@@ -44,8 +48,14 @@ import { z } from "zod";
 import { requireSession } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
 import { createSignedDownloadUrl } from "@/lib/storage";
-import { hasAsrKey, transcribeFromUrl } from "@/lib/inspiration/transcribe";
-import { reserveDailyAsrBudget } from "@/lib/inspiration/asr-budget";
+import {
+  hasAsrKey,
+  transcribeFromUrlWithOutcome,
+} from "@/lib/inspiration/transcribe";
+import {
+  reserveDailyAsrBudget,
+  NOMINAL_ASR_SEC,
+} from "@/lib/inspiration/asr-budget";
 import { checkRateLimit } from "@/lib/rate-limit";
 
 type Params = { params: Promise<{ id: string }> };
@@ -152,10 +162,16 @@ export async function POST(req: NextRequest, { params }: Params) {
   }
 
   // Global daily ASR minutes cap (shared with Inspiration enrichment).
-  // durationSec may be unknown (null) — the guard counts that as 0 minutes
-  // and still enforces the day's running total. The reservation is RELEASED
-  // if transcription fails below, so failed attempts don't eat the budget.
-  const reservation = await reserveDailyAsrBudget(post.video.durationSec ?? 0);
+  // Reserve the video's KNOWN duration when we have it, otherwise a NOMINAL
+  // minute (never 0 — a 0 reservation could never trip the cap, the very bug
+  // this route shares with the enrichment workers). After a successful
+  // transcribe we RECONCILE to Groq's real reported duration; a failure
+  // RELEASES the reservation so failed attempts don't eat the budget.
+  const reservedSec =
+    post.video.durationSec && post.video.durationSec > 0
+      ? post.video.durationSec
+      : NOMINAL_ASR_SEC;
+  const reservation = await reserveDailyAsrBudget(reservedSec);
   if (!reservation.allowed) {
     return NextResponse.json(
       { error: "Daily transcription budget reached. Try again tomorrow." },
@@ -163,17 +179,26 @@ export async function POST(req: NextRequest, { params }: Params) {
     );
   }
 
-  const transcript = await transcribeFromUrl(mediaUrl);
-  if (!transcript) {
-    // transcribeFromUrl never throws on recoverable problems — null covers
-    // ASR provider errors, unfetchable media, and empty audio alike. Refund
-    // the budget minutes: nothing was transcribed.
+  const outcome = await transcribeFromUrlWithOutcome(mediaUrl);
+  if (outcome.status !== "ok") {
+    // transcribeFromUrlWithOutcome never throws on recoverable problems — a
+    // non-"ok" status covers ASR provider errors, unfetchable media, and empty
+    // audio alike. Refund the budget minutes: nothing was transcribed.
     await reservation.release();
     return NextResponse.json(
       { error: "Transcription failed: the video may have no speech, or the service is busy. Try again." },
       { status: 502 },
     );
   }
+
+  const transcript = outcome.transcript;
+  // Reconcile the reservation to the audio minutes Groq actually reported
+  // (fall back to the reserved estimate when Groq didn't report a duration).
+  await reservation.reconcile(
+    outcome.durationSec && outcome.durationSec > 0
+      ? outcome.durationSec
+      : reservedSec,
+  );
 
   const transcribedAt = new Date();
   await prisma.scheduledPost.update({

@@ -14,7 +14,8 @@
  *   POST https://api.groq.com/openai/v1/audio/transcriptions
  *   Authorization: Bearer <GROQ_API_KEY>
  *   multipart/form-data: file=<blob> OR url=<https url>; model; response_format
- *   transcript at: response.text
+ *   transcript at: response.text; audio length at: response.duration (seconds,
+ *   present because we request `verbose_json`)
  *
  * Implemented with plain `fetch` against the REST API rather than adding the
  * `groq-sdk` dependency — keeps the dependency surface small (the project
@@ -44,7 +45,39 @@ export type GroqTranscriptionSource =
   | { url: string };
 
 /**
- * POST one transcription request to Groq and return the transcript text.
+ * The transcript text plus the audio length Groq reports for it.
+ *
+ * `durationSec` is the top-level `duration` field of Groq's `verbose_json`
+ * response (audio length in seconds — Groq's transcriptions endpoint is
+ * OpenAI-compatible and mirrors OpenAI's `TranscriptionVerbose` schema).
+ * `null` when the field is absent or not a usable non-negative number, so a
+ * schema surprise degrades to "unknown length" rather than a wrong value.
+ * The daily ASR budget uses this to count REAL transcribed minutes.
+ */
+export interface GroqTranscriptionResult {
+  text: string;
+  durationSec: number | null;
+}
+
+/**
+ * Coerce Groq's top-level `duration` to a finite, non-negative number of
+ * seconds, or `null` for anything unusable (missing / null / NaN / negative /
+ * non-numeric). Defensive: the budget must never book a bogus figure.
+ */
+function coerceDurationSec(value: unknown): number | null {
+  if (typeof value === "number") {
+    return Number.isFinite(value) && value >= 0 ? value : null;
+  }
+  if (typeof value === "string" && value.trim() !== "") {
+    const n = Number(value);
+    return Number.isFinite(n) && n >= 0 ? n : null;
+  }
+  return null;
+}
+
+/**
+ * POST one transcription request to Groq and return the transcript text plus
+ * the audio length Groq reports (see {@link GroqTranscriptionResult}).
  *
  * Throws on a missing API key, a non-ok response, or an empty transcript so
  * callers can surface a clear failure (route → 5xx/422, worker → retry +
@@ -53,7 +86,7 @@ export type GroqTranscriptionSource =
 export async function requestGroqTranscription(
   source: GroqTranscriptionSource,
   opts: { signal?: AbortSignal } = {},
-): Promise<string> {
+): Promise<GroqTranscriptionResult> {
   const apiKey = process.env.GROQ_API_KEY;
   if (!apiKey) {
     throw new Error("GROQ_API_KEY is not configured");
@@ -84,10 +117,13 @@ export async function requestGroqTranscription(
     );
   }
 
-  const groqData = (await groqResponse.json()) as { text?: string };
+  const groqData = (await groqResponse.json()) as {
+    text?: string;
+    duration?: unknown;
+  };
   const transcript: string = groqData?.text ?? "";
   if (!transcript) {
     throw new Error("No transcript could be extracted from the audio");
   }
-  return transcript;
+  return { text: transcript, durationSec: coerceDurationSec(groqData?.duration) };
 }
