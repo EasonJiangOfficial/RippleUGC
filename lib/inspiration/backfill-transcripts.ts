@@ -31,21 +31,21 @@
  *    reports the recovery rate so the full drain can be authorised on evidence.
  *  - COST PREDICTABILITY: the summary reports the full backlog size and the
  *    expected single-post scrape-call count for a full drain (≤ 1 per row).
- *  - ASR BUDGET METERING (R7 + Finding 2): the drain reserves a CONSERVATIVE
- *    per-row minute estimate (`asrMinutesPerRow`, default 2) against the shared
- *    DAILY ASR budget BEFORE each row (so a large `--limit` drain contributes its
- *    own consumption and is stopped by the daily cap), then RELEASES that
- *    reservation for any row that consumed no real ASR — cache hit, dead /
- *    unsupported / no-media, scrape- or ASR-transient, still-unfetchable fresh
- *    URL, or a thrown row. Only rows where Groq actually fetched + processed
- *    audio (a transcript, or a definitively-silent clip) keep their minutes, so
- *    the shared counter — which the LIVE enrich worker also reads — reflects real
- *    consumption instead of over-booking every scanned row (which would starve
- *    the worker's transcription for the rest of the UTC day). A per-run
- *    `--max-asr-minutes` hard cap stops the drain once the retained total would
- *    exceed it. Stopgap until task #63 supplies a real per-clip duration
- *    (`videoDurationSec` is 0 worker-wide), so the estimate is a safe upper
- *    bound, not the true minutes.
+ *  - ASR BUDGET METERING (R7 + Finding 2 + task #63): the drain reserves a
+ *    CONSERVATIVE per-row minute estimate (`asrMinutesPerRow`, default 2) against
+ *    the shared DAILY ASR budget BEFORE each row (so a large `--limit` drain
+ *    contributes its own consumption and is stopped by the daily cap), then
+ *    SETTLES that reservation against real consumption: RELEASE for any row that
+ *    consumed no real ASR — cache hit, dead / unsupported / no-media, scrape- or
+ *    ASR-transient, still-unfetchable fresh URL, or a thrown row; RECONCILE to
+ *    Groq's real reported audio duration for a row that transcribed (task #63 now
+ *    supplies the real per-clip length post-transcribe, so the shared counter —
+ *    which the LIVE enrich worker also reads — reflects TRUE minutes instead of
+ *    the flat upper-bound estimate). A definitively-silent clip processed audio
+ *    of unknown length, so it keeps the estimate. The upfront estimate remains
+ *    the GATE (and the operator-facing per-run `--max-asr-minutes` cap stays on
+ *    the conservative estimate); only the shared DAILY reservation is reconciled
+ *    to real minutes.
  *
  * Pure data layer — no CLI parsing. `scripts/backfill-transcripts.ts` wraps it.
  */
@@ -80,6 +80,15 @@ export type BackfillPlatform = "INSTAGRAM" | "TIKTOK";
 export interface AsrMinuteReservation {
   allowed: boolean;
   release: () => Promise<void>;
+  /**
+   * Reconcile the reserved (conservative upfront estimate) minutes to the REAL
+   * audio length Groq reported for the row, once known — so the shared daily
+   * counter reflects true consumption instead of the upper-bound estimate.
+   * Optional (dry-run / injected test reservations may omit it); the default
+   * forwards `AsrBudgetReservation.reconcile`. Called only for a row that
+   * actually consumed ASR and reported a positive duration.
+   */
+  reconcile?: (actualSec: number) => Promise<void>;
 }
 
 /** One backlog row, as loaded for processing. */
@@ -301,10 +310,20 @@ export async function runTranscriptBackfill(
   const reserveAsrMinutes: (minutes: number) => Promise<AsrMinuteReservation> =
     options.reserveAsrMinutes ??
     (dryRun
-      ? async () => ({ allowed: true, release: async () => {} })
+      ? async () => ({
+          allowed: true,
+          release: async () => {},
+          reconcile: async () => {},
+        })
       : async (minutes: number) => {
           const reservation = await reserveDailyAsrBudget(minutes * 60);
-          return { allowed: reservation.allowed, release: reservation.release };
+          return {
+            allowed: reservation.allowed,
+            release: reservation.release,
+            // Forward the real reconcile handle so a processed row's booking is
+            // corrected from the estimate to Groq's actual reported duration.
+            reconcile: reservation.reconcile,
+          };
         });
 
   const backlogTotal = await countBacklog(platform);
@@ -348,6 +367,17 @@ export async function runTranscriptBackfill(
   baseRecoveryDeps.onDecision = (r) => {
     lastDecision = r;
     userOnDecision?.(r);
+  };
+  // Groq's real reported audio length for the row currently being processed,
+  // captured so its ASR reservation can be reconciled from the conservative
+  // upfront estimate down to actual minutes (task #63: real per-clip duration
+  // now exists post-transcribe). `undefined` = no ASR reported a duration this
+  // row. Reset per row below; composed with any caller-provided onAsrDuration.
+  let capturedAsrDurationSec: number | null | undefined;
+  const userOnAsrDuration = baseRecoveryDeps.onAsrDuration;
+  baseRecoveryDeps.onAsrDuration = (sec) => {
+    capturedAsrDurationSec = sec;
+    userOnAsrDuration?.(sec);
   };
   if (dryRun) {
     baseRecoveryDeps.persistMediaUrl = async () => {};
@@ -428,6 +458,7 @@ export async function runTranscriptBackfill(
       processed++;
       summary.scanned++;
       lastDecision = null;
+      capturedAsrDurationSec = undefined;
 
       // Finding 2: whether this row actually consumed real ASR (Groq processed
       // audio). Rows that did not must refund their reservation post-settle so
@@ -504,12 +535,27 @@ export async function runTranscriptBackfill(
         );
       }
 
-      // Finding 2: refund the reservation for a row that consumed no real ASR so
-      // the shared daily counter is not over-booked (which would starve the live
-      // worker's transcription for the rest of the UTC day).
-      if (asrMinutesPerRow > 0 && !consumedAsr) {
-        await reservation.release();
-        summary.estimatedAsrMinutes -= asrMinutesPerRow;
+      // Finding 2 + task #63: settle the reservation against REAL consumption.
+      //  - No real ASR → refund, so the shared daily counter is not over-booked
+      //    (which would starve the live worker's transcription for the rest of
+      //    the UTC day).
+      //  - Consumed real ASR AND Groq reported a duration → reconcile the
+      //    conservative upfront estimate DOWN (or up) to the true minutes, so the
+      //    shared daily counter reflects real consumption instead of the flat
+      //    estimate. A consumed row with no reported duration (a silent clip)
+      //    keeps the estimate. The per-run `estimatedAsrMinutes` tally is left at
+      //    the estimate on purpose — the operator-facing per-run cap stays
+      //    conservative; only the shared DAILY reservation is reconciled to real.
+      if (asrMinutesPerRow > 0) {
+        if (!consumedAsr) {
+          await reservation.release();
+          summary.estimatedAsrMinutes -= asrMinutesPerRow;
+        } else if (
+          typeof capturedAsrDurationSec === "number" &&
+          capturedAsrDurationSec > 0
+        ) {
+          await reservation.reconcile?.(capturedAsrDurationSec);
+        }
       }
 
       if (processed >= limit) break;

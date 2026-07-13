@@ -121,6 +121,209 @@ function videoDurationSec(_video: { id: string }): number {
   return 0;
 }
 
+/** One claimed PublicCreatorVideo row, exclusively locked by this worker. */
+interface ClaimedRow {
+  id: string;
+  caption: string | null;
+  mediaUrl: string | null;
+  transcript: string | null;
+  platformVideoId: string;
+  postUrl: string;
+  platform: string | null;
+}
+
+/** Per-row result flags the batch loop accumulates into its counters. */
+interface EnrichClaimedOutcome {
+  enriched: boolean;
+  hasTranscript: boolean;
+  hasEmbedding: boolean;
+  skippedDuration: boolean;
+  skippedBudget: boolean;
+}
+
+/**
+ * Enrich ONE claimed video with the daily-ASR budget metered around the
+ * transcription step. Exported so the metering lifecycle — reserve a nominal
+ * minute, reconcile to Groq's real reported duration, and ALWAYS settle in a
+ * `finally` so a mid-enrichment throw never leaks a booked reservation — can be
+ * driven directly by tests. The batch loop calls this once per claimed row.
+ */
+export async function enrichClaimedVideo(
+  video: ClaimedRow,
+): Promise<EnrichClaimedOutcome> {
+  const outcome: EnrichClaimedOutcome = {
+    enriched: false,
+    hasTranscript: false,
+    hasEmbedding: false,
+    skippedDuration: false,
+    skippedBudget: false,
+  };
+  // Reserved BEFORE the try so the finally can settle it even if the row
+  // throws mid-enrichment (a leaked reservation would over-count the day).
+  let meter: AsrMeter | null = null;
+  try {
+    // Refresh the claim sentinel for THIS row right before processing it
+    // — see CLAIM_STALE_MS's doc comment. A batch claim is stamped once,
+    // up front, for every row in the batch; re-stamping the row that's
+    // actually about to run keeps a long batch's in-progress row always
+    // fresh, so staleness can only happen if a SINGLE video's processing
+    // exceeds CLAIM_STALE_MS (not possible under the transcribe cap).
+    // Best-effort: a failed refresh only reopens the (already-safe)
+    // work-stealing path, never data loss, so we log and continue rather
+    // than aborting the whole batch over it.
+    await prisma.publicCreatorVideo
+      .updateMany({
+        where: { id: video.id },
+        data: { unEnrichableCheckedAt: new Date() },
+      })
+      .catch((err) => {
+        console.warn(
+          `[popular-creator-enrich] claim sentinel refresh failed for ${video.id}:`,
+          err instanceof Error ? err.message : String(err),
+        );
+      });
+
+    const duration = videoDurationSec({ id: video.id });
+    // 180s cost guard — short-only.
+    const overDuration =
+      duration > 0 && duration > MAX_TRANSCRIBE_DURATION_SEC;
+    // Daily ASR-minutes cap. Reserve a NOMINAL booking up front (before the
+    // Groq call) so an over-budget day blocks transcription; the meter
+    // reconciles it to Groq's REAL reported duration after the call, or
+    // refunds it if nothing was transcribed. Skip the reservation entirely
+    // when we already know we won't transcribe (over the duration cap).
+    meter = overDuration ? null : await openAsrMeter();
+    const withinBudget = meter ? meter.allowed : true;
+    // Captured as a const so the transcribe closure below narrows cleanly.
+    const onAsrDuration = meter?.onAsrDuration;
+
+    if (overDuration) {
+      console.log(
+        `[popular-creator-enrich] Skipping transcription for ${video.id} — ${duration}s > ${MAX_TRANSCRIBE_DURATION_SEC}s (long-form)`,
+      );
+      outcome.skippedDuration = true;
+    }
+    if (!withinBudget) {
+      console.warn(
+        `[popular-creator-enrich] Daily ASR budget exceeded — skipping transcription for ${video.id}`,
+      );
+      outcome.skippedBudget = true;
+    }
+
+    const skipTranscription = overDuration || !withinBudget;
+
+    const res = await enrichVideo(
+      {
+        id: video.id,
+        caption: video.caption,
+        mediaUrl: video.mediaUrl,
+        transcript: video.transcript,
+        platform: video.platform,
+        platformVideoId: video.platformVideoId,
+        postUrl: video.postUrl,
+      },
+      {
+        persistScalars: async ({ transcript, hook, format, enrichedAt }) => {
+          await prisma.publicCreatorVideo.update({
+            where: { id: video.id },
+            data: { transcript, hook, format, enrichedAt },
+          });
+        },
+        persistEmbedding: async (embedding) => {
+          await writePublicCreatorVideoEmbedding(video.id, embedding);
+        },
+      },
+      {
+        skipTranscription,
+        // Durable fix: on a media-fetch 403 (expired IG CDN URL) re-resolve
+        // the current mediaUrl via the single-post scrape and retry ASR once
+        // — see lib/inspiration/transcript-recovery.ts. A non-media-fetch
+        // failure (rate-limit / quota / timeout) never triggers a re-scrape.
+        // `onAsrDuration` reports Groq's real audio length so the meter can
+        // reconcile the nominal reservation to actual minutes.
+        transcribe: (v) =>
+          recoverAwareTranscribe(
+            v,
+            onAsrDuration ? { onAsrDuration } : {},
+          ),
+      },
+    );
+
+    outcome.enriched = res.enriched;
+    outcome.hasTranscript = res.hasTranscript;
+    outcome.hasEmbedding = res.hasEmbedding;
+
+    // ── Post-mortem #8 chain trigger: record this video's resolution
+    // on today's EnrichmentBatchRun. A "completed" outcome means the
+    // pipeline finished (transcript optional, embedding optional —
+    // we count any non-throwing finish). A "terminal" outcome is a
+    // hard failure that retrying won't fix (handled below).
+    await markVideoCompleted(video.id).catch((err) => {
+      // Never let a batch-tracking glitch break the enrich job — the
+      // worst case is the format-discovery trigger doesn't fire today,
+      // which the next day's daily cron picks up.
+      console.warn(
+        `[popular-creator-enrich] markVideoCompleted(${video.id}) failed:`,
+        err instanceof Error ? err.message : String(err),
+      );
+    });
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    console.error(
+      `[popular-creator-enrich] Failed to enrich ${video.id}:`,
+      msg,
+    );
+
+    // Codex finding #9 — classify the error so we don't burn budget on
+    // a permanently broken row. Terminal verdicts (content policy,
+    // unsupported media, quota exhausted, persistent 4xx) flip
+    // `unEnrichable = true` so subsequent ticks skip the row entirely
+    // (the worker's `where` filter already excludes `unEnrichable: true`).
+    // Transient verdicts (5xx, timeout, rate-limit) leave `unEnrichable`
+    // alone so the next tick retries — the post-mortem #8 batch-tracking
+    // markVideoTerminal call still happens so today's batch can finalise.
+    const verdict = classifyEnrichError(err);
+    if (verdict.terminal) {
+      await prisma.publicCreatorVideo
+        .update({
+          where: { id: video.id },
+          data: {
+            unEnrichable: true,
+            unEnrichableReason: verdict.reason.slice(0, 200),
+            unEnrichableCheckedAt: new Date(),
+          },
+        })
+        .catch((markErr) => {
+          console.warn(
+            `[popular-creator-enrich] failed to mark ${video.id} unEnrichable:`,
+            markErr instanceof Error ? markErr.message : String(markErr),
+          );
+        });
+    }
+
+    // ── Terminal-failure classification (post-mortem #8): regardless of
+    // verdict above, the batch tracker treats this video as resolved-
+    // failure so today's batch can finalise (`attempts: 1` means there
+    // is no retry within this BullMQ job anyway).
+    await markVideoTerminal(video.id).catch((terminalErr) => {
+      console.warn(
+        `[popular-creator-enrich] markVideoTerminal(${video.id}) failed:`,
+        terminalErr instanceof Error
+          ? terminalErr.message
+          : String(terminalErr),
+      );
+    });
+  } finally {
+    // Reconcile the daily-ASR reservation to the real minutes Groq
+    // reported (or refund it when nothing was transcribed). Runs on the
+    // success AND error paths so a downstream throw never leaks a booked
+    // reservation. settle() swallows its own Redis errors (best-effort).
+    if (meter) await meter.settle();
+  }
+
+  return outcome;
+}
+
 const popularCreatorEnrichWorker = new Worker<PopularCreatorEnrichJobData>(
   "popular-creator-enrich",
   withWorkerAlerts<PopularCreatorEnrichJobData, unknown>(
@@ -243,16 +446,6 @@ const popularCreatorEnrichWorker = new Worker<PopularCreatorEnrichJobData>(
             ${claimSentinelFragment}
         `;
 
-    type ClaimedRow = {
-      id: string;
-      caption: string | null;
-      mediaUrl: string | null;
-      transcript: string | null;
-      platformVideoId: string;
-      postUrl: string;
-      platform: string | null;
-    };
-
     const pending = await prisma.$transaction(async (tx) => {
       // Stable ordering across replicas keeps the SKIP LOCKED conflict surface
       // small — both workers start from the same head and the loser hops to
@@ -336,173 +529,12 @@ const popularCreatorEnrichWorker = new Worker<PopularCreatorEnrichJobData>(
     let skippedBudget = 0;
 
     for (const video of pending) {
-      // Reserved BEFORE the try so the finally can settle it even if the row
-      // throws mid-enrichment (a leaked reservation would over-count the day).
-      let meter: AsrMeter | null = null;
-      try {
-        // Refresh the claim sentinel for THIS row right before processing it
-        // — see CLAIM_STALE_MS's doc comment. A batch claim is stamped once,
-        // up front, for every row in the batch; re-stamping the row that's
-        // actually about to run keeps a long batch's in-progress row always
-        // fresh, so staleness can only happen if a SINGLE video's processing
-        // exceeds CLAIM_STALE_MS (not possible under the transcribe cap).
-        // Best-effort: a failed refresh only reopens the (already-safe)
-        // work-stealing path, never data loss, so we log and continue rather
-        // than aborting the whole batch over it.
-        await prisma.publicCreatorVideo
-          .updateMany({
-            where: { id: video.id },
-            data: { unEnrichableCheckedAt: new Date() },
-          })
-          .catch((err) => {
-            console.warn(
-              `[popular-creator-enrich] claim sentinel refresh failed for ${video.id}:`,
-              err instanceof Error ? err.message : String(err),
-            );
-          });
-
-        const duration = videoDurationSec({ id: video.id });
-        // 180s cost guard — short-only.
-        const overDuration =
-          duration > 0 && duration > MAX_TRANSCRIBE_DURATION_SEC;
-        // Daily ASR-minutes cap. Reserve a NOMINAL booking up front (before the
-        // Groq call) so an over-budget day blocks transcription; the meter
-        // reconciles it to Groq's REAL reported duration after the call, or
-        // refunds it if nothing was transcribed. Skip the reservation entirely
-        // when we already know we won't transcribe (over the duration cap).
-        meter = overDuration ? null : await openAsrMeter();
-        const withinBudget = meter ? meter.allowed : true;
-        // Captured as a const so the transcribe closure below narrows cleanly.
-        const onAsrDuration = meter?.onAsrDuration;
-
-        if (overDuration) {
-          console.log(
-            `[popular-creator-enrich] Skipping transcription for ${video.id} — ${duration}s > ${MAX_TRANSCRIBE_DURATION_SEC}s (long-form)`,
-          );
-          skippedDuration++;
-        }
-        if (!withinBudget) {
-          console.warn(
-            `[popular-creator-enrich] Daily ASR budget exceeded — skipping transcription for ${video.id}`,
-          );
-          skippedBudget++;
-        }
-
-        const skipTranscription = overDuration || !withinBudget;
-
-        const res = await enrichVideo(
-          {
-            id: video.id,
-            caption: video.caption,
-            mediaUrl: video.mediaUrl,
-            transcript: video.transcript,
-            platform: video.platform,
-            platformVideoId: video.platformVideoId,
-            postUrl: video.postUrl,
-          },
-          {
-            persistScalars: async ({
-              transcript,
-              hook,
-              format,
-              enrichedAt,
-            }) => {
-              await prisma.publicCreatorVideo.update({
-                where: { id: video.id },
-                data: { transcript, hook, format, enrichedAt },
-              });
-            },
-            persistEmbedding: async (embedding) => {
-              await writePublicCreatorVideoEmbedding(video.id, embedding);
-            },
-          },
-          {
-            skipTranscription,
-            // Durable fix: on a media-fetch 403 (expired IG CDN URL) re-resolve
-            // the current mediaUrl via the single-post scrape and retry ASR once
-            // — see lib/inspiration/transcript-recovery.ts. A non-media-fetch
-            // failure (rate-limit / quota / timeout) never triggers a re-scrape.
-            // `onAsrDuration` reports Groq's real audio length so the meter can
-            // reconcile the nominal reservation to actual minutes.
-            transcribe: (v) =>
-              recoverAwareTranscribe(
-                v,
-                onAsrDuration ? { onAsrDuration } : {},
-              ),
-          },
-        );
-
-        if (res.enriched) enriched++;
-        if (res.hasTranscript) withTranscript++;
-        if (res.hasEmbedding) withEmbedding++;
-
-        // ── Post-mortem #8 chain trigger: record this video's resolution
-        // on today's EnrichmentBatchRun. A "completed" outcome means the
-        // pipeline finished (transcript optional, embedding optional —
-        // we count any non-throwing finish). A "terminal" outcome is a
-        // hard failure that retrying won't fix (handled below).
-        await markVideoCompleted(video.id).catch((err) => {
-          // Never let a batch-tracking glitch break the enrich job — the
-          // worst case is the format-discovery trigger doesn't fire today,
-          // which the next day's daily cron picks up.
-          console.warn(
-            `[popular-creator-enrich] markVideoCompleted(${video.id}) failed:`,
-            err instanceof Error ? err.message : String(err),
-          );
-        });
-      } catch (err) {
-        const msg = err instanceof Error ? err.message : String(err);
-        console.error(
-          `[popular-creator-enrich] Failed to enrich ${video.id}:`,
-          msg,
-        );
-
-        // Codex finding #9 — classify the error so we don't burn budget on
-        // a permanently broken row. Terminal verdicts (content policy,
-        // unsupported media, quota exhausted, persistent 4xx) flip
-        // `unEnrichable = true` so subsequent ticks skip the row entirely
-        // (the worker's `where` filter already excludes `unEnrichable: true`).
-        // Transient verdicts (5xx, timeout, rate-limit) leave `unEnrichable`
-        // alone so the next tick retries — the post-mortem #8 batch-tracking
-        // markVideoTerminal call still happens so today's batch can finalise.
-        const verdict = classifyEnrichError(err);
-        if (verdict.terminal) {
-          await prisma.publicCreatorVideo
-            .update({
-              where: { id: video.id },
-              data: {
-                unEnrichable: true,
-                unEnrichableReason: verdict.reason.slice(0, 200),
-                unEnrichableCheckedAt: new Date(),
-              },
-            })
-            .catch((markErr) => {
-              console.warn(
-                `[popular-creator-enrich] failed to mark ${video.id} unEnrichable:`,
-                markErr instanceof Error ? markErr.message : String(markErr),
-              );
-            });
-        }
-
-        // ── Terminal-failure classification (post-mortem #8): regardless of
-        // verdict above, the batch tracker treats this video as resolved-
-        // failure so today's batch can finalise (`attempts: 1` means there
-        // is no retry within this BullMQ job anyway).
-        await markVideoTerminal(video.id).catch((terminalErr) => {
-          console.warn(
-            `[popular-creator-enrich] markVideoTerminal(${video.id}) failed:`,
-            terminalErr instanceof Error
-              ? terminalErr.message
-              : String(terminalErr),
-          );
-        });
-      } finally {
-        // Reconcile the daily-ASR reservation to the real minutes Groq
-        // reported (or refund it when nothing was transcribed). Runs on the
-        // success AND error paths so a downstream throw never leaks a booked
-        // reservation. settle() swallows its own Redis errors (best-effort).
-        if (meter) await meter.settle();
-      }
+      const outcome = await enrichClaimedVideo(video);
+      if (outcome.enriched) enriched++;
+      if (outcome.hasTranscript) withTranscript++;
+      if (outcome.hasEmbedding) withEmbedding++;
+      if (outcome.skippedDuration) skippedDuration++;
+      if (outcome.skippedBudget) skippedBudget++;
     }
 
     // ── Post-mortem #8 chain trigger (per batch resolution check):
@@ -612,3 +644,4 @@ export {
   ENRICH_INTERVAL_MS,
   STALLED_INTERVAL_MS,
 };
+export type { ClaimedRow };
