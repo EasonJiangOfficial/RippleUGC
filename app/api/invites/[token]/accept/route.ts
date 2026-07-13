@@ -8,6 +8,7 @@ import { Prisma } from "@prisma/client";
 import { requireSession } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
 import { canCreateCampaign } from "@/lib/plan";
+import { isCreatorCapable } from "@/lib/creator/capability";
 import { autoAddBrandCreatorsAsInspirationSources } from "@/lib/brand-inspiration";
 import { createNotification } from "@/lib/notification-service";
 import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
@@ -55,11 +56,15 @@ async function postHandler(
   // can still claim CREATOR after a role change, and the JWT email can lag an
   // email change. Mirrors /api/campaigns/connect's DB role check so both join
   // paths gate identically (Codex HIGH).
+  // Dual-account F2: creator-capable = classic CREATOR OR a BRAND owner/community
+  // leader who opted into a creator account (isCreatorEnabled) — kept in lockstep
+  // with connect so both join paths accept a dual-account creator identically. The
+  // email-match check below still binds the invite to its intended recipient.
   const me = await prisma.user.findUnique({
     where: { id: userId! },
-    select: { role: true, email: true },
+    select: { role: true, email: true, isCreatorEnabled: true },
   });
-  if (!me || me.role !== "CREATOR") {
+  if (!me || !isCreatorCapable(me)) {
     return NextResponse.json(
       { error: "Only creator accounts can accept creator invites" },
       { status: 403 },

@@ -3,6 +3,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { STRIPE_CONNECT_ENABLED } from "@/lib/feature-flags";
 import { prisma } from "@/lib/prisma";
 import { requireSession } from "@/lib/session";
+import { isCreatorCapable } from "@/lib/creator/capability";
 import {
   createAccountLink,
   createExpressAccount,
@@ -38,14 +39,19 @@ export async function POST(req: NextRequest) {
   const { userId, error } = await requireSession();
   if (error) return error;
 
+  // Dual-account F2: creator-capable = classic CREATOR OR a BRAND owner/community
+  // leader who opted into a creator account (isCreatorEnabled). The Express
+  // account is created + linked to the SESSION user's OWN connectedPayoutAccount
+  // (where: { userId }), so a dual-account creator only onboards THEIR OWN creator
+  // payout identity. A dedicated VA / non-enabled BRAND stays 403.
   const user = await prisma.user.findUnique({
     where: { id: userId! },
-    select: { email: true, role: true },
+    select: { email: true, role: true, isCreatorEnabled: true },
   });
   if (!user) {
     return NextResponse.json({ error: "User not found" }, { status: 404 });
   }
-  if (user.role !== "CREATOR") {
+  if (!isCreatorCapable(user)) {
     return NextResponse.json({ error: "Forbidden" }, { status: 403 });
   }
 
