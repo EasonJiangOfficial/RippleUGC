@@ -20,7 +20,7 @@
  * RapidAPI scrapers — so thumbnail traffic can't burn scraper quota.
  */
 import { NextResponse } from "next/server";
-import axios from "axios";
+import axios, { type AxiosHeaderValue } from "axios";
 import { prisma } from "@/lib/prisma";
 import {
   isDurableThumbnailUrl,
@@ -81,6 +81,17 @@ async function updateRowThumbnail(
 }
 
 /**
+ * Narrow an axios response header value down to the `Content-Type` string we
+ * actually want. Response `Content-Type` is always either a single string or
+ * absent — never a number/boolean/array/AxiosHeaders instance in practice —
+ * but axios's `AxiosHeaderValue` type is a union of all of those, so this
+ * narrows explicitly rather than assuming the shape.
+ */
+function resolveContentType(value: AxiosHeaderValue | undefined): string {
+  return typeof value === "string" ? value : "image/jpeg";
+}
+
+/**
  * Best-effort: persist freshly-fetched thumbnail bytes to durable storage and
  * repoint the row at the durable URL, so an ephemeral Instagram/TikTok CDN URL
  * we just successfully fetched never expires into a blank again. Never throws.
@@ -129,7 +140,7 @@ async function recoverThumbnailViaOEmbed(
       timeout: 8_000,
     });
     if (imgRes.status === 200 && imgRes.data) {
-      const ct = imgRes.headers["content-type"] ?? "image/jpeg";
+      const ct = resolveContentType(imgRes.headers["content-type"]);
       // Upgrade to a durable mirror so the freshly-recovered thumbnail can't
       // expire into a blank again.
       await persistDurable(id, source, imgRes.data, ct);
@@ -200,7 +211,7 @@ async function recoverYouTubeThumbnail(
       timeout: 8_000,
     });
     if (imgRes.status === 200 && imgRes.data) {
-      const ct = imgRes.headers["content-type"] ?? "image/jpeg";
+      const ct = resolveContentType(imgRes.headers["content-type"]);
       await persistDurable(id, source, imgRes.data, ct);
       return new NextResponse(imgRes.data, {
         headers: {
@@ -255,7 +266,7 @@ export async function serveHealingThumbnail(
       });
 
       if (res.status === 200 && res.data) {
-        const contentType = res.headers["content-type"] ?? "image/jpeg";
+        const contentType = resolveContentType(res.headers["content-type"]);
         // Self-heal: if the stored URL is an ephemeral CDN URL (not yet
         // mirrored), persist these bytes durably so the next expiry can't blank
         // it. One-time per thumbnail — once durable, this branch is skipped.
