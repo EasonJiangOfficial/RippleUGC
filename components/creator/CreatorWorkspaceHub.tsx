@@ -26,7 +26,7 @@ interface WorkspaceCounts {
   openPersonalGoals: number;
 }
 
-function currentWeekStart(): string {
+export function currentWeekStart(): string {
   const d = new Date();
   const day = d.getUTCDay();
   const daysFromMonday = day === 0 ? 6 : day - 1;

@@ -3,7 +3,7 @@ import React from "react";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { CreatorWorkspaceHub } from "../CreatorWorkspaceHub";
+import { CreatorWorkspaceHub, currentWeekStart } from "../CreatorWorkspaceHub";
 
 vi.mock("@/components/creator/CreatorOnboardingRoadmapCard", () => ({
   CreatorOnboardingRoadmapCard: ({ compact }: { compact?: boolean }) => (
@@ -66,7 +66,15 @@ const emptyCountsFetch = vi.fn(async (url: string) => {
     return { ok: true, json: async () => ({ summaries: [{ goals: [{ completedAt: null }] }] }) };
   }
   if (url.includes("/api/community/weekly-goals")) {
-    return { ok: true, json: async () => ({ goals: [{ weekStartDate: "2026-07-06", completedAt: null }] }) };
+    // weekStartDate must be THIS week's Monday — the hub filters personal
+    // goals to the current week, so a hardcoded date rots every Monday
+    // (a literal "2026-07-06" here went red the moment the week rolled).
+    return {
+      ok: true,
+      json: async () => ({
+        goals: [{ weekStartDate: currentWeekStart(), completedAt: null }],
+      }),
+    };
   }
   return { ok: true, json: async () => ({}) };
 });
