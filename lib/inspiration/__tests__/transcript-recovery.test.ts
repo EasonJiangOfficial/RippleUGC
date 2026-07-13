@@ -196,7 +196,7 @@ describe("recoverAndRetryTranscript — full orchestration", () => {
     expect(d.transcribe).toHaveBeenCalledTimes(1);
   });
 
-  it("recovered-no-speech: fresh URL, retry empty → marked unEnrichable", async () => {
+  it("recovered-no-speech (R6 + Round 3): fresh URL, retry empty → DEFERS the mark (no mid-flow write)", async () => {
     const d = deps({
       scrapeInstagramPost: vi.fn().mockResolvedValue({ mediaUrl: "https://fresh/v.mp4" }),
       transcribe: vi.fn().mockResolvedValue({ status: "empty" } as TranscriptionOutcome),
@@ -204,7 +204,22 @@ describe("recoverAndRetryTranscript — full orchestration", () => {
     const res = await recoverAndRetryTranscript(row(), d);
 
     expect(res.decision).toBe("recovered-no-speech");
-    expect(d.markUnEnrichable).toHaveBeenCalledWith("row-1", RECOVERY_REASON.NO_SPEECH);
+    // Round 3 (anti-stranding, symmetric to the stored-no-speech Finding 1): the
+    // terminal mark is DEFERRED — NOT written mid-flow. Writing unEnrichable=true
+    // here would strand the row in the LIVE worker if a later enrichVideo step
+    // threw transiently (the worker's `enrichedAt IS NULL AND unEnrichable=false`
+    // selector would exclude an already-flipped row forever). The CALLER
+    // dead-letters post-settle.
+    expect(res.markedUnEnrichable).toBe(false);
+    expect(d.markUnEnrichable).not.toHaveBeenCalled();
+    // The reason is still carried on the decision so the caller writes it verbatim.
+    expect(res.reason).toBe(RECOVERY_REASON.NO_SPEECH);
+    // The fresh URL WAS persisted, so a post-settle retry is cheap (no re-scrape).
+    expect(res.mediaUrl).toBe("https://fresh/v.mp4");
+    expect(d.persistMediaUrl).toHaveBeenCalledWith("row-1", "https://fresh/v.mp4");
+    // Bounded: exactly one re-scrape + one ASR retry.
+    expect(d.scrapeInstagramPost).toHaveBeenCalledTimes(1);
+    expect(d.transcribe).toHaveBeenCalledTimes(1);
   });
 
   it("retry-transient: fresh URL, retry rate-limited → NOT dead-lettered", async () => {
@@ -357,6 +372,45 @@ describe("recoverAwareTranscribe — the enrichVideo override", () => {
       transcript: null,
       mediaUrl: null,
       reason: RECOVERY_REASON.NO_SPEECH_STORED,
+    });
+  });
+
+  it("recovered no-speech via re-scrape (R6 + Round 3): stored 403 → fresh URL → empty → DEFERS the mark, no mid-flow write", async () => {
+    // The WORKER path shape (recoverAwareTranscribe is what the live worker wires
+    // with NO deps → the default prisma writer). The stored URL 403s → re-scrape
+    // yields a fresh URL → the retry ASR finds the clip silent (empty). The
+    // terminal mark must be DEFERRED (not written mid-flow) exactly like the
+    // stored-no-speech case, so a later transient enrichVideo step cannot strand
+    // the row in the worker. The injected markUnEnrichable mock stands in for the
+    // writer that would run in production; proving it is never called proves no
+    // mid-flow write regardless of which writer (default or injected) is wired.
+    const scrape = vi.fn().mockResolvedValue({ mediaUrl: "https://fresh/v.mp4" });
+    const transcribe = vi
+      .fn()
+      .mockResolvedValueOnce(unfetchable) // stored url 403s → triggers re-scrape
+      .mockResolvedValueOnce({ status: "empty" } as TranscriptionOutcome); // fresh url silent
+    const onDecision = vi.fn();
+    const d = deps({ scrapeInstagramPost: scrape, transcribe, onDecision });
+
+    const out = await recoverAwareTranscribe(
+      { id: "row-1", mediaUrl: "https://expired/v.mp4", platform: "INSTAGRAM", postUrl: row().postUrl, platformVideoId: "x" },
+      d,
+    );
+    expect(out).toBeNull();
+    // A re-scrape DID happen here (media-fetch 403) — unlike the stored-no-speech
+    // case, which never re-scrapes.
+    expect(scrape).toHaveBeenCalledTimes(1);
+    // Load-bearing anti-stranding property: NO mid-flow unEnrichable write.
+    expect(d.markUnEnrichable).not.toHaveBeenCalled();
+    // The deferred decision is emitted exactly once so the backfill can tally it
+    // AND perform the post-settle dead-letter after the row fully settles.
+    expect(onDecision).toHaveBeenCalledTimes(1);
+    expect(onDecision.mock.calls[0][0]).toMatchObject({
+      decision: "recovered-no-speech",
+      markedUnEnrichable: false,
+      transcript: null,
+      mediaUrl: "https://fresh/v.mp4",
+      reason: RECOVERY_REASON.NO_SPEECH,
     });
   });
 

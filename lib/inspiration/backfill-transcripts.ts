@@ -472,14 +472,18 @@ export async function runTranscriptBackfill(
         );
         tallyRow(summary, res.skippedReason, res.hasTranscript, lastDecision);
 
-        // Finding 1: dead-letter a stored-no-speech row AFTER it has fully
-        // settled — never mid-flow inside recoverAwareTranscribe — so a transient
+        // Finding 1 (stored path) + Round 3 (recovered path): dead-letter a
+        // no-speech row AFTER it has fully settled — never mid-flow inside
+        // recoverAwareTranscribe / recoverAndRetryTranscript — so a transient
         // downstream enrichVideo failure (which would have thrown above, skipping
-        // this) leaves the row retryable instead of stranded. Best-effort: a
-        // failed mark just means a later drain re-attempts the row.
-        if (isStoredNoSpeechDecision(lastDecision)) {
+        // this) leaves the row retryable instead of stranded. BOTH no-speech
+        // outcomes defer identically; the reason distinguishes them (stored URL
+        // vs re-scraped URL). Best-effort: a failed mark just means a later drain
+        // re-attempts the row.
+        const deferredReason = deferredNoSpeechReason(lastDecision);
+        if (deferredReason) {
           try {
-            await markUnEnrichableWriter(row.id, RECOVERY_REASON.NO_SPEECH_STORED);
+            await markUnEnrichableWriter(row.id, deferredReason);
             summary.markedUnEnrichable++;
           } catch (markErr) {
             logger.warn(
@@ -566,13 +570,26 @@ function rowConsumedAsr(
 }
 
 /**
- * Whether the settled row's recovery decision is a terminal stored-no-speech —
- * the caller then performs the DEFERRED, post-settle dead-letter (Finding 1).
- * Taken as a param so the check is not defeated by the caller's control-flow
- * narrowing of the closure-mutated `lastDecision`.
+ * If the settled row's recovery decision is a terminal no-speech outcome whose
+ * dead-letter is DEFERRED to post-settle, return the `unEnrichableReason` to
+ * write; otherwise null. BOTH no-speech paths defer identically:
+ *   - `stored-no-speech`    (Finding 1) → the stored URL fetched but was silent;
+ *   - `recovered-no-speech` (Round 3)   → a re-scraped URL fetched but was silent.
+ * The recovery core emits either decision with `markedUnEnrichable:false` and
+ * writes nothing mid-flow; the backfill marks `unEnrichable` AFTER the row
+ * settles so a transient downstream enrichVideo throw leaves it retryable. Taken
+ * as a param so the check is not defeated by the caller's control-flow narrowing
+ * of the closure-mutated `lastDecision`.
  */
-function isStoredNoSpeechDecision(decision: RecoveryResult | null): boolean {
-  return decision?.decision === "stored-no-speech";
+function deferredNoSpeechReason(decision: RecoveryResult | null): string | null {
+  switch (decision?.decision) {
+    case "stored-no-speech":
+      return RECOVERY_REASON.NO_SPEECH_STORED;
+    case "recovered-no-speech":
+      return RECOVERY_REASON.NO_SPEECH;
+    default:
+      return null;
+  }
 }
 
 /** Classify one processed row into the summary buckets. */

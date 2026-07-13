@@ -480,6 +480,93 @@ describe("runTranscriptBackfill — Finding 1: stored-no-speech dead-letter is D
   });
 });
 
+describe("runTranscriptBackfill — Round 3: recovered-no-speech dead-letter is DEFERRED to post-settle", () => {
+  /** Stored URL 403s → re-scrape yields a fresh URL → the retry ASR is silent. */
+  function recoveredNoSpeechDeps(
+    markUnEnrichable: (id: string, reason: string) => Promise<void>,
+  ): RecoverAndRetryDeps {
+    return {
+      scrapeInstagramPost: vi
+        .fn()
+        .mockResolvedValue({ mediaUrl: "https://fresh.cdn/v.mp4" }),
+      transcribe: vi.fn(async (url?: string | null): Promise<TranscriptionOutcome> =>
+        url?.includes("fresh")
+          ? { status: "empty" } // fresh URL fetches but the clip is silent
+          : { status: "media-unfetchable", message: "403 failed to retrieve media" },
+      ),
+      persistMediaUrl: vi.fn(async () => {}),
+      markUnEnrichable,
+      hasRapidApiKey: () => true,
+      isPermanentScrapeError: () => false,
+      logger: SILENT,
+    };
+  }
+
+  it("does NOT dead-letter a recovered-no-speech row when a downstream enrichVideo step throws transiently (stays retryable)", async () => {
+    const markUnEnrichable = vi.fn(async () => {});
+    // persistScalars — a step DOWNSTREAM of the no-speech re-scrape+retry inside
+    // enrichVideo — throws transiently (a DB/network blip after the caption-derived
+    // hook/format were computed). Pre-fix, recoverAndRetryTranscript had ALREADY
+    // flipped unEnrichable=true mid-flow, stranding the row; the fix defers the
+    // mark to AFTER a clean settle, so this throw leaves the row retryable.
+    vi.mocked(prisma.publicCreatorVideo.update).mockRejectedValue(
+      new Error("transient DB write error"),
+    );
+
+    const summary = await runTranscriptBackfill({
+      loadBatch: stubLoad([brow("rns1")]),
+      countBacklog: async () => 1,
+      recoveryDeps: recoveredNoSpeechDeps(markUnEnrichable),
+      checkAsrBudget: OK_BUDGET,
+      reserveAsrMinutes: async () => ({ allowed: true, release: vi.fn(async () => {}) }),
+      asrMinutesPerRow: 2,
+      sleep: NO_SLEEP,
+      logger: SILENT,
+    });
+
+    // The load-bearing anti-stranding property: NO dead-letter on a transient
+    // downstream failure. The deferred mark runs only after a clean settle.
+    expect(markUnEnrichable).not.toHaveBeenCalled();
+    expect(summary.markedUnEnrichable).toBe(0);
+    // Counted as transient (retryable next drain), not recovered-no-speech.
+    expect(summary.transient).toBe(1);
+    expect(summary.recoveredNoSpeech).toBe(0);
+  });
+
+  it("dead-letters a recovered-no-speech row post-settle when enrichVideo settles cleanly, and ONLY after persistScalars (R6 benefit preserved)", async () => {
+    const markUnEnrichable = vi.fn(async () => {});
+
+    const summary = await runTranscriptBackfill({
+      loadBatch: stubLoad([brow("rns1")]),
+      countBacklog: async () => 1,
+      recoveryDeps: recoveredNoSpeechDeps(markUnEnrichable),
+      checkAsrBudget: OK_BUDGET,
+      reserveAsrMinutes: async () => ({ allowed: true, release: vi.fn(async () => {}) }),
+      asrMinutesPerRow: 2,
+      sleep: NO_SLEEP,
+      logger: SILENT,
+    });
+
+    // Clean settle → the deferred dead-letter fires so a later drain (which filters
+    // unEnrichable:false) skips this silent clip: R6's "not re-transcribed every
+    // drain" benefit, achieved WITHOUT the mid-flow strand risk. Reason is the
+    // re-scrape variant, distinguishing it from the stored-no-speech reason.
+    expect(markUnEnrichable).toHaveBeenCalledTimes(1);
+    expect(markUnEnrichable).toHaveBeenCalledWith("rns1", "no-speech-after-rescrape");
+    expect(summary.markedUnEnrichable).toBe(1);
+    expect(summary.recoveredNoSpeech).toBe(1);
+
+    // Mutation-smoke discriminator: the mark must land AFTER persistScalars (the
+    // only prisma.update on this path — persistMediaUrl + markUnEnrichable are
+    // injected mocks, embedding is skipped), proving it is POST-settle, not
+    // mid-flow. Pre-fix (mid-flow mark, during transcribe) this order is reversed.
+    const scalarOrder = vi.mocked(prisma.publicCreatorVideo.update).mock
+      .invocationCallOrder[0];
+    const markOrder = markUnEnrichable.mock.invocationCallOrder[0];
+    expect(markOrder).toBeGreaterThan(scalarOrder);
+  });
+});
+
 describe("runTranscriptBackfill — Finding 2: refunds reserved minutes for non-consuming rows", () => {
   it("releases the reservation for a non-consuming (dead) row but keeps it for a recovered one", async () => {
     const releases: Array<ReturnType<typeof vi.fn>> = [];

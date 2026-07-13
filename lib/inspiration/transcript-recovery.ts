@@ -218,7 +218,7 @@ export async function recoverFreshMediaUrl(
 
 export type RecoveryDecision =
   | "recovered" // fresh URL + a real transcript
-  | "recovered-no-speech" // fresh URL, retry produced no speech → unEnrichable
+  | "recovered-no-speech" // fresh URL, retry produced no speech → unEnrichable (DEFERRED: caller marks post-settle)
   | "still-unfetchable" // fresh URL, retry STILL a media-fetch failure → unEnrichable
   | "retry-transient" // fresh URL, retry hit a transient ASR error → left for next pass
   | "dead" // post gone / no media → unEnrichable
@@ -278,10 +278,16 @@ export const defaultMarkUnEnrichable = async (
 
 /**
  * Re-scrape the row's fresh media URL and, if obtained, persist it and retry
- * transcription exactly ONCE. Marks the row `unEnrichable` on the terminal
- * outcomes (dead post, retry-still-unfetchable, retry-no-speech) so it is never
- * re-attempted; leaves it untouched (retryable next pass) on a transient scrape
- * / ASR error; leaves it untouched on an unsupported platform.
+ * transcription exactly ONCE. Marks the row `unEnrichable` MID-FLOW on the
+ * media-absent terminal outcomes (dead post, retry-still-unfetchable) so it is
+ * never re-attempted. The retry-NO-SPEECH terminal outcome is also permanent for
+ * re-transcription, but its dead-letter is DEFERRED (Round 3 — symmetric to the
+ * stored-no-speech Finding 1): it emits a `recovered-no-speech` decision with
+ * `markedUnEnrichable:false` and writes NOTHING mid-flow, because the clip is
+ * still caption-enrichable and a mid-flow flip would strand the row if a later
+ * `enrichVideo` step threw transiently; the CALLER dead-letters post-settle.
+ * Transient scrape / ASR errors and unsupported platforms are left untouched
+ * (retryable next pass).
  *
  * Cost bound: ≤ 1 single-post scrape + ≤ 1 ASR retry. Never loops.
  */
@@ -358,13 +364,28 @@ export async function recoverAndRetryTranscript(
   }
 
   if (retry.status === "empty") {
-    await markUnEnrichable(row.id, RECOVERY_REASON.NO_SPEECH);
+    // TERMINAL no-speech (R6), DEFERRED marking (Round 3 — symmetric to Finding
+    // 1's stored-no-speech deferral): the fresh re-scraped URL fetched fine but
+    // the clip is genuinely silent. A silent clip yields no transcript however
+    // often it is retried, so it must not be re-transcribed every backfill drain
+    // — but it is NOT unrecoverable (the caption-derived hook/format/embedding are
+    // still valid). Do NOT write `unEnrichable` mid-flow: a LATER `enrichVideo`
+    // step (`persistScalars` / `persistEmbedding`) can throw TRANSIENTLY, and the
+    // LIVE worker's retry selector (`enrichedAt IS NULL AND unEnrichable=false`)
+    // would then exclude an already-flipped row FOREVER (permanent strand). Emit
+    // the decision with `markedUnEnrichable:false` and let the CALLER dead-letter
+    // AFTER the row settles — exactly as the stored-no-speech branch does:
+    //   - the BACKFILL marks `unEnrichable` post-settle (backfill-transcripts.ts);
+    //   - the WORKER wires NO deps here, so nothing is marked; it relies on
+    //     `enrichVideo` stamping `enrichedAt` to exclude a cleanly-settled row,
+    //     and a transient downstream throw leaves `unEnrichable=false` → retried.
+    // The fresh URL was already persisted, so a retry is cheap (no re-scrape).
     return emit({
       decision: "recovered-no-speech",
       transcript: null,
       mediaUrl: freshUrl,
       reason: RECOVERY_REASON.NO_SPEECH,
-      markedUnEnrichable: true,
+      markedUnEnrichable: false,
     });
   }
 
