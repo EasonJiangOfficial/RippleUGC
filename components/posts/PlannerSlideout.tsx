@@ -74,8 +74,6 @@ import { canPostForUser, YOUTUBE_ENABLED } from "@/lib/feature-flags";
 // postable "Campaign" picker. The helper imports the COMMUNITY discriminator
 // from the client-safe constants leaf (NOT the @/lib/community barrel).
 import { excludeCommunityCampaigns } from "@/lib/campaign-categories";
-// (hidden: auto-warmup feature disabled in UI — Cancel warmup button removed)
-// import { showCancelWarmupButton } from "@/lib/posts/warmup-gate";
 import { useSession } from "next-auth/react";
 import { format } from "date-fns";
 import { parseDatetimeLocal } from "@/lib/calendar-grid";
@@ -427,11 +425,6 @@ export function PlannerSlideout({
   // ─── Delete state ──────────────────────────────────────────────────────────
   const [isDeleting, setIsDeleting] = useState(false);
   const [retryingTargetId, setRetryingTargetId] = useState<string | null>(null);
-
-  // ─── Cancel warmup state ──────────────────────────────────────────────────
-  // (hidden: auto-warmup feature disabled in UI — cancel-warmup button removed)
-  // const [isCancellingWarmup, setIsCancellingWarmup] = useState(false);
-  // const [warmupCancelled, setWarmupCancelled] = useState(false);
 
   // ─── Reschedule state ─────────────────────────────────────────────────────
   const [showReschedule, setShowReschedule] = useState(false);
@@ -2595,50 +2588,12 @@ export function PlannerSlideout({
 
         {/* Actions */}
         <div className="flex items-center gap-2 pt-2 border-t border-themed">
-          {/* (hidden: auto-warmup feature disabled in UI — "Cancel warmup"
-              button + "Warmup cancelled" label removed. Backend cancel-warmup
-              route + the showCancelWarmupButton gate stay intact. Original JSX
-              preserved below for recovery; restoring it also requires
-              un-commenting the isCancellingWarmup / warmupCancelled state and
-              the showCancelWarmupButton import.)
-
-          {showCancelWarmupButton({
-            warmupScheduled: existingPost.warmupScheduled,
-            status: existingPost.status,
-            scheduledAt: existingPost.scheduledAt,
-            warmupCancelled,
-          }) && (
-              <button
-                disabled={isCancellingWarmup}
-                onClick={async () => {
-                  setIsCancellingWarmup(true);
-                  try {
-                    const res = await fetch(`/api/posts/${existingPost.id}/cancel-warmup`, {
-                      method: "POST",
-                    });
-                    if (res.ok) {
-                      toast.success("Warmup cancelled. Post will publish without pre-warming.");
-                      setWarmupCancelled(true);
-                    } else {
-                      const data = await res.json().catch(() => ({}));
-                      toast.error(data.error || "Failed to cancel warmup");
-                    }
-                  } catch {
-                    toast.error("Failed to cancel warmup");
-                  } finally {
-                    setIsCancellingWarmup(false);
-                  }
-                }}
-                className="flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-amber-600 hover:text-amber-500 dark:text-amber-400 dark:hover:text-amber-300 bg-amber-500/10 hover:bg-amber-500/20 border border-amber-500/30 rounded-lg transition-all"
-                data-testid="cancel-warmup-button"
-              >
-                {isCancellingWarmup ? "Cancelling..." : "Cancel warmup"}
-              </button>
-            )}
-          {warmupCancelled && (
-            <span className="text-xs text-themed-dim">Warmup cancelled</span>
-          )}
-          */}
+          {/* The "Cancel warmup" button + its backend route
+              (POST /api/posts/[id]/cancel-warmup) and the showCancelWarmupButton
+              gate were removed in the Tier B warmup-strip cleanup — both were
+              already unreachable dead code (no live caller). See git history
+              for the original implementation if the warmup feature is ever
+              restored. */}
           <button
             disabled={isDeleting}
             onClick={async () => {

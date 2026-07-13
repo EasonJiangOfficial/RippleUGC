@@ -22,12 +22,8 @@ vi.mock("@/lib/feature-flags", () => ({ WARMUP_FEATURE_ENABLED: true }));
 import {
   isWarmupEligibleAccount,
   shouldScheduleWarmupAtCreation,
-  showCancelWarmupButton,
   type WarmupEligibleAccountInput,
 } from "@/lib/posts/warmup-gate";
-
-const FUTURE = new Date(Date.now() + 60 * 60 * 1000).toISOString(); // +1 hour
-const PAST = new Date(Date.now() - 60 * 60 * 1000).toISOString(); // -1 hour
 
 const eligibleIG: WarmupEligibleAccountInput = {
   autoWarmup: true,
@@ -96,98 +92,7 @@ describe("shouldScheduleWarmupAtCreation (creation path)", () => {
 // automated warmup bot that enqueued at publish time was deleted (owner
 // decision: VAs do warmups). The creation-path gate `shouldScheduleWarmupAtCreation`
 // (still live; it writes ScheduledPost.warmupScheduled) stays covered above.
-
-// ─── Planner JSX gate: showCancelWarmupButton ────────────────────────────────
 //
-// The exact rule rendered by components/posts/PlannerSlideout.tsx (it imports
-// THIS function), so these assertions cover the real component behavior.
-
-describe("showCancelWarmupButton gate", () => {
-  it("shows the button when all conditions are satisfied", () => {
-    expect(
-      showCancelWarmupButton({
-        warmupScheduled: true,
-        status: "SCHEDULED",
-        scheduledAt: FUTURE,
-        warmupCancelled: false,
-      }),
-    ).toBe(true);
-  });
-
-  it("hides the button for legacy PENDING_APPROVAL (approval removed — only SCHEDULED qualifies)", () => {
-    expect(
-      showCancelWarmupButton({
-        warmupScheduled: true,
-        status: "PENDING_APPROVAL",
-        scheduledAt: FUTURE,
-        warmupCancelled: false,
-      }),
-    ).toBe(false);
-  });
-
-  it("hides the button when warmupScheduled is false (warmup was never queued)", () => {
-    expect(
-      showCancelWarmupButton({
-        warmupScheduled: false,
-        status: "SCHEDULED",
-        scheduledAt: FUTURE,
-        warmupCancelled: false,
-      }),
-    ).toBe(false);
-  });
-
-  it("hides the button when status is PUBLISHED", () => {
-    expect(
-      showCancelWarmupButton({
-        warmupScheduled: true,
-        status: "PUBLISHED",
-        scheduledAt: FUTURE,
-        warmupCancelled: false,
-      }),
-    ).toBe(false);
-  });
-
-  it("hides the button when status is FAILED", () => {
-    expect(
-      showCancelWarmupButton({
-        warmupScheduled: true,
-        status: "FAILED",
-        scheduledAt: FUTURE,
-        warmupCancelled: false,
-      }),
-    ).toBe(false);
-  });
-
-  it("hides the button when scheduledAt is in the past", () => {
-    expect(
-      showCancelWarmupButton({
-        warmupScheduled: true,
-        status: "SCHEDULED",
-        scheduledAt: PAST,
-        warmupCancelled: false,
-      }),
-    ).toBe(false);
-  });
-
-  it("hides the button when warmupCancelled is true (already cancelled this session)", () => {
-    expect(
-      showCancelWarmupButton({
-        warmupScheduled: true,
-        status: "SCHEDULED",
-        scheduledAt: FUTURE,
-        warmupCancelled: true,
-      }),
-    ).toBe(false);
-  });
-
-  it("hides the button when both warmupScheduled and warmupCancelled are false", () => {
-    expect(
-      showCancelWarmupButton({
-        warmupScheduled: false,
-        status: "SCHEDULED",
-        scheduledAt: FUTURE,
-        warmupCancelled: false,
-      }),
-    ).toBe(false);
-  });
-});
+// Tier B cleanup (this commit) also removed `showCancelWarmupButton` and its
+// test coverage here — the planner's "Cancel warmup" button and the backend
+// route it called were both already unreachable (dead code, no live caller).

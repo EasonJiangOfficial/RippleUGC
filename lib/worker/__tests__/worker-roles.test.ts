@@ -131,14 +131,15 @@ describe("parseWorkerRoles — fail-loud on unknown tokens", () => {
 describe("coverage invariant — every worker/ BullMQ queue is owned exactly once", () => {
   // The GROUND-TRUTH list of every `new Worker("<name>")` queue registered
   // anywhere under worker/, enumerated as a literal (per the recon map):
-  //   19 registered by worker/index.ts (directly or via role-gated requires)
+  //   18 registered by worker/index.ts (directly or via role-gated requires)
   //   + generate-portfolio (worker/portfolio.ts).
   // NOTE (2026-07-12): warmup-session (worker/warmup.ts) was removed — the
   // automated warmup bot was deleted per owner decision (VAs do warmups).
+  // A later Tier B cleanup also removed the engagement-session worker (its
+  // only producer route was already permanently dead).
   const ALL_KNOWN_QUEUES: readonly string[] = [
     // index.ts direct workers
     "publish-post",
-    "engagement-session",
     "match-videos",
     "stripe-connect-payouts",
     "drive-watch",
@@ -165,8 +166,8 @@ describe("coverage invariant — every worker/ BullMQ queue is owned exactly onc
   const flatRoleQueues = EVERY_ROLE.flatMap((r) => ROLE_QUEUES[r]);
   const owned = [...flatRoleQueues, ...SEPARATE_ENTRYPOINT_QUEUES];
 
-  it("index.ts registers exactly 19 queues across ROLE_QUEUES", () => {
-    expect(flatRoleQueues.length).toBe(19);
+  it("index.ts registers exactly 18 queues across ROLE_QUEUES", () => {
+    expect(flatRoleQueues.length).toBe(18);
   });
 
   it("every known queue is owned by exactly one place (no orphan)", () => {
