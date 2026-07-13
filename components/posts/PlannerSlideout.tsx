@@ -41,8 +41,10 @@ import {
   RotateCcw,
   Plus,
   Info,
+  Sparkles,
 } from "lucide-react";
 import { CAPTION_DRIVE_MATCH_HINT } from "@/lib/planner/drive-fill";
+import { formatContextFor } from "@/lib/planner/format-context";
 import { useRouter } from "next/navigation";
 import { DateTimePicker } from "@/components/ui/DateTimePicker";
 import {
@@ -231,6 +233,14 @@ interface ExistingPost {
   referenceVideoType?: ReferenceVideoType | null;
   referenceVideoId?: string | null;
   referenceVideoSnapshot?: unknown;
+  // Ultra viral-script P1 provenance — set when this row's script-drop pick
+  // matched a currently-published TrendingFormat. P3's format-context
+  // section (name + "why this works") renders only when both this AND the
+  // joined `trendingFormat` below are present — see
+  // lib/planner/format-context.ts.
+  trendingFormatId?: string | null;
+  /** Joined server-side by GET /api/posts/[id]. */
+  trendingFormat?: { name: string; description: string } | null;
 }
 
 // ─── Helpers ────────────────────────────────────────────────────────────────
@@ -1766,6 +1776,10 @@ export function PlannerSlideout({
       setIsEditingCaption(true);
     };
 
+    // Ultra viral-script P3 — "why this works" format context. Null for
+    // every row with no trendingFormatId, matching today exactly.
+    const formatContext = formatContextFor(existingPost);
+
     return (
       <div className="space-y-5">
         {/* Header: Campaign + Status + Actions */}
@@ -2093,6 +2107,24 @@ export function PlannerSlideout({
                 {existingPost.hashtags}
               </div>
             )}
+          </div>
+        )}
+
+        {/* Ultra viral-script P3 — format context. Only rendered when the
+            script-drop engine's pick matched a published TrendingFormat
+            (ScheduledPost.trendingFormatId); null for every other row. */}
+        {formatContext && (
+          <div
+            className="flex items-start gap-2 rounded-xl surface-secondary border border-themed p-3"
+            data-testid="format-context-section"
+          >
+            <Sparkles className="w-4 h-4 text-purple-600 dark:text-purple-400 shrink-0 mt-0.5" aria-hidden="true" />
+            <div className="min-w-0">
+              <p className="text-xs font-medium text-themed">{formatContext.name}</p>
+              {formatContext.whyThisWorks && (
+                <p className="text-xs text-themed-muted mt-0.5">{formatContext.whyThisWorks}</p>
+              )}
+            </div>
           </div>
         )}
 
@@ -2677,6 +2709,13 @@ export function PlannerSlideout({
 
   function renderCreateForm() {
     const restoredAgoLabel = restoredAt ? timeAgo(restoredAt) : null;
+    // Ultra viral-script P3 — "why this works" format context. This form also
+    // renders for a blank-draft script-drop row (no video/targets attached
+    // yet — the common state for a FRESH script row, before the creator
+    // films it), so `existingPost` may be loaded here too. Null (renders
+    // nothing) for a genuinely new post (no existingPost at all) or any row
+    // with no trendingFormatId.
+    const formatContext = existingPost ? formatContextFor(existingPost) : null;
     return (
       <form onSubmit={handleSubmit} className="space-y-5">
         {/* Restored-draft banner — only when the draft is > 1 hour old.
@@ -2921,6 +2960,25 @@ export function PlannerSlideout({
             </div>
           )}
         </div>
+
+        {/* Ultra viral-script P3 — format context. Renders for a blank-draft
+            script-drop row before the creator has filmed/attached video —
+            the common state this form covers. Only when the drop's pick
+            matched a published TrendingFormat; null otherwise. */}
+        {formatContext && (
+          <div
+            className="flex items-start gap-2 rounded-xl surface-secondary border border-themed p-3"
+            data-testid="format-context-section"
+          >
+            <Sparkles className="w-4 h-4 text-purple-600 dark:text-purple-400 shrink-0 mt-0.5" aria-hidden="true" />
+            <div className="min-w-0">
+              <p className="text-xs font-medium text-themed">{formatContext.name}</p>
+              {formatContext.whyThisWorks && (
+                <p className="text-xs text-themed-muted mt-0.5">{formatContext.whyThisWorks}</p>
+              )}
+            </div>
+          </div>
+        )}
 
         {/* Reference video — the SAME chooser as the planner row's "Add
             reference" cell, attached to THIS post. The planner pre-creates a

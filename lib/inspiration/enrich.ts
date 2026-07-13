@@ -23,60 +23,14 @@ import { embedText, hasOpenAIKey } from "./openai";
 import { transcribeFromUrl } from "./transcribe";
 import { classifyFormat } from "./classify";
 import { lookupCachedEnrichment } from "./transcript-cache";
+import { extractHook } from "./extract-hook";
 
-// ─── Hook extraction (pure) ─────────────────────────────────────────────────
-
-/**
- * The hook is the opening line of a UGC video — the first thing the viewer
- * hears. We take the first sentence of the transcript; if there's no
- * transcript we fall back to the first non-empty line of the caption.
- *
- * Returns `null` when neither source yields anything usable.
- */
-export function extractHook(
-  transcript: string | null | undefined,
-  caption: string | null | undefined,
-): string | null {
-  const fromTranscript = firstSentence(transcript);
-  if (fromTranscript) return fromTranscript;
-
-  const fromCaption = firstLine(caption);
-  if (fromCaption) return fromCaption;
-
-  return null;
-}
-
-/** First sentence of a block of text, trimmed and length-capped. */
-function firstSentence(text: string | null | undefined): string | null {
-  if (!text) return null;
-  const normalized = text.replace(/\s+/g, " ").trim();
-  if (!normalized) return null;
-
-  // Split on sentence terminators; keep the first non-trivial chunk.
-  const match = normalized.match(/^.*?[.!?](?:\s|$)/);
-  const sentence = (match ? match[0] : normalized).trim();
-
-  // Guard against a transcript that's one giant run-on with no punctuation —
-  // cap at a reasonable hook length (~180 chars).
-  return capLength(sentence, 180);
-}
-
-/** First non-empty line of a caption, hashtags/handles stripped, capped. */
-function firstLine(text: string | null | undefined): string | null {
-  if (!text) return null;
-  const lines = text.split(/\r?\n/).map((l) => l.trim());
-  for (const line of lines) {
-    // Drop a line that's only hashtags / @mentions — not a real hook.
-    const stripped = line.replace(/[#@][\w.]+/g, "").trim();
-    if (stripped.length >= 3) return capLength(stripped, 180);
-  }
-  return null;
-}
-
-function capLength(text: string, max: number): string {
-  if (text.length <= max) return text;
-  return text.slice(0, max).replace(/\s+\S*$/, "").trim() + "…";
-}
+// Re-exported for backwards compat — `extractHook`'s implementation lives in
+// the dependency-free `lib/inspiration/extract-hook.ts` leaf module so
+// client-bundled code (lib/planner/format-context.ts) can import the pure
+// heuristic without dragging this file's Node-only graph (prisma, OpenAI,
+// transcription, redis-pubsub via lib/capacity/instrument) into the browser.
+export { extractHook };
 
 // ─── Embedding input (pure) ─────────────────────────────────────────────────
 

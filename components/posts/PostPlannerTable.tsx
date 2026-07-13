@@ -54,6 +54,7 @@ import {
   GripVertical,
   HardDriveDownload,
   Clapperboard,
+  Sparkles,
   ArrowDownUp,
 } from "lucide-react";
 import { format, parseISO } from "date-fns";
@@ -152,6 +153,7 @@ import {
   SCRIPT_TO_FILM_LABEL,
   isUltraScriptDropped,
 } from "@/lib/planner/ultra-script";
+import { formatContextFor } from "@/lib/planner/format-context";
 import { VideoThumbnail } from "./VideoThumbnail";
 
 export interface PostPlannerTableProps {
@@ -221,6 +223,18 @@ interface ApiPost {
   filledFromDriveAt?: string | null;
   /** Ultra script-drop provenance marker. */
   ultraScriptDroppedAt?: string | null;
+  /**
+   * Ultra viral-script P1 provenance — set when this row's script-drop pick
+   * matched a currently-published TrendingFormat. P3's format-context marker
+   * (name + "why this works") renders only when both this AND the joined
+   * `trendingFormat` below are present.
+   */
+  trendingFormatId?: string | null;
+  /** Joined server-side by GET /api/posts — see lib/planner/format-context.ts. */
+  trendingFormat?: { name: string; description: string } | null;
+  /** Fallback source for the format context's "why this works" line when the
+   *  format's own description is blank (lib/planner/format-context.ts). */
+  script?: string | null;
 }
 
 function PlatformGlyph({ platform }: { platform: string }) {
@@ -2371,6 +2385,9 @@ function Row({
   const awaitingVideo = !isPlaceholder && isAwaitingVideo(post);
   const filledFromDrive = !isPlaceholder && isFilledFromDrive(post);
   const ultraScriptDropped = !isPlaceholder && isUltraScriptDropped(post);
+  // Ultra viral-script P3 — "why this works" format context. Null (renders
+  // nothing) for every row with no trendingFormatId, matching today exactly.
+  const formatContext = !isPlaceholder ? formatContextFor(post) : null;
   // FIX 2 — X icon visibility delegated to the pure decision helper so
   // the rule stays consistent with handleRowDeleteRequest's branching.
   const showDelete =
@@ -2521,6 +2538,16 @@ function Row({
           >
             <Clapperboard className="w-3 h-3" aria-hidden="true" />
             {SCRIPT_TO_FILM_LABEL}
+          </span>
+        )}
+        {formatContext && (
+          <span
+            className="mt-0.5 inline-flex items-center gap-1 text-[10px] font-medium text-purple-600 dark:text-purple-400"
+            title={formatContext.whyThisWorks ?? undefined}
+            data-testid="format-context-marker"
+          >
+            <Sparkles className="w-3 h-3" aria-hidden="true" />
+            {formatContext.name}
           </span>
         )}
       </div>

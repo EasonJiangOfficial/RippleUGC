@@ -93,6 +93,15 @@ function stubOrg(orgType: "BRAND" | "COMMUNITY") {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  // vi.clearAllMocks() clears call history but does NOT drain queued *Once
+  // values. A digest/fan-out test whose creator-name lookup never runs (an
+  // all-cooldown re-run, or every recipient opted out) leaves an unconsumed
+  // `user.findMany.mockResolvedValueOnce([creator-a, creator-b])` in the
+  // queue; under a shuffled run order that stale Once would then fire as the
+  // NEXT test's orgs query, surfacing the two creator rows as PHANTOM ORGS
+  // (summary.orgs=2). Fully reset user.findMany so its once-queue can never
+  // leak across tests — every test re-stubs it before use.
+  mockPrisma.user.findMany.mockReset();
   mockPrisma.creatorTrendAlert.create.mockResolvedValue({});
   // The executor's guarded update matches nothing on a fresh store, so the
   // first run falls through to create per candidate.

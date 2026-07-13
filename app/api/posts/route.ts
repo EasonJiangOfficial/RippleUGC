@@ -637,6 +637,30 @@ export async function GET(req: NextRequest) {
     },
   });
 
+  // Ultra viral-script P3 (creator surface) — join TrendingFormat name +
+  // description for rows the daily script-drop stamped with a
+  // `trendingFormatId` (P1 provenance, see prisma/schema.prisma). ONE batched
+  // lookup for every distinct format id across the whole page, never a
+  // per-row query — most rows carry no format at all (sparse column), and
+  // rows that share a format (the day's drop can reuse one format across
+  // several slots) share the same query result too.
+  const formatIds = [
+    ...new Set(
+      posts
+        .map((post) => post.trendingFormatId)
+        .filter((id): id is string => !!id),
+    ),
+  ];
+  const formats = formatIds.length > 0
+    ? await prisma.trendingFormat.findMany({
+        where: { id: { in: formatIds } },
+        select: { id: true, name: true, description: true },
+      })
+    : [];
+  const formatById = new Map(
+    formats.map((f) => [f.id, { name: f.name, description: f.description }]),
+  );
+
   const postsWithThumbnails = posts.map((post) => {
     const thumbnailUrl = post.video?.thumbnailPath
       ? getPublicUrl(post.video.thumbnailPath)
@@ -646,6 +670,12 @@ export async function GET(req: NextRequest) {
       video: post.video
         ? { id: post.video.id, filename: post.video.filename, thumbnailUrl }
         : post.video,
+      // Null for every row with no trendingFormatId, and also for a stamped
+      // id whose TrendingFormat has since been deleted/unpublished — the
+      // planner treats both the same way (no format context rendered).
+      trendingFormat: post.trendingFormatId
+        ? (formatById.get(post.trendingFormatId) ?? null)
+        : null,
     };
   });
 
