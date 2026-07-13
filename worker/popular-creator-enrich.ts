@@ -211,6 +211,11 @@ export async function enrichClaimedVideo(
     }
 
     const skipTranscription = overDuration || !withinBudget;
+    // F4: only an over-BUDGET skip is a deferral. An over-DURATION skip
+    // (long-form, deliberately never transcribed) still finalizes as before —
+    // it owes no transcript, so it must NOT be re-picked. `budgetDeferred` is
+    // therefore true only when the skip is purely the exhausted daily budget.
+    const budgetDeferred = !withinBudget && !overDuration;
 
     const res = await enrichVideo(
       {
@@ -232,9 +237,19 @@ export async function enrichClaimedVideo(
         persistEmbedding: async (embedding) => {
           await writePublicCreatorVideoEmbedding(video.id, embedding);
         },
+        // F4: stamp the deferral marker WITHOUT enrichedAt so the recurring
+        // poll re-selects this row once the budget resets (see the
+        // asrDeferralFragment in the claim query below).
+        persistBudgetDeferral: async (deferUntil) => {
+          await prisma.publicCreatorVideo.update({
+            where: { id: video.id },
+            data: { asrDeferredUntil: deferUntil },
+          });
+        },
       },
       {
         skipTranscription,
+        budgetDeferred,
         // Durable fix: on a media-fetch 403 (expired IG CDN URL) re-resolve
         // the current mediaUrl via the single-post scrape and retry ASR once
         // — see lib/inspiration/transcript-recovery.ts. A non-media-fetch
@@ -402,12 +417,30 @@ const popularCreatorEnrichWorker = new Worker<PopularCreatorEnrichJobData>(
         OR pcv."unEnrichableCheckedAt" < ${claimStaleCutoff}
       )
     `;
+    // asrDeferralFragment (F4)
+    // ────────────────────────
+    // A row skipped SOLELY because the shared daily ASR budget was exhausted is
+    // DEFERRED (asrDeferredUntil = next UTC reset) rather than finalized, so it
+    // stays enrichedAt-null. Exclude it until its deferral has elapsed (null =
+    // never deferred; a past timestamp = the budget has since reset) so a
+    // budget-denied row is NOT re-claimed the same day — no spin, and above all
+    // no repeated embedding spend — but IS re-claimed and transcribed once the
+    // budget resets. Applied to BOTH branches (the explicit-videoIds backfill
+    // and the default creator-scope poll), symmetric to claimSentinelFragment.
+    const asrDeferralCutoff = new Date();
+    const asrDeferralFragment = Prisma.sql`
+      AND (
+        pcv."asrDeferredUntil" IS NULL
+        OR pcv."asrDeferredUntil" <= ${asrDeferralCutoff}
+      )
+    `;
     const filterFragment = job.data.videoIds?.length
       ? Prisma.sql`
           WHERE pcv."id" = ANY(${job.data.videoIds}::text[])
             AND pcv."enrichedAt" IS NULL
             AND pcv."unEnrichable" = false
             ${claimSentinelFragment}
+            ${asrDeferralFragment}
         `
       : Prisma.sql`
           INNER JOIN "PublicCreator" pc ON pc."id" = pcv."creatorId"
@@ -444,6 +477,7 @@ const popularCreatorEnrichWorker = new Worker<PopularCreatorEnrichJobData>(
               )
             )
             ${claimSentinelFragment}
+            ${asrDeferralFragment}
         `;
 
     const pending = await prisma.$transaction(async (tx) => {

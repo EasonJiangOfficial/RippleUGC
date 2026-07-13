@@ -451,3 +451,86 @@ describe("recoverAwareTranscribe — the enrichVideo override", () => {
     expect(markUnEnrichable).not.toHaveBeenCalled();
   });
 });
+
+describe("F3 — a no-speech clip reports its PROCESSED minutes via onAsrDuration", () => {
+  beforeEach(() => vi.clearAllMocks());
+
+  it("recoverAwareTranscribe fires onAsrDuration on a stored-URL empty (Groq processed audio → book, not refund)", async () => {
+    const onAsrDuration = vi.fn();
+    const d = deps({
+      // Stored URL fetches fine, clip is silent, Groq reports 90s.
+      transcribe: vi.fn().mockResolvedValue({
+        status: "empty",
+        durationSec: 90,
+      } as TranscriptionOutcome),
+      onAsrDuration,
+    });
+
+    const out = await recoverAwareTranscribe(
+      { id: "row-1", mediaUrl: "https://stored/v.mp4", platform: "INSTAGRAM", postUrl: row().postUrl, platformVideoId: "x" },
+      d,
+    );
+
+    expect(out).toBeNull(); // no transcript…
+    // …but the PROCESSED minutes are reported so a metered caller keeps/reconciles
+    // the reservation instead of refunding it (the F3 bug: a silent clip was
+    // wrongly refunded because onAsrDuration never fired).
+    expect(onAsrDuration).toHaveBeenCalledTimes(1);
+    expect(onAsrDuration).toHaveBeenCalledWith(90);
+  });
+
+  it("recoverAwareTranscribe reports null when Groq omitted the empty-clip duration", async () => {
+    const onAsrDuration = vi.fn();
+    const d = deps({
+      transcribe: vi.fn().mockResolvedValue({ status: "empty" } as TranscriptionOutcome),
+      onAsrDuration,
+    });
+
+    await recoverAwareTranscribe(
+      { id: "row-1", mediaUrl: "https://stored/v.mp4", platform: "INSTAGRAM", postUrl: row().postUrl, platformVideoId: "x" },
+      d,
+    );
+    // Fired with null → the meter keeps the nominal estimate (unknown length),
+    // which is NOT a refund. Real audio was processed.
+    expect(onAsrDuration).toHaveBeenCalledTimes(1);
+    expect(onAsrDuration).toHaveBeenCalledWith(null);
+  });
+
+  it("recoverAndRetryTranscript fires onAsrDuration on a recovered (re-scraped) empty", async () => {
+    const onAsrDuration = vi.fn();
+    const d = deps({
+      scrapeInstagramPost: vi.fn().mockResolvedValue({ mediaUrl: "https://fresh/v.mp4" }),
+      transcribe: vi.fn().mockResolvedValue({
+        status: "empty",
+        durationSec: 33,
+      } as TranscriptionOutcome),
+      onAsrDuration,
+    });
+
+    const res = await recoverAndRetryTranscript(row(), d);
+
+    expect(res.decision).toBe("recovered-no-speech");
+    expect(onAsrDuration).toHaveBeenCalledTimes(1);
+    expect(onAsrDuration).toHaveBeenCalledWith(33);
+  });
+
+  it("does NOT fire onAsrDuration when ASR never processed audio (media-unfetchable → still-unfetchable) — a true failure still refunds", async () => {
+    const onAsrDuration = vi.fn();
+    const d = deps({
+      // Stored URL 403s → re-scrape yields a fresh URL → the retry STILL 403s:
+      // Groq never got the bytes, so no minutes were processed.
+      scrapeInstagramPost: vi.fn().mockResolvedValue({ mediaUrl: "https://fresh/v.mp4" }),
+      transcribe: vi.fn().mockResolvedValue(unfetchable),
+      onAsrDuration,
+    });
+
+    const out = await recoverAwareTranscribe(
+      { id: "row-1", mediaUrl: "https://stored/v.mp4", platform: "INSTAGRAM", postUrl: row().postUrl, platformVideoId: "x" },
+      d,
+    );
+
+    expect(out).toBeNull();
+    // No audio processed → the event never fires → a metered caller RELEASES.
+    expect(onAsrDuration).not.toHaveBeenCalled();
+  });
+});

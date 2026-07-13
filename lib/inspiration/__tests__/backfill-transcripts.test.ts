@@ -936,3 +936,180 @@ describe("runTranscriptBackfill — still-unfetchable stays retryable (ambiguous
     expect(summary.stillUnfetchable).toBe(0);
   });
 });
+
+describe("runTranscriptBackfill — F5: settles from the ASR-event sentinel, not the row outcome", () => {
+  /** Reservation factory capturing per-row reconcile/release spies. */
+  function meteredReservations() {
+    const reconciles: Array<ReturnType<typeof vi.fn>> = [];
+    const releases: Array<ReturnType<typeof vi.fn>> = [];
+    const reserveAsrMinutes = vi.fn(async () => {
+      const reconcile = vi.fn(async () => {});
+      const release = vi.fn(async () => {});
+      reconciles.push(reconcile);
+      releases.push(release);
+      return { allowed: true, release, reconcile };
+    });
+    return { reserveAsrMinutes, reconciles, releases };
+  }
+
+  it("(b) ASR SUCCEEDED then a downstream persist THROWS → RECONCILES to the captured duration (never wrongly refunds real minutes)", async () => {
+    // The F5 fix: the sentinel is captured DURING transcribe, before the
+    // throwable persist. Pre-fix, `consumedAsr` was derived only AFTER
+    // enrichVideo returned, so a persist throw made it read false → the row's
+    // real 90s were wrongly REFUNDED. Now they reconcile.
+    const { reserveAsrMinutes, reconciles, releases } = meteredReservations();
+    // Stored URL transcribes with a real duration (no re-scrape needed)…
+    const transcribe = vi.fn(
+      async (): Promise<TranscriptionOutcome> => ({
+        status: "ok",
+        transcript: "T-real",
+        durationSec: 90,
+      }),
+    );
+    // …but the scalar persist (the ONLY prisma.update on this path) throws.
+    vi.mocked(prisma.publicCreatorVideo.update).mockRejectedValue(
+      new Error("transient DB write error"),
+    );
+
+    const summary = await runTranscriptBackfill({
+      loadBatch: stubLoad([brow("a1")]),
+      countBacklog: async () => 1,
+      recoveryDeps: recoverAllDeps({ transcribe }),
+      checkAsrBudget: OK_BUDGET,
+      reserveAsrMinutes,
+      asrMinutesPerRow: 2,
+      sleep: NO_SLEEP,
+      logger: SILENT,
+    });
+
+    // The row is counted transient (it threw) — but the ASR minutes it really
+    // spent are reconciled from the sentinel, NOT released.
+    expect(summary.transient).toBe(1);
+    expect(reconciles[0]).toHaveBeenCalledTimes(1);
+    expect(reconciles[0]).toHaveBeenCalledWith(90);
+    expect(releases[0]).not.toHaveBeenCalled();
+    // Estimate retained (reconcile path leaves the run tally at the estimate).
+    expect(summary.estimatedAsrMinutes).toBe(2);
+  });
+
+  it("(c) SILENT ASR processed (empty) then a downstream persist THROWS → reconciles the reported duration, still no refund", async () => {
+    const { reserveAsrMinutes, reconciles, releases } = meteredReservations();
+    // Silent clip on the stored URL, Groq reports 55s → onAsrDuration(55).
+    const transcribe = vi.fn(
+      async (): Promise<TranscriptionOutcome> => ({ status: "empty", durationSec: 55 }),
+    );
+    vi.mocked(prisma.publicCreatorVideo.update).mockRejectedValue(
+      new Error("transient DB write error"),
+    );
+
+    const summary = await runTranscriptBackfill({
+      loadBatch: stubLoad([brow("s1")]),
+      countBacklog: async () => 1,
+      recoveryDeps: recoverAllDeps({ transcribe }),
+      checkAsrBudget: OK_BUDGET,
+      reserveAsrMinutes,
+      asrMinutesPerRow: 2,
+      sleep: NO_SLEEP,
+      logger: SILENT,
+    });
+
+    expect(summary.transient).toBe(1);
+    // Real audio was processed (silent) → reconcile, never refund.
+    expect(reconciles[0]).toHaveBeenCalledWith(55);
+    expect(releases[0]).not.toHaveBeenCalled();
+  });
+
+  it("(c') SILENT ASR with UNKNOWN length then a downstream persist THROWS → KEEPS the estimate (no reconcile, no refund)", async () => {
+    const { reserveAsrMinutes, reconciles, releases } = meteredReservations();
+    const transcribe = vi.fn(
+      async (): Promise<TranscriptionOutcome> => ({ status: "empty" }), // no durationSec
+    );
+    vi.mocked(prisma.publicCreatorVideo.update).mockRejectedValue(
+      new Error("transient DB write error"),
+    );
+
+    const summary = await runTranscriptBackfill({
+      loadBatch: stubLoad([brow("s2")]),
+      countBacklog: async () => 1,
+      recoveryDeps: recoverAllDeps({ transcribe }),
+      checkAsrBudget: OK_BUDGET,
+      reserveAsrMinutes,
+      asrMinutesPerRow: 2,
+      sleep: NO_SLEEP,
+      logger: SILENT,
+    });
+
+    expect(summary.transient).toBe(1);
+    // Processed audio of unknown length → keep the estimate: neither reconciled
+    // (no real figure) nor released (it WAS processed).
+    expect(reconciles[0]).not.toHaveBeenCalled();
+    expect(releases[0]).not.toHaveBeenCalled();
+    expect(summary.estimatedAsrMinutes).toBe(2);
+  });
+
+  it("(a) a PRE-ASR failure (Groq never processed audio) still RELEASES", async () => {
+    const { reserveAsrMinutes, reconciles, releases } = meteredReservations();
+    // Stored URL 403s → re-scrape yields a fresh URL → retry STILL 403s: Groq
+    // never got the bytes, so no ASR event ever fires.
+    const deps: RecoverAndRetryDeps = {
+      scrapeInstagramPost: vi.fn().mockResolvedValue({ mediaUrl: "https://fresh.cdn/v.mp4" }),
+      transcribe: vi.fn(
+        async (): Promise<TranscriptionOutcome> => ({
+          status: "media-unfetchable",
+          message: "403 failed to retrieve media",
+        }),
+      ),
+      persistMediaUrl: vi.fn(async () => {}),
+      markUnEnrichable: vi.fn(async () => {}),
+      hasRapidApiKey: () => true,
+      isPermanentScrapeError: () => false,
+      logger: SILENT,
+    };
+
+    const summary = await runTranscriptBackfill({
+      loadBatch: stubLoad([brow("u1")]),
+      countBacklog: async () => 1,
+      recoveryDeps: deps,
+      checkAsrBudget: OK_BUDGET,
+      reserveAsrMinutes,
+      asrMinutesPerRow: 2,
+      sleep: NO_SLEEP,
+      logger: SILENT,
+    });
+
+    expect(summary.stillUnfetchable).toBe(1);
+    // No ASR event → refund, and NEVER reconcile.
+    expect(releases[0]).toHaveBeenCalledTimes(1);
+    expect(reconciles[0]).not.toHaveBeenCalled();
+    expect(summary.estimatedAsrMinutes).toBe(0);
+  });
+
+  it("(d) settles EXACTLY ONCE per row — never double-settles (reconcile XOR release, each ≤ 1)", async () => {
+    const { reserveAsrMinutes, reconciles, releases } = meteredReservations();
+    // Two rows: one transcribes (reconcile), one is a pre-ASR error (release).
+    const transcribe = vi.fn(
+      async (url?: string | null): Promise<TranscriptionOutcome> =>
+        url?.includes("ok1")
+          ? { status: "ok", transcript: "T", durationSec: 12 }
+          : { status: "error", message: "429 rate limit" },
+    );
+
+    await runTranscriptBackfill({
+      loadBatch: stubLoad([brow("ok1"), brow("err2")]),
+      countBacklog: async () => 2,
+      recoveryDeps: recoverAllDeps({ transcribe }),
+      checkAsrBudget: OK_BUDGET,
+      reserveAsrMinutes,
+      asrMinutesPerRow: 2,
+      sleep: NO_SLEEP,
+      logger: SILENT,
+    });
+
+    // Row 0 (transcribed): reconciled once, released zero times.
+    expect(reconciles[0]).toHaveBeenCalledTimes(1);
+    expect(releases[0]).not.toHaveBeenCalled();
+    // Row 1 (pre-ASR error): released once, reconciled zero times.
+    expect(releases[1]).toHaveBeenCalledTimes(1);
+    expect(reconciles[1]).not.toHaveBeenCalled();
+  });
+});

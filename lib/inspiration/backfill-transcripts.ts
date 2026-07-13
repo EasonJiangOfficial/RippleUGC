@@ -460,12 +460,6 @@ export async function runTranscriptBackfill(
       lastDecision = null;
       capturedAsrDurationSec = undefined;
 
-      // Finding 2: whether this row actually consumed real ASR (Groq processed
-      // audio). Rows that did not must refund their reservation post-settle so
-      // the shared daily counter reflects real consumption. A thrown row (below)
-      // committed no successful ASR, so it stays false.
-      let consumedAsr = false;
-
       try {
         const video: EnrichableVideo = {
           id: row.id,
@@ -497,11 +491,6 @@ export async function runTranscriptBackfill(
           { transcribe: (v) => recoverAwareTranscribe(v, baseRecoveryDeps) },
         );
 
-        consumedAsr = rowConsumedAsr(
-          res.skippedReason,
-          res.hasTranscript,
-          lastDecision,
-        );
         tallyRow(summary, res.skippedReason, res.hasTranscript, lastDecision);
 
         // Finding 1 (stored no-speech) + Round 3 (recovered no-speech) + the
@@ -535,25 +524,32 @@ export async function runTranscriptBackfill(
         );
       }
 
-      // Finding 2 + task #63: settle the reservation against REAL consumption.
-      //  - No real ASR → refund, so the shared daily counter is not over-booked
-      //    (which would starve the live worker's transcription for the rest of
-      //    the UTC day).
-      //  - Consumed real ASR AND Groq reported a duration → reconcile the
-      //    conservative upfront estimate DOWN (or up) to the true minutes, so the
-      //    shared daily counter reflects real consumption instead of the flat
-      //    estimate. A consumed row with no reported duration (a silent clip)
-      //    keeps the estimate. The per-run `estimatedAsrMinutes` tally is left at
-      //    the estimate on purpose — the operator-facing per-run cap stays
-      //    conservative; only the shared DAILY reservation is reconciled to real.
+      // F5 + Finding 2 + task #63: settle the reservation from the ASR-EVENT
+      // sentinel (`capturedAsrDurationSec`), NOT the row's terminal outcome. The
+      // sentinel is set the instant Groq processes audio — DURING the transcribe
+      // step, BEFORE the throwable persistScalars/persistEmbedding writes — so a
+      // row whose ASR succeeded but whose downstream persist then threw is still
+      // reconciled to real minutes here (the throw is caught above and would
+      // otherwise have left the old outcome-derived flag reading "not consumed"
+      // → an incorrect refund of minutes Groq really spent). Runs exactly once
+      // per row (outside the try/catch), so it can never double-settle:
+      //  - `undefined` → no ASR event fired → Groq never processed audio (cache
+      //    hit, dead / no-media, scrape- or ASR-transient, still-unfetchable, a
+      //    pre-ASR throw) → REFUND, so the shared daily counter is not over-
+      //    booked (which would starve the live worker for the rest of the day).
+      //  - a positive number → Groq processed audio AND reported its length →
+      //    RECONCILE the conservative upfront estimate to the true minutes.
+      //  - `null` → Groq processed audio of UNKNOWN length (a silent clip it
+      //    reported no duration for) → KEEP the estimate (neither refund nor
+      //    reconcile): real audio was processed, so it must not be refunded.
+      // The per-run `estimatedAsrMinutes` tally is left at the estimate on the
+      // reconcile/keep paths on purpose — the operator-facing per-run cap stays
+      // conservative; only the shared DAILY reservation is reconciled to real.
       if (asrMinutesPerRow > 0) {
-        if (!consumedAsr) {
+        if (capturedAsrDurationSec === undefined) {
           await reservation.release();
           summary.estimatedAsrMinutes -= asrMinutesPerRow;
-        } else if (
-          typeof capturedAsrDurationSec === "number" &&
-          capturedAsrDurationSec > 0
-        ) {
+        } else if (capturedAsrDurationSec !== null && capturedAsrDurationSec > 0) {
           await reservation.reconcile?.(capturedAsrDurationSec);
         }
       }
@@ -575,48 +571,6 @@ export async function runTranscriptBackfill(
 
   logger.log(`[backfill-transcripts] summary ${JSON.stringify(summary)}`);
   return summary;
-}
-
-/**
- * Did this row actually consume real ASR — i.e. did Groq fetch AND process audio
- * (Finding 2)? Only such rows should retain their reserved minutes against the
- * shared daily budget; every other outcome processed no audio and must refund.
- *
- * Consumed ⇔ a definitive audio-processed transcribe outcome:
- *   - `storedUrlWorked`  (stored URL → transcript),
- *   - `recovered`        (fresh URL → transcript),
- *   - `recovered-no-speech` / `stored-no-speech` (audio processed, but silent).
- * NOT consumed: cache hit / no-content (never transcribed), dead / unsupported /
- * scrape-transient / retry-transient / still-unfetchable (Groq never got the
- * bytes), and any stored URL that returned error/skipped (no transcript, no
- * decision).
- *
- * NOTE (divergence, logged as a concern): a silent clip DID process audio, so it
- * is billable ASR and is KEPT here — this differs from a looser reading that
- * treats "no speech" as zero cost. Keeping it is the cost-accurate, worker-safe
- * choice: under-counting real audio would let the worker over-run the real cap.
- */
-function rowConsumedAsr(
-  skippedReason: string | undefined,
-  hasTranscript: boolean,
-  decision: RecoveryResult | null,
-): boolean {
-  if (skippedReason === "cached" || skippedReason === "no-content") return false;
-  if (decision) {
-    switch (decision.decision) {
-      case "recovered":
-      case "recovered-no-speech":
-      case "stored-no-speech":
-        return true;
-      default:
-        // dead / unsupported / scrape-transient / retry-transient /
-        // still-unfetchable — Groq never processed audio.
-        return false;
-    }
-  }
-  // No recovery decision → the stored URL transcribed directly. A transcript
-  // means audio was processed; empty/error/skipped means it was not.
-  return hasTranscript;
 }
 
 /**

@@ -25,6 +25,7 @@ import {
   reserveDailyAsrBudget,
   openAsrMeter,
   NOMINAL_ASR_SEC,
+  nextAsrBudgetResetAt,
 } from "@/lib/inspiration/asr-budget";
 
 const ENV_KEYS = ["ASR_DAILY_MINUTES_LIMIT", "DEEPGRAM_DAILY_MINUTES_LIMIT"];
@@ -259,5 +260,45 @@ describe("openAsrMeter — reserve nominal → reconcile / refund", () => {
     await meter.settle();
     expect(redisMock.zadd).not.toHaveBeenCalled();
     expect(redisMock.zrem).not.toHaveBeenCalled();
+  });
+});
+
+describe("nextAsrBudgetResetAt — F4 deferral boundary (next UTC midnight)", () => {
+  it("returns the START of the NEXT UTC day for a mid-day instant", () => {
+    const now = new Date("2026-07-13T14:37:12.500Z");
+    const reset = nextAsrBudgetResetAt(now);
+    expect(reset.toISOString()).toBe("2026-07-14T00:00:00.000Z");
+    // Strictly in the future relative to `now` (so the selector gates the row
+    // out for the rest of today).
+    expect(reset.getTime()).toBeGreaterThan(now.getTime());
+  });
+
+  it("rolls to the next day even at one millisecond before UTC midnight (no off-by-one)", () => {
+    const now = new Date("2026-07-13T23:59:59.999Z");
+    expect(nextAsrBudgetResetAt(now).toISOString()).toBe("2026-07-14T00:00:00.000Z");
+  });
+
+  it("crosses month + year boundaries via Date.UTC arithmetic", () => {
+    expect(nextAsrBudgetResetAt(new Date("2026-07-31T10:00:00Z")).toISOString()).toBe(
+      "2026-08-01T00:00:00.000Z",
+    );
+    expect(nextAsrBudgetResetAt(new Date("2026-12-31T10:00:00Z")).toISOString()).toBe(
+      "2027-01-01T00:00:00.000Z",
+    );
+  });
+
+  it("a deferral stamped today is > now today but <= now after the day rolls over (re-selection semantics)", () => {
+    // The worker selector gates on `asrDeferredUntil <= now()`. A row deferred
+    // at 14:37 today must be EXCLUDED for the rest of today and INCLUDED once a
+    // later instant is on the next UTC day — proving the "re-selected next
+    // cycle after the budget resets" contract when combined with the gate.
+    const stampedAt = new Date("2026-07-13T14:37:00Z");
+    const deferUntil = nextAsrBudgetResetAt(stampedAt);
+
+    const laterSameDay = new Date("2026-07-13T22:00:00Z");
+    expect(deferUntil.getTime()).toBeGreaterThan(laterSameDay.getTime()); // still gated out
+
+    const nextDay = new Date("2026-07-14T00:15:00Z");
+    expect(deferUntil.getTime()).toBeLessThanOrEqual(nextDay.getTime()); // now eligible
   });
 });
