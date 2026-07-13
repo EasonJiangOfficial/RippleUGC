@@ -19,6 +19,7 @@ import {
   getOrCreateRoadmap,
   nextStepSortOrder,
 } from "@/lib/community/roadmap";
+import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
 
 const schema = z
   .object({
@@ -50,7 +51,7 @@ const schema = z
     { message: "Start day can't be after the due day" },
   );
 
-export async function POST(req: NextRequest) {
+async function postHandler(req: NextRequest) {
   const { orgId, error } = await requireOrgLeader();
   if (error) return error;
 
@@ -105,3 +106,5 @@ export async function POST(req: NextRequest) {
   });
   return NextResponse.json({ step }, { status: 201 });
 }
+
+export const POST = withJsonErrorBoundary("community/roadmap/steps POST", postHandler);

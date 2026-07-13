@@ -11,6 +11,7 @@ import { prisma } from "@/lib/prisma";
 import { requireOrgLeader } from "@/lib/community/auth";
 import { findOwnedModule } from "@/lib/community/courses";
 import { canonicalStartOffset, findOwnedStep } from "@/lib/community/roadmap";
+import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
 
 const patchSchema = z
   .object({
@@ -30,7 +31,7 @@ const patchSchema = z
   })
   .refine((d) => Object.keys(d).length > 0, { message: "No fields to update" });
 
-export async function PATCH(
+async function patchHandler(
   req: NextRequest,
   { params }: { params: Promise<{ id: string }> },
 ) {
@@ -116,7 +117,9 @@ export async function PATCH(
   return NextResponse.json({ step });
 }
 
-export async function DELETE(
+export const PATCH = withJsonErrorBoundary("community/roadmap/steps/[id] PATCH", patchHandler);
+
+async function deleteHandler(
   _req: NextRequest,
   { params }: { params: Promise<{ id: string }> },
 ) {
@@ -131,3 +134,5 @@ export async function DELETE(
   await prisma.roadmapStep.delete({ where: { id } });
   return NextResponse.json({ ok: true });
 }
+
+export const DELETE = withJsonErrorBoundary("community/roadmap/steps/[id] DELETE", deleteHandler);

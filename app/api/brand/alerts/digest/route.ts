@@ -27,6 +27,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { requireBrandSession } from "@/lib/brand-auth";
+import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
 
 export async function GET() {
   const { brandId, error } = await requireBrandSession();
@@ -44,7 +45,7 @@ export async function GET() {
 
 const patchSchema = z.object({ discordDigestEnabled: z.boolean() });
 
-export async function PATCH(req: NextRequest) {
+async function patchHandler(req: NextRequest) {
   const { brandId, error } = await requireBrandSession();
   if (error) return error;
 
@@ -60,3 +61,5 @@ export async function PATCH(req: NextRequest) {
 
   return NextResponse.json({ ok: true, updatedCount: result.count });
 }
+
+export const PATCH = withJsonErrorBoundary("brand/alerts/digest PATCH", patchHandler);

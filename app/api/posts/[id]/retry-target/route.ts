@@ -21,12 +21,13 @@ import { requireSession } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
 import { checkRateLimit } from "@/lib/rate-limit";
 import { enqueueRetryTarget } from "@/lib/queue";
+import { withJsonErrorBoundary, parseJsonBody } from "@/lib/api/json-boundary";
 
 const schema = z.object({
   targetId: z.string().min(1),
 });
 
-export async function POST(
+async function postHandler(
   req: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
@@ -37,7 +38,7 @@ export async function POST(
   if (!rl.allowed) return NextResponse.json({ error: "Too many retries. Wait a moment." }, { status: 429 });
 
   const { id: postId } = await params;
-  const body = await req.json();
+  const body = await parseJsonBody(req);
   const parsed = schema.safeParse(body);
   if (!parsed.success) {
     return NextResponse.json({ error: "targetId is required" }, { status: 400 });
@@ -79,3 +80,5 @@ export async function POST(
   await enqueueRetryTarget(postId, targetId);
   return NextResponse.json({ ok: true, status: "queued" }, { status: 202 });
 }
+
+export const POST = withJsonErrorBoundary("posts/[id]/retry-target POST", postHandler);

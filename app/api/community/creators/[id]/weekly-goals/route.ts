@@ -9,6 +9,7 @@ import {
   getAssignedWeeklyGoalsForLeader,
   createAssignedWeeklyGoal,
 } from "@/lib/community/weekly-goals";
+import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
 
 async function isMember(brandId: string, creatorId: string): Promise<boolean> {
   const m = await prisma.brandMembership.findUnique({
@@ -38,7 +39,7 @@ export async function GET(
   return NextResponse.json({ goals });
 }
 
-export async function POST(
+async function postHandler(
   req: NextRequest,
   { params }: { params: Promise<{ id: string }> },
 ) {
@@ -61,3 +62,5 @@ export async function POST(
   });
   return NextResponse.json({ goal }, { status: 201 });
 }
+
+export const POST = withJsonErrorBoundary("community/creators/[id]/weekly-goals POST", postHandler);

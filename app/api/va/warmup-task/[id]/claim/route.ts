@@ -10,8 +10,9 @@
 import { NextResponse } from "next/server";
 import { requireVa } from "@/lib/va/auth";
 import { claimVaWarmupTask } from "@/lib/va/warmup-task-actions";
+import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
 
-export async function POST(
+async function postHandler(
   _req: Request,
   { params }: { params: Promise<{ id: string }> },
 ) {
@@ -25,3 +26,5 @@ export async function POST(
   }
   return NextResponse.json({ ok: true });
 }
+
+export const POST = withJsonErrorBoundary("va/warmup-task/[id]/claim POST", postHandler);

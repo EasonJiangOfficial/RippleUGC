@@ -8,6 +8,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { requireCommunityLeader } from "@/lib/community/auth";
 import { sendCreatorDigestNow } from "@/lib/community/discord-digest";
+import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
 
 async function isMember(brandId: string, creatorId: string): Promise<boolean> {
   const m = await prisma.brandMembership.findUnique({
@@ -17,7 +18,7 @@ async function isMember(brandId: string, creatorId: string): Promise<boolean> {
   return !!m;
 }
 
-export async function POST(
+async function postHandler(
   _req: NextRequest,
   { params }: { params: Promise<{ id: string }> },
 ) {
@@ -34,3 +35,5 @@ export async function POST(
   }
   return NextResponse.json({ ok: true });
 }
+
+export const POST = withJsonErrorBoundary("community/creators/[id]/digest/test POST", postHandler);

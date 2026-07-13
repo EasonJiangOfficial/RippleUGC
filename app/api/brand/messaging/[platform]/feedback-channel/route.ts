@@ -19,6 +19,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { requireBrandSession } from "@/lib/brand-auth";
+import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
 
 type Platform = "DISCORD" | "SLACK";
 
@@ -63,7 +64,7 @@ export async function GET(
   });
 }
 
-export async function PUT(
+async function putHandler(
   req: NextRequest,
   { params }: { params: Promise<{ platform: string }> },
 ): Promise<NextResponse> {
@@ -126,3 +127,5 @@ export async function PUT(
     feedbackChannelName: channelId === null ? null : channelName,
   });
 }
+
+export const PUT = withJsonErrorBoundary("brand/messaging/[platform]/feedback-channel PUT", putHandler);

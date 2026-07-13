@@ -24,8 +24,9 @@
 import { NextResponse } from "next/server";
 import { resolveActingUserId } from "@/lib/community";
 import { archiveCampaign, restoreCampaign } from "@/lib/campaign-archive";
+import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
 
-export async function POST(
+async function postHandler(
   _req: Request,
   { params }: { params: Promise<{ id: string }> },
 ) {
@@ -43,7 +44,9 @@ export async function POST(
   return NextResponse.json({ ok: true, deactivated: true });
 }
 
-export async function DELETE(
+export const POST = withJsonErrorBoundary("campaigns/[id]/archive POST", postHandler);
+
+async function deleteHandler(
   _req: Request,
   { params }: { params: Promise<{ id: string }> },
 ) {
@@ -62,3 +65,5 @@ export async function DELETE(
   }
   return NextResponse.json({ ok: true, reactivated: true });
 }
+
+export const DELETE = withJsonErrorBoundary("campaigns/[id]/archive DELETE", deleteHandler);

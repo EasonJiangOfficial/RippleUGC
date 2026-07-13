@@ -16,6 +16,7 @@ import { z } from "zod";
 import { PRICING } from "@/lib/pricing-display";
 import { PLANS } from "@/lib/stripe";
 import { COMMUNITY_ORG_TYPE } from "@/lib/community/constants";
+import { withJsonErrorBoundary, parseJsonBody } from "@/lib/api/json-boundary";
 
 // ─── User row → response shape ─────────────────────────────────────────────
 // Shared by the Stats-tab leaderboard (topUsers) and the Manage-tab full
@@ -475,11 +476,11 @@ const updateUserSchema = z.object({
   { message: "Set either `plan` or `trialDays`, not both. They conflict." },
 );
 
-export async function PATCH(req: NextRequest) {
+async function patchHandler(req: NextRequest) {
   const { error } = await requireAdmin();
   if (error) return error;
 
-  const body = await req.json();
+  const body = await parseJsonBody(req);
   const parsed = updateUserSchema.safeParse(body);
   if (!parsed.success) {
     return NextResponse.json({ error: parsed.error.flatten().fieldErrors }, { status: 400 });
@@ -605,3 +606,5 @@ export async function PATCH(req: NextRequest) {
 
   return NextResponse.json({ success: true, plan, adminRole, emailOnOpsAlerts, onboardingCompleted });
 }
+
+export const PATCH = withJsonErrorBoundary("admin PATCH", patchHandler);

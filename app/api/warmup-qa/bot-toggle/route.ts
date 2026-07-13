@@ -20,10 +20,11 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { requireOrgManager } from "@/lib/community/auth";
 import { setBotRunEnabled } from "@/lib/warmup/entitlement";
+import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
 
 const schema = z.object({ enabled: z.boolean() });
 
-export async function POST(req: Request) {
+async function postHandler(req: Request) {
   // Raw-role gate — a VA/EDITOR must not arm/disarm the warmup bot (session
   // teamRole collapses them to MANAGER; requireOrgManager re-checks the real
   // BrandTeamMember.role).
@@ -45,3 +46,5 @@ export async function POST(req: Request) {
   }
   return NextResponse.json({ ok: true, botRunEnabled: parsed.data.enabled });
 }
+
+export const POST = withJsonErrorBoundary("warmup-qa/bot-toggle POST", postHandler);
