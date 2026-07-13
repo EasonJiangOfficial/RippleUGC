@@ -1,0 +1,22 @@
+-- ASR-budget deferral (F4). A PublicCreatorVideo / TrendVideo row skipped
+-- SOLELY because the shared daily ASR budget is exhausted (usable media, no
+-- transcript yet, not over the 180s duration cap) was previously stamped
+-- `enrichedAt` and finalized transcript-less — permanently invisible to the
+-- recurring enrich selectors (`enrichedAt IS NULL`). This column lets the enrich
+-- pipeline DEFER such a row instead of finalizing it: it is stamped with the
+-- next UTC budget reset and left `enrichedAt = null`, and the worker selectors
+-- gate on `(asrDeferredUntil IS NULL OR asrDeferredUntil <= now())` so the row
+-- is re-selected and transcribed once the budget resets — with NO same-day spin
+-- and NO repeated embedding spend (the row is not re-embedded while deferred).
+--
+-- Additive + nullable with NO default → an instant, metadata-only ALTER on
+-- PostgreSQL (no table rewrite, no lock beyond a brief ACCESS EXCLUSIVE for the
+-- catalog update). Every existing row reads `asrDeferredUntil = NULL`, i.e.
+-- "not deferred / immediately eligible", so current enrichment behavior is
+-- unchanged for all existing data. No index is added here on purpose: adding
+-- one inside Prisma's transactional migration would take a blocking lock on a
+-- live table; the new predicate is a residual filter on the existing
+-- (unEnrichable, enrichedAt) composite index and the deferred pool is bounded
+-- to at most one UTC day of over-budget rows.
+ALTER TABLE "PublicCreatorVideo" ADD COLUMN "asrDeferredUntil" TIMESTAMP(3);
+ALTER TABLE "TrendVideo" ADD COLUMN "asrDeferredUntil" TIMESTAMP(3);

@@ -24,6 +24,7 @@ import { transcribeFromUrl } from "./transcribe";
 import { classifyFormat } from "./classify";
 import { lookupCachedEnrichment } from "./transcript-cache";
 import { extractHook } from "./extract-hook";
+import { nextAsrBudgetResetAt } from "./asr-budget";
 
 // Re-exported for backwards compat — `extractHook`'s implementation lives in
 // the dependency-free `lib/inspiration/extract-hook.ts` leaf module so
@@ -105,6 +106,18 @@ export interface EnrichPersist {
     enrichedAt: Date;
   }) => Promise<void>;
   persistEmbedding: (embedding: number[]) => Promise<void>;
+  /**
+   * Persist the ASR budget-deferral marker (F4): stamp `asrDeferredUntil` to the
+   * next UTC budget reset WITHOUT stamping `enrichedAt`, so the recurring enrich
+   * selector re-picks the row after the budget resets and enriches it ONCE
+   * (transcript included). Wired ONLY by the live enrich workers; the transcript
+   * backfill and the post-detail transcribe route deliberately omit it, so they
+   * never defer — a budget-skipped row there falls through to the normal
+   * finalize path exactly as before. Its presence (together with
+   * {@link EnrichTranscribeOptions.budgetDeferred}) is what arms the defer
+   * branch in {@link enrichVideo}.
+   */
+  persistBudgetDeferral?: (deferUntil: Date) => Promise<void>;
 }
 
 /** Optional overrides for {@link enrichVideo}'s transcription step. */
@@ -115,6 +128,19 @@ export interface EnrichTranscribeOptions {
    * guard without losing the rest of the enrichment.
    */
   skipTranscription?: boolean;
+  /**
+   * Set true ONLY when `skipTranscription` is due to the exhausted daily ASR
+   * budget — NOT any other skip cause (over the 180s duration cap, no ASR key,
+   * etc.). When true AND the caller wired {@link EnrichPersist.persistBudgetDeferral}
+   * AND the row still has ASR to owe (usable media, no transcript yet), the row
+   * is DEFERRED (its `asrDeferredUntil` stamped to the next UTC budget reset)
+   * instead of finalized transcript-less, so it is re-selected and transcribed
+   * once the budget resets — with NO same-day re-pick and NO repeated embedding
+   * spend (F4). Every other skip reason, a media-less row, a cached hit, and an
+   * already-transcribed row finalize exactly as before. Defaults false — callers
+   * that don't distinguish budget-deny (backfill, transcribe route) never defer.
+   */
+  budgetDeferred?: boolean;
   /**
    * Override for the transcription step. When provided, it replaces the
    * default `transcribeFromUrl(video.mediaUrl)` call — the popular-creator
@@ -223,6 +249,39 @@ export async function enrichVideo(
     return {
       enriched: true,
       skippedReason: "no-content",
+      hasTranscript: false,
+      hasEmbedding: false,
+    };
+  }
+
+  // F4 — ASR budget deferral. When ASR was skipped SOLELY because today's
+  // shared daily budget is exhausted (the caller sets `budgetDeferred`) AND the
+  // row genuinely still owes a transcript (usable media, none yet) AND the
+  // caller wired a deferral writer, DEFER the whole enrichment instead of
+  // finalizing it transcript-less: stamp `asrDeferredUntil` to the next UTC
+  // budget reset and return WITHOUT stamping `enrichedAt` or spending an
+  // embedding. The recurring worker selector re-picks the row only once
+  // `asrDeferredUntil <= now()`, then enriches it ONCE — transcript included —
+  // so a budget-denied row is never re-embedded on retry (the embedding call,
+  // which costs money, runs exactly once, when the transcript finally exists)
+  // and never spins the same day (it is gated out until the budget resets).
+  //
+  // Everything else finalizes exactly as before: a media-less row (no ASR to
+  // owe), an over-duration / no-key skip (`budgetDeferred` is false), a cached
+  // hit (handled above), an already-transcribed row, and any caller that did
+  // NOT wire `persistBudgetDeferral` (the backfill + the transcribe route) all
+  // fall through to the normal path below.
+  if (
+    options.skipTranscription &&
+    options.budgetDeferred &&
+    video.mediaUrl &&
+    !video.transcript &&
+    persist.persistBudgetDeferral
+  ) {
+    await persist.persistBudgetDeferral(nextAsrBudgetResetAt());
+    return {
+      enriched: false,
+      skippedReason: "budget-deferred",
       hasTranscript: false,
       hasEmbedding: false,
     };
@@ -340,6 +399,12 @@ export async function enrichTrendVideo(
       },
       persistEmbedding: async (embedding) => {
         await writeEmbedding(trendVideoId, embedding);
+      },
+      persistBudgetDeferral: async (deferUntil) => {
+        await prisma.trendVideo.update({
+          where: { id: trendVideoId },
+          data: { asrDeferredUntil: deferUntil },
+        });
       },
     },
     options,

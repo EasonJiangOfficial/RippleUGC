@@ -59,19 +59,36 @@ describe("transcribeFromUrlWithOutcome", () => {
     expect(neg).toEqual({ status: "ok", transcript: "hi", durationSec: null });
   });
 
-  it("empty on a 200 whose transcript is whitespace only", async () => {
+  it("empty on a 200 whose transcript is whitespace only — CARRIES Groq's duration (F3)", async () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-    mockFetch(() => new Response(JSON.stringify({ text: "   " }), { status: 200 }));
+    // Whitespace text still PROCESSED audio; Groq reports its length.
+    mockFetch(() =>
+      new Response(JSON.stringify({ text: "   ", duration: 90 }), { status: 200 }),
+    );
     const out = await transcribeFromUrlWithOutcome("https://cdn/clip.mp4");
-    expect(out.status).toBe("empty");
+    // The whole point of F3: the empty outcome carries the real audio length so
+    // a metered caller reconciles the reservation instead of refunding it.
+    expect(out).toEqual({ status: "empty", durationSec: 90 });
     warn.mockRestore();
   });
 
-  it("empty when the provider returns no text (no-speech sentinel)", async () => {
+  it("empty when the provider returns no text — CARRIES the duration off the throw sentinel (F3)", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    // Empty text makes requestGroqTranscription throw EmptyTranscriptError, which
+    // now carries Groq's reported duration; transcribe.ts unpacks it.
+    mockFetch(() =>
+      new Response(JSON.stringify({ text: "", duration: 90 }), { status: 200 }),
+    );
+    const out = await transcribeFromUrlWithOutcome("https://cdn/clip.mp4");
+    expect(out).toEqual({ status: "empty", durationSec: 90 });
+    warn.mockRestore();
+  });
+
+  it("empty with no reported duration → durationSec null (honest unknown length)", async () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     mockFetch(() => new Response(JSON.stringify({ text: "" }), { status: 200 }));
     const out = await transcribeFromUrlWithOutcome("https://cdn/clip.mp4");
-    expect(out.status).toBe("empty");
+    expect(out).toEqual({ status: "empty", durationSec: null });
     warn.mockRestore();
   });
 

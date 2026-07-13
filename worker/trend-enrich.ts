@@ -63,11 +63,21 @@ export async function enrichOneTrendVideo(video: {
   try {
     const res = await enrichTrendVideo(video.id, {
       skipTranscription: !meter.allowed,
+      // F4: an over-budget skip is a DEFERRAL, not a terminal finalize — the
+      // row keeps `enrichedAt` null and is re-picked once the budget resets.
+      // For the trend worker every skip IS a budget skip (no duration cap), so
+      // this mirrors skipTranscription exactly.
+      budgetDeferred: !meter.allowed,
       transcribe: async (v) => {
         const outcome = await transcribeFromUrlWithOutcome(v.mediaUrl);
         if (outcome.status === "ok") {
           meter.onAsrDuration(outcome.durationSec ?? null);
           return outcome.transcript;
+        }
+        // F3: a no-speech clip still PROCESSED audio — report its duration so
+        // the meter reconciles/keeps the reservation instead of refunding it.
+        if (outcome.status === "empty") {
+          meter.onAsrDuration(outcome.durationSec ?? null);
         }
         return null;
       },
@@ -121,8 +131,23 @@ const trendEnrichWorker = new Worker<TrendEnrichJobData>(
     // dead candidates (no mediaUrl / deleted post) forever. The backfill
     // script sets unEnrichable=true on rows it can't recover, and this
     // filter keeps the worker from claiming them.
+    // asrDeferredUntil gate (F4)
+    // ──────────────────────────
+    // A row skipped SOLELY because the daily ASR budget was exhausted is
+    // deferred (asrDeferredUntil = next UTC reset) rather than finalized, so it
+    // stays enrichedAt-null. Exclude such a row until its deferral has elapsed
+    // (null = never deferred; a past timestamp = the budget has since reset), so
+    // a budget-denied row is NOT re-picked the same day (no spin, no repeated
+    // embedding spend) but IS re-picked and transcribed once the budget resets.
     const pending = await prisma.trendVideo.findMany({
-      where: { enrichedAt: null, unEnrichable: false },
+      where: {
+        enrichedAt: null,
+        unEnrichable: false,
+        OR: [
+          { asrDeferredUntil: null },
+          { asrDeferredUntil: { lte: new Date() } },
+        ],
+      },
       orderBy: { discoveredAt: "asc" },
       take: batchSize,
       select: { id: true },

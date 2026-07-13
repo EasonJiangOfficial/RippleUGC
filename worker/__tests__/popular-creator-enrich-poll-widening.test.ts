@@ -213,3 +213,27 @@ describe("popular-creator-enrich worker — claim sentinel enforced (PR-A item 4
     expect(claimStaleCutoffUsage.length).toBeGreaterThanOrEqual(2); // declared + interpolated
   });
 });
+
+describe("popular-creator-enrich worker — ASR deferral gate (F4)", () => {
+  it("gates the poll on asrDeferredUntil (null OR already-elapsed) — a budget-deferred row is excluded until the budget resets", () => {
+    expect(SRC).toMatch(/pcv\."asrDeferredUntil"\s+IS\s+NULL/);
+    // A staleness window (OR <= cutoff), NOT a permanent exclusion — so the row
+    // becomes claimable again once its deferral has elapsed.
+    expect(SRC).toMatch(
+      /asrDeferredUntil"\s+IS\s+NULL\s*\n?\s*OR pcv\."asrDeferredUntil"\s*<=/,
+    );
+  });
+
+  it("applies the deferral gate to BOTH WHERE branches (videoIds backfill AND default poll)", () => {
+    const occurrences = (SRC.match(/asrDeferralFragment/g) ?? []).length;
+    // Defined once + interpolated into both filterFragment branches.
+    expect(occurrences).toBeGreaterThanOrEqual(3);
+  });
+
+  it("MUTATION SMOKE: removing the deferral gate would fail the two tests above", () => {
+    // The cutoff constant must actually be threaded into the query text, not
+    // just declared — reverting the gate (no interpolation) turns this RED.
+    const cutoffUsage = SRC.match(/asrDeferralCutoff/g) ?? [];
+    expect(cutoffUsage.length).toBeGreaterThanOrEqual(2); // declared + interpolated
+  });
+});

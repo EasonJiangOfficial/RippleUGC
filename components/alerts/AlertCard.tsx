@@ -28,6 +28,8 @@ import type { EditorTrendAlertType } from "@/lib/alerts/editor-trends/types";
 import { alertChipText as editorAlertChipText } from "@/lib/alerts/editor-trends/chip";
 import type { VaTrendAlertType } from "@/lib/alerts/va-trends/types";
 import { alertChipText as vaAlertChipText } from "@/lib/alerts/va-trends/chip";
+import type { CampaignTrendAlertType } from "@/lib/alerts/campaign-trends/types";
+import { alertChipText as campaignAlertChipText } from "@/lib/alerts/campaign-trends/chip";
 import type { OrgTrendAlertDTO } from "@/lib/alerts/org-trend-feed";
 import type { AvailableChannel } from "@/lib/approval/messaging-types";
 import type { AlertsVariant } from "./useUnreadAlerts";
@@ -63,6 +65,10 @@ const VA_TYPE_ICON: Record<VaTrendAlertType, LucideIcon> = {
   VA_QUEUE_CLEARED: CheckCircle2,
 };
 
+const CAMPAIGN_TYPE_ICON: Record<CampaignTrendAlertType, LucideIcon> = {
+  UNDER_DELIVERY: TrendingDown,
+};
+
 export interface AlertCardProps {
   alert: OrgTrendAlertDTO;
   variant: AlertsVariant;
@@ -86,30 +92,76 @@ export function AlertCard({
   onPing,
 }: AlertCardProps) {
   const isWin = alert.group === "WINS";
-  const Icon =
-    alert.subjectKind === "editor"
-      ? EDITOR_TYPE_ICON[alert.alertType] ?? Zap
-      : alert.subjectKind === "va"
-        ? VA_TYPE_ICON[alert.alertType] ?? Zap
-        : CREATOR_TYPE_ICON[alert.alertType] ?? Zap;
-  const chip =
-    alert.subjectKind === "editor"
-      ? editorAlertChipText(alert)
-      : alert.subjectKind === "va"
-        ? vaAlertChipText(alert)
-        : creatorAlertChipText(alert);
-  const subjectName =
-    alert.subjectKind === "editor"
-      ? alert.editorName
-      : alert.subjectKind === "va"
-        ? alert.vaName
-        : alert.creatorName;
-  const subjectImage =
-    alert.subjectKind === "editor"
-      ? alert.editorImage
-      : alert.subjectKind === "va"
-        ? alert.vaImage
-        : alert.creatorImage;
+
+  // Per-subjectKind derived display fields. A switch (rather than nested
+  // ternaries) keeps this readable now that there are 4 subject kinds.
+  const subject = (() => {
+    switch (alert.subjectKind) {
+      case "editor":
+        return {
+          icon: EDITOR_TYPE_ICON[alert.alertType] ?? Zap,
+          chip: editorAlertChipText(alert),
+          name: alert.editorName,
+          image: alert.editorImage,
+          href:
+            variant === "brand"
+              ? `/brand/team/editors/${alert.editorId}`
+              : `/community/team/editors/${alert.editorId}`,
+          label: "View Editor →",
+          unknownName: "Unknown editor",
+          ariaKind: "editor",
+        };
+      case "va":
+        return {
+          icon: VA_TYPE_ICON[alert.alertType] ?? Zap,
+          chip: vaAlertChipText(alert),
+          name: alert.vaName,
+          image: alert.vaImage,
+          href:
+            variant === "brand"
+              ? `/brand/team/va/${alert.vaId}`
+              : `/community/team/va/${alert.vaId}`,
+          label: "View VA →",
+          unknownName: "Unknown VA",
+          ariaKind: "VA",
+        };
+      case "campaign":
+        // Org dashboards have no dedicated per-campaign detail page — the
+        // closest real surface is the owning creator's page.
+        return {
+          icon: CAMPAIGN_TYPE_ICON[alert.alertType] ?? Zap,
+          chip: campaignAlertChipText(alert),
+          name: alert.campaignName,
+          image: alert.campaignImage,
+          href:
+            variant === "brand"
+              ? `/brand/creators/${alert.creatorId}`
+              : `/community/creators/${alert.creatorId}`,
+          label: "View Creator →",
+          unknownName: "Unknown campaign",
+          ariaKind: "campaign",
+        };
+      default:
+        return {
+          icon: CREATOR_TYPE_ICON[alert.alertType] ?? Zap,
+          chip: creatorAlertChipText(alert),
+          name: alert.creatorName,
+          image: alert.creatorImage,
+          href:
+            variant === "brand"
+              ? `/brand/creators/${alert.creatorId}`
+              : "/community/creators",
+          label: "View Creator →",
+          unknownName: "Unknown creator",
+          ariaKind: "creator",
+        };
+    }
+  })();
+
+  const Icon = subject.icon;
+  const chip = subject.chip;
+  const subjectName = subject.name;
+  const subjectImage = subject.image;
 
   // Manual "Ping Discord" (Phase-1 fallback): pick a channel, post the alert.
   const canPing =
@@ -131,31 +183,15 @@ export function AlertCard({
       setPinging(false);
     }
   };
-  const subjectHref =
-    alert.subjectKind === "editor"
-      ? variant === "brand"
-        ? `/brand/team/editors/${alert.editorId}`
-        : `/community/team/editors/${alert.editorId}`
-      : alert.subjectKind === "va"
-        ? variant === "brand"
-          ? `/brand/team/va/${alert.vaId}`
-          : `/community/team/va/${alert.vaId}`
-        : variant === "brand"
-          ? `/brand/creators/${alert.creatorId}`
-          : "/community/creators";
-  const subjectLabel =
-    alert.subjectKind === "editor"
-      ? "View Editor →"
-      : alert.subjectKind === "va"
-        ? "View VA →"
-        : "View Creator →";
+  const subjectHref = subject.href;
+  const subjectLabel = subject.label;
   const accent = isWin
     ? "bg-emerald-500/10 border-emerald-500/30 text-emerald-600 dark:text-emerald-300"
     : "bg-amber-500/10 border-amber-500/30 text-amber-600 dark:text-amber-300";
 
   return (
     <article
-      aria-label={`${alert.title}: ${subjectName ?? (alert.subjectKind === "editor" ? "editor" : alert.subjectKind === "va" ? "VA" : "creator")}`}
+      aria-label={`${alert.title}: ${subjectName ?? subject.ariaKind}`}
       className={cn(
         "surface-card p-4 rounded-lg border border-themed hover:bg-[var(--surface-hover)] transition-colors",
         !alert.readAt && "border-l-2",
@@ -189,7 +225,7 @@ export function AlertCard({
               </span>
             )}
             <span className="truncate text-sm font-medium text-themed">
-              {subjectName ?? (alert.subjectKind === "editor" ? "Unknown editor" : alert.subjectKind === "va" ? "Unknown VA" : "Unknown creator")}
+              {subjectName ?? subject.unknownName}
             </span>
             {chip && (
               <span

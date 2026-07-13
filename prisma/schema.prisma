@@ -309,6 +309,7 @@ model User {
   editorTrendAlerts      EditorTrendAlert[] @relation("EditorTrendAlerts")
   brandVaTrendAlerts     VaTrendAlert[]     @relation("BrandVaTrendAlerts")
   vaTrendAlerts          VaTrendAlert[]     @relation("VaTrendAlerts")
+  brandCampaignTrendAlerts CampaignTrendAlert[] @relation("BrandCampaignTrendAlerts")
 
   // Creator Marketplace — inquiries received through this creator's listed
   // public profile, and brand-side shortlists. `savedCreators` are rows where
@@ -588,6 +589,7 @@ model Campaign {
   niche                 Niche?                   @relation(fields: [nicheId], references: [id], onDelete: SetNull)
   sponsoredClicks       SponsoredCampaignClick[]
   editTasks             EditTask[]
+  campaignTrendAlerts   CampaignTrendAlert[]
 
   // Name uniqueness is scoped to ACTIVE campaigns only. A PARTIAL unique index
   // on (userId, name) WHERE "archivedAt" IS NULL is created via raw SQL
@@ -1351,6 +1353,15 @@ model PublicCreatorVideo {
   /// pgvector(1536) — text-embedding-3-small. Untyped: access via raw SQL only.
   embedding             Unsupported("vector(1536)")?
   enrichedAt            DateTime?
+  /// ASR-budget deferral marker (F4). Set to the next UTC budget reset when a
+  /// row is skipped SOLELY because the daily ASR budget is exhausted (usable
+  /// media, no transcript yet, and NOT over the 180s duration cap). The enrich
+  /// worker's selector treats a row as eligible only when this is null OR
+  /// already in the past, so a budget-denied row is NOT re-picked (no same-day
+  /// spin, no repeated embedding spend) until the budget resets, then it
+  /// enriches once — transcript included. Left null for every other skip reason
+  /// (over-duration / no media / cached), which finalize as before.
+  asrDeferredUntil      DateTime?
   /// True when the row cannot be enriched (no mediaUrl, post deleted, etc.).
   /// Set by scripts/backfill-missing-mediaurls.ts after a re-scrape attempt
   /// fails. Enrichment queues MUST filter this out alongside enrichedAt = null
@@ -1620,6 +1631,15 @@ model TrendVideo {
   /// pgvector(1536) — text-embedding-3-small. Untyped: access via raw SQL only.
   embedding             Unsupported("vector(1536)")?
   enrichedAt            DateTime?
+  /// ASR-budget deferral marker (F4). Set to the next UTC budget reset when a
+  /// row is skipped SOLELY because the daily ASR budget is exhausted (usable
+  /// media, no transcript yet). The enrich worker's selector treats a row as
+  /// eligible only when this is null OR already in the past, so a budget-denied
+  /// row is NOT re-picked (no same-day spin, no repeated embedding spend) until
+  /// the budget resets, then it enriches once — transcript included. Left null
+  /// for every other skip reason (over-duration / no media / cached), which
+  /// finalize as before.
+  asrDeferredUntil      DateTime?
   /// True when the row cannot be enriched (no mediaUrl, post deleted, etc.).
   /// Mirrors PublicCreatorVideo.unEnrichable — see the docstring there.
   /// Enrichment queues MUST filter this out alongside enrichedAt = null.
@@ -3567,6 +3587,38 @@ model VaTrendAlert {
   @@index([brandId, dismissedAt, readAt])
   @@index([brandId, lastTriggeredAt(sort: Desc)])
   @@index([vaId])
+}
+
+/// Campaign under-delivery / pace alert — one row per (org, campaign, alertType, period).
+/// Money-free: dailyVideos target + published-post counts only (see
+/// lib/alerts/campaign-trends). Fires when a campaign's actual publish pace
+/// over the trailing window falls below its dailyVideos target.
+model CampaignTrendAlert {
+  id         String @id @default(cuid())
+  brandId    String
+  campaignId String
+
+  alertType String // see lib/alerts/campaign-trends/catalog.ts
+  severity  String @default("WARN") // "WIN" | "INFO" | "WARN"
+  title     String
+  message   String @db.Text
+  context   Json?
+  period    String @default("7d")
+
+  readAt          DateTime?
+  dismissedAt     DateTime?
+  cooldownUntil   DateTime
+  lastTriggeredAt DateTime  @default(now())
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  brand    User     @relation("BrandCampaignTrendAlerts", fields: [brandId], references: [id], onDelete: Cascade)
+  campaign Campaign @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+
+  @@unique([brandId, campaignId, alertType, period])
+  @@index([brandId, dismissedAt, readAt])
+  @@index([brandId, lastTriggeredAt(sort: Desc)])
+  @@index([campaignId])
 }
 
 

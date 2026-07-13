@@ -1,0 +1,173 @@
+// @vitest-environment jsdom
+/**
+ * Entry-point wiring for owner feature #70 on the campaigns page:
+ *
+ *  1. "Create your own" no longer renders the old one-shot name+color form — it
+ *     routes into the guided wizard at /campaigns/new (the STANDARD create flow).
+ *  2. The old inline POST /api/campaigns path is gone from this page entirely.
+ *  3. Joining an OPEN campaign is a strict regression guard: the Join tab still
+ *     lists open campaigns and Join still hits the unchanged
+ *     /api/campaigns/joinable/[id]/join endpoint.
+ */
+import { describe, it, expect, vi, beforeEach } from "vitest";
+import { render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+
+vi.mock("recharts", () => {
+  const Null = () => null;
+  return {
+    AreaChart: Null,
+    Area: Null,
+    XAxis: Null,
+    YAxis: Null,
+    CartesianGrid: Null,
+    Tooltip: Null,
+    Legend: Null,
+    ResponsiveContainer: ({ children }: { children?: React.ReactNode }) =>
+      children ?? null,
+  };
+});
+
+vi.mock("framer-motion", () => {
+  const React = require("react");
+  const cache = new Map<string, unknown>();
+  const passthrough = (tag: string) => {
+    if (!cache.has(tag)) {
+      cache.set(
+        tag,
+        React.forwardRef((props: Record<string, unknown>, ref: unknown) => {
+          const {
+            initial,
+            animate,
+            exit,
+            transition,
+            whileTap,
+            whileHover,
+            variants,
+            layout,
+            ...rest
+          } = props;
+          return React.createElement(tag, { ...rest, ref });
+        }),
+      );
+    }
+    return cache.get(tag);
+  };
+  return {
+    AnimatePresence: ({ children }: { children: React.ReactNode }) => children,
+    motion: new Proxy({}, { get: (_t, tag: string) => passthrough(tag) }),
+  };
+});
+
+const pushSpy = vi.fn();
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({ push: pushSpy, replace: vi.fn() }),
+}));
+
+vi.mock("@/lib/toast-context", () => ({
+  useToast: () => ({ success: vi.fn(), error: vi.fn() }),
+}));
+
+import CampaignsPage from "@/app/campaigns/page";
+
+const JOINABLE = {
+  id: "open1",
+  name: "Acme Open",
+  description: null,
+  color: "#111111",
+  logoUrl: null,
+  brandLabel: "Acme Brand",
+  niche: null,
+  paymentPerVideo: 10,
+  basePayMinViews: 0,
+  cpmRate: null,
+  cpmViewUnit: 1000,
+  cpmCapViews: null,
+  viewBonuses: [],
+};
+
+let calls: { url: string; method: string }[];
+
+function installFetch() {
+  calls = [];
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (url: string, init?: RequestInit) => {
+      const method = init?.method ?? "GET";
+      calls.push({ url, method });
+      const ok = (body: unknown, status = 200) =>
+        ({ ok: true, status, json: async () => body }) as Response;
+      if (url.startsWith("/api/campaigns/joinable/") && method === "POST") {
+        return ok({ message: "Joined", campaignId: "camp-open1" });
+      }
+      if (url === "/api/campaigns/joinable") return ok({ campaigns: [JOINABLE] });
+      if (url === "/api/campaigns/limit") return ok({ limit: null });
+      if (url.includes("archived=1")) return ok([]);
+      if (url === "/api/campaigns") return ok([]);
+      if (url === "/api/posts") return ok([]);
+      if (url === "/api/posts/graph-data") return ok([]);
+      return ok([]);
+    }) as unknown as typeof fetch,
+  );
+}
+
+async function openNewCampaignModal(user: ReturnType<typeof userEvent.setup>) {
+  await waitFor(() =>
+    expect(screen.getByRole("button", { name: /new campaign/i })).toBeEnabled(),
+  );
+  await user.click(screen.getByRole("button", { name: /new campaign/i }));
+}
+
+describe("Campaigns page · create-your-own routes into the wizard", () => {
+  beforeEach(() => {
+    vi.restoreAllMocks();
+    pushSpy.mockReset();
+    installFetch();
+  });
+
+  it("routes 'Create your own' into /campaigns/new and no longer renders the one-shot form or POSTs a campaign", async () => {
+    const user = userEvent.setup();
+    render(<CampaignsPage />);
+    await openNewCampaignModal(user);
+
+    // Switch to the Create tab.
+    await user.click(screen.getByRole("button", { name: /create your own/i }));
+
+    // The old inline form is gone — no campaign-name input remains.
+    expect(screen.queryByLabelText(/campaign name/i)).not.toBeInTheDocument();
+    expect(screen.queryByPlaceholderText(/campaign name/i)).not.toBeInTheDocument();
+
+    // The CTA routes to the wizard route.
+    await user.click(screen.getByRole("button", { name: /start setup/i }));
+    expect(pushSpy).toHaveBeenCalledWith("/campaigns/new");
+
+    // The page itself never POSTs to the create endpoint anymore.
+    expect(
+      calls.filter((c) => c.url === "/api/campaigns" && c.method === "POST"),
+    ).toHaveLength(0);
+  });
+
+  it("regression: joining an OPEN campaign still hits the unchanged join endpoint", async () => {
+    const user = userEvent.setup();
+    render(<CampaignsPage />);
+    await openNewCampaignModal(user);
+
+    // Join tab is the default; the open campaign is listed.
+    const joinable = await screen.findByText("Acme Open");
+    expect(joinable).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: /^join$/i }));
+
+    await waitFor(() =>
+      expect(
+        calls.some(
+          (c) =>
+            c.url === "/api/campaigns/joinable/open1/join" && c.method === "POST",
+        ),
+      ).toBe(true),
+    );
+
+    // Joining must NOT route into the create wizard.
+    expect(pushSpy).not.toHaveBeenCalledWith("/campaigns/new");
+  });
+});
