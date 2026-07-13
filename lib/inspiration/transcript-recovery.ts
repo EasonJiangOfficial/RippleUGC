@@ -256,7 +256,13 @@ const defaultPersistMediaUrl = async (
   await prisma.publicCreatorVideo.update({ where: { id }, data: { mediaUrl } });
 };
 
-const defaultMarkUnEnrichable = async (
+/**
+ * Default `unEnrichable` writer — a single-row prisma update. Exported so the
+ * transcript backfill can reuse it as its production fallback when it performs
+ * the DEFERRED, post-settle no-speech dead-letter (Finding 1) instead of relying
+ * on {@link recoverAwareTranscribe} to write mid-flow.
+ */
+export const defaultMarkUnEnrichable = async (
   id: string,
   reason: string,
 ): Promise<void> => {
@@ -410,17 +416,27 @@ export interface RecoverAwareVideo {
  * (rate-limit, quota, timeout, missing key) returns `null` WITHOUT a re-scrape
  * — exactly the "don't re-scrape on other errors" contract.
  *
- * TERMINAL no-speech (R6): if the stored URL fetches fine but the clip has NO
- * speech (`status:"empty"`), the row is flipped `unEnrichable` with reason
- * {@link RECOVERY_REASON.NO_SPEECH} and `null` returned — WITHOUT re-scraping. A
- * no-speech clip yields no transcript no matter how often it is retried, so this
- * stops the transcript backfill (which selects `transcript IS NULL` +
- * `unEnrichable=false`, ignoring `enrichedAt`) from re-transcribing it on every
- * drain. In the worker this is a redundant-but-harmless extra write — the worker
- * already excludes the row via `enrichedAt IS NULL` once `enrichVideo` stamps it
- * — and it is consumer-safe: the only reader of `unEnrichable` outside the
- * enrichment selectors (`lib/ultra/script-drop.ts`) ALSO requires
- * `transcript:{not:null}`, so a transcript-null row is never surfaced anyway.
+ * TERMINAL no-speech (R6), DEFERRED marking (Finding 1): if the stored URL
+ * fetches fine but the clip has NO speech (`status:"empty"`), a no-speech clip
+ * yields no transcript no matter how often it is retried, so it should not be
+ * re-transcribed on every backfill drain. But it is NOT unrecoverable — the
+ * caption-derived hook/format/embedding are still valid. This function therefore
+ * does NOT write `unEnrichable` itself: a mid-flow side-effect write would strand
+ * the row if a LATER `enrichVideo` step (e.g. `persistScalars`) threw
+ * TRANSIENTLY, because the worker's transient-retry selector
+ * (`enrichedAt IS NULL AND unEnrichable=false`) would then exclude an
+ * already-flipped row and never retry it. Instead it emits a `stored-no-speech`
+ * DECISION (`markedUnEnrichable:false`) and returns `null`; the CALLER
+ * dead-letters AFTER the row fully settles:
+ *   - the BACKFILL marks `unEnrichable` post-settle (see backfill-transcripts.ts)
+ *     — that is where R6's re-selection benefit is actually needed (it filters
+ *     `transcript IS NULL`, ignoring `enrichedAt`);
+ *   - the WORKER wires NO deps here, so nothing is marked; it relies on
+ *     `enrichVideo` stamping `enrichedAt` on a successful settle to exclude the
+ *     row via `enrichedAt IS NULL`, and a transient downstream throw leaves
+ *     `unEnrichable=false` so the next tick legitimately retries.
+ * No re-scrape happens on this branch either — only a stale / unfetchable URL is
+ * ever re-scraped.
  *
  * Wire it into `enrichVideo` via `options.transcribe`; callers that don't wire
  * it keep the plain `transcribeFromUrl` behaviour unchanged.
@@ -435,20 +451,22 @@ export async function recoverAwareTranscribe(
   if (first.status === "ok") return first.transcript;
 
   if (first.status === "empty") {
-    // Stored URL fetched fine, clip has no speech — terminal. Dead-letter it so
-    // it is not re-transcribed on every backfill drain. No re-scrape.
-    const markUnEnrichable = deps.markUnEnrichable ?? defaultMarkUnEnrichable;
+    // Stored URL fetched fine, clip has no speech — terminal for RE-TRANSCRIPTION
+    // but recoverable for caption-derived enrichment. Finding 1: do NOT write
+    // unEnrichable here (mid-flow) — that would strand the row on a later
+    // transient enrichVideo failure. Signal the caller via the decision; the
+    // backfill dead-letters post-settle, the worker relies on enrichedAt. No
+    // re-scrape.
     const logger = deps.logger ?? CONSOLE_LOGGER;
-    await markUnEnrichable(video.id, RECOVERY_REASON.NO_SPEECH_STORED);
     logger.log(
-      `[transcript-recovery] ${video.id}: stored URL has no speech — marked unEnrichable (terminal)`,
+      `[transcript-recovery] ${video.id}: stored URL has no speech — terminal no-speech (caller dead-letters post-settle)`,
     );
     deps.onDecision?.({
       decision: "stored-no-speech",
       transcript: null,
       mediaUrl: null,
       reason: RECOVERY_REASON.NO_SPEECH_STORED,
-      markedUnEnrichable: true,
+      markedUnEnrichable: false,
     });
     return null;
   }

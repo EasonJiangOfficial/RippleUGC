@@ -327,7 +327,10 @@ describe("runTranscriptBackfill — R6 stored-URL no-speech is terminal", () => 
 describe("runTranscriptBackfill — R7 backfill meters its own ASR consumption", () => {
   it("stops the drain when the estimated ASR minutes would exceed the per-run cap", async () => {
     const load = stubLoad([brow("r1"), brow("r2"), brow("r3"), brow("r4")]);
-    const reserveAsrMinutes = vi.fn(async () => true);
+    const reserveAsrMinutes = vi.fn(async () => ({
+      allowed: true,
+      release: vi.fn(async () => {}),
+    }));
 
     const summary = await runTranscriptBackfill({
       loadBatch: load,
@@ -356,8 +359,8 @@ describe("runTranscriptBackfill — R7 backfill meters its own ASR consumption",
     // Allow the first row; deny from the second (daily budget exhausted).
     const reserveAsrMinutes = vi
       .fn()
-      .mockResolvedValueOnce(true)
-      .mockResolvedValue(false);
+      .mockResolvedValueOnce({ allowed: true, release: vi.fn(async () => {}) })
+      .mockResolvedValue({ allowed: false, release: vi.fn(async () => {}) });
 
     const summary = await runTranscriptBackfill({
       loadBatch: load,
@@ -376,8 +379,11 @@ describe("runTranscriptBackfill — R7 backfill meters its own ASR consumption",
     expect(summary.stopReason).toBe("asr-budget-exhausted");
   });
 
-  it("reserves the estimate for EACH processed row (contributes its own consumption)", async () => {
-    const reserveAsrMinutes = vi.fn(async () => true);
+  it("reserves the estimate for EACH processed row that consumes ASR (contributes its own consumption)", async () => {
+    const reserveAsrMinutes = vi.fn(async () => ({
+      allowed: true,
+      release: vi.fn(async () => {}),
+    }));
     const summary = await runTranscriptBackfill({
       loadBatch: stubLoad([brow("r1"), brow("r2"), brow("r3")]),
       countBacklog: async () => 3,
@@ -391,7 +397,207 @@ describe("runTranscriptBackfill — R7 backfill meters its own ASR consumption",
 
     expect(summary.scanned).toBe(3);
     expect(reserveAsrMinutes).toHaveBeenCalledTimes(3);
+    // All three recovered → all consumed real ASR → all reservations retained.
     expect(summary.estimatedAsrMinutes).toBe(6);
     expect(summary.stoppedEarly).toBe(false);
+  });
+});
+
+describe("runTranscriptBackfill — Finding 1: stored-no-speech dead-letter is DEFERRED to post-settle", () => {
+  it("does NOT dead-letter a no-speech row when a downstream enrichVideo step throws transiently (stays retryable)", async () => {
+    const markUnEnrichable = vi.fn(async () => {});
+    const deps: RecoverAndRetryDeps = {
+      scrapeInstagramPost: vi.fn(),
+      // Stored URL fetches fine but the clip has NO speech.
+      transcribe: vi.fn(
+        async (): Promise<TranscriptionOutcome> => ({ status: "empty" }),
+      ),
+      persistMediaUrl: vi.fn(async () => {}),
+      markUnEnrichable,
+      hasRapidApiKey: () => true,
+      isPermanentScrapeError: () => false,
+      logger: SILENT,
+    };
+    // The scalar persist — a step DOWNSTREAM of the no-speech transcribe inside
+    // enrichVideo — throws transiently (a DB/network blip after the caption-
+    // derived hook/format were computed). Pre-fix, recoverAwareTranscribe had
+    // ALREADY flipped unEnrichable=true mid-flow, stranding the row; the fix
+    // defers the mark to AFTER a clean settle, so this throw leaves it retryable.
+    vi.mocked(prisma.publicCreatorVideo.update).mockRejectedValue(
+      new Error("transient DB write error"),
+    );
+
+    const summary = await runTranscriptBackfill({
+      loadBatch: stubLoad([brow("ns1")]),
+      countBacklog: async () => 1,
+      recoveryDeps: deps,
+      checkAsrBudget: OK_BUDGET,
+      reserveAsrMinutes: async () => ({ allowed: true, release: vi.fn(async () => {}) }),
+      asrMinutesPerRow: 2,
+      sleep: NO_SLEEP,
+      logger: SILENT,
+    });
+
+    // The load-bearing anti-stranding property: NO dead-letter on a transient
+    // downstream failure. The deferred mark runs only after a clean settle.
+    expect(markUnEnrichable).not.toHaveBeenCalled();
+    expect(summary.markedUnEnrichable).toBe(0);
+    // Counted as transient (retryable next drain), not stored-no-speech.
+    expect(summary.transient).toBe(1);
+    expect(summary.storedNoSpeech).toBe(0);
+  });
+
+  it("still dead-letters a no-speech row post-settle when enrichVideo settles cleanly (R6 benefit preserved)", async () => {
+    const markUnEnrichable = vi.fn(async () => {});
+    const deps: RecoverAndRetryDeps = {
+      scrapeInstagramPost: vi.fn(),
+      transcribe: vi.fn(
+        async (): Promise<TranscriptionOutcome> => ({ status: "empty" }),
+      ),
+      persistMediaUrl: vi.fn(async () => {}),
+      markUnEnrichable,
+      hasRapidApiKey: () => true,
+      isPermanentScrapeError: () => false,
+      logger: SILENT,
+    };
+
+    const summary = await runTranscriptBackfill({
+      loadBatch: stubLoad([brow("ns1")]),
+      countBacklog: async () => 1,
+      recoveryDeps: deps,
+      checkAsrBudget: OK_BUDGET,
+      reserveAsrMinutes: async () => ({ allowed: true, release: vi.fn(async () => {}) }),
+      asrMinutesPerRow: 2,
+      sleep: NO_SLEEP,
+      logger: SILENT,
+    });
+
+    // Clean settle → the deferred dead-letter fires so a later drain skips it.
+    expect(markUnEnrichable).toHaveBeenCalledTimes(1);
+    expect(markUnEnrichable).toHaveBeenCalledWith("ns1", "no-speech-stored-url");
+    expect(summary.markedUnEnrichable).toBe(1);
+    expect(summary.storedNoSpeech).toBe(1);
+  });
+});
+
+describe("runTranscriptBackfill — Finding 2: refunds reserved minutes for non-consuming rows", () => {
+  it("releases the reservation for a non-consuming (dead) row but keeps it for a recovered one", async () => {
+    const releases: Array<ReturnType<typeof vi.fn>> = [];
+    const reserveAsrMinutes = vi.fn(async () => {
+      const release = vi.fn(async () => {});
+      releases.push(release);
+      return { allowed: true, release };
+    });
+
+    const deps: RecoverAndRetryDeps = {
+      transcribe: vi.fn(async (url?: string | null): Promise<TranscriptionOutcome> =>
+        url?.includes("fresh")
+          ? { status: "ok", transcript: "T" }
+          : { status: "media-unfetchable", message: "403 failed to retrieve media" },
+      ),
+      scrapeInstagramPost: vi.fn(async (postUrl: string) => {
+        if (postUrl.includes("dead")) throw new Error("404 not found"); // → dead
+        return { mediaUrl: "https://fresh.cdn/v.mp4" }; // → recovered
+      }),
+      persistMediaUrl: vi.fn(async () => {}),
+      markUnEnrichable: vi.fn(async () => {}),
+      hasRapidApiKey: () => true,
+      isPermanentScrapeError: (err: unknown) =>
+        /404|not[- ]found/i.test(err instanceof Error ? err.message : String(err)),
+      logger: SILENT,
+    };
+
+    const summary = await runTranscriptBackfill({
+      loadBatch: stubLoad([
+        brow("r1"),
+        brow("d1", { postUrl: "https://www.instagram.com/reel/dead-d1/" }),
+      ]),
+      countBacklog: async () => 2,
+      recoveryDeps: deps,
+      checkAsrBudget: OK_BUDGET,
+      reserveAsrMinutes,
+      asrMinutesPerRow: 2,
+      sleep: NO_SLEEP,
+      logger: SILENT,
+    });
+
+    expect(summary.scanned).toBe(2);
+    expect(summary.recovered).toBe(1);
+    expect(summary.dead).toBe(1);
+    // One reservation booked per scanned row.
+    expect(reserveAsrMinutes).toHaveBeenCalledTimes(2);
+    expect(releases).toHaveLength(2);
+    // The RECOVERED row (real ASR) keeps its reservation…
+    expect(releases[0]).not.toHaveBeenCalled();
+    // …the DEAD row (Groq never processed audio) refunds it.
+    expect(releases[1]).toHaveBeenCalledTimes(1);
+    // Retained estimate reflects ONLY the row that actually consumed ASR — the
+    // shared daily counter is no longer over-booked by the non-consuming row.
+    expect(summary.estimatedAsrMinutes).toBe(2);
+  });
+
+  it("KEEPS the reservation for a stored-no-speech row (Groq processed audio → real ASR)", async () => {
+    const release = vi.fn(async () => {});
+    const reserveAsrMinutes = vi.fn(async () => ({ allowed: true, release }));
+    const deps: RecoverAndRetryDeps = {
+      scrapeInstagramPost: vi.fn(),
+      transcribe: vi.fn(
+        async (): Promise<TranscriptionOutcome> => ({ status: "empty" }),
+      ),
+      persistMediaUrl: vi.fn(async () => {}),
+      markUnEnrichable: vi.fn(async () => {}),
+      hasRapidApiKey: () => true,
+      isPermanentScrapeError: () => false,
+      logger: SILENT,
+    };
+
+    const summary = await runTranscriptBackfill({
+      loadBatch: stubLoad([brow("ns1")]),
+      countBacklog: async () => 1,
+      recoveryDeps: deps,
+      checkAsrBudget: OK_BUDGET,
+      reserveAsrMinutes,
+      asrMinutesPerRow: 2,
+      sleep: NO_SLEEP,
+      logger: SILENT,
+    });
+
+    expect(summary.storedNoSpeech).toBe(1);
+    // A silent clip still PROCESSED audio → billable ASR → reservation retained.
+    expect(release).not.toHaveBeenCalled();
+    expect(summary.estimatedAsrMinutes).toBe(2);
+  });
+
+  it("releases the reservation for a cache-hit row (no ASR performed at all)", async () => {
+    // A cross-table cached-transcript hit short-circuits enrichVideo BEFORE any
+    // transcription — it consumes zero ASR and must refund its reservation.
+    const { lookupCachedEnrichment } = await import(
+      "@/lib/inspiration/transcript-cache"
+    );
+    vi.mocked(lookupCachedEnrichment).mockResolvedValueOnce({
+      transcript: "CACHED",
+      hook: "hook",
+      format: "Storytime",
+      embedding: null,
+      source: "TrendVideo",
+    } as never);
+
+    const release = vi.fn(async () => {});
+    const reserveAsrMinutes = vi.fn(async () => ({ allowed: true, release }));
+
+    const summary = await runTranscriptBackfill({
+      loadBatch: stubLoad([brow("c1")]),
+      countBacklog: async () => 1,
+      recoveryDeps: recoverAllDeps(),
+      checkAsrBudget: OK_BUDGET,
+      reserveAsrMinutes,
+      asrMinutesPerRow: 2,
+      sleep: NO_SLEEP,
+      logger: SILENT,
+    });
+
+    expect(summary.cacheHits).toBe(1);
+    expect(release).toHaveBeenCalledTimes(1);
+    expect(summary.estimatedAsrMinutes).toBe(0);
   });
 });

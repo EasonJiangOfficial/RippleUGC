@@ -327,7 +327,7 @@ describe("recoverAwareTranscribe — the enrichVideo override", () => {
     expect(transcribe).toHaveBeenCalledTimes(1);
   });
 
-  it("terminal no-speech (R6): empty on a still-valid stored URL → marked unEnrichable, no re-scrape", async () => {
+  it("terminal no-speech (R6 + Finding 1): empty on a still-valid stored URL → DEFERS the mark, no mid-flow write, no re-scrape", async () => {
     const scrape = vi.fn();
     const transcribe = vi.fn().mockResolvedValue({ status: "empty" } as TranscriptionOutcome);
     const onDecision = vi.fn();
@@ -340,16 +340,23 @@ describe("recoverAwareTranscribe — the enrichVideo override", () => {
     expect(out).toBeNull();
     // No re-scrape — only a stale / unfetchable URL is ever re-scraped.
     expect(scrape).not.toHaveBeenCalled();
-    // …but the row is dead-lettered (distinct reason) so the backfill won't
-    // re-transcribe a no-speech clip on every drain.
-    expect(d.markUnEnrichable).toHaveBeenCalledWith("row-1", RECOVERY_REASON.NO_SPEECH_STORED);
-    // A decision is emitted exactly once so the backfill can tally it.
+    // Finding 1 (the load-bearing anti-stranding property): the terminal mark is
+    // NOT written mid-flow. Writing unEnrichable=true here would strand the row
+    // in the LIVE worker if a later enrichVideo step threw transiently — the
+    // worker's retry selector (enrichedAt IS NULL AND unEnrichable=false) would
+    // then exclude an already-flipped row forever. The CALLER dead-letters
+    // post-settle instead.
+    expect(d.markUnEnrichable).not.toHaveBeenCalled();
+    // A terminal-no-speech decision is emitted exactly once so the backfill can
+    // tally it AND perform the deferred dead-letter after the row fully settles.
     expect(onDecision).toHaveBeenCalledTimes(1);
     expect(onDecision.mock.calls[0][0]).toMatchObject({
       decision: "stored-no-speech",
-      markedUnEnrichable: true,
+      // markedUnEnrichable is FALSE — this function performed no write.
+      markedUnEnrichable: false,
       transcript: null,
       mediaUrl: null,
+      reason: RECOVERY_REASON.NO_SPEECH_STORED,
     });
   });
 
