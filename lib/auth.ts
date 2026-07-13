@@ -311,6 +311,7 @@ export const authOptions: NextAuthOptions = {
                 brandName: true,
                 isCoachingAccount: true,
                 showNotificationBell: true,
+                isCreatorEnabled: true,
               },
             });
             if (fresh) {
@@ -318,6 +319,12 @@ export const authOptions: NextAuthOptions = {
               token.adminRole = fresh.adminRole ?? "USER";
               token.orgType = fresh.orgType;
               token.isCoachingAccount = fresh.isCoachingAccount;
+              // Dual-account creator opt-in — refreshed on the SAME cadence as
+              // role so flipping the flag in Settings reaches middleware within
+              // ~5 min without a re-login (the immediate path is the `update`
+              // trigger below, fired by the enable/disable route). Undefined
+              // reads as false (locked) everywhere.
+              token.isCreatorEnabled = fresh.isCreatorEnabled ?? false;
               // showNotificationBell only ever means "this org's OWN owner
               // session" — mirrors orgType's own team-member limitation (a
               // team member's token reflects THEIR row, not the org they
@@ -359,6 +366,9 @@ export const authOptions: NextAuthOptions = {
               token.adminRole = "USER";
               token.isCoachingAccount = false;
               token.teamMemberships = undefined;
+              // Strip the creator opt-in too so a deleted row's lingering token
+              // can't keep an unlocked surface (mirrors the role/admin strip).
+              token.isCreatorEnabled = false;
             }
           } catch (err) {
             // A transient DB error must not invalidate the session — keep the
@@ -377,7 +387,7 @@ export const authOptions: NextAuthOptions = {
         const refreshId = token.id as string;
         const dbUser = await prisma.user.findUnique({
           where: { id: refreshId },
-          select: { image: true, role: true, adminRole: true, onboardingCompleted: true, brandName: true, orgType: true, isCoachingAccount: true, showNotificationBell: true },
+          select: { image: true, role: true, adminRole: true, onboardingCompleted: true, brandName: true, orgType: true, isCoachingAccount: true, showNotificationBell: true, isCreatorEnabled: true },
         });
         if (dbUser) {
           token.picture = dbUser.image;
@@ -386,6 +396,10 @@ export const authOptions: NextAuthOptions = {
           token.onboardingCompleted = dbUser.onboardingCompleted;
           token.orgType = dbUser.orgType;
           token.isCoachingAccount = dbUser.isCoachingAccount;
+          // Immediate creator opt-in refresh: the enable/disable route fires a
+          // NextAuth `update`, so the JWT reflects the new flag on the very next
+          // request instead of waiting for the ~5-min re-check above.
+          token.isCreatorEnabled = dbUser.isCreatorEnabled ?? false;
           // See the periodic re-check above: only a role=BRAND owner session
           // carries this claim; always assign so it's cleared on a role flip.
           token.showNotificationBell =
@@ -407,11 +421,16 @@ export const authOptions: NextAuthOptions = {
         if (userRole === "BRAND") {
           const brandUser = await prisma.user.findUnique({
             where: { id: user.id },
-            select: { brandName: true, orgType: true, showNotificationBell: true },
+            select: { brandName: true, orgType: true, showNotificationBell: true, isCreatorEnabled: true },
           });
           token.orgType = brandUser?.orgType ?? "BRAND";
           token.isCoachingAccount = false;
           token.showNotificationBell = brandUser?.showNotificationBell ?? true;
+          // Dual-account creator opt-in, baked in at sign-in so a BRAND owner
+          // who already enabled it reaches the creator surfaces immediately on
+          // a fresh login (not only after the ~5-min re-check). Undefined ⇒
+          // false (locked).
+          token.isCreatorEnabled = brandUser?.isCreatorEnabled ?? false;
           token.teamMemberships = [
             { brandId: user.id, role: "OWNER", brandName: brandUser?.brandName ?? null, orgType: brandUser?.orgType ?? "BRAND" },
           ];
@@ -428,10 +447,15 @@ export const authOptions: NextAuthOptions = {
             loadTeamMembershipClaims(user.id),
             prisma.user.findUnique({
               where: { id: user.id },
-              select: { isCoachingAccount: true },
+              select: { isCoachingAccount: true, isCreatorEnabled: true },
             }),
           ]);
           token.isCoachingAccount = dbUser?.isCoachingAccount ?? false;
+          // Team members (editor/VA/manager) and plain creators alike carry
+          // the opt-in from their own row — a flagged editor/VA reaches creator
+          // routes (middleware exemptions) right away on sign-in. Undefined ⇒
+          // false (locked).
+          token.isCreatorEnabled = dbUser?.isCreatorEnabled ?? false;
           // ALWAYS assign — `undefined` when no rows, so a returning user
           // who was removed from every team has stale claims CLEARED on
           // sign-in, matching the role re-check + `update` paths (Bugbot).
@@ -450,6 +474,7 @@ export const authOptions: NextAuthOptions = {
           onboardingCompleted?: boolean;
           isCoachingAccount?: boolean;
           showNotificationBell?: boolean;
+          isCreatorEnabled?: boolean;
           teamMemberships?: { brandId: string; role: string; brandName: string | null; orgType?: string }[];
         };
         u.id = token.id as string;
@@ -460,6 +485,10 @@ export const authOptions: NextAuthOptions = {
         // Coaching-account provenance (team-invite auto-provisioned). Tokens
         // minted before this field existed simply read as false.
         u.isCoachingAccount = (token.isCoachingAccount as boolean) ?? false;
+        // Dual-account creator opt-in. Every session carries it (default false),
+        // so the client switcher + the middleware wall read one uniform boolean.
+        // Undefined/malformed ⇒ false (locked) — never coerced true.
+        u.isCreatorEnabled = token.isCreatorEnabled === true;
         // Deliberately NOT defaulted here (unlike role/orgType above): only a
         // role=BRAND owner session ever carries this claim. Leaving it
         // `undefined` for everyone else is the "show" default — see

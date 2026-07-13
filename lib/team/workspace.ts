@@ -43,7 +43,13 @@ export interface WorkspaceSessionUser {
   role?: string;
   orgType?: string;
   teamMemberships?: WorkspaceMembership[];
+  // Dual-account creator opt-in (lib/auth.ts claim). Present on every session
+  // (default false); only `true` unlocks the creator switch below.
+  isCreatorEnabled?: boolean;
 }
+
+/** Landing route for the creator context (the switch target). */
+export const CREATOR_WORKSPACE_HOME = "/dashboard" as const;
 
 /** True when ≥1 membership verifiably belongs to a BRAND org (fail closed). */
 export function hasBrandMembership(
@@ -99,6 +105,21 @@ export function sessionHasBrandAccess(
     return user.orgType !== COMMUNITY_ORG_TYPE;
   }
   return hasBrandMembership(user.teamMemberships ?? []);
+}
+
+/**
+ * True when this session should see the "Creator" workspace-switch entry: a
+ * brand-side session (org OWNER or a verifiable BRAND-org team member) that has
+ * opted INTO a creator account. Both halves are required — the flag alone on a
+ * pure creator is a no-op (they already live in the creator app), and brand
+ * access alone (no opt-in) must never surface the switch. Pure + client-safe so
+ * the sidebar and its tests share ONE rule.
+ */
+export function sessionCanSwitchToCreator(
+  user: WorkspaceSessionUser | undefined,
+): boolean {
+  if (!user) return false;
+  return user.isCreatorEnabled === true && sessionHasBrandAccess(user);
 }
 
 /**
