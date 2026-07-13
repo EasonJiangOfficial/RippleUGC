@@ -1,0 +1,30 @@
+-- Persist Ask citations so cited videos attach on poll, refresh, and history.
+--
+-- Bug: Inspiration Ask answers cite [1]-[8] but the video cards only ever
+-- attached during the single live session that received them in the POST
+-- /api/inspiration/ask response body. The pgvector retrieval context
+-- (AskRetrievalContext.citations, lib/inspiration/ask.ts) was never
+-- persisted: worker/inspiration-ask.ts writes back only {answer, status},
+-- and every read path (poll GET /api/inspiration/ask/[id], history GET
+-- /api/inspiration/ask) omitted citations entirely because the column did
+-- not exist. Any refresh, revisit, or history-drawer open showed bare [n]
+-- text with no Sources rail.
+--
+-- TrendAskQuery.citations stores the AskCitation[] union (video/creator/
+-- format) captured at row-creation time by the POST route — creation-time
+-- write means the worker needs no change (its update touches only
+-- answer/status, never this column) and pending rows already carry their
+-- citations before the worker resolves the answer.
+--
+-- ADDITIVE-ONLY: a new NULLABLE JSONB column, no DEFAULT, no backfill.
+-- Existing rows read null — the retrieval context that produced their
+-- citations was never stored anywhere, so pre-migration rows cannot be
+-- backfilled; they render as "legacy" (bare [n] text, no Sources rail),
+-- identical to today's behavior. The read paths treat this column as
+-- untrusted input (lib/inspiration/ask-citations.ts) so any hand-edited or
+-- malformed row degrades to [] instead of crashing. NO destructive change,
+-- NO DROP, NO RENAME, NO data precondition — no pre-deploy scan required.
+-- RLS grants are table-scoped and already cover the new column. Drift-safe
+-- (IF NOT EXISTS) — roll-forward only.
+
+ALTER TABLE "TrendAskQuery" ADD COLUMN IF NOT EXISTS "citations" JSONB;

@@ -104,6 +104,15 @@ export type AskCitation =
   | AskFormatCitation;
 
 /**
+ * Defensive parser for the `TrendAskQuery.citations` Json column — re-exported
+ * from ./ask-citations (a Prisma-free leaf module) so AskCitation and its
+ * sanitizer both trace back to this file as the single source of truth, while
+ * client components can still import the sanitizer directly from the leaf
+ * module without pulling `@/lib/prisma` into the browser bundle.
+ */
+export { sanitizeAskCitations } from "./ask-citations";
+
+/**
  * The retrieved grounding context for an Ask query — produced by the API
  * route, carried in the job payload, and consumed by the worker. Plain JSON so
  * it serialises cleanly through BullMQ.

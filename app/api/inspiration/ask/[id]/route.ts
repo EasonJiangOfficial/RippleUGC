@@ -14,6 +14,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireMaxUser } from "@/lib/plan";
 import { prisma } from "@/lib/prisma";
+import { sanitizeAskCitations } from "@/lib/inspiration/ask-citations";
 
 type Params = { params: Promise<{ id: string }> };
 
@@ -32,6 +33,7 @@ export async function GET(_req: NextRequest, { params }: Params) {
       answer: true,
       status: true,
       createdAt: true,
+      citations: true,
     },
   });
 
@@ -46,6 +48,9 @@ export async function GET(_req: NextRequest, { params }: Params) {
     status: row.status,
     answer: row.answer,
     createdAt: row.createdAt,
+    // The Json column is untrusted input (null on legacy/no-data rows, or
+    // theoretically malformed) — sanitize before it crosses the wire.
+    citations: sanitizeAskCitations(row.citations),
   });
 }
 
