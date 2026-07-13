@@ -16,6 +16,8 @@ import {
   parseBrandThemeColors,
   buildBrandThemeCss,
   isValidHex,
+  readableForeground,
+  readableForegroundForGradient,
 } from "@/lib/brand-theme";
 
 describe("isValidHex", () => {
@@ -166,5 +168,78 @@ describe("buildBrandThemeCss — logo variant follows the THEMED background", ()
   it("a primary-only theme (no background) emits NO logo rules", () => {
     const css = buildBrandThemeCss({ primary: "#ff5500", background: null })!;
     expect(css).not.toContain("data-logo-variant");
+  });
+});
+
+/**
+ * `readableForeground` / `readableForegroundForGradient` — the exported
+ * helpers used by raw-hex `style={{}}` sites (InviteLandingCard, the
+ * campaigns[id] header monogram, BrandSidebar gradient tiles) that sit
+ * OUTSIDE the CSS-var theme and therefore never picked up
+ * `--color-primary-foreground`. These pin the SAME 0.6-luminance threshold
+ * as `buildBrandThemeCss`'s `--color-primary-foreground` above — one source
+ * of truth, two call paths (CSS var vs. inline style).
+ */
+describe("readableForeground", () => {
+  it("returns dark ink for a light hex", () => {
+    expect(readableForeground("#f5f0e6")).toBe("#1a1a1a");
+    expect(readableForeground("#ffffff")).toBe("#1a1a1a");
+  });
+
+  it("returns white for a dark hex", () => {
+    expect(readableForeground("#111111")).toBe("#ffffff");
+    expect(readableForeground("#000000")).toBe("#ffffff");
+  });
+
+  it("boundary: crosses from white to dark ink exactly at the 0.6 luminance threshold", () => {
+    // #cbcbcb ≈ 0.5972 luminance (below 0.6) → white.
+    expect(readableForeground("#cbcbcb")).toBe("#ffffff");
+    // #cccccc ≈ 0.6038 luminance (above 0.6) → dark ink. One RGB step apart —
+    // pins the threshold isn't off-by-a-shade.
+    expect(readableForeground("#cccccc")).toBe("#1a1a1a");
+  });
+
+  it("falls back to white for invalid/unparseable hex (matches the historical default)", () => {
+    expect(readableForeground("not-a-color")).toBe("#ffffff");
+    expect(readableForeground("")).toBe("#ffffff");
+    expect(readableForeground("#zzz")).toBe("#ffffff");
+    expect(readableForeground("#fff")).toBe("#ffffff"); // 3-digit unsupported, same as isValidHex
+  });
+});
+
+describe("readableForegroundForGradient", () => {
+  it("returns dark ink when both gradient stops are light", () => {
+    expect(readableForegroundForGradient("#f5f0e6", "#ffffff")).toBe("#1a1a1a");
+  });
+
+  it("returns white when both gradient stops are dark", () => {
+    expect(readableForegroundForGradient("#111111", "#000000")).toBe("#ffffff");
+  });
+
+  it("uses the AVERAGE of the two stops, not either stop alone", () => {
+    // #cacaca ≈ 0.5906 luminance — ALONE this is below 0.6 → white.
+    // #e0e0e0 ≈ 0.7454 luminance — ALONE this is above 0.6 → dark ink.
+    // Averaged: ≈ 0.668 → above 0.6 → dark ink. If the implementation
+    // regressed to reading only the first stop, this would wrongly return
+    // white instead.
+    expect(readableForeground("#cacaca")).toBe("#ffffff");
+    expect(readableForeground("#e0e0e0")).toBe("#1a1a1a");
+    expect(readableForegroundForGradient("#cacaca", "#e0e0e0")).toBe("#1a1a1a");
+  });
+
+  it("a light+dark mix averaging below 0.6 returns white", () => {
+    // avg(#f5f0e6, #111111) ≈ 0.44 — below 0.6.
+    expect(readableForegroundForGradient("#f5f0e6", "#111111")).toBe("#ffffff");
+  });
+
+  it("falls back to white only when BOTH stops are unparseable", () => {
+    expect(readableForegroundForGradient("garbage", "also-garbage")).toBe("#ffffff");
+  });
+
+  it("treats an unparseable stop as light (matches luminance()'s own fallback), still averaging with the valid stop", () => {
+    // One valid dark stop (#111111, lum ≈ 0.0056) + one unparseable stop
+    // (falls back to luminance 1, per `luminance()`'s own contract) →
+    // avg ≈ 0.503 — below 0.6 → white.
+    expect(readableForegroundForGradient("#111111", "garbage")).toBe("#ffffff");
   });
 });

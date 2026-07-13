@@ -25,6 +25,7 @@ import {
   parseWizardCampaign,
   type WizardCampaign,
 } from "@/components/onboarding/wizard-core";
+import { readableForeground } from "@/lib/brand-theme";
 
 interface JoinableCampaign {
   id: string;
@@ -255,8 +256,11 @@ export function StepCampaign({ onCreated }: StepCampaignProps) {
                         />
                       ) : (
                         <span
-                          className="w-9 h-9 rounded-lg shrink-0 flex items-center justify-center text-sm font-semibold text-white"
-                          style={{ backgroundColor: j.color }}
+                          className="w-9 h-9 rounded-lg shrink-0 flex items-center justify-center text-sm font-semibold"
+                          style={{
+                            backgroundColor: j.color,
+                            color: readableForeground(j.color),
+                          }}
                         >
                           {j.name.charAt(0).toUpperCase()}
                         </span>
