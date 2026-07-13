@@ -304,7 +304,7 @@ function ViewerRow({
                 }}
                 disabled={pending}
                 data-testid="viewer-start-editing"
-                className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--color-primary)] px-2.5 py-1.5 text-xs font-medium text-white transition hover:opacity-90 disabled:opacity-60"
+                className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--color-primary)] px-2.5 py-1.5 text-xs font-medium text-[var(--color-primary-foreground)] transition hover:opacity-90 disabled:opacity-60"
               >
                 <Play className="h-3.5 w-3.5" />
                 {pending ? "Starting…" : "Start editing"}
@@ -357,7 +357,7 @@ function ViewerRow({
                   }}
                   disabled={pending}
                   data-testid="viewer-move-feedback"
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--color-primary)] px-2.5 py-1.5 text-xs font-medium text-white transition hover:opacity-90 disabled:opacity-60"
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--color-primary)] px-2.5 py-1.5 text-xs font-medium text-[var(--color-primary-foreground)] transition hover:opacity-90 disabled:opacity-60"
                 >
                   <ArrowRight className="h-3.5 w-3.5" />
                   {pending ? "Moving…" : "Move to Feedback"}

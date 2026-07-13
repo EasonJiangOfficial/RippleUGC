@@ -102,7 +102,7 @@ export default function AdminPortfoliosPage() {
             onClick={() => setFilter(s)}
             className={`rounded-full px-3 py-1 text-xs font-medium ${
               filter === s
-                ? "bg-[var(--color-primary)] text-white"
+                ? "bg-[var(--color-primary)] text-[var(--color-primary-foreground)]"
                 : "border border-[var(--input-border)]"
             }`}
           >

@@ -73,7 +73,7 @@ export function RoadmapJourneyTrack({ trail }: { trail: TrailNode[] }) {
 function Dot({ node, active }: { node: TrailNode; active: boolean }) {
   if (node.completed) {
     return (
-      <span className="inline-flex h-4 w-4 items-center justify-center rounded-full bg-[var(--color-primary)] text-white">
+      <span className="inline-flex h-4 w-4 items-center justify-center rounded-full bg-[var(--color-primary)] text-[var(--color-primary-foreground)]">
         <Check className="h-2.5 w-2.5" strokeWidth={3} />
       </span>
     );
@@ -98,7 +98,7 @@ function Dot({ node, active }: { node: TrailNode; active: boolean }) {
 function FinishFlag({ reached }: { reached: boolean }) {
   return (
     <span
-      className={`inline-flex h-5 w-5 items-center justify-center rounded-full ${reached ? "bg-[var(--color-primary)] text-white" : "surface-secondary text-themed-dim"}`}
+      className={`inline-flex h-5 w-5 items-center justify-center rounded-full ${reached ? "bg-[var(--color-primary)] text-[var(--color-primary-foreground)]" : "surface-secondary text-themed-dim"}`}
     >
       <Flag className="h-3 w-3" />
     </span>

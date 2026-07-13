@@ -25,7 +25,7 @@ export default function PortfolioMakerLanding() {
         <div className="mt-8 flex flex-col items-center gap-3">
           <Link
             href="/portfolio-maker/create"
-            className="rounded-xl bg-[var(--color-primary)] px-8 py-3.5 text-base font-semibold text-white transition hover:bg-[var(--color-primary-hover)]"
+            className="rounded-xl bg-[var(--color-primary)] px-8 py-3.5 text-base font-semibold text-[var(--color-primary-foreground)] transition hover:bg-[var(--color-primary-hover)]"
           >
             Build my portfolio
           </Link>

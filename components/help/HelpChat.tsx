@@ -140,7 +140,7 @@ export function HelpChat() {
             <div
               className={`max-w-[85%] rounded-xl px-3 py-2 text-sm leading-relaxed ${
                 msg.role === "user"
-                  ? "bg-[var(--color-primary)] text-white"
+                  ? "bg-[var(--color-primary)] text-[var(--color-primary-foreground)]"
                   : "bg-[var(--surface-secondary)] text-[var(--glass-text)]"
               }`}
             >
@@ -170,7 +170,7 @@ export function HelpChat() {
             type="button"
             onClick={sendMessage}
             disabled={!input.trim() || streaming}
-            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[var(--color-primary)] text-white transition-opacity disabled:opacity-40"
+            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[var(--color-primary)] text-[var(--color-primary-foreground)] transition-opacity disabled:opacity-40"
             aria-label="Send message"
           >
             <Send className="h-4 w-4" />

@@ -133,7 +133,7 @@ function ManageCard({
             href={portfolio.liveUrl}
             target="_blank"
             rel="noopener noreferrer"
-            className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--color-primary)] px-4 py-2 text-sm font-medium text-white transition hover:opacity-90"
+            className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--color-primary)] px-4 py-2 text-sm font-medium text-[var(--color-primary-foreground)] transition hover:opacity-90"
           >
             Visit <ExternalLink className="h-4 w-4" />
           </a>
@@ -214,7 +214,7 @@ function EmptyState() {
       </p>
       <Link
         href="/portfolio-maker/create"
-        className="mt-5 inline-block rounded-xl bg-[var(--color-primary)] px-6 py-3 text-sm font-semibold text-white transition hover:opacity-90"
+        className="mt-5 inline-block rounded-xl bg-[var(--color-primary)] px-6 py-3 text-sm font-semibold text-[var(--color-primary-foreground)] transition hover:opacity-90"
       >
         Build my portfolio
       </Link>
