@@ -27,6 +27,7 @@ import {
   enrichVideo,
   writePublicCreatorVideoEmbedding,
 } from "@/lib/inspiration/enrich";
+import { recoverAwareTranscribe } from "@/lib/inspiration/transcript-recovery";
 import {
   markVideoCompleted,
   markVideoTerminal,
@@ -246,6 +247,7 @@ const popularCreatorEnrichWorker = new Worker<PopularCreatorEnrichJobData>(
       mediaUrl: string | null;
       transcript: string | null;
       platformVideoId: string;
+      postUrl: string;
       platform: string | null;
     };
 
@@ -259,9 +261,10 @@ const popularCreatorEnrichWorker = new Worker<PopularCreatorEnrichJobData>(
         mediaUrl: string | null;
         transcript: string | null;
         platformVideoId: string;
+        postUrl: string;
       }>>(Prisma.sql`
         SELECT pcv."id", pcv."caption", pcv."mediaUrl", pcv."transcript",
-               pcv."platformVideoId"
+               pcv."platformVideoId", pcv."postUrl"
         FROM "PublicCreatorVideo" pcv
         ${filterFragment}
         ORDER BY pcv."createdAt" ASC
@@ -298,6 +301,7 @@ const popularCreatorEnrichWorker = new Worker<PopularCreatorEnrichJobData>(
         mediaUrl: r.mediaUrl,
         transcript: r.transcript,
         platformVideoId: r.platformVideoId,
+        postUrl: r.postUrl,
         platform: platformById.get(r.id) ?? null,
       }));
     }, {
@@ -384,6 +388,7 @@ const popularCreatorEnrichWorker = new Worker<PopularCreatorEnrichJobData>(
             transcript: video.transcript,
             platform: video.platform,
             platformVideoId: video.platformVideoId,
+            postUrl: video.postUrl,
           },
           {
             persistScalars: async ({
@@ -401,7 +406,14 @@ const popularCreatorEnrichWorker = new Worker<PopularCreatorEnrichJobData>(
               await writePublicCreatorVideoEmbedding(video.id, embedding);
             },
           },
-          { skipTranscription },
+          {
+            skipTranscription,
+            // Durable fix: on a media-fetch 403 (expired IG CDN URL) re-resolve
+            // the current mediaUrl via the single-post scrape and retry ASR once
+            // — see lib/inspiration/transcript-recovery.ts. A non-media-fetch
+            // failure (rate-limit / quota / timeout) never triggers a re-scrape.
+            transcribe: (v) => recoverAwareTranscribe(v),
+          },
         );
 
         if (res.enriched) enriched++;

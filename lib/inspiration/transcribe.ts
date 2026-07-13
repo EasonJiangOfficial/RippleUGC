@@ -13,6 +13,7 @@
  * return as "skip transcription" (caption-only enrichment).
  */
 import { hasGroqKey, requestGroqTranscription } from "@/lib/groq-transcription";
+import { isMediaFetchError } from "./media-fetch-error";
 
 /** Hard cap on how long a single transcription request may run. */
 const TRANSCRIBE_TIMEOUT_MS = 120_000;
@@ -21,6 +22,29 @@ const TRANSCRIBE_TIMEOUT_MS = 120_000;
 export function hasAsrKey(): boolean {
   return hasGroqKey();
 }
+
+/**
+ * Structured result of a transcription attempt — lets callers that care WHY a
+ * transcript is missing (specifically the re-scrape-on-stale-URL recovery path)
+ * distinguish an expired/blocked media URL from a rate-limit, a no-speech clip,
+ * or a missing key. `transcribeFromUrl` collapses all of these to `null` for the
+ * many callers that only want the text.
+ *
+ *  - `ok`               → a usable transcript.
+ *  - `skipped`          → no key / no URL / non-http URL — no request was made.
+ *  - `empty`            → the media WAS fetched but yielded no speech.
+ *  - `media-unfetchable`→ the remote media URL could not be fetched (expired /
+ *                          forbidden signed CDN URL) — a re-scrape can fix it.
+ *  - `error`            → any other recoverable failure (rate-limit, quota,
+ *                          timeout, 5xx, network) — retry the SAME url later,
+ *                          never a re-scrape.
+ */
+export type TranscriptionOutcome =
+  | { status: "ok"; transcript: string }
+  | { status: "skipped"; reason: string }
+  | { status: "empty" }
+  | { status: "media-unfetchable"; message: string }
+  | { status: "error"; message: string };
 
 /**
  * Transcribe a remote video/audio URL via Groq. Groq fetches the media
@@ -33,10 +57,24 @@ export function hasAsrKey(): boolean {
 export async function transcribeFromUrl(
   mediaUrl: string | null | undefined,
 ): Promise<string | null> {
-  if (!hasAsrKey()) return null;
+  const outcome = await transcribeFromUrlWithOutcome(mediaUrl);
+  return outcome.status === "ok" ? outcome.transcript : null;
+}
+
+/**
+ * Like {@link transcribeFromUrl} but returns the structured
+ * {@link TranscriptionOutcome} so a caller can react to a stale-media-URL
+ * failure (re-scrape + retry) without re-running the request to learn WHY it
+ * failed. Same never-throws-on-recoverable contract: every failure resolves to
+ * a discriminated result, never a throw.
+ */
+export async function transcribeFromUrlWithOutcome(
+  mediaUrl: string | null | undefined,
+): Promise<TranscriptionOutcome> {
+  if (!hasAsrKey()) return { status: "skipped", reason: "no-asr-key" };
 
   const url = mediaUrl?.trim();
-  if (!url) return null;
+  if (!url) return { status: "skipped", reason: "no-media-url" };
 
   // Reject anything that is not a plain http(s) URL — Groq only fetches
   // those, and this keeps an unexpected value out of the request body.
@@ -44,7 +82,7 @@ export async function transcribeFromUrl(
     console.warn(
       "[transcribe] media URL is not http(s) — skipping transcription",
     );
-    return null;
+    return { status: "skipped", reason: "non-http-url" };
   }
 
   try {
@@ -52,14 +90,24 @@ export async function transcribeFromUrl(
       { url },
       { signal: AbortSignal.timeout(TRANSCRIBE_TIMEOUT_MS) },
     );
-    return transcript.trim() || null;
+    const trimmed = transcript.trim();
+    return trimmed
+      ? { status: "ok", transcript: trimmed }
+      : { status: "empty" };
   } catch (err) {
     // Missing key is pre-checked above; everything else (HTTP error, empty
-    // transcript, network failure, timeout) is recoverable → null.
-    console.warn(
-      "[transcribe] transcription error:",
-      err instanceof Error ? err.message : String(err),
-    );
-    return null;
+    // transcript, network failure, timeout) is recoverable. Classify the
+    // failure so the caller can decide whether a re-scrape is warranted.
+    const message = err instanceof Error ? err.message : String(err);
+    console.warn("[transcribe] transcription error:", message);
+    // requestGroqTranscription throws this exact sentinel when the media was
+    // fetched but produced no text — that's "no speech", not a fetch failure.
+    if (/no transcript could be extracted/i.test(message)) {
+      return { status: "empty" };
+    }
+    if (isMediaFetchError(message)) {
+      return { status: "media-unfetchable", message };
+    }
+    return { status: "error", message };
   }
 }
