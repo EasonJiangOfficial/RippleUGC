@@ -57,6 +57,16 @@ vi.mock("@/lib/theme-context", () => ({
   useTheme: () => ({ theme: "dark", toggle: vi.fn() }),
 }));
 
+vi.mock("@/lib/toast-context", () => ({
+  useToast: () => ({
+    success: vi.fn(),
+    error: vi.fn(),
+    warning: vi.fn(),
+    info: vi.fn(),
+    dismiss: vi.fn(),
+  }),
+}));
+
 vi.mock("@/lib/community/use-impersonation", () => ({
   useImpersonationStatus: () => ({
     impersonating: false,
