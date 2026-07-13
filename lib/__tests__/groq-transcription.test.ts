@@ -1,0 +1,95 @@
+/**
+ * F3 — lib/groq-transcription.ts EmptyTranscriptError.
+ *
+ * When Groq PROCESSES the audio but returns no text (a genuinely silent clip),
+ * the low-level caller must throw an EmptyTranscriptError that CARRIES Groq's
+ * reported audio length — those minutes are real ASR spend — while keeping the
+ * exact same message string, so every existing consumer still behaves the same:
+ *   - the URL helper classifies it `empty` (+ now recovers the duration);
+ *   - the worker file-upload path (transcribeBufferWithGroq) still THROWS →
+ *     BullMQ retry + alert;
+ *   - isMediaFetchError still excludes it (it is not a media-fetch error).
+ */
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import {
+  requestGroqTranscription,
+  EmptyTranscriptError,
+} from "@/lib/groq-transcription";
+import { transcribeBufferWithGroq } from "@/lib/transcription";
+import { isMediaFetchError } from "@/lib/inspiration/media-fetch-error";
+
+const ORIGINAL_KEY = process.env.GROQ_API_KEY;
+
+beforeEach(() => {
+  vi.restoreAllMocks();
+  process.env.GROQ_API_KEY = "gsk_unit_test";
+});
+afterEach(() => {
+  if (ORIGINAL_KEY === undefined) delete process.env.GROQ_API_KEY;
+  else process.env.GROQ_API_KEY = ORIGINAL_KEY;
+});
+
+function mockFetch(body: unknown, status = 200) {
+  vi.spyOn(globalThis, "fetch").mockResolvedValue(
+    new Response(JSON.stringify(body), { status }),
+  );
+}
+
+describe("requestGroqTranscription — EmptyTranscriptError (F3)", () => {
+  it("throws EmptyTranscriptError carrying Groq's reported duration on empty text", async () => {
+    mockFetch({ text: "", duration: 90 });
+    await expect(
+      requestGroqTranscription({ url: "https://cdn/clip.mp4" }),
+    ).rejects.toMatchObject({
+      name: "EmptyTranscriptError",
+      durationSec: 90,
+    });
+  });
+
+  it("the thrown error is a real Error subclass with the UNCHANGED sentinel message", async () => {
+    mockFetch({ text: "", duration: 90 });
+    let caught: unknown;
+    try {
+      await requestGroqTranscription({ url: "https://cdn/clip.mp4" });
+    } catch (err) {
+      caught = err;
+    }
+    expect(caught).toBeInstanceOf(EmptyTranscriptError);
+    expect(caught).toBeInstanceOf(Error); // so it still propagates as a throw
+    expect((caught as Error).message).toBe(
+      "No transcript could be extracted from the audio",
+    );
+    // The message must NOT be misread as a media-fetch error (no re-scrape).
+    expect(isMediaFetchError((caught as Error).message)).toBe(false);
+  });
+
+  it("carries durationSec null when Groq omitted the duration", async () => {
+    mockFetch({ text: "" });
+    await expect(
+      requestGroqTranscription({ url: "https://cdn/clip.mp4" }),
+    ).rejects.toMatchObject({ name: "EmptyTranscriptError", durationSec: null });
+  });
+
+  it("returns { text, durationSec } on a real transcript (unchanged happy path)", async () => {
+    mockFetch({ text: "hello", duration: 12 });
+    await expect(
+      requestGroqTranscription({ url: "https://cdn/clip.mp4" }),
+    ).resolves.toEqual({ text: "hello", durationSec: 12 });
+  });
+});
+
+describe("transcribeBufferWithGroq — worker file-upload path still throws on empty (F3 contract preserved)", () => {
+  it("propagates EmptyTranscriptError so the BullMQ job retries + alerts", async () => {
+    mockFetch({ text: "", duration: 45 });
+    await expect(
+      transcribeBufferWithGroq(new ArrayBuffer(8)),
+    ).rejects.toBeInstanceOf(EmptyTranscriptError);
+  });
+
+  it("returns the transcript text on success (unchanged)", async () => {
+    mockFetch({ text: "worker transcript", duration: 30 });
+    await expect(transcribeBufferWithGroq(new ArrayBuffer(8))).resolves.toBe(
+      "worker transcript",
+    );
+  });
+});
