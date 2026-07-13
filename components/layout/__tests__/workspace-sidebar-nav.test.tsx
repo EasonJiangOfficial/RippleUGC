@@ -366,6 +366,29 @@ describe("WorkspaceSidebar · creator opt-in affordance (GAP A)", () => {
     expect(mockToast.error).not.toHaveBeenCalled();
   });
 
+  it("announces the MAX trial when the enable also granted one (directive #77)", async () => {
+    stubSession({ ...EDITOR_MEMBER, isCreatorEnabled: false });
+    fetchMock.mockResolvedValueOnce({
+      ok: true,
+      json: () =>
+        Promise.resolve({
+          success: true,
+          isCreatorEnabled: true,
+          trialGranted: true,
+          trialEndsAt: "2026-07-20T12:00:00.000Z",
+        }),
+    });
+    renderSidebar();
+    fireEvent.click(screen.getByTestId("workspace-creator-enable"));
+
+    await waitFor(() =>
+      expect(mockToast.success).toHaveBeenCalledWith(
+        "Creator account enabled — your 7-day MAX trial has started.",
+      ),
+    );
+    expect(mockToast.error).not.toHaveBeenCalled();
+  });
+
   it("clicking Disable DELETEs and refreshes the session (re-locks)", async () => {
     stubSession({ ...EDITOR_MEMBER, isCreatorEnabled: true });
     renderSidebar();

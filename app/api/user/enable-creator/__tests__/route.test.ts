@@ -122,8 +122,15 @@ describe("POST — first enable GRANTS a 7-day MAX trial (below-MAX rows)", () =
       where: Record<string, unknown>;
       data: Record<string, unknown>;
     };
-    // WHERE is guarded on the session id AND the one-shot marker being null.
-    expect(call.where).toEqual({ id: USER_ID, creatorTrialGrantedAt: null });
+    // WHERE is guarded on the session id, the one-shot marker being null, AND
+    // the READ SNAPSHOT's plan + stripeSubscriptionId (optimistic lock / D5).
+    // Default fixture is a downgraded FREE user with no sub.
+    expect(call.where).toEqual({
+      id: USER_ID,
+      creatorTrialGrantedAt: null,
+      plan: "FREE",
+      stripeSubscriptionId: null,
+    });
     // The write sets EXACTLY these three keys — never plan or trialDecisionMade.
     expect(Object.keys(call.data).sort()).toEqual(
       ["creatorTrialGrantedAt", "isCreatorEnabled", "trialEndsAt"].sort(),
@@ -148,13 +155,18 @@ describe("POST — first enable GRANTS a 7-day MAX trial (below-MAX rows)", () =
     expect(mockUserUpdate).not.toHaveBeenCalled();
   });
 
-  it("THE GAP CASE — stored MAX but expired+undecided (effective FREE) → grants", async () => {
+  it("THE GAP CASE — stored MAX but expired+undecided (effective FREE) → grants, guards on READ plan MAX", async () => {
     mockUserFindUnique.mockResolvedValue(
       dbUser({ plan: "MAX", trialEndsAt: new Date(Date.now() - TEN_DAYS), trialDecisionMade: false }),
     );
     const res = await POST();
     expect((await res.json()).trialGranted).toBe(true);
     expect(mockUserUpdateMany).toHaveBeenCalledTimes(1);
+    // D5: the CAS guard pins the READ plan — here "MAX", NOT a hardcoded "FREE".
+    const where = (mockUserUpdateMany.mock.calls[0][0] as { where: Record<string, unknown> }).where;
+    expect(where.plan).toBe("MAX");
+    expect(where.stripeSubscriptionId).toBe(null);
+    expect(where.creatorTrialGrantedAt).toBe(null);
   });
 
   it("concurrency loser: updateMany matches 0 rows → plain enable, trialGranted=false", async () => {
@@ -164,6 +176,58 @@ describe("POST — first enable GRANTS a 7-day MAX trial (below-MAX rows)", () =
     expect(body.trialGranted).toBe(false);
     expect(body.isCreatorEnabled).toBe(true);
     // Fell back to a plain flag flip (no re-grant).
+    expect(mockUserUpdate).toHaveBeenCalledWith({
+      where: { id: USER_ID },
+      data: { isCreatorEnabled: true },
+    });
+  });
+
+  it("D5 RMW race: a webhook upgrades the row between read and write → CAS misses (0 rows) → plain enable, NO trial written", async () => {
+    // Read snapshot = FREE grant candidate; but the marker-guarded updateMany
+    // matches 0 rows because the row's plan/sub moved (webhook upgrade) after the
+    // read. The fallback flips only the flag — no stale trialEndsAt is written.
+    mockUserFindUnique.mockResolvedValue(
+      dbUser({ plan: "FREE", trialDecisionMade: true, trialEndsAt: new Date(Date.now() - TEN_DAYS) }),
+    );
+    mockUserUpdateMany.mockResolvedValue({ count: 0 });
+    const res = await POST();
+    const body = await res.json();
+    expect(body).toEqual({ success: true, isCreatorEnabled: true, trialGranted: false });
+    // The grant attempt DID guard on the read snapshot...
+    const where = (mockUserUpdateMany.mock.calls[0][0] as { where: Record<string, unknown> }).where;
+    expect(where).toEqual({
+      id: USER_ID,
+      creatorTrialGrantedAt: null,
+      plan: "FREE",
+      stripeSubscriptionId: null,
+    });
+    // ...and the fallback wrote ONLY the flag — no trialEndsAt / marker.
+    expect(mockUserUpdate).toHaveBeenCalledWith({
+      where: { id: USER_ID },
+      data: { isCreatorEnabled: true },
+    });
+    const fallbackData = (mockUserUpdate.mock.calls[0][0] as { data: Record<string, unknown> }).data;
+    expect(fallbackData).not.toHaveProperty("trialEndsAt");
+    expect(fallbackData).not.toHaveProperty("creatorTrialGrantedAt");
+  });
+
+  it("M4: a recycle-dropped account (FREE + marker already burned by the revoke) gets NO grant", async () => {
+    // The anti-recycle revoke leaves plan=FREE, trialEndsAt=null,
+    // trialDecisionMade=true AND creatorTrialGrantedAt SET. enable-creator must
+    // then NOT grant — the recycled socials can't re-obtain a trial this way.
+    mockUserFindUnique.mockResolvedValue(
+      dbUser({
+        plan: "FREE",
+        trialEndsAt: null,
+        trialDecisionMade: true,
+        creatorTrialGrantedAt: new Date(Date.now() - TEN_DAYS),
+      }),
+    );
+    const res = await POST();
+    const body = await res.json();
+    expect(body.trialGranted).toBe(false);
+    // No grant path taken at all — only a plain enable.
+    expect(mockUserUpdateMany).not.toHaveBeenCalled();
     expect(mockUserUpdate).toHaveBeenCalledWith({
       where: { id: USER_ID },
       data: { isCreatorEnabled: true },

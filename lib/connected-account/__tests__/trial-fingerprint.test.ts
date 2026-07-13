@@ -128,8 +128,32 @@ describe("recordFingerprintAndEnforce", () => {
     expect(res.recycled).toBe(true);
     expect(prismaMock.user.update).toHaveBeenCalledWith({
       where: { id: "u-new" },
-      data: { plan: "FREE", trialEndsAt: null, trialDecisionMade: true },
+      // M4: the revoke ALSO burns the creator-trial one-shot marker.
+      data: {
+        plan: "FREE",
+        trialEndsAt: null,
+        trialDecisionMade: true,
+        creatorTrialGrantedAt: expect.any(Date),
+      },
     });
+  });
+
+  it("M4: the recycle revoke BURNS the creator-trial one-shot marker (no enable-creator re-grant)", async () => {
+    // Without stamping creatorTrialGrantedAt, a revoked account is left exactly
+    // effective-FREE + null-marker, so POST /api/user/enable-creator would grant
+    // a fresh 7-day MAX trial on the very socials just revoked — repeatable per
+    // throwaway account. The revoke must burn the marker so the grant is dead.
+    prismaMock.socialAccountFingerprint.findUnique.mockResolvedValue({ firstUserId: "u-old" });
+    prismaMock.user.findUnique.mockResolvedValue({ stripeSubscriptionId: null });
+    const res = await recordFingerprintAndEnforce(args);
+    expect(res.recycled).toBe(true);
+    const call = prismaMock.user.update.mock.calls[0][0] as {
+      data: Record<string, unknown>;
+    };
+    // The granted trial (if any) is killed AND the one-shot marker is burned.
+    expect(call.data.trialEndsAt).toBeNull();
+    expect(call.data.creatorTrialGrantedAt).toBeInstanceOf(Date);
+    expect(call.data.plan).toBe("FREE");
   });
 
   it("different user + original DELETED → still a recycle", async () => {
@@ -217,7 +241,13 @@ describe("recordFingerprintAndEnforce", () => {
       expect(res.recycled).toBe(true);
       expect(prismaMock.user.update).toHaveBeenCalledWith({
         where: { id: "u-new" },
-        data: { plan: "FREE", trialEndsAt: null, trialDecisionMade: true },
+        // M4: the revoke ALSO burns the creator-trial one-shot marker.
+        data: {
+          plan: "FREE",
+          trialEndsAt: null,
+          trialDecisionMade: true,
+          creatorTrialGrantedAt: expect.any(Date),
+        },
       });
       expect(mockRecordAlert).not.toHaveBeenCalled();
     },

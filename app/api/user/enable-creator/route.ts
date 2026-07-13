@@ -60,12 +60,23 @@ export async function POST(): Promise<NextResponse> {
     const decision = decideCreatorTrialGrant(user, now);
 
     if (decision.grant) {
-      // ONE-SHOT + concurrency-safe: the `creatorTrialGrantedAt: null` guard
-      // means only the FIRST of two racing enables grants; the loser matches 0
-      // rows and falls through to a plain enable (no re-grant, no double trial).
+      // ONE-SHOT + concurrency-safe (optimistic lock, mirroring
+      // syncPlanFromStripe — lib/plan.ts:389): the `creatorTrialGrantedAt: null`
+      // guard means only the FIRST of two racing enables grants. We ALSO pin the
+      // READ SNAPSHOT's `plan` + `stripeSubscriptionId` in the WHERE so that a
+      // Stripe webhook which upgraded the row between our read and this write
+      // (e.g. FREE→PRO, or a lapsed-MAX row gaining a real sub) makes the grant
+      // match 0 rows → the count===0 fallback does a plain enable instead of
+      // stamping a now-stale trial over fresher paid state. We guard on the
+      // VALUES WE READ (never a hardcoded plan — the gap case reads plan="MAX").
       // Write ONLY trialEndsAt + the marker — NEVER plan / trialDecisionMade.
       const { count } = await prisma.user.updateMany({
-        where: { id, creatorTrialGrantedAt: null },
+        where: {
+          id,
+          creatorTrialGrantedAt: null,
+          plan: user.plan,
+          stripeSubscriptionId: user.stripeSubscriptionId,
+        },
         data: {
           isCreatorEnabled: true,
           trialEndsAt: decision.trialEndsAt,
