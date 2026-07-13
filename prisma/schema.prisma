@@ -890,6 +890,15 @@ model ScheduledPost {
   // same as `referenceVideoId` above (no FK): TrendingFormat rows can be
   // unpublished/deleted by an admin without cascading into a creator's post.
   trendingFormatId String?
+  // Ultra viral-script P2 (LLM script adaptation, §3.3 provenance): stamped
+  // ONLY when the drop's LLM personalization succeeded for this row — the
+  // model that generated the shooting script/caption + when. Both null on
+  // EVERY fallback (no key / LLM error / zod-invalid output) and on all
+  // pre-P2 rows, so a null pair always means "verbatim transcript, not
+  // LLM-adapted" — the planner's "why this reads different" affordance keys
+  // off `scriptModel != null`. Additive, no FK, no default.
+  scriptModel       String?
+  scriptGeneratedAt DateTime?
   // Inc 9 (slot-index scoping): discriminator for the PARTIAL slot-unique index
   // ScheduledPost_campaignId_scheduledAt_vaGrid_active_key on (campaignId,
   // scheduledAt). ONLY VA-grid-managed rows (ULTRA creator into a brand campaign,

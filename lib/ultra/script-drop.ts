@@ -36,6 +36,13 @@ import {
   scriptTextFromVideo,
 } from "@/lib/ultra/rank-inspiration-videos";
 import { isSlotConflictError } from "@/lib/ultra/snap-schedule";
+import { extractHook } from "@/lib/inspiration/enrich";
+import {
+  generatePersonalizedScript,
+  hasOpenAIKey,
+  MAX_LLM_GENERATIONS_PER_RUN,
+  type ScriptGenerationFormat,
+} from "@/lib/ultra/generate-script";
 
 /**
  * Ultra viral-script P1 — 90-day per-creator dedupe window (fixes G3: the
@@ -381,6 +388,9 @@ async function processCampaign(args: {
   campaign: {
     id: string;
     name: string;
+    /** Ultra viral-script P2 — LLM campaign-context input (§3.3). Optional so
+     *  callers/tests that predate P2 still type-check. */
+    description?: string | null;
     dailyVideos: number;
     createdAt: Date;
     brandId: string | null;
@@ -390,6 +400,13 @@ async function processCampaign(args: {
   today: string;
   now: Date;
   dayKey: string;
+  /**
+   * Ultra viral-script P2 — shared per-RUN LLM generation budget (§ BUDGET
+   * CAP). One object created once in `runUltraScriptDrop` and threaded
+   * through every campaign/slot in that run so the cap is enforced across
+   * the WHOLE run, not per campaign.
+   */
+  llmBudget: { count: number; cap: number };
 }): Promise<{
   created: number;
   emailed: boolean;
@@ -397,7 +414,7 @@ async function processCampaign(args: {
   slotsFailed: number;
   slotConflicts: number;
 }> {
-  const { userId, campaign, today, now, dayKey } = args;
+  const { userId, campaign, today, now, dayKey, llmBudget } = args;
   // Per-slot outcome counters (a genuine failure and a benign slot-collision are
   // reported distinctly in the run summary — W3).
   let slotsFailed = 0;
@@ -481,6 +498,54 @@ async function processCampaign(args: {
     return { created: 0, emailed: false, skippedNoInspiration: true, slotsFailed: 0, slotConflicts: 0 };
   }
 
+  // Ultra viral-script P2 (§3.3) — LLM personalization context, computed
+  // ONCE per campaign rather than per slot. Both lookups are gated on
+  // `hasOpenAIKey()` so a drop with no OpenAI key configured touches neither
+  // TrendingFormat nor ConnectedAccount for this purpose at all (matches the
+  // "no key → zero LLM calls" contract one step further up the call chain).
+  // Best-effort: a lookup failure logs and proceeds with less context rather
+  // than failing the whole campaign — the LLM step itself is already
+  // optional, so its inputs must be too.
+  const formatMap = new Map<string, ScriptGenerationFormat>();
+  let campaignPlatform: string | null = null;
+  if (hasOpenAIKey()) {
+    const uniqueFormatIds = [
+      ...new Set(
+        picks.map((p) => p.trendingFormatId).filter((id): id is string => !!id),
+      ),
+    ];
+    if (uniqueFormatIds.length > 0) {
+      try {
+        const rows = await prisma.trendingFormat.findMany({
+          where: { id: { in: uniqueFormatIds } },
+          select: { id: true, name: true, description: true },
+        });
+        for (const row of rows) {
+          formatMap.set(row.id, { name: row.name, description: row.description });
+        }
+      } catch (err) {
+        console.warn(
+          `[ultra-script-drop] format lookup for LLM personalization failed for campaign ${campaign.id} — proceeding without format context:`,
+          err instanceof Error ? err.message : err,
+        );
+      }
+    }
+
+    try {
+      const accounts = await prisma.connectedAccount.findMany({
+        where: { userId, campaignId: campaign.id },
+        select: { platform: true },
+        distinct: ["platform"],
+      });
+      campaignPlatform = accounts.length > 0 ? accounts.map((a) => a.platform).join(", ") : null;
+    } catch (err) {
+      console.warn(
+        `[ultra-script-drop] connected-account platform lookup for LLM personalization failed for campaign ${campaign.id} — proceeding without platform context:`,
+        err instanceof Error ? err.message : err,
+      );
+    }
+  }
+
   let created = 0;
   const offsetBase = Date.now() % 1_000_000;
   for (let slot = 0; slot < picks.length; slot++) {
@@ -499,13 +564,57 @@ async function processCampaign(args: {
       if (scheduledAt === null) continue;
 
       const rawScript = scriptTextFromVideo(video);
-      const script = rawScript ? clampScript(rawScript) : null;
+      // Verbatim fallback — computed FIRST and unconditionally. Ultra
+      // viral-script P2's LLM personalization (below) may override `script`/
+      // `description`, but every failure mode (no key, HTTP error, timeout,
+      // zod-invalid output, over budget-cap) leaves these exactly as they
+      // are today: the row NEVER fails or gets skipped because the LLM did.
+      let script = rawScript ? clampScript(rawScript) : null;
       // Strip hashtags to match the owner's manual-attach caption decision
       // (reference-video.ts auto-fill). stripHashtags only trims/shrinks, so the
       // 2200 bound still holds; a hashtag-only caption strips to "" and is caught
       // by the `!script && !description` guard below.
-      const description = stripHashtags(captionTextFromVideo(video)).slice(0, 2200);
+      let description = stripHashtags(captionTextFromVideo(video)).slice(0, 2200);
       if (!script && !description) continue;
+
+      // Ultra viral-script P2 (§3.3) — attempt LLM personalization for this
+      // row. `rawScript` is guaranteed non-null here (the guard above only
+      // passes when it produced a non-empty script or description).
+      let scriptModel: string | null = null;
+      let scriptGeneratedAt: Date | null = null;
+      if (hasOpenAIKey()) {
+        if (llmBudget.count < llmBudget.cap) {
+          llmBudget.count += 1;
+          const generated = await generatePersonalizedScript(
+            {
+              transcript: rawScript ?? "",
+              hook: extractHook(video.transcript, video.caption),
+              format: video.trendingFormatId
+                ? (formatMap.get(video.trendingFormatId) ?? null)
+                : null,
+              campaign: {
+                name: campaign.name,
+                description: campaign.description ?? null,
+                platform: campaignPlatform,
+                dailyVideos: campaign.dailyVideos,
+              },
+            },
+            now,
+          );
+          if (generated) {
+            script = clampScript(generated.script);
+            description = stripHashtags(generated.caption).slice(0, 2200);
+            scriptModel = generated.model;
+            scriptGeneratedAt = generated.generatedAt;
+          }
+          // else: LLM failed / timed out / returned zod-invalid output — keep
+          // the verbatim fallback computed above; provenance stays null.
+        } else {
+          console.warn(
+            `[ultra-script-drop] slot ${slot} for campaign ${campaign.id} exceeded the per-run LLM generation cap (${llmBudget.cap}) — using verbatim transcript`,
+          );
+        }
+      }
 
       // Mint the id with a genuinely-unique 6-char RUGC prefix. The Drive READY
       // importer resolves a file to its row via `id startsWith <code>`
@@ -534,6 +643,10 @@ async function processCampaign(args: {
           // unless this pick came from the niche-viral-pool tier AND its
           // enriched `format` label matched a published TrendingFormat.
           trendingFormatId: video.trendingFormatId,
+          // Ultra viral-script P2 provenance (§3.3) — null on every fallback
+          // (no key / LLM error / zod-invalid output / over budget-cap).
+          scriptModel,
+          scriptGeneratedAt,
         },
       });
 
@@ -629,9 +742,20 @@ async function processCampaign(args: {
  */
 export async function runUltraScriptDrop(
   now: Date = new Date(),
+  opts?: {
+    /** Ultra viral-script P2 — override for `MAX_LLM_GENERATIONS_PER_RUN` (tests only). */
+    maxLlmGenerationsPerRun?: number;
+  },
 ): Promise<UltraScriptDropSummary> {
   const today = utcTodayString(now);
   const dayKey = utcDayKey(now);
+  // Ultra viral-script P2 (§ BUDGET CAP) — one shared counter for the WHOLE
+  // run, threaded through every campaign/slot below, so the cap bounds total
+  // LLM calls across every creator, not per campaign.
+  const llmBudget = {
+    count: 0,
+    cap: opts?.maxLlmGenerationsPerRun ?? MAX_LLM_GENERATIONS_PER_RUN,
+  };
 
   const ultraUsers = await prisma.user.findMany({
     where: { plan: ULTRA_MANAGED_PLAN },
@@ -654,6 +778,8 @@ export async function runUltraScriptDrop(
         select: {
           id: true,
           name: true,
+          // Ultra viral-script P2 — campaign context fed to the LLM (§3.3).
+          description: true,
           dailyVideos: true,
           createdAt: true,
           brandId: true,
@@ -694,6 +820,7 @@ export async function runUltraScriptDrop(
           today,
           now,
           dayKey,
+          llmBudget,
         });
         summary.rowsCreated += result.created;
         if (result.emailed) summary.emailsEnqueued += 1;
