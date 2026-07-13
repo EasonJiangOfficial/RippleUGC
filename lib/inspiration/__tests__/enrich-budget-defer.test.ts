@@ -49,9 +49,13 @@ import { nextAsrBudgetResetAt } from "@/lib/inspiration/asr-budget";
 import { lookupCachedEnrichment } from "@/lib/inspiration/transcript-cache";
 
 function persistSpies() {
-  const persistScalars = vi.fn(async () => {});
-  const persistEmbedding = vi.fn(async () => {});
-  const persistBudgetDeferral = vi.fn(async () => {});
+  // Type each spy with the REAL EnrichPersist member signature so vitest infers
+  // the true parameter tuple — a bare `vi.fn(async () => {})` infers `[]`, which
+  // makes `.mock.calls[0][0]` an out-of-bounds tuple access (TS2493).
+  const persistScalars = vi.fn<EnrichPersist["persistScalars"]>(async () => {});
+  const persistEmbedding = vi.fn<EnrichPersist["persistEmbedding"]>(async () => {});
+  const persistBudgetDeferral =
+    vi.fn<NonNullable<EnrichPersist["persistBudgetDeferral"]>>(async () => {});
   const persist: EnrichPersist = {
     persistScalars,
     persistEmbedding,
