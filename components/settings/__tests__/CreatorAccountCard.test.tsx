@@ -94,6 +94,28 @@ describe("CreatorAccountCard · enable (POST)", () => {
     expect(mockToast.error).not.toHaveBeenCalled();
   });
 
+  it("shows the MAX-trial copy when the enable granted a fresh trial (directive #77)", async () => {
+    stubSession("BRAND", false);
+    fetchMock.mockResolvedValueOnce({
+      ok: true,
+      json: () =>
+        Promise.resolve({
+          success: true,
+          isCreatorEnabled: true,
+          trialGranted: true,
+          trialEndsAt: "2026-07-20T12:00:00.000Z",
+        }),
+    });
+    render(<CreatorAccountCard />);
+    fireEvent.click(screen.getByRole("checkbox", { name: /enable creator account/i }));
+
+    await waitFor(() => expect(mockUpdate).toHaveBeenCalledTimes(1));
+    expect(mockToast.success).toHaveBeenCalledWith(
+      "Creator account enabled — your 7-day MAX trial has started.",
+    );
+    expect(mockToast.error).not.toHaveBeenCalled();
+  });
+
   it("recovers from a single transient refresh failure (retry once) — still the ready copy", async () => {
     stubSession("BRAND", false);
     mockUpdate

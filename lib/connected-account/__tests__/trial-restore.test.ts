@@ -64,6 +64,23 @@ describe("restoreTrialAndClearFingerprints (admin trial-recycle override)", () =
     expect(res).toEqual({ fingerprintsRepointed: 2, trialRestored: true });
   });
 
+  it("PRESERVES the creator-trial one-shot marker — restore NEVER writes/resets creatorTrialGrantedAt", async () => {
+    // M4 makes the recycle revoke BURN creatorTrialGrantedAt. The admin false-
+    // positive heal restores the MAX trial DIRECTLY (below) but must NOT re-arm
+    // the enable-creator one-shot — auto-resetting a one-shot marker is exactly
+    // the re-arm the directive forbids, and mirrors this module's own "re-point,
+    // don't delete fingerprints — protection stays intact" philosophy. So the
+    // plan/trial write touches ONLY plan/trialEndsAt/trialDecisionMade.
+    await restoreTrialAndClearFingerprints("u1", NOW);
+    const call = prismaMock.user.update.mock.calls[0][0] as {
+      data: Record<string, unknown>;
+    };
+    expect(call.data).not.toHaveProperty("creatorTrialGrantedAt");
+    expect(Object.keys(call.data).sort()).toEqual(
+      ["plan", "trialDecisionMade", "trialEndsAt"].sort(),
+    );
+  });
+
   it("re-points each connected social fingerprint to this user (skips blank ids)", async () => {
     const res = await restoreTrialAndClearFingerprints("u1", NOW);
     expect(res.fingerprintsRepointed).toBe(2);

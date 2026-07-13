@@ -21,6 +21,12 @@ beforeEach(() => {
 function okResponse(): Response {
   return { ok: true, json: async () => ({ success: true }) } as unknown as Response;
 }
+function okGrantResponse(trialEndsAt = "2026-07-20T12:00:00.000Z"): Response {
+  return {
+    ok: true,
+    json: async () => ({ success: true, isCreatorEnabled: true, trialGranted: true, trialEndsAt }),
+  } as unknown as Response;
+}
 function errResponse(status: number, body: unknown = {}): Response {
   return {
     ok: false,
@@ -48,6 +54,36 @@ describe("toggleCreatorAccount — method + URL mapping", () => {
       method: "DELETE",
     });
     expect(res).toEqual({ ok: true, enabled: false, sessionRefreshed: true });
+  });
+});
+
+describe("toggleCreatorAccount — MAX-trial grant signal (directive #77)", () => {
+  it("threads trialGranted + trialEndsAt through on an enable that granted", async () => {
+    fetchMock.mockResolvedValue(okGrantResponse("2026-07-20T12:00:00.000Z"));
+    const update = vi.fn().mockResolvedValue(undefined);
+    const res = await toggleCreatorAccount(true, update);
+    expect(res).toEqual({
+      ok: true,
+      enabled: true,
+      sessionRefreshed: true,
+      trialGranted: true,
+      trialEndsAt: "2026-07-20T12:00:00.000Z",
+    });
+  });
+
+  it("omits trialGranted when the server did NOT grant (plain enable)", async () => {
+    fetchMock.mockResolvedValue(okResponse());
+    const res = await toggleCreatorAccount(true, vi.fn().mockResolvedValue(undefined));
+    expect(res).toEqual({ ok: true, enabled: true, sessionRefreshed: true });
+    expect(res).not.toHaveProperty("trialGranted");
+  });
+
+  it("never reports a grant on DISABLE even if the body carries the flag", async () => {
+    // Defence-in-depth: a grant is an enable-only concept; disable must ignore it.
+    fetchMock.mockResolvedValue(okGrantResponse());
+    const res = await toggleCreatorAccount(false, vi.fn().mockResolvedValue(undefined));
+    expect(res).toEqual({ ok: true, enabled: false, sessionRefreshed: true });
+    expect(res).not.toHaveProperty("trialGranted");
   });
 });
 

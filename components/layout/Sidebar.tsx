@@ -379,10 +379,17 @@ export const SidebarContent = ({ onNavigate, onCollapse }: SidebarContentProps) 
       toast.error(result.error);
       return;
     }
+    // A first-time add on a below-MAX account also starts a fresh 7-day MAX
+    // trial (directive #77) — announce it so the grant isn't silent.
+    const grantedTrial = result.trialGranted === true;
     toast.success(
       result.sessionRefreshed
-        ? "Creator account added — your creator tools are now in the sidebar."
-        : "Creator account added — it may take a few minutes to appear.",
+        ? grantedTrial
+          ? "Creator account added — your 7-day MAX trial has started. Your creator tools are now in the sidebar."
+          : "Creator account added — your creator tools are now in the sidebar."
+        : grantedTrial
+          ? "Creator account added — your 7-day MAX trial has started. It may take a few minutes to appear."
+          : "Creator account added — it may take a few minutes to appear.",
     );
   };
 

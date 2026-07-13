@@ -129,6 +129,17 @@ export async function recordFingerprintAndEnforce(
   // trialDecisionMade=true so they settle as a normal FREE user rather than
   // getting force-redirected into the expired-trial decision flow.
   //
+  // BURN THE CREATOR-TRIAL ONE-SHOT (M4): stamp `creatorTrialGrantedAt` too.
+  // Without this, a revoked account is left exactly effective-FREE + null-marker
+  // — so POST /api/user/enable-creator would GRANT a fresh 7-day MAX trial on the
+  // very socials we just revoked, repeatable per throwaway account (bypassing the
+  // admin-only trial-restore controls). Stamping the marker here makes the drop
+  // consistent with the enable-creator grant's one-shot rule: a recycled account
+  // can never re-obtain a trial via enable-creator. `new Date()` is only a
+  // "burned" sentinel — the timestamp value is not otherwise consumed. The admin
+  // false-positive heal (trial-restore.ts) deliberately PRESERVES this marker
+  // (it restores the MAX trial directly and never re-arms the one-shot).
+  //
   // DEFENCE-IN-DEPTH: an ULTRA connecting account already returned above, so
   // `connectingIsUltra` is false on this path and the backfill call never runs
   // today. It is retained (guarded, per #751) so that if the ULTRA early-return
@@ -138,7 +149,12 @@ export async function recordFingerprintAndEnforce(
   await prisma.$transaction(async (tx) => {
     await tx.user.update({
       where: { id: userId },
-      data: { plan: "FREE", trialEndsAt: null, trialDecisionMade: true },
+      data: {
+        plan: "FREE",
+        trialEndsAt: null,
+        trialDecisionMade: true,
+        creatorTrialGrantedAt: new Date(),
+      },
     });
     if (connectingIsUltra) {
       await demoteUltraDriveFolders(tx, userId);

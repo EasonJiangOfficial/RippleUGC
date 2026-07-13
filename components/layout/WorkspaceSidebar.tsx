@@ -142,14 +142,23 @@ export const WorkspaceSidebarContent = ({
       toast.error(result.error);
       return;
     }
+    // A first-time enable on a below-MAX account also starts a fresh 7-day MAX
+    // trial (directive #77) — announce it so the grant isn't silent.
+    const grantedTrial = result.trialGranted === true;
     if (result.sessionRefreshed) {
-      toast.success("Creator account enabled.");
+      toast.success(
+        grantedTrial
+          ? "Creator account enabled — your 7-day MAX trial has started."
+          : "Creator account enabled.",
+      );
       // Only jump once the session claim reflects the flag — otherwise
       // AppLayout re-homes a coaching account without it straight back here.
       router.push(CREATOR_WORKSPACE_HOME);
     } else {
       toast.success(
-        "Creator account enabled — access may take a few minutes to activate.",
+        grantedTrial
+          ? "Creator account enabled — your 7-day MAX trial has started. Access may take a few minutes to activate."
+          : "Creator account enabled — access may take a few minutes to activate.",
       );
     }
   };
