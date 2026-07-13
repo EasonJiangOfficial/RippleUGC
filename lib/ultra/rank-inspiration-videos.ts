@@ -48,13 +48,18 @@ export function captionTextFromVideo(video: RankableInspirationVideo): string {
 /**
  * Rank inspiration videos by trendScore, excluding already-used ids and videos
  * with no transcript or caption. Returns at most `limit` candidates.
+ *
+ * Generic over `T extends RankableInspirationVideo` so callers can pass a
+ * richer row (e.g. carrying `referenceVideoType` / `trendingFormatId`
+ * provenance — see lib/ultra/script-drop.ts's `InspirationVideoRow`) and get
+ * that exact shape back instead of casting.
  */
-export function rankInspirationVideos(
-  videos: readonly RankableInspirationVideo[],
+export function rankInspirationVideos<T extends RankableInspirationVideo>(
+  videos: readonly T[],
   excludeIds: ReadonlySet<string>,
   limit: number,
   now: Date = new Date(),
-): RankableInspirationVideo[] {
+): T[] {
   if (limit <= 0) return [];
   const scored = videos
     .filter((v) => !excludeIds.has(v.id) && hasScriptContent(v))
@@ -70,4 +75,42 @@ export function rankInspirationVideos(
     return a.video.id < b.video.id ? -1 : a.video.id > b.video.id ? 1 : 0;
   });
   return scored.slice(0, limit).map((s) => s.video);
+}
+
+/**
+ * Ultra P1 — durable viral pool: pick videos from a PRIORITY-ORDERED list of
+ * candidate tiers (e.g. [campaign-linked, brand-fallback, niche-viral-pool]),
+ * cascading to the next tier only when the current tier can't fill the
+ * remaining deficit after exclusion. This preserves "keep the current order,
+ * append one tier" from the architecture plan (tier priority beats a
+ * cross-tier trendScore merge) while every tier is still internally ranked
+ * by trendScore via `rankInspirationVideos`.
+ *
+ * A video picked from an earlier tier is excluded from later tiers (in case
+ * the same underlying video id appears in more than one tier's raw list,
+ * e.g. a brand-fallback sibling campaign happens to link the same creator).
+ *
+ * Pure / no I/O — unit-testable without Prisma.
+ */
+export function selectFromTieredPools<T extends RankableInspirationVideo>(
+  tiers: ReadonlyArray<readonly T[]>,
+  excludeIds: ReadonlySet<string>,
+  limit: number,
+  now: Date = new Date(),
+): T[] {
+  if (limit <= 0) return [];
+  const picks: T[] = [];
+  const chosenIds = new Set<string>();
+  for (const tier of tiers) {
+    if (picks.length >= limit) break;
+    const remaining = limit - picks.length;
+    const combinedExclude =
+      chosenIds.size === 0 ? excludeIds : new Set([...excludeIds, ...chosenIds]);
+    const tierPicks = rankInspirationVideos(tier, combinedExclude, remaining, now);
+    for (const v of tierPicks) {
+      picks.push(v);
+      chosenIds.add(v.id);
+    }
+  }
+  return picks;
 }
