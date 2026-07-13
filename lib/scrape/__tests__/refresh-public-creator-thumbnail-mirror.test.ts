@@ -73,6 +73,16 @@ vi.mock("@/lib/redis-pubsub", () => ({
   }),
 }));
 
+// PR-A item 6 — refresh-public-creator now enqueues enrichment for
+// newly-scraped videos via these two modules; mock so a successful scrape
+// in these tests doesn't reach for a real BullMQ/Redis connection.
+vi.mock("@/lib/queue", () => ({
+  popularCreatorEnrichQueue: { add: vi.fn(async () => ({ id: "job" })) },
+}));
+vi.mock("@/lib/inspiration/enrichment-batch-run", () => ({
+  upsertEnrichmentBatch: vi.fn(async () => undefined),
+}));
+
 let refreshPublicCreator: typeof import("@/lib/scrape/refresh-public-creator").refreshPublicCreator;
 
 beforeEach(async () => {

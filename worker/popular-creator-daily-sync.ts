@@ -57,6 +57,7 @@ import {
 } from "@/lib/popular-creator-sync";
 import { Looter2BudgetExhaustedError } from "@/lib/scrape/looter2-budget";
 import { upsertEnrichmentBatch } from "@/lib/inspiration/enrichment-batch-run";
+import { utcDateKey } from "@/lib/date-utc";
 import { getWorkerConnection as getRedisConnection } from "@/lib/redis-connection";
 
 /**
@@ -273,10 +274,22 @@ async function runDailySync(
     }
 
     try {
+      // PR-A item 7 — a UTC date key instead of Date.now() so BullMQ's
+      // jobId dedupe actually dedupes a same-day re-fired tick. A second
+      // same-UTC-day daily-sync run (e.g. an admin manual trigger after the
+      // cron already ran) would collide on this jobId and no-op — that IS
+      // the desired semantics for THIS queue: the recurring 15-min enrich
+      // poll (worker/popular-creator-enrich.ts) already covers every
+      // isPopular/campaign-linked creator's un-enriched videos as a safety
+      // net (this worker's selection, POPULAR_OR_LINKED_SELECTION_WHERE,
+      // never includes stray creators), so a no-op'd duplicate enqueue here
+      // just means "the next 15-min poll picks it up instead" rather than a
+      // dropped video.
+      const dateKey = utcDateKey(new Date());
       await popularCreatorEnrichQueue.add(
         "daily-sync-enrich",
         { videoIds: newVideoIds },
-        { jobId: `daily-sync-enrich-${Date.now()}` },
+        { jobId: `daily-sync-enrich-${dateKey}` },
       );
       console.log(
         `[popular-creator-daily-sync] Enqueued ${newVideoIds.length} new video(s) for same-day enrichment`,

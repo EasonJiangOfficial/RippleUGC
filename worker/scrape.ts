@@ -134,7 +134,14 @@ const processScrapeJob = withWorkerAlerts<ScrapeJobData, void>(
     const { creatorId } = job.data;
     console.log(`[scrape] Processing creator ${creatorId}`);
 
-    const result = await refreshPublicCreator(creatorId);
+    // verifier round 1, item 3 — every job on this queue is cron/bulk-
+    // triggered (rotation refreshes, tag-refresh, admin backfills routed
+    // through scrapeQueue), never a direct interactive call (those call
+    // refreshPublicCreator straight from the API route, bypassing the
+    // queue) — so this processor passes "bulk" per the PR's own cron=bulk
+    // contract, deferring at each provider's daily-budget ceiling instead
+    // of burning the interactive-reserved 20% headroom.
+    const result = await refreshPublicCreator(creatorId, "bulk");
 
     if (result.error) {
       console.error(`[scrape] Failed for @${result.username}: ${result.error}`);

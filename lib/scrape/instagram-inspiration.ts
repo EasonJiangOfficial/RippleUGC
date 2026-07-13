@@ -916,9 +916,14 @@ function inferInstagramMediaType(input: string): "reel" | "post" {
  *                            fetch-single-video.ts always passes the full
  *                            normalized URL. The arg name preserves the
  *                            previous public signature.)
+ * @param options.tier        Looter2 budget tier (PR-A item 5) — defaults to
+ *                             "interactive" (the gate's own default) so
+ *                             user-triggered callers are unaffected. Cron/
+ *                             bulk callers must pass "bulk" explicitly.
  */
 export async function fetchInstagramPostViaRapidApi(
   postUrlOrShortcode: string,
+  options: { tier?: Looter2Tier } = {},
 ): Promise<RapidApiSinglePostResult | null> {
   if (!process.env.RAPIDAPI_KEY) {
     // INFO-level so operators can grep production logs and immediately see
@@ -944,7 +949,7 @@ export async function fetchInstagramPostViaRapidApi(
     ? postUrlOrShortcode
     : `https://www.instagram.com/${mediaType === "post" ? "p" : "reel"}/${postUrlOrShortcode}/`;
 
-  const media = await fetchLooter2Post(postUrl);
+  const media = await fetchLooter2Post(postUrl, { tier: options.tier });
   if (!media) {
     // fetchLooter2Post already logged a structured bail= reason; return
     // null so the caller falls through to oEmbed / yt-dlp.
@@ -1146,6 +1151,14 @@ export async function fetchInstagramCreatorPostsViaRapidApiWithCutoff(
   handle: string,
   limit = 50,
   incremental?: IncrementalSyncOptions,
+  /**
+   * Looter2 daily-budget priority tier — threaded through to
+   * {@link scrapeInstagramViaRapidApiWithCutoff}. Defaults to "interactive"
+   * so existing (user-triggered) callers are unaffected; cron/bulk callers
+   * MUST pass "bulk" to defer at the 80% daily ceiling. See
+   * lib/scrape/looter2-budget.ts.
+   */
+  tier: Looter2Tier = "interactive",
 ): Promise<ScrapeIgRapidApiResult> {
-  return scrapeInstagramViaRapidApiWithCutoff(handle, limit, incremental);
+  return scrapeInstagramViaRapidApiWithCutoff(handle, limit, incremental, tier);
 }
