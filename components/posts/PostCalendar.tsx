@@ -7,6 +7,7 @@ import { GlassCard } from "@/components/ui/GlassCard";
 import { Spinner } from "@/components/ui/Spinner";
 import { Badge } from "@/components/ui/Badge";
 import { useToast } from "@/lib/toast-context";
+import { safeJson } from "@/lib/safe-json";
 import { motion, AnimatePresence } from "framer-motion";
 import {
   ChevronLeft,
@@ -234,9 +235,14 @@ export function PostCalendar() {
         body: JSON.stringify({ scheduledAt: newDate.toISOString() }),
       });
 
-      if (!res.ok) {
-        const data = await res.json();
-        toast.error(data.error ?? "Failed to reschedule post.");
+      // safeJson never throws — a 500 with an empty body used to make the
+      // old `res.json()` call throw "Unexpected end of JSON input" straight
+      // into the user-facing toast below.
+      const data = await safeJson<{ error?: string }>(res);
+      if (!res.ok || data === null) {
+        toast.error(
+          data?.error ?? `Failed to reschedule post (HTTP ${res.status}).`,
+        );
         return;
       }
 

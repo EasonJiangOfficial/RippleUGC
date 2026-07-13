@@ -573,9 +573,37 @@ async function alignWithCampaignAggregate(
   return alignRevenueWithAggregate(rows, thisGroupRowIds, campaign, perPost);
 }
 
+// ─── Error boundary ───────────────────────────────────────────────────────────
+
+/**
+ * Every exported handler below is wrapped in this boundary. Before this fix,
+ * an uncaught throw from this file (a Prisma call mid-handler, or the CAS
+ * callback's `throw err;` for a non-conflict error) produced a response with
+ * NO body — the client's `res.json()` then threw "Unexpected end of JSON
+ * input", which is how a raw parser exception reached the schedule-post
+ * toast. The boundary only intercepts what would otherwise escape uncaught:
+ * every existing explicit `return` (401/403/404/409/422/...), including the
+ * CAS 409 at concurrentPublishConflictResponse(), is a `return`, not a
+ * `throw`, so it never reaches this catch and its body shape is unchanged.
+ */
+function withJsonErrorBoundary(
+  routeLabel: string,
+  handler: (req: NextRequest, ctx: Params) => Promise<NextResponse>,
+): (req: NextRequest, ctx: Params) => Promise<NextResponse> {
+  return async (req: NextRequest, ctx: Params) => {
+    try {
+      return await handler(req, ctx);
+    } catch (err: unknown) {
+      const id = await ctx.params.then((p) => p.id).catch(() => "unknown");
+      console.error(`[posts/[id]] ${routeLabel} error (post ${id}):`, err);
+      return NextResponse.json({ error: "Internal server error" }, { status: 500 });
+    }
+  };
+}
+
 // ─── GET ──────────────────────────────────────────────────────────────────────
 
-export async function GET(_req: NextRequest, { params }: Params) {
+async function getHandler(_req: NextRequest, { params }: Params) {
   const { actingUserId: userId, error } = await resolveActingUserId();
   if (error) return error;
 
@@ -1023,6 +1051,8 @@ async function handlePlatformPostFallback(id: string, userId: string) {
   return NextResponse.json({ error: "Not found" }, { status: 404 });
 }
 
+export const GET = withJsonErrorBoundary("GET", getHandler);
+
 // ─── PATCH ────────────────────────────────────────────────────────────────────
 
 /**
@@ -1055,7 +1085,7 @@ function concurrentPublishConflictResponse(): NextResponse {
   );
 }
 
-export async function PATCH(req: NextRequest, { params }: Params) {
+async function patchHandler(req: NextRequest, { params }: Params) {
   const { userId, error } = await requireSession();
   if (error) return error;
 
@@ -1080,7 +1110,15 @@ export async function PATCH(req: NextRequest, { params }: Params) {
   // workflow is independent of publishing, so creators must be able to
   // tag a PUBLISHED post's phase or fix the phase on a CANCELLED post
   // without first having to un-publish or un-cancel it.
-  const body = await req.json();
+  // Malformed/empty request bodies (e.g. a client that sent no body at all)
+  // must 400 here, not fall through to the uncaught throw JSON.parse raises —
+  // that used to reach the boundary as a generic 500 with no field to blame.
+  let body: unknown;
+  try {
+    body = await req.json();
+  } catch {
+    return NextResponse.json({ error: "Invalid JSON body" }, { status: 400 });
+  }
   const parsed = patchSchema.safeParse(body);
   if (!parsed.success) {
     return NextResponse.json(
@@ -2627,9 +2665,11 @@ export async function PATCH(req: NextRequest, { params }: Params) {
   return NextResponse.json(updated);
 }
 
+export const PATCH = withJsonErrorBoundary("PATCH", patchHandler);
+
 // ─── DELETE ───────────────────────────────────────────────────────────────────
 
-export async function DELETE(_req: NextRequest, { params }: Params) {
+async function deleteHandler(_req: NextRequest, { params }: Params) {
   const { userId, error } = await requireSession();
   if (error) return error;
 
@@ -2842,3 +2882,5 @@ export async function DELETE(_req: NextRequest, { params }: Params) {
 
   return NextResponse.json({ success: true });
 }
+
+export const DELETE = withJsonErrorBoundary("DELETE", deleteHandler);
