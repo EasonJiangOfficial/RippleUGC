@@ -166,8 +166,12 @@ export const REFERRAL_PROGRAM_ENABLED: boolean =
  *     flag flipped on, or enqueued by a client racing the 503.
  *
  * Flip to `false` once the Claude CLI quota/billing story is resolved.
+ *
+ * 2026-07-12: re-enabled (owner directive — quota story resolved on the
+ * owner's side). Both guard seams stay wired; flip back to `true` to kill
+ * the feature again.
  */
-export const INSPIRATION_ASK_DISABLED: boolean = true;
+export const INSPIRATION_ASK_DISABLED: boolean = false;
 
 /**
  * Client mirror for referral nav visibility. The page and APIs still gate on
