@@ -6,7 +6,7 @@
  * PR #791 (lib/worker/roles.ts) role-gated every registration site in
  * worker/index.ts: originally 7 `new Worker(` sites (now 6 — the Tier B
  * warmup-strip cleanup removed the engagement-session worker), 11 role-gated
- * `require()` calls, 38 cron registrations, and 2 gated boot IIFEs — all
+ * `require()` calls, 39 cron registrations, and 2 gated boot IIFEs — all
  * keyed off ROLE_QUEUES / the `roles` set parsed from WORKER_ROLES.
  *
  * The existing lib/worker/__tests__/worker-roles.test.ts only cross-checks
@@ -165,8 +165,8 @@ describe("worker/index.ts — cron.schedule( sites are role-gated", () => {
     if (/cron\.schedule\(/.test(l)) cronLineIdxs.push(idx);
   });
 
-  it("registers exactly 38 cron.schedule( sites — pinned; update ONLY when a cron is deliberately added to or removed from index.ts", () => {
-    expect(cronLineIdxs.length).toBe(38);
+  it("registers exactly 39 cron.schedule( sites — pinned; update ONLY when a cron is deliberately added to or removed from index.ts", () => {
+    expect(cronLineIdxs.length).toBe(39);
   });
 
   it("every cron.schedule( site is role-gated — either inline on the same line (`if (roles.has(\"role\")) cron.schedule(`) or wrapped by an `if (publishActive) {` / `if (roles.has(\"role\")) {` block opener within the preceding 15 lines", () => {

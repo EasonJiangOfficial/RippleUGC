@@ -162,6 +162,32 @@ describe("AlertNotificationStrip", () => {
     );
   });
 
+  it("shows the campaign name for a campaign-subjectKind alert", async () => {
+    stubUnread(1, [
+      {
+        id: "cmp-1",
+        campaignId: "campaign-a",
+        campaignName: "Summer Drop",
+        campaignImage: null,
+        creatorId: "creator-a",
+        alertType: "UNDER_DELIVERY",
+        severity: "WARN",
+        group: "NEEDS_ATTENTION",
+        title: "Campaign Summer Drop delivered 3 of 14 expected videos this week",
+        message: "Behind pace",
+        context: { publishedCount: 3, expectedCount: 14, dailyVideos: 2 },
+        readAt: null,
+        dismissedAt: null,
+        lastTriggeredAt: "2026-06-10T05:30:00.000Z",
+        createdAt: "2026-06-10T05:30:00.000Z",
+        subjectKind: "campaign",
+      } as never,
+    ]);
+    render(<AlertNotificationStrip variant="brand" />);
+    await waitFor(() => expect(screen.getByText("1")).toBeTruthy());
+    expect(screen.getByText("Summer Drop")).toBeTruthy();
+  });
+
   it("caps the badge at 99+", async () => {
     stubUnread(120, [dto({})]);
     render(<AlertNotificationStrip variant="brand" />);

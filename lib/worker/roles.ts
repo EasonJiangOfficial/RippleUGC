@@ -196,6 +196,7 @@ export const HEARTBEAT_OWNER: Record<ServiceName, WorkerRole> = {
   "creator-trend-alerts": "housekeeping",
   "editor-trend-alerts": "housekeeping",
   "va-trend-alerts": "housekeeping",
+  "campaign-pace-alerts": "housekeeping",
   "creator-performance-emails": "housekeeping",
   "post-milestone-emails": "housekeeping",
   "auto-pay-cycles": "housekeeping",
