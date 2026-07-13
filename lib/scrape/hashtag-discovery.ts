@@ -17,6 +17,10 @@ import {
   meterRapidApiRequest,
   captureRapidApiHeaders,
 } from "@/lib/capacity/instrument";
+import {
+  ensureTikTokApi23Budget,
+  TikTokApi23BudgetExhaustedError,
+} from "./tiktok-api23-budget";
 
 /** Canonical RapidAPI host for the tiktok-api23 integration. */
 const TIKTOK_API23_HOST = "tiktok-api23.p.rapidapi.com";
@@ -59,6 +63,15 @@ export function hashtagsForNiche(name: string, slug?: string): string[] {
 /**
  * Discover trending TikTok videos for a hashtag. yt-dlp can enumerate a
  * hashtag page; RapidAPI is the paid fallback.
+ *
+ * PR-A item 9: the RapidAPI strategy runs at "bulk" tiktok-api23 budget
+ * tier — every current caller (lib/inspiration/ingest.ts's ingestNiche, via
+ * worker/trend-ingest.ts) is a cron/discovery path, never a direct
+ * user-triggered request, so there is no "interactive" caller to protect
+ * headroom for here (unlike the per-creator scraper in tiktok-inspiration.ts,
+ * which IS shared with interactive callers). Gate-block skips Strategy 2 and
+ * falls through to the existing "return []" best-effort contract — discovery
+ * already treats an empty result as "nothing new", never a hard error.
  */
 export async function discoverTikTokByHashtag(
   hashtag: string,
@@ -83,14 +96,19 @@ export async function discoverTikTokByHashtag(
   const rapidApiKey = process.env.RAPIDAPI_KEY;
   if (rapidApiKey) {
     try {
+      await ensureTikTokApi23Budget("bulk");
       const videos = await tiktokHashtagViaRapidApi(tag, rapidApiKey, limit);
       if (videos.length > 0) return videos;
     } catch (err) {
-      console.warn(
-        `[hashtag-discovery] TikTok RapidAPI failed for #${tag}: ${
-          err instanceof Error ? err.message : String(err)
-        }`,
-      );
+      if (err instanceof TikTokApi23BudgetExhaustedError) {
+        console.warn(`[hashtag-discovery] TikTok RapidAPI skipped — ${err.message}`);
+      } else {
+        console.warn(
+          `[hashtag-discovery] TikTok RapidAPI failed for #${tag}: ${
+            err instanceof Error ? err.message : String(err)
+          }`,
+        );
+      }
     }
   }
 

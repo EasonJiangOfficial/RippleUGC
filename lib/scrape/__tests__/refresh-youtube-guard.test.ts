@@ -11,6 +11,14 @@
  * success-shaped result (no `error`, no scrapeError write, 0 videos) so any
  * already-queued YOUTUBE jobs drain silently. YouTube view counts stay current
  * via the official-API view-sync path, not via this scraper.
+ *
+ * PR-A item 2 (Facebook starvation fix, platform-generic) — the skip path now
+ * DOES stamp `lastScrapedAt` (and nothing else) before returning, so any
+ * unsupported-platform row (originally targeting FACEBOOK, but the branch is
+ * shared by YOUTUBE too) rotates out of an `orderBy: lastScrapedAt asc`
+ * selection instead of sorting oldest-first forever. See
+ * lib/scrape/__tests__/refresh-public-creator-rotation-parity.test.ts for the
+ * FACEBOOK-specific coverage of that fix.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
@@ -63,6 +71,18 @@ vi.mock("@/lib/redis-pubsub", () => ({
   }),
 }));
 
+// PR-A item 6 — refresh-public-creator now imports these to enqueue
+// enrichment for newly-scraped videos. Mocked here purely so importing the
+// module under test doesn't reach for a real BullMQ/Redis connection (the
+// YOUTUBE guard path never reaches the enqueue code, but the module-level
+// import still needs a safe stand-in).
+vi.mock("@/lib/queue", () => ({
+  popularCreatorEnrichQueue: { add: vi.fn(async () => ({ id: "job" })) },
+}));
+vi.mock("@/lib/inspiration/enrichment-batch-run", () => ({
+  upsertEnrichmentBatch: vi.fn(async () => undefined),
+}));
+
 let refreshPublicCreator: typeof import("@/lib/scrape/refresh-public-creator").refreshPublicCreator;
 
 beforeEach(async () => {
@@ -77,7 +97,7 @@ beforeEach(() => {
 });
 
 describe("refreshPublicCreator — platform guard", () => {
-  it("SKIPS a YOUTUBE creator gracefully: no error, no scraper call, no scrapeError write", async () => {
+  it("SKIPS a YOUTUBE creator gracefully: no error, no scraper call, stamps lastScrapedAt only (PR-A item 2)", async () => {
     findUniqueMock.mockResolvedValueOnce({
       id: "c-yt",
       platform: "YOUTUBE",
@@ -101,8 +121,14 @@ describe("refreshPublicCreator — platform guard", () => {
     expect(igCreatorPostsRapid).not.toHaveBeenCalled();
 
     // The skip returns early — it must NOT write a scrapeError (which would
-    // render as a red error) nor stamp lastScrapedAt.
-    expect(updateMock).not.toHaveBeenCalled();
+    // render as a red error), but per PR-A item 2 it DOES stamp
+    // lastScrapedAt (and nothing else) so the row rotates out of an
+    // orderBy: lastScrapedAt asc selection.
+    expect(updateMock).toHaveBeenCalledTimes(1);
+    expect(updateMock).toHaveBeenCalledWith({
+      where: { id: "c-yt" },
+      data: { lastScrapedAt: expect.any(Date) },
+    });
   });
 
   it("still routes TIKTOK to the TikTok scraper", async () => {
@@ -114,6 +140,13 @@ describe("refreshPublicCreator — platform guard", () => {
     });
 
     await refreshPublicCreator("c-tt");
-    expect(tiktokScrape).toHaveBeenCalledWith("khabylame");
+    // verifier round 1, item 3 — tier is now threaded through to the TikTok
+    // scraper; the default (no tier arg passed to refreshPublicCreator)
+    // resolves to "interactive".
+    expect(tiktokScrape).toHaveBeenCalledWith(
+      "khabylame",
+      undefined,
+      "interactive",
+    );
   });
 });

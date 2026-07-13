@@ -48,4 +48,31 @@ describe("worker — refresh orchestrator cron", () => {
     expect(tickSrc).toContain("decideRefreshOrchestrator");
     expect(tickSrc).toContain("getEffectiveOrchestratorHour");
   });
+
+  // PR-A item 7 — date-keyed job ids. The metric-refresh cron's enqueue must
+  // use utcDateKey(...) rather than Date.now(), so a same-day re-fire is a
+  // BullMQ jobId no-op instead of enqueuing a duplicate day's tick.
+  it("popular-creator metric-refresh enqueue uses a UTC-date-keyed jobId, not Date.now()", () => {
+    const start = src.indexOf('safeWithCronLock("popular-creator-metric-refresh"');
+    expect(start).toBeGreaterThan(-1);
+    const end = src.indexOf("});", src.indexOf("catch (err)", start));
+    const block = src.slice(start, end);
+
+    expect(block).toContain("popularCreatorMetricRefreshQueue.add(");
+    expect(block).toMatch(/jobId:\s*`metric-refresh-\$\{utcDateKey\(new Date\(\)\)\}`/);
+    expect(block).not.toMatch(/jobId:\s*`metric-refresh-\$\{Date\.now\(\)\}`/);
+  });
+
+  it("MUTATION SMOKE: reverting to Date.now() in the jobId template would fail the assertion above", () => {
+    // Direct structural check: utcDateKey must actually be interpolated into
+    // the metric-refresh jobId template, not merely imported/used elsewhere.
+    const start = src.indexOf('safeWithCronLock("popular-creator-metric-refresh"');
+    const end = src.indexOf("});", src.indexOf("catch (err)", start));
+    const block = src.slice(start, end);
+    const jobIdLine = block
+      .split("\n")
+      .find((line) => line.includes("jobId:"));
+    expect(jobIdLine).toBeDefined();
+    expect(jobIdLine).toContain("utcDateKey(new Date())");
+  });
 });

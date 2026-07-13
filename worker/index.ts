@@ -210,6 +210,7 @@ import {
 import { recordAlert } from "@/lib/alerts/record";
 import { ALERT_SOURCES, ALERT_CODES } from "@/lib/alerts/registry";
 import { runAlertCleanup } from "@/lib/alerts/cleanup";
+import { utcDateKey } from "@/lib/date-utc";
 import { runHealthAlertDigest } from "@/lib/health/digest";
 import { runCapacityCheck } from "@/lib/capacity/run";
 import {
@@ -3117,10 +3118,16 @@ if (roles.has("enrich")) cron.schedule("0 6 * * *", () => {
   void safeWithCronLock("popular-creator-metric-refresh", 60 * 60 * 1000, async () => {
     console.log("[cron] Enqueuing popular-creator metric refresh tick...");
     try {
+      // PR-A item 7 — a UTC date key instead of Date.now() so BullMQ's jobId
+      // dedupe actually dedupes a same-day re-fired cron (e.g. a manual
+      // re-trigger) against the day's already-enqueued tick. If
+      // removeOnComplete keeps the day's completed job around, a same-day
+      // re-fire is a no-op — that IS the desired semantics (never double-run
+      // the 1,000-call/day tick on the same UTC day).
       await popularCreatorMetricRefreshQueue.add(
         "daily-metric-refresh",
         {},
-        { jobId: `metric-refresh-${Date.now()}` },
+        { jobId: `metric-refresh-${utcDateKey(new Date())}` },
       );
       await heartbeat(
         "popular-creator-metric-refresh",

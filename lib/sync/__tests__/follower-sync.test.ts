@@ -27,7 +27,7 @@ const mocks = vi.hoisted(() => ({
   axiosGet: vi.fn(),
   accountUpdate: vi.fn(),
   fetchLooter2Profile: vi.fn(),
-  ensureLooter2Budget: vi.fn(),
+  ensureTikTokApi23Budget: vi.fn(),
   meterRapidApiRequest: vi.fn(),
   captureRapidApiHeaders: vi.fn(),
 }));
@@ -59,9 +59,19 @@ vi.mock("@/lib/scrape/looter2-budget", async () => {
   const actual = await vi.importActual<
     typeof import("@/lib/scrape/looter2-budget")
   >("@/lib/scrape/looter2-budget");
+  return { ...actual };
+});
+
+// verifier round 1, item 4 — the TikTok fetcher is now gated on
+// tiktok-api23's OWN budget (not the Instagram-scoped looter2 budget).
+vi.mock("@/lib/scrape/tiktok-api23-budget", async () => {
+  const actual = await vi.importActual<
+    typeof import("@/lib/scrape/tiktok-api23-budget")
+  >("@/lib/scrape/tiktok-api23-budget");
   return {
     ...actual,
-    ensureLooter2Budget: (...a: unknown[]) => mocks.ensureLooter2Budget(...a),
+    ensureTikTokApi23Budget: (...a: unknown[]) =>
+      mocks.ensureTikTokApi23Budget(...a),
   };
 });
 
@@ -78,6 +88,7 @@ import {
   parseFollowerCount,
 } from "@/lib/sync/follower-sync";
 import { Looter2BudgetExhaustedError } from "@/lib/scrape/looter2-budget";
+import { TikTokApi23BudgetExhaustedError } from "@/lib/scrape/tiktok-api23-budget";
 
 function igAccount(overrides: Record<string, unknown> = {}) {
   return {
@@ -117,7 +128,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   process.env.RAPIDAPI_KEY = "test-rapid-key";
   mocks.accountUpdate.mockResolvedValue({});
-  mocks.ensureLooter2Budget.mockResolvedValue(undefined);
+  mocks.ensureTikTokApi23Budget.mockResolvedValue(undefined);
 });
 
 // ─── parseFollowerCount ──────────────────────────────────────────────────────
@@ -300,8 +311,9 @@ describe("syncFollowerCount — TikTok via tiktok-api23 user/info", () => {
     const written = await syncFollowerCount(ttAccount(), { tier: "bulk" });
 
     expect(written).toBe(1_000_000);
-    // Repo rule: every scraper call passes the shared looter2 budget gate.
-    expect(mocks.ensureLooter2Budget).toHaveBeenCalledWith("bulk");
+    // verifier round 1, item 4: gated on tiktok-api23's OWN budget, not the
+    // Instagram-scoped looter2 budget.
+    expect(mocks.ensureTikTokApi23Budget).toHaveBeenCalledWith("bulk");
     // Metered to its OWN provider counter (no new unmetered call path).
     expect(mocks.meterRapidApiRequest).toHaveBeenCalledWith(
       "rapidapi:tiktok-api23",
@@ -326,12 +338,12 @@ describe("syncFollowerCount — TikTok via tiktok-api23 user/info", () => {
 
     await syncFollowerCount(ttAccount(), { tier: "interactive" });
 
-    expect(mocks.ensureLooter2Budget).toHaveBeenCalledWith("interactive");
+    expect(mocks.ensureTikTokApi23Budget).toHaveBeenCalledWith("interactive");
   });
 
   it("keeps last-known-good when the budget gate blocks the call", async () => {
-    mocks.ensureLooter2Budget.mockRejectedValue(
-      new Looter2BudgetExhaustedError("bulk", 360, 450),
+    mocks.ensureTikTokApi23Budget.mockRejectedValue(
+      new TikTokApi23BudgetExhaustedError("bulk", 360, 450),
     );
 
     const written = await syncFollowerCount(ttAccount(), { tier: "bulk" });
@@ -340,6 +352,44 @@ describe("syncFollowerCount — TikTok via tiktok-api23 user/info", () => {
     expect(mocks.axiosGet).not.toHaveBeenCalled();
     expect(mocks.meterRapidApiRequest).not.toHaveBeenCalled();
     expect(mocks.accountUpdate).not.toHaveBeenCalled();
+  });
+
+  it("verifier round 1, item 4 — TikTok budget check never touches the looter2 (IG) gate, and IG never calls the tiktok-api23 gate", async () => {
+    mocks.axiosGet.mockResolvedValue(tiktokUserInfoResponse(42));
+    mocks.fetchLooter2Profile.mockResolvedValue({
+      username: "natgeo",
+      edge_followed_by: { count: 10 },
+    });
+
+    await syncFollowerCount(ttAccount(), { tier: "bulk" });
+    await syncFollowerCount(igAccount(), { tier: "bulk" });
+
+    // TikTok path only ever calls the tiktok-api23 gate.
+    expect(mocks.ensureTikTokApi23Budget).toHaveBeenCalledTimes(1);
+    expect(mocks.ensureTikTokApi23Budget).toHaveBeenCalledWith("bulk");
+    // IG path routes its own budget check inside fetchLooter2Profile
+    // (mocked as a black box here) — it must never reach the
+    // tiktok-api23 gate.
+    expect(mocks.ensureTikTokApi23Budget).not.toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ platform: "INSTAGRAM" }),
+    );
+  });
+
+  it("a tiktok-api23 budget exhaustion does NOT block a subsequent Instagram sync (separately gated)", async () => {
+    mocks.ensureTikTokApi23Budget.mockRejectedValue(
+      new TikTokApi23BudgetExhaustedError("bulk", 6000, 6000),
+    );
+    mocks.fetchLooter2Profile.mockResolvedValue({
+      username: "natgeo",
+      edge_followed_by: { count: 555 },
+    });
+
+    const ttWritten = await syncFollowerCount(ttAccount(), { tier: "bulk" });
+    const igWritten = await syncFollowerCount(igAccount(), { tier: "bulk" });
+
+    expect(ttWritten).toBeNull();
+    expect(igWritten).toBe(555);
   });
 
   it("skips without the gate or a network call when RAPIDAPI_KEY is missing", async () => {

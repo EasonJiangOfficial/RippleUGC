@@ -15,6 +15,7 @@
  */
 import { execFile } from "child_process";
 import { fetchInstagramPostViaRapidApi } from "./instagram-inspiration";
+import type { Looter2Tier } from "./looter2-budget";
 
 export type VideoPlatform = "INSTAGRAM" | "TIKTOK" | "YOUTUBE";
 
@@ -264,9 +265,18 @@ function fetchViaYtDlp(normalizedUrl: string): Promise<YtDlpResult> {
  *
  * Throws when the URL is unparseable or all fetch strategies fail — the
  * caller (worker) records the error on the row's `fetchError`.
+ *
+ * `options.tier` (PR-A item 5) — the looter2 budget tier for the Instagram
+ * RapidAPI call. Defaults to "interactive" (the looter2 gate's own default)
+ * so user-triggered callers (a pasted URL, an admin example-video fetch) are
+ * unaffected. Cron/bulk callers (the metric-refresh worker's 1,000-call/day
+ * poll) MUST pass `"bulk"` so they defer at the 80% daily-budget ceiling and
+ * leave headroom for interactive scrapes — see lib/scrape/looter2-budget.ts.
+ * No-op for TikTok/YouTube (they don't call looter2 at all).
  */
 export async function fetchSingleVideo(
   rawUrl: string,
+  options: { tier?: Looter2Tier } = {},
 ): Promise<SingleVideoMetadata> {
   const parsed = parseVideoUrl(rawUrl);
   if (!parsed) {
@@ -277,7 +287,7 @@ export async function fetchSingleVideo(
 
   // ── Instagram: RapidAPI first, oEmbed/yt-dlp as fallback ──
   if (parsed.platform === "INSTAGRAM") {
-    return fetchInstagramSingleVideo(parsed);
+    return fetchInstagramSingleVideo(parsed, options);
   }
 
   // ── TikTok / YouTube: existing oEmbed + yt-dlp path ──
@@ -326,6 +336,7 @@ export async function fetchSingleVideo(
  */
 async function fetchInstagramSingleVideo(
   parsed: ParsedVideoUrl,
+  options: { tier?: Looter2Tier } = {},
 ): Promise<SingleVideoMetadata> {
   const hasKey = Boolean(process.env.RAPIDAPI_KEY);
   if (hasKey) {
@@ -333,7 +344,10 @@ async function fetchInstagramSingleVideo(
       `[fetch-single-video] instagram via rapidapi: ${parsed.normalizedUrl}`,
     );
     try {
-      const rapid = await fetchInstagramPostViaRapidApi(parsed.normalizedUrl);
+      const rapid = await fetchInstagramPostViaRapidApi(
+        parsed.normalizedUrl,
+        options,
+      );
       if (rapid) {
         console.log(
           `[fetch-single-video] instagram via rapidapi: OK (${parsed.normalizedUrl})`,

@@ -150,8 +150,11 @@ const SPECS: readonly LimitSpec[] = [
     unit: "count",
     period: "month",
     limitEnv: "RAPIDAPI_TIKTOK_API23_MONTHLY_LIMIT",
-    // Placeholder — typical Pro RapidAPI tier. CONFIRM real contracted value.
-    limitDefault: 100_000,
+    // CONFIRMED (owner's 2026-07-12 pricing screenshot): the Pro plan
+    // ($9.99/mo) is 200,000 requests/month — matches the 200k assumption
+    // lib/scrape/tiktok-api23-budget.ts's HARD_FALLBACK_DAILY_LIMIT (6,000 =
+    // floor(200,000 / 30 × 0.9)) already documents. No longer a placeholder.
+    limitDefault: 200_000,
     hasUsageApi: false,
   },
   {

@@ -48,6 +48,59 @@ const ENRICH_INTERVAL_MS =
 /** Default videos enriched per tick — small batches keep API spend bounded. */
 const DEFAULT_BATCH_SIZE = 20;
 /**
+ * BullMQ's `stalledInterval` for this worker (see the `Worker(...)` options
+ * below) — how long BullMQ waits before considering an in-flight job
+ * "stalled" and eligible for one of its own retries. Named here (rather than
+ * left as an inline literal) so CLAIM_STALE_MS's ordering constraint against
+ * it is checkable, not just asserted in a comment — see CLAIM_STALE_MS below.
+ */
+const STALLED_INTERVAL_MS = 10 * 60 * 1000;
+/**
+ * PR-A item 4 (claim sentinel, made real) — how long a claim
+ * (`unEnrichableCheckedAt` stamped at claim time, see the "Atomic claim"
+ * comment below) blocks a row from being re-claimed by a DIFFERENT poll
+ * before it's considered stale and eligible again.
+ *
+ * The real guarantee (verifier round 1 fix — the previous 5-minute default
+ * was BELOW BullMQ's own `stalledInterval` of 10 minutes, which meant BullMQ
+ * itself could consider a still-alive job "stalled" and hand it to a retry
+ * before our own sentinel would ever consider the claim stale — the sentinel
+ * window was doing nothing in the case it exists to guard against):
+ *
+ *   STALLED_INTERVAL_MS  <  CLAIM_STALE_MS  <  ENRICH_INTERVAL_MS
+ *
+ *   - Must stay LONGER than STALLED_INTERVAL_MS so BullMQ's own stalled-job
+ *     detection (which can hand a "stalled" job to a fresh attempt while the
+ *     original worker is still alive and mid-batch) never fires before our
+ *     claim sentinel would anyway consider the row re-claimable — otherwise
+ *     BullMQ could race two attempts against the same claimed row while our
+ *     sentinel still reads "fresh".
+ *   - Must stay SHORTER than ENRICH_INTERVAL_MS: a video that transiently
+ *     fails (network blip, 5xx — see classifyEnrichError) is left with
+ *     `unEnrichable` untouched specifically so the NEXT tick retries it; if
+ *     this window were >= the tick interval, that retry contract would break
+ *     (the sentinel would still be "fresh" at the next tick and the row
+ *     would never be re-picked).
+ *
+ * This guarantee alone would still leave a long BATCH exposed (a claim is
+ * stamped once, at batch-claim time, for every row in the batch — a batch
+ * that runs past CLAIM_STALE_MS would go stale mid-flight for rows not yet
+ * reached). The per-video loop below (~"refresh the claim sentinel") closes
+ * that gap by re-stamping each row's sentinel immediately before it's
+ * processed, so a long BATCH is safe by construction: a row can only go
+ * stale if a SINGLE video's processing exceeds CLAIM_STALE_MS, which is not
+ * possible under the 180s transcribe cap (MAX_TRANSCRIBE_DURATION_SEC)
+ * combined with the daily ASR budget guard. Work-stealing of the UNSTARTED
+ * tail of an abandoned batch (crash, deploy) by a different replica after
+ * CLAIM_STALE_MS is acceptable and intended — that's the recovery path for a
+ * genuinely dead claimant.
+ *
+ * 12 minutes sits strictly between the 10-minute stalledInterval and the
+ * 15-minute default tick interval; env-overridable for ops tuning.
+ */
+const CLAIM_STALE_MS =
+  Number(process.env.POPULAR_CREATOR_ENRICH_CLAIM_STALE_MS) || 12 * 60 * 1000;
+/**
  * Skip ASR transcription for any video longer than this. TikTok shorts
  * max out around 60s, IG Reels at 90s — anything longer is almost certainly
  * long-form content where the per-video ASR spend isn't worth the marginal
@@ -119,19 +172,72 @@ const popularCreatorEnrichWorker = new Worker<PopularCreatorEnrichJobData>(
     // we *are* looking at it) so even after the transaction commits no
     // other worker will pick it up.
     //
+    // PR-A item 4 — that sentinel is now ENFORCED, not just written. Before
+    // this, nothing in the WHERE clause actually filtered on
+    // unEnrichableCheckedAt: FOR UPDATE SKIP LOCKED only protects rows while
+    // two transactions are LITERALLY overlapping in time (locks release on
+    // COMMIT) — it does nothing once the claiming transaction has committed
+    // but the outer loop is still mid-flight on that row's ASR/OpenAI calls.
+    // A second replica's poll, starting after that commit, would re-match
+    // the same row (enrichedAt is still null) and double-spend ASR/OpenAI on
+    // it. The claimSentinelFragment below closes that gap: a row claimed
+    // within the last CLAIM_STALE_MS is excluded from a fresh claim; once
+    // stale (crashed/abandoned claim, or — the common case — a transient
+    // failure intentionally left retryable for the next tick) it becomes
+    // claimable again. See CLAIM_STALE_MS's doc comment for the interval
+    // trade-off.
+    //
     // The pending array we return is the set this worker has exclusively
     // claimed.
+    const claimStaleCutoff = new Date(Date.now() - CLAIM_STALE_MS);
+    const claimSentinelFragment = Prisma.sql`
+      AND (
+        pcv."unEnrichableCheckedAt" IS NULL
+        OR pcv."unEnrichableCheckedAt" < ${claimStaleCutoff}
+      )
+    `;
     const filterFragment = job.data.videoIds?.length
       ? Prisma.sql`
           WHERE pcv."id" = ANY(${job.data.videoIds}::text[])
             AND pcv."enrichedAt" IS NULL
             AND pcv."unEnrichable" = false
+            ${claimSentinelFragment}
         `
       : Prisma.sql`
           INNER JOIN "PublicCreator" pc ON pc."id" = pcv."creatorId"
           WHERE pcv."enrichedAt" IS NULL
             AND pcv."unEnrichable" = false
-            AND pc."isPopular" = true
+            -- PR-A item 3 — widened from pc."isPopular" = true alone. This
+            -- is the SQL mirror of CAMPAIGN_LINKED_INSPIRATION_WHERE
+            -- (lib/popular-creator-sync.ts): a creator counts if it is
+            -- EITHER isPopular=true OR linked into at least one ACTIVE
+            -- (non-archived, non-master) campaign as an inspiration source
+            -- via RefreshTarget → CampaignRefreshLink → Campaign. Keep this
+            -- EXISTS clause structurally in sync with that Prisma predicate
+            -- — if one changes (e.g. the archivedAt/isMaster condition), the
+            -- other must change with it, or the two selections silently
+            -- drift apart. The enrichedAt IS NULL AND unEnrichable = false
+            -- filters above are untouched — enrichment stays strictly
+            -- once-per-video regardless of how wide the creator scope is.
+            -- Deliberately NOT widened to stray creators (neither popular
+            -- nor campaign-linked) — no consumer reads a stray's transcript
+            -- via this default poll. (A rotation-discovered stray video can
+            -- still get enriched exactly once via the explicit videoIds
+            -- branch above — see PR-A item 6 — which bypasses this scope
+            -- filter entirely; that is a distinct, bounded, per-batch
+            -- enqueue, not this recurring background poll.)
+            AND (
+              pc."isPopular" = true
+              OR EXISTS (
+                SELECT 1 FROM "RefreshTarget" rt
+                JOIN "CampaignRefreshLink" crl ON crl."targetId" = rt.id
+                JOIN "Campaign" c ON c.id = crl."campaignId"
+                WHERE rt."publicCreatorId" = pc.id
+                  AND c."archivedAt" IS NULL
+                  AND c."isMaster" = false
+              )
+            )
+            ${claimSentinelFragment}
         `;
 
     type ClaimedRow = {
@@ -225,6 +331,27 @@ const popularCreatorEnrichWorker = new Worker<PopularCreatorEnrichJobData>(
 
     for (const video of pending) {
       try {
+        // Refresh the claim sentinel for THIS row right before processing it
+        // — see CLAIM_STALE_MS's doc comment. A batch claim is stamped once,
+        // up front, for every row in the batch; re-stamping the row that's
+        // actually about to run keeps a long batch's in-progress row always
+        // fresh, so staleness can only happen if a SINGLE video's processing
+        // exceeds CLAIM_STALE_MS (not possible under the transcribe cap).
+        // Best-effort: a failed refresh only reopens the (already-safe)
+        // work-stealing path, never data loss, so we log and continue rather
+        // than aborting the whole batch over it.
+        await prisma.publicCreatorVideo
+          .updateMany({
+            where: { id: video.id },
+            data: { unEnrichableCheckedAt: new Date() },
+          })
+          .catch((err) => {
+            console.warn(
+              `[popular-creator-enrich] claim sentinel refresh failed for ${video.id}:`,
+              err instanceof Error ? err.message : String(err),
+            );
+          });
+
         const duration = videoDurationSec({ id: video.id });
         // 180s cost guard — short-only.
         const overDuration =
@@ -390,7 +517,7 @@ const popularCreatorEnrichWorker = new Worker<PopularCreatorEnrichJobData>(
   {
     connection: getRedisConnection(),
     concurrency: 1, // serial — keeps OpenAI rate-limit pressure low
-    stalledInterval: 10 * 60 * 1000,
+    stalledInterval: STALLED_INTERVAL_MS,
     maxStalledCount: 2,
   },
 );
@@ -445,4 +572,9 @@ console.log(
   "[popular-creator-enrich] Ready — listening for popular-creator-enrich jobs",
 );
 
-export { popularCreatorEnrichWorker };
+export {
+  popularCreatorEnrichWorker,
+  CLAIM_STALE_MS,
+  ENRICH_INTERVAL_MS,
+  STALLED_INTERVAL_MS,
+};

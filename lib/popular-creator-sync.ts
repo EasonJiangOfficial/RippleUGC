@@ -581,7 +581,11 @@ export async function syncCreator(
       // the catch below and writes scrapeError (never a silent 0).
       scraped = await scrapeInstagramForSync(creator.username, videoLimit);
     } else if (creator.platform === "TIKTOK") {
-      scraped = await scrapeTikTokInspiration(creator.username, videoLimit);
+      // PR-A item 9 — "bulk" tier, matching the IG branch above: this whole
+      // function is the deferrable daily-sync batch job (see the module doc
+      // comment), not a user-triggered scrape, regardless of whether the
+      // caller is the 24h cron tick or the admin one-shot trigger route.
+      scraped = await scrapeTikTokInspiration(creator.username, videoLimit, "bulk");
     } else {
       // Defensive fallback — should never hit thanks to the explicit checks above.
       return {

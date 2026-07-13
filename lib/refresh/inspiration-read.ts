@@ -66,7 +66,21 @@ export async function listCampaignInspirationSourcesFromTargets(
       target: {
         include: {
           publicCreator: {
-            include: { videos: { orderBy: { postedAt: "desc" } } },
+            include: {
+              // PR-A item 8 (inspiration read hygiene): exclude soft-retired
+              // rows. lib/popular-creator-sync.ts's retention age-out stamps
+              // `retiredAt` on videos that fell outside the 7-day active
+              // window (their metrics stop being refreshed — see
+              // worker/popular-creator-metric-refresh.ts's `retiredAt: null`
+              // filter). Without this, script-drop and this campaign
+              // inspiration surface kept ranking stale-metric retired rows
+              // above fresh ones. No `take` cap needed — retention already
+              // bounds how many active rows exist per creator.
+              videos: {
+                where: { retiredAt: null },
+                orderBy: { postedAt: "desc" },
+              },
+            },
           },
         },
       },
@@ -111,7 +125,19 @@ export async function getCampaignInspirationSourceByLinkId(
       target: {
         include: {
           publicCreator: {
-            include: { videos: { orderBy: { postedAt: "desc" } } },
+            include: {
+              // verifier round 1, item 7 (correctness F1) — the list-getter
+              // above (listCampaignInspirationSourcesFromTargets) filters
+              // out soft-retired videos via `retiredAt: null`; this
+              // single-link getter queried the SAME publicCreator.videos
+              // relation without that filter, so a GET-by-linkId returned a
+              // divergent DTO that could surface stale-metric retired rows
+              // the list surface deliberately excludes. Mirror the filter.
+              videos: {
+                where: { retiredAt: null },
+                orderBy: { postedAt: "desc" },
+              },
+            },
           },
         },
       },

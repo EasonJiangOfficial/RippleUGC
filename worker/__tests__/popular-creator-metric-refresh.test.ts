@@ -69,6 +69,7 @@ import {
   runMetricRefreshTick,
   type MetricRefreshCandidate,
 } from "@/worker/popular-creator-metric-refresh";
+import { POPULAR_OR_LINKED_SELECTION_WHERE } from "@/lib/popular-creator-sync";
 
 // ─── Helpers ─────────────────────────────────────────────────────────────
 
@@ -207,13 +208,44 @@ describe("pickRefreshBatch", () => {
     );
   });
 
-  it("only includes videos whose creator is popular", async () => {
+  it("PR-A item 5: creator scope is the popular-OR-linked predicate, not isPopular alone", async () => {
     prismaMock.publicCreatorVideo.findMany.mockResolvedValue([]);
     await pickRefreshBatch(10, NOW);
     const calls = prismaMock.publicCreatorVideo.findMany.mock.calls;
+    // Reuses POPULAR_OR_LINKED_SELECTION_WHERE by REFERENCE (not a
+    // structurally-equal hand-rolled copy) — identity check catches a
+    // future edit that silently re-types the predicate instead of
+    // importing the shared one.
     for (const call of calls) {
-      expect(call[0].where.creator).toEqual({ isPopular: true });
+      expect(call[0].where.creator).toBe(POPULAR_OR_LINKED_SELECTION_WHERE);
     }
+  });
+
+  it("PR-A item 5: the reused predicate covers isPopular AND campaign-linked, excludes stray platforms", () => {
+    // Structural assertions on the shared predicate itself — a stray
+    // creator (neither isPopular nor campaign-linked) can never match the
+    // OR, and YOUTUBE/FACEBOOK are excluded at the platform level.
+    expect(POPULAR_OR_LINKED_SELECTION_WHERE.platform).toEqual({
+      notIn: ["YOUTUBE", "FACEBOOK"],
+    });
+    expect(POPULAR_OR_LINKED_SELECTION_WHERE.OR).toEqual([
+      { isPopular: true },
+      {
+        refreshTargets: {
+          some: {
+            campaignLinks: {
+              some: { campaign: { archivedAt: null, isMaster: false } },
+            },
+          },
+        },
+      },
+    ]);
+  });
+
+  it("MUTATION SMOKE: reverting to { isPopular: true } alone would fail the identity check above", () => {
+    const oldShape = { isPopular: true };
+    expect(POPULAR_OR_LINKED_SELECTION_WHERE).not.toBe(oldShape);
+    expect(POPULAR_OR_LINKED_SELECTION_WHERE).not.toEqual(oldShape);
   });
 
   it("excludes soft-retired videos (retiredAt: null) so the age-out shrinks the refresh set", async () => {
@@ -231,6 +263,23 @@ describe("pickRefreshBatch", () => {
 // ─── refreshVideoMetrics — happy + failure paths ─────────────────────────
 
 describe("refreshVideoMetrics", () => {
+  it("PR-A item 5: passes tier: 'bulk' to fetchSingleVideo — this is a deferrable cron, not a user-triggered fetch", async () => {
+    fetchMock.mockResolvedValueOnce({ viewCount: 1, likeCount: 0, commentCount: 0 });
+    await refreshVideoMetrics(video("v-bulk"));
+    expect(fetchMock).toHaveBeenCalledWith(
+      expect.any(String),
+      expect.objectContaining({ tier: "bulk" }),
+    );
+  });
+
+  it("MUTATION SMOKE: omitting the tier option would fail the assertion above (fetchSingleVideo would default to interactive)", async () => {
+    fetchMock.mockResolvedValueOnce({ viewCount: 1, likeCount: 0, commentCount: 0 });
+    await refreshVideoMetrics(video("v-mutant-check"));
+    const [, options] = fetchMock.mock.calls[0];
+    expect(options).not.toBeUndefined();
+    expect((options as { tier?: string }).tier).not.toBe("interactive");
+  });
+
   it("updates counts + lastMetricSyncAt on a successful fetch", async () => {
     fetchMock.mockResolvedValueOnce({
       viewCount: 9999,

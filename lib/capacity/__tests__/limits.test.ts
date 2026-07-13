@@ -41,6 +41,11 @@ describe("limits — defaults", () => {
   it("resend default limit is 3000", () => {
     expect(providerLimit("resend")!.limit).toBe(3000);
   });
+
+  it("verifier round 1, item 6: tiktok-api23 default monthly limit is the CONFIRMED 200,000 (Pro plan, owner's 2026-07-12 pricing screenshot) — not the old 100,000 placeholder", () => {
+    expect(providerLimit("rapidapi:tiktok-api23")!.limit).toBe(200_000);
+    expect(providerLimit("rapidapi:tiktok-api23")!.limit).not.toBe(100_000);
+  });
 });
 
 describe("limits — env overrides", () => {

@@ -20,10 +20,12 @@
  *               `userInfo.stats.followerCount` (verified against the
  *               provider's docs at docs.tikfly.io, 2026-06-10). Same host
  *               the inspiration scraper already uses — no new RapidAPI
- *               host. The call passes the SAME looter2 daily budget gate
- *               (conservative shared spend guard: no scraper call from this
- *               module is unmetered or ungated) and meters to its own
- *               `rapidapi:tiktok-api23` capacity counter.
+ *               host. The call is gated by tiktok-api23's OWN daily budget
+ *               (`ensureTikTokApi23Budget` — fixed verifier round 1, item
+ *               4: it was previously mis-gated on the Instagram-scoped
+ *               looter2 budget, a different provider's counter entirely)
+ *               and meters to its own `rapidapi:tiktok-api23` capacity
+ *               counter.
  *   YOUTUBE   — skipped here: `statistics.subscriberCount` rides the
  *               existing channels.list call in lib/sync/youtube-sync.ts
  *               `syncYouTubeChannelStats` (zero extra quota), which runs on
@@ -44,10 +46,8 @@
 import axios, { isAxiosError } from "axios";
 import { prisma } from "@/lib/prisma";
 import { fetchLooter2Profile } from "@/lib/scrape/looter2";
-import {
-  ensureLooter2Budget,
-  type Looter2Tier,
-} from "@/lib/scrape/looter2-budget";
+import { type Looter2Tier } from "@/lib/scrape/looter2-budget";
+import { ensureTikTokApi23Budget } from "@/lib/scrape/tiktok-api23-budget";
 import {
   meterRapidApiRequest,
   captureRapidApiHeaders,
@@ -166,11 +166,18 @@ export async function fetchTikTokFollowerCount(
     return null;
   }
 
-  // Repo rule: every new scraper call goes through the existing looter2
-  // daily budget gate — this TikTok call shares that gate as a conservative
-  // global spend guard (it meters to its own tiktok-api23 counter below).
+  // verifier round 1, item 4 — this call metered to the tiktok-api23
+  // counter below but was previously GATED on the Instagram-scoped looter2
+  // budget (ensureLooter2Budget), which reads a completely different Redis
+  // counter (usage:rapidapi:looter2:*, not usage:rapidapi:tiktok-api23:*).
+  // That meant this TikTok call was effectively UNGATED against its own
+  // provider's real spend — it could keep firing past the tiktok-api23
+  // daily ceiling as long as the unrelated looter2 counter stayed under its
+  // own limit, and conversely could be wrongly blocked by IG scrape volume
+  // that has nothing to do with TikTok capacity. Gate on the matching
+  // provider's own budget instead.
   try {
-    await ensureLooter2Budget(tier);
+    await ensureTikTokApi23Budget(tier);
   } catch (err) {
     console.warn(
       `[follower-sync] TikTok profile fetch deferred by budget for @${handle}:`,
