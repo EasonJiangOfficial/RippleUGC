@@ -30,7 +30,10 @@ export function hasAsrKey(): boolean {
  * or a missing key. `transcribeFromUrl` collapses all of these to `null` for the
  * many callers that only want the text.
  *
- *  - `ok`               → a usable transcript.
+ *  - `ok`               → a usable transcript. `durationSec` carries Groq's
+ *                          reported audio length (seconds) when known, so the
+ *                          daily ASR budget can reconcile to real minutes;
+ *                          `null`/absent when Groq didn't report it.
  *  - `skipped`          → no key / no URL / non-http URL — no request was made.
  *  - `empty`            → the media WAS fetched but yielded no speech.
  *  - `media-unfetchable`→ the remote media URL could not be fetched (expired /
@@ -40,7 +43,7 @@ export function hasAsrKey(): boolean {
  *                          never a re-scrape.
  */
 export type TranscriptionOutcome =
-  | { status: "ok"; transcript: string }
+  | { status: "ok"; transcript: string; durationSec?: number | null }
   | { status: "skipped"; reason: string }
   | { status: "empty" }
   | { status: "media-unfetchable"; message: string }
@@ -86,13 +89,13 @@ export async function transcribeFromUrlWithOutcome(
   }
 
   try {
-    const transcript = await requestGroqTranscription(
+    const { text, durationSec } = await requestGroqTranscription(
       { url },
       { signal: AbortSignal.timeout(TRANSCRIBE_TIMEOUT_MS) },
     );
-    const trimmed = transcript.trim();
+    const trimmed = text.trim();
     return trimmed
-      ? { status: "ok", transcript: trimmed }
+      ? { status: "ok", transcript: trimmed, durationSec }
       : { status: "empty" };
   } catch (err) {
     // Missing key is pre-checked above; everything else (HTTP error, empty

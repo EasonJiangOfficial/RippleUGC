@@ -31,10 +31,32 @@ function mockFetch(impl: (url: string, init: RequestInit) => Response) {
 }
 
 describe("transcribeFromUrlWithOutcome", () => {
-  it("ok on a 200 with transcript text (trimmed)", async () => {
+  it("ok on a 200 with transcript text (trimmed); durationSec null when absent", async () => {
     mockFetch(() => new Response(JSON.stringify({ text: "  hello world  " }), { status: 200 }));
     const out = await transcribeFromUrlWithOutcome("https://cdn/clip.mp4");
-    expect(out).toEqual({ status: "ok", transcript: "hello world" });
+    expect(out).toEqual({ status: "ok", transcript: "hello world", durationSec: null });
+  });
+
+  it("ok surfaces Groq's top-level `duration` (verbose_json) as durationSec", async () => {
+    mockFetch(() =>
+      new Response(JSON.stringify({ text: "hi", duration: 42.5 }), { status: 200 }),
+    );
+    const out = await transcribeFromUrlWithOutcome("https://cdn/clip.mp4");
+    expect(out).toEqual({ status: "ok", transcript: "hi", durationSec: 42.5 });
+  });
+
+  it("ok coerces a non-numeric / negative `duration` to null (never books a bogus figure)", async () => {
+    mockFetch(() =>
+      new Response(JSON.stringify({ text: "hi", duration: "nope" }), { status: 200 }),
+    );
+    const bad = await transcribeFromUrlWithOutcome("https://cdn/clip.mp4");
+    expect(bad).toEqual({ status: "ok", transcript: "hi", durationSec: null });
+
+    mockFetch(() =>
+      new Response(JSON.stringify({ text: "hi", duration: -3 }), { status: 200 }),
+    );
+    const neg = await transcribeFromUrlWithOutcome("https://cdn/clip.mp4");
+    expect(neg).toEqual({ status: "ok", transcript: "hi", durationSec: null });
   });
 
   it("empty on a 200 whose transcript is whitespace only", async () => {

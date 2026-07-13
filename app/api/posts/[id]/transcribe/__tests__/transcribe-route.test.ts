@@ -7,10 +7,12 @@
  *   - idempotency: a stored transcript returns cached WITHOUT calling
  *     the ASR provider or consuming the rate limit; `force: true` re-runs;
  *   - guards: 429 on the per-user rate limit, 429 on the daily ASR budget
- *     (called with the video's durationSec), 503 when no ASR key,
- *     422 when the post has no uploaded video;
- *   - success: transcript persisted on the ScheduledPost and returned;
- *   - failure: transcription returning null → 502, nothing persisted.
+ *     (reserves the known durationSec, or a NOMINAL minute when unknown — never
+ *     0), 503 when no ASR key, 422 when the post has no uploaded video;
+ *   - success: transcript persisted on the ScheduledPost and returned, and the
+ *     budget reservation RECONCILED to Groq's real reported duration;
+ *   - failure: a non-"ok" transcription outcome → 502, nothing persisted, the
+ *     reservation RELEASED (not reconciled).
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { NextRequest } from "next/server";
@@ -20,9 +22,10 @@ const {
   prismaMock,
   createSignedDownloadUrlMock,
   hasAsrKeyMock,
-  transcribeFromUrlMock,
+  transcribeWithOutcomeMock,
   reserveDailyAsrBudgetMock,
   releaseMock,
+  reconcileMock,
   checkRateLimitMock,
 } = vi.hoisted(() => ({
   requireSessionMock: vi.fn(),
@@ -34,9 +37,10 @@ const {
   },
   createSignedDownloadUrlMock: vi.fn(),
   hasAsrKeyMock: vi.fn(),
-  transcribeFromUrlMock: vi.fn(),
+  transcribeWithOutcomeMock: vi.fn(),
   reserveDailyAsrBudgetMock: vi.fn(),
   releaseMock: vi.fn(),
+  reconcileMock: vi.fn(),
   checkRateLimitMock: vi.fn(),
 }));
 
@@ -47,10 +51,11 @@ vi.mock("@/lib/storage", () => ({
 }));
 vi.mock("@/lib/inspiration/transcribe", () => ({
   hasAsrKey: hasAsrKeyMock,
-  transcribeFromUrl: transcribeFromUrlMock,
+  transcribeFromUrlWithOutcome: transcribeWithOutcomeMock,
 }));
 vi.mock("@/lib/inspiration/asr-budget", () => ({
   reserveDailyAsrBudget: reserveDailyAsrBudgetMock,
+  NOMINAL_ASR_SEC: 60,
 }));
 vi.mock("@/lib/rate-limit", () => ({ checkRateLimit: checkRateLimitMock }));
 
@@ -125,9 +130,18 @@ beforeEach(() => {
     "https://bucket.s3.amazonaws.com/videos/u1/clip.mp4?X-Amz-Signature=sig",
   );
   hasAsrKeyMock.mockReturnValue(true);
-  transcribeFromUrlMock.mockResolvedValue("hello world transcript");
+  transcribeWithOutcomeMock.mockResolvedValue({
+    status: "ok",
+    transcript: "hello world transcript",
+    durationSec: 30,
+  });
   releaseMock.mockResolvedValue(undefined);
-  reserveDailyAsrBudgetMock.mockResolvedValue({ allowed: true, release: releaseMock });
+  reconcileMock.mockResolvedValue(undefined);
+  reserveDailyAsrBudgetMock.mockResolvedValue({
+    allowed: true,
+    release: releaseMock,
+    reconcile: reconcileMock,
+  });
   checkRateLimitMock.mockResolvedValue({
     allowed: true,
     remaining: 9,
@@ -157,7 +171,7 @@ describe("POST /api/posts/[id]/transcribe — authz", () => {
         where: expect.objectContaining({ id: POST_ID, userId: USER_ID }),
       }),
     );
-    expect(transcribeFromUrlMock).not.toHaveBeenCalled();
+    expect(transcribeWithOutcomeMock).not.toHaveBeenCalled();
   });
 
   it("returns 404 for an unknown id", async () => {
@@ -180,7 +194,7 @@ describe("POST /api/posts/[id]/transcribe — idempotency", () => {
       transcribedAt: "2026-06-01T10:00:00.000Z",
       cached: true,
     });
-    expect(transcribeFromUrlMock).not.toHaveBeenCalled();
+    expect(transcribeWithOutcomeMock).not.toHaveBeenCalled();
     expect(checkRateLimitMock).not.toHaveBeenCalled();
     expect(reserveDailyAsrBudgetMock).not.toHaveBeenCalled();
     expect(prismaMock.scheduledPost.update).not.toHaveBeenCalled();
@@ -191,7 +205,11 @@ describe("POST /api/posts/[id]/transcribe — idempotency", () => {
       transcript: "stale transcript",
       transcribedAt: new Date("2026-06-01T10:00:00Z"),
     });
-    transcribeFromUrlMock.mockResolvedValue("fresh transcript");
+    transcribeWithOutcomeMock.mockResolvedValue({
+      status: "ok",
+      transcript: "fresh transcript",
+      durationSec: 20,
+    });
     const res = await POST(makeReq({ force: true }), { params });
     expect(res.status).toBe(200);
     const json = await res.json();
@@ -217,7 +235,7 @@ describe("POST /api/posts/[id]/transcribe — guards", () => {
     seedPost({ video: null });
     const res = await POST(makeReq(), { params });
     expect(res.status).toBe(422);
-    expect(transcribeFromUrlMock).not.toHaveBeenCalled();
+    expect(transcribeWithOutcomeMock).not.toHaveBeenCalled();
   });
 
   it("returns 503 when no ASR key is configured", async () => {
@@ -225,7 +243,7 @@ describe("POST /api/posts/[id]/transcribe — guards", () => {
     hasAsrKeyMock.mockReturnValue(false);
     const res = await POST(makeReq(), { params });
     expect(res.status).toBe(503);
-    expect(transcribeFromUrlMock).not.toHaveBeenCalled();
+    expect(transcribeWithOutcomeMock).not.toHaveBeenCalled();
   });
 
   it("returns 429 when the per-user rate limit blocks", async () => {
@@ -239,23 +257,30 @@ describe("POST /api/posts/[id]/transcribe — guards", () => {
     expect(res.status).toBe(429);
     const json = await res.json();
     expect(json.retryAfterSec).toBe(600);
-    expect(transcribeFromUrlMock).not.toHaveBeenCalled();
+    expect(transcribeWithOutcomeMock).not.toHaveBeenCalled();
     expect(reserveDailyAsrBudgetMock).not.toHaveBeenCalled();
   });
 
-  it("returns 429 when the daily ASR budget blocks (passing the video's duration)", async () => {
+  it("returns 429 when the daily ASR budget blocks (passing the video's known duration)", async () => {
     seedPost();
-    reserveDailyAsrBudgetMock.mockResolvedValue({ allowed: false, release: releaseMock });
+    reserveDailyAsrBudgetMock.mockResolvedValue({
+      allowed: false,
+      release: releaseMock,
+      reconcile: reconcileMock,
+    });
     const res = await POST(makeReq(), { params });
     expect(res.status).toBe(429);
+    // A KNOWN duration (42s) is reserved up front, not the nominal.
     expect(reserveDailyAsrBudgetMock).toHaveBeenCalledWith(42);
-    expect(transcribeFromUrlMock).not.toHaveBeenCalled();
+    expect(transcribeWithOutcomeMock).not.toHaveBeenCalled();
   });
 
-  it("treats an unknown duration as 0 minutes for the budget guard", async () => {
+  it("reserves the NOMINAL minute (60s) when the duration is unknown — never 0 (the bug this fixes)", async () => {
     seedPost({ video: { storagePath: "videos/u1/clip.mp4", durationSec: null } });
     await POST(makeReq(), { params });
-    expect(reserveDailyAsrBudgetMock).toHaveBeenCalledWith(0);
+    // The old code reserved 0 here, so the cap could never trip. Now it books
+    // NOMINAL_ASR_SEC (60) up front, reconciled to Groq's real length after.
+    expect(reserveDailyAsrBudgetMock).toHaveBeenCalledWith(60);
   });
 });
 
@@ -273,7 +298,7 @@ describe("POST /api/posts/[id]/transcribe — transcription", () => {
     expect(createSignedDownloadUrlMock).toHaveBeenCalledWith(
       "videos/u1/clip.mp4",
     );
-    expect(transcribeFromUrlMock).toHaveBeenCalledWith(
+    expect(transcribeWithOutcomeMock).toHaveBeenCalledWith(
       "https://bucket.s3.amazonaws.com/videos/u1/clip.mp4?X-Amz-Signature=sig",
     );
     expect(prismaMock.scheduledPost.update).toHaveBeenCalledWith({
@@ -283,6 +308,24 @@ describe("POST /api/posts/[id]/transcribe — transcription", () => {
         transcribedAt: expect.any(Date),
       },
     });
+    // On success the reservation is RECONCILED to Groq's real reported length
+    // (30s here), and NOT released (audio WAS processed).
+    expect(reconcileMock).toHaveBeenCalledWith(30);
+    expect(releaseMock).not.toHaveBeenCalled();
+  });
+
+  it("reconciles to the RESERVED estimate when Groq reports no usable duration", async () => {
+    seedPost();
+    transcribeWithOutcomeMock.mockResolvedValue({
+      status: "ok",
+      transcript: "hello world transcript",
+      durationSec: null,
+    });
+    const res = await POST(makeReq(), { params });
+    expect(res.status).toBe(200);
+    // durationSec null → fall back to the reserved 42s known duration.
+    expect(reconcileMock).toHaveBeenCalledWith(42);
+    expect(releaseMock).not.toHaveBeenCalled();
   });
 
   it("a SIGNING failure (422) consumes no rate slot and no budget", async () => {
@@ -297,11 +340,16 @@ describe("POST /api/posts/[id]/transcribe — transcription", () => {
 
   it("a transcription failure RELEASES the budget reservation (rate slot stays spent)", async () => {
     seedPost();
-    transcribeFromUrlMock.mockResolvedValue(null);
+    transcribeWithOutcomeMock.mockResolvedValue({
+      status: "media-unfetchable",
+      message: "403 failed to retrieve media",
+    });
     const res = await POST(makeReq(), { params });
     expect(res.status).toBe(502);
     // The reserved minutes are refunded — nothing was transcribed…
     expect(releaseMock).toHaveBeenCalledTimes(1);
+    // …and definitely NOT reconciled (there is no real duration to book).
+    expect(reconcileMock).not.toHaveBeenCalled();
     // …but the rate slot deliberately stays consumed (throttles hammering a
     // failing service).
     expect(checkRateLimitMock).toHaveBeenCalledTimes(1);
@@ -309,7 +357,7 @@ describe("POST /api/posts/[id]/transcribe — transcription", () => {
 
   it("returns 502 and persists nothing when transcription yields no transcript", async () => {
     seedPost();
-    transcribeFromUrlMock.mockResolvedValue(null);
+    transcribeWithOutcomeMock.mockResolvedValue({ status: "empty" });
     const res = await POST(makeReq(), { params });
     expect(res.status).toBe(502);
     expect(prismaMock.scheduledPost.update).not.toHaveBeenCalled();
@@ -320,6 +368,6 @@ describe("POST /api/posts/[id]/transcribe — transcription", () => {
     createSignedDownloadUrlMock.mockRejectedValue(new Error("S3 down"));
     const res = await POST(makeReq(), { params });
     expect(res.status).toBe(422);
-    expect(transcribeFromUrlMock).not.toHaveBeenCalled();
+    expect(transcribeWithOutcomeMock).not.toHaveBeenCalled();
   });
 });

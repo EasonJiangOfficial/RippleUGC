@@ -92,7 +92,11 @@ vi.mock("@/lib/inspiration/openai", () => ({
   hasOpenAIKey: () => true,
 }));
 vi.mock("@/lib/inspiration/asr-budget", () => ({
-  assertWithinDailyAsrBudget: vi.fn(async () => true),
+  openAsrMeter: vi.fn(async () => ({
+    allowed: true,
+    onAsrDuration: () => {},
+    settle: async () => {},
+  })),
 }));
 vi.mock("@/lib/inspiration/enrich-error-classifier", () => ({
   classifyEnrichError: vi.fn(() => ({ terminal: false, reason: "" })),

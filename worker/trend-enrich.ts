@@ -17,6 +17,8 @@ import { Worker, Job } from "bullmq";
 import { prisma } from "@/lib/prisma";
 import { trendEnrichQueue, type TrendEnrichJobData } from "@/lib/queue";
 import { enrichTrendVideo } from "@/lib/inspiration/enrich";
+import { transcribeFromUrlWithOutcome } from "@/lib/inspiration/transcribe";
+import { openAsrMeter } from "@/lib/inspiration/asr-budget";
 import { hasOpenAIKey } from "@/lib/inspiration/openai";
 import { getWorkerConnection as getRedisConnection } from "@/lib/redis-connection";
 import {
@@ -31,6 +33,62 @@ const ENRICH_INTERVAL_MS =
   Number(process.env.TREND_ENRICH_INTERVAL_MS) || 15 * 60 * 1000;
 /** Default videos enriched per tick — small batches keep API spend bounded. */
 const DEFAULT_BATCH_SIZE = 20;
+
+/** Per-row result flags the batch loop accumulates into its counters. */
+interface TrendEnrichOneOutcome {
+  enriched: boolean;
+  hasTranscript: boolean;
+  hasEmbedding: boolean;
+}
+
+/**
+ * Enrich ONE TrendVideo with the shared daily-ASR budget metered around the
+ * transcription step. Exported so the metering lifecycle — reserve a nominal
+ * minute up front, gate transcription on `meter.allowed`, reconcile to Groq's
+ * real reported duration on success (or refund on skip/failure), and ALWAYS
+ * settle in a `finally` — can be driven directly by tests. The batch loop calls
+ * this once per claimed row.
+ */
+export async function enrichOneTrendVideo(video: {
+  id: string;
+}): Promise<TrendEnrichOneOutcome> {
+  // Reserve a NOMINAL ASR minute up front so an over-budget day blocks
+  // transcription before the Groq call; the meter reconciles it to Groq's
+  // real reported duration after a successful transcribe, or refunds it
+  // when nothing was transcribed (cached row / no media / skipped). This is
+  // the SAME shared daily ASR cap the popular-creator worker + the
+  // post-transcribe route draw on. Declared before the try so `finally`
+  // always settles it, even on a throw.
+  const meter = await openAsrMeter();
+  try {
+    const res = await enrichTrendVideo(video.id, {
+      skipTranscription: !meter.allowed,
+      transcribe: async (v) => {
+        const outcome = await transcribeFromUrlWithOutcome(v.mediaUrl);
+        if (outcome.status === "ok") {
+          meter.onAsrDuration(outcome.durationSec ?? null);
+          return outcome.transcript;
+        }
+        return null;
+      },
+    });
+    return {
+      enriched: res.enriched,
+      hasTranscript: res.hasTranscript,
+      hasEmbedding: res.hasEmbedding,
+    };
+  } catch (err) {
+    console.error(
+      `[trend-enrich] Failed to enrich ${video.id}:`,
+      err instanceof Error ? err.message : String(err),
+    );
+    return { enriched: false, hasTranscript: false, hasEmbedding: false };
+  } finally {
+    // Reconcile to real minutes (or refund). settle() is best-effort and
+    // swallows its own Redis errors, so it never breaks the batch.
+    await meter.settle();
+  }
+}
 
 const trendEnrichWorker = new Worker<TrendEnrichJobData>(
   "trend-enrich",
@@ -86,17 +144,10 @@ const trendEnrichWorker = new Worker<TrendEnrichJobData>(
     let withTranscript = 0;
     let withEmbedding = 0;
     for (const video of pending) {
-      try {
-        const res = await enrichTrendVideo(video.id);
-        if (res.enriched) enriched++;
-        if (res.hasTranscript) withTranscript++;
-        if (res.hasEmbedding) withEmbedding++;
-      } catch (err) {
-        console.error(
-          `[trend-enrich] Failed to enrich ${video.id}:`,
-          err instanceof Error ? err.message : String(err),
-        );
-      }
+      const outcome = await enrichOneTrendVideo(video);
+      if (outcome.enriched) enriched++;
+      if (outcome.hasTranscript) withTranscript++;
+      if (outcome.hasEmbedding) withEmbedding++;
     }
 
     console.log(

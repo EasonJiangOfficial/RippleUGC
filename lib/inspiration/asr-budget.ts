@@ -31,6 +31,16 @@ import { getPublisher } from "@/lib/redis-pubsub";
 const DEFAULT_DAILY_LIMIT_MINUTES = 500;
 
 /**
+ * The placeholder duration a caller RESERVES before an ASR call whose real
+ * length isn't known yet (60s ≈ one short-form clip). The caller reconciles
+ * the reservation to Groq's actual reported duration once the transcript
+ * returns. Booking a nominal-then-reconcile figure is what makes the daily cap
+ * actually accrue minutes — the previous callers booked 0 (unknown duration),
+ * so the cap could never trip.
+ */
+export const NOMINAL_ASR_SEC = 60;
+
+/**
  * Resolve the daily minutes cap: prefer `ASR_DAILY_MINUTES_LIMIT`; fall back
  * to the legacy `DEEPGRAM_DAILY_MINUTES_LIMIT` name (kept working so existing
  * deployments don't lose their cap on upgrade), then to the built-in default.
@@ -64,7 +74,7 @@ export function asrBudgetKey(now: Date = new Date()): string {
   return `inspiration:asr:minutes:${todayBucket(now)}`;
 }
 
-/** A budget reservation: `allowed` + a `release()` to refund it. */
+/** A budget reservation: `allowed` + `release()` / `reconcile()`. */
 export interface AsrBudgetReservation {
   allowed: boolean;
   /**
@@ -74,6 +84,18 @@ export interface AsrBudgetReservation {
    * already-rolled-back reservation is a safe no-op.
    */
   release: () => Promise<void>;
+  /**
+   * Update this reservation's booked minutes to the ACTUAL transcribed length
+   * once known (e.g. Groq's reported audio duration). Rewrites the ZSET
+   * member's score in place — `zadd` on an existing member is an update, not a
+   * duplicate — and preserves the key's audit TTL. The cap is deliberately
+   * SOFT: reconcile does NOT re-enforce the limit or roll back, so a day can
+   * overshoot by the real length of the trailing row that tipped it over.
+   * Best-effort: a Redis error is swallowed (worst case the day keeps the
+   * nominal estimate). No-op for a disabled / failed-open / rolled-back
+   * reservation.
+   */
+  reconcile: (actualSec: number) => Promise<void>;
 }
 
 /**
@@ -92,6 +114,7 @@ export async function reserveDailyAsrBudget(
   const noop: AsrBudgetReservation = {
     allowed: true,
     release: async () => {},
+    reconcile: async () => {},
   };
   const limit = dailyLimitMinutes();
   if (limit <= 0) return noop; // disabled
@@ -134,7 +157,11 @@ export async function reserveDailyAsrBudget(
       // Roll back this reservation so a smaller follow-up call (shorter
       // video) can still fit under the cap.
       await redis.zrem(key, member);
-      return { allowed: false, release: async () => {} };
+      return {
+        allowed: false,
+        release: async () => {},
+        reconcile: async () => {},
+      };
     }
     return {
       allowed: true,
@@ -143,6 +170,19 @@ export async function reserveDailyAsrBudget(
           await redis.zrem(key, member);
         } catch {
           // refund is best-effort — a lost refund only over-counts the day
+        }
+      },
+      reconcile: async (actualSec: number) => {
+        try {
+          // Rewrite THIS member's score to the real transcribed minutes.
+          // `zadd` on an existing member updates the score in place. Refresh
+          // the audit TTL so the reconciled figure outlives the same window
+          // the nominal reservation would have. SOFT cap: no re-check here.
+          const actualMinutes = actualSec > 0 ? actualSec / 60 : 0;
+          await redis.zadd(key, actualMinutes, member);
+          await redis.expire(key, 48 * 60 * 60);
+        } catch {
+          // best-effort — a lost reconcile only leaves the nominal estimate
         }
       },
     };
@@ -164,4 +204,59 @@ export async function assertWithinDailyAsrBudget(
 ): Promise<boolean> {
   const reservation = await reserveDailyAsrBudget(durationSec);
   return reservation.allowed;
+}
+
+/**
+ * A "meter" wrapping the reserve → reconcile / release lifecycle for one ASR
+ * call whose real duration isn't known up front (the worker path):
+ *
+ *   1. Reserve {@link NOMINAL_ASR_SEC} up front — booked BEFORE the Groq call
+ *      so an over-budget day blocks transcription before it starts.
+ *   2. `onAsrDuration(sec)` — the transcription step reports Groq's real
+ *      duration through this once it has a usable transcript (wire it into
+ *      `recoverAwareTranscribe`'s `onAsrDuration` dep, or call it directly).
+ *   3. `settle()` — reconcile the reservation to that real duration, or REFUND
+ *      it when no audio was processed (cached hit / skipped / failed, i.e.
+ *      `onAsrDuration` never fired). Idempotent; safe to call in a `finally`.
+ *
+ * `allowed` is false when the day is already over budget — the caller should
+ * skip transcription (and `settle()` is then a no-op, nothing was booked).
+ */
+export interface AsrMeter {
+  allowed: boolean;
+  onAsrDuration: (sec: number | null) => void;
+  settle: () => Promise<void>;
+}
+
+export async function openAsrMeter(): Promise<AsrMeter> {
+  const reservation = await reserveDailyAsrBudget(NOMINAL_ASR_SEC);
+  // `undefined` = onAsrDuration never fired → no audio processed → refund.
+  // `number | null` = fired (null means Groq reported no usable duration).
+  let capturedSec: number | null | undefined;
+  let settled = false;
+
+  return {
+    allowed: reservation.allowed,
+    onAsrDuration: (sec) => {
+      capturedSec = sec;
+    },
+    settle: async () => {
+      if (settled) return;
+      settled = true;
+      if (!reservation.allowed) return; // nothing booked (or rolled back)
+      if (capturedSec === undefined) {
+        // ASR never produced a transcript — refund the nominal hold.
+        await reservation.release();
+        return;
+      }
+      // Reconcile to Groq's real reported length; a missing (null) or
+      // non-positive value keeps the nominal reservation (honest "we
+      // transcribed something of unknown length").
+      const actualSec =
+        typeof capturedSec === "number" && capturedSec > 0
+          ? capturedSec
+          : NOMINAL_ASR_SEC;
+      await reservation.reconcile(actualSec);
+    },
+  };
 }

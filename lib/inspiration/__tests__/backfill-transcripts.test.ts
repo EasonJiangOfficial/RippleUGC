@@ -689,6 +689,92 @@ describe("runTranscriptBackfill — Finding 2: refunds reserved minutes for non-
   });
 });
 
+describe("runTranscriptBackfill — task #63: reconciles the reservation to Groq's real reported duration", () => {
+  it("reconciles a transcribed row to Groq's duration and refunds a non-consuming row", async () => {
+    // Per-row reservation handles captured so we can assert each independently.
+    const reconciles: Array<ReturnType<typeof vi.fn>> = [];
+    const releases: Array<ReturnType<typeof vi.fn>> = [];
+    const reserveAsrMinutes = vi.fn(async () => {
+      const reconcile = vi.fn(async () => {});
+      const release = vi.fn(async () => {});
+      reconciles.push(reconcile);
+      releases.push(release);
+      return { allowed: true, release, reconcile };
+    });
+
+    // Row a1 transcribes on the STORED url and Groq reports 90s of audio; row b2
+    // hits a rate-limit — no transcript, no ASR consumed.
+    const transcribe = vi.fn(
+      async (url?: string | null): Promise<TranscriptionOutcome> =>
+        url?.includes("a1")
+          ? { status: "ok", transcript: "T-real", durationSec: 90 }
+          : { status: "error", message: "429 rate limit" },
+    );
+
+    const summary = await runTranscriptBackfill({
+      loadBatch: stubLoad([brow("a1"), brow("b2")]),
+      countBacklog: async () => 2,
+      recoveryDeps: recoverAllDeps({ transcribe }),
+      checkAsrBudget: OK_BUDGET,
+      reserveAsrMinutes,
+      asrMinutesPerRow: 2,
+      sleep: NO_SLEEP,
+      logger: SILENT,
+    });
+
+    expect(summary.scanned).toBe(2);
+    expect(reserveAsrMinutes).toHaveBeenCalledTimes(2);
+    // Row a1 stored URL transcribed directly (no re-scrape).
+    expect(summary.storedUrlWorked).toBe(1);
+
+    // Row a1 consumed real ASR → reconciled to Groq's 90s (NOT the flat 2-min
+    // estimate, NOT 0), and NOT released.
+    expect(reconciles[0]).toHaveBeenCalledTimes(1);
+    expect(reconciles[0]).toHaveBeenCalledWith(90);
+    expect(releases[0]).not.toHaveBeenCalled();
+
+    // Row b2 consumed nothing → released, NEVER reconciled.
+    expect(releases[1]).toHaveBeenCalledTimes(1);
+    expect(reconciles[1]).not.toHaveBeenCalled();
+  });
+
+  it("keeps the conservative estimate (no reconcile) for a consuming row Groq reported no duration for", async () => {
+    const reconcile = vi.fn(async () => {});
+    const release = vi.fn(async () => {});
+    const reserveAsrMinutes = vi.fn(async () => ({
+      allowed: true,
+      release,
+      reconcile,
+    }));
+
+    // Transcribes, but the outcome carries NO durationSec (Groq omitted it).
+    const transcribe = vi.fn(
+      async (): Promise<TranscriptionOutcome> => ({
+        status: "ok",
+        transcript: "T-no-duration",
+      }),
+    );
+
+    const summary = await runTranscriptBackfill({
+      loadBatch: stubLoad([brow("n1")]),
+      countBacklog: async () => 1,
+      recoveryDeps: recoverAllDeps({ transcribe }),
+      checkAsrBudget: OK_BUDGET,
+      reserveAsrMinutes,
+      asrMinutesPerRow: 2,
+      sleep: NO_SLEEP,
+      logger: SILENT,
+    });
+
+    expect(summary.storedUrlWorked).toBe(1);
+    // Consumed ASR, but no reported duration → keep the estimate: neither
+    // reconciled nor released, and the run tally stays at the estimate.
+    expect(reconcile).not.toHaveBeenCalled();
+    expect(release).not.toHaveBeenCalled();
+    expect(summary.estimatedAsrMinutes).toBe(2);
+  });
+});
+
 describe("runTranscriptBackfill — dead-branch fix: dead-letter is DEFERRED to post-settle", () => {
   /** Stored URL 403s → re-scrape throws a CONFIRMED-permanent 404 → `dead`. */
   function deadDeps(
