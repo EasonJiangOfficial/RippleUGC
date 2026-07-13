@@ -22,6 +22,7 @@ import { shouldScheduleWarmupAtCreation } from "@/lib/posts/warmup-gate";
 import { scheduleVaWarmupRemindersForUltraPost } from "@/lib/va/warmup-reminder";
 import { postNeedsApproval } from "@/lib/approval/gate";
 import { notifyApprovalRequest } from "@/lib/messaging";
+import { isOrgRootBrandCampaign } from "@/lib/campaigns/creator-scope";
 
 const createSchema = z.object({
   videoId: z.string().min(1),
@@ -198,6 +199,7 @@ export async function POST(req: NextRequest) {
   // SCHEDULED).
   let postCampaign: {
     id: string;
+    userId: string;
     brandId: string | null;
     name: string;
     requireApproval: boolean;
@@ -209,6 +211,9 @@ export async function POST(req: NextRequest) {
       where: { id: campaignId, userId: userId!, archivedAt: null },
       select: {
         id: true,
+        // userId is loaded so the org-root guard below can compare it to
+        // brandId (dual-account F1). Not exposed on the wire.
+        userId: true,
         brandId: true,
         name: true,
         requireApproval: true,
@@ -216,7 +221,14 @@ export async function POST(req: NextRequest) {
         brand: { select: { orgType: true } },
       },
     });
-    if (!postCampaign) {
+    // Dual-account F1: an `isCreatorEnabled` brand owner's session userId IS the
+    // brand id, so the `userId` match above ALSO matches the org's ROOT program
+    // campaign (userId === brandId). A creator post must NEVER be scheduled into
+    // it — once published it would mint a pay-cycle entry with creatorId ===
+    // brandId (the org paying its own owner). Reject with the SAME 404 the
+    // not-found/archived branch returns, so the org-root row is indistinguishable
+    // from a non-existent one (no enumeration signal).
+    if (!postCampaign || isOrgRootBrandCampaign(postCampaign)) {
       return NextResponse.json(
         { error: "Campaign not found or is archived" },
         { status: 404 },
