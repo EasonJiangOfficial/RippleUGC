@@ -13,9 +13,19 @@
  * 15-min cadence is the right compromise: tight enough to detect a dead
  * worker within one cycle, loose enough that the cron + Redis read load is
  * negligible.
+ *
+ * Auto-resolve on recovery — mirrors the D3 pattern in
+ * `lib/ultra/late-rollover.ts`'s `fireBacklogAlerts`: query the currently-OPEN
+ * heartbeat-missed alerts (scoped to this check's own source+code, so it can
+ * NEVER touch a billing/other-type alert), then close any whose service has
+ * since written a FRESH heartbeat. `resolveAlert` only flips rows that are
+ * still open via an `updateMany` status predicate (no read-then-write race),
+ * so repeat ticks / concurrent replicas observing the same recovery are
+ * no-ops rather than double-resolves or throws.
  */
+import { prisma } from "@/lib/prisma";
 import { readAllHeartbeats } from "@/lib/worker-heartbeat";
-import { recordAlert } from "./record";
+import { recordAlert, resolveAlert } from "./record";
 import { ALERT_CODES, ALERT_SOURCES } from "./registry";
 
 export interface StaleHeartbeatReport {
@@ -24,6 +34,8 @@ export interface StaleHeartbeatReport {
   staleServices: string[];
   /** Stale services skipped because their feature is intentionally OFF. */
   skippedDisabled: string[];
+  /** Services whose open heartbeat-missed alert was auto-resolved this tick. */
+  recoveredServices: string[];
 }
 
 /**
@@ -74,8 +86,10 @@ async function disabledServiceNames(): Promise<Set<string>> {
  * `recordAlert` is fingerprint-deduped, so re-running this check every 15
  * min while a service is down increments occurrenceCount on a single row
  * rather than creating new rows. When the service recovers (lastRunAt
- * refreshes), the next tick will NOT fire an alert; admin must manually
- * resolve the row in the UI.
+ * refreshes), the auto-resolve pass below closes the row on the next tick —
+ * no human action required. A later genuine outage reopens as a fresh
+ * incident (recordAlert's ON CONFLICT clears resolvedAt + bumps
+ * reopenCount), so it is never confused with the stale, already-closed one.
  */
 export async function checkHeartbeatStaleness(): Promise<StaleHeartbeatReport> {
   const all = await readAllHeartbeats();
@@ -112,10 +126,62 @@ export async function checkHeartbeatStaleness(): Promise<StaleHeartbeatReport> {
     });
   }
 
+  const recoveredServices = await autoResolveRecoveredHeartbeats(all);
+
   return {
     scanned: Object.keys(all.services).length,
     staleCount: stale.length,
     staleServices: stale.map(([name]) => name),
     skippedDisabled,
+    recoveredServices,
   };
+}
+
+/**
+ * Close any OPEN `WORKER_STALLED` heartbeat alert whose service has since
+ * written a FRESH (non-stale) heartbeat.
+ *
+ * Scoped strictly to this check's own (source, code) — the `findMany` below
+ * can never see a billing/other-type alert row, so this function is
+ * structurally incapable of touching anything but heartbeat-class alerts.
+ *
+ * A service that has disappeared from the heartbeat hash entirely (e.g. the
+ * 48h Redis TTL expired while still down) is NOT "recovered" — only a
+ * service present in `all.services` with `stale: false` counts, so a
+ * genuinely-dead worker's alert stays open.
+ */
+async function autoResolveRecoveredHeartbeats(
+  all: Awaited<ReturnType<typeof readAllHeartbeats>>,
+): Promise<string[]> {
+  const openAlerts = await prisma.systemAlert.findMany({
+    where: {
+      source: ALERT_SOURCES.INTERNAL_ALERTS,
+      code: ALERT_CODES.WORKER_STALLED,
+      resolvedAt: null,
+    },
+    select: { entityId: true },
+  });
+  if (openAlerts.length === 0) return [];
+
+  const healthyServiceNames = new Set(
+    Object.entries(all.services)
+      .filter(([, s]) => !s.stale)
+      .map(([name]) => name),
+  );
+
+  const recovered: string[] = [];
+  for (const alert of openAlerts) {
+    const serviceName = alert.entityId;
+    if (!serviceName) continue;
+    if (!healthyServiceNames.has(serviceName)) continue;
+    const resolvedCount = await resolveAlert({
+      source: ALERT_SOURCES.INTERNAL_ALERTS,
+      code: ALERT_CODES.WORKER_STALLED,
+      entityType: "ServiceHeartbeat",
+      entityId: serviceName,
+      resolvedBy: "auto/heartbeat-recovery",
+    });
+    if (resolvedCount > 0) recovered.push(serviceName);
+  }
+  return recovered;
 }

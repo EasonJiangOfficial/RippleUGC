@@ -3000,6 +3000,11 @@ if (roles.has("housekeeping")) cron.schedule("*/15 * * * *", () => {
           `[cron] Heartbeat-staleness: ${report.staleCount}/${report.scanned} stale (${report.staleServices.join(", ")})`,
         );
       }
+      if (report.recoveredServices.length > 0) {
+        console.log(
+          `[cron] Heartbeat-staleness: auto-resolved ${report.recoveredServices.length} recovered alert(s) (${report.recoveredServices.join(", ")})`,
+        );
+      }
     } catch (err) {
       console.error("[cron] Heartbeat-staleness check error:", err);
       // Do NOT recordAlert here — if the alerts pipeline is the thing
