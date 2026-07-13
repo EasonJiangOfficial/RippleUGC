@@ -10,6 +10,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { requireCommunityLeader } from "@/lib/community/auth";
+import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
 
 // z.coerce.date() coerces null → the 1970 epoch; map null/"" → undefined so a
 // null dueDate is rejected rather than silently moving the deadline to 1970.
@@ -24,7 +25,7 @@ const patchSchema = z
   })
   .refine((d) => Object.keys(d).length > 0, { message: "No fields to update" });
 
-export async function PATCH(
+async function patchHandler(
   req: NextRequest,
   { params }: { params: Promise<{ id: string; todoId: string }> },
 ) {
@@ -81,7 +82,12 @@ export async function PATCH(
   return NextResponse.json({ ok: true });
 }
 
-export async function DELETE(
+export const PATCH = withJsonErrorBoundary(
+  "community/creators/[id]/todos/[todoId] PATCH",
+  patchHandler,
+);
+
+async function deleteHandler(
   _req: NextRequest,
   { params }: { params: Promise<{ id: string; todoId: string }> },
 ) {
@@ -97,3 +103,8 @@ export async function DELETE(
   }
   return NextResponse.json({ ok: true });
 }
+
+export const DELETE = withJsonErrorBoundary(
+  "community/creators/[id]/todos/[todoId] DELETE",
+  deleteHandler,
+);

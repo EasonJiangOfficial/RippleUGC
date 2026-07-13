@@ -11,6 +11,7 @@ import {
   invalidateReferralSettingsCache,
 } from "@/lib/referral/settings";
 import type { ReferralProgramSettingsDto } from "@/lib/referral/types";
+import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
 
 const stripeIdSchema = z.string().max(255).nullish();
 const rewardCentsSchema = z.number().int().min(0).max(100_000);
@@ -49,7 +50,7 @@ export async function GET(_req: NextRequest) {
   return NextResponse.json(toDto(settings));
 }
 
-export async function PATCH(req: NextRequest) {
+async function patchHandler(req: NextRequest) {
   const { error } = await requireAdmin();
   if (error) return error;
 
@@ -73,3 +74,5 @@ export async function PATCH(req: NextRequest) {
 
   return NextResponse.json(toDto(updated));
 }
+
+export const PATCH = withJsonErrorBoundary("admin/referrals/settings PATCH", patchHandler);

@@ -295,13 +295,18 @@ describe("PATCH /api/admin — never-ULTRA users are untouched", () => {
 });
 
 describe("PATCH /api/admin — transactional invariant", () => {
-  it("a throwing backfill rolls the plan write back (user stays ULTRA)", async () => {
+  it("a throwing backfill rolls the plan write back (user stays ULTRA) and surfaces as a 500 JSON body, not a bodyless crash", async () => {
     h.store.folders = [legacyUltraFolder()];
     h.store.failFolderUpdate = true;
 
-    await expect(
-      PATCH(patchReq({ userId: "u-1", plan: "PRO" })),
-    ).rejects.toThrow();
+    // Before the tranche-1 JSON error boundary sweep, this throw escaped the
+    // route uncaught (the promise rejected) — the exact "Unexpected end of
+    // JSON input" bug class: a client's blind res.json() would explode on
+    // the resulting bodyless response. withJsonErrorBoundary now catches it
+    // and returns a real 500 envelope instead.
+    const res = await PATCH(patchReq({ userId: "u-1", plan: "PRO" }));
+    expect(res.status).toBe(500);
+    await expect(res.json()).resolves.toEqual({ error: "Internal server error" });
 
     // Rolled back: plan unchanged, folder unremediated.
     expect(h.store.user.plan).toBe("ULTRA");

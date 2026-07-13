@@ -9,13 +9,14 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { requireOrgLeader } from "@/lib/community/auth";
 import { setRoadmapWeekTitle } from "@/lib/community/roadmap";
+import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
 
 const schema = z.object({
   weekNumber: z.number().int().min(1).max(1040),
   title: z.string().max(120).nullable(),
 });
 
-export async function PUT(req: NextRequest) {
+async function putHandler(req: NextRequest) {
   const { orgId, error } = await requireOrgLeader();
   if (error) return error;
 
@@ -30,3 +31,5 @@ export async function PUT(req: NextRequest) {
   await setRoadmapWeekTitle(orgId!, parsed.data.weekNumber, parsed.data.title);
   return NextResponse.json({ ok: true });
 }
+
+export const PUT = withJsonErrorBoundary("community/roadmap/weeks PUT", putHandler);

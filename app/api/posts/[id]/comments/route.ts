@@ -4,6 +4,7 @@ import { requireSession } from "@/lib/session";
 import { resolveActingUserId } from "@/lib/community";
 import { prisma } from "@/lib/prisma";
 import { createNotification } from "@/lib/notification-service";
+import { withJsonErrorBoundary, parseJsonBody } from "@/lib/api/json-boundary";
 
 const commentSchema = z.object({
   body: z.string().min(1).max(2000),
@@ -47,7 +48,7 @@ export async function GET(
   return NextResponse.json(comments);
 }
 
-export async function POST(
+async function postHandler(
   req: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
@@ -56,7 +57,7 @@ export async function POST(
 
   const { id } = await params;
 
-  const body = await req.json();
+  const body = await parseJsonBody(req);
   const parsed = commentSchema.safeParse(body);
   if (!parsed.success) {
     return NextResponse.json(
@@ -124,6 +125,8 @@ export async function POST(
 
   return NextResponse.json(comment, { status: 201 });
 }
+
+export const POST = withJsonErrorBoundary("posts/[id]/comments POST", postHandler);
 
 async function checkBrandAccess(
   userId: string,

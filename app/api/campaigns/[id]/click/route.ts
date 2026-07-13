@@ -7,6 +7,7 @@ import {
   isSponsoredCampaignCard,
   recordSponsoredCampaignClick,
 } from "@/lib/campaigns/sponsored-click";
+import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
 
 async function loadCampaign(id: string) {
   return prisma.campaign.findUnique({
@@ -20,7 +21,7 @@ async function loadCampaign(id: string) {
   });
 }
 
-export async function POST(
+async function postHandler(
   _req: NextRequest,
   { params }: { params: Promise<{ id: string }> },
 ) {
@@ -43,6 +44,8 @@ export async function POST(
   const stats = await getSponsoredClickStats(id, userId!);
   return NextResponse.json(stats);
 }
+
+export const POST = withJsonErrorBoundary("campaigns/[id]/click POST", postHandler);
 
 export async function GET(
   _req: NextRequest,

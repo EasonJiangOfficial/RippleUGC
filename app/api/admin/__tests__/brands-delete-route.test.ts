@@ -106,7 +106,7 @@ beforeEach(() => {
 
 describe("DELETE /api/admin/brands — happy path", () => {
   it("deletes a brand with no pay ledger and returns { ok: true }", async () => {
-    const res = await DELETE(makeDeleteReq(BRAND_ID));
+    const res = await DELETE(makeDeleteReq(BRAND_ID), undefined);
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({ ok: true });
 
@@ -142,7 +142,7 @@ describe("DELETE /api/admin/brands — brand with dependencies (FK RESTRICT)", (
       return { id: BRAND_ID };
     });
 
-    const res = await DELETE(makeDeleteReq(BRAND_ID));
+    const res = await DELETE(makeDeleteReq(BRAND_ID), undefined);
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({ ok: true });
 
@@ -159,14 +159,14 @@ describe("DELETE /api/admin/brands — brand with dependencies (FK RESTRICT)", (
   });
 
   it("runs the whole deletion inside a single transaction", async () => {
-    await DELETE(makeDeleteReq(BRAND_ID));
+    await DELETE(makeDeleteReq(BRAND_ID), undefined);
     expect(transactionMock).toHaveBeenCalledTimes(1);
   });
 });
 
 describe("DELETE /api/admin/brands — money safety", () => {
   it("scopes ledger deletes to brandId only (never the creator's own pay rows)", async () => {
-    await DELETE(makeDeleteReq(BRAND_ID));
+    await DELETE(makeDeleteReq(BRAND_ID), undefined);
 
     // Exact-match the where clause: a creatorId filter would (wrongly) delete a
     // creator's payment history. It must be brandId-only.
@@ -184,7 +184,7 @@ describe("DELETE /api/admin/brands — in-flight payout guard (money-safety)", (
   it("refuses (409) when a creator payout is actively PROCESSING and deletes NOTHING", async () => {
     payoutTransferCountMock.mockResolvedValue(1);
 
-    const res = await DELETE(makeDeleteReq(BRAND_ID));
+    const res = await DELETE(makeDeleteReq(BRAND_ID), undefined);
     expect(res.status).toBe(409);
     expect(String((await res.json()).error)).toMatch(/in-flight/i);
 
@@ -201,7 +201,7 @@ describe("DELETE /api/admin/brands — in-flight payout guard (money-safety)", (
   it("refuses (409) when brand funding is PAYMENT_PROCESSING / FUNDS_AVAILABLE", async () => {
     payCycleFundingCountMock.mockResolvedValue(1);
 
-    const res = await DELETE(makeDeleteReq(BRAND_ID));
+    const res = await DELETE(makeDeleteReq(BRAND_ID), undefined);
     expect(res.status).toBe(409);
     expect(cancelStripeSubscriptionMock).not.toHaveBeenCalled();
     expect(userDeleteMock).not.toHaveBeenCalled();
@@ -214,7 +214,7 @@ describe("DELETE /api/admin/brands — in-flight payout guard (money-safety)", (
   });
 
   it("proceeds to delete when nothing is in-flight (both counts 0)", async () => {
-    const res = await DELETE(makeDeleteReq(BRAND_ID));
+    const res = await DELETE(makeDeleteReq(BRAND_ID), undefined);
     expect(res.status).toBe(200);
     expect(userDeleteMock).toHaveBeenCalledWith({ where: { id: BRAND_ID } });
   });
@@ -223,7 +223,7 @@ describe("DELETE /api/admin/brands — in-flight payout guard (money-safety)", (
 describe("DELETE /api/admin/brands — guards", () => {
   it("returns 404 for an unknown brand and deletes nothing", async () => {
     findUniqueMock.mockResolvedValueOnce(null);
-    const res = await DELETE(makeDeleteReq("does-not-exist"));
+    const res = await DELETE(makeDeleteReq("does-not-exist"), undefined);
     expect(res.status).toBe(404);
 
     expect(cancelStripeSubscriptionMock).not.toHaveBeenCalled();
@@ -235,7 +235,7 @@ describe("DELETE /api/admin/brands — guards", () => {
 
   it("returns 404 when the id belongs to a non-brand user (a creator) and deletes nothing", async () => {
     findUniqueMock.mockResolvedValueOnce({ id: "creator-9", role: "CREATOR" });
-    const res = await DELETE(makeDeleteReq("creator-9"));
+    const res = await DELETE(makeDeleteReq("creator-9"), undefined);
     expect(res.status).toBe(404);
 
     expect(transactionMock).not.toHaveBeenCalled();
@@ -244,7 +244,7 @@ describe("DELETE /api/admin/brands — guards", () => {
   });
 
   it("returns 400 when no id is provided and deletes nothing", async () => {
-    const res = await DELETE(makeDeleteReq());
+    const res = await DELETE(makeDeleteReq(), undefined);
     expect(res.status).toBe(400);
 
     expect(findUniqueMock).not.toHaveBeenCalled();
@@ -258,7 +258,7 @@ describe("DELETE /api/admin/brands — guards", () => {
     });
     requireAdminMock.mockResolvedValueOnce({ userId: null, error: forbidden });
 
-    const res = await DELETE(makeDeleteReq(BRAND_ID));
+    const res = await DELETE(makeDeleteReq(BRAND_ID), undefined);
     expect(res.status).toBe(403);
 
     expect(findUniqueMock).not.toHaveBeenCalled();

@@ -27,6 +27,7 @@ import { removeCreatorFromOrg } from "@/lib/remove-creator";
 import { buildPlatformVideos } from "@/lib/community/dashboard/content";
 import { buildProfileUrlMap } from "@/lib/account-profile-url";
 import type { DashboardPlatform } from "@/lib/community/dashboard-types";
+import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
 
 interface ViewsOverTimeEntry {
   date: string; // YYYY-MM-DD
@@ -361,7 +362,7 @@ export async function GET(
  * the creator's User/Video/PlatformPost data. Reversible by re-inviting.
  * Idempotent + concurrent-double-remove safe (deleteMany-based).
  */
-export async function DELETE(
+async function deleteHandler(
   _req: NextRequest,
   { params }: { params: Promise<{ id: string }> },
 ) {
@@ -411,3 +412,5 @@ export async function DELETE(
     detachedAccounts: result.detachedAccounts,
   });
 }
+
+export const DELETE = withJsonErrorBoundary("brand/creators/[id] DELETE", deleteHandler);

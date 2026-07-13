@@ -8,6 +8,7 @@ import { prisma } from "@/lib/prisma";
 import { assignTagToTarget } from "@/lib/refresh/targets";
 import { assignTagTargetSchema } from "@/lib/refresh/tag-schemas";
 import { resolveTargetIdForPublicCreator } from "@/lib/refresh/tag-queries";
+import { withJsonErrorBoundary, parseJsonBody } from "@/lib/api/json-boundary";
 
 type Params = { params: Promise<{ id: string }> };
 
@@ -21,7 +22,7 @@ async function resolveTargetId(
   return null;
 }
 
-export async function POST(req: NextRequest, { params }: Params) {
+async function postHandler(req: NextRequest, { params }: Params) {
   const { actingUserId: userId, error } = await resolveActingUserId();
   if (error) return error;
 
@@ -34,7 +35,7 @@ export async function POST(req: NextRequest, { params }: Params) {
     return NextResponse.json({ error: "Tag not found" }, { status: 404 });
   }
 
-  const body = await req.json();
+  const body = await parseJsonBody(req);
   const parsed = assignTagTargetSchema.safeParse(body);
   if (!parsed.success) {
     return NextResponse.json(
@@ -60,7 +61,9 @@ export async function POST(req: NextRequest, { params }: Params) {
   return NextResponse.json({ ok: true }, { status: 201 });
 }
 
-export async function DELETE(req: NextRequest, { params }: Params) {
+export const POST = withJsonErrorBoundary("refresh/tags/[id]/targets POST", postHandler);
+
+async function deleteHandler(req: NextRequest, { params }: Params) {
   const { actingUserId: userId, error } = await resolveActingUserId();
   if (error) return error;
 
@@ -93,3 +96,5 @@ export async function DELETE(req: NextRequest, { params }: Params) {
 
   return NextResponse.json({ ok: true });
 }
+
+export const DELETE = withJsonErrorBoundary("refresh/tags/[id]/targets DELETE", deleteHandler);

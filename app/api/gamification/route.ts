@@ -6,6 +6,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { requireSession } from "@/lib/session";
 import { getGamificationData } from "@/lib/gamification";
 import { prisma } from "@/lib/prisma";
+import { withJsonErrorBoundary, parseJsonBody } from "@/lib/api/json-boundary";
 
 export async function GET(_req: NextRequest) {
   const { userId, error } = await requireSession();
@@ -19,11 +20,11 @@ export async function GET(_req: NextRequest) {
   return NextResponse.json(data);
 }
 
-export async function POST(req: NextRequest) {
+async function postHandler(req: NextRequest) {
   const { userId, error } = await requireSession();
   if (error) return error;
 
-  const body = await req.json();
+  const body = await parseJsonBody<{ soundEnabled?: unknown }>(req);
 
   // Toggle sound
   if (typeof body.soundEnabled === "boolean") {
@@ -36,3 +37,5 @@ export async function POST(req: NextRequest) {
 
   return NextResponse.json({ error: "Invalid request" }, { status: 400 });
 }
+
+export const POST = withJsonErrorBoundary("gamification POST", postHandler);

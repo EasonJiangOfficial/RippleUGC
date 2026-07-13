@@ -23,6 +23,7 @@ import { Button } from "@/components/ui/Button";
 import { Spinner } from "@/components/ui/Spinner";
 import { UserCog, UserPlus, Trash2, ChevronDown } from "lucide-react";
 import { ShareableInviteLink } from "@/components/team/ShareableInviteLink";
+import { safeJson } from "@/lib/safe-json";
 
 interface LeaderEntry {
   id: string;
@@ -72,11 +73,12 @@ export function CommunityLeadersCard() {
     try {
       const res = await fetch("/api/community/team");
       if (res.ok) {
-        const data: {
+        const data = await safeJson<{
           team: LeaderEntry[];
           viewerRole: string;
           viewerMembershipRole?: string;
-        } = await res.json();
+        }>(res);
+        if (data === null) return;
         setTeam(data.team);
         setViewerRole(data.viewerRole);
         setViewerMembershipRole(data.viewerMembershipRole ?? null);

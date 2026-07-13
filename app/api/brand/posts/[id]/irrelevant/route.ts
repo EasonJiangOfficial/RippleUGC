@@ -42,6 +42,7 @@ import { COMMUNITY_ORG_TYPE } from "@/lib/community/constants";
 import { IRRELEVANT_BY_BRAND } from "@/lib/marked-irrelevant";
 import { guardBrandPost } from "../../_guard";
 import { updateGroupUnderLock } from "../../_group-lock";
+import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
 
 type Params = { params: Promise<{ id: string }> };
 
@@ -108,7 +109,7 @@ async function resolveBrandPost(
 // shared with the /override sibling so the race-safety pattern is written
 // exactly once.
 
-export async function POST(_req: NextRequest, { params }: Params) {
+async function postHandler(_req: NextRequest, { params }: Params) {
   const { id: postId } = await params;
   const resolved = await resolveBrandPost(postId);
   if (!resolved.ok) return resolved.response;
@@ -137,7 +138,9 @@ export async function POST(_req: NextRequest, { params }: Params) {
   });
 }
 
-export async function DELETE(_req: NextRequest, { params }: Params) {
+export const POST = withJsonErrorBoundary("brand/posts/[id]/irrelevant POST", postHandler);
+
+async function deleteHandler(_req: NextRequest, { params }: Params) {
   const { id: postId } = await params;
   const resolved = await resolveBrandPost(postId);
   if (!resolved.ok) return resolved.response;
@@ -160,3 +163,5 @@ export async function DELETE(_req: NextRequest, { params }: Params) {
     updatedRows: result.count,
   });
 }
+
+export const DELETE = withJsonErrorBoundary("brand/posts/[id]/irrelevant DELETE", deleteHandler);

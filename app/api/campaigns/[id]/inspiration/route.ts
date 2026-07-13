@@ -18,6 +18,7 @@ import {
   getCampaignInspirationSourceByLinkId,
   listCampaignInspirationSources,
 } from "@/lib/refresh/inspiration-read";
+import { withJsonErrorBoundary, parseJsonBody } from "@/lib/api/json-boundary";
 
 const addSourceSchema = z.object({
   username: z
@@ -49,7 +50,7 @@ export async function GET(_req: NextRequest, { params }: Params) {
   return NextResponse.json({ sources: mapped });
 }
 
-export async function POST(req: NextRequest, { params }: Params) {
+async function postHandler(req: NextRequest, { params }: Params) {
   // Pro feature — gate on EFFECTIVE plan (effectivePlan returns FREE for a
   // lapsed/undecided trial, so this no longer leaks to expired-trial MAX rows).
   const { userId, error } = await requireProUser();
@@ -83,7 +84,7 @@ export async function POST(req: NextRequest, { params }: Params) {
   // many competitor accounts as it needs. The 20/hour rate-limit above still
   // guards against a runaway loop forcing unbounded on-demand scrapes.
 
-  const body = await req.json();
+  const body = await parseJsonBody(req);
   const parsed = addSourceSchema.safeParse(body);
   if (!parsed.success) {
     return NextResponse.json(
@@ -162,3 +163,5 @@ export async function POST(req: NextRequest, { params }: Params) {
   console.log(`[Inspiration POST] Added ${platform} @${username} to campaign ${id} (shared creator ${creator.id})`);
   return NextResponse.json({ source: mapped }, { status: 201 });
 }
+
+export const POST = withJsonErrorBoundary("campaigns/[id]/inspiration POST", postHandler);

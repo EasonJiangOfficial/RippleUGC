@@ -7,10 +7,11 @@ import { prisma } from "@/lib/prisma";
 import { refreshPublicCreator } from "@/lib/scrape/refresh-public-creator";
 import { isSameUtcDay } from "@/lib/date-utc";
 import { getCampaignInspirationSourceByLinkId } from "@/lib/refresh/inspiration-read";
+import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
 
 type Params = { params: Promise<{ id: string; sourceId: string }> };
 
-export async function POST(_req: NextRequest, { params }: Params) {
+async function postHandler(_req: NextRequest, { params }: Params) {
   const { userId, error } = await requireProUser();
   if (error) return error;
 
@@ -78,3 +79,5 @@ export async function POST(_req: NextRequest, { params }: Params) {
   const updated = await getCampaignInspirationSourceByLinkId(sourceId, id);
   return NextResponse.json({ source: updated });
 }
+
+export const POST = withJsonErrorBoundary("campaigns/[id]/inspiration/[sourceId]/scrape POST", postHandler);

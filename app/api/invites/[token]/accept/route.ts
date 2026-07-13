@@ -10,8 +10,9 @@ import { prisma } from "@/lib/prisma";
 import { canCreateCampaign } from "@/lib/plan";
 import { autoAddBrandCreatorsAsInspirationSources } from "@/lib/brand-inspiration";
 import { createNotification } from "@/lib/notification-service";
+import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
 
-export async function POST(
+async function postHandler(
   _req: NextRequest,
   ctx: { params: Promise<{ token: string }> },
 ) {
@@ -236,3 +237,5 @@ export async function POST(
     },
   });
 }
+
+export const POST = withJsonErrorBoundary("invites/[token]/accept POST", postHandler);

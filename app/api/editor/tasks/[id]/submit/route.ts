@@ -16,10 +16,11 @@
 import { NextResponse } from "next/server";
 import { requireEditor } from "@/lib/editor/auth";
 import { submitEditTask } from "@/lib/editor/pool";
+import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
 
 type Params = { params: Promise<{ id: string }> };
 
-export async function POST(_req: Request, { params }: Params) {
+async function postHandler(_req: Request, { params }: Params) {
   const { userId, brandId, error } = await requireEditor();
   if (error) return error;
 
@@ -30,3 +31,5 @@ export async function POST(_req: Request, { params }: Params) {
   }
   return NextResponse.json({ ok: true });
 }
+
+export const POST = withJsonErrorBoundary("editor/tasks/[id]/submit POST", postHandler);

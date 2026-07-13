@@ -13,6 +13,7 @@ import {
   getPortfolioSettings,
   invalidatePortfolioSettingsCache,
 } from "@/lib/portfolio/settings";
+import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
 
 /** Serialize the Decimal money column for JSON transport. */
 function serialize(s: Awaited<ReturnType<typeof getPortfolioSettings>>) {
@@ -44,7 +45,7 @@ export async function GET() {
   return NextResponse.json(serialize(settings));
 }
 
-export async function PATCH(req: NextRequest) {
+async function patchHandler(req: NextRequest) {
   const { error } = await requireAdmin();
   if (error) return error;
 
@@ -66,3 +67,5 @@ export async function PATCH(req: NextRequest) {
 
   return NextResponse.json(serialize(updated));
 }
+
+export const PATCH = withJsonErrorBoundary("admin/portfolio-builder/settings PATCH", patchHandler);

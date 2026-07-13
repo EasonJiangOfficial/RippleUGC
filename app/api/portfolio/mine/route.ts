@@ -18,6 +18,7 @@ import { requireSession } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
 import { createMagicLink } from "@/lib/portfolio/magic-link";
 import { appUrl } from "@/lib/email/app-url";
+import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
 
 const MINE_SELECT = {
   id: true,
@@ -90,7 +91,7 @@ export async function GET() {
   });
 }
 
-export async function POST() {
+async function postHandler() {
   const me = await sessionEmail();
   if (!me) return NextResponse.json({ error: "Sign in to manage your portfolio." }, { status: 401 });
 
@@ -109,3 +110,5 @@ export async function POST() {
     statusUrl: `${base}/portfolio-maker/status?token=${t}`,
   });
 }
+
+export const POST = withJsonErrorBoundary("portfolio/mine POST", postHandler);

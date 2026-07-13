@@ -12,6 +12,7 @@ import { requireNonEmptyString } from "@/lib/guards";
 import { toNumOrNull } from "@/lib/money";
 import { resolveDisplayImage } from "@/lib/resolve-image";
 import { isSponsoredCampaignCard } from "@/lib/campaigns/sponsored-click";
+import { withJsonErrorBoundary, parseJsonBody } from "@/lib/api/json-boundary";
 
 const createSchema = z.object({
   name: z.string().min(1).max(80),
@@ -103,11 +104,11 @@ export async function GET(req: NextRequest) {
   return NextResponse.json(serialized);
 }
 
-export async function POST(req: NextRequest) {
+async function postHandler(req: NextRequest) {
   const { userId, error } = await requireSession();
   if (error) return error;
 
-  const body = await req.json();
+  const body = await parseJsonBody(req);
   const parsed = createSchema.safeParse(body);
   if (!parsed.success) {
     return NextResponse.json(
@@ -166,3 +167,5 @@ export async function POST(req: NextRequest) {
     { status: 201 },
   );
 }
+
+export const POST = withJsonErrorBoundary("campaigns POST", postHandler);

@@ -24,6 +24,7 @@ import { isSameUtcDay } from "@/lib/date-utc";
 import { claimDailyRefresh, flooredRemaining } from "@/lib/refresh-cap";
 import { syncBrandRoster } from "@/lib/brand-roster-sync";
 import { getCommunityMemberIds } from "../dashboard/aggregate";
+import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
 
 // A community refresh fans out across every member account (token refresh +
 // post/view sync + follower sync per account) — give the function room.
@@ -49,7 +50,7 @@ async function getStatus(
   return { isAdmin, maxRefreshes, usedToday };
 }
 
-export async function POST(_req: NextRequest) {
+async function postHandler(_req: NextRequest) {
   const leader = await requireCommunityLeader();
   if (leader.error) return leader.error;
   const communityId = leader.communityId;
@@ -145,6 +146,8 @@ export async function POST(_req: NextRequest) {
     syncErrors,
   });
 }
+
+export const POST = withJsonErrorBoundary("community/refresh POST", postHandler);
 
 export async function GET(_req: NextRequest) {
   const leader = await requireCommunityLeader();

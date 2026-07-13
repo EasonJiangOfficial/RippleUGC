@@ -214,7 +214,13 @@ beforeEach(() => {
   latestPostsProps.current = null;
   vi.stubGlobal(
     "fetch",
-    vi.fn().mockResolvedValue({ ok: true, json: async () => payload() }),
+    vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => payload(),
+      // safeJson (lib/safe-json.ts) reads the body via `.text()` first, not
+      // `.json()` — a real Response supports both, so the mock must too.
+      text: async () => JSON.stringify(payload()),
+    }),
   );
 });
 afterEach(() => {
@@ -309,9 +315,17 @@ describe("CommunityDashboardPage — leaderboard view-as (the ONLY entry point)"
     const fetchMock = vi.fn(async (url: RequestInfo | URL, init?: RequestInit) => {
       if (String(url).includes("/api/community/impersonate/")) {
         expect(init?.method).toBe("POST");
-        return { ok: true, json: async () => ({ redirect: "/dashboard" }) };
+        return {
+          ok: true,
+          json: async () => ({ redirect: "/dashboard" }),
+          text: async () => JSON.stringify({ redirect: "/dashboard" }),
+        };
       }
-      return { ok: true, json: async () => payload() };
+      return {
+        ok: true,
+        json: async () => payload(),
+        text: async () => JSON.stringify(payload()),
+      };
     });
     vi.stubGlobal("fetch", fetchMock);
 

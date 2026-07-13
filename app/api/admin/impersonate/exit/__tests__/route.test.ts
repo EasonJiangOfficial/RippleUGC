@@ -11,6 +11,7 @@
  *  - No cookie present → still ok:true (idempotent exit).
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
+import { NextRequest } from "next/server";
 
 const mockGetServerSession = vi.hoisted(() => vi.fn());
 const mockEnd = vi.hoisted(() => vi.fn());
@@ -27,6 +28,12 @@ import { POST } from "@/app/api/admin/impersonate/exit/route";
 
 const ADMIN = "admin-1";
 
+// postHandler ignores req/ctx entirely (this route takes neither), but the
+// withJsonErrorBoundary wrapper's TYPE always requires (req, ctx) — pass a
+// throwaway request so call sites still type-check.
+const callRoute = () =>
+  POST(new NextRequest("http://localhost/api/admin/impersonate/exit"), undefined);
+
 beforeEach(() => {
   vi.clearAllMocks();
 });
@@ -34,7 +41,7 @@ beforeEach(() => {
 describe("POST /api/admin/impersonate/exit", () => {
   it("401s anonymous callers", async () => {
     mockGetServerSession.mockResolvedValue(null);
-    const res = await POST();
+    const res = await callRoute();
     expect(res.status).toBe(401);
     expect(mockEnd).not.toHaveBeenCalled();
   });
@@ -53,7 +60,7 @@ describe("POST /api/admin/impersonate/exit", () => {
       },
     });
 
-    const res = await POST();
+    const res = await callRoute();
     expect(res.status).toBe(200);
     const body = await res.json();
     expect(body).toEqual({ ok: true, home: "/admin" });
@@ -70,7 +77,7 @@ describe("POST /api/admin/impersonate/exit", () => {
     mockGetServerSession.mockResolvedValue({ user: { id: ADMIN } });
     mockEnd.mockResolvedValue(null);
 
-    const res = await POST();
+    const res = await callRoute();
     expect(res.status).toBe(200);
     const body = await res.json();
     expect(body.ok).toBe(true);

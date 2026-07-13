@@ -28,8 +28,9 @@
 import { NextResponse } from "next/server";
 import { cookies } from "next/headers";
 import { IMPERSONATION_COOKIE } from "@/lib/community/cookie";
+import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
 
-export async function POST() {
+async function postHandler() {
   const store = await cookies();
 
   // Overwrite the impersonation cookie with an expired one. maxAge 0 tells the
@@ -46,3 +47,5 @@ export async function POST() {
 
   return NextResponse.json({ ok: true });
 }
+
+export const POST = withJsonErrorBoundary("auth/clear-impersonation POST", postHandler);
