@@ -81,10 +81,32 @@ describe("recoverFreshMediaUrl — classification", () => {
     expect(res).toEqual({ status: "dead", reason: RECOVERY_REASON.NO_MEDIA });
   });
 
-  it("dead when the scrape returns null AND a key is configured (post gone)", async () => {
+  it("transient (NOT dead) when the scrape returns an ambiguous null even WITH a key (R5)", async () => {
+    // The scrape layer collapses a genuinely-deleted post AND a transient
+    // 429/5xx/timeout to the SAME null, so an ambiguous null must NEVER
+    // dead-letter a possibly-recoverable row — it is transient, retried later.
     const d = deps({ scrapeInstagramPost: vi.fn().mockResolvedValue(null) });
     const res = await recoverFreshMediaUrl(row(), d);
-    expect(res).toEqual({ status: "dead", reason: RECOVERY_REASON.DEAD });
+    expect(res.status).toBe("transient");
+    expect(res.status).not.toBe("dead");
+  });
+
+  it("dead ONLY on a CONFIRMED-permanent condition (ambiguous null → transient, permanent throw → dead)", async () => {
+    // Ambiguous null → transient (recoverable).
+    const nullRes = await recoverFreshMediaUrl(
+      row(),
+      deps({ scrapeInstagramPost: vi.fn().mockResolvedValue(null) }),
+    );
+    expect(nullRes.status).toBe("transient");
+    // A POSITIVELY-detected permanent error (404 / not-found) → dead.
+    const permRes = await recoverFreshMediaUrl(
+      row(),
+      deps({
+        scrapeInstagramPost: vi.fn().mockRejectedValue(new Error("404 not found")),
+        isPermanentScrapeError: () => true,
+      }),
+    );
+    expect(permRes).toEqual({ status: "dead", reason: RECOVERY_REASON.DEAD });
   });
 
   it("transient (NOT dead) when the scrape returns null but NO key is configured", async () => {
@@ -199,15 +221,31 @@ describe("recoverAndRetryTranscript — full orchestration", () => {
     expect(d.persistMediaUrl).toHaveBeenCalledWith("row-1", "https://fresh/v.mp4");
   });
 
-  it("dead: post gone → marked unEnrichable, no persistMediaUrl", async () => {
+  it("dead: post CONFIRMED gone (permanent 404 throw) → marked unEnrichable, no persistMediaUrl", async () => {
     const d = deps({
-      scrapeInstagramPost: vi.fn().mockResolvedValue(null),
+      scrapeInstagramPost: vi.fn().mockRejectedValue(new Error("404 not found")),
+      isPermanentScrapeError: () => true,
       transcribe: vi.fn(),
     });
     const res = await recoverAndRetryTranscript(row(), d);
 
     expect(res.decision).toBe("dead");
     expect(d.markUnEnrichable).toHaveBeenCalledWith("row-1", RECOVERY_REASON.DEAD);
+    expect(d.persistMediaUrl).not.toHaveBeenCalled();
+    expect(d.transcribe).not.toHaveBeenCalled();
+  });
+
+  it("scrape-transient (NOT dead): an ambiguous null scrape leaves the row recoverable (R5)", async () => {
+    const d = deps({
+      scrapeInstagramPost: vi.fn().mockResolvedValue(null),
+      transcribe: vi.fn(),
+    });
+    const res = await recoverAndRetryTranscript(row(), d);
+
+    // The whole point of R5: a null scrape must NOT dead-letter the row.
+    expect(res.decision).toBe("scrape-transient");
+    expect(res.markedUnEnrichable).toBe(false);
+    expect(d.markUnEnrichable).not.toHaveBeenCalled();
     expect(d.persistMediaUrl).not.toHaveBeenCalled();
     expect(d.transcribe).not.toHaveBeenCalled();
   });
@@ -289,10 +327,39 @@ describe("recoverAwareTranscribe — the enrichVideo override", () => {
     expect(transcribe).toHaveBeenCalledTimes(1);
   });
 
-  it("does NOT re-scrape on an empty (no-speech) transcript", async () => {
+  it("terminal no-speech (R6): empty on a still-valid stored URL → marked unEnrichable, no re-scrape", async () => {
     const scrape = vi.fn();
     const transcribe = vi.fn().mockResolvedValue({ status: "empty" } as TranscriptionOutcome);
-    const d = deps({ scrapeInstagramPost: scrape, transcribe });
+    const onDecision = vi.fn();
+    const d = deps({ scrapeInstagramPost: scrape, transcribe, onDecision });
+
+    const out = await recoverAwareTranscribe(
+      { id: "row-1", mediaUrl: "https://stored/v.mp4", platform: "INSTAGRAM", postUrl: row().postUrl, platformVideoId: "x" },
+      d,
+    );
+    expect(out).toBeNull();
+    // No re-scrape — only a stale / unfetchable URL is ever re-scraped.
+    expect(scrape).not.toHaveBeenCalled();
+    // …but the row is dead-lettered (distinct reason) so the backfill won't
+    // re-transcribe a no-speech clip on every drain.
+    expect(d.markUnEnrichable).toHaveBeenCalledWith("row-1", RECOVERY_REASON.NO_SPEECH_STORED);
+    // A decision is emitted exactly once so the backfill can tally it.
+    expect(onDecision).toHaveBeenCalledTimes(1);
+    expect(onDecision.mock.calls[0][0]).toMatchObject({
+      decision: "stored-no-speech",
+      markedUnEnrichable: true,
+      transcript: null,
+      mediaUrl: null,
+    });
+  });
+
+  it("does NOT re-scrape and does NOT dead-letter on a transient stored-URL error", async () => {
+    const scrape = vi.fn();
+    const markUnEnrichable = vi.fn(async () => {});
+    const transcribe = vi
+      .fn()
+      .mockResolvedValue({ status: "error", message: "429" } as TranscriptionOutcome);
+    const d = deps({ scrapeInstagramPost: scrape, transcribe, markUnEnrichable });
 
     const out = await recoverAwareTranscribe(
       { id: "row-1", mediaUrl: "https://stored/v.mp4", platform: "INSTAGRAM", postUrl: row().postUrl, platformVideoId: "x" },
@@ -300,5 +367,7 @@ describe("recoverAwareTranscribe — the enrichVideo override", () => {
     );
     expect(out).toBeNull();
     expect(scrape).not.toHaveBeenCalled();
+    // A transient ASR error must leave the row retryable — no dead-letter.
+    expect(markUnEnrichable).not.toHaveBeenCalled();
   });
 });

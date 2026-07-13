@@ -29,6 +29,13 @@
  *   --batch-size N     Rows per batch (default 25).
  *   --batch-delay MS   Delay between batches in ms (default 60000).
  *   --platform P       INSTAGRAM (default) | TIKTOK. Only IG is recoverable.
+ *   --asr-minutes-per-row N
+ *                      Conservative ASR-minute estimate reserved against the
+ *                      shared daily budget per row (default 2 — stopgap until a
+ *                      real per-clip duration exists; task #63). 0 disables it.
+ *   --max-asr-minutes N
+ *                      Hard cap on total ESTIMATED ASR minutes for THIS run; the
+ *                      drain stops (resumable) once the next row would exceed it.
  *
  * Resumable: safe to stop (Ctrl-C) and re-run — completed / dead-lettered rows
  * are skipped. Output: a single SUMMARY JSON line + a human-readable copy.
@@ -47,6 +54,8 @@ interface CliArgs {
   batchSize?: number;
   batchDelayMs?: number;
   platform?: BackfillPlatform;
+  asrMinutesPerRow?: number;
+  maxAsrMinutes?: number;
 }
 
 function parsePositiveInt(raw: string | undefined, flag: string): number {
@@ -88,11 +97,16 @@ function parseArgs(argv: string[]): CliArgs {
         throw new Error(`--platform expects INSTAGRAM or TIKTOK, got ${p}`);
       }
       args.platform = p;
+    } else if (a === "--asr-minutes-per-row") {
+      args.asrMinutesPerRow = parsePositiveInt(argv[++i], "--asr-minutes-per-row");
+    } else if (a === "--max-asr-minutes") {
+      args.maxAsrMinutes = parsePositiveInt(argv[++i], "--max-asr-minutes");
     } else if (a === "--help" || a === "-h") {
       process.stdout.write(
         "Usage: backfill-transcripts.ts [--canary [N]] [--dry-run] " +
           "[--limit N] [--batch-size N] [--batch-delay MS] " +
-          "[--platform INSTAGRAM|TIKTOK]\n",
+          "[--platform INSTAGRAM|TIKTOK] [--asr-minutes-per-row N] " +
+          "[--max-asr-minutes N]\n",
       );
       process.exit(0);
     } else {
@@ -116,6 +130,12 @@ async function main(): Promise<void> {
       ? { batchDelayMs: args.batchDelayMs }
       : {}),
     ...(args.platform !== undefined ? { platform: args.platform } : {}),
+    ...(args.asrMinutesPerRow !== undefined
+      ? { asrMinutesPerRow: args.asrMinutesPerRow }
+      : {}),
+    ...(args.maxAsrMinutes !== undefined
+      ? { maxAsrMinutes: args.maxAsrMinutes }
+      : {}),
   });
 
   process.stdout.write(`SUMMARY ${JSON.stringify(summary)}\n`);
@@ -125,7 +145,9 @@ async function main(): Promise<void> {
       `storedUrlWorked=${summary.storedUrlWorked} ` +
       `freshUrlObtained=${summary.freshUrlObtained} dead=${summary.dead} ` +
       `stillUnfetchable=${summary.stillUnfetchable} transient=${summary.transient} ` +
-      `unsupported=${summary.unsupported} markedUnEnrichable=${summary.markedUnEnrichable} ` +
+      `unsupported=${summary.unsupported} storedNoSpeech=${summary.storedNoSpeech} ` +
+      `markedUnEnrichable=${summary.markedUnEnrichable} ` +
+      `estimatedAsrMinutes=${summary.estimatedAsrMinutes} ` +
       `recoveryRatePct=${summary.recoveryRatePct} deadRatePct=${summary.deadRatePct} ` +
       `backlogTotal=${summary.backlogTotal} ` +
       `expectedScrapeCallsForFullBacklog=${summary.expectedScrapeCallsForFullBacklog} ` +

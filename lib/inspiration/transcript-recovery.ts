@@ -22,9 +22,22 @@
  * plus ONE ASR retry per row per pass; the loop never re-tries beyond that.
  *
  * Recovery ceiling (honest): a post that has been DELETED / made private is
- * unrecoverable — the single-post scrape returns nothing and the row is marked
- * `unEnrichable` so it is never re-attempted. Recovery is only possible while
- * the underlying IG post still exists.
+ * unrecoverable. It is dead-lettered (`unEnrichable`) ONLY when the scrape
+ * POSITIVELY proves permanence — a thrown 404 / not-found / private error, or a
+ * post that resolves but exposes no video URL. A bare `null` from the scrape is
+ * treated as TRANSIENT (see {@link recoverFreshMediaUrl}), because the scrape
+ * layer cannot tell a deleted post from a provider 429 / 5xx / timeout.
+ *
+ * Residual (stopgap, data-integrity R5): a genuinely-deleted post whose scrape
+ * ONLY ever returns null (no throw, no not-found envelope surfaced) is
+ * re-scraped on every future drain instead of being dead-lettered. This is a
+ * bounded, budget-gated re-scrape cost accepted DELIBERATELY over the previous
+ * behaviour, which permanently dropped fully-recoverable rows on a transient
+ * blip (silent data loss). The residual disappears once the scrape layer
+ * surfaces a permanent-vs-transient signal (looter2's `status:false` not-found
+ * envelope) to {@link recoverFreshMediaUrl}; that is deferred as more invasive
+ * (it must not change the null contract of `fetchInstagramPostViaRapidApi`'s
+ * other callers).
  *
  * All I/O seams (scraper, transcriber, DB writers) are injectable so the unit
  * suite runs with zero network / DB traffic.
@@ -41,6 +54,12 @@ import {
   transcribeFromUrlWithOutcome,
   type TranscriptionOutcome,
 } from "@/lib/inspiration/transcribe";
+
+// Re-export so callers that already depend on the recovery module's public
+// surface (RecoverAndRetryDeps.transcribe returns Promise<TranscriptionOutcome>)
+// can import the type from here — the transcript backfill + its tests do. Without
+// this the type is used but not exported (TS2459) — a pre-existing gap.
+export type { TranscriptionOutcome } from "@/lib/inspiration/transcribe";
 
 /** The minimum a row must expose for the single-post re-scrape. */
 export interface RecoveryRow {
@@ -62,6 +81,8 @@ export const RECOVERY_REASON = {
   STILL_UNFETCHABLE: "media-unfetchable-after-rescrape",
   /** Fresh URL obtained + transcribed, but the clip has no speech. */
   NO_SPEECH: "no-speech-after-rescrape",
+  /** Stored URL fetched fine but the clip has no speech (no re-scrape). (R6) */
+  NO_SPEECH_STORED: "no-speech-stored-url",
 } as const;
 
 interface Logger {
@@ -95,9 +116,11 @@ export interface RecoverMediaUrlDeps {
   /** Permanent-vs-transient scrape-error classifier. Default = backfill's. */
   isPermanentScrapeError?: (err: unknown) => boolean;
   /**
-   * Whether the scrape provider key is configured — gates the null→dead
-   * classification (a missing key must never dead-letter a recoverable row).
-   * Default reads `process.env.RAPIDAPI_KEY`.
+   * Whether the scrape provider key is configured. Default reads
+   * `process.env.RAPIDAPI_KEY`. Since R5 a null scrape is TRANSIENT regardless
+   * of the key (an ambiguous null never dead-letters), so this now only refines
+   * the transient `reason` (no-rapidapi-key vs ambiguous-null-scrape) for ops
+   * triage — it no longer gates a dead verdict.
    */
   hasRapidApiKey?: () => boolean;
   logger?: Logger;
@@ -114,12 +137,24 @@ const defaultScrapeInstagramPost = async (
  * Re-resolve a video's CURRENT media URL via a single-post scrape and classify
  * the result. Never throws — a scrape throw is caught and classified.
  *
- * `dead` on a `null` result is guarded by {@link RecoverMediaUrlDeps.hasRapidApiKey}
- * so a missing provider key degrades to `transient` instead of dead-lettering.
- * A looter2 429 / network blip ALSO surfaces as `null` from the single-post
- * helper, so a `dead` verdict here is a best-effort "post appears gone" — the
- * canary/throttling + bulk-tier budget gate keep that risk bounded (see module
- * doc + backfill-transcripts.ts).
+ * CONSERVATIVE dead-lettering (data-integrity, R5): a row is classified `dead`
+ * (→ the caller flips `unEnrichable`, dropping it from BOTH the worker and the
+ * backfill FOREVER) ONLY on a POSITIVELY-detected permanent condition:
+ *   - a thrown scrape error classified permanent by {@link isPermanentScrapeError}
+ *     (404 / not-found / private), or
+ *   - a scrape that positively FOUND the post but exposed no video CDN URL
+ *     (`result.mediaUrl === null` → {@link RECOVERY_REASON.NO_MEDIA}, e.g. an
+ *     image / carousel post).
+ *
+ * A bare `null` from the single-post helper is AMBIGUOUS — the scrape layer
+ * (`fetchLooter2Post`) collapses a genuine not-found envelope AND every
+ * transient failure (429 / 5xx / network / timeout / empty payload / missing
+ * key) to the SAME null, never surfacing which — so it is classified
+ * `transient` (row left recoverable, retried on a later pass), NEVER `dead`.
+ * This trades a bounded re-scrape cost (a genuinely-deleted post that only ever
+ * returns null is re-scraped on future drains instead of dead-lettered) for the
+ * elimination of silent, permanent data loss on a transient provider hiccup.
+ * See the module doc for the residual + the (deferred) way to remove it.
  */
 export async function recoverFreshMediaUrl(
   row: RecoveryRow,
@@ -161,17 +196,21 @@ export async function recoverFreshMediaUrl(
   }
 
   if (!result) {
-    if (!hasKey()) {
-      return { status: "transient", reason: "no-rapidapi-key" };
-    }
-    // Post could not be resolved — deleted / private / provider error envelope.
-    return { status: "dead", reason: RECOVERY_REASON.DEAD };
+    // R5 (data-integrity): an ambiguous null is TRANSIENT, never dead. The
+    // scrape helper returns the same null for a deleted post AND for a
+    // provider 429 / 5xx / network timeout / empty payload / missing key, so
+    // dead-lettering here would permanently drop a fully-recoverable row on a
+    // transient blip. Leave it recoverable (transcript null, unEnrichable
+    // false) so a later pass retries it. `hasKey()` only refines the reason.
+    const reason = hasKey() ? "ambiguous-null-scrape" : "no-rapidapi-key";
+    return { status: "transient", reason };
   }
 
   if (result.mediaUrl) {
     return { status: "refreshed", mediaUrl: result.mediaUrl };
   }
-  // Post exists but exposes no video CDN URL (image / carousel).
+  // Post positively FOUND but exposes no video CDN URL (image / carousel) — a
+  // positively-detected permanent condition, so this DOES dead-letter.
   return { status: "dead", reason: RECOVERY_REASON.NO_MEDIA };
 }
 
@@ -184,7 +223,8 @@ export type RecoveryDecision =
   | "retry-transient" // fresh URL, retry hit a transient ASR error → left for next pass
   | "dead" // post gone / no media → unEnrichable
   | "unsupported" // platform not single-post-recoverable → left as-is
-  | "scrape-transient"; // scrape hit a transient error → left for next pass
+  | "scrape-transient" // scrape hit a transient error → left for next pass
+  | "stored-no-speech"; // stored URL fetched fine but has no speech → unEnrichable (R6)
 
 export interface RecoveryResult {
   decision: RecoveryDecision;
@@ -367,8 +407,20 @@ export interface RecoverAwareVideo {
  * Drop-in replacement for the transcription step inside `enrichVideo`: try the
  * stored URL first, and ONLY on a media-fetch failure (expired/blocked CDN URL)
  * re-scrape the current URL and retry ASR once. A non-media-fetch failure
- * (rate-limit, quota, timeout, no-speech, missing key) returns `null` WITHOUT a
- * re-scrape — exactly the "don't re-scrape on other errors" contract.
+ * (rate-limit, quota, timeout, missing key) returns `null` WITHOUT a re-scrape
+ * — exactly the "don't re-scrape on other errors" contract.
+ *
+ * TERMINAL no-speech (R6): if the stored URL fetches fine but the clip has NO
+ * speech (`status:"empty"`), the row is flipped `unEnrichable` with reason
+ * {@link RECOVERY_REASON.NO_SPEECH} and `null` returned — WITHOUT re-scraping. A
+ * no-speech clip yields no transcript no matter how often it is retried, so this
+ * stops the transcript backfill (which selects `transcript IS NULL` +
+ * `unEnrichable=false`, ignoring `enrichedAt`) from re-transcribing it on every
+ * drain. In the worker this is a redundant-but-harmless extra write — the worker
+ * already excludes the row via `enrichedAt IS NULL` once `enrichVideo` stamps it
+ * — and it is consumer-safe: the only reader of `unEnrichable` outside the
+ * enrichment selectors (`lib/ultra/script-drop.ts`) ALSO requires
+ * `transcript:{not:null}`, so a transcript-null row is never surfaced anyway.
  *
  * Wire it into `enrichVideo` via `options.transcribe`; callers that don't wire
  * it keep the plain `transcribeFromUrl` behaviour unchanged.
@@ -381,8 +433,28 @@ export async function recoverAwareTranscribe(
 
   const first = await transcribe(video.mediaUrl);
   if (first.status === "ok") return first.transcript;
+
+  if (first.status === "empty") {
+    // Stored URL fetched fine, clip has no speech — terminal. Dead-letter it so
+    // it is not re-transcribed on every backfill drain. No re-scrape.
+    const markUnEnrichable = deps.markUnEnrichable ?? defaultMarkUnEnrichable;
+    const logger = deps.logger ?? CONSOLE_LOGGER;
+    await markUnEnrichable(video.id, RECOVERY_REASON.NO_SPEECH_STORED);
+    logger.log(
+      `[transcript-recovery] ${video.id}: stored URL has no speech — marked unEnrichable (terminal)`,
+    );
+    deps.onDecision?.({
+      decision: "stored-no-speech",
+      transcript: null,
+      mediaUrl: null,
+      reason: RECOVERY_REASON.NO_SPEECH_STORED,
+      markedUnEnrichable: true,
+    });
+    return null;
+  }
+
   if (first.status !== "media-unfetchable") {
-    // empty / error / skipped → no re-scrape (only a stale URL is re-scraped).
+    // error / skipped → no re-scrape (only a stale URL is re-scraped).
     return null;
   }
 

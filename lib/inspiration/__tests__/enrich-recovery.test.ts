@@ -134,9 +134,11 @@ describe("enrichVideo + recovery (real detector chain)", () => {
     expect(vi.mocked(globalThis.fetch)).toHaveBeenCalledTimes(2);
   });
 
-  it("re-scrape returns a DEAD post → row marked unEnrichable, no transcript", async () => {
+  it("re-scrape CONFIRMS the post is gone (permanent 404 throw) → row marked unEnrichable, no transcript", async () => {
     mockGroqSequence([new Response("failed to retrieve media", { status: 403 })]);
-    vi.mocked(fetchInstagramPostViaRapidApi).mockResolvedValue(null); // post gone
+    // A positively-permanent scrape failure (real isPermanentScrapeError sees
+    // "404"/"not found") is the ONLY thing that dead-letters through the real chain.
+    vi.mocked(fetchInstagramPostViaRapidApi).mockRejectedValue(new Error("404 not found"));
 
     const p = persist();
     const res = await enrichVideo(video({ id: "dead-1" }), p, {
@@ -152,6 +154,31 @@ describe("enrichVideo + recovery (real detector chain)", () => {
       }),
     );
     // Only ONE ASR call (stored URL) — no retry against a dead post.
+    expect(vi.mocked(globalThis.fetch)).toHaveBeenCalledTimes(1);
+  });
+
+  it("re-scrape returns an AMBIGUOUS null → row left recoverable, NOT dead-lettered (R5)", async () => {
+    mockGroqSequence([new Response("failed to retrieve media", { status: 403 })]);
+    // A bare null is indistinguishable from a transient 429/5xx/timeout, so the
+    // row must NOT be dead-lettered — it stays retryable for a later pass.
+    vi.mocked(fetchInstagramPostViaRapidApi).mockResolvedValue(null);
+
+    const p = persist();
+    const res = await enrichVideo(video({ id: "amb-1" }), p, {
+      transcribe: (v) => recoverAwareTranscribe(v),
+    });
+
+    expect(res.hasTranscript).toBe(false);
+    // The critical R5 assertion: no unEnrichable flip on an ambiguous null.
+    expect(vi.mocked(prisma.publicCreatorVideo.update)).not.toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ unEnrichable: true }),
+      }),
+    );
+    // enrichedAt still stamped with a null transcript — base behaviour unchanged.
+    expect(p.persistScalars).toHaveBeenCalledWith(
+      expect.objectContaining({ transcript: null, enrichedAt: expect.any(Date) }),
+    );
     expect(vi.mocked(globalThis.fetch)).toHaveBeenCalledTimes(1);
   });
 

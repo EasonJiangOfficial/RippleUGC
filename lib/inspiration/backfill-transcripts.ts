@@ -31,6 +31,14 @@
  *    reports the recovery rate so the full drain can be authorised on evidence.
  *  - COST PREDICTABILITY: the summary reports the full backlog size and the
  *    expected single-post scrape-call count for a full drain (≤ 1 per row).
+ *  - ASR BUDGET METERING (R7): the drain reserves a CONSERVATIVE per-row minute
+ *    estimate (`asrMinutesPerRow`, default 2) against the shared DAILY ASR
+ *    budget BEFORE each row, so a large `--limit` drain contributes its own
+ *    consumption and is stopped by the daily cap — instead of reading the
+ *    counter while adding nothing. A per-run `--max-asr-minutes` hard cap stops
+ *    the drain once the estimated total would exceed it. Stopgap until task #63
+ *    supplies a real per-clip duration (`videoDurationSec` is 0 worker-wide),
+ *    so the estimate is a safe upper bound, not the true minutes.
  *
  * Pure data layer — no CLI parsing. `scripts/backfill-transcripts.ts` wraps it.
  */
@@ -45,7 +53,10 @@ import {
   type RecoverAndRetryDeps,
   type RecoveryResult,
 } from "@/lib/inspiration/transcript-recovery";
-import { assertWithinDailyAsrBudget } from "@/lib/inspiration/asr-budget";
+import {
+  assertWithinDailyAsrBudget,
+  reserveDailyAsrBudget,
+} from "@/lib/inspiration/asr-budget";
 
 /** Platforms the single-post re-scrape recovery supports (IG only today). */
 export type BackfillPlatform = "INSTAGRAM" | "TIKTOK";
@@ -96,6 +107,30 @@ export interface TranscriptBackfillOptions {
   recoveryDeps?: RecoverAndRetryDeps;
   /** Per-batch ASR budget circuit-breaker. Default = assertWithinDailyAsrBudget(0). */
   checkAsrBudget?: () => Promise<boolean>;
+  /**
+   * Conservative per-row ASR-minute estimate reserved against the shared DAILY
+   * ASR budget BEFORE each row is processed (R7). This is the stopgap that lets
+   * the backfill meter its OWN consumption: there is no real per-clip duration
+   * yet (task #63 — `videoDurationSec` is hardcoded to 0 worker-wide), so we
+   * reserve a safe upper bound per row instead of the true minutes. Default 2
+   * (a short IG reel is well under 2 min of audio). Set 0 to disable metering.
+   */
+  asrMinutesPerRow?: number;
+  /**
+   * Operator hard cap (R7) on total ESTIMATED ASR minutes for THIS run. When the
+   * next row's estimate would push the run total over this cap, the drain stops
+   * cleanly (resumable on the next run). Undefined = no per-run cap (the daily
+   * budget is still enforced via `reserveAsrMinutes`).
+   */
+  maxAsrMinutes?: number;
+  /**
+   * Injectable ASR reservation seam (R7). Given the per-row minute estimate,
+   * returns whether the reservation fit under the daily cap. Default reserves
+   * against the shared daily ASR budget (`reserveDailyAsrBudget`); in dry-run /
+   * canary the default is a no-op that always returns `true`, so a measurement
+   * pass never consumes real budget.
+   */
+  reserveAsrMinutes?: (minutes: number) => Promise<boolean>;
   logger?: Logger;
   sleep?: (ms: number) => Promise<void>;
 }
@@ -110,6 +145,8 @@ export interface TranscriptBackfillSummary {
   recovered: number;
   /** Re-scrape returned a live URL but the clip had no speech (dead-lettered). */
   recoveredNoSpeech: number;
+  /** Stored URL fetched fine but the clip had no speech (dead-lettered, no re-scrape). */
+  storedNoSpeech: number;
   /** Re-scrape returned a live URL but ASR still couldn't fetch it (dead-lettered). */
   stillUnfetchable: number;
   /** Post gone / no media — dead-lettered. */
@@ -122,6 +159,8 @@ export interface TranscriptBackfillSummary {
   otherNoTranscript: number;
   /** Rows flipped to unEnrichable this run. */
   markedUnEnrichable: number;
+  /** Total ESTIMATED ASR minutes reserved this run (R7 — conservative upper bound). */
+  estimatedAsrMinutes: number;
   /** Re-scrapes that returned a live URL (recovered + noSpeech + stillUnfetchable). */
   freshUrlObtained: number;
   dryRun: boolean;
@@ -141,6 +180,13 @@ const DEFAULT_LIMIT = 500;
 const DEFAULT_BATCH_SIZE = 25;
 const DEFAULT_BATCH_DELAY_MS = 60_000;
 const DEFAULT_CANARY_SAMPLE = 25;
+/**
+ * Conservative default per-row ASR-minute estimate (R7). A short IG reel is well
+ * under 2 minutes of audio; this is a safe upper bound reserved before each row
+ * until task #63 provides a real per-clip duration. Over-estimating errs toward
+ * stopping the drain SOONER, which is the safe direction for a cost guard.
+ */
+const DEFAULT_ASR_MINUTES_PER_ROW = 2;
 
 function defaultSleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -220,6 +266,21 @@ export async function runTranscriptBackfill(
   const countBacklog = options.countBacklog ?? defaultCountBacklog;
   const checkAsrBudget =
     options.checkAsrBudget ?? (() => assertWithinDailyAsrBudget(0));
+  // R7: per-row conservative ASR-minute estimate + reservation seam. In dry-run
+  // the default reservation is a no-op (a canary measures without consuming real
+  // budget); a live drain reserves against the shared daily ASR counter so it
+  // contributes its own consumption and is stopped by the daily cap.
+  const asrMinutesPerRow = Math.max(
+    0,
+    options.asrMinutesPerRow ?? DEFAULT_ASR_MINUTES_PER_ROW,
+  );
+  const maxAsrMinutes = options.maxAsrMinutes;
+  const reserveAsrMinutes =
+    options.reserveAsrMinutes ??
+    (dryRun
+      ? async () => true
+      : async (minutes: number) =>
+          (await reserveDailyAsrBudget(minutes * 60)).allowed);
 
   const backlogTotal = await countBacklog(platform);
 
@@ -229,12 +290,14 @@ export async function runTranscriptBackfill(
     storedUrlWorked: 0,
     recovered: 0,
     recoveredNoSpeech: 0,
+    storedNoSpeech: 0,
     stillUnfetchable: 0,
     dead: 0,
     transient: 0,
     unsupported: 0,
     otherNoTranscript: 0,
     markedUnEnrichable: 0,
+    estimatedAsrMinutes: 0,
     freshUrlObtained: 0,
     dryRun,
     stoppedEarly: false,
@@ -270,8 +333,9 @@ export async function runTranscriptBackfill(
 
   let cursorId: string | null = null;
   let processed = 0;
+  let stopDrain = false;
 
-  while (processed < limit) {
+  while (processed < limit && !stopDrain) {
     if (!(await checkAsrBudget())) {
       summary.stoppedEarly = true;
       summary.stopReason = "asr-budget-exhausted";
@@ -286,6 +350,40 @@ export async function runTranscriptBackfill(
     if (rows.length === 0) break;
 
     for (const row of rows) {
+      // R7: per-run estimated-minutes hard cap (operator-facing). Checked BEFORE
+      // reserving so an over-cap run stops without consuming this row's estimate;
+      // the row is left unprocessed (cursor not advanced) → retried next run.
+      if (
+        asrMinutesPerRow > 0 &&
+        maxAsrMinutes !== undefined &&
+        summary.estimatedAsrMinutes + asrMinutesPerRow > maxAsrMinutes
+      ) {
+        summary.stoppedEarly = true;
+        summary.stopReason = "asr-run-cap-reached";
+        logger.warn(
+          `[backfill-transcripts] per-run ASR cap reached ` +
+            `(${summary.estimatedAsrMinutes}/${maxAsrMinutes} est. min) — stopping; resume on the next run`,
+        );
+        stopDrain = true;
+        break;
+      }
+
+      // R7: reserve this row's conservative estimate against the shared DAILY
+      // ASR budget. A false result means the daily cap would be exceeded — the
+      // reservation is already rolled back, so stop cleanly (resumable).
+      if (asrMinutesPerRow > 0) {
+        if (!(await reserveAsrMinutes(asrMinutesPerRow))) {
+          summary.stoppedEarly = true;
+          summary.stopReason = "asr-budget-exhausted";
+          logger.warn(
+            "[backfill-transcripts] daily ASR budget exhausted mid-drain — stopping; resume on the next run",
+          );
+          stopDrain = true;
+          break;
+        }
+        summary.estimatedAsrMinutes += asrMinutesPerRow;
+      }
+
       cursorId = row.id;
       processed++;
       summary.scanned++;
@@ -334,7 +432,7 @@ export async function runTranscriptBackfill(
       if (processed >= limit) break;
     }
 
-    if (processed < limit && rows.length === take) {
+    if (processed < limit && !stopDrain && rows.length === take) {
       await sleep(batchDelayMs);
     }
   }
@@ -370,6 +468,9 @@ function tallyRow(
         return;
       case "recovered-no-speech":
         summary.recoveredNoSpeech++;
+        return;
+      case "stored-no-speech":
+        summary.storedNoSpeech++;
         return;
       case "still-unfetchable":
         summary.stillUnfetchable++;

@@ -216,14 +216,19 @@ describe("runTranscriptBackfill — recovery-rate report (mixed outcomes)", () =
           : { status: "media-unfetchable", message: "403 failed to retrieve media" },
       ),
       scrapeInstagramPost: vi.fn(async (postUrl: string) => {
-        if (postUrl.includes("dead")) return null; // post gone → dead
-        if (postUrl.includes("trans")) throw new Error("timeout"); // transient scrape
+        // R5: a bare null is NEVER "post gone" — it's ambiguous → transient.
+        // Permanence is signalled the way the real code detects it: a thrown
+        // error the classifier calls permanent (404 / not-found).
+        if (postUrl.includes("dead")) throw new Error("404 not found"); // CONFIRMED gone → dead
+        if (postUrl.includes("trans")) throw new Error("timeout"); // transient scrape error
+        if (postUrl.includes("ambignull")) return null; // ambiguous null → transient (R5)
         return { mediaUrl: "https://fresh.cdn/v.mp4" }; // live → recover
       }),
       persistMediaUrl: vi.fn(async () => {}),
       markUnEnrichable: vi.fn(async () => {}),
       hasRapidApiKey: () => true,
-      isPermanentScrapeError: () => false,
+      isPermanentScrapeError: (err: unknown) =>
+        /404|not[- ]found/i.test(err instanceof Error ? err.message : String(err)),
       logger: SILENT,
     };
 
@@ -232,26 +237,29 @@ describe("runTranscriptBackfill — recovery-rate report (mixed outcomes)", () =
       brow("r2"),
       brow("d1", { postUrl: "https://www.instagram.com/reel/dead-d1/" }),
       brow("t1", { postUrl: "https://www.instagram.com/reel/trans-t1/" }),
+      // R5: an ambiguous null must be counted TRANSIENT (recoverable), not dead.
+      brow("n1", { postUrl: "https://www.instagram.com/reel/ambignull-n1/" }),
     ];
 
     const summary = await runTranscriptBackfill({
       loadBatch: stubLoad(rows),
-      countBacklog: async () => 4,
+      countBacklog: async () => 5,
       recoveryDeps: deps,
       checkAsrBudget: OK_BUDGET,
       sleep: NO_SLEEP,
       logger: SILENT,
     });
 
-    expect(summary.scanned).toBe(4);
+    expect(summary.scanned).toBe(5);
     expect(summary.recovered).toBe(2);
-    expect(summary.dead).toBe(1);
-    expect(summary.transient).toBe(1);
+    expect(summary.dead).toBe(1); // only the CONFIRMED-permanent (404) row
+    expect(summary.transient).toBe(2); // the timeout throw AND the ambiguous null
     expect(summary.freshUrlObtained).toBe(2);
-    expect(summary.markedUnEnrichable).toBe(1); // the dead row
-    expect(summary.recoveryRatePct).toBe(50);
-    expect(summary.deadRatePct).toBe(25);
-    // Dead row got dead-lettered; transient row was left alone.
+    expect(summary.markedUnEnrichable).toBe(1); // ONLY the dead row
+    expect(summary.recoveryRatePct).toBe(40); // 2/5
+    expect(summary.deadRatePct).toBe(20); // 1/5
+    // Only the CONFIRMED-dead row got dead-lettered; the timeout AND the
+    // ambiguous-null rows were both left recoverable.
     expect(deps.markUnEnrichable).toHaveBeenCalledTimes(1);
     expect(deps.markUnEnrichable).toHaveBeenCalledWith("d1", expect.any(String));
   });
@@ -273,5 +281,117 @@ describe("runTranscriptBackfill — ASR budget circuit-breaker", () => {
     expect(summary.stopReason).toBe("asr-budget-exhausted");
     expect(summary.scanned).toBe(0);
     expect(load).not.toHaveBeenCalled();
+  });
+});
+
+describe("runTranscriptBackfill — R6 stored-URL no-speech is terminal", () => {
+  it("dead-letters a no-speech row whose STORED URL is valid + tallies it (no re-scrape)", async () => {
+    const scrape = vi.fn();
+    const markUnEnrichable = vi.fn(async () => {});
+    const deps: RecoverAndRetryDeps = {
+      scrapeInstagramPost: scrape,
+      // Stored URL fetches fine, but the clip has NO speech.
+      transcribe: vi.fn(
+        async (): Promise<TranscriptionOutcome> => ({ status: "empty" }),
+      ),
+      persistMediaUrl: vi.fn(async () => {}),
+      markUnEnrichable,
+      hasRapidApiKey: () => true,
+      isPermanentScrapeError: () => false,
+      logger: SILENT,
+    };
+
+    const summary = await runTranscriptBackfill({
+      loadBatch: stubLoad([brow("ns1")]),
+      countBacklog: async () => 1,
+      recoveryDeps: deps,
+      checkAsrBudget: OK_BUDGET,
+      sleep: NO_SLEEP,
+      logger: SILENT,
+    });
+
+    // Counted in its own bucket + dead-lettered so a later drain skips it.
+    expect(summary.storedNoSpeech).toBe(1);
+    expect(summary.markedUnEnrichable).toBe(1);
+    expect(markUnEnrichable).toHaveBeenCalledWith("ns1", "no-speech-stored-url");
+    // No re-scrape for a valid-URL no-speech clip.
+    expect(scrape).not.toHaveBeenCalled();
+    // Not miscounted as recovered / dead / transient / otherNoTranscript.
+    expect(summary.recovered).toBe(0);
+    expect(summary.dead).toBe(0);
+    expect(summary.transient).toBe(0);
+    expect(summary.otherNoTranscript).toBe(0);
+  });
+});
+
+describe("runTranscriptBackfill — R7 backfill meters its own ASR consumption", () => {
+  it("stops the drain when the estimated ASR minutes would exceed the per-run cap", async () => {
+    const load = stubLoad([brow("r1"), brow("r2"), brow("r3"), brow("r4")]);
+    const reserveAsrMinutes = vi.fn(async () => true);
+
+    const summary = await runTranscriptBackfill({
+      loadBatch: load,
+      countBacklog: async () => 4,
+      recoveryDeps: recoverAllDeps(),
+      checkAsrBudget: OK_BUDGET,
+      reserveAsrMinutes,
+      asrMinutesPerRow: 2,
+      // Room for exactly two rows (2 + 2 = 4); the third (→ 6) exceeds the cap.
+      maxAsrMinutes: 4,
+      sleep: NO_SLEEP,
+      logger: SILENT,
+    });
+
+    expect(summary.scanned).toBe(2);
+    expect(summary.estimatedAsrMinutes).toBe(4);
+    expect(summary.stoppedEarly).toBe(true);
+    expect(summary.stopReason).toBe("asr-run-cap-reached");
+    // The run cap rejects the 3rd row BEFORE reserving, so reserve ran twice.
+    expect(reserveAsrMinutes).toHaveBeenCalledTimes(2);
+    expect(reserveAsrMinutes).toHaveBeenCalledWith(2);
+  });
+
+  it("stops the drain when the daily ASR reservation is denied mid-drain", async () => {
+    const load = stubLoad([brow("r1"), brow("r2"), brow("r3")]);
+    // Allow the first row; deny from the second (daily budget exhausted).
+    const reserveAsrMinutes = vi
+      .fn()
+      .mockResolvedValueOnce(true)
+      .mockResolvedValue(false);
+
+    const summary = await runTranscriptBackfill({
+      loadBatch: load,
+      countBacklog: async () => 3,
+      recoveryDeps: recoverAllDeps(),
+      checkAsrBudget: OK_BUDGET,
+      reserveAsrMinutes,
+      asrMinutesPerRow: 2,
+      sleep: NO_SLEEP,
+      logger: SILENT,
+    });
+
+    expect(summary.scanned).toBe(1);
+    expect(summary.estimatedAsrMinutes).toBe(2);
+    expect(summary.stoppedEarly).toBe(true);
+    expect(summary.stopReason).toBe("asr-budget-exhausted");
+  });
+
+  it("reserves the estimate for EACH processed row (contributes its own consumption)", async () => {
+    const reserveAsrMinutes = vi.fn(async () => true);
+    const summary = await runTranscriptBackfill({
+      loadBatch: stubLoad([brow("r1"), brow("r2"), brow("r3")]),
+      countBacklog: async () => 3,
+      recoveryDeps: recoverAllDeps(),
+      checkAsrBudget: OK_BUDGET,
+      reserveAsrMinutes,
+      asrMinutesPerRow: 2,
+      sleep: NO_SLEEP,
+      logger: SILENT,
+    });
+
+    expect(summary.scanned).toBe(3);
+    expect(reserveAsrMinutes).toHaveBeenCalledTimes(3);
+    expect(summary.estimatedAsrMinutes).toBe(6);
+    expect(summary.stoppedEarly).toBe(false);
   });
 });
