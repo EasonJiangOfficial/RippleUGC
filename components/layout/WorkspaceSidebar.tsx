@@ -24,12 +24,13 @@
 
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
-import { usePathname } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import { signOut, useSession } from "next-auth/react";
 import { cn } from "@/lib/utils";
 import {
   ChevronUp,
   Clapperboard,
+  Loader2,
   LogOut,
   Moon,
   PanelLeftClose,
@@ -39,7 +40,10 @@ import {
 import {
   CREATOR_WORKSPACE_HOME,
   sessionCanSwitchToCreator,
+  sessionIsBrandTeamMember,
 } from "@/lib/team/workspace";
+import { toggleCreatorAccount } from "@/lib/creator/toggle-account";
+import { useToast } from "@/lib/toast-context";
 import { AnimatePresence, LayoutGroup, motion } from "framer-motion";
 import { useTheme } from "@/lib/theme-context";
 import {
@@ -77,9 +81,12 @@ export const WorkspaceSidebarContent = ({
   onCollapse,
 }: WorkspaceSidebarContentProps) => {
   const pathname = usePathname();
-  const { data: session } = useSession();
+  const router = useRouter();
+  const { data: session, update } = useSession();
+  const toast = useToast();
   const { theme, toggle } = useTheme();
   const [menuOpen, setMenuOpen] = useState(false);
+  const [creatorSaving, setCreatorSaving] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
 
   const userName =
@@ -98,16 +105,65 @@ export const WorkspaceSidebarContent = ({
   // the `isCreatorEnabled` claim — a plain staffer never sees it. Routing/role
   // stays enforced server-side (middleware + the creator route guards); this is
   // only a convenience jump link.
-  const canSwitchToCreator = sessionCanSwitchToCreator(
-    session?.user as
-      | {
-          role?: string;
-          orgType?: string;
-          isCreatorEnabled?: boolean;
-          teamMemberships?: { orgType?: string; role?: string }[];
-        }
-      | undefined,
-  );
+  const workspaceUser = session?.user as
+    | {
+        role?: string;
+        orgType?: string;
+        isCreatorEnabled?: boolean;
+        teamMemberships?: { orgType?: string; role?: string }[];
+      }
+    | undefined;
+  const canSwitchToCreator = sessionCanSwitchToCreator(workspaceUser);
+
+  // Dual-account OPT-IN (GAP A): a brand team member (manager/editor/VA) with no
+  // creator account yet gets an "Enable creator account" action right here — the
+  // ONLY surface editors/VAs can reach (they have no settings page). Eligibility
+  // is a BrandTeamMember link: a plain standalone creator (no membership) and the
+  // org owner (role BRAND, who uses the settings CreatorAccountCard) never see
+  // it. Enabling flips the flag, refreshes the session, and jumps to the creator
+  // dashboard; once enabled the "Creator" switch above appears and a "Disable"
+  // action takes its place here (editors/VAs have nowhere else to turn it off).
+  const isBrandTeamMember = sessionIsBrandTeamMember(workspaceUser);
+  const creatorEnabled = workspaceUser?.isCreatorEnabled === true;
+  const canEnableCreator = isBrandTeamMember && !creatorEnabled;
+  const canDisableCreator = isBrandTeamMember && creatorEnabled;
+
+  const handleEnableCreator = async () => {
+    if (creatorSaving) return;
+    setCreatorSaving(true);
+    const result = await toggleCreatorAccount(true, update);
+    setCreatorSaving(false);
+    if (!result.ok) {
+      toast.error(result.error);
+      return;
+    }
+    if (result.sessionRefreshed) {
+      toast.success("Creator account enabled.");
+      // Only jump once the session claim reflects the flag — otherwise
+      // AppLayout re-homes a coaching account without it straight back here.
+      router.push(CREATOR_WORKSPACE_HOME);
+    } else {
+      toast.success(
+        "Creator account enabled — access may take a few minutes to activate.",
+      );
+    }
+  };
+
+  const handleDisableCreator = async () => {
+    if (creatorSaving) return;
+    setCreatorSaving(true);
+    const result = await toggleCreatorAccount(false, update);
+    setCreatorSaving(false);
+    if (!result.ok) {
+      toast.error(result.error);
+      return;
+    }
+    toast.success(
+      result.sessionRefreshed
+        ? "Creator account disabled. Your creator data is untouched."
+        : "Creator account disabled — the change may take a few minutes to apply.",
+    );
+  };
 
   // Close menu on outside click
   useEffect(() => {
@@ -220,20 +276,71 @@ export const WorkspaceSidebarContent = ({
           })}
         </LayoutGroup>
 
-        {canSwitchToCreator && (
+        {(canEnableCreator || canSwitchToCreator || canDisableCreator) && (
           <div className="mt-2 border-t border-themed/60 pt-2">
-            <Link
-              href={CREATOR_WORKSPACE_HOME}
-              onClick={onNavigate}
-              data-testid="workspace-creator-switch"
-              className="group relative flex items-center gap-x-2.5 rounded-lg px-2.5 py-1.5 text-sm font-medium text-themed-muted hover:bg-[var(--surface-hover)] hover:text-themed transition-colors duration-150"
-            >
-              <Clapperboard
-                className="relative z-10 h-[18px] w-[18px] shrink-0 text-themed-dim group-hover:text-themed-muted transition-colors"
-                aria-hidden="true"
-              />
-              <span className="relative z-10">Creator</span>
-            </Link>
+            {/* NOT yet a creator: the opt-in action (GAP A). */}
+            {canEnableCreator && (
+              <button
+                type="button"
+                onClick={handleEnableCreator}
+                disabled={creatorSaving}
+                data-testid="workspace-creator-enable"
+                className="group relative flex w-full items-center gap-x-2.5 rounded-lg px-2.5 py-1.5 text-sm font-medium text-themed-muted hover:bg-[var(--surface-hover)] hover:text-themed transition-colors duration-150 disabled:opacity-50 disabled:cursor-not-allowed"
+              >
+                {creatorSaving ? (
+                  <Loader2
+                    className="relative z-10 h-[18px] w-[18px] shrink-0 animate-spin text-themed-dim"
+                    aria-hidden="true"
+                  />
+                ) : (
+                  <Clapperboard
+                    className="relative z-10 h-[18px] w-[18px] shrink-0 text-themed-dim group-hover:text-themed-muted transition-colors"
+                    aria-hidden="true"
+                  />
+                )}
+                <span className="relative z-10 text-left">
+                  Enable creator account
+                </span>
+              </button>
+            )}
+
+            {/* Already a creator: the convenience jump to the creator dashboard. */}
+            {canSwitchToCreator && (
+              <Link
+                href={CREATOR_WORKSPACE_HOME}
+                onClick={onNavigate}
+                data-testid="workspace-creator-switch"
+                className="group relative flex items-center gap-x-2.5 rounded-lg px-2.5 py-1.5 text-sm font-medium text-themed-muted hover:bg-[var(--surface-hover)] hover:text-themed transition-colors duration-150"
+              >
+                <Clapperboard
+                  className="relative z-10 h-[18px] w-[18px] shrink-0 text-themed-dim group-hover:text-themed-muted transition-colors"
+                  aria-hidden="true"
+                />
+                <span className="relative z-10">Creator</span>
+              </Link>
+            )}
+
+            {/* The staff-reachable disable path (editors/VAs have no settings
+                page); toggles the same flag back off. */}
+            {canDisableCreator && (
+              <button
+                type="button"
+                onClick={handleDisableCreator}
+                disabled={creatorSaving}
+                data-testid="workspace-creator-disable"
+                className="group relative flex w-full items-center gap-x-2.5 rounded-lg px-2.5 py-1.5 text-xs font-medium text-themed-dim hover:bg-[var(--surface-hover)] hover:text-themed-muted transition-colors duration-150 disabled:opacity-50 disabled:cursor-not-allowed"
+              >
+                {creatorSaving && (
+                  <Loader2
+                    className="relative z-10 h-3.5 w-3.5 shrink-0 animate-spin"
+                    aria-hidden="true"
+                  />
+                )}
+                <span className="relative z-10 text-left">
+                  Disable creator account
+                </span>
+              </button>
+            )}
           </div>
         )}
       </nav>

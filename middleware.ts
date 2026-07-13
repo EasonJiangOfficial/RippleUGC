@@ -3,6 +3,7 @@ import { getToken } from "next-auth/jwt";
 import { assertNotImpersonatingMutation } from "@/lib/community/mutation-guard";
 import { sessionIsEditor } from "@/lib/editor/session";
 import { sessionIsVa } from "@/lib/va/session";
+import { isCreatorApiPath } from "@/lib/creator/api-prefixes";
 import { IMPERSONATION_COOKIE } from "@/lib/community/cookie";
 import { ADMIN_IMPERSONATION_COOKIE } from "@/lib/admin/impersonation-cookie";
 
@@ -143,6 +144,13 @@ export async function middleware(req: NextRequest) {
     CREATOR_ROUTE_PREFIXES.some(
       (p) => pathname === p || pathname.startsWith(`${p}/`),
     );
+  // Companion to isCreatorPage for the /api/* half of the creator surface: the
+  // EXPLICIT, self-scoped allowlist (lib/creator/api-prefixes.ts) a FLAGGED
+  // editor/VA may call so their creator data loads instead of 403'ing. NOT a
+  // broad /api/* pass — everything outside the allowlist keeps today's
+  // confinement. Only the editor/VA gates read this; the role=BRAND creator
+  // wall governs pages only.
+  const isCreatorApi = isCreatorApiPath(pathname);
 
   // ── Feature B (Portfolio Maker) gate ────────────────────────────────────────
   // Portfolio Maker ships dark until its infrastructure is provisioned
@@ -250,12 +258,15 @@ export async function middleware(req: NextRequest) {
       const isAuthApi = pathname.startsWith("/api/auth");
       const adminActingAs = req.cookies.has(ADMIN_IMPERSONATION_COOKIE);
       // Dual-account exemption: an editor who opted INTO a creator account
-      // (`isCreatorEnabled`) keeps /editor AND gains the creator PAGE surfaces
-      // — so a creator PAGE is not bounced to /editor. The flag ADDS creator
-      // surfaces; it never removes editor access. Undefined/false ⇒ still
-      // confined (regression default). See CONCERNS: creator /api/* routes are
-      // NOT in isCreatorPage, so they remain 403'd for a flagged editor.
-      const editorCreatorExempt = isCreatorPage && token?.isCreatorEnabled === true;
+      // (`isCreatorEnabled`) keeps /editor AND gains the creator surfaces — both
+      // the creator PAGES (isCreatorPage) AND the allowlisted creator DATA APIs
+      // (isCreatorApi, lib/creator/api-prefixes.ts), so their creator side is no
+      // longer a dead shell. The flag ADDS creator surfaces; it never removes
+      // editor access. Undefined/false ⇒ still fully confined (regression
+      // default). Everything OUTSIDE the page set + API allowlist (e.g.
+      // /api/brand, /api/admin, /api/ultra/va-invites) stays 403'd.
+      const editorCreatorExempt =
+        (isCreatorPage || isCreatorApi) && token?.isCreatorEnabled === true;
       // isVaInviteAcceptSurface: an EDITOR/HEAD_EDITOR invited as a VA must
       // reach the invite landing page + accept POST (same exemption as the VA
       // block below) instead of being bounced to /editor / 403'd.
@@ -332,11 +343,14 @@ export async function middleware(req: NextRequest) {
       const isVaSurface = isVaPage || isVaApi;
       const isAuthApi = pathname.startsWith("/api/auth");
       const adminActingAs = req.cookies.has(ADMIN_IMPERSONATION_COOKIE);
-      // Dual-account exemption (mirrors the editor block): a VA who opted INTO
-      // a creator account (`isCreatorEnabled`) keeps /va AND gains the creator
-      // PAGE surfaces. Undefined/false ⇒ still confined. See CONCERNS: creator
-      // /api/* stays 403'd (not part of isCreatorPage).
-      const vaCreatorExempt = isCreatorPage && token?.isCreatorEnabled === true;
+      // Dual-account exemption (mirrors the editor block): a VA who opted INTO a
+      // creator account (`isCreatorEnabled`) keeps /va AND gains the creator
+      // surfaces — the creator PAGES (isCreatorPage) AND the allowlisted creator
+      // DATA APIs (isCreatorApi). Undefined/false ⇒ still fully confined.
+      // Everything outside the page set + API allowlist (incl. /api/ultra/
+      // va-invites — VA management — /api/brand, /api/admin) stays 403'd.
+      const vaCreatorExempt =
+        (isCreatorPage || isCreatorApi) && token?.isCreatorEnabled === true;
       if (
         !isVaSurface &&
         !isAuthApi &&

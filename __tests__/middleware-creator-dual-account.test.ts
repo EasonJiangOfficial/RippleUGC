@@ -8,10 +8,18 @@
  *      from EVERY creator route prefix (the load-bearing middleware.ts eject).
  *   2. BRAND + flag → passes every creator prefix (the new behavior).
  *   3. EDITOR/HEAD_EDITOR + VA confinement: without the flag they stay confined
- *      to /editor|/va; WITH the flag they reach creator PAGES *and* keep their
- *      own workspace. A KNOWN LIMITATION is pinned: creator `/api/*` stays
- *      403'd (the page-prefix exemption does not cover creator APIs).
- *   4. Impersonation-cookie and admin paths are unchanged (regression).
+ *      to /editor|/va; WITH the flag they reach creator PAGES *and* the
+ *      ALLOWLISTED creator DATA APIs (round 2 — CREATOR_API_PREFIXES) *and* keep
+ *      their own workspace. The allowlist matrix pins: flagged ⇒ pass every
+ *      listed prefix but STILL 403 on brand/admin/VA-management + any unlisted
+ *      /api/*; unflagged ⇒ byte-identical 403 on all of it. (Round 1's
+ *      KNOWN-LIMITATION tests — flagged editor/VA 403 on /api/campaigns — are
+ *      REPLACED by this stronger matrix; the new spec passes allowlisted
+ *      prefixes.)
+ *   4. MANAGER team members (role=CREATOR, no editor/VA confinement) reach
+ *      creator pages AND creator APIs untouched by the allowlist — the gates
+ *      never applied to them (with or without the flag).
+ *   5. Impersonation-cookie and admin paths are unchanged (regression).
  *
  * Mirrors the harness in __tests__/middleware-creator-auth.test.ts.
  */
@@ -19,6 +27,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import { NextRequest } from "next/server";
 import { IMPERSONATION_COOKIE } from "@/lib/community/cookie";
 import { ADMIN_IMPERSONATION_COOKIE } from "@/lib/admin/impersonation-cookie";
+import { CREATOR_API_PREFIXES } from "@/lib/creator/api-prefixes";
 
 const mockGetToken = vi.hoisted(() => vi.fn());
 
@@ -54,6 +63,29 @@ const VA_TOKEN_BASE = {
   role: "CREATOR",
   teamMemberships: [{ role: "VA", orgType: "BRAND" }],
 };
+const MANAGER_TOKEN_BASE = {
+  role: "CREATOR",
+  teamMemberships: [{ role: "MANAGER", orgType: "BRAND" }],
+};
+
+// The full allowlist (every prefix) plus a couple of deep child paths — a
+// flagged editor/VA must pass ALL of these, an unflagged one must 403 on ALL.
+const ALLOWLISTED_API_SAMPLE = [
+  ...CREATOR_API_PREFIXES,
+  "/api/campaigns/abc123",
+  "/api/posts/xyz/insights",
+  "/api/user/plan",
+];
+// Must STILL 403 for a flagged editor/VA — unlisted, brand/admin, VA-management,
+// and the deliberately-excluded creator-adjacent trees.
+const DENIED_API_SAMPLE = [
+  "/api/brand/team",
+  "/api/admin/impersonate/status",
+  "/api/ultra/va-invites", // VA management — explicitly out of scope
+  "/api/community/member/todos", // excluded whole tree (mixed self/org scoping)
+  "/api/stripe/portal", // money surface stays behind the staff wall
+  "/api/foobar", // any unlisted /api/*
+];
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -156,11 +188,36 @@ describe("dual-account confinement — EDITOR / HEAD_EDITOR", () => {
     expect(res.status).toBe(200);
   });
 
-  it("KNOWN LIMITATION: a flagged editor is STILL 403'd on a creator API", async () => {
-    // The page-prefix exemption does not cover creator `/api/*` (they are not in
-    // CREATOR_ROUTE_PREFIXES), so the editor-confinement 403 still applies.
+  // ── Round-2 allowlist matrix (REPLACES the round-1 KNOWN-LIMITATION test) ──
+  it("NEW: a flagged editor PASSES every allowlisted creator DATA API", async () => {
     mockGetToken.mockResolvedValue({ ...EDITOR_TOKEN_BASE, isCreatorEnabled: true });
-    const res = await middleware(reqFor("/api/campaigns"));
+    for (const path of ALLOWLISTED_API_SAMPLE) {
+      const res = await middleware(reqFor(path));
+      expect(res.status, `${path} should pass`).toBe(200);
+    }
+  });
+
+  it("NEW: a flagged editor is STILL 403'd on unlisted / brand / admin / VA-management APIs", async () => {
+    mockGetToken.mockResolvedValue({ ...EDITOR_TOKEN_BASE, isCreatorEnabled: true });
+    for (const path of DENIED_API_SAMPLE) {
+      const res = await middleware(reqFor(path));
+      expect(res.status, `${path} must stay 403`).toBe(403);
+    }
+  });
+
+  it("REGRESSION: an UNFLAGGED editor is 403'd on the SAME creator APIs (byte-identical to today)", async () => {
+    mockGetToken.mockResolvedValue(EDITOR_TOKEN_BASE);
+    for (const path of ALLOWLISTED_API_SAMPLE) {
+      const res = await middleware(reqFor(path));
+      expect(res.status, `${path} must 403 without the flag`).toBe(403);
+    }
+  });
+
+  it("still keeps a flagged editor OUT of the VA workspace APIs (cross-staff confinement)", async () => {
+    // /api/va is NOT allowlisted and NOT the editor's own surface — the flag
+    // opens the creator surface, never another staff role's.
+    mockGetToken.mockResolvedValue({ ...EDITOR_TOKEN_BASE, isCreatorEnabled: true });
+    const res = await middleware(reqFor("/api/va/today"));
     expect(res.status).toBe(403);
   });
 });
@@ -191,10 +248,73 @@ describe("dual-account confinement — VA", () => {
     expect(api.status).toBe(200);
   });
 
-  it("KNOWN LIMITATION: a flagged VA is STILL 403'd on a creator API", async () => {
+  // ── Round-2 allowlist matrix (REPLACES the round-1 KNOWN-LIMITATION test) ──
+  it("NEW: a flagged VA PASSES every allowlisted creator DATA API", async () => {
     mockGetToken.mockResolvedValue({ ...VA_TOKEN_BASE, isCreatorEnabled: true });
-    const res = await middleware(reqFor("/api/campaigns"));
+    for (const path of ALLOWLISTED_API_SAMPLE) {
+      const res = await middleware(reqFor(path));
+      expect(res.status, `${path} should pass`).toBe(200);
+    }
+  });
+
+  it("NEW: a flagged VA is STILL 403'd on unlisted / brand / admin / VA-management APIs", async () => {
+    mockGetToken.mockResolvedValue({ ...VA_TOKEN_BASE, isCreatorEnabled: true });
+    for (const path of DENIED_API_SAMPLE) {
+      const res = await middleware(reqFor(path));
+      expect(res.status, `${path} must stay 403`).toBe(403);
+    }
+  });
+
+  it("REGRESSION: an UNFLAGGED VA is 403'd on the SAME creator APIs (byte-identical to today)", async () => {
+    mockGetToken.mockResolvedValue(VA_TOKEN_BASE);
+    for (const path of ALLOWLISTED_API_SAMPLE) {
+      const res = await middleware(reqFor(path));
+      expect(res.status, `${path} must 403 without the flag`).toBe(403);
+    }
+  });
+
+  it("still keeps a flagged VA OUT of the editor workspace APIs (cross-staff confinement)", async () => {
+    mockGetToken.mockResolvedValue({ ...VA_TOKEN_BASE, isCreatorEnabled: true });
+    const res = await middleware(reqFor("/api/editor/students"));
     expect(res.status).toBe(403);
+  });
+});
+
+describe("dual-account — MANAGER team member (role=CREATOR, no confinement)", () => {
+  // Managers are BrandTeamMember role=MANAGER, session role=CREATOR. They are
+  // subject to NEITHER the role=BRAND creator wall NOR the editor/VA confinement,
+  // so they already reach the creator surface — the round-2 allowlist must leave
+  // them exactly as they were, flagged or not.
+  it("reaches creator PAGES with the flag (untouched)", async () => {
+    mockGetToken.mockResolvedValue({ ...MANAGER_TOKEN_BASE, isCreatorEnabled: true });
+    for (const prefix of ["/dashboard", "/campaigns", "/posts"]) {
+      const res = await middleware(reqFor(prefix));
+      expect(res.headers.get("location"), `${prefix}`).toBeNull();
+      expect(res.status, `${prefix}`).toBe(200);
+    }
+  });
+
+  it("reaches creator PAGES even WITHOUT the flag (never walled/confined)", async () => {
+    mockGetToken.mockResolvedValue(MANAGER_TOKEN_BASE);
+    const res = await middleware(reqFor("/dashboard"));
+    expect(res.headers.get("location")).toBeNull();
+    expect(res.status).toBe(200);
+  });
+
+  it("reaches creator APIs with the flag — including ones OUTSIDE the allowlist", async () => {
+    // The allowlist governs editor/VA confinement only; a manager hits none of
+    // those gates, so even a non-allowlisted creator API is not 403'd for them.
+    mockGetToken.mockResolvedValue({ ...MANAGER_TOKEN_BASE, isCreatorEnabled: true });
+    for (const path of ["/api/campaigns", "/api/posts", "/api/community/member/todos"]) {
+      const res = await middleware(reqFor(path));
+      expect(res.status, `${path}`).toBe(200);
+    }
+  });
+
+  it("reaches creator APIs even WITHOUT the flag (untouched by round 2)", async () => {
+    mockGetToken.mockResolvedValue(MANAGER_TOKEN_BASE);
+    const res = await middleware(reqFor("/api/campaigns"));
+    expect(res.status).toBe(200);
   });
 });
 
