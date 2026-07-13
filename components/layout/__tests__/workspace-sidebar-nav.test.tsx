@@ -305,6 +305,14 @@ describe("WorkspaceSidebar · creator opt-in affordance (GAP A)", () => {
     expect(screen.queryByTestId("workspace-creator-enable")).toBeNull();
   });
 
+  // NOTE: `fetch` is STUBBED ok:true here, so this test proves the CLIENT wiring
+  // (POST → session refresh → navigate) but CANNOT prove the request survives the
+  // middleware editor/VA confinement. That real reachability — an UNFLAGGED
+  // editor/VA reaching /api/user/enable-creator through the confinement gate — is
+  // pinned by the companion middleware test:
+  //   __tests__/middleware-creator-dual-account.test.ts
+  //   → "dual-account BOOTSTRAP — enable-creator reachable while UNFLAGGED".
+  // A stubbed-fetch success must never again be mistaken for end-to-end reachability.
   it("clicking Enable POSTs, refreshes the session, and jumps to the creator dashboard", async () => {
     stubSession({ ...EDITOR_MEMBER, isCreatorEnabled: false });
     renderSidebar();

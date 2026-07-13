@@ -9,13 +9,13 @@
  *   2. BRAND + flag → passes every creator prefix (the new behavior).
  *   3. EDITOR/HEAD_EDITOR + VA confinement: without the flag they stay confined
  *      to /editor|/va; WITH the flag they reach creator PAGES *and* the
- *      ALLOWLISTED creator DATA APIs (round 2 — CREATOR_API_PREFIXES) *and* keep
- *      their own workspace. The allowlist matrix pins: flagged ⇒ pass every
- *      listed prefix but STILL 403 on brand/admin/VA-management + any unlisted
- *      /api/*; unflagged ⇒ byte-identical 403 on all of it. (Round 1's
- *      KNOWN-LIMITATION tests — flagged editor/VA 403 on /api/campaigns — are
- *      REPLACED by this stronger matrix; the new spec passes allowlisted
- *      prefixes.)
+ *      ALLOWLISTED creator DATA APIs (round 2 — CREATOR_SELF_SCOPED_API_ROUTES, a
+ *      SEGMENT-EXACT route list) *and* keep their own workspace. The allowlist
+ *      matrix pins: flagged ⇒ pass every listed self-scoped route but STILL 403
+ *      on brand/admin/VA-management, on the BRAND-AUTHORITY posts routes
+ *      (approve/reject/comments), on /api/user/delete, and on any unlisted
+ *      /api/*; unflagged ⇒ byte-identical 403 on all of it EXCEPT the
+ *      unconditional bootstrap route /api/user/enable-creator (see block 6).
  *   4. MANAGER team members (role=CREATOR, no editor/VA confinement) reach
  *      creator pages AND creator APIs untouched by the allowlist — the gates
  *      never applied to them (with or without the flag).
@@ -27,7 +27,6 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import { NextRequest } from "next/server";
 import { IMPERSONATION_COOKIE } from "@/lib/community/cookie";
 import { ADMIN_IMPERSONATION_COOKIE } from "@/lib/admin/impersonation-cookie";
-import { CREATOR_API_PREFIXES } from "@/lib/creator/api-prefixes";
 
 const mockGetToken = vi.hoisted(() => vi.fn());
 
@@ -50,9 +49,15 @@ const CREATOR_PAGE_PREFIXES = [
   "/video-feedback",
 ];
 
-function reqFor(path: string, cookie?: string): NextRequest {
+function reqFor(
+  path: string,
+  cookie?: string,
+  method: string = "GET",
+): NextRequest {
   const headers = cookie ? { cookie } : undefined;
-  return new NextRequest(new Request(`https://app.test${path}`, { headers }));
+  return new NextRequest(
+    new Request(`https://app.test${path}`, { headers, method }),
+  );
 }
 
 const EDITOR_TOKEN_BASE = {
@@ -68,22 +73,59 @@ const MANAGER_TOKEN_BASE = {
   teamMemberships: [{ role: "MANAGER", orgType: "BRAND" }],
 };
 
-// The full allowlist (every prefix) plus a couple of deep child paths — a
-// flagged editor/VA must pass ALL of these, an unflagged one must 403 on ALL.
+// Concrete instances of individually-verified session-self-scoped creator ROUTES
+// (round-2 fix: an EXACT route list, no longer open prefixes). A flagged editor/VA
+// must pass ALL of these; an unflagged one must 403 on ALL of them.
 const ALLOWLISTED_API_SAMPLE = [
-  ...CREATOR_API_PREFIXES,
+  "/api/dashboard",
+  "/api/dashboard/instagram-insights",
+  "/api/campaigns",
   "/api/campaigns/abc123",
+  "/api/campaigns/abc123/videos",
+  "/api/campaigns/abc123/videos/earnings",
+  "/api/posts",
+  "/api/posts/xyz",
   "/api/posts/xyz/insights",
+  "/api/posts/xyz/retry-target",
+  "/api/accounts/acc-1/cookies",
+  "/api/finances/post-payment",
+  "/api/videos/serve",
   "/api/user/plan",
+  "/api/user/profile",
+  "/api/creator/brand-payout-info/brand-A",
+  "/api/targets/t-1",
+  "/api/drive/folders",
+  "/api/sapient/scans",
+  "/api/tutorial/cleanup",
+];
+// BRAND-AUTHORITY + destructive routes that the round-1 `/api/posts` prefix wrongly
+// admitted (approve/reject/comments authorize on brand/org context, not the
+// session user; /api/user/delete nukes the whole account). A FLAGGED editor/VA
+// MUST be 403'd on every one of these — this is the exact privilege-escalation
+// blocker. Tested with each route's REAL method.
+//
+// MUTATION-SMOKE anchor (a): revert isCreatorApiPath to the old prefix match and
+// these ALLOW-through (200), turning this suite RED.
+const BRAND_AUTHORITY_DENIED: readonly { path: string; method: string }[] = [
+  { path: "/api/posts/xyz/approve", method: "POST" },
+  { path: "/api/posts/xyz/reject", method: "POST" },
+  { path: "/api/posts/xyz/comments", method: "GET" },
+  { path: "/api/posts/xyz/comments", method: "POST" },
+  { path: "/api/user/delete", method: "DELETE" },
 ];
 // Must STILL 403 for a flagged editor/VA — unlisted, brand/admin, VA-management,
-// and the deliberately-excluded creator-adjacent trees.
+// the deliberately-excluded creator-adjacent trees, and the brand-authority
+// routes above.
 const DENIED_API_SAMPLE = [
   "/api/brand/team",
   "/api/admin/impersonate/status",
   "/api/ultra/va-invites", // VA management — explicitly out of scope
   "/api/community/member/todos", // excluded whole tree (mixed self/org scoping)
   "/api/stripe/portal", // money surface stays behind the staff wall
+  "/api/user", // no bare /api/user route — fail closed
+  "/api/posts/xyz/approve", // brand authority — must never inherit the exemption
+  "/api/posts/xyz/comments", // brand authority (checkBrandAccess)
+  "/api/user/delete", // destructive whole-account delete
   "/api/foobar", // any unlisted /api/*
 ];
 
@@ -205,6 +247,14 @@ describe("dual-account confinement — EDITOR / HEAD_EDITOR", () => {
     }
   });
 
+  it("BLOCKER: a flagged editor is 403'd on approve / reject / comments / delete (brand authority — real methods)", async () => {
+    mockGetToken.mockResolvedValue({ ...EDITOR_TOKEN_BASE, isCreatorEnabled: true });
+    for (const { path, method } of BRAND_AUTHORITY_DENIED) {
+      const res = await middleware(reqFor(path, undefined, method));
+      expect(res.status, `${method} ${path} must be 403 even when flagged`).toBe(403);
+    }
+  });
+
   it("REGRESSION: an UNFLAGGED editor is 403'd on the SAME creator APIs (byte-identical to today)", async () => {
     mockGetToken.mockResolvedValue(EDITOR_TOKEN_BASE);
     for (const path of ALLOWLISTED_API_SAMPLE) {
@@ -265,6 +315,14 @@ describe("dual-account confinement — VA", () => {
     }
   });
 
+  it("BLOCKER: a flagged VA is 403'd on approve / reject / comments / delete (brand authority — real methods)", async () => {
+    mockGetToken.mockResolvedValue({ ...VA_TOKEN_BASE, isCreatorEnabled: true });
+    for (const { path, method } of BRAND_AUTHORITY_DENIED) {
+      const res = await middleware(reqFor(path, undefined, method));
+      expect(res.status, `${method} ${path} must be 403 even when flagged`).toBe(403);
+    }
+  });
+
   it("REGRESSION: an UNFLAGGED VA is 403'd on the SAME creator APIs (byte-identical to today)", async () => {
     mockGetToken.mockResolvedValue(VA_TOKEN_BASE);
     for (const path of ALLOWLISTED_API_SAMPLE) {
@@ -315,6 +373,67 @@ describe("dual-account — MANAGER team member (role=CREATOR, no confinement)", 
     mockGetToken.mockResolvedValue(MANAGER_TOKEN_BASE);
     const res = await middleware(reqFor("/api/campaigns"));
     expect(res.status).toBe(200);
+  });
+});
+
+describe("dual-account BOOTSTRAP — enable-creator reachable while UNFLAGGED", () => {
+  // The opt-in is chicken-and-egg: an editor/VA who wants to ENABLE is by
+  // definition UNFLAGGED, so a flag-gated confinement would 403 the very
+  // bootstrap call. `/api/user/enable-creator` is self-row-only (POST on / DELETE
+  // off — never another row, never destructive) and is therefore exempt
+  // UNCONDITIONALLY, before the flag check. This is the exact regression the
+  // panel found (the mocked-fetch sidebar test could not catch it).
+  //
+  // MUTATION-SMOKE anchor (b): re-gate the bootstrap behind the flag (drop the
+  // `isCreatorBootstrapApi ||` from editorCreatorExempt / vaCreatorExempt) and
+  // these ALLOW tests go RED.
+
+  it("an UNFLAGGED editor can POST /api/user/enable-creator through confinement", async () => {
+    mockGetToken.mockResolvedValue(EDITOR_TOKEN_BASE); // no isCreatorEnabled
+    const res = await middleware(
+      reqFor("/api/user/enable-creator", undefined, "POST"),
+    );
+    expect(res.status).toBe(200);
+  });
+
+  it("an UNFLAGGED VA can POST /api/user/enable-creator through confinement", async () => {
+    mockGetToken.mockResolvedValue(VA_TOKEN_BASE);
+    const res = await middleware(
+      reqFor("/api/user/enable-creator", undefined, "POST"),
+    );
+    expect(res.status).toBe(200);
+  });
+
+  it("the bootstrap also allows the DELETE (disable) direction for an editor", async () => {
+    mockGetToken.mockResolvedValue(EDITOR_TOKEN_BASE);
+    const res = await middleware(
+      reqFor("/api/user/enable-creator", undefined, "DELETE"),
+    );
+    expect(res.status).toBe(200);
+  });
+
+  it("bootstrap stays MINIMAL — an UNFLAGGED editor is STILL 403'd on other /api/user/* routes", async () => {
+    mockGetToken.mockResolvedValue(EDITOR_TOKEN_BASE);
+    for (const { path, method } of [
+      { path: "/api/user/plan", method: "GET" }, // listed but flag-gated → denied unflagged
+      { path: "/api/user/delete", method: "DELETE" }, // not listed at all
+      { path: "/api/user/profile", method: "GET" },
+    ]) {
+      const res = await middleware(reqFor(path, undefined, method));
+      expect(res.status, `${method} ${path} must 403 while unflagged`).toBe(403);
+    }
+  });
+
+  it("a FLAGGED editor keeps enable-creator working (POST + DELETE)", async () => {
+    mockGetToken.mockResolvedValue({ ...EDITOR_TOKEN_BASE, isCreatorEnabled: true });
+    const post = await middleware(
+      reqFor("/api/user/enable-creator", undefined, "POST"),
+    );
+    expect(post.status).toBe(200);
+    const del = await middleware(
+      reqFor("/api/user/enable-creator", undefined, "DELETE"),
+    );
+    expect(del.status).toBe(200);
   });
 });
 

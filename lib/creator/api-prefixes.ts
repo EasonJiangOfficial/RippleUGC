@@ -1,96 +1,272 @@
 /**
- * CREATOR_API_PREFIXES — the EXACT allowlist of creator data-API namespaces a
- * FLAGGED (`isCreatorEnabled === true`) editor/VA team member may reach IN
- * ADDITION to their own /editor|/va surface.
+ * CREATOR_SELF_SCOPED_API_ROUTES — the EXACT, individually-verified allowlist of
+ * creator DATA-API *routes* a FLAGGED (`isCreatorEnabled === true`) editor/VA team
+ * member may reach IN ADDITION to their own /editor|/va surface.
  *
- * Round 1 gave a flagged editor/VA the creator PAGES but left every creator
- * DATA call 403'd by the editor/VA confinement gate (isCreatorPage covers pages
- * only), so their creator side was a dead shell. This allowlist closes that gap
- * — but deliberately as an EXPLICIT, NAMED set, never a broad `/api/*` pass.
+ * WHY THIS IS A ROUTE LIST, NOT A PREFIX LIST (round-2 fix — privilege-escalation
+ * blocker):
+ *   Round 2 originally shipped a PREFIX allowlist (`/api/posts` … ) matched with
+ *   `pathname === p || pathname.startsWith(`${p}/`)`. That FAILS OPEN: the single
+ *   entry `/api/posts` admitted EVERY sub-route, including three that are NOT
+ *   session-self-scoped — they authorize on BRAND/ORG context:
+ *     - POST /api/posts/[id]/approve   (requireBrandSession → any BrandTeamMember
+ *     - POST /api/posts/[id]/reject     row, EDITOR/VA included, maps to MANAGER)
+ *     - GET/POST /api/posts/[id]/comments (checkBrandAccess → true for ANY member)
+ *   A flagged editor/VA could therefore approve/reject/comment on creators' posts
+ *   AS THE BRAND. `enable-creator` is self-serve, so the escalation was reachable.
+ *
+ * THE MATCHER IS FAIL-CLOSED. `matchesRoutePattern` is SEGMENT-EXACT and
+ * dynamic-segment-aware: a pattern matches a request path with the SAME segment
+ * count where every literal segment is equal and every `[param]` segment matches
+ * exactly one non-empty segment. So `/api/posts/[id]` matches `/api/posts/abc123`
+ * but NOT `/api/posts/abc123/approve` (segment-count differs) and NOT `/api/posts`
+ * (segment-count differs). CONSEQUENCE: a NEW sub-route added under any namespace
+ * below is DENIED until it is explicitly added here — new routes fail closed, so a
+ * future brand-authority route can never silently inherit the creator exemption.
+ *
+ * EVERY route listed below was INDIVIDUALLY OPENED AND VERIFIED to be
+ * session-self-scoped: its handler derives the acting user from the SESSION
+ * (`requireSession().userId`, the session-first `resolveActingUserId` — which only
+ * widens to a signed, org-matched, DB-validated "View as" cookie, never a
+ * body/query id — `requireProUser`, or `requireSapientAccess`, both session-plan
+ * gates) and keys every read/write on that user id (ownership `where: { …, userId }`
+ * or a membership check), NEVER on brand/org/other-user context. The three
+ * brand-authority routes above, `requireBrandSession`/`requireOrgSession`/
+ * `checkBrandAccess` routes generally, and the destructive whole-account
+ * `/api/user/delete` are DELIBERATELY EXCLUDED (see below).
  *
  * SAFETY CONTRACT (pinned by __tests__/middleware-creator-dual-account.test.ts):
- *   - UNFLAGGED editors/VAs: byte-identical to today — 403 on ALL of it.
- *   - FLAGGED editors/VAs: pass ONLY the prefixes below; still 403 on
- *     brand/admin/VA-management APIs and on ANY unlisted /api/*.
+ *   - UNFLAGGED editors/VAs: byte-identical to today — 403 on ALL of it EXCEPT the
+ *     unconditional CREATOR_BOOTSTRAP_API_ROUTES set (enable-creator), which they
+ *     MUST reach to opt in (chicken-and-egg: the opt-in call is self-row-only and
+ *     safe, so it bypasses the flag gate).
+ *   - FLAGGED editors/VAs: pass ONLY the exact routes below; still 403 on
+ *     brand/admin/VA-management APIs, on approve/reject/comments/delete, and on
+ *     ANY unlisted /api/*.
  *   - Plain CREATOR sessions and BRAND owners: zero behavior change (these gates
  *     never applied to them).
  *
- * EVERY listed prefix was verified to be a creator-EXCLUSIVE namespace whose
- * handlers derive their acting user from the SESSION (`requireSession` / the
- * session-first `resolveActingUserId`, which only ever widens to a signed,
- * org-matched, DB-validated "View as" cookie — never a body/query id) and scope
- * their queries to that user id. None shares a top-level name with a
- * brand/admin/editor/VA-management tree.
- *
- *   /api/dashboard   creator dashboard aggregates — every query userId-scoped.
- *   /api/campaigns   the creator's campaigns + joins; [id] routes ownership/
- *                    membership-checked; leaderboards are a joined-campaign view.
- *   /api/posts       the creator's scheduled posts; [id] routes userId-owned.
- *   /api/accounts    the creator's connected accounts; where:{userId}.
- *   /api/finances    the creator's earnings/payouts; userId-scoped.
- *   /api/videos      the creator's uploads; /serve enforces path.startsWith(id).
- *   /api/user        profile / plan / avatar / delete / onboarding-complete /
- *                    enable-creator — every handler keys id: session userId
- *                    (enable-creator is the caller's OWN flag = the disable path).
- *   /api/creator     payout-account / referrals / editors / inquiries /
- *                    onboarding-roadmap — all requireSession, creator's own rows.
- *   /api/targets     [id] PATCH ownership-checked via scheduledPost.userId.
- *   /api/drive       folders — requireProUser (session plan gate), userId-scoped.
- *   /api/sapient     video-feedback — requireSapientAccess wraps requireSession.
- *   /api/tutorial    cleanup — requireSession, deletes only the caller's state.
- *
  * DELIBERATELY EXCLUDED (fail closed — see the round-2 PR body / CONCERNS):
- *   /api/community   MIXED: the creator dashboard's member widgets
- *                    (member/todos, member/weekly-goals, member/roadmap-summaries,
- *                    self-todos, weekly-goals) ARE self-scoped, but sibling
- *                    routes under the SAME top-level prefix (dashboard, team,
- *                    invites, impersonate, member/course, member/roadmap) are
- *                    leader/org-scoped or query-`communityId`-keyed. A prefix
- *                    allowlist can't include the safe ones without opening the
- *                    dangerous ones, so we exclude the whole tree. Consequence:
- *                    CreatorWorkspaceHub's community widgets 403 for a flagged
- *                    editor/VA and degrade to their empty state (the component
- *                    already `r.ok ? … : {…}`-guards every one) — not a crash.
- *   /api/ultra       VA-MANAGEMENT (va-invites) + Ultra application — explicitly
- *                    out of scope (the brief bars VA-management APIs).
- *   /api/stripe      checkout / portal / connect — money surface; keeping it 403
- *                    preserves the staff money-safety boundary.
- *   /api/portfolio   ships dark behind PORTFOLIO_MAKER_ENABLED (middleware 404s
- *                    it already).
+ *   /api/posts/[id]/approve, /reject          brand authority (requireBrandSession)
+ *   /api/posts/[id]/comments                  brand authority (checkBrandAccess —
+ *                                             leaks the org's whole comment thread;
+ *                                             the creator's own-post thread degrades
+ *                                             to empty in PostCommentThread, no crash)
+ *   /api/user/delete                          destructive whole-account delete; the
+ *                                             creator side must NOT reach it (a
+ *                                             staff-vs-creator split delete is round 3)
+ *   /api/creator/preferred-editor             disabled (410); not called
+ *   /api/posts/[id]/retry-link                public email-token GET, not a
+ *                                             session-authed dashboard call
+ *   /api/community, /api/ultra, /api/stripe,  brand/VA-management/money/dark surfaces
+ *   /api/portfolio                            (never listed; fail closed by default)
  *
  * (/api/auth is already exempt from the editor/VA gates via their `isAuthApi`
  * carve-out, so /api/auth/change-password on the settings page keeps working
  * without being listed here.)
  *
- * Client-safe: a plain string array + a pure matcher, no server imports — the
- * Edge-runtime middleware and its tests share ONE source of truth.
+ * Edge-safe: a plain string array + a pure matcher, NO server imports (prisma /
+ * Node APIs) — this module is imported into middleware.ts (Edge runtime) and its
+ * tests share ONE source of truth.
  */
 
-/** Creator-exclusive, session-self-scoped API namespaces (see module header). */
-export const CREATOR_API_PREFIXES = [
+/**
+ * Creator-EXCLUSIVE, individually-verified session-self-scoped API routes.
+ * Dynamic segments use `[param]`; the matcher treats any `[…]` segment as a
+ * single non-empty wildcard (the name inside is documentation only).
+ */
+export const CREATOR_SELF_SCOPED_API_ROUTES = [
+  // ── /api/dashboard — creator dashboard aggregates (resolveActingUserId, every
+  //    query userId-scoped) ──────────────────────────────────────────────────
   "/api/dashboard",
+  "/api/dashboard/instagram-insights",
+  "/api/dashboard/posting-consistency",
+  "/api/dashboard/views-by-campaign",
+
+  // ── /api/campaigns — the creator's campaigns + joins. List is
+  //    `where: { userId }`; [id] routes are ownership (`where: { id, userId }`)
+  //    or membership-checked (brandMembership { brandId, userId }) ────────────
   "/api/campaigns",
+  "/api/campaigns/[id]",
+  "/api/campaigns/[id]/accounts",
+  "/api/campaigns/[id]/accounts/[accountId]",
+  "/api/campaigns/[id]/analytics",
+  "/api/campaigns/[id]/archive",
+  "/api/campaigns/[id]/click",
+  "/api/campaigns/[id]/documents",
+  "/api/campaigns/[id]/drive-watch",
+  "/api/campaigns/[id]/feedback",
+  "/api/campaigns/[id]/inspiration",
+  "/api/campaigns/[id]/inspiration/[sourceId]",
+  "/api/campaigns/[id]/inspiration/[sourceId]/scrape",
+  "/api/campaigns/[id]/inspiration/scrape-all",
+  "/api/campaigns/[id]/leaderboard",
+  "/api/campaigns/[id]/logo",
+  "/api/campaigns/[id]/program-leaderboard",
+  "/api/campaigns/[id]/refresh-views",
+  "/api/campaigns/[id]/stats",
+  "/api/campaigns/[id]/videos",
+  "/api/campaigns/[id]/videos/[videoId]",
+  "/api/campaigns/[id]/videos/earnings",
+  "/api/campaigns/connect",
+  "/api/campaigns/joinable",
+  "/api/campaigns/joinable/[id]/join",
+  "/api/campaigns/limit",
+  "/api/campaigns/reconcile",
+
+  // ── /api/posts — the creator's scheduled posts. List + [id] are
+  //    `where: { id, userId }`; sub-routes session-scoped. approve/reject/
+  //    comments/retry-link are EXCLUDED (see header) ───────────────────────────
   "/api/posts",
+  "/api/posts/[id]",
+  "/api/posts/[id]/events",
+  "/api/posts/[id]/insights",
+  "/api/posts/[id]/irrelevant",
+  "/api/posts/[id]/reference-video",
+  "/api/posts/[id]/reference-video/from-url",
+  "/api/posts/[id]/retry-target",
+  "/api/posts/[id]/transcribe",
+  "/api/posts/draft",
+  "/api/posts/ensure-daily",
+  "/api/posts/graph-data",
+  "/api/posts/rebalance-sort-order",
+
+  // ── /api/accounts — the creator's connected accounts; `where: { id, userId }` ─
   "/api/accounts",
+  "/api/accounts/[id]",
+  "/api/accounts/[id]/auto-warmup",
+  "/api/accounts/[id]/cookies",
+  "/api/accounts/[id]/sync",
+  "/api/accounts/[id]/tiktok-creator-info",
+  "/api/accounts/sync-from-pfm",
+
+  // ── /api/finances — the creator's earnings/payouts; userId-scoped ───────────
   "/api/finances",
+  "/api/finances/post-payment",
+
+  // ── /api/videos — the creator's uploads; requireSession/requireProUser;
+  //    /serve enforces `path.startsWith(`${userId}/`)` ───────────────────────
   "/api/videos",
-  "/api/user",
-  "/api/creator",
-  "/api/targets",
-  "/api/drive",
-  "/api/sapient",
-  "/api/tutorial",
+  "/api/videos/[id]/stream",
+  "/api/videos/[id]/thumb",
+  "/api/videos/from-drive",
+  "/api/videos/from-drive-batch",
+  "/api/videos/from-drive-folder",
+  "/api/videos/presign",
+  "/api/videos/serve",
+
+  // ── /api/user — profile / plan / avatar / onboarding-complete / enable-creator.
+  //    Every handler keys `id: session userId`. /api/user/delete is EXCLUDED. ──
+  "/api/user/avatar",
+  "/api/user/enable-creator",
+  "/api/user/onboarding-complete",
+  "/api/user/plan",
+  "/api/user/profile",
+
+  // ── /api/creator — the creator's own rows (requireSession); preferred-editor
+  //    (410) EXCLUDED ───────────────────────────────────────────────────────
+  "/api/creator/brand-payout-info",
+  "/api/creator/brand-payout-info/[brandId]",
+  "/api/creator/editors",
+  "/api/creator/inquiries",
+  "/api/creator/inquiries/[id]",
+  "/api/creator/onboarding-roadmap",
+  "/api/creator/payout-account",
+  "/api/creator/payout-account/onboarding",
+  "/api/creator/referrals",
+  "/api/creator/referrals/balance",
+  "/api/creator/referrals/link",
+  "/api/creator/referrals/withdraw",
+
+  // ── /api/targets — [id] PATCH ownership-checked via scheduledPost.userId ─────
+  "/api/targets/[id]",
+
+  // ── /api/drive — folders; requireProUser (session plan gate), userId-scoped ──
+  "/api/drive/folders",
+
+  // ── /api/sapient — requireSapientAccess wraps requireSession, creator's own ──
+  "/api/sapient/my-videos",
+  "/api/sapient/scans",
+  "/api/sapient/scans/[id]",
+  "/api/sapient/upload-url",
+
+  // ── /api/tutorial — requireSession, deletes only the caller's demo state ─────
+  "/api/tutorial/cleanup",
 ] as const;
 
 /**
- * True when `pathname` is inside an allowlisted creator API namespace.
+ * CREATOR_BOOTSTRAP_API_ROUTES — routes an editor/VA must reach REGARDLESS of the
+ * `isCreatorEnabled` flag, checked BEFORE the flag-gated allowlist.
  *
- * Matches an EXACT prefix or a `${prefix}/…` child — the trailing-slash boundary
- * stops `/api/users` or `/api/user-admin` from matching `/api/user` (mirrors the
- * isCreatorPage boundary in middleware.ts).
+ * The opt-in is chicken-and-egg: an editor/VA who wants to ENABLE a creator
+ * account is by definition UNFLAGGED, so the flag-gated confinement would 403 the
+ * very bootstrap call. `/api/user/enable-creator` is self-row-only for BOTH
+ * directions (POST flips the caller's own `isCreatorEnabled` on; DELETE flips it
+ * off — never touches another row, never destroys data), so it is safe to always
+ * allow. This does NOT loosen the flag gate — it is a small, explicit,
+ * always-allowed set. Everything else stays flag-gated.
+ */
+export const CREATOR_BOOTSTRAP_API_ROUTES = [
+  "/api/user/enable-creator",
+] as const;
+
+/** Split a path into segments, preserving the leading "" from the leading "/"
+ *  and stripping exactly one trailing slash (so `/api/x/` ≡ `/api/x`). Query /
+ *  hash fragments are defensively dropped. A `//` produces an EMPTY segment that
+ *  cannot match a literal or a `[param]` (which requires a non-empty segment), so
+ *  collapsed/oddly-slashed paths fail closed. */
+function splitSegments(path: string): string[] {
+  const noQueryOrHash = path.split(/[?#]/, 1)[0];
+  const trimmed =
+    noQueryOrHash.length > 1 && noQueryOrHash.endsWith("/")
+      ? noQueryOrHash.slice(0, -1)
+      : noQueryOrHash;
+  return trimmed.split("/");
+}
+
+/**
+ * SEGMENT-EXACT, dynamic-segment-aware match (fail-closed).
+ *
+ * `pattern` matches `pathname` iff they have the SAME number of segments, every
+ * literal segment is byte-equal, and every `[param]` segment lines up with a
+ * single NON-EMPTY segment. It never treats a longer path as a match of a shorter
+ * pattern (no prefix matching) and never decodes `%2f` (an encoded slash stays
+ * inside one segment and fails to match), so it can't be tricked into widening.
+ */
+export function matchesRoutePattern(pathname: string, pattern: string): boolean {
+  const pathSegs = splitSegments(pathname);
+  const patSegs = splitSegments(pattern);
+  if (pathSegs.length !== patSegs.length) return false;
+  for (let i = 0; i < patSegs.length; i++) {
+    const patSeg = patSegs[i];
+    const isDynamic = patSeg.startsWith("[") && patSeg.endsWith("]");
+    if (isDynamic) {
+      // A dynamic segment matches exactly one non-empty path segment.
+      if (pathSegs[i].length === 0) return false;
+    } else if (patSeg !== pathSegs[i]) {
+      return false;
+    }
+  }
+  return true;
+}
+
+/**
+ * True when `pathname` is one of the individually-verified, session-self-scoped
+ * creator API ROUTES (see CREATOR_SELF_SCOPED_API_ROUTES). Fail-closed: anything
+ * not explicitly listed returns false.
  */
 export function isCreatorApiPath(pathname: string): boolean {
-  return CREATOR_API_PREFIXES.some(
-    (p) => pathname === p || pathname.startsWith(`${p}/`),
+  return CREATOR_SELF_SCOPED_API_ROUTES.some((route) =>
+    matchesRoutePattern(pathname, route),
+  );
+}
+
+/**
+ * True when `pathname` is an unconditional creator BOOTSTRAP route — reachable by
+ * an editor/VA even while UNFLAGGED (see CREATOR_BOOTSTRAP_API_ROUTES).
+ */
+export function isCreatorBootstrapApiPath(pathname: string): boolean {
+  return CREATOR_BOOTSTRAP_API_ROUTES.some((route) =>
+    matchesRoutePattern(pathname, route),
   );
 }
