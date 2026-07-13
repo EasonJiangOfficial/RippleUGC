@@ -100,6 +100,8 @@ interface FetchConfig {
   limit?: { used: number; limit: number | null };
   campaigns?: Record<string, Record<string, unknown> | "404">;
   patchGarbage?: boolean;
+  /** First DELETE returns 500, subsequent ones succeed (retry-path coverage). */
+  deleteFailFirst?: boolean;
 }
 
 let calls: { url: string; method: string }[];
@@ -109,6 +111,7 @@ function installFetch(config: FetchConfig = {}) {
   const campaigns: Record<string, Record<string, unknown> | "404"> = {
     ...(config.campaigns ?? {}),
   };
+  let deleteAttempts = 0;
   calls = [];
   vi.stubGlobal(
     "fetch",
@@ -138,6 +141,14 @@ function installFetch(config: FetchConfig = {}) {
           return ok(merged);
         }
         if (method === "DELETE") {
+          deleteAttempts += 1;
+          if (config.deleteFailFirst && deleteAttempts === 1) {
+            return {
+              ok: false,
+              status: 500,
+              json: async () => ({ error: "Delete failed" }),
+            } as Response;
+          }
           delete campaigns[id];
           return ok({ success: true });
         }
@@ -237,6 +248,56 @@ describe("CreateCampaignWizard · abandonment cluster", () => {
     expect(calls.some((c) => c.method === "DELETE")).toBe(false);
     // The draft is still there for next time.
     expect(rawDraft()).toEqual({ campaignId: "existing1", step: 3 });
+  });
+
+  it("Discard failure keeps the draft + dialog (no orphan), and a retry succeeds", async () => {
+    seedDraft("existing1", 3);
+    installFetch({
+      campaigns: { existing1: ownCampaign() },
+      deleteFailFirst: true,
+    });
+
+    render(<CreateCampaignWizardPage />);
+    await screen.findByRole("heading", { name: /daily video limit/i });
+
+    await userEvent.click(screen.getByRole("button", { name: /back to campaigns/i }));
+    await screen.findByRole("dialog", { name: /leave campaign setup/i });
+
+    // First attempt: DELETE 500 → error shown, draft PRESERVED, no navigation,
+    // dialog still open (no orphan campaign with a lost resume path).
+    await userEvent.click(screen.getByRole("button", { name: /discard draft/i }));
+    await waitFor(() =>
+      expect(screen.getByRole("alert")).toHaveTextContent(/try again/i),
+    );
+    expect(rawDraft()).toEqual({ campaignId: "existing1", step: 3 });
+    expect(pushSpy).not.toHaveBeenCalled();
+    expect(
+      screen.getByRole("dialog", { name: /leave campaign setup/i }),
+    ).toBeInTheDocument();
+
+    // Retry: DELETE now succeeds → draft cleared + navigated.
+    await userEvent.click(screen.getByRole("button", { name: /discard draft/i }));
+    await waitFor(() => expect(rawDraft()).toBeNull());
+    expect(pushSpy).toHaveBeenCalledWith("/campaigns");
+    expect(
+      calls.filter((c) => c.url === "/api/campaigns/existing1" && c.method === "DELETE"),
+    ).toHaveLength(2);
+  });
+
+  it("does NOT resume a draft whose fetched campaign is brand-linked (brandId != null) — clears + fresh", async () => {
+    seedDraft("brandcamp", 3);
+    installFetch({
+      campaigns: { brandcamp: ownCampaign({ id: "brandcamp", brandId: "brand-x" }) },
+      limit: { used: 0, limit: null },
+    });
+
+    render(<CreateCampaignWizardPage />);
+
+    // A brand-linked row is not a create-your-own draft — clear it and start
+    // fresh at Step 1 (this guards the parsed.brandId === null resume gate).
+    await screen.findByRole("heading", { name: /create your campaign/i });
+    expect(rawDraft()).toBeNull();
+    expect(calls.some((c) => c.url === "/api/campaigns/limit")).toBe(true);
   });
 
   it("cap pre-check blocks Step 1 and offers upgrade (no name input rendered)", async () => {

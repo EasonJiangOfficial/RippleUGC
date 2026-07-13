@@ -73,6 +73,7 @@ export default function CreateCampaignWizardPage() {
   const [finishing, setFinishing] = useState(false);
   const [showExitConfirm, setShowExitConfirm] = useState(false);
   const [discarding, setDiscarding] = useState(false);
+  const [discardError, setDiscardError] = useState<string | null>(null);
 
   // Mount: resume a saved draft if one exists AND still belongs to the user;
   // otherwise gate a fresh start behind the plan cap (same predicate the
@@ -179,6 +180,7 @@ export default function CreateCampaignWizardPage() {
       router.push("/campaigns");
       return;
     }
+    setDiscardError(null);
     setShowExitConfirm(true);
   }, [campaign, router]);
 
@@ -195,10 +197,27 @@ export default function CreateCampaignWizardPage() {
   const handleDiscardDraft = useCallback(async () => {
     if (discarding) return;
     setDiscarding(true);
+    setDiscardError(null);
     if (campaign) {
-      await fetch(`/api/campaigns/${campaign.id}`, { method: "DELETE" }).catch(
-        () => {},
-      );
+      let ok = false;
+      try {
+        const res = await fetch(`/api/campaigns/${campaign.id}`, {
+          method: "DELETE",
+        });
+        ok = res.ok;
+      } catch {
+        ok = false;
+      }
+      // On failure the row survives — DO NOT clear the draft or navigate, or
+      // we'd strand an orphan campaign eating a plan slot with no resume path.
+      // Keep the dialog open with a retryable error.
+      if (!ok) {
+        setDiscarding(false);
+        setDiscardError(
+          "Couldn't discard this campaign — check your connection and try again.",
+        );
+        return;
+      }
     }
     clearCreateDraft();
     router.push("/campaigns");
@@ -303,6 +322,7 @@ export default function CreateCampaignWizardPage() {
           aria-label="Leave campaign setup"
           onClick={(e) => {
             if (e.target === e.currentTarget && !discarding) {
+              setDiscardError(null);
               setShowExitConfirm(false);
             }
           }}
@@ -321,6 +341,14 @@ export default function CreateCampaignWizardPage() {
                 campaign and free the slot.
               </p>
             </div>
+            {discardError && (
+              <p
+                className="text-sm text-red-500 dark:text-red-400 text-center"
+                role="alert"
+              >
+                {discardError}
+              </p>
+            )}
             <div className="flex flex-col gap-2 pt-1">
               <Button
                 variant="primary"
@@ -338,7 +366,10 @@ export default function CreateCampaignWizardPage() {
               </Button>
               <Button
                 variant="ghost"
-                onClick={() => setShowExitConfirm(false)}
+                onClick={() => {
+                  setDiscardError(null);
+                  setShowExitConfirm(false);
+                }}
                 disabled={discarding}
               >
                 Keep editing
