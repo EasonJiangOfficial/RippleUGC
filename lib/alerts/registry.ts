@@ -51,6 +51,7 @@ export const ALERT_SOURCES = {
   CRON_CREATOR_TREND_ALERTS: "cron/creator-trend-alerts",
   CRON_EDITOR_TREND_ALERTS: "cron/editor-trend-alerts",
   CRON_VA_TREND_ALERTS: "cron/va-trend-alerts",
+  CRON_CAMPAIGN_PACE_ALERTS: "cron/campaign-pace-alerts",
   CRON_CREATOR_PERFORMANCE_EMAILS: "cron/creator-performance-emails",
   CRON_POST_MILESTONE_EMAILS: "cron/post-milestone-emails",
   CRON_AUTO_PAY_CYCLES: "cron/auto-pay-cycles",

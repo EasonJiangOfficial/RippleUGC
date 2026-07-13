@@ -1,5 +1,6 @@
 /**
- * Unified org trend feed — merges creator + editor + VA alerts for brand/community surfaces.
+ * Unified org trend feed — merges creator + editor + VA + campaign alerts for
+ * brand/community surfaces.
  */
 import {
   listCreatorTrendAlerts,
@@ -23,9 +24,15 @@ import {
   markVaTrendAlertRead,
   dismissVaTrendAlert,
 } from "@/lib/alerts/va-trends/queries";
+import {
+  listCampaignTrendAlerts,
+  markCampaignTrendAlertRead,
+  dismissCampaignTrendAlert,
+} from "@/lib/alerts/campaign-trends/queries";
 import type { CreatorTrendAlertDTO } from "@/lib/alerts/creator-trends/types";
 import type { EditorTrendAlertDTO } from "@/lib/alerts/editor-trends/types";
 import type { VaTrendAlertDTO } from "@/lib/alerts/va-trends/types";
+import type { CampaignTrendAlertDTO } from "@/lib/alerts/campaign-trends/types";
 
 export {
   ALERT_VISIBILITY_DAYS,
@@ -36,12 +43,13 @@ export {
   SNOOZE_MAX_DAYS,
 };
 
-export type OrgTrendSubjectKind = "creator" | "editor" | "va";
+export type OrgTrendSubjectKind = "creator" | "editor" | "va" | "campaign";
 
 export type OrgTrendAlertDTO =
   | (CreatorTrendAlertDTO & { subjectKind: "creator" })
   | (EditorTrendAlertDTO & { subjectKind: "editor" })
-  | (VaTrendAlertDTO & { subjectKind: "va" });
+  | (VaTrendAlertDTO & { subjectKind: "va" })
+  | (CampaignTrendAlertDTO & { subjectKind: "campaign" });
 
 export interface OrgTrendAlertListResponse {
   alerts: OrgTrendAlertDTO[];
@@ -54,6 +62,7 @@ export interface OrgTrendAlertListResponse {
 export interface ListOrgTrendAlertsParams extends ListAlertsParams {
   editorId?: string;
   vaId?: string;
+  campaignId?: string;
 }
 
 export async function listOrgTrendAlerts(
@@ -65,7 +74,7 @@ export async function listOrgTrendAlerts(
   const page = Math.max(1, params.page);
   const fetchLimit = page * limit;
 
-  const [creatorRes, editorRes, vaRes] = await Promise.all([
+  const [creatorRes, editorRes, vaRes, campaignRes] = await Promise.all([
     listCreatorTrendAlerts(
       brandId,
       {
@@ -102,6 +111,18 @@ export async function listOrgTrendAlerts(
       },
       now,
     ),
+    listCampaignTrendAlerts(
+      brandId,
+      {
+        status: params.status,
+        group: params.group,
+        campaignId: params.campaignId,
+        page: 1,
+        limit: fetchLimit,
+        includeDismissed: params.includeDismissed,
+      },
+      now,
+    ),
   ]);
 
   const merged: OrgTrendAlertDTO[] = [
@@ -112,6 +133,9 @@ export async function listOrgTrendAlerts(
       (a): OrgTrendAlertDTO => ({ ...a, subjectKind: "editor" }),
     ),
     ...vaRes.alerts.map((a): OrgTrendAlertDTO => ({ ...a, subjectKind: "va" })),
+    ...campaignRes.alerts.map(
+      (a): OrgTrendAlertDTO => ({ ...a, subjectKind: "campaign" }),
+    ),
   ].sort((a, b) => b.lastTriggeredAt.localeCompare(a.lastTriggeredAt));
 
   const start = (page - 1) * limit;
@@ -119,8 +143,12 @@ export async function listOrgTrendAlerts(
 
   return {
     alerts,
-    unreadCount: creatorRes.unreadCount + editorRes.unreadCount + vaRes.unreadCount,
-    total: creatorRes.total + editorRes.total + vaRes.total,
+    unreadCount:
+      creatorRes.unreadCount +
+      editorRes.unreadCount +
+      vaRes.unreadCount +
+      campaignRes.unreadCount,
+    total: creatorRes.total + editorRes.total + vaRes.total + campaignRes.total,
     page,
     limit,
   };
@@ -135,7 +163,9 @@ export async function markOrgTrendAlertRead(
   if (creator === "ok") return "ok";
   const editor = await markEditorTrendAlertRead(brandId, alertId, now);
   if (editor === "ok") return "ok";
-  return markVaTrendAlertRead(brandId, alertId, now);
+  const va = await markVaTrendAlertRead(brandId, alertId, now);
+  if (va === "ok") return "ok";
+  return markCampaignTrendAlertRead(brandId, alertId, now);
 }
 
 export async function dismissOrgTrendAlert(
@@ -148,5 +178,7 @@ export async function dismissOrgTrendAlert(
   if (creator === "ok") return "ok";
   const editor = await dismissEditorTrendAlert(brandId, alertId, snoozeDays, now);
   if (editor === "ok") return "ok";
-  return dismissVaTrendAlert(brandId, alertId, snoozeDays, now);
+  const va = await dismissVaTrendAlert(brandId, alertId, snoozeDays, now);
+  if (va === "ok") return "ok";
+  return dismissCampaignTrendAlert(brandId, alertId, snoozeDays, now);
 }

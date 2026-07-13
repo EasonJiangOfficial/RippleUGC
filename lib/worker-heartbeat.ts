@@ -29,6 +29,7 @@ export type ServiceName =
   | "creator-trend-alerts"
   | "editor-trend-alerts"
   | "va-trend-alerts"
+  | "campaign-pace-alerts"
   | "creator-performance-emails"
   | "post-milestone-emails"
   | "auto-pay-cycles"
@@ -88,6 +89,12 @@ export const STALE_THRESHOLDS: Record<ServiceName, number> = {
   // once-daily crons above share the same tight-margin shape and were NOT
   // touched (out of this fix's scope; flagged as a follow-up concern).
   "va-trend-alerts":  27 * 60 * 60 * 1000,
+  // Campaign pace/under-delivery alerts — runs daily at 06:31 UTC, same
+  // once/24h + safeWithCronLock-across-replicas shape as va-trend-alerts
+  // above, so it inherits the same widened 3h margin from day one rather
+  // than reintroducing the tight-margin false-CRITICAL bug that finding
+  // fixed (a fresh 25h threshold would leave only ~1h of slack again).
+  "campaign-pace-alerts": 27 * 60 * 60 * 1000,
   // Weekly performance check-in emails — runs daily at 06:15 UTC.
   "creator-performance-emails": 25 * 60 * 60 * 1000,
   // Post view-milestone congrats emails — runs daily at 06:45 UTC.
