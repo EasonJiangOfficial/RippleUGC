@@ -354,10 +354,11 @@ export async function runTranscriptBackfill(
     baseRecoveryDeps.markUnEnrichable = async () => {};
   }
 
-  // Finding 1: the stored-no-speech dead-letter is performed by the backfill
-  // POST-settle (never mid-flow inside recoverAwareTranscribe), so a transient
-  // downstream enrichVideo failure leaves the row retryable. Resolve the writer
-  // once — the injected/dry-run no-op when present, else the prisma default.
+  // Every POSITIVELY-permanent dead-letter (no-speech AND dead/no-media) is
+  // performed by the backfill POST-settle (never mid-flow inside
+  // recoverAwareTranscribe / recoverAndRetryTranscript), so a transient downstream
+  // enrichVideo failure leaves the row retryable instead of stranded. Resolve the
+  // writer once — the injected/dry-run no-op when present, else the prisma default.
   const markUnEnrichableWriter =
     baseRecoveryDeps.markUnEnrichable ?? defaultMarkUnEnrichable;
 
@@ -472,22 +473,25 @@ export async function runTranscriptBackfill(
         );
         tallyRow(summary, res.skippedReason, res.hasTranscript, lastDecision);
 
-        // Finding 1 (stored path) + Round 3 (recovered path): dead-letter a
-        // no-speech row AFTER it has fully settled — never mid-flow inside
+        // Finding 1 (stored no-speech) + Round 3 (recovered no-speech) + the
+        // dead-branch fix: dead-letter a POSITIVELY-permanent row (no-speech OR a
+        // gone/no-media post) AFTER it has fully settled — never mid-flow inside
         // recoverAwareTranscribe / recoverAndRetryTranscript — so a transient
         // downstream enrichVideo failure (which would have thrown above, skipping
-        // this) leaves the row retryable instead of stranded. BOTH no-speech
-        // outcomes defer identically; the reason distinguishes them (stored URL
-        // vs re-scraped URL). Best-effort: a failed mark just means a later drain
+        // this) leaves the row retryable instead of stranded. All deferred
+        // outcomes mark identically; the reason distinguishes them (stored-url
+        // no-speech / re-scraped-url no-speech / post-gone / no-media). The
+        // ambiguous `still-unfetchable` outcome is intentionally NOT deferred here
+        // — it stays retryable. Best-effort: a failed mark just means a later drain
         // re-attempts the row.
-        const deferredReason = deferredNoSpeechReason(lastDecision);
+        const deferredReason = deferredUnEnrichableReason(lastDecision);
         if (deferredReason) {
           try {
             await markUnEnrichableWriter(row.id, deferredReason);
             summary.markedUnEnrichable++;
           } catch (markErr) {
             logger.warn(
-              `[backfill-transcripts] post-settle no-speech mark failed for ${row.id}: ` +
+              `[backfill-transcripts] post-settle unEnrichable mark failed for ${row.id}: ` +
                 (markErr instanceof Error ? markErr.message : String(markErr)),
             );
           }
@@ -570,23 +574,32 @@ function rowConsumedAsr(
 }
 
 /**
- * If the settled row's recovery decision is a terminal no-speech outcome whose
- * dead-letter is DEFERRED to post-settle, return the `unEnrichableReason` to
- * write; otherwise null. BOTH no-speech paths defer identically:
+ * If the settled row's recovery decision is a terminal, POSITIVELY-permanent
+ * outcome whose dead-letter is DEFERRED to post-settle, return the
+ * `unEnrichableReason` to write; otherwise null. All deferred paths defer
+ * identically — the recovery core emits the decision with `markedUnEnrichable:false`
+ * and writes NOTHING mid-flow; the backfill marks `unEnrichable` AFTER the row
+ * settles so a transient downstream enrichVideo throw leaves it retryable:
  *   - `stored-no-speech`    (Finding 1) → the stored URL fetched but was silent;
- *   - `recovered-no-speech` (Round 3)   → a re-scraped URL fetched but was silent.
- * The recovery core emits either decision with `markedUnEnrichable:false` and
- * writes nothing mid-flow; the backfill marks `unEnrichable` AFTER the row
- * settles so a transient downstream enrichVideo throw leaves it retryable. Taken
- * as a param so the check is not defeated by the caller's control-flow narrowing
- * of the closure-mutated `lastDecision`.
+ *   - `recovered-no-speech` (Round 3)   → a re-scraped URL fetched but was silent;
+ *   - `dead`                → the post is positively gone (404 / private) or
+ *     exposes no video CDN URL; the backfill re-selects on `transcript IS NULL`,
+ *     so without the mark it would re-scrape a gone post every drain. The reason
+ *     is carried on the decision (post-deleted-or-unavailable / scrape-returned-
+ *     no-media) and written verbatim.
+ * NOTE: `still-unfetchable` is deliberately NOT here — a fresh URL Groq still
+ * can't fetch is ambiguous (geo / private / transient CDN 403), so it stays
+ * retryable, never dead-lettered. Taken as a param so the check is not defeated
+ * by the caller's control-flow narrowing of the closure-mutated `lastDecision`.
  */
-function deferredNoSpeechReason(decision: RecoveryResult | null): string | null {
+function deferredUnEnrichableReason(decision: RecoveryResult | null): string | null {
   switch (decision?.decision) {
     case "stored-no-speech":
       return RECOVERY_REASON.NO_SPEECH_STORED;
     case "recovered-no-speech":
       return RECOVERY_REASON.NO_SPEECH;
+    case "dead":
+      return decision.reason ?? RECOVERY_REASON.DEAD;
     default:
       return null;
   }

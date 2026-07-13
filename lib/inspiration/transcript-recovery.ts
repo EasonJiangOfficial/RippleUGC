@@ -219,12 +219,12 @@ export async function recoverFreshMediaUrl(
 export type RecoveryDecision =
   | "recovered" // fresh URL + a real transcript
   | "recovered-no-speech" // fresh URL, retry produced no speech → unEnrichable (DEFERRED: caller marks post-settle)
-  | "still-unfetchable" // fresh URL, retry STILL a media-fetch failure → unEnrichable
+  | "still-unfetchable" // fresh URL obtained, retry STILL a media-fetch failure → AMBIGUOUS, left retryable (NOT marked)
   | "retry-transient" // fresh URL, retry hit a transient ASR error → left for next pass
-  | "dead" // post gone / no media → unEnrichable
+  | "dead" // post gone / no media → unEnrichable (DEFERRED: caller marks post-settle)
   | "unsupported" // platform not single-post-recoverable → left as-is
   | "scrape-transient" // scrape hit a transient error → left for next pass
-  | "stored-no-speech"; // stored URL fetched fine but has no speech → unEnrichable (R6)
+  | "stored-no-speech"; // stored URL fetched fine but has no speech → unEnrichable (R6, DEFERRED)
 
 export interface RecoveryResult {
   decision: RecoveryDecision;
@@ -232,7 +232,13 @@ export interface RecoveryResult {
   /** The fresh CDN URL, when a re-scrape produced one. */
   mediaUrl: string | null;
   reason?: string;
-  /** True when this pass marked the row `unEnrichable`. */
+  /**
+   * True when THIS pass wrote `unEnrichable` mid-flow. Always `false` now: every
+   * permanent outcome (dead / no-speech) DEFERS its dead-letter to the caller's
+   * post-settle write, and every ambiguous outcome (still-unfetchable / transient)
+   * stays retryable. Kept on the interface for backward compat + the caller's
+   * defensive tally; a future mid-flow marker would set it true.
+   */
   markedUnEnrichable: boolean;
 }
 
@@ -243,7 +249,13 @@ export interface RecoverAndRetryDeps extends RecoverMediaUrlDeps {
   ) => Promise<TranscriptionOutcome>;
   /** Persist a fresh mediaUrl to the row. Default = prisma update. */
   persistMediaUrl?: (id: string, mediaUrl: string) => Promise<void>;
-  /** Flip the row to `unEnrichable`. Default = prisma update. */
+  /**
+   * `unEnrichable` writer. NO LONGER called mid-flow by
+   * {@link recoverAndRetryTranscript} — every permanent dead-letter is now
+   * DEFERRED to the CALLER's post-settle write (see backfill-transcripts.ts,
+   * which resolves this to its post-settle writer). Retained so the backfill can
+   * inject a dry-run no-op / the prisma default. Default = prisma update.
+   */
   markUnEnrichable?: (id: string, reason: string) => Promise<void>;
   /** Observer for stats/reporting (the backfill tallies decisions here). */
   onDecision?: (result: RecoveryResult) => void;
@@ -278,14 +290,18 @@ export const defaultMarkUnEnrichable = async (
 
 /**
  * Re-scrape the row's fresh media URL and, if obtained, persist it and retry
- * transcription exactly ONCE. Marks the row `unEnrichable` MID-FLOW on the
- * media-absent terminal outcomes (dead post, retry-still-unfetchable) so it is
- * never re-attempted. The retry-NO-SPEECH terminal outcome is also permanent for
- * re-transcription, but its dead-letter is DEFERRED (Round 3 — symmetric to the
- * stored-no-speech Finding 1): it emits a `recovered-no-speech` decision with
- * `markedUnEnrichable:false` and writes NOTHING mid-flow, because the clip is
- * still caption-enrichable and a mid-flow flip would strand the row if a later
- * `enrichVideo` step threw transiently; the CALLER dead-letters post-settle.
+ * transcription exactly ONCE. Writes NOTHING to `unEnrichable` mid-flow — every
+ * terminal dead-letter is DEFERRED to the caller's post-settle write (symmetric
+ * to the no-speech deferral), because this returns `transcript:null` and
+ * `enrichVideo` then proceeds to the throwable `persistScalars`/`persistEmbedding`;
+ * a mid-flow flip would strand the row (`unEnrichable=true, enrichedAt=null`) on a
+ * TRANSIENT downstream throw. Terminal-outcome handling:
+ *   - `dead` (post positively 404/private/no-media): POSITIVELY-permanent →
+ *     emits `markedUnEnrichable:false`; the CALLER dead-letters post-settle.
+ *   - `recovered-no-speech` (fresh URL fetched, silent clip): permanent for
+ *     re-transcription → emits `markedUnEnrichable:false`; caller dead-letters.
+ *   - `still-unfetchable` (fresh URL obtained, Groq STILL can't fetch it):
+ *     AMBIGUOUS / possibly-transient → left retryable, NOT dead-lettered at all.
  * Transient scrape / ASR errors and unsupported platforms are left untouched
  * (retryable next pass).
  *
@@ -297,7 +313,6 @@ export async function recoverAndRetryTranscript(
 ): Promise<RecoveryResult> {
   const transcribe = deps.transcribe ?? transcribeFromUrlWithOutcome;
   const persistMediaUrl = deps.persistMediaUrl ?? defaultPersistMediaUrl;
-  const markUnEnrichable = deps.markUnEnrichable ?? defaultMarkUnEnrichable;
   const logger = deps.logger ?? CONSOLE_LOGGER;
 
   const emit = (result: RecoveryResult): RecoveryResult => {
@@ -334,16 +349,33 @@ export async function recoverAndRetryTranscript(
   }
 
   if (recovery.status === "dead") {
-    await markUnEnrichable(row.id, recovery.reason);
+    // POSITIVELY-permanent: a confirmed permanent scrape throw (404 / not-found /
+    // private) OR a scrape that found the post but exposed no video CDN URL
+    // (image / carousel). The dead-letter is DEFERRED to post-settle — symmetric
+    // to the no-speech branches — because writing `unEnrichable=true` MID-FLOW
+    // here would strand the row: this returns `transcript:null`, so `enrichVideo`
+    // proceeds to the throwable `persistScalars`/`persistEmbedding`, and a
+    // TRANSIENT throw there would leave an already-flipped row
+    // `unEnrichable=true, enrichedAt=null` — permanently excluded from BOTH loops.
+    // Emit `markedUnEnrichable:false` and let the CALLER dead-letter AFTER the row
+    // settles:
+    //   - the BACKFILL marks `unEnrichable` post-settle (it re-selects on
+    //     `transcript IS NULL`, so it needs the mark to stop re-scraping a gone
+    //     post every drain);
+    //   - the WORKER wires no deps, so nothing is marked here; a clean settle
+    //     stamps `enrichedAt` (the stored mediaUrl is still truthy, so
+    //     `enrichVideo`'s `!caption && !mediaUrl` early-return never fires),
+    //     excluding the row via `enrichedAt IS NULL`, and a transient downstream
+    //     throw leaves `unEnrichable=false` → retried.
     logger.log(
-      `[transcript-recovery] ${row.id}: dead (${recovery.reason}) — marked unEnrichable`,
+      `[transcript-recovery] ${row.id}: dead (${recovery.reason}) — deferring unEnrichable to post-settle`,
     );
     return emit({
       decision: "dead",
       transcript: null,
       mediaUrl: null,
       reason: recovery.reason,
-      markedUnEnrichable: true,
+      markedUnEnrichable: false,
     });
   }
 
@@ -390,16 +422,30 @@ export async function recoverAndRetryTranscript(
   }
 
   if (retry.status === "media-unfetchable") {
-    await markUnEnrichable(row.id, RECOVERY_REASON.STILL_UNFETCHABLE);
+    // AMBIGUOUS / possibly-transient — NOT dead-lettered. We just obtained a FRESH
+    // URL from a SUCCESSFUL re-scrape (the post EXISTS and exposes a video), yet
+    // Groq still could not FETCH it. `media-unfetchable` is a CONSERVATIVE verdict
+    // (isMediaFetchError excludes 429 / 5xx / timeout / socket / quota FIRST), so
+    // on a seconds-old URL "expired" is impossible — the residual causes are
+    // geo-restriction / private-media / a CDN 403 that slipped the exclusion
+    // filter, i.e. a statement about GROQ's fetch, NOT proof the post is gone.
+    // Per the invariant (ambiguous conditions stay retryable) and the module's R5
+    // conservatism, we do NOT mark `unEnrichable` here, and we do NOT defer a mark
+    // — the row is left retryable (`transcript:null, unEnrichable:false`). The
+    // fresh URL was persisted, so a later retry is cheap; the WORKER excludes a
+    // cleanly-settled row via `enrichedAt`, and the BACKFILL re-scrapes it on a
+    // later drain (a bounded, R5-style residual cost accepted over permanently
+    // dropping a LIVE post on an ambiguous fetch failure). The distinct decision
+    // is kept for observability (summary.stillUnfetchable / freshUrlObtained).
     logger.warn(
-      `[transcript-recovery] ${row.id}: fresh URL still unfetchable — marked unEnrichable`,
+      `[transcript-recovery] ${row.id}: fresh URL still unfetchable — left retryable (ambiguous, not dead-lettered)`,
     );
     return emit({
       decision: "still-unfetchable",
       transcript: null,
       mediaUrl: freshUrl,
       reason: RECOVERY_REASON.STILL_UNFETCHABLE,
-      markedUnEnrichable: true,
+      markedUnEnrichable: false,
     });
   }
 

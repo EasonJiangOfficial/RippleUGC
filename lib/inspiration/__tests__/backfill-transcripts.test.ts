@@ -688,3 +688,165 @@ describe("runTranscriptBackfill — Finding 2: refunds reserved minutes for non-
     expect(summary.estimatedAsrMinutes).toBe(0);
   });
 });
+
+describe("runTranscriptBackfill — dead-branch fix: dead-letter is DEFERRED to post-settle", () => {
+  /** Stored URL 403s → re-scrape throws a CONFIRMED-permanent 404 → `dead`. */
+  function deadDeps(
+    markUnEnrichable: (id: string, reason: string) => Promise<void>,
+  ): RecoverAndRetryDeps {
+    return {
+      scrapeInstagramPost: vi.fn().mockRejectedValue(new Error("404 not found")),
+      transcribe: vi.fn(
+        async (): Promise<TranscriptionOutcome> => ({
+          status: "media-unfetchable",
+          message: "403 failed to retrieve media",
+        }),
+      ),
+      persistMediaUrl: vi.fn(async () => {}),
+      markUnEnrichable,
+      hasRapidApiKey: () => true,
+      isPermanentScrapeError: (err: unknown) =>
+        /404|not[- ]found/i.test(err instanceof Error ? err.message : String(err)),
+      logger: SILENT,
+    };
+  }
+
+  it("dead-letters a dead row post-settle, and ONLY after persistScalars (no mid-flow mark)", async () => {
+    const markUnEnrichable = vi.fn(async () => {});
+
+    const summary = await runTranscriptBackfill({
+      loadBatch: stubLoad([brow("d1")]),
+      countBacklog: async () => 1,
+      recoveryDeps: deadDeps(markUnEnrichable),
+      checkAsrBudget: OK_BUDGET,
+      reserveAsrMinutes: async () => ({ allowed: true, release: vi.fn(async () => {}) }),
+      asrMinutesPerRow: 2,
+      sleep: NO_SLEEP,
+      logger: SILENT,
+    });
+
+    // Clean settle → the deferred dead-letter fires so a later drain (which
+    // re-selects on transcript IS NULL) stops re-scraping the 404 post every drain.
+    expect(markUnEnrichable).toHaveBeenCalledTimes(1);
+    expect(markUnEnrichable).toHaveBeenCalledWith("d1", "post-deleted-or-unavailable");
+    expect(summary.dead).toBe(1);
+    // Counted exactly ONCE (post-settle), never double-counted with tallyRow.
+    expect(summary.markedUnEnrichable).toBe(1);
+
+    // Mutation-smoke discriminator: the mark must land AFTER persistScalars (the
+    // only prisma.update on this path — persistMediaUrl is not called for a dead
+    // row, markUnEnrichable is an injected mock, embedding is skipped), proving it
+    // is POST-settle, not mid-flow. Pre-fix (mid-flow mark during transcribe) this
+    // order is reversed.
+    const scalarOrder = vi.mocked(prisma.publicCreatorVideo.update).mock
+      .invocationCallOrder[0];
+    const markOrder = markUnEnrichable.mock.invocationCallOrder[0];
+    expect(markOrder).toBeGreaterThan(scalarOrder);
+  });
+
+  it("does NOT dead-letter a dead row when a downstream enrichVideo step throws transiently (stays retryable)", async () => {
+    const markUnEnrichable = vi.fn(async () => {});
+    // persistScalars — the settle step DOWNSTREAM of the dead decision inside
+    // enrichVideo (caption-derived hook/format already computed) — throws
+    // transiently. Pre-fix, recoverAndRetryTranscript had ALREADY flipped
+    // unEnrichable=true mid-flow, stranding a row whose metadata is intact; the
+    // fix defers the mark to AFTER a clean settle, so this throw leaves the row
+    // retryable (unEnrichable=false → re-selected next drain).
+    vi.mocked(prisma.publicCreatorVideo.update).mockRejectedValue(
+      new Error("transient DB write error"),
+    );
+
+    const summary = await runTranscriptBackfill({
+      loadBatch: stubLoad([brow("d1")]),
+      countBacklog: async () => 1,
+      recoveryDeps: deadDeps(markUnEnrichable),
+      checkAsrBudget: OK_BUDGET,
+      reserveAsrMinutes: async () => ({ allowed: true, release: vi.fn(async () => {}) }),
+      asrMinutesPerRow: 2,
+      sleep: NO_SLEEP,
+      logger: SILENT,
+    });
+
+    // The load-bearing anti-stranding property: NO dead-letter on a transient
+    // downstream failure. The deferred mark runs only after a clean settle.
+    expect(markUnEnrichable).not.toHaveBeenCalled();
+    expect(summary.markedUnEnrichable).toBe(0);
+    // Counted as transient (retryable next drain), not dead.
+    expect(summary.transient).toBe(1);
+    expect(summary.dead).toBe(0);
+  });
+});
+
+describe("runTranscriptBackfill — still-unfetchable stays retryable (ambiguous, never dead-lettered)", () => {
+  /** Stored URL 403s → re-scrape yields a FRESH URL → the retry STILL 403s. */
+  function stillUnfetchableDeps(
+    markUnEnrichable: (id: string, reason: string) => Promise<void>,
+  ): RecoverAndRetryDeps {
+    return {
+      scrapeInstagramPost: vi
+        .fn()
+        .mockResolvedValue({ mediaUrl: "https://fresh.cdn/v.mp4" }),
+      transcribe: vi.fn(
+        async (): Promise<TranscriptionOutcome> => ({
+          status: "media-unfetchable",
+          message: "403 failed to retrieve media",
+        }),
+      ),
+      persistMediaUrl: vi.fn(async () => {}),
+      markUnEnrichable,
+      hasRapidApiKey: () => true,
+      isPermanentScrapeError: () => false,
+      logger: SILENT,
+    };
+  }
+
+  it("clean settle → counted stillUnfetchable, NEVER dead-lettered (stays retryable next drain)", async () => {
+    const markUnEnrichable = vi.fn(async () => {});
+
+    const summary = await runTranscriptBackfill({
+      loadBatch: stubLoad([brow("su1")]),
+      countBacklog: async () => 1,
+      recoveryDeps: stillUnfetchableDeps(markUnEnrichable),
+      checkAsrBudget: OK_BUDGET,
+      reserveAsrMinutes: async () => ({ allowed: true, release: vi.fn(async () => {}) }),
+      asrMinutesPerRow: 2,
+      sleep: NO_SLEEP,
+      logger: SILENT,
+    });
+
+    expect(summary.stillUnfetchable).toBe(1);
+    // A fresh URL WAS obtained (the post exists) — reflected in freshUrlObtained.
+    expect(summary.freshUrlObtained).toBe(1);
+    // A fresh URL Groq still can't fetch is AMBIGUOUS → NEVER dead-lettered
+    // (unlike `dead`), so the row stays retryable on a later drain.
+    expect(markUnEnrichable).not.toHaveBeenCalled();
+    expect(summary.markedUnEnrichable).toBe(0);
+    expect(summary.dead).toBe(0);
+    expect(summary.recovered).toBe(0);
+  });
+
+  it("transient downstream throw → still NOT dead-lettered, counted transient (no strand)", async () => {
+    const markUnEnrichable = vi.fn(async () => {});
+    vi.mocked(prisma.publicCreatorVideo.update).mockRejectedValue(
+      new Error("transient DB write error"),
+    );
+
+    const summary = await runTranscriptBackfill({
+      loadBatch: stubLoad([brow("su1")]),
+      countBacklog: async () => 1,
+      recoveryDeps: stillUnfetchableDeps(markUnEnrichable),
+      checkAsrBudget: OK_BUDGET,
+      reserveAsrMinutes: async () => ({ allowed: true, release: vi.fn(async () => {}) }),
+      asrMinutesPerRow: 2,
+      sleep: NO_SLEEP,
+      logger: SILENT,
+    });
+
+    // Never marked either way — no mid-flow write, no deferred mark. A downstream
+    // transient throw simply leaves the row retryable (counted transient).
+    expect(markUnEnrichable).not.toHaveBeenCalled();
+    expect(summary.markedUnEnrichable).toBe(0);
+    expect(summary.transient).toBe(1);
+    expect(summary.stillUnfetchable).toBe(0);
+  });
+});
