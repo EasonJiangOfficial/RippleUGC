@@ -18,7 +18,7 @@
  *
  * Prisma is mocked; rankInspirationVideos/selectFromTieredPools are REAL.
  */
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 
 const h = vi.hoisted(() => ({
   listSources: vi.fn(),
@@ -70,8 +70,15 @@ function emptyInspirationAndFallback() {
   prismaMock.campaignRefreshLink.findMany.mockResolvedValue([]);
 }
 
+// Ultra viral-script P2 — this suite pins PRE-P2 (verbatim) behavior and
+// must stay deterministic regardless of an ambient OPENAI_API_KEY in the
+// shell env (script-drop.ts gates its LLM personalization on
+// `hasOpenAIKey()`); see script-drop-llm-adaptation.test.ts for the P2 suite.
+const originalOpenAiKey = process.env.OPENAI_API_KEY;
+
 beforeEach(() => {
   vi.clearAllMocks();
+  delete process.env.OPENAI_API_KEY;
   prismaMock.scheduledPost.count.mockResolvedValue(0);
   prismaMock.scheduledPost.findMany.mockResolvedValue([]); // no dedupe exclusions
   prismaMock.scheduledPost.create.mockResolvedValue({ id: "post-1" });
@@ -86,6 +93,10 @@ beforeEach(() => {
   h.enqueueEmail.mockResolvedValue(undefined);
   h.recordAlert.mockResolvedValue(undefined);
   h.adminRecipients.mockResolvedValue(["admin@example.com"]);
+});
+
+afterEach(() => {
+  process.env.OPENAI_API_KEY = originalOpenAiKey;
 });
 
 describe("runUltraScriptDrop — niche-matched viral pool, tier 3 (P1 §3.1, fixes G1/G6)", () => {
@@ -371,6 +382,9 @@ describe("runUltraScriptDrop — planner-row write shape stays byte-compatible (
     await runUltraScriptDrop(NOW);
 
     const data = prismaMock.scheduledPost.create.mock.calls[0][0].data;
+    // Ultra viral-script P2 adds exactly two more additive fields
+    // (scriptModel/scriptGeneratedAt — null here, no OPENAI_API_KEY
+    // configured for this suite) — same precedent as P1's trendingFormatId.
     expect(Object.keys(data).sort()).toEqual(
       [
         "id",
@@ -384,6 +398,8 @@ describe("runUltraScriptDrop — planner-row write shape stays byte-compatible (
         "ultraScriptDroppedAt",
         "sortOrder",
         "trendingFormatId",
+        "scriptModel",
+        "scriptGeneratedAt",
       ].sort(),
     );
     expect(data.userId).toBe("u1");
@@ -395,6 +411,8 @@ describe("runUltraScriptDrop — planner-row write shape stays byte-compatible (
     expect(data.ultraScriptDroppedAt).toBe(NOW);
     expect(data.vaGridManaged).toBeUndefined();
     expect(data.trendingFormatId).toBeNull();
+    expect(data.scriptModel).toBeNull();
+    expect(data.scriptGeneratedAt).toBeNull();
   });
 });
 

@@ -13,7 +13,7 @@
  *
  * Mocked Prisma proves the WHERE SHAPE, not real Postgres filtering (ledger CONCERN).
  */
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 
 const h = vi.hoisted(() => ({
   listSources: vi.fn(),
@@ -69,8 +69,14 @@ function sourceWith(video: { id: string; caption: string | null; transcript: str
   ];
 }
 
+// Ultra viral-script P2 — must stay deterministic regardless of an ambient
+// OPENAI_API_KEY in the shell env (script-drop.ts gates its LLM
+// personalization on `hasOpenAIKey()`).
+const originalOpenAiKey = process.env.OPENAI_API_KEY;
+
 beforeEach(() => {
   vi.clearAllMocks();
+  delete process.env.OPENAI_API_KEY;
   prismaMock.scheduledPost.count.mockResolvedValue(0);
   prismaMock.scheduledPost.findMany.mockResolvedValue([]);
   prismaMock.scheduledPost.create.mockResolvedValue({ id: "post-1" });
@@ -81,6 +87,10 @@ beforeEach(() => {
   h.linkReferenceVideo.mockResolvedValue(undefined);
   h.enqueueEmail.mockResolvedValue(undefined);
   h.recordAlert.mockResolvedValue(undefined);
+});
+
+afterEach(() => {
+  process.env.OPENAI_API_KEY = originalOpenAiKey;
 });
 
 describe("runUltraScriptDrop — debranded eligibility WHERE (R1 seam 4)", () => {
