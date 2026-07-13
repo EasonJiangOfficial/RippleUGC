@@ -31,11 +31,20 @@ import { emailShell } from "@/lib/email/brand";
 import { escapeHtml } from "@/lib/email/video-card";
 import {
   rankInspirationVideos,
+  selectFromTieredPools,
   captionTextFromVideo,
   scriptTextFromVideo,
-  type RankableInspirationVideo,
 } from "@/lib/ultra/rank-inspiration-videos";
 import { isSlotConflictError } from "@/lib/ultra/snap-schedule";
+
+/**
+ * Ultra viral-script P1 — 90-day per-creator dedupe window (fixes G3: the
+ * prior "already used" exclusion only looked at TODAY, so a small linked
+ * pool visibly repeated the same reference video day after day). Scoped by
+ * `userId` ONLY (not `campaignId`) — a creator with two Ultra campaigns must
+ * not get the same example video from either.
+ */
+export const DEDUPE_WINDOW_DAYS = 90;
 
 /** UTC `YYYY-MM-DD` for the worker's daily window. */
 export function utcTodayString(now: Date = new Date()): string {
@@ -78,6 +87,14 @@ interface InspirationVideoRow {
   readonly transcript: string | null;
   readonly viewCount: number;
   readonly postedAt: Date;
+  /** Which reference-video table this row came from (linkReferenceVideo needs it). */
+  readonly referenceVideoType: ReferenceVideoType;
+  /**
+   * Set when this video came from the P1 niche-viral-pool tier AND its
+   * enriched `format` label matched a currently-published TrendingFormat for
+   * the campaign's niche. Null for every tier-1/tier-2 pick.
+   */
+  readonly trendingFormatId: string | null;
 }
 
 function mapSourceVideos(
@@ -95,6 +112,8 @@ function mapSourceVideos(
         transcript: video.transcript,
         viewCount: video.viewCount,
         postedAt: video.postedAt,
+        referenceVideoType: ReferenceVideoType.PUBLIC_CREATOR_VIDEO,
+        trendingFormatId: null,
       });
     }
   }
@@ -147,10 +166,148 @@ async function loadBrandFallbackVideos(
         transcript: video.transcript,
         viewCount: video.viewCount,
         postedAt: video.postedAt,
+        referenceVideoType: ReferenceVideoType.PUBLIC_CREATOR_VIDEO,
+        trendingFormatId: null,
       });
     }
   }
   return out;
+}
+
+/**
+ * Ultra viral-script P1, tier 3 (fixes G1/G6 — "the viral-format machinery is
+ * not wired in" / cold-start empty pool): the durable niche-matched viral
+ * pool. Draws from BOTH enriched corpora the discovery pipeline already
+ * ranks — TrendVideo (niche-wide) and PublicCreatorVideo (via the parent
+ * creator's `popularNicheId`) — requiring a transcript (not a caption
+ * fallback; this tier is scoped to real enrichment output, per plan §3.1).
+ *
+ * TrendingFormat-aware: when a candidate's enriched `format` label matches a
+ * currently-PUBLISHED TrendingFormat linked to this niche, that format's id
+ * is stamped as provenance (`trendingFormatId`) for P3's "why this works"
+ * surfacing — see `publishedFormatNameMap`.
+ *
+ * NOTE (plan drift, logged in the PR report): the plan's §3.1(a) also names
+ * `TrendingFormatExampleVideo` rows as a tier-3 source. That table has no
+ * `transcript` column (fetched async, metadata-only) and there is no third
+ * `ReferenceVideoType` variant for it — linking one as a reference video
+ * would require a schema enum change + a new linkReferenceVideo branch. That
+ * is out of P1's "pool + dedupe" scope; this tier instead implements §3.1(b)
+ * (the general enriched pool filtered by niche affinity) and reaches
+ * format-awareness via the label-match provenance above.
+ */
+async function loadNicheViralPoolVideos(nicheId: string): Promise<InspirationVideoRow[]> {
+  const [trendVideos, creatorVideos, formatMap] = await Promise.all([
+    prisma.trendVideo.findMany({
+      where: { nicheId, unEnrichable: false, transcript: { not: null } },
+      select: {
+        id: true,
+        caption: true,
+        transcript: true,
+        viewCount: true,
+        postedAt: true,
+        format: true,
+      },
+    }),
+    prisma.publicCreatorVideo.findMany({
+      where: {
+        creator: { popularNicheId: nicheId },
+        retiredAt: null,
+        transcript: { not: null },
+      },
+      select: {
+        id: true,
+        caption: true,
+        transcript: true,
+        viewCount: true,
+        postedAt: true,
+        format: true,
+      },
+    }),
+    publishedFormatNameMap(nicheId),
+  ]);
+
+  const seen = new Set<string>();
+  const out: InspirationVideoRow[] = [];
+  const rows: Array<{
+    id: string;
+    caption: string | null;
+    transcript: string | null;
+    viewCount: number;
+    postedAt: Date;
+    format: string | null;
+    referenceVideoType: ReferenceVideoType;
+  }> = [
+    ...trendVideos.map((v) => ({ ...v, referenceVideoType: ReferenceVideoType.TREND_VIDEO })),
+    ...creatorVideos.map((v) => ({
+      ...v,
+      referenceVideoType: ReferenceVideoType.PUBLIC_CREATOR_VIDEO,
+    })),
+  ];
+  for (const v of rows) {
+    if (seen.has(v.id)) continue;
+    seen.add(v.id);
+    const formatKey = v.format?.trim().toLowerCase();
+    out.push({
+      id: v.id,
+      caption: v.caption,
+      transcript: v.transcript,
+      viewCount: v.viewCount,
+      postedAt: v.postedAt,
+      referenceVideoType: v.referenceVideoType,
+      trendingFormatId: formatKey ? (formatMap.get(formatKey) ?? null) : null,
+    });
+  }
+  return out;
+}
+
+/**
+ * Currently-published TrendingFormat names → id for a niche, normalised
+ * (trim + lowercase) so a case/whitespace-insensitive label match against
+ * TrendVideo/PublicCreatorVideo's LLM-classified `format` string still hits.
+ */
+async function publishedFormatNameMap(nicheId: string): Promise<Map<string, string>> {
+  const links = await prisma.trendingFormatNiche.findMany({
+    where: { nicheId, format: { isPublished: true } },
+    select: { formatId: true, format: { select: { name: true } } },
+  });
+  const map = new Map<string, string>();
+  for (const link of links) {
+    map.set(link.format.name.trim().toLowerCase(), link.formatId);
+  }
+  return map;
+}
+
+/**
+ * Ultra viral-script P1: whether a video/reference row has ever been
+ * dropped for this CREATOR (across ALL their campaigns) within the last
+ * `DEDUPE_WINDOW_DAYS` days. Fixes G3 — the prior TODAY-only exclusion let
+ * the same top-scoring video repeat day after day until its recency decay
+ * pushed it down. Scoped by `userId` only (NOT `campaignId`) so a creator
+ * running two Ultra campaigns never gets the same example video from either.
+ */
+async function usedReferenceIdsWithinWindow(
+  userId: string,
+  since: Date,
+): Promise<Set<string>> {
+  const rows = await prisma.scheduledPost.findMany({
+    where: {
+      userId,
+      ultraScriptDroppedAt: { gte: since },
+      referenceVideoId: { not: null },
+    },
+    select: { referenceVideoId: true },
+  });
+  return new Set(
+    rows
+      .map((r) => r.referenceVideoId)
+      .filter((id): id is string => typeof id === "string" && id.length > 0),
+  );
+}
+
+/** Start of the rolling `DEDUPE_WINDOW_DAYS`-day dedupe window, relative to `now`. */
+export function dedupeWindowStart(now: Date, windowDays: number = DEDUPE_WINDOW_DAYS): Date {
+  return new Date(now.getTime() - windowDays * 24 * 60 * 60 * 1000);
 }
 
 async function notifyAdminsNoInspiration(args: {
@@ -158,12 +315,20 @@ async function notifyAdminsNoInspiration(args: {
   campaignName: string;
   creatorEmail: string | null;
   dayKey: string;
+  /** Distinguishes "nothing was ever linked" from "the pool exists but every
+   *  candidate has been used in the last 90 days" — plan §7 CONCERNS calls
+   *  out that the skip semantics must change with the cross-day dedupe. */
+  reason: "no-pool" | "pool-exhausted";
 }): Promise<void> {
   const recipients = await adminRecipients();
   if (recipients.length === 0) return;
+  const detail =
+    args.reason === "pool-exhausted"
+      ? "Inspiration videos were found on the campaign, its brand fallback, and/or the niche viral pool, but every candidate has already been used for this creator within the last 90 days."
+      : "No inspiration videos with a transcript or caption were found on the campaign, its brand fallback, or the niche viral pool.";
   const inner = [
     `<p>Ultra script-drop could not run for campaign <strong>${escapeHtml(args.campaignName)}</strong> (${escapeHtml(args.campaignId)}).</p>`,
-    `<p style="color:#6b7280;margin:0;">Creator: ${escapeHtml(args.creatorEmail ?? "unknown")}. No inspiration videos with a transcript or caption were found on the campaign or its brand fallback.</p>`,
+    `<p style="color:#6b7280;margin:0;">Creator: ${escapeHtml(args.creatorEmail ?? "unknown")}. ${escapeHtml(detail)}</p>`,
   ].join("");
   const html = emailShell(inner);
   for (const to of recipients) {
@@ -174,27 +339,6 @@ async function notifyAdminsNoInspiration(args: {
       html,
     });
   }
-}
-
-async function usedReferenceIdsToday(
-  userId: string,
-  campaignId: string,
-  window: { startUtc: Date; endUtc: Date },
-): Promise<Set<string>> {
-  const rows = await prisma.scheduledPost.findMany({
-    where: {
-      userId,
-      campaignId,
-      ultraScriptDroppedAt: { gte: window.startUtc, lt: window.endUtc },
-      referenceVideoId: { not: null },
-    },
-    select: { referenceVideoId: true },
-  });
-  return new Set(
-    rows
-      .map((r) => r.referenceVideoId)
-      .filter((id): id is string => typeof id === "string" && id.length > 0),
-  );
 }
 
 /**
@@ -240,6 +384,8 @@ async function processCampaign(args: {
     dailyVideos: number;
     createdAt: Date;
     brandId: string | null;
+    /** Ultra viral-script P1 tier-3 gate — niche viral pool needs a niche. */
+    nicheId: string | null;
   };
   today: string;
   now: Date;
@@ -270,28 +416,67 @@ async function processCampaign(args: {
   const deficit = Math.max(0, campaign.dailyVideos - droppedToday);
   if (deficit === 0) return noRows;
 
-  let videos = await loadCampaignInspirationVideos(campaign.id);
-  if (videos.length === 0 && campaign.brandId) {
-    videos = await loadBrandFallbackVideos(campaign.brandId, campaign.id);
+  // Ultra viral-script P1 — three-tier durable candidate pool (plan §3.1):
+  // 1) campaign-linked inspiration, 2) brand fallback, 3) NEW niche-matched
+  // viral pool. Tiers are loaded LAZILY and cascade — a tier below is only
+  // consulted when the ones above it can't fill the day's deficit (either
+  // because it's empty, or because the 90-day dedupe ate too much of it).
+  const excludeIds = await usedReferenceIdsWithinWindow(userId, dedupeWindowStart(now));
+
+  const tier1 = await loadCampaignInspirationVideos(campaign.id);
+  let picks = selectFromTieredPools([tier1], excludeIds, deficit, now);
+
+  let tier2: InspirationVideoRow[] = [];
+  if (picks.length < deficit && campaign.brandId) {
+    tier2 = await loadBrandFallbackVideos(campaign.brandId, campaign.id);
+    if (tier2.length > 0) {
+      const chosenIds = new Set(picks.map((p) => p.id));
+      const more = rankInspirationVideos(
+        tier2,
+        new Set([...excludeIds, ...chosenIds]),
+        deficit - picks.length,
+        now,
+      );
+      picks = [...picks, ...more];
+    }
   }
-  if (videos.length === 0) {
+
+  let tier3: InspirationVideoRow[] = [];
+  if (picks.length < deficit && campaign.nicheId) {
+    tier3 = await loadNicheViralPoolVideos(campaign.nicheId);
+    if (tier3.length > 0) {
+      const chosenIds = new Set(picks.map((p) => p.id));
+      const more = rankInspirationVideos(
+        tier3,
+        new Set([...excludeIds, ...chosenIds]),
+        deficit - picks.length,
+        now,
+      );
+      picks = [...picks, ...more];
+    }
+  }
+
+  const anyPoolVideos = tier1.length > 0 || tier2.length > 0 || tier3.length > 0;
+  if (!anyPoolVideos) {
     await notifyAdminsNoInspiration({
       campaignId: campaign.id,
       campaignName: campaign.name,
       creatorEmail: args.userEmail,
       dayKey,
+      reason: "no-pool",
     });
     return { created: 0, emailed: false, skippedNoInspiration: true, slotsFailed: 0, slotConflicts: 0 };
   }
-
-  const excludeIds = await usedReferenceIdsToday(userId, campaign.id, window);
-  const picks = rankInspirationVideos(videos, excludeIds, deficit, now);
   if (picks.length === 0) {
+    // A pool existed (tier 1/2/3 had candidates) but the 90-day dedupe
+    // excluded every one of them — distinct from "nothing was ever linked"
+    // (plan §7 CONCERNS: the skip-email semantics must tell these apart).
     await notifyAdminsNoInspiration({
       campaignId: campaign.id,
       campaignName: campaign.name,
       creatorEmail: args.userEmail,
       dayKey,
+      reason: "pool-exhausted",
     });
     return { created: 0, emailed: false, skippedNoInspiration: true, slotsFailed: 0, slotConflicts: 0 };
   }
@@ -304,7 +489,7 @@ async function processCampaign(args: {
     // silently skip the campaign's REMAINING deficit slots. Each iteration is
     // self-contained → log + classify + count + continue to the next slot.
     try {
-      const video = picks[slot] as RankableInspirationVideo;
+      const video = picks[slot];
       const scheduledAt = slotScheduledAtUtc(
         today,
         droppedToday + slot,
@@ -345,6 +530,10 @@ async function processCampaign(args: {
           creativePhase: "NOT_STARTED",
           ultraScriptDroppedAt: now,
           sortOrder: INITIAL_TOP_SORT_ORDER + offsetBase + slot,
+          // Ultra viral-script P1 provenance (§3.1/3.3 hook for P2/P3) — null
+          // unless this pick came from the niche-viral-pool tier AND its
+          // enriched `format` label matched a published TrendingFormat.
+          trendingFormatId: video.trendingFormatId,
         },
       });
 
@@ -356,12 +545,7 @@ async function processCampaign(args: {
       // on THIS row, so deleting it rolls the whole slot back; then rethrow to the
       // per-slot classifier below.
       try {
-        await linkReferenceVideo(
-          post.id,
-          ReferenceVideoType.PUBLIC_CREATOR_VIDEO,
-          video.id,
-          userId,
-        );
+        await linkReferenceVideo(post.id, video.referenceVideoType, video.id, userId);
       } catch (linkErr) {
         await prisma.scheduledPost
           .delete({ where: { id: post.id } })
@@ -473,6 +657,8 @@ export async function runUltraScriptDrop(
           dailyVideos: true,
           createdAt: true,
           brandId: true,
+          // Ultra viral-script P1 tier-3 gate (niche-matched viral pool).
+          nicheId: true,
         },
       },
     },
