@@ -234,7 +234,7 @@ export function MarketplaceClient({ initial, initialParams }: MarketplaceClientP
           aria-pressed={view === "all"}
           className={`rounded-full border px-4 py-1.5 text-sm transition ${
             view === "all"
-              ? "border-[var(--color-primary)] bg-[var(--color-primary)] text-white"
+              ? "border-[var(--color-primary)] bg-[var(--color-primary)] text-[var(--color-primary-foreground)]"
               : "border-themed text-themed-muted hover:border-themed"
           }`}
         >
@@ -246,7 +246,7 @@ export function MarketplaceClient({ initial, initialParams }: MarketplaceClientP
           aria-pressed={view === "saved"}
           className={`rounded-full border px-4 py-1.5 text-sm transition ${
             view === "saved"
-              ? "border-[var(--color-primary)] bg-[var(--color-primary)] text-white"
+              ? "border-[var(--color-primary)] bg-[var(--color-primary)] text-[var(--color-primary-foreground)]"
               : "border-themed text-themed-muted hover:border-themed"
           }`}
         >
@@ -262,7 +262,7 @@ export function MarketplaceClient({ initial, initialParams }: MarketplaceClientP
           <span>Sign in as a brand to save creators to a shortlist.</span>
           <a
             href="/login"
-            className="shrink-0 rounded-full bg-[var(--color-primary)] px-3.5 py-1.5 text-xs font-medium text-white transition hover:opacity-90"
+            className="shrink-0 rounded-full bg-[var(--color-primary)] px-3.5 py-1.5 text-xs font-medium text-[var(--color-primary-foreground)] transition hover:opacity-90"
           >
             Sign in
           </a>
@@ -308,7 +308,7 @@ export function MarketplaceClient({ initial, initialParams }: MarketplaceClientP
               aria-pressed={platform === null}
               className={`rounded-full border px-4 py-1.5 text-sm transition ${
                 platform === null
-                  ? "border-[var(--color-primary)] bg-[var(--color-primary)] text-white"
+                  ? "border-[var(--color-primary)] bg-[var(--color-primary)] text-[var(--color-primary-foreground)]"
                   : "border-themed text-themed-muted hover:border-themed"
               }`}
             >
@@ -324,7 +324,7 @@ export function MarketplaceClient({ initial, initialParams }: MarketplaceClientP
                   aria-pressed={active}
                   className={`inline-flex items-center gap-1.5 rounded-full border px-4 py-1.5 text-sm capitalize transition ${
                     active
-                      ? "border-[var(--color-primary)] bg-[var(--color-primary)] text-white"
+                      ? "border-[var(--color-primary)] bg-[var(--color-primary)] text-[var(--color-primary-foreground)]"
                       : "border-themed text-themed-muted hover:border-themed"
                   }`}
                 >

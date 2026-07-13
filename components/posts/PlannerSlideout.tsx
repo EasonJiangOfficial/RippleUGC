@@ -16,6 +16,7 @@ import { Input } from "@/components/ui/Input";
 import { Spinner } from "@/components/ui/Spinner";
 import { Toggle } from "@/components/ui/Toggle";
 import { useToast } from "@/lib/toast-context";
+import { safeJson } from "@/lib/safe-json";
 import {
   UploadCloud,
   X,
@@ -1075,6 +1076,24 @@ export function PlannerSlideout({
     return () => eventSource.close();
   }, [existingPost?.id, existingPost?.status]);
 
+  // Post-mutation refetch used by every save/reschedule/retry/replace handler
+  // below. The mutation these follow has ALREADY succeeded — this only reloads
+  // the row for display — so a failed or empty-bodied refetch must degrade
+  // gracefully (skip the state update, mild toast) instead of throwing
+  // "Unexpected end of JSON input" into the handler's own catch block, which
+  // used to surface that raw parser text as the user-facing error toast.
+  const refetchExistingPost = async (postId: string): Promise<ExistingPost | null> => {
+    const res = await fetch(`/api/posts/${postId}`);
+    const data = await safeJson<ExistingPost>(res);
+    if (!res.ok || data === null) {
+      toast.error(
+        "Saved, but refreshing the post failed — reload the page to see the latest.",
+      );
+      return null;
+    }
+    return data;
+  };
+
   // ─── Save caption/hashtags handler ────────────────────────────────────────
 
   const handleSaveCaption = async () => {
@@ -1095,8 +1114,8 @@ export function PlannerSlideout({
       }
       toast.success("Caption updated!");
       setIsEditingCaption(false);
-      const updated = await fetch(`/api/posts/${existingPost.id}`).then((r) => r.json());
-      setExistingPost(updated);
+      const updated = await refetchExistingPost(existingPost.id);
+      if (updated) setExistingPost(updated);
       (onPostUpdated ?? onPostCreated)();
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Failed to update");
@@ -1124,8 +1143,8 @@ export function PlannerSlideout({
       }
       toast.success("Accounts updated!");
       setIsEditingAccounts(false);
-      const updated = await fetch(`/api/posts/${existingPost.id}`).then((r) => r.json());
-      setExistingPost(updated);
+      const updated = await refetchExistingPost(existingPost.id);
+      if (updated) setExistingPost(updated);
       (onPostUpdated ?? onPostCreated)();
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Failed to update accounts");
@@ -1166,8 +1185,8 @@ export function PlannerSlideout({
       }
       toast.success("TikTok settings updated!");
       setIsEditingTiktok(false);
-      const updated = await fetch(`/api/posts/${existingPost.id}`).then((r) => r.json());
-      setExistingPost(updated);
+      const updated = await refetchExistingPost(existingPost.id);
+      if (updated) setExistingPost(updated);
       (onPostUpdated ?? onPostCreated)();
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Failed to update TikTok settings");
@@ -1197,8 +1216,8 @@ export function PlannerSlideout({
       }
       toast.success("Instagram settings updated!");
       setIsEditingInstagram(false);
-      const updated = await fetch(`/api/posts/${existingPost.id}`).then((r) => r.json());
-      setExistingPost(updated);
+      const updated = await refetchExistingPost(existingPost.id);
+      if (updated) setExistingPost(updated);
       (onPostUpdated ?? onPostCreated)();
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Failed to update Instagram settings");
@@ -1225,8 +1244,8 @@ export function PlannerSlideout({
       toast.success("Post rescheduled!");
       setShowReschedule(false);
       // Re-fetch post data
-      const updated = await fetch(`/api/posts/${existingPost.id}`).then((r) => r.json());
-      setExistingPost(updated);
+      const updated = await refetchExistingPost(existingPost.id);
+      if (updated) setExistingPost(updated);
       (onPostUpdated ?? onPostCreated)();
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Failed to reschedule");
@@ -1255,14 +1274,14 @@ export function PlannerSlideout({
       // background. Refetch shows PUBLISHING; the terminal status lands on a
       // later refetch / SSE event.
       toast.success("Posting… we'll update the status here shortly.");
-      const updated = await fetch(`/api/posts/${existingPost.id}`).then((r) => r.json());
-      setExistingPost(updated);
+      const updated = await refetchExistingPost(existingPost.id);
+      if (updated) setExistingPost(updated);
       (onPostUpdated ?? onPostCreated)();
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Retry failed");
       // Re-fetch to get updated logs
-      const updated = await fetch(`/api/posts/${existingPost.id}`).then((r) => r.json());
-      setExistingPost(updated);
+      const updated = await refetchExistingPost(existingPost.id);
+      if (updated) setExistingPost(updated);
     } finally {
       setRetryingTargetId(null);
     }
@@ -1304,8 +1323,8 @@ export function PlannerSlideout({
 
       toast.success("Video replaced!");
       setShowReplace(false);
-      const updated = await fetch(`/api/posts/${existingPost.id}`).then((r) => r.json());
-      setExistingPost(updated);
+      const updated = await refetchExistingPost(existingPost.id);
+      if (updated) setExistingPost(updated);
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Failed to replace video");
     } finally {
@@ -1336,8 +1355,8 @@ export function PlannerSlideout({
       toast.success("Video replaced from Drive!");
       setShowReplace(false);
       setReplaceDriveUrl("");
-      const updated = await fetch(`/api/posts/${existingPost.id}`).then((r) => r.json());
-      setExistingPost(updated);
+      const updated = await refetchExistingPost(existingPost.id);
+      if (updated) setExistingPost(updated);
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Failed to replace video");
     } finally {

@@ -97,7 +97,7 @@ export default function CourseBuilderPage() {
         />
         <button
           onClick={() => void createCourse()}
-          className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--color-primary)] px-4 py-2 text-sm font-medium text-white hover:opacity-90"
+          className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--color-primary)] px-4 py-2 text-sm font-medium text-[var(--color-primary-foreground)] hover:opacity-90"
         >
           <Plus className="h-4 w-4" /> Add course
         </button>
@@ -327,7 +327,7 @@ function LessonRow({ lesson, onChange }: { lesson: Lesson; onChange: () => void 
           />
         )}
         <div className="flex gap-2">
-          <button onClick={() => void save()} className="rounded-md bg-[var(--color-primary)] px-3 py-1 text-xs font-medium text-white hover:opacity-90">
+          <button onClick={() => void save()} className="rounded-md bg-[var(--color-primary)] px-3 py-1 text-xs font-medium text-[var(--color-primary-foreground)] hover:opacity-90">
             Save
           </button>
           <button
@@ -439,7 +439,7 @@ function LessonRow({ lesson, onChange }: { lesson: Lesson; onChange: () => void 
             onClick={() => void setType(t.key)}
             className={`rounded-md px-2.5 py-0.5 text-[11px] font-medium transition ${
               lesson.contentType === t.key
-                ? "bg-[var(--color-primary)] text-white"
+                ? "bg-[var(--color-primary)] text-[var(--color-primary-foreground)]"
                 : "text-themed-dim hover:text-themed"
             }`}
           >

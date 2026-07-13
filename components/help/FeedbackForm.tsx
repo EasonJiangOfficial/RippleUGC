@@ -160,7 +160,7 @@ export function FeedbackForm({ onSwitchToHelp }: FeedbackFormProps) {
           <button
             type="button"
             onClick={onSwitchToHelp}
-            className="rounded-xl bg-[var(--color-primary)] px-4 py-2 text-sm font-medium text-white"
+            className="rounded-xl bg-[var(--color-primary)] px-4 py-2 text-sm font-medium text-[var(--color-primary-foreground)]"
           >
             Ask a question
           </button>
@@ -184,7 +184,7 @@ export function FeedbackForm({ onSwitchToHelp }: FeedbackFormProps) {
             onClick={() => setCategory(cat.value)}
             className={`rounded-full px-3 py-1 text-xs font-medium transition-colors ${
               category === cat.value
-                ? "bg-[var(--color-primary)] text-white"
+                ? "bg-[var(--color-primary)] text-[var(--color-primary-foreground)]"
                 : "bg-[var(--surface-secondary)] text-[var(--glass-text-muted)] hover:text-[var(--glass-text)]"
             }`}
           >
@@ -261,7 +261,7 @@ export function FeedbackForm({ onSwitchToHelp }: FeedbackFormProps) {
         type="button"
         onClick={handleSubmit}
         disabled={message.trim().length < 10 || submitting}
-        className="flex h-10 items-center justify-center rounded-xl bg-[var(--color-primary)] text-sm font-medium text-white transition-opacity disabled:opacity-40"
+        className="flex h-10 items-center justify-center rounded-xl bg-[var(--color-primary)] text-sm font-medium text-[var(--color-primary-foreground)] transition-opacity disabled:opacity-40"
       >
         {submitting ? (
           <span className="flex items-center gap-2">

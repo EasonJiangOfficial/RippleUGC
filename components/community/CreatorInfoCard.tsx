@@ -283,7 +283,7 @@ export function CreatorInfoCard({ memberId }: { memberId: string }) {
               type="button"
               onClick={save}
               disabled={busy}
-              className="rounded-lg bg-[var(--color-primary)] px-4 py-2 text-sm font-semibold text-white hover:opacity-90 disabled:opacity-50"
+              className="rounded-lg bg-[var(--color-primary)] px-4 py-2 text-sm font-semibold text-[var(--color-primary-foreground)] hover:opacity-90 disabled:opacity-50"
             >
               {busy ? "Saving…" : "Save"}
             </button>

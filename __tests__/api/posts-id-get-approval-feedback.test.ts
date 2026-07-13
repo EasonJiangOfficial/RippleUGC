@@ -228,4 +228,21 @@ describe("GET /api/posts/[id] — approval feedback payload", () => {
     const body = await res.json();
     expect(JSON.stringify(body)).not.toContain("secret feedback");
   });
+
+  // Regression test for the "Unexpected end of JSON input" schedule toast:
+  // an uncaught throw from GET used to escape with no response body at all.
+  // The route-wide JSON error boundary must turn it into a real envelope.
+  it("returns 500 with { error: \"Internal server error\" } and logs server-side when a prisma call throws mid-handler", async () => {
+    const consoleErrorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    findFirstMock.mockRejectedValueOnce(new Error("connection reset by peer"));
+
+    const res = await GET(req, ctx("post-1"));
+
+    expect(res.status).toBe(500);
+    const body = await res.json();
+    expect(body).toEqual({ error: "Internal server error" });
+    expect(consoleErrorSpy).toHaveBeenCalled();
+
+    consoleErrorSpy.mockRestore();
+  });
 });
