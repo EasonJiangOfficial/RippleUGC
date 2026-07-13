@@ -553,7 +553,7 @@ function BrandDemoSidebar({ currentPhase }: { currentPhase: BrandTutorialPhase }
       </nav>
       <div className="p-4 mt-auto">
         <div className="flex items-center gap-3 rounded-xl p-3">
-          <div className="h-8 w-8 rounded-lg bg-[var(--color-primary)] flex items-center justify-center text-white text-xs font-bold">
+          <div className="h-8 w-8 rounded-lg bg-[var(--color-primary)] flex items-center justify-center text-[var(--color-primary-foreground)] text-xs font-bold">
             A
           </div>
           <div className="flex-1 min-w-0">
@@ -2531,7 +2531,7 @@ export default function BrandOnboardingPage() {
             <div className="hidden sm:flex items-center gap-2 shrink-0">
               {/* eslint-disable-next-line @next/next/no-img-element */}
               <img src={DEMO_BRAND.logo} alt="" className="h-6 w-6 rounded" />
-              <span className="text-white text-sm font-semibold">
+              <span className="text-[var(--color-primary-foreground)] text-sm font-semibold">
                 Brand Demo - {DEMO_BRAND.name}
               </span>
             </div>
@@ -2547,7 +2547,7 @@ export default function BrandOnboardingPage() {
                   style={{ transformOrigin: "left" }}
                 />
               </div>
-              <span className="text-white/90 text-xs font-medium whitespace-nowrap">
+              <span className="text-[var(--color-primary-foreground)] text-xs font-medium whitespace-nowrap opacity-90">
                 {currentPhaseIndex + 1} / {BRAND_TOTAL_PHASES} - {BRAND_PHASE_LABELS[currentPhase]}
               </span>
             </div>
@@ -2559,7 +2559,7 @@ export default function BrandOnboardingPage() {
             disabled={isSkipping || isFinishing}
             className={cn(
               "shrink-0 ml-4 px-3 py-1.5 rounded-full text-xs font-medium transition-all",
-              "text-white/80 hover:text-white hover:bg-white/10",
+              "text-[var(--color-primary-foreground)] opacity-80 hover:opacity-100 hover:bg-white/10",
               (isSkipping || isFinishing) && "opacity-50 cursor-not-allowed",
             )}
           >

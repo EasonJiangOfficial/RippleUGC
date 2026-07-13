@@ -61,7 +61,7 @@ export function MyWeeklyGoalsCard() {
       </div>
       <div className="mb-3 flex flex-wrap items-center gap-2">
         <input value={title} onChange={(e) => setTitle(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") void add(); }} placeholder="Add a weekly goal…" maxLength={200} className="min-w-0 flex-1 rounded-lg border border-themed bg-transparent px-3 py-1.5 text-sm text-themed placeholder:text-themed-dim focus:outline-none focus:ring-1 focus:ring-[var(--color-primary)]" />
-        <button onClick={() => void add()} disabled={!title.trim() || saving} className="inline-flex items-center gap-1 rounded-lg bg-[var(--color-primary)] px-3 py-1.5 text-sm font-medium text-white transition hover:opacity-90 disabled:opacity-40"><Plus className="h-4 w-4" /> Add</button>
+        <button onClick={() => void add()} disabled={!title.trim() || saving} className="inline-flex items-center gap-1 rounded-lg bg-[var(--color-primary)] px-3 py-1.5 text-sm font-medium text-[var(--color-primary-foreground)] transition hover:opacity-90 disabled:opacity-40"><Plus className="h-4 w-4" /> Add</button>
       </div>
       {err && <p className="mb-2 text-xs text-red-500">{err}</p>}
       {goals.length === 0 ? <p className="text-sm text-themed-muted">No weekly goals yet — add one above.</p> : (
@@ -91,7 +91,7 @@ function GoalEditRow({ goal, busy, onCancel, onSave }: { goal: Goal; busy: boole
       <input className={editInputCls} value={title} onChange={(e) => setTitle(e.target.value)} maxLength={200} aria-label="Goal title" />
       <input className={editInputCls} placeholder="Description (optional)" value={description} onChange={(e) => setDescription(e.target.value)} maxLength={2000} aria-label="Goal description" />
       <div className="flex gap-2">
-        <button onClick={() => onSave({ title, description })} disabled={!canSave} className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--color-primary)] px-3 py-1.5 text-sm font-medium text-white transition hover:opacity-90 disabled:opacity-40">Save</button>
+        <button onClick={() => onSave({ title, description })} disabled={!canSave} className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--color-primary)] px-3 py-1.5 text-sm font-medium text-[var(--color-primary-foreground)] transition hover:opacity-90 disabled:opacity-40">Save</button>
         <button onClick={onCancel} className="inline-flex items-center gap-1.5 rounded-lg surface-card px-3 py-1.5 text-sm text-themed-muted transition hover:text-themed"><X className="h-3.5 w-3.5" /> Cancel</button>
       </div>
     </li>

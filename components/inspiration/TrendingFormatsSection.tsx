@@ -167,7 +167,7 @@ export function TrendingFormatsSection({
               onClick={() => setRecencyWindow(opt.value)}
               className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors ${
                 recencyWindow === opt.value
-                  ? "bg-[var(--color-primary)] text-white"
+                  ? "bg-[var(--color-primary)] text-[var(--color-primary-foreground)]"
                   : "text-themed-muted hover:text-themed"
               }`}
             >

@@ -155,7 +155,7 @@ export function ConnectedAccountsPicker({
         </p>
         <a
           href="/login?callbackUrl=%2Fportfolio-maker%2Fcreate"
-          className="mt-3 inline-block rounded-lg bg-[var(--color-primary)] px-4 py-2 text-xs font-semibold text-white transition hover:bg-[var(--color-primary-hover)]"
+          className="mt-3 inline-block rounded-lg bg-[var(--color-primary)] px-4 py-2 text-xs font-semibold text-[var(--color-primary-foreground)] transition hover:bg-[var(--color-primary-hover)]"
         >
           Sign in to RippleUGC
         </a>
