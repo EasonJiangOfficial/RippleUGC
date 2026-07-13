@@ -176,7 +176,7 @@ export function CreatorWeeklyGoalEditor({
         <button
           onClick={() => void add()}
           disabled={!title.trim() || busy}
-          className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--color-primary)] px-3 py-2 text-sm font-medium text-white transition hover:opacity-90 disabled:opacity-40"
+          className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--color-primary)] px-3 py-2 text-sm font-medium text-[var(--color-primary-foreground)] transition hover:opacity-90 disabled:opacity-40"
         >
           <Plus className="h-4 w-4" /> Add weekly goal
         </button>
@@ -203,7 +203,7 @@ function GoalEditRow({
       <input className={inputCls} value={title} onChange={(e) => setTitle(e.target.value)} maxLength={200} />
       <input className={inputCls} placeholder="Description (optional)" value={description} onChange={(e) => setDescription(e.target.value)} maxLength={2000} />
       <div className="flex gap-2">
-        <button onClick={() => onSave({ title, description })} disabled={!title.trim() || busy} className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--color-primary)] px-3 py-1.5 text-sm font-medium text-white transition hover:opacity-90 disabled:opacity-40">Save</button>
+        <button onClick={() => onSave({ title, description })} disabled={!title.trim() || busy} className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--color-primary)] px-3 py-1.5 text-sm font-medium text-[var(--color-primary-foreground)] transition hover:opacity-90 disabled:opacity-40">Save</button>
         <button onClick={onCancel} className="inline-flex items-center gap-1.5 rounded-lg surface-card px-3 py-1.5 text-sm text-themed-muted transition hover:text-themed"><X className="h-3.5 w-3.5" /> Cancel</button>
       </div>
     </li>

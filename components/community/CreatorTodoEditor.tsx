@@ -227,7 +227,7 @@ export function CreatorTodoEditor({ memberId }: { memberId: string }) {
         <button
           onClick={() => void add()}
           disabled={!title.trim() || !dueDate || busy}
-          className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--color-primary)] px-3 py-2 text-sm font-medium text-white transition hover:opacity-90 disabled:opacity-40"
+          className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--color-primary)] px-3 py-2 text-sm font-medium text-[var(--color-primary-foreground)] transition hover:opacity-90 disabled:opacity-40"
         >
           <Plus className="h-4 w-4" /> Add to-do
         </button>
@@ -276,7 +276,7 @@ function TodoEditRow({
         <button
           onClick={() => onSave({ title, description, startDate, dueDate })}
           disabled={!title.trim() || !dueDate || busy}
-          className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--color-primary)] px-3 py-1.5 text-sm font-medium text-white transition hover:opacity-90 disabled:opacity-40"
+          className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--color-primary)] px-3 py-1.5 text-sm font-medium text-[var(--color-primary-foreground)] transition hover:opacity-90 disabled:opacity-40"
         >
           Save
         </button>

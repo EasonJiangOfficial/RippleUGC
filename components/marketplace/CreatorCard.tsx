@@ -104,7 +104,7 @@ export function CreatorCard({ creator, saved, onToggleSave }: CreatorCardProps) 
           title={saved ? "Saved — click to remove" : "Save creator"}
           className={`absolute right-3 top-3 inline-flex h-8 w-8 items-center justify-center rounded-full border transition focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/60 ${
             saved
-              ? "border-[var(--color-primary)] bg-[var(--color-primary)] text-white"
+              ? "border-[var(--color-primary)] bg-[var(--color-primary)] text-[var(--color-primary-foreground)]"
               : "border-themed surface-card text-themed-muted hover:border-themed hover:text-themed"
           }`}
         >

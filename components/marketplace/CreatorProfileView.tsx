@@ -171,7 +171,7 @@ export function CreatorProfileView({
             </div>
             <a
               href="#contact"
-              className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-full bg-[var(--color-primary)] px-6 py-3 text-sm font-semibold text-white shadow-sm transition hover:opacity-90"
+              className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-full bg-[var(--color-primary)] px-6 py-3 text-sm font-semibold text-[var(--color-primary-foreground)] shadow-sm transition hover:opacity-90"
             >
               Work with {firstName} →
             </a>

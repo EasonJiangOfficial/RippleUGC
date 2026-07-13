@@ -111,7 +111,7 @@ export function KeepLiveForm({ portfolioId }: KeepLiveFormProps) {
       <button
         type="submit"
         disabled={state === "submitting"}
-        className="flex w-full items-center justify-center gap-2 rounded-lg bg-[var(--color-primary)] px-6 py-3 text-sm font-semibold text-white disabled:opacity-60"
+        className="flex w-full items-center justify-center gap-2 rounded-lg bg-[var(--color-primary)] px-6 py-3 text-sm font-semibold text-[var(--color-primary-foreground)] disabled:opacity-60"
       >
         {state === "submitting" && (
           <Loader2 className="h-4 w-4 animate-spin" />

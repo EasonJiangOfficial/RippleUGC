@@ -35,6 +35,13 @@
     /* semantic */
     --color-primary: #2563eb;
     --color-primary-hover: #1d4ed8;
+    /* Readable text ON --color-primary. Matches the default blue primary
+       (dark enough that white reads fine) and mirrors the luminance-based
+       switch lib/brand-theme.ts computes at runtime (primaryColorCss()):
+       dark ink on a light/cream brand primary, white on a dark one. Only
+       emitted here as a fallback for when NO brand theme is injected — a
+       themed brand/community overrides this same var client-side. */
+    --color-primary-foreground: #ffffff;
     --color-success: #059669;
     --color-warning: #d97706;
     --color-danger: #dc2626;
@@ -117,6 +124,9 @@
     /* semantic */
     --color-primary: #3b82f6;
     --color-primary-hover: #2563eb;
+    /* Same fallback as :root — the foreground color follows the brand
+       primary's own luminance, not light/dark mode (see note above). */
+    --color-primary-foreground: #ffffff;
     --color-success: #10b981;
     --color-warning: #f59e0b;
     --color-danger: #ef4444;

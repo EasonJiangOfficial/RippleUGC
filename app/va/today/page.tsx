@@ -88,7 +88,7 @@ export default function VaTodayPage() {
               onClick={() => setView("list")}
               className={`flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium transition-colors ${
                 view === "list"
-                  ? "bg-[var(--color-primary)] text-white"
+                  ? "bg-[var(--color-primary)] text-[var(--color-primary-foreground)]"
                   : "text-[var(--glass-text-muted)] hover:text-themed"
               }`}
             >
@@ -100,7 +100,7 @@ export default function VaTodayPage() {
               onClick={() => setView("agenda")}
               className={`flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium transition-colors ${
                 view === "agenda"
-                  ? "bg-[var(--color-primary)] text-white"
+                  ? "bg-[var(--color-primary)] text-[var(--color-primary-foreground)]"
                   : "text-[var(--glass-text-muted)] hover:text-themed"
               }`}
             >

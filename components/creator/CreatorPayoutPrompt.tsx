@@ -83,7 +83,7 @@ export function CreatorPayoutPrompt() {
       <button
         onClick={() => void connect()}
         disabled={connecting}
-        className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-lg bg-[var(--color-primary)] px-4 py-2 text-sm font-medium text-white transition hover:opacity-90 disabled:opacity-60"
+        className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-lg bg-[var(--color-primary)] px-4 py-2 text-sm font-medium text-[var(--color-primary-foreground)] transition hover:opacity-90 disabled:opacity-60"
       >
         {connecting && <Loader2 className="h-4 w-4 animate-spin" />}
         {started ? "Continue setup" : "Connect bank"}
