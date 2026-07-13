@@ -14,6 +14,7 @@ import { GlassCard } from "@/components/ui/GlassCard";
 import { timeAgo } from "@/lib/relative-time";
 import type { OrgTrendAlertDTO } from "@/lib/alerts/org-trend-feed";
 import { useUnreadAlerts, type AlertsVariant } from "./useUnreadAlerts";
+import { useDashboardAlertsVisible } from "./useDashboardAlertsVisible";
 
 const SEVERITY_RANK: Record<string, number> = { WARN: 0, INFO: 1, WIN: 2 };
 
@@ -51,10 +52,18 @@ export function AlertNotificationStrip({
 }: {
   variant: AlertsVariant;
 }) {
+  // useUnreadAlerts MUST be called before useDashboardAlertsVisible: the
+  // component tests assert on the FIRST fetch() call being the unread-alerts
+  // request (URL/limit assertions), and effect order follows hook call order.
   const { unreadCount, alerts } = useUnreadAlerts(variant, {
     limit: STRIP_FETCH_LIMIT,
   });
-  if (unreadCount <= 0) return null;
+  const dashboardAlertsVisible = useDashboardAlertsVisible(variant);
+  // Gate on BOTH: the org's showDashboardAlerts preference AND having unread
+  // alerts. `dashboardAlertsVisible === null` means the preference hasn't
+  // resolved yet — withhold rendering rather than flash the strip on and
+  // then hide it once a pref-false response arrives.
+  if (dashboardAlertsVisible !== true || unreadCount <= 0) return null;
 
   const href = variant === "brand" ? "/brand/alerts" : "/community/alerts";
   const top = orderStripAlerts(alerts).slice(0, 3);

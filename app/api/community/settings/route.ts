@@ -24,6 +24,8 @@ const communityFields = {
   brandLogo: true,
   brandWebsite: true,
   brandColors: true,
+  showDashboardAlerts: true,
+  showNotificationBell: true,
 } as const;
 
 const hexColor = z
@@ -34,6 +36,11 @@ const patchSchema = z.object({
   brandName: z.string().min(1).max(200).optional(),
   name: z.string().min(1).max(100).optional(),
   brandWebsite: z.string().url().max(2048).optional(),
+  // Visibility toggles (Settings → Visibility): hide the dashboard alerts
+  // strip and/or the global notification bell for this org's sessions. See
+  // prisma/schema.prisma User.showDashboardAlerts/showNotificationBell.
+  showDashboardAlerts: z.boolean().optional(),
+  showNotificationBell: z.boolean().optional(),
   brandColors: z
     .object({
       primary: hexColor,

@@ -74,6 +74,42 @@ function stubUnread(unreadCount: number, alerts: CreatorTrendAlertDTO[]) {
   });
 }
 
+/**
+ * Routes the shared fetchMock by URL so the unread-alerts fetch and the
+ * showDashboardAlerts settings fetch can be stubbed independently.
+ * `showDashboardAlerts: undefined` omits the field from the settings
+ * response (mirrors a plain GET /api/brand/settings response before this
+ * feature — the hook must default that to visible).
+ */
+function stubUnreadAndVisibility(
+  unreadCount: number,
+  alerts: CreatorTrendAlertDTO[],
+  showDashboardAlerts: boolean | undefined,
+) {
+  fetchMock.mockImplementation((url: unknown) => {
+    if (String(url).includes("/settings")) {
+      return Promise.resolve({
+        ok: true,
+        json: () =>
+          Promise.resolve(
+            showDashboardAlerts === undefined ? {} : { showDashboardAlerts },
+          ),
+      });
+    }
+    return Promise.resolve({
+      ok: true,
+      json: () => Promise.resolve({ alerts, unreadCount, total: unreadCount }),
+    });
+  });
+}
+
+/** Flush pending microtask chains (fetch().then().then()...) into React state. */
+async function flushMicrotasks() {
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+}
+
 describe("AlertNotificationStrip", () => {
   it("renders nothing when there are no unread alerts", async () => {
     stubUnread(0, []);
@@ -180,6 +216,101 @@ describe("AlertNotificationStrip", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  describe("showDashboardAlerts visibility gate", () => {
+    it("renders when the pref is explicitly true and there are unread alerts", async () => {
+      stubUnreadAndVisibility(5, [dto({ title: "Breakout post detected" })], true);
+      render(<AlertNotificationStrip variant="brand" />);
+      await waitFor(() => expect(screen.getByText("5")).toBeTruthy());
+    });
+
+    it("renders when the pref is OMITTED from the settings response (default visible)", async () => {
+      stubUnreadAndVisibility(5, [dto({ title: "Breakout post detected" })], undefined);
+      render(<AlertNotificationStrip variant="brand" />);
+      await waitFor(() => expect(screen.getByText("5")).toBeTruthy());
+    });
+
+    it("does NOT render when the pref is false, even with unread alerts present", async () => {
+      stubUnreadAndVisibility(5, [dto({ title: "Breakout post detected" })], false);
+      const { container } = render(<AlertNotificationStrip variant="brand" />);
+      await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
+      await flushMicrotasks();
+      expect(container.innerHTML).toBe("");
+      expect(screen.queryByText("5")).toBeNull();
+    });
+
+    it("does not flash the strip on before the visibility setting resolves (no flash)", async () => {
+      let resolveSettings: (value: unknown) => void = () => {};
+      const settingsPromise = new Promise((resolve) => {
+        resolveSettings = resolve;
+      });
+      fetchMock.mockImplementation((url: unknown) => {
+        if (String(url).includes("/settings")) {
+          return settingsPromise;
+        }
+        return Promise.resolve({
+          ok: true,
+          json: () =>
+            Promise.resolve({
+              alerts: [dto({ title: "Breakout post detected" })],
+              unreadCount: 3,
+              total: 3,
+            }),
+        });
+      });
+
+      const { container } = render(<AlertNotificationStrip variant="brand" />);
+      // Give the unread-alerts fetch time to resolve into state while the
+      // settings fetch is deliberately left pending.
+      await flushMicrotasks();
+      expect(container.innerHTML).toBe("");
+
+      // Now resolve the visibility fetch — the strip should appear.
+      await act(async () => {
+        resolveSettings({
+          ok: true,
+          json: () => Promise.resolve({ showDashboardAlerts: true }),
+        });
+        await new Promise((r) => setTimeout(r, 0));
+      });
+      await waitFor(() => expect(screen.getByText("3")).toBeTruthy());
+    });
+
+    it("stays hidden once the visibility fetch resolves false, even after alerts resolve (no flash-then-hide)", async () => {
+      let resolveSettings: (value: unknown) => void = () => {};
+      const settingsPromise = new Promise((resolve) => {
+        resolveSettings = resolve;
+      });
+      fetchMock.mockImplementation((url: unknown) => {
+        if (String(url).includes("/settings")) {
+          return settingsPromise;
+        }
+        return Promise.resolve({
+          ok: true,
+          json: () =>
+            Promise.resolve({
+              alerts: [dto({ title: "Breakout post detected" })],
+              unreadCount: 3,
+              total: 3,
+            }),
+        });
+      });
+
+      const { container } = render(<AlertNotificationStrip variant="brand" />);
+      await flushMicrotasks();
+      expect(container.innerHTML).toBe("");
+
+      await act(async () => {
+        resolveSettings({
+          ok: true,
+          json: () => Promise.resolve({ showDashboardAlerts: false }),
+        });
+        await new Promise((r) => setTimeout(r, 0));
+      });
+      expect(container.innerHTML).toBe("");
+      expect(screen.queryByText("3")).toBeNull();
+    });
   });
 });
 

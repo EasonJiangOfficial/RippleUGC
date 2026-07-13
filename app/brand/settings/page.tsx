@@ -10,6 +10,7 @@ import { Spinner } from "@/components/ui/Spinner";
 import { useToast } from "@/lib/toast-context";
 import { ApprovalModeCard } from "@/components/brand/approval/ApprovalModeCard";
 import { CreatorAlertEmailCard } from "@/components/settings/CreatorAlertEmailCard";
+import { Toggle } from "@/components/ui/Toggle";
 import {
   cadenceEnumToLabel,
   cadenceLabelToEnum,
@@ -29,6 +30,7 @@ import {
   User,
   Hash,
   CalendarClock,
+  Eye,
 } from "lucide-react";
 
 // ─── Helpers ────────────────────────────────────────────────────────────────
@@ -57,6 +59,8 @@ interface BrandSettings {
   programDescription: string;
   programHashtags: string;
   programDailyVideos: number;
+  showDashboardAlerts: boolean;
+  showNotificationBell: boolean;
 }
 
 interface BrandCampaignResponse {
@@ -79,6 +83,7 @@ export default function BrandSettingsPage() {
   const [isLoading, setIsLoading] = useState(true);
   const [isSavingProfile, setIsSavingProfile] = useState(false);
   const [isSavingColors, setIsSavingColors] = useState(false);
+  const [isSavingVisibility, setIsSavingVisibility] = useState(false);
   const [isDeleting, setIsDeleting] = useState(false);
 
   // Brand profile
@@ -91,6 +96,8 @@ export default function BrandSettingsPage() {
     programDescription: "",
     programHashtags: "",
     programDailyVideos: 1,
+    showDashboardAlerts: true,
+    showNotificationBell: true,
   });
 
   // Color editing (separate from profile to allow independent save)
@@ -137,6 +144,8 @@ export default function BrandSettingsPage() {
         programHashtags: campaign.defaultHashtags ?? "",
         programDailyVideos:
           typeof campaign.dailyVideos === "number" ? campaign.dailyVideos : 1,
+        showDashboardAlerts: raw.showDashboardAlerts ?? true,
+        showNotificationBell: raw.showNotificationBell ?? true,
       };
       setSettings(normalized);
       setPayoutCadence(cadenceEnumToLabel(campaign.payCycleFrequency));
@@ -385,6 +394,41 @@ export default function BrandSettingsPage() {
       toast.error(message);
     } finally {
       setIsSavingCadence(false);
+    }
+  };
+
+  // ── Visibility ─────────────────────────────────────────────────────────
+
+  const handleSaveVisibility = async () => {
+    setIsSavingVisibility(true);
+    try {
+      const res = await fetch("/api/brand/settings", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          showDashboardAlerts: settings.showDashboardAlerts,
+          showNotificationBell: settings.showNotificationBell,
+        }),
+      });
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({ error: "Request failed" }));
+        throw new Error(
+          typeof data.error === "string" ? data.error : "Failed to save",
+        );
+      }
+      const raw = (await res.json()) as Partial<BrandSettings>;
+      setSettings((prev) => ({
+        ...prev,
+        showDashboardAlerts: raw.showDashboardAlerts ?? prev.showDashboardAlerts,
+        showNotificationBell: raw.showNotificationBell ?? prev.showNotificationBell,
+      }));
+      toast.success("Visibility settings saved");
+    } catch (err: unknown) {
+      const message =
+        err instanceof Error ? err.message : "Failed to save visibility settings";
+      toast.error(message);
+    } finally {
+      setIsSavingVisibility(false);
     }
   };
 
@@ -851,6 +895,49 @@ export default function BrandSettingsPage() {
 
       {/* ── Email Notifications (creator alert digest) ─────────────── */}
       <CreatorAlertEmailCard />
+
+      {/* ── Visibility ──────────────────────────────────────────────── */}
+      <GlassCard>
+        <div className="flex items-center gap-3 mb-6 pb-4 border-b border-themed">
+          <Eye className="h-5 w-5 text-indigo-500 dark:text-indigo-400" />
+          <h2 className="text-base font-semibold text-themed">Visibility</h2>
+        </div>
+
+        <div className="space-y-5">
+          <Toggle
+            checked={settings.showDashboardAlerts}
+            onChange={(next) =>
+              setSettings((prev) => ({ ...prev, showDashboardAlerts: next }))
+            }
+            tone="blue"
+            testId="show-dashboard-alerts-toggle"
+            label="Show alerts on dashboard"
+            description="The team-alerts strip at the top of your dashboard. Turning this off only hides the strip — alerts still record and the full Alerts page is unaffected."
+          />
+          <Toggle
+            checked={settings.showNotificationBell}
+            onChange={(next) =>
+              setSettings((prev) => ({ ...prev, showNotificationBell: next }))
+            }
+            tone="blue"
+            testId="show-notification-bell-toggle"
+            label="Show notification bell"
+            description="The bell icon in the top-right of every page. It's your only way to open the notifications inbox, so turning it off removes inbox access for your team's sessions. Changes can take up to 5 minutes to reach sessions already signed in."
+          />
+
+          <div className="pt-1">
+            <Button
+              variant="primary"
+              size="sm"
+              onClick={handleSaveVisibility}
+              isLoading={isSavingVisibility}
+            >
+              <Save className="h-4 w-4 mr-1.5" />
+              Save Visibility
+            </Button>
+          </div>
+        </div>
+      </GlassCard>
 
       {/* ── Danger Zone ────────────────────────────────────────────── */}
       <GlassCard className="border-red-500/20">
