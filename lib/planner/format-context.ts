@@ -11,8 +11,14 @@
  * Kept out of PostPlannerTable/PlannerSlideout so production code and tests
  * call the SAME logic — the established lib/planner pattern (drive-fill.ts,
  * ultra-script.ts).
+ *
+ * CLIENT-SAFE: this module is imported by PlannerSlideout/PostPlannerTable,
+ * which render in the browser bundle. It must import ONLY dependency-free
+ * leaves — `extractHook` comes from `lib/inspiration/extract-hook.ts`
+ * (never `lib/inspiration/enrich.ts`, whose graph pulls in Prisma, OpenAI,
+ * and redis-pubsub via lib/capacity/instrument and breaks the client build).
  */
-import { extractHook } from "@/lib/inspiration/enrich";
+import { extractHook } from "@/lib/inspiration/extract-hook";
 
 /** Minimal post shape the helper needs (subset of the planner's ApiPost /
  *  the slideout's ExistingPost). */
@@ -26,10 +32,10 @@ export interface FormatContextPostLike {
   /** Fallback source for the "why this works" line when the format's own
    *  description is blank — the row's own (possibly LLM-personalized)
    *  script/caption, run through the same hook heuristic the drop's LLM
-   *  step already uses (lib/inspiration/enrich.ts extractHook). We can't
-   *  re-derive from the ORIGINAL reference video's transcript here — only
-   *  its display snapshot (title/thumbnail) survives onto the planner row,
-   *  not its transcript. */
+   *  step already uses (lib/inspiration/extract-hook.ts extractHook). We
+   *  can't re-derive from the ORIGINAL reference video's transcript here —
+   *  only its display snapshot (title/thumbnail) survives onto the planner
+   *  row, not its transcript. */
   readonly script?: string | null;
   readonly description?: string | null;
 }
