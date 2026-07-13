@@ -74,6 +74,29 @@ export function asrBudgetKey(now: Date = new Date()): string {
   return `inspiration:asr:minutes:${todayBucket(now)}`;
 }
 
+/**
+ * The instant the daily ASR budget bucket rolls over — the START of the next
+ * UTC day. A row deferred because today's budget was exhausted (F4) becomes
+ * re-eligible for transcription exactly when a fresh day's counter starts, so
+ * the enrich pipeline stamps `asrDeferredUntil` to this and the worker selectors
+ * re-pick the row only once `asrDeferredUntil <= now()`. Aligns with
+ * {@link todayBucket}/{@link asrBudgetKey}'s UTC-day boundary (both slice
+ * `toISOString()`), so the deferral window and the counter roll over together.
+ */
+export function nextAsrBudgetResetAt(now: Date = new Date()): Date {
+  return new Date(
+    Date.UTC(
+      now.getUTCFullYear(),
+      now.getUTCMonth(),
+      now.getUTCDate() + 1,
+      0,
+      0,
+      0,
+      0,
+    ),
+  );
+}
+
 /** A budget reservation: `allowed` + `release()` / `reconcile()`. */
 export interface AsrBudgetReservation {
   allowed: boolean;

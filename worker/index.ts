@@ -185,6 +185,7 @@ import { runRefreshOrchestratorTick } from "./refresh-orchestrator-tick";
 import { evaluateAllCreatorTrends } from "./creator-trend-alerts";
 import { evaluateAllEditorTrends } from "./editor-trend-alerts";
 import { evaluateAllVaTrends } from "./va-trend-alerts";
+import { evaluateAllCampaignTrends } from "./campaign-pace-alerts";
 import { runCreatorPerformanceEmails } from "./creator-performance-emails";
 import { runPostMilestoneEmails } from "./post-milestone-emails";
 import { runRoadmapReminderEmails } from "./roadmap-reminder-emails";
@@ -2825,6 +2826,46 @@ if (roles.has("housekeeping")) cron.schedule("0 6 * * *", () => {
   });
 });
 
+});
+
+// ─── Campaign pace alerts — runs daily at 06:31 UTC ─────────────────────────
+// Evaluates campaign under-delivery (published pace vs dailyVideos target)
+// after va-trend-alerts (06:00). Registered as its own TOP-LEVEL cron.schedule
+// call (NOT nested inside another tick's callback — see the editor/VA blocks
+// above, whose closing braces are misaligned so the VA schedule only actually
+// registers the first time the editor tick fires, and re-registers on every
+// subsequent daily tick; pre-existing, out of this change's scope, flagged
+// separately).
+
+if (roles.has("housekeeping")) cron.schedule("31 6 * * *", () => {
+  void safeWithCronLock("campaign-pace-alerts", 15 * 60 * 1000, async () => {
+    console.log("[cron] Running campaign pace evaluation...");
+    const start = Date.now();
+    try {
+      const r = await evaluateAllCampaignTrends();
+      await heartbeat(
+        "campaign-pace-alerts",
+        "ok",
+        `Evaluated ${r.campaigns} campaigns across ${r.orgs} orgs — ${r.upserted} alerts upserted, ${r.errors} errors`,
+        Date.now() - start,
+      );
+    } catch (err) {
+      console.error("[cron] Campaign pace evaluation error:", err);
+      await heartbeat(
+        "campaign-pace-alerts",
+        "error",
+        err instanceof Error ? err.message : "Unknown error",
+        Date.now() - start,
+      );
+      await recordAlert({
+        severity: "ERROR",
+        source: ALERT_SOURCES.CRON_CAMPAIGN_PACE_ALERTS,
+        code: ALERT_CODES.WORKER_UNHANDLED_ERROR,
+        message: err instanceof Error ? err.message : String(err),
+        error: err,
+      });
+    }
+  });
 });
 
 // ─── Creator performance check-in emails — runs daily at 06:15 UTC ──────────

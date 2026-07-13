@@ -133,6 +133,16 @@ export async function calculateLivePayCycleOwedEntries(params: {
 
   const entries = new Map<string, LivePayCycleOwedEntry>();
   for (const [creatorId, rows] of postsByCreator) {
+    // Defense in depth (dual-account F1): never show the org paying its own owner
+    // (creatorId === brandId). Mirrors the authoritative calculatePayCycleEntries
+    // backstop so the live/preview totals can't diverge from what actually pays.
+    if (creatorId === params.brandId) {
+      console.error(
+        `[pay-cycle] live-owed BLOCKED self-payment: creatorId === brandId ` +
+          `(${params.brandId}). Org-root campaign leaked into a creator post upstream.`,
+      );
+      continue;
+    }
     const breakdown = buildVideoEarningsBreakdown(params.campaign, rows, {
       fallbackCampaignForPost: (post) =>
         post.connectedAccount.campaign ?? params.campaign,
@@ -405,6 +415,23 @@ export async function calculatePayCycleEntries(
     rows.push(...postRows);
     byKey.set(groupKey, rows);
     creatorVideoGroups.set(post.userId, byKey);
+  }
+
+  // Defense in depth (dual-account F1): a video group keyed by the brand's OWN
+  // id means a PUBLISHED post had creatorId === brandId — the org would pay its
+  // own owner. That can only arise if the org-root program campaign leaked into
+  // a creator post upstream (the primary guards live in GET /api/campaigns and
+  // the POST/draft/move post paths). DROP it here and log LOUDLY so the leak is
+  // visible. Removing it BEFORE activeCreatorIds is computed also means the
+  // stale-row deleteMany below purges any historical self-payment entry (it is
+  // no longer in activeCreatorIds), and the upsert loop never re-creates it.
+  if (creatorVideoGroups.has(payCycle.brandId)) {
+    console.error(
+      `[pay-cycle] BLOCKED self-payment: creatorId === brandId (${payCycle.brandId}) ` +
+        `on payCycle ${payCycleId}. The org-root program campaign leaked into a ` +
+        `creator post — investigate the upstream campaign-scope guards.`,
+    );
+    creatorVideoGroups.delete(payCycle.brandId);
   }
 
   // Delete stale PayCycleEntry rows (architecture P0-3 / P1-9): a creator whose

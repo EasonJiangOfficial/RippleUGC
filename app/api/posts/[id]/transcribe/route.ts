@@ -183,8 +183,23 @@ export async function POST(req: NextRequest, { params }: Params) {
   if (outcome.status !== "ok") {
     // transcribeFromUrlWithOutcome never throws on recoverable problems — a
     // non-"ok" status covers ASR provider errors, unfetchable media, and empty
-    // audio alike. Refund the budget minutes: nothing was transcribed.
-    await reservation.release();
+    // audio alike. There is no transcript to persist, so it is always a 502 —
+    // but the budget settlement differs by cause (F3):
+    if (outcome.status === "empty") {
+      // Groq FETCHED + PROCESSED the audio; it just had no speech. Those
+      // minutes are REAL ASR spend, so reconcile the reservation to Groq's
+      // reported length (falling back to the reserved estimate when Groq
+      // omitted a duration) rather than refunding it.
+      await reservation.reconcile(
+        outcome.durationSec && outcome.durationSec > 0
+          ? outcome.durationSec
+          : reservedSec,
+      );
+    } else {
+      // skipped / error / media-unfetchable — ASR never processed audio, so
+      // refund the budget minutes: nothing was transcribed.
+      await reservation.release();
+    }
     return NextResponse.json(
       { error: "Transcription failed: the video may have no speech, or the service is busy. Try again." },
       { status: 502 },

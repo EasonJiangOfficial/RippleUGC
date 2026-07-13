@@ -24,6 +24,7 @@
 import { Prisma, type Campaign } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { canCreateCampaign } from "@/lib/plan";
+import { isCreatorCapable } from "@/lib/creator/capability";
 import {
   autoAddBrandCreatorsAsInspirationSources,
   syncGroupInspirationForCreator,
@@ -66,11 +67,16 @@ export async function joinBrandCampaign({
   copyPay = true,
   bypassPlanCap = false,
 }: JoinOptions): Promise<JoinResult> {
+  // Dual-account F2: creator-capable = classic CREATOR OR a BRAND owner/community
+  // leader who opted into a creator account (isCreatorEnabled). This is the
+  // SHARED gate for every attach path (invite-code connect, open-join, admin
+  // link-creators), so all of them accept a dual-account creator identically. A
+  // dedicated VA account and a non-enabled BRAND still fail NOT_CREATOR.
   const me = await prisma.user.findUnique({
     where: { id: creatorId },
-    select: { role: true },
+    select: { role: true, isCreatorEnabled: true },
   });
-  if (!me || me.role !== "CREATOR") {
+  if (!isCreatorCapable(me)) {
     return {
       ok: false,
       code: "NOT_CREATOR",

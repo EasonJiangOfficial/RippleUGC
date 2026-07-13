@@ -60,6 +60,31 @@ export interface GroqTranscriptionResult {
 }
 
 /**
+ * Thrown when Groq successfully fetched + PROCESSED the audio but returned an
+ * empty transcript (a genuinely silent clip / no-speech). It is NOT a fetch or
+ * transport failure — Groq ran ASR on real audio — so the audio minutes are
+ * REAL and must still be booked against the daily ASR budget (F3). The carried
+ * {@link durationSec} is Groq's reported audio length (or `null` when Groq
+ * omitted it), which the URL-path caller unpacks to reconcile the reservation
+ * instead of refunding it.
+ *
+ * The `message` is deliberately kept identical to the previous plain-`Error`
+ * text ("No transcript could be extracted from the audio") so every existing
+ * consumer that matches on it still behaves the same: the worker file-upload
+ * path (lib/transcription.ts) still throws → BullMQ retry + alert; the URL
+ * helper (lib/inspiration/transcribe.ts) still classifies it as `empty`; and
+ * `isMediaFetchError` still excludes it (it is not a media-fetch error).
+ */
+export class EmptyTranscriptError extends Error {
+  readonly durationSec: number | null;
+  constructor(durationSec: number | null) {
+    super("No transcript could be extracted from the audio");
+    this.name = "EmptyTranscriptError";
+    this.durationSec = durationSec;
+  }
+}
+
+/**
  * Coerce Groq's top-level `duration` to a finite, non-negative number of
  * seconds, or `null` for anything unusable (missing / null / NaN / negative /
  * non-numeric). Defensive: the budget must never book a bogus figure.
@@ -121,9 +146,14 @@ export async function requestGroqTranscription(
     text?: string;
     duration?: unknown;
   };
+  const durationSec = coerceDurationSec(groqData?.duration);
   const transcript: string = groqData?.text ?? "";
   if (!transcript) {
-    throw new Error("No transcript could be extracted from the audio");
+    // Groq PROCESSED the audio (verbose_json returned a duration) but found no
+    // speech — carry that real duration on the throw (F3) so the URL caller can
+    // book the minutes instead of refunding them. Same message as before, so
+    // every existing catcher/matcher is unaffected.
+    throw new EmptyTranscriptError(durationSec);
   }
-  return { text: transcript, durationSec: coerceDurationSec(groqData?.duration) };
+  return { text: transcript, durationSec };
 }

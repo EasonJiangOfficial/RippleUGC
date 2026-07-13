@@ -363,6 +363,30 @@ describe("POST /api/posts/[id]/transcribe — transcription", () => {
     expect(prismaMock.scheduledPost.update).not.toHaveBeenCalled();
   });
 
+  it("F3: an EMPTY (no-speech) outcome RECONCILES the processed minutes (not release), still 502", async () => {
+    seedPost();
+    // Groq fetched + PROCESSED the audio; it just had no speech, reports 90s.
+    transcribeWithOutcomeMock.mockResolvedValue({ status: "empty", durationSec: 90 });
+    const res = await POST(makeReq(), { params });
+    expect(res.status).toBe(502);
+    // Those minutes are REAL ASR spend → reconcile to the reported 90s…
+    expect(reconcileMock).toHaveBeenCalledTimes(1);
+    expect(reconcileMock).toHaveBeenCalledWith(90);
+    // …and NOT refunded (the pre-F3 bug refunded processed minutes).
+    expect(releaseMock).not.toHaveBeenCalled();
+    expect(prismaMock.scheduledPost.update).not.toHaveBeenCalled();
+  });
+
+  it("F3: an EMPTY outcome with no reported duration reconciles to the reserved estimate", async () => {
+    // durationSec 42 is seeded on the video, so reservedSec = 42.
+    seedPost();
+    transcribeWithOutcomeMock.mockResolvedValue({ status: "empty" });
+    const res = await POST(makeReq(), { params });
+    expect(res.status).toBe(502);
+    expect(reconcileMock).toHaveBeenCalledWith(42);
+    expect(releaseMock).not.toHaveBeenCalled();
+  });
+
   it("returns 422 when the video URL cannot be signed", async () => {
     seedPost();
     createSignedDownloadUrlMock.mockRejectedValue(new Error("S3 down"));

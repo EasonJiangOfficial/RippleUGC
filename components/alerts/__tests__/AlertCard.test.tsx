@@ -143,3 +143,85 @@ describe("AlertCard · actions", () => {
     ).toBe("/community/creators");
   });
 });
+
+describe("AlertCard · campaign subjectKind", () => {
+  function campaignAlert(over: Partial<Record<string, unknown>> = {}) {
+    return {
+      id: "cmp-1",
+      campaignId: "campaign-a",
+      campaignName: "Summer Drop",
+      campaignImage: null,
+      creatorId: "creator-a",
+      alertType: "UNDER_DELIVERY" as const,
+      severity: "WARN" as const,
+      group: "NEEDS_ATTENTION" as const,
+      title: "Campaign Summer Drop delivered 3 of 14 expected videos this week",
+      message: "3 of 14 expected videos posted in the last 7 days.",
+      context: { publishedCount: 3, expectedCount: 14, dailyVideos: 2 },
+      readAt: null,
+      dismissedAt: null,
+      lastTriggeredAt: "2026-06-10T05:30:00.000Z",
+      createdAt: "2026-06-10T05:30:00.000Z",
+      ...over,
+      subjectKind: "campaign" as const,
+    };
+  }
+
+  it("renders the amber accent and a TrendingDown icon (WARN)", () => {
+    const { container } = render(
+      <AlertCard alert={campaignAlert()} variant="brand" onMarkRead={noop} onDismiss={noop} />,
+    );
+    expect(container.querySelector("svg.lucide-trending-down")).toBeTruthy();
+    expect(container.innerHTML).toContain("amber");
+  });
+
+  it("shows the campaign name and the publishedCount/expectedCount chip", () => {
+    render(
+      <AlertCard alert={campaignAlert()} variant="brand" onMarkRead={noop} onDismiss={noop} />,
+    );
+    expect(screen.getByText("Summer Drop")).toBeTruthy();
+    expect(screen.getByText("3/14 this week")).toBeTruthy();
+  });
+
+  it("links to the owning creator's page on both brand and community variants", () => {
+    const { rerender } = render(
+      <AlertCard alert={campaignAlert()} variant="brand" onMarkRead={noop} onDismiss={noop} />,
+    );
+    expect(
+      screen.getByRole("link", { name: /view creator/i }).getAttribute("href"),
+    ).toBe("/brand/creators/creator-a");
+
+    rerender(
+      <AlertCard alert={campaignAlert()} variant="community" onMarkRead={noop} onDismiss={noop} />,
+    );
+    expect(
+      screen.getByRole("link", { name: /view creator/i }).getAttribute("href"),
+    ).toBe("/community/creators/creator-a");
+  });
+
+  it("falls back to 'Unknown campaign' when campaignName is null", () => {
+    render(
+      <AlertCard
+        alert={campaignAlert({ campaignName: null })}
+        variant="brand"
+        onMarkRead={noop}
+        onDismiss={noop}
+      />,
+    );
+    expect(screen.getByText("Unknown campaign")).toBeTruthy();
+  });
+
+  it("never shows the Discord ping button for a campaign alert", () => {
+    render(
+      <AlertCard
+        alert={campaignAlert()}
+        variant="brand"
+        onMarkRead={noop}
+        onDismiss={noop}
+        discordConnected={true}
+        onPing={vi.fn()}
+      />,
+    );
+    expect(screen.queryByRole("button", { name: /ping this alert to discord/i })).toBeNull();
+  });
+});

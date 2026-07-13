@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { STRIPE_CONNECT_ENABLED } from "@/lib/feature-flags";
 import { prisma } from "@/lib/prisma";
 import { requireSession } from "@/lib/session";
+import { isCreatorCapable } from "@/lib/creator/capability";
 import { getStripe } from "@/lib/stripe";
 import {
   connectedPayoutAccountDataFromStripe,
@@ -46,14 +47,20 @@ export async function GET(_req: NextRequest) {
   const { userId, error } = await requireSession();
   if (error) return error;
 
+  // Dual-account F2: creator-capable = classic CREATOR OR a BRAND owner/community
+  // leader who opted into a creator account (isCreatorEnabled). The payout account
+  // is keyed on the SESSION user's OWN id below (where: { userId }), so a
+  // dual-account creator only ever manages THEIR OWN creator payout identity — the
+  // F1 pay-cycle guard already prevents any creatorId === brandId Payment from
+  // ever existing. A dedicated VA / non-enabled BRAND stays 403.
   const user = await prisma.user.findUnique({
     where: { id: userId! },
-    select: { role: true },
+    select: { role: true, isCreatorEnabled: true },
   });
   if (!user) {
     return NextResponse.json({ error: "User not found" }, { status: 404 });
   }
-  if (user.role !== "CREATOR") {
+  if (!isCreatorCapable(user)) {
     return NextResponse.json({ error: "Forbidden" }, { status: 403 });
   }
 

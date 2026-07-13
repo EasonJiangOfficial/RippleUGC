@@ -4,6 +4,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { requireSession } from "@/lib/session";
+import { isCreatorCapable } from "@/lib/creator/capability";
 import { guardAdminImpersonation } from "@/lib/admin/impersonation";
 import { isReferralProgramActive } from "@/lib/referral/settings";
 import {
@@ -48,14 +49,19 @@ export async function POST(_req: NextRequest) {
   const guarded = await guardAdminImpersonation();
   if (guarded) return guarded;
 
+  // Dual-account F2: creator-capable = classic CREATOR OR a BRAND owner/community
+  // leader who opted into a creator account (isCreatorEnabled). The withdrawal is
+  // scoped to the session creator's OWN id + own Connect payout account below, so a
+  // dual-account creator only ever withdraws THEIR OWN referral earnings. Dedicated
+  // VA / non-enabled BRAND stays 403.
   const user = await prisma.user.findUnique({
     where: { id: userId! },
-    select: { role: true },
+    select: { role: true, isCreatorEnabled: true },
   });
   if (!user) {
     return NextResponse.json({ error: "User not found" }, { status: 404 });
   }
-  if (user.role !== "CREATOR") {
+  if (!isCreatorCapable(user)) {
     return NextResponse.json({ error: "Forbidden" }, { status: 403 });
   }
 

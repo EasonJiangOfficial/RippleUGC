@@ -423,6 +423,10 @@ export async function recoverAndRetryTranscript(
     //     `enrichVideo` stamping `enrichedAt` to exclude a cleanly-settled row,
     //     and a transient downstream throw leaves `unEnrichable=false` → retried.
     // The fresh URL was already persisted, so a retry is cheap (no re-scrape).
+    // F3: Groq FETCHED + PROCESSED the fresh URL's audio (it just had no
+    // speech), so those minutes are real — report the reported length so a
+    // metered caller reconciles/keeps the reservation instead of refunding it.
+    deps.onAsrDuration?.(retry.durationSec ?? null);
     return emit({
       decision: "recovered-no-speech",
       transcript: null,
@@ -544,6 +548,10 @@ export async function recoverAwareTranscribe(
     logger.log(
       `[transcript-recovery] ${video.id}: stored URL has no speech — terminal no-speech (caller dead-letters post-settle)`,
     );
+    // F3: the stored URL FETCHED + PROCESSED audio (it just had no speech), so
+    // those minutes are real — report the reported length so a metered caller
+    // reconciles/keeps the reservation instead of refunding it. (No re-scrape.)
+    deps.onAsrDuration?.(first.durationSec ?? null);
     deps.onDecision?.({
       decision: "stored-no-speech",
       transcript: null,
