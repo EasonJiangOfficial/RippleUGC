@@ -437,15 +437,15 @@ export const SidebarContent = ({ onNavigate, onCollapse }: SidebarContentProps) 
       : isCommunity
         ? ownIsCreatorEnabled
           ? [
-              { label: "Community", items: communityNavigation },
               { label: "Creator", items: creatorItems },
+              { label: "Community", items: communityNavigation },
             ]
           : [{ label: null, items: communityNavigation }]
         : isBrand
           ? ownIsCreatorEnabled
             ? [
-                { label: "Brand", items: brandNavigation },
                 { label: "Creator", items: creatorItems },
+                { label: "Brand", items: brandNavigation },
               ]
             : [{ label: null, items: brandNavigation }]
           : isHybridCoach
