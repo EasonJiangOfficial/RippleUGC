@@ -37,6 +37,7 @@ import { prisma } from "@/lib/prisma";
 import { checkRateLimit } from "@/lib/rate-limit";
 import { INITIAL_TOP_SORT_ORDER } from "@/lib/planner/sort-order";
 import { PLANNER_OPTIMISTIC_DRAFTS } from "@/lib/feature-flags";
+import { isOrgRootBrandCampaign } from "@/lib/campaigns/creator-scope";
 
 // ─── Schema ────────────────────────────────────────────────────────────────
 
@@ -121,9 +122,14 @@ export async function POST(req: NextRequest) {
     if (campaignId) {
       const campaign = await prisma.campaign.findFirst({
         where: { id: campaignId, userId: userId!, archivedAt: null },
-        select: { id: true },
+        select: { id: true, userId: true, brandId: true },
       });
-      if (!campaign) {
+      // Dual-account F1: an `isCreatorEnabled` brand owner's session userId IS the
+      // brand id, so this ownership match ALSO matches the org's ROOT program
+      // campaign (userId === brandId) — a creator draft must never be parked in
+      // it (it is the create-path for a schedulable post). Reject with the SAME
+      // 404 as not-found/archived (no enumeration signal). Mirrors POST /api/posts.
+      if (!campaign || isOrgRootBrandCampaign(campaign)) {
         return NextResponse.json(
           { error: "Campaign not found or is archived" },
           { status: 404 },

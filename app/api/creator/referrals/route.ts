@@ -5,6 +5,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { requireSession } from "@/lib/session";
+import { isCreatorCapable } from "@/lib/creator/capability";
 import {
   getReferralProgramSettings,
   isReferralProgramActive,
@@ -25,14 +26,18 @@ export async function GET(_req: NextRequest) {
   const { userId, error } = await requireSession();
   if (error) return error;
 
+  // Dual-account F2: creator-capable = classic CREATOR OR a BRAND owner/community
+  // leader who opted into a creator account (isCreatorEnabled). The referral code +
+  // dashboard are scoped to the session creator's OWN id below. Dedicated VA /
+  // non-enabled BRAND stays 403.
   const user = await prisma.user.findUnique({
     where: { id: userId! },
-    select: { role: true },
+    select: { role: true, isCreatorEnabled: true },
   });
   if (!user) {
     return NextResponse.json({ error: "User not found" }, { status: 404 });
   }
-  if (user.role !== "CREATOR") {
+  if (!isCreatorCapable(user)) {
     return NextResponse.json({ error: "Forbidden" }, { status: 403 });
   }
 

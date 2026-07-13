@@ -12,6 +12,7 @@ import { requireNonEmptyString } from "@/lib/guards";
 import { toNumOrNull } from "@/lib/money";
 import { resolveDisplayImage } from "@/lib/resolve-image";
 import { isSponsoredCampaignCard } from "@/lib/campaigns/sponsored-click";
+import { isOrgRootBrandCampaign } from "@/lib/campaigns/creator-scope";
 import { withJsonErrorBoundary, parseJsonBody } from "@/lib/api/json-boundary";
 
 const createSchema = z.object({
@@ -82,6 +83,20 @@ export async function GET(req: NextRequest) {
     },
   });
 
+  // Dual-account F1: a brand org's ROOT program campaign has userId === brandId
+  // (the brand is both owner and brand). For an `isCreatorEnabled` brand/community
+  // owner the acting userId IS the brand id, so that org-root row would otherwise
+  // surface here as a "personal" creator campaign (and become schedulable/payable).
+  // Exclude it with the ONE canonical predicate. No-op for pure creators (they
+  // never own a campaign whose brandId === their own userId) and non-enabled orgs
+  // (walled off from the creator surface entirely). Filtered in JS — not the
+  // Prisma `where` — because the discriminator compares two columns (userId vs
+  // brandId), which a single findMany filter can't express; this list has no
+  // pagination cap so post-filtering is exact.
+  const creatorCampaigns = campaigns.filter(
+    (c) => !isOrgRootBrandCampaign(c),
+  );
+
   // paymentPerVideo is a Decimal money column — a raw Decimal JSON-stringifies
   // to a quoted string and breaks clients that expect a number (audit P1-8).
   //
@@ -94,7 +109,7 @@ export async function GET(req: NextRequest) {
   // signed URL ever leaks. Null-safe: no logo / signing failure → null and the
   // card falls back to the color dot. Signed in parallel to keep the list fast.
   const serialized = await Promise.all(
-    campaigns.map(async (c) => ({
+    creatorCampaigns.map(async (c) => ({
       ...c,
       paymentPerVideo: toNumOrNull(c.paymentPerVideo),
       logoUrl: await resolveDisplayImage(c.logo),

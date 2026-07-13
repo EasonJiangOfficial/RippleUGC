@@ -1,0 +1,66 @@
+/**
+ * creator-scope — the ONE canonical discriminator that separates an ORG-ROOT
+ * brand program campaign from a real CREATOR campaign (dual-account F1).
+ *
+ * WHY THIS EXISTS
+ *   A brand org gets ONE auto-provisioned program campaign (lib/brand-campaign.ts
+ *   `getOrCreateBrandCampaign`, and POST /api/brand/campaigns) whose `userId`
+ *   equals the org owner's own user id (`userId === brandId` — the brand is both
+ *   "owner" and "brand"). That row is the org's ROOT program campaign, NOT a
+ *   creator's working campaign.
+ *
+ *   Since PR #818 a brand-side human may flip `isCreatorEnabled` and gain the
+ *   creator surface under the SAME login. Their session `userId` IS the brand id,
+ *   so every creator-surface query keyed purely on `userId` (GET /api/campaigns,
+ *   POST /api/posts campaign authorization, etc.) would treat the org-root row as
+ *   the owner's personal creator campaign — letting them schedule creator posts
+ *   INTO it and (once published) mint a pay-cycle entry with creatorId === brandId
+ *   (the org paying its own owner). See the F1 audit.
+ *
+ * THE DISCRIMINATOR
+ *   A campaign is ORG-ROOT iff `brandId` is set AND `userId === brandId`.
+ *     - Org-root program campaigns: userId === brandId (both = the brand id).
+ *     - Personal creator campaigns:  brandId === null  → NOT org-root.
+ *     - Replica campaigns (a creator joined a brand): userId === creatorId,
+ *       brandId === the OTHER brand's id (≠ userId) → NOT org-root.
+ *   A pure CREATOR never has a campaign where brandId === their own userId (they
+ *   are not a brand), so this predicate is a no-op for pure creators and for
+ *   non-enabled orgs — it only ever excludes the org's OWN program row from the
+ *   creator surface.
+ *
+ *   `masterCampaignId === null` is deliberately NOT part of the predicate: for a
+ *   MUST-EXCLUDE guard, adding a conjunct only NARROWS what is excluded, which
+ *   would risk re-opening the leak if an org-root row ever carried a stray
+ *   masterCampaignId. `userId === brandId` alone is the invariant that holds.
+ *
+ * Pure, dependency-free (no prisma / Node imports) so it is safe to import from
+ * anywhere, including Edge code, and trivially unit-testable.
+ */
+
+/** The minimal campaign shape the scope predicate needs. */
+export interface CampaignScopeRow {
+  userId: string;
+  brandId: string | null | undefined;
+}
+
+/**
+ * True when `campaign` is a brand org's ROOT program campaign (userId ===
+ * brandId), which must NEVER be treated as a creator campaign.
+ *
+ * A falsy `brandId` (null / undefined — a personal creator campaign has no
+ * brand) is NEVER org-root: the guard fast-returns false so a row with no brand
+ * link is always treated as a creator campaign.
+ */
+export function isOrgRootBrandCampaign(campaign: CampaignScopeRow): boolean {
+  if (!campaign.brandId) return false;
+  return campaign.userId === campaign.brandId;
+}
+
+/**
+ * True when `campaign` counts as a CREATOR campaign for the creator surface —
+ * i.e. anything that is NOT an org-root brand program row. Personal campaigns
+ * (brandId null) and replicas (brandId ≠ userId) both qualify.
+ */
+export function isCreatorScopedCampaign(campaign: CampaignScopeRow): boolean {
+  return !isOrgRootBrandCampaign(campaign);
+}

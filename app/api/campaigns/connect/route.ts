@@ -14,6 +14,7 @@ import { z } from "zod";
 import { requireSession } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
 import { joinBrandCampaign } from "@/lib/campaign/join-campaign";
+import { isCreatorCapable } from "@/lib/creator/capability";
 import { toNumOrNull } from "@/lib/money";
 
 const schema = z.object({
@@ -38,14 +39,18 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  // Only creator accounts can join a brand campaign — checked BEFORE the
+  // Only creator-capable accounts can join a brand campaign — checked BEFORE the
   // invite lookup so a non-creator can't distinguish valid codes (403) from
   // invalid ones (404), matching the pre-refactor response semantics.
+  // Dual-account F2: creator-capable = classic CREATOR OR a BRAND owner/community
+  // leader who opted into a creator account (isCreatorEnabled). A dedicated VA
+  // account and a non-enabled BRAND stay 403. Read DB-authoritative (fresh role +
+  // isCreatorEnabled), never a cached JWT claim.
   const me = await prisma.user.findUnique({
     where: { id: userId! },
-    select: { role: true },
+    select: { role: true, isCreatorEnabled: true },
   });
-  if (!me || me.role !== "CREATOR") {
+  if (!isCreatorCapable(me)) {
     return NextResponse.json(
       { error: "Only creator accounts can join a brand campaign." },
       { status: 403 }
