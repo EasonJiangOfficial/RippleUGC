@@ -10,7 +10,7 @@
  * A should-pass test that fails on the real route is a REAL bug (reported).
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { NextResponse } from "next/server";
+import { NextRequest, NextResponse } from "next/server";
 
 const requireEditorMock = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/editor/auth", () => ({
@@ -26,7 +26,7 @@ import { POST as submitRoute } from "@/app/api/editor/tasks/[id]/submit/route";
 
 function callRoute(id: string) {
   return submitRoute(
-    new Request("http://localhost/api/editor/tasks/x/submit", { method: "POST" }),
+    new NextRequest("http://localhost/api/editor/tasks/x/submit", { method: "POST" }),
     { params: Promise.resolve({ id }) },
   );
 }

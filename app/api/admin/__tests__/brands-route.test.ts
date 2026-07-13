@@ -71,7 +71,7 @@ beforeEach(() => {
 
 describe("POST /api/admin/brands — orgType", () => {
   it("creates a normal BRAND when orgType is omitted (role=BRAND, orgType=BRAND)", async () => {
-    const res = await POST(makeReq(validBrand));
+    const res = await POST(makeReq(validBrand), undefined);
     expect(res.status).toBe(201);
 
     expect(createMock).toHaveBeenCalledTimes(1);
@@ -84,7 +84,7 @@ describe("POST /api/admin/brands — orgType", () => {
   });
 
   it("creates a normal BRAND when orgType is explicitly 'BRAND'", async () => {
-    const res = await POST(makeReq({ ...validBrand, orgType: "BRAND" }));
+    const res = await POST(makeReq({ ...validBrand, orgType: "BRAND" }), undefined);
     expect(res.status).toBe(201);
     const { data } = createMock.mock.calls[0][0] as { data: Record<string, unknown> };
     expect(data.role).toBe("BRAND");
@@ -92,7 +92,7 @@ describe("POST /api/admin/brands — orgType", () => {
   });
 
   it("creates a COMMUNITY when orgType is 'COMMUNITY' (role stays BRAND)", async () => {
-    const res = await POST(makeReq({ ...validBrand, orgType: "COMMUNITY" }));
+    const res = await POST(makeReq({ ...validBrand, orgType: "COMMUNITY" }), undefined);
     expect(res.status).toBe(201);
 
     const { data } = createMock.mock.calls[0][0] as { data: Record<string, unknown> };
@@ -104,7 +104,7 @@ describe("POST /api/admin/brands — orgType", () => {
   });
 
   it("rejects an unknown orgType with 400 and creates nothing", async () => {
-    const res = await POST(makeReq({ ...validBrand, orgType: "ENTERPRISE" }));
+    const res = await POST(makeReq({ ...validBrand, orgType: "ENTERPRISE" }), undefined);
     expect(res.status).toBe(400);
     expect(createMock).not.toHaveBeenCalled();
   });
@@ -112,20 +112,20 @@ describe("POST /api/admin/brands — orgType", () => {
 
 describe("POST /api/admin/brands — validation & guards", () => {
   it("returns 400 when required fields are missing", async () => {
-    const res = await POST(makeReq({ email: "x@y.com" }));
+    const res = await POST(makeReq({ email: "x@y.com" }), undefined);
     expect(res.status).toBe(400);
     expect(createMock).not.toHaveBeenCalled();
   });
 
   it("returns 400 when password is shorter than 8 characters", async () => {
-    const res = await POST(makeReq({ ...validBrand, password: "short" }));
+    const res = await POST(makeReq({ ...validBrand, password: "short" }), undefined);
     expect(res.status).toBe(400);
     expect(createMock).not.toHaveBeenCalled();
   });
 
   it("returns 409 when a user with the email already exists", async () => {
     findUniqueMock.mockResolvedValueOnce({ id: "existing" });
-    const res = await POST(makeReq({ ...validBrand, orgType: "COMMUNITY" }));
+    const res = await POST(makeReq({ ...validBrand, orgType: "COMMUNITY" }), undefined);
     expect(res.status).toBe(409);
     expect(createMock).not.toHaveBeenCalled();
   });
@@ -135,7 +135,7 @@ describe("POST /api/admin/brands — validation & guards", () => {
       status: 403,
     });
     requireAdminMock.mockResolvedValueOnce({ userId: null, error: forbidden });
-    const res = await POST(makeReq(validBrand));
+    const res = await POST(makeReq(validBrand), undefined);
     expect(res.status).toBe(403);
     expect(createMock).not.toHaveBeenCalled();
   });

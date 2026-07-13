@@ -44,6 +44,7 @@ import { selfHealingThumbUrl } from "@/lib/inspiration/thumbnail-proxy";
 import { resolveDisplayImage } from "@/lib/resolve-image";
 import { removeCreatorFromOrg } from "@/lib/remove-creator";
 import type { DashboardPlatform } from "@/lib/community/dashboard-types";
+import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
 
 interface ViewsOverTimeEntry {
   date: string; // YYYY-MM-DD (UTC)
@@ -327,7 +328,7 @@ export async function GET(
  * User/Video/PlatformPost data is never deleted. Reversible by re-inviting.
  * Idempotent + concurrent-double-remove safe.
  */
-export async function DELETE(
+async function deleteHandler(
   _req: NextRequest,
   { params }: { params: Promise<{ id: string }> },
 ) {
@@ -361,3 +362,5 @@ export async function DELETE(
     detachedAccounts: result.detachedAccounts,
   });
 }
+
+export const DELETE = withJsonErrorBoundary("community/creators/[id] DELETE", deleteHandler);

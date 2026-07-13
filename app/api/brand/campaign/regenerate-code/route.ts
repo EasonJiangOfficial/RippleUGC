@@ -8,8 +8,9 @@ import { createId } from "@paralleldrive/cuid2";
 import { requireBrandOwner } from "@/lib/brand-auth";
 import { prisma } from "@/lib/prisma";
 import { getOrCreateBrandCampaign } from "@/lib/brand-campaign";
+import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
 
-export async function POST(_req: NextRequest) {
+async function postHandler(_req: NextRequest) {
   // OWNER-ONLY: rotating the invite code instantly invalidates the live
   // invite link every prospective creator holds — a brand-level security
   // control, not a day-to-day program operation, so team MANAGERS are
@@ -28,3 +29,5 @@ export async function POST(_req: NextRequest) {
 
   return NextResponse.json(updated);
 }
+
+export const POST = withJsonErrorBoundary("brand/campaign/regenerate-code POST", postHandler);

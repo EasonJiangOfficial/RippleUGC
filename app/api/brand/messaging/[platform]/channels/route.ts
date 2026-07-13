@@ -26,6 +26,7 @@ import {
   removeCreatorChannel,
   listCreatorChannels,
 } from "@/lib/approval/channels";
+import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
 
 type Platform = "DISCORD" | "SLACK";
 
@@ -75,7 +76,7 @@ export async function GET(
   });
 }
 
-export async function PUT(
+async function putHandler(
   req: NextRequest,
   { params }: { params: Promise<{ platform: string }> },
 ) {
@@ -134,7 +135,9 @@ export async function PUT(
   return NextResponse.json({ ok: true });
 }
 
-export async function DELETE(
+export const PUT = withJsonErrorBoundary("brand/messaging/[platform]/channels PUT", putHandler);
+
+async function deleteHandler(
   req: NextRequest,
   { params }: { params: Promise<{ platform: string }> },
 ) {
@@ -189,3 +192,8 @@ export async function DELETE(
 
   return NextResponse.json({ ok: true });
 }
+
+export const DELETE = withJsonErrorBoundary(
+  "brand/messaging/[platform]/channels DELETE",
+  deleteHandler,
+);

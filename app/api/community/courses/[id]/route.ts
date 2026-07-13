@@ -10,6 +10,7 @@ import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { requireOrgLeader } from "@/lib/community/auth";
 import { findOwnedCourse } from "@/lib/community/courses";
+import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
 
 const patchSchema = z
   .object({
@@ -19,7 +20,7 @@ const patchSchema = z
   })
   .refine((d) => Object.keys(d).length > 0, { message: "No fields to update" });
 
-export async function PATCH(
+async function patchHandler(
   req: NextRequest,
   { params }: { params: Promise<{ id: string }> },
 ) {
@@ -43,7 +44,7 @@ export async function PATCH(
   return NextResponse.json({ course });
 }
 
-export async function DELETE(
+async function deleteHandler(
   _req: NextRequest,
   { params }: { params: Promise<{ id: string }> },
 ) {
@@ -58,3 +59,6 @@ export async function DELETE(
   await prisma.course.delete({ where: { id } });
   return NextResponse.json({ ok: true });
 }
+
+export const PATCH = withJsonErrorBoundary("community/courses/[id] PATCH", patchHandler);
+export const DELETE = withJsonErrorBoundary("community/courses/[id] DELETE", deleteHandler);

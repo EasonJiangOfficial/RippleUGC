@@ -1,0 +1,143 @@
+/**
+ * Tests for POST /api/community/roadmap/steps/[id]/check. This route had
+ * ZERO try/catch before the tranche-1 JSON error boundary sweep — an
+ * uncaught throw from recordRoadmapCompletion or the Prisma upsert would
+ * have produced a bodyless response. Covers step-not-found, LESSON-step
+ * rejection, validation, the toggle-off path, and the boundary's 500
+ * mapping when the underlying completion write rejects.
+ */
+import { describe, it, expect, vi, beforeEach } from "vitest";
+import { NextRequest } from "next/server";
+
+const mocks = vi.hoisted(() => ({
+  prisma: {
+    roadmapStepProgress: { upsert: vi.fn() },
+  },
+  requireCommunityMember: vi.fn(),
+  getStepForMember: vi.fn(),
+  recordRoadmapCompletion: vi.fn(),
+}));
+
+vi.mock("@/lib/prisma", () => ({ prisma: mocks.prisma }));
+vi.mock("@/lib/community/member-access", () => ({
+  requireCommunityMember: mocks.requireCommunityMember,
+}));
+vi.mock("@/lib/community/roadmap", () => ({
+  getStepForMember: mocks.getStepForMember,
+}));
+vi.mock("@/lib/community/roadmap-completion", () => ({
+  recordRoadmapCompletion: mocks.recordRoadmapCompletion,
+}));
+
+import { POST } from "../route";
+
+const MEMBER_ID = "member-1";
+const STEP_ID = "step-1";
+const BRAND_ID = "brand-1";
+
+function todoStep() {
+  return {
+    id: STEP_ID,
+    kind: "TODO",
+    roadmap: { published: true, brandId: BRAND_ID },
+  };
+}
+
+function req(body?: unknown) {
+  return new NextRequest(`http://localhost/api/community/roadmap/steps/${STEP_ID}/check`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: body !== undefined ? JSON.stringify(body) : undefined,
+  });
+}
+
+function params(id = STEP_ID) {
+  return { params: Promise.resolve({ id }) };
+}
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  mocks.getStepForMember.mockResolvedValue(todoStep());
+  mocks.requireCommunityMember.mockResolvedValue({ memberId: MEMBER_ID, error: null });
+  mocks.recordRoadmapCompletion.mockResolvedValue(undefined);
+  mocks.prisma.roadmapStepProgress.upsert.mockResolvedValue({});
+});
+
+describe("POST /api/community/roadmap/steps/[id]/check", () => {
+  it("checks a TODO step (completed: true) via recordRoadmapCompletion", async () => {
+    const res = await POST(req({ completed: true }), params());
+    expect(res.status).toBe(200);
+    await expect(res.json()).resolves.toEqual({ completed: true });
+    expect(mocks.recordRoadmapCompletion).toHaveBeenCalledWith(STEP_ID, MEMBER_ID);
+    expect(mocks.prisma.roadmapStepProgress.upsert).not.toHaveBeenCalled();
+  });
+
+  it("unchecks a TODO step (completed: false) via the Prisma upsert, not recordRoadmapCompletion", async () => {
+    const res = await POST(req({ completed: false }), params());
+    expect(res.status).toBe(200);
+    await expect(res.json()).resolves.toEqual({ completed: false });
+    expect(mocks.recordRoadmapCompletion).not.toHaveBeenCalled();
+    expect(mocks.prisma.roadmapStepProgress.upsert).toHaveBeenCalledWith({
+      where: { stepId_userId: { stepId: STEP_ID, userId: MEMBER_ID } },
+      update: { completedAt: null },
+      create: { stepId: STEP_ID, userId: MEMBER_ID, completedAt: null },
+    });
+  });
+
+  it("returns 404 when the step doesn't exist", async () => {
+    mocks.getStepForMember.mockResolvedValue(null);
+    const res = await POST(req({ completed: true }), params());
+    expect(res.status).toBe(404);
+  });
+
+  it("returns 404 when the parent roadmap is unpublished (not just missing)", async () => {
+    mocks.getStepForMember.mockResolvedValue({
+      ...todoStep(),
+      roadmap: { published: false, brandId: BRAND_ID },
+    });
+    const res = await POST(req({ completed: true }), params());
+    expect(res.status).toBe(404);
+  });
+
+  it("returns 409 for a LESSON-kind step — those auto-complete, never manually toggleable", async () => {
+    mocks.getStepForMember.mockResolvedValue({ ...todoStep(), kind: "LESSON" });
+    const res = await POST(req({ completed: true }), params());
+    expect(res.status).toBe(409);
+    expect(mocks.recordRoadmapCompletion).not.toHaveBeenCalled();
+  });
+
+  it("returns 400 on a malformed body (missing/wrong-typed `completed`)", async () => {
+    const res = await POST(req({ completed: "yes" }), params());
+    expect(res.status).toBe(400);
+    expect(mocks.recordRoadmapCompletion).not.toHaveBeenCalled();
+  });
+
+  it("returns 400 (not a bodyless crash) on a completely empty body — the route's own .catch(()=>null) guard", async () => {
+    const res = await POST(req(undefined), params());
+    expect(res.status).toBe(400);
+    await expect(res.json()).resolves.toEqual({ error: "Invalid input" });
+  });
+
+  it("MUTATION-TARGET: maps a rejected recordRoadmapCompletion to 500 with a generic JSON body, never an empty one", async () => {
+    const consoleErrorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    mocks.recordRoadmapCompletion.mockRejectedValue(new Error("email provider timeout"));
+
+    const res = await POST(req({ completed: true }), params());
+
+    expect(res.status).toBe(500);
+    await expect(res.json()).resolves.toEqual({ error: "Internal server error" });
+    expect(consoleErrorSpy).toHaveBeenCalled();
+
+    consoleErrorSpy.mockRestore();
+  });
+
+  it("maps a rejected uncheck-path Prisma upsert to 500 as well", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    mocks.prisma.roadmapStepProgress.upsert.mockRejectedValue(new Error("db down"));
+
+    const res = await POST(req({ completed: false }), params());
+
+    expect(res.status).toBe(500);
+    await expect(res.json()).resolves.toEqual({ error: "Internal server error" });
+  });
+});

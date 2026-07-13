@@ -11,13 +11,14 @@ import { prisma } from "@/lib/prisma";
 import { requireAdmin } from "@/lib/admin-auth";
 import { cancelStripeSubscription } from "@/lib/plan";
 import { restoreTrialAndClearFingerprints } from "@/lib/connected-account/trial-restore";
+import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
 
 const restoreTrialSchema = z.object({
   userId: z.string().min(1),
   action: z.literal("restore-trial"),
 });
 
-export async function POST(req: NextRequest) {
+async function postHandler(req: NextRequest) {
   const { error } = await requireAdmin();
   if (error) return error;
 
@@ -43,7 +44,7 @@ export async function POST(req: NextRequest) {
   return NextResponse.json({ ok: true, fingerprintsRepointed, trialRestored });
 }
 
-export async function DELETE(req: NextRequest) {
+async function deleteHandler(req: NextRequest) {
   const { error } = await requireAdmin();
   if (error) return error;
 
@@ -66,3 +67,6 @@ export async function DELETE(req: NextRequest) {
 
   return NextResponse.json({ ok: true });
 }
+
+export const POST = withJsonErrorBoundary("admin/users POST", postHandler);
+export const DELETE = withJsonErrorBoundary("admin/users DELETE", deleteHandler);

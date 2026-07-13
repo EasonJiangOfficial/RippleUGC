@@ -14,6 +14,7 @@ import { prisma } from "@/lib/prisma";
 import { requireCommunityMember } from "@/lib/community/member-access";
 import { getLessonForPlayback } from "@/lib/community/courses";
 import { autoCompleteLessonStepsForMember } from "@/lib/community/roadmap";
+import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
 
 const WATCHED_FRACTION = 0.9;
 
@@ -22,7 +23,7 @@ const schema = z.object({
   completed: z.boolean().optional(),
 });
 
-export async function POST(
+async function postHandler(
   req: NextRequest,
   { params }: { params: Promise<{ id: string }> },
 ) {
@@ -76,3 +77,5 @@ export async function POST(
 
   return NextResponse.json({ watched: isWatched, completedSteps });
 }
+
+export const POST = withJsonErrorBoundary("community/courses/lessons/[id]/progress POST", postHandler);

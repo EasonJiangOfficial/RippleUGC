@@ -12,6 +12,7 @@ import { FacebookIcon, YouTubeIcon } from "@/components/ui/PlatformIcon";
 import { BatchLinkCookiesModal } from "@/components/engagement/BatchLinkCookiesModal";
 import { format } from "date-fns";
 import { useToast } from "@/lib/toast-context";
+import { safeJson } from "@/lib/safe-json";
 // (hidden: auto-warmup feature disabled in UI — Auto Warmup toggle row removed)
 // import { Toggle } from "@/components/ui/Toggle";
 
@@ -413,7 +414,8 @@ export function AccountsContent() {
     try {
       const res = await fetch("/api/accounts", { signal });
       if (res.ok) {
-        const data = (await res.json()) as ConnectedAccount[];
+        const data = await safeJson<ConnectedAccount[]>(res);
+        if (data === null) return [];
         setAccounts(data);
         return data;
       }

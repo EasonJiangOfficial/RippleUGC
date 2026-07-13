@@ -12,6 +12,7 @@ import { randomUUID } from "crypto";
 import { requireOrgLeader } from "@/lib/community/auth";
 import { findOwnedLesson } from "@/lib/community/courses";
 import { createSignedUploadUrl } from "@/lib/storage";
+import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
 
 const schema = z.object({
   contentType: z
@@ -28,7 +29,7 @@ const schema = z.object({
     .optional(),
 });
 
-export async function POST(
+async function postHandler(
   req: NextRequest,
   { params }: { params: Promise<{ id: string }> },
 ) {
@@ -59,3 +60,8 @@ export async function POST(
   // existing video-upload callers.
   return NextResponse.json({ uploadUrl, path, videoPath: path });
 }
+
+export const POST = withJsonErrorBoundary(
+  "community/courses/lessons/[id]/upload-url POST",
+  postHandler,
+);

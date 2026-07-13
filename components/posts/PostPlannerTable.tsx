@@ -141,6 +141,7 @@ import {
   placeholderScheduledAt,
 } from "@/lib/planner/placeholder-rows";
 import { deleteActionFor } from "@/lib/planner/delete-decision";
+import { safeJson } from "@/lib/safe-json";
 import {
   ATTACH_VIDEO_LABEL,
   FILLED_FROM_DRIVE_LABEL,
@@ -1621,7 +1622,10 @@ export function PostPlannerTable({
           return;
         }
 
-        const realPost = (await res.json()) as ApiPost;
+        const realPost = await safeJson<ApiPost>(res);
+        if (realPost === null) {
+          throw new Error("Draft-post API returned an empty/invalid body");
+        }
 
         // 3. Replace the placeholder with the canonical server row. We
         //    swap-in-place (not append) so the table doesn't reorder

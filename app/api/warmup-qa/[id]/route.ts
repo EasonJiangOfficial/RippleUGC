@@ -13,12 +13,13 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { requireOrgManager } from "@/lib/community/auth";
 import { reviewWarmupTask } from "@/lib/va/warmup-qa";
+import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
 
 const schema = z.object({
   verdict: z.enum(["QA_PASSED", "QA_FAILED"]),
 });
 
-export async function POST(
+async function postHandler(
   req: Request,
   { params }: { params: Promise<{ id: string }> },
 ) {
@@ -43,3 +44,5 @@ export async function POST(
   }
   return NextResponse.json({ ok: true });
 }
+
+export const POST = withJsonErrorBoundary("warmup-qa/[id] POST", postHandler);

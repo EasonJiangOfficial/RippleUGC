@@ -84,20 +84,20 @@ describe("community invite-link auth", () => {
       teamRole: null,
       error: NextResponse.json({ error: "Forbidden" }, { status: 403 }),
     });
-    expect((await POST(postReq({ role: "EDITOR" }))).status).toBe(403);
+    expect((await POST(postReq({ role: "EDITOR" }), undefined)).status).toBe(403);
     expect(mocks.createOrRotateTeamInvite).not.toHaveBeenCalled();
   });
 
   it.each(["EDITOR", "VA"])("403s a %s leader (collapse bypass closed)", async (rawRole) => {
     collapsedLeader("staff", rawRole);
     expect((await GET()).status).toBe(403);
-    expect((await POST(postReq({ role: "EDITOR" }))).status).toBe(403);
-    expect((await DELETE(deleteReq({ id: "ti-1" }))).status).toBe(403);
+    expect((await POST(postReq({ role: "EDITOR" }), undefined)).status).toBe(403);
+    expect((await DELETE(deleteReq({ id: "ti-1" }), undefined)).status).toBe(403);
   });
 
   it("admits a real MANAGER leader and scopes to the resolved communityId", async () => {
     collapsedLeader("mgr", "MANAGER");
-    const res = await POST(postReq({ role: "VA" }));
+    const res = await POST(postReq({ role: "VA" }), undefined);
     expect(res.status).toBe(200);
     expect(mocks.createOrRotateTeamInvite).toHaveBeenCalledWith(
       expect.objectContaining({ orgId: COMMUNITY_ID, role: "VA", createdBy: "mgr" }),
@@ -106,8 +106,8 @@ describe("community invite-link auth", () => {
 
   it("owner account can list/create/revoke; role:'OWNER' body still 400s", async () => {
     expect((await GET()).status).toBe(200);
-    expect((await POST(postReq({ role: "OWNER" }))).status).toBe(400);
-    expect((await DELETE(deleteReq({ id: "ti-1" }))).status).toBe(200);
+    expect((await POST(postReq({ role: "OWNER" }), undefined)).status).toBe(400);
+    expect((await DELETE(deleteReq({ id: "ti-1" }), undefined)).status).toBe(200);
     expect(mocks.revokeTeamInvite).toHaveBeenCalledWith(COMMUNITY_ID, "ti-1");
   });
 });

@@ -11,6 +11,7 @@ import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { requireCommunityLeader } from "@/lib/community/auth";
 import { getCreatorTodosForLeader } from "@/lib/community/creator-todos";
+import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
 
 async function isMember(brandId: string, creatorId: string): Promise<boolean> {
   const m = await prisma.brandMembership.findUnique({
@@ -55,7 +56,7 @@ const createSchema = z
     path: ["startDate"],
   });
 
-export async function POST(
+async function postHandler(
   req: NextRequest,
   { params }: { params: Promise<{ id: string }> },
 ) {
@@ -95,3 +96,5 @@ export async function POST(
   });
   return NextResponse.json({ id: todo.id }, { status: 201 });
 }
+
+export const POST = withJsonErrorBoundary("community/creators/[id]/todos POST", postHandler);

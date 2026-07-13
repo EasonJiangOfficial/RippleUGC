@@ -9,6 +9,7 @@ import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { requireOrgLeader } from "@/lib/community/auth";
 import { getRoadmapForLeader, getOrCreateRoadmap } from "@/lib/community/roadmap";
+import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
 
 export async function GET() {
   const { orgId, error } = await requireOrgLeader();
@@ -24,7 +25,7 @@ const putSchema = z
   })
   .refine((d) => Object.keys(d).length > 0, { message: "No fields to update" });
 
-export async function PUT(req: NextRequest) {
+async function putHandler(req: NextRequest) {
   const { orgId, error } = await requireOrgLeader();
   if (error) return error;
 
@@ -57,3 +58,5 @@ export async function PUT(req: NextRequest) {
   });
   return NextResponse.json({ roadmap });
 }
+
+export const PUT = withJsonErrorBoundary("community/roadmap PUT", putHandler);

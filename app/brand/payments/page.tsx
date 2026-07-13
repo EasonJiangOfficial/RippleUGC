@@ -39,6 +39,7 @@ import {
   type PayCycleCreateFrequency,
 } from "@/lib/pay-cycle-dates";
 import { useToast } from "@/lib/toast-context";
+import { safeJson } from "@/lib/safe-json";
 import { seedViewBonusTiers } from "@/lib/pay-tier-seeds";
 import { PayNowModal, type PayNowPaymentRecord } from "@/components/brand/PayNowModal";
 import { BrandFundingSection } from "@/components/brand/BrandFundingSection";
@@ -418,7 +419,8 @@ export default function BrandCreatorPaymentsPage() {
         const body = await res.json().catch(() => ({ error: "Request failed" }));
         throw new Error(body.error ?? `HTTP ${res.status}`);
       }
-      const json: PaymentsResponse = await res.json();
+      const json = await safeJson<PaymentsResponse>(res);
+      if (json === null) throw new Error("Payments API returned an empty/invalid body");
       setPayments(json.payments);
       setSummary(json.summary);
       setPaymentsError("");

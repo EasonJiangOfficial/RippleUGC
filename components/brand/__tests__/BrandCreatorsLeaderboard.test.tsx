@@ -503,6 +503,13 @@ describe("BrandCreatorsLeaderboard", () => {
     );
     const aliceLink = screen.getByRole("link", { name: "Alice" });
     expect(aliceLink.getAttribute("href")).toBe("/brand/creators/alice");
+    // This is a REAL <a href> (next/link, unmocked in this file) and jsdom
+    // doesn't implement navigation — clicking it schedules a "Not
+    // implemented: navigation" error via a setTimeout that fires after this
+    // test ends. preventDefault only cancels the browser's own default
+    // action, not other listeners, so the app's click handling (propagation
+    // stop, asserted below) is unaffected.
+    aliceLink.addEventListener("click", (e) => e.preventDefault());
     // The link handles its own navigation (href) and stops propagation, so the
     // row's router.push must NOT also fire — no double navigation.
     fireEvent.click(aliceLink);

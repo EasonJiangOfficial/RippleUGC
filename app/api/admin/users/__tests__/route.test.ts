@@ -87,7 +87,7 @@ beforeEach(() => {
 describe("POST /api/admin/users restore-trial — auth", () => {
   it("non-admin → 403, nothing looked up or written", async () => {
     asNonAdmin();
-    const res = await POST(postReq({ userId: "u1", action: "restore-trial" }));
+    const res = await POST(postReq({ userId: "u1", action: "restore-trial" }), {});
     expect(res.status).toBe(403);
     expect(prismaMock.user.findUnique).not.toHaveBeenCalled();
     expect(prismaMock.user.update).not.toHaveBeenCalled();
@@ -98,14 +98,14 @@ describe("POST /api/admin/users restore-trial — auth", () => {
 describe("POST /api/admin/users restore-trial — validation", () => {
   it("missing userId → 400, nothing looked up", async () => {
     asAdmin();
-    const res = await POST(postReq({ action: "restore-trial" }));
+    const res = await POST(postReq({ action: "restore-trial" }), {});
     expect(res.status).toBe(400);
     expect(prismaMock.user.findUnique).not.toHaveBeenCalled();
   });
 
   it("wrong action literal → 400", async () => {
     asAdmin();
-    const res = await POST(postReq({ userId: "u1", action: "delete" }));
+    const res = await POST(postReq({ userId: "u1", action: "delete" }), {});
     expect(res.status).toBe(400);
     expect(prismaMock.user.findUnique).not.toHaveBeenCalled();
   });
@@ -113,7 +113,7 @@ describe("POST /api/admin/users restore-trial — validation", () => {
   it("unknown user → 404, no plan or fingerprint write", async () => {
     asAdmin();
     prismaMock.user.findUnique.mockResolvedValue(null);
-    const res = await POST(postReq({ userId: "ghost", action: "restore-trial" }));
+    const res = await POST(postReq({ userId: "ghost", action: "restore-trial" }), {});
     expect(res.status).toBe(404);
     expect(prismaMock.user.update).not.toHaveBeenCalled();
     expect(prismaMock.socialAccountFingerprint.upsert).not.toHaveBeenCalled();
@@ -124,7 +124,7 @@ describe("POST /api/admin/users restore-trial — plan-clobber guard (through th
   it("ULTRA user → 200 { trialRestored:false }, NO plan write, fingerprints re-pointed", async () => {
     asAdmin();
     prismaMock.user.findUnique.mockResolvedValue(userRow("ULTRA"));
-    const res = await POST(postReq({ userId: "u1", action: "restore-trial" }));
+    const res = await POST(postReq({ userId: "u1", action: "restore-trial" }), {});
     expect(res.status).toBe(200);
     const json = await res.json();
     expect(json).toEqual({
@@ -140,7 +140,7 @@ describe("POST /api/admin/users restore-trial — plan-clobber guard (through th
   it("PRO subscriber → 200 { trialRestored:false }, NO plan write", async () => {
     asAdmin();
     prismaMock.user.findUnique.mockResolvedValue(userRow("PRO"));
-    const res = await POST(postReq({ userId: "u1", action: "restore-trial" }));
+    const res = await POST(postReq({ userId: "u1", action: "restore-trial" }), {});
     expect(res.status).toBe(200);
     const json = await res.json();
     expect(json).toEqual({
@@ -154,7 +154,7 @@ describe("POST /api/admin/users restore-trial — plan-clobber guard (through th
   it("FREE user (recycle-drop shape) → 200 { trialRestored:true }, MAX-trial write applied", async () => {
     asAdmin();
     prismaMock.user.findUnique.mockResolvedValue(userRow("FREE"));
-    const res = await POST(postReq({ userId: "u1", action: "restore-trial" }));
+    const res = await POST(postReq({ userId: "u1", action: "restore-trial" }), {});
     expect(res.status).toBe(200);
     const json = await res.json();
     expect(json).toEqual({

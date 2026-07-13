@@ -7,6 +7,7 @@ import { requireSession } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
 import { createSignedDownloadUrl, uploadBuffer } from "@/lib/storage";
 import { createId } from "@paralleldrive/cuid2";
+import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
 
 const ALLOWED_MIME_TYPES = new Set([
   "application/pdf",
@@ -85,7 +86,7 @@ export async function GET(_req: NextRequest, { params }: Params) {
   return NextResponse.json(docsWithUrls);
 }
 
-export async function POST(req: NextRequest, { params }: Params) {
+async function postHandler(req: NextRequest, { params }: Params) {
   const { userId, error } = await requireSession();
   if (error) return error;
 
@@ -158,3 +159,5 @@ export async function POST(req: NextRequest, { params }: Params) {
     { status: 201 }
   );
 }
+
+export const POST = withJsonErrorBoundary("brand/campaigns/[id]/documents POST", postHandler);
