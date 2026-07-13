@@ -10,10 +10,11 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { requireSession } from "@/lib/session";
 import { setCreatorTodoCompletion } from "@/lib/community/creator-todos";
+import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
 
 const schema = z.object({ completed: z.boolean() });
 
-export async function POST(
+async function postHandler(
   req: NextRequest,
   { params }: { params: Promise<{ id: string }> },
 ) {
@@ -32,3 +33,5 @@ export async function POST(
   }
   return NextResponse.json({ completed: parsed.data.completed });
 }
+
+export const POST = withJsonErrorBoundary("community/todos/[id]/check POST", postHandler);

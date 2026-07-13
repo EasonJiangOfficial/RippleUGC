@@ -59,7 +59,7 @@ describe("PATCH /api/admin/settings — refreshOrchestratorHour", () => {
       body: JSON.stringify({ refreshOrchestratorHour: 8 }),
     });
 
-    const res = await PATCH(req);
+    const res = await PATCH(req, undefined);
     expect(res.status).toBe(200);
 
     expect(mockUpsert).toHaveBeenCalledWith(
@@ -80,7 +80,7 @@ describe("PATCH /api/admin/settings — refreshOrchestratorHour", () => {
       body: JSON.stringify({ inspirationMaxScrapePerRun: 50 }),
     });
 
-    const res = await PATCH(req);
+    const res = await PATCH(req, undefined);
     expect(res.status).toBe(200);
 
     const call = mockUpsert.mock.calls[0][0];

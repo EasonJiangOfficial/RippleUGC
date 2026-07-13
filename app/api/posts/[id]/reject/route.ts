@@ -15,8 +15,9 @@ import { requireBrandSession } from "@/lib/brand-auth";
 import { handleApprovalDecision } from "@/lib/messaging";
 import { checkRateLimit } from "@/lib/rate-limit";
 import { createNotification } from "@/lib/notification-service";
+import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
 
-export async function POST(
+async function postHandler(
   req: NextRequest,
   { params }: { params: Promise<{ id: string }> },
 ) {
@@ -108,3 +109,5 @@ export async function POST(
 
   return NextResponse.json({ ok: true });
 }
+
+export const POST = withJsonErrorBoundary("posts/[id]/reject POST", postHandler);

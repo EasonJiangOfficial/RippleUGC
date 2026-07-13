@@ -5,6 +5,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { requireSession } from "@/lib/session";
 import { getPersonalWeeklyGoalsForCreator, createWeeklyGoal } from "@/lib/community/weekly-goals";
+import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
 
 const createSchema = z.object({
   title: z.string().trim().min(1).max(200),
@@ -19,7 +20,7 @@ export async function GET() {
   return NextResponse.json({ goals });
 }
 
-export async function POST(req: NextRequest) {
+async function postHandler(req: NextRequest) {
   const { userId, error } = await requireSession();
   if (error) return error;
   const parsed = createSchema.safeParse(await req.json().catch(() => null));
@@ -33,3 +34,5 @@ export async function POST(req: NextRequest) {
   });
   return NextResponse.json({ goal }, { status: 201 });
 }
+
+export const POST = withJsonErrorBoundary("community/weekly-goals POST", postHandler);

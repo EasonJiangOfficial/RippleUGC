@@ -97,7 +97,7 @@ describe("GET /api/admin/referrals/settings — auth", () => {
 describe("PATCH /api/admin/referrals/settings — auth", () => {
   it("non-admin cannot update settings", async () => {
     asNonAdmin();
-    const res = await PATCH(patchReq({ enabled: true }));
+    const res = await PATCH(patchReq({ enabled: true }), {});
     expect(res.status).toBe(403);
     expect(upsert).not.toHaveBeenCalled();
   });
@@ -117,6 +117,7 @@ describe("PATCH /api/admin/referrals/settings — validation", () => {
         stripeCouponId: "coupon_abc",
         stripePromotionCodeId: null,
       }),
+      {},
     );
     expect(res.status).toBe(200);
     expect(upsert).toHaveBeenCalledTimes(1);
@@ -133,7 +134,7 @@ describe("PATCH /api/admin/referrals/settings — validation", () => {
     ["stripeCouponId too long", { stripeCouponId: "x".repeat(256) }],
   ])("rejects %s", async (_name, body) => {
     asAdmin();
-    const res = await PATCH(patchReq(body));
+    const res = await PATCH(patchReq(body), {});
     expect(res.status).toBe(400);
     expect(upsert).not.toHaveBeenCalled();
   });

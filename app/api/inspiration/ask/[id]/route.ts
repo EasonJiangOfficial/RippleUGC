@@ -15,6 +15,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { requireMaxUser } from "@/lib/plan";
 import { prisma } from "@/lib/prisma";
 import { sanitizeAskCitations } from "@/lib/inspiration/ask-citations";
+import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
 
 type Params = { params: Promise<{ id: string }> };
 
@@ -54,7 +55,7 @@ export async function GET(_req: NextRequest, { params }: Params) {
   });
 }
 
-export async function DELETE(_req: NextRequest, { params }: Params) {
+async function deleteHandler(_req: NextRequest, { params }: Params) {
   const { userId, error } = await requireMaxUser();
   if (error) return error;
 
@@ -74,3 +75,5 @@ export async function DELETE(_req: NextRequest, { params }: Params) {
   await prisma.trendAskQuery.delete({ where: { id } });
   return NextResponse.json({ ok: true });
 }
+
+export const DELETE = withJsonErrorBoundary("inspiration/ask/[id] DELETE", deleteHandler);

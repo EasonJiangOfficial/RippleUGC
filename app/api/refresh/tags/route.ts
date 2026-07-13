@@ -7,6 +7,7 @@ import { resolveActingUserId } from "@/lib/community";
 import { prisma } from "@/lib/prisma";
 import { createTagSchema } from "@/lib/refresh/tag-schemas";
 import { listUserRefreshTags } from "@/lib/refresh/tag-queries";
+import { withJsonErrorBoundary, parseJsonBody } from "@/lib/api/json-boundary";
 
 export async function GET() {
   const { actingUserId: userId, error } = await resolveActingUserId();
@@ -16,11 +17,11 @@ export async function GET() {
   return NextResponse.json({ tags });
 }
 
-export async function POST(req: NextRequest) {
+async function postHandler(req: NextRequest) {
   const { actingUserId: userId, error } = await resolveActingUserId();
   if (error) return error;
 
-  const body = await req.json();
+  const body = await parseJsonBody(req);
   const parsed = createTagSchema.safeParse(body);
   if (!parsed.success) {
     return NextResponse.json(
@@ -48,3 +49,5 @@ export async function POST(req: NextRequest) {
 
   return NextResponse.json({ tag }, { status: 201 });
 }
+
+export const POST = withJsonErrorBoundary("refresh/tags POST", postHandler);

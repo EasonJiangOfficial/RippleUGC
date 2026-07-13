@@ -14,7 +14,7 @@
  * Prisma is mocked; rankInspirationVideos/selectFromTieredPools are the REAL
  * pure functions so the exclusion actually reaches the ranking step.
  */
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 
 const h = vi.hoisted(() => ({
   listSources: vi.fn(),
@@ -90,8 +90,16 @@ function sourceWithTwo() {
   ];
 }
 
+// Ultra viral-script P2 — this suite pins PRE-P2 (verbatim) behavior and
+// must stay deterministic regardless of an ambient OPENAI_API_KEY in the
+// shell env: script-drop.ts now gates its LLM personalization step on
+// `hasOpenAIKey()`, so an unrelated real key on the machine running the
+// suite must never let a live network call slip into these tests.
+const originalOpenAiKey = process.env.OPENAI_API_KEY;
+
 beforeEach(() => {
   vi.clearAllMocks();
+  delete process.env.OPENAI_API_KEY;
   prismaMock.scheduledPost.count.mockResolvedValue(0);
   prismaMock.scheduledPost.create.mockResolvedValue({ id: "post-1" });
   prismaMock.scheduledPost.delete.mockResolvedValue({ id: "post-1" });
@@ -104,6 +112,10 @@ beforeEach(() => {
   h.enqueueEmail.mockResolvedValue(undefined);
   h.recordAlert.mockResolvedValue(undefined);
   h.adminRecipients.mockResolvedValue(["admin@example.com"]);
+});
+
+afterEach(() => {
+  process.env.OPENAI_API_KEY = originalOpenAiKey;
 });
 
 describe("dedupeWindowStart", () => {

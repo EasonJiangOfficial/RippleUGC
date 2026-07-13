@@ -24,6 +24,7 @@ import { prisma } from "@/lib/prisma";
 import { requireAdmin } from "@/lib/admin-auth";
 import { getPublicUrl } from "@/lib/storage";
 import { normalizeSlug } from "@/lib/portfolio/slug";
+import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
 
 const SOURCES: PortfolioBrandSource[] = ["ADMIN", "USER_SUBMITTED"];
 const STATUSES: PortfolioBrandStatus[] = ["PENDING", "APPROVED", "REJECTED"];
@@ -79,7 +80,7 @@ const createSchema = z.object({
   sortOrder: z.number().int().optional(),
 });
 
-export async function POST(req: NextRequest) {
+async function postHandler(req: NextRequest) {
   const { userId, error } = await requireAdmin();
   if (error) return error;
 
@@ -121,6 +122,8 @@ export async function POST(req: NextRequest) {
   return NextResponse.json({ brand });
 }
 
+export const POST = withJsonErrorBoundary("admin/portfolio-builder/brands POST", postHandler);
+
 // ─── PATCH — update / moderate / merge ───────────────────────────────────────
 
 const updateSchema = z
@@ -140,7 +143,7 @@ const updateSchema = z
     path: ["mergeIntoId"],
   });
 
-export async function PATCH(req: NextRequest) {
+async function patchHandler(req: NextRequest) {
   const { error } = await requireAdmin();
   if (error) return error;
 
@@ -211,9 +214,11 @@ export async function PATCH(req: NextRequest) {
   return NextResponse.json({ brand: updated });
 }
 
+export const PATCH = withJsonErrorBoundary("admin/portfolio-builder/brands PATCH", patchHandler);
+
 // ─── DELETE ──────────────────────────────────────────────────────────────────
 
-export async function DELETE(req: NextRequest) {
+async function deleteHandler(req: NextRequest) {
   const { error } = await requireAdmin();
   if (error) return error;
 
@@ -233,3 +238,5 @@ export async function DELETE(req: NextRequest) {
   await prisma.portfolioBrand.delete({ where: { id } });
   return NextResponse.json({ deleted: true });
 }
+
+export const DELETE = withJsonErrorBoundary("admin/portfolio-builder/brands DELETE", deleteHandler);

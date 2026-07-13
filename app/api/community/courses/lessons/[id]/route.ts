@@ -12,6 +12,7 @@ import { prisma } from "@/lib/prisma";
 import { requireOrgLeader } from "@/lib/community/auth";
 import { findOwnedLesson, resourceSchema } from "@/lib/community/courses";
 import { deleteStorageObject } from "@/lib/storage";
+import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
 
 const patchSchema = z
   .object({
@@ -29,7 +30,7 @@ const patchSchema = z
   })
   .refine((d) => Object.keys(d).length > 0, { message: "No fields to update" });
 
-export async function PATCH(
+async function patchHandler(
   req: NextRequest,
   { params }: { params: Promise<{ id: string }> },
 ) {
@@ -75,7 +76,9 @@ export async function PATCH(
   return NextResponse.json({ lesson });
 }
 
-export async function DELETE(
+export const PATCH = withJsonErrorBoundary("community/courses/lessons/[id] PATCH", patchHandler);
+
+async function deleteHandler(
   _req: NextRequest,
   { params }: { params: Promise<{ id: string }> },
 ) {
@@ -93,3 +96,5 @@ export async function DELETE(
   await prisma.lesson.delete({ where: { id } });
   return NextResponse.json({ ok: true });
 }
+
+export const DELETE = withJsonErrorBoundary("community/courses/lessons/[id] DELETE", deleteHandler);

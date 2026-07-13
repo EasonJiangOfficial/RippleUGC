@@ -16,10 +16,11 @@ import { NextRequest, NextResponse } from "next/server";
 import { requireCommunityLeader } from "@/lib/community/auth";
 import { assertNotImpersonatingMutation } from "@/lib/community/mutation-guard";
 import { pingAlertToDiscord } from "@/lib/alerts/discord-ping";
+import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
 
 export const runtime = "nodejs";
 
-export async function POST(
+async function postHandler(
   req: NextRequest,
   { params }: { params: Promise<{ id: string }> },
 ) {
@@ -39,3 +40,5 @@ export async function POST(
   }
   return NextResponse.json({ success: true });
 }
+
+export const POST = withJsonErrorBoundary("community/alerts/[id]/ping-discord POST", postHandler);

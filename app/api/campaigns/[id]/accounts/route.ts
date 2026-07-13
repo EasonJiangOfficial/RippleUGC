@@ -14,6 +14,7 @@ import {
   syncBrandInspirationForCreator,
   syncGroupInspirationForCreator,
 } from "@/lib/brand-inspiration";
+import { withJsonErrorBoundary, parseJsonBody } from "@/lib/api/json-boundary";
 
 const schema = z.object({
   accountId: z.string().min(1),
@@ -21,7 +22,7 @@ const schema = z.object({
 
 type Params = { params: Promise<{ id: string }> };
 
-export async function POST(req: NextRequest, { params }: Params) {
+async function postHandler(req: NextRequest, { params }: Params) {
   const { userId, error } = await requireSession();
   if (error) return error;
 
@@ -35,7 +36,7 @@ export async function POST(req: NextRequest, { params }: Params) {
     return NextResponse.json({ error: "Campaign not found" }, { status: 404 });
   }
 
-  const body = await req.json();
+  const body = await parseJsonBody(req);
   const parsed = schema.safeParse(body);
   if (!parsed.success) {
     return NextResponse.json(
@@ -124,3 +125,5 @@ export async function POST(req: NextRequest, { params }: Params) {
 
   return NextResponse.json(warnings.length > 0 ? { ...updated, warnings } : updated);
 }
+
+export const POST = withJsonErrorBoundary("campaigns/[id]/accounts POST", postHandler);

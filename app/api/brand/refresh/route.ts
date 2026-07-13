@@ -28,6 +28,7 @@ import { prisma } from "@/lib/prisma";
 import { isSameUtcDay } from "@/lib/date-utc";
 import { claimDailyRefresh, flooredRemaining } from "@/lib/refresh-cap";
 import { syncBrandRoster } from "@/lib/brand-roster-sync";
+import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
 
 // A brand refresh can fan out across MANY creator accounts (token refresh +
 // post sync + follower sync per account). Give the serverless function room
@@ -55,7 +56,7 @@ async function getBrandRefreshStatus(
   return { isAdmin, maxRefreshes, usedToday };
 }
 
-export async function POST(_req: NextRequest) {
+async function postHandler(_req: NextRequest) {
   // Owner OR manager of the brand may trigger a refresh. The cap is claimed
   // on `brandId` (the org-owner user), so the whole team shares one pool.
   const brand = await requireBrandSession();
@@ -173,6 +174,8 @@ export async function POST(_req: NextRequest) {
     syncErrors,
   });
 }
+
+export const POST = withJsonErrorBoundary("brand/refresh POST", postHandler);
 
 export async function GET(_req: NextRequest) {
   const brand = await requireBrandSession();

@@ -18,6 +18,7 @@ import { Badge } from "@/components/ui/Badge";
 import { Spinner } from "@/components/ui/Spinner";
 import { ConnectPayoutsCard } from "@/components/creator/ConnectPayoutsCard";
 import { useToast } from "@/lib/toast-context";
+import { safeJson } from "@/lib/safe-json";
 
 interface ReferralStats {
   clicks: number;
@@ -132,12 +133,16 @@ export default function ReferralsPage() {
         setData(null);
         return;
       }
-      const json = (await res.json()) as ReferralsPayload;
+      const json = await safeJson<ReferralsPayload>(res);
+      if (json === null) {
+        setData(null);
+        return;
+      }
       setData(json);
 
       const balanceRes = await fetch("/api/creator/referrals/balance");
       if (balanceRes.ok) {
-        setBalance((await balanceRes.json()) as ReferralBalance);
+        setBalance(await safeJson<ReferralBalance>(balanceRes));
       } else {
         setBalance(null);
       }

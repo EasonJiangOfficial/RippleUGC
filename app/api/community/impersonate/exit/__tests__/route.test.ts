@@ -14,7 +14,7 @@
  * requireSession, requireBrandSession, prisma, and endImpersonation are mocked.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { NextResponse } from "next/server";
+import { NextRequest, NextResponse } from "next/server";
 
 const mocks = vi.hoisted(() => ({
   requireSession: vi.fn(),
@@ -33,6 +33,12 @@ vi.mock("@/lib/community", () => ({
 }));
 
 import { POST } from "@/app/api/community/impersonate/exit/route";
+
+// postHandler ignores req/ctx entirely (this route takes neither), but the
+// withJsonErrorBoundary wrapper's TYPE always requires (req, ctx) — pass
+// throwaway values so call sites still type-check.
+const callRoute = () =>
+  POST(new NextRequest("http://localhost/api/community/impersonate/exit"), undefined);
 
 const clearCookie = {
   name: "rc_impersonate",
@@ -62,7 +68,7 @@ describe("POST /api/community/impersonate/exit", () => {
       error: NextResponse.json({ error: "Unauthorized" }, { status: 401 }),
     });
 
-    const res = await POST();
+    const res = await callRoute();
     expect(res.status).toBe(401);
     expect(mocks.endImpersonation).not.toHaveBeenCalled();
   });
@@ -76,7 +82,7 @@ describe("POST /api/community/impersonate/exit", () => {
     });
     mocks.prisma.user.findUnique.mockResolvedValue({ orgType: "COMMUNITY" });
 
-    const res = await POST();
+    const res = await callRoute();
     expect(res.status).toBe(200);
     const body = await res.json();
     expect(body).toEqual({ ok: true, home: "/community/dashboard" });
@@ -93,7 +99,7 @@ describe("POST /api/community/impersonate/exit", () => {
     });
     mocks.prisma.user.findUnique.mockResolvedValue({ orgType: "BRAND" });
 
-    const res = await POST();
+    const res = await callRoute();
     const body = await res.json();
     expect(body.home).toBe("/brand/dashboard");
   });
@@ -106,7 +112,7 @@ describe("POST /api/community/impersonate/exit", () => {
       error: NextResponse.json({ error: "Forbidden" }, { status: 403 }),
     });
 
-    const res = await POST();
+    const res = await callRoute();
     const body = await res.json();
     expect(body.home).toBe("/brand/dashboard");
     // No org lookup attempted once requireBrandSession errors.
@@ -123,7 +129,7 @@ describe("POST /api/community/impersonate/exit", () => {
     mocks.prisma.user.findUnique.mockResolvedValue({ orgType: "BRAND" });
     mocks.endImpersonation.mockResolvedValue(null);
 
-    const res = await POST();
+    const res = await callRoute();
     expect(res.status).toBe(200);
     const body = await res.json();
     expect(body).toEqual({ ok: true, home: "/brand/dashboard" });

@@ -13,6 +13,7 @@ import { createSignedUploadUrl } from "@/lib/storage";
 import { prisma } from "@/lib/prisma";
 import { canUploadVideo, incrementUploadCount } from "@/lib/plan";
 import { checkRateLimit } from "@/lib/rate-limit";
+import { withJsonErrorBoundary, parseJsonBody } from "@/lib/api/json-boundary";
 
 const ALLOWED_MIME = ["video/mp4", "video/quicktime", "video/x-msvideo", "video/webm"];
 const MAX_SIZE = 500 * 1024 * 1024; // 500 MB
@@ -23,7 +24,7 @@ const schema = z.object({
   sizeBytes: z.number().int().positive(),
 });
 
-export async function POST(req: NextRequest) {
+async function postHandler(req: NextRequest) {
   const { userId, error } = await requireSession();
   if (error) return error;
 
@@ -32,7 +33,7 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "Too many upload requests. Please slow down." }, { status: 429 });
   }
 
-  const body = await req.json();
+  const body = await parseJsonBody(req);
   const parsed = schema.safeParse(body);
   if (!parsed.success) {
     return NextResponse.json({ error: parsed.error.flatten().fieldErrors }, { status: 400 });
@@ -77,3 +78,5 @@ export async function POST(req: NextRequest) {
 
   return NextResponse.json({ videoId, uploadUrl });
 }
+
+export const POST = withJsonErrorBoundary("videos/presign POST", postHandler);

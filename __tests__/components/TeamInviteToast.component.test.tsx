@@ -49,11 +49,15 @@ function stubFetch(postPayload: Record<string, unknown>) {
         return {
           ok: true,
           json: async () => ({ team: [], viewerRole: "OWNER" }),
+          // safeJson (lib/safe-json.ts) reads the body via `.text()` first,
+          // not `.json()` — a real Response supports both, mock must too.
+          text: async () => JSON.stringify({ team: [], viewerRole: "OWNER" }),
         } as unknown as Response;
       }
       return {
         ok: true,
         json: async () => ({ team: [] }),
+        text: async () => JSON.stringify({ team: [] }),
       } as unknown as Response;
     },
   );

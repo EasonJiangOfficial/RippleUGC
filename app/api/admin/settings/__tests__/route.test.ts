@@ -77,7 +77,7 @@ beforeEach(() => {
 describe("PATCH /api/admin/settings — auth (admin-only mutation)", () => {
   it("non-admin can NOT edit recipients → 403, no DB write", async () => {
     asNonAdmin();
-    const res = await PATCH(patchReq({ opsAlertEmails: "attacker@evil.com" }));
+    const res = await PATCH(patchReq({ opsAlertEmails: "attacker@evil.com" }), undefined);
     expect(res.status).toBe(403);
     expect(upsert).not.toHaveBeenCalled();
   });
@@ -99,6 +99,7 @@ describe("PATCH /api/admin/settings — ops-alert recipients", () => {
     asAdmin();
     const res = await PATCH(
       patchReq({ opsAlertEmails: "you@x.com, oncall@x.com" }),
+      undefined,
     );
     expect(res.status).toBe(200);
     expect(upsert).toHaveBeenCalledTimes(1);
@@ -115,6 +116,7 @@ describe("PATCH /api/admin/settings — ops-alert recipients", () => {
     asAdmin();
     const res = await PATCH(
       patchReq({ opsAlertEmails: "  You@X.com ,you@x.com,, ONCALL@x.com  " }),
+      undefined,
     );
     expect(res.status).toBe(200);
     expect(upsert.mock.calls[0][0].update.opsAlertEmails).toBe(
@@ -124,7 +126,7 @@ describe("PATCH /api/admin/settings — ops-alert recipients", () => {
 
   it("admin can CLEAR the override with '' (restores env/admin fallback)", async () => {
     asAdmin();
-    const res = await PATCH(patchReq({ opsAlertEmails: "" }));
+    const res = await PATCH(patchReq({ opsAlertEmails: "" }), undefined);
     expect(res.status).toBe(200);
     expect(upsert).toHaveBeenCalledTimes(1);
     expect(upsert.mock.calls[0][0].update.opsAlertEmails).toBe("");
@@ -134,6 +136,7 @@ describe("PATCH /api/admin/settings — ops-alert recipients", () => {
     asAdmin();
     const res = await PATCH(
       patchReq({ opsAlertEmails: "you@x.com, notanemail" }),
+      undefined,
     );
     expect(res.status).toBe(400);
     expect(upsert).not.toHaveBeenCalled();
@@ -143,14 +146,14 @@ describe("PATCH /api/admin/settings — ops-alert recipients", () => {
 
   it("whitespace-only value canonicalizes to '' (clears, never stored ambiguous)", async () => {
     asAdmin();
-    const res = await PATCH(patchReq({ opsAlertEmails: "   \t " }));
+    const res = await PATCH(patchReq({ opsAlertEmails: "   \t " }), undefined);
     expect(res.status).toBe(200);
     expect(upsert.mock.calls[0][0].update.opsAlertEmails).toBe("");
   });
 
   it("null clears the override", async () => {
     asAdmin();
-    const res = await PATCH(patchReq({ opsAlertEmails: null }));
+    const res = await PATCH(patchReq({ opsAlertEmails: null }), undefined);
     expect(res.status).toBe(200);
     expect(upsert.mock.calls[0][0].update.opsAlertEmails).toBeNull();
   });
@@ -177,14 +180,14 @@ describe("PATCH /api/admin/settings — ops-alert recipients", () => {
     ["leading dash domain label", "a@-x.com"],
   ])("rejects %s → 400, no DB write", async (_name, value) => {
     asAdmin();
-    const res = await PATCH(patchReq({ opsAlertEmails: value }));
+    const res = await PATCH(patchReq({ opsAlertEmails: value }), undefined);
     expect(res.status).toBe(400);
     expect(upsert).not.toHaveBeenCalled();
   });
 
   it("does not touch opsAlertEmails when the field is omitted", async () => {
     asAdmin();
-    const res = await PATCH(patchReq({ maxFreeRefreshes: 2 }));
+    const res = await PATCH(patchReq({ maxFreeRefreshes: 2 }), undefined);
     expect(res.status).toBe(200);
     expect(upsert).toHaveBeenCalledTimes(1);
     // Field absent from the update payload → stored value is left untouched.

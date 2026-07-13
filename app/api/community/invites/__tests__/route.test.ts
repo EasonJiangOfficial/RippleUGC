@@ -104,7 +104,7 @@ describe("POST /api/community/invites/regenerate-code", () => {
       inviteCode: "NEWCODE2",
     });
 
-    const res = await REGEN(new Request("http://t") as never);
+    const res = await REGEN(new Request("http://t") as never, {});
     const body = (await res.json()) as { inviteCode: string };
 
     expect(res.status).toBe(200);
@@ -122,7 +122,7 @@ describe("POST /api/community/invites/regenerate-code", () => {
       error: NextResponse.json({ error: "Unauthorized" }, { status: 401 }),
     });
 
-    const res = await REGEN(new Request("http://t") as never);
+    const res = await REGEN(new Request("http://t") as never, {});
     expect(res.status).toBe(401);
     expect(mockPrisma.campaign.update).not.toHaveBeenCalled();
   });
