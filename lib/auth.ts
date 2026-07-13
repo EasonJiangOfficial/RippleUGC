@@ -310,6 +310,7 @@ export const authOptions: NextAuthOptions = {
                 orgType: true,
                 brandName: true,
                 isCoachingAccount: true,
+                showNotificationBell: true,
               },
             });
             if (fresh) {
@@ -317,6 +318,15 @@ export const authOptions: NextAuthOptions = {
               token.adminRole = fresh.adminRole ?? "USER";
               token.orgType = fresh.orgType;
               token.isCoachingAccount = fresh.isCoachingAccount;
+              // showNotificationBell only ever means "this org's OWN owner
+              // session" — mirrors orgType's own team-member limitation (a
+              // team member's token reflects THEIR row, not the org they
+              // manage). ALWAYS assign (even to undefined) so a role flip
+              // clears a stale claim, same principle as teamMemberships.
+              token.showNotificationBell =
+                fresh.role === "BRAND"
+                  ? (fresh.showNotificationBell ?? true)
+                  : undefined;
               // Refresh team memberships alongside the role snapshot so an
               // EXISTING creator who was just added to a brand/community team
               // (coaching status alongside their creator account) can reach
@@ -367,7 +377,7 @@ export const authOptions: NextAuthOptions = {
         const refreshId = token.id as string;
         const dbUser = await prisma.user.findUnique({
           where: { id: refreshId },
-          select: { image: true, role: true, adminRole: true, onboardingCompleted: true, brandName: true, orgType: true, isCoachingAccount: true },
+          select: { image: true, role: true, adminRole: true, onboardingCompleted: true, brandName: true, orgType: true, isCoachingAccount: true, showNotificationBell: true },
         });
         if (dbUser) {
           token.picture = dbUser.image;
@@ -376,6 +386,10 @@ export const authOptions: NextAuthOptions = {
           token.onboardingCompleted = dbUser.onboardingCompleted;
           token.orgType = dbUser.orgType;
           token.isCoachingAccount = dbUser.isCoachingAccount;
+          // See the periodic re-check above: only a role=BRAND owner session
+          // carries this claim; always assign so it's cleared on a role flip.
+          token.showNotificationBell =
+            dbUser.role === "BRAND" ? (dbUser.showNotificationBell ?? true) : undefined;
           token.roleCheckedAt = Date.now();
 
           if (dbUser.role === "BRAND") {
@@ -393,14 +407,19 @@ export const authOptions: NextAuthOptions = {
         if (userRole === "BRAND") {
           const brandUser = await prisma.user.findUnique({
             where: { id: user.id },
-            select: { brandName: true, orgType: true },
+            select: { brandName: true, orgType: true, showNotificationBell: true },
           });
           token.orgType = brandUser?.orgType ?? "BRAND";
           token.isCoachingAccount = false;
+          token.showNotificationBell = brandUser?.showNotificationBell ?? true;
           token.teamMemberships = [
             { brandId: user.id, role: "OWNER", brandName: brandUser?.brandName ?? null, orgType: brandUser?.orgType ?? "BRAND" },
           ];
         } else {
+          // Non-BRAND sign-in (creator, or a team member whose own personal
+          // row is not the org): no showNotificationBell claim — the pref
+          // only exists on the org's own row. `undefined` reads as "show".
+          token.showNotificationBell = undefined;
           // One parallel read for both the membership claims (with each
           // org's sub-type, so the client can route brand vs community
           // workspaces) and the coaching-account provenance flag (post-login
@@ -430,6 +449,7 @@ export const authOptions: NextAuthOptions = {
           orgType?: string;
           onboardingCompleted?: boolean;
           isCoachingAccount?: boolean;
+          showNotificationBell?: boolean;
           teamMemberships?: { brandId: string; role: string; brandName: string | null; orgType?: string }[];
         };
         u.id = token.id as string;
@@ -440,6 +460,14 @@ export const authOptions: NextAuthOptions = {
         // Coaching-account provenance (team-invite auto-provisioned). Tokens
         // minted before this field existed simply read as false.
         u.isCoachingAccount = (token.isCoachingAccount as boolean) ?? false;
+        // Deliberately NOT defaulted here (unlike role/orgType above): only a
+        // role=BRAND owner session ever carries this claim. Leaving it
+        // `undefined` for everyone else is the "show" default — see
+        // lib/notification-bell-visibility.ts.
+        u.showNotificationBell =
+          typeof token.showNotificationBell === "boolean"
+            ? token.showNotificationBell
+            : undefined;
         if (token.name) session.user.name = token.name as string;
         session.user.image = (token.picture as string | null) ?? null;
         if (token.teamMemberships) {
