@@ -46,6 +46,39 @@ function luminance(hex: string): number {
   return 0.2126 * r + 0.7152 * g + 0.0722 * b;
 }
 
+/**
+ * Readable foreground (text/icon) color for content sitting ON TOP OF a
+ * given hex background. Dark ink on light backgrounds, white on dark ones —
+ * WCAG ~0.6 luminance is the cream/white threshold (same rule `primaryColorCss`
+ * below uses for `--color-primary-foreground`; that call site now delegates
+ * here so there is ONE source of truth). Every raw-hex `style={{}}` site in
+ * the app (invite cards, campaign accents, sidebar tiles) should call this
+ * instead of re-deriving the threshold.
+ *
+ * Invalid/unparseable hex → "#ffffff", matching the historical default at
+ * every call site this replaces (white text when no brand color is set).
+ */
+export function readableForeground(hex: string): string {
+  if (!isValidHex(hex)) return "#ffffff";
+  return luminance(hex) > 0.6 ? "#1a1a1a" : "#ffffff";
+}
+
+/**
+ * Readable foreground for content sitting on a two-stop CSS gradient (e.g.
+ * `linear-gradient(135deg, primary, secondary)`, as in BrandSidebar's
+ * gradient tile). Uses the AVERAGE luminance of the two stops against the
+ * same 0.6 threshold. Falls back to "#ffffff" only if BOTH stops are
+ * unparseable (matches `readableForeground`'s invalid-input default).
+ */
+export function readableForegroundForGradient(
+  hexA: string,
+  hexB: string,
+): string {
+  if (!isValidHex(hexA) && !isValidHex(hexB)) return "#ffffff";
+  const avg = (luminance(hexA) + luminance(hexB)) / 2;
+  return avg > 0.6 ? "#1a1a1a" : "#ffffff";
+}
+
 function rgbString(hex: string): string {
   const rgb = parseHex(hex);
   return rgb ? `${rgb[0]} ${rgb[1]} ${rgb[2]}` : "59 130 246";
@@ -128,8 +161,8 @@ function primaryColorCss(primary: string): string {
   // Readable text ON the primary color: dark ink on light brand colors (e.g. a
   // cream/beige primary), white on dark ones. Buttons that fill with
   // --color-primary use this instead of hardcoded white (which is unreadable
-  // on a light brand color). WCAG ~0.6 luminance is the cream/white threshold.
-  const primaryFg = luminance(primary) > 0.6 ? "#1a1a1a" : "#ffffff";
+  // on a light brand color). See `readableForeground` for the shared rule.
+  const primaryFg = readableForeground(primary);
 
   return `
     /* Override design-system CSS variables */

@@ -15,6 +15,10 @@ import {
 } from "lucide-react";
 import { CitationCard } from "./CitationCard";
 import type { AskCitation } from "@/lib/inspiration/ask";
+// Imported from the leaf module (not "@/lib/inspiration/ask", which pulls in
+// "@/lib/prisma") so this client component doesn't ship Prisma to the
+// browser. See lib/inspiration/ask-citations.ts.
+import { sanitizeAskCitations } from "@/lib/inspiration/ask-citations";
 
 interface ChatTurn {
   role: "user" | "assistant";
@@ -59,6 +63,18 @@ interface AskPollResponse {
   id: string;
   status: "pending" | "done" | "failed";
   answer: string | null;
+  /** Persisted citations — present once the citations column ships; absent
+   *  on any older API response shape. Always sanitized server-side, but
+   *  re-sanitized here too since this crossed the wire as JSON. */
+  citations?: AskCitation[];
+}
+
+/** Shape of GET /api/inspiration/ask/[id] — the poll route, also used to
+ *  fetch a single history entry's citations on demand (see
+ *  `loadHistoryEntry`). */
+interface AskEntryResponse extends AskPollResponse {
+  question: string;
+  createdAt: string;
 }
 
 /** Format a date as a compact relative string (e.g. "3 min ago", "2 days ago"). */
@@ -97,6 +113,10 @@ export function AskPanel() {
   const [error, setError] = useState<string | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const hasConversation = turns.length > 0 || loading;
+  // Guards the async citations fetch in `loadHistoryEntry` against a stale
+  // response landing after the user has already opened a different entry or
+  // started a new question — only the most recent request's result applies.
+  const historyEntryRequestRef = useRef(0);
 
   // History drawer state.
   const [historyOpen, setHistoryOpen] = useState(false);
@@ -150,8 +170,16 @@ export function AskPanel() {
     }
   }
 
-  /** Load a past Q&A back into the panel conversation. */
-  function loadHistoryEntry(item: HistoryItem) {
+  /**
+   * Load a past Q&A back into the panel conversation. GET /api/inspiration/ask
+   * (the history list) intentionally omits citations to keep the drawer's
+   * list payload small (up to 50 rows/page) — a single entry's citations are
+   * fetched on demand here, from GET /api/inspiration/ask/[id], the same
+   * route the live poll uses. A legacy row (created before the citations
+   * column existed) or a failed fetch both resolve to no citations, same as
+   * today's behavior — bare [n] text, no Sources rail, no crash.
+   */
+  async function loadHistoryEntry(item: HistoryItem) {
     setHistoryOpen(false);
     setError(null);
     const assistantText = item.answer ?? "";
@@ -159,6 +187,25 @@ export function AskPanel() {
       { role: "user", text: item.question },
       { role: "assistant", text: assistantText, citations: [] },
     ]);
+
+    if (!item.answer) return; // pending/failed rows have nothing to cite yet.
+
+    const requestId = ++historyEntryRequestRef.current;
+    try {
+      const res = await fetch(`/api/inspiration/ask/${item.id}`);
+      const data = (await res.json()) as AskEntryResponse & { error?: string };
+      if (!res.ok) return;
+      if (historyEntryRequestRef.current !== requestId) return; // superseded
+      const citations = sanitizeAskCitations(data.citations);
+      setTurns((prev) =>
+        prev.map((turn, i) =>
+          i === 1 && turn.role === "assistant" ? { ...turn, citations } : turn,
+        ),
+      );
+    } catch {
+      // Network failure — leave citations empty rather than crash; the
+      // answer text and inline [n] markers still render.
+    }
   }
 
   /** Poll the Ask query until it resolves to `done`/`failed` or times out. */
@@ -182,6 +229,9 @@ export function AskPanel() {
     const trimmed = question.trim();
     if (!trimmed || loading) return;
 
+    // Invalidate any in-flight loadHistoryEntry citations fetch — a new
+    // conversation is starting, so a stale response must not patch turns[1].
+    historyEntryRequestRef.current++;
     setError(null);
     setInput("");
     setTurns((prev) => [...prev, { role: "user", text: trimmed }]);
@@ -209,12 +259,20 @@ export function AskPanel() {
             )
           : await pollForAnswer(start.id);
 
+      // Prefer the citations returned inline by the POST response; fall back
+      // to the poll response's persisted citations if those are empty (e.g. a
+      // future response shape omits them, or in-memory state was lost) — the
+      // [id] route now persists + re-serves the same citations either way.
+      const citations = start.citations?.length
+        ? start.citations
+        : sanitizeAskCitations(result.citations);
+
       setTurns((prev) => [
         ...prev,
         {
           role: "assistant",
           text: result.answer ?? "",
-          citations: start.citations ?? [],
+          citations,
         },
       ]);
 
@@ -457,7 +515,7 @@ export function AskPanel() {
                     <div
                       className={
                         turn.role === "user"
-                          ? "max-w-[80%] rounded-2xl rounded-br-sm bg-[var(--color-primary)] px-4 py-2.5 text-sm text-white"
+                          ? "max-w-[80%] rounded-2xl rounded-br-sm bg-[var(--color-primary)] px-4 py-2.5 text-sm text-[var(--color-primary-foreground)]"
                           : "w-full max-w-[95%] space-y-3"
                       }
                     >
@@ -511,7 +569,7 @@ export function AskPanel() {
               <button
                 type="submit"
                 disabled={loading || !input.trim()}
-                className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-[var(--color-primary)] text-white transition-all hover:opacity-90 active:scale-95 disabled:cursor-not-allowed disabled:opacity-40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/60 focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--background)]"
+                className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-[var(--color-primary)] text-[var(--color-primary-foreground)] transition-all hover:opacity-90 active:scale-95 disabled:cursor-not-allowed disabled:opacity-40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/60 focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--background)]"
                 aria-label="Send question"
               >
                 {loading ? (

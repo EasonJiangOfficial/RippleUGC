@@ -136,6 +136,23 @@ describe("MarketplaceClient", () => {
     ).toBe("false");
   });
 
+  // Regression coverage for the contrast fix: the active pill fills with the
+  // themed brand primary (bg-[var(--color-primary)]) — its text MUST derive
+  // from the computed --color-primary-foreground var (dark ink on a light
+  // brand color, white on a dark one), never a hardcoded text-white that goes
+  // unreadable against a light/cream brand color.
+  it("colors the active platform pill's text from --color-primary-foreground, not a hardcoded text-white", () => {
+    render(
+      <MarketplaceClient
+        initial={result()}
+        initialParams={{ q: "", sort: "newest", platform: "TIKTOK" }}
+      />,
+    );
+    const tiktok = screen.getByRole("button", { name: /tiktok/i });
+    expect(tiktok.className).toContain("text-[var(--color-primary-foreground)]");
+    expect(tiktok.className).not.toContain("text-white");
+  });
+
   it("renders the All / Saved view tabs", () => {
     render(
       <MarketplaceClient

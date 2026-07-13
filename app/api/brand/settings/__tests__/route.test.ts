@@ -37,6 +37,8 @@ const BRAND_PROFILE = {
   brandWebsite: null,
   brandColors: { primary: "#111111", secondary: "#222222" },
   brandSlug: "axle",
+  showDashboardAlerts: true,
+  showNotificationBell: true,
 };
 
 function patchReq(body: unknown): NextRequest {
@@ -97,6 +99,91 @@ describe("GET /api/brand/settings", () => {
     });
     const res = await GET();
     expect(res.status).toBe(403);
+  });
+
+  it("selects the visibility fields (showDashboardAlerts / showNotificationBell)", async () => {
+    seedOwner();
+    await GET();
+    expect(mocks.prisma.user.findUnique).toHaveBeenCalledWith(
+      expect.objectContaining({
+        select: expect.objectContaining({
+          showDashboardAlerts: true,
+          showNotificationBell: true,
+        }),
+      }),
+    );
+  });
+});
+
+describe("PATCH /api/brand/settings — visibility toggles", () => {
+  it("persists showDashboardAlerts=false", async () => {
+    seedOwner();
+    mocks.prisma.user.update.mockResolvedValue({
+      ...BRAND_PROFILE,
+      showDashboardAlerts: false,
+    });
+    const res = await PATCH(patchReq({ showDashboardAlerts: false }));
+    expect(res.status).toBe(200);
+    expect(mocks.prisma.user.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { id: "brand-1" },
+        data: expect.objectContaining({ showDashboardAlerts: false }),
+      }),
+    );
+    expect((await res.json()).showDashboardAlerts).toBe(false);
+  });
+
+  it("persists showNotificationBell=false", async () => {
+    seedOwner();
+    mocks.prisma.user.update.mockResolvedValue({
+      ...BRAND_PROFILE,
+      showNotificationBell: false,
+    });
+    const res = await PATCH(patchReq({ showNotificationBell: false }));
+    expect(res.status).toBe(200);
+    expect(mocks.prisma.user.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { id: "brand-1" },
+        data: expect.objectContaining({ showNotificationBell: false }),
+      }),
+    );
+  });
+
+  it("persists both booleans back to true (re-enable)", async () => {
+    seedOwner();
+    const res = await PATCH(
+      patchReq({ showDashboardAlerts: true, showNotificationBell: true }),
+    );
+    expect(res.status).toBe(200);
+    expect(mocks.prisma.user.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          showDashboardAlerts: true,
+          showNotificationBell: true,
+        }),
+      }),
+    );
+  });
+
+  it("rejects a non-boolean string value for showDashboardAlerts", async () => {
+    seedOwner();
+    const res = await PATCH(patchReq({ showDashboardAlerts: "false" }));
+    expect(res.status).toBe(400);
+    expect(mocks.prisma.user.update).not.toHaveBeenCalled();
+  });
+
+  it("rejects a null value for showNotificationBell", async () => {
+    seedOwner();
+    const res = await PATCH(patchReq({ showNotificationBell: null }));
+    expect(res.status).toBe(400);
+    expect(mocks.prisma.user.update).not.toHaveBeenCalled();
+  });
+
+  it("a team MANAGER cannot flip visibility toggles (owner-only)", async () => {
+    seedManager();
+    const res = await PATCH(patchReq({ showDashboardAlerts: false }));
+    expect(res.status).toBe(403);
+    expect(mocks.prisma.user.update).not.toHaveBeenCalled();
   });
 });
 

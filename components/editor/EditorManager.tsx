@@ -203,7 +203,7 @@ export function EditorManager({
             <button
               type="submit"
               disabled={busy}
-              className="rounded-xl bg-[var(--color-primary)] px-4 py-2 text-sm font-medium text-white transition-opacity hover:opacity-90 disabled:opacity-50"
+              className="rounded-xl bg-[var(--color-primary)] px-4 py-2 text-sm font-medium text-[var(--color-primary-foreground)] transition-opacity hover:opacity-90 disabled:opacity-50"
             >
               Invite
             </button>

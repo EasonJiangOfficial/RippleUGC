@@ -141,6 +141,24 @@ model User {
   /// out in /settings (the worker skips users with this false).
   autoLoadTrendingFormats Boolean @default(true)
 
+  /// Org-level (role=BRAND, orgType BRAND|COMMUNITY) visibility toggle: hide
+  /// the "Team alerts" strip on the org's OWN dashboard when false. Read by
+  /// components/alerts/AlertNotificationStrip.tsx (via
+  /// useDashboardAlertsVisible) through GET /api/{brand,community}/settings.
+  /// Defaults ON (current behavior preserved). Meaningless for non-org rows.
+  showDashboardAlerts  Boolean @default(true)
+  /// Org-level (role=BRAND, orgType BRAND|COMMUNITY) visibility toggle: hide
+  /// the global notification bell (components/notifications/NotificationInbox.tsx,
+  /// mounted by components/layout/GlobalNotificationBell.tsx) for this org's
+  /// sessions when false. Propagated via the JWT/session claim (lib/auth.ts)
+  /// on the same ~5-min re-check as `role`/`orgType`, so a toggle can take up
+  /// to ~5 min to reach a session already signed in. Defaults ON. Only the
+  /// role=BRAND OWNER's own session carries this claim today — team-member
+  /// (BrandTeamMember) sessions read their OWN row, not the org's, so a
+  /// delegated manager keeps the bell regardless of the org owner's setting
+  /// (same limitation `orgType` itself has for team members; see lib/auth.ts).
+  showNotificationBell Boolean @default(true)
+
   /// Delivery status from Resend / SES bounce + complaint webhooks.
   /// "ok"         — no delivery problems recorded
   /// "bounced"    — hard bounce (mailbox full / does-not-exist / blocked)
@@ -1611,6 +1629,14 @@ model TrendAskQuery {
   answer    String?  @db.Text
   /// pending | done | failed
   status    String   @default("pending")
+  /// AskCitation[] (lib/inspiration/ask.ts) captured at creation time — the
+  /// pgvector retrieval context is ephemeral (never re-derivable from the
+  /// answer text alone), so citations are persisted on the row up front
+  /// instead of re-retrieved on every poll/refresh/history view. Null on
+  /// rows created before this column existed and on the synchronous
+  /// "no data" row (retrieval found nothing, so there is nothing to cite).
+  /// Untrusted on read — see lib/inspiration/ask-citations.ts.
+  citations Json?
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 

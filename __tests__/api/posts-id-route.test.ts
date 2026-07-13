@@ -411,6 +411,58 @@ describe("PATCH /api/posts/[id] — schema", () => {
   });
 });
 
+// ─── PATCH — malformed request body ────────────────────────────────────────
+//
+// Regression coverage for the "Unexpected end of JSON input" schedule toast:
+// `req.json()` used to throw uncaught on a malformed/empty body, which
+// escaped PATCH entirely (no boundary existed) and produced a bodyless 500.
+
+describe("PATCH /api/posts/[id] — malformed request body", () => {
+  it("returns 400 with { error: \"Invalid JSON body\" } on unparseable JSON", async () => {
+    const req = new NextRequest("http://localhost/api/posts/post-1", {
+      method: "PATCH",
+      body: "{not valid json,,,",
+      headers: { "Content-Type": "application/json" },
+    });
+    const res = await PATCH(req, { params: Promise.resolve({ id: "post-1" }) });
+    expect(res.status).toBe(400);
+    await expect(res.json()).resolves.toEqual({ error: "Invalid JSON body" });
+  });
+
+  it("returns 400 with { error: \"Invalid JSON body\" } on a completely empty body", async () => {
+    const req = new NextRequest("http://localhost/api/posts/post-1", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+    });
+    const res = await PATCH(req, { params: Promise.resolve({ id: "post-1" }) });
+    expect(res.status).toBe(400);
+    await expect(res.json()).resolves.toEqual({ error: "Invalid JSON body" });
+  });
+});
+
+// ─── PATCH — internal error boundary ───────────────────────────────────────
+//
+// Regression test for the empty-body-500 bug: any throw that escapes the
+// handler (a Prisma call mid-PATCH here) must come back as a real JSON
+// envelope with server-side logging, never a bodyless response.
+
+describe("PATCH /api/posts/[id] — internal error boundary", () => {
+  it("returns 500 with { error: \"Internal server error\" } and logs server-side when a prisma call throws mid-handler", async () => {
+    const consoleErrorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    scheduledPostFindFirstMock.mockRejectedValueOnce(new Error("connection reset by peer"));
+
+    const res = await PATCH(makePatch("post-1", { creativePhase: "FILMING" }), {
+      params: Promise.resolve({ id: "post-1" }),
+    });
+
+    expect(res.status).toBe(500);
+    await expect(res.json()).resolves.toEqual({ error: "Internal server error" });
+    expect(consoleErrorSpy).toHaveBeenCalled();
+
+    consoleErrorSpy.mockRestore();
+  });
+});
+
 // ─── PATCH — editable-status guard ────────────────────────────────────────
 
 describe("PATCH /api/posts/[id] — editable-status guard", () => {
@@ -620,12 +672,18 @@ describe("PATCH /api/posts/[id] — transactional target re-create", () => {
       new Error("Unique constraint failed (P2002)"),
     );
 
-    await expect(
-      PATCH(
-        makePatch("post-1", { postToAccountIds: ["acct-1", "acct-2"] }),
-        { params: Promise.resolve({ id: "post-1" }) },
-      ),
-    ).rejects.toThrow(/P2002|Unique constraint/i);
+    // Previously this uncaught throw escaped PATCH entirely (a rejected
+    // promise — in production, an empty-body 500 that made the client's
+    // `res.json()` throw "Unexpected end of JSON input"). The route-wide
+    // JSON error boundary now catches it and returns a proper 500 envelope
+    // instead — the atomicity guarantee below (transaction called once, no
+    // enqueue) is what actually matters and is unchanged by the boundary.
+    const res = await PATCH(
+      makePatch("post-1", { postToAccountIds: ["acct-1", "acct-2"] }),
+      { params: Promise.resolve({ id: "post-1" }) },
+    );
+    expect(res.status).toBe(500);
+    await expect(res.json()).resolves.toEqual({ error: "Internal server error" });
 
     // The replacement was attempted inside a single transaction…
     expect(prismaTransactionMock).toHaveBeenCalledTimes(1);
@@ -1290,6 +1348,21 @@ describe("DELETE /api/posts/[id]", () => {
     });
     expect(res.status).toBe(404);
     expect(scheduledPostDeleteMock).not.toHaveBeenCalled();
+  });
+
+  it("returns 500 with { error: \"Internal server error\" } and logs server-side when a prisma call throws mid-handler", async () => {
+    const consoleErrorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    scheduledPostFindFirstMock.mockRejectedValueOnce(new Error("connection reset by peer"));
+
+    const res = await DELETE(makeDelete("post-1"), {
+      params: Promise.resolve({ id: "post-1" }),
+    });
+
+    expect(res.status).toBe(500);
+    await expect(res.json()).resolves.toEqual({ error: "Internal server error" });
+    expect(consoleErrorSpy).toHaveBeenCalled();
+
+    consoleErrorSpy.mockRestore();
   });
 
   it("deletes the post + returns { success: true } on the happy path", async () => {

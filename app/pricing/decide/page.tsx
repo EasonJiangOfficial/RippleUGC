@@ -410,7 +410,7 @@ export default function PricingDecidePage() {
           className="surface-card mb-12 flex flex-col gap-6 rounded-3xl border border-[var(--color-primary)]/40 p-6 md:p-8 lg:flex-row lg:items-center lg:gap-10"
         >
           <div className="shrink-0 lg:max-w-xs">
-            <div className="mb-3 inline-flex w-fit items-center gap-1.5 rounded-full bg-[var(--color-primary)] px-3 py-1 text-xs font-bold text-white">
+            <div className="mb-3 inline-flex w-fit items-center gap-1.5 rounded-full bg-[var(--color-primary)] px-3 py-1 text-xs font-bold text-[var(--color-primary-foreground)]">
               <Crown className="h-3 w-3" />
               MANAGED
             </div>
@@ -450,14 +450,14 @@ export default function PricingDecidePage() {
               window.location.href =
                 process.env.NEXT_PUBLIC_CALENDLY_URL ?? "mailto:support@rippleugc.com?subject=Apply%20for%20Ultra";
             }}
-            className="shrink-0 rounded-xl bg-[var(--color-primary)] px-6 py-3 text-sm font-semibold text-white transition-opacity hover:opacity-90"
+            className="shrink-0 rounded-xl bg-[var(--color-primary)] px-6 py-3 text-sm font-semibold text-[var(--color-primary-foreground)] transition-opacity hover:opacity-90"
           >
             Apply for Ultra
           </button>
           */}
           <UltraApplyButton
             label="Apply for Ultra"
-            className="shrink-0 rounded-xl bg-[var(--color-primary)] px-6 py-3 text-sm font-semibold text-white transition-opacity hover:opacity-90"
+            className="shrink-0 rounded-xl bg-[var(--color-primary)] px-6 py-3 text-sm font-semibold text-[var(--color-primary-foreground)] transition-opacity hover:opacity-90"
           />
         </motion.div>
 
