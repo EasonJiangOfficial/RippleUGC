@@ -12,7 +12,11 @@
  * Fails gracefully when GROQ_API_KEY is missing: callers treat a `null`
  * return as "skip transcription" (caption-only enrichment).
  */
-import { hasGroqKey, requestGroqTranscription } from "@/lib/groq-transcription";
+import {
+  hasGroqKey,
+  requestGroqTranscription,
+  EmptyTranscriptError,
+} from "@/lib/groq-transcription";
 import { isMediaFetchError } from "./media-fetch-error";
 
 /** Hard cap on how long a single transcription request may run. */
@@ -35,7 +39,12 @@ export function hasAsrKey(): boolean {
  *                          daily ASR budget can reconcile to real minutes;
  *                          `null`/absent when Groq didn't report it.
  *  - `skipped`          → no key / no URL / non-http URL — no request was made.
- *  - `empty`            → the media WAS fetched but yielded no speech.
+ *  - `empty`            → the media WAS fetched + PROCESSED but yielded no
+ *                          speech. `durationSec` carries Groq's reported audio
+ *                          length (F3) — those minutes are REAL ASR spend, so a
+ *                          metered caller reconciles/keeps the reservation
+ *                          rather than refunding it; `null`/absent when Groq
+ *                          didn't report a duration.
  *  - `media-unfetchable`→ the remote media URL could not be fetched (expired /
  *                          forbidden signed CDN URL) — a re-scrape can fix it.
  *  - `error`            → any other recoverable failure (rate-limit, quota,
@@ -45,7 +54,7 @@ export function hasAsrKey(): boolean {
 export type TranscriptionOutcome =
   | { status: "ok"; transcript: string; durationSec?: number | null }
   | { status: "skipped"; reason: string }
-  | { status: "empty" }
+  | { status: "empty"; durationSec?: number | null }
   | { status: "media-unfetchable"; message: string }
   | { status: "error"; message: string };
 
@@ -94,17 +103,27 @@ export async function transcribeFromUrlWithOutcome(
       { signal: AbortSignal.timeout(TRANSCRIBE_TIMEOUT_MS) },
     );
     const trimmed = text.trim();
+    // Whitespace-only text still PROCESSED audio, so carry Groq's duration on
+    // the empty outcome (F3) — those minutes are real, and a metered caller
+    // reconciles instead of refunding.
     return trimmed
       ? { status: "ok", transcript: trimmed, durationSec }
-      : { status: "empty" };
+      : { status: "empty", durationSec };
   } catch (err) {
     // Missing key is pre-checked above; everything else (HTTP error, empty
     // transcript, network failure, timeout) is recoverable. Classify the
     // failure so the caller can decide whether a re-scrape is warranted.
+    // requestGroqTranscription throws EmptyTranscriptError when the media was
+    // fetched + PROCESSED but produced no text — that's "no speech", not a
+    // fetch failure, and it carries Groq's reported duration so the minutes are
+    // still booked (F3).
+    if (err instanceof EmptyTranscriptError) {
+      return { status: "empty", durationSec: err.durationSec };
+    }
     const message = err instanceof Error ? err.message : String(err);
     console.warn("[transcribe] transcription error:", message);
-    // requestGroqTranscription throws this exact sentinel when the media was
-    // fetched but produced no text — that's "no speech", not a fetch failure.
+    // Defensive fallback: any other path that surfaces the same sentinel text
+    // (without a duration) is still classified empty.
     if (/no transcript could be extracted/i.test(message)) {
       return { status: "empty" };
     }

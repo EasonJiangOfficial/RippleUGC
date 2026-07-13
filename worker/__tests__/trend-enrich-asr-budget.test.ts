@@ -98,26 +98,39 @@ afterEach(() => {
 });
 
 describe("trend-enrich — ASR-budget gate (real enrichOneTrendVideo)", () => {
-  it("SKIPS transcription on an over-budget day (skipTranscription true, transcriber never runs)", async () => {
+  it("DEFERS the row on an over-budget day (skipTranscription + budgetDeferred true, transcriber never runs, not counted enriched)", async () => {
     // Peers already burned 600 min > the 500-min default → this row's nominal
     // reservation is rolled back and the meter is not allowed.
     redisMock.zrange.mockResolvedValue(["peer", "600", "mine", "1"]);
+    // F4 CONTRACT CORRECTION: a budget-skipped row is a DEFERRAL, not terminal
+    // success — enrichVideo (driven here via the mock) returns `enriched:false`
+    // with skippedReason "budget-deferred" (it stamped asrDeferredUntil, NOT
+    // enrichedAt), so the row is re-selected and transcribed once the budget
+    // resets. The old mock returned `enriched:true`, blessing the wrong "budget
+    // skip = done forever" contract.
     vi.mocked(enrichTrendVideo).mockResolvedValue({
-      enriched: true,
+      enriched: false,
+      skippedReason: "budget-deferred",
       hasTranscript: false,
       hasEmbedding: false,
     });
 
-    await enrichOneTrendVideo({ id: "tv-over" });
+    const outcome = await enrichOneTrendVideo({ id: "tv-over" });
 
+    // The worker must signal the deferral intent to enrichVideo: BOTH
+    // skipTranscription (don't transcribe now) AND budgetDeferred (the skip is
+    // the exhausted budget, so defer rather than finalize).
     expect(enrichTrendVideo).toHaveBeenCalledWith(
       "tv-over",
-      expect.objectContaining({ skipTranscription: true }),
+      expect.objectContaining({ skipTranscription: true, budgetDeferred: true }),
     );
     // The gate is closed → the transcriber is never reached.
     expect(transcribeFromUrlWithOutcome).not.toHaveBeenCalled();
     // The over-budget reservation was rolled back (never accrued).
     expect(redisMock.zrem).toHaveBeenCalledTimes(1);
+    // A deferred row is NOT counted as enriched — it will be re-picked, not
+    // stamped done. (The old contract counted it enriched → permanent strand.)
+    expect(outcome.enriched).toBe(false);
   });
 
   it("under budget: reserves the NOMINAL minute up front and reconciles to Groq's reported duration", async () => {
@@ -159,6 +172,38 @@ describe("trend-enrich — ASR-budget gate (real enrichOneTrendVideo)", () => {
     expect(reconcileCall![1]).toBeCloseTo(75 / 60);
     expect(reconcileCall![1]).toBeGreaterThan(0);
     // A reconciled (retained) reservation is NOT refunded.
+    expect(redisMock.zrem).not.toHaveBeenCalled();
+  });
+
+  it("F3: a no-speech (empty) clip BOOKS its processed minutes — reconciles, does NOT refund", async () => {
+    // Groq fetched + processed the audio; it just had no speech, and reports 40s.
+    vi.mocked(transcribeFromUrlWithOutcome).mockResolvedValue({
+      status: "empty",
+      durationSec: 40,
+    });
+    vi.mocked(enrichTrendVideo).mockImplementation(async (_id, opts) => {
+      const t = await opts?.transcribe?.({
+        id: "tv-empty",
+        caption: null,
+        mediaUrl: "https://cdn.example.com/silent.mp4",
+      });
+      // Empty → the closure returns null (no transcript) but must have fired
+      // onAsrDuration so the reservation is reconciled, not refunded.
+      return { enriched: true, hasTranscript: t != null, hasEmbedding: false };
+    });
+
+    await enrichOneTrendVideo({ id: "tv-empty" });
+
+    const reserveCall = redisMock.zadd.mock.calls[0];
+    expect(reserveCall[1]).toBe(1); // nominal minute reserved up front
+    const member = reserveCall[2];
+    const reconcileCall = redisMock.zadd.mock.calls.find(
+      (c, i) => i > 0 && c[2] === member,
+    );
+    // Reconciled to the real 40s = 0.667 min — the processed minutes are booked.
+    expect(reconcileCall).toBeDefined();
+    expect(reconcileCall![1]).toBeCloseTo(40 / 60);
+    // A silent-but-processed clip is NOT a refund.
     expect(redisMock.zrem).not.toHaveBeenCalled();
   });
 
