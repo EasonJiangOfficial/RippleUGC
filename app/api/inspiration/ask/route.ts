@@ -25,6 +25,7 @@
  *    grounded "no data" answer (no job, no CLI call).
  */
 import { NextRequest, NextResponse } from "next/server";
+import { Prisma } from "@prisma/client";
 import { z } from "zod";
 import { requireMaxUser } from "@/lib/plan";
 import { prisma } from "@/lib/prisma";
@@ -154,12 +155,22 @@ export async function POST(req: NextRequest) {
       });
     }
 
-    // 3. Create the pending row, then enqueue the worker job.
+    // 3. Create the pending row, then enqueue the worker job. Citations are
+    //    captured on the row NOW — the pgvector retrieval context is
+    //    ephemeral and never re-derivable later, so this is the only chance
+    //    to persist what the answer will cite. The worker's later update
+    //    touches only {answer, status} and never this column.
     const row = await prisma.trendAskQuery.create({
       data: {
         userId: userId!,
         question: parsed.data.question,
         status: "pending",
+        // AskCitation[] is valid JSON, but its discriminated-union member
+        // fields (e.g. `hook: string | null`) aren't InputJsonValue by
+        // Prisma's stricter typing — cast, matching the pattern in
+        // lib/posts/reference-video.ts. The data is DB-bound JSON, read back
+        // verbatim (through sanitizeAskCitations), never re-typed.
+        citations: context.citations as unknown as Prisma.InputJsonValue,
       },
     });
 

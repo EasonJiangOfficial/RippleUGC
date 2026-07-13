@@ -169,4 +169,74 @@ describe("worker/inspiration-ask — disabled by owner (Claude CLI quota)", () =
       select: { id: true, status: true },
     });
   });
+
+  it("writes back only {answer, status} — the update can never clobber the citations persisted at creation time", async () => {
+    // Regression guard for the Ask-citations persistence fix: citations are
+    // written ONCE, by the POST route's create() call, at row-creation time.
+    // This worker update must never include a `citations` key — Prisma
+    // leaves unspecified columns untouched, so simulating
+    // create-with-citations -> this update -> citations must still read back
+    // exactly what was created. We can't spin up a real DB in this unit
+    // suite, so the guard here is: assert the exact update payload shape has
+    // no `citations` key at all (a mutation that added `citations: null` or
+    // `citations: undefined` to the update call would go RED against this
+    // assertion, since toHaveBeenCalledWith requires an exact key match).
+    featureFlags.INSPIRATION_ASK_DISABLED = false;
+    const persistedCitations = [
+      {
+        kind: "video",
+        index: 1,
+        trendVideoId: "v1",
+        postUrl: "https://t/1",
+        platform: "TIKTOK",
+        creatorHandle: "alice",
+        hook: "hook",
+        format: null,
+        thumbnailUrl: null,
+        viewCount: 1,
+        likeCount: 1,
+        source: "TREND_VIDEO",
+      },
+    ];
+    // Simulates the row as created by POST /api/inspiration/ask with
+    // citations already persisted (findUnique's select in the real code only
+    // reads {id, status}, but the row conceptually carries citations set at
+    // create time — this asserts the worker's update never re-touches it).
+    prismaMock.trendAskQuery.findUnique.mockResolvedValue({
+      id: "ask-3",
+      status: "pending",
+    });
+    prismaMock.trendAskQuery.update.mockResolvedValue({
+      id: "ask-3",
+      status: "done",
+      citations: persistedCitations, // Prisma would return the untouched column
+    });
+    spawnSyncMock.mockReturnValue({
+      stdout: "Grounded answer citing [1].",
+      stderr: "",
+      status: 0,
+      error: undefined,
+    });
+    await import("@/worker/inspiration-ask");
+
+    const fakeJob = {
+      id: "job-3",
+      data: {
+        askQueryId: "ask-3",
+        question: "What hooks work?",
+        context: { videoBlocks: ["[1] a video"] },
+      },
+    };
+
+    await capturedWorkerArgs.processor!(fakeJob);
+
+    expect(prismaMock.trendAskQuery.update).toHaveBeenCalledTimes(1);
+    expect(prismaMock.trendAskQuery.update).toHaveBeenCalledWith({
+      where: { id: "ask-3" },
+      data: { answer: "Grounded answer citing [1].", status: "done" },
+    });
+    // Explicit negative assertion: no citations key anywhere in the call.
+    const updateCall = prismaMock.trendAskQuery.update.mock.calls[0][0];
+    expect(Object.keys(updateCall.data)).not.toContain("citations");
+  });
 });

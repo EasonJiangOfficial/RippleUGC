@@ -28,6 +28,21 @@ beforeEach(() => {
   vi.clearAllMocks();
 });
 
+const videoCitation = {
+  kind: "video",
+  index: 1,
+  trendVideoId: "v1",
+  postUrl: "https://t/1",
+  platform: "TIKTOK",
+  creatorHandle: "alice",
+  hook: "Did you know?",
+  format: "POV hook",
+  thumbnailUrl: null,
+  viewCount: 100,
+  likeCount: 10,
+  source: "TREND_VIDEO",
+};
+
 describe("GET /api/inspiration/ask/[id]", () => {
   it("returns the row's status + answer for the owner (done)", async () => {
     requireMaxUserMock.mockResolvedValue({ userId: "u1", error: null });
@@ -38,6 +53,7 @@ describe("GET /api/inspiration/ask/[id]", () => {
       answer: "Question hooks work well [1].",
       status: "done",
       createdAt: new Date(),
+      citations: null,
     });
 
     const res = await GET(makeReq(), params("q1"));
@@ -56,6 +72,7 @@ describe("GET /api/inspiration/ask/[id]", () => {
       answer: null,
       status: "pending",
       createdAt: new Date(),
+      citations: [videoCitation],
     });
 
     const res = await GET(makeReq(), params("q1"));
@@ -65,7 +82,99 @@ describe("GET /api/inspiration/ask/[id]", () => {
     expect(body.answer).toBeNull();
   });
 
-  it("returns 404 when the row belongs to a different user (owner-only)", async () => {
+  it("returns the persisted citations when present", async () => {
+    requireMaxUserMock.mockResolvedValue({ userId: "u1", error: null });
+    findUniqueMock.mockResolvedValue({
+      id: "q1",
+      userId: "u1",
+      question: "What hooks work?",
+      answer: "Hooks like this one work well [1].",
+      status: "done",
+      createdAt: new Date(),
+      citations: [videoCitation],
+    });
+
+    const res = await GET(makeReq(), params("q1"));
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.citations).toEqual([videoCitation]);
+  });
+
+  it("returns an empty citations array (not null, no crash) for a legacy row predating the column", async () => {
+    requireMaxUserMock.mockResolvedValue({ userId: "u1", error: null });
+    findUniqueMock.mockResolvedValue({
+      id: "q1",
+      userId: "u1",
+      question: "What hooks work?",
+      answer: "Hooks like [1] and [2] work well.",
+      status: "done",
+      createdAt: new Date(),
+      citations: null,
+    });
+
+    const res = await GET(makeReq(), params("q1"));
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.citations).toEqual([]);
+    expect(Array.isArray(body.citations)).toBe(true);
+  });
+
+  it("selects the citations column so the poll response can include it (regression guard)", async () => {
+    requireMaxUserMock.mockResolvedValue({ userId: "u1", error: null });
+    findUniqueMock.mockResolvedValue({
+      id: "q1",
+      userId: "u1",
+      question: "Q",
+      answer: "A",
+      status: "done",
+      createdAt: new Date(),
+      citations: [videoCitation],
+    });
+
+    await GET(makeReq(), params("q1"));
+    const call = findUniqueMock.mock.calls[0][0];
+    expect(call.select.citations).toBe(true);
+  });
+
+  it("drops malformed citation entries instead of crashing (untrusted Json column)", async () => {
+    requireMaxUserMock.mockResolvedValue({ userId: "u1", error: null });
+    findUniqueMock.mockResolvedValue({
+      id: "q1",
+      userId: "u1",
+      question: "Q",
+      answer: "A [1].",
+      status: "done",
+      createdAt: new Date(),
+      // A hand-edited/corrupt row: a junk object with no kind/index, and a
+      // primitive that isn't an object at all.
+      citations: [videoCitation, { junk: true }, "not-a-citation", 42],
+    });
+
+    const res = await GET(makeReq(), params("q1"));
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.citations).toEqual([videoCitation]);
+  });
+
+  it("returns [] (not a crash) when the citations column is a totally wrong shape (e.g. a string)", async () => {
+    requireMaxUserMock.mockResolvedValue({ userId: "u1", error: null });
+    findUniqueMock.mockResolvedValue({
+      id: "q1",
+      userId: "u1",
+      question: "Q",
+      answer: "A",
+      status: "done",
+      createdAt: new Date(),
+      citations: "corrupted",
+    });
+
+    const res = await GET(makeReq(), params("q1"));
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.citations).toEqual([]);
+  });
+
+  it("returns 404 when the row belongs to a different user (owner-only) — citations never leak cross-user", async () => {
     requireMaxUserMock.mockResolvedValue({ userId: "u1", error: null });
     findUniqueMock.mockResolvedValue({
       id: "q1",
@@ -74,10 +183,13 @@ describe("GET /api/inspiration/ask/[id]", () => {
       answer: "secret",
       status: "done",
       createdAt: new Date(),
+      citations: [videoCitation],
     });
 
     const res = await GET(makeReq(), params("q1"));
     expect(res.status).toBe(404);
+    const body = await res.json();
+    expect(body.citations).toBeUndefined();
   });
 
   it("returns 404 when the row does not exist", async () => {

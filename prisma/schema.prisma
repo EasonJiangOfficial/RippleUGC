@@ -1611,6 +1611,14 @@ model TrendAskQuery {
   answer    String?  @db.Text
   /// pending | done | failed
   status    String   @default("pending")
+  /// AskCitation[] (lib/inspiration/ask.ts) captured at creation time — the
+  /// pgvector retrieval context is ephemeral (never re-derivable from the
+  /// answer text alone), so citations are persisted on the row up front
+  /// instead of re-retrieved on every poll/refresh/history view. Null on
+  /// rows created before this column existed and on the synchronous
+  /// "no data" row (retrieval found nothing, so there is nothing to cite).
+  /// Untrusted on read — see lib/inspiration/ask-citations.ts.
+  citations Json?
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 

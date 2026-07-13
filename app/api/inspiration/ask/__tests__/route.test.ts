@@ -186,9 +186,17 @@ describe("POST /api/inspiration/ask", () => {
     expect(body.status).toBe("pending");
     expect(body.citations).toHaveLength(1);
 
-    // Pending row created, then a job enqueued carrying the context.
+    // Pending row created WITH the retrieved citations (the regression fix —
+    // the retrieval context is ephemeral, so this is the only chance to
+    // persist what the answer will cite), then a job enqueued carrying the
+    // context.
     expect(trendAskQueryCreateMock).toHaveBeenCalledWith({
-      data: { userId: "u1", question: "What hooks work best?", status: "pending" },
+      data: {
+        userId: "u1",
+        question: "What hooks work best?",
+        status: "pending",
+        citations: [citation],
+      },
     });
     expect(askQueueAddMock).toHaveBeenCalledTimes(1);
     const [, jobData] = askQueueAddMock.mock.calls[0];
