@@ -29,12 +29,17 @@ import { signOut, useSession } from "next-auth/react";
 import { cn } from "@/lib/utils";
 import {
   ChevronUp,
+  Clapperboard,
   LogOut,
   Moon,
   PanelLeftClose,
   Sun,
   type LucideIcon,
 } from "lucide-react";
+import {
+  CREATOR_WORKSPACE_HOME,
+  sessionCanSwitchToCreator,
+} from "@/lib/team/workspace";
 import { AnimatePresence, LayoutGroup, motion } from "framer-motion";
 import { useTheme } from "@/lib/theme-context";
 import {
@@ -87,6 +92,22 @@ export const WorkspaceSidebarContent = ({
     .join("")
     .toUpperCase()
     .slice(0, 2);
+
+  // Dual-account: a staffer (editor/VA) who opted INTO a creator account gets a
+  // "Creator" switch to their own creator dashboard. Gated on brand access +
+  // the `isCreatorEnabled` claim — a plain staffer never sees it. Routing/role
+  // stays enforced server-side (middleware + the creator route guards); this is
+  // only a convenience jump link.
+  const canSwitchToCreator = sessionCanSwitchToCreator(
+    session?.user as
+      | {
+          role?: string;
+          orgType?: string;
+          isCreatorEnabled?: boolean;
+          teamMemberships?: { orgType?: string; role?: string }[];
+        }
+      | undefined,
+  );
 
   // Close menu on outside click
   useEffect(() => {
@@ -198,6 +219,23 @@ export const WorkspaceSidebarContent = ({
             );
           })}
         </LayoutGroup>
+
+        {canSwitchToCreator && (
+          <div className="mt-2 border-t border-themed/60 pt-2">
+            <Link
+              href={CREATOR_WORKSPACE_HOME}
+              onClick={onNavigate}
+              data-testid="workspace-creator-switch"
+              className="group relative flex items-center gap-x-2.5 rounded-lg px-2.5 py-1.5 text-sm font-medium text-themed-muted hover:bg-[var(--surface-hover)] hover:text-themed transition-colors duration-150"
+            >
+              <Clapperboard
+                className="relative z-10 h-[18px] w-[18px] shrink-0 text-themed-dim group-hover:text-themed-muted transition-colors"
+                aria-hidden="true"
+              />
+              <span className="relative z-10">Creator</span>
+            </Link>
+          </div>
+        )}
       </nav>
 
       {/* Profile menu — theme toggle + sign out ONLY. No plan / billing /

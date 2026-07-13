@@ -198,6 +198,19 @@ model User {
   // /creators/[slug] page 404s. Default false — listed by default.
   marketplaceHidden Boolean @default(false)
 
+  // ─── Dual-account: brand-side humans who ALSO want a creator account ─────────
+  // A first-class opt-in so a role=BRAND owner OR a brand TEAM MEMBER (editor /
+  // VA / manager — global role CREATOR, provisioned via team invite) can also
+  // film/post/join campaigns under the SAME login. The flag ADDS creator
+  // surfaces; it never removes their brand/editor/VA access. Consumed by the
+  // JWT claim (lib/auth.ts) → middleware.ts creator-route wall + editor/VA
+  // confinement exemptions. Additive, default false — every existing row stays
+  // exactly as it is (no creator surface until the human opts in). Enabling
+  // seeds NOTHING destructive; disabling only re-locks the surfaces (creator
+  // data — ConnectedAccount/Video/ScheduledPost/etc., all optional FKs to
+  // User.id — is left untouched).
+  isCreatorEnabled Boolean @default(false)
+
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
