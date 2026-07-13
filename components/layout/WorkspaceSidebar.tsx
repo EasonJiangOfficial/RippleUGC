@@ -41,6 +41,7 @@ import {
   CREATOR_WORKSPACE_HOME,
   sessionCanSwitchToCreator,
   sessionIsBrandTeamMember,
+  sessionIsCommunityTeamMember,
 } from "@/lib/team/workspace";
 import { toggleCreatorAccount } from "@/lib/creator/toggle-account";
 import { useToast } from "@/lib/toast-context";
@@ -115,18 +116,22 @@ export const WorkspaceSidebarContent = ({
     | undefined;
   const canSwitchToCreator = sessionCanSwitchToCreator(workspaceUser);
 
-  // Dual-account OPT-IN (GAP A): a brand team member (manager/editor/VA) with no
-  // creator account yet gets an "Enable creator account" action right here — the
-  // ONLY surface editors/VAs can reach (they have no settings page). Eligibility
-  // is a BrandTeamMember link: a plain standalone creator (no membership) and the
-  // org owner (role BRAND, who uses the settings CreatorAccountCard) never see
-  // it. Enabling flips the flag, refreshes the session, and jumps to the creator
-  // dashboard; once enabled the "Creator" switch above appears and a "Disable"
-  // action takes its place here (editors/VAs have nowhere else to turn it off).
-  const isBrandTeamMember = sessionIsBrandTeamMember(workspaceUser);
+  // Dual-account OPT-IN (GAP A): an ORG team member (manager/editor/VA on a
+  // BRAND *or* COMMUNITY staff team) with no creator account yet gets an "Enable
+  // creator account" action right here — the ONLY surface editors/VAs can reach
+  // (they have no settings page). Eligibility is a verifiable BrandTeamMember
+  // link of EITHER org kind (round-3 dual accounts folded community in): a plain
+  // standalone creator (no membership) and the org owner (role BRAND, who uses
+  // the settings CreatorAccountCard) never see it. Enabling flips the flag,
+  // refreshes the session, and jumps to the creator dashboard; once enabled the
+  // "Creator" switch above appears and a "Disable" action takes its place here
+  // (editors/VAs have nowhere else to turn it off).
+  const isOrgTeamMember =
+    sessionIsBrandTeamMember(workspaceUser) ||
+    sessionIsCommunityTeamMember(workspaceUser);
   const creatorEnabled = workspaceUser?.isCreatorEnabled === true;
-  const canEnableCreator = isBrandTeamMember && !creatorEnabled;
-  const canDisableCreator = isBrandTeamMember && creatorEnabled;
+  const canEnableCreator = isOrgTeamMember && !creatorEnabled;
+  const canDisableCreator = isOrgTeamMember && creatorEnabled;
 
   const handleEnableCreator = async () => {
     if (creatorSaving) return;
@@ -299,7 +304,7 @@ export const WorkspaceSidebarContent = ({
                   />
                 )}
                 <span className="relative z-10 text-left">
-                  Enable creator account
+                  Add creator account
                 </span>
               </button>
             )}

@@ -108,18 +108,26 @@ export function sessionHasBrandAccess(
 }
 
 /**
- * True when this session should see the "Creator" workspace-switch entry: a
- * brand-side session (org OWNER or a verifiable BRAND-org team member) that has
- * opted INTO a creator account. Both halves are required — the flag alone on a
- * pure creator is a no-op (they already live in the creator app), and brand
- * access alone (no opt-in) must never surface the switch. Pure + client-safe so
- * the sidebar and its tests share ONE rule.
+ * True when this session should see the "Creator" workspace-switch entry: an
+ * ORG-side session — a brand OR community org OWNER, or a verifiable BRAND-org
+ * OR COMMUNITY-org team member — that has opted INTO a creator account. Both
+ * halves are required — the flag alone on a pure creator is a no-op (they
+ * already live in the creator app), and org access alone (no opt-in) must never
+ * surface the switch. Community was folded in alongside brand (round-3 dual
+ * accounts): a flagged community leader/member gets the same creator switch a
+ * flagged brand leader/member does; fail-closed posture is inherited from
+ * sessionHasBrandAccess / sessionHasCommunityAccess (a missing `orgType`
+ * membership claim grants nothing). Pure + client-safe so the sidebar and its
+ * tests share ONE rule.
  */
 export function sessionCanSwitchToCreator(
   user: WorkspaceSessionUser | undefined,
 ): boolean {
   if (!user) return false;
-  return user.isCreatorEnabled === true && sessionHasBrandAccess(user);
+  return (
+    user.isCreatorEnabled === true &&
+    (sessionHasBrandAccess(user) || sessionHasCommunityAccess(user))
+  );
 }
 
 /**
@@ -146,6 +154,33 @@ export function sessionIsBrandTeamMember(
   if (!user) return false;
   if (user.role === "BRAND") return false;
   return hasBrandMembership(user.teamMemberships ?? []);
+}
+
+/**
+ * True when this session is a COMMUNITY TEAM MEMBER seat (editor / VA / manager
+ * on a community's staff), as opposed to the community OWNER or a plain
+ * standalone creator. The community mirror of {@link sessionIsBrandTeamMember}
+ * (round-3 dual accounts).
+ *
+ * This is the community half of the staff-side "Enable creator account"
+ * eligibility rail (WorkspaceSidebar): a team member with a verifiable
+ * COMMUNITY-org membership qualifies. Both exclusions are load-bearing, exactly
+ * as on the brand side —
+ *   - the community OWNER (role "BRAND") opts in via the settings
+ *     CreatorAccountCard (mounted on /community/settings), NOT the staff sidebar,
+ *   - a plain standalone creator has NO membership, so the affordance would be
+ *     meaningless.
+ * A missing `orgType` claim grants nothing (fail closed; see module header).
+ *
+ * NOTE: opt-in ELIGIBILITY only, not access — the middleware creator wall +
+ * editor/VA confinement still enforce what the flag actually unlocks.
+ */
+export function sessionIsCommunityTeamMember(
+  user: WorkspaceSessionUser | undefined,
+): boolean {
+  if (!user) return false;
+  if (user.role === "BRAND") return false;
+  return hasCommunityMembership(user.teamMemberships ?? []);
 }
 
 /**
