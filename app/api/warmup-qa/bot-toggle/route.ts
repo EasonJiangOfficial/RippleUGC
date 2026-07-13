@@ -10,9 +10,11 @@
  * toggles nothing (409). It can NEVER set `active`, so a leader can't grant
  * themselves warmup; a VA has no leader session and can't reach this route.
  *
- * The bot stays OFF by default even after opt-in: warmupBotEnabledForOrg also
- * requires the global WARMUP_FEATURE_ENABLED kill-switch (the bot is shelved),
- * so this toggle only ARMS the opt-in — it does not start any global auto-run.
+ * The bot stays OFF regardless of this toggle: the bot engine itself was
+ * deleted in the Tier B warmup-strip cleanup (owner decision 2026-07-12: VAs
+ * do warmups, not a bot). `botRunEnabled` is now inert data — this route (and
+ * the column) are kept so a future revert has a leader-facing toggle to write
+ * to, but nothing reads `botRunEnabled` to start any automated run today.
  */
 import { NextResponse } from "next/server";
 import { z } from "zod";

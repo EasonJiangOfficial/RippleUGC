@@ -3,16 +3,12 @@
  *
  * Covers the money-sensitive invariants:
  *  - isWarmupEntitled: active row → true; inactive/missing → false (fail-closed).
- *  - warmupBotEnabledForOrg: OFF by default — needs the global kill-switch AND
- *    active AND botRunEnabled (all three).
  *  - activate/deactivate: webhook-only, single-winner deactivate guard, and the
  *    multi-user-per-customer refusal (never grant/revoke an arbitrary org).
  *  - setBotRunEnabled: the ONLY user-facing writer — requires active, writes
  *    only botRunEnabled, never active (a leader can't self-grant warmup).
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
-
-const flags = vi.hoisted(() => ({ WARMUP_FEATURE_ENABLED: false }));
 
 const store = vi.hoisted(() => ({
   // brandId -> entitlement row
@@ -109,7 +105,6 @@ const mockPrisma = vi.hoisted(() => ({
 const recordAlert = vi.hoisted(() => vi.fn(async () => {}));
 
 vi.mock("@/lib/prisma", () => ({ prisma: mockPrisma }));
-vi.mock("@/lib/feature-flags", () => flags);
 vi.mock("@/lib/alerts/record", () => ({ recordAlert }));
 vi.mock("@/lib/alerts/registry", () => ({
   ALERT_SOURCES: { API_STRIPE_WEBHOOK: "api/stripe/webhook" },
@@ -118,7 +113,6 @@ vi.mock("@/lib/alerts/registry", () => ({
 
 import {
   isWarmupEntitled,
-  warmupBotEnabledForOrg,
   activeWarmupBrandIds,
   activateWarmupEntitlement,
   deactivateWarmupEntitlement,
@@ -129,7 +123,6 @@ import {
 beforeEach(() => {
   store.entitlements.clear();
   store.usersByCustomer.clear();
-  flags.WARMUP_FEATURE_ENABLED = false;
   vi.clearAllMocks();
 });
 
@@ -160,32 +153,6 @@ describe("isWarmupEntitled", () => {
     expect(await isWarmupEntitled("orgActive")).toBe(true);
     expect(await isWarmupEntitled("orgInactive")).toBe(false);
     expect(await isWarmupEntitled("orgMissing")).toBe(false);
-  });
-});
-
-describe("warmupBotEnabledForOrg — OFF by default", () => {
-  it("false when the global kill-switch is off, even if active + opted-in", async () => {
-    flags.WARMUP_FEATURE_ENABLED = false;
-    seed("org", { active: true, botRunEnabled: true });
-    expect(await warmupBotEnabledForOrg("org")).toBe(false);
-  });
-
-  it("false when active but NOT opted-in (bot off by default)", async () => {
-    flags.WARMUP_FEATURE_ENABLED = true;
-    seed("org", { active: true, botRunEnabled: false });
-    expect(await warmupBotEnabledForOrg("org")).toBe(false);
-  });
-
-  it("false when opted-in but NOT entitled (no paid sub)", async () => {
-    flags.WARMUP_FEATURE_ENABLED = true;
-    seed("org", { active: false, botRunEnabled: true });
-    expect(await warmupBotEnabledForOrg("org")).toBe(false);
-  });
-
-  it("true only when kill-switch ON + active + opted-in", async () => {
-    flags.WARMUP_FEATURE_ENABLED = true;
-    seed("org", { active: true, botRunEnabled: true });
-    expect(await warmupBotEnabledForOrg("org")).toBe(true);
   });
 });
 
