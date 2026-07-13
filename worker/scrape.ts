@@ -148,7 +148,8 @@ const processScrapeJob = withWorkerAlerts<ScrapeJobData, void>(
       throw new Error(result.error);
     } else {
       console.log(
-        `[scrape] ${result.platform} @${result.username}: ${result.videosFound} videos`,
+        `[scrape] ${result.platform} @${result.username}: ${result.videosFound} videos ` +
+          `(source: ${result.sourcedFrom ?? "scrape"})`,
       );
     }
   },
