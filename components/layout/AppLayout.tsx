@@ -131,12 +131,19 @@ export const AppLayout = ({ children }: { children: React.ReactNode }) => {
       const u = session?.user as
         | {
             isCoachingAccount?: boolean;
+            isCreatorEnabled?: boolean;
             teamMemberships?: { orgType?: string }[];
           }
         | undefined;
-      const homeKind = u?.isCoachingAccount
-        ? resolveHomeWorkspace(u.teamMemberships ?? [])
-        : null;
+      // Dual-account: a coaching staffer (editor/VA) who opted INTO a creator
+      // account came here deliberately (their WorkspaceSidebar "Creator" jump,
+      // or a direct visit) — do NOT bounce them back to their org home. The
+      // creator opt-in ADDS this surface on top of /editor|/va. A coaching
+      // account WITHOUT the flag is still auto-homed as before.
+      const homeKind =
+        u?.isCoachingAccount && u?.isCreatorEnabled !== true
+          ? resolveHomeWorkspace(u.teamMemberships ?? [])
+          : null;
       if (homeKind) {
         router.replace(workspaceDashboard(homeKind));
         return;

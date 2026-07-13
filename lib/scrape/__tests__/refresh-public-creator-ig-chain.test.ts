@@ -17,6 +17,16 @@ vi.mock("@/lib/prisma", () => ({
       findMany: findExistingVideosMock,
       upsert: upsertVideoMock,
     },
+    // PR-B: refreshPublicCreator now probes for a PFM-connected account
+    // before scraping. Default to "no PFM data" so this pre-existing test
+    // keeps exercising the scrape path unchanged.
+    connectedAccount: {
+      findFirst: vi.fn(async () => null),
+    },
+    platformPost: {
+      findFirst: vi.fn(async () => null),
+      findMany: vi.fn(async () => []),
+    },
   },
 }));
 

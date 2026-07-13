@@ -10,6 +10,7 @@ import { Spinner } from "@/components/ui/Spinner";
 import { useToast } from "@/lib/toast-context";
 import { ApprovalModeCard } from "@/components/brand/approval/ApprovalModeCard";
 import { CreatorAlertEmailCard } from "@/components/settings/CreatorAlertEmailCard";
+import { CreatorAccountCard } from "@/components/settings/CreatorAccountCard";
 import { Toggle } from "@/components/ui/Toggle";
 import {
   cadenceEnumToLabel,
@@ -895,6 +896,9 @@ export default function BrandSettingsPage() {
 
       {/* ── Email Notifications (creator alert digest) ─────────────── */}
       <CreatorAlertEmailCard />
+
+      {/* ── Dual-account: also be a creator on this login ──────────── */}
+      <CreatorAccountCard />
 
       {/* ── Visibility ──────────────────────────────────────────────── */}
       <GlassCard>
