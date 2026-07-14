@@ -167,7 +167,8 @@ export function sessionIsBrandTeamMember(
  * COMMUNITY-org membership qualifies. Both exclusions are load-bearing, exactly
  * as on the brand side —
  *   - the community OWNER (role "BRAND") opts in via the settings
- *     CreatorAccountCard (mounted on /community/settings), NOT the staff sidebar,
+ *     CreatorAccountCard (on the unified /settings page, feature #71), NOT the
+ *     staff sidebar,
  *   - a plain standalone creator has NO membership, so the affordance would be
  *     meaningless.
  * A missing `orgType` claim grants nothing (fail closed; see module header).
