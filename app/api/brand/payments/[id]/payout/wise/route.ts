@@ -68,6 +68,17 @@ export async function POST(
     return NextResponse.json({ error: "Payment not found" }, { status: 404 });
   }
 
+  // Money-lens (task #75): never move real money on an org-root self-payment
+  // (creatorId === brandId — the org paying its own owner, the F1/#821 leak).
+  // The pay-cycle calc skips these, but fail closed here on the actual payout
+  // write path too so a leaked row can never trigger a Wise transfer.
+  if (payment.creatorId === payment.brandId) {
+    return NextResponse.json(
+      { error: "This payment is not payable." },
+      { status: 422 },
+    );
+  }
+
   if (payment.status !== "PENDING" && payment.status !== "APPROVED") {
     return NextResponse.json(
       { error: `Payment is in status ${payment.status} and cannot be paid out` },

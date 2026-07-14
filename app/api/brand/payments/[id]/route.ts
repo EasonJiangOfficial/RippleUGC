@@ -82,6 +82,18 @@ export async function PATCH(
     );
   }
 
+  // Money-lens (task #75): a Payment whose creatorId === brandId is the org
+  // paying its own owner (org-root self-payment — the F1/#821 leak). It should
+  // never exist (the pay-cycle calc skips creatorId === brandId), but if one
+  // leaked in upstream, fail closed here and refuse to mutate/advance it rather
+  // than let it be approved or marked sent. Defensive backstop on the write path.
+  if (existing.creatorId === existing.brandId) {
+    return NextResponse.json(
+      { error: "This payment is not payable." },
+      { status: 422 },
+    );
+  }
+
   const { status, referenceId } = parsed.data;
 
   // A Connect-managed payout (this creator has a Stripe PayoutTransfer for the

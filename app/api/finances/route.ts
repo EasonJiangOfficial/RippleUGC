@@ -46,6 +46,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { Prisma } from "@prisma/client";
 import { resolveActingUserId } from "@/lib/community";
 import { prisma } from "@/lib/prisma";
+import { isOrgRootBrandCampaign } from "@/lib/campaigns/creator-scope";
 import { toNum, toNumOrNull, roundCents } from "@/lib/money";
 import { hasCpmComponent, sanitizeCpmTiers, type CpmTier } from "@/lib/pay-cpm";
 import {
@@ -433,7 +434,7 @@ export async function GET(req: NextRequest) {
   // is now used ONLY for the campaigns list (filter dropdown) and as a
   // fallback for legacy posts that have no snapshot recorded — earnings calc
   // pulls rates from the PlatformPost snapshot fields.
-  const campaigns = await prisma.campaign.findMany({
+  const allUserCampaigns = await prisma.campaign.findMany({
     where: {
       userId: userId!,
       ...(campaignFilter ? { id: campaignFilter } : {}),
@@ -461,6 +462,16 @@ export async function GET(req: NextRequest) {
     },
     orderBy: { name: "asc" },
   });
+
+  // Dual-account F1 (task #75 D3): exclude the org's ROOT program campaign
+  // (userId === brandId) from the entire creator finances surface — it must not
+  // appear in the campaigns filter dropdown, seed the connectedAccount→campaign
+  // fallback-rate map, or be projected. Every `userId: userId!` row shares the
+  // acting user's id, so for an isCreatorEnabled brand owner the org-root row is
+  // the only one this predicate removes; a no-op for pure creators.
+  const campaigns = allUserCampaigns.filter(
+    (c) => !isOrgRootBrandCampaign({ userId: userId!, brandId: c.brandId }),
+  );
 
   // Build a map of connectedAccountId → campaign identity + fallback rate.
   // The fallback is used ONLY when a PlatformPost has no snapshot (legacy

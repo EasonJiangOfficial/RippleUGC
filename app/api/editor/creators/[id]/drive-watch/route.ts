@@ -34,6 +34,7 @@ import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { requireEditor } from "@/lib/editor/auth";
 import { requireAdmin } from "@/lib/admin-auth";
+import { isOrgRootBrandCampaign } from "@/lib/campaigns/creator-scope";
 import {
   verifyDriveFolders,
   checkReadyFolderDistinct,
@@ -202,9 +203,19 @@ export async function PATCH(
   // so there is no cross-creator existence oracle.
   const campaign = await prisma.campaign.findFirst({
     where: { id: campaignId, userId: creatorId },
-    select: { id: true, name: true },
+    // userId + brandId feed the org-root guard below (dual-account F1). Neither
+    // is exposed on the wire.
+    select: { id: true, name: true, userId: true, brandId: true },
   });
   if (!campaign) {
+    return NextResponse.json({ error: "Campaign not found" }, { status: 404 });
+  }
+
+  // Dual-account F1 (task #75 D5): repointing the watch folders on an org-root
+  // program campaign (userId === brandId) would let the poller auto-import
+  // (self-payment) into it. An editor/admin must never do that either — return
+  // the SAME uniform 404 as the ownership miss (no cross-creator oracle).
+  if (isOrgRootBrandCampaign(campaign)) {
     return NextResponse.json({ error: "Campaign not found" }, { status: 404 });
   }
 
