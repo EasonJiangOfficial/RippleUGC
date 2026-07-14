@@ -310,3 +310,31 @@ describe("Sidebar · combined nav — negatives", () => {
     expect(screen.queryByText("Brand")).toBeNull();
   });
 });
+
+describe("Sidebar · unified-settings nav convergence (feature #71)", () => {
+  // Every Settings nav entry now points at the ONE canonical /settings page; the
+  // legacy /brand/settings and /community/settings targets are gone (they
+  // redirect). MUTATION-SMOKE: revert either nav href back to the legacy route
+  // and its assertion goes RED.
+  it("a BRAND owner's Settings link points to /settings, not /brand/settings", () => {
+    stubSession({ role: "BRAND", orgType: "BRAND", isCreatorEnabled: false });
+    const { container } = render(<SidebarContent />);
+    expect(href(container, "/settings")).toBeTruthy();
+    expect(href(container, "/brand/settings")).toBeNull();
+  });
+
+  it("a COMMUNITY leader's Settings link points to /settings, not /community/settings", () => {
+    stubSession({ role: "BRAND", orgType: "COMMUNITY", isCreatorEnabled: false });
+    const { container } = render(<SidebarContent />);
+    expect(href(container, "/settings")).toBeTruthy();
+    expect(href(container, "/community/settings")).toBeNull();
+  });
+
+  it("a flagged BRAND owner (combined nav) still converges Settings to /settings only", () => {
+    stubSession({ role: "BRAND", orgType: "BRAND", isCreatorEnabled: true });
+    const { container } = render(<SidebarContent />);
+    expect(href(container, "/settings")).toBeTruthy();
+    expect(href(container, "/brand/settings")).toBeNull();
+    expect(href(container, "/community/settings")).toBeNull();
+  });
+});

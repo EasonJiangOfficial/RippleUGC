@@ -49,6 +49,14 @@ const CREATOR_PAGE_PREFIXES = [
   "/video-feedback",
 ];
 
+// The unified-settings carve-out (feature #71): /settings is the ONE canonical
+// settings page and MUST stay reachable by a flagless role=BRAND owner (brand or
+// community leader), so the wall does NOT eject them from it — while every OTHER
+// creator prefix still does. These are the prefixes the wall STILL ejects.
+const WALL_EJECTED_PREFIXES = CREATOR_PAGE_PREFIXES.filter(
+  (p) => p !== "/settings",
+);
+
 function reqFor(
   path: string,
   cookie?: string,
@@ -134,13 +142,32 @@ beforeEach(() => {
 });
 
 describe("dual-account wall — role=BRAND owner", () => {
-  it("WITHOUT the flag, still ejects from EVERY creator route prefix (regression)", async () => {
+  it("WITHOUT the flag, still ejects from EVERY creator route prefix EXCEPT /settings (regression)", async () => {
     mockGetToken.mockResolvedValue({ role: "BRAND" });
-    for (const prefix of CREATOR_PAGE_PREFIXES) {
+    for (const prefix of WALL_EJECTED_PREFIXES) {
       const res = await middleware(reqFor(prefix));
       expect(res.status, `${prefix} should eject`).toBe(307);
       expect(res.headers.get("location") ?? "").toContain("/brand/dashboard");
     }
+  });
+
+  it("WITHOUT the flag, a role=BRAND owner REACHES /settings (unified-settings carve-out)", async () => {
+    // Feature #71: the ONE canonical settings page renders the brand facet group
+    // for a brand owner, so the wall must NOT eject them from /settings. Every
+    // OTHER creator route still ejects them (asserted above).
+    mockGetToken.mockResolvedValue({ role: "BRAND" });
+    const res = await middleware(reqFor("/settings"));
+    expect(res.headers.get("location")).toBeNull();
+    expect(res.status).toBe(200);
+  });
+
+  it("the /settings carve-out is EXACT — a nested /settings/* path is still ejected", async () => {
+    // Only the exact /settings page is carved out; there is no /settings/* creator
+    // subroute, and a hypothetical one must remain walled (minimal surface).
+    mockGetToken.mockResolvedValue({ role: "BRAND" });
+    const res = await middleware(reqFor("/settings/anything"));
+    expect(res.status).toBe(307);
+    expect(res.headers.get("location") ?? "").toContain("/brand/dashboard");
   });
 
   it("WITHOUT the flag, ejects from a nested creator path too", async () => {
@@ -199,13 +226,23 @@ describe("dual-account wall — COMMUNITY owner (role=BRAND, orgType=COMMUNITY)"
   // brand owner — unflagged ⇒ ejected to /brand/dashboard, flagged ⇒ admitted to
   // every creator route. (The redirect target is the shared /brand/dashboard
   // eject; the /brand layout then re-homes a community session to /community.)
-  it("WITHOUT the flag, still ejects a community owner from EVERY creator route prefix", async () => {
+  it("WITHOUT the flag, still ejects a community owner from EVERY creator route prefix EXCEPT /settings", async () => {
     mockGetToken.mockResolvedValue({ role: "BRAND", orgType: "COMMUNITY" });
-    for (const prefix of CREATOR_PAGE_PREFIXES) {
+    for (const prefix of WALL_EJECTED_PREFIXES) {
       const res = await middleware(reqFor(prefix));
       expect(res.status, `${prefix} should eject`).toBe(307);
       expect(res.headers.get("location") ?? "").toContain("/brand/dashboard");
     }
+  });
+
+  it("WITHOUT the flag, a community owner REACHES /settings (unified-settings carve-out)", async () => {
+    // A community leader is role=BRAND; the unified settings page renders the
+    // community facet group for them, so the wall must not eject them from
+    // /settings.
+    mockGetToken.mockResolvedValue({ role: "BRAND", orgType: "COMMUNITY" });
+    const res = await middleware(reqFor("/settings"));
+    expect(res.headers.get("location")).toBeNull();
+    expect(res.status).toBe(200);
   });
 
   it("WITH isCreatorEnabled=true, admits a community owner to EVERY creator route prefix", async () => {

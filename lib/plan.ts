@@ -108,6 +108,20 @@ export function effectivePlan(user: EffectivePlanUser): Plan {
   return isTrialActive(user.trialEndsAt) ? "MAX" : user.plan;
 }
 
+/**
+ * The tiers that unlock a marketed MAX-level feature. ADMIN counts as allowed
+ * (unlimited operator tier); ULTRA is above MAX. Single source of truth for the
+ * "MAX or better" membership test used by session-based (requireMaxUser) and
+ * sessionless (e.g. the shared-feedback poster) gates alike, so the set can
+ * never drift between call sites.
+ */
+export const MAX_TIER_PLANS: readonly Plan[] = ["MAX", "ULTRA", "ADMIN"];
+
+/** True when an already-resolved effective plan may use a MAX-tier feature. */
+export function isMaxTierPlan(plan: Plan): boolean {
+  return MAX_TIER_PLANS.includes(plan);
+}
+
 function formatLimit(limit: number): string {
   return limit === Infinity ? "unlimited" : String(limit);
 }

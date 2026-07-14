@@ -1,0 +1,255 @@
+// @vitest-environment jsdom
+/**
+ * Unified settings page (feature #71) — FACET COMPOSITION + STAFF CONFINEMENT.
+ *
+ * The one canonical /settings page composes account settings out of facet groups
+ * and must render ONLY the groups a session is entitled to, in the creator →
+ * brand → community order (#820). These tests pin, adversarially, exactly which
+ * groups each account TYPE sees — the security-critical assertions are the STAFF
+ * rows (a flagged VA / editor holding a BRAND/COMMUNITY-org membership must NOT
+ * get the brand/community groups — confinement holds because the org gates key on
+ * role==="BRAND", which no staff seat ever is).
+ *
+ * The child groups are mocked to identity markers so the unit under test is the
+ * COMPOSER's gating logic; the REAL facet predicates (lib/team/workspace) run —
+ * the session shapes are the ones the JWT actually carries (role / orgType /
+ * isCreatorEnabled / teamMemberships), never injected booleans.
+ *
+ * MUTATION-SMOKE anchors (verified red, then restored):
+ *   (a) drop the `role === "BRAND" &&` guard on showBrand/showCommunity → the
+ *       STAFF rows (flagged VA / editor) light up the brand/community group → RED.
+ *   (b) drop the `isCreatorEnabled` check on showCreatorAccountCard → the
+ *       not-enabled brand-owner row shows the card → RED.
+ *   (c) flip showCreator to `role === "BRAND" && ...` → pure-creator loses the
+ *       creator group → RED.
+ */
+import { describe, it, expect, vi, beforeEach } from "vitest";
+import { render, screen, cleanup } from "@testing-library/react";
+
+const mockUseSession = vi.hoisted(() => vi.fn());
+vi.mock("next-auth/react", () => ({
+  useSession: () => mockUseSession(),
+}));
+
+// Mock the four facet groups to identity markers — we assert PRESENCE/ORDER, not
+// their internals (each does its own fetching + has its own loading state).
+vi.mock("@/components/settings/CreatorSettingsSections", () => ({
+  CreatorSettingsSections: () => <div data-testid="creator-group" />,
+}));
+vi.mock("@/components/settings/BrandSettingsSections", () => ({
+  BrandSettingsSections: () => <div data-testid="brand-group" />,
+}));
+vi.mock("@/components/settings/CommunitySettingsSections", () => ({
+  CommunitySettingsSections: () => <div data-testid="community-group" />,
+}));
+vi.mock("@/components/settings/CreatorAccountCard", () => ({
+  CreatorAccountCard: () => <div data-testid="creator-account-card" />,
+}));
+
+import SettingsPage from "@/app/settings/page";
+
+interface SessionUserShape {
+  role?: string;
+  orgType?: string;
+  isCreatorEnabled?: boolean;
+  teamMemberships?: { orgType?: string; role?: string }[];
+}
+
+function stubSession(
+  user: SessionUserShape | undefined,
+  status: "authenticated" | "loading" | "unauthenticated" = "authenticated",
+) {
+  mockUseSession.mockReturnValue({
+    data: user === undefined ? null : { user },
+    status,
+  });
+}
+
+/** Which of the four markers are present, as a stable object for assertions. */
+function visibleGroups() {
+  return {
+    creator: screen.queryByTestId("creator-group") !== null,
+    card: screen.queryByTestId("creator-account-card") !== null,
+    brand: screen.queryByTestId("brand-group") !== null,
+    community: screen.queryByTestId("community-group") !== null,
+  };
+}
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  cleanup();
+});
+
+describe("unified settings — facet matrix (present AND absent groups)", () => {
+  it("PURE CREATOR: account group only", () => {
+    stubSession({ role: "CREATOR", isCreatorEnabled: false, teamMemberships: [] });
+    render(<SettingsPage />);
+    expect(visibleGroups()).toEqual({
+      creator: true,
+      card: false,
+      brand: false,
+      community: false,
+    });
+  });
+
+  it("PURE BRAND OWNER (not creator-enabled): brand group only — NO creator group, NO card", () => {
+    stubSession({ role: "BRAND", orgType: "BRAND", isCreatorEnabled: false });
+    render(<SettingsPage />);
+    expect(visibleGroups()).toEqual({
+      creator: false,
+      card: false,
+      brand: true,
+      community: false,
+    });
+  });
+
+  it("COMMUNITY LEADER (not enabled): community group only — NO brand group", () => {
+    stubSession({ role: "BRAND", orgType: "COMMUNITY", isCreatorEnabled: false });
+    render(<SettingsPage />);
+    expect(visibleGroups()).toEqual({
+      creator: false,
+      card: false,
+      brand: false,
+      community: true,
+    });
+  });
+
+  it("BRAND + CREATOR (enabled brand owner): creator group + disable card + brand group", () => {
+    stubSession({ role: "BRAND", orgType: "BRAND", isCreatorEnabled: true });
+    render(<SettingsPage />);
+    expect(visibleGroups()).toEqual({
+      creator: true,
+      card: true,
+      brand: true,
+      community: false,
+    });
+  });
+
+  it("COMMUNITY + CREATOR (enabled community leader): creator group + disable card + community group", () => {
+    stubSession({ role: "BRAND", orgType: "COMMUNITY", isCreatorEnabled: true });
+    render(<SettingsPage />);
+    expect(visibleGroups()).toEqual({
+      creator: true,
+      card: true,
+      brand: false,
+      community: true,
+    });
+  });
+
+  it("COACH / MANAGER (non-staff BRAND-org team member, role CREATOR): account group only — NO brand group", () => {
+    // Documents the accepted owner-centric exclusion: a non-staff team member is
+    // NOT the org owner, so they get their personal account group, never the
+    // brand settings (name / colors / delete-brand). sessionHasBrandAccess would
+    // be permissive here — the `role === "BRAND"` guard is what excludes them.
+    stubSession({
+      role: "CREATOR",
+      isCreatorEnabled: false,
+      teamMemberships: [{ role: "MANAGER", orgType: "BRAND" }],
+    });
+    render(<SettingsPage />);
+    expect(visibleGroups()).toEqual({
+      creator: true,
+      card: false,
+      brand: false,
+      community: false,
+    });
+  });
+});
+
+describe("unified settings — STAFF CONFINEMENT (the security assertions)", () => {
+  it("FLAGGED VA on a BRAND org: creator/account group ONLY — never the brand group", () => {
+    // A flagged VA can reach /settings (middleware exempts creator pages for
+    // flagged staff). Their teamMembership is BRAND-org, so the PERMISSIVE
+    // sessionHasBrandAccess returns true — but showBrand AND-s role==="BRAND",
+    // and a VA is role CREATOR, so the brand group must stay hidden.
+    stubSession({
+      role: "CREATOR",
+      isCreatorEnabled: true,
+      teamMemberships: [{ role: "VA", orgType: "BRAND" }],
+    });
+    render(<SettingsPage />);
+    expect(visibleGroups()).toEqual({
+      creator: true,
+      card: false,
+      brand: false,
+      community: false,
+    });
+  });
+
+  it("FLAGGED EDITOR on a COMMUNITY org: creator/account group ONLY — never the community group", () => {
+    stubSession({
+      role: "CREATOR",
+      isCreatorEnabled: true,
+      teamMemberships: [{ role: "EDITOR", orgType: "COMMUNITY" }],
+    });
+    render(<SettingsPage />);
+    expect(visibleGroups()).toEqual({
+      creator: true,
+      card: false,
+      brand: false,
+      community: false,
+    });
+  });
+
+  it("FLAGGED VA holding BOTH a BRAND and a COMMUNITY membership still gets NEITHER org group", () => {
+    stubSession({
+      role: "CREATOR",
+      isCreatorEnabled: true,
+      teamMemberships: [
+        { role: "VA", orgType: "BRAND" },
+        { role: "VA", orgType: "COMMUNITY" },
+      ],
+    });
+    render(<SettingsPage />);
+    expect(visibleGroups()).toEqual({
+      creator: true,
+      card: false,
+      brand: false,
+      community: false,
+    });
+  });
+});
+
+describe("unified settings — order, growth, and loading", () => {
+  it("orders creator group ABOVE the brand group, with the disable card between (#820)", () => {
+    stubSession({ role: "BRAND", orgType: "BRAND", isCreatorEnabled: true });
+    render(<SettingsPage />);
+    const markers = screen.getAllByTestId(
+      /creator-group|creator-account-card|brand-group/,
+    );
+    const order = markers.map((m) => m.getAttribute("data-testid"));
+    expect(order).toEqual(["creator-group", "creator-account-card", "brand-group"]);
+  });
+
+  it("enabling the creator account GROWS the page: brand-only owner gains the creator group + card", () => {
+    // Before: a non-enabled brand owner sees only the brand group.
+    stubSession({ role: "BRAND", orgType: "BRAND", isCreatorEnabled: false });
+    const { rerender } = render(<SettingsPage />);
+    expect(visibleGroups()).toEqual({
+      creator: false,
+      card: false,
+      brand: true,
+      community: false,
+    });
+    // After enabling (the session claim flips): the creator group + disable card appear.
+    stubSession({ role: "BRAND", orgType: "BRAND", isCreatorEnabled: true });
+    rerender(<SettingsPage />);
+    expect(visibleGroups()).toEqual({
+      creator: true,
+      card: true,
+      brand: true,
+      community: false,
+    });
+  });
+
+  it("shows a spinner (no groups) while the session is loading", () => {
+    stubSession(undefined, "loading");
+    render(<SettingsPage />);
+    expect(visibleGroups()).toEqual({
+      creator: false,
+      card: false,
+      brand: false,
+      community: false,
+    });
+  });
+});

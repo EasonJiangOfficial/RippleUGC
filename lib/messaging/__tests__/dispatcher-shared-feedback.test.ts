@@ -146,6 +146,33 @@ function seedHeldPost(id: string, extra: Partial<Record<string, unknown>> = {}) 
   });
 }
 
+/**
+ * Owning-brand user fixtures for the send-time MAX+ gate. The feedback poster
+ * now joins CampaignMessaging → campaign → user and skips a send when the
+ * owner's effectivePlan is below MAX. Shapes mirror EFFECTIVE_PLAN_SELECT.
+ */
+const PLAN_USER = {
+  MAX: { plan: "MAX", trialEndsAt: null, stripeSubscriptionId: "sub_max", trialDecisionMade: true },
+  ULTRA: { plan: "ULTRA", trialEndsAt: null, stripeSubscriptionId: null, trialDecisionMade: true },
+  ADMIN: { plan: "ADMIN", trialEndsAt: null, stripeSubscriptionId: null, trialDecisionMade: true },
+  FREE: { plan: "FREE", trialEndsAt: null, stripeSubscriptionId: null, trialDecisionMade: true },
+  PRO: { plan: "PRO", trialEndsAt: null, stripeSubscriptionId: "sub_pro", trialDecisionMade: true },
+  // Active MAX trial (registration default, not yet decided) → effectivePlan MAX.
+  TRIAL_ACTIVE: {
+    plan: "MAX",
+    trialEndsAt: new Date(Date.now() + 3 * 24 * 60 * 60 * 1000),
+    stripeSubscriptionId: null,
+    trialDecisionMade: false,
+  },
+  // Expired trial, no decision, no paid sub → effectivePlan FREE (downgraded).
+  TRIAL_LAPSED: {
+    plan: "MAX",
+    trialEndsAt: new Date(Date.now() - 24 * 60 * 60 * 1000),
+    stripeSubscriptionId: null,
+    trialDecisionMade: false,
+  },
+} as const;
+
 function seedDiscordIntegration(extra: Partial<Record<string, unknown>> = {}) {
   store.integrations.push({
     id: "cm-discord",
@@ -155,6 +182,10 @@ function seedDiscordIntegration(extra: Partial<Record<string, unknown>> = {}) {
     slackBotToken: null,
     feedbackChannelId: "feedback-channel-1",
     feedbackChannelName: "creator-feedback",
+    // The owning brand user rides along the include join (userId == brandId on
+    // the master campaign). Default MAX so existing send assertions hold; the
+    // gate suite overrides `campaign` with a below-MAX owner.
+    campaign: { user: { ...PLAN_USER.MAX } },
     ...extra,
   });
 }
@@ -259,6 +290,7 @@ describe("shared feedback channel — reasoned reject posts the community embed"
       slackBotToken: "enc-slack-token",
       feedbackChannelId: "C-FEEDBACK",
       feedbackChannelName: "creator-feedback",
+      campaign: { user: { ...PLAN_USER.MAX } },
     });
 
     const res = await handleApprovalDecision(
@@ -414,5 +446,129 @@ describe("shared feedback channel — failure isolation + winner-only", () => {
     expect(second.success).toBe(false);
     expect(discordFeedbackSend).toHaveBeenCalledTimes(1);
     expect(discordFeedbackSend.mock.calls[0][2].reason).toBe("winner reason");
+  });
+});
+
+describe("shared feedback channel — MAX+ plan gate (send-time)", () => {
+  async function reject(postId: string) {
+    return handleApprovalDecision(
+      postId,
+      null,
+      "REJECTED",
+      "brand-1",
+      "Acme",
+      undefined,
+      { reason: "Fix the hook" },
+    );
+  }
+
+  it("a FREE owning brand sends NOTHING (Discord + Slack) and never mutates the stored channel", async () => {
+    seedHeldPost("post-free");
+    seedDiscordIntegration({ campaign: { user: { ...PLAN_USER.FREE } } });
+    store.integrations.push({
+      id: "cm-slack-free",
+      campaignId: "camp-master",
+      platform: "SLACK",
+      botAccessToken: null,
+      slackBotToken: "enc-slack-token",
+      feedbackChannelId: "C-FREE",
+      feedbackChannelName: "creator-feedback",
+      campaign: { user: { ...PLAN_USER.FREE } },
+    });
+    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+
+    const res = await reject("post-free");
+
+    // Decision itself still succeeds — the gate never blocks the reject.
+    expect(res.success).toBe(true);
+    expect(store.posts.get("post-free").status).toBe("REJECTED");
+    // No send on EITHER integration.
+    expect(discordFeedbackSend).not.toHaveBeenCalled();
+    expect(slackFeedbackSend).not.toHaveBeenCalled();
+    // The stored channel ids are untouched (no delete/unset side effect).
+    expect(store.integrations.map((i) => i.feedbackChannelId)).toEqual([
+      "feedback-channel-1",
+      "C-FREE",
+    ]);
+    warnSpy.mockRestore();
+  });
+
+  it("a PRO owning brand sends NOTHING (auto-feedback is Max+, not self-serve Pro)", async () => {
+    seedHeldPost("post-pro");
+    seedDiscordIntegration({ campaign: { user: { ...PLAN_USER.PRO } } });
+    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const res = await reject("post-pro");
+    expect(res.success).toBe(true);
+    expect(discordFeedbackSend).not.toHaveBeenCalled();
+    warnSpy.mockRestore();
+  });
+
+  it("a MAX owning brand sends exactly once", async () => {
+    seedHeldPost("post-max");
+    seedDiscordIntegration({ campaign: { user: { ...PLAN_USER.MAX } } });
+    await reject("post-max");
+    expect(discordFeedbackSend).toHaveBeenCalledTimes(1);
+  });
+
+  it("an ULTRA owning brand sends exactly once", async () => {
+    seedHeldPost("post-ultra");
+    seedDiscordIntegration({ campaign: { user: { ...PLAN_USER.ULTRA } } });
+    await reject("post-ultra");
+    expect(discordFeedbackSend).toHaveBeenCalledTimes(1);
+  });
+
+  it("an ADMIN owning brand sends exactly once", async () => {
+    seedHeldPost("post-admin");
+    seedDiscordIntegration({ campaign: { user: { ...PLAN_USER.ADMIN } } });
+    await reject("post-admin");
+    expect(discordFeedbackSend).toHaveBeenCalledTimes(1);
+  });
+
+  it("an ACTIVE-trial owning brand (effectivePlan MAX) is allowed to send", async () => {
+    seedHeldPost("post-trial");
+    seedDiscordIntegration({ campaign: { user: { ...PLAN_USER.TRIAL_ACTIVE } } });
+    await reject("post-trial");
+    expect(discordFeedbackSend).toHaveBeenCalledTimes(1);
+  });
+
+  it("a LAPSED-trial owning brand (downgraded to FREE after setup) is skipped", async () => {
+    seedHeldPost("post-lapsed");
+    seedDiscordIntegration({ campaign: { user: { ...PLAN_USER.TRIAL_LAPSED } } });
+    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const res = await reject("post-lapsed");
+    expect(res.success).toBe(true);
+    expect(discordFeedbackSend).not.toHaveBeenCalled();
+    warnSpy.mockRestore();
+  });
+
+  it("an integration whose owner can't be resolved is skipped (fail closed)", async () => {
+    seedHeldPost("post-noowner");
+    // No campaign.user on the join → owner unresolved → must NOT send.
+    seedDiscordIntegration({ campaign: { user: null } });
+    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const res = await reject("post-noowner");
+    expect(res.success).toBe(true);
+    expect(discordFeedbackSend).not.toHaveBeenCalled();
+    warnSpy.mockRestore();
+  });
+
+  it("evaluates the gate PER integration: a MAX Discord row sends while a FREE Slack row is skipped", async () => {
+    seedHeldPost("post-mixed");
+    seedDiscordIntegration({ campaign: { user: { ...PLAN_USER.MAX } } });
+    store.integrations.push({
+      id: "cm-slack-mixed",
+      campaignId: "camp-master",
+      platform: "SLACK",
+      botAccessToken: null,
+      slackBotToken: "enc-slack-token",
+      feedbackChannelId: "C-MIXED",
+      feedbackChannelName: "creator-feedback",
+      campaign: { user: { ...PLAN_USER.FREE } },
+    });
+    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+    await reject("post-mixed");
+    expect(discordFeedbackSend).toHaveBeenCalledTimes(1);
+    expect(slackFeedbackSend).not.toHaveBeenCalled();
+    warnSpy.mockRestore();
   });
 });

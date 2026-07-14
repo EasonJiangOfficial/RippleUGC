@@ -269,8 +269,25 @@ function looter2RequestError(
     return new Looter2RateLimitError(endpoint, retryAfterMs, message);
   }
 
-  return new Error(
-    `Looter2 ${endpoint} failed (${context}, status=${status ?? "n/a"}): ${message}`,
+  // Attach the real axios `.response.status` (HTTP failure) or `.code`
+  // (network-layer failure — ECONNABORTED/ETIMEDOUT/ECONNRESET/ENOTFOUND,
+  // no response at all) STRUCTURALLY, not just baked into the message
+  // string, so lib/inspiration/enrich-error-classifier.ts's typed guard can
+  // classify transient-vs-terminal from the object shape instead of
+  // message-text pattern matching (#66 anti-strand hardening). At most one of
+  // the two is ever set — a `response` means the provider answered (status),
+  // no `response` means the request never completed (code).
+  const typedProps =
+    status !== undefined
+      ? { status }
+      : typeof axErr?.code === "string"
+        ? { code: axErr.code }
+        : {};
+  return Object.assign(
+    new Error(
+      `Looter2 ${endpoint} failed (${context}, status=${status ?? "n/a"}): ${message}`,
+    ),
+    typedProps,
   );
 }
 

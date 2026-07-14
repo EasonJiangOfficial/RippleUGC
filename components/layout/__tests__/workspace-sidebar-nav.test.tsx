@@ -304,7 +304,7 @@ describe("WorkspaceSidebar · creator opt-in affordance (GAP A)", () => {
   });
 
   it("never shows the staff Enable/Disable to the COMMUNITY OWNER (role BRAND, orgType COMMUNITY)", () => {
-    // A flagged community leader uses the /community/settings CreatorAccountCard,
+    // A flagged community leader uses the unified /settings CreatorAccountCard,
     // never the staff sidebar — mirrors the brand-owner exclusion below.
     stubSession({ role: "BRAND", orgType: "COMMUNITY", isCreatorEnabled: true });
     renderSidebar();
