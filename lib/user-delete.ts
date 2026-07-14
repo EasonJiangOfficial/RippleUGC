@@ -50,7 +50,11 @@
  * serialization retries; the window is accepted, not ignored.
  */
 import { prisma } from "@/lib/prisma";
-import { Prisma } from "@prisma/client";
+import {
+  Prisma,
+  type PayoutTransferStatus,
+  type PayCycleFundingStatus,
+} from "@prisma/client";
 
 /**
  * PayoutTransfer states that represent money IN MOTION to a creator. PENDING (a
@@ -59,7 +63,7 @@ import { Prisma } from "@prisma/client";
  * cascading the row away would erase the record. INELIGIBLE (never paid),
  * TRANSFERRED / FAILED / REVERSED (terminal) are NOT blocked.
  */
-const IN_FLIGHT_TRANSFER_STATUSES: Prisma.PayoutTransferStatus[] = [
+const IN_FLIGHT_TRANSFER_STATUSES: PayoutTransferStatus[] = [
   "PENDING",
   "PROCESSING",
 ];
@@ -73,7 +77,7 @@ const IN_FLIGHT_TRANSFER_STATUSES: Prisma.PayoutTransferStatus[] = [
  * cascaded away). PENDING (not yet collected), FAILED / REFUNDED (terminal) are
  * NOT blocked.
  */
-const IN_FLIGHT_FUNDING_STATUSES: Prisma.PayCycleFundingStatus[] = [
+const IN_FLIGHT_FUNDING_STATUSES: PayCycleFundingStatus[] = [
   "PAYMENT_PROCESSING",
   "PAYMENT_SUCCEEDED",
   "FUNDS_AVAILABLE",
