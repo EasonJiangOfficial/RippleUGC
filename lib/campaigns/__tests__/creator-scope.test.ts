@@ -8,6 +8,9 @@ import { describe, it, expect } from "vitest";
 import {
   isOrgRootBrandCampaign,
   isCreatorScopedCampaign,
+  assertCreatorScopedCampaign,
+  OrgRootCampaignError,
+  isOrgRootCampaignError,
 } from "@/lib/campaigns/creator-scope";
 
 const BRAND = "brand-1";
@@ -64,5 +67,61 @@ describe("isCreatorScopedCampaign (the inverse)", () => {
     expect(
       isCreatorScopedCampaign({ userId: CREATOR, brandId: OTHER_BRAND }),
     ).toBe(true);
+  });
+});
+
+describe("assertCreatorScopedCampaign (the fail-closed write guard)", () => {
+  // Adversarial: the ONE shape that MUST throw — the org-root program row.
+  it("THROWS OrgRootCampaignError for the org-root program campaign", () => {
+    expect(() =>
+      assertCreatorScopedCampaign({ userId: BRAND, brandId: BRAND }),
+    ).toThrow(OrgRootCampaignError);
+  });
+
+  it("throws an error carrying the stable ORG_ROOT_CAMPAIGN code", () => {
+    let caught: unknown;
+    try {
+      assertCreatorScopedCampaign({ userId: BRAND, brandId: BRAND });
+    } catch (err) {
+      caught = err;
+    }
+    // The code (not the message) is the contract callers branch on.
+    expect(isOrgRootCampaignError(caught)).toBe(true);
+    expect((caught as OrgRootCampaignError).code).toBe("ORG_ROOT_CAMPAIGN");
+  });
+
+  // Happy path: every real creator campaign shape must NOT throw.
+  it("does NOT throw for a personal campaign (brandId null)", () => {
+    expect(() =>
+      assertCreatorScopedCampaign({ userId: CREATOR, brandId: null }),
+    ).not.toThrow();
+  });
+
+  it("does NOT throw for a replica (brandId ≠ userId), incl. an enabled owner's join", () => {
+    expect(() =>
+      assertCreatorScopedCampaign({ userId: CREATOR, brandId: OTHER_BRAND }),
+    ).not.toThrow();
+    expect(() =>
+      assertCreatorScopedCampaign({ userId: BRAND, brandId: OTHER_BRAND }),
+    ).not.toThrow();
+  });
+
+  it("does NOT throw when brandId is undefined (defensive partial row)", () => {
+    expect(() =>
+      assertCreatorScopedCampaign({ userId: CREATOR, brandId: undefined }),
+    ).not.toThrow();
+  });
+});
+
+describe("isOrgRootCampaignError (typed-error guard)", () => {
+  it("is TRUE only for the OrgRootCampaignError instance", () => {
+    expect(isOrgRootCampaignError(new OrgRootCampaignError())).toBe(true);
+  });
+
+  it("is FALSE for a plain Error, string, null, and undefined", () => {
+    expect(isOrgRootCampaignError(new Error("boom"))).toBe(false);
+    expect(isOrgRootCampaignError("ORG_ROOT_CAMPAIGN")).toBe(false);
+    expect(isOrgRootCampaignError(null)).toBe(false);
+    expect(isOrgRootCampaignError(undefined)).toBe(false);
   });
 });
