@@ -98,7 +98,11 @@ describe("RegisterPage (redesigned) form submission", () => {
     expect(screen.queryByPlaceholderText("000000")).not.toBeInTheDocument();
   });
 
-  it("shows the already-registered notice (with /login link) on a 409", async () => {
+  it("shows the uniform existing-email bridge (→ login + enable-step) on a 409", async () => {
+    // Feature #60: the 409 no longer dead-ends with a confirmatory
+    // "already registered" notice. It shows a uniform, non-confirmatory
+    // "this email may already have an account — sign in to continue" bridge that
+    // routes through the normal login machinery to the /enable-creator step.
     fetchMock.mockResolvedValueOnce(
       jsonResponse(409, { error: "Email already registered" }),
     );
@@ -109,11 +113,11 @@ describe("RegisterPage (redesigned) form submission", () => {
     await user.click(screen.getByRole("button", { name: "Continue" }));
 
     expect(
-      await screen.findByText(/this email is already registered/i),
+      await screen.findByText(/this email may already have an account/i),
     ).toBeInTheDocument();
     expect(
-      screen.getByRole("link", { name: "Sign in instead" }),
-    ).toHaveAttribute("href", "/login");
+      screen.getByRole("link", { name: /sign in to continue/i }),
+    ).toHaveAttribute("href", "/login?callbackUrl=%2Fenable-creator");
   });
 
   it("rejects an email that passes native validation but fails the page regex", async () => {
