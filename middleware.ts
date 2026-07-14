@@ -455,9 +455,20 @@ export async function middleware(req: NextRequest) {
     // account (`isCreatorEnabled`) keeps full access to the creator surfaces —
     // the flag ADDS them without touching brand access. Undefined/false ⇒
     // still ejected (the regression-guarded default for every existing brand).
+    //
+    // Unified-settings carve-out (feature #71): /settings is the ONE canonical
+    // settings page, composed by facet, and MUST be reachable by a role=BRAND
+    // owner (brand OR community leader) so their brand/community settings render
+    // there. So the wall does NOT eject them from the EXACT /settings path. It
+    // stays in CREATOR_ROUTE_PREFIXES, so the !token→login guard above and the
+    // editor/VA confinement are untouched; only the role=BRAND ejection is
+    // skipped, and only for /settings — every OTHER creator route still ejects a
+    // flagless brand owner. The page itself renders ONLY facet-justified groups
+    // (a non-enabled brand owner sees no creator surface).
     if (
       (token.role as string | undefined) === "BRAND" &&
       token.isCreatorEnabled !== true &&
+      pathname !== "/settings" &&
       !req.cookies.has(IMPERSONATION_COOKIE) &&
       !req.cookies.has(ADMIN_IMPERSONATION_COOKIE)
     ) {
