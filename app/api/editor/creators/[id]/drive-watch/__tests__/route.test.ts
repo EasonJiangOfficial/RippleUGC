@@ -71,9 +71,16 @@ const FOLDER_MIME = "application/vnd.google-apps.folder";
 
 // Simulated DB: camp1 belongs to creator cA; campX belongs to a DIFFERENT
 // creator cB. The mock rejects a scoped lookup whose userId doesn't own the row.
-const CAMPAIGN_DB: Record<string, { id: string; name: string; userId: string }> = {
-  camp1: { id: "camp1", name: "Camp One", userId: "cA" },
-  campX: { id: "campX", name: "Foreign Camp", userId: "cB" },
+const CAMPAIGN_DB: Record<
+  string,
+  { id: string; name: string; userId: string; brandId: string | null }
+> = {
+  camp1: { id: "camp1", name: "Camp One", userId: "cA", brandId: null },
+  campX: { id: "campX", name: "Foreign Camp", userId: "cB", brandId: null },
+  // task #75 D5: cA is an isCreatorEnabled brand owner whose org-root program
+  // campaign has userId === brandId. The scoped lookup (userId: creatorId) still
+  // MATCHES it, so only the org-root guard can stop a repoint here.
+  campRoot: { id: "campRoot", name: "Org Root", userId: "cA", brandId: "cA" },
 };
 
 const EXISTING_ROW = {
@@ -152,7 +159,14 @@ beforeEach(() => {
       const row = CAMPAIGN_DB[where.id];
       if (!row) return null;
       if (where.userId !== undefined && row.userId !== where.userId) return null;
-      return { id: row.id, name: row.name };
+      // Return the columns the route selects (id, name, userId, brandId). userId
+      // + brandId feed the org-root guard; id/name feed the rest of the flow.
+      return {
+        id: row.id,
+        name: row.name,
+        userId: row.userId,
+        brandId: row.brandId,
+      };
     },
   );
   prismaMock.driveWatchFolder.findUnique.mockResolvedValue({ ...EXISTING_ROW });
@@ -253,9 +267,10 @@ describe("PATCH IDOR — campaign must be owned by this creator", () => {
     expect(await res.json()).toEqual({ error: "Campaign not found" });
     expect(prismaMock.driveWatchFolder.update).not.toHaveBeenCalled();
     // The ownership lookup MUST be scoped by userId (creatorId) — the fence.
+    // userId + brandId are also selected to feed the org-root guard (task #75).
     expect(prismaMock.campaign.findFirst).toHaveBeenCalledWith({
       where: { id: "campX", userId: "cA" },
-      select: { id: true, name: true },
+      select: { id: true, name: true, userId: true, brandId: true },
     });
   });
 
@@ -267,6 +282,50 @@ describe("PATCH IDOR — campaign must be owned by this creator", () => {
     });
     expect(res.status).toBe(404);
     expect(prismaMock.driveWatchFolder.update).not.toHaveBeenCalled();
+  });
+});
+
+// ─── PATCH: org-root guard (task #75 D5) ──────────────────────────────────────
+
+describe("PATCH org-root guard — editor cannot repoint a self-payment campaign", () => {
+  // Adversarial 1: an ASSIGNED editor (fully authorized for cA) passing cA's
+  // org-root campaign (userId === brandId) → 404, NEVER writes. The scoped
+  // ownership lookup MATCHES the row (it IS cA's), so only the org-root guard
+  // stops it — this is the seam the pay-cycle backstop alone did not close.
+  it("assigned editor repointing cA's org-root campaign → 404, NEVER writes", async () => {
+    requireEditorMock.mockResolvedValue(editorOk(["cA"]));
+    const res = await PATCH(patchReq({ campaignId: "campRoot", folderName: "X" }), {
+      params: paramsCA,
+    });
+    expect(res.status).toBe(404);
+    expect(await res.json()).toEqual({ error: "Campaign not found" });
+    expect(prismaMock.driveWatchFolder.update).not.toHaveBeenCalled();
+    // Fail-closed BEFORE touching the watch folder at all.
+    expect(prismaMock.driveWatchFolder.findUnique).not.toHaveBeenCalled();
+  });
+
+  // Adversarial 2: a real ADMIN is likewise blocked — the guard is on the
+  // campaign shape, not the caller's role, so no privileged path bypasses it.
+  it("real ADMIN repointing an org-root campaign → 404, NEVER writes", async () => {
+    requireEditorMock.mockResolvedValue(editorErr(403, "Editor access required"));
+    requireAdminMock.mockResolvedValue(adminOk());
+    const res = await PATCH(patchReq({ campaignId: "campRoot", folderName: "X" }), {
+      params: paramsCA,
+    });
+    expect(res.status).toBe(404);
+    expect(prismaMock.driveWatchFolder.update).not.toHaveBeenCalled();
+    expect(prismaMock.driveWatchFolder.findUnique).not.toHaveBeenCalled();
+  });
+
+  // Happy path: a normal creator campaign (camp1, brandId null) still repoints —
+  // the guard does not over-block real creator campaigns.
+  it("assigned editor repointing a normal creator campaign → 200, writes once", async () => {
+    requireEditorMock.mockResolvedValue(editorOk(["cA"]));
+    const res = await PATCH(patchReq({ campaignId: "camp1", folderName: "Renamed" }), {
+      params: paramsCA,
+    });
+    expect(res.status).toBe(200);
+    expect(prismaMock.driveWatchFolder.update).toHaveBeenCalledTimes(1);
   });
 });
 
