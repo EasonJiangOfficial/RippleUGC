@@ -1,9 +1,10 @@
 /**
  * Tests for DELETE /api/brand/delete — OWNER-ONLY brand deletion.
  *
- * Deleting the brand destroys the entire org (cascades to campaigns, pay
- * cycles, payments, team seats), so a team MANAGER must 403 via
- * requireBrandOwner. Auth runs through the REAL lib/brand-auth
+ * Deleting the brand destroys the org but must PRESERVE its Payment (financial-
+ * audit) rows, so the route delegates to deleteUserPreservingFinancials
+ * (lib/user-delete) instead of a raw prisma.user.delete(). A team MANAGER must
+ * 403 via requireBrandOwner. Auth runs through the REAL lib/brand-auth
  * (getServerSession + BrandTeamMember resolution mocked underneath); the
  * admin-impersonation guard is mocked to its pass-through (its blocking
  * behavior is pinned in lib/admin/__tests__/impersonation-guardrails.test.ts).
@@ -31,6 +32,29 @@ vi.mock("@/lib/admin/impersonation", () => ({
   validateAdminImpersonationClaimForSession: vi.fn(async () => null),
 }));
 
+// ─── user-delete helper mock (hoisted stand-in error classes so the route's
+//     `instanceof` checks resolve against the SAME constructors) ───────────────
+const { InFlightPayoutError, UserNotFoundError } = vi.hoisted(() => ({
+  InFlightPayoutError: class extends Error {
+    constructor(message = "in flight") {
+      super(message);
+      this.name = "InFlightPayoutError";
+    }
+  },
+  UserNotFoundError: class extends Error {
+    constructor(message = "not found") {
+      super(message);
+      this.name = "UserNotFoundError";
+    }
+  },
+}));
+const mockDeleteUser = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/user-delete", () => ({
+  deleteUserPreservingFinancials: (...a: unknown[]) => mockDeleteUser(...a),
+  InFlightPayoutError,
+  UserNotFoundError,
+}));
+
 import { DELETE } from "@/app/api/brand/delete/route";
 
 function delReq(body: unknown): NextRequest {
@@ -45,20 +69,48 @@ beforeEach(() => {
   vi.clearAllMocks();
   mocks.guard.mockResolvedValue(null);
   mocks.prisma.brandTeamMember.findMany.mockResolvedValue([]);
-  mocks.prisma.user.delete.mockResolvedValue({});
+  mockDeleteUser.mockResolvedValue({
+    paymentsDetachedAsBrand: 0,
+    paymentsDetachedAsCreator: 0,
+    payCyclesDeleted: 0,
+  });
 });
 
 describe("DELETE /api/brand/delete", () => {
-  it("the owner can delete the brand with the confirmation string", async () => {
+  it("the owner can delete the brand, delegating to the payment-preserving helper", async () => {
     mocks.getServerSession.mockResolvedValue({
       user: { id: "brand-1", role: "BRAND" },
     });
 
     const res = await DELETE(delReq({ confirm: "DELETE" }));
     expect(res.status).toBe(200);
-    expect(mocks.prisma.user.delete).toHaveBeenCalledWith({
-      where: { id: "brand-1" },
+    expect(await res.json()).toEqual({ success: true });
+    // Preserves financials — never a raw user.delete().
+    expect(mockDeleteUser).toHaveBeenCalledWith("brand-1");
+    expect(mocks.prisma.user.delete).not.toHaveBeenCalled();
+  });
+
+  it("returns 409 (nothing deleted) when money is still in flight", async () => {
+    mocks.getServerSession.mockResolvedValue({
+      user: { id: "brand-1", role: "BRAND" },
     });
+    mockDeleteUser.mockRejectedValue(new InFlightPayoutError("in flight"));
+
+    const res = await DELETE(delReq({ confirm: "DELETE" }));
+    expect(res.status).toBe(409);
+    expect(String((await res.json()).error)).toMatch(/in flight|in-flight/i);
+    expect(mockDeleteUser).toHaveBeenCalledWith("brand-1");
+  });
+
+  it("is idempotent: a concurrent double-delete (UserNotFoundError) → 200, not 500", async () => {
+    mocks.getServerSession.mockResolvedValue({
+      user: { id: "brand-1", role: "BRAND" },
+    });
+    mockDeleteUser.mockRejectedValue(new UserNotFoundError("gone"));
+
+    const res = await DELETE(delReq({ confirm: "DELETE" }));
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ success: true });
   });
 
   it("a team MANAGER gets 403 (owner-only) and nothing is deleted", async () => {
@@ -72,7 +124,7 @@ describe("DELETE /api/brand/delete", () => {
     const res = await DELETE(delReq({ confirm: "DELETE" }));
     expect(res.status).toBe(403);
     expect((await res.json()).error).toMatch(/owner access required/i);
-    expect(mocks.prisma.user.delete).not.toHaveBeenCalled();
+    expect(mockDeleteUser).not.toHaveBeenCalled();
   });
 
   it("returns 403 for a user with no brand role and no team seat", async () => {
@@ -82,16 +134,16 @@ describe("DELETE /api/brand/delete", () => {
 
     const res = await DELETE(delReq({ confirm: "DELETE" }));
     expect(res.status).toBe(403);
-    expect(mocks.prisma.user.delete).not.toHaveBeenCalled();
+    expect(mockDeleteUser).not.toHaveBeenCalled();
   });
 
-  it("still requires the confirmation string (400 otherwise)", async () => {
+  it("still requires the confirmation string (400 otherwise), nothing deleted", async () => {
     mocks.getServerSession.mockResolvedValue({
       user: { id: "brand-1", role: "BRAND" },
     });
 
     const res = await DELETE(delReq({ confirm: "nope" }));
     expect(res.status).toBe(400);
-    expect(mocks.prisma.user.delete).not.toHaveBeenCalled();
+    expect(mockDeleteUser).not.toHaveBeenCalled();
   });
 });
