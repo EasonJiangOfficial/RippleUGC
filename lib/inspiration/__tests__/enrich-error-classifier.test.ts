@@ -6,6 +6,7 @@
  * pin both the terminal patterns and the conservative default.
  */
 import { describe, it, expect } from "vitest";
+import { Prisma } from "@prisma/client";
 import { classifyEnrichError } from "../enrich-error-classifier";
 
 describe("classifyEnrichError — terminal verdicts", () => {
@@ -239,5 +240,203 @@ describe("classifyEnrichError — typed guard does NOT over-fire on genuine term
     );
     expect(v.terminal).toBe(true);
     if (v.terminal) expect(v.reason).toBe("unprocessable_entity");
+  });
+});
+
+/**
+ * ROUND 2 (#66) — live-guard hardening. PR #819 shipped the typed-guard
+ * SHAPE, but three real gaps kept it from ever firing against the errors the
+ * worker's `persistScalars`/`persistEmbedding` prisma calls actually throw:
+ * no Prisma connection-code recognition at all, a blanket `UND_ERR_` prefix
+ * match that over-fires on non-transient undici codes, no HTTP 501
+ * carve-out, and a `.cause` walk that could flip an already-terminal error to
+ * transient. These suites pin the fixes with REALISTIC error shapes — real
+ * `Prisma.PrismaClientKnownRequestError` instances (constructed the same way
+ * the rest of this codebase does, e.g. lib/db/__tests__/tx-conflict.test.ts),
+ * and undici error shapes verified against undici's own `lib/core/errors.js`
+ * (the `undici` package itself is not a project dependency, so real
+ * `undici.errors.*` instances aren't importable here — these are
+ * source-verified `{ name, code }` doubles matching what undici actually
+ * constructs).
+ */
+describe("classifyEnrichError — Prisma connection/pool codes are typed-transient (#66 round 2)", () => {
+  it("P1001 (can't reach database server) → retryable despite a terminal decoy message", () => {
+    const err = new Prisma.PrismaClientKnownRequestError(
+      "content_policy violation while writing — can't reach database server at `db`:`5432`",
+      { code: "P1001", clientVersion: "6.19.3" },
+    );
+    expect(classifyEnrichError(err).terminal).toBe(false);
+  });
+
+  it("P1002 (database server timed out) → retryable despite a terminal decoy message", () => {
+    const err = new Prisma.PrismaClientKnownRequestError(
+      "media unavailable: the database server was reached but timed out",
+      { code: "P1002", clientVersion: "6.19.3" },
+    );
+    expect(classifyEnrichError(err).terminal).toBe(false);
+  });
+
+  it("P1008 (operations timed out) → retryable despite a terminal decoy message", () => {
+    const err = new Prisma.PrismaClientKnownRequestError(
+      "unsupported media format encountered — operations timed out",
+      { code: "P1008", clientVersion: "6.19.3" },
+    );
+    expect(classifyEnrichError(err).terminal).toBe(false);
+  });
+
+  it("P1017 (server closed the connection) → retryable despite a terminal decoy message", () => {
+    const err = new Prisma.PrismaClientKnownRequestError(
+      "422 unprocessable — server has closed the connection",
+      { code: "P1017", clientVersion: "6.19.3" },
+    );
+    expect(classifyEnrichError(err).terminal).toBe(false);
+  });
+
+  it("P2024 (timed out fetching a connection from the pool) → retryable despite a terminal decoy message", () => {
+    const err = new Prisma.PrismaClientKnownRequestError(
+      "insufficient_quota — timed out fetching a new connection from the pool",
+      { code: "P2024", clientVersion: "6.19.3" },
+    );
+    expect(classifyEnrichError(err).terminal).toBe(false);
+  });
+
+  it("does NOT blanket-whitelist every Prisma code — P2003 (foreign key constraint) still message-classifies", () => {
+    // P2003 is a genuine data/schema problem, not a connection blip. It is
+    // deliberately NOT in the transient-code set, so its terminal-looking
+    // message must still win via the ordinary pattern match — proving the
+    // Prisma fix is a narrow allowlist, not "any Prisma error is transient".
+    const err = new Prisma.PrismaClientKnownRequestError(
+      "Foreign key constraint failed — unsupported media format for related row",
+      { code: "P2003", clientVersion: "6.19.3" },
+    );
+    const v = classifyEnrichError(err);
+    expect(v.terminal).toBe(true);
+    if (v.terminal) expect(v.reason).toBe("unsupported_format");
+  });
+
+  it("a generic wrapper Error with a P1001 cause is still recognized (typed signal reachable via .cause)", () => {
+    const wrapper = Object.assign(new Error("db write failed"), {
+      cause: new Prisma.PrismaClientKnownRequestError(
+        "Can't reach database server",
+        { code: "P1001", clientVersion: "6.19.3" },
+      ),
+    });
+    expect(classifyEnrichError(wrapper).terminal).toBe(false);
+  });
+});
+
+describe("classifyEnrichError — undici transport codes are an explicit allowlist, not a blanket prefix (#66 round 2)", () => {
+  it("UND_ERR_CONNECT_TIMEOUT → retryable despite a terminal decoy message", () => {
+    const err = Object.assign(new Error("content_policy: connect timeout"), {
+      name: "ConnectTimeoutError",
+      code: "UND_ERR_CONNECT_TIMEOUT",
+    });
+    expect(classifyEnrichError(err).terminal).toBe(false);
+  });
+
+  it("UND_ERR_SOCKET → retryable despite a terminal decoy message", () => {
+    const err = Object.assign(new Error("media unavailable: socket error"), {
+      name: "SocketError",
+      code: "UND_ERR_SOCKET",
+    });
+    expect(classifyEnrichError(err).terminal).toBe(false);
+  });
+
+  it("UND_ERR_HEADERS_TIMEOUT → retryable despite a terminal decoy message", () => {
+    const err = Object.assign(new Error("422 unprocessable: headers timeout"), {
+      name: "HeadersTimeoutError",
+      code: "UND_ERR_HEADERS_TIMEOUT",
+    });
+    expect(classifyEnrichError(err).terminal).toBe(false);
+  });
+
+  it("does NOT blanket-match the whole UND_ERR_ namespace — UND_ERR_INVALID_ARG still message-classifies", () => {
+    // UND_ERR_INVALID_ARG is a programmer-error code (we called undici wrong);
+    // retrying the identical call reproduces it every time. Under the OLD
+    // `code.startsWith("UND_ERR_")` blanket match this would have been
+    // force-classified transient regardless of message — the regression this
+    // test guards against.
+    const err = Object.assign(
+      new Error("content_policy violation — invalid argument to request()"),
+      { name: "InvalidArgumentError", code: "UND_ERR_INVALID_ARG" },
+    );
+    const v = classifyEnrichError(err);
+    expect(v.terminal).toBe(true);
+    if (v.terminal) expect(v.reason).toBe("content_policy_violation");
+  });
+});
+
+describe("classifyEnrichError — HTTP 501 is explicitly TERMINAL, never transient (#66 round 2)", () => {
+  it("typed status:501 → TERMINAL despite reading like a generic 5xx", () => {
+    const v = classifyEnrichError(
+      typedError("Provider responded 501: please retry later", { status: 501 }),
+    );
+    expect(v.terminal).toBe(true);
+    if (v.terminal) expect(v.reason).toBe("not_implemented");
+  });
+
+  it("typed statusCode:501 (string form) → TERMINAL", () => {
+    const v = classifyEnrichError(
+      typedError("Not Implemented", { statusCode: "501" }),
+    );
+    expect(v.terminal).toBe(true);
+  });
+
+  it("message-only '501' (no typed status attached) → TERMINAL via the message-level carve-out", () => {
+    const v = classifyEnrichError(new Error("Upstream returned HTTP 501 Not Implemented"));
+    expect(v.terminal).toBe(true);
+    if (v.terminal) expect(v.reason).toBe("not_implemented");
+  });
+
+  it("contrast: typed status:500 (one digit away from 501) stays TRANSIENT", () => {
+    expect(classifyEnrichError(typedError("boom", { status: 500 })).terminal).toBe(false);
+  });
+});
+
+describe("classifyEnrichError — terminal-decoy .cause never flips an authoritative outer verdict (#66 round 2, requirement 5)", () => {
+  it("an error with ITS OWN terminal status (404) is never flipped transient by a 5xx-shaped .cause", () => {
+    // The outer error asserts its OWN status (404) — that assertion is
+    // authoritative. A naive implementation that always walks `.cause`
+    // looking for a transient signal would see the wrapped 500 and
+    // incorrectly return transient, silently un-stranding what should stay
+    // retryable-forever... no — the opposite bug: it would silently make a
+    // genuinely TERMINAL row look transient, retrying forever instead of
+    // dead-lettering. Either direction is wrong; this pins TERMINAL.
+    const err = Object.assign(new Error("media unavailable: post deleted"), {
+      status: 404,
+      cause: { status: 500 },
+    });
+    const v = classifyEnrichError(err);
+    expect(v.terminal).toBe(true);
+    if (v.terminal) expect(v.reason).toBe("media_unavailable");
+  });
+
+  it("an error with its OWN status (429, deliberately non-typed-transient) is never flipped by a 5xx-shaped .cause", () => {
+    const err = Object.assign(new Error("insufficient_quota — exceeded budget"), {
+      status: 429,
+      cause: { status: 503 },
+    });
+    const v = classifyEnrichError(err);
+    expect(v.terminal).toBe(true);
+    if (v.terminal) expect(v.reason).toBe("quota_exhausted");
+  });
+
+  it("an error with its own non-generic .name is never flipped by a transient-shaped .cause", () => {
+    const err = Object.assign(new Error("unsupported media format"), {
+      name: "MediaRejectedError",
+      cause: { code: "ECONNRESET" },
+    });
+    const v = classifyEnrichError(err);
+    expect(v.terminal).toBe(true);
+    if (v.terminal) expect(v.reason).toBe("unsupported_format");
+  });
+
+  it("a chain of PURE wrappers (no own signal at any intermediate level) still reaches a deeply-nested transient cause", () => {
+    const innermost = { code: "ECONNRESET" };
+    const middle = Object.assign(new Error("fetch failed"), { cause: innermost });
+    const outer = Object.assign(new Error("request failed: content_policy decoy"), {
+      cause: middle,
+    });
+    expect(classifyEnrichError(outer).terminal).toBe(false);
   });
 });
