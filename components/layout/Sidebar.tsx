@@ -119,7 +119,9 @@ const brandNavigation = [
   { name: "Team", href: "/brand/team", icon: UserCog },
   { name: "Editors", href: "/brand/team/editors", icon: Film },
   { name: "VAs", href: "/brand/team/va", icon: Flame },
-  { name: "Settings", href: "/brand/settings", icon: Settings },
+  // Unified settings (feature #71): the ONE canonical /settings page composes the
+  // brand facet group for a brand owner. The legacy /brand/settings redirects here.
+  { name: "Settings", href: "/settings", icon: Settings },
 ];
 
 // COMMUNITY orgs are metrics-only: drops "Creator Payments" (no payouts /
@@ -134,7 +136,9 @@ const communityNavigation = [
   { name: "Team", href: "/community/team", icon: UserCog },
   { name: "Editors", href: "/community/team/editors", icon: Film },
   { name: "VAs", href: "/community/team/va", icon: Flame },
-  { name: "Settings", href: "/community/settings", icon: Settings },
+  // Unified settings (feature #71): the ONE canonical /settings page composes the
+  // community facet group for a leader. The legacy /community/settings redirects here.
+  { name: "Settings", href: "/settings", icon: Settings },
 ];
 
 interface PlanData {
@@ -880,7 +884,7 @@ export const SidebarContent = ({ onNavigate, onCollapse }: SidebarContentProps) 
               className="absolute bottom-full left-4 mb-2 z-50 bg-white dark:bg-[#18181b] border border-themed p-2 shadow-xl rounded-lg min-w-[200px] whitespace-nowrap"
             >
               <Link
-                href={isBrand ? "/brand/settings" : "/settings"}
+                href="/settings"
                 onClick={() => setMenuOpen(false)}
                 className="flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm text-themed-muted hover:bg-themed-hover hover:text-themed transition-colors"
               >
