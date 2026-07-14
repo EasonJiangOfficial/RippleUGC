@@ -27,15 +27,19 @@ export interface PayNowPaymentRecord {
   currency: string;
   method: string;
   status: string;
+  // NULL on a detached payment (the creator/campaign was deleted → FK SET NULL).
+  // A deleted creator's identity survives in the deleted*Snapshot fields.
   creator: {
     id: string;
     name: string | null;
     email: string;
-  };
+  } | null;
+  deletedCreatorName: string | null;
+  deletedCreatorEmail: string | null;
   campaign: {
     id: string;
     name: string;
-  };
+  } | null;
 }
 
 interface PayNowModalProps {
@@ -310,7 +314,12 @@ function ModalBody({
   onRemindCreator,
   onRetryLoad,
 }: ModalBodyProps) {
-  const creatorName = payment.creator.name ?? payment.creator.email;
+  const creatorName =
+    payment.creator?.name ??
+    payment.creator?.email ??
+    payment.deletedCreatorName ??
+    payment.deletedCreatorEmail ??
+    "Deleted creator";
   const initial = (creatorName[0] ?? "?").toUpperCase();
 
   return (
@@ -326,7 +335,7 @@ function ModalBody({
               {creatorName}
             </h2>
             <p className="text-xs text-themed-muted truncate">
-              {payment.campaign.name}
+              {payment.campaign?.name ?? "Deleted campaign"}
             </p>
           </div>
         </div>

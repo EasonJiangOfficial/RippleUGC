@@ -36,20 +36,23 @@ ALTER TABLE "Payment" ADD COLUMN "deletedCreatorName" TEXT;
 -- 3. Recreate the blocking FKs with ON DELETE SET NULL (were ON DELETE RESTRICT).
 --    DROP + re-ADD is the only way to change a Postgres FK's ON DELETE action;
 --    the column data is untouched. Constraint names follow Prisma's
---    <table>_<column>_fkey convention (verified against 0_init for Payment).
-ALTER TABLE "Payment" DROP CONSTRAINT "Payment_brandId_fkey";
+--    <table>_<column>_fkey convention; all three were verified to exist verbatim
+--    against the PRODUCTION pg_constraint catalog on 2026-07-13
+--    (Payment_brandId_fkey, Payment_creatorId_fkey, PayCycleEntry_creatorId_fkey).
+--    IF EXISTS keeps the migration idempotent/robust against any name drift.
+ALTER TABLE "Payment" DROP CONSTRAINT IF EXISTS "Payment_brandId_fkey";
 ALTER TABLE "Payment"
   ADD CONSTRAINT "Payment_brandId_fkey"
   FOREIGN KEY ("brandId") REFERENCES "User"("id")
   ON DELETE SET NULL ON UPDATE CASCADE;
 
-ALTER TABLE "Payment" DROP CONSTRAINT "Payment_creatorId_fkey";
+ALTER TABLE "Payment" DROP CONSTRAINT IF EXISTS "Payment_creatorId_fkey";
 ALTER TABLE "Payment"
   ADD CONSTRAINT "Payment_creatorId_fkey"
   FOREIGN KEY ("creatorId") REFERENCES "User"("id")
   ON DELETE SET NULL ON UPDATE CASCADE;
 
-ALTER TABLE "PayCycleEntry" DROP CONSTRAINT "PayCycleEntry_creatorId_fkey";
+ALTER TABLE "PayCycleEntry" DROP CONSTRAINT IF EXISTS "PayCycleEntry_creatorId_fkey";
 ALTER TABLE "PayCycleEntry"
   ADD CONSTRAINT "PayCycleEntry_creatorId_fkey"
   FOREIGN KEY ("creatorId") REFERENCES "User"("id")

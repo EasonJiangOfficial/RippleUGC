@@ -2378,9 +2378,19 @@ model PayCycleEntry {
   // Nullable + ON DELETE SET NULL (fix/delete-preserves-payments): deleting a
   // creator must not 500 on this RESTRICT FK, and must NOT delete the entry —
   // that would corrupt the BRAND's pay-cycle accounting (the row's money
-  // amounts must survive so the cycle total stays intact). On creator delete
-  // the FK detaches (→ null); the creator's identity for a closed cycle is
-  // still preserved in the frozen PayCycleViewSnapshot.entries JSON.
+  // amounts must survive so the cycle total stays intact). On CREATOR delete the
+  // FK detaches (→ null) and the amounts survive.
+  //
+  // Identity recovery after that detach is PARTIAL and honest about its limits:
+  //   • It only exists for a CLOSED cycle that was also snapshotted — the frozen
+  //     PayCycleViewSnapshot.entries JSON ([{creatorId,name,…}]) is the only
+  //     place the deleted creator's name survives. An OPEN or never-snapshotted
+  //     cycle keeps no creator identity for a detached entry.
+  //   • It does NOT survive a BRAND delete: the delete routes hard-delete the
+  //     brand's pay cycles, which CASCADE their PayCycleViewSnapshot rows away —
+  //     so the entry (and any snapshot) is gone entirely, not detached.
+  // The Payment row (with its deleted*Email/Name snapshots) is the durable audit
+  // record; PayCycleEntry identity is best-effort only.
   creatorId  String?
   videoCount Int      @default(0)
   totalViews Int      @default(0)

@@ -13,6 +13,8 @@
  *
  * `deleteUserPreservingFinancials` deletes a user cleanly, in ONE transaction,
  * without destroying any Payment:
+ *   0. AUTHORITATIVE in-flight-money guard, run INSIDE the transaction (shares
+ *      its snapshot with the destructive steps — see the money-safety note).
  *   1. Snapshot the deleted party's identity (email + name) onto the Payment
  *      rows it anchors — BEFORE its FK is nulled — so a detached Payment stays
  *      meaningful for accounting/audit.
@@ -27,13 +29,56 @@
  *      (creatorId → null, money amounts preserved so the brand's cycle total
  *      stays intact). Everything else the user owns cascades per the schema.
  *
- * Money-safety: like app/api/admin/brands, deletion is REFUSED while money is
- * in flight (a PROCESSING payout, or brand funds being collected / held), since
- * step 2 would cascade away the audit trail of money still moving. The caller
- * maps InFlightPayoutError → 409.
+ * Money-safety: deletion is REFUSED (InFlightPayoutError → 409) while money is
+ * moving, because both step 2 (pay-cycle hard-delete) and step 3 (user delete)
+ * CASCADE PayoutTransfer / PayCycleFunding rows away. The guard covers the user
+ * in BOTH roles:
+ *   • as the BRAND that owns the cycle — its transfers cascade on the step-2
+ *     pay-cycle hard-delete; and
+ *   • as the PAYEE / creator — PayoutTransfer.user is ON DELETE Cascade, so the
+ *     step-3 user.delete destroys the creator's own in-flight transfers. Without
+ *     this arm a creator with a PROCESSING payout could be deleted mid-transfer,
+ *     erasing the record of money in motion to them.
+ *
+ * Residual race (honest): the in-transaction guard runs under Prisma's default
+ * READ COMMITTED isolation, so a payout row COMMITTED by a concurrent worker
+ * AFTER our count statement but BEFORE our cascade-delete would not be seen and
+ * could still be cascaded away. Moving the check inside the transaction narrows
+ * that window from "route pre-check → whole transaction" to "in-tx count → in-tx
+ * delete" (sub-millisecond). Fully closing it would require Serializable
+ * isolation, which we avoid here so a data-heavy account delete can't fail with
+ * serialization retries; the window is accepted, not ignored.
  */
 import { prisma } from "@/lib/prisma";
 import { Prisma } from "@prisma/client";
+
+/**
+ * PayoutTransfer states that represent money IN MOTION to a creator. PENDING (a
+ * transfer row created and queued, funding already collected) and PROCESSING (a
+ * Stripe transfer in flight) both mean a payout is committed and moving, so
+ * cascading the row away would erase the record. INELIGIBLE (never paid),
+ * TRANSFERRED / FAILED / REVERSED (terminal) are NOT blocked.
+ */
+const IN_FLIGHT_TRANSFER_STATUSES: Prisma.PayoutTransferStatus[] = [
+  "PENDING",
+  "PROCESSING",
+];
+
+/**
+ * PayCycleFunding states where the brand's money is committed and not yet
+ * terminal: PAYMENT_PROCESSING (collection in flight), PAYMENT_SUCCEEDED (funds
+ * collected, held by the worker through ACH settlement before disbursing —
+ * connect-payouts-worker holds funding here), FUNDS_AVAILABLE (held, not yet
+ * disbursed), and DISPUTED (an active chargeback — its audit trail must not be
+ * cascaded away). PENDING (not yet collected), FAILED / REFUNDED (terminal) are
+ * NOT blocked.
+ */
+const IN_FLIGHT_FUNDING_STATUSES: Prisma.PayCycleFundingStatus[] = [
+  "PAYMENT_PROCESSING",
+  "PAYMENT_SUCCEEDED",
+  "FUNDS_AVAILABLE",
+  "DISPUTED",
+];
 
 /**
  * Thrown when the user no longer exists (e.g. a concurrent double-delete raced
@@ -48,16 +93,16 @@ export class UserNotFoundError extends Error {
 }
 
 /**
- * Thrown when the user is a brand with money still moving (a PROCESSING creator
- * payout, or brand funds being collected / held). Deleting would cascade away
- * the in-flight audit trail, so the caller must settle/cancel first. Callers map
- * this to 409.
+ * Thrown when the user still has money in flight — as the brand that owns a
+ * funding/transfer, OR as the creator being paid by one. Deleting would cascade
+ * away the in-flight audit trail, so the caller must settle/cancel first. Callers
+ * map this to 409.
  */
 export class InFlightPayoutError extends Error {
   constructor(userId: string) {
     super(
-      `User ${userId} has in-flight payouts — money is still moving to creators ` +
-        `or being collected/held. Settle or cancel those pay cycles first.`,
+      `User ${userId} has in-flight payouts — money is still moving to/for this ` +
+        `account or being collected/held. Settle or cancel those pay cycles first.`,
     );
     this.name = "InFlightPayoutError";
   }
@@ -73,31 +118,53 @@ export interface DeleteUserResult {
 }
 
 /**
- * Refuse deletion while the brand has money in flight — the pay-cycle hard-delete
- * would erase the audit trail of a payout still moving. Mirrors the guard in
- * app/api/admin/brands. Counts are scoped strictly to this user as the BRAND;
- * a creator-only user matches zero and always passes.
- *
- * Exported so a route can run it BEFORE its own pre-delete side effects (e.g.
- * cancelling a Stripe subscription), guaranteeing the delete is refused before
- * anything irreversible happens. {@link deleteUserPreservingFinancials} also
- * runs it internally (defense-in-depth), so calling it here is optional.
+ * Count in-flight money for this user in BOTH roles and throw InFlightPayoutError
+ * if any exists. Works against either the base client (route pre-check) or a
+ * transaction client (authoritative in-tx check) — pass whichever.
  */
-export async function assertUserDeletable(userId: string): Promise<void> {
-  const [inflightTransfers, inflightFunding] = await Promise.all([
-    prisma.payoutTransfer.count({
-      where: { payCycle: { brandId: userId }, transferStatus: "PROCESSING" },
+async function assertNoInFlightPayouts(
+  client: Prisma.TransactionClient,
+  userId: string,
+): Promise<void> {
+  const [brandCycleTransfers, payeeTransfers, funding] = await Promise.all([
+    // The user as the BRAND owner of the cycle — these transfers cascade when we
+    // hard-delete the brand's pay cycles (step 2).
+    client.payoutTransfer.count({
+      where: {
+        payCycle: { brandId: userId },
+        transferStatus: { in: IN_FLIGHT_TRANSFER_STATUSES },
+      },
     }),
-    prisma.payCycleFunding.count({
+    // The user as the PAYEE / creator — PayoutTransfer.user is ON DELETE Cascade,
+    // so user.delete (step 3) destroys these. This arm makes the "refused while
+    // money is in flight" guarantee TRUE for creators, not just brands.
+    client.payoutTransfer.count({
+      where: {
+        userId,
+        transferStatus: { in: IN_FLIGHT_TRANSFER_STATUSES },
+      },
+    }),
+    // The user as the BRAND whose funding is committed/held/disputed.
+    client.payCycleFunding.count({
       where: {
         brandId: userId,
-        status: { in: ["PAYMENT_PROCESSING", "FUNDS_AVAILABLE"] },
+        status: { in: IN_FLIGHT_FUNDING_STATUSES },
       },
     }),
   ]);
-  if (inflightTransfers > 0 || inflightFunding > 0) {
+  if (brandCycleTransfers > 0 || payeeTransfers > 0 || funding > 0) {
     throw new InFlightPayoutError(userId);
   }
+}
+
+/**
+ * Route-level PRE-CHECK: refuse deletion before the caller runs any irreversible
+ * side effect (e.g. cancelling a Stripe subscription), so a refusal never leaves
+ * a half-torn-down account. This is a fast-fail convenience; the AUTHORITATIVE
+ * check runs inside {@link deleteUserPreservingFinancials}'s transaction.
+ */
+export async function assertUserDeletable(userId: string): Promise<void> {
+  await assertNoInFlightPayouts(prisma, userId);
 }
 
 /**
@@ -110,47 +177,57 @@ export async function assertUserDeletable(userId: string): Promise<void> {
 export async function deleteUserPreservingFinancials(
   userId: string,
 ): Promise<DeleteUserResult> {
-  // Money-safety guard runs before we mutate anything (mirrors admin/brands).
-  await assertUserDeletable(userId);
-
   try {
-    return await prisma.$transaction(async (tx) => {
-      const user = await tx.user.findUnique({
-        where: { id: userId },
-        select: { id: true, email: true, name: true, brandName: true },
-      });
-      if (!user) throw new UserNotFoundError(userId);
+    return await prisma.$transaction(
+      async (tx) => {
+        // 0. AUTHORITATIVE in-flight guard — inside the transaction so the count
+        //    and the destructive cascade below are near-atomic (see the
+        //    residual-race note in the module docstring).
+        await assertNoInFlightPayouts(tx, userId);
 
-      // 1. Snapshot identity onto the payments this user anchors, BEFORE the FK
-      //    is SET NULL by the user delete below. A brand's display identity is
-      //    its brandName (falling back to the personal name); a creator's is its
-      //    name. Both sides carry the same email (it is the same account).
-      const brandName = user.brandName ?? user.name ?? null;
-      const asBrand = await tx.payment.updateMany({
-        where: { brandId: userId },
-        data: { deletedBrandEmail: user.email, deletedBrandName: brandName },
-      });
-      const asCreator = await tx.payment.updateMany({
-        where: { creatorId: userId },
-        data: { deletedCreatorEmail: user.email, deletedCreatorName: user.name },
-      });
+        const user = await tx.user.findUnique({
+          where: { id: userId },
+          select: { id: true, email: true, name: true, brandName: true },
+        });
+        if (!user) throw new UserNotFoundError(userId);
 
-      // 2. Hard-delete the user's OWN pay cycles (brand-owned container). Cascades
-      //    entries / funding / payout-transfers / view-snapshots and SET NULLs
-      //    payCycleId on surviving payments. A creator-only user owns none.
-      const cycles = await tx.payCycle.deleteMany({ where: { brandId: userId } });
+        // 1. Snapshot identity onto the payments this user anchors, BEFORE the FK
+        //    is SET NULL by the user delete below. A brand's display identity is
+        //    its brandName (falling back to the personal name); a creator's is
+        //    its name. Both sides carry the same email (it is the same account).
+        const brandName = user.brandName ?? user.name ?? null;
+        const asBrand = await tx.payment.updateMany({
+          where: { brandId: userId },
+          data: { deletedBrandEmail: user.email, deletedBrandName: brandName },
+        });
+        const asCreator = await tx.payment.updateMany({
+          where: { creatorId: userId },
+          data: { deletedCreatorEmail: user.email, deletedCreatorName: user.name },
+        });
 
-      // 3. Delete the account. Surviving Payment.brandId / .creatorId and this
-      //    user's PayCycleEntry.creatorId (in other brands' cycles) detach via
-      //    ON DELETE SET NULL; everything else cascades.
-      await tx.user.delete({ where: { id: userId } });
+        // 2. Hard-delete the user's OWN pay cycles (brand-owned container).
+        //    Cascades entries / funding / payout-transfers / view-snapshots and
+        //    SET NULLs payCycleId on surviving payments. A creator-only user owns
+        //    none.
+        const cycles = await tx.payCycle.deleteMany({ where: { brandId: userId } });
 
-      return {
-        paymentsDetachedAsBrand: asBrand.count,
-        paymentsDetachedAsCreator: asCreator.count,
-        payCyclesDeleted: cycles.count,
-      };
-    });
+        // 3. Delete the account. Surviving Payment.brandId / .creatorId and this
+        //    user's PayCycleEntry.creatorId (in other brands' cycles) detach via
+        //    ON DELETE SET NULL; everything else cascades.
+        await tx.user.delete({ where: { id: userId } });
+
+        return {
+          paymentsDetachedAsBrand: asBrand.count,
+          paymentsDetachedAsCreator: asCreator.count,
+          payCyclesDeleted: cycles.count,
+        };
+      },
+      // A financially- and content-heavy account (posts/videos/campaign cascades)
+      // can take well over Prisma's 5s default interactive-transaction timeout;
+      // exceeding it throws P2028 and rolls back — the exact 500 this task
+      // removes. Give the whole delete room, and allow queueing for a connection.
+      { timeout: 60_000, maxWait: 10_000 },
+    );
   } catch (err) {
     // Concurrent double-delete: the row vanished between findUnique and delete.
     if (

@@ -9,7 +9,9 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { requireBrandOwner } from "@/lib/brand-auth";
 import { guardAdminImpersonation } from "@/lib/admin/impersonation";
+import { cancelStripeSubscription } from "@/lib/plan";
 import {
+  assertUserDeletable,
   deleteUserPreservingFinancials,
   InFlightPayoutError,
   UserNotFoundError,
@@ -45,6 +47,22 @@ export async function DELETE(req: NextRequest) {
       { status: 400 },
     );
   }
+
+  // Refuse (409) BEFORE cancelling Stripe if money is still in flight, so a
+  // refusal has no side effects.
+  try {
+    await assertUserDeletable(brand.brandId);
+  } catch (err) {
+    if (err instanceof InFlightPayoutError) {
+      return NextResponse.json({ error: err.message }, { status: 409 });
+    }
+    throw err;
+  }
+
+  // Cancel any active Stripe subscription before deleting (mirrors the other
+  // delete routes) so a removed brand never keeps getting billed. This diff
+  // makes financially-active brand self-delete REACHABLE, so this gap now bites.
+  await cancelStripeSubscription(brand.brandId);
 
   // Delete the org while PRESERVING its Payment (financial-audit) rows. A plain
   // user.delete() 500s on the RESTRICT FKs for any brand that recorded a payment
