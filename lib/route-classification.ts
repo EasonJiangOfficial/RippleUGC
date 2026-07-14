@@ -103,6 +103,16 @@ export function classifyRoute(pathname: string): RouteClassification {
   // /retry-result (NOT /posts/*, which is a guarded creator prefix) precisely
   // so it can be public. See app/retry-result/page.tsx + the retry-link route.
   const isRetryResult = pathname === "/retry-result";
+  // The dual-account signup bridge's post-login "enable your creator account"
+  // step (feature #60). It must render public + shell-less for two reasons:
+  //   1. Shell-less so an authenticated brand/community owner sees the clean
+  //      bridge card, not their org sidebar.
+  //   2. Treated as public so AppLayout's authenticated onboarding bounce
+  //      (fetch /api/user/profile → push /onboarding) never yanks a
+  //      not-yet-onboarded owner OFF this step. An unauthenticated visitor is
+  //      redirected to /login BY THE PAGE ITSELF (with a callbackUrl back here),
+  //      so skipping AppLayout's bare-/login redirect loses nothing.
+  const isEnableCreatorBridge = pathname === "/enable-creator";
   // The /fable design showcase (parallel landing rebuild by Claude Fable 5)
   // and its /fable/guide making-of page: public marketing surfaces, always
   // shell-less (they carry their own nav + footer).
@@ -128,7 +138,8 @@ export function classifyRoute(pathname: string): RouteClassification {
     isPortfolioRelay ||
     isMarketplace ||
     isRetryResult ||
-    isFableShowcase;
+    isFableShowcase ||
+    isEnableCreatorBridge;
 
   return {
     isPublicPage,

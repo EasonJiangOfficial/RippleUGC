@@ -82,7 +82,24 @@ export default function LoginPage() {
     const role = session?.user?.role;
 
     if (role === "BRAND") {
+      // The creator login never leaves a BRAND session active.
       await signOut({ redirect: false });
+      // Dual-account bridge (#60): a brand/community owner who came from the
+      // creator-signup bridge arrives here with a valid internal callbackUrl
+      // (e.g. /enable-creator). Forward it to the brand login so the post-auth
+      // destination survives this bounce — the ONLY way the bridge can land a
+      // brand owner on the enable step without an unauthenticated observer ever
+      // being told which login applied (anti-enumeration). Open-redirect guarded
+      // exactly like the callbackUrl validation above (must be same-origin path,
+      // never protocol-relative). No callbackUrl ⇒ the unchanged error message.
+      const fwd =
+        rawCallback.startsWith("/") && !rawCallback.startsWith("//")
+          ? rawCallback
+          : null;
+      if (fwd) {
+        router.push(`/login/brand?callbackUrl=${encodeURIComponent(fwd)}`);
+        return;
+      }
       setError(
         "This is the creator login. Sign in at /login/brand with your brand account."
       );
