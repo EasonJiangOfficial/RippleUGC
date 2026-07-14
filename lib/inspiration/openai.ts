@@ -58,7 +58,14 @@ export async function embedText(text: string): Promise<number[] | null> {
 
   if (!res.ok) {
     const detail = await res.text().catch(() => "");
-    throw new Error(`OpenAI embeddings ${res.status}: ${detail.slice(0, 300)}`);
+    // Attach the real HTTP status STRUCTURALLY (not just baked into the
+    // message string) so lib/inspiration/enrich-error-classifier.ts's typed
+    // guard can classify transient-vs-terminal from the object shape instead
+    // of message-text pattern matching (#66 anti-strand hardening).
+    throw Object.assign(
+      new Error(`OpenAI embeddings ${res.status}: ${detail.slice(0, 300)}`),
+      { status: res.status },
+    );
   }
 
   const json = (await res.json()) as {

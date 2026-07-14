@@ -135,10 +135,17 @@ export async function requestGroqTranscription(
 
   if (!groqResponse.ok) {
     const errText = await groqResponse.text().catch(() => "");
-    throw new Error(
-      `Transcription service error (${groqResponse.status})${
-        errText ? `: ${errText}` : ""
-      }`,
+    // Attach the real HTTP status STRUCTURALLY (not just baked into the
+    // message string) so lib/inspiration/enrich-error-classifier.ts's typed
+    // guard can classify transient-vs-terminal from the object shape instead
+    // of message-text pattern matching (#66 anti-strand hardening).
+    throw Object.assign(
+      new Error(
+        `Transcription service error (${groqResponse.status})${
+          errText ? `: ${errText}` : ""
+        }`,
+      ),
+      { status: groqResponse.status },
     );
   }
 
