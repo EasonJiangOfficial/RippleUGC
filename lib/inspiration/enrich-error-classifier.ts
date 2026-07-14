@@ -26,13 +26,25 @@
  *
  *  1. The typed guard only fires if the THROW SITE actually attaches a typed
  *     shape. The original provider modules (`lib/groq-transcription.ts`,
- *     `lib/inspiration/openai.ts`, `lib/scrape/looter2.ts`) bake the HTTP
+ *     `lib/inspiration/openai.ts`, `lib/scrape/looter2.ts`) baked the HTTP
  *     status into the message STRING only (`Transcription service error
- *     (500)`, `OpenAI embeddings 500: …`) and never set `.status` — so the
- *     typed guard never fired against real production throws, only against
- *     hand-built test doubles. Those three throw sites now attach `.status`
- *     structurally (see each file) so the primary path is typed, not
- *     message-matched.
+ *     (500)`, `OpenAI embeddings 500: …`) and never set `.status`. Those three
+ *     throw sites now attach `.status`/`.code` structurally. HONEST SCOPE
+ *     NOTE: as of this writing, none of those three throws actually reaches
+ *     THIS classifier in production — `recoverAwareTranscribe` (transcribe)
+ *     and the inline `embedText` calls inside `lib/inspiration/enrich.ts`
+ *     (persistScalars/persistEmbedding's siblings) all catch-and-warn
+ *     internally rather than propagating (see `enrich.ts` lines ~212-220 and
+ *     ~319-326, and `transcript-recovery.ts`'s documented "never throws"
+ *     contract). The ONLY throws that currently reach this classifier's sole
+ *     caller (`worker/popular-creator-enrich.ts`'s catch block) are the
+ *     Prisma writes in `persistScalars`/`persistEmbedding` themselves — which
+ *     is exactly why fix #2 below (Prisma codes) is the one change proven
+ *     exercised by the real call graph today. The provider-typed-error work
+ *     is deliberate DEFENSE IN DEPTH: it makes these throw sites ready to be
+ *     classified correctly the moment any future caller lets them propagate
+ *     (or a different classifier reuses this same typed-guard shape), rather
+ *     than a claim that it changes today's live firing behavior.
  *  2. Prisma connection/pool/timeout codes (P1001/P1002/P1008/P1017/P2024)
  *     are now recognized — previously ANY Prisma error fell through to
  *     message-pattern matching (Prisma's messages don't contain "5xx" or
@@ -168,6 +180,12 @@ const UNDICI_TRANSIENT_CODES = new Set<string>([
  *   - P1008 Operations timed out
  *   - P1017 Server has closed the connection
  *   - P2024 Timed out fetching a new connection from the pool
+ *
+ * Checked against BOTH `.code` (`PrismaClientKnownRequestError`, the shape a
+ * query throws after a connection already exists) and `.errorCode`
+ * (`PrismaClientInitializationError`, the shape a CONNECT-time failure throws
+ * — e.g. P1001/P1002/P1017 on the very first query against a cold/broken
+ * connection) — see the two separate checks in {@link typedVerdict}.
  */
 const PRISMA_TRANSIENT_CODES = new Set<string>([
   "P1001",
@@ -251,6 +269,7 @@ function typedVerdict(err: unknown, depth = 0): TypedVerdict {
   const e = err as {
     name?: unknown;
     code?: unknown;
+    errorCode?: unknown;
     status?: unknown;
     statusCode?: unknown;
     cause?: unknown;
@@ -270,6 +289,21 @@ function typedVerdict(err: unknown, depth = 0): TypedVerdict {
       UNDICI_TRANSIENT_CODES.has(e.code) ||
       PRISMA_TRANSIENT_CODES.has(e.code)
     ) {
+      return "transient";
+    }
+  }
+
+  // `PrismaClientInitializationError` (thrown when the FIRST query on a
+  // cold/broken connection fails — a genuine P1001/P1002/P1017 CONNECT-time
+  // failure) carries its P-code on `.errorCode`, NOT `.code`
+  // (`class PrismaClientInitializationError extends Error { errorCode?:
+  // string; ... }` — distinct from `PrismaClientKnownRequestError`, whose code
+  // lives on `.code`). Without this, a connect-time transient error misses the
+  // Prisma allowlist above entirely and falls through to message-pattern
+  // matching.
+  if (typeof e.errorCode === "string") {
+    hasOwnSignal = true;
+    if (PRISMA_TRANSIENT_CODES.has(e.errorCode)) {
       return "transient";
     }
   }

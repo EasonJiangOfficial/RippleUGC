@@ -323,6 +323,42 @@ describe("classifyEnrichError — Prisma connection/pool codes are typed-transie
     });
     expect(classifyEnrichError(wrapper).terminal).toBe(false);
   });
+
+  it("PrismaClientInitializationError (CONNECT-time P1001) → retryable despite a terminal decoy message — code lives on .errorCode, NOT .code", () => {
+    // Distinct shape from PrismaClientKnownRequestError: thrown when the
+    // FIRST query on a cold/broken connection fails. Its P-code is exposed as
+    // `.errorCode`, not `.code` — a classifier that only reads `.code` misses
+    // every connect-time transient failure entirely.
+    const err = new Prisma.PrismaClientInitializationError(
+      "content_policy violation while connecting — can't reach database server at `db`:`5432`",
+      "6.19.3",
+      "P1001",
+    );
+    expect(err.name).toBe("PrismaClientInitializationError");
+    expect((err as { code?: unknown }).code).toBeUndefined();
+    expect(err.errorCode).toBe("P1001");
+    expect(classifyEnrichError(err).terminal).toBe(false);
+  });
+
+  it("PrismaClientInitializationError (CONNECT-time P1017) → retryable despite a terminal decoy message", () => {
+    const err = new Prisma.PrismaClientInitializationError(
+      "422 unprocessable — server has closed the connection",
+      "6.19.3",
+      "P1017",
+    );
+    expect(classifyEnrichError(err).terminal).toBe(false);
+  });
+
+  it("PrismaClientInitializationError with an unrecognized errorCode still message-classifies (not a blanket errorCode allowlist)", () => {
+    const err = new Prisma.PrismaClientInitializationError(
+      "unsupported media format — schema engine could not be started",
+      "6.19.3",
+      "P1010", // access denied for user — a real auth/config error, not transient
+    );
+    const v = classifyEnrichError(err);
+    expect(v.terminal).toBe(true);
+    if (v.terminal) expect(v.reason).toBe("unsupported_format");
+  });
 });
 
 describe("classifyEnrichError — undici transport codes are an explicit allowlist, not a blanket prefix (#66 round 2)", () => {

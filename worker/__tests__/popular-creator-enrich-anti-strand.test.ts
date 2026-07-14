@@ -63,13 +63,20 @@ describe("worker/popular-creator-enrich.ts catch block — consumes classifyEnri
     vi.clearAllMocks();
   });
 
-  it("a transient Prisma connection error (P1001) from persistScalars/persistEmbedding does NOT strand the row", async () => {
+  it("a transient Prisma connection error (P1001) from persistScalars/persistEmbedding does NOT strand the row — even with a terminal-decoy message", async () => {
     // The row's own prisma write is what throws in production (persistScalars
     // is a plain prisma.publicCreatorVideo.update; persistEmbedding is a raw
     // $executeRaw) — a P1001 (can't reach database server) is the realistic
     // shape of that failure, not an HTTP provider error.
+    //
+    // The message deliberately carries a TERMINAL-pattern decoy
+    // ("content_policy") so this test can only pass because the P1001 TYPE
+    // short-circuits before message matching — a message-classification
+    // fallback (e.g. if PRISMA_TRANSIENT_CODES were ever emptied) would flip
+    // this to a terminal write instead of silently staying green by
+    // coincidence of the conservative default.
     const dbErr = new Prisma.PrismaClientKnownRequestError(
-      "Can't reach database server at `db`:`5432`",
+      "content_policy violation while writing — can't reach database server at `db`:`5432`",
       { code: "P1001", clientVersion: "6.19.3" },
     );
 
