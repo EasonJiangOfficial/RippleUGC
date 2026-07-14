@@ -20,12 +20,22 @@ vi.mock("@/lib/brand-auth", () => ({
 
 const mockPrisma = vi.hoisted(() => ({
   campaignMessaging: { findFirst: vi.fn(), update: vi.fn() },
+  user: { findUnique: vi.fn() },
 }));
 vi.mock("@/lib/prisma", () => ({ prisma: mockPrisma }));
 
 import { GET, PUT } from "@/app/api/brand/messaging/[platform]/feedback-channel/route";
 
 const BRAND = "brand-1";
+
+/** Owning brand user fixtures for the setup MAX+ gate (EFFECTIVE_PLAN_SELECT). */
+const PLAN_USER = {
+  MAX: { plan: "MAX", trialEndsAt: null, stripeSubscriptionId: "sub_max", trialDecisionMade: true },
+  ULTRA: { plan: "ULTRA", trialEndsAt: null, stripeSubscriptionId: null, trialDecisionMade: true },
+  ADMIN: { plan: "ADMIN", trialEndsAt: null, stripeSubscriptionId: null, trialDecisionMade: true },
+  FREE: { plan: "FREE", trialEndsAt: null, stripeSubscriptionId: null, trialDecisionMade: true },
+  PRO: { plan: "PRO", trialEndsAt: null, stripeSubscriptionId: "sub_pro", trialDecisionMade: true },
+} as const;
 
 function ctx(platform = "discord") {
   return { params: Promise.resolve({ platform }) };
@@ -52,6 +62,9 @@ beforeEach(() => {
     feedbackChannelName: null,
   });
   mockPrisma.campaignMessaging.update.mockResolvedValue({});
+  // Default owning brand user is MAX so the existing "set channel" paths pass
+  // the plan gate; the plan-gate suite overrides this per-case.
+  mockPrisma.user.findUnique.mockResolvedValue({ ...PLAN_USER.MAX });
 });
 
 describe("feedback-channel · authz", () => {
@@ -169,5 +182,88 @@ describe("feedback-channel · PUT", () => {
     const res = await PUT(putReq({ channelId: "chan-9" }), ctx());
     expect(res.status).toBe(404);
     expect(mockPrisma.campaignMessaging.update).not.toHaveBeenCalled();
+  });
+});
+
+describe("feedback-channel · plan gate (setup is MAX+)", () => {
+  it("resolves the OWNING brand user's plan (brandId), not a session plan", async () => {
+    await PUT(putReq({ channelId: "chan-9" }), ctx());
+    expect(mockPrisma.user.findUnique).toHaveBeenCalledWith({
+      where: { id: BRAND },
+      select: expect.objectContaining({ plan: true, trialEndsAt: true }),
+    });
+  });
+
+  it("FREE brand ENABLING a channel → 403, row NOT written", async () => {
+    mockPrisma.user.findUnique.mockResolvedValue({ ...PLAN_USER.FREE });
+    const res = await PUT(putReq({ channelId: "chan-9" }), ctx());
+    expect(res.status).toBe(403);
+    expect(await res.json()).toEqual({
+      error: "Auto-feedback via Discord & Slack is a Max feature. Upgrade to access it.",
+    });
+    expect(mockPrisma.campaignMessaging.update).not.toHaveBeenCalled();
+  });
+
+  it("PRO brand ENABLING a channel → 403, row NOT written (Max+, not self-serve Pro)", async () => {
+    mockPrisma.user.findUnique.mockResolvedValue({ ...PLAN_USER.PRO });
+    const res = await PUT(putReq({ channelId: "chan-9", channelName: "x" }), ctx());
+    expect(res.status).toBe(403);
+    expect(mockPrisma.campaignMessaging.update).not.toHaveBeenCalled();
+  });
+
+  it("a missing brand user (no row) → 403, fail closed", async () => {
+    mockPrisma.user.findUnique.mockResolvedValue(null);
+    const res = await PUT(putReq({ channelId: "chan-9" }), ctx());
+    expect(res.status).toBe(403);
+    expect(mockPrisma.campaignMessaging.update).not.toHaveBeenCalled();
+  });
+
+  it("the gate runs BEFORE the connection lookup — FREE brand on an unconnected platform still 403s (no 404 leak)", async () => {
+    mockPrisma.user.findUnique.mockResolvedValue({ ...PLAN_USER.FREE });
+    mockPrisma.campaignMessaging.findFirst.mockResolvedValue(null);
+    const res = await PUT(putReq({ channelId: "chan-9" }), ctx());
+    expect(res.status).toBe(403);
+    expect(mockPrisma.campaignMessaging.findFirst).not.toHaveBeenCalled();
+  });
+
+  it("MAX brand ENABLING a channel → 200, row written", async () => {
+    mockPrisma.user.findUnique.mockResolvedValue({ ...PLAN_USER.MAX });
+    const res = await PUT(putReq({ channelId: "chan-9", channelName: "cf" }), ctx());
+    expect(res.status).toBe(200);
+    expect(mockPrisma.campaignMessaging.update).toHaveBeenCalledWith({
+      where: { id: "cm-1" },
+      data: { feedbackChannelId: "chan-9", feedbackChannelName: "cf" },
+    });
+  });
+
+  it("ULTRA brand ENABLING a channel → 200", async () => {
+    mockPrisma.user.findUnique.mockResolvedValue({ ...PLAN_USER.ULTRA });
+    const res = await PUT(putReq({ channelId: "chan-9" }), ctx());
+    expect(res.status).toBe(200);
+    expect(mockPrisma.campaignMessaging.update).toHaveBeenCalledTimes(1);
+  });
+
+  it("ADMIN brand ENABLING a channel → 200", async () => {
+    mockPrisma.user.findUnique.mockResolvedValue({ ...PLAN_USER.ADMIN });
+    const res = await PUT(putReq({ channelId: "chan-9" }), ctx());
+    expect(res.status).toBe(200);
+    expect(mockPrisma.campaignMessaging.update).toHaveBeenCalledTimes(1);
+  });
+
+  it("any plan may UNSET (channelId: null) — the gate never blocks a removal; FREE brand succeeds", async () => {
+    mockPrisma.user.findUnique.mockResolvedValue({ ...PLAN_USER.FREE });
+    mockPrisma.campaignMessaging.findFirst.mockResolvedValue({
+      id: "cm-1",
+      feedbackChannelId: "was-set",
+      feedbackChannelName: "old",
+    });
+    const res = await PUT(putReq({ channelId: null }), ctx());
+    expect(res.status).toBe(200);
+    // The removal is not plan-gated — the brand user is never even fetched.
+    expect(mockPrisma.user.findUnique).not.toHaveBeenCalled();
+    expect(mockPrisma.campaignMessaging.update).toHaveBeenCalledWith({
+      where: { id: "cm-1" },
+      data: { feedbackChannelId: null, feedbackChannelName: null },
+    });
   });
 });

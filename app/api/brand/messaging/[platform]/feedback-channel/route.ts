@@ -20,12 +20,44 @@ import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { requireBrandSession } from "@/lib/brand-auth";
 import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
+import {
+  effectivePlan,
+  isMaxTierPlan,
+  EFFECTIVE_PLAN_SELECT,
+  type EffectivePlanUser,
+} from "@/lib/plan";
 
 type Platform = "DISCORD" | "SLACK";
 
 function parsePlatform(raw: string): Platform | null {
   const upper = raw.toUpperCase();
   return upper === "DISCORD" || upper === "SLACK" ? (upper as Platform) : null;
+}
+
+/**
+ * MAX+ gate for ENABLING the shared feedback channel. Auto-feedback via
+ * Discord/Slack is marketed as a MAX/ULTRA capability (lib/plan-features.ts),
+ * so a below-MAX brand must not be able to turn it on. `requireBrandSession`
+ * yields the OWNING brand user's id (brandId) — never a session plan — so the
+ * plan is resolved from that user, not the (possibly team-member) caller. The
+ * brand user is the master campaign's owner (userId == brandId). Returns a 403
+ * response when blocked, or null when the brand may proceed.
+ */
+async function requireMaxBrand(brandId: string): Promise<NextResponse | null> {
+  const brandUser = await prisma.user.findUnique({
+    where: { id: brandId },
+    select: EFFECTIVE_PLAN_SELECT,
+  });
+  if (!brandUser || !isMaxTierPlan(effectivePlan(brandUser as EffectivePlanUser))) {
+    return NextResponse.json(
+      {
+        error:
+          "Auto-feedback via Discord & Slack is a Max feature. Upgrade to access it.",
+      },
+      { status: 403 },
+    );
+  }
+  return null;
 }
 
 /** Resolve the brand's connection for a platform (id + current value). */
@@ -104,6 +136,16 @@ async function putHandler(
     channelId !== null && typeof body.channelName === "string"
       ? body.channelName
       : null;
+
+  // Plan gate: ENABLING the shared feedback channel is a marketed MAX+ feature.
+  // Turning it OFF (channelId === null) stays ungated so a downgraded brand can
+  // always remove a channel it can no longer use. The gate runs BEFORE the
+  // connection lookup so a below-MAX brand can't probe whether a platform is
+  // connected via a 404-vs-403 distinction.
+  if (channelId !== null) {
+    const denied = await requireMaxBrand(brandId);
+    if (denied) return denied;
+  }
 
   const connection = await resolveConnection(brandId, platform);
   if (!connection) {
