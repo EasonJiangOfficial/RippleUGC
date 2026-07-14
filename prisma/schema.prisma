@@ -1722,8 +1722,14 @@ enum PaymentStatus {
 
 model Payment {
   id               String        @id @default(cuid())
-  brandId          String
-  creatorId        String
+  // Nullable + ON DELETE SET NULL (fix/delete-preserves-payments): a Payment is
+  // an accounting/audit record and must SURVIVE deletion of the brand or creator
+  // it references. Deleting a financially-active user/brand used to 500 on this
+  // RESTRICT FK (Prisma P2003). On user delete the FK now detaches (→ null) and
+  // the deleted party's identity is preserved in the deleted*Email/Name snapshots
+  // below. Always set at creation time — only nulled when that user is deleted.
+  brandId          String?
+  creatorId        String?
   // Nullable so deleting a campaign preserves payout history (audit codex
   // review): a Payment is a financial record and must outlive its campaign.
   // Always set at creation time — only nulled when the campaign is deleted.
@@ -1743,10 +1749,19 @@ model Payment {
   // Free-form brand note for manually recorded (out-of-band) payments, e.g.
   // "Paid via Venmo for the June bonus". Display-only — never used in pay math.
   note             String?       @db.Text
+  // Denormalized identity snapshots of the brand / creator, captured at the
+  // moment that party is deleted (lib/user-delete.ts) right before its FK is
+  // SET NULL. They keep a detached Payment meaningful for accounting/audit:
+  // once brandId/creatorId is null, these preserve WHO the deleted party was.
+  // Null while the corresponding FK is still attached (identity is live there).
+  deletedBrandEmail   String?
+  deletedBrandName    String?
+  deletedCreatorEmail String?
+  deletedCreatorName  String?
   createdAt        DateTime      @default(now())
 
-  brand       User                @relation("BrandPayments", fields: [brandId], references: [id])
-  creator     User                @relation("CreatorPayments", fields: [creatorId], references: [id])
+  brand       User?               @relation("BrandPayments", fields: [brandId], references: [id], onDelete: SetNull)
+  creator     User?               @relation("CreatorPayments", fields: [creatorId], references: [id], onDelete: SetNull)
   campaign    Campaign?           @relation(fields: [campaignId], references: [id], onDelete: SetNull)
   payCycle    PayCycle?           @relation(fields: [payCycleId], references: [id], onDelete: SetNull)
   transaction PaymentTransaction?
@@ -2360,7 +2375,13 @@ model PayCycleViewSnapshot {
 model PayCycleEntry {
   id         String   @id @default(cuid())
   payCycleId String
-  creatorId  String
+  // Nullable + ON DELETE SET NULL (fix/delete-preserves-payments): deleting a
+  // creator must not 500 on this RESTRICT FK, and must NOT delete the entry —
+  // that would corrupt the BRAND's pay-cycle accounting (the row's money
+  // amounts must survive so the cycle total stays intact). On creator delete
+  // the FK detaches (→ null); the creator's identity for a closed cycle is
+  // still preserved in the frozen PayCycleViewSnapshot.entries JSON.
+  creatorId  String?
   videoCount Int      @default(0)
   totalViews Int      @default(0)
   // Money columns — Decimal(12,2), never Float (audit P1-8).
@@ -2373,7 +2394,7 @@ model PayCycleEntry {
   createdAt  DateTime @default(now())
 
   payCycle PayCycle @relation(fields: [payCycleId], references: [id], onDelete: Cascade)
-  creator  User     @relation("CreatorPayCycleEntries", fields: [creatorId], references: [id])
+  creator  User?    @relation("CreatorPayCycleEntries", fields: [creatorId], references: [id], onDelete: SetNull)
 
   @@unique([payCycleId, creatorId])
   @@index([creatorId])

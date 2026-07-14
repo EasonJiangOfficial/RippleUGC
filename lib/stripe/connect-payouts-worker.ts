@@ -183,6 +183,12 @@ async function computeFundingPlan(
   if (!payCycle) throw new Error("Pay cycle not found");
 
   const positiveEntries = payCycle.entries
+    // A detached entry (creator deleted → creatorId SET NULL) has no account to
+    // fund — drop it before building the funding plan.
+    .filter(
+      (entry): entry is typeof entry & { creatorId: string } =>
+        entry.creatorId !== null,
+    )
     .map((entry) => ({
       creatorId: entry.creatorId,
       grossAmountCents: decimalToCents(entry.totalPay),

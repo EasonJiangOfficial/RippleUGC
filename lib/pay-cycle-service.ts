@@ -588,6 +588,10 @@ export async function closePayCycle(
       for (const entry of entries) {
         // entry.totalPay is a Prisma.Decimal — use Decimal comparison, not `<=`.
         if (entry.totalPay.lte(0)) continue;
+        // A detached entry (creator deleted → creatorId SET NULL) has no creator
+        // to materialise a Payment for — skip it; its money already survives as
+        // the frozen cycle total.
+        if (!entry.creatorId) continue;
 
         const existing = existingByCreator.get(entry.creatorId);
         if (existing) {
