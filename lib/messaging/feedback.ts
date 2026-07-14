@@ -24,6 +24,12 @@ import { prisma } from "@/lib/prisma";
 import { decrypt } from "@/lib/encrypt";
 import { getPublicUrl } from "@/lib/storage";
 import { isBrandSponsoredCampaign } from "@/lib/posts/warmup-gate";
+import {
+  effectivePlan,
+  isMaxTierPlan,
+  EFFECTIVE_PLAN_SELECT,
+  type EffectivePlanUser,
+} from "@/lib/plan";
 import * as discord from "./discord";
 import * as slack from "./slack";
 import { resolveMessagingSourceCampaignId } from "./source-campaign";
@@ -76,6 +82,12 @@ export async function postSharedRejectionFeedback(
       post.campaignId;
     const integrations = await prisma.campaignMessaging.findMany({
       where: { campaignId: sourceId, feedbackChannelId: { not: null } },
+      // The owning brand user (master campaign: userId == brandId) rides along
+      // so the send-time MAX+ gate below can resolve the plan without an N+1
+      // lookup. `include` keeps every scalar the loop already reads.
+      include: {
+        campaign: { select: { user: { select: EFFECTIVE_PLAN_SELECT } } },
+      },
     });
     if (integrations.length === 0) return;
 
@@ -99,6 +111,21 @@ export async function postSharedRejectionFeedback(
 
     for (const integration of integrations) {
       if (!integration.feedbackChannelId) continue;
+      // Defense-in-depth plan gate (the setup route also gates enabling, but the
+      // webhook + VA reject paths are SESSIONLESS and a brand can downgrade
+      // AFTER setup): auto-feedback via Discord/Slack is a marketed MAX+ feature,
+      // so skip — never mutate the stored channel — when the owning brand is
+      // below MAX. Fail closed: an unresolved owner also skips.
+      const brandUser = integration.campaign?.user;
+      const plan = brandUser
+        ? effectivePlan(brandUser as EffectivePlanUser)
+        : null;
+      if (!plan || !isMaxTierPlan(plan)) {
+        console.warn(
+          `[messaging/feedback] skipping shared feedback for post ${postId} via ${integration.platform}: owning brand of campaign ${integration.campaignId} is below MAX (plan=${plan ?? "unresolved"})`,
+        );
+        continue;
+      }
       try {
         if (integration.platform === "DISCORD" && integration.botAccessToken) {
           await discord.sendFeedbackMessage(
