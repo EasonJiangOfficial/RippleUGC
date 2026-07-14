@@ -71,6 +71,10 @@ import {
   type VaWorkingHours,
 } from "@/lib/drive/va-working-hours";
 import {
+  evaluateDriveWatchPlan,
+  driveWatchPlanSkipMessage,
+} from "@/lib/drive/plan-gate";
+import {
   signalRawFootageArrived,
   restampFootageReadyForCreator,
   filterNewRawFiles,
@@ -3242,7 +3246,19 @@ const driveWatchWorker = roles.has("scrape") ? new Worker(
         // fails closed and a brand-managed-approval campaign would wrongly
         // auto-publish instead of holding.
         campaign: { include: { brand: { select: { orgType: true } } } },
-        user: { select: { id: true, email: true, plan: true } },
+        // #78 owner-plan re-check: load the EFFECTIVE_PLAN_SELECT fields (not
+        // just the raw `plan` string) so processDriveWatchFolder can resolve the
+        // owner's EFFECTIVE plan every tick and fail closed on a lapsed trial.
+        user: {
+          select: {
+            id: true,
+            email: true,
+            plan: true,
+            trialEndsAt: true,
+            stripeSubscriptionId: true,
+            trialDecisionMade: true,
+          },
+        },
       },
     });
 
@@ -3398,7 +3414,16 @@ type DriveWatchFolderWithRelations = Awaited<
     // Loaded for the Auto Feedback gate (postNeedsApproval).
     brand: { orgType: string } | null;
   };
-  user: { id: string; email: string | null; plan: string };
+  user: {
+    id: string;
+    email: string | null;
+    plan: string;
+    // #78: effective-plan inputs (see EFFECTIVE_PLAN_SELECT in lib/plan.ts) so
+    // the poller can re-resolve the owner's effective plan each tick.
+    trialEndsAt: Date | null;
+    stripeSubscriptionId: string | null;
+    trialDecisionMade: boolean;
+  };
 };
 
 interface VaDriveScheduleContext {
@@ -3645,6 +3670,23 @@ async function processDriveWatchFolder(
   folder: DriveWatchFolderWithRelations
 ): Promise<void> {
   const label = `[drive-watch] [${driveWatchFolderLabel(folder)}]`;
+
+  // #78 (drive-watch survives plan lapse): re-check the OWNER'S EFFECTIVE plan
+  // every tick. Creation gates the plan once (requireProUser in the route), but
+  // nothing re-checked it here — so a folder provisioned during a trial kept
+  // auto-importing FOREVER after the trial (or paid plan) lapsed to FREE. Fail
+  // CLOSED: skip this tick and LOG a structured reason so ops can see why
+  // imports stopped. The watch row is left completely intact (no delete, no
+  // column mutation), so a re-upgrade resumes imports on the next tick with no
+  // reprovisioning. Placed FIRST so a lapsed owner never reaches Drive I/O.
+  // ULTRA/ADMIN pass through effectivePlan as-is, so the Ultra path is
+  // unaffected (and demoteUltraDriveFolders still handles its raw-footage case).
+  const planDecision = evaluateDriveWatchPlan(folder.user);
+  if (!planDecision.allowed) {
+    console.warn(`${label} ${driveWatchPlanSkipMessage(folder, planDecision)}`);
+    return;
+  }
+
   const isUltra = isUltraCreator(folder.user.plan);
   const importFolderId = resolveDriveImportFolderId(folder, isUltra);
 
