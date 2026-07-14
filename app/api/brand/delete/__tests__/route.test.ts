@@ -32,6 +32,12 @@ vi.mock("@/lib/admin/impersonation", () => ({
   validateAdminImpersonationClaimForSession: vi.fn(async () => null),
 }));
 
+// ─── Stripe cancellation mock ────────────────────────────────────────────────
+const cancelStripeSubscriptionMock = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/plan", () => ({
+  cancelStripeSubscription: (...a: unknown[]) => cancelStripeSubscriptionMock(...a),
+}));
+
 // ─── user-delete helper mock (hoisted stand-in error classes so the route's
 //     `instanceof` checks resolve against the SAME constructors) ───────────────
 const { InFlightPayoutError, UserNotFoundError } = vi.hoisted(() => ({
@@ -48,8 +54,10 @@ const { InFlightPayoutError, UserNotFoundError } = vi.hoisted(() => ({
     }
   },
 }));
+const mockAssertDeletable = vi.hoisted(() => vi.fn());
 const mockDeleteUser = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/user-delete", () => ({
+  assertUserDeletable: (...a: unknown[]) => mockAssertDeletable(...a),
   deleteUserPreservingFinancials: (...a: unknown[]) => mockDeleteUser(...a),
   InFlightPayoutError,
   UserNotFoundError,
@@ -69,6 +77,8 @@ beforeEach(() => {
   vi.clearAllMocks();
   mocks.guard.mockResolvedValue(null);
   mocks.prisma.brandTeamMember.findMany.mockResolvedValue([]);
+  mockAssertDeletable.mockResolvedValue(undefined);
+  cancelStripeSubscriptionMock.mockResolvedValue(undefined);
   mockDeleteUser.mockResolvedValue({
     paymentsDetachedAsBrand: 0,
     paymentsDetachedAsCreator: 0,
@@ -88,9 +98,32 @@ describe("DELETE /api/brand/delete", () => {
     // Preserves financials — never a raw user.delete().
     expect(mockDeleteUser).toHaveBeenCalledWith("brand-1");
     expect(mocks.prisma.user.delete).not.toHaveBeenCalled();
+    // Wires the same order as the other 3 delete routes: guard pre-check →
+    // Stripe cancel → payment-preserving delete.
+    expect(mockAssertDeletable).toHaveBeenCalledWith("brand-1");
+    expect(cancelStripeSubscriptionMock).toHaveBeenCalledWith("brand-1");
+    const guardAt = mockAssertDeletable.mock.invocationCallOrder[0];
+    const stripeAt = cancelStripeSubscriptionMock.mock.invocationCallOrder[0];
+    const helperAt = mockDeleteUser.mock.invocationCallOrder[0];
+    expect(guardAt).toBeLessThan(stripeAt);
+    expect(stripeAt).toBeLessThan(helperAt);
   });
 
-  it("returns 409 (nothing deleted) when money is still in flight", async () => {
+  it("refuses (409) at the pre-check when money is in flight — Stripe NOT cancelled, nothing deleted", async () => {
+    mocks.getServerSession.mockResolvedValue({
+      user: { id: "brand-1", role: "BRAND" },
+    });
+    mockAssertDeletable.mockRejectedValue(new InFlightPayoutError("in flight"));
+
+    const res = await DELETE(delReq({ confirm: "DELETE" }));
+    expect(res.status).toBe(409);
+    expect(String((await res.json()).error)).toMatch(/in flight|in-flight/i);
+    // A refusal must have NO side effects: no Stripe cancel, no delete.
+    expect(cancelStripeSubscriptionMock).not.toHaveBeenCalled();
+    expect(mockDeleteUser).not.toHaveBeenCalled();
+  });
+
+  it("returns 409 (nothing deleted) when the helper surfaces InFlightPayoutError", async () => {
     mocks.getServerSession.mockResolvedValue({
       user: { id: "brand-1", role: "BRAND" },
     });

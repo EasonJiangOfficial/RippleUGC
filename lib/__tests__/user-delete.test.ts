@@ -4,17 +4,21 @@
  * This is the money-safety core of fix/delete-preserves-payments: deleting a
  * financially-active user/brand must SUCCEED without hard-deleting any Payment
  * (accounting/audit) row. The helper must, in ONE transaction:
+ *   - run the AUTHORITATIVE in-flight-money guard FIRST, inside the tx (step 0),
  *   - snapshot the deleted party's identity onto the payments it anchors BEFORE
  *     the FK is nulled (so a detached Payment stays meaningful),
  *   - hard-delete only the user's OWN pay cycles (brand-owned container),
  *   - delete the account, letting ON DELETE SET NULL detach surviving payments,
  * and NEVER call payment.delete/deleteMany. It must refuse (InFlightPayoutError)
- * while money is moving, and be idempotent under a concurrent double-delete.
+ * while money is moving — as the BRAND that owns a cycle/funding OR as the
+ * CREATOR (payee) whose PayoutTransfer would cascade on user.delete — and be
+ * idempotent under a concurrent double-delete.
  *
  * prisma is MOCKED, so these prove the helper's LOGIC (which operations it runs,
- * in what order, scoped to which ids, and its error mapping). They do NOT prove
- * the Postgres ON DELETE SET NULL / cascade behaviour — that lives in the
- * migration (20260714000000_delete_preserves_payments) and is only exercised
+ * in what order, scoped to which ids, which statuses it treats as in-flight, and
+ * its error mapping). They do NOT prove the Postgres ON DELETE SET NULL / cascade
+ * behaviour, nor that a real concurrent worker commit is caught — that lives in
+ * the migration (20260714000000_delete_preserves_payments) and is only exercised
  * against a real database. See the CONCERNS in the delivery report.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
@@ -26,9 +30,22 @@ import {
   UserNotFoundError,
 } from "@/lib/user-delete";
 
+// The authoritative in-flight statuses the guard MUST use. Pinned here so a
+// silent narrowing of the source arrays (e.g. dropping PAYMENT_SUCCEEDED or the
+// creator-payee arm) fails a test instead of shipping.
+const EXPECTED_TRANSFER_STATUSES = ["PENDING", "PROCESSING"];
+const EXPECTED_FUNDING_STATUSES = [
+  "PAYMENT_PROCESSING",
+  "PAYMENT_SUCCEEDED",
+  "FUNDS_AVAILABLE",
+  "DISPUTED",
+];
+
 // ─── Prisma mock ──────────────────────────────────────────────────────────────
-// Top-level: the two money-safety counts + $transaction. Inside the tx callback
-// we hand back a client whose spies we can assert on (order, args, scoping).
+// The guard now runs INSIDE the transaction against the tx client, so both the
+// top-level client (used by the standalone assertUserDeletable pre-check) and the
+// tx client route their count() calls to the SAME hoisted spies. The tx callback
+// hands back a client whose spies we assert on (order, args, scoping, statuses).
 const h = vi.hoisted(() => ({
   payoutTransferCount: vi.fn(),
   payCycleFundingCount: vi.fn(),
@@ -53,6 +70,9 @@ const OTHER_ID = "user-2"; // cross-tenant guard: must never be touched
 
 function txClient() {
   return {
+    // The in-tx guard counts against these — same spies as the top-level client.
+    payoutTransfer: { count: (...a: unknown[]) => h.payoutTransferCount(...a) },
+    payCycleFunding: { count: (...a: unknown[]) => h.payCycleFundingCount(...a) },
     user: {
       findUnique: (...a: unknown[]) => h.txUserFindUnique(...a),
       delete: (...a: unknown[]) => h.txUserDelete(...a),
@@ -63,6 +83,18 @@ function txClient() {
     },
     payCycle: { deleteMany: (...a: unknown[]) => h.txPayCycleDeleteMany(...a) },
   };
+}
+
+/**
+ * The two PayoutTransfer count() arms are distinguished by their `where`:
+ *   • brand-cycle arm → where.payCycle.brandId
+ *   • payee/creator arm → where.userId (no payCycle)
+ */
+function isPayeeArm(args: { where: Record<string, unknown> }): boolean {
+  return "userId" in args.where && !("payCycle" in args.where);
+}
+function isBrandCycleArm(args: { where: Record<string, unknown> }): boolean {
+  return "payCycle" in args.where;
 }
 
 beforeEach(() => {
@@ -129,18 +161,32 @@ describe("deleteUserPreservingFinancials — happy path", () => {
     expect(h.txUserDelete).toHaveBeenCalledWith({ where: { id: USER_ID } });
     expect(h.txPaymentDeleteMany).not.toHaveBeenCalled();
   });
+
+  it("runs the whole delete in ONE interactive transaction with an extended timeout", async () => {
+    await deleteUserPreservingFinancials(USER_ID);
+    expect(h.transaction).toHaveBeenCalledTimes(1);
+    // Explicit timeout/maxWait — a content-heavy delete must not hit Prisma's 5s
+    // default and roll back with P2028 (the exact 500 this task removes).
+    expect(h.transaction).toHaveBeenCalledWith(expect.any(Function), {
+      timeout: 60_000,
+      maxWait: 10_000,
+    });
+  });
 });
 
-// ─── Ordering (snapshot BEFORE cycle-delete BEFORE user-delete) ────────────────
+// ─── Ordering (guard → snapshot → cycle-delete → user-delete) ──────────────────
 describe("deleteUserPreservingFinancials — ordering", () => {
-  it("snapshots both sides, THEN deletes pay cycles, THEN deletes the user", async () => {
+  it("guards FIRST, then snapshots both sides, THEN deletes pay cycles, THEN deletes the user", async () => {
     await deleteUserPreservingFinancials(USER_ID);
 
+    // The guard count runs before any mutation (it is step 0 inside the tx).
+    const firstGuardAt = h.payoutTransferCount.mock.invocationCallOrder[0];
     const brandSnapAt = h.txPaymentUpdateMany.mock.invocationCallOrder[0];
     const creatorSnapAt = h.txPaymentUpdateMany.mock.invocationCallOrder[1];
     const cycleAt = h.txPayCycleDeleteMany.mock.invocationCallOrder[0];
     const userAt = h.txUserDelete.mock.invocationCallOrder[0];
 
+    expect(firstGuardAt).toBeLessThan(brandSnapAt);
     // Both snapshots must precede the cycle delete, which must precede the user
     // delete — otherwise the FK would be nulled before the identity is captured.
     expect(brandSnapAt).toBeLessThan(cycleAt);
@@ -148,9 +194,17 @@ describe("deleteUserPreservingFinancials — ordering", () => {
     expect(cycleAt).toBeLessThan(userAt);
   });
 
-  it("runs entirely inside a single transaction", async () => {
+  it("runs the authoritative guard INSIDE the transaction (not as a pre-check)", async () => {
+    // Prove the guard fires from within the tx callback: make the tx a no-op that
+    // never invokes its callback → the guard's count() must NOT run.
+    h.transaction.mockImplementation(async () => ({
+      paymentsDetachedAsBrand: 0,
+      paymentsDetachedAsCreator: 0,
+      payCyclesDeleted: 0,
+    }));
     await deleteUserPreservingFinancials(USER_ID);
-    expect(h.transaction).toHaveBeenCalledTimes(1);
+    expect(h.payoutTransferCount).not.toHaveBeenCalled();
+    expect(h.payCycleFundingCount).not.toHaveBeenCalled();
   });
 });
 
@@ -213,43 +267,91 @@ describe("deleteUserPreservingFinancials — cross-tenant scoping", () => {
   });
 });
 
-// ─── In-flight payout guard (money-safety refusal) ─────────────────────────────
+// ─── In-flight guard: the exact statuses / scoping it queries ──────────────────
+describe("deleteUserPreservingFinancials — guard query shape (in-tx)", () => {
+  it("queries BOTH transfer arms (brand-cycle + creator-payee) with the in-flight statuses", async () => {
+    await deleteUserPreservingFinancials(USER_ID);
+
+    const calls = h.payoutTransferCount.mock.calls.map(
+      (c) => c[0] as { where: Record<string, unknown> },
+    );
+    const brandArm = calls.find(isBrandCycleArm);
+    const payeeArm = calls.find(isPayeeArm);
+
+    // Brand-cycle arm: transfers on cycles this brand OWNS (cascade on step 2).
+    expect(brandArm).toEqual({
+      where: {
+        payCycle: { brandId: USER_ID },
+        transferStatus: { in: EXPECTED_TRANSFER_STATUSES },
+      },
+    });
+    // Creator-payee arm: transfers TO this user (PayoutTransfer.user ON DELETE
+    // Cascade → cascade on step 3 user.delete). Removing this arm is smoke (a).
+    expect(payeeArm).toEqual({
+      where: {
+        userId: USER_ID,
+        transferStatus: { in: EXPECTED_TRANSFER_STATUSES },
+      },
+    });
+  });
+
+  it("queries brand funding with PAYMENT_SUCCEEDED + DISPUTED in the in-flight set", async () => {
+    await deleteUserPreservingFinancials(USER_ID);
+    // Removing PAYMENT_SUCCEEDED (or DISPUTED) from the source array is smoke (b).
+    expect(h.payCycleFundingCount).toHaveBeenCalledWith({
+      where: {
+        brandId: USER_ID,
+        status: { in: EXPECTED_FUNDING_STATUSES },
+      },
+    });
+  });
+});
+
+// ─── In-flight payout guard: behavioural refusal (money-safety) ────────────────
 describe("deleteUserPreservingFinancials — in-flight payout guard", () => {
-  it("refuses (InFlightPayoutError) on a PROCESSING payout transfer and mutates NOTHING", async () => {
-    h.payoutTransferCount.mockResolvedValue(1);
+  it("refuses (InFlightPayoutError) on a brand-cycle PROCESSING transfer and mutates NOTHING", async () => {
+    h.payoutTransferCount.mockImplementation(async (args: {
+      where: Record<string, unknown>;
+    }) => (isBrandCycleArm(args) ? 1 : 0));
 
     await expect(deleteUserPreservingFinancials(USER_ID)).rejects.toBeInstanceOf(
       InFlightPayoutError,
     );
 
-    // No transaction, no snapshot, no cycle delete, no user delete.
-    expect(h.transaction).not.toHaveBeenCalled();
+    // Guard throws at step 0 inside the tx: the tx opened, but NOTHING mutated.
+    expect(h.transaction).toHaveBeenCalledTimes(1);
     expect(h.txPaymentUpdateMany).not.toHaveBeenCalled();
     expect(h.txPayCycleDeleteMany).not.toHaveBeenCalled();
     expect(h.txUserDelete).not.toHaveBeenCalled();
-    // Guard queried the RIGHT thing: this user's cycles, PROCESSING transfers.
-    expect(h.payoutTransferCount).toHaveBeenCalledWith({
-      where: { payCycle: { brandId: USER_ID }, transferStatus: "PROCESSING" },
-    });
+    expect(h.txPaymentDeleteMany).not.toHaveBeenCalled();
   });
 
-  it("refuses when brand funding is PAYMENT_PROCESSING / FUNDS_AVAILABLE and mutates NOTHING", async () => {
+  it("refuses on a CREATOR-PAYEE in-flight transfer (userId arm only) and mutates NOTHING", async () => {
+    // ONLY the payee arm is in-flight; brand-cycle + funding are clean. If the
+    // source drops the payee arm, the guard misses this and the delete proceeds.
+    h.payoutTransferCount.mockImplementation(async (args: {
+      where: Record<string, unknown>;
+    }) => (isPayeeArm(args) ? 1 : 0));
+
+    await expect(deleteUserPreservingFinancials(USER_ID)).rejects.toBeInstanceOf(
+      InFlightPayoutError,
+    );
+    expect(h.txUserDelete).not.toHaveBeenCalled();
+    expect(h.txPayCycleDeleteMany).not.toHaveBeenCalled();
+    expect(h.txPaymentUpdateMany).not.toHaveBeenCalled();
+  });
+
+  it("refuses when brand funding is in flight and mutates NOTHING", async () => {
     h.payCycleFundingCount.mockResolvedValue(1);
 
     await expect(deleteUserPreservingFinancials(USER_ID)).rejects.toBeInstanceOf(
       InFlightPayoutError,
     );
-    expect(h.transaction).not.toHaveBeenCalled();
     expect(h.txUserDelete).not.toHaveBeenCalled();
-    expect(h.payCycleFundingCount).toHaveBeenCalledWith({
-      where: {
-        brandId: USER_ID,
-        status: { in: ["PAYMENT_PROCESSING", "FUNDS_AVAILABLE"] },
-      },
-    });
+    expect(h.txPaymentUpdateMany).not.toHaveBeenCalled();
   });
 
-  it("proceeds when both in-flight counts are zero", async () => {
+  it("proceeds when all three in-flight counts are zero", async () => {
     await deleteUserPreservingFinancials(USER_ID);
     expect(h.txUserDelete).toHaveBeenCalledWith({ where: { id: USER_ID } });
   });
@@ -263,7 +365,7 @@ describe("deleteUserPreservingFinancials — idempotency & concurrency", () => {
     await expect(deleteUserPreservingFinancials(USER_ID)).rejects.toBeInstanceOf(
       UserNotFoundError,
     );
-    // Guard ran, but nothing was mutated once we saw the user was gone.
+    // Guard + existence check ran, but nothing was mutated once we saw it was gone.
     expect(h.txPaymentUpdateMany).not.toHaveBeenCalled();
     expect(h.txPayCycleDeleteMany).not.toHaveBeenCalled();
     expect(h.txUserDelete).not.toHaveBeenCalled();
@@ -293,19 +395,40 @@ describe("deleteUserPreservingFinancials — idempotency & concurrency", () => {
   });
 });
 
-// ─── assertUserDeletable (standalone guard) ────────────────────────────────────
+// ─── assertUserDeletable (standalone route pre-check, top-level client) ────────
 describe("assertUserDeletable", () => {
   it("resolves when nothing is in flight", async () => {
     await expect(assertUserDeletable(USER_ID)).resolves.toBeUndefined();
   });
 
-  it("throws InFlightPayoutError when a payout transfer is PROCESSING", async () => {
-    h.payoutTransferCount.mockResolvedValue(2);
+  it("throws InFlightPayoutError when a brand-cycle payout transfer is in flight", async () => {
+    h.payoutTransferCount.mockImplementation(async (args: {
+      where: Record<string, unknown>;
+    }) => (isBrandCycleArm(args) ? 2 : 0));
+    await expect(assertUserDeletable(USER_ID)).rejects.toBeInstanceOf(InFlightPayoutError);
+  });
+
+  it("throws InFlightPayoutError when a creator-payee transfer is in flight", async () => {
+    h.payoutTransferCount.mockImplementation(async (args: {
+      where: Record<string, unknown>;
+    }) => (isPayeeArm(args) ? 2 : 0));
     await expect(assertUserDeletable(USER_ID)).rejects.toBeInstanceOf(InFlightPayoutError);
   });
 
   it("throws InFlightPayoutError when brand funding is in flight", async () => {
     h.payCycleFundingCount.mockResolvedValue(3);
     await expect(assertUserDeletable(USER_ID)).rejects.toBeInstanceOf(InFlightPayoutError);
+  });
+
+  it("queries the same two transfer arms + funding statuses as the in-tx guard", async () => {
+    await assertUserDeletable(USER_ID);
+    const calls = h.payoutTransferCount.mock.calls.map(
+      (c) => c[0] as { where: Record<string, unknown> },
+    );
+    expect(calls.some(isBrandCycleArm)).toBe(true);
+    expect(calls.some(isPayeeArm)).toBe(true);
+    expect(h.payCycleFundingCount).toHaveBeenCalledWith({
+      where: { brandId: USER_ID, status: { in: EXPECTED_FUNDING_STATUSES } },
+    });
   });
 });
