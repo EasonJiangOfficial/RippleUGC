@@ -279,3 +279,60 @@ export function computeCombinedCpmPay(
     minViews: schedule.minViews ?? null,
   });
 }
+
+/**
+ * Attribute a COMBINED-mode CPM TOTAL back across the videos that fed the
+ * cumulative walk, so per-video DISPLAY rows sum EXACTLY to the total. Each
+ * video gets a share of `total` proportional to its best-platform view count;
+ * the sub-cent remainder is distributed by LARGEST fractional remainder (ties →
+ * larger views, then lower index) so the returned parts sum to `total` to the
+ * exact CENT — never ±1¢ drift.
+ *
+ * `views` are the eligible (non-excluded, non-override) best-platform view
+ * counts, in a STABLE order the caller maps back to its rows. Returns one
+ * whole-cent Decimal per input, same length/order. A 0-view video gets $0; an
+ * empty input, a non-positive total, or all-zero views returns all-$0.
+ *
+ * Pure — no per-video CPM recompute; the marginal/flat math already produced
+ * `total` (see {@link computeCombinedCpmPay}). This is DISPLAY attribution only:
+ * the money PAID is the single `total`.
+ */
+export function distributeCombinedCpm(
+  views: number[],
+  total: Prisma.Decimal,
+): Prisma.Decimal[] {
+  const n = views.length;
+  if (n === 0) return [];
+  const zero = () => new Prisma.Decimal(0);
+
+  // Work in whole cents: `total` is already a whole-cent amount (2dp).
+  const totalCents = Math.round(total.toNumber() * 100);
+  const sumViews = views.reduce((a, v) => a + (v > 0 ? v : 0), 0);
+  if (totalCents <= 0 || sumViews <= 0) return views.map(zero);
+
+  const totalCentsD = new Prisma.Decimal(totalCents);
+  const sumD = new Prisma.Decimal(sumViews);
+  // Exact per-video cents (Decimal division avoids float overflow when
+  // views × totalCents exceeds Number.MAX_SAFE_INTEGER).
+  const exact = views.map((v) =>
+    v > 0 ? totalCentsD.times(v).div(sumD) : zero(),
+  );
+  const floors = exact.map((x) => x.floor());
+  const used = floors.reduce((a, x) => a + x.toNumber(), 0);
+  let remainder = totalCents - used; // integer in [0, n)
+
+  // Largest fractional remainder first; deterministic tie-break.
+  const order = exact
+    .map((x, i) => ({
+      i,
+      frac: x.minus(x.floor()).toNumber(),
+      views: views[i],
+    }))
+    .sort((a, b) => b.frac - a.frac || b.views - a.views || a.i - b.i);
+
+  const cents = floors.map((x) => x.toNumber());
+  for (let k = 0; k < order.length && remainder > 0; k++, remainder--) {
+    cents[order[k].i] += 1;
+  }
+  return cents.map((c) => new Prisma.Decimal(c).div(100));
+}

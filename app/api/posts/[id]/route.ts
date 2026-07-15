@@ -23,7 +23,12 @@ import {
 import { publishPostEvent } from "@/lib/redis-pubsub";
 import { createSignedDownloadUrl, deleteStorageObject, getPublicUrl } from "@/lib/storage";
 import { toNum, toNumOrNull, roundCents } from "@/lib/money";
-import { computeCpmPay, sanitizeCpmTiers, type CpmTier } from "@/lib/pay-cpm";
+import {
+  computeCpmPay,
+  isCombinedTierMode,
+  sanitizeCpmTiers,
+  type CpmTier,
+} from "@/lib/pay-cpm";
 import {
   computeAggregatePay,
   cpmPayForRate,
@@ -497,18 +502,29 @@ export function alignRevenueWithAggregate<Row extends CampaignPayRow>(
       ? thisInput.bestViews / sharedViews
       : 1 / Math.max(1, sharers.length);
 
+  // CPM tier-evaluation mode: under a COMBINED mode the CPM lane is priced on
+  // the creator's CUMULATIVE views (agg.cpmPay), so this post's CPM DISPLAY is
+  // its view-proportional SHARE of that total — never its own per-video CPM
+  // (which would not sum to the combined total across posts). PER_VIDEO keeps
+  // today's behavior: own per-video CPM. (Standalone per-post attribution can
+  // drift ±1¢ across posts; the persisted breakdown in lib/video-earnings.ts
+  // re-attributes with an exact largest-remainder split.)
+  const cpmForRow = isCombinedTierMode(agg.tierEvaluationMode)
+    ? agg.cpmPay.times(share)
+    : ownCpm;
+
   // cpmMode REPLACE composition (canonical: max(bonusLane, cpmSum)):
-  //   - CPM lane wins → every video's display IS its own CPM (per-video CPM
-  //     sums exactly to the canonical cpmSum; base/bonus are subsumed).
+  //   - CPM lane wins → every video's display IS its CPM share (the shares sum
+  //     to the canonical cpmSum; base/bonus are subsumed).
   //   - bonus lane wins → the CPM lane contributes nothing; the base/bonus
   //     attribution below runs with a zero CPM line.
-  // cpmMode ADD keeps today's behavior: own CPM rides on top.
+  // cpmMode ADD keeps today's behavior: CPM rides on top.
   const bonusLane =
     agg.bonusMode === "REPLACE"
       ? Prisma.Decimal.max(agg.basePaySum, agg.bonusPay)
       : agg.basePaySum.plus(agg.bonusPay);
   if (agg.cpmMode === "REPLACE" && agg.cpmPay.gt(bonusLane)) {
-    const cpmTotal = Math.max(0, roundCents(toNum(ownCpm)));
+    const cpmTotal = Math.max(0, roundCents(toNum(cpmForRow)));
     return {
       base: 0,
       bonus: 0,
@@ -518,7 +534,7 @@ export function alignRevenueWithAggregate<Row extends CampaignPayRow>(
     };
   }
   const cpmContrib =
-    agg.cpmMode === "REPLACE" ? new Prisma.Decimal(0) : ownCpm;
+    agg.cpmMode === "REPLACE" ? new Prisma.Decimal(0) : cpmForRow;
 
   const replaceDominated =
     agg.bonusMode === "REPLACE" && agg.bonusPay.gt(agg.basePaySum);

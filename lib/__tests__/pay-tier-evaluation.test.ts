@@ -121,6 +121,29 @@ describe("computeCombinedCpmPay (lib/pay-cpm.ts helper)", () => {
     expect(cents(computeCombinedCpmPay(700_000, floored, "COMBINED_FLAT"))).toBe(4800);
   });
 
+  it("COMBINED_FLAT DROPS the cap once a tier is crossed (retroactive repricing spans all views)", () => {
+    // Cap 400k, tier at 500k. The FLAT crossing check compares RAW cumulative
+    // views (700k) to the threshold (500k) — cap does not gate the crossing.
+    // Crossed → ALL 700k reprice at $8/1k = $5,600, cap dropped (NOT
+    // 400k-capped $3,200, and NOT the marginal BRACKETED $4,100).
+    const capped: CpmSchedule = { ...SCHEDULE, capViews: 400_000 };
+    expect(cents(computeCombinedCpmPay(700_000, capped, "COMBINED_FLAT"))).toBe(5600);
+    // Sanity: BRACKETED on the SAME capped schedule keeps the cap on the BASE
+    // segment only — the cap does NOT gate the tier segments. Base [0,400k]×$5
+    // = $2,000; the cap→tier dead zone (400k–500k) pays nothing; the tier
+    // segment 500k–700k still engages ×$8 = $1,600 → $3,600 (≠ FLAT's $5,600).
+    expect(cents(computeCombinedCpmPay(700_000, capped, "COMBINED_BRACKETED"))).toBe(3600);
+  });
+
+  it("COMBINED_FLAT APPLIES the cap when NO tier is crossed (cap shortens the base segment)", () => {
+    // Cap 250k, 300k cumulative views, tier at 500k NOT crossed → identical to
+    // the plain marginal/cap calc: only the first 250k pay ($5/1k) = $1,250,
+    // NOT the uncapped 300k×$5 = $1,500.
+    const capped: CpmSchedule = { ...SCHEDULE, capViews: 250_000 };
+    expect(cents(computeCombinedCpmPay(300_000, capped, "COMBINED_FLAT"))).toBe(1250);
+    expect(cents(computeCombinedCpmPay(300_000, capped, "COMBINED_BRACKETED"))).toBe(1250);
+  });
+
   it("isCombinedTierMode narrows only the two combined modes", () => {
     expect(isCombinedTierMode("PER_VIDEO")).toBe(false);
     expect(isCombinedTierMode(null)).toBe(false);
