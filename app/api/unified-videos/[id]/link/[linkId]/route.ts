@@ -11,6 +11,15 @@ import {
   BRAND_LOCKED_OVERRIDE_MESSAGE,
 } from "@/lib/override-source";
 
+/**
+ * Thrown inside the dissolve transaction when the UNDER-LOCK re-check finds a
+ * brand-locked member (money-safety, F3a): the pre-read guard alone is beatable
+ * — a brand override can commit group-wide AFTER the pre-read and BEFORE the
+ * dissolve, and unlinking would then split the brand amount into duplicate
+ * standalone rows and double-pay. Surfaced as the same 403.
+ */
+class BrandLockedError extends Error {}
+
 export async function DELETE(
   _req: NextRequest,
   { params }: { params: Promise<{ id: string; linkId: string }> }
@@ -73,7 +82,29 @@ export async function DELETE(
   // remaining and neither would dissolve — leaving an invalid 1-post group.
   // Counting post-delete inside the transaction makes the last delete the
   // one that dissolves, regardless of interleaving.
-  const groupRemoved = await prisma.$transaction(async (tx) => {
+  let groupRemoved: boolean;
+  try {
+    groupRemoved = await prisma.$transaction(async (tx) => {
+    // F3a TOCTOU (money-safety): re-check the brand lock UNDER the SAME
+    // UnifiedVideo row lock the brand-override write (updateGroupUnderLock)
+    // takes before it propagates the amount group-wide. The pre-read above is a
+    // fast path only; a brand override that commits between it and this tx is
+    // seen here and blocks the dissolve — otherwise the unlink would strand a
+    // copy of the brand amount on every now-standalone row and double-pay.
+    await tx.$queryRaw`
+      SELECT "id" FROM "UnifiedVideo" WHERE "id" = ${id} FOR UPDATE
+    `;
+    const lockedMembers = await tx.unifiedVideoLink.findMany({
+      where: { unifiedVideoId: id },
+      select: {
+        platformPost: {
+          select: { manualEarningsOverride: true, overrideSource: true },
+        },
+      },
+    });
+    if (lockedMembers.some((m) => isBrandLockedOverride(m.platformPost))) {
+      throw new BrandLockedError();
+    }
     // delete() throws P2025 if the row is already gone — a concurrent
     // DELETE of the same link. Treat that as "nothing to do" so the
     // caller still gets a clean response instead of an opaque 500.
@@ -129,7 +160,16 @@ export async function DELETE(
       return true;
     }
     return false;
-  });
+    });
+  } catch (err) {
+    if (err instanceof BrandLockedError) {
+      return NextResponse.json(
+        { error: BRAND_LOCKED_OVERRIDE_MESSAGE },
+        { status: 403 },
+      );
+    }
+    throw err;
+  }
 
   return NextResponse.json({ deleted: true, groupRemoved });
 }
