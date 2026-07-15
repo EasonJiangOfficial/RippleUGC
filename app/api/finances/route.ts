@@ -58,7 +58,7 @@ import {
   type ViewBonus,
 } from "@/lib/pay-aggregate";
 import { resolveEffectivePayFields } from "@/lib/pay-overrides";
-import { OVERRIDE_SOURCE_BRAND } from "@/lib/override-source";
+import { pickPreferredOverrideRow } from "@/lib/override-source";
 import {
   maxPostsForPeriod,
   projectedEarnings,
@@ -614,18 +614,16 @@ export async function GET(req: NextRequest) {
    * the override API writes the same value to every linked post anyway.
    */
   function pickGroupOverridePost(posts: Post[]): Post | null {
-    let firstOverride: Post | null = null;
-    for (const p of posts) {
-      if (
+    // Deterministic + BRAND-preferred (shared with buildVideoEarningsBreakdown
+    // and the pay cycle so every engine resolves the SAME group decision even
+    // for a legacy group carrying divergent overrides): among the members that
+    // carry an override, prefer BRAND, then later postedAt, then smaller id.
+    const withOverride = posts.filter(
+      (p) =>
         p.manualEarningsOverride !== null &&
-        p.manualEarningsOverride !== undefined
-      ) {
-        // A brand-locked override is authoritative — return immediately.
-        if (p.overrideSource === OVERRIDE_SOURCE_BRAND) return p;
-        if (firstOverride === null) firstOverride = p;
-      }
-    }
-    return firstOverride;
+        p.manualEarningsOverride !== undefined,
+    );
+    return pickPreferredOverrideRow(withOverride);
   }
 
   /** The override amount for a group of posts — brand-preferred (see

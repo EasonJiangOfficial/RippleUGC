@@ -236,6 +236,8 @@ export async function POST(
         select: {
           manualEarningsOverride: true,
           overrideSource: true,
+          // Distinguish distinct brand decisions from replicas of one.
+          overrideReason: true,
           markedIrrelevantAt: true,
           excludeFromEarnings: true,
         },

@@ -21,6 +21,9 @@ interface LinkResult {
 const BRAND_LOCK_FLAG_SELECT = {
   manualEarningsOverride: true,
   overrideSource: true,
+  // Reason lets findBrandLockGroupConflict tell two distinct brand decisions
+  // that share an amount apart from replicas of one propagated decision.
+  overrideReason: true,
   markedIrrelevantAt: true,
   excludeFromEarnings: true,
 } as const;
@@ -237,6 +240,7 @@ export async function linkFromScheduledPosts(
       const acceptedFlags: {
         manualEarningsOverride: unknown;
         overrideSource: string | null;
+        overrideReason?: string | null;
         markedIrrelevantAt: Date | null;
         excludeFromEarnings: boolean;
       }[] = [...existingMemberFlags];

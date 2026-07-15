@@ -10,7 +10,7 @@ import {
   type AggregateVideoInput,
 } from "@/lib/pay-aggregate";
 import { sanitizeCpmTiers, type CpmTier } from "@/lib/pay-cpm";
-import { OVERRIDE_SOURCE_BRAND } from "@/lib/override-source";
+import { pickPreferredOverrideRow } from "@/lib/override-source";
 import {
   nextAutoCycleWindow,
   type PayCycleCreateFrequency,
@@ -115,6 +115,11 @@ export async function calculateLivePayCycleOwedEntries(params: {
       cpmModeSnapshot: true,
       cpmMinViewsSnapshot: true,
       manualEarningsOverride: true,
+      // Override attribution: buildVideoEarningsBreakdown prefers a BRAND-set
+      // override over a SELF/legacy one when a matched group carries more than
+      // one, so the live-owed preview never pays a creator's rival amount over
+      // the brand's decision (money-safety, parity with the close path).
+      overrideSource: true,
       unifiedVideoLink: { select: { unifiedVideoId: true } },
       connectedAccount: {
         select: {
@@ -123,6 +128,7 @@ export async function calculateLivePayCycleOwedEntries(params: {
         },
       },
     },
+    orderBy: { postedAt: "desc" },
   });
 
   const postsByCreator = new Map<string, BrandScopedVideoEarningsPostRow[]>();
@@ -295,6 +301,9 @@ export async function calculatePayCycleEntries(
           })),
         },
         select: {
+          // PlatformPost primary key — the deterministic final tiebreak when a
+          // group carries more than one override (shared resolver parity).
+          id: true,
           connectedAccountId: true,
           platformPostId: true,
           // PlatformPost.viewCount is the source of truth for paid views —
@@ -339,6 +348,9 @@ export async function calculatePayCycleEntries(
           // to IG + TikTok + YouTube is paid ONCE, on its best platform.
           unifiedVideoLink: { select: { unifiedVideoId: true } },
         },
+        // Explicit, stable order so a group's override resolution (below) is
+        // deterministic regardless of the DB's natural row order.
+        orderBy: { postedAt: "desc" },
       });
 
   const platformPostMap = new Map<string, (typeof platformPostRows)[number]>();
@@ -358,6 +370,10 @@ export async function calculatePayCycleEntries(
   // paid base pay TWICE and tier-matched on inflated 2x views — the
   // double-payment bug.
   interface VideoRow {
+    // PlatformPost id (empty string for a legacy target with no linked row —
+    // such a row never carries an override, so it is never an override
+    // candidate). Used only as the deterministic override tiebreak.
+    id: string;
     viewCount: number;
     rate: ReturnType<typeof resolveRowRate>;
     override: Prisma.Decimal | null;
@@ -394,6 +410,7 @@ export async function calculatePayCycleEntries(
         unifiedVideoId = row.unifiedVideoLink.unifiedVideoId;
       }
       postRows.push({
+        id: row?.id ?? "",
         // Source of truth: PlatformPost.viewCount (kept fresh by the PFM sync
         // and the value /api/finances pays on). It is a non-null `@default(0)`
         // column in prod, so a linked row always carries a number. Fall back to
@@ -471,16 +488,13 @@ export async function calculatePayCycleEntries(
         rate: best.rate,
         // A manual override on ANY of the video's platform rows sets its pay.
         // A BRAND-set override outranks a SELF/legacy one when a matched group
-        // carries more than one (money-safety: the pay cycle must never pay a
-        // creator's rival amount over the brand's decision).
+        // carries more than one, and the pick is deterministic regardless of row
+        // order (shared resolver: money-safety — the pay cycle must never pay a
+        // creator's rival amount over the brand's decision, and must agree with
+        // finances/buildVideoEarningsBreakdown on WHICH decision survives).
         override:
-          (
-            rows.find(
-              (r) =>
-                r.override !== null &&
-                r.overrideSource === OVERRIDE_SOURCE_BRAND,
-            ) ?? rows.find((r) => r.override !== null)
-          )?.override ?? null,
+          pickPreferredOverrideRow(rows.filter((r) => r.override !== null))
+            ?.override ?? null,
         // Excluded when ANY of its platform rows is flagged (mirrors finances'
         // `posts.some(p => p.excludeFromEarnings)`).
         excluded: rows.some((r) => r.excluded),

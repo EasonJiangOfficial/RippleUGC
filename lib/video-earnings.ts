@@ -37,6 +37,7 @@ import {
   type RateSnapshotRow,
 } from "@/lib/pay-aggregate";
 import { sanitizeCpmTiers, type CpmTier } from "@/lib/pay-cpm";
+import { pickPreferredOverrideRow } from "@/lib/override-source";
 // The canonical per-post attribution helper — distributes the ONE aggregate
 // view bonus across videos by best-platform view share so per-video display
 // amounts reconcile with the canonical total (same cross-route import
@@ -306,8 +307,13 @@ export function buildVideoEarningsBreakdown<Row extends VideoEarningsPostRow>(
     // The group's override lives on ANY member row (the writers propagate it to
     // every row); pull attribution from that SAME row so who/orig/reason travel
     // with the amount.
-    const overrideRow =
-      rows.find((r) => r.manualEarningsOverride !== null) ?? null;
+    // BRAND-preferred + deterministic (shared resolver): a brand-set override on
+    // ANY member outranks a SELF/legacy one, and among same-source overrides the
+    // pick is stable regardless of row order — so this display path agrees with
+    // finances and the pay cycle even for a legacy group with divergent rows.
+    const overrideRow = pickPreferredOverrideRow(
+      rows.filter((r) => r.manualEarningsOverride !== null),
+    );
     const override = overrideRow?.manualEarningsOverride ?? null;
 
     aggregateInputs.push({

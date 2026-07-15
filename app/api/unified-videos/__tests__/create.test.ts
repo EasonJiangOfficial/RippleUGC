@@ -38,6 +38,8 @@ interface PostRow {
   /** Manual payout override + its attribution — drives the brand-lock guard. */
   manualEarningsOverride?: number | null;
   overrideSource?: string | null;
+  /** Brand adjustment note — distinguishes distinct brand decisions (F2). */
+  overrideReason?: string | null;
   /** Creator "exclude from earnings" flag — a dirty-sibling lever. */
   excludeFromEarnings?: boolean;
 }
@@ -139,6 +141,7 @@ vi.mock("@/lib/prisma", () => {
               .map((x) => ({
                 manualEarningsOverride: x.manualEarningsOverride ?? null,
                 overrideSource: x.overrideSource ?? null,
+                overrideReason: x.overrideReason ?? null,
                 markedIrrelevantAt: x.markedIrrelevantAt ?? null,
                 excludeFromEarnings: x.excludeFromEarnings ?? false,
               })),
@@ -644,6 +647,63 @@ describe("POST /api/unified-videos/create — brand-lock money-safety guard", ()
     expect(store.createdGroups[0].postIds.sort()).toEqual(["ig", "tt"]);
     // A clean sibling means no irrelevant flag to propagate.
     expect(store.flagWrites).toHaveLength(0);
+  });
+
+  it("F2: blocks grouping two BRAND videos that carry DIFFERENT amounts (distinct decisions) → 403, no group", async () => {
+    store.posts = [
+      {
+        id: "ig",
+        platform: "INSTAGRAM",
+        userId: "user-1",
+        campaignId: "c1",
+        linked: false,
+        manualEarningsOverride: 42.5,
+        overrideSource: "BRAND",
+        overrideReason: "deal A",
+      },
+      {
+        id: "tt",
+        platform: "TIKTOK",
+        userId: "user-1",
+        campaignId: "c1",
+        linked: false,
+        manualEarningsOverride: 99,
+        overrideSource: "BRAND",
+        overrideReason: "deal B",
+      },
+    ];
+    const res = await POST(makeReq({ platformPostIds: ["ig", "tt"] }));
+    expect(res.status).toBe(403);
+    expect(store.createdGroups).toHaveLength(0);
+    expect(store.flagWrites).toHaveLength(0);
+  });
+
+  it("F2: ALLOWS grouping two BRAND videos that are REPLICAS of one decision (same amount + reason) → 201", async () => {
+    store.posts = [
+      {
+        id: "ig",
+        platform: "INSTAGRAM",
+        userId: "user-1",
+        campaignId: "c1",
+        linked: false,
+        manualEarningsOverride: 42.5,
+        overrideSource: "BRAND",
+        overrideReason: "same deal",
+      },
+      {
+        id: "tt",
+        platform: "TIKTOK",
+        userId: "user-1",
+        campaignId: "c1",
+        linked: false,
+        manualEarningsOverride: 42.5,
+        overrideSource: "BRAND",
+        overrideReason: "same deal",
+      },
+    ];
+    const res = await POST(makeReq({ platformPostIds: ["ig", "tt"] }));
+    expect(res.status).toBe(201);
+    expect(store.createdGroups).toHaveLength(1);
   });
 
   it("REGRESSION: a dirty sibling WITHOUT any brand-locked member still groups (no over-blocking) → 201", async () => {

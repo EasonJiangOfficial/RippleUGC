@@ -37,6 +37,8 @@ interface PostRow {
   /** Manual payout override + its attribution — drives the brand-lock guard. */
   manualEarningsOverride?: number | null;
   overrideSource?: string | null;
+  /** Brand adjustment note — distinguishes distinct brand decisions (F2). */
+  overrideReason?: string | null;
   /** Creator "exclude from earnings" flag — a dirty-sibling lever. */
   excludeFromEarnings?: boolean;
 }
@@ -181,6 +183,7 @@ vi.mock("@/lib/prisma", () => {
             .map((x) => ({
               manualEarningsOverride: x.manualEarningsOverride ?? null,
               overrideSource: x.overrideSource ?? null,
+              overrideReason: x.overrideReason ?? null,
               markedIrrelevantAt: x.markedIrrelevantAt ?? null,
               excludeFromEarnings: x.excludeFromEarnings ?? false,
             })),
@@ -650,5 +653,97 @@ describe("POST /api/unified-videos/[id]/link — brand-lock money-safety guard",
       { unifiedVideoId: "uv1", platformPostId: "tt1" },
     ]);
     expect(store.flagWrites).toHaveLength(0);
+  });
+
+  // ── F2: two DISTINCT brand decisions must never merge into one group. ──
+
+  it("F2: blocks grouping two BRAND posts with DIFFERENT amounts → 403, no link", async () => {
+    store.uvs = [
+      { id: "uv1", userId: "user-1", linkPlatforms: ["INSTAGRAM"], linkPostIds: ["ig1"] },
+    ];
+    store.posts = [
+      {
+        id: "ig1",
+        platform: "INSTAGRAM",
+        userId: "user-1",
+        linked: true,
+        manualEarningsOverride: 42.5,
+        overrideSource: "BRAND",
+        overrideReason: "deal A",
+      },
+      {
+        id: "tt1",
+        platform: "TIKTOK",
+        userId: "user-1",
+        linked: false,
+        manualEarningsOverride: 99, // a DIFFERENT brand decision
+        overrideSource: "BRAND",
+        overrideReason: "deal B",
+      },
+    ];
+    const res = await POST(makeReq({ platformPostId: "tt1" }), ctx("uv1"));
+    expect(res.status).toBe(403);
+    expect(store.createdLinks).toHaveLength(0);
+    expect(store.flagWrites).toHaveLength(0);
+  });
+
+  it("F2: blocks grouping two BRAND posts with the SAME amount but DIFFERENT reasons → 403", async () => {
+    store.uvs = [
+      { id: "uv1", userId: "user-1", linkPlatforms: ["INSTAGRAM"], linkPostIds: ["ig1"] },
+    ];
+    store.posts = [
+      {
+        id: "ig1",
+        platform: "INSTAGRAM",
+        userId: "user-1",
+        linked: true,
+        manualEarningsOverride: 42.5,
+        overrideSource: "BRAND",
+        overrideReason: "March promo",
+      },
+      {
+        id: "tt1",
+        platform: "TIKTOK",
+        userId: "user-1",
+        linked: false,
+        manualEarningsOverride: 42.5,
+        overrideSource: "BRAND",
+        overrideReason: "April promo", // same $ but a different decision
+      },
+    ];
+    const res = await POST(makeReq({ platformPostId: "tt1" }), ctx("uv1"));
+    expect(res.status).toBe(403);
+    expect(store.createdLinks).toHaveLength(0);
+  });
+
+  it("F2: ALLOWS grouping two BRAND replicas of ONE decision (identical amount + reason) → 201", async () => {
+    store.uvs = [
+      { id: "uv1", userId: "user-1", linkPlatforms: ["INSTAGRAM"], linkPostIds: ["ig1"] },
+    ];
+    store.posts = [
+      {
+        id: "ig1",
+        platform: "INSTAGRAM",
+        userId: "user-1",
+        linked: true,
+        manualEarningsOverride: 42.5,
+        overrideSource: "BRAND",
+        overrideReason: "same deal",
+      },
+      {
+        id: "tt1",
+        platform: "TIKTOK",
+        userId: "user-1",
+        linked: false,
+        manualEarningsOverride: 42.5,
+        overrideSource: "BRAND",
+        overrideReason: "same deal",
+      },
+    ];
+    const res = await POST(makeReq({ platformPostId: "tt1" }), ctx("uv1"));
+    expect(res.status).toBe(201);
+    expect(store.createdLinks).toEqual([
+      { unifiedVideoId: "uv1", platformPostId: "tt1" },
+    ]);
   });
 });

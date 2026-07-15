@@ -23,6 +23,9 @@ import { findBrandLockGroupConflict } from "@/lib/override-source";
 const BRAND_LOCK_FLAG_SELECT = {
   manualEarningsOverride: true,
   overrideSource: true,
+  // Reason lets findBrandLockGroupConflict tell two distinct brand decisions
+  // that share an amount apart from replicas of one propagated decision.
+  overrideReason: true,
   markedIrrelevantAt: true,
   excludeFromEarnings: true,
 } as const;
@@ -235,6 +238,7 @@ export async function matchByCaption(userId: string): Promise<MatchResult> {
       {
         manualEarningsOverride: p.manualEarningsOverride,
         overrideSource: p.overrideSource,
+        overrideReason: p.overrideReason,
         markedIrrelevantAt: p.markedIrrelevantAt,
         excludeFromEarnings: p.excludeFromEarnings,
       },

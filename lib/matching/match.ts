@@ -28,6 +28,9 @@ interface MatchResult {
 const BRAND_LOCK_FLAG_SELECT = {
   manualEarningsOverride: true,
   overrideSource: true,
+  // Reason lets findBrandLockGroupConflict tell two distinct brand decisions
+  // that share an amount apart from replicas of one propagated decision.
+  overrideReason: true,
   markedIrrelevantAt: true,
   excludeFromEarnings: true,
 } as const;
@@ -402,6 +405,7 @@ async function mergeGroupsUnderLock(params: {
             // Money-safety (F3): brand-lock veto + spread-exclusion below.
             manualEarningsOverride: true,
             overrideSource: true,
+            overrideReason: true,
             excludeFromEarnings: true,
             connectedAccount: { select: { campaignId: true } },
           },

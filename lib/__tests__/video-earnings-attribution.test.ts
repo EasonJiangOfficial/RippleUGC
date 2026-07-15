@@ -175,3 +175,45 @@ describe("buildVideoEarningsBreakdown — override attribution passthrough", () 
     expect(v.overrideReason).toBeNull();
   });
 });
+
+describe("buildVideoEarningsBreakdown — deterministic BRAND-preferred group resolution (F2)", () => {
+  // A matched cross-platform video whose two rows carry DIFFERENT overrides: a
+  // creator SELF override ($5) and the brand's BRAND override ($42.50). The BRAND
+  // decision must win regardless of ROW ORDER (was first-non-null before F2), so
+  // the brand ledger AND the live pay-cycle preview never surface the creator's
+  // rival amount. The SELF row is even chronologically LATER — source, not
+  // recency, decides.
+  const uv = { unifiedVideoId: "uv-1" };
+  const selfRow = row({
+    id: "a",
+    unifiedVideoLink: uv,
+    manualEarningsOverride: new Prisma.Decimal(5),
+    overrideSource: "SELF",
+    postedAt: new Date("2026-06-02T00:00:00Z"),
+  });
+  const brandRow = row({
+    id: "b",
+    unifiedVideoLink: uv,
+    manualEarningsOverride: new Prisma.Decimal(42.5),
+    overrideSource: "BRAND",
+    overrideOriginalCents: 2_500,
+    overrideReason: "brand deal",
+    postedAt: new Date("2026-06-01T00:00:00Z"),
+  });
+
+  it("prefers the BRAND override over a SELF sibling — SELF listed FIRST", () => {
+    const out = buildVideoEarningsBreakdown(campaign, [selfRow, brandRow]);
+    expect(out.videos).toHaveLength(1);
+    const v = out.videos[0];
+    expect(v.overrideSource).toBe("BRAND");
+    expect(v.overrideReason).toBe("brand deal");
+    expect(v.attributedTotal).toBe(42.5);
+    expect(out.totalEarnings).toBe(42.5);
+  });
+
+  it("prefers the BRAND override over a SELF sibling — BRAND listed FIRST (order-independent)", () => {
+    const v = buildVideoEarningsBreakdown(campaign, [brandRow, selfRow]).videos[0];
+    expect(v.overrideSource).toBe("BRAND");
+    expect(v.attributedTotal).toBe(42.5);
+  });
+});
