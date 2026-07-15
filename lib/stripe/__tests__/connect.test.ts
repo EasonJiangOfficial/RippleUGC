@@ -141,6 +141,18 @@ describe("createExpressAccount", () => {
     expect(params).not.toHaveProperty("tos_acceptance");
     expect(JSON.stringify(params)).not.toContain("recipient");
   });
+
+  it("defense-in-depth: throws on an unsupported country and calls no Stripe", async () => {
+    // The param is typed SupportedPayoutCountry; a JS caller / `as` cast could
+    // still smuggle a bad code past the route — the runtime guard must catch it.
+    await expect(
+      createExpressAccount({ country: "XX" as never }),
+    ).rejects.toThrow(/Unsupported payout country/);
+    await expect(
+      createExpressAccount({ country: "IN" as never }),
+    ).rejects.toThrow(/Unsupported payout country/);
+    expect(mockStripe.accounts.create).not.toHaveBeenCalled();
+  });
 });
 
 describe("createAccountLink", () => {

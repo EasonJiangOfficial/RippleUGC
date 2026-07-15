@@ -80,7 +80,8 @@ export async function GET(_req: NextRequest) {
 
   const updated = await prisma.connectedPayoutAccount.update({
     where: { userId: userId! },
-    data: connectedPayoutAccountDataFromStripe(stripeAccount),
+    // Sync path — never rewrite the immutable country (only creation sets it).
+    data: connectedPayoutAccountDataFromStripe(stripeAccount, { omitCountry: true }),
     select: payoutAccountSelect,
   });
 

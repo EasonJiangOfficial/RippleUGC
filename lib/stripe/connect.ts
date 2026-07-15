@@ -15,6 +15,10 @@
 import type Stripe from "stripe";
 import { getStripe } from "@/lib/stripe";
 import { STRIPE_CONNECT_ENABLED as STRIPE_CONNECT_FLAG } from "@/lib/feature-flags";
+import {
+  isSupportedPayoutCountry,
+  type SupportedPayoutCountry,
+} from "@/lib/stripe/supported-countries";
 
 /**
  * Master kill-switch. Every Connect surface (onboarding endpoints, webhook
@@ -143,11 +147,17 @@ function assertEnabled(): void {
  */
 export async function createExpressAccount(params: {
   email?: string;
-  country?: string;
+  country?: SupportedPayoutCountry;
   metadata?: Record<string, string>;
   idempotencyKey?: string;
 }): Promise<Stripe.Account> {
   assertEnabled();
+  // Defense-in-depth: the type already constrains `country`, but a JS caller or
+  // an `as any` cast could still smuggle an unsupported/region string past the
+  // route boundary. Never open an account in a country outside the allowlist.
+  if (params.country !== undefined && !isSupportedPayoutCountry(params.country)) {
+    throw new Error(`Unsupported payout country: ${params.country}`);
+  }
   const accountParams: Stripe.AccountCreateParams = {
     type: "express",
     country: params.country ?? "US",

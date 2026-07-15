@@ -87,4 +87,15 @@ describe("connectedPayoutAccountDataFromStripe — cross-border", () => {
     const noCountry = { ...readyCanadianAccount, country: undefined };
     expect(connectedPayoutAccountDataFromStripe(noCountry).country).toBe("US");
   });
+
+  it("D2: omitCountry drops `country` entirely so a SYNC can never rewrite the immutable value", () => {
+    const data = connectedPayoutAccountDataFromStripe(readyCanadianAccount, {
+      omitCountry: true,
+    });
+    expect(data).not.toHaveProperty("country");
+    // The rest of the sync fields are still present.
+    expect(data).toEqual(
+      expect.objectContaining({ status: "READY", transfersActive: true }),
+    );
+  });
 });
