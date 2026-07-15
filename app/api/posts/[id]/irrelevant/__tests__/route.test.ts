@@ -179,6 +179,76 @@ describe("PATCH /api/posts/[id]/irrelevant — set (irrelevant: true)", () => {
   });
 });
 
+describe("PATCH /api/posts/[id]/irrelevant — brand-lock (SET direction)", () => {
+  // Marking a video irrelevant zeroes its WHOLE group's pay, so a creator must
+  // not mark-irrelevant a video whose group carries a brand-set override — the
+  // same money-erasure the finances route blocks for the exclude verb.
+
+  it("403s SET-irrelevant when a GROUP member carries a brand-set override — DB untouched", async () => {
+    mocks.prisma.platformPost.findUnique.mockResolvedValue(
+      ownPost({
+        unifiedVideoLink: { unifiedVideoId: "uv-1" },
+        manualEarningsOverride: null,
+        overrideSource: null,
+      }),
+    );
+    // My guard reads the group members' override state (platformPost shape).
+    mocks.prisma.unifiedVideoLink.findMany.mockResolvedValue([
+      { platformPost: { manualEarningsOverride: null, overrideSource: null } },
+      { platformPost: { manualEarningsOverride: 42.5, overrideSource: "BRAND" } },
+    ]);
+    const res = await PATCH(req({ irrelevant: true }), params());
+    expect(res.status).toBe(403);
+    expect((await res.json()).error).toMatch(/your brand set this payout amount/i);
+    expect(mocks.prisma.platformPost.updateMany).not.toHaveBeenCalled();
+  });
+
+  it("403s SET-irrelevant on a STANDALONE post that itself carries a brand override", async () => {
+    mocks.prisma.platformPost.findUnique.mockResolvedValue(
+      ownPost({ manualEarningsOverride: 42.5, overrideSource: "BRAND" }),
+    );
+    const res = await PATCH(req({ irrelevant: true }), params());
+    expect(res.status).toBe(403);
+    expect(mocks.prisma.platformPost.updateMany).not.toHaveBeenCalled();
+    // Ungrouped → no group query needed.
+    expect(mocks.prisma.unifiedVideoLink.findMany).not.toHaveBeenCalled();
+  });
+
+  it("ALLOWS SET-irrelevant when the group has NO brand-locked member", async () => {
+    mocks.prisma.platformPost.findUnique.mockResolvedValue(
+      ownPost({ unifiedVideoLink: { unifiedVideoId: "uv-1" } }),
+    );
+    mocks.prisma.unifiedVideoLink.findUnique.mockResolvedValue({
+      unifiedVideoId: "uv-1",
+    });
+    // Dual-shape rows satisfy BOTH my guard (platformPost) and the in-tx sweep
+    // (platformPostId) — the mock backs both unifiedVideoLink.findMany calls.
+    mocks.prisma.unifiedVideoLink.findMany.mockResolvedValue([
+      {
+        platformPostId: "pp-1",
+        platformPost: { manualEarningsOverride: null, overrideSource: null },
+      },
+      {
+        platformPostId: "pp-2",
+        platformPost: { manualEarningsOverride: 15, overrideSource: "SELF" },
+      },
+    ]);
+    mocks.prisma.platformPost.updateMany.mockResolvedValue({ count: 2 });
+    const res = await PATCH(req({ irrelevant: true }), params());
+    expect(res.status).toBe(200);
+    expect(mocks.prisma.platformPost.updateMany).toHaveBeenCalled();
+  });
+
+  it("ALLOWS SET-irrelevant on an ungrouped video with a SELF override", async () => {
+    mocks.prisma.platformPost.findUnique.mockResolvedValue(
+      ownPost({ manualEarningsOverride: 15, overrideSource: "SELF" }),
+    );
+    const res = await PATCH(req({ irrelevant: true }), params());
+    expect(res.status).toBe(200);
+    expect(mocks.prisma.platformPost.updateMany).toHaveBeenCalled();
+  });
+});
+
 describe("PATCH /api/posts/[id]/irrelevant — clear (irrelevant: false)", () => {
   it("clears the creator's OWN mark on every group row", async () => {
     mocks.prisma.platformPost.findUnique.mockResolvedValue(
