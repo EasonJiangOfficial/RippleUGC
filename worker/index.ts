@@ -2791,6 +2791,7 @@ if (roles.has("housekeeping")) cron.schedule("45 5 * * *", () => {
       });
     }
   });
+});
 
 // ─── VA trend alerts — runs daily at 06:00 UTC ───────────────────────────────
 // Evaluates VA warmup/queue alerts after editor-trend-alerts (05:45).
@@ -2826,16 +2827,9 @@ if (roles.has("housekeeping")) cron.schedule("0 6 * * *", () => {
   });
 });
 
-});
-
 // ─── Campaign pace alerts — runs daily at 06:31 UTC ─────────────────────────
 // Evaluates campaign under-delivery (published pace vs dailyVideos target)
-// after va-trend-alerts (06:00). Registered as its own TOP-LEVEL cron.schedule
-// call (NOT nested inside another tick's callback — see the editor/VA blocks
-// above, whose closing braces are misaligned so the VA schedule only actually
-// registers the first time the editor tick fires, and re-registers on every
-// subsequent daily tick; pre-existing, out of this change's scope, flagged
-// separately).
+// after va-trend-alerts (06:00).
 
 if (roles.has("housekeeping")) cron.schedule("31 6 * * *", () => {
   void safeWithCronLock("campaign-pace-alerts", 15 * 60 * 1000, async () => {
