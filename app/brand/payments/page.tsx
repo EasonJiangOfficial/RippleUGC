@@ -47,6 +47,10 @@ import { PaymentsCreatorRoster } from "@/components/brand/PaymentsCreatorRoster"
 import { AddPaymentModal } from "@/components/brand/AddPaymentModal";
 import { CycleFundsCheck } from "@/components/brand/CycleFundsCheck";
 import { DaysOfMonthPicker } from "@/components/brand/DaysOfMonthPicker";
+import {
+  deriveConnectAutoPay,
+  closeCycleButtonLabel,
+} from "@/lib/brand/close-cycle-label";
 
 // Weekday labels indexed by the JS getUTCDay convention (0=Sunday). The
 // anchor selectors list Monday first because cycles default to Monday starts.
@@ -348,6 +352,38 @@ function getMethodIcon(method: string) {
 export default function BrandCreatorPaymentsPage() {
   const toast = useToast();
   const [activeTab, setActiveTab] = useState<ActiveTab>("cycles");
+
+  // Whether closing a cycle will auto-pay creators via Stripe Connect. TRUE only
+  // when the global toggle is ON (funding-source GET responds OK) AND this brand
+  // has an ACTIVE Connect funding source. Reuses the same probe BrandFundingSection
+  // uses so the button label can never disagree with the funding card.
+  const [connectAutoPay, setConnectAutoPay] = useState(false);
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        const res = await fetch("/api/stripe/connect/funding-source", {
+          method: "GET",
+        });
+        if (cancelled) return;
+        if (!res.ok) {
+          setConnectAutoPay(false);
+          return;
+        }
+        const body = (await res.json().catch(() => null)) as {
+          status?: string | null;
+        } | null;
+        setConnectAutoPay(
+          deriveConnectAutoPay({ ok: true, status: body?.status ?? null }),
+        );
+      } catch {
+        if (!cancelled) setConnectAutoPay(false);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   // Payments state
   const [payments, setPayments] = useState<PaymentRecord[]>([]);
@@ -1792,7 +1828,7 @@ export default function BrandCreatorPaymentsPage() {
                                 isLoading={closingId === cycle.id}
                               >
                                 <Lock className="w-3.5 h-3.5 mr-1.5" />
-                                Close Pay Cycle &amp; Pay
+                                {closeCycleButtonLabel(connectAutoPay)}
                               </Button>
                             )}
                             <Button
@@ -2205,7 +2241,7 @@ export default function BrandCreatorPaymentsPage() {
               }
             >
               <Lock className="w-3.5 h-3.5 mr-1.5" />
-              Close Pay Cycle &amp; Pay
+              {closeCycleButtonLabel(connectAutoPay)}
             </Button>
           </div>
         </div>
