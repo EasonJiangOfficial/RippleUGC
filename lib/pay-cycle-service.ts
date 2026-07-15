@@ -26,6 +26,8 @@ import {
   CONNECT_PAYMENT_PROVIDER,
 } from "@/lib/stripe/connect-payouts-worker";
 import { acquirePayCycleBoundaryLock } from "@/lib/pay-cycle-boundary-lock";
+import { recordAlert } from "@/lib/alerts/record";
+import { ALERT_SOURCES, ALERT_CODES } from "@/lib/alerts/registry";
 
 export const payCycleEarningsCampaignSelect = {
   id: true,
@@ -699,7 +701,34 @@ export async function closePayCycle(
   // Stripe Connect prep is DB-only + toggle-gated and must run on a COMMITTED
   // cycle — keep it AFTER the tx so it never holds the boundary lock. Uses the
   // SAME captured `connectEnabled` as the in-tx pre-stamp above.
-  await maybePrepareStripeConnectPayouts(payCycleId, connectEnabled);
+  //
+  // STRAND-ON-PREP-FAILURE guard: the close tx has ALREADY committed (money is
+  // not lost). But when Connect is on, every Payment row of this cycle was
+  // sentinel-stamped STRIPE_CONNECT inside that tx, and prep is what creates the
+  // funding/transfer rows AND unlocks ineligible creators back to the legacy
+  // lane. If prep throws here the whole cycle is payable by NEITHER lane, with no
+  // signal and no re-prep path. Record an operator alert BEFORE re-raising, so the
+  // failure both surfaces to the caller (the throw) and is recoverable by ops.
+  // recordAlert never throws, so the original error is always the one propagated.
+  try {
+    await maybePrepareStripeConnectPayouts(payCycleId, connectEnabled);
+  } catch (err) {
+    await recordAlert({
+      severity: "ERROR",
+      source: ALERT_SOURCES.STRIPE_CONNECT_PAYOUTS,
+      code: ALERT_CODES.STRIPE_CONNECT_PREP_FAILED,
+      message: `Stripe Connect prep FAILED after pay cycle ${payCycleId} was already CLOSED — its Payment rows are sentinel-locked to Connect but no funding/transfer rows exist, so the cycle is payable by neither lane until prep is re-run or reconciled by hand. ${err instanceof Error ? err.message : String(err)}`,
+      error: err,
+      entityType: "payCycle",
+      entityId: payCycleId,
+      context: {
+        payCycleId,
+        brandId: payCycle.brandId,
+        error: err instanceof Error ? err.message : String(err),
+      },
+    });
+    throw err;
+  }
 
   return closed;
 }

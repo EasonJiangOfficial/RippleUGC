@@ -1200,4 +1200,20 @@ describe("Stripe Connect payout worker helpers", () => {
       }),
     );
   });
+
+  it("payout handler early-returns { count: 0 } and writes nothing when the toggle is OFF", async () => {
+    // Regression: enabled() is async — a bare `!enabled()` (a Promise) is always
+    // falsy, so this OFF-toggle backstop was dead. With `await enabled()` OFF must
+    // short-circuit before any DB write.
+    mockGetStripeConnectEnabled.mockResolvedValue(false);
+
+    const result = await handleConnectedAccountPayoutEvent(
+      { id: "po_off", status: "paid" } as never,
+      "acct_1",
+      "PAID",
+    );
+
+    expect(result).toEqual({ count: 0 });
+    expect(mockPrisma.payoutTransfer.updateMany).not.toHaveBeenCalled();
+  });
 });

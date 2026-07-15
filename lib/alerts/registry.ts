@@ -170,6 +170,13 @@ export const ALERT_CODES = {
   // zero (or less) after ACH fees, so it was flipped PENDING→INELIGIBLE and never
   // sent. Same money-strand class as above, distinct failure mode.
   STRIPE_PAYOUT_ZERO_AMOUNT: "STRIPE_PAYOUT_ZERO_AMOUNT",
+  // Connect prep failed AFTER a pay cycle's close tx already committed. The cycle
+  // is CLOSED and its Payment rows were sentinel-stamped STRIPE_CONNECT inside
+  // the close tx, but the follow-up prep (which creates the PayCycleFunding /
+  // PayoutTransfer rows AND unlocks ineligible creators back to the legacy lane)
+  // threw — so the whole cycle is payable by NEITHER lane until prep is re-run.
+  // Entity-scoped per cycle. Operators must re-run prep or reconcile by hand.
+  STRIPE_CONNECT_PREP_FAILED: "STRIPE_CONNECT_PREP_FAILED",
   // Plan sync (lib/plan.ts syncPlanFromStripe)
   PLAN_SYNC_FAILED: "PLAN_SYNC_FAILED",
   // Stripe checkout

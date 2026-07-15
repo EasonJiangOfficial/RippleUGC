@@ -1381,7 +1381,7 @@ export async function handleConnectedAccountPayoutEvent(
   stripeAccountId: string | undefined,
   status: "PAID" | "FAILED",
 ): Promise<{ count: number }> {
-  if (!enabled() || !stripeAccountId) return { count: 0 };
+  if (!(await enabled()) || !stripeAccountId) return { count: 0 };
   return prisma.payoutTransfer.updateMany({
     where: {
       transferStatus: "TRANSFERRED",

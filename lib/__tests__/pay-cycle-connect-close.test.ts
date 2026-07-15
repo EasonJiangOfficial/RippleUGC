@@ -59,6 +59,11 @@ vi.mock("@/lib/queue", () => ({
   },
 }));
 
+const mockRecordAlert = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/alerts/record", () => ({
+  recordAlert: (...args: unknown[]) => mockRecordAlert(...args),
+}));
+
 import { closePayCycle } from "@/lib/pay-cycle-service";
 
 const dec = (value: string) => new Prisma.Decimal(value);
@@ -288,5 +293,43 @@ describe("closePayCycle — #3 close-window double-pay guard", () => {
     expect(anySentinelWrite).toBe(false);
     expect(mockPrisma.payCycleFunding.create).not.toHaveBeenCalled();
     expect(mockPrisma.payoutTransfer.createMany).not.toHaveBeenCalled();
+  });
+
+  it("prep failing AFTER the close tx committed alerts once (STRIPE_CONNECT_PREP_FAILED) and re-raises — cycle stays CLOSED", async () => {
+    // The close tx commits first (payCycle.update → CLOSED), THEN prep runs and
+    // throws (a DB error while creating the funding row). The cycle is already
+    // CLOSED and its rows are sentinel-locked, so an operator alert is the only
+    // recovery signal.
+    mockPrisma.payCycleFunding.create.mockRejectedValue(
+      new Error("db connection lost"),
+    );
+
+    await expect(closePayCycle("cycle-1")).rejects.toThrow("db connection lost");
+
+    // The close tx committed — the cycle was marked CLOSED before prep ran.
+    expect(mockPrisma.payCycle.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { id: "cycle-1" },
+        data: expect.objectContaining({ status: "CLOSED" }),
+      }),
+    );
+
+    // Exactly one operator alert with the new code + the cycle id in context.
+    const prepFailedAlerts = mockRecordAlert.mock.calls.filter(
+      (c) => (c[0] as { code?: string }).code === "STRIPE_CONNECT_PREP_FAILED",
+    );
+    expect(prepFailedAlerts).toHaveLength(1);
+    expect(prepFailedAlerts[0][0]).toEqual(
+      expect.objectContaining({
+        severity: "ERROR",
+        code: "STRIPE_CONNECT_PREP_FAILED",
+        entityType: "payCycle",
+        entityId: "cycle-1",
+        context: expect.objectContaining({
+          payCycleId: "cycle-1",
+          brandId: "brand-1",
+        }),
+      }),
+    );
   });
 });
