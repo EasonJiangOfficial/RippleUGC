@@ -90,8 +90,16 @@ interface PaymentRecord {
   /** Free-form note on manually recorded payments (display-only). */
   note: string | null;
   createdAt: string;
-  creator: { id: string; name: string | null; email: string };
-  campaign: { id: string; name: string };
+  // creator/campaign are NULL on a DETACHED payment — the creator (or the
+  // campaign) was deleted, so its FK was SET NULL and the Payment survives for
+  // audit. A deleted creator's identity is preserved in the deleted*Snapshot
+  // fields below (captured at delete time in lib/user-delete.ts).
+  creator: { id: string; name: string | null; email: string } | null;
+  campaign: { id: string; name: string } | null;
+  deletedCreatorName: string | null;
+  deletedCreatorEmail: string | null;
+  deletedBrandName: string | null;
+  deletedBrandEmail: string | null;
 }
 
 function disabledReason(p: PaymentRecord): string | null {
@@ -1894,7 +1902,11 @@ export default function BrandCreatorPaymentsPage() {
                           >
                             <td className="px-4 py-3 text-sm">
                               <span className="font-medium text-themed">
-                                {payment.creator.name ?? payment.creator.email}
+                                {payment.creator?.name ??
+                                  payment.creator?.email ??
+                                  payment.deletedCreatorName ??
+                                  payment.deletedCreatorEmail ??
+                                  "Deleted creator"}
                               </span>
                               {payment.note && (
                                 <p
@@ -1906,7 +1918,7 @@ export default function BrandCreatorPaymentsPage() {
                               )}
                             </td>
                             <td className="px-4 py-3 text-sm text-themed-muted">
-                              {payment.campaign.name}
+                              {payment.campaign?.name ?? "Deleted campaign"}
                             </td>
                             <td className="px-4 py-3 text-sm">
                               <span className="font-semibold text-themed tabular-nums">

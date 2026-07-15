@@ -44,7 +44,9 @@ function serializePayCycle<
     status: string;
     totalAmount: unknown;
     entries?: {
-      creatorId: string;
+      // Nullable for a detached entry (creator deleted → creatorId SET NULL);
+      // it still serializes (with creatorId: null) so the cycle stays complete.
+      creatorId: string | null;
       basePay: unknown;
       bonusPay: unknown;
       cpmPay?: unknown;

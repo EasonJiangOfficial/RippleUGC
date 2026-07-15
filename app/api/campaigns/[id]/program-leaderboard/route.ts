@@ -185,6 +185,9 @@ export async function GET(
     // (audit P1-8) — accumulate with Decimal arithmetic, serialize on read.
     const paidByCreator = new Map<string, Prisma.Decimal>();
     for (const p of payments) {
+      // A detached payment (creator deleted → creatorId SET NULL) is not
+      // attributable to any live creator — skip it.
+      if (!p.creatorId) continue;
       paidByCreator.set(
         p.creatorId,
         (paidByCreator.get(p.creatorId) ?? new Prisma.Decimal(0)).plus(p.amount),

@@ -1,22 +1,28 @@
 /**
  * Tests for DELETE /api/admin/brands — admin-only brand deletion.
  *
- * Regression guard for the "Delete brand button does nothing" bug: a brand
- * owns Payment.brandId ("BrandPayments") and PayCycle.brandId ("BrandPayCycles")
- * rows whose FKs are NOT onDelete: Cascade, so a naive prisma.user.delete()
- * raises a Postgres foreign-key RESTRICT (Prisma P2003) → 500 → the button
- * silently fails. The handler must clear that brand-owned pay ledger FIRST,
- * inside one transaction, then delete the account.
+ * Regression guard for two bugs at once:
+ *   1. "Delete brand button does nothing": a brand owns Payment.brandId /
+ *      PayCycle.brandId rows whose FKs were ON DELETE RESTRICT, so a naive
+ *      prisma.user.delete() raised a Postgres FK violation → 500.
+ *   2. The old workaround hard-DELETED the brand's Payment rows, which wiped the
+ *      payout history of every creator that brand had ever paid (a Payment row
+ *      carries BOTH brandId and creatorId).
+ *
+ * The route now delegates to deleteUserPreservingFinancials (lib/user-delete),
+ * which snapshots + DETACHES payments (never deletes them) and hard-deletes only
+ * the brand's own pay cycles. It refuses (409) while money is in flight — the
+ * guard runs BEFORE Stripe is cancelled so a refusal has no side effects.
  *
  * Coverage:
- *   - happy path (brand with no pay ledger) → 200 { ok: true }
- *   - brand WITH dependencies → ledger cleared BEFORE the account (survives the
- *     FK RESTRICT that a naive delete would hit)
- *   - money-safety: ledger deletes are scoped to brandId ONLY, never creatorId
- *   - unknown brand → 404, nothing deleted, Stripe never touched
- *   - a non-BRAND user id (a creator) → 404, nothing deleted
+ *   - happy path → 200 { ok: true }, helper called, payments never hard-deleted
+ *   - in-flight (guard) → 409, Stripe NOT cancelled, helper NOT called
+ *   - in-flight (surfaced by the helper) → 409
+ *   - concurrent double-delete (UserNotFoundError) → 404
+ *   - unknown brand → 404, nothing touched
+ *   - a non-BRAND user id (a creator) → 404, nothing touched
  *   - missing id → 400
- *   - non-admin caller → 403 (delegates to requireAdmin), nothing deleted
+ *   - non-admin caller → 403 (delegates to requireAdmin), nothing touched
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { NextRequest } from "next/server";
@@ -34,29 +40,18 @@ vi.mock("@/lib/plan", () => ({
     cancelStripeSubscriptionMock(...args),
 }));
 
-// ─── Prisma mock ────────────────────────────────────────────────────────────
+// ─── Prisma mock — only the existence/role check is prisma now ───────────────
 const findUniqueMock = vi.hoisted(() => vi.fn());
-const userDeleteMock = vi.hoisted(() => vi.fn());
-const paymentDeleteManyMock = vi.hoisted(() => vi.fn());
-const payCycleDeleteManyMock = vi.hoisted(() => vi.fn());
-const transactionMock = vi.hoisted(() => vi.fn());
-const payoutTransferCountMock = vi.hoisted(() => vi.fn());
-const payCycleFundingCountMock = vi.hoisted(() => vi.fn());
+const userDeleteMock = vi.hoisted(() => vi.fn()); // must NEVER be called (helper owns deletion)
+const paymentDeleteManyMock = vi.hoisted(() => vi.fn()); // must NEVER be called (payments preserved)
 vi.mock("@/lib/prisma", () => ({
   prisma: {
     user: {
       findUnique: (...args: unknown[]) => findUniqueMock(...args),
-      // create is unused by DELETE but present so the module's POST path (which
-      // shares this mock) still resolves if it is ever touched.
       create: vi.fn(),
       delete: (...args: unknown[]) => userDeleteMock(...args),
     },
     payment: { deleteMany: (...args: unknown[]) => paymentDeleteManyMock(...args) },
-    payCycle: { deleteMany: (...args: unknown[]) => payCycleDeleteManyMock(...args) },
-    // In-flight-payout guard (money-safety) — counted BEFORE any delete.
-    payoutTransfer: { count: (...args: unknown[]) => payoutTransferCountMock(...args) },
-    payCycleFunding: { count: (...args: unknown[]) => payCycleFundingCountMock(...args) },
-    $transaction: (...args: unknown[]) => transactionMock(...args),
   },
 }));
 
@@ -65,18 +60,34 @@ vi.mock("bcryptjs", () => ({
   default: { hash: vi.fn(async () => "hashed-pw") },
 }));
 
+// ─── user-delete helper mock (hoisted stand-in error classes) ────────────────
+const { InFlightPayoutError, UserNotFoundError } = vi.hoisted(() => ({
+  InFlightPayoutError: class extends Error {
+    constructor(message = "in flight") {
+      super(message);
+      this.name = "InFlightPayoutError";
+    }
+  },
+  UserNotFoundError: class extends Error {
+    constructor(message = "not found") {
+      super(message);
+      this.name = "UserNotFoundError";
+    }
+  },
+}));
+const assertUserDeletableMock = vi.hoisted(() => vi.fn());
+const deleteUserMock = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/user-delete", () => ({
+  assertUserDeletable: (...a: unknown[]) => assertUserDeletableMock(...a),
+  deleteUserPreservingFinancials: (...a: unknown[]) => deleteUserMock(...a),
+  InFlightPayoutError,
+  UserNotFoundError,
+}));
+
 // Import AFTER mocks so the route picks them up.
 import { DELETE } from "@/app/api/admin/brands/route";
 
 const BRAND_ID = "brand-1";
-
-// A tx client that routes every call back to the same spies so we can assert
-// call order + args regardless of interactive-transaction wrapping.
-type TxCb = (tx: {
-  payment: { deleteMany: (...a: unknown[]) => unknown };
-  payCycle: { deleteMany: (...a: unknown[]) => unknown };
-  user: { delete: (...a: unknown[]) => unknown };
-}) => unknown;
 
 function makeDeleteReq(id?: string): NextRequest {
   const url = id
@@ -90,169 +101,102 @@ beforeEach(() => {
   requireAdminMock.mockResolvedValue({ userId: "u-admin", error: null });
   findUniqueMock.mockResolvedValue({ id: BRAND_ID, role: "BRAND", brandName: "Acme" });
   cancelStripeSubscriptionMock.mockResolvedValue(undefined);
-  payoutTransferCountMock.mockResolvedValue(0);
-  payCycleFundingCountMock.mockResolvedValue(0);
-  paymentDeleteManyMock.mockResolvedValue({ count: 0 });
-  payCycleDeleteManyMock.mockResolvedValue({ count: 0 });
-  userDeleteMock.mockResolvedValue({ id: BRAND_ID });
-  transactionMock.mockImplementation(async (cb: TxCb) =>
-    cb({
-      payment: { deleteMany: (...a: unknown[]) => paymentDeleteManyMock(...a) },
-      payCycle: { deleteMany: (...a: unknown[]) => payCycleDeleteManyMock(...a) },
-      user: { delete: (...a: unknown[]) => userDeleteMock(...a) },
-    }),
-  );
+  assertUserDeletableMock.mockResolvedValue(undefined);
+  deleteUserMock.mockResolvedValue({
+    paymentsDetachedAsBrand: 0,
+    paymentsDetachedAsCreator: 0,
+    payCyclesDeleted: 0,
+  });
 });
 
 describe("DELETE /api/admin/brands — happy path", () => {
-  it("deletes a brand with no pay ledger and returns { ok: true }", async () => {
+  it("deletes a brand via the payment-preserving helper and returns { ok: true }", async () => {
     const res = await DELETE(makeDeleteReq(BRAND_ID), undefined);
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({ ok: true });
 
+    // Guard runs BEFORE Stripe cancel; then the helper runs.
+    expect(assertUserDeletableMock).toHaveBeenCalledWith(BRAND_ID);
     expect(cancelStripeSubscriptionMock).toHaveBeenCalledWith(BRAND_ID);
-    expect(paymentDeleteManyMock).toHaveBeenCalledWith({ where: { brandId: BRAND_ID } });
-    expect(payCycleDeleteManyMock).toHaveBeenCalledWith({ where: { brandId: BRAND_ID } });
-    expect(userDeleteMock).toHaveBeenCalledWith({ where: { id: BRAND_ID } });
-  });
-});
+    expect(deleteUserMock).toHaveBeenCalledWith(BRAND_ID);
 
-describe("DELETE /api/admin/brands — brand with dependencies (FK RESTRICT)", () => {
-  it("clears the brand-owned pay ledger BEFORE the account so the FK RESTRICT never blocks the delete", async () => {
-    // Simulate Postgres: Payment.brandId / PayCycle.brandId are NOT
-    // onDelete: Cascade, so deleting the User while those rows exist raises a
-    // foreign-key violation. user.delete throws unless BOTH ledgers were
-    // cleared first — exactly what a naive prisma.user.delete() would hit.
-    let paymentsCleared = false;
-    let payCyclesCleared = false;
-    paymentDeleteManyMock.mockImplementation(async () => {
-      paymentsCleared = true;
-      return { count: 3 };
-    });
-    payCycleDeleteManyMock.mockImplementation(async () => {
-      payCyclesCleared = true;
-      return { count: 2 };
-    });
-    userDeleteMock.mockImplementation(async () => {
-      if (!paymentsCleared || !payCyclesCleared) {
-        throw new Error(
-          "Foreign key constraint failed on the field: `Payment_brandId_fkey`",
-        );
-      }
-      return { id: BRAND_ID };
-    });
+    const guardAt = assertUserDeletableMock.mock.invocationCallOrder[0];
+    const stripeAt = cancelStripeSubscriptionMock.mock.invocationCallOrder[0];
+    const helperAt = deleteUserMock.mock.invocationCallOrder[0];
+    expect(guardAt).toBeLessThan(stripeAt);
+    expect(stripeAt).toBeLessThan(helperAt);
 
-    const res = await DELETE(makeDeleteReq(BRAND_ID), undefined);
-    expect(res.status).toBe(200);
-    expect(await res.json()).toEqual({ ok: true });
-
-    expect(paymentDeleteManyMock).toHaveBeenCalledTimes(1);
-    expect(payCycleDeleteManyMock).toHaveBeenCalledTimes(1);
-    expect(userDeleteMock).toHaveBeenCalledTimes(1);
-
-    // Both ledger deletes must precede the account delete.
-    const payAt = paymentDeleteManyMock.mock.invocationCallOrder[0];
-    const cycleAt = payCycleDeleteManyMock.mock.invocationCallOrder[0];
-    const userAt = userDeleteMock.mock.invocationCallOrder[0];
-    expect(payAt).toBeLessThan(userAt);
-    expect(cycleAt).toBeLessThan(userAt);
-  });
-
-  it("runs the whole deletion inside a single transaction", async () => {
-    await DELETE(makeDeleteReq(BRAND_ID), undefined);
-    expect(transactionMock).toHaveBeenCalledTimes(1);
-  });
-});
-
-describe("DELETE /api/admin/brands — money safety", () => {
-  it("scopes ledger deletes to brandId only (never the creator's own pay rows)", async () => {
-    await DELETE(makeDeleteReq(BRAND_ID), undefined);
-
-    // Exact-match the where clause: a creatorId filter would (wrongly) delete a
-    // creator's payment history. It must be brandId-only.
-    expect(paymentDeleteManyMock).toHaveBeenCalledWith({ where: { brandId: BRAND_ID } });
-    expect(payCycleDeleteManyMock).toHaveBeenCalledWith({ where: { brandId: BRAND_ID } });
-
-    const paymentArg = paymentDeleteManyMock.mock.calls[0][0] as {
-      where: Record<string, unknown>;
-    };
-    expect(paymentArg.where).not.toHaveProperty("creatorId");
+    // MONEY-SAFETY REGRESSION: payments are NEVER hard-deleted, and the route
+    // never issues a raw user.delete().
+    expect(paymentDeleteManyMock).not.toHaveBeenCalled();
+    expect(userDeleteMock).not.toHaveBeenCalled();
   });
 });
 
 describe("DELETE /api/admin/brands — in-flight payout guard (money-safety)", () => {
-  it("refuses (409) when a creator payout is actively PROCESSING and deletes NOTHING", async () => {
-    payoutTransferCountMock.mockResolvedValue(1);
+  it("refuses (409) when the guard reports in-flight money — Stripe NOT cancelled, helper NOT called", async () => {
+    assertUserDeletableMock.mockRejectedValue(new InFlightPayoutError("in flight"));
 
     const res = await DELETE(makeDeleteReq(BRAND_ID), undefined);
     expect(res.status).toBe(409);
     expect(String((await res.json()).error)).toMatch(/in-flight/i);
 
-    // Money is still moving → no cancel, no delete, no transaction.
+    // Refusal has NO side effects.
     expect(cancelStripeSubscriptionMock).not.toHaveBeenCalled();
-    expect(transactionMock).not.toHaveBeenCalled();
-    expect(userDeleteMock).not.toHaveBeenCalled();
-    // Guard queries the RIGHT status via the pay cycle's brand.
-    expect(payoutTransferCountMock).toHaveBeenCalledWith({
-      where: { payCycle: { brandId: BRAND_ID }, transferStatus: "PROCESSING" },
-    });
+    expect(deleteUserMock).not.toHaveBeenCalled();
+    expect(paymentDeleteManyMock).not.toHaveBeenCalled();
   });
 
-  it("refuses (409) when brand funding is PAYMENT_PROCESSING / FUNDS_AVAILABLE", async () => {
-    payCycleFundingCountMock.mockResolvedValue(1);
+  it("refuses (409) when the helper itself surfaces InFlightPayoutError", async () => {
+    deleteUserMock.mockRejectedValue(new InFlightPayoutError("in flight"));
 
     const res = await DELETE(makeDeleteReq(BRAND_ID), undefined);
     expect(res.status).toBe(409);
-    expect(cancelStripeSubscriptionMock).not.toHaveBeenCalled();
-    expect(userDeleteMock).not.toHaveBeenCalled();
-    expect(payCycleFundingCountMock).toHaveBeenCalledWith({
-      where: {
-        brandId: BRAND_ID,
-        status: { in: ["PAYMENT_PROCESSING", "FUNDS_AVAILABLE"] },
-      },
-    });
+    expect(String((await res.json()).error)).toMatch(/in-flight/i);
+    expect(paymentDeleteManyMock).not.toHaveBeenCalled();
   });
+});
 
-  it("proceeds to delete when nothing is in-flight (both counts 0)", async () => {
+describe("DELETE /api/admin/brands — idempotency", () => {
+  it("returns 404 when a concurrent delete already removed the brand (UserNotFoundError)", async () => {
+    deleteUserMock.mockRejectedValue(new UserNotFoundError("gone"));
+
     const res = await DELETE(makeDeleteReq(BRAND_ID), undefined);
-    expect(res.status).toBe(200);
-    expect(userDeleteMock).toHaveBeenCalledWith({ where: { id: BRAND_ID } });
+    expect(res.status).toBe(404);
+    expect(paymentDeleteManyMock).not.toHaveBeenCalled();
   });
 });
 
 describe("DELETE /api/admin/brands — guards", () => {
-  it("returns 404 for an unknown brand and deletes nothing", async () => {
+  it("returns 404 for an unknown brand and touches nothing", async () => {
     findUniqueMock.mockResolvedValueOnce(null);
     const res = await DELETE(makeDeleteReq("does-not-exist"), undefined);
     expect(res.status).toBe(404);
 
+    expect(assertUserDeletableMock).not.toHaveBeenCalled();
     expect(cancelStripeSubscriptionMock).not.toHaveBeenCalled();
-    expect(transactionMock).not.toHaveBeenCalled();
+    expect(deleteUserMock).not.toHaveBeenCalled();
     expect(paymentDeleteManyMock).not.toHaveBeenCalled();
-    expect(payCycleDeleteManyMock).not.toHaveBeenCalled();
-    expect(userDeleteMock).not.toHaveBeenCalled();
   });
 
-  it("returns 404 when the id belongs to a non-brand user (a creator) and deletes nothing", async () => {
+  it("returns 404 when the id belongs to a non-brand user (a creator) and touches nothing", async () => {
     findUniqueMock.mockResolvedValueOnce({ id: "creator-9", role: "CREATOR" });
     const res = await DELETE(makeDeleteReq("creator-9"), undefined);
     expect(res.status).toBe(404);
 
-    expect(transactionMock).not.toHaveBeenCalled();
-    expect(userDeleteMock).not.toHaveBeenCalled();
-    expect(paymentDeleteManyMock).not.toHaveBeenCalled();
+    expect(assertUserDeletableMock).not.toHaveBeenCalled();
+    expect(deleteUserMock).not.toHaveBeenCalled();
   });
 
-  it("returns 400 when no id is provided and deletes nothing", async () => {
+  it("returns 400 when no id is provided and touches nothing", async () => {
     const res = await DELETE(makeDeleteReq(), undefined);
     expect(res.status).toBe(400);
 
     expect(findUniqueMock).not.toHaveBeenCalled();
-    expect(transactionMock).not.toHaveBeenCalled();
-    expect(userDeleteMock).not.toHaveBeenCalled();
+    expect(deleteUserMock).not.toHaveBeenCalled();
   });
 
-  it("returns 403 for a non-admin caller (delegates to requireAdmin) and deletes nothing", async () => {
+  it("returns 403 for a non-admin caller (delegates to requireAdmin) and touches nothing", async () => {
     const forbidden = new Response(JSON.stringify({ error: "Forbidden" }), {
       status: 403,
     });
@@ -263,7 +207,6 @@ describe("DELETE /api/admin/brands — guards", () => {
 
     expect(findUniqueMock).not.toHaveBeenCalled();
     expect(cancelStripeSubscriptionMock).not.toHaveBeenCalled();
-    expect(transactionMock).not.toHaveBeenCalled();
-    expect(userDeleteMock).not.toHaveBeenCalled();
+    expect(deleteUserMock).not.toHaveBeenCalled();
   });
 });
