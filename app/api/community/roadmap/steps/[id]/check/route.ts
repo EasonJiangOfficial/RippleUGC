@@ -27,6 +27,17 @@ async function postHandler(
     return NextResponse.json({ error: "Step not found" }, { status: 404 });
   }
 
+  // Auth BEFORE the roadmapEnabled lookup (fix round 1, finding 3): the org
+  // lookup below is an extra DB round trip that only ever executes for a
+  // found+published step — running it before membership was verified let an
+  // unauthenticated/non-member caller with a valid stepId infer the org's
+  // roadmapEnabled state via response timing (an extra query only fires when
+  // the step exists+published), without ever proving they belong to the org.
+  // requireCommunityMember must run first so a non-member gets the SAME
+  // rejection regardless of the org's Features toggle.
+  const { memberId, error } = await requireCommunityMember(step.roadmap.brandId);
+  if (error) return error;
+
   // Roadmap MASTER toggle (Settings → Features): disabled ⇒ creators lose
   // access too, same 404 shape as an unpublished roadmap (no separate
   // "disabled" leak to a member who shouldn't even see the nav item).
@@ -37,9 +48,6 @@ async function postHandler(
   if (!org?.roadmapEnabled) {
     return NextResponse.json({ error: "Step not found" }, { status: 404 });
   }
-
-  const { memberId, error } = await requireCommunityMember(step.roadmap.brandId);
-  if (error) return error;
 
   if (step.kind === "LESSON") {
     return NextResponse.json(

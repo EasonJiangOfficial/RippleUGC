@@ -101,12 +101,14 @@ describe("POST /api/community/roadmap/steps/[id]/check", () => {
     expect(res.status).toBe(404);
   });
 
-  it("returns 404 when the org's Roadmap master toggle (roadmapEnabled) is off, even for a published roadmap", async () => {
+  it("returns 404 when the org's Roadmap master toggle (roadmapEnabled) is off, even for a published roadmap, for a VERIFIED member", async () => {
     mocks.prisma.user.findUnique.mockResolvedValue({ roadmapEnabled: false });
     const res = await POST(req({ completed: true }), params());
     expect(res.status).toBe(404);
     expect(mocks.recordRoadmapCompletion).not.toHaveBeenCalled();
-    expect(mocks.requireCommunityMember).not.toHaveBeenCalled();
+    // requireCommunityMember now runs FIRST (fix round 1, finding 3) — a
+    // legitimate member still gets checked before the roadmapEnabled lookup.
+    expect(mocks.requireCommunityMember).toHaveBeenCalledWith(BRAND_ID);
   });
 
   it("checks the org's roadmapEnabled by the step's roadmap.brandId (not some other id)", async () => {
@@ -114,6 +116,48 @@ describe("POST /api/community/roadmap/steps/[id]/check", () => {
     expect(mocks.prisma.user.findUnique).toHaveBeenCalledWith(
       expect.objectContaining({ where: { id: BRAND_ID } }),
     );
+  });
+
+  describe("fix round 1, finding 3 — auth runs BEFORE the roadmapEnabled lookup", () => {
+    /** A non-member/unauthenticated caller: requireCommunityMember denies. */
+    function denyMembership() {
+      mocks.requireCommunityMember.mockResolvedValue({
+        memberId: null,
+        error: new Response(JSON.stringify({ error: "Forbidden" }), { status: 403 }),
+      });
+    }
+
+    it("a denied caller gets the SAME rejection whether roadmapEnabled is true or false — no timing/existence oracle", async () => {
+      denyMembership();
+      mocks.prisma.user.findUnique.mockResolvedValue({ roadmapEnabled: true });
+      const resEnabled = await POST(req({ completed: true }), params());
+
+      vi.clearAllMocks();
+      mocks.getStepForMember.mockResolvedValue(todoStep());
+      denyMembership();
+      mocks.prisma.user.findUnique.mockResolvedValue({ roadmapEnabled: false });
+      const resDisabled = await POST(req({ completed: true }), params());
+
+      expect(resEnabled.status).toBe(403);
+      expect(resDisabled.status).toBe(403);
+      expect(await resEnabled.json()).toEqual(await resDisabled.json());
+    });
+
+    it("a denied caller's request NEVER reaches the roadmapEnabled lookup — the extra query only fires for verified members (closes the timing oracle)", async () => {
+      denyMembership();
+      const res = await POST(req({ completed: true }), params());
+      expect(res.status).toBe(403);
+      expect(mocks.prisma.user.findUnique).not.toHaveBeenCalled();
+      expect(mocks.recordRoadmapCompletion).not.toHaveBeenCalled();
+    });
+
+    it("membership is checked before the org lookup for a step that exists+published, regardless of flag value", async () => {
+      denyMembership();
+      mocks.prisma.user.findUnique.mockResolvedValue({ roadmapEnabled: false });
+      await POST(req({ completed: true }), params());
+      expect(mocks.requireCommunityMember).toHaveBeenCalledWith(BRAND_ID);
+      expect(mocks.prisma.user.findUnique).not.toHaveBeenCalled();
+    });
   });
 
   it("returns 409 for a LESSON-kind step — those auto-complete, never manually toggleable", async () => {

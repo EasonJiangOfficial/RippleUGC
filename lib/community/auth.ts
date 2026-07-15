@@ -172,7 +172,10 @@ export async function requireOrgLeader(): Promise<OrgLeaderResult> {
     orgName: row?.brandName ?? null,
     orgType: row?.orgType ?? "BRAND",
     teamRole: org.teamRole,
-    roadmapEnabled: row?.roadmapEnabled ?? true,
+    // Fail CLOSED (not ?? true) to match the server-side gate design
+    // elsewhere in this feature — a missing org row is a data anomaly, not
+    // grounds to leave Roadmap in effect.
+    roadmapEnabled: row?.roadmapEnabled ?? false,
     error: null,
   };
 }

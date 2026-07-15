@@ -206,8 +206,48 @@ describe("PATCH /api/community/settings — Features master toggles (roadmapEnab
     expect((await res.json()).roadmapEnabled).toBe(false);
   });
 
-  it("a MANAGER (leader, non-owner) can also disable alertsEnabled — this route's PATCH guard admits managers (unlike brand's owner-only)", async () => {
+  it("a MANAGER (leader, non-owner) is BLOCKED from disabling alertsEnabled — 403, row untouched (fix round 1: toggles are owner-only, unlike this route's other fields)", async () => {
     seedLeader("MANAGER");
+    const res = await PATCH(patchReq({ alertsEnabled: false }));
+    expect(res.status).toBe(403);
+    expect((await res.json()).error).toBe("Owner access required");
+    expect(mocks.prisma.user.update).not.toHaveBeenCalled();
+  });
+
+  it("a MANAGER is BLOCKED from enabling roadmapEnabled too (both toggles, not just alertsEnabled)", async () => {
+    seedLeader("MANAGER");
+    const res = await PATCH(patchReq({ roadmapEnabled: true }));
+    expect(res.status).toBe(403);
+    expect(mocks.prisma.user.update).not.toHaveBeenCalled();
+  });
+
+  it("a MANAGER is BLOCKED even when a toggle is mixed into an otherwise leader-accessible PATCH body", async () => {
+    seedLeader("MANAGER");
+    const res = await PATCH(
+      patchReq({ brandName: "New Name", alertsEnabled: false }),
+    );
+    expect(res.status).toBe(403);
+    expect(mocks.prisma.user.update).not.toHaveBeenCalled();
+  });
+
+  it("a MANAGER can still PATCH non-toggle fields normally — the owner gate does NOT widen to the rest of the route (regression guard)", async () => {
+    seedLeader("MANAGER");
+    mocks.prisma.user.update.mockResolvedValue({
+      ...COMMUNITY_PROFILE,
+      brandName: "New Name",
+    });
+    const res = await PATCH(patchReq({ brandName: "New Name" }));
+    expect(res.status).toBe(200);
+    expect(mocks.prisma.user.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { id: "community-1" },
+        data: expect.objectContaining({ brandName: "New Name" }),
+      }),
+    );
+  });
+
+  it("the OWNER can disable alertsEnabled — 200, persisted", async () => {
+    seedLeader("OWNER");
     mocks.prisma.user.update.mockResolvedValue({
       ...COMMUNITY_PROFILE,
       alertsEnabled: false,

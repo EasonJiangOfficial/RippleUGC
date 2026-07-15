@@ -84,7 +84,7 @@ export async function GET() {
  * Update the current community org's name + branding.
  */
 export async function PATCH(req: NextRequest) {
-  const { communityId, error } = await requireCommunityLeader();
+  const { communityId, teamRole, error } = await requireCommunityLeader();
   if (error) return error;
 
   let body: unknown;
@@ -99,6 +99,26 @@ export async function PATCH(req: NextRequest) {
     return NextResponse.json(
       { error: parsed.error.issues[0]?.message ?? "Invalid input" },
       { status: 400 },
+    );
+  }
+
+  // Master feature toggles (Settings → Features) are OWNER-only, unlike every
+  // other field on this route (name/branding/visibility stay leader-wide —
+  // owner OR manager — per requireCommunityLeader()'s existing contract; do
+  // NOT widen this check to those fields). Mirrors the brand route's
+  // owner-only PATCH gate (requireBrandOwner, app/api/brand/settings/route.ts)
+  // for these two fields specifically, since a non-owner MANAGER pulling
+  // Roadmap/Alerts out of effect for the whole org is an org-wide,
+  // irreversible-in-the-moment decision the brand side already restricts to
+  // the owner.
+  if (
+    (parsed.data.roadmapEnabled !== undefined ||
+      parsed.data.alertsEnabled !== undefined) &&
+    teamRole !== "OWNER"
+  ) {
+    return NextResponse.json(
+      { error: "Owner access required" },
+      { status: 403 },
     );
   }
 
