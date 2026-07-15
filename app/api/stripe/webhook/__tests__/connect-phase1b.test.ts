@@ -68,8 +68,11 @@ vi.mock("@/lib/portfolio/entitlement", () => ({
 }));
 vi.mock("@/lib/portfolio/queue", () => ({ enqueuePortfolioJob: vi.fn() }));
 vi.mock("@/lib/alerts/record", () => ({ recordAlert: vi.fn() }));
+const mockGetStripeConnectEnabled = vi.hoisted(() =>
+  vi.fn(async () => true),
+);
 vi.mock("@/lib/site-settings", () => ({
-  getStripeConnectEnabled: vi.fn(async () => true),
+  getStripeConnectEnabled: mockGetStripeConnectEnabled,
   getSiteSettings: vi.fn(),
   invalidateSettingsCache: vi.fn(),
 }));
@@ -116,7 +119,7 @@ async function loadPost() {
 describe("POST /api/stripe/webhook — Stripe Connect Phase 1b", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    delete process.env.STRIPE_CONNECT_ENABLED;
+    mockGetStripeConnectEnabled.mockResolvedValue(true);
     delete process.env.STRIPE_SECRET_KEY;
     delete process.env.STRIPE_WEBHOOK_SECRET;
     mockStripeEventLedgerCreate.mockResolvedValue({ stripeEventId: "evt_account_updated" });
@@ -189,6 +192,36 @@ describe("POST /api/stripe/webhook — Stripe Connect Phase 1b", () => {
     expect(
       mockStripeEventLedgerCreate.mock.invocationCallOrder[0],
     ).toBeLessThan(mockConnectedUpdateMany.mock.invocationCallOrder[0]);
+  });
+
+  it("gates the Connect-event branch on a FRESH toggle read (no stale-cache drop window)", async () => {
+    const POST = await loadPost();
+    mockConstructEvent.mockReturnValue(accountUpdatedEvent());
+
+    await POST(makeReq());
+
+    // FRESH read is what prevents a stale OFF cache from ack-and-dropping a real
+    // Connect event right after Connect is enabled. A cached read would be
+    // getStripeConnectEnabled() with no args — this asserts { fresh: true }.
+    expect(mockGetStripeConnectEnabled).toHaveBeenCalledWith({ fresh: true });
+  });
+
+  it("toggle OFF (fresh) acks + ledgers the Connect event WITHOUT dispatching it", async () => {
+    const POST = await loadPost();
+    mockGetStripeConnectEnabled.mockResolvedValue(false);
+    mockConstructEvent.mockReturnValue(accountUpdatedEvent());
+
+    const res = await POST(makeReq());
+    const body = await res.json();
+
+    expect(res.status).toBe(200);
+    expect(body).toEqual(
+      expect.objectContaining({ received: true, disabled: true }),
+    );
+    // Inert while OFF: the account.updated sync must NOT run.
+    expect(mockConnectedUpdateMany).not.toHaveBeenCalled();
+    // Still read FRESH (the whole point — no stale window either direction).
+    expect(mockGetStripeConnectEnabled).toHaveBeenCalledWith({ fresh: true });
   });
 
   it("dedupes a repeated StripeEventLedger id and skips reprocessing", async () => {

@@ -12,7 +12,7 @@ vi.mock("@/lib/site-settings", () => ({
 
 const mockPrisma = vi.hoisted(() => ({
   $transaction: vi.fn(),
-  payCycle: { findUnique: vi.fn() },
+  payCycle: { findUnique: vi.fn(), findMany: vi.fn() },
   payCycleFunding: {
     findUnique: vi.fn(),
     findFirst: vi.fn(),
@@ -73,6 +73,7 @@ import {
   runStripeConnectFundJob,
   runStripeConnectFundingReconciliation,
   runStripeConnectTransferJob,
+  runStripeConnectStrandRecoveryJob,
 } from "@/lib/stripe/connect-payouts-worker";
 
 const dec = (value: string) => new Prisma.Decimal(value);
@@ -1215,5 +1216,149 @@ describe("Stripe Connect payout worker helpers", () => {
 
     expect(result).toEqual({ count: 0 });
     expect(mockPrisma.payoutTransfer.updateMany).not.toHaveBeenCalled();
+  });
+});
+
+// ── CONCERN-A: crash-strand recovery sweep ──────────────────────────────────
+describe("runStripeConnectStrandRecoveryJob", () => {
+  const STRAND = { id: "cycle-strand", brandId: "brand-1" };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockGetStripeConnectEnabled.mockResolvedValue(true);
+    mockPrisma.$transaction.mockImplementation(
+      async (fn: (tx: typeof mockPrisma) => unknown) => fn(mockPrisma),
+    );
+    // Prep (create path) mocks — used when the sweep re-preps an ENABLED strand.
+    mockPrisma.payCycleFunding.findUnique.mockResolvedValue(null);
+    mockPrisma.payCycle.findUnique.mockResolvedValue({
+      id: STRAND.id,
+      brandId: STRAND.brandId,
+      entries: [
+        { creatorId: "creator-ready", totalPay: dec("100.00") },
+        { creatorId: "creator-no-account", totalPay: dec("50.00") },
+      ],
+    });
+    mockPrisma.connectedPayoutAccount.findMany.mockResolvedValue([
+      { userId: "creator-ready" },
+    ]);
+    mockPrisma.payCycleFunding.create.mockResolvedValue({ id: "funding-strand" });
+    mockPrisma.payoutTransfer.createMany.mockResolvedValue({ count: 2 });
+    mockPrisma.payment.updateMany.mockResolvedValue({ count: 0 });
+  });
+
+  it("uses the precise strand predicate: CLOSED + sentinel Payment + ZERO funding", async () => {
+    mockPrisma.payCycle.findMany.mockResolvedValue([]);
+
+    await runStripeConnectStrandRecoveryJob();
+
+    expect(mockPrisma.payCycle.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: {
+          status: "CLOSED",
+          // A cycle that already HAS a funding row is NOT a strand candidate —
+          // it belongs to reconcileExistingFundingOnReclose, never this sweep.
+          funding: null,
+          payments: {
+            some: {
+              provider: "STRIPE_CONNECT",
+              status: { in: ["PENDING", "APPROVED"] },
+            },
+          },
+        },
+      }),
+    );
+  });
+
+  it("ENABLED: re-preps a crash-stranded cycle (funding + PENDING transfer created) and alerts the recovery", async () => {
+    mockGetStripeConnectEnabled.mockResolvedValue(true);
+    mockPrisma.payCycle.findMany.mockResolvedValue([STRAND]);
+
+    const result = await runStripeConnectStrandRecoveryJob();
+
+    // Prep ran: a funding row + a PENDING transfer for the eligible creator.
+    expect(mockPrisma.payCycleFunding.create).toHaveBeenCalledTimes(1);
+    expect(mockPrisma.payoutTransfer.createMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        skipDuplicates: true,
+        data: expect.arrayContaining([
+          expect.objectContaining({
+            userId: "creator-ready",
+            transferStatus: "PENDING",
+          }),
+        ]),
+      }),
+    );
+    expect(result).toEqual({ scanned: 1, reprepared: 1, alerted: 0 });
+
+    // The recovery is observable via an alert scoped to the cycle.
+    const recoveryAlerts = mockRecordAlert.mock.calls.filter(
+      (c) => (c[0] as { code?: string }).code === "STRIPE_CONNECT_PREP_FAILED",
+    );
+    expect(recoveryAlerts).toHaveLength(1);
+    expect(recoveryAlerts[0][0]).toEqual(
+      expect.objectContaining({
+        code: "STRIPE_CONNECT_PREP_FAILED",
+        entityType: "payCycle",
+        entityId: STRAND.id,
+        context: expect.objectContaining({
+          payCycleId: STRAND.id,
+          brandId: STRAND.brandId,
+          recovered: true,
+        }),
+      }),
+    );
+  });
+
+  it("ENABLED idempotency: a healed cycle drops out of the predicate — a second tick creates no duplicate funding/transfer", async () => {
+    // Tick 1 sees the strand; tick 2 sees nothing (the cycle now HAS funding, so
+    // `funding: null` excludes it). The unique constraints
+    // (PayCycleFunding.payCycleId @unique, PayoutTransfer @@unique([payCycleId,
+    // userId]) + skipDuplicates) enforce this at the DB; the predicate is the
+    // first-line guard proven here.
+    mockPrisma.payCycle.findMany
+      .mockResolvedValueOnce([STRAND])
+      .mockResolvedValueOnce([]);
+
+    await runStripeConnectStrandRecoveryJob();
+    await runStripeConnectStrandRecoveryJob();
+
+    expect(mockPrisma.payCycleFunding.create).toHaveBeenCalledTimes(1);
+    expect(mockPrisma.payoutTransfer.createMany).toHaveBeenCalledTimes(1);
+  });
+
+  it("DISABLED: does NOT re-prep; records exactly one STRAND_DETECTED alert per cycle across two ticks (dedup key)", async () => {
+    mockGetStripeConnectEnabled.mockResolvedValue(false);
+    mockPrisma.payCycle.findMany.mockResolvedValue([STRAND]);
+
+    const r1 = await runStripeConnectStrandRecoveryJob();
+    const r2 = await runStripeConnectStrandRecoveryJob();
+
+    // No re-prep and no sentinel mutation while Connect is OFF.
+    expect(mockPrisma.payCycleFunding.create).not.toHaveBeenCalled();
+    expect(mockPrisma.payoutTransfer.createMany).not.toHaveBeenCalled();
+    expect(mockPrisma.payment.updateMany).not.toHaveBeenCalled();
+    expect(r1).toEqual({ scanned: 1, reprepared: 0, alerted: 1 });
+    expect(r2).toEqual({ scanned: 1, reprepared: 0, alerted: 1 });
+
+    // Both ticks alert with the SAME (code, entityType, entityId) — that tuple is
+    // recordAlert's dedup fingerprint, so the two ticks collapse into ONE row.
+    const detected = mockRecordAlert.mock.calls.filter(
+      (c) => (c[0] as { code?: string }).code === "STRIPE_CONNECT_STRAND_DETECTED",
+    );
+    expect(detected).toHaveLength(2);
+    for (const call of detected) {
+      expect(call[0]).toEqual(
+        expect.objectContaining({
+          code: "STRIPE_CONNECT_STRAND_DETECTED",
+          entityType: "payCycle",
+          entityId: STRAND.id,
+          context: expect.objectContaining({
+            payCycleId: STRAND.id,
+            brandId: STRAND.brandId,
+          }),
+        }),
+      );
+    }
   });
 });
