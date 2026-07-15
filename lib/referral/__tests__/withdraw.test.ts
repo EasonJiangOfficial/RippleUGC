@@ -14,6 +14,9 @@ const mockTransaction = vi.fn();
 const mockWithdrawalUpdate = vi.fn();
 const mockWithdrawalUpdateMany = vi.fn();
 const mockCommissionUpdateMany = vi.fn();
+// Codex D1/D6: an INDETERMINATE createTransfer failure alerts instead of
+// releasing — the classifier itself is pure and NOT mocked (driven by err.type).
+const mockRecordAlert = vi.fn();
 
 vi.mock("@/lib/referral/settings", () => ({
   isReferralProgramActive: () => mockIsActive(),
@@ -32,6 +35,10 @@ vi.mock("@/lib/site-settings", () => ({
   getStripeConnectEnabled: vi.fn(async () => true),
   getSiteSettings: vi.fn(),
   invalidateSettingsCache: vi.fn(),
+}));
+
+vi.mock("@/lib/alerts/record", () => ({
+  recordAlert: (...args: unknown[]) => mockRecordAlert(...args),
 }));
 
 vi.mock("@/lib/prisma", () => ({
@@ -208,7 +215,7 @@ describe("requestReferralWithdrawal", () => {
     });
   });
 
-  it("marks failed and releases commissions when Stripe rejects the transfer", async () => {
+  it("marks failed and releases commissions when Stripe DEFINITELY rejects the transfer", async () => {
     const created = {
       id: "wd_fail",
       userId: "creator_1",
@@ -250,7 +257,11 @@ describe("requestReferralWithdrawal", () => {
       }),
     );
 
-    mockCreateTransfer.mockRejectedValue(new Error("Stripe down"));
+    // Codex D1/D6: only a POSITIVE Stripe rejection (err.type set) is DEFINITE —
+    // safe to fail + release the claims.
+    mockCreateTransfer.mockRejectedValue(
+      Object.assign(new Error("Stripe down"), { type: "StripeInvalidRequestError" }),
+    );
 
     await expect(requestReferralWithdrawal("creator_1")).rejects.toThrow("Stripe down");
     expect(mockTransaction).toHaveBeenCalledTimes(2);
@@ -266,6 +277,61 @@ describe("requestReferralWithdrawal", () => {
       },
     });
     expect(mockWithdrawalUpdateMany).not.toHaveBeenCalled();
+    // A definite rejection never fires the indeterminate-hold alert.
+    expect(mockRecordAlert).not.toHaveBeenCalled();
+  });
+
+  it("Codex D1/D6 test 2: an INDETERMINATE Stripe error holds the withdrawal PROCESSING (no release) and alerts", async () => {
+    const created = {
+      id: "wd_indet",
+      userId: "creator_1",
+      amountCents: 5000,
+      status: "PROCESSING",
+      idempotencyKey: "referral:withdraw:wd_indet",
+    };
+
+    // Only ONE $transaction is queued — the initial claim tx. Codex D1/D6: an
+    // indeterminate result must NOT open a second (release) transaction; the
+    // claims stay reserved (double-pay guard) and the reconciler adopts-or-fails
+    // it later against Stripe by transfer_group.
+    mockTransaction.mockImplementationOnce(async (fn: (tx: unknown) => unknown) =>
+      fn({
+        referralWithdrawal: {
+          count: vi.fn().mockResolvedValue(0),
+          create: vi.fn().mockResolvedValue({
+            ...created,
+            amountCents: 0,
+            status: "PENDING",
+          }),
+          update: vi.fn().mockResolvedValue(created),
+        },
+        referralCommission: {
+          updateMany: vi.fn().mockResolvedValue({ count: 1 }),
+          aggregate: vi.fn().mockResolvedValue({
+            _sum: { amountCents: 5000 },
+          }),
+        },
+      }),
+    );
+
+    // A plain Error (no .type) — Stripe's connection/5xx/timeout/unknown class.
+    mockCreateTransfer.mockRejectedValue(new Error("socket hang up"));
+
+    await expect(requestReferralWithdrawal("creator_1")).rejects.toThrow(
+      "socket hang up",
+    );
+
+    expect(mockTransaction).toHaveBeenCalledTimes(1);
+    expect(mockWithdrawalUpdateMany).not.toHaveBeenCalled();
+    expect(mockRecordAlert).toHaveBeenCalledWith(
+      expect.objectContaining({
+        severity: "ERROR",
+        source: "api/referral-withdrawal",
+        code: "REFERRAL_WITHDRAWAL_INDETERMINATE_HELD",
+        entityType: "referralWithdrawal",
+        entityId: "wd_indet",
+      }),
+    );
   });
 
   it("keeps commissions reserved when local transfer id update fails after Stripe accepts", async () => {
