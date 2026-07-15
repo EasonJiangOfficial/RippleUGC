@@ -4,6 +4,7 @@ import { z } from "zod";
 import { STRIPE_CONNECT_ENABLED } from "@/lib/feature-flags";
 import { prisma } from "@/lib/prisma";
 import { requireSession } from "@/lib/session";
+import { guardAdminImpersonation } from "@/lib/admin/impersonation";
 import { isCreatorCapable } from "@/lib/creator/capability";
 import {
   createAccountLink,
@@ -55,6 +56,12 @@ export async function POST(req: NextRequest) {
   const { userId, error } = await requireSession();
   if (error) return error;
 
+  // Creating a payout account is an IRREVERSIBLE Stripe mutation whose chosen
+  // country is immutable — block admin act-as, exactly like billing/deletion/
+  // referral-withdraw. An admin acting as creator B must not create B's account.
+  const guarded = await guardAdminImpersonation();
+  if (guarded) return guarded;
+
   // Dual-account F2: creator-capable = classic CREATOR OR a BRAND owner/community
   // leader who opted into a creator account (isCreatorEnabled). The Express
   // account is created + linked to the SESSION user's OWN connectedPayoutAccount
@@ -62,7 +69,12 @@ export async function POST(req: NextRequest) {
   // payout identity. A dedicated VA / non-enabled BRAND stays 403.
   const user = await prisma.user.findUnique({
     where: { id: userId! },
-    select: { email: true, role: true, isCreatorEnabled: true },
+    select: {
+      email: true,
+      role: true,
+      isCreatorEnabled: true,
+      payoutAccountCountryIntent: true,
+    },
   });
   if (!user) {
     return NextResponse.json({ error: "User not found" }, { status: 404 });
@@ -74,8 +86,24 @@ export async function POST(req: NextRequest) {
   // Validate the requested payout country at the API boundary BEFORE any Stripe
   // call. Absent = no change (defaults to US on create). An unsupported code is a
   // 400 and never reaches Stripe.
-  const raw = await req.json().catch(() => ({}));
-  const parsed = onboardingBodySchema.safeParse(raw ?? {});
+  //
+  // F1: ONLY a genuinely EMPTY body maps to {} (the US-default back-compat path).
+  // A non-empty body that is malformed JSON or a non-object (incl. top-level
+  // `null`) is a 400 — a truncated `{"country":"CA"` must NOT silently create a
+  // US account that then locks the creator out of CA.
+  const rawText = await req.text();
+  let requestBody: unknown = {};
+  if (rawText.trim() !== "") {
+    try {
+      requestBody = JSON.parse(rawText);
+    } catch {
+      return NextResponse.json(
+        { error: "Invalid request body" },
+        { status: 400 },
+      );
+    }
+  }
+  const parsed = onboardingBodySchema.safeParse(requestBody);
   if (!parsed.success) {
     return NextResponse.json({ error: "Invalid request body" }, { status: 400 });
   }
@@ -100,18 +128,25 @@ export async function POST(req: NextRequest) {
     select: { stripeAccountId: true, country: true },
   });
 
-  // Country is IMMUTABLE once the Stripe account exists. If the creator already
-  // has an account and requests a DIFFERENT country, reject — Stripe can't change
-  // an account's country, and silently reusing the old one would be misleading.
-  // (Account re-creation under a new country is intentionally out of scope.)
+  // The persisted creation-intent (F4), ignored if it somehow holds an invalid
+  // value (defensive — we only ever write validated codes).
+  const intentCountry = isSupportedPayoutCountry(user.payoutAccountCountryIntent)
+    ? user.payoutAccountCountryIntent
+    : undefined;
+
+  // Country is IMMUTABLE. The lock is the CREATED account's country if one
+  // exists, else the persisted creation-intent — so a different-country retry is
+  // rejected even when a prior DB-write failure left NO account row (F4). Stripe
+  // can't change an account's country; account re-creation is out of scope.
+  const lockedCountry = existing?.country ?? intentCountry ?? null;
   if (
-    existing &&
     requestedCountry !== undefined &&
-    existing.country !== requestedCountry
+    lockedCountry !== null &&
+    lockedCountry !== requestedCountry
   ) {
     return NextResponse.json(
       {
-        error: `Your payout account is already set up for ${existing.country}. The payout country can't be changed after setup — please contact support if you need to change it.`,
+        error: `Your payout account is already set up for ${lockedCountry}. The payout country can't be changed after setup — please contact support if you need to change it.`,
       },
       { status: 409 },
     );
@@ -119,9 +154,24 @@ export async function POST(req: NextRequest) {
 
   let stripeAccountId = existing?.stripeAccountId ?? null;
   if (!stripeAccountId) {
+    // F4 state machine — country durable BEFORE the Stripe call:
+    //   1. Resolve countryToCreate = request ?? stored intent ?? US.
+    //   2. Persist the intent (if not already equal) — so a crash/DB-failure
+    //      AFTER accounts.create can only ever be retried under the SAME country
+    //      (a different-country retry 409s at the lock above, even pre-Stripe).
+    //      If this write fails, we never call Stripe → no orphan.
+    //   3. accounts.create (idempotency-keyed) → attach the row.
+    const countryToCreate =
+      requestedCountry ?? intentCountry ?? DEFAULT_PAYOUT_COUNTRY;
+    if (user.payoutAccountCountryIntent !== countryToCreate) {
+      await prisma.user.update({
+        where: { id: userId! },
+        data: { payoutAccountCountryIntent: countryToCreate },
+      });
+    }
     const account = await createExpressAccount({
       email: user.email,
-      country: requestedCountry ?? DEFAULT_PAYOUT_COUNTRY,
+      country: countryToCreate,
       metadata: { userId: userId! },
       idempotencyKey: `connect-account:${userId!}`,
     });
