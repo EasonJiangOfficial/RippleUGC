@@ -35,7 +35,6 @@ import { isPortfolioFreeForEmail } from "@/lib/portfolio/entitlement";
 import { enqueuePortfolioJob } from "@/lib/portfolio/queue";
 import { recordAlert } from "@/lib/alerts/record";
 import { ALERT_SOURCES, ALERT_CODES } from "@/lib/alerts/registry";
-import { getStripeConnectEnabled } from "@/lib/site-settings";
 import {
   getStripeEventPolicy,
   isStripeConnectEventType,
@@ -55,6 +54,7 @@ import {
   handleFundingPaymentIntentFailed,
   handleFundingPaymentIntentSucceeded,
   handlePayoutTransferEvent,
+  rearmIneligibleTransfersOnAccountReady,
 } from "@/lib/stripe/connect-payouts-worker";
 
 /**
@@ -781,10 +781,12 @@ function eventCreatedAt(event: Stripe.Event): Date {
 async function dispatchStripeEvent(event: Stripe.Event): Promise<void> {
   switch (event.type) {
     case "account.updated": {
-      await syncConnectedPayoutAccountFromStripe(
-        event.data.object as Stripe.Account,
-        eventCreatedAt(event),
-      );
+      const account = event.data.object as Stripe.Account;
+      await syncConnectedPayoutAccountFromStripe(account, eventCreatedAt(event));
+      // F5(b): if this account just became READY, re-arm any POST-DEBIT transfers
+      // that were flipped INELIGIBLE while it was not READY, so the next transfer
+      // tick pays those already-funded creators via Connect.
+      await rearmIneligibleTransfersOnAccountReady(account);
       break;
     }
 
@@ -1309,21 +1311,16 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    // Connect events are inert while the toggle is off — ledger + ack, no
-    // dispatch. FRESH read (not cached): the disabled branch marks the event
-    // PROCESSED and 200s, and Stripe never retries a 200 — so a stale OFF cache
-    // permanently DROPS the event. That bites right after an admin turns Connect
-    // ON: a stale-cache instance (still reading OFF for up to 30s) would ack-and-
-    // drop a real Connect event (payout.failed, account.updated) instead of
-    // dispatching it. A fresh read closes that stale window, matching the money
-    // seams. No other behavior change: when genuinely OFF this still ledgers +
-    // acks; when ON it falls through to normal dispatch as before.
-    if (!(await getStripeConnectEnabled({ fresh: true }))) {
-      await markStripeEventLedgerProcessed(event.id).catch((e) => {
-        console.error("[stripe/webhook] failed to mark disabled Connect event processed:", e);
-      });
-      return NextResponse.json({ received: true, disabled: true });
-    }
+    // Codex F4: Connect events are NOT gated on the toggle here. The kill switch
+    // gates INITIATION of debits/transfers (the fund and transfer jobs — all fresh
+    // reads), NOT passive lifecycle bookkeeping for money already in flight. The
+    // old OFF-branch marked the event PROCESSED and 200-acked it, and Stripe never
+    // retries a 200 — so a transfer.reversed / payout.failed that arrived while OFF
+    // was permanently dropped, and (because charge.dispute.created is a Connect
+    // event by TYPE) even PLATFORM disputes were dropped while OFF. Dispatching
+    // unconditionally — after signature verification + the Connect ledger dedup
+    // above — lets the passive handlers record lifecycle state; the event.account
+    // split inside dispatchStripeEvent still routes Connect-vs-platform correctly.
   }
 
   // Idempotency log — record receipt + check for prior success.

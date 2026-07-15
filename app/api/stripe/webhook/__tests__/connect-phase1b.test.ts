@@ -26,6 +26,8 @@ const mockStripeEventLedgerUpdate = vi.fn();
 const mockStripeEventLedgerFindUnique = vi.fn();
 const mockStripeEventUpsert = vi.fn();
 const mockStripeEventUpdate = vi.fn();
+const mockPayoutTransferFindMany = vi.fn();
+const mockPaymentFindFirst = vi.fn();
 
 vi.mock("@/lib/prisma", () => ({
   prisma: {
@@ -38,6 +40,11 @@ vi.mock("@/lib/prisma", () => ({
     payoutTransfer: {
       updateMany: (...args: unknown[]) => mockPayoutTransferUpdateMany(...args),
       update: vi.fn(),
+      // F5(b): the account.updated case re-arms INELIGIBLE transfers when READY.
+      findMany: (...args: unknown[]) => mockPayoutTransferFindMany(...args),
+    },
+    payment: {
+      findFirst: (...args: unknown[]) => mockPaymentFindFirst(...args),
     },
     stripeEventLedger: {
       create: (...args: unknown[]) => mockStripeEventLedgerCreate(...args),
@@ -131,6 +138,9 @@ describe("POST /api/stripe/webhook — Stripe Connect Phase 1b", () => {
     mockConnectedUpdateMany.mockResolvedValue({ count: 1 });
     mockFundingUpdateMany.mockResolvedValue({ count: 1 });
     mockPayoutTransferUpdateMany.mockResolvedValue({ count: 1 });
+    // F5(b) re-arm: no INELIGIBLE transfers waiting unless a test overrides.
+    mockPayoutTransferFindMany.mockResolvedValue([]);
+    mockPaymentFindFirst.mockResolvedValue(null);
     mockPlanForPriceId.mockReturnValue("PRO");
   });
 
@@ -194,34 +204,40 @@ describe("POST /api/stripe/webhook — Stripe Connect Phase 1b", () => {
     ).toBeLessThan(mockConnectedUpdateMany.mock.invocationCallOrder[0]);
   });
 
-  it("gates the Connect-event branch on a FRESH toggle read (no stale-cache drop window)", async () => {
+  it("F4: does NOT consult the toggle to dispatch a Connect event (passive bookkeeping is never gated)", async () => {
     const POST = await loadPost();
     mockConstructEvent.mockReturnValue(accountUpdatedEvent());
 
     await POST(makeReq());
 
-    // FRESH read is what prevents a stale OFF cache from ack-and-dropping a real
-    // Connect event right after Connect is enabled. A cached read would be
-    // getStripeConnectEnabled() with no args — this asserts { fresh: true }.
-    expect(mockGetStripeConnectEnabled).toHaveBeenCalledWith({ fresh: true });
+    // The old code gated Connect-event dispatch on getStripeConnectEnabled({fresh})
+    // and 200-ack-dropped it while OFF. F4 removed that gate: the kill switch gates
+    // INITIATION of debits/transfers, not lifecycle bookkeeping. The webhook lane
+    // must not consult the toggle at all — a stale/OFF toggle can never drop an
+    // in-flight lifecycle event again.
+    expect(mockGetStripeConnectEnabled).not.toHaveBeenCalled();
   });
 
-  it("toggle OFF (fresh) acks + ledgers the Connect event WITHOUT dispatching it", async () => {
+  it("F4: an OFF toggle STILL dispatches the Connect event (in-flight bookkeeping is not dropped)", async () => {
     const POST = await loadPost();
+    // Even with the global toggle OFF, a payout.failed / transfer.reversed /
+    // account.updated for money already in flight must be recorded — a 200-ack
+    // with no dispatch would permanently drop it (Stripe never retries a 200).
     mockGetStripeConnectEnabled.mockResolvedValue(false);
     mockConstructEvent.mockReturnValue(accountUpdatedEvent());
 
     const res = await POST(makeReq());
-    const body = await res.json();
 
     expect(res.status).toBe(200);
-    expect(body).toEqual(
-      expect.objectContaining({ received: true, disabled: true }),
+    // The account.updated sync RAN despite OFF.
+    expect(mockConnectedUpdateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { stripeAccountId: "acct_1" },
+        data: expect.objectContaining({ status: "READY" }),
+      }),
     );
-    // Inert while OFF: the account.updated sync must NOT run.
-    expect(mockConnectedUpdateMany).not.toHaveBeenCalled();
-    // Still read FRESH (the whole point — no stale window either direction).
-    expect(mockGetStripeConnectEnabled).toHaveBeenCalledWith({ fresh: true });
+    // And the toggle was never consulted on the dispatch path.
+    expect(mockGetStripeConnectEnabled).not.toHaveBeenCalled();
   });
 
   it("dedupes a repeated StripeEventLedger id and skips reprocessing", async () => {
@@ -296,6 +312,87 @@ describe("POST /api/stripe/webhook — Stripe Connect Phase 1b", () => {
     expect(mockFundingUpdateMany).not.toHaveBeenCalledWith(
       expect.objectContaining({
         data: expect.objectContaining({ status: "FUNDS_AVAILABLE" }),
+      }),
+    );
+  });
+
+  it("F4 / Codex test 6: an in-flight transfer.reversed is recorded even while the toggle is OFF", async () => {
+    const POST = await loadPost();
+    mockGetStripeConnectEnabled.mockResolvedValue(false);
+    mockConstructEvent.mockReturnValue({
+      id: "evt_transfer_reversed",
+      type: "transfer.reversed",
+      livemode: false,
+      created: 1_767_000_010,
+      data: {
+        object: {
+          id: "tr_1",
+          reversed: true,
+          metadata: { payoutTransferId: "pt_1", payCycleId: "cycle-1", userId: "u1" },
+        },
+      },
+    });
+
+    const res = await POST(makeReq());
+
+    expect(res.status).toBe(200);
+    // A reversal of money that already left the platform MUST still be recorded.
+    expect(mockPayoutTransferUpdateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          transferStatus: "REVERSED",
+          payoutStatus: "FAILED",
+        }),
+      }),
+    );
+  });
+
+  it("F4 / Codex test 6: an in-flight payout.failed is recorded even while the toggle is OFF", async () => {
+    const POST = await loadPost();
+    mockGetStripeConnectEnabled.mockResolvedValue(false);
+    mockConstructEvent.mockReturnValue({
+      id: "evt_payout_failed",
+      type: "payout.failed",
+      livemode: false,
+      account: "acct_creator_1",
+      created: 1_767_000_011,
+      data: { object: { id: "po_1", object: "payout", status: "failed", failure_message: "R01" } },
+    });
+
+    const res = await POST(makeReq());
+
+    expect(res.status).toBe(200);
+    expect(mockPayoutTransferUpdateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ payoutStatus: "FAILED" }),
+      }),
+    );
+  });
+
+  it("F4(b) / Codex test 6: a charge.dispute.created records DISPUTED even while the toggle is OFF (dispute bookkeeping not dropped)", async () => {
+    const POST = await loadPost();
+    mockGetStripeConnectEnabled.mockResolvedValue(false);
+    mockConstructEvent.mockReturnValue({
+      id: "evt_dispute",
+      type: "charge.dispute.created",
+      livemode: false,
+      account: "acct_connected", // Connect-account dispute → funding path
+      created: 1_767_000_012,
+      data: {
+        object: { id: "dp_1", charge: { id: "ch_1", payment_intent: "pi_1" } },
+      },
+    });
+
+    const res = await POST(makeReq());
+
+    expect(res.status).toBe(200);
+    // The old OFF-branch dropped charge.dispute.created (a Connect event by TYPE)
+    // before the event.account split — including PLATFORM disputes. With the gate
+    // gone, the dispute is dispatched and its funding marked DISPUTED while OFF.
+    expect(mockFundingUpdateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { stripePaymentIntentId: "pi_1" },
+        data: { status: "DISPUTED" },
       }),
     );
   });

@@ -185,6 +185,17 @@ export const ALERT_CODES = {
   // fire, and unattended sentinel-unlock on a money seam is too risky) — an
   // operator must decide. Entity-scoped per cycle so it dedupes across ticks.
   STRIPE_CONNECT_STRAND_DETECTED: "STRIPE_CONNECT_STRAND_DETECTED",
+  // Codex F5(a) — a Connect cycle's funding failed PRE-DEBIT (no ACH debit ever
+  // succeeded: no usable brand funding source, or the PaymentIntent came back
+  // requires_payment_method/canceled). Its PENDING transfers were cancelled and
+  // its sentinel-locked Payment rows were unlocked back to the legacy lane so the
+  // cycle is payable by hand — no money moved via Connect. Entity-scoped per cycle.
+  STRIPE_CONNECT_FUNDING_RELEASED: "STRIPE_CONNECT_FUNDING_RELEASED",
+  // Codex F5(b) — a creator whose funded transfer was flipped INELIGIBLE at
+  // transfer time (account not READY, funds already collected) became READY again
+  // via account.updated; the transfer was re-armed PENDING so the next transfer
+  // tick pays them via Connect. Entity-scoped per transfer.
+  STRIPE_CONNECT_TRANSFER_REARMED: "STRIPE_CONNECT_TRANSFER_REARMED",
   // Plan sync (lib/plan.ts syncPlanFromStripe)
   PLAN_SYNC_FAILED: "PLAN_SYNC_FAILED",
   // Stripe checkout

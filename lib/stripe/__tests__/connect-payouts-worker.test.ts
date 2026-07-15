@@ -29,7 +29,7 @@ const mockPrisma = vi.hoisted(() => ({
     updateMany: vi.fn(),
     update: vi.fn(),
   },
-  payment: { updateMany: vi.fn() },
+  payment: { updateMany: vi.fn(), findMany: vi.fn(), findFirst: vi.fn() },
   brandFundingSource: { findUnique: vi.fn() },
 }));
 
@@ -74,6 +74,7 @@ import {
   runStripeConnectFundingReconciliation,
   runStripeConnectTransferJob,
   runStripeConnectStrandRecoveryJob,
+  rearmIneligibleTransfersOnAccountReady,
 } from "@/lib/stripe/connect-payouts-worker";
 
 const dec = (value: string) => new Prisma.Decimal(value);
@@ -100,6 +101,11 @@ describe("Stripe Connect payout worker helpers", () => {
     // Defaults so the TOCTOU Payment-lock + #6 stalled-transfer recovery + the
     // #3 past-PENDING divergence query are no-ops unless a test exercises them.
     mockPrisma.payment.updateMany.mockResolvedValue({ count: 0 });
+    // F2 belt-and-braces: computeFundingPlan queries already-paid (SENT/CONFIRMED)
+    // Payments — no creator is pre-paid unless a test overrides. F5(b) re-arm reads
+    // the sentinel Payment via findFirst — default "no locked Payment".
+    mockPrisma.payment.findMany.mockResolvedValue([]);
+    mockPrisma.payment.findFirst.mockResolvedValue(null);
     mockPrisma.payoutTransfer.findMany.mockResolvedValue([]);
     mockStripe.transfers.list.mockResolvedValue({ data: [] });
   });
@@ -615,6 +621,67 @@ describe("Stripe Connect payout worker helpers", () => {
     );
   });
 
+  it("F5(a) / Codex test 2: fund job with an unusable source flips FAILED and RELEASES the cycle to legacy (never a terminal strand)", async () => {
+    mockPrisma.payCycleFunding.findFirst.mockResolvedValue({
+      id: "funding-1",
+      payCycleId: "cycle-1",
+      brandId: "brand-1",
+      totalAmountCents: 10_000,
+      idempotencyKey: "funding:cycle-1",
+    });
+    // ACTIVE status but NO payment method → not debitable (the requires_payment_
+    // method / missing-PM class). Must NOT land as FAILED + PENDING transfer +
+    // sentinel-locked; it must recover to a legacy-payable state.
+    mockPrisma.brandFundingSource.findUnique.mockResolvedValue({
+      status: "ACTIVE",
+      stripeCustomerId: "cus_brand",
+      stripePaymentMethodId: null,
+      stripeMandateId: null,
+    });
+    mockPrisma.payCycleFunding.updateMany.mockResolvedValue({ count: 1 });
+    mockPrisma.payoutTransfer.updateMany.mockResolvedValue({ count: 1 });
+    mockPrisma.payment.updateMany.mockResolvedValue({ count: 1 });
+
+    await runStripeConnectFundJob({ payCycleId: "cycle-1" });
+
+    // No debit was attempted.
+    expect(mockStripe.paymentIntents.create).not.toHaveBeenCalled();
+    // Funding flipped to FAILED.
+    expect(mockPrisma.payCycleFunding.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { id: "funding-1", status: "PENDING" },
+        data: { status: "FAILED" },
+      }),
+    );
+    // RELEASE: PENDING transfers cancelled INELIGIBLE...
+    expect(mockPrisma.payoutTransfer.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { payCycleId: "cycle-1", transferStatus: "PENDING" },
+        data: expect.objectContaining({ transferStatus: "INELIGIBLE" }),
+      }),
+    );
+    // ...and sentinel-locked Payments unlocked back to the legacy lane.
+    expect(mockPrisma.payment.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: {
+          payCycleId: "cycle-1",
+          provider: "STRIPE_CONNECT",
+          status: { in: ["PENDING", "APPROVED"] },
+        },
+        data: { provider: null },
+      }),
+    );
+    // ...and an operator alert names the released cycle.
+    const releasedAlerts = mockRecordAlert.mock.calls.filter(
+      (c) =>
+        (c[0] as { code?: string }).code === "STRIPE_CONNECT_FUNDING_RELEASED",
+    );
+    expect(releasedAlerts).toHaveLength(1);
+    expect(releasedAlerts[0][0]).toEqual(
+      expect.objectContaining({ entityType: "payCycle", entityId: "cycle-1" }),
+    );
+  });
+
   it("Q1: fund job debits the re-read (re-closed) total, not the stale pre-claim amount", async () => {
     mockPrisma.payCycleFunding.findFirst.mockResolvedValue({
       id: "funding-1",
@@ -915,6 +982,52 @@ describe("Stripe Connect payout worker helpers", () => {
     expect(result.updated).toBeGreaterThanOrEqual(1);
   });
 
+  it("F3 / Codex tests 4+5: reconciliation rediscovers a PENDING funding orphaned by a skipped/failed enqueue and funds it exactly once", async () => {
+    // A committed PENDING funding whose fund job was never queued — the enqueue
+    // returned silently while OFF, or a Redis/BullMQ enqueue simply failed. Neither
+    // the settle-wait scan (stripePaymentIntentId != null) nor the strand sweep
+    // (funding:null) ever sees it; only this durable discovery does. It must be
+    // claimed + debited EXACTLY once (the fund job's atomic claim guarantees it).
+    mockPrisma.payCycleFunding.findMany.mockImplementation(
+      async (args: { where?: { status?: unknown; stripePaymentIntentId?: unknown } }) =>
+        args?.where?.status === "PENDING" &&
+        args?.where?.stripePaymentIntentId === null
+          ? [{ id: "funding-orphan" }]
+          : [],
+    );
+    mockPrisma.payCycleFunding.findFirst.mockResolvedValue({
+      id: "funding-orphan",
+      payCycleId: "cycle-1",
+      brandId: "brand-1",
+      totalAmountCents: 10_000,
+      idempotencyKey: "funding:cycle-1",
+    });
+    mockPrisma.payCycleFunding.findUnique.mockResolvedValue({
+      totalAmountCents: 10_000,
+    });
+    mockPrisma.brandFundingSource.findUnique.mockResolvedValue({
+      status: "ACTIVE",
+      stripeCustomerId: "cus_brand",
+      stripePaymentMethodId: "pm_bank",
+      stripeMandateId: "mandate_1",
+    });
+    mockStripe.paymentIntents.create.mockResolvedValue({
+      id: "pi_orphan",
+      status: "processing",
+    });
+
+    await runStripeConnectFundingReconciliation();
+
+    expect(mockStripe.paymentIntents.create).toHaveBeenCalledTimes(1);
+    expect(mockStripe.paymentIntents.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        amount: 10_000,
+        metadata: expect.objectContaining({ payCycleId: "cycle-1" }),
+      }),
+      { idempotencyKey: "funding:cycle-1" },
+    );
+  });
+
   it("transfer job only processes rows whose funding is already FUNDS_AVAILABLE", async () => {
     mockPrisma.payoutTransfer.findMany.mockResolvedValue([]);
 
@@ -1202,20 +1315,120 @@ describe("Stripe Connect payout worker helpers", () => {
     );
   });
 
-  it("payout handler early-returns { count: 0 } and writes nothing when the toggle is OFF", async () => {
-    // Regression: enabled() is async — a bare `!enabled()` (a Promise) is always
-    // falsy, so this OFF-toggle backstop was dead. With `await enabled()` OFF must
-    // short-circuit before any DB write.
+  it("F4: passive payout bookkeeping RUNS even when the toggle is OFF (kill switch gates initiation, not lifecycle)", async () => {
+    // Codex F4: the kill switch stops NEW debits/transfers, NOT lifecycle updates
+    // for money already in flight. A payout.failed that lands while OFF must still
+    // be recorded — the webhook 200-acks it and Stripe never retries a 200. Gating
+    // here would leave the creator recorded as paid and block the legacy fallback.
     mockGetStripeConnectEnabled.mockResolvedValue(false);
+    mockPrisma.payoutTransfer.updateMany.mockResolvedValue({ count: 1 });
 
     const result = await handleConnectedAccountPayoutEvent(
-      { id: "po_off", status: "paid" } as never,
+      {
+        id: "po_off",
+        status: "failed",
+        failure_message: "insufficient funds",
+      } as never,
       "acct_1",
-      "PAID",
+      "FAILED",
     );
 
+    expect(result).toEqual({ count: 1 });
+    expect(mockPrisma.payoutTransfer.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({
+          transferStatus: "TRANSFERRED",
+          user: { connectedPayoutAccount: { stripeAccountId: "acct_1" } },
+        }),
+        data: expect.objectContaining({ payoutStatus: "FAILED" }),
+      }),
+    );
+  });
+
+  it("F4: still no-ops without a connected-account id (the only remaining structural guard)", async () => {
+    mockGetStripeConnectEnabled.mockResolvedValue(true);
+    const result = await handleConnectedAccountPayoutEvent(
+      { id: "po_x", status: "paid" } as never,
+      undefined,
+      "PAID",
+    );
     expect(result).toEqual({ count: 0 });
     expect(mockPrisma.payoutTransfer.updateMany).not.toHaveBeenCalled();
+  });
+
+  // ── F5(b) / Codex test 7: auto-retry a post-debit INELIGIBLE on account READY ──
+  const readyAccount = {
+    id: "acct_ready",
+    payouts_enabled: true,
+    capabilities: { transfers: "active" },
+    details_submitted: true,
+    requirements: { currently_due: [], past_due: [] },
+  };
+
+  it("F5(b): re-arms a POST-DEBIT INELIGIBLE transfer to PENDING when a sentinel-locked creator becomes READY", async () => {
+    mockPrisma.payoutTransfer.findMany.mockResolvedValue([
+      { id: "pt_1", payCycleId: "cycle-1", userId: "creator-1", amountCents: 5_000 },
+    ]);
+    // The Payment is STILL Connect-sentinel-locked → this creator was eligible at
+    // prep (funds collected) and only lost READY at transfer time. Safe to re-arm.
+    mockPrisma.payment.findFirst.mockResolvedValue({ id: "pay-1" });
+    mockPrisma.payoutTransfer.updateMany.mockResolvedValue({ count: 1 });
+
+    const result = await rearmIneligibleTransfersOnAccountReady(
+      readyAccount as never,
+    );
+
+    expect(result).toEqual({ rearmed: 1 });
+    // Candidates are POST-debit (FUNDS_AVAILABLE), positive-amount, this-account only.
+    expect(mockPrisma.payoutTransfer.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({
+          transferStatus: "INELIGIBLE",
+          amountCents: { gt: 0 },
+          funding: { status: "FUNDS_AVAILABLE" },
+          user: { connectedPayoutAccount: { stripeAccountId: "acct_ready" } },
+        }),
+      }),
+    );
+    // Flipped INELIGIBLE → PENDING so the next transfer tick pays them via Connect.
+    expect(mockPrisma.payoutTransfer.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { id: "pt_1", transferStatus: "INELIGIBLE" },
+        data: { transferStatus: "PENDING", failureReason: null },
+      }),
+    );
+    const rearmAlerts = mockRecordAlert.mock.calls.filter(
+      (c) =>
+        (c[0] as { code?: string }).code === "STRIPE_CONNECT_TRANSFER_REARMED",
+    );
+    expect(rearmAlerts).toHaveLength(1);
+  });
+
+  it("F5(b): does NOT re-arm a prep-time-ineligible creator whose Payment was already unlocked to legacy (no double-pay)", async () => {
+    mockPrisma.payoutTransfer.findMany.mockResolvedValue([
+      { id: "pt_prep", payCycleId: "cycle-1", userId: "creator-1", amountCents: 5_000 },
+    ]);
+    // Payment is NOT sentinel-locked → prep-time ineligible, already legacy-payable.
+    // Re-arming it would open BOTH lanes → refuse.
+    mockPrisma.payment.findFirst.mockResolvedValue(null);
+
+    const result = await rearmIneligibleTransfersOnAccountReady(
+      readyAccount as never,
+    );
+
+    expect(result).toEqual({ rearmed: 0 });
+    expect(mockPrisma.payoutTransfer.updateMany).not.toHaveBeenCalled();
+  });
+
+  it("F5(b): a NOT-READY account re-arms nothing (never even queries)", async () => {
+    const result = await rearmIneligibleTransfersOnAccountReady({
+      id: "acct_x",
+      payouts_enabled: false,
+      capabilities: { transfers: "inactive" },
+    } as never);
+
+    expect(result).toEqual({ rearmed: 0 });
+    expect(mockPrisma.payoutTransfer.findMany).not.toHaveBeenCalled();
   });
 });
 
@@ -1245,6 +1458,9 @@ describe("runStripeConnectStrandRecoveryJob", () => {
     mockPrisma.payCycleFunding.create.mockResolvedValue({ id: "funding-strand" });
     mockPrisma.payoutTransfer.createMany.mockResolvedValue({ count: 2 });
     mockPrisma.payment.updateMany.mockResolvedValue({ count: 0 });
+    // F2 belt-and-braces query inside computeFundingPlan (re-prep path).
+    mockPrisma.payment.findMany.mockResolvedValue([]);
+    mockPrisma.payment.findFirst.mockResolvedValue(null);
   });
 
   it("uses the precise strand predicate: CLOSED + sentinel Payment + ZERO funding", async () => {
