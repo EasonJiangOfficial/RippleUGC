@@ -17,7 +17,7 @@ const mockFindUnique = vi.fn();
 const mockFindFirst = vi.fn();
 const mockUpsert = vi.fn();
 const mockUpdateMany = vi.fn();
-const mockCampaignFindUnique = vi.fn();
+const mockCampaignFindFirst = vi.fn();
 const mockAfter = vi.fn();
 
 vi.mock("axios", () => ({
@@ -35,7 +35,7 @@ vi.mock("@/lib/prisma", () => ({
       updateMany: (...args: unknown[]) => mockUpdateMany(...args),
     },
     campaign: {
-      findUnique: (...args: unknown[]) => mockCampaignFindUnique(...args),
+      findFirst: (...args: unknown[]) => mockCampaignFindFirst(...args),
     },
     platformPost: { findFirst: vi.fn().mockResolvedValue(null) },
   },
@@ -176,7 +176,7 @@ describe("reconcilePfmAccounts — attach integration", () => {
     });
     expect(result.boundElsewhere).toEqual([]);
     // No campaign-name lookup needed for an attach.
-    expect(mockCampaignFindUnique).not.toHaveBeenCalled();
+    expect(mockCampaignFindFirst).not.toHaveBeenCalled();
   });
 
   it("(c) actively bound elsewhere → NO campaignId write + bound_elsewhere outcome", async () => {
@@ -185,7 +185,7 @@ describe("reconcilePfmAccounts — attach integration", () => {
       campaignId: "other-camp",
       disconnectedAt: null,
     });
-    mockCampaignFindUnique.mockResolvedValue({ name: "Growth Push" });
+    mockCampaignFindFirst.mockResolvedValue({ name: "Growth Push" });
     const result = await runReconcile({
       attachCampaignId: "camp-1",
       connectedPlatform: "INSTAGRAM",
@@ -194,6 +194,12 @@ describe("reconcilePfmAccounts — attach integration", () => {
     expect(result.boundElsewhere).toEqual([
       { platform: "INSTAGRAM", campaignId: "other-camp", campaignName: "Growth Push" },
     ]);
+    // The name lookup must be scoped to the caller — an id pointing at another
+    // tenant's campaign must never resolve a name.
+    expect(mockCampaignFindFirst).toHaveBeenCalledWith({
+      where: { id: "other-camp", userId: "user-1" },
+      select: { name: true },
+    });
   });
 
   it("(d) already on the requested campaign → no campaignId write, no outcome", async () => {
