@@ -34,6 +34,17 @@ function req(): NextRequest {
   );
 }
 
+function reqWithBody(body: unknown): NextRequest {
+  return new NextRequest(
+    "https://app.example.com/api/creator/payout-account/onboarding",
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    },
+  );
+}
+
 async function loadPost(enabled: boolean) {
   vi.resetModules();
   process.env.STRIPE_CONNECT_ENABLED = enabled ? "true" : "false";
@@ -135,5 +146,125 @@ describe("POST /api/creator/payout-account/onboarding", () => {
 
     expect(res.status).toBe(401);
     expect(mockCreateExpressAccount).not.toHaveBeenCalled();
+  });
+
+  // ─── cross-border country ──────────────────────────────────────────────────
+
+  it("threads a supported country (CA) into the Stripe account creation", async () => {
+    const POST = await loadPost(true);
+    mockPayoutFindUnique.mockResolvedValueOnce(null);
+    mockCreateExpressAccount.mockResolvedValue({
+      id: "acct_ca",
+      country: "CA",
+      payouts_enabled: false,
+      details_submitted: false,
+      capabilities: { transfers: "pending" },
+      requirements: { currently_due: ["external_account"], past_due: [] },
+    });
+
+    const res = await POST(reqWithBody({ country: "CA" }));
+
+    expect(res.status).toBe(200);
+    expect(mockCreateExpressAccount).toHaveBeenCalledWith(
+      expect.objectContaining({ country: "CA", metadata: { userId: "user_1" } }),
+    );
+  });
+
+  it("normalizes lowercase country input before creating (ca -> CA)", async () => {
+    const POST = await loadPost(true);
+    mockPayoutFindUnique.mockResolvedValueOnce(null);
+    mockCreateExpressAccount.mockResolvedValue({
+      id: "acct_ca",
+      country: "CA",
+      capabilities: { transfers: "pending" },
+      requirements: { currently_due: [], past_due: [] },
+    });
+
+    const res = await POST(reqWithBody({ country: "ca" }));
+
+    expect(res.status).toBe(200);
+    expect(mockCreateExpressAccount).toHaveBeenCalledWith(
+      expect.objectContaining({ country: "CA" }),
+    );
+  });
+
+  it("defaults to US (unchanged) when no country is supplied — no regression", async () => {
+    const POST = await loadPost(true);
+    mockPayoutFindUnique.mockResolvedValueOnce(null);
+    mockCreateExpressAccount.mockResolvedValue({
+      id: "acct_1",
+      country: "US",
+      capabilities: { transfers: "pending" },
+      requirements: { currently_due: [], past_due: [] },
+    });
+
+    const res = await POST(req());
+
+    expect(res.status).toBe(200);
+    expect(mockCreateExpressAccount).toHaveBeenCalledWith(
+      expect.objectContaining({ country: "US" }),
+    );
+  });
+
+  it("rejects an unsupported country with 400 and NEVER calls Stripe", async () => {
+    const POST = await loadPost(true);
+    // No findUnique mock: the route must 400 at the country check, before any DB
+    // or Stripe call. (Mocking findUnique here would leak an unconsumed
+    // mockResolvedValueOnce into later tests, since clearAllMocks keeps the queue.)
+
+    const res = await POST(reqWithBody({ country: "XX" }));
+    const json = await res.json();
+
+    expect(res.status).toBe(400);
+    expect(typeof json.error).toBe("string");
+    expect(mockPayoutFindUnique).not.toHaveBeenCalled();
+    expect(mockCreateExpressAccount).not.toHaveBeenCalled();
+    expect(mockPayoutCreate).not.toHaveBeenCalled();
+  });
+
+  it("rejects a Global-Payouts-only country (IN) with 400 — not a cross-border destination", async () => {
+    const POST = await loadPost(true);
+
+    const res = await POST(reqWithBody({ country: "IN" }));
+
+    expect(res.status).toBe(400);
+    expect(mockPayoutFindUnique).not.toHaveBeenCalled();
+    expect(mockCreateExpressAccount).not.toHaveBeenCalled();
+  });
+
+  it("rejects changing the country of an EXISTING account (409) and calls no Stripe", async () => {
+    const POST = await loadPost(true);
+    // Creator already has a US account; requesting CA must be refused (immutable).
+    mockPayoutFindUnique.mockResolvedValueOnce({
+      stripeAccountId: "acct_existing",
+      country: "US",
+    });
+
+    const res = await POST(reqWithBody({ country: "CA" }));
+    const json = await res.json();
+
+    expect(res.status).toBe(409);
+    expect(json.error).toMatch(/contact support/i);
+    expect(mockCreateExpressAccount).not.toHaveBeenCalled();
+    expect(mockCreateAccountLink).not.toHaveBeenCalled();
+  });
+
+  it("allows re-entry for an existing account when the SAME country is requested (no false 409)", async () => {
+    const POST = await loadPost(true);
+    mockPayoutFindUnique.mockResolvedValueOnce({
+      stripeAccountId: "acct_ca",
+      country: "CA",
+    });
+
+    const res = await POST(reqWithBody({ country: "CA" }));
+    const json = await res.json();
+
+    expect(res.status).toBe(200);
+    expect(json.url).toBe("https://connect.test/link");
+    expect(mockCreateExpressAccount).not.toHaveBeenCalled();
+    expect(mockCreateAccountLink).toHaveBeenCalledWith(
+      "acct_ca",
+      expect.any(Object),
+    );
   });
 });

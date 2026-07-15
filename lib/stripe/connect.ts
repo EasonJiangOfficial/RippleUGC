@@ -130,6 +130,16 @@ function assertEnabled(): void {
 /**
  * Create a creator Express connected account requesting the `transfers`
  * capability. The creator completes KYC via {@link createAccountLink}.
+ *
+ * CROSS-BORDER PAYOUTS: `country` may be any code in
+ * {@link ../stripe/supported-countries#SUPPORTED_PAYOUT_COUNTRIES} (US, UK, EEA,
+ * Canada, Switzerland), validated at the API boundary. A non-US country here uses
+ * the SAME call shape — Express + `transfers` capability, DEFAULT (full) service
+ * agreement. Per docs.stripe.com/connect/cross-border-payouts, cross-border
+ * payouts must NOT set `tos_acceptance.service_agreement="recipient"` (that is the
+ * separate Global Payouts product), so nothing extra is set for non-US accounts.
+ * The transfer stays USD ({@link createTransfer}); Stripe converts to the
+ * creator's local currency at payout.
  */
 export async function createExpressAccount(params: {
   email?: string;

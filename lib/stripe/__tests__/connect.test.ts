@@ -124,6 +124,23 @@ describe("createExpressAccount", () => {
       }),
     );
   });
+
+  it("threads a non-US country (CA) into the account, with the SAME call shape", async () => {
+    mockStripe.accounts.create.mockResolvedValue({ id: "acct_ca" });
+    await createExpressAccount({ email: "c@example.com", country: "CA" });
+    const params = mockStripe.accounts.create.mock.calls[0][0];
+    expect(params).toEqual(
+      expect.objectContaining({
+        type: "express",
+        country: "CA",
+        capabilities: { transfers: { requested: true } },
+      }),
+    );
+    // Cross-border payouts use the DEFAULT service agreement — the non-US call
+    // must NOT set service_agreement="recipient" (that's the Global Payouts path).
+    expect(params).not.toHaveProperty("tos_acceptance");
+    expect(JSON.stringify(params)).not.toContain("recipient");
+  });
 });
 
 describe("createAccountLink", () => {

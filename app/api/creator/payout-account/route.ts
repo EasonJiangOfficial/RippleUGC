@@ -11,6 +11,7 @@ import {
 
 const payoutAccountSelect = {
   status: true,
+  country: true,
   payoutsEnabled: true,
   transfersActive: true,
   detailsSubmitted: true,
@@ -29,6 +30,9 @@ function notFound() {
 function notStartedResponse() {
   return NextResponse.json({
     status: "NOT_STARTED",
+    // null (not "US") signals NO account row yet, so the UI can offer the country
+    // selector. An existing row returns its stored country (immutable after setup).
+    country: null,
     payoutsEnabled: false,
     transfersActive: false,
     detailsSubmitted: false,

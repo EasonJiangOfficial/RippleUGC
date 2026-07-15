@@ -1,5 +1,6 @@
 import { Prisma } from "@prisma/client";
 import { NextRequest, NextResponse } from "next/server";
+import { z } from "zod";
 import { STRIPE_CONNECT_ENABLED } from "@/lib/feature-flags";
 import { prisma } from "@/lib/prisma";
 import { requireSession } from "@/lib/session";
@@ -9,6 +10,21 @@ import {
   createExpressAccount,
 } from "@/lib/stripe/connect";
 import { connectedPayoutAccountDataFromStripe } from "@/lib/stripe/connect-account";
+import {
+  DEFAULT_PAYOUT_COUNTRY,
+  isSupportedPayoutCountry,
+  SUPPORTED_PAYOUT_COUNTRIES,
+  type SupportedPayoutCountry,
+} from "@/lib/stripe/supported-countries";
+
+// Optional `country` in the POST body. Absent = historical behavior (US). The
+// value is normalized (trim + uppercase) before the allowlist check so lenient
+// client casing ("ca") still maps to a valid ISO code.
+const onboardingBodySchema = z
+  .object({
+    country: z.string().trim().min(1).max(2).optional(),
+  })
+  .strict();
 
 function notFound() {
   return NextResponse.json({ error: "Not found" }, { status: 404 });
@@ -55,15 +71,57 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "Forbidden" }, { status: 403 });
   }
 
+  // Validate the requested payout country at the API boundary BEFORE any Stripe
+  // call. Absent = no change (defaults to US on create). An unsupported code is a
+  // 400 and never reaches Stripe.
+  const raw = await req.json().catch(() => ({}));
+  const parsed = onboardingBodySchema.safeParse(raw ?? {});
+  if (!parsed.success) {
+    return NextResponse.json({ error: "Invalid request body" }, { status: 400 });
+  }
+  const normalizedCountry = parsed.data.country?.toUpperCase();
+  let requestedCountry: SupportedPayoutCountry | undefined;
+  if (normalizedCountry !== undefined) {
+    if (!isSupportedPayoutCountry(normalizedCountry)) {
+      return NextResponse.json(
+        {
+          error: `Unsupported payout country. Choose one of: ${Object.keys(
+            SUPPORTED_PAYOUT_COUNTRIES,
+          ).join(", ")}.`,
+        },
+        { status: 400 },
+      );
+    }
+    requestedCountry = normalizedCountry;
+  }
+
   const existing = await prisma.connectedPayoutAccount.findUnique({
     where: { userId: userId! },
-    select: { stripeAccountId: true },
+    select: { stripeAccountId: true, country: true },
   });
+
+  // Country is IMMUTABLE once the Stripe account exists. If the creator already
+  // has an account and requests a DIFFERENT country, reject — Stripe can't change
+  // an account's country, and silently reusing the old one would be misleading.
+  // (Account re-creation under a new country is intentionally out of scope.)
+  if (
+    existing &&
+    requestedCountry !== undefined &&
+    existing.country !== requestedCountry
+  ) {
+    return NextResponse.json(
+      {
+        error: `Your payout account is already set up for ${existing.country}. The payout country can't be changed after setup — please contact support if you need to change it.`,
+      },
+      { status: 409 },
+    );
+  }
 
   let stripeAccountId = existing?.stripeAccountId ?? null;
   if (!stripeAccountId) {
     const account = await createExpressAccount({
       email: user.email,
+      country: requestedCountry ?? DEFAULT_PAYOUT_COUNTRY,
       metadata: { userId: userId! },
       idempotencyKey: `connect-account:${userId!}`,
     });

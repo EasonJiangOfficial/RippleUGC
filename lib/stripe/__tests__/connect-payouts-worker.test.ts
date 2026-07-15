@@ -973,6 +973,54 @@ describe("Stripe Connect payout worker helpers", () => {
     );
   });
 
+  it("cross-border: a READY Canadian account is transferred to (USD), NOT flipped INELIGIBLE", async () => {
+    // Seed a fully-onboarded Canadian creator account. The eligibility predicate
+    // keys only on status/payoutsEnabled/transfersActive — never country/currency —
+    // so a CA account must be paid exactly like a US one, and the transfer stays USD.
+    mockPrisma.payoutTransfer.findMany.mockImplementation(
+      async (args: { where?: { transferStatus?: unknown } }) =>
+        args?.where?.transferStatus === "PENDING"
+          ? [
+              {
+                id: "pt_ca",
+                payCycleId: "cycle-1",
+                userId: "creator-ca",
+                amountCents: 9_920,
+                idempotencyKey: "payout:cycle-1:creator-ca",
+                funding: { payCycleId: "cycle-1" },
+                user: {
+                  connectedPayoutAccount: {
+                    stripeAccountId: "acct_ca",
+                    country: "CA",
+                    status: "READY",
+                    payoutsEnabled: true,
+                    transfersActive: true,
+                  },
+                },
+              },
+            ]
+          : [],
+    );
+    mockCreateTransfer.mockResolvedValue({ id: "tr_ca" });
+
+    await runStripeConnectTransferJob();
+
+    // The CA account is paid — a transfer is issued to its account id.
+    expect(mockCreateTransfer).toHaveBeenCalledWith(
+      expect.objectContaining({
+        amountCents: 9_920,
+        destinationAccountId: "acct_ca",
+        idempotencyKey: "payout:cycle-1:creator-ca",
+      }),
+    );
+    // It is NEVER flipped INELIGIBLE for being non-US.
+    expect(mockPrisma.payoutTransfer.updateMany).not.toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ transferStatus: "INELIGIBLE" }),
+      }),
+    );
+  });
+
   it("#6: recovers a stalled PROCESSING transfer by recording the EXISTING Stripe transfer (no re-issue)", async () => {
     mockPrisma.payoutTransfer.findMany.mockImplementation(
       async (args: { where?: { transferStatus?: unknown } }) =>
