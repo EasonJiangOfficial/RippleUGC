@@ -139,11 +139,41 @@ describe("PFM webhook — reliable campaign attach", () => {
     expect(mockAccountUpdate).not.toHaveBeenCalled();
   });
 
-  it("does NOT rebind a PRE-EXISTING account on a token-refresh `updated` event", async () => {
-    // The account already exists locally (wasNew=false), e.g. PFM redelivers an
-    // `updated` for a token refresh. Even if an abandoned connect left a pending
-    // intent, it must not hijack this account onto that campaign.
-    mockAccountFindUnique.mockResolvedValue({ id: "acct-old" });
+  // The reconnect-loop fix: the webhook now honors the pending intent for a
+  // PRE-EXISTING (wasNew=false) row too — bounded by decideCampaignAttach on the
+  // PRE-upsert state, so only orphaned/soft-disconnected rows attach and an
+  // actively-bound row is left alone.
+  it("reconnect of a PRE-EXISTING ORPHANED row honors the pending intent (wasNew=false)", async () => {
+    // Row exists locally but is orphaned (campaignId null) — the exact case the
+    // old wasNew gate dropped, stranding the connect in a loop.
+    mockAccountFindUnique.mockResolvedValue({
+      id: "acct-old",
+      campaignId: null,
+      disconnectedAt: null,
+    });
+    mockConsume.mockResolvedValue("camp1");
+    mockCampaignFindFirst.mockResolvedValue({ id: "camp1" });
+
+    await POST(
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      webhookReq(createdEvent("tiktok", "sa_tt")) as any,
+    );
+
+    expect(mockConsume).toHaveBeenCalledWith("u1", "TIKTOK");
+    expect(mockAccountUpdate).toHaveBeenCalledWith({
+      where: { id: "acct-new" },
+      data: { campaignId: "camp1" },
+    });
+  });
+
+  it("reconnect of a PRE-EXISTING SOFT-DISCONNECTED row (stale campaign) honors the intent", async () => {
+    // The headline bug: a soft-disconnected reconnect must re-point to the
+    // requested campaign, not silently reactivate on its stale one.
+    mockAccountFindUnique.mockResolvedValue({
+      id: "acct-old",
+      campaignId: "stale-camp",
+      disconnectedAt: new Date("2026-07-01T00:00:00Z"),
+    });
     mockConsume.mockResolvedValue("camp1");
     mockCampaignFindFirst.mockResolvedValue({ id: "camp1" });
 
@@ -161,7 +191,39 @@ describe("PFM webhook — reliable campaign attach", () => {
       }) as any,
     );
 
-    expect(mockConsume).not.toHaveBeenCalled(); // intent left for the real connect
+    expect(mockAccountUpdate).toHaveBeenCalledWith({
+      where: { id: "acct-new" },
+      data: { campaignId: "camp1" },
+    });
+  });
+
+  it("does NOT move an account ACTIVELY bound to a DIFFERENT campaign", async () => {
+    // A live, in-use account (disconnectedAt null, on another campaign): even a
+    // pending intent (e.g. a spurious token-refresh racing an abandoned connect)
+    // must never steal it — decideCampaignAttach returns bound_elsewhere.
+    mockAccountFindUnique.mockResolvedValue({
+      id: "acct-old",
+      campaignId: "other-camp",
+      disconnectedAt: null,
+    });
+    mockConsume.mockResolvedValue("camp1");
+    mockCampaignFindFirst.mockResolvedValue({ id: "camp1" });
+
+    await POST(
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      webhookReq({
+        event_type: "social.account.updated",
+        data: {
+          id: "sa_tt",
+          platform: "tiktok",
+          user_id: "tt-uid",
+          external_id: "u1",
+          status: "connected",
+        },
+      }) as any,
+    );
+
+    // Intent consumed (GETDEL) but NO campaign move — the account stays put.
     expect(mockAccountUpdate).not.toHaveBeenCalled();
     expect(mockAccountUpdateMany).not.toHaveBeenCalled();
   });
