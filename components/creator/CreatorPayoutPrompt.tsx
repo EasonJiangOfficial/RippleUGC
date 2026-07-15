@@ -13,9 +13,16 @@
  */
 import { useEffect, useState } from "react";
 import { Landmark, Loader2 } from "lucide-react";
+import {
+  DEFAULT_PAYOUT_COUNTRY,
+  SUPPORTED_PAYOUT_COUNTRY_OPTIONS,
+} from "@/lib/stripe/supported-countries";
 
 interface PayoutStatus {
   status: string;
+  /** null = no account yet (offer the country selector); else the immutable
+   * account country (ISO alpha-2). */
+  country: string | null;
   payoutsEnabled: boolean;
   detailsSubmitted: boolean;
   requirementsPastDue?: string[];
@@ -25,6 +32,10 @@ export function CreatorPayoutPrompt() {
   // null = probing; "off" = flag off / not a creator; else the account status.
   const [state, setState] = useState<PayoutStatus | null | "off">(null);
   const [connecting, setConnecting] = useState(false);
+  // Country chosen before first account creation; immutable once an account
+  // exists (state.country !== null).
+  const [selectedCountry, setSelectedCountry] =
+    useState<string>(DEFAULT_PAYOUT_COUNTRY);
 
   useEffect(() => {
     let cancelled = false;
@@ -50,9 +61,22 @@ export function CreatorPayoutPrompt() {
   if (state === null || state === "off" || state.payoutsEnabled) return null;
 
   async function connect() {
+    if (state === null || state === "off") return;
     setConnecting(true);
     try {
-      const res = await fetch("/api/creator/payout-account/onboarding", { method: "POST" });
+      // Send the chosen country ONLY on first creation (no account row yet). Once
+      // an account exists its country is fixed — send no body so the server reuses
+      // it instead of raising a spurious immutability 409.
+      const isFirstCreation = state.country == null;
+      const res = await fetch("/api/creator/payout-account/onboarding", {
+        method: "POST",
+        ...(isFirstCreation
+          ? {
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ country: selectedCountry }),
+            }
+          : {}),
+      });
       const data = await res.json().catch(() => ({}));
       if (res.ok && data.url) {
         window.location.href = data.url as string;
@@ -80,14 +104,32 @@ export function CreatorPayoutPrompt() {
           </p>
         </div>
       </div>
-      <button
-        onClick={() => void connect()}
-        disabled={connecting}
-        className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-lg bg-[var(--color-primary)] px-4 py-2 text-sm font-medium text-[var(--color-primary-foreground)] transition hover:opacity-90 disabled:opacity-60"
-      >
-        {connecting && <Loader2 className="h-4 w-4 animate-spin" />}
-        {started ? "Continue setup" : "Connect bank"}
-      </button>
+      <div className="flex shrink-0 items-center gap-2">
+        {/* Country selector — only before the account exists; immutable after. */}
+        {state.country === null && (
+          <select
+            aria-label="Your country"
+            value={selectedCountry}
+            onChange={(e) => setSelectedCountry(e.target.value)}
+            disabled={connecting}
+            className="glass-input rounded-lg px-3 py-2 text-sm disabled:opacity-60"
+          >
+            {SUPPORTED_PAYOUT_COUNTRY_OPTIONS.map((o) => (
+              <option key={o.code} value={o.code}>
+                {o.name}
+              </option>
+            ))}
+          </select>
+        )}
+        <button
+          onClick={() => void connect()}
+          disabled={connecting}
+          className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-lg bg-[var(--color-primary)] px-4 py-2 text-sm font-medium text-[var(--color-primary-foreground)] transition hover:opacity-90 disabled:opacity-60"
+        >
+          {connecting && <Loader2 className="h-4 w-4 animate-spin" />}
+          {started ? "Continue setup" : "Connect bank"}
+        </button>
+      </div>
     </div>
   );
 }
