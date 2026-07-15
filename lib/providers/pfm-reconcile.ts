@@ -440,8 +440,11 @@ export async function reconcilePfmAccounts(args: {
       if (decision.action === "attach") {
         attachCampaignData = { campaignId: attachCampaignId };
       } else if (decision.action === "bound_elsewhere") {
-        const boundCamp = await prisma.campaign.findUnique({
-          where: { id: decision.currentCampaignId },
+        // Scoped to the caller: only name campaigns this user owns, so the
+        // outcome can never leak another tenant's campaign name even if a
+        // future path binds an account to a foreign campaign id.
+        const boundCamp = await prisma.campaign.findFirst({
+          where: { id: decision.currentCampaignId, userId },
           select: { name: true },
         });
         boundElsewhere.push({
