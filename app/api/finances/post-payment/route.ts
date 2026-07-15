@@ -259,26 +259,36 @@ export async function PATCH(req: NextRequest) {
     }
   }
 
-  const standaloneGroupId = post.unifiedVideoLink?.unifiedVideoId ?? null;
-
-  // TOCTOU CLOSE (F4): re-check the brand lock UNDER a row lock in the SAME
-  // transaction as the write. The pre-read above is beatable by a creator who
-  // spams the endpoint to straddle the brand's override write; re-reading the
-  // group's CURRENT source under lock here blocks that race. The write stays
-  // single-row (this standalone post id), but the lock + re-check spans the
-  // whole group when the post is grouped — a sibling override zeroes the group.
+  // TOCTOU CLOSE (F4 + F3b): re-check the brand lock UNDER a row lock in the
+  // SAME transaction as the write, AND re-resolve this post's group membership
+  // FRESH inside the tx — never trust the pre-tx snapshot. The pre-read is
+  // beatable two ways: a brand override can commit after a clean read (F4), and
+  // a concurrent link can pull this post from standalone INTO a brand group
+  // after a clean STANDALONE read (F3b) — excluding/overriding it would then
+  // zero that group. Re-resolving membership + re-reading the group's CURRENT
+  // sources under lock catches both. The write stays single-row (this post id),
+  // but the lock + re-check spans the whole group when the post is grouped.
   const outcome = await prisma.$transaction(async (tx) => {
     if (touchesBrandDecision) {
       await tx.$queryRaw`
         SELECT "id" FROM "PlatformPost" WHERE "id" = ${post.id} FOR UPDATE
       `;
+      // Do NOT trust post.unifiedVideoLink from the pre-tx read — a link can
+      // have landed since. Re-resolve the CURRENT group membership now.
+      const freshLink = await tx.unifiedVideoLink.findUnique({
+        where: { platformPostId: post.id },
+        select: { unifiedVideoId: true },
+      });
       let lockRows: {
         manualEarningsOverride: unknown;
         overrideSource: string | null;
       }[];
-      if (standaloneGroupId) {
+      if (freshLink) {
+        await tx.$queryRaw`
+          SELECT "id" FROM "UnifiedVideo" WHERE "id" = ${freshLink.unifiedVideoId} FOR UPDATE
+        `;
         const members = await tx.unifiedVideoLink.findMany({
-          where: { unifiedVideoId: standaloneGroupId },
+          where: { unifiedVideoId: freshLink.unifiedVideoId },
           select: {
             platformPost: {
               select: { manualEarningsOverride: true, overrideSource: true },
