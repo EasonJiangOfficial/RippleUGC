@@ -48,10 +48,39 @@ export const CREATE_WIZARD_STEPS: readonly CreateWizardStepDef[] = [
 
 export const TOTAL_CREATE_STEPS = CREATE_WIZARD_STEPS.length;
 
+/** 1-based index of the "connect accounts" screen (the connect step). */
+export const CONNECT_ACCOUNTS_STEP =
+  CREATE_WIZARD_STEPS.findIndex((s) => s.id === "accounts") + 1;
+
 /** Clamp an arbitrary number into the valid 1-based step range. */
 export function clampCreateStep(step: number): number {
   if (!Number.isFinite(step)) return 1;
   return Math.min(Math.max(Math.round(step), 1), TOTAL_CREATE_STEPS);
+}
+
+/**
+ * Resolve which step a resumed draft should open on.
+ *
+ * THE MOBILE DRAFT LOOP: the connect step (5) is a full-page OAuth redirect on
+ * mobile that lands on /campaigns/<id>?success=<platform>, NEVER back on
+ * /campaigns/new — so the localStorage draft stays pinned at step 5 forever and
+ * every later visit re-shows "Connect" even though the account is already
+ * attached. When the draft sits at (or past) the connect step AND the campaign
+ * already has a live connected account, advance to the review step so the
+ * creator can finish instead of re-looping the connect screen.
+ *
+ * A genuinely in-progress draft — no connected account yet, or a draft still on
+ * an earlier step — is preserved exactly where it was left (never skipped).
+ */
+export function resolveResumeStep(
+  draftStep: number,
+  hasConnectedAccount: boolean,
+): number {
+  const step = clampCreateStep(draftStep);
+  if (hasConnectedAccount && step >= CONNECT_ACCOUNTS_STEP) {
+    return TOTAL_CREATE_STEPS; // review & finish
+  }
+  return step;
 }
 
 // ─── Review-screen summaries (pure) ─────────────────────────────────────────

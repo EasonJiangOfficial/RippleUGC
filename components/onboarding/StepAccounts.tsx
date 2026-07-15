@@ -35,6 +35,24 @@ interface ConnectedAccount {
   readonly username: string;
 }
 
+/** sync-from-pfm's report that the just-connected account is in use elsewhere. */
+interface BoundElsewhereItem {
+  readonly platform: string;
+  readonly campaignName: string | null;
+}
+
+/** Narrow sync-from-pfm's `boundElsewhere` array off an unknown JSON body. */
+function parseBoundElsewhere(raw: unknown): readonly BoundElsewhereItem[] {
+  const list = (raw as { boundElsewhere?: unknown })?.boundElsewhere;
+  if (!Array.isArray(list)) return [];
+  return list.filter(
+    (b): b is BoundElsewhereItem =>
+      typeof b === "object" &&
+      b !== null &&
+      typeof (b as BoundElsewhereItem).platform === "string",
+  );
+}
+
 const POLL_INTERVAL_MS = 3_000;
 const POLL_MAX_ATTEMPTS = 10;
 const SPINNER_CAP_MS = 90_000;
@@ -62,7 +80,16 @@ export interface StepAccountsProps {
 export function StepAccounts({ campaign, onNext, onBack }: StepAccountsProps) {
   const [accounts, setAccounts] = useState<readonly ConnectedAccount[]>([]);
   const [connecting, setConnecting] = useState<WizardPlatform | null>(null);
+  // Platform → the campaign name it's actively bound to, set when a connect
+  // attempt finds the account already in use on another campaign. Rendered as
+  // an explicit card state so the user is never left staring at a silent no-op.
+  const [boundElsewhere, setBoundElsewhere] = useState<
+    Partial<Record<WizardPlatform, string>>
+  >({});
   const pendingRef = useRef(false);
+  // The platform of the in-flight connect, so the post-connect poll attaches
+  // exactly that platform to THIS campaign and reads its bound-elsewhere state.
+  const pendingPlatformRef = useRef<WizardPlatform | null>(null);
   const pollingRef = useRef(false);
   const timersRef = useRef<number[]>([]);
   // Disposer for the popup-closed poller of the in-flight connect (or null).
@@ -95,23 +122,60 @@ export function StepAccounts({ campaign, onNext, onBack }: StepAccountsProps) {
     };
   }, [refreshAccounts]);
 
-  // Poll after a connect completes: reconcile, then wait for the account row.
+  // Poll after a connect completes: reconcile (ATTACHING the just-connected
+  // platform to THIS campaign — the campaign page's explicit params, which the
+  // old param-less passive call never did, so a reconnect of an existing row
+  // attached to nothing and looped), then stop as soon as the campaign gains
+  // that platform OR the account is reported bound to another campaign.
   const runPolling = useCallback(async () => {
     if (pollingRef.current) return;
     pollingRef.current = true;
+    const platform = pendingPlatformRef.current;
     try {
-      const before = new Set(accounts.map((a) => a.id));
       for (let i = 0; i < POLL_MAX_ATTEMPTS; i++) {
-        await fetch("/api/accounts/sync-from-pfm", { method: "POST" }).catch(() => {});
+        if (platform) {
+          const res = await fetch(
+            `/api/accounts/sync-from-pfm?campaignId=${encodeURIComponent(
+              campaign.id,
+            )}&attach=true&platform=${platform}`,
+            { method: "POST" },
+          ).catch(() => null);
+          const body =
+            res && res.ok ? await res.json().catch(() => null) : null;
+          // Actively bound to another campaign → surface it and stop. Never
+          // move it automatically; never loop on the silent no-op.
+          const be = parseBoundElsewhere(body).find(
+            (b) => b.platform.toUpperCase() === platform.toUpperCase(),
+          );
+          if (be) {
+            setBoundElsewhere((prev) => ({
+              ...prev,
+              [platform]: be.campaignName ?? "another campaign",
+            }));
+            break;
+          }
+        } else {
+          await fetch("/api/accounts/sync-from-pfm", { method: "POST" }).catch(
+            () => {},
+          );
+        }
         const next = await refreshAccounts();
-        if (next.some((a) => !before.has(a.id))) break;
+        // Break when THIS campaign now has the connected platform (the attach
+        // landed) — covers a reconnect that REUSES the existing row id, which
+        // the old "a brand-new account id appeared" check missed entirely.
+        const done = platform
+          ? next.some(
+              (a) => a.platform.toUpperCase() === platform.toUpperCase(),
+            )
+          : next.length > 0;
+        if (done) break;
         await new Promise((r) => setTimeout(r, POLL_INTERVAL_MS));
       }
     } finally {
       pollingRef.current = false;
       setConnecting(null);
     }
-  }, [accounts, refreshAccounts]);
+  }, [campaign.id, refreshAccounts]);
 
   // OAuth completion signals — same trio the accounts page listens for:
   // postMessage from the popup, the localStorage fallback, and window focus.
@@ -161,6 +225,15 @@ export function StepAccounts({ campaign, onNext, onBack }: StepAccountsProps) {
       closeWatchRef.current?.();
       closeWatchRef.current = null;
       pendingRef.current = true;
+      // Record the platform so the post-connect poll attaches exactly it, and
+      // clear any prior "already connected elsewhere" state for a fresh try.
+      pendingPlatformRef.current = platform;
+      setBoundElsewhere((prev) => {
+        if (!(platform in prev)) return prev;
+        const next = { ...prev };
+        delete next[platform];
+        return next;
+      });
       setConnecting(platform);
       const launch = startOAuthFlow(`/api/oauth/${platform}?campaignId=${campaign.id}`);
       if (launch.mode === "redirect") return; // page navigates away (mobile)
@@ -208,6 +281,9 @@ export function StepAccounts({ campaign, onNext, onBack }: StepAccountsProps) {
   ) => {
     const linked = byPlatform(platform);
     const busy = connecting === platform;
+    // Set when the last connect found this platform's account already bound to
+    // another campaign — shown instead of the default prompt (never auto-moved).
+    const boundHere = boundElsewhere[platform];
     return (
       <motion.div variants={stepItemVariants}>
         <GlassCard className="p-5 h-full flex flex-col">
@@ -229,10 +305,24 @@ export function StepAccounts({ campaign, onNext, onBack }: StepAccountsProps) {
                 <span className="text-sm text-themed-muted">@{a.username}</span>
               </div>
             ))}
-            {linked.length === 0 && !busy && (
+            {linked.length === 0 && !busy && !boundHere && (
               <p className="text-sm text-themed-dim">
                 Posts in this campaign publish to the accounts you connect.
               </p>
+            )}
+            {linked.length === 0 && !busy && boundHere && (
+              <div
+                role="status"
+                className="p-3 rounded-xl border border-amber-400/40 bg-amber-50 dark:bg-amber-500/10 text-sm text-amber-700 dark:text-amber-300 space-y-1"
+              >
+                <p className="font-medium">
+                  This {title} account is already connected to “{boundHere}”.
+                </p>
+                <p className="text-amber-700/80 dark:text-amber-300/80">
+                  An account can post for one campaign at a time. Move it from
+                  the Accounts page, or connect a different {title} account.
+                </p>
+              </div>
             )}
             {busy && (
               <div className="flex items-center gap-2 text-sm text-themed-muted">

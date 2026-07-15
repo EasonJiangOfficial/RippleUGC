@@ -162,3 +162,27 @@ describe("GET /api/campaigns/[id] — tokenExpired for PFM accounts", () => {
     expect(res.status).toBe(404);
   });
 });
+
+describe("GET /api/campaigns/[id] — excludes soft-disconnected accounts", () => {
+  // NOTE: prisma is mocked, so this proves the route REQUESTS the
+  // `disconnectedAt: null` filter (query shape). That Prisma actually applies a
+  // top-level relation `where`/filtered `_count` is well-established Prisma
+  // behavior; only a real DB (not this mock) exercises the effect end to end.
+  it("scopes both the connectedAccounts include and its _count to live rows", async () => {
+    mocks.prisma.campaign.findFirst.mockResolvedValue(baseCampaign());
+
+    await GET(
+      new NextRequest(`http://localhost/api/campaigns/${CAMPAIGN_ID}`),
+      params(),
+    );
+
+    const arg = mocks.prisma.campaign.findFirst.mock.calls[0][0];
+    // The list must exclude soft-disconnected rows so a disconnected account
+    // can't read as "connected" on the campaign/wizard views.
+    expect(arg.include.connectedAccounts.where).toEqual({ disconnectedAt: null });
+    // The count badge must match the filtered list.
+    expect(arg.include._count.select.connectedAccounts).toEqual({
+      where: { disconnectedAt: null },
+    });
+  });
+});
