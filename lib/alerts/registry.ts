@@ -45,6 +45,7 @@ export const ALERT_SOURCES = {
   CRON_BRAND_INSPIRATION_RECONCILER: "cron/brand-inspiration-reconciler",
   CRON_ALERT_CLEANUP: "cron/alert-cleanup",
   CRON_REFERRAL_WITHDRAWAL_RECONCILE: "cron/referral-withdrawal-reconcile",
+  API_REFERRAL_WITHDRAWAL: "api/referral-withdrawal",
   CRON_STRIPE_RECONCILIATION: "cron/stripe-reconciliation",
   CRON_HEALTH_ALERT_DIGEST: "cron/health-alert-digest",
   CRON_CAPACITY_CHECK: "cron/capacity-check",
@@ -202,6 +203,13 @@ export const ALERT_CODES = {
   // carries { userId, stripeAccountId, country }. Deletion is NOT blocked (#830).
   STRIPE_CONNECT_ACCOUNT_ORPHANED_ON_DELETE:
     "STRIPE_CONNECT_ACCOUNT_ORPHANED_ON_DELETE",
+  // Codex D6 — a referral withdrawal's transfers.create hit an INDETERMINATE Stripe
+  // error (the transfer may or may not have been created). The withdrawal is HELD in
+  // PROCESSING (never marked FAILED / commissions never released) so the reconciler can
+  // adopt-or-fail against Stripe by transfer_group — a blind fail-then-retry would
+  // double-pay. Entity-scoped per withdrawal.
+  REFERRAL_WITHDRAWAL_INDETERMINATE_HELD:
+    "REFERRAL_WITHDRAWAL_INDETERMINATE_HELD",
   // Plan sync (lib/plan.ts syncPlanFromStripe)
   PLAN_SYNC_FAILED: "PLAN_SYNC_FAILED",
   // Stripe checkout

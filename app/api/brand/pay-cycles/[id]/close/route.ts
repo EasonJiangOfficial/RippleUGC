@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireSession } from "@/lib/session";
+import { guardAdminImpersonation } from "@/lib/admin/impersonation";
 import { prisma } from "@/lib/prisma";
 import { closePayCycle } from "@/lib/pay-cycle-service";
 import { toNum } from "@/lib/money";
@@ -11,6 +12,12 @@ export async function POST(
 ) {
   const { userId, error } = await requireSession();
   if (error) return error;
+
+  // Codex D5: closing a cycle with Connect ON prepares + enqueues a REAL brand ACH
+  // debit (pay-cycle-service). An admin acting-as a brand must never initiate that —
+  // block act-as, same as creator onboarding / billing / referral-withdraw.
+  const guarded = await guardAdminImpersonation();
+  if (guarded) return guarded;
 
   // COMMUNITY orgs are metrics-only — no pay-cycle closing.
   const communityBlocked = await blockIfCommunityOrg(userId!);

@@ -7,6 +7,9 @@ import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { getStripeConnectEnabled } from "@/lib/site-settings";
 import { createTransfer } from "@/lib/stripe/connect";
+import { classifyStripeTransferCreateError } from "@/lib/stripe/transfer-error";
+import { recordAlert } from "@/lib/alerts/record";
+import { ALERT_SOURCES, ALERT_CODES } from "@/lib/alerts/registry";
 import { computeAvailableBalance } from "@/lib/referral/balance";
 import {
   getReferralProgramSettings,
@@ -240,7 +243,40 @@ export async function requestReferralWithdrawal(userId: string): Promise<{
     });
   } catch (err) {
     const failureReason = err instanceof Error ? err.message : String(err);
-    await markUnsentWithdrawalFailed(withdrawal.id, failureReason);
+    // Codex D6 (same class as the pay-cycle transfer job, D1): classify the
+    // Stripe failure. Only a POSITIVE Stripe rejection (400/401/402/403/429 —
+    // the request was never processed) is safe to fail: markUnsentWithdrawalFailed
+    // releases the commission claims (withdrawalId → null) so they can be
+    // re-withdrawn. For an INDETERMINATE error (connection/5xx/idempotency/
+    // timeout/unknown) the transfer MAY have been created — clearing the claims
+    // and letting the caller retry with a fresh idempotency key would DOUBLE-PAY
+    // once Stripe prunes the original key. So we HOLD the withdrawal in
+    // PROCESSING (claims intact) and file an alert; the referral-withdrawal
+    // reconciler will adopt-or-fail it against Stripe by transfer_group before
+    // any retry.
+    if (classifyStripeTransferCreateError(err) === "definite_not_created") {
+      await markUnsentWithdrawalFailed(withdrawal.id, failureReason);
+    } else {
+      await recordAlert({
+        severity: "ERROR",
+        source: ALERT_SOURCES.API_REFERRAL_WITHDRAWAL,
+        code: ALERT_CODES.REFERRAL_WITHDRAWAL_INDETERMINATE_HELD,
+        message:
+          `Referral withdrawal ${withdrawal.id} transfer create returned an ` +
+          `indeterminate Stripe error — held in PROCESSING (claims intact) for ` +
+          `reconciliation by transfer_group ${referralTransferGroup(withdrawal.id)}. ` +
+          `Do NOT retry blindly: ${failureReason}`,
+        error: err,
+        entityType: "referralWithdrawal",
+        entityId: withdrawal.id,
+        context: {
+          userId,
+          amountCents: withdrawal.amountCents,
+          transferGroup: referralTransferGroup(withdrawal.id),
+          idempotencyKey: withdrawal.idempotencyKey,
+        },
+      });
+    }
     throw err;
   }
 

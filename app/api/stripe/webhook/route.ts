@@ -791,8 +791,11 @@ async function dispatchStripeEvent(event: Stripe.Event): Promise<void> {
     }
 
     case "payment_intent.succeeded": {
+      // Codex D2(a): pass event.account so a connected-account PI (never our platform
+      // ACH funding) is ignored rather than driving a funding on colliding metadata.
       await handleFundingPaymentIntentSucceeded(
         event.data.object as Stripe.PaymentIntent,
+        event.account,
       );
       break;
     }
@@ -800,6 +803,7 @@ async function dispatchStripeEvent(event: Stripe.Event): Promise<void> {
     case "payment_intent.payment_failed": {
       await handleFundingPaymentIntentFailed(
         event.data.object as Stripe.PaymentIntent,
+        event.account,
       );
       break;
     }

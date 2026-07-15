@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { getStripeConnectEnabled } from "@/lib/site-settings";
 import { requireBrandSession } from "@/lib/brand-auth";
+import { guardAdminImpersonation } from "@/lib/admin/impersonation";
 import { createBrandFundingSetupIntent } from "@/lib/stripe/connect-funding";
 
 function notFound() {
@@ -12,6 +13,10 @@ export async function POST() {
 
   const { brandId, error } = await requireBrandSession();
   if (error) return error;
+
+  // Codex D5: starting the brand ACH bank setup is a money-config mutation — block act-as.
+  const guarded = await guardAdminImpersonation();
+  if (guarded) return guarded;
 
   try {
     const setupIntent = await createBrandFundingSetupIntent(brandId);

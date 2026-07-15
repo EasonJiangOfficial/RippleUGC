@@ -21,7 +21,10 @@ const mockPrisma = vi.hoisted(() => ({
     updateMany: vi.fn(),
   },
   payCycleEntry: { findMany: vi.fn() },
-  connectedPayoutAccount: { findMany: vi.fn() },
+  // D4.2: rearm + the transfer job's fresh-account check both persist the live
+  // snapshot via syncConnectedPayoutAccountFromStripe (real, unmocked helper),
+  // which calls prisma.connectedPayoutAccount.updateMany.
+  connectedPayoutAccount: { findMany: vi.fn(), updateMany: vi.fn() },
   payoutTransfer: {
     createMany: vi.fn(),
     create: vi.fn(),
@@ -38,7 +41,9 @@ vi.mock("@/lib/prisma", () => ({ prisma: mockPrisma }));
 const mockStripe = vi.hoisted(() => ({
   paymentIntents: { create: vi.fn(), retrieve: vi.fn(), search: vi.fn() },
   charges: { retrieve: vi.fn() },
-  balanceTransactions: { retrieve: vi.fn() },
+  // D7: handleConnectedAccountPayoutEvent correlates a payout to its transfers
+  // via balanceTransactions.list (paged, scoped to the connected account).
+  balanceTransactions: { retrieve: vi.fn(), list: vi.fn() },
   transfers: { list: vi.fn() },
   // Codex B4: rearm now confirms READY from a FRESH accounts.retrieve, not the
   // (possibly stale, out-of-order) account.updated payload.
@@ -114,6 +119,15 @@ describe("Stripe Connect payout worker helpers", () => {
     mockPrisma.payment.findFirst.mockResolvedValue(null);
     mockPrisma.payoutTransfer.findMany.mockResolvedValue([]);
     mockStripe.transfers.list.mockResolvedValue({ data: [] });
+    // D4.2: default the live-snapshot persist to a harmless success so tests that
+    // don't care about it (most of the file) never throw on the new sync call.
+    mockPrisma.connectedPayoutAccount.updateMany.mockResolvedValue({ count: 1 });
+    // D7: default an empty payout batch (no correlated transfers) unless a test
+    // overrides — mirrors the fail-safe "nothing correlated" WARN path.
+    mockStripe.balanceTransactions.list.mockResolvedValue({
+      data: [],
+      has_more: false,
+    });
   });
 
   it("close-cycle preparation creates one funding row and records ineligible creators", async () => {
@@ -1398,10 +1412,20 @@ describe("Stripe Connect payout worker helpers", () => {
             ]
           : [],
     );
+    // D4: a FRESH accounts.retrieve confirms READY immediately before the claim —
+    // the DB mirror alone (already READY above) is no longer sufficient.
+    mockStripe.accounts.retrieve.mockResolvedValue({
+      id: "acct_1",
+      payouts_enabled: true,
+      capabilities: { transfers: "active" },
+      details_submitted: true,
+      requirements: { currently_due: [], past_due: [] },
+    });
     mockCreateTransfer.mockResolvedValue({ id: "tr_1" });
 
     await runStripeConnectTransferJob();
 
+    expect(mockStripe.accounts.retrieve).toHaveBeenCalledWith("acct_1");
     expect(mockPrisma.payoutTransfer.updateMany).toHaveBeenCalledWith(
       expect.objectContaining({
         where: { id: "pt_1", transferStatus: "PENDING" },
@@ -1426,6 +1450,104 @@ describe("Stripe Connect payout worker helpers", () => {
         },
       }),
     );
+  });
+
+  // ── Codex test 1 / D1: classify createTransfer failures ─────────────────
+  function pendingRow(id: string) {
+    mockPrisma.payoutTransfer.findMany.mockImplementation(
+      async (args: { where?: { transferStatus?: unknown } }) =>
+        args?.where?.transferStatus === "PENDING"
+          ? [
+              {
+                id,
+                payCycleId: "cycle-1",
+                userId: "creator-1",
+                amountCents: 9_920,
+                idempotencyKey: "payout:cycle-1:creator-1",
+                funding: { payCycleId: "cycle-1" },
+                user: {
+                  connectedPayoutAccount: {
+                    stripeAccountId: "acct_1",
+                    status: "READY",
+                    payoutsEnabled: true,
+                    transfersActive: true,
+                  },
+                },
+              },
+            ]
+          : [],
+    );
+    mockStripe.accounts.retrieve.mockResolvedValue({
+      id: "acct_1",
+      payouts_enabled: true,
+      capabilities: { transfers: "active" },
+      details_submitted: true,
+      requirements: { currently_due: [], past_due: [] },
+    });
+  }
+
+  it("Codex test 1(a): an INDETERMINATE createTransfer failure holds PROCESSING (no PENDING reset) and alerts the divergence", async () => {
+    pendingRow("pt_indet");
+    // A plain Error (no .type) is Stripe's connection/5xx/timeout/unknown class —
+    // classifyStripeTransferCreateError treats it as INDETERMINATE.
+    mockCreateTransfer.mockRejectedValue(new Error("socket hang up"));
+
+    await expect(runStripeConnectTransferJob()).rejects.toThrow(
+      "socket hang up",
+    );
+
+    // Exactly ONE transfer attempt this tick — no blind retry.
+    expect(mockCreateTransfer).toHaveBeenCalledTimes(1);
+    // NEVER reset to PENDING for an indeterminate result — that is the
+    // double-transfer path (mutation-smoke: flip the classify branch and this
+    // call appears → RED).
+    expect(mockPrisma.payoutTransfer.updateMany).not.toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { id: "pt_indet", transferStatus: "PROCESSING", stripeTransferId: null },
+        data: expect.objectContaining({ transferStatus: "PENDING" }),
+      }),
+    );
+    // Only failureReason is written; transferStatus stays PROCESSING (held).
+    expect(mockPrisma.payoutTransfer.updateMany).toHaveBeenCalledWith({
+      where: { id: "pt_indet", transferStatus: "PROCESSING", stripeTransferId: null },
+      data: {
+        failureReason: expect.stringContaining("socket hang up"),
+      },
+    });
+    const divergenceAlerts = mockRecordAlert.mock.calls.filter(
+      (c) =>
+        (c[0] as { code?: string }).code === "STRIPE_RECONCILIATION_DIVERGENCE",
+    );
+    expect(divergenceAlerts).toHaveLength(1);
+  });
+
+  it("Codex test 1(b): a DEFINITE createTransfer rejection resets the row to PENDING for a fresh idempotency-keyed retry", async () => {
+    pendingRow("pt_definite");
+    // Stripe POSITIVELY rejected the request (400 invalid request) — definitely
+    // never created.
+    mockCreateTransfer.mockRejectedValue(
+      Object.assign(new Error("destination account is not fully onboarded"), {
+        type: "StripeInvalidRequestError",
+      }),
+    );
+
+    await expect(runStripeConnectTransferJob()).rejects.toThrow(
+      "destination account is not fully onboarded",
+    );
+
+    expect(mockPrisma.payoutTransfer.updateMany).toHaveBeenCalledWith({
+      where: { id: "pt_definite", transferStatus: "PROCESSING", stripeTransferId: null },
+      data: {
+        transferStatus: "PENDING",
+        failureReason: "destination account is not fully onboarded",
+      },
+    });
+    // A definite rejection does NOT fire the indeterminate-divergence alert.
+    const divergenceAlerts = mockRecordAlert.mock.calls.filter(
+      (c) =>
+        (c[0] as { code?: string }).code === "STRIPE_RECONCILIATION_DIVERGENCE",
+    );
+    expect(divergenceAlerts).toHaveLength(0);
   });
 
   it("cross-border: a READY Canadian account is transferred to (USD), NOT flipped INELIGIBLE", async () => {
@@ -1456,10 +1578,21 @@ describe("Stripe Connect payout worker helpers", () => {
             ]
           : [],
     );
+    // D4: the fresh accounts.retrieve must ALSO report READY for the CA account —
+    // country is never part of the readiness gate.
+    mockStripe.accounts.retrieve.mockResolvedValue({
+      id: "acct_ca",
+      country: "CA",
+      payouts_enabled: true,
+      capabilities: { transfers: "active" },
+      details_submitted: true,
+      requirements: { currently_due: [], past_due: [] },
+    });
     mockCreateTransfer.mockResolvedValue({ id: "tr_ca" });
 
     await runStripeConnectTransferJob();
 
+    expect(mockStripe.accounts.retrieve).toHaveBeenCalledWith("acct_ca");
     // The CA account is paid — a transfer is issued to its account id.
     expect(mockCreateTransfer).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -1553,22 +1686,120 @@ describe("Stripe Connect payout worker helpers", () => {
     );
   });
 
-  it("payout.paid handler advances transferred rows to PAID", async () => {
-    await handleConnectedAccountPayoutEvent(
+  it("payout.paid handler advances transferred rows to PAID and marks the sentinel Payment CONFIRMED", async () => {
+    // D7: correlate to THIS payout's batch via balanceTransactions.list.
+    mockStripe.balanceTransactions.list.mockResolvedValue({
+      data: [{ source: "tr_1" }],
+      has_more: false,
+    });
+    // D8: the settling (payCycleId, userId) pairs read inside the $transaction.
+    mockPrisma.payoutTransfer.findMany.mockResolvedValue([
+      { payCycleId: "cycle-1", userId: "creator-1" },
+    ]);
+
+    const result = await handleConnectedAccountPayoutEvent(
       { id: "po_1", status: "paid" } as never,
       "acct_1",
       "PAID",
     );
 
+    expect(mockStripe.balanceTransactions.list).toHaveBeenCalledWith(
+      expect.objectContaining({ payout: "po_1", limit: 100 }),
+      { stripeAccount: "acct_1" },
+    );
     expect(mockPrisma.payoutTransfer.updateMany).toHaveBeenCalledWith(
       expect.objectContaining({
         where: expect.objectContaining({
           transferStatus: "TRANSFERRED",
+          stripeTransferId: { in: ["tr_1"] },
           user: { connectedPayoutAccount: { stripeAccountId: "acct_1" } },
         }),
         data: { payoutStatus: "PAID", failureReason: null },
       }),
     );
+    // Codex test 8: the correlated sentinel Payment is CONFIRMED — it leaves
+    // the cycle's totalOwed and the payments page stops offering Pay Now.
+    expect(mockPrisma.payment.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: {
+          payCycleId: "cycle-1",
+          creatorId: "creator-1",
+          provider: "STRIPE_CONNECT",
+          status: { in: ["PENDING", "APPROVED", "SENT"] },
+        },
+        data: expect.objectContaining({ status: "CONFIRMED" }),
+      }),
+    );
+    expect(result).toEqual({ count: 1 });
+  });
+
+  it("Codex test 8: a FAILED payout does NOT touch the sentinel Payment (stays operator-visible)", async () => {
+    mockStripe.balanceTransactions.list.mockResolvedValue({
+      data: [{ source: "tr_1" }],
+      has_more: false,
+    });
+
+    const result = await handleConnectedAccountPayoutEvent(
+      { id: "po_bounced", status: "failed", failure_message: "account_closed" } as never,
+      "acct_1",
+      "FAILED",
+    );
+
+    expect(result).toEqual({ count: 1 });
+    expect(mockPrisma.payoutTransfer.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ payoutStatus: "FAILED" }),
+      }),
+    );
+    // FAILED is deliberately NOT propagated to the sentinel Payment — a bounced
+    // payout leaves the transfer TRANSFERRED (money already left the platform),
+    // and Stripe auto-retries the bank payout.
+    expect(mockPrisma.payment.updateMany).not.toHaveBeenCalled();
+  });
+
+  it("Codex test 7: payout batch correlation — a batch containing only transfer A's id flips ONLY A", async () => {
+    // The account has (in reality) more than one TRANSFERRED row, but THIS
+    // payout's balance transactions source only transfer A — a second balance
+    // txn with no transfer-shaped source must be filtered out, not just ignored.
+    mockStripe.balanceTransactions.list.mockResolvedValue({
+      data: [{ source: "tr_a" }, { source: null }],
+      has_more: false,
+    });
+    mockPrisma.payoutTransfer.findMany.mockResolvedValue([
+      { payCycleId: "cycle-1", userId: "creator-a" },
+    ]);
+
+    await handleConnectedAccountPayoutEvent(
+      { id: "po_batch", status: "paid" } as never,
+      "acct_1",
+      "PAID",
+    );
+
+    const call = mockPrisma.payoutTransfer.updateMany.mock.calls.find(
+      (c) => (c[0] as { data?: { payoutStatus?: string } }).data?.payoutStatus === "PAID",
+    );
+    expect(call).toBeDefined();
+    expect((call![0] as { where: { stripeTransferId: unknown } }).where.stripeTransferId).toEqual({
+      in: ["tr_a"],
+    });
+  });
+
+  it("D7: a balanceTransactions.list failure does NOT flip the whole account — alerts + count 0", async () => {
+    mockStripe.balanceTransactions.list.mockRejectedValue(new Error("stripe 500"));
+
+    const result = await handleConnectedAccountPayoutEvent(
+      { id: "po_err", status: "paid" } as never,
+      "acct_1",
+      "PAID",
+    );
+
+    expect(result).toEqual({ count: 0 });
+    expect(mockPrisma.payoutTransfer.updateMany).not.toHaveBeenCalled();
+    const divergenceAlerts = mockRecordAlert.mock.calls.filter(
+      (c) =>
+        (c[0] as { code?: string }).code === "STRIPE_RECONCILIATION_DIVERGENCE",
+    );
+    expect(divergenceAlerts).toHaveLength(1);
   });
 
   it("F4: passive payout bookkeeping RUNS even when the toggle is OFF (kill switch gates initiation, not lifecycle)", async () => {
@@ -1578,6 +1809,11 @@ describe("Stripe Connect payout worker helpers", () => {
     // here would leave the creator recorded as paid and block the legacy fallback.
     mockGetStripeConnectEnabled.mockResolvedValue(false);
     mockPrisma.payoutTransfer.updateMany.mockResolvedValue({ count: 1 });
+    // D7: still needs a correlated batch — the correlation itself is not gated.
+    mockStripe.balanceTransactions.list.mockResolvedValue({
+      data: [{ source: "tr_off" }],
+      has_more: false,
+    });
 
     const result = await handleConnectedAccountPayoutEvent(
       {
@@ -1594,6 +1830,7 @@ describe("Stripe Connect payout worker helpers", () => {
       expect.objectContaining({
         where: expect.objectContaining({
           transferStatus: "TRANSFERRED",
+          stripeTransferId: { in: ["tr_off"] },
           user: { connectedPayoutAccount: { stripeAccountId: "acct_1" } },
         }),
         data: expect.objectContaining({ payoutStatus: "FAILED" }),
@@ -1610,6 +1847,8 @@ describe("Stripe Connect payout worker helpers", () => {
     );
     expect(result).toEqual({ count: 0 });
     expect(mockPrisma.payoutTransfer.updateMany).not.toHaveBeenCalled();
+    // Structural guard fires BEFORE any Stripe correlation call.
+    expect(mockStripe.balanceTransactions.list).not.toHaveBeenCalled();
   });
 
   // ── F5(b) / Codex test 7: auto-retry a post-debit INELIGIBLE on account READY ──
@@ -1639,6 +1878,11 @@ describe("Stripe Connect payout worker helpers", () => {
     expect(result).toEqual({ rearmed: 1 });
     // Codex B4: readiness was confirmed from a FRESH accounts.retrieve.
     expect(mockStripe.accounts.retrieve).toHaveBeenCalledWith("acct_ready");
+    // D4.2: the fresh live snapshot is persisted BEFORE the candidates scan, so
+    // the DB mirror can't flip the re-armed transfer straight back.
+    expect(mockPrisma.connectedPayoutAccount.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { stripeAccountId: "acct_ready" } }),
+    );
     // Candidates are POST-debit (FUNDS_AVAILABLE), positive-amount, this-account
     // only, AND — Codex B2 — ONLY the not-READY producer (failureReason discriminator).
     expect(mockPrisma.payoutTransfer.findMany).toHaveBeenCalledWith(

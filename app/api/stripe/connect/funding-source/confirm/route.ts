@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { getStripeConnectEnabled } from "@/lib/site-settings";
 import { requireBrandSession } from "@/lib/brand-auth";
+import { guardAdminImpersonation } from "@/lib/admin/impersonation";
 import { confirmBrandFundingSetupIntent } from "@/lib/stripe/connect-funding";
 
 const bodySchema = z.object({
@@ -25,6 +26,10 @@ export async function POST(req: NextRequest) {
 
   const { brandId, error } = await requireBrandSession();
   if (error) return error;
+
+  // Codex D5: confirming the ACH mandate persists a debitable bank — block act-as.
+  const guarded = await guardAdminImpersonation();
+  if (guarded) return guarded;
 
   const parsed = bodySchema.safeParse(await req.json().catch(() => null));
   if (!parsed.success) {

@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { getStripeConnectEnabled } from "@/lib/site-settings";
 import { requireBrandSession } from "@/lib/brand-auth";
+import { guardAdminImpersonation } from "@/lib/admin/impersonation";
 import {
   getBrandFundingSourceStatus,
   disconnectBrandFundingSource,
@@ -26,6 +27,10 @@ export async function DELETE() {
 
   const { brandId, error } = await requireBrandSession();
   if (error) return error;
+
+  // Codex D5: detaching the ACH bank is a brand money-config mutation — block admin act-as.
+  const guarded = await guardAdminImpersonation();
+  if (guarded) return guarded;
 
   try {
     const source = await disconnectBrandFundingSource(brandId);

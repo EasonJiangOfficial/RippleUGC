@@ -2536,45 +2536,49 @@ if (roles.has("housekeeping")) cron.schedule("20 * * * *", () => {
     // FRESH read (bypass the 30 s cache): the worker is a separate process, so a
     // fresh read is what halts the money ticks within ONE tick when an admin
     // flips the toggle OFF — not up to 30 s later.
-    if (!(await getStripeConnectEnabled({ fresh: true }))) {
-      await heartbeat(
-        "stripe-connect-payouts",
-        "ok",
-        "Skipped — Stripe Connect payouts disabled (admin setting)",
-        Date.now() - start,
-      );
-      return;
-    }
+    //
+    // Codex D3: the old code RETURNED here when OFF, so C1's orphan detector and the
+    // strand-recovery/reconcile passive observers NEVER ran in prod while OFF —
+    // stranded money orphaned silently with no alert. Fix: the two PASSIVE observers
+    // (strand-recovery, reconcile-funding) are enqueued REGARDLESS of the toggle; the
+    // jobs themselves gate only money INITIATION (debit/transfer creation) internally
+    // while detection + alerts always run. Only the transfer job (which CREATES
+    // transfers) and payout tracking are gated on ON.
+    const isEnabled = await getStripeConnectEnabled({ fresh: true });
     try {
       const bucket = Math.floor(Date.now() / (60 * 60 * 1000));
-      // Strand recovery runs FIRST each tick (before the fund job): it heals any
-      // cycle CLOSED with sentinel-locked Payment rows but no funding (a crash
-      // between close-commit and prep — CONCERN-A), so the same tick's fund and
-      // transfer ticks then pay its creators.
+      // Strand recovery runs FIRST each tick: it heals (when ON) or alerts (when OFF)
+      // any cycle CLOSED with sentinel-locked Payment rows but no funding.
       await stripeConnectPayoutQueue.add(
         "strand-recovery",
         { kind: "strand-recovery" },
         { jobId: `stripe-connect-strand-recovery-${bucket}` },
       );
+      // Reconcile-funding carries C1's orphan/held-in-flight detection, which MUST run
+      // while OFF (detect + alert only; it never initiates a debit while OFF).
       await stripeConnectPayoutQueue.add(
         "reconcile-funding",
         { kind: "reconcile-funding" },
         { jobId: `stripe-connect-reconcile-funding-${bucket}` },
       );
-      await stripeConnectPayoutQueue.add(
-        "transfer",
-        { kind: "transfer" },
-        { jobId: `stripe-connect-transfer-${bucket}` },
-      );
-      await stripeConnectPayoutQueue.add(
-        "track-payouts",
-        { kind: "track-payouts" },
-        { jobId: `stripe-connect-track-payouts-${bucket}` },
-      );
+      if (isEnabled) {
+        await stripeConnectPayoutQueue.add(
+          "transfer",
+          { kind: "transfer" },
+          { jobId: `stripe-connect-transfer-${bucket}` },
+        );
+        await stripeConnectPayoutQueue.add(
+          "track-payouts",
+          { kind: "track-payouts" },
+          { jobId: `stripe-connect-track-payouts-${bucket}` },
+        );
+      }
       await heartbeat(
         "stripe-connect-payouts",
         "ok",
-        "Enqueued funding reconciliation, transfer, and payout tracking ticks",
+        isEnabled
+          ? "Enqueued strand-recovery, reconcile-funding, transfer, and payout-tracking ticks"
+          : "Connect OFF — enqueued PASSIVE observers only (strand-recovery + reconcile-funding); money initiation skipped",
         Date.now() - start,
       );
     } catch (err) {

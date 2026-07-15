@@ -363,32 +363,36 @@ export default function BrandCreatorPaymentsPage() {
   // has an ACTIVE Connect funding source. Reuses the same probe BrandFundingSection
   // uses so the button label can never disagree with the funding card.
   const [connectAutoPay, setConnectAutoPay] = useState(false);
-  useEffect(() => {
-    let cancelled = false;
-    (async () => {
-      try {
-        const res = await fetch("/api/stripe/connect/funding-source", {
-          method: "GET",
-        });
-        if (cancelled) return;
-        if (!res.ok) {
-          setConnectAutoPay(false);
-          return;
-        }
-        const body = (await res.json().catch(() => null)) as {
-          status?: string | null;
-        } | null;
-        setConnectAutoPay(
-          deriveConnectAutoPay({ ok: true, status: body?.status ?? null }),
-        );
-      } catch {
-        if (!cancelled) setConnectAutoPay(false);
+  // Codex D9: the auto-pay label is only trustworthy if it reflects the CURRENT
+  // server decision. Probing once on mount lets it drift: connecting/disconnecting
+  // the bank in the funding card, or an admin flipping the global toggle while the
+  // page is open, would leave the "Close Cycle" vs "Close & Pay" label — and the
+  // modal copy — disagreeing with what the server actually does on close. So the
+  // probe is a reusable callback re-run on mount, whenever the close modal opens
+  // (fresh decision at the moment of truth), and after any funding-source change.
+  const refreshConnectAutoPay = useCallback(async () => {
+    try {
+      const res = await fetch("/api/stripe/connect/funding-source", {
+        method: "GET",
+      });
+      if (!res.ok) {
+        setConnectAutoPay(false);
+        return;
       }
-    })();
-    return () => {
-      cancelled = true;
-    };
+      const body = (await res.json().catch(() => null)) as {
+        status?: string | null;
+      } | null;
+      setConnectAutoPay(
+        deriveConnectAutoPay({ ok: true, status: body?.status ?? null }),
+      );
+    } catch {
+      setConnectAutoPay(false);
+    }
   }, []);
+
+  useEffect(() => {
+    void refreshConnectAutoPay();
+  }, [refreshConnectAutoPay]);
 
   // Payments state
   const [payments, setPayments] = useState<PaymentRecord[]>([]);
@@ -420,6 +424,13 @@ export default function BrandCreatorPaymentsPage() {
     target: PayCycleData;
     suggested: PayCycleData;
   } | null>(null);
+
+  // Codex D9: re-probe at the moment the close-confirm modal opens, so the button
+  // label and modal copy reflect the server's fresh routing decision even if the
+  // funding state or global toggle changed since the page mounted.
+  useEffect(() => {
+    if (confirmCloseCycle) void refreshConnectAutoPay();
+  }, [confirmCloseCycle, refreshConnectAutoPay]);
 
   const [newCampaignId, setNewCampaignId] = useState("");
   const [newFrequency, setNewFrequency] =
@@ -1083,7 +1094,7 @@ export default function BrandCreatorPaymentsPage() {
 
       {/* Funding source — Stripe Connect ACH bank-connect when the flag is on,
           otherwise the greyed-out Wise/PayPal integrations card. */}
-      <BrandFundingSection />
+      <BrandFundingSection onFundingChanged={refreshConnectAutoPay} />
 
       {/* Inline payment error banner */}
       {paymentsError && payments.length > 0 && (

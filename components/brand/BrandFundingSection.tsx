@@ -20,7 +20,19 @@ import { useEffect, useState } from "react";
 import { PaymentIntegrationsCard } from "@/components/brand/PaymentIntegrationsCard";
 import { ConnectBankCard } from "@/components/brand/ConnectBankCard";
 
-export function BrandFundingSection() {
+interface BrandFundingSectionProps {
+  /**
+   * Codex D9 — fired after the brand connects or disconnects its ACH bank, so a
+   * parent (the payments page) can re-probe the funding source and keep its
+   * auto-pay label in sync with the server's fresh routing decision. Passes the
+   * new funding status through from ConnectBankCard.
+   */
+  onFundingChanged?: (status: string) => void;
+}
+
+export function BrandFundingSection({
+  onFundingChanged,
+}: BrandFundingSectionProps = {}) {
   // null = probing; true = Connect live; false = flag off (legacy card).
   const [connectEnabled, setConnectEnabled] = useState<boolean | null>(null);
 
@@ -44,6 +56,7 @@ export function BrandFundingSection() {
     };
   }, []);
 
-  if (connectEnabled === true) return <ConnectBankCard />;
+  if (connectEnabled === true)
+    return <ConnectBankCard onFundingChanged={onFundingChanged} />;
   return <PaymentIntegrationsCard />;
 }

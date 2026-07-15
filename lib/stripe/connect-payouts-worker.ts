@@ -13,8 +13,10 @@ import {
 } from "@/lib/stripe/connect";
 import {
   deriveConnectedPayoutStatus,
+  syncConnectedPayoutAccountFromStripe,
   type StripeAccountForPayout,
 } from "@/lib/stripe/connect-account";
+import { classifyStripeTransferCreateError } from "@/lib/stripe/transfer-error";
 import { CONNECT_PAYMENT_PROVIDER } from "@/lib/stripe/connect-constants";
 
 export const MIN_PAYOUT_AMOUNT_CENTS = 2_000;
@@ -686,7 +688,24 @@ async function reconcileExistingFundingOnReclose(
 export async function enqueueStripeConnectFundingJob(
   payCycleId: string,
 ): Promise<void> {
-  if (!(await enabled())) return;
+  if (!(await enabled())) {
+    // Codex D3: do NOT return silently. This is called AFTER closePayCycle committed
+    // a PENDING funding + sentinel-locked Payments, so a silent skip strands the cycle
+    // (creators locked to Connect, brand never debited) with no signal. We must NOT
+    // initiate the debit while OFF, but we MUST record the held state. The hourly
+    // reconcile-funding observer (C1) also detects this durably, but alert at the
+    // source so an operator sees it immediately.
+    await recordAlert({
+      severity: "ERROR",
+      source: ALERT_SOURCES.STRIPE_CONNECT_PAYOUTS,
+      code: ALERT_CODES.STRIPE_CONNECT_STRAND_DETECTED,
+      message: `Pay cycle ${payCycleId} closed with a Connect funding to debit, but Stripe Connect is DISABLED — the fund job was NOT enqueued (no debit while OFF). The cycle is HELD: re-enable Connect (the hourly reconciler auto-heals) or pay these creators via the legacy lane by hand.`,
+      entityType: "payCycle",
+      entityId: payCycleId,
+      context: { payCycleId, held: true, reason: "toggle_off_at_enqueue" },
+    });
+    return;
+  }
   const { stripeConnectPayoutQueue } = await import("@/lib/queue");
   await stripeConnectPayoutQueue.add(
     "fund-pay-cycle",
@@ -980,27 +999,66 @@ async function paymentIntentWhere(paymentIntent: Stripe.PaymentIntent) {
   };
 }
 
+/**
+ * Load candidate fundings for a funding-PI webhook and keep ONLY those the PI truly
+ * owns. Codex D2(a)+(b): our funding PI is created on the PLATFORM (no stripeAccount),
+ * so any event carrying `event.account` is a connected-account PI and can NEVER be our
+ * ACH funding — reject outright. And matching on bare `metadata.payCycleId`
+ * (paymentIntentWhere) is not enough: an unrelated PI with a colliding payCycleId could
+ * drive the real funding's money state. Require the FULL ownership predicate
+ * (fundingPaymentIntentMatches: kind, brandId, payCycleId, usd, exact amount).
+ */
+async function ownedFundingCandidatesForPi(
+  paymentIntent: Stripe.PaymentIntent,
+  eventAccount: string | null | undefined,
+): Promise<
+  Array<{
+    id: string;
+    payCycleId: string;
+    brandId: string;
+    totalAmountCents: number;
+  }>
+> {
+  if (eventAccount) return [];
+  const candidates = await prisma.payCycleFunding.findMany({
+    where: {
+      ...(await paymentIntentWhere(paymentIntent)),
+      status: { in: ["PENDING", "PAYMENT_PROCESSING"] },
+    },
+    select: { id: true, payCycleId: true, brandId: true, totalAmountCents: true },
+  });
+  return candidates.filter((row) =>
+    fundingPaymentIntentMatches(paymentIntent, row),
+  );
+}
+
 export async function handleFundingPaymentIntentSucceeded(
   paymentIntent: Stripe.PaymentIntent,
+  eventAccount?: string | null,
 ): Promise<{ count: number }> {
   // F4: NOT toggle-gated — passive bookkeeping (mark the funding PAYMENT_SUCCEEDED
   // for a debit already in flight). No money moves here: the transfer job that
   // actually pays creators stays toggle-gated, so a stale/OFF toggle can't leak a
   // payout, but the webhook 200-acks this event and must not silently drop it.
-  return prisma.payCycleFunding.updateMany({
-    where: {
-      ...(await paymentIntentWhere(paymentIntent)),
-      status: { in: ["PENDING", "PAYMENT_PROCESSING"] },
-    },
-    data: {
-      stripePaymentIntentId: paymentIntent.id,
-      status: "PAYMENT_SUCCEEDED",
-    },
-  });
+  // Codex D2(a)+(b): reject connected-account events + require full PI ownership.
+  const owned = await ownedFundingCandidatesForPi(paymentIntent, eventAccount);
+  let count = 0;
+  for (const row of owned) {
+    const advanced = await prisma.payCycleFunding.updateMany({
+      where: { id: row.id, status: { in: ["PENDING", "PAYMENT_PROCESSING"] } },
+      data: {
+        stripePaymentIntentId: paymentIntent.id,
+        status: "PAYMENT_SUCCEEDED",
+      },
+    });
+    count += advanced.count;
+  }
+  return { count };
 }
 
 export async function handleFundingPaymentIntentFailed(
   paymentIntent: Stripe.PaymentIntent,
+  eventAccount?: string | null,
 ): Promise<{ count: number }> {
   // F4: NOT toggle-gated — this is PASSIVE bookkeeping for a debit already in
   // flight. The kill switch gates INITIATION of debits/transfers (the fund and
@@ -1009,25 +1067,47 @@ export async function handleFundingPaymentIntentFailed(
   // permanently mis-recording a failed ACH debit as still in progress.
   // H1: gate on the pre-debit states ONLY (mirror the succeeded handler). A
   // late/duplicate redelivery must NOT flip a funding that has already advanced
-  // (FUNDS_AVAILABLE / DISPUTED / PAYMENT_SUCCEEDED) back to FAILED after money
-  // has moved.
-  const piWhere = await paymentIntentWhere(paymentIntent);
-  const affected = await prisma.payCycleFunding.findMany({
-    where: { ...piWhere, status: { in: ["PENDING", "PAYMENT_PROCESSING"] } },
-    select: { id: true, payCycleId: true },
-  });
+  // (FUNDS_AVAILABLE / DISPUTED / PAYMENT_SUCCEEDED) back to FAILED after money moved.
+  // Codex D2(a)+(b): reject connected-account events + require full PI ownership.
+  const owned = await ownedFundingCandidatesForPi(paymentIntent, eventAccount);
   // F5(a) + Codex B1: payment_failed is a definitive pre-debit failure with no
-  // transfer sent. Per funding row, atomically flip→FAILED (co-committing the PI
-  // id) AND cancel PENDING transfers + unlock sentinel Payments to the legacy lane,
-  // all in one transaction. The FAILED flip is the guard, so a row a concurrent
-  // process already advanced past PENDING/PAYMENT_PROCESSING is skipped (not counted).
+  // transfer sent. Per funding row, atomically flip→FAILED (co-committing the PI id)
+  // AND cancel PENDING transfers + unlock sentinel Payments to the legacy lane, all
+  // in one transaction. The FAILED flip is the guard, so a row a concurrent process
+  // already advanced past PENDING/PAYMENT_PROCESSING is skipped (not counted).
   let releasedCount = 0;
-  for (const f of affected) {
+  for (const row of owned) {
+    // Codex D2(c): before the IRREVERSIBLE release (funding→FAILED + cancel + unlock),
+    // retrieve the LIVE PI and confirm it is actually in a failure state AND still
+    // ours. Never release on the webhook-delivered object alone (stale/misdelivered
+    // events, or a later success after a transient failure, must not strand a cycle).
+    const live = await getStripe()
+      .paymentIntents.retrieve(paymentIntent.id)
+      .catch(() => null);
+    if (!live) {
+      await recordAlert({
+        severity: "ERROR",
+        source: ALERT_SOURCES.STRIPE_CONNECT_PAYOUTS,
+        code: ALERT_CODES.STRIPE_RECONCILIATION_DIVERGENCE,
+        message: `payment_intent.payment_failed for pay cycle ${row.payCycleId}: could not retrieve the live PaymentIntent ${paymentIntent.id} to confirm failure before releasing — HELD (not released). Reconcile by hand.`,
+        entityType: "payCycle",
+        entityId: row.payCycleId,
+        context: { payCycleId: row.payCycleId, fundingId: row.id, paymentIntentId: paymentIntent.id },
+      });
+      continue;
+    }
+    const liveFailed =
+      live.status === "requires_payment_method" || live.status === "canceled";
+    if (!liveFailed || !fundingPaymentIntentMatches(live, row)) {
+      // The live PI is not (any longer) failed, or no longer matches ownership —
+      // do not release; the reconciler/succeeded path will advance it correctly.
+      continue;
+    }
     const release = await releaseConnectCycleToLegacyOnFundingFailure({
-      payCycleId: f.payCycleId,
-      fundingId: f.id,
+      payCycleId: row.payCycleId,
+      fundingId: row.id,
       fromStatuses: ["PENDING", "PAYMENT_PROCESSING"],
-      reason: `Funding PaymentIntent ${paymentIntent.id} payment_failed`,
+      reason: `Funding PaymentIntent ${paymentIntent.id} payment_failed (live status ${live.status})`,
       fundingExtraData: { stripePaymentIntentId: paymentIntent.id },
     });
     if (release.released) releasedCount += 1;
@@ -1207,13 +1287,39 @@ export async function runStripeConnectFundingReconciliation(params: {
     }
   }
 
-  // Everything below either backfills real PaymentIntents or advances/finalises real
-  // debits, so it stays behind the kill switch. When OFF we're done after detection.
+  // Codex D3: while OFF, also OBSERVE (detect + alert, never advance) fundings held
+  // mid-flight — PAYMENT_PROCESSING / PAYMENT_SUCCEEDED with a PaymentIntent. Their
+  // ACH debit already moved money; if a webhook was missed AND the toggle is OFF they
+  // would silently stall until re-enable with no signal. We must not RETRIEVE/advance
+  // them while OFF (keep the money state machine frozen), only surface them.
+  let heldInFlight = 0;
   if (!isEnabled) {
+    const held = await prisma.payCycleFunding.findMany({
+      where: {
+        status: { in: ["PAYMENT_PROCESSING", "PAYMENT_SUCCEEDED"] },
+        stripePaymentIntentId: { not: null },
+      },
+      select: { id: true, payCycleId: true, status: true },
+      take: params.limit ?? 50,
+    });
+    heldInFlight = held.length;
+    for (const f of held) {
+      await recordAlert({
+        severity: "WARN",
+        source: ALERT_SOURCES.STRIPE_CONNECT_PAYOUTS,
+        code: ALERT_CODES.STRIPE_CONNECT_STRAND_DETECTED,
+        message: `Held in-flight: pay cycle ${f.payCycleId} funding is ${f.status} (ACH debit already in motion) while Stripe Connect is DISABLED — reconciliation is paused, so it is NOT being advanced. Re-enable Connect to resume, or reconcile by hand.`,
+        entityType: "payCycle",
+        entityId: f.payCycleId,
+        context: { payCycleId: f.payCycleId, fundingId: f.id, fundingStatus: f.status, held: true },
+      });
+    }
+    // Everything below backfills real PaymentIntents or advances/finalises real debits,
+    // so it stays behind the kill switch. When OFF we're done after detection.
     return {
-      scanned: orphanPending.length,
+      scanned: orphanPending.length + heldInFlight,
       updated: 0,
-      skipped: orphanPending.length,
+      skipped: orphanPending.length + heldInFlight,
     };
   }
 
@@ -1549,6 +1655,54 @@ export async function runStripeConnectTransferJob(params: {
       continue;
     }
 
+    // Codex D4: the DB account snapshot can be STALE (out-of-order account.updated),
+    // so confirm READY from a FRESH accounts.retrieve immediately before creating the
+    // transfer — the last gate before real money moves. Persist the fresh snapshot so
+    // the DB mirror stops disagreeing. Fail-safe:
+    //   - retrieve ERROR (transient) → HOLD: leave PENDING for a later tick, never
+    //     create against an unconfirmed account.
+    //   - live NOT READY → the DB was stale-optimistic; flip PENDING→INELIGIBLE (the
+    //     post-debit strand path; B4 re-arms it when the account is truly READY again).
+    let liveAccount: StripeAccountForPayout | null = null;
+    try {
+      liveAccount = await getStripe().accounts.retrieve(account.stripeAccountId);
+    } catch {
+      liveAccount = null;
+    }
+    if (!liveAccount) {
+      skipped += 1;
+      continue;
+    }
+    await syncConnectedPayoutAccountFromStripe(liveAccount, new Date());
+    if (deriveConnectedPayoutStatus(liveAccount) !== "READY") {
+      const ineligible = await prisma.payoutTransfer.updateMany({
+        where: { id: row.id, transferStatus: "PENDING" },
+        data: {
+          transferStatus: "INELIGIBLE",
+          failureReason: TRANSFER_NOT_READY_REASON,
+        },
+      });
+      updated += ineligible.count;
+      if (ineligible.count > 0) {
+        await recordAlert({
+          severity: "ERROR",
+          source: ALERT_SOURCES.STRIPE_CONNECT_PAYOUTS,
+          code: ALERT_CODES.STRIPE_PAYOUT_ACCOUNT_INELIGIBLE,
+          message: `Funded creator ${row.userId} in pay cycle ${row.payCycleId} was flipped PENDING→INELIGIBLE: a FRESH accounts.retrieve at transfer time confirmed the payout account is not READY (the DB mirror was stale). Funds collected but will NOT move via Connect until the account is READY again (auto re-armed). Reconcile by hand if it persists.`,
+          entityType: "payoutTransfer",
+          entityId: row.id,
+          context: {
+            payCycleId: row.payCycleId,
+            fundingId: row.payCycleFundingId,
+            creatorId: row.userId,
+            amountCents: row.amountCents,
+            staleDbMirror: true,
+          },
+        });
+      }
+      continue;
+    }
+
     const claim = await prisma.payoutTransfer.updateMany({
       where: { id: row.id, transferStatus: "PENDING" },
       data: { transferStatus: "PROCESSING", failureReason: null },
@@ -1558,8 +1712,9 @@ export async function runStripeConnectTransferJob(params: {
       continue;
     }
 
+    let transfer: Stripe.Transfer;
     try {
-      const transfer = await createTransfer({
+      transfer = await createTransfer({
         amountCents: row.amountCents,
         destinationAccountId: account.stripeAccountId,
         idempotencyKey: row.idempotencyKey,
@@ -1571,6 +1726,44 @@ export async function runStripeConnectTransferJob(params: {
           payoutTransferId: row.id,
         },
       });
+    } catch (err) {
+      // Codex D1 (CRITICAL): do NOT blind-reset an indeterminate result to PENDING —
+      // that is the double-transfer path. Only a POSITIVE Stripe rejection means no
+      // transfer was created; then a PENDING reset for a fresh idempotency-keyed retry
+      // is safe. Otherwise HOLD PROCESSING/null so the search-based recoverStalledTransfers
+      // is the ONLY path back (it adopts the real transfer by transfer_group/metadata,
+      // or safe-fails only once Stripe confirms absence).
+      const failureReason = err instanceof Error ? err.message : String(err);
+      if (classifyStripeTransferCreateError(err) === "definite_not_created") {
+        await prisma.payoutTransfer.updateMany({
+          where: { id: row.id, transferStatus: "PROCESSING", stripeTransferId: null },
+          data: { transferStatus: "PENDING", failureReason },
+        });
+      } else {
+        await prisma.payoutTransfer.updateMany({
+          where: { id: row.id, transferStatus: "PROCESSING", stripeTransferId: null },
+          data: {
+            failureReason: `Indeterminate transfer result — HELD in PROCESSING for search-based reconciliation (never blind-retried): ${failureReason}`,
+          },
+        });
+        await recordAlert({
+          severity: "ERROR",
+          source: ALERT_SOURCES.STRIPE_CONNECT_PAYOUTS,
+          code: ALERT_CODES.STRIPE_RECONCILIATION_DIVERGENCE,
+          message: `Transfer for creator ${row.userId} in pay cycle ${row.payCycleId} hit an INDETERMINATE Stripe error — the transfer may or may not have been created. Held in PROCESSING (NOT requeued) so recoverStalledTransfers reconciles it against Stripe by transfer_group. ${failureReason}`,
+          entityType: "payoutTransfer",
+          entityId: row.id,
+          context: {
+            payCycleId: row.payCycleId,
+            creatorId: row.userId,
+            indeterminate: true,
+          },
+        });
+      }
+      throw err;
+    }
+
+    try {
       await prisma.payoutTransfer.updateMany({
         where: { id: row.id, transferStatus: "PROCESSING" },
         data: {
@@ -1582,18 +1775,22 @@ export async function runStripeConnectTransferJob(params: {
       });
       updated += 1;
     } catch (err) {
-      await prisma.payoutTransfer.updateMany({
-        where: {
-          id: row.id,
-          transferStatus: "PROCESSING",
-          stripeTransferId: null,
-        },
-        data: {
-          transferStatus: "PENDING",
-          failureReason: err instanceof Error ? err.message : String(err),
+      // Codex D1: the transfer WAS created (we hold transfer.id) but recording it
+      // failed. NEVER reset to PENDING — recoverStalledTransfers adopts it by search.
+      // Leave PROCESSING/null and surface the divergence.
+      await recordAlert({
+        severity: "ERROR",
+        source: ALERT_SOURCES.STRIPE_CONNECT_PAYOUTS,
+        code: ALERT_CODES.STRIPE_RECONCILIATION_DIVERGENCE,
+        message: `Transfer ${transfer.id} for creator ${row.userId} in pay cycle ${row.payCycleId} was CREATED but recording it failed — left PROCESSING for recoverStalledTransfers to adopt (NEVER requeued). ${err instanceof Error ? err.message : String(err)}`,
+        entityType: "payoutTransfer",
+        entityId: row.id,
+        context: {
+          payCycleId: row.payCycleId,
+          creatorId: row.userId,
+          stripeTransferId: transfer.id,
         },
       });
-      throw err;
     }
   }
 
@@ -1637,6 +1834,40 @@ export async function handlePayoutTransferEvent(
   });
 }
 
+/**
+ * Codex D7 — the transfer ids actually included in a connected-account payout, read
+ * from that payout's balance transactions (on the connected account). A connected
+ * account can accumulate transfers across several payout batches (more so with
+ * differing cross-border payout schedules), so a payout.paid/failed must flip ONLY
+ * the transfers in THIS batch — never every TRANSFERRED row for the account.
+ * See https://docs.stripe.com/api/balance_transactions/list.
+ */
+async function listPayoutBatchTransferIds(
+  payoutId: string,
+  stripeAccountId: string,
+): Promise<string[]> {
+  const ids = new Set<string>();
+  let startingAfter: string | undefined;
+  for (let page = 0; page < 20; page++) {
+    const list = await getStripe().balanceTransactions.list(
+      {
+        payout: payoutId,
+        limit: 100,
+        ...(startingAfter ? { starting_after: startingAfter } : {}),
+      },
+      { stripeAccount: stripeAccountId },
+    );
+    for (const bt of list.data) {
+      const source =
+        typeof bt.source === "string" ? bt.source : bt.source?.id ?? null;
+      if (source) ids.add(source);
+    }
+    if (!list.has_more) break;
+    startingAfter = list.data[list.data.length - 1]?.id;
+  }
+  return [...ids];
+}
+
 export async function handleConnectedAccountPayoutEvent(
   payout: Stripe.Payout,
   stripeAccountId: string | undefined,
@@ -1647,23 +1878,107 @@ export async function handleConnectedAccountPayoutEvent(
   // would leave the creator recorded as paid and block the legacy fallback. Keep
   // only the structural guard: we can't route without the connected account id.
   if (!stripeAccountId) return { count: 0 };
-  return prisma.payoutTransfer.updateMany({
-    where: {
-      transferStatus: "TRANSFERRED",
-      payoutStatus: { not: status },
-      user: {
-        connectedPayoutAccount: {
-          stripeAccountId,
-        },
+
+  // Codex D7: correlate to THIS payout's batch. List the balance transactions the
+  // payout actually paid out (on the connected account) and flip only the transfers
+  // whose id is a source of one of them. Fallback on listing failure: DO NOT flip
+  // the whole account (the old over-broad bug) — alert so an operator maps by hand.
+  let batchTransferIds: string[];
+  try {
+    batchTransferIds = await listPayoutBatchTransferIds(
+      payout.id,
+      stripeAccountId,
+    );
+  } catch (err) {
+    await recordAlert({
+      severity: "ERROR",
+      source: ALERT_SOURCES.STRIPE_CONNECT_PAYOUTS,
+      code: ALERT_CODES.STRIPE_RECONCILIATION_DIVERGENCE,
+      message: `payout.${status.toLowerCase()} ${payout.id} on account ${stripeAccountId}: could not list its balance transactions to correlate transfers — NOT flipping payout status (avoids mis-marking transfers from other batches). Reconcile by hand. ${err instanceof Error ? err.message : String(err)}`,
+      entityType: "connectedPayoutAccount",
+      entityId: stripeAccountId,
+      context: { payoutId: payout.id, stripeAccountId, status },
+    });
+    return { count: 0 };
+  }
+
+  if (batchTransferIds.length === 0) {
+    await recordAlert({
+      severity: "WARN",
+      source: ALERT_SOURCES.STRIPE_CONNECT_PAYOUTS,
+      code: ALERT_CODES.STRIPE_RECONCILIATION_DIVERGENCE,
+      message: `payout.${status.toLowerCase()} ${payout.id} on account ${stripeAccountId}: no transfer-sourced balance transactions found in the payout batch — nothing correlated. Verify by hand if creators expected this payout.`,
+      entityType: "connectedPayoutAccount",
+      entityId: stripeAccountId,
+      context: { payoutId: payout.id, stripeAccountId, status },
+    });
+    return { count: 0 };
+  }
+
+  const transferWhere = {
+    transferStatus: "TRANSFERRED" as const,
+    payoutStatus: { not: status },
+    stripeTransferId: { in: batchTransferIds },
+    user: {
+      connectedPayoutAccount: {
+        stripeAccountId,
       },
     },
-    data: {
-      payoutStatus: status,
-      failureReason:
-        status === "FAILED"
-          ? payout.failure_message ?? payout.failure_code ?? "Stripe payout failed"
-          : null,
-    },
+  };
+
+  // Codex D8 — a settled payout is the Connect lifecycle's "money landed in the
+  // creator's bank" truth. Propagate it to the sentinel Payment so the brand's
+  // legacy accounting agrees: mark the creator's STRIPE_CONNECT-sentinel Payment
+  // CONFIRMED so it drops out of the cycle's `totalOwed` and the payments page
+  // stops offering Pay Now / Mark Sent (which only 409 against the sentinel lock).
+  // This is a pure status/audit write on a provider=STRIPE_CONNECT row — it opens
+  // NO payout lane (the Connect send is driven by PayoutTransfer, never by Payment
+  // status; the legacy lanes refuse STRIPE_CONNECT rows), so it cannot double-pay.
+  // Done in ONE $transaction with the payoutStatus flip so the two records can
+  // never diverge. FAILED is deliberately NOT propagated: a bounced payout leaves
+  // the transfer TRANSFERRED (money already left the platform) and Stripe auto-
+  // retries the bank payout, so the sentinel must stay as-is and operator-visible.
+  if (status !== "PAID") {
+    return prisma.payoutTransfer.updateMany({
+      where: transferWhere,
+      data: {
+        payoutStatus: status,
+        failureReason:
+          payout.failure_message ??
+          payout.failure_code ??
+          "Stripe payout failed",
+      },
+    });
+  }
+
+  return prisma.$transaction(async (tx) => {
+    // Capture the (payCycleId, creatorId) pairs BEFORE the flip — the
+    // `payoutStatus: { not: "PAID" }` predicate makes this idempotent: a
+    // redelivered payout.paid finds nothing left to update and touches no
+    // Payment rows a second time.
+    const settling = await tx.payoutTransfer.findMany({
+      where: transferWhere,
+      select: { payCycleId: true, userId: true },
+    });
+
+    const updated = await tx.payoutTransfer.updateMany({
+      where: transferWhere,
+      data: { payoutStatus: "PAID", failureReason: null },
+    });
+
+    for (const t of settling) {
+      await tx.payment.updateMany({
+        where: {
+          payCycleId: t.payCycleId,
+          creatorId: t.userId,
+          provider: CONNECT_PAYMENT_PROVIDER,
+          status: { in: ["PENDING", "APPROVED", "SENT"] },
+        },
+        data: { status: "CONFIRMED", confirmedAt: new Date() },
+      });
+    }
+
+    return { count: updated.count };
   });
 }
 
@@ -1713,6 +2028,14 @@ export async function rearmIneligibleTransfersOnAccountReady(
   if (deriveConnectedPayoutStatus(liveAccount) !== "READY") {
     return { rearmed: 0 };
   }
+
+  // Codex D4: persist the FRESH live snapshot so the DB mirror agrees with the READY
+  // we're about to act on. Otherwise a stale account.updated persisted just before
+  // this would leave the DB showing RESTRICTED, and the next transfer tick (which
+  // reads the DB) would flip the re-armed transfer straight back to INELIGIBLE. The
+  // retrieval time is the monotonic timestamp — it supersedes any already-delivered
+  // event and yields to genuinely-newer ones.
+  await syncConnectedPayoutAccountFromStripe(liveAccount, new Date());
 
   const candidates = await prisma.payoutTransfer.findMany({
     where: {

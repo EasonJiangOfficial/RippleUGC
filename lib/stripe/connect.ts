@@ -146,8 +146,10 @@ async function assertEnabled(): Promise<void> {
  * agreement. Per docs.stripe.com/connect/cross-border-payouts, cross-border
  * payouts must NOT set `tos_acceptance.service_agreement="recipient"` (that is the
  * separate Global Payouts product), so nothing extra is set for non-US accounts.
- * The transfer stays USD ({@link createTransfer}); Stripe converts to the
- * creator's local currency at payout.
+ * The transfer stays USD ({@link createTransfer}); Stripe applies any conversion
+ * to the creator's local currency itself. Per docs.stripe.com/connect/currencies
+ * the FX may occur on the transfer (differing balance currencies) or at the bank
+ * payout — we do not assume a single fixed conversion step.
  */
 export async function createExpressAccount(params: {
   email?: string;

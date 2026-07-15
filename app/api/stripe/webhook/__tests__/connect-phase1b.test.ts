@@ -4,6 +4,11 @@ import { NextRequest } from "next/server";
 const mockConstructEvent = vi.fn();
 const mockSubRetrieve = vi.fn();
 const mockPlanForPriceId = vi.fn();
+// D7: handleConnectedAccountPayoutEvent correlates a payout to its transfers via
+// getStripe().balanceTransactions.list; D4/D4.2's rearm path reads
+// getStripe().accounts.retrieve. Neither was previously exported by this mock.
+const mockBalanceTransactionsList = vi.fn();
+const mockAccountsRetrieve = vi.fn();
 
 vi.mock("@/lib/stripe", () => ({
   isWarmupPriceId: () => false,
@@ -16,6 +21,14 @@ vi.mock("@/lib/stripe", () => ({
       retrieve: (...args: unknown[]) => mockSubRetrieve(...args),
     },
   },
+  getStripe: () => ({
+    balanceTransactions: {
+      list: (...args: unknown[]) => mockBalanceTransactionsList(...args),
+    },
+    accounts: {
+      retrieve: (...args: unknown[]) => mockAccountsRetrieve(...args),
+    },
+  }),
 }));
 
 const mockConnectedUpdateMany = vi.fn();
@@ -28,6 +41,10 @@ const mockStripeEventUpsert = vi.fn();
 const mockStripeEventUpdate = vi.fn();
 const mockPayoutTransferFindMany = vi.fn();
 const mockPaymentFindFirst = vi.fn();
+// D8: the PAID path runs a $transaction that reads settling rows + confirms the
+// sentinel Payment.
+const mockTransaction = vi.fn();
+const mockPaymentUpdateMany = vi.fn();
 
 vi.mock("@/lib/prisma", () => ({
   prisma: {
@@ -41,11 +58,14 @@ vi.mock("@/lib/prisma", () => ({
       updateMany: (...args: unknown[]) => mockPayoutTransferUpdateMany(...args),
       update: vi.fn(),
       // F5(b): the account.updated case re-arms INELIGIBLE transfers when READY.
+      // D8: also read inside the payout.paid $transaction as the settling scan.
       findMany: (...args: unknown[]) => mockPayoutTransferFindMany(...args),
     },
     payment: {
       findFirst: (...args: unknown[]) => mockPaymentFindFirst(...args),
+      updateMany: (...args: unknown[]) => mockPaymentUpdateMany(...args),
     },
+    $transaction: (...args: unknown[]) => mockTransaction(...args),
     stripeEventLedger: {
       create: (...args: unknown[]) => mockStripeEventLedgerCreate(...args),
       update: (...args: unknown[]) => mockStripeEventLedgerUpdate(...args),
@@ -142,6 +162,22 @@ describe("POST /api/stripe/webhook — Stripe Connect Phase 1b", () => {
     mockPayoutTransferFindMany.mockResolvedValue([]);
     mockPaymentFindFirst.mockResolvedValue(null);
     mockPlanForPriceId.mockReturnValue("PRO");
+    // D7: default an empty payout batch (nothing correlated) unless a test
+    // overrides — mirrors the fail-safe "nothing correlated" WARN path.
+    mockBalanceTransactionsList.mockResolvedValue({ data: [], has_more: false });
+    // D8: the PAID path's $transaction — tx exposes the same mocked collections.
+    mockPaymentUpdateMany.mockResolvedValue({ count: 0 });
+    mockTransaction.mockImplementation(async (fn: (tx: unknown) => unknown) =>
+      fn({
+        payoutTransfer: {
+          findMany: (...args: unknown[]) => mockPayoutTransferFindMany(...args),
+          updateMany: (...args: unknown[]) => mockPayoutTransferUpdateMany(...args),
+        },
+        payment: {
+          updateMany: (...args: unknown[]) => mockPaymentUpdateMany(...args),
+        },
+      }),
+    );
   });
 
   it("rejects a bad Stripe signature", async () => {
@@ -185,9 +221,17 @@ describe("POST /api/stripe/webhook — Stripe Connect Phase 1b", () => {
         }),
       }),
     );
+    // D4.1: with a lastSyncedEventAt arg, the WHERE is now monotonic-guarded —
+    // a stale/older event can never clobber a newer snapshot.
     expect(mockConnectedUpdateMany).toHaveBeenCalledWith(
       expect.objectContaining({
-        where: { stripeAccountId: "acct_1" },
+        where: {
+          stripeAccountId: "acct_1",
+          OR: [
+            { lastSyncedEventAt: null },
+            { lastSyncedEventAt: { lt: new Date(1_767_000_000 * 1000) } },
+          ],
+        },
         data: expect.objectContaining({
           payoutsEnabled: true,
           transfersActive: true,
