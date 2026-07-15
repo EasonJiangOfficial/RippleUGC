@@ -31,9 +31,16 @@ vi.mock("@/lib/prisma", () => ({
     },
   },
 }));
+// The CREATE path now snapshots the campaign pay rate (F2). Mock the loader so
+// no DB read happens; default returns undefined (spread is a no-op) — the F2
+// test below sets an explicit snapshot to assert it flows into the write.
+vi.mock("@/lib/sync/campaign-pay-snapshot", () => ({
+  loadCampaignPaySnapshot: vi.fn(),
+}));
 
 import axios from "axios";
 import { prisma } from "@/lib/prisma";
+import { loadCampaignPaySnapshot } from "@/lib/sync/campaign-pay-snapshot";
 import {
   syncYouTubePosts,
   syncYouTubeChannelStats,
@@ -697,6 +704,51 @@ describe("syncYouTubePosts — mediaCount population during sync", () => {
 
     expect(result.synced).toBe(1);
     expect(result.errors).toBe(0);
+  });
+});
+
+describe("syncYouTubePosts — campaign pay snapshot on CREATE (F2)", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  const SNAP = {
+    paymentPerVideoSnapshot: null,
+    basePayMinViewsSnapshot: 0,
+    viewBonusesSnapshot: null,
+    viewBonusModeSnapshot: "REPLACE",
+    cpmRateSnapshot: null,
+    cpmViewUnitSnapshot: 1000,
+    cpmCapViewsSnapshot: null,
+    cpmTiersSnapshot: null,
+    cpmModeSnapshot: "ADD",
+    cpmMinViewsSnapshot: null,
+    tierEvaluationModeSnapshot: "COMBINED_FLAT",
+  };
+
+  it("stamps the FULL pay snapshot (incl. tierEvaluationMode) on CREATE, never on UPDATE", async () => {
+    vi.mocked(loadCampaignPaySnapshot).mockResolvedValue(SNAP as never);
+    vi.mocked(axios.get)
+      .mockResolvedValueOnce(mockSearchResponse(["vid-snap"]))
+      .mockResolvedValueOnce(mockVideosResponse([{ id: "vid-snap", viewCount: "500000" }]));
+    vi.mocked(prisma.platformPost.upsert).mockResolvedValueOnce({} as never);
+
+    await syncYouTubePosts(MOCK_ACCOUNT_ID, MOCK_CHANNEL_ID, MOCK_ACCESS_TOKEN);
+
+    // Loaded ONCE for the account (not per-post).
+    expect(loadCampaignPaySnapshot).toHaveBeenCalledTimes(1);
+    expect(loadCampaignPaySnapshot).toHaveBeenCalledWith(MOCK_ACCOUNT_ID);
+
+    const call = vi.mocked(prisma.platformPost.upsert).mock.calls[0]![0];
+    const create = call.create as Record<string, unknown>;
+    // Every snapshot column flows into CREATE — the tier-evaluation mode is the
+    // one this fix exists for; its presence pins the row to the deal at sync.
+    expect(create.tierEvaluationModeSnapshot).toBe("COMBINED_FLAT");
+    expect(create.viewBonusModeSnapshot).toBe("REPLACE");
+    expect(create.cpmModeSnapshot).toBe("ADD");
+    // UPDATE (re-sync) must NEVER overwrite the locked-in snapshot.
+    expect(call.update).not.toHaveProperty("tierEvaluationModeSnapshot");
+    expect(call.update).not.toHaveProperty("cpmModeSnapshot");
   });
 });
 

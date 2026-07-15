@@ -265,6 +265,12 @@ model User {
   creatorPayoutInfos     CreatorPayoutInfo[]      @relation("CreatorPayoutInfos")
   brandPayoutInfos       CreatorPayoutInfo[]      @relation("BrandPayoutInfos")
   connectedPayoutAccount ConnectedPayoutAccount?  @relation("ConnectedPayoutAccount")
+  // Cross-border payouts creation-intent: the payout country chosen BEFORE the
+  // Stripe Express account is created, persisted so a DB-write failure after a
+  // successful Stripe create can't be silently retried under a DIFFERENT country
+  // (the immutability guard reads this even when no ConnectedPayoutAccount row
+  // exists yet). Cleared/superseded once the account row carries the country.
+  payoutAccountCountryIntent String?
   brandFundingSource     BrandFundingSource?      @relation("BrandFundingSource")
   payCycleFundings       PayCycleFunding[]        @relation("BrandPayCycleFundings")
   payoutTransfers        PayoutTransfer[]         @relation("CreatorPayoutTransfers")
@@ -542,6 +548,20 @@ model Campaign {
   // CPM lane and the base segment becomes [floor, B); cap/tier thresholds
   // keep their ABSOLUTE meaning. null/0 = counts from the first view.
   cpmMinViews Int?
+  // How the CPM rate TIERS are evaluated across the creator's period videos
+  // (lib/pay-cpm.ts + lib/pay-aggregate.ts). ONLY the CPM tier lane changes —
+  // base pay stays per-video and view bonuses stay cumulative.
+  //   PER_VIDEO (default, today's behavior) — each video's OWN best-platform
+  //     views walk the tiers independently (five 100k videos never reach a
+  //     500k tier).
+  //   COMBINED_BRACKETED — the creator's CUMULATIVE period views walk the
+  //     tiers MARGINALLY (like tax brackets): views up to a threshold pay the
+  //     lower rate, views above pay the higher.
+  //   COMBINED_FLAT — once cumulative period views CROSS a tier threshold, ALL
+  //     of the creator's period views pay that tier's rate (retroactive).
+  // Brand-settable only; snapshotted per-post so a mid-cycle change never
+  // reprices history. Legacy null snapshots resolve to PER_VIDEO.
+  tierEvaluationMode String @default("PER_VIDEO")
 
   // View count refresh rate-limiting (3 per day per campaign)
   viewsRefreshCount Int       @default(0)
@@ -1251,6 +1271,10 @@ model PlatformPost {
   cpmModeSnapshot         String   @default("ADD")
   // CPM starting floor at sync time. null/0 = counts from the first view.
   cpmMinViewsSnapshot     Int?
+  // Tier-evaluation mode at sync time (Campaign.tierEvaluationMode semantics:
+  // PER_VIDEO | COMBINED_BRACKETED | COMBINED_FLAT). PER_VIDEO = today's
+  // behavior; a legacy row shape reads null → PER_VIDEO in resolveRowRate.
+  tierEvaluationModeSnapshot String @default("PER_VIDEO")
 
   // Manual creator override — when non-null, this is the truth for finances.
   // Bypasses all base pay / bonus calc. Money column — Decimal(12,2) (audit P1-8).
@@ -2616,6 +2640,8 @@ model CreatorPaymentOverride {
   cpmTiers        Json?
   cpmMode         String? // ADD | REPLACE | null = inherit
   cpmMinViews     Int?
+  // PER_VIDEO | COMBINED_BRACKETED | COMBINED_FLAT | null = inherit the campaign.
+  tierEvaluationMode String?
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt

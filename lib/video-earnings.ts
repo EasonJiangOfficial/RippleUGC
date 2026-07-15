@@ -36,7 +36,12 @@ import {
   type AggregateVideoInput,
   type RateSnapshotRow,
 } from "@/lib/pay-aggregate";
-import { sanitizeCpmTiers, type CpmTier } from "@/lib/pay-cpm";
+import {
+  distributeCombinedCpm,
+  isCombinedTierMode,
+  sanitizeCpmTiers,
+  type CpmTier,
+} from "@/lib/pay-cpm";
 import { pickPreferredOverrideRow } from "@/lib/override-source";
 // The canonical per-post attribution helper — distributes the ONE aggregate
 // view bonus across videos by best-platform view share so per-video display
@@ -56,6 +61,7 @@ export interface VideoEarningsCampaign {
   cpmTiers?: Prisma.JsonValue | null;
   cpmMode?: string | null;
   cpmMinViews?: number | null;
+  tierEvaluationMode?: string | null;
 }
 
 /** A PlatformPost row exactly as the consuming routes select it. */
@@ -173,6 +179,8 @@ export interface VideoEarningsBreakdown {
     cpmMode: string;
     /** CPM starting floor. null/0 = counts from the first view. */
     cpmMinViews: number | null;
+    /** PER_VIDEO | COMBINED_BRACKETED | COMBINED_FLAT — CPM tier evaluation. */
+    tierEvaluationMode: string;
     currency: string;
   };
 }
@@ -189,6 +197,7 @@ function fallbackRateFromCampaign(campaign: VideoEarningsCampaign): FallbackRate
     cpmTiers: sanitizeCpmTiers((campaign.cpmTiers as CpmTier[] | null) ?? null),
     cpmMode: campaign.cpmMode ?? "ADD",
     cpmMinViews: campaign.cpmMinViews ?? null,
+    tierEvaluationMode: campaign.tierEvaluationMode ?? "PER_VIDEO",
   };
 }
 
@@ -204,6 +213,7 @@ function attributionFallbackFromCampaign(campaign: VideoEarningsCampaign) {
     cpmTiers: campaign.cpmTiers ?? null,
     cpmMode: campaign.cpmMode ?? "ADD",
     cpmMinViews: campaign.cpmMinViews ?? null,
+    tierEvaluationMode: campaign.tierEvaluationMode ?? "PER_VIDEO",
   };
 }
 
@@ -266,6 +276,7 @@ export function buildVideoEarningsBreakdown<Row extends VideoEarningsPostRow>(
     cpmTiersSnapshot: r.cpmTiersSnapshot,
     cpmModeSnapshot: r.cpmModeSnapshot,
     cpmMinViewsSnapshot: r.cpmMinViewsSnapshot,
+    tierEvaluationModeSnapshot: r.tierEvaluationModeSnapshot,
     unifiedVideoLink: r.unifiedVideoLink,
   }));
 
@@ -293,10 +304,30 @@ export function buildVideoEarningsBreakdown<Row extends VideoEarningsPostRow>(
   // payout (Codex #221).
   const videos: VideoBreakdownRow[] = [];
   const aggregateInputs: AggregateVideoInput[] = [];
+  // Parallel record per built row so a COMBINED tier mode can re-attribute the
+  // CPM lane exactly AFTER the aggregate total is known (rows are patched
+  // in-place by object reference, surviving the sort below).
+  const built: Array<{
+    row: VideoBreakdownRow;
+    /** In the cumulative CPM walk (non-excluded, non-override)? */
+    contributing: boolean;
+    bestViews: number;
+    basePayNum: number;
+    /** align's returned CPM + total for this row (for the exact re-attribution swap). */
+    alignCpm: number;
+    alignTotal: number;
+  }> = [];
 
   for (const [, rows] of groups) {
-    // Best (most-viewed) platform row drives the pay structure.
-    const best = rows.reduce((a, b) => (b.viewCount > a.viewCount ? b : a));
+    // Best (most-viewed) platform row drives the pay structure. Equal-view ties
+    // break on the STABLE post id so `best` (and the dealKey sourced from it) is
+    // deterministic across surfaces (F3).
+    const best = rows.reduce((a, b) =>
+      b.viewCount > a.viewCount ||
+      (b.viewCount === a.viewCount && b.id > a.id)
+        ? b
+        : a,
+    );
     const rate = resolveRowRate(best, fallbackRateForPost(best));
     const excluded = rows.some((r) => r.excludeFromEarnings);
     // "Mark Irrelevant" composes with excludeFromEarnings: either flag pays
@@ -322,6 +353,7 @@ export function buildVideoEarningsBreakdown<Row extends VideoEarningsPostRow>(
       override,
       excluded: payExcluded,
       postedAt: best.postedAt,
+      dealKey: best.id,
     });
 
     // This video's OWN contribution (no aggregate bonus): the override amount,
@@ -373,7 +405,7 @@ export function buildVideoEarningsBreakdown<Row extends VideoEarningsPostRow>(
     const uvid = best.unifiedVideoLink?.unifiedVideoId ?? null;
     const sortedRows = [...rows].sort((a, b) => b.viewCount - a.viewCount);
 
-    videos.push({
+    const videoRow: VideoBreakdownRow = {
       earningId: uvid ?? best.id,
       unifiedVideoId: uvid,
       platforms: sortedRows.map((r) => ({
@@ -401,6 +433,15 @@ export function buildVideoEarningsBreakdown<Row extends VideoEarningsPostRow>(
       totalPay: roundCents(toNum(videoTotal)),
       attributedBonus: attributed.bonus,
       attributedTotal: attributed.total,
+    };
+    videos.push(videoRow);
+    built.push({
+      row: videoRow,
+      contributing: !payExcluded && override === null,
+      bestViews: best.viewCount,
+      basePayNum: roundCents(toNum(basePay)),
+      alignCpm: attributed.cpm,
+      alignTotal: attributed.total,
     });
   }
 
@@ -411,6 +452,44 @@ export function buildVideoEarningsBreakdown<Row extends VideoEarningsPostRow>(
 
   // The canonical creator-level total — the SAME number the pay cycle pays.
   const agg = computeAggregatePay(aggregateInputs);
+
+  // COMBINED tier modes price the CPM lane on the creator's CUMULATIVE views, so
+  // the per-video CPM lines from the loop above (each priced on its OWN views)
+  // do NOT sum to agg.cpmPay. Re-attribute the ONE combined total across the
+  // contributing videos by best-platform view share, with an EXACT
+  // largest-remainder cents split, so every displayed row reconciles:
+  //   Σ row.cpmPay == cpm.amount   and   Σ row.totalPay + bonus == totalEarnings.
+  // PER_VIDEO is untouched (guarded) → byte-identical to before.
+  if (isCombinedTierMode(agg.tierEvaluationMode)) {
+    const contributors = built.filter((b) => b.contributing);
+    const alloc = distributeCombinedCpm(
+      contributors.map((b) => b.bestViews),
+      agg.cpmPay,
+    );
+    // The CPM lane flows into the creator total unless cpmMode REPLACE and the
+    // bonus lane strictly wins (then CPM is a display line but subsumed).
+    const bonusLane =
+      agg.bonusMode === "REPLACE"
+        ? Prisma.Decimal.max(agg.basePaySum, agg.bonusPay)
+        : agg.basePaySum.plus(agg.bonusPay);
+    const cpmParticipates =
+      agg.cpmMode !== "REPLACE" || agg.cpmPay.gt(bonusLane);
+
+    contributors.forEach((b, i) => {
+      const scaled = roundCents(toNum(alloc[i]));
+      b.row.cpmPay = scaled;
+      // Own contribution mirrors PER_VIDEO (base + CPM) with the combined share.
+      b.row.totalPay = roundCents(b.basePayNum + scaled);
+      // Swap the per-row CPM align used for the exact combined share so the
+      // attributed display reconciles to totalEarnings. When the CPM lane is
+      // subsumed (REPLACE, bonus wins) align already carried $0 CPM — leave it.
+      if (cpmParticipates) {
+        b.row.attributedTotal = roundCents(
+          b.alignTotal - b.alignCpm + scaled,
+        );
+      }
+    });
+  }
 
   return {
     videos,
@@ -432,6 +511,7 @@ export function buildVideoEarningsBreakdown<Row extends VideoEarningsPostRow>(
       cpmTiers: sanitizeCpmTiers((campaign.cpmTiers as CpmTier[] | null) ?? null),
       cpmMode: campaign.cpmMode ?? "ADD",
       cpmMinViews: campaign.cpmMinViews ?? null,
+      tierEvaluationMode: agg.tierEvaluationMode,
       currency: "USD",
     },
   };

@@ -135,6 +135,7 @@ export async function joinBrandCampaign({
         cpmTiers: (master.cpmTiers ?? Prisma.JsonNull) as Prisma.InputJsonValue,
         cpmMode: master.cpmMode,
         cpmMinViews: master.cpmMinViews,
+        tierEvaluationMode: master.tierEvaluationMode,
         // Non-pay DEFAULTS also seed a NEW joiner (owner 2026-07-02): the
         // campaign's default hashtags, daily video limit, and logo. This
         // object is only ever spread on create / FIRST link (the alreadyLinked

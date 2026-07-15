@@ -1523,6 +1523,7 @@ function alignRow(
     cpmTiersSnapshot: null,
     cpmModeSnapshot: "ADD",
     cpmMinViewsSnapshot: null,
+    tierEvaluationModeSnapshot: "PER_VIDEO",
     unifiedVideoLink: null,
     ...over,
   };

@@ -269,6 +269,7 @@ export async function GET(_req: NextRequest) {
         cpmTiers: true,
         cpmMode: true,
         cpmMinViews: true,
+        tierEvaluationMode: true,
         connectedAccounts: { select: { id: true } },
       },
     }),
@@ -316,6 +317,7 @@ export async function GET(_req: NextRequest) {
       cpmTiers: sanitizeCpmTiers((campaign.cpmTiers as CpmTier[] | null) ?? null),
       cpmMode: campaign.cpmMode ?? "ADD",
       cpmMinViews: campaign.cpmMinViews ?? null,
+      tierEvaluationMode: campaign.tierEvaluationMode ?? "PER_VIDEO",
     };
     for (const acc of campaign.connectedAccounts) {
       accountScopes.set(acc.id, { campaignId: campaign.id, fallback });
@@ -340,6 +342,7 @@ export async function GET(_req: NextRequest) {
         markedIrrelevantAt: null,
       },
       select: {
+        id: true,
         viewCount: true,
         connectedAccountId: true,
         postedAt: true,
@@ -354,6 +357,7 @@ export async function GET(_req: NextRequest) {
         cpmTiersSnapshot: true,
         cpmModeSnapshot: true,
         cpmMinViewsSnapshot: true,
+        tierEvaluationModeSnapshot: true,
         manualEarningsOverride: true,
         unifiedVideoLink: { select: { unifiedVideoId: true } },
       },

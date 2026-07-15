@@ -23,6 +23,7 @@ export const PAY_LANE_SELECT = {
   cpmTiers: true,
   cpmMode: true,
   cpmMinViews: true,
+  tierEvaluationMode: true,
 } as const;
 
 export interface ViewBonus {
@@ -46,6 +47,7 @@ export interface PaySnapshot {
   cpmTiers: CpmTier[] | null;
   cpmMode: string;
   cpmMinViews: number | null;
+  tierEvaluationMode: string;
 }
 
 /** A campaign row selected with PAY_LANE_SELECT (Json fields untyped). */
@@ -60,6 +62,7 @@ export interface PayLaneRow {
   cpmTiers: unknown;
   cpmMode: string;
   cpmMinViews: number | null;
+  tierEvaluationMode: string;
 }
 
 function normBonuses(raw: unknown): ViewBonus[] | null {
@@ -105,6 +108,7 @@ export function paySnapshot(row: PayLaneRow): PaySnapshot {
     cpmTiers: normTiers(row.cpmTiers),
     cpmMode: row.cpmMode,
     cpmMinViews: row.cpmMinViews,
+    tierEvaluationMode: row.tierEvaluationMode,
   };
 }
 

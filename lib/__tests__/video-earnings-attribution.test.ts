@@ -57,6 +57,8 @@ function row(over: Partial<VideoEarningsPostRow> = {}): VideoEarningsPostRow {
     cpmTiersSnapshot: null,
     cpmModeSnapshot: "ADD",
     cpmMinViewsSnapshot: null,
+    // Required by VideoEarningsPostRow since #836 (tier-evaluation-mode).
+    tierEvaluationModeSnapshot: "PER_VIDEO",
     unifiedVideoLink: null,
     ...over,
   };

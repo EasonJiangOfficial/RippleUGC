@@ -111,6 +111,9 @@ const standardPayRowSelect = {
   cpmTiersSnapshot: true,
   cpmModeSnapshot: true,
   cpmMinViewsSnapshot: true,
+  // Required by StandardPayRow since #836 (tier-evaluation-mode) — the standard
+  // own-pay computation reads the row's snapshotted tier-evaluation mode.
+  tierEvaluationModeSnapshot: true,
 } as const;
 
 type Params = { params: Promise<{ id: string }> };

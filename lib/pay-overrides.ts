@@ -55,6 +55,8 @@ export interface CampaignPayFields {
   cpmMode: string;
   /** CPM starting floor — null/0 = counts from the first view. */
   cpmMinViews: number | null;
+  /** PER_VIDEO (default) | COMBINED_BRACKETED | COMBINED_FLAT. */
+  tierEvaluationMode: string;
 }
 
 /**
@@ -72,6 +74,7 @@ export interface CreatorPayOverrideFields {
   cpmTiers: Prisma.JsonValue | null;
   cpmMode: string | null;
   cpmMinViews: number | null;
+  tierEvaluationMode: string | null;
 }
 
 /**
@@ -95,6 +98,8 @@ export function resolveEffectivePayFields(
     cpmTiers: override.cpmTiers ?? campaign.cpmTiers,
     cpmMode: override.cpmMode ?? campaign.cpmMode,
     cpmMinViews: override.cpmMinViews ?? campaign.cpmMinViews,
+    tierEvaluationMode:
+      override.tierEvaluationMode ?? campaign.tierEvaluationMode,
   };
 }
 
@@ -121,7 +126,8 @@ export function overrideHasAnyField(
     (override.cpmCapViews ?? null) !== null ||
     (override.cpmTiers ?? null) !== null ||
     (override.cpmMode ?? null) !== null ||
-    (override.cpmMinViews ?? null) !== null
+    (override.cpmMinViews ?? null) !== null ||
+    (override.tierEvaluationMode ?? null) !== null
   );
 }
 

@@ -15,6 +15,10 @@
 import type Stripe from "stripe";
 import { getStripe } from "@/lib/stripe";
 import { STRIPE_CONNECT_ENABLED as STRIPE_CONNECT_FLAG } from "@/lib/feature-flags";
+import {
+  isSupportedPayoutCountry,
+  type SupportedPayoutCountry,
+} from "@/lib/stripe/supported-countries";
 
 /**
  * Master kill-switch. Every Connect surface (onboarding endpoints, webhook
@@ -130,14 +134,30 @@ function assertEnabled(): void {
 /**
  * Create a creator Express connected account requesting the `transfers`
  * capability. The creator completes KYC via {@link createAccountLink}.
+ *
+ * CROSS-BORDER PAYOUTS: `country` may be any code in
+ * {@link ../stripe/supported-countries#SUPPORTED_PAYOUT_COUNTRIES} (US, UK, EEA,
+ * Canada, Switzerland), validated at the API boundary. A non-US country here uses
+ * the SAME call shape — Express + `transfers` capability, DEFAULT (full) service
+ * agreement. Per docs.stripe.com/connect/cross-border-payouts, cross-border
+ * payouts must NOT set `tos_acceptance.service_agreement="recipient"` (that is the
+ * separate Global Payouts product), so nothing extra is set for non-US accounts.
+ * The transfer stays USD ({@link createTransfer}); Stripe converts to the
+ * creator's local currency at payout.
  */
 export async function createExpressAccount(params: {
   email?: string;
-  country?: string;
+  country?: SupportedPayoutCountry;
   metadata?: Record<string, string>;
   idempotencyKey?: string;
 }): Promise<Stripe.Account> {
   assertEnabled();
+  // Defense-in-depth: the type already constrains `country`, but a JS caller or
+  // an `as any` cast could still smuggle an unsupported/region string past the
+  // route boundary. Never open an account in a country outside the allowlist.
+  if (params.country !== undefined && !isSupportedPayoutCountry(params.country)) {
+    throw new Error(`Unsupported payout country: ${params.country}`);
+  }
   const accountParams: Stripe.AccountCreateParams = {
     type: "express",
     country: params.country ?? "US",

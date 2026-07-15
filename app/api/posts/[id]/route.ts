@@ -23,7 +23,12 @@ import {
 import { publishPostEvent } from "@/lib/redis-pubsub";
 import { createSignedDownloadUrl, deleteStorageObject, getPublicUrl } from "@/lib/storage";
 import { toNum, toNumOrNull, roundCents } from "@/lib/money";
-import { computeCpmPay, sanitizeCpmTiers, type CpmTier } from "@/lib/pay-cpm";
+import {
+  computeCpmPay,
+  isCombinedTierMode,
+  sanitizeCpmTiers,
+  type CpmTier,
+} from "@/lib/pay-cpm";
 import {
   computeAggregatePay,
   cpmPayForRate,
@@ -217,6 +222,7 @@ interface CampaignPayFallback {
   readonly cpmTiers: unknown;
   readonly cpmMode: string;
   readonly cpmMinViews: number | null;
+  readonly tierEvaluationMode: string;
 }
 
 interface ResolvedPostRate {
@@ -385,6 +391,11 @@ type CampaignPayRow = RateSnapshotRow & {
   viewCount: number | null;
   postedAt: Date | null;
   excludeFromEarnings: boolean;
+  // "Mark Irrelevant" (brand lens) is a canonical exclusion everywhere else —
+  // it must drop the video from the combined CPM set too. Optional: the
+  // breakdown path (lib/video-earnings) pre-folds it into excludeFromEarnings
+  // and omits this field (F6).
+  markedIrrelevantAt?: Date | null;
   manualEarningsOverride: Prisma.Decimal | null;
   unifiedVideoLink: { unifiedVideoId: string } | null;
 };
@@ -401,6 +412,7 @@ function fallbackRateFromCampaign(campaign: CampaignPayFallback): FallbackRate {
     cpmTiers: sanitizeCpmTiers((campaign.cpmTiers as CpmTier[] | null) ?? null),
     cpmMode: campaign.cpmMode ?? "ADD",
     cpmMinViews: campaign.cpmMinViews ?? null,
+    tierEvaluationMode: campaign.tierEvaluationMode ?? "PER_VIDEO",
   };
 }
 
@@ -454,16 +466,26 @@ export function alignRevenueWithAggregate<Row extends CampaignPayRow>(
   const all: AggregateVideoInput[] = [];
   let thisInput: AggregateVideoInput | null = null;
   for (const group of groups.values()) {
-    const best = group.reduce((a, b) =>
-      (b.viewCount ?? 0) > (a.viewCount ?? 0) ? b : a,
-    );
+    // Equal-view ties break on the STABLE post id so `best` — and the dealKey
+    // sourced from it — is deterministic across surfaces (F3).
+    const best = group.reduce((a, b) => {
+      const bv = b.viewCount ?? 0;
+      const av = a.viewCount ?? 0;
+      return bv > av || (bv === av && b.id > a.id) ? b : a;
+    });
     const input: AggregateVideoInput = {
       bestViews: best.viewCount ?? 0,
       rate: resolveRowRate(best, fallbackForRow(best)),
+      dealKey: best.id,
       override:
         group.find((r) => r.manualEarningsOverride !== null)
           ?.manualEarningsOverride ?? null,
-      excluded: group.some((r) => r.excludeFromEarnings),
+      // "Mark Irrelevant" composes with excludeFromEarnings — either flag drops
+      // the video from the combined CPM set (matches the canonical set used by
+      // finances / pay-cycle / the breakdown). F6.
+      excluded: group.some(
+        (r) => r.excludeFromEarnings || r.markedIrrelevantAt != null,
+      ),
       postedAt: best.postedAt ?? null,
     };
     all.push(input);
@@ -495,18 +517,29 @@ export function alignRevenueWithAggregate<Row extends CampaignPayRow>(
       ? thisInput.bestViews / sharedViews
       : 1 / Math.max(1, sharers.length);
 
+  // CPM tier-evaluation mode: under a COMBINED mode the CPM lane is priced on
+  // the creator's CUMULATIVE views (agg.cpmPay), so this post's CPM DISPLAY is
+  // its view-proportional SHARE of that total — never its own per-video CPM
+  // (which would not sum to the combined total across posts). PER_VIDEO keeps
+  // today's behavior: own per-video CPM. (Standalone per-post attribution can
+  // drift ±1¢ across posts; the persisted breakdown in lib/video-earnings.ts
+  // re-attributes with an exact largest-remainder split.)
+  const cpmForRow = isCombinedTierMode(agg.tierEvaluationMode)
+    ? agg.cpmPay.times(share)
+    : ownCpm;
+
   // cpmMode REPLACE composition (canonical: max(bonusLane, cpmSum)):
-  //   - CPM lane wins → every video's display IS its own CPM (per-video CPM
-  //     sums exactly to the canonical cpmSum; base/bonus are subsumed).
+  //   - CPM lane wins → every video's display IS its CPM share (the shares sum
+  //     to the canonical cpmSum; base/bonus are subsumed).
   //   - bonus lane wins → the CPM lane contributes nothing; the base/bonus
   //     attribution below runs with a zero CPM line.
-  // cpmMode ADD keeps today's behavior: own CPM rides on top.
+  // cpmMode ADD keeps today's behavior: CPM rides on top.
   const bonusLane =
     agg.bonusMode === "REPLACE"
       ? Prisma.Decimal.max(agg.basePaySum, agg.bonusPay)
       : agg.basePaySum.plus(agg.bonusPay);
   if (agg.cpmMode === "REPLACE" && agg.cpmPay.gt(bonusLane)) {
-    const cpmTotal = Math.max(0, roundCents(toNum(ownCpm)));
+    const cpmTotal = Math.max(0, roundCents(toNum(cpmForRow)));
     return {
       base: 0,
       bonus: 0,
@@ -516,7 +549,7 @@ export function alignRevenueWithAggregate<Row extends CampaignPayRow>(
     };
   }
   const cpmContrib =
-    agg.cpmMode === "REPLACE" ? new Prisma.Decimal(0) : ownCpm;
+    agg.cpmMode === "REPLACE" ? new Prisma.Decimal(0) : cpmForRow;
 
   const replaceDominated =
     agg.bonusMode === "REPLACE" && agg.bonusPay.gt(agg.basePaySum);
@@ -558,6 +591,8 @@ async function alignWithCampaignAggregate(
       viewCount: true,
       postedAt: true,
       excludeFromEarnings: true,
+      // Canonical exclusion — must be folded into the combined CPM set (F6).
+      markedIrrelevantAt: true,
       manualEarningsOverride: true,
       paymentPerVideoSnapshot: true,
       basePayMinViewsSnapshot: true,
@@ -569,6 +604,7 @@ async function alignWithCampaignAggregate(
       cpmTiersSnapshot: true,
       cpmModeSnapshot: true,
       cpmMinViewsSnapshot: true,
+      tierEvaluationModeSnapshot: true,
       unifiedVideoLink: { select: { unifiedVideoId: true } },
     },
   });
@@ -602,6 +638,7 @@ async function getHandler(_req: NextRequest, { params }: Params) {
           cpmTiers: true,
           cpmMode: true,
           cpmMinViews: true,
+          tierEvaluationMode: true,
           // brandId + brand.orgType feed isBrandSponsoredCampaign so the
           // creator's rejection-feedback card knows whether a brand reviewed it
           // ("Brand feedback") or the Ripple team did ("Ripple team feedback").
@@ -683,6 +720,7 @@ async function getHandler(_req: NextRequest, { params }: Params) {
           cpmTiersSnapshot: true,
           cpmModeSnapshot: true,
           cpmMinViewsSnapshot: true,
+          tierEvaluationModeSnapshot: true,
           manualEarningsOverride: true,
         },
       })
@@ -839,6 +877,7 @@ async function handlePlatformPostFallback(id: string, userId: string) {
               cpmTiersSnapshot: true,
               cpmModeSnapshot: true,
               cpmMinViewsSnapshot: true,
+              tierEvaluationModeSnapshot: true,
               manualEarningsOverride: true,
               connectedAccount: {
                 select: {
@@ -860,6 +899,7 @@ async function handlePlatformPostFallback(id: string, userId: string) {
                       cpmTiers: true,
                       cpmMode: true,
                       cpmMinViews: true,
+                      tierEvaluationMode: true,
                     },
                   },
                 },
@@ -957,6 +997,7 @@ async function handlePlatformPostFallback(id: string, userId: string) {
       cpmTiersSnapshot: true,
       cpmModeSnapshot: true,
       cpmMinViewsSnapshot: true,
+      tierEvaluationModeSnapshot: true,
       manualEarningsOverride: true,
       connectedAccount: {
         select: {
@@ -979,6 +1020,7 @@ async function handlePlatformPostFallback(id: string, userId: string) {
               cpmTiers: true,
               cpmMode: true,
               cpmMinViews: true,
+              tierEvaluationMode: true,
             },
           },
         },

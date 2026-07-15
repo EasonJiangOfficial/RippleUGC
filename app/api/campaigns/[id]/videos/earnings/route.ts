@@ -53,6 +53,7 @@ export async function GET(_req: NextRequest, { params }: Params) {
       cpmTiers: true,
       cpmMode: true,
       cpmMinViews: true,
+      tierEvaluationMode: true,
     },
   });
   if (!campaign) {
@@ -88,6 +89,7 @@ export async function GET(_req: NextRequest, { params }: Params) {
       cpmTiersSnapshot: true,
       cpmModeSnapshot: true,
       cpmMinViewsSnapshot: true,
+      tierEvaluationModeSnapshot: true,
       manualEarningsOverride: true,
       overrideSource: true,
       overrideOriginalCents: true,
