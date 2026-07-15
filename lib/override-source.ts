@@ -32,6 +32,14 @@ export type OverrideSource =
  * edits). A null/absent source, a "SELF" source, or the absence of any override
  * amount all return false (the creator may freely edit those). Pure — safe in
  * routes and tests alike.
+ *
+ * INVARIANT (pinned by override-source.test.ts): the lock requires BOTH a
+ * non-null amount AND source === "BRAND". Every writer that clears an override
+ * nulls the amount and the source TOGETHER (brand override route "reset",
+ * post-payment buildUpdateData with paymentOverride === null), so the amount can
+ * never be nulled while a stale "BRAND" source lingers — a state that would
+ * silently evaporate the lock. If a future writer can split them, switch this to
+ * treat source === "BRAND" alone as locked.
  */
 export function isBrandLockedOverride(
   row:
@@ -43,5 +51,59 @@ export function isBrandLockedOverride(
     row != null &&
     row.manualEarningsOverride != null &&
     row.overrideSource === OVERRIDE_SOURCE_BRAND
+  );
+}
+
+/**
+ * Pay-relevant flags of a single PlatformPost that is about to become (or
+ * already is) a member of a unified video group. Group pay is `.some()`: ONE
+ * member that is marked irrelevant, excluded, or carries an override drives the
+ * WHOLE video's payout — so these are exactly the fields that let a sibling
+ * erase or shadow the brand's decision.
+ */
+export interface GroupMemberOverrideFlags {
+  manualEarningsOverride: unknown;
+  overrideSource: string | null;
+  markedIrrelevantAt: Date | null;
+  excludeFromEarnings: boolean;
+}
+
+/**
+ * A member is "clean" for grouping purposes when it carries NONE of the
+ * pay-suppressing / pay-overriding levers: not marked irrelevant, not excluded
+ * from earnings, and no manual override of its own. Only clean members may be
+ * grouped WITH a brand-locked member — anything else would let the grouping
+ * operation itself zero or corrupt the brand's payout.
+ */
+function isCleanGroupMember(m: GroupMemberOverrideFlags): boolean {
+  return (
+    m.markedIrrelevantAt == null &&
+    m.excludeFromEarnings !== true &&
+    m.manualEarningsOverride == null
+  );
+}
+
+/**
+ * Money-safety guard for the MANUAL grouping routes (unified-videos create +
+ * link). Group-level pay is `.some()`, so a creator who groups a brand-locked
+ * video with a "dirty" sibling (marked irrelevant, excluded, or self-overridden)
+ * can erase or corrupt the brand's payout WITHOUT ever touching the brand-locked
+ * row — the grouping OPERATION is the erase lever (the irrelevant/exclude flag
+ * or a rival override propagates across the whole group). When the resulting
+ * group would contain any brand-locked member, every OTHER member must be clean.
+ *
+ * Returns the first offending non-brand-locked member (for logging/telemetry),
+ * or null when the group is safe to form. A group with no brand-locked member is
+ * always safe here (returns null) — pre-existing sibling rules are unchanged.
+ * The legit "clean repost grouping" case (all other members clean) is allowed.
+ */
+export function findBrandLockGroupConflict(
+  members: readonly GroupMemberOverrideFlags[],
+): GroupMemberOverrideFlags | null {
+  if (!members.some(isBrandLockedOverride)) return null;
+  return (
+    members.find(
+      (m) => !isBrandLockedOverride(m) && !isCleanGroupMember(m),
+    ) ?? null
   );
 }
