@@ -100,7 +100,9 @@ export function CreatorPayoutPrompt() {
             {started ? "Finish connecting your bank to get paid" : "Connect your bank to get paid"}
           </p>
           <p className="mt-0.5 text-xs text-themed-muted">
-            This sponsored campaign pays out through Stripe. Connect a bank account to receive your earnings.
+            {state.country === null
+              ? "This campaign pays out through Stripe. Pick the country where you live (or where your business is legally registered) — not necessarily your bank's country — then connect. You're paid in USD, and this country can't be changed after setup."
+              : "This sponsored campaign pays out through Stripe. Continue to receive your earnings."}
           </p>
         </div>
       </div>
@@ -108,7 +110,7 @@ export function CreatorPayoutPrompt() {
         {/* Country selector — only before the account exists; immutable after. */}
         {state.country === null && (
           <select
-            aria-label="Your country"
+            aria-label="Country where you live or your business is registered"
             value={selectedCountry}
             onChange={(e) => setSelectedCountry(e.target.value)}
             disabled={connecting}

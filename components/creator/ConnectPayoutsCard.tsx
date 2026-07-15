@@ -298,7 +298,7 @@ export function ConnectPayoutsCard() {
             htmlFor="payout-country"
             className="text-sm text-themed-muted mb-1.5 block"
           >
-            Your country
+            Country where you live (or where your business is registered)
           </label>
           <select
             id="payout-country"
@@ -314,9 +314,11 @@ export function ConnectPayoutsCard() {
             ))}
           </select>
           <p className="mt-1.5 text-xs text-themed-dim">
-            The country of the bank account you&apos;ll be paid to. You&apos;re
-            paid in USD and Stripe converts to your local currency at payout. This
-            can&apos;t be changed after setup.
+            The country where you reside, or where your business is legally
+            established — not necessarily your bank&apos;s country. You&apos;re
+            paid in USD and Stripe converts to your local currency at payout.
+            Clicking Connect creates your account and this country{" "}
+            <span className="font-medium">can&apos;t be changed afterward</span>.
           </p>
         </div>
       )}
