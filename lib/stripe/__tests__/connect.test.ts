@@ -9,11 +9,17 @@
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
-// Enable the flag BEFORE the module under test is imported (the flag is a
-// module-load const), so the Stripe wrappers are callable in this file.
-vi.hoisted(() => {
-  process.env.STRIPE_CONNECT_ENABLED = "true";
-});
+// The Connect kill-switch now lives in the DB (SiteSettings.stripeConnectEnabled),
+// read FRESH via getStripeConnectEnabled. Mock it ON by default so the Stripe
+// wrappers are callable; the gate test flips it OFF.
+const mockGetStripeConnectEnabled = vi.hoisted(() =>
+  vi.fn(async () => true),
+);
+vi.mock("@/lib/site-settings", () => ({
+  getStripeConnectEnabled: mockGetStripeConnectEnabled,
+  getSiteSettings: vi.fn(),
+  invalidateSettingsCache: vi.fn(),
+}));
 
 const mockStripe = vi.hoisted(() => ({
   accounts: { create: vi.fn(), retrieve: vi.fn() },
@@ -196,21 +202,19 @@ describe("createTransfer", () => {
 
 // ─── flag gate ──────────────────────────────────────────────────────────────
 
-describe("STRIPE_CONNECT_ENABLED gate", () => {
-  it("the Stripe wrappers throw when the flag is OFF", async () => {
-    vi.resetModules();
-    delete process.env.STRIPE_CONNECT_ENABLED;
-    const mod = await import("@/lib/stripe/connect");
-    await expect(mod.createExpressAccount({})).rejects.toThrow(/disabled/i);
+describe("stripeConnectEnabled gate", () => {
+  it("the Stripe wrappers throw when the toggle is OFF", async () => {
+    mockGetStripeConnectEnabled.mockResolvedValue(false);
+    await expect(createExpressAccount({})).rejects.toThrow(/disabled/i);
     await expect(
-      mod.createTransfer({
+      createTransfer({
         amountCents: 100,
         destinationAccountId: "acct_1",
         idempotencyKey: "k",
       }),
     ).rejects.toThrow(/disabled/i);
-    // Pure helpers stay usable regardless of the flag.
-    expect(mod.transferIdempotencyKey("c", "u")).toBe("payout:c:u");
-    process.env.STRIPE_CONNECT_ENABLED = "true"; // restore for any later imports
+    // Pure helpers stay usable regardless of the toggle.
+    expect(transferIdempotencyKey("c", "u")).toBe("payout:c:u");
+    mockGetStripeConnectEnabled.mockResolvedValue(true); // restore
   });
 });

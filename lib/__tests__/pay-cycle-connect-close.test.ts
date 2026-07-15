@@ -1,8 +1,13 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { Prisma } from "@prisma/client";
 
-vi.mock("@/lib/feature-flags", () => ({
-  STRIPE_CONNECT_ENABLED: true,
+const mockGetStripeConnectEnabled = vi.hoisted(() =>
+  vi.fn(async () => true),
+);
+vi.mock("@/lib/site-settings", () => ({
+  getStripeConnectEnabled: mockGetStripeConnectEnabled,
+  getSiteSettings: vi.fn(),
+  invalidateSettingsCache: vi.fn(),
 }));
 
 const mockPrisma = vi.hoisted(() => ({
@@ -89,6 +94,7 @@ function cycle() {
 describe("closePayCycle — Stripe Connect Phase 3 hook", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mockGetStripeConnectEnabled.mockResolvedValue(true);
     mockPrisma.$transaction.mockImplementation(
       async (fn: (tx: typeof mockPrisma) => unknown) => fn(mockPrisma),
     );
@@ -168,5 +174,119 @@ describe("closePayCycle — Stripe Connect Phase 3 hook", () => {
         data: expect.objectContaining({ transferStatus: "INELIGIBLE" }),
       }),
     );
+  });
+});
+
+// ── #3: close-window double-pay ────────────────────────────────────────────
+// Helpers scan the payment.updateMany calls (the mock records every call) to
+// distinguish the pre-stamp (no creatorId filter) from the per-creator lock/
+// unlock in prepareStripeConnectPayoutsForCycle.
+type PaymentUpdateManyArg = {
+  where: {
+    payCycleId?: string;
+    status?: unknown;
+    provider?: unknown;
+    creatorId?: { in?: string[]; notIn?: string[] } | undefined;
+  };
+  data: { provider?: unknown };
+};
+
+function paymentUpdateManyCalls(): PaymentUpdateManyArg[] {
+  return mockPrisma.payment.updateMany.mock.calls.map(
+    (c) => c[0] as PaymentUpdateManyArg,
+  );
+}
+
+/** The pessimistic pre-stamp: every legacy row of the cycle → sentinel, no creatorId filter. */
+function preStampCall(): PaymentUpdateManyArg | undefined {
+  return paymentUpdateManyCalls().find(
+    (c) =>
+      c.where.payCycleId === "cycle-1" &&
+      c.where.provider === null &&
+      c.where.creatorId === undefined &&
+      c.data.provider === "STRIPE_CONNECT",
+  );
+}
+
+/** The prep unlock: sentinel-stamped rows of NON-eligible creators → back to null. */
+function unlockCall(): PaymentUpdateManyArg | undefined {
+  return paymentUpdateManyCalls().find(
+    (c) =>
+      c.where.payCycleId === "cycle-1" &&
+      c.where.provider === "STRIPE_CONNECT" &&
+      c.data.provider === null,
+  );
+}
+
+describe("closePayCycle — #3 close-window double-pay guard", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockGetStripeConnectEnabled.mockResolvedValue(true);
+    mockPrisma.$transaction.mockImplementation(
+      async (fn: (tx: typeof mockPrisma) => unknown) => fn(mockPrisma),
+    );
+    mockPrisma.payCycle.findUnique.mockResolvedValue(cycle());
+    mockPrisma.scheduledPost.findMany.mockResolvedValue([]);
+    mockPrisma.platformPost.findMany.mockResolvedValue([]);
+    mockPrisma.payCycleEntry.deleteMany.mockResolvedValue({ count: 0 });
+    mockPrisma.payCycleEntry.aggregate.mockResolvedValue({
+      _sum: { totalPay: dec("150.00") },
+    });
+    mockPrisma.payCycleEntry.findMany.mockResolvedValue(cycle().entries);
+    mockPrisma.payCycle.update.mockResolvedValue({
+      id: "cycle-1",
+      totalAmount: dec("150.00"),
+      entries: [],
+    });
+    mockPrisma.creatorPayoutInfo.findUnique.mockResolvedValue(null);
+    mockPrisma.payment.findFirst.mockResolvedValue(null);
+    mockPrisma.payment.findMany.mockResolvedValue([]);
+    mockPrisma.payment.create.mockResolvedValue({});
+    mockPrisma.payment.update.mockResolvedValue({});
+    mockPrisma.payment.updateMany.mockResolvedValue({ count: 2 });
+    mockPrisma.payoutTransfer.findMany.mockResolvedValue([]);
+    mockPrisma.payCycleFunding.findUnique.mockResolvedValue(null);
+    mockPrisma.payCycleFunding.create.mockResolvedValue({ id: "funding-1" });
+    // Only creator-ready has a READY account → creator-no-account is INELIGIBLE.
+    mockPrisma.connectedPayoutAccount.findMany.mockResolvedValue([
+      { userId: "creator-ready" },
+    ]);
+    mockPrisma.payoutTransfer.createMany.mockResolvedValue({ count: 2 });
+  });
+
+  it("pre-stamps EVERY Connect-cycle Payment row with the sentinel provider inside the close tx", async () => {
+    await closePayCycle("cycle-1");
+
+    const stamp = preStampCall();
+    expect(stamp).toBeDefined();
+    // Only still-payable rows are stamped (never a SENT/CONFIRMED row).
+    expect(stamp?.where.status).toEqual({ in: ["PENDING", "APPROVED"] });
+    expect(stamp?.data.provider).toBe("STRIPE_CONNECT");
+  });
+
+  it("unlocks the ineligible creator's row back to legacy-payable after prep", async () => {
+    await closePayCycle("cycle-1");
+
+    const unlock = unlockCall();
+    expect(unlock).toBeDefined();
+    // Everyone NOT in the eligible set (here: creator-no-account) is unlocked.
+    expect(unlock?.where.creatorId).toEqual({ notIn: ["creator-ready"] });
+    expect(unlock?.data.provider).toBeNull();
+  });
+
+  it("does NOT pre-stamp and does NOT run Connect prep when the toggle is OFF", async () => {
+    mockGetStripeConnectEnabled.mockResolvedValue(false);
+
+    await closePayCycle("cycle-1");
+
+    // No sentinel is written anywhere (no pre-stamp, no lock) → all rows stay
+    // legacy-payable, and prep never creates a funding batch.
+    expect(preStampCall()).toBeUndefined();
+    const anySentinelWrite = paymentUpdateManyCalls().some(
+      (c) => c.data.provider === "STRIPE_CONNECT",
+    );
+    expect(anySentinelWrite).toBe(false);
+    expect(mockPrisma.payCycleFunding.create).not.toHaveBeenCalled();
+    expect(mockPrisma.payoutTransfer.createMany).not.toHaveBeenCalled();
   });
 });

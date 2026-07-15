@@ -195,3 +195,58 @@ describe("PATCH /api/admin/settings — ops-alert recipients", () => {
     expect(upsert.mock.calls[0][0].update.maxFreeRefreshes).toBe(2);
   });
 });
+
+describe("PATCH /api/admin/settings — stripeConnectEnabled toggle", () => {
+  it("admin sets the toggle OFF → persisted false AND cache invalidated", async () => {
+    asAdmin();
+    const res = await PATCH(
+      patchReq({ stripeConnectEnabled: false }),
+      undefined,
+    );
+    expect(res.status).toBe(200);
+    expect(upsert).toHaveBeenCalledTimes(1);
+    expect(upsert.mock.calls[0][0].update.stripeConnectEnabled).toBe(false);
+    // Both branches of the upsert carry the field.
+    expect(upsert.mock.calls[0][0].create.stripeConnectEnabled).toBe(false);
+    // The web-process cache is cleared so this request's process reflects it.
+    expect(siteSettingsMock.invalidateSettingsCache).toHaveBeenCalledTimes(1);
+  });
+
+  it("admin sets the toggle ON → persisted true", async () => {
+    asAdmin();
+    const res = await PATCH(
+      patchReq({ stripeConnectEnabled: true }),
+      undefined,
+    );
+    expect(res.status).toBe(200);
+    expect(upsert.mock.calls[0][0].update.stripeConnectEnabled).toBe(true);
+  });
+
+  it("non-admin can NOT flip the toggle → 403, no DB write", async () => {
+    asNonAdmin();
+    const res = await PATCH(
+      patchReq({ stripeConnectEnabled: false }),
+      undefined,
+    );
+    expect(res.status).toBe(403);
+    expect(upsert).not.toHaveBeenCalled();
+    expect(siteSettingsMock.invalidateSettingsCache).not.toHaveBeenCalled();
+  });
+
+  it("rejects a non-boolean toggle value → 400, no DB write", async () => {
+    asAdmin();
+    const res = await PATCH(
+      patchReq({ stripeConnectEnabled: "yes" }),
+      undefined,
+    );
+    expect(res.status).toBe(400);
+    expect(upsert).not.toHaveBeenCalled();
+  });
+
+  it("leaves the toggle untouched when the field is omitted", async () => {
+    asAdmin();
+    const res = await PATCH(patchReq({ maxFreeRefreshes: 3 }), undefined);
+    expect(res.status).toBe(200);
+    expect("stripeConnectEnabled" in upsert.mock.calls[0][0].update).toBe(false);
+  });
+});

@@ -58,7 +58,11 @@ vi.mock("@/lib/prisma", () => ({
 
 // Connect ENABLED so charge.dispute.created (a Connect event type) is dispatched
 // rather than acked-and-dropped.
-vi.mock("@/lib/feature-flags", () => ({ STRIPE_CONNECT_ENABLED: true }));
+vi.mock("@/lib/site-settings", () => ({
+  getStripeConnectEnabled: vi.fn(async () => true),
+  getSiteSettings: vi.fn(),
+  invalidateSettingsCache: vi.fn(),
+}));
 
 const mockInsertLedger = vi.fn();
 const mockMarkLedgerProcessed = vi.fn();

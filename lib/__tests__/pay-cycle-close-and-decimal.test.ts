@@ -54,6 +54,14 @@ const mockPrisma = vi.hoisted(() => {
 
 vi.mock("@/lib/prisma", () => ({ prisma: mockPrisma }));
 
+// These tests exercise the LEGACY (non-Connect) close path — keep the Connect
+// toggle OFF so closePayCycle doesn't pre-stamp or run Connect prep.
+vi.mock("@/lib/site-settings", () => ({
+  getStripeConnectEnabled: vi.fn(async () => false),
+  getSiteSettings: vi.fn(),
+  invalidateSettingsCache: vi.fn(),
+}));
+
 import { closePayCycle, calculatePayCycleEntries } from "@/lib/pay-cycle-service";
 import { payCycleBoundaryLockKey } from "@/lib/pay-cycle-boundary-lock";
 import { Prisma } from "@prisma/client";

@@ -1,8 +1,13 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { Prisma } from "@prisma/client";
 
-vi.mock("@/lib/feature-flags", () => ({
-  STRIPE_CONNECT_ENABLED: true,
+const mockGetStripeConnectEnabled = vi.hoisted(() =>
+  vi.fn(async () => true),
+);
+vi.mock("@/lib/site-settings", () => ({
+  getStripeConnectEnabled: mockGetStripeConnectEnabled,
+  getSiteSettings: vi.fn(),
+  invalidateSettingsCache: vi.fn(),
 }));
 
 const mockPrisma = vi.hoisted(() => ({
@@ -915,6 +920,134 @@ describe("Stripe Connect payout worker helpers", () => {
     await runStripeConnectTransferJob();
 
     expect(mockCreateTransfer).not.toHaveBeenCalled();
+  });
+
+  // ── #1: alert on the silent money-strand ────────────────────────────────
+  function pendingScan(row: unknown) {
+    mockPrisma.payoutTransfer.findMany.mockImplementation(
+      async (args: { where?: { transferStatus?: unknown } }) =>
+        args?.where?.transferStatus === "PENDING" ? [row] : [],
+    );
+  }
+
+  it("#1: a funded creator whose account is not READY at transfer time is flipped INELIGIBLE AND alerts once", async () => {
+    pendingScan({
+      id: "pt_strand",
+      payCycleId: "cycle-9",
+      payCycleFundingId: "funding-9",
+      userId: "creator-9",
+      amountCents: 7_500,
+      idempotencyKey: "payout:cycle-9:creator-9",
+      funding: { payCycleId: "cycle-9" },
+      user: {
+        connectedPayoutAccount: {
+          stripeAccountId: "acct_9",
+          status: "PENDING", // NOT READY → strand
+          payoutsEnabled: false,
+          transfersActive: false,
+        },
+      },
+    });
+
+    await runStripeConnectTransferJob();
+
+    // No transfer fires, the row is flipped to INELIGIBLE...
+    expect(mockCreateTransfer).not.toHaveBeenCalled();
+    expect(mockPrisma.payoutTransfer.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { id: "pt_strand", transferStatus: "PENDING" },
+        data: expect.objectContaining({ transferStatus: "INELIGIBLE" }),
+      }),
+    );
+    // ...and EXACTLY ONE alert is recorded with the new code + full context.
+    const ineligibleAlerts = mockRecordAlert.mock.calls.filter(
+      (c) => (c[0] as { code?: string }).code === "STRIPE_PAYOUT_ACCOUNT_INELIGIBLE",
+    );
+    expect(ineligibleAlerts).toHaveLength(1);
+    expect(ineligibleAlerts[0][0]).toEqual(
+      expect.objectContaining({
+        severity: "ERROR",
+        code: "STRIPE_PAYOUT_ACCOUNT_INELIGIBLE",
+        entityType: "payoutTransfer",
+        entityId: "pt_strand",
+        context: expect.objectContaining({
+          payCycleId: "cycle-9",
+          fundingId: "funding-9",
+          creatorId: "creator-9",
+          amountCents: 7_500,
+        }),
+      }),
+    );
+  });
+
+  it("#1: a funded creator whose transfer is zero after fees is flipped INELIGIBLE AND alerts once (distinct code)", async () => {
+    pendingScan({
+      id: "pt_zero",
+      payCycleId: "cycle-8",
+      payCycleFundingId: "funding-8",
+      userId: "creator-8",
+      amountCents: 0, // zero after fees → strand
+      idempotencyKey: "payout:cycle-8:creator-8",
+      funding: { payCycleId: "cycle-8" },
+      user: {
+        connectedPayoutAccount: {
+          stripeAccountId: "acct_8",
+          status: "READY",
+          payoutsEnabled: true,
+          transfersActive: true,
+        },
+      },
+    });
+
+    await runStripeConnectTransferJob();
+
+    expect(mockCreateTransfer).not.toHaveBeenCalled();
+    const zeroAlerts = mockRecordAlert.mock.calls.filter(
+      (c) => (c[0] as { code?: string }).code === "STRIPE_PAYOUT_ZERO_AMOUNT",
+    );
+    expect(zeroAlerts).toHaveLength(1);
+    expect(zeroAlerts[0][0]).toEqual(
+      expect.objectContaining({
+        code: "STRIPE_PAYOUT_ZERO_AMOUNT",
+        entityId: "pt_zero",
+        context: expect.objectContaining({
+          payCycleId: "cycle-8",
+          fundingId: "funding-8",
+          creatorId: "creator-8",
+          amountCents: 0,
+        }),
+      }),
+    );
+  });
+
+  it("#1: no alert fires when the flip loses the race (updateMany count 0)", async () => {
+    // Another worker already claimed the row — our conditional updateMany
+    // reports count 0, so we must NOT alert (no strand happened here).
+    mockPrisma.payoutTransfer.updateMany.mockResolvedValue({ count: 0 });
+    pendingScan({
+      id: "pt_race",
+      payCycleId: "cycle-7",
+      payCycleFundingId: "funding-7",
+      userId: "creator-7",
+      amountCents: 5_000,
+      idempotencyKey: "payout:cycle-7:creator-7",
+      funding: { payCycleId: "cycle-7" },
+      user: {
+        connectedPayoutAccount: {
+          stripeAccountId: "acct_7",
+          status: "RESTRICTED",
+          payoutsEnabled: false,
+          transfersActive: false,
+        },
+      },
+    });
+
+    await runStripeConnectTransferJob();
+
+    const strandAlerts = mockRecordAlert.mock.calls.filter((c) =>
+      String((c[0] as { code?: string }).code).startsWith("STRIPE_PAYOUT_"),
+    );
+    expect(strandAlerts).toHaveLength(0);
   });
 
   it("transfer job claims PENDING before Stripe, then stores stripeTransferId before status advance", async () => {

@@ -25,8 +25,13 @@ vi.mock("@/lib/referral/balance", () => ({
 }));
 
 vi.mock("@/lib/stripe/connect", () => ({
-  STRIPE_CONNECT_ENABLED: true,
   createTransfer: (...args: unknown[]) => mockCreateTransfer(...args),
+}));
+
+vi.mock("@/lib/site-settings", () => ({
+  getStripeConnectEnabled: vi.fn(async () => true),
+  getSiteSettings: vi.fn(),
+  invalidateSettingsCache: vi.fn(),
 }));
 
 vi.mock("@/lib/prisma", () => ({

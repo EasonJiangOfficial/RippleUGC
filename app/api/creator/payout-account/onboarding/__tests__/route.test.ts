@@ -7,6 +7,15 @@ const mockPayoutFindUnique = vi.fn();
 const mockPayoutCreate = vi.fn();
 const mockCreateExpressAccount = vi.fn();
 const mockCreateAccountLink = vi.fn();
+const mockGetStripeConnectEnabled = vi.hoisted(() =>
+  vi.fn(async () => true),
+);
+
+vi.mock("@/lib/site-settings", () => ({
+  getStripeConnectEnabled: mockGetStripeConnectEnabled,
+  getSiteSettings: vi.fn(),
+  invalidateSettingsCache: vi.fn(),
+}));
 
 vi.mock("@/lib/session", () => ({
   requireSession: () => mockRequireSession(),
@@ -36,7 +45,7 @@ function req(): NextRequest {
 
 async function loadPost(enabled: boolean) {
   vi.resetModules();
-  process.env.STRIPE_CONNECT_ENABLED = enabled ? "true" : "false";
+  mockGetStripeConnectEnabled.mockResolvedValue(enabled);
   const mod = await import("../route");
   return mod.POST;
 }
@@ -44,7 +53,7 @@ async function loadPost(enabled: boolean) {
 describe("POST /api/creator/payout-account/onboarding", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    delete process.env.STRIPE_CONNECT_ENABLED;
+    mockGetStripeConnectEnabled.mockResolvedValue(true);
     mockRequireSession.mockResolvedValue({ userId: "user_1", error: null });
     mockUserFindUnique.mockResolvedValue({
       email: "creator@example.com",

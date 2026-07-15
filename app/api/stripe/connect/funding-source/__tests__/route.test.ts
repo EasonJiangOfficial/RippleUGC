@@ -7,6 +7,15 @@ const mockConfirmSetupIntent = vi.fn();
 const mockGetFundingStatus = vi.fn();
 const mockRefreshBalance = vi.fn();
 const mockDisconnect = vi.fn();
+const mockGetStripeConnectEnabled = vi.hoisted(() =>
+  vi.fn(async () => true),
+);
+
+vi.mock("@/lib/site-settings", () => ({
+  getStripeConnectEnabled: mockGetStripeConnectEnabled,
+  getSiteSettings: vi.fn(),
+  invalidateSettingsCache: vi.fn(),
+}));
 
 vi.mock("@/lib/brand-auth", () => ({
   requireBrandSession: () => mockRequireBrandSession(),
@@ -36,7 +45,7 @@ function postReq(url: string, body: unknown = {}) {
 
 async function loadRoutes(enabled: boolean, fcBalances = false) {
   vi.resetModules();
-  process.env.STRIPE_CONNECT_ENABLED = enabled ? "true" : "false";
+  mockGetStripeConnectEnabled.mockResolvedValue(enabled);
   process.env.STRIPE_FC_BALANCES_ENABLED = fcBalances ? "true" : "false";
   const [setup, confirm, status, balance] = await Promise.all([
     import("../setup/route"),
@@ -50,7 +59,7 @@ async function loadRoutes(enabled: boolean, fcBalances = false) {
 describe("brand funding source routes", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    delete process.env.STRIPE_CONNECT_ENABLED;
+    mockGetStripeConnectEnabled.mockResolvedValue(true);
     delete process.env.STRIPE_FC_BALANCES_ENABLED;
     mockRequireBrandSession.mockResolvedValue({
       brandId: "brand-1",

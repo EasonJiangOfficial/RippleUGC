@@ -68,6 +68,11 @@ vi.mock("@/lib/portfolio/entitlement", () => ({
 }));
 vi.mock("@/lib/portfolio/queue", () => ({ enqueuePortfolioJob: vi.fn() }));
 vi.mock("@/lib/alerts/record", () => ({ recordAlert: vi.fn() }));
+vi.mock("@/lib/site-settings", () => ({
+  getStripeConnectEnabled: vi.fn(async () => true),
+  getSiteSettings: vi.fn(),
+  invalidateSettingsCache: vi.fn(),
+}));
 
 function makeReq(): NextRequest {
   const headers = new Headers({ "stripe-signature": "sig" });
@@ -102,7 +107,6 @@ function accountUpdatedEvent(overrides: Record<string, unknown> = {}) {
 
 async function loadPost() {
   vi.resetModules();
-  process.env.STRIPE_CONNECT_ENABLED = "true";
   process.env.STRIPE_SECRET_KEY = "sk_test_123";
   process.env.STRIPE_WEBHOOK_SECRET = "whsec_test";
   const mod = await import("../route");

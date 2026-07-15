@@ -186,7 +186,10 @@ function snapshotButton() {
 }
 
 function closeCycleButton() {
-  return screen.getByRole('button', { name: /close pay cycle & pay/i });
+  // The label is now dynamic: "Close Cycle + Pay Creators" when the brand has an
+  // ACTIVE Connect funding source, else plain "Close Cycle". This test's fetch
+  // mock returns no active funding source, so it renders "Close Cycle".
+  return screen.getByRole('button', { name: /close cycle/i });
 }
 
 function snapshotCalls() {
