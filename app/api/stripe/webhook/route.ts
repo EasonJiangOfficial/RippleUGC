@@ -806,15 +806,27 @@ async function dispatchStripeEvent(event: Stripe.Event): Promise<void> {
 
     case "charge.dispute.created": {
       const dispute = event.data.object as Stripe.Dispute;
-      // B2: branch Connect-vs-platform on `event.account`, NOT on "did a funding
-      // row match". A Connect (connected-account) dispute carries event.account
-      // and is the funding/Connect worker's domain — running the platform
-      // plan/portfolio alert on it would resolve the wrong entity. A PLATFORM
-      // dispute (no event.account) is a PLAN or Portfolio charge.
+      // Codex B3: the funding PaymentIntent is created on the PLATFORM account (the
+      // fund job calls paymentIntents.create with NO stripeAccount option), so a
+      // dispute on OUR funding charge arrives as a PLATFORM event with NO
+      // event.account. A dispute WITH event.account is the connected creator's OWN
+      // Stripe activity on their OWN account — neither our funding charge nor a
+      // platform plan/portfolio charge — so it is a no-op here (mirrors the
+      // charge.refunded connected-account branch).
       if (event.account) {
-        await handleFundingChargeDisputeCreated(dispute);
+        console.log(
+          `[stripe/webhook] charge.dispute.created on connected account ${event.account} — creator's own dispute, not our funding charge; no-op`,
+        );
         break;
       }
+      // No event.account → platform event. Try the FUNDING dispute handler FIRST:
+      // it matches the dispute's charge → payment_intent against our PayCycleFunding
+      // rows and marks the funding DISPUTED. If a funding row matched (count > 0),
+      // this was our ACH funding charge and we're done. Otherwise it's a PLAN or
+      // Portfolio charge → fall through to the platform reversal alert.
+      const funding = await handleFundingChargeDisputeCreated(dispute);
+      if (funding.count > 0) break;
+
       const chargeId = disputeChargeId(dispute);
       let charge: Stripe.Charge | null = null;
       if (chargeId) {

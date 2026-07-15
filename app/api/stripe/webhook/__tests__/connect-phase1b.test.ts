@@ -369,14 +369,18 @@ describe("POST /api/stripe/webhook — Stripe Connect Phase 1b", () => {
     );
   });
 
-  it("F4(b) / Codex test 6: a charge.dispute.created records DISPUTED even while the toggle is OFF (dispute bookkeeping not dropped)", async () => {
+  it("F4(b) + Codex B3: OUR funding charge dispute (no event.account) records DISPUTED even while the toggle is OFF", async () => {
     const POST = await loadPost();
     mockGetStripeConnectEnabled.mockResolvedValue(false);
+    // Codex B3: the funding PaymentIntent is created on the PLATFORM account, so a
+    // dispute on OUR ACH funding charge arrives with NO event.account. The webhook
+    // tries the funding handler FIRST on a platform-scoped dispute; F4 keeps that
+    // bookkeeping running even while the kill switch is OFF (a chargeback on money
+    // already collected must never be dropped — the webhook 200-acks it).
     mockConstructEvent.mockReturnValue({
       id: "evt_dispute",
       type: "charge.dispute.created",
       livemode: false,
-      account: "acct_connected", // Connect-account dispute → funding path
       created: 1_767_000_012,
       data: {
         object: { id: "dp_1", charge: { id: "ch_1", payment_intent: "pi_1" } },
@@ -386,14 +390,35 @@ describe("POST /api/stripe/webhook — Stripe Connect Phase 1b", () => {
     const res = await POST(makeReq());
 
     expect(res.status).toBe(200);
-    // The old OFF-branch dropped charge.dispute.created (a Connect event by TYPE)
-    // before the event.account split — including PLATFORM disputes. With the gate
-    // gone, the dispute is dispatched and its funding marked DISPUTED while OFF.
     expect(mockFundingUpdateMany).toHaveBeenCalledWith(
       expect.objectContaining({
         where: { stripePaymentIntentId: "pi_1" },
         data: { status: "DISPUTED" },
       }),
+    );
+  });
+
+  it("Codex B3: a connected-account dispute (event.account SET) does NOT touch funding — creator's own dispute", async () => {
+    const POST = await loadPost();
+    mockConstructEvent.mockReturnValue({
+      id: "evt_dispute_connected",
+      type: "charge.dispute.created",
+      livemode: false,
+      account: "acct_connected", // creator's OWN account activity
+      created: 1_767_000_013,
+      data: {
+        object: { id: "dp_2", charge: { id: "ch_2", payment_intent: "pi_2" } },
+      },
+    });
+
+    const res = await POST(makeReq());
+
+    expect(res.status).toBe(200);
+    // No-op: a connected-account dispute is neither our funding charge nor a
+    // platform plan/portfolio charge. Mutation-smoke: route event.account to the
+    // funding handler (the old wrong behavior) and the DISPUTED write appears → RED.
+    expect(mockFundingUpdateMany).not.toHaveBeenCalledWith(
+      expect.objectContaining({ data: { status: "DISPUTED" } }),
     );
   });
 
