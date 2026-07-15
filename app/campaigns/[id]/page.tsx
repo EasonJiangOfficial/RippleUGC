@@ -2870,6 +2870,7 @@ export default function CampaignDetailPage() {
               <ManualMatchPanel
                 open
                 variant="inline"
+                payoutAttributionLens="creator"
                 endpoints={creatorMatchPanelEndpoints(id)}
                 creatorIrrelevantUrl={(postId) =>
                   `/api/posts/${encodeURIComponent(postId)}/irrelevant`

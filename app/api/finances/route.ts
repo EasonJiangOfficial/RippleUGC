@@ -58,6 +58,7 @@ import {
   type ViewBonus,
 } from "@/lib/pay-aggregate";
 import { resolveEffectivePayFields } from "@/lib/pay-overrides";
+import { pickPreferredOverrideRow } from "@/lib/override-source";
 import {
   maxPostsForPeriod,
   projectedEarnings,
@@ -91,6 +92,12 @@ interface EarningRow {
   excluded: boolean;
   tier: string | null;
   isManualOverride: boolean;
+  /**
+   * Who set the current override — "BRAND" locks the row against creator edits
+   * (the post-payment route 403s any override change OR exclude on it); "SELF"
+   * / null stay creator-editable. Drives the finances modal's read-only state.
+   */
+  overrideSource: string | null;
   /** Raw override dollar amount, or null when none is set. */
   paymentOverride: number | null;
   scheduledPostId: string | null;
@@ -461,7 +468,16 @@ export async function GET(req: NextRequest) {
       createdAt: true,
       dailyVideos: true,
       archivedAt: true,
-      connectedAccounts: { select: { id: true } },
+      // Exclude soft-disconnected accounts (disconnectedAt set): a reconnect
+      // mints a NEW ConnectedAccount, and the OLD account can still hold a
+      // duplicate PlatformPost for the same platformPostId (per-account unique).
+      // Summing both double-counts that video's earnings (display-only bug: the
+      // pay cycle already filters disconnectedAt:null, so the surfaces diverge).
+      // This drives accountIds → both the PlatformPost and PostTarget reads.
+      connectedAccounts: {
+        where: { disconnectedAt: null },
+        select: { id: true },
+      },
     },
     orderBy: { name: "asc" },
   });
@@ -532,6 +548,12 @@ export async function GET(req: NextRequest) {
   const allPosts = await prisma.platformPost.findMany({
     where: {
       connectedAccountId: { in: accountIds },
+      // Defense in depth: never sum a soft-disconnected account's posts, even if
+      // one leaked into accountIds. accountIds is already filtered to live
+      // accounts above, but the pay cycle (pay-cycle-service.ts) also filters
+      // connectedAccount.disconnectedAt:null on its post read, so mirror it here
+      // to keep the display and payout surfaces provably in agreement.
+      connectedAccount: { disconnectedAt: null },
       // Only count video types (not images/carousels)
       mediaType: { in: ["VIDEO", "REELS", "REEL"] },
       ...(startDate || endDate
@@ -574,6 +596,7 @@ export async function GET(req: NextRequest) {
       cpmMinViewsSnapshot: true,
       tierEvaluationModeSnapshot: true,
       manualEarningsOverride: true,
+      overrideSource: true,
       connectedAccount: {
         select: { platform: true, username: true },
       },
@@ -601,19 +624,42 @@ export async function GET(req: NextRequest) {
   type Post = (typeof allPosts)[number];
 
   /**
-   * Pick the override amount to use for a group of posts. If multiple posts
-   * carry an override (e.g. one was set on each platform of a unified group)
-   * we use the FIRST non-null override in stable order — matches how the
-   * override API writes the same value to every linked post anyway.
+   * The single override-carrying post whose amount + source represent the whole
+   * group. MONEY-SAFETY (override attribution round 4): a BRAND-set override
+   * ALWAYS wins over a SELF/legacy-null one, so a creator can never shadow the
+   * brand's amount by self-overriding another platform of the same video. Only
+   * when no member carries a BRAND override do we fall back to the FIRST non-null
+   * override in stable order — writers propagate one value+source to every
+   * linked post, so within a single source this is deterministic and matches how
+   * the override API writes the same value to every linked post anyway.
    */
+  function pickGroupOverridePost(posts: Post[]): Post | null {
+    // Deterministic + BRAND-preferred (shared with buildVideoEarningsBreakdown
+    // and the pay cycle so every engine resolves the SAME group decision even
+    // for a legacy group carrying divergent overrides): among the members that
+    // carry an override, prefer BRAND, then later postedAt, then smaller id.
+    const withOverride = posts.filter(
+      (p) =>
+        p.manualEarningsOverride !== null &&
+        p.manualEarningsOverride !== undefined,
+    );
+    return pickPreferredOverrideRow(withOverride);
+  }
+
+  /** The override amount for a group of posts — brand-preferred (see
+   *  pickGroupOverridePost). manualEarningsOverride is a Decimal money column
+   *  (audit P1-8). null when no member carries an override. */
   function pickGroupOverride(posts: Post[]): number | null {
-    for (const p of posts) {
-      if (p.manualEarningsOverride !== null && p.manualEarningsOverride !== undefined) {
-        // manualEarningsOverride is a Decimal money column (audit P1-8).
-        return toNumOrNull(p.manualEarningsOverride);
-      }
-    }
-    return null;
+    const p = pickGroupOverridePost(posts);
+    return p ? toNumOrNull(p.manualEarningsOverride) : null;
+  }
+
+  /** The attribution of the group's override — the source of the SAME
+   *  override-carrying post pickGroupOverride returns (brand-preferred). null
+   *  when no override is set. */
+  function pickGroupOverrideSource(posts: Post[]): string | null {
+    const p = pickGroupOverridePost(posts);
+    return p ? p.overrideSource ?? null : null;
   }
 
   // Build earnings rows — one per video (or unified group) — and, in
@@ -654,6 +700,7 @@ export async function GET(req: NextRequest) {
 
     const rate = resolveRowRate(best, campaign.fallback);
     const override = pickGroupOverride(posts);
+    const overrideSource = pickGroupOverrideSource(posts);
     // A brand-side "Mark Irrelevant" flag composes with excludeFromEarnings:
     // either one zeroes the group's pay AND drops its views from the bonus
     // aggregate (the row stays listed so the creator sees the $0/excluded
@@ -736,6 +783,7 @@ export async function GET(req: NextRequest) {
       excluded,
       tier: isManualOverride ? "Manual" : null,
       isManualOverride,
+      overrideSource,
       paymentOverride: override,
       scheduledPostId: null,
       targets: posts.map((p) => ({

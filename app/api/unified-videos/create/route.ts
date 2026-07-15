@@ -12,6 +12,10 @@ import {
   isMatchablePlatform,
   unsupportedMatchPlatformMessage,
 } from "@/lib/matching/platforms";
+import {
+  findBrandLockGroupConflict,
+  BRAND_LOCKED_OVERRIDE_MESSAGE,
+} from "@/lib/override-source";
 
 const schema = z.object({
   // 2 to 4 posts — one per platform (IG / TikTok / YouTube / Facebook).
@@ -27,6 +31,13 @@ const schema = z.object({
 
 /** Thrown inside the create transaction to surface a 409 to the caller. */
 class ConflictError extends Error {}
+
+/**
+ * Thrown inside the create transaction to surface a 403 to the caller when the
+ * new group would erase a brand-set payout (money-safety, override attribution
+ * round 4). Distinct from ConflictError so the catch maps it to 403, not 409.
+ */
+class BrandLockedGroupError extends Error {}
 
 export async function POST(req: NextRequest) {
   const { userId, error } = await requireSession();
@@ -194,6 +205,28 @@ export async function POST(req: NextRequest) {
           "One or more posts are already linked to a group",
         );
       }
+      // MONEY-SAFETY (override attribution round 4): re-read the members' pay
+      // flags UNDER the row lock and refuse to form a group that would erase a
+      // brand-set payout. Group pay is `.some()`, so grouping a brand-locked
+      // video with a dirty sibling (irrelevant / excluded / self-override) —
+      // or letting the irrelevant-spread below stamp the brand-locked row —
+      // silently zeroes or shadows the amount the brand decided. The re-read
+      // (not the pre-transaction `posts` snapshot) closes the TOCTOU with a
+      // concurrent brand override/mark, which serializes on this same lock.
+      const memberFlags = await tx.platformPost.findMany({
+        where: { id: { in: body.platformPostIds } },
+        select: {
+          manualEarningsOverride: true,
+          overrideSource: true,
+          // Distinguish distinct brand decisions from replicas of one.
+          overrideReason: true,
+          markedIrrelevantAt: true,
+          excludeFromEarnings: true,
+        },
+      });
+      if (findBrandLockGroupConflict(memberFlags)) {
+        throw new BrandLockedGroupError(BRAND_LOCKED_OVERRIDE_MESSAGE);
+      }
       // Clear any manual-unmatch exclusions between the posts being grouped.
       // The user is now deliberately matching them, which supersedes any
       // earlier unmatch — leaving the rows would let the auto-matchers keep
@@ -251,6 +284,9 @@ export async function POST(req: NextRequest) {
       return created;
     });
   } catch (err) {
+    if (err instanceof BrandLockedGroupError) {
+      return NextResponse.json({ error: err.message }, { status: 403 });
+    }
     if (err instanceof ConflictError) {
       return NextResponse.json({ error: err.message }, { status: 409 });
     }

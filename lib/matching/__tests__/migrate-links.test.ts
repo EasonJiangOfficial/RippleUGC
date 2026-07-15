@@ -10,15 +10,36 @@ interface OldLink {
   unifiedVideoId: string;
   manualOverride: boolean;
 }
+interface Attribution {
+  manualEarningsOverride: number | null;
+  overrideSource: string | null;
+  overrideOriginalCents: number | null;
+  overrideReason: string | null;
+  excludeFromEarnings: boolean;
+  markedIrrelevantAt: Date | null;
+  markedIrrelevantBy: string | null;
+}
 interface OldPost {
   id: string;
   platformPostId: string;
   link: OldLink;
+  /** Payout/exclusion/irrelevance state on the old row that must migrate. */
+  attribution?: Partial<Attribution>;
 }
 interface NewPost {
   id: string;
   platformPostId: string;
 }
+
+const CLEAN_ATTRIBUTION: Attribution = {
+  manualEarningsOverride: null,
+  overrideSource: null,
+  overrideOriginalCents: null,
+  overrideReason: null,
+  excludeFromEarnings: false,
+  markedIrrelevantAt: null,
+  markedIrrelevantBy: null,
+};
 
 const store = vi.hoisted(() => ({
   userId: "user-1",
@@ -27,6 +48,7 @@ const store = vi.hoisted(() => ({
   oldPosts: [] as OldPost[],
   deletedLinkIds: [] as string[],
   createdLinks: [] as { unifiedVideoId: string; platformPostId: string; manualOverride: boolean }[],
+  updatedPosts: [] as { id: string; data: Record<string, unknown> }[],
   emptyGroups: [] as string[],
   deletedGroups: [] as string[],
   transactionThrowsFor: null as string | null,
@@ -54,7 +76,15 @@ vi.mock("@/lib/prisma", () => {
               unifiedVideoId: p.link.unifiedVideoId,
               manualOverride: p.link.manualOverride,
             },
+            ...CLEAN_ATTRIBUTION,
+            ...(p.attribution ?? {}),
           }));
+      },
+      // F5: the migration copies the old row's payout/exclusion/irrelevance
+      // attribution onto the new row inside the same transaction.
+      update: async ({ where, data }: any) => {
+        store.updatedPosts.push({ id: where.id, data });
+        return {};
       },
     },
     unifiedVideoLink: {
@@ -97,6 +127,7 @@ function resetStore() {
   store.oldPosts = [];
   store.deletedLinkIds = [];
   store.createdLinks = [];
+  store.updatedPosts = [];
   store.emptyGroups = [];
   store.deletedGroups = [];
   store.transactionThrowsFor = null;
@@ -204,6 +235,92 @@ describe("migrateLinksAfterReconnect", () => {
     );
     // One failed, one succeeded — the function does not blow up.
     expect(result.migrated).toBe(1);
+  });
+
+  // ── F5: brand payout + exclusion + irrelevance state must MIGRATE with the
+  // link, or a reconnect silently drops the brand's decision. ──
+
+  it("transfers the brand override + attribution onto the new row atomically", async () => {
+    store.newPosts = [{ id: "new-1", platformPostId: "media-1" }];
+    store.oldPosts = [
+      {
+        id: "old-1",
+        platformPostId: "media-1",
+        link: { id: "link-old", unifiedVideoId: "uv-1", manualOverride: false },
+        attribution: {
+          manualEarningsOverride: 42.5,
+          overrideSource: "BRAND",
+          overrideOriginalCents: 3000,
+          overrideReason: "hero placement",
+        },
+      },
+    ];
+
+    const result = await migrateLinksAfterReconnect(
+      store.userId,
+      store.newAccountId,
+    );
+
+    expect(result.migrated).toBe(1);
+    // The new row inherits the brand's amount + full attribution.
+    expect(store.updatedPosts).toEqual([
+      {
+        id: "new-1",
+        data: {
+          manualEarningsOverride: 42.5,
+          overrideSource: "BRAND",
+          overrideOriginalCents: 3000,
+          overrideReason: "hero placement",
+          excludeFromEarnings: false,
+          markedIrrelevantAt: null,
+          markedIrrelevantBy: null,
+        },
+      },
+    ]);
+  });
+
+  it("transfers exclusion + irrelevance flags too (disowned state follows the video)", async () => {
+    const at = new Date("2026-06-01T00:00:00Z");
+    store.newPosts = [{ id: "new-1", platformPostId: "media-1" }];
+    store.oldPosts = [
+      {
+        id: "old-1",
+        platformPostId: "media-1",
+        link: { id: "link-old", unifiedVideoId: "uv-1", manualOverride: false },
+        attribution: {
+          excludeFromEarnings: true,
+          markedIrrelevantAt: at,
+          markedIrrelevantBy: "brand-1",
+        },
+      },
+    ];
+
+    await migrateLinksAfterReconnect(store.userId, store.newAccountId);
+    expect(store.updatedPosts[0].data).toMatchObject({
+      excludeFromEarnings: true,
+      markedIrrelevantAt: at,
+      markedIrrelevantBy: "brand-1",
+    });
+  });
+
+  it("does NOT run the attribution update when a migration transaction fails", async () => {
+    store.newPosts = [{ id: "new-1", platformPostId: "media-1" }];
+    store.oldPosts = [
+      {
+        id: "old-1",
+        platformPostId: "media-1",
+        link: { id: "link-old", unifiedVideoId: "uv-1", manualOverride: false },
+        attribution: { manualEarningsOverride: 42.5, overrideSource: "BRAND" },
+      },
+    ];
+    store.transactionThrowsFor = "unique constraint";
+
+    const result = await migrateLinksAfterReconnect(
+      store.userId,
+      store.newAccountId,
+    );
+    // The whole transaction (link move + attribution copy) rolls back together.
+    expect(result.migrated).toBe(0);
   });
 
   it("ignores new posts whose platformPostId has no old counterpart", async () => {

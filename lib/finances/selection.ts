@@ -156,6 +156,36 @@ export function buildBulkActionBody(
 }
 
 /**
+ * Split a bulk selection into the ids that may be mutated and the ids that must
+ * be SKIPPED because a BRAND set their payout (money-safety F6).
+ *
+ * Group/standalone pay reads a brand override as authoritative, and every bulk
+ * verb EXCEPT "unignore" (ignore / default-reset / setCustomPrice) would erase
+ * or overwrite that amount — the server 403s each such row, so a mixed batch
+ * reports a confusing partial failure. Drop brand-locked rows from the batch
+ * client-side instead. "unignore" only RESTORES a brand-decided payout (never
+ * contradicts it), so brand-locked rows stay IN for that action.
+ *
+ * Pure — the server 403 remains the authoritative gate; this is UX only.
+ */
+export function partitionBulkTargetsByBrandLock(
+  ids: readonly string[],
+  brandLockedIds: ReadonlySet<string>,
+  action: FinancesBulkAction,
+): { allowed: string[]; blocked: string[] } {
+  if (action === "unignore") {
+    return { allowed: [...ids], blocked: [] };
+  }
+  const allowed: string[] = [];
+  const blocked: string[] = [];
+  for (const id of ids) {
+    if (brandLockedIds.has(id)) blocked.push(id);
+    else allowed.push(id);
+  }
+  return { allowed, blocked };
+}
+
+/**
  * Human-readable label for each bulk action — keeps the page component
  * free of switch statements and makes the labels test-checkable.
  */

@@ -20,7 +20,10 @@ import { NextRequest } from "next/server";
 const mocks = vi.hoisted(() => ({
   getServerSession: vi.fn(),
   prisma: {
-    platformPost: { findUnique: vi.fn(), updateMany: vi.fn() },
+    // findMany backs the F4 TOCTOU re-check inside the locked sweep (reads the
+    // members' STORED override under the row/group locks); findUnique +
+    // updateMany back the ownership read and the sweep write.
+    platformPost: { findUnique: vi.fn(), findMany: vi.fn(), updateMany: vi.fn() },
     unifiedVideoLink: { findMany: vi.fn(), findUnique: vi.fn() },
     // The locked membership re-resolution runs in a transaction whose tx
     // client is THIS same mock (the $transaction impl below passes it
@@ -64,6 +67,11 @@ beforeEach(() => {
   mocks.getServerSession.mockResolvedValue({ user: { id: USER_ID } });
   mocks.prisma.platformPost.findUnique.mockResolvedValue(ownPost());
   mocks.prisma.platformPost.updateMany.mockResolvedValue({ count: 1 });
+  // F4 in-tx re-check default: members are CLEAN under the lock, so the sweep
+  // proceeds. Tests that simulate a concurrent brand write override this.
+  mocks.prisma.platformPost.findMany.mockResolvedValue([
+    { manualEarningsOverride: null, overrideSource: null },
+  ]);
   mocks.prisma.$transaction.mockImplementation(
     async (fn: (tx: unknown) => unknown) => fn(mocks.prisma),
   );
@@ -176,6 +184,116 @@ describe("PATCH /api/posts/[id]/irrelevant — set (irrelevant: true)", () => {
       markedIrrelevant: true,
       updatedRows: 0,
     });
+  });
+});
+
+describe("PATCH /api/posts/[id]/irrelevant — brand-lock (SET direction)", () => {
+  // Marking a video irrelevant zeroes its WHOLE group's pay, so a creator must
+  // not mark-irrelevant a video whose group carries a brand-set override — the
+  // same money-erasure the finances route blocks for the exclude verb.
+
+  it("403s SET-irrelevant when a GROUP member carries a brand-set override — DB untouched", async () => {
+    mocks.prisma.platformPost.findUnique.mockResolvedValue(
+      ownPost({
+        unifiedVideoLink: { unifiedVideoId: "uv-1" },
+        manualEarningsOverride: null,
+        overrideSource: null,
+      }),
+    );
+    // My guard reads the group members' override state (platformPost shape).
+    mocks.prisma.unifiedVideoLink.findMany.mockResolvedValue([
+      { platformPost: { manualEarningsOverride: null, overrideSource: null } },
+      { platformPost: { manualEarningsOverride: 42.5, overrideSource: "BRAND" } },
+    ]);
+    const res = await PATCH(req({ irrelevant: true }), params());
+    expect(res.status).toBe(403);
+    expect((await res.json()).error).toMatch(/your brand set this payout amount/i);
+    expect(mocks.prisma.platformPost.updateMany).not.toHaveBeenCalled();
+  });
+
+  it("403s SET-irrelevant on a STANDALONE post that itself carries a brand override", async () => {
+    mocks.prisma.platformPost.findUnique.mockResolvedValue(
+      ownPost({ manualEarningsOverride: 42.5, overrideSource: "BRAND" }),
+    );
+    const res = await PATCH(req({ irrelevant: true }), params());
+    expect(res.status).toBe(403);
+    expect(mocks.prisma.platformPost.updateMany).not.toHaveBeenCalled();
+    // Ungrouped → no group query needed.
+    expect(mocks.prisma.unifiedVideoLink.findMany).not.toHaveBeenCalled();
+  });
+
+  it("ALLOWS SET-irrelevant when the group has NO brand-locked member", async () => {
+    mocks.prisma.platformPost.findUnique.mockResolvedValue(
+      ownPost({ unifiedVideoLink: { unifiedVideoId: "uv-1" } }),
+    );
+    mocks.prisma.unifiedVideoLink.findUnique.mockResolvedValue({
+      unifiedVideoId: "uv-1",
+    });
+    // Dual-shape rows satisfy BOTH my guard (platformPost) and the in-tx sweep
+    // (platformPostId) — the mock backs both unifiedVideoLink.findMany calls.
+    mocks.prisma.unifiedVideoLink.findMany.mockResolvedValue([
+      {
+        platformPostId: "pp-1",
+        platformPost: { manualEarningsOverride: null, overrideSource: null },
+      },
+      {
+        platformPostId: "pp-2",
+        platformPost: { manualEarningsOverride: 15, overrideSource: "SELF" },
+      },
+    ]);
+    mocks.prisma.platformPost.updateMany.mockResolvedValue({ count: 2 });
+    const res = await PATCH(req({ irrelevant: true }), params());
+    expect(res.status).toBe(200);
+    expect(mocks.prisma.platformPost.updateMany).toHaveBeenCalled();
+  });
+
+  it("ALLOWS SET-irrelevant on an ungrouped video with a SELF override", async () => {
+    mocks.prisma.platformPost.findUnique.mockResolvedValue(
+      ownPost({ manualEarningsOverride: 15, overrideSource: "SELF" }),
+    );
+    const res = await PATCH(req({ irrelevant: true }), params());
+    expect(res.status).toBe(200);
+    expect(mocks.prisma.platformPost.updateMany).toHaveBeenCalled();
+  });
+
+  it("403s SET-irrelevant when the UNDER-LOCK re-read finds a brand override the pre-read missed (F4 TOCTOU)", async () => {
+    // Pre-read sees a CLEAN group; the brand override commits AFTER it but
+    // BEFORE the locked sweep. The authoritative in-tx re-check (under the
+    // same row/group FOR UPDATE locks) must still catch the lock and fail
+    // closed — no row is marked, the brand's payout survives.
+    mocks.prisma.platformPost.findUnique.mockResolvedValue(
+      ownPost({ unifiedVideoLink: { unifiedVideoId: "uv-1" } }),
+    );
+    mocks.prisma.unifiedVideoLink.findUnique.mockResolvedValue({
+      unifiedVideoId: "uv-1",
+    });
+    // Dual-shape rows: the pre-read guard reads `.platformPost` (both CLEAN, so
+    // the fast-path guard lets it through); the in-tx membership re-read reads
+    // `.platformPostId`.
+    mocks.prisma.unifiedVideoLink.findMany.mockResolvedValue([
+      {
+        platformPostId: "pp-1",
+        platformPost: { manualEarningsOverride: null, overrideSource: null },
+      },
+      {
+        platformPostId: "pp-2",
+        platformPost: { manualEarningsOverride: null, overrideSource: null },
+      },
+    ]);
+    // The concurrent brand write has landed by the time the locked re-read
+    // runs: pp-2 now carries a BRAND override.
+    mocks.prisma.platformPost.findMany.mockResolvedValue([
+      { manualEarningsOverride: null, overrideSource: null },
+      { manualEarningsOverride: 42.5, overrideSource: "BRAND" },
+    ]);
+
+    const res = await PATCH(req({ irrelevant: true }), params());
+    expect(res.status).toBe(403);
+    expect((await res.json()).error).toMatch(
+      /your brand set this payout amount/i,
+    );
+    // Fail closed: the group-zeroing mark never hits the DB.
+    expect(mocks.prisma.platformPost.updateMany).not.toHaveBeenCalled();
   });
 });
 

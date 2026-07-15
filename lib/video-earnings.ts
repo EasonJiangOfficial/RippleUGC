@@ -42,6 +42,7 @@ import {
   sanitizeCpmTiers,
   type CpmTier,
 } from "@/lib/pay-cpm";
+import { pickPreferredOverrideRow } from "@/lib/override-source";
 // The canonical per-post attribution helper — distributes the ONE aggregate
 // view bonus across videos by best-platform view share so per-video display
 // amounts reconcile with the canonical total (same cross-route import
@@ -73,6 +74,14 @@ export interface VideoEarningsPostRow extends RateSnapshotRow {
   excludeFromEarnings: boolean;
   markedIrrelevantAt: Date | null;
   manualEarningsOverride: Prisma.Decimal | null;
+  // Override attribution (set/cleared in lockstep with manualEarningsOverride).
+  // OPTIONAL on the INPUT row so non-display consumers (e.g. lib/pay-cycle-
+  // service) needn't select these columns; the two creator/brand earnings
+  // routes DO select them, so the OUTPUT (VideoBreakdownRow) always carries the
+  // attribution. null/absent on legacy rows. See PlatformPost.overrideSource.
+  overrideSource?: string | null;
+  overrideOriginalCents?: number | null;
+  overrideReason?: string | null;
   unifiedVideoLink: { unifiedVideoId: string } | null;
 }
 
@@ -101,6 +110,16 @@ export interface VideoBreakdownRow {
   // can reverse it; it composes with `excluded` for the pay math below.
   markedIrrelevant: boolean;
   hasOverride: boolean;
+  // Override attribution — populated ONLY when hasOverride is true (from the
+  // group's override-carrying row). Drives the creator-facing "Adjusted by your
+  // brand: $orig → $new" message. `overrideSource`: "SELF" (creator set it) |
+  // "BRAND" (brand set it) | null (legacy pre-attribution override — falls back
+  // to the bare "Custom" badge). `overrideOriginalCents`: the standard computed
+  // own-pay the override replaced, in whole cents (only stamped on BRAND
+  // overrides). `overrideReason`: optional brand note.
+  overrideSource: string | null;
+  overrideOriginalCents: number | null;
+  overrideReason: string | null;
   // Whether this row's posts live on the campaign this breakdown is scoped
   // to. Rows built by buildVideoEarningsBreakdown are always true; the brand
   // lens APPENDS a member's personal-campaign posts as zero-pay DISPLAY rows
@@ -316,9 +335,17 @@ export function buildVideoEarningsBreakdown<Row extends VideoEarningsPostRow>(
     // in the response so the UI can render the two states distinctly.
     const markedIrrelevant = rows.some((r) => r.markedIrrelevantAt != null);
     const payExcluded = excluded || markedIrrelevant;
-    const override =
-      rows.find((r) => r.manualEarningsOverride !== null)
-        ?.manualEarningsOverride ?? null;
+    // The group's override lives on ANY member row (the writers propagate it to
+    // every row); pull attribution from that SAME row so who/orig/reason travel
+    // with the amount.
+    // BRAND-preferred + deterministic (shared resolver): a brand-set override on
+    // ANY member outranks a SELF/legacy one, and among same-source overrides the
+    // pick is stable regardless of row order — so this display path agrees with
+    // finances and the pay cycle even for a legacy group with divergent rows.
+    const overrideRow = pickPreferredOverrideRow(
+      rows.filter((r) => r.manualEarningsOverride !== null),
+    );
+    const override = overrideRow?.manualEarningsOverride ?? null;
 
     aggregateInputs.push({
       bestViews: best.viewCount,
@@ -394,6 +421,10 @@ export function buildVideoEarningsBreakdown<Row extends VideoEarningsPostRow>(
       excluded,
       markedIrrelevant,
       hasOverride: override !== null,
+      overrideSource: override !== null ? overrideRow?.overrideSource ?? null : null,
+      overrideOriginalCents:
+        override !== null ? overrideRow?.overrideOriginalCents ?? null : null,
+      overrideReason: override !== null ? overrideRow?.overrideReason ?? null : null,
       onCampaign: true,
       basePay: roundCents(toNum(basePay)),
       // The view bonus is aggregate, never per-video — see `bonus` below.
@@ -486,6 +517,55 @@ export function buildVideoEarningsBreakdown<Row extends VideoEarningsPostRow>(
   };
 }
 
+/** The narrow row shape computeStandardVideoOwnPayCents needs: the pay-rate
+ *  snapshot columns plus the video's best-platform views and the two pay
+ *  exclusion flags. */
+export interface StandardPayRow extends RateSnapshotRow {
+  viewCount: number;
+  excludeFromEarnings: boolean;
+  markedIrrelevantAt: Date | null;
+}
+
+/**
+ * The STANDARD per-video own-contribution — gated base pay + CPM, with NO
+ * manual override and NO aggregate view bonus — for ONE cross-platform video
+ * group, in WHOLE CENTS.
+ *
+ * This is exactly the amount a BRAND override REPLACES, so it is what gets
+ * stamped as PlatformPost.overrideOriginalCents at brand-override time and shown
+ * to the creator as the "$orig" in "$orig → $new". It reuses the SAME canonical
+ * rate primitives buildVideoEarningsBreakdown uses for a video's own
+ * contribution (resolveRowRate + the `>= basePayMinViews` base-pay gate +
+ * cpmPayForRate), so the captured number can never drift from the ledger.
+ *
+ * The aggregate view bonus is deliberately EXCLUDED — it is a creator-level line
+ * attributed proportionally across videos, never a per-video standard, and an
+ * override never displaces it (the video's views still feed the bonus
+ * aggregate). Excluded / marked-irrelevant videos have a $0 standard
+ * own-contribution, matching the breakdown. Returns 0 for an empty group.
+ */
+export function computeStandardVideoOwnPayCents(
+  campaign: VideoEarningsCampaign,
+  rows: StandardPayRow[],
+): number {
+  if (rows.length === 0) return 0;
+  // Best (most-viewed) platform row drives the pay structure — same rule as the
+  // breakdown.
+  const best = rows.reduce((a, b) => (b.viewCount > a.viewCount ? b : a));
+  const payExcluded = rows.some(
+    (r) => r.excludeFromEarnings || r.markedIrrelevantAt != null,
+  );
+  if (payExcluded) return 0;
+  const rate = resolveRowRate(best, fallbackRateFromCampaign(campaign));
+  let base = new Prisma.Decimal(0);
+  if (best.viewCount >= rate.basePayMinViews) {
+    base = new Prisma.Decimal(rate.paymentPerVideo);
+  }
+  const cpm = cpmPayForRate(best.viewCount, rate);
+  // roundCents → dollars at the 2dp currency contract; ×100 → integer cents.
+  return Math.round(roundCents(toNum(base.plus(cpm))) * 100);
+}
+
 /** The narrow PlatformPost shape the zero-pay display rows need — no pay
  *  snapshot columns, because NO pay math ever runs on these rows. */
 export interface OffCampaignPostRow {
@@ -544,6 +624,9 @@ export function buildOffCampaignDisplayRows(
       excluded: false,
       markedIrrelevant: false,
       hasOverride: false,
+      overrideSource: null,
+      overrideOriginalCents: null,
+      overrideReason: null,
       onCampaign: false,
       basePay: 0,
       bonusPay: 0,
