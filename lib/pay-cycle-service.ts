@@ -21,6 +21,7 @@ import {
   type VideoEarningsPostRow,
 } from "@/lib/video-earnings";
 import { getStripeConnectEnabled } from "@/lib/site-settings";
+import { brandHasUsableConnectFundingSource } from "@/lib/stripe/connect-funding";
 import {
   prepareStripeConnectPayoutsForCycle,
   CONNECT_PAYMENT_PROVIDER,
@@ -552,12 +553,24 @@ export async function closePayCycle(
   if (!payCycle) throw new Error("Pay cycle not found");
   if (payCycle.status !== "OPEN") throw new Error("Pay cycle is not open");
 
-  // Capture the Connect toggle ONCE, FRESH (bypass the 30 s cache — this is a
-  // money-routing decision), and thread the SAME value through both the in-tx
-  // pre-stamp below and the post-commit prep. Reading it twice could straddle a
-  // toggle flip and either re-open the double-pay window or strand pre-stamped
-  // rows. Fresh so an admin OFF-toggle routes new cycles to legacy immediately.
-  const connectEnabled = await getStripeConnectEnabled({ fresh: true });
+  // Capture the Connect ROUTING decision ONCE, before the tx, and thread the SAME
+  // value through both the in-tx pre-stamp below and the post-commit prep. Reading
+  // it twice could straddle a toggle flip and either re-open the double-pay window
+  // or strand pre-stamped rows. The cycle routes through Connect ONLY when BOTH:
+  //   (a) the global admin toggle is ON — read FRESH (bypass the 30 s cache) so an
+  //       admin OFF routes new cycles to legacy immediately; AND
+  //   (b) THIS brand has a usable ACTIVE funding source (Codex F1). Without (b) a
+  //       default-ON deploy would take the Connect lane for brands that cannot be
+  //       debited (no/inactive BrandFundingSource), stranding every such cycle:
+  //       the fund job flips the funding to FAILED while the Payment rows stay
+  //       sentinel-locked, so neither the Connect nor the legacy lane can pay. This
+  //       is the SAME "ACTIVE funding source" signal the Close-Cycle button label
+  //       promises, so the label and the routing can never diverge.
+  // When either is false the cycle is routed WHOLLY to the legacy lane below: no
+  // sentinel pre-stamp, no prep — exactly the pre-Connect behaviour.
+  const connectEnabled =
+    (await getStripeConnectEnabled({ fresh: true })) &&
+    (await brandHasUsableConnectFundingSource(payCycle.brandId));
 
   const closed = await prisma.$transaction(
     async (tx) => {

@@ -38,6 +38,11 @@ const mockPrisma = vi.hoisted(() => ({
     findUnique: vi.fn(),
     create: vi.fn(),
   },
+  // F1: closePayCycle now routes to Connect only when the brand has a usable
+  // ACTIVE funding source (brandHasUsableConnectFundingSource reads this).
+  brandFundingSource: {
+    findUnique: vi.fn(),
+  },
   connectedPayoutAccount: {
     findMany: vi.fn(),
   },
@@ -100,6 +105,11 @@ describe("closePayCycle — Stripe Connect Phase 3 hook", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mockGetStripeConnectEnabled.mockResolvedValue(true);
+    // F1: brand has a usable ACTIVE funding source, so the cycle routes to Connect.
+    mockPrisma.brandFundingSource.findUnique.mockResolvedValue({
+      status: "ACTIVE",
+      stripePaymentMethodId: "pm_1",
+    });
     mockPrisma.$transaction.mockImplementation(
       async (fn: (tx: typeof mockPrisma) => unknown) => fn(mockPrisma),
     );
@@ -227,6 +237,11 @@ describe("closePayCycle — #3 close-window double-pay guard", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mockGetStripeConnectEnabled.mockResolvedValue(true);
+    // F1: brand has a usable ACTIVE funding source, so the cycle routes to Connect.
+    mockPrisma.brandFundingSource.findUnique.mockResolvedValue({
+      status: "ACTIVE",
+      stripePaymentMethodId: "pm_1",
+    });
     mockPrisma.$transaction.mockImplementation(
       async (fn: (tx: typeof mockPrisma) => unknown) => fn(mockPrisma),
     );
@@ -293,6 +308,39 @@ describe("closePayCycle — #3 close-window double-pay guard", () => {
     expect(anySentinelWrite).toBe(false);
     expect(mockPrisma.payCycleFunding.create).not.toHaveBeenCalled();
     expect(mockPrisma.payoutTransfer.createMany).not.toHaveBeenCalled();
+  });
+
+  it("F1: routes WHOLLY to legacy when the toggle is ON but the brand has NO usable funding source (no sentinel, no prep)", async () => {
+    // Default-ON deploy, brand with no ACTIVE BrandFundingSource. Close must NOT
+    // take the Connect lane: no sentinel stamp, no funding — exactly pre-Connect
+    // behaviour — so the cycle can't strand (sentinel-locked + FAILED funding).
+    mockGetStripeConnectEnabled.mockResolvedValue(true);
+    mockPrisma.brandFundingSource.findUnique.mockResolvedValue(null);
+
+    await closePayCycle("cycle-1");
+
+    expect(preStampCall()).toBeUndefined();
+    const anySentinelWrite = paymentUpdateManyCalls().some(
+      (c) => c.data.provider === "STRIPE_CONNECT",
+    );
+    expect(anySentinelWrite).toBe(false);
+    expect(mockPrisma.payCycleFunding.create).not.toHaveBeenCalled();
+    expect(mockPrisma.payoutTransfer.createMany).not.toHaveBeenCalled();
+  });
+
+  it("F1: an ACTIVE source MISSING its payment method also stays wholly legacy (unusable = not routed)", async () => {
+    mockGetStripeConnectEnabled.mockResolvedValue(true);
+    // Status ACTIVE but no payment method → the fund job could not debit it, so it
+    // must not be routed into Connect (matches the fund job's usability predicate).
+    mockPrisma.brandFundingSource.findUnique.mockResolvedValue({
+      status: "ACTIVE",
+      stripePaymentMethodId: null,
+    });
+
+    await closePayCycle("cycle-1");
+
+    expect(preStampCall()).toBeUndefined();
+    expect(mockPrisma.payCycleFunding.create).not.toHaveBeenCalled();
   });
 
   it("prep failing AFTER the close tx committed alerts once (STRIPE_CONNECT_PREP_FAILED) and re-raises — cycle stays CLOSED", async () => {
