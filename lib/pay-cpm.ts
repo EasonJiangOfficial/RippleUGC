@@ -307,9 +307,12 @@ export function distributeCombinedCpm(
 
   // Normalize inputs: only finite, strictly-positive view counts get a share;
   // non-finite (Infinity/NaN), negative, or zero views are treated as a $0
-  // share (never NaN). The advertised invariant — the returned parts sum to
-  // `total` to the exact cent — must hold for ANY input, not just clean Prisma
-  // `Int` rows (defensive; F7).
+  // share (never NaN). The sum-to-`total`-to-the-exact-cent invariant holds for
+  // any input WITH at least one positive view — the CAVEAT is the degenerate
+  // case where every view normalizes to 0 (all-zero / all non-finite) while
+  // total > 0: with no positive view to attribute against, the function returns
+  // all-$0 (see the sumViews <= 0 guard below), which sums to 0, NOT `total`.
+  // The parts never OVER-sum and never go NaN (defensive; F7).
   const safe = views.map((v) => (Number.isFinite(v) && v > 0 ? v : 0));
 
   // Work in whole cents: `total` is already a whole-cent amount (2dp). A

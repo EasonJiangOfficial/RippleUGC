@@ -483,9 +483,6 @@ export function alignRevenueWithAggregate<Row extends CampaignPayRow>(
       // "Mark Irrelevant" composes with excludeFromEarnings — either flag drops
       // the video from the combined CPM set (matches the canonical set used by
       // finances / pay-cycle / the breakdown). F6.
-      // "Mark Irrelevant" composes with excludeFromEarnings — either flag drops
-      // the video from the combined CPM set (matches the canonical set used by
-      // finances / pay-cycle / the breakdown). F6.
       excluded: group.some(
         (r) => r.excludeFromEarnings || r.markedIrrelevantAt != null,
       ),
