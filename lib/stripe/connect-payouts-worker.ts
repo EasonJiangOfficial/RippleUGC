@@ -1,5 +1,5 @@
 import type Stripe from "stripe";
-import { Prisma } from "@prisma/client";
+import { Prisma, type PayCycleFundingStatus } from "@prisma/client";
 import { getStripeConnectEnabled } from "@/lib/site-settings";
 import { prisma } from "@/lib/prisma";
 import { getStripe } from "@/lib/stripe";
@@ -709,40 +709,95 @@ export async function enqueueStripeConnectFundingJob(
  * debit failure into a recoverable, legacy-payable state instead of a terminal
  * FAILED-funding + PENDING-transfer + sentinel-locked strand.
  */
-export async function releaseConnectCycleToLegacyOnFundingFailure(
-  payCycleId: string,
-  reason: string,
-): Promise<{ transfersCancelled: number; paymentsUnlocked: number }> {
-  const cancelled = await prisma.payoutTransfer.updateMany({
-    where: { payCycleId, transferStatus: "PENDING" },
-    data: { transferStatus: "INELIGIBLE", failureReason: reason },
-  });
-  const unlocked = await prisma.payment.updateMany({
-    where: {
-      payCycleId,
-      provider: CONNECT_PAYMENT_PROVIDER,
-      status: { in: ["PENDING", "APPROVED"] },
-    },
-    data: { provider: null },
-  });
-  await recordAlert({
-    severity: "ERROR",
-    source: ALERT_SOURCES.STRIPE_CONNECT_PAYOUTS,
-    code: ALERT_CODES.STRIPE_CONNECT_FUNDING_RELEASED,
-    message: `Pay cycle ${payCycleId} Connect funding failed pre-debit (${reason}) — cancelled ${cancelled.count} PENDING transfer(s) and unlocked ${unlocked.count} Payment row(s) back to the legacy lane. No money moved via Connect; pay these creators by hand (PayPal/Wise).`,
-    entityType: "payCycle",
-    entityId: payCycleId,
-    context: {
-      payCycleId,
-      reason,
+export async function releaseConnectCycleToLegacyOnFundingFailure(params: {
+  payCycleId: string;
+  fundingId: string;
+  /** Statuses the funding may currently be in for the FAILED flip to apply. */
+  fromStatuses: PayCycleFundingStatus[];
+  reason: string;
+  /** Extra fields to co-commit on the funding row (e.g. the PaymentIntent id). */
+  fundingExtraData?: Prisma.PayCycleFundingUpdateManyMutationInput;
+}): Promise<{
+  released: boolean;
+  transfersCancelled: number;
+  paymentsUnlocked: number;
+}> {
+  const { payCycleId, fundingId, fromStatuses, reason, fundingExtraData } =
+    params;
+
+  // Codex B1: the funding→FAILED flip AND the transfer-cancel + Payment-unlock are
+  // ONE atomic transaction. A crash mid-release must never leave a split-brain
+  // cycle (funding FAILED but some Payments still sentinel-locked, or transfers
+  // half-flipped). All-or-nothing: the whole cycle falls back to legacy or nothing
+  // changes. The FAILED flip is the guard: only when it takes (count > 0, i.e. the
+  // funding was still in a pre-FUNDS_AVAILABLE state) do we cancel + unlock, so a
+  // late/duplicate call on an already-advanced cycle is a no-op.
+  const result = await prisma.$transaction(async (tx) => {
+    const failed = await tx.payCycleFunding.updateMany({
+      where: { id: fundingId, status: { in: fromStatuses } },
+      data: { status: "FAILED", ...(fundingExtraData ?? {}) },
+    });
+    if (failed.count === 0) {
+      return { released: false, transfersCancelled: 0, paymentsUnlocked: 0 };
+    }
+    const cancelled = await tx.payoutTransfer.updateMany({
+      where: { payCycleId, transferStatus: "PENDING" },
+      data: { transferStatus: "INELIGIBLE", failureReason: reason },
+    });
+    const unlocked = await tx.payment.updateMany({
+      where: {
+        payCycleId,
+        provider: CONNECT_PAYMENT_PROVIDER,
+        status: { in: ["PENDING", "APPROVED"] },
+      },
+      data: { provider: null },
+    });
+    return {
+      released: true,
       transfersCancelled: cancelled.count,
       paymentsUnlocked: unlocked.count,
-    },
+    };
   });
-  return {
-    transfersCancelled: cancelled.count,
-    paymentsUnlocked: unlocked.count,
-  };
+
+  // Alert AFTER the tx — recordAlert does its own writes and never throws, so it
+  // must not run inside the money transaction.
+  if (result.released) {
+    await recordAlert({
+      severity: "ERROR",
+      source: ALERT_SOURCES.STRIPE_CONNECT_PAYOUTS,
+      code: ALERT_CODES.STRIPE_CONNECT_FUNDING_RELEASED,
+      message: `Pay cycle ${payCycleId} Connect funding failed pre-debit (${reason}) — cancelled ${result.transfersCancelled} PENDING transfer(s) and unlocked ${result.paymentsUnlocked} Payment row(s) back to the legacy lane. No money moved via Connect; pay these creators by hand (PayPal/Wise).`,
+      entityType: "payCycle",
+      entityId: payCycleId,
+      context: {
+        payCycleId,
+        reason,
+        transfersCancelled: result.transfersCancelled,
+        paymentsUnlocked: result.paymentsUnlocked,
+      },
+    });
+  }
+  return result;
+}
+
+/**
+ * Codex C2 — does this PaymentIntent actually belong to THIS funding row? Guards
+ * every money-state transition driven by a retrieved PI: a stale/duplicate/wrong
+ * PI (mis-attached by a webhook or the orphan backfill) must never flip a funding
+ * to FAILED-and-release (double-charging the brand) or advance it to FUNDS_AVAILABLE.
+ */
+function fundingPaymentIntentMatches(
+  paymentIntent: Stripe.PaymentIntent,
+  row: { payCycleId: string; brandId: string; totalAmountCents: number },
+): boolean {
+  const meta = paymentIntent.metadata ?? {};
+  return (
+    meta.kind === "pay_cycle_funding" &&
+    meta.payCycleId === row.payCycleId &&
+    meta.brandId === row.brandId &&
+    paymentIntent.currency === "usd" &&
+    paymentIntent.amount === row.totalAmountCents
+  );
 }
 
 export async function runStripeConnectFundJob(params: {
@@ -803,18 +858,17 @@ export async function runStripeConnectFundJob(params: {
     source.status !== "ACTIVE" ||
     !source.stripePaymentMethodId
   ) {
-    const failed = await prisma.payCycleFunding.updateMany({
-      where: { id: funding.id, status: "PENDING" },
-      data: { status: "FAILED" },
+    // F5(a) + Codex B1: pre-debit failure — no debit ever fired. Atomically flip
+    // funding→FAILED AND cancel the PENDING transfers + unlock the sentinel-locked
+    // Payment rows back to the legacy lane, all in ONE transaction (the release
+    // helper's own $transaction). The FAILED flip is the guard, so a duplicate call
+    // is a no-op.
+    await releaseConnectCycleToLegacyOnFundingFailure({
+      payCycleId: funding.payCycleId,
+      fundingId: funding.id,
+      fromStatuses: ["PENDING"],
+      reason: "Brand has no usable ACTIVE funding source to debit",
     });
-    // F5(a): pre-debit failure — no debit ever fired, so release the sentinel-
-    // locked Payment rows + cancel the PENDING transfers back to the legacy lane.
-    if (failed.count > 0) {
-      await releaseConnectCycleToLegacyOnFundingFailure(
-        funding.payCycleId,
-        "Brand has no usable ACTIVE funding source to debit",
-      );
-    }
     return { scanned: 1, updated: 0, skipped: 1 };
   }
 
@@ -873,18 +927,22 @@ export async function runStripeConnectFundJob(params: {
             paymentIntent.status === "canceled"
           ? "FAILED"
           : "PAYMENT_PROCESSING";
-    const applied = await prisma.payCycleFunding.updateMany({
-      where: { id: funding.id, status: "PAYMENT_PROCESSING" },
-      data: { stripePaymentIntentId: paymentIntent.id, status: nextStatus },
-    });
-    // F5(a): the ACH debit came back requires_payment_method/canceled — no money
-    // collected, so release the cycle to the legacy lane instead of stranding it
-    // as FAILED-funding + PENDING-transfer + sentinel-locked.
-    if (nextStatus === "FAILED" && applied.count > 0) {
-      await releaseConnectCycleToLegacyOnFundingFailure(
-        funding.payCycleId,
-        `Funding PaymentIntent ${paymentIntent.id} is ${paymentIntent.status}`,
-      );
+    if (nextStatus === "FAILED") {
+      // F5(a) + Codex B1: the ACH debit came back requires_payment_method/canceled —
+      // no money collected. Atomically flip funding→FAILED (co-committing the PI id)
+      // AND cancel PENDING transfers + unlock sentinel Payments to the legacy lane.
+      await releaseConnectCycleToLegacyOnFundingFailure({
+        payCycleId: funding.payCycleId,
+        fundingId: funding.id,
+        fromStatuses: ["PAYMENT_PROCESSING"],
+        reason: `Funding PaymentIntent ${paymentIntent.id} is ${paymentIntent.status}`,
+        fundingExtraData: { stripePaymentIntentId: paymentIntent.id },
+      });
+    } else {
+      await prisma.payCycleFunding.updateMany({
+        where: { id: funding.id, status: "PAYMENT_PROCESSING" },
+        data: { stripePaymentIntentId: paymentIntent.id, status: nextStatus },
+      });
     }
     return { scanned: 1, updated: 1, skipped: 0 };
   } catch (err) {
@@ -956,23 +1014,25 @@ export async function handleFundingPaymentIntentFailed(
   const piWhere = await paymentIntentWhere(paymentIntent);
   const affected = await prisma.payCycleFunding.findMany({
     where: { ...piWhere, status: { in: ["PENDING", "PAYMENT_PROCESSING"] } },
-    select: { payCycleId: true },
+    select: { id: true, payCycleId: true },
   });
-  const failed = await prisma.payCycleFunding.updateMany({
-    where: { ...piWhere, status: { in: ["PENDING", "PAYMENT_PROCESSING"] } },
-    data: { stripePaymentIntentId: paymentIntent.id, status: "FAILED" },
-  });
-  // F5(a): payment_failed is a definitive pre-debit failure with no transfer sent
-  // — release the cycle to the legacy lane so it stays payable by hand.
-  if (failed.count > 0) {
-    for (const f of affected) {
-      await releaseConnectCycleToLegacyOnFundingFailure(
-        f.payCycleId,
-        `Funding PaymentIntent ${paymentIntent.id} payment_failed`,
-      );
-    }
+  // F5(a) + Codex B1: payment_failed is a definitive pre-debit failure with no
+  // transfer sent. Per funding row, atomically flip→FAILED (co-committing the PI
+  // id) AND cancel PENDING transfers + unlock sentinel Payments to the legacy lane,
+  // all in one transaction. The FAILED flip is the guard, so a row a concurrent
+  // process already advanced past PENDING/PAYMENT_PROCESSING is skipped (not counted).
+  let releasedCount = 0;
+  for (const f of affected) {
+    const release = await releaseConnectCycleToLegacyOnFundingFailure({
+      payCycleId: f.payCycleId,
+      fundingId: f.id,
+      fromStatuses: ["PENDING", "PAYMENT_PROCESSING"],
+      reason: `Funding PaymentIntent ${paymentIntent.id} payment_failed`,
+      fundingExtraData: { stripePaymentIntentId: paymentIntent.id },
+    });
+    if (release.released) releasedCount += 1;
   }
-  return { count: failed.count };
+  return { count: releasedCount };
 }
 
 // L1 (LOW, documented/intentional): this marks the FUNDING row DISPUTED but
@@ -1103,34 +1163,66 @@ async function findFundingPaymentIntentByPayCycle(
 export async function runStripeConnectFundingReconciliation(params: {
   limit?: number;
 } = {}): Promise<StripeConnectJobResult> {
-  if (!(await enabled())) return { scanned: 0, updated: 0, skipped: 0 };
-  // M2: first recover orphaned PAYMENT_PROCESSING rows (PI id never written
-  // due to a crash) by backfilling their PaymentIntent id, so they re-enter
-  // the normal reconciler loop below instead of being stuck forever.
-  const orphanBackfilled = await backfillOrphanedFundingPaymentIntents(
-    params.limit ?? 50,
-  );
+  const isEnabled = await enabled();
 
-  // Codex F3: durably discover PENDING fundings whose fund job was never queued.
-  // The enqueue (enqueueStripeConnectFundingJob) re-reads the toggle and returns
-  // silently when OFF, and a Redis/BullMQ enqueue can simply fail — either leaves
-  // a COMMITTED PENDING funding with no PaymentIntent and no job. Neither the
+  // Codex F3 + C1: durably discover COMMITTED PENDING fundings whose fund job was
+  // never queued. The enqueue (enqueueStripeConnectFundingJob) re-reads the toggle
+  // and returns silently when OFF, and a Redis/BullMQ enqueue can simply fail —
+  // either leaves a PENDING funding with no PaymentIntent and no job. Neither the
   // PROCESSING/SUCCEEDED reconcile loop below (it filters stripePaymentIntentId !=
   // null) nor the strand sweep (it requires funding:null) ever sees it, so it
-  // orphans permanently. (Re-)claim the fund job directly here so the queue enqueue
-  // is NOT the sole durable trigger. runStripeConnectFundJob is idempotent — an
-  // atomic PENDING→PAYMENT_PROCESSING claim + an idempotencyKey'd debit — so this
-  // races safely with a normally-enqueued fund job (only one wins the claim).
+  // orphans permanently: creators locked to the Connect lane, brand never debited.
+  //
+  // Codex C1 (MERGE-BLOCKING): this DETECTION must run regardless of the kill
+  // switch — an OFF switch that also silences detection turns every such orphan
+  // into a permanent silent strand with no alert. So:
+  //   ON  → (re-)claim the fund job directly (runStripeConnectFundJob is idempotent:
+  //         an atomic PENDING→PAYMENT_PROCESSING claim + idempotencyKey'd debit, so
+  //         it races safely with a normal enqueue — only one wins the claim).
+  //   OFF → we must NOT initiate a debit (the switch gates debit INITIATION), so
+  //         raise STRIPE_CONNECT_STRAND_DETECTED per cycle (entity-scoped dedup) so
+  //         an operator sees each stranded cycle instead of it orphaning in silence.
   const orphanPending = await prisma.payCycleFunding.findMany({
     where: { status: "PENDING", stripePaymentIntentId: null },
-    select: { id: true },
+    select: { id: true, payCycleId: true },
     take: params.limit ?? 50,
   });
   let orphanFunded = 0;
-  for (const f of orphanPending) {
-    const res = await runStripeConnectFundJob({ payCycleFundingId: f.id });
-    orphanFunded += res.updated;
+  if (isEnabled) {
+    for (const f of orphanPending) {
+      const res = await runStripeConnectFundJob({ payCycleFundingId: f.id });
+      orphanFunded += res.updated;
+    }
+  } else {
+    for (const f of orphanPending) {
+      await recordAlert({
+        severity: "ERROR",
+        source: ALERT_SOURCES.STRIPE_CONNECT_PAYOUTS,
+        code: ALERT_CODES.STRIPE_CONNECT_STRAND_DETECTED,
+        message: `Strand detected: pay cycle ${f.payCycleId} has a COMMITTED PENDING Connect funding with no PaymentIntent and no queued fund job, and Stripe Connect is DISABLED — not auto-healing (would initiate a debit while the kill switch is OFF). Re-enable Connect (auto-heals next tick) or pay these creators via the legacy lane by hand.`,
+        entityType: "payCycle",
+        entityId: f.payCycleId,
+        context: { payCycleId: f.payCycleId, fundingId: f.id },
+      });
+    }
   }
+
+  // Everything below either backfills real PaymentIntents or advances/finalises real
+  // debits, so it stays behind the kill switch. When OFF we're done after detection.
+  if (!isEnabled) {
+    return {
+      scanned: orphanPending.length,
+      updated: 0,
+      skipped: orphanPending.length,
+    };
+  }
+
+  // M2: recover orphaned PAYMENT_PROCESSING rows (PI id never written due to a
+  // crash) by backfilling their PaymentIntent id, so they re-enter the normal
+  // reconciler loop below instead of being stuck forever.
+  const orphanBackfilled = await backfillOrphanedFundingPaymentIntents(
+    params.limit ?? 50,
+  );
 
   const rows = await prisma.payCycleFunding.findMany({
     where: {
@@ -1160,24 +1252,46 @@ export async function runStripeConnectFundingReconciliation(params: {
       row.stripePaymentIntentId,
       { expand: ["latest_charge.balance_transaction"] },
     );
+    const meta = paymentIntent.metadata ?? {};
 
     if (
       paymentIntent.status === "requires_payment_method" ||
       paymentIntent.status === "canceled"
     ) {
-      const failed = await prisma.payCycleFunding.updateMany({
-        where: { id: row.id, status: { in: ["PAYMENT_PROCESSING", "PAYMENT_SUCCEEDED"] } },
-        data: { status: "FAILED" },
-      });
-      updated += failed.count;
-      // F5(a): reconciled as a definitive debit failure with no transfer yet sent
-      // (funding never reached FUNDS_AVAILABLE) — release the cycle to legacy.
-      if (failed.count > 0) {
-        await releaseConnectCycleToLegacyOnFundingFailure(
-          row.payCycleId,
-          `Funding PaymentIntent ${row.stripePaymentIntentId} reconciled as ${paymentIntent.status}`,
-        );
+      // Codex C2: mirror the succeeded-branch guard. A mis-attached/stale/duplicate
+      // PI whose status happens to be requires_payment_method/canceled must NOT flip
+      // THIS funding to FAILED and release it to the legacy lane — that would falsely
+      // fail (and risk double-paying via legacy) a cycle whose real debit is fine.
+      // Verify the PI belongs to this funding first; on mismatch, alert + hold.
+      if (!fundingPaymentIntentMatches(paymentIntent, row)) {
+        await recordAlert({
+          severity: "ERROR",
+          source: ALERT_SOURCES.STRIPE_CONNECT_PAYOUTS,
+          code: ALERT_CODES.STRIPE_RECONCILIATION_DIVERGENCE,
+          message: `Funding PaymentIntent ${paymentIntent.id} reconciled as ${paymentIntent.status} does NOT match pay cycle ${row.payCycleId} funding — kind=${String(meta.kind)} piPayCycleId=${String(meta.payCycleId)} currency=${paymentIntent.currency} amount=${paymentIntent.amount}¢ vs expected ${row.totalAmountCents}¢. NOT failing/releasing this cycle; reconcile by hand.`,
+          context: {
+            payCycleId: row.payCycleId,
+            fundingId: row.id,
+            paymentIntentId: paymentIntent.id,
+            piAmountCents: paymentIntent.amount,
+            expectedAmountCents: row.totalAmountCents,
+            piCurrency: paymentIntent.currency,
+          },
+        });
+        skipped += 1;
+        continue;
       }
+      // F5(a) + Codex B1: reconciled as a definitive debit failure with no transfer
+      // yet sent (funding never reached FUNDS_AVAILABLE) — atomically flip→FAILED AND
+      // cancel PENDING transfers + unlock sentinel Payments to the legacy lane, all
+      // in one transaction (no split-brain if this crashes mid-release).
+      const release = await releaseConnectCycleToLegacyOnFundingFailure({
+        payCycleId: row.payCycleId,
+        fundingId: row.id,
+        fromStatuses: ["PAYMENT_PROCESSING", "PAYMENT_SUCCEEDED"],
+        reason: `Funding PaymentIntent ${row.stripePaymentIntentId} reconciled as ${paymentIntent.status}`,
+      });
+      if (release.released) updated += 1;
       continue;
     }
 
@@ -1186,18 +1300,12 @@ export async function runStripeConnectFundingReconciliation(params: {
       continue;
     }
 
-    // #5: verify the PI actually corresponds to THIS funding before releasing
-    // money. A stale/duplicate/wrong PI (mis-attached by a webhook or the orphan
-    // backfill) could otherwise advance the funding to FUNDS_AVAILABLE and let
+    // #5 / Codex C2: verify the PI actually corresponds to THIS funding before
+    // releasing money. A stale/duplicate/wrong PI (mis-attached by a webhook or the
+    // orphan backfill) could otherwise advance the funding to FUNDS_AVAILABLE and let
     // transfers fire against the wrong (possibly smaller) debit. Mismatch → hold.
-    const meta = paymentIntent.metadata ?? {};
-    if (
-      meta.kind !== "pay_cycle_funding" ||
-      meta.payCycleId !== row.payCycleId ||
-      meta.brandId !== row.brandId ||
-      paymentIntent.currency !== "usd" ||
-      paymentIntent.amount !== row.totalAmountCents
-    ) {
+    // Same predicate as the FAILED branch above (fundingPaymentIntentMatches).
+    if (!fundingPaymentIntentMatches(paymentIntent, row)) {
       await recordAlert({
         severity: "ERROR",
         source: ALERT_SOURCES.STRIPE_CONNECT_PAYOUTS,
@@ -1580,11 +1688,44 @@ export async function handleConnectedAccountPayoutEvent(
 export async function rearmIneligibleTransfersOnAccountReady(
   account: StripeAccountForPayout,
 ): Promise<{ rearmed: number }> {
-  if (deriveConnectedPayoutStatus(account) !== "READY") return { rearmed: 0 };
+  // Codex B4: Stripe does NOT guarantee account.updated event ordering. The
+  // `account` object on THIS webhook may be STALE — a late-delivered older event
+  // can report READY after the account has actually regressed, or after we've
+  // deliberately released the cycle to legacy. Re-arming funded transfers off a
+  // stale READY would reopen the Connect lane on an account that can no longer
+  // receive transfers, or re-open a cycle already paid by legacy = double-pay risk.
+  // So re-derive readiness from a FRESH authoritative read (accounts.retrieve live),
+  // never from the event payload. Fail SAFE: if the fresh read is unavailable or is
+  // not READY, re-arm nothing.
+  let liveAccount: StripeAccountForPayout;
+  try {
+    liveAccount = await getStripe().accounts.retrieve(account.id);
+  } catch (err) {
+    await recordAlert({
+      severity: "WARN",
+      source: ALERT_SOURCES.STRIPE_CONNECT_PAYOUTS,
+      code: ALERT_CODES.STRIPE_PAYOUT_ACCOUNT_INELIGIBLE,
+      message: `Could not fetch live Stripe account ${account.id} to confirm READY before re-arming funded transfers — skipping re-arm this tick (fail-safe). ${err instanceof Error ? err.message : String(err)}`,
+      context: { stripeAccountId: account.id },
+    });
+    return { rearmed: 0 };
+  }
+  if (deriveConnectedPayoutStatus(liveAccount) !== "READY") {
+    return { rearmed: 0 };
+  }
 
   const candidates = await prisma.payoutTransfer.findMany({
     where: {
       transferStatus: "INELIGIBLE",
+      // Codex B2: ONLY re-arm transfers flipped INELIGIBLE because the account was
+      // NOT READY at transfer time. Every other INELIGIBLE producer is ineligible
+      // for a reason account-readiness does NOT resolve and must never be reopened
+      // by an account.updated READY: below-min and zero-after-fees flips, the
+      // "no longer in pay cycle" cancel, the #118 divergence HOLDs (funded +
+      // sentinel-locked but held for a plan mismatch), and the pre-debit release.
+      // failureReason is the exact discriminator — the not-READY flip (both prep
+      // time and transfer time) is the ONLY producer that writes this constant.
+      failureReason: TRANSFER_NOT_READY_REASON,
       amountCents: { gt: 0 },
       funding: { status: "FUNDS_AVAILABLE" },
       user: { connectedPayoutAccount: { stripeAccountId: account.id } },
