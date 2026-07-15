@@ -8,6 +8,7 @@ import { prisma } from "@/lib/prisma";
 import { toNum } from "@/lib/money";
 import { blockIfCommunityOrg } from "@/lib/community";
 import { isConnectManagedPayout } from "@/lib/stripe/connect-guard";
+import { CONNECT_PAYMENT_PROVIDER } from "@/lib/stripe/connect-constants";
 
 const PAYMENT_STATUSES = [
   "PENDING",
@@ -125,19 +126,55 @@ export async function PATCH(
 
   const data: Record<string, unknown> = { status };
   if (referenceId !== undefined) data.referenceId = referenceId;
-  if (status === "APPROVED" && !("approvedAt" in data)) {
-    data.approvedAt = new Date();
-  }
-  if (status === "SENT") {
-    data.sentAt = new Date();
-  }
-  if (status === "CONFIRMED") {
-    data.confirmedAt = new Date();
+  if (status === "APPROVED") data.approvedAt = new Date();
+  if (status === "SENT") data.sentAt = new Date();
+  if (status === "CONFIRMED") data.confirmedAt = new Date();
+
+  // Codex F2 (two-lane double-pay race): the isConnectManagedPayout check above
+  // is a READ, then this is an unconditional write — a classic check-then-act. In
+  // the window between the close-commit (which sentinel-stamps Payment.provider =
+  // STRIPE_CONNECT) and the prep-commit (which creates the PayoutTransfer) there
+  // is NO transfer yet, so the guard passes; a brand could pay out-of-band and
+  // mark this Payment SENT here, and prep would then ALSO pay it via Connect. A
+  // crash between close and prep stretches that window to hours.
+  //
+  // Close it ATOMICALLY: a paid-state transition (APPROVED/SENT/CONFIRMED) is a
+  // guarded updateMany that refuses a Connect-sentinel row in the SAME statement,
+  // mirroring the PayPal/Wise `provider IN (null, PAYPAL/WISE)` claim. count === 0
+  // ⇒ the row is Connect-claimed (or gone) → 409, never a silent double-pay. The
+  // isConnectManagedPayout guard above is kept as defense-in-depth (it 409s the
+  // already-has-transfer case earlier). PENDING/FAILED recovery stays
+  // unconditional — those are not payable states and carry no double-pay risk.
+  const isPaidStateTransition =
+    status === "APPROVED" || status === "SENT" || status === "CONFIRMED";
+  if (isPaidStateTransition) {
+    const claimed = await prisma.payment.updateMany({
+      where: {
+        id,
+        // Everything EXCEPT the Connect sentinel — explicit null branch because a
+        // Prisma `not` on a nullable column must not silently exclude null rows.
+        OR: [
+          { provider: null },
+          { provider: { not: CONNECT_PAYMENT_PROVIDER } },
+        ],
+      },
+      data,
+    });
+    if (claimed.count === 0) {
+      return NextResponse.json(
+        {
+          error:
+            "This pay cycle is paid out via Stripe Connect — manual status changes are disabled for it.",
+        },
+        { status: 409 },
+      );
+    }
+  } else {
+    await prisma.payment.update({ where: { id }, data });
   }
 
-  const updated = await prisma.payment.update({
+  const updated = await prisma.payment.findUniqueOrThrow({
     where: { id },
-    data,
     include: {
       creator: { select: { id: true, name: true, email: true } },
       campaign: { select: { id: true, name: true } },

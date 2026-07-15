@@ -10,7 +10,13 @@ const mockRequireSession = vi.hoisted(() => vi.fn());
 const mockBlockIfCommunityOrg = vi.hoisted(() => vi.fn());
 const mockPrisma = vi.hoisted(() => ({
   user: { findUnique: vi.fn() },
-  payment: { findUnique: vi.fn(), update: vi.fn() },
+  payment: {
+    findUnique: vi.fn(),
+    update: vi.fn(),
+    // F2: paid-state transitions now claim atomically (updateMany) then re-read.
+    updateMany: vi.fn(),
+    findUniqueOrThrow: vi.fn(),
+  },
   payoutTransfer: { findUnique: vi.fn() },
 }));
 
@@ -55,12 +61,52 @@ describe("PATCH /api/brand/payments/[id] — Connect guard", () => {
     });
     mockPrisma.payoutTransfer.findUnique.mockResolvedValue(null);
     mockPrisma.payment.update.mockResolvedValue(updatedRow("SENT"));
+    mockPrisma.payment.updateMany.mockResolvedValue({ count: 1 });
+    mockPrisma.payment.findUniqueOrThrow.mockResolvedValue(updatedRow("SENT"));
   });
 
   it("marks a non-Connect payment SENT (happy path)", async () => {
     const res = await PATCH(req({ status: "SENT" }), ctx("pay-1"));
     expect(res.status).toBe(200);
-    expect(mockPrisma.payment.update).toHaveBeenCalledTimes(1);
+    // F2: a paid-state transition is an atomic guarded claim, not a bare update.
+    expect(mockPrisma.payment.updateMany).toHaveBeenCalledTimes(1);
+    expect(mockPrisma.payment.update).not.toHaveBeenCalled();
+  });
+
+  it("F2: a paid-state PATCH claims ATOMICALLY, excluding the Connect sentinel; a 0-row claim → 409 (the close→prep race)", async () => {
+    // The double-pay race: close-commit sentinel-stamps Payment.provider =
+    // STRIPE_CONNECT, but prep has not created the PayoutTransfer yet — so the
+    // isConnectManagedPayout READ passes (no transfer). The atomic updateMany must
+    // still refuse the sentinel row in the SAME statement. Simulate that claim
+    // matching 0 rows and assert 409 + the exact provider-exclusion WHERE.
+    mockPrisma.payment.findUnique.mockResolvedValue({
+      brandId: "brand-1",
+      status: "PENDING",
+      payCycleId: "pc-1",
+      creatorId: "creator-1",
+    });
+    mockPrisma.payoutTransfer.findUnique.mockResolvedValue(null); // no transfer yet
+    mockPrisma.payment.updateMany.mockResolvedValue({ count: 0 }); // sentinel refused
+
+    const res = await PATCH(req({ status: "SENT" }), ctx("pay-1"));
+
+    expect(res.status).toBe(409);
+    const body = await res.json();
+    expect(body.error).toMatch(/Stripe Connect/i);
+    // The claim was atomic AND scoped to exclude the Connect sentinel provider.
+    expect(mockPrisma.payment.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({
+          id: "pay-1",
+          OR: [
+            { provider: null },
+            { provider: { not: "STRIPE_CONNECT" } },
+          ],
+        }),
+      }),
+    );
+    // Never fell through to a success re-read.
+    expect(mockPrisma.payment.findUniqueOrThrow).not.toHaveBeenCalled();
   });
 
   it("returns 409 and refuses a SENT flip when the creator's payout is Connect-managed", async () => {
@@ -112,6 +158,8 @@ describe("PATCH /api/brand/payments/[id] — org-root self-payment guard (task #
     mockPrisma.user.findUnique.mockResolvedValue({ role: "BRAND" });
     mockPrisma.payoutTransfer.findUnique.mockResolvedValue(null);
     mockPrisma.payment.update.mockResolvedValue(updatedRow("SENT"));
+    mockPrisma.payment.updateMany.mockResolvedValue({ count: 1 });
+    mockPrisma.payment.findUniqueOrThrow.mockResolvedValue(updatedRow("SENT"));
   });
 
   // Adversarial 1: a self-payment row (creatorId === brandId) must NEVER be
@@ -162,7 +210,7 @@ describe("PATCH /api/brand/payments/[id] — org-root self-payment guard (task #
     const res = await PATCH(req({ status: "SENT" }), ctx("pay-1"));
 
     expect(res.status).toBe(200);
-    expect(mockPrisma.payment.update).toHaveBeenCalledTimes(1);
+    expect(mockPrisma.payment.updateMany).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -179,6 +227,8 @@ describe("PATCH /api/brand/payments/[id] — null FK rows are not misclassified 
     mockPrisma.user.findUnique.mockResolvedValue({ role: "BRAND" });
     mockPrisma.payoutTransfer.findUnique.mockResolvedValue(null);
     mockPrisma.payment.update.mockResolvedValue(updatedRow("SENT"));
+    mockPrisma.payment.updateMany.mockResolvedValue({ count: 1 });
+    mockPrisma.payment.findUniqueOrThrow.mockResolvedValue(updatedRow("SENT"));
   });
 
   // A fully-detached audit row (BOTH FKs null) must NOT be read as
