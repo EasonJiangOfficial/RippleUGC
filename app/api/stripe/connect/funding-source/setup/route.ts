@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { STRIPE_CONNECT_ENABLED } from "@/lib/feature-flags";
+import { getStripeConnectEnabled } from "@/lib/site-settings";
 import { requireBrandSession } from "@/lib/brand-auth";
 import { createBrandFundingSetupIntent } from "@/lib/stripe/connect-funding";
 
@@ -8,7 +8,7 @@ function notFound() {
 }
 
 export async function POST() {
-  if (!STRIPE_CONNECT_ENABLED) return notFound();
+  if (!(await getStripeConnectEnabled())) return notFound();
 
   const { brandId, error } = await requireBrandSession();
   if (error) return error;

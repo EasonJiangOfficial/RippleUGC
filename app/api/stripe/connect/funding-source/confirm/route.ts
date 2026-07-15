@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
-import { STRIPE_CONNECT_ENABLED } from "@/lib/feature-flags";
+import { getStripeConnectEnabled } from "@/lib/site-settings";
 import { requireBrandSession } from "@/lib/brand-auth";
 import { confirmBrandFundingSetupIntent } from "@/lib/stripe/connect-funding";
 
@@ -21,7 +21,7 @@ function requestIp(req: NextRequest): string | null {
 }
 
 export async function POST(req: NextRequest) {
-  if (!STRIPE_CONNECT_ENABLED) return notFound();
+  if (!(await getStripeConnectEnabled())) return notFound();
 
   const { brandId, error } = await requireBrandSession();
   if (error) return error;

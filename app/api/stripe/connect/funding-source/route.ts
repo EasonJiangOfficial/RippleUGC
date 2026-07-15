@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { STRIPE_CONNECT_ENABLED } from "@/lib/feature-flags";
+import { getStripeConnectEnabled } from "@/lib/site-settings";
 import { requireBrandSession } from "@/lib/brand-auth";
 import {
   getBrandFundingSourceStatus,
@@ -11,7 +11,7 @@ function notFound() {
 }
 
 export async function GET() {
-  if (!STRIPE_CONNECT_ENABLED) return notFound();
+  if (!(await getStripeConnectEnabled())) return notFound();
 
   const { brandId, error } = await requireBrandSession();
   if (error) return error;
@@ -22,7 +22,7 @@ export async function GET() {
 
 /** Detach the connected bank (no more ACH debits) and clear the stored source. */
 export async function DELETE() {
-  if (!STRIPE_CONNECT_ENABLED) return notFound();
+  if (!(await getStripeConnectEnabled())) return notFound();
 
   const { brandId, error } = await requireBrandSession();
   if (error) return error;

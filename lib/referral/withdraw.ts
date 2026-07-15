@@ -5,7 +5,7 @@ import { randomUUID } from "node:crypto";
 import type Stripe from "stripe";
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
-import { STRIPE_CONNECT_ENABLED } from "@/lib/stripe/connect";
+import { getStripeConnectEnabled } from "@/lib/site-settings";
 import { createTransfer } from "@/lib/stripe/connect";
 import { computeAvailableBalance } from "@/lib/referral/balance";
 import {
@@ -98,7 +98,7 @@ export async function getReferralBalanceSummary(
     ]);
 
   const connectReady =
-    STRIPE_CONNECT_ENABLED &&
+    (await getStripeConnectEnabled()) &&
     account?.status === "READY" &&
     account.payoutsEnabled === true &&
     account.transfersActive === true;
@@ -124,7 +124,7 @@ export async function requestReferralWithdrawal(userId: string): Promise<{
       "PROGRAM_INACTIVE",
     );
   }
-  if (!STRIPE_CONNECT_ENABLED) {
+  if (!(await getStripeConnectEnabled())) {
     throw new ReferralWithdrawalError(
       "Stripe Connect is disabled",
       "CONNECT_DISABLED",

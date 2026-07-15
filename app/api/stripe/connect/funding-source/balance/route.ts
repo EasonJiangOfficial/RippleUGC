@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
-import { STRIPE_CONNECT_ENABLED, STRIPE_FC_BALANCES_ENABLED } from "@/lib/feature-flags";
+import { STRIPE_FC_BALANCES_ENABLED } from "@/lib/feature-flags";
+import { getStripeConnectEnabled } from "@/lib/site-settings";
 import { requireBrandSession } from "@/lib/brand-auth";
 import { refreshBrandBankBalance } from "@/lib/stripe/connect-funding";
 
@@ -16,7 +17,8 @@ function notFound() {
  * close-cycle modal / a Refresh button), not on every render.
  */
 export async function POST() {
-  if (!STRIPE_CONNECT_ENABLED || !STRIPE_FC_BALANCES_ENABLED) return notFound();
+  if (!(await getStripeConnectEnabled()) || !STRIPE_FC_BALANCES_ENABLED)
+    return notFound();
 
   const { brandId, error } = await requireBrandSession();
   if (error) return error;

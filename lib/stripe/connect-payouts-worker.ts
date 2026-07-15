@@ -1,6 +1,6 @@
 import type Stripe from "stripe";
 import { Prisma } from "@prisma/client";
-import { STRIPE_CONNECT_ENABLED } from "@/lib/feature-flags";
+import { getStripeConnectEnabled } from "@/lib/site-settings";
 import { prisma } from "@/lib/prisma";
 import { getStripe } from "@/lib/stripe";
 import { recordAlert } from "@/lib/alerts/record";
@@ -18,7 +18,7 @@ export const MIN_PAYOUT_AMOUNT_CENTS = 2_000;
 // the legacy Payment row inside the funding-prep transaction so the legacy
 // PayPal/Wise/PATCH atomic claim (which requires provider IN (null, PAYPAL/WISE))
 // loses the race even before the isConnectManagedPayout guard sees the transfer.
-const CONNECT_PAYMENT_PROVIDER = "STRIPE_CONNECT";
+export const CONNECT_PAYMENT_PROVIDER = "STRIPE_CONNECT";
 const STRIPE_ACH_FEE_BPS = 80; // 0.8%
 const STRIPE_ACH_FEE_CAP_CENTS = 500;
 
@@ -41,8 +41,14 @@ export interface StripeConnectJobResult {
   skipped: number;
 }
 
-function enabled(): boolean {
-  return STRIPE_CONNECT_ENABLED;
+/**
+ * Money-movement kill-switch, read FRESH (bypasses the 30 s cache). The worker
+ * runs in its own process with its own cache, so a FRESH read is what makes an
+ * admin OFF-toggle halt the funding / transfer / tracking ticks within ONE tick
+ * instead of up to 30 s later.
+ */
+async function enabled(): Promise<boolean> {
+  return getStripeConnectEnabled({ fresh: true });
 }
 
 function decimalToCents(value: Prisma.Decimal | number | string): number {
@@ -108,8 +114,15 @@ function ineligibleReason(params: {
 
 export async function prepareStripeConnectPayoutsForCycle(
   payCycleId: string,
+  opts?: { skipEnabledCheck?: boolean },
 ): Promise<PrepareConnectPayoutsResult | null> {
-  if (!enabled()) return null;
+  // The cycle-close path (lib/pay-cycle-service.closePayCycle) captures the
+  // toggle ONCE and pre-stamps the Payment rows inside the close tx on that
+  // decision. It then calls this with `skipEnabledCheck` so a millisecond-window
+  // OFF-toggle between the pre-stamp and here can't early-return and strand the
+  // pre-stamped rows (they'd be sentinel-locked with no PayoutTransfer + no
+  // unlock). Every other caller re-gates FRESH.
+  if (!opts?.skipEnabledCheck && !(await enabled())) return null;
 
   try {
     const result = await prisma.$transaction(async (tx) => {
@@ -248,27 +261,56 @@ async function computeFundingPlan(
 }
 
 /**
- * TOCTOU lock (Codex): stamp the sentinel provider on the legacy Payment rows of
- * creators who ARE paid via Connect (eligible → a PENDING transfer), in the SAME
- * transaction that creates/keeps their PayoutTransfer rows. Only rows currently
- * provider=null + PENDING/APPROVED are touched, so an in-flight PayPal/Wise
- * payout (provider already set) is never clobbered, and Connect-INELIGIBLE
- * creators (no sentinel) stay payable via the legacy lane.
+ * TOCTOU lock (Codex) + close-window UNLOCK (#3).
+ *
+ * LOCK: stamp the sentinel provider on the legacy Payment rows of creators who
+ * ARE paid via Connect (eligible → a PENDING transfer), so the legacy PayPal/
+ * Wise/PATCH atomic claim (which requires provider IN (null, PAYPAL/WISE)) loses
+ * the race. Only rows currently provider=null + PENDING/APPROVED are locked, so
+ * an in-flight PayPal/Wise payout (provider already set) is never clobbered.
+ *
+ * UNLOCK: `closePayCycle` PESSIMISTICALLY pre-stamps the sentinel on EVERY
+ * Connect-cycle Payment row inside the close tx (to slam the double-pay window
+ * shut from the very first instant), before we know who is Connect-eligible.
+ * This step clears the sentinel back to null for every creator who is NOT
+ * Connect-eligible this run (no READY account / below minimum → an INELIGIBLE
+ * PayoutTransfer that is never sent), so they fall back to the legacy lane.
+ *
+ * SAFETY: this only runs on the create path and the PENDING-safe reconcile
+ * branch — never once a transfer could have advanced (the past-PENDING reconcile
+ * branch alerts + holds instead), so unlocking can never re-open the legacy lane
+ * for a creator whose Connect transfer is already in flight.
  */
 async function lockEligiblePaymentRows(
   tx: PrismaTx,
   payCycleId: string,
   eligibleCreatorIds: string[],
 ): Promise<void> {
-  if (eligibleCreatorIds.length === 0) return;
+  if (eligibleCreatorIds.length > 0) {
+    await tx.payment.updateMany({
+      where: {
+        payCycleId,
+        creatorId: { in: eligibleCreatorIds },
+        status: { in: ["PENDING", "APPROVED"] },
+        provider: null,
+      },
+      data: { provider: CONNECT_PAYMENT_PROVIDER },
+    });
+  }
+
+  // Clear the pre-stamped sentinel for every NOT-eligible creator so the legacy
+  // lane can pay them. When there are zero eligible creators, unlock all
+  // sentinel-stamped rows for the cycle.
   await tx.payment.updateMany({
     where: {
       payCycleId,
-      creatorId: { in: eligibleCreatorIds },
       status: { in: ["PENDING", "APPROVED"] },
-      provider: null,
+      provider: CONNECT_PAYMENT_PROVIDER,
+      ...(eligibleCreatorIds.length > 0
+        ? { creatorId: { notIn: eligibleCreatorIds } }
+        : {}),
     },
-    data: { provider: CONNECT_PAYMENT_PROVIDER },
+    data: { provider: null },
   });
 }
 
@@ -608,7 +650,7 @@ async function reconcileExistingFundingOnReclose(
 export async function enqueueStripeConnectFundingJob(
   payCycleId: string,
 ): Promise<void> {
-  if (!enabled()) return;
+  if (!(await enabled())) return;
   const { stripeConnectPayoutQueue } = await import("@/lib/queue");
   await stripeConnectPayoutQueue.add(
     "fund-pay-cycle",
@@ -621,7 +663,7 @@ export async function runStripeConnectFundJob(params: {
   payCycleId?: string;
   payCycleFundingId?: string;
 } = {}): Promise<StripeConnectJobResult> {
-  if (!enabled()) return { scanned: 0, updated: 0, skipped: 0 };
+  if (!(await enabled())) return { scanned: 0, updated: 0, skipped: 0 };
 
   const funding = await prisma.payCycleFunding.findFirst({
     where: {
@@ -782,7 +824,7 @@ async function paymentIntentWhere(paymentIntent: Stripe.PaymentIntent) {
 export async function handleFundingPaymentIntentSucceeded(
   paymentIntent: Stripe.PaymentIntent,
 ): Promise<{ count: number }> {
-  if (!enabled()) return { count: 0 };
+  if (!(await enabled())) return { count: 0 };
   return prisma.payCycleFunding.updateMany({
     where: {
       ...(await paymentIntentWhere(paymentIntent)),
@@ -798,7 +840,7 @@ export async function handleFundingPaymentIntentSucceeded(
 export async function handleFundingPaymentIntentFailed(
   paymentIntent: Stripe.PaymentIntent,
 ): Promise<{ count: number }> {
-  if (!enabled()) return { count: 0 };
+  if (!(await enabled())) return { count: 0 };
   // H1: gate on the pre-debit states ONLY (mirror the succeeded handler). A
   // late/duplicate payment_intent.payment_failed redelivery must NOT flip a
   // funding that has already advanced (FUNDS_AVAILABLE / DISPUTED / PAYMENT_-
@@ -825,7 +867,7 @@ export async function handleFundingPaymentIntentFailed(
 export async function handleFundingChargeDisputeCreated(
   dispute: Stripe.Dispute,
 ): Promise<{ count: number }> {
-  if (!enabled()) return { count: 0 };
+  if (!(await enabled())) return { count: 0 };
   const chargeId =
     typeof dispute.charge === "string" ? dispute.charge : dispute.charge?.id;
   if (!chargeId) return { count: 0 };
@@ -941,7 +983,7 @@ async function findFundingPaymentIntentByPayCycle(
 export async function runStripeConnectFundingReconciliation(params: {
   limit?: number;
 } = {}): Promise<StripeConnectJobResult> {
-  if (!enabled()) return { scanned: 0, updated: 0, skipped: 0 };
+  if (!(await enabled())) return { scanned: 0, updated: 0, skipped: 0 };
   // M2: first recover orphaned PAYMENT_PROCESSING rows (PI id never written
   // due to a crash) by backfilling their PaymentIntent id, so they re-enter
   // the normal reconciler loop below instead of being stuck forever.
@@ -1143,7 +1185,7 @@ async function recoverStalledTransfers(limit: number): Promise<number> {
 export async function runStripeConnectTransferJob(params: {
   limit?: number;
 } = {}): Promise<StripeConnectJobResult> {
-  if (!enabled()) return { scanned: 0, updated: 0, skipped: 0 };
+  if (!(await enabled())) return { scanned: 0, updated: 0, skipped: 0 };
   // #6: first recover any crash-stalled PROCESSING rows so they don't hang
   // forever waiting on the transfer.created webhook.
   const recovered = await recoverStalledTransfers(params.limit ?? 100);
@@ -1155,6 +1197,7 @@ export async function runStripeConnectTransferJob(params: {
     select: {
       id: true,
       payCycleId: true,
+      payCycleFundingId: true,
       userId: true,
       amountCents: true,
       idempotencyKey: true,
@@ -1194,6 +1237,26 @@ export async function runStripeConnectTransferJob(params: {
         },
       });
       updated += ineligible.count;
+      // #1 HARDENING: the brand's money for this creator was already collected
+      // (the funding is FUNDS_AVAILABLE) but the transfer won't move because the
+      // creator's account is no longer READY. Silently flipping to INELIGIBLE
+      // strands the funds — alert so an operator reconciles (manual payout).
+      if (ineligible.count > 0) {
+        await recordAlert({
+          severity: "ERROR",
+          source: ALERT_SOURCES.STRIPE_CONNECT_PAYOUTS,
+          code: ALERT_CODES.STRIPE_PAYOUT_ACCOUNT_INELIGIBLE,
+          message: `Funded creator ${row.userId} in pay cycle ${row.payCycleId} was flipped PENDING→INELIGIBLE: their Stripe Connect payout account is not READY at transfer time. The brand's funds were collected but will NOT move via Connect — reconcile by hand (manual payout).`,
+          entityType: "payoutTransfer",
+          entityId: row.id,
+          context: {
+            payCycleId: row.payCycleId,
+            fundingId: row.payCycleFundingId,
+            creatorId: row.userId,
+            amountCents: row.amountCents,
+          },
+        });
+      }
       continue;
     }
 
@@ -1206,6 +1269,25 @@ export async function runStripeConnectTransferJob(params: {
         },
       });
       updated += ineligible.count;
+      // #1 HARDENING: sibling money-strand — a funded creator whose transfer
+      // computed to zero (or less) after ACH fees is flipped to INELIGIBLE and
+      // never sent. Alert so the stranded funds are reconciled.
+      if (ineligible.count > 0) {
+        await recordAlert({
+          severity: "ERROR",
+          source: ALERT_SOURCES.STRIPE_CONNECT_PAYOUTS,
+          code: ALERT_CODES.STRIPE_PAYOUT_ZERO_AMOUNT,
+          message: `Funded creator ${row.userId} in pay cycle ${row.payCycleId} was flipped PENDING→INELIGIBLE: transfer amount is zero after fees. The brand's funds were collected but will NOT move via Connect — reconcile by hand.`,
+          entityType: "payoutTransfer",
+          entityId: row.id,
+          context: {
+            payCycleId: row.payCycleId,
+            fundingId: row.payCycleFundingId,
+            creatorId: row.userId,
+            amountCents: row.amountCents,
+          },
+        });
+      }
       continue;
     }
 
@@ -1268,7 +1350,7 @@ export async function handlePayoutTransferEvent(
   transfer: Stripe.Transfer,
   eventType: "transfer.created" | "transfer.reversed" | "transfer.updated",
 ): Promise<{ count: number }> {
-  if (!enabled()) return { count: 0 };
+  if (!(await enabled())) return { count: 0 };
   const metadataTransferId = transfer.metadata?.payoutTransferId;
   const payCycleId = transfer.metadata?.payCycleId;
   const userId = transfer.metadata?.userId;
@@ -1323,7 +1405,7 @@ export async function handleConnectedAccountPayoutEvent(
 export async function runStripeConnectPayoutTracking(params: {
   limit?: number;
 } = {}): Promise<StripeConnectJobResult> {
-  if (!enabled()) return { scanned: 0, updated: 0, skipped: 0 };
+  if (!(await enabled())) return { scanned: 0, updated: 0, skipped: 0 };
   const rows = await prisma.payoutTransfer.findMany({
     where: {
       transferStatus: "TRANSFERRED",
@@ -1345,7 +1427,7 @@ export async function runStripeConnectMoneyMovementReconciliation(): Promise<{
   transfers: StripeConnectJobResult;
   payouts: StripeConnectJobResult;
 }> {
-  if (!enabled()) {
+  if (!(await enabled())) {
     return {
       funding: { scanned: 0, updated: 0, skipped: 0 },
       transfers: { scanned: 0, updated: 0, skipped: 0 },

@@ -2,10 +2,10 @@
  * Stripe Connect client for creator payouts (pay-cycle payouts).
  *
  * Scope of THIS module (Phase 1 — see docs/plans/stripe-connect-payouts.md):
- * the typed Stripe Connect primitives + pure helpers, gated behind
- * STRIPE_CONNECT_ENABLED. No money moves until the flag is on AND the platform
- * is live in the Stripe dashboard. The flag defaults OFF so this ships with
- * zero runtime impact.
+ * the typed Stripe Connect primitives + pure helpers, gated behind the
+ * DB-backed admin toggle `SiteSettings.stripeConnectEnabled` (read FRESH here).
+ * No money moves while the toggle is OFF; it defaults ON now that the platform
+ * Connect profile is live in the Stripe dashboard.
  *
  * Money-flow model (marketplace): brand bank --(ACH debit)--> platform balance
  * --(transfers.create)--> creator Express account --(payout)--> creator bank.
@@ -14,15 +14,7 @@
  */
 import type Stripe from "stripe";
 import { getStripe } from "@/lib/stripe";
-import { STRIPE_CONNECT_ENABLED as STRIPE_CONNECT_FLAG } from "@/lib/feature-flags";
-
-/**
- * Master kill-switch. Every Connect surface (onboarding endpoints, webhook
- * handling, closePayCycle transfer execution) checks this. Off in prod until
- * the platform's Connect profile is activated and the flow is verified in
- * Stripe test mode.
- */
-export const STRIPE_CONNECT_ENABLED = STRIPE_CONNECT_FLAG;
+import { getStripeConnectEnabled } from "@/lib/site-settings";
 
 /** Derived onboarding status of a creator's Express account. */
 export type ConnectOnboardingStatus =
@@ -119,11 +111,19 @@ export function cycleTransferGroup(payCycleId: string): string {
   return `paycycle_${payCycleId}`;
 }
 
-// ─── Stripe calls (live only when STRIPE_CONNECT_ENABLED) ────────────────────
+// ─── Stripe calls (live only when the admin toggle is ON) ────────────────────
 
-function assertEnabled(): void {
-  if (!STRIPE_CONNECT_ENABLED) {
-    throw new Error("Stripe Connect is disabled (STRIPE_CONNECT_ENABLED).");
+/**
+ * Money-path guard. Reads the DB-backed toggle FRESH (bypassing the 30 s cache)
+ * so that flipping Stripe Connect OFF in admin halts every Stripe call — a
+ * transfer, an Express-account create, an account link — within one operation,
+ * not up to 30 s later.
+ */
+async function assertEnabled(): Promise<void> {
+  if (!(await getStripeConnectEnabled({ fresh: true }))) {
+    throw new Error(
+      "Stripe Connect is disabled (SiteSettings.stripeConnectEnabled).",
+    );
   }
 }
 
@@ -137,7 +137,7 @@ export async function createExpressAccount(params: {
   metadata?: Record<string, string>;
   idempotencyKey?: string;
 }): Promise<Stripe.Account> {
-  assertEnabled();
+  await assertEnabled();
   const accountParams: Stripe.AccountCreateParams = {
     type: "express",
     country: params.country ?? "US",
@@ -163,7 +163,7 @@ export async function createAccountLink(
   accountId: string,
   urls: { refreshUrl: string; returnUrl: string },
 ): Promise<Stripe.AccountLink> {
-  assertEnabled();
+  await assertEnabled();
   return getStripe().accountLinks.create({
     account: accountId,
     refresh_url: urls.refreshUrl,
@@ -176,7 +176,7 @@ export async function createAccountLink(
 export async function getAccountState(
   accountId: string,
 ): Promise<ConnectAccountState> {
-  assertEnabled();
+  await assertEnabled();
   const account = await getStripe().accounts.retrieve(accountId);
   return deriveConnectStatus(account as AccountStatusFields);
 }
@@ -193,7 +193,7 @@ export async function createTransfer(params: {
   transferGroup?: string;
   metadata?: Record<string, string>;
 }): Promise<Stripe.Transfer> {
-  assertEnabled();
+  await assertEnabled();
   if (!Number.isInteger(params.amountCents) || params.amountCents <= 0) {
     throw new Error(`Invalid transfer amount: ${params.amountCents}`);
   }

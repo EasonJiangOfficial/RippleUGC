@@ -11,6 +11,7 @@
 import "dotenv/config";
 import { Worker, Job } from "bullmq";
 import { prisma } from "@/lib/prisma";
+import { getStripeConnectEnabled } from "@/lib/site-settings";
 import { createSignedDownloadUrl, uploadBuffer, getPublicUrl, deleteStorageObject, ensureVideoStoragePathInBucket, storagePathHasFileExtension } from "@/lib/storage";
 import { buildDriveImportStoragePath } from "@/lib/drive/import-storage-path";
 import { publishForAccount, syncPostsForAccount } from "@/lib/providers";
@@ -2527,11 +2528,14 @@ if (roles.has("housekeeping")) cron.schedule("35 * * * *", () => {
 if (roles.has("housekeeping")) cron.schedule("20 * * * *", () => {
   void safeWithCronLock("stripe-connect-payouts", 20 * 60 * 1000, async () => {
     const start = Date.now();
-    if (process.env.STRIPE_CONNECT_ENABLED !== "true") {
+    // FRESH read (bypass the 30 s cache): the worker is a separate process, so a
+    // fresh read is what halts the money ticks within ONE tick when an admin
+    // flips the toggle OFF — not up to 30 s later.
+    if (!(await getStripeConnectEnabled({ fresh: true }))) {
       await heartbeat(
         "stripe-connect-payouts",
         "ok",
-        "Skipped — STRIPE_CONNECT_ENABLED is off",
+        "Skipped — Stripe Connect payouts disabled (admin setting)",
         Date.now() - start,
       );
       return;

@@ -1,6 +1,6 @@
 import { Prisma } from "@prisma/client";
 import { NextRequest, NextResponse } from "next/server";
-import { STRIPE_CONNECT_ENABLED } from "@/lib/feature-flags";
+import { getStripeConnectEnabled } from "@/lib/site-settings";
 import { prisma } from "@/lib/prisma";
 import { requireSession } from "@/lib/session";
 import { isCreatorCapable } from "@/lib/creator/capability";
@@ -34,7 +34,7 @@ function onboardingUrls(req: NextRequest) {
 }
 
 export async function POST(req: NextRequest) {
-  if (!STRIPE_CONNECT_ENABLED) return notFound();
+  if (!(await getStripeConnectEnabled())) return notFound();
 
   const { userId, error } = await requireSession();
   if (error) return error;

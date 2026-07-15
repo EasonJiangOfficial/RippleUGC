@@ -161,6 +161,15 @@ export const ALERT_CODES = {
   STRIPE_PLAN_CHARGE_REVERSED: "STRIPE_PLAN_CHARGE_REVERSED",
   STRIPE_RECONCILIATION_DIVERGENCE: "STRIPE_RECONCILIATION_DIVERGENCE",
   STRIPE_RECONCILIATION_FETCH_FAILED: "STRIPE_RECONCILIATION_FETCH_FAILED",
+  // Connect payout money-strand: a funded creator was flipped PENDING→INELIGIBLE
+  // at transfer time because their payout account is no longer READY — the
+  // brand's money was collected but won't move via Connect. Entity-scoped per
+  // (cycle, creator) so it dedupes. Operator must reconcile (manual payout).
+  STRIPE_PAYOUT_ACCOUNT_INELIGIBLE: "STRIPE_PAYOUT_ACCOUNT_INELIGIBLE",
+  // Connect payout money-strand: a funded creator's transfer amount computed to
+  // zero (or less) after ACH fees, so it was flipped PENDING→INELIGIBLE and never
+  // sent. Same money-strand class as above, distinct failure mode.
+  STRIPE_PAYOUT_ZERO_AMOUNT: "STRIPE_PAYOUT_ZERO_AMOUNT",
   // Plan sync (lib/plan.ts syncPlanFromStripe)
   PLAN_SYNC_FAILED: "PLAN_SYNC_FAILED",
   // Stripe checkout

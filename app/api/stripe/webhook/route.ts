@@ -35,7 +35,7 @@ import { isPortfolioFreeForEmail } from "@/lib/portfolio/entitlement";
 import { enqueuePortfolioJob } from "@/lib/portfolio/queue";
 import { recordAlert } from "@/lib/alerts/record";
 import { ALERT_SOURCES, ALERT_CODES } from "@/lib/alerts/registry";
-import { STRIPE_CONNECT_ENABLED } from "@/lib/feature-flags";
+import { getStripeConnectEnabled } from "@/lib/site-settings";
 import {
   getStripeEventPolicy,
   isStripeConnectEventType,
@@ -1309,8 +1309,9 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    // Connect events are inert until the flag is on — ledger + ack, no dispatch.
-    if (!STRIPE_CONNECT_ENABLED) {
+    // Connect events are inert while the toggle is off — ledger + ack, no
+    // dispatch. Cached read is fine here (webhook dispatch is not a money seam).
+    if (!(await getStripeConnectEnabled())) {
       await markStripeEventLedgerProcessed(event.id).catch((e) => {
         console.error("[stripe/webhook] failed to mark disabled Connect event processed:", e);
       });

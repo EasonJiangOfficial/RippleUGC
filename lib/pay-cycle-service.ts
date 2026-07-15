@@ -20,8 +20,11 @@ import {
   type VideoEarningsCampaign,
   type VideoEarningsPostRow,
 } from "@/lib/video-earnings";
-import { STRIPE_CONNECT_ENABLED } from "@/lib/feature-flags";
-import { prepareStripeConnectPayoutsForCycle } from "@/lib/stripe/connect-payouts-worker";
+import { getStripeConnectEnabled } from "@/lib/site-settings";
+import {
+  prepareStripeConnectPayoutsForCycle,
+  CONNECT_PAYMENT_PROVIDER,
+} from "@/lib/stripe/connect-payouts-worker";
 import { acquirePayCycleBoundaryLock } from "@/lib/pay-cycle-boundary-lock";
 
 export const payCycleEarningsCampaignSelect = {
@@ -522,9 +525,17 @@ type ClosedPayCycle = Prisma.PayCycleGetPayload<{
   };
 }>;
 
-async function maybePrepareStripeConnectPayouts(payCycleId: string): Promise<void> {
-  if (!STRIPE_CONNECT_ENABLED) return;
-  await prepareStripeConnectPayoutsForCycle(payCycleId);
+async function maybePrepareStripeConnectPayouts(
+  payCycleId: string,
+  connectEnabled: boolean,
+): Promise<void> {
+  if (!connectEnabled) return;
+  // Pass `skipEnabledCheck` — the decision (and the in-tx pre-stamp that depends
+  // on it) was already made from the SAME captured `connectEnabled`, so prep must
+  // not re-read and possibly diverge, which could strand the pre-stamped rows.
+  await prepareStripeConnectPayoutsForCycle(payCycleId, {
+    skipEnabledCheck: true,
+  });
 }
 
 export async function closePayCycle(
@@ -538,6 +549,13 @@ export async function closePayCycle(
 
   if (!payCycle) throw new Error("Pay cycle not found");
   if (payCycle.status !== "OPEN") throw new Error("Pay cycle is not open");
+
+  // Capture the Connect toggle ONCE, FRESH (bypass the 30 s cache — this is a
+  // money-routing decision), and thread the SAME value through both the in-tx
+  // pre-stamp below and the post-commit prep. Reading it twice could straddle a
+  // toggle flip and either re-open the double-pay window or strand pre-stamped
+  // rows. Fresh so an admin OFF-toggle routes new cycles to legacy immediately.
+  const connectEnabled = await getStripeConnectEnabled({ fresh: true });
 
   const closed = await prisma.$transaction(
     async (tx) => {
@@ -644,6 +662,26 @@ export async function closePayCycle(
         });
       }
 
+      // #3 HARDENING (close-window double-pay): when this cycle will be
+      // Connect-managed, PESSIMISTICALLY stamp the Connect sentinel provider on
+      // EVERY still-legacy Payment row of the cycle INSIDE this close tx, before
+      // prep runs post-commit. This slams the double-pay window shut from the
+      // very first instant: the legacy PayPal/Wise/PATCH atomic claim requires
+      // provider IN (null, PAYPAL/WISE), so a sentinel-stamped row can't be
+      // claimed. Prep then UNLOCKS the ineligible creators' rows back to null
+      // (legacy-payable) — see lockEligiblePaymentRows. No Stripe API call is
+      // made here; this is a pure DB stamp.
+      if (connectEnabled) {
+        await tx.payment.updateMany({
+          where: {
+            payCycleId,
+            status: { in: ["PENDING", "APPROVED"] },
+            provider: null,
+          },
+          data: { provider: CONNECT_PAYMENT_PROVIDER },
+        });
+      }
+
       return tx.payCycle.update({
         where: { id: payCycleId },
         data: { status: "CLOSED", closedAt: new Date() },
@@ -658,9 +696,10 @@ export async function closePayCycle(
     { timeout: 30_000, maxWait: 5_000 },
   );
 
-  // Stripe Connect prep is DB-only + flag-gated (off in prod) and must run on a
-  // COMMITTED cycle — keep it AFTER the tx so it never holds the boundary lock.
-  await maybePrepareStripeConnectPayouts(payCycleId);
+  // Stripe Connect prep is DB-only + toggle-gated and must run on a COMMITTED
+  // cycle — keep it AFTER the tx so it never holds the boundary lock. Uses the
+  // SAME captured `connectEnabled` as the in-tx pre-stamp above.
+  await maybePrepareStripeConnectPayouts(payCycleId, connectEnabled);
 
   return closed;
 }
