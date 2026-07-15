@@ -383,21 +383,27 @@ async function handleTransferStateChange(
   // the one that actually moved the state.
   if (!result.statusChanged) return;
 
+  // A detached Payment (brand/creator deleted → FK SET NULL) is kept for audit
+  // but has no live party to notify — guard every notification on its id.
   if (result.kind === "CONFIRMED") {
-    await createNotification({
-      userId: payment.creatorId,
-      type: "PAYMENT_CONFIRMED",
-      title: "Payment received",
-      body: `Your payout of $${payment.amount.toFixed(2)} ${payment.currency} has been confirmed.`,
-      linkUrl: `/creator/payments`,
-    });
+    if (payment.creatorId) {
+      await createNotification({
+        userId: payment.creatorId,
+        type: "PAYMENT_CONFIRMED",
+        title: "Payment received",
+        body: `Your payout of $${payment.amount.toFixed(2)} ${payment.currency} has been confirmed.`,
+        linkUrl: `/creator/payments`,
+      });
+    }
   } else if (result.kind === "FAILED") {
-    await createNotification({
-      userId: payment.brandId,
-      type: "PAYMENT_FAILED",
-      title: "Payout failed",
-      body: `A Wise payout to your creator did not complete (${state}). Please review and retry.`,
-      linkUrl: `/brand/payments/${payment.id}`,
-    });
+    if (payment.brandId) {
+      await createNotification({
+        userId: payment.brandId,
+        type: "PAYMENT_FAILED",
+        title: "Payout failed",
+        body: `A Wise payout to your creator did not complete (${state}). Please review and retry.`,
+        linkUrl: `/brand/payments/${payment.id}`,
+      });
+    }
   }
 }

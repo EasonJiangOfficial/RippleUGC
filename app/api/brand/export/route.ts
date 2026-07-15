@@ -54,8 +54,10 @@ export async function GET(req: NextRequest) {
 
     const headers = ["Creator", "Email", "Videos", "Views", "Base Pay", "Bonus", "Total"];
     const rows = payCycle.entries.map((e) => [
-      e.creator.name ?? "Unknown",
-      e.creator.email ?? "",
+      // e.creator is null for a detached entry (creator deleted → creatorId SET
+      // NULL); the row still exports with its frozen money amounts for audit.
+      e.creator?.name ?? "Unknown",
+      e.creator?.email ?? "",
       e.videoCount,
       e.totalViews,
       e.basePay.toFixed(2),
