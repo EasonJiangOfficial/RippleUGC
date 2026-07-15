@@ -203,6 +203,75 @@ describe("GET /api/finances", () => {
     expect(body.earnings).toEqual([]);
   });
 
+  // ── Org-root display filter (task #75 D3) ──────────────────────────────────
+  // The org's ROOT program campaign (userId === brandId) is loaded by the
+  // `userId: userId!` query (an isCreatorEnabled brand owner owns it) but must
+  // NEVER surface on the creator finances lens — not in the filter dropdown, not
+  // as a fallback-rate seed, not projected. Every campaign here has no connected
+  // accounts so the route early-returns after the filter, isolating the D3 seam.
+
+  it("EXCLUDES the org-root campaign (userId===brandId) from the campaigns dropdown", async () => {
+    authedSession();
+    mocks.prisma.campaign.findMany.mockResolvedValue([
+      makeCampaign({ id: "camp-normal", name: "Normal", brandId: null, accountIds: [] }),
+      // org-root: brandId === the acting user's id.
+      makeCampaign({
+        id: "camp-root",
+        name: "Org Root",
+        brandId: SESSION_USER_ID,
+        accountIds: [],
+      }),
+      // replica joined in ANOTHER org (brandId ≠ userId) — a real creator campaign.
+      makeCampaign({
+        id: "camp-replica",
+        name: "Replica",
+        brandId: "brand-OTHER",
+        accountIds: [],
+      }),
+    ]);
+
+    const res = await GET(getRequest());
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    // Exact side effect: the org-root row is dropped; the two creator rows stay.
+    expect(body.campaigns).toEqual([
+      { id: "camp-normal", name: "Normal" },
+      { id: "camp-replica", name: "Replica" },
+    ]);
+    expect(body.campaigns.map((c: { id: string }) => c.id)).not.toContain(
+      "camp-root",
+    );
+  });
+
+  it("returns an EMPTY campaigns list when the only campaign is org-root", async () => {
+    authedSession();
+    mocks.prisma.campaign.findMany.mockResolvedValue([
+      makeCampaign({
+        id: "camp-root",
+        name: "Org Root",
+        brandId: SESSION_USER_ID,
+        accountIds: [],
+      }),
+    ]);
+
+    const res = await GET(getRequest());
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.campaigns).toEqual([]);
+  });
+
+  it("does NOT filter a normal creator campaign (happy path — no over-blocking)", async () => {
+    authedSession();
+    mocks.prisma.campaign.findMany.mockResolvedValue([
+      makeCampaign({ id: "camp-normal", name: "Normal", brandId: null, accountIds: [] }),
+    ]);
+
+    const res = await GET(getRequest());
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.campaigns).toEqual([{ id: "camp-normal", name: "Normal" }]);
+  });
+
   // ── Date validation ───────────────────────────────────────────────────────
 
   it("returns 400 when start date is invalid", async () => {

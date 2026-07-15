@@ -9,6 +9,7 @@ import { requireSession } from "@/lib/session";
 import { requireProUser } from "@/lib/plan";
 import { resolveActingUserId } from "@/lib/community";
 import { prisma } from "@/lib/prisma";
+import { isOrgRootBrandCampaign } from "@/lib/campaigns/creator-scope";
 import {
   verifyDriveFolders,
   checkReadyFolderDistinct,
@@ -230,6 +231,16 @@ export async function POST(
 
   const campaign = await verifyActiveCampaignOwnership(id, userId!);
   if (!campaign) {
+    return NextResponse.json({ error: "Campaign not found" }, { status: 404 });
+  }
+
+  // Dual-account F1 (task #75 D5): linking a Drive watch folder wires RECURRING
+  // auto-import into this campaign. It must never target a brand org's ROOT
+  // program campaign (userId === brandId) — every auto-imported post would mint
+  // a self-payment pay-cycle entry (creatorId === brandId). The ownership check
+  // above still matches that row for an isCreatorEnabled brand owner, so guard
+  // here and return the SAME neutral 404 (no enumeration oracle).
+  if (isOrgRootBrandCampaign(campaign)) {
     return NextResponse.json({ error: "Campaign not found" }, { status: 404 });
   }
 
@@ -463,6 +474,14 @@ export async function PATCH(
 
   const campaign = await verifyCampaignOwnership(id, userId!);
   if (!campaign) {
+    return NextResponse.json({ error: "Campaign not found" }, { status: 404 });
+  }
+
+  // Dual-account F1 (task #75 D5): a PATCH can flip a stub row active (see the
+  // BOUNDARY note below), so it is also an auto-import WRITE path — never let it
+  // configure/reactivate auto-import on an org-root program campaign. Same
+  // neutral 404 as the ownership miss (no enumeration oracle).
+  if (isOrgRootBrandCampaign(campaign)) {
     return NextResponse.json({ error: "Campaign not found" }, { status: 404 });
   }
 

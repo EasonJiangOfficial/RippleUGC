@@ -68,7 +68,8 @@ describe("getActiveCampaignCount", () => {
     db.campaign.count.mockResolvedValue(2);
     const n = await getActiveCampaignCount("u1", asDb(db));
     expect(n).toBe(2);
-    // Own campaigns only — joined replicas (masterCampaignId set) never count.
+    // Own campaigns only — joined replicas (masterCampaignId set) never count,
+    // and the org's ROOT program row (brandId === userId) is excluded too.
     expect(db.campaign.count).toHaveBeenCalledWith({
       where: {
         userId: "u1",
@@ -78,6 +79,7 @@ describe("getActiveCampaignCount", () => {
           OR: [
             { brand: { orgType: "COMMUNITY" } },
             { isMaster: true, isJoinable: true },
+            { brandId: "u1" },
           ],
         },
       },
@@ -383,6 +385,7 @@ describe("joined brand/community program replicas are cap-exempt", () => {
           OR: [
             { brand: { orgType: "COMMUNITY" } },
             { isMaster: true, isJoinable: true },
+            { brandId: "u1" },
           ],
         },
       },
@@ -647,5 +650,166 @@ describe("restoreCampaignsOnUpgrade — concurrency never over-restores", () => 
     const totalRestored = results.reduce((s, r) => s + r.restoredCount, 0);
     expect(totalRestored).toBe(8); // exactly the headroom
     expect(activeCount()).toBe(10); // the MAX cap, never above
+  });
+});
+
+/**
+ * Finding 1 (task #75 fix-round 1): the org's ROOT program campaign
+ * (userId === brandId) must be excluded from BOTH the active count and the
+ * downgrade archive set — exactly as it is already excluded from the reconcile
+ * chooser DISPLAY. If count/archive and display drift, a routine creator
+ * downgrade on an `isCreatorEnabled` brand owner would ALWAYS archive the org's
+ * live program (it can never be a keep-candidate → never in keepIds → always in
+ * `toArchive`), soft-archiving it with a DOWNGRADE stamp and pausing its
+ * drive-watch folders (which are NOT auto-reactivated on re-upgrade).
+ *
+ * The mock here INTERPRETS the real WHERE clause produced by
+ * `ownActiveCampaignWhere` against a seeded table (rather than returning a
+ * hand-filtered array), so deleting the org-root exclusion term from the source
+ * flips these tests RED — the mutation smoke the fix-round rail requires.
+ */
+describe("ownActiveCampaignWhere — org-root brand program excluded from count + archive (Finding 1)", () => {
+  interface Row {
+    id: string;
+    userId: string;
+    brandId: string | null;
+    masterCampaignId: string | null;
+    archivedAt: Date | null;
+    isMaster?: boolean;
+    isJoinable?: boolean;
+    brand?: { orgType: string } | null;
+  }
+
+  type OrTerm = {
+    brand?: { orgType?: string };
+    isMaster?: boolean;
+    isJoinable?: boolean;
+    brandId?: string;
+  };
+  interface OwnWhere {
+    userId: string;
+    archivedAt?: unknown;
+    masterCampaignId?: unknown;
+    NOT?: { OR?: OrTerm[] };
+  }
+
+  // Faithfully evaluate the ACTUAL where clause. Reads the NOT.OR terms
+  // generically so removing `{ brandId: userId }` from the source stops
+  // excluding the org-root row here → the assertions below go RED.
+  function matchesWhere(row: Row, where: OwnWhere): boolean {
+    if (row.userId !== where.userId) return false;
+    if (where.archivedAt === null && row.archivedAt !== null) return false;
+    if (where.masterCampaignId === null && row.masterCampaignId !== null) {
+      return false;
+    }
+    for (const term of where.NOT?.OR ?? []) {
+      if (term.brand?.orgType && row.brand?.orgType === term.brand.orgType) {
+        return false;
+      }
+      if (
+        term.isMaster !== undefined &&
+        row.isMaster === term.isMaster &&
+        row.isJoinable === term.isJoinable
+      ) {
+        return false;
+      }
+      if (term.brandId !== undefined && row.brandId === term.brandId) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  const BRAND_OWNER = "brand-1";
+  function seededTable(): Row[] {
+    // An isCreatorEnabled brand owner: two personal creator campaigns
+    // (brandId null) + the org's ROOT program row (brandId === userId).
+    return [
+      { id: "personal-1", userId: BRAND_OWNER, brandId: null, masterCampaignId: null, archivedAt: null },
+      { id: "personal-2", userId: BRAND_OWNER, brandId: null, masterCampaignId: null, archivedAt: null },
+      { id: "org-root", userId: BRAND_OWNER, brandId: BRAND_OWNER, masterCampaignId: null, archivedAt: null },
+    ];
+  }
+
+  function makeWhereDb(table: Row[]) {
+    const store = table.map((r) => ({ ...r }));
+    const client = {
+      user: { findUnique: vi.fn().mockResolvedValue(FREE_USER) }, // cap 1
+      campaign: {
+        count: vi.fn(async (args: { where: OwnWhere }) =>
+          store.filter((r) => matchesWhere(r, args.where)).length,
+        ),
+        findMany: vi.fn(async (args: { where: OwnWhere; select?: unknown }) =>
+          store
+            .filter((r) => matchesWhere(r, args.where))
+            .map((r) => ({ id: r.id })),
+        ),
+        updateMany: vi.fn().mockResolvedValue({ count: 0 }),
+        findFirst: vi.fn(),
+      },
+      driveWatchFolder: {
+        updateMany: vi.fn().mockResolvedValue({ count: 0 }),
+      },
+      $transaction: vi.fn((fn: (tx: unknown) => Promise<unknown>) => fn(client)),
+    };
+    return client;
+  }
+
+  it("(a) getActiveCampaignCount does NOT count the org-root program row", async () => {
+    const db = makeWhereDb(seededTable());
+    const n = await getActiveCampaignCount(
+      BRAND_OWNER,
+      asDb(db as unknown as MockDb),
+    );
+    // 2 own creator campaigns; the org-root row (brandId === userId) is excluded.
+    expect(n).toBe(2);
+  });
+
+  it("(b) reconcileDowngrade does NOT archive or pause the org-root program on a forced downgrade", async () => {
+    const db = makeWhereDb(seededTable());
+    // 2 own active on FREE (cap 1) → over cap → reconcile is genuinely required.
+    db.campaign.updateMany.mockResolvedValue({ count: 1 });
+
+    const result = await reconcileDowngrade(
+      BRAND_OWNER,
+      ["personal-1"],
+      asDb(db as unknown as MockDb),
+    );
+    expect(result).toEqual({ ok: true, archivedCount: 1, keptCount: 1 });
+
+    // Only personal-2 is archived — the org-root program is NEVER in the set.
+    expect(db.campaign.updateMany).toHaveBeenCalledWith({
+      where: {
+        id: { in: ["personal-2"] },
+        userId: BRAND_OWNER,
+        archivedAt: null,
+      },
+      data: {
+        archivedAt: expect.any(Date),
+        archiveReason: ARCHIVE_REASON.DOWNGRADE,
+      },
+    });
+    const archivedIds = (
+      db.campaign.updateMany.mock.calls[0][0] as {
+        where: { id: { in: string[] } };
+      }
+    ).where.id.in;
+    expect(archivedIds).not.toContain("org-root");
+
+    // And the org-root's drive-watch folders are NOT paused.
+    expect(db.driveWatchFolder.updateMany).toHaveBeenCalledWith({
+      where: {
+        userId: BRAND_OWNER,
+        campaignId: { in: ["personal-2"] },
+        isActive: true,
+      },
+      data: { isActive: false },
+    });
+    const pausedIds = (
+      db.driveWatchFolder.updateMany.mock.calls[0][0] as {
+        where: { campaignId: { in: string[] } };
+      }
+    ).where.campaignId.in;
+    expect(pausedIds).not.toContain("org-root");
   });
 });
