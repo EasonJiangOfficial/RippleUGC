@@ -130,10 +130,17 @@ export async function PATCH(req: NextRequest) {
   const { earningId, ignorePayment, paymentOverride } = parsed.data;
   const updateData = buildUpdateData({ ignorePayment, paymentOverride });
 
-  // Whether this request touches the OVERRIDE amount (set OR clear). The
-  // brand-lock guard only fires for override changes; a pure ignorePayment
-  // (exclude) request is untouched by it.
+  // The brand-lock guard fires when the creator would ERASE the brand's payout
+  // decision on a brand-locked row. Two verbs do that:
+  //  - changing the override amount (set OR clear), and
+  //  - EXCLUDING the video (ignorePayment === true zeroes its payout — the same
+  //    "undo the brand's decision" via a different verb).
+  // UN-excluding (ignorePayment === false) is allowed: restoring a brand-decided
+  // payout does not contradict the brand, and blocking it could trap a video the
+  // creator excluded before the override ever existed.
   const changingOverride = paymentOverride !== undefined;
+  const excludingVideo = ignorePayment === true;
+  const touchesBrandDecision = changingOverride || excludingVideo;
 
   // Try as a UnifiedVideo first — change propagates to every linked post.
   const unified = await prisma.unifiedVideo.findUnique({
@@ -161,7 +168,7 @@ export async function PATCH(req: NextRequest) {
     // locks the group. Fail closed BEFORE writing (ownership already proven, so
     // a locked-own group is 403, not 404).
     if (
-      changingOverride &&
+      touchesBrandDecision &&
       unified.links.some((l) => isBrandLockedOverride(l.platformPost))
     ) {
       return NextResponse.json({ error: BRAND_LOCKED_MESSAGE }, { status: 403 });
@@ -192,7 +199,7 @@ export async function PATCH(req: NextRequest) {
     return NextResponse.json({ error: "Not found" }, { status: 404 });
   }
 
-  if (changingOverride && isBrandLockedOverride(post)) {
+  if (touchesBrandDecision && isBrandLockedOverride(post)) {
     return NextResponse.json({ error: BRAND_LOCKED_MESSAGE }, { status: 403 });
   }
 

@@ -431,10 +431,45 @@ describe("PATCH /api/finances/post-payment", () => {
     expect(mocks.prisma.platformPost.update).toHaveBeenCalled();
   });
 
-  it("does NOT block a pure ignorePayment (exclude) request on a brand-locked post", async () => {
+  // ── Exclude direction: excluding a brand-locked video also erases the
+  // brand's decision (zeroes its payout), so it is blocked too. UN-excluding is
+  // allowed — restoring a brand-decided payout doesn't contradict the brand.
+
+  it("403s a creator EXCLUDING (ignorePayment:true) a brand-locked video — DB untouched", async () => {
     authed();
     brandLockedStandalone();
-    // No paymentOverride in the body → not an override change → guard is silent.
+    const res = await PATCH(
+      patchRequest({ earningId: "pp-1", ignorePayment: true }),
+    );
+    expect(res.status).toBe(403);
+    expect((await res.json()).error).toMatch(/your brand set this payout amount/i);
+    // The override row + its ignore flag must be left exactly as the brand set.
+    expect(mocks.prisma.platformPost.update).not.toHaveBeenCalled();
+    expect(mocks.prisma.platformPost.updateMany).not.toHaveBeenCalled();
+  });
+
+  it("ALLOWS a creator to UN-exclude (ignorePayment:false) a brand-locked video", async () => {
+    authed();
+    brandLockedStandalone();
+    // Restoring the brand-decided payout is permitted; only excluding is blocked.
+    const res = await PATCH(
+      patchRequest({ earningId: "pp-1", ignorePayment: false }),
+    );
+    expect(res.status).toBe(200);
+    expect(mocks.prisma.platformPost.update).toHaveBeenCalledWith({
+      where: { id: "pp-1" },
+      data: { excludeFromEarnings: false },
+    });
+  });
+
+  it("ALLOWS a creator to exclude their OWN self-override video", async () => {
+    authed();
+    mocks.prisma.platformPost.findUnique.mockResolvedValue({
+      id: "pp-1",
+      manualEarningsOverride: 20,
+      overrideSource: "SELF",
+      connectedAccount: { userId: USER_ID },
+    });
     const res = await PATCH(
       patchRequest({ earningId: "pp-1", ignorePayment: true }),
     );
@@ -443,5 +478,51 @@ describe("PATCH /api/finances/post-payment", () => {
       where: { id: "pp-1" },
       data: { excludeFromEarnings: true },
     });
+  });
+
+  it("ALLOWS a creator to exclude a legacy null-source override video", async () => {
+    authed();
+    mocks.prisma.platformPost.findUnique.mockResolvedValue({
+      id: "pp-1",
+      manualEarningsOverride: 20,
+      overrideSource: null,
+      connectedAccount: { userId: USER_ID },
+    });
+    const res = await PATCH(
+      patchRequest({ earningId: "pp-1", ignorePayment: true }),
+    );
+    expect(res.status).toBe(200);
+    expect(mocks.prisma.platformPost.update).toHaveBeenCalled();
+  });
+
+  it("ALLOWS excluding a video with NO override at all", async () => {
+    authed();
+    // Default beforeEach mock: no override fields → not brand-locked.
+    const res = await PATCH(
+      patchRequest({ earningId: "pp-1", ignorePayment: true }),
+    );
+    expect(res.status).toBe(200);
+    expect(mocks.prisma.platformPost.update).toHaveBeenCalledWith({
+      where: { id: "pp-1" },
+      data: { excludeFromEarnings: true },
+    });
+  });
+
+  it("403s a creator EXCLUDING a brand-locked GROUP", async () => {
+    authed();
+    mocks.prisma.unifiedVideo.findUnique.mockResolvedValue({
+      userId: USER_ID,
+      links: [
+        {
+          platformPostId: "pp-a",
+          platformPost: { manualEarningsOverride: 42.5, overrideSource: "BRAND" },
+        },
+      ],
+    });
+    const res = await PATCH(
+      patchRequest({ earningId: "uv-1", ignorePayment: true }),
+    );
+    expect(res.status).toBe(403);
+    expect(mocks.prisma.platformPost.updateMany).not.toHaveBeenCalled();
   });
 });
