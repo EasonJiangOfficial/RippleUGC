@@ -34,6 +34,11 @@ import { Button } from "@/components/ui/Button";
 import { Badge, type BadgeProps } from "@/components/ui/Badge";
 import { Spinner } from "@/components/ui/Spinner";
 import { useToast } from "@/lib/toast-context";
+import {
+  DEFAULT_PAYOUT_COUNTRY,
+  SUPPORTED_PAYOUT_COUNTRIES,
+  SUPPORTED_PAYOUT_COUNTRY_OPTIONS,
+} from "@/lib/stripe/supported-countries";
 
 // ─── Types (mirror GET /api/creator/payout-account) ──────────────────────────
 
@@ -46,6 +51,9 @@ type PayoutAccountStatus =
 
 interface PayoutAccountResponse {
   status: PayoutAccountStatus;
+  /** null = no Stripe account yet (offer the country selector); else the stored,
+   * immutable account country (ISO alpha-2). */
+  country: string | null;
   payoutsEnabled: boolean;
   transfersActive: boolean;
   detailsSubmitted: boolean;
@@ -138,6 +146,10 @@ export function ConnectPayoutsCard() {
   const [available, setAvailable] = useState<boolean | null>(null);
   const [account, setAccount] = useState<PayoutAccountResponse | null>(null);
   const [isStarting, setIsStarting] = useState(false);
+  // The country chosen BEFORE the Express account is created. Only meaningful
+  // while no account exists (account.country === null); immutable afterwards.
+  const [selectedCountry, setSelectedCountry] =
+    useState<string>(DEFAULT_PAYOUT_COUNTRY);
 
   const fetchStatus = useCallback(async () => {
     try {
@@ -177,8 +189,18 @@ export function ConnectPayoutsCard() {
     if (isStarting) return;
     setIsStarting(true);
     try {
+      // Send the chosen country ONLY on first creation (no account row yet). Once
+      // an account exists its country is fixed, so we send no body and the server
+      // just reuses it — this avoids a spurious immutability 409 on re-entry.
+      const isFirstCreation = account?.country == null;
       const res = await fetch("/api/creator/payout-account/onboarding", {
         method: "POST",
+        ...(isFirstCreation
+          ? {
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ country: selectedCountry }),
+            }
+          : {}),
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok || typeof data.url !== "string") {
@@ -196,7 +218,7 @@ export function ConnectPayoutsCard() {
       toast.error(message);
       setIsStarting(false);
     }
-  }, [isStarting, toast]);
+  }, [isStarting, toast, account?.country, selectedCountry]);
 
   // Flag off / not a creator / error → render nothing (invisible surface).
   if (available === false) return null;
@@ -266,6 +288,51 @@ export function ConnectPayoutsCard() {
             ))}
           </ul>
         </div>
+      )}
+
+      {/* Country selector — shown ONLY before the Express account is created
+          (account.country === null). Payout country is immutable after setup. */}
+      {account.country === null && (
+        <div className="mt-5">
+          <label
+            htmlFor="payout-country"
+            className="text-sm text-themed-muted mb-1.5 block"
+          >
+            Country where you live (or where your business is registered)
+          </label>
+          <select
+            id="payout-country"
+            value={selectedCountry}
+            onChange={(e) => setSelectedCountry(e.target.value)}
+            disabled={isStarting}
+            className="glass-input w-full px-4 py-2.5 text-sm rounded-xl sm:max-w-xs"
+          >
+            {SUPPORTED_PAYOUT_COUNTRY_OPTIONS.map((o) => (
+              <option key={o.code} value={o.code}>
+                {o.name}
+              </option>
+            ))}
+          </select>
+          <p className="mt-1.5 text-xs text-themed-dim">
+            The country where you reside, or where your business is legally
+            established — not necessarily your bank&apos;s country. You&apos;re
+            paid in USD and Stripe converts to your local currency at payout.
+            Clicking Connect creates your account and this country{" "}
+            <span className="font-medium">can&apos;t be changed afterward</span>.
+          </p>
+        </div>
+      )}
+
+      {/* Locked country, once an account exists. */}
+      {account.country !== null && (
+        <p className="mt-3 text-xs text-themed-dim">
+          Payout country:{" "}
+          <span className="font-medium text-themed">
+            {SUPPORTED_PAYOUT_COUNTRIES[
+              account.country as keyof typeof SUPPORTED_PAYOUT_COUNTRIES
+            ] ?? account.country}
+          </span>
+        </p>
       )}
 
       {p.cta && (

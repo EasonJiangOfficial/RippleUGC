@@ -265,6 +265,12 @@ model User {
   creatorPayoutInfos     CreatorPayoutInfo[]      @relation("CreatorPayoutInfos")
   brandPayoutInfos       CreatorPayoutInfo[]      @relation("BrandPayoutInfos")
   connectedPayoutAccount ConnectedPayoutAccount?  @relation("ConnectedPayoutAccount")
+  // Cross-border payouts creation-intent: the payout country chosen BEFORE the
+  // Stripe Express account is created, persisted so a DB-write failure after a
+  // successful Stripe create can't be silently retried under a DIFFERENT country
+  // (the immutability guard reads this even when no ConnectedPayoutAccount row
+  // exists yet). Cleared/superseded once the account row carries the country.
+  payoutAccountCountryIntent String?
   brandFundingSource     BrandFundingSource?      @relation("BrandFundingSource")
   payCycleFundings       PayCycleFunding[]        @relation("BrandPayCycleFundings")
   payoutTransfers        PayoutTransfer[]         @relation("CreatorPayoutTransfers")

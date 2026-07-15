@@ -55,6 +55,7 @@ const h = vi.hoisted(() => ({
   txPaymentUpdateMany: vi.fn(),
   txPaymentDeleteMany: vi.fn(), // present ONLY so an accidental hard-delete is observable
   txPayCycleDeleteMany: vi.fn(),
+  txConnectedPayoutAccountFindUnique: vi.fn(),
 }));
 
 vi.mock("@/lib/prisma", () => ({
@@ -63,6 +64,11 @@ vi.mock("@/lib/prisma", () => ({
     payCycleFunding: { count: (...a: unknown[]) => h.payCycleFundingCount(...a) },
     $transaction: (...a: unknown[]) => h.transaction(...a),
   },
+}));
+
+const mockRecordAlert = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/alerts/record", () => ({
+  recordAlert: (...a: unknown[]) => mockRecordAlert(...a),
 }));
 
 const USER_ID = "user-1";
@@ -82,6 +88,10 @@ function txClient() {
       deleteMany: (...a: unknown[]) => h.txPaymentDeleteMany(...a),
     },
     payCycle: { deleteMany: (...a: unknown[]) => h.txPayCycleDeleteMany(...a) },
+    connectedPayoutAccount: {
+      findUnique: (...a: unknown[]) =>
+        h.txConnectedPayoutAccountFindUnique(...a),
+    },
   };
 }
 
@@ -112,6 +122,8 @@ beforeEach(() => {
   h.txPayCycleDeleteMany.mockResolvedValue({ count: 0 });
   h.txUserDelete.mockResolvedValue({ id: USER_ID });
   h.txPaymentDeleteMany.mockResolvedValue({ count: 0 });
+  h.txConnectedPayoutAccountFindUnique.mockResolvedValue(null);
+  mockRecordAlert.mockResolvedValue(undefined);
   h.transaction.mockImplementation(async (cb: (tx: unknown) => unknown) =>
     cb(txClient()),
   );
@@ -430,5 +442,67 @@ describe("assertUserDeletable", () => {
     expect(h.payCycleFundingCount).toHaveBeenCalledWith({
       where: { brandId: USER_ID, status: { in: EXPECTED_FUNDING_STATUSES } },
     });
+  });
+});
+
+// ─── F3: orphaned Stripe Connect account on delete ────────────────────────────
+describe("deleteUserPreservingFinancials — Stripe Connect orphan alert (F3)", () => {
+  it("alerts operators when the deleted user had a connected payout account (no silent orphan)", async () => {
+    h.txConnectedPayoutAccountFindUnique.mockResolvedValue({
+      stripeAccountId: "acct_ca_1",
+      country: "CA",
+    });
+
+    const result = await deleteUserPreservingFinancials(USER_ID);
+
+    // Deletion still succeeds — #830 must not be regressed.
+    expect(result).toEqual({
+      paymentsDetachedAsBrand: 0,
+      paymentsDetachedAsCreator: 0,
+      payCyclesDeleted: 0,
+    });
+    expect(h.txUserDelete).toHaveBeenCalledWith({ where: { id: USER_ID } });
+    // The account snapshot is read INSIDE the tx (before the cascade removes it).
+    expect(h.txConnectedPayoutAccountFindUnique).toHaveBeenCalledWith({
+      where: { userId: USER_ID },
+      select: { stripeAccountId: true, country: true },
+    });
+    // Exactly one alert, carrying the id + immutable country for the operator.
+    expect(mockRecordAlert).toHaveBeenCalledTimes(1);
+    expect(mockRecordAlert).toHaveBeenCalledWith(
+      expect.objectContaining({
+        code: "STRIPE_CONNECT_ACCOUNT_ORPHANED_ON_DELETE",
+        context: expect.objectContaining({
+          userId: USER_ID,
+          stripeAccountId: "acct_ca_1",
+          country: "CA",
+        }),
+      }),
+    );
+  });
+
+  it("fires NO alert when the deleted user had no connected payout account", async () => {
+    h.txConnectedPayoutAccountFindUnique.mockResolvedValue(null);
+
+    await deleteUserPreservingFinancials(USER_ID);
+
+    expect(mockRecordAlert).not.toHaveBeenCalled();
+  });
+
+  it("a failing alert does NOT fail an already-committed deletion (best-effort)", async () => {
+    h.txConnectedPayoutAccountFindUnique.mockResolvedValue({
+      stripeAccountId: "acct_ca_1",
+      country: "CA",
+    });
+    mockRecordAlert.mockRejectedValue(new Error("alert store down"));
+
+    const result = await deleteUserPreservingFinancials(USER_ID);
+
+    expect(result).toEqual({
+      paymentsDetachedAsBrand: 0,
+      paymentsDetachedAsCreator: 0,
+      payCyclesDeleted: 0,
+    });
+    expect(h.txUserDelete).toHaveBeenCalledWith({ where: { id: USER_ID } });
   });
 });

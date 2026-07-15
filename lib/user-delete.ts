@@ -55,6 +55,8 @@ import {
   type PayoutTransferStatus,
   type PayCycleFundingStatus,
 } from "@prisma/client";
+import { recordAlert } from "@/lib/alerts/record";
+import { ALERT_SOURCES, ALERT_CODES } from "@/lib/alerts/registry";
 
 /**
  * PayoutTransfer states that represent money IN MOTION to a creator. PENDING (a
@@ -181,8 +183,13 @@ export async function assertUserDeletable(userId: string): Promise<void> {
 export async function deleteUserPreservingFinancials(
   userId: string,
 ): Promise<DeleteUserResult> {
+  // Captured inside the tx (consistent snapshot) so we can alert AFTER the delete
+  // commits — see the F3 orphan-alert note below.
+  let orphanedPayoutAccount:
+    | { stripeAccountId: string; country: string }
+    | null = null;
   try {
-    return await prisma.$transaction(
+    const result = await prisma.$transaction(
       async (tx) => {
         // 0. AUTHORITATIVE in-flight guard — inside the transaction so the count
         //    and the destructive cascade below are near-atomic (see the
@@ -194,6 +201,16 @@ export async function deleteUserPreservingFinancials(
           select: { id: true, email: true, name: true, brandName: true },
         });
         if (!user) throw new UserNotFoundError(userId);
+
+        // F3 (cross-border payouts): the user.delete below cascades
+        // ConnectedPayoutAccount, but the Stripe Express account it points at is
+        // NOT torn down here (out of scope — and #830 must not block deletion).
+        // Capture its id + immutable country now so we can alert operators to
+        // deactivate the orphaned Stripe account once the delete commits.
+        orphanedPayoutAccount = await tx.connectedPayoutAccount.findUnique({
+          where: { userId },
+          select: { stripeAccountId: true, country: true },
+        });
 
         // 1. Snapshot identity onto the payments this user anchors, BEFORE the FK
         //    is SET NULL by the user delete below. A brand's display identity is
@@ -232,6 +249,32 @@ export async function deleteUserPreservingFinancials(
       // removes. Give the whole delete room, and allow queueing for a connection.
       { timeout: 60_000, maxWait: 10_000 },
     );
+
+    // F3: the delete committed. If the user had a Stripe Connect payout account,
+    // its DB mirror is now gone but the Stripe Express account still exists —
+    // alert operators to deactivate it. Best-effort (post-commit): an alert
+    // failure must NOT turn a successful, already-committed deletion into a 500.
+    if (orphanedPayoutAccount) {
+      const orphan: { stripeAccountId: string; country: string } =
+        orphanedPayoutAccount;
+      try {
+        await recordAlert({
+          severity: "WARN",
+          source: ALERT_SOURCES.STRIPE_CONNECT_PAYOUTS,
+          code: ALERT_CODES.STRIPE_CONNECT_ACCOUNT_ORPHANED_ON_DELETE,
+          message: `User ${userId} was deleted with a Stripe Connect payout account (${orphan.stripeAccountId}, country ${orphan.country}). Deactivate/deauthorize the orphaned Stripe Express account.`,
+          context: {
+            userId,
+            stripeAccountId: orphan.stripeAccountId,
+            country: orphan.country,
+          },
+        });
+      } catch {
+        // Swallow — deletion is already durable; the alert is an operator nicety.
+      }
+    }
+
+    return result;
   } catch (err) {
     // Concurrent double-delete: the row vanished between findUnique and delete.
     if (

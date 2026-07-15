@@ -161,6 +161,12 @@ export const ALERT_CODES = {
   STRIPE_PLAN_CHARGE_REVERSED: "STRIPE_PLAN_CHARGE_REVERSED",
   STRIPE_RECONCILIATION_DIVERGENCE: "STRIPE_RECONCILIATION_DIVERGENCE",
   STRIPE_RECONCILIATION_FETCH_FAILED: "STRIPE_RECONCILIATION_FETCH_FAILED",
+  // A user with a Stripe Connect payout account was deleted; the cascade removed
+  // our ConnectedPayoutAccount row but the Stripe Express account still exists
+  // (unmanaged). Operators must deactivate/deauthorize it in Stripe. Context
+  // carries { userId, stripeAccountId, country }. Deletion is NOT blocked (#830).
+  STRIPE_CONNECT_ACCOUNT_ORPHANED_ON_DELETE:
+    "STRIPE_CONNECT_ACCOUNT_ORPHANED_ON_DELETE",
   // Plan sync (lib/plan.ts syncPlanFromStripe)
   PLAN_SYNC_FAILED: "PLAN_SYNC_FAILED",
   // Stripe checkout
