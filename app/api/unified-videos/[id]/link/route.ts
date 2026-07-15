@@ -9,6 +9,10 @@ import {
   isMatchablePlatform,
   unsupportedMatchPlatformMessage,
 } from "@/lib/matching/platforms";
+import {
+  findBrandLockGroupConflict,
+  BRAND_LOCKED_OVERRIDE_MESSAGE,
+} from "@/lib/override-source";
 
 const schema = z.object({
   platformPostId: z.string().min(1),
@@ -19,6 +23,12 @@ class LinkConflict extends Error {}
 
 /** Thrown when the group vanished (dissolved) before the lock — a 404. */
 class GroupGone extends Error {}
+
+/**
+ * Thrown inside the link transaction to surface a 403 when the resulting group
+ * would erase a brand-set payout (money-safety, override attribution round 4).
+ */
+class BrandLockedGroupError extends Error {}
 
 export async function POST(
   req: NextRequest,
@@ -205,6 +215,34 @@ export async function POST(
       if (currentLinks.length >= 4) {
         throw new LinkConflict("A unified video can hold at most 4 posts");
       }
+      // MONEY-SAFETY (override attribution round 4): re-read the resulting
+      // group's pay flags UNDER the group lock and refuse to add a member if the
+      // group would then contain a brand-locked payout alongside a dirty sibling
+      // (irrelevant / excluded / self-override). Group pay is `.some()`, so
+      // otherwise the link — or the irrelevant-spread below — silently zeroes or
+      // shadows the amount the brand set. Members = the incoming post + every
+      // current member; the re-read (not the pre-transaction snapshot) closes the
+      // TOCTOU with a concurrent brand override/mark on a current member, which
+      // serializes on this same group lock.
+      const memberFlags = await tx.platformPost.findMany({
+        where: {
+          id: {
+            in: [
+              body.platformPostId,
+              ...currentLinks.map((l) => l.platformPostId),
+            ],
+          },
+        },
+        select: {
+          manualEarningsOverride: true,
+          overrideSource: true,
+          markedIrrelevantAt: true,
+          excludeFromEarnings: true,
+        },
+      });
+      if (findBrandLockGroupConflict(memberFlags)) {
+        throw new BrandLockedGroupError(BRAND_LOCKED_OVERRIDE_MESSAGE);
+      }
       // All invariants hold — clear any manual-unmatch exclusions between the
       // incoming post and the group's CURRENT members. Adding the post
       // manually is a deliberate decision that supersedes a prior unmatch —
@@ -262,6 +300,9 @@ export async function POST(
       return created;
     });
   } catch (err) {
+    if (err instanceof BrandLockedGroupError) {
+      return NextResponse.json({ error: err.message }, { status: 403 });
+    }
     if (err instanceof LinkConflict) {
       return NextResponse.json({ error: err.message }, { status: 409 });
     }

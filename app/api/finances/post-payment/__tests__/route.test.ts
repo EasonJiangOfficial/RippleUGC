@@ -15,18 +15,28 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { NextRequest } from "next/server";
 
-const mocks = vi.hoisted(() => ({
-  getServerSession: vi.fn(),
-  prisma: {
+const mocks = vi.hoisted(() => {
+  const prisma = {
     unifiedVideo: { findUnique: vi.fn() },
     unifiedVideoLink: { findMany: vi.fn() },
     platformPost: {
       findUnique: vi.fn(),
+      findMany: vi.fn(),
       update: vi.fn(),
       updateMany: vi.fn(),
     },
-  },
-}));
+    // The F4 in-tx guard wraps the write in a transaction and takes a
+    // FOR UPDATE row lock. The mock tx IS the prisma mock, so in-tx
+    // `tx.platformPost.update/updateMany` still hit the same spies the
+    // existing assertions check, and $queryRaw is a harmless no-op here.
+    $queryRaw: vi.fn(),
+    $transaction: vi.fn(),
+  };
+  prisma.$transaction.mockImplementation(async (fn: (tx: typeof prisma) => unknown) =>
+    fn(prisma),
+  );
+  return { getServerSession: vi.fn(), prisma };
+});
 
 vi.mock("next-auth", () => ({ getServerSession: mocks.getServerSession }));
 vi.mock("@/lib/auth", () => ({ authOptions: { providers: [] } }));
@@ -64,6 +74,14 @@ describe("PATCH /api/finances/post-payment", () => {
     mocks.prisma.platformPost.updateMany.mockResolvedValue({ count: 2 });
     // Ungrouped by default — the sibling-aware standalone guard finds no group.
     mocks.prisma.unifiedVideoLink.findMany.mockResolvedValue([]);
+    // F4 in-tx guard defaults: no row lock rows, no brand-locked member.
+    mocks.prisma.$queryRaw.mockResolvedValue([]);
+    mocks.prisma.platformPost.findMany.mockResolvedValue([]);
+    // clearAllMocks() wipes call history but NOT implementations; re-assert the
+    // tx passthrough defensively so the write always runs inside the mock tx.
+    mocks.prisma.$transaction.mockImplementation(
+      async (fn: (tx: typeof mocks.prisma) => unknown) => fn(mocks.prisma),
+    );
   });
 
   // ── Auth ──────────────────────────────────────────────────────────────────
@@ -638,5 +656,85 @@ describe("PATCH /api/finances/post-payment", () => {
     );
     expect(res.status).toBe(200);
     expect(mocks.prisma.unifiedVideoLink.findMany).not.toHaveBeenCalled();
+  });
+
+  // ── F4: in-transaction TOCTOU close ─────────────────────────────────────────
+  // The pre-read is beatable — a creator can straddle the brand's override write.
+  // The write now runs inside a transaction that RE-READS the source under a row
+  // lock; a brand override that lands AFTER the clean pre-read is caught here.
+
+  it("403s when a brand override lands between the pre-read and the write (standalone) — write blocked", async () => {
+    authed();
+    // First findUnique (ownership + pre-read guard) sees a CLEAN row; the SECOND
+    // (in-tx, under FOR UPDATE) sees the brand override that just committed.
+    mocks.prisma.platformPost.findUnique
+      .mockResolvedValueOnce({
+        id: "pp-1",
+        manualEarningsOverride: null,
+        overrideSource: null,
+        connectedAccount: { userId: USER_ID },
+      })
+      .mockResolvedValue({
+        manualEarningsOverride: 42.5,
+        overrideSource: "BRAND",
+      });
+    const res = await PATCH(
+      patchRequest({ earningId: "pp-1", paymentOverride: null }),
+    );
+    expect(res.status).toBe(403);
+    expect((await res.json()).error).toMatch(/your brand set this payout amount/i);
+    // The write inside the tx must never run.
+    expect(mocks.prisma.platformPost.update).not.toHaveBeenCalled();
+  });
+
+  it("403s when a brand override lands between the pre-read and the write (GROUP) — updateMany blocked", async () => {
+    authed();
+    // Pre-read sees a clean group; the in-tx re-read (platformPost.findMany under
+    // lock) sees a member that is now brand-locked.
+    mocks.prisma.unifiedVideo.findUnique.mockResolvedValue({
+      userId: USER_ID,
+      links: [
+        {
+          platformPostId: "pp-a",
+          platformPost: { manualEarningsOverride: null, overrideSource: null },
+        },
+        {
+          platformPostId: "pp-b",
+          platformPost: { manualEarningsOverride: null, overrideSource: null },
+        },
+      ],
+    });
+    mocks.prisma.platformPost.findMany.mockResolvedValue([
+      { manualEarningsOverride: null, overrideSource: null },
+      { manualEarningsOverride: 42.5, overrideSource: "BRAND" },
+    ]);
+    const res = await PATCH(
+      patchRequest({ earningId: "uv-1", paymentOverride: 12 }),
+    );
+    expect(res.status).toBe(403);
+    expect(mocks.prisma.platformPost.updateMany).not.toHaveBeenCalled();
+  });
+
+  it("un-exclude (ignorePayment:false) never triggers the in-tx brand-lock re-read (does not touch a brand decision)", async () => {
+    authed();
+    // A brand-locked row that the pre-read would 403 on for an EXCLUDE is fine to
+    // UN-exclude — touchesBrandDecision is false, so the in-tx guard is skipped
+    // and the write proceeds (restoring the brand-decided payout).
+    mocks.prisma.platformPost.findUnique.mockResolvedValue({
+      id: "pp-1",
+      manualEarningsOverride: 42.5,
+      overrideSource: "BRAND",
+      connectedAccount: { userId: USER_ID },
+    });
+    const res = await PATCH(
+      patchRequest({ earningId: "pp-1", ignorePayment: false }),
+    );
+    expect(res.status).toBe(200);
+    expect(mocks.prisma.platformPost.update).toHaveBeenCalledWith({
+      where: { id: "pp-1" },
+      data: { excludeFromEarnings: false },
+    });
+    // The FOR UPDATE re-read only runs when a brand decision is at stake.
+    expect(mocks.prisma.platformPost.findMany).not.toHaveBeenCalled();
   });
 });

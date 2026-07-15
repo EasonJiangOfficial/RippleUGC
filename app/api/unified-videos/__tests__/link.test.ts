@@ -34,6 +34,11 @@ interface PostRow {
   /** "Mark Irrelevant" stamp (brand lens) — drives group-wide propagation. */
   markedIrrelevantAt?: Date | null;
   markedIrrelevantBy?: string | null;
+  /** Manual payout override + its attribution — drives the brand-lock guard. */
+  manualEarningsOverride?: number | null;
+  overrideSource?: string | null;
+  /** Creator "exclude from earnings" flag — a dirty-sibling lever. */
+  excludeFromEarnings?: boolean;
 }
 
 const store = vi.hoisted(() => ({
@@ -169,6 +174,16 @@ vi.mock("@/lib/prisma", () => {
       // The irrelevant-flag propagation reads the earliest stamp among the
       // group + newcomer, then stamps the still-clean rows.
       platformPost: {
+        // Money-safety guard re-reads member pay flags UNDER the group lock.
+        findMany: async ({ where }: any) =>
+          store.posts
+            .filter((x) => where.id.in.includes(x.id))
+            .map((x) => ({
+              manualEarningsOverride: x.manualEarningsOverride ?? null,
+              overrideSource: x.overrideSource ?? null,
+              markedIrrelevantAt: x.markedIrrelevantAt ?? null,
+              excludeFromEarnings: x.excludeFromEarnings ?? false,
+            })),
         findFirst: async ({ where }: any) => {
           const flagged = store.posts
             .filter(
@@ -497,6 +512,143 @@ describe("POST /api/unified-videos/[id]/link — Mark Irrelevant propagation", (
     ];
     const res = await POST(makeReq({ platformPostId: "tt1" }), ctx("uv1"));
     expect(res.status).toBe(201);
+    expect(store.flagWrites).toHaveLength(0);
+  });
+});
+
+describe("POST /api/unified-videos/[id]/link — brand-lock money-safety guard", () => {
+  // Same `.some()` erase as the create route, via the LINK operation: adding a
+  // dirty post to a brand-locked group (or a brand-locked post to a dirty
+  // group) would zero/shadow the brand's payout through the spread. Refuse it.
+
+  it("EXPLOIT: adding a marked-irrelevant post to a brand-locked group → 403, no link, no flag write", async () => {
+    const at = new Date("2026-06-01T00:00:00Z");
+    store.uvs = [
+      {
+        id: "uv1",
+        userId: "user-1",
+        linkPlatforms: ["INSTAGRAM"],
+        linkPostIds: ["ig1"],
+      },
+    ];
+    store.posts = [
+      {
+        id: "ig1",
+        platform: "INSTAGRAM",
+        userId: "user-1",
+        linked: true,
+        manualEarningsOverride: 42.5,
+        overrideSource: "BRAND",
+      },
+      {
+        id: "tt1",
+        platform: "TIKTOK",
+        userId: "user-1",
+        linked: false,
+        markedIrrelevantAt: at,
+        markedIrrelevantBy: "user-1",
+      },
+    ];
+    const res = await POST(makeReq({ platformPostId: "tt1" }), ctx("uv1"));
+    expect(res.status).toBe(403);
+    const body = await res.json();
+    expect(body.error).toBe(
+      "Your brand set this payout amount — ask them to change it.",
+    );
+    expect(store.createdLinks).toHaveLength(0);
+    expect(store.flagWrites).toHaveLength(0);
+  });
+
+  it("blocks adding a brand-locked post to a group that holds a dirty (irrelevant) member → 403", async () => {
+    const at = new Date("2026-06-01T00:00:00Z");
+    store.uvs = [
+      {
+        id: "uv1",
+        userId: "user-1",
+        linkPlatforms: ["INSTAGRAM"],
+        linkPostIds: ["ig1"],
+      },
+    ];
+    store.posts = [
+      {
+        id: "ig1",
+        platform: "INSTAGRAM",
+        userId: "user-1",
+        linked: true,
+        markedIrrelevantAt: at,
+        markedIrrelevantBy: "user-1",
+      },
+      {
+        id: "tt1",
+        platform: "TIKTOK",
+        userId: "user-1",
+        linked: false,
+        manualEarningsOverride: 42.5,
+        overrideSource: "BRAND",
+      },
+    ];
+    const res = await POST(makeReq({ platformPostId: "tt1" }), ctx("uv1"));
+    expect(res.status).toBe(403);
+    expect(store.createdLinks).toHaveLength(0);
+  });
+
+  it("blocks adding a SELF-override post to a brand-locked group → 403", async () => {
+    store.uvs = [
+      {
+        id: "uv1",
+        userId: "user-1",
+        linkPlatforms: ["INSTAGRAM"],
+        linkPostIds: ["ig1"],
+      },
+    ];
+    store.posts = [
+      {
+        id: "ig1",
+        platform: "INSTAGRAM",
+        userId: "user-1",
+        linked: true,
+        manualEarningsOverride: 42.5,
+        overrideSource: "BRAND",
+      },
+      {
+        id: "tt1",
+        platform: "TIKTOK",
+        userId: "user-1",
+        linked: false,
+        manualEarningsOverride: 5,
+        overrideSource: "SELF",
+      },
+    ];
+    const res = await POST(makeReq({ platformPostId: "tt1" }), ctx("uv1"));
+    expect(res.status).toBe(403);
+    expect(store.createdLinks).toHaveLength(0);
+  });
+
+  it("ALLOWS adding a CLEAN repost to a brand-locked group → 201", async () => {
+    store.uvs = [
+      {
+        id: "uv1",
+        userId: "user-1",
+        linkPlatforms: ["INSTAGRAM"],
+        linkPostIds: ["ig1"],
+      },
+    ];
+    store.posts = [
+      {
+        id: "ig1",
+        platform: "INSTAGRAM",
+        userId: "user-1",
+        linked: true,
+        manualEarningsOverride: 42.5,
+        overrideSource: "BRAND",
+      },
+      { id: "tt1", platform: "TIKTOK", userId: "user-1", linked: false },
+    ];
+    const res = await POST(makeReq({ platformPostId: "tt1" }), ctx("uv1"));
+    expect(res.status).toBe(201);
+    expect(store.createdLinks).toEqual([
+      { unifiedVideoId: "uv1", platformPostId: "tt1" },
+    ]);
     expect(store.flagWrites).toHaveLength(0);
   });
 });

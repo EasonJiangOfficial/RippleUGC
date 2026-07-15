@@ -177,11 +177,38 @@ export async function PATCH(req: NextRequest) {
     if (postIds.length === 0) {
       return NextResponse.json({ success: true, updatedRows: 0 });
     }
-    const result = await prisma.platformPost.updateMany({
-      where: { id: { in: postIds } },
-      data: updateData,
+    // TOCTOU CLOSE (F4): the pre-read above is beatable — a creator spamming
+    // clear/exclude can straddle the brand's override write. Re-read the
+    // members' CURRENT source UNDER a row lock inside the SAME transaction as
+    // the write, so a brand override that commits after the pre-read is seen
+    // here and blocks the erase. Same 403 semantics; fail closed.
+    const outcome = await prisma.$transaction(async (tx) => {
+      if (touchesBrandDecision) {
+        await tx.$queryRaw`
+          SELECT "id" FROM "PlatformPost"
+          WHERE "id" = ANY(${[...postIds].sort()}) ORDER BY "id" FOR UPDATE
+        `;
+        const locked = await tx.platformPost.findMany({
+          where: { id: { in: postIds } },
+          select: { manualEarningsOverride: true, overrideSource: true },
+        });
+        if (locked.some((r) => isBrandLockedOverride(r))) {
+          return { brandLocked: true as const };
+        }
+      }
+      const result = await tx.platformPost.updateMany({
+        where: { id: { in: postIds } },
+        data: updateData,
+      });
+      return { brandLocked: false as const, count: result.count };
     });
-    return NextResponse.json({ success: true, updatedRows: result.count });
+    if (outcome.brandLocked) {
+      return NextResponse.json(
+        { error: BRAND_LOCKED_OVERRIDE_MESSAGE },
+        { status: 403 },
+      );
+    }
+    return NextResponse.json({ success: true, updatedRows: outcome.count });
   }
 
   // Otherwise treat as a standalone PlatformPost id. NOTE: a cross-platform
@@ -232,10 +259,56 @@ export async function PATCH(req: NextRequest) {
     }
   }
 
-  await prisma.platformPost.update({
-    where: { id: post.id },
-    data: updateData,
+  const standaloneGroupId = post.unifiedVideoLink?.unifiedVideoId ?? null;
+
+  // TOCTOU CLOSE (F4): re-check the brand lock UNDER a row lock in the SAME
+  // transaction as the write. The pre-read above is beatable by a creator who
+  // spams the endpoint to straddle the brand's override write; re-reading the
+  // group's CURRENT source under lock here blocks that race. The write stays
+  // single-row (this standalone post id), but the lock + re-check spans the
+  // whole group when the post is grouped — a sibling override zeroes the group.
+  const outcome = await prisma.$transaction(async (tx) => {
+    if (touchesBrandDecision) {
+      await tx.$queryRaw`
+        SELECT "id" FROM "PlatformPost" WHERE "id" = ${post.id} FOR UPDATE
+      `;
+      let lockRows: {
+        manualEarningsOverride: unknown;
+        overrideSource: string | null;
+      }[];
+      if (standaloneGroupId) {
+        const members = await tx.unifiedVideoLink.findMany({
+          where: { unifiedVideoId: standaloneGroupId },
+          select: {
+            platformPost: {
+              select: { manualEarningsOverride: true, overrideSource: true },
+            },
+          },
+        });
+        lockRows = members.map((m) => m.platformPost);
+      } else {
+        const self = await tx.platformPost.findUnique({
+          where: { id: post.id },
+          select: { manualEarningsOverride: true, overrideSource: true },
+        });
+        lockRows = self ? [self] : [];
+      }
+      if (lockRows.some((r) => isBrandLockedOverride(r))) {
+        return { brandLocked: true as const };
+      }
+    }
+    await tx.platformPost.update({
+      where: { id: post.id },
+      data: updateData,
+    });
+    return { brandLocked: false as const };
   });
+  if (outcome.brandLocked) {
+    return NextResponse.json(
+      { error: BRAND_LOCKED_OVERRIDE_MESSAGE },
+      { status: 403 },
+    );
+  }
 
   return NextResponse.json({ success: true, updatedRows: 1 });
 }

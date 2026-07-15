@@ -47,6 +47,13 @@ const schema = z.object({
   irrelevant: z.boolean(),
 });
 
+/**
+ * Thrown inside the mark-irrelevant transaction to surface a 403 when the
+ * UNDER-LOCK re-check finds a brand-locked override (money-safety, override
+ * attribution round 4 — closes the TOCTOU the pre-read guard alone can't).
+ */
+class BrandLockedError extends Error {}
+
 type Params = { params: Promise<{ id: string }> };
 
 export async function PATCH(req: NextRequest, { params }: Params) {
@@ -126,18 +133,44 @@ export async function PATCH(req: NextRequest, { params }: Params) {
     // creator can never overwrite a BRAND stamp with their own). Membership
     // is re-resolved UNDER LOCKS (see ../_group-lock.ts) so a link committed
     // after this pre-read still gets flagged.
-    const result = await updateCreatorGroupUnderLock(
-      postId,
-      userId!,
-      (tx, memberIds) =>
-        tx.platformPost.updateMany({
-          where: { id: { in: memberIds }, markedIrrelevantAt: null },
-          data: {
-            markedIrrelevantAt: new Date(),
-            markedIrrelevantBy: IRRELEVANT_BY_CREATOR,
-          },
-        }),
-    );
+    let result: { count: number };
+    try {
+      result = await updateCreatorGroupUnderLock(
+        postId,
+        userId!,
+        async (tx, memberIds) => {
+          // F4 TOCTOU (money-safety): the brand-lock guard above reads BEFORE
+          // the row/group locks, so a creator firing repeated mark requests can
+          // statistically straddle a concurrent brand override write and slip a
+          // group-zeroing mark through. Re-check the members' STORED override
+          // source UNDER the same locks the helper already holds, and fail
+          // closed if any is brand-locked — this is the authoritative gate; the
+          // pre-read is only a fast path.
+          const lockRows = await tx.platformPost.findMany({
+            where: { id: { in: memberIds } },
+            select: { manualEarningsOverride: true, overrideSource: true },
+          });
+          if (lockRows.some((r) => isBrandLockedOverride(r))) {
+            throw new BrandLockedError();
+          }
+          return tx.platformPost.updateMany({
+            where: { id: { in: memberIds }, markedIrrelevantAt: null },
+            data: {
+              markedIrrelevantAt: new Date(),
+              markedIrrelevantBy: IRRELEVANT_BY_CREATOR,
+            },
+          });
+        },
+      );
+    } catch (err) {
+      if (err instanceof BrandLockedError) {
+        return NextResponse.json(
+          { error: BRAND_LOCKED_OVERRIDE_MESSAGE },
+          { status: 403 },
+        );
+      }
+      throw err;
+    }
     return NextResponse.json({
       success: true,
       markedIrrelevant: true,

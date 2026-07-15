@@ -19,6 +19,10 @@ import { NextRequest } from "next/server";
 interface LinkRow {
   id: string;
   platformPostId: string;
+  /** Override attribution on this member's PlatformPost — drives the
+   *  money-safety unlink guard (a brand-locked group can't be unlinked). */
+  manualEarningsOverride?: number | null;
+  overrideSource?: string | null;
 }
 interface UvRow {
   id: string;
@@ -103,6 +107,18 @@ vi.mock("@/lib/prisma", () => {
     unifiedVideoLink: {
       delete: linkDelete,
       count: linkCount,
+      // The money-safety unlink guard reads every member's override state.
+      findMany: async ({ where }: any) => {
+        const uv = store.uvs.find((u) => u.id === where.unifiedVideoId);
+        return uv
+          ? uv.links.map((l) => ({
+              platformPost: {
+                manualEarningsOverride: l.manualEarningsOverride ?? null,
+                overrideSource: l.overrideSource ?? null,
+              },
+            }))
+          : [];
+      },
     },
     matchExclusion: {
       upsert: exclusionUpsert,
@@ -306,6 +322,83 @@ describe("DELETE /api/unified-videos/[id]/link/[linkId]", () => {
     // NOT a 500.
     const second = await DELETE(makeReq(), ctx("uv1", "l1"));
     expect(second.status).toBe(404);
+  });
+
+  // ── Money-safety: a brand-locked group can't be unlinked (would duplicate
+  // the brand's payout onto the standalone rows). ──
+
+  it("403s a creator unlinking a member of a BRAND-locked group — no delete, no dissolve", async () => {
+    // Both members carry the SAME brand override (the brand override route
+    // copies it onto every member). Unlinking would strand $42.50 on each
+    // standalone row → $85 paid for a $42.50 decision.
+    store.uvs = [
+      {
+        id: "uv1",
+        userId: "user-1",
+        links: [
+          {
+            id: "l1",
+            platformPostId: "p1",
+            manualEarningsOverride: 42.5,
+            overrideSource: "BRAND",
+          },
+          {
+            id: "l2",
+            platformPostId: "p2",
+            manualEarningsOverride: 42.5,
+            overrideSource: "BRAND",
+          },
+        ],
+      },
+    ];
+    const res = await DELETE(makeReq(), ctx("uv1", "l1"));
+    expect(res.status).toBe(403);
+    expect((await res.json()).error).toMatch(/your brand set this payout amount/i);
+    expect(store.deletedLinks).toHaveLength(0);
+    expect(store.deletedGroups).toHaveLength(0);
+    expect(store.exclusions).toHaveLength(0);
+  });
+
+  it("403s the unlink when only ONE member is brand-locked (a locked sibling still taints the group)", async () => {
+    store.uvs = [
+      {
+        id: "uv1",
+        userId: "user-1",
+        links: [
+          {
+            id: "l1",
+            platformPostId: "p1",
+            manualEarningsOverride: 42.5,
+            overrideSource: "BRAND",
+          },
+          { id: "l2", platformPostId: "p2" }, // clean member addressed for unlink
+        ],
+      },
+    ];
+    const res = await DELETE(makeReq(), ctx("uv1", "l2"));
+    expect(res.status).toBe(403);
+    expect(store.deletedLinks).toHaveLength(0);
+  });
+
+  it("ALLOWS unlinking a SELF-override group (creator owns that amount)", async () => {
+    store.uvs = [
+      {
+        id: "uv1",
+        userId: "user-1",
+        links: [
+          {
+            id: "l1",
+            platformPostId: "p1",
+            manualEarningsOverride: 5,
+            overrideSource: "SELF",
+          },
+          { id: "l2", platformPostId: "p2" },
+        ],
+      },
+    ];
+    const res = await DELETE(makeReq(), ctx("uv1", "l1"));
+    expect(res.status).toBe(200);
+    expect(store.deletedLinks).toEqual(["l1"]);
   });
 
   it("fully dissolving a 3-post group via three per-post unmatches records ALL 3 pairwise exclusions", async () => {

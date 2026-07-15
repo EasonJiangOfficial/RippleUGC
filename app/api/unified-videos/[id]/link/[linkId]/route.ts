@@ -6,6 +6,10 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireSession } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
+import {
+  isBrandLockedOverride,
+  BRAND_LOCKED_OVERRIDE_MESSAGE,
+} from "@/lib/override-source";
 
 export async function DELETE(
   _req: NextRequest,
@@ -28,6 +32,30 @@ export async function DELETE(
   const linkToRemove = uv.links.find((l) => l.id === linkId);
   if (!linkToRemove) {
     return NextResponse.json({ error: "Link not found" }, { status: 404 });
+  }
+
+  // MONEY-SAFETY (override attribution round 4): the brand override route
+  // (updateGroupUnderLock) writes the SAME manualEarningsOverride +
+  // overrideSource="BRAND" onto EVERY member row of the group. Unlinking a
+  // member dissolves (2→standalone) or shrinks the group, leaving each
+  // now-standalone row STILL carrying the brand amount — finances AND the pay
+  // cycle then pay that amount once PER row, DOUBLING (or more) the payout the
+  // brand decided. Refuse a creator unlink whenever ANY member is brand-locked;
+  // the creator must ask the brand to change the amount first. (A brand reset
+  // nulls the override on every member, unlocking the group.)
+  const lockMembers = await prisma.unifiedVideoLink.findMany({
+    where: { unifiedVideoId: id },
+    select: {
+      platformPost: {
+        select: { manualEarningsOverride: true, overrideSource: true },
+      },
+    },
+  });
+  if (lockMembers.some((m) => isBrandLockedOverride(m.platformPost))) {
+    return NextResponse.json(
+      { error: BRAND_LOCKED_OVERRIDE_MESSAGE },
+      { status: 403 },
+    );
   }
 
   // Post ids of every OTHER member at read time — used to write exclusions.

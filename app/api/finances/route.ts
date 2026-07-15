@@ -58,6 +58,7 @@ import {
   type ViewBonus,
 } from "@/lib/pay-aggregate";
 import { resolveEffectivePayFields } from "@/lib/pay-overrides";
+import { OVERRIDE_SOURCE_BRAND } from "@/lib/override-source";
 import {
   maxPostsForPeriod,
   projectedEarnings,
@@ -603,31 +604,44 @@ export async function GET(req: NextRequest) {
   type Post = (typeof allPosts)[number];
 
   /**
-   * Pick the override amount to use for a group of posts. If multiple posts
-   * carry an override (e.g. one was set on each platform of a unified group)
-   * we use the FIRST non-null override in stable order — matches how the
-   * override API writes the same value to every linked post anyway.
+   * The single override-carrying post whose amount + source represent the whole
+   * group. MONEY-SAFETY (override attribution round 4): a BRAND-set override
+   * ALWAYS wins over a SELF/legacy-null one, so a creator can never shadow the
+   * brand's amount by self-overriding another platform of the same video. Only
+   * when no member carries a BRAND override do we fall back to the FIRST non-null
+   * override in stable order — writers propagate one value+source to every
+   * linked post, so within a single source this is deterministic and matches how
+   * the override API writes the same value to every linked post anyway.
    */
-  function pickGroupOverride(posts: Post[]): number | null {
+  function pickGroupOverridePost(posts: Post[]): Post | null {
+    let firstOverride: Post | null = null;
     for (const p of posts) {
-      if (p.manualEarningsOverride !== null && p.manualEarningsOverride !== undefined) {
-        // manualEarningsOverride is a Decimal money column (audit P1-8).
-        return toNumOrNull(p.manualEarningsOverride);
+      if (
+        p.manualEarningsOverride !== null &&
+        p.manualEarningsOverride !== undefined
+      ) {
+        // A brand-locked override is authoritative — return immediately.
+        if (p.overrideSource === OVERRIDE_SOURCE_BRAND) return p;
+        if (firstOverride === null) firstOverride = p;
       }
     }
-    return null;
+    return firstOverride;
+  }
+
+  /** The override amount for a group of posts — brand-preferred (see
+   *  pickGroupOverridePost). manualEarningsOverride is a Decimal money column
+   *  (audit P1-8). null when no member carries an override. */
+  function pickGroupOverride(posts: Post[]): number | null {
+    const p = pickGroupOverridePost(posts);
+    return p ? toNumOrNull(p.manualEarningsOverride) : null;
   }
 
   /** The attribution of the group's override — the source of the SAME
-   *  override-carrying post pickGroupOverride returns (writers propagate one
-   *  value + source to every linked post). null when no override is set. */
+   *  override-carrying post pickGroupOverride returns (brand-preferred). null
+   *  when no override is set. */
   function pickGroupOverrideSource(posts: Post[]): string | null {
-    for (const p of posts) {
-      if (p.manualEarningsOverride !== null && p.manualEarningsOverride !== undefined) {
-        return p.overrideSource ?? null;
-      }
-    }
-    return null;
+    const p = pickGroupOverridePost(posts);
+    return p ? p.overrideSource ?? null : null;
   }
 
   // Build earnings rows — one per video (or unified group) — and, in

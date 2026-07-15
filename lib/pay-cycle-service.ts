@@ -10,6 +10,7 @@ import {
   type AggregateVideoInput,
 } from "@/lib/pay-aggregate";
 import { sanitizeCpmTiers, type CpmTier } from "@/lib/pay-cpm";
+import { OVERRIDE_SOURCE_BRAND } from "@/lib/override-source";
 import {
   nextAutoCycleWindow,
   type PayCycleCreateFrequency,
@@ -324,6 +325,10 @@ export async function calculatePayCycleEntries(
           cpmModeSnapshot: true,
           cpmMinViewsSnapshot: true,
           manualEarningsOverride: true,
+          // Override attribution: a BRAND-set override outranks a SELF/legacy
+          // one when a matched group carries more than one, so the pay cycle
+          // never pays a creator's rival amount over the brand's decision.
+          overrideSource: true,
           connectedAccount: {
             select: {
               campaign: { select: payCycleEarningsCampaignSelect },
@@ -356,6 +361,9 @@ export async function calculatePayCycleEntries(
     viewCount: number;
     rate: ReturnType<typeof resolveRowRate>;
     override: Prisma.Decimal | null;
+    // Attribution of `override` ("BRAND" | "SELF" | null) — lets the group
+    // collapse prefer a brand-set amount over a creator's rival override.
+    overrideSource: string | null;
     // True when the linked PlatformPost is flagged excludeFromEarnings OR
     // markedIrrelevantAt ("Mark Irrelevant" composes with the pay-only flag) —
     // the whole video group is then skipped (no base pay, no override, no
@@ -399,6 +407,7 @@ export async function calculatePayCycleEntries(
           ),
         ),
         override: row?.manualEarningsOverride ?? null,
+        overrideSource: row?.overrideSource ?? null,
         excluded:
           (row?.excludeFromEarnings ?? false) ||
           (row?.markedIrrelevantAt ?? null) !== null,
@@ -461,7 +470,17 @@ export async function calculatePayCycleEntries(
         bestViews: best.viewCount,
         rate: best.rate,
         // A manual override on ANY of the video's platform rows sets its pay.
-        override: rows.find((r) => r.override !== null)?.override ?? null,
+        // A BRAND-set override outranks a SELF/legacy one when a matched group
+        // carries more than one (money-safety: the pay cycle must never pay a
+        // creator's rival amount over the brand's decision).
+        override:
+          (
+            rows.find(
+              (r) =>
+                r.override !== null &&
+                r.overrideSource === OVERRIDE_SOURCE_BRAND,
+            ) ?? rows.find((r) => r.override !== null)
+          )?.override ?? null,
         // Excluded when ANY of its platform rows is flagged (mirrors finances'
         // `posts.some(p => p.excludeFromEarnings)`).
         excluded: rows.some((r) => r.excluded),
