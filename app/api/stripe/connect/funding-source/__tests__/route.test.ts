@@ -10,6 +10,10 @@ const mockDisconnect = vi.fn();
 const mockGetStripeConnectEnabled = vi.hoisted(() =>
   vi.fn(async () => true),
 );
+// Codex D5: setup / confirm / DELETE all gained guardAdminImpersonation() —
+// each is a brand ACH money-config mutation an admin act-as session must never
+// perform.
+const mockGuardImpersonation = vi.fn();
 
 vi.mock("@/lib/site-settings", () => ({
   getStripeConnectEnabled: mockGetStripeConnectEnabled,
@@ -19,6 +23,10 @@ vi.mock("@/lib/site-settings", () => ({
 
 vi.mock("@/lib/brand-auth", () => ({
   requireBrandSession: () => mockRequireBrandSession(),
+}));
+
+vi.mock("@/lib/admin/impersonation", () => ({
+  guardAdminImpersonation: () => mockGuardImpersonation(),
 }));
 
 vi.mock("@/lib/stripe/connect-funding", () => ({
@@ -67,6 +75,7 @@ describe("brand funding source routes", () => {
       teamRole: "OWNER",
       error: null,
     });
+    mockGuardImpersonation.mockResolvedValue(null); // not impersonating by default
   });
 
   it("returns 404 with the flag off before auth or Stripe calls", async () => {
@@ -258,5 +267,72 @@ describe("brand funding source routes", () => {
     expect(json).toEqual({ error: "payment method is in use" });
 
     errorSpy.mockRestore();
+  });
+
+  // ─── Codex test 6 / D5: admin impersonation guard ─────────────────────────
+
+  it("Codex test 6: setup POST blocks admin act-as with the guard's 403 — no Stripe mutation", async () => {
+    const { setup } = await loadRoutes(true);
+    mockGuardImpersonation.mockResolvedValue(
+      NextResponse.json({ error: "impersonation" }, { status: 403 }),
+    );
+
+    const res = await setup.POST();
+
+    expect(res.status).toBe(403);
+    expect(mockCreateSetupIntent).not.toHaveBeenCalled();
+  });
+
+  it("Codex test 6: confirm POST blocks admin act-as with the guard's 403 — no Stripe mutation", async () => {
+    const { confirm } = await loadRoutes(true);
+    mockGuardImpersonation.mockResolvedValue(
+      NextResponse.json({ error: "impersonation" }, { status: 403 }),
+    );
+
+    const res = await confirm.POST(
+      postReq("https://app.example.com/api/stripe/connect/funding-source/confirm", {
+        setupIntentId: "seti_1",
+      }),
+    );
+
+    expect(res.status).toBe(403);
+    expect(mockConfirmSetupIntent).not.toHaveBeenCalled();
+  });
+
+  it("Codex test 6: DELETE blocks admin act-as with the guard's 403 — no Stripe/Prisma mutation", async () => {
+    const { status } = await loadRoutes(true);
+    mockGuardImpersonation.mockResolvedValue(
+      NextResponse.json({ error: "impersonation" }, { status: 403 }),
+    );
+
+    const res = await status.DELETE();
+    const json = await res.json();
+
+    expect(res.status).toBe(403);
+    expect(json.error).toBe("impersonation");
+    expect(mockDisconnect).not.toHaveBeenCalled();
+  });
+
+  it("Codex test 6: a normal (non-impersonating) owner proceeds through setup/confirm/DELETE", async () => {
+    const { setup, confirm, status } = await loadRoutes(true);
+    mockCreateSetupIntent.mockResolvedValue({ id: "seti_1", client_secret: "seti_secret" });
+    mockConfirmSetupIntent.mockResolvedValue({ status: "ACTIVE" });
+    mockDisconnect.mockResolvedValue({ status: "DISABLED" });
+
+    const setupRes = await setup.POST();
+    const confirmRes = await confirm.POST(
+      postReq("https://app.example.com/api/stripe/connect/funding-source/confirm", {
+        setupIntentId: "seti_1",
+      }),
+    );
+    const deleteRes = await status.DELETE();
+
+    expect(setupRes.status).toBe(200);
+    expect(confirmRes.status).toBe(200);
+    expect(deleteRes.status).toBe(200);
+    expect(mockGuardImpersonation).toHaveBeenCalledTimes(3);
+    expect(mockCreateSetupIntent).toHaveBeenCalled();
+    expect(mockConfirmSetupIntent).toHaveBeenCalled();
+    expect(mockDisconnect).toHaveBeenCalled();
   });
 });
