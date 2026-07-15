@@ -3,7 +3,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 const { prismaMock, enqueueEmailMock } = vi.hoisted(() => ({
   prismaMock: {
     roadmap: { findMany: vi.fn() },
-    user: { findUnique: vi.fn() },
+    user: { findUnique: vi.fn(), findMany: vi.fn() },
     brandTeamMember: { findMany: vi.fn() },
     brandMembership: { findMany: vi.fn(), update: vi.fn() },
     roadmapStepProgress: { findMany: vi.fn(), upsert: vi.fn() },
@@ -89,6 +89,9 @@ describe("runRoadmapReminderEmails", () => {
       name: "Leader",
       brandName: "Comm",
     });
+    // Roadmap master toggle (Settings → Features): enabled by default so
+    // every existing fixture/test keeps its current (both-enabled) behavior.
+    prismaMock.user.findMany.mockResolvedValue([{ id: "c1" }]);
     prismaMock.brandTeamMember.findMany.mockResolvedValue([]); // no opted-in team
     prismaMock.brandMembership.findMany.mockResolvedValue([
       {
@@ -183,5 +186,62 @@ describe("runRoadmapReminderEmails", () => {
     // All steps done → hasPending false → no inactive alert.
     expect(keys().some((k) => k.startsWith("roadmap-inactive:"))).toBe(false);
     expect(summary.managerEmails).toBe(0);
+  });
+
+  describe("roadmapEnabled master toggle (Settings → Features)", () => {
+    it("skips a PUBLISHED roadmap entirely when the org's roadmapEnabled is false — zero emails, no member/progress queries for it", async () => {
+      // Roadmap has no Prisma relation to User, so the sweep batch-loads
+      // enabled org ids via a SEPARATE query — simulate that query
+      // excluding c1 (the org that owns the only published roadmap here).
+      prismaMock.user.findMany.mockResolvedValue([]); // c1 NOT enabled
+
+      const summary = await runRoadmapReminderEmails(NOW);
+
+      expect(summary.memberEmails).toBe(0);
+      expect(summary.managerEmails).toBe(0);
+      expect(enqueueEmailMock).not.toHaveBeenCalled();
+      // The member/progress queries never ran for the disabled org's roadmap.
+      expect(prismaMock.brandMembership.findMany).not.toHaveBeenCalled();
+      expect(prismaMock.roadmapStepProgress.findMany).not.toHaveBeenCalled();
+    });
+
+    it("batch-loads enabled org ids scoped to the fetched roadmaps' brandIds, filtered by roadmapEnabled: true", async () => {
+      await runRoadmapReminderEmails(NOW);
+      expect(prismaMock.user.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: expect.objectContaining({
+            id: { in: ["c1"] },
+            roadmapEnabled: true,
+          }),
+        }),
+      );
+    });
+
+    it("with TWO published roadmaps, only the enabled org's members/progress are queried", async () => {
+      prismaMock.roadmap.findMany.mockResolvedValue([
+        {
+          brandId: "c1", // enabled
+          publishedAt: new Date(NOW.getTime() - 10 * DAY),
+          steps: [{ id: "sA", title: "A", week: 1, dueDayOffset: 0 }],
+        },
+        {
+          brandId: "c2", // disabled
+          publishedAt: new Date(NOW.getTime() - 10 * DAY),
+          steps: [{ id: "sC", title: "C", week: 1, dueDayOffset: 0 }],
+        },
+      ]);
+      // Faithful filter: only c1 comes back as roadmapEnabled: true.
+      prismaMock.user.findMany.mockResolvedValue([{ id: "c1" }]);
+
+      await runRoadmapReminderEmails(NOW);
+
+      // brandMembership.findMany was called for c1 but never for c2.
+      const brandIdsQueried = prismaMock.brandMembership.findMany.mock.calls.map(
+        (c) => (c[0] as { where: { brandId: string } }).where.brandId,
+      );
+      expect(brandIdsQueried).toContain("c1");
+      expect(brandIdsQueried).not.toContain("c2");
+      expect(keys().some((k) => k.includes(":sC:"))).toBe(false);
+    });
   });
 });

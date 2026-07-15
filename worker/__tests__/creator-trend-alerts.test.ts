@@ -513,3 +513,102 @@ describe("evaluateAllCreatorTrends · digest TEAM fan-out", () => {
     expect(mockPrisma.user.findMany).toHaveBeenCalledTimes(1);
   });
 });
+
+describe("evaluateAllCreatorTrends · alertsEnabled master toggle (org selection)", () => {
+  /**
+   * A FAITHFUL mock of the orgs query — actually filters a fixture list by
+   * the `where` clause the way Postgres/Prisma would, instead of ignoring
+   * `where` and returning a fixed row (as stubOrg/stubFanout above do). This
+   * is what proves the EFFECT of `alertsEnabled: true` in the where clause,
+   * not just that the where clause has the right shape.
+   */
+  function stubFaithfulOrgsQuery(
+    orgs: Array<{
+      id: string;
+      orgType: "BRAND" | "COMMUNITY";
+      email: string;
+      name: string;
+      emailOnCreatorAlerts: boolean;
+      alertsEnabled: boolean;
+    }>,
+  ) {
+    mockPrisma.user.findMany.mockImplementation((args: unknown) => {
+      const where = (args as { where?: Record<string, unknown> } | undefined)
+        ?.where;
+      // The orgs query (role: "BRAND", alertsEnabled: true) vs. the digest's
+      // creator-name lookup (id: { in: [...] }) — branch on shape so this one
+      // mock implementation can safely serve BOTH call sites.
+      if (where && "role" in where) {
+        return Promise.resolve(
+          orgs.filter(
+            (o) => o.orgType /* role BRAND-row check is implicit in fixture */,
+          ).filter((o) => where.alertsEnabled !== true || o.alertsEnabled === true),
+        );
+      }
+      return Promise.resolve([]); // no digest fan-out in this describe block
+    });
+  }
+
+  it("EXCLUDES an alertsEnabled:false org entirely — never queries its members (so its digest/Discord-ping can never fire)", async () => {
+    stubFaithfulOrgsQuery([
+      {
+        id: "org-enabled",
+        orgType: "BRAND",
+        email: "owner@enabled.com",
+        name: "Enabled Co",
+        emailOnCreatorAlerts: true,
+        alertsEnabled: true,
+      },
+      {
+        id: "org-disabled",
+        orgType: "BRAND",
+        email: "owner@disabled.com",
+        name: "Disabled Co",
+        emailOnCreatorAlerts: true,
+        alertsEnabled: false,
+      },
+    ]);
+    // Both orgs would otherwise have no members (fast early-return) — the
+    // point of this test is that org-disabled's membership query never runs
+    // AT ALL, not what it would have returned.
+    mockPrisma.brandMembership.findMany.mockResolvedValue([]);
+
+    const summary = await evaluateAllCreatorTrends(NOW);
+
+    // Only the enabled org was selected.
+    expect(summary.orgs).toBe(1);
+    expect(mockPrisma.brandMembership.findMany).toHaveBeenCalledTimes(1);
+    expect(mockPrisma.brandMembership.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { brandId: "org-enabled" } }),
+    );
+    // MUTATION-CATCHING: if the `alertsEnabled: true` filter were dropped
+    // from the where clause, the faithful mock would return BOTH orgs and
+    // this call (and therefore any digest/ping downstream of it) WOULD fire
+    // for org-disabled.
+    expect(mockPrisma.brandMembership.findMany).not.toHaveBeenCalledWith(
+      expect.objectContaining({ where: { brandId: "org-disabled" } }),
+    );
+    expect(mockEnqueueEmail).not.toHaveBeenCalled();
+  });
+
+  it("passes alertsEnabled: true in the orgs query where clause", async () => {
+    stubFaithfulOrgsQuery([
+      {
+        id: "org-enabled",
+        orgType: "BRAND",
+        email: "owner@enabled.com",
+        name: "Enabled Co",
+        emailOnCreatorAlerts: true,
+        alertsEnabled: true,
+      },
+    ]);
+    mockPrisma.brandMembership.findMany.mockResolvedValue([]);
+    await evaluateAllCreatorTrends(NOW);
+
+    expect(mockPrisma.user.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({ role: "BRAND", alertsEnabled: true }),
+      }),
+    );
+  });
+});

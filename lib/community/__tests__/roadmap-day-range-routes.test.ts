@@ -80,7 +80,13 @@ function primeCreatePath() {
 
 beforeEach(() => {
   vi.clearAllMocks();
-  requireLeaderMock.mockResolvedValue({ orgId: "comm-1", error: null });
+  // roadmapEnabled: true — Roadmap master toggle (Settings → Features) is ON
+  // by default so every existing test keeps its current behavior.
+  requireLeaderMock.mockResolvedValue({
+    orgId: "comm-1",
+    roadmapEnabled: true,
+    error: null,
+  });
 });
 
 // ───────────────────────────── POST ─────────────────────────────

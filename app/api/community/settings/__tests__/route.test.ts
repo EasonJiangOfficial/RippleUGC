@@ -34,6 +34,8 @@ const COMMUNITY_PROFILE = {
   brandColors: { primary: "#111111", secondary: "#222222" },
   showDashboardAlerts: true,
   showNotificationBell: true,
+  roadmapEnabled: true,
+  alertsEnabled: true,
 };
 
 function patchReq(body: unknown): NextRequest {
@@ -98,6 +100,19 @@ describe("GET /api/community/settings", () => {
     const res = await GET();
     expect(res.status).toBe(403);
     expect(mocks.prisma.user.findUnique).not.toHaveBeenCalled();
+  });
+
+  it("selects the Features master-toggle fields (roadmapEnabled / alertsEnabled)", async () => {
+    seedLeader();
+    await GET();
+    expect(mocks.prisma.user.findUnique).toHaveBeenCalledWith(
+      expect.objectContaining({
+        select: expect.objectContaining({
+          roadmapEnabled: true,
+          alertsEnabled: true,
+        }),
+      }),
+    );
   });
 });
 
@@ -168,6 +183,71 @@ describe("PATCH /api/community/settings — visibility toggles", () => {
   it("returns the guard's error for a non-leader; nothing is written (regression)", async () => {
     seedUnauthorized();
     const res = await PATCH(patchReq({ showDashboardAlerts: false }));
+    expect(res.status).toBe(403);
+    expect(mocks.prisma.user.update).not.toHaveBeenCalled();
+  });
+});
+
+describe("PATCH /api/community/settings — Features master toggles (roadmapEnabled / alertsEnabled)", () => {
+  it("the OWNER can disable roadmapEnabled — persisted and returned", async () => {
+    seedLeader("OWNER");
+    mocks.prisma.user.update.mockResolvedValue({
+      ...COMMUNITY_PROFILE,
+      roadmapEnabled: false,
+    });
+    const res = await PATCH(patchReq({ roadmapEnabled: false }));
+    expect(res.status).toBe(200);
+    expect(mocks.prisma.user.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { id: "community-1" },
+        data: expect.objectContaining({ roadmapEnabled: false }),
+      }),
+    );
+    expect((await res.json()).roadmapEnabled).toBe(false);
+  });
+
+  it("a MANAGER (leader, non-owner) can also disable alertsEnabled — this route's PATCH guard admits managers (unlike brand's owner-only)", async () => {
+    seedLeader("MANAGER");
+    mocks.prisma.user.update.mockResolvedValue({
+      ...COMMUNITY_PROFILE,
+      alertsEnabled: false,
+    });
+    const res = await PATCH(patchReq({ alertsEnabled: false }));
+    expect(res.status).toBe(200);
+    expect(mocks.prisma.user.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { id: "community-1" },
+        data: expect.objectContaining({ alertsEnabled: false }),
+      }),
+    );
+  });
+
+  it("persists both feature flags back to true (re-enable)", async () => {
+    seedLeader();
+    const res = await PATCH(
+      patchReq({ roadmapEnabled: true, alertsEnabled: true }),
+    );
+    expect(res.status).toBe(200);
+    expect(mocks.prisma.user.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          roadmapEnabled: true,
+          alertsEnabled: true,
+        }),
+      }),
+    );
+  });
+
+  it("rejects a non-boolean value for roadmapEnabled", async () => {
+    seedLeader();
+    const res = await PATCH(patchReq({ roadmapEnabled: "off" }));
+    expect(res.status).toBe(400);
+    expect(mocks.prisma.user.update).not.toHaveBeenCalled();
+  });
+
+  it("returns the guard's error for a non-leader; nothing is written", async () => {
+    seedUnauthorized();
+    const res = await PATCH(patchReq({ alertsEnabled: false }));
     expect(res.status).toBe(403);
     expect(mocks.prisma.user.update).not.toHaveBeenCalled();
   });

@@ -42,7 +42,10 @@ beforeEach(() => {
   txMock.roadmapStepProgress.count.mockResolvedValue(1); // 1 of 3 → not 100%
   txMock.user.findUnique.mockImplementation(({ where }: { where: { id: string } }) => {
     if (where.id === "member1") return Promise.resolve({ email: "Member@X.com", name: "Alice Lee" });
-    if (where.id === "brand1") return Promise.resolve({ email: "owner@x.com", name: "Coach", brandName: "Cool Community" });
+    // roadmapEnabled: true — Roadmap master toggle (Settings → Features) is
+    // ON by default so every existing test keeps its current (emails-fire)
+    // behavior; the dedicated describe block below flips it off.
+    if (where.id === "brand1") return Promise.resolve({ email: "owner@x.com", name: "Coach", brandName: "Cool Community", roadmapEnabled: true });
     return Promise.resolve(null);
   });
   txMock.brandTeamMember.findMany.mockResolvedValue([]); // no opted-in team members
@@ -157,5 +160,48 @@ describe("recordRoadmapCompletion", () => {
     const rows = enqueued().filter((k) => k.key.startsWith("roadmap-step-done"));
     const memberRows = rows.filter((r) => r.key.endsWith(":member@x.com"));
     expect(memberRows).toHaveLength(1);
+  });
+});
+
+describe("recordRoadmapCompletion — roadmapEnabled master toggle (Settings → Features)", () => {
+  beforeEach(() => {
+    // Same fixture as the top-level beforeEach, but the org's Roadmap
+    // feature is OFF.
+    txMock.user.findUnique.mockImplementation(({ where }: { where: { id: string } }) => {
+      if (where.id === "member1") return Promise.resolve({ email: "Member@X.com", name: "Alice Lee" });
+      if (where.id === "brand1") return Promise.resolve({ email: "owner@x.com", name: "Coach", brandName: "Cool Community", roadmapEnabled: false });
+      return Promise.resolve(null);
+    });
+  });
+
+  it("STILL records the RoadmapStepProgress write (reversible, no data loss) even though Roadmap is disabled", async () => {
+    const r = await recordRoadmapCompletion("step1", "member1", NOW);
+    expect(r).toEqual({ newlyCompleted: true, is100: false });
+    expect(txMock.roadmapStepProgress.upsert).toHaveBeenCalledWith({
+      where: { stepId_userId: { stepId: "step1", userId: "member1" } },
+      update: { completedAt: NOW },
+      create: { stepId: "step1", userId: "member1", completedAt: NOW },
+    });
+  });
+
+  it("SUPPRESSES the notification/email side effects when roadmapEnabled is false, even on a published roadmap", async () => {
+    await recordRoadmapCompletion("step1", "member1", NOW);
+    expect(txMock.emailOutbox.createMany).not.toHaveBeenCalled();
+    expect(enqueued()).toHaveLength(0);
+  });
+
+  it("also suppresses the 100% celebration email when disabled", async () => {
+    txMock.roadmapStepProgress.count.mockResolvedValue(3); // would be 100% if enabled
+    const r = await recordRoadmapCompletion("step1", "member1", NOW);
+    expect(r).toEqual({ newlyCompleted: true, is100: false }); // is100 not even computed
+    expect(txMock.emailOutbox.createMany).not.toHaveBeenCalled();
+  });
+
+  it("still clears roadmapInactiveAlertedAt (progress-driven, unrelated to the notify gate)", async () => {
+    await recordRoadmapCompletion("step1", "member1", NOW);
+    expect(txMock.brandMembership.updateMany).toHaveBeenCalledWith({
+      where: { brandId: "brand1", creatorId: "member1", roadmapInactiveAlertedAt: { not: null } },
+      data: { roadmapInactiveAlertedAt: null },
+    });
   });
 });

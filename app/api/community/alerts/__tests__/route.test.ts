@@ -17,6 +17,7 @@ vi.mock("@/lib/community/auth", () => ({
 }));
 
 const mockPrisma = vi.hoisted(() => ({
+  user: { findUnique: vi.fn() },
   creatorTrendAlert: {
     findMany: vi.fn(),
     count: vi.fn(),
@@ -83,6 +84,9 @@ const idParams = (id: string) => ({ params: Promise.resolve({ id }) });
 beforeEach(() => {
   vi.clearAllMocks();
   mockRequireCommunityLeader.mockResolvedValue(leaderOk);
+  // Alerts master toggle (Settings → Features): enabled by default so every
+  // existing test keeps its current (feed-visible) behavior.
+  mockPrisma.user.findUnique.mockResolvedValue({ alertsEnabled: true });
   mockPrisma.creatorTrendAlert.findMany.mockResolvedValue([]);
   mockPrisma.creatorTrendAlert.count.mockResolvedValue(0);
   mockPrisma.creatorTrendAlert.findFirst.mockResolvedValue(null);
@@ -149,6 +153,39 @@ describe("GET /api/community/alerts", () => {
   it("rejects a malformed page with 400", async () => {
     const res = await GET(listReq("?page=banana"));
     expect(res.status).toBe(400);
+  });
+});
+
+describe("GET /api/community/alerts · alertsEnabled master toggle", () => {
+  it("returns the disabled marker (200) instead of the feed when alertsEnabled is false", async () => {
+    mockPrisma.user.findUnique.mockResolvedValue({ alertsEnabled: false });
+    const res = await GET(listReq());
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body).toEqual({
+      disabled: true,
+      alerts: [],
+      unreadCount: 0,
+      total: 0,
+      page: 1,
+      limit: expect.any(Number),
+    });
+    expect(mockPrisma.creatorTrendAlert.findMany).not.toHaveBeenCalled();
+    expect(mockPrisma.creatorTrendAlert.count).not.toHaveBeenCalled();
+  });
+
+  it("looks up alertsEnabled by the leader's communityId (no cross-org leak)", async () => {
+    mockPrisma.user.findUnique.mockResolvedValue({ alertsEnabled: false });
+    await GET(listReq());
+    expect(mockPrisma.user.findUnique).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { id: "community-1" } }),
+    );
+  });
+
+  it("returns the normal feed when alertsEnabled is true", async () => {
+    const res = await GET(listReq());
+    const body = await res.json();
+    expect(body.disabled).toBeUndefined();
   });
 });
 
