@@ -342,6 +342,7 @@ export async function GET(_req: NextRequest) {
         markedIrrelevantAt: null,
       },
       select: {
+        id: true,
         viewCount: true,
         connectedAccountId: true,
         postedAt: true,

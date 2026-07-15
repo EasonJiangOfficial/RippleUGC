@@ -218,6 +218,8 @@ export function calcDashboardEarningsWithOverrides(
  * flags — everything the snapshot-aware creator-dashboard total needs.
  */
 export interface SnapshotPostRow extends RateSnapshotRow {
+  /** Stable post id — deterministic best-platform + latest-deal tie-break (F3). */
+  id: string;
   viewCount: number;
   connectedAccountId: string;
   postedAt: Date | null;
@@ -269,7 +271,14 @@ export function calcSnapshotDashboardEarnings(
   // per campaign so each campaign's bonus aggregates over ITS videos only.
   const inputsByCampaign = new Map<string, AggregateVideoInput[]>();
   for (const rows of groups.values()) {
-    const best = rows.reduce((a, b) => (b.viewCount > a.viewCount ? b : a));
+    // Equal-view ties break on the stable post id so `best` (and the dealKey
+    // sourced from it) is deterministic across surfaces (F3).
+    const best = rows.reduce((a, b) =>
+      b.viewCount > a.viewCount ||
+      (b.viewCount === a.viewCount && b.id > a.id)
+        ? b
+        : a,
+    );
     const scope = accountScopes.get(best.connectedAccountId);
     if (!scope) continue;
     const override =
@@ -282,6 +291,7 @@ export function calcSnapshotDashboardEarnings(
       override,
       excluded: rows.some((r) => r.excludeFromEarnings),
       postedAt: best.postedAt,
+      dealKey: best.id,
     });
     inputsByCampaign.set(scope.campaignId, inputs);
   }

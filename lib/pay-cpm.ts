@@ -305,16 +305,25 @@ export function distributeCombinedCpm(
   if (n === 0) return [];
   const zero = () => new Prisma.Decimal(0);
 
-  // Work in whole cents: `total` is already a whole-cent amount (2dp).
+  // Normalize inputs: only finite, strictly-positive view counts get a share;
+  // non-finite (Infinity/NaN), negative, or zero views are treated as a $0
+  // share (never NaN). The advertised invariant — the returned parts sum to
+  // `total` to the exact cent — must hold for ANY input, not just clean Prisma
+  // `Int` rows (defensive; F7).
+  const safe = views.map((v) => (Number.isFinite(v) && v > 0 ? v : 0));
+
+  // Work in whole cents: `total` is already a whole-cent amount (2dp). A
+  // non-finite total (defensive) yields all $0 rather than NaN.
   const totalCents = Math.round(total.toNumber() * 100);
-  const sumViews = views.reduce((a, v) => a + (v > 0 ? v : 0), 0);
-  if (totalCents <= 0 || sumViews <= 0) return views.map(zero);
+  const sumViews = safe.reduce((a, v) => a + v, 0);
+  if (!Number.isFinite(totalCents) || totalCents <= 0 || sumViews <= 0)
+    return views.map(zero);
 
   const totalCentsD = new Prisma.Decimal(totalCents);
   const sumD = new Prisma.Decimal(sumViews);
   // Exact per-video cents (Decimal division avoids float overflow when
   // views × totalCents exceeds Number.MAX_SAFE_INTEGER).
-  const exact = views.map((v) =>
+  const exact = safe.map((v) =>
     v > 0 ? totalCentsD.times(v).div(sumD) : zero(),
   );
   const floors = exact.map((x) => x.floor());
@@ -326,7 +335,7 @@ export function distributeCombinedCpm(
     .map((x, i) => ({
       i,
       frac: x.minus(x.floor()).toNumber(),
-      views: views[i],
+      views: safe[i],
     }))
     .sort((a, b) => b.frac - a.frac || b.views - a.views || a.i - b.i);
 

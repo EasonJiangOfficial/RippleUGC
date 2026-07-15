@@ -641,7 +641,14 @@ export async function GET(req: NextRequest) {
     if (posts.length === 0) return; // empty group safety
     // Best (most-viewed) platform row drives the pay structure AND the
     // campaign attribution — a video is paid ONCE, on its best platform.
-    const best = posts.reduce((a, b) => (b.viewCount > a.viewCount ? b : a));
+    // Equal-view ties break on the stable post id so `best` (and the dealKey
+    // sourced from it) is deterministic across surfaces (F3).
+    const best = posts.reduce((a, b) =>
+      b.viewCount > a.viewCount ||
+      (b.viewCount === a.viewCount && b.id > a.id)
+        ? b
+        : a,
+    );
     const campaign = accountToCampaign.get(best.connectedAccountId);
     if (!campaign) return;
 
@@ -662,6 +669,7 @@ export async function GET(req: NextRequest) {
       override: override === null ? null : new Prisma.Decimal(override),
       excluded,
       postedAt: best.postedAt,
+      dealKey: best.id,
     };
     const inputs = aggregateInputs.get(campaign.id) ?? [];
     inputs.push(input);

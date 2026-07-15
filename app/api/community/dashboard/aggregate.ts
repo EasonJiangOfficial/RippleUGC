@@ -364,6 +364,7 @@ export async function aggregateMemberEarnings(
       markedIrrelevantAt: null,
     },
     select: {
+      id: true,
       viewCount: true,
       connectedAccountId: true,
       postedAt: true,

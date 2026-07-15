@@ -391,6 +391,11 @@ type CampaignPayRow = RateSnapshotRow & {
   viewCount: number | null;
   postedAt: Date | null;
   excludeFromEarnings: boolean;
+  // "Mark Irrelevant" (brand lens) is a canonical exclusion everywhere else —
+  // it must drop the video from the combined CPM set too. Optional: the
+  // breakdown path (lib/video-earnings) pre-folds it into excludeFromEarnings
+  // and omits this field (F6).
+  markedIrrelevantAt?: Date | null;
   manualEarningsOverride: Prisma.Decimal | null;
   unifiedVideoLink: { unifiedVideoId: string } | null;
 };
@@ -461,16 +466,29 @@ export function alignRevenueWithAggregate<Row extends CampaignPayRow>(
   const all: AggregateVideoInput[] = [];
   let thisInput: AggregateVideoInput | null = null;
   for (const group of groups.values()) {
-    const best = group.reduce((a, b) =>
-      (b.viewCount ?? 0) > (a.viewCount ?? 0) ? b : a,
-    );
+    // Equal-view ties break on the STABLE post id so `best` — and the dealKey
+    // sourced from it — is deterministic across surfaces (F3).
+    const best = group.reduce((a, b) => {
+      const bv = b.viewCount ?? 0;
+      const av = a.viewCount ?? 0;
+      return bv > av || (bv === av && b.id > a.id) ? b : a;
+    });
     const input: AggregateVideoInput = {
       bestViews: best.viewCount ?? 0,
       rate: resolveRowRate(best, fallbackForRow(best)),
+      dealKey: best.id,
       override:
         group.find((r) => r.manualEarningsOverride !== null)
           ?.manualEarningsOverride ?? null,
-      excluded: group.some((r) => r.excludeFromEarnings),
+      // "Mark Irrelevant" composes with excludeFromEarnings — either flag drops
+      // the video from the combined CPM set (matches the canonical set used by
+      // finances / pay-cycle / the breakdown). F6.
+      // "Mark Irrelevant" composes with excludeFromEarnings — either flag drops
+      // the video from the combined CPM set (matches the canonical set used by
+      // finances / pay-cycle / the breakdown). F6.
+      excluded: group.some(
+        (r) => r.excludeFromEarnings || r.markedIrrelevantAt != null,
+      ),
       postedAt: best.postedAt ?? null,
     };
     all.push(input);
@@ -576,6 +594,8 @@ async function alignWithCampaignAggregate(
       viewCount: true,
       postedAt: true,
       excludeFromEarnings: true,
+      // Canonical exclusion — must be folded into the combined CPM set (F6).
+      markedIrrelevantAt: true,
       manualEarningsOverride: true,
       paymentPerVideoSnapshot: true,
       basePayMinViewsSnapshot: true,

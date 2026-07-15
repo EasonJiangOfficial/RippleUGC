@@ -83,9 +83,15 @@ function campaign(mode: string, over: Partial<VideoEarningsCampaign> = {}): Vide
   };
 }
 
-// A standalone PlatformPost row with NO snapshot → falls back to the campaign
-// rate (so the mode/schedule live in ONE place).
-function post(id: string, viewCount: number, over: Partial<VideoEarningsPostRow> = {}): VideoEarningsPostRow {
+// A PlatformPost row synced under a campaign in `mode`: it snapshots the
+// tier-evaluation MODE (so F2 pins it to that mode, exactly like a real synced
+// row), while the CPM rate/schedule fall back to the campaign (one place).
+function post(
+  id: string,
+  viewCount: number,
+  mode = "PER_VIDEO",
+  over: Partial<VideoEarningsPostRow> = {},
+): VideoEarningsPostRow {
   return {
     id,
     platform: "TIKTOK",
@@ -106,7 +112,7 @@ function post(id: string, viewCount: number, over: Partial<VideoEarningsPostRow>
     cpmTiersSnapshot: null,
     cpmModeSnapshot: "ADD",
     cpmMinViewsSnapshot: null,
-    tierEvaluationModeSnapshot: "PER_VIDEO",
+    tierEvaluationModeSnapshot: mode,
     ...over,
   };
 }
@@ -119,8 +125,8 @@ const sumAttributed = (b: ReturnType<typeof buildVideoEarningsBreakdown>) =>
 describe("buildVideoEarningsBreakdown — COMBINED display reconciliation", () => {
   it("COMBINED_BRACKETED: rows sum EXACTLY to the combined header (500k/200k → $4,100)", () => {
     const b = buildVideoEarningsBreakdown(campaign("COMBINED_BRACKETED"), [
-      post("a", 500_000),
-      post("b", 200_000),
+      post("a", 500_000, "COMBINED_BRACKETED"),
+      post("b", 200_000, "COMBINED_BRACKETED"),
     ]);
     expect(b.cpm.amount).toBe(4100);
     expect(b.totalEarnings).toBe(4100);
@@ -132,8 +138,8 @@ describe("buildVideoEarningsBreakdown — COMBINED display reconciliation", () =
 
   it("COMBINED_FLAT: rows sum EXACTLY (500k/200k → $5,600)", () => {
     const b = buildVideoEarningsBreakdown(campaign("COMBINED_FLAT"), [
-      post("a", 500_000),
-      post("b", 200_000),
+      post("a", 500_000, "COMBINED_FLAT"),
+      post("b", 200_000, "COMBINED_FLAT"),
     ]);
     expect(b.cpm.amount).toBe(5600);
     expect(sumCpm(b)).toBe(5600);
@@ -143,9 +149,9 @@ describe("buildVideoEarningsBreakdown — COMBINED display reconciliation", () =
 
   it("3-video uneven split reconciles exactly (100k/200k/400k → $4,100)", () => {
     const b = buildVideoEarningsBreakdown(campaign("COMBINED_BRACKETED"), [
-      post("a", 100_000),
-      post("b", 200_000),
-      post("c", 400_000),
+      post("a", 100_000, "COMBINED_BRACKETED"),
+      post("b", 200_000, "COMBINED_BRACKETED"),
+      post("c", 400_000, "COMBINED_BRACKETED"),
     ]);
     expect(b.cpm.amount).toBe(4100);
     expect(sumCpm(b)).toBe(4100);
@@ -154,10 +160,12 @@ describe("buildVideoEarningsBreakdown — COMBINED display reconciliation", () =
 
   it("one excluded + one overridden video: they get NO CPM share, invariant still exact", () => {
     const b = buildVideoEarningsBreakdown(campaign("COMBINED_BRACKETED"), [
-      post("a", 300_000),
-      post("b", 400_000),
-      post("c", 900_000, { excludeFromEarnings: true }),
-      post("d", 600_000, { manualEarningsOverride: new Prisma.Decimal(50) }),
+      post("a", 300_000, "COMBINED_BRACKETED"),
+      post("b", 400_000, "COMBINED_BRACKETED"),
+      post("c", 900_000, "COMBINED_BRACKETED", { excludeFromEarnings: true }),
+      post("d", 600_000, "COMBINED_BRACKETED", {
+        manualEarningsOverride: new Prisma.Decimal(50),
+      }),
     ]);
     // Cumulative CPM walk sees ONLY 300k + 400k = 700k → $4,100.
     expect(b.cpm.amount).toBe(4100);
@@ -185,12 +193,18 @@ describe("buildVideoEarningsBreakdown — COMBINED display reconciliation", () =
 });
 
 // ─── alignRevenueWithAggregate ADD path under COMBINED (standalone per-post) ──
-function payRow(id: string, viewCount: number, over: Record<string, unknown> = {}) {
+function payRow(
+  id: string,
+  viewCount: number,
+  mode = "PER_VIDEO",
+  over: Record<string, unknown> = {},
+) {
   return {
     id,
     viewCount,
     postedAt: new Date("2026-05-01T00:00:00Z"),
     excludeFromEarnings: false,
+    markedIrrelevantAt: null,
     manualEarningsOverride: null,
     unifiedVideoLink: null,
     paymentPerVideoSnapshot: null,
@@ -203,7 +217,7 @@ function payRow(id: string, viewCount: number, over: Record<string, unknown> = {
     cpmTiersSnapshot: null,
     cpmModeSnapshot: "ADD",
     cpmMinViewsSnapshot: null,
-    tierEvaluationModeSnapshot: "PER_VIDEO",
+    tierEvaluationModeSnapshot: mode,
     ...over,
   };
 }
@@ -226,7 +240,10 @@ const NO_PAY = { base: 0, bonus: 0, cpm: 0, total: 0, isManualOverride: false };
 
 describe("alignRevenueWithAggregate — COMBINED ADD path (per-post display)", () => {
   it("attributes each post its VIEW-SHARE of the combined total, not its per-video CPM", () => {
-    const rows = [payRow("a", 500_000), payRow("b", 200_000)] as never[];
+    const rows = [
+      payRow("a", 500_000, "COMBINED_BRACKETED"),
+      payRow("b", 200_000, "COMBINED_BRACKETED"),
+    ] as never[];
     // Combined BRACKETED total = $4,100. Post A's share = 500k/700k × 4100.
     const a = alignRevenueWithAggregate(
       rows,
@@ -251,5 +268,45 @@ describe("alignRevenueWithAggregate — COMBINED ADD path (per-post display)", (
     const rows = [payRow("a", 500_000), payRow("b", 200_000)] as never[];
     const a = alignRevenueWithAggregate(rows, new Set(["a"]), payFallback("PER_VIDEO") as never, NO_PAY);
     expect(a.cpm).toBe(2500); // per-video
+  });
+
+  it("EXCLUDES a marked-irrelevant sibling from the combined CPM set (F6)", () => {
+    // Two 400k videos; sibling b is marked irrelevant (brand disowned it).
+    const rows = [
+      payRow("a", 400_000, "COMBINED_BRACKETED"),
+      payRow("b", 400_000, "COMBINED_BRACKETED", {
+        markedIrrelevantAt: new Date("2026-05-01T00:00:00Z"),
+      }),
+    ] as never[];
+    // Canonical eligible set = ONLY the 400k that isn't irrelevant → BRACKETED
+    // $2,000. If the irrelevant sibling leaked in, the set is 800k → $4,900 and
+    // a's displayed share would be $2,450.
+    const a = alignRevenueWithAggregate(
+      rows,
+      new Set(["a"]),
+      payFallback("COMBINED_BRACKETED") as never,
+      NO_PAY,
+    );
+    expect(a.cpm).toBe(2000);
+    expect(a.total).toBe(2000);
+  });
+});
+
+// ─── distributeCombinedCpm non-finite guard (F7) ────────────────────────────
+describe("distributeCombinedCpm — non-finite / negative inputs (F7)", () => {
+  it("treats Infinity as a $0 share (never NaN), remaining views take the whole total", () => {
+    const parts = distributeCombinedCpm([Infinity, 10], new Prisma.Decimal(10.01));
+    expect(parts.map(n)).toEqual([0, 10.01]);
+    expect(parts.every((p) => Number.isFinite(p.toNumber()))).toBe(true);
+  });
+
+  it("treats negative and NaN views as $0 shares; the finite view takes the total", () => {
+    const parts = distributeCombinedCpm([-5, NaN, 100], new Prisma.Decimal(4100));
+    expect(parts.map(n)).toEqual([0, 0, 4100]);
+  });
+
+  it("all-non-finite views → all $0 (no NaN leak)", () => {
+    const parts = distributeCombinedCpm([Infinity, NaN, -1], new Prisma.Decimal(4100));
+    expect(parts.map(n)).toEqual([0, 0, 0]);
   });
 });

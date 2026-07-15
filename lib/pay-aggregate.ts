@@ -180,7 +180,17 @@ export function resolveRowRate(
     cpmTiers: fallback.cpmTiers,
     cpmMode: fallback.cpmMode ?? "ADD",
     cpmMinViews: fallback.cpmMinViews ?? null,
-    tierEvaluationMode: fallback.tierEvaluationMode ?? "PER_VIDEO",
+    // The tier-evaluation mode is snapshotted INDEPENDENTLY of the legacy
+    // pay-component gate above: the migration backfilled EVERY existing row to
+    // "PER_VIDEO", so a row's OWN non-null mode snapshot must pin that row's
+    // mode even when it carries no base/bonus/CPM snapshot. Otherwise a
+    // snapshotless historical row falls through to the campaign's CURRENT mode
+    // and flipping a campaign to a COMBINED mode retroactively reprices paid
+    // history (F2). Only a genuinely absent snapshot (row undefined, or a
+    // narrow select that omitted the column) falls through to the campaign.
+    tierEvaluationMode:
+      (row?.tierEvaluationModeSnapshot ?? fallback.tierEvaluationMode) ??
+      "PER_VIDEO",
   };
 }
 
@@ -225,6 +235,16 @@ export interface AggregateVideoInput {
    * Used only to pick the bonus-tier table deterministically (latest deal).
    */
   postedAt: Date | null;
+  /**
+   * Stable unique key for this video group's best-platform row (the
+   * PlatformPost id, or a stable composite when no linked row exists). The
+   * latest-deal vote breaks EXACT `postedAt` ties on this key so every surface
+   * that re-derives the aggregate from the same stored rows resolves the SAME
+   * deal regardless of row order (F3). Call sites also use it to break
+   * equal-view best-platform selection ties, so `postedAt`/`rate`/`dealKey`
+   * are all sourced from the SAME deterministically-chosen row.
+   */
+  dealKey: string;
 }
 
 export interface AggregatePayResult {
@@ -267,6 +287,31 @@ export interface AggregatePayResult {
 }
 
 /**
+ * Total order over a video's (postedAt, dealKey) for the deterministic
+ * latest-deal vote (F3). A DATED row always beats an undated (legacy) one;
+ * a later `postedAt` wins; on an EXACT `postedAt` tie the LARGER `dealKey`
+ * wins. Returns >0 when (aAt,aKey) ranks strictly AFTER (bAt,bKey), <0 before,
+ * 0 equal. Because the order is total and derived only from stored fields, the
+ * pay cycle, dashboard, finances, and breakdown surfaces all pick the same
+ * latest deal for the same rows, whatever order they iterate.
+ */
+function compareDeal(
+  aAt: Date | null,
+  aKey: string,
+  bAt: Date | null,
+  bKey: string,
+): number {
+  const aDated = aAt !== null ? 1 : 0;
+  const bDated = bAt !== null ? 1 : 0;
+  if (aDated !== bDated) return aDated - bDated;
+  if (aAt !== null && bAt !== null) {
+    const d = aAt.getTime() - bAt.getTime();
+    if (d !== 0) return d > 0 ? 1 : -1;
+  }
+  return aKey < bKey ? -1 : aKey > bKey ? 1 : 0;
+}
+
+/**
  * Apply the canonical pay model to a creator's set of video groups. This is the
  * single source of truth shared by the pay-cycle calc and the brand breakdown
  * so the two can never disagree.
@@ -298,6 +343,9 @@ export function computeAggregatePay(
   let tierEvaluationMode = "PER_VIDEO";
   let combinedRate: ResolvedRate | null = null;
   let bonusTierAt: Date | null = null;
+  // dealKey of the current latest-deal winner — the EXACT-timestamp tie-break
+  // that makes the vote order-independent (F3).
+  let bonusTierKey = "";
   let bonusTierSeen = false;
 
   // Sum of best-platform views over the videos that feed the CPM lane
@@ -314,19 +362,22 @@ export function computeAggregatePay(
     totalViews += video.bestViews;
 
     // `?? null`: a row shape minted without postedAt (narrow select /
-    // test fixture) must behave like null, not crash getTime().
+    // test fixture) must behave like null, not crash getTime(). The vote is a
+    // deterministic total order over (postedAt, dealKey) — equal timestamps
+    // (and even multiple undated legacy rows) resolve to the SAME winner on
+    // every surface, independent of iteration order (F3).
     const at = video.postedAt ?? null;
-    const isLater =
+    const winsVote =
       !bonusTierSeen ||
-      (at !== null &&
-        (bonusTierAt === null || at.getTime() > bonusTierAt.getTime()));
-    if (isLater) {
+      compareDeal(at, video.dealKey, bonusTierAt, bonusTierKey) > 0;
+    if (winsVote) {
       bonusTiers = video.rate.viewBonuses;
       bonusMode = video.rate.viewBonusMode;
       cpmMode = video.rate.cpmMode ?? "ADD";
       tierEvaluationMode = video.rate.tierEvaluationMode ?? "PER_VIDEO";
       combinedRate = video.rate;
       bonusTierAt = at;
+      bonusTierKey = video.dealKey;
       bonusTierSeen = true;
     }
 

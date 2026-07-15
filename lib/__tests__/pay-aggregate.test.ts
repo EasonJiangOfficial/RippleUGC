@@ -61,6 +61,7 @@ function video(over: Partial<AggregateVideoInput> = {}): AggregateVideoInput {
     override: null,
     excluded: false,
     postedAt: new Date("2026-05-01T00:00:00Z"),
+    dealKey: "d0",
     ...over,
   };
 }

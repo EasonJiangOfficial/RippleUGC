@@ -24,9 +24,13 @@ import {
 } from "@/lib/pay-cpm";
 import {
   computeAggregatePay,
+  resolveRowRate,
   type AggregateVideoInput,
   type ResolvedRate,
+  type FallbackRate,
+  type RateSnapshotRow,
 } from "@/lib/pay-aggregate";
+import { violatesFlatMonotonicRates } from "@/lib/pay-validation";
 
 // $5/1k up to 500k, then $8/1k above — the brief's worked example schedule.
 const SCHEDULE: CpmSchedule = {
@@ -65,6 +69,7 @@ function video(bestViews: number, rate: ResolvedRate, over: Partial<AggregateVid
     override: null,
     excluded: false,
     postedAt: new Date("2026-05-01T00:00:00Z"),
+    dealKey: "d0",
     ...over,
   };
 }
@@ -261,5 +266,155 @@ describe("computeAggregatePay — tier-evaluation mode (the canonical payout)", 
     expect(cents(results[0].totalPay)).toBe(200 + 3500);
     expect(cents(results[1].totalPay)).toBe(200 + 4100);
     expect(cents(results[2].totalPay)).toBe(200 + 5600);
+  });
+});
+
+// ─── F2: the mode snapshot pins history through a campaign edit ──────────────
+describe("resolveRowRate — tier-evaluation mode snapshot honored independently (F2)", () => {
+  const snapshotlessRow = (mode: string): RateSnapshotRow => ({
+    // ALL legacy pay-component snapshots null → hasSnapshot=false → the rate
+    // falls back to the campaign. Only the mode snapshot is set (the migration
+    // backfilled it NOT NULL DEFAULT on every existing row).
+    paymentPerVideoSnapshot: null,
+    basePayMinViewsSnapshot: 0,
+    viewBonusesSnapshot: null,
+    viewBonusModeSnapshot: "REPLACE",
+    cpmRateSnapshot: null,
+    cpmViewUnitSnapshot: 1000,
+    cpmCapViewsSnapshot: null,
+    cpmTiersSnapshot: null,
+    cpmModeSnapshot: "ADD",
+    cpmMinViewsSnapshot: null,
+    tierEvaluationModeSnapshot: mode,
+  });
+
+  const combinedFallback: FallbackRate = {
+    paymentPerVideo: 0,
+    basePayMinViews: 0,
+    viewBonuses: [],
+    viewBonusMode: "REPLACE",
+    cpmRatePerUnit: 5,
+    cpmViewUnit: 1000,
+    cpmCapViews: null,
+    cpmTiers: [{ views: 500_000, ratePerUnit: 8 }],
+    cpmMode: "ADD",
+    cpmMinViews: null,
+    tierEvaluationMode: "COMBINED_FLAT",
+  };
+
+  it("a snapshotless legacy row pins its OWN mode (PER_VIDEO) over the campaign's current COMBINED", () => {
+    const rate = resolveRowRate(snapshotlessRow("PER_VIDEO"), combinedFallback);
+    expect(rate.tierEvaluationMode).toBe("PER_VIDEO");
+    // The REST of the rate still falls back (no CPM snapshot) — only the MODE is
+    // pinned. This is what keeps history from being repriced by a mode flip.
+    expect(rate.cpmRatePerUnit).toBe(5);
+  });
+
+  it("an undefined row (no PlatformPost at all) falls through to the campaign's mode", () => {
+    expect(resolveRowRate(undefined, combinedFallback).tierEvaluationMode).toBe(
+      "COMBINED_FLAT",
+    );
+  });
+
+  it("historical rows are NOT retroactively repriced when the brand flips to COMBINED_FLAT", () => {
+    // Two 350k videos snapshotted PER_VIDEO; the campaign is now FLAT.
+    // Per-video: 350k×$5/1k = $1,750 each → $3,500. Pre-F2 (mode discarded) the
+    // vote would resolve FLAT → 700k×$8/1k = $5,600, silently repricing paid
+    // history on the next recompute.
+    const rate = resolveRowRate(snapshotlessRow("PER_VIDEO"), combinedFallback);
+    const agg = computeAggregatePay([
+      video(350_000, rate, { postedAt: new Date("2026-05-01T00:00:00Z"), dealKey: "a" }),
+      video(350_000, rate, { postedAt: new Date("2026-05-02T00:00:00Z"), dealKey: "b" }),
+    ]);
+    expect(cents(agg.cpmPay)).toBe(3500);
+  });
+});
+
+// ─── F3: deterministic latest-deal vote on tied timestamps ───────────────────
+describe("computeAggregatePay — deterministic vote on tied postedAt (F3)", () => {
+  it("equal-timestamp rows pay IDENTICALLY regardless of array order", () => {
+    const tie = new Date("2026-05-05T00:00:00Z");
+    const perVideo = video(350_000, cpmRate("PER_VIDEO"), { postedAt: tie, dealKey: "aaa" });
+    const flat = video(350_000, cpmRate("COMBINED_FLAT"), { postedAt: tie, dealKey: "bbb" });
+
+    const forward = computeAggregatePay([perVideo, flat]);
+    const reversed = computeAggregatePay([flat, perVideo]);
+
+    // Order-independent: both the voted mode AND the money match.
+    expect(forward.tierEvaluationMode).toBe(reversed.tierEvaluationMode);
+    expect(cents(forward.cpmPay)).toBe(cents(reversed.cpmPay));
+    // The larger dealKey ("bbb") deterministically wins the tie → FLAT on 700k.
+    expect(forward.tierEvaluationMode).toBe("COMBINED_FLAT");
+    expect(cents(forward.cpmPay)).toBe(5600);
+  });
+
+  it("multiple UNDATED legacy rows also resolve order-independently (dealKey tie-break)", () => {
+    const perVideo = video(350_000, cpmRate("PER_VIDEO"), { postedAt: null, dealKey: "k1" });
+    const flat = video(350_000, cpmRate("COMBINED_FLAT"), { postedAt: null, dealKey: "k2" });
+    const forward = computeAggregatePay([perVideo, flat]);
+    const reversed = computeAggregatePay([flat, perVideo]);
+    expect(cents(forward.cpmPay)).toBe(cents(reversed.cpmPay));
+  });
+});
+
+// ─── F5: COMBINED_FLAT monotonic-rate guard (pure helper) ────────────────────
+describe("violatesFlatMonotonicRates (F5)", () => {
+  it("flags a tier rate BELOW the base rate", () => {
+    expect(
+      violatesFlatMonotonicRates({
+        cpmRate: 5,
+        cpmTiers: [{ views: 500_000, ratePerUnit: 1 }],
+      }),
+    ).toBe(true);
+  });
+
+  it("flags a downward step BETWEEN tiers", () => {
+    expect(
+      violatesFlatMonotonicRates({
+        cpmRate: 5,
+        cpmTiers: [
+          { views: 500_000, ratePerUnit: 8 },
+          { views: 1_000_000, ratePerUnit: 6 },
+        ],
+      }),
+    ).toBe(true);
+  });
+
+  it("evaluates in THRESHOLD order, not array order", () => {
+    expect(
+      violatesFlatMonotonicRates({
+        cpmRate: 5,
+        cpmTiers: [
+          { views: 1_000_000, ratePerUnit: 10 }, // listed first, higher threshold
+          { views: 500_000, ratePerUnit: 1 }, // lower threshold, drops below base
+        ],
+      }),
+    ).toBe(true);
+  });
+
+  it("accepts non-decreasing rates (equal allowed)", () => {
+    expect(
+      violatesFlatMonotonicRates({
+        cpmRate: 5,
+        cpmTiers: [
+          { views: 500_000, ratePerUnit: 5 },
+          { views: 1_000_000, ratePerUnit: 10 },
+        ],
+      }),
+    ).toBe(false);
+  });
+
+  it("no tiers → nothing to cross → not a violation", () => {
+    expect(violatesFlatMonotonicRates({ cpmRate: 5, cpmTiers: null })).toBe(false);
+    expect(violatesFlatMonotonicRates({ cpmRate: 5, cpmTiers: [] })).toBe(false);
+  });
+
+  it("tiers-only schedule (null base = floor 0) with non-decreasing tiers is fine", () => {
+    expect(
+      violatesFlatMonotonicRates({
+        cpmRate: null,
+        cpmTiers: [{ views: 500_000, ratePerUnit: 8 }],
+      }),
+    ).toBe(false);
   });
 });

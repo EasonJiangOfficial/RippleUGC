@@ -15,6 +15,8 @@ import {
   MAX_PAY_VIEWS,
   violatesBonusExclusivity,
   BONUS_EXCLUSIVITY_MESSAGE,
+  violatesFlatMonotonicRates,
+  FLAT_DECREASING_RATE_MESSAGE,
 } from "@/lib/pay-validation";
 import { sanitizeAnchorDays } from "@/lib/pay-cycle-dates";
 import { notifyCampaignPayUpdated } from "@/lib/notification-service";
@@ -265,6 +267,42 @@ export async function PATCH(req: NextRequest) {
         { error: BONUS_EXCLUSIVITY_MESSAGE },
         { status: 400 },
       );
+    }
+  }
+
+  // COMBINED_FLAT monotonic-rate guard: a downward rate step creates a payout
+  // cliff (crossing it reprices ALL views lower). Validate the RESULTING mode +
+  // schedule (payload merged over the current row) whenever a save touches the
+  // mode or the CPM schedule. Only COMBINED_FLAT is restricted — marginal
+  // brackets (PER_VIDEO / COMBINED_BRACKETED) never invert (F5).
+  if (
+    data.tierEvaluationMode !== undefined ||
+    data.cpmRate !== undefined ||
+    data.cpmTiers !== undefined
+  ) {
+    const resultingMode =
+      data.tierEvaluationMode ?? campaign.tierEvaluationMode;
+    if (resultingMode === "COMBINED_FLAT") {
+      const resultingRate =
+        data.cpmRate !== undefined ? data.cpmRate : campaign.cpmRate;
+      const resultingTiers =
+        data.cpmTiers !== undefined
+          ? data.cpmTiers
+          : ((campaign.cpmTiers as ReadonlyArray<{
+              views: number;
+              ratePerUnit: number;
+            }> | null) ?? null);
+      if (
+        violatesFlatMonotonicRates({
+          cpmRate: resultingRate,
+          cpmTiers: resultingTiers,
+        })
+      ) {
+        return NextResponse.json(
+          { error: FLAT_DECREASING_RATE_MESSAGE },
+          { status: 400 },
+        );
+      }
     }
   }
   if (data.payCycleFrequency !== undefined) {

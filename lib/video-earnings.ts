@@ -300,8 +300,15 @@ export function buildVideoEarningsBreakdown<Row extends VideoEarningsPostRow>(
   }> = [];
 
   for (const [, rows] of groups) {
-    // Best (most-viewed) platform row drives the pay structure.
-    const best = rows.reduce((a, b) => (b.viewCount > a.viewCount ? b : a));
+    // Best (most-viewed) platform row drives the pay structure. Equal-view ties
+    // break on the STABLE post id so `best` (and the dealKey sourced from it) is
+    // deterministic across surfaces (F3).
+    const best = rows.reduce((a, b) =>
+      b.viewCount > a.viewCount ||
+      (b.viewCount === a.viewCount && b.id > a.id)
+        ? b
+        : a,
+    );
     const rate = resolveRowRate(best, fallbackRateForPost(best));
     const excluded = rows.some((r) => r.excludeFromEarnings);
     // "Mark Irrelevant" composes with excludeFromEarnings: either flag pays
@@ -319,6 +326,7 @@ export function buildVideoEarningsBreakdown<Row extends VideoEarningsPostRow>(
       override,
       excluded: payExcluded,
       postedAt: best.postedAt,
+      dealKey: best.id,
     });
 
     // This video's OWN contribution (no aggregate bonus): the override amount,

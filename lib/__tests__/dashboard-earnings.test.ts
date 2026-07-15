@@ -362,6 +362,7 @@ describe("calcSnapshotDashboardEarnings", () => {
     over: Partial<SnapshotPostRow> = {},
   ): SnapshotPostRow {
     return {
+      id: "p0",
       viewCount: 0,
       connectedAccountId: "acct1",
       postedAt: new Date("2026-05-01T00:00:00Z"),

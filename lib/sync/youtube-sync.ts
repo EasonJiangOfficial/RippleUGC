@@ -12,6 +12,7 @@
 import axios from "axios";
 import { prisma } from "@/lib/prisma";
 import { highestTierReached } from "@/lib/milestones/select";
+import { loadCampaignPaySnapshot } from "@/lib/sync/campaign-pay-snapshot";
 import { differenceInDays } from "date-fns";
 
 const YT_SEARCH_URL = "https://www.googleapis.com/youtube/v3/search";
@@ -228,6 +229,12 @@ export async function syncYouTubePosts(
   const videos = await fetchVideoDetails(videoIds, accessToken);
   console.log(`[YT Sync] Fetched ${videos.length} video details from YouTube`);
 
+  // Load the campaign pay rate ONCE (per-account, not per-post) for the
+  // snapshot — mirrors tiktok-sync / instagram-sync / track-published-post.
+  // Without this a YouTube post is created snapshotless and reprices to the
+  // campaign's CURRENT rate on every edit (F2).
+  const paySnapshot = await loadCampaignPaySnapshot(connectedAccountId);
+
   let synced = 0;
   let errors = 0;
 
@@ -269,6 +276,11 @@ export async function syncYouTubePosts(
           // the congrats cron only emails FUTURE growth. CREATE only: the
           // update branch never touches the marker (markTierEmailed owns it).
           milestoneEmailedViews: highestTierReached(viewCount),
+          // Snapshot pay fields ONLY on initial create — never on update.
+          // Spread covers ALL snapshot columns (base pay, bonuses, CPM, AND the
+          // tier-evaluation mode) so a newly-added component can't silently
+          // miss this writer (F2).
+          ...paySnapshot,
         },
         update: {
           caption: video.snippet?.title ?? video.snippet?.description ?? null,
