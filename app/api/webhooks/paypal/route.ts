@@ -68,6 +68,12 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
     return NextResponse.json({ ok: true, ignored: "unknown_payment" });
   }
 
+  // A detached payment (brand deleted → brandId SET NULL) has no brand
+  // integration to verify the webhook signature against — ignore it gracefully.
+  if (!payment.brandId) {
+    return NextResponse.json({ ok: true, ignored: "detached_payment" });
+  }
+
   const integration = await prisma.paymentIntegration.findUnique({
     where: {
       brandId_provider: { brandId: payment.brandId, provider: "PAYPAL" },

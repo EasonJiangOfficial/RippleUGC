@@ -56,7 +56,13 @@ export async function GET(_req: NextRequest) {
   const payments = await prisma.payment.findMany({
     where: { brandId: brand.brandId },
     orderBy: { createdAt: "desc" },
+    // `include` returns ALL Payment scalar columns, so the deleted*Email/Name
+    // detached-identity snapshots ARE in the payload — the client renders them
+    // when creator is null (a deleted creator). If this is ever switched to a
+    // top-level `select`, those columns MUST be added explicitly or the UI loses
+    // the fallback identity for detached payments.
     include: {
+      // creator is null for a payment whose creator was deleted (FK SET NULL).
       creator: { select: { id: true, name: true, email: true } },
       campaign: { select: { id: true, name: true } },
     },

@@ -107,6 +107,9 @@ export async function GET(_req: NextRequest) {
 
   const paidByCreator = new Map<string, number>();
   for (const entry of paidAggs) {
+    // A detached payment (creator deleted → creatorId SET NULL) is not
+    // attributable to any live creator — skip it.
+    if (!entry.creatorId) continue;
     paidByCreator.set(entry.creatorId, toNum(entry._sum.amount));
   }
 

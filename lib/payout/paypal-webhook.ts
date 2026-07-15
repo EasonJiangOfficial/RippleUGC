@@ -273,42 +273,52 @@ export async function handlePayPalWebhookEvent(
     // the one that actually changed the status.
     if (!result.statusChanged) return;
 
+    // A detached Payment (brand/creator deleted → FK SET NULL) is kept for audit
+    // but has no live party to notify — guard every notification on its id.
     if (result.kind === "CONFIRMED") {
-      const brandName = payment.brand.name ?? "the brand";
-      await createNotification({
-        userId: payment.creatorId,
-        type: "PAYOUT_CONFIRMED",
-        title: "Payout delivered",
-        body: `Your payout of $${payment.amount.toFixed(2)} from ${brandName} has been delivered.`,
-        linkUrl: "/creator/earnings",
-      });
+      const brandName = payment.brand?.name ?? "the brand";
+      if (payment.creatorId) {
+        await createNotification({
+          userId: payment.creatorId,
+          type: "PAYOUT_CONFIRMED",
+          title: "Payout delivered",
+          body: `Your payout of $${payment.amount.toFixed(2)} from ${brandName} has been delivered.`,
+          linkUrl: "/creator/earnings",
+        });
+      }
     } else if (result.kind === "FAILED") {
-      const creatorName = payment.creator.name ?? "the creator";
+      const creatorName = payment.creator?.name ?? "the creator";
       const reason = result.reason;
 
       if (decision && decision.notify === "REFUNDED") {
-        await createNotification({
-          userId: payment.brandId,
-          type: "PAYOUT_REFUNDED",
-          title: "Payout refunded",
-          body: "A payout was refunded because the recipient did not claim it within 30 days.",
-          linkUrl: "/brand/payments",
-        });
+        if (payment.brandId) {
+          await createNotification({
+            userId: payment.brandId,
+            type: "PAYOUT_REFUNDED",
+            title: "Payout refunded",
+            body: "A payout was refunded because the recipient did not claim it within 30 days.",
+            linkUrl: "/brand/payments",
+          });
+        }
       } else {
-        await createNotification({
-          userId: payment.brandId,
-          type: "PAYOUT_FAILED",
-          title: "Payout failed",
-          body: `Payout to ${creatorName} failed: ${reason}`,
-          linkUrl: "/brand/payments",
-        });
-        await createNotification({
-          userId: payment.creatorId,
-          type: "PAYOUT_FAILED",
-          title: "Payout attempt failed",
-          body: "A payout attempt failed. Please contact the brand to resolve.",
-          linkUrl: "/creator/earnings",
-        });
+        if (payment.brandId) {
+          await createNotification({
+            userId: payment.brandId,
+            type: "PAYOUT_FAILED",
+            title: "Payout failed",
+            body: `Payout to ${creatorName} failed: ${reason}`,
+            linkUrl: "/brand/payments",
+          });
+        }
+        if (payment.creatorId) {
+          await createNotification({
+            userId: payment.creatorId,
+            type: "PAYOUT_FAILED",
+            title: "Payout attempt failed",
+            body: "A payout attempt failed. Please contact the brand to resolve.",
+            linkUrl: "/creator/earnings",
+          });
+        }
       }
     }
   } catch (err: unknown) {
