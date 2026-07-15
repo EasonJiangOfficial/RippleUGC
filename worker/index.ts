@@ -13,6 +13,7 @@ import { Worker, Job } from "bullmq";
 import { prisma } from "@/lib/prisma";
 import { createSignedDownloadUrl, uploadBuffer, getPublicUrl, deleteStorageObject, ensureVideoStoragePathInBucket, storagePathHasFileExtension } from "@/lib/storage";
 import { buildDriveImportStoragePath } from "@/lib/drive/import-storage-path";
+import { isOrgRootBrandCampaign } from "@/lib/campaigns/creator-scope";
 import { publishForAccount, syncPostsForAccount } from "@/lib/providers";
 import { type IgTrialReelType } from "@/lib/providers/types";
 import { resolveNonAdminProvider } from "@/lib/providers/registry";
@@ -3715,6 +3716,20 @@ async function processDriveWatchFolder(
   // bypass the plan cap and undermine downgrade reconcile.
   if (folder.campaign.archivedAt) {
     console.log(`${label} Campaign is archived — skipping import`);
+    return;
+  }
+
+  // Dual-account F1 (task #75 D5): NEVER auto-import into a brand org's ROOT
+  // program campaign (userId === brandId). A post minted there becomes a
+  // pay-cycle entry with creatorId === brandId (the org paying its own owner —
+  // the F1/#821 self-payment leak). Skip fail-closed and log the reason; a
+  // scope rejection must never route through the error path or crash the poll
+  // loop. The poll query loads every campaign scalar (userId + brandId) via its
+  // `campaign` include, so the shared predicate can decide here.
+  if (isOrgRootBrandCampaign(folder.campaign)) {
+    console.warn(
+      `${label} Campaign is a brand org-root program campaign (userId === brandId) — skipping auto-import (fail-closed, task #75)`,
+    );
     return;
   }
 

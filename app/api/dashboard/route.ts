@@ -15,6 +15,7 @@ import {
   type EffectivePlanUser,
 } from "@/lib/plan";
 import { resolveActingUserId } from "@/lib/community";
+import { isOrgRootBrandCampaign } from "@/lib/campaigns/creator-scope";
 import { toNum, toNumOrNull } from "@/lib/money";
 import {
   calcSnapshotDashboardEarnings,
@@ -185,6 +186,9 @@ export async function GET(_req: NextRequest) {
         id: true,
         name: true,
         color: true,
+        // brandId feeds the org-root display filter below (dual-account F1).
+        // Not exposed on the wire — dropped by the filter/map before response.
+        brandId: true,
         connectedAccounts: {
           select: { id: true, platform: true, username: true },
         },
@@ -405,7 +409,15 @@ export async function GET(_req: NextRequest) {
     // for admins (their cap is effectively unlimited).
     isAdmin,
     recentPosts: recentPostsWithThumbnails,
-    campaigns,
+    // Dual-account F1 (task #75 D3): drop the org's ROOT program campaign
+    // (userId === brandId) from this creator-facing list so an isCreatorEnabled
+    // brand owner never sees it as one of "their" creator campaigns. brandId was
+    // selected only for this predicate — strip it so it never reaches the wire.
+    campaigns: campaigns
+      .filter(
+        (c) => !isOrgRootBrandCampaign({ userId: userId!, brandId: c.brandId }),
+      )
+      .map(({ brandId: _brandId, ...rest }) => rest),
   });
   } catch (err) {
     console.error("Dashboard GET error:", err);

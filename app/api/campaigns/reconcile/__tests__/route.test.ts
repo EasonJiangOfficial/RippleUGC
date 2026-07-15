@@ -102,6 +102,101 @@ describe("GET /api/campaigns/reconcile", () => {
   });
 });
 
+describe("GET /api/campaigns/reconcile — org-root display filter (task #75 D3 + D6)", () => {
+  beforeEach(() => {
+    getReconcileStatusMock.mockResolvedValue({
+      needsReconcile: true,
+      plan: "FREE",
+      campaignLimit: 1,
+      activeCount: 3,
+      mustArchive: 2,
+    });
+  });
+
+  function enrichedRow(over: Record<string, unknown>) {
+    return {
+      name: "n",
+      color: "#fff",
+      description: null,
+      createdAt: new Date("2026-01-01"),
+      connectedAccounts: [],
+      _count: { scheduledPosts: 0 },
+      scheduledPosts: [],
+      ...over,
+    };
+  }
+
+  // D3: the org-root program row must not appear as a keep-candidate.
+  it("filters the org-root program campaign (userId === brandId) out of the chooser", async () => {
+    campaignFindManyMock.mockResolvedValue([
+      enrichedRow({ id: "personal", brandId: null }),
+      enrichedRow({ id: "org-root", brandId: USER_ID }), // userId === brandId
+      enrichedRow({ id: "replica", brandId: "brand-OTHER" }),
+    ]);
+
+    const res = await GET(
+      new NextRequest("http://localhost/api/campaigns/reconcile"),
+    );
+    const json = await res.json();
+
+    const ids = json.campaigns.map((c: { id: string }) => c.id);
+    expect(ids).toEqual(["personal", "replica"]);
+    expect(ids).not.toContain("org-root");
+    // brandId is stripped from the enriched shape (never on the wire).
+    expect(json.campaigns[0]).not.toHaveProperty("brandId");
+  });
+
+  // D6 (integration-style): drive the REAL query shape. The mock findMany
+  // APPLIES the route's WHERE clause to a realistic seeded dataset rather than
+  // returning a hand-filtered array — proving the org-root row genuinely MATCHES
+  // the SQL filter (userId + archivedAt:null + masterCampaignId:null) and is
+  // excluded ONLY by the route's JS guard, not by the query.
+  it("returns the org-root row from the WHERE-filtered query, then excludes it in the response", async () => {
+    // Realistic table: every row as Prisma would store it. Two rows are removed
+    // by the WHERE (archived + a joined-brand replica), one by the JS guard.
+    const table = [
+      { id: "personal", userId: USER_ID, brandId: null, archivedAt: null, masterCampaignId: null },
+      { id: "org-root", userId: USER_ID, brandId: USER_ID, archivedAt: null, masterCampaignId: null },
+      { id: "replica", userId: USER_ID, brandId: "brand-OTHER", archivedAt: null, masterCampaignId: null },
+      { id: "archived", userId: USER_ID, brandId: null, archivedAt: new Date("2026-03-01"), masterCampaignId: null },
+      { id: "joined", userId: USER_ID, brandId: "brand-OTHER", archivedAt: null, masterCampaignId: "master-1" },
+      { id: "other-user", userId: "someone-else", brandId: null, archivedAt: null, masterCampaignId: null },
+    ];
+
+    let whereMatched: string[] = [];
+    campaignFindManyMock.mockImplementation((args: { where: Record<string, unknown> }) => {
+      const w = args.where;
+      const rows = table.filter(
+        (r) =>
+          r.userId === w.userId &&
+          r.archivedAt === (w.archivedAt as null) &&
+          r.masterCampaignId === (w.masterCampaignId as null),
+      );
+      whereMatched = rows.map((r) => r.id);
+      // Return the enriched-select shape the route reads (incl. brandId).
+      return Promise.resolve(
+        rows.map((r) => enrichedRow({ id: r.id, brandId: r.brandId })),
+      );
+    });
+
+    const res = await GET(
+      new NextRequest("http://localhost/api/campaigns/reconcile"),
+    );
+    const json = await res.json();
+
+    // PROOF 1: the SQL WHERE genuinely RETURNS the org-root row (it is not the
+    // query that excludes it). If someone "fixed" this by adding a brandId
+    // where-clause instead, this assertion documents the actual query behavior.
+    expect(whereMatched).toContain("org-root");
+    expect(whereMatched).toEqual(["personal", "org-root", "replica"]);
+
+    // PROOF 2: the response has excluded the org-root row via the JS guard.
+    const ids = json.campaigns.map((c: { id: string }) => c.id);
+    expect(ids).toEqual(["personal", "replica"]);
+    expect(ids).not.toContain("org-root");
+  });
+});
+
 describe("POST /api/campaigns/reconcile", () => {
   it("keeps the selected campaigns and reports the archive count", async () => {
     reconcileDowngradeMock.mockResolvedValue({

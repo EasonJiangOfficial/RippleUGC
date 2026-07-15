@@ -407,3 +407,91 @@ describe("POST /api/videos/from-drive-batch — storage cleanup vs. persistence 
     expect(incrementPostUsageMock).not.toHaveBeenCalled();
   });
 });
+
+describe("POST /api/videos/from-drive-batch — org-root guard (task #75 D5)", () => {
+  // The dual-account F1 leak: an isCreatorEnabled brand owner's session userId IS
+  // the brand id, so the `userId: userId!` campaign filter ALSO matches the org's
+  // ROOT program campaign (userId === brandId). A batch import must NEVER mint
+  // into it — once published it would pay the org's own owner (creatorId ===
+  // brandId). The guard fires BEFORE the Drive download, so nothing runs.
+
+  it("rejects an org-root campaign (userId === brandId) with the neutral error and NO side effects", async () => {
+    // The query returns the org-root row (it matches the userId filter); the
+    // JS guard must exclude it. brandId === USER_ID is the org-root signature.
+    campaignFindFirstMock.mockResolvedValue({
+      id: "camp-1",
+      userId: USER_ID,
+      brandId: USER_ID,
+    });
+    const fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+
+    const res = await POST(makeRequest());
+    const json = await res.json();
+
+    expect(res.status).toBe(200);
+    expect(json.results[0].status).toBe("error");
+    // Neutral error — indistinguishable from not-found/archived (no oracle).
+    expect(json.results[0].error).toMatch(/not found or is archived/i);
+    expect(json.results[0].videoId).toBe("");
+    expect(json.results[0].postId).toBe("");
+    // Guard is BEFORE the download: not even a Drive fetch happens.
+    expect(fetchMock).not.toHaveBeenCalled();
+    expectNoSideEffects();
+  });
+
+  it("rejects org-root EVEN with a genuine video body — proving the org-root guard, not the integrity gate, blocks it", async () => {
+    campaignFindFirstMock.mockResolvedValue({
+      id: "camp-1",
+      userId: USER_ID,
+      brandId: USER_ID,
+    });
+    // A perfectly valid MP4 is available — if the guard were absent this would
+    // download, upload, and mint. It must still be rejected.
+    const mp4 = fakeMp4(4096);
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValue(
+        driveResponse(mp4, {
+          "content-type": "video/mp4",
+          "content-length": String(mp4.length),
+        }),
+      );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const res = await POST(makeRequest());
+    const json = await res.json();
+
+    expect(json.results[0].status).toBe("error");
+    expect(json.results[0].error).toMatch(/not found or is archived/i);
+    expect(fetchMock).not.toHaveBeenCalled();
+    expectNoSideEffects();
+  });
+
+  it("ALLOWS a replica campaign the enabled owner joined in another org (brandId ≠ userId) — no over-blocking", async () => {
+    // Contrast/no-regression: a real replica (brandId is a DIFFERENT brand id)
+    // is a creator campaign and must still import successfully.
+    campaignFindFirstMock.mockResolvedValue({
+      id: "camp-1",
+      userId: USER_ID,
+      brandId: "brand-OTHER",
+    });
+    const mp4 = fakeMp4(4096);
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValue(
+        driveResponse(mp4, {
+          "content-type": "video/mp4",
+          "content-length": String(mp4.length),
+        }),
+      );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const res = await POST(makeRequest());
+    const json = await res.json();
+
+    expect(json.results[0].status).toBe("success");
+    expect(videoCreateMock).toHaveBeenCalledTimes(1);
+    expect(scheduledPostCreateMock).toHaveBeenCalledTimes(1);
+  });
+});
