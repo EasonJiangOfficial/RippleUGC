@@ -12,6 +12,7 @@ import { NextRequest } from "next/server";
 const mocks = vi.hoisted(() => ({
   prisma: {
     roadmapStepProgress: { upsert: vi.fn() },
+    user: { findUnique: vi.fn() },
   },
   requireCommunityMember: vi.fn(),
   getStepForMember: vi.fn(),
@@ -61,6 +62,7 @@ beforeEach(() => {
   mocks.requireCommunityMember.mockResolvedValue({ memberId: MEMBER_ID, error: null });
   mocks.recordRoadmapCompletion.mockResolvedValue(undefined);
   mocks.prisma.roadmapStepProgress.upsert.mockResolvedValue({});
+  mocks.prisma.user.findUnique.mockResolvedValue({ roadmapEnabled: true });
 });
 
 describe("POST /api/community/roadmap/steps/[id]/check", () => {
@@ -97,6 +99,21 @@ describe("POST /api/community/roadmap/steps/[id]/check", () => {
     });
     const res = await POST(req({ completed: true }), params());
     expect(res.status).toBe(404);
+  });
+
+  it("returns 404 when the org's Roadmap master toggle (roadmapEnabled) is off, even for a published roadmap", async () => {
+    mocks.prisma.user.findUnique.mockResolvedValue({ roadmapEnabled: false });
+    const res = await POST(req({ completed: true }), params());
+    expect(res.status).toBe(404);
+    expect(mocks.recordRoadmapCompletion).not.toHaveBeenCalled();
+    expect(mocks.requireCommunityMember).not.toHaveBeenCalled();
+  });
+
+  it("checks the org's roadmapEnabled by the step's roadmap.brandId (not some other id)", async () => {
+    await POST(req({ completed: true }), params());
+    expect(mocks.prisma.user.findUnique).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { id: BRAND_ID } }),
+    );
   });
 
   it("returns 409 for a LESSON-kind step — those auto-complete, never manually toggleable", async () => {

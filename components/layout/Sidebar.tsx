@@ -537,12 +537,16 @@ export const SidebarContent = ({ onNavigate, onCollapse }: SidebarContentProps) 
     communityNavigation,
     communityOrgFlags,
   );
-  const filteredCoachOnlyNav =
+  // Non-null by construction: coachOnlyNav is only ever communityNavigation,
+  // brandNavigation, or null (see its definition above) — the empty-array
+  // fallback is never actually rendered (navSections only reads this inside
+  // the `coachOnlyNav ?` truthy branch), it just keeps the type non-null.
+  const filteredCoachOnlyNav: typeof brandNavigation =
     coachOnlyNav === communityNavigation
       ? filteredCommunityNavigation
       : coachOnlyNav === brandNavigation
         ? filteredBrandNavigation
-        : coachOnlyNav;
+        : [];
 
   // The sidebar renders SECTIONS — label null = no divider (the regular
   // single-surface navs); labeled sections appear only for hybrids.
