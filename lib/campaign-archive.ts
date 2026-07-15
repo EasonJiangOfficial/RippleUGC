@@ -85,6 +85,18 @@ export function ownActiveCampaignWhere(
       OR: [
         { brand: { orgType: "COMMUNITY" } },
         { isMaster: true, isJoinable: true },
+        // Dual-account F1 (task #75, #821): the org's ROOT program campaign
+        // (userId === brandId) is NOT a creator campaign. It must never count
+        // toward the personal plan cap NOR be swept into a downgrade archive —
+        // otherwise a routine creator downgrade silently archives the brand's
+        // live program (and pauses its drive-watch folders). This mirrors the
+        // reconcile chooser's display filter (app/api/campaigns/reconcile GET,
+        // `isOrgRootBrandCampaign`) so count/archive and display cannot drift.
+        // Every row here already has userId === the `userId` param, so the
+        // org-root predicate `brandId === userId` reduces to the literal below
+        // (a personal campaign has brandId null; a replica has brandId ≠ userId
+        // — neither matches, so both stay).
+        { brandId: userId },
       ],
     },
   };
