@@ -95,3 +95,74 @@ describe("RegisterPage post-verification auto sign-in", () => {
     expect(mod.establishTrustedDevice).toBeUndefined();
   });
 });
+
+/**
+ * The dual-account signup bridge (feature #60, Phase 2): when the register POST
+ * returns 409 (an email that already has a VERIFIED account), the page must NOT
+ * dead-end — it shows a UNIFORM, non-confirmatory "sign in to continue" bridge
+ * that routes through the normal login machinery with a fixed internal
+ * callbackUrl to the enable step, and it must NOT reveal the account's role or
+ * whether creator is already enabled (anti-enumeration).
+ */
+describe("RegisterPage — existing-email bridge (feature #60)", () => {
+  async function submitSignup(user: ReturnType<typeof userEvent.setup>) {
+    render(<RegisterPage />);
+    await user.type(screen.getByLabelText("Full Name"), "Jane");
+    await user.type(screen.getByLabelText("Email address"), "jane@example.com");
+    await user.type(screen.getByLabelText("Password"), "password123");
+    await user.click(screen.getByRole("button", { name: "Continue" }));
+  }
+
+  it("on 409, shows the uniform bridge → /login with the enable-step callbackUrl", async () => {
+    const user = userEvent.setup();
+    fetchMock.mockResolvedValueOnce(
+      jsonResponse(409, { error: "Email already registered" }),
+    );
+    await submitSignup(user);
+
+    const bridge = await screen.findByTestId("existing-email-bridge");
+    const link = screen.getByRole("link", { name: /sign in to continue/i });
+    // Standard callbackUrl mechanics, fixed internal target — never the email
+    // or a role-specific login URL. %2Fenable-creator === encodeURIComponent.
+    expect(link).toHaveAttribute(
+      "href",
+      "/login?callbackUrl=%2Fenable-creator",
+    );
+    // Never advances to the verify step (no code was sent — no account created).
+    expect(screen.queryByPlaceholderText("000000")).toBeNull();
+    // Only the single register POST fired — the bridge does NOT make a second
+    // request to probe the account (no enumeration amplification).
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    // Assert on the bridge element specifically below.
+    expect(bridge).toBeTruthy();
+  });
+
+  it("bridge copy is uniform + non-confirmatory: no role / existence / enabled leak", async () => {
+    const user = userEvent.setup();
+    fetchMock.mockResolvedValueOnce(
+      jsonResponse(409, { error: "Email already registered" }),
+    );
+    await submitSignup(user);
+
+    const bridge = await screen.findByTestId("existing-email-bridge");
+    const text = (bridge.textContent ?? "").toLowerCase();
+    // The uniform, hedged phrasing (mirrors forgot-password's "if that email
+    // exists"). Mutating this to a confirmatory "already registered" or a
+    // role-specific message makes this test RED (anti-enum mutation smoke).
+    expect(text).toContain("may already have an account");
+    expect(text).not.toContain("already registered");
+    expect(text).not.toContain("brand");
+    expect(text).not.toContain("community");
+    expect(text).not.toContain("admin");
+    expect(text).not.toContain("enabled");
+  });
+
+  it("on 200 (new email), advances to the verify step — no bridge", async () => {
+    const user = userEvent.setup();
+    fetchMock.mockResolvedValueOnce(jsonResponse(200, { message: "sent" }));
+    await submitSignup(user);
+
+    expect(await screen.findByPlaceholderText("000000")).toBeTruthy();
+    expect(screen.queryByTestId("existing-email-bridge")).toBeNull();
+  });
+});
