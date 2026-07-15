@@ -101,8 +101,18 @@ export async function recordRoadmapCompletion(
       data: { roadmapInactiveAlertedAt: null },
     });
 
-    // Emails only for a PUBLISHED roadmap.
-    if (!step.roadmap.published) {
+    // Emails only for a PUBLISHED roadmap AND when the org's Roadmap MASTER
+    // toggle (Settings → Features, User.roadmapEnabled) is currently on.
+    // NOTE: the RoadmapStepProgress write above ALWAYS happens regardless —
+    // same "record but don't notify" contract the `published` gate already
+    // used (reversible, no data loss if the org disables/re-enables
+    // Roadmap later); only the notification/email side effects below are
+    // gated here, at the same place the published gate has always lived.
+    const org = await tx.user.findUnique({
+      where: { id: brandId },
+      select: { roadmapEnabled: true },
+    });
+    if (!step.roadmap.published || !org?.roadmapEnabled) {
       return { newlyCompleted: true, is100: false };
     }
 

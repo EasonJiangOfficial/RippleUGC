@@ -52,8 +52,11 @@ const schema = z
   );
 
 async function postHandler(req: NextRequest) {
-  const { orgId, error } = await requireOrgLeader();
+  const { orgId, roadmapEnabled, error } = await requireOrgLeader();
   if (error) return error;
+  if (!roadmapEnabled) {
+    return NextResponse.json({ error: "roadmap_disabled" }, { status: 404 });
+  }
 
   const parsed = schema.safeParse(await req.json().catch(() => null));
   if (!parsed.success) {

@@ -8,6 +8,7 @@
  * /api/community/roadmap/*.
  */
 import { useCallback, useEffect, useState } from "react";
+import Link from "next/link";
 import { Map as MapIcon, Plus, Trash2, Loader2, Eye, EyeOff, Pencil } from "lucide-react";
 import { formatDayRange, startOffsetOf } from "@/lib/community/roadmap-dates";
 
@@ -63,6 +64,10 @@ export default function RoadmapBuilderPage() {
   const [modules, setModules] = useState<ModuleOpt[]>([]);
   const [progress, setProgress] = useState<ProgressMember[]>([]);
   const [loading, setLoading] = useState(true);
+  // Roadmap MASTER toggle (Settings → Features) is off — the leader endpoints
+  // 403/404 with { error: "roadmap_disabled" }; render a distinct state
+  // instead of the misleading "no steps yet" empty view.
+  const [disabled, setDisabled] = useState(false);
 
   // New-step form: a week + a day-range (1–7) WITHIN that week.
   const [kind, setKind] = useState<"LESSON" | "TODO" | "MODULE">("TODO");
@@ -76,8 +81,22 @@ export default function RoadmapBuilderPage() {
 
   const reload = useCallback(async () => {
     try {
-      const [rm, courseData, prog] = await Promise.all([
-        api("/api/community/roadmap", "GET"),
+      // Fetch the roadmap FIRST, standalone (not in the Promise.all below) so
+      // a "disabled in settings" 404 can be distinguished from a genuine
+      // error and short-circuit before the courses/progress calls.
+      const rmRes = await fetch("/api/community/roadmap");
+      if (!rmRes.ok) {
+        const body = await rmRes.json().catch(() => ({}));
+        if (rmRes.status === 404 && body?.error === "roadmap_disabled") {
+          setDisabled(true);
+          return;
+        }
+        throw new Error(body?.error ?? "Request failed");
+      }
+      setDisabled(false);
+      const rm = await rmRes.json();
+
+      const [courseData, prog] = await Promise.all([
         api("/api/community/courses", "GET").catch(() => ({ courses: [] })),
         api("/api/community/roadmap/progress", "GET").catch(() => ({ progress: null })),
       ]);
@@ -145,6 +164,28 @@ export default function RoadmapBuilderPage() {
     return (
       <div className="flex min-h-[40vh] items-center justify-center">
         <Loader2 className="h-6 w-6 animate-spin text-themed-dim" />
+      </div>
+    );
+  }
+
+  if (disabled) {
+    return (
+      <div className="mx-auto max-w-4xl px-5 py-16 text-center">
+        <MapIcon className="mx-auto mb-3 h-8 w-8 text-themed-dim" />
+        <h1 className="text-lg font-semibold text-themed">
+          Roadmap is turned off
+        </h1>
+        <p className="mx-auto mt-1 max-w-md text-sm text-themed-muted">
+          Roadmap is disabled in your settings — it&apos;s hidden from the
+          nav and your members can&apos;t see it. Turn it back on to keep
+          building.
+        </p>
+        <Link
+          href="/settings"
+          className="mt-5 inline-flex items-center gap-1.5 text-sm font-medium text-blue-600 transition-colors hover:text-blue-500 dark:text-blue-400"
+        >
+          Go to Settings
+        </Link>
       </div>
     );
   }

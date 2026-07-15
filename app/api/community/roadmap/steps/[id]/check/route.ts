@@ -27,6 +27,17 @@ async function postHandler(
     return NextResponse.json({ error: "Step not found" }, { status: 404 });
   }
 
+  // Roadmap MASTER toggle (Settings → Features): disabled ⇒ creators lose
+  // access too, same 404 shape as an unpublished roadmap (no separate
+  // "disabled" leak to a member who shouldn't even see the nav item).
+  const org = await prisma.user.findUnique({
+    where: { id: step.roadmap.brandId },
+    select: { roadmapEnabled: true },
+  });
+  if (!org?.roadmapEnabled) {
+    return NextResponse.json({ error: "Step not found" }, { status: 404 });
+  }
+
   const { memberId, error } = await requireCommunityMember(step.roadmap.brandId);
   if (error) return error;
 

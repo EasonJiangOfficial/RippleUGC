@@ -105,6 +105,13 @@ export interface OrgLeaderSuccess {
   /** DB-authoritative org sub-type ("BRAND" | "COMMUNITY"). */
   orgType: string;
   teamRole: TeamRole;
+  /**
+   * The org's Roadmap MASTER toggle (Settings → Features). Only meaningful
+   * to Roadmap routes — Course routes sharing this guard ignore it. Callers
+   * that mutate/read Roadmap must check this and 403/404 when false; the
+   * shared org row is already loaded here so no extra query is needed.
+   */
+  roadmapEnabled: boolean;
   error: null;
 }
 
@@ -114,6 +121,7 @@ export interface OrgLeaderError {
   orgName: null;
   orgType: null;
   teamRole: null;
+  roadmapEnabled: null;
   error: NextResponse;
 }
 
@@ -126,6 +134,7 @@ function orgLeaderError(error: NextResponse): OrgLeaderError {
     orgName: null,
     orgType: null,
     teamRole: null,
+    roadmapEnabled: null,
     error,
   };
 }
@@ -154,7 +163,7 @@ export async function requireOrgLeader(): Promise<OrgLeaderResult> {
 
   const row = await prisma.user.findUnique({
     where: { id: org.brandId },
-    select: { orgType: true, brandName: true },
+    select: { orgType: true, brandName: true, roadmapEnabled: true },
   });
 
   return {
@@ -163,6 +172,7 @@ export async function requireOrgLeader(): Promise<OrgLeaderResult> {
     orgName: row?.brandName ?? null,
     orgType: row?.orgType ?? "BRAND",
     teamRole: org.teamRole,
+    roadmapEnabled: row?.roadmapEnabled ?? true,
     error: null,
   };
 }

@@ -12,8 +12,11 @@ import { getRoadmapForLeader, getOrCreateRoadmap } from "@/lib/community/roadmap
 import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
 
 export async function GET() {
-  const { orgId, error } = await requireOrgLeader();
+  const { orgId, roadmapEnabled, error } = await requireOrgLeader();
   if (error) return error;
+  if (!roadmapEnabled) {
+    return NextResponse.json({ error: "roadmap_disabled" }, { status: 404 });
+  }
   const { roadmap, steps } = await getRoadmapForLeader(orgId!);
   return NextResponse.json({ roadmap, steps });
 }
@@ -26,8 +29,11 @@ const putSchema = z
   .refine((d) => Object.keys(d).length > 0, { message: "No fields to update" });
 
 async function putHandler(req: NextRequest) {
-  const { orgId, error } = await requireOrgLeader();
+  const { orgId, roadmapEnabled, error } = await requireOrgLeader();
   if (error) return error;
+  if (!roadmapEnabled) {
+    return NextResponse.json({ error: "roadmap_disabled" }, { status: 404 });
+  }
 
   const parsed = putSchema.safeParse(await req.json().catch(() => null));
   if (!parsed.success) {

@@ -35,8 +35,11 @@ async function patchHandler(
   req: NextRequest,
   { params }: { params: Promise<{ id: string }> },
 ) {
-  const { orgId, error } = await requireOrgLeader();
+  const { orgId, roadmapEnabled, error } = await requireOrgLeader();
   if (error) return error;
+  if (!roadmapEnabled) {
+    return NextResponse.json({ error: "roadmap_disabled" }, { status: 404 });
+  }
   const { id } = await params;
 
   // Ownership + current window in ONE read — needed to validate a partial range
@@ -123,8 +126,11 @@ async function deleteHandler(
   _req: NextRequest,
   { params }: { params: Promise<{ id: string }> },
 ) {
-  const { orgId, error } = await requireOrgLeader();
+  const { orgId, roadmapEnabled, error } = await requireOrgLeader();
   if (error) return error;
+  if (!roadmapEnabled) {
+    return NextResponse.json({ error: "roadmap_disabled" }, { status: 404 });
+  }
   const { id } = await params;
 
   if (!(await findOwnedStep(orgId!, id))) {
