@@ -15,6 +15,7 @@ import { Input } from "@/components/ui/Input";
 import { AlertCircle, ShieldCheck } from "lucide-react";
 import { motion, AnimatePresence } from "framer-motion";
 import { stashPendingInviteToken } from "@/lib/invites/pending-invite-storage";
+import { safeInternalPath } from "@/lib/safe-redirect";
 
 /**
  * Auth-card redesign: heading above a white AuthCard on the near-white
@@ -174,9 +175,9 @@ export default function RegisterPage() {
         typeof window !== "undefined"
           ? new URLSearchParams(window.location.search).get("callbackUrl")
           : null;
-      const safeCb =
-        cb && cb.startsWith("/") && !cb.startsWith("//") ? cb : null;
-      router.push(safeCb ?? "/dashboard");
+      // Open-redirect guarded by safeInternalPath (same-origin in-app path only).
+      const safeCb = safeInternalPath(cb, "");
+      router.push(safeCb || "/dashboard");
     } catch (err: any) {
       setError(err.message || "An unexpected error occurred");
     } finally {

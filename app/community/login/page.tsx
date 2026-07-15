@@ -36,15 +36,18 @@ import { Input } from "@/components/ui/Input";
 import { AlertCircle, ShieldCheck } from "lucide-react";
 import { motion } from "framer-motion";
 import { startTwoFactor, verifyTwoFactorCode } from "@/lib/auth/client";
+import { safeInternalPath } from "@/lib/safe-redirect";
 
 export default function CommunityLoginPage() {
   const router = useRouter();
   const searchParams = useSearchParams();
-  const rawCallback = searchParams?.get("callbackUrl") ?? "";
-  const callbackUrl =
-    rawCallback.startsWith("/") && !rawCallback.startsWith("//")
-      ? rawCallback
-      : "/community/dashboard";
+  // Open-redirect guarded by safeInternalPath (same-origin in-app path only —
+  // blocks absolute, protocol-relative, backslash, encoded-control-char, and
+  // userinfo "@" payloads). Falls back to the community dashboard.
+  const callbackUrl = safeInternalPath(
+    searchParams?.get("callbackUrl"),
+    "/community/dashboard",
+  );
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");

@@ -92,6 +92,9 @@ describe("LoginPage — open-redirect rejection on the forwarded callback (#60)"
   const evilCallbacks: Array<[string, string]> = [
     ["absolute URL", "callbackUrl=https://evil.com"],
     ["protocol-relative", "callbackUrl=//evil.com"],
+    // Backslash bypass: new URL("/\\evil.com", origin) normalizes to
+    // https://evil.com/, so the old startsWith("//") guard let it through.
+    ["backslash host", "callbackUrl=/%5Cevil.com"],
   ];
 
   for (const [label, search] of evilCallbacks) {
