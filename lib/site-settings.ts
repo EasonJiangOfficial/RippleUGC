@@ -13,8 +13,10 @@ const CACHE_TTL_MS = 30_000; // 30 seconds
  * doesn't exist yet.  Result is cached in-memory for 30 s to avoid
  * hitting the DB on every request.
  */
-export async function getSiteSettings(): Promise<SiteSettings> {
-  if (cached && Date.now() - cachedAt < CACHE_TTL_MS) {
+export async function getSiteSettings(opts?: {
+  fresh?: boolean;
+}): Promise<SiteSettings> {
+  if (!opts?.fresh && cached && Date.now() - cachedAt < CACHE_TTL_MS) {
     return cached;
   }
 
@@ -27,6 +29,25 @@ export async function getSiteSettings(): Promise<SiteSettings> {
   cached = settings;
   cachedAt = Date.now();
   return settings;
+}
+
+/**
+ * Returns the master Stripe Connect payouts switch (`SiteSettings.stripeConnectEnabled`,
+ * default ON). Replaces the legacy `STRIPE_CONNECT_ENABLED` env flag.
+ *
+ * ⚠️ KILL-SWITCH FRESHNESS: the worker runs in a SEPARATE process with its OWN
+ * 30 s cache, and `invalidateSettingsCache()` only clears the web process that
+ * handled the admin PATCH. For MONEY-MOVEMENT seams (the worker payout tick, the
+ * Connect payouts worker's `enabled()` gate, and the cycle-close routing
+ * decision) pass `{ fresh: true }` so toggling OFF halts payouts within one tick
+ * instead of up to 30 s later. Non-money read seams (funding-source 404 probes,
+ * roster chip, webhook dispatch) may use the cached read.
+ */
+export async function getStripeConnectEnabled(opts?: {
+  fresh?: boolean;
+}): Promise<boolean> {
+  const settings = await getSiteSettings(opts);
+  return settings.stripeConnectEnabled;
 }
 
 /** Invalidate the in-memory cache (call after PATCH). */

@@ -88,6 +88,8 @@ const patchSchema = z.object({
   maxMaxRefreshes: z.number().int().min(0).max(100).optional(),
   viewFreezeDays: z.number().int().min(1).max(365).optional(),
   maintenanceMode: z.boolean().optional(),
+  // Master switch for automatic Stripe Connect creator payouts (default ON).
+  stripeConnectEnabled: z.boolean().optional(),
   // Inspiration settings
   inspirationAutoRefresh: z.boolean().optional(),
   inspirationRefreshHour: z.number().int().min(0).max(23).optional(),

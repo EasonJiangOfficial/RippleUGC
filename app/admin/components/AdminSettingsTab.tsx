@@ -12,6 +12,7 @@ import {
   Bot,
   Power,
   Mail,
+  Banknote,
 } from "lucide-react";
 import {
   SettingField,
@@ -306,6 +307,35 @@ export default function AdminSettingsTab({
                 }
                 tone="danger"
               />
+            </SettingsGroup>
+
+            <SettingsGroup
+              icon={Banknote}
+              iconBg="bg-emerald-500/10"
+              iconColor="text-emerald-600 dark:text-emerald-400"
+              title="Stripe Connect automatic payouts"
+              hint="Master switch for the automatic ACH-debit + Connect transfer payout pipeline"
+              className="lg:col-span-2"
+            >
+              <AdminToggle
+                checked={settingsForm.stripeConnectEnabled}
+                onChange={(next) =>
+                  onSetSettingsForm({
+                    ...settingsForm,
+                    stripeConnectEnabled: next,
+                  })
+                }
+                label="Automatic Connect payouts"
+                description={
+                  settingsForm.stripeConnectEnabled
+                    ? "ON — closing a pay cycle debits the brand's bank via ACH and pays Connect-eligible creators automatically."
+                    : "OFF — new cycles fall back to manual PayPal/Wise payouts (the brand pays each creator with Pay Now)."
+                }
+              />
+              <p className="mt-2 text-xs leading-relaxed text-themed-muted">
+                Turning this off does not claw back Connect transfers already in
+                flight — it only changes how newly closed cycles are paid.
+              </p>
             </SettingsGroup>
           </div>
 

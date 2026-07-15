@@ -112,6 +112,8 @@ export interface SiteSettingsData {
   maxMaxRefreshes: number;
   viewFreezeDays: number;
   maintenanceMode: boolean;
+  // Master switch for automatic Stripe Connect creator payouts (default ON).
+  stripeConnectEnabled: boolean;
   inspirationAutoRefresh: boolean;
   inspirationRefreshHour: number;
   inspirationMaxScrapePerRun: number;

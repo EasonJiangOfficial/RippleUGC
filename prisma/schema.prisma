@@ -1151,6 +1151,13 @@ model SiteSettings {
   viewFreezeDays    Int     @default(30)
   maintenanceMode   Boolean @default(false)
 
+  // Master switch for automatic Stripe Connect creator payouts. Default ON —
+  // when on, closing a pay cycle routes Connect-eligible creators through the
+  // ACH-debit + transfer pipeline; when off, new cycles fall back to the manual
+  // PayPal/Wise lane. Read by both the Next app AND the Railway worker via the
+  // same DB. Replaces the legacy STRIPE_CONNECT_ENABLED env flag.
+  stripeConnectEnabled Boolean @default(true)
+
   // Public creator inspiration settings
   inspirationAutoRefresh     Boolean @default(true) // enable daily auto-refresh
   inspirationRefreshHour     Int     @default(3) // hour of day (0-23) to run refresh
