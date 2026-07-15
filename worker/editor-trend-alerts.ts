@@ -191,7 +191,9 @@ export async function evaluateAllEditorTrends(
   now: Date = new Date(),
 ): Promise<EditorTrendRunSummary> {
   const orgs: OrgRow[] = await prisma.user.findMany({
-    where: { role: "BRAND" },
+    // alertsEnabled=false (Settings → Features) is the org's Alerts MASTER
+    // toggle — exclude disabled orgs from editor-trend evaluation.
+    where: { role: "BRAND", alertsEnabled: true },
     select: { id: true },
   });
 
