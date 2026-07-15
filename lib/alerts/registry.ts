@@ -177,6 +177,14 @@ export const ALERT_CODES = {
   // threw — so the whole cycle is payable by NEITHER lane until prep is re-run.
   // Entity-scoped per cycle. Operators must re-run prep or reconcile by hand.
   STRIPE_CONNECT_PREP_FAILED: "STRIPE_CONNECT_PREP_FAILED",
+  // Strand-recovery sweep found a CLOSED cycle whose Payment rows are sentinel-
+  // locked STRIPE_CONNECT but which has ZERO PayCycleFunding rows (prep never
+  // committed — a throw the try/catch missed, or a process crash between the
+  // close-commit and prep), WHILE Stripe Connect is DISABLED. The sweep does not
+  // auto-recover when OFF (a re-prep would create transfers the fund job won't
+  // fire, and unattended sentinel-unlock on a money seam is too risky) — an
+  // operator must decide. Entity-scoped per cycle so it dedupes across ticks.
+  STRIPE_CONNECT_STRAND_DETECTED: "STRIPE_CONNECT_STRAND_DETECTED",
   // Plan sync (lib/plan.ts syncPlanFromStripe)
   PLAN_SYNC_FAILED: "PLAN_SYNC_FAILED",
   // Stripe checkout

@@ -267,6 +267,7 @@ export function vaWarmupReminderJobId(
 export type StripeConnectPayoutJobData =
   | { kind: "fund"; payCycleId?: string; payCycleFundingId?: string }
   | { kind: "reconcile-funding" }
+  | { kind: "strand-recovery" }
   | { kind: "transfer" }
   | { kind: "track-payouts" };
 

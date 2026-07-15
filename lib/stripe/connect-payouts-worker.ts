@@ -1402,6 +1402,118 @@ export async function handleConnectedAccountPayoutEvent(
   });
 }
 
+export interface StrandRecoveryResult {
+  scanned: number;
+  reprepared: number;
+  alerted: number;
+}
+
+/**
+ * CONCERN-A backstop — recover a cycle stranded by a process CRASH (SIGKILL, OOM,
+ * deploy restart) in the window between closePayCycle's close-tx COMMIT and its
+ * post-commit prep. The try/catch in closePayCycle cannot catch a crash, so
+ * without this sweep the sentinel pre-stamp makes a crash STRICTLY WORSE than
+ * before the diff: the cycle is CLOSED, its Payment rows are sentinel-stamped
+ * STRIPE_CONNECT (legacy PayPal/Wise can't claim them), and prep never committed
+ * so NO PayCycleFunding / PayoutTransfer rows exist (Connect can't pay either) —
+ * the whole cycle is unpayable by either lane, silently.
+ *
+ * STRAND PREDICATE (precise, to avoid ANY double-pay):
+ *   status=CLOSED
+ *   AND ≥1 Payment row provider=STRIPE_CONNECT and still-payable (PENDING/APPROVED)
+ *   AND ZERO PayCycleFunding rows (`funding: null`).
+ * Zero funding is the safe signal that prep never committed — prep creates the
+ * funding row INSIDE its tx, so both a throw-rollback and a crash leave zero
+ * funding. If ANY PayCycleFunding row exists, the cycle is the
+ * reconcileExistingFundingOnReclose domain and is LEFT UNTOUCHED here.
+ *
+ * RECOVERY:
+ *   - Connect ENABLED (fresh read): re-run prepareStripeConnectPayoutsForCycle.
+ *     It is idempotent — PayCycleFunding.payCycleId + idempotencyKey are @unique,
+ *     PayoutTransfer is @@unique([payCycleId,userId]) with idempotencyKey @unique
+ *     and createMany({ skipDuplicates: true }), and prep's own P2002 catch returns
+ *     the existing funding — so re-running produces identical rows, never doubles.
+ *     Also alerted (STRIPE_CONNECT_PREP_FAILED, recovered:true) so recoveries are
+ *     observable.
+ *   - Connect DISABLED (fresh read): do NOT re-prep (the fund job won't fire while
+ *     OFF) and do NOT auto-unlock sentinel rows unattended on a money seam.
+ *     recordAlert(STRIPE_CONNECT_STRAND_DETECTED), entity-scoped per cycle so it
+ *     dedupes across ticks — an operator decides.
+ */
+export async function runStripeConnectStrandRecoveryJob(params: {
+  limit?: number;
+} = {}): Promise<StrandRecoveryResult> {
+  // FRESH read: this is a money-seam decision (re-prep vs. hands-off), and the
+  // worker is a separate process — never route on a stale-cached toggle.
+  const connectOn = await enabled();
+
+  const candidates = await prisma.payCycle.findMany({
+    where: {
+      status: "CLOSED",
+      funding: null,
+      payments: {
+        some: {
+          provider: CONNECT_PAYMENT_PROVIDER,
+          status: { in: ["PENDING", "APPROVED"] },
+        },
+      },
+    },
+    select: { id: true, brandId: true },
+    take: params.limit ?? 50,
+  });
+
+  let reprepared = 0;
+  let alerted = 0;
+
+  for (const cycle of candidates) {
+    if (connectOn) {
+      try {
+        // skipEnabledCheck: we already read the toggle FRESH above and are in the
+        // enabled branch; re-reading could straddle a flip and strand again.
+        await prepareStripeConnectPayoutsForCycle(cycle.id, {
+          skipEnabledCheck: true,
+        });
+        reprepared += 1;
+        await recordAlert({
+          severity: "ERROR",
+          source: ALERT_SOURCES.STRIPE_CONNECT_PAYOUTS,
+          code: ALERT_CODES.STRIPE_CONNECT_PREP_FAILED,
+          message: `Strand recovery: re-ran Connect prep for CLOSED pay cycle ${cycle.id} whose Payment rows were sentinel-locked with no funding (prep never committed — likely a crash between close and prep). Funding + transfer rows are now created; the fund/transfer ticks will pay eligible creators.`,
+          entityType: "payCycle",
+          entityId: cycle.id,
+          context: { payCycleId: cycle.id, brandId: cycle.brandId, recovered: true },
+        });
+      } catch (err) {
+        // Re-prep itself failed — surface it; the strand persists for next tick.
+        await recordAlert({
+          severity: "ERROR",
+          source: ALERT_SOURCES.STRIPE_CONNECT_PAYOUTS,
+          code: ALERT_CODES.STRIPE_CONNECT_PREP_FAILED,
+          message: `Strand recovery FAILED to re-prep CLOSED pay cycle ${cycle.id} — the strand persists until the next tick or a manual reconcile. ${err instanceof Error ? err.message : String(err)}`,
+          error: err,
+          entityType: "payCycle",
+          entityId: cycle.id,
+          context: { payCycleId: cycle.id, brandId: cycle.brandId, recovered: false },
+        });
+      }
+    } else {
+      // Connect DISABLED — hands off. Alert once per cycle (entity-scoped dedup).
+      await recordAlert({
+        severity: "ERROR",
+        source: ALERT_SOURCES.STRIPE_CONNECT_PAYOUTS,
+        code: ALERT_CODES.STRIPE_CONNECT_STRAND_DETECTED,
+        message: `Strand detected: CLOSED pay cycle ${cycle.id} has Connect-sentinel-locked Payment rows but no funding, and Stripe Connect is DISABLED — not auto-recovering. Re-enable Connect (auto-heals next tick) or manually unlock these rows to the legacy lane.`,
+        entityType: "payCycle",
+        entityId: cycle.id,
+        context: { payCycleId: cycle.id, brandId: cycle.brandId },
+      });
+      alerted += 1;
+    }
+  }
+
+  return { scanned: candidates.length, reprepared, alerted };
+}
+
 export async function runStripeConnectPayoutTracking(params: {
   limit?: number;
 } = {}): Promise<StripeConnectJobResult> {

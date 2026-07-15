@@ -225,6 +225,7 @@ import {
   runStripeConnectFundingReconciliation,
   runStripeConnectPayoutTracking,
   runStripeConnectTransferJob,
+  runStripeConnectStrandRecoveryJob,
 } from "@/lib/stripe/connect-payouts-worker";
 // ─── WORKER_ROLES gate (health phase 2) ─────────────────────────────────────
 // Parse the plural WORKER_ROLES env ONCE, before ANY worker/cron registration.
@@ -2060,6 +2061,9 @@ const stripeConnectPayoutWorker = roles.has("housekeeping") ? new Worker<StripeC
         case "reconcile-funding":
           await runStripeConnectFundingReconciliation();
           break;
+        case "strand-recovery":
+          await runStripeConnectStrandRecoveryJob();
+          break;
         case "transfer":
           await runStripeConnectTransferJob();
           break;
@@ -2543,6 +2547,15 @@ if (roles.has("housekeeping")) cron.schedule("20 * * * *", () => {
     }
     try {
       const bucket = Math.floor(Date.now() / (60 * 60 * 1000));
+      // Strand recovery runs FIRST each tick (before the fund job): it heals any
+      // cycle CLOSED with sentinel-locked Payment rows but no funding (a crash
+      // between close-commit and prep — CONCERN-A), so the same tick's fund and
+      // transfer ticks then pay its creators.
+      await stripeConnectPayoutQueue.add(
+        "strand-recovery",
+        { kind: "strand-recovery" },
+        { jobId: `stripe-connect-strand-recovery-${bucket}` },
+      );
       await stripeConnectPayoutQueue.add(
         "reconcile-funding",
         { kind: "reconcile-funding" },

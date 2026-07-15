@@ -1310,8 +1310,15 @@ export async function POST(req: NextRequest) {
     }
 
     // Connect events are inert while the toggle is off — ledger + ack, no
-    // dispatch. Cached read is fine here (webhook dispatch is not a money seam).
-    if (!(await getStripeConnectEnabled())) {
+    // dispatch. FRESH read (not cached): the disabled branch marks the event
+    // PROCESSED and 200s, and Stripe never retries a 200 — so a stale OFF cache
+    // permanently DROPS the event. That bites right after an admin turns Connect
+    // ON: a stale-cache instance (still reading OFF for up to 30s) would ack-and-
+    // drop a real Connect event (payout.failed, account.updated) instead of
+    // dispatching it. A fresh read closes that stale window, matching the money
+    // seams. No other behavior change: when genuinely OFF this still ledgers +
+    // acks; when ON it falls through to normal dispatch as before.
+    if (!(await getStripeConnectEnabled({ fresh: true }))) {
       await markStripeEventLedgerProcessed(event.id).catch((e) => {
         console.error("[stripe/webhook] failed to mark disabled Connect event processed:", e);
       });
