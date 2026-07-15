@@ -1228,6 +1228,49 @@ describe("Stripe Connect payout worker helpers", () => {
     );
   });
 
+  it("Codex test 3 / D3: with the kill switch OFF, held PAYMENT_PROCESSING/PAYMENT_SUCCEEDED fundings alert per-row and are NEVER advanced", async () => {
+    // D3: while OFF, the reconciler also scans PAYMENT_PROCESSING/PAYMENT_SUCCEEDED
+    // rows with a live PaymentIntent (ACH debit already in flight) and alerts each
+    // instead of silently freezing with no signal. It must NOT retrieve/advance
+    // them (money-state machine stays frozen while OFF).
+    mockGetStripeConnectEnabled.mockResolvedValue(false);
+    mockPrisma.payCycleFunding.findMany.mockImplementation(
+      async (args: {
+        where?: { status?: unknown; stripePaymentIntentId?: unknown };
+      }) => {
+        const status = args?.where?.status;
+        const isHeldQuery =
+          status !== null &&
+          typeof status === "object" &&
+          "in" in (status as object);
+        return isHeldQuery
+          ? [
+              { id: "funding-held-1", payCycleId: "cycle-held-1", status: "PAYMENT_PROCESSING" },
+              { id: "funding-held-2", payCycleId: "cycle-held-2", status: "PAYMENT_SUCCEEDED" },
+            ]
+          : [];
+      },
+    );
+
+    const result = await runStripeConnectFundingReconciliation();
+
+    expect(result).toEqual({ scanned: 2, updated: 0, skipped: 2 });
+    const heldAlerts = mockRecordAlert.mock.calls.filter(
+      (c) => (c[0] as { code?: string }).code === "STRIPE_CONNECT_STRAND_DETECTED",
+    );
+    expect(heldAlerts).toHaveLength(2);
+    expect(
+      heldAlerts.map((c) => (c[0] as { entityId?: string }).entityId).sort(),
+    ).toEqual(["cycle-held-1", "cycle-held-2"]);
+    expect(heldAlerts.every((c) => (c[0] as { severity?: string }).severity === "WARN")).toBe(
+      true,
+    );
+    // No money initiation of any kind: no PI retrieve/create, no funding advance.
+    expect(mockStripe.paymentIntents.retrieve).not.toHaveBeenCalled();
+    expect(mockStripe.paymentIntents.create).not.toHaveBeenCalled();
+    expect(mockPrisma.payCycleFunding.updateMany).not.toHaveBeenCalled();
+  });
+
   it("transfer job only processes rows whose funding is already FUNDS_AVAILABLE", async () => {
     mockPrisma.payoutTransfer.findMany.mockResolvedValue([]);
 
@@ -1879,9 +1922,13 @@ describe("Stripe Connect payout worker helpers", () => {
     // Codex B4: readiness was confirmed from a FRESH accounts.retrieve.
     expect(mockStripe.accounts.retrieve).toHaveBeenCalledWith("acct_ready");
     // D4.2: the fresh live snapshot is persisted BEFORE the candidates scan, so
-    // the DB mirror can't flip the re-armed transfer straight back.
+    // the DB mirror can't flip the re-armed transfer straight back. syncConnected
+    // PayoutAccountFromStripe is called WITH a timestamp here, so the D4.1
+    // monotonic-guard WHERE shape applies too.
     expect(mockPrisma.connectedPayoutAccount.updateMany).toHaveBeenCalledWith(
-      expect.objectContaining({ where: { stripeAccountId: "acct_ready" } }),
+      expect.objectContaining({
+        where: expect.objectContaining({ stripeAccountId: "acct_ready" }),
+      }),
     );
     // Candidates are POST-debit (FUNDS_AVAILABLE), positive-amount, this-account
     // only, AND — Codex B2 — ONLY the not-READY producer (failureReason discriminator).
@@ -1974,7 +2021,41 @@ describe("Stripe Connect payout worker helpers", () => {
     expect(mockPrisma.payoutTransfer.updateMany).not.toHaveBeenCalled();
   });
 
-  it("Codex B4: a failed live accounts.retrieve fails SAFE — re-arms nothing and alerts", async () => {
+  it("Codex test 5: a late RESTRICTED payload does NOT block re-arm when the LIVE account is actually READY", async () => {
+    // Inverse of the stale-READY hazard above: the webhook payload SAYS
+    // RESTRICTED (out-of-order/late delivery of an older event), but the fresh
+    // accounts.retrieve confirms the account is now genuinely READY. Readiness
+    // still comes ONLY from the live read — a stale-restricted payload must
+    // never suppress a legitimate re-arm.
+    const staleRestrictedPayload = {
+      id: "acct_ready",
+      payouts_enabled: false,
+      capabilities: { transfers: "inactive" },
+      details_submitted: true,
+      requirements: { currently_due: ["external_account"], past_due: [] },
+    };
+    mockStripe.accounts.retrieve.mockResolvedValue(readyAccount);
+    mockPrisma.payoutTransfer.findMany.mockResolvedValue([
+      { id: "pt_1", payCycleId: "cycle-1", userId: "creator-1", amountCents: 5_000 },
+    ]);
+    mockPrisma.payment.findFirst.mockResolvedValue({ id: "pay-1" });
+    mockPrisma.payoutTransfer.updateMany.mockResolvedValue({ count: 1 });
+
+    const result = await rearmIneligibleTransfersOnAccountReady(
+      staleRestrictedPayload as never,
+    );
+
+    expect(result).toEqual({ rearmed: 1 });
+    expect(mockStripe.accounts.retrieve).toHaveBeenCalledWith("acct_ready");
+    expect(mockPrisma.payoutTransfer.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { id: "pt_1", transferStatus: "INELIGIBLE" },
+        data: { transferStatus: "PENDING", failureReason: null },
+      }),
+    );
+  });
+
+  it("Codex test 5: a failed live accounts.retrieve fails SAFE — re-arms nothing and never queries candidates", async () => {
     mockStripe.accounts.retrieve.mockRejectedValue(new Error("stripe 500"));
     mockPrisma.payoutTransfer.findMany.mockResolvedValue([
       { id: "pt_x", payCycleId: "cycle-1", userId: "creator-1", amountCents: 5_000 },

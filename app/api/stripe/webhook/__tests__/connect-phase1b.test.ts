@@ -6,9 +6,11 @@ const mockSubRetrieve = vi.fn();
 const mockPlanForPriceId = vi.fn();
 // D7: handleConnectedAccountPayoutEvent correlates a payout to its transfers via
 // getStripe().balanceTransactions.list; D4/D4.2's rearm path reads
-// getStripe().accounts.retrieve. Neither was previously exported by this mock.
+// getStripe().accounts.retrieve; D2(c) retrieves the LIVE PI before releasing a
+// failed funding. None of these were previously exported by this mock.
 const mockBalanceTransactionsList = vi.fn();
 const mockAccountsRetrieve = vi.fn();
+const mockPaymentIntentsRetrieve = vi.fn();
 
 vi.mock("@/lib/stripe", () => ({
   isWarmupPriceId: () => false,
@@ -28,11 +30,17 @@ vi.mock("@/lib/stripe", () => ({
     accounts: {
       retrieve: (...args: unknown[]) => mockAccountsRetrieve(...args),
     },
+    paymentIntents: {
+      retrieve: (...args: unknown[]) => mockPaymentIntentsRetrieve(...args),
+    },
   }),
 }));
 
 const mockConnectedUpdateMany = vi.fn();
 const mockFundingUpdateMany = vi.fn();
+// D2(a)+(b): funding-webhook handlers now load OWNED candidates via findMany
+// (full ownership predicate) before updateMany-ing each by id.
+const mockFundingFindMany = vi.fn();
 const mockPayoutTransferUpdateMany = vi.fn();
 const mockStripeEventLedgerCreate = vi.fn();
 const mockStripeEventLedgerUpdate = vi.fn();
@@ -53,6 +61,7 @@ vi.mock("@/lib/prisma", () => ({
     },
     payCycleFunding: {
       updateMany: (...args: unknown[]) => mockFundingUpdateMany(...args),
+      findMany: (...args: unknown[]) => mockFundingFindMany(...args),
     },
     payoutTransfer: {
       updateMany: (...args: unknown[]) => mockPayoutTransferUpdateMany(...args),
@@ -165,10 +174,23 @@ describe("POST /api/stripe/webhook — Stripe Connect Phase 1b", () => {
     // D7: default an empty payout batch (nothing correlated) unless a test
     // overrides — mirrors the fail-safe "nothing correlated" WARN path.
     mockBalanceTransactionsList.mockResolvedValue({ data: [], has_more: false });
-    // D8: the PAID path's $transaction — tx exposes the same mocked collections.
+    // D4/D4.2 rearm + D2(c) live-PI check: default both live reads to FAIL
+    // (fail-safe) so a test that doesn't care about rearm/release still exercises
+    // the source's own error-handling path instead of throwing on an unmocked
+    // `undefined` account/PI. Tests that DO exercise rearm/release override these.
+    mockAccountsRetrieve.mockRejectedValue(new Error("not stubbed in this test"));
+    mockPaymentIntentsRetrieve.mockRejectedValue(new Error("not stubbed in this test"));
+    // D2(a)+(b): no owned funding candidates unless a test overrides.
+    mockFundingFindMany.mockResolvedValue([]);
+    // D8: the payout.paid $transaction, AND the pre-existing funding-release
+    // $transaction (releaseConnectCycleToLegacyOnFundingFailure) — both share
+    // this mock, so `tx` exposes every collection either one touches.
     mockPaymentUpdateMany.mockResolvedValue({ count: 0 });
     mockTransaction.mockImplementation(async (fn: (tx: unknown) => unknown) =>
       fn({
+        payCycleFunding: {
+          updateMany: (...args: unknown[]) => mockFundingUpdateMany(...args),
+        },
         payoutTransfer: {
           findMany: (...args: unknown[]) => mockPayoutTransferFindMany(...args),
           updateMany: (...args: unknown[]) => mockPayoutTransferUpdateMany(...args),
@@ -276,7 +298,13 @@ describe("POST /api/stripe/webhook — Stripe Connect Phase 1b", () => {
     // The account.updated sync RAN despite OFF.
     expect(mockConnectedUpdateMany).toHaveBeenCalledWith(
       expect.objectContaining({
-        where: { stripeAccountId: "acct_1" },
+        where: {
+          stripeAccountId: "acct_1",
+          OR: [
+            { lastSyncedEventAt: null },
+            { lastSyncedEventAt: { lt: new Date(1_767_000_000 * 1000) } },
+          ],
+        },
         data: expect.objectContaining({ status: "READY" }),
       }),
     );
@@ -325,6 +353,12 @@ describe("POST /api/stripe/webhook — Stripe Connect Phase 1b", () => {
 
   it("payment_intent.succeeded advances funding only to PAYMENT_SUCCEEDED", async () => {
     const POST = await loadPost();
+    // D2(a)+(b): the succeeded handler now loads OWNED candidates first — full
+    // predicate (kind, payCycleId, brandId, usd, exact amount) — before advancing
+    // each by id.
+    mockFundingFindMany.mockResolvedValue([
+      { id: "funding-1", payCycleId: "cycle-1", brandId: "brand-1", totalAmountCents: 10_000 },
+    ]);
     mockConstructEvent.mockReturnValue({
       id: "evt_pi_succeeded",
       type: "payment_intent.succeeded",
@@ -334,7 +368,13 @@ describe("POST /api/stripe/webhook — Stripe Connect Phase 1b", () => {
         object: {
           id: "pi_funding_1",
           status: "succeeded",
-          metadata: { payCycleId: "cycle-1", brandId: "brand-1" },
+          currency: "usd",
+          amount: 10_000,
+          metadata: {
+            kind: "pay_cycle_funding",
+            payCycleId: "cycle-1",
+            brandId: "brand-1",
+          },
         },
       },
     });
@@ -342,20 +382,141 @@ describe("POST /api/stripe/webhook — Stripe Connect Phase 1b", () => {
     const res = await POST(makeReq());
 
     expect(res.status).toBe(200);
-    expect(mockFundingUpdateMany).toHaveBeenCalledWith(
-      expect.objectContaining({
-        where: expect.objectContaining({
-          status: { in: ["PENDING", "PAYMENT_PROCESSING"] },
-        }),
-        data: {
-          stripePaymentIntentId: "pi_funding_1",
-          status: "PAYMENT_SUCCEEDED",
-        },
-      }),
-    );
+    expect(mockFundingUpdateMany).toHaveBeenCalledWith({
+      where: { id: "funding-1", status: { in: ["PENDING", "PAYMENT_PROCESSING"] } },
+      data: {
+        stripePaymentIntentId: "pi_funding_1",
+        status: "PAYMENT_SUCCEEDED",
+      },
+    });
     expect(mockFundingUpdateMany).not.toHaveBeenCalledWith(
       expect.objectContaining({
         data: expect.objectContaining({ status: "FUNDS_AVAILABLE" }),
+      }),
+    );
+  });
+
+  // ── Codex test 4 / D2: the funding-webhook ownership matrix ─────────────
+  it("Codex test 4(a): a connected-account PI (event.account set) never mutates our funding", async () => {
+    const POST = await loadPost();
+    mockFundingFindMany.mockResolvedValue([
+      { id: "funding-1", payCycleId: "cycle-1", brandId: "brand-1", totalAmountCents: 10_000 },
+    ]);
+    mockConstructEvent.mockReturnValue({
+      id: "evt_pi_connected",
+      type: "payment_intent.succeeded",
+      livemode: false,
+      account: "acct_connected", // a connected-account PI can never be our funding
+      created: 1_767_000_006,
+      data: {
+        object: {
+          id: "pi_connected_1",
+          status: "succeeded",
+          currency: "usd",
+          amount: 10_000,
+          metadata: {
+            kind: "pay_cycle_funding",
+            payCycleId: "cycle-1",
+            brandId: "brand-1",
+          },
+        },
+      },
+    });
+
+    const res = await POST(makeReq());
+
+    expect(res.status).toBe(200);
+    // Rejected BEFORE even querying candidates.
+    expect(mockFundingFindMany).not.toHaveBeenCalled();
+    expect(mockFundingUpdateMany).not.toHaveBeenCalled();
+  });
+
+  it("Codex test 4(b): a PI whose kind/brandId/currency/amount doesn't match the funding row is never mutated", async () => {
+    const POST = await loadPost();
+    mockFundingFindMany.mockResolvedValue([
+      { id: "funding-1", payCycleId: "cycle-1", brandId: "brand-1", totalAmountCents: 10_000 },
+    ]);
+    const base = {
+      id: "pi_mismatch",
+      status: "succeeded",
+      currency: "usd",
+      amount: 10_000,
+      metadata: {
+        kind: "pay_cycle_funding",
+        payCycleId: "cycle-1",
+        brandId: "brand-1",
+      },
+    };
+    const mismatches: Array<Record<string, unknown>> = [
+      { ...base, metadata: { ...base.metadata, kind: "something_else" } },
+      { ...base, metadata: { ...base.metadata, brandId: "brand-OTHER" } },
+      { ...base, currency: "eur" },
+      { ...base, amount: 9_999 },
+    ];
+
+    for (const [i, object] of mismatches.entries()) {
+      mockFundingUpdateMany.mockClear();
+      mockConstructEvent.mockReturnValue({
+        id: `evt_mismatch_${i}`,
+        type: "payment_intent.succeeded",
+        livemode: false,
+        created: 1_767_000_007 + i,
+        data: { object },
+      });
+      const res = await POST(makeReq());
+      expect(res.status).toBe(200);
+      expect(mockFundingUpdateMany).not.toHaveBeenCalled();
+    }
+  });
+
+  it("Codex test 4(d) / D2(c): payment_intent.payment_failed does NOT release when the LIVE PI has actually succeeded", async () => {
+    const POST = await loadPost();
+    mockFundingFindMany.mockResolvedValue([
+      { id: "funding-1", payCycleId: "cycle-1", brandId: "brand-1", totalAmountCents: 10_000 },
+    ]);
+    // The webhook-delivered object says the PI failed, but a LIVE retrieve
+    // disagrees (a transient failure that later succeeded, or a stale/misdelivered
+    // event) — the release is IRREVERSIBLE, so it must never fire on stale data.
+    mockPaymentIntentsRetrieve.mockResolvedValue({
+      id: "pi_funding_1",
+      status: "succeeded",
+      currency: "usd",
+      amount: 10_000,
+      metadata: {
+        kind: "pay_cycle_funding",
+        payCycleId: "cycle-1",
+        brandId: "brand-1",
+      },
+    });
+    mockConstructEvent.mockReturnValue({
+      id: "evt_pi_failed_stale",
+      type: "payment_intent.payment_failed",
+      livemode: false,
+      created: 1_767_000_020,
+      data: {
+        object: {
+          id: "pi_funding_1",
+          status: "requires_payment_method",
+          currency: "usd",
+          amount: 10_000,
+          metadata: {
+            kind: "pay_cycle_funding",
+            payCycleId: "cycle-1",
+            brandId: "brand-1",
+          },
+        },
+      },
+    });
+
+    const res = await POST(makeReq());
+
+    expect(res.status).toBe(200);
+    expect(mockPaymentIntentsRetrieve).toHaveBeenCalledWith("pi_funding_1");
+    // No release transaction fired at all.
+    expect(mockTransaction).not.toHaveBeenCalled();
+    expect(mockFundingUpdateMany).not.toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ status: "FAILED" }),
       }),
     );
   });
@@ -394,6 +555,12 @@ describe("POST /api/stripe/webhook — Stripe Connect Phase 1b", () => {
   it("F4 / Codex test 6: an in-flight payout.failed is recorded even while the toggle is OFF", async () => {
     const POST = await loadPost();
     mockGetStripeConnectEnabled.mockResolvedValue(false);
+    // D7: correlation to the payout's balance transactions is NOT gated by the
+    // toggle — it must still run while OFF (it's detection, not initiation).
+    mockBalanceTransactionsList.mockResolvedValue({
+      data: [{ source: "tr_1" }],
+      has_more: false,
+    });
     mockConstructEvent.mockReturnValue({
       id: "evt_payout_failed",
       type: "payout.failed",
@@ -406,8 +573,13 @@ describe("POST /api/stripe/webhook — Stripe Connect Phase 1b", () => {
     const res = await POST(makeReq());
 
     expect(res.status).toBe(200);
+    expect(mockBalanceTransactionsList).toHaveBeenCalledWith(
+      expect.objectContaining({ payout: "po_1", limit: 100 }),
+      { stripeAccount: "acct_creator_1" },
+    );
     expect(mockPayoutTransferUpdateMany).toHaveBeenCalledWith(
       expect.objectContaining({
+        where: expect.objectContaining({ stripeTransferId: { in: ["tr_1"] } }),
         data: expect.objectContaining({ payoutStatus: "FAILED" }),
       }),
     );
@@ -466,8 +638,16 @@ describe("POST /api/stripe/webhook — Stripe Connect Phase 1b", () => {
     );
   });
 
-  it("connected-account payout.paid marks transferred rows PAID to bank", async () => {
+  it("connected-account payout.paid marks transferred rows PAID to bank and confirms the sentinel Payment", async () => {
     const POST = await loadPost();
+    mockBalanceTransactionsList.mockResolvedValue({
+      data: [{ source: "tr_1" }],
+      has_more: false,
+    });
+    // D8: the (payCycleId, userId) pairs the $transaction reads BEFORE the flip.
+    mockPayoutTransferFindMany.mockResolvedValue([
+      { payCycleId: "cycle-1", userId: "creator-1" },
+    ]);
     mockConstructEvent.mockReturnValue({
       id: "evt_payout_paid",
       type: "payout.paid",
@@ -490,6 +670,7 @@ describe("POST /api/stripe/webhook — Stripe Connect Phase 1b", () => {
       expect.objectContaining({
         where: expect.objectContaining({
           transferStatus: "TRANSFERRED",
+          stripeTransferId: { in: ["tr_1"] },
           user: {
             connectedPayoutAccount: {
               stripeAccountId: "acct_creator_1",
@@ -497,6 +678,17 @@ describe("POST /api/stripe/webhook — Stripe Connect Phase 1b", () => {
           },
         }),
         data: { payoutStatus: "PAID", failureReason: null },
+      }),
+    );
+    expect(mockPaymentUpdateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({
+          payCycleId: "cycle-1",
+          creatorId: "creator-1",
+          provider: "STRIPE_CONNECT",
+          status: { in: ["PENDING", "APPROVED", "SENT"] },
+        }),
+        data: expect.objectContaining({ status: "CONFIRMED" }),
       }),
     );
   });
