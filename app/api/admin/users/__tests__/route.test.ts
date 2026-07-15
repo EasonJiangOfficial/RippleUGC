@@ -42,7 +42,35 @@ vi.mock("@/lib/plan", () => ({
     planMock.cancelStripeSubscription(...a),
 }));
 
-import { POST } from "../route";
+// ─── user-delete helper mock (DELETE handler) — hoisted stand-in error classes
+//     so the route's `instanceof` checks resolve against the SAME constructors ─
+const { InFlightPayoutError, UserNotFoundError } = vi.hoisted(() => ({
+  InFlightPayoutError: class extends Error {
+    constructor(message = "in flight") {
+      super(message);
+      this.name = "InFlightPayoutError";
+    }
+  },
+  UserNotFoundError: class extends Error {
+    constructor(message = "not found") {
+      super(message);
+      this.name = "UserNotFoundError";
+    }
+  },
+}));
+const userDeleteHelpers = vi.hoisted(() => ({
+  assertUserDeletable: vi.fn(),
+  deleteUserPreservingFinancials: vi.fn(),
+}));
+vi.mock("@/lib/user-delete", () => ({
+  assertUserDeletable: (...a: unknown[]) => userDeleteHelpers.assertUserDeletable(...a),
+  deleteUserPreservingFinancials: (...a: unknown[]) =>
+    userDeleteHelpers.deleteUserPreservingFinancials(...a),
+  InFlightPayoutError,
+  UserNotFoundError,
+}));
+
+import { POST, DELETE } from "../route";
 
 const asAdmin = () =>
   adminAuthMock.requireAdmin.mockResolvedValue({
@@ -172,5 +200,94 @@ describe("POST /api/admin/users restore-trial — plan-clobber guard (through th
         }),
       }),
     );
+  });
+});
+
+// ─── DELETE /api/admin/users?id=xxx — delete a user, PRESERVING payments ───────
+function delReq(id?: string): NextRequest {
+  const url = id
+    ? `http://localhost/api/admin/users?id=${id}`
+    : "http://localhost/api/admin/users";
+  return new NextRequest(url, { method: "DELETE" });
+}
+
+describe("DELETE /api/admin/users — payment-preserving deletion", () => {
+  beforeEach(() => {
+    prismaMock.user.delete.mockResolvedValue({ id: "u1" });
+    planMock.cancelStripeSubscription.mockResolvedValue(undefined);
+    userDeleteHelpers.assertUserDeletable.mockResolvedValue(undefined);
+    userDeleteHelpers.deleteUserPreservingFinancials.mockResolvedValue({
+      paymentsDetachedAsBrand: 0,
+      paymentsDetachedAsCreator: 0,
+      payCyclesDeleted: 0,
+    });
+  });
+
+  it("deletes an existing user via the payment-preserving helper → 200 { ok: true }", async () => {
+    asAdmin();
+    prismaMock.user.findUnique.mockResolvedValue({ id: "u1" });
+
+    const res = await DELETE(delReq("u1"), {});
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ ok: true });
+
+    // Guard runs BEFORE Stripe cancel; the helper owns the delete (never a raw
+    // prisma.user.delete()).
+    expect(userDeleteHelpers.assertUserDeletable).toHaveBeenCalledWith("u1");
+    expect(planMock.cancelStripeSubscription).toHaveBeenCalledWith("u1");
+    expect(userDeleteHelpers.deleteUserPreservingFinancials).toHaveBeenCalledWith("u1");
+    const guardAt = userDeleteHelpers.assertUserDeletable.mock.invocationCallOrder[0];
+    const stripeAt = planMock.cancelStripeSubscription.mock.invocationCallOrder[0];
+    expect(guardAt).toBeLessThan(stripeAt);
+    expect(prismaMock.user.delete).not.toHaveBeenCalled();
+  });
+
+  it("non-admin → 403, nothing looked up or deleted", async () => {
+    asNonAdmin();
+    const res = await DELETE(delReq("u1"), {});
+    expect(res.status).toBe(403);
+    expect(prismaMock.user.findUnique).not.toHaveBeenCalled();
+    expect(userDeleteHelpers.deleteUserPreservingFinancials).not.toHaveBeenCalled();
+  });
+
+  it("missing id → 400, nothing looked up or deleted", async () => {
+    asAdmin();
+    const res = await DELETE(delReq(), {});
+    expect(res.status).toBe(400);
+    expect(prismaMock.user.findUnique).not.toHaveBeenCalled();
+    expect(userDeleteHelpers.deleteUserPreservingFinancials).not.toHaveBeenCalled();
+  });
+
+  it("unknown user → 404, no Stripe cancel, no delete", async () => {
+    asAdmin();
+    prismaMock.user.findUnique.mockResolvedValue(null);
+    const res = await DELETE(delReq("ghost"), {});
+    expect(res.status).toBe(404);
+    expect(planMock.cancelStripeSubscription).not.toHaveBeenCalled();
+    expect(userDeleteHelpers.deleteUserPreservingFinancials).not.toHaveBeenCalled();
+  });
+
+  it("in-flight money (guard throws) → 409, Stripe NOT cancelled, helper NOT called", async () => {
+    asAdmin();
+    prismaMock.user.findUnique.mockResolvedValue({ id: "u1" });
+    userDeleteHelpers.assertUserDeletable.mockRejectedValue(
+      new InFlightPayoutError("in flight"),
+    );
+
+    const res = await DELETE(delReq("u1"), {});
+    expect(res.status).toBe(409);
+    expect(planMock.cancelStripeSubscription).not.toHaveBeenCalled();
+    expect(userDeleteHelpers.deleteUserPreservingFinancials).not.toHaveBeenCalled();
+  });
+
+  it("concurrent double-delete (helper throws UserNotFoundError) → 404", async () => {
+    asAdmin();
+    prismaMock.user.findUnique.mockResolvedValue({ id: "u1" });
+    userDeleteHelpers.deleteUserPreservingFinancials.mockRejectedValue(
+      new UserNotFoundError("gone"),
+    );
+
+    const res = await DELETE(delReq("u1"), {});
+    expect(res.status).toBe(404);
   });
 });

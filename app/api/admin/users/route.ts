@@ -12,6 +12,12 @@ import { requireAdmin } from "@/lib/admin-auth";
 import { cancelStripeSubscription } from "@/lib/plan";
 import { restoreTrialAndClearFingerprints } from "@/lib/connected-account/trial-restore";
 import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
+import {
+  assertUserDeletable,
+  deleteUserPreservingFinancials,
+  InFlightPayoutError,
+  UserNotFoundError,
+} from "@/lib/user-delete";
 
 const restoreTrialSchema = z.object({
   userId: z.string().min(1),
@@ -60,10 +66,33 @@ async function deleteHandler(req: NextRequest) {
     return NextResponse.json({ error: "User not found." }, { status: 404 });
   }
 
+  // Refuse (409) BEFORE cancelling Stripe if money is still in flight.
+  try {
+    await assertUserDeletable(id);
+  } catch (err) {
+    if (err instanceof InFlightPayoutError) {
+      return NextResponse.json({ error: err.message }, { status: 409 });
+    }
+    throw err;
+  }
+
   // Cancel any active Stripe subscription before deleting
   await cancelStripeSubscription(id);
 
-  await prisma.user.delete({ where: { id } });
+  // Delete while PRESERVING the user's Payment (financial-audit) rows — a plain
+  // user.delete() 500s on the RESTRICT FKs for any financially-active user.
+  // See lib/user-delete.ts.
+  try {
+    await deleteUserPreservingFinancials(id);
+  } catch (err) {
+    if (err instanceof InFlightPayoutError) {
+      return NextResponse.json({ error: err.message }, { status: 409 });
+    }
+    if (err instanceof UserNotFoundError) {
+      return NextResponse.json({ error: "User not found." }, { status: 404 });
+    }
+    throw err;
+  }
 
   return NextResponse.json({ ok: true });
 }
