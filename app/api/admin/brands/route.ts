@@ -9,6 +9,16 @@ import { COMMUNITY_ORG_TYPE } from "@/lib/community/constants";
 import { cancelStripeSubscription } from "@/lib/plan";
 import bcrypt from "bcryptjs";
 import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
+import {
+  assertUserDeletable,
+  deleteUserPreservingFinancials,
+  InFlightPayoutError,
+  UserNotFoundError,
+} from "@/lib/user-delete";
+
+// Shared 409 message for a brand delete refused because money is still moving.
+const IN_FLIGHT_PAYOUT_MESSAGE =
+  "This brand has in-flight payouts — money is still moving to creators or being collected/held. Settle or cancel those pay cycles before deleting the brand.";
 
 async function postHandler(req: NextRequest) {
   const { error } = await requireAdmin();
@@ -108,60 +118,48 @@ async function deleteHandler(req: NextRequest) {
   }
 
   // MONEY-SAFETY: refuse to hard-delete a brand while money is IN FLIGHT. The
-  // delete below cascades away the PayoutTransfer / PayCycleFunding rows, so
-  // doing it mid-transfer would erase the audit trail of money still moving.
-  // Block on an actively-PROCESSING creator payout, or brand funds that are
-  // being collected (PAYMENT_PROCESSING) or held-but-not-yet-disbursed
-  // (FUNDS_AVAILABLE); the admin must settle/cancel those first. (The RESTRICT
-  // FKs used to block the whole delete accidentally — this replaces that with an
-  // explicit, clear refusal only for the genuinely unsafe case, instead of a
-  // P2003 crash or a silent audit-trail wipe.)
-  const [inflightTransfers, inflightFunding] = await Promise.all([
-    prisma.payoutTransfer.count({
-      where: { payCycle: { brandId: id }, transferStatus: "PROCESSING" },
-    }),
-    prisma.payCycleFunding.count({
-      where: {
-        brandId: id,
-        status: { in: ["PAYMENT_PROCESSING", "FUNDS_AVAILABLE"] },
-      },
-    }),
-  ]);
-  if (inflightTransfers > 0 || inflightFunding > 0) {
-    return NextResponse.json(
-      {
-        error:
-          "This brand has in-flight payouts — money is still moving to creators or being collected/held. Settle or cancel those pay cycles before deleting the brand.",
-      },
-      { status: 409 },
-    );
+  // pay-cycle hard-delete inside the helper cascades away the PayoutTransfer /
+  // PayCycleFunding rows, so doing it mid-transfer would erase the audit trail
+  // of money still moving. assertUserDeletable blocks on an actively-PROCESSING
+  // creator payout, or brand funds being collected (PAYMENT_PROCESSING) or
+  // held-but-not-yet-disbursed (FUNDS_AVAILABLE); the admin must settle/cancel
+  // those first. Run it BEFORE cancelling Stripe so a refusal has no side
+  // effects. (The RESTRICT FKs used to block the whole delete accidentally —
+  // this is the explicit refusal for the genuinely unsafe case.)
+  try {
+    await assertUserDeletable(id);
+  } catch (err) {
+    if (err instanceof InFlightPayoutError) {
+      return NextResponse.json({ error: IN_FLIGHT_PAYOUT_MESSAGE }, { status: 409 });
+    }
+    throw err;
   }
 
   // Cancel any active Stripe subscription before deleting (mirrors
   // /api/admin/users) so a removed brand never keeps getting billed.
   await cancelStripeSubscription(id);
 
-  // A brand owns two kinds of rows whose foreign keys are NOT declared
-  // onDelete: Cascade — Payment.brandId ("BrandPayments") and PayCycle.brandId
-  // ("BrandPayCycles"). Postgres therefore RESTRICTs the parent delete, so a
-  // plain prisma.user.delete() throws a foreign-key violation (P2003) for any
-  // brand that has ever recorded a payment or run a pay cycle — which is why
-  // the admin "Delete brand" button silently failed. Remove the brand-owned
-  // pay ledger first, then delete the account, all inside one transaction so a
-  // failure can never leave the brand half-deleted.
-  //
-  // Scope is strictly the brand's OWN rows (brandId = this org): deleting its
-  // PayCycles cascades their entries / funding / payout-transfers / view-
-  // snapshots and nulls payCycleId on any surviving payments; deleting its
-  // Payments cascades their PaymentTransaction. Everything else the brand owns
-  // (campaigns via userId, memberships, team seats, funding, integrations,
-  // trend alerts, …) already cascades. Creators' OWN accounts and their pay
-  // rows (creatorId) are never touched — only the ledger the brand owns.
-  await prisma.$transaction(async (tx) => {
-    await tx.payment.deleteMany({ where: { brandId: id } });
-    await tx.payCycle.deleteMany({ where: { brandId: id } });
-    await tx.user.delete({ where: { id } });
-  });
+  // Delete the brand while PRESERVING its Payment (financial-audit) rows. The
+  // previous code hard-DELETED Payment.brandId rows to dodge the RESTRICT FK,
+  // which also wiped the payout history of every creator this brand had paid (a
+  // Payment carries BOTH brandId and creatorId). deleteUserPreservingFinancials
+  // instead snapshots + detaches those payments (every paid creator's payout
+  // history survives), hard-deletes only the brand's OWN pay cycles (cascading
+  // their entries / funding / payout-transfers / view-snapshots and nulling
+  // payCycleId on surviving payments), then deletes the account — all in one
+  // transaction. Everything else the brand owns (campaigns via userId,
+  // memberships, team seats, funding, integrations, trend alerts, …) cascades.
+  try {
+    await deleteUserPreservingFinancials(id);
+  } catch (err) {
+    if (err instanceof InFlightPayoutError) {
+      return NextResponse.json({ error: IN_FLIGHT_PAYOUT_MESSAGE }, { status: 409 });
+    }
+    if (err instanceof UserNotFoundError) {
+      return NextResponse.json({ error: "Brand not found." }, { status: 404 });
+    }
+    throw err;
+  }
 
   return NextResponse.json({ ok: true });
 }

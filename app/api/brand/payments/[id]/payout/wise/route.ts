@@ -75,6 +75,15 @@ export async function POST(
     );
   }
 
+  // A Payment whose creator was deleted is detached (creatorId SET NULL) and
+  // kept only for audit — it can never be routed as a live payout.
+  if (!payment.creatorId || !payment.creator) {
+    return NextResponse.json(
+      { error: "This payment's creator account no longer exists." },
+      { status: 409 },
+    );
+  }
+
   // This creator is paid via Stripe Connect for this cycle (they have a
   // PayoutTransfer row) — a Wise payout on the still-PENDING legacy Payment
   // would double-pay them. Block it. (Creators with no transfer — ineligible

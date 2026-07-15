@@ -70,6 +70,15 @@ export async function POST(
     );
   }
 
+  // A Payment whose brand or creator was deleted is detached (brandId/creatorId
+  // SET NULL) and kept only for audit — it can never be routed as a live payout.
+  if (!payment.creatorId || !payment.creator || !payment.brand) {
+    return NextResponse.json(
+      { error: "This payment's creator or brand account no longer exists." },
+      { status: 409 },
+    );
+  }
+
   // This creator is paid via Stripe Connect for this cycle (they have a
   // PayoutTransfer row) — a PayPal payout on the still-PENDING legacy Payment
   // would double-pay them. Block it. (Creators with no transfer — ineligible

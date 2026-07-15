@@ -31,10 +31,13 @@ import { prisma } from "@/lib/prisma";
 
 export async function isConnectManagedPayout(
   payCycleId: string | null | undefined,
-  creatorId: string,
+  creatorId: string | null | undefined,
 ): Promise<boolean> {
   // Ad-hoc / legacy payments have no pay cycle — never Connect-managed.
   if (!payCycleId) return false;
+  // A detached Payment (creator deleted → creatorId SET NULL) has no creator to
+  // reconcile against a PayoutTransfer, so it can never be Connect-managed.
+  if (!creatorId) return false;
 
   const transfer = await prisma.payoutTransfer.findUnique({
     where: { payCycleId_userId: { payCycleId, userId: creatorId } },
