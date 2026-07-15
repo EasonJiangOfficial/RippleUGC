@@ -22,6 +22,7 @@ import {
   deselectAll,
   clearSelection,
   getMasterCheckboxState,
+  partitionBulkTargetsByBrandLock,
   type FinancesBulkAction,
 } from "@/lib/finances/selection";
 import { applyBulkAction } from "@/lib/finances/bulk-apply";
@@ -595,7 +596,27 @@ export default function FinancesPage() {
     action: FinancesBulkAction,
     amount?: number,
   ): Promise<void> => {
-    const ids = Array.from(selectedIds);
+    // MONEY-SAFETY (F6): drop rows a BRAND set the payout on from every bulk
+    // verb except un-exclude (those would erase/overwrite the brand amount and
+    // the server 403s them per row → confusing partial failure). The server 403
+    // stays the authoritative gate; this only keeps the batch clean.
+    const brandLockedIds = new Set(
+      (data?.earnings ?? [])
+        .filter((e) => e.overrideSource === "BRAND")
+        .map((e) => e.id),
+    );
+    const { allowed: ids, blocked } = partitionBulkTargetsByBrandLock(
+      Array.from(selectedIds),
+      brandLockedIds,
+      action,
+    );
+    if (blocked.length > 0) {
+      toast.info(
+        `Skipped ${blocked.length} post${
+          blocked.length === 1 ? "" : "s"
+        } your brand set the payout on — ask them to change those.`,
+      );
+    }
     if (ids.length === 0) return;
     if (ids.length > MAX_BULK_SELECTION) {
       toast.error(
