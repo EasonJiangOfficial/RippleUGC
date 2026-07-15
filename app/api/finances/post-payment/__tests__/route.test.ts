@@ -125,21 +125,33 @@ describe("PATCH /api/finances/post-payment", () => {
 
   // ── Override ───────────────────────────────────────────────────────────────
 
-  it("paymentOverride:number writes manualEarningsOverride", async () => {
+  it("paymentOverride:number writes manualEarningsOverride + SELF attribution", async () => {
     authed();
     await PATCH(patchRequest({ earningId: "pp-1", paymentOverride: 42.5 }));
     expect(mocks.prisma.platformPost.update).toHaveBeenCalledWith({
       where: { id: "pp-1" },
-      data: { manualEarningsOverride: 42.5 },
+      // A creator self-override marks SELF; the brand-only original/reason are
+      // nulled (a self-edit clears any lingering brand attribution).
+      data: {
+        manualEarningsOverride: 42.5,
+        overrideSource: "SELF",
+        overrideOriginalCents: null,
+        overrideReason: null,
+      },
     });
   });
 
-  it("paymentOverride:null clears the override", async () => {
+  it("paymentOverride:null clears the override AND all attribution", async () => {
     authed();
     await PATCH(patchRequest({ earningId: "pp-1", paymentOverride: null }));
     expect(mocks.prisma.platformPost.update).toHaveBeenCalledWith({
       where: { id: "pp-1" },
-      data: { manualEarningsOverride: null },
+      data: {
+        manualEarningsOverride: null,
+        overrideSource: null,
+        overrideOriginalCents: null,
+        overrideReason: null,
+      },
     });
   });
 
@@ -149,7 +161,12 @@ describe("PATCH /api/finances/post-payment", () => {
     expect(res.status).toBe(200);
     expect(mocks.prisma.platformPost.update).toHaveBeenCalledWith({
       where: { id: "pp-1" },
-      data: { manualEarningsOverride: 0 },
+      data: {
+        manualEarningsOverride: 0,
+        overrideSource: "SELF",
+        overrideOriginalCents: null,
+        overrideReason: null,
+      },
     });
   });
 
@@ -160,8 +177,41 @@ describe("PATCH /api/finances/post-payment", () => {
     );
     expect(mocks.prisma.platformPost.update).toHaveBeenCalledWith({
       where: { id: "pp-1" },
-      data: { excludeFromEarnings: true, manualEarningsOverride: 10 },
+      data: {
+        excludeFromEarnings: true,
+        manualEarningsOverride: 10,
+        overrideSource: "SELF",
+        overrideOriginalCents: null,
+        overrideReason: null,
+      },
     });
+  });
+
+  it("a creator can NEVER stamp BRAND source — a forged overrideSource is ignored (server forces SELF)", async () => {
+    authed();
+    // A malicious body tries to forge brand attribution. The zod schema does not
+    // accept overrideSource, so it's stripped; the route hard-codes SELF.
+    await PATCH(
+      patchRequest({
+        earningId: "pp-1",
+        paymentOverride: 20,
+        overrideSource: "BRAND",
+        overrideOriginalCents: 999,
+        overrideReason: "faked brand note",
+      } as Record<string, unknown>),
+    );
+    const arg = mocks.prisma.platformPost.update.mock.calls[0][0];
+    expect(arg.data.overrideSource).toBe("SELF");
+    expect(arg.data.overrideOriginalCents).toBeNull();
+    expect(arg.data.overrideReason).toBeNull();
+  });
+
+  it("ignorePayment alone writes NO override attribution (leaves the override untouched)", async () => {
+    authed();
+    await PATCH(patchRequest({ earningId: "pp-1", ignorePayment: true }));
+    const arg = mocks.prisma.platformPost.update.mock.calls[0][0];
+    expect(arg.data).toEqual({ excludeFromEarnings: true });
+    expect(arg.data).not.toHaveProperty("overrideSource");
   });
 
   // ── UnifiedVideo propagation ───────────────────────────────────────────────
@@ -182,7 +232,12 @@ describe("PATCH /api/finances/post-payment", () => {
     expect(body.updatedRows).toBe(2);
     expect(mocks.prisma.platformPost.updateMany).toHaveBeenCalledWith({
       where: { id: { in: ["pp-a", "pp-b"] } },
-      data: { manualEarningsOverride: 30 },
+      data: {
+        manualEarningsOverride: 30,
+        overrideSource: "SELF",
+        overrideOriginalCents: null,
+        overrideReason: null,
+      },
     });
     // Should NOT fall through to the standalone path
     expect(mocks.prisma.platformPost.update).not.toHaveBeenCalled();

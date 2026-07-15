@@ -41,12 +41,68 @@ import { requireBrandSession } from "@/lib/brand-auth";
 import { prisma } from "@/lib/prisma";
 import { COMMUNITY_ORG_TYPE } from "@/lib/community/constants";
 import { roundCents } from "@/lib/money";
+import {
+  computeStandardVideoOwnPayCents,
+  type VideoEarningsCampaign,
+} from "@/lib/video-earnings";
 import { guardBrandPost } from "../../_guard";
 import { updateGroupUnderLock } from "../../_group-lock";
 
 const schema = z.object({
   override: z.number().finite().nonnegative().nullable(),
+  // Optional brand note explaining the adjustment — surfaced to the creator
+  // alongside "$orig → $new". Trimmed; blank is treated as absent.
+  reason: z.string().trim().max(500).optional(),
 });
+
+// The campaign rate columns computeStandardVideoOwnPayCents needs as the
+// snapshot-less fallback (VideoEarningsCampaign shape).
+const campaignRateSelect = {
+  paymentPerVideo: true,
+  basePayMinViews: true,
+  viewBonuses: true,
+  viewBonusMode: true,
+  cpmRate: true,
+  cpmViewUnit: true,
+  cpmCapViews: true,
+  cpmTiers: true,
+  cpmMode: true,
+  cpmMinViews: true,
+} as const;
+
+// A zero-rate fallback so the standard-pay helper always has a non-null
+// campaign shape (the row snapshots win anyway; this only matters for legacy
+// snapshot-less rows when the post's campaign row can't be read).
+const EMPTY_CAMPAIGN_RATE: VideoEarningsCampaign = {
+  paymentPerVideo: null,
+  basePayMinViews: 0,
+  viewBonuses: null,
+  viewBonusMode: "REPLACE",
+  cpmRate: null,
+  cpmViewUnit: 1000,
+  cpmCapViews: null,
+  cpmTiers: null,
+  cpmMode: "ADD",
+  cpmMinViews: null,
+};
+
+// The snapshot + view + exclusion columns the standard-pay computation reads
+// from every group member row.
+const standardPayRowSelect = {
+  viewCount: true,
+  excludeFromEarnings: true,
+  markedIrrelevantAt: true,
+  paymentPerVideoSnapshot: true,
+  basePayMinViewsSnapshot: true,
+  viewBonusesSnapshot: true,
+  viewBonusModeSnapshot: true,
+  cpmRateSnapshot: true,
+  cpmViewUnitSnapshot: true,
+  cpmCapViewsSnapshot: true,
+  cpmTiersSnapshot: true,
+  cpmModeSnapshot: true,
+  cpmMinViewsSnapshot: true,
+} as const;
 
 type Params = { params: Promise<{ id: string }> };
 
@@ -94,17 +150,62 @@ export async function PATCH(req: NextRequest, { params }: Params) {
   // formats 2dp; rounding here keeps float dust out of the canonical engine.
   const override =
     parsed.data.override === null ? null : roundCents(parsed.data.override);
+  const reason = parsed.data.reason ? parsed.data.reason : null;
+
+  // The post's campaign rate — the snapshot-less fallback for the standard-pay
+  // computation (row snapshots win; this only covers legacy rows). Read only
+  // when SETTING an override. `guard.campaignId` is the verified brand campaign.
+  const campaignRate =
+    override === null
+      ? null
+      : ((await prisma.campaign.findUnique({
+          where: { id: guard.campaignId },
+          select: campaignRateSelect,
+        })) as VideoEarningsCampaign | null);
 
   // Group-wide write under the shared locks (see _group-lock.ts): every
   // member row carries the same override / clear, exactly like /irrelevant.
+  // Attribution (source / standard-original / reason) is stamped in lockstep so
+  // the creator can see "Adjusted by your brand: $orig → $new".
   const result = await updateGroupUnderLock(
     postId,
     guard.brandId,
-    (tx, memberIds) =>
-      tx.platformPost.updateMany({
+    async (tx, memberIds) => {
+      if (override === null) {
+        // Reset to standard — clear the amount AND all attribution together.
+        return tx.platformPost.updateMany({
+          where: { id: { in: memberIds } },
+          data: {
+            manualEarningsOverride: null,
+            overrideSource: null,
+            overrideOriginalCents: null,
+            overrideReason: null,
+          },
+        });
+      }
+
+      // Capture the STANDARD computed own-pay (base + CPM, no override, no
+      // bonus) the override REPLACES — via the SAME canonical helper the
+      // earnings ledger uses, over the exact group rows under lock.
+      const rows = await tx.platformPost.findMany({
         where: { id: { in: memberIds } },
-        data: { manualEarningsOverride: override },
-      }),
+        select: standardPayRowSelect,
+      });
+      const originalCents = computeStandardVideoOwnPayCents(
+        campaignRate ?? EMPTY_CAMPAIGN_RATE,
+        rows,
+      );
+
+      return tx.platformPost.updateMany({
+        where: { id: { in: memberIds } },
+        data: {
+          manualEarningsOverride: override,
+          overrideSource: "BRAND",
+          overrideOriginalCents: originalCents,
+          overrideReason: reason,
+        },
+      });
+    },
   );
 
   return NextResponse.json({

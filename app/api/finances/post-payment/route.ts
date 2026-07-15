@@ -51,20 +51,43 @@ const schema = z
 /**
  * Build the Prisma update payload from the validated body. Only the fields
  * the caller actually sent are written — an absent field is left untouched.
+ *
+ * Override ATTRIBUTION is stamped in lockstep with the amount (mirrors the
+ * brand route): setting a self-override marks overrideSource = "SELF" and clears
+ * any prior brand attribution (a creator who edits their own pay OWNS it now —
+ * the "Adjusted by your brand" message must not linger); clearing the override
+ * nulls all attribution. `overrideOriginalCents` / `overrideReason` are stamped
+ * ONLY by the brand path, so the creator path always nulls them. A creator can
+ * never set overrideSource = "BRAND" — this route is the only self-override
+ * writer and it hard-codes "SELF".
  */
 function buildUpdateData(input: {
   ignorePayment?: boolean;
   paymentOverride?: number | null;
-}): { excludeFromEarnings?: boolean; manualEarningsOverride?: number | null } {
+}): {
+  excludeFromEarnings?: boolean;
+  manualEarningsOverride?: number | null;
+  overrideSource?: string | null;
+  overrideOriginalCents?: number | null;
+  overrideReason?: string | null;
+} {
   const data: {
     excludeFromEarnings?: boolean;
     manualEarningsOverride?: number | null;
+    overrideSource?: string | null;
+    overrideOriginalCents?: number | null;
+    overrideReason?: string | null;
   } = {};
   if (input.ignorePayment !== undefined) {
     data.excludeFromEarnings = input.ignorePayment;
   }
   if (input.paymentOverride !== undefined) {
     data.manualEarningsOverride = input.paymentOverride;
+    data.overrideSource = input.paymentOverride === null ? null : "SELF";
+    // Standard-original + reason are BRAND-only attribution; a self-override
+    // clears them (they'd otherwise be stale from a prior brand adjustment).
+    data.overrideOriginalCents = null;
+    data.overrideReason = null;
   }
   return data;
 }

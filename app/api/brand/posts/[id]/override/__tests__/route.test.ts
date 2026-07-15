@@ -25,7 +25,8 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 const mocks = vi.hoisted(() => ({
   getServerSession: vi.fn(),
   prisma: {
-    platformPost: { findUnique: vi.fn(), updateMany: vi.fn() },
+    platformPost: { findUnique: vi.fn(), findMany: vi.fn(), updateMany: vi.fn() },
+    campaign: { findUnique: vi.fn() },
     brandMembership: { findUnique: vi.fn() },
     unifiedVideoLink: { findMany: vi.fn(), findUnique: vi.fn() },
     // The locked membership re-resolution runs in a transaction whose tx
@@ -85,6 +86,38 @@ beforeEach(() => {
   });
   mocks.prisma.brandMembership.findUnique.mockResolvedValue({ id: "m-1" });
   mocks.getOrCreateBrandCampaign.mockResolvedValue({ id: CAMPAIGN_ID });
+  // Campaign rate (snapshot-less fallback) — $25 base past 1,000 views, no CPM.
+  mocks.prisma.campaign.findUnique.mockResolvedValue({
+    paymentPerVideo: 25,
+    basePayMinViews: 1000,
+    viewBonuses: null,
+    viewBonusMode: "REPLACE",
+    cpmRate: null,
+    cpmViewUnit: 1000,
+    cpmCapViews: null,
+    cpmTiers: null,
+    cpmMode: "ADD",
+    cpmMinViews: null,
+  });
+  // The group rows the standard-original computation reads under lock: one
+  // 5,000-view row carrying the $25 snapshot → STANDARD own-pay = 2500 cents.
+  mocks.prisma.platformPost.findMany.mockResolvedValue([
+    {
+      viewCount: 5000,
+      excludeFromEarnings: false,
+      markedIrrelevantAt: null,
+      paymentPerVideoSnapshot: 25,
+      basePayMinViewsSnapshot: 1000,
+      viewBonusesSnapshot: null,
+      viewBonusModeSnapshot: "REPLACE",
+      cpmRateSnapshot: null,
+      cpmViewUnitSnapshot: 1000,
+      cpmCapViewsSnapshot: null,
+      cpmTiersSnapshot: null,
+      cpmModeSnapshot: "ADD",
+      cpmMinViewsSnapshot: null,
+    },
+  ]);
   mocks.prisma.platformPost.updateMany.mockResolvedValue({ count: 1 });
   mocks.prisma.brandTeamMember.findMany.mockResolvedValue([]);
   mocks.prisma.$transaction.mockImplementation(
@@ -208,7 +241,14 @@ describe("PATCH /api/brand/posts/[id]/override — set / clear", () => {
     expect(body).toEqual({ success: true, override: 12.35, updatedRows: 1 });
     expect(mocks.prisma.platformPost.updateMany).toHaveBeenCalledWith({
       where: { id: { in: ["pp-1"] } },
-      data: { manualEarningsOverride: 12.35 },
+      // Attribution is stamped in lockstep: BRAND source, the STANDARD original
+      // pay (2500c) the override replaced, and no reason (none supplied).
+      data: {
+        manualEarningsOverride: 12.35,
+        overrideSource: "BRAND",
+        overrideOriginalCents: 2500,
+        overrideReason: null,
+      },
     });
   });
 
@@ -217,19 +257,31 @@ describe("PATCH /api/brand/posts/[id]/override — set / clear", () => {
     expect(res.status).toBe(200);
     expect(mocks.prisma.platformPost.updateMany).toHaveBeenCalledWith({
       where: { id: { in: ["pp-1"] } },
-      data: { manualEarningsOverride: 0 },
+      data: {
+        manualEarningsOverride: 0,
+        overrideSource: "BRAND",
+        overrideOriginalCents: 2500,
+        overrideReason: null,
+      },
     });
   });
 
-  it("clears the override with null (reset to standard)", async () => {
+  it("clears the override with null (reset to standard) — nulls all attribution", async () => {
     const res = await PATCH(req({ override: null }), params());
     const body = await res.json();
     expect(res.status).toBe(200);
     expect(body).toEqual({ success: true, override: null, updatedRows: 1 });
     expect(mocks.prisma.platformPost.updateMany).toHaveBeenCalledWith({
       where: { id: { in: ["pp-1"] } },
-      data: { manualEarningsOverride: null },
+      data: {
+        manualEarningsOverride: null,
+        overrideSource: null,
+        overrideOriginalCents: null,
+        overrideReason: null,
+      },
     });
+    // A clear must NOT compute a standard original (no campaign read needed).
+    expect(mocks.prisma.campaign.findUnique).not.toHaveBeenCalled();
   });
 
   it("round-trip: set then clear leaves the column null on the same scope", async () => {
@@ -237,8 +289,18 @@ describe("PATCH /api/brand/posts/[id]/override — set / clear", () => {
     await PATCH(req({ override: null }), params());
     const calls = mocks.prisma.platformPost.updateMany.mock.calls;
     expect(calls).toHaveLength(2);
-    expect(calls[0][0].data).toEqual({ manualEarningsOverride: 75 });
-    expect(calls[1][0].data).toEqual({ manualEarningsOverride: null });
+    expect(calls[0][0].data).toEqual({
+      manualEarningsOverride: 75,
+      overrideSource: "BRAND",
+      overrideOriginalCents: 2500,
+      overrideReason: null,
+    });
+    expect(calls[1][0].data).toEqual({
+      manualEarningsOverride: null,
+      overrideSource: null,
+      overrideOriginalCents: null,
+      overrideReason: null,
+    });
     expect(calls[0][0].where).toEqual(calls[1][0].where);
   });
 
@@ -267,7 +329,12 @@ describe("PATCH /api/brand/posts/[id]/override — set / clear", () => {
     expect(body.updatedRows).toBe(2);
     const arg = mocks.prisma.platformPost.updateMany.mock.calls[0][0];
     expect(arg.where.id).toEqual({ in: ["pp-1", "pp-2"] });
-    expect(arg.data).toEqual({ manualEarningsOverride: 99 });
+    expect(arg.data).toEqual({
+      manualEarningsOverride: 99,
+      overrideSource: "BRAND",
+      overrideOriginalCents: 2500,
+      overrideReason: null,
+    });
   });
 
   it("scopes the in-tx member sweep to THIS brand's campaign (no cross-brand writes)", async () => {
@@ -319,5 +386,73 @@ describe("PATCH /api/brand/posts/[id]/override — set / clear", () => {
       where: { brandId_creatorId: { brandId: BRAND_ID, creatorId: CREATOR_ID } },
       select: { id: true },
     });
+  });
+});
+
+describe("PATCH /api/brand/posts/[id]/override — attribution", () => {
+  it("stamps a supplied reason alongside BRAND source + standard original", async () => {
+    const res = await PATCH(
+      req({ override: 40, reason: "Bonus for great engagement" }),
+      params(),
+    );
+    expect(res.status).toBe(200);
+    expect(mocks.prisma.platformPost.updateMany).toHaveBeenCalledWith({
+      where: { id: { in: ["pp-1"] } },
+      data: {
+        manualEarningsOverride: 40,
+        overrideSource: "BRAND",
+        overrideOriginalCents: 2500,
+        overrideReason: "Bonus for great engagement",
+      },
+    });
+  });
+
+  it("captures the STANDARD original pay, NOT the override amount (regression)", async () => {
+    // The row's standard own-pay is $25 (2500c). Overriding to $999 must record
+    // overrideOriginalCents = 2500 — the amount the override REPLACED — so the
+    // creator sees "$25.00 → $999.00", never "$999 → $999".
+    await PATCH(req({ override: 999 }), params());
+    const arg = mocks.prisma.platformPost.updateMany.mock.calls[0][0];
+    expect(arg.data.manualEarningsOverride).toBe(999);
+    expect(arg.data.overrideOriginalCents).toBe(2500);
+    expect(arg.data.overrideOriginalCents).not.toBe(99900);
+  });
+
+  it("records overrideOriginalCents 0 when the video is excluded (no standard pay)", async () => {
+    mocks.prisma.platformPost.findMany.mockResolvedValue([
+      {
+        viewCount: 5000,
+        excludeFromEarnings: true,
+        markedIrrelevantAt: null,
+        paymentPerVideoSnapshot: 25,
+        basePayMinViewsSnapshot: 1000,
+        viewBonusesSnapshot: null,
+        viewBonusModeSnapshot: "REPLACE",
+        cpmRateSnapshot: null,
+        cpmViewUnitSnapshot: 1000,
+        cpmCapViewsSnapshot: null,
+        cpmTiersSnapshot: null,
+        cpmModeSnapshot: "ADD",
+        cpmMinViewsSnapshot: null,
+      },
+    ]);
+    await PATCH(req({ override: 40 }), params());
+    const arg = mocks.prisma.platformPost.updateMany.mock.calls[0][0];
+    expect(arg.data.overrideOriginalCents).toBe(0);
+  });
+
+  it("treats a blank reason as absent (null)", async () => {
+    await PATCH(req({ override: 40, reason: "   " }), params());
+    const arg = mocks.prisma.platformPost.updateMany.mock.calls[0][0];
+    expect(arg.data.overrideReason).toBeNull();
+  });
+
+  it("400s a reason over the 500-char limit", async () => {
+    const res = await PATCH(
+      req({ override: 40, reason: "x".repeat(501) }),
+      params(),
+    );
+    expect(res.status).toBe(400);
+    expect(mocks.prisma.platformPost.updateMany).not.toHaveBeenCalled();
   });
 });
