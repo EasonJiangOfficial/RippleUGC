@@ -261,6 +261,112 @@ describe("PATCH /api/campaigns/[id] — bonus-type exclusivity (view bonuses XOR
   });
 });
 
+describe("PATCH /api/campaigns/[id] — COMBINED_FLAT monotonic-rate guard (F5)", () => {
+  it("rejects COMBINED_FLAT with a tier rate BELOW the base rate (payout cliff) with 400 and no write", async () => {
+    const res = await PATCH(
+      patchReq({
+        tierEvaluationMode: "COMBINED_FLAT",
+        cpmRate: 5,
+        cpmTiers: [{ views: 500_000, ratePerUnit: 1 }], // $1 < $5 base → cliff
+      }),
+      params(),
+    );
+    expect(res.status).toBe(400);
+    const body = await res.json();
+    expect(body.error).toMatch(/non-decreasing/i);
+    expect(mocks.prisma.campaign.update).not.toHaveBeenCalled();
+  });
+
+  it("rejects a COMBINED_FLAT schedule whose tiers step DOWN between each other (400, no write)", async () => {
+    const res = await PATCH(
+      patchReq({
+        tierEvaluationMode: "COMBINED_FLAT",
+        cpmRate: 5,
+        cpmTiers: [
+          { views: 500_000, ratePerUnit: 8 },
+          { views: 1_000_000, ratePerUnit: 6 }, // 6 < 8 → downward step
+        ],
+      }),
+      params(),
+    );
+    expect(res.status).toBe(400);
+    expect(mocks.prisma.campaign.update).not.toHaveBeenCalled();
+  });
+
+  it("rejects when the creator's row is ALREADY FLAT and only the tiers are patched to decrease (merge check)", async () => {
+    mocks.prisma.campaign.findFirst.mockResolvedValue({
+      ...CAMPAIGN,
+      tierEvaluationMode: "COMBINED_FLAT",
+      cpmRate: new Prisma.Decimal(5),
+    });
+    const res = await PATCH(
+      patchReq({ cpmTiers: [{ views: 500_000, ratePerUnit: 1 }] }),
+      params(),
+    );
+    expect(res.status).toBe(400);
+    expect(mocks.prisma.campaign.update).not.toHaveBeenCalled();
+  });
+
+  it("ACCEPTS COMBINED_FLAT with non-decreasing rates (base $5 → tier $8) and writes", async () => {
+    const res = await PATCH(
+      patchReq({
+        tierEvaluationMode: "COMBINED_FLAT",
+        cpmRate: 5,
+        cpmTiers: [{ views: 500_000, ratePerUnit: 8 }],
+      }),
+      params(),
+    );
+    expect(res.status).toBe(200);
+    const call = mocks.prisma.campaign.update.mock.calls[0][0];
+    expect(call.data.tierEvaluationMode).toBe("COMBINED_FLAT");
+  });
+
+  it("does NOT restrict COMBINED_BRACKETED — a decreasing marginal schedule stays 200 and writes", async () => {
+    const res = await PATCH(
+      patchReq({
+        tierEvaluationMode: "COMBINED_BRACKETED",
+        cpmRate: 5,
+        cpmTiers: [{ views: 500_000, ratePerUnit: 1 }],
+      }),
+      params(),
+    );
+    expect(res.status).toBe(200);
+    expect(mocks.prisma.campaign.update).toHaveBeenCalled();
+  });
+
+  it("does NOT restrict PER_VIDEO with a decreasing schedule (200)", async () => {
+    const res = await PATCH(
+      patchReq({
+        tierEvaluationMode: "PER_VIDEO",
+        cpmRate: 5,
+        cpmTiers: [{ views: 500_000, ratePerUnit: 1 }],
+      }),
+      params(),
+    );
+    expect(res.status).toBe(200);
+  });
+
+  it("BRAND campaign: tier fields are STRIPPED, so a decreasing COMBINED_FLAT payload is a no-op (200, guard never fires)", async () => {
+    mocks.prisma.campaign.findFirst.mockResolvedValue({
+      ...CAMPAIGN,
+      brandId: "brand-1",
+    });
+    const res = await PATCH(
+      patchReq({
+        tierEvaluationMode: "COMBINED_FLAT",
+        cpmRate: 5,
+        cpmTiers: [{ views: 500_000, ratePerUnit: 1 }],
+      }),
+      params(),
+    );
+    expect(res.status).toBe(200);
+    const call = mocks.prisma.campaign.update.mock.calls[0][0];
+    expect(call.data.tierEvaluationMode).toBeUndefined();
+    expect(call.data.cpmTiers).toBeUndefined();
+    expect(call.data.cpmRate).toBeUndefined();
+  });
+});
+
 describe("PATCH /api/campaigns/[id] — non-finite / absurd numbers (finding 5)", () => {
   it.each([
     ['{"paymentPerVideo":1e999}', "Infinity rate"],

@@ -20,6 +20,8 @@ import {
   MAX_PAY_VIEWS,
   violatesBonusExclusivity,
   BONUS_EXCLUSIVITY_MESSAGE,
+  violatesFlatMonotonicRates,
+  FLAT_DECREASING_RATE_MESSAGE,
 } from "@/lib/pay-validation";
 import { syncDriveCustomTimesForCampaigns } from "@/lib/drive/custom-times";
 
@@ -331,6 +333,47 @@ export async function PATCH(req: NextRequest, { params }: Params) {
         { error: BONUS_EXCLUSIVITY_MESSAGE },
         { status: 400 },
       );
+    }
+  }
+
+  // COMBINED_FLAT monotonic-rate guard on the RESULTING mode + schedule
+  // (payload merged over the current row), post-strip so brand campaigns —
+  // whose tier fields are stripped above — never trip it (their pay is owned
+  // and validated by PATCH /api/brand/campaign). For a creator's OWN campaign,
+  // COMBINED_FLAT reprices EVERY view at the highest crossed tier's rate, so a
+  // downward rate step at a higher threshold cuts total pay when crossed (a
+  // payout cliff). Only COMBINED_FLAT is restricted — marginal brackets
+  // (PER_VIDEO / COMBINED_BRACKETED) never invert. Runs BEFORE the write (F5).
+  if (
+    updateData.tierEvaluationMode !== undefined ||
+    updateData.cpmRate !== undefined ||
+    updateData.cpmTiers !== undefined
+  ) {
+    const resultingMode =
+      updateData.tierEvaluationMode ?? campaign.tierEvaluationMode;
+    if (resultingMode === "COMBINED_FLAT") {
+      const resultingRate =
+        updateData.cpmRate !== undefined
+          ? updateData.cpmRate
+          : campaign.cpmRate;
+      const resultingTiers =
+        updateData.cpmTiers !== undefined
+          ? updateData.cpmTiers
+          : ((campaign.cpmTiers as ReadonlyArray<{
+              views: number;
+              ratePerUnit: number;
+            }> | null) ?? null);
+      if (
+        violatesFlatMonotonicRates({
+          cpmRate: resultingRate,
+          cpmTiers: resultingTiers,
+        })
+      ) {
+        return NextResponse.json(
+          { error: FLAT_DECREASING_RATE_MESSAGE },
+          { status: 400 },
+        );
+      }
     }
   }
 
