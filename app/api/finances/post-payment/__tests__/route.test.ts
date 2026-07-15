@@ -220,7 +220,16 @@ describe("PATCH /api/finances/post-payment", () => {
     authed();
     mocks.prisma.unifiedVideo.findUnique.mockResolvedValue({
       userId: USER_ID,
-      links: [{ platformPostId: "pp-a" }, { platformPostId: "pp-b" }],
+      links: [
+        {
+          platformPostId: "pp-a",
+          platformPost: { manualEarningsOverride: null, overrideSource: null },
+        },
+        {
+          platformPostId: "pp-b",
+          platformPost: { manualEarningsOverride: null, overrideSource: null },
+        },
+      ],
     });
 
     const res = await PATCH(
@@ -272,5 +281,167 @@ describe("PATCH /api/finances/post-payment", () => {
     mocks.prisma.platformPost.findUnique.mockResolvedValue(null);
     const res = await PATCH(patchRequest({ earningId: "ghost", ignorePayment: true }));
     expect(res.status).toBe(404);
+  });
+
+  // ── Brand-lock guard (money safety) ─────────────────────────────────────────
+  // A creator may NOT clear or overwrite a payout amount their BRAND set. The
+  // check reads the CURRENT stored overrideSource, never the request body.
+
+  /** A standalone post the creator owns whose CURRENT override was set by the
+   *  brand (manualEarningsOverride set + overrideSource "BRAND"). */
+  function brandLockedStandalone() {
+    mocks.prisma.platformPost.findUnique.mockResolvedValue({
+      id: "pp-1",
+      manualEarningsOverride: 42.5,
+      overrideSource: "BRAND",
+      connectedAccount: { userId: USER_ID },
+    });
+  }
+
+  it("403s a creator CLEARING a brand-set override (standalone) — DB untouched", async () => {
+    authed();
+    brandLockedStandalone();
+    const res = await PATCH(
+      patchRequest({ earningId: "pp-1", paymentOverride: null }),
+    );
+    expect(res.status).toBe(403);
+    expect((await res.json()).error).toMatch(/your brand set this payout amount/i);
+    // The override row must be left exactly as the brand set it.
+    expect(mocks.prisma.platformPost.update).not.toHaveBeenCalled();
+    expect(mocks.prisma.platformPost.updateMany).not.toHaveBeenCalled();
+  });
+
+  it("403s a creator OVERWRITING a brand-set override with a new amount (standalone)", async () => {
+    authed();
+    brandLockedStandalone();
+    const res = await PATCH(
+      patchRequest({ earningId: "pp-1", paymentOverride: 5 }),
+    );
+    expect(res.status).toBe(403);
+    expect(mocks.prisma.platformPost.update).not.toHaveBeenCalled();
+  });
+
+  it("cannot be laundered: body overrideSource/SELF against a stored BRAND override still 403s", async () => {
+    authed();
+    brandLockedStandalone();
+    // The malicious body claims SELF; the guard reads the STORED source (BRAND).
+    const res = await PATCH(
+      patchRequest({
+        earningId: "pp-1",
+        paymentOverride: 5,
+        overrideSource: "SELF",
+      } as Record<string, unknown>),
+    );
+    expect(res.status).toBe(403);
+    expect(mocks.prisma.platformPost.update).not.toHaveBeenCalled();
+  });
+
+  it("403s a creator clearing a brand override on a GROUP (any brand-locked member)", async () => {
+    authed();
+    mocks.prisma.unifiedVideo.findUnique.mockResolvedValue({
+      userId: USER_ID,
+      links: [
+        {
+          platformPostId: "pp-a",
+          platformPost: { manualEarningsOverride: 42.5, overrideSource: "BRAND" },
+        },
+        {
+          platformPostId: "pp-b",
+          platformPost: { manualEarningsOverride: 42.5, overrideSource: "BRAND" },
+        },
+      ],
+    });
+    const res = await PATCH(
+      patchRequest({ earningId: "uv-1", paymentOverride: null }),
+    );
+    expect(res.status).toBe(403);
+    expect(mocks.prisma.platformPost.updateMany).not.toHaveBeenCalled();
+  });
+
+  it("403s a creator overwriting a brand override on a GROUP", async () => {
+    authed();
+    mocks.prisma.unifiedVideo.findUnique.mockResolvedValue({
+      userId: USER_ID,
+      links: [
+        {
+          platformPostId: "pp-a",
+          platformPost: { manualEarningsOverride: 42.5, overrideSource: "BRAND" },
+        },
+      ],
+    });
+    const res = await PATCH(
+      patchRequest({ earningId: "uv-1", paymentOverride: 12 }),
+    );
+    expect(res.status).toBe(403);
+    expect(mocks.prisma.platformPost.updateMany).not.toHaveBeenCalled();
+  });
+
+  it("still lets a creator OVERWRITE their OWN self override (standalone)", async () => {
+    authed();
+    mocks.prisma.platformPost.findUnique.mockResolvedValue({
+      id: "pp-1",
+      manualEarningsOverride: 20,
+      overrideSource: "SELF",
+      connectedAccount: { userId: USER_ID },
+    });
+    const res = await PATCH(
+      patchRequest({ earningId: "pp-1", paymentOverride: 35 }),
+    );
+    expect(res.status).toBe(200);
+    expect(mocks.prisma.platformPost.update).toHaveBeenCalledWith({
+      where: { id: "pp-1" },
+      data: {
+        manualEarningsOverride: 35,
+        overrideSource: "SELF",
+        overrideOriginalCents: null,
+        overrideReason: null,
+      },
+    });
+  });
+
+  it("still lets a creator CLEAR their OWN self override (standalone)", async () => {
+    authed();
+    mocks.prisma.platformPost.findUnique.mockResolvedValue({
+      id: "pp-1",
+      manualEarningsOverride: 20,
+      overrideSource: "SELF",
+      connectedAccount: { userId: USER_ID },
+    });
+    const res = await PATCH(
+      patchRequest({ earningId: "pp-1", paymentOverride: null }),
+    );
+    expect(res.status).toBe(200);
+    expect(mocks.prisma.platformPost.update).toHaveBeenCalled();
+  });
+
+  it("still lets a creator edit a LEGACY null-source override (back-compat)", async () => {
+    authed();
+    // Pre-attribution override: amount set, source null → treated as the
+    // creator's own, freely editable.
+    mocks.prisma.platformPost.findUnique.mockResolvedValue({
+      id: "pp-1",
+      manualEarningsOverride: 20,
+      overrideSource: null,
+      connectedAccount: { userId: USER_ID },
+    });
+    const res = await PATCH(
+      patchRequest({ earningId: "pp-1", paymentOverride: 35 }),
+    );
+    expect(res.status).toBe(200);
+    expect(mocks.prisma.platformPost.update).toHaveBeenCalled();
+  });
+
+  it("does NOT block a pure ignorePayment (exclude) request on a brand-locked post", async () => {
+    authed();
+    brandLockedStandalone();
+    // No paymentOverride in the body → not an override change → guard is silent.
+    const res = await PATCH(
+      patchRequest({ earningId: "pp-1", ignorePayment: true }),
+    );
+    expect(res.status).toBe(200);
+    expect(mocks.prisma.platformPost.update).toHaveBeenCalledWith({
+      where: { id: "pp-1" },
+      data: { excludeFromEarnings: true },
+    });
   });
 });

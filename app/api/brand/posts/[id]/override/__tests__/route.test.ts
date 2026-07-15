@@ -455,4 +455,22 @@ describe("PATCH /api/brand/posts/[id]/override — attribution", () => {
     expect(res.status).toBe(400);
     expect(mocks.prisma.platformPost.updateMany).not.toHaveBeenCalled();
   });
+
+  it("the brand can overwrite AND clear its OWN brand override (no self-lock)", async () => {
+    // The creator-side brand-lock guard lives on the finances route only; the
+    // brand route never gates on the stored source, so a brand can freely change
+    // or reset an amount it set earlier.
+    const overwrite = await PATCH(req({ override: 88 }), params());
+    expect(overwrite.status).toBe(200);
+    const clear = await PATCH(req({ override: null }), params());
+    expect(clear.status).toBe(200);
+    const calls = mocks.prisma.platformPost.updateMany.mock.calls;
+    expect(calls.at(-2)![0].data.manualEarningsOverride).toBe(88);
+    expect(calls.at(-1)![0].data).toEqual({
+      manualEarningsOverride: null,
+      overrideSource: null,
+      overrideOriginalCents: null,
+      overrideReason: null,
+    });
+  });
 });

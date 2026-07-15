@@ -25,12 +25,27 @@
  * Auth: requireSession + ownership check via ConnectedAccount.userId
  * (standalone) or UnifiedVideo.userId (group).
  *
+ * MONEY SAFETY (mirrors app/api/posts/[id]/irrelevant): a creator may NOT clear
+ * or overwrite a payout amount their BRAND set. Any `paymentOverride` change
+ * (set OR null) against a stored override whose CURRENT source is "BRAND" fails
+ * closed with 403 — the check reads the stored source, never the request body,
+ * so a creator can't launder it by sending overrideSource/SELF. "SELF" and
+ * legacy-null overrides stay freely creator-editable.
+ *
  * Response: { success: true, updatedRows: number }
  */
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { requireSession } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
+import {
+  OVERRIDE_SOURCE_SELF,
+  isBrandLockedOverride,
+} from "@/lib/override-source";
+
+/** 403 body when a creator tries to touch a brand-set payout amount. */
+const BRAND_LOCKED_MESSAGE =
+  "Your brand set this payout amount — ask them to change it.";
 
 const schema = z
   .object({
@@ -83,7 +98,8 @@ function buildUpdateData(input: {
   }
   if (input.paymentOverride !== undefined) {
     data.manualEarningsOverride = input.paymentOverride;
-    data.overrideSource = input.paymentOverride === null ? null : "SELF";
+    data.overrideSource =
+      input.paymentOverride === null ? null : OVERRIDE_SOURCE_SELF;
     // Standard-original + reason are BRAND-only attribution; a self-override
     // clears them (they'd otherwise be stale from a prior brand adjustment).
     data.overrideOriginalCents = null;
@@ -114,18 +130,41 @@ export async function PATCH(req: NextRequest) {
   const { earningId, ignorePayment, paymentOverride } = parsed.data;
   const updateData = buildUpdateData({ ignorePayment, paymentOverride });
 
+  // Whether this request touches the OVERRIDE amount (set OR clear). The
+  // brand-lock guard only fires for override changes; a pure ignorePayment
+  // (exclude) request is untouched by it.
+  const changingOverride = paymentOverride !== undefined;
+
   // Try as a UnifiedVideo first — change propagates to every linked post.
   const unified = await prisma.unifiedVideo.findUnique({
     where: { id: earningId },
     select: {
       userId: true,
-      links: { select: { platformPostId: true } },
+      links: {
+        select: {
+          platformPostId: true,
+          // Read the CURRENT stored override state for the brand-lock guard —
+          // never trust the request body's source.
+          platformPost: {
+            select: { manualEarningsOverride: true, overrideSource: true },
+          },
+        },
+      },
     },
   });
 
   if (unified) {
     if (unified.userId !== userId) {
       return NextResponse.json({ error: "Not found" }, { status: 404 });
+    }
+    // The override propagates to every member row, so any brand-sourced member
+    // locks the group. Fail closed BEFORE writing (ownership already proven, so
+    // a locked-own group is 403, not 404).
+    if (
+      changingOverride &&
+      unified.links.some((l) => isBrandLockedOverride(l.platformPost))
+    ) {
+      return NextResponse.json({ error: BRAND_LOCKED_MESSAGE }, { status: 403 });
     }
     const postIds = unified.links.map((l) => l.platformPostId);
     if (postIds.length === 0) {
@@ -143,12 +182,18 @@ export async function PATCH(req: NextRequest) {
     where: { id: earningId },
     select: {
       id: true,
+      manualEarningsOverride: true,
+      overrideSource: true,
       connectedAccount: { select: { userId: true } },
     },
   });
 
   if (!post || post.connectedAccount.userId !== userId) {
     return NextResponse.json({ error: "Not found" }, { status: 404 });
+  }
+
+  if (changingOverride && isBrandLockedOverride(post)) {
+    return NextResponse.json({ error: BRAND_LOCKED_MESSAGE }, { status: 403 });
   }
 
   await prisma.platformPost.update({
