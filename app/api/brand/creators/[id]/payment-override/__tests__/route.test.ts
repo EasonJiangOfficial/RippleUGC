@@ -397,6 +397,149 @@ describe("payment-override — PUT", () => {
   });
 });
 
+describe("payment-override — PUT COMBINED_FLAT monotonic-rate guard (F5)", () => {
+  // A campaign with NO view bonuses so the bonus-exclusivity check never fires
+  // (it would otherwise 400 first when CPM is activated) — isolates the FLAT
+  // guard as the decider.
+  function flatCampaign(over: Partial<Record<string, unknown>> = {}) {
+    return campaign({ viewBonuses: null, viewBonusMode: "REPLACE", ...over });
+  }
+
+  it("rejects a decreasing COMBINED_FLAT override (tier rate BELOW base) with 400 and no write", async () => {
+    mocks.getOrCreateBrandCampaign.mockResolvedValue(flatCampaign());
+    const res = await PUT(
+      putReq({
+        tierEvaluationMode: "COMBINED_FLAT",
+        cpmRate: 5,
+        cpmTiers: [{ views: 500_000, ratePerUnit: 1 }], // $1 < $5 base → cliff
+      }),
+      params(),
+    );
+    expect(res.status).toBe(400);
+    const body = await res.json();
+    expect(body.error).toMatch(/non-decreasing/i);
+    expect(mocks.prisma.creatorPaymentOverride.upsert).not.toHaveBeenCalled();
+  });
+
+  it("rejects a COMBINED_FLAT override whose tiers step DOWN between each other (400, no write)", async () => {
+    mocks.getOrCreateBrandCampaign.mockResolvedValue(flatCampaign());
+    const res = await PUT(
+      putReq({
+        tierEvaluationMode: "COMBINED_FLAT",
+        cpmRate: 5,
+        cpmTiers: [
+          { views: 500_000, ratePerUnit: 8 },
+          { views: 1_000_000, ratePerUnit: 6 }, // 6 < 8 → downward step
+        ],
+      }),
+      params(),
+    );
+    expect(res.status).toBe(400);
+    expect(mocks.prisma.creatorPaymentOverride.upsert).not.toHaveBeenCalled();
+  });
+
+  it("rejects a BARE mode-switch to COMBINED_FLAT when the INHERITED campaign schedule is a cliff (effective-state check, no write)", async () => {
+    // The override touches ONLY the mode; the cliff comes entirely from the
+    // campaign's inherited base rate + tiers. The guard must resolve the
+    // EFFECTIVE schedule (what the snapshot loader will use), not just the
+    // payload — this is the exact bypass the round-2 verifier flagged.
+    mocks.getOrCreateBrandCampaign.mockResolvedValue(
+      flatCampaign({
+        tierEvaluationMode: "PER_VIDEO",
+        cpmRate: new Prisma.Decimal(5),
+        cpmTiers: [{ views: 500_000, ratePerUnit: 1 }], // inherited cliff
+      }),
+    );
+    const res = await PUT(
+      putReq({ tierEvaluationMode: "COMBINED_FLAT" }),
+      params(),
+    );
+    expect(res.status).toBe(400);
+    expect(mocks.prisma.creatorPaymentOverride.upsert).not.toHaveBeenCalled();
+  });
+
+  it("rejects when the campaign is ALREADY FLAT and the override patches ONLY the tiers to decrease (merge check, no write)", async () => {
+    mocks.getOrCreateBrandCampaign.mockResolvedValue(
+      flatCampaign({
+        tierEvaluationMode: "COMBINED_FLAT",
+        cpmRate: new Prisma.Decimal(5),
+        cpmTiers: null,
+      }),
+    );
+    const res = await PUT(
+      putReq({ cpmTiers: [{ views: 500_000, ratePerUnit: 1 }] }),
+      params(),
+    );
+    expect(res.status).toBe(400);
+    expect(mocks.prisma.creatorPaymentOverride.upsert).not.toHaveBeenCalled();
+  });
+
+  it("ACCEPTS a non-decreasing COMBINED_FLAT override (base $5 → tier $8) and writes", async () => {
+    mocks.getOrCreateBrandCampaign.mockResolvedValue(flatCampaign());
+    mocks.prisma.creatorPaymentOverride.upsert.mockResolvedValue(
+      overrideRow({
+        cpmRate: new Prisma.Decimal(5),
+        cpmTiers: [{ views: 500_000, ratePerUnit: 8 }],
+        tierEvaluationMode: "COMBINED_FLAT",
+      }),
+    );
+    const res = await PUT(
+      putReq({
+        tierEvaluationMode: "COMBINED_FLAT",
+        cpmRate: 5,
+        cpmTiers: [{ views: 500_000, ratePerUnit: 8 }],
+      }),
+      params(),
+    );
+    expect(res.status).toBe(200);
+    expect(mocks.prisma.creatorPaymentOverride.upsert).toHaveBeenCalled();
+    const call = mocks.prisma.creatorPaymentOverride.upsert.mock.calls[0][0];
+    expect(call.update.tierEvaluationMode).toBe("COMBINED_FLAT");
+  });
+
+  it("does NOT restrict COMBINED_BRACKETED — a decreasing marginal schedule stays 200 and writes", async () => {
+    mocks.getOrCreateBrandCampaign.mockResolvedValue(flatCampaign());
+    mocks.prisma.creatorPaymentOverride.upsert.mockResolvedValue(
+      overrideRow({
+        cpmRate: new Prisma.Decimal(5),
+        cpmTiers: [{ views: 500_000, ratePerUnit: 1 }],
+        tierEvaluationMode: "COMBINED_BRACKETED",
+      }),
+    );
+    const res = await PUT(
+      putReq({
+        tierEvaluationMode: "COMBINED_BRACKETED",
+        cpmRate: 5,
+        cpmTiers: [{ views: 500_000, ratePerUnit: 1 }],
+      }),
+      params(),
+    );
+    expect(res.status).toBe(200);
+    expect(mocks.prisma.creatorPaymentOverride.upsert).toHaveBeenCalled();
+  });
+
+  it("does NOT restrict PER_VIDEO with a decreasing schedule (200, writes)", async () => {
+    mocks.getOrCreateBrandCampaign.mockResolvedValue(flatCampaign());
+    mocks.prisma.creatorPaymentOverride.upsert.mockResolvedValue(
+      overrideRow({
+        cpmRate: new Prisma.Decimal(5),
+        cpmTiers: [{ views: 500_000, ratePerUnit: 1 }],
+        tierEvaluationMode: "PER_VIDEO",
+      }),
+    );
+    const res = await PUT(
+      putReq({
+        tierEvaluationMode: "PER_VIDEO",
+        cpmRate: 5,
+        cpmTiers: [{ views: 500_000, ratePerUnit: 1 }],
+      }),
+      params(),
+    );
+    expect(res.status).toBe(200);
+    expect(mocks.prisma.creatorPaymentOverride.upsert).toHaveBeenCalled();
+  });
+});
+
 describe("payment-override — DELETE (reset to campaign defaults)", () => {
   it("deletes the override and returns the defaults as effective", async () => {
     mocks.prisma.creatorPaymentOverride.deleteMany.mockResolvedValue({ count: 1 });

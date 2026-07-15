@@ -45,6 +45,7 @@ export interface CampaignPaySnapshot {
   cpmTiersSnapshot: Prisma.InputJsonValue | typeof Prisma.JsonNull;
   cpmModeSnapshot: string;
   cpmMinViewsSnapshot: number | null;
+  tierEvaluationModeSnapshot: string;
 }
 
 const EMPTY_SNAPSHOT: CampaignPaySnapshot = {
@@ -58,6 +59,7 @@ const EMPTY_SNAPSHOT: CampaignPaySnapshot = {
   cpmTiersSnapshot: Prisma.JsonNull,
   cpmModeSnapshot: "ADD",
   cpmMinViewsSnapshot: null,
+  tierEvaluationModeSnapshot: "PER_VIDEO",
 };
 
 /** JSON column → InputJsonValue/JsonNull for writing back into a snapshot. */
@@ -102,6 +104,7 @@ export async function loadCampaignPaySnapshot(
           cpmTiers: true,
           cpmMode: true,
           cpmMinViews: true,
+          tierEvaluationMode: true,
         },
       },
     },
@@ -174,6 +177,7 @@ export async function loadCampaignPaySnapshot(
       cpmTiers: campaign.cpmTiers ?? null,
       cpmMode: campaign.cpmMode ?? "ADD",
       cpmMinViews: campaign.cpmMinViews ?? null,
+      tierEvaluationMode: campaign.tierEvaluationMode ?? "PER_VIDEO",
     },
     override,
   );
@@ -189,5 +193,6 @@ export async function loadCampaignPaySnapshot(
     cpmTiersSnapshot: toJsonSnapshot(effective.cpmTiers),
     cpmModeSnapshot: effective.cpmMode ?? "ADD",
     cpmMinViewsSnapshot: effective.cpmMinViews ?? null,
+    tierEvaluationModeSnapshot: effective.tierEvaluationMode ?? "PER_VIDEO",
   };
 }

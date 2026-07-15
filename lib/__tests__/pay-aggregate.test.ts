@@ -16,7 +16,7 @@ import {
 /** No-CPM defaults so the pre-CPM cases keep their exact numbers. */
 const noCpm: Pick<
   ResolvedRate,
-  "cpmRatePerUnit" | "cpmViewUnit" | "cpmCapViews" | "cpmTiers" | "cpmMode" | "cpmMinViews"
+  "cpmRatePerUnit" | "cpmViewUnit" | "cpmCapViews" | "cpmTiers" | "cpmMode" | "cpmMinViews" | "tierEvaluationMode"
 > = {
   cpmRatePerUnit: null,
   cpmViewUnit: 1000,
@@ -24,6 +24,7 @@ const noCpm: Pick<
   cpmTiers: [],
   cpmMode: "ADD",
   cpmMinViews: null,
+  tierEvaluationMode: "PER_VIDEO",
 };
 
 const fallback: FallbackRate = {
@@ -50,6 +51,7 @@ const noCpmSnapshot = {
   cpmTiersSnapshot: null,
   cpmModeSnapshot: "ADD",
   cpmMinViewsSnapshot: null,
+  tierEvaluationModeSnapshot: "PER_VIDEO",
 } as const;
 
 function video(over: Partial<AggregateVideoInput> = {}): AggregateVideoInput {
@@ -59,6 +61,7 @@ function video(over: Partial<AggregateVideoInput> = {}): AggregateVideoInput {
     override: null,
     excluded: false,
     postedAt: new Date("2026-05-01T00:00:00Z"),
+    dealKey: "d0",
     ...over,
   };
 }
@@ -115,6 +118,7 @@ describe("resolveRowRate", () => {
         cpmTiersSnapshot: null,
         cpmModeSnapshot: "ADD",
         cpmMinViewsSnapshot: null,
+        tierEvaluationModeSnapshot: "PER_VIDEO",
       },
       fallback,
     );
@@ -139,6 +143,7 @@ describe("resolveRowRate", () => {
         ] as unknown as Prisma.JsonValue,
         cpmModeSnapshot: "ADD",
         cpmMinViewsSnapshot: null,
+        tierEvaluationModeSnapshot: "PER_VIDEO",
       },
       fallback,
     );
@@ -181,6 +186,7 @@ describe("resolveRowRate", () => {
         cpmTiersSnapshot: [] as unknown as Prisma.JsonValue,
         cpmModeSnapshot: "ADD",
         cpmMinViewsSnapshot: null,
+        tierEvaluationModeSnapshot: "PER_VIDEO",
       },
       fallback,
     );
@@ -242,6 +248,7 @@ describe("resolveRowRate", () => {
       cpmTiersSnapshot: null,
       cpmModeSnapshot: "ADD",
       cpmMinViewsSnapshot: null,
+      tierEvaluationModeSnapshot: "PER_VIDEO",
     };
     // The campaign was then edited to a wildly different deal:
     const editedCampaign: FallbackRate = {
@@ -255,6 +262,7 @@ describe("resolveRowRate", () => {
       cpmTiers: [{ views: 1, ratePerUnit: 99 }],
       cpmMode: "REPLACE",
       cpmMinViews: 5,
+      tierEvaluationMode: "PER_VIDEO",
     };
     const r = resolveRowRate(snapshotRow, editedCampaign);
     expect(r.paymentPerVideo).toBe(25);
@@ -782,6 +790,7 @@ describe("computeAggregatePay — cpmMinViews floor flows through the schedule",
       ...NO_BONUS,
       ...flatCpm,
       cpmMinViews: 10_000,
+      tierEvaluationMode: "PER_VIDEO",
       cpmMode: "REPLACE",
     });
     const agg = computeAggregatePay([video({ bestViews: 50_000, rate: r })]);
@@ -809,6 +818,7 @@ describe("computeAggregatePay — cpmMinViews floor flows through the schedule",
         cpmTiersSnapshot: null,
         cpmModeSnapshot: "REPLACE",
         cpmMinViewsSnapshot: 10_000,
+        tierEvaluationModeSnapshot: "PER_VIDEO",
       },
       // Campaign has since been flipped back to ADD / no floor — the
       // snapshot must win (history never reprices).

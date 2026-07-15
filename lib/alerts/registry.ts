@@ -196,6 +196,12 @@ export const ALERT_CODES = {
   // via account.updated; the transfer was re-armed PENDING so the next transfer
   // tick pays them via Connect. Entity-scoped per transfer.
   STRIPE_CONNECT_TRANSFER_REARMED: "STRIPE_CONNECT_TRANSFER_REARMED",
+  // A user with a Stripe Connect payout account was deleted; the cascade removed
+  // our ConnectedPayoutAccount row but the Stripe Express account still exists
+  // (unmanaged). Operators must deactivate/deauthorize it in Stripe. Context
+  // carries { userId, stripeAccountId, country }. Deletion is NOT blocked (#830).
+  STRIPE_CONNECT_ACCOUNT_ORPHANED_ON_DELETE:
+    "STRIPE_CONNECT_ACCOUNT_ORPHANED_ON_DELETE",
   // Plan sync (lib/plan.ts syncPlanFromStripe)
   PLAN_SYNC_FAILED: "PLAN_SYNC_FAILED",
   // Stripe checkout

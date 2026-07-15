@@ -42,6 +42,7 @@ export const payCycleEarningsCampaignSelect = {
   cpmTiers: true,
   cpmMode: true,
   cpmMinViews: true,
+  tierEvaluationMode: true,
 } as const;
 
 type BrandScopedVideoEarningsPostRow = VideoEarningsPostRow & {
@@ -73,6 +74,7 @@ function fallbackRateFromCampaign(campaign: VideoEarningsCampaign): FallbackRate
     cpmTiers: sanitizeCpmTiers((campaign.cpmTiers as CpmTier[] | null) ?? null),
     cpmMode: campaign.cpmMode ?? "ADD",
     cpmMinViews: campaign.cpmMinViews ?? null,
+    tierEvaluationMode: campaign.tierEvaluationMode ?? "PER_VIDEO",
   };
 }
 
@@ -119,6 +121,7 @@ export async function calculateLivePayCycleOwedEntries(params: {
       cpmTiersSnapshot: true,
       cpmModeSnapshot: true,
       cpmMinViewsSnapshot: true,
+      tierEvaluationModeSnapshot: true,
       manualEarningsOverride: true,
       unifiedVideoLink: { select: { unifiedVideoId: true } },
       connectedAccount: {
@@ -300,6 +303,9 @@ export async function calculatePayCycleEntries(
           })),
         },
         select: {
+          // Stable per-row key for the deterministic latest-deal vote +
+          // best-platform tie-break (F3).
+          id: true,
           connectedAccountId: true,
           platformPostId: true,
           // PlatformPost.viewCount is the source of truth for paid views —
@@ -329,6 +335,7 @@ export async function calculatePayCycleEntries(
           cpmTiersSnapshot: true,
           cpmModeSnapshot: true,
           cpmMinViewsSnapshot: true,
+          tierEvaluationModeSnapshot: true,
           manualEarningsOverride: true,
           connectedAccount: {
             select: {
@@ -360,6 +367,10 @@ export async function calculatePayCycleEntries(
   // double-payment bug.
   interface VideoRow {
     viewCount: number;
+    // Stable unique key for the deterministic latest-deal vote + best-platform
+    // tie-break (the linked PlatformPost id, or a stable target composite when
+    // no post is linked) — F3.
+    dealKey: string;
     rate: ReturnType<typeof resolveRowRate>;
     override: Prisma.Decimal | null;
     // True when the linked PlatformPost is flagged excludeFromEarnings OR
@@ -398,6 +409,11 @@ export async function calculatePayCycleEntries(
         // the legacy PostTarget.viewCount only when there is no linked
         // PlatformPost row (or, defensively, when the row carries no count).
         viewCount: row?.viewCount ?? target.viewCount ?? 0,
+        // Stable per-row key: the PlatformPost id when linked, else a stable
+        // target composite (a failed-publish target has no post) — F3.
+        dealKey:
+          row?.id ??
+          `t:${target.connectedAccountId}:${target.platformPostId ?? ""}`,
         rate: resolveRowRate(
           row,
           fallbackRateFromCampaign(
@@ -462,7 +478,14 @@ export async function calculatePayCycleEntries(
       // The platform with the MOST views drives this video's pay structure
       // (base-pay qualification, tier table, and the views it contributes to
       // the creator's aggregate) — never the sum across platforms.
-      const best = rows.reduce((a, b) => (b.viewCount > a.viewCount ? b : a));
+      // Equal-view ties break on the stable dealKey so `best` is deterministic
+      // across surfaces (F3).
+      const best = rows.reduce((a, b) =>
+        b.viewCount > a.viewCount ||
+        (b.viewCount === a.viewCount && b.dealKey > a.dealKey)
+          ? b
+          : a,
+      );
       videoInputs.push({
         bestViews: best.viewCount,
         rate: best.rate,
@@ -472,6 +495,7 @@ export async function calculatePayCycleEntries(
         // `posts.some(p => p.excludeFromEarnings)`).
         excluded: rows.some((r) => r.excluded),
         postedAt: best.postedAt,
+        dealKey: best.dealKey,
       });
     }
 

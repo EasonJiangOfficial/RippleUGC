@@ -481,6 +481,7 @@ export async function POST(req: NextRequest) {
                   Prisma.JsonNull) as unknown as Prisma.InputJsonValue,
                 cpmMode: seed.cpmMode,
                 cpmMinViews: seed.cpmMinViews,
+                tierEvaluationMode: seed.tierEvaluationMode,
               }
             : {}),
         },
@@ -517,6 +518,7 @@ export async function POST(req: NextRequest) {
                     Prisma.JsonNull) as unknown as Prisma.InputJsonValue,
                   cpmMode: fill.cpmMode,
                   cpmMinViews: fill.cpmMinViews,
+                  tierEvaluationMode: fill.tierEvaluationMode,
                 }
               : {}),
           },
@@ -561,6 +563,7 @@ export async function POST(req: NextRequest) {
                     Prisma.JsonNull) as Prisma.InputJsonValue,
                   cpmMode: masterFull.cpmMode,
                   cpmMinViews: masterFull.cpmMinViews,
+                  tierEvaluationMode: masterFull.tierEvaluationMode,
                 }
               : {}),
           },

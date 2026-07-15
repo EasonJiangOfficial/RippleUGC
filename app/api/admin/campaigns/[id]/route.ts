@@ -2,8 +2,9 @@
  * PATCH  /api/admin/campaigns/[id] — edit a campaign (admin)
  *   Accepts branding (name/description/color/nicheId/isJoinable) + the pay
  *   lane (base pay, view bonuses, CPM), mirroring the brand-side
- *   PATCH /api/brand/campaign validation (same zod bounds + the bonus-type
- *   exclusivity rule). When the target is a MASTER row (userId == brandId),
+ *   PATCH /api/brand/campaign validation (same zod bounds, the bonus-type
+ *   exclusivity rule, and the COMBINED_FLAT monotonic-rate cliff guard).
+ *   When the target is a MASTER row (userId == brandId),
  *   brand-controlled fields propagate to every creator replica — the same
  *   BRAND_CONTROLLED_KEYS contract as the brand route.
  * DELETE /api/admin/campaigns/[id] — soft-archive (reversible; archivedAt +
@@ -20,8 +21,10 @@ import {
   MAX_PAY_VIEWS,
   DUPLICATE_VIEWS_MESSAGE,
   BONUS_EXCLUSIVITY_MESSAGE,
+  FLAT_DECREASING_RATE_MESSAGE,
   hasUniqueViewThresholds,
   violatesBonusExclusivity,
+  violatesFlatMonotonicRates,
 } from "@/lib/pay-validation";
 import {
   PAY_LANE_SELECT,
@@ -54,6 +57,7 @@ const PAY_KEYS = [
   "cpmTiers",
   "cpmMode",
   "cpmMinViews",
+  "tierEvaluationMode",
 ] as const;
 
 const viewBonusSchema = z.object({
@@ -94,6 +98,9 @@ const patchSchema = z
       .optional(),
     cpmMode: z.enum(["ADD", "REPLACE"]).optional(),
     cpmMinViews: z.number().int().min(0).max(MAX_PAY_VIEWS).nullable().optional(),
+    tierEvaluationMode: z
+      .enum(["PER_VIDEO", "COMBINED_BRACKETED", "COMBINED_FLAT"])
+      .optional(),
     defaultHashtags: z.string().max(1000).nullable().optional(),
     dailyVideos: z.number().int().min(0).max(50).optional(),
     // Per-brand posting cadence (minutes) — feeds the VA grid interval + phase
@@ -236,6 +243,9 @@ export async function PATCH(req: NextRequest, { params }: Params) {
       viewBonuses: true,
       cpmRate: true,
       cpmTiers: true,
+      // Needed to compute the RESULTING tier-evaluation mode for the
+      // COMBINED_FLAT monotonic-rate guard when the payload omits the mode.
+      tierEvaluationMode: true,
     },
   });
   if (!campaign) {
@@ -268,6 +278,8 @@ export async function PATCH(req: NextRequest, { params }: Params) {
     updateData.cpmTiers = [...data.cpmTiers].sort((a, b) => a.views - b.views);
   if (data.cpmMode !== undefined) updateData.cpmMode = data.cpmMode;
   if (data.cpmMinViews !== undefined) updateData.cpmMinViews = data.cpmMinViews;
+  if (data.tierEvaluationMode !== undefined)
+    updateData.tierEvaluationMode = data.tierEvaluationMode;
   if (data.dailyVideos !== undefined) updateData.dailyVideos = data.dailyVideos;
   if (data.postIntervalMin !== undefined)
     updateData.postIntervalMin = data.postIntervalMin;
@@ -313,6 +325,44 @@ export async function PATCH(req: NextRequest, { params }: Params) {
     };
     if (violatesBonusExclusivity(resulting)) {
       return NextResponse.json({ error: BONUS_EXCLUSIVITY_MESSAGE }, { status: 400 });
+    }
+  }
+
+  // COMBINED_FLAT monotonic-rate guard on the RESULTING mode + schedule
+  // (payload merged over the current row), same edit-boundary rule as
+  // PATCH /api/brand/campaign. COMBINED_FLAT reprices EVERY view at the highest
+  // crossed tier's rate, so a downward rate step at a higher threshold slashes
+  // total pay when a creator crosses it (a payout cliff). Only COMBINED_FLAT is
+  // restricted — marginal brackets (PER_VIDEO / COMBINED_BRACKETED) never invert
+  // (F5). Runs BEFORE any write.
+  if (
+    data.tierEvaluationMode !== undefined ||
+    data.cpmRate !== undefined ||
+    data.cpmTiers !== undefined
+  ) {
+    const resultingMode =
+      data.tierEvaluationMode ?? campaign.tierEvaluationMode;
+    if (resultingMode === "COMBINED_FLAT") {
+      const resultingRate =
+        data.cpmRate !== undefined ? data.cpmRate : campaign.cpmRate;
+      const resultingTiers =
+        data.cpmTiers !== undefined
+          ? data.cpmTiers
+          : ((campaign.cpmTiers as ReadonlyArray<{
+              views: number;
+              ratePerUnit: number;
+            }> | null) ?? null);
+      if (
+        violatesFlatMonotonicRates({
+          cpmRate: resultingRate,
+          cpmTiers: resultingTiers,
+        })
+      ) {
+        return NextResponse.json(
+          { error: FLAT_DECREASING_RATE_MESSAGE },
+          { status: 400 },
+        );
+      }
     }
   }
 
@@ -500,6 +550,7 @@ export async function PATCH(req: NextRequest, { params }: Params) {
       "cpmTiers",
       "cpmMode",
       "cpmMinViews",
+      "tierEvaluationMode",
       "defaultHashtags",
       "dailyVideos",
       // Per-brand posting cadence: like dailyVideos it's a content/scheduling

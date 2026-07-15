@@ -59,12 +59,16 @@ function externalAccountLast4(account: StripeAccountForPayout): string | null {
 
 export function connectedPayoutAccountDataFromStripe(
   account: StripeAccountForPayout,
-  lastSyncedEventAt?: Date,
+  opts: { lastSyncedEventAt?: Date; omitCountry?: boolean } = {},
 ) {
   const schedule = account.settings?.payouts?.schedule;
 
   return {
-    country: account.country ?? "US",
+    // Country is the creator's IMMUTABLE payout country — set ONCE at creation
+    // and never rewritten afterwards. Sync paths (webhook / status GET) pass
+    // `omitCountry` so a later Stripe payload can't silently change it; only the
+    // account-creation write includes it. (Defense-in-depth for immutability.)
+    ...(opts.omitCountry ? {} : { country: account.country ?? "US" }),
     payoutsEnabled: account.payouts_enabled === true,
     transfersActive: account.capabilities?.transfers === "active",
     detailsSubmitted: account.details_submitted === true,
@@ -77,7 +81,7 @@ export function connectedPayoutAccountDataFromStripe(
         ? Prisma.DbNull
         : (schedule as Prisma.InputJsonValue),
     status: deriveConnectedPayoutStatus(account),
-    ...(lastSyncedEventAt ? { lastSyncedEventAt } : {}),
+    ...(opts.lastSyncedEventAt ? { lastSyncedEventAt: opts.lastSyncedEventAt } : {}),
   };
 }
 
@@ -87,6 +91,9 @@ export async function syncConnectedPayoutAccountFromStripe(
 ): Promise<{ count: number }> {
   return prisma.connectedPayoutAccount.updateMany({
     where: { stripeAccountId: account.id },
-    data: connectedPayoutAccountDataFromStripe(account, lastSyncedEventAt),
+    data: connectedPayoutAccountDataFromStripe(account, {
+      lastSyncedEventAt,
+      omitCountry: true,
+    }),
   });
 }

@@ -14,7 +14,15 @@
  */
 import type Stripe from "stripe";
 import { getStripe } from "@/lib/stripe";
+// Merge (go-live × cross-border): the master kill-switch is now the DB-backed admin
+// toggle `getStripeConnectEnabled` (this branch's migration off the static
+// `STRIPE_CONNECT_ENABLED` feature flag), and #835's cross-border payouts add the
+// supported-country allowlist. Both are kept.
 import { getStripeConnectEnabled } from "@/lib/site-settings";
+import {
+  isSupportedPayoutCountry,
+  type SupportedPayoutCountry,
+} from "@/lib/stripe/supported-countries";
 
 /** Derived onboarding status of a creator's Express account. */
 export type ConnectOnboardingStatus =
@@ -130,14 +138,30 @@ async function assertEnabled(): Promise<void> {
 /**
  * Create a creator Express connected account requesting the `transfers`
  * capability. The creator completes KYC via {@link createAccountLink}.
+ *
+ * CROSS-BORDER PAYOUTS: `country` may be any code in
+ * {@link ../stripe/supported-countries#SUPPORTED_PAYOUT_COUNTRIES} (US, UK, EEA,
+ * Canada, Switzerland), validated at the API boundary. A non-US country here uses
+ * the SAME call shape — Express + `transfers` capability, DEFAULT (full) service
+ * agreement. Per docs.stripe.com/connect/cross-border-payouts, cross-border
+ * payouts must NOT set `tos_acceptance.service_agreement="recipient"` (that is the
+ * separate Global Payouts product), so nothing extra is set for non-US accounts.
+ * The transfer stays USD ({@link createTransfer}); Stripe converts to the
+ * creator's local currency at payout.
  */
 export async function createExpressAccount(params: {
   email?: string;
-  country?: string;
+  country?: SupportedPayoutCountry;
   metadata?: Record<string, string>;
   idempotencyKey?: string;
 }): Promise<Stripe.Account> {
   await assertEnabled();
+  // Defense-in-depth (#835 cross-border): the type already constrains `country`,
+  // but a JS caller or an `as any` cast could still smuggle an unsupported/region
+  // string past the route boundary. Never open an account outside the allowlist.
+  if (params.country !== undefined && !isSupportedPayoutCountry(params.country)) {
+    throw new Error(`Unsupported payout country: ${params.country}`);
+  }
   const accountParams: Stripe.AccountCreateParams = {
     type: "express",
     country: params.country ?? "US",
