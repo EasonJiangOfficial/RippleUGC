@@ -217,6 +217,7 @@ interface CampaignPayFallback {
   readonly cpmTiers: unknown;
   readonly cpmMode: string;
   readonly cpmMinViews: number | null;
+  readonly tierEvaluationMode: string;
 }
 
 interface ResolvedPostRate {
@@ -401,6 +402,7 @@ function fallbackRateFromCampaign(campaign: CampaignPayFallback): FallbackRate {
     cpmTiers: sanitizeCpmTiers((campaign.cpmTiers as CpmTier[] | null) ?? null),
     cpmMode: campaign.cpmMode ?? "ADD",
     cpmMinViews: campaign.cpmMinViews ?? null,
+    tierEvaluationMode: campaign.tierEvaluationMode ?? "PER_VIDEO",
   };
 }
 
@@ -569,6 +571,7 @@ async function alignWithCampaignAggregate(
       cpmTiersSnapshot: true,
       cpmModeSnapshot: true,
       cpmMinViewsSnapshot: true,
+      tierEvaluationModeSnapshot: true,
       unifiedVideoLink: { select: { unifiedVideoId: true } },
     },
   });
@@ -602,6 +605,7 @@ async function getHandler(_req: NextRequest, { params }: Params) {
           cpmTiers: true,
           cpmMode: true,
           cpmMinViews: true,
+          tierEvaluationMode: true,
           // brandId + brand.orgType feed isBrandSponsoredCampaign so the
           // creator's rejection-feedback card knows whether a brand reviewed it
           // ("Brand feedback") or the Ripple team did ("Ripple team feedback").
@@ -683,6 +687,7 @@ async function getHandler(_req: NextRequest, { params }: Params) {
           cpmTiersSnapshot: true,
           cpmModeSnapshot: true,
           cpmMinViewsSnapshot: true,
+          tierEvaluationModeSnapshot: true,
           manualEarningsOverride: true,
         },
       })
@@ -839,6 +844,7 @@ async function handlePlatformPostFallback(id: string, userId: string) {
               cpmTiersSnapshot: true,
               cpmModeSnapshot: true,
               cpmMinViewsSnapshot: true,
+              tierEvaluationModeSnapshot: true,
               manualEarningsOverride: true,
               connectedAccount: {
                 select: {
@@ -860,6 +866,7 @@ async function handlePlatformPostFallback(id: string, userId: string) {
                       cpmTiers: true,
                       cpmMode: true,
                       cpmMinViews: true,
+                      tierEvaluationMode: true,
                     },
                   },
                 },
@@ -957,6 +964,7 @@ async function handlePlatformPostFallback(id: string, userId: string) {
       cpmTiersSnapshot: true,
       cpmModeSnapshot: true,
       cpmMinViewsSnapshot: true,
+      tierEvaluationModeSnapshot: true,
       manualEarningsOverride: true,
       connectedAccount: {
         select: {
@@ -979,6 +987,7 @@ async function handlePlatformPostFallback(id: string, userId: string) {
               cpmTiers: true,
               cpmMode: true,
               cpmMinViews: true,
+              tierEvaluationMode: true,
             },
           },
         },

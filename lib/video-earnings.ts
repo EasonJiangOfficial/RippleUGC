@@ -55,6 +55,7 @@ export interface VideoEarningsCampaign {
   cpmTiers?: Prisma.JsonValue | null;
   cpmMode?: string | null;
   cpmMinViews?: number | null;
+  tierEvaluationMode?: string | null;
 }
 
 /** A PlatformPost row exactly as the consuming routes select it. */
@@ -154,6 +155,8 @@ export interface VideoEarningsBreakdown {
     cpmMode: string;
     /** CPM starting floor. null/0 = counts from the first view. */
     cpmMinViews: number | null;
+    /** PER_VIDEO | COMBINED_BRACKETED | COMBINED_FLAT — CPM tier evaluation. */
+    tierEvaluationMode: string;
     currency: string;
   };
 }
@@ -170,6 +173,7 @@ function fallbackRateFromCampaign(campaign: VideoEarningsCampaign): FallbackRate
     cpmTiers: sanitizeCpmTiers((campaign.cpmTiers as CpmTier[] | null) ?? null),
     cpmMode: campaign.cpmMode ?? "ADD",
     cpmMinViews: campaign.cpmMinViews ?? null,
+    tierEvaluationMode: campaign.tierEvaluationMode ?? "PER_VIDEO",
   };
 }
 
@@ -185,6 +189,7 @@ function attributionFallbackFromCampaign(campaign: VideoEarningsCampaign) {
     cpmTiers: campaign.cpmTiers ?? null,
     cpmMode: campaign.cpmMode ?? "ADD",
     cpmMinViews: campaign.cpmMinViews ?? null,
+    tierEvaluationMode: campaign.tierEvaluationMode ?? "PER_VIDEO",
   };
 }
 
@@ -247,6 +252,7 @@ export function buildVideoEarningsBreakdown<Row extends VideoEarningsPostRow>(
     cpmTiersSnapshot: r.cpmTiersSnapshot,
     cpmModeSnapshot: r.cpmModeSnapshot,
     cpmMinViewsSnapshot: r.cpmMinViewsSnapshot,
+    tierEvaluationModeSnapshot: r.tierEvaluationModeSnapshot,
     unifiedVideoLink: r.unifiedVideoLink,
   }));
 
@@ -401,6 +407,7 @@ export function buildVideoEarningsBreakdown<Row extends VideoEarningsPostRow>(
       cpmTiers: sanitizeCpmTiers((campaign.cpmTiers as CpmTier[] | null) ?? null),
       cpmMode: campaign.cpmMode ?? "ADD",
       cpmMinViews: campaign.cpmMinViews ?? null,
+      tierEvaluationMode: agg.tierEvaluationMode,
       currency: "USD",
     },
   };

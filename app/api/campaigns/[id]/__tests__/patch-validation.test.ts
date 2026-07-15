@@ -226,6 +226,39 @@ describe("PATCH /api/campaigns/[id] — bonus-type exclusivity (view bonuses XOR
       expect(res.status).toBe(400);
     }
   });
+
+  it("creator-OWN campaign: accepts tierEvaluationMode; rejects junk values", async () => {
+    const ok = await PATCH(
+      patchReq({ tierEvaluationMode: "COMBINED_BRACKETED" }),
+      params(),
+    );
+    expect(ok.status).toBe(200);
+    const call = mocks.prisma.campaign.update.mock.calls[0][0];
+    expect(call.data.tierEvaluationMode).toBe("COMBINED_BRACKETED");
+    for (const bad of [
+      { tierEvaluationMode: "NOPE" },
+      { tierEvaluationMode: "per_video" },
+    ]) {
+      const res = await PATCH(patchReq(bad), params());
+      expect(res.status).toBe(400);
+    }
+  });
+
+  it("BRAND campaign: tierEvaluationMode is STRIPPED (brand-only — creator can't change it)", async () => {
+    mocks.prisma.campaign.findFirst.mockResolvedValue({
+      ...CAMPAIGN,
+      brandId: "brand-1",
+    });
+    const res = await PATCH(
+      patchReq({ tierEvaluationMode: "COMBINED_FLAT" }),
+      params(),
+    );
+    expect(res.status).toBe(200);
+    const call = mocks.prisma.campaign.update.mock.calls[0][0];
+    // Stripped before the DB write — a creator PATCH can never set it on a
+    // brand campaign (mirrors cpmMode / cpmRate).
+    expect(call.data.tierEvaluationMode).toBeUndefined();
+  });
 });
 
 describe("PATCH /api/campaigns/[id] — non-finite / absurd numbers (finding 5)", () => {

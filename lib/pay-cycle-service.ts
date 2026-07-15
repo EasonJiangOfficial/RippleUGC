@@ -36,6 +36,7 @@ export const payCycleEarningsCampaignSelect = {
   cpmTiers: true,
   cpmMode: true,
   cpmMinViews: true,
+  tierEvaluationMode: true,
 } as const;
 
 type BrandScopedVideoEarningsPostRow = VideoEarningsPostRow & {
@@ -67,6 +68,7 @@ function fallbackRateFromCampaign(campaign: VideoEarningsCampaign): FallbackRate
     cpmTiers: sanitizeCpmTiers((campaign.cpmTiers as CpmTier[] | null) ?? null),
     cpmMode: campaign.cpmMode ?? "ADD",
     cpmMinViews: campaign.cpmMinViews ?? null,
+    tierEvaluationMode: campaign.tierEvaluationMode ?? "PER_VIDEO",
   };
 }
 
@@ -113,6 +115,7 @@ export async function calculateLivePayCycleOwedEntries(params: {
       cpmTiersSnapshot: true,
       cpmModeSnapshot: true,
       cpmMinViewsSnapshot: true,
+      tierEvaluationModeSnapshot: true,
       manualEarningsOverride: true,
       unifiedVideoLink: { select: { unifiedVideoId: true } },
       connectedAccount: {
@@ -323,6 +326,7 @@ export async function calculatePayCycleEntries(
           cpmTiersSnapshot: true,
           cpmModeSnapshot: true,
           cpmMinViewsSnapshot: true,
+          tierEvaluationModeSnapshot: true,
           manualEarningsOverride: true,
           connectedAccount: {
             select: {

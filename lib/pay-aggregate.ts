@@ -43,7 +43,13 @@
  */
 import { Prisma } from "@prisma/client";
 import { toNum, toNumOrNull } from "@/lib/money";
-import { computeCpmPay, sanitizeCpmTiers, type CpmTier } from "@/lib/pay-cpm";
+import {
+  computeCpmPay,
+  computeCombinedCpmPay,
+  isCombinedTierMode,
+  sanitizeCpmTiers,
+  type CpmTier,
+} from "@/lib/pay-cpm";
 
 export interface ViewBonus {
   views: number;
@@ -64,6 +70,13 @@ export interface ResolvedRate {
   cpmMode: string;
   /** CPM starting floor — null/0 = counts from the first view. */
   cpmMinViews: number | null;
+  /**
+   * How the CPM rate TIERS are evaluated across the creator's period videos:
+   * PER_VIDEO (default, today's behavior) | COMBINED_BRACKETED | COMBINED_FLAT.
+   * Composition happens ONCE at the aggregate level (like cpmMode), so the
+   * mode is voted from the latest deal in computeAggregatePay.
+   */
+  tierEvaluationMode: string;
 }
 
 /** The campaign's CURRENT rate, used when a row carries no snapshot. */
@@ -78,6 +91,7 @@ export interface FallbackRate {
   cpmTiers: CpmTier[];
   cpmMode: string;
   cpmMinViews: number | null;
+  tierEvaluationMode: string;
 }
 
 /** The snapshot columns a PlatformPost row carries from sync time. */
@@ -92,6 +106,7 @@ export interface RateSnapshotRow {
   cpmTiersSnapshot: Prisma.JsonValue | null;
   cpmModeSnapshot: string;
   cpmMinViewsSnapshot: number | null;
+  tierEvaluationModeSnapshot: string;
 }
 
 /**
@@ -148,6 +163,9 @@ export function resolveRowRate(
         // CPM adds on top and counts from view zero.
         cpmMode: row.cpmModeSnapshot ?? "ADD",
         cpmMinViews: row.cpmMinViewsSnapshot ?? null,
+        // `?? "PER_VIDEO"`: a legacy/narrow row (undefined column) reads as
+        // today's behavior — each video walks the tiers on its own views.
+        tierEvaluationMode: row.tierEvaluationModeSnapshot ?? "PER_VIDEO",
       };
     }
   }
@@ -162,6 +180,7 @@ export function resolveRowRate(
     cpmTiers: fallback.cpmTiers,
     cpmMode: fallback.cpmMode ?? "ADD",
     cpmMinViews: fallback.cpmMinViews ?? null,
+    tierEvaluationMode: fallback.tierEvaluationMode ?? "PER_VIDEO",
   };
 }
 
@@ -240,6 +259,11 @@ export interface AggregatePayResult {
   bonusMode: string;
   /** The CPM composition mode of the latest deal ("ADD" | "REPLACE"). */
   cpmMode: string;
+  /**
+   * The CPM tier-evaluation mode of the latest deal (PER_VIDEO |
+   * COMBINED_BRACKETED | COMBINED_FLAT) — the mode actually applied to cpmPay.
+   */
+  tierEvaluationMode: string;
 }
 
 /**
@@ -266,8 +290,20 @@ export function computeAggregatePay(
   let bonusTiers: ViewBonus[] = [];
   let bonusMode = "REPLACE";
   let cpmMode = "ADD";
+  // The CPM tier-evaluation mode + the latest deal's CPM SCHEDULE both ride the
+  // SAME latest-deal vote as the bonus table: for a COMBINED mode the creator's
+  // cumulative views are priced ONCE, and that single pricing needs one
+  // deterministic schedule (rate/unit/cap/tiers/floor) exactly like it needs
+  // one deterministic mode. `combinedRate` is the voted deal's ResolvedRate.
+  let tierEvaluationMode = "PER_VIDEO";
+  let combinedRate: ResolvedRate | null = null;
   let bonusTierAt: Date | null = null;
   let bonusTierSeen = false;
+
+  // Sum of best-platform views over the videos that feed the CPM lane
+  // (non-excluded, non-override) — the exact set the per-video path prices
+  // individually. A COMBINED mode walks the tiers on THIS cumulative total.
+  let cpmEligibleViews = 0;
 
   for (const video of videos) {
     // An excluded video is paid $0 and its views do NOT count toward the bonus
@@ -288,6 +324,8 @@ export function computeAggregatePay(
       bonusTiers = video.rate.viewBonuses;
       bonusMode = video.rate.viewBonusMode;
       cpmMode = video.rate.cpmMode ?? "ADD";
+      tierEvaluationMode = video.rate.tierEvaluationMode ?? "PER_VIDEO";
+      combinedRate = video.rate;
       bonusTierAt = at;
       bonusTierSeen = true;
     }
@@ -307,8 +345,32 @@ export function computeAggregatePay(
     // CPM is per-video on best-platform views — NOT gated by the BASE-pay
     // min-views (it already scales with views; its own cpmMinViews floor is
     // applied inside the schedule) and NEVER part of the bonus REPLACE
-    // comparison.
+    // comparison. Under a COMBINED mode this per-video sum is DISCARDED below
+    // and recomputed once on the cumulative total — but we still accumulate it
+    // (PER_VIDEO keeps it) and the cumulative view count either way.
     cpmSum = cpmSum.plus(cpmPayForRate(video.bestViews, video.rate));
+    cpmEligibleViews += video.bestViews;
+  }
+
+  // COMBINED tier modes reprice the CPM lane on the creator's CUMULATIVE period
+  // views instead of per video (the marginal-bracket or retroactive-flat calc
+  // in lib/pay-cpm.ts), using the latest deal's voted schedule — mirroring how
+  // the bonus table + cpmMode are chosen from the latest deal. PER_VIDEO (the
+  // default) leaves the per-video sum above byte-identical. `combinedRate` is
+  // null only when NO video voted (no non-excluded videos), in which case
+  // cpmEligibleViews is 0 and the CPM lane is $0 regardless.
+  if (isCombinedTierMode(tierEvaluationMode) && combinedRate !== null) {
+    cpmSum = computeCombinedCpmPay(
+      cpmEligibleViews,
+      {
+        ratePerUnit: combinedRate.cpmRatePerUnit,
+        viewUnit: combinedRate.cpmViewUnit,
+        capViews: combinedRate.cpmCapViews,
+        tiers: combinedRate.cpmTiers,
+        minViews: combinedRate.cpmMinViews ?? null,
+      },
+      tierEvaluationMode,
+    );
   }
 
   // ONE aggregate bonus matched on the summed best-platform views.
@@ -350,5 +412,6 @@ export function computeAggregatePay(
     bonusTiers,
     bonusMode,
     cpmMode,
+    tierEvaluationMode,
   };
 }

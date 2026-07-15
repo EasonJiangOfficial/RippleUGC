@@ -208,6 +208,7 @@ interface ProjectionCampaignSource {
   cpmTiers: Prisma.JsonValue | null;
   cpmMode: string;
   cpmMinViews: number | null;
+  tierEvaluationMode: string;
 }
 
 /**
@@ -315,6 +316,7 @@ async function buildProjection(opts: {
         cpmTiers: c.cpmTiers ?? null,
         cpmMode: c.cpmMode ?? "ADD",
         cpmMinViews: c.cpmMinViews ?? null,
+        tierEvaluationMode: c.tierEvaluationMode ?? "PER_VIDEO",
       },
       resolveOverride(c),
     );
@@ -453,6 +455,7 @@ export async function GET(req: NextRequest) {
       cpmTiers: true,
       cpmMode: true,
       cpmMinViews: true,
+      tierEvaluationMode: true,
       // Projection-only fields (additive — unused by the earnings calc).
       brandId: true,
       createdAt: true,
@@ -494,6 +497,7 @@ export async function GET(req: NextRequest) {
       cpmTiers: sanitizeCpmTiers((c.cpmTiers as CpmTier[] | null) ?? null),
       cpmMode: c.cpmMode ?? "ADD",
       cpmMinViews: c.cpmMinViews ?? null,
+      tierEvaluationMode: c.tierEvaluationMode ?? "PER_VIDEO",
     };
     for (const acc of c.connectedAccounts) {
       accountToCampaign.set(acc.id, { id: c.id, name: c.name, fallback });
@@ -568,6 +572,7 @@ export async function GET(req: NextRequest) {
       cpmTiersSnapshot: true,
       cpmModeSnapshot: true,
       cpmMinViewsSnapshot: true,
+      tierEvaluationModeSnapshot: true,
       manualEarningsOverride: true,
       connectedAccount: {
         select: { platform: true, username: true },

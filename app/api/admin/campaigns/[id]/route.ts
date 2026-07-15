@@ -54,6 +54,7 @@ const PAY_KEYS = [
   "cpmTiers",
   "cpmMode",
   "cpmMinViews",
+  "tierEvaluationMode",
 ] as const;
 
 const viewBonusSchema = z.object({
@@ -94,6 +95,9 @@ const patchSchema = z
       .optional(),
     cpmMode: z.enum(["ADD", "REPLACE"]).optional(),
     cpmMinViews: z.number().int().min(0).max(MAX_PAY_VIEWS).nullable().optional(),
+    tierEvaluationMode: z
+      .enum(["PER_VIDEO", "COMBINED_BRACKETED", "COMBINED_FLAT"])
+      .optional(),
     defaultHashtags: z.string().max(1000).nullable().optional(),
     dailyVideos: z.number().int().min(0).max(50).optional(),
     // Per-brand posting cadence (minutes) — feeds the VA grid interval + phase
@@ -268,6 +272,8 @@ export async function PATCH(req: NextRequest, { params }: Params) {
     updateData.cpmTiers = [...data.cpmTiers].sort((a, b) => a.views - b.views);
   if (data.cpmMode !== undefined) updateData.cpmMode = data.cpmMode;
   if (data.cpmMinViews !== undefined) updateData.cpmMinViews = data.cpmMinViews;
+  if (data.tierEvaluationMode !== undefined)
+    updateData.tierEvaluationMode = data.tierEvaluationMode;
   if (data.dailyVideos !== undefined) updateData.dailyVideos = data.dailyVideos;
   if (data.postIntervalMin !== undefined)
     updateData.postIntervalMin = data.postIntervalMin;
@@ -500,6 +506,7 @@ export async function PATCH(req: NextRequest, { params }: Params) {
       "cpmTiers",
       "cpmMode",
       "cpmMinViews",
+      "tierEvaluationMode",
       "defaultHashtags",
       "dailyVideos",
       // Per-brand posting cadence: like dailyVideos it's a content/scheduling

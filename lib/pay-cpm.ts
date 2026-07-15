@@ -199,3 +199,83 @@ export function computeCpmPay(
   // ONCE per video, half-up, after full-precision accumulation.
   return total.toDecimalPlaces(2, Prisma.Decimal.ROUND_HALF_UP);
 }
+
+/**
+ * How a schedule's rate TIERS are evaluated across a creator's period videos.
+ * See lib/pay-aggregate.ts computeAggregatePay for where the mode is applied.
+ *
+ *   PER_VIDEO          — each video's OWN views walk the tiers (today's
+ *                        behavior). NOT handled here: the caller sums
+ *                        {@link computeCpmPay} per video.
+ *   COMBINED_BRACKETED — the CUMULATIVE period views walk the tiers MARGINALLY
+ *                        (identical to running {@link computeCpmPay} on the
+ *                        summed views): the low rate on the first
+ *                        threshold-worth of views, the higher rate above.
+ *   COMBINED_FLAT      — once cumulative views CROSS a tier threshold, ALL
+ *                        views pay that tier's rate (retroactive).
+ */
+export type TierEvaluationMode =
+  | "PER_VIDEO"
+  | "COMBINED_BRACKETED"
+  | "COMBINED_FLAT";
+
+/** True for the two modes that price on the creator's CUMULATIVE period views. */
+export function isCombinedTierMode(
+  mode: string | null | undefined,
+): mode is "COMBINED_BRACKETED" | "COMBINED_FLAT" {
+  return mode === "COMBINED_BRACKETED" || mode === "COMBINED_FLAT";
+}
+
+/**
+ * CPM earnings on a creator's CUMULATIVE period views under a COMBINED tier
+ * mode. `totalViews` is the SUM of best-platform views across the videos that
+ * feed the CPM lane (non-excluded, non-override) — exactly the set the
+ * per-video path would have priced individually.
+ *
+ *   COMBINED_BRACKETED → the marginal walk in {@link computeCpmPay}, run once
+ *     on the cumulative total. Views up to the first threshold pay the base
+ *     rate; each higher bracket pays its tier rate on the views inside it.
+ *   COMBINED_FLAT → find the HIGHEST tier the cumulative total has CROSSED
+ *     (strictly: `totalViews > tier.views`, so exactly-at-threshold has NOT
+ *     crossed — mirroring the marginal walk, where a tier's segment is empty
+ *     at exactly its threshold), then price ALL views at that tier's rate. If
+ *     no tier is crossed, the result is the plain base/cap calc (identical to
+ *     the marginal walk when no tier engages).
+ *
+ * Returns a whole-cent Decimal; never NaN/negative. The schedule's minViews
+ * floor and viewUnit are honored via {@link computeCpmPay}. The FLAT branch
+ * deliberately drops the cap once a tier is crossed (tiers pay ABOVE the cap
+ * by design in this model — see the module docstring).
+ */
+export function computeCombinedCpmPay(
+  totalViews: number,
+  schedule: CpmSchedule,
+  mode: "COMBINED_BRACKETED" | "COMBINED_FLAT",
+): Prisma.Decimal {
+  if (mode === "COMBINED_BRACKETED") {
+    // The marginal walk already IS the bracketed calc — just run it on the
+    // cumulative total instead of per video.
+    return computeCpmPay(totalViews, schedule);
+  }
+
+  // COMBINED_FLAT: the highest CROSSED tier reprices every view.
+  const tiers = sanitizeCpmTiers(schedule.tiers);
+  let crossedRate: number | null = null;
+  for (const tier of tiers) {
+    if (totalViews > tier.views) crossedRate = tier.ratePerUnit;
+  }
+  if (crossedRate === null) {
+    // No tier crossed → identical to the marginal walk (base + cap, no tier
+    // engaged). Reusing computeCpmPay keeps floor/cap/rounding behavior exact.
+    return computeCpmPay(totalViews, schedule);
+  }
+  // A tier is crossed → ALL views (above the floor) pay that tier's rate. Cap
+  // is dropped and tiers cleared so the flat rate applies to the whole span.
+  return computeCpmPay(totalViews, {
+    ratePerUnit: crossedRate,
+    viewUnit: schedule.viewUnit,
+    capViews: null,
+    tiers: null,
+    minViews: schedule.minViews ?? null,
+  });
+}

@@ -43,6 +43,14 @@ export interface CampaignConfig {
   cpmMode?: string | null;
   /** CPM starting floor — absent/null/0 = counts from the first view. */
   cpmMinViews?: number | null;
+  /**
+   * PER_VIDEO (default) | COMBINED_BRACKETED | COMBINED_FLAT — how the CPM
+   * rate tiers are evaluated. Carried through the CANONICAL snapshot path
+   * (calcSnapshotDashboardEarnings → computeAggregatePay). The current-rate
+   * community rollups (calcDashboardEarnings) price CPM per-video and DO NOT
+   * apply COMBINED — their sole live consumer configures no CPM.
+   */
+  tierEvaluationMode?: string | null;
 }
 
 export interface PlatformPostSlim {

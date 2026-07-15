@@ -33,6 +33,7 @@ const PAY_KEYS = [
   "cpmTiers",
   "cpmMode",
   "cpmMinViews",
+  "tierEvaluationMode",
 ] as const;
 
 // .finite()/.max() + the unique-thresholds refine: see lib/pay-validation.ts
@@ -76,6 +77,12 @@ const patchSchema = z.object({
   cpmMode: z.enum(["ADD", "REPLACE"]).optional(),
   // The floor where CPM starts counting. null/0 = from the first view.
   cpmMinViews: z.number().int().min(0).max(MAX_PAY_VIEWS).nullable().optional(),
+  // How the CPM rate tiers are evaluated across the creator's period videos.
+  // PER_VIDEO (default, today's behavior) | COMBINED_BRACKETED (marginal, like
+  // tax brackets) | COMBINED_FLAT (retroactive once a threshold is crossed).
+  tierEvaluationMode: z
+    .enum(["PER_VIDEO", "COMBINED_BRACKETED", "COMBINED_FLAT"])
+    .optional(),
   payCycleFrequency: z
     .enum(["NONE", "WEEKLY", "BIWEEKLY", "MONTHLY", "DAYS_OF_MONTH"])
     .nullable()
@@ -229,6 +236,8 @@ export async function PATCH(req: NextRequest) {
     updateData.cpmTiers = [...data.cpmTiers].sort((a, b) => a.views - b.views);
   if (data.cpmMode !== undefined) updateData.cpmMode = data.cpmMode;
   if (data.cpmMinViews !== undefined) updateData.cpmMinViews = data.cpmMinViews;
+  if (data.tierEvaluationMode !== undefined)
+    updateData.tierEvaluationMode = data.tierEvaluationMode;
 
   // Bonus-type exclusivity (view bonuses XOR CPM), enforced at the EDIT
   // boundary: when this payload touches the bonus/CPM lanes, the RESULTING
@@ -345,6 +354,7 @@ export async function PATCH(req: NextRequest) {
     "cpmTiers",
     "cpmMode",
     "cpmMinViews",
+    "tierEvaluationMode",
     "payCycleFrequency",
     "defaultHashtags",
     "dailyVideos",

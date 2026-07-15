@@ -69,6 +69,12 @@ const patchSchema = z.object({
   cpmMode: z.enum(["ADD", "REPLACE"]).optional(),
   // The floor where CPM starts counting. null/0 = from the first view.
   cpmMinViews: z.number().int().nonnegative().max(MAX_PAY_VIEWS).nullable().optional(),
+  // CPM rate-tier evaluation mode. Brand campaigns STRIP this below (brand-only,
+  // set via /api/brand/campaign); a creator's OWN campaign may set it, mirroring
+  // cpmMode.
+  tierEvaluationMode: z
+    .enum(["PER_VIDEO", "COMBINED_BRACKETED", "COMBINED_FLAT"])
+    .optional(),
   dailyVideos: z.number().int().min(1).optional(),
   defaultHashtags: z.string().max(2200).nullable().optional().refine(
     (val) => val === null || val === undefined || (val.match(/#\S+/g) ?? []).length <= 5,
@@ -289,6 +295,7 @@ export async function PATCH(req: NextRequest, { params }: Params) {
     delete updateData.cpmTiers;
     delete (updateData as { cpmMode?: unknown }).cpmMode;
     delete updateData.cpmMinViews;
+    delete (updateData as { tierEvaluationMode?: unknown }).tierEvaluationMode;
     delete updateData.description;
     delete updateData.defaultHashtags;
     delete updateData.dailyVideos;

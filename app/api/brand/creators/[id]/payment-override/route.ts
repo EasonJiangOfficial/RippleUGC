@@ -92,6 +92,11 @@ const putSchema = z
     cpmMode: z.enum(["ADD", "REPLACE"]).nullable().optional(),
     // CPM starting floor — 0 = explicitly "from the first view".
     cpmMinViews: z.number().int().min(0).max(MAX_PAY_VIEWS).nullable().optional(),
+    // CPM rate-tier evaluation mode — null = inherit the campaign's value.
+    tierEvaluationMode: z
+      .enum(["PER_VIDEO", "COMBINED_BRACKETED", "COMBINED_FLAT"])
+      .nullable()
+      .optional(),
   })
   .strict();
 
@@ -112,6 +117,7 @@ function serializePayFields(fields: CampaignPayFields) {
     cpmTiers: fields.cpmTiers ?? [],
     cpmMode: fields.cpmMode,
     cpmMinViews: fields.cpmMinViews,
+    tierEvaluationMode: fields.tierEvaluationMode,
   };
 }
 
@@ -128,6 +134,7 @@ function serializeOverride(o: CreatorPayOverrideFields) {
     cpmTiers: o.cpmTiers,
     cpmMode: o.cpmMode,
     cpmMinViews: o.cpmMinViews,
+    tierEvaluationMode: o.tierEvaluationMode,
   };
 }
 
@@ -142,6 +149,7 @@ function campaignPayFields(campaign: {
   cpmTiers: Prisma.JsonValue | null;
   cpmMode: string;
   cpmMinViews: number | null;
+  tierEvaluationMode: string;
 }): CampaignPayFields {
   return {
     paymentPerVideo: campaign.paymentPerVideo,
@@ -154,6 +162,7 @@ function campaignPayFields(campaign: {
     cpmTiers: campaign.cpmTiers,
     cpmMode: campaign.cpmMode,
     cpmMinViews: campaign.cpmMinViews,
+    tierEvaluationMode: campaign.tierEvaluationMode,
   };
 }
 
@@ -253,6 +262,8 @@ export async function PUT(req: NextRequest, { params }: Params) {
         : [...data.cpmTiers].sort((a, b) => a.views - b.views);
   if (data.cpmMode !== undefined) fieldData.cpmMode = data.cpmMode;
   if (data.cpmMinViews !== undefined) fieldData.cpmMinViews = data.cpmMinViews;
+  if (data.tierEvaluationMode !== undefined)
+    fieldData.tierEvaluationMode = data.tierEvaluationMode;
 
   if (Object.keys(fieldData).length === 0) {
     return NextResponse.json(
@@ -320,6 +331,10 @@ export async function PUT(req: NextRequest, { params }: Params) {
         data.cpmMinViews !== undefined
           ? data.cpmMinViews
           : (existing?.cpmMinViews ?? null),
+      tierEvaluationMode:
+        data.tierEvaluationMode !== undefined
+          ? data.tierEvaluationMode
+          : (existing?.tierEvaluationMode ?? null),
     };
     const effective = resolveEffectivePayFields(
       campaignPayFields(campaign),

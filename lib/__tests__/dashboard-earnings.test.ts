@@ -352,6 +352,7 @@ describe("calcSnapshotDashboardEarnings", () => {
         cpmTiers: [],
         cpmMode: "ADD",
         cpmMinViews: null,
+        tierEvaluationMode: "PER_VIDEO",
         ...fallback,
       },
     };
@@ -377,6 +378,7 @@ describe("calcSnapshotDashboardEarnings", () => {
       cpmTiersSnapshot: null,
       cpmModeSnapshot: "ADD",
       cpmMinViewsSnapshot: null,
+      tierEvaluationModeSnapshot: "PER_VIDEO",
       ...over,
     };
   }
