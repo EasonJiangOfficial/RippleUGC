@@ -175,6 +175,16 @@ export async function POST(
   let link;
   try {
     link = await prisma.$transaction(async (tx) => {
+      // F3c money-safety: lock the INCOMING post row FIRST (canonical PP→UV
+      // order, matching updateGroupUnderLock / post-payment). This serializes
+      // this add against a concurrent creator exclude / override / mark on the
+      // SAME post (post-payment, /irrelevant), which also takes that row's
+      // FOR UPDATE lock. Without it, the member re-read below could observe the
+      // incoming post CLEAN while that exclude commits in the gap, leaving a
+      // BRAND member beside a now-excluded one → the group pays $0.
+      await tx.$queryRaw`
+        SELECT "id" FROM "PlatformPost" WHERE "id" = ${body.platformPostId} FOR UPDATE
+      `;
       // Serialize against concurrent adds AND the brand mark-irrelevant
       // route (which takes this same lock before its flag sweep): without
       // it, a mark could read the member list, then this link commits,
@@ -215,34 +225,45 @@ export async function POST(
       if (currentLinks.length >= 4) {
         throw new LinkConflict("A unified video can hold at most 4 posts");
       }
-      // MONEY-SAFETY (override attribution round 4): re-read the resulting
-      // group's pay flags UNDER the group lock and refuse to add a member if the
-      // group would then contain a brand-locked payout alongside a dirty sibling
-      // (irrelevant / excluded / self-override). Group pay is `.some()`, so
-      // otherwise the link — or the irrelevant-spread below — silently zeroes or
-      // shadows the amount the brand set. Members = the incoming post + every
-      // current member; the re-read (not the pre-transaction snapshot) closes the
-      // TOCTOU with a concurrent brand override/mark on a current member, which
-      // serializes on this same group lock.
-      const memberFlags = await tx.platformPost.findMany({
-        where: {
-          id: {
-            in: [
-              body.platformPostId,
-              ...currentLinks.map((l) => l.platformPostId),
-            ],
-          },
-        },
-        select: {
-          manualEarningsOverride: true,
-          overrideSource: true,
-          // Distinguish distinct brand decisions from replicas of one.
-          overrideReason: true,
-          markedIrrelevantAt: true,
-          excludeFromEarnings: true,
-        },
+      // MONEY-SAFETY (override attribution round 4 + F3c): re-read the resulting
+      // group's pay flags UNDER the locks and refuse to add a member if the group
+      // would then contain a brand-locked payout alongside a dirty sibling
+      // (irrelevant / excluded / self-override) or two distinct brand decisions.
+      // Group pay is `.some()`, so otherwise the link — or the irrelevant-spread
+      // below — silently zeroes or shadows the amount the brand set.
+      //
+      // The CURRENT members are re-read under the group lock (which serializes
+      // brand override/mark writes on them). The INCOMING post is re-read as its
+      // OWN unit FRESH under the incoming-post row lock taken above — the
+      // pre-transaction `platformPost` snapshot is NOT trusted, so a concurrent
+      // exclude/override/mark on the incoming post committed in the pre-read gap
+      // is reflected here and blocks the add.
+      const flagSelect = {
+        manualEarningsOverride: true,
+        overrideSource: true,
+        // Distinguish distinct brand decisions from replicas of one.
+        overrideReason: true,
+        markedIrrelevantAt: true,
+        excludeFromEarnings: true,
+      } as const;
+      const memberFlags =
+        currentLinks.length === 0
+          ? []
+          : await tx.platformPost.findMany({
+              where: { id: { in: currentLinks.map((l) => l.platformPostId) } },
+              select: flagSelect,
+            });
+      const [incomingFreshRow] = await tx.platformPost.findMany({
+        where: { id: { in: [body.platformPostId] } },
+        select: flagSelect,
       });
-      if (findBrandLockGroupConflict(memberFlags)) {
+      const incomingFlags = incomingFreshRow ?? null;
+      if (
+        findBrandLockGroupConflict([
+          ...(incomingFlags ? [incomingFlags] : []),
+          ...memberFlags,
+        ])
+      ) {
         throw new BrandLockedGroupError(BRAND_LOCKED_OVERRIDE_MESSAGE);
       }
       // All invariants hold — clear any manual-unmatch exclusions between the

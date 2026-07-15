@@ -746,4 +746,87 @@ describe("POST /api/unified-videos/[id]/link — brand-lock money-safety guard",
       { unifiedVideoId: "uv1", platformPostId: "tt1" },
     ]);
   });
+
+  // ── F3c: the incoming post is re-read FRESH under its OWN row lock, so a
+  // concurrent creator exclude / mark that commits AFTER the clean pre-read (the
+  // mock's pre-read findUnique surfaces no pay flags = clean) still blocks the
+  // add. The pre-transaction snapshot is never trusted. ──
+
+  it("F3c: 403s when the incoming post is EXCLUDED in the fresh in-tx re-read (clean at pre-read)", async () => {
+    store.uvs = [
+      { id: "uv1", userId: "user-1", linkPlatforms: ["INSTAGRAM"], linkPostIds: ["ig1"] },
+    ];
+    store.posts = [
+      {
+        id: "ig1",
+        platform: "INSTAGRAM",
+        userId: "user-1",
+        linked: true,
+        manualEarningsOverride: 42.5,
+        overrideSource: "BRAND",
+      },
+      // The in-tx fresh re-read sees this exclude that a concurrent post-payment
+      // committed in the pre-read gap; without the fresh re-read it looks clean.
+      {
+        id: "tt1",
+        platform: "TIKTOK",
+        userId: "user-1",
+        linked: false,
+        excludeFromEarnings: true,
+      },
+    ];
+    const res = await POST(makeReq({ platformPostId: "tt1" }), ctx("uv1"));
+    expect(res.status).toBe(403);
+    expect(store.createdLinks).toHaveLength(0);
+    expect(store.flagWrites).toHaveLength(0);
+  });
+
+  it("F3c: 403s when the incoming post is MARKED-IRRELEVANT in the fresh in-tx re-read", async () => {
+    store.uvs = [
+      { id: "uv1", userId: "user-1", linkPlatforms: ["INSTAGRAM"], linkPostIds: ["ig1"] },
+    ];
+    store.posts = [
+      {
+        id: "ig1",
+        platform: "INSTAGRAM",
+        userId: "user-1",
+        linked: true,
+        manualEarningsOverride: 42.5,
+        overrideSource: "BRAND",
+      },
+      {
+        id: "tt1",
+        platform: "TIKTOK",
+        userId: "user-1",
+        linked: false,
+        markedIrrelevantAt: new Date("2026-06-01T00:00:00Z"),
+        markedIrrelevantBy: "user-1",
+      },
+    ];
+    const res = await POST(makeReq({ platformPostId: "tt1" }), ctx("uv1"));
+    expect(res.status).toBe(403);
+    expect(store.createdLinks).toHaveLength(0);
+  });
+
+  it("F3c: no over-block — a CLEAN incoming post still links into a brand group → 201", async () => {
+    store.uvs = [
+      { id: "uv1", userId: "user-1", linkPlatforms: ["INSTAGRAM"], linkPostIds: ["ig1"] },
+    ];
+    store.posts = [
+      {
+        id: "ig1",
+        platform: "INSTAGRAM",
+        userId: "user-1",
+        linked: true,
+        manualEarningsOverride: 42.5,
+        overrideSource: "BRAND",
+      },
+      { id: "tt1", platform: "TIKTOK", userId: "user-1", linked: false },
+    ];
+    const res = await POST(makeReq({ platformPostId: "tt1" }), ctx("uv1"));
+    expect(res.status).toBe(201);
+    expect(store.createdLinks).toEqual([
+      { unifiedVideoId: "uv1", platformPostId: "tt1" },
+    ]);
+  });
 });
