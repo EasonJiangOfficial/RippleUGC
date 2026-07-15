@@ -48,6 +48,15 @@ import {
 import { guardBrandPost } from "../../_guard";
 import { updateGroupUnderLock } from "../../_group-lock";
 
+/**
+ * Thrown inside the override transaction when the brand tries to set a NONZERO
+ * amount on a group that has a creator-suppressed member (excludeFromEarnings /
+ * markedIrrelevantAt). Group pay is `.some()`, so such a write would still
+ * resolve to $0 — a silent void of the brand's decision. Surfaced as a 409 so
+ * no phantom "$0-effective BRAND" row is ever written (money-safety, F5).
+ */
+class SuppressedRowConflict extends Error {}
+
 const schema = z.object({
   override: z.number().finite().nonnegative().nullable(),
   // Optional brand note explaining the adjustment — surfaced to the creator
@@ -167,46 +176,78 @@ export async function PATCH(req: NextRequest, { params }: Params) {
   // member row carries the same override / clear, exactly like /irrelevant.
   // Attribution (source / standard-original / reason) is stamped in lockstep so
   // the creator can see "Adjusted by your brand: $orig → $new".
-  const result = await updateGroupUnderLock(
-    postId,
-    guard.brandId,
-    async (tx, memberIds) => {
-      if (override === null) {
-        // Reset to standard — clear the amount AND all attribution together.
+  let result: { count: number };
+  try {
+    result = await updateGroupUnderLock(
+      postId,
+      guard.brandId,
+      async (tx, memberIds) => {
+        if (override === null) {
+          // Reset to standard — clear the amount AND all attribution together.
+          return tx.platformPost.updateMany({
+            where: { id: { in: memberIds } },
+            data: {
+              manualEarningsOverride: null,
+              overrideSource: null,
+              overrideOriginalCents: null,
+              overrideReason: null,
+            },
+          });
+        }
+
+        // Capture the STANDARD computed own-pay (base + CPM, no override, no
+        // bonus) the override REPLACES — via the SAME canonical helper the
+        // earnings ledger uses, over the exact group rows under lock.
+        const rows = await tx.platformPost.findMany({
+          where: { id: { in: memberIds } },
+          select: standardPayRowSelect,
+        });
+
+        // F5 money-safety: a NONZERO brand override on a creator-suppressed
+        // member would still pay $0 (group pay is `.some()`: any excluded or
+        // marked-irrelevant member zeroes the whole video), silently voiding the
+        // brand's payout decision. Refuse with 409 rather than persist a phantom
+        // $0-effective BRAND row. A $0 override is allowed (it matches the
+        // suppression — no silent void). CONSERVATIVE: we do NOT auto-clear the
+        // creator's suppression here — that is a deferred product choice.
+        if (
+          override !== 0 &&
+          rows.some(
+            (r) =>
+              r.excludeFromEarnings === true || r.markedIrrelevantAt != null,
+          )
+        ) {
+          throw new SuppressedRowConflict();
+        }
+
+        const originalCents = computeStandardVideoOwnPayCents(
+          campaignRate ?? EMPTY_CAMPAIGN_RATE,
+          rows,
+        );
+
         return tx.platformPost.updateMany({
           where: { id: { in: memberIds } },
           data: {
-            manualEarningsOverride: null,
-            overrideSource: null,
-            overrideOriginalCents: null,
-            overrideReason: null,
+            manualEarningsOverride: override,
+            overrideSource: "BRAND",
+            overrideOriginalCents: originalCents,
+            overrideReason: reason,
           },
         });
-      }
-
-      // Capture the STANDARD computed own-pay (base + CPM, no override, no
-      // bonus) the override REPLACES — via the SAME canonical helper the
-      // earnings ledger uses, over the exact group rows under lock.
-      const rows = await tx.platformPost.findMany({
-        where: { id: { in: memberIds } },
-        select: standardPayRowSelect,
-      });
-      const originalCents = computeStandardVideoOwnPayCents(
-        campaignRate ?? EMPTY_CAMPAIGN_RATE,
-        rows,
-      );
-
-      return tx.platformPost.updateMany({
-        where: { id: { in: memberIds } },
-        data: {
-          manualEarningsOverride: override,
-          overrideSource: "BRAND",
-          overrideOriginalCents: originalCents,
-          overrideReason: reason,
+      },
+    );
+  } catch (err) {
+    if (err instanceof SuppressedRowConflict) {
+      return NextResponse.json(
+        {
+          error:
+            "This video is excluded or marked irrelevant by the creator — ask them to restore it before setting a pay amount.",
         },
-      });
-    },
-  );
+        { status: 409 },
+      );
+    }
+    throw err;
+  }
 
   return NextResponse.json({
     success: true,

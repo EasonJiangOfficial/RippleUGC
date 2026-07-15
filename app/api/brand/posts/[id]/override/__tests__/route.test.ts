@@ -418,28 +418,10 @@ describe("PATCH /api/brand/posts/[id]/override — attribution", () => {
     expect(arg.data.overrideOriginalCents).not.toBe(99900);
   });
 
-  it("records overrideOriginalCents 0 when the video is excluded (no standard pay)", async () => {
-    mocks.prisma.platformPost.findMany.mockResolvedValue([
-      {
-        viewCount: 5000,
-        excludeFromEarnings: true,
-        markedIrrelevantAt: null,
-        paymentPerVideoSnapshot: 25,
-        basePayMinViewsSnapshot: 1000,
-        viewBonusesSnapshot: null,
-        viewBonusModeSnapshot: "REPLACE",
-        cpmRateSnapshot: null,
-        cpmViewUnitSnapshot: 1000,
-        cpmCapViewsSnapshot: null,
-        cpmTiersSnapshot: null,
-        cpmModeSnapshot: "ADD",
-        cpmMinViewsSnapshot: null,
-      },
-    ]);
-    await PATCH(req({ override: 40 }), params());
-    const arg = mocks.prisma.platformPost.updateMany.mock.calls[0][0];
-    expect(arg.data.overrideOriginalCents).toBe(0);
-  });
+  // NOTE: pre-F5 this wrote overrideOriginalCents 0 and returned 200 — a phantom
+  // BRAND row that still paid $0. F5 makes that a 409 (see the F5 block below);
+  // the standard-original-is-0-when-excluded computation is now unreachable via
+  // a nonzero override, which is the whole point.
 
   it("treats a blank reason as absent (null)", async () => {
     await PATCH(req({ override: 40, reason: "   " }), params());
@@ -472,5 +454,118 @@ describe("PATCH /api/brand/posts/[id]/override — attribution", () => {
       overrideOriginalCents: null,
       overrideReason: null,
     });
+  });
+});
+
+describe("PATCH /api/brand/posts/[id]/override — F5 creator-suppressed rows", () => {
+  // A brand override on a creator-suppressed (excluded / marked-irrelevant)
+  // member still resolves to $0 (group pay is `.some()`), silently voiding the
+  // brand's decision. F5 refuses that write with a 409 rather than persist a
+  // phantom "$0-effective BRAND" row.
+  const snapshots = {
+    paymentPerVideoSnapshot: 25,
+    basePayMinViewsSnapshot: 1000,
+    viewBonusesSnapshot: null,
+    viewBonusModeSnapshot: "REPLACE",
+    cpmRateSnapshot: null,
+    cpmViewUnitSnapshot: 1000,
+    cpmCapViewsSnapshot: null,
+    cpmTiersSnapshot: null,
+    cpmModeSnapshot: "ADD",
+    cpmMinViewsSnapshot: null,
+  } as const;
+  function memberRow(
+    over: { excludeFromEarnings?: boolean; markedIrrelevantAt?: Date | null },
+  ) {
+    return {
+      viewCount: 5000,
+      excludeFromEarnings: over.excludeFromEarnings ?? false,
+      markedIrrelevantAt: over.markedIrrelevantAt ?? null,
+      ...snapshots,
+    };
+  }
+
+  it("409s a NONZERO override on an EXCLUDED member — no write (would silently pay $0)", async () => {
+    mocks.prisma.platformPost.findMany.mockResolvedValue([
+      memberRow({ excludeFromEarnings: true }),
+    ]);
+    const res = await PATCH(req({ override: 40 }), params());
+    expect(res.status).toBe(409);
+    expect((await res.json()).error).toMatch(/excluded or marked irrelevant/i);
+    expect(mocks.prisma.platformPost.updateMany).not.toHaveBeenCalled();
+  });
+
+  it("409s a NONZERO override on a MARKED-IRRELEVANT member — no write", async () => {
+    mocks.prisma.platformPost.findMany.mockResolvedValue([
+      memberRow({ markedIrrelevantAt: new Date() }),
+    ]);
+    const res = await PATCH(req({ override: 40 }), params());
+    expect(res.status).toBe(409);
+    expect(mocks.prisma.platformPost.updateMany).not.toHaveBeenCalled();
+  });
+
+  it("409s when ANY member of a group is suppressed (one excluded sibling zeroes the group)", async () => {
+    mocks.prisma.platformPost.findUnique.mockResolvedValue({
+      id: "pp-1",
+      connectedAccount: {
+        userId: CREATOR_ID,
+        campaignId: CAMPAIGN_ID,
+        campaign: { brandId: BRAND_ID },
+      },
+      unifiedVideoLink: { unifiedVideoId: "uv-1" },
+    });
+    mocks.prisma.unifiedVideoLink.findUnique.mockResolvedValue({
+      unifiedVideoId: "uv-1",
+    });
+    mocks.prisma.unifiedVideoLink.findMany.mockResolvedValue([
+      { platformPostId: "pp-1" },
+      { platformPostId: "pp-2" },
+    ]);
+    // One clean member, one excluded → the group would still pay $0.
+    mocks.prisma.platformPost.findMany.mockResolvedValue([
+      memberRow({}),
+      memberRow({ excludeFromEarnings: true }),
+    ]);
+    const res = await PATCH(req({ override: 99 }), params());
+    expect(res.status).toBe(409);
+    expect(mocks.prisma.platformPost.updateMany).not.toHaveBeenCalled();
+  });
+
+  it("ALLOWS a $0 override on an excluded member (matches the suppression — no silent void)", async () => {
+    mocks.prisma.platformPost.findMany.mockResolvedValue([
+      memberRow({ excludeFromEarnings: true }),
+    ]);
+    const res = await PATCH(req({ override: 0 }), params());
+    expect(res.status).toBe(200);
+    const arg = mocks.prisma.platformPost.updateMany.mock.calls[0][0];
+    expect(arg.data.manualEarningsOverride).toBe(0);
+    expect(arg.data.overrideSource).toBe("BRAND");
+  });
+
+  it("ALLOWS a RESET (override null) on an excluded member — no phantom row created", async () => {
+    // Clearing never creates a payable BRAND row, so suppression is irrelevant.
+    mocks.prisma.platformPost.findMany.mockResolvedValue([
+      memberRow({ excludeFromEarnings: true }),
+    ]);
+    const res = await PATCH(req({ override: null }), params());
+    expect(res.status).toBe(200);
+    expect(mocks.prisma.platformPost.updateMany).toHaveBeenCalledWith({
+      where: { id: { in: ["pp-1"] } },
+      data: {
+        manualEarningsOverride: null,
+        overrideSource: null,
+        overrideOriginalCents: null,
+        overrideReason: null,
+      },
+    });
+  });
+
+  it("does NOT over-block a nonzero override on a CLEAN member (regression)", async () => {
+    // Default findMany row is clean (not excluded/irrelevant).
+    mocks.prisma.platformPost.findMany.mockResolvedValue([memberRow({})]);
+    const res = await PATCH(req({ override: 40 }), params());
+    expect(res.status).toBe(200);
+    const arg = mocks.prisma.platformPost.updateMany.mock.calls[0][0];
+    expect(arg.data.manualEarningsOverride).toBe(40);
   });
 });
