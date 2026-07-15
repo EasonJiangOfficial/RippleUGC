@@ -87,7 +87,17 @@ export async function PATCH(
   // never exist (the pay-cycle calc skips creatorId === brandId), but if one
   // leaked in upstream, fail closed here and refuse to mutate/advance it rather
   // than let it be approved or marked sent. Defensive backstop on the write path.
-  if (existing.creatorId === existing.brandId) {
+  //
+  // Null-safe (post-#830, brandId/creatorId are nullable): only a row where BOTH
+  // FKs are non-null AND equal is an org-root self-payment. A detached/system
+  // row (either FK null) must NOT be misread as `null === null → self-payment`.
+  // The ownership check above already 404s a null-brand row, so this is
+  // defense-in-depth for a detached-creator row.
+  if (
+    existing.creatorId &&
+    existing.brandId &&
+    existing.creatorId === existing.brandId
+  ) {
     return NextResponse.json(
       { error: "This payment is not payable." },
       { status: 422 },

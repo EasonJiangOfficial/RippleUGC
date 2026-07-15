@@ -381,3 +381,78 @@ describe("POST /api/brand/payments/[id]/payout/paypal", () => {
     });
   });
 });
+
+/**
+ * Task #75 (self-payment 422) + #830 (detached 409) money-movement backstops.
+ * The two guards run in order: #830's detached-row guard FIRST, then the
+ * self-payment guard — so neither an org-root self-payment nor a detached audit
+ * row can ever trigger a real PayPal transfer.
+ */
+describe("POST /api/brand/payments/[id]/payout/paypal — self-payment + detached guards", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockRequireBrandSession.mockResolvedValue(brandSession);
+    mockPrisma.payment.update.mockResolvedValue({});
+    mockPrisma.payoutTransfer.findUnique.mockResolvedValue(null);
+    mockPrisma.paymentTransaction.upsert.mockResolvedValue({});
+    mockPrisma.creatorPayoutInfo.findUnique.mockResolvedValue({
+      creatorId: "creator-1",
+      brandId: "brand-1",
+      method: "PAYPAL",
+      details: "enc-details",
+    });
+    mockDecrypt.mockImplementation((v: string) =>
+      v === "enc-details"
+        ? JSON.stringify({ paypalEmail: "creator-paypal@example.com" })
+        : v,
+    );
+    mockSendPayPalPayout.mockResolvedValue({
+      ok: true,
+      payoutBatchId: "BATCH-1",
+      requestPayload: {},
+      responsePayload: {},
+    });
+  });
+
+  it("returns 422 and moves NO money on an org-root self-payment (creatorId === brandId)", async () => {
+    mockPrisma.payment.findUnique.mockResolvedValueOnce(
+      basePayment({ creatorId: "brand-1" }), // === brandId → org-root self-payment
+    );
+
+    const res = await POST(req(), ctx("pay-1"));
+
+    expect(res.status).toBe(422);
+    const body = await res.json();
+    expect(body.error).toMatch(/not payable/i);
+    // No provider call and no atomic SENT claim.
+    expect(mockSendPayPalPayout).not.toHaveBeenCalled();
+    expect(mockPrisma.payment.updateMany).not.toHaveBeenCalled();
+  });
+
+  // Ordering/presence smoke target: a detached row (creator deleted → creatorId
+  // + creator relation null) must return #830's 409 and NEVER attempt a payout.
+  // Removing the #830 detached guard makes this attempt a real PayPal transfer
+  // (200) → RED.
+  it("returns 409 (#830 detached guard) and moves NO money for a detached row (creator deleted)", async () => {
+    mockPrisma.payment.findUnique.mockResolvedValueOnce(
+      basePayment({ creatorId: null, creator: null }),
+    );
+
+    const res = await POST(req(), ctx("pay-1"));
+
+    expect(res.status).toBe(409);
+    const body = await res.json();
+    expect(body.error).toMatch(/no longer exists/i);
+    expect(mockSendPayPalPayout).not.toHaveBeenCalled();
+    expect(mockPrisma.payment.updateMany).not.toHaveBeenCalled();
+  });
+
+  it("a normal creator payment (creatorId ≠ brandId) still proceeds to a real payout (200)", async () => {
+    mockPrisma.payment.findUnique.mockResolvedValueOnce(basePayment()); // creator-1 ≠ brand-1
+
+    const res = await POST(req(), ctx("pay-1"));
+
+    expect(res.status).toBe(200);
+    expect(mockSendPayPalPayout).toHaveBeenCalledTimes(1);
+  });
+});

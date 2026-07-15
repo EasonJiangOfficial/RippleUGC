@@ -165,3 +165,54 @@ describe("PATCH /api/brand/payments/[id] — org-root self-payment guard (task #
     expect(mockPrisma.payment.update).toHaveBeenCalledTimes(1);
   });
 });
+
+// Finding 2 (task #75 fix-round 1): after #830 made Payment.brandId/creatorId
+// NULLABLE, the self-payment guard `creatorId === brandId` would read a
+// both-null detached/system row as `null === null → true → 422`. The guard is
+// now null-safe (requires BOTH FKs non-null AND equal). These pin that a null-FK
+// row is NEVER misclassified as an org-root self-payment.
+describe("PATCH /api/brand/payments/[id] — null FK rows are not misclassified as self-payment (post-#830)", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockRequireSession.mockResolvedValue({ userId: "brand-1", error: null });
+    mockBlockIfCommunityOrg.mockResolvedValue(null);
+    mockPrisma.user.findUnique.mockResolvedValue({ role: "BRAND" });
+    mockPrisma.payoutTransfer.findUnique.mockResolvedValue(null);
+    mockPrisma.payment.update.mockResolvedValue(updatedRow("SENT"));
+  });
+
+  // A fully-detached audit row (BOTH FKs null) must NOT be read as
+  // `null === null → self-payment (422)`. The ownership check 404s it first
+  // (null brandId ≠ the session id), so it returns 404 — never 422.
+  it("returns 404 (NOT a 422 self-payment) for a both-null detached row", async () => {
+    mockPrisma.payment.findUnique.mockResolvedValue({
+      brandId: null,
+      status: "PENDING",
+      payCycleId: null,
+      creatorId: null,
+    });
+
+    const res = await PATCH(req({ status: "SENT" }), ctx("pay-1"));
+
+    expect(res.status).toBe(404);
+    expect(res.status).not.toBe(422);
+    expect(mockPrisma.payment.update).not.toHaveBeenCalled();
+  });
+
+  // A detached-creator row (creatorId null, brand still the caller's) is NOT a
+  // self-payment: a null creatorId must not equal a non-null brandId. The
+  // status mutation proceeds (it is an audit row owned by the caller).
+  it("does NOT 422 a detached-creator row (creatorId null, brandId = caller)", async () => {
+    mockPrisma.payment.findUnique.mockResolvedValue({
+      brandId: "brand-1",
+      status: "PENDING",
+      payCycleId: null,
+      creatorId: null,
+    });
+
+    const res = await PATCH(req({ status: "SENT" }), ctx("pay-1"));
+
+    expect(res.status).not.toBe(422);
+    expect(res.status).toBe(200);
+  });
+});

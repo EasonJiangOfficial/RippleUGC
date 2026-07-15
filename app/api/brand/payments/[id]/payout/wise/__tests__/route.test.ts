@@ -353,3 +353,63 @@ describe("POST /api/brand/payments/[id]/payout/wise", () => {
     );
   });
 });
+
+/**
+ * Task #75 (self-payment 422) + #830 (detached 409) money-movement backstops.
+ * The two guards run in order: #830's detached-row guard FIRST, then the
+ * self-payment guard — so neither an org-root self-payment nor a detached audit
+ * row can ever trigger a real Wise transfer.
+ */
+describe("POST /api/brand/payments/[id]/payout/wise — self-payment + detached guards", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockRequireBrandSession.mockResolvedValue(successSession());
+    mockPrisma.payoutTransfer.findUnique.mockResolvedValue(null);
+    mockPrisma.creatorPayoutInfo.findUnique.mockResolvedValue(validPayoutInfo());
+    mockDecrypt.mockImplementation(() =>
+      JSON.stringify({ wiseEmail: "jane@example.com" }),
+    );
+    mockSendWisePayout.mockResolvedValue({ ok: true, transferId: 1 });
+  });
+
+  it("returns 422 and moves NO money on an org-root self-payment (creatorId === brandId)", async () => {
+    mockPrisma.payment.findFirst.mockResolvedValue(
+      validPayment({ creatorId: "brand-1" }), // === brandId → org-root self-payment
+    );
+
+    const res = await POST(makeRequest(), makeParams("pay-1"));
+
+    expect(res.status).toBe(422);
+    const body = await res.json();
+    expect(body.error).toMatch(/not payable/i);
+    expect(mockSendWisePayout).not.toHaveBeenCalled();
+    expect(mockPrisma.payment.updateMany).not.toHaveBeenCalled();
+  });
+
+  // Ordering/presence smoke target: a detached row (creator deleted → creatorId
+  // + creator relation null) must return #830's 409 and NEVER attempt a payout.
+  // Removing the #830 detached guard makes this attempt a real Wise transfer
+  // (200) → RED.
+  it("returns 409 (#830 detached guard) and moves NO money for a detached row (creator deleted)", async () => {
+    mockPrisma.payment.findFirst.mockResolvedValue(
+      validPayment({ creatorId: null, creator: null }),
+    );
+
+    const res = await POST(makeRequest(), makeParams("pay-1"));
+
+    expect(res.status).toBe(409);
+    const body = await res.json();
+    expect(body.error).toMatch(/no longer exists/i);
+    expect(mockSendWisePayout).not.toHaveBeenCalled();
+    expect(mockPrisma.payment.updateMany).not.toHaveBeenCalled();
+  });
+
+  it("a normal creator payment (creatorId ≠ brandId) still proceeds to a real payout (200)", async () => {
+    mockPrisma.payment.findFirst.mockResolvedValue(validPayment()); // creator-1 ≠ brand-1
+
+    const res = await POST(makeRequest(), makeParams("pay-1"));
+
+    expect(res.status).toBe(200);
+    expect(mockSendWisePayout).toHaveBeenCalledTimes(1);
+  });
+});
