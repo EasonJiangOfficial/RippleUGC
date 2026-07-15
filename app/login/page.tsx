@@ -21,6 +21,7 @@ import {
 } from "@/lib/team/workspace";
 import { sessionIsVa } from "@/lib/va/session";
 import { sessionIsEditor } from "@/lib/editor/session";
+import { safeInternalPath } from "@/lib/safe-redirect";
 
 /**
  * Auth-card redesign: heading above a white AuthCard on the near-white
@@ -33,9 +34,11 @@ export default function LoginPage() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const rawCallback = searchParams?.get("callbackUrl") ?? "";
-  const callbackUrl = rawCallback.startsWith("/") && !rawCallback.startsWith("//")
-    ? rawCallback
-    : "/dashboard";
+  // Open-redirect guarded by safeInternalPath: only a same-origin in-app path
+  // is honored; absolute, protocol-relative, backslash, encoded-control-char,
+  // and userinfo "@" payloads fall back to /dashboard. rawCallback is kept raw
+  // for the coach-landing default-vs-deeplink check below.
+  const callbackUrl = safeInternalPath(rawCallback, "/dashboard");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
@@ -82,7 +85,23 @@ export default function LoginPage() {
     const role = session?.user?.role;
 
     if (role === "BRAND") {
+      // The creator login never leaves a BRAND session active.
       await signOut({ redirect: false });
+      // Dual-account bridge (#60): a brand/community owner who came from the
+      // creator-signup bridge arrives here with a valid internal callbackUrl
+      // (e.g. /enable-creator). Forward it to the brand login so the post-auth
+      // destination survives this bounce — the ONLY way the bridge can land a
+      // brand owner on the enable step without an unauthenticated observer ever
+      // being told which login applied (anti-enumeration). Open-redirect guarded
+      // by safeInternalPath (same-origin in-app path only — blocks absolute,
+      // protocol-relative, backslash, encoded-control-char, and userinfo "@"
+      // payloads). An empty result ⇒ no usable callbackUrl ⇒ the unchanged
+      // error message.
+      const fwd = safeInternalPath(rawCallback, "");
+      if (fwd) {
+        router.push(`/login/brand?callbackUrl=${encodeURIComponent(fwd)}`);
+        return;
+      }
       setError(
         "This is the creator login. Sign in at /login/brand with your brand account."
       );

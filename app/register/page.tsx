@@ -15,6 +15,7 @@ import { Input } from "@/components/ui/Input";
 import { AlertCircle, ShieldCheck } from "lucide-react";
 import { motion, AnimatePresence } from "framer-motion";
 import { stashPendingInviteToken } from "@/lib/invites/pending-invite-storage";
+import { safeInternalPath } from "@/lib/safe-redirect";
 
 /**
  * Auth-card redesign: heading above a white AuthCard on the near-white
@@ -174,9 +175,9 @@ export default function RegisterPage() {
         typeof window !== "undefined"
           ? new URLSearchParams(window.location.search).get("callbackUrl")
           : null;
-      const safeCb =
-        cb && cb.startsWith("/") && !cb.startsWith("//") ? cb : null;
-      router.push(safeCb ?? "/dashboard");
+      // Open-redirect guarded by safeInternalPath (same-origin in-app path only).
+      const safeCb = safeInternalPath(cb, "");
+      router.push(safeCb || "/dashboard");
     } catch (err: any) {
       setError(err.message || "An unexpected error occurred");
     } finally {
@@ -239,12 +240,30 @@ export default function RegisterPage() {
                     initial={{ opacity: 0, y: -10 }}
                     animate={{ opacity: 1, y: 0 }}
                     className="flex items-center gap-2 rounded-xl border border-yellow-500/20 bg-yellow-500/10 p-2.5 text-sm text-yellow-500"
+                    data-testid="existing-email-bridge"
                   >
                     <AlertCircle size={16} />
+                    {/*
+                      Anti-enumeration (feature #60): DELIBERATELY uniform,
+                      non-confirmatory copy. It must NOT confirm the account
+                      exists, NOR reveal its role (brand / community / staff /
+                      admin) NOR whether a creator account is already enabled —
+                      an unauthenticated observer learns nothing here beyond what
+                      the register route's (directive-frozen) 409 already implies.
+                      The bridge routes through the NORMAL login machinery with a
+                      FIXED internal callbackUrl (the enable step) — never the
+                      email, never credentials, never a role-specific login URL
+                      (which would leak the role). After the user AUTHENTICATES
+                      (proving they own the account — the binding security rail),
+                      /enable-creator turns the creator side on.
+                    */}
                     <p>
-                      This email is already registered.{" "}
-                      <Link href="/login" className="font-medium underline transition-colors hover:text-yellow-400">
-                        Sign in instead
+                      This email may already have an account.{" "}
+                      <Link
+                        href="/login?callbackUrl=%2Fenable-creator"
+                        className="font-medium underline transition-colors hover:text-yellow-400"
+                      >
+                        Sign in to continue
                       </Link>
                     </p>
                   </motion.div>

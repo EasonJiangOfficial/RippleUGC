@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { signIn, signOut } from "next-auth/react";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
 import {
   AuthShell,
@@ -15,6 +15,7 @@ import { Input } from "@/components/ui/Input";
 import { AlertCircle, ShieldCheck } from "lucide-react";
 import { motion } from "framer-motion";
 import { startTwoFactor, verifyTwoFactorCode } from "@/lib/auth/client";
+import { safeInternalPath } from "@/lib/safe-redirect";
 
 /**
  * Brand login — same AuthCard layout as the creator login (Google-first,
@@ -23,6 +24,17 @@ import { startTwoFactor, verifyTwoFactorCode } from "@/lib/auth/client";
  */
 export default function BrandLoginPage() {
   const router = useRouter();
+  // Honor a validated internal callbackUrl so the dual-account bridge (#60) can
+  // land a brand/community owner on the enable step (/enable-creator) after the
+  // creator-login bounce forwards them here. Open-redirect guarded by
+  // safeInternalPath: anything that is not a same-origin in-app path — absolute,
+  // protocol-relative ("//evil.com"), backslash ("/\\evil.com"), an encoded
+  // control char, or a userinfo "@" — falls back to the brand dashboard.
+  const searchParams = useSearchParams();
+  const callbackUrl = safeInternalPath(
+    searchParams?.get("callbackUrl"),
+    "/brand/dashboard",
+  );
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
@@ -38,7 +50,7 @@ export default function BrandLoginPage() {
   const handleGoogleSignIn = async () => {
     setIsGoogleLoading(true);
     try {
-      await signIn("google", { callbackUrl: "/brand/dashboard" });
+      await signIn("google", { callbackUrl });
     } catch {
       setError("Failed to start Google sign-in");
       setIsGoogleLoading(false);
@@ -80,8 +92,9 @@ export default function BrandLoginPage() {
 
     // Keep isLoading true through the redirect so a double-tap can't fire a
     // second login before navigation completes (Codex); the component unmounts
-    // on navigation so the spinner never sticks.
-    router.push("/brand/dashboard");
+    // on navigation so the spinner never sticks. The destination is the
+    // validated callbackUrl (default /brand/dashboard) — see its guard above.
+    router.push(callbackUrl);
     router.refresh();
   };
 

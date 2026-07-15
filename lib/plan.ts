@@ -122,6 +122,20 @@ export function isMaxTierPlan(plan: Plan): boolean {
   return MAX_TIER_PLANS.includes(plan);
 }
 
+/**
+ * The tiers that unlock a marketed PRO-level (Pro or better) feature — the exact
+ * set `requireProUser` enforces. Single source of truth so any SESSIONLESS gate
+ * (e.g. the drive-watch worker poller, which re-checks the folder OWNER'S plan
+ * every tick) tests membership against the same list the creation-time route
+ * guard uses, and the two can never drift out of sync.
+ */
+export const PRO_TIER_PLANS: readonly Plan[] = ["PRO", "MAX", "ULTRA", "ADMIN"];
+
+/** True when an already-resolved effective plan may use a Pro-tier feature. */
+export function isProTierPlan(plan: Plan): boolean {
+  return PRO_TIER_PLANS.includes(plan);
+}
+
 function formatLimit(limit: number): string {
   return limit === Infinity ? "unlimited" : String(limit);
 }
@@ -612,7 +626,7 @@ export async function requireProUser(): Promise<{
   userId: string | null;
   error: NextResponse | null;
 }> {
-  return requirePlanAccess(["PRO", "MAX", "ULTRA", "ADMIN"], "Pro");
+  return requirePlanAccess(PRO_TIER_PLANS, "Pro");
 }
 
 export async function requireMaxUser(): Promise<{

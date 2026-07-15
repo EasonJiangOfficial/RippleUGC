@@ -47,6 +47,7 @@ describe("classifyRoute — public + shell-less rules", () => {
       ["/retry-result", "one-click email retry outcome page"],
       ["/fable", "Fable design showcase landing"],
       ["/fable/guide", "Fable showcase making-of page"],
+      ["/enable-creator", "dual-account signup bridge enable step (#60)"],
     ];
     for (const [pathname, label] of cases) {
       it(`treats ${label} (${pathname}) as public`, () => {
@@ -193,6 +194,15 @@ describe("isShellLessRoute — sidebar visibility", () => {
 
   describe("marketing root behaves like a public page", () => {
     const route = classifyRoute("/");
+    for (const status of statuses) {
+      it(`status=${status} → shell-less`, () => {
+        expect(isShellLessRoute(route, status)).toBe(true);
+      });
+    }
+  });
+
+  describe("/enable-creator bridge step is shell-less for EVERY visitor (#60)", () => {
+    const route = classifyRoute("/enable-creator");
     for (const status of statuses) {
       it(`status=${status} → shell-less`, () => {
         expect(isShellLessRoute(route, status)).toBe(true);
