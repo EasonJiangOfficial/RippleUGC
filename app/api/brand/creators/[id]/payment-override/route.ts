@@ -42,6 +42,8 @@ import {
   MAX_PAY_VIEWS,
   violatesBonusExclusivity,
   BONUS_EXCLUSIVITY_MESSAGE,
+  violatesFlatMonotonicRates,
+  FLAT_DECREASING_RATE_MESSAGE,
 } from "@/lib/pay-validation";
 
 // ── Validation ──────────────────────────────────────────────────────────────
@@ -272,17 +274,29 @@ export async function PUT(req: NextRequest, { params }: Params) {
     );
   }
 
-  // Bonus-type exclusivity (view bonuses XOR CPM) at the edit boundary: when
-  // THIS payload explicitly activates a lane and the resulting EFFECTIVE deal
-  // (campaign × merged override) would have both lanes active, reject. A
-  // violation inherited purely from a legacy both-active campaign (payload
-  // touches neither activator) is allowed — legacy rows keep computing both.
+  // Edit-boundary pay-structure guards on the resulting EFFECTIVE deal
+  // (campaign × merged override). Two independent checks share ONE merge:
+  //   1. Bonus-type exclusivity (view bonuses XOR CPM) — fires only when THIS
+  //      payload explicitly activates a lane; a violation inherited purely from
+  //      a legacy both-active campaign (payload touches neither activator) is
+  //      allowed — legacy rows keep computing both.
+  //   2. COMBINED_FLAT monotonic-rate cliff guard — fires when the payload
+  //      touches the tier-eval mode or the CPM schedule AND the resulting
+  //      EFFECTIVE mode is COMBINED_FLAT (mirrors PATCH /api/brand/campaign).
   const payloadActivatesBonuses =
     Array.isArray(data.viewBonuses) && data.viewBonuses.length > 0;
   const payloadActivatesCpm =
     (typeof data.cpmRate === "number" && data.cpmRate > 0) ||
     (Array.isArray(data.cpmTiers) && data.cpmTiers.length > 0);
-  if (payloadActivatesBonuses || payloadActivatesCpm) {
+  const payloadTouchesFlatInputs =
+    data.tierEvaluationMode !== undefined ||
+    data.cpmRate !== undefined ||
+    data.cpmTiers !== undefined;
+  if (
+    payloadActivatesBonuses ||
+    payloadActivatesCpm ||
+    payloadTouchesFlatInputs
+  ) {
     const existing = await prisma.creatorPaymentOverride.findUnique({
       where: {
         campaignId_creatorId: { campaignId: campaign.id, creatorId },
@@ -341,6 +355,7 @@ export async function PUT(req: NextRequest, { params }: Params) {
       merged,
     );
     if (
+      (payloadActivatesBonuses || payloadActivatesCpm) &&
       violatesBonusExclusivity({
         viewBonuses: effective.viewBonuses as ReadonlyArray<unknown> | null,
         cpmRate: effective.cpmRate,
@@ -349,6 +364,26 @@ export async function PUT(req: NextRequest, { params }: Params) {
     ) {
       return NextResponse.json(
         { error: BONUS_EXCLUSIVITY_MESSAGE },
+        { status: 400 },
+      );
+    }
+    // COMBINED_FLAT reprices EVERY view at the highest crossed tier's rate, so a
+    // downward rate step at a higher threshold cuts total pay when crossed (a
+    // payout cliff). Reject on the resulting EFFECTIVE schedule BEFORE the write
+    // whenever this payload touched the mode or the CPM schedule and the
+    // effective mode is COMBINED_FLAT. BRACKETED / PER_VIDEO never invert (F5).
+    if (
+      payloadTouchesFlatInputs &&
+      effective.tierEvaluationMode === "COMBINED_FLAT" &&
+      violatesFlatMonotonicRates({
+        cpmRate: effective.cpmRate,
+        cpmTiers: effective.cpmTiers as
+          | ReadonlyArray<{ views: number; ratePerUnit: number }>
+          | null,
+      })
+    ) {
+      return NextResponse.json(
+        { error: FLAT_DECREASING_RATE_MESSAGE },
         { status: 400 },
       );
     }
