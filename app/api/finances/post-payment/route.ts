@@ -41,11 +41,8 @@ import { prisma } from "@/lib/prisma";
 import {
   OVERRIDE_SOURCE_SELF,
   isBrandLockedOverride,
+  BRAND_LOCKED_OVERRIDE_MESSAGE,
 } from "@/lib/override-source";
-
-/** 403 body when a creator tries to touch a brand-set payout amount. */
-const BRAND_LOCKED_MESSAGE =
-  "Your brand set this payout amount — ask them to change it.";
 
 const schema = z
   .object({
@@ -171,7 +168,10 @@ export async function PATCH(req: NextRequest) {
       touchesBrandDecision &&
       unified.links.some((l) => isBrandLockedOverride(l.platformPost))
     ) {
-      return NextResponse.json({ error: BRAND_LOCKED_MESSAGE }, { status: 403 });
+      return NextResponse.json(
+        { error: BRAND_LOCKED_OVERRIDE_MESSAGE },
+        { status: 403 },
+      );
     }
     const postIds = unified.links.map((l) => l.platformPostId);
     if (postIds.length === 0) {
@@ -184,13 +184,17 @@ export async function PATCH(req: NextRequest) {
     return NextResponse.json({ success: true, updatedRows: result.count });
   }
 
-  // Otherwise treat as a standalone PlatformPost id.
+  // Otherwise treat as a standalone PlatformPost id. NOTE: a cross-platform
+  // GROUP member is also addressed by its own post id here (unifiedVideo.
+  // findUnique above only matches a UnifiedVideo id), so this branch must be
+  // group-aware for the brand-lock guard below.
   const post = await prisma.platformPost.findUnique({
     where: { id: earningId },
     select: {
       id: true,
       manualEarningsOverride: true,
       overrideSource: true,
+      unifiedVideoLink: { select: { unifiedVideoId: true } },
       connectedAccount: { select: { userId: true } },
     },
   });
@@ -199,8 +203,33 @@ export async function PATCH(req: NextRequest) {
     return NextResponse.json({ error: "Not found" }, { status: 404 });
   }
 
-  if (touchesBrandDecision && isBrandLockedOverride(post)) {
-    return NextResponse.json({ error: BRAND_LOCKED_MESSAGE }, { status: 403 });
+  // Brand-lock guard — SIBLING-AWARE. Excluding OR overriding this post zeroes
+  // the WHOLE UnifiedVideo group's pay (the pay engine drops a group when ANY
+  // member is excluded/overridden — app/api/finances/route.ts, lib/pay-cycle-
+  // service.ts), so a creator must not erase a brand override by acting on a
+  // NON-locked sibling addressed by its own post id. When this post is grouped,
+  // check EVERY member (one extra query, only when touchesBrandDecision); an
+  // ungrouped post keeps the single-row check. Fail closed; STORED sources only.
+  if (touchesBrandDecision) {
+    let brandLocked = isBrandLockedOverride(post);
+    const groupId = post.unifiedVideoLink?.unifiedVideoId ?? null;
+    if (!brandLocked && groupId) {
+      const members = await prisma.unifiedVideoLink.findMany({
+        where: { unifiedVideoId: groupId },
+        select: {
+          platformPost: {
+            select: { manualEarningsOverride: true, overrideSource: true },
+          },
+        },
+      });
+      brandLocked = members.some((m) => isBrandLockedOverride(m.platformPost));
+    }
+    if (brandLocked) {
+      return NextResponse.json(
+        { error: BRAND_LOCKED_OVERRIDE_MESSAGE },
+        { status: 403 },
+      );
+    }
   }
 
   await prisma.platformPost.update({

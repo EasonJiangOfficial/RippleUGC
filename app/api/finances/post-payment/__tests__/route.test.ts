@@ -19,6 +19,7 @@ const mocks = vi.hoisted(() => ({
   getServerSession: vi.fn(),
   prisma: {
     unifiedVideo: { findUnique: vi.fn() },
+    unifiedVideoLink: { findMany: vi.fn() },
     platformPost: {
       findUnique: vi.fn(),
       update: vi.fn(),
@@ -61,6 +62,8 @@ describe("PATCH /api/finances/post-payment", () => {
     });
     mocks.prisma.platformPost.update.mockResolvedValue({ id: "pp-1" });
     mocks.prisma.platformPost.updateMany.mockResolvedValue({ count: 2 });
+    // Ungrouped by default — the sibling-aware standalone guard finds no group.
+    mocks.prisma.unifiedVideoLink.findMany.mockResolvedValue([]);
   });
 
   // ── Auth ──────────────────────────────────────────────────────────────────
@@ -524,5 +527,116 @@ describe("PATCH /api/finances/post-payment", () => {
     );
     expect(res.status).toBe(403);
     expect(mocks.prisma.platformPost.updateMany).not.toHaveBeenCalled();
+  });
+
+  // ── Sibling bypass (round-3 REJECT): a group member addressed by its OWN
+  // post id hits the STANDALONE branch (unifiedVideo.findUnique(postId)=null).
+  // Acting on a NON-locked sibling B zeroes the whole group's pay, erasing the
+  // brand override on sibling A. The standalone guard must be group-aware.
+
+  /** Target B is itself non-locked but lives in a group whose sibling A carries
+   *  a brand override (e.g. B was linked AFTER the override, so it never got the
+   *  brand attribution copied to it). B is addressed by its own post id. */
+  function nonLockedSiblingOfBrandLockedGroup() {
+    mocks.prisma.unifiedVideo.findUnique.mockResolvedValue(null); // B.id is a post id
+    mocks.prisma.platformPost.findUnique.mockResolvedValue({
+      id: "pp-b",
+      manualEarningsOverride: null,
+      overrideSource: null,
+      unifiedVideoLink: { unifiedVideoId: "uv-1" },
+      connectedAccount: { userId: USER_ID },
+    });
+    mocks.prisma.unifiedVideoLink.findMany.mockResolvedValue([
+      { platformPost: { manualEarningsOverride: null, overrideSource: null } }, // B
+      { platformPost: { manualEarningsOverride: 42.5, overrideSource: "BRAND" } }, // A (locked)
+    ]);
+  }
+
+  it("403s EXCLUDING a non-locked sibling of a brand-locked group (the confirmed repro) — DB untouched", async () => {
+    authed();
+    nonLockedSiblingOfBrandLockedGroup();
+    const res = await PATCH(
+      patchRequest({ earningId: "pp-b", ignorePayment: true }),
+    );
+    expect(res.status).toBe(403);
+    expect(mocks.prisma.platformPost.update).not.toHaveBeenCalled();
+    expect(mocks.prisma.platformPost.updateMany).not.toHaveBeenCalled();
+  });
+
+  it("403s OVERRIDING (set) a non-locked sibling of a brand-locked group", async () => {
+    authed();
+    nonLockedSiblingOfBrandLockedGroup();
+    const res = await PATCH(
+      patchRequest({ earningId: "pp-b", paymentOverride: 5 }),
+    );
+    expect(res.status).toBe(403);
+    expect(mocks.prisma.platformPost.update).not.toHaveBeenCalled();
+  });
+
+  it("403s CLEARING (null) an override via a non-locked sibling of a brand-locked group", async () => {
+    authed();
+    nonLockedSiblingOfBrandLockedGroup();
+    const res = await PATCH(
+      patchRequest({ earningId: "pp-b", paymentOverride: null }),
+    );
+    expect(res.status).toBe(403);
+    expect(mocks.prisma.platformPost.update).not.toHaveBeenCalled();
+  });
+
+  it("403s a CROSS-CAMPAIGN sibling (B on a different campaign than the brand-locked A)", async () => {
+    authed();
+    // The group membership query returns EVERY member regardless of campaign,
+    // so a corrupt cross-campaign group still fails closed.
+    mocks.prisma.unifiedVideo.findUnique.mockResolvedValue(null);
+    mocks.prisma.platformPost.findUnique.mockResolvedValue({
+      id: "pp-b",
+      manualEarningsOverride: null,
+      overrideSource: null,
+      unifiedVideoLink: { unifiedVideoId: "uv-x" },
+      connectedAccount: { userId: USER_ID },
+    });
+    mocks.prisma.unifiedVideoLink.findMany.mockResolvedValue([
+      { platformPost: { manualEarningsOverride: null, overrideSource: null } },
+      { platformPost: { manualEarningsOverride: 99, overrideSource: "BRAND" } },
+    ]);
+    const res = await PATCH(
+      patchRequest({ earningId: "pp-b", ignorePayment: true }),
+    );
+    expect(res.status).toBe(403);
+    expect(mocks.prisma.platformPost.update).not.toHaveBeenCalled();
+  });
+
+  it("ALLOWS a sibling edit when the group has NO brand-locked member (no over-block)", async () => {
+    authed();
+    mocks.prisma.unifiedVideo.findUnique.mockResolvedValue(null);
+    mocks.prisma.platformPost.findUnique.mockResolvedValue({
+      id: "pp-b",
+      manualEarningsOverride: null,
+      overrideSource: null,
+      unifiedVideoLink: { unifiedVideoId: "uv-1" },
+      connectedAccount: { userId: USER_ID },
+    });
+    mocks.prisma.unifiedVideoLink.findMany.mockResolvedValue([
+      { platformPost: { manualEarningsOverride: null, overrideSource: null } },
+      { platformPost: { manualEarningsOverride: 15, overrideSource: "SELF" } },
+    ]);
+    const res = await PATCH(
+      patchRequest({ earningId: "pp-b", ignorePayment: true }),
+    );
+    expect(res.status).toBe(200);
+    expect(mocks.prisma.platformPost.update).toHaveBeenCalledWith({
+      where: { id: "pp-b" },
+      data: { excludeFromEarnings: true },
+    });
+  });
+
+  it("does NOT run the group query for an UNGROUPED standalone post", async () => {
+    authed();
+    // Default beforeEach post has no unifiedVideoLink → single-row check only.
+    const res = await PATCH(
+      patchRequest({ earningId: "pp-1", ignorePayment: true }),
+    );
+    expect(res.status).toBe(200);
+    expect(mocks.prisma.unifiedVideoLink.findMany).not.toHaveBeenCalled();
   });
 });
