@@ -46,6 +46,11 @@ export async function GET(req: NextRequest) {
     orderBy: archived ? { archivedAt: "desc" } : { createdAt: "asc" },
     include: {
       connectedAccounts: {
+        // Exclude soft-disconnected rows (a disconnect keeps the row, setting
+        // disconnectedAt) so the campaigns list can't show a disconnected
+        // account as connected — matches app/api/accounts/route.ts and the
+        // campaign-detail GET.
+        where: { disconnectedAt: null },
         select: {
           id: true,
           platform: true,

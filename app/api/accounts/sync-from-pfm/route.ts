@@ -90,7 +90,7 @@ export async function POST(req: NextRequest) {
     // All the upsert / adopt-only-campaign / conflict-guard logic lives in
     // the shared reconciler so this route and the OAuth callback can't
     // diverge. `attachCampaignId` is null in passive mode.
-    const { created, updated, pfmCount, requestedPlatformPresent } =
+    const { created, updated, pfmCount, requestedPlatformPresent, boundElsewhere } =
       await reconcilePfmAccounts({
         userId: userId!,
         attachCampaignId: writeCampaignId ? validCampaignId : null,
@@ -105,6 +105,10 @@ export async function POST(req: NextRequest) {
       // false when a typed connect (platform param present) returned no
       // account on that platform → the client shows a wrong-account message.
       requestedPlatformPresent,
+      // Non-empty when the connected account is actively bound to another
+      // campaign → the client renders an explicit "already connected to
+      // <campaign>" state instead of looping on a silent no-op.
+      boundElsewhere,
     });
   } catch (err: unknown) {
     const detail =

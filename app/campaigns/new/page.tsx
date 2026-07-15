@@ -47,6 +47,7 @@ import {
   readCreateDraft,
   storeCreateDraft,
   clearCreateDraft,
+  resolveResumeStep,
 } from "@/components/campaigns/wizard/create-wizard-core";
 
 /** Pull a human-readable message out of an API error payload. */
@@ -91,8 +92,21 @@ export default function CreateCampaignWizardPage() {
         // Resume only OWN, still-existing campaigns. A brand-linked or missing
         // row (404 / archived / not owned) is not resumable here — clear it.
         if (parsed && parsed.brandId === null) {
+          // Mobile draft-loop fix: on mobile the connect step is a full-page
+          // redirect to /campaigns/<id> that never returns here, so the draft
+          // stays pinned at step 5. If the (re-fetched) campaign already has a
+          // live connected account, advance past the connect step to review;
+          // a still-empty draft is preserved where it was left.
+          const accts = (resumed as { connectedAccounts?: unknown })
+            ?.connectedAccounts;
+          const hasConnectedAccount = Array.isArray(accts) && accts.length > 0;
+          const resumeStep = resolveResumeStep(draft.step, hasConnectedAccount);
           setCampaign(parsed);
-          setStep(clampCreateStep(draft.step));
+          setStep(resumeStep);
+          // Persist the advance so a later refresh doesn't drop back to step 5.
+          if (resumeStep !== clampCreateStep(draft.step)) {
+            storeCreateDraft(parsed.id, resumeStep);
+          }
           setPhase("ready");
           return;
         }
