@@ -109,4 +109,26 @@ describe("POST /api/accounts/sync-from-pfm platform allowlist", () => {
       connectedPlatform: null,
     });
   });
+
+  it("threads the reconciler's boundElsewhere outcome into the response body", async () => {
+    // The client (StepAccounts poll) reads this to render an explicit
+    // "already connected to <campaign>" state instead of looping silently.
+    mockReconcile.mockResolvedValueOnce({
+      created: [],
+      updated: [],
+      pfmCount: 1,
+      requestedPlatformPresent: true,
+      boundElsewhere: [
+        { platform: "INSTAGRAM", campaignId: "other", campaignName: "Growth Push" },
+      ],
+    });
+
+    const res = await invoke(`?campaignId=c1&attach=true&platform=instagram`);
+    const body = await res.json();
+
+    expect(res.status).toBe(200);
+    expect(body.boundElsewhere).toEqual([
+      { platform: "INSTAGRAM", campaignId: "other", campaignName: "Growth Push" },
+    ]);
+  });
 });
