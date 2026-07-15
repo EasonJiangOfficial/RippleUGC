@@ -468,7 +468,16 @@ export async function GET(req: NextRequest) {
       createdAt: true,
       dailyVideos: true,
       archivedAt: true,
-      connectedAccounts: { select: { id: true } },
+      // Exclude soft-disconnected accounts (disconnectedAt set): a reconnect
+      // mints a NEW ConnectedAccount, and the OLD account can still hold a
+      // duplicate PlatformPost for the same platformPostId (per-account unique).
+      // Summing both double-counts that video's earnings (display-only bug: the
+      // pay cycle already filters disconnectedAt:null, so the surfaces diverge).
+      // This drives accountIds → both the PlatformPost and PostTarget reads.
+      connectedAccounts: {
+        where: { disconnectedAt: null },
+        select: { id: true },
+      },
     },
     orderBy: { name: "asc" },
   });
@@ -539,6 +548,12 @@ export async function GET(req: NextRequest) {
   const allPosts = await prisma.platformPost.findMany({
     where: {
       connectedAccountId: { in: accountIds },
+      // Defense in depth: never sum a soft-disconnected account's posts, even if
+      // one leaked into accountIds. accountIds is already filtered to live
+      // accounts above, but the pay cycle (pay-cycle-service.ts) also filters
+      // connectedAccount.disconnectedAt:null on its post read, so mirror it here
+      // to keep the display and payout surfaces provably in agreement.
+      connectedAccount: { disconnectedAt: null },
       // Only count video types (not images/carousels)
       mediaType: { in: ["VIDEO", "REELS", "REEL"] },
       ...(startDate || endDate
