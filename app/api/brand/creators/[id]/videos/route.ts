@@ -102,6 +102,7 @@ export async function GET(req: NextRequest, { params }: Params) {
     cpmTiers: true,
     cpmMode: true,
     cpmMinViews: true,
+    tierEvaluationMode: true,
   } as const;
 
   // The member's VISIBLE off-campaign accounts: personal campaigns
@@ -157,6 +158,7 @@ export async function GET(req: NextRequest, { params }: Params) {
           cpmTiersSnapshot: true,
           cpmModeSnapshot: true,
           cpmMinViewsSnapshot: true,
+          tierEvaluationModeSnapshot: true,
           manualEarningsOverride: true,
           unifiedVideoLink: { select: { unifiedVideoId: true } },
           connectedAccount: {

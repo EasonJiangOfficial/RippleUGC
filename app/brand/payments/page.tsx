@@ -179,6 +179,7 @@ type PayCycleFrequency =
   | "DAYS_OF_MONTH";
 type ViewBonusMode = "REPLACE" | "ADD";
 type CpmMode = "ADD" | "REPLACE";
+type TierEvaluationMode = "PER_VIDEO" | "COMBINED_BRACKETED" | "COMBINED_FLAT";
 /** The (at most ONE) bonus lane on top of base pay: view bonuses XOR CPM. */
 type BonusType = "NONE" | "VIEW_BONUSES" | "CPM";
 
@@ -200,6 +201,10 @@ interface PaymentSettings {
   cpmMode: CpmMode;
   // CPM starts counting after this many views (null/0 = from the first view).
   cpmMinViews: number | null;
+  // How the CPM rate TIERS are evaluated across the creator's period videos:
+  // PER_VIDEO (each video alone) | COMBINED_BRACKETED (cumulative, marginal) |
+  // COMBINED_FLAT (cumulative, retroactive once a threshold is crossed).
+  tierEvaluationMode: TierEvaluationMode;
   payCycleFrequency: PayCycleFrequency;
   // Auto-cycle anchors. null = never configured (legacy rolling cycles).
   // MONTHLY uses the day-of-month (1-28); WEEKLY/BIWEEKLY use the weekday
@@ -403,6 +408,7 @@ export default function BrandCreatorPaymentsPage() {
     cpmTiers: [],
     cpmMode: "ADD",
     cpmMinViews: null,
+    tierEvaluationMode: "PER_VIDEO",
     payCycleFrequency: "NONE",
     payCycleAnchorDay: null,
     payCycleAnchorWeekday: null,
@@ -482,6 +488,9 @@ export default function BrandCreatorPaymentsPage() {
         // Default must match the schema default (ADD = today's behavior).
         cpmMode: (data.cpmMode ?? "ADD") as CpmMode,
         cpmMinViews: data.cpmMinViews ?? null,
+        // Default must match the schema default (PER_VIDEO = today's behavior).
+        tierEvaluationMode: (data.tierEvaluationMode ??
+          "PER_VIDEO") as TierEvaluationMode,
         payCycleFrequency: (data.payCycleFrequency ?? "NONE") as PayCycleFrequency,
         payCycleAnchorDay: data.payCycleAnchorDay ?? null,
         payCycleAnchorWeekday: data.payCycleAnchorWeekday ?? null,
@@ -636,6 +645,11 @@ export default function BrandCreatorPaymentsPage() {
           : [],
         cpmMode: paymentSettings.cpmMode,
         cpmMinViews: cpmSelected ? (paymentSettings.cpmMinViews ?? null) : null,
+        // Tier evaluation only affects the CPM tier lane — a non-CPM campaign
+        // always stores PER_VIDEO so the mode can't linger from a prior CPM setup.
+        tierEvaluationMode: cpmSelected
+          ? paymentSettings.tierEvaluationMode
+          : "PER_VIDEO",
         payCycleFrequency: paymentSettings.payCycleFrequency,
         // Persist exactly what the anchor selector shows: when the brand has
         // never set an anchor the selector displays the default (1st of the
@@ -1459,6 +1473,60 @@ export default function BrandCreatorPaymentsPage() {
                           }`}
                         >
                           {label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  {/* Tier evaluation: how the rate tiers see the creator's
+                      period views. Only meaningful when CPM tiers are set. */}
+                  <div className="mt-4">
+                    <label className="block text-xs text-themed-dim mb-1.5">
+                      How rate tiers are evaluated
+                    </label>
+                    <div
+                      className="flex flex-col gap-2"
+                      role="group"
+                      aria-label="Tier evaluation mode"
+                    >
+                      {(
+                        [
+                          [
+                            "PER_VIDEO",
+                            "Per video",
+                            "Each video's own views walk the tiers (a 500k tier needs one 500k video).",
+                          ],
+                          [
+                            "COMBINED_BRACKETED",
+                            "Combined — brackets",
+                            "The creator's total period views walk the tiers like tax brackets: the lower rate up to the threshold, the higher rate above.",
+                          ],
+                          [
+                            "COMBINED_FLAT",
+                            "Combined — flat",
+                            "Once total period views cross a tier, ALL of the creator's views pay that tier's rate (retroactive).",
+                          ],
+                        ] as const
+                      ).map(([value, label, help]) => (
+                        <button
+                          key={value}
+                          type="button"
+                          onClick={() =>
+                            updateSettingsField("tierEvaluationMode", value)
+                          }
+                          aria-pressed={
+                            paymentSettings.tierEvaluationMode === value
+                          }
+                          className={`text-left text-xs px-3 py-2 rounded-lg border transition-colors ${
+                            paymentSettings.tierEvaluationMode === value
+                              ? "border-sky-500/60 bg-sky-500/15 text-sky-600 dark:text-sky-300"
+                              : "border-themed text-themed-muted hover:text-themed"
+                          }`}
+                        >
+                          <span className="font-medium">{label}</span>
+                          <span className="block text-themed-dim mt-0.5">
+                            {help}
+                          </span>
                         </button>
                       ))}
                     </div>

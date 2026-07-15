@@ -20,6 +20,8 @@ import {
   MAX_PAY_VIEWS,
   violatesBonusExclusivity,
   BONUS_EXCLUSIVITY_MESSAGE,
+  violatesFlatMonotonicRates,
+  FLAT_DECREASING_RATE_MESSAGE,
 } from "@/lib/pay-validation";
 import { syncDriveCustomTimesForCampaigns } from "@/lib/drive/custom-times";
 
@@ -69,6 +71,12 @@ const patchSchema = z.object({
   cpmMode: z.enum(["ADD", "REPLACE"]).optional(),
   // The floor where CPM starts counting. null/0 = from the first view.
   cpmMinViews: z.number().int().nonnegative().max(MAX_PAY_VIEWS).nullable().optional(),
+  // CPM rate-tier evaluation mode. Brand campaigns STRIP this below (brand-only,
+  // set via /api/brand/campaign); a creator's OWN campaign may set it, mirroring
+  // cpmMode.
+  tierEvaluationMode: z
+    .enum(["PER_VIDEO", "COMBINED_BRACKETED", "COMBINED_FLAT"])
+    .optional(),
   dailyVideos: z.number().int().min(1).optional(),
   defaultHashtags: z.string().max(2200).nullable().optional().refine(
     (val) => val === null || val === undefined || (val.match(/#\S+/g) ?? []).length <= 5,
@@ -289,6 +297,7 @@ export async function PATCH(req: NextRequest, { params }: Params) {
     delete updateData.cpmTiers;
     delete (updateData as { cpmMode?: unknown }).cpmMode;
     delete updateData.cpmMinViews;
+    delete (updateData as { tierEvaluationMode?: unknown }).tierEvaluationMode;
     delete updateData.description;
     delete updateData.defaultHashtags;
     delete updateData.dailyVideos;
@@ -324,6 +333,47 @@ export async function PATCH(req: NextRequest, { params }: Params) {
         { error: BONUS_EXCLUSIVITY_MESSAGE },
         { status: 400 },
       );
+    }
+  }
+
+  // COMBINED_FLAT monotonic-rate guard on the RESULTING mode + schedule
+  // (payload merged over the current row), post-strip so brand campaigns —
+  // whose tier fields are stripped above — never trip it (their pay is owned
+  // and validated by PATCH /api/brand/campaign). For a creator's OWN campaign,
+  // COMBINED_FLAT reprices EVERY view at the highest crossed tier's rate, so a
+  // downward rate step at a higher threshold cuts total pay when crossed (a
+  // payout cliff). Only COMBINED_FLAT is restricted — marginal brackets
+  // (PER_VIDEO / COMBINED_BRACKETED) never invert. Runs BEFORE the write (F5).
+  if (
+    updateData.tierEvaluationMode !== undefined ||
+    updateData.cpmRate !== undefined ||
+    updateData.cpmTiers !== undefined
+  ) {
+    const resultingMode =
+      updateData.tierEvaluationMode ?? campaign.tierEvaluationMode;
+    if (resultingMode === "COMBINED_FLAT") {
+      const resultingRate =
+        updateData.cpmRate !== undefined
+          ? updateData.cpmRate
+          : campaign.cpmRate;
+      const resultingTiers =
+        updateData.cpmTiers !== undefined
+          ? updateData.cpmTiers
+          : ((campaign.cpmTiers as ReadonlyArray<{
+              views: number;
+              ratePerUnit: number;
+            }> | null) ?? null);
+      if (
+        violatesFlatMonotonicRates({
+          cpmRate: resultingRate,
+          cpmTiers: resultingTiers,
+        })
+      ) {
+        return NextResponse.json(
+          { error: FLAT_DECREASING_RATE_MESSAGE },
+          { status: 400 },
+        );
+      }
     }
   }
 

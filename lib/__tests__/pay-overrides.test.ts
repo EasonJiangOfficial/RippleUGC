@@ -24,6 +24,7 @@ const campaign: CampaignPayFields = {
   cpmTiers: [{ views: 500_000, ratePerUnit: 1.5 }] as unknown as Prisma.JsonValue,
   cpmMode: "ADD",
   cpmMinViews: null,
+  tierEvaluationMode: "PER_VIDEO",
 };
 
 const emptyOverride: CreatorPayOverrideFields = {
@@ -37,6 +38,7 @@ const emptyOverride: CreatorPayOverrideFields = {
   cpmTiers: null,
   cpmMode: null,
   cpmMinViews: null,
+  tierEvaluationMode: null,
 };
 
 describe("resolveEffectivePayFields — per-field inheritance", () => {
@@ -77,6 +79,7 @@ describe("resolveEffectivePayFields — per-field inheritance", () => {
       cpmTiers: [{ views: 2, ratePerUnit: 2 }] as unknown as Prisma.JsonValue,
       cpmMode: "REPLACE",
       cpmMinViews: 10_000,
+      tierEvaluationMode: "COMBINED_FLAT",
     };
     // Flip exactly ONE field at a time and assert only it changes.
     for (const key of Object.keys(full) as (keyof CreatorPayOverrideFields)[]) {
@@ -182,6 +185,7 @@ describe("cpmMode + cpmMinViews override slots", () => {
       ...emptyOverride,
       cpmMode: "REPLACE",
       cpmMinViews: 10_000,
+      tierEvaluationMode: "PER_VIDEO",
     });
     expect(overridden.cpmMode).toBe("REPLACE");
     expect(overridden.cpmMinViews).toBe(10_000);
@@ -190,10 +194,12 @@ describe("cpmMode + cpmMinViews override slots", () => {
     const flooredCampaign: CampaignPayFields = {
       ...campaign,
       cpmMinViews: 50_000,
+      tierEvaluationMode: "PER_VIDEO",
     };
     const cleared = resolveEffectivePayFields(flooredCampaign, {
       ...emptyOverride,
       cpmMinViews: 0,
+      tierEvaluationMode: "PER_VIDEO",
     });
     expect(cleared.cpmMinViews).toBe(0);
     // And a null override INHERITS the campaign floor.

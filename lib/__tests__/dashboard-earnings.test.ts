@@ -352,6 +352,7 @@ describe("calcSnapshotDashboardEarnings", () => {
         cpmTiers: [],
         cpmMode: "ADD",
         cpmMinViews: null,
+        tierEvaluationMode: "PER_VIDEO",
         ...fallback,
       },
     };
@@ -361,6 +362,7 @@ describe("calcSnapshotDashboardEarnings", () => {
     over: Partial<SnapshotPostRow> = {},
   ): SnapshotPostRow {
     return {
+      id: "p0",
       viewCount: 0,
       connectedAccountId: "acct1",
       postedAt: new Date("2026-05-01T00:00:00Z"),
@@ -377,6 +379,7 @@ describe("calcSnapshotDashboardEarnings", () => {
       cpmTiersSnapshot: null,
       cpmModeSnapshot: "ADD",
       cpmMinViewsSnapshot: null,
+      tierEvaluationModeSnapshot: "PER_VIDEO",
       ...over,
     };
   }
