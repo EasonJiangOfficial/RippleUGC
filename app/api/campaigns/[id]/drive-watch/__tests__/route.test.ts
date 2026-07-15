@@ -152,6 +152,98 @@ describe("POST /api/campaigns/[id]/drive-watch — Pro gate + archived target", 
   });
 });
 
+// ─── task #75 D5: org-root program campaign must not become an auto-import ────
+// target. Linking (POST) or reactivating (PATCH) a watch folder onto the org's
+// ROOT program campaign (userId === brandId) would let the poller mint
+// self-payment posts. The ownership lookup still MATCHES that row for an
+// isCreatorEnabled brand owner, so the route must fail closed with a neutral 404.
+
+describe("task #75 — org-root campaign rejected as a watch-folder target", () => {
+  it("POST returns 404 for an org-root campaign and creates NO folder", async () => {
+    // Ownership query returns the org-root row (userId === brandId).
+    prismaMock.campaign.findFirst.mockResolvedValue({
+      id: CAMPAIGN_ID,
+      userId: USER_ID,
+      brandId: USER_ID,
+      archivedAt: null,
+    });
+
+    const res = await POST(makeReq(validCreateBody), { params });
+
+    expect(res.status).toBe(404);
+    const body = await res.json();
+    expect(body.error).toMatch(/campaign not found/i);
+    // Guard fires before body parse / account ownership / folder write.
+    expect(prismaMock.connectedAccount.findMany).not.toHaveBeenCalled();
+    expect(prismaMock.driveWatchFolder.create).not.toHaveBeenCalled();
+    expect(prismaMock.driveWatchFolder.update).not.toHaveBeenCalled();
+  });
+
+  it("PATCH returns 404 for an org-root campaign and updates NO folder", async () => {
+    prismaMock.campaign.findFirst.mockResolvedValue({
+      id: CAMPAIGN_ID,
+      userId: USER_ID,
+      brandId: USER_ID,
+      archivedAt: null,
+    });
+
+    const patchReq = new NextRequest(
+      `http://localhost/api/campaigns/${CAMPAIGN_ID}/drive-watch`,
+      {
+        method: "PATCH",
+        body: JSON.stringify({ isActive: true }),
+        headers: { "Content-Type": "application/json" },
+      },
+    );
+    const res = await PATCH(patchReq, { params });
+
+    expect(res.status).toBe(404);
+    // Guard fires before the existing-folder lookup / any update.
+    expect(prismaMock.driveWatchFolder.findUnique).not.toHaveBeenCalled();
+    expect(prismaMock.driveWatchFolder.update).not.toHaveBeenCalled();
+  });
+
+  it("POST still links a real replica campaign (brandId ≠ userId) — no over-blocking", async () => {
+    prismaMock.campaign.findFirst.mockResolvedValue({
+      id: CAMPAIGN_ID,
+      userId: USER_ID,
+      brandId: "brand-OTHER",
+      archivedAt: null,
+    });
+    prismaMock.driveWatchFolder.findUnique.mockResolvedValue(null);
+    prismaMock.driveWatchFolder.create.mockResolvedValue({
+      id: "wf-1",
+      campaignId: CAMPAIGN_ID,
+      folderId: "abc123_-",
+      folderName: "My Folder",
+      lastCheckedAt: new Date(),
+      isActive: true,
+      scheduleInterval: null,
+      scheduleStartTime: null,
+      customTimes: null,
+      timezone: null,
+      autoApprove: true,
+      postToAccountIds: ["acct-1"],
+      driveTokenExpiry: null,
+      youtubePrivacy: null,
+      youtubeCategoryId: null,
+      youtubeMadeForKids: null,
+      tiktokPrivacyLevel: null,
+      tiktokAllowComment: true,
+      tiktokAllowDuet: true,
+      tiktokAllowStitch: true,
+      tiktokIsBrandOrganic: false,
+      tiktokIsBrandedContent: false,
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    });
+
+    const res = await POST(makeReq(validCreateBody), { params });
+    expect(res.status).toBe(201);
+    expect(prismaMock.driveWatchFolder.create).toHaveBeenCalled();
+  });
+});
+
 // ─── #SEC-1 cross-tenant publish — postToAccountIds ownership ─────────────────
 //
 // EXPLOIT (verified): a Pro user POSTs their OWN campaign's drive-watch with

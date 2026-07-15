@@ -23,6 +23,7 @@ import { assertCompleteVideoDownload } from "@/lib/posting/video-download-integr
 import { postNeedsApproval } from "@/lib/approval/gate";
 import { notifyApprovalRequest } from "@/lib/messaging";
 import { isDriveFileDedupeViolation } from "@/lib/drive/ready-import";
+import { assertCreatorScopedCampaign } from "@/lib/campaigns/creator-scope";
 
 const MAX_SIZE = 500 * 1024 * 1024; // 500 MB
 
@@ -304,6 +305,9 @@ export async function POST(req: NextRequest) {
         where: { id: file.campaignId, userId: userId!, archivedAt: null },
         select: {
           id: true,
+          // userId is loaded so the org-root guard below can compare it to
+          // brandId (dual-account F1). Not exposed on the wire.
+          userId: true,
           brandId: true,
           name: true,
           requireApproval: true,
@@ -312,6 +316,26 @@ export async function POST(req: NextRequest) {
         },
       });
       if (!campaign) {
+        results.push({
+          filename: file.filename,
+          videoId: "",
+          postId: "",
+          status: "error",
+          error: "Campaign not found or is archived.",
+        });
+        continue;
+      }
+
+      // Dual-account F1 (task #75 D5): a Drive BATCH import must never mint into
+      // a brand org's ROOT program campaign (userId === brandId) — once
+      // published it would create a pay-cycle entry with creatorId === brandId
+      // (the org paying its own owner). The `userId: userId!` filter above still
+      // matches that row for an isCreatorEnabled brand owner, so this is the
+      // uniform write-path guard. Surface the SAME neutral per-file error as the
+      // not-found/archived branch (no enumeration oracle). Mirrors POST /api/posts.
+      try {
+        assertCreatorScopedCampaign(campaign);
+      } catch {
         results.push({
           filename: file.filename,
           videoId: "",

@@ -23,6 +23,7 @@ import { z } from "zod";
 
 import { prisma } from "@/lib/prisma";
 import { requireSession } from "@/lib/session";
+import { isOrgRootBrandCampaign } from "@/lib/campaigns/creator-scope";
 import {
   getReconcileStatus,
   reconcileDowngrade,
@@ -42,7 +43,7 @@ export async function GET(_req: NextRequest) {
   // accounts are connected. Only own campaigns are keep-candidates — joined
   // brand/community program replicas (masterCampaignId set) don't count toward
   // the cap and must never appear here (owner bug 2026-07-02).
-  const campaigns = await prisma.campaign.findMany({
+  const campaignRows = await prisma.campaign.findMany({
     where: { userId: userId!, archivedAt: null, masterCampaignId: null },
     orderBy: { createdAt: "asc" },
     select: {
@@ -51,6 +52,8 @@ export async function GET(_req: NextRequest) {
       color: true,
       description: true,
       createdAt: true,
+      // brandId feeds the org-root filter below (dual-account F1). Not exposed.
+      brandId: true,
       connectedAccounts: {
         select: { id: true, platform: true, username: true },
       },
@@ -62,6 +65,14 @@ export async function GET(_req: NextRequest) {
       },
     },
   });
+
+  // Dual-account F1 (task #75 D3): the org's ROOT program campaign
+  // (userId === brandId) is not a creator campaign and must never appear as a
+  // keep-candidate in the downgrade chooser. Filter it out with the shared
+  // predicate before enriching. No-op for pure creators.
+  const campaigns = campaignRows.filter(
+    (c) => !isOrgRootBrandCampaign({ userId: userId!, brandId: c.brandId }),
+  );
 
   const enriched = campaigns.map((c) => ({
     id: c.id,

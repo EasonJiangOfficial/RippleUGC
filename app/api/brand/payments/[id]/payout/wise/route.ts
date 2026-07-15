@@ -68,18 +68,38 @@ export async function POST(
     return NextResponse.json({ error: "Payment not found" }, { status: 404 });
   }
 
-  if (payment.status !== "PENDING" && payment.status !== "APPROVED") {
+  // #830 detached-row guard FIRST: a Payment whose creator was deleted is
+  // detached (creatorId SET NULL) and kept only for audit — it can never be
+  // routed as a live payout. Ordered AHEAD of the self-payment guard below so a
+  // fully-detached row (both FKs null) returns this 409, never a misclassified
+  // `null === null → 422`.
+  if (!payment.creatorId || !payment.creator) {
     return NextResponse.json(
-      { error: `Payment is in status ${payment.status} and cannot be paid out` },
+      { error: "This payment's creator account no longer exists." },
       { status: 409 },
     );
   }
 
-  // A Payment whose creator was deleted is detached (creatorId SET NULL) and
-  // kept only for audit — it can never be routed as a live payout.
-  if (!payment.creatorId || !payment.creator) {
+  // Money-lens (task #75): never move real money on an org-root self-payment
+  // (creatorId === brandId — the org paying its own owner, the F1/#821 leak).
+  // The pay-cycle calc skips these, but fail closed here on the actual payout
+  // write path too so a leaked row can never trigger a Wise transfer. Both FKs
+  // are non-null here (the detached guard above returned on any null); we assert
+  // it explicitly so a both-null row is never read as a self-payment.
+  if (
+    payment.creatorId &&
+    payment.brandId &&
+    payment.creatorId === payment.brandId
+  ) {
     return NextResponse.json(
-      { error: "This payment's creator account no longer exists." },
+      { error: "This payment is not payable." },
+      { status: 422 },
+    );
+  }
+
+  if (payment.status !== "PENDING" && payment.status !== "APPROVED") {
+    return NextResponse.json(
+      { error: `Payment is in status ${payment.status} and cannot be paid out` },
       { status: 409 },
     );
   }

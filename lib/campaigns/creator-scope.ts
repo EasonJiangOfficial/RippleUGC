@@ -64,3 +64,51 @@ export function isOrgRootBrandCampaign(campaign: CampaignScopeRow): boolean {
 export function isCreatorScopedCampaign(campaign: CampaignScopeRow): boolean {
   return !isOrgRootBrandCampaign(campaign);
 }
+
+/**
+ * Thrown by `assertCreatorScopedCampaign` when a WRITE path is handed an
+ * org-root program campaign. Carries a stable `code` so callers can branch
+ * without string-matching the message. A distinct class (vs. a bare Error) lets
+ * a per-file / per-folder catch tell an intentional scope rejection apart from a
+ * genuine runtime fault and translate it into the surface's fail-closed shape
+ * (API → neutral 4xx that mirrors "not found"; worker → skip + log).
+ */
+export class OrgRootCampaignError extends Error {
+  readonly code = "ORG_ROOT_CAMPAIGN" as const;
+  constructor(
+    message = "Campaign is a brand org-root program campaign, not a creator campaign",
+  ) {
+    super(message);
+    this.name = "OrgRootCampaignError";
+  }
+}
+
+/** True iff `err` is the typed org-root scope rejection. */
+export function isOrgRootCampaignError(
+  err: unknown,
+): err is OrgRootCampaignError {
+  return err instanceof OrgRootCampaignError;
+}
+
+/**
+ * The ONE fail-closed guard every creator-scoped WRITE path must call before
+ * minting a post into — or wiring recurring auto-import onto — a campaign.
+ *
+ * Throws `OrgRootCampaignError` when `campaign` is a brand org's ROOT program
+ * row (userId === brandId), which must NEVER accept a creator post: once
+ * published it mints a pay-cycle entry with creatorId === brandId (the org
+ * paying its own owner — the F1/#821 self-payment leak). A no-op for every real
+ * creator campaign (personal or replica), so it is safe to call unconditionally.
+ *
+ * Callers translate the throw into their surface's fail-closed shape:
+ *   - API routes → catch and return the SAME neutral error the not-found /
+ *     archived branch returns (no enumeration oracle).
+ *   - Worker / recurring paths → prefer the boolean `isOrgRootBrandCampaign`
+ *     for an explicit skip-and-log so a scope rejection never routes through the
+ *     error path and never crashes the poll loop.
+ */
+export function assertCreatorScopedCampaign(campaign: CampaignScopeRow): void {
+  if (isOrgRootBrandCampaign(campaign)) {
+    throw new OrgRootCampaignError();
+  }
+}

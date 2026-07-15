@@ -220,3 +220,80 @@ describe("GET /api/dashboard — snapshot earnings survive campaign config chang
     expect(body.totalEarnings).toBe(20);
   });
 });
+
+// ─── Org-root display filter (task #75 D3) ────────────────────────────────────
+// The campaigns LIST query (select WITHOUT paymentPerVideo) feeds the dashboard
+// campaign chips. The org's ROOT program campaign (userId === brandId) is loaded
+// by `userId: userId!` for an isCreatorEnabled brand owner but must NEVER appear
+// as one of "their" creator campaigns. brandId is selected only to drive the
+// filter and is dropped from the wire.
+
+function displayCampaign(over: {
+  id: string;
+  name: string;
+  brandId: string | null;
+}) {
+  return {
+    id: over.id,
+    name: over.name,
+    color: "#6366f1",
+    brandId: over.brandId,
+    connectedAccounts: [{ id: `${over.id}-a1`, platform: "TIKTOK", username: "u" }],
+    _count: { scheduledPosts: 0 },
+  };
+}
+
+describe("GET /api/dashboard — org-root campaign filtered from the chips list", () => {
+  function withDisplayCampaigns(
+    rows: ReturnType<typeof displayCampaign>[],
+  ) {
+    mocks.prisma.campaign.findMany.mockImplementation(
+      (args: { select?: Record<string, unknown> }) =>
+        Promise.resolve(
+          args?.select && "paymentPerVideo" in args.select ? [] : rows,
+        ),
+    );
+  }
+
+  it("EXCLUDES the org-root campaign and NEVER leaks brandId on the wire", async () => {
+    withDisplayCampaigns([
+      displayCampaign({ id: "c-normal", name: "Normal", brandId: null }),
+      displayCampaign({ id: "c-root", name: "Org Root", brandId: USER_ID }),
+      displayCampaign({ id: "c-replica", name: "Replica", brandId: "brand-OTHER" }),
+    ]);
+
+    const res = await GET(req());
+    const body = await res.json();
+    expect(res.status).toBe(200);
+
+    const ids = body.campaigns.map((c: { id: string }) => c.id);
+    expect(ids).toEqual(["c-normal", "c-replica"]);
+    expect(ids).not.toContain("c-root");
+    // brandId is a filter-only column — it must be stripped from every chip.
+    for (const c of body.campaigns) {
+      expect(c).not.toHaveProperty("brandId");
+    }
+  });
+
+  it("returns an EMPTY chips list when the only campaign is org-root", async () => {
+    withDisplayCampaigns([
+      displayCampaign({ id: "c-root", name: "Org Root", brandId: USER_ID }),
+    ]);
+
+    const res = await GET(req());
+    const body = await res.json();
+    expect(res.status).toBe(200);
+    expect(body.campaigns).toEqual([]);
+  });
+
+  it("does NOT filter a normal creator campaign (happy path — no over-blocking)", async () => {
+    withDisplayCampaigns([
+      displayCampaign({ id: "c-normal", name: "Normal", brandId: null }),
+    ]);
+
+    const res = await GET(req());
+    const body = await res.json();
+    expect(res.status).toBe(200);
+    expect(body.campaigns.map((c: { id: string }) => c.id)).toEqual(["c-normal"]);
+  });
+});
