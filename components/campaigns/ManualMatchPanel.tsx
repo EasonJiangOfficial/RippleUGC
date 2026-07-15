@@ -889,7 +889,19 @@ export function ManualMatchPanel({
   ): ReactNode => {
     if (!payout) return null;
     const zeroed = payout.excluded || payout.markedIrrelevant;
-    const editable = !!overrideRequest && !readOnly && !zeroed && !opts.offCampaign;
+    // A brand-set override is READ-ONLY to the creator: the server 403s any
+    // clear/overwrite of it, so the creator lens must not offer the edit or the
+    // reset-✕ affordance. Folding it into `editable` disables the inline editor,
+    // the click-to-edit chip, and the reset button in one place; the
+    // attribution pill still renders (just without controls).
+    const brandLocked =
+      payoutAttributionLens === "creator" && payout.overrideSource === "BRAND";
+    const editable =
+      !!overrideRequest &&
+      !readOnly &&
+      !zeroed &&
+      !opts.offCampaign &&
+      !brandLocked;
     const busy = overrideBusyId === payout.earningId;
     if (editable && editingPayoutId === payout.earningId) {
       return (
