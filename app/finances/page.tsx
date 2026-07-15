@@ -108,6 +108,9 @@ interface EarningRow {
   excluded: boolean;
   tier: string | null;
   isManualOverride: boolean;
+  /** "BRAND" = the brand set this amount (read-only to the creator); "SELF" /
+   *  null = the creator's own, freely editable. */
+  overrideSource: string | null;
   paymentOverride: number | null;
   scheduledPostId: string | null;
   targets: {
@@ -1399,6 +1402,10 @@ export default function FinancesPage() {
               ignorePayment: editingRow.excluded,
               paymentOverride: editingRow.paymentOverride,
             }}
+            // A brand-set override is read-only to the creator — the server 403s
+            // any override change OR exclude on it, so the modal disables its
+            // controls to match (see components/finances/PaymentControlModal).
+            brandLocked={editingRow.overrideSource === "BRAND"}
             onSave={(next) => savePaymentControl(editingRow.id, next)}
             onClose={() => setEditingRow(null)}
           />

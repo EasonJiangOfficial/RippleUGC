@@ -91,6 +91,12 @@ interface EarningRow {
   excluded: boolean;
   tier: string | null;
   isManualOverride: boolean;
+  /**
+   * Who set the current override — "BRAND" locks the row against creator edits
+   * (the post-payment route 403s any override change OR exclude on it); "SELF"
+   * / null stay creator-editable. Drives the finances modal's read-only state.
+   */
+  overrideSource: string | null;
   /** Raw override dollar amount, or null when none is set. */
   paymentOverride: number | null;
   scheduledPostId: string | null;
@@ -569,6 +575,7 @@ export async function GET(req: NextRequest) {
       cpmModeSnapshot: true,
       cpmMinViewsSnapshot: true,
       manualEarningsOverride: true,
+      overrideSource: true,
       connectedAccount: {
         select: { platform: true, username: true },
       },
@@ -611,6 +618,18 @@ export async function GET(req: NextRequest) {
     return null;
   }
 
+  /** The attribution of the group's override — the source of the SAME
+   *  override-carrying post pickGroupOverride returns (writers propagate one
+   *  value + source to every linked post). null when no override is set. */
+  function pickGroupOverrideSource(posts: Post[]): string | null {
+    for (const p of posts) {
+      if (p.manualEarningsOverride !== null && p.manualEarningsOverride !== undefined) {
+        return p.overrideSource ?? null;
+      }
+    }
+    return null;
+  }
+
   // Build earnings rows — one per video (or unified group) — and, in
   // parallel, the per-campaign AggregateVideoInput lists that feed the
   // canonical pay helper. EVERY group feeds its campaign's aggregate (its
@@ -642,6 +661,7 @@ export async function GET(req: NextRequest) {
 
     const rate = resolveRowRate(best, campaign.fallback);
     const override = pickGroupOverride(posts);
+    const overrideSource = pickGroupOverrideSource(posts);
     // A brand-side "Mark Irrelevant" flag composes with excludeFromEarnings:
     // either one zeroes the group's pay AND drops its views from the bonus
     // aggregate (the row stays listed so the creator sees the $0/excluded
@@ -723,6 +743,7 @@ export async function GET(req: NextRequest) {
       excluded,
       tier: isManualOverride ? "Manual" : null,
       isManualOverride,
+      overrideSource,
       paymentOverride: override,
       scheduledPostId: null,
       targets: posts.map((p) => ({
