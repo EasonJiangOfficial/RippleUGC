@@ -7,12 +7,30 @@
  */
 import { prisma } from "@/lib/prisma";
 import { hammingDistance, MATCH_THRESHOLD } from "./utils";
+import {
+  findBrandLockGroupConflict,
+  isBrandLockedOverride,
+} from "@/lib/override-source";
 
 interface MatchResult {
   groupsCreated: number;
   linksCreated: number;
   groupsMerged: number;
 }
+
+/**
+ * The pay-relevant flags every matcher must read to enforce the brand-lock
+ * money-safety rule: an auto-matcher must never SKIP-less combine a brand-locked
+ * video with a dirty (irrelevant / excluded / self-overridden) sibling — group
+ * pay is `.some()`, so the merge would silently zero or shadow the brand's
+ * amount. See findBrandLockGroupConflict.
+ */
+const BRAND_LOCK_FLAG_SELECT = {
+  manualEarningsOverride: true,
+  overrideSource: true,
+  markedIrrelevantAt: true,
+  excludeFromEarnings: true,
+} as const;
 
 /**
  * Run pairwise matching for all hashed PlatformPosts of a user.
@@ -51,6 +69,10 @@ export async function matchByHash(userId: string): Promise<MatchResult> {
               manualOverride: true,
             },
           },
+          // Money-safety (F3): a brand-locked post must never auto-group with a
+          // dirty sibling, and a dirty post must never auto-group into a
+          // brand-locked group.
+          ...BRAND_LOCK_FLAG_SELECT,
         },
       },
     },
@@ -183,6 +205,20 @@ export async function matchByHash(userId: string): Promise<MatchResult> {
           excludedPairs,
         );
         if (blocked) continue;
+        // Money-safety (F3): don't add b into linkA's group if the resulting
+        // group would pair a brand-locked member with a dirty one. Fetch the
+        // group's current member flags and test the union with b.
+        const membersA = await prisma.platformPost.findMany({
+          where: { unifiedVideoLink: { unifiedVideoId: linkA.unifiedVideoId } },
+          select: BRAND_LOCK_FLAG_SELECT,
+        });
+        if (findBrandLockGroupConflict([...membersA, b.platformPost])) {
+          console.log(
+            `[Matching] Skipped brand-lock-unsafe add of ${b.platformPostId} ` +
+              `into group ${linkA.unifiedVideoId}`,
+          );
+          continue;
+        }
         await addToGroup(linkA.unifiedVideoId, b.platformPostId);
         b.platformPost.unifiedVideoLink = {
           id: "",
@@ -205,6 +241,18 @@ export async function matchByHash(userId: string): Promise<MatchResult> {
           excludedPairs,
         );
         if (blocked) continue;
+        // Money-safety (F3): mirror the branch above for a joining linkB's group.
+        const membersB = await prisma.platformPost.findMany({
+          where: { unifiedVideoLink: { unifiedVideoId: linkB.unifiedVideoId } },
+          select: BRAND_LOCK_FLAG_SELECT,
+        });
+        if (findBrandLockGroupConflict([...membersB, a.platformPost])) {
+          console.log(
+            `[Matching] Skipped brand-lock-unsafe add of ${a.platformPostId} ` +
+              `into group ${linkB.unifiedVideoId}`,
+          );
+          continue;
+        }
         await addToGroup(linkB.unifiedVideoId, a.platformPostId);
         a.platformPost.unifiedVideoLink = {
           id: "",
@@ -212,6 +260,16 @@ export async function matchByHash(userId: string): Promise<MatchResult> {
           manualOverride: false,
         };
         linksCreated++;
+        continue;
+      }
+
+      // Money-safety (F3): never create a new group that pairs a brand-locked
+      // post with a dirty one (both flag sets are on the scanned posts).
+      if (findBrandLockGroupConflict([a.platformPost, b.platformPost])) {
+        console.log(
+          `[Matching] Skipped brand-lock-unsafe new group for ` +
+            `${a.platformPostId} + ${b.platformPostId}`,
+        );
         continue;
       }
 
@@ -341,6 +399,10 @@ async function mergeGroupsUnderLock(params: {
             platform: true,
             markedIrrelevantAt: true,
             markedIrrelevantBy: true,
+            // Money-safety (F3): brand-lock veto + spread-exclusion below.
+            manualEarningsOverride: true,
+            overrideSource: true,
+            excludeFromEarnings: true,
             connectedAccount: { select: { campaignId: true } },
           },
         },
@@ -385,6 +447,20 @@ async function mergeGroupsUnderLock(params: {
       }
     }
 
+    // Money-safety veto (F3): never merge a brand-locked member with a dirty
+    // one (irrelevant / excluded / self-override). The combined group's pay is
+    // `.some()`, so the merge — and the flag-union spread below — would zero or
+    // shadow the brand's amount. A creator can reach this by marking/excluding a
+    // standalone repost, then letting the hash matcher merge it into the
+    // brand-locked group during normal sync. Skip quietly (system path, no 403).
+    if (findBrandLockGroupConflict(links.map((l) => l.platformPost))) {
+      console.log(
+        `[Matching] Skipped brand-lock-unsafe merge of groups ` +
+          `${keepGroupId} + ${mergeGroupId}`,
+      );
+      return false;
+    }
+
     // Flag union BEFORE repointing: propagate the earliest irrelevant stamp
     // to all still-unflagged members so the merged group is never mixed
     // (a mixed group would let unflagged platforms keep counting in
@@ -401,7 +477,15 @@ async function mergeGroupsUnderLock(params: {
     if (earliestAt !== null) {
       await tx.platformPost.updateMany({
         where: {
-          id: { in: links.map((l) => l.platformPostId) },
+          // Defense-in-depth (F3): never stamp an irrelevant mark onto a
+          // brand-locked member (the veto above already blocks a locked+dirty
+          // merge, so post-veto this only ever excludes a locked member whose
+          // OWN irrelevant stamp would otherwise be redundantly rewritten).
+          id: {
+            in: links
+              .filter((l) => !isBrandLockedOverride(l.platformPost))
+              .map((l) => l.platformPostId),
+          },
           markedIrrelevantAt: null,
         },
         data: {

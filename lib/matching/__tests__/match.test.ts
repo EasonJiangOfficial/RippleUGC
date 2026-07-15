@@ -31,6 +31,27 @@ interface HashSeed {
    * group within ONE campaign.
    */
   campaignId?: string | null;
+  /** Brand-lock money-safety flags (F3). Default: clean/unlocked. */
+  manualEarningsOverride?: number | null;
+  overrideSource?: string | null;
+  excludeFromEarnings?: boolean;
+}
+
+/** Brand-lock flags of a seed (override + exclusion; irrelevance is in postFlags). */
+function brandFlagsOf(id: string): {
+  manualEarningsOverride: number | null;
+  overrideSource: string | null;
+  excludeFromEarnings: boolean;
+  markedIrrelevantAt: Date | null;
+} {
+  const seed = store.hashes.find((h) => h.platformPostId === id);
+  const flag = store.postFlags[id] ?? { at: null, by: null };
+  return {
+    manualEarningsOverride: seed?.manualEarningsOverride ?? null,
+    overrideSource: seed?.overrideSource ?? null,
+    excludeFromEarnings: seed?.excludeFromEarnings ?? false,
+    markedIrrelevantAt: flag.at,
+  };
 }
 
 /** Resolve a seed's campaign: explicit null stays null; undefined → default. */
@@ -76,6 +97,14 @@ vi.mock("@/lib/prisma", () => {
         .map((g) => ({ id: g.id, userId: g.userId }));
     },
     platformPost: {
+      // Brand-lock guard (F3): the add-to-group branches re-read a group's
+      // current member flags before adding a free post.
+      findMany: async ({ where }: any) => {
+        const uvId = where.unifiedVideoLink?.unifiedVideoId;
+        return store.links
+          .filter((l) => l.unifiedVideoId === uvId)
+          .map((l) => brandFlagsOf(l.platformPostId));
+      },
       // Flag-union propagation: stamps only rows still NULL (where
       // markedIrrelevantAt: null) — flagged members keep their own stamp.
       updateMany: async ({ where, data }: any) => {
@@ -111,6 +140,7 @@ vi.mock("@/lib/prisma", () => {
             unifiedVideoLink:
               store.links.find((l) => l.platformPostId === h.platformPostId) ??
               null,
+            ...brandFlagsOf(h.platformPostId),
           },
         })),
     },
@@ -148,6 +178,9 @@ vi.mock("@/lib/prisma", () => {
                 platform: seed?.platform ?? "INSTAGRAM",
                 markedIrrelevantAt: flag.at,
                 markedIrrelevantBy: flag.by,
+                manualEarningsOverride: seed?.manualEarningsOverride ?? null,
+                overrideSource: seed?.overrideSource ?? null,
+                excludeFromEarnings: seed?.excludeFromEarnings ?? false,
                 connectedAccount: {
                   campaignId: seed ? campaignOf(seed) : "campaign-default",
                 },
@@ -913,5 +946,118 @@ describe("matchByHash — cross-group merge", () => {
     expect(result.groupsMerged).toBe(0);
     expect(store.groups.map((g) => g.id)).toEqual(["g1"]);
     expect(store.links.map((l) => l.platformPostId)).toEqual(["ig"]);
+  });
+});
+
+describe("matchByHash — brand-lock money-safety (F3)", () => {
+  // A creator can mark/exclude a standalone repost, then let the hash matcher
+  // group/merge it into a brand-locked video's group — the group's `.some()`
+  // pay would then zero or shadow the brand's amount. The matcher must SKIP the
+  // unsafe combination while still auto-matching CLEAN reposts.
+  const IRR = new Date("2026-06-01T00:00:00Z");
+  const BRAND = { manualEarningsOverride: 42.5, overrideSource: "BRAND" };
+
+  it("does NOT create a new group pairing a brand-locked post with a marked-irrelevant one", async () => {
+    store.hashes = [
+      { platformPostId: "ig", hashValue: SAME, platform: "INSTAGRAM", accountId: "a-ig", ...BRAND },
+      { platformPostId: "tt", hashValue: SAME, platform: "TIKTOK", accountId: "a-tt" },
+    ];
+    store.postFlags = { tt: { at: IRR, by: "user-1" } };
+    const result = await matchByHash(store.userId);
+    expect(result.groupsCreated).toBe(0);
+    expect(result.linksCreated).toBe(0);
+    expect(store.links).toHaveLength(0);
+  });
+
+  it("does NOT create a new group pairing a brand-locked post with an EXCLUDED one", async () => {
+    store.hashes = [
+      { platformPostId: "ig", hashValue: SAME, platform: "INSTAGRAM", accountId: "a-ig", ...BRAND },
+      { platformPostId: "tt", hashValue: SAME, platform: "TIKTOK", accountId: "a-tt", excludeFromEarnings: true },
+    ];
+    const result = await matchByHash(store.userId);
+    expect(result.groupsCreated).toBe(0);
+  });
+
+  it("does NOT create a new group pairing a brand-locked post with a SELF-override one", async () => {
+    store.hashes = [
+      { platformPostId: "ig", hashValue: SAME, platform: "INSTAGRAM", accountId: "a-ig", ...BRAND },
+      { platformPostId: "tt", hashValue: SAME, platform: "TIKTOK", accountId: "a-tt", manualEarningsOverride: 5, overrideSource: "SELF" },
+    ];
+    const result = await matchByHash(store.userId);
+    expect(result.groupsCreated).toBe(0);
+  });
+
+  it("STILL groups a brand-locked post with a CLEAN repost (no over-blocking)", async () => {
+    store.hashes = [
+      { platformPostId: "ig", hashValue: SAME, platform: "INSTAGRAM", accountId: "a-ig", ...BRAND },
+      { platformPostId: "tt", hashValue: SAME, platform: "TIKTOK", accountId: "a-tt" },
+    ];
+    const result = await matchByHash(store.userId);
+    expect(result.groupsCreated).toBe(1);
+    expect(result.linksCreated).toBe(2);
+  });
+
+  it("does NOT add a marked-irrelevant free post into a brand-locked group", async () => {
+    store.hashes = [
+      { platformPostId: "ig", hashValue: SAME, platform: "INSTAGRAM", accountId: "a-ig", ...BRAND },
+      { platformPostId: "tt", hashValue: SAME, platform: "TIKTOK", accountId: "a-tt" },
+    ];
+    store.links = [{ id: "L0", unifiedVideoId: "g1", platformPostId: "ig", manualOverride: false }];
+    store.postFlags = { tt: { at: IRR, by: "user-1" } };
+    const result = await matchByHash(store.userId);
+    expect(result.linksCreated).toBe(0);
+    expect(store.links.some((l) => l.platformPostId === "tt")).toBe(false);
+  });
+
+  it("STILL adds a CLEAN free post into a brand-locked group", async () => {
+    store.hashes = [
+      { platformPostId: "ig", hashValue: SAME, platform: "INSTAGRAM", accountId: "a-ig", ...BRAND },
+      { platformPostId: "tt", hashValue: SAME, platform: "TIKTOK", accountId: "a-tt" },
+    ];
+    store.links = [{ id: "L0", unifiedVideoId: "g1", platformPostId: "ig", manualOverride: false }];
+    const result = await matchByHash(store.userId);
+    expect(result.linksCreated).toBe(1);
+    expect(store.links.some((l) => l.unifiedVideoId === "g1" && l.platformPostId === "tt")).toBe(true);
+  });
+
+  it("does NOT merge a brand-locked group with a group holding a marked-irrelevant member", async () => {
+    store.hashes = [
+      { platformPostId: "ig", hashValue: SAME, platform: "INSTAGRAM", accountId: "a-ig", ...BRAND },
+      { platformPostId: "tt", hashValue: SAME, platform: "TIKTOK", accountId: "a-tt", ...BRAND },
+      { platformPostId: "yt", hashValue: SAME, platform: "YOUTUBE", accountId: "a-yt" },
+      { platformPostId: "fb", hashValue: SAME, platform: "FACEBOOK", accountId: "a-fb" },
+    ];
+    store.links = [
+      { id: "L0", unifiedVideoId: "g1", platformPostId: "ig", manualOverride: false },
+      { id: "L1", unifiedVideoId: "g1", platformPostId: "tt", manualOverride: false },
+      { id: "L2", unifiedVideoId: "g2", platformPostId: "yt", manualOverride: false },
+      { id: "L3", unifiedVideoId: "g2", platformPostId: "fb", manualOverride: false },
+    ];
+    store.groups = [{ id: "g1", userId: "user-1" }, { id: "g2", userId: "user-1" }];
+    store.postFlags = { yt: { at: IRR, by: "user-1" } };
+    const result = await matchByHash(store.userId);
+    expect(result.groupsMerged).toBe(0);
+    expect(store.groups.map((g) => g.id).sort()).toEqual(["g1", "g2"]);
+    // The irrelevant flag must NEVER have been spread onto a brand-locked member.
+    expect(store.postFlags["ig"]?.at ?? null).toBeNull();
+    expect(store.postFlags["tt"]?.at ?? null).toBeNull();
+  });
+
+  it("STILL merges a brand-locked group with a CLEAN group (legit cross-platform video)", async () => {
+    store.hashes = [
+      { platformPostId: "ig", hashValue: SAME, platform: "INSTAGRAM", accountId: "a-ig", ...BRAND },
+      { platformPostId: "tt", hashValue: SAME, platform: "TIKTOK", accountId: "a-tt", ...BRAND },
+      { platformPostId: "yt", hashValue: SAME, platform: "YOUTUBE", accountId: "a-yt" },
+      { platformPostId: "fb", hashValue: SAME, platform: "FACEBOOK", accountId: "a-fb" },
+    ];
+    store.links = [
+      { id: "L0", unifiedVideoId: "g1", platformPostId: "ig", manualOverride: false },
+      { id: "L1", unifiedVideoId: "g1", platformPostId: "tt", manualOverride: false },
+      { id: "L2", unifiedVideoId: "g2", platformPostId: "yt", manualOverride: false },
+      { id: "L3", unifiedVideoId: "g2", platformPostId: "fb", manualOverride: false },
+    ];
+    store.groups = [{ id: "g1", userId: "user-1" }, { id: "g2", userId: "user-1" }];
+    const result = await matchByHash(store.userId);
+    expect(result.groupsMerged).toBe(1);
   });
 });

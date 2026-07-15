@@ -31,6 +31,11 @@ interface PostSeed {
    * grouping — posts only ever group within ONE campaign.
    */
   campaignId?: string | null;
+  /** Brand-lock money-safety flags (F3). Default: clean/unlocked. */
+  manualEarningsOverride?: number | null;
+  overrideSource?: string | null;
+  markedIrrelevantAt?: Date | null;
+  excludeFromEarnings?: boolean;
 }
 
 /** A pre-existing UnifiedVideo, used to exercise the phase-3 backfill. */
@@ -64,6 +69,14 @@ const store = vi.hoisted(() => ({
 vi.mock("@/lib/prisma", () => {
   const campaignFor = (p: PostSeed): string | null =>
     p.campaignId === undefined ? "campaign-default" : p.campaignId;
+  // Brand-lock flags (F3): the matcher selects these onto every post + group
+  // member. Default clean/unlocked so all legacy tests behave unchanged.
+  const brandFlagsOf = (p: PostSeed) => ({
+    manualEarningsOverride: p.manualEarningsOverride ?? null,
+    overrideSource: p.overrideSource ?? null,
+    markedIrrelevantAt: p.markedIrrelevantAt ?? null,
+    excludeFromEarnings: p.excludeFromEarnings ?? false,
+  });
 
   const prisma = {
     platformPost: {
@@ -85,6 +98,7 @@ vi.mock("@/lib/prisma", () => {
                   hashFailed: p.hashFailed ?? false,
                 }
               : null,
+          ...brandFlagsOf(p),
         }));
       },
     },
@@ -124,6 +138,7 @@ vi.mock("@/lib/prisma", () => {
                       hashFailed: m.hashFailed ?? false,
                     }
                   : null,
+              ...brandFlagsOf(m),
             },
           })),
         })),
@@ -671,5 +686,109 @@ describe("matchByCaption — phase-3 backfill constraints", () => {
     await matchByCaption(store.userId);
     expect(store.backfilled).toHaveLength(1);
     expect(store.backfilled[0].platformPostId).toBe("yt");
+  });
+});
+
+describe("matchByCaption — brand-lock money-safety (F3)", () => {
+  // A brand-locked video pays the brand's amount via the group's `.some()`
+  // rule. If the fuzzy matcher folds a creator-dirtied sibling (irrelevant /
+  // excluded / self-overridden) into that group, the group's pay flips and the
+  // brand's amount is erased. The matcher must SKIP those unsafe joins — in
+  // BOTH phase-2 (new group) and phase-3 (backfill into an existing group) —
+  // while still auto-grouping genuinely CLEAN reposts.
+  const t = new Date("2026-01-01T12:00:00Z");
+  const IRR = new Date("2026-06-01T00:00:00Z");
+  const CAPTION = "brand locked money safety shared caption";
+  const BRAND = { manualEarningsOverride: 42.5, overrideSource: "BRAND" };
+
+  it("phase-2 does NOT create a group pairing a brand-locked post with a marked-irrelevant one", async () => {
+    store.posts = [
+      { id: "ig", platform: "INSTAGRAM", accountId: "a-ig", caption: CAPTION, postedAt: t, ...BRAND },
+      { id: "tt", platform: "TIKTOK", accountId: "a-tt", caption: CAPTION, postedAt: t, markedIrrelevantAt: IRR },
+    ];
+    const result = await matchByCaption(store.userId);
+    expect(result.groupsCreated).toBe(0);
+    expect(store.groups).toHaveLength(0);
+  });
+
+  it("phase-2 does NOT create a group pairing a brand-locked post with an EXCLUDED one", async () => {
+    store.posts = [
+      { id: "ig", platform: "INSTAGRAM", accountId: "a-ig", caption: CAPTION, postedAt: t, ...BRAND },
+      { id: "tt", platform: "TIKTOK", accountId: "a-tt", caption: CAPTION, postedAt: t, excludeFromEarnings: true },
+    ];
+    const result = await matchByCaption(store.userId);
+    expect(result.groupsCreated).toBe(0);
+  });
+
+  it("phase-2 does NOT create a group pairing a brand-locked post with a SELF-override one", async () => {
+    store.posts = [
+      { id: "ig", platform: "INSTAGRAM", accountId: "a-ig", caption: CAPTION, postedAt: t, ...BRAND },
+      { id: "tt", platform: "TIKTOK", accountId: "a-tt", caption: CAPTION, postedAt: t, manualEarningsOverride: 5, overrideSource: "SELF" },
+    ];
+    const result = await matchByCaption(store.userId);
+    expect(result.groupsCreated).toBe(0);
+  });
+
+  it("phase-2 STILL groups a brand-locked post with a CLEAN repost (no over-blocking)", async () => {
+    store.posts = [
+      { id: "ig", platform: "INSTAGRAM", accountId: "a-ig", caption: CAPTION, postedAt: t, ...BRAND },
+      { id: "tt", platform: "TIKTOK", accountId: "a-tt", caption: CAPTION, postedAt: t },
+    ];
+    const result = await matchByCaption(store.userId);
+    expect(result.groupsCreated).toBe(1);
+    expect(store.groups[0].postIds.sort()).toEqual(["ig", "tt"]);
+  });
+
+  it("phase-3 backfill does NOT add a marked-irrelevant post into a brand-locked group", async () => {
+    store.existingGroups = [
+      {
+        id: "uv-locked",
+        members: [
+          { id: "ig", platform: "INSTAGRAM", accountId: "a-ig", caption: CAPTION, postedAt: t, campaignId: "camp-x", ...BRAND },
+          { id: "tt", platform: "TIKTOK", accountId: "a-tt", caption: CAPTION, postedAt: t, campaignId: "camp-x", ...BRAND },
+        ],
+      },
+    ];
+    store.posts = [
+      { id: "yt", platform: "YOUTUBE", accountId: "a-yt", caption: CAPTION, postedAt: t, campaignId: "camp-x", markedIrrelevantAt: IRR },
+    ];
+    await matchByCaption(store.userId);
+    expect(store.backfilled).toHaveLength(0);
+  });
+
+  it("phase-3 backfill does NOT add an EXCLUDED-from-earnings post into a brand-locked group", async () => {
+    store.existingGroups = [
+      {
+        id: "uv-locked",
+        members: [
+          { id: "ig", platform: "INSTAGRAM", accountId: "a-ig", caption: CAPTION, postedAt: t, campaignId: "camp-x", ...BRAND },
+          { id: "tt", platform: "TIKTOK", accountId: "a-tt", caption: CAPTION, postedAt: t, campaignId: "camp-x", ...BRAND },
+        ],
+      },
+    ];
+    store.posts = [
+      { id: "yt", platform: "YOUTUBE", accountId: "a-yt", caption: CAPTION, postedAt: t, campaignId: "camp-x", excludeFromEarnings: true },
+    ];
+    await matchByCaption(store.userId);
+    expect(store.backfilled).toHaveLength(0);
+  });
+
+  it("phase-3 backfill STILL adds a CLEAN post into a brand-locked group", async () => {
+    store.existingGroups = [
+      {
+        id: "uv-locked",
+        members: [
+          { id: "ig", platform: "INSTAGRAM", accountId: "a-ig", caption: CAPTION, postedAt: t, campaignId: "camp-x", ...BRAND },
+          { id: "tt", platform: "TIKTOK", accountId: "a-tt", caption: CAPTION, postedAt: t, campaignId: "camp-x", ...BRAND },
+        ],
+      },
+    ];
+    store.posts = [
+      { id: "yt", platform: "YOUTUBE", accountId: "a-yt", caption: CAPTION, postedAt: t, campaignId: "camp-x" },
+    ];
+    await matchByCaption(store.userId);
+    expect(store.backfilled).toEqual([
+      { groupId: "uv-locked", platformPostId: "yt" },
+    ]);
   });
 });

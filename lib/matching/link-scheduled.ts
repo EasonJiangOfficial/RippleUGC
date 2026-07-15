@@ -6,11 +6,24 @@
  * UnifiedVideo without needing hash matching.
  */
 import { prisma } from "@/lib/prisma";
+import { findBrandLockGroupConflict } from "@/lib/override-source";
 
 interface LinkResult {
   groupsCreated: number;
   linksCreated: number;
 }
+
+/**
+ * Pay-relevant flags the matcher must read to enforce the brand-lock rule
+ * (money-safety F3): never auto-group a brand-locked video with a dirty
+ * (irrelevant / excluded / self-overridden) sibling — group pay is `.some()`.
+ */
+const BRAND_LOCK_FLAG_SELECT = {
+  manualEarningsOverride: true,
+  overrideSource: true,
+  markedIrrelevantAt: true,
+  excludeFromEarnings: true,
+} as const;
 
 /**
  * Canonical pair key for MatchExclusion lookup — the two ids sorted, so
@@ -139,6 +152,8 @@ export async function linkFromScheduledPosts(
         id: true,
         connectedAccount: { select: { platform: true, campaignId: true } },
         unifiedVideoLink: { select: { unifiedVideoId: true } },
+        // Money-safety (F3): carry brand-lock flags for the group guards below.
+        ...BRAND_LOCK_FLAG_SELECT,
       },
     });
 
@@ -210,14 +225,42 @@ export async function linkFromScheduledPosts(
         candidates = accepted;
       }
       if (candidates.length === 0) continue;
+      // Money-safety (F3): never add a candidate whose inclusion would pair a
+      // brand-locked member with a dirty one. Check each against the existing
+      // members PLUS the candidates already accepted this pass (so two
+      // conflicting newcomers can't slip in together). Fail closed — the video
+      // stays where it is.
+      const existingMemberFlags = await prisma.platformPost.findMany({
+        where: { unifiedVideoLink: { unifiedVideoId: existingGroupId } },
+        select: BRAND_LOCK_FLAG_SELECT,
+      });
+      const acceptedFlags: {
+        manualEarningsOverride: unknown;
+        overrideSource: string | null;
+        markedIrrelevantAt: Date | null;
+        excludeFromEarnings: boolean;
+      }[] = [...existingMemberFlags];
+      const safeCandidates: typeof candidates = [];
+      for (const p of candidates) {
+        if (findBrandLockGroupConflict([...acceptedFlags, p])) {
+          console.log(
+            `[Matching] Skipped brand-lock-unsafe scheduled add of ${p.id} ` +
+              `into group ${existingGroupId}`,
+          );
+          continue;
+        }
+        acceptedFlags.push(p);
+        safeCandidates.push(p);
+      }
+      if (safeCandidates.length === 0) continue;
       await prisma.unifiedVideoLink.createMany({
-        data: candidates.map((p) => ({
+        data: safeCandidates.map((p) => ({
           unifiedVideoId: existingGroupId,
           platformPostId: p.id,
         })),
         skipDuplicates: true,
       });
-      linksCreated += candidates.length;
+      linksCreated += safeCandidates.length;
     } else {
       // Create a new group — but never co-group a pair the user manually
       // unmatched, even when both posts came from the same ScheduledPost.
@@ -232,6 +275,17 @@ export async function linkFromScheduledPosts(
           ? largestExclusionFreeSubset(platformPosts, excludedPairs)
           : platformPosts;
       if (groupPosts.length < 2) continue; // need 2+ after exclusions
+      // Money-safety (F3): never create a group pairing a brand-locked post
+      // with a dirty one — the group's `.some()` pay would erase the brand's
+      // amount. Even posts from the SAME ScheduledPost must not launder a
+      // creator-set irrelevant/exclude flag onto a brand-locked leg.
+      if (findBrandLockGroupConflict(groupPosts)) {
+        console.log(
+          `[Matching] Skipped brand-lock-unsafe scheduled group: ` +
+            groupPosts.map((p) => p.id).join(", "),
+        );
+        continue;
+      }
       await prisma.unifiedVideo.create({
         data: {
           userId,

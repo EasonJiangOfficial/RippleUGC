@@ -13,6 +13,19 @@
  */
 import { prisma } from "@/lib/prisma";
 import { hammingDistance, MATCH_THRESHOLD } from "./utils";
+import { findBrandLockGroupConflict } from "@/lib/override-source";
+
+/**
+ * Pay-relevant flags the matcher must read to enforce the brand-lock rule
+ * (money-safety F3): never auto-group a brand-locked video with a dirty
+ * (irrelevant / excluded / self-overridden) sibling — group pay is `.some()`.
+ */
+const BRAND_LOCK_FLAG_SELECT = {
+  manualEarningsOverride: true,
+  overrideSource: true,
+  markedIrrelevantAt: true,
+  excludeFromEarnings: true,
+} as const;
 
 /**
  * Time-proximity signal window: posts within this many minutes of each
@@ -189,6 +202,8 @@ export async function matchByCaption(userId: string): Promise<MatchResult> {
       connectedAccountId: true,
       connectedAccount: { select: { platform: true, campaignId: true } },
       hash: { select: { hashValue: true, hashFailed: true } },
+      // Money-safety (F3): carry each post's brand-lock flags into the grouping.
+      ...BRAND_LOCK_FLAG_SELECT,
     },
     orderBy: { postedAt: "desc" },
   });
@@ -212,6 +227,19 @@ export async function matchByCaption(userId: string): Promise<MatchResult> {
     normalizedCaption: normalizeCaption(p.caption),
     hashValue: p.hash?.hashFailed === false ? (p.hash?.hashValue ?? "") : "",
   }));
+
+  // id → brand-lock flags, used by the phase-2 persist guard (money-safety F3).
+  const flagsById = new Map(
+    enriched.map((p) => [
+      p.id,
+      {
+        manualEarningsOverride: p.manualEarningsOverride,
+        overrideSource: p.overrideSource,
+        markedIrrelevantAt: p.markedIrrelevantAt,
+        excludeFromEarnings: p.excludeFromEarnings,
+      },
+    ]),
+  );
 
   // ── Phase 1: score EVERY viable cross-platform candidate pair ──
   //
@@ -445,6 +473,20 @@ export async function matchByCaption(userId: string): Promise<MatchResult> {
     if (group.postIds.size < 2) continue; // singletons aren't unified videos
     const postIds = Array.from(group.postIds);
 
+    // Money-safety (F3): fail closed — never persist a group that pairs a
+    // brand-locked video with a dirty sibling. This would zero/shadow the
+    // brand's payout via the group's `.some()` pay rule. The video simply stays
+    // unmatched (its pre-existing state) instead.
+    const memberFlags = postIds
+      .map((id) => flagsById.get(id))
+      .filter((f): f is NonNullable<typeof f> => f != null);
+    if (findBrandLockGroupConflict(memberFlags)) {
+      console.log(
+        `[Matching] Skipped brand-lock-unsafe caption group: ${postIds.join(", ")}`,
+      );
+      continue;
+    }
+
     console.log(
       `[Matching] Grouped ${postIds.length} posts across ` +
         `[${Array.from(group.platforms).join(", ")}]: ${postIds.join(", ")}`,
@@ -490,6 +532,8 @@ export async function matchByCaption(userId: string): Promise<MatchResult> {
                   select: { platform: true, campaignId: true },
                 },
                 hash: { select: { hashValue: true, hashFailed: true } },
+                // Money-safety (F3): backfill must respect the brand lock too.
+                ...BRAND_LOCK_FLAG_SELECT,
               },
             },
           },
@@ -513,6 +557,20 @@ export async function matchByCaption(userId: string): Promise<MatchResult> {
           group.links.map((l) => l.platformPost.connectedAccount.platform),
         );
         if (memberPlatforms.has(postPlatform)) continue; // platform slot taken
+
+        // Money-safety (F3): don't backfill this post into this group if the
+        // union would pair a brand-locked member with a dirty one (in EITHER
+        // direction — dirty post into locked group, or locked post into a group
+        // holding a dirty member). Clean post + locked group (and vice-versa)
+        // stays allowed — a legit repost still auto-joins.
+        if (
+          findBrandLockGroupConflict([
+            post,
+            ...group.links.map((l) => l.platformPost),
+          ])
+        ) {
+          continue;
+        }
 
         let bestScore = 0;
         let excluded = false;
