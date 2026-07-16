@@ -100,10 +100,11 @@ describe("lib/community/auth — requireCommunityLeader", () => {
       communityName: "Creator Catalyst",
       teamRole: "OWNER",
     });
-    // Org sub-type re-verified from the DB against the resolved org id.
+    // Org sub-type re-verified from the DB against the resolved org id. Also
+    // selects the Opportunities master toggle (Lane A extension).
     expect(mocks.prisma.user.findUnique).toHaveBeenCalledWith({
       where: { id: "comm-1" },
-      select: { orgType: true, brandName: true },
+      select: { orgType: true, brandName: true, opportunitiesEnabled: true },
     });
   });
 
