@@ -12,21 +12,30 @@
  * proceeds — the loser 409s immediately without touching S3. s3Path is left
  * null until the upload lands.
  *
- * Authoritative snapshot: the :37 pre-read is taken BEFORE the CAS, so under
- * READ COMMITTED a concurrent PATCH (which edits a still-DRAFT row's fields /
- * line items) can commit between that read and the CAS. We therefore RE-READ
- * the row after winning the DRAFT->ISSUED CAS and render the PDF from that
- * post-CAS snapshot — the frozen S3 copy must match the immutable DB invoice
- * exactly, never a stale pre-CAS snapshot.
+ * Atomic CAS + authoritative re-read: an initial pre-read (for the 404 /
+ * already-issued 409 guards) is taken BEFORE the CAS, so under READ COMMITTED a
+ * concurrent PATCH (which edits a still-DRAFT row's fields / line items) can
+ * commit between that read and the CAS. We therefore RE-READ the row after
+ * winning the DRAFT->ISSUED CAS and render the PDF from that post-CAS snapshot —
+ * the frozen S3 copy must match the immutable DB invoice exactly, never a stale
+ * pre-CAS snapshot. The CAS and that re-read run inside ONE short transaction:
+ * if the re-read is missing or the DB rejects it, throwing inside the tx rolls
+ * the CAS back so the row stays DRAFT — we never leave a permanently-ISSUED,
+ * s3Path-null orphan that later issue attempts 409 while pdf() silently
+ * re-renders the supposedly frozen document. Render + upload stay OUTSIDE the
+ * transaction (they take seconds; holding a DB tx open across them would be a
+ * mistake) and remain covered by the compensating ISSUED->DRAFT revert below.
  *
  * We are NOT the sole owner of the row during the seconds-long render/upload
  * window: a concurrent void() (ISSUED->VOID) or mark-paid() (ISSUED->PAID) can
  * legitimately transition it. So both post-render writes are CAS'd on status:
- *  - REVERT on render/upload failure is scoped to status:"ISSUED" only — a
- *    plain unconditional revert would resurrect a VOIDED/PAID invoice into an
- *    editable DRAFT. The revert can itself reject (DB blip); if it does we log
- *    it but ALWAYS rethrow the ORIGINAL render/upload error, never the revert
- *    error, so the caller sees the root cause regardless.
+ *  - REVERT on render/upload failure is scoped (per attempt) to status:"ISSUED"
+ *    only — a plain unconditional revert would resurrect a VOIDED/PAID invoice
+ *    into an editable DRAFT. Each revert attempt is CAS'd and RETRIED (bounded)
+ *    on a transient DB blip; a resolved updateMany (even count 0 — a concurrent
+ *    void/mark-paid legitimately won) is terminal. On exhausted retries we emit
+ *    one structured error log and ALWAYS rethrow the ORIGINAL render/upload
+ *    error, never the revert error, so the caller sees the root cause.
  *  - The post-upload s3Path write is CAS'd to status IN ("ISSUED","PAID"): a
  *    mark-paid() may have advanced the row ISSUED->PAID during the upload
  *    window, and a PAID invoice is still an immutable money document that MUST
@@ -42,6 +51,51 @@ import { renderInvoicePdf } from "@/lib/invoice/invoice-pdf";
 import { invoiceToRenderData, serializeInvoice } from "@/lib/invoice/invoice-serialize";
 
 type Params = { params: Promise<{ id: string }> };
+
+// ── Compensating-revert policy (see the render/upload catch below) ──────────
+const REVERT_MAX_ATTEMPTS = 3;
+const REVERT_BACKOFF_BASE_MS = 50;
+
+function delay(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+/**
+ * Compensating revert of a won ISSUED CAS after render/upload fails. Each
+ * attempt is itself CAS'd to status:"ISSUED", so a concurrent void()/mark-paid()
+ * that legitimately advanced the row is never resurrected into an editable
+ * DRAFT — a resolved updateMany (even count 0) is terminal success: there is
+ * nothing of ours to revert. Only a REJECTED revert (transient DB blip) is
+ * retried, up to REVERT_MAX_ATTEMPTS with a brief linear backoff. On exhaustion
+ * we emit ONE structured console.error (invoice id + the original render/upload
+ * error + the final revert error) so an operator can reconcile the stuck
+ * ISSUED/s3Path-null row by hand — there is deliberately no alerting or
+ * reconciliation infra here. This helper NEVER throws: the caller always
+ * rethrows the ORIGINAL render/upload error.
+ */
+async function revertIssuedToDraft(id: string, originalError: unknown): Promise<void> {
+  let lastRevertError: unknown;
+  for (let attempt = 1; attempt <= REVERT_MAX_ATTEMPTS; attempt++) {
+    try {
+      await prisma.invoice.updateMany({
+        where: { id, status: "ISSUED" },
+        data: { status: "DRAFT", issuedAt: null },
+      });
+      return;
+    } catch (revertError) {
+      lastRevertError = revertError;
+      if (attempt < REVERT_MAX_ATTEMPTS) {
+        await delay(REVERT_BACKOFF_BASE_MS * attempt);
+      }
+    }
+  }
+  console.error("[invoices/issue] compensating revert ISSUED->DRAFT exhausted retries", {
+    invoiceId: id,
+    attempts: REVERT_MAX_ATTEMPTS,
+    originalError,
+    finalRevertError: lastRevertError,
+  });
+}
 
 export async function POST(_req: NextRequest, { params }: Params) {
   const auth = await requireAdmin();
@@ -61,51 +115,61 @@ export async function POST(_req: NextRequest, { params }: Params) {
   }
 
   const issuedAt = new Date();
-  const won = await prisma.invoice.updateMany({
-    where: { id, status: "DRAFT" },
-    data: { status: "ISSUED", issuedAt },
-  });
-  if (won.count === 0) {
-    // Lost the race — another request already flipped this row between our
-    // read and the CAS. Don't render/upload; the winner already did.
-    return NextResponse.json({ error: "Invoice is already issued" }, { status: 409 });
-  }
 
-  // Re-read AFTER winning the CAS: the :37 pre-read can be stale if a
-  // concurrent PATCH committed new fields/line items on the still-DRAFT row
-  // before we flipped it. Render from this authoritative post-CAS snapshot so
-  // the frozen S3 PDF matches the immutable DB invoice exactly.
-  const fresh = await prisma.invoice.findUnique({
-    where: { id },
-    include: { lineItems: true },
-  });
-  if (!fresh) {
-    // Should be impossible immediately after winning the CAS, but stay defensive.
+  // Atomic CAS + authoritative re-read in ONE transaction. Winning the
+  // DRAFT->ISSUED CAS and reading back the row we just froze must commit (or
+  // roll back) together: if the re-read is missing or the DB rejects it,
+  // throwing inside the tx rolls the CAS back so the row stays DRAFT — we never
+  // leave a permanently-ISSUED, s3Path-null orphan behind. A count-0 CAS (lost
+  // race) returns the "lost" sentinel WITHOUT throwing: nothing flipped, so
+  // there is nothing to roll back. Render/upload stay OUTSIDE this tx.
+  const outcome = await prisma
+    .$transaction(async (tx) => {
+      const won = await tx.invoice.updateMany({
+        where: { id, status: "DRAFT" },
+        data: { status: "ISSUED", issuedAt },
+      });
+      if (won.count === 0) {
+        return { kind: "lost" as const };
+      }
+      const reread = await tx.invoice.findUnique({
+        where: { id },
+        include: { lineItems: true },
+      });
+      if (!reread) {
+        // Impossible right after winning the CAS, but if the authoritative
+        // re-read is empty we must NOT freeze a PDF from a phantom snapshot.
+        // Throw so the CAS rolls back and the row stays editable (DRAFT).
+        throw new Error("invoice re-read empty after winning issue CAS");
+      }
+      return { kind: "won" as const, invoice: reread };
+    })
+    .catch(() => ({ kind: "reread-failed" as const }));
+
+  if (outcome.kind === "reread-failed") {
+    // The re-read was missing or the DB rejected INSIDE the tx: the CAS rolled
+    // back, the row is still DRAFT, and no render/upload has run. Surface 500.
     return NextResponse.json({ error: "Invoice not found after issue" }, { status: 500 });
   }
+  if (outcome.kind === "lost") {
+    // Lost the DRAFT->ISSUED race — another request already flipped this row
+    // between our pre-read and the CAS. Don't render/upload; the winner did.
+    return NextResponse.json({ error: "Invoice is already issued" }, { status: 409 });
+  }
+  const fresh = outcome.invoice;
 
   const s3Path = `invoices/${invoice.id}.pdf`;
   try {
     const pdfBytes = await renderInvoicePdf(invoiceToRenderData(fresh));
     await uploadBuffer(s3Path, pdfBytes, "application/pdf");
   } catch (err) {
-    // Revert ISSUED->DRAFT, but ONLY if we still hold the ISSUED row. If a
-    // concurrent void()/mark-paid() transitioned it during render/upload,
-    // count === 0 and we must NOT resurrect it into an editable DRAFT — the
-    // other transition legitimately won. The revert itself can reject (DB
-    // blip); wrap it so we ALWAYS rethrow the ORIGINAL render/upload error,
-    // never the revert error — the caller must see the root cause regardless.
-    try {
-      await prisma.invoice.updateMany({
-        where: { id, status: "ISSUED" },
-        data: { status: "DRAFT", issuedAt: null },
-      });
-    } catch (revertErr) {
-      console.error(
-        "[invoices/issue] revert ISSUED->DRAFT failed after render/upload error:",
-        revertErr,
-      );
-    }
+    // Compensating revert ISSUED->DRAFT, scoped (per attempt) to status:"ISSUED"
+    // and retried on a transient DB blip. If a concurrent void()/mark-paid()
+    // transitioned the row during render/upload, the CAS matches 0 rows and we
+    // must NOT resurrect it into an editable DRAFT — that transition legitimately
+    // won. The revert helper never throws; we ALWAYS rethrow the ORIGINAL
+    // render/upload error so the caller sees the root cause regardless.
+    await revertIssuedToDraft(id, err);
     throw err;
   }
 

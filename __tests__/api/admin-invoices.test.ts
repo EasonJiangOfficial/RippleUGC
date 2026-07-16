@@ -245,8 +245,27 @@ vi.mock("@/lib/prisma", () => {
       }),
     },
     $transaction: vi.fn(async (callback: (tx: unknown) => Promise<unknown>) => {
-      // The mock's tx === prisma itself (no real isolation needed for tests).
-      return callback(prismaMock);
+      // The mock's tx === prisma itself. Model just enough of real Postgres
+      // interactive-tx atomicity for the routes under test: snapshot every row
+      // that EXISTS at tx start, and if the callback throws, revert those rows
+      // to their snapshot value (undoing modifications + un-deleting). The
+      // issue() CAS-then-throw-on-empty-reread rollback path depends on this.
+      //
+      // Rows INSERTED during the callback are deliberately LEFT intact on
+      // rollback: in these tests a new row appearing mid-tx models a
+      // concurrently-committed writer on a different connection (e.g. the P2002
+      // numbering race plants the "winner" row as a create() side effect), and
+      // real Postgres would NOT roll back another connection's committed write.
+      // store.seq is likewise not rolled back (Postgres sequences don't).
+      const snapshotInvoices = new Map(store.invoices);
+      const snapshotLineItems = new Map(store.lineItems);
+      try {
+        return await callback(prismaMock);
+      } catch (err) {
+        for (const [k, v] of snapshotInvoices) store.invoices.set(k, v);
+        for (const [k, v] of snapshotLineItems) store.lineItems.set(k, v);
+        throw err;
+      }
     }),
   };
   return { prisma: prismaMock };
@@ -1140,14 +1159,21 @@ describe("issue() render/upload revert CAS", () => {
 //        PAID (immutable money) invoice was left re-rendering on demand.
 
 describe("issue() round-3 billing hardening", () => {
-  it("T-A [O3-1]: render/upload fails AND the revert also rejects -> ORIGINAL error surfaces, not the revert error", async () => {
+  it("T-A [O3-1]: render/upload fails AND every bounded revert retry rejects -> ORIGINAL error surfaces (not the revert error), exhaustion logged once", async () => {
     const invoice = await createDraft();
     const errA = new Error("upload failed (ORIGINAL root cause)");
     const errB = new Error("revert DB blip (must NOT surface)");
     // Render runs for real; the UPLOAD rejects with the original error.
     storageMock.uploadBuffer.mockRejectedValueOnce(errA);
-    // CAS DRAFT->ISSUED wins (count 1); the revert updateMany then rejects.
-    mp.invoice.updateMany.mockResolvedValueOnce({ count: 1 }).mockRejectedValueOnce(errB);
+    // CAS DRAFT->ISSUED wins (count 1); every bounded revert retry then rejects,
+    // so the compensating revert exhausts its attempts and logs once (round-4
+    // R4-2 semantics: a single revert failure now self-heals via retry, so we
+    // exhaust ALL attempts to prove the failure is still recorded, not swallowed).
+    mp.invoice.updateMany
+      .mockResolvedValueOnce({ count: 1 })
+      .mockRejectedValueOnce(errB)
+      .mockRejectedValueOnce(errB)
+      .mockRejectedValueOnce(errB);
     const errSpy = vi.spyOn(console, "error").mockImplementation(() => {});
 
     let caught: unknown;
@@ -1159,8 +1185,9 @@ describe("issue() round-3 billing hardening", () => {
       caught = e;
     }
     // Capture the log state BEFORE restoring — mockRestore() clears call history.
-    const revertLoggedWithErrB = errSpy.mock.calls.some(
-      (args) => typeof args[0] === "string" && args[0].includes("revert") && args[1] === errB,
+    const exhaustionLog = errSpy.mock.calls.find(
+      (args) =>
+        typeof args[0] === "string" && args[0].includes("revert") && args[0].includes("exhausted"),
     );
     errSpy.mockRestore();
 
@@ -1168,8 +1195,18 @@ describe("issue() round-3 billing hardening", () => {
     // never the revert error.
     expect(caught).toBe(errA);
     expect(caught).not.toBe(errB);
-    // The revert failure was recorded (not silently swallowed).
-    expect(revertLoggedWithErrB).toBe(true);
+    // The revert failure was recorded (not silently swallowed): ONE structured
+    // exhaustion log carrying the invoice id + both the original and the final
+    // revert error, so an operator can reconcile the stuck row by hand.
+    expect(exhaustionLog).toBeDefined();
+    const payload = exhaustionLog![1] as {
+      invoiceId: string;
+      originalError: unknown;
+      finalRevertError: unknown;
+    };
+    expect(payload.invoiceId).toBe(invoice.id);
+    expect(payload.originalError).toBe(errA);
+    expect(payload.finalRevertError).toBe(errB);
   }, 20_000);
 
   it("T-B [O3-2]: a PATCH commits between the pre-read and the CAS -> the PDF is rendered from the POST-CAS snapshot, not the stale one", async () => {
@@ -1286,6 +1323,180 @@ describe("issue() round-3 billing hardening", () => {
     const stored = store.invoices.get(invoice.id);
     expect(stored?.status).toBe("ISSUED");
     expect(stored?.s3Path).toBe(`invoices/${invoice.id}.pdf`);
+  }, 20_000);
+});
+
+// ─── ROUND 4 (billing seam): atomic CAS+re-read tx + bounded revert retries ──
+//
+// Codex re-gate 2 confirmed round-3's three races CLOSED but rated HIGH a
+// failure-atomicity defect: the DRAFT->ISSUED CAS committed BEFORE an
+// authoritative re-read that sat OUTSIDE any transaction, so a missing/rejected
+// re-read left the row permanently ISSUED with s3Path null and NO revert —
+// later issue attempts then 409 while pdf() silently re-rendered the "frozen"
+// document.
+//  R4-1  CAS + re-read now run in ONE tx; a missing/rejected re-read throws
+//        inside the tx so the CAS rolls back and the row stays DRAFT.
+//  R4-2  the compensating revert is bounded-retried (each still CAS'd to
+//        status:"ISSUED"); on exhaustion ONE structured console.error is
+//        emitted and the ORIGINAL render/upload error is rethrown.
+
+describe("issue() round-4: atomic CAS+re-read rollback (R4-1)", () => {
+  it("R4-1 (1): re-read returns null INSIDE the tx -> CAS rolls back, row stays DRAFT, no upload, 500", async () => {
+    const invoice = await createDraft();
+    storageMock.uploadBuffer.mockClear();
+    // findUnique #1 = pre-read (real DRAFT, passes assertIssuable);
+    // findUnique #2 = the in-tx authoritative re-read -> null.
+    mp.invoice.findUnique
+      .mockImplementationOnce(async ({ where }: { where: { id: string } }) => {
+        const row = store.invoices.get(where.id);
+        return row ? withLineItems(row) : null;
+      })
+      .mockImplementationOnce(async () => null);
+
+    const res = await issuePOST(jsonReq(`/api/admin/invoices/${invoice.id}/issue`, "POST"), {
+      params: Promise.resolve({ id: invoice.id }),
+    });
+
+    expect(res.status).toBe(500);
+    // The winning DRAFT->ISSUED CAS was rolled back WITH the tx: DRAFT again.
+    const stored = store.invoices.get(invoice.id);
+    expect(stored?.status).toBe("DRAFT");
+    expect(stored?.issuedAt).toBeNull();
+    expect(stored?.s3Path).toBeNull();
+    // Never reached render/upload — no phantom-snapshot PDF was frozen.
+    expect(storageMock.uploadBuffer).not.toHaveBeenCalled();
+  }, 20_000);
+
+  it("R4-1 (2): re-read REJECTS (transient DB error) INSIDE the tx -> same rollback, row stays DRAFT, no upload, 500", async () => {
+    const invoice = await createDraft();
+    storageMock.uploadBuffer.mockClear();
+    const dbErr = new Error("transient DB read failure");
+    mp.invoice.findUnique
+      .mockImplementationOnce(async ({ where }: { where: { id: string } }) => {
+        const row = store.invoices.get(where.id);
+        return row ? withLineItems(row) : null;
+      })
+      .mockImplementationOnce(async () => {
+        throw dbErr;
+      });
+
+    const res = await issuePOST(jsonReq(`/api/admin/invoices/${invoice.id}/issue`, "POST"), {
+      params: Promise.resolve({ id: invoice.id }),
+    });
+
+    expect(res.status).toBe(500);
+    const stored = store.invoices.get(invoice.id);
+    expect(stored?.status).toBe("DRAFT");
+    expect(stored?.issuedAt).toBeNull();
+    expect(stored?.s3Path).toBeNull();
+    expect(storageMock.uploadBuffer).not.toHaveBeenCalled();
+  }, 20_000);
+});
+
+describe("issue() round-4: bounded compensating-revert retries (R4-2)", () => {
+  it("R4-2 (3): revert succeeds on retry 2 -> row back to DRAFT, ORIGINAL error surfaced", async () => {
+    const invoice = await createDraft();
+    const errOrig = new Error("S3 down (original root cause)");
+    const revertBlip = new Error("revert DB blip #1 (transient)");
+    // Stub the render so the test exercises the revert loop, not resvg/pdf-lib.
+    const renderSpy = vi
+      .spyOn(invoicePdfModule, "renderInvoicePdf")
+      .mockResolvedValue(Buffer.from("%PDF-1.4 stub"));
+    storageMock.uploadBuffer.mockRejectedValueOnce(errOrig);
+    // updateMany: #1 CAS (REAL -> row genuinely flips DRAFT->ISSUED), #2 revert
+    // attempt 1 (reject), #3 revert attempt 2 (REAL -> genuinely reverts to
+    // DRAFT). Delegating to the real impl is what makes the store assertions
+    // below meaningful (the row truly became ISSUED and was truly reverted).
+    const baseUpdateMany = mp.invoice.updateMany.getMockImplementation() as (
+      ...args: unknown[]
+    ) => Promise<{ count: number }>;
+    mp.invoice.updateMany
+      .mockImplementationOnce((...args) => baseUpdateMany(...args))
+      .mockImplementationOnce(async () => {
+        throw revertBlip;
+      })
+      .mockImplementationOnce((...args) => baseUpdateMany!(...args));
+
+    let caught: unknown;
+    try {
+      await issuePOST(jsonReq(`/api/admin/invoices/${invoice.id}/issue`, "POST"), {
+        params: Promise.resolve({ id: invoice.id }),
+      });
+    } catch (e) {
+      caught = e;
+    }
+    renderSpy.mockRestore();
+
+    expect(caught).toBe(errOrig); // ORIGINAL error, never the revert blip
+    expect(caught).not.toBe(revertBlip);
+    const stored = store.invoices.get(invoice.id);
+    expect(stored?.status).toBe("DRAFT"); // retry 2 genuinely reverted it
+    expect(stored?.issuedAt).toBeNull();
+    expect(stored?.s3Path).toBeNull();
+    expect(storageMock.uploadBuffer).toHaveBeenCalledTimes(1);
+  }, 20_000);
+
+  it("R4-2 (4): revert exhausts ALL retries -> ORIGINAL error still surfaced, ONE structured exhaustion log", async () => {
+    const invoice = await createDraft();
+    const errOrig = new Error("S3 down (original root cause)");
+    const r1 = new Error("revert blip 1");
+    const r2 = new Error("revert blip 2");
+    const r3 = new Error("revert blip 3 (final)");
+    const renderSpy = vi
+      .spyOn(invoicePdfModule, "renderInvoicePdf")
+      .mockResolvedValue(Buffer.from("%PDF-1.4 stub"));
+    storageMock.uploadBuffer.mockRejectedValueOnce(errOrig);
+    // #1 CAS (REAL -> ISSUED); #2..#4 every revert attempt rejects.
+    const baseUpdateMany = mp.invoice.updateMany.getMockImplementation() as (
+      ...args: unknown[]
+    ) => Promise<{ count: number }>;
+    mp.invoice.updateMany
+      .mockImplementationOnce((...args) => baseUpdateMany(...args))
+      .mockImplementationOnce(async () => {
+        throw r1;
+      })
+      .mockImplementationOnce(async () => {
+        throw r2;
+      })
+      .mockImplementationOnce(async () => {
+        throw r3;
+      });
+    const errSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+
+    let caught: unknown;
+    try {
+      await issuePOST(jsonReq(`/api/admin/invoices/${invoice.id}/issue`, "POST"), {
+        params: Promise.resolve({ id: invoice.id }),
+      });
+    } catch (e) {
+      caught = e;
+    }
+    const exhaustionLog = errSpy.mock.calls.find(
+      (args) =>
+        typeof args[0] === "string" && args[0].includes("revert") && args[0].includes("exhausted"),
+    );
+    const logCount = errSpy.mock.calls.length;
+    errSpy.mockRestore();
+    renderSpy.mockRestore();
+
+    expect(caught).toBe(errOrig); // ORIGINAL error still surfaced after exhaustion
+    // Exactly ONE structured exhaustion log carrying id + both errors.
+    expect(logCount).toBe(1);
+    expect(exhaustionLog).toBeDefined();
+    const payload = exhaustionLog![1] as {
+      invoiceId: string;
+      originalError: unknown;
+      finalRevertError: unknown;
+    };
+    expect(payload.invoiceId).toBe(invoice.id);
+    expect(payload.originalError).toBe(errOrig);
+    expect(payload.finalRevertError).toBe(r3); // the LAST revert error
+    // The revert never succeeded -> the row is stuck ISSUED; an operator must
+    // reconcile it (there is deliberately no auto-reconciliation infra).
+    const stored = store.invoices.get(invoice.id);
+    expect(stored?.status).toBe("ISSUED");
+    expect(stored?.issuedAt).not.toBeNull();
+    expect(storageMock.uploadBuffer).toHaveBeenCalledTimes(1);
   }, 20_000);
 });
 
