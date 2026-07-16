@@ -30,6 +30,7 @@ export const ADMIN_TABS = [
   "feedback",
   "costs",
   "brand-billing",
+  "invoices",
   "inspiration-content",
   "portfolio-builder",
   "system-health",
