@@ -16,6 +16,14 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 
 const mockPrisma = vi.hoisted(() => {
   const mp: any = {
+    // The routing resolver reads the brand's chosen rail; default STRIPE_CONNECT so
+    // (with the Connect toggle OFF below) these exercise the LEGACY path as before.
+    user: {
+      findUnique: vi.fn(async () => ({ brandPayoutMethod: "STRIPE_CONNECT" })),
+    },
+    paymentIntegration: {
+      findFirst: vi.fn(async () => null),
+    },
     payCycle: {
       findUnique: vi.fn(),
       update: vi.fn(),
@@ -58,6 +66,7 @@ vi.mock("@/lib/prisma", () => ({ prisma: mockPrisma }));
 // toggle OFF so closePayCycle doesn't pre-stamp or run Connect prep.
 vi.mock("@/lib/site-settings", () => ({
   getStripeConnectEnabled: vi.fn(async () => false),
+  getWisePayoutsEnabled: vi.fn(async () => true),
   getSiteSettings: vi.fn(),
   invalidateSettingsCache: vi.fn(),
 }));

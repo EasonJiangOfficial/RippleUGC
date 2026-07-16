@@ -86,6 +86,7 @@ import {
   payoutFeeCents,
   crossBorderFeeCents,
   fxEstimateCents,
+  previewCycleFundingBreakdown,
 } from "@/lib/stripe/connect-payouts-worker";
 
 const dec = (value: string) => new Prisma.Decimal(value);
@@ -2750,5 +2751,59 @@ describe("brand-borne fee helpers (pure)", () => {
     expect(fxEstimateCents(50, "CA")).toBe(1);
     expect(fxEstimateCents(49, "CA")).toBe(0);
     expect(fxEstimateCents(20_000, "CA")).toBe(200);
+  });
+});
+
+// ── C2: era-aware close-confirm funding preview ─────────────────────────────
+// previewCycleFundingBreakdown must derive `applyFees` from an EXISTING funding
+// row's achFeeCents-null era discriminator, not hard-code NEW — so a re-close
+// preview never shows phantom NEW-era fees an OLD-era re-close won't charge.
+describe("previewCycleFundingBreakdown — C2 era awareness", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockGetStripeConnectEnabled.mockResolvedValue(true);
+    mockPrisma.$transaction.mockImplementation(
+      async (fn: (tx: typeof mockPrisma) => unknown) => fn(mockPrisma),
+    );
+    // One fundable US creator, $100 gross, READY account, not already paid.
+    mockPrisma.payCycle.findUnique.mockResolvedValue({
+      id: "cycle-1",
+      brandId: "brand-1",
+      entries: [{ creatorId: "creator-1", totalPay: dec("100.00") }],
+    });
+    mockPrisma.connectedPayoutAccount.findMany.mockResolvedValue([
+      { userId: "creator-1", country: "US" },
+    ]);
+    mockPrisma.payment.findMany.mockResolvedValue([]);
+  });
+
+  it("first close (no existing funding) → NEW era: returns a fee-inclusive breakdown", async () => {
+    mockPrisma.payCycleFunding.findUnique.mockResolvedValue(null);
+
+    const preview = await previewCycleFundingBreakdown("cycle-1");
+
+    expect(preview).not.toBeNull();
+    expect(preview?.breakdown.creatorAmountCents).toBe(10_000);
+    // NEW-era total is fee-inclusive (> Σ gross).
+    expect(preview?.totalDebitCents).toBeGreaterThan(10_000);
+  });
+
+  it("re-close of an OLD-era funding (achFeeCents null) → OLD era: no phantom fees (null)", async () => {
+    mockPrisma.payCycleFunding.findUnique.mockResolvedValue({ achFeeCents: null });
+
+    const preview = await previewCycleFundingBreakdown("cycle-1");
+
+    // OLD era carries no fee breakdown → the preview returns null (modal shows none),
+    // NEVER a fabricated NEW-era fee total the re-close would not actually debit.
+    expect(preview).toBeNull();
+  });
+
+  it("re-close of a NEW-era funding (achFeeCents set) → NEW era: fee-inclusive breakdown", async () => {
+    mockPrisma.payCycleFunding.findUnique.mockResolvedValue({ achFeeCents: 80 });
+
+    const preview = await previewCycleFundingBreakdown("cycle-1");
+
+    expect(preview).not.toBeNull();
+    expect(preview?.totalDebitCents).toBeGreaterThan(10_000);
   });
 });

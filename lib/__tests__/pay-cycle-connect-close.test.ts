@@ -4,8 +4,10 @@ import { Prisma } from "@prisma/client";
 const mockGetStripeConnectEnabled = vi.hoisted(() =>
   vi.fn(async () => true),
 );
+const mockGetWisePayoutsEnabled = vi.hoisted(() => vi.fn(async () => true));
 vi.mock("@/lib/site-settings", () => ({
   getStripeConnectEnabled: mockGetStripeConnectEnabled,
+  getWisePayoutsEnabled: mockGetWisePayoutsEnabled,
   getSiteSettings: vi.fn(),
   invalidateSettingsCache: vi.fn(),
 }));
@@ -14,6 +16,13 @@ const mockPrisma = vi.hoisted(() => ({
   $transaction: vi.fn(),
   // closePayCycle takes the best-effort boundary lock via tx.$executeRaw first.
   $executeRaw: vi.fn(async () => 0),
+  // The routing resolver reads the brand's chosen rail FRESH (brandPayoutMethod).
+  user: {
+    findUnique: vi.fn(),
+  },
+  paymentIntegration: {
+    findFirst: vi.fn(),
+  },
   payCycle: {
     findUnique: vi.fn(),
     update: vi.fn(),
@@ -105,6 +114,13 @@ describe("closePayCycle — Stripe Connect Phase 3 hook", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mockGetStripeConnectEnabled.mockResolvedValue(true);
+    mockGetWisePayoutsEnabled.mockResolvedValue(true);
+    // Brand chose the default STRIPE_CONNECT rail — routing evaluates the Connect
+    // predicate exactly as before (byte-identical regression bar).
+    mockPrisma.user.findUnique.mockResolvedValue({
+      brandPayoutMethod: "STRIPE_CONNECT",
+    });
+    mockPrisma.paymentIntegration.findFirst.mockResolvedValue(null);
     // F1: brand has a usable ACTIVE funding source, so the cycle routes to Connect.
     mockPrisma.brandFundingSource.findUnique.mockResolvedValue({
       status: "ACTIVE",
@@ -245,6 +261,13 @@ describe("closePayCycle — #3 close-window double-pay guard", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mockGetStripeConnectEnabled.mockResolvedValue(true);
+    mockGetWisePayoutsEnabled.mockResolvedValue(true);
+    // Brand chose the default STRIPE_CONNECT rail — routing evaluates the Connect
+    // predicate exactly as before (byte-identical regression bar).
+    mockPrisma.user.findUnique.mockResolvedValue({
+      brandPayoutMethod: "STRIPE_CONNECT",
+    });
+    mockPrisma.paymentIntegration.findFirst.mockResolvedValue(null);
     // F1: brand has a usable ACTIVE funding source, so the cycle routes to Connect.
     mockPrisma.brandFundingSource.findUnique.mockResolvedValue({
       status: "ACTIVE",

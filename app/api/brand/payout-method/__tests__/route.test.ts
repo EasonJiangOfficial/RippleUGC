@@ -1,0 +1,190 @@
+/**
+ * Tests for PATCH + GET /api/brand/payout-method.
+ *
+ * Money-config seam: auth (creator 401/403, admin act-as guard), community block,
+ * zod enum validation, the server-side WISE prerequisite, session-scoped write, and
+ * the exact persisted enum.
+ */
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { NextRequest, NextResponse } from "next/server";
+
+const mockRequireBrandSession = vi.fn();
+const mockGuardImpersonation = vi.fn();
+const mockBlockIfCommunityOrg = vi.fn();
+const mockUserUpdate = vi.fn();
+const mockUserFindUnique = vi.fn();
+const mockPaymentIntegrationFindFirst = vi.fn();
+const mockUsableFunding = vi.fn();
+
+vi.mock("@/lib/brand-auth", () => ({
+  requireBrandSession: () => mockRequireBrandSession(),
+}));
+vi.mock("@/lib/admin/impersonation", () => ({
+  guardAdminImpersonation: () => mockGuardImpersonation(),
+}));
+vi.mock("@/lib/community", () => ({
+  blockIfCommunityOrg: (...a: unknown[]) => mockBlockIfCommunityOrg(...a),
+}));
+vi.mock("@/lib/stripe/connect-funding", () => ({
+  brandHasUsableConnectFundingSource: (...a: unknown[]) => mockUsableFunding(...a),
+}));
+vi.mock("@/lib/prisma", () => ({
+  prisma: {
+    user: {
+      update: (...a: unknown[]) => mockUserUpdate(...a),
+      findUnique: (...a: unknown[]) => mockUserFindUnique(...a),
+    },
+    paymentIntegration: {
+      findFirst: (...a: unknown[]) => mockPaymentIntegrationFindFirst(...a),
+    },
+  },
+}));
+
+import { PATCH, GET } from "../route";
+
+function patchReq(body: unknown): NextRequest {
+  return new NextRequest("https://app.example.com/api/brand/payout-method", {
+    method: "PATCH",
+    body: JSON.stringify(body),
+    headers: { "Content-Type": "application/json" },
+  });
+}
+
+describe("PATCH /api/brand/payout-method", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockRequireBrandSession.mockResolvedValue({ brandId: "brand-1", error: null });
+    mockGuardImpersonation.mockResolvedValue(null);
+    mockBlockIfCommunityOrg.mockResolvedValue(null);
+    mockPaymentIntegrationFindFirst.mockResolvedValue({ id: "int-1" });
+    mockUserUpdate.mockResolvedValue({});
+  });
+
+  it("creator/no-brand session → 401, no write", async () => {
+    mockRequireBrandSession.mockResolvedValue({
+      brandId: null,
+      error: NextResponse.json({ error: "Unauthorized" }, { status: 401 }),
+    });
+
+    const res = await PATCH(patchReq({ method: "WISE" }));
+    expect(res.status).toBe(401);
+    expect(mockUserUpdate).not.toHaveBeenCalled();
+  });
+
+  it("admin act-as → blocked by the impersonation guard, no write", async () => {
+    mockGuardImpersonation.mockResolvedValue(
+      NextResponse.json({ error: "forbidden" }, { status: 403 }),
+    );
+
+    const res = await PATCH(patchReq({ method: "WISE" }));
+    expect(res.status).toBe(403);
+    expect(mockUserUpdate).not.toHaveBeenCalled();
+  });
+
+  it("community org → blocked, no write", async () => {
+    mockBlockIfCommunityOrg.mockResolvedValue(
+      NextResponse.json({ error: "community" }, { status: 403 }),
+    );
+
+    const res = await PATCH(patchReq({ method: "STRIPE_CONNECT" }));
+    expect(res.status).toBe(403);
+    expect(mockUserUpdate).not.toHaveBeenCalled();
+  });
+
+  it("invalid enum → 400, no write", async () => {
+    const res = await PATCH(patchReq({ method: "VENMO" }));
+    expect(res.status).toBe(400);
+    expect(mockUserUpdate).not.toHaveBeenCalled();
+  });
+
+  it("malformed JSON body → 400, no write", async () => {
+    const bad = new NextRequest("https://app.example.com/api/brand/payout-method", {
+      method: "PATCH",
+      body: "{not json",
+      headers: { "Content-Type": "application/json" },
+    });
+    const res = await PATCH(bad);
+    expect(res.status).toBe(400);
+    expect(mockUserUpdate).not.toHaveBeenCalled();
+  });
+
+  it("WISE without a CONNECTED integration → 400, no write", async () => {
+    mockPaymentIntegrationFindFirst.mockResolvedValue(null);
+
+    const res = await PATCH(patchReq({ method: "WISE" }));
+    expect(res.status).toBe(400);
+    expect(mockUserUpdate).not.toHaveBeenCalled();
+    // Prerequisite re-checked with status=CONNECTED filter.
+    expect(mockPaymentIntegrationFindFirst).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({
+          brandId: "brand-1",
+          provider: "WISE",
+          status: "CONNECTED",
+        }),
+      }),
+    );
+  });
+
+  it("WISE with a CONNECTED integration → writes exactly WISE, scoped to the session brand", async () => {
+    const res = await PATCH(patchReq({ method: "WISE" }));
+    expect(res.status).toBe(200);
+    expect(mockUserUpdate).toHaveBeenCalledWith({
+      where: { id: "brand-1" }, // session-scoped — brand A can never target brand B
+      data: { brandPayoutMethod: "WISE" },
+    });
+  });
+
+  it("STRIPE_CONNECT → writes without any Wise prerequisite check", async () => {
+    const res = await PATCH(patchReq({ method: "STRIPE_CONNECT" }));
+    expect(res.status).toBe(200);
+    expect(mockPaymentIntegrationFindFirst).not.toHaveBeenCalled();
+    expect(mockUserUpdate).toHaveBeenCalledWith({
+      where: { id: "brand-1" },
+      data: { brandPayoutMethod: "STRIPE_CONNECT" },
+    });
+  });
+});
+
+describe("GET /api/brand/payout-method", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockRequireBrandSession.mockResolvedValue({ brandId: "brand-1", error: null });
+  });
+
+  it("creator/no-brand session → 401", async () => {
+    mockRequireBrandSession.mockResolvedValue({
+      brandId: null,
+      error: NextResponse.json({ error: "Unauthorized" }, { status: 401 }),
+    });
+    const res = await GET();
+    expect(res.status).toBe(401);
+  });
+
+  it("returns method + prerequisite flags", async () => {
+    mockUserFindUnique.mockResolvedValue({ brandPayoutMethod: "WISE" });
+    mockPaymentIntegrationFindFirst.mockResolvedValue({ id: "int-1" });
+    mockUsableFunding.mockResolvedValue(false);
+
+    const res = await GET();
+    const json = await res.json();
+    expect(res.status).toBe(200);
+    expect(json).toEqual({
+      method: "WISE",
+      hasConnectedWise: true,
+      hasActiveConnectFunding: false,
+    });
+  });
+
+  it("defaults to STRIPE_CONNECT when the column is unset (back-compat)", async () => {
+    mockUserFindUnique.mockResolvedValue({});
+    mockPaymentIntegrationFindFirst.mockResolvedValue(null);
+    mockUsableFunding.mockResolvedValue(true);
+
+    const res = await GET();
+    const json = await res.json();
+    expect(json.method).toBe("STRIPE_CONNECT");
+    expect(json.hasConnectedWise).toBe(false);
+    expect(json.hasActiveConnectFunding).toBe(true);
+  });
+});

@@ -12,6 +12,7 @@ import { NextResponse } from "next/server";
 const mockRequireBrandSession = vi.fn();
 const mockGuardImpersonation = vi.fn();
 const mockPayCycleFindUnique = vi.fn();
+const mockUserFindUnique = vi.fn();
 const mockPreview = vi.fn();
 
 vi.mock("@/lib/brand-auth", () => ({
@@ -24,6 +25,9 @@ vi.mock("@/lib/prisma", () => ({
   prisma: {
     payCycle: {
       findUnique: (...args: unknown[]) => mockPayCycleFindUnique(...args),
+    },
+    user: {
+      findUnique: (...args: unknown[]) => mockUserFindUnique(...args),
     },
   },
 }));
@@ -65,6 +69,7 @@ describe("GET /api/brand/pay-cycles/[id]/funding-preview", () => {
     });
     mockGuardImpersonation.mockResolvedValue(null);
     mockPayCycleFindUnique.mockResolvedValue({ brandId: "brand-1" });
+    mockUserFindUnique.mockResolvedValue({ brandPayoutMethod: "STRIPE_CONNECT" });
     mockPreview.mockResolvedValue(PREVIEW);
   });
 
@@ -105,5 +110,32 @@ describe("GET /api/brand/pay-cycles/[id]/funding-preview", () => {
     const res = await GET(req(), params());
 
     expect(res.status).toBe(404);
+  });
+
+  it("WISE-routed brand → Wise-branch payload with NO Stripe fee breakdown (never runs the Connect preview)", async () => {
+    mockUserFindUnique.mockResolvedValue({ brandPayoutMethod: "WISE" });
+
+    const res = await GET(req(), params());
+    const json = await res.json();
+
+    expect(res.status).toBe(200);
+    expect(json).toEqual({ method: "WISE" });
+    expect(json.breakdown).toBeUndefined();
+    // The Connect preview is short-circuited for a Wise brand.
+    expect(mockPreview).not.toHaveBeenCalled();
+  });
+
+  it("C4: cycle deleted mid-request (preview throws 'Pay cycle not found') → 404, not 500", async () => {
+    mockPreview.mockRejectedValue(new Error("Pay cycle not found"));
+
+    const res = await GET(req(), params());
+
+    expect(res.status).toBe(404);
+  });
+
+  it("C4: an UNEXPECTED preview error still propagates (not swallowed as 404)", async () => {
+    mockPreview.mockRejectedValue(new Error("db connection lost"));
+
+    await expect(GET(req(), params())).rejects.toThrow("db connection lost");
   });
 });

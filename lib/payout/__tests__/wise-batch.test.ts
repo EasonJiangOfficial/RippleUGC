@@ -1,0 +1,378 @@
+/**
+ * Wise batch payout orchestration — seam-level tests against a DB-shaped prisma
+ * mock, with the Wise HTTP client (sendWisePayout / balance / transfer status)
+ * mocked. Negative-heavy: pre-flight short-circuit, skip vs fail, per-creator
+ * isolation, idempotent re-run, the providerPayoutId persist, and the strand/track
+ * observers.
+ */
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { Prisma } from "@prisma/client";
+
+// Avoid loading @/lib/queue (real BullMQ/Redis) — batch only needs the sentinel const.
+vi.mock("@/lib/payout/wise-batch-queue", () => ({
+  WISE_PAYMENT_PROVIDER: "WISE",
+  enqueueWiseBatchPayout: vi.fn(),
+}));
+
+const mockSendWisePayout = vi.hoisted(() => vi.fn());
+const mockGetBalance = vi.hoisted(() => vi.fn());
+const mockGetTransferStatus = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/payout/wise-payouts", () => ({
+  sendWisePayout: (...a: unknown[]) => mockSendWisePayout(...a),
+  getWiseAvailableBalance: (...a: unknown[]) => mockGetBalance(...a),
+  getWiseTransferStatus: (...a: unknown[]) => mockGetTransferStatus(...a),
+}));
+
+// Real state mapper (pure) — but avoid loading the webhook's prisma graph.
+vi.mock("@/lib/payout/wise-webhook", () => ({
+  mapWiseStateToPaymentStatus: (state: string) =>
+    state === "outgoing_payment_sent"
+      ? "CONFIRMED"
+      : ["funds_refunded", "cancelled", "bounced_back", "charged_back"].includes(state)
+        ? "FAILED"
+        : null,
+}));
+
+const mockDecrypt = vi.hoisted(() => vi.fn((s: string) => s));
+vi.mock("@/lib/encrypt", () => ({ decrypt: (s: string) => mockDecrypt(s) }));
+
+const mockCreateNotification = vi.hoisted(() => vi.fn(async () => undefined));
+vi.mock("@/lib/notification-service", () => ({
+  createNotification: (...a: unknown[]) => mockCreateNotification(...a),
+}));
+
+const mockRecordAlert = vi.hoisted(() => vi.fn(async () => undefined));
+vi.mock("@/lib/alerts/record", () => ({
+  recordAlert: (...a: unknown[]) => mockRecordAlert(...a),
+}));
+
+const mockPrisma = vi.hoisted(() => ({
+  $transaction: vi.fn(),
+  payCycle: { findUnique: vi.fn(), findMany: vi.fn() },
+  payment: {
+    findMany: vi.fn(),
+    update: vi.fn(),
+    updateMany: vi.fn(),
+    count: vi.fn(),
+  },
+  creatorPayoutInfo: { findUnique: vi.fn() },
+  paymentTransaction: { upsert: vi.fn() },
+}));
+vi.mock("@/lib/prisma", () => ({ prisma: mockPrisma }));
+
+import {
+  runWiseBatchPayout,
+  runWiseBatchTracking,
+  runWiseBatchStrandObserver,
+} from "@/lib/payout/wise-batch";
+
+const dec = (v: string) => new Prisma.Decimal(v);
+
+interface RowSpec {
+  id: string;
+  creatorId: string | null;
+  amount: string;
+  method?: string; // CreatorPayoutInfo.method; undefined => no info row
+  wiseEmail?: string;
+  name?: string;
+}
+
+function makeRow(spec: RowSpec) {
+  return {
+    id: spec.id,
+    creatorId: spec.creatorId,
+    brandId: "brand-1",
+    amount: dec(spec.amount),
+    creator: spec.creatorId
+      ? { id: spec.creatorId, name: spec.name ?? "Creator", email: "c@example.com" }
+      : null,
+  };
+}
+
+/** Wire prisma reads for a set of rows + their payout infos. */
+function wireRows(specs: RowSpec[]) {
+  mockPrisma.payment.findMany.mockResolvedValue(specs.map(makeRow));
+  mockPrisma.creatorPayoutInfo.findUnique.mockImplementation(
+    async ({ where }: { where: { creatorId_brandId: { creatorId: string } } }) => {
+      const s = specs.find((x) => x.creatorId === where.creatorId_brandId.creatorId);
+      if (!s || s.method === undefined) return null;
+      return {
+        method: s.method,
+        details: JSON.stringify(s.wiseEmail ? { wiseEmail: s.wiseEmail } : {}),
+      };
+    },
+  );
+}
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  mockPrisma.$transaction.mockImplementation(
+    async (fn: (tx: typeof mockPrisma) => unknown) => fn(mockPrisma),
+  );
+  mockPrisma.payCycle.findUnique.mockResolvedValue({
+    id: "cycle-1",
+    brandId: "brand-1",
+    status: "CLOSED",
+  });
+  mockPrisma.payment.updateMany.mockResolvedValue({ count: 1 }); // claim wins by default
+  mockPrisma.payment.update.mockResolvedValue({});
+  mockPrisma.paymentTransaction.upsert.mockResolvedValue({});
+  mockSendWisePayout.mockResolvedValue({
+    ok: true,
+    transferId: 5001,
+    quoteId: "q1",
+    recipientId: 7,
+  });
+  mockGetBalance.mockResolvedValue({ ok: true, availableUsd: 1_000_000 });
+});
+
+describe("runWiseBatchPayout — balance pre-flight (all-or-nothing)", () => {
+  it("short balance → sends NOTHING, claims NOTHING, alerts the brand to top up", async () => {
+    wireRows([
+      { id: "p1", creatorId: "c1", amount: "100.00", method: "WISE", wiseEmail: "c1@w.com" },
+    ]);
+    mockGetBalance.mockResolvedValue({ ok: true, availableUsd: 50 });
+
+    await runWiseBatchPayout({ payCycleId: "cycle-1" });
+
+    expect(mockSendWisePayout).not.toHaveBeenCalled();
+    expect(mockPrisma.payment.updateMany).not.toHaveBeenCalled(); // no claim = rows stay PENDING
+    expect(mockCreateNotification).toHaveBeenCalledWith(
+      expect.objectContaining({
+        userId: "brand-1",
+        title: "Top up your Wise balance",
+      }),
+    );
+  });
+
+  it("unknown balance (probe failed) → fails CLOSED: sends nothing", async () => {
+    wireRows([
+      { id: "p1", creatorId: "c1", amount: "10.00", method: "WISE", wiseEmail: "c1@w.com" },
+    ]);
+    mockGetBalance.mockResolvedValue({ ok: false, error: "Unable to read Wise balance" });
+
+    await runWiseBatchPayout({ payCycleId: "cycle-1" });
+
+    expect(mockSendWisePayout).not.toHaveBeenCalled();
+    expect(mockCreateNotification).toHaveBeenCalledWith(
+      expect.objectContaining({ userId: "brand-1", title: "Top up your Wise balance" }),
+    );
+  });
+
+  it("balance EXACTLY equal to total → proceeds (boundary)", async () => {
+    wireRows([
+      { id: "p1", creatorId: "c1", amount: "100.00", method: "WISE", wiseEmail: "c1@w.com" },
+    ]);
+    mockGetBalance.mockResolvedValue({ ok: true, availableUsd: 100 });
+
+    await runWiseBatchPayout({ payCycleId: "cycle-1" });
+
+    expect(mockSendWisePayout).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("runWiseBatchPayout — eligibility + payout", () => {
+  it("skips a non-WISE creator (left PENDING) while paying the WISE creator in the same cycle", async () => {
+    wireRows([
+      { id: "pA", creatorId: "cA", amount: "40.00", method: "PAYPAL", wiseEmail: "a@w.com" },
+      { id: "pB", creatorId: "cB", amount: "60.00", method: "WISE", wiseEmail: "b@w.com" },
+    ]);
+
+    await runWiseBatchPayout({ payCycleId: "cycle-1" });
+
+    expect(mockSendWisePayout).toHaveBeenCalledTimes(1);
+    expect(mockSendWisePayout).toHaveBeenCalledWith(
+      "brand-1",
+      expect.objectContaining({ paymentId: "pB", recipientEmail: "b@w.com" }),
+    );
+    // The skipped creator's row was never claimed.
+    const claimedIds = mockPrisma.payment.updateMany.mock.calls.map(
+      (c) => (c[0] as { where: { id: string } }).where.id,
+    );
+    expect(claimedIds).toContain("pB");
+    expect(claimedIds).not.toContain("pA");
+  });
+
+  it("skips a WISE creator missing a wiseEmail (left PENDING)", async () => {
+    wireRows([
+      { id: "pB", creatorId: "cB", amount: "60.00", method: "WISE" /* no wiseEmail */ },
+    ]);
+
+    await runWiseBatchPayout({ payCycleId: "cycle-1" });
+
+    expect(mockSendWisePayout).not.toHaveBeenCalled();
+  });
+
+  it("skips a self-payment leak (creatorId === brandId)", async () => {
+    wireRows([
+      { id: "pS", creatorId: "brand-1", amount: "60.00", method: "WISE", wiseEmail: "self@w.com" },
+    ]);
+
+    await runWiseBatchPayout({ payCycleId: "cycle-1" });
+
+    expect(mockSendWisePayout).not.toHaveBeenCalled();
+  });
+
+  it("persists providerPayoutId = the exact transferId and writes a PaymentTransaction", async () => {
+    wireRows([
+      { id: "pB", creatorId: "cB", amount: "60.00", method: "WISE", wiseEmail: "b@w.com" },
+    ]);
+    mockSendWisePayout.mockResolvedValue({
+      ok: true,
+      transferId: 918273,
+      quoteId: "q9",
+      recipientId: 3,
+    });
+
+    await runWiseBatchPayout({ payCycleId: "cycle-1" });
+
+    expect(mockPrisma.payment.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { id: "pB" },
+        data: expect.objectContaining({ providerPayoutId: "918273" }),
+      }),
+    );
+    expect(mockPrisma.paymentTransaction.upsert).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { paymentId: "pB" },
+        create: expect.objectContaining({
+          provider: "WISE",
+          providerPayoutId: "918273",
+          providerStatus: "SENT",
+        }),
+      }),
+    );
+    // Creator notified their payout is on the way.
+    expect(mockCreateNotification).toHaveBeenCalledWith(
+      expect.objectContaining({ userId: "cB", type: "PAYMENT_SENT" }),
+    );
+  });
+
+  it("per-creator failure isolation: creator B fails → FAILED + brand notice, creator C still paid", async () => {
+    wireRows([
+      { id: "pB", creatorId: "cB", amount: "60.00", method: "WISE", wiseEmail: "b@w.com" },
+      { id: "pC", creatorId: "cC", amount: "70.00", method: "WISE", wiseEmail: "c@w.com" },
+    ]);
+    mockSendWisePayout.mockImplementation(async (_brand: string, input: { paymentId: string }) =>
+      input.paymentId === "pB"
+        ? { ok: false, error: "Wise recipient rejected" }
+        : { ok: true, transferId: 4242, quoteId: "q", recipientId: 1 },
+    );
+
+    await runWiseBatchPayout({ payCycleId: "cycle-1" });
+
+    // B: FAILED + brand notified.
+    expect(mockPrisma.payment.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { id: "pB" },
+        data: expect.objectContaining({ status: "FAILED", failureReason: "Wise recipient rejected" }),
+      }),
+    );
+    expect(mockCreateNotification).toHaveBeenCalledWith(
+      expect.objectContaining({ userId: "brand-1", type: "PAYMENT_FAILED" }),
+    );
+    // C: still paid despite B's failure.
+    expect(mockPrisma.payment.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { id: "pC" },
+        data: expect.objectContaining({ providerPayoutId: "4242" }),
+      }),
+    );
+  });
+
+  it("idempotent re-run: an already-claimed row (updateMany count 0) is NOT sent again", async () => {
+    wireRows([
+      { id: "pB", creatorId: "cB", amount: "60.00", method: "WISE", wiseEmail: "b@w.com" },
+    ]);
+    mockPrisma.payment.updateMany.mockResolvedValue({ count: 0 }); // lost the claim (already SENT)
+
+    await runWiseBatchPayout({ payCycleId: "cycle-1" });
+
+    expect(mockSendWisePayout).not.toHaveBeenCalled();
+  });
+
+  it("concurrent manual Pay-Now vs batch: the batch loses the claim → sends nothing (single winner)", async () => {
+    wireRows([
+      { id: "pB", creatorId: "cB", amount: "60.00", method: "WISE", wiseEmail: "b@w.com" },
+    ]);
+    // The manual lane already flipped the row SENT — the batch's atomic claim matches 0.
+    mockPrisma.payment.updateMany.mockResolvedValue({ count: 0 });
+
+    await runWiseBatchPayout({ payCycleId: "cycle-1" });
+
+    expect(mockSendWisePayout).not.toHaveBeenCalled();
+    // The claim predicate is the exact status+provider guard from the manual route.
+    const claim = mockPrisma.payment.updateMany.mock.calls[0][0] as {
+      where: { status: unknown; OR: unknown };
+      data: { status: string };
+    };
+    expect(claim.where.status).toEqual({ in: ["PENDING", "APPROVED"] });
+    expect(claim.where.OR).toEqual([{ provider: null }, { provider: "WISE" }]);
+    expect(claim.data.status).toBe("SENT");
+  });
+
+  it("deleted cycle (findUnique null) → no-op, no sends", async () => {
+    mockPrisma.payCycle.findUnique.mockResolvedValue(null);
+
+    await runWiseBatchPayout({ payCycleId: "gone" });
+
+    expect(mockPrisma.payment.findMany).not.toHaveBeenCalled();
+    expect(mockSendWisePayout).not.toHaveBeenCalled();
+  });
+});
+
+describe("runWiseBatchTracking — stale SENT reconcile backstop", () => {
+  it("advances a stale SENT row to CONFIRMED when Wise reports outgoing_payment_sent", async () => {
+    mockPrisma.payment.findMany.mockResolvedValue([
+      { id: "pB", brandId: "brand-1", providerPayoutId: "5001" },
+    ]);
+    mockGetTransferStatus.mockResolvedValue({ status: "outgoing_payment_sent" });
+
+    await runWiseBatchTracking();
+
+    expect(mockPrisma.payment.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { id: "pB", status: "SENT" },
+        data: expect.objectContaining({ status: "CONFIRMED" }),
+      }),
+    );
+  });
+
+  it("leaves a still-in-flight transfer alone (processing → no update)", async () => {
+    mockPrisma.payment.findMany.mockResolvedValue([
+      { id: "pB", brandId: "brand-1", providerPayoutId: "5001" },
+    ]);
+    mockGetTransferStatus.mockResolvedValue({ status: "processing" });
+
+    await runWiseBatchTracking();
+
+    expect(mockPrisma.payment.updateMany).not.toHaveBeenCalled();
+  });
+});
+
+describe("runWiseBatchStrandObserver — CLOSED WISE cycle stuck PENDING", () => {
+  it("alerts (WISE_BATCH_STRAND_DETECTED) per stranded cycle", async () => {
+    mockPrisma.payCycle.findMany.mockResolvedValue([
+      { id: "cycle-1", brandId: "brand-1" },
+    ]);
+    mockPrisma.payment.count.mockResolvedValue(3);
+
+    await runWiseBatchStrandObserver();
+
+    expect(mockRecordAlert).toHaveBeenCalledWith(
+      expect.objectContaining({
+        code: "WISE_BATCH_STRAND_DETECTED",
+        entityType: "payCycle",
+        entityId: "cycle-1",
+      }),
+    );
+  });
+
+  it("does not alert when no cycles are stranded", async () => {
+    mockPrisma.payCycle.findMany.mockResolvedValue([]);
+
+    await runWiseBatchStrandObserver();
+
+    expect(mockRecordAlert).not.toHaveBeenCalled();
+  });
+});

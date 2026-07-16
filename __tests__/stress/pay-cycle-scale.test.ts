@@ -22,6 +22,7 @@ const store = vi.hoisted(() => ({
 // Legacy (non-Connect) close path — keep the Connect toggle OFF.
 vi.mock("@/lib/site-settings", () => ({
   getStripeConnectEnabled: vi.fn(async () => false),
+  getWisePayoutsEnabled: vi.fn(async () => true),
   getSiteSettings: vi.fn(),
   invalidateSettingsCache: vi.fn(),
 }));
@@ -33,6 +34,14 @@ vi.mock("@/lib/prisma", () => {
     // lock. Self-ref resolves lazily at call time.
     $transaction: (fn: (tx: unknown) => unknown) => fn(prisma),
     $executeRaw: vi.fn(async () => 0),
+    // Routing resolver reads the brand's chosen rail; default STRIPE_CONNECT so
+    // (with the Connect toggle OFF above) these exercise the LEGACY path.
+    user: {
+      findUnique: vi.fn(async () => ({ brandPayoutMethod: "STRIPE_CONNECT" })),
+    },
+    paymentIntegration: {
+      findFirst: vi.fn(async () => null),
+    },
     payCycle: {
       findUnique: vi.fn(async ({ where, include }: any) => {
         const pc = store.payCycles.get(where.id);
