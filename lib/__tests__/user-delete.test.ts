@@ -29,6 +29,7 @@ import {
   InFlightPayoutError,
   UserNotFoundError,
 } from "@/lib/user-delete";
+import { creatorLifecycleLockKey } from "@/lib/creator-lifecycle-lock";
 
 // The authoritative in-flight statuses the guard MUST use. Pinned here so a
 // silent narrowing of the source arrays (e.g. dropping PAYMENT_SUCCEEDED or the
@@ -66,6 +67,9 @@ const h = vi.hoisted(() => ({
   // ORDER and the sorted per-community processing.
   lockLog: [] as Array<{ table: string; mode: string; id: unknown }>,
   txQueryRaw: vi.fn(),
+  // (J8-2) the creator-lifecycle advisory lock ($executeRaw pg_advisory_xact_lock)
+  // — the FIRST statement of the delete tx, same key the reassign path takes.
+  txExecuteRaw: vi.fn(),
 }));
 
 vi.mock("@/lib/prisma", () => ({
@@ -108,6 +112,7 @@ function txClient() {
       update: (...a: unknown[]) => h.txCommunityAppUpdate(...a),
     },
     $queryRaw: (...a: unknown[]) => h.txQueryRaw(...a),
+    $executeRaw: (...a: unknown[]) => h.txExecuteRaw(...a),
   };
 }
 
@@ -165,6 +170,7 @@ beforeEach(() => {
     },
   );
   mockRecordAlert.mockResolvedValue(undefined);
+  h.txExecuteRaw.mockResolvedValue(1);
   h.transaction.mockImplementation(async (cb: (tx: unknown) => unknown) =>
     cb(txClient()),
   );
@@ -437,14 +443,75 @@ describe("deleteUserPreservingFinancials — idempotency & concurrency", () => {
     );
   });
 
-  it("does NOT swallow an unrelated DB error as UserNotFoundError", async () => {
-    const boom = new Prisma.PrismaClientKnownRequestError("deadlock detected", {
-      code: "P2034",
+  it("does NOT swallow an unrelated (non-retryable) DB error as UserNotFoundError", async () => {
+    // A genuine, NON-retryable failure (FK RESTRICT) must propagate as-is — never
+    // be mistaken for a vanished row (P2025) nor retried (P2034/40001). Uses P2003
+    // (not P2034) precisely so the withOpportunityTxRetry wrap does NOT re-run it.
+    const boom = new Prisma.PrismaClientKnownRequestError("foreign key constraint", {
+      code: "P2003",
       clientVersion: "6.19.3",
     });
     h.txUserDelete.mockRejectedValue(boom);
 
     await expect(deleteUserPreservingFinancials(USER_ID)).rejects.toBe(boom);
+    // Non-retryable → the tx ran exactly once (no retry storm).
+    expect(h.transaction).toHaveBeenCalledTimes(1);
+  });
+
+  it("J8-2: a transient write-conflict (P2034) is RETRIED (withOpportunityTxRetry wrap), then the delete succeeds", async () => {
+    // Models a deadlock LOST against a concurrent reassign of the same creator.
+    // Pre-J8-2 this 500'd (the tx was NOT retry-wrapped); now it retries and wins.
+    let attempts = 0;
+    h.transaction.mockImplementation(async (cb: (tx: unknown) => unknown) => {
+      attempts += 1;
+      if (attempts === 1) throw { code: "40001" }; // raw serialization_failure
+      return cb(txClient());
+    });
+
+    const result = await deleteUserPreservingFinancials(USER_ID);
+    expect(attempts).toBe(2);
+    expect(result).toEqual({
+      paymentsDetachedAsBrand: 0,
+      paymentsDetachedAsCreator: 0,
+      payCyclesDeleted: 0,
+    });
+    // The committed (2nd) attempt still deleted the user.
+    expect(h.txUserDelete).toHaveBeenCalledWith({ where: { id: USER_ID } });
+  });
+
+  it("J8-2: retries are bounded — a persistent conflict eventually throws (not an infinite loop)", async () => {
+    h.transaction.mockImplementation(async () => {
+      throw { code: "P2034" };
+    });
+    await expect(deleteUserPreservingFinancials(USER_ID)).rejects.toMatchObject({
+      code: "P2034",
+    });
+    // withOpportunityTxRetry default maxAttempts = 3.
+    expect(h.transaction).toHaveBeenCalledTimes(3);
+  });
+});
+
+// ─── J8-2: creator-lifecycle advisory lock (reassign↔delete deadlock guard) ─────
+describe("deleteUserPreservingFinancials — creator-lifecycle lock (J8-2)", () => {
+  it("takes the lifecycle advisory lock as the FIRST tx statement, keyed on the user id, BEFORE the in-flight guard and existence read", async () => {
+    await deleteUserPreservingFinancials(USER_ID);
+
+    // Exactly one advisory lock, bound to the SAME creator-scoped key the ultra
+    // brand-reassign tx takes first — so a reassign + delete of one creator
+    // serialize instead of deadlocking on {membership ↔ User}.
+    expect(h.txExecuteRaw).toHaveBeenCalledTimes(1);
+    const sql = h.txExecuteRaw.mock.calls[0][0] as { values: unknown[] };
+    expect(sql.values).toEqual([creatorLifecycleLockKey(USER_ID)]);
+
+    // Position: the lock precedes the in-flight guard (payoutTransfer.count), the
+    // existence read (user.findUnique), and the user.delete.
+    const lockAt = h.txExecuteRaw.mock.invocationCallOrder[0];
+    const guardAt = h.payoutTransferCount.mock.invocationCallOrder[0];
+    const findAt = h.txUserFindUnique.mock.invocationCallOrder[0];
+    const deleteAt = h.txUserDelete.mock.invocationCallOrder[0];
+    expect(lockAt).toBeLessThan(guardAt);
+    expect(lockAt).toBeLessThan(findAt);
+    expect(lockAt).toBeLessThan(deleteAt);
   });
 });
 

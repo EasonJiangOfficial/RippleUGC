@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { NextRequest } from "next/server";
+import { creatorLifecycleLockKey } from "@/lib/creator-lifecycle-lock";
 
 const requireAdminMock = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/admin-auth", () => ({
@@ -18,7 +19,9 @@ vi.mock("@/lib/community/opportunities/notifications", () => ({
 const userFindUniqueMock = vi.hoisted(() => vi.fn());
 const userFindFirstMock = vi.hoisted(() => vi.fn());
 const txMock = vi.hoisted(() => ({
-  user: { update: vi.fn() },
+  // (J8-1) `findUnique` is the in-tx re-read of the creator's CURRENT brandId
+  // (under the lifecycle lock) that recomputes orgChanged per attempt.
+  user: { update: vi.fn(), findUnique: vi.fn() },
   // (J6) `findMany` resolves the FULL set of departing COMMUNITY memberships the
   // reassign must lock+decline (the delete set), replacing J5-1's app-scoped scan.
   brandMembership: { upsert: vi.fn(), deleteMany: vi.fn(), findMany: vi.fn() },
@@ -40,6 +43,9 @@ const txMock = vi.hoisted(() => ({
     update: vi.fn(),
   },
   $queryRaw: vi.fn(),
+  // (J8-1/2) the creator-lifecycle advisory lock issues one $executeRaw
+  // (pg_advisory_xact_lock) as the tx's FIRST statement.
+  $executeRaw: vi.fn(),
 }));
 const transactionMock = vi.hoisted(() =>
   vi.fn(async (fn: (tx: typeof txMock) => Promise<void>) => fn(txMock)),
@@ -86,6 +92,14 @@ beforeEach(() => {
   txMock.communityOpportunityApplication.findUnique.mockResolvedValue(null);
   txMock.communityOpportunityApplication.update.mockResolvedValue({ decisionVersion: 1 });
   txMock.$queryRaw.mockResolvedValue([]);
+  // (J8-1) The in-tx re-read defaults to the SAME brandId the pre-tx creator
+  // default carries ("brand-OLD"), so orgChanged is unchanged for existing tests
+  // (reassign brand-OLD → brand-1 is still a real move). Tests that seed a
+  // different pre-tx brandId override this too.
+  txMock.user.findUnique.mockResolvedValue({ brandId: "brand-OLD" });
+  // (J8-1/2) advisory lock: real Prisma resolves a row-count; the mock just needs
+  // to be a spy that resolves so the FIRST-statement ordering can be asserted.
+  txMock.$executeRaw.mockResolvedValue(1);
 });
 
 describe("PATCH /api/admin/ultra/creators/[id]/brand", () => {
@@ -225,6 +239,9 @@ describe("PATCH /api/admin/ultra/creators/[id]/brand", () => {
       role: "CREATOR",
       brandId: "brand-1",
     });
+    // (J8-1) orgChanged now comes from the in-tx re-read, so it too reports the
+    // current org as brand-1 → orgChanged=false.
+    txMock.user.findUnique.mockResolvedValue({ brandId: "brand-1" });
     const res = await PATCH(makeReq({ brandId: "brand-1" }), ctx);
     expect(res.status).toBe(200);
     expect(txMock.brandMembership.deleteMany).not.toHaveBeenCalled();
@@ -247,6 +264,10 @@ describe("PATCH /api/admin/ultra/creators/[id]/brand", () => {
       role: "CREATOR",
       brandId: null,
     });
+    // (J8-1) The in-tx re-read also reports null → orgChanged=true (null→brand-1)
+    // but currentBrandId is null, so the old-org pool/campaign/warmup teardown is
+    // skipped.
+    txMock.user.findUnique.mockResolvedValue({ brandId: null });
     const res = await PATCH(makeReq({ brandId: "brand-1" }), ctx);
     expect(res.status).toBe(200);
     // orgChanged is true (null → brand-1), so the membership/VA/editor delete
@@ -403,6 +424,8 @@ describe("PATCH /api/admin/ultra/creators/[id]/brand", () => {
       role: "CREATOR",
       brandId: "brand-1",
     });
+    // (J8-1) in-tx re-read agrees the current org is brand-1 → orgChanged=false.
+    txMock.user.findUnique.mockResolvedValue({ brandId: "brand-1" });
     seedOpenApp();
     const res = await PATCH(makeReq({ brandId: "brand-1" }), ctx);
     expect(res.status).toBe(200);
@@ -467,9 +490,31 @@ describe("PATCH /api/admin/ultra/creators/[id]/brand", () => {
       communityId: c,
       opportunity: { title: c },
     }));
+    // (J8-3a) The mock now HONORS every argument the route/helper pass — NOT just
+    // communityId. If the applicantId is arg-swapped to the wrong creator, or the
+    // status filter no longer targets the open statuses, the mock returns [] and
+    // the decline never runs → the asserting test goes RED. (Previously the mock
+    // ignored applicantId/status entirely, so an arg-swap passed silently.)
+    const statusIn = (
+      status?: { in?: string[] },
+    ): boolean =>
+      Array.isArray(status?.in) &&
+      status!.in.includes("PENDING") &&
+      status!.in.includes("ACCEPTED");
     txMock.communityOpportunityApplication.findMany.mockImplementation(
-      (args: { where?: { applicantId?: string; communityId?: string } }) => {
-        const scopedCommunity = args?.where?.communityId;
+      (args: {
+        where?: {
+          applicantId?: string;
+          communityId?: string;
+          status?: { in?: string[] };
+        };
+      }) => {
+        const where = args?.where ?? {};
+        // Pin the applicant + open-status filter on BOTH call shapes.
+        if (where.applicantId !== "creator-1" || !statusIn(where.status)) {
+          return Promise.resolve([]);
+        }
+        const scopedCommunity = where.communityId;
         return Promise.resolve(
           scopedCommunity === undefined
             ? allApps // applicant-scoped post-delete scan → all open apps
@@ -594,5 +639,135 @@ describe("PATCH /api/admin/ultra/creators/[id]/brand", () => {
     transactionMock.mockImplementation(
       async (fn: (tx: typeof txMock) => Promise<void>) => fn(txMock),
     );
+  });
+
+  // ── J8-1/2 [codex ultra re-gate]: the creator-lifecycle advisory lock is the
+  //    per-creator serialization point that (1) stops two concurrent reassigns
+  //    interleaving a stale cross-org membership and (2) stops reassign↔delete
+  //    deadlocking. It MUST be the FIRST statement of the tx (both the move and
+  //    the no-op paths), and orgChanged MUST be recomputed from an IN-tx re-read
+  //    per retry attempt. ──
+
+  it("J8-2/T3: the FIRST tx statement is the creator-lifecycle advisory lock, keyed on the creator id (before the re-read and every write)", async () => {
+    const res = await PATCH(makeReq({ brandId: "brand-1" }), ctx);
+    expect(res.status).toBe(200);
+
+    // The advisory lock fired exactly once, bound to the creator-scoped key — the
+    // SAME derivation lib/user-delete.ts uses, so the two paths serialize.
+    expect(txMock.$executeRaw).toHaveBeenCalledTimes(1);
+    const sql = txMock.$executeRaw.mock.calls[0][0] as { values: unknown[] };
+    expect(sql.values).toEqual([creatorLifecycleLockKey("creator-1")]);
+
+    // Position: the lock precedes the in-tx re-read AND every mutation.
+    const lockAt = txMock.$executeRaw.mock.invocationCallOrder[0];
+    const reReadAt = txMock.user.findUnique.mock.invocationCallOrder[0];
+    const delAt = txMock.brandMembership.deleteMany.mock.invocationCallOrder[0];
+    const userUpdAt = txMock.user.update.mock.invocationCallOrder[0];
+    const upsertAt = txMock.brandMembership.upsert.mock.invocationCallOrder[0];
+    expect(lockAt).toBeLessThan(reReadAt);
+    expect(lockAt).toBeLessThan(delAt);
+    expect(lockAt).toBeLessThan(userUpdAt);
+    expect(lockAt).toBeLessThan(upsertAt);
+    // And the re-read precedes the mutations (orgChanged is computed from it).
+    expect(reReadAt).toBeLessThan(delAt);
+    expect(reReadAt).toBeLessThan(userUpdAt);
+  });
+
+  it("J8-2/T2: the NO-OP (same-org) path ALSO takes the lifecycle lock FIRST (no User→membership inversion escapes serialization)", async () => {
+    userFindUniqueMock.mockResolvedValueOnce({
+      id: "creator-1",
+      plan: "ULTRA",
+      role: "CREATOR",
+      brandId: "brand-1",
+    });
+    txMock.user.findUnique.mockResolvedValue({ brandId: "brand-1" });
+    const res = await PATCH(makeReq({ brandId: "brand-1" }), ctx);
+    expect(res.status).toBe(200);
+
+    // No destructive teardown on the no-op path…
+    expect(txMock.brandMembership.deleteMany).not.toHaveBeenCalled();
+    // …but the lifecycle lock still ran FIRST, before the re-read / update / upsert.
+    expect(txMock.$executeRaw).toHaveBeenCalledTimes(1);
+    const lockAt = txMock.$executeRaw.mock.invocationCallOrder[0];
+    const reReadAt = txMock.user.findUnique.mock.invocationCallOrder[0];
+    const userUpdAt = txMock.user.update.mock.invocationCallOrder[0];
+    const upsertAt = txMock.brandMembership.upsert.mock.invocationCallOrder[0];
+    expect(lockAt).toBeLessThan(reReadAt);
+    expect(lockAt).toBeLessThan(userUpdAt);
+    expect(lockAt).toBeLessThan(upsertAt);
+  });
+
+  it("J8-1/T2: each retry attempt RE-TAKES the lock and RE-READS brandId inside the tx (orgChanged recomputed per attempt)", async () => {
+    seedOpenApp();
+    // Attempt 1 fails a write-conflict at user.update AFTER the lock+re-read ran;
+    // withOpportunityTxRetry re-runs the whole callback → lock + re-read again.
+    txMock.user.update.mockImplementationOnce(() => Promise.reject({ code: "P2034" }));
+    const res = await PATCH(makeReq({ brandId: "brand-1" }), ctx);
+    expect(res.status).toBe(200);
+    // Two attempts → the lock and the in-tx re-read each ran twice (recompute per
+    // attempt), never hoisted out of the retry loop.
+    expect(txMock.$executeRaw).toHaveBeenCalledTimes(2);
+    expect(txMock.user.findUnique).toHaveBeenCalledTimes(2);
+  });
+
+  it("J8-1/T1 [concurrency model]: null→B then (lock-serialized) null→C leaves EXACTLY one membership, matching the final brandId (the loser re-runs its delete)", async () => {
+    // The advisory lock serializes the two reassigns, so they run one FULLY then
+    // the other — modeled here by a shared mutable state the real route drives via
+    // its pre-tx read, in-tx re-read, deleteMany, update, and upsert.
+    const state = { brandId: null as string | null, memberships: new Set<string>() };
+
+    userFindUniqueMock.mockImplementation(async () => ({
+      id: "creator-1",
+      plan: "ULTRA",
+      role: "CREATOR",
+      brandId: state.brandId, // pre-tx snapshot
+    }));
+    userFindFirstMock.mockResolvedValue({ id: "brand-ok" }); // any target brand is valid
+    txMock.user.findUnique.mockImplementation(async () => ({ brandId: state.brandId })); // in-tx re-read
+    txMock.user.update.mockImplementation(async (args: { data: { brandId: string | null } }) => {
+      state.brandId = args.data.brandId;
+      return {};
+    });
+    txMock.brandMembership.deleteMany.mockImplementation(
+      async (args: { where: { brandId?: { not: string } } }) => {
+        const keep = args.where.brandId?.not;
+        // `brandId: { not: X }` deletes every membership whose brand ≠ X (keep X);
+        // absent filter (detach) deletes ALL.
+        state.memberships = new Set(
+          keep === undefined ? [] : [...state.memberships].filter((m) => m === keep),
+        );
+        return { count: 0 };
+      },
+    );
+    txMock.brandMembership.upsert.mockImplementation(
+      async (args: { where: { brandId_creatorId: { brandId: string } } }) => {
+        state.memberships.add(args.where.brandId_creatorId.brandId);
+        return {};
+      },
+    );
+
+    // Winner: null → brand-B.
+    const r1 = await PATCH(makeReq({ brandId: "brand-B" }), ctx);
+    expect(r1.status).toBe(200);
+    expect(state.brandId).toBe("brand-B");
+    expect([...state.memberships]).toEqual(["brand-B"]);
+
+    // Loser (serialized AFTER the winner committed): brand-B → brand-C. It re-reads
+    // the winner's committed brandId, recomputes orgChanged=true, and its deleteMany
+    // removes the now-stale M_B BEFORE upserting M_C.
+    const r2 = await PATCH(makeReq({ brandId: "brand-C" }), ctx);
+    expect(r2.status).toBe(200);
+
+    // EXACTLY one membership survives and it matches the final User.brandId — the
+    // stale cross-org M_B (an impersonation-authority boundary) is gone.
+    expect(state.brandId).toBe("brand-C");
+    expect([...state.memberships]).toEqual(["brand-C"]);
+
+    // Restore implementations (clearAllMocks does not reset them).
+    userFindUniqueMock.mockReset();
+    txMock.user.findUnique.mockReset();
+    txMock.user.update.mockReset();
+    txMock.brandMembership.deleteMany.mockReset();
+    txMock.brandMembership.upsert.mockReset();
   });
 });

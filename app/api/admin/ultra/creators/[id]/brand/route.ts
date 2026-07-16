@@ -5,6 +5,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { requireAdmin } from "@/lib/admin-auth";
 import { prisma } from "@/lib/prisma";
+import { acquireCreatorLifecycleLock } from "@/lib/creator-lifecycle-lock";
 import { cleanupCreatorPoolTasks } from "@/lib/editor/pool-org-cleanup";
 import { transferOrCancelVaWarmup } from "@/lib/va/warmup-transfer";
 import { withOpportunityTxRetry } from "@/lib/community/opportunities/lock-order";
@@ -17,6 +18,20 @@ import { notifyApplicationDecision } from "@/lib/community/opportunities/notific
 const patchSchema = z.object({
   brandId: z.string().min(1).nullable(),
 });
+
+/**
+ * (J8-1) The creator's User row vanished between the pre-tx existence check and
+ * the in-tx re-read under the lifecycle lock — i.e. a concurrent account-delete
+ * (lib/user-delete.ts) won the same lifecycle lock and committed first. Mapped to
+ * 404 (idempotent: the creator is genuinely gone) instead of surfacing as the
+ * P2025 500 the trailing user.update would otherwise throw.
+ */
+class ReassignCreatorVanishedError extends Error {
+  constructor(creatorId: string) {
+    super(`Creator ${creatorId} was deleted concurrently with this reassign`);
+    this.name = "ReassignCreatorVanishedError";
+  }
+}
 
 export async function PATCH(
   req: NextRequest,
@@ -58,16 +73,42 @@ export async function PATCH(
     }
   }
 
-  // Whether the creator is actually moving orgs (including detach to null). A
-  // no-op re-assign to the SAME org must NOT wipe the current org's legitimate
-  // VA/editor links, so the cleanup only runs on a real change.
-  const orgChanged = creator.brandId !== brandId;
-
-  const forcedDeclineBatches = await withOpportunityTxRetry(() =>
+  let forcedDeclineBatches: Array<{
+    communityId: string;
+    declines: ForcedDeclineDescriptor[];
+  }>;
+  try {
+    forcedDeclineBatches = await withOpportunityTxRetry(() =>
     prisma.$transaction(
     async (
       tx,
     ): Promise<Array<{ communityId: string; declines: ForcedDeclineDescriptor[] }>> => {
+    // (J8-1) Lifecycle lock FIRST — before any read this tx acts on. Serializes
+    // every reassign/delete of THIS creator, so two concurrent reassigns can't
+    // interleave a stale cross-org membership and a reassign can't deadlock a
+    // concurrent account-delete (J8-2). MUST precede the brandId re-read below.
+    await acquireCreatorLifecycleLock(tx, creatorId);
+
+    // (J8-1) Re-read the creator's CURRENT org UNDER the lifecycle lock. Each
+    // withOpportunityTxRetry attempt re-runs this callback, so orgChanged is
+    // recomputed per attempt from a snapshot no peer reassign/delete can mutate
+    // until this tx commits. The loser of a concurrent reassign (e.g. null→B ∥
+    // null→C) now observes the winner's committed brandId, so B→C is seen as a
+    // real move: its deleteMany removes the now-stale departing membership before
+    // the upsert. The pre-tx creator.brandId (a READ COMMITTED snapshot taken
+    // before the lock) is deliberately NOT used for this. A concurrent
+    // account-delete that won the lock and committed first leaves no row → 404.
+    const current = await tx.user.findUnique({
+      where: { id: creatorId },
+      select: { brandId: true },
+    });
+    if (!current) throw new ReassignCreatorVanishedError(creatorId);
+    const currentBrandId = current.brandId;
+
+    // A no-op re-assign to the SAME org must NOT wipe the current org's
+    // legitimate VA/editor links, so the cleanup only runs on a real change.
+    const orgChanged = currentBrandId !== brandId;
+
     const batches: Array<{ communityId: string; declines: ForcedDeclineDescriptor[] }> = [];
 
     if (orgChanged) {
@@ -176,8 +217,10 @@ export async function PATCH(
       // Only when LEAVING a real old org (a move or a detach — NOT a null→org
       // first assignment) is there stranded work to tear down. Deleting the
       // assignment rows above is not enough: the per-post artifacts denormalize
-      // the org id at mint and don't self-heal.
-      if (creator.brandId) {
+      // the org id at mint and don't self-heal. Uses the in-tx re-read
+      // (currentBrandId), not the pre-tx snapshot, so a lock-serialized loser
+      // tears down the org it ACTUALLY left.
+      if (currentBrandId) {
         // (S1 a/b) Void/delete the creator's OPEN pool tasks under every org
         // EXCEPT the new one. EditTask.brandId is denormalized at mint and is
         // NOT cleared by the campaign unlink below, so without this an old-org
@@ -199,7 +242,7 @@ export async function PATCH(
         // brand's rollups and (with the account still attached) stops the org's
         // brand-scoped aggregates counting them.
         await tx.campaign.updateMany({
-          where: { userId: creatorId, brandId: creator.brandId },
+          where: { userId: creatorId, brandId: currentBrandId },
           data: { brandId: null },
         });
 
@@ -216,10 +259,11 @@ export async function PATCH(
     // (user.update → FOR NO KEY UPDATE) AFTER the BrandMembership locks — the SAME
     // acquisition order as lib/user-delete.ts (which locks the membership FOR
     // UPDATE at step 2b before its step-3 user.delete takes User(creator)
-    // exclusive). Aligning the two admin paths on {membership → User(creator)}
-    // removes the lock-order inversion that could otherwise deadlock a concurrent
-    // reassign + account-delete of the SAME creator. (user-delete.ts is left
-    // untouched this round.)
+    // exclusive). That {membership → User(creator)} alignment is now a secondary
+    // guard: (J8-2) the creator-lifecycle advisory lock taken as this tx's FIRST
+    // statement — the SAME key user-delete now takes first — is the PRIMARY
+    // serialization point that keeps a concurrent reassign + account-delete of the
+    // same creator from deadlocking.
     await tx.user.update({
       where: { id: creatorId },
       data: { brandId },
@@ -237,6 +281,14 @@ export async function PATCH(
     },
     ),
   );
+  } catch (err) {
+    // (J8-1) A concurrent account-delete won the lifecycle lock and removed the
+    // creator before our in-tx re-read — idempotent 404, not a P2025 500.
+    if (err instanceof ReassignCreatorVanishedError) {
+      return NextResponse.json({ error: "Ultra creator not found" }, { status: 404 });
+    }
+    throw err;
+  }
 
   // (J5-1) Post-commit: tell the reassigned creator — who SURVIVES, unlike the
   // account-deletion path (lib/user-delete.ts discards descriptors) — that their

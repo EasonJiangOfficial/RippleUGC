@@ -70,6 +70,12 @@ const iScan = code.indexOf("tx.communityOpportunityApplication.findMany(");
 const iForceDecline = code.indexOf("forceDeclineMemberApplications(");
 const iUserUpdate = code.indexOf("tx.user.update(");
 const iUpsert = code.indexOf("tx.brandMembership.upsert(");
+// (J8-1) the lifecycle lock (FIRST tx statement) and the in-tx brandId re-read
+// (tx.user.findUnique) that recomputes orgChanged under the lock.
+const iLifecycleLock = code.indexOf("acquireCreatorLifecycleLock(");
+const iInTxReRead = code.indexOf("tx.user.findUnique(");
+const iTxOpen = code.indexOf("prisma.$transaction(");
+const iRetryWrap = code.indexOf("withOpportunityTxRetry(");
 
 describe("J7 reassign route — DELETE-FIRST statement ordering", () => {
   it("every anchored statement is present exactly once in the code (not just the comments)", () => {
@@ -116,5 +122,36 @@ describe("J7 reassign route — DELETE-FIRST statement ordering", () => {
   it("no lockCommunityRow/lockMembershipRow Phase-1 pre-lock survives (the J6 pre-lock-snapshot scan was removed)", () => {
     expect(code).not.toContain("lockCommunityRow(");
     expect(code).not.toContain("lockMembershipRow(");
+  });
+});
+
+describe("J8-1 reassign route — lifecycle lock is FIRST + orgChanged re-read is IN-tx", () => {
+  it("acquires the creator-lifecycle advisory lock exactly once, and it is inside the retry-wrapped transaction", () => {
+    expect(iLifecycleLock).toBeGreaterThan(-1);
+    expect(code.indexOf("acquireCreatorLifecycleLock(", iLifecycleLock + 1)).toBe(-1);
+    // withOpportunityTxRetry wraps prisma.$transaction, and the lock lives inside
+    // the tx (after it opens) — so it is a TRANSACTION-scoped advisory lock.
+    expect(iRetryWrap).toBeGreaterThan(-1);
+    expect(iRetryWrap).toBeLessThan(iTxOpen);
+    expect(iTxOpen).toBeLessThan(iLifecycleLock);
+  });
+
+  it("the lifecycle lock is the FIRST tx statement — before the in-tx re-read AND every write", () => {
+    expect(iLifecycleLock).toBeLessThan(iInTxReRead);
+    expect(iLifecycleLock).toBeLessThan(iDelete);
+    expect(iLifecycleLock).toBeLessThan(iUserUpdate);
+    expect(iLifecycleLock).toBeLessThan(iUpsert);
+  });
+
+  it("orgChanged is computed from an IN-tx re-read (tx.user.findUnique) that runs AFTER the lock and BEFORE the writes — not from the pre-tx snapshot", () => {
+    // The in-tx re-read exists, sits under the lock, and precedes the mutations.
+    expect(iInTxReRead).toBeGreaterThan(-1);
+    expect(iInTxReRead).toBeLessThan(iDelete);
+    expect(iInTxReRead).toBeLessThan(iUserUpdate);
+    // orgChanged must be derived from the in-tx re-read (currentBrandId), not from
+    // the stale pre-tx `creator.brandId` snapshot. Pin that the comparison uses
+    // currentBrandId and that no `creator.brandId !== brandId` pre-tx form remains.
+    expect(code).toMatch(/orgChanged\s*=\s*currentBrandId\s*!==\s*brandId/);
+    expect(code).not.toMatch(/creator\.brandId\s*!==\s*brandId/);
   });
 });

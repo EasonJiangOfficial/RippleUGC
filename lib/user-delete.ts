@@ -60,8 +60,10 @@ import { ALERT_SOURCES, ALERT_CODES } from "@/lib/alerts/registry";
 import {
   lockCommunityRow,
   lockMembershipRow,
+  withOpportunityTxRetry,
 } from "@/lib/community/opportunities/lock-order";
 import { forceDeclineMemberApplications } from "@/lib/community/opportunities/forced-decline";
+import { acquireCreatorLifecycleLock } from "@/lib/creator-lifecycle-lock";
 
 /**
  * PayoutTransfer states that represent money IN MOTION to a creator. PENDING (a
@@ -194,8 +196,27 @@ export async function deleteUserPreservingFinancials(
     | { stripeAccountId: string; country: string }
     | null = null;
   try {
-    const result = await prisma.$transaction(
+    // (J8-2) withOpportunityTxRetry-wrap the whole delete so a transient
+    // 40001/40P01 write-conflict/deadlock (e.g. lost against a concurrent
+    // reassign of the same creator, or a community accept) RETRIES instead of
+    // 500ing. P2025 (row vanished) is NOT retryable, so it propagates immediately
+    // and the outer catch still maps it to UserNotFoundError (idempotent
+    // double-delete). orphanedPayoutAccount is re-set on each attempt (before the
+    // user.delete below), so only the committed attempt's value drives the
+    // post-commit alert.
+    const result = await withOpportunityTxRetry(() =>
+      prisma.$transaction(
       async (tx) => {
+        // (J8-2) Lifecycle lock FIRST — the SAME per-creator key the ultra
+        // brand-reassign tx takes first. A reassign holds the departing
+        // BrandMembership locks (its deleteMany) and wants User(creator)
+        // (user.update); an account-delete of a creator with NO open apps reaches
+        // user.delete holding no membership locks, then the ON DELETE CASCADE takes
+        // those membership locks → a {membership ↔ User} deadlock. Serializing both
+        // paths on this advisory lock (whoever wins runs to completion; the other
+        // waits holding no row locks) removes the cycle.
+        await acquireCreatorLifecycleLock(tx, userId);
+
         // 0. AUTHORITATIVE in-flight guard — inside the transaction so the count
         //    and the destructive cascade below are near-atomic (see the
         //    residual-race note in the module docstring).
@@ -290,6 +311,7 @@ export async function deleteUserPreservingFinancials(
       // exceeding it throws P2028 and rolls back — the exact 500 this task
       // removes. Give the whole delete room, and allow queueing for a connection.
       { timeout: 60_000, maxWait: 10_000 },
+      ),
     );
 
     // F3: the delete committed. If the user had a Stripe Connect payout account,
