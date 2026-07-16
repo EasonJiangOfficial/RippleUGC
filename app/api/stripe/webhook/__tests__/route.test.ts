@@ -37,6 +37,9 @@ const mockUserUpdate = vi.fn();
 const mockUserUpdateMany = vi.fn();
 const mockStripeEventUpsert = vi.fn();
 const mockStripeEventUpdate = vi.fn();
+const mockPortfolioFindFirst = vi.fn();
+const mockFundingFindFirst = vi.fn();
+const mockPayoutTransferCount = vi.fn();
 vi.mock("@/lib/prisma", () => ({
   prisma: {
     user: {
@@ -45,7 +48,17 @@ vi.mock("@/lib/prisma", () => ({
       update: (...args: unknown[]) => mockUserUpdate(...args),
       updateMany: (...args: unknown[]) => mockUserUpdateMany(...args),
     },
-    portfolio: { findUnique: vi.fn() },
+    portfolio: {
+      findUnique: vi.fn(),
+      findFirst: (...args: unknown[]) => mockPortfolioFindFirst(...args),
+    },
+    // Codex G11(b): charge.refunded now maps a funding by its PI + counts transfers.
+    payCycleFunding: {
+      findFirst: (...args: unknown[]) => mockFundingFindFirst(...args),
+    },
+    payoutTransfer: {
+      count: (...args: unknown[]) => mockPayoutTransferCount(...args),
+    },
     portfolioJob: { create: vi.fn(), update: vi.fn() },
     stripeEvent: {
       upsert: (...args: unknown[]) => mockStripeEventUpsert(...args),
@@ -57,6 +70,13 @@ vi.mock("@/lib/prisma", () => ({
 // ── Mock downstream side-effects ───────────────────────────────────────────
 vi.mock("@/lib/portfolio/lifecycle", () => ({ markPaid: vi.fn() }));
 vi.mock("@/lib/portfolio/queue", () => ({ enqueuePortfolioJob: vi.fn() }));
+
+const mockRecordAlert = vi.fn<(...args: unknown[]) => Promise<void>>(
+  async () => {},
+);
+vi.mock("@/lib/alerts/record", () => ({
+  recordAlert: (...args: unknown[]) => mockRecordAlert(...args),
+}));
 
 import { POST } from "../route";
 
@@ -144,6 +164,63 @@ describe("POST /api/stripe/webhook", () => {
     });
     const res = await POST(makeReq("{}", "sig"));
     expect(res.status).toBe(200);
+  });
+
+  // ── Codex G11(b): charge.refunded mapped to a Connect FUNDING charge ──
+  it("G11(b): charge.refunded on a brand funding charge records CONNECT_FUNDING_REFUNDED (with transfers-fired) and NO status mutation", async () => {
+    mockConstructEvent.mockReturnValue({
+      id: "evt_fund_refund",
+      type: "charge.refunded",
+      // No event.account → a PLATFORM charge (the funding ACH debit).
+      data: { object: { id: "ch_f", payment_intent: "pi_fund" } },
+    });
+    mockPortfolioFindFirst.mockResolvedValue(null); // not a portfolio charge
+    mockFundingFindFirst.mockResolvedValue({ id: "f1", payCycleId: "cycle-1" });
+    mockPayoutTransferCount.mockResolvedValue(3); // transfers already fired
+
+    const res = await POST(makeReq("{}", "sig"));
+
+    expect(res.status).toBe(200);
+    const alert = mockRecordAlert.mock.calls.find(
+      (c) =>
+        (c[0] as { code?: string }).code === "STRIPE_CONNECT_FUNDING_REFUNDED",
+    );
+    expect(alert).toBeDefined();
+    expect(alert![0]).toEqual(
+      expect.objectContaining({
+        entityType: "payCycle",
+        entityId: "cycle-1",
+        context: expect.objectContaining({
+          paymentIntentId: "pi_fund",
+          transfersAlreadyFired: true,
+          transferredCount: 3,
+        }),
+      }),
+    );
+    // Alert-only: the plan/user lookup fallback is never reached (funding matched).
+    expect(mockUserFindFirst).not.toHaveBeenCalled();
+  });
+
+  it("G11(b) NEGATIVE: charge.refunded with no funding + no user match keeps the old silent skip (no funding alert)", async () => {
+    mockConstructEvent.mockReturnValue({
+      id: "evt_unmatched",
+      type: "charge.refunded",
+      data: { object: { id: "ch_u", payment_intent: "pi_none", customer: "cus_x" } },
+    });
+    mockPortfolioFindFirst.mockResolvedValue(null);
+    mockFundingFindFirst.mockResolvedValue(null); // not a funding charge
+    mockUserFindFirst.mockResolvedValue(null); // not a plan customer either
+
+    const res = await POST(makeReq("{}", "sig"));
+
+    expect(res.status).toBe(200);
+    expect(
+      mockRecordAlert.mock.calls.filter(
+        (c) =>
+          (c[0] as { code?: string }).code ===
+          "STRIPE_CONNECT_FUNDING_REFUNDED",
+      ),
+    ).toHaveLength(0);
   });
 
   it("maps subscription price IDs to the stored plan", async () => {

@@ -40,6 +40,11 @@ const mockUserFindFirst = vi.fn();
 const mockPortfolioFindFirst = vi.fn();
 const mockStripeEventUpsert = vi.fn();
 const mockStripeEventUpdate = vi.fn();
+// Codex G11(b): alertPlatformChargeReversal now probes for a Connect FUNDING charge
+// (by PI) between the portfolio and the plan lookups. These platform-path tests match
+// no funding → findFirst null, count 0.
+const mockFundingFindFirst = vi.fn();
+const mockPayoutTransferCount = vi.fn();
 vi.mock("@/lib/prisma", () => ({
   prisma: {
     user: {
@@ -52,6 +57,12 @@ vi.mock("@/lib/prisma", () => ({
       findFirst: (...args: unknown[]) => mockPortfolioFindFirst(...args),
       findUnique: vi.fn(),
       update: vi.fn(),
+    },
+    payCycleFunding: {
+      findFirst: (...args: unknown[]) => mockFundingFindFirst(...args),
+    },
+    payoutTransfer: {
+      count: (...args: unknown[]) => mockPayoutTransferCount(...args),
     },
     portfolioJob: { create: vi.fn(), update: vi.fn() },
     stripeEvent: {
@@ -124,6 +135,8 @@ beforeEach(() => {
   mockRecordAlert.mockResolvedValue(undefined);
   mockPortfolioFindFirst.mockResolvedValue(null);
   mockUserFindFirst.mockResolvedValue(null);
+  mockFundingFindFirst.mockResolvedValue(null); // not a Connect funding charge
+  mockPayoutTransferCount.mockResolvedValue(0);
 });
 
 describe("charge.dispute.created — Connect vs platform split on event.account", () => {

@@ -280,6 +280,29 @@ export const ALERT_CODES = {
   // carries { userId, stripeAccountId, country }. Deletion is NOT blocked (#830).
   STRIPE_CONNECT_ACCOUNT_ORPHANED_ON_DELETE:
     "STRIPE_CONNECT_ACCOUNT_ORPHANED_ON_DELETE",
+  // Codex G11(a) — a dispute (chargeback) landed on a brand's Connect FUNDING charge
+  // whose cycle ALREADY has TRANSFERRED PayoutTransfer rows: creators were already
+  // paid out of money the brand is now clawing back via its bank. We mark the funding
+  // DISPUTED as before (unchanged) but the money is NOT reversed on the creators (a
+  // brand-side liability). HIGH-severity alert so finance decides whether to recover
+  // from the brand. Auto-resume/liability policy is a DEFERRED owner decision — this
+  // is alert-only. `context` names the paymentIntent, cycle, and transferred count/amount.
+  // Entity-scoped per cycle so it dedupes.
+  STRIPE_CONNECT_FUNDING_DISPUTED_WITH_TRANSFERS:
+    "STRIPE_CONNECT_FUNDING_DISPUTED_WITH_TRANSFERS",
+  // Codex G11(b) — a charge.refunded event mapped to a brand Connect FUNDING charge
+  // (matched by the funding's stripePaymentIntentId). The brand's ACH debit that funded
+  // a cycle was refunded; PayCycleFundingStatus.REFUNDED is deliberately NEVER written
+  // (status policy is a DEFERRED owner decision), so this is ALERT-ONLY — no mutation —
+  // replacing the previous silent "unknown customer" skip. `context` carries whether the
+  // cycle's transfers already fired. Entity-scoped per cycle.
+  STRIPE_CONNECT_FUNDING_REFUNDED: "STRIPE_CONNECT_FUNDING_REFUNDED",
+  // Codex G11(c) — a transfer.reversed lifecycle event flipped a PayoutTransfer to
+  // REVERSED / payoutStatus FAILED (existing bookkeeping, unchanged). Previously this
+  // moved money-state with NO signal. Now we ALSO alert so an operator sees a reversed
+  // creator transfer. `context` carries the transferId, payment (cycle+creator), and
+  // amount. Entity-scoped per transfer.
+  STRIPE_CONNECT_TRANSFER_REVERSED: "STRIPE_CONNECT_TRANSFER_REVERSED",
   // Codex D6 — a referral withdrawal's transfers.create hit an INDETERMINATE Stripe
   // error (the transfer may or may not have been created). The withdrawal is HELD in
   // PROCESSING (never marked FAILED / commissions never released) so the reconciler can

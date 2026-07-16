@@ -333,8 +333,12 @@ export default function AdminSettingsTab({
                 }
               />
               <p className="mt-2 text-xs leading-relaxed text-themed-muted">
-                Turning this off does not claw back Connect transfers already in
-                flight — it only changes how newly closed cycles are paid.
+                Turning this off routes newly closed cycles to manual payout AND
+                pauses the automatic creator transfers of already-debited cycles
+                (funds collected, creators not yet paid) — those stay paused until
+                you re-enable, then resume. It does not claw back transfers already
+                sent. While off, stranded cycles are surfaced as admin alerts, not
+                advanced.
               </p>
             </SettingsGroup>
 

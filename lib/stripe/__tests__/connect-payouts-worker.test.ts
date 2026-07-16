@@ -31,6 +31,11 @@ const mockPrisma = vi.hoisted(() => ({
     findMany: vi.fn(),
     updateMany: vi.fn(),
     update: vi.fn(),
+    // Codex G10: OFF-branch FUNDS_AVAILABLE-with-PENDING-transfer detection groups
+    // PENDING transfers by funding. Codex G11(a): dispute-with-transfers uses aggregate.
+    groupBy: vi.fn(async () => []),
+    aggregate: vi.fn(async () => ({ _count: { _all: 0 }, _sum: { amountCents: 0 } })),
+    count: vi.fn(async () => 0),
   },
   payment: { updateMany: vi.fn(), findMany: vi.fn(), findFirst: vi.fn() },
   brandFundingSource: { findUnique: vi.fn() },
@@ -87,6 +92,8 @@ import {
   crossBorderFeeCents,
   fxEstimateCents,
   previewCycleFundingBreakdown,
+  handleFundingChargeDisputeCreated,
+  handlePayoutTransferEvent,
 } from "@/lib/stripe/connect-payouts-worker";
 
 const dec = (value: string) => new Prisma.Decimal(value);
@@ -122,6 +129,14 @@ describe("Stripe Connect payout worker helpers", () => {
     mockPrisma.payment.findMany.mockResolvedValue([]);
     mockPrisma.payment.findFirst.mockResolvedValue(null);
     mockPrisma.payoutTransfer.findMany.mockResolvedValue([]);
+    // Codex G10/G11: reset the new query mocks each test (clearAllMocks keeps a
+    // persistent mockResolvedValue, so re-arm the no-op defaults explicitly).
+    mockPrisma.payoutTransfer.groupBy.mockResolvedValue([]);
+    mockPrisma.payoutTransfer.aggregate.mockResolvedValue({
+      _count: { _all: 0 },
+      _sum: { amountCents: 0 },
+    });
+    mockPrisma.payoutTransfer.count.mockResolvedValue(0);
     mockStripe.transfers.list.mockResolvedValue({ data: [] });
     // D4.2: default the live-snapshot persist to a harmless success so tests that
     // don't care about it (most of the file) never throw on the new sync call.
@@ -154,14 +169,15 @@ describe("Stripe Connect payout worker helpers", () => {
 
     const result = await prepareStripeConnectPayoutsForCycle("cycle-1");
 
-    // Brand debit: Σgross 10000 + ACH stripeAchFeeCents(10000)=80 + payout
-    // (0.25%*10000=25 + 25 fixed)=50 + CB 0 + FX 0 = 10130.
+    // Brand debit (Codex G12 gross-up): ACH fee is computed on the FULL debit base,
+    // not creator-gross alone. base = Σgross 10000 + payout (0.25%*10000=25 + 25
+    // fixed)=50 + CB 0 + FX 0 = 10050; ACH = ceil(10050*0.8%)=81; total = 10050+81 = 10131.
     expect(result).toEqual(
       expect.objectContaining({
         created: true,
         pendingTransferCount: 1,
         ineligibleTransferCount: 2,
-        totalFundingAmountCents: 10_130,
+        totalFundingAmountCents: 10_131,
       }),
     );
     // funding.create carries the fee-inclusive total AND the five breakdown columns.
@@ -170,9 +186,9 @@ describe("Stripe Connect payout worker helpers", () => {
         data: expect.objectContaining({
           payCycleId: "cycle-1",
           brandId: "brand-1",
-          totalAmountCents: 10_130,
+          totalAmountCents: 10_131,
           creatorAmountCents: 10_000,
-          achFeeCents: 80,
+          achFeeCents: 81,
           payoutFeesCents: 50,
           crossBorderFeesCents: 0,
           fxEstimateCents: 0,
@@ -232,20 +248,21 @@ describe("Stripe Connect payout worker helpers", () => {
 
     const result = await prepareStripeConnectPayoutsForCycle("cycle-1");
 
-    // creatorAmount 30000; ACH min(ceil(30000*0.8%),500)=240.
+    // creatorAmount 30000.
     // payout: (25+25) + (50+25) = 50 + 75 = 125.
     // CB: US 0 + CA roundHalfUp(20000*0.25%)=50 → 50.
     // FX: US 0 + CA roundHalfUp(20000*1%)=200 → 200.
-    // total = 30000 + 240 + 125 + 50 + 200 = 30615.
+    // Codex G12 gross-up: ACH base = 30000 + 125 + 50 + 200 = 30375;
+    // ACH = min(ceil(30375*0.8%),500)=min(243,500)=243. total = 30375 + 243 = 30618.
     expect(result).toEqual(
-      expect.objectContaining({ totalFundingAmountCents: 30_615 }),
+      expect.objectContaining({ totalFundingAmountCents: 30_618 }),
     );
     expect(mockPrisma.payCycleFunding.create).toHaveBeenCalledWith(
       expect.objectContaining({
         data: expect.objectContaining({
-          totalAmountCents: 30_615,
+          totalAmountCents: 30_618,
           creatorAmountCents: 30_000,
-          achFeeCents: 240,
+          achFeeCents: 243,
           payoutFeesCents: 125,
           crossBorderFeesCents: 50,
           fxEstimateCents: 200,
@@ -253,7 +270,7 @@ describe("Stripe Connect payout worker helpers", () => {
       }),
     );
     // Fee lines (excluding ACH) sum to total − Σgross − ACH.
-    expect(125 + 50 + 200).toBe(30_615 - 30_000 - 240);
+    expect(125 + 50 + 200).toBe(30_618 - 30_000 - 243);
     const transferRows = mockPrisma.payoutTransfer.createMany.mock.calls[0][0].data;
     // Every eligible creator is paid their FULL gross regardless of country.
     expect(transferRows).toEqual(
@@ -291,20 +308,21 @@ describe("Stripe Connect payout worker helpers", () => {
 
     const result = await prepareStripeConnectPayoutsForCycle("cycle-1");
 
-    // Only the $100 ready creator is fundable: 10000 + ACH 80 + payout 50 = 10130.
-    // The $500 no-account creator adds NOTHING to the debit or any fee line.
+    // Only the $100 ready creator is fundable (Codex G12 gross-up): base = 10000 +
+    // payout 50 = 10050; ACH = ceil(10050*0.8%)=81; total = 10131. The $500 no-account
+    // creator adds NOTHING to the debit or any fee line.
     expect(result).toEqual(
       expect.objectContaining({
         pendingTransferCount: 1,
         ineligibleTransferCount: 1,
-        totalFundingAmountCents: 10_130,
+        totalFundingAmountCents: 10_131,
       }),
     );
     expect(mockPrisma.payCycleFunding.create).toHaveBeenCalledWith(
       expect.objectContaining({
         data: expect.objectContaining({
           creatorAmountCents: 10_000,
-          achFeeCents: 80,
+          achFeeCents: 81,
           payoutFeesCents: 50,
           crossBorderFeesCents: 0,
           fxEstimateCents: 0,
@@ -351,10 +369,11 @@ describe("Stripe Connect payout worker helpers", () => {
     const result = await prepareStripeConnectPayoutsForCycle("cycle-1");
 
     expect(result).toEqual(
-      expect.objectContaining({ totalFundingAmountCents: 10_130 }),
+      expect.objectContaining({ totalFundingAmountCents: 10_131 }),
     );
     // The in-place update re-writes the SAME total AND the SAME five breakdown
-    // columns — proving a second pass does not add fees on top of fees.
+    // columns — proving a second pass does not add fees on top of fees. (Codex G12:
+    // total is 10131 — ACH grossed up on the fee-inclusive base 10050.)
     expect(mockPrisma.payCycleFunding.updateMany).toHaveBeenCalledWith(
       expect.objectContaining({
         where: {
@@ -363,9 +382,9 @@ describe("Stripe Connect payout worker helpers", () => {
           stripePaymentIntentId: null,
         },
         data: {
-          totalAmountCents: 10_130,
+          totalAmountCents: 10_131,
           creatorAmountCents: 10_000,
-          achFeeCents: 80,
+          achFeeCents: 81,
           payoutFeesCents: 50,
           crossBorderFeesCents: 0,
           fxEstimateCents: 0,
@@ -2805,5 +2824,316 @@ describe("previewCycleFundingBreakdown — C2 era awareness", () => {
 
     expect(preview).not.toBeNull();
     expect(preview?.totalDebitCents).toBeGreaterThan(10_000);
+  });
+});
+
+// ─── Codex G10: OFF-branch observability of the three invisible strand shapes ───
+describe("runStripeConnectFundingReconciliation — G10 OFF-branch strand shapes", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockGetStripeConnectEnabled.mockResolvedValue(false); // kill switch OFF
+    mockPrisma.$transaction.mockImplementation(
+      async (fn: (tx: typeof mockPrisma) => unknown) => fn(mockPrisma),
+    );
+    mockPrisma.payCycleFunding.findMany.mockResolvedValue([]);
+    mockPrisma.payoutTransfer.findMany.mockResolvedValue([]);
+    mockPrisma.payoutTransfer.groupBy.mockResolvedValue([]);
+  });
+
+  const strandAlerts = () =>
+    mockRecordAlert.mock.calls.filter(
+      (c) =>
+        (c[0] as { code?: string }).code === "STRIPE_CONNECT_STRAND_DETECTED",
+    );
+
+  it("emits STRIPE_CONNECT_STRAND_DETECTED for (a) FUNDS_AVAILABLE+PENDING transfer, (b) PAYMENT_PROCESSING+null PI, (c) PROCESSING transfer+null id — entity-scoped", async () => {
+    mockPrisma.payCycleFunding.findMany.mockImplementation(
+      async (args: {
+        where?: { status?: unknown; stripePaymentIntentId?: unknown };
+      }) => {
+        const w = args?.where ?? {};
+        const status = w.status;
+        if (status && typeof status === "object" && "in" in (status as object))
+          return []; // no legacy held rows here
+        if (status === "PENDING" && w.stripePaymentIntentId === null) return []; // no orphan
+        if (status === "FUNDS_AVAILABLE")
+          return [{ id: "f-fa", payCycleId: "cycle-fa" }]; // shape (a)
+        if (status === "PAYMENT_PROCESSING" && w.stripePaymentIntentId === null)
+          return [{ id: "f-nopi", payCycleId: "cycle-nopi" }]; // shape (b)
+        return [];
+      },
+    );
+    // shape (a): the FUNDS_AVAILABLE funding has 2 PENDING transfers.
+    mockPrisma.payoutTransfer.groupBy.mockResolvedValue([
+      { payCycleFundingId: "f-fa", _count: { _all: 2 } },
+    ] as never);
+    // shape (c): a PROCESSING transfer with no stripeTransferId.
+    mockPrisma.payoutTransfer.findMany.mockImplementation(
+      async (args: {
+        where?: { transferStatus?: unknown; stripeTransferId?: unknown };
+      }) => {
+        const w = args?.where ?? {};
+        if (w.transferStatus === "PROCESSING" && w.stripeTransferId === null)
+          return [{ id: "pt-noid", payCycleId: "cycle-c", userId: "creator-c" }];
+        return [];
+      },
+    );
+
+    const result = await runStripeConnectFundingReconciliation();
+
+    const alerts = strandAlerts();
+    expect(alerts).toHaveLength(3);
+    const byEntity = alerts.map((c) => ({
+      entityType: (c[0] as { entityType?: string }).entityType,
+      entityId: (c[0] as { entityId?: string }).entityId,
+    }));
+    expect(byEntity).toEqual(
+      expect.arrayContaining([
+        { entityType: "payCycle", entityId: "cycle-fa" },
+        { entityType: "payCycle", entityId: "cycle-nopi" },
+        { entityType: "payoutTransfer", entityId: "pt-noid" },
+      ]),
+    );
+    // Detect-only: NO money movement, NO advancing mutation while OFF.
+    expect(mockStripe.paymentIntents.retrieve).not.toHaveBeenCalled();
+    expect(mockStripe.paymentIntents.create).not.toHaveBeenCalled();
+    expect(mockPrisma.payCycleFunding.updateMany).not.toHaveBeenCalled();
+    expect(result).toEqual(
+      expect.objectContaining({ scanned: 3, updated: 0, skipped: 3 }),
+    );
+  });
+
+  it("NEGATIVE: a FUNDS_AVAILABLE funding with ZERO pending transfers does NOT alert (only real strands surface)", async () => {
+    mockPrisma.payCycleFunding.findMany.mockImplementation(
+      async (args: { where?: { status?: unknown } }) =>
+        args?.where?.status === "FUNDS_AVAILABLE"
+          ? [{ id: "f-fa", payCycleId: "cycle-fa" }]
+          : [],
+    );
+    mockPrisma.payoutTransfer.groupBy.mockResolvedValue([]); // no PENDING transfers
+
+    const result = await runStripeConnectFundingReconciliation();
+
+    expect(strandAlerts()).toHaveLength(0);
+    expect(result).toEqual(
+      expect.objectContaining({ scanned: 0, updated: 0, skipped: 0 }),
+    );
+  });
+
+  it("NEGATIVE (toggle ON): the OFF-branch shape queries never run and emit no OFF alerts", async () => {
+    mockGetStripeConnectEnabled.mockResolvedValue(true);
+    // With Connect ON the reconciler takes the normal settle path; no rows to settle.
+    mockPrisma.payCycleFunding.findMany.mockResolvedValue([]);
+
+    await runStripeConnectFundingReconciliation();
+
+    expect(strandAlerts()).toHaveLength(0);
+    // The FUNDS_AVAILABLE grouping is an OFF-only probe — never queried while ON.
+    expect(mockPrisma.payoutTransfer.groupBy).not.toHaveBeenCalled();
+  });
+});
+
+// ─── Codex G11(a): dispute on a funding whose cycle already has TRANSFERRED rows ──
+describe("handleFundingChargeDisputeCreated — G11(a) transferred-cycle alert", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockPrisma.payCycleFunding.updateMany.mockResolvedValue({ count: 1 });
+    mockPrisma.payCycleFunding.findMany.mockResolvedValue([
+      { id: "f1", payCycleId: "cycle-1" },
+    ]);
+    mockPrisma.payoutTransfer.aggregate.mockResolvedValue({
+      _count: { _all: 0 },
+      _sum: { amountCents: 0 },
+    });
+  });
+
+  const dispute = {
+    charge: { id: "ch_1", payment_intent: "pi_1" },
+  } as unknown as import("stripe").Stripe.Dispute;
+
+  it("alerts (high-severity, named counts) AND still flips the funding DISPUTED when TRANSFERRED rows exist", async () => {
+    mockPrisma.payoutTransfer.aggregate.mockResolvedValue({
+      _count: { _all: 2 },
+      _sum: { amountCents: 5_000 },
+    });
+
+    const res = await handleFundingChargeDisputeCreated(dispute);
+
+    const alert = mockRecordAlert.mock.calls.find(
+      (c) =>
+        (c[0] as { code?: string }).code ===
+        "STRIPE_CONNECT_FUNDING_DISPUTED_WITH_TRANSFERS",
+    );
+    expect(alert).toBeDefined();
+    expect(alert![0]).toEqual(
+      expect.objectContaining({
+        severity: "ERROR",
+        entityType: "payCycle",
+        entityId: "cycle-1",
+        context: expect.objectContaining({
+          transferredCount: 2,
+          transferredAmountCents: 5_000,
+          paymentIntentId: "pi_1",
+        }),
+      }),
+    );
+    // Status still flips DISPUTED (unchanged bookkeeping).
+    expect(mockPrisma.payCycleFunding.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { stripePaymentIntentId: "pi_1" },
+        data: { status: "DISPUTED" },
+      }),
+    );
+    expect(res).toEqual({ count: 1 });
+  });
+
+  it("NEGATIVE: a zero-transferred dispute does NOT alert but still flips DISPUTED", async () => {
+    const res = await handleFundingChargeDisputeCreated(dispute);
+
+    expect(
+      mockRecordAlert.mock.calls.filter(
+        (c) =>
+          (c[0] as { code?: string }).code ===
+          "STRIPE_CONNECT_FUNDING_DISPUTED_WITH_TRANSFERS",
+      ),
+    ).toHaveLength(0);
+    expect(mockPrisma.payCycleFunding.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({ data: { status: "DISPUTED" } }),
+    );
+    expect(res).toEqual({ count: 1 });
+  });
+
+  it("NEGATIVE: a charge with no payment_intent no-ops (no alert, no mutation)", async () => {
+    const res = await handleFundingChargeDisputeCreated({
+      charge: { id: "ch_x", payment_intent: null },
+    } as unknown as import("stripe").Stripe.Dispute);
+
+    expect(res).toEqual({ count: 0 });
+    expect(mockPrisma.payCycleFunding.updateMany).not.toHaveBeenCalled();
+    expect(mockRecordAlert).not.toHaveBeenCalled();
+  });
+});
+
+// ─── Codex G11(c): alert on transfer.reversed ───────────────────────────────
+describe("handlePayoutTransferEvent — G11(c) reversal alert", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockPrisma.payoutTransfer.updateMany.mockResolvedValue({ count: 1 });
+    mockPrisma.payoutTransfer.findMany.mockResolvedValue([]);
+  });
+
+  const reversedTransfer = {
+    id: "tr_1",
+    reversed: true,
+    metadata: { payoutTransferId: "pt1", payCycleId: "cycle-1", userId: "u1" },
+  } as unknown as import("stripe").Stripe.Transfer;
+
+  it("records STRIPE_CONNECT_TRANSFER_REVERSED (id, payment, amount) AND applies the REVERSED/FAILED bookkeeping", async () => {
+    mockPrisma.payoutTransfer.findMany.mockResolvedValue([
+      { id: "pt1", payCycleId: "cycle-1", userId: "u1", amountCents: 5_000 },
+    ]);
+
+    await handlePayoutTransferEvent(reversedTransfer, "transfer.reversed");
+
+    const alert = mockRecordAlert.mock.calls.find(
+      (c) =>
+        (c[0] as { code?: string }).code === "STRIPE_CONNECT_TRANSFER_REVERSED",
+    );
+    expect(alert).toBeDefined();
+    expect(alert![0]).toEqual(
+      expect.objectContaining({
+        entityType: "payoutTransfer",
+        entityId: "pt1",
+        context: expect.objectContaining({
+          stripeTransferId: "tr_1",
+          amountCents: 5_000,
+          creatorId: "u1",
+        }),
+      }),
+    );
+    expect(mockPrisma.payoutTransfer.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          transferStatus: "REVERSED",
+          payoutStatus: "FAILED",
+        }),
+      }),
+    );
+  });
+
+  it("NEGATIVE: transfer.created (not reversed) does NOT alert and applies TRANSFERRED/IN_TRANSIT", async () => {
+    await handlePayoutTransferEvent(
+      {
+        id: "tr_2",
+        reversed: false,
+        metadata: { payoutTransferId: "pt2", payCycleId: "cycle-2", userId: "u2" },
+      } as unknown as import("stripe").Stripe.Transfer,
+      "transfer.created",
+    );
+
+    expect(
+      mockRecordAlert.mock.calls.filter(
+        (c) =>
+          (c[0] as { code?: string }).code ===
+          "STRIPE_CONNECT_TRANSFER_REVERSED",
+      ),
+    ).toHaveLength(0);
+    expect(mockPrisma.payoutTransfer.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          transferStatus: "TRANSFERRED",
+          payoutStatus: "IN_TRANSIT",
+        }),
+      }),
+    );
+  });
+});
+
+// ─── Codex G12: ACH fee grossed up against the full debit; $625 cap boundary ────
+describe("prepareStripeConnectPayoutsForCycle — G12 ACH gross-up + cap", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockGetStripeConnectEnabled.mockResolvedValue(true);
+    mockPrisma.$transaction.mockImplementation(
+      async (fn: (tx: typeof mockPrisma) => unknown) => fn(mockPrisma),
+    );
+    mockPrisma.payCycleFunding.findUnique.mockResolvedValue(null); // fresh close → NEW era
+    mockPrisma.payment.findMany.mockResolvedValue([]);
+    mockPrisma.payCycleFunding.create.mockResolvedValue({ id: "funding-1" });
+    mockPrisma.payoutTransfer.createMany.mockResolvedValue({ count: 1 });
+  });
+
+  it("caps the ACH fee at 500¢ once the fee-inclusive debit exceeds the $625 boundary", async () => {
+    // One US creator, $700 gross. payout = roundHalfUp(70000*0.25%) + 25 = 175 + 25 = 200.
+    // Codex G12: ACH base = 70000 + 200 = 70200; ceil(70200*0.8%)=562 → CAPPED to 500.
+    // total = 70200 + 500 = 70700. The sum-of-lines invariant holds exactly.
+    mockPrisma.payCycle.findUnique.mockResolvedValue({
+      id: "cycle-1",
+      brandId: "brand-1",
+      entries: [{ creatorId: "creator-big", totalPay: dec("700.00") }],
+    });
+    mockPrisma.connectedPayoutAccount.findMany.mockResolvedValue([
+      { userId: "creator-big", country: "US" },
+    ]);
+
+    const result = await prepareStripeConnectPayoutsForCycle("cycle-1");
+
+    expect(result).toEqual(
+      expect.objectContaining({ totalFundingAmountCents: 70_700 }),
+    );
+    expect(mockPrisma.payCycleFunding.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          totalAmountCents: 70_700,
+          creatorAmountCents: 70_000,
+          achFeeCents: 500, // capped
+          payoutFeesCents: 200,
+          crossBorderFeesCents: 0,
+          fxEstimateCents: 0,
+        }),
+      }),
+    );
+    // Σ of every persisted line equals the debit (no under/over-collection).
+    expect(70_000 + 500 + 200 + 0 + 0).toBe(70_700);
   });
 });

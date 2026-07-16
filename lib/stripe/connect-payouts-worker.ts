@@ -386,13 +386,19 @@ async function computeFundingPlan(
         ),
       0,
     );
-    const achFeeCents = stripeAchFeeCents(creatorAmountCents);
-    totalFundingAmountCents =
+    // Codex G12: the us_bank_account ACH debit is the FULL brand debit — creator
+    // gross + payout + cross-border + FX — not creator gross alone. Grossing the ACH
+    // fee up against that full base (one pass) stops the ~2¢-per-$100 under-collection
+    // where the fee was computed on `creatorAmountCents` but the debit was larger. A
+    // residual sub-cent error (the fee on the fee) is accepted; once the debit reaches
+    // the 0.8%/$5 ACH cap the fee is flat and the base makes no difference.
+    const achBaseCents =
       creatorAmountCents +
-      achFeeCents +
       payoutFeesCents +
       crossBorderFeesCents +
       fxEstimateTotalCents;
+    const achFeeCents = stripeAchFeeCents(achBaseCents);
+    totalFundingAmountCents = achBaseCents + achFeeCents;
     breakdown = {
       creatorAmountCents,
       achFeeCents,
@@ -1316,13 +1322,13 @@ export async function handleFundingPaymentIntentFailed(
   return { count: releasedCount };
 }
 
-// L1 (LOW, documented/intentional): this marks the FUNDING row DISPUTED but
-// does NOT claw back creator transfers already sent for the cycle. By design —
-// once a creator has been paid we don't reverse their money on a brand's ACH
-// dispute (that's a brand-side liability we eat, like any marketplace). TODO
-// before scale: when a dispute lands on a cycle that already has TRANSFERRED
-// rows, record a divergence alert so finance can decide whether to recover via
-// the brand rather than the creator.
+// Codex G11(a): this marks the FUNDING row DISPUTED but does NOT claw back creator
+// transfers already sent for the cycle. By design — once a creator has been paid we
+// don't reverse their money on a brand's ACH dispute (that's a brand-side liability we
+// eat, like any marketplace). The prior L1 TODO is now filled: when a dispute lands on
+// a cycle that ALREADY has TRANSFERRED rows, we record a high-severity alert so finance
+// can decide whether to recover via the brand rather than the creator. Auto-resume /
+// liability policy remains a DEFERRED owner decision — this stays alert-only.
 export async function handleFundingChargeDisputeCreated(
   dispute: Stripe.Dispute,
 ): Promise<{ count: number }> {
@@ -1338,6 +1344,40 @@ export async function handleFundingChargeDisputeCreated(
       : dispute.charge;
   const paymentIntentId = paymentIntentIdFromCharge(charge as Stripe.Charge);
   if (!paymentIntentId) return { count: 0 };
+
+  // Codex G11(a): before flipping DISPUTED, alert if creators for the disputed
+  // cycle were ALREADY paid (TRANSFERRED). Their money is not reversed; finance must
+  // decide whether to recover from the brand. Entity-scoped per cycle so it dedupes.
+  const fundings = await prisma.payCycleFunding.findMany({
+    where: { stripePaymentIntentId: paymentIntentId },
+    select: { id: true, payCycleId: true },
+  });
+  for (const funding of fundings) {
+    const transferred = await prisma.payoutTransfer.aggregate({
+      where: { payCycleId: funding.payCycleId, transferStatus: "TRANSFERRED" },
+      _count: { _all: true },
+      _sum: { amountCents: true },
+    });
+    const transferredCount = transferred._count._all;
+    if (transferredCount > 0) {
+      await recordAlert({
+        severity: "ERROR",
+        source: ALERT_SOURCES.API_STRIPE_WEBHOOK,
+        code: ALERT_CODES.STRIPE_CONNECT_FUNDING_DISPUTED_WITH_TRANSFERS,
+        message: `Chargeback on Connect funding for pay cycle ${funding.payCycleId} (paymentIntent ${paymentIntentId}) — ${transferredCount} creator transfer(s) totalling ${transferred._sum.amountCents ?? 0}¢ were ALREADY sent. Creators are NOT clawed back (brand-side liability); decide whether to recover from the brand.`,
+        entityType: "payCycle",
+        entityId: funding.payCycleId,
+        context: {
+          payCycleId: funding.payCycleId,
+          fundingId: funding.id,
+          paymentIntentId,
+          transferredCount,
+          transferredAmountCents: transferred._sum.amountCents ?? 0,
+        },
+      });
+    }
+  }
+
   return prisma.payCycleFunding.updateMany({
     where: { stripePaymentIntentId: paymentIntentId },
     data: { status: "DISPUTED" },
@@ -1495,13 +1535,14 @@ export async function runStripeConnectFundingReconciliation(params: {
   // them while OFF (keep the money state machine frozen), only surface them.
   let heldInFlight = 0;
   if (!isEnabled) {
+    const take = params.limit ?? 50;
     const held = await prisma.payCycleFunding.findMany({
       where: {
         status: { in: ["PAYMENT_PROCESSING", "PAYMENT_SUCCEEDED"] },
         stripePaymentIntentId: { not: null },
       },
       select: { id: true, payCycleId: true, status: true },
-      take: params.limit ?? 50,
+      take,
     });
     heldInFlight = held.length;
     for (const f of held) {
@@ -1515,12 +1556,99 @@ export async function runStripeConnectFundingReconciliation(params: {
         context: { payCycleId: f.payCycleId, fundingId: f.id, fundingStatus: f.status, held: true },
       });
     }
+
+    // Codex G10: the observer above only saw PAYMENT_PROCESSING/PAYMENT_SUCCEEDED WITH
+    // a PaymentIntent. Three more money-strand shapes were INVISIBLE while OFF — the
+    // brand is debited (or mid-debit) but creators are unpaid with zero signal. Detect
+    // + alert ONLY (no advance, no mutation), entity-scoped so they dedupe across ticks.
+
+    // (a) FUNDS_AVAILABLE fundings with ≥1 PENDING PayoutTransfer — the normal
+    // multi-day post-ACH window: the brand's debit cleared but creators aren't paid
+    // yet, and while OFF the transfer job never fires them.
+    const fundsAvailable = await prisma.payCycleFunding.findMany({
+      where: { status: "FUNDS_AVAILABLE" },
+      select: { id: true, payCycleId: true },
+      take,
+    });
+    let fundsAvailableStranded = 0;
+    if (fundsAvailable.length > 0) {
+      const faById = new Map(fundsAvailable.map((f) => [f.id, f]));
+      const pendingGroups = await prisma.payoutTransfer.groupBy({
+        by: ["payCycleFundingId"],
+        where: {
+          payCycleFundingId: { in: fundsAvailable.map((f) => f.id) },
+          transferStatus: "PENDING",
+        },
+        _count: { _all: true },
+      });
+      for (const g of pendingGroups) {
+        if (g._count._all <= 0) continue;
+        const f = faById.get(g.payCycleFundingId);
+        if (!f) continue;
+        fundsAvailableStranded += 1;
+        await recordAlert({
+          severity: "WARN",
+          source: ALERT_SOURCES.STRIPE_CONNECT_PAYOUTS,
+          code: ALERT_CODES.STRIPE_CONNECT_STRAND_DETECTED,
+          message: `Funds available, creators unpaid: pay cycle ${f.payCycleId} funding is FUNDS_AVAILABLE (brand already debited) with ${g._count._all} PENDING creator transfer(s), while Stripe Connect is DISABLED — transfers are NOT being sent. Re-enable Connect to resume, or pay these creators by hand.`,
+          entityType: "payCycle",
+          entityId: f.payCycleId,
+          context: { payCycleId: f.payCycleId, fundingId: f.id, pendingTransfers: g._count._all, held: true },
+        });
+      }
+    }
+
+    // (b) PAYMENT_PROCESSING fundings whose PaymentIntent id was never persisted (a
+    // crash between debit initiation and the id write). Invisible to the PI-keyed
+    // observer above, so it would sit forever with no signal while OFF.
+    const noPiFundings = await prisma.payCycleFunding.findMany({
+      where: { status: "PAYMENT_PROCESSING", stripePaymentIntentId: null },
+      select: { id: true, payCycleId: true },
+      take,
+    });
+    for (const f of noPiFundings) {
+      await recordAlert({
+        severity: "WARN",
+        source: ALERT_SOURCES.STRIPE_CONNECT_PAYOUTS,
+        code: ALERT_CODES.STRIPE_CONNECT_STRAND_DETECTED,
+        message: `In-flight debit with no PaymentIntent id: pay cycle ${f.payCycleId} funding is PAYMENT_PROCESSING but its stripePaymentIntentId is NULL, while Stripe Connect is DISABLED — not being advanced/backfilled. Re-enable Connect to reconcile, or check Stripe by hand.`,
+        entityType: "payCycle",
+        entityId: f.payCycleId,
+        context: { payCycleId: f.payCycleId, fundingId: f.id, fundingStatus: "PAYMENT_PROCESSING", missingPaymentIntentId: true, held: true },
+      });
+    }
+
+    // (c) PROCESSING PayoutTransfer rows whose stripeTransferId was never persisted
+    // (a crash between transfer create and the id write). Money for the brand's debit
+    // may have moved; while OFF the transfer reconciler never adopts it.
+    const noIdTransfers = await prisma.payoutTransfer.findMany({
+      where: { transferStatus: "PROCESSING", stripeTransferId: null },
+      select: { id: true, payCycleId: true, userId: true },
+      take,
+    });
+    for (const t of noIdTransfers) {
+      await recordAlert({
+        severity: "WARN",
+        source: ALERT_SOURCES.STRIPE_CONNECT_PAYOUTS,
+        code: ALERT_CODES.STRIPE_CONNECT_STRAND_DETECTED,
+        message: `Transfer PROCESSING with no Stripe transfer id: pay cycle ${t.payCycleId} creator ${t.userId} PayoutTransfer is PROCESSING but its stripeTransferId is NULL, while Stripe Connect is DISABLED — the transfer reconciler is not adopting it. Re-enable Connect to reconcile, or check Stripe by hand.`,
+        entityType: "payoutTransfer",
+        entityId: t.id,
+        context: { payoutTransferId: t.id, payCycleId: t.payCycleId, creatorId: t.userId, missingTransferId: true, held: true },
+      });
+    }
+
+    const offDetected =
+      heldInFlight +
+      fundsAvailableStranded +
+      noPiFundings.length +
+      noIdTransfers.length;
     // Everything below backfills real PaymentIntents or advances/finalises real debits,
     // so it stays behind the kill switch. When OFF we're done after detection.
     return {
-      scanned: orphanPending.length + heldInFlight,
+      scanned: orphanPending.length + offDetected,
       updated: 0,
-      skipped: orphanPending.length + heldInFlight,
+      skipped: orphanPending.length + offDetected,
     };
   }
 
@@ -2023,6 +2151,34 @@ export async function handlePayoutTransferEvent(
           ? { payCycleId, userId }
           : null;
   if (!where) return { count: 0 };
+
+  // Codex G11(c): a reversal flips creator money-state (→ REVERSED / payoutStatus
+  // FAILED) but previously did so with NO signal. Read the affected rows FIRST so we
+  // can alert per reversed transfer (entity-scoped per transfer, so webhook redelivery
+  // dedupes), then apply the SAME status bookkeeping below (unchanged).
+  if (reversed) {
+    const affected = await prisma.payoutTransfer.findMany({
+      where,
+      select: { id: true, payCycleId: true, userId: true, amountCents: true },
+    });
+    for (const row of affected) {
+      await recordAlert({
+        severity: "ERROR",
+        source: ALERT_SOURCES.API_STRIPE_WEBHOOK,
+        code: ALERT_CODES.STRIPE_CONNECT_TRANSFER_REVERSED,
+        message: `Stripe transfer ${transfer.id ?? "(unknown)"} for creator ${row.userId} in pay cycle ${row.payCycleId} was REVERSED (amount ${row.amountCents}¢) — the payout is now REVERSED/FAILED; reconcile whether the creator still needs paying.`,
+        entityType: "payoutTransfer",
+        entityId: row.id,
+        context: {
+          payoutTransferId: row.id,
+          payCycleId: row.payCycleId,
+          creatorId: row.userId,
+          stripeTransferId: transfer.id,
+          amountCents: row.amountCents,
+        },
+      });
+    }
+  }
 
   return prisma.payoutTransfer.updateMany({
     where,

@@ -725,6 +725,43 @@ async function alertPlatformChargeReversal(
       });
       return;
     }
+
+    // Codex G11(b): a refund on a brand Connect FUNDING charge, matched by the
+    // funding's stripePaymentIntentId. This previously fell through to the "unknown
+    // customer" logged skip below and was dropped silently. Alert-only — we do NOT
+    // write PayCycleFundingStatus.REFUNDED (status policy is a deferred owner
+    // decision) — and include whether the cycle's creator transfers already fired.
+    // (A funding DISPUTE never reaches here: handleFundingChargeDisputeCreated matches
+    // it earlier in the dispatch and breaks before this platform alert.)
+    const funding = await prisma.payCycleFunding.findFirst({
+      where: { stripePaymentIntentId: paymentIntentId },
+      select: { id: true, payCycleId: true },
+    });
+    if (funding) {
+      const transferredCount = await prisma.payoutTransfer.count({
+        where: {
+          payCycleId: funding.payCycleId,
+          transferStatus: "TRANSFERRED",
+        },
+      });
+      await recordAlert({
+        severity,
+        source: ALERT_SOURCES.API_STRIPE_WEBHOOK,
+        code: ALERT_CODES.STRIPE_CONNECT_FUNDING_REFUNDED,
+        message: `Connect funding charge ${kind} for pay cycle ${funding.payCycleId} (paymentIntent ${paymentIntentId}) — the brand's ACH debit was reversed. ${transferredCount} creator transfer(s) already fired. No status change is applied; reconcile by hand.`,
+        entityType: "payCycle",
+        entityId: funding.payCycleId,
+        context: {
+          paymentIntentId,
+          chargeId: charge.id,
+          fundingId: funding.id,
+          transfersAlreadyFired: transferredCount > 0,
+          transferredCount,
+          kind,
+        },
+      });
+      return;
+    }
   }
 
   // 2. Platform subscription (plan) charge, matched by customer id.
