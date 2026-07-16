@@ -28,9 +28,17 @@ vi.mock("@/lib/community/roadmap", () => ({
 }));
 vi.mock("@/lib/community/roadmap-completion", () => ({
   recordRoadmapCompletion: mocks.recordRoadmapCompletion,
+  RoadmapFieldValidationError: class RoadmapFieldValidationError extends Error {
+    fieldErrors: Record<string, string>;
+    constructor(fieldErrors: Record<string, string>) {
+      super("Required roadmap step fields are missing or invalid");
+      this.fieldErrors = fieldErrors;
+    }
+  },
 }));
 
 import { POST } from "../route";
+import { RoadmapFieldValidationError } from "@/lib/community/roadmap-completion";
 
 const MEMBER_ID = "member-1";
 const STEP_ID = "step-1";
@@ -70,8 +78,50 @@ describe("POST /api/community/roadmap/steps/[id]/check", () => {
     const res = await POST(req({ completed: true }), params());
     expect(res.status).toBe(200);
     await expect(res.json()).resolves.toEqual({ completed: true });
-    expect(mocks.recordRoadmapCompletion).toHaveBeenCalledWith(STEP_ID, MEMBER_ID);
+    // 3rd arg (now) is left undefined so recordRoadmapCompletion's own default
+    // applies; 4th arg defaults to [] when the body carries no fieldResponses.
+    expect(mocks.recordRoadmapCompletion).toHaveBeenCalledWith(STEP_ID, MEMBER_ID, undefined, []);
     expect(mocks.prisma.roadmapStepProgress.upsert).not.toHaveBeenCalled();
+  });
+
+  it("passes fieldResponses through to recordRoadmapCompletion when the body includes them", async () => {
+    const fieldResponses = [{ fieldId: "f1", value: "https://x.com/portfolio" }];
+    const res = await POST(req({ completed: true, fieldResponses }), params());
+    expect(res.status).toBe(200);
+    expect(mocks.recordRoadmapCompletion).toHaveBeenCalledWith(
+      STEP_ID,
+      MEMBER_ID,
+      undefined,
+      fieldResponses,
+    );
+  });
+
+  it("maps a RoadmapFieldValidationError to 400 with the per-field errors in the body", async () => {
+    mocks.recordRoadmapCompletion.mockRejectedValue(
+      new RoadmapFieldValidationError({ f1: "This field is required" }),
+    );
+    const res = await POST(req({ completed: true }), params());
+    expect(res.status).toBe(400);
+    await expect(res.json()).resolves.toEqual({
+      error: "Missing or invalid required fields",
+      fieldErrors: { f1: "This field is required" },
+    });
+  });
+
+  it("rejects a fieldResponses array over the 10-field cap with 400 (never reaches recordRoadmapCompletion)", async () => {
+    const fieldResponses = Array.from({ length: 11 }, (_, i) => ({ fieldId: `f${i}`, value: "x" }));
+    const res = await POST(req({ completed: true, fieldResponses }), params());
+    expect(res.status).toBe(400);
+    expect(mocks.recordRoadmapCompletion).not.toHaveBeenCalled();
+  });
+
+  it("rejects a malformed fieldResponses entry (missing value) with 400", async () => {
+    const res = await POST(
+      req({ completed: true, fieldResponses: [{ fieldId: "f1" }] }),
+      params(),
+    );
+    expect(res.status).toBe(400);
+    expect(mocks.recordRoadmapCompletion).not.toHaveBeenCalled();
   });
 
   it("unchecks a TODO step (completed: false) via the Prisma upsert, not recordRoadmapCompletion", async () => {

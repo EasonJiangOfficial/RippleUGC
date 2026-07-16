@@ -3875,10 +3875,72 @@ model RoadmapStep {
   module       CourseModule?         @relation(fields: [moduleId], references: [id], onDelete: SetNull)
   roadmap      Roadmap               @relation(fields: [roadmapId], references: [id], onDelete: Cascade)
   progress     RoadmapStepProgress[]
+  // Typed input fields the leader attaches to a TODO/MODULE step (e.g. "enter
+  // your portfolio URL"). FORBIDDEN on LESSON steps — a lesson auto-completes
+  // via watch progress with zero input, so a required field would be
+  // unsatisfiable. Enforced app-side (builder UI + server 400 + the completion
+  // choke point), not by a DB constraint (Postgres can't CHECK a sibling table).
+  fields       RoadmapStepField[]
 
   @@index([roadmapId])
   @@index([lessonId])
   @@index([moduleId])
+}
+
+enum RoadmapStepFieldType {
+  TEXT
+  NUMBER
+  URL
+  PHONE
+  EMAIL
+}
+
+// v1 wired auto-fill targets — BrandMembership columns ONLY (community-scoped
+// personal info). NEVER User.email: it's the next-auth login identity, so an
+// EMAIL-typed field is collect-only (no EMAIL mapping value exists here).
+enum RoadmapStepFieldMapping {
+  NONE
+  PORTFOLIO_URL
+  PHONE
+}
+
+// A leader-defined input a member must (or may) fill in to complete a TODO/
+// MODULE step — e.g. "Portfolio URL" (type URL, mapping PORTFOLIO_URL) so the
+// leader can auto-fill BrandMembership.portfolioUrl from the member's own
+// submission. Cascade from the step: deleting a step deletes its fields (and,
+// via RoadmapStepFieldResponse's own cascade, every response to them).
+model RoadmapStepField {
+  id        String                    @id @default(cuid())
+  stepId    String
+  step      RoadmapStep               @relation(fields: [stepId], references: [id], onDelete: Cascade)
+  label     String
+  type      RoadmapStepFieldType
+  required  Boolean                   @default(false)
+  mapping   RoadmapStepFieldMapping   @default(NONE)
+  sortOrder Int                       @default(0)
+  createdAt DateTime                  @default(now())
+  updatedAt DateTime                  @updatedAt
+  responses RoadmapStepFieldResponse[]
+
+  @@index([stepId])
+}
+
+// One member's answer to one field. Upsert-idempotent on [fieldId, userId] —
+// a re-submission (e.g. uncheck → edit → re-check) overwrites the prior value
+// rather than accumulating rows. Copy semantics: this is the value AT
+// SUBMISSION TIME, not a live link — deleting/remapping the field later does
+// not retroactively change anything already auto-filled from it.
+model RoadmapStepFieldResponse {
+  id        String           @id @default(cuid())
+  fieldId   String
+  field     RoadmapStepField @relation(fields: [fieldId], references: [id], onDelete: Cascade)
+  userId    String // the member (creator) — mirrors RoadmapStepProgress.userId style, no User FK
+  value     String           @db.Text
+  createdAt DateTime         @default(now())
+  updatedAt DateTime         @updatedAt
+
+  @@unique([fieldId, userId])
+  @@index([userId])
 }
 
 // Per-member per-step state. Due date is DERIVED (join + offset); we persist the

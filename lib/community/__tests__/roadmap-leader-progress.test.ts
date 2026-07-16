@@ -51,9 +51,9 @@ describe("getMemberRoadmapProgressForLeader (IDOR-guarded single member)", () =>
       published: true,
     });
     prismaMock.roadmapStep.findMany.mockResolvedValue([
-      { id: "s1", kind: "TODO", title: "A", description: null, week: 1, startDayOffset: null, dueDayOffset: 0, progress: [{ completedAt: new Date("2026-06-05") }], lesson: null },
-      { id: "s2", kind: "TODO", title: "B", description: null, week: 1, startDayOffset: null, dueDayOffset: 2, progress: [], lesson: null }, // due JOIN+2 → overdue at NOW
-      { id: "s3", kind: "TODO", title: "C", description: null, week: 15, startDayOffset: null, dueDayOffset: 0, progress: [], lesson: null }, // week 15 → due JOIN+98 → upcoming
+      { id: "s1", kind: "TODO", title: "A", description: null, week: 1, startDayOffset: null, dueDayOffset: 0, progress: [{ completedAt: new Date("2026-06-05") }], lesson: null, fields: [] },
+      { id: "s2", kind: "TODO", title: "B", description: null, week: 1, startDayOffset: null, dueDayOffset: 2, progress: [], lesson: null, fields: [] }, // due JOIN+2 → overdue at NOW
+      { id: "s3", kind: "TODO", title: "C", description: null, week: 15, startDayOffset: null, dueDayOffset: 0, progress: [], lesson: null, fields: [] }, // week 15 → due JOIN+98 → upcoming
     ]);
 
     const p = await getMemberRoadmapProgressForLeader("b1", "m1", NOW);
@@ -123,9 +123,9 @@ describe("getMemberRoadmapSummaries (creator-dashboard card)", () => {
     // getMemberRoadmapView for c1:
     prismaMock.roadmap.findUnique.mockResolvedValue({ id: "r1", title: "Onboarding", published: true });
     prismaMock.roadmapStep.findMany.mockResolvedValue([
-      { id: "s1", kind: "TODO", title: "A", description: null, week: 1, startDayOffset: null, dueDayOffset: 0, progress: [{ completedAt: new Date("2026-06-02") }], lesson: null },
-      { id: "s2", kind: "TODO", title: "B", description: null, week: 1, startDayOffset: null, dueDayOffset: 2, progress: [], lesson: null }, // overdue at NOW
-      { id: "s3", kind: "TODO", title: "C", description: null, week: 15, startDayOffset: null, dueDayOffset: 0, progress: [], lesson: null }, // upcoming
+      { id: "s1", kind: "TODO", title: "A", description: null, week: 1, startDayOffset: null, dueDayOffset: 0, progress: [{ completedAt: new Date("2026-06-02") }], lesson: null, fields: [] },
+      { id: "s2", kind: "TODO", title: "B", description: null, week: 1, startDayOffset: null, dueDayOffset: 2, progress: [], lesson: null, fields: [] }, // overdue at NOW
+      { id: "s3", kind: "TODO", title: "C", description: null, week: 15, startDayOffset: null, dueDayOffset: 0, progress: [], lesson: null, fields: [] }, // upcoming
     ]);
     // Same mocked function serves BOTH this test's org-lookup call (my
     // roadmapEnabled gate, inside getMemberRoadmapView) AND the brandName

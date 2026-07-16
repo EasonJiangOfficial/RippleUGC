@@ -38,6 +38,7 @@ describe("getMemberRoadmapView — week-aware due dates + week titles", () => {
         dueDayOffset: 2, // Week 2, day 3
         progress: [],
         lesson: null,
+        fields: [],
       },
     ]);
     prismaMock.roadmapWeek.findMany.mockResolvedValue([
@@ -66,6 +67,7 @@ describe("getMemberRoadmapView — week-aware due dates + week titles", () => {
         dueDayOffset: 2, // …through Week 2 day 3
         progress: [],
         lesson: null,
+        fields: [],
       },
     ]);
     prismaMock.roadmapWeek.findMany.mockResolvedValue([]);
@@ -120,6 +122,7 @@ describe("getMemberRoadmapView — roadmapEnabled master toggle (Settings → Fe
         dueDayOffset: 0,
         progress: [],
         lesson: null,
+        fields: [],
       },
     ]);
     prismaMock.roadmapWeek.findMany.mockResolvedValue([]);

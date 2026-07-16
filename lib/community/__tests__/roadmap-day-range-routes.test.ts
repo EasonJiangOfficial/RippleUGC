@@ -43,6 +43,10 @@ const { requireLeaderMock, findOwnedLessonMock, prismaMock } = vi.hoisted(
         update: vi.fn(),
       },
       roadmapStepProgress: { updateMany: vi.fn() },
+      // PATCH steps/[id] bundles the scalar update (+ reminder-clear + field
+      // reconcile, when present) into ONE $transaction (fix round 1: all-or-
+      // nothing). No test here sends `fields`, so this just runs the array through.
+      $transaction: vi.fn((arr: unknown[]) => Promise.all(arr)),
     },
   }),
 );

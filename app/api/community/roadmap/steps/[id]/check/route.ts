@@ -11,10 +11,20 @@ import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { requireCommunityMember } from "@/lib/community/member-access";
 import { getStepForMember } from "@/lib/community/roadmap";
-import { recordRoadmapCompletion } from "@/lib/community/roadmap-completion";
+import {
+  recordRoadmapCompletion,
+  RoadmapFieldValidationError,
+} from "@/lib/community/roadmap-completion";
+import { fieldResponsesArraySchema } from "@/lib/community/roadmap-step-fields";
 import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
 
-const schema = z.object({ completed: z.boolean() });
+const schema = z.object({
+  completed: z.boolean(),
+  // Only applied when completed:true (recordRoadmapCompletion ignores it on
+  // an uncheck) — a step's answers travel together with the completion that
+  // submits them, per the locked design (no separate "save draft" endpoint).
+  fieldResponses: fieldResponsesArraySchema.optional(),
+});
 
 async function postHandler(
   req: NextRequest,
@@ -63,7 +73,20 @@ async function postHandler(
 
   if (parsed.data.completed) {
     // Write-once completion + instant manager/client emails (shared service).
-    await recordRoadmapCompletion(id, memberId);
+    // Cross-tenant / cross-step fieldIds and missing/invalid required fields
+    // are both rejected atomically inside the transaction (gateFieldResponses),
+    // so nothing is written on a 400 here.
+    try {
+      await recordRoadmapCompletion(id, memberId, undefined, parsed.data.fieldResponses ?? []);
+    } catch (err) {
+      if (err instanceof RoadmapFieldValidationError) {
+        return NextResponse.json(
+          { error: "Missing or invalid required fields", fieldErrors: err.fieldErrors },
+          { status: 400 },
+        );
+      }
+      throw err;
+    }
   } else {
     // Uncheck — clear the completion only; no emails.
     await prisma.roadmapStepProgress.upsert({
