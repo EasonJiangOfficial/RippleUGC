@@ -30,6 +30,32 @@ import { Prisma, type CommunityOpportunityKind, type CommunityOpportunityStatus 
 export type EffectiveStatus = CommunityOpportunityStatus | "EXPIRED";
 
 /**
+ * Read-time outbound-URL boundary for `externalLink` (plan §3.1, codex CX-5 /
+ * panel CV-2). Write-time `httpUrlSchema` + the client `isHttpUrl` guard mitigate
+ * today, but §3.1 requires EVERY outbound URL re-validated AT READ — the DTO is
+ * the last boundary before the wire. Parse with `new URL(...)` (guard the throw)
+ * and emit the value ONLY when it is an absolute `http:`/`https:` URL; a
+ * `javascript:` / `data:` / `ftp:` / protocol-relative / relative / malformed
+ * value becomes `null`. Unlike the members-view `safeOutboundUrl` (which also
+ * permits same-origin relative paths), an opportunity link is always an absolute
+ * outbound URL, so relative values are rejected too.
+ */
+export function safeExternalHttpUrl(url: string | null | undefined): string | null {
+  if (!url) return null;
+  const trimmed = url.trim();
+  if (trimmed === "") return null;
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    return null;
+  }
+  return parsed.protocol === "http:" || parsed.protocol === "https:"
+    ? trimmed
+    : null;
+}
+
+/**
  * An OPEN opportunity whose deadline has passed is "EXPIRED" (derived, NEVER a
  * stored status — the DB row stays OPEN so a leader can reopen it by bumping the
  * deadline). Every other row reports its stored status verbatim.
@@ -121,7 +147,7 @@ export function mapLeaderOpportunity(
     payRange: row.payRange,
     deadline: row.deadline,
     slots: row.slots,
-    externalLink: row.externalLink,
+    externalLink: safeExternalHttpUrl(row.externalLink),
     kind: row.kind,
     status: row.status,
     closeReason: row.closeReason,
@@ -214,7 +240,7 @@ export function mapMemberOpportunity(
     payRange: row.payRange,
     deadline: row.deadline,
     slots: row.slots,
-    externalLink: row.externalLink,
+    externalLink: safeExternalHttpUrl(row.externalLink),
     kind: row.kind,
     status: row.status,
     createdAt: row.createdAt,

@@ -139,6 +139,47 @@ describe("LEADER_OPPORTUNITY_SELECT + mapLeaderOpportunity — full", () => {
   });
 });
 
+describe("T9: externalLink read-time http(s) validation (CJ-6 / codex CX-5 / CV-2)", () => {
+  // The DTO is the boundary: a hostile/malformed externalLink that somehow
+  // reached the DB (write-time schema bypass, legacy row) must NEVER reach the
+  // wire as a live href. Only absolute http(s) survives; everything else → null.
+  const BAD: Array<[string, string | null]> = [
+    ["javascript:alert(1)", null],
+    ["JavaScript:alert(1)", null], // scheme is case-insensitive in URL()
+    ["data:text/html,<script>1</script>", null],
+    ["ftp://files.example/x", null],
+    ["//evil.example/x", null], // protocol-relative → not absolute http(s)
+    ["/relative/path", null], // relative → rejected (unlike safeOutboundUrl)
+    ["not a url at all", null],
+    ["https://", null], // malformed https (no host) → URL() throws → null
+    ["  ", null], // blank-after-trim → null
+  ];
+
+  it.each(BAD)("member DTO: %s → null", (input, expected) => {
+    const dto = mapMemberOpportunity(memberRow({ externalLink: input }), AUTHOR, NOW);
+    expect(dto.externalLink).toBe(expected);
+  });
+
+  it.each(BAD)("leader DTO: %s → null", (input, expected) => {
+    const dto = mapLeaderOpportunity(leaderRow({ externalLink: input }), NOW);
+    expect(dto.externalLink).toBe(expected);
+  });
+
+  it("a valid https URL passes through unchanged on BOTH DTOs", () => {
+    const ok = "https://brand.example/brief?ref=abc";
+    expect(mapMemberOpportunity(memberRow({ externalLink: ok }), AUTHOR, NOW).externalLink).toBe(ok);
+    expect(mapLeaderOpportunity(leaderRow({ externalLink: ok }), NOW).externalLink).toBe(ok);
+  });
+
+  it("a valid http URL passes on BOTH DTOs; a null link stays null", () => {
+    const ok = "http://brand.example/brief";
+    expect(mapMemberOpportunity(memberRow({ externalLink: ok }), AUTHOR, NOW).externalLink).toBe(ok);
+    expect(mapLeaderOpportunity(leaderRow({ externalLink: ok }), NOW).externalLink).toBe(ok);
+    expect(mapMemberOpportunity(memberRow({ externalLink: null }), AUTHOR, NOW).externalLink).toBeNull();
+    expect(mapLeaderOpportunity(leaderRow({ externalLink: null }), NOW).externalLink).toBeNull();
+  });
+});
+
 describe("deriveEffectiveStatus / mapper effectiveStatus — query-time expiry (§6)", () => {
   it("an OPEN row past its deadline is EXPIRED (derived, not stored)", () => {
     expect(deriveEffectiveStatus("OPEN", PAST, NOW)).toBe("EXPIRED");
