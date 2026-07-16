@@ -9,8 +9,13 @@
  * K-5 (codex findings 4 + 7): the read path is now a PURE READ — `findUnique` +
  * in-memory defaults, NEVER a write-capable `upsert`. These tests PROVE no write
  * statement is issued on the read/preview path (the funding-preview GET and the
- * funding-locked transfer tx both reach getSiteSettings) and that a MISSING row
- * still yields the documented defaults (both payout switches ON).
+ * funding-locked transfer tx both reach getSiteSettings).
+ *
+ * L-2 (Lens-3 LOW#2): a genuinely MISSING row yields the NON-money schema defaults
+ * but fails the two payout money seams CLOSED (stripeConnectEnabled +
+ * wisePayoutsEnabled → false) — a missing settings row must never enable money
+ * movement. When the row EXISTS its real values win (the fail-closed path is never
+ * consulted).
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -71,28 +76,41 @@ describe("K-5: PURE READ — never a write-capable upsert/create", () => {
     expect(update).not.toHaveBeenCalled();
   });
 
-  it("a MISSING row (findUnique → null) falls back to defaults WITHOUT creating it", async () => {
+  it("a MISSING row (findUnique → null) falls back to defaults WITHOUT creating it, but the two payout money seams fail CLOSED", async () => {
     findUnique.mockResolvedValue(null);
     const settings = await getSiteSettings();
-    // Documented defaults — both payout kill switches ON.
-    expect(settings.stripeConnectEnabled).toBe(true);
-    expect(settings.wisePayoutsEnabled).toBe(true);
-    // Full schema-default surface reachable by every other caller.
+    // L-2: a genuinely absent settings row must NEVER enable money movement —
+    // both payout kill switches fail CLOSED (false), not ON.
+    expect(settings.stripeConnectEnabled).toBe(false);
+    expect(settings.wisePayoutsEnabled).toBe(false);
+    // The 19 NON-money fields keep their schema default surface for every other caller.
     expect(settings.maxFreeRefreshes).toBe(1);
     expect(settings.viewFreezeDays).toBe(30);
     expect(String(settings.brandSeatPriceUsd)).toBe("49");
+    expect(settings.maintenanceMode).toBe(false);
     // CRITICAL: the absent row was NOT lazily written.
     expect(upsert).not.toHaveBeenCalled();
     expect(create).not.toHaveBeenCalled();
   });
 
-  it("both toggles read defaults ON from a missing row (money seams fail OPEN to the documented default)", async () => {
+  it("both toggles fail CLOSED from a missing row (L-2: a missing settings row can never enable a payout money seam)", async () => {
     findUnique.mockResolvedValue(null);
-    await expect(getStripeConnectEnabled({ fresh: true })).resolves.toBe(true);
+    await expect(getStripeConnectEnabled({ fresh: true })).resolves.toBe(false);
     invalidateSettingsCache();
     findUnique.mockResolvedValue(null);
-    await expect(getWisePayoutsEnabled({ fresh: true })).resolves.toBe(true);
+    await expect(getWisePayoutsEnabled({ fresh: true })).resolves.toBe(false);
     expect(upsert).not.toHaveBeenCalled();
+  });
+
+  it("a PRESENT row's payout toggles are UNCHANGED — an existing row that is ON stays ON (L-2 only touches the absent case)", async () => {
+    // The normal, seeded case: the row exists with both switches ON → the fail-closed
+    // fallback is NEVER consulted; the row's real values win.
+    findUnique.mockResolvedValue(
+      row({ stripeConnectEnabled: true, wisePayoutsEnabled: true }),
+    );
+    const settings = await getSiteSettings({ fresh: true });
+    expect(settings.stripeConnectEnabled).toBe(true);
+    expect(settings.wisePayoutsEnabled).toBe(true);
   });
 });
 

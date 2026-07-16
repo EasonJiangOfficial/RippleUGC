@@ -18,10 +18,11 @@ let cachedAt = 0;
 const CACHE_TTL_MS = 30_000; // 30 seconds
 
 /**
- * In-memory default used ONLY when the `default` row does not exist yet. Mirrors
- * the schema `@default(...)` for every column so a fresh DB (pre-seed) reads the
- * documented defaults — critically both payout kill switches default ON. Never
- * persisted; the migration/admin-write path owns the real row.
+ * In-memory mirror of the schema `@default(...)` for every column. This is what a
+ * SEEDED `default` row looks like (both payout kill switches default ON in the
+ * schema). It is NOT the value returned for a genuinely absent row — see
+ * `absentRowFailClosedSettings` (L-2): a MISSING row fails the two payout money
+ * seams CLOSED. Never persisted; the migration/admin-write path owns the real row.
  */
 function defaultSiteSettings(): SiteSettings {
   return {
@@ -50,10 +51,34 @@ function defaultSiteSettings(): SiteSettings {
 }
 
 /**
- * Returns the single SiteSettings row, or the in-memory defaults when it does not
- * exist yet. Result is cached in-memory for 30 s to avoid hitting the DB on every
- * request; `{ fresh: true }` bypasses the cache (money kill-switch freshness).
- * NEVER writes — see the module doc comment.
+ * L-2 (Lens-3 LOW#2): fail-CLOSED fallback for a genuinely ABSENT SiteSettings row.
+ *
+ * A missing `default` row means the seed migration (…_seed_site_settings_default)
+ * has NOT applied yet — a fresh/unseeded DB, or a deploy-ordering window where the
+ * worker reads settings before the migration runs. In that state the two payout
+ * MONEY seams must NEVER default ON: a missing settings row must never enable money
+ * movement. So this overrides `stripeConnectEnabled` and `wisePayoutsEnabled` to
+ * FALSE while leaving every OTHER field at its schema default (a missing row still
+ * yields sane non-money defaults — refresh caps, freeze window, seat price, etc.).
+ *
+ * This is reached ONLY when `findUnique` → null. When the row EXISTS (the normal,
+ * seeded case) the row's real values win and this is never consulted — so a seeded
+ * schema default of ON is preserved exactly.
+ */
+function absentRowFailClosedSettings(): SiteSettings {
+  return {
+    ...defaultSiteSettings(),
+    stripeConnectEnabled: false,
+    wisePayoutsEnabled: false,
+  };
+}
+
+/**
+ * Returns the single SiteSettings row, or a fail-CLOSED fallback when it does not
+ * exist yet (L-2: a missing row disables both payout money seams; all other fields
+ * keep their schema default). Result is cached in-memory for 30 s to avoid hitting
+ * the DB on every request; `{ fresh: true }` bypasses the cache (money kill-switch
+ * freshness). NEVER writes — see the module doc comment.
  */
 export async function getSiteSettings(opts?: {
   fresh?: boolean;
@@ -65,7 +90,8 @@ export async function getSiteSettings(opts?: {
   const row = await prisma.siteSettings.findUnique({
     where: { id: "default" },
   });
-  const settings = row ?? defaultSiteSettings();
+  // L-2: a genuinely absent row fails the payout money seams CLOSED (never ON).
+  const settings = row ?? absentRowFailClosedSettings();
 
   cached = settings;
   cachedAt = Date.now();
