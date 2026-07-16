@@ -12,7 +12,11 @@
  *     applicants, or any foreign identity (C1).
  */
 import { Prisma } from "@prisma/client";
-import { deriveEffectiveStatus, type EffectiveStatus } from "./dto";
+import {
+  MEMBER_OPPORTUNITY_SELECT,
+  mapMemberOpportunity,
+  type MemberOpportunityDTO,
+} from "./dto";
 
 /* -------------------------------------------------------------------------- */
 /* Leader queue                                                                */
@@ -60,22 +64,19 @@ export function mapLeaderApplication(
 /* Member "my applications"                                                    */
 /* -------------------------------------------------------------------------- */
 
+// CJ-3 / codex CX-3: the nested opportunity is selected with the SAME
+// MEMBER_OPPORTUNITY_SELECT the browse board uses, so there is ONE member-facing
+// projection. `mapMineApplication` then delegates that opportunity to the single
+// `mapMemberOpportunity` boundary — the ONLY strip for member-facing opportunity
+// data (§3.3). A future field added to the member select is validated/stripped in
+// exactly one place instead of leaking through a second ad-hoc allowlist.
 export const MINE_APPLICATION_SELECT = {
   id: true,
   status: true,
   note: true,
   decidedAt: true,
   createdAt: true,
-  opportunity: {
-    select: {
-      id: true,
-      title: true,
-      deadline: true,
-      status: true,
-      kind: true,
-      slots: true,
-    },
-  },
+  opportunity: { select: MEMBER_OPPORTUNITY_SELECT },
 } satisfies Prisma.CommunityOpportunityApplicationSelect;
 
 export type MineApplicationRow = Prisma.CommunityOpportunityApplicationGetPayload<{
@@ -88,19 +89,13 @@ export interface MineApplicationDTO {
   note: string | null;
   decidedAt: Date | null;
   createdAt: Date;
-  opportunity: {
-    id: string;
-    title: string;
-    deadline: Date | null;
-    status: string;
-    kind: string;
-    slots: number | null;
-    effectiveStatus: EffectiveStatus;
-  };
+  /** The parent opportunity, mapped through the ONE member boundary. */
+  opportunity: MemberOpportunityDTO;
 }
 
 export function mapMineApplication(
   row: MineApplicationRow,
+  viewerUserId: string,
   now: Date = new Date(),
 ): MineApplicationDTO {
   return {
@@ -109,18 +104,8 @@ export function mapMineApplication(
     note: row.note,
     decidedAt: row.decidedAt,
     createdAt: row.createdAt,
-    opportunity: {
-      id: row.opportunity.id,
-      title: row.opportunity.title,
-      deadline: row.opportunity.deadline,
-      status: row.opportunity.status,
-      kind: row.opportunity.kind,
-      slots: row.opportunity.slots,
-      effectiveStatus: deriveEffectiveStatus(
-        row.opportunity.status,
-        row.opportunity.deadline,
-        now,
-      ),
-    },
+    // The mandated single member-opportunity strip (postedByUserId dropped,
+    // externalLink re-validated as http(s), effectiveStatus derived).
+    opportunity: mapMemberOpportunity(row.opportunity, viewerUserId, now),
   };
 }

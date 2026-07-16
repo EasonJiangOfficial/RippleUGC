@@ -96,7 +96,12 @@ export interface MemberListResponse {
   nextCursor: string | null;
 }
 
-/** A row on the member's "Applied" list (GET .../opportunities/applications/mine). */
+/**
+ * A row on the member's "Applied" list (GET .../opportunities/applications/mine).
+ * The nested `opportunity` is the SAME member-opportunity shape as the browse
+ * board (mapped through the one `mapMemberOpportunity` boundary, CJ-3) — no
+ * foreign `postedByUserId`, ever.
+ */
 export interface MyApplication {
   id: string;
   status: ApplicationStatus;
@@ -106,10 +111,18 @@ export interface MyApplication {
   opportunity: {
     id: string;
     title: string;
+    description: string | null;
+    niches: string[];
+    videoType: string | null;
+    bonuses: string | null;
+    payRange: string | null;
     deadline: string | null;
-    status: OpportunityStatus;
-    kind: OpportunityKind;
     slots: number | null;
+    externalLink: string | null;
+    kind: OpportunityKind;
+    status: OpportunityStatus;
+    createdAt: string;
+    isMine: boolean;
     effectiveStatus: EffectiveStatus;
   };
 }

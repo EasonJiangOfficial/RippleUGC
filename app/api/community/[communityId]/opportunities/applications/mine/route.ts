@@ -62,7 +62,9 @@ async function handleGet(req: Request, ctx: Ctx): Promise<NextResponse> {
   const now = new Date();
   const { page, nextCursor } = paginate(rows);
   return NextResponse.json({
-    applications: page.map((r) => mapMineApplication(r, now)),
+    // viewer = the acting member; the nested opportunity is stripped through the
+    // ONE mapMemberOpportunity boundary (CJ-3).
+    applications: page.map((r) => mapMineApplication(r, guard.memberId, now)),
     nextCursor,
   });
 }
