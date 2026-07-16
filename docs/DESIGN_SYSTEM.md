@@ -1,5 +1,90 @@
 # RippleUGC Design System
 
+> ## R0 — shadcn primitive kit (INTERIM, additive) — read this first
+>
+> The redesign is being executed in phases. **R0 introduced a shadcn/ui
+> primitive kit mapped onto TODAY's palette.** It is ADDITIVE ONLY — existing
+> pages render pixel-identical; nothing has been migrated yet.
+>
+> **DEFERRED by owner directive:** the visual-language pass in
+> `docs/plans/redesign-shadcn-2026-07.md` §§1–3 (the new blue-ink/paper
+> palette, Space Grotesk / IBM Plex Mono fonts, poster styling) is NOT applied
+> in R0. Do not introduce those tokens/fonts yet. The one styling exception
+> shipped in R0 is the **RippleLoader** (below), which replaces the spinner.
+>
+> ### Where things live
+> - **New / migrated code imports `@/components/shadcn/*`** (kebab-case files,
+>   e.g. `@/components/shadcn/button`). Config: `components.json`
+>   (style `new-york`, `cssVariables: true`, alias `ui → @/components/shadcn`,
+>   `utils → @/lib/utils` `cn`).
+> - The **old kit is DEPRECATED and retired wave by wave**: the PascalCase
+>   `components/ui/*` files (`Button`, `Input`, `Badge`, `Toggle`, `Modal`,
+>   `Toast`, `GlassCard`, `SlideoutPanel`, `Spinner`, …). Do not build new
+>   surfaces on them. Migration targets (per plan §5): `Modal → Dialog`,
+>   `SlideoutPanel → Sheet`, `Toast → sonner`, `GlassCard → Card`,
+>   `Button/Input/Badge/Toggle → shadcn` equivalents.
+>
+> ### Token bridge (shadcn ← today's palette)
+> `app/globals.css` adds one additive `:root` block mapping shadcn's semantic
+> slots onto the app's existing tokens (direct `var()` values, **no `hsl()`
+> wrapper** — matches how `--background` is already used). Because each maps to
+> a flip-aware token, a single `:root` definition auto-adapts under `.dark`
+> (custom properties resolve at the use site):
+>
+> | shadcn slot | bridges to | value (light / dark) |
+> |---|---|---|
+> | `--primary` / `--primary-foreground` | `--color-primary` / `--color-primary-foreground` | `#2563eb`/`#3b82f6` · `#fff` |
+> | `--card` / `--popover` | `--surface` | `#ffffff` / `#18181b` |
+> | `--secondary` / `--muted` | `--surface-secondary` | `#f0f0f2` / `rgba(255,255,255,.03)` |
+> | `--accent` | `--surface-hover` | `#eaeaed` / `rgba(255,255,255,.10)` |
+> | `--muted-foreground` | `--glass-text-muted` | `#6b7280` / `#a1a1aa` |
+> | `--border` | `--glass-border` | `rgba(0,0,0,.07)` / `rgba(255,255,255,.08)` |
+> | `--input` | `--input-border` | `rgba(0,0,0,.12)` / `rgba(255,255,255,.1)` |
+> | `--ring` | `--color-primary` | focus ink |
+> | `--destructive` | `--color-danger` | `#dc2626` / `#ef4444` (white fg) |
+>
+> These are bridge tokens to today's look, **not** the new language. Dark mode
+> stays class-based (`.dark` on `<html>`, driven by `@/lib/theme-context`).
+> `tailwind.config.ts` exposes the matching color keys plus `borderRadius`
+> `lg`/`md` (see below); `sonner` is wired to `@/lib/theme-context` (no
+> `next-themes`).
+>
+> ### Radius — ONE token
+> `--radius: 0.5rem` (plan §1 `md` default). Wired via `tailwind.config`
+> `borderRadius.lg = var(--radius)` (0.5rem) and `md = calc(var(--radius) - 2px)`
+> (0.375rem). At 0.5rem these **equal Tailwind v3 defaults**, so existing
+> `rounded-lg`/`rounded-md` are numerically unchanged; `sm`/`xl`/`2xl` are left
+> at defaults so nothing else shifts. shadcn primitives inherit this radius.
+>
+> ### Density targets (plan §1) — first-class variants, not global overrides
+> - **Default control height 36px** — shadcn `new-york` defaults (`Button`
+>   `size=default`, `Input`) are `h-9` (36px).
+> - **Compact 32px** — `Button size="compact"` (`h-8`); dense tables via
+>   `<Table dense>` → 32px rows (`h-8`) + tighter cell padding.
+> - **44px mobile touch target** — `Button size="touch"` (`h-11`).
+>
+> ### RippleLoader — `@/components/shadcn/ripple-loader`
+> The redesign loading motif, styled to the CURRENT palette (`--color-primary`
+> ink, current fonts). Pure CSS/SVG, no animation library.
+> - `<RippleLoader variant="drop" />` — full-screen "the drop": a droplet falls
+>   and its impact spawns 4 concentric rings that expand while the stroke thins
+>   and fades (<900ms). Fixed full-screen; pass `className="absolute"` to bound
+>   it inside a `relative` container.
+> - `<RippleLoader variant="inline" />` — mini two-ring pulse + a `LOADING`
+>   microlabel (override via `label`), for buttons/containers.
+> - `prefers-reduced-motion: reduce` → a motionless fade (MANDATORY, tested).
+> - **R0 does NOT yet replace existing spinners.** ~160 `animate-spin` sites
+>   remain (see `components/ui/Spinner.tsx`, `app/**/loading.tsx`, `Button`
+>   loading state) and are swapped in later migration waves.
+>
+> ### Review surface
+> `/design-lab` (`app/design-lab/page.tsx`, not linked in nav) renders every
+> primitive in both themes + the density demo + both loader variants.
+>
+> ---
+> *(Everything below documents the CURRENT/live app kit — still authoritative
+> until each surface is migrated off it.)*
+
 ## Visual Style
 Clean, professional, content-first. Solid surface cards for content areas, glass effects reserved for overlays and navigation. Minimal decoration — the content is the visual interest.
 
