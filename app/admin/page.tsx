@@ -18,6 +18,7 @@ import {
   Megaphone,
   Gift,
   Crown,
+  FileText,
 } from "lucide-react";
 import type {
   AdminStats,
@@ -33,6 +34,7 @@ import AdminReferralsTab from "./components/AdminReferralsTab";
 import AdminCostsTab from "./components/AdminCostsTab";
 import AdminFeedbackTab from "./components/AdminFeedbackTab";
 import AdminBrandBillingTab from "./components/AdminBrandBillingTab";
+import AdminInvoicesTab from "./components/AdminInvoicesTab";
 import AdminInspirationTab from "./components/AdminInspirationTab";
 import AdminPortfolioBuilderTab from "./components/AdminPortfolioBuilderTab";
 import AdminSystemHealthTab from "./components/AdminSystemHealthTab";
@@ -783,6 +785,7 @@ export default function AdminPage() {
     { id: "feedback", label: "Feedback", icon: MessageSquare },
     { id: "costs", label: "Costs", icon: DollarSign },
     { id: "brand-billing", label: "Brand Billing", icon: Building2 },
+    { id: "invoices", label: "Invoices", icon: FileText },
     { id: "inspiration-content", label: "Inspiration", icon: Sparkles },
     { id: "portfolio-builder", label: "Portfolio Builder", icon: LayoutTemplate },
     { id: "ultra-managed", label: "Ultra Managed", icon: Crown },
@@ -903,6 +906,8 @@ export default function AdminPage() {
             <AdminCostsTab />
           ) : activeTab === "brand-billing" ? (
             <AdminBrandBillingTab />
+          ) : activeTab === "invoices" ? (
+            <AdminInvoicesTab />
           ) : activeTab === "inspiration-content" ? (
             <AdminInspirationTab />
           ) : activeTab === "portfolio-builder" ? (
