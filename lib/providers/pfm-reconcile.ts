@@ -400,6 +400,17 @@ export async function reconcilePfmAccounts(args: {
       connectedPlatform != null &&
       platform === connectedPlatform &&
       !claimedPlatforms.has(platform);
+    // Centralized attach decision (shared with the PFM webhook via
+    // decideCampaignAttach) — applied ONLY after canAttach has cleared the
+    // platform-match + one-per-platform-conflict gates below. Replaces the old
+    // adopt-only rule: a reconnect of a SOFT-DISCONNECTED row now re-points to
+    // the requested campaign instead of silently reactivating on a stale one,
+    // and an actively-bound-elsewhere row is reported (never moved). Declared
+    // here (before the conflict check) so the stale-reconnect branch below can
+    // set it directly instead of falling through to the empty-spread default,
+    // which is what let a soft-disconnected row reactivate on its OLD
+    // campaignId with zero signal (see the branch's comment).
+    let attachCampaignData: { campaignId: string | null } | Record<string, never> = {};
     if (canAttach && attachCampaignId) {
       const conflict = await prisma.connectedAccount.findFirst({
         where: {
@@ -420,6 +431,40 @@ export async function reconcilePfmAccounts(args: {
             data: { campaignId: null },
           });
           claimedPlatforms.add(platform);
+        } else if (existing && existing.disconnectedAt != null) {
+          // RECONNECT-INTO-OCCUPIED-SLOT (residual bug from #838): a
+          // SOFT-DISCONNECTED row being explicitly reconnected (we're inside
+          // `canAttach`, which already required connectedPlatform to match —
+          // this can't fire from passive reconcile) targets a campaign whose
+          // platform slot is actively held by a DIFFERENT account. Never
+          // steal that slot (that's the isJustConnected branch above, locked)
+          // — but also never let the upsert below silently reactivate the row
+          // on its STALE pre-disconnect campaignId, which is what happened
+          // before this fix: canAttach went false, attachCampaignData stayed
+          // `{}`, and the update spread nothing, so `disconnectedAt: null`
+          // cleared the soft-disconnect while `campaignId` kept whatever
+          // value was already in the row — reactivating it onto a campaign
+          // the caller never asked for, with no outcome surfaced anywhere.
+          // Fix: reactivate the row ORPHANED (campaignId: null) — connected,
+          // unassigned, exactly like a slot-losing just-connected account —
+          // and report it via boundElsewhere so the client renders an
+          // explicit state instead of the old silent no-op. Outcome shape
+          // reuses BoundElsewhereOutcome with the REQUESTED campaign's
+          // id/name (not the slot-holder's): the row isn't bound to anything
+          // now, but the requested campaign is the one the user was trying
+          // to reach and couldn't, which is what the "already connected to
+          // <campaign>" card needs to explain why nothing happened.
+          canAttach = false;
+          attachCampaignData = { campaignId: null };
+          const requestedCamp = await prisma.campaign.findFirst({
+            where: { id: attachCampaignId, userId },
+            select: { name: true },
+          });
+          boundElsewhere.push({
+            platform,
+            campaignId: attachCampaignId,
+            campaignName: requestedCamp?.name ?? null,
+          });
         } else {
           canAttach = false;
         }
@@ -428,13 +473,6 @@ export async function reconcilePfmAccounts(args: {
       }
     }
 
-    // Centralized attach decision (shared with the PFM webhook via
-    // decideCampaignAttach) — applied ONLY after canAttach has cleared the
-    // platform-match + one-per-platform-conflict gates above. Replaces the old
-    // adopt-only rule: a reconnect of a SOFT-DISCONNECTED row now re-points to
-    // the requested campaign instead of silently reactivating on a stale one,
-    // and an actively-bound-elsewhere row is reported (never moved).
-    let attachCampaignData: { campaignId: string } | Record<string, never> = {};
     if (canAttach && attachCampaignId) {
       const decision = decideCampaignAttach(existing, attachCampaignId);
       if (decision.action === "attach") {
