@@ -2,6 +2,41 @@
 @tailwind components;
 @tailwind utilities;
 
+/* ── shadcn/ui token bridge (R0 redesign — ADDITIVE ONLY) ─────────────
+   Maps shadcn's semantic color slots onto the app's EXISTING theme tokens
+   so shadcn primitives render native to TODAY's palette. Every value derives
+   from a flip-aware token (--surface, --color-*, --glass-*), so this single
+   :root definition auto-adapts under `.dark` with no duplicate block — a
+   custom property's value is substituted at the USE site, where the
+   underlying token has already flipped. Direct-value convention (no hsl()
+   wrapper) matches the app's existing `--background`/tailwind usage.
+   NOTE: the visual-language pass (redesign plan §§1–3 — new blue/paper
+   palette, fonts, poster styling) is DEFERRED by owner directive. These
+   are bridge tokens to today's look, not the new language. `--radius` is
+   the one radius token (see tailwind.config borderRadius lg/md). */
+@layer base {
+  :root {
+    --card: var(--surface);
+    --card-foreground: var(--foreground);
+    --popover: var(--surface);
+    --popover-foreground: var(--foreground);
+    --primary: var(--color-primary);
+    --primary-foreground: var(--color-primary-foreground);
+    --secondary: var(--surface-secondary);
+    --secondary-foreground: var(--foreground);
+    --muted: var(--surface-secondary);
+    --muted-foreground: var(--glass-text-muted);
+    --accent: var(--surface-hover);
+    --accent-foreground: var(--foreground);
+    --destructive: var(--color-danger);
+    --destructive-foreground: #ffffff;
+    --border: var(--glass-border);
+    --input: var(--input-border);
+    --ring: var(--color-primary);
+    --radius: 0.5rem;
+  }
+}
+
 @layer base {
   /* ── Light mode (default) ───────────────────────────────── */
   :root,
