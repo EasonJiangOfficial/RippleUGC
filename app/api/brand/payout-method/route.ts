@@ -22,6 +22,10 @@ import { requireBrandSession } from "@/lib/brand-auth";
 import { guardAdminImpersonation } from "@/lib/admin/impersonation";
 import { blockIfCommunityOrg } from "@/lib/community";
 import { brandHasUsableConnectFundingSource } from "@/lib/stripe/connect-funding";
+import {
+  getStripeConnectEnabled,
+  getWisePayoutsEnabled,
+} from "@/lib/site-settings";
 import { prisma } from "@/lib/prisma";
 
 const bodySchema = z.object({
@@ -31,13 +35,24 @@ const bodySchema = z.object({
 /**
  * GET — the brand's current payout rail + the prerequisite flags the payments-page
  * "Payout method" card uses to grey each option (WISE needs a CONNECTED Wise
- * integration; STRIPE_CONNECT needs a usable ACTIVE funding source).
+ * integration; STRIPE_CONNECT needs a usable ACTIVE funding source), PLUS the
+ * admin kill-switch-resolved availability of each rail (Codex F1). The card warns
+ * when the SELECTED method's prerequisite OR its kill switch is off, so the brand
+ * knows a close will fall to manual payout instead of silently promising auto-pay.
+ * Read-only display hint — the authoritative per-close decision is the fresh
+ * `resolvePayoutRoute` behind the funding preview.
  */
 export async function GET(): Promise<NextResponse> {
   const { brandId, error } = await requireBrandSession();
   if (error) return error;
 
-  const [brand, wiseIntegration, hasActiveConnectFunding] = await Promise.all([
+  const [
+    brand,
+    wiseIntegration,
+    hasActiveConnectFunding,
+    stripeConnectEnabled,
+    wisePayoutsEnabled,
+  ] = await Promise.all([
     prisma.user.findUnique({
       where: { id: brandId! },
       select: { brandPayoutMethod: true },
@@ -47,18 +62,35 @@ export async function GET(): Promise<NextResponse> {
       select: { id: true },
     }),
     brandHasUsableConnectFundingSource(brandId!),
+    getStripeConnectEnabled({ fresh: true }),
+    getWisePayoutsEnabled({ fresh: true }),
   ]);
 
   return NextResponse.json({
     method: brand?.brandPayoutMethod ?? "STRIPE_CONNECT",
     hasConnectedWise: wiseIntegration !== null,
     hasActiveConnectFunding,
+    // Kill-switch-resolved rail availability (admin master switches).
+    stripeConnectEnabled,
+    wisePayoutsEnabled,
   });
 }
 
 export async function PATCH(req: NextRequest): Promise<NextResponse> {
-  const { brandId, error } = await requireBrandSession();
+  const { brandId, teamRole, error } = await requireBrandSession();
   if (error) return error;
+
+  // OWNER-only (Codex F2): changing the creator-payout rail is a money-config
+  // action, gated exactly like the sibling Wise credential route
+  // (POST/DELETE /api/brand/integrations/wise). VA seats (teamRole=MANAGER) must
+  // NOT be able to redirect where a cycle's money flows. GET stays open (read-only,
+  // consistent with the act-as read model).
+  if (teamRole !== "OWNER") {
+    return NextResponse.json(
+      { error: "Only owners can change the payout method" },
+      { status: 403 },
+    );
+  }
 
   // Act-as must not change a brand's payout rail.
   const guarded = await guardAdminImpersonation();

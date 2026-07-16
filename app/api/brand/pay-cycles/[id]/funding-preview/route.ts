@@ -1,25 +1,35 @@
 /**
- * GET /api/brand/pay-cycles/[id]/funding-preview — a READ-ONLY preview of the
- * brand-borne Stripe Connect fee breakdown that closing THIS cycle would debit.
- * Feeds the close-confirm modal so the brand sees the fee lines + total before it
- * triggers the ACH debit. Performs NO write, funds nothing, locks nothing.
+ * GET /api/brand/pay-cycles/[id]/funding-preview — a READ-ONLY preview of what
+ * closing THIS cycle actually does, keyed on the SAME `resolvePayoutRoute` the
+ * close path uses (Codex F1). Feeds the close-confirm modal so its copy tracks the
+ * RESOLVED route — not the brand's chosen `brandPayoutMethod` alone. Performs NO
+ * write, funds nothing, locks nothing.
+ *
+ * Response is discriminated by `route`:
+ *  - { route: "CONNECT", breakdown, totalDebitCents } — the brand-borne Stripe fee
+ *    breakdown + ACH total (byte-identical to the prior payload plus the `route`
+ *    tag).
+ *  - { route: "WISE_BATCH", wiseEligibleTotalCents, eligibleCount, ineligibleCount }
+ *    — the Wise-eligible subtotal + how many creators fall to the manual lane (F8).
+ *  - { route: "LEGACY_MANUAL", chosenMethod, ... } — the brand CHOSE a rail whose
+ *    prerequisites lapsed (kill switch off / integration disconnected / no Connect
+ *    funding), so this close pays NOBODY automatically. The modal shows a warning
+ *    instead of the auto-pay promise.
  *
  * Auth:
  *  - requireBrandSession — the caller's brand;
  *  - guardAdminImpersonation — an admin acting-AS a brand must never preview (or
  *    initiate) that brand's real debit, mirroring the close route's guard;
- *  - ownership — the cycle must belong to the caller's brand (404, no existence
- *    leak on a foreign cycle id).
- *
- * Returns 404 when the cycle is not the caller's, when Connect is disabled, or
- * when the cycle has no fundable creators (nothing to debit) — the modal treats a
- * non-OK response as "no preview" and never blocks close on it.
+ *  - ownership/existence — the cycle must belong to the caller's brand (404, no
+ *    existence leak on a foreign cycle id) on EVERY route (F9).
  */
 import { NextRequest, NextResponse } from "next/server";
 import { requireBrandSession } from "@/lib/brand-auth";
 import { guardAdminImpersonation } from "@/lib/admin/impersonation";
 import { prisma } from "@/lib/prisma";
 import { previewCycleFundingBreakdown } from "@/lib/stripe/connect-payouts-worker";
+import { resolvePayoutRoute } from "@/lib/pay-cycle-service";
+import { previewWiseEligibilitySplit } from "@/lib/payout/wise-eligibility";
 
 type Params = { params: Promise<{ id: string }> };
 
@@ -42,37 +52,55 @@ export async function GET(_req: NextRequest, { params }: Params) {
     return NextResponse.json({ error: "Pay cycle not found" }, { status: 404 });
   }
 
-  // WISE-routed brands: there is NO Stripe fee breakdown — creators are paid from the
-  // brand's own Wise balance and Wise charges its own fees. Return a Wise-branch
-  // payload the close-confirm modal renders as its Wise copy (no Stripe fee lines),
-  // and never run the Connect preview (which would compute an irrelevant breakdown).
-  const brand = await prisma.user.findUnique({
-    where: { id: brandId! },
-    select: { brandPayoutMethod: true },
-  });
-  if (brand?.brandPayoutMethod === "WISE") {
-    return NextResponse.json({ method: "WISE" });
-  }
+  // The SINGLE source of truth: resolve the route the actual close will take —
+  // re-checks the kill switch FRESH + the integration status live. This is what
+  // makes the WISE-chosen-but-unavailable case surface as LEGACY_MANUAL here.
+  const [route, brand] = await Promise.all([
+    resolvePayoutRoute(brandId!),
+    prisma.user.findUnique({
+      where: { id: brandId! },
+      select: { brandPayoutMethod: true },
+    }),
+  ]);
+  const chosenMethod = brand?.brandPayoutMethod ?? "STRIPE_CONNECT";
 
-  let preview: Awaited<ReturnType<typeof previewCycleFundingBreakdown>>;
   try {
-    preview = await previewCycleFundingBreakdown(payCycleId);
+    if (route === "CONNECT") {
+      const preview = await previewCycleFundingBreakdown(payCycleId);
+      if (!preview) {
+        // Connect route but nothing fundable (no eligible creators) — same 404 the
+        // prior contract returned; the modal treats it as "no preview".
+        return NextResponse.json(
+          { error: "No funding preview available" },
+          { status: 404 },
+        );
+      }
+      return NextResponse.json({ route: "CONNECT", ...preview });
+    }
+
+    // WISE_BATCH or LEGACY_MANUAL: compute the Wise-eligible split from the cycle's
+    // entries. previewWiseEligibilitySplit re-reads the cycle and throws "Pay cycle
+    // not found" if it was deleted mid-request → mapped to 404 below (F9 parity).
+    const split = await previewWiseEligibilitySplit(brandId!, payCycleId);
+
+    if (route === "WISE_BATCH") {
+      return NextResponse.json({ route: "WISE_BATCH", ...split });
+    }
+
+    // LEGACY_MANUAL — the chosen rail's prerequisites are unmet. Carry the chosen
+    // method so the modal names the right unavailability, plus the split so a
+    // WISE-chosen brand still sees who WOULD have been Wise-payable.
+    return NextResponse.json({
+      route: "LEGACY_MANUAL",
+      chosenMethod,
+      ...split,
+    });
   } catch (err) {
-    // C4: the cycle can be deleted between the ownership read above and this call
-    // (computeFundingPlan throws "Pay cycle not found"). Treat a mid-request delete
-    // as 404, never a 500.
+    // C4/F9: the cycle can be deleted between the ownership read above and the
+    // compute call. Treat a mid-request delete as 404 on EVERY route, never a 500.
     if (err instanceof Error && err.message === "Pay cycle not found") {
       return NextResponse.json({ error: "Pay cycle not found" }, { status: 404 });
     }
     throw err;
   }
-  if (!preview) {
-    return NextResponse.json(
-      { error: "No funding preview available" },
-      { status: 404 },
-    );
-  }
-
-  // Amounts are already Int cents — pass through as plain numbers.
-  return NextResponse.json(preview);
 }

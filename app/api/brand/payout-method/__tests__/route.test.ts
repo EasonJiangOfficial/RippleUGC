@@ -15,6 +15,8 @@ const mockUserUpdate = vi.fn();
 const mockUserFindUnique = vi.fn();
 const mockPaymentIntegrationFindFirst = vi.fn();
 const mockUsableFunding = vi.fn();
+const mockStripeConnectEnabled = vi.fn();
+const mockWisePayoutsEnabled = vi.fn();
 
 vi.mock("@/lib/brand-auth", () => ({
   requireBrandSession: () => mockRequireBrandSession(),
@@ -27,6 +29,10 @@ vi.mock("@/lib/community", () => ({
 }));
 vi.mock("@/lib/stripe/connect-funding", () => ({
   brandHasUsableConnectFundingSource: (...a: unknown[]) => mockUsableFunding(...a),
+}));
+vi.mock("@/lib/site-settings", () => ({
+  getStripeConnectEnabled: (...a: unknown[]) => mockStripeConnectEnabled(...a),
+  getWisePayoutsEnabled: (...a: unknown[]) => mockWisePayoutsEnabled(...a),
 }));
 vi.mock("@/lib/prisma", () => ({
   prisma: {
@@ -53,7 +59,11 @@ function patchReq(body: unknown): NextRequest {
 describe("PATCH /api/brand/payout-method", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    mockRequireBrandSession.mockResolvedValue({ brandId: "brand-1", error: null });
+    mockRequireBrandSession.mockResolvedValue({
+      brandId: "brand-1",
+      teamRole: "OWNER",
+      error: null,
+    });
     mockGuardImpersonation.mockResolvedValue(null);
     mockBlockIfCommunityOrg.mockResolvedValue(null);
     mockPaymentIntegrationFindFirst.mockResolvedValue({ id: "int-1" });
@@ -68,6 +78,32 @@ describe("PATCH /api/brand/payout-method", () => {
 
     const res = await PATCH(patchReq({ method: "WISE" }));
     expect(res.status).toBe(401);
+    expect(mockUserUpdate).not.toHaveBeenCalled();
+  });
+
+  it("Codex F2: a MANAGER (VA seat) session → 403, no write", async () => {
+    mockRequireBrandSession.mockResolvedValue({
+      brandId: "brand-1",
+      teamRole: "MANAGER",
+      error: null,
+    });
+
+    const res = await PATCH(patchReq({ method: "WISE" }));
+    expect(res.status).toBe(403);
+    expect(mockUserUpdate).not.toHaveBeenCalled();
+    // Gated BEFORE the impersonation/community/prereq checks even run.
+    expect(mockGuardImpersonation).not.toHaveBeenCalled();
+    expect(mockPaymentIntegrationFindFirst).not.toHaveBeenCalled();
+  });
+
+  it("Codex F2: an undefined teamRole → 403, no write (fails closed)", async () => {
+    mockRequireBrandSession.mockResolvedValue({
+      brandId: "brand-1",
+      error: null,
+    });
+
+    const res = await PATCH(patchReq({ method: "STRIPE_CONNECT" }));
+    expect(res.status).toBe(403);
     expect(mockUserUpdate).not.toHaveBeenCalled();
   });
 
@@ -150,6 +186,8 @@ describe("GET /api/brand/payout-method", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mockRequireBrandSession.mockResolvedValue({ brandId: "brand-1", error: null });
+    mockStripeConnectEnabled.mockResolvedValue(true);
+    mockWisePayoutsEnabled.mockResolvedValue(true);
   });
 
   it("creator/no-brand session → 401", async () => {
@@ -161,7 +199,7 @@ describe("GET /api/brand/payout-method", () => {
     expect(res.status).toBe(401);
   });
 
-  it("returns method + prerequisite flags", async () => {
+  it("returns method + prerequisite flags + kill-switch availability", async () => {
     mockUserFindUnique.mockResolvedValue({ brandPayoutMethod: "WISE" });
     mockPaymentIntegrationFindFirst.mockResolvedValue({ id: "int-1" });
     mockUsableFunding.mockResolvedValue(false);
@@ -173,7 +211,23 @@ describe("GET /api/brand/payout-method", () => {
       method: "WISE",
       hasConnectedWise: true,
       hasActiveConnectFunding: false,
+      stripeConnectEnabled: true,
+      wisePayoutsEnabled: true,
     });
+  });
+
+  it("Codex F1: surfaces a kill switch flipped OFF (fresh read)", async () => {
+    mockUserFindUnique.mockResolvedValue({ brandPayoutMethod: "WISE" });
+    mockPaymentIntegrationFindFirst.mockResolvedValue({ id: "int-1" });
+    mockUsableFunding.mockResolvedValue(true);
+    mockWisePayoutsEnabled.mockResolvedValue(false);
+
+    const res = await GET();
+    const json = await res.json();
+    expect(json.wisePayoutsEnabled).toBe(false);
+    expect(json.stripeConnectEnabled).toBe(true);
+    // Availability is read FRESH so an admin flip is not masked by the 30s cache.
+    expect(mockWisePayoutsEnabled).toHaveBeenCalledWith({ fresh: true });
   });
 
   it("defaults to STRIPE_CONNECT when the column is unset (back-compat)", async () => {
