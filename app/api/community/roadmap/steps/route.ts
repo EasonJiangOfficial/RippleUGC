@@ -19,6 +19,7 @@ import {
   getOrCreateRoadmap,
   nextStepSortOrder,
 } from "@/lib/community/roadmap";
+import { roadmapStepFieldsArraySchema } from "@/lib/community/roadmap-step-fields";
 import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
 
 const schema = z
@@ -39,6 +40,8 @@ const schema = z
     moduleId: z.string().optional(),
     // When true, completing this step notifies the whole community team.
     notifyTeamOnComplete: z.boolean().optional().default(false),
+    // Typed input fields — TODO/MODULE steps only, never LESSON (refined below).
+    fields: roadmapStepFieldsArraySchema.optional(),
   })
   .refine((d) => (d.kind === "LESSON" ? !!d.lessonId : true), {
     message: "A lesson step must reference a lesson",
@@ -49,7 +52,11 @@ const schema = z
   .refine(
     (d) => d.startDayOffset === undefined || d.startDayOffset <= d.dueDayOffset,
     { message: "Start day can't be after the due day" },
-  );
+  )
+  .refine((d) => !(d.kind === "LESSON" && d.fields && d.fields.length > 0), {
+    message: "Lesson steps can't have input fields",
+    path: ["fields"],
+  });
 
 async function postHandler(req: NextRequest) {
   const { orgId, roadmapEnabled, error } = await requireOrgLeader();
@@ -75,6 +82,7 @@ async function postHandler(req: NextRequest) {
     lessonId,
     moduleId,
     notifyTeamOnComplete,
+    fields,
   } = parsed.data;
 
   // A LESSON step's lesson / a MODULE step's module must belong to THIS community
@@ -105,7 +113,21 @@ async function postHandler(req: NextRequest) {
       moduleId: kind === "MODULE" ? moduleId! : null,
       notifyTeamOnComplete,
       sortOrder: await nextStepSortOrder(roadmap.id),
+      ...(fields && fields.length > 0
+        ? {
+            fields: {
+              create: fields.map((f, i) => ({
+                label: f.label,
+                type: f.type,
+                required: f.required,
+                mapping: f.mapping,
+                sortOrder: i,
+              })),
+            },
+          }
+        : {}),
     },
+    include: { fields: { orderBy: { sortOrder: "asc" } } },
   });
   return NextResponse.json({ step }, { status: 201 });
 }

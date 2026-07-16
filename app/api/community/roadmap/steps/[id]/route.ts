@@ -11,6 +11,7 @@ import { prisma } from "@/lib/prisma";
 import { requireOrgLeader } from "@/lib/community/auth";
 import { findOwnedModule } from "@/lib/community/courses";
 import { canonicalStartOffset, findOwnedStep } from "@/lib/community/roadmap";
+import { roadmapStepFieldsArraySchema } from "@/lib/community/roadmap-step-fields";
 import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
 
 const patchSchema = z
@@ -28,6 +29,11 @@ const patchSchema = z
     // Retarget (or clear, with null) the attached course module. Ownership-checked
     // below against the acting org (IDOR guard, same as the create route).
     moduleId: z.string().nullable().optional(),
+    // Typed input fields — FULL-REPLACE semantics: present entries with an
+    // `id` are updated, entries without an `id` are created, and any existing
+    // field NOT present in this array is deleted (cascading its responses).
+    // Rejected on a LESSON step (checked below, needs the step's stored kind).
+    fields: roadmapStepFieldsArraySchema.optional(),
   })
   .refine((d) => Object.keys(d).length > 0, { message: "No fields to update" });
 
@@ -43,10 +49,13 @@ async function patchHandler(
   const { id } = await params;
 
   // Ownership + current window in ONE read — needed to validate a partial range
-  // edit (start-only or end-only) against the stored counterpart.
+  // edit (start-only or end-only) against the stored counterpart. `kind` is
+  // needed to reject `fields` on a LESSON step (fields are only ever valid on
+  // TODO/MODULE — a PATCH can't change `kind` itself, so the STORED kind is
+  // authoritative here).
   const current = await prisma.roadmapStep.findFirst({
     where: { id, roadmap: { brandId: orgId! } },
-    select: { id: true, dueDayOffset: true, startDayOffset: true },
+    select: { id: true, kind: true, dueDayOffset: true, startDayOffset: true },
   });
   if (!current) {
     return NextResponse.json({ error: "Step not found" }, { status: 404 });
@@ -56,6 +65,13 @@ async function patchHandler(
   if (!parsed.success) {
     return NextResponse.json(
       { error: parsed.error.issues[0]?.message ?? "Invalid input" },
+      { status: 400 },
+    );
+  }
+
+  if (parsed.data.fields && parsed.data.fields.length > 0 && current.kind === "LESSON") {
+    return NextResponse.json(
+      { error: "Lesson steps can't have input fields" },
       { status: 400 },
     );
   }
@@ -87,13 +103,18 @@ async function patchHandler(
     }
   }
 
+  // `fields` is a relation, not a scalar column — it's reconciled separately
+  // below (full-replace by id) and must never be passed straight into the
+  // roadmapStep.update `data` object.
+  const { fields, ...scalarPatch } = parsed.data;
+
   const data = {
-    ...parsed.data,
+    ...scalarPatch,
     // XOR invariant (module vs lesson): attaching a module makes this a MODULE
     // step and clears any lesson link — a PATCH must never leave a LESSON/TODO
     // step also carrying a moduleId (Codex). `moduleId: null` (clear) leaves the
     // kind untouched; the member view falls back to null for an empty target.
-    ...(parsed.data.moduleId != null
+    ...(scalarPatch.moduleId != null
       ? { kind: "MODULE" as const, lessonId: null }
       : {}),
   };
@@ -117,7 +138,60 @@ async function patchHandler(
   }
 
   const step = await prisma.roadmapStep.update({ where: { id }, data });
-  return NextResponse.json({ step });
+
+  // FULL-REPLACE field reconcile by id: entries WITH an id are updated,
+  // entries WITHOUT an id are created, and any existing field NOT present in
+  // this array is deleted (cascading its responses). A separate transaction
+  // from the scalar step update above (same relaxed-atomicity precedent as
+  // the day-window read→validate→write elsewhere in this route) — the
+  // reconcile itself is atomic (delete+create+update all-or-nothing).
+  let stepFields: Awaited<ReturnType<typeof prisma.roadmapStepField.findMany>> | undefined;
+  if (fields !== undefined) {
+    const existingFields = await prisma.roadmapStepField.findMany({
+      where: { stepId: id },
+      select: { id: true },
+    });
+    const existingIds = new Set(existingFields.map((f) => f.id));
+    const incomingIds = new Set(fields.filter((f) => f.id).map((f) => f.id!));
+
+    // IDOR: an incoming id not owned by THIS step (another step, possibly in
+    // another org entirely) is rejected outright — never silently adopted.
+    for (const f of fields) {
+      if (f.id && !existingIds.has(f.id)) {
+        return NextResponse.json({ error: "Field not found on this step" }, { status: 400 });
+      }
+    }
+
+    const toDelete = [...existingIds].filter((eid) => !incomingIds.has(eid));
+    await prisma.$transaction([
+      ...(toDelete.length > 0
+        ? [prisma.roadmapStepField.deleteMany({ where: { id: { in: toDelete } } })]
+        : []),
+      ...fields.map((f, i) =>
+        f.id
+          ? prisma.roadmapStepField.update({
+              where: { id: f.id },
+              data: { label: f.label, type: f.type, required: f.required, mapping: f.mapping, sortOrder: i },
+            })
+          : prisma.roadmapStepField.create({
+              data: {
+                stepId: id,
+                label: f.label,
+                type: f.type,
+                required: f.required,
+                mapping: f.mapping,
+                sortOrder: i,
+              },
+            }),
+      ),
+    ]);
+    stepFields = await prisma.roadmapStepField.findMany({
+      where: { stepId: id },
+      orderBy: { sortOrder: "asc" },
+    });
+  }
+
+  return NextResponse.json({ step: stepFields !== undefined ? { ...step, fields: stepFields } : step });
 }
 
 export const PATCH = withJsonErrorBoundary("community/roadmap/steps/[id] PATCH", patchHandler);
