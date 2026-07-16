@@ -263,6 +263,78 @@ describe("StepAccounts — connect-attach loop fix", () => {
     ).not.toBeInTheDocument();
   });
 
+  // C1 (round 2): the card used to be gated behind `linked.length === 0`, so
+  // a connect attempt started via "Connect another <platform>" (a supported
+  // workflow — the button stays live even with an account already linked)
+  // that came back bound_elsewhere/slot_occupied set state NOTHING rendered.
+  it("C1: surfaces the bound_elsewhere outcome even when this platform ALREADY has a linked account (occupied-slot connect via 'Connect another')", async () => {
+    const old: Acct = { id: "ig-old", platform: "INSTAGRAM", username: "oldcreator" };
+    const popup = { closed: false } as unknown as Window & { closed: boolean };
+    vi.spyOn(window, "open").mockReturnValue(popup as Window);
+    installFetch({
+      before: [old],
+      after: [old], // the new connect attempt never attaches — slot occupied
+      sync: {
+        created: [],
+        updated: [],
+        total: 0,
+        boundElsewhere: [
+          { platform: "INSTAGRAM", campaignId: "camp-growth", campaignName: "Growth Push" },
+        ],
+      },
+    });
+
+    render(<StepAccounts campaign={campaign} onNext={vi.fn()} onBack={vi.fn()} />);
+    // linked.length > 0 already (the "old" account) → button reads "Connect
+    // another Instagram", per the always-live header/button pattern.
+    await connectAndSignal(/Connect another Instagram/i);
+
+    // THE C1 FIX: the explanatory card must render even though an account
+    // is already linked — pre-fix, this assertion timed out because the
+    // card's render was gated behind `linked.length === 0`, which is false
+    // here (the old account is still linked).
+    await screen.findByText(/already connected to “Growth Push”/i);
+    // The already-linked account must NOT disappear — this is additive
+    // surfacing, not a replacement of the linked-accounts list.
+    expect(screen.getByText("@oldcreator")).toBeInTheDocument();
+    expect(
+      screen.queryByText(/finish in the popup window/i),
+    ).not.toBeInTheDocument();
+  });
+
+  // C3 (round 2): the R3 slot_occupied outcome must render its OWN copy
+  // ("connected but not attached"), not the bound_elsewhere "already
+  // connected to" copy — the account isn't bound to Growth Push at all.
+  it("C3: renders the distinct slot_occupied copy (not bound_elsewhere copy) when reason: 'slot_occupied' is reported", async () => {
+    const popup = { closed: false } as unknown as Window & { closed: boolean };
+    vi.spyOn(window, "open").mockReturnValue(popup as Window);
+    installFetch({
+      before: [],
+      after: [],
+      sync: {
+        created: [],
+        updated: [],
+        total: 0,
+        boundElsewhere: [
+          {
+            platform: "INSTAGRAM",
+            campaignId: "camp-growth",
+            campaignName: "Growth Push",
+            reason: "slot_occupied",
+          },
+        ],
+      },
+    });
+
+    render(<StepAccounts campaign={campaign} onNext={vi.fn()} onBack={vi.fn()} />);
+    await connectAndSignal(/^Connect Instagram/i);
+
+    await screen.findByText(/connected but not attached to “Growth Push”/i);
+    expect(
+      screen.queryByText(/already connected to “Growth Push”/i),
+    ).not.toBeInTheDocument();
+  });
+
   it("flips the card to Connected once the account attaches to this campaign", async () => {
     const popup = { closed: false } as unknown as Window & { closed: boolean };
     vi.spyOn(window, "open").mockReturnValue(popup as Window);

@@ -64,11 +64,17 @@ export interface StepAccountsProps {
 export function StepAccounts({ campaign, onNext, onBack }: StepAccountsProps) {
   const [accounts, setAccounts] = useState<readonly ConnectedAccount[]>([]);
   const [connecting, setConnecting] = useState<WizardPlatform | null>(null);
-  // Platform → the campaign name it's actively bound to, set when a connect
-  // attempt finds the account already in use on another campaign. Rendered as
-  // an explicit card state so the user is never left staring at a silent no-op.
+  // Platform → the outcome of the last connect attempt that couldn't attach
+  // (either actively bound to ANOTHER campaign, or reactivated orphaned
+  // because this campaign's slot is already occupied). Rendered as an
+  // explicit card state so the user is never left staring at a silent no-op.
   const [boundElsewhere, setBoundElsewhere] = useState<
-    Partial<Record<WizardPlatform, string>>
+    Partial<
+      Record<
+        WizardPlatform,
+        { readonly campaignName: string; readonly reason: "bound_elsewhere" | "slot_occupied" }
+      >
+    >
   >({});
   const pendingRef = useRef(false);
   // The platform of the in-flight connect, so the post-connect poll attaches
@@ -127,6 +133,20 @@ export function StepAccounts({ campaign, onNext, onBack }: StepAccountsProps) {
       // "not in the snapshot", since `next` here is already scoped to this
       // campaign's connected accounts only (parseAccounts reads the campaign
       // GET's own connectedAccounts field).
+      //
+      // ACCEPTED TRADEOFF (C4, round 2): re-authing/reconnecting the SAME
+      // account that's already on THIS campaign before the snapshot was
+      // taken no longer resolves early — its id is already in snapshotIds,
+      // so `done` never flips true for it, and the spinner runs the full
+      // POLL_MAX_ATTEMPTS budget (10 x 3s = 30s) before falling through in
+      // the `finally` block, instead of clearing the instant PFM re-confirms
+      // it. This is intentional: the alternative (resolve as soon as ANY
+      // same-platform account is present, snapshot or not) is exactly the R4
+      // bug this snapshot fixed. A stale/expired-token re-auth of an
+      // already-linked account is uncommon enough, and self-recovers within
+      // 30s, that trading a longer spinner for correctness here was judged
+      // worth it rather than adding a second signal channel to distinguish
+      // "re-auth of the same row" from "still nothing new".
       const baseline = await refreshAccounts();
       const snapshotIds = new Set(baseline.map((a) => a.id));
       for (let i = 0; i < POLL_MAX_ATTEMPTS; i++) {
@@ -148,7 +168,10 @@ export function StepAccounts({ campaign, onNext, onBack }: StepAccountsProps) {
           if (be) {
             setBoundElsewhere((prev) => ({
               ...prev,
-              [platform]: be.campaignName ?? "another campaign",
+              [platform]: {
+                campaignName: be.campaignName ?? "another campaign",
+                reason: be.reason ?? "bound_elsewhere",
+              },
             }));
             break;
           }
@@ -283,8 +306,15 @@ export function StepAccounts({ campaign, onNext, onBack }: StepAccountsProps) {
   ) => {
     const linked = byPlatform(platform);
     const busy = connecting === platform;
-    // Set when the last connect found this platform's account already bound to
-    // another campaign — shown instead of the default prompt (never auto-moved).
+    // Set when the last connect couldn't attach (bound elsewhere, or this
+    // slot is occupied) — shown instead of / alongside the default prompt
+    // (never auto-moved). Deliberately NOT gated on `linked.length === 0`
+    // (C1 fix): "Connect another <platform>" below is a supported workflow
+    // even when an account is already linked (connect several, reassign via
+    // the Accounts page), so an outcome from THAT attempt must stay visible
+    // regardless of how many accounts are already linked — otherwise it sets
+    // state nothing ever renders, the exact silent no-op this card exists to
+    // prevent.
     const boundHere = boundElsewhere[platform];
     return (
       <motion.div variants={stepItemVariants}>
@@ -312,8 +342,12 @@ export function StepAccounts({ campaign, onNext, onBack }: StepAccountsProps) {
                 Posts in this campaign publish to the accounts you connect.
               </p>
             )}
-            {linked.length === 0 && !busy && boundHere && (
-              <BoundElsewhereCard platformLabel={title} campaignName={boundHere} />
+            {!busy && boundHere && (
+              <BoundElsewhereCard
+                platformLabel={title}
+                campaignName={boundHere.campaignName}
+                reason={boundHere.reason}
+              />
             )}
             {busy && (
               <div className="flex items-center gap-2 text-sm text-themed-muted">
