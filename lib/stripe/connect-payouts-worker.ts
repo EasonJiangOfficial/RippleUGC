@@ -280,6 +280,15 @@ export async function computeFundingPlan(
   tx: PrismaTx,
   payCycleId: string,
   applyFees: boolean,
+  // Fix-round I (I-1): the PURE funding preview passes the would-be entries computed
+  // IN MEMORY (computePreviewPayCycleEntries) so the CONNECT preview never has to
+  // MATERIALISE PayCycleEntry rows first. When omitted (the close/reconcile paths) the
+  // persisted entries are read exactly as before. Everything else here is a READ, so with
+  // an override the whole plan computation is side-effect-free.
+  entriesOverride?: ReadonlyArray<{
+    creatorId: string | null;
+    totalPay: Prisma.Decimal;
+  }>,
 ): Promise<FundingPlan> {
   const payCycle = await tx.payCycle.findUnique({
     where: { id: payCycleId },
@@ -293,7 +302,8 @@ export async function computeFundingPlan(
   });
   if (!payCycle) throw new Error("Pay cycle not found");
 
-  const positiveEntries = payCycle.entries
+  const sourceEntries = entriesOverride ?? payCycle.entries;
+  const positiveEntries = sourceEntries
     // A detached entry (creator deleted → creatorId SET NULL) has no account to
     // fund — drop it before building the funding plan.
     .filter(
@@ -883,21 +893,32 @@ async function reconcileExistingFundingOnReclose(
  */
 export async function previewCycleFundingBreakdown(
   payCycleId: string,
+  // Fix-round I (I-1): the PURE funding preview passes the would-be entries computed IN
+  // MEMORY so this stays a true READ — no PayCycleEntry materialisation. When omitted (a
+  // CLOSED cycle's frozen entries), the persisted set is read exactly as before.
+  entriesOverride?: ReadonlyArray<{
+    creatorId: string | null;
+    totalPay: Prisma.Decimal;
+  }>,
 ): Promise<{ breakdown: FundingBreakdown; totalDebitCents: number } | null> {
   if (!(await enabled())) return null;
-  const plan = await prisma.$transaction(async (tx) => {
-    // C2 (era-aware preview): a re-close finds an existing PayCycleFunding whose era
-    // is PINNED by its achFeeCents-null discriminator. Deriving applyFees from it —
-    // instead of hard-coding NEW (true) — stops the preview from showing phantom
-    // NEW-era fee lines the actual re-close (which stays OLD-era) will never charge.
-    // A first-close (no existing row) assumes NEW, exactly as before.
-    const existing = await tx.payCycleFunding.findUnique({
-      where: { payCycleId },
-      select: { achFeeCents: true },
-    });
-    const applyFees = existing ? existing.achFeeCents !== null : true;
-    return computeFundingPlan(tx, payCycleId, applyFees);
+  // C2 (era-aware preview): a re-close finds an existing PayCycleFunding whose era is
+  // PINNED by its achFeeCents-null discriminator. Deriving applyFees from it — instead of
+  // hard-coding NEW (true) — stops the preview from showing phantom NEW-era fee lines the
+  // actual re-close (which stays OLD-era) will never charge. A first-close (no existing
+  // row) assumes NEW, exactly as before. Read-only, so no transaction is needed — the
+  // whole preview is side-effect-free (I-1).
+  const existing = await prisma.payCycleFunding.findUnique({
+    where: { payCycleId },
+    select: { achFeeCents: true },
   });
+  const applyFees = existing ? existing.achFeeCents !== null : true;
+  const plan = await computeFundingPlan(
+    prisma,
+    payCycleId,
+    applyFees,
+    entriesOverride,
+  );
   if (plan.fundableCount === 0 || !plan.breakdown) return null;
   return {
     breakdown: plan.breakdown,

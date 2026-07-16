@@ -220,19 +220,36 @@ export async function createPayCycle(
 }
 
 /**
- * Recompute a pay cycle's materialized PayCycleEntry rows (and totalAmount)
- * from the current window on its row. `db` defaults to the module `prisma`
- * client; pass a `Prisma.TransactionClient` (a `tx`) to run the whole recompute
- * INSIDE a caller's transaction — the capture-anchored snapshot uses this to
- * re-derive a next cycle's entries in the SAME atomic step that moves its
- * periodStart, so the entries can never drift from the row's window. Every
- * query/write below routes through `db`, so a `tx` keeps them all in one
- * transaction; the default keeps closePayCycle's behavior byte-identical.
+ * The per-creator owed values a pay cycle would materialise, keyed by creatorId.
+ * Fix-round I (I-1): produced by the PURE, non-persisting compute core below so a
+ * read-only surface (the close-confirm funding preview) can get the exact numbers the
+ * close will bind WITHOUT writing a single PayCycleEntry row or rewriting the total.
  */
-export async function calculatePayCycleEntries(
+interface ComputedPayCycleEntry {
+  videoCount: number;
+  totalViews: number;
+  basePay: Prisma.Decimal;
+  bonusPay: Prisma.Decimal;
+  cpmPay: Prisma.Decimal;
+  totalPay: Prisma.Decimal;
+}
+
+/**
+ * PURE compute core (Fix-round I, I-1): derive a pay cycle's per-creator owed values
+ * from the current window on its row, WITHOUT persisting anything. Every statement here
+ * is a READ — no PayCycleEntry upsert/delete, no cycle-total rewrite, no advisory lock.
+ * `calculatePayCycleEntries` wraps this with the persistence writes (the authoritative
+ * close path); `computePreviewPayCycleEntries` returns the in-memory result for the
+ * non-persisting funding preview. Extracting the compute means the preview and the close
+ * agree by CONSTRUCTION (same code), not by round-tripping through the DB.
+ *
+ * `db` defaults to the module `prisma`; pass a `Prisma.TransactionClient` (a `tx`) to
+ * read INSIDE a caller's transaction. Reads only, so it never mutates through `db`.
+ */
+async function computePayCycleEntryValues(
   payCycleId: string,
   db: Prisma.TransactionClient = prisma,
-): Promise<void> {
+): Promise<Map<string, ComputedPayCycleEntry>> {
   const payCycle = await db.payCycle.findUnique({
     where: { id: payCycleId },
     include: {
@@ -490,17 +507,12 @@ export async function calculatePayCycleEntries(
     creatorVideoGroups.delete(payCycle.brandId);
   }
 
-  // Delete stale PayCycleEntry rows (architecture P0-3 / P1-9): a creator whose
-  // posts all left the period since the last calc won't be in the recomputed
-  // set; without this their old entry survives and closePayCycle still pays it.
-  const activeCreatorIds = Array.from(creatorVideoGroups.keys());
-  await db.payCycleEntry.deleteMany({
-    where: {
-      payCycleId,
-      creatorId: { notIn: activeCreatorIds.length > 0 ? activeCreatorIds : ["__none__"] },
-    },
-  });
-
+  // Compute (in memory) the per-creator owed values from each video group. NO writes —
+  // the persisting wrapper (calculatePayCycleEntries) does the delete/upsert/total
+  // rewrite; the preview (computePreviewPayCycleEntries) consumes this map WITHOUT
+  // persisting (I-1). Every creator in creatorVideoGroups gets an entry (even $0), matching
+  // the pre-I upsert behaviour so the persisted set and the preview agree exactly.
+  const result = new Map<string, ComputedPayCycleEntry>();
   for (const [creatorId, groups] of creatorVideoGroups) {
     // Collapse each video group to its best (most-viewed) platform row, then
     // hand the set to the SHARED aggregate-pay helper. The per-video bonus +
@@ -541,34 +553,71 @@ export async function calculatePayCycleEntries(
     }
 
     const agg = computeAggregatePay(videoInputs);
-    const { videoCount, totalViews } = agg;
-    const basePay = agg.basePay;
-    const bonusPay = agg.bonusPay;
-    // CPM earnings are their own entry line (never folded into basePay /
-    // bonusPay); totalPay = base/bonus combination + cpmPay + overrides —
-    // see lib/pay-aggregate.ts for the REPLACE/ADD interaction.
-    const cpmPay = agg.cpmPay;
-    const totalPay = agg.totalPay;
+    result.set(creatorId, {
+      videoCount: agg.videoCount,
+      totalViews: agg.totalViews,
+      basePay: agg.basePay,
+      bonusPay: agg.bonusPay,
+      // CPM earnings are their own entry line (never folded into basePay /
+      // bonusPay); totalPay = base/bonus combination + cpmPay + overrides —
+      // see lib/pay-aggregate.ts for the REPLACE/ADD interaction.
+      cpmPay: agg.cpmPay,
+      totalPay: agg.totalPay,
+    });
+  }
 
+  return result;
+}
+
+/**
+ * Recompute a pay cycle's materialized PayCycleEntry rows (and totalAmount) from the
+ * current window on its row — the AUTHORITATIVE persisting path (close +
+ * capture-anchored snapshot). Byte-identical to the pre-I behaviour: delete stale rows,
+ * upsert a row per creator, then rewrite totalAmount from the persisted set. Fix-round I
+ * (I-1) only moved the READ+math half into `computePayCycleEntryValues`; the writes below
+ * are unchanged. `db` defaults to `prisma`; pass a `tx` to run the whole recompute INSIDE
+ * a caller's transaction (the capture-anchored snapshot re-derives a next cycle's entries
+ * in the SAME atomic step that moves its periodStart).
+ */
+export async function calculatePayCycleEntries(
+  payCycleId: string,
+  db: Prisma.TransactionClient = prisma,
+): Promise<void> {
+  const values = await computePayCycleEntryValues(payCycleId, db);
+
+  // Delete stale PayCycleEntry rows (architecture P0-3 / P1-9): a creator whose
+  // posts all left the period since the last calc won't be in the recomputed
+  // set; without this their old entry survives and closePayCycle still pays it.
+  const activeCreatorIds = Array.from(values.keys());
+  await db.payCycleEntry.deleteMany({
+    where: {
+      payCycleId,
+      creatorId: {
+        notIn: activeCreatorIds.length > 0 ? activeCreatorIds : ["__none__"],
+      },
+    },
+  });
+
+  for (const [creatorId, v] of values) {
     await db.payCycleEntry.upsert({
       where: { payCycleId_creatorId: { payCycleId, creatorId } },
       update: {
-        videoCount,
-        totalViews,
-        basePay,
-        bonusPay,
-        cpmPay,
-        totalPay,
+        videoCount: v.videoCount,
+        totalViews: v.totalViews,
+        basePay: v.basePay,
+        bonusPay: v.bonusPay,
+        cpmPay: v.cpmPay,
+        totalPay: v.totalPay,
       },
       create: {
         payCycleId,
         creatorId,
-        videoCount,
-        totalViews,
-        basePay,
-        bonusPay,
-        cpmPay,
-        totalPay,
+        videoCount: v.videoCount,
+        totalViews: v.totalViews,
+        basePay: v.basePay,
+        bonusPay: v.bonusPay,
+        cpmPay: v.cpmPay,
+        totalPay: v.totalPay,
       },
     });
   }
@@ -585,6 +634,29 @@ export async function calculatePayCycleEntries(
     where: { id: payCycleId },
     data: { totalAmount: persisted._sum.totalPay ?? 0 },
   });
+}
+
+/**
+ * Fix-round I (I-1) — the PURE, non-persisting funding-preview calculator. Returns the
+ * would-be per-creator entries (creatorId + totalPay) computed IN MEMORY from the live
+ * window, WITHOUT writing a single PayCycleEntry row, rewriting the cycle total, or taking
+ * the boundary lock. The close-confirm funding preview feeds these to the CONNECT / Wise
+ * plan calculators so the modal shows the real number the close will bind, while the GET
+ * stays a true read: it can never rewrite a cycle a concurrent close already CLOSED, and a
+ * non-OWNER session can no longer mutate payout data through it (there is NO mutation). The
+ * ONLY code that MATERIALISES entries is `closePayCycle`, under the boundary lock, on an
+ * OPEN cycle. Throws "Pay cycle not found" (parity with `calculatePayCycleEntries`) if the
+ * cycle was deleted mid-request, which the route maps to 404.
+ */
+export async function computePreviewPayCycleEntries(
+  payCycleId: string,
+  db: Prisma.TransactionClient = prisma,
+): Promise<Array<{ creatorId: string; totalPay: Prisma.Decimal }>> {
+  const values = await computePayCycleEntryValues(payCycleId, db);
+  return Array.from(values, ([creatorId, v]) => ({
+    creatorId,
+    totalPay: v.totalPay,
+  }));
 }
 
 type ClosedPayCycle = Prisma.PayCycleGetPayload<{
@@ -776,33 +848,14 @@ export function assertCloseMatchesPreview(
   }
 }
 
-/**
- * Fix-round H (F1) — materialise an OPEN cycle's PayCycleEntry rows from the LIVE post
- * set so the close-confirm funding preview reflects the REAL owed amount, not a phantom
- * $0. Before this, an OPEN cycle carried NO materialised entries, so the CONNECT/Wise
- * preview read empty rows and reported "no debit" while the actual close (which
- * recomputes) then debited the full amount — a silent surprise debit. Runs UNDER the
- * campaign boundary lock (serialised vs. capture-extend / auto-create), and ONLY for
- * OPEN cycles: a CLOSED/PAID cycle's entries are frozen and must never be re-derived.
- * The authoritative bind still happens under the lock inside closePayCycle; this only
- * feeds the preview the honest number.
- */
-export async function materializePayCycleEntriesForPreview(
-  payCycleId: string,
-): Promise<void> {
-  const cycle = await prisma.payCycle.findUnique({
-    where: { id: payCycleId },
-    select: { status: true, campaignId: true },
-  });
-  if (!cycle || cycle.status !== "OPEN") return;
-  await prisma.$transaction(
-    async (tx) => {
-      await acquirePayCycleBoundaryLock(tx, cycle.campaignId);
-      await calculatePayCycleEntries(payCycleId, tx);
-    },
-    { timeout: 30_000, maxWait: 5_000 },
-  );
-}
+// Fix-round I (I-1): `materializePayCycleEntriesForPreview` was REMOVED. The round-H F1
+// fix made the funding-preview GET materialise PayCycleEntry rows + rewrite the cycle
+// total under the boundary lock — a WRITE on a read-only route that (1) could clobber a
+// cycle a concurrent close had just CLOSED (status was checked before the lock, never
+// re-read under it) and (2) let a non-OWNER / community / impersonated GET mutate payout
+// data. The preview is now a PURE calculator (computePreviewPayCycleEntries): it computes
+// the would-be entries IN MEMORY and never writes. The ONLY code that materialises entries
+// is closePayCycle, under the boundary lock, on an OPEN cycle (below).
 
 async function maybePrepareStripeConnectPayouts(
   payCycleId: string,

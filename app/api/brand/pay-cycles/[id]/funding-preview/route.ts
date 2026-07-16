@@ -30,9 +30,10 @@ import { prisma } from "@/lib/prisma";
 import { previewCycleFundingBreakdown } from "@/lib/stripe/connect-payouts-worker";
 import {
   resolvePayoutRoute,
-  materializePayCycleEntriesForPreview,
+  computePreviewPayCycleEntries,
 } from "@/lib/pay-cycle-service";
 import { previewWiseEligibilitySplit } from "@/lib/payout/wise-eligibility";
+import type { Prisma } from "@prisma/client";
 
 type Params = { params: Promise<{ id: string }> };
 
@@ -48,30 +49,41 @@ export async function GET(_req: NextRequest, { params }: Params) {
 
   const cycle = await prisma.payCycle.findUnique({
     where: { id: payCycleId },
-    select: { brandId: true },
+    select: { brandId: true, status: true },
   });
   // 404 on both "doesn't exist" and "not mine" — no existence leak on foreign ids.
   if (!cycle || cycle.brandId !== brandId!) {
     return NextResponse.json({ error: "Pay cycle not found" }, { status: 404 });
   }
 
-  // Fix-round H (F1): an OPEN cycle carries NO materialised PayCycleEntry rows, so the
-  // CONNECT/Wise preview below would read empty rows and report a phantom $0 debit
-  // while the actual close (which recomputes) debits the full amount — the silent
-  // surprise-debit bug. Recompute the OPEN cycle's entries from the live post set FIRST
-  // (under the campaign boundary lock; no-op for a CLOSED cycle) so the number the brand
-  // confirms is the real one. The authoritative bind still happens under the lock inside
-  // closePayCycle; this only feeds the modal an honest preview.
-  try {
-    await materializePayCycleEntriesForPreview(payCycleId);
-  } catch (err) {
-    // A mid-request delete surfaces as "Pay cycle not found" → 404 parity (below). Any
-    // other failure to recompute must NOT fabricate a $0 preview the brand could close
-    // against — propagate to the 500 path so the modal blocks the auto-debit close.
-    if (err instanceof Error && err.message === "Pay cycle not found") {
-      return NextResponse.json({ error: "Pay cycle not found" }, { status: 404 });
+  // Fix-round I (I-1): an OPEN cycle carries NO materialised PayCycleEntry rows, so the
+  // CONNECT/Wise preview would read empty rows and report a phantom $0 debit while the
+  // actual close (which recomputes) debits the full amount. Round-H fixed the phantom by
+  // MATERIALISING the entries here — but that made this GET a WRITE that could clobber a
+  // cycle a concurrent close had just CLOSED, and let a non-OWNER GET mutate payout data.
+  // Now the preview is a PURE calculator: compute the would-be entries IN MEMORY (no
+  // PayCycleEntry writes, no cycle-total rewrite, no boundary lock) and thread them to the
+  // route calculators below. A CLOSED/PAID cycle's entries are already frozen, so we read
+  // them (override left undefined). The ONLY code that MATERIALISES entries is
+  // closePayCycle, under the lock, on an OPEN cycle.
+  let entriesOverride:
+    | Array<{ creatorId: string; totalPay: Prisma.Decimal }>
+    | undefined;
+  if (cycle.status === "OPEN") {
+    try {
+      entriesOverride = await computePreviewPayCycleEntries(payCycleId);
+    } catch (err) {
+      // A mid-request delete surfaces as "Pay cycle not found" → 404 parity. Any other
+      // failure to compute must NOT fabricate a $0 preview the brand could close against —
+      // propagate to the 500 path so the modal blocks the auto-debit close.
+      if (err instanceof Error && err.message === "Pay cycle not found") {
+        return NextResponse.json(
+          { error: "Pay cycle not found" },
+          { status: 404 },
+        );
+      }
+      throw err;
     }
-    throw err;
   }
 
   // The SINGLE source of truth: resolve the route the actual close will take —
@@ -88,7 +100,10 @@ export async function GET(_req: NextRequest, { params }: Params) {
 
   try {
     if (route === "CONNECT") {
-      const preview = await previewCycleFundingBreakdown(payCycleId);
+      const preview = await previewCycleFundingBreakdown(
+        payCycleId,
+        entriesOverride,
+      );
       if (!preview) {
         // Connect route but nothing fundable (no eligible creators). Fix-round H (F1):
         // return 200 WITH the resolved route + a zero debit instead of a 404 — the modal
@@ -104,9 +119,15 @@ export async function GET(_req: NextRequest, { params }: Params) {
     }
 
     // WISE_BATCH or LEGACY_MANUAL: compute the Wise-eligible split from the cycle's
-    // entries. previewWiseEligibilitySplit re-reads the cycle and throws "Pay cycle
-    // not found" if it was deleted mid-request → mapped to 404 below (F9 parity).
-    const split = await previewWiseEligibilitySplit(brandId!, payCycleId);
+    // entries. For an OPEN cycle we pass the in-memory entries (I-1 pure preview); for a
+    // CLOSED cycle (override undefined) it re-reads the frozen entries and throws "Pay
+    // cycle not found" if it was deleted mid-request → mapped to 404 below (F9 parity).
+    const split = await previewWiseEligibilitySplit(
+      brandId!,
+      payCycleId,
+      prisma,
+      entriesOverride,
+    );
 
     if (route === "WISE_BATCH") {
       return NextResponse.json({ route: "WISE_BATCH", ...split });

@@ -21,7 +21,7 @@ const mockUserFindUnique = vi.fn();
 const mockPreview = vi.fn();
 const mockResolveRoute = vi.fn();
 const mockWiseSplit = vi.fn();
-const mockMaterialize = vi.fn();
+const mockComputePreviewEntries = vi.fn();
 
 vi.mock("@/lib/brand-auth", () => ({
   requireBrandSession: () => mockRequireBrandSession(),
@@ -44,10 +44,12 @@ vi.mock("@/lib/stripe/connect-payouts-worker", () => ({
 }));
 vi.mock("@/lib/pay-cycle-service", () => ({
   resolvePayoutRoute: (...args: unknown[]) => mockResolveRoute(...args),
-  // Fix-round H (F1): the route materialises the OPEN cycle's entries before
-  // computing the preview so the modal shows the REAL debit, not a phantom $0.
-  materializePayCycleEntriesForPreview: (...args: unknown[]) =>
-    mockMaterialize(...args),
+  // Fix-round I (I-1): the route computes the OPEN cycle's would-be entries IN MEMORY
+  // (a PURE calculator — no PayCycleEntry writes, no cycle-total rewrite, no lock) and
+  // threads them to the plan calculators, so the modal shows the REAL debit without the
+  // GET ever materialising rows.
+  computePreviewPayCycleEntries: (...args: unknown[]) =>
+    mockComputePreviewEntries(...args),
 }));
 vi.mock("@/lib/payout/wise-eligibility", () => ({
   previewWiseEligibilitySplit: (...args: unknown[]) => mockWiseSplit(...args),
@@ -82,6 +84,10 @@ const SPLIT = {
   ineligibleCount: 1,
 };
 
+// The would-be entries the PURE preview calculator returns for an OPEN cycle. A sentinel
+// value so we can assert it is threaded verbatim into the plan calculators (I-1).
+const PREVIEW_ENTRIES = [{ creatorId: "creator-1", totalPay: 100 }];
+
 describe("GET /api/brand/pay-cycles/[id]/funding-preview", () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -92,12 +98,15 @@ describe("GET /api/brand/pay-cycles/[id]/funding-preview", () => {
       error: null,
     });
     mockGuardImpersonation.mockResolvedValue(null);
-    mockPayCycleFindUnique.mockResolvedValue({ brandId: "brand-1" });
+    mockPayCycleFindUnique.mockResolvedValue({
+      brandId: "brand-1",
+      status: "OPEN",
+    });
     mockUserFindUnique.mockResolvedValue({ brandPayoutMethod: "STRIPE_CONNECT" });
     mockResolveRoute.mockResolvedValue("CONNECT");
     mockPreview.mockResolvedValue(PREVIEW);
     mockWiseSplit.mockResolvedValue(SPLIT);
-    mockMaterialize.mockResolvedValue(undefined);
+    mockComputePreviewEntries.mockResolvedValue(PREVIEW_ENTRIES);
   });
 
   it("act-as is BLOCKED: guardAdminImpersonation 403s BEFORE any preview is computed", async () => {
@@ -123,12 +132,13 @@ describe("GET /api/brand/pay-cycles/[id]/funding-preview", () => {
     expect(mockResolveRoute).not.toHaveBeenCalled();
   });
 
-  it("CONNECT route → the fee breakdown tagged route:CONNECT (regression)", async () => {
+  it("CONNECT route → the fee breakdown tagged route:CONNECT (regression), fed the PURE in-memory entries", async () => {
     const res = await GET(req(), params());
     const json = await res.json();
 
     expect(res.status).toBe(200);
-    expect(mockPreview).toHaveBeenCalledWith("cycle-1");
+    // I-1: the preview is fed the would-be entries computed IN MEMORY, never persisted.
+    expect(mockPreview).toHaveBeenCalledWith("cycle-1", PREVIEW_ENTRIES);
     expect(json).toEqual({ route: "CONNECT", ...PREVIEW });
     // Never computed a Wise split on the Connect path.
     expect(mockWiseSplit).not.toHaveBeenCalled();
@@ -149,25 +159,48 @@ describe("GET /api/brand/pay-cycles/[id]/funding-preview", () => {
     });
   });
 
-  it("Fix-round H (F1): the OPEN cycle's entries are MATERIALISED (under lock) before the preview is computed — the modal never shows a phantom $0", async () => {
+  it("Fix-round I (I-1): an OPEN cycle's entries are computed PURELY (in memory) and threaded into the preview — no phantom $0, and the GET writes NOTHING", async () => {
     const res = await GET(req(), params());
 
     expect(res.status).toBe(200);
-    // Materialisation runs, and it runs for THIS cycle, before the fee breakdown.
-    expect(mockMaterialize).toHaveBeenCalledWith("cycle-1");
-    expect(mockMaterialize).toHaveBeenCalledTimes(1);
+    // The pure calculator runs for THIS cycle, exactly once, and its result is what the
+    // fee breakdown is computed against (the modal number == the number the close binds).
+    expect(mockComputePreviewEntries).toHaveBeenCalledWith("cycle-1");
+    expect(mockComputePreviewEntries).toHaveBeenCalledTimes(1);
+    expect(mockPreview).toHaveBeenCalledWith("cycle-1", PREVIEW_ENTRIES);
+    // The mocked prisma exposes ONLY payCycle.findUnique + user.findUnique — no
+    // payCycleEntry / update / $transaction. A write attempt would throw "not a function";
+    // a 200 here is proof the GET took no write path (I-1: preview is a true read).
   });
 
-  it("Fix-round H (F1): a materialise failure that is NOT a mid-request delete propagates (never a fabricated $0 preview the brand could close against)", async () => {
-    mockMaterialize.mockRejectedValue(new Error("boundary lock timeout"));
+  it("Fix-round I (I-1): a CLOSED cycle reads its FROZEN persisted entries — the pure calculator is NOT invoked (override undefined)", async () => {
+    mockPayCycleFindUnique.mockResolvedValue({
+      brandId: "brand-1",
+      status: "CLOSED",
+    });
 
-    await expect(GET(req(), params())).rejects.toThrow("boundary lock timeout");
-    // The preview must NOT have been computed on a half-materialised cycle.
+    const res = await GET(req(), params());
+
+    expect(res.status).toBe(200);
+    // A frozen cycle must never be re-derived; the preview reads persisted rows.
+    expect(mockComputePreviewEntries).not.toHaveBeenCalled();
+    expect(mockPreview).toHaveBeenCalledWith("cycle-1", undefined);
+  });
+
+  it("Fix-round I (I-1): a compute failure that is NOT a mid-request delete propagates (never a fabricated $0 preview the brand could close against)", async () => {
+    mockComputePreviewEntries.mockRejectedValue(
+      new Error("db connection lost"),
+    );
+
+    await expect(GET(req(), params())).rejects.toThrow("db connection lost");
+    // The preview must NOT have been computed on a failed calculation.
     expect(mockPreview).not.toHaveBeenCalled();
   });
 
-  it("Fix-round H (F1): a cycle deleted DURING materialise ('Pay cycle not found') → 404 parity, no 500", async () => {
-    mockMaterialize.mockRejectedValue(new Error("Pay cycle not found"));
+  it("Fix-round I (I-1): a cycle deleted DURING compute ('Pay cycle not found') → 404 parity, no 500", async () => {
+    mockComputePreviewEntries.mockRejectedValue(
+      new Error("Pay cycle not found"),
+    );
 
     const res = await GET(req(), params());
 
@@ -187,6 +220,14 @@ describe("GET /api/brand/pay-cycles/[id]/funding-preview", () => {
     expect(json.breakdown).toBeUndefined();
     // The Connect preview is never run for a Wise-routed brand.
     expect(mockPreview).not.toHaveBeenCalled();
+    // I-1: the Wise split is fed the PURE in-memory entries too (4th arg), so the Wise
+    // preview never materialises rows either.
+    expect(mockWiseSplit).toHaveBeenCalledWith(
+      "brand-1",
+      "cycle-1",
+      expect.anything(),
+      PREVIEW_ENTRIES,
+    );
   });
 
   it("Codex F1: WISE chosen but kill switch OFF → LEGACY_MANUAL warning payload (not the Wise promise)", async () => {

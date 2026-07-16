@@ -72,19 +72,38 @@ export async function previewWiseEligibilitySplit(
   // `prisma` client could not see. Defaults to `prisma` (byte-identical for the
   // pre-close preview route, which reads committed entries).
   db: Prisma.TransactionClient = prisma,
+  // Fix-round I (I-1): the PURE funding preview passes the would-be entries computed IN
+  // MEMORY (computePreviewPayCycleEntries) instead of reading the cycle's persisted rows,
+  // so the Wise preview never has to MATERIALISE PayCycleEntry rows first. When present,
+  // the cycle read below is skipped (its only purpose was to fetch the entries + prove
+  // existence, and the route has already validated existence); everything else here is a
+  // READ of creatorPayoutInfo.
+  entriesOverride?: ReadonlyArray<{
+    creatorId: string | null;
+    totalPay: Prisma.Decimal;
+  }>,
 ): Promise<WiseEligibilitySplit> {
-  const cycle = await db.payCycle.findUnique({
-    where: { id: payCycleId },
-    select: {
-      id: true,
-      entries: { select: { creatorId: true, totalPay: true } },
-    },
-  });
-  if (!cycle) throw new Error("Pay cycle not found");
+  let sourceEntries: ReadonlyArray<{
+    creatorId: string | null;
+    totalPay: Prisma.Decimal;
+  }>;
+  if (entriesOverride) {
+    sourceEntries = entriesOverride;
+  } else {
+    const cycle = await db.payCycle.findUnique({
+      where: { id: payCycleId },
+      select: {
+        id: true,
+        entries: { select: { creatorId: true, totalPay: true } },
+      },
+    });
+    if (!cycle) throw new Error("Pay cycle not found");
+    sourceEntries = cycle.entries;
+  }
 
   // Positive-pay, attached, non-self-payment entries — the universe the batch
   // would ever consider paying.
-  const payable = cycle.entries
+  const payable = sourceEntries
     .filter(
       (e): e is { creatorId: string; totalPay: (typeof e)["totalPay"] } =>
         e.creatorId !== null && e.creatorId !== brandId,
