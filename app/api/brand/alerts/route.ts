@@ -19,9 +19,17 @@
  * rejected with 403 (DB-verified orgType — it has its own surface at
  * /api/community/alerts). All queries filter `brandId: session.brandId` — no
  * IDOR.
+ *
+ * MASTER TOGGLE: when the org's `alertsEnabled` (Settings → Features) is
+ * false, Alerts is not in effect at all — return `{ disabled: true, alerts:
+ * [], unreadCount: 0, total: 0, page: 1, limit }` (200, not an error) so the
+ * client can render a distinct "disabled in settings" state instead of an
+ * empty-org state. See worker/creator-trend-alerts.ts etc. for the
+ * generation-side gate.
  */
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
+import { prisma } from "@/lib/prisma";
 import { requireBrandSession } from "@/lib/brand-auth";
 import { blockIfCommunityOrg } from "@/lib/community/gating";
 import {
@@ -46,6 +54,21 @@ export async function GET(req: NextRequest) {
 
   const blocked = await blockIfCommunityOrg(brand.brandId);
   if (blocked) return blocked;
+
+  const org = await prisma.user.findUnique({
+    where: { id: brand.brandId },
+    select: { alertsEnabled: true },
+  });
+  if (!org?.alertsEnabled) {
+    return NextResponse.json({
+      disabled: true,
+      alerts: [],
+      unreadCount: 0,
+      total: 0,
+      page: 1,
+      limit: ALERT_DEFAULT_LIMIT,
+    });
+  }
 
   const parsed = querySchema.safeParse(
     Object.fromEntries(req.nextUrl.searchParams.entries()),

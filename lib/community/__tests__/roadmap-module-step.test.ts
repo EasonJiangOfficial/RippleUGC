@@ -36,6 +36,7 @@ const {
     roadmapStep: { create: vi.fn(), findFirst: vi.fn(), findMany: vi.fn(), update: vi.fn() },
     roadmapStepProgress: { updateMany: vi.fn() },
     roadmapWeek: { findMany: vi.fn() },
+    user: { findUnique: vi.fn() },
   },
 }));
 
@@ -75,7 +76,16 @@ function primeCreatePath() {
 
 beforeEach(() => {
   vi.clearAllMocks();
-  requireLeaderMock.mockResolvedValue({ orgId: "comm-1", error: null });
+  // roadmapEnabled: true — the Roadmap master toggle (Settings → Features) is
+  // ON by default so every existing test keeps its current behavior; it feeds
+  // BOTH requireOrgLeader (route tests) and getMemberRoadmapView's own org
+  // lookup (member-view tests below) via prisma.user.findUnique.
+  requireLeaderMock.mockResolvedValue({
+    orgId: "comm-1",
+    roadmapEnabled: true,
+    error: null,
+  });
+  prismaMock.user.findUnique.mockResolvedValue({ roadmapEnabled: true });
 });
 
 // ───────────────────────── POST create ─────────────────────────

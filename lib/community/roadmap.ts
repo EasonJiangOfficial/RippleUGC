@@ -106,7 +106,10 @@ export async function nextStepSortOrder(roadmapId: string): Promise<number> {
 /**
  * The member's view of the PUBLISHED roadmap: each step with its derived due
  * date, week, completion state, and status. Returns null when no published
- * roadmap exists.
+ * roadmap exists OR the org's Roadmap MASTER toggle (Settings → Features,
+ * User.roadmapEnabled) is off — disabling Roadmap hides it from creators too,
+ * WITHOUT touching `published` (so re-enabling instantly restores exactly
+ * what was there, no republish step needed).
  */
 export async function getMemberRoadmapView(
   brandId: string,
@@ -114,10 +117,17 @@ export async function getMemberRoadmapView(
   joinedAt: Date,
   now: Date = new Date(),
 ) {
-  const roadmap = await prisma.roadmap.findUnique({
-    where: { brandId },
-    select: { id: true, title: true, published: true },
-  });
+  const [org, roadmap] = await Promise.all([
+    prisma.user.findUnique({
+      where: { id: brandId },
+      select: { roadmapEnabled: true },
+    }),
+    prisma.roadmap.findUnique({
+      where: { brandId },
+      select: { id: true, title: true, published: true },
+    }),
+  ]);
+  if (!org?.roadmapEnabled) return null;
   if (!roadmap || !roadmap.published) return null;
 
   const [steps, weeks] = await Promise.all([

@@ -99,8 +99,13 @@ function dbRow(over: Record<string, unknown> = {}) {
 beforeEach(() => {
   vi.clearAllMocks();
   mockRequireBrandSession.mockResolvedValue(brandOk);
-  // Default: a genuine BRAND org (blockIfCommunityOrg reads this).
-  mockPrisma.user.findUnique.mockResolvedValue({ orgType: "BRAND" });
+  // Default: a genuine BRAND org (blockIfCommunityOrg reads this) with
+  // Alerts enabled (the route's own master-toggle lookup reads this same
+  // mocked findUnique — both queries hit prisma.user.findUnique).
+  mockPrisma.user.findUnique.mockResolvedValue({
+    orgType: "BRAND",
+    alertsEnabled: true,
+  });
   mockPrisma.creatorTrendAlert.findMany.mockResolvedValue([]);
   mockPrisma.creatorTrendAlert.count.mockResolvedValue(0);
   mockPrisma.editorTrendAlert.findMany.mockResolvedValue([]);
@@ -178,6 +183,45 @@ describe("GET /api/brand/alerts · auth", () => {
     for (const call of mockPrisma.creatorTrendAlert.count.mock.calls) {
       expect(call[0].where.brandId).toBe("brand-1");
     }
+  });
+});
+
+describe("GET /api/brand/alerts · alertsEnabled master toggle", () => {
+  it("returns the disabled marker (200) instead of the feed when alertsEnabled is false", async () => {
+    mockPrisma.user.findUnique.mockResolvedValue({
+      orgType: "BRAND",
+      alertsEnabled: false,
+    });
+    const res = await GET(listReq());
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body).toEqual({
+      disabled: true,
+      alerts: [],
+      unreadCount: 0,
+      total: 0,
+      page: 1,
+      limit: expect.any(Number),
+    });
+    // Never touches the feed — this org is not in effect at all.
+    expect(mockPrisma.creatorTrendAlert.findMany).not.toHaveBeenCalled();
+    expect(mockPrisma.creatorTrendAlert.count).not.toHaveBeenCalled();
+  });
+
+  it("returns the normal feed (no disabled marker) when alertsEnabled is true", async () => {
+    mockPrisma.creatorTrendAlert.findMany.mockResolvedValue([dbRow()]);
+    mockPrisma.creatorTrendAlert.count.mockResolvedValue(1);
+    const res = await GET(listReq());
+    const body = await res.json();
+    expect(body.disabled).toBeUndefined();
+    expect(body.alerts).toHaveLength(1);
+  });
+
+  it("treats a missing/undefined alertsEnabled (e.g. select gap) as disabled — fails CLOSED, not open", async () => {
+    mockPrisma.user.findUnique.mockResolvedValue({ orgType: "BRAND" });
+    const res = await GET(listReq());
+    const body = await res.json();
+    expect(body.disabled).toBe(true);
   });
 });
 

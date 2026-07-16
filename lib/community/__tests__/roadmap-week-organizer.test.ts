@@ -5,6 +5,7 @@ const { prismaMock } = vi.hoisted(() => ({
     roadmap: { findUnique: vi.fn(), create: vi.fn() },
     roadmapStep: { findMany: vi.fn() },
     roadmapWeek: { findMany: vi.fn(), upsert: vi.fn() },
+    user: { findUnique: vi.fn() },
   },
 }));
 vi.mock("@/lib/prisma", () => ({ prisma: prismaMock }));
@@ -16,7 +17,12 @@ import {
 
 const JOIN = new Date("2026-06-01T00:00:00.000Z");
 
-beforeEach(() => vi.clearAllMocks());
+beforeEach(() => {
+  vi.clearAllMocks();
+  // Roadmap master toggle (Settings → Features) ON by default — every
+  // existing test keeps its current (view-visible) behavior.
+  prismaMock.user.findUnique.mockResolvedValue({ roadmapEnabled: true });
+});
 
 describe("getMemberRoadmapView — week-aware due dates + week titles", () => {
   it("derives the due date from the WEEK + within-week day, and attaches the week title", async () => {
@@ -93,5 +99,74 @@ describe("setRoadmapWeekTitle", () => {
     expect(prismaMock.roadmapWeek.upsert).toHaveBeenCalledWith(
       expect.objectContaining({ update: { title: null } }),
     );
+  });
+});
+
+describe("getMemberRoadmapView — roadmapEnabled master toggle (Settings → Features)", () => {
+  function primePublishedRoadmap() {
+    prismaMock.roadmap.findUnique.mockResolvedValue({
+      id: "r1",
+      title: "Onboarding",
+      published: true,
+    });
+    prismaMock.roadmapStep.findMany.mockResolvedValue([
+      {
+        id: "s1",
+        kind: "TODO",
+        title: "Post your first video",
+        description: null,
+        week: 1,
+        startDayOffset: null,
+        dueDayOffset: 0,
+        progress: [],
+        lesson: null,
+      },
+    ]);
+    prismaMock.roadmapWeek.findMany.mockResolvedValue([]);
+  }
+
+  it("returns null when roadmapEnabled is false, EVEN THOUGH the roadmap is published — WITHOUT touching `published`", async () => {
+    primePublishedRoadmap();
+    prismaMock.user.findUnique.mockResolvedValue({ roadmapEnabled: false });
+
+    const view = await getMemberRoadmapView("b1", "m1", JOIN, JOIN);
+
+    expect(view).toBeNull();
+    // The roadmap's OWN published flag was never touched/mutated — only read.
+    expect(prismaMock.roadmap.findUnique).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { brandId: "b1" } }),
+    );
+  });
+
+  it("returns the normal view when roadmapEnabled is true and the roadmap is published", async () => {
+    primePublishedRoadmap();
+    prismaMock.user.findUnique.mockResolvedValue({ roadmapEnabled: true });
+
+    const view = await getMemberRoadmapView("b1", "m1", JOIN, JOIN);
+
+    expect(view).not.toBeNull();
+    expect(view!.steps).toHaveLength(1);
+  });
+
+  it("still returns null for a DRAFT roadmap even when roadmapEnabled is true (published gate unchanged)", async () => {
+    prismaMock.roadmap.findUnique.mockResolvedValue({
+      id: "r1",
+      title: "Onboarding",
+      published: false,
+    });
+    prismaMock.user.findUnique.mockResolvedValue({ roadmapEnabled: true });
+
+    const view = await getMemberRoadmapView("b1", "m1", JOIN, JOIN);
+
+    expect(view).toBeNull();
+  });
+
+  it("fails CLOSED (null) when the org row is missing / roadmapEnabled is undefined", async () => {
+    primePublishedRoadmap();
+    prismaMock.user.findUnique.mockResolvedValue(null);
+
+    const view = await getMemberRoadmapView("b1", "m1", JOIN, JOIN);
+
+    expect(view).toBeNull();
   });
 });

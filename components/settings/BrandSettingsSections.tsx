@@ -31,6 +31,7 @@ import { ApprovalModeCard } from "@/components/brand/approval/ApprovalModeCard";
 import { CreatorAlertEmailCard } from "@/components/settings/CreatorAlertEmailCard";
 import { PayoutCycleCard } from "@/components/settings/PayoutCycleCard";
 import { VisibilitySettingsCard } from "@/components/settings/VisibilitySettingsCard";
+import { FeaturesSettingsCard } from "@/components/settings/FeaturesSettingsCard";
 import {
   Building2,
   Globe,
@@ -751,6 +752,9 @@ export function BrandSettingsSections() {
 
       {/* ── Visibility ──────────────────────────────────────────────── */}
       <VisibilitySettingsCard endpoint="/api/brand/settings" />
+
+      {/* ── Features ───────────────────────────────────────────────── */}
+      <FeaturesSettingsCard endpoint="/api/brand/settings" />
 
       {/* ── Danger Zone ────────────────────────────────────────────── */}
       <GlassCard className="border-red-500/20">

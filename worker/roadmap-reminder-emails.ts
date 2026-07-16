@@ -82,7 +82,27 @@ export async function runRoadmapReminderEmails(
     },
   });
 
+  // Roadmap has no Prisma relation to its org User row (brandId is a plain
+  // scalar FK), so the org's MASTER toggle (Settings → Features,
+  // User.roadmapEnabled) can't be filtered in the `where` above — batch-load
+  // it here instead and skip disabled orgs in the loop below.
+  const enabledOrgIds =
+    roadmaps.length > 0
+      ? new Set(
+          (
+            await prisma.user.findMany({
+              where: {
+                id: { in: roadmaps.map((r) => r.brandId) },
+                roadmapEnabled: true,
+              },
+              select: { id: true },
+            })
+          ).map((u) => u.id),
+        )
+      : new Set<string>();
+
   for (const roadmap of roadmaps) {
+    if (!enabledOrgIds.has(roadmap.brandId)) continue;
     if (roadmap.steps.length === 0) continue;
     // Stop only when BOTH budgets are exhausted (one full doesn't block the other).
     if (memberEmails >= ROADMAP_EMAILS_PER_RUN_CAP && managerEmails >= ROADMAP_MANAGER_EMAILS_PER_RUN_CAP) {

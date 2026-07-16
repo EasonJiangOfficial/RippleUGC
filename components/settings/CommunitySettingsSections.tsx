@@ -24,6 +24,7 @@ import { Input } from "@/components/ui/Input";
 import { Spinner } from "@/components/ui/Spinner";
 import { CreatorAlertEmailCard } from "@/components/settings/CreatorAlertEmailCard";
 import { VisibilitySettingsCard } from "@/components/settings/VisibilitySettingsCard";
+import { FeaturesSettingsCard } from "@/components/settings/FeaturesSettingsCard";
 import { useToast } from "@/lib/toast-context";
 import { safeJson } from "@/lib/safe-json";
 import {
@@ -583,6 +584,9 @@ export function CommunitySettingsSections() {
 
       {/* ── Visibility ──────────────────────────────────────────────── */}
       <VisibilitySettingsCard endpoint="/api/community/settings" />
+
+      {/* ── Features ───────────────────────────────────────────────── */}
+      <FeaturesSettingsCard endpoint="/api/community/settings" />
     </div>
   );
 }

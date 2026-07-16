@@ -10,9 +10,16 @@
  * Guarded by `requireCommunityLeader()` (DB-verified COMMUNITY orgType — a
  * brand org gets 403). Impersonation ("View as") does NOT block reads: the
  * mutation guard only covers non-GET requests.
+ *
+ * MASTER TOGGLE: when the org's `alertsEnabled` (Settings → Features) is
+ * false, Alerts is not in effect at all — return `{ disabled: true, alerts:
+ * [], unreadCount: 0, total: 0, page: 1, limit }` (200, not an error), the
+ * same disabled-marker shape /api/brand/alerts uses. See
+ * worker/creator-trend-alerts.ts etc. for the generation-side gate.
  */
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
+import { prisma } from "@/lib/prisma";
 import { requireCommunityLeader } from "@/lib/community/auth";
 import {
   ALERT_DEFAULT_LIMIT,
@@ -31,6 +38,21 @@ const querySchema = z.object({
 export async function GET(req: NextRequest) {
   const leader = await requireCommunityLeader();
   if (leader.error) return leader.error;
+
+  const org = await prisma.user.findUnique({
+    where: { id: leader.communityId },
+    select: { alertsEnabled: true },
+  });
+  if (!org?.alertsEnabled) {
+    return NextResponse.json({
+      disabled: true,
+      alerts: [],
+      unreadCount: 0,
+      total: 0,
+      page: 1,
+      limit: ALERT_DEFAULT_LIMIT,
+    });
+  }
 
   const parsed = querySchema.safeParse(
     Object.fromEntries(req.nextUrl.searchParams.entries()),
