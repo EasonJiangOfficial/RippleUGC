@@ -91,6 +91,9 @@ import {
   runWiseBatchStrandObserver,
   runWiseBatchSentNoIdSweep,
 } from "@/lib/payout/wise-batch";
+// P-6: the pure retry-gating decision the brand Payments UI applies — imported to prove the
+// end-to-end effect of persisting providerPayoutId onto a FAILED Wise Payment row.
+import { payoutRowDisabledReason } from "@/lib/brand/payout-row-status";
 
 const dec = (v: string) => new Prisma.Decimal(v);
 
@@ -423,6 +426,77 @@ describe("runWiseBatchPayout — eligibility + payout", () => {
         data: expect.objectContaining({ providerPayoutId: "4242" }),
       }),
     );
+  });
+
+  it("P-6: an onTransferCreated-persist throw returns { ok:false, transferId } with NO fundingOutcome → the FAILED Payment PERSISTS providerPayoutId, and payoutRowDisabledReason then DISABLES retry (a live Wise transfer exists)", async () => {
+    wireRows([
+      { id: "pThrow", creatorId: "cT", amount: "80.00", method: "WISE", wiseEmail: "t@w.com" },
+    ]);
+    // sendWisePayout's onTransferCreated-throw branch: the transfer was CREATED at Wise
+    // (transferId set) but the pre-fund id-persist hook threw, so it returns ok:false WITH the
+    // transferId and NO fundingOutcome — falling through to the batch's FAILED branch.
+    mockSendWisePayout.mockResolvedValue({
+      ok: false,
+      error: "Failed to persist Wise transferId before funding",
+      transferId: 77777,
+    });
+
+    await runWiseBatchPayout({ payCycleId: "cycle-1" });
+
+    // The FAILED Payment now carries the providerPayoutId (P-6 — previously omitted). Mutation-
+    // smoke: drop the conditional providerPayoutId from the FAILED-branch Payment.update → RED.
+    const failedUpdate = mockPrisma.payment.update.mock.calls.find(
+      (c) => (c[0] as { where: { id: string } }).where.id === "pThrow",
+    );
+    expect(failedUpdate).toBeDefined();
+    expect(failedUpdate![0]).toEqual(
+      expect.objectContaining({
+        where: { id: "pThrow" },
+        data: expect.objectContaining({
+          status: "FAILED",
+          providerPayoutId: "77777",
+        }),
+      }),
+    );
+    // End-to-end: with the id now on the Payment row, the brand's retry action is DISABLED
+    // (a blind retry would double-send a transfer that already reached Wise).
+    expect(
+      payoutRowDisabledReason({
+        status: "FAILED",
+        provider: "WISE",
+        providerPayoutId: "77777",
+      }),
+    ).not.toBeNull();
+  });
+
+  it("P-6: a genuine pre-create failure (ok:false, NO transferId) leaves providerPayoutId NULL on the FAILED Payment → payoutRowDisabledReason still ALLOWS retry (nothing reached Wise)", async () => {
+    wireRows([
+      { id: "pNoId", creatorId: "cN", amount: "80.00", method: "WISE", wiseEmail: "n@w.com" },
+    ]);
+    // A create-time failure (quote/recipient/create rejected) returns NO transferId.
+    mockSendWisePayout.mockResolvedValue({
+      ok: false,
+      error: "Wise recipient rejected",
+    });
+
+    await runWiseBatchPayout({ payCycleId: "cycle-1" });
+
+    const failedUpdate = mockPrisma.payment.update.mock.calls.find(
+      (c) => (c[0] as { where: { id: string } }).where.id === "pNoId",
+    );
+    expect(failedUpdate).toBeDefined();
+    // No transferId → providerPayoutId is NOT written (stays null on the row).
+    const data = (failedUpdate![0] as { data: Record<string, unknown> }).data;
+    expect(data.status).toBe("FAILED");
+    expect("providerPayoutId" in data).toBe(false);
+    // End-to-end: a FAILED Wise row without an id never touched Wise → retry stays ALLOWED.
+    expect(
+      payoutRowDisabledReason({
+        status: "FAILED",
+        provider: "WISE",
+        providerPayoutId: null,
+      }),
+    ).toBeNull();
   });
 
   it("idempotent re-run: an already-claimed row (updateMany count 0) is NOT sent again", async () => {

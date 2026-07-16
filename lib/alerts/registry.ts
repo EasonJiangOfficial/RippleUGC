@@ -318,6 +318,13 @@ export const ALERT_CODES = {
   // creator transfer. `context` carries the transferId, payment (cycle+creator), and
   // amount. Entity-scoped per transfer.
   STRIPE_CONNECT_TRANSFER_REVERSED: "STRIPE_CONNECT_TRANSFER_REVERSED",
+  // P-4 — the admin Stripe Connect kill switch was flipped OFF in the ~30s window AFTER a
+  // payout row was durably claimed (PROCESSING) and passed the pre-send funding/route gates
+  // but BEFORE createTransfer. The final send gate re-reads the toggle FRESH and, on OFF,
+  // reverts the claim PROCESSING→PENDING (money untouched, nothing sent) so it resumes when
+  // Connect is re-enabled — mirrors the Wise WISE_BATCH_KILLED_BY_SWITCH idiom. Alert-only so
+  // an operator knows a fully-gated transfer was intentionally halted. Entity-scoped per row.
+  STRIPE_CONNECT_KILLED_BY_SWITCH: "STRIPE_CONNECT_KILLED_BY_SWITCH",
   // Codex D6 — a referral withdrawal's transfers.create hit an INDETERMINATE Stripe
   // error (the transfer may or may not have been created). The withdrawal is HELD in
   // PROCESSING (never marked FAILED / commissions never released) so the reconciler can

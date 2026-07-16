@@ -4055,6 +4055,82 @@ describe("handlePayoutTransferEvent — G11(c) reversal alert", () => {
     );
   });
 
+  it("P-7: a PARTIAL reversal's terminalization is MONOTONIC — its updateMany WHERE excludes an already-FULL-reversed row so a delayed partial can never downgrade a committed full-reversal reason", async () => {
+    mockPrisma.payoutTransfer.findMany.mockResolvedValue([
+      { id: "pt_partial", payCycleId: "cycle-1", userId: "u1", amountCents: 9_920 },
+    ]);
+
+    await handlePayoutTransferEvent(
+      {
+        id: "tr_partial",
+        reversed: false,
+        amount: 9_920,
+        amount_reversed: 4_000,
+        metadata: {
+          payoutTransferId: "pt_partial",
+          payCycleId: "cycle-1",
+          userId: "u1",
+        },
+      } as unknown as import("stripe").Stripe.Transfer,
+      "transfer.reversed",
+    );
+
+    // The partial-reversal write carries the monotonic guard: it will NOT overwrite a row whose
+    // failureReason is already the FULL-reversal reason. Mutation-smoke: revert to the single
+    // unconditional updateMany (drop the NOT clause) and this assertion goes RED.
+    const partialWrite = mockPrisma.payoutTransfer.updateMany.mock.calls.find((c) =>
+      String(
+        (c[0] as { data?: { failureReason?: string } }).data?.failureReason ?? "",
+      ).includes("PARTIALLY reversed"),
+    );
+    expect(partialWrite).toBeDefined();
+    expect(partialWrite![0]).toEqual(
+      expect.objectContaining({
+        where: expect.objectContaining({
+          id: "pt_partial",
+          NOT: { failureReason: "Stripe transfer reversed" },
+        }),
+        data: expect.objectContaining({
+          transferStatus: "REVERSED",
+          payoutStatus: "FAILED",
+        }),
+      }),
+    );
+  });
+
+  it("P-7: a FULL reversal ALWAYS wins — its updateMany has NO monotonic guard, so it overwrites a prior partial reason with the full-reversal reason", async () => {
+    mockPrisma.payoutTransfer.findMany.mockResolvedValue([
+      { id: "pt_full", payCycleId: "cycle-1", userId: "u1", amountCents: 9_920 },
+    ]);
+
+    await handlePayoutTransferEvent(
+      {
+        id: "tr_full",
+        reversed: true,
+        amount: 9_920,
+        amount_reversed: 9_920,
+        metadata: {
+          payoutTransferId: "pt_full",
+          payCycleId: "cycle-1",
+          userId: "u1",
+        },
+      } as unknown as import("stripe").Stripe.Transfer,
+      "transfer.reversed",
+    );
+
+    const fullWrite = mockPrisma.payoutTransfer.updateMany.mock.calls.find(
+      (c) =>
+        (c[0] as { data?: { failureReason?: string } }).data?.failureReason ===
+        "Stripe transfer reversed",
+    );
+    expect(fullWrite).toBeDefined();
+    // The full path writes unconditionally — its WHERE carries NO NOT guard, so it overwrites a
+    // prior partial reason (full is the strongest terminal reason).
+    expect(
+      (fullWrite![0] as { where?: { NOT?: unknown } }).where?.NOT,
+    ).toBeUndefined();
+  });
+
   it("NEGATIVE: transfer.created (not reversed) does NOT alert and applies TRANSFERRED/IN_TRANSIT", async () => {
     await handlePayoutTransferEvent(
       {
@@ -5403,6 +5479,195 @@ describe("K-1 — durable PROCESSING claim BEFORE the Stripe call (F-I4 regressi
     expect(mockPrisma.payoutTransfer.updateMany).not.toHaveBeenCalledWith(
       expect.objectContaining({
         data: expect.objectContaining({ transferStatus: "FAILED" }),
+      }),
+    );
+  });
+
+  // ── P-4: kill-switch FINAL gate (re-read AFTER TX2, before createTransfer) ────
+  // enabled() is read three times on a send path: job-start, per-row pre-claim, and the NEW
+  // final send gate. Before P-4 the last enabled() read was the per-row pre-claim, leaving a
+  // ~30s window (TX1 15s + TX2 15s) in which an admin flipping Connect OFF still reached
+  // createTransfer and moved money.
+  it("P-4: the kill switch flipped OFF at the FINAL gate (after the durable claim + pre-send checks) → NO createTransfer, the claim is REVERTED to PENDING, and a halt is alerted", async () => {
+    armPendingRow("pt_p4_off");
+    mockGetStripeConnectEnabled.mockReset();
+    mockGetStripeConnectEnabled
+      .mockResolvedValueOnce(true) // job-start gate
+      .mockResolvedValueOnce(true) // per-row pre-claim gate
+      .mockResolvedValueOnce(false); // FINAL send gate → halt
+    mockCreateTransfer.mockResolvedValue({ id: "SHOULD_NOT_BE_SENT" });
+
+    await runStripeConnectTransferJob();
+
+    // No money moved: the final gate caught the OFF toggle before createTransfer.
+    expect(mockCreateTransfer).not.toHaveBeenCalled();
+    // The durably-claimed PROCESSING row is REVERTED to PENDING (money untouched → resumes when
+    // re-enabled) — NOT terminalized FAILED (that is the refund/clawback path; funds are fine).
+    expect(mockPrisma.payoutTransfer.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: {
+          id: "pt_p4_off",
+          transferStatus: "PROCESSING",
+          stripeTransferId: null,
+        },
+        data: { transferStatus: "PENDING", failureReason: null },
+      }),
+    );
+    // The claim DID commit first (PENDING→PROCESSING) before the final gate reverted it.
+    expect(mockPrisma.payoutTransfer.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { id: "pt_p4_off", transferStatus: "PENDING" },
+        data: { transferStatus: "PROCESSING", failureReason: null },
+      }),
+    );
+    // HALTED, never FAILED — no FAILED terminalization anywhere on this path.
+    expect(mockPrisma.payoutTransfer.updateMany).not.toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ transferStatus: "FAILED" }),
+      }),
+    );
+    // A kill-switch halt is surfaced for the operator.
+    const halt = mockRecordAlert.mock.calls.find(
+      (c) =>
+        (c[0] as { code?: string }).code === "STRIPE_CONNECT_KILLED_BY_SWITCH",
+    );
+    expect(halt).toBeDefined();
+    expect(halt![0]).toEqual(
+      expect.objectContaining({
+        severity: "WARN",
+        entityType: "payoutTransfer",
+        entityId: "pt_p4_off",
+        context: expect.objectContaining({ haltedByKillSwitch: true }),
+      }),
+    );
+  });
+
+  it("P-4 regression control: the kill switch ON at the final gate → the transfer proceeds unchanged, no halt alert, no PENDING revert", async () => {
+    armPendingRow("pt_p4_on");
+    mockGetStripeConnectEnabled.mockResolvedValue(true); // ON for all three reads
+    mockCreateTransfer.mockResolvedValue({ id: "tr_p4_on" });
+
+    await runStripeConnectTransferJob();
+
+    expect(mockCreateTransfer).toHaveBeenCalledTimes(1);
+    expect(
+      mockRecordAlert.mock.calls.filter(
+        (c) =>
+          (c[0] as { code?: string }).code === "STRIPE_CONNECT_KILLED_BY_SWITCH",
+      ),
+    ).toHaveLength(0);
+    // The claim was NOT reverted to PENDING (the send proceeded).
+    expect(mockPrisma.payoutTransfer.updateMany).not.toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: { transferStatus: "PENDING", failureReason: null },
+      }),
+    );
+  });
+
+  it("P-4 (L-2 linkage): the final send gate reads the toggle FRESH ({ fresh: true }) so a missing SiteSettings row (fail-CLOSED to OFF, proven in site-settings.test.ts) halts within one tick, never a stale cached ON", async () => {
+    armPendingRow("pt_p4_absent");
+    // A genuinely-absent SiteSettings row fails CLOSED to false at getStripeConnectEnabled (L-2 —
+    // covered by lib/__tests__/site-settings.test.ts). Here we prove the worker's final gate reads
+    // it FRESH (never the 30s-stale cache, which could still read ON) and halts on the false.
+    mockGetStripeConnectEnabled.mockReset();
+    mockGetStripeConnectEnabled
+      .mockResolvedValueOnce(true)
+      .mockResolvedValueOnce(true)
+      .mockResolvedValueOnce(false); // the L-2 fail-closed result of a missing row at the gate
+    mockCreateTransfer.mockResolvedValue({ id: "SHOULD_NOT_BE_SENT" });
+
+    await runStripeConnectTransferJob();
+
+    // The gate read the toggle FRESH (so an admin OFF — or a missing row — halts within one tick).
+    expect(mockGetStripeConnectEnabled).toHaveBeenCalledWith({ fresh: true });
+    expect(mockCreateTransfer).not.toHaveBeenCalled();
+    expect(mockPrisma.payoutTransfer.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: {
+          id: "pt_p4_absent",
+          transferStatus: "PROCESSING",
+          stripeTransferId: null,
+        },
+        data: { transferStatus: "PENDING", failureReason: null },
+      }),
+    );
+    const halt = mockRecordAlert.mock.calls.find(
+      (c) =>
+        (c[0] as { code?: string }).code === "STRIPE_CONNECT_KILLED_BY_SWITCH",
+    );
+    expect(halt).toBeDefined();
+  });
+
+  // ── P-8: the definite-not-created recovery branch splits DISPUTED vs REFUNDED ──
+  it("P-8: a DEFINITE not-created error with the funding DISPUTED (not refunded) at the post-send re-read → terminalized FAILED with the DISPUTED reason, not the refunded reason", async () => {
+    armPendingRow("pt_p8_disputed");
+    // Three funding reads: TX1 claim + L-1 pre-send see FUNDS_AVAILABLE (send proceeds); the
+    // definite-fail post-send re-read sees DISPUTED (a chargeback landed during createTransfer).
+    mockPrisma.payCycleFunding.findUnique
+      .mockResolvedValueOnce({ status: "FUNDS_AVAILABLE" })
+      .mockResolvedValueOnce({ status: "FUNDS_AVAILABLE" })
+      .mockResolvedValueOnce({ status: "DISPUTED" });
+    mockCreateTransfer.mockRejectedValue(
+      Object.assign(new Error("No such destination"), {
+        type: "StripeInvalidRequestError",
+      }),
+    );
+
+    await expect(runStripeConnectTransferJob()).rejects.toThrow(
+      "No such destination",
+    );
+
+    // Terminalized FAILED with the DISPUTED reason — NEVER re-armed PENDING.
+    expect(mockPrisma.payoutTransfer.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: {
+          id: "pt_p8_disputed",
+          transferStatus: "PROCESSING",
+          stripeTransferId: null,
+        },
+        data: {
+          transferStatus: "FAILED",
+          failureReason: expect.stringContaining("disputed"),
+        },
+      }),
+    );
+    // The REFUNDED reason was NOT used (pre-P-8 this branch stamped it unconditionally → RED).
+    expect(mockPrisma.payoutTransfer.updateMany).not.toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          failureReason: expect.stringContaining("refunded"),
+        }),
+      }),
+    );
+  });
+
+  it("P-8 regression control: a DEFINITE not-created error with the funding REFUNDED still uses the refunded reason (the split preserves the original path)", async () => {
+    armPendingRow("pt_p8_refunded");
+    mockPrisma.payCycleFunding.findUnique
+      .mockResolvedValueOnce({ status: "FUNDS_AVAILABLE" })
+      .mockResolvedValueOnce({ status: "FUNDS_AVAILABLE" })
+      .mockResolvedValueOnce({ status: "REFUNDED" });
+    mockCreateTransfer.mockRejectedValue(
+      Object.assign(new Error("No such destination"), {
+        type: "StripeInvalidRequestError",
+      }),
+    );
+
+    await expect(runStripeConnectTransferJob()).rejects.toThrow(
+      "No such destination",
+    );
+
+    expect(mockPrisma.payoutTransfer.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: {
+          id: "pt_p8_refunded",
+          transferStatus: "PROCESSING",
+          stripeTransferId: null,
+        },
+        data: {
+          transferStatus: "FAILED",
+          failureReason: expect.stringContaining("refunded"),
+        },
       }),
     );
   });

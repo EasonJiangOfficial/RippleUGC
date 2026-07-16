@@ -56,6 +56,11 @@ const FUNDING_DISPUTED_TRANSFER_REASON =
 // reconciled by hand (no schema column exists to track a precise partial remainder).
 const TRANSFER_PARTIALLY_REVERSED_REASON =
   "Stripe transfer PARTIALLY reversed — held out of settlement; the un-reversed remainder may still be owed (reconcile by hand)";
+// P-7: the reason stamped for a FULL reversal (reversed=true, or an ambiguous reversed
+// snapshot). Hoisted to a named constant so the monotonic guard in handlePayoutTransferEvent
+// (a delayed PARTIAL reversal must NEVER overwrite this stronger FULL reason) and the write
+// that sets it can never drift apart.
+const TRANSFER_FULLY_REVERSED_REASON = "Stripe transfer reversed";
 // F5: how long a PAYMENT_PROCESSING funding may sit with a NULL PaymentIntent id
 // (on the ON path, after a backfill attempt still can't rediscover the PI) before
 // we ALERT/HOLD instead of silently continuing. Longer than Stripe search lag.
@@ -2445,7 +2450,7 @@ async function recoverStalledTransfers(limit: number): Promise<number> {
             stripeTransferId: match.id,
             transferStatus: "REVERSED",
             payoutStatus: "FAILED",
-            failureReason: "Stripe transfer reversed",
+            failureReason: TRANSFER_FULLY_REVERSED_REASON,
           },
         });
         if (done.count > 0) {
@@ -2950,6 +2955,49 @@ export async function runStripeConnectTransferJob(params: {
       continue;
     }
 
+    // P-4 (kill-switch FINAL gate): the enabled() check at the top of this row's turn (before
+    // TX1's durable claim and TX2's pre-send re-read) leaves a ~30s window in which an admin
+    // flipping Connect OFF mid-incident would still reach createTransfer and move money. Re-read
+    // the kill switch FRESH HERE — AFTER TX2 committed, immediately before the irreversible
+    // createTransfer — as the LAST gate. On OFF, NO transfer has been created yet, so it is safe
+    // to REVERT the durable PROCESSING claim back to PENDING (guarded on a still-null
+    // stripeTransferId, under the SAME funding lock so it serialises with a concurrent refund
+    // halt) for a clean resume once re-enabled. This is NOT the post-create indeterminate case
+    // (D1) where a reset could double-pay — no send has occurred. L-2 fail-CLOSED semantics are
+    // inherited from enabled() (a missing SiteSettings row reads OFF). The row is counted as
+    // HALTED (skipped), never FAILED — the money is untouched and the intent is preserved.
+    if (!(await enabled())) {
+      await prisma.$transaction(
+        async (tx) => {
+          await acquirePayCycleFundingLock(tx, row.payCycleFundingId);
+          await tx.payoutTransfer.updateMany({
+            where: {
+              id: row.id,
+              transferStatus: "PROCESSING",
+              stripeTransferId: null,
+            },
+            data: { transferStatus: "PENDING", failureReason: null },
+          });
+        },
+        { timeout: 15_000, maxWait: 5_000 },
+      );
+      await recordAlert({
+        severity: "WARN",
+        source: ALERT_SOURCES.STRIPE_CONNECT_PAYOUTS,
+        code: ALERT_CODES.STRIPE_CONNECT_KILLED_BY_SWITCH,
+        message: `Connect transfer for creator ${row.userId} in pay cycle ${row.payCycleId} was HALTED at the final send gate: the admin Stripe Connect kill switch was flipped OFF after this row was durably claimed but before the transfer was created. The row was reverted PENDING (money untouched, nothing sent) and resumes when Connect is re-enabled.`,
+        entityType: "payoutTransfer",
+        entityId: row.id,
+        context: {
+          payCycleId: row.payCycleId,
+          creatorId: row.userId,
+          haltedByKillSwitch: true,
+        },
+      });
+      skipped += 1;
+      continue;
+    }
+
     // The PROCESSING claim is now DURABLY COMMITTED and the funding lock is RELEASED. Send
     // with the SAME stable idempotencyKey, OUTSIDE any tx/lock.
     let created: Stripe.Transfer;
@@ -2992,6 +3040,12 @@ export async function runStripeConnectTransferJob(params: {
                 data: { transferStatus: "PENDING", failureReason },
               });
             } else {
+              // P-8 (O-7e): the funding is no longer sendable — distinguish DISPUTED (chargeback
+              // pending) from REFUNDED so a disputed funding is not mislabeled "refunded" (the
+              // debit was disputed, not clawed back), applying the SAME split the preSend path
+              // uses. Both terminalize the durably-claimed row FAILED (it never sent → "unsent");
+              // only the reason differs.
+              const fundingDisputed = f?.status === "DISPUTED";
               await tx.payoutTransfer.updateMany({
                 where: {
                   id: row.id,
@@ -3000,7 +3054,9 @@ export async function runStripeConnectTransferJob(params: {
                 },
                 data: {
                   transferStatus: "FAILED",
-                  failureReason: FUNDING_REFUNDED_TRANSFER_REASON,
+                  failureReason: fundingDisputed
+                    ? FUNDING_DISPUTED_TRANSFER_REASON
+                    : FUNDING_REFUNDED_TRANSFER_REASON,
                 },
               });
             }
@@ -3173,15 +3229,34 @@ export async function handlePayoutTransferEvent(
     // prior state (REVERSED is the top of the state lattice; a forward, monotonic move). Both FULL
     // and PARTIAL move the row OUT of settlement; the failure reason distinguishes them so a
     // partial reversal is never silently recorded as a full one (O-4).
+    if (partiallyReversed) {
+      // P-7: the PARTIAL reason write must be MONOTONIC. Stripe does not guarantee webhook
+      // ordering, so a delayed PARTIAL snapshot can arrive AFTER a FULL reversal already
+      // terminalized the row with the (stronger) full reason — and the pre-P-7 unconditional
+      // write downgraded it to "partially reversed, remainder may still be owed". Guard the
+      // partial write with a WHERE that EXCLUDES an already-full-reversed row: that row is
+      // already terminal REVERSED/FAILED (the full path sets status + reason together, and the
+      // recovery path uses the same constant), so skipping it changes NO row's terminal state
+      // (reason bookkeeping only) — it only preserves the stronger full-reversal reason.
+      return prisma.payoutTransfer.updateMany({
+        where: { ...where, NOT: { failureReason: TRANSFER_FULLY_REVERSED_REASON } },
+        data: {
+          stripeTransferId: transfer.id,
+          transferStatus: "REVERSED",
+          payoutStatus: "FAILED",
+          failureReason: TRANSFER_PARTIALLY_REVERSED_REASON,
+        },
+      });
+    }
+    // FULL reversal (or an ambiguous reversed snapshot) — the strongest terminal reason; it
+    // ALWAYS wins and OVERWRITES a prior partial reason (no monotonic guard needed).
     return prisma.payoutTransfer.updateMany({
       where,
       data: {
         stripeTransferId: transfer.id,
         transferStatus: "REVERSED",
         payoutStatus: "FAILED",
-        failureReason: partiallyReversed
-          ? TRANSFER_PARTIALLY_REVERSED_REASON
-          : "Stripe transfer reversed",
+        failureReason: TRANSFER_FULLY_REVERSED_REASON,
       },
     });
   }

@@ -228,7 +228,22 @@ async function payOneCreator(
     await prisma.$transaction(async (db) => {
       await db.payment.update({
         where: { id: e.paymentId },
-        data: { status: "FAILED", provider: WISE_PAYMENT_PROVIDER, failureReason },
+        // P-6: when a transferId exists the transfer REACHED Wise — a DEFINITIVE funding
+        // rejection, or an onTransferCreated-persist throw that returns { ok:false, transferId }
+        // with no fundingOutcome and falls through to here. Persist the id onto the Payment row
+        // TOO (not only the PaymentTransaction below): payoutRowDisabledReason reads
+        // Payment.providerPayoutId, so without this a FAILED row whose transfer is live at Wise
+        // reads null and the brand is OFFERED a retry that would DOUBLE-SEND. A genuine pre-create
+        // failure has no transferId → left null → still safely retryable. Kept in lock-step with
+        // the sibling PaymentTransaction id (same truthiness) so the two never disagree.
+        data: {
+          status: "FAILED",
+          provider: WISE_PAYMENT_PROVIDER,
+          failureReason,
+          ...(result.transferId
+            ? { providerPayoutId: String(result.transferId) }
+            : {}),
+        },
       });
       await db.paymentTransaction.upsert({
         where: { paymentId: e.paymentId },
