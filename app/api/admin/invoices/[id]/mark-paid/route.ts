@@ -3,6 +3,10 @@
  * invoice. Not idempotent by design: a second call on an already-PAID
  * invoice 409s (a real double-click bug should surface, not be silently
  * absorbed) rather than a no-op.
+ *
+ * Concurrency: two concurrent mark-paid calls must not both see 200. The
+ * ISSUED->PAID transition is a CAS (updateMany where status="ISSUED") — only
+ * the request that actually flips the row gets the 200; the loser 409s.
  */
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
@@ -26,11 +30,23 @@ export async function POST(_req: NextRequest, { params }: Params) {
     return NextResponse.json({ error: payable.error }, { status: 409 });
   }
 
-  const updated = await prisma.invoice.update({
-    where: { id },
+  const won = await prisma.invoice.updateMany({
+    where: { id, status: "ISSUED" },
     data: { status: "PAID", paidAt: new Date() },
-    include: { lineItems: true },
   });
+  if (won.count === 0) {
+    // Lost the race — status changed between our read and the CAS.
+    return NextResponse.json(
+      { error: "Invoice must be issued before it can be marked paid (status changed concurrently)" },
+      { status: 409 },
+    );
+  }
+
+  const updated = await prisma.invoice.findUnique({ where: { id }, include: { lineItems: true } });
+  if (!updated) {
+    // Should be impossible immediately after a successful CAS, but stay defensive.
+    return NextResponse.json({ error: "Invoice not found after update" }, { status: 500 });
+  }
 
   return NextResponse.json({ invoice: serializeInvoice(updated) });
 }

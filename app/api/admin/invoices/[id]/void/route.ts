@@ -1,6 +1,10 @@
 /**
  * POST /api/admin/invoices/[id]/void — void a DRAFT or ISSUED invoice. The
  * record is kept (never deleted) but blocks pdf/issue/mark-paid afterwards.
+ *
+ * Concurrency: the DRAFT|ISSUED -> VOID transition is a CAS (updateMany
+ * where status IN [DRAFT, ISSUED]) so a concurrent void racing another
+ * lifecycle call (e.g. mark-paid) can't both "win".
  */
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
@@ -24,11 +28,24 @@ export async function POST(_req: NextRequest, { params }: Params) {
     return NextResponse.json({ error: voidable.error }, { status: 409 });
   }
 
-  const updated = await prisma.invoice.update({
-    where: { id },
+  const won = await prisma.invoice.updateMany({
+    where: { id, status: { in: ["DRAFT", "ISSUED"] } },
     data: { status: "VOID" },
-    include: { lineItems: true },
   });
+  if (won.count === 0) {
+    // Lost the race — status changed (e.g. concurrently marked paid) between
+    // our read and the CAS.
+    return NextResponse.json(
+      { error: "Invoice cannot be voided (status changed concurrently)" },
+      { status: 409 },
+    );
+  }
+
+  const updated = await prisma.invoice.findUnique({ where: { id }, include: { lineItems: true } });
+  if (!updated) {
+    // Should be impossible immediately after a successful CAS, but stay defensive.
+    return NextResponse.json({ error: "Invoice not found after update" }, { status: 500 });
+  }
 
   return NextResponse.json({ invoice: serializeInvoice(updated) });
 }

@@ -196,6 +196,26 @@ vi.mock("@/lib/prisma", () => {
         if (nested) createLineItems(where.id, nested);
         return include?.lineItems ? withLineItems(updated) : updated;
       }),
+      // Compare-and-swap primitive backing the issue/mark-paid/void
+      // concurrency fix: only applies the update (and reports count: 1) when
+      // the row's CURRENT status matches `where.status` (a plain string or a
+      // `{ in: [...] }` shape) — otherwise count: 0, no write. This mirrors
+      // real Postgres updateMany semantics closely enough for the race tests.
+      updateMany: vi.fn(async ({ where, data }: { where: { id: string; status?: string | { in: string[] } }; data: Record<string, unknown> }) => {
+        const existing = store.invoices.get(where.id);
+        if (!existing) return { count: 0 };
+        const statusFilter = where.status;
+        const statusMatches =
+          statusFilter === undefined
+            ? true
+            : typeof statusFilter === "string"
+              ? existing.status === statusFilter
+              : Array.isArray(statusFilter.in) && statusFilter.in.includes(existing.status);
+        if (!statusMatches) return { count: 0 };
+        const updated: InvoiceRow = { ...existing, ...data, updatedAt: new Date() } as InvoiceRow;
+        store.invoices.set(where.id, updated);
+        return { count: 1 };
+      }),
       delete: vi.fn(async ({ where }: { where: { id: string } }) => {
         store.invoices.delete(where.id);
         for (const [id, li] of store.lineItems) {
@@ -232,6 +252,7 @@ const mp = prisma as unknown as {
     findUnique: ReturnType<typeof vi.fn>;
     create: ReturnType<typeof vi.fn>;
     update: ReturnType<typeof vi.fn>;
+    updateMany: ReturnType<typeof vi.fn>;
     delete: ReturnType<typeof vi.fn>;
   };
 };
@@ -262,6 +283,7 @@ beforeEach(() => {
   mp.invoice.findUnique.mockClear();
   mp.invoice.create.mockClear();
   mp.invoice.update.mockClear();
+  mp.invoice.updateMany.mockClear();
   mp.invoice.delete.mockClear();
 });
 
@@ -710,6 +732,91 @@ describe("lifecycle", () => {
     expect((await issuePOST(jsonReq("/api/admin/invoices/x/issue", "POST"), { params })).status).toBe(404);
     expect((await markPaidPOST(jsonReq("/api/admin/invoices/x/mark-paid", "POST"), { params })).status).toBe(404);
     expect((await voidPOST(jsonReq("/api/admin/invoices/x/void", "POST"), { params })).status).toBe(404);
+  });
+});
+
+// ─── CONCURRENCY (CAS) — double-submit / race on issue, mark-paid, void ────
+//
+// Two concurrent requests both read the invoice while it's still in the
+// pre-transition status (both pass the assertX() guard), then race on the
+// CAS. We simulate that race deterministically by overriding
+// invoice.updateMany to resolve { count: 1 } for the first call and
+// { count: 0 } for the second — exactly the "one winner, one loser" shape a
+// real Postgres updateMany race produces — then fire both requests together.
+
+describe("concurrency (CAS) — issue/mark-paid/void", () => {
+  it("issue(): concurrent double-submit -> one 200, one 409, uploadBuffer called exactly once", async () => {
+    const invoice = await createDraft();
+    storageMock.uploadBuffer.mockClear();
+    mp.invoice.updateMany.mockResolvedValueOnce({ count: 1 }).mockResolvedValueOnce({ count: 0 });
+
+    const [first, second] = await Promise.all([
+      issuePOST(jsonReq(`/api/admin/invoices/${invoice.id}/issue`, "POST"), {
+        params: Promise.resolve({ id: invoice.id }),
+      }),
+      issuePOST(jsonReq(`/api/admin/invoices/${invoice.id}/issue`, "POST"), {
+        params: Promise.resolve({ id: invoice.id }),
+      }),
+    ]);
+
+    const statuses = [first.status, second.status].sort();
+    expect(statuses).toEqual([200, 409]);
+    // uploadBuffer is only ever reached after WINNING the CAS (it's called
+    // after the updateMany check, before any render happens for a loser) —
+    // exactly-once here is the double-render/double-upload regression check.
+    expect(storageMock.uploadBuffer).toHaveBeenCalledTimes(1);
+  }, 15_000);
+
+  it("issue(): render/upload failure after winning the CAS reverts status back to DRAFT", async () => {
+    const invoice = await createDraft();
+    storageMock.uploadBuffer.mockRejectedValueOnce(new Error("S3 unavailable"));
+
+    await expect(
+      issuePOST(jsonReq(`/api/admin/invoices/${invoice.id}/issue`, "POST"), {
+        params: Promise.resolve({ id: invoice.id }),
+      }),
+    ).rejects.toThrow("S3 unavailable");
+
+    const stored = store.invoices.get(invoice.id);
+    expect(stored?.status).toBe("DRAFT");
+    expect(stored?.issuedAt).toBeNull();
+  }, 15_000);
+
+  it("mark-paid(): concurrent double-submit -> one 200, one 409", async () => {
+    const invoice = await createDraft();
+    await issuePOST(jsonReq(`/api/admin/invoices/${invoice.id}/issue`, "POST"), {
+      params: Promise.resolve({ id: invoice.id }),
+    });
+    mp.invoice.updateMany.mockResolvedValueOnce({ count: 1 }).mockResolvedValueOnce({ count: 0 });
+
+    const [first, second] = await Promise.all([
+      markPaidPOST(jsonReq(`/api/admin/invoices/${invoice.id}/mark-paid`, "POST"), {
+        params: Promise.resolve({ id: invoice.id }),
+      }),
+      markPaidPOST(jsonReq(`/api/admin/invoices/${invoice.id}/mark-paid`, "POST"), {
+        params: Promise.resolve({ id: invoice.id }),
+      }),
+    ]);
+
+    const statuses = [first.status, second.status].sort();
+    expect(statuses).toEqual([200, 409]);
+  }, 15_000);
+
+  it("void(): concurrent double-submit -> one 200, one 409", async () => {
+    const invoice = await createDraft();
+    mp.invoice.updateMany.mockResolvedValueOnce({ count: 1 }).mockResolvedValueOnce({ count: 0 });
+
+    const [first, second] = await Promise.all([
+      voidPOST(jsonReq(`/api/admin/invoices/${invoice.id}/void`, "POST"), {
+        params: Promise.resolve({ id: invoice.id }),
+      }),
+      voidPOST(jsonReq(`/api/admin/invoices/${invoice.id}/void`, "POST"), {
+        params: Promise.resolve({ id: invoice.id }),
+      }),
+    ]);
+
+    const statuses = [first.status, second.status].sort();
+    expect(statuses).toEqual([200, 409]);
   });
 });
 
