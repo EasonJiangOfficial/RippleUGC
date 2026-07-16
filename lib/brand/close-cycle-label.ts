@@ -27,6 +27,40 @@ export function deriveConnectAutoPay(probe: FundingSourceProbe): boolean {
 }
 
 /** The close-cycle button label for the given auto-pay readiness. */
-export function closeCycleButtonLabel(connectAutoPay: boolean): string {
-  return connectAutoPay ? "Close Cycle + Pay Creators" : "Close Cycle";
+export function closeCycleButtonLabel(willAutoPay: boolean): string {
+  return willAutoPay ? "Close Cycle + Pay Creators" : "Close Cycle";
+}
+
+/**
+ * The route a closing cycle resolves to (single source of truth: the
+ * server-side `resolvePayoutRoute` in lib/pay-cycle-service.ts), mirrored to the
+ * client via the funding-preview response.
+ */
+export type ResolvedPayoutRoute = "CONNECT" | "WISE_BATCH" | "LEGACY_MANUAL";
+
+/**
+ * Codex F7: does the RESOLVED route auto-pay creators at close? BOTH Connect
+ * (bank auto-debit) and the Wise batch (from the brand's Wise balance) do; the
+ * legacy/manual fallback does not. The close-cycle button label must reflect
+ * this — a WISE_BATCH-routed brand must see "Close Cycle + Pay Creators", not the
+ * plain "Close Cycle" the Connect-only signal produced.
+ */
+export function routeAutoPays(route: ResolvedPayoutRoute): boolean {
+  return route === "CONNECT" || route === "WISE_BATCH";
+}
+
+/**
+ * Codex F8: the one-line note the close-confirm modal shows under a WISE_BATCH
+ * preview when some of the cycle's creators are NOT Wise-payable (a different
+ * payout method / no Wise email). Those creators are left PENDING for the manual
+ * lane rather than paid by the batch, so the modal must say so instead of
+ * implying everyone is paid automatically. Returns null when nobody is left
+ * behind (every creator is Wise-eligible), so the caller renders nothing.
+ */
+export function manualPayoutRemainderLine(
+  ineligibleCount: number,
+): string | null {
+  if (!Number.isFinite(ineligibleCount) || ineligibleCount <= 0) return null;
+  const noun = ineligibleCount === 1 ? "creator" : "creators";
+  return `${ineligibleCount} ${noun} using other payout methods will remain for manual payout.`;
 }

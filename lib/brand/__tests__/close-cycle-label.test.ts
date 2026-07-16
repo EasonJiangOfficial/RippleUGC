@@ -8,6 +8,8 @@ import { describe, it, expect } from "vitest";
 import {
   deriveConnectAutoPay,
   closeCycleButtonLabel,
+  routeAutoPays,
+  manualPayoutRemainderLine,
 } from "@/lib/brand/close-cycle-label";
 
 describe("deriveConnectAutoPay", () => {
@@ -56,5 +58,44 @@ describe("closeCycleButtonLabel", () => {
     expect(
       closeCycleButtonLabel(deriveConnectAutoPay({ ok: false })),
     ).toBe("Close Cycle");
+  });
+});
+
+describe("routeAutoPays (Codex F7)", () => {
+  it("Connect and Wise-batch routes auto-pay", () => {
+    expect(routeAutoPays("CONNECT")).toBe(true);
+    expect(routeAutoPays("WISE_BATCH")).toBe(true);
+  });
+
+  it("the legacy/manual route does NOT auto-pay", () => {
+    expect(routeAutoPays("LEGACY_MANUAL")).toBe(false);
+  });
+
+  it("a WISE_BATCH-routed brand's label reflects the resolved route (regression)", () => {
+    // The bug: the label keyed on Connect autopay only, so a WISE_BATCH brand saw
+    // the plain "Close Cycle" while the modal promised auto-pay.
+    expect(closeCycleButtonLabel(routeAutoPays("WISE_BATCH"))).toBe(
+      "Close Cycle + Pay Creators",
+    );
+    expect(closeCycleButtonLabel(routeAutoPays("LEGACY_MANUAL"))).toBe(
+      "Close Cycle",
+    );
+  });
+});
+
+describe("manualPayoutRemainderLine (Codex F8)", () => {
+  it("returns null when nobody falls to the manual lane", () => {
+    expect(manualPayoutRemainderLine(0)).toBeNull();
+    expect(manualPayoutRemainderLine(-3)).toBeNull();
+    expect(manualPayoutRemainderLine(Number.NaN)).toBeNull();
+  });
+
+  it("renders the exact count and pluralization", () => {
+    expect(manualPayoutRemainderLine(1)).toBe(
+      "1 creator using other payout methods will remain for manual payout.",
+    );
+    expect(manualPayoutRemainderLine(4)).toBe(
+      "4 creators using other payout methods will remain for manual payout.",
+    );
   });
 });
