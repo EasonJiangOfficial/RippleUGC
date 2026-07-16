@@ -153,6 +153,22 @@ export interface BoundElsewhereOutcome {
   platform: Platform;
   campaignId: string;
   campaignName: string | null;
+  /**
+   * Distinguishes WHY the connect was refused. Optional + backward
+   * compatible: omitted (or `"bound_elsewhere"`) means the original
+   * case (c) semantics — the account is ACTIVELY bound to `campaignId`
+   * (a DIFFERENT campaign than the one requested), never move it.
+   *
+   * `"slot_occupied"` is the R3 orphan case: the account itself is NOT
+   * bound to anything (it was just reactivated orphaned), but the
+   * REQUESTED campaign (`campaignId`/`campaignName` here name the
+   * REQUESTED campaign, not a campaign the account is bound to) already
+   * has a different account occupying this platform's slot. The two
+   * cases need distinct copy — "already connected to X" is true for
+   * bound_elsewhere but false/misleading for slot_occupied, where the
+   * account isn't connected to X at all, X's slot is just full.
+   */
+  reason?: "bound_elsewhere" | "slot_occupied";
 }
 
 export interface ReconcileResult {
@@ -464,6 +480,7 @@ export async function reconcilePfmAccounts(args: {
             platform,
             campaignId: attachCampaignId,
             campaignName: requestedCamp?.name ?? null,
+            reason: "slot_occupied",
           });
         } else {
           canAttach = false;

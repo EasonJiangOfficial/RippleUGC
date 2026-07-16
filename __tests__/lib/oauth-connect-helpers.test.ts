@@ -151,14 +151,17 @@ describe("isPfmManaged", () => {
 });
 
 describe("parseBoundElsewhere", () => {
-  it("returns the boundElsewhere array when every item is well-formed", () => {
+  it("returns the boundElsewhere array when every item is well-formed, defaulting reason to bound_elsewhere", () => {
     const body = {
       boundElsewhere: [
         { platform: "INSTAGRAM", campaignId: "camp-1", campaignName: "Growth Push" },
         { platform: "TIKTOK", campaignId: "camp-2", campaignName: null },
       ],
     };
-    expect(parseBoundElsewhere(body)).toEqual(body.boundElsewhere);
+    expect(parseBoundElsewhere(body)).toEqual([
+      { platform: "INSTAGRAM", campaignId: "camp-1", campaignName: "Growth Push", reason: "bound_elsewhere" },
+      { platform: "TIKTOK", campaignId: "camp-2", campaignName: null, reason: "bound_elsewhere" },
+    ]);
   });
 
   it("returns [] when boundElsewhere is missing, not an array, or the body is garbage", () => {
@@ -182,7 +185,7 @@ describe("parseBoundElsewhere", () => {
       ],
     };
     expect(parseBoundElsewhere(body)).toEqual([
-      { platform: "INSTAGRAM", campaignId: "camp-1", campaignName: "Ok" },
+      { platform: "INSTAGRAM", campaignId: "camp-1", campaignName: "Ok", reason: "bound_elsewhere" },
     ]);
   });
 
@@ -195,6 +198,57 @@ describe("parseBoundElsewhere", () => {
       boundElsewhere: [{ platform: "INSTAGRAM", campaignName: "No id" }],
     };
     expect(parseBoundElsewhere(body)).toEqual([]);
+  });
+
+  // C3 (round 2): the R3 slot_occupied outcome must be distinguishable from
+  // the original bound_elsewhere case so callers render the right copy.
+  describe("reason passthrough (C3)", () => {
+    it("passes through reason: 'slot_occupied' when the server sets it", () => {
+      const body = {
+        boundElsewhere: [
+          { platform: "INSTAGRAM", campaignId: "camp-1", campaignName: "Growth Push", reason: "slot_occupied" },
+        ],
+      };
+      expect(parseBoundElsewhere(body)).toEqual([
+        { platform: "INSTAGRAM", campaignId: "camp-1", campaignName: "Growth Push", reason: "slot_occupied" },
+      ]);
+    });
+
+    it("defaults an EXPLICITLY-omitted reason field to 'bound_elsewhere' (pre-C3 server response shape)", () => {
+      // Simulates a response from before this field existed — no `reason`
+      // key at all on the wire.
+      const body = {
+        boundElsewhere: [
+          { platform: "TIKTOK", campaignId: "camp-2", campaignName: "Q3 Launch" },
+        ],
+      };
+      const parsed = parseBoundElsewhere(body);
+      expect(parsed).toHaveLength(1);
+      expect(parsed[0].reason).toBe("bound_elsewhere");
+    });
+
+    it("normalises an unrecognised/garbage reason value to 'bound_elsewhere' rather than passing it through raw", () => {
+      const body = {
+        boundElsewhere: [
+          { platform: "INSTAGRAM", campaignId: "camp-1", campaignName: "X", reason: "totally_made_up" },
+        ],
+      };
+      const parsed = parseBoundElsewhere(body);
+      expect(parsed).toHaveLength(1);
+      expect(parsed[0].reason).toBe("bound_elsewhere");
+    });
+
+    it("preserves reason per-item when a mixed batch has both outcome types", () => {
+      const body = {
+        boundElsewhere: [
+          { platform: "INSTAGRAM", campaignId: "camp-1", campaignName: "A", reason: "bound_elsewhere" },
+          { platform: "TIKTOK", campaignId: "camp-2", campaignName: "B", reason: "slot_occupied" },
+        ],
+      };
+      const parsed = parseBoundElsewhere(body);
+      expect(parsed[0].reason).toBe("bound_elsewhere");
+      expect(parsed[1].reason).toBe("slot_occupied");
+    });
   });
 });
 

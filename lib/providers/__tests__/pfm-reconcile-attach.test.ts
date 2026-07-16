@@ -194,6 +194,11 @@ describe("reconcilePfmAccounts — attach integration", () => {
     expect(result.boundElsewhere).toEqual([
       { platform: "INSTAGRAM", campaignId: "other-camp", campaignName: "Growth Push" },
     ]);
+    // C3 (round 2) backward-compat: case (c) must NOT gain `reason:
+    // "slot_occupied"` — the account IS actively bound to "other-camp", so
+    // it must keep rendering the ORIGINAL "already connected to" copy
+    // (parseBoundElsewhere defaults a missing reason to "bound_elsewhere").
+    expect(result.boundElsewhere[0]).not.toHaveProperty("reason", "slot_occupied");
     // The name lookup must be scoped to the caller — an id pointing at another
     // tenant's campaign must never resolve a name.
     expect(mockCampaignFindFirst).toHaveBeenCalledWith({
@@ -295,11 +300,17 @@ describe("reconcilePfmAccounts — R3: reconnect into an OCCUPIED slot", () => {
     // as the stale "stale-camp" value, and never silently attached to the
     // occupied "camp-requested" slot either.
     expect(update).toMatchObject({ campaignId: null, disconnectedAt: null });
+    // C3 (round 2): this outcome MUST carry reason: "slot_occupied", not the
+    // bound_elsewhere default — the account isn't bound to "camp-requested"
+    // (it was just orphaned), so the bound_elsewhere "already connected to
+    // <campaign>" copy would misleadingly describe THIS campaign as the one
+    // holding the account.
     expect(result.boundElsewhere).toEqual([
       {
         platform: "INSTAGRAM",
         campaignId: "camp-requested",
         campaignName: "New Campaign",
+        reason: "slot_occupied",
       },
     ]);
     // Name lookup scoped to the caller, same as the (c) actively-bound-
@@ -308,6 +319,28 @@ describe("reconcilePfmAccounts — R3: reconnect into an OCCUPIED slot", () => {
       where: { id: "camp-requested", userId: "user-1" },
       select: { name: true },
     });
+  });
+
+  it("C3 mutation smoke: dropping `reason: \"slot_occupied\"` from the push would collapse it into the bound_elsewhere default — this assertion catches that regression", async () => {
+    // Documents the exact regression a careless revert of the C3 field would
+    // produce: without the explicit `reason` key, a naive client-side
+    // fallback (`reason ?? "bound_elsewhere"`) would render the MISLEADING
+    // "already connected to <this campaign>" copy for an account that isn't
+    // bound to it at all.
+    seedSingleIgWithSlotConflict({
+      id: "local-1",
+      campaignId: "stale-camp",
+      disconnectedAt: new Date("2026-07-01T00:00:00Z"),
+    });
+    mockCampaignFindFirst.mockResolvedValue({ name: "New Campaign" });
+
+    const result = await runReconcile({
+      attachCampaignId: "camp-requested",
+      connectedPlatform: "INSTAGRAM",
+    });
+
+    expect(result.boundElsewhere[0]).toHaveProperty("reason", "slot_occupied");
+    expect(result.boundElsewhere[0].reason).not.toBe("bound_elsewhere");
   });
 
   it("never touches the slot-holder account (no accidental slot steal — the isJustConnected path is locked)", async () => {

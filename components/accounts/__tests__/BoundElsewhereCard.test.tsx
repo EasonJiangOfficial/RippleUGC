@@ -51,4 +51,81 @@ describe("BoundElsewhereCard", () => {
     );
     expect(screen.getByText(/“another campaign”/)).toBeInTheDocument();
   });
+
+  // C3 (round 2): the R3 slot_occupied outcome needs its OWN copy — the
+  // account isn't actually connected to `campaignName` (that's the REQUESTED
+  // campaign, not a campaign the account is bound to), so the
+  // bound_elsewhere "already connected to X" copy would be misleading.
+  describe("reason: slot_occupied", () => {
+    it("renders distinct 'connected but not attached' copy, NOT the bound_elsewhere 'already connected to' copy", () => {
+      render(
+        <BoundElsewhereCard
+          platformLabel="Instagram"
+          campaignName="Growth Push"
+          reason="slot_occupied"
+        />,
+      );
+      expect(
+        screen.getByText(/This Instagram account is connected but not attached to/i),
+      ).toBeInTheDocument();
+      expect(screen.getByText(/“Growth Push”/)).toBeInTheDocument();
+      // The misleading bound_elsewhere phrasing must NOT appear.
+      expect(
+        screen.queryByText(/already connected to/i),
+      ).not.toBeInTheDocument();
+    });
+
+    it("does not say 'move it' (the bound_elsewhere remedy) — slot_occupied's remedy is assign/move the OTHER account", () => {
+      render(
+        <BoundElsewhereCard
+          platformLabel="TikTok"
+          campaignName="Q3 Launch"
+          reason="slot_occupied"
+        />,
+      );
+      expect(
+        screen.getByText(/This campaign already has a TikTok account/i),
+      ).toBeInTheDocument();
+      expect(
+        screen.queryByText(/connect a different TikTok account/i),
+      ).not.toBeInTheDocument();
+    });
+
+    it("still exposes role=status", () => {
+      render(
+        <BoundElsewhereCard
+          platformLabel="Facebook"
+          campaignName="Camp A"
+          reason="slot_occupied"
+        />,
+      );
+      expect(screen.getByRole("status")).toBeInTheDocument();
+    });
+  });
+
+  it("defaults to bound_elsewhere copy when `reason` is omitted (backward compatible with pre-C3 callers)", () => {
+    render(
+      <BoundElsewhereCard platformLabel="Instagram" campaignName="Growth Push" />,
+    );
+    // Must be the ORIGINAL copy, not the new slot_occupied variant.
+    expect(
+      screen.getByText(/This Instagram account is already connected to/i),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByText(/connected but not attached/i),
+    ).not.toBeInTheDocument();
+  });
+
+  it("renders bound_elsewhere copy when `reason` is explicitly passed as 'bound_elsewhere'", () => {
+    render(
+      <BoundElsewhereCard
+        platformLabel="Instagram"
+        campaignName="Growth Push"
+        reason="bound_elsewhere"
+      />,
+    );
+    expect(
+      screen.getByText(/This Instagram account is already connected to/i),
+    ).toBeInTheDocument();
+  });
 });

@@ -209,6 +209,12 @@ export interface BoundElsewhereItem {
   readonly platform: string;
   readonly campaignId: string;
   readonly campaignName: string | null;
+  /**
+   * Mirrors `BoundElsewhereOutcome["reason"]` (lib/providers/pfm-reconcile.ts).
+   * Missing/unrecognised → treat as the original `"bound_elsewhere"` case
+   * (backward compatible with responses from before this field existed).
+   */
+  readonly reason?: "bound_elsewhere" | "slot_occupied";
 }
 
 /** Narrow sync-from-pfm's `boundElsewhere` array off an unknown JSON body. */
@@ -217,11 +223,15 @@ export function parseBoundElsewhere(
 ): readonly BoundElsewhereItem[] {
   const list = (raw as { boundElsewhere?: unknown })?.boundElsewhere;
   if (!Array.isArray(list)) return [];
-  return list.filter(
-    (b): b is BoundElsewhereItem =>
-      typeof b === "object" &&
-      b !== null &&
-      typeof (b as BoundElsewhereItem).platform === "string" &&
-      typeof (b as BoundElsewhereItem).campaignId === "string",
-  );
+  return list
+    .filter(
+      (b): b is BoundElsewhereItem =>
+        typeof b === "object" &&
+        b !== null &&
+        typeof (b as BoundElsewhereItem).platform === "string" &&
+        typeof (b as BoundElsewhereItem).campaignId === "string",
+    )
+    .map((b) =>
+      b.reason === "slot_occupied" ? { ...b, reason: "slot_occupied" as const } : { ...b, reason: "bound_elsewhere" as const },
+    );
 }

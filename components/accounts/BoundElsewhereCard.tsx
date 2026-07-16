@@ -4,21 +4,42 @@ export interface BoundElsewhereCardProps {
   /** Human-readable platform name, e.g. "Instagram". */
   readonly platformLabel: string;
   /**
-   * Already-resolved display name for the campaign the account is bound to
-   * — callers pre-resolve the `campaignName ?? "another campaign"` fallback
-   * before passing this down so the card never has to special-case a null
-   * name (see StepAccounts.tsx / campaigns/[id]/page.tsx callers).
+   * Already-resolved display name for the campaign involved — callers
+   * pre-resolve the `campaignName ?? "another campaign"` fallback before
+   * passing this down so the card never has to special-case a null name
+   * (see StepAccounts.tsx / campaigns/[id]/page.tsx callers).
+   *
+   * For `reason: "bound_elsewhere"` (default) this is the OTHER campaign
+   * the account is actively bound to. For `reason: "slot_occupied"` this
+   * is the REQUESTED campaign (the one the user is currently on) — the
+   * account itself isn't bound to it or anywhere, its platform slot is
+   * just already taken by a different account.
    */
   readonly campaignName: string;
+  /**
+   * Which outcome this card explains. Defaults to `"bound_elsewhere"` (the
+   * original case (c) semantics from `decideCampaignAttach`) so existing
+   * callers that don't pass this prop keep the original copy unchanged.
+   *
+   * `"slot_occupied"` is the R3 orphan case (pfm-reconcile.ts's
+   * RECONNECT-INTO-OCCUPIED-SLOT branch): the account is connected but was
+   * reactivated ORPHANED (not attached to anything) because the requested
+   * campaign's platform slot was already held by a different account.
+   * "already connected to X" would be actively misleading here — the
+   * account is NOT connected to X, X's slot is just full.
+   */
+  readonly reason?: "bound_elsewhere" | "slot_occupied";
 }
 
 /**
  * Explanatory connect-card state for an account sync-from-pfm reported as
- * ACTIVELY bound to another campaign (BoundElsewhereOutcome, case (c) of
- * `decideCampaignAttach` in lib/providers/pfm-reconcile.ts). Renders instead
- * of the default "not connected" prompt so a connect attempt on an in-use
- * account never reads as a silent no-op — the exact symptom that stranded
- * users in the wizard/campaign-page connect loop before #838.
+ * either (a) ACTIVELY bound to another campaign (BoundElsewhereOutcome, case
+ * (c) of `decideCampaignAttach` in lib/providers/pfm-reconcile.ts), or (b)
+ * connected-but-orphaned because the requested campaign's platform slot is
+ * already occupied (the R3 RECONNECT-INTO-OCCUPIED-SLOT case). Renders
+ * instead of the default "not connected" prompt so a connect attempt that
+ * can't attach never reads as a silent no-op — the exact symptom that
+ * stranded users in the wizard/campaign-page connect loop before #838.
  *
  * Shared by components/onboarding/StepAccounts.tsx (wizard) and
  * app/campaigns/[id]/page.tsx (campaign-detail connect card) so the copy and
@@ -27,7 +48,25 @@ export interface BoundElsewhereCardProps {
 export function BoundElsewhereCard({
   platformLabel,
   campaignName,
+  reason = "bound_elsewhere",
 }: BoundElsewhereCardProps) {
+  if (reason === "slot_occupied") {
+    return (
+      <div
+        role="status"
+        className="p-3 rounded-xl border border-amber-400/40 bg-amber-50 dark:bg-amber-500/10 text-sm text-amber-700 dark:text-amber-300 space-y-1"
+      >
+        <p className="font-medium">
+          This {platformLabel} account is connected but not attached to “
+          {campaignName}”.
+        </p>
+        <p className="text-amber-700/80 dark:text-amber-300/80">
+          This campaign already has a {platformLabel} account. Assign the new
+          one from the Accounts page, or move the existing one off first.
+        </p>
+      </div>
+    );
+  }
   return (
     <div
       role="status"
