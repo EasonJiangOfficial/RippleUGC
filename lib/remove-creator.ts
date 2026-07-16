@@ -68,9 +68,12 @@ import { transferOrCancelVaWarmup } from "@/lib/va/warmup-transfer";
 import { notifyApplicationDecision } from "@/lib/community/opportunities/notifications";
 import {
   lockCommunityRow,
-  lockOpportunityRow,
   withOpportunityTxRetry,
 } from "@/lib/community/opportunities/lock-order";
+import {
+  forceDeclineMemberApplications,
+  type ForcedDeclineDescriptor,
+} from "@/lib/community/opportunities/forced-decline";
 
 type Tx = Prisma.TransactionClient;
 
@@ -110,16 +113,15 @@ export async function removeCreatorFromOrg(
   creatorId: string,
   removedByUserId?: string,
 ): Promise<RemoveCreatorResult> {
-  // Captured INSIDE the tx, dispatched AFTER it commits (best-effort, never
-  // rolls the removal back) — the forced-decline notifications (plan §2.5/§5).
-  const forcedDeclines: Array<{
-    appId: string;
-    opportunityTitle: string;
-    newDecisionVersion: number;
-  }> = [];
-
-  const result = await withOpportunityTxRetry(() =>
-    prisma.$transaction(async (tx) => {
+  // J2-4: the forced-decline descriptors are RETURNED from the transaction (never
+  // pushed onto an outer array) so a rolled-back withOpportunityTxRetry attempt
+  // cannot leak its descriptors into the post-commit dispatch — only the COMMITTED
+  // attempt's list is notified.
+  const { result, forcedDeclines } = await withOpportunityTxRetry(() =>
+    prisma.$transaction(async (tx): Promise<{
+      result: RemoveCreatorResult;
+      forcedDeclines: ForcedDeclineDescriptor[];
+    }> => {
     // Lock-order step 1 (CJ-1): take the org `User` row FOR SHARE first so this
     // removal follows THE ONE LOCK ORDER (community → membership → opportunity)
     // and is deadlock-free by construction against the leader accept/decision
@@ -140,7 +142,7 @@ export async function removeCreatorFromOrg(
     });
 
     if (claim.count === 0) {
-      return EMPTY_RESULT;
+      return { result: EMPTY_RESULT, forcedDeclines: [] };
     }
 
     // Capture this creator's brand-linked campaigns for THIS org BEFORE we clear
@@ -234,66 +236,31 @@ export async function removeCreatorFromOrg(
     );
 
     // 6. Opportunities forced-decline (plan §2.5/§8), SERIALIZED against a
-    //    concurrent leader accept/decision (CJ-1). The membership row lock is
-    //    ALREADY held (the deleteMany above), but the ACCEPT path is a LEADER
-    //    path that never locks the membership — it locks the OPPORTUNITY. So we
-    //    lock every affected opportunity FOR UPDATE (lock-order step 3,
-    //    deterministic id order) BEFORE declining: a concurrent accept on the
-    //    same opportunity blocks on the opportunity lock, and when it resumes it
-    //    re-binds and finds this member's BrandMembership gone → 409
-    //    applicant_not_member (accept-side guard), instead of re-accepting a
-    //    removed member or letting a SET-NULL tombstone consume a slot.
-    const affectedApps = await tx.communityOpportunityApplication.findMany({
-      where: {
-        communityId: orgId,
-        applicantId: creatorId,
-        status: { in: ["PENDING", "ACCEPTED"] },
-      },
-      select: {
-        id: true,
-        opportunityId: true,
-        opportunity: { select: { title: true } },
-      },
+    //    concurrent leader accept/decision. The membership row lock is ALREADY
+    //    held (the deleteMany above took + released it as the delete), and the
+    //    ACCEPT path now locks the applicant membership FOR UPDATE (J2-1), so a
+    //    concurrent accept blocks on the membership and — when it resumes — finds
+    //    it gone → 409 applicant_not_member, instead of re-accepting a removed
+    //    member or letting a SET-NULL tombstone consume a slot. The shared helper
+    //    locks each affected opportunity FOR UPDATE (step 3), re-reads each bound
+    //    app under the lock, and declines ONLY still-open rows (J2-5). Descriptors
+    //    are returned (never pushed to an outer array) so a retried attempt cannot
+    //    leak into the committed dispatch (J2-4).
+    const forcedDeclines = await forceDeclineMemberApplications(tx, {
+      communityId: orgId,
+      applicantId: creatorId,
+      decidedByUserId: removedByUserId ?? null,
     });
-    if (affectedApps.length > 0) {
-      // Lock the DISTINCT affected opportunities FOR UPDATE, in deterministic id
-      // order so the lock graph stays deadlock-free.
-      const affectedOpportunityIds = Array.from(
-        new Set(affectedApps.map((a) => a.opportunityId)),
-      ).sort();
-      for (const opportunityId of affectedOpportunityIds) {
-        await lockOpportunityRow(tx, opportunityId, orgId);
-      }
-      // Per-row update so the notify dedupe key is derived from the COMMITTED
-      // decisionVersion the write actually produces — NOT a stale pre-update read
-      // (the old `a.decisionVersion + 1` diverged from the committed value on any
-      // concurrent bump, mis-keying the decline so the removed creator was never
-      // told). Runs under the opportunity locks acquired above.
-      for (const a of affectedApps) {
-        const declined = await tx.communityOpportunityApplication.update({
-          where: { id: a.id },
-          data: {
-            status: "DECLINED",
-            decidedAt: new Date(),
-            decidedByUserId: removedByUserId ?? null,
-            decisionVersion: { increment: 1 },
-          },
-          select: { decisionVersion: true },
-        });
-        forcedDeclines.push({
-          appId: a.id,
-          opportunityTitle: a.opportunity?.title ?? "",
-          newDecisionVersion: declined.decisionVersion,
-        });
-      }
-    }
 
       return {
-        removed: true,
-        detachedAccounts: detach.count,
-        unlinkedCampaigns: unlink.count,
-        removedPayoutInfo: payout.count,
-        removedInspirationSources,
+        result: {
+          removed: true,
+          detachedAccounts: detach.count,
+          unlinkedCampaigns: unlink.count,
+          removedPayoutInfo: payout.count,
+          removedInspirationSources,
+        },
+        forcedDeclines,
       };
     }),
   );

@@ -48,11 +48,13 @@ const mockPrisma = vi.hoisted(() => {
       deleteMany: vi.fn(),
     },
     // Opportunities forced-decline surface (plan §2.5). Defaults to "no apps"
-    // in beforeEach so the existing removal assertions are unaffected. Post-CJ-1
-    // the decline is a per-row `update` (returns the COMMITTED decisionVersion),
-    // NOT a bulk updateMany.
+    // in beforeEach so the existing removal assertions are unaffected. The shared
+    // helper (J2-4/J2-5) reads the affected apps (findMany), RE-READS each under
+    // its opportunity lock (findUnique), and declines ONLY still-open rows via a
+    // per-row `update` that returns the COMMITTED decisionVersion.
     communityOpportunityApplication: {
       findMany: vi.fn(),
+      findUnique: vi.fn(),
       update: vi.fn(),
     },
     // (A2) Ultra pool + warmup teardown surfaces (side-effect cleanup — not part
@@ -118,6 +120,10 @@ describe("removeCreatorFromOrg", () => {
     mockPrisma.campaignRefreshLink.deleteMany.mockResolvedValue({ count: 3 });
     // No opportunity applications by default → forced-decline is a no-op.
     mockPrisma.communityOpportunityApplication.findMany.mockResolvedValue([]);
+    // Under-lock re-read: default a still-open row so a seeded app is declined.
+    mockPrisma.communityOpportunityApplication.findUnique.mockResolvedValue({
+      status: "ACCEPTED",
+    });
     // Per-row decline returns the committed (incremented) decisionVersion.
     mockPrisma.communityOpportunityApplication.update.mockResolvedValue({
       decisionVersion: 1,
@@ -502,5 +508,85 @@ describe("removeCreatorFromOrg", () => {
       (c[0] as TemplateStringsArray).join("?").includes('FROM "CommunityOpportunity"'),
     );
     expect(oppLocks).toHaveLength(0);
+  });
+
+  // ── J2-5 (CJV-2 / codex #5): a concurrent leader decline landing in the
+  //    findMany→opportunity-lock window must NOT be re-declined (no redundant
+  //    version bump, no duplicate notify). The under-lock re-read gates it. ──────
+  it("J2-5: a row a leader ALREADY declined in the read→lock window is skipped — exactly ONE transition + ONE notify", async () => {
+    mockPrisma.communityOpportunityApplication.findMany.mockResolvedValue([
+      { id: "app-open", opportunityId: "opp-1", opportunity: { title: "Gig A" } },
+      { id: "app-raced", opportunityId: "opp-2", opportunity: { title: "Gig B" } },
+    ]);
+    // Under-lock re-read: app-open is still ACCEPTED; app-raced was DECLINED by a
+    // concurrent leader decision between the findMany and our opportunity lock.
+    mockPrisma.communityOpportunityApplication.findUnique.mockImplementation(
+      async ({ where }: { where: { id: string } }) =>
+        where.id === "app-raced" ? { status: "DECLINED" } : { status: "ACCEPTED" },
+    );
+    mockPrisma.communityOpportunityApplication.update.mockResolvedValue({ decisionVersion: 2 });
+
+    await removeCreatorFromOrg(ORG, CREATOR, "remover-1");
+
+    // ONLY the still-open row transitioned — the already-declined row was NOT
+    // re-updated (no redundant decisionVersion bump).
+    expect(mockPrisma.communityOpportunityApplication.update).toHaveBeenCalledTimes(1);
+    expect(mockPrisma.communityOpportunityApplication.update).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { id: "app-open" } }),
+    );
+    // And exactly ONE forced-decline notification (never a duplicate for the
+    // already-declined row).
+    expect(notifyMock).toHaveBeenCalledTimes(1);
+    expect(notifyMock).toHaveBeenCalledWith(
+      expect.objectContaining({ appId: "app-open" }),
+    );
+  });
+
+  it("J2-5: a row concurrently DELETED (re-read misses) is skipped, no P2025, no notify", async () => {
+    mockPrisma.communityOpportunityApplication.findMany.mockResolvedValue([
+      { id: "app-gone", opportunityId: "opp-1", opportunity: { title: "Gig A" } },
+    ]);
+    // The row vanished between findMany and the under-lock re-read.
+    mockPrisma.communityOpportunityApplication.findUnique.mockResolvedValue(null);
+
+    await removeCreatorFromOrg(ORG, CREATOR, "remover-1");
+
+    // No unconditional update (which would throw P2025 — not retryable — and roll
+    // the whole removal back), no notify.
+    expect(mockPrisma.communityOpportunityApplication.update).not.toHaveBeenCalled();
+    expect(notifyMock).not.toHaveBeenCalled();
+  });
+
+  // ── J2-4 (CJV-3 / codex #4): descriptors are per-attempt — a rolled-back retry
+  //    attempt must not leak its notifications into the committed dispatch. ──────
+  it("J2-4: a retried (P2034) attempt does not leak its forced-decline notify — only the committed attempt dispatches", async () => {
+    mockPrisma.communityOpportunityApplication.findMany.mockResolvedValue([
+      { id: "app-1", opportunityId: "opp-1", opportunity: { title: "Gig A" } },
+    ]);
+    mockPrisma.communityOpportunityApplication.update.mockResolvedValue({ decisionVersion: 1 });
+
+    let attempt = 0;
+    mockPrisma.$transaction.mockImplementation(
+      async (cb: (tx: unknown) => unknown) => {
+        attempt += 1;
+        const out = await cb(mockPrisma); // the callback still builds descriptors
+        if (attempt === 1) {
+          // A write-conflict AFTER the callback returned rolls this attempt back.
+          throw Object.assign(new Error("conflict"), { code: "P2034" });
+        }
+        return out;
+      },
+    );
+
+    await removeCreatorFromOrg(ORG, CREATOR, "remover-1");
+
+    // Two attempts ran (the first rolled back), but the removed creator is
+    // notified EXACTLY ONCE — the first attempt's descriptors were discarded, not
+    // accumulated onto an outer array (the pre-J2-4 leak → double notify).
+    expect(mockPrisma.$transaction).toHaveBeenCalledTimes(2);
+    expect(notifyMock).toHaveBeenCalledTimes(1);
+    expect(notifyMock).toHaveBeenCalledWith(
+      expect.objectContaining({ appId: "app-1", status: "DECLINED", decisionVersion: 1 }),
+    );
   });
 });
