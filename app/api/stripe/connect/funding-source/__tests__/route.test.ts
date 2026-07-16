@@ -14,6 +14,9 @@ const mockGetStripeConnectEnabled = vi.hoisted(() =>
 // each is a brand ACH money-config mutation an admin act-as session must never
 // perform.
 const mockGuardImpersonation = vi.fn();
+// Codex G13(c): setup / confirm / DELETE also gained an OWNER check + a community-org
+// block (mirroring payout-method). The block is mocked here so happy paths pass through.
+const mockBlockCommunity = vi.fn();
 
 vi.mock("@/lib/site-settings", () => ({
   getStripeConnectEnabled: mockGetStripeConnectEnabled,
@@ -27,6 +30,10 @@ vi.mock("@/lib/brand-auth", () => ({
 
 vi.mock("@/lib/admin/impersonation", () => ({
   guardAdminImpersonation: () => mockGuardImpersonation(),
+}));
+
+vi.mock("@/lib/community", () => ({
+  blockIfCommunityOrg: (...args: unknown[]) => mockBlockCommunity(...args),
 }));
 
 vi.mock("@/lib/stripe/connect-funding", () => ({
@@ -76,6 +83,59 @@ describe("brand funding source routes", () => {
       error: null,
     });
     mockGuardImpersonation.mockResolvedValue(null); // not impersonating by default
+    mockBlockCommunity.mockResolvedValue(null); // BRAND (not community) by default
+  });
+
+  // ── Codex G13(c): OWNER-only + community-org block on all three mutations ──
+  it("G13(c): a MANAGER (non-OWNER) is 403'd on setup, confirm, and DELETE before any Stripe call", async () => {
+    const { setup, confirm, status } = await loadRoutes(true);
+    mockRequireBrandSession.mockResolvedValue({
+      brandId: "brand-1",
+      userId: "brand-1",
+      teamRole: "MANAGER",
+      error: null,
+    });
+
+    const setupRes = await setup.POST();
+    const confirmRes = await confirm.POST(
+      postReq(
+        "https://app.example.com/api/stripe/connect/funding-source/confirm",
+        { setupIntentId: "seti_1" },
+      ),
+    );
+    const deleteRes = await status.DELETE();
+
+    expect(setupRes.status).toBe(403);
+    expect(confirmRes.status).toBe(403);
+    expect(deleteRes.status).toBe(403);
+    expect(mockCreateSetupIntent).not.toHaveBeenCalled();
+    expect(mockConfirmSetupIntent).not.toHaveBeenCalled();
+    expect(mockDisconnect).not.toHaveBeenCalled();
+    // The impersonation + community guards run AFTER the OWNER check, so they aren't reached.
+    expect(mockGuardImpersonation).not.toHaveBeenCalled();
+  });
+
+  it("G13(c): a community org is 403'd on setup, confirm, and DELETE — no bank mutation", async () => {
+    const { setup, confirm, status } = await loadRoutes(true);
+    mockBlockCommunity.mockResolvedValue(
+      NextResponse.json({ error: "community orgs are metrics-only" }, { status: 403 }),
+    );
+
+    const setupRes = await setup.POST();
+    const confirmRes = await confirm.POST(
+      postReq(
+        "https://app.example.com/api/stripe/connect/funding-source/confirm",
+        { setupIntentId: "seti_1" },
+      ),
+    );
+    const deleteRes = await status.DELETE();
+
+    expect(setupRes.status).toBe(403);
+    expect(confirmRes.status).toBe(403);
+    expect(deleteRes.status).toBe(403);
+    expect(mockCreateSetupIntent).not.toHaveBeenCalled();
+    expect(mockConfirmSetupIntent).not.toHaveBeenCalled();
+    expect(mockDisconnect).not.toHaveBeenCalled();
   });
 
   it("returns 404 with the flag off before auth or Stripe calls", async () => {

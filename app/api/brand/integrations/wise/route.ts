@@ -8,6 +8,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { requireBrandSession } from "@/lib/brand-auth";
+import { guardAdminImpersonation } from "@/lib/admin/impersonation";
 import { prisma } from "@/lib/prisma";
 import { encrypt } from "@/lib/encrypt";
 import { wiseTestConnection } from "@/lib/payout/wise-client";
@@ -28,6 +29,11 @@ export async function POST(req: NextRequest) {
       { status: 403 },
     );
   }
+
+  // Codex G13(d): saving/removing payout credentials is a money-config mutation —
+  // an admin acting-AS a brand must not change it (mirrors payout-method).
+  const guarded = await guardAdminImpersonation();
+  if (guarded) return guarded;
 
   // COMMUNITY orgs are metrics-only — no payment integrations.
   const communityBlocked = await blockIfCommunityOrg(brandId!);
@@ -118,6 +124,11 @@ export async function DELETE() {
       { status: 403 },
     );
   }
+
+  // Codex G13(d): saving/removing payout credentials is a money-config mutation —
+  // an admin acting-AS a brand must not change it (mirrors payout-method).
+  const guarded = await guardAdminImpersonation();
+  if (guarded) return guarded;
 
   // COMMUNITY orgs are metrics-only — no payment integrations.
   const communityBlocked = await blockIfCommunityOrg(brandId!);

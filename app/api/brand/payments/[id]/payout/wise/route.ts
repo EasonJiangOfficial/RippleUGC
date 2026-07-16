@@ -21,6 +21,7 @@ import { decrypt } from "@/lib/encrypt";
 import { createNotification } from "@/lib/notification-service";
 import { sendWisePayout } from "@/lib/payout/wise-payouts";
 import { blockIfCommunityOrg } from "@/lib/community";
+import { guardAdminImpersonation } from "@/lib/admin/impersonation";
 import { isConnectManagedPayout } from "@/lib/stripe/connect-guard";
 import { acquirePayCycleBoundaryLock } from "@/lib/pay-cycle-boundary-lock";
 import { recordAlert } from "@/lib/alerts/record";
@@ -46,8 +47,22 @@ export async function POST(
   _req: NextRequest,
   { params }: { params: Promise<{ id: string }> },
 ): Promise<NextResponse> {
-  const { brandId, error } = await requireBrandSession();
+  const { brandId, teamRole, error } = await requireBrandSession();
   if (error) return error;
+
+  // Codex G13(b): a manual Pay-Now moves REAL money — gate it with the same
+  // money-action stack as the retry-wise-batch / payout-method routes. OWNER-only:
+  // VA seats (teamRole=MANAGER) must not initiate a payout.
+  if (teamRole !== "OWNER") {
+    return NextResponse.json(
+      { error: "Only owners can send a payout" },
+      { status: 403 },
+    );
+  }
+
+  // An admin acting-AS a brand must never initiate that brand's real payout.
+  const guarded = await guardAdminImpersonation();
+  if (guarded) return guarded;
 
   // COMMUNITY orgs are metrics-only — no payouts.
   const communityBlocked = await blockIfCommunityOrg(brandId!);

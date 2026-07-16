@@ -170,7 +170,39 @@ export async function PATCH(
       );
     }
   } else {
-    await prisma.payment.update({ where: { id }, data });
+    // Codex G13(e): the PENDING/FAILED recovery branch was a bare, unconditional
+    // update — a Payment already SENT/CONFIRMED could be flipped back to PENDING,
+    // re-arming the Pay-Now claim and enabling a SECOND real transfer (SENT → PATCH
+    // PENDING → Pay-Now again → double transfer). Guard it with a status CAS enforcing
+    // the legal recovery matrix:
+    //   → PENDING  allowed only from FAILED (retry) or APPROVED (un-approve)
+    //   → FAILED   allowed only from PENDING or APPROVED
+    // Transitions OUT of SENT/CONFIRMED are FORBIDDEN via this route (count === 0 →
+    // 409, matching the paid-state CAS idiom above). Provider-aware: a Connect-sentinel
+    // row is never hand-flipped here either (it is managed by the Connect lane).
+    const allowedFrom =
+      status === "PENDING"
+        ? (["FAILED", "APPROVED"] as const)
+        : (["PENDING", "APPROVED"] as const);
+    const recovered = await prisma.payment.updateMany({
+      where: {
+        id,
+        status: { in: [...allowedFrom] },
+        OR: [
+          { provider: null },
+          { provider: { not: CONNECT_PAYMENT_PROVIDER } },
+        ],
+      },
+      data,
+    });
+    if (recovered.count === 0) {
+      return NextResponse.json(
+        {
+          error: `Payment cannot transition to ${status} from its current state.`,
+        },
+        { status: 409 },
+      );
+    }
   }
 
   const updated = await prisma.payment.findUniqueOrThrow({

@@ -128,25 +128,109 @@ describe("PATCH /api/brand/payments/[id] — Connect guard", () => {
     expect(mockPrisma.payment.update).not.toHaveBeenCalled();
   });
 
-  it("still allows a FAILED (recovery) transition on a Connect-managed payment", async () => {
+  it("Codex G13(e): FORBIDS a SENT→FAILED recovery flip (transition out of SENT) with a guarded 0-row updateMany → 409", async () => {
+    // Previously the PENDING/FAILED branch was a bare unconditional update, so a SENT
+    // row could be flipped to FAILED (then FAILED→PENDING → re-claimed by Pay-Now →
+    // second real transfer). The recovery branch is now a status CAS: target FAILED is
+    // legal ONLY from PENDING/APPROVED, so SENT→FAILED matches 0 rows → 409.
     mockPrisma.payment.findUnique.mockResolvedValue({
       brandId: "brand-1",
       status: "SENT",
       payCycleId: "pc-1",
       creatorId: "creator-1",
     });
-    mockPrisma.payoutTransfer.findUnique.mockResolvedValue({
-      transferStatus: "PENDING",
-    });
-    mockPrisma.payment.update.mockResolvedValue(updatedRow("FAILED"));
+    mockPrisma.payment.updateMany.mockResolvedValue({ count: 0 }); // SENT ∉ {PENDING,APPROVED}
 
     const res = await PATCH(req({ status: "FAILED" }), ctx("pay-1"));
 
-    // FAILED is not a paid/approve transition → guard does not fire.
+    expect(res.status).toBe(409);
+    // The recovery CAS scoped fromStatus to the legal set AND excluded the Connect sentinel.
+    expect(mockPrisma.payment.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({
+          id: "pay-1",
+          status: { in: ["PENDING", "APPROVED"] },
+          OR: [{ provider: null }, { provider: { not: "STRIPE_CONNECT" } }],
+        }),
+      }),
+    );
+    // A bare update must NEVER be used on the recovery branch anymore.
+    expect(mockPrisma.payment.update).not.toHaveBeenCalled();
+  });
+});
+
+// Codex G13(e): the PENDING/FAILED recovery branch is now a guarded updateMany with an
+// explicit legal-transition matrix — target PENDING only from FAILED/APPROVED; target
+// FAILED only from PENDING/APPROVED; transitions OUT of SENT/CONFIRMED are FORBIDDEN.
+describe("PATCH /api/brand/payments/[id] — G13(e) recovery-transition matrix", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockRequireSession.mockResolvedValue({ userId: "brand-1", error: null });
+    mockBlockIfCommunityOrg.mockResolvedValue(null);
+    mockPrisma.user.findUnique.mockResolvedValue({ role: "BRAND" });
+    mockPrisma.payoutTransfer.findUnique.mockResolvedValue(null);
+    mockPrisma.payment.findUniqueOrThrow.mockResolvedValue(updatedRow("PENDING"));
+  });
+
+  // Helper: PATCH target `to` from a row currently in `from`, with the guarded
+  // updateMany simulating whether `from` ∈ the legal set (claimCount).
+  async function patchRecovery(
+    from: string,
+    to: string,
+    claimCount: number,
+  ) {
+    mockPrisma.payment.findUnique.mockResolvedValue({
+      brandId: "brand-1",
+      status: from,
+      payCycleId: null,
+      creatorId: "creator-1",
+    });
+    mockPrisma.payment.updateMany.mockResolvedValue({ count: claimCount });
+    mockPrisma.payment.findUniqueOrThrow.mockResolvedValue(updatedRow(to));
+    return PATCH(req({ status: to }), ctx("pay-1"));
+  }
+
+  it("FAILED → PENDING (retry) is allowed → 200 with fromStatus {FAILED,APPROVED}", async () => {
+    const res = await patchRecovery("FAILED", "PENDING", 1);
     expect(res.status).toBe(200);
-    expect(mockPrisma.payment.update).toHaveBeenCalledTimes(1);
-    // Short-circuit: the transfer lookup is never reached for FAILED.
-    expect(mockPrisma.payoutTransfer.findUnique).not.toHaveBeenCalled();
+    expect(mockPrisma.payment.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({
+          status: { in: ["FAILED", "APPROVED"] },
+        }),
+      }),
+    );
+    expect(mockPrisma.payment.update).not.toHaveBeenCalled();
+  });
+
+  it("APPROVED → PENDING (un-approve) is allowed → 200", async () => {
+    const res = await patchRecovery("APPROVED", "PENDING", 1);
+    expect(res.status).toBe(200);
+  });
+
+  it("PENDING → FAILED is allowed → 200 with fromStatus {PENDING,APPROVED}", async () => {
+    const res = await patchRecovery("PENDING", "FAILED", 1);
+    expect(res.status).toBe(200);
+    expect(mockPrisma.payment.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({
+          status: { in: ["PENDING", "APPROVED"] },
+        }),
+      }),
+    );
+  });
+
+  it("SENT → PENDING is FORBIDDEN (the double-pay re-arm) → 409, no bare update", async () => {
+    const res = await patchRecovery("SENT", "PENDING", 0);
+    expect(res.status).toBe(409);
+    expect(mockPrisma.payment.update).not.toHaveBeenCalled();
+    expect(mockPrisma.payment.findUniqueOrThrow).not.toHaveBeenCalled();
+  });
+
+  it("CONFIRMED → FAILED is FORBIDDEN → 409", async () => {
+    const res = await patchRecovery("CONFIRMED", "FAILED", 0);
+    expect(res.status).toBe(409);
+    expect(mockPrisma.payment.update).not.toHaveBeenCalled();
   });
 });
 

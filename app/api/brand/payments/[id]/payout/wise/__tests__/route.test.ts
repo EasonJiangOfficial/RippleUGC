@@ -44,8 +44,17 @@ const mockDecrypt = vi.hoisted(() => vi.fn());
 const mockCreateNotification = vi.hoisted(() => vi.fn(async () => {}));
 const mockSendWisePayout = vi.hoisted(() => vi.fn());
 
+const mockGuardImpersonation = vi.hoisted(() =>
+  vi.fn<() => Promise<Response | null>>(async () => null),
+);
+
 vi.mock("@/lib/brand-auth", () => ({
   requireBrandSession: () => mockRequireBrandSession(),
+}));
+
+// Codex G13(b): the Pay-Now route gained an OWNER check + admin-impersonation guard.
+vi.mock("@/lib/admin/impersonation", () => ({
+  guardAdminImpersonation: () => mockGuardImpersonation(),
 }));
 
 vi.mock("@/lib/prisma", () => ({
@@ -125,6 +134,7 @@ function validPayoutInfo(overrides: Record<string, unknown> = {}) {
 describe("POST /api/brand/payments/[id]/payout/wise", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mockGuardImpersonation.mockResolvedValue(null); // not impersonating by default
     mockDecrypt.mockImplementation(() =>
       JSON.stringify({ wiseEmail: "jane@example.com" }),
     );
@@ -141,6 +151,37 @@ describe("POST /api/brand/payments/[id]/payout/wise", () => {
     const res = await POST(makeRequest(), makeParams("pay-1"));
 
     expect(res.status).toBe(401);
+  });
+
+  // ── Codex G13(b): OWNER-only + admin-impersonation guard on the Pay-Now route ──
+  it("G13(b): a MANAGER (non-OWNER) is 403'd BEFORE any payment lookup or Wise call", async () => {
+    mockRequireBrandSession.mockResolvedValue({
+      userId: "brand-1",
+      brandId: "brand-1",
+      teamRole: "MANAGER",
+      error: null,
+    });
+
+    const res = await POST(makeRequest(), makeParams("pay-1"));
+
+    expect(res.status).toBe(403);
+    expect(mockPrisma.payment.findFirst).not.toHaveBeenCalled();
+    expect(mockSendWisePayout).not.toHaveBeenCalled();
+    // OWNER check precedes the impersonation guard.
+    expect(mockGuardImpersonation).not.toHaveBeenCalled();
+  });
+
+  it("G13(b): an admin acting-AS a brand (impersonation guard 403) cannot Pay-Now", async () => {
+    mockRequireBrandSession.mockResolvedValue(successSession());
+    mockGuardImpersonation.mockResolvedValue(
+      NextResponse.json({ error: "impersonation" }, { status: 403 }),
+    );
+
+    const res = await POST(makeRequest(), makeParams("pay-1"));
+
+    expect(res.status).toBe(403);
+    expect(mockPrisma.payment.findFirst).not.toHaveBeenCalled();
+    expect(mockSendWisePayout).not.toHaveBeenCalled();
   });
 
   it("returns 403 when authenticated user is not a brand", async () => {
@@ -452,6 +493,7 @@ describe("POST /api/brand/payments/[id]/payout/wise", () => {
 describe("POST /api/brand/payments/[id]/payout/wise — self-payment + detached guards", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mockGuardImpersonation.mockResolvedValue(null); // not impersonating by default
     mockRequireBrandSession.mockResolvedValue(successSession());
     mockPrisma.payoutTransfer.findUnique.mockResolvedValue(null);
     mockPrisma.creatorPayoutInfo.findUnique.mockResolvedValue(validPayoutInfo());
