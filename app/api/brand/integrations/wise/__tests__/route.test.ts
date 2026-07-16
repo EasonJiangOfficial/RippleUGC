@@ -282,11 +282,13 @@ describe("DELETE /api/brand/integrations/wise", () => {
     // brand's token), so technically Wise doesn't strictly need the retention
     // policy — but we mirror the PayPal shape for consistency and for any
     // future Wise API calls that need to reconcile a delayed webhook.
+    // Codex G7(F13): wiseLive is now PRESERVED on soft-disconnect — a transfer
+    // created while CONNECTED must be polled against the SAME environment (live vs
+    // sandbox) during read-only reconciliation. Reconnect (POST) sets it explicitly.
     expect(mocks.prisma.paymentIntegration.updateMany).toHaveBeenCalledWith({
       where: { brandId: "brand-del-wise", provider: "WISE" },
       data: {
         status: "DISCONNECTED",
-        wiseLive: false,
         connectedAt: null,
         lastError: null,
       },
@@ -298,6 +300,8 @@ describe("DELETE /api/brand/integrations/wise", () => {
         | undefined;
     expect(call?.data).not.toHaveProperty("wiseApiToken");
     expect(call?.data).not.toHaveProperty("wiseProfileId");
+    // wiseLive must NOT be in the update payload (preserved, not reset).
+    expect(call?.data).not.toHaveProperty("wiseLive");
   });
 
   it("is idempotent when no existing row exists (updateMany count=0)", async () => {

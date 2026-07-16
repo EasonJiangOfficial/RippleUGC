@@ -42,12 +42,31 @@ export interface WisePayoutInput {
   reference?: string;
 }
 
+/**
+ * Codex G3(F4) — classification of the FUNDING step outcome, so callers can tell a
+ * definitively-rejected funding (money did NOT move → mark FAILED) apart from an
+ * indeterminate one (a network error/timeout after the transfer was created → we
+ * do NOT know whether Wise moved the money → leave the row SENT for reconciliation).
+ *   - "COMPLETED"  — Wise confirmed the funding (or a clean 2xx with no rejecting
+ *                    status, back-compat with void-body funding responses).
+ *   - "REJECTED"   — Wise returned an explicit non-COMPLETED business status
+ *                    (e.g. REJECTED / transfer.insufficient_funds). Definitive.
+ *   - "AMBIGUOUS"  — network error/timeout/5xx/unparseable body: outcome unknown.
+ * Only present when funding was attempted (a transfer was created).
+ */
+export type WiseFundingOutcome = "COMPLETED" | "REJECTED" | "AMBIGUOUS";
+
 export interface WisePayoutResult {
   ok: boolean;
   transferId?: number;
   quoteId?: string;
   recipientId?: number;
   error?: string;
+  /** G3(F4): funding-step classification. Absent when no transfer was created. */
+  fundingOutcome?: WiseFundingOutcome;
+  /** G3(F4): Wise `errorCode` on a definitive funding REJECTED (e.g.
+   *  "transfer.insufficient_funds"). Absent otherwise. */
+  errorCode?: string;
 }
 
 interface WiseRecipient {
@@ -149,11 +168,32 @@ interface LoadedIntegration {
   live: boolean;
 }
 
+interface LoadWiseIntegrationOptions {
+  /**
+   * Codex G7(F13): allow loading a soft-DISCONNECTED-but-still-credentialed Wise
+   * integration for READ-ONLY reconciliation. A soft-disconnect (DELETE
+   * /api/brand/integrations/wise) flips status → DISCONNECTED but RETAINS the
+   * encrypted creds, so a transfer created while CONNECTED can still be polled.
+   * ONLY getWiseTransferStatus (read) sets this. SEND paths must NEVER set it — a
+   * disconnected brand must not be able to move money.
+   */
+  allowDisconnectedReadOnly?: boolean;
+}
+
 async function loadWiseIntegration(
   brandId: string,
+  opts: LoadWiseIntegrationOptions = {},
 ): Promise<{ ok: true; value: LoadedIntegration } | { ok: false; error: string }> {
   const integration = await prisma.paymentIntegration.findFirst({
-    where: { brandId, provider: "WISE", status: "CONNECTED" },
+    where: {
+      brandId,
+      provider: "WISE",
+      // Read-only reconciliation may run against a soft-disconnected integration
+      // (creds retained); every SEND path requires CONNECTED.
+      status: opts.allowDisconnectedReadOnly
+        ? { in: ["CONNECTED", "DISCONNECTED"] }
+        : "CONNECTED",
+    },
     select: {
       wiseApiToken: true,
       wiseProfileId: true,
@@ -281,12 +321,45 @@ async function createTransfer(
   return { ok: true, id: transfer.id };
 }
 
+interface WiseFundResponse {
+  type?: string;
+  status?: string;
+  errorCode?: string;
+}
+
+type FundTransferOutcome =
+  | { ok: true; definitive: true; status: "COMPLETED" }
+  | {
+      ok: false;
+      definitive: boolean;
+      status?: string;
+      errorCode?: string;
+      error: string;
+    };
+
+/**
+ * Fund a created Wise transfer from the brand's BALANCE and PARSE the outcome.
+ *
+ * Codex G3(F4): the Wise fund endpoint returns HTTP 200/201 EVEN when funding is
+ * REJECTED — the real outcome is in the body's `status` field, e.g.
+ * `{ type:"BALANCE", status:"REJECTED", errorCode:"transfer.insufficient_funds" }`.
+ * Treating any 2xx as success (the old behaviour) marked an insufficient-balance
+ * rejection SENT and told the creator "on the way" with $0 moved. We now classify:
+ *   - explicit `status === "COMPLETED"` → success.
+ *   - explicit non-COMPLETED business status (REJECTED, …) → DEFINITIVE failure,
+ *     carrying the Wise errorCode.
+ *   - a clean 2xx with a parseable body and NO rejecting status → success
+ *     (back-compat with Wise's void/`{}` funding responses).
+ *   - anything else (network error/timeout → httpStatus 0, a 4xx/5xx we cannot
+ *     classify, or an unparseable/null body) → AMBIGUOUS: we do not know whether
+ *     the money moved, so the caller leaves the row SENT for the reconciler.
+ */
 async function fundTransfer(
   base: string,
   token: string,
   profileId: number,
   transferId: number,
-): Promise<{ ok: true } | { ok: false; error: string }> {
+): Promise<FundTransferOutcome> {
   const { ok, body } = await wiseFetch(
     `${base}/v3/profiles/${profileId}/transfers/${transferId}/payments`,
     token,
@@ -296,10 +369,42 @@ async function fundTransfer(
     },
   );
 
-  if (!ok) {
-    return { ok: false, error: extractWiseError(body, "Failed to fund Wise transfer") };
+  const parsed =
+    body && typeof body === "object" ? (body as WiseFundResponse) : null;
+  const bizStatus =
+    typeof parsed?.status === "string" && parsed.status.length > 0
+      ? parsed.status
+      : undefined;
+
+  // An explicit business status is Wise telling us the funding outcome directly,
+  // independent of the HTTP envelope.
+  if (bizStatus === "COMPLETED") {
+    return { ok: true, definitive: true, status: "COMPLETED" };
   }
-  return { ok: true };
+  if (bizStatus !== undefined) {
+    return {
+      ok: false,
+      definitive: true,
+      status: bizStatus,
+      errorCode:
+        typeof parsed?.errorCode === "string" ? parsed.errorCode : undefined,
+      error: extractWiseError(body, `Wise funding ${bizStatus}`),
+    };
+  }
+
+  // No explicit status. A clean HTTP 2xx with a parseable (object) body is a
+  // success under Wise's void/`{}` funding responses (back-compat).
+  if (ok && parsed) {
+    return { ok: true, definitive: true, status: "COMPLETED" };
+  }
+
+  // Network error/timeout (httpStatus 0), a 4xx/5xx we cannot classify, or an
+  // unparseable body: INDETERMINATE. Distinct from a definitive rejection.
+  return {
+    ok: false,
+    definitive: false,
+    error: extractWiseError(body, "Wise funding outcome indeterminate"),
+  };
 }
 
 export interface SendWisePayoutOptions {
@@ -377,7 +482,7 @@ export async function sendWisePayout(
       }
     }
 
-    // Step 4 — fund
+    // Step 4 — fund (parsed: COMPLETED / REJECTED / AMBIGUOUS — see fundTransfer)
     const funded = await fundTransfer(base, token, profileId, transfer.id);
     if (!funded.ok) {
       return {
@@ -386,6 +491,10 @@ export async function sendWisePayout(
         transferId: transfer.id,
         quoteId: activeQuoteId,
         recipientId: recipient.id,
+        // Definitive → REJECTED (money did not move); otherwise → AMBIGUOUS
+        // (outcome unknown; caller keeps the row SENT for reconciliation).
+        fundingOutcome: funded.definitive ? "REJECTED" : "AMBIGUOUS",
+        errorCode: funded.errorCode,
       };
     }
 
@@ -394,6 +503,7 @@ export async function sendWisePayout(
       transferId: transfer.id,
       quoteId: activeQuoteId,
       recipientId: recipient.id,
+      fundingOutcome: "COMPLETED",
     };
   } catch (err: unknown) {
     const msg = err instanceof Error ? err.message : "Unknown Wise payout error";
@@ -439,7 +549,12 @@ export async function getWiseTransferStatus(
   transferId: number,
 ): Promise<{ status: string } | null> {
   try {
-    const loaded = await loadWiseIntegration(brandId);
+    // Codex G7(F13): READ-ONLY — poll even a soft-disconnected (but credentialed)
+    // integration so the hourly reconciler + the 6h stuck alert survive a
+    // disconnect. This is the ONLY caller allowed to read a DISCONNECTED integration.
+    const loaded = await loadWiseIntegration(brandId, {
+      allowDisconnectedReadOnly: true,
+    });
     if (!loaded.ok) return null;
 
     const { token, live } = loaded.value;

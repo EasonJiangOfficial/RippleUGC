@@ -137,7 +137,10 @@ export async function DELETE() {
     data: {
       status: "DISCONNECTED",
       // wiseApiToken / wiseProfileId intentionally preserved.
-      wiseLive: false,
+      // Codex G7(F13): PRESERVE wiseLive — a transfer created while CONNECTED must
+      // be polled against the SAME environment (live vs sandbox) during read-only
+      // reconciliation after a soft-disconnect. Reconnect (POST) sets wiseLive
+      // explicitly from the re-test, so it is never left stale on reconnect.
       connectedAt: null,
       lastError: null,
     },
