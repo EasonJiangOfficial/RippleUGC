@@ -42,7 +42,11 @@ interface CreatorEntry {
   image: string | null;
   videoCount: number;
   totalViews: number;
-  totalPaid: number;
+  // OMITTED (key absent, not zeroed) by the API for non-leadership viewers
+  // (ordinary roster members, EDITOR/HEAD_EDITOR/VA team roles) — only the
+  // brand OWNER/MANAGER receive this. See the money visibility gate in
+  // app/api/campaigns/[id]/program-leaderboard/route.ts.
+  totalPaid?: number;
   joinedAt: string | null;
   handles: Handle[];
   accountCount: number;
@@ -86,6 +90,16 @@ function fmtDate(iso: string | null): string {
   if (!iso) return "-";
   const d = new Date(iso);
   return d.toLocaleDateString("en-US");
+}
+
+// The "detailed" creator row/header share this grid template. The trailing
+// "Total Paid" column only exists when the viewer is allowed to see money —
+// drop it from the template entirely (repeat(3,...) vs repeat(4,...)) rather
+// than leaving a blank cell.
+function detailedGridCols(showMoney: boolean): string {
+  return showMoney
+    ? "grid-cols-[28px_36px_minmax(160px,1.4fr)_repeat(4,minmax(80px,1fr))]"
+    : "grid-cols-[28px_36px_minmax(160px,1.4fr)_repeat(3,minmax(80px,1fr))]";
 }
 
 function PlatformMark({
@@ -175,6 +189,13 @@ export function CampaignLeaderboard({
   }, [campaignId, view]);
 
   const rows = view === "creators" ? creators : videos;
+  // Money visibility is derived from the fetched data, not a static prop:
+  // the API omits `totalPaid` entirely for non-leadership viewers, so a
+  // requester only ever sees it if at least one returned entry carries the
+  // key. Leadership sees it on every row (all-or-nothing per requester).
+  const showMoney = creators.some((c) =>
+    Object.prototype.hasOwnProperty.call(c, "totalPaid"),
+  );
   const totalPages = Math.max(1, Math.ceil(rows.length / PAGE_SIZE));
   const pagedRows = useMemo(() => {
     const start = (page - 1) * PAGE_SIZE;
@@ -308,14 +329,16 @@ export function CampaignLeaderboard({
             >
               <ul className="divide-y divide-themed">
                 {creatorRowDetail === "detailed" && (
-                  <li className="min-w-[680px] grid grid-cols-[28px_36px_minmax(160px,1.4fr)_repeat(4,minmax(80px,1fr))] items-center gap-3 px-5 py-2.5 text-[11px] font-medium uppercase tracking-wide text-themed-dim">
+                  <li
+                    className={`min-w-[680px] grid ${detailedGridCols(showMoney)} items-center gap-3 px-5 py-2.5 text-[11px] font-medium uppercase tracking-wide text-themed-dim`}
+                  >
                     <span />
                     <span />
                     <span>Creator</span>
                     <span>Accounts</span>
                     <span>Videos</span>
                     <span>Total Views</span>
-                    <span>Total Paid</span>
+                    {showMoney && <span>Total Paid</span>}
                   </li>
                 )}
                 {pagedRows.map((row, i) => {
@@ -325,7 +348,7 @@ export function CampaignLeaderboard({
                     : null;
                   const rowInner =
                     creatorRowDetail === "detailed" ? (
-                      <CreatorRowDetailed entry={entry} />
+                      <CreatorRowDetailed entry={entry} showMoney={showMoney} />
                     ) : (
                       <CreatorRowCompact entry={entry} />
                     );
@@ -553,9 +576,17 @@ function VideoRow({ entry }: { entry: VideoEntry }) {
   );
 }
 
-function CreatorRowDetailed({ entry }: { entry: CreatorEntry }) {
+function CreatorRowDetailed({
+  entry,
+  showMoney,
+}: {
+  entry: CreatorEntry;
+  showMoney: boolean;
+}) {
   return (
-    <div className="w-full min-w-[680px] grid grid-cols-[28px_36px_minmax(160px,1.4fr)_repeat(4,minmax(80px,1fr))] items-center gap-3 px-5 py-3 hover:bg-themed-hover transition-colors text-left">
+    <div
+      className={`w-full min-w-[680px] grid ${detailedGridCols(showMoney)} items-center gap-3 px-5 py-3 hover:bg-themed-hover transition-colors text-left`}
+    >
       <RankBadge rank={entry.rank} />
       <CreatorAvatar entry={entry} />
       <div className="min-w-0">
@@ -575,10 +606,12 @@ function CreatorRowDetailed({ entry }: { entry: CreatorEntry }) {
         <Eye className="w-3.5 h-3.5 text-themed-dim" />
         {fmtViews(entry.totalViews)}
       </div>
-      <div className="flex items-center gap-1.5 text-sm text-themed tabular-nums">
-        <DollarSign className="w-3.5 h-3.5 text-emerald-500" />
-        {fmtMoney(entry.totalPaid)}
-      </div>
+      {showMoney && typeof entry.totalPaid === "number" && (
+        <div className="flex items-center gap-1.5 text-sm text-themed tabular-nums">
+          <DollarSign className="w-3.5 h-3.5 text-emerald-500" />
+          {fmtMoney(entry.totalPaid)}
+        </div>
+      )}
     </div>
   );
 }
