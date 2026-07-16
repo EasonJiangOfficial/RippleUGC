@@ -720,6 +720,14 @@ export async function runWiseBatchStrandObserver(): Promise<void> {
   const stranded = await prisma.payCycle.findMany({
     where: {
       status: "CLOSED",
+      // O-7b: scope to cycles actually CLOSED as a Wise batch. Without this, a CONNECT /
+      // LEGACY_MANUAL cycle carrying a stray PENDING+WISE Payment row (e.g. a pessimistically
+      // WISE-stamped creator on a mixed cycle) fired this strand alert, whose copy points the
+      // operator at the "Retry Wise payout" action — which 409s for a non-WISE_BATCH cycle
+      // (payoutRoute is asserted there). Restricting to payoutRoute=WISE_BATCH means the alert
+      // only fires where its remediation is valid. (Legacy NULL-route cycles are excluded; their
+      // Wise-retry advice would 409 anyway.)
+      payoutRoute: "WISE_BATCH",
       closedAt: { lt: cutoff },
       payments: {
         some: {

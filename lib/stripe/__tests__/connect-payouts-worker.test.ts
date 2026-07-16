@@ -54,7 +54,9 @@ const mockStripe = vi.hoisted(() => ({
   balanceTransactions: { retrieve: vi.fn(), list: vi.fn() },
   transfers: { list: vi.fn() },
   // F6: payout tracking now POLLS Stripe payouts for stale IN_TRANSIT transfers.
-  payouts: { list: vi.fn() },
+  // O-1: handleConnectedAccountPayoutEvent re-retrieves the payout FRESH (webhook path) to
+  // defeat out-of-order delivery, so it now also calls payouts.retrieve.
+  payouts: { list: vi.fn(), retrieve: vi.fn() },
   // Codex B4: rearm now confirms READY from a FRESH accounts.retrieve, not the
   // (possibly stale, out-of-order) account.updated payload.
   accounts: { retrieve: vi.fn() },
@@ -157,6 +159,15 @@ describe("Stripe Connect payout worker helpers", () => {
       data: [],
       has_more: false,
     });
+    // O-1: handleConnectedAccountPayoutEvent re-retrieves the payout FRESH. Default the retrieve
+    // to ECHO the requested id with status "paid" (the common case), so PAID-flavored tests keep
+    // their input id (the balanceTransactions.list correlation is keyed on freshPayout.id). FAILED
+    // tests override this with a status:"failed" resolve. clearAllMocks keeps implementations, so
+    // re-arm every test.
+    mockStripe.payouts.retrieve.mockImplementation(async (id: string) => ({
+      id,
+      status: "paid",
+    }));
     // N-2 [run-8 #4]: the transfer job's final under-lock re-read asserts the cycle is
     // CONNECT+CLOSED before createTransfer. Default a correct CONNECT+CLOSED cycle so a
     // legitimate transfer passes transparently (the prepare/close tests override this with
@@ -2407,6 +2418,139 @@ describe("Stripe Connect payout worker helpers", () => {
     );
   });
 
+  it("O-3 (T3): stalled-transfer recovery matches a FULLY reversed transfer → records REVERSED/FAILED (NOT live) + a reversal alert", async () => {
+    mockPrisma.payoutTransfer.findMany.mockImplementation(
+      async (args: { where?: { transferStatus?: unknown } }) =>
+        args?.where?.transferStatus === "PROCESSING"
+          ? [
+              {
+                id: "pt_rev_recover",
+                payCycleId: "cycle-1",
+                amountCents: 9_920,
+                funding: { payCycleId: "cycle-1", status: "FUNDS_AVAILABLE" },
+                user: { connectedPayoutAccount: { stripeAccountId: "acct_1" } },
+              },
+            ]
+          : [],
+    );
+    // Stripe created the transfer but it is now FULLY reversed (money came back).
+    mockStripe.transfers.list.mockResolvedValue({
+      data: [
+        {
+          id: "tr_reversed",
+          metadata: { payoutTransferId: "pt_rev_recover" },
+          destination: "acct_1",
+          amount: 9_920,
+          reversed: true,
+          amount_reversed: 9_920,
+        },
+      ],
+      has_more: false,
+    });
+
+    await runStripeConnectTransferJob();
+
+    // NEVER adopts the reversed transfer as live TRANSFERRED/IN_TRANSIT.
+    expect(mockPrisma.payoutTransfer.updateMany).not.toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ transferStatus: "TRANSFERRED" }),
+      }),
+    );
+    // Records the terminal REVERSED/FAILED bookkeeping instead.
+    expect(mockPrisma.payoutTransfer.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: {
+          id: "pt_rev_recover",
+          transferStatus: "PROCESSING",
+          stripeTransferId: null,
+        },
+        data: expect.objectContaining({
+          stripeTransferId: "tr_reversed",
+          transferStatus: "REVERSED",
+          payoutStatus: "FAILED",
+        }),
+      }),
+    );
+    const alert = mockRecordAlert.mock.calls.find(
+      (c) =>
+        (c[0] as { code?: string }).code === "STRIPE_CONNECT_TRANSFER_REVERSED",
+    );
+    expect(alert).toBeDefined();
+    expect(alert![0]).toEqual(
+      expect.objectContaining({
+        entityType: "payoutTransfer",
+        entityId: "pt_rev_recover",
+        context: expect.objectContaining({ reversed: true }),
+      }),
+    );
+  });
+
+  it("O-3 (T3): stalled-transfer recovery matches a PARTIALLY reversed transfer → held OUT of settlement (REVERSED, distinct reason) + a divergence alert carrying the ACTUAL reversed amount, NOT adopted as clean live", async () => {
+    mockPrisma.payoutTransfer.findMany.mockImplementation(
+      async (args: { where?: { transferStatus?: unknown } }) =>
+        args?.where?.transferStatus === "PROCESSING"
+          ? [
+              {
+                id: "pt_partial_recover",
+                payCycleId: "cycle-1",
+                amountCents: 9_920,
+                funding: { payCycleId: "cycle-1", status: "FUNDS_AVAILABLE" },
+                user: { connectedPayoutAccount: { stripeAccountId: "acct_1" } },
+              },
+            ]
+          : [],
+    );
+    mockStripe.transfers.list.mockResolvedValue({
+      data: [
+        {
+          id: "tr_partial",
+          metadata: { payoutTransferId: "pt_partial_recover" },
+          destination: "acct_1",
+          amount: 9_920,
+          reversed: false,
+          amount_reversed: 4_000,
+        },
+      ],
+      has_more: false,
+    });
+
+    await runStripeConnectTransferJob();
+
+    // NOT adopted as clean live.
+    expect(mockPrisma.payoutTransfer.updateMany).not.toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ transferStatus: "TRANSFERRED" }),
+      }),
+    );
+    // Held out of settlement: REVERSED with the distinct partial-reversal reason.
+    expect(mockPrisma.payoutTransfer.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: {
+          id: "pt_partial_recover",
+          transferStatus: "PROCESSING",
+          stripeTransferId: null,
+        },
+        data: expect.objectContaining({
+          transferStatus: "REVERSED",
+          payoutStatus: "FAILED",
+          failureReason: expect.stringContaining("PARTIALLY reversed"),
+        }),
+      }),
+    );
+    const alert = mockRecordAlert.mock.calls.find(
+      (c) =>
+        (c[0] as { code?: string }).code === "STRIPE_RECONCILIATION_DIVERGENCE" &&
+        (c[0] as { context?: { partialReversal?: boolean } }).context
+          ?.partialReversal === true,
+    );
+    expect(alert).toBeDefined();
+    expect(alert![0]).toEqual(
+      expect.objectContaining({
+        context: expect.objectContaining({ amountReversedCents: 4_000 }),
+      }),
+    );
+  });
+
   it("N-3 [run-8 #5]: a COMPLETE scan with NO match STAYS PROCESSING (never requeued on a negative list-search) + alerts", async () => {
     mockPrisma.payoutTransfer.findMany.mockImplementation(
       async (args: { where?: { transferStatus?: unknown } }) =>
@@ -2746,6 +2890,12 @@ describe("Stripe Connect payout worker helpers", () => {
       data: [{ source: "tr_1" }],
       has_more: false,
     });
+    // O-1: the handler re-retrieves the payout FRESH; return the failed status + reason.
+    mockStripe.payouts.retrieve.mockResolvedValue({
+      id: "po_bounced",
+      status: "failed",
+      failure_message: "account_closed",
+    });
 
     const result = await handleConnectedAccountPayoutEvent(
       { id: "po_bounced", status: "failed", failure_message: "account_closed" } as never,
@@ -2822,6 +2972,12 @@ describe("Stripe Connect payout worker helpers", () => {
       data: [{ source: "tr_off" }],
       has_more: false,
     });
+    // O-1: fresh retrieve returns the failed status (delivery-order-independent authority).
+    mockStripe.payouts.retrieve.mockResolvedValue({
+      id: "po_off",
+      status: "failed",
+      failure_message: "insufficient funds",
+    });
 
     const result = await handleConnectedAccountPayoutEvent(
       {
@@ -2857,6 +3013,161 @@ describe("Stripe Connect payout worker helpers", () => {
     expect(mockPrisma.payoutTransfer.updateMany).not.toHaveBeenCalled();
     // Structural guard fires BEFORE any Stripe correlation call.
     expect(mockStripe.balanceTransactions.list).not.toHaveBeenCalled();
+  });
+
+  // ── O-1: payout status is authoritative from a FRESH retrieve, not the event snapshot ──
+  it("O-1 (T1): a DELAYED stale payout.paid whose payout has since FAILED does NOT confirm the sentinel — the fresh retrieve sees 'failed' and applies FAILED (delivery order is irrelevant)", async () => {
+    // The webhook delivers payout.paid (snapshot says 'paid'), but Stripe has since transitioned
+    // the payout to FAILED (paid → bank bounce). The handler must trust the CURRENT retrieved
+    // status, never the stale snapshot — otherwise a delayed PAID overwrites an authoritative
+    // FAILED, clears the reason, and confirms the sentinel.
+    mockStripe.payouts.retrieve.mockResolvedValue({
+      id: "po_race",
+      status: "failed",
+      failure_message: "account_closed",
+    });
+    mockStripe.balanceTransactions.list.mockResolvedValue({
+      data: [{ source: "tr_race" }],
+      has_more: false,
+    });
+    mockPrisma.payoutTransfer.updateMany.mockResolvedValue({ count: 1 });
+
+    const result = await handleConnectedAccountPayoutEvent(
+      { id: "po_race", status: "paid" } as never, // STALE snapshot
+      "acct_1",
+      "PAID", // event-type hint — must be overridden by the fresh retrieve
+    );
+
+    // FAILED bookkeeping applied (payoutStatus FAILED)...
+    const failWrite = mockPrisma.payoutTransfer.updateMany.mock.calls.find(
+      (c) => (c[0] as { data?: { payoutStatus?: string } }).data?.payoutStatus === "FAILED",
+    );
+    expect(failWrite).toBeDefined();
+    // ...against a transferWhere that excludes already-FAILED rows (effectiveStatus flowed through).
+    expect(
+      (failWrite![0] as { where: { payoutStatus?: unknown } }).where.payoutStatus,
+    ).toEqual({ not: "FAILED" });
+    // CRUCIALLY the sentinel Payment is NEVER confirmed — the failure is not hidden.
+    expect(mockPrisma.payment.updateMany).not.toHaveBeenCalled();
+    expect(result).toEqual({ count: 1 });
+  });
+
+  it("O-1: a NON-terminal fresh payout status (in_transit) is a NO-OP — no settlement, no correlation, no sentinel confirm (strictly-safer)", async () => {
+    mockStripe.payouts.retrieve.mockResolvedValue({
+      id: "po_inflight",
+      status: "in_transit",
+    });
+    mockStripe.balanceTransactions.list.mockResolvedValue({
+      data: [{ source: "tr_x" }],
+      has_more: false,
+    });
+
+    const result = await handleConnectedAccountPayoutEvent(
+      { id: "po_inflight", status: "paid" } as never,
+      "acct_1",
+      "PAID",
+    );
+
+    expect(result).toEqual({ count: 0 });
+    expect(mockPrisma.payoutTransfer.updateMany).not.toHaveBeenCalled();
+    expect(mockStripe.balanceTransactions.list).not.toHaveBeenCalled();
+    expect(mockPrisma.payment.updateMany).not.toHaveBeenCalled();
+  });
+
+  it("O-1: a FRESH retrieve failure FAILS CLOSED — the handler throws (→ webhook 500 → Stripe redelivers), never applying the stale snapshot", async () => {
+    mockStripe.payouts.retrieve.mockRejectedValue(new Error("stripe 503"));
+
+    await expect(
+      handleConnectedAccountPayoutEvent(
+        { id: "po_err_retrieve", status: "paid" } as never,
+        "acct_1",
+        "PAID",
+      ),
+    ).rejects.toThrow("stripe 503");
+    expect(mockPrisma.payoutTransfer.updateMany).not.toHaveBeenCalled();
+    expect(mockPrisma.payment.updateMany).not.toHaveBeenCalled();
+  });
+
+  // ── O-5: an INCOMPLETE batch-correlation scan must NOT settle a partial set ──
+  it("O-5 (T5): an INCOMPLETE balance-transaction scan (20 pages, has_more STILL true) applies ZERO settlement writes + a divergence alert", async () => {
+    // Every page returns has_more:true → the 20-page cap is exhausted without completing.
+    mockStripe.balanceTransactions.list.mockResolvedValue({
+      data: [{ source: "tr_partial" }],
+      has_more: true,
+    });
+
+    const result = await handleConnectedAccountPayoutEvent(
+      { id: "po_big", status: "paid" } as never,
+      "acct_1",
+      "PAID",
+    );
+
+    expect(result).toEqual({ count: 0 });
+    // NO settlement write and NO sentinel confirm on an untrustworthy partial batch.
+    expect(mockPrisma.payoutTransfer.updateMany).not.toHaveBeenCalled();
+    expect(mockPrisma.payment.updateMany).not.toHaveBeenCalled();
+    const alert = mockRecordAlert.mock.calls.find(
+      (c) =>
+        (c[0] as { code?: string }).code === "STRIPE_RECONCILIATION_DIVERGENCE" &&
+        (c[0] as { context?: { scanIncomplete?: boolean } }).context
+          ?.scanIncomplete === true,
+    );
+    expect(alert).toBeDefined();
+    // The scan hit exactly the 20-page cap.
+    expect(mockStripe.balanceTransactions.list).toHaveBeenCalledTimes(20);
+  });
+
+  it("O-5: a COMPLETE scan (has_more false) settles normally — the incomplete-scan refusal is transparent to the common case", async () => {
+    mockStripe.balanceTransactions.list.mockResolvedValue({
+      data: [{ source: "tr_ok" }],
+      has_more: false,
+    });
+    mockPrisma.payoutTransfer.findMany.mockResolvedValue([
+      { id: "pt_ok", payCycleId: "cycle-1", userId: "creator-1" },
+    ]);
+    mockPrisma.payoutTransfer.updateMany.mockResolvedValue({ count: 1 });
+
+    const result = await handleConnectedAccountPayoutEvent(
+      { id: "po_ok", status: "paid" } as never,
+      "acct_1",
+      "PAID",
+    );
+
+    expect(result).toEqual({ count: 1 });
+    expect(mockPrisma.payment.updateMany).toHaveBeenCalled();
+  });
+
+  // ── O-6: sentinel confirms derive ONLY from rows the flip actually changed ──
+  it("O-6 (T6): the per-row settle confirms a sentinel ONLY for a row the flip actually changed — a row concurrently REVERSED (per-row updateMany count 0) is NOT confirmed, while a genuinely-flipped row IS", async () => {
+    mockStripe.balanceTransactions.list.mockResolvedValue({
+      data: [{ source: "tr_a" }, { source: "tr_b" }],
+      has_more: false,
+    });
+    // Two candidate rows read before the flip.
+    mockPrisma.payoutTransfer.findMany.mockResolvedValue([
+      { id: "pt_a", payCycleId: "cycle-1", userId: "creator-a" },
+      { id: "pt_b", payCycleId: "cycle-1", userId: "creator-b" },
+    ]);
+    // pt_a flips (count 1); pt_b was concurrently REVERSED so its guarded per-row updateMany
+    // matches 0 (count 0).
+    mockPrisma.payoutTransfer.updateMany.mockImplementation(
+      async (args: { where?: { id?: string } }) =>
+        args?.where?.id === "pt_a" ? { count: 1 } : { count: 0 },
+    );
+
+    const result = await handleConnectedAccountPayoutEvent(
+      { id: "po_race6", status: "paid" } as never,
+      "acct_1",
+      "PAID",
+    );
+
+    // Only pt_a's sentinel Payment is confirmed; pt_b (concurrently reversed) is NOT.
+    const confirmCalls = mockPrisma.payment.updateMany.mock.calls;
+    expect(confirmCalls).toHaveLength(1);
+    expect(
+      (confirmCalls[0][0] as { where: { creatorId: string } }).where.creatorId,
+    ).toBe("creator-a");
+    expect(result).toEqual({ count: 1 });
   });
 
   // ── F5(b) / Codex test 7: auto-retry a post-debit INELIGIBLE on account READY ──
@@ -3872,6 +4183,138 @@ describe("handlePayoutTransferEvent — G11(c) reversal alert", () => {
           ?.rejectedStaleEvent === true,
     );
     expect(staleAlert).toBeUndefined();
+  });
+
+  it("O-2 (T2): a delayed transfer.created/updated does NOT regress a bank-terminal payout — the live-transition WHERE restricts payoutStatus to UNKNOWN/IN_TRANSIT (a PAID/FAILED row matches 0)", async () => {
+    // A row that reached a bank-terminal payoutStatus (PAID or FAILED) is still
+    // transferStatus=TRANSFERRED, so the pre-O-2 WHERE (guarded only on transferStatus) matched it
+    // and regressed payoutStatus → IN_TRANSIT + nulled the failure reason. The WHERE MUST also
+    // carry payoutStatus in [UNKNOWN, IN_TRANSIT], so a PAID/FAILED row matches 0 (no regression).
+    mockPrisma.payoutTransfer.updateMany.mockResolvedValue({ count: 0 });
+    mockPrisma.payoutTransfer.findFirst.mockResolvedValue(null); // not transfer-terminal → no alert
+
+    await handlePayoutTransferEvent(
+      {
+        id: "tr_delayed",
+        reversed: false,
+        metadata: {
+          payoutTransferId: "pt_paid",
+          payCycleId: "cycle-1",
+          userId: "u1",
+        },
+      } as unknown as import("stripe").Stripe.Transfer,
+      "transfer.updated",
+    );
+
+    const liveWrite = mockPrisma.payoutTransfer.updateMany.mock.calls.find(
+      (c) =>
+        (c[0] as { data?: { transferStatus?: string } }).data?.transferStatus ===
+        "TRANSFERRED",
+    );
+    expect(liveWrite).toBeDefined();
+    // The bank-terminal guard (this is what O-2 adds; on old code it is absent → this FAILS).
+    expect(
+      (liveWrite![0] as { where: { payoutStatus?: unknown } }).where.payoutStatus,
+    ).toEqual({ in: ["UNKNOWN", "IN_TRANSIT"] });
+    // The transfer-terminal guard is still present.
+    expect(
+      (liveWrite![0] as { where: { transferStatus?: unknown } }).where
+        .transferStatus,
+    ).toEqual({ notIn: ["REVERSED", "FAILED"] });
+    // A payoutStatus-guard miss on a still-TRANSFERRED row is a silent no-op — NO stale-rejection
+    // alert (that alert is only for transfer-terminal REVERSED/FAILED rows).
+    const staleAlert2 = mockRecordAlert.mock.calls.find(
+      (c) =>
+        (c[0] as { context?: { rejectedStaleEvent?: boolean } }).context
+          ?.rejectedStaleEvent === true,
+    );
+    expect(staleAlert2).toBeUndefined();
+  });
+
+  it("O-4 (T4): a PARTIAL reversal (reversed=false, amount_reversed<amount) does NOT alert a full reversal — it emits a DIVERGENCE with the ACTUAL reversed cents and terminalizes with the partial-reversal reason", async () => {
+    mockPrisma.payoutTransfer.findMany.mockResolvedValue([
+      { id: "pt_partial", payCycleId: "cycle-1", userId: "u1", amountCents: 9_920 },
+    ]);
+
+    await handlePayoutTransferEvent(
+      {
+        id: "tr_partial",
+        reversed: false,
+        amount: 9_920,
+        amount_reversed: 3_000,
+        metadata: {
+          payoutTransferId: "pt_partial",
+          payCycleId: "cycle-1",
+          userId: "u1",
+        },
+      } as unknown as import("stripe").Stripe.Transfer,
+      "transfer.reversed",
+    );
+
+    // NOT a full-reversal alert.
+    const fullAlert = mockRecordAlert.mock.calls.find(
+      (c) =>
+        (c[0] as { code?: string }).code === "STRIPE_CONNECT_TRANSFER_REVERSED",
+    );
+    expect(fullAlert).toBeUndefined();
+    // A DIVERGENCE alert carrying the ACTUAL reversed amount (3000), NOT the row's full amount.
+    const divergence = mockRecordAlert.mock.calls.find(
+      (c) =>
+        (c[0] as { code?: string }).code === "STRIPE_RECONCILIATION_DIVERGENCE" &&
+        (c[0] as { context?: { partialReversal?: boolean } }).context
+          ?.partialReversal === true,
+    );
+    expect(divergence).toBeDefined();
+    expect(divergence![0]).toEqual(
+      expect.objectContaining({
+        context: expect.objectContaining({ amountReversedCents: 3_000 }),
+      }),
+    );
+    // Terminalized OUT of settlement with the distinct partial reason.
+    expect(mockPrisma.payoutTransfer.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          transferStatus: "REVERSED",
+          payoutStatus: "FAILED",
+          failureReason: expect.stringContaining("PARTIALLY reversed"),
+        }),
+      }),
+    );
+  });
+
+  it("O-4: a FULL reversal (reversed=true) keeps the existing terminal path — full-reversal alert + 'Stripe transfer reversed' reason", async () => {
+    mockPrisma.payoutTransfer.findMany.mockResolvedValue([
+      { id: "pt_full", payCycleId: "cycle-1", userId: "u1", amountCents: 9_920 },
+    ]);
+
+    await handlePayoutTransferEvent(
+      {
+        id: "tr_full",
+        reversed: true,
+        amount: 9_920,
+        amount_reversed: 9_920,
+        metadata: {
+          payoutTransferId: "pt_full",
+          payCycleId: "cycle-1",
+          userId: "u1",
+        },
+      } as unknown as import("stripe").Stripe.Transfer,
+      "transfer.reversed",
+    );
+
+    const fullAlert = mockRecordAlert.mock.calls.find(
+      (c) =>
+        (c[0] as { code?: string }).code === "STRIPE_CONNECT_TRANSFER_REVERSED",
+    );
+    expect(fullAlert).toBeDefined();
+    expect(mockPrisma.payoutTransfer.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          transferStatus: "REVERSED",
+          failureReason: "Stripe transfer reversed",
+        }),
+      }),
+    );
   });
 });
 

@@ -76,11 +76,26 @@ export async function acquirePayCycleBoundaryLock(
  * Without it there is a TOCTOU: the transfer job re-reads the funding, claims a row
  * PROCESSING, then calls Stripe — and a refund committing in that window flips the funding
  * REFUNDED and halts only PENDING/INELIGIBLE rows (NOT the PROCESSING one), so the transfer
- * still pays the creator from clawed-back funds. Holding this lock from the transfer job's
- * FINAL funding read through transfers.create (and taking it as the FIRST statement of the
- * refund-halt tx) makes whichever operation acquires it first define "unsent" vs "already
- * initiated": a refund that wins flips REFUNDED before the transfer job re-reads the funding
- * (→ it skips); a transfer that wins sends under the lock while the refund waits.
+ * still pays the creator from clawed-back funds.
+ *
+ * O-7d: the send path does NOT hold this lock across transfers.create (an earlier design did;
+ * this comment used to describe it). The current design uses TWO short, sequential critical
+ * sections, each its own committed tx, with the irreversible transfers.create running OUTSIDE
+ * both (no lock/connection held across the network call — that avoids the K-5 nested-connection
+ * hazard):
+ *   TX1 (claim): take the lock → re-read the funding FRESH; if still FUNDS_AVAILABLE, claim the
+ *     row PENDING→PROCESSING; commit + release the lock.
+ *   TX2 (pre-send re-read): re-take the SAME lock → re-read the funding FRESH one last time; if it
+ *     is no longer FUNDS_AVAILABLE (a refund/dispute won the lock in the gap), terminalize the
+ *     durably-claimed row PROCESSING→FAILED (it never sent → "unsent") and skip; commit + release.
+ *   Then transfers.create runs lock-free with the row durably PROCESSING.
+ * The refund halt takes this SAME lock as the FIRST statement of its tx, so whichever operation
+ * acquires it first defines "unsent" vs "already initiated": a refund that wins flips REFUNDED
+ * before a transfer's TX1/TX2 re-read (→ that transfer skips + terminalizes FAILED); a claim that
+ * wins commits PROCESSING while the refund waits, and the refund then only halts PENDING/
+ * INELIGIBLE (the PROCESSING row proceeds to send). The irreducible residual — a refund landing
+ * DURING the lock-free transfers.create — is caught post-send by the definite-not-created re-check
+ * and is the owner's accepted alert-only residual.
  *
  * Both parties run against the SAME Postgres (the transfer job in the worker, the refund
  * webhook in Next.js), so a Postgres advisory lock serialises them across processes. Keyed

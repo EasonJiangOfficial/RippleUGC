@@ -11,6 +11,9 @@ const mockPlanForPriceId = vi.fn();
 const mockBalanceTransactionsList = vi.fn();
 const mockAccountsRetrieve = vi.fn();
 const mockPaymentIntentsRetrieve = vi.fn();
+// O-1: handleConnectedAccountPayoutEvent re-retrieves the payout FRESH (webhook path) to defeat
+// out-of-order delivery, so the webhook now also calls getStripe().payouts.retrieve.
+const mockPayoutsRetrieve = vi.fn();
 
 vi.mock("@/lib/stripe", () => ({
   isWarmupPriceId: () => false,
@@ -32,6 +35,9 @@ vi.mock("@/lib/stripe", () => ({
     },
     paymentIntents: {
       retrieve: (...args: unknown[]) => mockPaymentIntentsRetrieve(...args),
+    },
+    payouts: {
+      retrieve: (...args: unknown[]) => mockPayoutsRetrieve(...args),
     },
   }),
 }));
@@ -190,6 +196,12 @@ describe("POST /api/stripe/webhook — Stripe Connect Phase 1b", () => {
     // D7: default an empty payout batch (nothing correlated) unless a test
     // overrides — mirrors the fail-safe "nothing correlated" WARN path.
     mockBalanceTransactionsList.mockResolvedValue({ data: [], has_more: false });
+    // O-1: the payout handler re-retrieves the payout FRESH. Default the retrieve to ECHO the
+    // requested id with status "paid" (the common case); the payout.failed test overrides it.
+    mockPayoutsRetrieve.mockImplementation(async (id: string) => ({
+      id,
+      status: "paid",
+    }));
     // D4/D4.2 rearm + D2(c) live-PI check: default both live reads to FAIL
     // (fail-safe) so a test that doesn't care about rearm/release still exercises
     // the source's own error-handling path instead of throwing on an unmocked
@@ -583,6 +595,12 @@ describe("POST /api/stripe/webhook — Stripe Connect Phase 1b", () => {
     mockBalanceTransactionsList.mockResolvedValue({
       data: [{ source: "tr_1" }],
       has_more: false,
+    });
+    // O-1: the fresh retrieve is authoritative — return the failed status.
+    mockPayoutsRetrieve.mockResolvedValue({
+      id: "po_1",
+      status: "failed",
+      failure_message: "R01",
     });
     mockConstructEvent.mockReturnValue({
       id: "evt_payout_failed",
