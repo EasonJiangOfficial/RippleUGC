@@ -212,26 +212,26 @@ export default function LoginPage() {
     <AuthShell>
       {twoFactor ? (
         <>
-          <div className="mb-5 text-center">
-            <div className="mb-3 inline-flex h-10 w-10 items-center justify-center rounded-xl border border-blue-500/20 bg-blue-500/10">
-              <ShieldCheck size={20} className="text-blue-400" />
-            </div>
-            <h1 className="text-2xl font-bold tracking-tight text-themed">
-              Enter your code
-            </h1>
-            <p className="mt-1.5 text-sm text-themed-muted">
-              We emailed a 6-digit code{emailHint ? ` to ${emailHint}` : ""}.
-              It expires in 10 minutes.
-            </p>
-            {codeDelayed && (
-              <p className="mt-2 text-xs text-amber-600 dark:text-amber-400">
-                We&apos;re having trouble sending email right now, so your
-                code may take a minute or two to arrive.
-              </p>
-            )}
-          </div>
-
           <AuthCard>
+            <div className="mb-5 text-center">
+              <div className="mb-3 inline-flex h-10 w-10 items-center justify-center rounded-xl border border-blue-500/20 bg-blue-500/10">
+                <ShieldCheck size={20} className="text-blue-400" />
+              </div>
+              <h1 className="text-2xl font-bold tracking-tight text-themed">
+                Enter your code
+              </h1>
+              <p className="mt-1.5 text-sm text-themed-muted">
+                We emailed a 6-digit code{emailHint ? ` to ${emailHint}` : ""}.
+                It expires in 10 minutes.
+              </p>
+              {codeDelayed && (
+                <p className="mt-2 text-xs text-amber-600 dark:text-amber-400">
+                  We&apos;re having trouble sending email right now, so your
+                  code may take a minute or two to arrive.
+                </p>
+              )}
+            </div>
+
             <form onSubmit={handleVerifyCode} className="space-y-3">
               {error && (
                 <motion.div
