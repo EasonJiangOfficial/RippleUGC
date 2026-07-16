@@ -13,7 +13,7 @@ import { getPlatformPostUrl } from "@/lib/platform-display";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
-import { Spinner } from "@/components/ui/Spinner";
+import { RippleLoader } from "@/components/shadcn/ripple-loader";
 import { Toggle } from "@/components/ui/Toggle";
 import { useToast } from "@/lib/toast-context";
 import { safeJson } from "@/lib/safe-json";
@@ -1755,7 +1755,7 @@ export function PlannerSlideout({
     if (loadingPost) {
       return (
         <div className="flex items-center justify-center py-12">
-          <Spinner size="md" />
+          <RippleLoader variant="inline" />
         </div>
       );
     }

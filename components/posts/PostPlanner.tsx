@@ -1,9 +1,9 @@
 "use client";
 
 import { useState, useEffect, useMemo, useCallback, useRef } from "react";
-import { GlassCard } from "@/components/ui/GlassCard";
+import { Card } from "@/components/shadcn/card";
 import { Badge } from "@/components/ui/Badge";
-import { Spinner } from "@/components/ui/Spinner";
+import { RippleLoader } from "@/components/shadcn/ripple-loader";
 import { motion } from "framer-motion";
 import { Plus, CalendarDays, Folders, Info, ClipboardList, CalendarCheck, FileEdit, Trash2, Layers, ChevronDown } from "lucide-react";
 import { addDays, format, isSameDay, parseISO } from "date-fns";
@@ -722,8 +722,8 @@ export function PostPlanner({ onBlockClick, refreshKey, draftScanKey }: PostPlan
 
   if (isLoading) {
     return (
-      <div className="flex h-[40vh] items-center justify-center">
-        <Spinner size="lg" />
+      <div className="relative flex h-[40vh] items-center justify-center">
+        <RippleLoader variant="drop" className="absolute" />
       </div>
     );
   }
@@ -732,7 +732,7 @@ export function PostPlanner({ onBlockClick, refreshKey, draftScanKey }: PostPlan
 
   if (activeCampaigns.length === 0) {
     return (
-      <GlassCard className="p-12 text-center">
+      <Card className="p-12 text-center">
         <Folders className="w-12 h-12 mx-auto mb-4 text-themed-dim" />
         <p className="text-lg text-themed-muted">
           No campaigns with daily video targets.
@@ -741,7 +741,7 @@ export function PostPlanner({ onBlockClick, refreshKey, draftScanKey }: PostPlan
           Set <span className="font-medium text-themed">dailyVideos</span> on a
           campaign to see planner blocks here.
         </p>
-      </GlassCard>
+      </Card>
     );
   }
 
@@ -911,7 +911,7 @@ export function PostPlanner({ onBlockClick, refreshKey, draftScanKey }: PostPlan
             );
 
             return (
-              <GlassCard key={column.id} className="p-4">
+              <Card key={column.id} className="p-4">
                 <div className="mb-3">
                   <h3 className="text-sm font-semibold text-themed">{column.label}</h3>
                   <p className="text-[11px] text-themed-dim mt-0.5">
@@ -1013,7 +1013,7 @@ export function PostPlanner({ onBlockClick, refreshKey, draftScanKey }: PostPlan
                     </div>
                   ))}
                 </div>
-              </GlassCard>
+              </Card>
             );
           })}
         </div>

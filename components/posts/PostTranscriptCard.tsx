@@ -17,7 +17,7 @@
 import { useEffect, useState } from "react";
 import { format } from "date-fns";
 import { AlertTriangle, Captions, Copy, RefreshCw } from "lucide-react";
-import { GlassCard } from "@/components/ui/GlassCard";
+import { Card } from "@/components/shadcn/card";
 import { Button } from "@/components/ui/Button";
 import { useToast } from "@/lib/toast-context";
 
@@ -95,7 +95,7 @@ export function PostTranscriptCard({
   };
 
   return (
-    <GlassCard className="!p-5">
+    <Card className="p-5">
       <div className="flex items-center justify-between gap-3 mb-1">
         <div className="flex items-center gap-2">
           <Captions className="w-4 h-4 text-blue-500" />
@@ -162,6 +162,6 @@ export function PostTranscriptCard({
           </p>
         )
       )}
-    </GlassCard>
+    </Card>
   );
 }

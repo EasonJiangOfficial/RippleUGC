@@ -40,8 +40,8 @@ import {
   Video as VideoIcon,
 } from "lucide-react";
 import { format, parseISO } from "date-fns";
-import { GlassCard } from "@/components/ui/GlassCard";
-import { Spinner } from "@/components/ui/Spinner";
+import { Card } from "@/components/shadcn/card";
+import { RippleLoader } from "@/components/shadcn/ripple-loader";
 import { VideoThumbnail } from "@/components/posts/VideoThumbnail";
 import { ReadOnlyPostDetail } from "@/components/posts/ReadOnlyPostDetail";
 import { formatEditTimeLabel, readTiming } from "@/components/posts/viewerPostTiming";
@@ -662,23 +662,23 @@ export function PlannerViewerBoard({
 
   if (error) {
     return (
-      <GlassCard className="text-center">
+      <Card className="p-5 text-center">
         <p className="text-sm text-[var(--color-danger)]">{error}</p>
-      </GlassCard>
+      </Card>
     );
   }
 
   if (!data) {
     return (
-      <div className="flex min-h-[40vh] items-center justify-center">
-        <Spinner size="lg" />
+      <div className="relative flex min-h-[40vh] items-center justify-center">
+        <RippleLoader variant="drop" className="absolute" />
       </div>
     );
   }
 
   if (totalPosts === 0) {
     return (
-      <GlassCard className="flex flex-col items-center gap-3 py-12 text-center">
+      <Card className="flex flex-col items-center gap-3 p-5 py-12 text-center">
         <Inbox className="h-8 w-8 text-themed-dim" />
         <div>
           <p className="text-base font-semibold text-themed">
@@ -690,7 +690,7 @@ export function PlannerViewerBoard({
               : "Posts your creators are working on will appear here."}
           </p>
         </div>
-      </GlassCard>
+      </Card>
     );
   }
 

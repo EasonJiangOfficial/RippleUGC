@@ -120,6 +120,44 @@
 > pattern distinct from the deprecated `GlassCard`, not the "hand-rolled
 > equivalent" this wave targets.
 >
+> ### R3-W2 — campaigns (list/detail/wizard) + posts + calendar
+> Second screen wave, per the plan's own §10 partition ("W2 campaigns
+> (list/detail/wizard) + posts + calendar"). Every remaining `GlassCard` usage
+> under `app/campaigns/`, `app/posts/`, `components/campaigns/`, and
+> `components/posts/` migrated to `@/components/shadcn/card` (`Card`), with
+> the padding compacted per W1's precedent (`p-6`→`p-5`, `!p-*` overrides
+> dropped since `Card` has no baked-in default padding to fight). Section/
+> page-level spinners (`Spinner`, `Loader2`, raw `animate-spin` rings) in
+> these routes → `RippleLoader` (`variant="drop"` full-page, `variant="inline"`
+> in-card/in-list); tiny inline button/status spinners paired with adjacent
+> text or rendered per-row/per-item in bulk (e.g. `ConnectingRow`,
+> `VideoThumbnail`'s per-thumbnail decode spinner, `BatchDriveModal`'s
+> per-file upload-status icon) were left as-is, matching W1's rule. One
+> hand-rolled skeleton (`CampaignStatsCard`'s `StatsSkeleton`) migrated to
+> `@/components/shadcn/skeleton` (`Skeleton`); `.chart-card`/`skeleton-shimmer`
+> components (`CampaignAnalyticsSection`) stayed untouched for the same
+> reason as W1's chart-kit exemption.
+>
+> Two hand-rolled fixed-overlay "modals" in `app/campaigns/page.tsx` (delete
+> confirmation, create/join-campaign forms) and `components/posts/
+> BatchDriveModal.tsx` kept their existing overlay/backdrop/AnimatePresence
+> shell — only the inner `GlassCard` wrapper became `Card`. They were NOT
+> converted to shadcn `Dialog`/`AlertDialog` this wave: `AlertDialogAction`/
+> `AlertDialogCancel` render their own `buttonVariants()`-styled button,
+> bypassing `components/ui/Button`'s impersonation read-only gate (the same
+> hazard flagged for Button itself) unless deliberately wired via `asChild`
+> with our gated Button — deferred to a wave that does that wiring
+> explicitly. Two `components/ui/Modal` usages (`ReadOnlyPostDetail`,
+> `ReferenceVideoViewer`) and `SlideoutPanel` usages (`ManualMatchPanel`,
+> `PlannerSlideout`, `InspirationPickerPanel`) were left as-is for the same
+> reason. Native `<select>` elements (8 files: `ManualMatchPanel`,
+> `InspirationSection`, `PostPlannerTable`, `TikTokPostSettings`,
+> `YouTubePostSettings`, `PostPlanner`, `BatchDriveModal`,
+> `app/posts/create/page.tsx`) were deferred to a follow-up wave rather than
+> swapped to shadcn `Select` — each is embedded in already-large, stateful
+> components and converting them wasn't reachable at the same confidence bar
+> as the Card/spinner swaps within this wave's time budget.
+>
 > ---
 > *(Everything below documents the CURRENT/live app kit — still authoritative
 > until each surface is migrated off it.)*

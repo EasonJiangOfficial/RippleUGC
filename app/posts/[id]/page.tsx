@@ -3,10 +3,10 @@
 import { useEffect, useState, useCallback, useRef } from "react";
 import { useParams, useRouter } from "next/navigation";
 import Link from "next/link";
-import { GlassCard } from "@/components/ui/GlassCard";
+import { Card } from "@/components/shadcn/card";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
-import { Spinner } from "@/components/ui/Spinner";
+import { RippleLoader } from "@/components/shadcn/ripple-loader";
 import { DateTimePicker } from "@/components/ui/DateTimePicker";
 import { useToast } from "@/lib/toast-context";
 import { motion } from "framer-motion";
@@ -310,7 +310,7 @@ function InstagramInsightsSection({ postId, hasReel }: InstagramInsightsSectionP
   };
 
   return (
-    <GlassCard className="!p-5">
+    <Card className="p-5">
       <div className="flex items-center gap-2 mb-4">
         <Instagram className="w-4 h-4 text-blue-400" />
         <h3 className="text-sm font-semibold text-themed">Instagram Insights</h3>
@@ -318,7 +318,7 @@ function InstagramInsightsSection({ postId, hasReel }: InstagramInsightsSectionP
 
       {isLoading ? (
         <div className="flex items-center justify-center py-8">
-          <Spinner size="md" />
+          <RippleLoader variant="inline" />
         </div>
       ) : errorMessage ? (
         <div className="py-6 text-center">
@@ -358,7 +358,7 @@ function InstagramInsightsSection({ postId, hasReel }: InstagramInsightsSectionP
           )}
         </div>
       )}
-    </GlassCard>
+    </Card>
   );
 }
 
@@ -715,8 +715,8 @@ export default function PostDetailPage() {
 
   if (isLoading) {
     return (
-      <div className="flex h-[50vh] items-center justify-center">
-        <Spinner size="lg" />
+      <div className="relative flex h-[50vh] items-center justify-center">
+        <RippleLoader variant="drop" className="absolute" />
       </div>
     );
   }
@@ -774,7 +774,7 @@ export default function PostDetailPage() {
       {/* ─── Top section: Video + Info ─────────────────────────────────────── */}
       <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
         {/* Video preview */}
-        <GlassCard className="!p-0 overflow-hidden md:col-span-1">
+        <Card className="p-0 overflow-hidden md:col-span-1">
           <div className="aspect-[9/16] bg-black/20 dark:bg-white/5 relative">
             {post.videoUrl ? (
               <video
@@ -833,12 +833,12 @@ export default function PostDetailPage() {
               </button>
             </div>
           )}
-        </GlassCard>
+        </Card>
 
         {/* Post info */}
         <div className="md:col-span-2 space-y-4">
           {/* Caption & Script */}
-          <GlassCard className="!p-5">
+          <Card className="p-5">
             <div className="space-y-3">
               <div className="flex items-start justify-between gap-3">
                 <div className="flex-1">
@@ -977,25 +977,25 @@ export default function PostDetailPage() {
                 </div>
               )}
             </div>
-          </GlassCard>
+          </Card>
 
           {/* Stats overview */}
           <div className="grid grid-cols-3 gap-3">
-            <GlassCard className="!p-4 text-center">
+            <Card className="p-4 text-center">
               <Eye className="w-5 h-5 mx-auto mb-1.5 text-blue-500" />
               <p className="text-2xl font-bold text-themed">{fmtNumber(post.totalViews)}</p>
               <p className="text-xs text-themed-dim mt-0.5">Views</p>
-            </GlassCard>
-            <GlassCard className="!p-4 text-center">
+            </Card>
+            <Card className="p-4 text-center">
               <Heart className="w-5 h-5 mx-auto mb-1.5 text-blue-400" />
               <p className="text-2xl font-bold text-themed">{fmtNumber(totalLikes)}</p>
               <p className="text-xs text-themed-dim mt-0.5">Likes</p>
-            </GlassCard>
-            <GlassCard className="!p-4 text-center">
+            </Card>
+            <Card className="p-4 text-center">
               <MessageCircle className="w-5 h-5 mx-auto mb-1.5 text-blue-400" />
               <p className="text-2xl font-bold text-themed">{fmtNumber(totalComments)}</p>
               <p className="text-xs text-themed-dim mt-0.5">Comments</p>
-            </GlassCard>
+            </Card>
           </div>
         </div>
       </div>
@@ -1018,7 +1018,7 @@ export default function PostDetailPage() {
           animate={{ opacity: 1, height: "auto" }}
           exit={{ opacity: 0, height: 0 }}
         >
-          <GlassCard className="!p-5">
+          <Card className="p-5">
             <h3 className="text-sm font-semibold text-themed mb-4">Replace Video</h3>
 
             {/* Mode tabs */}
@@ -1099,13 +1099,13 @@ export default function PostDetailPage() {
                 </Button>
               </div>
             )}
-          </GlassCard>
+          </Card>
         </motion.div>
       )}
 
       {/* ─── Revenue card ─────────────────────────────────────────────────── */}
       {post.revenue && post.revenue.total > 0 && (
-        <GlassCard className="!p-5">
+        <Card className="p-5">
           <div className="flex items-center gap-2 mb-4">
             <DollarSign className="w-5 h-5 text-emerald-400" />
             <h3 className="text-sm font-semibold text-themed">Estimated Revenue</h3>
@@ -1140,12 +1140,12 @@ export default function PostDetailPage() {
               </p>
             </div>
           </div>
-        </GlassCard>
+        </Card>
       )}
 
       {/* ─── Publishing progress bar ─────────────────────────────────────── */}
       {post.status === "PUBLISHING" && (
-        <GlassCard className="!p-5">
+        <Card className="p-5">
           <div className="flex items-center gap-3 mb-3">
             <div className="w-2 h-2 rounded-full bg-amber-400 animate-pulse" />
             <h3 className="text-sm font-semibold text-themed">Publishing in progress...</h3>
@@ -1176,13 +1176,13 @@ export default function PostDetailPage() {
               </div>
             );
           })()}
-        </GlassCard>
+        </Card>
       )}
 
       <AccountReconnectBanner logs={post.logs} />
 
       {/* ─── Platform breakdown ───────────────────────────────────────────── */}
-      <GlassCard className="!p-5">
+      <Card className="p-5">
         <h3 className="text-sm font-semibold text-themed mb-4">Platform Performance</h3>
         <div className="space-y-3">
           {post.targets.map((target) => {
@@ -1328,7 +1328,7 @@ export default function PostDetailPage() {
             );
           })}
         </div>
-      </GlassCard>
+      </Card>
 
       {/* ─── Instagram Insights ──────────────────────────────────────────── */}
       {post.status === "PUBLISHED" &&
@@ -1348,7 +1348,7 @@ export default function PostDetailPage() {
 
       {/* ─── Warmup Recordings ─────────────────────────────────────────────── */}
       {post.engagementSessions && post.engagementSessions.length > 0 && (
-        <GlassCard className="!p-5">
+        <Card className="p-5">
           <h3 className="text-sm font-semibold text-themed mb-3">Warmup Recordings</h3>
           <div className="space-y-3">
             {post.engagementSessions.map((session) => (
@@ -1373,7 +1373,7 @@ export default function PostDetailPage() {
               </div>
             ))}
           </div>
-        </GlassCard>
+        </Card>
       )}
 
       {/* ─── Brand feedback (rejection) ───────────────────────────────────── */}
@@ -1389,7 +1389,7 @@ export default function PostDetailPage() {
 
       {/* ─── Activity log ──────────────────────────────────────────────────── */}
       {post.logs.length > 0 && (
-        <GlassCard className="!p-5">
+        <Card className="p-5">
           <div className="flex items-center gap-2 mb-4">
             <FileText className="w-4 h-4 text-themed-dim" />
             <h3 className="text-sm font-semibold text-themed">Activity Log</h3>
@@ -1410,7 +1410,7 @@ export default function PostDetailPage() {
               </div>
             ))}
           </div>
-        </GlassCard>
+        </Card>
       )}
     </div>
   );

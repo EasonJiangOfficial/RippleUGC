@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, useRef, useEffect } from "react";
-import { GlassCard } from "@/components/ui/GlassCard";
+import { Card } from "@/components/shadcn/card";
 import { Input } from "@/components/ui/Input";
 import { useToast } from "@/lib/toast-context";
 import { motion, AnimatePresence } from "framer-motion";
@@ -420,8 +420,8 @@ export function VideoUploadSection({
   }
 
   return (
-    <GlassCard className="p-6">
+    <Card className="p-5">
       {content}
-    </GlassCard>
+    </Card>
   );
 }
