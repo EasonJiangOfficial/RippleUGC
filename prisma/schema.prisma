@@ -2373,6 +2373,17 @@ enum PayCycleStatus {
   PAID
 }
 
+// Fix-round I (I-3): the DURABLE payout route a cycle was CLOSED as. Persisted so no
+// downstream code has to infer the route from a Payment's provider (a FAILED manual Wise
+// payout is also provider=WISE, and the recovery PATCH keeps it provider=WISE when it
+// re-PENDINGs the row). NULL for any cycle closed before this field existed → treated as
+// "not a Wise batch" (fail-closed) by the Wise retry endpoint.
+enum PayCyclePayoutRoute {
+  CONNECT
+  WISE_BATCH
+  LEGACY_MANUAL
+}
+
 enum ConnectedPayoutAccountStatus {
   NOT_STARTED
   PENDING
@@ -2436,6 +2447,9 @@ model PayCycle {
   closedAt    DateTime?
   paidAt      DateTime?
   createdAt   DateTime       @default(now())
+  // Fix-round I (I-3): the DURABLE route this cycle was closed as (set at close from the
+  // resolved route). NULL for pre-I cycles → fail-closed for the Wise retry gate.
+  payoutRoute PayCyclePayoutRoute?
 
   campaign        Campaign         @relation(fields: [campaignId], references: [id], onDelete: Cascade)
   brand           User             @relation("BrandPayCycles", fields: [brandId], references: [id])

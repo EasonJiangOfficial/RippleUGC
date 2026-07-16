@@ -59,7 +59,7 @@ export async function POST(
   // 404 for unknown OR cross-tenant (scope by brandId; never leak existence).
   const cycle = await prisma.payCycle.findFirst({
     where: { id: payCycleId, brandId: brandId! },
-    select: { id: true, status: true },
+    select: { id: true, status: true, payoutRoute: true },
   });
   if (!cycle) {
     return NextResponse.json({ error: "Pay cycle not found" }, { status: 404 });
@@ -73,14 +73,28 @@ export async function POST(
     );
   }
 
-  // F13: gate on THIS cycle's OWN route, not the brand's CURRENT one. A cycle closed as
-  // a Wise batch stamped its rows provider=WISE at close; the presence of still-unsent
-  // WISE-sentinel rows (PENDING/APPROVED) is the durable proof this cycle is a genuine
-  // Wise batch to re-drive. Gating on resolvePayoutRoute(brandId) (the pre-H bug) let a
-  // brand that LATER switched TO Wise re-drive a historical MANUAL/LEGACY cycle —
-  // auto-paying creators never previewed as a Wise batch — and BLOCKED recovery of a
-  // real Wise cycle once the brand switched AWAY from Wise. The batch itself rechecks
-  // the kill switch FRESH at run time (F8-wise), so no route resolution is needed here.
+  // Fix-round I (I-3): gate on the cycle's DURABLE route, not on the presence of
+  // provider=WISE rows. A `provider=WISE` row is NOT unique proof the cycle was closed as a
+  // Wise batch — a definitively FAILED manual Wise payout is also FAILED+provider=WISE, and
+  // the recovery PATCH keeps provider=WISE when it re-PENDINGs the row. Gating on those
+  // rows (the pre-I bug) let a historical MANUAL cycle be re-driven as a batch, enqueuing a
+  // job that could auto-pay creators never previewed as a Wise batch. `payoutRoute` is set
+  // at close from the resolved route and can never be spoofed by a Payment's provider. A
+  // legacy cycle closed before this field existed is NULL → fail-closed (refused). The
+  // batch still rechecks the kill switch FRESH at run time (F8-wise).
+  if (cycle.payoutRoute !== "WISE_BATCH") {
+    return NextResponse.json(
+      {
+        error:
+          "This cycle was not closed as a Wise batch, so there is no Wise batch to retry. Pay any remaining creators via their configured payout method's manual lane.",
+      },
+      { status: 409 },
+    );
+  }
+
+  // A genuine WISE_BATCH cycle: confirm it still has unsent Wise rows to re-drive (all
+  // creators already paid → nothing to retry). These rows were stamped provider=WISE on the
+  // frozen eligible set at close (I-2), so they are exactly the batch's own rows.
   const wiseSentinelRowCount = await prisma.payment.count({
     where: {
       payCycleId,

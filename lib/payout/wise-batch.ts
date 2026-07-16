@@ -61,9 +61,14 @@ async function resolveEligiblePayouts(
     where: {
       payCycleId,
       status: { in: ["PENDING", "APPROVED"] },
-      // The batch owns exactly the rows sentinel-stamped WISE at close, plus any
-      // that were somehow left null. Never touches STRIPE_CONNECT/PAYPAL rows.
-      OR: [{ provider: null }, { provider: WISE_PAYMENT_PROVIDER }],
+      // Fix-round I (I-2): the batch owns EXACTLY the rows sentinel-stamped WISE at close —
+      // the FROZEN eligible set (closePayCycle now stamps ONLY the close-time-eligible
+      // creators). Do NOT pull provider=null rows: a creator who switches TO Wise AFTER
+      // close leaves their row provider=null and must NEVER be pulled into a batch that was
+      // confirmed for a smaller amount (the inflation bug). Never touches
+      // STRIPE_CONNECT/PAYPAL rows. The method/wiseEmail re-check below can only SHRINK
+      // this set (a creator who left Wise since close), never grow it.
+      provider: WISE_PAYMENT_PROVIDER,
     },
     include: { creator: { select: { id: true, name: true, email: true } } },
   });

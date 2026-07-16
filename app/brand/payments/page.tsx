@@ -1122,7 +1122,15 @@ export default function BrandCreatorPaymentsPage() {
     if (!cycle) return;
     const ok = await handleCloseCycle(cycle.id, {
       expectedRoute: resolvedRoute,
-      expectedTotalDebitCents: fundingPreview?.totalDebitCents,
+      // Fix-round I (I-2): echo the amount for THIS route. CONNECT binds the ACH debit
+      // (fundingPreview.totalDebitCents); WISE_BATCH binds the Wise-eligible total
+      // (wiseSplit.wiseEligibleTotalCents) — previously the Connect-only field was sent for
+      // Wise too (undefined), so the close could not amount-bind a Wise batch and a creator
+      // switching to Wise before close inflated it silently. LEGACY_MANUAL auto-pays nobody.
+      expectedTotalDebitCents:
+        resolvedRoute === "WISE_BATCH"
+          ? wiseSplit?.wiseEligibleTotalCents
+          : fundingPreview?.totalDebitCents,
     });
     if (ok) setConfirmCloseCycle(null);
   };

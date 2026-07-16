@@ -28,6 +28,15 @@ vi.mock("@/lib/stripe/connect-payouts-worker", () => ({
   CONNECT_PAYMENT_PROVIDER: "STRIPE_CONNECT",
 }));
 
+// I-2: closePayCycle now resolves the Wise-eligible SET + total via previewWiseEligibilitySplit
+// for EVERY WISE_BATCH close (to freeze which creators the batch may pay + amount-bind).
+// This seam test asserts the routing DECISION + freeze, so the split is mocked to a
+// controlled eligible set rather than decrypting real Wise emails.
+const mockPreviewWiseSplit = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/payout/wise-eligibility", () => ({
+  previewWiseEligibilitySplit: (...a: unknown[]) => mockPreviewWiseSplit(...a),
+}));
+
 const mockEnqueueWiseBatch = vi.hoisted(() => vi.fn(async () => undefined));
 vi.mock("@/lib/payout/wise-batch-queue", () => ({
   enqueueWiseBatchPayout: mockEnqueueWiseBatch,
@@ -122,6 +131,13 @@ beforeEach(() => {
     entries: [],
   });
   mockPrisma.creatorPayoutInfo.findUnique.mockResolvedValue(null);
+  // Default WISE_BATCH close: creator-1 is Wise-eligible at close (the frozen set).
+  mockPreviewWiseSplit.mockResolvedValue({
+    wiseEligibleTotalCents: 10_000,
+    eligibleCount: 1,
+    ineligibleCount: 0,
+    eligibleCreatorIds: ["creator-1"],
+  });
   mockPrisma.payment.findFirst.mockResolvedValue(null);
   mockPrisma.payment.findMany.mockResolvedValue([]);
   mockPrisma.payment.create.mockResolvedValue({});
@@ -139,13 +155,23 @@ describe("closePayCycle — WISE routing", () => {
     // Sentinel stamp is WISE (not STRIPE_CONNECT).
     expect(stampProviders()).toContain("WISE");
     expect(stampProviders()).not.toContain("STRIPE_CONNECT");
-    // The stamp targets only still-payable rows of THIS cycle, provider=null.
+    // I-2: the stamp targets only the FROZEN close-time-eligible creators of THIS cycle,
+    // provider=null — NOT every PENDING/APPROVED row. A creator switching to Wise after
+    // close (not in eligibleCreatorIds) can therefore never be stamped into the batch.
     const stamp = mockPrisma.payment.updateMany.mock.calls.find(
       (c) => (c[0] as { data?: { provider?: unknown } })?.data?.provider === "WISE",
-    )?.[0] as { where: { payCycleId: string; status: unknown; provider: unknown } };
+    )?.[0] as {
+      where: {
+        payCycleId: string;
+        status: unknown;
+        provider: unknown;
+        creatorId: unknown;
+      };
+    };
     expect(stamp.where.payCycleId).toBe("cycle-1");
     expect(stamp.where.status).toEqual({ in: ["PENDING", "APPROVED"] });
     expect(stamp.where.provider).toBeNull();
+    expect(stamp.where.creatorId).toEqual({ in: ["creator-1"] });
     // Post-commit: batch enqueued for THIS cycle, Connect prep never touched.
     expect(mockEnqueueWiseBatch).toHaveBeenCalledWith("cycle-1");
     expect(mockPrepareConnect).not.toHaveBeenCalled();
@@ -197,6 +223,62 @@ describe("closePayCycle — WISE routing", () => {
   it("WISE routing NEVER consults stripeConnectEnabled", async () => {
     await closePayCycle("cycle-1");
     expect(mockGetStripeConnectEnabled).not.toHaveBeenCalled();
+  });
+
+  it("I-2: a creator switching PayPal→Wise between preview and close INFLATES the close-time total → 409 DEBIT_DRIFT with ZERO close-side mutations", async () => {
+    // Confirm modal previewed a $100 Wise batch...
+    // ...but by close time a $900 creator has switched to Wise → close-time eligible = $1000.
+    mockPreviewWiseSplit.mockResolvedValue({
+      wiseEligibleTotalCents: 100_000,
+      eligibleCount: 2,
+      ineligibleCount: 0,
+      eligibleCreatorIds: ["creator-1", "creator-900"],
+    });
+
+    await expect(
+      closePayCycle("cycle-1", {
+        expectation: {
+          expectedRoute: "WISE_BATCH",
+          expectedTotalDebitCents: 10_000, // the $100 the brand confirmed
+        },
+      }),
+    ).rejects.toMatchObject({ name: "PayCycleCloseError", code: "DEBIT_DRIFT" });
+
+    // The drift throws in the bind check, BEFORE any Payment mint / sentinel stamp /
+    // status flip. On real Postgres the whole tx (incl. the calculatePayCycleEntries
+    // totalAmount write) rolls back; the mock can't roll back, so we assert the precise
+    // batch-arming side effects are never reached: no Payment mint, no WISE sentinel
+    // stamp, no CLOSED status flip, no batch enqueue.
+    expect(mockPrisma.payment.create).not.toHaveBeenCalled();
+    expect(stampProviders()).toHaveLength(0);
+    const closedFlip = mockPrisma.payCycle.update.mock.calls.find(
+      (c) => (c[0] as { data?: { status?: unknown } })?.data?.status === "CLOSED",
+    );
+    expect(closedFlip).toBeUndefined();
+    expect(mockEnqueueWiseBatch).not.toHaveBeenCalled();
+  });
+
+  it("I-2: an EXACT match between the confirmed total and the close-time Wise total closes and freezes exactly the eligible set", async () => {
+    await closePayCycle("cycle-1", {
+      expectation: {
+        expectedRoute: "WISE_BATCH",
+        expectedTotalDebitCents: 10_000, // matches the default $100 eligible split
+      },
+    });
+
+    // Closes cleanly and stamps ONLY the frozen eligible creator (creator-1).
+    const stamp = mockPrisma.payment.updateMany.mock.calls.find(
+      (c) => (c[0] as { data?: { provider?: unknown } })?.data?.provider === "WISE",
+    )?.[0] as { where: { creatorId: unknown } };
+    expect(stamp.where.creatorId).toEqual({ in: ["creator-1"] });
+    expect(mockEnqueueWiseBatch).toHaveBeenCalledWith("cycle-1");
+    // I-3: the DURABLE route is persisted on the cycle at close (the Wise retry gate keys
+    // on it — never on a Payment's provider).
+    expect(mockPrisma.payCycle.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ payoutRoute: "WISE_BATCH" }),
+      }),
+    );
   });
 });
 

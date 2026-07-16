@@ -50,6 +50,12 @@ export interface WiseEligibilitySplit {
    * Wise email) and therefore remain for the manual payout lane.
    */
   ineligibleCount: number;
+  /**
+   * Fix-round I (I-2): the exact creator IDs Wise-eligible at THIS moment. The close
+   * path stamps provider=WISE on ONLY these creators' Payment rows to FREEZE which rows
+   * the batch may pay, so a creator switching to Wise after close can never be pulled in.
+   */
+  eligibleCreatorIds: string[];
 }
 
 /**
@@ -115,7 +121,12 @@ export async function previewWiseEligibilitySplit(
     .filter((e) => e.cents > 0);
 
   if (payable.length === 0) {
-    return { wiseEligibleTotalCents: 0, eligibleCount: 0, ineligibleCount: 0 };
+    return {
+      wiseEligibleTotalCents: 0,
+      eligibleCount: 0,
+      ineligibleCount: 0,
+      eligibleCreatorIds: [],
+    };
   }
 
   const infos = await db.creatorPayoutInfo.findMany({
@@ -130,6 +141,7 @@ export async function previewWiseEligibilitySplit(
   let wiseEligibleTotalCents = 0;
   let eligibleCount = 0;
   let ineligibleCount = 0;
+  const eligibleCreatorIds: string[] = [];
 
   for (const entry of payable) {
     const info = infoByCreator.get(entry.creatorId);
@@ -138,10 +150,16 @@ export async function previewWiseEligibilitySplit(
     if (info && info.method === "WISE" && wiseEmail) {
       wiseEligibleTotalCents += entry.cents;
       eligibleCount += 1;
+      eligibleCreatorIds.push(entry.creatorId);
     } else {
       ineligibleCount += 1;
     }
   }
 
-  return { wiseEligibleTotalCents, eligibleCount, ineligibleCount };
+  return {
+    wiseEligibleTotalCents,
+    eligibleCount,
+    ineligibleCount,
+    eligibleCreatorIds,
+  };
 }

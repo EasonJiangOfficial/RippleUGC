@@ -31,7 +31,10 @@ import {
   computeFundingPlan,
   CONNECT_PAYMENT_PROVIDER,
 } from "@/lib/stripe/connect-payouts-worker";
-import { previewWiseEligibilitySplit } from "@/lib/payout/wise-eligibility";
+import {
+  previewWiseEligibilitySplit,
+  type WiseEligibilitySplit,
+} from "@/lib/payout/wise-eligibility";
 import {
   enqueueWiseBatchPayout,
   WISE_PAYMENT_PROVIDER,
@@ -805,15 +808,36 @@ export function assertCloseMatchesPreview(
   }
 
   if (route === "WISE_BATCH") {
-    // Paid from the brand's own Wise balance — no platform ACH debit, so no debit echo
-    // to amount-compare. When money WILL move (≥1 Wise-eligible creator) require the
-    // route echo so a silent WISE_BATCH close after an empty/failed preview is refused
-    // (F1). Always refuse a route mismatch.
+    // Paid from the brand's own Wise balance. Fix-round I (I-2): bind BOTH the route AND
+    // the Wise-eligible total the confirm modal echoed. Before, only the route was bound —
+    // so a creator switching to Wise between preview and close could inflate the batch
+    // beyond the confirmed amount with NO drift check. `currentAutoDebitCents` is the
+    // close-time Wise-eligible total (computed from entries recomputed under the boundary
+    // lock). When money WILL move (≥1 Wise-eligible creator) require the echo (route +
+    // amount) and refuse a material drift — SAME taxonomy + tolerance as the CONNECT debit
+    // (DEBIT_DRIFT, the owner's 1% band). A route mismatch is always refused; the
+    // no-money (0) case still closes without an echo.
     if (moneyMoves && !expectedRoute) {
-      throw new PayCycleCloseError("PREVIEW_REQUIRED", route, null);
+      throw new PayCycleCloseError(
+        "PREVIEW_REQUIRED",
+        route,
+        currentAutoDebitCents,
+      );
     }
     if (expectedRoute && expectedRoute !== route) {
-      throw new PayCycleCloseError("ROUTE_DRIFT", route, null);
+      throw new PayCycleCloseError("ROUTE_DRIFT", route, currentAutoDebitCents);
+    }
+    if (moneyMoves) {
+      const currentDebit = currentAutoDebitCents as number;
+      if (expectedDebit == null) {
+        throw new PayCycleCloseError("PREVIEW_REQUIRED", route, currentDebit);
+      }
+      if (
+        Math.abs(currentDebit - expectedDebit) >
+        connectDebitDriftToleranceCents(currentDebit)
+      ) {
+        throw new PayCycleCloseError("DEBIT_DRIFT", route, currentDebit);
+      }
     }
     return;
   }
@@ -934,6 +958,21 @@ export async function closePayCycle(
       // is tx-aware since round 1) so they can't drift from the locked window.
       await calculatePayCycleEntries(payCycleId, tx);
 
+      // Fix-round I (I-2): for a WISE_BATCH close, resolve the close-time Wise-eligible
+      // SET + total ONCE under this lock, from the entries just recomputed. The eligible
+      // creator IDs FREEZE which rows the batch may pay (stamped below); the total is
+      // amount-bound in assertCloseMatchesPreview. Computed for EVERY WISE_BATCH close
+      // (independent of enforceBind) because the freeze must happen even for a legacy/test
+      // caller with no expectation — otherwise the pessimistic all-rows stamp returns.
+      let wiseSplit: WiseEligibilitySplit | null = null;
+      if (route === "WISE_BATCH") {
+        wiseSplit = await previewWiseEligibilitySplit(
+          payCycle.brandId,
+          payCycleId,
+          tx,
+        );
+      }
+
       // F1/F2: HARD-BIND the debit that is about to fire to the confirm-modal echo,
       // computed from the entries we JUST recomputed under this lock — never a
       // pre-close read of empty/stale PayCycleEntry. A null/absent echo on an
@@ -959,12 +998,9 @@ export async function closePayCycle(
           currentAutoDebitCents =
             plan.fundableCount > 0 ? plan.totalFundingAmountCents : null;
         } else if (route === "WISE_BATCH") {
-          const split = await previewWiseEligibilitySplit(
-            payCycle.brandId,
-            payCycleId,
-            tx,
-          );
-          currentAutoDebitCents = split.wiseEligibleTotalCents;
+          // I-2: bind the Wise-eligible total resolved above (the amount the batch will
+          // actually pay from the frozen set).
+          currentAutoDebitCents = wiseSplit!.wiseEligibleTotalCents;
         }
         // Throws PayCycleCloseError on drift → rolls back this tx (zero side effects).
         assertCloseMatchesPreview(route, opts?.expectation, currentAutoDebitCents);
@@ -1070,26 +1106,36 @@ export async function closePayCycle(
           data: { provider: CONNECT_PAYMENT_PROVIDER },
         });
       } else if (route === "WISE_BATCH") {
-        // Mirror the Connect pre-stamp for the Wise batch lane: mark EVERY still-
-        // legacy Payment row of THIS cycle with the WISE sentinel inside the close
-        // tx (same row filter). This MARKS the cycle WISE-routed so the strand
-        // observer can find it and lets the batch load exactly its own rows. It does
-        // NOT block the manual Wise "Pay Now" lane (that lane allows provider WISE);
-        // mutual exclusion between batch + a manual Pay-Now is the status-based
-        // atomic claim (PENDING/APPROVED → SENT), so exactly one settles each row.
-        await tx.payment.updateMany({
-          where: {
-            payCycleId,
-            status: { in: ["PENDING", "APPROVED"] },
-            provider: null,
-          },
-          data: { provider: WISE_PAYMENT_PROVIDER },
-        });
+        // Fix-round I (I-2): FREEZE the close-time eligible set. Stamp the WISE sentinel
+        // on ONLY the creators Wise-eligible at close (wiseSplit.eligibleCreatorIds) — NOT
+        // every PENDING/APPROVED row. A creator who switches TO Wise AFTER close can no
+        // longer be pulled into the batch (their row stays provider=null → their own lane
+        // pays them), so the batch can never inflate beyond the confirmed amount. This
+        // still MARKS the batch's rows (the strand observer + the batch query find them by
+        // provider=WISE) and does NOT block the manual Wise "Pay Now" lane; mutual
+        // exclusion with a manual Pay-Now stays the status-based atomic claim.
+        const eligibleIds = wiseSplit?.eligibleCreatorIds ?? [];
+        if (eligibleIds.length > 0) {
+          await tx.payment.updateMany({
+            where: {
+              payCycleId,
+              status: { in: ["PENDING", "APPROVED"] },
+              provider: null,
+              creatorId: { in: eligibleIds },
+            },
+            data: { provider: WISE_PAYMENT_PROVIDER },
+          });
+        }
       }
 
       return tx.payCycle.update({
         where: { id: payCycleId },
-        data: { status: "CLOSED", closedAt: new Date() },
+        // Fix-round I (I-3): persist the resolved route DURABLY on the cycle so no
+        // downstream code has to infer it from a Payment's provider (which a FAILED manual
+        // Wise payout or a re-PENDING'd row could spoof). The Wise retry endpoint gates on
+        // payoutRoute === "WISE_BATCH"; a legacy cycle closed before this field existed is
+        // NULL and treated as "not a Wise batch" (fail-closed).
+        data: { status: "CLOSED", closedAt: new Date(), payoutRoute: route },
         include: { entries: { include: { creator: { select: { name: true, image: true } } } } },
       });
     },

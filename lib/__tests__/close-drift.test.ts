@@ -63,15 +63,56 @@ describe("assertCloseMatchesPreview — G14/H drift matrix (pure)", () => {
     expect(() => run("WISE_BATCH", undefined, 0)).not.toThrow();
   });
 
-  it("WISE_BATCH with a matching route echo resolves", () => {
+  it("I-2: WISE_BATCH, money moves, route echo but NO amount → PREVIEW_REQUIRED (the amount must be bound now, not just the route)", () => {
+    expectCode(
+      () => run("WISE_BATCH", { expectedRoute: "WISE_BATCH" }, 5_000),
+      "PREVIEW_REQUIRED",
+    );
+  });
+
+  it("I-2: WISE_BATCH with a matching route + EXACT amount echo resolves", () => {
     expect(() =>
-      run("WISE_BATCH", { expectedRoute: "WISE_BATCH" }, 5_000),
+      run(
+        "WISE_BATCH",
+        { expectedRoute: "WISE_BATCH", expectedTotalDebitCents: 5_000 },
+        5_000,
+      ),
     ).not.toThrow();
+  });
+
+  it("I-2: WISE_BATCH with an amount echo WITHIN the 1% tolerance resolves", () => {
+    // 5_000 → tolerance = max(2, floor(50)) = 50; 5_040 is within band.
+    expect(() =>
+      run(
+        "WISE_BATCH",
+        { expectedRoute: "WISE_BATCH", expectedTotalDebitCents: 5_040 },
+        5_000,
+      ),
+    ).not.toThrow();
+  });
+
+  it("I-2: WISE_BATCH with an amount echo BEYOND tolerance → DEBIT_DRIFT (a creator switched to Wise between preview and close, inflating the batch)", () => {
+    const err = expectCode(
+      () =>
+        run(
+          "WISE_BATCH",
+          { expectedRoute: "WISE_BATCH", expectedTotalDebitCents: 5_000 },
+          14_000,
+        ),
+      "DEBIT_DRIFT",
+    );
+    // Carries the CURRENT (inflated) Wise total so the modal can re-confirm.
+    expect(err.currentTotalDebitCents).toBe(14_000);
   });
 
   it("WISE_BATCH with a CONNECT echo → ROUTE_DRIFT", () => {
     expectCode(
-      () => run("WISE_BATCH", { expectedRoute: "CONNECT" }, 5_000),
+      () =>
+        run(
+          "WISE_BATCH",
+          { expectedRoute: "CONNECT", expectedTotalDebitCents: 5_000 },
+          5_000,
+        ),
       "ROUTE_DRIFT",
     );
   });

@@ -58,11 +58,13 @@ beforeEach(() => {
   mockGuardImpersonation.mockResolvedValue(null);
   mockBlockCommunity.mockResolvedValue(null);
   mockEnqueueRetry.mockResolvedValue("wise-batch-cycle-1-retry-29000000");
+  // I-3: the gate now keys on the cycle's DURABLE payoutRoute, not a Payment provider.
   mockPrisma.payCycle.findFirst.mockResolvedValue({
     id: "cycle-1",
     status: "CLOSED",
+    payoutRoute: "WISE_BATCH",
   });
-  // Default: the cycle HAS unsent WISE-sentinel rows → it is a genuine Wise batch.
+  // Default: the WISE_BATCH cycle still has unsent WISE-sentinel rows to re-drive.
   mockPrisma.payment.count.mockResolvedValue(2);
 });
 
@@ -92,10 +94,15 @@ describe("POST retry-wise-batch", () => {
     expect(body.jobId).toContain("retry");
   });
 
-  it("F13: a genuine Wise cycle is retryable EVEN AFTER the brand switched its live route away from Wise (the gate keys on the cycle's own sentinel rows, not the brand's current route)", async () => {
+  it("I-3: a genuine WISE_BATCH cycle is retryable EVEN AFTER the brand switched its live route away from Wise (the gate keys on the cycle's DURABLE payoutRoute, not the brand's current route)", async () => {
     mockRequireBrandSession.mockResolvedValue(owner());
     // The brand's current route is irrelevant now — resolvePayoutRoute is not even
-    // imported. What matters is that this closed cycle still has unsent WISE rows.
+    // imported. The cycle was CLOSED as a Wise batch (payoutRoute frozen at close).
+    mockPrisma.payCycle.findFirst.mockResolvedValue({
+      id: "cycle-1",
+      status: "CLOSED",
+      payoutRoute: "WISE_BATCH",
+    });
     mockPrisma.payment.count.mockResolvedValue(3);
 
     const res = await POST(makeReq(), params());
@@ -167,9 +174,58 @@ describe("POST retry-wise-batch", () => {
     expect(mockEnqueueRetry).not.toHaveBeenCalled();
   });
 
-  it("F13: a historical MANUAL/LEGACY closed cycle (NO unsent WISE-sentinel rows, count 0) → 400, nothing enqueued (never auto-pays a cycle it was not closed as a Wise batch)", async () => {
+  it("I-3: a historical MANUAL/LEGACY closed cycle (payoutRoute=LEGACY_MANUAL) → 409, nothing enqueued, and the provider-count query is never even reached (never auto-pays a cycle it was not closed as a Wise batch)", async () => {
     mockRequireBrandSession.mockResolvedValue(owner());
-    mockPrisma.payment.count.mockResolvedValue(0); // no provider=WISE PENDING/APPROVED rows
+    mockPrisma.payCycle.findFirst.mockResolvedValue({
+      id: "cycle-1",
+      status: "CLOSED",
+      payoutRoute: "LEGACY_MANUAL",
+    });
+    // Even if a re-PENDINGed FAILED manual Wise row makes the sentinel count > 0, the
+    // durable route gate refuses it BEFORE counting — the whole class of spoof is closed.
+    mockPrisma.payment.count.mockResolvedValue(5);
+
+    const res = await POST(makeReq(), params());
+
+    expect(res.status).toBe(409);
+    expect(mockEnqueueRetry).not.toHaveBeenCalled();
+    expect(mockPrisma.payment.count).not.toHaveBeenCalled();
+  });
+
+  it("I-3: a legacy cycle closed BEFORE the payoutRoute field existed (payoutRoute=NULL) → 409, fail-closed", async () => {
+    mockRequireBrandSession.mockResolvedValue(owner());
+    mockPrisma.payCycle.findFirst.mockResolvedValue({
+      id: "cycle-1",
+      status: "CLOSED",
+      payoutRoute: null,
+    });
+    mockPrisma.payment.count.mockResolvedValue(4);
+
+    const res = await POST(makeReq(), params());
+
+    expect(res.status).toBe(409);
+    expect(mockEnqueueRetry).not.toHaveBeenCalled();
+    expect(mockPrisma.payment.count).not.toHaveBeenCalled();
+  });
+
+  it("I-3: a CONNECT cycle (payoutRoute=CONNECT) → 409, never enqueues a Wise batch", async () => {
+    mockRequireBrandSession.mockResolvedValue(owner());
+    mockPrisma.payCycle.findFirst.mockResolvedValue({
+      id: "cycle-1",
+      status: "CLOSED",
+      payoutRoute: "CONNECT",
+    });
+
+    const res = await POST(makeReq(), params());
+
+    expect(res.status).toBe(409);
+    expect(mockEnqueueRetry).not.toHaveBeenCalled();
+  });
+
+  it("a genuine WISE_BATCH cycle whose creators are ALL already paid (count 0) → 400, nothing to retry", async () => {
+    mockRequireBrandSession.mockResolvedValue(owner());
+    // payoutRoute is WISE_BATCH (default), but no unsent WISE rows remain.
+    mockPrisma.payment.count.mockResolvedValue(0);
 
     const res = await POST(makeReq(), params());
 

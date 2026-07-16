@@ -211,6 +211,25 @@ describe("runWiseBatchPayout — balance pre-flight (all-or-nothing)", () => {
 });
 
 describe("runWiseBatchPayout — eligibility + payout", () => {
+  it("I-2: the batch loads ONLY the FROZEN provider=WISE rows — never provider=null (a creator switching to Wise AFTER close can't inflate the batch)", async () => {
+    wireRows([
+      { id: "p1", creatorId: "c1", amount: "100.00", method: "WISE", wiseEmail: "c1@w.com" },
+    ]);
+
+    await runWiseBatchPayout({ payCycleId: "cycle-1" });
+
+    // The eligibility query is scoped to the close-time frozen sentinel set only.
+    const call = mockPrisma.payment.findMany.mock.calls[0][0] as {
+      where: { payCycleId: string; status: unknown; provider: unknown; OR?: unknown };
+    };
+    expect(call.where.payCycleId).toBe("cycle-1");
+    expect(call.where.status).toEqual({ in: ["PENDING", "APPROVED"] });
+    expect(call.where.provider).toBe("WISE");
+    // The pre-I `OR: [{provider: null}, {provider: WISE}]` — which pulled newly-Wise
+    // provider=null rows into the batch — is GONE.
+    expect(call.where.OR).toBeUndefined();
+  });
+
   it("skips a non-WISE creator (left PENDING) while paying the WISE creator in the same cycle", async () => {
     wireRows([
       { id: "pA", creatorId: "cA", amount: "40.00", method: "PAYPAL", wiseEmail: "a@w.com" },

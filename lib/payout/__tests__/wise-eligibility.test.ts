@@ -88,10 +88,12 @@ describe("previewWiseEligibilitySplit", () => {
     const split = await previewWiseEligibilitySplit("brand-1", "cycle-1");
 
     // 40.00 + 20.00 = $60.00 → 6000 cents; c3/c4/c5 fall to the manual lane.
+    // I-2: the eligible creator IDs are returned so the close can FREEZE that exact set.
     expect(split).toEqual({
       wiseEligibleTotalCents: 6_000,
       eligibleCount: 2,
       ineligibleCount: 3,
+      eligibleCreatorIds: ["c1", "c2"],
     });
   });
 
@@ -115,6 +117,7 @@ describe("previewWiseEligibilitySplit", () => {
       wiseEligibleTotalCents: 2_500,
       eligibleCount: 1,
       ineligibleCount: 0,
+      eligibleCreatorIds: ["c2"],
     });
   });
 
@@ -136,6 +139,7 @@ describe("previewWiseEligibilitySplit", () => {
       wiseEligibleTotalCents: 0,
       eligibleCount: 0,
       ineligibleCount: 2,
+      eligibleCreatorIds: [],
     });
   });
 
@@ -148,6 +152,7 @@ describe("previewWiseEligibilitySplit", () => {
       wiseEligibleTotalCents: 0,
       eligibleCount: 0,
       ineligibleCount: 0,
+      eligibleCreatorIds: [],
     });
     expect(mockPrisma.creatorPayoutInfo.findMany).not.toHaveBeenCalled();
   });
