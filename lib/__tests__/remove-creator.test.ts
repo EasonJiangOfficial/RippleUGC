@@ -18,8 +18,14 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 
 // ── Mock Prisma. `$transaction(cb)` invokes cb with the same prisma-shaped
 //    object so the inner removal logic runs against these mocks. ──
+const notifyMock = vi.hoisted(() => vi.fn(async () => undefined));
+
 const mockPrisma = vi.hoisted(() => {
   const prismaObj = {
+    // Lock-order raw locks (community FOR SHARE + opportunity FOR UPDATE, CJ-1).
+    // The removal only ACQUIRES these — it does not gate on the result — so an
+    // empty array is a fine stand-in for the mock tx client.
+    $queryRaw: vi.fn(async () => []),
     brandMembership: {
       deleteMany: vi.fn(),
     },
@@ -41,10 +47,12 @@ const mockPrisma = vi.hoisted(() => {
       deleteMany: vi.fn(),
     },
     // Opportunities forced-decline surface (plan §2.5). Defaults to "no apps"
-    // in beforeEach so the existing removal assertions are unaffected.
+    // in beforeEach so the existing removal assertions are unaffected. Post-CJ-1
+    // the decline is a per-row `update` (returns the COMMITTED decisionVersion),
+    // NOT a bulk updateMany.
     communityOpportunityApplication: {
       findMany: vi.fn(),
-      updateMany: vi.fn(),
+      update: vi.fn(),
     },
     // (A2) Ultra pool + warmup teardown surfaces (side-effect cleanup — not part
     // of the reported RemoveCreatorResult counts).
@@ -66,6 +74,11 @@ const mockPrisma = vi.hoisted(() => {
 });
 
 vi.mock("@/lib/prisma", () => ({ prisma: mockPrisma }));
+// Capture the post-commit forced-decline notifications so we can assert the
+// dedupe version is the COMMITTED decisionVersion (CJ-1 fix #3).
+vi.mock("@/lib/community/opportunities/notifications", () => ({
+  notifyApplicationDecision: notifyMock,
+}));
 
 import { removeCreatorFromOrg } from "@/lib/remove-creator";
 
@@ -104,8 +117,9 @@ describe("removeCreatorFromOrg", () => {
     mockPrisma.campaignRefreshLink.deleteMany.mockResolvedValue({ count: 3 });
     // No opportunity applications by default → forced-decline is a no-op.
     mockPrisma.communityOpportunityApplication.findMany.mockResolvedValue([]);
-    mockPrisma.communityOpportunityApplication.updateMany.mockResolvedValue({
-      count: 0,
+    // Per-row decline returns the committed (incremented) decisionVersion.
+    mockPrisma.communityOpportunityApplication.update.mockResolvedValue({
+      decisionVersion: 1,
     });
     // A2 teardown defaults: no open pool tasks, nothing to clear.
     mockPrisma.editTask.findMany.mockResolvedValue([]);
@@ -381,50 +395,111 @@ describe("removeCreatorFromOrg", () => {
     expect(mockPrisma.campaign.updateMany).not.toHaveBeenCalled();
   });
 
-  // ── Opportunities forced-decline (plan §2.5/§8) ─────────────────────────────
-  it("force-declines the removed member's PENDING/ACCEPTED apps, stamping the remover + decisionVersion++", async () => {
+  // ── Opportunities forced-decline (plan §2.5/§8) — CJ-1 serialization ─────────
+  it("force-declines each removed member's PENDING/ACCEPTED app per-row, stamping remover + decisionVersion++", async () => {
     mockPrisma.communityOpportunityApplication.findMany.mockResolvedValue([
-      { id: "app-1", decisionVersion: 0, opportunity: { title: "Gig A" } },
-      { id: "app-2", decisionVersion: 2, opportunity: { title: "Gig B" } },
+      { id: "app-1", opportunityId: "opp-1", opportunity: { title: "Gig A" } },
+      { id: "app-2", opportunityId: "opp-2", opportunity: { title: "Gig B" } },
     ]);
-    mockPrisma.communityOpportunityApplication.updateMany.mockResolvedValue({ count: 2 });
+    mockPrisma.communityOpportunityApplication.update
+      .mockResolvedValueOnce({ decisionVersion: 1 })
+      .mockResolvedValueOnce({ decisionVersion: 3 });
 
     await removeCreatorFromOrg(ORG, CREATOR, "remover-1");
 
-    // Only this creator's PENDING/ACCEPTED apps IN THIS org are declined.
-    expect(mockPrisma.communityOpportunityApplication.updateMany).toHaveBeenCalledWith({
+    // Only this creator's PENDING/ACCEPTED apps IN THIS org are captured.
+    expect(mockPrisma.communityOpportunityApplication.findMany).toHaveBeenCalledWith({
       where: {
         communityId: ORG,
         applicantId: CREATOR,
         status: { in: ["PENDING", "ACCEPTED"] },
       },
+      select: {
+        id: true,
+        opportunityId: true,
+        opportunity: { select: { title: true } },
+      },
+    });
+    // Each app declined via a PER-ROW update that RETURNS the committed version.
+    expect(mockPrisma.communityOpportunityApplication.update).toHaveBeenCalledTimes(2);
+    expect(mockPrisma.communityOpportunityApplication.update).toHaveBeenCalledWith({
+      where: { id: "app-1" },
       data: {
         status: "DECLINED",
         decidedAt: expect.any(Date),
         decidedByUserId: "remover-1",
         decisionVersion: { increment: 1 },
       },
+      select: { decisionVersion: true },
     });
+  });
+
+  it("CJ-1 fix #2: locks EACH affected opportunity FOR UPDATE (deterministic id order) before declining", async () => {
+    mockPrisma.communityOpportunityApplication.findMany.mockResolvedValue([
+      { id: "app-2", opportunityId: "opp-zeta", opportunity: { title: "Z" } },
+      { id: "app-1", opportunityId: "opp-alpha", opportunity: { title: "A" } },
+    ]);
+
+    await removeCreatorFromOrg(ORG, CREATOR, "remover-1");
+
+    // The opportunity FOR UPDATE locks are raw queries; collect their bound
+    // opportunity ids from the $queryRaw calls that target CommunityOpportunity.
+    const oppLockIds: string[] = [];
+    for (const call of mockPrisma.$queryRaw.mock.calls) {
+      const strings = call[0] as TemplateStringsArray;
+      const sql = strings.join("?");
+      if (sql.includes('FROM "CommunityOpportunity"')) {
+        oppLockIds.push(call[1] as string); // first interpolated param = opportunityId
+      }
+    }
+    // Both distinct opportunities are locked, in sorted (deterministic) id order.
+    expect(oppLockIds).toEqual(["opp-alpha", "opp-zeta"]);
+  });
+
+  it("CJ-1 fix #3: the post-commit notify version is the COMMITTED decisionVersion (not the stale pre-read)", async () => {
+    mockPrisma.communityOpportunityApplication.findMany.mockResolvedValue([
+      { id: "app-1", opportunityId: "opp-1", opportunity: { title: "Gig A" } },
+    ]);
+    // The committed write returns version 5 (e.g. a concurrent bump happened) —
+    // the notify MUST use 5, never a pre-update `read + 1`.
+    mockPrisma.communityOpportunityApplication.update.mockResolvedValue({ decisionVersion: 5 });
+
+    await removeCreatorFromOrg(ORG, CREATOR, "remover-1");
+
+    expect(notifyMock).toHaveBeenCalledTimes(1);
+    expect(notifyMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        appId: "app-1",
+        status: "DECLINED",
+        decisionVersion: 5,
+      }),
+    );
   });
 
   it("defaults decidedByUserId to null when no remover id is threaded", async () => {
     mockPrisma.communityOpportunityApplication.findMany.mockResolvedValue([
-      { id: "app-1", decisionVersion: 0, opportunity: { title: "Gig A" } },
+      { id: "app-1", opportunityId: "opp-1", opportunity: { title: "Gig A" } },
     ]);
-    mockPrisma.communityOpportunityApplication.updateMany.mockResolvedValue({ count: 1 });
+    mockPrisma.communityOpportunityApplication.update.mockResolvedValue({ decisionVersion: 1 });
 
     await removeCreatorFromOrg(ORG, CREATOR);
 
-    expect(mockPrisma.communityOpportunityApplication.updateMany).toHaveBeenCalledWith(
+    expect(mockPrisma.communityOpportunityApplication.update).toHaveBeenCalledWith(
       expect.objectContaining({
         data: expect.objectContaining({ decidedByUserId: null }),
       }),
     );
   });
 
-  it("no PENDING/ACCEPTED apps → no forced-decline updateMany", async () => {
+  it("no PENDING/ACCEPTED apps → no forced-decline update, no opportunity lock, no notify", async () => {
     // findMany defaults to [] in beforeEach.
     await removeCreatorFromOrg(ORG, CREATOR, "remover-1");
-    expect(mockPrisma.communityOpportunityApplication.updateMany).not.toHaveBeenCalled();
+    expect(mockPrisma.communityOpportunityApplication.update).not.toHaveBeenCalled();
+    expect(notifyMock).not.toHaveBeenCalled();
+    // No CommunityOpportunity FOR UPDATE lock was taken (no affected apps).
+    const oppLocks = mockPrisma.$queryRaw.mock.calls.filter((c) =>
+      (c[0] as TemplateStringsArray).join("?").includes('FROM "CommunityOpportunity"'),
+    );
+    expect(oppLocks).toHaveLength(0);
   });
 });

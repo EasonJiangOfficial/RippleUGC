@@ -147,6 +147,28 @@ async function handlePatch(req: Request, ctx: Ctx): Promise<NextResponse> {
           if (opp.deadline !== null && opp.deadline.getTime() < now.getTime()) {
             throw conflict("invalid_transition");
           }
+          // CJ-1: an ACCEPT must NEVER (re)accept a tombstoned applicant or a
+          // member who was force-declined + removed from the roster during a
+          // concurrent removal. Re-bind under the opportunity FOR UPDATE lock
+          // (which removal also takes before it declines — see lib/remove-creator):
+          //  - a SET-NULL tombstone (applicantId === null) can never consume a slot;
+          //  - an applicant with no live BrandMembership in this community → 409.
+          // DECLINE stays available for historical/tombstoned rows (below).
+          if (app.applicantId === null) {
+            throw conflict("applicant_not_member");
+          }
+          const membership = await tx.brandMembership.findUnique({
+            where: {
+              brandId_creatorId: {
+                brandId: leader.communityId,
+                creatorId: app.applicantId,
+              },
+            },
+            select: { creatorId: true },
+          });
+          if (!membership) {
+            throw conflict("applicant_not_member");
+          }
           // C2: count accepted INSIDE the opportunity FOR UPDATE tx.
           const acceptedCount = await countAcceptedApplications(tx, id);
           if (opp.slots !== null && acceptedCount >= opp.slots) {

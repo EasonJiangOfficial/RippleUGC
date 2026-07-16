@@ -49,6 +49,9 @@ const h = vi.hoisted(() => {
       | null,
     acceptedCount: 0,
     title: "Beauty UGC",
+    // Whether the bound applicant still has a live BrandMembership in this
+    // community (CJ-1 accept guard). Removed/foreign applicant → false.
+    applicantIsMember: true,
   };
 
   const prisma: Record<string, unknown> = {
@@ -71,6 +74,14 @@ const h = vi.hoisted(() => {
     communityOpportunity: {
       findUnique: vi.fn(async () => ({ title: state.title })),
       update: vi.fn(async () => ({})),
+    },
+    // CJ-1 accept guard: the applicant's live-membership re-check, keyed on the
+    // (community, applicant) composite. Returns null for a removed/foreign member.
+    brandMembership: {
+      findUnique: vi.fn(async ({ where }: { where: { brandId_creatorId?: { brandId: string; creatorId: string } } }) => {
+        const creatorId = where?.brandId_creatorId?.creatorId;
+        return state.applicantIsMember && creatorId ? { creatorId } : null;
+      }),
     },
     communityOpportunityApplication: {
       // ARGUMENT-SENSITIVE bind: id AND opportunityId AND communityId must match.
@@ -137,6 +148,7 @@ describe("PATCH decision route", () => {
     };
     h.state.app = { id: "app-1", opportunityId: "opp-1", communityId: "comm-A", status: "PENDING", applicantId: "member-9" };
     h.state.acceptedCount = 0;
+    h.state.applicantIsMember = true;
     h.requireCommunityLeader.mockResolvedValue({
       userId: "leader-1", communityId: "comm-A", communityName: "A",
       teamRole: "OWNER", opportunitiesEnabled: true, error: null,
@@ -259,5 +271,58 @@ describe("PATCH decision route", () => {
     const keys = rateKeys();
     // Order: throttles first, then the reversal (ownership-gated) check.
     expect(keys.indexOf("opp-decision:leader-1")).toBeLessThan(keys.indexOf("app-reversal:comm-A:app-1"));
+  });
+
+  // ── T5: accept guard — never (re)accept a removed/tombstoned applicant (CJ-1) ─
+  it("T5: ACCEPT a force-declined REMOVED member (no live membership) → 409 applicant_not_member, slot NOT consumed", async () => {
+    // The member was force-declined + removed during a concurrent removal: the
+    // app is DECLINED and their BrandMembership is gone.
+    h.state.app = { id: "app-1", opportunityId: "opp-1", communityId: "comm-A", status: "DECLINED", applicantId: "member-9" };
+    h.state.applicantIsMember = false;
+
+    const res = await PATCH(req({ status: "ACCEPTED" }), ctx);
+    const body = await res.json();
+    expect(res.status).toBe(409);
+    expect(body.error).toBe("applicant_not_member");
+
+    // The membership re-check ran, keyed on (community, applicant).
+    const mm = (h.prisma.brandMembership as { findUnique: ReturnType<typeof vi.fn> }).findUnique;
+    expect(mm).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { brandId_creatorId: { brandId: "comm-A", creatorId: "member-9" } },
+      }),
+    );
+    // No slot consumed, no write.
+    expect((h.prisma.communityOpportunityApplication as { update: ReturnType<typeof vi.fn> }).update).not.toHaveBeenCalled();
+    expect((h.prisma.communityOpportunityApplication as { count: ReturnType<typeof vi.fn> }).count).not.toHaveBeenCalled();
+  });
+
+  it("T5: ACCEPT a TOMBSTONED (null applicantId) row → 409 applicant_not_member, no membership query, no slot consumed", async () => {
+    h.state.app = { id: "app-1", opportunityId: "opp-1", communityId: "comm-A", status: "DECLINED", applicantId: null };
+
+    const res = await PATCH(req({ status: "ACCEPTED" }), ctx);
+    const body = await res.json();
+    expect(res.status).toBe(409);
+    expect(body.error).toBe("applicant_not_member");
+    // Tombstone short-circuits BEFORE the membership query.
+    expect((h.prisma.brandMembership as { findUnique: ReturnType<typeof vi.fn> }).findUnique).not.toHaveBeenCalled();
+    expect((h.prisma.communityOpportunityApplication as { update: ReturnType<typeof vi.fn> }).update).not.toHaveBeenCalled();
+  });
+
+  it("T5: a legitimate member is still ACCEPTED (membership present) and DOES consume a slot", async () => {
+    h.state.acceptedCount = 0; // room
+    const res = await PATCH(req({ status: "ACCEPTED" }), ctx);
+    expect(res.status).toBe(200);
+    expect((h.prisma.brandMembership as { findUnique: ReturnType<typeof vi.fn> }).findUnique).toHaveBeenCalled();
+    expect((h.prisma.communityOpportunityApplication as { update: ReturnType<typeof vi.fn> }).update).toHaveBeenCalled();
+  });
+
+  it("T5: DECLINE of a REMOVED member's app STILL succeeds (guard is accept-only)", async () => {
+    // A tombstoned/removed applicant must remain DECLINE-able for history.
+    h.state.app = { id: "app-1", opportunityId: "opp-1", communityId: "comm-A", status: "PENDING", applicantId: null };
+    const res = await PATCH(req({ status: "DECLINED" }), ctx);
+    expect(res.status).toBe(200);
+    expect((h.prisma.brandMembership as { findUnique: ReturnType<typeof vi.fn> }).findUnique).not.toHaveBeenCalled();
+    expect((h.prisma.communityOpportunityApplication as { update: ReturnType<typeof vi.fn> }).update).toHaveBeenCalled();
   });
 });

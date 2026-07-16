@@ -66,6 +66,11 @@ import type { Prisma } from "@prisma/client";
 import { cleanupCreatorPoolTasks } from "@/lib/editor/pool-org-cleanup";
 import { transferOrCancelVaWarmup } from "@/lib/va/warmup-transfer";
 import { notifyApplicationDecision } from "@/lib/community/opportunities/notifications";
+import {
+  lockCommunityRow,
+  lockOpportunityRow,
+  withOpportunityTxRetry,
+} from "@/lib/community/opportunities/lock-order";
 
 type Tx = Prisma.TransactionClient;
 
@@ -113,7 +118,16 @@ export async function removeCreatorFromOrg(
     newDecisionVersion: number;
   }> = [];
 
-  const result = await prisma.$transaction(async (tx) => {
+  const result = await withOpportunityTxRetry(() =>
+    prisma.$transaction(async (tx) => {
+    // Lock-order step 1 (CJ-1): take the org `User` row FOR SHARE first so this
+    // removal follows THE ONE LOCK ORDER (community → membership → opportunity)
+    // and is deadlock-free by construction against the leader accept/decision
+    // paths. Result unused — this is a lock acquisition, not a gate (the
+    // deleteMany below is the authoritative membership claim). Harmless on the
+    // brand-org path (no opportunities), which shares this helper.
+    await lockCommunityRow(tx, orgId);
+
     // Membership is the trust boundary AND the atomic claim: only a CURRENT
     // member of THIS org can be removed. `deleteMany` keyed on (orgId,
     // creatorId) is concurrency-safe — a second/concurrent remove sees
@@ -219,13 +233,16 @@ export async function removeCreatorFromOrg(
       creatorCampaignIds,
     );
 
-    // 6. Opportunities forced-decline (plan §2.5/§8). The membership row lock is
-    //    ALREADY held (the deleteMany above), so this serializes against a
-    //    concurrent member Apply/decision on the SAME lock order — no write
-    //    commits after removal linearizes. The removed creator's PENDING/ACCEPTED
-    //    applications in THIS community are force-DECLINED (decidedAt + remover +
-    //    decisionVersion++); their posted referrals remain (leader owns
-    //    moderation). Captured before the updateMany for the post-commit notify.
+    // 6. Opportunities forced-decline (plan §2.5/§8), SERIALIZED against a
+    //    concurrent leader accept/decision (CJ-1). The membership row lock is
+    //    ALREADY held (the deleteMany above), but the ACCEPT path is a LEADER
+    //    path that never locks the membership — it locks the OPPORTUNITY. So we
+    //    lock every affected opportunity FOR UPDATE (lock-order step 3,
+    //    deterministic id order) BEFORE declining: a concurrent accept on the
+    //    same opportunity blocks on the opportunity lock, and when it resumes it
+    //    re-binds and finds this member's BrandMembership gone → 409
+    //    applicant_not_member (accept-side guard), instead of re-accepting a
+    //    removed member or letting a SET-NULL tombstone consume a slot.
     const affectedApps = await tx.communityOpportunityApplication.findMany({
       where: {
         communityId: orgId,
@@ -234,41 +251,52 @@ export async function removeCreatorFromOrg(
       },
       select: {
         id: true,
-        decisionVersion: true,
+        opportunityId: true,
         opportunity: { select: { title: true } },
       },
     });
     if (affectedApps.length > 0) {
-      await tx.communityOpportunityApplication.updateMany({
-        where: {
-          communityId: orgId,
-          applicantId: creatorId,
-          status: { in: ["PENDING", "ACCEPTED"] },
-        },
-        data: {
-          status: "DECLINED",
-          decidedAt: new Date(),
-          decidedByUserId: removedByUserId ?? null,
-          decisionVersion: { increment: 1 },
-        },
-      });
+      // Lock the DISTINCT affected opportunities FOR UPDATE, in deterministic id
+      // order so the lock graph stays deadlock-free.
+      const affectedOpportunityIds = Array.from(
+        new Set(affectedApps.map((a) => a.opportunityId)),
+      ).sort();
+      for (const opportunityId of affectedOpportunityIds) {
+        await lockOpportunityRow(tx, opportunityId, orgId);
+      }
+      // Per-row update so the notify dedupe key is derived from the COMMITTED
+      // decisionVersion the write actually produces — NOT a stale pre-update read
+      // (the old `a.decisionVersion + 1` diverged from the committed value on any
+      // concurrent bump, mis-keying the decline so the removed creator was never
+      // told). Runs under the opportunity locks acquired above.
       for (const a of affectedApps) {
+        const declined = await tx.communityOpportunityApplication.update({
+          where: { id: a.id },
+          data: {
+            status: "DECLINED",
+            decidedAt: new Date(),
+            decidedByUserId: removedByUserId ?? null,
+            decisionVersion: { increment: 1 },
+          },
+          select: { decisionVersion: true },
+        });
         forcedDeclines.push({
           appId: a.id,
           opportunityTitle: a.opportunity?.title ?? "",
-          newDecisionVersion: a.decisionVersion + 1,
+          newDecisionVersion: declined.decisionVersion,
         });
       }
     }
 
-    return {
-      removed: true,
-      detachedAccounts: detach.count,
-      unlinkedCampaigns: unlink.count,
-      removedPayoutInfo: payout.count,
-      removedInspirationSources,
-    };
-  });
+      return {
+        removed: true,
+        detachedAccounts: detach.count,
+        unlinkedCampaigns: unlink.count,
+        removedPayoutInfo: payout.count,
+        removedInspirationSources,
+      };
+    }),
+  );
 
   // Post-commit: best-effort forced-decline notifications (applicant is the
   // removed creator, always non-null; each notify catches its own errors).
