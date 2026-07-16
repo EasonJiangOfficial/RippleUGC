@@ -10,9 +10,9 @@ import {
   HelpCircle,
   ChevronDown,
   ChevronUp,
-  Loader2,
   ExternalLink,
 } from "lucide-react";
+import { RippleLoader } from "@/components/shadcn/ripple-loader";
 
 interface FeedbackItem {
   id: string;
@@ -179,7 +179,7 @@ export default function AdminFeedbackTab() {
       {/* Feedback list */}
       {loading ? (
         <div className="flex items-center justify-center p-12">
-          <Loader2 className="h-6 w-6 animate-spin text-themed-muted" />
+          <RippleLoader variant="inline" />
         </div>
       ) : feedbacks.length === 0 ? (
         <div className="surface-card p-12 text-center">

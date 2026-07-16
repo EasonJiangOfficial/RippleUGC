@@ -1,6 +1,7 @@
 "use client";
 
 import { motion } from "framer-motion";
+import { Card } from "@/components/shadcn/card";
 import { Badge } from "@/components/ui/Badge";
 import { COMMUNITY_ORG_TYPE } from "@/lib/community/constants";
 import { Users, Building2, Users2, Trash2, Loader2, LogIn, RotateCcw } from "lucide-react";
@@ -162,23 +163,23 @@ export default function AdminManageTab({
         return (
           <>
             {brandsOnly.length > 0 && (
-              <div className="rounded-xl border border-themed bg-[var(--surface)] p-6">
+              <Card className="p-5">
                 <h2 className="text-lg font-semibold text-themed mb-4 flex items-center gap-2">
                   <Building2 className="w-5 h-5 text-themed-dim" />
                   Brands ({brandsOnly.length})
                 </h2>
                 <div className="space-y-3">{brandsOnly.map(renderRow)}</div>
-              </div>
+              </Card>
             )}
 
             {communities.length > 0 && (
-              <div className="rounded-xl border border-themed bg-[var(--surface)] p-6">
+              <Card className="p-5">
                 <h2 className="text-lg font-semibold text-themed mb-4 flex items-center gap-2">
                   <Users2 className="w-5 h-5 text-themed-dim" />
                   Communities ({communities.length})
                 </h2>
                 <div className="space-y-3">{communities.map(renderRow)}</div>
-              </div>
+              </Card>
             )}
           </>
         );
@@ -186,7 +187,7 @@ export default function AdminManageTab({
 
       {/* ── Creator List ──────────────────────────────────────── */}
       {stats && stats.posts.topUsers.length > 0 && (
-        <div className="rounded-xl border border-themed bg-[var(--surface)] p-6">
+        <Card className="p-5">
           <h2 className="text-lg font-semibold text-themed mb-4 flex items-center gap-2">
             <Users className="w-5 h-5 text-themed-dim" />
             Creators ({stats.posts.allUsers.length})
@@ -334,7 +335,7 @@ export default function AdminManageTab({
               </div>
             ))}
           </div>
-        </div>
+        </Card>
       )}
     </motion.div>
   );
