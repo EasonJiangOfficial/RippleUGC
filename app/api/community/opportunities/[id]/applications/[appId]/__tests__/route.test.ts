@@ -15,9 +15,15 @@
  *  - DECLINED→ACCEPTED against a CLOSED parent → 409.
  *  - T6: a leader in A supplying B's appId 404s BEFORE any reversal token is
  *    spent, and the reversal key is community-namespaced.
+ *  - J2-1: an ACCEPT locks the applicant BrandMembership FOR UPDATE (in THE ONE
+ *    LOCK ORDER, before the opportunity lock) → serializes vs removal/deletion;
+ *    an absent membership lock → 409 applicant_not_member for EVERY app status.
+ *  - J2-2 #3: same-state ACCEPTED→ACCEPTED still runs the membership guard (a
+ *    no-op re-accept of a removed/tombstoned member 409s, never keeps the slot).
  *
  * Mutation-smoke anchors: dropping the slots re-check (over-cap test RED);
- * narrowing the findFirst scope to {id} (binding/T6 tests RED).
+ * narrowing the findFirst scope to {id} (binding/T6 tests RED); dropping the
+ * applicant membership lock / its null-check (J2-1 + same-state guard tests RED).
  */
 import { describe, it, expect, beforeEach, vi } from "vitest";
 
@@ -50,19 +56,38 @@ const h = vi.hoisted(() => {
     acceptedCount: 0,
     title: "Beauty UGC",
     // Whether the bound applicant still has a live BrandMembership in this
-    // community (CJ-1 accept guard). Removed/foreign applicant → false.
+    // community (CJ-1 / CJV-1 accept guard). Removed/foreign applicant → false.
     applicantIsMember: true,
+    // Ordered log of the LOCK tables the tx acquires (via $queryRaw). Lets a
+    // test assert the applicant BrandMembership FOR UPDATE is taken BEFORE the
+    // opportunity FOR UPDATE (J2-1 / THE ONE LOCK ORDER).
+    lockLog: [] as Array<{ table: string; mode: string; creatorId?: unknown }>,
   };
 
   const prisma: Record<string, unknown> = {
-    // ARGUMENT-SENSITIVE raw locks: key on the interpolated params.
+    // ARGUMENT-SENSITIVE raw locks: key on the interpolated params + record the
+    // acquisition order/mode so lock-order tests can assert the sequence.
     $queryRaw: vi.fn(async (strings: TemplateStringsArray, ...values: unknown[]) => {
       const sql = strings.join("?");
+      const mode = sql.includes("FOR UPDATE")
+        ? "FOR UPDATE"
+        : sql.includes("FOR SHARE")
+          ? "FOR SHARE"
+          : "none";
       if (sql.includes('FROM "User"')) {
+        state.lockLog.push({ table: "User", mode });
         // values[0] = communityId
         return values[0] === state.communityId && state.community ? [state.community] : [];
       }
+      if (sql.includes('FROM "BrandMembership"')) {
+        // values[0] = communityId (brandId), values[1] = creatorId (applicantId).
+        // The applicant's membership FOR UPDATE lock (J2-1). Present iff the
+        // applicant is still a live member AND the bound creatorId matches.
+        state.lockLog.push({ table: "BrandMembership", mode, creatorId: values[1] });
+        return state.applicantIsMember && values[1] ? [{ creatorId: values[1] }] : [];
+      }
       if (sql.includes('FROM "CommunityOpportunity"')) {
+        state.lockLog.push({ table: "CommunityOpportunity", mode });
         // values[0] = opportunityId, values[1] = communityId
         if (!state.opportunity) return [];
         return values[0] === state.opportunity.id && values[1] === state.communityId
@@ -149,6 +174,7 @@ describe("PATCH decision route", () => {
     h.state.app = { id: "app-1", opportunityId: "opp-1", communityId: "comm-A", status: "PENDING", applicantId: "member-9" };
     h.state.acceptedCount = 0;
     h.state.applicantIsMember = true;
+    h.state.lockLog = [];
     h.requireCommunityLeader.mockResolvedValue({
       userId: "leader-1", communityId: "comm-A", communityName: "A",
       teamRole: "OWNER", opportunitiesEnabled: true, error: null,
@@ -273,56 +299,120 @@ describe("PATCH decision route", () => {
     expect(keys.indexOf("opp-decision:leader-1")).toBeLessThan(keys.indexOf("app-reversal:comm-A:app-1"));
   });
 
-  // ── T5: accept guard — never (re)accept a removed/tombstoned applicant (CJ-1) ─
-  it("T5: ACCEPT a force-declined REMOVED member (no live membership) → 409 applicant_not_member, slot NOT consumed", async () => {
-    // The member was force-declined + removed during a concurrent removal: the
-    // app is DECLINED and their BrandMembership is gone.
+  // ── J2-1 (CJV-1 / codex #1): the ACCEPT locks the applicant's BrandMembership
+  //    FOR UPDATE, in THE ONE LOCK ORDER, so a concurrent roster removal /
+  //    account deletion serializes — closing the DECLINED→ACCEPTED re-accept race.
+  it("J2-1: ACCEPT acquires the applicant BrandMembership FOR UPDATE lock BEFORE the opportunity FOR UPDATE lock", async () => {
+    h.state.acceptedCount = 0; // room
+    const res = await PATCH(req({ status: "ACCEPTED" }), ctx);
+    expect(res.status).toBe(200);
+
+    // The lock sequence is community User (FOR SHARE) → applicant membership
+    // (FOR UPDATE) → opportunity (FOR UPDATE) — never opportunity before member.
+    const seq = h.state.lockLog.map((l) => [l.table, l.mode]);
+    expect(seq).toEqual([
+      ["User", "FOR SHARE"],
+      ["BrandMembership", "FOR UPDATE"],
+      ["CommunityOpportunity", "FOR UPDATE"],
+    ]);
+    // The membership lock is keyed on the APPLICANT id (from the pre-read).
+    const memberLock = h.state.lockLog.find((l) => l.table === "BrandMembership");
+    expect(memberLock?.creatorId).toBe("member-9");
+  });
+
+  it("J2-1: a DECLINED app whose applicant is being removed → ACCEPT sees the membership lock EMPTY → 409, no slot consumed", async () => {
+    // DECLINED→ACCEPTED is an allowed transition; the race is that removal never
+    // opportunity-locks a DECLINED app. The membership FOR UPDATE now blocks on
+    // removal's uncommitted delete → when it commits, the lock returns nothing.
     h.state.app = { id: "app-1", opportunityId: "opp-1", communityId: "comm-A", status: "DECLINED", applicantId: "member-9" };
-    h.state.applicantIsMember = false;
+    h.state.applicantIsMember = false; // removal committed → membership gone
 
     const res = await PATCH(req({ status: "ACCEPTED" }), ctx);
     const body = await res.json();
     expect(res.status).toBe(409);
     expect(body.error).toBe("applicant_not_member");
 
-    // The membership re-check ran, keyed on (community, applicant).
-    const mm = (h.prisma.brandMembership as { findUnique: ReturnType<typeof vi.fn> }).findUnique;
-    expect(mm).toHaveBeenCalledWith(
-      expect.objectContaining({
-        where: { brandId_creatorId: { brandId: "comm-A", creatorId: "member-9" } },
-      }),
-    );
-    // No slot consumed, no write.
+    // The applicant membership FOR UPDATE lock WAS attempted (keyed on applicant).
+    const memberLock = h.state.lockLog.find((l) => l.table === "BrandMembership");
+    expect(memberLock).toMatchObject({ mode: "FOR UPDATE", creatorId: "member-9" });
+    // The short-circuit means the opportunity is NEVER locked, and nothing writes.
+    expect(h.state.lockLog.some((l) => l.table === "CommunityOpportunity")).toBe(false);
     expect((h.prisma.communityOpportunityApplication as { update: ReturnType<typeof vi.fn> }).update).not.toHaveBeenCalled();
     expect((h.prisma.communityOpportunityApplication as { count: ReturnType<typeof vi.fn> }).count).not.toHaveBeenCalled();
   });
 
-  it("T5: ACCEPT a TOMBSTONED (null applicantId) row → 409 applicant_not_member, no membership query, no slot consumed", async () => {
+  it("T5: ACCEPT a TOMBSTONED (null applicantId) row → 409 applicant_not_member, NO membership lock, no slot consumed", async () => {
     h.state.app = { id: "app-1", opportunityId: "opp-1", communityId: "comm-A", status: "DECLINED", applicantId: null };
 
     const res = await PATCH(req({ status: "ACCEPTED" }), ctx);
     const body = await res.json();
     expect(res.status).toBe(409);
     expect(body.error).toBe("applicant_not_member");
-    // Tombstone short-circuits BEFORE the membership query.
-    expect((h.prisma.brandMembership as { findUnique: ReturnType<typeof vi.fn> }).findUnique).not.toHaveBeenCalled();
+    // A null applicantId never locks a membership (nothing to key on).
+    expect(h.state.lockLog.some((l) => l.table === "BrandMembership")).toBe(false);
     expect((h.prisma.communityOpportunityApplication as { update: ReturnType<typeof vi.fn> }).update).not.toHaveBeenCalled();
   });
 
-  it("T5: a legitimate member is still ACCEPTED (membership present) and DOES consume a slot", async () => {
+  it("T5: a legitimate member is still ACCEPTED (membership lock present) and DOES consume a slot", async () => {
     h.state.acceptedCount = 0; // room
     const res = await PATCH(req({ status: "ACCEPTED" }), ctx);
     expect(res.status).toBe(200);
-    expect((h.prisma.brandMembership as { findUnique: ReturnType<typeof vi.fn> }).findUnique).toHaveBeenCalled();
+    expect(h.state.lockLog.some((l) => l.table === "BrandMembership" && l.mode === "FOR UPDATE")).toBe(true);
     expect((h.prisma.communityOpportunityApplication as { update: ReturnType<typeof vi.fn> }).update).toHaveBeenCalled();
   });
 
-  it("T5: DECLINE of a REMOVED member's app STILL succeeds (guard is accept-only)", async () => {
-    // A tombstoned/removed applicant must remain DECLINE-able for history.
+  it("T5: DECLINE of a REMOVED member's app STILL succeeds and takes NO membership lock (guard is accept-only)", async () => {
+    // A tombstoned/removed applicant must remain DECLINE-able for history — and a
+    // DECLINE never locks the membership (it must not block on removal).
     h.state.app = { id: "app-1", opportunityId: "opp-1", communityId: "comm-A", status: "PENDING", applicantId: null };
     const res = await PATCH(req({ status: "DECLINED" }), ctx);
     expect(res.status).toBe(200);
-    expect((h.prisma.brandMembership as { findUnique: ReturnType<typeof vi.fn> }).findUnique).not.toHaveBeenCalled();
+    expect(h.state.lockLog.some((l) => l.table === "BrandMembership")).toBe(false);
     expect((h.prisma.communityOpportunityApplication as { update: ReturnType<typeof vi.fn> }).update).toHaveBeenCalled();
+  });
+
+  it("T5: DECLINE of a live member's app takes NO membership lock either (decline never needs it)", async () => {
+    h.state.app = { id: "app-1", opportunityId: "opp-1", communityId: "comm-A", status: "ACCEPTED", applicantId: "member-9" };
+    const res = await PATCH(req({ status: "DECLINED" }), ctx);
+    expect(res.status).toBe(200);
+    expect(h.state.lockLog.some((l) => l.table === "BrandMembership")).toBe(false);
+  });
+
+  // ── J2-2 #3: same-state ACCEPTED→ACCEPTED must NOT bypass the membership guard —
+  //    a no-op re-accept of a now-removed member must not silently keep the slot.
+  it("J2-2 #3: same-state ACCEPTED→ACCEPTED of a REMOVED member → 409 applicant_not_member (slot NOT silently kept)", async () => {
+    h.state.app = { id: "app-1", opportunityId: "opp-1", communityId: "comm-A", status: "ACCEPTED", applicantId: "member-9" };
+    h.state.applicantIsMember = false; // removed → membership lock empty
+
+    const res = await PATCH(req({ status: "ACCEPTED" }), ctx);
+    const body = await res.json();
+    expect(res.status).toBe(409);
+    expect(body.error).toBe("applicant_not_member");
+    // No decisionVersion bump, no notify — the no-op path did NOT short-circuit
+    // ahead of the membership guard.
+    expect((h.prisma.communityOpportunityApplication as { update: ReturnType<typeof vi.fn> }).update).not.toHaveBeenCalled();
+    expect(h.createInAppNotification).not.toHaveBeenCalled();
+  });
+
+  it("J2-2 #3: same-state ACCEPTED→ACCEPTED of a TOMBSTONED (null applicant) row → 409 (slot NOT silently kept)", async () => {
+    h.state.app = { id: "app-1", opportunityId: "opp-1", communityId: "comm-A", status: "ACCEPTED", applicantId: null };
+
+    const res = await PATCH(req({ status: "ACCEPTED" }), ctx);
+    const body = await res.json();
+    expect(res.status).toBe(409);
+    expect(body.error).toBe("applicant_not_member");
+    expect((h.prisma.communityOpportunityApplication as { update: ReturnType<typeof vi.fn> }).update).not.toHaveBeenCalled();
+  });
+
+  it("J2-2 #3: same-state ACCEPTED→ACCEPTED of a LIVE member is still a 200 no-op (membership verified, no bump/notify)", async () => {
+    h.state.app = { id: "app-1", opportunityId: "opp-1", communityId: "comm-A", status: "ACCEPTED", applicantId: "member-9" };
+    h.state.applicantIsMember = true;
+
+    const res = await PATCH(req({ status: "ACCEPTED" }), ctx);
+    expect(res.status).toBe(200);
+    // Membership WAS locked (guard ran) but no write / no notify (true no-op).
+    expect(h.state.lockLog.some((l) => l.table === "BrandMembership" && l.mode === "FOR UPDATE")).toBe(true);
+    expect((h.prisma.communityOpportunityApplication as { update: ReturnType<typeof vi.fn> }).update).not.toHaveBeenCalled();
+    expect(h.createInAppNotification).not.toHaveBeenCalled();
   });
 });

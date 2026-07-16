@@ -86,11 +86,17 @@ async function handlePatch(req: Request, ctx: Ctx): Promise<NextResponse> {
   // lock inside the tx below — this pre-tx read only gates the token spend.
   const owned = await prisma.communityOpportunityApplication.findFirst({
     where: { id: appId, opportunityId: id, communityId: leader.communityId },
-    select: { id: true },
+    // applicantId is pre-read ONLY to identify WHICH BrandMembership to lock FOR
+    // UPDATE inside the tx (CJV-1 / codex #1). applicantId is monotone (a live id
+    // can only ever be SET-NULL on account deletion, never re-pointed), so this
+    // pre-tx value is safe to key the lock on: the authoritative bind + decision
+    // still run under the locks below.
+    select: { id: true, applicantId: true },
   });
   if (!owned) {
     return NextResponse.json({ error: "not_found" }, { status: 404 });
   }
+  const preApplicantId = owned.applicantId;
 
   const reversal = await enforceRateLimits([
     reversalCheck(leader.communityId, appId),
@@ -105,13 +111,38 @@ async function handlePatch(req: Request, ctx: Ctx): Promise<NextResponse> {
   try {
     const outcome = await withOpportunityTxRetry<DecisionOutcome>(() =>
       prisma.$transaction(async (tx) => {
+        // CJV-1 / codex #1: acquire locks in THE ONE ORDER — community User FOR
+        // SHARE → applicant BrandMembership FOR UPDATE → opportunity FOR UPDATE.
+        // For an ACCEPT we lock the applicant's membership FOR UPDATE so a
+        // concurrent roster removal / account deletion (which takes the
+        // membership write BEFORE the opportunity) SERIALIZES against us: the
+        // FOR UPDATE blocks on removal's uncommitted delete, and when it commits
+        // the membership is GONE → 409 applicant_not_member. This closes the race
+        // for EVERY app status (DECLINED→ACCEPTED included), which the prior
+        // opportunity-only lock missed because removal never locks a DECLINED
+        // app's opportunity. A DECLINE needs NO membership lock (it must stay
+        // available for tombstoned/removed rows), so it locks community →
+        // opportunity only. Never lock membership↔opportunity out of order.
+        const lockMemberId =
+          target === "ACCEPTED" && preApplicantId !== null
+            ? preApplicantId
+            : undefined;
         const locks = await acquireOpportunityWriteLocks(tx, {
           communityId: leader.communityId,
+          memberId: lockMemberId,
           opportunityId: id,
         });
         const c = locks.community;
         if (!c || c.role !== "BRAND" || c.orgType !== "COMMUNITY" || !c.opportunitiesEnabled) {
           throw notFound("opportunities_disabled");
+        }
+        // The applicant's membership was locked FOR UPDATE (ACCEPT only). A null
+        // result means a concurrent removal/deletion committed → they are no
+        // longer a member → the accept can never (re)consume a slot. Checked
+        // BEFORE the opportunity because acquireOpportunityWriteLocks short-
+        // circuits (opportunity=undefined) on a null membership.
+        if (lockMemberId !== undefined && locks.membership == null) {
+          throw conflict("applicant_not_member");
         }
         const opp = locks.opportunity;
         if (!opp) throw notFound("not_found");
@@ -138,36 +169,34 @@ async function handlePatch(req: Request, ctx: Ctx): Promise<NextResponse> {
           opportunityStatus: opp.status,
         };
 
-        // Same-state PATCH → 200 no-op (no decisionVersion bump, no notify, §8).
-        if (app.status === target) return base;
+        // Same-state DECLINED→DECLINED → idempotent 200 no-op (no bump, no notify,
+        // §8). ACCEPTED→ACCEPTED is NOT short-circuited here — it must still pass
+        // the membership guard below (J2-2 #3), so a no-op re-accept of a
+        // now-removed / tombstoned member cannot silently keep its slot.
+        if (app.status === "DECLINED" && target === "DECLINED") return base;
 
         if (target === "ACCEPTED") {
+          // CJ-1 / J2-2 #3: an ACCEPT must NEVER (re)accept a tombstoned applicant
+          // or a member removed during a concurrent removal — and this guard runs
+          // for a same-state ACCEPTED→ACCEPTED too, so a no-op re-accept of a
+          // removed member 409s instead of silently retaining the slot.
+          //  - a SET-NULL tombstone (applicantId === null) can never consume a slot;
+          //  - a removed applicant's membership lock came back null above → 409.
+          // The membership was already locked FOR UPDATE (lockMemberId) and its
+          // absence 409'd before the opportunity read; here we only guard the
+          // tombstone (lockMemberId undefined → no membership was locked).
+          if (app.applicantId === null) {
+            throw conflict("applicant_not_member");
+          }
+
+          // Membership-verified same-state ACCEPTED→ACCEPTED → 200 no-op (no
+          // decisionVersion bump, no notify). Reached ONLY for a still-live member.
+          if (app.status === "ACCEPTED") return base;
+
           // PENDING→ACCEPTED and DECLINED→ACCEPTED both require a live parent.
           if (opp.status !== "OPEN") throw conflict("invalid_transition");
           if (opp.deadline !== null && opp.deadline.getTime() < now.getTime()) {
             throw conflict("invalid_transition");
-          }
-          // CJ-1: an ACCEPT must NEVER (re)accept a tombstoned applicant or a
-          // member who was force-declined + removed from the roster during a
-          // concurrent removal. Re-bind under the opportunity FOR UPDATE lock
-          // (which removal also takes before it declines — see lib/remove-creator):
-          //  - a SET-NULL tombstone (applicantId === null) can never consume a slot;
-          //  - an applicant with no live BrandMembership in this community → 409.
-          // DECLINE stays available for historical/tombstoned rows (below).
-          if (app.applicantId === null) {
-            throw conflict("applicant_not_member");
-          }
-          const membership = await tx.brandMembership.findUnique({
-            where: {
-              brandId_creatorId: {
-                brandId: leader.communityId,
-                creatorId: app.applicantId,
-              },
-            },
-            select: { creatorId: true },
-          });
-          if (!membership) {
-            throw conflict("applicant_not_member");
           }
           // C2: count accepted INSIDE the opportunity FOR UPDATE tx.
           const acceptedCount = await countAcceptedApplications(tx, id);
