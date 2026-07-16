@@ -21,6 +21,18 @@ vi.mock("@/lib/session", () => ({
   requireSession: (...args: unknown[]) => mockRequireSession(...args),
 }));
 
+// ── Mock impersonation-aware acting-user resolver ──────────────────────────
+// The route calls resolveActingUserId(sessionUserId). By default we echo the
+// session user with impersonating:false — the exact non-impersonation
+// passthrough the real resolver produces when there is no cookie — so every
+// pre-existing owner/brand/member test is behaviourally unchanged. The
+// impersonation-scope tests override this to return a DIFFERENT actingUserId
+// with impersonating:true (a leader "viewing as" a member).
+const mockResolveActingUserId = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/community/acting-user", () => ({
+  resolveActingUserId: (...args: unknown[]) => mockResolveActingUserId(...args),
+}));
+
 // ── Mock Prisma ────────────────────────────────────────────────────────────
 const mockPrisma = vi.hoisted(() => ({
   campaign: {
@@ -30,6 +42,9 @@ const mockPrisma = vi.hoisted(() => ({
   brandMembership: {
     findUnique: vi.fn(),
     findMany: vi.fn(),
+  },
+  brandTeamMember: {
+    findFirst: vi.fn(),
   },
   scheduledPost: {
     findMany: vi.fn(),
@@ -98,6 +113,14 @@ function stubBrandAccess() {
 beforeEach(() => {
   vi.clearAllMocks();
   mockResolveDisplayImage.mockImplementation(async (v) => v);
+  // Default acting-user: no impersonation, act as the session user (echo the
+  // sessionUserId the route passes in). Impersonation tests override this.
+  mockResolveActingUserId.mockImplementation(async (sessionUserId: string) => ({
+    actingUserId: sessionUserId,
+    impersonating: false,
+    error: null,
+  }));
+  mockPrisma.brandTeamMember.findFirst.mockResolvedValue(null);
   mockPrisma.brandMembership.findUnique.mockResolvedValue(null);
   mockPrisma.brandMembership.findMany.mockResolvedValue([]);
   mockPrisma.campaign.findMany.mockResolvedValue([
@@ -652,5 +675,143 @@ describe("program-leaderboard · stress", () => {
       expect(body[i].views).toBeLessThanOrEqual(body[i - 1].views);
     }
     expect(elapsed).toBeLessThan(500);
+  });
+});
+
+// ───────────────────────────────────────────────────────────────────────────
+// Impersonation scope — cross-tenant MONEY leak (the hotfix)
+//
+// Threat model: leader L runs org A. Member M belongs to brand B (and happens
+// to also be in A). L uses read-only "View as M". Because the acting id is M,
+// M's BrandMembership makes the isMember check pass for brand B — so WITHOUT the
+// session-scope guard, L reads brand B's full roster + per-creator totalPaid
+// (money). The guard must validate the SESSION user (L), not the acting id (M).
+// ───────────────────────────────────────────────────────────────────────────
+describe("program-leaderboard · impersonation scope", () => {
+  const brandBCampaign = { brandId: "brand-B", userId: "owner-B" };
+
+  function stubImpersonatingLeader(actingMemberId: string) {
+    mockRequireSession.mockResolvedValue({
+      session: { user: { id: "leader-L" } },
+      userId: "leader-L",
+      error: null,
+    });
+    mockResolveActingUserId.mockResolvedValue({
+      actingUserId: actingMemberId,
+      impersonating: true,
+      error: null,
+    });
+    // The acting member M IS a member of the target brand (roster membership),
+    // so the pre-existing isMember check passes on the ACTING id — only the new
+    // session-scope guard can stop the cross-tenant read.
+    mockPrisma.brandMembership.findUnique.mockResolvedValue({ id: "bm-M" });
+  }
+
+  it("blocks a leader viewing-as a member from another brand's roster (?view=creators): 403 + zero roster/payment reads", async () => {
+    stubImpersonatingLeader("member-M");
+    mockPrisma.campaign.findUnique.mockResolvedValue(brandBCampaign);
+    mockPrisma.brandTeamMember.findFirst.mockResolvedValue(null); // L does NOT manage brand B
+
+    const res = await GET(makeRequest("creators"), {
+      params: Promise.resolve({ id: "camp-B" }),
+    });
+
+    expect(res.status).toBe(403);
+    expect((await res.json()).error).toBe("Not authorized for this campaign");
+    // The guard validated the SESSION user (leader L), NOT the acting member M.
+    // This assertion is the mutation-smoke tripwire: swapping the guard to key
+    // on the acting id (`userId: userId`) flips the observed id to member-M.
+    expect(mockPrisma.brandTeamMember.findFirst).toHaveBeenCalledWith({
+      where: { brandId: "brand-B", userId: "leader-L" },
+      select: { id: true },
+    });
+    // The block is BEFORE the program fan-out and every roster/payment read.
+    expect(mockPrisma.campaign.findMany).not.toHaveBeenCalled();
+    expect(mockPrisma.brandMembership.findMany).not.toHaveBeenCalled();
+    expect(mockPrisma.payment.findMany).not.toHaveBeenCalled();
+    expect(mockPrisma.scheduledPost.findMany).not.toHaveBeenCalled();
+  });
+
+  it("blocks the same cross-tenant read on the videos view too (?view=videos): 403 + zero post reads", async () => {
+    stubImpersonatingLeader("member-M");
+    mockPrisma.campaign.findUnique.mockResolvedValue(brandBCampaign);
+    mockPrisma.brandTeamMember.findFirst.mockResolvedValue(null);
+
+    const res = await GET(makeRequest("videos"), {
+      params: Promise.resolve({ id: "camp-B" }),
+    });
+
+    expect(res.status).toBe(403);
+    expect((await res.json()).error).toBe("Not authorized for this campaign");
+    expect(mockPrisma.brandTeamMember.findFirst).toHaveBeenCalledWith({
+      where: { brandId: "brand-B", userId: "leader-L" },
+      select: { id: true },
+    });
+    // The guard sits before the view branch, so the videos path is covered too.
+    expect(mockPrisma.campaign.findMany).not.toHaveBeenCalled();
+    expect(mockPrisma.postTarget.findMany).not.toHaveBeenCalled();
+    expect(mockPrisma.payment.findMany).not.toHaveBeenCalled();
+    expect(mockPrisma.scheduledPost.findMany).not.toHaveBeenCalled();
+  });
+
+  it("allows a leader viewing-as a member for a campaign the SESSION controls via a brandTeamMember row: 200", async () => {
+    stubImpersonatingLeader("member-M");
+    // Campaign belongs to brand-A. Leader L manages brand-A only via a team-
+    // member row (L !== brand-A id, L !== the owner row) — the row is the sole
+    // thing that authorizes the read.
+    mockPrisma.campaign.findUnique.mockResolvedValue({
+      brandId: "brand-A",
+      userId: "owner-A",
+    });
+    mockPrisma.brandTeamMember.findFirst.mockResolvedValue({ id: "btm-A" });
+
+    const res = await GET(makeRequest("creators"), {
+      params: Promise.resolve({ id: "camp-A" }),
+    });
+
+    expect(res.status).toBe(200);
+    expect(mockPrisma.brandTeamMember.findFirst).toHaveBeenCalledWith({
+      where: { brandId: "brand-A", userId: "leader-L" },
+      select: { id: true },
+    });
+    // Guard passed → the roster read proceeds (returns [] from the default mock).
+    expect(mockPrisma.brandMembership.findMany).toHaveBeenCalled();
+  });
+
+  it("does NOT apply the session-scope guard when not impersonating (member happy path unchanged): 200 + no brandTeamMember lookup", async () => {
+    // Plain member, no impersonation (default echo mock → impersonating:false).
+    mockRequireSession.mockResolvedValue({
+      session: { user: { id: "creator-2" } },
+      userId: "creator-2",
+      error: null,
+    });
+    mockPrisma.campaign.findUnique.mockResolvedValue(brandCampaign);
+    mockPrisma.brandMembership.findUnique.mockResolvedValue({ id: "bm-1" });
+
+    const res = await GET(makeRequest("creators"), {
+      params: Promise.resolve({ id: "camp-1" }),
+    });
+
+    expect(res.status).toBe(200);
+    // The guard is gated on acting.impersonating === true — it never runs here.
+    expect(mockPrisma.brandTeamMember.findFirst).not.toHaveBeenCalled();
+  });
+
+  it("a non-member with no impersonation is still rejected as not-a-member (403), guard never reached", async () => {
+    mockRequireSession.mockResolvedValue({
+      session: { user: { id: "outsider" } },
+      userId: "outsider",
+      error: null,
+    });
+    mockPrisma.campaign.findUnique.mockResolvedValue(brandCampaign);
+    mockPrisma.brandMembership.findUnique.mockResolvedValue(null);
+
+    const res = await GET(makeRequest("creators"), {
+      params: Promise.resolve({ id: "camp-1" }),
+    });
+
+    expect(res.status).toBe(403);
+    expect((await res.json()).error).toMatch(/Not a member/i);
+    expect(mockPrisma.brandTeamMember.findFirst).not.toHaveBeenCalled();
   });
 });
