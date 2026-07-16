@@ -15,7 +15,7 @@ import { MemberTodoView } from "./MemberTodoView";
 import { MemberWeeklyGoalsView } from "./MemberWeeklyGoalsView";
 
 type Tab = "members" | "course" | "roadmap" | "todos" | "weekly-goals";
-const TABS: { id: Tab; label: string; Icon: typeof Users }[] = [
+const ALL_TABS: { id: Tab; label: string; Icon: typeof Users }[] = [
   { id: "members", label: "Members", Icon: Users },
   { id: "course", label: "Course", Icon: GraduationCap },
   { id: "roadmap", label: "Roadmap", Icon: MapIcon },
@@ -23,7 +23,28 @@ const TABS: { id: Tab; label: string; Icon: typeof Users }[] = [
   { id: "weekly-goals", label: "Weekly Goals", Icon: Target },
 ];
 
-export function CommunityMemberTabs({ communityId }: { communityId: string }) {
+interface CommunityMemberTabsProps {
+  communityId: string;
+  /** Org-level Roadmap MASTER toggle (Settings → Features,
+   *  User.roadmapEnabled). When false, the Roadmap tab is dropped entirely —
+   *  a member of a community whose leader disabled Roadmap must not see a
+   *  tab that only opens a disabled/empty state. Defaults true (fail open,
+   *  matching the Sidebar's nav-flag convention) so existing callers/tests
+   *  that don't pass it keep the current behavior. */
+  roadmapEnabled?: boolean;
+}
+
+export function CommunityMemberTabs({
+  communityId,
+  roadmapEnabled = true,
+}: CommunityMemberTabsProps) {
+  // Roadmap tab is dropped entirely (not just disabled) when the org's
+  // Roadmap MASTER toggle is off. Filtering TABS here also makes the
+  // deep-link fallback below "just work": `?tab=roadmap` no longer matches
+  // any entry in TABS, so it falls back to Members like any other
+  // unrecognized tab id — no separate disabled-tab special case needed.
+  const TABS = roadmapEnabled ? ALL_TABS : ALL_TABS.filter((t) => t.id !== "roadmap");
+
   // Deep-linkable: `?tab=roadmap` opens that tab (e.g. the dashboard "View full
   // roadmap" link). Falls back to Members for anything unrecognized.
   const requested = useSearchParams().get("tab");
@@ -37,7 +58,8 @@ export function CommunityMemberTabs({ communityId }: { communityId: string }) {
     if (requested && TABS.some((t) => t.id === requested)) {
       setTab(requested as Tab);
     }
-  }, [requested]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [requested, roadmapEnabled]);
 
   return (
     <div>

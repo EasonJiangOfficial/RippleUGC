@@ -18,6 +18,7 @@ import {
   Pencil,
   Check,
   X,
+  Send,
 } from "lucide-react";
 import {
   SettingField,
@@ -86,6 +87,21 @@ interface BrandBillingSettingsGroupProps {
 }
 
 /**
+ * One brand row as returned by GET /api/admin/brand-billing — the same
+ * payload the Invoices tab consumes. `seatCount` drives the invoice amount
+ * (seatCount x brandSeatPriceUsd), computed authoritatively server-side by
+ * POST /api/admin/brand-billing/invoice.
+ */
+interface BrandBillingRow {
+  id: string;
+  email: string;
+  brandName: string | null;
+  stripeCustomerId: string | null;
+  seatCount: number;
+  createdAt: string;
+}
+
+/**
  * Brand billing defaults — per-seat price + Calendly URL used by the brand
  * "Contact Sales" CTA and by the invoice sender's amount calculation.
  *
@@ -110,8 +126,84 @@ function BrandBillingSettingsGroup({
   const [savingSeatPrice, setSavingSeatPrice] = useState(false);
   const [savingCalendly, setSavingCalendly] = useState(false);
 
+  // Stripe "Send invoice" sender (restored from the retired AdminBrandBillingTab).
+  // Brands are loaded lazily the first time the admin opens the selector, so
+  // this card adds no fetch on the Settings tab's initial render.
+  const [brands, setBrands] = useState<BrandBillingRow[] | null>(null);
+  const [loadingBrands, setLoadingBrands] = useState(false);
+  const [loadBrandsError, setLoadBrandsError] = useState<string | null>(null);
+  const [selectedBrandId, setSelectedBrandId] = useState("");
+  const [sendingInvoice, setSendingInvoice] = useState(false);
+  const [invoiceResult, setInvoiceResult] = useState<string | null>(null);
+
   const seatPrice = settingsForm.brandSeatPriceUsd;
   const calendlyUrl = settingsForm.brandCalendlyUrl ?? "";
+
+  // On failure, `brands` is deliberately left `null` (not `[]`) so the
+  // `brands !== null || loadingBrands` guard below still allows a retry the
+  // next time the selector gains focus, instead of silently bricking the
+  // feature until a full page reload.
+  const loadBrands = async () => {
+    if (brands !== null || loadingBrands) return;
+    setLoadingBrands(true);
+    setLoadBrandsError(null);
+    try {
+      const res = await fetch("/api/admin/brand-billing");
+      if (res.ok) {
+        const data = await res.json();
+        setBrands(data.brands ?? []);
+      } else {
+        setLoadBrandsError("Error: Failed to load brands. Click the selector to retry.");
+      }
+    } catch {
+      setLoadBrandsError("Error: Failed to load brands. Click the selector to retry.");
+    } finally {
+      setLoadingBrands(false);
+    }
+  };
+
+  const handleSendInvoice = async () => {
+    const brand = (brands ?? []).find((b) => b.id === selectedBrandId);
+    if (!brand) return;
+
+    const amount = brand.seatCount * seatPrice;
+    if (amount <= 0) {
+      setInvoiceResult(
+        "Error: Cannot send invoice — amount is $0. Check seat count and per-seat price.",
+      );
+      return;
+    }
+
+    if (
+      !confirm(
+        `Send invoice to ${brand.brandName ?? brand.email}?\n\n${brand.seatCount} seats x $${seatPrice.toFixed(2)} = $${amount.toFixed(2)}`,
+      )
+    ) {
+      return;
+    }
+
+    setSendingInvoice(true);
+    setInvoiceResult(null);
+    try {
+      const res = await fetch("/api/admin/brand-billing/invoice", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ brandId: brand.id }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setInvoiceResult(`Error: ${data.error ?? "Failed to send invoice"}`);
+      } else {
+        setInvoiceResult(
+          `Invoice sent to ${brand.brandName ?? brand.email}: $${(data.amountCents / 100).toFixed(2)}`,
+        );
+      }
+    } catch {
+      setInvoiceResult("Error: Network error");
+    } finally {
+      setSendingInvoice(false);
+    }
+  };
 
   const handleSaveSeatPrice = async () => {
     const newPrice = parseFloat(editPrice);
@@ -270,6 +362,61 @@ function BrandBillingSettingsGroup({
             >
               <Pencil className="w-3.5 h-3.5" />
             </button>
+          </div>
+        )}
+      </div>
+
+      {/* Send Stripe invoice — restored capability from the retired tab */}
+      <div className="space-y-3 border-t border-themed pt-4">
+        <div>
+          <p className="text-sm font-medium text-themed">Send Stripe invoice</p>
+          <p className="text-xs text-themed-muted">
+            Bill a brand for its current seat count at the per-seat price above.
+            The invoice is finalized and emailed via Stripe.
+          </p>
+        </div>
+        <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+          <select
+            aria-label="Brand to invoice"
+            value={selectedBrandId}
+            onChange={(e) => setSelectedBrandId(e.target.value)}
+            onFocus={loadBrands}
+            className="glass-input h-9 w-full rounded-lg border border-themed bg-[var(--surface-secondary)] px-3 text-sm text-themed sm:max-w-sm"
+          >
+            <option value="">
+              {loadingBrands ? "Loading brands…" : "Select a brand…"}
+            </option>
+            {(brands ?? []).map((b) => (
+              <option key={b.id} value={b.id}>
+                {(b.brandName ?? b.email) +
+                  ` · ${b.seatCount} seat${b.seatCount === 1 ? "" : "s"}`}
+              </option>
+            ))}
+          </select>
+          <button
+            type="button"
+            onClick={handleSendInvoice}
+            disabled={!selectedBrandId || sendingInvoice}
+            className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-blue-700 px-3 py-1.5 text-xs font-medium text-white transition-colors hover:bg-blue-600 disabled:opacity-50"
+          >
+            <Send className="h-3.5 w-3.5" />
+            {sendingInvoice ? "Sending…" : "Send invoice"}
+          </button>
+        </div>
+        {loadBrandsError && (
+          <div className="rounded-lg px-3 py-2 text-sm font-medium bg-red-500/20 text-red-400">
+            {loadBrandsError}
+          </div>
+        )}
+        {invoiceResult && (
+          <div
+            className={`rounded-lg px-3 py-2 text-sm font-medium ${
+              invoiceResult.startsWith("Error")
+                ? "bg-red-500/20 text-red-400"
+                : "bg-emerald-500/20 text-emerald-400"
+            }`}
+          >
+            {invoiceResult}
           </div>
         )}
       </div>

@@ -1995,6 +1995,301 @@ export default function CampaignDetailPage() {
         })}
       </div>
 
+      {/* Connected Accounts */}
+      {/* (removed: the "Link All Sessions" trigger + its BatchLinkCookiesModal —
+          engagement-bot cookie linking existed only for auto-warmup, which is
+          disabled. The accounts page dropped its equivalent CTA the same way.) */}
+      {/* Cross-platform matching banner — shown live while the matcher
+          groups the freshly-synced posts after a connect. */}
+      {matchingActive && (
+        <div className="flex items-center gap-2.5 rounded-xl surface-secondary border border-themed px-3.5 py-2.5">
+          <Loader2 className="w-4 h-4 text-blue-500 animate-spin shrink-0" />
+          <span className="text-sm text-themed-muted">
+            Matching videos across platforms…
+          </span>
+        </div>
+      )}
+      <div className="grid grid-cols-1 md:grid-cols-2 2xl:grid-cols-4 gap-4" data-tutorial="campaign-accounts">
+        {/* Instagram */}
+        <Card className="p-5">
+          <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
+            <div className="flex items-center gap-3">
+              <div className="p-2 rounded-xl bg-[var(--color-primary)]/10 border border-themed">
+                <Instagram className="w-5 h-5 text-blue-400" />
+              </div>
+              <h3 className="font-semibold text-themed">Instagram</h3>
+            </div>
+            <button onClick={() => startConnect("instagram")} className="flex items-center gap-1.5 text-xs text-blue-400 hover:text-blue-300 transition-colors border border-blue-500/20 hover:border-blue-500/40 rounded-lg px-2.5 py-1.5">
+              <Plus className="w-3.5 h-3.5" />
+              Connect
+            </button>
+          </div>
+          {connectingPlatform === "INSTAGRAM" && <ConnectingRow />}
+          {connectingPlatform !== "INSTAGRAM" && boundElsewhere.INSTAGRAM && (
+            <BoundElsewhereCard
+              platformLabel="Instagram"
+              campaignName={boundElsewhere.INSTAGRAM.campaignName}
+              reason={boundElsewhere.INSTAGRAM.reason}
+            />
+          )}
+          {instagramAccounts.length === 0 && connectingPlatform !== "INSTAGRAM" && !boundElsewhere.INSTAGRAM ? (
+            <div className="py-5 text-center border border-dashed border-themed rounded-xl">
+              <p className="text-sm text-themed-dim">No Instagram accounts linked</p>
+              <button onClick={() => startConnect("instagram")} className="mt-2 text-xs text-blue-400 hover:text-blue-300 transition-colors">Connect Instagram →</button>
+            </div>
+          ) : (
+            <div className="space-y-2">
+              {instagramAccounts.map((a) => {
+                const expired = a.tokenExpired || (a.tokenExpiresAt ? isBefore(new Date(a.tokenExpiresAt), new Date()) : false);
+                return (
+                  <div key={a.id} className="p-3 rounded-xl surface-secondary border border-themed space-y-2">
+                    <div className="flex items-center justify-between">
+                      <div className="flex items-center gap-2">
+                        <div className={`w-1.5 h-1.5 rounded-full ${expired ? "bg-red-400" : "bg-emerald-400"}`} />
+                        <span className="text-sm text-themed-muted">@{a.username}</span>
+                        {expired && <div className="flex items-center gap-1 text-xs text-red-400"><ShieldAlert className="w-3 h-3" />Expired</div>}
+                      </div>
+                      {expired ? (
+                        <button
+                          onClick={() => startConnect(a.platform.toLowerCase() as "instagram" | "tiktok")}
+                          className="-mr-1.5 flex h-9 w-9 items-center justify-center rounded-lg text-blue-400 hover:text-blue-300 hover:bg-black/5 dark:hover:bg-white/5 transition-colors touch-manipulation"
+                          aria-label="Reconnect account"
+                          title="Reconnect account"
+                        >
+                          <RefreshCw className="w-4 h-4" />
+                        </button>
+                      ) : (
+                        <button onClick={() => handleDisconnect(a.id)} disabled={disconnecting === a.id} aria-label="Disconnect account" className="-mr-1.5 flex h-9 w-9 items-center justify-center rounded-lg text-themed-dim hover:text-red-400 hover:bg-black/5 dark:hover:bg-white/5 transition-colors disabled:opacity-50 touch-manipulation">
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      )}
+                    </div>
+                    {/* (removed: auto-warmup feature disabled — the per-account
+                        "Auto Warmup" row + Toggle were removed. autoWarmup /
+                        cookieLinked / cookieExpired fields stay on the type so the
+                        backend route + data layer are untouched.) */}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+          <PlatformPostCount
+            count={campaignVideos.flatMap((v) => v.posts).filter((p) => p.platform.toUpperCase() === "INSTAGRAM").length}
+            platformLabel="Instagram"
+            syncing={syncingPlatform === "INSTAGRAM"}
+          />
+        </Card>
+
+        {/* TikTok */}
+        <Card className="p-5">
+          <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
+            <div className="flex items-center gap-3">
+              <div className="p-2 rounded-xl bg-black/40 dark:bg-black/40 border border-themed">
+                <TikTokIcon className="w-5 h-5 text-white" />
+              </div>
+              <h3 className="font-semibold text-themed">TikTok</h3>
+            </div>
+            <button onClick={() => startConnect("tiktok")} className="flex items-center gap-1.5 text-xs text-themed-muted hover:text-themed transition-colors border border-themed hover:border-black/20 dark:hover:border-white/20 rounded-lg px-2.5 py-1.5">
+              <Plus className="w-3.5 h-3.5" />
+              Connect
+            </button>
+          </div>
+          {connectingPlatform === "TIKTOK" && <ConnectingRow />}
+          {connectingPlatform !== "TIKTOK" && boundElsewhere.TIKTOK && (
+            <BoundElsewhereCard
+              platformLabel="TikTok"
+              campaignName={boundElsewhere.TIKTOK.campaignName}
+              reason={boundElsewhere.TIKTOK.reason}
+            />
+          )}
+          {tiktokAccounts.length === 0 && connectingPlatform !== "TIKTOK" && !boundElsewhere.TIKTOK ? (
+            <div className="py-5 text-center border border-dashed border-themed rounded-xl">
+              <p className="text-sm text-themed-dim">No TikTok accounts linked</p>
+              <button onClick={() => startConnect("tiktok")} className="mt-2 text-xs text-themed-dim hover:text-themed-muted transition-colors">Connect TikTok →</button>
+            </div>
+          ) : (
+            <div className="space-y-2">
+              {tiktokAccounts.map((a) => {
+                // TikTok access tokens expire every 24h. The API gives a 24h
+                // grace window past expiry (one refresh cycle) before flagging
+                // — `tokenExpired` here is already platform-aware.
+                const expired = a.tokenExpired ?? false;
+                return (
+                  <div key={a.id} className="p-3 rounded-xl surface-secondary border border-themed space-y-2">
+                    <div className="flex items-center justify-between">
+                      <div className="flex items-center gap-2">
+                        <div className={`w-1.5 h-1.5 rounded-full ${expired ? "bg-red-400" : "bg-emerald-400"}`} />
+                        <span className="text-sm text-themed-muted">@{a.username}</span>
+                        {expired && <div className="flex items-center gap-1 text-xs text-red-400"><ShieldAlert className="w-3 h-3" />Expired</div>}
+                      </div>
+                      {expired ? (
+                        <button
+                          onClick={() => startConnect(a.platform.toLowerCase() as "instagram" | "tiktok")}
+                          className="-mr-1.5 flex h-9 w-9 items-center justify-center rounded-lg text-blue-400 hover:text-blue-300 hover:bg-black/5 dark:hover:bg-white/5 transition-colors touch-manipulation"
+                          aria-label="Reconnect account"
+                          title="Reconnect account"
+                        >
+                          <RefreshCw className="w-4 h-4" />
+                        </button>
+                      ) : (
+                        <button onClick={() => handleDisconnect(a.id)} disabled={disconnecting === a.id} aria-label="Disconnect account" className="-mr-1.5 flex h-9 w-9 items-center justify-center rounded-lg text-themed-dim hover:text-red-400 hover:bg-black/5 dark:hover:bg-white/5 transition-colors disabled:opacity-50 touch-manipulation">
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      )}
+                    </div>
+                    {/* (removed: auto-warmup feature disabled — the per-account
+                        "Auto Warmup" row + Toggle were removed. See the Instagram
+                        block above for the same change.) */}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+          <PlatformPostCount
+            count={campaignVideos.flatMap((v) => v.posts).filter((p) => p.platform.toUpperCase() === "TIKTOK").length}
+            platformLabel="TikTok"
+            syncing={syncingPlatform === "TIKTOK"}
+          />
+        </Card>
+
+        {/* YouTube — no Auto Warmup (YouTube uses an API-only flow, no
+            browser bot, so warmup never applies). */}
+        <Card className="p-5">
+          <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
+            <div className="flex items-center gap-3">
+              <div className="p-2 rounded-xl bg-[var(--chart-youtube)]/15 border border-themed">
+                <Youtube className="w-5 h-5 text-[var(--chart-youtube)]" />
+              </div>
+              <h3 className="font-semibold text-themed">YouTube</h3>
+            </div>
+            <button onClick={() => startConnect("youtube")} className="flex items-center gap-1.5 text-xs text-[var(--chart-youtube)] hover:opacity-80 transition-opacity border border-[var(--chart-youtube)]/20 hover:border-[var(--chart-youtube)]/40 rounded-lg px-2.5 py-1.5">
+              <Plus className="w-3.5 h-3.5" />
+              Connect
+            </button>
+          </div>
+          {connectingPlatform === "YOUTUBE" && <ConnectingRow />}
+          {connectingPlatform !== "YOUTUBE" && boundElsewhere.YOUTUBE && (
+            <BoundElsewhereCard
+              platformLabel="YouTube"
+              campaignName={boundElsewhere.YOUTUBE.campaignName}
+              reason={boundElsewhere.YOUTUBE.reason}
+            />
+          )}
+          {youtubeAccounts.length === 0 && connectingPlatform !== "YOUTUBE" && !boundElsewhere.YOUTUBE ? (
+            <div className="py-5 text-center border border-dashed border-themed rounded-xl">
+              <p className="text-sm text-themed-dim">No YouTube accounts linked</p>
+              <button onClick={() => startConnect("youtube")} className="mt-2 text-xs text-[var(--chart-youtube)] hover:opacity-80 transition-opacity">Connect YouTube →</button>
+            </div>
+          ) : (
+            <div className="space-y-2">
+              {youtubeAccounts.map((a) => {
+                const expired = a.tokenExpired || (a.tokenExpiresAt ? isBefore(new Date(a.tokenExpiresAt), new Date()) : false);
+                return (
+                  <div key={a.id} className="p-3 rounded-xl surface-secondary border border-themed space-y-2">
+                    <div className="flex items-center justify-between">
+                      <div className="flex items-center gap-2">
+                        <div className={`w-1.5 h-1.5 rounded-full ${expired ? "bg-red-400" : "bg-emerald-400"}`} />
+                        <span className="text-sm text-themed-muted">{a.username}</span>
+                        {expired && <div className="flex items-center gap-1 text-xs text-red-400"><ShieldAlert className="w-3 h-3" />Expired</div>}
+                      </div>
+                      {expired ? (
+                        <button
+                          onClick={() => startConnect("youtube")}
+                          className="-mr-1.5 flex h-9 w-9 items-center justify-center rounded-lg text-red-400 hover:text-red-300 hover:bg-black/5 dark:hover:bg-white/5 transition-colors touch-manipulation"
+                          aria-label="Reconnect account"
+                          title="Reconnect account"
+                        >
+                          <RefreshCw className="w-4 h-4" />
+                        </button>
+                      ) : (
+                        <button onClick={() => handleDisconnect(a.id)} disabled={disconnecting === a.id} aria-label="Disconnect account" className="-mr-1.5 flex h-9 w-9 items-center justify-center rounded-lg text-themed-dim hover:text-red-400 hover:bg-black/5 dark:hover:bg-white/5 transition-colors disabled:opacity-50 touch-manipulation">
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+          <PlatformPostCount
+            count={campaignVideos.flatMap((v) => v.posts).filter((p) => p.platform.toUpperCase() === "YOUTUBE").length}
+            platformLabel="YouTube"
+            syncing={syncingPlatform === "YOUTUBE"}
+          />
+        </Card>
+
+        {/* Facebook — PFM-managed like Instagram (token lifecycle handled by
+            Post-for-Me; no Auto Warmup, same as YouTube). */}
+        <Card className="p-5">
+          <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
+            <div className="flex items-center gap-3">
+              <div className="p-2 rounded-xl bg-[var(--chart-facebook)]/15 border border-themed">
+                <FacebookIcon className="w-5 h-5 text-[var(--chart-facebook)]" />
+              </div>
+              <h3 className="font-semibold text-themed">Facebook</h3>
+            </div>
+            <button onClick={() => startConnect("facebook")} className="flex items-center gap-1.5 text-xs text-blue-400 hover:text-blue-300 transition-colors border border-blue-500/20 hover:border-blue-500/40 rounded-lg px-2.5 py-1.5">
+              <Plus className="w-3.5 h-3.5" />
+              Connect
+            </button>
+          </div>
+          {connectingPlatform === "FACEBOOK" && <ConnectingRow />}
+          {connectingPlatform !== "FACEBOOK" && boundElsewhere.FACEBOOK && (
+            <BoundElsewhereCard
+              platformLabel="Facebook"
+              campaignName={boundElsewhere.FACEBOOK.campaignName}
+              reason={boundElsewhere.FACEBOOK.reason}
+            />
+          )}
+          {facebookAccounts.length === 0 && connectingPlatform !== "FACEBOOK" && !boundElsewhere.FACEBOOK ? (
+            <div className="py-5 text-center border border-dashed border-themed rounded-xl">
+              <p className="text-sm text-themed-dim">No Facebook pages linked</p>
+              <p className="mt-1 mx-auto max-w-xs text-xs text-themed-dim">
+                Facebook connects through a <span className="font-medium">Page you admin</span> — a personal profile won&apos;t work. Sign in as the Page admin, then tick the Page and allow every permission on Meta&apos;s screen.
+              </p>
+              <button onClick={() => startConnect("facebook")} className="mt-2 text-xs text-blue-400 hover:text-blue-300 transition-colors">Connect Facebook →</button>
+            </div>
+          ) : (
+            <div className="space-y-2">
+              {facebookAccounts.map((a) => {
+                const expired = a.tokenExpired || (a.tokenExpiresAt ? isBefore(new Date(a.tokenExpiresAt), new Date()) : false);
+                return (
+                  <div key={a.id} className="p-3 rounded-xl surface-secondary border border-themed space-y-2">
+                    <div className="flex items-center justify-between">
+                      <div className="flex items-center gap-2">
+                        <div className={`w-1.5 h-1.5 rounded-full ${expired ? "bg-red-400" : "bg-emerald-400"}`} />
+                        <span className="text-sm text-themed-muted">{a.username}</span>
+                        {expired && <div className="flex items-center gap-1 text-xs text-red-400"><ShieldAlert className="w-3 h-3" />Expired</div>}
+                      </div>
+                      {expired ? (
+                        <button
+                          onClick={() => startConnect("facebook")}
+                          className="-mr-1.5 flex h-9 w-9 items-center justify-center rounded-lg text-blue-400 hover:text-blue-300 hover:bg-black/5 dark:hover:bg-white/5 transition-colors touch-manipulation"
+                          aria-label="Reconnect account"
+                          title="Reconnect account"
+                        >
+                          <RefreshCw className="w-4 h-4" />
+                        </button>
+                      ) : (
+                        <button onClick={() => handleDisconnect(a.id)} disabled={disconnecting === a.id} aria-label="Disconnect account" className="-mr-1.5 flex h-9 w-9 items-center justify-center rounded-lg text-themed-dim hover:text-red-400 hover:bg-black/5 dark:hover:bg-white/5 transition-colors disabled:opacity-50 touch-manipulation">
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+          <PlatformPostCount
+            count={campaignVideos.flatMap((v) => v.posts).filter((p) => p.platform.toUpperCase() === "FACEBOOK").length}
+            platformLabel="Facebook"
+            syncing={syncingPlatform === "FACEBOOK"}
+          />
+        </Card>
+      </div>
+
       {/* Campaign engagement metrics — aggregate views/likes/comments/
           shares/saved across the campaign's connected accounts, plus the
           per-account follower/post counts. Shows up immediately after a
@@ -2635,301 +2930,6 @@ export default function CampaignDetailPage() {
         <div className={!isPro ? "pointer-events-none grayscale opacity-60" : ""}>
           <InspirationSection campaignId={campaign.id} />
         </div>
-      </div>
-
-      {/* Connected Accounts */}
-      {/* (removed: the "Link All Sessions" trigger + its BatchLinkCookiesModal —
-          engagement-bot cookie linking existed only for auto-warmup, which is
-          disabled. The accounts page dropped its equivalent CTA the same way.) */}
-      {/* Cross-platform matching banner — shown live while the matcher
-          groups the freshly-synced posts after a connect. */}
-      {matchingActive && (
-        <div className="flex items-center gap-2.5 rounded-xl surface-secondary border border-themed px-3.5 py-2.5">
-          <Loader2 className="w-4 h-4 text-blue-500 animate-spin shrink-0" />
-          <span className="text-sm text-themed-muted">
-            Matching videos across platforms…
-          </span>
-        </div>
-      )}
-      <div className="grid grid-cols-1 md:grid-cols-2 2xl:grid-cols-4 gap-4" data-tutorial="campaign-accounts">
-        {/* Instagram */}
-        <Card className="p-5">
-          <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
-            <div className="flex items-center gap-3">
-              <div className="p-2 rounded-xl bg-[var(--color-primary)]/10 border border-themed">
-                <Instagram className="w-5 h-5 text-blue-400" />
-              </div>
-              <h3 className="font-semibold text-themed">Instagram</h3>
-            </div>
-            <button onClick={() => startConnect("instagram")} className="flex items-center gap-1.5 text-xs text-blue-400 hover:text-blue-300 transition-colors border border-blue-500/20 hover:border-blue-500/40 rounded-lg px-2.5 py-1.5">
-              <Plus className="w-3.5 h-3.5" />
-              Connect
-            </button>
-          </div>
-          {connectingPlatform === "INSTAGRAM" && <ConnectingRow />}
-          {connectingPlatform !== "INSTAGRAM" && boundElsewhere.INSTAGRAM && (
-            <BoundElsewhereCard
-              platformLabel="Instagram"
-              campaignName={boundElsewhere.INSTAGRAM.campaignName}
-              reason={boundElsewhere.INSTAGRAM.reason}
-            />
-          )}
-          {instagramAccounts.length === 0 && connectingPlatform !== "INSTAGRAM" && !boundElsewhere.INSTAGRAM ? (
-            <div className="py-5 text-center border border-dashed border-themed rounded-xl">
-              <p className="text-sm text-themed-dim">No Instagram accounts linked</p>
-              <button onClick={() => startConnect("instagram")} className="mt-2 text-xs text-blue-400 hover:text-blue-300 transition-colors">Connect Instagram →</button>
-            </div>
-          ) : (
-            <div className="space-y-2">
-              {instagramAccounts.map((a) => {
-                const expired = a.tokenExpired || (a.tokenExpiresAt ? isBefore(new Date(a.tokenExpiresAt), new Date()) : false);
-                return (
-                  <div key={a.id} className="p-3 rounded-xl surface-secondary border border-themed space-y-2">
-                    <div className="flex items-center justify-between">
-                      <div className="flex items-center gap-2">
-                        <div className={`w-1.5 h-1.5 rounded-full ${expired ? "bg-red-400" : "bg-emerald-400"}`} />
-                        <span className="text-sm text-themed-muted">@{a.username}</span>
-                        {expired && <div className="flex items-center gap-1 text-xs text-red-400"><ShieldAlert className="w-3 h-3" />Expired</div>}
-                      </div>
-                      {expired ? (
-                        <button
-                          onClick={() => startConnect(a.platform.toLowerCase() as "instagram" | "tiktok")}
-                          className="-mr-1.5 flex h-9 w-9 items-center justify-center rounded-lg text-blue-400 hover:text-blue-300 hover:bg-black/5 dark:hover:bg-white/5 transition-colors touch-manipulation"
-                          aria-label="Reconnect account"
-                          title="Reconnect account"
-                        >
-                          <RefreshCw className="w-4 h-4" />
-                        </button>
-                      ) : (
-                        <button onClick={() => handleDisconnect(a.id)} disabled={disconnecting === a.id} aria-label="Disconnect account" className="-mr-1.5 flex h-9 w-9 items-center justify-center rounded-lg text-themed-dim hover:text-red-400 hover:bg-black/5 dark:hover:bg-white/5 transition-colors disabled:opacity-50 touch-manipulation">
-                          <Trash2 className="w-4 h-4" />
-                        </button>
-                      )}
-                    </div>
-                    {/* (removed: auto-warmup feature disabled — the per-account
-                        "Auto Warmup" row + Toggle were removed. autoWarmup /
-                        cookieLinked / cookieExpired fields stay on the type so the
-                        backend route + data layer are untouched.) */}
-                  </div>
-                );
-              })}
-            </div>
-          )}
-          <PlatformPostCount
-            count={campaignVideos.flatMap((v) => v.posts).filter((p) => p.platform.toUpperCase() === "INSTAGRAM").length}
-            platformLabel="Instagram"
-            syncing={syncingPlatform === "INSTAGRAM"}
-          />
-        </Card>
-
-        {/* TikTok */}
-        <Card className="p-5">
-          <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
-            <div className="flex items-center gap-3">
-              <div className="p-2 rounded-xl bg-black/40 dark:bg-black/40 border border-themed">
-                <TikTokIcon className="w-5 h-5 text-white" />
-              </div>
-              <h3 className="font-semibold text-themed">TikTok</h3>
-            </div>
-            <button onClick={() => startConnect("tiktok")} className="flex items-center gap-1.5 text-xs text-themed-muted hover:text-themed transition-colors border border-themed hover:border-black/20 dark:hover:border-white/20 rounded-lg px-2.5 py-1.5">
-              <Plus className="w-3.5 h-3.5" />
-              Connect
-            </button>
-          </div>
-          {connectingPlatform === "TIKTOK" && <ConnectingRow />}
-          {connectingPlatform !== "TIKTOK" && boundElsewhere.TIKTOK && (
-            <BoundElsewhereCard
-              platformLabel="TikTok"
-              campaignName={boundElsewhere.TIKTOK.campaignName}
-              reason={boundElsewhere.TIKTOK.reason}
-            />
-          )}
-          {tiktokAccounts.length === 0 && connectingPlatform !== "TIKTOK" && !boundElsewhere.TIKTOK ? (
-            <div className="py-5 text-center border border-dashed border-themed rounded-xl">
-              <p className="text-sm text-themed-dim">No TikTok accounts linked</p>
-              <button onClick={() => startConnect("tiktok")} className="mt-2 text-xs text-themed-dim hover:text-themed-muted transition-colors">Connect TikTok →</button>
-            </div>
-          ) : (
-            <div className="space-y-2">
-              {tiktokAccounts.map((a) => {
-                // TikTok access tokens expire every 24h. The API gives a 24h
-                // grace window past expiry (one refresh cycle) before flagging
-                // — `tokenExpired` here is already platform-aware.
-                const expired = a.tokenExpired ?? false;
-                return (
-                  <div key={a.id} className="p-3 rounded-xl surface-secondary border border-themed space-y-2">
-                    <div className="flex items-center justify-between">
-                      <div className="flex items-center gap-2">
-                        <div className={`w-1.5 h-1.5 rounded-full ${expired ? "bg-red-400" : "bg-emerald-400"}`} />
-                        <span className="text-sm text-themed-muted">@{a.username}</span>
-                        {expired && <div className="flex items-center gap-1 text-xs text-red-400"><ShieldAlert className="w-3 h-3" />Expired</div>}
-                      </div>
-                      {expired ? (
-                        <button
-                          onClick={() => startConnect(a.platform.toLowerCase() as "instagram" | "tiktok")}
-                          className="-mr-1.5 flex h-9 w-9 items-center justify-center rounded-lg text-blue-400 hover:text-blue-300 hover:bg-black/5 dark:hover:bg-white/5 transition-colors touch-manipulation"
-                          aria-label="Reconnect account"
-                          title="Reconnect account"
-                        >
-                          <RefreshCw className="w-4 h-4" />
-                        </button>
-                      ) : (
-                        <button onClick={() => handleDisconnect(a.id)} disabled={disconnecting === a.id} aria-label="Disconnect account" className="-mr-1.5 flex h-9 w-9 items-center justify-center rounded-lg text-themed-dim hover:text-red-400 hover:bg-black/5 dark:hover:bg-white/5 transition-colors disabled:opacity-50 touch-manipulation">
-                          <Trash2 className="w-4 h-4" />
-                        </button>
-                      )}
-                    </div>
-                    {/* (removed: auto-warmup feature disabled — the per-account
-                        "Auto Warmup" row + Toggle were removed. See the Instagram
-                        block above for the same change.) */}
-                  </div>
-                );
-              })}
-            </div>
-          )}
-          <PlatformPostCount
-            count={campaignVideos.flatMap((v) => v.posts).filter((p) => p.platform.toUpperCase() === "TIKTOK").length}
-            platformLabel="TikTok"
-            syncing={syncingPlatform === "TIKTOK"}
-          />
-        </Card>
-
-        {/* YouTube — no Auto Warmup (YouTube uses an API-only flow, no
-            browser bot, so warmup never applies). */}
-        <Card className="p-5">
-          <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
-            <div className="flex items-center gap-3">
-              <div className="p-2 rounded-xl bg-[var(--chart-youtube)]/15 border border-themed">
-                <Youtube className="w-5 h-5 text-[var(--chart-youtube)]" />
-              </div>
-              <h3 className="font-semibold text-themed">YouTube</h3>
-            </div>
-            <button onClick={() => startConnect("youtube")} className="flex items-center gap-1.5 text-xs text-[var(--chart-youtube)] hover:opacity-80 transition-opacity border border-[var(--chart-youtube)]/20 hover:border-[var(--chart-youtube)]/40 rounded-lg px-2.5 py-1.5">
-              <Plus className="w-3.5 h-3.5" />
-              Connect
-            </button>
-          </div>
-          {connectingPlatform === "YOUTUBE" && <ConnectingRow />}
-          {connectingPlatform !== "YOUTUBE" && boundElsewhere.YOUTUBE && (
-            <BoundElsewhereCard
-              platformLabel="YouTube"
-              campaignName={boundElsewhere.YOUTUBE.campaignName}
-              reason={boundElsewhere.YOUTUBE.reason}
-            />
-          )}
-          {youtubeAccounts.length === 0 && connectingPlatform !== "YOUTUBE" && !boundElsewhere.YOUTUBE ? (
-            <div className="py-5 text-center border border-dashed border-themed rounded-xl">
-              <p className="text-sm text-themed-dim">No YouTube accounts linked</p>
-              <button onClick={() => startConnect("youtube")} className="mt-2 text-xs text-[var(--chart-youtube)] hover:opacity-80 transition-opacity">Connect YouTube →</button>
-            </div>
-          ) : (
-            <div className="space-y-2">
-              {youtubeAccounts.map((a) => {
-                const expired = a.tokenExpired || (a.tokenExpiresAt ? isBefore(new Date(a.tokenExpiresAt), new Date()) : false);
-                return (
-                  <div key={a.id} className="p-3 rounded-xl surface-secondary border border-themed space-y-2">
-                    <div className="flex items-center justify-between">
-                      <div className="flex items-center gap-2">
-                        <div className={`w-1.5 h-1.5 rounded-full ${expired ? "bg-red-400" : "bg-emerald-400"}`} />
-                        <span className="text-sm text-themed-muted">{a.username}</span>
-                        {expired && <div className="flex items-center gap-1 text-xs text-red-400"><ShieldAlert className="w-3 h-3" />Expired</div>}
-                      </div>
-                      {expired ? (
-                        <button
-                          onClick={() => startConnect("youtube")}
-                          className="-mr-1.5 flex h-9 w-9 items-center justify-center rounded-lg text-red-400 hover:text-red-300 hover:bg-black/5 dark:hover:bg-white/5 transition-colors touch-manipulation"
-                          aria-label="Reconnect account"
-                          title="Reconnect account"
-                        >
-                          <RefreshCw className="w-4 h-4" />
-                        </button>
-                      ) : (
-                        <button onClick={() => handleDisconnect(a.id)} disabled={disconnecting === a.id} aria-label="Disconnect account" className="-mr-1.5 flex h-9 w-9 items-center justify-center rounded-lg text-themed-dim hover:text-red-400 hover:bg-black/5 dark:hover:bg-white/5 transition-colors disabled:opacity-50 touch-manipulation">
-                          <Trash2 className="w-4 h-4" />
-                        </button>
-                      )}
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          )}
-          <PlatformPostCount
-            count={campaignVideos.flatMap((v) => v.posts).filter((p) => p.platform.toUpperCase() === "YOUTUBE").length}
-            platformLabel="YouTube"
-            syncing={syncingPlatform === "YOUTUBE"}
-          />
-        </Card>
-
-        {/* Facebook — PFM-managed like Instagram (token lifecycle handled by
-            Post-for-Me; no Auto Warmup, same as YouTube). */}
-        <Card className="p-5">
-          <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
-            <div className="flex items-center gap-3">
-              <div className="p-2 rounded-xl bg-[var(--chart-facebook)]/15 border border-themed">
-                <FacebookIcon className="w-5 h-5 text-[var(--chart-facebook)]" />
-              </div>
-              <h3 className="font-semibold text-themed">Facebook</h3>
-            </div>
-            <button onClick={() => startConnect("facebook")} className="flex items-center gap-1.5 text-xs text-blue-400 hover:text-blue-300 transition-colors border border-blue-500/20 hover:border-blue-500/40 rounded-lg px-2.5 py-1.5">
-              <Plus className="w-3.5 h-3.5" />
-              Connect
-            </button>
-          </div>
-          {connectingPlatform === "FACEBOOK" && <ConnectingRow />}
-          {connectingPlatform !== "FACEBOOK" && boundElsewhere.FACEBOOK && (
-            <BoundElsewhereCard
-              platformLabel="Facebook"
-              campaignName={boundElsewhere.FACEBOOK.campaignName}
-              reason={boundElsewhere.FACEBOOK.reason}
-            />
-          )}
-          {facebookAccounts.length === 0 && connectingPlatform !== "FACEBOOK" && !boundElsewhere.FACEBOOK ? (
-            <div className="py-5 text-center border border-dashed border-themed rounded-xl">
-              <p className="text-sm text-themed-dim">No Facebook pages linked</p>
-              <p className="mt-1 mx-auto max-w-xs text-xs text-themed-dim">
-                Facebook connects through a <span className="font-medium">Page you admin</span> — a personal profile won&apos;t work. Sign in as the Page admin, then tick the Page and allow every permission on Meta&apos;s screen.
-              </p>
-              <button onClick={() => startConnect("facebook")} className="mt-2 text-xs text-blue-400 hover:text-blue-300 transition-colors">Connect Facebook →</button>
-            </div>
-          ) : (
-            <div className="space-y-2">
-              {facebookAccounts.map((a) => {
-                const expired = a.tokenExpired || (a.tokenExpiresAt ? isBefore(new Date(a.tokenExpiresAt), new Date()) : false);
-                return (
-                  <div key={a.id} className="p-3 rounded-xl surface-secondary border border-themed space-y-2">
-                    <div className="flex items-center justify-between">
-                      <div className="flex items-center gap-2">
-                        <div className={`w-1.5 h-1.5 rounded-full ${expired ? "bg-red-400" : "bg-emerald-400"}`} />
-                        <span className="text-sm text-themed-muted">{a.username}</span>
-                        {expired && <div className="flex items-center gap-1 text-xs text-red-400"><ShieldAlert className="w-3 h-3" />Expired</div>}
-                      </div>
-                      {expired ? (
-                        <button
-                          onClick={() => startConnect("facebook")}
-                          className="-mr-1.5 flex h-9 w-9 items-center justify-center rounded-lg text-blue-400 hover:text-blue-300 hover:bg-black/5 dark:hover:bg-white/5 transition-colors touch-manipulation"
-                          aria-label="Reconnect account"
-                          title="Reconnect account"
-                        >
-                          <RefreshCw className="w-4 h-4" />
-                        </button>
-                      ) : (
-                        <button onClick={() => handleDisconnect(a.id)} disabled={disconnecting === a.id} aria-label="Disconnect account" className="-mr-1.5 flex h-9 w-9 items-center justify-center rounded-lg text-themed-dim hover:text-red-400 hover:bg-black/5 dark:hover:bg-white/5 transition-colors disabled:opacity-50 touch-manipulation">
-                          <Trash2 className="w-4 h-4" />
-                        </button>
-                      )}
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          )}
-          <PlatformPostCount
-            count={campaignVideos.flatMap((v) => v.posts).filter((p) => p.platform.toUpperCase() === "FACEBOOK").length}
-            platformLabel="Facebook"
-            syncing={syncingPlatform === "FACEBOOK"}
-          />
-        </Card>
       </div>
 
       {/* Program leaderboard (brand campaigns only) */}
