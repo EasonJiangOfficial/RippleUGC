@@ -28,6 +28,7 @@ import {
 import { brandHasUsableConnectFundingSource } from "@/lib/stripe/connect-funding";
 import {
   prepareStripeConnectPayoutsForCycle,
+  previewCycleFundingBreakdown,
   CONNECT_PAYMENT_PROVIDER,
 } from "@/lib/stripe/connect-payouts-worker";
 import {
@@ -646,6 +647,118 @@ export async function resolvePayoutRoute(brandId: string): Promise<PayoutRoute> 
   return (await brandHasUsableConnectFundingSource(brandId))
     ? "CONNECT"
     : "LEGACY_MANUAL";
+}
+
+/**
+ * Codex G14 — the hard-bind close-drift codes. The close-confirm modal echoes the
+ * route + total debit it showed the brand; the close path re-resolves and refuses to
+ * proceed if reality drifted (an admin toggle flip mid-modal turning a "manual / no
+ * debit" close into a real ACH debit, or the debit changing materially). Surfaced as a
+ * typed error the close route maps to 409 { code, currentRoute, currentTotalDebitCents }.
+ */
+export type CloseDriftCode = "ROUTE_DRIFT" | "DEBIT_DRIFT" | "PREVIEW_REQUIRED";
+
+export class PayCycleCloseError extends Error {
+  readonly code: CloseDriftCode;
+  readonly currentRoute: PayoutRoute;
+  readonly currentTotalDebitCents: number | null;
+  constructor(
+    code: CloseDriftCode,
+    currentRoute: PayoutRoute,
+    currentTotalDebitCents: number | null,
+  ) {
+    super(`Pay cycle close blocked: ${code}`);
+    this.name = "PayCycleCloseError";
+    this.code = code;
+    this.currentRoute = currentRoute;
+    this.currentTotalDebitCents = currentTotalDebitCents;
+  }
+}
+
+/** The expected route + debit the close-confirm modal echoes back (Codex G14). */
+export interface CloseExpectation {
+  expectedRoute?: PayoutRoute;
+  expectedTotalDebitCents?: number;
+}
+
+/**
+ * Codex G14: DEBIT_DRIFT tolerance for the CONNECT ACH debit — 1% of the debit,
+ * floored at 2¢. The 2¢ floor absorbs the sub-cent ACH gross-up rounding (G12) and any
+ * tiny recompute jitter; the 1% band still catches a MATERIAL change (a single creator
+ * entering/leaving the fundable set moves the debit far more than 1%). A route flip
+ * (toggle/integration change) is caught earlier by ROUTE_DRIFT, not this band.
+ */
+export function connectDebitDriftToleranceCents(debitCents: number): number {
+  return Math.max(2, Math.floor(debitCents * 0.01));
+}
+
+/**
+ * Codex G14 — hard-bind the close against what the confirm modal previewed. The close
+ * route calls this with the route it just resolved, BEFORE invoking closePayCycle, so a
+ * drift 409 leaves ZERO side effects (the cycle stays OPEN). Throws PayCycleCloseError.
+ * NOTE (residual): closePayCycle re-resolves the route internally, so a toggle flip in
+ * the sub-millisecond window between this resolve and that one is not caught — but the
+ * human-scale window (the modal open for seconds/minutes) is fully closed.
+ */
+export async function assertCloseMatchesPreview(
+  payCycleId: string,
+  route: PayoutRoute,
+  expectation: CloseExpectation | undefined,
+): Promise<void> {
+  const expectedRoute = expectation?.expectedRoute;
+  const expectedDebit = expectation?.expectedTotalDebitCents;
+
+  if (route === "LEGACY_MANUAL") {
+    // No auto-debit — a bare close is safe. Only refuse an explicit route mismatch
+    // (the modal promised an auto-pay rail; re-confirm against the manual reality).
+    if (expectedRoute && expectedRoute !== route) {
+      throw new PayCycleCloseError("ROUTE_DRIFT", route, null);
+    }
+    return;
+  }
+
+  if (route === "WISE_BATCH") {
+    // Paid from the brand's own Wise balance — no platform ACH debit, so no debit echo
+    // to compare. Require the route echo so a silent WISE_BATCH close after a preview
+    // failure is refused, and refuse a route mismatch.
+    if (!expectedRoute) {
+      throw new PayCycleCloseError("PREVIEW_REQUIRED", route, null);
+    }
+    if (expectedRoute !== route) {
+      throw new PayCycleCloseError("ROUTE_DRIFT", route, null);
+    }
+    return;
+  }
+
+  // CONNECT — the debit-bearing route.
+  const preview = await previewCycleFundingBreakdown(payCycleId);
+  const currentDebit = preview?.totalDebitCents ?? null;
+
+  // No fundable creators ⇒ this close makes NO ACH debit; nothing to hard-bind. Still
+  // refuse an explicit route mismatch.
+  if (currentDebit === null) {
+    if (expectedRoute && expectedRoute !== route) {
+      throw new PayCycleCloseError("ROUTE_DRIFT", route, null);
+    }
+    return;
+  }
+
+  // An explicit route mismatch is the ROOT CAUSE (e.g. the payout toggle flipped ON
+  // between preview and close) — surface it as ROUTE_DRIFT even when the stale echo
+  // carried no debit (its origin route, e.g. LEGACY_MANUAL, had none), rather than the
+  // vaguer PREVIEW_REQUIRED which hides the rail flip from the operator.
+  if (expectedRoute && expectedRoute !== route) {
+    throw new PayCycleCloseError("ROUTE_DRIFT", route, currentDebit);
+  }
+  if (!expectedRoute || expectedDebit == null) {
+    throw new PayCycleCloseError("PREVIEW_REQUIRED", route, currentDebit);
+  }
+  if (
+    Math.abs(currentDebit - expectedDebit) >
+    connectDebitDriftToleranceCents(currentDebit)
+  ) {
+    throw new PayCycleCloseError("DEBIT_DRIFT", route, currentDebit);
+  }
 }
 
 async function maybePrepareStripeConnectPayouts(

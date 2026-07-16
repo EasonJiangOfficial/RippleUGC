@@ -554,11 +554,19 @@ export default function BrandCreatorPaymentsPage() {
   );
   const [wiseSplit, setWiseSplit] = useState<WiseSplit | null>(null);
   const [fundingPreviewLoading, setFundingPreviewLoading] = useState(false);
+  // Codex G14: a GENUINE preview failure (5xx/network) — as opposed to a 404 "no
+  // fundable creators / not found" which is a legitimate no-debit result. Used to
+  // BLOCK a close on an auto-debit route when we couldn't confirm the numbers.
+  const [previewError, setPreviewError] = useState(false);
+  // Bumped to force a re-fetch of the preview for the SAME cycle (after a 409 drift,
+  // or the manual "Retry" affordance) without closing the modal.
+  const [previewNonce, setPreviewNonce] = useState(0);
   useEffect(() => {
     if (!confirmCloseCycle) {
       setFundingPreview(null);
       setResolvedRoute(null);
       setWiseSplit(null);
+      setPreviewError(false);
       setFundingPreviewLoading(false);
       return;
     }
@@ -567,13 +575,21 @@ export default function BrandCreatorPaymentsPage() {
     setFundingPreview(null);
     setResolvedRoute(null);
     setWiseSplit(null);
+    setPreviewError(false);
     setFundingPreviewLoading(true);
     (async () => {
       try {
         const res = await fetch(
           `/api/brand/pay-cycles/${cycleId}/funding-preview`,
         );
-        if (!res.ok) return; // leave route null — modal falls back to a neutral note
+        if (!res.ok) {
+          // Codex G14: distinguish a real failure from a no-debit result. A 404 means
+          // "no fundable creators / not found" — the close is safe (no ACH debit), so
+          // it must NOT block. A 5xx/other means we genuinely couldn't resolve the
+          // preview → mark previewError so an auto-debit close is blocked with a retry.
+          if (!cancelled && res.status >= 500) setPreviewError(true);
+          return;
+        }
         const body = (await res.json().catch(() => null)) as
           | FundingPreviewResponse
           | null;
@@ -593,7 +609,7 @@ export default function BrandCreatorPaymentsPage() {
           });
         }
       } catch {
-        /* leave route null — never blocks close */
+        if (!cancelled) setPreviewError(true);
       } finally {
         if (!cancelled) setFundingPreviewLoading(false);
       }
@@ -601,7 +617,7 @@ export default function BrandCreatorPaymentsPage() {
     return () => {
       cancelled = true;
     };
-  }, [confirmCloseCycle]);
+  }, [confirmCloseCycle, previewNonce]);
 
   // Codex F7: the auto-pay signal the "Close Cycle" button label keys on. In the
   // cycle LIST (no per-cycle preview yet) it's derived from the chosen rail + its
@@ -1043,21 +1059,52 @@ export default function BrandCreatorPaymentsPage() {
     }
   };
 
-  const handleCloseCycle = async (id: string) => {
+  // Codex G14: closing carries the LAST previewed route + debit as an echo. The server
+  // re-resolves and 409s on drift (ROUTE_DRIFT / DEBIT_DRIFT / PREVIEW_REQUIRED); on a
+  // 409 we re-fetch the preview (bump the nonce), keep the modal open, and require a
+  // fresh confirm against the new numbers. Returns true only on a real close.
+  const handleCloseCycle = async (
+    id: string,
+    expected: {
+      expectedRoute: ResolvedPayoutRoute | null;
+      expectedTotalDebitCents: number | undefined;
+    },
+  ): Promise<boolean> => {
     setClosingId(id);
     try {
       const res = await fetch(`/api/brand/pay-cycles/${id}/close`, {
         method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          expectedRoute: expected.expectedRoute ?? undefined,
+          expectedTotalDebitCents: expected.expectedTotalDebitCents,
+        }),
       });
+      if (res.status === 409) {
+        const data = await res.json().catch(() => ({}));
+        const code = (data as { code?: string }).code;
+        toast.error(
+          code === "DEBIT_DRIFT"
+            ? "The amount to debit changed — review the updated total and confirm again."
+            : code === "ROUTE_DRIFT"
+              ? "How this cycle pays out changed — review and confirm again."
+              : "Please review the funding preview and confirm again.",
+        );
+        // Re-fetch the preview for the SAME cycle; keep the modal open for a fresh confirm.
+        setPreviewNonce((n) => n + 1);
+        return false;
+      }
       if (!res.ok) {
         const data = await res.json();
         toast.error(data.error ?? "Failed to close pay cycle");
-        return;
+        return false;
       }
       toast.success("Pay cycle closed");
       fetchPayCycles();
+      return true;
     } catch {
       toast.error("Failed to close pay cycle");
+      return false;
     } finally {
       setClosingId(null);
     }
@@ -1065,12 +1112,16 @@ export default function BrandCreatorPaymentsPage() {
 
   // Brand explicitly confirms closing + paying out the cycle (no silent
   // auto-pay): the confirm dialog shows the total before the ACH debit + the
-  // Stripe Connect transfers fire.
+  // Stripe Connect transfers fire. Only closes the modal on a successful close —
+  // a 409 drift keeps it open with refreshed numbers (Codex G14).
   const confirmCloseAndPay = async () => {
     const cycle = confirmCloseCycle;
     if (!cycle) return;
-    await handleCloseCycle(cycle.id);
-    setConfirmCloseCycle(null);
+    const ok = await handleCloseCycle(cycle.id, {
+      expectedRoute: resolvedRoute,
+      expectedTotalDebitCents: fundingPreview?.totalDebitCents,
+    });
+    if (ok) setConfirmCloseCycle(null);
   };
 
   const handleExport = (payCycleId: string) => {
@@ -2678,8 +2729,32 @@ export default function BrandCreatorPaymentsPage() {
                 )}
               </div>
             )}
-          {confirmCloseCycle !== null && (
-            <CycleFundsCheck cycleTotalDollars={confirmCloseCycle.totalOwed ?? 0} />
+          {/* Codex G14: the funds check is a CONNECT-only ACH-debit coverage meter —
+              render it ONLY on the CONNECT route, fed the TRUE fee-inclusive debit
+              (fundingPreview.totalDebitCents), never on Wise/manual (no ACH debit) and
+              never against totalOwed (creator comp, excludes fees). */}
+          {resolvedRoute === "CONNECT" && fundingPreview !== null && (
+            <CycleFundsCheck
+              cycleTotalDollars={fundingPreview.totalDebitCents / 100}
+            />
+          )}
+          {/* Codex G14: a genuine preview failure on an auto-debit route blocks the
+              close (we can't confirm the debit) with a retry affordance. */}
+          {previewError && modalWillAutoPay && (
+            <div className="rounded-xl border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-sm text-amber-700 dark:text-amber-300">
+              <p>
+                We couldn&apos;t load this cycle&apos;s funding preview, so closing is
+                paused to avoid an unconfirmed debit.
+              </p>
+              <button
+                type="button"
+                onClick={() => setPreviewNonce((n) => n + 1)}
+                disabled={fundingPreviewLoading}
+                className="mt-2 inline-flex items-center gap-1 text-xs font-semibold underline disabled:opacity-50"
+              >
+                Retry preview
+              </button>
+            </div>
           )}
           <div className="flex justify-end gap-3">
             <Button
@@ -2694,6 +2769,9 @@ export default function BrandCreatorPaymentsPage() {
               variant="primary"
               size="sm"
               onClick={confirmCloseAndPay}
+              disabled={
+                fundingPreviewLoading || (previewError && modalWillAutoPay)
+              }
               isLoading={
                 confirmCloseCycle !== null && closingId === confirmCloseCycle.id
               }

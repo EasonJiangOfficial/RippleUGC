@@ -2,12 +2,46 @@ import { NextRequest, NextResponse } from "next/server";
 import { requireSession } from "@/lib/session";
 import { guardAdminImpersonation } from "@/lib/admin/impersonation";
 import { prisma } from "@/lib/prisma";
-import { closePayCycle } from "@/lib/pay-cycle-service";
+import {
+  closePayCycle,
+  resolvePayoutRoute,
+  assertCloseMatchesPreview,
+  PayCycleCloseError,
+  type CloseExpectation,
+  type PayoutRoute,
+} from "@/lib/pay-cycle-service";
 import { toNum } from "@/lib/money";
 import { blockIfCommunityOrg } from "@/lib/community";
 
+const PAYOUT_ROUTES: readonly PayoutRoute[] = [
+  "CONNECT",
+  "WISE_BATCH",
+  "LEGACY_MANUAL",
+];
+
+/**
+ * Codex G14: parse the close-confirm modal's echo — the route + total debit it last
+ * previewed. Missing/garbage fields resolve to `undefined`; the service then enforces
+ * PREVIEW_REQUIRED on an auto-debit route rather than trusting a bare close.
+ */
+function parseExpectation(body: unknown): CloseExpectation {
+  if (!body || typeof body !== "object") return {};
+  const b = body as Record<string, unknown>;
+  const expectedRoute =
+    typeof b.expectedRoute === "string" &&
+    (PAYOUT_ROUTES as readonly string[]).includes(b.expectedRoute)
+      ? (b.expectedRoute as PayoutRoute)
+      : undefined;
+  const expectedTotalDebitCents =
+    typeof b.expectedTotalDebitCents === "number" &&
+    Number.isFinite(b.expectedTotalDebitCents)
+      ? b.expectedTotalDebitCents
+      : undefined;
+  return { expectedRoute, expectedTotalDebitCents };
+}
+
 export async function POST(
-  _req: NextRequest,
+  req: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
   const { userId, error } = await requireSession();
@@ -24,6 +58,17 @@ export async function POST(
   if (communityBlocked) return communityBlocked;
 
   const { id } = await params;
+
+  // Codex G14: the confirm modal echoes back the route + debit it previewed. A missing
+  // body (LEGACY_MANUAL close with no debit) is fine; the service enforces the echo on
+  // auto-debit routes.
+  let rawBody: unknown = null;
+  try {
+    rawBody = await req.json();
+  } catch {
+    rawBody = null;
+  }
+  const expectation = parseExpectation(rawBody);
 
   const payCycle = await prisma.payCycle.findUnique({
     where: { id },
@@ -43,6 +88,13 @@ export async function POST(
   }
 
   try {
+    // Codex G14: hard-bind the close to the confirm modal's echoed route + debit
+    // BEFORE any money-minting work. On drift this throws PayCycleCloseError and
+    // closePayCycle is never called — so a ROUTE_DRIFT/DEBIT_DRIFT/PREVIEW_REQUIRED
+    // leaves ZERO side effects (no PaymentIntent, no queue job, cycle stays OPEN).
+    const route = await resolvePayoutRoute(payCycle.brandId);
+    await assertCloseMatchesPreview(id, route, expectation);
+
     const closed = await closePayCycle(id);
     // Serialize Decimal money columns to plain numbers (audit P1-8).
     return NextResponse.json({
@@ -56,6 +108,19 @@ export async function POST(
       })),
     });
   } catch (err) {
+    // Codex G14: a drift/echo mismatch is a 409 with a machine-readable code + the
+    // CURRENT route/debit, so the client re-previews and requires a fresh confirm.
+    if (err instanceof PayCycleCloseError) {
+      return NextResponse.json(
+        {
+          code: err.code,
+          error: err.message,
+          currentRoute: err.currentRoute,
+          currentTotalDebitCents: err.currentTotalDebitCents,
+        },
+        { status: 409 },
+      );
+    }
     const message = err instanceof Error ? err.message : "Failed to close pay cycle";
     return NextResponse.json({ error: message }, { status: 500 });
   }
