@@ -17,8 +17,10 @@ import { GlassCard } from "@/components/ui/GlassCard";
 import { Spinner } from "@/components/ui/Spinner";
 import { TikTokIcon } from "@/components/ui/PlatformIcon";
 import { ConnectWarmupWarningModal } from "@/components/accounts/ConnectWarmupWarningModal";
+import { BoundElsewhereCard } from "@/components/accounts/BoundElsewhereCard";
 import { useConnectWithWarning } from "@/lib/hooks/useConnectWithWarning";
 import { startOAuthFlow, watchPopupClosed } from "@/lib/oauth-popup";
+import { parseBoundElsewhere } from "@/lib/oauth-connect-helpers";
 import {
   stepListVariants,
   stepItemVariants,
@@ -33,24 +35,6 @@ interface ConnectedAccount {
   readonly id: string;
   readonly platform: string;
   readonly username: string;
-}
-
-/** sync-from-pfm's report that the just-connected account is in use elsewhere. */
-interface BoundElsewhereItem {
-  readonly platform: string;
-  readonly campaignName: string | null;
-}
-
-/** Narrow sync-from-pfm's `boundElsewhere` array off an unknown JSON body. */
-function parseBoundElsewhere(raw: unknown): readonly BoundElsewhereItem[] {
-  const list = (raw as { boundElsewhere?: unknown })?.boundElsewhere;
-  if (!Array.isArray(list)) return [];
-  return list.filter(
-    (b): b is BoundElsewhereItem =>
-      typeof b === "object" &&
-      b !== null &&
-      typeof (b as BoundElsewhereItem).platform === "string",
-  );
 }
 
 const POLL_INTERVAL_MS = 3_000;
@@ -132,6 +116,19 @@ export function StepAccounts({ campaign, onNext, onBack }: StepAccountsProps) {
     pollingRef.current = true;
     const platform = pendingPlatformRef.current;
     try {
+      // Snapshot the account ids already present on THIS campaign when
+      // polling starts. Without this, "connect ANOTHER account of the same
+      // platform" resolved the poll instantly on the OLD account — the
+      // predicate below only checked "does the campaign have a same-platform
+      // account", which was already true before the new connect even landed.
+      // A same-platform account only counts as "done" now if it's NEW vs this
+      // snapshot (brand-new row) or wasn't in it (a pre-existing row that just
+      // got adopted/re-pointed onto this campaign) — both cases collapse into
+      // "not in the snapshot", since `next` here is already scoped to this
+      // campaign's connected accounts only (parseAccounts reads the campaign
+      // GET's own connectedAccounts field).
+      const baseline = await refreshAccounts();
+      const snapshotIds = new Set(baseline.map((a) => a.id));
       for (let i = 0; i < POLL_MAX_ATTEMPTS; i++) {
         if (platform) {
           const res = await fetch(
@@ -143,7 +140,8 @@ export function StepAccounts({ campaign, onNext, onBack }: StepAccountsProps) {
           const body =
             res && res.ok ? await res.json().catch(() => null) : null;
           // Actively bound to another campaign → surface it and stop. Never
-          // move it automatically; never loop on the silent no-op.
+          // move it automatically; never loop on the silent no-op. Takes
+          // precedence over the done-predicate below.
           const be = parseBoundElsewhere(body).find(
             (b) => b.platform.toUpperCase() === platform.toUpperCase(),
           );
@@ -160,14 +158,18 @@ export function StepAccounts({ campaign, onNext, onBack }: StepAccountsProps) {
           );
         }
         const next = await refreshAccounts();
-        // Break when THIS campaign now has the connected platform (the attach
-        // landed) — covers a reconnect that REUSES the existing row id, which
-        // the old "a brand-new account id appeared" check missed entirely.
+        // Break when THIS campaign gains a same-platform account this poll
+        // did NOT already see at the start — covers both a reconnect that
+        // REUSES an existing row id (adopted/re-pointed onto this campaign)
+        // and a brand-new row, while never firing on an account that was
+        // already sitting here before this connect attempt began.
         const done = platform
           ? next.some(
-              (a) => a.platform.toUpperCase() === platform.toUpperCase(),
+              (a) =>
+                a.platform.toUpperCase() === platform.toUpperCase() &&
+                !snapshotIds.has(a.id),
             )
-          : next.length > 0;
+          : next.length > snapshotIds.size;
         if (done) break;
         await new Promise((r) => setTimeout(r, POLL_INTERVAL_MS));
       }
@@ -311,18 +313,7 @@ export function StepAccounts({ campaign, onNext, onBack }: StepAccountsProps) {
               </p>
             )}
             {linked.length === 0 && !busy && boundHere && (
-              <div
-                role="status"
-                className="p-3 rounded-xl border border-amber-400/40 bg-amber-50 dark:bg-amber-500/10 text-sm text-amber-700 dark:text-amber-300 space-y-1"
-              >
-                <p className="font-medium">
-                  This {title} account is already connected to “{boundHere}”.
-                </p>
-                <p className="text-amber-700/80 dark:text-amber-300/80">
-                  An account can post for one campaign at a time. Move it from
-                  the Accounts page, or connect a different {title} account.
-                </p>
-              </div>
+              <BoundElsewhereCard platformLabel={title} campaignName={boundHere} />
             )}
             {busy && (
               <div className="flex items-center gap-2 text-sm text-themed-muted">
