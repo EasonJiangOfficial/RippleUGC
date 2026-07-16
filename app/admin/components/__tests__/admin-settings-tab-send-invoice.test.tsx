@@ -247,3 +247,69 @@ describe("AdminSettingsTab — Send Stripe invoice", () => {
     ).toBeInTheDocument();
   });
 });
+
+describe("AdminSettingsTab — Send Stripe invoice: GET failure robustness", () => {
+  it("shows an error banner when GET /api/admin/brand-billing fails, and Send stays disabled", async () => {
+    const mock = vi.fn(async (url: string) => {
+      if (url === "/api/admin/brand-billing") {
+        return { ok: false, json: async () => ({ error: "boom" }) } as Response;
+      }
+      throw new Error(`unexpected fetch: ${url}`);
+    });
+    vi.stubGlobal("fetch", mock);
+    renderTab();
+
+    const select = screen.getByLabelText("Brand to invoice");
+    fireEvent.focus(select);
+
+    await waitFor(() =>
+      expect(mock).toHaveBeenCalledWith("/api/admin/brand-billing"),
+    );
+    expect(
+      await screen.findByText(/Failed to load brands/),
+    ).toBeInTheDocument();
+    // No brands loaded, so nothing selectable — Send stays disabled.
+    expect(screen.getByRole("button", { name: /Send invoice/ })).toBeDisabled();
+  });
+
+  it("re-fetches on the next selector focus after a GET failure, and a successful retry clears the error banner and populates options", async () => {
+    let getCount = 0;
+    const mock = vi.fn(async (url: string) => {
+      if (url === "/api/admin/brand-billing") {
+        getCount += 1;
+        if (getCount === 1) {
+          return { ok: false, json: async () => ({ error: "boom" }) } as Response;
+        }
+        return {
+          ok: true,
+          json: async () => ({
+            brands: [ACME],
+            brandSeatPriceUsd: 49,
+            brandCalendlyUrl: null,
+          }),
+        } as Response;
+      }
+      throw new Error(`unexpected fetch: ${url}`);
+    });
+    vi.stubGlobal("fetch", mock);
+    renderTab();
+
+    const select = screen.getByLabelText("Brand to invoice");
+
+    // First focus: GET fails, error banner shows.
+    fireEvent.focus(select);
+    await waitFor(() => expect(mock).toHaveBeenCalledTimes(1));
+    await screen.findByText(/Failed to load brands/);
+
+    // Second focus (e.g. admin re-opens the selector): must re-fetch, not
+    // stay bricked by a stale non-null `brands` value.
+    fireEvent.blur(select);
+    fireEvent.focus(select);
+    await waitFor(() => expect(mock).toHaveBeenCalledTimes(2));
+
+    await screen.findByRole("option", { name: /Acme Co/ });
+    expect(
+      screen.queryByText(/Failed to load brands/),
+    ).not.toBeInTheDocument();
+  });
+});

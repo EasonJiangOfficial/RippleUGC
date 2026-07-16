@@ -132,6 +132,7 @@ function BrandBillingSettingsGroup({
   // this card adds no fetch on the Settings tab's initial render.
   const [brands, setBrands] = useState<BrandBillingRow[] | null>(null);
   const [loadingBrands, setLoadingBrands] = useState(false);
+  const [loadBrandsError, setLoadBrandsError] = useState<string | null>(null);
   const [selectedBrandId, setSelectedBrandId] = useState("");
   const [sendingInvoice, setSendingInvoice] = useState(false);
   const [invoiceResult, setInvoiceResult] = useState<string | null>(null);
@@ -139,19 +140,24 @@ function BrandBillingSettingsGroup({
   const seatPrice = settingsForm.brandSeatPriceUsd;
   const calendlyUrl = settingsForm.brandCalendlyUrl ?? "";
 
+  // On failure, `brands` is deliberately left `null` (not `[]`) so the
+  // `brands !== null || loadingBrands` guard below still allows a retry the
+  // next time the selector gains focus, instead of silently bricking the
+  // feature until a full page reload.
   const loadBrands = async () => {
     if (brands !== null || loadingBrands) return;
     setLoadingBrands(true);
+    setLoadBrandsError(null);
     try {
       const res = await fetch("/api/admin/brand-billing");
       if (res.ok) {
         const data = await res.json();
         setBrands(data.brands ?? []);
       } else {
-        setBrands([]);
+        setLoadBrandsError("Error: Failed to load brands. Click the selector to retry.");
       }
     } catch {
-      setBrands([]);
+      setLoadBrandsError("Error: Failed to load brands. Click the selector to retry.");
     } finally {
       setLoadingBrands(false);
     }
@@ -398,6 +404,11 @@ function BrandBillingSettingsGroup({
             {sendingInvoice ? "Sending…" : "Send invoice"}
           </button>
         </div>
+        {loadBrandsError && (
+          <div className="rounded-lg px-3 py-2 text-sm font-medium bg-red-500/20 text-red-400">
+            {loadBrandsError}
+          </div>
+        )}
         {invoiceResult && (
           <div
             className={`rounded-lg px-3 py-2 text-sm font-medium ${
