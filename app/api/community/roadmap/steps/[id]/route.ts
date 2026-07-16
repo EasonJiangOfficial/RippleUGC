@@ -127,25 +127,13 @@ async function patchHandler(
     data.startDayOffset = canonicalStartOffset(effStart, effEnd);
   }
 
-  // If the deadline moved — the within-week day OR the week itself (both change
-  // the absolute due date) — clear the reminder bookkeeping so the cron
-  // re-evaluates due/overdue against the NEW date (completedAt is preserved).
-  if (parsed.data.dueDayOffset !== undefined || parsed.data.week !== undefined) {
-    await prisma.roadmapStepProgress.updateMany({
-      where: { stepId: id },
-      data: { dueReminderSentAt: null, overdueSentAt: null },
-    });
-  }
-
-  const step = await prisma.roadmapStep.update({ where: { id }, data });
-
-  // FULL-REPLACE field reconcile by id: entries WITH an id are updated,
-  // entries WITHOUT an id are created, and any existing field NOT present in
-  // this array is deleted (cascading its responses). A separate transaction
-  // from the scalar step update above (same relaxed-atomicity precedent as
-  // the day-window read→validate→write elsewhere in this route) — the
-  // reconcile itself is atomic (delete+create+update all-or-nothing).
-  let stepFields: Awaited<ReturnType<typeof prisma.roadmapStepField.findMany>> | undefined;
+  // FULL-REPLACE field reconcile by id, VALIDATED (including the IDOR check)
+  // BEFORE any write below (fix round 1, verifier finding: a scalar update
+  // must never commit ahead of a 400 on the fields payload — a PATCH carrying
+  // both must be all-or-nothing). This block only READS
+  // (roadmapStepField.findMany) and computes what to delete; it performs no
+  // writes itself.
+  let toDelete: string[] = [];
   if (fields !== undefined) {
     const existingFields = await prisma.roadmapStepField.findMany({
       where: { stepId: id },
@@ -156,40 +144,73 @@ async function patchHandler(
 
     // IDOR: an incoming id not owned by THIS step (another step, possibly in
     // another org entirely) is rejected outright — never silently adopted.
+    // This runs BEFORE the transaction below, so a 400 here means ZERO writes
+    // anywhere in this PATCH — including the scalar step update.
     for (const f of fields) {
       if (f.id && !existingIds.has(f.id)) {
         return NextResponse.json({ error: "Field not found on this step" }, { status: 400 });
       }
     }
 
-    const toDelete = [...existingIds].filter((eid) => !incomingIds.has(eid));
-    await prisma.$transaction([
-      ...(toDelete.length > 0
-        ? [prisma.roadmapStepField.deleteMany({ where: { id: { in: toDelete } } })]
-        : []),
-      ...fields.map((f, i) =>
-        f.id
-          ? prisma.roadmapStepField.update({
-              where: { id: f.id },
-              data: { label: f.label, type: f.type, required: f.required, mapping: f.mapping, sortOrder: i },
-            })
-          : prisma.roadmapStepField.create({
-              data: {
-                stepId: id,
-                label: f.label,
-                type: f.type,
-                required: f.required,
-                mapping: f.mapping,
-                sortOrder: i,
-              },
-            }),
-      ),
-    ]);
-    stepFields = await prisma.roadmapStepField.findMany({
-      where: { stepId: id },
-      orderBy: { sortOrder: "asc" },
-    });
+    toDelete = [...existingIds].filter((eid) => !incomingIds.has(eid));
   }
+
+  // ALL validation (scalar schema, day-window, module IDOR, field IDOR) is
+  // now complete — everything from here on WRITES, and it all lands in ONE
+  // literal $transaction array so a mid-PATCH failure can never partially
+  // apply: the scalar step update, the reminder-bookkeeping clear, and the
+  // full field reconcile (delete + update + create) are all-or-nothing
+  // together. The step update is always element 0.
+  const stepUpdateOp = prisma.roadmapStep.update({ where: { id }, data });
+  const results = await prisma.$transaction([
+    stepUpdateOp,
+    // If the deadline moved — the within-week day OR the week itself (both
+    // change the absolute due date) — clear the reminder bookkeeping so the
+    // cron re-evaluates due/overdue against the NEW date (completedAt is
+    // preserved).
+    ...(parsed.data.dueDayOffset !== undefined || parsed.data.week !== undefined
+      ? [
+          prisma.roadmapStepProgress.updateMany({
+            where: { stepId: id },
+            data: { dueReminderSentAt: null, overdueSentAt: null },
+          }),
+        ]
+      : []),
+    ...(toDelete.length > 0
+      ? [prisma.roadmapStepField.deleteMany({ where: { id: { in: toDelete } } })]
+      : []),
+    ...(fields !== undefined
+      ? fields.map((f, i) =>
+          f.id
+            ? prisma.roadmapStepField.update({
+                where: { id: f.id },
+                data: { label: f.label, type: f.type, required: f.required, mapping: f.mapping, sortOrder: i },
+              })
+            : prisma.roadmapStepField.create({
+                data: {
+                  stepId: id,
+                  label: f.label,
+                  type: f.type,
+                  required: f.required,
+                  mapping: f.mapping,
+                  sortOrder: i,
+                },
+              }),
+        )
+      : []),
+  ]);
+  const step = results[0] as Awaited<typeof stepUpdateOp>;
+
+  // Fresh read (post-commit — reads don't need to be inside the write
+  // transaction) so the response reflects the reconciled field set, including
+  // real ids for newly-created fields.
+  const stepFields =
+    fields !== undefined
+      ? await prisma.roadmapStepField.findMany({
+          where: { stepId: id },
+          orderBy: { sortOrder: "asc" },
+        })
+      : undefined;
 
   return NextResponse.json({ step: stepFields !== undefined ? { ...step, fields: stepFields } : step });
 }

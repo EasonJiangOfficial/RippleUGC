@@ -271,6 +271,32 @@ describe("PATCH /roadmap/steps/[id] — field full-replace reconcile", () => {
     expect(prismaMock.roadmapStepField.deleteMany).not.toHaveBeenCalled();
   });
 
+  it("ATOMICITY (fix round 1): a PATCH with valid scalar edits + one foreign fieldId → 400, and the scalar update NEVER writes (all-or-nothing)", async () => {
+    ownStep("TODO");
+    echoUpdate();
+    prismaMock.roadmapStepField.findMany.mockResolvedValueOnce([{ id: "f-own-1" }]); // this step's real fields
+    const res = await patchStep(
+      jsonReq(
+        {
+          title: "New title", // valid scalar edit, carried in the SAME PATCH
+          fields: [{ id: "someone-elses-field-id", label: "x", type: "TEXT", required: false, mapping: "NONE" }],
+        },
+        "PATCH",
+      ),
+      params(),
+    );
+    expect(res.status).toBe(400);
+    // The bug this guards against: the scalar roadmapStep.update used to
+    // commit BEFORE the field IDOR check ran, so a 400 here still persisted
+    // "New title". Now the IDOR check runs before ANY write, so the scalar
+    // update must never even be attempted (never mind commit) on this path.
+    expect(prismaMock.roadmapStep.update).not.toHaveBeenCalled();
+    expect(prismaMock.$transaction).not.toHaveBeenCalled();
+    expect(prismaMock.roadmapStepField.update).not.toHaveBeenCalled();
+    expect(prismaMock.roadmapStepField.create).not.toHaveBeenCalled();
+    expect(prismaMock.roadmapStepField.deleteMany).not.toHaveBeenCalled();
+  });
+
   it("an empty fields array deletes ALL existing fields (cascade — responses go with them)", async () => {
     ownStep("TODO");
     echoUpdate();

@@ -26,6 +26,10 @@ const { requireLeaderMock, prismaMock } = vi.hoisted(() => ({
     roadmapWeek: { findMany: vi.fn(), upsert: vi.fn() },
     roadmapStepProgress: { findMany: vi.fn(), updateMany: vi.fn() },
     brandMembership: { findMany: vi.fn() },
+    // PATCH steps/[id] bundles the scalar update (+ reminder-clear + field
+    // reconcile, when present) into ONE $transaction (fix round 1: all-or-
+    // nothing). No test here sends `fields`, so this just runs the array through.
+    $transaction: vi.fn((arr: unknown[]) => Promise.all(arr)),
   },
 }));
 vi.mock("@/lib/community/auth", () => ({ requireOrgLeader: requireLeaderMock }));
