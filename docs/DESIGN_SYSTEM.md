@@ -158,6 +158,66 @@
 > components and converting them wasn't reachable at the same confidence bar
 > as the Card/spinner swaps within this wave's time budget.
 >
+> ### R3-W3 — finances (+ new earnings/statements) + settings + auth + onboarding
+> Third screen wave, per the plan's own §10 partition ("W3 finances (+ new
+> earnings/statements) + settings (post-#827 reskin) + auth + onboarding").
+> `GlassCard` migrated to `@/components/shadcn/card` (`Card`) across
+> `app/finances/page.tsx`, `app/finances/video/[campaignId]/[videoId]/page.tsx`,
+> every `components/settings/*.tsx` facet card (`CreatorSettingsSections`,
+> `PasswordSection`, `EmailNotificationsCard`, `CreatorAccountCard`,
+> `CreatorAlertEmailCard`, `FeaturesSettingsCard`, `PayoutCycleCard`,
+> `VisibilitySettingsCard`, `BrandSettingsSections`,
+> `CommunitySettingsSections`), and the onboarding wizard
+> (`app/onboarding/brand/page.tsx` — 2615 lines, 25 cards — plus
+> `components/onboarding/{StepCampaign,StepHashtags,StepDailyLimit,StepPay,
+> StepAccounts,StepTour}.tsx`), with the same padding compaction as W1/W2
+> (`p-6`→`p-5`, `space-y-6`→`space-y-5`, `p-7`/`p-8` modal-style cards→`p-6`,
+> `!p-*` overrides on GlassCard dropped since `Card` has no baked-in padding
+> to fight). Section/page-level `Spinner` loaders → `RippleLoader`
+> (`variant="drop"` full-page bounded with `className="absolute"` inside a
+> `relative` wrapper); tiny inline button/status spinners paired with
+> adjacent text (avatar-upload overlay, OAuth "Connecting…"/"Waiting for
+> Google…" rows) were left as-is, matching W1/W2's rule.
+>
+> **§6 "new earnings/statements" scope decision:** the earnings-over-time
+> chart already existed (`components/finances/UnifiedEarningsChart.tsx`,
+> rendered from `app/finances/page.tsx`) — reskinned in place, no new
+> feature. "Payout statements" did NOT exist as a page, route, or API
+> (`app/api/finances/` has no statements endpoint; the underlying Prisma
+> models — `PayCycle`, `PayCycleEntry`, `PayoutTransfer`,
+> `PaymentTransaction` — exist but nothing assembles a creator-scoped
+> statement list from them). Per this wave's presentational-only mandate for
+> such additions, `components/finances/PayoutStatementsSection.tsx` was built
+> as a PRESENTATIONAL SHELL ONLY: it renders whatever `statements` prop it's
+> given (default `[]` → empty state, so it can never show fabricated
+> numbers), but is **NOT mounted anywhere** and has no data wiring. The
+> route, the API, the data query, and nav placement are FLAGGED as needing
+> an orchestrator brief — not invented here.
+>
+> **Auth route group (login/register/community-login) had NOTHING to
+> migrate**: `app/login/**`, `app/register/**`, `app/community/login/**`,
+> and `components/auth/{AuthShell,RippleField}.tsx` never used `GlassCard` —
+> they use a bespoke `AuthCard` component from a prior dedicated redesign
+> (PR #687, "auth card redesign + water-physics ripple field") that predates
+> and is unrelated to this shadcn migration, and contain no `Spinner`/
+> `Loader2`/`animate-spin` loading-circle usage (loading states route through
+> `Button`'s built-in `isLoading` spinner, out of scope per the Button
+> impersonation-gate hazard). `AuthCard`'s hand-rolled surface was left
+> as-is — same precedent as W1/W2 leaving raw `.glass-panel`/hand-rolled
+> non-GlassCard surfaces untouched — flagged for a future coherence sweep to
+> decide whether it should also become `Card`.
+>
+> One native `<select>` (`components/settings/PayoutCycleCard.tsx` — payout
+> cadence, drives conditional `DaysOfMonthPicker` rendering) was deferred for
+> the same reason as W2's 8: stateful entanglement with conditional UI, not a
+> clean drop-in within this wave's confidence bar.
+>
+> New regression tests: `__tests__/components/redesign-w3-glasscard-retired.test.ts`
+> source-scans every migrated file for `GlassCard` (mirrors the W2 test);
+> `components/finances/__tests__/PayoutStatementsSection.test.tsx` covers the
+> new presentational shell (Card surface, empty state with no fabricated
+> rows, real-data rendering, disabled-Download-when-no-URL).
+>
 > ---
 > *(Everything below documents the CURRENT/live app kit — still authoritative
 > until each surface is migrated off it.)*

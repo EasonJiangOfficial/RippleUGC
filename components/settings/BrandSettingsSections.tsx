@@ -21,7 +21,8 @@
  */
 import { useEffect, useState, useCallback } from "react";
 import { fullLogout } from "@/lib/auth/logout";
-import { GlassCard } from "@/components/ui/GlassCard";
+import { Card } from "@/components/shadcn/card";
+import { RippleLoader } from "@/components/shadcn/ripple-loader";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
 import { Spinner } from "@/components/ui/Spinner";
@@ -371,8 +372,8 @@ export function BrandSettingsSections() {
 
   if (isLoading) {
     return (
-      <div className="flex h-[50vh] items-center justify-center">
-        <Spinner size="lg" />
+      <div className="relative flex h-[50vh] items-center justify-center">
+        <RippleLoader variant="drop" className="absolute" />
       </div>
     );
   }
@@ -382,7 +383,7 @@ export function BrandSettingsSections() {
   return (
     <div className="space-y-6">
       {/* ── Program Details ────────────────────────────────────────── */}
-      <GlassCard>
+      <Card className="p-5">
         <div className="flex items-center gap-3 mb-6 pb-4 border-b border-themed">
           <Building2 className="h-5 w-5 text-blue-500 dark:text-blue-400" />
           <h2 className="text-base font-semibold text-themed">Program Details</h2>
@@ -569,10 +570,10 @@ export function BrandSettingsSections() {
             </Button>
           </div>
         </div>
-      </GlassCard>
+      </Card>
 
       {/* ── Brand Colors ───────────────────────────────────────────── */}
-      <GlassCard>
+      <Card className="p-5">
         <div className="flex items-center gap-3 mb-6 pb-4 border-b border-themed">
           <Palette className="h-5 w-5 text-cyan-500 dark:text-cyan-400" />
           <h2 className="text-base font-semibold text-themed">Brand Colors</h2>
@@ -736,7 +737,7 @@ export function BrandSettingsSections() {
             </Button>
           </div>
         </div>
-      </GlassCard>
+      </Card>
 
       {/* ── Payout Cycle ───────────────────────────────────────────── */}
       <PayoutCycleCard />
@@ -757,7 +758,7 @@ export function BrandSettingsSections() {
       <FeaturesSettingsCard endpoint="/api/brand/settings" />
 
       {/* ── Danger Zone ────────────────────────────────────────────── */}
-      <GlassCard className="border-red-500/20">
+      <Card className="p-5 border-red-500/20">
         <div className="flex items-center gap-3 mb-6 pb-4 border-b border-themed">
           <Shield className="h-5 w-5 text-red-500 dark:text-red-400" />
           <h2 className="text-base font-semibold text-red-500 dark:text-red-300/90">
@@ -789,7 +790,7 @@ export function BrandSettingsSections() {
             Delete Account
           </Button>
         </div>
-      </GlassCard>
+      </Card>
     </div>
   );
 }
