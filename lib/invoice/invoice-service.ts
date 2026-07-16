@@ -33,26 +33,58 @@ export const MAX_LINE_ITEMS = 8;
 
 const paymentMethodSchema = z.enum(["PAYPAL", "WISE", "ACH", "WIRE"]);
 
+/**
+ * Upper bounds on money/quantity fields — the DB column is
+ * `Decimal(12, 2)` (max magnitude 9_999_999_999.99), and individual
+ * unitAmount/perSeat/flatMonthly fields are capped well below that so that
+ * quantity * unitAmount (or seats * perSeat) can't overflow the column
+ * before the computed-total guard in computeInvoiceTotals even runs. See
+ * MAX_TOTAL below for the belt-and-suspenders guard on the computed total.
+ */
+export const MAX_MONEY_FIELD = 9_999_999.99;
+export const MAX_QUANTITY_FIELD = 99_999;
+
 const lineItemInputSchema = z.object({
   title: z.string().trim().min(1, "Line item title is required").max(200),
   description: z.string().trim().max(1000).nullable().optional(),
   quantity: z
     .number()
     .finite("Line item quantity must be a finite number")
-    .positive("Line item quantity must be greater than zero"),
+    .positive("Line item quantity must be greater than zero")
+    .max(MAX_QUANTITY_FIELD, `Line item quantity cannot exceed ${MAX_QUANTITY_FIELD}`),
   unitAmount: z
     .number()
     .finite("Line item unit amount must be a finite number")
-    .nonnegative("Line item unit amount cannot be negative"),
+    .nonnegative("Line item unit amount cannot be negative")
+    .max(MAX_MONEY_FIELD, `Line item unit amount cannot exceed ${MAX_MONEY_FIELD}`),
 });
 
 export const invoiceInputSchema = z
   .object({
     brandId: z.string().min(1),
     structure: z.enum(["SEAT_BASED", "FLAT_MONTHLY"]),
-    seats: z.number().finite().int().positive().nullable().optional(),
-    perSeat: z.number().finite().nonnegative().nullable().optional(),
-    flatMonthly: z.number().finite().nonnegative().nullable().optional(),
+    seats: z
+      .number()
+      .finite()
+      .int()
+      .positive()
+      .max(MAX_QUANTITY_FIELD, `seats cannot exceed ${MAX_QUANTITY_FIELD}`)
+      .nullable()
+      .optional(),
+    perSeat: z
+      .number()
+      .finite()
+      .nonnegative()
+      .max(MAX_MONEY_FIELD, `perSeat cannot exceed ${MAX_MONEY_FIELD}`)
+      .nullable()
+      .optional(),
+    flatMonthly: z
+      .number()
+      .finite()
+      .nonnegative()
+      .max(MAX_MONEY_FIELD, `flatMonthly cannot exceed ${MAX_MONEY_FIELD}`)
+      .nullable()
+      .optional(),
     currency: z.string().trim().min(1).max(10).optional(),
     invoiceDate: z.coerce.date(),
     dueDate: z.coerce.date().nullable().optional(),
@@ -144,10 +176,38 @@ export interface ComputedTotals {
 }
 
 /**
+ * Belt-and-suspenders cap on the COMPUTED total, on top of the per-field
+ * MAX_MONEY_FIELD/MAX_QUANTITY_FIELD caps in invoiceInputSchema. Per-field
+ * caps alone don't stop quantity(99_999) * unitAmount(9_999_999.99) from
+ * blowing well past the Decimal(12,2) column's max magnitude
+ * (9_999_999_999.99) — that multiplication (or summing several large line
+ * items, or a large subtotal + large tax) is exactly what this guard exists
+ * to catch before the value ever reaches Prisma/Postgres.
+ */
+export const MAX_TOTAL = 9_999_999_999.99;
+
+/**
+ * Thrown by computeInvoiceTotals when the server-computed total (or
+ * subtotal) would exceed what the Decimal(12,2) column can store. Callers
+ * (the invoice create/update routes) catch this and return a clean 400
+ * instead of letting a Decimal-overflow DB error surface as an uncaught 500.
+ */
+export class InvoiceTotalOverflowError extends Error {
+  constructor(total: number) {
+    super(`Invoice total ${total} exceeds the maximum storable amount (${MAX_TOTAL})`);
+    this.name = "InvoiceTotalOverflowError";
+  }
+}
+
+/**
  * Recomputes every line item's `amount` (quantity * unitAmount) and the
  * invoice subtotal/total server-side. Any client-supplied `amount`, `total`,
  * or `subtotal` field is discarded — this is the ONLY source of truth for
  * money on the invoice.
+ *
+ * Throws InvoiceTotalOverflowError if the computed subtotal or total would
+ * exceed MAX_TOTAL (see caps rationale above) — per-field zod caps bound
+ * each input, but not their product/sum.
  */
 export function computeInvoiceTotals(
   lineItems: readonly { title: string; description?: string | null; quantity: number; unitAmount: number }[],
@@ -164,6 +224,9 @@ export function computeInvoiceTotals(
   const subtotal = roundCents(computed.reduce((sum, item) => sum + item.amount, 0));
   const tax = roundCents(taxAmount);
   const total = roundCents(subtotal + tax);
+  if (subtotal > MAX_TOTAL || total > MAX_TOTAL) {
+    throw new InvoiceTotalOverflowError(Math.max(subtotal, total));
+  }
   return { lineItems: computed, subtotal, tax, total };
 }
 

@@ -471,6 +471,66 @@ describe("POST /api/admin/invoices — validation", () => {
     const res = await createPOST(req);
     expect(res.status).toBe(400);
   });
+
+  // ─── Decimal(12,2) overflow guard ─────────────────────────────────────────
+
+  it("line-item unitAmount over the per-field cap -> 400, no write", async () => {
+    const res = await createPOST(
+      jsonReq("/api/admin/invoices", "POST", {
+        ...validPayload(),
+        lineItems: [{ title: "x", quantity: 1, unitAmount: 10_000_000 }],
+      }),
+    );
+    expect(res.status).toBe(400);
+    expect(mp.invoice.create).not.toHaveBeenCalled();
+  });
+
+  it("fields individually under-cap but whose computed total exceeds the guard -> 400, no write", async () => {
+    // quantity=2000 and unitAmount=9_999_999 each pass the per-field zod
+    // caps, but the product blows past the computed-total guard.
+    const res = await createPOST(
+      jsonReq("/api/admin/invoices", "POST", {
+        ...validPayload(),
+        seats: 2000,
+        perSeat: 9_999_999,
+        lineItems: [{ title: "x", quantity: 2000, unitAmount: 9_999_999 }],
+      }),
+    );
+    expect(res.status).toBe(400);
+    expect(mp.invoice.create).not.toHaveBeenCalled();
+  });
+});
+
+describe("PATCH /api/admin/invoices/[id] — decimal overflow guard", () => {
+  it("line-item unitAmount over the per-field cap -> 400, no write", async () => {
+    const invoice = await createDraft();
+    mp.invoice.update.mockClear();
+    const res = await detailPATCH(
+      jsonReq(`/api/admin/invoices/${invoice.id}`, "PATCH", {
+        ...validPayload(),
+        lineItems: [{ title: "x", quantity: 1, unitAmount: 10_000_000 }],
+      }),
+      { params: Promise.resolve({ id: invoice.id }) },
+    );
+    expect(res.status).toBe(400);
+    expect(mp.invoice.update).not.toHaveBeenCalled();
+  });
+
+  it("fields individually under-cap but whose computed total exceeds the guard -> 400, no write", async () => {
+    const invoice = await createDraft();
+    mp.invoice.update.mockClear();
+    const res = await detailPATCH(
+      jsonReq(`/api/admin/invoices/${invoice.id}`, "PATCH", {
+        ...validPayload(),
+        seats: 2000,
+        perSeat: 9_999_999,
+        lineItems: [{ title: "x", quantity: 2000, unitAmount: 9_999_999 }],
+      }),
+      { params: Promise.resolve({ id: invoice.id }) },
+    );
+    expect(res.status).toBe(400);
+    expect(mp.invoice.update).not.toHaveBeenCalled();
+  });
 });
 
 // ─── TAMPER TEST — server-computed totals ──────────────────────────────────

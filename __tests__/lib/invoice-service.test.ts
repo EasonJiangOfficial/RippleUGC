@@ -6,6 +6,10 @@
 import { describe, it, expect } from "vitest";
 import {
   MAX_LINE_ITEMS,
+  MAX_MONEY_FIELD,
+  MAX_QUANTITY_FIELD,
+  MAX_TOTAL,
+  InvoiceTotalOverflowError,
   assertIssuable,
   assertMarkPayable,
   assertMutable,
@@ -172,6 +176,53 @@ describe("invoiceInputSchema", () => {
     });
     expect(result.success).toBe(false);
   });
+
+  // ─── Decimal(12,2) overflow caps ──────────────────────────────────────────
+
+  it("rejects a line-item unitAmount above MAX_MONEY_FIELD", () => {
+    const result = invoiceInputSchema.safeParse({
+      ...baseInput,
+      lineItems: [{ title: "x", quantity: 1, unitAmount: MAX_MONEY_FIELD + 0.01 }],
+    });
+    expect(result.success).toBe(false);
+  });
+
+  it("accepts a line-item unitAmount exactly at MAX_MONEY_FIELD", () => {
+    const result = invoiceInputSchema.safeParse({
+      ...baseInput,
+      lineItems: [{ title: "x", quantity: 1, unitAmount: MAX_MONEY_FIELD }],
+    });
+    expect(result.success).toBe(true);
+  });
+
+  it("rejects a line-item quantity above MAX_QUANTITY_FIELD", () => {
+    const result = invoiceInputSchema.safeParse({
+      ...baseInput,
+      lineItems: [{ title: "x", quantity: MAX_QUANTITY_FIELD + 1, unitAmount: 10 }],
+    });
+    expect(result.success).toBe(false);
+  });
+
+  it("rejects seats above MAX_QUANTITY_FIELD", () => {
+    const result = invoiceInputSchema.safeParse({ ...baseInput, seats: MAX_QUANTITY_FIELD + 1 });
+    expect(result.success).toBe(false);
+  });
+
+  it("rejects perSeat above MAX_MONEY_FIELD", () => {
+    const result = invoiceInputSchema.safeParse({ ...baseInput, perSeat: MAX_MONEY_FIELD + 0.01 });
+    expect(result.success).toBe(false);
+  });
+
+  it("rejects flatMonthly above MAX_MONEY_FIELD", () => {
+    const result = invoiceInputSchema.safeParse({
+      ...baseInput,
+      structure: "FLAT_MONTHLY",
+      flatMonthly: MAX_MONEY_FIELD + 0.01,
+      seats: undefined,
+      perSeat: undefined,
+    });
+    expect(result.success).toBe(false);
+  });
 });
 
 // ─── normalizeStructureFields — cross-structure fields ignored ─────────────
@@ -263,6 +314,30 @@ describe("computeInvoiceTotals", () => {
     );
     // 3 * 0.1 = 0.30000000000000004 in raw float
     expect(result.lineItems[0].amount).toBe(0.3);
+  });
+
+  // ─── Computed-total overflow guard (belt-and-suspenders on top of the
+  // ─── per-field zod caps — catches quantity * unitAmount overflowing the
+  // ─── Decimal(12,2) column even when each field is individually in-bounds)
+
+  it("throws InvoiceTotalOverflowError when quantity * unitAmount (both individually under-cap) exceeds MAX_TOTAL", () => {
+    // quantity=2000 <= MAX_QUANTITY_FIELD (99_999); unitAmount=9_999_999 <=
+    // MAX_MONEY_FIELD (9_999_999.99) — both pass the per-field zod caps, but
+    // their product (19,999,998,000) blows well past MAX_TOTAL.
+    expect(() => computeInvoiceTotals([{ title: "A", quantity: 2000, unitAmount: 9_999_999 }], 0)).toThrow(
+      InvoiceTotalOverflowError,
+    );
+  });
+
+  it("throws InvoiceTotalOverflowError when subtotal + tax exceeds MAX_TOTAL", () => {
+    expect(() =>
+      computeInvoiceTotals([{ title: "A", quantity: 1, unitAmount: MAX_TOTAL }], MAX_TOTAL),
+    ).toThrow(InvoiceTotalOverflowError);
+  });
+
+  it("does NOT throw at exactly MAX_TOTAL", () => {
+    const result = computeInvoiceTotals([{ title: "A", quantity: 1, unitAmount: MAX_TOTAL }], 0);
+    expect(result.total).toBe(MAX_TOTAL);
   });
 });
 

@@ -12,6 +12,7 @@ import { prisma } from "@/lib/prisma";
 import { requireAdmin } from "@/lib/admin-auth";
 import { toDecimal } from "@/lib/money";
 import {
+  InvoiceTotalOverflowError,
   computeInvoiceTotals,
   defaultPaymentMethods,
   invoiceInputSchema,
@@ -78,7 +79,15 @@ export async function POST(req: NextRequest) {
   }
 
   const structureFields = normalizeStructureFields(input);
-  const totals = computeInvoiceTotals(input.lineItems, input.tax ?? 0);
+  let totals;
+  try {
+    totals = computeInvoiceTotals(input.lineItems, input.tax ?? 0);
+  } catch (err) {
+    if (err instanceof InvoiceTotalOverflowError) {
+      return NextResponse.json({ error: err.message }, { status: 400 });
+    }
+    throw err;
+  }
   const paymentMethods = input.paymentMethods ?? defaultPaymentMethods();
   const year = input.invoiceDate.getUTCFullYear();
 

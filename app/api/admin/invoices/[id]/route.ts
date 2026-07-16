@@ -8,6 +8,7 @@ import { prisma } from "@/lib/prisma";
 import { requireAdmin } from "@/lib/admin-auth";
 import { toDecimal } from "@/lib/money";
 import {
+  InvoiceTotalOverflowError,
   assertMutable,
   computeInvoiceTotals,
   defaultPaymentMethods,
@@ -73,7 +74,15 @@ export async function PATCH(req: NextRequest, { params }: Params) {
   }
 
   const structureFields = normalizeStructureFields(input);
-  const totals = computeInvoiceTotals(input.lineItems, input.tax ?? 0);
+  let totals;
+  try {
+    totals = computeInvoiceTotals(input.lineItems, input.tax ?? 0);
+  } catch (err) {
+    if (err instanceof InvoiceTotalOverflowError) {
+      return NextResponse.json({ error: err.message }, { status: 400 });
+    }
+    throw err;
+  }
   const paymentMethods = input.paymentMethods ?? defaultPaymentMethods();
 
   const updated = await prisma.$transaction(async (tx) => {
