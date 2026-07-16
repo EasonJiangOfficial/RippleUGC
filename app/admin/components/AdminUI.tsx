@@ -114,6 +114,8 @@ export interface SiteSettingsData {
   maintenanceMode: boolean;
   // Master switch for automatic Stripe Connect creator payouts (default ON).
   stripeConnectEnabled: boolean;
+  // Master switch for the automatic Wise batch-payout lane (default ON).
+  wisePayoutsEnabled: boolean;
   inspirationAutoRefresh: boolean;
   inspirationRefreshHour: number;
   inspirationMaxScrapePerRun: number;

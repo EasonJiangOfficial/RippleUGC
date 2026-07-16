@@ -70,6 +70,13 @@ export const ALERT_SOURCES = {
   // lib/posts/recover-scheduled.ts) — surfaces posts stranded past the
   // auto-publish window + genuinely-abandoned videoless shells.
   CRON_SCHEDULED_RECOVERY: "cron/scheduled-recovery",
+  // Manual Wise "Pay Now" lane (app/api/brand/payments/[id]/payout/wise). Records
+  // the SAME Wise-funding failure codes as the worker batch lane, but under an api/
+  // source so ops can tell an operator-triggered Pay-Now apart from the auto-batch.
+  API_BRAND_WISE_PAYOUT: "api/brand/wise-payout",
+  // Wise notifications endpoint (app/api/webhooks/wise). Post-CONFIRM reversals and
+  // payout-failure/refund events that need operator/brand attention are filed here.
+  API_WISE_WEBHOOK: "api/wise/webhook",
   // API routes — only the ones we actively wrap with withRouteAlerts
   API_STRIPE_WEBHOOK: "api/stripe/webhook",
   API_STRIPE_CHECKOUT: "api/stripe/checkout",
@@ -225,6 +232,37 @@ export const ALERT_CODES = {
   // be guessed — no auto-fund/auto-cancel) so an operator funds/re-drives or cancels
   // it in Wise by hand. Entity-scoped per payment (dedupes across hourly ticks).
   WISE_BATCH_SENT_STUCK_NONTERMINAL: "WISE_BATCH_SENT_STUCK_NONTERMINAL",
+  // Codex G2 — the Wise batch was queued but the admin `wisePayoutsEnabled` kill
+  // switch was flipped OFF before the job ran. The batch sent NOTHING; the cycle's
+  // rows stay provider=WISE PENDING (recoverable via the operator retry endpoint
+  // once the switch is turned back on). Alert-only so an operator knows a queued
+  // batch was intentionally halted. Entity-scoped per cycle.
+  WISE_BATCH_KILLED_BY_SWITCH: "WISE_BATCH_KILLED_BY_SWITCH",
+  // Codex G3(b) — a Wise transfer's FUNDING was DEFINITIVELY rejected: the fund
+  // endpoint returned an explicit non-COMPLETED business status (e.g. REJECTED with
+  // errorCode transfer.insufficient_funds). No money moved; the Payment is marked
+  // FAILED and the creator is NOT told "on the way". `context` carries the Wise
+  // errorCode + transferId. Recorded by BOTH lanes (worker source for the batch,
+  // api/brand/wise-payout for the manual Pay-Now). Entity-scoped per payment.
+  WISE_FUND_REJECTED: "WISE_FUND_REJECTED",
+  // Codex G3(b) — a Wise transfer's funding outcome is INDETERMINATE: a network
+  // error/timeout/5xx after the transfer was created (transferId persisted) left us
+  // unable to confirm whether Wise moved the money. The row is LEFT SENT (never
+  // guessed FAILED) so the hourly track backstop + the 6h stuck alert reconcile it.
+  // Alert-only. Entity-scoped per payment.
+  WISE_FUND_INDETERMINATE: "WISE_FUND_INDETERMINATE",
+  // Codex G5(a) — a Wise reversal-class state (bounced_back / funds_refunded /
+  // charged_back) arrived for a Payment that is ALREADY CONFIRMED. Wise can send
+  // funds_refunded AFTER outgoing_payment_sent, so money we already showed the
+  // creator as paid was returned. The status model for post-CONFIRM reversals is an
+  // owner accounting decision, so this is ALERT-ONLY (no status mutation) + a brand
+  // notification: manual remediation required. High-severity. Entity-scoped per payment.
+  WISE_PAYOUT_REVERSED_POST_CONFIRM: "WISE_PAYOUT_REVERSED_POST_CONFIRM",
+  // Codex G5(b) — a Wise transfers#payout-failure or transfers#refund event. We
+  // locate the Payment by transferId when possible and alert + notify the brand with
+  // NO status mutation (accounting decision belongs to the owner). Unmatched events
+  // log + return cleanly. Entity-scoped per payment when matched.
+  WISE_PAYOUT_FAILURE_EVENT: "WISE_PAYOUT_FAILURE_EVENT",
   // Codex F5(a) — a Connect cycle's funding failed PRE-DEBIT (no ACH debit ever
   // succeeded: no usable brand funding source, or the PaymentIntent came back
   // requires_payment_method/canceled). Its PENDING transfers were cancelled and

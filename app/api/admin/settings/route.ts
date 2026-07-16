@@ -90,6 +90,9 @@ const patchSchema = z.object({
   maintenanceMode: z.boolean().optional(),
   // Master switch for automatic Stripe Connect creator payouts (default ON).
   stripeConnectEnabled: z.boolean().optional(),
+  // Master switch for the automatic Wise batch-payout lane (default ON). INDEPENDENT
+  // of stripeConnectEnabled — Wise pays from the brand's OWN balance, a separate rail.
+  wisePayoutsEnabled: z.boolean().optional(),
   // Inspiration settings
   inspirationAutoRefresh: z.boolean().optional(),
   inspirationRefreshHour: z.number().int().min(0).max(23).optional(),

@@ -337,6 +337,35 @@ export default function AdminSettingsTab({
                 flight — it only changes how newly closed cycles are paid.
               </p>
             </SettingsGroup>
+
+            <SettingsGroup
+              icon={Banknote}
+              iconBg="bg-sky-500/10"
+              iconColor="text-sky-600 dark:text-sky-400"
+              title="Wise automatic payouts"
+              hint="Master switch for the Wise batch-payout lane (brands whose payout rail is Wise)"
+              className="lg:col-span-2"
+            >
+              <AdminToggle
+                checked={settingsForm.wisePayoutsEnabled}
+                onChange={(next) =>
+                  onSetSettingsForm({
+                    ...settingsForm,
+                    wisePayoutsEnabled: next,
+                  })
+                }
+                label="Automatic Wise batch payouts"
+                description={
+                  settingsForm.wisePayoutsEnabled
+                    ? "ON — closing a Wise-routed pay cycle pays eligible creators from the brand's own Wise balance in one batch."
+                    : "OFF — new Wise-routed cycles fall back to the manual Wise/PayPal lane and no batch is sent."
+                }
+              />
+              <p className="mt-2 text-xs leading-relaxed text-themed-muted">
+                Turning this off stops NEW batch sends — it does not cancel Wise
+                transfers already sent to Wise for an in-flight batch.
+              </p>
+            </SettingsGroup>
           </div>
 
           {/* Save action */}

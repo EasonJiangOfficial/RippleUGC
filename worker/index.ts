@@ -2150,13 +2150,17 @@ const wiseBatchPayoutWorker = roles.has("housekeeping") ? new Worker<WiseBatchJo
   ),
   {
     connection: getRedisConnection(),
-    // Codex F4/F5(a): GLOBAL serialization (was 3). The all-or-nothing balance
-    // pre-flight in runWiseBatchPayout is a check-then-drain against the brand's
-    // SHARED Wise balance — two same-brand batches at concurrency > 1 could both
-    // pass the check then over-draw, partially paying a cycle and breaking the
-    // all-or-nothing invariant. Batches are rare (one per WISE cycle close), so
-    // serializing every batch globally is a cheap, safe fix; per-transfer Wise
-    // insufficient-balance failures remain the second line vs. the manual lane.
+    // Codex F4/F5(a) + G3(F3): PER-PROCESS serialization (was 3). This bounds the
+    // all-or-nothing balance pre-flight to one batch AT A TIME WITHIN THIS worker
+    // PROCESS — it is NOT a global/cross-process guarantee: up to 3 full-worker
+    // Railway services run the "housekeeping" role by default, so two batches for
+    // the same brand CAN still run concurrently across processes. Cross-process
+    // safety therefore does NOT rest on this concurrency:1; it rests on (a) the
+    // guarded PENDING/APPROVED→SENT row claims (exactly one claimer settles each
+    // row) and (b) Wise's own atomic insufficient-funds rejection at fund time (now
+    // parsed as a definitive REJECTED — see fundTransfer), which fails an
+    // over-drawing transfer rather than silently half-paying. Batches are rare (one
+    // per WISE cycle close), so serializing within a process is still a cheap win.
     concurrency: 1,
     stalledInterval: 5 * 60 * 1000,
     maxStalledCount: 2,
