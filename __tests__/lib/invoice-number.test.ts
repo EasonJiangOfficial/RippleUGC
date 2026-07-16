@@ -2,7 +2,7 @@
  * Tests for lib/invoice/invoice-number.ts — format/parse round-trip, the
  * per-year sequential allocator (nextInvoiceNumberForYear), and year rollover.
  * The P2002 collision-retry itself is exercised at the route level
- * (__tests__/api/admin-invoices-crud.test.ts) since retrying lives in the
+ * (__tests__/api/admin-invoices.test.ts) since retrying lives in the
  * route handler, not this module.
  */
 import { describe, it, expect } from "vitest";
