@@ -57,6 +57,11 @@ import {
 } from "@prisma/client";
 import { recordAlert } from "@/lib/alerts/record";
 import { ALERT_SOURCES, ALERT_CODES } from "@/lib/alerts/registry";
+import {
+  lockCommunityRow,
+  lockMembershipRow,
+} from "@/lib/community/opportunities/lock-order";
+import { forceDeclineMemberApplications } from "@/lib/community/opportunities/forced-decline";
 
 /**
  * PayoutTransfer states that represent money IN MOTION to a creator. PENDING (a
@@ -231,6 +236,43 @@ export async function deleteUserPreservingFinancials(
         //    SET NULLs payCycleId on surviving payments. A creator-only user owns
         //    none.
         const cycles = await tx.payCycle.deleteMany({ where: { brandId: userId } });
+
+        // 2b. Community Opportunities (codex #2 / J2-2): force-decline the
+        //     departing creator's PENDING/ACCEPTED applications BEFORE the
+        //     user.delete below SET-NULLs applicantId. Without this an ACCEPTED
+        //     row survives as a "tombstone" (applicantId null) that the slot count
+        //     would otherwise pin forever. Mirrors the roster-removal forced
+        //     decline via the SHARED helper (no ad-hoc lock logic), under THE ONE
+        //     LOCK ORDER — community FOR SHARE → applicant BrandMembership FOR
+        //     UPDATE → opportunity FOR UPDATE → decline — so it serializes against
+        //     a concurrent leader accept (which now locks the applicant membership
+        //     FOR UPDATE, J2-1) and roster removal. Scoped to the communities
+        //     where the creator has open apps, processed in sorted id order for a
+        //     deadlock-free lock graph. The BrandMembership rows locked here are
+        //     the same ones the user.delete cascade removes next (same tx holds
+        //     the lock — no conflict). The applicant is being deleted, so there is
+        //     NO post-commit notify (they no longer exist to be told); the
+        //     descriptors are intentionally discarded.
+        const openApps = await tx.communityOpportunityApplication.findMany({
+          where: {
+            applicantId: userId,
+            status: { in: ["PENDING", "ACCEPTED"] },
+          },
+          select: { communityId: true },
+          distinct: ["communityId"],
+        });
+        const affectedCommunityIds = Array.from(
+          new Set(openApps.map((a) => a.communityId)),
+        ).sort();
+        for (const communityId of affectedCommunityIds) {
+          await lockCommunityRow(tx, communityId);
+          await lockMembershipRow(tx, communityId, userId);
+          await forceDeclineMemberApplications(tx, {
+            communityId,
+            applicantId: userId,
+            decidedByUserId: null,
+          });
+        }
 
         // 3. Delete the account. Surviving Payment.brandId / .creatorId and this
         //    user's PayCycleEntry.creatorId (in other brands' cycles) detach via

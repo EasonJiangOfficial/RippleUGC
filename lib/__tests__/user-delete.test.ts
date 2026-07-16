@@ -56,6 +56,16 @@ const h = vi.hoisted(() => ({
   txPaymentDeleteMany: vi.fn(), // present ONLY so an accidental hard-delete is observable
   txPayCycleDeleteMany: vi.fn(),
   txConnectedPayoutAccountFindUnique: vi.fn(),
+  // Community Opportunities slot-release surface (J2-2 #2): the account delete
+  // force-declines the departing creator's open apps under the canonical locks.
+  txCommunityAppFindMany: vi.fn(),
+  txCommunityAppFindUnique: vi.fn(),
+  txCommunityAppUpdate: vi.fn(),
+  // Raw lock SELECTs (community FOR SHARE / membership + opportunity FOR UPDATE);
+  // record table + mode + the first bound id so a test can assert THE ONE LOCK
+  // ORDER and the sorted per-community processing.
+  lockLog: [] as Array<{ table: string; mode: string; id: unknown }>,
+  txQueryRaw: vi.fn(),
 }));
 
 vi.mock("@/lib/prisma", () => ({
@@ -92,6 +102,12 @@ function txClient() {
       findUnique: (...a: unknown[]) =>
         h.txConnectedPayoutAccountFindUnique(...a),
     },
+    communityOpportunityApplication: {
+      findMany: (...a: unknown[]) => h.txCommunityAppFindMany(...a),
+      findUnique: (...a: unknown[]) => h.txCommunityAppFindUnique(...a),
+      update: (...a: unknown[]) => h.txCommunityAppUpdate(...a),
+    },
+    $queryRaw: (...a: unknown[]) => h.txQueryRaw(...a),
   };
 }
 
@@ -123,6 +139,31 @@ beforeEach(() => {
   h.txUserDelete.mockResolvedValue({ id: USER_ID });
   h.txPaymentDeleteMany.mockResolvedValue({ count: 0 });
   h.txConnectedPayoutAccountFindUnique.mockResolvedValue(null);
+  // Default: the departing creator has NO open community apps → the force-decline
+  // is a no-op (no locks, no decline). Specific tests override.
+  h.txCommunityAppFindMany.mockResolvedValue([]);
+  h.txCommunityAppFindUnique.mockResolvedValue({ status: "ACCEPTED" });
+  h.txCommunityAppUpdate.mockResolvedValue({ decisionVersion: 1 });
+  h.lockLog = [];
+  h.txQueryRaw.mockImplementation(
+    async (strings: TemplateStringsArray, ...vals: unknown[]) => {
+      const sql = strings.join("?");
+      const mode = sql.includes("FOR SHARE")
+        ? "FOR SHARE"
+        : sql.includes("FOR UPDATE")
+          ? "FOR UPDATE"
+          : "none";
+      const table = sql.includes('"BrandMembership"')
+        ? "BrandMembership"
+        : sql.includes('"CommunityOpportunity"')
+          ? "CommunityOpportunity"
+          : sql.includes('"User"')
+            ? "User"
+            : "other";
+      h.lockLog.push({ table, mode, id: vals[0] });
+      return [];
+    },
+  );
   mockRecordAlert.mockResolvedValue(undefined);
   h.transaction.mockImplementation(async (cb: (tx: unknown) => unknown) =>
     cb(txClient()),
@@ -442,6 +483,112 @@ describe("assertUserDeletable", () => {
     expect(h.payCycleFundingCount).toHaveBeenCalledWith({
       where: { brandId: USER_ID, status: { in: EXPECTED_FUNDING_STATUSES } },
     });
+  });
+});
+
+// ─── J2-2 #2: community-opportunity slot release on account deletion ───────────
+describe("deleteUserPreservingFinancials — community slot release (J2-2 #2)", () => {
+  it("scans the departing creator's OPEN apps; with none, force-decline is a no-op (no locks, no decline)", async () => {
+    await deleteUserPreservingFinancials(USER_ID);
+
+    // The distinct-community scan runs, keyed on the departing creator + open
+    // statuses only.
+    expect(h.txCommunityAppFindMany).toHaveBeenCalledWith({
+      where: { applicantId: USER_ID, status: { in: ["PENDING", "ACCEPTED"] } },
+      select: { communityId: true },
+      distinct: ["communityId"],
+    });
+    // No communities → NO community/membership/opportunity locks, NO decline.
+    expect(h.lockLog).toHaveLength(0);
+    expect(h.txCommunityAppUpdate).not.toHaveBeenCalled();
+    // Deletion still proceeds.
+    expect(h.txUserDelete).toHaveBeenCalledWith({ where: { id: USER_ID } });
+  });
+
+  it("force-declines an ACCEPTED app under THE ONE LOCK ORDER, BEFORE user.delete (frees the slot)", async () => {
+    h.txCommunityAppFindMany.mockImplementation(
+      async ({ select }: { select?: Record<string, unknown> }) =>
+        select?.communityId
+          ? [{ communityId: "comm-C" }] // distinct-community scan
+          : [{ id: "app-1", opportunityId: "opp-1", opportunity: { title: "Gig" } }],
+    );
+    h.txCommunityAppFindUnique.mockResolvedValue({ status: "ACCEPTED" });
+    h.txCommunityAppUpdate.mockResolvedValue({ decisionVersion: 4 });
+
+    await deleteUserPreservingFinancials(USER_ID);
+
+    // Locks acquired in THE ONE ORDER: community User FOR SHARE → applicant
+    // BrandMembership FOR UPDATE → opportunity FOR UPDATE.
+    expect(h.lockLog.map((l) => [l.table, l.mode])).toEqual([
+      ["User", "FOR SHARE"],
+      ["BrandMembership", "FOR UPDATE"],
+      ["CommunityOpportunity", "FOR UPDATE"],
+    ]);
+    // The ACCEPTED app is force-DECLINED (frees the slot), remover null (system).
+    expect(h.txCommunityAppUpdate).toHaveBeenCalledWith({
+      where: { id: "app-1" },
+      data: {
+        status: "DECLINED",
+        decidedAt: expect.any(Date),
+        decidedByUserId: null,
+        decisionVersion: { increment: 1 },
+      },
+      select: { decisionVersion: true },
+    });
+    // The decline runs BEFORE user.delete SET-NULLs applicantId (else it would
+    // decline a tombstone and never free the slot).
+    const declineAt = h.txCommunityAppUpdate.mock.invocationCallOrder[0];
+    const userDeleteAt = h.txUserDelete.mock.invocationCallOrder[0];
+    expect(declineAt).toBeLessThan(userDeleteAt);
+  });
+
+  it("processes MULTIPLE affected communities in sorted id order (deadlock-free lock graph)", async () => {
+    h.txCommunityAppFindMany.mockImplementation(
+      async ({ select, where }: { select?: Record<string, unknown>; where?: Record<string, unknown> }) => {
+        if (select?.communityId) {
+          // Returned UNSORTED — the code must sort before locking.
+          return [{ communityId: "comm-zeta" }, { communityId: "comm-alpha" }];
+        }
+        const communityId = (where as { communityId: string }).communityId;
+        return [{ id: `app-${communityId}`, opportunityId: `opp-${communityId}`, opportunity: { title: communityId } }];
+      },
+    );
+
+    await deleteUserPreservingFinancials(USER_ID);
+
+    // Community FOR SHARE locks were taken in SORTED id order.
+    const communityLocks = h.lockLog
+      .filter((l) => l.table === "User" && l.mode === "FOR SHARE")
+      .map((l) => l.id);
+    expect(communityLocks).toEqual(["comm-alpha", "comm-zeta"]);
+    // Both communities' apps were declined.
+    expect(h.txCommunityAppUpdate).toHaveBeenCalledTimes(2);
+  });
+
+  it("a concurrently-declined app (re-read no longer open) is skipped — the delete still commits", async () => {
+    h.txCommunityAppFindMany.mockImplementation(
+      async ({ select }: { select?: Record<string, unknown> }) =>
+        select?.communityId
+          ? [{ communityId: "comm-C" }]
+          : [{ id: "app-1", opportunityId: "opp-1", opportunity: { title: "Gig" } }],
+    );
+    // A leader already declined it in the scan→lock window.
+    h.txCommunityAppFindUnique.mockResolvedValue({ status: "DECLINED" });
+
+    await deleteUserPreservingFinancials(USER_ID);
+
+    expect(h.txCommunityAppUpdate).not.toHaveBeenCalled();
+    expect(h.txUserDelete).toHaveBeenCalledWith({ where: { id: USER_ID } });
+  });
+
+  it("refuses (in-flight money) → NO community scan / lock / decline runs at all", async () => {
+    h.payCycleFundingCount.mockResolvedValue(1);
+    await expect(deleteUserPreservingFinancials(USER_ID)).rejects.toBeInstanceOf(
+      InFlightPayoutError,
+    );
+    expect(h.txCommunityAppFindMany).not.toHaveBeenCalled();
+    expect(h.txCommunityAppUpdate).not.toHaveBeenCalled();
+    expect(h.lockLog).toHaveLength(0);
   });
 });
 
