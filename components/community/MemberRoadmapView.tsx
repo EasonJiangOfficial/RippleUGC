@@ -16,8 +16,25 @@ import { usePathname, useRouter } from "next/navigation";
 import { Loader2, Circle, CheckCircle2, PlayCircle, Layers } from "lucide-react";
 import { startOffsetOf } from "@/lib/community/roadmap-dates";
 import { RoadmapJourneyTrack } from "./RoadmapJourneyTrack";
+import { Input } from "@/components/ui/Input";
 
 type Status = "done" | "overdue" | "due" | "upcoming";
+type FieldType = "TEXT" | "NUMBER" | "URL" | "PHONE" | "EMAIL";
+interface StepField {
+  id: string;
+  label: string;
+  type: FieldType;
+  required: boolean;
+  /** This member's own previously-saved answer, or null if unanswered. */
+  value: string | null;
+}
+const FIELD_INPUT_TYPE: Record<FieldType, string> = {
+  TEXT: "text",
+  NUMBER: "number",
+  URL: "url",
+  PHONE: "tel",
+  EMAIL: "email",
+};
 interface StepLesson {
   id: string;
   title: string;
@@ -51,6 +68,7 @@ interface Step {
   status: Status;
   lesson: StepLesson | null; // set for LESSON steps that still link a lesson
   module: StepModule | null; // set for MODULE steps whose module's course is published
+  fields: StepField[]; // TODO/MODULE steps only — always [] for LESSON
 }
 
 /** Left tile for a linkable LESSON row: the video first-frame with a play
@@ -95,6 +113,12 @@ export function MemberRoadmapView({ communityId }: { communityId: string }) {
   const [loading, setLoading] = useState(true);
   const router = useRouter();
   const pathname = usePathname();
+  // stepId -> fieldId -> in-progress draft value (falls back to the field's
+  // saved `value` when no draft exists yet — see the input's `value` below).
+  const [fieldDrafts, setFieldDrafts] = useState<Record<string, Record<string, string>>>({});
+  // stepId -> fieldId -> the LAST server-returned per-field error message.
+  const [fieldErrors, setFieldErrors] = useState<Record<string, Record<string, string>>>({});
+  const [submittingStep, setSubmittingStep] = useState<string | null>(null);
 
   // Deep-link a LESSON step into the Course tab with that lesson pre-selected.
   // CommunityMemberTabs syncs its tab from `?tab`; MemberCourseView selects the
@@ -116,6 +140,8 @@ export function MemberRoadmapView({ communityId }: { communityId: string }) {
     void reload();
   }, [communityId]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  /** Plain toggle for a step with NO fields — used for uncheck too (uncheck
+   *  never needs field values). */
   async function toggle(step: Step) {
     if (step.kind === "LESSON") return; // auto-completed via watching
     await fetch(`/api/community/roadmap/steps/${step.id}/check`, {
@@ -124,6 +150,35 @@ export function MemberRoadmapView({ communityId }: { communityId: string }) {
       body: JSON.stringify({ completed: !step.completedAt }),
     });
     void reload();
+  }
+
+  /** Completion for a step WITH fields — submits {completed:true, fieldResponses}
+   *  together (the locked design: answers travel with the completion that
+   *  submits them, no separate "save draft" endpoint). Surfaces per-field
+   *  errors from a 400 (missing/invalid required fields) inline. */
+  async function submitStepWithFields(step: Step) {
+    const drafts = fieldDrafts[step.id] ?? {};
+    const fieldResponses = step.fields.map((f) => ({
+      fieldId: f.id,
+      value: drafts[f.id] ?? f.value ?? "",
+    }));
+    setSubmittingStep(step.id);
+    try {
+      const res = await fetch(`/api/community/roadmap/steps/${step.id}/check`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ completed: true, fieldResponses }),
+      });
+      if (!res.ok) {
+        const body = await res.json().catch(() => ({}));
+        setFieldErrors((prev) => ({ ...prev, [step.id]: body?.fieldErrors ?? {} }));
+        return;
+      }
+      setFieldErrors((prev) => ({ ...prev, [step.id]: {} }));
+      void reload();
+    } finally {
+      setSubmittingStep(null);
+    }
   }
 
   if (loading) {
@@ -217,10 +272,19 @@ export function MemberRoadmapView({ communityId }: { communityId: string }) {
                     <button
                       onClick={(e) => {
                         e.stopPropagation();
+                        // A step WITH fields that isn't complete yet must go
+                        // through the field form's own submit button (below) —
+                        // a naive checkbox click can't carry field values, and
+                        // a required-unfilled step must never complete silently.
+                        if (s.kind !== "LESSON" && s.fields.length > 0 && !s.completedAt) return;
                         void toggle(s);
                       }}
-                      disabled={s.kind === "LESSON"}
-                      className={`mt-0.5 shrink-0 ${s.kind === "LESSON" ? "cursor-default" : ""}`}
+                      disabled={s.kind === "LESSON" || submittingStep === s.id}
+                      className={`mt-0.5 shrink-0 ${
+                        s.kind === "LESSON" || (s.fields.length > 0 && !s.completedAt)
+                          ? "cursor-default"
+                          : ""
+                      }`}
                       aria-label={s.completedAt ? "Mark incomplete" : "Mark complete"}
                     >
                       {s.completedAt ? (
@@ -236,6 +300,49 @@ export function MemberRoadmapView({ communityId }: { communityId: string }) {
                       </p>
                       {s.description && (
                         <p className="mt-0.5 text-xs text-themed-muted">{s.description}</p>
+                      )}
+                      {s.fields.length > 0 && (
+                        <div
+                          className="mt-2 space-y-2 rounded-lg border border-themed p-2.5"
+                          onClick={(e) => e.stopPropagation()}
+                        >
+                          {s.fields.map((f) => (
+                            <div key={f.id}>
+                              <label
+                                htmlFor={`field-${s.id}-${f.id}`}
+                                className="mb-0.5 block text-xs text-themed-muted"
+                              >
+                                {f.label}
+                                {f.required && <span className="text-red-500"> *</span>}
+                              </label>
+                              <Input
+                                id={`field-${s.id}-${f.id}`}
+                                type={FIELD_INPUT_TYPE[f.type]}
+                                value={fieldDrafts[s.id]?.[f.id] ?? f.value ?? ""}
+                                disabled={!!s.completedAt}
+                                onChange={(e) =>
+                                  setFieldDrafts((prev) => ({
+                                    ...prev,
+                                    [s.id]: { ...prev[s.id], [f.id]: e.target.value },
+                                  }))
+                                }
+                                className="h-9 text-sm"
+                              />
+                              {fieldErrors[s.id]?.[f.id] && (
+                                <p className="mt-0.5 text-xs text-red-500">{fieldErrors[s.id][f.id]}</p>
+                              )}
+                            </div>
+                          ))}
+                          {!s.completedAt && (
+                            <button
+                              onClick={() => void submitStepWithFields(s)}
+                              disabled={submittingStep === s.id}
+                              className="rounded-md bg-[var(--color-primary)] px-3 py-1.5 text-xs font-medium text-[var(--color-primary-foreground)] hover:opacity-90 disabled:opacity-50"
+                            >
+                              {submittingStep === s.id ? "Saving…" : "Mark complete"}
+                            </button>
+                          )}
+                        </div>
                       )}
                       {stepModule && (
                         <div className="mt-2">
