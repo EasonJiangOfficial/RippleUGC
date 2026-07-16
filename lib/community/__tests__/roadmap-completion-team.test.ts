@@ -68,6 +68,7 @@ function setStepFlag(notify: boolean) {
     roadmapId: "rm1",
     notifyTeamOnComplete: notify,
     roadmap: { brandId: "brand1", published: true },
+    fields: [],
   });
 }
 

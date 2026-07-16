@@ -214,6 +214,7 @@ describe("getMemberRoadmapView — MODULE step resolves to published lessons onl
         lesson: null,
         module: stepModule,
         progress: [],
+        fields: [],
       },
     ]);
     prismaMock.roadmapWeek.findMany.mockResolvedValue([]);
