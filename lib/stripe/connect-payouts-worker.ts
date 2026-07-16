@@ -1444,6 +1444,16 @@ export async function handleFundingChargeDisputeCreated(
     // transition, and an already-REFUNDED funding matches 0 (left REFUNDED).
     const { previousStatus, committedStatus } = await prisma.$transaction(
       async (tx) => {
+        // L-4 (Lens-3 LOW#1): acquire the SAME per-funding advisory lock the refund
+        // handler (haltFundingOnRefund) takes as ITS first statement, BEFORE this
+        // before-read. Without it the dispute's before/after reads do not serialise
+        // against a concurrent refund on the same funding, so `previousStatus` can be
+        // stale → the K-4 alert can mislabel a legitimately-refunded funding as an
+        // "UNEXPECTED state … INVESTIGATE". Money-state monotonicity is already
+        // preserved by the CAS's `{ not: REFUNDED }` WHERE (a refund can never be
+        // regressed to DISPUTED); this lock only makes the ALERT WORDING accurate. It
+        // does NOT change any money-state transition.
+        await acquirePayCycleFundingLock(tx, funding.id);
         const before = await tx.payCycleFunding.findUnique({
           where: { id: funding.id },
           select: { status: true },
@@ -2230,7 +2240,11 @@ async function recoverStalledTransfers(limit: number): Promise<number> {
       id: true,
       payCycleId: true,
       amountCents: true,
-      funding: { select: { payCycleId: true } },
+      // L-3 (Lens-1 additional concern): read the funding status so the absent-reset
+      // branch below can ALERT when it re-queues a row whose funding has been clawed
+      // back (REFUNDED/DISPUTED) — such a row is money-SAFE (the main scan's
+      // funding:FUNDS_AVAILABLE filter never re-selects it) but strands SILENTLY.
+      funding: { select: { payCycleId: true, status: true } },
       user: {
         select: { connectedPayoutAccount: { select: { stripeAccountId: true } } },
       },
@@ -2277,13 +2291,40 @@ async function recoverStalledTransfers(limit: number): Promise<number> {
     } else {
       // No transfer exists — the crash was before Stripe accepted it. Re-queue
       // for a normal, idempotency-keyed single re-issue by the main scan.
-      await prisma.payoutTransfer.updateMany({
+      const requeued = await prisma.payoutTransfer.updateMany({
         where: { id: row.id, transferStatus: "PROCESSING", stripeTransferId: null },
         data: {
           transferStatus: "PENDING",
           failureReason: "Recovered stalled transfer — no Stripe transfer found, re-queued",
         },
       });
+      // L-3 (Lens-1 additional concern): if the re-queue fired on a row whose funding
+      // was clawed back (REFUNDED/DISPUTED), the reset to PENDING is money-SAFE — the
+      // main scan requires funding:FUNDS_AVAILABLE, so it will NEVER re-select this row
+      // and no re-send happens — but it strands the transfer SILENTLY (stuck PENDING
+      // forever, never paid, never surfaced). Emit a reconciliation alert so the strand
+      // is visible. Observability ONLY: the money behaviour is unchanged (still no
+      // re-send). REFUNDED/DISPUTED are exactly the funding states the main-scan filter
+      // will never re-select, so this fires only on a genuine silent strand.
+      if (
+        requeued.count > 0 &&
+        (row.funding.status === "REFUNDED" || row.funding.status === "DISPUTED")
+      ) {
+        await recordAlert({
+          severity: "WARN",
+          source: ALERT_SOURCES.STRIPE_CONNECT_PAYOUTS,
+          code: ALERT_CODES.STRIPE_RECONCILIATION_DIVERGENCE,
+          message: `Stalled transfer ${row.id} (creator payout in pay cycle ${row.payCycleId}) was re-queued to PENDING with no Stripe transfer found, but its funding is ${row.funding.status} — the main scan requires FUNDS_AVAILABLE so it will NEVER re-select this row. No money moves (safe), but the transfer is now silently STRANDED PENDING; reconcile by hand.`,
+          entityType: "payoutTransfer",
+          entityId: row.id,
+          context: {
+            payoutTransferId: row.id,
+            payCycleId: row.payCycleId,
+            fundingStatus: row.funding.status,
+            strandedPending: true,
+          },
+        });
+      }
     }
   }
   return recovered;
@@ -2512,6 +2553,53 @@ export async function runStripeConnectTransferJob(params: {
       );
 
     if (claimOutcome.kind === "skip") {
+      skipped += 1;
+      continue;
+    }
+
+    // L-1 (Lens-1 LOW + owner-decision-A): FINAL funding re-read immediately BEFORE the
+    // irreversible createTransfer, AFTER the durable PROCESSING claim (TX1) committed and
+    // RELEASED the lock. A charge.refunded committing in the lock-free [TX1-commit,
+    // createTransfer] window flips the funding REFUNDED but does NOT halt this PROCESSING
+    // row (haltFundingOnRefund only touches PENDING/INELIGIBLE), so without this guard the
+    // send would fire against clawed-back funds — a FORGONE hardening of the F3 goal "never
+    // send against clawed-back funds". Re-take the SAME per-funding lock (serialises against
+    // an in-flight refund halt) in its OWN short tx — TX1 has already committed and released
+    // its connection, so this is sequential, NOT a nested second connection under the send
+    // lock (the K-5 hazard) — re-read the funding FRESH, and if it is no longer
+    // FUNDS_AVAILABLE, SKIP the send and terminalize the durably-claimed row PROCESSING→FAILED
+    // exactly as haltFundingOnRefund would have (it never sent, so it is "unsent"). This does
+    // NOT reintroduce the crash-double-transfer bug (K-1): it NEVER resets PROCESSING→PENDING
+    // and NO send has occurred yet. The irreducible re-read→network sub-gap (a refund landing
+    // DURING createTransfer) is the owner's accepted post-send alert-only residual, caught by
+    // the definite-not-created re-check below.
+    const preSend = await prisma.$transaction(
+      async (tx) => {
+        await acquirePayCycleFundingLock(tx, row.payCycleFundingId);
+        const freshFunding = await tx.payCycleFunding.findUnique({
+          where: { id: row.payCycleFundingId },
+          select: { status: true },
+        });
+        if (freshFunding?.status !== "FUNDS_AVAILABLE") {
+          await tx.payoutTransfer.updateMany({
+            where: {
+              id: row.id,
+              transferStatus: "PROCESSING",
+              stripeTransferId: null,
+            },
+            data: {
+              transferStatus: "FAILED",
+              failureReason: FUNDING_REFUNDED_TRANSFER_REASON,
+            },
+          });
+          return { kind: "skip" as const };
+        }
+        return { kind: "send" as const };
+      },
+      { timeout: 15_000, maxWait: 5_000 },
+    );
+    if (preSend.kind === "skip") {
+      // The send was skipped (no transfer created this tick); the row is terminalized FAILED.
       skipped += 1;
       continue;
     }

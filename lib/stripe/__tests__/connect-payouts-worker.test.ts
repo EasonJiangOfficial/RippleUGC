@@ -2222,6 +2222,98 @@ describe("Stripe Connect payout worker helpers", () => {
     );
   });
 
+  // ── L-3: alert on the absent-reset when the funding was clawed back ───────────
+  it("L-3: a stalled row whose funding is REFUNDED still resets to PENDING (money-safe) but emits a STRAND alert", async () => {
+    mockPrisma.payoutTransfer.findMany.mockImplementation(
+      async (args: { where?: { transferStatus?: unknown } }) =>
+        args?.where?.transferStatus === "PROCESSING"
+          ? [
+              {
+                id: "pt_strand",
+                payCycleId: "cycle-1",
+                amountCents: 9_920,
+                // L-3 reads funding.status so the absent-reset can detect a clawback.
+                funding: { payCycleId: "cycle-1", status: "REFUNDED" },
+                user: { connectedPayoutAccount: { stripeAccountId: "acct_1" } },
+              },
+            ]
+          : [],
+    );
+    mockStripe.transfers.list.mockResolvedValue({ data: [] }); // none created
+
+    await runStripeConnectTransferJob();
+
+    // Money behaviour is UNCHANGED — still reset to PENDING, still no re-send.
+    expect(mockCreateTransfer).not.toHaveBeenCalled();
+    expect(mockPrisma.payoutTransfer.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: {
+          id: "pt_strand",
+          transferStatus: "PROCESSING",
+          stripeTransferId: null,
+        },
+        data: expect.objectContaining({ transferStatus: "PENDING" }),
+      }),
+    );
+    // ...but the silent strand is now SURFACED for reconciliation.
+    const strandAlert = mockRecordAlert.mock.calls.find(
+      (c) =>
+        (c[0] as { code?: string }).code === "STRIPE_RECONCILIATION_DIVERGENCE" &&
+        (c[0] as { context?: { strandedPending?: boolean } }).context
+          ?.strandedPending === true,
+    );
+    expect(strandAlert).toBeDefined();
+    expect(strandAlert![0]).toEqual(
+      expect.objectContaining({
+        entityType: "payoutTransfer",
+        entityId: "pt_strand",
+        context: expect.objectContaining({
+          fundingStatus: "REFUNDED",
+          strandedPending: true,
+        }),
+      }),
+    );
+  });
+
+  it("L-3 NEGATIVE: a stalled row whose funding is FUNDS_AVAILABLE re-queues WITHOUT a strand alert (normal crash recovery)", async () => {
+    mockPrisma.payoutTransfer.findMany.mockImplementation(
+      async (args: { where?: { transferStatus?: unknown } }) =>
+        args?.where?.transferStatus === "PROCESSING"
+          ? [
+              {
+                id: "pt_normal",
+                payCycleId: "cycle-1",
+                amountCents: 9_920,
+                funding: { payCycleId: "cycle-1", status: "FUNDS_AVAILABLE" },
+                user: { connectedPayoutAccount: { stripeAccountId: "acct_1" } },
+              },
+            ]
+          : [],
+    );
+    mockStripe.transfers.list.mockResolvedValue({ data: [] });
+
+    await runStripeConnectTransferJob();
+
+    // Re-queued as normal; NO strand alert — this is a legitimate crash-before-send row
+    // the main scan WILL re-select (funding is still FUNDS_AVAILABLE).
+    expect(mockPrisma.payoutTransfer.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: {
+          id: "pt_normal",
+          transferStatus: "PROCESSING",
+          stripeTransferId: null,
+        },
+        data: expect.objectContaining({ transferStatus: "PENDING" }),
+      }),
+    );
+    const strandAlert = mockRecordAlert.mock.calls.find(
+      (c) =>
+        (c[0] as { context?: { strandedPending?: boolean } }).context
+          ?.strandedPending === true,
+    );
+    expect(strandAlert).toBeUndefined();
+  });
+
   it("payout.paid handler advances transferred rows to PAID and marks the sentinel Payment CONFIRMED", async () => {
     // D7: correlate to THIS payout's batch via balanceTransactions.list.
     mockStripe.balanceTransactions.list.mockResolvedValue({
@@ -3637,6 +3729,58 @@ describe("Fix-round I — I-4 per-funding advisory lock + I-5 monotonic funding 
     expect(res).toEqual({ count: 1 });
   });
 
+  // ── L-4: the DISPUTE handler acquires the per-funding lock (symmetry with refund) ──
+  it("L-4: handleFundingChargeDisputeCreated takes the per-funding advisory lock BEFORE its before-read (serialises with the refund path)", async () => {
+    mockPrisma.payCycleFunding.findMany.mockResolvedValue([
+      { id: "f_l4", payCycleId: "cycle-l4" },
+    ]);
+    mockPrisma.payCycleFunding.updateMany.mockResolvedValue({ count: 1 });
+    // A normal dispute: before-read = FUNDS_AVAILABLE, after-read = DISPUTED.
+    mockPrisma.payCycleFunding.findUnique.mockReset();
+    mockPrisma.payCycleFunding.findUnique
+      .mockResolvedValueOnce({ status: "FUNDS_AVAILABLE" })
+      .mockResolvedValueOnce({ status: "DISPUTED" });
+
+    await handleFundingChargeDisputeCreated(dispute);
+
+    // The lock was acquired on THIS funding's key — the SAME key haltFundingOnRefund uses,
+    // so the dispute's before/after reads now serialise against a concurrent refund.
+    expect(lockKeysAcquired()).toContain("pay-cycle-funding:f_l4");
+    // ...and it was taken BEFORE the funding CAS (lock-first, mirroring the refund handler).
+    const lockOrder = txExecuteRaw.mock.invocationCallOrder[0];
+    const flipOrder =
+      mockPrisma.payCycleFunding.updateMany.mock.invocationCallOrder[0];
+    expect(lockOrder).toBeLessThan(flipOrder);
+  });
+
+  it("L-4: the single-writer dispute case is unchanged — a clean non-REFUNDED→DISPUTED move still reports transitioned TRUE under the lock", async () => {
+    mockPrisma.payCycleFunding.findMany.mockResolvedValue([
+      { id: "f_l4b", payCycleId: "cycle-l4b" },
+    ]);
+    mockPrisma.payCycleFunding.updateMany.mockResolvedValue({ count: 1 });
+    mockPrisma.payCycleFunding.findUnique.mockReset();
+    mockPrisma.payCycleFunding.findUnique
+      .mockResolvedValueOnce({ status: "FUNDS_AVAILABLE" })
+      .mockResolvedValueOnce({ status: "DISPUTED" });
+
+    const res = await handleFundingChargeDisputeCreated(dispute);
+
+    const baseAlert = mockRecordAlert.mock.calls.find(
+      (c) => (c[0] as { code?: string }).code === "STRIPE_CONNECT_FUNDING_DISPUTED",
+    );
+    expect(
+      (baseAlert![0] as { context?: { transitionedToDisputed?: boolean } }).context,
+    ).toMatchObject({ transitionedToDisputed: true });
+    // The money-state transition is unchanged — still a CAS scoped to { not: REFUNDED }.
+    expect(mockPrisma.payCycleFunding.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { id: "f_l4b", status: { not: "REFUNDED" } },
+        data: { status: "DISPUTED" },
+      }),
+    );
+    expect(res).toEqual({ count: 1 });
+  });
+
   // ── I-4 + K-1: the transfer job DURABLY commits the PROCESSING claim under the
   //    per-funding lock in its OWN short tx, then sends OUTSIDE the lock/tx ──
   it("I-4/K-1: the transfer job acquires the per-funding lock, commits the PROCESSING claim in a short tx, and calls createTransfer AFTER that tx (never inside it)", async () => {
@@ -3843,8 +3987,13 @@ describe("K-1 — durable PROCESSING claim BEFORE the Stripe call (F-I4 regressi
 
   it("DEFINITE not-created + a refund landed while the lock was released → the reset re-checks funding and terminalizes FAILED, NEVER re-arms PENDING", async () => {
     armPendingRow("pt_k1_definite_refund");
-    // TX1 (claim) sees FUNDS_AVAILABLE; the definite-fail TX2 re-read sees REFUNDED.
+    // Three funding reads on the send path now: (1) TX1 claim, (2) L-1 pre-send re-read,
+    // (3) the definite-fail post-send re-read. This scenario is "the refund lands DURING
+    // the createTransfer network call" — the irreducible sub-gap L-1 acknowledges — so the
+    // first two reads see FUNDS_AVAILABLE (send proceeds) and only the post-send re-read
+    // sees REFUNDED (terminalize FAILED, never re-arm PENDING).
     mockPrisma.payCycleFunding.findUnique
+      .mockResolvedValueOnce({ status: "FUNDS_AVAILABLE" })
       .mockResolvedValueOnce({ status: "FUNDS_AVAILABLE" })
       .mockResolvedValueOnce({ status: "REFUNDED" });
     mockCreateTransfer.mockRejectedValue(
@@ -3951,6 +4100,102 @@ describe("K-1 — durable PROCESSING claim BEFORE the Stripe call (F-I4 regressi
           stripeTransferId: "tr_k1_recovered",
           transferStatus: "TRANSFERRED",
         }),
+      }),
+    );
+  });
+
+  // ── L-1: FINAL funding re-read immediately BEFORE createTransfer ──────────────
+  // A refund committing in the lock-free [TX1-commit, createTransfer] window flips the
+  // funding REFUNDED but does NOT halt this PROCESSING row (haltFundingOnRefund only
+  // touches PENDING/INELIGIBLE). L-1 re-reads the funding FRESH after the durable claim
+  // and, if it is no longer FUNDS_AVAILABLE, SKIPS the send and terminalizes the row
+  // PROCESSING→FAILED (never PENDING → no crash-double-transfer reintro).
+  it("L-1: a refund committing between the durable claim and the send → NO createTransfer, row terminalized FAILED (never PENDING)", async () => {
+    armPendingRow("pt_l1_refund");
+    // Read 1 (TX1 claim) = available → claim succeeds; read 2 (L-1 pre-send) = REFUNDED.
+    mockPrisma.payCycleFunding.findUnique.mockReset();
+    mockPrisma.payCycleFunding.findUnique
+      .mockResolvedValueOnce({ status: "FUNDS_AVAILABLE" })
+      .mockResolvedValueOnce({ status: "REFUNDED" });
+    mockCreateTransfer.mockResolvedValue({ id: "SHOULD_NOT_BE_SENT" });
+
+    await runStripeConnectTransferJob();
+
+    // The send is SKIPPED against clawed-back funds.
+    expect(mockCreateTransfer).not.toHaveBeenCalled();
+    // The durably-claimed PROCESSING row is terminalized FAILED with the refund reason.
+    expect(mockPrisma.payoutTransfer.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: {
+          id: "pt_l1_refund",
+          transferStatus: "PROCESSING",
+          stripeTransferId: null,
+        },
+        data: {
+          transferStatus: "FAILED",
+          failureReason: expect.stringContaining("refunded"),
+        },
+      }),
+    );
+    // CRITICAL (no crash-double-transfer reintro): the L-1 skip NEVER resets to PENDING.
+    expect(mockPrisma.payoutTransfer.updateMany).not.toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ transferStatus: "PENDING" }),
+      }),
+    );
+    // The claim DID fire before L-1 caught the refund (TX1 committed PENDING→PROCESSING).
+    expect(mockPrisma.payoutTransfer.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { id: "pt_l1_refund", transferStatus: "PENDING" },
+        data: { transferStatus: "PROCESSING", failureReason: null },
+      }),
+    );
+  });
+
+  it("L-1: a DISPUTE (funding no longer FUNDS_AVAILABLE) in the same window also skips the send and terminalizes FAILED", async () => {
+    armPendingRow("pt_l1_dispute");
+    mockPrisma.payCycleFunding.findUnique.mockReset();
+    mockPrisma.payCycleFunding.findUnique
+      .mockResolvedValueOnce({ status: "FUNDS_AVAILABLE" })
+      .mockResolvedValueOnce({ status: "DISPUTED" });
+    mockCreateTransfer.mockResolvedValue({ id: "SHOULD_NOT_BE_SENT" });
+
+    await runStripeConnectTransferJob();
+
+    expect(mockCreateTransfer).not.toHaveBeenCalled();
+    expect(mockPrisma.payoutTransfer.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: {
+          id: "pt_l1_dispute",
+          transferStatus: "PROCESSING",
+          stripeTransferId: null,
+        },
+        data: expect.objectContaining({ transferStatus: "FAILED" }),
+      }),
+    );
+    expect(mockPrisma.payoutTransfer.updateMany).not.toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ transferStatus: "PENDING" }),
+      }),
+    );
+  });
+
+  it("L-1 HAPPY: funding still FUNDS_AVAILABLE at BOTH the claim and the final re-read → the send proceeds normally", async () => {
+    armPendingRow("pt_l1_ok");
+    // Both reads (TX1 claim + L-1 pre-send) see FUNDS_AVAILABLE → the send fires.
+    mockPrisma.payCycleFunding.findUnique.mockReset();
+    mockPrisma.payCycleFunding.findUnique
+      .mockResolvedValueOnce({ status: "FUNDS_AVAILABLE" })
+      .mockResolvedValueOnce({ status: "FUNDS_AVAILABLE" });
+    mockCreateTransfer.mockResolvedValue({ id: "tr_l1_ok" });
+
+    await runStripeConnectTransferJob();
+
+    expect(mockCreateTransfer).toHaveBeenCalledTimes(1);
+    // The row was NOT terminalized FAILED on the happy path.
+    expect(mockPrisma.payoutTransfer.updateMany).not.toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ transferStatus: "FAILED" }),
       }),
     );
   });
