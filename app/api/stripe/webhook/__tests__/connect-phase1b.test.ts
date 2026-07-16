@@ -38,6 +38,8 @@ vi.mock("@/lib/stripe", () => ({
 
 const mockConnectedUpdateMany = vi.fn();
 const mockFundingUpdateMany = vi.fn();
+// K-4: the dispute/refund handlers now read status before + after the CAS (in one tx).
+const mockFundingFindUnique = vi.fn();
 // D2(a)+(b): funding-webhook handlers now load OWNED candidates via findMany
 // (full ownership predicate) before updateMany-ing each by id.
 const mockFundingFindMany = vi.fn();
@@ -65,6 +67,7 @@ vi.mock("@/lib/prisma", () => ({
     payCycleFunding: {
       updateMany: (...args: unknown[]) => mockFundingUpdateMany(...args),
       findMany: (...args: unknown[]) => mockFundingFindMany(...args),
+      findUnique: (...args: unknown[]) => mockFundingFindUnique(...args),
     },
     payoutTransfer: {
       updateMany: (...args: unknown[]) => mockPayoutTransferUpdateMany(...args),
@@ -171,6 +174,14 @@ describe("POST /api/stripe/webhook — Stripe Connect Phase 1b", () => {
     mockStripeEventUpdate.mockResolvedValue({});
     mockConnectedUpdateMany.mockResolvedValue({ count: 1 });
     mockFundingUpdateMany.mockResolvedValue({ count: 1 });
+    // K-4: default status reads for the dispute/refund before+after CAS. Per funding the
+    // handler reads twice (before, after); a genuine dispute moves FUNDS_AVAILABLE→DISPUTED
+    // and a refund moves FUNDS_AVAILABLE→REFUNDED. Odd calls (before) = FUNDS_AVAILABLE; the
+    // committed value is derived by the handler from the CAS, so the after-read returning the
+    // same collected state is harmless for these tests (they assert the CAS predicate, not
+    // the alert wording). Reset + fixed value keeps it deterministic across tests.
+    mockFundingFindUnique.mockReset();
+    mockFundingFindUnique.mockResolvedValue({ status: "FUNDS_AVAILABLE" });
     mockPayoutTransferUpdateMany.mockResolvedValue({ count: 1 });
     // F5(b) re-arm: no INELIGIBLE transfers waiting unless a test overrides.
     mockPayoutTransferFindMany.mockResolvedValue([]);
@@ -200,6 +211,8 @@ describe("POST /api/stripe/webhook — Stripe Connect Phase 1b", () => {
       fn({
         payCycleFunding: {
           updateMany: (...args: unknown[]) => mockFundingUpdateMany(...args),
+          // K-4: the dispute/refund handlers read status before + after the CAS in-tx.
+          findUnique: (...args: unknown[]) => mockFundingFindUnique(...args),
         },
         payoutTransfer: {
           findMany: (...args: unknown[]) => mockPayoutTransferFindMany(...args),

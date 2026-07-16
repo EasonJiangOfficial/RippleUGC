@@ -109,6 +109,11 @@ function stampProviders(): unknown[] {
     .filter((p) => p !== undefined);
 }
 
+// K-3: fixed SET digests — closePayCycle only compares the confirmed echo to the
+// (mocked) close-time split's digest for equality.
+const WISE_DIGEST_DEFAULT = "sha256:wise-set-preview";
+const WISE_DIGEST_INFLATED = "sha256:wise-set-inflated";
+
 beforeEach(() => {
   vi.clearAllMocks();
   mockGetStripeConnectEnabled.mockResolvedValue(true);
@@ -132,11 +137,13 @@ beforeEach(() => {
   });
   mockPrisma.creatorPayoutInfo.findUnique.mockResolvedValue(null);
   // Default WISE_BATCH close: creator-1 is Wise-eligible at close (the frozen set).
+  // K-3: the split now carries the eligible-SET digest the close binds EXACTLY.
   mockPreviewWiseSplit.mockResolvedValue({
     wiseEligibleTotalCents: 10_000,
     eligibleCount: 1,
     ineligibleCount: 0,
     eligibleCreatorIds: ["creator-1"],
+    digest: WISE_DIGEST_DEFAULT,
   });
   mockPrisma.payment.findFirst.mockResolvedValue(null);
   mockPrisma.payment.findMany.mockResolvedValue([]);
@@ -233,6 +240,8 @@ describe("closePayCycle — WISE routing", () => {
       eligibleCount: 2,
       ineligibleCount: 0,
       eligibleCreatorIds: ["creator-1", "creator-900"],
+      // K-3: the inflated close-time set has a DIFFERENT digest than the confirmed one.
+      digest: WISE_DIGEST_INFLATED,
     });
 
     await expect(
@@ -240,6 +249,7 @@ describe("closePayCycle — WISE routing", () => {
         expectation: {
           expectedRoute: "WISE_BATCH",
           expectedTotalDebitCents: 10_000, // the $100 the brand confirmed
+          expectedWiseSetDigest: WISE_DIGEST_DEFAULT, // the set the brand confirmed
         },
       }),
     ).rejects.toMatchObject({ name: "PayCycleCloseError", code: "DEBIT_DRIFT" });
@@ -263,6 +273,7 @@ describe("closePayCycle — WISE routing", () => {
       expectation: {
         expectedRoute: "WISE_BATCH",
         expectedTotalDebitCents: 10_000, // matches the default $100 eligible split
+        expectedWiseSetDigest: WISE_DIGEST_DEFAULT, // matches the default frozen set
       },
     });
 
