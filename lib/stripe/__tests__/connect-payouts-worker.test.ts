@@ -1073,6 +1073,8 @@ describe("Stripe Connect payout worker helpers", () => {
       id: "funding-1",
       payCycleId: "cycle-1",
       brandId: "brand-1",
+      // M-4: the fund job now fail-closed-asserts the cycle's durable route + status.
+      payCycle: { payoutRoute: "CONNECT", status: "CLOSED" },
       totalAmountCents: 10_000,
       idempotencyKey: "funding:cycle-1",
     });
@@ -1125,6 +1127,8 @@ describe("Stripe Connect payout worker helpers", () => {
       id: "funding-1",
       payCycleId: "cycle-1",
       brandId: "brand-1",
+      // M-4: the fund job now fail-closed-asserts the cycle's durable route + status.
+      payCycle: { payoutRoute: "CONNECT", status: "CLOSED" },
       totalAmountCents: 10_000,
       idempotencyKey: "funding:cycle-1",
     });
@@ -1191,6 +1195,8 @@ describe("Stripe Connect payout worker helpers", () => {
       id: "funding-1",
       payCycleId: "cycle-1",
       brandId: "brand-1",
+      // M-4: the fund job now fail-closed-asserts the cycle's durable route + status.
+      payCycle: { payoutRoute: "CONNECT", status: "CLOSED" },
       totalAmountCents: 10_000,
       idempotencyKey: "funding:cycle-1",
     });
@@ -1232,6 +1238,8 @@ describe("Stripe Connect payout worker helpers", () => {
       id: "funding-1",
       payCycleId: "cycle-1",
       brandId: "brand-1",
+      // M-4: the fund job now fail-closed-asserts the cycle's durable route + status.
+      payCycle: { payoutRoute: "CONNECT", status: "CLOSED" },
       totalAmountCents: 10_000, // stale pre-claim read
       idempotencyKey: "funding:cycle-1",
     });
@@ -1263,6 +1271,8 @@ describe("Stripe Connect payout worker helpers", () => {
       id: "funding-1",
       payCycleId: "cycle-1",
       brandId: "brand-1",
+      // M-4: the fund job now fail-closed-asserts the cycle's durable route + status.
+      payCycle: { payoutRoute: "CONNECT", status: "CLOSED" },
       totalAmountCents: 10_000,
       idempotencyKey: "funding:cycle-1",
     });
@@ -1297,6 +1307,8 @@ describe("Stripe Connect payout worker helpers", () => {
       id: "funding-1",
       payCycleId: "cycle-1",
       brandId: "brand-1",
+      // M-4: the fund job now fail-closed-asserts the cycle's durable route + status.
+      payCycle: { payoutRoute: "CONNECT", status: "CLOSED" },
       totalAmountCents: 0, // stale zero read
       idempotencyKey: "funding:cycle-1",
     });
@@ -1325,6 +1337,66 @@ describe("Stripe Connect payout worker helpers", () => {
       expect.objectContaining({ amount: 15_000 }),
       { idempotencyKey: "funding:cycle-1" },
     );
+  });
+
+  // ── M-4 [run-7 #5]: symmetric CONNECT route assert at the ACH-debit boundary ─
+  it("M-4 [run-7 #5]: the fund job REFUSES to debit a cycle whose durable payoutRoute is not CONNECT (fail-closed, symmetric to the Wise K-2 guard) — no PaymentIntent, no claim, alert, skipped", async () => {
+    mockPrisma.payCycleFunding.findFirst.mockResolvedValue({
+      id: "funding-1",
+      payCycleId: "cycle-1",
+      brandId: "brand-1",
+      totalAmountCents: 10_000,
+      idempotencyKey: "funding:cycle-1",
+      // A PayCycleFunding row exists but the cycle is (impossibly, by construction) routed
+      // WISE_BATCH — a future-refactor mis-route. The ACH debit must NOT fire.
+      payCycle: { payoutRoute: "WISE_BATCH", status: "CLOSED" },
+    });
+    mockPrisma.brandFundingSource.findUnique.mockResolvedValue({
+      status: "ACTIVE",
+      stripeCustomerId: "cus_brand",
+      stripePaymentMethodId: "pm_bank",
+      stripeMandateId: "mandate_1",
+    });
+
+    const res = await runStripeConnectFundJob({ payCycleId: "cycle-1" });
+
+    // No ACH debit was fired.
+    expect(mockStripe.paymentIntents.create).not.toHaveBeenCalled();
+    // The funding was NOT claimed PENDING→PAYMENT_PROCESSING (the guard returns before the claim).
+    expect(mockPrisma.payCycleFunding.updateMany).not.toHaveBeenCalled();
+    expect(res).toEqual({ scanned: 1, updated: 0, skipped: 1 });
+    const alert = mockRecordAlert.mock.calls.find(
+      (c) =>
+        (c[0] as { code?: string }).code === "STRIPE_RECONCILIATION_DIVERGENCE" &&
+        (c[0] as { context?: { payoutRoute?: unknown } }).context?.payoutRoute ===
+          "WISE_BATCH",
+    );
+    expect(alert).toBeDefined();
+    expect(alert![0]).toEqual(
+      expect.objectContaining({ entityType: "payCycle", entityId: "cycle-1" }),
+    );
+  });
+
+  it("M-4 [run-7 #5]: a NULL durable route (legacy pre-payoutRoute cycle) also fails closed at the fund-job debit boundary — no debit", async () => {
+    mockPrisma.payCycleFunding.findFirst.mockResolvedValue({
+      id: "funding-1",
+      payCycleId: "cycle-1",
+      brandId: "brand-1",
+      totalAmountCents: 10_000,
+      idempotencyKey: "funding:cycle-1",
+      payCycle: { payoutRoute: null, status: "CLOSED" },
+    });
+    mockPrisma.brandFundingSource.findUnique.mockResolvedValue({
+      status: "ACTIVE",
+      stripeCustomerId: "cus_brand",
+      stripePaymentMethodId: "pm_bank",
+      stripeMandateId: "mandate_1",
+    });
+
+    const res = await runStripeConnectFundJob({ payCycleId: "cycle-1" });
+
+    expect(mockStripe.paymentIntents.create).not.toHaveBeenCalled();
+    expect(res).toEqual({ scanned: 1, updated: 0, skipped: 1 });
   });
 
   it("settle-wait reconciliation does not advance until the balance transaction is available", async () => {
@@ -1642,6 +1714,8 @@ describe("Stripe Connect payout worker helpers", () => {
       id: "funding-orphan",
       payCycleId: "cycle-1",
       brandId: "brand-1",
+      // M-4: the fund job now fail-closed-asserts the cycle's durable route + status.
+      payCycle: { payoutRoute: "CONNECT", status: "CLOSED" },
       totalAmountCents: 10_000,
       idempotencyKey: "funding:cycle-1",
     });
@@ -2312,6 +2386,96 @@ describe("Stripe Connect payout worker helpers", () => {
           ?.strandedPending === true,
     );
     expect(strandAlert).toBeUndefined();
+  });
+
+  // ── M-2 [run-7 #6]: an INCOMPLETE recovery scan must NOT requeue ─────────────
+  it("M-2 [run-7 #6]: a stalled row whose account has >2000 transfers and NO match within the 20-page cap (has_more STILL true) STAYS PROCESSING (NOT requeued) + alerts", async () => {
+    mockPrisma.payoutTransfer.findMany.mockImplementation(
+      async (args: { where?: { transferStatus?: unknown } }) =>
+        args?.where?.transferStatus === "PROCESSING"
+          ? [
+              {
+                id: "pt_huge",
+                payCycleId: "cycle-1",
+                amountCents: 9_920,
+                funding: { payCycleId: "cycle-1", status: "FUNDS_AVAILABLE" },
+                user: { connectedPayoutAccount: { stripeAccountId: "acct_1" } },
+              },
+            ]
+          : [],
+    );
+    // Every page returns a NON-matching transfer AND has_more:true → the scan never completes
+    // within the 20-page cap (a >2000-transfer cycle).
+    mockStripe.transfers.list.mockResolvedValue({
+      data: [{ id: "tr_other", destination: "acct_OTHER", amount: 1, metadata: {} }],
+      has_more: true,
+    });
+
+    await runStripeConnectTransferJob();
+
+    // The scan hit the 20-page cap (never authoritatively "not found").
+    expect(mockStripe.transfers.list).toHaveBeenCalledTimes(20);
+    // NEVER reset PROCESSING→PENDING — an expired-idempotency-key re-issue could double-pay.
+    expect(mockPrisma.payoutTransfer.updateMany).not.toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ transferStatus: "PENDING" }),
+      }),
+    );
+    // No re-send.
+    expect(mockCreateTransfer).not.toHaveBeenCalled();
+    // The incomplete scan is surfaced for manual reconciliation.
+    const alert = mockRecordAlert.mock.calls.find(
+      (c) =>
+        (c[0] as { code?: string }).code === "STRIPE_RECONCILIATION_DIVERGENCE" &&
+        (c[0] as { context?: { scanIncomplete?: boolean } }).context
+          ?.scanIncomplete === true,
+    );
+    expect(alert).toBeDefined();
+    expect(alert![0]).toEqual(
+      expect.objectContaining({
+        entityType: "payoutTransfer",
+        entityId: "pt_huge",
+      }),
+    );
+  });
+
+  it("M-2 [run-7 #6]: a COMPLETE scan (has_more false) with NO match STILL requeues PROCESSING→PENDING (unchanged) and emits no incomplete-scan alert", async () => {
+    mockPrisma.payoutTransfer.findMany.mockImplementation(
+      async (args: { where?: { transferStatus?: unknown } }) =>
+        args?.where?.transferStatus === "PROCESSING"
+          ? [
+              {
+                id: "pt_complete",
+                payCycleId: "cycle-1",
+                amountCents: 9_920,
+                funding: { payCycleId: "cycle-1", status: "FUNDS_AVAILABLE" },
+                user: { connectedPayoutAccount: { stripeAccountId: "acct_1" } },
+              },
+            ]
+          : [],
+    );
+    // A single page, has_more:false, no matching transfer → the scan is COMPLETE and may
+    // authoritatively conclude "no transfer created".
+    mockStripe.transfers.list.mockResolvedValue({ data: [], has_more: false });
+
+    await runStripeConnectTransferJob();
+
+    expect(mockPrisma.payoutTransfer.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: {
+          id: "pt_complete",
+          transferStatus: "PROCESSING",
+          stripeTransferId: null,
+        },
+        data: expect.objectContaining({ transferStatus: "PENDING" }),
+      }),
+    );
+    const incompleteAlert = mockRecordAlert.mock.calls.find(
+      (c) =>
+        (c[0] as { context?: { scanIncomplete?: boolean } }).context
+          ?.scanIncomplete === true,
+    );
+    expect(incompleteAlert).toBeUndefined();
   });
 
   it("payout.paid handler advances transferred rows to PAID and marks the sentinel Payment CONFIRMED", async () => {
@@ -3184,6 +3348,137 @@ describe("handleFundingChargeDisputeCreated — G11(a) transferred-cycle alert",
     expect(mockPrisma.payCycleFunding.updateMany).not.toHaveBeenCalled();
     expect(mockRecordAlert).not.toHaveBeenCalled();
   });
+
+  // ── M-1 [run-7 #2]: orphan (null-PI) funding dispute matching ────────────────
+  it("M-1 [run-7 #2]: an ORPHAN funding (stripePaymentIntentId still NULL) is matched by the PI's metadata.payCycleId + full ownership predicate and marked DISPUTED — NOT acked as a generic reversal", async () => {
+    // Exact-PI lookup finds nothing (the orphan's id is still null after a crash before the
+    // id-write); the handler retrieves the PI and matches the orphan by metadata.payCycleId +
+    // fundingPaymentIntentMatches.
+    mockPrisma.payCycleFunding.findMany.mockImplementation(
+      async (args: {
+        where?: { stripePaymentIntentId?: unknown; payCycleId?: unknown };
+      }) => {
+        const where = args?.where ?? {};
+        // Exact-PI query: the orphan's stripePaymentIntentId is null → no direct match.
+        if (
+          where.stripePaymentIntentId === "pi_orphan" &&
+          where.payCycleId === undefined
+        ) {
+          return [];
+        }
+        // Orphan-by-metadata query.
+        if (
+          where.payCycleId === "cycle-orphan" &&
+          where.stripePaymentIntentId === null
+        ) {
+          return [
+            {
+              id: "f_orphan",
+              payCycleId: "cycle-orphan",
+              brandId: "brand-1",
+              totalAmountCents: 10_000,
+            },
+          ];
+        }
+        return [];
+      },
+    );
+    mockStripe.paymentIntents.retrieve.mockResolvedValue({
+      id: "pi_orphan",
+      currency: "usd",
+      amount: 10_000,
+      metadata: {
+        kind: "pay_cycle_funding",
+        payCycleId: "cycle-orphan",
+        brandId: "brand-1",
+      },
+    });
+    // before/after reads for the monotonic CAS (PAYMENT_PROCESSING → DISPUTED).
+    mockPrisma.payCycleFunding.findUnique.mockReset();
+    mockPrisma.payCycleFunding.findUnique
+      .mockResolvedValueOnce({ status: "PAYMENT_PROCESSING" })
+      .mockResolvedValueOnce({ status: "DISPUTED" });
+
+    const res = await handleFundingChargeDisputeCreated({
+      charge: { id: "ch_orphan", payment_intent: "pi_orphan" },
+    } as unknown as import("stripe").Stripe.Dispute);
+
+    // Matched (count 1) → the webhook suppresses the generic platform-reversal ack.
+    expect(res).toEqual({ count: 1 });
+    // ...and the orphan is flipped DISPUTED via the monotonic CAS.
+    expect(mockPrisma.payCycleFunding.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { id: "f_orphan", status: { not: "REFUNDED" } },
+        data: { status: "DISPUTED" },
+      }),
+    );
+    const baseAlert = mockRecordAlert.mock.calls.find(
+      (c) => (c[0] as { code?: string }).code === "STRIPE_CONNECT_FUNDING_DISPUTED",
+    );
+    expect(baseAlert).toBeDefined();
+  });
+
+  it("M-1 [run-7 #2] NEGATIVE: no exact match + a PI with no funding metadata (a plan/portfolio charge) → count 0, no DISPUTED flip (falls through to the generic reversal)", async () => {
+    mockPrisma.payCycleFunding.findMany.mockResolvedValue([]); // no funding matches at all
+    mockStripe.paymentIntents.retrieve.mockResolvedValue({
+      id: "pi_plan",
+      currency: "usd",
+      amount: 4_900,
+      metadata: {}, // not a funding PI — no payCycleId → orphan lookup is skipped
+    });
+
+    const res = await handleFundingChargeDisputeCreated({
+      charge: { id: "ch_plan", payment_intent: "pi_plan" },
+    } as unknown as import("stripe").Stripe.Dispute);
+
+    expect(res).toEqual({ count: 0 });
+    expect(mockPrisma.payCycleFunding.updateMany).not.toHaveBeenCalledWith(
+      expect.objectContaining({ data: { status: "DISPUTED" } }),
+    );
+  });
+
+  it("M-1 [run-7 #2] NEGATIVE: an orphan candidate whose brand/amount does NOT match the disputed PI is REJECTED by the full ownership predicate → count 0 (a colliding payCycleId never false-flips DISPUTED)", async () => {
+    mockPrisma.payCycleFunding.findMany.mockImplementation(
+      async (args: {
+        where?: { stripePaymentIntentId?: unknown; payCycleId?: unknown };
+      }) => {
+        const where = args?.where ?? {};
+        if (
+          where.payCycleId === "cycle-collide" &&
+          where.stripePaymentIntentId === null
+        ) {
+          return [
+            {
+              id: "f_wrong",
+              payCycleId: "cycle-collide",
+              brandId: "brand-OTHER", // brand mismatch
+              totalAmountCents: 999_999, // amount mismatch
+            },
+          ];
+        }
+        return [];
+      },
+    );
+    mockStripe.paymentIntents.retrieve.mockResolvedValue({
+      id: "pi_collide",
+      currency: "usd",
+      amount: 10_000,
+      metadata: {
+        kind: "pay_cycle_funding",
+        payCycleId: "cycle-collide",
+        brandId: "brand-1",
+      },
+    });
+
+    const res = await handleFundingChargeDisputeCreated({
+      charge: { id: "ch_collide", payment_intent: "pi_collide" },
+    } as unknown as import("stripe").Stripe.Dispute);
+
+    expect(res).toEqual({ count: 0 });
+    expect(mockPrisma.payCycleFunding.updateMany).not.toHaveBeenCalledWith(
+      expect.objectContaining({ data: { status: "DISPUTED" } }),
+    );
+  });
 });
 
 // ─── Codex G11(c): alert on transfer.reversed ───────────────────────────────
@@ -3464,6 +3759,144 @@ describe("F3 — funding refund halts unsent transfers + reconcile refuses FUNDS
     expect(mockPrisma.payCycleFunding.updateMany).toHaveBeenCalledWith(
       expect.objectContaining({ data: { status: "REFUNDED" } }),
     );
+  });
+
+  // ── M-1 [run-7 #2]: reconcile HOLDS a disputed-not-refunded funding ──────────
+  it("M-1 [run-7 #2]: reconcile HOLDS a succeeded PI whose latest charge is DISPUTED (not refunded) — marks the funding DISPUTED, never advances to FUNDS_AVAILABLE, never mislabels it REFUNDED", async () => {
+    mockPrisma.payCycleFunding.findMany.mockImplementation(
+      reconcilerFindMany([
+        {
+          id: "funding-disp",
+          payCycleId: "cycle-disp",
+          totalAmountCents: 10_000,
+          stripePaymentIntentId: "pi_disp",
+          status: "PAYMENT_SUCCEEDED",
+        },
+      ]),
+    );
+    mockStripe.paymentIntents.retrieve.mockResolvedValue({
+      id: "pi_disp",
+      status: "succeeded",
+      currency: "usd",
+      amount: 10_000,
+      metadata: { kind: "pay_cycle_funding", payCycleId: "cycle-disp" },
+      // A chargeback landed after the PI succeeded — disputed but NOT refunded.
+      latest_charge: {
+        id: "ch_disp",
+        disputed: true,
+        refunded: false,
+        amount_refunded: 0,
+      },
+    });
+
+    await runStripeConnectFundingReconciliation();
+
+    // NEVER advanced to FUNDS_AVAILABLE (which would open the transfer lane).
+    expect(mockPrisma.payCycleFunding.updateMany).not.toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ status: "FUNDS_AVAILABLE" }),
+      }),
+    );
+    // NOT mislabelled REFUNDED (the refund-halt path must NOT fire on a live dispute).
+    expect(mockPrisma.payCycleFunding.updateMany).not.toHaveBeenCalledWith(
+      expect.objectContaining({ data: { status: "REFUNDED" } }),
+    );
+    // Held → marked DISPUTED via a monotonic CAS over the reconciled source states.
+    expect(mockPrisma.payCycleFunding.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: {
+          id: "funding-disp",
+          status: { in: ["PAYMENT_PROCESSING", "PAYMENT_SUCCEEDED"] },
+        },
+        data: { status: "DISPUTED" },
+      }),
+    );
+    const disputedAlert = mockRecordAlert.mock.calls.find(
+      (c) =>
+        (c[0] as { code?: string }).code === "STRIPE_CONNECT_FUNDING_DISPUTED" &&
+        (c[0] as { context?: { heldFromReconcile?: boolean } }).context
+          ?.heldFromReconcile === true,
+    );
+    expect(disputedAlert).toBeDefined();
+    expect(disputedAlert![0]).toEqual(
+      expect.objectContaining({ entityType: "payCycle", entityId: "cycle-disp" }),
+    );
+  });
+
+  it("M-1 [run-7 #2] NEGATIVE: a CLEAN (non-disputed, non-refunded) succeeded PI STILL advances to FUNDS_AVAILABLE — the disputed hold does not over-fire", async () => {
+    mockPrisma.payCycleFunding.findMany.mockImplementation(
+      reconcilerFindMany([
+        {
+          id: "funding-clean",
+          payCycleId: "cycle-clean",
+          totalAmountCents: 10_000,
+          stripePaymentIntentId: "pi_clean",
+          status: "PAYMENT_SUCCEEDED",
+        },
+      ]),
+    );
+    mockStripe.paymentIntents.retrieve.mockResolvedValue({
+      id: "pi_clean",
+      status: "succeeded",
+      currency: "usd",
+      amount: 10_000,
+      metadata: { kind: "pay_cycle_funding", payCycleId: "cycle-clean" },
+      latest_charge: {
+        id: "ch_clean",
+        disputed: false,
+        refunded: false,
+        amount_refunded: 0,
+        balance_transaction: {
+          id: "txn_clean",
+          status: "available",
+          available_on: 1_781_568_000,
+        },
+      },
+    });
+
+    await runStripeConnectFundingReconciliation();
+
+    // Clean charge → advances normally.
+    expect(mockPrisma.payCycleFunding.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ status: "FUNDS_AVAILABLE" }),
+      }),
+    );
+    // Not held DISPUTED, not REFUNDED.
+    expect(mockPrisma.payCycleFunding.updateMany).not.toHaveBeenCalledWith(
+      expect.objectContaining({ data: { status: "DISPUTED" } }),
+    );
+  });
+
+  // ── M-3 [run-7 #1]: refund-halt alert wording honesty ───────────────────────
+  it("M-3 [run-7 #1]: the refund-halt alert no longer claims send-safety it cannot guarantee — it drops 'no payout fires' and states a mid-send transfer MAY already have been initiated", async () => {
+    mockPrisma.payCycleFunding.findMany.mockResolvedValue([
+      { id: "f_ref", payCycleId: "cycle-ref" },
+    ]);
+    // before = collected state, after = REFUNDED → the refund PERSISTED (movedToRefunded branch).
+    mockPrisma.payCycleFunding.findUnique.mockReset();
+    mockPrisma.payCycleFunding.findUnique
+      .mockResolvedValueOnce({ status: "FUNDS_AVAILABLE" })
+      .mockResolvedValueOnce({ status: "REFUNDED" });
+
+    await handleFundingChargeRefunded({
+      id: "ch_ref",
+      payment_intent: "pi_ref",
+      refunded: true,
+      amount_refunded: 1_000_000,
+    } as unknown as import("stripe").Stripe.Charge);
+
+    const refundAlert = mockRecordAlert.mock.calls.find(
+      (c) =>
+        (c[0] as { code?: string }).code === "STRIPE_CONNECT_FUNDING_REFUNDED",
+    );
+    expect(refundAlert).toBeDefined();
+    const message = (refundAlert![0] as { message: string }).message;
+    // The overstated send-safety claim is GONE.
+    expect(message).not.toContain("no platform-funded payout fires");
+    // ...replaced by an honest statement of the irreducible mid-send residual.
+    expect(message).toContain("MAY already have been initiated");
+    expect(message).toContain("reconcile");
   });
 
   it("transfer job: a row whose funding is no longer FUNDS_AVAILABLE (flipped REFUNDED post-selection) is SKIPPED — no createTransfer", async () => {

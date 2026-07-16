@@ -1109,9 +1109,42 @@ export async function runStripeConnectFundJob(params: {
       brandId: true,
       totalAmountCents: true,
       idempotencyKey: true,
+      // M-4 [run-7 #5]: the cycle's DURABLE route + status, asserted below.
+      payCycle: { select: { status: true, payoutRoute: true } },
     },
   });
   if (!funding) return { scanned: 0, updated: 0, skipped: 1 };
+
+  // M-4 [run-7 #5]: SYMMETRIC to the Wise K-2 execution-boundary guard (lib/payout/
+  // wise-batch.ts). FAIL CLOSED on the durable route at this irreversible ACH-DEBIT boundary: a
+  // PayCycleFunding row is created ONLY for a CONNECT-routed cycle (maybePrepareStripeConnect
+  // Payouts, invoked only in closePayCycle's route==='CONNECT' branch), so a funding whose cycle
+  // is not CONNECT+CLOSED is an invariant violation (a future refactor mis-route / mislabeled
+  // cycle) — never ACH-debit the brand for it. Belt-and-suspenders: for a correct CONNECT+CLOSED
+  // cycle (the only reachable case today) this changes nothing. NULL route (a pre-payoutRoute
+  // legacy cycle) fails closed exactly as the Wise guard treats NULL; none exist for Connect
+  // (pre-launch). Strictly-stronger — it can only WITHHOLD a debit, never enable one. Alert +
+  // skip; move no money.
+  if (
+    funding.payCycle?.payoutRoute !== "CONNECT" ||
+    funding.payCycle?.status !== "CLOSED"
+  ) {
+    await recordAlert({
+      severity: "ERROR",
+      source: ALERT_SOURCES.STRIPE_CONNECT_PAYOUTS,
+      code: ALERT_CODES.STRIPE_RECONCILIATION_DIVERGENCE,
+      message: `Stripe Connect fund job REFUSED to debit pay cycle ${funding.payCycleId} at the execution boundary: its durable payoutRoute is ${funding.payCycle?.payoutRoute ?? "NULL"} (status ${funding.payCycle?.status ?? "unknown"}), not CONNECT+CLOSED. A PayCycleFunding row exists only for a CONNECT cycle, so this is an invariant violation (a stale/mis-routed cycle) — no ACH debit was fired. Reconcile by hand.`,
+      entityType: "payCycle",
+      entityId: funding.payCycleId,
+      context: {
+        payCycleId: funding.payCycleId,
+        fundingId: funding.id,
+        payoutRoute: funding.payCycle?.payoutRoute ?? null,
+        status: funding.payCycle?.status ?? null,
+      },
+    });
+    return { scanned: 1, updated: 0, skipped: 1 };
+  }
 
   if (funding.totalAmountCents <= 0) {
     // Release a genuinely-zero funding without a debit — but RE-ASSERT the total
@@ -1431,10 +1464,47 @@ export async function handleFundingChargeDisputeCreated(
   // Codex G11(a): before flipping DISPUTED, alert if creators for the disputed
   // cycle were ALREADY paid (TRANSFERRED). Their money is not reversed; finance must
   // decide whether to recover from the brand. Entity-scoped per cycle so it dedupes.
-  const fundings = await prisma.payCycleFunding.findMany({
-    where: { stripePaymentIntentId: paymentIntentId },
-    select: { id: true, payCycleId: true },
-  });
+  // M-1 [run-7 #2]: match funding rows by the exact stripePaymentIntentId FIRST (the normal
+  // case, any status). If NONE match, the funding may be an ORPHAN whose stripePaymentIntentId
+  // is still NULL — a crash between the PI create and the id-write in runStripeConnectFundJob
+  // leaves the row PAYMENT_PROCESSING with a null id while a real (now disputed) charge/PI exists
+  // at Stripe. Without this, the dispute matches 0 rows and the webhook acks it as a generic
+  // platform reversal (never redelivered), so the orphan funding is never marked DISPUTED and
+  // could later advance to FUNDS_AVAILABLE and pay creators from charged-back funds. Catch the
+  // orphan by the PI's metadata.payCycleId, but require the FULL ownership predicate
+  // (fundingPaymentIntentMatches: kind, brandId, payCycleId, usd, exact amount) so a colliding/
+  // unrelated payCycleId can never falsely match (mirrors ownedFundingCandidatesForPi / D2(b)).
+  // The retrieve + orphan query run ONLY when the exact match found nothing, so the common path
+  // (and every non-funding platform charge) is unchanged.
+  let fundings: Array<{ id: string; payCycleId: string }> =
+    await prisma.payCycleFunding.findMany({
+      where: { stripePaymentIntentId: paymentIntentId },
+      select: { id: true, payCycleId: true },
+    });
+  if (fundings.length === 0) {
+    let paymentIntent: Stripe.PaymentIntent | null = null;
+    try {
+      paymentIntent = await getStripe().paymentIntents.retrieve(paymentIntentId);
+    } catch {
+      paymentIntent = null;
+    }
+    const pi = paymentIntent;
+    const orphanCycleId = pi?.metadata?.payCycleId;
+    if (pi && orphanCycleId) {
+      const orphanCandidates = await prisma.payCycleFunding.findMany({
+        where: { payCycleId: orphanCycleId, stripePaymentIntentId: null },
+        select: {
+          id: true,
+          payCycleId: true,
+          brandId: true,
+          totalAmountCents: true,
+        },
+      });
+      fundings = orphanCandidates
+        .filter((row) => fundingPaymentIntentMatches(pi, row))
+        .map((row) => ({ id: row.id, payCycleId: row.payCycleId }));
+    }
+  }
   for (const funding of fundings) {
     // Fix-round I (I-5) + K-4 (codex finding 5): MONOTONIC funding state — flip to DISPUTED
     // ONLY from a non-REFUNDED state (a refund that landed first must NOT be regressed
@@ -1686,7 +1756,7 @@ async function haltFundingOnRefund(args: {
     source: ALERT_SOURCES.API_STRIPE_WEBHOOK,
     code: ALERT_CODES.STRIPE_CONNECT_FUNDING_REFUNDED,
     message: movedToRefunded
-      ? `Connect funding charge refunded for pay cycle ${payCycleId} (paymentIntent ${paymentIntentId}) — the brand's ACH debit was reversed. Funding moved to REFUNDED and ${result.transfersHalted} unsent creator transfer(s) halted so no platform-funded payout fires against clawed-back money. Already-sent transfers are NOT reversed; reconcile by hand.`
+      ? `Connect funding charge refunded for pay cycle ${payCycleId} (paymentIntent ${paymentIntentId}) — the brand's ACH debit was reversed. Funding moved to REFUNDED and ${result.transfersHalted} still-UNSENT creator transfer(s) halted. This halts UNSENT transfers only: a transfer already mid-send when the refund landed (the irreducible refund-vs-createTransfer window) MAY already have been initiated and is NOT guaranteed stopped. Already-sent transfers are NOT reversed. Verify this cycle's transfers against Stripe and reconcile any in-flight/sent payout by hand.`
       : alreadyRefunded
         ? `Connect funding charge refunded for pay cycle ${payCycleId} (paymentIntent ${paymentIntentId}) — the funding was ALREADY REFUNDED (idempotent webhook redelivery or a prior refund); no status change this pass. ${result.transfersHalted} still-unsent creator transfer(s) halted. Already-sent transfers are NOT reversed; reconcile by hand.`
         : `Connect funding charge refunded for pay cycle ${payCycleId} (paymentIntent ${paymentIntentId}) but the refund CAS did NOT persist — the funding is in the UNEXPECTED state "${result.previousStatus ?? "absent/deleted"}" (not a collected/in-flight state the refund moves), so it was NOT set to REFUNDED. ${result.transfersHalted} unsent creator transfer(s) halted. INVESTIGATE — this is NOT an idempotent redelivery; a legitimate refund may be unrecorded.`,
@@ -2183,6 +2253,44 @@ export async function runStripeConnectFundingReconciliation(params: {
       continue;
     }
 
+    // M-1 [run-7 #2]: a DISPUTED-but-not-refunded funding charge must NEVER advance to
+    // FUNDS_AVAILABLE (which opens the transfer lane) — a chargeback can claw the ACH debit
+    // back. Mirror the refund defense's HOLD, but mark the funding DISPUTED (the correct,
+    // potentially-winnable state — NOT REFUNDED, which would mislabel a live dispute and fire a
+    // "debit was reversed" alert that is false) via a MONOTONIC CAS over the two source states
+    // this loop selects (PAYMENT_PROCESSING/PAYMENT_SUCCEEDED). The transfer job requires
+    // funding=FUNDS_AVAILABLE, so DISPUTED alone blocks every payout; unlike a final refund we do
+    // NOT force-fail PENDING transfers (a WON dispute can legitimately resume them). This is the
+    // reconcile-time backstop for a missed/raced/dropped charge.dispute.created webhook
+    // (handleFundingChargeDisputeCreated records the same DISPUTED state from the webhook).
+    if (settleCharge && settleCharge.disputed === true) {
+      const heldDisputed = await prisma.payCycleFunding.updateMany({
+        where: {
+          id: row.id,
+          status: { in: ["PAYMENT_PROCESSING", "PAYMENT_SUCCEEDED"] },
+        },
+        data: { status: "DISPUTED" },
+      });
+      await recordAlert({
+        severity: "ERROR",
+        source: ALERT_SOURCES.STRIPE_CONNECT_PAYOUTS,
+        code: ALERT_CODES.STRIPE_CONNECT_FUNDING_DISPUTED,
+        message: `Funding charge ${settleCharge.id} for pay cycle ${row.payCycleId} (paymentIntent ${paymentIntent.id}) is DISPUTED (not refunded) at reconcile time — the funding was HELD (marked DISPUTED, NOT advanced to FUNDS_AVAILABLE) so no creator is paid from charged-back funds. Creators resume only if the dispute is won; reconcile by hand.`,
+        entityType: "payCycle",
+        entityId: row.payCycleId,
+        context: {
+          payCycleId: row.payCycleId,
+          fundingId: row.id,
+          paymentIntentId: paymentIntent.id,
+          chargeId: settleCharge.id,
+          disputed: true,
+          heldFromReconcile: true,
+        },
+      });
+      updated += heldDisputed.count;
+      continue;
+    }
+
     if (row.status === "PAYMENT_PROCESSING") {
       const succeeded = await prisma.payCycleFunding.updateMany({
         where: { id: row.id, status: "PAYMENT_PROCESSING" },
@@ -2266,6 +2374,10 @@ async function recoverStalledTransfers(limit: number): Promise<number> {
         t.amount === row.amountCents);
     let match: Stripe.Transfer | undefined;
     let startingAfter: string | undefined;
+    // M-2 [run-7 #6]: track whether the paginated scan actually COMPLETED (reached a page with
+    // has_more:false). If the 20-page cap is exhausted while has_more is STILL true, "no match"
+    // is NOT authoritative and must NOT be treated as "no transfer created" (see below).
+    let scanComplete = false;
     for (let page = 0; page < 20 && !match; page++) {
       const list = await getStripe().transfers.list({
         transfer_group: cycleTransferGroup(row.funding.payCycleId),
@@ -2273,7 +2385,11 @@ async function recoverStalledTransfers(limit: number): Promise<number> {
         ...(startingAfter ? { starting_after: startingAfter } : {}),
       });
       match = list.data.find(matches);
-      if (match || !list.has_more) break;
+      if (match) break;
+      if (!list.has_more) {
+        scanComplete = true;
+        break;
+      }
       startingAfter = list.data[list.data.length - 1]?.id;
     }
 
@@ -2288,9 +2404,41 @@ async function recoverStalledTransfers(limit: number): Promise<number> {
         },
       });
       recovered += done.count;
+    } else if (!scanComplete) {
+      // M-2 [run-7 #6]: the 20-page (~2000-transfer) scan cap was hit with has_more STILL true —
+      // the scan is INCOMPLETE, so "no transfer found" is NOT authoritative (a real transfer may
+      // sit on an unscanned later page). Resetting PROCESSING→PENDING here would let the main scan
+      // re-issue createTransfer; if recovery is delayed >24h past the original create (worker
+      // down), Stripe has pruned the idempotency key and the re-issue DOUBLE-PAYS. So do NOT
+      // requeue: LEAVE the row PROCESSING (never treated as unsent), annotate it, and surface it
+      // for manual reconciliation (mirrors the MAX_PAYOUTS_PER_ACCOUNT scan-bound refusal + the
+      // L-3 strand taxonomy). Only a COMPLETE scan (has_more:false, the else below) may
+      // authoritatively conclude "not created" and requeue. The annotation write bumps updatedAt,
+      // so the 10-min stalled cutoff throttles the (deduped) re-scan/re-alert of this held row.
+      await prisma.payoutTransfer.updateMany({
+        where: { id: row.id, transferStatus: "PROCESSING", stripeTransferId: null },
+        data: {
+          failureReason:
+            "Stalled-transfer recovery scan INCOMPLETE (cycle has >2000 transfers; 20-page cap hit with has_more still true) — HELD in PROCESSING, NOT requeued (an expired-idempotency-key re-issue could double-pay). Reconcile by hand.",
+        },
+      });
+      await recordAlert({
+        severity: "WARN",
+        source: ALERT_SOURCES.STRIPE_CONNECT_PAYOUTS,
+        code: ALERT_CODES.STRIPE_RECONCILIATION_DIVERGENCE,
+        message: `Stalled transfer ${row.id} (creator payout in pay cycle ${row.payCycleId}) could not be reconciled: the cycle has >2000 Stripe transfers and the 20-page recovery scan did NOT complete (has_more still true), so "no transfer found" is not authoritative. Left PROCESSING (NOT requeued) to avoid an expired-idempotency-key double-send; reconcile by hand.`,
+        entityType: "payoutTransfer",
+        entityId: row.id,
+        context: {
+          payoutTransferId: row.id,
+          payCycleId: row.payCycleId,
+          scanIncomplete: true,
+        },
+      });
     } else {
-      // No transfer exists — the crash was before Stripe accepted it. Re-queue
-      // for a normal, idempotency-keyed single re-issue by the main scan.
+      // No transfer exists AND the scan was COMPLETE (has_more:false) — the crash was before
+      // Stripe accepted it. Re-queue for a normal, idempotency-keyed single re-issue by the
+      // main scan.
       const requeued = await prisma.payoutTransfer.updateMany({
         where: { id: row.id, transferStatus: "PROCESSING", stripeTransferId: null },
         data: {
