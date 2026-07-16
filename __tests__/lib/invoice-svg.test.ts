@@ -6,8 +6,10 @@
  * flips the composed copy.
  */
 import { describe, it, expect } from "vitest";
-import { buildInvoicePage1Svg, buildInvoicePage2Svg } from "@/lib/invoice/invoice-svg";
+import { buildInvoicePage1Svg, buildInvoicePage2Svg, __invoiceSvgInternals } from "@/lib/invoice/invoice-svg";
 import type { InvoiceRenderData } from "@/lib/invoice/invoice-types";
+
+const { wrapText, ellipsize, maxCharsForWidth } = __invoiceSvgInternals;
 
 const seatData: InvoiceRenderData = {
   invoiceNumber: "RPL-2026-0042",
@@ -178,5 +180,81 @@ describe("buildInvoicePage2Svg", () => {
     const longSvg = buildInvoicePage2Svg({ ...seatData, billToName: longName });
     expect(longSvg).not.toContain(longName);
     expect(longSvg).toContain("…");
+  });
+
+  // ─── Column overflow — long titles / unbroken description words ─────────
+  // A line-item title (schema max 200 chars) or a long unbroken word inside
+  // a description used to render verbatim past the QTY/UNIT PRICE/AMOUNT
+  // columns. Both must now be clamped: titles ellipsized, descriptions
+  // hard-broken so no single emitted <text> line ever exceeds the per-line
+  // character cap for its column/font-size.
+
+  function emittedTextLines(svg: string): string[] {
+    return [...svg.matchAll(/<text[^>]*>([^<]*)<\/text>/g)].map((m) => m[1]);
+  }
+
+  it("a 200-char line-item title is ellipsized, not rendered past the QTY column", () => {
+    const longTitle = "T".repeat(200);
+    const svg = buildInvoicePage2Svg({
+      ...seatData,
+      lineItems: [{ title: longTitle, description: null, quantity: 1, unitAmount: 10, amount: 10, sortOrder: 0 }],
+    });
+    expect(svg).not.toContain(longTitle);
+
+    const titleMaxChars = maxCharsForWidth(14, 380);
+    // Several fixed labels (TERMS, TOTAL DUE, ...) also start with "T" — the
+    // truncated title is specifically an all-"T" run (+ trailing ellipsis).
+    const titleLine = emittedTextLines(svg).find((line) => /^T+…?$/.test(line));
+    expect(titleLine).toBeDefined();
+    expect(titleLine!.endsWith("…")).toBe(true);
+    expect(titleLine!.length).toBeLessThanOrEqual(titleMaxChars);
+  });
+
+  it("a 400-char single unbroken word in a description is hard-broken across lines, never emitted as one run", () => {
+    const longWord = "B".repeat(400);
+    const svg = buildInvoicePage2Svg({
+      ...seatData,
+      lineItems: [
+        { title: "Item", description: longWord, quantity: 1, unitAmount: 10, amount: 10, sortOrder: 0 },
+      ],
+    });
+    expect(svg).not.toContain(longWord);
+    // No emitted text node should ever carry more characters than the
+    // longest column cap in use on this page (description column, 11pt).
+    const descriptionMaxChars = maxCharsForWidth(11, 340);
+    for (const line of emittedTextLines(svg)) {
+      if (/^B+$/.test(line)) {
+        expect(line.length).toBeLessThanOrEqual(descriptionMaxChars);
+      }
+    }
+  });
+});
+
+describe("__invoiceSvgInternals — wrapText / ellipsize column-overflow guards", () => {
+  it("ellipsize: a 200-char string is truncated to maxChars with a trailing ellipsis", () => {
+    const longTitle = "T".repeat(200);
+    const maxChars = maxCharsForWidth(14, 380);
+    const result = ellipsize(longTitle, maxChars);
+    expect(result.length).toBeLessThanOrEqual(maxChars);
+    expect(result.endsWith("…")).toBe(true);
+  });
+
+  it("wrapText: a 400-char unbroken word is hard-broken into maxChars-sized chunks", () => {
+    const longWord = "B".repeat(400);
+    const maxChars = maxCharsForWidth(11, 340);
+    const lines = wrapText(longWord, 11, 340);
+    expect(lines.length).toBeGreaterThan(1);
+    for (const line of lines) {
+      expect(line.length).toBeLessThanOrEqual(maxChars);
+    }
+    // Round-tripping the lines back together reproduces the original word
+    // (no characters silently dropped).
+    expect(lines.join("")).toBe(longWord);
+  });
+
+  it("wrapText: normal prose still wraps on whitespace as before (no regression)", () => {
+    const lines = wrapText("the quick brown fox jumps over the lazy dog", 14, 200);
+    expect(lines.length).toBeGreaterThan(0);
+    expect(lines.join(" ")).toBe("the quick brown fox jumps over the lazy dog");
   });
 });

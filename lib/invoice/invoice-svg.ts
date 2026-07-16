@@ -61,22 +61,45 @@ function fmtMonYear(d: Date): string {
     .toUpperCase();
 }
 
-/** Ellipsize long org names so a single-line field never overflows its box. */
+/** Ellipsize long org names (and line-item titles) so a single-line field
+ *  never overflows its box. */
 function ellipsize(text: string, maxChars: number): string {
   if (text.length <= maxChars) return text;
   return `${text.slice(0, Math.max(0, maxChars - 1)).trimEnd()}…`;
 }
 
-/** Greedy word-wrap using an approximate average-glyph-width model (Inter
- *  regular ≈ 0.52 * fontSize per character — close enough for a print layout
- *  with generous line boxes; exact shaping isn't worth a dependency). */
+/** Average-glyph-width model (Inter regular ≈ 0.52 * fontSize per character
+ *  — close enough for a print layout with generous line boxes; exact
+ *  shaping isn't worth a dependency) converted to a per-line character cap. */
+function maxCharsForWidth(fontSize: number, maxWidth: number): number {
+  const charWidth = fontSize * 0.52;
+  return Math.max(1, Math.floor(maxWidth / charWidth));
+}
+
+/** Greedy word-wrap using the average-glyph-width model above. A single
+ *  "word" (no whitespace) longer than the per-line cap — e.g. a pasted URL
+ *  or a run of characters with no spaces — is hard-broken into cap-sized
+ *  chunks instead of being emitted verbatim, which is what let long
+ *  unbroken tokens overflow past the QTY/UNIT PRICE/AMOUNT columns. */
 function wrapText(text: string, fontSize: number, maxWidth: number): string[] {
   const words = text.split(/\s+/).filter(Boolean);
-  const charWidth = fontSize * 0.52;
-  const maxChars = Math.max(1, Math.floor(maxWidth / charWidth));
+  const maxChars = maxCharsForWidth(fontSize, maxWidth);
   const lines: string[] = [];
   let current = "";
   for (const word of words) {
+    if (word.length > maxChars) {
+      if (current) {
+        lines.push(current);
+        current = "";
+      }
+      let remaining = word;
+      while (remaining.length > maxChars) {
+        lines.push(remaining.slice(0, maxChars));
+        remaining = remaining.slice(maxChars);
+      }
+      current = remaining;
+      continue;
+    }
     const candidate = current ? `${current} ${word}` : word;
     if (candidate.length > maxChars && current) {
       lines.push(current);
@@ -284,14 +307,23 @@ export function buildInvoicePage2Svg(data: InvoiceRenderData): string {
   // Line-item table rows — dynamic per-item height (title + wrapped
   // description) so multiple/long-description items never collide with the
   // BILL TO block above or the NOTES/totals sections below.
+  //
+  // The DESCRIPTION column runs from x=60 up to the QTY column (right-
+  // aligned at x=470); ITEM_TITLE_MAX_WIDTH leaves a buffer before that so a
+  // long title (schema allows up to 200 chars) is ellipsized rather than
+  // rendered verbatim past QTY/UNIT PRICE/AMOUNT.
   const ITEM_HEADER_RULE_Y = 624;
+  const ITEM_TITLE_FONT_SIZE = 14;
+  const ITEM_TITLE_MAX_WIDTH = 380;
+  const ITEM_TITLE_MAX_CHARS = maxCharsForWidth(ITEM_TITLE_FONT_SIZE, ITEM_TITLE_MAX_WIDTH);
   let cursor = ITEM_HEADER_RULE_Y + 36; // baseline of first item's title
   const itemRowChunks: string[] = [];
   for (const item of data.lineItems) {
     const descLines = item.description ? wrapText(item.description, 11, 340) : [];
     const titleY = cursor;
+    const title = ellipsize(item.title, ITEM_TITLE_MAX_CHARS);
     itemRowChunks.push(`
-      <text x="60" y="${titleY}" font-family="${SANS}" font-size="14" font-weight="700" fill="${INK}">${esc(item.title)}</text>
+      <text x="60" y="${titleY}" font-family="${SANS}" font-size="${ITEM_TITLE_FONT_SIZE}" font-weight="700" fill="${INK}">${esc(title)}</text>
       ${textLines(descLines, 60, titleY + 16, 14, `font-family="${SANS}" font-size="11" fill="${GREY}"`)}
       <text x="470" y="${titleY}" text-anchor="end" font-family="${MONO}" font-size="13" fill="${INK}">${item.quantity % 1 === 0 ? item.quantity.toFixed(0) : item.quantity}</text>
       <text x="620" y="${titleY}" text-anchor="end" font-family="${MONO}" font-size="13" fill="${INK}">${fmtMoney(item.unitAmount)}</text>
@@ -397,6 +429,7 @@ export function buildInvoicePage2Svg(data: InvoiceRenderData): string {
 export const __invoiceSvgInternals = {
   wrapText,
   ellipsize,
+  maxCharsForWidth,
   fmtMoney,
   fmtDate,
   fmtMonYear,
