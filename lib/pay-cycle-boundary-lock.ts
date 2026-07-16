@@ -65,3 +65,51 @@ export async function acquirePayCycleBoundaryLock(
     )}, 0))`,
   );
 }
+
+/**
+ * Fix-round I (I-4): a per-FUNDING transaction-scoped advisory lock that serialises the
+ * two operations that must never interleave on the SAME PayCycleFunding:
+ *   - the Connect transfer send (reads funding FUNDS_AVAILABLE → claims a transfer
+ *     PROCESSING → calls Stripe transfers.create), and
+ *   - the refund halt (charge.refunded → flips funding REFUNDED + halts UNSENT transfers).
+ *
+ * Without it there is a TOCTOU: the transfer job re-reads the funding, claims a row
+ * PROCESSING, then calls Stripe — and a refund committing in that window flips the funding
+ * REFUNDED and halts only PENDING/INELIGIBLE rows (NOT the PROCESSING one), so the transfer
+ * still pays the creator from clawed-back funds. Holding this lock from the transfer job's
+ * FINAL funding read through transfers.create (and taking it as the FIRST statement of the
+ * refund-halt tx) makes whichever operation acquires it first define "unsent" vs "already
+ * initiated": a refund that wins flips REFUNDED before the transfer job re-reads the funding
+ * (→ it skips); a transfer that wins sends under the lock while the refund waits.
+ *
+ * Both parties run against the SAME Postgres (the transfer job in the worker, the refund
+ * webhook in Next.js), so a Postgres advisory lock serialises them across processes. Keyed
+ * on the funding id (independent of campaign — a refund targets ONE funding). Same
+ * best-effort skip for `$executeRaw`-less unit mocks as the boundary lock above.
+ */
+export function payCycleFundingLockKey(fundingId: string): string {
+  return `pay-cycle-funding:${fundingId}`;
+}
+
+export async function acquirePayCycleFundingLock(
+  tx: Prisma.TransactionClient,
+  fundingId: string,
+): Promise<void> {
+  if (typeof (tx as { $executeRaw?: unknown }).$executeRaw !== "function") {
+    const key = payCycleFundingLockKey(fundingId);
+    if (!warnedSkippedKeys.has(key)) {
+      warnedSkippedKeys.add(key);
+      console.warn(
+        `[pay-cycle-funding-lock] advisory lock SKIPPED for ${key}: tx has no $executeRaw. ` +
+          `On real Postgres this is the guard against paying a creator from refunded funds; ` +
+          `only unit-test mocks should ever reach this path.`,
+      );
+    }
+    return;
+  }
+  await tx.$executeRaw(
+    Prisma.sql`SELECT pg_advisory_xact_lock(hashtextextended(${payCycleFundingLockKey(
+      fundingId,
+    )}, 0))`,
+  );
+}
