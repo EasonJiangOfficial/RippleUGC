@@ -13,7 +13,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { motion } from "framer-motion";
-import { AlertOctagon, ArrowLeft, RefreshCw, Zap } from "lucide-react";
+import { AlertOctagon, ArrowLeft, RefreshCw, Settings, Zap } from "lucide-react";
 import { GlassCard } from "@/components/ui/GlassCard";
 import { Button } from "@/components/ui/Button";
 import { useToast } from "@/lib/toast-context";
@@ -38,6 +38,9 @@ interface AlertsListPayload {
   total: number;
   page: number;
   limit: number;
+  /** Set by the API when the org's Alerts master toggle (Settings →
+   *  Features) is off — Alerts is not in effect at all. */
+  disabled?: boolean;
 }
 
 interface AlertsPageClientProps {
@@ -297,6 +300,33 @@ export function AlertsPageClient({ variant }: AlertsPageClientProps) {
             />
           ))}
         </div>
+      </div>
+    );
+  }
+
+  // Master toggle off (Settings → Features → Alerts): not in effect at all —
+  // a distinct state from "no alerts yet" so the org understands WHY.
+  if (data?.disabled) {
+    return (
+      <div className="space-y-6">
+        <Header variant={variant} unreadCount={null} />
+        <GlassCard className="py-16 text-center">
+          <Settings className="mx-auto mb-3 h-10 w-10 text-themed-dim" />
+          <h2 className="text-lg font-semibold text-themed">
+            Alerts is turned off
+          </h2>
+          <p className="mx-auto mt-1 max-w-md text-sm text-themed-muted">
+            Alerts is disabled in your settings — trend evaluation, digest
+            emails, and Discord pings are all paused. Turn it back on to
+            resume.
+          </p>
+          <Link
+            href="/settings"
+            className="mt-5 inline-flex items-center gap-1.5 text-sm font-medium text-blue-600 transition-colors hover:text-blue-500 dark:text-blue-400"
+          >
+            Go to Settings
+          </Link>
+        </GlassCard>
       </div>
     );
   }

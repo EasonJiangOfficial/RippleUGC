@@ -338,6 +338,71 @@ describe("AlertNotificationStrip", () => {
       expect(screen.queryByText("3")).toBeNull();
     });
   });
+
+  describe("alertsEnabled master toggle (Settings → Features) supersedes showDashboardAlerts", () => {
+    /** Independently stubs BOTH the per-widget showDashboardAlerts pref AND
+     * the org-wide alertsEnabled master toggle in the settings response. */
+    function stubUnreadAndFlags(
+      unreadCount: number,
+      alerts: CreatorTrendAlertDTO[],
+      showDashboardAlerts: boolean | undefined,
+      alertsEnabled: boolean | undefined,
+    ) {
+      fetchMock.mockImplementation((url: unknown) => {
+        if (String(url).includes("/settings")) {
+          return Promise.resolve({
+            ok: true,
+            json: () =>
+              Promise.resolve({
+                ...(showDashboardAlerts === undefined ? {} : { showDashboardAlerts }),
+                ...(alertsEnabled === undefined ? {} : { alertsEnabled }),
+              }),
+          });
+        }
+        return Promise.resolve({
+          ok: true,
+          json: () => Promise.resolve({ alerts, unreadCount, total: unreadCount }),
+        });
+      });
+    }
+
+    it("hides the strip when alertsEnabled:false, EVEN THOUGH showDashboardAlerts:true (master toggle wins)", async () => {
+      stubUnreadAndFlags(
+        5,
+        [dto({ title: "Breakout post detected" })],
+        /* showDashboardAlerts */ true,
+        /* alertsEnabled */ false,
+      );
+      const { container } = render(<AlertNotificationStrip variant="brand" />);
+      await flushMicrotasks();
+      expect(container.innerHTML).toBe("");
+      expect(screen.queryByText("5")).toBeNull();
+    });
+
+    it("still shows the strip when alertsEnabled is OMITTED (fails open to the pre-existing showDashboardAlerts-only contract)", async () => {
+      stubUnreadAndFlags(
+        5,
+        [dto({ title: "Breakout post detected" })],
+        /* showDashboardAlerts */ true,
+        /* alertsEnabled */ undefined,
+      );
+      render(<AlertNotificationStrip variant="brand" />);
+      await waitFor(() => expect(screen.getByText("5")).toBeTruthy());
+    });
+
+    it("shows the strip when BOTH showDashboardAlerts and alertsEnabled are true", async () => {
+      stubUnreadAndFlags(4, [dto({ title: "Breakout post detected" })], true, true);
+      render(<AlertNotificationStrip variant="brand" />);
+      await waitFor(() => expect(screen.getByText("4")).toBeTruthy());
+    });
+
+    it("MUTATION-SMOKE: alertsEnabled:false + showDashboardAlerts:false (both off) also hides — not a false-negative from a single-flag check", async () => {
+      stubUnreadAndFlags(5, [dto({ title: "Breakout post detected" })], false, false);
+      const { container } = render(<AlertNotificationStrip variant="brand" />);
+      await flushMicrotasks();
+      expect(container.innerHTML).toBe("");
+    });
+  });
 });
 
 describe("orderStripAlerts", () => {

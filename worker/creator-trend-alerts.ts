@@ -341,7 +341,10 @@ export async function evaluateAllCreatorTrends(
   now: Date = new Date(),
 ): Promise<TrendRunSummary> {
   const orgs: OrgRow[] = await prisma.user.findMany({
-    where: { role: "BRAND" },
+    // alertsEnabled=false (Settings → Features) is the org's Alerts MASTER
+    // toggle — excluding it here also stops sendOrgDigest emails and the
+    // Discord auto-ping below, since both run per-org inside this loop.
+    where: { role: "BRAND", alertsEnabled: true },
     select: {
       id: true,
       orgType: true,

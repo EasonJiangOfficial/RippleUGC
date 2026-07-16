@@ -8,7 +8,7 @@
  * See docs/plans/community-courses-roadmap.md.
  */
 import { prisma } from "@/lib/prisma";
-import { recordRoadmapCompletion } from "./roadmap-completion";
+import { recordRoadmapCompletion, RoadmapFieldValidationError } from "./roadmap-completion";
 import {
   dueDateFor,
   stepStatus,
@@ -51,6 +51,17 @@ export async function getRoadmapForLeader(brandId: string) {
       include: {
         lesson: { select: { id: true, title: true } },
         module: { select: { id: true, title: true } },
+        fields: {
+          orderBy: { sortOrder: "asc" },
+          select: {
+            id: true,
+            label: true,
+            type: true,
+            required: true,
+            mapping: true,
+            sortOrder: true,
+          },
+        },
       },
     }),
     prisma.roadmapWeek.findMany({
@@ -106,7 +117,10 @@ export async function nextStepSortOrder(roadmapId: string): Promise<number> {
 /**
  * The member's view of the PUBLISHED roadmap: each step with its derived due
  * date, week, completion state, and status. Returns null when no published
- * roadmap exists.
+ * roadmap exists OR the org's Roadmap MASTER toggle (Settings → Features,
+ * User.roadmapEnabled) is off — disabling Roadmap hides it from creators too,
+ * WITHOUT touching `published` (so re-enabling instantly restores exactly
+ * what was there, no republish step needed).
  */
 export async function getMemberRoadmapView(
   brandId: string,
@@ -114,10 +128,17 @@ export async function getMemberRoadmapView(
   joinedAt: Date,
   now: Date = new Date(),
 ) {
-  const roadmap = await prisma.roadmap.findUnique({
-    where: { brandId },
-    select: { id: true, title: true, published: true },
-  });
+  const [org, roadmap] = await Promise.all([
+    prisma.user.findUnique({
+      where: { id: brandId },
+      select: { roadmapEnabled: true },
+    }),
+    prisma.roadmap.findUnique({
+      where: { brandId },
+      select: { id: true, title: true, published: true },
+    }),
+  ]);
+  if (!org?.roadmapEnabled) return null;
   if (!roadmap || !roadmap.published) return null;
 
   const [steps, weeks] = await Promise.all([
@@ -152,6 +173,19 @@ export async function getMemberRoadmapView(
           },
         },
         progress: { where: { userId: memberId }, select: { completedAt: true } },
+        // The member's OWN field definitions + their OWN responses only —
+        // never another member's (responses filtered by userId, same scope
+        // as `progress` above).
+        fields: {
+          orderBy: { sortOrder: "asc" },
+          select: {
+            id: true,
+            label: true,
+            type: true,
+            required: true,
+            responses: { where: { userId: memberId }, select: { value: true } },
+          },
+        },
       },
     }),
     prisma.roadmapWeek.findMany({
@@ -237,6 +271,15 @@ export async function getMemberRoadmapView(
         status: stepStatus(due, completedAt, now),
         lesson,
         module: stepModule,
+        // The member's own saved value only (never another member's — scoped
+        // at the query above), null when not yet answered.
+        fields: s.fields.map((f) => ({
+          id: f.id,
+          label: f.label,
+          type: f.type,
+          required: f.required,
+          value: f.responses[0]?.value ?? null,
+        })),
       };
     }),
   };
@@ -453,12 +496,23 @@ export async function autoCompleteLessonStepsForMember(
   });
   const newlyCompleted: string[] = [];
   for (const step of steps) {
-    const { newlyCompleted: done } = await recordRoadmapCompletion(
-      step.id,
-      memberId,
-      now,
-    );
-    if (done) newlyCompleted.push(step.id);
+    try {
+      const { newlyCompleted: done } = await recordRoadmapCompletion(
+        step.id,
+        memberId,
+        now,
+      );
+      if (done) newlyCompleted.push(step.id);
+    } catch (err) {
+      // Defensive only — LESSON steps can never carry fields (enforced at the
+      // CRUD boundary), so recordRoadmapCompletion's field gate is always a
+      // no-op here and this should be unreachable. But if that invariant is
+      // ever violated, a refusal must not crash the whole watch-progress loop
+      // (one unsatisfiable step shouldn't block every other lesson step from
+      // auto-completing for this member).
+      if (err instanceof RoadmapFieldValidationError) continue;
+      throw err;
+    }
   }
   return newlyCompleted;
 }

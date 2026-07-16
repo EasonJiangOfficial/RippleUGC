@@ -146,7 +146,9 @@ export async function evaluateAllVaTrends(
   now: Date = new Date(),
 ): Promise<VaTrendRunSummary> {
   const orgs: OrgRow[] = await prisma.user.findMany({
-    where: { role: "BRAND" },
+    // alertsEnabled=false (Settings → Features) is the org's Alerts MASTER
+    // toggle — exclude disabled orgs from VA-trend evaluation.
+    where: { role: "BRAND", alertsEnabled: true },
     select: { id: true },
   });
 

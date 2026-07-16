@@ -155,7 +155,9 @@ export async function evaluateAllCampaignTrends(
   now: Date = new Date(),
 ): Promise<CampaignTrendRunSummary> {
   const orgs: OrgRow[] = await prisma.user.findMany({
-    where: { role: "BRAND" },
+    // alertsEnabled=false (Settings → Features) is the org's Alerts MASTER
+    // toggle — exclude disabled orgs from campaign-pace evaluation.
+    where: { role: "BRAND", alertsEnabled: true },
     select: { id: true },
   });
 

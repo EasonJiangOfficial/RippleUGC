@@ -16,8 +16,12 @@ import { z } from "zod";
  * A user-supplied URL that must be `http(s)`. `z.string().url()` alone accepts
  * `javascript:`, `data:`, `file:` etc. — dangerous once a URL is rendered as a
  * link in the generated static site or in an email. This enforces the scheme.
+ *
+ * Exported for reuse anywhere else a user-supplied URL is later rendered as a
+ * link (e.g. lib/community/roadmap-step-fields.ts) — no server-only deps here,
+ * so exporting doesn't affect this module's client-bundle-safety.
  */
-const httpUrlSchema = (max = 512) =>
+export const httpUrlSchema = (max = 512) =>
   z
     .string()
     .trim()

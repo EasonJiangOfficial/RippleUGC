@@ -34,8 +34,15 @@ const {
   prismaMock: {
     roadmap: { findUnique: vi.fn(), create: vi.fn() },
     roadmapStep: { create: vi.fn(), findFirst: vi.fn(), findMany: vi.fn(), update: vi.fn() },
+    roadmapStepField: { findMany: vi.fn() },
     roadmapStepProgress: { updateMany: vi.fn() },
     roadmapWeek: { findMany: vi.fn() },
+    user: { findUnique: vi.fn() },
+    // PATCH now bundles the scalar step update (+ reminder-clear + field
+    // reconcile, when present) into ONE $transaction (fix round 1: all-or-
+    // nothing). None of these tests send `fields`, so this just needs to run
+    // the array through — same shape used by roadmap-step-fields-crud.test.ts.
+    $transaction: vi.fn((arr: unknown[]) => Promise.all(arr)),
   },
 }));
 
@@ -75,7 +82,16 @@ function primeCreatePath() {
 
 beforeEach(() => {
   vi.clearAllMocks();
-  requireLeaderMock.mockResolvedValue({ orgId: "comm-1", error: null });
+  // roadmapEnabled: true — the Roadmap master toggle (Settings → Features) is
+  // ON by default so every existing test keeps its current behavior; it feeds
+  // BOTH requireOrgLeader (route tests) and getMemberRoadmapView's own org
+  // lookup (member-view tests below) via prisma.user.findUnique.
+  requireLeaderMock.mockResolvedValue({
+    orgId: "comm-1",
+    roadmapEnabled: true,
+    error: null,
+  });
+  prismaMock.user.findUnique.mockResolvedValue({ roadmapEnabled: true });
 });
 
 // ───────────────────────── POST create ─────────────────────────
@@ -204,6 +220,7 @@ describe("getMemberRoadmapView — MODULE step resolves to published lessons onl
         lesson: null,
         module: stepModule,
         progress: [],
+        fields: [],
       },
     ]);
     prismaMock.roadmapWeek.findMany.mockResolvedValue([]);

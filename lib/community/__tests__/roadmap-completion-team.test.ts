@@ -68,6 +68,7 @@ function setStepFlag(notify: boolean) {
     roadmapId: "rm1",
     notifyTeamOnComplete: notify,
     roadmap: { brandId: "brand1", published: true },
+    fields: [],
   });
 }
 
@@ -80,7 +81,7 @@ beforeEach(() => {
   txMock.roadmapStepProgress.count.mockResolvedValue(1); // not 100%
   txMock.user.findUnique.mockImplementation(({ where }: { where: { id: string } }) => {
     if (where.id === "member1") return Promise.resolve({ email: "Member@X.com", name: "Alice Lee" });
-    if (where.id === "brand1") return Promise.resolve({ email: "owner@x.com", name: "Coach", brandName: "Cool Community" });
+    if (where.id === "brand1") return Promise.resolve({ email: "owner@x.com", name: "Coach", brandName: "Cool Community", roadmapEnabled: true });
     return Promise.resolve(null);
   });
   // resolveRoadmapManagers filters roadmapAlertsEnabled:true; resolveRoadmapTeamMembers does not.

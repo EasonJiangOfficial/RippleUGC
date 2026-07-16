@@ -10,8 +10,11 @@ import { requireOrgLeader } from "@/lib/community/auth";
 import { getLeaderRoadmapProgress } from "@/lib/community/roadmap";
 
 export async function GET() {
-  const { orgId, error } = await requireOrgLeader();
+  const { orgId, roadmapEnabled, error } = await requireOrgLeader();
   if (error) return error;
+  if (!roadmapEnabled) {
+    return NextResponse.json({ error: "roadmap_disabled" }, { status: 404 });
+  }
   const progress = await getLeaderRoadmapProgress(orgId!);
   return NextResponse.json({ progress });
 }

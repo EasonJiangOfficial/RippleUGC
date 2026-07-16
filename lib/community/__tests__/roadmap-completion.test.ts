@@ -4,9 +4,10 @@ const { txMock, prismaMock } = vi.hoisted(() => {
   const txMock = {
     roadmapStep: { findUnique: vi.fn(), count: vi.fn() },
     roadmapStepProgress: { findUnique: vi.fn(), upsert: vi.fn(), count: vi.fn() },
-    user: { findUnique: vi.fn() },
+    roadmapStepFieldResponse: { upsert: vi.fn() },
+    user: { findUnique: vi.fn(), update: vi.fn() },
     brandTeamMember: { findMany: vi.fn() },
-    brandMembership: { updateMany: vi.fn() },
+    brandMembership: { updateMany: vi.fn(), update: vi.fn() },
     emailOutbox: { createMany: vi.fn() },
   };
   return {
@@ -16,7 +17,7 @@ const { txMock, prismaMock } = vi.hoisted(() => {
 });
 vi.mock("@/lib/prisma", () => ({ prisma: prismaMock }));
 
-import { recordRoadmapCompletion } from "@/lib/community/roadmap-completion";
+import { recordRoadmapCompletion, RoadmapFieldValidationError } from "@/lib/community/roadmap-completion";
 
 const NOW = new Date("2026-06-20T00:00:00.000Z");
 
@@ -35,18 +36,24 @@ beforeEach(() => {
     title: "Post your first video",
     roadmapId: "rm1",
     roadmap: { brandId: "brand1", published: true },
+    fields: [], // most tests have no input fields on the step
   });
   txMock.roadmapStepProgress.findUnique.mockResolvedValue(null); // not done
   txMock.roadmapStepProgress.upsert.mockResolvedValue({});
+  txMock.roadmapStepFieldResponse.upsert.mockResolvedValue({});
   txMock.roadmapStep.count.mockResolvedValue(3);
   txMock.roadmapStepProgress.count.mockResolvedValue(1); // 1 of 3 → not 100%
   txMock.user.findUnique.mockImplementation(({ where }: { where: { id: string } }) => {
     if (where.id === "member1") return Promise.resolve({ email: "Member@X.com", name: "Alice Lee" });
-    if (where.id === "brand1") return Promise.resolve({ email: "owner@x.com", name: "Coach", brandName: "Cool Community" });
+    // roadmapEnabled: true — Roadmap master toggle (Settings → Features) is
+    // ON by default so every existing test keeps its current (emails-fire)
+    // behavior; the dedicated describe block below flips it off.
+    if (where.id === "brand1") return Promise.resolve({ email: "owner@x.com", name: "Coach", brandName: "Cool Community", roadmapEnabled: true });
     return Promise.resolve(null);
   });
   txMock.brandTeamMember.findMany.mockResolvedValue([]); // no opted-in team members
   txMock.brandMembership.updateMany.mockResolvedValue({ count: 0 });
+  txMock.brandMembership.update.mockResolvedValue({});
   txMock.emailOutbox.createMany.mockResolvedValue({ count: 0 });
 });
 
@@ -77,6 +84,7 @@ describe("recordRoadmapCompletion", () => {
     txMock.roadmapStep.findUnique.mockResolvedValue({
       id: "step1", title: "x", roadmapId: "rm1",
       roadmap: { brandId: "brand1", published: false },
+      fields: [],
     });
     await recordRoadmapCompletion("step1", "member1", NOW);
     expect(txMock.brandMembership.updateMany).toHaveBeenCalledOnce();
@@ -86,6 +94,7 @@ describe("recordRoadmapCompletion", () => {
     txMock.roadmapStep.findUnique.mockResolvedValue({
       id: "step1", title: "x", roadmapId: "rm1",
       roadmap: { brandId: "brand1", published: false },
+      fields: [],
     });
     const r = await recordRoadmapCompletion("step1", "member1", NOW);
     expect(r).toEqual({ newlyCompleted: true, is100: false });
@@ -157,5 +166,227 @@ describe("recordRoadmapCompletion", () => {
     const rows = enqueued().filter((k) => k.key.startsWith("roadmap-step-done"));
     const memberRows = rows.filter((r) => r.key.endsWith(":member@x.com"));
     expect(memberRows).toHaveLength(1);
+  });
+});
+
+describe("recordRoadmapCompletion — roadmapEnabled master toggle (Settings → Features)", () => {
+  beforeEach(() => {
+    // Same fixture as the top-level beforeEach, but the org's Roadmap
+    // feature is OFF.
+    txMock.user.findUnique.mockImplementation(({ where }: { where: { id: string } }) => {
+      if (where.id === "member1") return Promise.resolve({ email: "Member@X.com", name: "Alice Lee" });
+      if (where.id === "brand1") return Promise.resolve({ email: "owner@x.com", name: "Coach", brandName: "Cool Community", roadmapEnabled: false });
+      return Promise.resolve(null);
+    });
+  });
+
+  it("STILL records the RoadmapStepProgress write (reversible, no data loss) even though Roadmap is disabled", async () => {
+    const r = await recordRoadmapCompletion("step1", "member1", NOW);
+    expect(r).toEqual({ newlyCompleted: true, is100: false });
+    expect(txMock.roadmapStepProgress.upsert).toHaveBeenCalledWith({
+      where: { stepId_userId: { stepId: "step1", userId: "member1" } },
+      update: { completedAt: NOW },
+      create: { stepId: "step1", userId: "member1", completedAt: NOW },
+    });
+  });
+
+  it("SUPPRESSES the notification/email side effects when roadmapEnabled is false, even on a published roadmap", async () => {
+    await recordRoadmapCompletion("step1", "member1", NOW);
+    expect(txMock.emailOutbox.createMany).not.toHaveBeenCalled();
+    expect(enqueued()).toHaveLength(0);
+  });
+
+  it("also suppresses the 100% celebration email when disabled", async () => {
+    txMock.roadmapStepProgress.count.mockResolvedValue(3); // would be 100% if enabled
+    const r = await recordRoadmapCompletion("step1", "member1", NOW);
+    expect(r).toEqual({ newlyCompleted: true, is100: false }); // is100 not even computed
+    expect(txMock.emailOutbox.createMany).not.toHaveBeenCalled();
+  });
+
+  it("still clears roadmapInactiveAlertedAt (progress-driven, unrelated to the notify gate)", async () => {
+    await recordRoadmapCompletion("step1", "member1", NOW);
+    expect(txMock.brandMembership.updateMany).toHaveBeenCalledWith({
+      where: { brandId: "brand1", creatorId: "member1", roadmapInactiveAlertedAt: { not: null } },
+      data: { roadmapInactiveAlertedAt: null },
+    });
+  });
+});
+
+describe("recordRoadmapCompletion — step INPUT FIELDS (required-field gate + auto-fill mapping)", () => {
+  const urlField = { id: "f1", type: "URL", required: true, mapping: "PORTFOLIO_URL" };
+  const phoneField = { id: "f2", type: "PHONE", required: false, mapping: "PHONE" };
+  const emailField = { id: "f3", type: "EMAIL", required: false, mapping: "NONE" };
+
+  function stepWithFields(fields: typeof urlField[]) {
+    txMock.roadmapStep.findUnique.mockResolvedValue({
+      id: "step1",
+      title: "Post your first video",
+      roadmapId: "rm1",
+      roadmap: { brandId: "brand1", published: true },
+      fields,
+    });
+  }
+
+  it("REQUIRED-FIELD GATE: rejects (RoadmapFieldValidationError) when a required field is missing — NO writes at all", async () => {
+    stepWithFields([urlField]);
+    await expect(recordRoadmapCompletion("step1", "member1", NOW, [])).rejects.toBeInstanceOf(
+      RoadmapFieldValidationError,
+    );
+    expect(txMock.roadmapStepProgress.upsert).not.toHaveBeenCalled();
+    expect(txMock.roadmapStepFieldResponse.upsert).not.toHaveBeenCalled();
+    expect(txMock.brandMembership.update).not.toHaveBeenCalled();
+  });
+
+  it("REQUIRED-FIELD GATE: rejects when the required value is present but empty", async () => {
+    stepWithFields([urlField]);
+    await expect(
+      recordRoadmapCompletion("step1", "member1", NOW, [{ fieldId: "f1", value: "   " }]),
+    ).rejects.toBeInstanceOf(RoadmapFieldValidationError);
+    expect(txMock.roadmapStepProgress.upsert).not.toHaveBeenCalled();
+  });
+
+  it("REQUIRED-FIELD GATE: rejects when the required value fails type validation (javascript: URL)", async () => {
+    stepWithFields([urlField]);
+    try {
+      await recordRoadmapCompletion("step1", "member1", NOW, [
+        { fieldId: "f1", value: "javascript:alert(1)" },
+      ]);
+      expect.unreachable("should have thrown");
+    } catch (err) {
+      expect(err).toBeInstanceOf(RoadmapFieldValidationError);
+      expect((err as InstanceType<typeof RoadmapFieldValidationError>).fieldErrors).toEqual({
+        f1: expect.any(String),
+      });
+    }
+    expect(txMock.roadmapStepProgress.upsert).not.toHaveBeenCalled();
+  });
+
+  it("CROSS-TENANT / CROSS-STEP: a fieldId not belonging to THIS step is rejected — no writes", async () => {
+    stepWithFields([urlField]);
+    try {
+      await recordRoadmapCompletion("step1", "member1", NOW, [
+        { fieldId: "f1", value: "https://x.com/p" },
+        { fieldId: "not-this-steps-field", value: "hax" },
+      ]);
+      expect.unreachable("should have thrown");
+    } catch (err) {
+      expect(err).toBeInstanceOf(RoadmapFieldValidationError);
+      expect((err as InstanceType<typeof RoadmapFieldValidationError>).fieldErrors).toEqual({
+        "not-this-steps-field": "Field does not belong to this step",
+      });
+    }
+    expect(txMock.roadmapStepProgress.upsert).not.toHaveBeenCalled();
+    expect(txMock.brandMembership.update).not.toHaveBeenCalled();
+  });
+
+  it("on success: writes the progress AND upserts the field response, keyed on [fieldId, userId] (idempotent)", async () => {
+    stepWithFields([urlField]);
+    await recordRoadmapCompletion("step1", "member1", NOW, [
+      { fieldId: "f1", value: "https://x.com/p" },
+    ]);
+    expect(txMock.roadmapStepProgress.upsert).toHaveBeenCalledOnce();
+    expect(txMock.roadmapStepFieldResponse.upsert).toHaveBeenCalledWith({
+      where: { fieldId_userId: { fieldId: "f1", userId: "member1" } },
+      update: { value: "https://x.com/p" },
+      create: { fieldId: "f1", userId: "member1", value: "https://x.com/p" },
+    });
+  });
+
+  it("AUTO-FILL: PORTFOLIO_URL mapping writes exactly BrandMembership[brandId_creatorId] with the submitted value (OVERWRITE semantics)", async () => {
+    stepWithFields([urlField]);
+    await recordRoadmapCompletion("step1", "member1", NOW, [
+      { fieldId: "f1", value: "https://x.com/portfolio" },
+    ]);
+    expect(txMock.brandMembership.update).toHaveBeenCalledWith({
+      where: { brandId_creatorId: { brandId: "brand1", creatorId: "member1" } },
+      data: { portfolioUrl: "https://x.com/portfolio" },
+    });
+  });
+
+  it("AUTO-FILL: PHONE mapping writes BrandMembership.phone the same way", async () => {
+    stepWithFields([phoneField]);
+    await recordRoadmapCompletion("step1", "member1", NOW, [
+      { fieldId: "f2", value: "+1 555 000 1234" },
+    ]);
+    expect(txMock.brandMembership.update).toHaveBeenCalledWith({
+      where: { brandId_creatorId: { brandId: "brand1", creatorId: "member1" } },
+      data: { phone: "+1 555 000 1234" },
+    });
+  });
+
+  it("EMAIL field NEVER triggers ANY User update — mapping=NONE is collect-only, no write path exists for it", async () => {
+    stepWithFields([emailField]);
+    await recordRoadmapCompletion("step1", "member1", NOW, [
+      { fieldId: "f3", value: "creator@example.com" },
+    ]);
+    // The field response IS persisted...
+    expect(txMock.roadmapStepFieldResponse.upsert).toHaveBeenCalledWith(
+      expect.objectContaining({ update: { value: "creator@example.com" } }),
+    );
+    // ...but User.update / User.email is NEVER touched, by this or ANY other
+    // field in this test file — the strongest form of the assertion.
+    expect(txMock.user.update).not.toHaveBeenCalled();
+    expect(txMock.brandMembership.update).not.toHaveBeenCalled();
+  });
+
+  it("an optional field with mapping=NONE writes NO BrandMembership update even when a value is submitted", async () => {
+    stepWithFields([emailField]);
+    await recordRoadmapCompletion("step1", "member1", NOW, [
+      { fieldId: "f3", value: "creator@example.com" },
+    ]);
+    expect(txMock.brandMembership.update).not.toHaveBeenCalled();
+  });
+
+  it("an optional field left BLANK is skipped entirely — no response write, no mapping write", async () => {
+    stepWithFields([phoneField]); // optional, mapping=PHONE
+    await recordRoadmapCompletion("step1", "member1", NOW, []);
+    expect(txMock.roadmapStepProgress.upsert).toHaveBeenCalledOnce(); // completion still succeeds
+    expect(txMock.roadmapStepFieldResponse.upsert).not.toHaveBeenCalled();
+    expect(txMock.brandMembership.update).not.toHaveBeenCalled();
+  });
+
+  it("OVERWRITE semantics on RE-CHECK: uncheck (completedAt cleared) then re-check re-applies the mapping with the NEW value", async () => {
+    stepWithFields([urlField]);
+    // First completion.
+    await recordRoadmapCompletion("step1", "member1", NOW, [
+      { fieldId: "f1", value: "https://old.com/portfolio" },
+    ]);
+    expect(txMock.brandMembership.update).toHaveBeenLastCalledWith({
+      where: { brandId_creatorId: { brandId: "brand1", creatorId: "member1" } },
+      data: { portfolioUrl: "https://old.com/portfolio" },
+    });
+
+    // Simulate an uncheck: completedAt cleared, so the write-once guard lets
+    // a second completion proceed.
+    txMock.roadmapStepProgress.findUnique.mockResolvedValue(null);
+    await recordRoadmapCompletion("step1", "member1", NOW, [
+      { fieldId: "f1", value: "https://new.com/portfolio" },
+    ]);
+    expect(txMock.brandMembership.update).toHaveBeenLastCalledWith({
+      where: { brandId_creatorId: { brandId: "brand1", creatorId: "member1" } },
+      data: { portfolioUrl: "https://new.com/portfolio" },
+    });
+  });
+
+  it("WRITE-ONCE still applies to fields: a second completion call WHILE STILL COMPLETE is a total no-op (no response upsert, no mapping re-apply)", async () => {
+    stepWithFields([urlField]);
+    txMock.roadmapStepProgress.findUnique.mockResolvedValue({ completedAt: new Date("2026-06-10") });
+    const r = await recordRoadmapCompletion("step1", "member1", NOW, [
+      { fieldId: "f1", value: "https://new.com/portfolio" },
+    ]);
+    expect(r).toEqual({ newlyCompleted: false, is100: false });
+    expect(txMock.roadmapStepFieldResponse.upsert).not.toHaveBeenCalled();
+    expect(txMock.brandMembership.update).not.toHaveBeenCalled();
+  });
+
+  it("MUTATION-TARGET (auto-fill where-clause): the update's where clause is EXACTLY the compound key — never brandId or creatorId alone", async () => {
+    stepWithFields([urlField]);
+    await recordRoadmapCompletion("step1", "member1", NOW, [
+      { fieldId: "f1", value: "https://x.com/p" },
+    ]);
+    const call = txMock.brandMembership.update.mock.calls[0][0];
+    expect(call.where).toEqual({ brandId_creatorId: { brandId: "brand1", creatorId: "member1" } });
+    expect(call.where).not.toHaveProperty("brandId");
+    expect(call.where).not.toHaveProperty("creatorId");
   });
 });

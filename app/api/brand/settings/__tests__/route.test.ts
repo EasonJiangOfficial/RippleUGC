@@ -39,6 +39,8 @@ const BRAND_PROFILE = {
   brandSlug: "axle",
   showDashboardAlerts: true,
   showNotificationBell: true,
+  roadmapEnabled: true,
+  alertsEnabled: true,
 };
 
 function patchReq(body: unknown): NextRequest {
@@ -113,6 +115,19 @@ describe("GET /api/brand/settings", () => {
       }),
     );
   });
+
+  it("selects the Features master-toggle fields (roadmapEnabled / alertsEnabled)", async () => {
+    seedOwner();
+    await GET();
+    expect(mocks.prisma.user.findUnique).toHaveBeenCalledWith(
+      expect.objectContaining({
+        select: expect.objectContaining({
+          roadmapEnabled: true,
+          alertsEnabled: true,
+        }),
+      }),
+    );
+  });
 });
 
 describe("PATCH /api/brand/settings — visibility toggles", () => {
@@ -182,6 +197,79 @@ describe("PATCH /api/brand/settings — visibility toggles", () => {
   it("a team MANAGER cannot flip visibility toggles (owner-only)", async () => {
     seedManager();
     const res = await PATCH(patchReq({ showDashboardAlerts: false }));
+    expect(res.status).toBe(403);
+    expect(mocks.prisma.user.update).not.toHaveBeenCalled();
+  });
+});
+
+describe("PATCH /api/brand/settings — Features master toggles (roadmapEnabled / alertsEnabled)", () => {
+  it("owner can disable roadmapEnabled — persisted and returned", async () => {
+    seedOwner();
+    mocks.prisma.user.update.mockResolvedValue({
+      ...BRAND_PROFILE,
+      roadmapEnabled: false,
+    });
+    const res = await PATCH(patchReq({ roadmapEnabled: false }));
+    expect(res.status).toBe(200);
+    expect(mocks.prisma.user.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { id: "brand-1" },
+        data: expect.objectContaining({ roadmapEnabled: false }),
+      }),
+    );
+    expect((await res.json()).roadmapEnabled).toBe(false);
+  });
+
+  it("owner can disable alertsEnabled — persisted and returned", async () => {
+    seedOwner();
+    mocks.prisma.user.update.mockResolvedValue({
+      ...BRAND_PROFILE,
+      alertsEnabled: false,
+    });
+    const res = await PATCH(patchReq({ alertsEnabled: false }));
+    expect(res.status).toBe(200);
+    expect(mocks.prisma.user.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { id: "brand-1" },
+        data: expect.objectContaining({ alertsEnabled: false }),
+      }),
+    );
+    expect((await res.json()).alertsEnabled).toBe(false);
+  });
+
+  it("owner can re-enable both flags back to true", async () => {
+    seedOwner();
+    const res = await PATCH(
+      patchReq({ roadmapEnabled: true, alertsEnabled: true }),
+    );
+    expect(res.status).toBe(200);
+    expect(mocks.prisma.user.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          roadmapEnabled: true,
+          alertsEnabled: true,
+        }),
+      }),
+    );
+  });
+
+  it("rejects a non-boolean value for roadmapEnabled", async () => {
+    seedOwner();
+    const res = await PATCH(patchReq({ roadmapEnabled: "off" }));
+    expect(res.status).toBe(400);
+    expect(mocks.prisma.user.update).not.toHaveBeenCalled();
+  });
+
+  it("rejects a null value for alertsEnabled", async () => {
+    seedOwner();
+    const res = await PATCH(patchReq({ alertsEnabled: null }));
+    expect(res.status).toBe(400);
+    expect(mocks.prisma.user.update).not.toHaveBeenCalled();
+  });
+
+  it("a team MANAGER cannot flip Features toggles either — still 403, owner-only (same guard as Visibility)", async () => {
+    seedManager();
+    const res = await PATCH(patchReq({ roadmapEnabled: false }));
     expect(res.status).toBe(403);
     expect(mocks.prisma.user.update).not.toHaveBeenCalled();
   });
