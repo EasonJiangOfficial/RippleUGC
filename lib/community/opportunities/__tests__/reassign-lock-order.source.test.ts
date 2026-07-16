@@ -1,0 +1,120 @@
+/**
+ * J7 — SOURCE-ORDER guard for the ultra brand-reassign transaction
+ * (app/api/admin/ultra/creators/[id]/brand/route.ts).
+ *
+ * The lock order that keeps the reassign deadlock-free and closes the #3 residual
+ * is expressed by the ORDER of the write statements in the transaction body. The
+ * repo has no live-DB harness (vitest mocks Prisma, CI has no Postgres), so — like
+ * the migration adversarial guards and lock-order.test.ts — this is a REGEX guard
+ * over the raw route source, NOT an execution of Postgres locks. It pins, so a
+ * future edit that re-inverts any of it FAILS here:
+ *
+ *   1. DELETE-FIRST: the departing-membership `brandMembership.deleteMany` runs
+ *      BEFORE the applicant-scoped `communityOpportunityApplication.findMany` scan
+ *      and BEFORE `forceDeclineMemberApplications` — so the decline reads the
+ *      POST-delete snapshot (canonical membership → opportunity order, and the
+ *      applicant-scoped scan catches in-window-created memberships).
+ *   2. ALIGNED with lib/user-delete.ts: the membership `deleteMany` (which takes
+ *      the BrandMembership locks) runs BEFORE `tx.user.update` (which takes the
+ *      User(creator) lock) — the SAME {membership → User(creator)} acquisition
+ *      order as user-delete's {lockMembershipRow → user.delete}, so the two admin
+ *      paths cannot deadlock on the same creator.
+ *   3. The post-delete scan is APPLICANT-SCOPED (`applicantId: creatorId`), not a
+ *      pre-computed community set, and de-duplicated by community.
+ *
+ * Real two-connection serialization under a barrier remains a DEFERRED sim-vs-live
+ * CONCERN.
+ */
+import { describe, it, expect } from "vitest";
+import { readFileSync } from "node:fs";
+import path from "node:path";
+
+const ROUTE_PATH = path.resolve(
+  __dirname,
+  "..",
+  "..",
+  "..",
+  "..",
+  "app",
+  "api",
+  "admin",
+  "ultra",
+  "creators",
+  "[id]",
+  "brand",
+  "route.ts",
+);
+const raw = readFileSync(ROUTE_PATH, "utf8");
+
+// Strip comments so the extensive explanatory prose (which NAMES deleteMany /
+// user.update / forceDecline in text) cannot satisfy the ordering assertions —
+// they must hold on the ACTUAL code. Drops `//` line comments and `/* */` /
+// `/** */` block-comment lines (` * …`, `*/`, `/**`).
+const code = raw
+  .split("\n")
+  .filter((line) => {
+    const t = line.trim();
+    return (
+      !t.startsWith("//") &&
+      !t.startsWith("*") &&
+      !t.startsWith("/*") &&
+      !t.startsWith("/**")
+    );
+  })
+  .join("\n");
+
+// Distinctive CODE tokens (paren distinguishes the forceDecline CALL from its
+// import). Each appears exactly once in the stripped code.
+const iDelete = code.indexOf("tx.brandMembership.deleteMany(");
+const iScan = code.indexOf("tx.communityOpportunityApplication.findMany(");
+const iForceDecline = code.indexOf("forceDeclineMemberApplications(");
+const iUserUpdate = code.indexOf("tx.user.update(");
+const iUpsert = code.indexOf("tx.brandMembership.upsert(");
+
+describe("J7 reassign route — DELETE-FIRST statement ordering", () => {
+  it("every anchored statement is present exactly once in the code (not just the comments)", () => {
+    expect(iDelete).toBeGreaterThan(-1);
+    expect(iScan).toBeGreaterThan(-1);
+    expect(iForceDecline).toBeGreaterThan(-1);
+    expect(iUserUpdate).toBeGreaterThan(-1);
+    expect(iUpsert).toBeGreaterThan(-1);
+    // deleteMany appears once (upsert is a different call).
+    expect(code.indexOf("tx.brandMembership.deleteMany(", iDelete + 1)).toBe(-1);
+    expect(code.indexOf("tx.user.update(", iUserUpdate + 1)).toBe(-1);
+    expect(
+      code.indexOf("forceDeclineMemberApplications(", iForceDecline + 1),
+    ).toBe(-1);
+  });
+
+  it("DELETE-FIRST: membership deleteMany precedes the applicant-scoped scan AND the force-decline (membership → opportunity order; decline reads the post-delete snapshot)", () => {
+    expect(iDelete).toBeLessThan(iScan);
+    expect(iDelete).toBeLessThan(iForceDecline);
+    expect(iScan).toBeLessThan(iForceDecline);
+  });
+
+  it("ALIGNED with user-delete: membership deleteMany precedes tx.user.update (so User(creator) is locked AFTER the membership — no {User ↔ membership} inversion)", () => {
+    expect(iDelete).toBeLessThan(iUserUpdate);
+  });
+
+  it("the new-membership upsert runs LAST (after the brand flip)", () => {
+    expect(iUserUpdate).toBeLessThan(iUpsert);
+  });
+
+  it("the post-delete scan is APPLICANT-SCOPED and de-duplicated by community (not a pre-computed community set)", () => {
+    // The findMany that feeds the decline keys on the applicant and dedups by
+    // community — the crux of catching in-window-created memberships.
+    const scanRegion = code.slice(iScan, iForceDecline);
+    expect(scanRegion).toMatch(/applicantId:\s*creatorId/);
+    expect(scanRegion).toMatch(/status:\s*\{\s*in:\s*\["PENDING",\s*"ACCEPTED"\]/);
+    expect(scanRegion).toMatch(/distinct:\s*\[\s*"communityId"\s*\]/);
+  });
+
+  it("the transaction is withOpportunityTxRetry-wrapped (a transient 40001/40P01 vs a concurrent accept RETRIES, not 500s)", () => {
+    expect(code).toMatch(/withOpportunityTxRetry\(/);
+  });
+
+  it("no lockCommunityRow/lockMembershipRow Phase-1 pre-lock survives (the J6 pre-lock-snapshot scan was removed)", () => {
+    expect(code).not.toContain("lockCommunityRow(");
+    expect(code).not.toContain("lockMembershipRow(");
+  });
+});
