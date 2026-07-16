@@ -119,22 +119,30 @@ describe("StepAccounts — connect-attach loop fix", () => {
     vi.restoreAllMocks();
   });
 
-  it("post-connect poll attaches with explicit campaign params and breaks on platform-present for a REUSED row id", async () => {
-    // The account row already exists + is shown (id "ig1"); a reconnect reuses
-    // that id. The old new-id-only break never fired → the poll ran to the cap.
-    const existing: Acct = { id: "ig1", platform: "INSTAGRAM", username: "creator" };
+  it("post-connect poll attaches with explicit campaign params and breaks on platform-present for a REUSED row id NEWLY bound to this campaign", async () => {
+    // #838's actual bug: a PRE-EXISTING account row (id "ig1" — e.g.
+    // previously orphaned or on another campaign) reconnects into THIS
+    // (brand-new, zero-accounts) wizard campaign. The row id isn't new, but
+    // it's the FIRST time it appears in *this* campaign's connectedAccounts —
+    // R4's snapshot-based predicate (added on top of this fix) still resolves
+    // this correctly: "ig1" wasn't in the poll's starting snapshot (this
+    // campaign had zero accounts), so its appearance in `next` counts as
+    // done. Before #838, the predicate required a BRAND-NEW account id and
+    // never fired for a reused one — this pins that it still doesn't
+    // regress under R4's stricter, snapshot-based check.
+    const reused: Acct = { id: "ig1", platform: "INSTAGRAM", username: "creator" };
     const popup = { closed: false } as unknown as Window & { closed: boolean };
     vi.spyOn(window, "open").mockReturnValue(popup as Window);
-    const fetchMock = installFetch({ before: [existing], after: [existing] });
+    const fetchMock = installFetch({ before: [], after: [reused] });
 
     render(<StepAccounts campaign={campaign} onNext={vi.fn()} onBack={vi.fn()} />);
 
-    // The already-connected account is shown → "Connect another" affordance.
-    await screen.findByRole("button", { name: /Connect another Instagram/i });
-    await connectAndSignal(/Connect another Instagram/i);
+    // Nothing connected yet on this campaign → plain "Connect Instagram".
+    await screen.findByRole("button", { name: /^Connect Instagram/i });
+    await connectAndSignal(/^Connect Instagram/i);
 
     // The spinner clears well within the poll cap (10×3s) → the poll BROKE on
-    // platform-present, not new-id (which never appears for a reused row).
+    // the reused id newly appearing, not on a brand-new-id-only check.
     await waitFor(
       () =>
         expect(
@@ -155,7 +163,75 @@ describe("StepAccounts — connect-attach loop fix", () => {
     ).toBe(true);
     // Fix 3a: broke early — one attach attempt, not ten.
     expect(attachCalls.length).toBeLessThanOrEqual(2);
+    await screen.findByText("@creator");
   });
+
+  it("R4: does NOT resolve on the OLD account when connecting ANOTHER account of the same platform — waits for the truly NEW one", async () => {
+    // THE R4 BUG: the campaign already has an Instagram account ("ig-old")
+    // bound BEFORE this connect attempt starts. The user clicks "Connect
+    // another Instagram" to add a SECOND, DIFFERENT account. The buggy
+    // predicate (`next.some(platform match)`, no id check) resolved
+    // INSTANTLY on attempt 1 because "ig-old" already satisfied it — the
+    // poll never waited for the actual new account to land. This proves the
+    // fixed predicate ignores "ig-old" (present in the starting snapshot)
+    // and only resolves once "ig-new" (NOT in the snapshot) appears.
+    const old: Acct = { id: "ig-old", platform: "INSTAGRAM", username: "oldcreator" };
+    const fresh: Acct = { id: "ig-new", platform: "INSTAGRAM", username: "newcreator" };
+    const popup = { closed: false } as unknown as Window & { closed: boolean };
+    vi.spyOn(window, "open").mockReturnValue(popup as Window);
+
+    // Step through attempts: attempt 1 (and the mount-time passive sync)
+    // still shows only the old account; the NEW account lands starting
+    // attempt 2 — simulating the real async reconcile-then-scrape lag.
+    let campaignFetchCount = 0;
+    const fetchMock = vi.fn((input: RequestInfo | URL) => {
+      const url = typeof input === "string" ? input : input.toString();
+      if (url.includes("/api/accounts/sync-from-pfm")) {
+        return Promise.resolve({
+          ok: true,
+          json: () => Promise.resolve({ created: [], updated: [], total: 0 }),
+        } as unknown as Response);
+      }
+      if (url.includes("/api/campaigns/")) {
+        campaignFetchCount += 1;
+        // Calls 1 (mount) and 2 (poll baseline snapshot) and 3 (post-attach
+        // check on attempt 1) all see only the old account; call 4+ (attempt
+        // 2 onward) sees both.
+        const accounts = campaignFetchCount <= 3 ? [old] : [old, fresh];
+        return Promise.resolve({
+          ok: true,
+          json: () => Promise.resolve({ connectedAccounts: accounts }),
+        } as unknown as Response);
+      }
+      return Promise.resolve({
+        ok: true,
+        json: () => Promise.resolve({}),
+      } as unknown as Response);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    render(<StepAccounts campaign={campaign} onNext={vi.fn()} onBack={vi.fn()} />);
+    await screen.findByRole("button", { name: /Connect another Instagram/i });
+    await connectAndSignal(/Connect another Instagram/i);
+
+    // Must NOT resolve immediately on the old account alone — the new
+    // account only appears from the 2nd poll iteration (~3s) onward.
+    expect(
+      screen.queryByText(/finish in the popup window/i),
+    ).toBeInTheDocument();
+
+    // Eventually resolves once the truly new account appears.
+    await waitFor(
+      () => expect(screen.queryByText("@newcreator")).toBeInTheDocument(),
+      { timeout: 8_000 },
+    );
+    expect(
+      screen.queryByText(/finish in the popup window/i),
+    ).not.toBeInTheDocument();
+    // Both accounts render — the old one was never dropped, just not
+    // mistaken for "done" on its own.
+    expect(screen.getByText("@oldcreator")).toBeInTheDocument();
+  }, 12_000);
 
   it("renders the explicit 'already connected to <campaign>' state on a bound_elsewhere outcome (no auto-move)", async () => {
     const popup = { closed: false } as unknown as Window & { closed: boolean };
@@ -167,7 +243,13 @@ describe("StepAccounts — connect-attach loop fix", () => {
         created: [],
         updated: [],
         total: 0,
-        boundElsewhere: [{ platform: "INSTAGRAM", campaignName: "Growth Push" }],
+        // campaignId is a REQUIRED field of BoundElsewhereOutcome (see
+        // lib/providers/pfm-reconcile.ts) — always populated in production.
+        // Included here so this fixture matches the real API contract that
+        // parseBoundElsewhere (lib/oauth-connect-helpers.ts) validates.
+        boundElsewhere: [
+          { platform: "INSTAGRAM", campaignId: "camp-growth", campaignName: "Growth Push" },
+        ],
       },
     });
 
@@ -178,6 +260,78 @@ describe("StepAccounts — connect-attach loop fix", () => {
     await screen.findByText(/already connected to “Growth Push”/i);
     expect(
       screen.queryByText(/finish in the popup window/i),
+    ).not.toBeInTheDocument();
+  });
+
+  // C1 (round 2): the card used to be gated behind `linked.length === 0`, so
+  // a connect attempt started via "Connect another <platform>" (a supported
+  // workflow — the button stays live even with an account already linked)
+  // that came back bound_elsewhere/slot_occupied set state NOTHING rendered.
+  it("C1: surfaces the bound_elsewhere outcome even when this platform ALREADY has a linked account (occupied-slot connect via 'Connect another')", async () => {
+    const old: Acct = { id: "ig-old", platform: "INSTAGRAM", username: "oldcreator" };
+    const popup = { closed: false } as unknown as Window & { closed: boolean };
+    vi.spyOn(window, "open").mockReturnValue(popup as Window);
+    installFetch({
+      before: [old],
+      after: [old], // the new connect attempt never attaches — slot occupied
+      sync: {
+        created: [],
+        updated: [],
+        total: 0,
+        boundElsewhere: [
+          { platform: "INSTAGRAM", campaignId: "camp-growth", campaignName: "Growth Push" },
+        ],
+      },
+    });
+
+    render(<StepAccounts campaign={campaign} onNext={vi.fn()} onBack={vi.fn()} />);
+    // linked.length > 0 already (the "old" account) → button reads "Connect
+    // another Instagram", per the always-live header/button pattern.
+    await connectAndSignal(/Connect another Instagram/i);
+
+    // THE C1 FIX: the explanatory card must render even though an account
+    // is already linked — pre-fix, this assertion timed out because the
+    // card's render was gated behind `linked.length === 0`, which is false
+    // here (the old account is still linked).
+    await screen.findByText(/already connected to “Growth Push”/i);
+    // The already-linked account must NOT disappear — this is additive
+    // surfacing, not a replacement of the linked-accounts list.
+    expect(screen.getByText("@oldcreator")).toBeInTheDocument();
+    expect(
+      screen.queryByText(/finish in the popup window/i),
+    ).not.toBeInTheDocument();
+  });
+
+  // C3 (round 2): the R3 slot_occupied outcome must render its OWN copy
+  // ("connected but not attached"), not the bound_elsewhere "already
+  // connected to" copy — the account isn't bound to Growth Push at all.
+  it("C3: renders the distinct slot_occupied copy (not bound_elsewhere copy) when reason: 'slot_occupied' is reported", async () => {
+    const popup = { closed: false } as unknown as Window & { closed: boolean };
+    vi.spyOn(window, "open").mockReturnValue(popup as Window);
+    installFetch({
+      before: [],
+      after: [],
+      sync: {
+        created: [],
+        updated: [],
+        total: 0,
+        boundElsewhere: [
+          {
+            platform: "INSTAGRAM",
+            campaignId: "camp-growth",
+            campaignName: "Growth Push",
+            reason: "slot_occupied",
+          },
+        ],
+      },
+    });
+
+    render(<StepAccounts campaign={campaign} onNext={vi.fn()} onBack={vi.fn()} />);
+    await connectAndSignal(/^Connect Instagram/i);
+
+    await screen.findByText(/connected but not attached to “Growth Push”/i);
+    expect(
+      screen.queryByText(/already connected to “Growth Push”/i),
     ).not.toBeInTheDocument();
   });
 

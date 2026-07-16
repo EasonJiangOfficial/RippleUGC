@@ -21,6 +21,7 @@ import {
   isPfmManaged,
   normalisePlatform,
   resolvePlatformLabel,
+  parseBoundElsewhere,
   CONNECT_PHASE1_MAX_ATTEMPTS,
   CONNECT_PHASE2_MAX_ATTEMPTS,
   CONNECT_POLL_INTERVAL_MS,
@@ -146,6 +147,108 @@ describe("isPfmManaged", () => {
     expect(isPfmManaged("")).toBe(false);
     expect(isPfmManaged(null)).toBe(false);
     expect(isPfmManaged(undefined)).toBe(false);
+  });
+});
+
+describe("parseBoundElsewhere", () => {
+  it("returns the boundElsewhere array when every item is well-formed, defaulting reason to bound_elsewhere", () => {
+    const body = {
+      boundElsewhere: [
+        { platform: "INSTAGRAM", campaignId: "camp-1", campaignName: "Growth Push" },
+        { platform: "TIKTOK", campaignId: "camp-2", campaignName: null },
+      ],
+    };
+    expect(parseBoundElsewhere(body)).toEqual([
+      { platform: "INSTAGRAM", campaignId: "camp-1", campaignName: "Growth Push", reason: "bound_elsewhere" },
+      { platform: "TIKTOK", campaignId: "camp-2", campaignName: null, reason: "bound_elsewhere" },
+    ]);
+  });
+
+  it("returns [] when boundElsewhere is missing, not an array, or the body is garbage", () => {
+    expect(parseBoundElsewhere({})).toEqual([]);
+    expect(parseBoundElsewhere({ boundElsewhere: "nope" })).toEqual([]);
+    expect(parseBoundElsewhere({ boundElsewhere: null })).toEqual([]);
+    expect(parseBoundElsewhere(null)).toEqual([]);
+    expect(parseBoundElsewhere(undefined)).toEqual([]);
+    expect(parseBoundElsewhere("garbage")).toEqual([]);
+    expect(parseBoundElsewhere(42)).toEqual([]);
+  });
+
+  it("filters out malformed items instead of throwing (platform must be a string)", () => {
+    const body = {
+      boundElsewhere: [
+        { platform: "INSTAGRAM", campaignId: "camp-1", campaignName: "Ok" },
+        { platform: 123, campaignId: "camp-2", campaignName: "Bad platform type" },
+        { campaignId: "camp-3", campaignName: "Missing platform" },
+        null,
+        "not an object",
+      ],
+    };
+    expect(parseBoundElsewhere(body)).toEqual([
+      { platform: "INSTAGRAM", campaignId: "camp-1", campaignName: "Ok", reason: "bound_elsewhere" },
+    ]);
+  });
+
+  it("filters out items missing campaignId — the real BoundElsewhereOutcome contract always includes it", () => {
+    // Matches lib/providers/pfm-reconcile.ts's BoundElsewhereOutcome, which
+    // always sets campaignId (bound_elsewhere reports the current OR
+    // requested campaign id, never omits it). A response missing it is
+    // malformed and must be dropped, not rendered with an undefined id.
+    const body = {
+      boundElsewhere: [{ platform: "INSTAGRAM", campaignName: "No id" }],
+    };
+    expect(parseBoundElsewhere(body)).toEqual([]);
+  });
+
+  // C3 (round 2): the R3 slot_occupied outcome must be distinguishable from
+  // the original bound_elsewhere case so callers render the right copy.
+  describe("reason passthrough (C3)", () => {
+    it("passes through reason: 'slot_occupied' when the server sets it", () => {
+      const body = {
+        boundElsewhere: [
+          { platform: "INSTAGRAM", campaignId: "camp-1", campaignName: "Growth Push", reason: "slot_occupied" },
+        ],
+      };
+      expect(parseBoundElsewhere(body)).toEqual([
+        { platform: "INSTAGRAM", campaignId: "camp-1", campaignName: "Growth Push", reason: "slot_occupied" },
+      ]);
+    });
+
+    it("defaults an EXPLICITLY-omitted reason field to 'bound_elsewhere' (pre-C3 server response shape)", () => {
+      // Simulates a response from before this field existed — no `reason`
+      // key at all on the wire.
+      const body = {
+        boundElsewhere: [
+          { platform: "TIKTOK", campaignId: "camp-2", campaignName: "Q3 Launch" },
+        ],
+      };
+      const parsed = parseBoundElsewhere(body);
+      expect(parsed).toHaveLength(1);
+      expect(parsed[0].reason).toBe("bound_elsewhere");
+    });
+
+    it("normalises an unrecognised/garbage reason value to 'bound_elsewhere' rather than passing it through raw", () => {
+      const body = {
+        boundElsewhere: [
+          { platform: "INSTAGRAM", campaignId: "camp-1", campaignName: "X", reason: "totally_made_up" },
+        ],
+      };
+      const parsed = parseBoundElsewhere(body);
+      expect(parsed).toHaveLength(1);
+      expect(parsed[0].reason).toBe("bound_elsewhere");
+    });
+
+    it("preserves reason per-item when a mixed batch has both outcome types", () => {
+      const body = {
+        boundElsewhere: [
+          { platform: "INSTAGRAM", campaignId: "camp-1", campaignName: "A", reason: "bound_elsewhere" },
+          { platform: "TIKTOK", campaignId: "camp-2", campaignName: "B", reason: "slot_occupied" },
+        ],
+      };
+      const parsed = parseBoundElsewhere(body);
+      expect(parsed[0].reason).toBe("bound_elsewhere");
+      expect(parsed[1].reason).toBe("slot_occupied");
+    });
   });
 });
 

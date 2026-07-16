@@ -88,6 +88,39 @@ describe("GET /api/campaigns/[id]/videos", () => {
     expect(mockPrisma.platformPost.findMany).not.toHaveBeenCalled();
   });
 
+  it("scopes connectedAccounts to disconnectedAt: null (R2 residual bug from #838)", async () => {
+    // #838 fixed the campaign-detail GET's connectedAccounts filter but left
+    // this video-grid data layer unfiltered — a soft-disconnected account's
+    // historical posts kept showing as active campaign content forever
+    // (PlatformPost rows persist across a disconnect for re-connect resync,
+    // per the dashboard route's earnings-query comment, but must not RENDER
+    // as live content any more than they contribute to earnings totals).
+    mockPrisma.campaign.findFirst.mockResolvedValueOnce({
+      connectedAccounts: [{ id: "acc-live" }],
+    });
+    mockPrisma.platformPost.findMany.mockResolvedValueOnce([]);
+
+    await GET(makeRequest(), { params });
+
+    expect(mockPrisma.campaign.findFirst).toHaveBeenCalledWith({
+      where: { id: "c1", userId: "u1" },
+      select: {
+        connectedAccounts: {
+          where: { disconnectedAt: null },
+          select: { id: true },
+        },
+      },
+    });
+    // The findMany's `in` filter only ever sees the ids Prisma's own
+    // disconnectedAt:null filter already returned — a disconnected
+    // account's id can never reach this query.
+    expect(mockPrisma.platformPost.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { connectedAccountId: { in: ["acc-live"] } },
+      }),
+    );
+  });
+
   it("keeps all 3 members of an Instagram+TikTok+YouTube matched group", async () => {
     mockPrisma.campaign.findFirst.mockResolvedValueOnce({
       connectedAccounts: [{ id: "acc-ig" }, { id: "acc-tt" }, { id: "acc-yt" }],
