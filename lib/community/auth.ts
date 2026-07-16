@@ -27,6 +27,15 @@ export interface CommunityLeaderSuccess {
   communityId: string;
   communityName: string | null;
   teamRole: TeamRole;
+  /**
+   * The community org's Opportunities MASTER toggle (Settings → Features).
+   * Only meaningful to the Opportunities routes — every other community route
+   * ignores it. Opportunity routes MUST 404 when this is false (nav gone +
+   * routes unreachable, plan §3.2/§3.3). Fail CLOSED (`?? false`) so a missing
+   * org row never leaves the feature silently in effect — mirrors
+   * {@link requireOrgLeader}'s `roadmapEnabled`.
+   */
+  opportunitiesEnabled: boolean;
   error: null;
 }
 
@@ -35,6 +44,7 @@ export interface CommunityLeaderError {
   communityId: null;
   communityName: null;
   teamRole: null;
+  opportunitiesEnabled: false;
   error: NextResponse;
 }
 
@@ -48,6 +58,7 @@ function leaderError(error: NextResponse): CommunityLeaderError {
     communityId: null,
     communityName: null,
     teamRole: null,
+    opportunitiesEnabled: false,
     error,
   };
 }
@@ -72,7 +83,7 @@ export async function requireCommunityLeader(): Promise<CommunityLeaderResult> {
 
   const org = await prisma.user.findUnique({
     where: { id: brand.brandId },
-    select: { orgType: true, brandName: true },
+    select: { orgType: true, brandName: true, opportunitiesEnabled: true },
   });
 
   if (org?.orgType !== COMMUNITY_ORG_TYPE) {
@@ -89,6 +100,9 @@ export async function requireCommunityLeader(): Promise<CommunityLeaderResult> {
     communityId: brand.brandId,
     communityName: org.brandName,
     teamRole: brand.teamRole,
+    // Fail CLOSED (not `?? true`) — a missing/false flag never leaves the
+    // Opportunities feature silently reachable (mirrors roadmapEnabled).
+    opportunitiesEnabled: org.opportunitiesEnabled ?? false,
     error: null,
   };
 }
