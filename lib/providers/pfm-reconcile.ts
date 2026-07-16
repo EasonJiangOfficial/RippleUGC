@@ -142,6 +142,35 @@ export interface ReconciledRow {
   username: string;
 }
 
+/**
+ * A reconnect target that could NOT be attached because it is actively bound
+ * to a DIFFERENT campaign. Surfaced all the way to the client (via
+ * sync-from-pfm) so a "connect" of an in-use account renders an explicit
+ * "already connected to <campaign>" state instead of a silent no-op — the
+ * symptom that stranded users in the wizard connect loop.
+ */
+export interface BoundElsewhereOutcome {
+  platform: Platform;
+  campaignId: string;
+  campaignName: string | null;
+  /**
+   * Distinguishes WHY the connect was refused. Optional + backward
+   * compatible: omitted (or `"bound_elsewhere"`) means the original
+   * case (c) semantics — the account is ACTIVELY bound to `campaignId`
+   * (a DIFFERENT campaign than the one requested), never move it.
+   *
+   * `"slot_occupied"` is the R3 orphan case: the account itself is NOT
+   * bound to anything (it was just reactivated orphaned), but the
+   * REQUESTED campaign (`campaignId`/`campaignName` here name the
+   * REQUESTED campaign, not a campaign the account is bound to) already
+   * has a different account occupying this platform's slot. The two
+   * cases need distinct copy — "already connected to X" is true for
+   * bound_elsewhere but false/misleading for slot_occupied, where the
+   * account isn't connected to X at all, X's slot is just full.
+   */
+  reason?: "bound_elsewhere" | "slot_occupied";
+}
+
 export interface ReconcileResult {
   created: ReconciledRow[];
   updated: ReconciledRow[];
@@ -156,6 +185,78 @@ export interface ReconcileResult {
    * null), where no specific platform was requested.
    */
   requestedPlatformPresent: boolean;
+  /**
+   * Rows the user tried to campaign-scope-connect but that are actively bound
+   * to another campaign (case (c) of decideCampaignAttach). Empty on passive
+   * reconcile and whenever every requested attach either succeeded or no-op'd.
+   */
+  boundElsewhere: BoundElsewhereOutcome[];
+}
+
+/**
+ * The decision of {@link decideCampaignAttach}: attach to the requested
+ * campaign, do nothing (already there / not applicable), or refuse because the
+ * row is actively in use on another campaign.
+ */
+export type CampaignAttachDecision =
+  | { action: "attach" }
+  | { action: "noop" }
+  | { action: "bound_elsewhere"; currentCampaignId: string };
+
+/**
+ * THE single campaign-attach safety line, shared by the reconciler AND the PFM
+ * webhook so the two independent writers can NEVER diverge. The reconnect loop
+ * bug came from exactly that divergence: the reconciler was adopt-only (attach
+ * only when campaignId == null) and the webhook gated its attach on `wasNew`,
+ * so a reconnect of a PRE-EXISTING row (soft-disconnected, or orphaned) matched
+ * NEITHER writer's attach path — the account bound to nothing, the campaign's
+ * completion predicate never flipped, and the connect card stayed on "Connect"
+ * forever.
+ *
+ * Call this ONLY for a user-initiated, explicitly-campaign-scoped connect (the
+ * caller has already confirmed attach intent — an `attach=true` + campaignId
+ * query, or a live pendingAttach for this userId+platform). Given the row's
+ * PRE-write state and the requested campaign, it returns:
+ *
+ *   (a) orphaned — `campaignId == null` (incl. a brand-new/just-created row,
+ *       and campaign-deleted SetNull orphans): attach to the requested
+ *       campaign. (This is what reconcile's adopt path already did — kept.)
+ *   (b) soft-disconnected — `disconnectedAt != null`, regardless of a stale
+ *       campaignId: attach to the REQUESTED campaign (the caller also clears
+ *       disconnectedAt — the row is being reconnected). Rationale: a
+ *       soft-disconnected row is already excluded from live pay scope
+ *       everywhere (pay-cycle filters `disconnectedAt: null`), so re-pointing
+ *       it is exactly what a delete + fresh reconnect would produce, minus row
+ *       duplication.
+ *   (d) same campaign already: no-op success.
+ *   (c) ACTIVELY bound to a DIFFERENT campaign (`disconnectedAt == null` and
+ *       `campaignId != requested`): DO NOT move it — return `bound_elsewhere`
+ *       so the caller can tell the user, never silently steal an in-use
+ *       account off its campaign.
+ *
+ * Pure and side-effect-free; the callers perform the writes + the name lookup.
+ */
+export function decideCampaignAttach(
+  existing: { campaignId: string | null; disconnectedAt: Date | null } | null,
+  requestedCampaignId: string,
+): CampaignAttachDecision {
+  // (a) brand-new or orphaned row → adopt the requested campaign.
+  if (!existing || existing.campaignId == null) {
+    return { action: "attach" };
+  }
+  // (b) soft-disconnected → reactivate onto the requested campaign, even if a
+  // stale campaignId points elsewhere. Checked before the same-campaign no-op
+  // so a soft-disconnected row on the SAME campaign still resolves (the write
+  // is a harmless same-value set; disconnectedAt is cleared by the caller).
+  if (existing.disconnectedAt != null) {
+    return { action: "attach" };
+  }
+  // (d) already live on the requested campaign → nothing to do.
+  if (existing.campaignId === requestedCampaignId) {
+    return { action: "noop" };
+  }
+  // (c) live and bound to a different campaign → never move; report it.
+  return { action: "bound_elsewhere", currentCampaignId: existing.campaignId };
 }
 
 /**
@@ -260,6 +361,10 @@ export async function reconcilePfmAccounts(args: {
   }
   const created: ReconciledRow[] = [];
   const updated: ReconciledRow[] = [];
+  // Requested-attach targets that are actively bound to ANOTHER campaign
+  // (decideCampaignAttach case (c)) — returned so the client renders an
+  // explicit "already connected to <campaign>" state, never a silent no-op.
+  const boundElsewhere: BoundElsewhereOutcome[] = [];
   // Accounts whose feed must be synced after the response — collected so the
   // match job runs only AFTER every sync resolves (cross-feature P1-5).
   const accountsToSync: ConnectedAccount[] = [];
@@ -311,6 +416,17 @@ export async function reconcilePfmAccounts(args: {
       connectedPlatform != null &&
       platform === connectedPlatform &&
       !claimedPlatforms.has(platform);
+    // Centralized attach decision (shared with the PFM webhook via
+    // decideCampaignAttach) — applied ONLY after canAttach has cleared the
+    // platform-match + one-per-platform-conflict gates below. Replaces the old
+    // adopt-only rule: a reconnect of a SOFT-DISCONNECTED row now re-points to
+    // the requested campaign instead of silently reactivating on a stale one,
+    // and an actively-bound-elsewhere row is reported (never moved). Declared
+    // here (before the conflict check) so the stale-reconnect branch below can
+    // set it directly instead of falling through to the empty-spread default,
+    // which is what let a soft-disconnected row reactivate on its OLD
+    // campaignId with zero signal (see the branch's comment).
+    let attachCampaignData: { campaignId: string | null } | Record<string, never> = {};
     if (canAttach && attachCampaignId) {
       const conflict = await prisma.connectedAccount.findFirst({
         where: {
@@ -331,12 +447,97 @@ export async function reconcilePfmAccounts(args: {
             data: { campaignId: null },
           });
           claimedPlatforms.add(platform);
+        } else if (existing && existing.disconnectedAt != null) {
+          // RECONNECT-INTO-OCCUPIED-SLOT (residual bug from #838): a
+          // SOFT-DISCONNECTED row being explicitly reconnected (we're inside
+          // `canAttach`, which already required connectedPlatform to match —
+          // this can't fire from passive reconcile) targets a campaign whose
+          // platform slot is actively held by a DIFFERENT account. Never
+          // steal that slot (that's the isJustConnected branch above, locked)
+          // — but also never let the upsert below silently reactivate the row
+          // on its STALE pre-disconnect campaignId, which is what happened
+          // before this fix: canAttach went false, attachCampaignData stayed
+          // `{}`, and the update spread nothing, so `disconnectedAt: null`
+          // cleared the soft-disconnect while `campaignId` kept whatever
+          // value was already in the row — reactivating it onto a campaign
+          // the caller never asked for, with no outcome surfaced anywhere.
+          // Fix: reactivate the row ORPHANED (campaignId: null) — connected,
+          // unassigned, exactly like a slot-losing just-connected account —
+          // and report it via boundElsewhere so the client renders an
+          // explicit state instead of the old silent no-op. Outcome shape
+          // reuses BoundElsewhereOutcome with the REQUESTED campaign's
+          // id/name (not the slot-holder's): the row isn't bound to anything
+          // now, but the requested campaign is the one the user was trying
+          // to reach and couldn't, which is what the "already connected to
+          // <campaign>" card needs to explain why nothing happened.
+          //
+          // RACE FIX: this branch is reachable CONCURRENTLY — the campaign
+          // page fires a mount passive/attach reconcile AND the connect poll's
+          // attach reconcile at nearly the same instant for the same account.
+          // The old read (`existing`) → write (upsert) → push sequence was
+          // non-atomic, so both callers could observe the soft-disconnect,
+          // both orphan the row, and both emit a slot_occupied outcome (a
+          // double report). Guard the disconnected→orphaned transition with a
+          // single `updateMany` asserting the EXACT pre-state (this row, this
+          // user, still disconnected, still on the same stale campaignId). At
+          // most one concurrent caller can flip it, and ONLY that caller
+          // (count === 1) reports the outcome; a caller that lost the race
+          // (count === 0) pushes nothing new — the winner already reported it.
+          // Default isolation suffices: the predicate can match once. The
+          // upsert below still runs and idempotently re-asserts
+          // `campaignId: null` (kept so the existing R3 assertions on the
+          // upsert's `update` payload hold, and so the row's username/token
+          // stay fresh).
+          canAttach = false;
+          attachCampaignData = { campaignId: null };
+          const claim = await prisma.connectedAccount.updateMany({
+            where: {
+              id: existing.id,
+              userId,
+              disconnectedAt: { not: null },
+              campaignId: existing.campaignId,
+            },
+            data: { campaignId: null, disconnectedAt: null },
+          });
+          if (claim.count === 1) {
+            const requestedCamp = await prisma.campaign.findFirst({
+              where: { id: attachCampaignId, userId },
+              select: { name: true },
+            });
+            boundElsewhere.push({
+              platform,
+              campaignId: attachCampaignId,
+              campaignName: requestedCamp?.name ?? null,
+              reason: "slot_occupied",
+            });
+          }
         } else {
           canAttach = false;
         }
       } else if (isJustConnected) {
         claimedPlatforms.add(platform);
       }
+    }
+
+    if (canAttach && attachCampaignId) {
+      const decision = decideCampaignAttach(existing, attachCampaignId);
+      if (decision.action === "attach") {
+        attachCampaignData = { campaignId: attachCampaignId };
+      } else if (decision.action === "bound_elsewhere") {
+        // Scoped to the caller: only name campaigns this user owns, so the
+        // outcome can never leak another tenant's campaign name even if a
+        // future path binds an account to a foreign campaign id.
+        const boundCamp = await prisma.campaign.findFirst({
+          where: { id: decision.currentCampaignId, userId },
+          select: { name: true },
+        });
+        boundElsewhere.push({
+          platform,
+          campaignId: decision.currentCampaignId,
+          campaignName: boundCamp?.name ?? null,
+        });
+      }
+      // decision.action === "noop" → leave attachCampaignData empty (no move).
     }
 
     const storedUsername = resolvePfmStoredUsername(
@@ -364,9 +565,9 @@ export async function reconcilePfmAccounts(args: {
         // tokenExpiresAt stays null for PFM — PFM refreshes the underlying
         // token itself; storing PFM's expiry would falsely read "expired".
         tokenExpiresAt: null,
-        ...(canAttach && attachCampaignId
-          ? { campaignId: attachCampaignId }
-          : {}),
+        // A brand-new row is orphaned → decideCampaignAttach returns "attach",
+        // so this spreads { campaignId } exactly when the old canAttach rule did.
+        ...attachCampaignData,
       },
       update: {
         provider: "POST_FOR_ME",
@@ -377,11 +578,11 @@ export async function reconcilePfmAccounts(args: {
         accessToken: placeholderToken,
         tokenExpiresAt: null,
         disconnectedAt: null,
-        // Adopt-only: attach campaignId on update ONLY when the existing
-        // row is orphaned. Never move an account already on a campaign.
-        ...(canAttach && attachCampaignId && existing?.campaignId == null
-          ? { campaignId: attachCampaignId }
-          : {}),
+        // Attach per the centralized decision above: orphaned (adopt) OR
+        // soft-disconnected (reactivate + re-point to the requested campaign).
+        // Same-campaign no-ops and actively-bound-elsewhere rows spread nothing,
+        // so an in-use account is never moved off its campaign.
+        ...attachCampaignData,
         // Clear needsReauthAt (health-sweep #40) ONLY with affirmative,
         // per-ACCOUNT evidence that THIS row was just re-authenticated —
         // never on bare platform-match (verifier finding, PR #782 round 1).
@@ -535,5 +736,6 @@ export async function reconcilePfmAccounts(args: {
     updated,
     pfmCount: allPfmAccounts.length,
     requestedPlatformPresent,
+    boundElsewhere,
   };
 }

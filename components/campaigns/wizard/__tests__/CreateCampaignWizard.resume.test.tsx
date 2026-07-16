@@ -188,6 +188,47 @@ describe("CreateCampaignWizard · abandonment cluster", () => {
     expect(calls.some((c) => c.url === "/api/campaigns/limit")).toBe(false);
   });
 
+  it("advances a connect-step (5) draft to review once the campaign has a connected account (mobile loop fix)", async () => {
+    // The mobile draft loop: the OAuth redirect attached the account but landed
+    // on /campaigns/<id>, leaving the draft pinned at step 5. On resume, the
+    // re-fetched campaign already has an account → jump to review, not "Connect".
+    seedDraft("existing1", 5);
+    installFetch({
+      campaigns: {
+        existing1: ownCampaign({
+          connectedAccounts: [
+            { id: "a1", platform: "INSTAGRAM", username: "creator" },
+          ],
+        }),
+      },
+    });
+
+    render(<CreateCampaignWizardPage />);
+
+    await screen.findByRole("heading", { name: /review & finish/i });
+    // Never re-showed the connect step's stub.
+    expect(screen.queryByText("accounts-continue")).not.toBeInTheDocument();
+    // The advance is persisted so a later refresh doesn't drop back to step 5.
+    expect(rawDraft()).toEqual({ campaignId: "existing1", step: 6 });
+  });
+
+  it("preserves a connect-step (5) draft with NO connected account (in-progress, not skipped)", async () => {
+    seedDraft("existing1", 5);
+    installFetch({
+      campaigns: { existing1: ownCampaign({ connectedAccounts: [] }) },
+    });
+
+    render(<CreateCampaignWizardPage />);
+
+    // Stays on the connect step (its stub renders) — a genuinely in-progress
+    // draft is never fast-forwarded.
+    await screen.findByText("accounts-continue");
+    expect(
+      screen.queryByRole("heading", { name: /review & finish/i }),
+    ).not.toBeInTheDocument();
+    expect(rawDraft()).toEqual({ campaignId: "existing1", step: 5 });
+  });
+
   it("clears a stored draft whose campaign is gone (404) and starts fresh at Step 1", async () => {
     seedDraft("gone1", 3);
     installFetch({ campaigns: { gone1: "404" }, limit: { used: 0, limit: null } });

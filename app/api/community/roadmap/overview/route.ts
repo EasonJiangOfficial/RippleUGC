@@ -9,8 +9,14 @@ import { requireOrgLeader } from "@/lib/community/auth";
 import { getCommunityRoadmapOverview } from "@/lib/community/roadmap";
 
 export async function GET() {
-  const { orgId, error } = await requireOrgLeader();
+  const { orgId, roadmapEnabled, error } = await requireOrgLeader();
   if (error) return error;
+  // Disabled → same shape as "no published roadmap" so the widget
+  // (CommunityRoadmapOverview) self-hides exactly as it already does for a
+  // 403/non-ok response — no client change needed.
+  if (!roadmapEnabled) {
+    return NextResponse.json({ error: "roadmap_disabled" }, { status: 404 });
+  }
   const overview = await getCommunityRoadmapOverview(orgId!);
   return NextResponse.json({ overview });
 }

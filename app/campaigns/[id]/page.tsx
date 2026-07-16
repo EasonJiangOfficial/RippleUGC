@@ -30,11 +30,14 @@ import { FacebookIcon } from "@/components/ui/PlatformIcon";
 import { useToast } from "@/lib/toast-context";
 import { startOAuthFlow } from "@/lib/oauth-popup";
 import { ConnectWarmupWarningModal } from "@/components/accounts/ConnectWarmupWarningModal";
+import { BoundElsewhereCard } from "@/components/accounts/BoundElsewhereCard";
 import { useConnectWithWarning } from "@/lib/hooks/useConnectWithWarning";
 import {
   isPfmManaged,
   normalisePlatform,
   resolvePlatformLabel,
+  parseBoundElsewhere,
+  parseBoundElsewhereFromQuery,
   CONNECT_PHASE2_MAX_ATTEMPTS,
   CONNECT_POLL_INTERVAL_MS,
   CONNECT_POPUP_CLOSED_GRACE_MS,
@@ -543,7 +546,35 @@ export default function CampaignDetailPage() {
       toast.error(`Connection failed: ${explanation}`);
     } else if (success) {
       const platform = normalisePlatform(success);
-      if (platform) void runConnectPolling(platform);
+      if (platform) {
+        // Mobile full-page-redirect return: the callback threaded any
+        // "couldn't attach" outcome as allow-listed be_* query params (there
+        // was no opener to postMessage). Seed it through the SAME normalizer
+        // the trusted API path uses (forged params are dropped/normalized,
+        // the name is only ever rendered as inert text). A seeded slot_occupied
+        // is one-shot — the row is already orphaned server-side — so DON'T run
+        // the poll (it would re-derive nothing and just spin); the card renders
+        // straight from state.
+        const seeded = parseBoundElsewhereFromQuery(params).find(
+          (b) => b.platform.toUpperCase() === platform.toUpperCase(),
+        );
+        if (seeded) {
+          const P = platform.toUpperCase() as
+            | "INSTAGRAM"
+            | "TIKTOK"
+            | "YOUTUBE"
+            | "FACEBOOK";
+          setBoundElsewhere((prev) => ({
+            ...prev,
+            [P]: {
+              campaignName: seeded.campaignName ?? "another campaign",
+              reason: seeded.reason ?? "bound_elsewhere",
+            },
+          }));
+        } else {
+          void runConnectPolling(platform);
+        }
+      }
     }
 
     // Strip the query param without a navigation so a manual refresh doesn't
@@ -590,6 +621,33 @@ export default function CampaignDetailPage() {
     "INSTAGRAM" | "TIKTOK" | "YOUTUBE" | "FACEBOOK" | null
   >(null);
   const [matchingActive, setMatchingActive] = useState(false);
+  // Platform → the outcome of the last connect attempt that couldn't attach
+  // (either actively bound to ANOTHER campaign, or reactivated orphaned
+  // because this campaign's platform slot is already occupied), set when a
+  // connect attempt's sync-from-pfm poll reports it (R1: this card used to
+  // stay silent — see components/accounts/BoundElsewhereCard.tsx, which both
+  // this page and the wizard's StepAccounts render for the same outcome).
+  //
+  // C1 (round 2): each platform block below renders this card gated ONLY on
+  // `connectingPlatform !== P` — deliberately NOT on
+  // `<platform>Accounts.length === 0`. The header "Connect" button stays
+  // live even when a platform already has an account (connecting a SECOND
+  // account for later reassignment via the Accounts page is a supported
+  // workflow, same as the wizard's "Connect another <platform>" button), so
+  // a bound_elsewhere/slot_occupied outcome from THAT attempt must render
+  // regardless of whether an existing account is already linked — otherwise
+  // this state is set and nothing ever shows it, the exact silent no-op this
+  // card exists to prevent. We chose "surface independent of the gate" over
+  // "suppress the header Connect button when occupied" because suppressing
+  // it would block the legitimate multi-account-then-reassign flow.
+  const [boundElsewhere, setBoundElsewhere] = useState<
+    Partial<
+      Record<
+        "INSTAGRAM" | "TIKTOK" | "YOUTUBE" | "FACEBOOK",
+        { readonly campaignName: string; readonly reason: "bound_elsewhere" | "slot_occupied" }
+      >
+    >
+  >({});
 
   // Begin a Connect button's OAuth popup, recording the platform so the
   // focus-fallback knows what was being connected. Spinner is set
@@ -605,9 +663,20 @@ export default function CampaignDetailPage() {
   ) => {
     oauthPendingRef.current = true;
     pendingPlatformRef.current = platform;
-    setConnectingPlatform(
-      platform.toUpperCase() as "INSTAGRAM" | "TIKTOK" | "YOUTUBE" | "FACEBOOK",
-    );
+    const P0 = platform.toUpperCase() as
+      | "INSTAGRAM"
+      | "TIKTOK"
+      | "YOUTUBE"
+      | "FACEBOOK";
+    setConnectingPlatform(P0);
+    // A fresh attempt supersedes any prior "already connected elsewhere"
+    // state for this platform.
+    setBoundElsewhere((prev) => {
+      if (!(P0 in prev)) return prev;
+      const next = { ...prev };
+      delete next[P0];
+      return next;
+    });
 
     const launch = startOAuthFlow(`/api/oauth/${platform}?campaignId=${id}`);
 
@@ -712,6 +781,13 @@ export default function CampaignDetailPage() {
       const maxAttempts = P === "FACEBOOK" ? 10 : 6;
       const earlyBreakAt = P === "FACEBOOK" ? maxAttempts - 1 : 4;
       let found = false;
+      // R1: set when sync-from-pfm reports the account actively bound to
+      // ANOTHER campaign (BoundElsewhereOutcome) — takes precedence over the
+      // wrong-platform error below and stops the loop immediately. Previously
+      // this response field was read only by the wizard's StepAccounts; the
+      // campaign-detail connect card ignored it entirely and stayed on "No
+      // <platform> accounts linked" forever with zero explanation.
+      let boundElsewhereHit = false;
       // PFM's answer to "did the platform you clicked actually come back?".
       // false ⇒ a wrong-platform connect (e.g. clicked TikTok but a Google/
       // YouTube account was signed into the browser, so PFM linked YouTube) —
@@ -728,6 +804,20 @@ export default function CampaignDetailPage() {
           const body = await syncRes.json().catch(() => null);
           if (body && typeof body.requestedPlatformPresent === "boolean") {
             requestedPlatformPresent = body.requestedPlatformPresent;
+          }
+          const be = parseBoundElsewhere(body).find(
+            (b) => b.platform.toUpperCase() === P,
+          );
+          if (be) {
+            boundElsewhereHit = true;
+            setBoundElsewhere((prev) => ({
+              ...prev,
+              [P]: {
+                campaignName: be.campaignName ?? "another campaign",
+                reason: be.reason ?? "bound_elsewhere",
+              },
+            }));
+            break;
           }
         }
         const data = await fetchCampaign();
@@ -749,6 +839,12 @@ export default function CampaignDetailPage() {
       setConnectingPlatform(null);
       if (found) {
         toast.success(`${resolvePlatformLabel(P)} connected!`);
+      } else if (boundElsewhereHit) {
+        // The connect card now renders an explicit "already connected to
+        // <campaign>" state (BoundElsewhereCard) — no toast needed, and
+        // definitely no wrong-account error below (the platform DID come
+        // back from PFM, it's just already claimed elsewhere).
+        return;
       } else {
         // Only show the wrong-account error when PFM positively reported no
         // account on the clicked platform. If the platform IS present but the
@@ -866,7 +962,10 @@ export default function CampaignDetailPage() {
 
   // Listen for OAuth popup completion and refresh campaign data
   useEffect(() => {
-    const onOAuthComplete = (platformRaw: string | null | undefined) => {
+    const onOAuthComplete = (
+      signal: { platform?: unknown; boundElsewhere?: unknown } | null | undefined,
+    ) => {
+      const platformRaw = signal?.platform;
       // Resolve to a REAL platform before doing anything else. The PFM hosted
       // callback historically sent the provider name ("post-for-me"), which
       // normalises to null — runConnectPolling() then hit its platform guard
@@ -874,7 +973,9 @@ export default function CampaignDetailPage() {
       // root cause of the stuck-connect bug). Fall back to the platform the
       // user actually clicked Connect for (pendingPlatformRef) so a bad/legacy
       // signal payload can never strand the spinner again.
-      const platform = normalisePlatform(platformRaw) ?? pendingPlatformRef.current;
+      const platform =
+        normalisePlatform(platformRaw as string | null | undefined) ??
+        pendingPlatformRef.current;
       if (!platform) {
         console.warn(
           "[oauth] unknown platform value from OAuth callback:",
@@ -887,6 +988,33 @@ export default function CampaignDetailPage() {
         return;
       }
       oauthPendingRef.current = false;
+      const P = platform.toUpperCase() as
+        | "INSTAGRAM"
+        | "TIKTOK"
+        | "YOUTUBE"
+        | "FACEBOOK";
+      // The authoritative server-side reconcile ran INSIDE the OAuth callback
+      // and threaded any "couldn't attach" outcome onto this signal. Seed it
+      // (through the trusted normalizer — never raw) instead of polling: the
+      // slot_occupied outcome is one-shot (the row was orphaned server-side),
+      // so a poll would re-derive nothing and just spin. Resolve the spinner
+      // and clear the connect watchdogs so the seeded state can't be undone by
+      // the 90s cap or the popup-closed poller (SPINNER_CAP_MS / watchPopup).
+      const seeded = signal
+        ? parseBoundElsewhere(signal).find((b) => b.platform.toUpperCase() === P)
+        : undefined;
+      if (seeded) {
+        setBoundElsewhere((prev) => ({
+          ...prev,
+          [P]: {
+            campaignName: seeded.campaignName ?? "another campaign",
+            reason: seeded.reason ?? "bound_elsewhere",
+          },
+        }));
+        setConnectingPlatform(null);
+        clearConnectTimers();
+        return;
+      }
       // Don't claim success here — the OAuth popup only tells us the user
       // FINISHED the flow, not WHICH account/platform came back. runConnect-
       // Polling reconciles, then shows "connected!" only if the platform you
@@ -899,7 +1027,7 @@ export default function CampaignDetailPage() {
     const messageHandler = (e: MessageEvent) => {
       if (e.origin !== window.location.origin) return;
       if (e.data?.type === "oauth_complete" && e.data?.success) {
-        onOAuthComplete(e.data.platform);
+        onOAuthComplete(e.data);
       }
     };
 
@@ -910,7 +1038,7 @@ export default function CampaignDetailPage() {
       try {
         const data = JSON.parse(e.newValue);
         if (data.type === "oauth_complete" && data.success) {
-          onOAuthComplete(data.platform);
+          onOAuthComplete(data);
         }
       } catch {}
       localStorage.removeItem("oauth_signal");
@@ -2538,7 +2666,14 @@ export default function CampaignDetailPage() {
             </button>
           </div>
           {connectingPlatform === "INSTAGRAM" && <ConnectingRow />}
-          {instagramAccounts.length === 0 && connectingPlatform !== "INSTAGRAM" ? (
+          {connectingPlatform !== "INSTAGRAM" && boundElsewhere.INSTAGRAM && (
+            <BoundElsewhereCard
+              platformLabel="Instagram"
+              campaignName={boundElsewhere.INSTAGRAM.campaignName}
+              reason={boundElsewhere.INSTAGRAM.reason}
+            />
+          )}
+          {instagramAccounts.length === 0 && connectingPlatform !== "INSTAGRAM" && !boundElsewhere.INSTAGRAM ? (
             <div className="py-5 text-center border border-dashed border-themed rounded-xl">
               <p className="text-sm text-themed-dim">No Instagram accounts linked</p>
               <button onClick={() => startConnect("instagram")} className="mt-2 text-xs text-blue-400 hover:text-blue-300 transition-colors">Connect Instagram →</button>
@@ -2601,7 +2736,14 @@ export default function CampaignDetailPage() {
             </button>
           </div>
           {connectingPlatform === "TIKTOK" && <ConnectingRow />}
-          {tiktokAccounts.length === 0 && connectingPlatform !== "TIKTOK" ? (
+          {connectingPlatform !== "TIKTOK" && boundElsewhere.TIKTOK && (
+            <BoundElsewhereCard
+              platformLabel="TikTok"
+              campaignName={boundElsewhere.TIKTOK.campaignName}
+              reason={boundElsewhere.TIKTOK.reason}
+            />
+          )}
+          {tiktokAccounts.length === 0 && connectingPlatform !== "TIKTOK" && !boundElsewhere.TIKTOK ? (
             <div className="py-5 text-center border border-dashed border-themed rounded-xl">
               <p className="text-sm text-themed-dim">No TikTok accounts linked</p>
               <button onClick={() => startConnect("tiktok")} className="mt-2 text-xs text-themed-dim hover:text-themed-muted transition-colors">Connect TikTok →</button>
@@ -2667,7 +2809,14 @@ export default function CampaignDetailPage() {
             </button>
           </div>
           {connectingPlatform === "YOUTUBE" && <ConnectingRow />}
-          {youtubeAccounts.length === 0 && connectingPlatform !== "YOUTUBE" ? (
+          {connectingPlatform !== "YOUTUBE" && boundElsewhere.YOUTUBE && (
+            <BoundElsewhereCard
+              platformLabel="YouTube"
+              campaignName={boundElsewhere.YOUTUBE.campaignName}
+              reason={boundElsewhere.YOUTUBE.reason}
+            />
+          )}
+          {youtubeAccounts.length === 0 && connectingPlatform !== "YOUTUBE" && !boundElsewhere.YOUTUBE ? (
             <div className="py-5 text-center border border-dashed border-themed rounded-xl">
               <p className="text-sm text-themed-dim">No YouTube accounts linked</p>
               <button onClick={() => startConnect("youtube")} className="mt-2 text-xs text-[var(--chart-youtube)] hover:opacity-80 transition-opacity">Connect YouTube →</button>
@@ -2727,7 +2876,14 @@ export default function CampaignDetailPage() {
             </button>
           </div>
           {connectingPlatform === "FACEBOOK" && <ConnectingRow />}
-          {facebookAccounts.length === 0 && connectingPlatform !== "FACEBOOK" ? (
+          {connectingPlatform !== "FACEBOOK" && boundElsewhere.FACEBOOK && (
+            <BoundElsewhereCard
+              platformLabel="Facebook"
+              campaignName={boundElsewhere.FACEBOOK.campaignName}
+              reason={boundElsewhere.FACEBOOK.reason}
+            />
+          )}
+          {facebookAccounts.length === 0 && connectingPlatform !== "FACEBOOK" && !boundElsewhere.FACEBOOK ? (
             <div className="py-5 text-center border border-dashed border-themed rounded-xl">
               <p className="text-sm text-themed-dim">No Facebook pages linked</p>
               <p className="mt-1 mx-auto max-w-xs text-xs text-themed-dim">
@@ -2870,6 +3026,7 @@ export default function CampaignDetailPage() {
               <ManualMatchPanel
                 open
                 variant="inline"
+                payoutAttributionLens="creator"
                 endpoints={creatorMatchPanelEndpoints(id)}
                 creatorIrrelevantUrl={(postId) =>
                   `/api/posts/${encodeURIComponent(postId)}/irrelevant`

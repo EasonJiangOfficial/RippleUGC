@@ -42,6 +42,13 @@ interface PaymentControlModalProps {
   onSave: (next: PaymentControlState) => Promise<void>;
   onClose: () => void;
   /**
+   * True when the brand set this post's payout amount. The creator may NOT
+   * clear/overwrite it OR exclude the post (the /api/finances/post-payment
+   * route 403s both), so the modal renders every control disabled with an
+   * explanatory note. Single-row only; ignored in bulk mode.
+   */
+  brandLocked?: boolean;
+  /**
    * When provided, the modal renders in BULK mode: it sets a single custom
    * price across every id in `bulkSelection` instead of editing one row.
    * The ignore toggle and reset button are hidden — bulk mode is exclusively
@@ -67,6 +74,7 @@ export function PaymentControlModal({
   current,
   onSave,
   onClose,
+  brandLocked = false,
   bulkSelection,
   onBulkSave,
 }: PaymentControlModalProps) {
@@ -78,6 +86,9 @@ export function PaymentControlModal({
     bulkSelection.length > 0 &&
     typeof onBulkSave === "function";
   const bulkCount = isBulkMode ? bulkSelection!.length : 0;
+  // Brand-locked rows are read-only (single-row only). Every control is
+  // disabled and a note explains why; the server enforces the same 403.
+  const locked = !isBulkMode && brandLocked;
   const [ignore, setIgnore] = useState(current.ignorePayment);
   const [amountText, setAmountText] = useState(
     current.paymentOverride !== null
@@ -265,7 +276,7 @@ export function PaymentControlModal({
                   handleSave();
                 }
               }}
-              disabled={isSaving || (!isBulkMode && ignore)}
+              disabled={isSaving || locked || (!isBulkMode && ignore)}
               placeholder={
                 isBulkMode
                   ? "Enter amount in USD"
@@ -279,6 +290,17 @@ export function PaymentControlModal({
               ? "Each selected post will be stamped with this exact amount."
               : "Leave blank to use the campaign-computed amount."}
           </p>
+
+          {/* Brand-lock note — the creator can't change or exclude a payout
+              the brand set; every control above/below is disabled to match. */}
+          {locked && (
+            <p
+              className="text-[11px] text-amber-500 mb-4 -mt-2"
+              role="note"
+            >
+              Your brand set this payout amount — ask them to change it.
+            </p>
+          )}
 
           {/* Ignore payment toggle — single-row only. Bulk mode is purely
               for stamping a custom price; the ignore action has its own
@@ -312,7 +334,7 @@ export function PaymentControlModal({
               ariaLabel="Ignore payment"
               tone="amber"
               size="sm"
-              disabled={isSaving}
+              disabled={isSaving || locked}
             />
           </div>
           )}
@@ -330,7 +352,7 @@ export function PaymentControlModal({
               variant="primary"
               onClick={handleSave}
               isLoading={isSaving}
-              disabled={isSaving || !isDirty}
+              disabled={isSaving || locked || !isDirty}
               className="flex-1"
             >
               <Check className="w-3.5 h-3.5 mr-1" />
@@ -341,7 +363,7 @@ export function PaymentControlModal({
                 size="sm"
                 variant="ghost"
                 onClick={handleReset}
-                disabled={isSaving || !hasAnyCustom}
+                disabled={isSaving || locked || !hasAnyCustom}
                 title={
                   hasAnyCustom
                     ? "Clear override and un-ignore: revert to campaign default"

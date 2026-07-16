@@ -160,6 +160,9 @@ export async function GET(req: NextRequest, { params }: Params) {
           cpmMinViewsSnapshot: true,
           tierEvaluationModeSnapshot: true,
           manualEarningsOverride: true,
+          overrideSource: true,
+          overrideOriginalCents: true,
+          overrideReason: true,
           unifiedVideoLink: { select: { unifiedVideoId: true } },
           connectedAccount: {
             select: { campaign: { select: campaignRateSelect } },

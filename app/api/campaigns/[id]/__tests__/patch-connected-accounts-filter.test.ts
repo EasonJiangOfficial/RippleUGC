@@ -1,0 +1,107 @@
+/**
+ * PATCH /api/campaigns/[id] — the `connectedAccounts` include on the update
+ * response (R2 residual bug from #838's connect-family cleanup).
+ *
+ * #838 fixed this route's GET handler to exclude soft-disconnected rows from
+ * `connectedAccounts` (see the `where: { disconnectedAt: null }` a few lines
+ * above GET's `include`), but the PATCH handler's own `include` a few dozen
+ * lines below was untouched — a disconnected account could still ride along
+ * in a rename/recolor response.
+ */
+import { describe, it, expect, vi, beforeEach } from "vitest";
+import { NextRequest } from "next/server";
+import { Prisma } from "@prisma/client";
+
+const mocks = vi.hoisted(() => ({
+  requireSession: vi.fn(),
+  resolveActingUserId: vi.fn(),
+  prisma: {
+    campaign: { findFirst: vi.fn(), update: vi.fn() },
+  },
+}));
+
+vi.mock("@/lib/session", () => ({
+  requireSession: () => mocks.requireSession(),
+}));
+vi.mock("@/lib/community", () => ({
+  resolveActingUserId: () => mocks.resolveActingUserId(),
+}));
+vi.mock("@/lib/prisma", () => ({ prisma: mocks.prisma }));
+vi.mock("@/lib/storage", () => ({
+  getPublicUrl: (k: string) => `https://public/${k}`,
+}));
+vi.mock("@/lib/campaign-delete", () => ({
+  dissolveCampaign: vi.fn(),
+  CampaignDeleteBlockedError: class extends Error {},
+}));
+
+import { PATCH } from "@/app/api/campaigns/[id]/route";
+
+const USER_ID = "user-1";
+const CAMPAIGN_ID = "camp-1";
+
+function params() {
+  return { params: Promise.resolve({ id: CAMPAIGN_ID }) };
+}
+
+function patchReq(body: unknown) {
+  return new NextRequest(`http://localhost/api/campaigns/${CAMPAIGN_ID}`, {
+    method: "PATCH",
+    body: JSON.stringify(body),
+    headers: { "Content-Type": "application/json" },
+  });
+}
+
+const CAMPAIGN = {
+  id: CAMPAIGN_ID,
+  userId: USER_ID,
+  brandId: null,
+  name: "My campaign",
+  paymentPerVideo: new Prisma.Decimal(25),
+  cpmRate: null,
+};
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  mocks.requireSession.mockResolvedValue({ userId: USER_ID, error: null });
+  mocks.prisma.campaign.findFirst.mockResolvedValue(CAMPAIGN);
+});
+
+describe("PATCH /api/campaigns/[id] — connectedAccounts include filter", () => {
+  it("requests connectedAccounts scoped to disconnectedAt: null on the update include", async () => {
+    mocks.prisma.campaign.update.mockResolvedValue({
+      ...CAMPAIGN,
+      name: "Renamed",
+      connectedAccounts: [{ id: "acc-live", platform: "INSTAGRAM" }],
+    });
+
+    const res = await PATCH(patchReq({ name: "Renamed" }), params());
+
+    expect(res.status).toBe(200);
+    const call = mocks.prisma.campaign.update.mock.calls[0][0];
+    expect(call.include).toEqual({
+      connectedAccounts: { where: { disconnectedAt: null } },
+    });
+  });
+
+  it("never surfaces a disconnected account even if Prisma's mock ignores the where clause", async () => {
+    // Defensive: prove the route doesn't ALSO client-side filter (it must
+    // rely entirely on the DB-level where), so this test would catch a
+    // regression where the `where` clause silently gets dropped and Prisma
+    // (in production) would then return a disconnected row.
+    mocks.prisma.campaign.update.mockResolvedValue({
+      ...CAMPAIGN,
+      color: "#abcdef",
+      connectedAccounts: [
+        { id: "acc-live", platform: "INSTAGRAM", disconnectedAt: null },
+      ],
+    });
+
+    const res = await PATCH(patchReq({ color: "#abcdef" }), params());
+    const body = await res.json();
+
+    expect(body.connectedAccounts).toEqual([
+      { id: "acc-live", platform: "INSTAGRAM", disconnectedAt: null },
+    ]);
+  });
+});

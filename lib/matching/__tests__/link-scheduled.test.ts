@@ -36,11 +36,31 @@ interface PlatformPostSeed {
    * group within ONE campaign.
    */
   campaignId?: string | null;
+  /** Brand-lock money-safety flags (F3). Default: clean/unlocked. */
+  manualEarningsOverride?: number | null;
+  overrideSource?: string | null;
+  markedIrrelevantAt?: Date | null;
+  excludeFromEarnings?: boolean;
 }
 
 /** Resolve a seed's campaign: explicit null stays null; undefined → default. */
 function campaignOf(p: PlatformPostSeed): string | null {
   return p.campaignId === undefined ? "campaign-default" : p.campaignId;
+}
+
+/** Brand-lock flags of a seed (F3). Defaults clean/unlocked. */
+function brandFlagsOf(p: PlatformPostSeed): {
+  manualEarningsOverride: number | null;
+  overrideSource: string | null;
+  markedIrrelevantAt: Date | null;
+  excludeFromEarnings: boolean;
+} {
+  return {
+    manualEarningsOverride: p.manualEarningsOverride ?? null,
+    overrideSource: p.overrideSource ?? null,
+    markedIrrelevantAt: p.markedIrrelevantAt ?? null,
+    excludeFromEarnings: p.excludeFromEarnings ?? false,
+  };
 }
 
 // The linker now resolves PlatformPosts by PlatformPost.scheduledPostTargetId
@@ -80,6 +100,16 @@ vi.mock("@/lib/prisma", () => {
     },
     platformPost: {
       findMany: async ({ where }: any) => {
+        // Query B (F3): existing group's member brand-lock flags —
+        // where.unifiedVideoLink.unifiedVideoId. Return each current member's
+        // flags so the add-to-existing-group guard can veto unsafe adds.
+        if (where.unifiedVideoLink?.unifiedVideoId) {
+          const gid = where.unifiedVideoLink.unifiedVideoId;
+          return store.platformPosts
+            .filter((p) => p.linkedGroupId === gid)
+            .map((p) => brandFlagsOf(p));
+        }
+        // Query A: scheduled-target resolution —
         // where.scheduledPostTargetId.in = [synthTid, ...]
         const wantIds = new Set<string>(where.scheduledPostTargetId.in);
         return store.platformPosts
@@ -95,6 +125,8 @@ vi.mock("@/lib/prisma", () => {
             unifiedVideoLink: p.linkedGroupId
               ? { unifiedVideoId: p.linkedGroupId }
               : null,
+            // Money-safety (F3): carry brand-lock flags on each resolved post.
+            ...brandFlagsOf(p),
           }));
       },
     },
@@ -675,5 +707,144 @@ describe("linkFromScheduledPosts — same-campaign constraint", () => {
 
     const result = await linkFromScheduledPosts(store.userId);
     expect(result.groupsCreated).toBe(0);
+  });
+});
+
+describe("linkFromScheduledPosts — brand-lock money-safety (F3)", () => {
+  // Even legs of the SAME Ripple publish must not launder a creator-dirtied
+  // sibling (irrelevant / excluded / self-overridden) into a brand-locked
+  // group — the group's `.some()` pay would erase the brand's amount. The
+  // linker fails CLOSED (skip the join, log), never 403s — it's a system path.
+  const IRR = new Date("2026-06-01T00:00:00Z");
+  const BRAND = { manualEarningsOverride: 42.5, overrideSource: "BRAND" as const };
+
+  it("does NOT create a group pairing a brand-locked leg with a marked-irrelevant one", async () => {
+    store.scheduled = [
+      {
+        id: "sp1",
+        videoId: "v1",
+        targets: [
+          { connectedAccountId: "acc-ig", platformPostId: "ig-media" },
+          { connectedAccountId: "acc-tt", platformPostId: "tt-media" },
+        ],
+      },
+    ];
+    store.platformPosts = [
+      { id: "pp-ig", connectedAccountId: "acc-ig", platformPostId: "ig-media", platform: "INSTAGRAM", linkedGroupId: null, ...BRAND },
+      { id: "pp-tt", connectedAccountId: "acc-tt", platformPostId: "tt-media", platform: "TIKTOK", linkedGroupId: null, markedIrrelevantAt: IRR },
+    ];
+
+    const result = await linkFromScheduledPosts(store.userId);
+    expect(result.groupsCreated).toBe(0);
+    expect(result.linksCreated).toBe(0);
+    expect(store.createdGroups).toHaveLength(0);
+  });
+
+  it("does NOT create a group pairing a brand-locked leg with an EXCLUDED one", async () => {
+    store.scheduled = [
+      {
+        id: "sp1",
+        videoId: "v1",
+        targets: [
+          { connectedAccountId: "acc-ig", platformPostId: "ig-media" },
+          { connectedAccountId: "acc-tt", platformPostId: "tt-media" },
+        ],
+      },
+    ];
+    store.platformPosts = [
+      { id: "pp-ig", connectedAccountId: "acc-ig", platformPostId: "ig-media", platform: "INSTAGRAM", linkedGroupId: null, ...BRAND },
+      { id: "pp-tt", connectedAccountId: "acc-tt", platformPostId: "tt-media", platform: "TIKTOK", linkedGroupId: null, excludeFromEarnings: true },
+    ];
+
+    const result = await linkFromScheduledPosts(store.userId);
+    expect(result.groupsCreated).toBe(0);
+  });
+
+  it("does NOT create a group pairing a brand-locked leg with a SELF-override one", async () => {
+    store.scheduled = [
+      {
+        id: "sp1",
+        videoId: "v1",
+        targets: [
+          { connectedAccountId: "acc-ig", platformPostId: "ig-media" },
+          { connectedAccountId: "acc-tt", platformPostId: "tt-media" },
+        ],
+      },
+    ];
+    store.platformPosts = [
+      { id: "pp-ig", connectedAccountId: "acc-ig", platformPostId: "ig-media", platform: "INSTAGRAM", linkedGroupId: null, ...BRAND },
+      { id: "pp-tt", connectedAccountId: "acc-tt", platformPostId: "tt-media", platform: "TIKTOK", linkedGroupId: null, manualEarningsOverride: 5, overrideSource: "SELF" },
+    ];
+
+    const result = await linkFromScheduledPosts(store.userId);
+    expect(result.groupsCreated).toBe(0);
+  });
+
+  it("STILL groups a brand-locked leg with a CLEAN one (no over-blocking)", async () => {
+    store.scheduled = [
+      {
+        id: "sp1",
+        videoId: "v1",
+        targets: [
+          { connectedAccountId: "acc-ig", platformPostId: "ig-media" },
+          { connectedAccountId: "acc-tt", platformPostId: "tt-media" },
+        ],
+      },
+    ];
+    store.platformPosts = [
+      { id: "pp-ig", connectedAccountId: "acc-ig", platformPostId: "ig-media", platform: "INSTAGRAM", linkedGroupId: null, ...BRAND },
+      { id: "pp-tt", connectedAccountId: "acc-tt", platformPostId: "tt-media", platform: "TIKTOK", linkedGroupId: null },
+    ];
+
+    const result = await linkFromScheduledPosts(store.userId);
+    expect(result.groupsCreated).toBe(1);
+    expect(result.linksCreated).toBe(2);
+    expect(store.createdGroups[0].postIds.sort()).toEqual(["pp-ig", "pp-tt"]);
+  });
+
+  it("does NOT add a marked-irrelevant free leg into a brand-locked existing group", async () => {
+    store.scheduled = [
+      {
+        id: "sp1",
+        videoId: "v1",
+        targets: [
+          { connectedAccountId: "acc-ig", platformPostId: "ig-media" },
+          { connectedAccountId: "acc-yt", platformPostId: "yt-media" },
+        ],
+      },
+    ];
+    // pp-ig (brand-locked) already anchors group g-existing; pp-yt is a free
+    // irrelevant leg the linker must refuse to add.
+    store.platformPosts = [
+      { id: "pp-ig", connectedAccountId: "acc-ig", platformPostId: "ig-media", platform: "INSTAGRAM", linkedGroupId: "g-existing", ...BRAND },
+      { id: "pp-yt", connectedAccountId: "acc-yt", platformPostId: "yt-media", platform: "YOUTUBE", linkedGroupId: null, markedIrrelevantAt: IRR },
+    ];
+
+    const result = await linkFromScheduledPosts(store.userId);
+    expect(result.linksCreated).toBe(0);
+    expect(store.addedLinks).toHaveLength(0);
+  });
+
+  it("STILL adds a CLEAN free leg into a brand-locked existing group", async () => {
+    store.scheduled = [
+      {
+        id: "sp1",
+        videoId: "v1",
+        targets: [
+          { connectedAccountId: "acc-ig", platformPostId: "ig-media" },
+          { connectedAccountId: "acc-yt", platformPostId: "yt-media" },
+        ],
+      },
+    ];
+    store.platformPosts = [
+      { id: "pp-ig", connectedAccountId: "acc-ig", platformPostId: "ig-media", platform: "INSTAGRAM", linkedGroupId: "g-existing", ...BRAND },
+      { id: "pp-yt", connectedAccountId: "acc-yt", platformPostId: "yt-media", platform: "YOUTUBE", linkedGroupId: null },
+    ];
+
+    const result = await linkFromScheduledPosts(store.userId);
+    expect(result.linksCreated).toBe(1);
+    expect(store.addedLinks).toEqual([
+      { unifiedVideoId: "g-existing", platformPostId: "pp-yt" },
+    ]);
   });
 });

@@ -176,6 +176,28 @@ model User {
   /// from the brand's OWN Wise balance. Read FRESH from DB at close-time by the
   /// routing resolver (lib/pay-cycle-service.ts). Meaningless for non-brand rows.
   brandPayoutMethod BrandPayoutMethod @default(STRIPE_CONNECT)
+  /// Org-level (role=BRAND, orgType BRAND|COMMUNITY) MASTER feature toggle:
+  /// when false, Roadmap is gone from the org's nav AND not in effect —
+  /// leader roadmap routes/pages 403/404, creators lose access to the
+  /// member-facing roadmap view (WITHOUT touching `Roadmap.published`), and
+  /// worker/roadmap-reminder-emails.ts skips the org. The RoadmapStepProgress
+  /// write on lesson-watch/step-check is preserved (reversible; only the
+  /// notification/email side effects are gated) so re-enabling instantly
+  /// restores everything with no data loss. Defaults ON. NOT the same field
+  /// as BrandTeamMember.roadmapAlertsEnabled (a per-member notify opt-in).
+  roadmapEnabled Boolean @default(true)
+  /// Org-level (role=BRAND, orgType BRAND|COMMUNITY) MASTER feature toggle:
+  /// when false, Alerts is gone from the org's nav AND not in effect — the
+  /// display APIs (/api/{brand,community}/alerts) return a disabled marker,
+  /// the dashboard AlertNotificationStrip hides (supersedes
+  /// showDashboardAlerts), the unread-badge poll stops, and all four
+  /// worker trend-alert crons (creator/editor/va/campaign-pace) skip the org
+  /// at their org-selection query — which also stops sendOrgDigest emails and
+  /// the Discord auto-ping (both run per-selected-org inside
+  /// evaluateAllCreatorTrends). Existing alert rows are never deleted/mutated
+  /// — re-enabling restores the feed; rows age out naturally (R10, 14 days).
+  /// Defaults ON.
+  alertsEnabled Boolean @default(true)
 
   /// Delivery status from Resend / SES bounce + complaint webhooks.
   /// "ok"         — no delivery problems recorded
@@ -1302,6 +1324,27 @@ model PlatformPost {
   // Manual creator override — when non-null, this is the truth for finances.
   // Bypasses all base pay / bonus calc. Money column — Decimal(12,2) (audit P1-8).
   manualEarningsOverride Decimal? @db.Decimal(12, 2)
+
+  // Attribution for the CURRENT manualEarningsOverride — mirrors the
+  // markedIrrelevantBy pattern above (nullable String, no DB enum so a future
+  // source needs no migration). Set/cleared IN LOCKSTEP with
+  // manualEarningsOverride by the two override writers:
+  //   "SELF"  = the creator set it (PATCH /api/finances/post-payment);
+  //   "BRAND" = the brand set it   (PATCH /api/brand/posts/[id]/override);
+  //   null    = no override, OR a legacy pre-attribution override (unknown
+  //             actor). Only "BRAND" surfaces the creator-facing
+  //             "Adjusted by your brand" message; everything else falls back to
+  //             the bare "Custom" badge (money-safe default).
+  overrideSource String?
+  // The STANDARD computed own-pay (gated base pay + CPM, NO bonus, NO override)
+  // for this video at BRAND-override time, in WHOLE CENTS — so the creator sees
+  // "$orig → $new". Captured via the SAME canonical rate helpers the earnings
+  // breakdown uses (lib/video-earnings computeStandardVideoOwnPayCents). Only
+  // stamped on BRAND overrides; null for self / legacy / cleared overrides.
+  overrideOriginalCents Int?
+  // Optional brand-supplied note explaining the adjustment. null when absent or
+  // for self / legacy / cleared overrides.
+  overrideReason String? @db.Text
 
   // Highest view-milestone tier (5k/10k/50k/100k/500k/1M) already emailed to
   // the creator by the post-milestone congrats cron. null = never emailed.
@@ -3875,10 +3918,72 @@ model RoadmapStep {
   module       CourseModule?         @relation(fields: [moduleId], references: [id], onDelete: SetNull)
   roadmap      Roadmap               @relation(fields: [roadmapId], references: [id], onDelete: Cascade)
   progress     RoadmapStepProgress[]
+  // Typed input fields the leader attaches to a TODO/MODULE step (e.g. "enter
+  // your portfolio URL"). FORBIDDEN on LESSON steps — a lesson auto-completes
+  // via watch progress with zero input, so a required field would be
+  // unsatisfiable. Enforced app-side (builder UI + server 400 + the completion
+  // choke point), not by a DB constraint (Postgres can't CHECK a sibling table).
+  fields       RoadmapStepField[]
 
   @@index([roadmapId])
   @@index([lessonId])
   @@index([moduleId])
+}
+
+enum RoadmapStepFieldType {
+  TEXT
+  NUMBER
+  URL
+  PHONE
+  EMAIL
+}
+
+// v1 wired auto-fill targets — BrandMembership columns ONLY (community-scoped
+// personal info). NEVER User.email: it's the next-auth login identity, so an
+// EMAIL-typed field is collect-only (no EMAIL mapping value exists here).
+enum RoadmapStepFieldMapping {
+  NONE
+  PORTFOLIO_URL
+  PHONE
+}
+
+// A leader-defined input a member must (or may) fill in to complete a TODO/
+// MODULE step — e.g. "Portfolio URL" (type URL, mapping PORTFOLIO_URL) so the
+// leader can auto-fill BrandMembership.portfolioUrl from the member's own
+// submission. Cascade from the step: deleting a step deletes its fields (and,
+// via RoadmapStepFieldResponse's own cascade, every response to them).
+model RoadmapStepField {
+  id        String                    @id @default(cuid())
+  stepId    String
+  step      RoadmapStep               @relation(fields: [stepId], references: [id], onDelete: Cascade)
+  label     String
+  type      RoadmapStepFieldType
+  required  Boolean                   @default(false)
+  mapping   RoadmapStepFieldMapping   @default(NONE)
+  sortOrder Int                       @default(0)
+  createdAt DateTime                  @default(now())
+  updatedAt DateTime                  @updatedAt
+  responses RoadmapStepFieldResponse[]
+
+  @@index([stepId])
+}
+
+// One member's answer to one field. Upsert-idempotent on [fieldId, userId] —
+// a re-submission (e.g. uncheck → edit → re-check) overwrites the prior value
+// rather than accumulating rows. Copy semantics: this is the value AT
+// SUBMISSION TIME, not a live link — deleting/remapping the field later does
+// not retroactively change anything already auto-filled from it.
+model RoadmapStepFieldResponse {
+  id        String           @id @default(cuid())
+  fieldId   String
+  field     RoadmapStepField @relation(fields: [fieldId], references: [id], onDelete: Cascade)
+  userId    String // the member (creator) — mirrors RoadmapStepProgress.userId style, no User FK
+  value     String           @db.Text
+  createdAt DateTime         @default(now())
+  updatedAt DateTime         @updatedAt
+
+  @@unique([fieldId, userId])
+  @@index([userId])
 }
 
 // Per-member per-step state. Due date is DERIVED (join + offset); we persist the

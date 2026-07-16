@@ -262,6 +262,16 @@ describe("lib/community/auth — requireOrgLeader (shared Course/Roadmap guard)"
     expect(result.orgType).toBe("BRAND");
     expect(result.orgName).toBeNull();
   });
+
+  it("fails CLOSED on roadmapEnabled (not open) when the org row is missing — fix round 1 optional item", async () => {
+    seedOrgSession("org-x", "org-x");
+    mocks.prisma.user.findUnique.mockResolvedValue(null);
+
+    const result = await requireOrgLeader();
+
+    expect(result.error).toBeNull();
+    expect(result.roadmapEnabled).toBe(false);
+  });
 });
 
 /**

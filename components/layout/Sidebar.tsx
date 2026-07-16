@@ -141,6 +141,36 @@ const communityNavigation = [
   { name: "Settings", href: "/settings", icon: Settings },
 ];
 
+/** The two org-settings feature flags that gate nav items (see
+ *  prisma/schema.prisma User.roadmapEnabled/alertsEnabled). Both default
+ *  true — a fetch that hasn't resolved yet, or fails, keeps items SHOWING
+ *  (never flash-hide-then-show). */
+interface OrgFeatureFlags {
+  roadmapEnabled: boolean;
+  alertsEnabled: boolean;
+}
+const DEFAULT_ORG_FEATURE_FLAGS: OrgFeatureFlags = {
+  roadmapEnabled: true,
+  alertsEnabled: true,
+};
+
+/** Filters the Roadmap/Alerts items out of a brand/community nav array per
+ *  the org's feature flags. Every other item is unaffected. */
+function filterOrgNavByFeatureFlags(
+  items: typeof brandNavigation,
+  flags: OrgFeatureFlags,
+): typeof brandNavigation {
+  return items.filter((item) => {
+    if (item.href === "/brand/roadmap" || item.href === "/community/roadmap") {
+      return flags.roadmapEnabled;
+    }
+    if (item.href === "/brand/alerts" || item.href === "/community/alerts") {
+      return flags.alertsEnabled;
+    }
+    return true;
+  });
+}
+
 interface PlanData {
   plan: string;
   planExpiresAt?: string | null;
@@ -173,6 +203,15 @@ export const SidebarContent = ({ onNavigate, onCollapse }: SidebarContentProps) 
   const [ultraHubStatus, setUltraHubStatus] = useState<string | null>(null);
   const [avatarUrl, setAvatarUrl] = useState<string | null>(null);
   const [brandLogoUrl, setBrandLogoUrl] = useState<string | null>(null);
+  // Org-settings feature flags (Roadmap/Alerts master toggles) — gate the
+  // corresponding nav items AND the Alerts unread-badge poll below. Default
+  // SHOWING/polling until a fetch proves otherwise (never flash-hide).
+  const [brandOrgFlags, setBrandOrgFlags] = useState<OrgFeatureFlags>(
+    DEFAULT_ORG_FEATURE_FLAGS,
+  );
+  const [communityOrgFlags, setCommunityOrgFlags] = useState<OrgFeatureFlags>(
+    DEFAULT_ORG_FEATURE_FLAGS,
+  );
   const menuRef = useRef<HTMLDivElement>(null);
 
   // Admin "Log in as" (full act-as): while a live session is in effect, the
@@ -421,18 +460,93 @@ export const SidebarContent = ({ onNavigate, onCollapse }: SidebarContentProps) 
     (isCommunity ||
       coachOnlyNav === communityNavigation ||
       (isHybridCoach && hasCommunityMembership(teamMemberships)));
+  // Org feature flags (Roadmap/Alerts master toggles): fetched from the same
+  // settings endpoint the logo fetch already uses, but on its OWN trigger —
+  // showsBrandNav/showsCommunityNav (below) already capture EXACTLY when
+  // brandNavigation/communityNavigation render (coachOnlyNav, hybrid, or an
+  // org's own session), whereas the logo fetch's canShowOrgLogo is
+  // path-scoped for a different purpose. Default SHOWING (both true) until
+  // the fetch resolves — never flash-hide a nav item.
+  useEffect(() => {
+    if (!showsBrandNav) return;
+    let cancelled = false;
+    fetch("/api/brand/settings")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        if (cancelled || !d) return;
+        setBrandOrgFlags({
+          roadmapEnabled: d.roadmapEnabled ?? true,
+          alertsEnabled: d.alertsEnabled ?? true,
+        });
+      })
+      .catch(() => {
+        /* leave defaults (showing) on failure */
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [showsBrandNav]);
+
+  useEffect(() => {
+    if (!showsCommunityNav) return;
+    let cancelled = false;
+    fetch("/api/community/settings")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        if (cancelled || !d) return;
+        setCommunityOrgFlags({
+          roadmapEnabled: d.roadmapEnabled ?? true,
+          alertsEnabled: d.alertsEnabled ?? true,
+        });
+      })
+      .catch(() => {
+        /* leave defaults (showing) on failure */
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [showsCommunityNav]);
+
+  // Badge polling is ALSO gated on alertsEnabled — no point polling unread
+  // counts for a workspace whose Alerts feature is off (the display API
+  // returns a disabled marker with unreadCount 0 anyway; this just stops the
+  // 5-min interval fetch outright).
   const brandAlerts = useUnreadAlerts("brand", {
-    enabled: showsBrandNav,
+    enabled: showsBrandNav && brandOrgFlags.alertsEnabled,
     limit: 1,
   });
   const communityAlerts = useUnreadAlerts("community", {
-    enabled: showsCommunityNav,
+    enabled: showsCommunityNav && communityOrgFlags.alertsEnabled,
     limit: 1,
   });
   const alertsUnreadByHref: Record<string, number> = {
     "/brand/alerts": brandAlerts.unreadCount,
     "/community/alerts": communityAlerts.unreadCount,
   };
+
+  // Filtered nav arrays — Roadmap/Alerts items dropped per the org's feature
+  // flags. Built from the UNFILTERED module-level arrays so the
+  // `coachOnlyNav === brandNavigation` identity check above (which decides
+  // showsBrandNav/showsCommunityNav) keeps working; filtering only happens
+  // at the point of use in navSections below.
+  const filteredBrandNavigation = filterOrgNavByFeatureFlags(
+    brandNavigation,
+    brandOrgFlags,
+  );
+  const filteredCommunityNavigation = filterOrgNavByFeatureFlags(
+    communityNavigation,
+    communityOrgFlags,
+  );
+  // Non-null by construction: coachOnlyNav is only ever communityNavigation,
+  // brandNavigation, or null (see its definition above) — the empty-array
+  // fallback is never actually rendered (navSections only reads this inside
+  // the `coachOnlyNav ?` truthy branch), it just keeps the type non-null.
+  const filteredCoachOnlyNav: typeof brandNavigation =
+    coachOnlyNav === communityNavigation
+      ? filteredCommunityNavigation
+      : coachOnlyNav === brandNavigation
+        ? filteredBrandNavigation
+        : [];
 
   // The sidebar renders SECTIONS — label null = no divider (the regular
   // single-surface navs); labeled sections appear only for hybrids.
@@ -444,29 +558,29 @@ export const SidebarContent = ({ onNavigate, onCollapse }: SidebarContentProps) 
   }> = impersonating
     ? [{ label: null, items: creatorNavigation }]
     : coachOnlyNav
-      ? [{ label: null, items: coachOnlyNav }]
+      ? [{ label: null, items: filteredCoachOnlyNav }]
       : isCommunity
         ? ownIsCreatorEnabled
           ? [
               { label: "Creator", items: creatorItems },
-              { label: "Community", items: communityNavigation },
+              { label: "Community", items: filteredCommunityNavigation },
             ]
-          : [{ label: null, items: communityNavigation }]
+          : [{ label: null, items: filteredCommunityNavigation }]
         : isBrand
           ? ownIsCreatorEnabled
             ? [
                 { label: "Creator", items: creatorItems },
-                { label: "Brand", items: brandNavigation },
+                { label: "Brand", items: filteredBrandNavigation },
               ]
-            : [{ label: null, items: brandNavigation }]
+            : [{ label: null, items: filteredBrandNavigation }]
           : isHybridCoach
             ? [
                 { label: "Creator", items: creatorItems },
                 ...(hasBrandMembership(teamMemberships)
-                  ? [{ label: "Brand", items: brandNavigation }]
+                  ? [{ label: "Brand", items: filteredBrandNavigation }]
                   : []),
                 ...(hasCommunityMembership(teamMemberships)
-                  ? [{ label: "Community", items: communityNavigation }]
+                  ? [{ label: "Community", items: filteredCommunityNavigation }]
                   : []),
               ]
             : extendedItems.length > 0

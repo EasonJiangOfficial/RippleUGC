@@ -8,8 +8,58 @@
  * /api/community/roadmap/*.
  */
 import { useCallback, useEffect, useState } from "react";
+import Link from "next/link";
 import { Map as MapIcon, Plus, Trash2, Loader2, Eye, EyeOff, Pencil } from "lucide-react";
 import { formatDayRange, startOffsetOf } from "@/lib/community/roadmap-dates";
+
+type FieldType = "TEXT" | "NUMBER" | "URL" | "PHONE" | "EMAIL";
+type FieldMapping = "NONE" | "PORTFOLIO_URL" | "PHONE";
+interface StepField {
+  id: string;
+  label: string;
+  type: FieldType;
+  required: boolean;
+  mapping: FieldMapping;
+}
+/** A field being edited: `id` is null for a not-yet-saved new field. */
+interface FieldDraft {
+  id: string | null;
+  label: string;
+  type: FieldType;
+  required: boolean;
+  mapping: FieldMapping;
+}
+const FIELD_MAX = 10;
+const FIELD_TYPE_OPTIONS: { value: FieldType; label: string }[] = [
+  { value: "TEXT", label: "Text" },
+  { value: "NUMBER", label: "Number" },
+  { value: "URL", label: "URL" },
+  { value: "PHONE", label: "Phone" },
+  { value: "EMAIL", label: "Email" },
+];
+/** Mapping choices allowed for a field's type — a mapping only ever applies to
+ *  the matching type (PORTFOLIO_URL↔URL, PHONE↔PHONE); every type also gets
+ *  the always-valid "None" (collect-only, no auto-fill). */
+const MAPPING_OPTIONS_BY_TYPE: Record<FieldType, { value: FieldMapping; label: string }[]> = {
+  TEXT: [{ value: "NONE", label: "None (collect only)" }],
+  NUMBER: [{ value: "NONE", label: "None (collect only)" }],
+  URL: [
+    { value: "NONE", label: "None (collect only)" },
+    { value: "PORTFOLIO_URL", label: "Auto-fill: Portfolio link" },
+  ],
+  PHONE: [
+    { value: "NONE", label: "None (collect only)" },
+    { value: "PHONE", label: "Auto-fill: Phone number" },
+  ],
+  EMAIL: [{ value: "NONE", label: "None (collect only)" }],
+};
+const newFieldDraft = (): FieldDraft => ({
+  id: null,
+  label: "",
+  type: "TEXT",
+  required: false,
+  mapping: "NONE",
+});
 
 interface Step {
   id: string;
@@ -22,6 +72,7 @@ interface Step {
   notifyTeamOnComplete: boolean;
   lesson?: { id: string; title: string } | null;
   module?: { id: string; title: string } | null;
+  fields?: StepField[];
 }
 interface WeekTitle {
   weekNumber: number;
@@ -63,6 +114,10 @@ export default function RoadmapBuilderPage() {
   const [modules, setModules] = useState<ModuleOpt[]>([]);
   const [progress, setProgress] = useState<ProgressMember[]>([]);
   const [loading, setLoading] = useState(true);
+  // Roadmap MASTER toggle (Settings → Features) is off — the leader endpoints
+  // 403/404 with { error: "roadmap_disabled" }; render a distinct state
+  // instead of the misleading "no steps yet" empty view.
+  const [disabled, setDisabled] = useState(false);
 
   // New-step form: a week + a day-range (1–7) WITHIN that week.
   const [kind, setKind] = useState<"LESSON" | "TODO" | "MODULE">("TODO");
@@ -76,8 +131,22 @@ export default function RoadmapBuilderPage() {
 
   const reload = useCallback(async () => {
     try {
-      const [rm, courseData, prog] = await Promise.all([
-        api("/api/community/roadmap", "GET"),
+      // Fetch the roadmap FIRST, standalone (not in the Promise.all below) so
+      // a "disabled in settings" 404 can be distinguished from a genuine
+      // error and short-circuit before the courses/progress calls.
+      const rmRes = await fetch("/api/community/roadmap");
+      if (!rmRes.ok) {
+        const body = await rmRes.json().catch(() => ({}));
+        if (rmRes.status === 404 && body?.error === "roadmap_disabled") {
+          setDisabled(true);
+          return;
+        }
+        throw new Error(body?.error ?? "Request failed");
+      }
+      setDisabled(false);
+      const rm = await rmRes.json();
+
+      const [courseData, prog] = await Promise.all([
         api("/api/community/courses", "GET").catch(() => ({ courses: [] })),
         api("/api/community/roadmap/progress", "GET").catch(() => ({ progress: null })),
       ]);
@@ -145,6 +214,28 @@ export default function RoadmapBuilderPage() {
     return (
       <div className="flex min-h-[40vh] items-center justify-center">
         <Loader2 className="h-6 w-6 animate-spin text-themed-dim" />
+      </div>
+    );
+  }
+
+  if (disabled) {
+    return (
+      <div className="mx-auto max-w-4xl px-5 py-16 text-center">
+        <MapIcon className="mx-auto mb-3 h-8 w-8 text-themed-dim" />
+        <h1 className="text-lg font-semibold text-themed">
+          Roadmap is turned off
+        </h1>
+        <p className="mx-auto mt-1 max-w-md text-sm text-themed-muted">
+          Roadmap is disabled in your settings — it&apos;s hidden from the
+          nav and your members can&apos;t see it. Turn it back on to keep
+          building.
+        </p>
+        <Link
+          href="/settings"
+          className="mt-5 inline-flex items-center gap-1.5 text-sm font-medium text-blue-600 transition-colors hover:text-blue-500 dark:text-blue-400"
+        >
+          Go to Settings
+        </Link>
       </div>
     );
   }
@@ -412,6 +503,35 @@ function StepRow({ step, onChange }: { step: Step; onChange: () => void }) {
   const [dayStart, setDayStart] = useState(startOffsetOf(step) + 1);
   const [dayEnd, setDayEnd] = useState(step.dueDayOffset + 1);
   const [notifyTeam, setNotifyTeam] = useState(step.notifyTeamOnComplete);
+  const [fieldDrafts, setFieldDrafts] = useState<FieldDraft[]>(
+    (step.fields ?? []).map((f) => ({ ...f })),
+  );
+  // Fields only make sense on a manually-checkable step — LESSON steps
+  // auto-complete via watch progress with zero input, so a required field
+  // would be unsatisfiable (server 400s this too; the UI just never offers it).
+  const supportsFields = step.kind === "TODO" || step.kind === "MODULE";
+
+  function addField() {
+    setFieldDrafts((prev) => (prev.length >= FIELD_MAX ? prev : [...prev, newFieldDraft()]));
+  }
+  function removeField(i: number) {
+    setFieldDrafts((prev) => prev.filter((_, idx) => idx !== i));
+  }
+  function updateField(i: number, patch: Partial<FieldDraft>) {
+    setFieldDrafts((prev) =>
+      prev.map((f, idx) => {
+        if (idx !== i) return f;
+        const next = { ...f, ...patch };
+        // A type change can invalidate the current mapping (e.g. URL→TEXT
+        // while mapping=PORTFOLIO_URL) — reset to None so the payload never
+        // sends an incompatible pair.
+        if (patch.type && !MAPPING_OPTIONS_BY_TYPE[next.type].some((o) => o.value === next.mapping)) {
+          next.mapping = "NONE";
+        }
+        return next;
+      }),
+    );
+  }
 
   async function save() {
     const w = Math.max(1, week);
@@ -423,6 +543,19 @@ function StepRow({ step, onChange }: { step: Step; onChange: () => void }) {
       dueDayOffset: end - 1,
       startDayOffset: start < end ? start - 1 : null, // null collapses to a single day
       notifyTeamOnComplete: notifyTeam,
+      ...(supportsFields
+        ? {
+            fields: fieldDrafts
+              .filter((f) => f.label.trim())
+              .map((f) => ({
+                ...(f.id ? { id: f.id } : {}),
+                label: f.label.trim(),
+                type: f.type,
+                required: f.required,
+                mapping: f.mapping,
+              })),
+          }
+        : {}),
     });
     setEditing(false);
     onChange();
@@ -434,6 +567,7 @@ function StepRow({ step, onChange }: { step: Step; onChange: () => void }) {
     setDayStart(startOffsetOf(step) + 1);
     setDayEnd(step.dueDayOffset + 1);
     setNotifyTeam(step.notifyTeamOnComplete);
+    setFieldDrafts((step.fields ?? []).map((f) => ({ ...f })));
   }
 
   if (editing) {
@@ -492,6 +626,69 @@ function StepRow({ step, onChange }: { step: Step; onChange: () => void }) {
           />
           Email the whole team when a member completes this step
         </label>
+        {supportsFields && (
+          <div className="space-y-2 rounded-md border border-themed p-2">
+            <p className="text-xs font-medium text-themed-muted">
+              Input fields ({fieldDrafts.length}/{FIELD_MAX})
+            </p>
+            {fieldDrafts.map((f, i) => (
+              <div key={f.id ?? `new-${i}`} className="flex flex-wrap items-center gap-1.5">
+                <input
+                  value={f.label}
+                  onChange={(e) => updateField(i, { label: e.target.value })}
+                  placeholder="Label (e.g. Portfolio URL)"
+                  maxLength={200}
+                  aria-label="Field label"
+                  className="min-w-[9rem] flex-1 rounded-md border border-themed bg-transparent px-2 py-1 text-xs text-themed placeholder:text-themed-dim focus:outline-none"
+                />
+                <select
+                  value={f.type}
+                  onChange={(e) => updateField(i, { type: e.target.value as FieldType })}
+                  aria-label="Field type"
+                  className="rounded-md border border-themed bg-transparent px-1.5 py-1 text-xs text-themed focus:outline-none"
+                >
+                  {FIELD_TYPE_OPTIONS.map((o) => (
+                    <option key={o.value} value={o.value}>{o.label}</option>
+                  ))}
+                </select>
+                <select
+                  value={f.mapping}
+                  onChange={(e) => updateField(i, { mapping: e.target.value as FieldMapping })}
+                  aria-label="Auto-fill mapping"
+                  className="rounded-md border border-themed bg-transparent px-1.5 py-1 text-xs text-themed focus:outline-none"
+                >
+                  {MAPPING_OPTIONS_BY_TYPE[f.type].map((o) => (
+                    <option key={o.value} value={o.value}>{o.label}</option>
+                  ))}
+                </select>
+                <label className="flex items-center gap-1 text-xs text-themed-muted">
+                  <input
+                    type="checkbox"
+                    checked={f.required}
+                    onChange={(e) => updateField(i, { required: e.target.checked })}
+                    className="h-3.5 w-3.5 rounded border-themed accent-[var(--color-primary)]"
+                  />
+                  Required
+                </label>
+                <button
+                  onClick={() => removeField(i)}
+                  aria-label="Remove field"
+                  className="rounded p-1 text-red-400/60 hover:text-red-400"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            ))}
+            {fieldDrafts.length < FIELD_MAX && (
+              <button
+                onClick={addField}
+                className="inline-flex items-center gap-1 text-xs font-medium text-[var(--color-primary)] hover:opacity-80"
+              >
+                <Plus className="h-3 w-3" /> Add field
+              </button>
+            )}
+          </div>
+        )}
         <div className="flex gap-2">
           <button onClick={() => void save()} className="rounded-md bg-[var(--color-primary)] px-3 py-1 text-xs font-medium text-[var(--color-primary-foreground)] hover:opacity-90">
             Save
@@ -523,6 +720,11 @@ function StepRow({ step, onChange }: { step: Step; onChange: () => void }) {
           ·{" "}
           {formatDayRange(step.startDayOffset, step.dueDayOffset).toLowerCase()}
         </span>
+        {step.fields && step.fields.length > 0 && (
+          <span className="ml-2 text-xs text-themed-dim">
+            · {step.fields.length} field{step.fields.length === 1 ? "" : "s"}
+          </span>
+        )}
         {step.notifyTeamOnComplete && (
           <span
             className="ml-2 text-xs text-[var(--color-primary)]"

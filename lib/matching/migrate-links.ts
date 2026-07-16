@@ -53,24 +53,54 @@ export async function migrateLinksAfterReconnect(
       unifiedVideoLink: {
         select: { id: true, unifiedVideoId: true, manualOverride: true },
       },
+      // MONEY-SAFETY (override attribution round 4): the group membership isn't
+      // the only durable state on the old row. The BRAND's payout decision
+      // (manualEarningsOverride + its attribution), the creator/brand exclusion
+      // + mark-irrelevant flags all live on the PlatformPost. If we transfer the
+      // link but NOT these, a reconnect silently drops the brand's override
+      // (the new row pays STANDARD) and any disowned/excluded state — so carry
+      // them onto the new row in the SAME transaction as the link move.
+      manualEarningsOverride: true,
+      overrideSource: true,
+      overrideOriginalCents: true,
+      overrideReason: true,
+      excludeFromEarnings: true,
+      markedIrrelevantAt: true,
+      markedIrrelevantBy: true,
     },
   });
 
   if (oldLinkedPosts.length === 0) return { migrated: 0, cleaned: 0 };
 
-  // Build a map: platformPostId -> old link info
+  // Build a map: platformPostId -> old post state (link + payout/exclusion/
+  // irrelevance attribution to transfer atomically with the link).
   const oldLinkMap = new Map(
     oldLinkedPosts
       .filter((p) => p.unifiedVideoLink)
-      .map((p) => [p.platformPostId, p.unifiedVideoLink!])
+      .map((p) => [
+        p.platformPostId,
+        {
+          link: p.unifiedVideoLink!,
+          attribution: {
+            manualEarningsOverride: p.manualEarningsOverride,
+            overrideSource: p.overrideSource,
+            overrideOriginalCents: p.overrideOriginalCents,
+            overrideReason: p.overrideReason,
+            excludeFromEarnings: p.excludeFromEarnings,
+            markedIrrelevantAt: p.markedIrrelevantAt,
+            markedIrrelevantBy: p.markedIrrelevantBy,
+          },
+        },
+      ])
   );
 
   let migrated = 0;
   let cleaned = 0;
 
   for (const newPost of newPosts) {
-    const oldLink = oldLinkMap.get(newPost.platformPostId);
-    if (!oldLink) continue;
+    const oldEntry = oldLinkMap.get(newPost.platformPostId);
+    if (!oldEntry) continue;
+    const oldLink = oldEntry.link;
 
     try {
       await prisma.$transaction([
@@ -83,6 +113,13 @@ export async function migrateLinksAfterReconnect(
             platformPostId: newPost.id,
             manualOverride: oldLink.manualOverride,
           },
+        }),
+        // Carry the brand payout decision + exclusion/irrelevance flags onto
+        // the new row IN THE SAME transaction — the reconnect must not drop the
+        // brand's override or the disowned/excluded state (money-safety R4).
+        prisma.platformPost.update({
+          where: { id: newPost.id },
+          data: oldEntry.attribution,
         }),
       ]);
       migrated++;

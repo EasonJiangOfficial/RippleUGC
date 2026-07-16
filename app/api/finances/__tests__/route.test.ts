@@ -124,6 +124,12 @@ function makePlatformPost(opts: {
   manualEarningsOverride?: number | null;
   excludeFromEarnings?: boolean;
   markedIrrelevantAt?: Date | null;
+  overrideSource?: string | null;
+  // The JOIN column the finances read filters on (connectedAccount.disconnectedAt).
+  // The route never SELECTs it, but the disconnected-account exclusion tests need
+  // it on the fixture so a faithful post mock can reproduce the :539 relation
+  // filter exactly as Postgres would.
+  connectedAccountDisconnectedAt?: Date | null;
 }) {
   return {
     id: opts.id ?? "pp-1",
@@ -147,10 +153,12 @@ function makePlatformPost(opts: {
     cpmCapViewsSnapshot: opts.cpmCapViewsSnapshot ?? null,
     cpmTiersSnapshot: opts.cpmTiersSnapshot ?? null,
     manualEarningsOverride: opts.manualEarningsOverride ?? null,
+    overrideSource: opts.overrideSource ?? null,
     mediaType: opts.mediaType ?? "VIDEO",
     connectedAccount: {
       platform: "INSTAGRAM",
       username: "test_user",
+      disconnectedAt: opts.connectedAccountDisconnectedAt ?? null,
     },
     unifiedVideoLink: opts.unifiedVideoId
       ? { unifiedVideoId: opts.unifiedVideoId }
@@ -1376,6 +1384,292 @@ describe("GET /api/finances", () => {
       expect(body.projection.byCampaign[0].current).toBe(
         body.campaignEarnings[0].totalEarned,
       );
+    });
+  });
+
+  // ── Disconnected-account exclusion (display double-count) ──────────────────
+  //
+  // Soft-disconnect keeps the ConnectedAccount row (sets disconnectedAt) and its
+  // PlatformPosts; a reconnect mints a NEW account and re-syncs the same videos,
+  // so the OLD account still holds a duplicate PlatformPost for the same
+  // platformPostId. finances used to read + sum BOTH → a ~2x display total the
+  // pay cycle (which filters disconnectedAt:null) never agrees with. The route
+  // now excludes disconnected accounts in TWO places, each proven here against a
+  // FAITHFUL mock (the mock APPLIES the exact predicate the route requests, so
+  // these assert the predicate's EFFECT on earnings, not the query shape alone):
+  //   :471  campaign.connectedAccounts relation filter → drives accountIds
+  //   :539  platformPost.connectedAccount.disconnectedAt filter → defense in depth
+  // Each layer is exercised in isolation (the other layer's mock is disabled) so
+  // BOTH are shown independently load-bearing — a defense-in-depth pair can't be
+  // proven by a single test because either layer alone keeps the total correct.
+  describe("excludes soft-disconnected accounts from earnings", () => {
+    interface AcctFixture {
+      id: string;
+      disconnectedAt: Date | null;
+    }
+    const DISCONNECTED = new Date("2026-06-01T00:00:00Z");
+
+    /** A campaign whose connectedAccounts carry a disconnectedAt status. */
+    function campaignWith(
+      accounts: AcctFixture[],
+      opts: Parameters<typeof makeCampaign>[0] = {},
+    ) {
+      return {
+        ...makeCampaign({ ...opts, accountIds: accounts.map((a) => a.id) }),
+        connectedAccounts: accounts,
+      };
+    }
+
+    /**
+     * campaign.findMany that HONOURS the :471 relation filter
+     * (connectedAccounts.where.disconnectedAt:null) exactly as Postgres would, so
+     * accountIds only ever contains live accounts. Drop :471 from the route and
+     * `args.select.connectedAccounts.where` disappears → this returns disconnected
+     * accounts too, reproducing the pre-fix double-count.
+     */
+    function honourRelationFilter(campaigns: ReturnType<typeof campaignWith>[]) {
+      mocks.prisma.campaign.findMany.mockImplementation(
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        async (args: any) => {
+          const liveOnly =
+            args?.select?.connectedAccounts?.where?.disconnectedAt === null;
+          return campaigns.map((c) => ({
+            ...c,
+            connectedAccounts: liveOnly
+              ? c.connectedAccounts.filter(
+                  (a: AcctFixture) => a.disconnectedAt == null,
+                )
+              : c.connectedAccounts,
+          }));
+        },
+      );
+    }
+
+    /**
+     * campaign.findMany that IGNORES the relation filter — simulates a world
+     * where a disconnected account still leaks into accountIds (e.g. :471
+     * regressed), isolating the :539 post-read filter as the sole safety net.
+     */
+    function ignoreRelationFilter(campaigns: ReturnType<typeof campaignWith>[]) {
+      mocks.prisma.campaign.findMany.mockImplementation(async () =>
+        campaigns.map((c) => ({ ...c })),
+      );
+    }
+
+    /** platformPost.findMany honouring ONLY connectedAccountId:{in} — used when
+     *  :471 is the layer under test (post read does NOT itself filter status). */
+    function postsByAccount(posts: ReturnType<typeof makePlatformPost>[]) {
+      mocks.prisma.platformPost.findMany.mockImplementation(
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        async (args: any) => {
+          const ids: string[] = args?.where?.connectedAccountId?.in ?? [];
+          return posts.filter((p) => ids.includes(p.connectedAccountId));
+        },
+      );
+    }
+
+    /** platformPost.findMany honouring connectedAccountId:{in} AND the :539
+     *  connectedAccount.disconnectedAt filter — used when :539 is under test. */
+    function postsByAccountAndConnection(
+      posts: ReturnType<typeof makePlatformPost>[],
+    ) {
+      mocks.prisma.platformPost.findMany.mockImplementation(
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        async (args: any) => {
+          const ids: string[] = args?.where?.connectedAccountId?.in ?? [];
+          const requiresLive =
+            args?.where?.connectedAccount?.disconnectedAt === null;
+          return posts.filter(
+            (p) =>
+              ids.includes(p.connectedAccountId) &&
+              (!requiresLive || p.connectedAccount.disconnectedAt == null),
+          );
+        },
+      );
+    }
+
+    // (1a) :471 relation filter — a disconnected account's post is excluded from
+    // BOTH the earnings items and the summed total. Load-bearing: :471. Mutation
+    // smoke: drop the :471 `where` → accountIds leaks acct-old → 2 earnings /
+    // $60 → this test goes RED.
+    it("(1a) :471 — a disconnected account's post is NOT listed and NOT summed", async () => {
+      authedSession();
+      honourRelationFilter([
+        campaignWith([
+          { id: "acct-live", disconnectedAt: null },
+          { id: "acct-old", disconnectedAt: DISCONNECTED },
+        ]),
+      ]);
+      postsByAccount([
+        // live account: pays $10 via its snapshot.
+        makePlatformPost({
+          id: "pp-live",
+          connectedAccountId: "acct-live",
+          platformPostId: "ig-live",
+          paymentPerVideoSnapshot: 10,
+          viewCount: 1000,
+        }),
+        // disconnected account: a $50 brand override that must NOT be counted.
+        makePlatformPost({
+          id: "pp-old",
+          connectedAccountId: "acct-old",
+          platformPostId: "ig-old",
+          manualEarningsOverride: 50,
+          overrideSource: "BRAND",
+          connectedAccountDisconnectedAt: DISCONNECTED,
+          viewCount: 1000,
+        }),
+      ]);
+
+      const res = await GET(getRequest());
+      expect(res.status).toBe(200);
+      const body = await res.json();
+
+      // Exactly the live account's earning — total $10, NOT $60.
+      expect(body.earnings).toHaveLength(1);
+      expect(
+        body.earnings[0].targets.map(
+          (t: { platformPostId: string }) => t.platformPostId,
+        ),
+      ).toEqual(["ig-live"]);
+      expect(
+        body.earnings.some(
+          (e: { targets: { platformPostId: string }[] }) =>
+            e.targets.some((t) => t.platformPostId === "ig-old"),
+        ),
+      ).toBe(false);
+      expect(body.summary.totalEarned).toBe(10);
+      expect(body.summary.totalVideos).toBe(1);
+
+      // The post read was scoped to the live account only (accountIds gated by :471).
+      const postArgs = mocks.prisma.platformPost.findMany.mock.calls[0][0];
+      expect(postArgs.where.connectedAccountId.in).toEqual(["acct-live"]);
+    });
+
+    // (1b) :539 post-read filter — even if a disconnected account LEAKS into
+    // accountIds, the platformPost read drops its rows. Load-bearing: :539.
+    // Mutation smoke: drop the :539 `connectedAccount` clause → the leaked
+    // acct-old post is summed → 2 earnings / $60 → this test goes RED.
+    it("(1b) :539 — a leaked disconnected account's post is still filtered on the post read", async () => {
+      authedSession();
+      ignoreRelationFilter([
+        campaignWith([
+          { id: "acct-live", disconnectedAt: null },
+          { id: "acct-old", disconnectedAt: DISCONNECTED },
+        ]),
+      ]);
+      postsByAccountAndConnection([
+        makePlatformPost({
+          id: "pp-live",
+          connectedAccountId: "acct-live",
+          platformPostId: "ig-live",
+          paymentPerVideoSnapshot: 10,
+          viewCount: 1000,
+        }),
+        makePlatformPost({
+          id: "pp-old",
+          connectedAccountId: "acct-old",
+          platformPostId: "ig-old",
+          manualEarningsOverride: 50,
+          overrideSource: "BRAND",
+          connectedAccountDisconnectedAt: DISCONNECTED,
+          viewCount: 1000,
+        }),
+      ]);
+
+      const res = await GET(getRequest());
+      const body = await res.json();
+
+      // accountIds leaked BOTH accounts, but the :539 filter dropped the old post.
+      const postArgs = mocks.prisma.platformPost.findMany.mock.calls[0][0];
+      expect(postArgs.where.connectedAccountId.in).toEqual(
+        expect.arrayContaining(["acct-live", "acct-old"]),
+      );
+      expect(postArgs.where.connectedAccount).toEqual({ disconnectedAt: null });
+
+      expect(body.earnings).toHaveLength(1);
+      expect(
+        body.earnings[0].targets.map(
+          (t: { platformPostId: string }) => t.platformPostId,
+        ),
+      ).toEqual(["ig-live"]);
+      expect(body.summary.totalEarned).toBe(10);
+    });
+
+    // (2) The migrated video: a reconnect left a stale duplicate on the OLD
+    // (disconnected) account. The LIVE account's row must appear EXACTLY ONCE
+    // with its brand override + attribution intact — never doubled.
+    it("(2) migrated video appears once with brand override + attribution intact", async () => {
+      authedSession();
+      honourRelationFilter([
+        campaignWith([
+          { id: "acct-live", disconnectedAt: null },
+          { id: "acct-old", disconnectedAt: DISCONNECTED },
+        ]),
+      ]);
+      postsByAccount([
+        makePlatformPost({
+          id: "pp-live",
+          connectedAccountId: "acct-live",
+          platformPostId: "ig-777",
+          manualEarningsOverride: 42,
+          overrideSource: "BRAND",
+          viewCount: 5000,
+        }),
+        // Stale duplicate of the SAME platformPostId on the disconnected account.
+        makePlatformPost({
+          id: "pp-old",
+          connectedAccountId: "acct-old",
+          platformPostId: "ig-777",
+          manualEarningsOverride: 42,
+          overrideSource: "BRAND",
+          connectedAccountDisconnectedAt: DISCONNECTED,
+          viewCount: 5000,
+        }),
+      ]);
+
+      const res = await GET(getRequest());
+      const body = await res.json();
+
+      expect(body.earnings).toHaveLength(1);
+      const earning = body.earnings[0];
+      expect(earning.isManualOverride).toBe(true);
+      expect(earning.tier).toBe("Manual");
+      expect(earning.overrideSource).toBe("BRAND");
+      expect(earning.paymentOverride).toBe(42);
+      expect(earning.totalEarned).toBe(42);
+      // ONE target (the live post), not two — the duplicate never surfaces.
+      expect(earning.targets).toHaveLength(1);
+      expect(earning.targets[0].platformPostId).toBe("ig-777");
+      // Total is the single override, NOT 2x.
+      expect(body.summary.totalEarned).toBe(42);
+      expect(body.summary.totalVideos).toBe(1);
+    });
+
+    // (3) No over-filtering: a fully live account (disconnectedAt:null) is
+    // unaffected — its posts still surface and sum normally.
+    it("(3) a live (disconnectedAt:null) account is unaffected", async () => {
+      authedSession();
+      honourRelationFilter([
+        campaignWith([{ id: "acct-live", disconnectedAt: null }]),
+      ]);
+      postsByAccount([
+        makePlatformPost({
+          id: "pp-live",
+          connectedAccountId: "acct-live",
+          platformPostId: "ig-live",
+          paymentPerVideoSnapshot: 10,
+          viewCount: 1000,
+        }),
+      ]);
+
+      const res = await GET(getRequest());
+      const body = await res.json();
+
+      expect(body.earnings).toHaveLength(1);
+      expect(body.earnings[0].targets[0].platformPostId).toBe("ig-live");
+      expect(body.summary.totalEarned).toBe(10);
+      expect(body.summary.totalVideos).toBe(1);
     });
   });
 });

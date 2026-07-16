@@ -24,6 +24,12 @@ const NOW = new Date("2026-07-21T00:00:00.000Z"); // JOIN + 50 days
 beforeEach(() => {
   vi.clearAllMocks();
   prismaMock.roadmapWeek.findMany.mockResolvedValue([]); // no custom week titles
+  // Roadmap master toggle (Settings → Features) is ON by default — every
+  // existing test keeps its current (view-visible) behavior. Tests that also
+  // use user.findUnique for the org's brandName/name (getMemberRoadmapSummaries)
+  // override this with the SAME fixture object plus those fields, since both
+  // reads hit this one mocked function.
+  prismaMock.user.findUnique.mockResolvedValue({ roadmapEnabled: true });
 });
 
 describe("getMemberRoadmapProgressForLeader (IDOR-guarded single member)", () => {
@@ -45,9 +51,9 @@ describe("getMemberRoadmapProgressForLeader (IDOR-guarded single member)", () =>
       published: true,
     });
     prismaMock.roadmapStep.findMany.mockResolvedValue([
-      { id: "s1", kind: "TODO", title: "A", description: null, week: 1, startDayOffset: null, dueDayOffset: 0, progress: [{ completedAt: new Date("2026-06-05") }], lesson: null },
-      { id: "s2", kind: "TODO", title: "B", description: null, week: 1, startDayOffset: null, dueDayOffset: 2, progress: [], lesson: null }, // due JOIN+2 → overdue at NOW
-      { id: "s3", kind: "TODO", title: "C", description: null, week: 15, startDayOffset: null, dueDayOffset: 0, progress: [], lesson: null }, // week 15 → due JOIN+98 → upcoming
+      { id: "s1", kind: "TODO", title: "A", description: null, week: 1, startDayOffset: null, dueDayOffset: 0, progress: [{ completedAt: new Date("2026-06-05") }], lesson: null, fields: [] },
+      { id: "s2", kind: "TODO", title: "B", description: null, week: 1, startDayOffset: null, dueDayOffset: 2, progress: [], lesson: null, fields: [] }, // due JOIN+2 → overdue at NOW
+      { id: "s3", kind: "TODO", title: "C", description: null, week: 15, startDayOffset: null, dueDayOffset: 0, progress: [], lesson: null, fields: [] }, // week 15 → due JOIN+98 → upcoming
     ]);
 
     const p = await getMemberRoadmapProgressForLeader("b1", "m1", NOW);
@@ -117,11 +123,18 @@ describe("getMemberRoadmapSummaries (creator-dashboard card)", () => {
     // getMemberRoadmapView for c1:
     prismaMock.roadmap.findUnique.mockResolvedValue({ id: "r1", title: "Onboarding", published: true });
     prismaMock.roadmapStep.findMany.mockResolvedValue([
-      { id: "s1", kind: "TODO", title: "A", description: null, week: 1, startDayOffset: null, dueDayOffset: 0, progress: [{ completedAt: new Date("2026-06-02") }], lesson: null },
-      { id: "s2", kind: "TODO", title: "B", description: null, week: 1, startDayOffset: null, dueDayOffset: 2, progress: [], lesson: null }, // overdue at NOW
-      { id: "s3", kind: "TODO", title: "C", description: null, week: 15, startDayOffset: null, dueDayOffset: 0, progress: [], lesson: null }, // upcoming
+      { id: "s1", kind: "TODO", title: "A", description: null, week: 1, startDayOffset: null, dueDayOffset: 0, progress: [{ completedAt: new Date("2026-06-02") }], lesson: null, fields: [] },
+      { id: "s2", kind: "TODO", title: "B", description: null, week: 1, startDayOffset: null, dueDayOffset: 2, progress: [], lesson: null, fields: [] }, // overdue at NOW
+      { id: "s3", kind: "TODO", title: "C", description: null, week: 15, startDayOffset: null, dueDayOffset: 0, progress: [], lesson: null, fields: [] }, // upcoming
     ]);
-    prismaMock.user.findUnique.mockResolvedValue({ brandName: "Cool Community", name: null });
+    // Same mocked function serves BOTH this test's org-lookup call (my
+    // roadmapEnabled gate, inside getMemberRoadmapView) AND the brandName
+    // lookup below — one fixture with both sets of fields.
+    prismaMock.user.findUnique.mockResolvedValue({
+      brandName: "Cool Community",
+      name: null,
+      roadmapEnabled: true,
+    });
 
     const [summary] = await getMemberRoadmapSummaries("u1", NOW);
     expect(summary.communityId).toBe("c1");

@@ -234,6 +234,18 @@ interface PanelPayoutVideo {
   markedIrrelevant: boolean;
   /** True when a manual pay override is set — drives the "Custom" badge. */
   hasOverride?: boolean;
+  /**
+   * Who set the current override — "SELF" (the creator) | "BRAND" (their brand)
+   * | null (legacy / unknown). On the CREATOR lens a "BRAND" source upgrades the
+   * bare "Custom" badge to "Adjusted by your brand: $orig → $new"; every other
+   * value keeps the plain "Custom" badge.
+   */
+  overrideSource?: "SELF" | "BRAND" | null;
+  /** Standard computed own-pay (cents) the override replaced — the "$orig".
+   *  Only stamped on brand overrides. */
+  overrideOriginalCents?: number | null;
+  /** Optional brand note explaining the adjustment. */
+  overrideReason?: string | null;
   attributedBonus: number;
   attributedTotal: number;
 }
@@ -269,6 +281,15 @@ interface ManualMatchPanelProps {
    * the middleware already rejects non-GET requests, this keeps the UI honest.
    */
   readOnly?: boolean;
+  /**
+   * Which side is viewing the payout attribution. On "creator" a brand-set
+   * override renders "Adjusted by your brand: $orig → $new (reason)" instead of
+   * the bare "Custom" badge; on "brand" (the DEFAULT — the brand set the amount
+   * itself, "your brand" would be nonsense) the plain "Custom" badge is kept.
+   * Defaulting to "brand" is the money-safe choice: the special message can only
+   * ever appear when a lens explicitly opts in as the creator's.
+   */
+  payoutAttributionLens?: "creator" | "brand";
   /**
    * BRAND-side "Mark Irrelevant" support: URL of the irrelevant toggle for a
    * post (POST marks, DELETE undoes — /api/brand/posts/[id]/irrelevant).
@@ -474,6 +495,7 @@ export function ManualMatchPanel({
   endpoints,
   variant = "slideout",
   readOnly = false,
+  payoutAttributionLens = "brand",
   irrelevantUrl,
   creatorIrrelevantUrl,
   onClose,
@@ -758,6 +780,15 @@ export function ManualMatchPanel({
               ? {
                   ...v,
                   hasOverride: true,
+                  // The actor is THIS lens: a creator-lens edit is a self
+                  // override, a brand-lens edit is a brand override. Stamp it so
+                  // a self-edit over a prior brand override drops the stale
+                  // "Adjusted by your brand" line immediately (the canonical
+                  // source/orig/reason land on the silent reconcile reload).
+                  overrideSource:
+                    payoutAttributionLens === "creator" ? "SELF" : "BRAND",
+                  overrideOriginalCents: null,
+                  overrideReason: null,
                   attributedTotal: override,
                   attributedBonus: 0,
                 }
@@ -858,7 +889,19 @@ export function ManualMatchPanel({
   ): ReactNode => {
     if (!payout) return null;
     const zeroed = payout.excluded || payout.markedIrrelevant;
-    const editable = !!overrideRequest && !readOnly && !zeroed && !opts.offCampaign;
+    // A brand-set override is READ-ONLY to the creator: the server 403s any
+    // clear/overwrite of it, so the creator lens must not offer the edit or the
+    // reset-✕ affordance. Folding it into `editable` disables the inline editor,
+    // the click-to-edit chip, and the reset button in one place; the
+    // attribution pill still renders (just without controls).
+    const brandLocked =
+      payoutAttributionLens === "creator" && payout.overrideSource === "BRAND";
+    const editable =
+      !!overrideRequest &&
+      !readOnly &&
+      !zeroed &&
+      !opts.offCampaign &&
+      !brandLocked;
     const busy = overrideBusyId === payout.earningId;
     if (editable && editingPayoutId === payout.earningId) {
       return (
@@ -881,28 +924,67 @@ export function ManualMatchPanel({
         </span>
       );
     }
+    // A brand-set override, seen on the CREATOR lens, gets an explicit
+    // attribution pill ("Adjusted by your brand: $orig → $new") instead of the
+    // bare "Custom" badge every other case shows. `$new` is the override amount
+    // (an overridden non-excluded video's display total IS the override);
+    // `$orig` is the standard pay it replaced (omitted for legacy overrides
+    // with no captured original). The reset affordance is unchanged from the
+    // "Custom" badge — same editable gate, same clear action.
+    const showBrandAdjustment =
+      payout.hasOverride === true &&
+      !zeroed &&
+      payout.overrideSource === "BRAND" &&
+      payoutAttributionLens === "creator";
+    const origLabel =
+      payout.overrideOriginalCents != null
+        ? fmtMoney(payout.overrideOriginalCents / 100)
+        : null;
+    const brandAdjustText = origLabel
+      ? `Adjusted by your brand: ${origLabel} → ${fmtMoney(payout.attributedTotal)}`
+      : "Adjusted by your brand";
+    const resetButton = editable ? (
+      <button
+        type="button"
+        disabled={busy}
+        title="Reset to standard pay"
+        aria-label="Reset to standard pay"
+        onClick={(e) => {
+          e.stopPropagation();
+          void applyOverride(payout, null);
+        }}
+        className="rounded-full p-0.5 hover:bg-amber-500/20 disabled:opacity-50"
+      >
+        <X className="w-2.5 h-2.5" />
+      </button>
+    ) : null;
     return (
       <span className="inline-flex items-center gap-1">
-        {payout.hasOverride === true && !zeroed && (
-          <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/15 px-1.5 py-0.5 text-[9px] font-medium text-amber-500 shrink-0">
-            Custom
-            {editable && (
-              <button
-                type="button"
-                disabled={busy}
-                title="Reset to standard pay"
-                aria-label="Reset to standard pay"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  void applyOverride(payout, null);
-                }}
-                className="rounded-full p-0.5 hover:bg-amber-500/20 disabled:opacity-50"
-              >
-                <X className="w-2.5 h-2.5" />
-              </button>
-            )}
-          </span>
-        )}
+        {payout.hasOverride === true &&
+          !zeroed &&
+          (showBrandAdjustment ? (
+            <span
+              title={
+                payout.overrideReason
+                  ? `${brandAdjustText} — ${payout.overrideReason}`
+                  : brandAdjustText
+              }
+              className="inline-flex items-center gap-1 rounded-full bg-amber-500/15 px-1.5 py-0.5 text-[9px] font-medium text-amber-500 shrink-0 max-w-[240px]"
+            >
+              <span className="truncate">
+                {brandAdjustText}
+                {payout.overrideReason
+                  ? ` · ${truncate(payout.overrideReason, 40)}`
+                  : ""}
+              </span>
+              {resetButton}
+            </span>
+          ) : (
+            <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/15 px-1.5 py-0.5 text-[9px] font-medium text-amber-500 shrink-0">
+              Custom
+              {resetButton}
+            </span>
+          ))}
         <PayoutChip
           payout={payout}
           onEdit={editable ? () => startEditingPayout(payout) : undefined}

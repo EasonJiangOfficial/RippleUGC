@@ -73,7 +73,16 @@ export async function GET() {
         color: true,
         createdAt: true,
         user: { select: { id: true, name: true, email: true } },
-        _count: { select: { scheduledPosts: true, connectedAccounts: true } },
+        // Display surface (admin ungrouped-campaigns table's "accounts"
+        // column) — exclude soft-disconnected rows so the count matches
+        // what the creator's own campaign page shows. Mirrors the
+        // `disconnectedAt: null` filter in app/api/accounts/route.ts.
+        _count: {
+          select: {
+            scheduledPosts: true,
+            connectedAccounts: { where: { disconnectedAt: null } },
+          },
+        },
       },
       orderBy: { name: "asc" },
       take: 1000,

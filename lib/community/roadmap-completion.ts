@@ -52,6 +52,11 @@ import {
   buildRoadmapCompletedClient,
   buildRoadmapCompletedManager,
 } from "@/lib/email/roadmap";
+import {
+  gateFieldResponses,
+  type FieldResponseInput,
+  type RoadmapStepFieldType,
+} from "./roadmap-step-fields";
 
 export interface CompletionResult {
   /** True only when THIS call transitioned the step from not-done → done. */
@@ -60,10 +65,25 @@ export interface CompletionResult {
   is100: boolean;
 }
 
+/**
+ * Thrown (INSIDE the $transaction, which rolls it back atomically) when a
+ * step's required input fields aren't all present + valid. Route layers catch
+ * this and map it to a 400 with per-field error messages.
+ */
+export class RoadmapFieldValidationError extends Error {
+  fieldErrors: Record<string, string>;
+  constructor(fieldErrors: Record<string, string>) {
+    super("Required roadmap step fields are missing or invalid");
+    this.name = "RoadmapFieldValidationError";
+    this.fieldErrors = fieldErrors;
+  }
+}
+
 export async function recordRoadmapCompletion(
   stepId: string,
   memberId: string,
   now: Date = new Date(),
+  fieldResponses: FieldResponseInput[] = [],
 ): Promise<CompletionResult> {
   return prisma.$transaction(async (tx) => {
     const step = await tx.roadmapStep.findUnique({
@@ -74,16 +94,41 @@ export async function recordRoadmapCompletion(
         roadmapId: true,
         notifyTeamOnComplete: true,
         roadmap: { select: { brandId: true, published: true } },
+        fields: {
+          select: { id: true, type: true, required: true, mapping: true },
+        },
       },
     });
     if (!step) return { newlyCompleted: false, is100: false };
 
-    // Write-once: a step already done never re-fires.
+    // Write-once: a step already done never re-fires. This ALSO means a
+    // resubmission of field values while still completed is a no-op (by
+    // design — re-submission only takes effect after an uncheck, which clears
+    // completedAt and lets this path run again for the re-check).
     const existing = await tx.roadmapStepProgress.findUnique({
       where: { stepId_userId: { stepId, userId: memberId } },
       select: { completedAt: true },
     });
     if (existing?.completedAt) return { newlyCompleted: false, is100: false };
+
+    // Required-field gate — runs BEFORE any write, so a rejected completion
+    // leaves NO trace (no progress row, no response row, no mapping write).
+    // Defends BOTH the manual check route AND the lesson auto-complete path
+    // (LESSON steps can never carry fields — enforced at the CRUD boundary —
+    // so `step.fields` is always empty there and this is a no-op).
+    let validatedResponses: { fieldId: string; value: string }[] = [];
+    if (step.fields.length > 0) {
+      const gate = gateFieldResponses(
+        step.fields.map((f) => ({
+          id: f.id,
+          type: f.type as RoadmapStepFieldType,
+          required: f.required,
+        })),
+        fieldResponses,
+      );
+      if (!gate.ok) throw new RoadmapFieldValidationError(gate.fieldErrors);
+      validatedResponses = gate.validated;
+    }
 
     // Record progress ALWAYS (even on a draft — preserved for publish time).
     await tx.roadmapStepProgress.upsert({
@@ -94,6 +139,40 @@ export async function recordRoadmapCompletion(
 
     const brandId = step.roadmap.brandId;
 
+    // Persist field responses (upsert — idempotent on [fieldId, userId], so a
+    // double-submit or a re-check overwrites rather than accumulates) and
+    // apply the auto-fill mapping, in the SAME transaction as completion.
+    // OVERWRITE semantics: a fresh submission is authoritative over any prior
+    // leader-typed BrandMembership value (owner-locked default).
+    for (const r of validatedResponses) {
+      await tx.roadmapStepFieldResponse.upsert({
+        where: { fieldId_userId: { fieldId: r.fieldId, userId: memberId } },
+        update: { value: r.value },
+        create: { fieldId: r.fieldId, userId: memberId, value: r.value },
+      });
+    }
+    for (const f of step.fields) {
+      if (f.mapping === "NONE") continue;
+      const value = validatedResponses.find((r) => r.fieldId === f.id)?.value;
+      if (value === undefined) continue; // optional field left blank — no auto-fill
+      // Mapping targets are BrandMembership columns ONLY — NEVER User.email.
+      // There is no "EMAIL" branch here at all, by construction (see
+      // ROADMAP_FIELD_MAPPINGS in roadmap-step-fields.ts): an EMAIL-typed
+      // field can never carry a mapping other than NONE, so this loop can
+      // never reach a User.email write.
+      if (f.mapping === "PORTFOLIO_URL") {
+        await tx.brandMembership.update({
+          where: { brandId_creatorId: { brandId, creatorId: memberId } },
+          data: { portfolioUrl: value },
+        });
+      } else if (f.mapping === "PHONE") {
+        await tx.brandMembership.update({
+          where: { brandId_creatorId: { brandId, creatorId: memberId } },
+          data: { phone: value },
+        });
+      }
+    }
+
     // Progress = activity → clear any pending "inactive" alert gate so the sweep
     // can alert again on a future episode. No-op when not set (no write).
     await tx.brandMembership.updateMany({
@@ -101,8 +180,18 @@ export async function recordRoadmapCompletion(
       data: { roadmapInactiveAlertedAt: null },
     });
 
-    // Emails only for a PUBLISHED roadmap.
-    if (!step.roadmap.published) {
+    // Emails only for a PUBLISHED roadmap AND when the org's Roadmap MASTER
+    // toggle (Settings → Features, User.roadmapEnabled) is currently on.
+    // NOTE: the RoadmapStepProgress write above ALWAYS happens regardless —
+    // same "record but don't notify" contract the `published` gate already
+    // used (reversible, no data loss if the org disables/re-enables
+    // Roadmap later); only the notification/email side effects below are
+    // gated here, at the same place the published gate has always lived.
+    const org = await tx.user.findUnique({
+      where: { id: brandId },
+      select: { roadmapEnabled: true },
+    });
+    if (!step.roadmap.published || !org?.roadmapEnabled) {
       return { newlyCompleted: true, is100: false };
     }
 

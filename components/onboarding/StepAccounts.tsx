@@ -17,8 +17,10 @@ import { GlassCard } from "@/components/ui/GlassCard";
 import { Spinner } from "@/components/ui/Spinner";
 import { TikTokIcon } from "@/components/ui/PlatformIcon";
 import { ConnectWarmupWarningModal } from "@/components/accounts/ConnectWarmupWarningModal";
+import { BoundElsewhereCard } from "@/components/accounts/BoundElsewhereCard";
 import { useConnectWithWarning } from "@/lib/hooks/useConnectWithWarning";
 import { startOAuthFlow, watchPopupClosed } from "@/lib/oauth-popup";
+import { parseBoundElsewhere } from "@/lib/oauth-connect-helpers";
 import {
   stepListVariants,
   stepItemVariants,
@@ -62,7 +64,22 @@ export interface StepAccountsProps {
 export function StepAccounts({ campaign, onNext, onBack }: StepAccountsProps) {
   const [accounts, setAccounts] = useState<readonly ConnectedAccount[]>([]);
   const [connecting, setConnecting] = useState<WizardPlatform | null>(null);
+  // Platform → the outcome of the last connect attempt that couldn't attach
+  // (either actively bound to ANOTHER campaign, or reactivated orphaned
+  // because this campaign's slot is already occupied). Rendered as an
+  // explicit card state so the user is never left staring at a silent no-op.
+  const [boundElsewhere, setBoundElsewhere] = useState<
+    Partial<
+      Record<
+        WizardPlatform,
+        { readonly campaignName: string; readonly reason: "bound_elsewhere" | "slot_occupied" }
+      >
+    >
+  >({});
   const pendingRef = useRef(false);
+  // The platform of the in-flight connect, so the post-connect poll attaches
+  // exactly that platform to THIS campaign and reads its bound-elsewhere state.
+  const pendingPlatformRef = useRef<WizardPlatform | null>(null);
   const pollingRef = useRef(false);
   const timersRef = useRef<number[]>([]);
   // Disposer for the popup-closed poller of the in-flight connect (or null).
@@ -95,44 +112,147 @@ export function StepAccounts({ campaign, onNext, onBack }: StepAccountsProps) {
     };
   }, [refreshAccounts]);
 
-  // Poll after a connect completes: reconcile, then wait for the account row.
+  // Poll after a connect completes: reconcile (ATTACHING the just-connected
+  // platform to THIS campaign — the campaign page's explicit params, which the
+  // old param-less passive call never did, so a reconnect of an existing row
+  // attached to nothing and looped), then stop as soon as the campaign gains
+  // that platform OR the account is reported bound to another campaign.
   const runPolling = useCallback(async () => {
     if (pollingRef.current) return;
     pollingRef.current = true;
+    const platform = pendingPlatformRef.current;
     try {
-      const before = new Set(accounts.map((a) => a.id));
+      // Snapshot the account ids already present on THIS campaign when
+      // polling starts. Without this, "connect ANOTHER account of the same
+      // platform" resolved the poll instantly on the OLD account — the
+      // predicate below only checked "does the campaign have a same-platform
+      // account", which was already true before the new connect even landed.
+      // A same-platform account only counts as "done" now if it's NEW vs this
+      // snapshot (brand-new row) or wasn't in it (a pre-existing row that just
+      // got adopted/re-pointed onto this campaign) — both cases collapse into
+      // "not in the snapshot", since `next` here is already scoped to this
+      // campaign's connected accounts only (parseAccounts reads the campaign
+      // GET's own connectedAccounts field).
+      //
+      // ACCEPTED TRADEOFF (C4, round 2): re-authing/reconnecting the SAME
+      // account that's already on THIS campaign before the snapshot was
+      // taken no longer resolves early — its id is already in snapshotIds,
+      // so `done` never flips true for it, and the spinner runs the full
+      // POLL_MAX_ATTEMPTS budget (10 x 3s = 30s) before falling through in
+      // the `finally` block, instead of clearing the instant PFM re-confirms
+      // it. This is intentional: the alternative (resolve as soon as ANY
+      // same-platform account is present, snapshot or not) is exactly the R4
+      // bug this snapshot fixed. A stale/expired-token re-auth of an
+      // already-linked account is uncommon enough, and self-recovers within
+      // 30s, that trading a longer spinner for correctness here was judged
+      // worth it rather than adding a second signal channel to distinguish
+      // "re-auth of the same row" from "still nothing new".
+      const baseline = await refreshAccounts();
+      const snapshotIds = new Set(baseline.map((a) => a.id));
       for (let i = 0; i < POLL_MAX_ATTEMPTS; i++) {
-        await fetch("/api/accounts/sync-from-pfm", { method: "POST" }).catch(() => {});
+        if (platform) {
+          const res = await fetch(
+            `/api/accounts/sync-from-pfm?campaignId=${encodeURIComponent(
+              campaign.id,
+            )}&attach=true&platform=${platform}`,
+            { method: "POST" },
+          ).catch(() => null);
+          const body =
+            res && res.ok ? await res.json().catch(() => null) : null;
+          // Actively bound to another campaign → surface it and stop. Never
+          // move it automatically; never loop on the silent no-op. Takes
+          // precedence over the done-predicate below.
+          const be = parseBoundElsewhere(body).find(
+            (b) => b.platform.toUpperCase() === platform.toUpperCase(),
+          );
+          if (be) {
+            setBoundElsewhere((prev) => ({
+              ...prev,
+              [platform]: {
+                campaignName: be.campaignName ?? "another campaign",
+                reason: be.reason ?? "bound_elsewhere",
+              },
+            }));
+            break;
+          }
+        } else {
+          await fetch("/api/accounts/sync-from-pfm", { method: "POST" }).catch(
+            () => {},
+          );
+        }
         const next = await refreshAccounts();
-        if (next.some((a) => !before.has(a.id))) break;
+        // Break when THIS campaign gains a same-platform account this poll
+        // did NOT already see at the start — covers both a reconnect that
+        // REUSES an existing row id (adopted/re-pointed onto this campaign)
+        // and a brand-new row, while never firing on an account that was
+        // already sitting here before this connect attempt began.
+        const done = platform
+          ? next.some(
+              (a) =>
+                a.platform.toUpperCase() === platform.toUpperCase() &&
+                !snapshotIds.has(a.id),
+            )
+          : next.length > snapshotIds.size;
+        if (done) break;
         await new Promise((r) => setTimeout(r, POLL_INTERVAL_MS));
       }
     } finally {
       pollingRef.current = false;
       setConnecting(null);
     }
-  }, [accounts, refreshAccounts]);
+  }, [campaign.id, refreshAccounts]);
 
   // OAuth completion signals — same trio the accounts page listens for:
   // postMessage from the popup, the localStorage fallback, and window focus.
   useEffect(() => {
-    const onSignal = () => {
+    const onSignal = (
+      signal?: { platform?: unknown; boundElsewhere?: unknown } | null,
+    ) => {
       if (!pendingRef.current) return;
       pendingRef.current = false;
       // A real completion signal arrived — stop watching the popup so a
       // later close can't reset a flow that already finished.
       closeWatchRef.current?.();
       closeWatchRef.current = null;
+      // Seed a one-shot "couldn't attach" outcome the OAuth callback threaded
+      // onto the completion signal. slot_occupied is non-idempotent (the row
+      // is already orphaned server-side), so the poll below can't re-derive it
+      // — seed from the signal (through the trusted normalizer, never raw) and
+      // resolve the spinner without polling. The focus fallback carries no
+      // payload, so it still falls through to the reconcile poll.
+      const platform = pendingPlatformRef.current;
+      if (signal && platform) {
+        const seeded = parseBoundElsewhere(signal).find(
+          (b) => b.platform.toUpperCase() === platform.toUpperCase(),
+        );
+        if (seeded) {
+          setBoundElsewhere((prev) => ({
+            ...prev,
+            [platform]: {
+              campaignName: seeded.campaignName ?? "another campaign",
+              reason: seeded.reason ?? "bound_elsewhere",
+            },
+          }));
+          setConnecting(null);
+          return;
+        }
+      }
       void runPolling();
     };
     const messageHandler = (e: MessageEvent) => {
       if (e.origin !== window.location.origin) return;
       const t = (e.data as { type?: string })?.type;
-      if (t === "oauth_complete" || t === "oauth-success") onSignal();
+      if (t === "oauth_complete" || t === "oauth-success") onSignal(e.data);
     };
     const storageHandler = (e: StorageEvent) => {
       if (e.key !== "oauth_signal" || !e.newValue) return;
-      onSignal();
+      let parsed: { platform?: unknown; boundElsewhere?: unknown } | null = null;
+      try {
+        parsed = JSON.parse(e.newValue);
+      } catch {
+        parsed = null;
+      }
+      onSignal(parsed);
     };
     const focusHandler = () => onSignal();
     window.addEventListener("message", messageHandler);
@@ -161,6 +281,15 @@ export function StepAccounts({ campaign, onNext, onBack }: StepAccountsProps) {
       closeWatchRef.current?.();
       closeWatchRef.current = null;
       pendingRef.current = true;
+      // Record the platform so the post-connect poll attaches exactly it, and
+      // clear any prior "already connected elsewhere" state for a fresh try.
+      pendingPlatformRef.current = platform;
+      setBoundElsewhere((prev) => {
+        if (!(platform in prev)) return prev;
+        const next = { ...prev };
+        delete next[platform];
+        return next;
+      });
       setConnecting(platform);
       const launch = startOAuthFlow(`/api/oauth/${platform}?campaignId=${campaign.id}`);
       if (launch.mode === "redirect") return; // page navigates away (mobile)
@@ -208,6 +337,16 @@ export function StepAccounts({ campaign, onNext, onBack }: StepAccountsProps) {
   ) => {
     const linked = byPlatform(platform);
     const busy = connecting === platform;
+    // Set when the last connect couldn't attach (bound elsewhere, or this
+    // slot is occupied) — shown instead of / alongside the default prompt
+    // (never auto-moved). Deliberately NOT gated on `linked.length === 0`
+    // (C1 fix): "Connect another <platform>" below is a supported workflow
+    // even when an account is already linked (connect several, reassign via
+    // the Accounts page), so an outcome from THAT attempt must stay visible
+    // regardless of how many accounts are already linked — otherwise it sets
+    // state nothing ever renders, the exact silent no-op this card exists to
+    // prevent.
+    const boundHere = boundElsewhere[platform];
     return (
       <motion.div variants={stepItemVariants}>
         <GlassCard className="p-5 h-full flex flex-col">
@@ -229,10 +368,17 @@ export function StepAccounts({ campaign, onNext, onBack }: StepAccountsProps) {
                 <span className="text-sm text-themed-muted">@{a.username}</span>
               </div>
             ))}
-            {linked.length === 0 && !busy && (
+            {linked.length === 0 && !busy && !boundHere && (
               <p className="text-sm text-themed-dim">
                 Posts in this campaign publish to the accounts you connect.
               </p>
+            )}
+            {!busy && boundHere && (
+              <BoundElsewhereCard
+                platformLabel={title}
+                campaignName={boundHere.campaignName}
+                reason={boundHere.reason}
+              />
             )}
             {busy && (
               <div className="flex items-center gap-2 text-sm text-themed-muted">

@@ -23,7 +23,13 @@ export async function GET(_req: NextRequest, { params }: Params) {
   const campaign = await prisma.campaign.findFirst({
     where: { id, userId: userId! },
     select: {
-      connectedAccounts: { select: { id: true } },
+      // Display surface (the campaign's video/post grid) — exclude
+      // soft-disconnected accounts so a disconnected account's posts don't
+      // keep showing as active campaign content forever. PlatformPost rows
+      // persist across a disconnect for re-connect resync (see the dashboard
+      // route's earnings-query comment), but they shouldn't render here any
+      // more than they do on the dashboard's totals.
+      connectedAccounts: { where: { disconnectedAt: null }, select: { id: true } },
     },
   });
 

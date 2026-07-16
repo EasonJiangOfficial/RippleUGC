@@ -189,7 +189,13 @@ export async function GET(_req: NextRequest) {
         // brandId feeds the org-root display filter below (dual-account F1).
         // Not exposed on the wire — dropped by the filter/map before response.
         brandId: true,
+        // Display surface (dashboard campaign cards show which platforms are
+        // connected) — exclude soft-disconnected rows so a disconnected
+        // account can't read as "connected" here. Mirrors the
+        // `disconnectedAt: null` filter in app/api/accounts/route.ts and the
+        // campaign-detail GET (app/api/campaigns/[id]/route.ts).
         connectedAccounts: {
+          where: { disconnectedAt: null },
           select: { id: true, platform: true, username: true },
         },
         _count: {
@@ -270,7 +276,15 @@ export async function GET(_req: NextRequest) {
         cpmMode: true,
         cpmMinViews: true,
         tierEvaluationMode: true,
-        connectedAccounts: { select: { id: true } },
+        // Feeds accountScopes → earningsAccountIds below, which the
+        // platformPost earnings query ALSO filters by
+        // `connectedAccount: { disconnectedAt: null }` (see below) — so this
+        // filter is behaviorally a no-op today (a disconnected account's id
+        // in accountScopes is never read, since no live platformPost row can
+        // match it). Filtered anyway for consistency with every other
+        // connectedAccounts site and as a defense-in-depth guard against a
+        // future edit to the downstream query dropping its own filter.
+        connectedAccounts: { where: { disconnectedAt: null }, select: { id: true } },
       },
     }),
 

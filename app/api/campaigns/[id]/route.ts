@@ -112,6 +112,13 @@ export async function GET(_req: NextRequest, { params }: Params) {
         },
       },
       connectedAccounts: {
+        // Exclude soft-disconnected rows so a disconnected account can't read
+        // as "connected" on the campaign + wizard connect views (a soft
+        // disconnect keeps the row, setting disconnectedAt). Without this a
+        // reconnect's completion predicate ("campaign has platform P") could
+        // match a stale disconnected row and mislead the connect card. Mirrors
+        // the `disconnectedAt: null` filter in app/api/accounts/route.ts.
+        where: { disconnectedAt: null },
         select: {
           id: true,
           platform: true,
@@ -143,7 +150,14 @@ export async function GET(_req: NextRequest, { params }: Params) {
           },
         },
       },
-      _count: { select: { scheduledPosts: true, connectedAccounts: true } },
+      _count: {
+        select: {
+          scheduledPosts: true,
+          // Count only live rows so the badge matches the filtered
+          // connectedAccounts list above (a soft disconnect keeps the row).
+          connectedAccounts: { where: { disconnectedAt: null } },
+        },
+      },
     },
   });
 
@@ -381,7 +395,12 @@ export async function PATCH(req: NextRequest, { params }: Params) {
     const updated = await prisma.campaign.update({
       where: { id },
       data: updateData,
-      include: { connectedAccounts: true },
+      // Display surface (the PATCH response's connectedAccounts, mirrored
+      // into client campaign state) — exclude soft-disconnected rows so a
+      // rename/recolor response can't resurrect a disconnected account as
+      // "connected". Mirrors the GET handler's filter above (~:121, fixed by
+      // #838) — this PATCH handler was the residual unfixed site.
+      include: { connectedAccounts: { where: { disconnectedAt: null } } },
     });
     if (typeof updateData.dailyVideos === "number" && updateData.dailyVideos > 0) {
       try {

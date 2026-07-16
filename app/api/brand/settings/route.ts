@@ -14,6 +14,8 @@ const brandFields = {
   brandSlug: true,
   showDashboardAlerts: true,
   showNotificationBell: true,
+  roadmapEnabled: true,
+  alertsEnabled: true,
 } as const;
 
 const patchSchema = z.object({
@@ -25,6 +27,11 @@ const patchSchema = z.object({
   // prisma/schema.prisma User.showDashboardAlerts/showNotificationBell.
   showDashboardAlerts: z.boolean().optional(),
   showNotificationBell: z.boolean().optional(),
+  // Master feature toggles (Settings → Features): disabling either removes
+  // the nav item AND puts the feature out of effect (not just hidden UI).
+  // See prisma/schema.prisma User.roadmapEnabled/alertsEnabled.
+  roadmapEnabled: z.boolean().optional(),
+  alertsEnabled: z.boolean().optional(),
   brandColors: z
     .object({
       primary: z

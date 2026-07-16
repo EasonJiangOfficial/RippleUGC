@@ -35,6 +35,13 @@ interface PostRow {
   /** "Mark Irrelevant" stamp (brand lens) — drives group-wide propagation. */
   markedIrrelevantAt?: Date | null;
   markedIrrelevantBy?: string | null;
+  /** Manual payout override + its attribution — drives the brand-lock guard. */
+  manualEarningsOverride?: number | null;
+  overrideSource?: string | null;
+  /** Brand adjustment note — distinguishes distinct brand decisions (F2). */
+  overrideReason?: string | null;
+  /** Creator "exclude from earnings" flag — a dirty-sibling lever. */
+  excludeFromEarnings?: boolean;
 }
 
 const store = vi.hoisted(() => ({
@@ -127,6 +134,17 @@ vi.mock("@/lib/prisma", () => {
         // The irrelevant-flag propagation reads the earliest stamp among
         // the grouped posts, then stamps the still-clean rows.
         platformPost: {
+          // Money-safety guard re-reads member pay flags UNDER the row lock.
+          findMany: async ({ where }: any) =>
+            store.posts
+              .filter((x) => where.id.in.includes(x.id))
+              .map((x) => ({
+                manualEarningsOverride: x.manualEarningsOverride ?? null,
+                overrideSource: x.overrideSource ?? null,
+                overrideReason: x.overrideReason ?? null,
+                markedIrrelevantAt: x.markedIrrelevantAt ?? null,
+                excludeFromEarnings: x.excludeFromEarnings ?? false,
+              })),
           findFirst: async ({ where }: any) => {
             const flagged = store.posts
               .filter(
@@ -508,5 +526,206 @@ describe("POST /api/unified-videos/create — Mark Irrelevant propagation", () =
     const res = await POST(makeReq({ platformPostIds: ["ig", "tt"] }));
     expect(res.status).toBe(201);
     expect(store.flagWrites).toHaveLength(0);
+  });
+});
+
+describe("POST /api/unified-videos/create — brand-lock money-safety guard", () => {
+  // Group pay is `.some()`: one dirty member drives the whole video's payout.
+  // A creator must not be able to group a BRAND-locked override with a dirty
+  // sibling (irrelevant / excluded / self-override) — the grouping OPERATION
+  // itself would erase or shadow the amount the brand set. When the resulting
+  // group holds a brand-locked member, every OTHER member must be CLEAN.
+
+  it("EXPLOIT: grouping a brand-locked video with a marked-irrelevant sibling → 403, no group, no flag write", async () => {
+    // The 2-call erase: (1) creator marks their TikTok copy irrelevant while
+    // standalone, (2) creator groups it with the brand-overridden IG post.
+    // Without the guard the irrelevant-spread stamps the brand-locked IG row
+    // and the pay engine zeroes the whole video — the brand's $42.50 gone.
+    const at = new Date("2026-06-01T00:00:00Z");
+    store.posts = [
+      {
+        id: "ig",
+        platform: "INSTAGRAM",
+        userId: "user-1",
+        campaignId: "c1",
+        linked: false,
+        manualEarningsOverride: 42.5,
+        overrideSource: "BRAND",
+      },
+      {
+        id: "tt",
+        platform: "TIKTOK",
+        userId: "user-1",
+        campaignId: "c1",
+        linked: false,
+        markedIrrelevantAt: at,
+        markedIrrelevantBy: "user-1",
+      },
+    ];
+    const res = await POST(makeReq({ platformPostIds: ["ig", "tt"] }));
+    expect(res.status).toBe(403);
+    const body = await res.json();
+    expect(body.error).toBe(
+      "Your brand set this payout amount — ask them to change it.",
+    );
+    // The erase never happened: no group formed, no flag propagated.
+    expect(store.createdGroups).toHaveLength(0);
+    expect(store.flagWrites).toHaveLength(0);
+  });
+
+  it("blocks grouping a brand-locked video with an EXCLUDED sibling → 403", async () => {
+    store.posts = [
+      {
+        id: "ig",
+        platform: "INSTAGRAM",
+        userId: "user-1",
+        campaignId: "c1",
+        linked: false,
+        manualEarningsOverride: 42.5,
+        overrideSource: "BRAND",
+      },
+      {
+        id: "tt",
+        platform: "TIKTOK",
+        userId: "user-1",
+        campaignId: "c1",
+        linked: false,
+        excludeFromEarnings: true,
+      },
+    ];
+    const res = await POST(makeReq({ platformPostIds: ["ig", "tt"] }));
+    expect(res.status).toBe(403);
+    expect(store.createdGroups).toHaveLength(0);
+  });
+
+  it("blocks grouping a brand-locked video with a SELF-override sibling → 403", async () => {
+    // A creator's own SELF override on another platform of the same video is a
+    // rival amount — grouping it with the brand-locked row must be refused.
+    store.posts = [
+      {
+        id: "ig",
+        platform: "INSTAGRAM",
+        userId: "user-1",
+        campaignId: "c1",
+        linked: false,
+        manualEarningsOverride: 42.5,
+        overrideSource: "BRAND",
+      },
+      {
+        id: "tt",
+        platform: "TIKTOK",
+        userId: "user-1",
+        campaignId: "c1",
+        linked: false,
+        manualEarningsOverride: 5,
+        overrideSource: "SELF",
+      },
+    ];
+    const res = await POST(makeReq({ platformPostIds: ["ig", "tt"] }));
+    expect(res.status).toBe(403);
+    expect(store.createdGroups).toHaveLength(0);
+  });
+
+  it("ALLOWS grouping a brand-locked video with a CLEAN repost sibling → 201", async () => {
+    // The legit case: a genuine clean cross-platform repost of the same video.
+    // The brand's override survives (read-layer prefers BRAND); grouping is fine.
+    store.posts = [
+      {
+        id: "ig",
+        platform: "INSTAGRAM",
+        userId: "user-1",
+        campaignId: "c1",
+        linked: false,
+        manualEarningsOverride: 42.5,
+        overrideSource: "BRAND",
+      },
+      { id: "tt", platform: "TIKTOK", userId: "user-1", campaignId: "c1", linked: false },
+    ];
+    const res = await POST(makeReq({ platformPostIds: ["ig", "tt"] }));
+    expect(res.status).toBe(201);
+    expect(store.createdGroups).toHaveLength(1);
+    expect(store.createdGroups[0].postIds.sort()).toEqual(["ig", "tt"]);
+    // A clean sibling means no irrelevant flag to propagate.
+    expect(store.flagWrites).toHaveLength(0);
+  });
+
+  it("F2: blocks grouping two BRAND videos that carry DIFFERENT amounts (distinct decisions) → 403, no group", async () => {
+    store.posts = [
+      {
+        id: "ig",
+        platform: "INSTAGRAM",
+        userId: "user-1",
+        campaignId: "c1",
+        linked: false,
+        manualEarningsOverride: 42.5,
+        overrideSource: "BRAND",
+        overrideReason: "deal A",
+      },
+      {
+        id: "tt",
+        platform: "TIKTOK",
+        userId: "user-1",
+        campaignId: "c1",
+        linked: false,
+        manualEarningsOverride: 99,
+        overrideSource: "BRAND",
+        overrideReason: "deal B",
+      },
+    ];
+    const res = await POST(makeReq({ platformPostIds: ["ig", "tt"] }));
+    expect(res.status).toBe(403);
+    expect(store.createdGroups).toHaveLength(0);
+    expect(store.flagWrites).toHaveLength(0);
+  });
+
+  it("F2: ALLOWS grouping two BRAND videos that are REPLICAS of one decision (same amount + reason) → 201", async () => {
+    store.posts = [
+      {
+        id: "ig",
+        platform: "INSTAGRAM",
+        userId: "user-1",
+        campaignId: "c1",
+        linked: false,
+        manualEarningsOverride: 42.5,
+        overrideSource: "BRAND",
+        overrideReason: "same deal",
+      },
+      {
+        id: "tt",
+        platform: "TIKTOK",
+        userId: "user-1",
+        campaignId: "c1",
+        linked: false,
+        manualEarningsOverride: 42.5,
+        overrideSource: "BRAND",
+        overrideReason: "same deal",
+      },
+    ];
+    const res = await POST(makeReq({ platformPostIds: ["ig", "tt"] }));
+    expect(res.status).toBe(201);
+    expect(store.createdGroups).toHaveLength(1);
+  });
+
+  it("REGRESSION: a dirty sibling WITHOUT any brand-locked member still groups (no over-blocking) → 201", async () => {
+    // The guard fires ONLY when a brand-locked member is present. An
+    // irrelevant sibling with no brand override groups + spreads as before.
+    const at = new Date("2026-06-01T00:00:00Z");
+    store.posts = [
+      {
+        id: "ig",
+        platform: "INSTAGRAM",
+        userId: "user-1",
+        campaignId: "c1",
+        linked: false,
+        markedIrrelevantAt: at,
+        markedIrrelevantBy: "user-1",
+      },
+      { id: "tt", platform: "TIKTOK", userId: "user-1", campaignId: "c1", linked: false },
+    ];
+    const res = await POST(makeReq({ platformPostIds: ["ig", "tt"] }));
+    expect(res.status).toBe(201);
+    expect(store.createdGroups).toHaveLength(1);
+    // The pre-existing irrelevant-spread still runs (unchanged behavior).
+    expect(store.flagWrites).toHaveLength(1);
   });
 });

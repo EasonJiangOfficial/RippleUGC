@@ -4,6 +4,12 @@ on:
   pull_request:
   workflow_dispatch:
 
+# A newer push to the same PR supersedes the running check — cancel it instead of
+# burning ~13 runner-minutes per superseded commit (Actions minutes are metered).
+concurrency:
+  group: tests-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
 jobs:
   test:
     runs-on: ubuntu-latest

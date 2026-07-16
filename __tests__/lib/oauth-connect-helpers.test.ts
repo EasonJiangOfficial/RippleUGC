@@ -21,6 +21,8 @@ import {
   isPfmManaged,
   normalisePlatform,
   resolvePlatformLabel,
+  parseBoundElsewhere,
+  parseBoundElsewhereFromQuery,
   CONNECT_PHASE1_MAX_ATTEMPTS,
   CONNECT_PHASE2_MAX_ATTEMPTS,
   CONNECT_POLL_INTERVAL_MS,
@@ -146,6 +148,275 @@ describe("isPfmManaged", () => {
     expect(isPfmManaged("")).toBe(false);
     expect(isPfmManaged(null)).toBe(false);
     expect(isPfmManaged(undefined)).toBe(false);
+  });
+});
+
+describe("parseBoundElsewhere", () => {
+  it("returns the boundElsewhere array when every item is well-formed, defaulting reason to bound_elsewhere", () => {
+    const body = {
+      boundElsewhere: [
+        { platform: "INSTAGRAM", campaignId: "camp-1", campaignName: "Growth Push" },
+        { platform: "TIKTOK", campaignId: "camp-2", campaignName: null },
+      ],
+    };
+    expect(parseBoundElsewhere(body)).toEqual([
+      { platform: "INSTAGRAM", campaignId: "camp-1", campaignName: "Growth Push", reason: "bound_elsewhere" },
+      { platform: "TIKTOK", campaignId: "camp-2", campaignName: null, reason: "bound_elsewhere" },
+    ]);
+  });
+
+  it("returns [] when boundElsewhere is missing, not an array, or the body is garbage", () => {
+    expect(parseBoundElsewhere({})).toEqual([]);
+    expect(parseBoundElsewhere({ boundElsewhere: "nope" })).toEqual([]);
+    expect(parseBoundElsewhere({ boundElsewhere: null })).toEqual([]);
+    expect(parseBoundElsewhere(null)).toEqual([]);
+    expect(parseBoundElsewhere(undefined)).toEqual([]);
+    expect(parseBoundElsewhere("garbage")).toEqual([]);
+    expect(parseBoundElsewhere(42)).toEqual([]);
+  });
+
+  it("filters out malformed items instead of throwing (platform must be a string)", () => {
+    const body = {
+      boundElsewhere: [
+        { platform: "INSTAGRAM", campaignId: "camp-1", campaignName: "Ok" },
+        { platform: 123, campaignId: "camp-2", campaignName: "Bad platform type" },
+        { campaignId: "camp-3", campaignName: "Missing platform" },
+        null,
+        "not an object",
+      ],
+    };
+    expect(parseBoundElsewhere(body)).toEqual([
+      { platform: "INSTAGRAM", campaignId: "camp-1", campaignName: "Ok", reason: "bound_elsewhere" },
+    ]);
+  });
+
+  it("filters out items missing campaignId — the real BoundElsewhereOutcome contract always includes it", () => {
+    // Matches lib/providers/pfm-reconcile.ts's BoundElsewhereOutcome, which
+    // always sets campaignId (bound_elsewhere reports the current OR
+    // requested campaign id, never omits it). A response missing it is
+    // malformed and must be dropped, not rendered with an undefined id.
+    const body = {
+      boundElsewhere: [{ platform: "INSTAGRAM", campaignName: "No id" }],
+    };
+    expect(parseBoundElsewhere(body)).toEqual([]);
+  });
+
+  // C3 (round 2): the R3 slot_occupied outcome must be distinguishable from
+  // the original bound_elsewhere case so callers render the right copy.
+  describe("reason passthrough (C3)", () => {
+    it("passes through reason: 'slot_occupied' when the server sets it", () => {
+      const body = {
+        boundElsewhere: [
+          { platform: "INSTAGRAM", campaignId: "camp-1", campaignName: "Growth Push", reason: "slot_occupied" },
+        ],
+      };
+      expect(parseBoundElsewhere(body)).toEqual([
+        { platform: "INSTAGRAM", campaignId: "camp-1", campaignName: "Growth Push", reason: "slot_occupied" },
+      ]);
+    });
+
+    it("defaults an EXPLICITLY-omitted reason field to 'bound_elsewhere' (pre-C3 server response shape)", () => {
+      // Simulates a response from before this field existed — no `reason`
+      // key at all on the wire.
+      const body = {
+        boundElsewhere: [
+          { platform: "TIKTOK", campaignId: "camp-2", campaignName: "Q3 Launch" },
+        ],
+      };
+      const parsed = parseBoundElsewhere(body);
+      expect(parsed).toHaveLength(1);
+      expect(parsed[0].reason).toBe("bound_elsewhere");
+    });
+
+    it("normalises an unrecognised/garbage reason value to 'bound_elsewhere' rather than passing it through raw", () => {
+      const body = {
+        boundElsewhere: [
+          { platform: "INSTAGRAM", campaignId: "camp-1", campaignName: "X", reason: "totally_made_up" },
+        ],
+      };
+      const parsed = parseBoundElsewhere(body);
+      expect(parsed).toHaveLength(1);
+      expect(parsed[0].reason).toBe("bound_elsewhere");
+    });
+
+    it("preserves reason per-item when a mixed batch has both outcome types", () => {
+      const body = {
+        boundElsewhere: [
+          { platform: "INSTAGRAM", campaignId: "camp-1", campaignName: "A", reason: "bound_elsewhere" },
+          { platform: "TIKTOK", campaignId: "camp-2", campaignName: "B", reason: "slot_occupied" },
+        ],
+      };
+      const parsed = parseBoundElsewhere(body);
+      expect(parsed[0].reason).toBe("bound_elsewhere");
+      expect(parsed[1].reason).toBe("slot_occupied");
+    });
+  });
+});
+
+/* ------------------------------------------------------------------ *
+ * parseBoundElsewhereFromQuery — the mobile full-page-redirect channel.
+ *
+ * These params are ATTACKER-FORGEABLE (anyone can craft the return URL), so
+ * the helper must: drop malformed/oversized payloads, normalize a forged
+ * `reason` through the SAME rules as the trusted API path, and carry the
+ * campaign name only ever as an INERT string (rendering safety is React's job
+ * — the helper never strips it, so we assert it survives verbatim as data).
+ * ------------------------------------------------------------------ */
+describe("parseBoundElsewhereFromQuery (redirect channel)", () => {
+  function q(params: Record<string, string>): URLSearchParams {
+    const p = new URLSearchParams();
+    for (const [k, v] of Object.entries(params)) p.set(k, v);
+    return p;
+  }
+
+  it("reconstructs a well-formed slot_occupied outcome (accepts URLSearchParams)", () => {
+    expect(
+      parseBoundElsewhereFromQuery(
+        q({
+          be_platform: "INSTAGRAM",
+          be_campaignId: "camp-1",
+          be_campaignName: "Growth Push",
+          be_reason: "slot_occupied",
+        }),
+      ),
+    ).toEqual([
+      {
+        platform: "INSTAGRAM",
+        campaignId: "camp-1",
+        campaignName: "Growth Push",
+        reason: "slot_occupied",
+      },
+    ]);
+  });
+
+  it("accepts a raw query string and decodes percent/plus encoding", () => {
+    expect(
+      parseBoundElsewhereFromQuery(
+        "be_platform=INSTAGRAM&be_campaignId=camp-1&be_campaignName=Growth+Push&be_reason=bound_elsewhere",
+      ),
+    ).toEqual([
+      {
+        platform: "INSTAGRAM",
+        campaignId: "camp-1",
+        campaignName: "Growth Push",
+        reason: "bound_elsewhere",
+      },
+    ]);
+  });
+
+  it("returns [] when the required be_platform / be_campaignId keys are absent", () => {
+    expect(parseBoundElsewhereFromQuery(q({}))).toEqual([]);
+    expect(
+      parseBoundElsewhereFromQuery(q({ be_platform: "INSTAGRAM" })),
+    ).toEqual([]);
+    expect(
+      parseBoundElsewhereFromQuery(q({ be_campaignId: "camp-1" })),
+    ).toEqual([]);
+  });
+
+  it("defaults a missing reason to bound_elsewhere; name may be absent (null)", () => {
+    expect(
+      parseBoundElsewhereFromQuery(
+        q({ be_platform: "TIKTOK", be_campaignId: "camp-2" }),
+      ),
+    ).toEqual([
+      {
+        platform: "TIKTOK",
+        campaignId: "camp-2",
+        campaignName: null,
+        reason: "bound_elsewhere",
+      },
+    ]);
+  });
+
+  // MUTATION SMOKE (c): the redirect path funnels through parseBoundElsewhere.
+  // Remove that normalization and a forged `reason` would pass through raw —
+  // this assertion goes RED.
+  it("normalizes a forged/unknown reason to bound_elsewhere (never raw passthrough)", () => {
+    const parsed = parseBoundElsewhereFromQuery(
+      q({
+        be_platform: "INSTAGRAM",
+        be_campaignId: "camp-1",
+        be_campaignName: "X",
+        be_reason: "totally_made_up",
+      }),
+    );
+    expect(parsed).toHaveLength(1);
+    expect(parsed[0].reason).toBe("bound_elsewhere");
+  });
+
+  it("only ever yields slot_occupied for the EXACT literal reason", () => {
+    expect(
+      parseBoundElsewhereFromQuery(
+        q({ be_platform: "INSTAGRAM", be_campaignId: "c", be_reason: "slot_occupied " }),
+      )[0].reason,
+    ).toBe("bound_elsewhere"); // trailing space ⇒ not the literal
+    expect(
+      parseBoundElsewhereFromQuery(
+        q({ be_platform: "INSTAGRAM", be_campaignId: "c", be_reason: "slot_occupied" }),
+      )[0].reason,
+    ).toBe("slot_occupied");
+  });
+
+  it("carries a `<script>`/javascript: campaign name verbatim as INERT DATA (never strips, never executes)", () => {
+    // The helper does NOT sanitize the string — it returns it as-is so React
+    // can render it as inert text. What it must NOT do is treat it as anything
+    // other than an opaque string.
+    const scriptName = "<script>alert(1)</script>";
+    expect(
+      parseBoundElsewhereFromQuery(
+        q({
+          be_platform: "INSTAGRAM",
+          be_campaignId: "camp-1",
+          be_campaignName: scriptName,
+          be_reason: "bound_elsewhere",
+        }),
+      ),
+    ).toEqual([
+      {
+        platform: "INSTAGRAM",
+        campaignId: "camp-1",
+        campaignName: scriptName,
+        reason: "bound_elsewhere",
+      },
+    ]);
+    // A javascript: URI name is likewise just data.
+    expect(
+      parseBoundElsewhereFromQuery(
+        q({
+          be_platform: "TIKTOK",
+          be_campaignId: "camp-2",
+          be_campaignName: "javascript:alert(document.cookie)",
+        }),
+      )[0].campaignName,
+    ).toBe("javascript:alert(document.cookie)");
+  });
+
+  it("drops an oversized (forged ~10KB) campaign name entirely — outcome absent", () => {
+    const huge = "x".repeat(10_000);
+    expect(
+      parseBoundElsewhereFromQuery(
+        q({
+          be_platform: "INSTAGRAM",
+          be_campaignId: "camp-1",
+          be_campaignName: huge,
+          be_reason: "slot_occupied",
+        }),
+      ),
+    ).toEqual([]);
+  });
+
+  it("drops oversized required keys (platform / campaignId) as absent", () => {
+    expect(
+      parseBoundElsewhereFromQuery(
+        q({ be_platform: "x".repeat(100), be_campaignId: "camp-1" }),
+      ),
+    ).toEqual([]);
+    expect(
+      parseBoundElsewhereFromQuery(
+        q({ be_platform: "INSTAGRAM", be_campaignId: "y".repeat(500) }),
+      ),
+    ).toEqual([]);
   });
 });
 

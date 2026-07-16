@@ -260,4 +260,25 @@ describe("GET /api/campaigns/[id]/videos/earnings — brand pay override parity"
     expect(body.videos[0].attributedTotal).toBe(42.5);
     expect(body.totalEarnings).toBe(42.5);
   });
+
+  it("surfaces the brand override ATTRIBUTION (source/orig/reason) to the creator", async () => {
+    // The route selects the attribution columns and the shared builder passes
+    // them through, so the creator lens can render "Adjusted by your brand:
+    // $orig → $new (reason)".
+    mockPrisma.platformPost.findMany.mockResolvedValue([
+      pp({
+        id: "pp-ov",
+        viewCount: 5000,
+        manualEarningsOverride: 42.5,
+        overrideSource: "BRAND",
+        overrideOriginalCents: 2500,
+        overrideReason: "Loyalty bonus",
+      }),
+    ]);
+    const res = await GET(req(), params);
+    const body = await res.json();
+    expect(body.videos[0].overrideSource).toBe("BRAND");
+    expect(body.videos[0].overrideOriginalCents).toBe(2500);
+    expect(body.videos[0].overrideReason).toBe("Loyalty bonus");
+  });
 });
