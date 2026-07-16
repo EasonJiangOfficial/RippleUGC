@@ -31,6 +31,11 @@ import { AlertsPagination } from "./AlertsPagination";
 import { alertsApiBase, type AlertsVariant } from "./useUnreadAlerts";
 
 const PAGE_SIZE = 20;
+// Collapsed initial render (§7 follow-up): the Discord card used to sit below
+// up to PAGE_SIZE alert rows. Show just the first few and let the org expand
+// to today's full paginated view on demand, so Discord routing is visible
+// near the top by default.
+const COLLAPSED_LIMIT = 3;
 
 interface AlertsListPayload {
   alerts: OrgTrendAlertDTO[];
@@ -53,6 +58,9 @@ export function AlertsPageClient({ variant }: AlertsPageClientProps) {
   const [isLoading, setIsLoading] = useState(true);
   const [filters, setFilters] = useState<AlertsFilters>(DEFAULT_ALERTS_FILTERS);
   const [page, setPage] = useState(1);
+  // Collapsed by default; expands to the full paginated list and stays
+  // expanded for the rest of the session (no show-less).
+  const [isExpanded, setIsExpanded] = useState(false);
   // Monotonic request id — a slow stale fetch never overwrites a newer one.
   const requestIdRef = useRef(0);
 
@@ -293,7 +301,7 @@ export function AlertsPageClient({ variant }: AlertsPageClientProps) {
       <div className="space-y-6" aria-busy="true" aria-label="Loading alerts">
         <Header variant={variant} unreadCount={null} />
         <div className="space-y-3">
-          {Array.from({ length: 5 }).map((_, i) => (
+          {Array.from({ length: COLLAPSED_LIMIT }).map((_, i) => (
             <div
               key={i}
               className="skeleton-shimmer h-[120px] rounded-lg surface-card"
@@ -332,8 +340,15 @@ export function AlertsPageClient({ variant }: AlertsPageClientProps) {
   }
 
   const alerts = data?.alerts ?? [];
-  const wins = alerts.filter((a) => a.group === "WINS");
-  const attention = alerts.filter((a) => a.group === "NEEDS_ATTENTION");
+  const total = data?.total ?? 0;
+  // total <= COLLAPSED_LIMIT: nothing to collapse, so behave exactly like
+  // the expanded state (no button, pagination shown as before).
+  const showFullList = isExpanded || total <= COLLAPSED_LIMIT;
+  const visibleAlerts = showFullList
+    ? alerts
+    : alerts.slice(0, COLLAPSED_LIMIT);
+  const wins = visibleAlerts.filter((a) => a.group === "WINS");
+  const attention = visibleAlerts.filter((a) => a.group === "NEEDS_ATTENTION");
   const hasActiveFilters =
     filters.status !== DEFAULT_ALERTS_FILTERS.status ||
     filters.group !== DEFAULT_ALERTS_FILTERS.group ||
@@ -421,12 +436,24 @@ export function AlertsPageClient({ variant }: AlertsPageClientProps) {
               onPing={pingDiscord}
             />
           )}
-          <AlertsPagination
-            page={data?.page ?? page}
-            limit={data?.limit ?? PAGE_SIZE}
-            total={data?.total ?? 0}
-            onPageChange={setPage}
-          />
+          {showFullList ? (
+            <AlertsPagination
+              page={data?.page ?? page}
+              limit={data?.limit ?? PAGE_SIZE}
+              total={total}
+              onPageChange={setPage}
+            />
+          ) : (
+            <div className="flex justify-center">
+              <Button
+                variant="secondary"
+                size="sm"
+                onClick={() => setIsExpanded(true)}
+              >
+                Show all {total} alerts
+              </Button>
+            </div>
+          )}
         </>
       )}
 

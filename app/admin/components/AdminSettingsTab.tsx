@@ -1,5 +1,6 @@
 "use client";
 
+import { useState } from "react";
 import { motion } from "framer-motion";
 import { Button } from "@/components/ui/Button";
 import {
@@ -12,6 +13,10 @@ import {
   Bot,
   Power,
   Mail,
+  DollarSign,
+  Pencil,
+  Check,
+  X,
 } from "lucide-react";
 import {
   SettingField,
@@ -73,6 +78,205 @@ function SettingsGroup({
   );
 }
 
+
+// ─── Brand billing defaults (relocated off the retired Brand Billing tab) ────
+
+interface BrandBillingSettingsGroupProps {
+  settingsForm: SiteSettingsData;
+  onSetSettingsForm: (form: SiteSettingsData) => void;
+}
+
+/**
+ * Brand billing defaults — per-seat price + Calendly URL used by the brand
+ * "Contact Sales" CTA and by the invoice sender's amount calculation.
+ *
+ * Unlike the sibling `SettingsGroup`s on this tab (which stage edits in
+ * `settingsForm` and only persist on the page-level "Save settings" button),
+ * these two fields keep their ORIGINAL inline edit-and-immediately-PATCH
+ * behavior from the retired AdminBrandBillingTab: each field PATCHes
+ * `/api/admin/settings` with only itself in the body the moment the admin
+ * confirms an edit. That preserves the exact payload shapes the backend
+ * validates (`{ brandSeatPriceUsd }` / `{ brandCalendlyUrl }`) and means a
+ * brand's seat price can be corrected without touching (or being blocked by)
+ * unrelated unsaved edits elsewhere on this tab.
+ */
+function BrandBillingSettingsGroup({
+  settingsForm,
+  onSetSettingsForm,
+}: BrandBillingSettingsGroupProps) {
+  const [editingPrice, setEditingPrice] = useState(false);
+  const [editPrice, setEditPrice] = useState("");
+  const [editingCalendly, setEditingCalendly] = useState(false);
+  const [editCalendly, setEditCalendly] = useState("");
+  const [savingSeatPrice, setSavingSeatPrice] = useState(false);
+  const [savingCalendly, setSavingCalendly] = useState(false);
+
+  const seatPrice = settingsForm.brandSeatPriceUsd;
+  const calendlyUrl = settingsForm.brandCalendlyUrl ?? "";
+
+  const handleSaveSeatPrice = async () => {
+    const newPrice = parseFloat(editPrice);
+    if (isNaN(newPrice) || newPrice < 0) return;
+
+    setSavingSeatPrice(true);
+    try {
+      const res = await fetch("/api/admin/settings", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ brandSeatPriceUsd: newPrice }),
+      });
+      if (res.ok) {
+        onSetSettingsForm({ ...settingsForm, brandSeatPriceUsd: newPrice });
+        setEditingPrice(false);
+      }
+    } catch {
+      // ignore
+    } finally {
+      setSavingSeatPrice(false);
+    }
+  };
+
+  const handleSaveCalendly = async () => {
+    setSavingCalendly(true);
+    try {
+      const res = await fetch("/api/admin/settings", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ brandCalendlyUrl: editCalendly || null }),
+      });
+      if (res.ok) {
+        onSetSettingsForm({
+          ...settingsForm,
+          brandCalendlyUrl: editCalendly || null,
+        });
+        setEditingCalendly(false);
+      }
+    } catch {
+      // ignore
+    } finally {
+      setSavingCalendly(false);
+    }
+  };
+
+  return (
+    <SettingsGroup
+      icon={DollarSign}
+      iconBg="bg-emerald-500/10"
+      iconColor="text-emerald-500"
+      title="Brand billing defaults"
+      hint="Per-seat price and Calendly link used by brand invoicing"
+      className="lg:col-span-2"
+    >
+      {/* Per-seat price */}
+      <div className="flex items-center justify-between">
+        <div>
+          <p className="text-sm font-medium text-themed">Per-seat price</p>
+          <p className="text-xs text-themed-muted">
+            Charged per creator linked to a brand
+          </p>
+        </div>
+        {editingPrice ? (
+          <div className="flex items-center gap-2">
+            <span className="text-sm text-themed-muted">$</span>
+            <input
+              type="number"
+              step="0.01"
+              min="0"
+              value={editPrice}
+              onChange={(e) => setEditPrice(e.target.value)}
+              className="w-24 rounded-lg border border-themed bg-[var(--surface-secondary)] h-8 px-2 text-sm text-themed"
+              autoFocus
+            />
+            <button
+              onClick={handleSaveSeatPrice}
+              disabled={savingSeatPrice}
+              aria-label="Save seat price"
+              className="p-1.5 rounded-lg hover:bg-emerald-500/20 text-emerald-400 transition-colors disabled:opacity-50"
+            >
+              <Check className="w-4 h-4" />
+            </button>
+            <button
+              onClick={() => setEditingPrice(false)}
+              aria-label="Cancel seat price edit"
+              className="p-1.5 rounded-lg hover:bg-red-500/20 text-red-400 transition-colors"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+        ) : (
+          <div className="flex items-center gap-2">
+            <span className="text-lg font-bold font-mono tabular-nums text-themed">
+              ${seatPrice.toFixed(2)}
+            </span>
+            <button
+              onClick={() => {
+                setEditPrice(seatPrice.toString());
+                setEditingPrice(true);
+              }}
+              aria-label="Edit seat price"
+              className="p-1.5 rounded-lg hover:bg-blue-500/20 text-blue-400 transition-colors"
+            >
+              <Pencil className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        )}
+      </div>
+
+      {/* Calendly URL */}
+      <div className="flex items-center justify-between">
+        <div>
+          <p className="text-sm font-medium text-themed">Calendly URL</p>
+          <p className="text-xs text-themed-muted">
+            Link for brand &quot;Contact Sales&quot; CTA
+          </p>
+        </div>
+        {editingCalendly ? (
+          <div className="flex items-center gap-2">
+            <input
+              type="url"
+              value={editCalendly}
+              onChange={(e) => setEditCalendly(e.target.value)}
+              placeholder="https://calendly.com/..."
+              className="w-64 rounded-lg border border-themed bg-[var(--surface-secondary)] h-8 px-2 text-sm text-themed"
+              autoFocus
+            />
+            <button
+              onClick={handleSaveCalendly}
+              disabled={savingCalendly}
+              aria-label="Save Calendly URL"
+              className="p-1.5 rounded-lg hover:bg-emerald-500/20 text-emerald-400 transition-colors disabled:opacity-50"
+            >
+              <Check className="w-4 h-4" />
+            </button>
+            <button
+              onClick={() => setEditingCalendly(false)}
+              aria-label="Cancel Calendly URL edit"
+              className="p-1.5 rounded-lg hover:bg-red-500/20 text-red-400 transition-colors"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+        ) : (
+          <div className="flex items-center gap-2">
+            <span className="text-sm text-themed truncate max-w-[200px]">
+              {calendlyUrl || "Not set"}
+            </span>
+            <button
+              onClick={() => {
+                setEditCalendly(calendlyUrl);
+                setEditingCalendly(true);
+              }}
+              aria-label="Edit Calendly URL"
+              className="p-1.5 rounded-lg hover:bg-blue-500/20 text-blue-400 transition-colors"
+            >
+              <Pencil className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        )}
+      </div>
+    </SettingsGroup>
+  );
+}
 
 function syncOrchestratorHour(
   settingsForm: SiteSettingsData,
@@ -281,6 +485,11 @@ export default function AdminSettingsTab({
                 background worker.
               </p>
             </SettingsGroup>
+
+            <BrandBillingSettingsGroup
+              settingsForm={settingsForm}
+              onSetSettingsForm={onSetSettingsForm}
+            />
 
             <SettingsGroup
               icon={Power}
