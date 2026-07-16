@@ -28,6 +28,7 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { resolveActingUserId } from "@/lib/community/acting-user";
+import { reconcileImpersonatedCommunity } from "@/lib/community/member-access";
 import { COMMUNITY_ORG_TYPE } from "@/lib/community/gating";
 
 export type CommunityOpportunityMemberSuccess = {
@@ -75,17 +76,13 @@ export async function requireCommunityMemberForOpportunities(
   }
   const memberId = acting.actingUserId;
 
-  // 1b. CJ-7: an active impersonation is bound to ITS OWN community (leaderId).
-  // A leader of A "viewing as" a member who is ALSO shared with B must NOT reach
-  // B's member Opportunities surface through the impersonation. Reconcile the
-  // cookie's leaderId against the accessed communityId BEFORE any org/membership
-  // lookup — 404 (never reveal the org, its branding, or the flag). Only the NEW
-  // opportunities surface is scoped here; the pre-existing members-view route is
-  // deliberately untouched.
-  if (acting.impersonating && acting.leaderId !== communityId) {
-    return memberError(
-      NextResponse.json({ error: "Community not found" }, { status: 404 }),
-    );
+  // 1b. J2-3 (was CJ-7): reconcile the impersonation binding via the ONE shared
+  // guard (lib/community/member-access) BEFORE any org/membership lookup — a
+  // leader of A "viewing as" a member shared with B cannot reach B's member
+  // Opportunities surface. 404 (never reveal the org, its branding, or the flag).
+  const mismatch = reconcileImpersonatedCommunity(acting, communityId);
+  if (mismatch) {
+    return memberError(mismatch);
   }
 
   // 2. The org must exist AND be a role=BRAND, orgType=COMMUNITY org. Both are

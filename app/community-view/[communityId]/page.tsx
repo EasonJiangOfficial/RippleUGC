@@ -21,6 +21,7 @@ import { notFound } from "next/navigation";
 import { prisma } from "@/lib/prisma";
 import { requireSession } from "@/lib/session";
 import { resolveActingUserId } from "@/lib/community/acting-user";
+import { isImpersonationCommunityMismatch } from "@/lib/community/member-access";
 import { COMMUNITY_ORG_TYPE } from "@/lib/community/gating";
 import { parseBrandThemeColors } from "@/lib/brand-theme";
 import { BrandThemeStyle } from "@/components/brand/BrandThemeStyle";
@@ -60,13 +61,12 @@ export default async function CommunityMemberViewPage({ params }: PageProps) {
   const acting = await resolveActingUserId(sessionUserId);
   const userId = acting.actingUserId ?? sessionUserId;
 
-  // 1b. CJ-7: an active impersonation is bound to ITS OWN community (leaderId).
-  // A leader of A "viewing as" a member who is ALSO shared with community B must
-  // not render B's member page (board + branding + opportunitiesEnabled) through
-  // the impersonation. Reconcile the impersonation's leaderId against the URL
-  // communityId BEFORE any org field is read → notFound() (learns nothing). The
-  // member's OWN, non-impersonated access is unaffected (impersonating=false).
-  if (acting.impersonating && acting.leaderId !== communityId) notFound();
+  // 1b. J2-3 (was CJ-7): reconcile the impersonation binding via the ONE shared
+  // predicate (lib/community/member-access) BEFORE any org field is read → a
+  // leader of A "viewing as" a member shared with B cannot render B's member page
+  // through the impersonation. notFound() (learns nothing); the member's OWN,
+  // non-impersonated access is unaffected.
+  if (isImpersonationCommunityMismatch(acting, communityId)) notFound();
 
   // 2. The target must be a real role=BRAND, orgType=COMMUNITY org. Selected
   //    WITHOUT brandColors/opportunitiesEnabled — existence/type only, so no
