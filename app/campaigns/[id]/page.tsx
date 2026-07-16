@@ -592,13 +592,32 @@ export default function CampaignDetailPage() {
     "INSTAGRAM" | "TIKTOK" | "YOUTUBE" | "FACEBOOK" | null
   >(null);
   const [matchingActive, setMatchingActive] = useState(false);
-  // Platform → the campaign name it's actively bound to, set when a connect
-  // attempt's sync-from-pfm poll reports the account already in use on
-  // another campaign (R1: this card used to stay silent — see
-  // components/accounts/BoundElsewhereCard.tsx, which both this page and the
-  // wizard's StepAccounts render for the same outcome).
+  // Platform → the outcome of the last connect attempt that couldn't attach
+  // (either actively bound to ANOTHER campaign, or reactivated orphaned
+  // because this campaign's platform slot is already occupied), set when a
+  // connect attempt's sync-from-pfm poll reports it (R1: this card used to
+  // stay silent — see components/accounts/BoundElsewhereCard.tsx, which both
+  // this page and the wizard's StepAccounts render for the same outcome).
+  //
+  // C1 (round 2): each platform block below renders this card gated ONLY on
+  // `connectingPlatform !== P` — deliberately NOT on
+  // `<platform>Accounts.length === 0`. The header "Connect" button stays
+  // live even when a platform already has an account (connecting a SECOND
+  // account for later reassignment via the Accounts page is a supported
+  // workflow, same as the wizard's "Connect another <platform>" button), so
+  // a bound_elsewhere/slot_occupied outcome from THAT attempt must render
+  // regardless of whether an existing account is already linked — otherwise
+  // this state is set and nothing ever shows it, the exact silent no-op this
+  // card exists to prevent. We chose "surface independent of the gate" over
+  // "suppress the header Connect button when occupied" because suppressing
+  // it would block the legitimate multi-account-then-reassign flow.
   const [boundElsewhere, setBoundElsewhere] = useState<
-    Partial<Record<"INSTAGRAM" | "TIKTOK" | "YOUTUBE" | "FACEBOOK", string>>
+    Partial<
+      Record<
+        "INSTAGRAM" | "TIKTOK" | "YOUTUBE" | "FACEBOOK",
+        { readonly campaignName: string; readonly reason: "bound_elsewhere" | "slot_occupied" }
+      >
+    >
   >({});
 
   // Begin a Connect button's OAuth popup, recording the platform so the
@@ -764,7 +783,10 @@ export default function CampaignDetailPage() {
             boundElsewhereHit = true;
             setBoundElsewhere((prev) => ({
               ...prev,
-              [P]: be.campaignName ?? "another campaign",
+              [P]: {
+                campaignName: be.campaignName ?? "another campaign",
+                reason: be.reason ?? "bound_elsewhere",
+              },
             }));
             break;
           }
@@ -2583,15 +2605,18 @@ export default function CampaignDetailPage() {
             </button>
           </div>
           {connectingPlatform === "INSTAGRAM" && <ConnectingRow />}
-          {instagramAccounts.length === 0 && connectingPlatform !== "INSTAGRAM" ? (
-            boundElsewhere.INSTAGRAM ? (
-              <BoundElsewhereCard platformLabel="Instagram" campaignName={boundElsewhere.INSTAGRAM} />
-            ) : (
+          {connectingPlatform !== "INSTAGRAM" && boundElsewhere.INSTAGRAM && (
+            <BoundElsewhereCard
+              platformLabel="Instagram"
+              campaignName={boundElsewhere.INSTAGRAM.campaignName}
+              reason={boundElsewhere.INSTAGRAM.reason}
+            />
+          )}
+          {instagramAccounts.length === 0 && connectingPlatform !== "INSTAGRAM" && !boundElsewhere.INSTAGRAM ? (
             <div className="py-5 text-center border border-dashed border-themed rounded-xl">
               <p className="text-sm text-themed-dim">No Instagram accounts linked</p>
               <button onClick={() => startConnect("instagram")} className="mt-2 text-xs text-blue-400 hover:text-blue-300 transition-colors">Connect Instagram →</button>
             </div>
-            )
           ) : (
             <div className="space-y-2">
               {instagramAccounts.map((a) => {
@@ -2650,15 +2675,18 @@ export default function CampaignDetailPage() {
             </button>
           </div>
           {connectingPlatform === "TIKTOK" && <ConnectingRow />}
-          {tiktokAccounts.length === 0 && connectingPlatform !== "TIKTOK" ? (
-            boundElsewhere.TIKTOK ? (
-              <BoundElsewhereCard platformLabel="TikTok" campaignName={boundElsewhere.TIKTOK} />
-            ) : (
+          {connectingPlatform !== "TIKTOK" && boundElsewhere.TIKTOK && (
+            <BoundElsewhereCard
+              platformLabel="TikTok"
+              campaignName={boundElsewhere.TIKTOK.campaignName}
+              reason={boundElsewhere.TIKTOK.reason}
+            />
+          )}
+          {tiktokAccounts.length === 0 && connectingPlatform !== "TIKTOK" && !boundElsewhere.TIKTOK ? (
             <div className="py-5 text-center border border-dashed border-themed rounded-xl">
               <p className="text-sm text-themed-dim">No TikTok accounts linked</p>
               <button onClick={() => startConnect("tiktok")} className="mt-2 text-xs text-themed-dim hover:text-themed-muted transition-colors">Connect TikTok →</button>
             </div>
-            )
           ) : (
             <div className="space-y-2">
               {tiktokAccounts.map((a) => {
@@ -2720,15 +2748,18 @@ export default function CampaignDetailPage() {
             </button>
           </div>
           {connectingPlatform === "YOUTUBE" && <ConnectingRow />}
-          {youtubeAccounts.length === 0 && connectingPlatform !== "YOUTUBE" ? (
-            boundElsewhere.YOUTUBE ? (
-              <BoundElsewhereCard platformLabel="YouTube" campaignName={boundElsewhere.YOUTUBE} />
-            ) : (
+          {connectingPlatform !== "YOUTUBE" && boundElsewhere.YOUTUBE && (
+            <BoundElsewhereCard
+              platformLabel="YouTube"
+              campaignName={boundElsewhere.YOUTUBE.campaignName}
+              reason={boundElsewhere.YOUTUBE.reason}
+            />
+          )}
+          {youtubeAccounts.length === 0 && connectingPlatform !== "YOUTUBE" && !boundElsewhere.YOUTUBE ? (
             <div className="py-5 text-center border border-dashed border-themed rounded-xl">
               <p className="text-sm text-themed-dim">No YouTube accounts linked</p>
               <button onClick={() => startConnect("youtube")} className="mt-2 text-xs text-[var(--chart-youtube)] hover:opacity-80 transition-opacity">Connect YouTube →</button>
             </div>
-            )
           ) : (
             <div className="space-y-2">
               {youtubeAccounts.map((a) => {
@@ -2784,10 +2815,14 @@ export default function CampaignDetailPage() {
             </button>
           </div>
           {connectingPlatform === "FACEBOOK" && <ConnectingRow />}
-          {facebookAccounts.length === 0 && connectingPlatform !== "FACEBOOK" ? (
-            boundElsewhere.FACEBOOK ? (
-              <BoundElsewhereCard platformLabel="Facebook" campaignName={boundElsewhere.FACEBOOK} />
-            ) : (
+          {connectingPlatform !== "FACEBOOK" && boundElsewhere.FACEBOOK && (
+            <BoundElsewhereCard
+              platformLabel="Facebook"
+              campaignName={boundElsewhere.FACEBOOK.campaignName}
+              reason={boundElsewhere.FACEBOOK.reason}
+            />
+          )}
+          {facebookAccounts.length === 0 && connectingPlatform !== "FACEBOOK" && !boundElsewhere.FACEBOOK ? (
             <div className="py-5 text-center border border-dashed border-themed rounded-xl">
               <p className="text-sm text-themed-dim">No Facebook pages linked</p>
               <p className="mt-1 mx-auto max-w-xs text-xs text-themed-dim">
@@ -2795,7 +2830,6 @@ export default function CampaignDetailPage() {
               </p>
               <button onClick={() => startConnect("facebook")} className="mt-2 text-xs text-blue-400 hover:text-blue-300 transition-colors">Connect Facebook →</button>
             </div>
-            )
           ) : (
             <div className="space-y-2">
               {facebookAccounts.map((a) => {
