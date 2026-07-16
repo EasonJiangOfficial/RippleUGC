@@ -565,7 +565,20 @@ async function computePayCycleEntryValues(
       // bonusPay); totalPay = base/bonus combination + cpmPay + overrides —
       // see lib/pay-aggregate.ts for the REPLACE/ADD interaction.
       cpmPay: agg.cpmPay,
-      totalPay: agg.totalPay,
+      // L-5 (Lens-2 LOW#2): round totalPay to whole cents (2dp = the Decimal(12,2)
+      // PayCycleEntry.totalPay column precision) at this SHARED compute-core boundary,
+      // so BOTH consumers carry the IDENTICAL value: the persist path
+      // (calculatePayCycleEntries) writes an already-2dp Decimal into the 2dp column
+      // (identity — the DB never re-rounds), and the pure in-memory funding preview
+      // (computePreviewPayCycleEntries) returns that same 2dp value. The Wise-eligible
+      // SET digest is computed pre-close from the in-memory entries and at close from
+      // the DB-persisted entries; rounding here makes the two digests agree BY
+      // CONSTRUCTION, with zero dependence on the DB's rounding mode. Today every pay
+      // component is exactly 2dp (cpmPay is pre-rounded in lib/pay-cpm; base/bonus/
+      // override are 2dp columns), so this is a NO-OP identity — it forecloses a FUTURE
+      // sub-cent pay component making preview-cents and close-cents differ by 1 → a
+      // spurious DEBIT_DRIFT that would fail-CLOSE a legitimate Wise close.
+      totalPay: agg.totalPay.toDecimalPlaces(2, Prisma.Decimal.ROUND_HALF_UP),
     });
   }
 

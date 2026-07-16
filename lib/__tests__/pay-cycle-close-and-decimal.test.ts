@@ -71,8 +71,13 @@ vi.mock("@/lib/site-settings", () => ({
   invalidateSettingsCache: vi.fn(),
 }));
 
-import { closePayCycle, calculatePayCycleEntries } from "@/lib/pay-cycle-service";
+import {
+  closePayCycle,
+  calculatePayCycleEntries,
+  computePreviewPayCycleEntries,
+} from "@/lib/pay-cycle-service";
 import { payCycleBoundaryLockKey } from "@/lib/pay-cycle-boundary-lock";
+import { wiseEligibleSetDigest } from "@/lib/payout/wise-eligibility";
 import { Prisma } from "@prisma/client";
 
 function dec(value: number | string): Prisma.Decimal {
@@ -178,6 +183,94 @@ describe("calculatePayCycleEntries — Decimal precision & accumulation", () => 
 
     const call = mockPrisma.payCycleEntry.upsert.mock.calls[0][0];
     expect((call.create.totalPay as Prisma.Decimal).toString()).toBe("0.3");
+  });
+
+  // ── L-5 (Lens-2 LOW#2): preview/close digest precision agreement ──────────────
+  // A SYNTHETIC sub-cent pay component (a 3dp manual override — not reproducible with
+  // today's 2dp columns, but computeAggregatePay does NOT round the override lane) is
+  // rounded to whole cents at the shared compute-core boundary, so the funding-preview
+  // digest (from in-memory entries) and the close digest (from DB-persisted Decimal(12,2)
+  // entries) agree BY CONSTRUCTION.
+  function wireSubCentOverride() {
+    const campaign = makeCampaign({ paymentPerVideo: 25 });
+    mockPrisma.payCycle.findUnique.mockResolvedValue(makePayCycle(campaign));
+    mockPrisma.scheduledPost.findMany.mockResolvedValue([
+      {
+        id: "sp-subcent",
+        userId: "creator-1",
+        targets: [
+          { viewCount: 100, platformPostId: "sc-0", connectedAccountId: "acct-1" },
+        ],
+      },
+    ]);
+    mockPrisma.platformPost.findMany.mockResolvedValue([
+      {
+        connectedAccountId: "acct-1",
+        platformPostId: "sc-0",
+        viewCount: 100,
+        postedAt: new Date("2026-01-02"),
+        excludeFromEarnings: false,
+        paymentPerVideoSnapshot: 25,
+        basePayMinViewsSnapshot: 0,
+        viewBonusesSnapshot: null,
+        viewBonusModeSnapshot: "REPLACE",
+        // 12.345 — an override with a sub-cent third digit; the override IS the pay,
+        // so the raw aggregate totalPay is exactly 12.345 (un-rounded upstream).
+        manualEarningsOverride: dec("12.345"),
+      },
+    ]);
+  }
+
+  it("L-5: the PERSIST path rounds a sub-cent totalPay to whole cents (12.345 → 12.35) before writing the Decimal(12,2) row", async () => {
+    wireSubCentOverride();
+
+    await calculatePayCycleEntries("pc-1");
+
+    const call = mockPrisma.payCycleEntry.upsert.mock.calls[0][0];
+    // The value written is already 2dp — the DB never has to re-round it.
+    expect((call.create.totalPay as Prisma.Decimal).toFixed(3)).toBe("12.350");
+  });
+
+  it("L-5: the in-memory PREVIEW entries carry the SAME 2dp value the DB persists — so preview & close digests AGREE by construction", async () => {
+    wireSubCentOverride();
+
+    const previewEntries = await computePreviewPayCycleEntries("pc-1");
+    expect(previewEntries).toHaveLength(1);
+    const previewTotal = previewEntries[0].totalPay;
+    // (a) The pure in-memory preview value is rounded to whole cents (NOT 12.345) — the
+    // exact fix. Without the compute-core rounding this reads "12.345" and step (c) fails.
+    expect(previewTotal.toFixed(3)).toBe("12.350");
+
+    // (b) Simulate the close path: entries are persisted to a Decimal(12,2) column and
+    // re-read. Because the preview value is ALREADY 2dp, the DB round-trip is identity.
+    const closeTotal = new Prisma.Decimal(previewTotal.toFixed(2));
+
+    // (c) Cents computed EXACTLY as previewWiseEligibilitySplit does on each path
+    // (Math.round(toNum(totalPay) * 100)) must be identical → the two digests agree.
+    const previewCents = Math.round(previewTotal.toNumber() * 100);
+    const closeCents = Math.round(closeTotal.toNumber() * 100);
+    expect(previewCents).toBe(1235);
+    expect(previewCents).toBe(closeCents);
+    expect(
+      wiseEligibleSetDigest([{ creatorId: "creator-1", amountCents: previewCents }]),
+    ).toBe(
+      wiseEligibleSetDigest([{ creatorId: "creator-1", amountCents: closeCents }]),
+    );
+  });
+
+  it("L-5: an all-2dp cycle is IDENTITY — the rounding never changes a currently-correct amount", async () => {
+    const campaign = makeCampaign({ paymentPerVideo: dec("33.33") });
+    mockPrisma.payCycle.findUnique.mockResolvedValue(makePayCycle(campaign));
+    mockPrisma.scheduledPost.findMany.mockResolvedValue([
+      makePost("creator-1", [10]),
+      makePost("creator-1", [10]),
+      makePost("creator-1", [10]),
+    ]);
+    mockPrisma.platformPost.findMany.mockResolvedValue([]);
+
+    const previewEntries = await computePreviewPayCycleEntries("pc-1");
+    // 33.33 × 3 = 99.99 exactly — a 2dp value passes through unchanged.
+    expect(previewEntries[0].totalPay.toFixed(2)).toBe("99.99");
   });
 
   it("manual override is summed in Decimal and added to base pay exactly", async () => {
