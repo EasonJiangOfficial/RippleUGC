@@ -11,14 +11,20 @@ import { ToastProvider } from "@/lib/toast-context";
 import { PendingInviteResolver } from "@/components/invites/PendingInviteResolver";
 import { isResolvingPendingInvite } from "@/lib/invites/pending-invite-storage";
 import { ToastWrapper } from "@/components/ui/ToastWrapper";
-import { Menu, X, PanelLeft } from "lucide-react";
-import { AnimatePresence, motion } from "framer-motion";
+import { Menu } from "lucide-react";
+import { cn } from "@/lib/utils";
+import {
+  Sheet,
+  SheetContent,
+  SheetTitle,
+} from "@/components/shadcn/sheet";
 import Link from "next/link";
 import { HelpWidget } from "@/components/help/HelpWidget";
 import { GlobalNotificationBell } from "@/components/layout/GlobalNotificationBell";
 import { ImpersonationBanner } from "@/components/ImpersonationBanner";
 import { AdminImpersonationBanner } from "@/components/AdminImpersonationBanner";
 import { classifyRoute, isShellLessRoute } from "@/lib/route-classification";
+import { useSidebarCollapse } from "@/lib/hooks/useSidebarCollapse";
 import { useAdminImpersonationStatus } from "@/lib/admin/use-admin-impersonation";
 import { adminActAsWorkspaceRedirect } from "@/lib/admin/act-as-routing";
 import { useImpersonationStatus } from "@/lib/community/use-impersonation";
@@ -55,32 +61,9 @@ export const AppLayout = ({ children }: { children: React.ReactNode }) => {
   const [mobileOpen, setMobileOpen] = useState(false);
   const closeMobile = useCallback(() => setMobileOpen(false), []);
 
-  // Desktop sidebar collapse state — persists to localStorage so the
-  // user's choice survives reloads. Defaults to expanded. Reads on mount
-  // (in useEffect) to avoid SSR/client hydration mismatches.
-  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
-  useEffect(() => {
-    if (typeof window === "undefined") return;
-    try {
-      const stored = window.localStorage.getItem("ripple:sidebar-collapsed");
-      if (stored === "1") setSidebarCollapsed(true);
-    } catch {
-      // localStorage unavailable — fall back to default (expanded)
-    }
-  }, []);
-  useEffect(() => {
-    if (typeof window === "undefined") return;
-    try {
-      window.localStorage.setItem(
-        "ripple:sidebar-collapsed",
-        sidebarCollapsed ? "1" : "0",
-      );
-    } catch {
-      // ignore
-    }
-  }, [sidebarCollapsed]);
-  const collapseSidebar = useCallback(() => setSidebarCollapsed(true), []);
-  const expandSidebar = useCallback(() => setSidebarCollapsed(false), []);
+  // Desktop sidebar icon-rail collapse — persisted to localStorage (shared hook).
+  const { collapsed: sidebarCollapsed, toggle: toggleSidebar } =
+    useSidebarCollapse("ripple:sidebar-collapsed");
 
   // Pathname classification lives in lib/route-classification.ts so the
   // rules are unit-testable without React/jsdom. The /portfolio/ relay
@@ -256,7 +239,7 @@ export const AppLayout = ({ children }: { children: React.ReactNode }) => {
           <button
             type="button"
             onClick={() => setMobileOpen(true)}
-            className="p-2 rounded-lg text-themed-muted hover:bg-themed-hover hover:text-themed transition-colors"
+            className="inline-flex h-11 w-11 items-center justify-center rounded-lg text-themed-muted hover:bg-themed-hover hover:text-themed transition-colors"
             aria-label="Open menu"
           >
             <Menu className="h-5 w-5" />
@@ -279,58 +262,30 @@ export const AppLayout = ({ children }: { children: React.ReactNode }) => {
           </Link>
         </div>
 
-        {/* Mobile slide-out sidebar */}
-        <AnimatePresence>
-          {mobileOpen && (
-            <>
-              {/* Backdrop */}
-              <motion.div
-                className="fixed inset-0 z-50 bg-black/40 backdrop-blur-sm lg:hidden"
-                initial={{ opacity: 0 }}
-                animate={{ opacity: 1 }}
-                exit={{ opacity: 0 }}
-                transition={{ duration: 0.2 }}
-                onClick={closeMobile}
-              />
-
-              {/* Panel — slides from left */}
-              <motion.div
-                className="fixed inset-y-0 left-0 z-50 w-60 flex flex-col bg-[var(--surface)] border-r border-themed lg:hidden"
-                initial={{ x: "-100%" }}
-                animate={{ x: 0 }}
-                exit={{ x: "-100%" }}
-                transition={{ type: "spring", damping: 30, stiffness: 300 }}
-              >
-                {/* Close button */}
-                <div className="absolute top-4 right-4 z-10">
-                  <button
-                    type="button"
-                    onClick={closeMobile}
-                    className="p-2 rounded-lg bg-black/5 dark:bg-white/5 text-themed-muted hover:text-themed hover:bg-black/10 dark:hover:bg-white/10 transition-colors"
-                    aria-label="Close menu"
-                  >
-                    <X className="w-5 h-5" />
-                  </button>
-                </div>
-
-                <SidebarContent onNavigate={closeMobile} />
-              </motion.div>
-            </>
-          )}
-        </AnimatePresence>
+        {/* Mobile slide-out sidebar — shadcn Sheet drawer. Same nav entries and
+            behavior as desktop (renders SidebarContent); closes on nav + route
+            change (closeMobile / the pathname effect above). */}
+        <Sheet open={mobileOpen} onOpenChange={setMobileOpen}>
+          <SheetContent
+            side="left"
+            className="w-60 max-w-[80vw] flex flex-col gap-0 p-0 bg-[var(--surface)] border-r border-themed lg:hidden"
+          >
+            <SheetTitle className="sr-only">Navigation menu</SheetTitle>
+            <SidebarContent onNavigate={closeMobile} />
+          </SheetContent>
+        </Sheet>
 
         <div className="flex flex-1 overflow-hidden">
           {/* Desktop sidebar — hidden below lg. Width animates between
-              w-60 (expanded) and w-0 (collapsed). overflow-hidden clips
-              the inner sidebar content while it animates away. */}
+              w-60 (expanded) and the w-16 icon rail (collapsed); the rail keeps
+              every nav item as an icon+tooltip (see Sidebar collapsed mode). */}
           <div
-            className={
-              "hidden lg:flex overflow-hidden transition-[width] duration-200 ease-out " +
-              (sidebarCollapsed ? "w-0" : "w-60")
-            }
-            aria-hidden={sidebarCollapsed}
+            className={cn(
+              "hidden lg:flex shrink-0 transition-[width] duration-200 ease-out",
+              sidebarCollapsed ? "w-16" : "w-60",
+            )}
           >
-            <Sidebar onCollapse={collapseSidebar} />
+            <Sidebar collapsed={sidebarCollapsed} onToggleCollapse={toggleSidebar} />
           </div>
           <main className="flex-1 overflow-y-auto relative z-10">
             <div className="mx-auto max-w-[1600px] px-4 sm:px-6 lg:px-10 xl:px-14 2xl:px-20 py-6 lg:py-8 2xl:py-10">
@@ -341,18 +296,6 @@ export const AppLayout = ({ children }: { children: React.ReactNode }) => {
           </main>
         </div>
 
-        {/* Floating expand button — only when desktop sidebar is
-            collapsed. Hidden below lg so mobile keeps its hamburger. */}
-        {sidebarCollapsed && (
-          <button
-            type="button"
-            onClick={expandSidebar}
-            aria-label="Open sidebar"
-            className="hidden lg:inline-flex fixed top-4 left-4 z-30 items-center justify-center h-9 w-9 rounded-lg bg-[var(--surface)] border border-themed text-themed-muted hover:bg-[var(--surface-hover)] hover:text-themed shadow-sm transition-colors"
-          >
-            <PanelLeft className="h-5 w-5" />
-          </button>
-        )}
         <HelpWidget />
       </div>
       </ImpersonationBanner>

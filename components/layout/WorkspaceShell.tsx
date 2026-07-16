@@ -19,9 +19,15 @@
 
 import React, { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
-import { AnimatePresence, motion } from "framer-motion";
-import { Menu, PanelLeft, X } from "lucide-react";
+import { Menu } from "lucide-react";
+import { cn } from "@/lib/utils";
+import {
+  Sheet,
+  SheetContent,
+  SheetTitle,
+} from "@/components/shadcn/sheet";
 import { NotificationInbox } from "@/components/notifications/NotificationInbox";
+import { useSidebarCollapse } from "@/lib/hooks/useSidebarCollapse";
 import {
   WorkspaceSidebar,
   WorkspaceSidebarContent,
@@ -55,33 +61,10 @@ export const WorkspaceShell = ({
   const [mobileOpen, setMobileOpen] = useState(false);
   const closeMobile = useCallback(() => setMobileOpen(false), []);
 
-  // Desktop sidebar collapse — persisted so the choice survives reloads. A
-  // workspace-scoped key keeps it independent of the creator sidebar toggle.
-  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
-  useEffect(() => {
-    if (typeof window === "undefined") return;
-    try {
-      const stored = window.localStorage.getItem(
-        "ripple:workspace-sidebar-collapsed",
-      );
-      if (stored === "1") setSidebarCollapsed(true);
-    } catch {
-      // localStorage unavailable — fall back to default (expanded)
-    }
-  }, []);
-  useEffect(() => {
-    if (typeof window === "undefined") return;
-    try {
-      window.localStorage.setItem(
-        "ripple:workspace-sidebar-collapsed",
-        sidebarCollapsed ? "1" : "0",
-      );
-    } catch {
-      // ignore
-    }
-  }, [sidebarCollapsed]);
-  const collapseSidebar = useCallback(() => setSidebarCollapsed(true), []);
-  const expandSidebar = useCallback(() => setSidebarCollapsed(false), []);
+  // Desktop sidebar icon-rail collapse — persisted under a workspace-scoped key
+  // so it stays independent of the creator sidebar toggle (shared hook).
+  const { collapsed: sidebarCollapsed, toggle: toggleSidebar } =
+    useSidebarCollapse("ripple:workspace-sidebar-collapsed");
 
   return (
     <div className="flex h-screen overflow-hidden flex-col">
@@ -90,7 +73,7 @@ export const WorkspaceShell = ({
         <button
           type="button"
           onClick={() => setMobileOpen(true)}
-          className="p-2 rounded-lg text-themed-muted hover:bg-themed-hover hover:text-themed transition-colors"
+          className="inline-flex h-11 w-11 items-center justify-center rounded-lg text-themed-muted hover:bg-themed-hover hover:text-themed transition-colors"
           aria-label="Open menu"
         >
           <Menu className="h-5 w-5" />
@@ -116,71 +99,43 @@ export const WorkspaceShell = ({
         </div>
       </div>
 
-      {/* Mobile slide-out sidebar */}
-      <AnimatePresence>
-        {mobileOpen && (
-          <>
-            {/* Backdrop */}
-            <motion.div
-              className="fixed inset-0 z-50 bg-black/40 backdrop-blur-sm lg:hidden"
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 1 }}
-              exit={{ opacity: 0 }}
-              transition={{ duration: 0.2 }}
-              onClick={closeMobile}
-            />
-
-            {/* Panel — slides from left */}
-            <motion.div
-              className="fixed inset-y-0 left-0 z-50 w-60 flex flex-col bg-[var(--surface)] border-r border-themed lg:hidden"
-              initial={{ x: "-100%" }}
-              animate={{ x: 0 }}
-              exit={{ x: "-100%" }}
-              transition={{ type: "spring", damping: 30, stiffness: 300 }}
-            >
-              {/* Close button */}
-              <div className="absolute top-4 right-4 z-10">
-                <button
-                  type="button"
-                  onClick={closeMobile}
-                  className="p-2 rounded-lg bg-black/5 dark:bg-white/5 text-themed-muted hover:text-themed hover:bg-black/10 dark:hover:bg-white/10 transition-colors"
-                  aria-label="Close menu"
-                >
-                  <X className="w-5 h-5" />
-                </button>
-              </div>
-
-              <WorkspaceSidebarContent
-                roleLabel={roleLabel}
-                homeHref={homeHref}
-                navItems={navItems}
-                assigneeNav={assigneeNav}
-                onNavigate={closeMobile}
-              />
-            </motion.div>
-          </>
-        )}
-      </AnimatePresence>
+      {/* Mobile slide-out sidebar — shadcn Sheet drawer. Same nav entries and
+          behavior as desktop (renders WorkspaceSidebarContent); closes on nav. */}
+      <Sheet open={mobileOpen} onOpenChange={setMobileOpen}>
+        <SheetContent
+          side="left"
+          className="w-60 max-w-[80vw] flex flex-col gap-0 p-0 bg-[var(--surface)] border-r border-themed lg:hidden"
+        >
+          <SheetTitle className="sr-only">Navigation menu</SheetTitle>
+          <WorkspaceSidebarContent
+            roleLabel={roleLabel}
+            homeHref={homeHref}
+            navItems={navItems}
+            assigneeNav={assigneeNav}
+            onNavigate={closeMobile}
+          />
+        </SheetContent>
+      </Sheet>
 
       <div className="hidden lg:block fixed top-2.5 right-3 z-40">
         <NotificationInbox />
       </div>
       <div className="flex flex-1 overflow-hidden">
         {/* Desktop sidebar — hidden below lg. Width animates between
-            w-60 (expanded) and w-0 (collapsed). */}
+            w-60 (expanded) and the w-16 icon rail (collapsed). */}
         <div
-          className={
-            "hidden lg:flex overflow-hidden transition-[width] duration-200 ease-out " +
-            (sidebarCollapsed ? "w-0" : "w-60")
-          }
-          aria-hidden={sidebarCollapsed}
+          className={cn(
+            "hidden lg:flex shrink-0 transition-[width] duration-200 ease-out",
+            sidebarCollapsed ? "w-16" : "w-60",
+          )}
         >
           <WorkspaceSidebar
             roleLabel={roleLabel}
             homeHref={homeHref}
             navItems={navItems}
             assigneeNav={assigneeNav}
-            onCollapse={collapseSidebar}
+            collapsed={sidebarCollapsed}
+            onToggleCollapse={toggleSidebar}
           />
         </div>
         <main className="flex-1 overflow-y-auto relative z-10">
@@ -190,17 +145,6 @@ export const WorkspaceShell = ({
         </main>
       </div>
 
-      {/* Floating expand button — only when the desktop sidebar is collapsed. */}
-      {sidebarCollapsed && (
-        <button
-          type="button"
-          onClick={expandSidebar}
-          aria-label="Open sidebar"
-          className="hidden lg:inline-flex fixed top-4 left-4 z-30 items-center justify-center h-9 w-9 rounded-lg bg-[var(--surface)] border border-themed text-themed-muted hover:bg-[var(--surface-hover)] hover:text-themed shadow-sm transition-colors"
-        >
-          <PanelLeft className="h-5 w-5" />
-        </button>
-      )}
     </div>
   );
 };
