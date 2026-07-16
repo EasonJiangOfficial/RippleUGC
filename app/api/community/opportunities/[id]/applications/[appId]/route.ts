@@ -33,7 +33,8 @@ import {
   notFound,
 } from "@/lib/community/opportunities/errors";
 import {
-  decisionChecks,
+  decisionThrottleChecks,
+  reversalCheck,
   enforceRateLimits,
 } from "@/lib/community/opportunities/rate-limits";
 import { notifyApplicationDecision } from "@/lib/community/opportunities/notifications";
@@ -57,13 +58,16 @@ async function handlePatch(req: Request, ctx: Ctx): Promise<NextResponse> {
   }
   const { id, appId } = await ctx.params;
 
-  const rate = await enforceRateLimits(
-    decisionChecks(leader.userId, leader.communityId, appId),
+  // Early THROTTLES (per-user + per-community) — safe before the app is scoped to
+  // this tenant; both keys are namespaced to the actor / their own community, so
+  // a foreign appId can never burn another tenant's throttle (CX-4).
+  const throttle = await enforceRateLimits(
+    decisionThrottleChecks(leader.userId, leader.communityId),
   );
-  if (!rate.allowed) {
+  if (!throttle.allowed) {
     return NextResponse.json(
-      { error: rate.code },
-      { status: 429, headers: { "Retry-After": String(rate.retryAfterSec) } },
+      { error: throttle.code },
+      { status: 429, headers: { "Retry-After": String(throttle.retryAfterSec) } },
     );
   }
 
@@ -74,6 +78,29 @@ async function handlePatch(req: Request, ctx: Ctx): Promise<NextResponse> {
   }
   const target = parsed.data.status;
   const now = new Date();
+
+  // CX-4: confirm the application belongs to THIS leader's community BEFORE
+  // spending a per-app reversal token. A foreign/cross-tenant appId 404s here
+  // (no reversal bucket consumed), and the reversal key is itself
+  // community-namespaced. The AUTHORITATIVE bind still runs under the opportunity
+  // lock inside the tx below — this pre-tx read only gates the token spend.
+  const owned = await prisma.communityOpportunityApplication.findFirst({
+    where: { id: appId, opportunityId: id, communityId: leader.communityId },
+    select: { id: true },
+  });
+  if (!owned) {
+    return NextResponse.json({ error: "not_found" }, { status: 404 });
+  }
+
+  const reversal = await enforceRateLimits([
+    reversalCheck(leader.communityId, appId),
+  ]);
+  if (!reversal.allowed) {
+    return NextResponse.json(
+      { error: reversal.code },
+      { status: 429, headers: { "Retry-After": String(reversal.retryAfterSec) } },
+    );
+  }
 
   try {
     const outcome = await withOpportunityTxRetry<DecisionOutcome>(() =>

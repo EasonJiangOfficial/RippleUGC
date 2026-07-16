@@ -1,23 +1,30 @@
 /**
- * Leader accept/decline decision route — driven through the REAL handler over a
- * mock Prisma (repo convention; real 2-connection concurrency is DEFERRED,
- * documented CONCERN plan §11).
+ * Leader accept/decline decision route — driven through the REAL handler over an
+ * ARGUMENT-SENSITIVE mock Prisma (codex CX-9 / T0). Both the $queryRaw locks and
+ * the application findFirst KEY ON the bound {opportunityId, communityId, appId}
+ * — a query whose tenant predicate is dropped MISSES (returns nothing) rather
+ * than matching by table name, which is what lets the tenancy/binding tests fail.
+ * (Real 2-connection concurrency is DEFERRED — documented CONCERN, plan §11.)
  *
- * Proves verifier C2 + the binding contract:
- *  - ACCEPT counts accepted INSIDE the opportunity FOR UPDATE tx (count issued on
- *    the tx client) → over-cap → 409 slots_full; the fill auto-closes FULL.
+ * Proves verifier C2 + the binding contract + CJ-4 reversal isolation:
+ *  - ACCEPT counts accepted INSIDE the opportunity FOR UPDATE tx → over-cap → 409
+ *    slots_full; the fill auto-closes FULL.
  *  - the application is bound to {appId, opportunityId, communityId} (can't reach
- *    opp-X's app via opp-Y).
+ *    opp-X's app via opp-Y; can't reach tenant B's app from tenant A).
  *  - decisionVersion++ on a real transition; same-state → 200 no-op (no bump).
  *  - DECLINED→ACCEPTED against a CLOSED parent → 409.
+ *  - T6: a leader in A supplying B's appId 404s BEFORE any reversal token is
+ *    spent, and the reversal key is community-namespaced.
  *
- * Mutation-smoke anchors: dropping the slots re-check (over-cap test RED),
- * narrowing the findFirst scope to {id} (binding test RED).
+ * Mutation-smoke anchors: dropping the slots re-check (over-cap test RED);
+ * narrowing the findFirst scope to {id} (binding/T6 tests RED).
  */
 import { describe, it, expect, beforeEach, vi } from "vitest";
 
 const h = vi.hoisted(() => {
   const state = {
+    // The tenant this leader owns (leader.communityId in the guard mock).
+    communityId: "comm-A",
     community: { role: "BRAND", orgType: "COMMUNITY", opportunitiesEnabled: true } as
       | { role: string; orgType: string; opportunitiesEnabled: boolean }
       | null,
@@ -29,21 +36,36 @@ const h = vi.hoisted(() => {
       closeReason: null as string | null,
       postedByUserId: "leader-1",
     } as Record<string, unknown> | null,
+    // The application "row" — carries its OWN opportunityId + communityId so the
+    // fake can enforce the bind.
     app: {
       id: "app-1",
+      opportunityId: "opp-1",
+      communityId: "comm-A",
       status: "PENDING",
       applicantId: "member-9",
-    } as { id: string; status: string; applicantId: string | null } | null,
+    } as
+      | { id: string; opportunityId: string; communityId: string; status: string; applicantId: string | null }
+      | null,
     acceptedCount: 0,
     title: "Beauty UGC",
   };
 
   const prisma: Record<string, unknown> = {
-    $queryRaw: vi.fn(async (strings: TemplateStringsArray) => {
+    // ARGUMENT-SENSITIVE raw locks: key on the interpolated params.
+    $queryRaw: vi.fn(async (strings: TemplateStringsArray, ...values: unknown[]) => {
       const sql = strings.join("?");
-      if (sql.includes('FROM "User"')) return state.community ? [state.community] : [];
-      if (sql.includes('FROM "CommunityOpportunity"'))
-        return state.opportunity ? [state.opportunity] : [];
+      if (sql.includes('FROM "User"')) {
+        // values[0] = communityId
+        return values[0] === state.communityId && state.community ? [state.community] : [];
+      }
+      if (sql.includes('FROM "CommunityOpportunity"')) {
+        // values[0] = opportunityId, values[1] = communityId
+        if (!state.opportunity) return [];
+        return values[0] === state.opportunity.id && values[1] === state.communityId
+          ? [state.opportunity]
+          : [];
+      }
       return [];
     }),
     communityOpportunity: {
@@ -51,7 +73,15 @@ const h = vi.hoisted(() => {
       update: vi.fn(async () => ({})),
     },
     communityOpportunityApplication: {
-      findFirst: vi.fn(async () => state.app),
+      // ARGUMENT-SENSITIVE bind: id AND opportunityId AND communityId must match.
+      findFirst: vi.fn(async ({ where }: { where: Record<string, unknown> }) => {
+        if (!state.app) return null;
+        const ok =
+          (where.id === undefined || where.id === state.app.id) &&
+          (where.opportunityId === undefined || where.opportunityId === state.app.opportunityId) &&
+          (where.communityId === undefined || where.communityId === state.app.communityId);
+        return ok ? state.app : null;
+      }),
       count: vi.fn(async () => state.acceptedCount),
       update: vi.fn(async () => ({
         decisionVersion: 1,
@@ -59,9 +89,7 @@ const h = vi.hoisted(() => {
       })),
     },
   };
-  prisma.$transaction = vi.fn(
-    async (cb: (tx: unknown) => unknown) => cb(prisma),
-  );
+  prisma.$transaction = vi.fn(async (cb: (tx: unknown) => unknown) => cb(prisma));
 
   return {
     state,
@@ -85,8 +113,8 @@ vi.mock("@/lib/notification-service", () => ({
 
 import { PATCH } from "@/app/api/community/opportunities/[id]/applications/[appId]/route";
 
-function req(body: unknown) {
-  return new Request("http://localhost/api/community/opportunities/opp-1/applications/app-1", {
+function req(body: unknown, path = "http://localhost/api/community/opportunities/opp-1/applications/app-1") {
+  return new Request(path, {
     method: "PATCH",
     body: JSON.stringify(body),
     headers: { "content-type": "application/json" },
@@ -94,14 +122,20 @@ function req(body: unknown) {
 }
 const ctx = { params: Promise.resolve({ id: "opp-1", appId: "app-1" }) };
 
+/** All rate-limit keys checkRateLimit was invoked with (in order). */
+function rateKeys(): string[] {
+  return h.checkRateLimit.mock.calls.map((c) => c[0] as string);
+}
+
 describe("PATCH decision route", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    h.state.communityId = "comm-A";
     h.state.community = { role: "BRAND", orgType: "COMMUNITY", opportunitiesEnabled: true };
     h.state.opportunity = {
       id: "opp-1", status: "OPEN", deadline: null, slots: 3, closeReason: null, postedByUserId: "leader-1",
     };
-    h.state.app = { id: "app-1", status: "PENDING", applicantId: "member-9" };
+    h.state.app = { id: "app-1", opportunityId: "opp-1", communityId: "comm-A", status: "PENDING", applicantId: "member-9" };
     h.state.acceptedCount = 0;
     h.requireCommunityLeader.mockResolvedValue({
       userId: "leader-1", communityId: "comm-A", communityName: "A",
@@ -116,7 +150,6 @@ describe("PATCH decision route", () => {
     const res = await PATCH(req({ status: "ACCEPTED" }), ctx);
     expect(res.status).toBe(200);
 
-    // C2: the accepted-count was derived on the transaction client.
     const countMock = (h.prisma.communityOpportunityApplication as { count: ReturnType<typeof vi.fn> }).count;
     expect(countMock).toHaveBeenCalledWith({
       where: { opportunityId: "opp-1", status: "ACCEPTED" },
@@ -132,13 +165,11 @@ describe("PATCH decision route", () => {
         }),
       }),
     );
-    // Did NOT fill the last slot → no auto-close.
     expect((h.prisma.communityOpportunity as { update: ReturnType<typeof vi.fn> }).update).not.toHaveBeenCalled();
     expect(h.createInAppNotification).toHaveBeenCalledTimes(1);
   });
 
   it("accept filling the last slot auto-closes the parent FULL", async () => {
-    h.state.opportunity = { id: "opp-1", status: "OPEN", deadline: null, slots: 3, closeReason: null, postedByUserId: "leader-1" };
     h.state.acceptedCount = 2; // +1 === slots
     const res = await PATCH(req({ status: "ACCEPTED" }), ctx);
     const body = await res.json();
@@ -161,7 +192,7 @@ describe("PATCH decision route", () => {
     expect((h.prisma.communityOpportunityApplication as { update: ReturnType<typeof vi.fn> }).update).not.toHaveBeenCalled();
   });
 
-  it("binds the application to {appId, opportunityId, communityId}", async () => {
+  it("binds the application to {appId, opportunityId, communityId} (mismatch → 404)", async () => {
     h.state.app = null; // mismatched parent/tenant → findFirst misses
     const res = await PATCH(req({ status: "ACCEPTED" }), ctx);
     expect(res.status).toBe(404);
@@ -175,7 +206,7 @@ describe("PATCH decision route", () => {
 
   it("DECLINED→ACCEPTED against a CLOSED parent → 409 invalid_transition", async () => {
     h.state.opportunity = { id: "opp-1", status: "CLOSED", deadline: null, slots: 3, closeReason: "MANUAL", postedByUserId: "leader-1" };
-    h.state.app = { id: "app-1", status: "DECLINED", applicantId: "member-9" };
+    h.state.app = { id: "app-1", opportunityId: "opp-1", communityId: "comm-A", status: "DECLINED", applicantId: "member-9" };
     const res = await PATCH(req({ status: "ACCEPTED" }), ctx);
     const body = await res.json();
     expect(res.status).toBe(409);
@@ -183,14 +214,14 @@ describe("PATCH decision route", () => {
   });
 
   it("same-state ACCEPTED→ACCEPTED is a 200 no-op (no update, no notify, no bump)", async () => {
-    h.state.app = { id: "app-1", status: "ACCEPTED", applicantId: "member-9" };
+    h.state.app = { id: "app-1", opportunityId: "opp-1", communityId: "comm-A", status: "ACCEPTED", applicantId: "member-9" };
     const res = await PATCH(req({ status: "ACCEPTED" }), ctx);
     expect(res.status).toBe(200);
     expect((h.prisma.communityOpportunityApplication as { update: ReturnType<typeof vi.fn> }).update).not.toHaveBeenCalled();
     expect(h.createInAppNotification).not.toHaveBeenCalled();
   });
 
-  it("per-app reversal limit → 429 too_many_reversals", async () => {
+  it("per-app reversal limit → 429 too_many_reversals (community-namespaced key)", async () => {
     h.checkRateLimit.mockImplementation(async (key: string) =>
       key.startsWith("app-reversal:")
         ? { allowed: false, remaining: 0, retryAfterSec: 60 }
@@ -200,5 +231,33 @@ describe("PATCH decision route", () => {
     const body = await res.json();
     expect(res.status).toBe(429);
     expect(body.error).toBe("too_many_reversals");
+    // The reversal key is namespaced by the leader's community.
+    expect(rateKeys()).toContain("app-reversal:comm-A:app-1");
+  });
+
+  // ── T6: cross-tenant reversal-bucket isolation (CJ-4 / codex CX-4) ──────────
+  it("T6: a leader in A supplying tenant B's appId → 404 BEFORE any reversal token is spent", async () => {
+    // The app the leader is trying to reach actually belongs to community B.
+    h.state.app = { id: "app-1", opportunityId: "opp-1", communityId: "comm-B", status: "PENDING", applicantId: "member-b" };
+
+    const res = await PATCH(req({ status: "DECLINED" }), ctx);
+    expect(res.status).toBe(404);
+
+    // The community-scoped ownership pre-check MISSED (leader is comm-A, app is
+    // comm-B), so the reversal bucket was NEVER consumed — no app-reversal key.
+    expect(rateKeys().some((k) => k.startsWith("app-reversal:"))).toBe(false);
+    // Only the early per-user + per-community throttles ran.
+    expect(rateKeys()).toContain("opp-decision:leader-1");
+    expect(rateKeys()).toContain("community:comm-A:decision");
+    // Nothing was written.
+    expect((h.prisma.communityOpportunityApplication as { update: ReturnType<typeof vi.fn> }).update).not.toHaveBeenCalled();
+  });
+
+  it("T6: the throttles run and PASS before the reversal check on a legit decline", async () => {
+    const res = await PATCH(req({ status: "DECLINED" }), ctx);
+    expect(res.status).toBe(200);
+    const keys = rateKeys();
+    // Order: throttles first, then the reversal (ownership-gated) check.
+    expect(keys.indexOf("opp-decision:leader-1")).toBeLessThan(keys.indexOf("app-reversal:comm-A:app-1"));
   });
 });

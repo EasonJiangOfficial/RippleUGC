@@ -61,20 +61,52 @@ export function applyChecks(userId: string): RateCheck[] {
   return [{ key: `opp-apply:${userId}`, maxRequests: 60 }];
 }
 
-/** Leader accept/decline decision — per-user, per-community, per-app reversal. */
+/**
+ * Leader accept/decline THROTTLES — per-user + per-community only. These are
+ * safe to run EARLY (before the app is scoped to the leader's community): both
+ * keys are already namespaced to the acting user / their own tenant, so an
+ * attacker cannot burn another tenant's throttle by supplying a foreign appId.
+ */
+export function decisionThrottleChecks(
+  userId: string,
+  communityId: string,
+): RateCheck[] {
+  return [
+    { key: `opp-decision:${userId}`, maxRequests: 60 },
+    { key: `community:${communityId}:decision`, maxRequests: 240 },
+  ];
+}
+
+/**
+ * Per-application reversal check (accept↔decline churn), NAMESPACED BY COMMUNITY
+ * (codex CX-4). The old global `app-reversal:${appId}` let a leader in tenant A
+ * who learned tenant B's appId burn B's reversal bucket for that app. Keying on
+ * `${communityId}:${appId}` isolates each tenant's bucket; the route ALSO runs
+ * this check only AFTER a community-scoped ownership lookup confirms the app is
+ * the leader's, so a foreign appId 404s before any token is spent.
+ */
+export function reversalCheck(communityId: string, appId: string): RateCheck {
+  return {
+    key: `app-reversal:${communityId}:${appId}`,
+    maxRequests: 10,
+    code: "too_many_reversals",
+  };
+}
+
+/**
+ * Leader accept/decline decision — per-user, per-community, per-app reversal.
+ * Retained as the composed set (throttles + community-namespaced reversal) for
+ * callers/tests that want the full list; the route deliberately SPLITS these so
+ * the reversal token is only spent after ownership is confirmed (CX-4).
+ */
 export function decisionChecks(
   userId: string,
   communityId: string,
   appId: string,
 ): RateCheck[] {
   return [
-    { key: `opp-decision:${userId}`, maxRequests: 60 },
-    { key: `community:${communityId}:decision`, maxRequests: 240 },
-    {
-      key: `app-reversal:${appId}`,
-      maxRequests: 10,
-      code: "too_many_reversals",
-    },
+    ...decisionThrottleChecks(userId, communityId),
+    reversalCheck(communityId, appId),
   ];
 }
 
