@@ -854,6 +854,28 @@ async function reconcileExistingFundingOnReclose(
   };
 }
 
+/**
+ * READ-ONLY preview of a cycle's NEW-era brand-borne funding breakdown, for the
+ * close-confirm modal. Runs the SAME `computeFundingPlan` the close path runs
+ * (applyFees=true) inside a transaction but performs NO write — so the number the
+ * brand sees is exactly the debit close will compute. Returns null when Connect is
+ * disabled (fresh toggle read) or the cycle has no fundable creators (nothing to
+ * debit). This never funds, locks, or mutates anything.
+ */
+export async function previewCycleFundingBreakdown(
+  payCycleId: string,
+): Promise<{ breakdown: FundingBreakdown; totalDebitCents: number } | null> {
+  if (!(await enabled())) return null;
+  const plan = await prisma.$transaction((tx) =>
+    computeFundingPlan(tx, payCycleId, true),
+  );
+  if (plan.fundableCount === 0 || !plan.breakdown) return null;
+  return {
+    breakdown: plan.breakdown,
+    totalDebitCents: plan.totalFundingAmountCents,
+  };
+}
+
 export async function enqueueStripeConnectFundingJob(
   payCycleId: string,
 ): Promise<void> {

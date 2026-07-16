@@ -236,6 +236,18 @@ function fmtMoneyShort(n: number): string {
   return n.toLocaleString("en-US", { style: "currency", currency: "USD" });
 }
 
+/** The close-cycle funding-preview payload (GET .../funding-preview), Int cents. */
+interface FundingPreview {
+  breakdown: {
+    creatorAmountCents: number;
+    achFeeCents: number;
+    payoutFeesCents: number;
+    crossBorderFeesCents: number;
+    fxEstimateCents: number;
+  };
+  totalDebitCents: number;
+}
+
 /**
  * Format a pay-cycle boundary WITHOUT timezone drift.
  *
@@ -431,6 +443,50 @@ export default function BrandCreatorPaymentsPage() {
   useEffect(() => {
     if (confirmCloseCycle) void refreshConnectAutoPay();
   }, [confirmCloseCycle, refreshConnectAutoPay]);
+
+  // Brand-borne fee preview for the close-confirm modal. When the modal is open
+  // AND closing will auto-pay via Connect, fetch the READ-ONLY breakdown so the
+  // brand sees the fee lines + total debit before it triggers the ACH. Purely
+  // informational — a failed/empty fetch never blocks close.
+  const [fundingPreview, setFundingPreview] = useState<FundingPreview | null>(
+    null,
+  );
+  const [fundingPreviewLoading, setFundingPreviewLoading] = useState(false);
+  useEffect(() => {
+    if (!confirmCloseCycle || !connectAutoPay) {
+      setFundingPreview(null);
+      setFundingPreviewLoading(false);
+      return;
+    }
+    const cycleId = confirmCloseCycle.id;
+    let cancelled = false;
+    setFundingPreview(null);
+    setFundingPreviewLoading(true);
+    (async () => {
+      try {
+        const res = await fetch(
+          `/api/brand/pay-cycles/${cycleId}/funding-preview`,
+        );
+        if (!res.ok) {
+          if (!cancelled) setFundingPreview(null);
+          return;
+        }
+        const body = (await res.json().catch(() => null)) as
+          | FundingPreview
+          | null;
+        if (!cancelled) {
+          setFundingPreview(body && body.breakdown ? body : null);
+        }
+      } catch {
+        if (!cancelled) setFundingPreview(null);
+      } finally {
+        if (!cancelled) setFundingPreviewLoading(false);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [confirmCloseCycle, connectAutoPay]);
 
   const [newCampaignId, setNewCampaignId] = useState("");
   const [newFrequency, setNewFrequency] =
@@ -2299,6 +2355,68 @@ export default function BrandCreatorPaymentsPage() {
               bank via ACH and paid automatically — this can&apos;t be undone.
             </p>
           </div>
+          {connectAutoPay &&
+            (fundingPreviewLoading || fundingPreview !== null) && (
+              <div className="rounded-xl border border-themed px-4 py-3 text-sm">
+                {fundingPreview === null ? (
+                  <p className="text-themed-muted">Calculating platform fees…</p>
+                ) : (
+                  <div className="space-y-1.5">
+                    <div className="flex justify-between text-themed-muted">
+                      <span>Creator payouts</span>
+                      <span>
+                        {formatCurrency(
+                          fundingPreview.breakdown.creatorAmountCents / 100,
+                        )}
+                      </span>
+                    </div>
+                    <div className="flex justify-between text-themed-muted">
+                      <span>Payout fees</span>
+                      <span>
+                        {formatCurrency(
+                          fundingPreview.breakdown.payoutFeesCents / 100,
+                        )}
+                      </span>
+                    </div>
+                    <div className="flex justify-between text-themed-muted">
+                      <span>Cross-border fees</span>
+                      <span>
+                        {formatCurrency(
+                          fundingPreview.breakdown.crossBorderFeesCents / 100,
+                        )}
+                      </span>
+                    </div>
+                    <div className="flex justify-between text-themed-muted">
+                      <span>FX (estimate)</span>
+                      <span>
+                        {formatCurrency(
+                          fundingPreview.breakdown.fxEstimateCents / 100,
+                        )}
+                      </span>
+                    </div>
+                    <div className="flex justify-between text-themed-muted">
+                      <span>ACH debit fee</span>
+                      <span>
+                        {formatCurrency(
+                          fundingPreview.breakdown.achFeeCents / 100,
+                        )}
+                      </span>
+                    </div>
+                    <div className="mt-1 flex justify-between border-t border-themed pt-1.5 font-semibold text-themed">
+                      <span>Total debited from your bank</span>
+                      <span>
+                        {formatCurrency(fundingPreview.totalDebitCents / 100)}
+                      </span>
+                    </div>
+                    <p className="pt-1 text-[11px] leading-snug text-themed-dim">
+                      FX is an estimate — Stripe applies the real rate at payout.
+                      Cross-border &amp; FX apply only to creators paid outside the
+                      US.
+                    </p>
+                  </div>
+                )}
+              </div>
+            )}
           {confirmCloseCycle !== null && (
             <CycleFundsCheck cycleTotalDollars={confirmCloseCycle.totalOwed ?? 0} />
           )}
