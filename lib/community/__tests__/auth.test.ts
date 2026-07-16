@@ -71,6 +71,7 @@ describe("lib/community/auth — requireCommunityLeader", () => {
     // arbitrary first row.
     seedOrgSession("comm-1", "dual-coach", "MANAGER");
     mocks.prisma.user.findUnique.mockResolvedValue({
+      role: "BRAND",
       orgType: "COMMUNITY",
       brandName: "Creator Catalyst",
     });
@@ -87,6 +88,7 @@ describe("lib/community/auth — requireCommunityLeader", () => {
   it("allows a COMMUNITY-org brand owner and returns the resolved leader", async () => {
     seedOrgSession("comm-1", "comm-1");
     mocks.prisma.user.findUnique.mockResolvedValue({
+      role: "BRAND",
       orgType: "COMMUNITY",
       brandName: "Creator Catalyst",
     });
@@ -101,16 +103,18 @@ describe("lib/community/auth — requireCommunityLeader", () => {
       teamRole: "OWNER",
     });
     // Org sub-type re-verified from the DB against the resolved org id. Also
-    // selects the Opportunities master toggle (Lane A extension).
+    // selects the Opportunities master toggle (Lane A extension) AND role (CX-6
+    // fail-safe recheck).
     expect(mocks.prisma.user.findUnique).toHaveBeenCalledWith({
       where: { id: "comm-1" },
-      select: { orgType: true, brandName: true, opportunitiesEnabled: true },
+      select: { role: true, orgType: true, brandName: true, opportunitiesEnabled: true },
     });
   });
 
   it("allows a COMMUNITY-org team member (MANAGER) acting for the org", async () => {
     seedOrgSession("comm-1", "mgr-user", "MANAGER");
     mocks.prisma.user.findUnique.mockResolvedValue({
+      role: "BRAND",
       orgType: "COMMUNITY",
       brandName: "Creator Catalyst",
     });
@@ -157,6 +161,7 @@ describe("lib/community/auth — requireCommunityLeader", () => {
   it("rejects a brand whose org is NOT a COMMUNITY (403 community required)", async () => {
     seedOrgSession("brand-1", "brand-1");
     mocks.prisma.user.findUnique.mockResolvedValue({
+      role: "BRAND",
       orgType: "BRAND",
       brandName: "Acme",
     });
@@ -179,6 +184,42 @@ describe("lib/community/auth — requireCommunityLeader", () => {
 
     expect(result.error).not.toBeNull();
     expect(result.error!.status).toBe(403);
+  });
+
+  // T8 (CJ-2 / codex CX-6): the fail-safe DB role recheck. A stale BRAND session
+  // resolving to a `role != BRAND, orgType = COMMUNITY` row must be rejected —
+  // GET read surfaces gate on this guard alone (mutation locks recheck later).
+  it("T8: rejects an inconsistent role=CREATOR, orgType=COMMUNITY row (403, role recheck)", async () => {
+    seedOrgSession("comm-stale", "comm-stale");
+    mocks.prisma.user.findUnique.mockResolvedValue({
+      role: "CREATOR", // DB truth diverged from the (stale) BRAND token
+      orgType: "COMMUNITY",
+      brandName: "Creator Catalyst",
+      opportunitiesEnabled: true,
+    });
+
+    const result = await requireCommunityLeader();
+
+    expect(result.userId).toBeNull();
+    expect(result.communityId).toBeNull();
+    expect(result.error!.status).toBe(403);
+    expect(await result.error!.json()).toEqual({ error: "Community access required" });
+  });
+
+  it("T8: a real BRAND + COMMUNITY leader still passes (no regression) and carries the flag", async () => {
+    seedOrgSession("comm-legit", "comm-legit");
+    mocks.prisma.user.findUnique.mockResolvedValue({
+      role: "BRAND",
+      orgType: "COMMUNITY",
+      brandName: "Creator Catalyst",
+      opportunitiesEnabled: true,
+    });
+
+    const result = await requireCommunityLeader();
+
+    expect(result.error).toBeNull();
+    expect(result.communityId).toBe("comm-legit");
+    expect(result.opportunitiesEnabled).toBe(true);
   });
 });
 

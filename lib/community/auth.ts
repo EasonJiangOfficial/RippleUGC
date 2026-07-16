@@ -83,10 +83,18 @@ export async function requireCommunityLeader(): Promise<CommunityLeaderResult> {
 
   const org = await prisma.user.findUnique({
     where: { id: brand.brandId },
-    select: { orgType: true, brandName: true, opportunitiesEnabled: true },
+    select: { role: true, orgType: true, brandName: true, opportunitiesEnabled: true },
   });
 
-  if (org?.orgType !== COMMUNITY_ORG_TYPE) {
+  // Fail-safe DB re-check (codex CX-6). `requireOrgSession(COMMUNITY)` trusts a
+  // BRAND-role token for the owner case (userId===orgId) and only filters
+  // team-member memberships by `brand.orgType`; it never asserts the org row's
+  // `role === "BRAND"`. Leader GET read surfaces (roster/list/settings) gate on
+  // this guard alone (mutation locks recheck role later). So a stale token or an
+  // inconsistent `role != BRAND, orgType = COMMUNITY` row would pass. Require
+  // BOTH — a real community org is always role=BRAND + orgType=COMMUNITY, so a
+  // legitimate leader is never regressed; anything else 403s.
+  if (org?.role !== "BRAND" || org?.orgType !== COMMUNITY_ORG_TYPE) {
     return leaderError(
       NextResponse.json(
         { error: "Community access required" },
