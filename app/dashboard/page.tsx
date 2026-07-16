@@ -4,9 +4,9 @@ import { useEffect, useState, useCallback } from "react";
 import { useSearchParams } from "next/navigation";
 import { useSession } from "next-auth/react";
 import Link from "next/link";
-import { GlassCard } from "@/components/ui/GlassCard";
+import { Card } from "@/components/shadcn/card";
 import { Button } from "@/components/ui/Button";
-import { Spinner } from "@/components/ui/Spinner";
+import { RippleLoader } from "@/components/shadcn/ripple-loader";
 import { Confetti } from "@/components/ui/Confetti";
 import { ConsistencyHeatmap } from "@/components/dashboard/ConsistencyHeatmap";
 import { ExpiredTokenBanner } from "@/components/dashboard/ExpiredTokenBanner";
@@ -26,7 +26,7 @@ const CampaignViewsChart = dynamic(
     ssr: false,
     loading: () => (
       <div className="h-[220px] flex items-center justify-center">
-        <Spinner size="md" />
+        <RippleLoader variant="inline" />
       </div>
     ),
   },
@@ -35,7 +35,6 @@ import {
   CalendarClock,
   CheckCircle2,
   AlertOctagon,
-  Activity,
   Eye,
   Heart,
   MessageCircle,
@@ -50,7 +49,7 @@ import {
   Users,
   MousePointerClick,
 } from "lucide-react";
-import { PostCard } from "@/components/posts/PostCard";
+import { RecentPostsCompact } from "@/components/dashboard/RecentPostsCompact";
 // Direct module import (NOT the @/lib/community barrel) — this hook is
 // client-safe by construction and the barrel would drag Prisma/ioredis into
 // the browser bundle. Same import the Sidebar uses.
@@ -206,7 +205,7 @@ function InstagramInsightsWidget() {
 
   if (isLoading) {
     return (
-      <GlassCard className="p-5">
+      <Card className="p-5">
         <div className="flex items-center gap-2 mb-4">
           <Instagram className="h-4 w-4 text-blue-400" />
           <h2 className="text-sm font-semibold text-themed">
@@ -214,9 +213,9 @@ function InstagramInsightsWidget() {
           </h2>
         </div>
         <div className="flex items-center justify-center py-8">
-          <Spinner size="md" />
+          <RippleLoader variant="inline" />
         </div>
-      </GlassCard>
+      </Card>
     );
   }
 
@@ -231,7 +230,7 @@ function InstagramInsightsWidget() {
   // No IG account connected → connect prompt
   if (!data || data.account === null) {
     return (
-      <GlassCard className="p-5">
+      <Card className="p-5">
         <div className="flex items-center gap-2 mb-3">
           <Instagram className="h-4 w-4 text-blue-400" />
           <h2 className="text-sm font-semibold text-themed">
@@ -248,13 +247,13 @@ function InstagramInsightsWidget() {
             </Button>
           </Link>
         </div>
-      </GlassCard>
+      </Card>
     );
   }
 
   if (errorMessage || data.accountInsights === null) {
     return (
-      <GlassCard className="p-5">
+      <Card className="p-5">
         <div className="flex items-center gap-2 mb-3">
           <Instagram className="h-4 w-4 text-blue-400" />
           <h2 className="text-sm font-semibold text-themed">
@@ -268,7 +267,7 @@ function InstagramInsightsWidget() {
             {errorMessage ?? "Insights are temporarily unavailable. Try again in a few minutes."}
           </p>
         </div>
-      </GlassCard>
+      </Card>
     );
   }
 
@@ -279,7 +278,7 @@ function InstagramInsightsWidget() {
   const netFollowers = insights.netFollowerChange ?? 0;
 
   return (
-    <GlassCard className="p-5">
+    <Card className="p-5">
       <div className="flex items-center gap-2 mb-4">
         <Instagram className="h-4 w-4 text-blue-400" />
         <h2 className="text-sm font-semibold text-themed">
@@ -338,7 +337,7 @@ function InstagramInsightsWidget() {
           </p>
         </div>
       </div>
-    </GlassCard>
+    </Card>
   );
 }
 
@@ -428,7 +427,7 @@ export default function DashboardPage() {
   if (error) {
     return (
       <div className="flex h-[50vh] items-center justify-center">
-        <GlassCard className="max-w-md text-center">
+        <Card className="max-w-md p-6 text-center">
           <AlertOctagon className="mx-auto h-10 w-10 text-red-400 mb-3" />
           <h2 className="text-lg font-semibold mb-1 text-themed">
             Could not load dashboard
@@ -442,21 +441,21 @@ export default function DashboardPage() {
           >
             Try again
           </Button>
-        </GlassCard>
+        </Card>
       </div>
     );
   }
 
   if (!data) {
     return (
-      <div className="flex h-[50vh] items-center justify-center">
-        <Spinner size="lg" />
+      <div className="relative flex h-[50vh] items-center justify-center">
+        <RippleLoader variant="drop" className="absolute" />
       </div>
     );
   }
 
   return (
-    <div className="space-y-6 2xl:space-y-8">
+    <div className="space-y-5">
       {/* Expired-token warning — persistent until dismissed */}
       <ExpiredTokenBanner />
 
@@ -560,8 +559,12 @@ export default function DashboardPage() {
         </Link>
       </div>
 
-      {/* ── Compact Stat Strip ── */}
-      <div data-tutorial="stat-cards" className="surface-card p-0 overflow-hidden">
+      {/* ── Compact Stat Strip ──
+          Earnings kept on the current-palette primary (blue) tint, not the
+          old amber/yellow highlight the owner named as a redesign kill
+          (plan §5.2) — every tile now reads as one coherent row instead of
+          the Earnings cell visually shouting over the rest. */}
+      <Card data-tutorial="stat-cards" className="p-0 overflow-hidden">
         <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 divide-x divide-[var(--glass-border)]">
           {[
             { label: "Posted", value: data.totalPosted, icon: CheckCircle2, color: "text-emerald-500" },
@@ -577,7 +580,7 @@ export default function DashboardPage() {
               label: "Earnings",
               value: data.totalEarnings,
               icon: DollarSign,
-              color: "text-amber-500",
+              color: "text-blue-600 dark:text-blue-400",
               prefix: "$",
             },
             { label: "Failed", value: data.failedTotal, icon: AlertOctagon, color: data.failedTotal > 0 ? "text-red-500" : "text-themed-dim" },
@@ -586,7 +589,7 @@ export default function DashboardPage() {
             return (
               <motion.div
                 key={stat.label}
-                className="flex items-center gap-3 p-4 2xl:p-5"
+                className="flex items-center gap-3 p-3 2xl:p-4"
                 initial={{ opacity: 0 }}
                 animate={{ opacity: 1 }}
                 transition={{ delay: i * 0.04 }}
@@ -603,7 +606,7 @@ export default function DashboardPage() {
             );
           })}
         </div>
-      </div>
+      </Card>
 
       {/* ── Instagram (last 30 days) widget ── */}
       <InstagramInsightsWidget />
@@ -623,8 +626,8 @@ export default function DashboardPage() {
           animate={{ opacity: 1, y: 0 }}
           transition={{ delay: 0.15 }}
         >
-          <GlassCard>
-            <div className="flex items-center justify-between mb-5">
+          <Card className="p-5">
+            <div className="flex items-center justify-between mb-4">
               <h2 className="text-sm font-semibold text-themed">
                 Views by Campaign
               </h2>
@@ -664,7 +667,7 @@ export default function DashboardPage() {
                 </Link>
               </div>
             )}
-          </GlassCard>
+          </Card>
         </motion.div>
 
         {/* Posting consistency (GitHub-style heatmap) — fills the dead
@@ -692,7 +695,7 @@ export default function DashboardPage() {
           transition={{ delay: 0.2 }}
         >
           {/* Engagement summary */}
-          <GlassCard className="p-5">
+          <Card className="p-5">
             <h2 className="text-sm font-semibold text-themed mb-4">
               Engagement
             </h2>
@@ -734,15 +737,15 @@ export default function DashboardPage() {
                 </p>
               </div>
               {data.totalEarnings > 0 && (
-                <div className="surface-secondary p-3 rounded-lg border border-amber-500/20 min-w-0">
+                <div className="surface-secondary p-3 rounded-lg border border-blue-500/20 min-w-0">
                   <div className="flex items-center gap-1.5 mb-1">
-                    <DollarSign className="h-3.5 w-3.5 text-amber-500 shrink-0" />
-                    <span className="text-xs text-amber-600 dark:text-amber-400">
+                    <DollarSign className="h-3.5 w-3.5 text-blue-500 shrink-0" />
+                    <span className="text-xs text-blue-600 dark:text-blue-400">
                       Earnings
                     </span>
                   </div>
                   <p
-                    className="text-lg sm:text-xl font-semibold text-amber-600 dark:text-amber-400 tabular-nums truncate"
+                    className="text-lg sm:text-xl font-semibold text-blue-600 dark:text-blue-400 tabular-nums truncate"
                     title={`$${data.totalEarnings.toLocaleString()}`}
                   >
                     ${formatCompactNumber(data.totalEarnings)}
@@ -750,11 +753,11 @@ export default function DashboardPage() {
                 </div>
               )}
             </div>
-          </GlassCard>
+          </Card>
 
           {/* Platform split — grows to fill remaining height so the right
               column matches the left stack and the gap below is absorbed. */}
-          <GlassCard data-tutorial="views-chart" className="p-5 flex-1">
+          <Card data-tutorial="views-chart" className="p-5 flex-1">
             <h2 className="text-sm font-semibold text-themed mb-4">
               Views by Platform
             </h2>
@@ -832,58 +835,22 @@ export default function DashboardPage() {
                 </Link>
               </div>
             )}
-          </GlassCard>
+          </Card>
         </motion.div>
       </div>
 
-      {/* ── Recent Activity ── */}
+      {/* ── Recent posts (redesign plan §5.1) ──
+          The old vertical PostCard list ("owner HATES it") is retired for a
+          compact, scrollable module pattern-matched to the brand/community
+          "Latest Posts" row layout — fed from the SAME `recentPosts` payload
+          already returned by GET /api/dashboard (no new fetch). */}
       <motion.div
         data-tutorial="recent-activity"
         initial={{ opacity: 0, y: 12 }}
         animate={{ opacity: 1, y: 0 }}
         transition={{ delay: 0.25 }}
       >
-        <GlassCard>
-          <div className="flex items-center gap-2 mb-4">
-            <Activity className="text-themed-muted h-4 w-4" />
-            <h2 className="text-sm font-semibold text-themed">
-              Recent Activity
-            </h2>
-          </div>
-
-          <div className="space-y-2">
-            {data.recentPosts.length === 0 ? (
-              <div className="text-center py-8">
-                <CalendarClock className="h-8 w-8 text-themed-dim mx-auto mb-3" />
-                <p className="text-sm text-themed-muted mb-1">
-                  No posts yet
-                </p>
-                <p className="text-xs text-themed-dim mb-4">
-                  Schedule your first post to see activity here
-                </p>
-                <Link href="/posts/create">
-                  <Button variant="primary" size="sm">
-                    <PlusCircle className="h-4 w-4 mr-2" />
-                    Create your first post
-                  </Button>
-                </Link>
-              </div>
-            ) : (
-              data.recentPosts.map((post) => (
-                <PostCard
-                  key={post.id}
-                  id={post.id}
-                  description={post.description}
-                  status={post.status}
-                  video={post.video}
-                  targets={post.targets ?? []}
-                  campaign={post.campaign ?? null}
-                  scheduledAt={post.scheduledAt ?? null}
-                />
-              ))
-            )}
-          </div>
-        </GlassCard>
+        <RecentPostsCompact posts={data.recentPosts} />
       </motion.div>
         </>
       )}

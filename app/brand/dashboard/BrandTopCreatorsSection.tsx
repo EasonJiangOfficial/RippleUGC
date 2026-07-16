@@ -26,6 +26,7 @@
  */
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Loader2, Trophy, Users } from "lucide-react";
+import { RippleLoader } from "@/components/shadcn/ripple-loader";
 import { getPlatformProfileUrl } from "@/lib/platform-display";
 import type {
   TopCreator,
@@ -285,7 +286,7 @@ export function BrandTopCreators({ fetchTopCreators }: BrandTopCreatorsProps) {
           className="flex items-center justify-center py-12"
           aria-label="Loading top creators"
         >
-          <Loader2 className="h-5 w-5 animate-spin text-themed-dim" />
+          <RippleLoader variant="inline" />
         </div>
       ) : creators.length === 0 ? (
         <ChartEmpty

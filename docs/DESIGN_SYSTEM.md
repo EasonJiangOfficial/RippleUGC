@@ -81,6 +81,45 @@
 > `/design-lab` (`app/design-lab/page.tsx`, not linked in nav) renders every
 > primitive in both themes + the density demo + both loader variants.
 >
+> ### R3-W1 — dashboards wave (creator/brand/community)
+> First screen wave migrated off the old kit: `GlassCard` → `@/components/shadcn/card`
+> (`Card`), and standalone loading-circle spinners (`Spinner`, raw
+> `animate-spin` divs, `Loader2` full-section loaders) → `RippleLoader`
+> (`variant="drop"` for a page-level loading state bounded with
+> `className="absolute"` inside a `relative` wrapper; `variant="inline"` for
+> in-card loaders) — across `app/dashboard/page.tsx` + `loading.tsx`,
+> `app/brand/dashboard/page.tsx`, `app/community/dashboard/page.tsx`,
+> `app/brand/dashboard/LatestPostsSection.tsx`,
+> `app/brand/dashboard/BrandTopCreatorsSection.tsx`,
+> `components/dashboard/ConsistencyHeatmap.tsx`,
+> `components/community/{CommunityRoadmapOverview,EditorProductivitySection}.tsx`,
+> `components/alerts/AlertNotificationStrip.tsx`. Tiny inline button/icon
+> spinners paired with existing "Loading…" text (e.g. "Show more" pagination
+> buttons) were left as-is — those are micro-feedback, not the loading-circle
+> motif the ripple replaces.
+>
+> `Button`/`Badge` were deliberately NOT swapped in this wave: the old
+> `components/ui/Button.tsx` bakes in the impersonation read-only gate
+> (`useImpersonation()` disables the button by default unless
+> `allowDuringImpersonation`) and `components/ui/Badge.tsx`'s
+> success/warning/error/glass variants have no shadcn equivalent — swapping
+> either wholesale would silently change behavior, not just markup. Deferred
+> to a wave that explicitly re-wires those semantics.
+>
+> Plan §5 kills executed on the creator dashboard: the "Recent posts" vertical
+> `PostCard` list (owner: hated it) → `components/dashboard/RecentPostsCompact.tsx`,
+> a compact scroll-in-place module pattern-matched to the brand/community
+> "Latest Posts" row layout but fed from the SAME `/api/dashboard` payload (no
+> new fetch/route). The yellow/amber Earnings highlight (stat strip icon +
+> the Engagement card's amber-bordered Earnings tile) is now blue — no
+> amber/yellow anywhere on the page.
+>
+> `.chart-card`-based components (brand/community chart-kit, BrandOverviewSection,
+> CostPerDownloadTile, CreatorShare*, PostingCalendarSection) were left
+> untouched this wave — they already use a dedicated, already-compact tile
+> pattern distinct from the deprecated `GlassCard`, not the "hand-rolled
+> equivalent" this wave targets.
+>
 > ---
 > *(Everything below documents the CURRENT/live app kit — still authoritative
 > until each surface is migrated off it.)*

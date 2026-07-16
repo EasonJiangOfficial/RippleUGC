@@ -20,8 +20,8 @@
  */
 import { useEffect, useMemo, useState } from "react";
 import { Flame, CalendarDays, Trophy } from "lucide-react";
-import { GlassCard } from "@/components/ui/GlassCard";
-import { Spinner } from "@/components/ui/Spinner";
+import { Card } from "@/components/shadcn/card";
+import { RippleLoader } from "@/components/shadcn/ripple-loader";
 
 interface DayBucket {
   date: string;
@@ -161,7 +161,7 @@ export function ConsistencyHeatmap() {
   }, [weeks]);
 
   return (
-    <GlassCard className="p-5">
+    <Card className="p-5">
       <div className="flex items-center justify-between mb-4 gap-3 flex-wrap">
         <div className="flex items-center gap-2 min-w-0">
           <CalendarDays className="h-4 w-4 text-emerald-500 shrink-0" />
@@ -198,7 +198,7 @@ export function ConsistencyHeatmap() {
 
       {loading ? (
         <div className="flex items-center justify-center py-12">
-          <Spinner size="md" />
+          <RippleLoader variant="inline" />
         </div>
       ) : error ? (
         <div className="text-center py-8 text-xs text-themed-dim">{error}</div>
@@ -308,6 +308,6 @@ export function ConsistencyHeatmap() {
           </div>
         </div>
       ) : null}
-    </GlassCard>
+    </Card>
   );
 }
