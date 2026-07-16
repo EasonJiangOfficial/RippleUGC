@@ -70,14 +70,17 @@ export default function AdminManageTab({
       exit={{ opacity: 0, y: -10 }}
       className="space-y-6"
     >
-      {/* ── Create Brand Account ──────────────────────────────── */}
+      {/* ── Create Brand Account / Create Community ───────────── */}
       {/* Two separate cards: a regular BRAND and a metrics-only COMMUNITY.
           The card IS the choice — no in-form account-type selector. Each
-          posts to the existing create API with its orgType baked in. */}
-      <CreateOrgCard orgType="BRAND" onCreateBrand={onCreateBrand} onLoadStats={onLoadStats} />
-
-      {/* ── Create Community ──────────────────────────────────── */}
-      <CreateOrgCard orgType={COMMUNITY_ORG_TYPE} onCreateBrand={onCreateBrand} onLoadStats={onLoadStats} />
+          posts to the existing create API with its orgType baked in.
+          Same-row grid (was stacked full-height rows, leaving a huge empty
+          right half on wide viewports) — 1 column on mobile, 2 on md+, equal
+          heights via the grid's default row-stretch. */}
+      <div className="grid grid-cols-1 gap-6 md:grid-cols-2" data-testid="create-account-row">
+        <CreateOrgCard orgType="BRAND" onCreateBrand={onCreateBrand} onLoadStats={onLoadStats} />
+        <CreateOrgCard orgType={COMMUNITY_ORG_TYPE} onCreateBrand={onCreateBrand} onLoadStats={onLoadStats} />
+      </div>
 
       {/* ── Create in-house staff (editors + VAs) ─────────────── */}
       {/* Neutral, org-free creation: staff are minted under the Ripple platform

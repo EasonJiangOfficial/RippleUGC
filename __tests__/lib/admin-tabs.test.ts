@@ -39,9 +39,7 @@ describe("ADMIN_TABS allowlist", () => {
       "campaigns",
       "settings",
       "referrals",
-      "feedback",
       "costs",
-      "brand-billing",
       "inspiration-content",
       "portfolio-builder",
       "system-health",
@@ -60,6 +58,27 @@ describe("ADMIN_TABS allowlist", () => {
     expect(ADMIN_TABS as readonly string[]).not.toContain("debug");
     expect(isAdminTab("debug")).toBe(false);
     expect(resolveAdminTab("debug")).toBe(DEFAULT_ADMIN_TAB);
+  });
+
+  it("no longer exposes the retired Brand Billing tab", () => {
+    // Brand Billing was retired — its two live settings (seat price,
+    // Calendly URL) moved into the Settings tab as a "Brand billing
+    // defaults" group; the brand list + Stripe-invoice sender stay
+    // API-reachable at /api/admin/brand-billing/* but have no UI tab. A
+    // bookmarked `/admin?tab=brand-billing` must fall back to the default
+    // tab, not crash or render blank.
+    expect(ADMIN_TABS as readonly string[]).not.toContain("brand-billing");
+    expect(isAdminTab("brand-billing")).toBe(false);
+    expect(resolveAdminTab("brand-billing")).toBe(DEFAULT_ADMIN_TAB);
+  });
+
+  it("no longer exposes the retired standalone Feedback tab", () => {
+    // Feedback was merged into System Health (same components, same tab
+    // slug survives as "system-health"). A bookmarked `/admin?tab=feedback`
+    // must fall back to the default tab, not crash or render blank.
+    expect(ADMIN_TABS as readonly string[]).not.toContain("feedback");
+    expect(isAdminTab("feedback")).toBe(false);
+    expect(resolveAdminTab("feedback")).toBe(DEFAULT_ADMIN_TAB);
   });
 
   it("has no duplicate slugs", () => {
@@ -146,7 +165,7 @@ describe("buildAdminTabQuery", () => {
 
   it("overwrites an existing tab param when switching tabs", () => {
     const params = new URLSearchParams("tab=manage");
-    expect(buildAdminTabQuery(params, "feedback")).toBe("tab=feedback");
+    expect(buildAdminTabQuery(params, "costs")).toBe("tab=costs");
   });
 
   it("preserves other query params on a non-default tab switch", () => {
