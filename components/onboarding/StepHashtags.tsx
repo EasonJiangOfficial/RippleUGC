@@ -32,9 +32,20 @@ export interface StepHashtagsProps {
     data: Readonly<Record<string, unknown>>,
   ) => Promise<string | null>;
   readonly onNext: () => void;
+  /**
+   * Display-only mode (JOIN wizard, brand replica): the default hashtags are
+   * set by the brand, so the input renders disabled and Continue advances
+   * WITHOUT any PATCH. Defaults to false.
+   */
+  readonly readOnly?: boolean;
 }
 
-export function StepHashtags({ campaign, onSave, onNext }: StepHashtagsProps) {
+export function StepHashtags({
+  campaign,
+  onSave,
+  onNext,
+  readOnly = false,
+}: StepHashtagsProps) {
   const [value, setValue] = useState(campaign.defaultHashtags ?? "");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -43,6 +54,11 @@ export function StepHashtags({ campaign, onSave, onNext }: StepHashtagsProps) {
   const tooMany = countHashtags(value) > MAX_DEFAULT_HASHTAGS;
 
   const handleContinue = async () => {
+    // Read-only brand hashtags never write: just advance.
+    if (readOnly) {
+      onNext();
+      return;
+    }
     if (saving || tooMany) return;
     const trimmed = value.trim();
     // Nothing changed (including the both-empty case) → skip the PATCH.
@@ -67,11 +83,23 @@ export function StepHashtags({ campaign, onSave, onNext }: StepHashtagsProps) {
         icon={Hash}
         kicker="Step 2"
         title="Default hashtags"
-        sub="These auto-append to every post's caption in this campaign, so you never retype them. You can change them anytime on the campaign page."
+        sub={
+          readOnly
+            ? "These default hashtags are set by the brand and auto-append to every post's caption in this campaign. They aren't editable from your side."
+            : "These auto-append to every post's caption in this campaign, so you never retype them. You can change them anytime on the campaign page."
+        }
       />
 
       <motion.div variants={stepItemVariants}>
         <GlassCard className="p-6 space-y-4">
+          {readOnly && (
+            <p
+              className="inline-flex items-center gap-1.5 text-xs font-medium text-themed-muted rounded-full border border-themed px-2.5 py-1"
+              role="note"
+            >
+              Set by the brand
+            </p>
+          )}
           <div>
             <label htmlFor="wizard-hashtags" className="block text-sm font-medium text-themed-muted mb-2">
               Hashtags <span className="text-themed-dim">(up to {MAX_DEFAULT_HASHTAGS}, optional)</span>
@@ -81,17 +109,20 @@ export function StepHashtags({ campaign, onSave, onNext }: StepHashtagsProps) {
               type="text"
               value={value}
               maxLength={2200}
+              disabled={readOnly}
               onChange={(e) => setValue(e.target.value)}
               onKeyDown={(e) => {
                 if (e.key === "Enter") void handleContinue();
               }}
               placeholder="#fyp #studytok #productivity"
-              className="w-full bg-black/5 dark:bg-white/5 border border-themed focus:border-blue-500/50 rounded-xl px-4 py-3 text-themed text-sm focus:outline-none transition-all"
-              autoFocus
+              className="w-full bg-black/5 dark:bg-white/5 border border-themed focus:border-blue-500/50 rounded-xl px-4 py-3 text-themed text-sm focus:outline-none transition-all disabled:opacity-70 disabled:cursor-not-allowed"
+              autoFocus={!readOnly}
             />
-            <p className="mt-2 text-xs text-themed-dim">
-              Separate with spaces and start each with #
-            </p>
+            {!readOnly && (
+              <p className="mt-2 text-xs text-themed-dim">
+                Separate with spaces and start each with #
+              </p>
+            )}
           </div>
 
           {tags.length > 0 && (

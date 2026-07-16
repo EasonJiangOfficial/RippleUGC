@@ -31,9 +31,21 @@ export interface StepDailyLimitProps {
   ) => Promise<string | null>;
   readonly onNext: () => void;
   readonly onBack: () => void;
+  /**
+   * Display-only mode (JOIN wizard, brand replica): the daily limit is set by
+   * the brand, so the stepper renders disabled and Continue advances WITHOUT
+   * any PATCH. Defaults to false.
+   */
+  readonly readOnly?: boolean;
 }
 
-export function StepDailyLimit({ campaign, onSave, onNext, onBack }: StepDailyLimitProps) {
+export function StepDailyLimit({
+  campaign,
+  onSave,
+  onNext,
+  onBack,
+  readOnly = false,
+}: StepDailyLimitProps) {
   const [count, setCount] = useState(
     Math.min(Math.max(campaign.dailyVideos, MIN_DAILY_VIDEOS), MAX_DAILY_VIDEOS),
   );
@@ -41,6 +53,11 @@ export function StepDailyLimit({ campaign, onSave, onNext, onBack }: StepDailyLi
   const [error, setError] = useState<string | null>(null);
 
   const handleContinue = async () => {
+    // Read-only brand limit never writes: just advance.
+    if (readOnly) {
+      onNext();
+      return;
+    }
     if (saving) return;
     if (count === campaign.dailyVideos) {
       onNext();
@@ -63,17 +80,29 @@ export function StepDailyLimit({ campaign, onSave, onNext, onBack }: StepDailyLi
         icon={CalendarClock}
         kicker="Step 3"
         title="Daily video limit"
-        sub="How many videos you plan to post per day in this campaign. The post planner builds a slot for each one, so your schedule fills itself."
+        sub={
+          readOnly
+            ? "This campaign's daily video limit is set by the brand. The post planner builds this many slots per day — it isn't editable from your side."
+            : "How many videos you plan to post per day in this campaign. The post planner builds a slot for each one, so your schedule fills itself."
+        }
       />
 
       <motion.div variants={stepItemVariants}>
         <GlassCard className="p-8 flex flex-col items-center gap-6">
+          {readOnly && (
+            <p
+              className="inline-flex items-center gap-1.5 text-xs font-medium text-themed-muted rounded-full border border-themed px-2.5 py-1"
+              role="note"
+            >
+              Set by the brand
+            </p>
+          )}
           <div className="flex items-center gap-6">
             <button
               type="button"
               aria-label="Decrease daily videos"
               onClick={() => setCount((c) => Math.max(MIN_DAILY_VIDEOS, c - 1))}
-              disabled={count <= MIN_DAILY_VIDEOS}
+              disabled={readOnly || count <= MIN_DAILY_VIDEOS}
               className="h-12 w-12 rounded-full border border-themed bg-black/5 dark:bg-white/5 flex items-center justify-center text-themed hover:bg-black/10 dark:hover:bg-white/10 transition-all disabled:opacity-40"
             >
               <Minus className="h-5 w-5" />
@@ -93,7 +122,7 @@ export function StepDailyLimit({ campaign, onSave, onNext, onBack }: StepDailyLi
               type="button"
               aria-label="Increase daily videos"
               onClick={() => setCount((c) => Math.min(MAX_DAILY_VIDEOS, c + 1))}
-              disabled={count >= MAX_DAILY_VIDEOS}
+              disabled={readOnly || count >= MAX_DAILY_VIDEOS}
               className="h-12 w-12 rounded-full border border-themed bg-black/5 dark:bg-white/5 flex items-center justify-center text-themed hover:bg-black/10 dark:hover:bg-white/10 transition-all disabled:opacity-40"
             >
               <Plus className="h-5 w-5" />
