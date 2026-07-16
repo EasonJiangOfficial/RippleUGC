@@ -74,7 +74,7 @@ export function MemberOpportunityCard({
         </p>
       )}
 
-      {opp.niches.length > 0 && (
+      {(opp.niches ?? []).length > 0 && (
         <div className="mt-2 flex flex-wrap gap-1.5">
           {opp.niches.map((n) => (
             <span

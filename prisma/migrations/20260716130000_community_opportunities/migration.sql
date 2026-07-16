@@ -45,7 +45,7 @@ CREATE TABLE "CommunityOpportunity" (
     "postedByUserId" TEXT,
     "title" VARCHAR(200) NOT NULL,
     "description" VARCHAR(2000),
-    "niches" TEXT[] DEFAULT ARRAY[]::TEXT[],
+    "niches" TEXT[] NOT NULL DEFAULT ARRAY[]::TEXT[],
     "videoType" VARCHAR(100),
     "bonuses" VARCHAR(500),
     "payRange" VARCHAR(120),

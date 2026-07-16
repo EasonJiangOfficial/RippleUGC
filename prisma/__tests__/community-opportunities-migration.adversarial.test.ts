@@ -123,6 +123,15 @@ describe("Community Opportunities migration — CHECKs + GIN + trgm", () => {
     );
   });
 
+  // (J5-2 / codex #4) The `niches` column MUST be NOT NULL so the DB matches the
+  // required Prisma scalar list (`niches String[] @default([])`). The DEFAULT
+  // backfills omitted inserts; NOT NULL forbids a raw NULL write that would drift
+  // from the Prisma type and break `opp.niches.length` reads. This migration is
+  // branch-only + unapplied, so it is fixed in place (not via a follow-up ALTER).
+  it("declares the CommunityOpportunity.niches column NOT NULL with an empty-array default", () => {
+    expect(flat).toMatch(/"niches" TEXT\[\] NOT NULL DEFAULT ARRAY\[\]::TEXT\[\]/);
+  });
+
   it("creates the pg_trgm extension + GIN(niches) + trgm(title) indexes", () => {
     expect(sql).toMatch(/CREATE EXTENSION IF NOT EXISTS pg_trgm/);
     expect(sql).toMatch(/CREATE INDEX "CommunityOpportunity_niches_gin" ON "CommunityOpportunity" USING gin \("niches"\)/);
