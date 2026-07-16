@@ -83,6 +83,9 @@ import {
   runStripeConnectTransferJob,
   runStripeConnectStrandRecoveryJob,
   rearmIneligibleTransfersOnAccountReady,
+  payoutFeeCents,
+  crossBorderFeeCents,
+  fxEstimateCents,
 } from "@/lib/stripe/connect-payouts-worker";
 
 const dec = (value: string) => new Prisma.Decimal(value);
@@ -130,8 +133,8 @@ describe("Stripe Connect payout worker helpers", () => {
     });
   });
 
-  it("close-cycle preparation creates one funding row and records ineligible creators", async () => {
-    mockPrisma.payCycleFunding.findUnique.mockResolvedValue(null);
+  it("Test 1 (NEW era, US-only): fresh close pays creators FULL GROSS, brand debit = Σgross + ACH + payout fees, breakdown persisted, ineligibles recorded", async () => {
+    mockPrisma.payCycleFunding.findUnique.mockResolvedValue(null); // create path → NEW era
     mockPrisma.payCycle.findUnique.mockResolvedValue({
       id: "cycle-1",
       brandId: "brand-1",
@@ -141,28 +144,37 @@ describe("Stripe Connect payout worker helpers", () => {
         { creatorId: "creator-small", totalPay: dec("10.00") },
       ],
     });
+    // The one eligible creator is a US connected account → no cross-border / FX.
     mockPrisma.connectedPayoutAccount.findMany.mockResolvedValue([
-      { userId: "creator-ready" },
+      { userId: "creator-ready", country: "US" },
     ]);
     mockPrisma.payCycleFunding.create.mockResolvedValue({ id: "funding-1" });
     mockPrisma.payoutTransfer.createMany.mockResolvedValue({ count: 3 });
 
     const result = await prepareStripeConnectPayoutsForCycle("cycle-1");
 
+    // Brand debit: Σgross 10000 + ACH stripeAchFeeCents(10000)=80 + payout
+    // (0.25%*10000=25 + 25 fixed)=50 + CB 0 + FX 0 = 10130.
     expect(result).toEqual(
       expect.objectContaining({
         created: true,
         pendingTransferCount: 1,
         ineligibleTransferCount: 2,
-        totalFundingAmountCents: 10_000,
+        totalFundingAmountCents: 10_130,
       }),
     );
+    // funding.create carries the fee-inclusive total AND the five breakdown columns.
     expect(mockPrisma.payCycleFunding.create).toHaveBeenCalledWith(
       expect.objectContaining({
         data: expect.objectContaining({
           payCycleId: "cycle-1",
           brandId: "brand-1",
-          totalAmountCents: 10_000,
+          totalAmountCents: 10_130,
+          creatorAmountCents: 10_000,
+          achFeeCents: 80,
+          payoutFeesCents: 50,
+          crossBorderFeesCents: 0,
+          fxEstimateCents: 0,
           idempotencyKey: "funding:cycle-1",
           status: "PENDING",
         }),
@@ -173,8 +185,8 @@ describe("Stripe Connect payout worker helpers", () => {
       expect.arrayContaining([
         expect.objectContaining({
           userId: "creator-ready",
-          // $100 gross less the 0.8% ACH fee allocated to the creator.
-          amountCents: 9_920,
+          // NEW era: the creator is paid the FULL $100 gross (brand eats the fees).
+          amountCents: 10_000,
           transferStatus: "PENDING",
           idempotencyKey: "payout:cycle-1:creator-ready",
         }),
@@ -197,6 +209,433 @@ describe("Stripe Connect payout worker helpers", () => {
       "fund-pay-cycle",
       { kind: "fund", payCycleId: "cycle-1" },
       { jobId: "stripe-connect-fund-cycle-1" },
+    );
+  });
+
+  it("Test 2 (NEW era, mixed US + CA): per-creator fee lines exact — CA creator carries CB 0.25% + FX 1%, US carries neither; transfers = each creator's gross", async () => {
+    mockPrisma.payCycleFunding.findUnique.mockResolvedValue(null);
+    mockPrisma.payCycle.findUnique.mockResolvedValue({
+      id: "cycle-1",
+      brandId: "brand-1",
+      entries: [
+        { creatorId: "creator-us", totalPay: dec("100.00") }, // 10000¢
+        { creatorId: "creator-ca", totalPay: dec("200.00") }, // 20000¢
+      ],
+    });
+    mockPrisma.connectedPayoutAccount.findMany.mockResolvedValue([
+      { userId: "creator-us", country: "US" },
+      { userId: "creator-ca", country: "CA" },
+    ]);
+    mockPrisma.payCycleFunding.create.mockResolvedValue({ id: "funding-1" });
+    mockPrisma.payoutTransfer.createMany.mockResolvedValue({ count: 2 });
+
+    const result = await prepareStripeConnectPayoutsForCycle("cycle-1");
+
+    // creatorAmount 30000; ACH min(ceil(30000*0.8%),500)=240.
+    // payout: (25+25) + (50+25) = 50 + 75 = 125.
+    // CB: US 0 + CA roundHalfUp(20000*0.25%)=50 → 50.
+    // FX: US 0 + CA roundHalfUp(20000*1%)=200 → 200.
+    // total = 30000 + 240 + 125 + 50 + 200 = 30615.
+    expect(result).toEqual(
+      expect.objectContaining({ totalFundingAmountCents: 30_615 }),
+    );
+    expect(mockPrisma.payCycleFunding.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          totalAmountCents: 30_615,
+          creatorAmountCents: 30_000,
+          achFeeCents: 240,
+          payoutFeesCents: 125,
+          crossBorderFeesCents: 50,
+          fxEstimateCents: 200,
+        }),
+      }),
+    );
+    // Fee lines (excluding ACH) sum to total − Σgross − ACH.
+    expect(125 + 50 + 200).toBe(30_615 - 30_000 - 240);
+    const transferRows = mockPrisma.payoutTransfer.createMany.mock.calls[0][0].data;
+    // Every eligible creator is paid their FULL gross regardless of country.
+    expect(transferRows).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          userId: "creator-us",
+          amountCents: 10_000,
+          transferStatus: "PENDING",
+        }),
+        expect.objectContaining({
+          userId: "creator-ca",
+          amountCents: 20_000,
+          transferStatus: "PENDING",
+        }),
+      ]),
+    );
+  });
+
+  it("Test 3 (NEW era): a creator with no READY Connect account contributes ZERO to every fee line and no transfer", async () => {
+    mockPrisma.payCycleFunding.findUnique.mockResolvedValue(null);
+    mockPrisma.payCycle.findUnique.mockResolvedValue({
+      id: "cycle-1",
+      brandId: "brand-1",
+      entries: [
+        { creatorId: "creator-ready", totalPay: dec("100.00") },
+        { creatorId: "creator-no-account", totalPay: dec("500.00") }, // big, but no account
+      ],
+    });
+    // Only creator-ready has a READY account (and thus a country); the other has none.
+    mockPrisma.connectedPayoutAccount.findMany.mockResolvedValue([
+      { userId: "creator-ready", country: "US" },
+    ]);
+    mockPrisma.payCycleFunding.create.mockResolvedValue({ id: "funding-1" });
+    mockPrisma.payoutTransfer.createMany.mockResolvedValue({ count: 2 });
+
+    const result = await prepareStripeConnectPayoutsForCycle("cycle-1");
+
+    // Only the $100 ready creator is fundable: 10000 + ACH 80 + payout 50 = 10130.
+    // The $500 no-account creator adds NOTHING to the debit or any fee line.
+    expect(result).toEqual(
+      expect.objectContaining({
+        pendingTransferCount: 1,
+        ineligibleTransferCount: 1,
+        totalFundingAmountCents: 10_130,
+      }),
+    );
+    expect(mockPrisma.payCycleFunding.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          creatorAmountCents: 10_000,
+          achFeeCents: 80,
+          payoutFeesCents: 50,
+          crossBorderFeesCents: 0,
+          fxEstimateCents: 0,
+        }),
+      }),
+    );
+    const transferRows = mockPrisma.payoutTransfer.createMany.mock.calls[0][0].data;
+    expect(transferRows).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          userId: "creator-no-account",
+          amountCents: 50_000, // gross recorded, but INELIGIBLE → never sent
+          transferStatus: "INELIGIBLE",
+          failureReason:
+            "Creator does not have a READY Stripe Connect payout account",
+        }),
+      ]),
+    );
+  });
+
+  it("Test 5 (NEW era, idempotency / no retro-bill): re-closing a still-PENDING NEW-era funding recomputes the SAME totals + breakdown (no fee doubling)", async () => {
+    // achFeeCents is NON-NULL → NEW era pinned. Re-close must recompute to the
+    // SAME numbers and re-write the SAME breakdown (idempotent, never additive).
+    mockPrisma.payCycleFunding.findUnique.mockResolvedValue({
+      id: "funding-1",
+      status: "PENDING",
+      stripePaymentIntentId: null,
+      totalAmountCents: 10_130,
+      achFeeCents: 80,
+      transfers: [{ transferStatus: "PENDING" }],
+    });
+    mockPrisma.payCycle.findUnique.mockResolvedValue({
+      id: "cycle-1",
+      brandId: "brand-1",
+      entries: [{ creatorId: "creator-ready", totalPay: dec("100.00") }],
+    });
+    mockPrisma.connectedPayoutAccount.findMany.mockResolvedValue([
+      { userId: "creator-ready", country: "US" },
+    ]);
+    mockPrisma.payoutTransfer.findMany.mockResolvedValue([
+      { id: "pt-ready", userId: "creator-ready", transferStatus: "PENDING" },
+    ]);
+
+    const result = await prepareStripeConnectPayoutsForCycle("cycle-1");
+
+    expect(result).toEqual(
+      expect.objectContaining({ totalFundingAmountCents: 10_130 }),
+    );
+    // The in-place update re-writes the SAME total AND the SAME five breakdown
+    // columns — proving a second pass does not add fees on top of fees.
+    expect(mockPrisma.payCycleFunding.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: {
+          id: "funding-1",
+          status: "PENDING",
+          stripePaymentIntentId: null,
+        },
+        data: {
+          totalAmountCents: 10_130,
+          creatorAmountCents: 10_000,
+          achFeeCents: 80,
+          payoutFeesCents: 50,
+          crossBorderFeesCents: 0,
+          fxEstimateCents: 0,
+        },
+      }),
+    );
+    // Creator still paid FULL gross on the re-close (NEW era).
+    expect(mockPrisma.payoutTransfer.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { id: "pt-ready" },
+        data: {
+          transferStatus: "PENDING",
+          amountCents: 10_000,
+          failureReason: null,
+        },
+      }),
+    );
+  });
+
+  it("Test 6 (TRANSITION BOUNDARY): an OLD-era funding (achFeeCents NULL) reconciled AFTER this change keeps NET transfers + Σ-gross total + breakdown NULL (never retro-billed)", async () => {
+    // Multi-creator OLD-era funding (preserves the old net + ineligible coverage).
+    mockPrisma.payCycleFunding.findUnique.mockResolvedValue({
+      id: "funding-1",
+      status: "PENDING",
+      stripePaymentIntentId: null,
+      totalAmountCents: 10_000,
+      achFeeCents: null, // OLD era
+      transfers: [{ transferStatus: "PENDING" }],
+    });
+    mockPrisma.payCycle.findUnique.mockResolvedValue({
+      id: "cycle-1",
+      brandId: "brand-1",
+      entries: [
+        { creatorId: "creator-ready", totalPay: dec("100.00") },
+        { creatorId: "creator-no-account", totalPay: dec("75.00") },
+      ],
+    });
+    mockPrisma.connectedPayoutAccount.findMany.mockResolvedValue([
+      { userId: "creator-ready", country: "US" },
+    ]);
+    mockPrisma.payoutTransfer.findMany.mockResolvedValue([
+      { id: "pt-ready", userId: "creator-ready", transferStatus: "PENDING" },
+      {
+        id: "pt-noacct",
+        userId: "creator-no-account",
+        transferStatus: "INELIGIBLE",
+      },
+    ]);
+
+    const result = await prepareStripeConnectPayoutsForCycle("cycle-1");
+
+    // Total stays Σ-gross ($100 only — the no-account creator is ineligible).
+    expect(result).toEqual(
+      expect.objectContaining({ totalFundingAmountCents: 10_000 }),
+    );
+    // The claim update sets ONLY totalAmountCents — NO breakdown columns written,
+    // so the era discriminator (achFeeCents) stays NULL.
+    expect(mockPrisma.payCycleFunding.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: {
+          id: "funding-1",
+          status: "PENDING",
+          stripePaymentIntentId: null,
+        },
+        data: { totalAmountCents: 10_000 },
+      }),
+    );
+    // The eligible creator's transfer stays NET ($100 − 0.8% ACH = 9920), NOT gross.
+    expect(mockPrisma.payoutTransfer.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { id: "pt-ready" },
+        data: {
+          transferStatus: "PENDING",
+          amountCents: 9_920,
+          failureReason: null,
+        },
+      }),
+    );
+  });
+
+  it("Test 6b (D2 predicate, OLD era): reconciliation advances an OLD-era funding when the PI equals its Σ-gross total (predicate TRUE for the old-era PI/total pair)", async () => {
+    // The OLD-era funding stored total = Σ-gross (10000). Its PI debited exactly
+    // that, so fundingPaymentIntentMatches must return TRUE and funds advance.
+    mockPrisma.payCycleFunding.findMany.mockImplementation(
+      reconcilerFindMany([
+        {
+          id: "funding-1",
+          payCycleId: "cycle-1",
+          brandId: "brand-1",
+          totalAmountCents: 10_000,
+          stripePaymentIntentId: "pi_1",
+          status: "PAYMENT_SUCCEEDED",
+        },
+      ]),
+    );
+    mockStripe.paymentIntents.retrieve.mockResolvedValue({
+      id: "pi_1",
+      status: "succeeded",
+      currency: "usd",
+      amount: 10_000, // === the old Σ-gross total
+      metadata: {
+        kind: "pay_cycle_funding",
+        payCycleId: "cycle-1",
+        brandId: "brand-1",
+      },
+      latest_charge: {
+        id: "ch_1",
+        balance_transaction: {
+          id: "txn_1",
+          status: "available",
+          available_on: 1_781_568_000,
+        },
+      },
+    });
+
+    await runStripeConnectFundingReconciliation();
+
+    expect(mockPrisma.payCycleFunding.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { id: "funding-1", status: "PAYMENT_SUCCEEDED" },
+        data: expect.objectContaining({ status: "FUNDS_AVAILABLE" }),
+      }),
+    );
+  });
+
+  it("Test 4 (NEW era, rounding + eligibility floor): odd-cent gross rounds half-up; a sub-$20 amount is INELIGIBLE and adds no fee", async () => {
+    mockPrisma.payCycleFunding.findUnique.mockResolvedValue(null);
+    mockPrisma.payCycle.findUnique.mockResolvedValue({
+      id: "cycle-1",
+      brandId: "brand-1",
+      entries: [
+        { creatorId: "creator-odd", totalPay: dec("100.01") }, // 10001¢
+        { creatorId: "creator-sub", totalPay: dec("15.00") }, // 1500¢ < $20 min
+      ],
+    });
+    // Both are READY US accounts; the $15 one is STILL ineligible (below the floor).
+    mockPrisma.connectedPayoutAccount.findMany.mockResolvedValue([
+      { userId: "creator-odd", country: "US" },
+      { userId: "creator-sub", country: "US" },
+    ]);
+    mockPrisma.payCycleFunding.create.mockResolvedValue({ id: "funding-1" });
+    mockPrisma.payoutTransfer.createMany.mockResolvedValue({ count: 2 });
+
+    const result = await prepareStripeConnectPayoutsForCycle("cycle-1");
+
+    // Only $100.01 is fundable. payout(10001)=roundHalfUp(25.0025)+25=50,
+    // ACH=ceil(10001*0.8%)=ceil(80.008)=81, total=10001+81+50=10132. The $15
+    // creator is below the floor → contributes 0 to creatorAmount + every fee line.
+    expect(result).toEqual(
+      expect.objectContaining({
+        pendingTransferCount: 1,
+        ineligibleTransferCount: 1,
+        totalFundingAmountCents: 10_132,
+      }),
+    );
+    expect(mockPrisma.payCycleFunding.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          creatorAmountCents: 10_001,
+          achFeeCents: 81,
+          payoutFeesCents: 50,
+          crossBorderFeesCents: 0,
+          fxEstimateCents: 0,
+        }),
+      }),
+    );
+    const transferRows = mockPrisma.payoutTransfer.createMany.mock.calls[0][0].data;
+    expect(transferRows).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          userId: "creator-odd",
+          amountCents: 10_001,
+          transferStatus: "PENDING",
+        }),
+        expect.objectContaining({
+          userId: "creator-sub",
+          amountCents: 1_500,
+          transferStatus: "INELIGIBLE",
+          failureReason: "Below $20 minimum payout threshold",
+        }),
+      ]),
+    );
+  });
+
+  it("Test 7 (D2 predicate, NEW era): reconciliation ADVANCES when the PI equals the fee-inclusive total", async () => {
+    mockPrisma.payCycleFunding.findMany.mockImplementation(
+      reconcilerFindMany([
+        {
+          id: "funding-1",
+          payCycleId: "cycle-1",
+          brandId: "brand-1",
+          totalAmountCents: 10_130, // fee-inclusive
+          stripePaymentIntentId: "pi_1",
+          status: "PAYMENT_SUCCEEDED",
+        },
+      ]),
+    );
+    mockStripe.paymentIntents.retrieve.mockResolvedValue({
+      id: "pi_1",
+      status: "succeeded",
+      currency: "usd",
+      amount: 10_130, // === the fee-inclusive total
+      metadata: {
+        kind: "pay_cycle_funding",
+        payCycleId: "cycle-1",
+        brandId: "brand-1",
+      },
+      latest_charge: {
+        id: "ch_1",
+        balance_transaction: {
+          id: "txn_1",
+          status: "available",
+          available_on: 1_781_568_000,
+        },
+      },
+    });
+
+    await runStripeConnectFundingReconciliation();
+
+    expect(mockPrisma.payCycleFunding.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { id: "funding-1", status: "PAYMENT_SUCCEEDED" },
+        data: expect.objectContaining({ status: "FUNDS_AVAILABLE" }),
+      }),
+    );
+  });
+
+  it("Test 7 (D2 predicate, NEW era): reconciliation REJECTS + HOLDS a PI equal to the bare Σgross (would-be false-match against the fee-inclusive total)", async () => {
+    mockPrisma.payCycleFunding.findMany.mockImplementation(
+      reconcilerFindMany([
+        {
+          id: "funding-1",
+          payCycleId: "cycle-1",
+          brandId: "brand-1",
+          totalAmountCents: 10_130, // fee-inclusive stored total
+          stripePaymentIntentId: "pi_1",
+          status: "PAYMENT_SUCCEEDED",
+        },
+      ]),
+    );
+    // A PI that only debited the bare Σgross (10000), NOT the fee-inclusive 10130 —
+    // must be rejected as a mismatch (never advanced to FUNDS_AVAILABLE).
+    mockStripe.paymentIntents.retrieve.mockResolvedValue({
+      id: "pi_1",
+      status: "succeeded",
+      currency: "usd",
+      amount: 10_000,
+      metadata: {
+        kind: "pay_cycle_funding",
+        payCycleId: "cycle-1",
+        brandId: "brand-1",
+      },
+      latest_charge: {
+        id: "ch_1",
+        balance_transaction: {
+          id: "txn_1",
+          status: "available",
+          available_on: 1_781_568_000,
+        },
+      },
+    });
+
+    await runStripeConnectFundingReconciliation();
+
+    expect(mockRecordAlert).toHaveBeenCalledWith(
+      expect.objectContaining({ code: "STRIPE_RECONCILIATION_DIVERGENCE" }),
+    );
+    expect(mockPrisma.payCycleFunding.updateMany).not.toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ status: "FUNDS_AVAILABLE" }),
+      }),
     );
   });
 
@@ -256,16 +695,18 @@ describe("Stripe Connect payout worker helpers", () => {
     );
   });
 
-  it("M3: re-close with PENDING funding recomputes the total + re-points the existing transfer", async () => {
+  it("M3 (OLD era): re-close with PENDING funding recomputes the total + re-points the existing transfer at the NET (achFeeCents NULL discriminator)", async () => {
     // First close created funding for $100. Before the debit fired, the brand
     // bumped the creator's pay to $150 and re-closed. The PENDING funding must
     // be recomputed in place so the upcoming ACH debit + transfer match $150,
-    // not the stale $100.
+    // not the stale $100. achFeeCents is NULL → OLD era: NET transfers, Σ-gross
+    // total, breakdown stays NULL (never retro-billed onto the new fee model).
     mockPrisma.payCycleFunding.findUnique.mockResolvedValue({
       id: "funding-1",
       status: "PENDING",
       stripePaymentIntentId: null,
       totalAmountCents: 10_000,
+      achFeeCents: null,
       transfers: [{ transferStatus: "PENDING" }],
     });
     mockPrisma.payCycle.findUnique.mockResolvedValue({
@@ -331,6 +772,7 @@ describe("Stripe Connect payout worker helpers", () => {
       status: "PENDING",
       stripePaymentIntentId: null,
       totalAmountCents: 10_000,
+      achFeeCents: null,
       transfers: [{ transferStatus: "PENDING" }],
     });
     mockPrisma.payCycle.findUnique.mockResolvedValue({
@@ -382,6 +824,7 @@ describe("Stripe Connect payout worker helpers", () => {
       status: "PENDING",
       stripePaymentIntentId: null,
       totalAmountCents: 10_000,
+      achFeeCents: null,
       transfers: [{ transferStatus: "PENDING" }],
     });
     // No positive entries remain on re-close.
@@ -422,6 +865,7 @@ describe("Stripe Connect payout worker helpers", () => {
       status: "PENDING",
       stripePaymentIntentId: null,
       totalAmountCents: 0,
+      achFeeCents: null,
       transfers: [{ transferStatus: "INELIGIBLE" }],
     });
     mockPrisma.payCycle.findUnique.mockResolvedValue({
@@ -459,6 +903,7 @@ describe("Stripe Connect payout worker helpers", () => {
       status: "PENDING",
       stripePaymentIntentId: "pi_1",
       totalAmountCents: 10_000,
+      achFeeCents: null,
       transfers: [{ transferStatus: "PENDING" }],
     });
     mockPrisma.payCycle.findUnique.mockResolvedValue({
@@ -486,6 +931,7 @@ describe("Stripe Connect payout worker helpers", () => {
       status: "PENDING",
       stripePaymentIntentId: null,
       totalAmountCents: 10_000,
+      achFeeCents: null,
       transfers: [{ transferStatus: "PENDING" }],
     });
     mockPrisma.payCycle.findUnique.mockResolvedValue({
@@ -519,6 +965,7 @@ describe("Stripe Connect payout worker helpers", () => {
       id: "funding-1",
       status: "PAYMENT_PROCESSING",
       totalAmountCents: 10_000,
+      achFeeCents: null,
       transfers: [{ transferStatus: "PENDING" }],
     });
     mockPrisma.payCycle.findUnique.mockResolvedValue({
@@ -564,6 +1011,7 @@ describe("Stripe Connect payout worker helpers", () => {
       status: "PAYMENT_PROCESSING",
       stripePaymentIntentId: "pi_1",
       totalAmountCents: 10_000,
+      achFeeCents: null,
       transfers: [{ transferStatus: "TRANSFERRED" }],
     });
     mockPrisma.payCycle.findUnique.mockResolvedValue({
@@ -2265,5 +2713,42 @@ describe("runStripeConnectStrandRecoveryJob", () => {
         }),
       );
     }
+  });
+});
+
+// Test 8 — pure fee-helper unit tests (no prisma/Stripe). Exercises US/non-US,
+// zero/negative, $0.01, large amounts, and the exact half-up rounding boundaries.
+describe("brand-borne fee helpers (pure)", () => {
+  it("payoutFeeCents: 0.25% (half-up) + $0.25 fixed; zero/negative → 0", () => {
+    expect(payoutFeeCents(0)).toBe(0);
+    expect(payoutFeeCents(-500)).toBe(0);
+    // $0.01: the percentage rounds to 0, leaving only the fixed 25¢.
+    expect(payoutFeeCents(1)).toBe(25);
+    // Half-up boundary: 200¢ * 0.25% = 0.5 → rounds UP to 1, +25 = 26.
+    expect(payoutFeeCents(200)).toBe(26);
+    // Just below the boundary: 199¢ * 0.25% = 0.4975 → 0, +25 = 25.
+    expect(payoutFeeCents(199)).toBe(25);
+    expect(payoutFeeCents(10_000)).toBe(50); // 25 + 25
+    expect(payoutFeeCents(1_000_000)).toBe(2_525); // 2500 + 25
+  });
+
+  it("crossBorderFeeCents: 0.25% (half-up), non-US only; US / zero → 0", () => {
+    expect(crossBorderFeeCents(10_000, "US")).toBe(0);
+    expect(crossBorderFeeCents(0, "CA")).toBe(0);
+    expect(crossBorderFeeCents(1, "GB")).toBe(0); // rounds to 0
+    // Half-up boundary: 200¢ * 0.25% = 0.5 → 1.
+    expect(crossBorderFeeCents(200, "CA")).toBe(1);
+    expect(crossBorderFeeCents(199, "CA")).toBe(0);
+    expect(crossBorderFeeCents(20_000, "CA")).toBe(50);
+  });
+
+  it("fxEstimateCents: ~1% (half-up) ESTIMATE, non-US only; US / zero → 0", () => {
+    expect(fxEstimateCents(10_000, "US")).toBe(0);
+    expect(fxEstimateCents(0, "CA")).toBe(0);
+    expect(fxEstimateCents(1, "GB")).toBe(0); // rounds to 0
+    // Half-up boundary: 50¢ * 1% = 0.5 → 1.
+    expect(fxEstimateCents(50, "CA")).toBe(1);
+    expect(fxEstimateCents(49, "CA")).toBe(0);
+    expect(fxEstimateCents(20_000, "CA")).toBe(200);
   });
 });
