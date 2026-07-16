@@ -139,6 +139,9 @@ beforeEach(() => {
     id: "cycle-1",
     brandId: "brand-1",
     status: "CLOSED",
+    // K-2: the batch now fails closed unless the durable route is WISE_BATCH. Every
+    // existing happy-path test is a genuine Wise-batch cycle.
+    payoutRoute: "WISE_BATCH",
   });
   mockPrisma.payment.updateMany.mockResolvedValue({ count: 1 }); // claim wins by default
   mockPrisma.payment.update.mockResolvedValue({});
@@ -151,6 +154,61 @@ beforeEach(() => {
   });
   mockGetBalance.mockResolvedValue({ ok: true, availableUsd: 1_000_000 });
   mockGetWisePayoutsEnabled.mockResolvedValue(true); // kill switch ON by default
+});
+
+describe("runWiseBatchPayout — K-2 payoutRoute fail-closed at the execution boundary", () => {
+  for (const route of [null, "CONNECT", "LEGACY_MANUAL"] as const) {
+    it(`a CLOSED cycle whose payoutRoute is ${route ?? "NULL"} pays NOTHING, touches NO rows, and alerts ERROR`, async () => {
+      mockPrisma.payCycle.findUnique.mockResolvedValue({
+        id: "cycle-1",
+        brandId: "brand-1",
+        status: "CLOSED",
+        campaignId: "camp-1",
+        payoutRoute: route,
+      });
+      // Even with genuinely Wise-eligible rows present, the boundary must refuse.
+      wireRows([
+        { id: "p1", creatorId: "c1", amount: "100.00", method: "WISE", wiseEmail: "c1@w.com" },
+      ]);
+
+      await runWiseBatchPayout({ payCycleId: "cycle-1" });
+
+      // ZERO Wise calls, ZERO balance read, ZERO payment writes (no un-stamp, no claim, no send).
+      expect(mockSendWisePayout).not.toHaveBeenCalled();
+      expect(mockGetBalance).not.toHaveBeenCalled();
+      expect(mockPrisma.payment.updateMany).not.toHaveBeenCalled();
+      expect(mockPrisma.payment.update).not.toHaveBeenCalled();
+      // An ERROR alert names the refused route.
+      const alert = mockRecordAlert.mock.calls.find(
+        (c) => (c[0] as { code?: string }).code === "WISE_BATCH_KILLED_BY_SWITCH",
+      );
+      expect(alert).toBeDefined();
+      expect(alert![0]).toEqual(
+        expect.objectContaining({
+          severity: "ERROR",
+          context: expect.objectContaining({ payoutRoute: route }),
+        }),
+      );
+    });
+  }
+
+  it("a genuine WISE_BATCH cycle is NOT refused (passes the gate and pays)", async () => {
+    // Default findUnique is payoutRoute WISE_BATCH.
+    wireRows([
+      { id: "p1", creatorId: "c1", amount: "100.00", method: "WISE", wiseEmail: "c1@w.com" },
+    ]);
+
+    await runWiseBatchPayout({ payCycleId: "cycle-1" });
+
+    expect(mockSendWisePayout).toHaveBeenCalledTimes(1);
+    // No refusal alert fired.
+    expect(
+      mockRecordAlert.mock.calls.filter(
+        (c) =>
+          (c[0] as { code?: string }).code === "WISE_BATCH_KILLED_BY_SWITCH",
+      ),
+    ).toHaveLength(0);
+  });
 });
 
 describe("runWiseBatchPayout — balance pre-flight (all-or-nothing)", () => {
@@ -314,6 +372,7 @@ describe("runWiseBatchPayout — eligibility + payout", () => {
       brandId: "brand-1",
       status: "CLOSED",
       campaignId: "camp-9",
+      payoutRoute: "WISE_BATCH",
     });
     wireRows([
       { id: "pB", creatorId: "cB", amount: "60.00", method: "WISE", wiseEmail: "b@w.com" },
@@ -387,14 +446,22 @@ describe("runWiseBatchPayout — eligibility + payout", () => {
     await runWiseBatchPayout({ payCycleId: "cycle-1" });
 
     expect(mockSendWisePayout).not.toHaveBeenCalled();
-    // The CLAIM predicate is the exact status+provider guard from the manual route.
-    // (Find the SENT-claim call specifically — the G1 un-stamp updateMany runs first.)
+    // K-3: the CLAIM predicate is now status + provider=WISE ONLY (the `OR provider:null`
+    // was dropped). (Find the SENT-claim call specifically — the G1 un-stamp updateMany runs first.)
     const claim = mockPrisma.payment.updateMany.mock.calls
-      .map((c) => c[0] as { where: { status: unknown; OR: unknown }; data: { status?: string } })
+      .map(
+        (c) =>
+          c[0] as {
+            where: { status: unknown; provider?: unknown; OR?: unknown };
+            data: { status?: string };
+          },
+      )
       .find((arg) => arg.data?.status === "SENT")!;
     expect(claim).toBeDefined();
     expect(claim.where.status).toEqual({ in: ["PENDING", "APPROVED"] });
-    expect(claim.where.OR).toEqual([{ provider: null }, { provider: "WISE" }]);
+    // Tightened: exactly provider=WISE, and NO provider-null OR branch.
+    expect(claim.where.provider).toBe("WISE");
+    expect(claim.where.OR).toBeUndefined();
     expect(claim.data.status).toBe("SENT");
   });
 

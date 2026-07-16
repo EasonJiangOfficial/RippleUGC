@@ -123,7 +123,12 @@ async function payOneCreator(
         id: e.paymentId,
         brandId,
         status: { in: ["PENDING", "APPROVED"] },
-        OR: [{ provider: null }, { provider: WISE_PAYMENT_PROVIDER }],
+        // K-3 (codex finding 1, F-I2): claim ONLY rows still stamped provider=WISE — the
+        // FROZEN set the batch resolved. Dropping the `OR provider:null` closes the race
+        // where a row un-stamped to null between resolve and claim (a creator who left Wise,
+        // or the G1 un-stamp of a sibling) could still be claimed and paid. The batch owns
+        // exactly the rows it resolved as WISE; a null row belongs to its own lane.
+        provider: WISE_PAYMENT_PROVIDER,
       },
       data: { status: "SENT", provider: WISE_PAYMENT_PROVIDER, sentAt: new Date() },
     });
@@ -323,7 +328,15 @@ export async function runWiseBatchPayout(args: {
 
   const cycle = await prisma.payCycle.findUnique({
     where: { id: payCycleId },
-    select: { id: true, brandId: true, status: true, campaignId: true },
+    select: {
+      id: true,
+      brandId: true,
+      status: true,
+      campaignId: true,
+      // K-2 (codex finding 2, F-I3): the DURABLE route the cycle was CLOSED as. The
+      // execution boundary must fail closed on anything but WISE_BATCH (see gate below).
+      payoutRoute: true,
+    },
   });
   // Cycle deleted between enqueue and run — nothing to do.
   if (!cycle) return;
@@ -336,6 +349,27 @@ export async function runWiseBatchPayout(args: {
     console.warn(
       `[wise-batch] cycle ${payCycleId} is ${cycle.status}, not CLOSED — skipping batch`,
     );
+    return;
+  }
+
+  // K-2 (codex finding 2, F-I3): FAIL CLOSED on the durable route at the irreversible
+  // EXECUTION boundary — BEFORE eligibility resolution, the G1 un-stamp, the balance
+  // pre-flight, any claim, or any Wise call. The retry ENDPOINT already gates on
+  // payoutRoute === 'WISE_BATCH', but a stale/pre-deployment BullMQ job, or any
+  // mis-enqueued job for a legacy NULL/CONNECT/LEGACY_MANUAL cycle that happens to be
+  // CLOSED, bypasses that endpoint entirely and would otherwise pay provider=WISE rows.
+  // NULL and every non-WISE_BATCH value fail closed (a cycle closed before payoutRoute
+  // existed is NULL and is NOT a Wise batch). Alert + return; move no money.
+  if (cycle.payoutRoute !== "WISE_BATCH") {
+    await recordAlert({
+      severity: "ERROR",
+      source: ALERT_SOURCES.WISE_BATCH_PAYOUTS,
+      code: ALERT_CODES.WISE_BATCH_KILLED_BY_SWITCH,
+      message: `Wise batch for cycle ${payCycleId} was REFUSED at the execution boundary: its durable payoutRoute is ${cycle.payoutRoute ?? "NULL"}, not WISE_BATCH. A stale/mis-enqueued job (e.g. a pre-deployment BullMQ retry, or a legacy NULL/CONNECT cycle) must never pay provider=WISE rows. Nothing was sent — if this cycle should pay via Wise, close it as a WISE_BATCH route; otherwise pay its creators via their configured lane.`,
+      entityType: "payCycle",
+      entityId: payCycleId,
+      context: { payCycleId, brandId, payoutRoute: cycle.payoutRoute ?? null },
+    });
     return;
   }
 
