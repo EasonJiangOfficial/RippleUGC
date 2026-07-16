@@ -48,6 +48,9 @@ const mockStripeEventLedgerFindUnique = vi.fn();
 const mockStripeEventUpsert = vi.fn();
 const mockStripeEventUpdate = vi.fn();
 const mockPayoutTransferFindMany = vi.fn();
+// I-5: the dispute-created handler aggregates the cycle's TRANSFERRED transfers to
+// decide the alert wording; per-funding CAS flips DISPUTED only from a non-REFUNDED state.
+const mockPayoutTransferAggregate = vi.fn();
 const mockPaymentFindFirst = vi.fn();
 // D8: the PAID path runs a $transaction that reads settling rows + confirms the
 // sentinel Payment.
@@ -69,6 +72,8 @@ vi.mock("@/lib/prisma", () => ({
       // F5(b): the account.updated case re-arms INELIGIBLE transfers when READY.
       // D8: also read inside the payout.paid $transaction as the settling scan.
       findMany: (...args: unknown[]) => mockPayoutTransferFindMany(...args),
+      // I-5: dispute-created aggregates TRANSFERRED transfers for the alert wording.
+      aggregate: (...args: unknown[]) => mockPayoutTransferAggregate(...args),
     },
     payment: {
       findFirst: (...args: unknown[]) => mockPaymentFindFirst(...args),
@@ -182,6 +187,11 @@ describe("POST /api/stripe/webhook — Stripe Connect Phase 1b", () => {
     mockPaymentIntentsRetrieve.mockRejectedValue(new Error("not stubbed in this test"));
     // D2(a)+(b): no owned funding candidates unless a test overrides.
     mockFundingFindMany.mockResolvedValue([]);
+    // I-5: default the dispute-created transferred-aggregate to "no transfers sent".
+    mockPayoutTransferAggregate.mockResolvedValue({
+      _count: { _all: 0 },
+      _sum: { amountCents: 0 },
+    });
     // D8: the payout.paid $transaction, AND the pre-existing funding-release
     // $transaction (releaseConnectCycleToLegacyOnFundingFailure) — both share
     // this mock, so `tx` exposes every collection either one touches.
@@ -593,6 +603,11 @@ describe("POST /api/stripe/webhook — Stripe Connect Phase 1b", () => {
     // tries the funding handler FIRST on a platform-scoped dispute; F4 keeps that
     // bookkeeping running even while the kill switch is OFF (a chargeback on money
     // already collected must never be dropped — the webhook 200-acks it).
+    // I-5: the handler loads matched fundings, then flips DISPUTED via a per-funding
+    // MONOTONIC CAS (only from a non-REFUNDED state), not a single bulk updateMany.
+    mockFundingFindMany.mockResolvedValue([
+      { id: "funding-pi1", payCycleId: "cycle-pi1" },
+    ]);
     mockConstructEvent.mockReturnValue({
       id: "evt_dispute",
       type: "charge.dispute.created",
@@ -606,9 +621,13 @@ describe("POST /api/stripe/webhook — Stripe Connect Phase 1b", () => {
     const res = await POST(makeReq());
 
     expect(res.status).toBe(200);
+    // Matched fundings are loaded by PI, then flipped per-funding under the monotonic CAS.
+    expect(mockFundingFindMany).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { stripePaymentIntentId: "pi_1" } }),
+    );
     expect(mockFundingUpdateMany).toHaveBeenCalledWith(
       expect.objectContaining({
-        where: { stripePaymentIntentId: "pi_1" },
+        where: { id: "funding-pi1", status: { not: "REFUNDED" } },
         data: { status: "DISPUTED" },
       }),
     );
