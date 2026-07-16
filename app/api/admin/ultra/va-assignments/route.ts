@@ -6,6 +6,7 @@ import { Prisma } from "@prisma/client";
 import { z } from "zod";
 import { requireAdmin } from "@/lib/admin-auth";
 import { prisma } from "@/lib/prisma";
+import { acquireCreatorLifecycleLock } from "@/lib/creator-lifecycle-lock";
 import { VA_ROLE, VA_MAX_CREATORS, resolveVaMaxCreators } from "@/lib/va/auth";
 import { countAssignmentsByVa } from "@/lib/ultra/capacity";
 import {
@@ -111,6 +112,16 @@ export async function POST(req: NextRequest) {
   try {
     await prisma.$transaction(
       async (tx) => {
+        // (J9-d) Lifecycle lock FIRST — the SAME per-creator key the ultra
+        // brand-reassign and account-delete txs take first. The platform-org
+        // auto-attach below upserts a BrandMembership and (when null) stamps
+        // User.brandId; without this lock that membership/brandId write can
+        // interleave with a concurrent reassign or delete of the same creator and
+        // leave a stale cross-org membership (the J8-1 class). This path takes NO
+        // va-slot/pay-cycle advisory lock, so this is the only advisory lock in the
+        // tx (one-advisory-lock-per-tx invariant preserved).
+        await acquireCreatorLifecycleLock(tx, creatorUserId);
+
         const [vaSeat, creator] = await Promise.all([
           // The VA's OLDEST seat resolves their org (matches resolveVaCreatorIds
           // in lib/va/auth.ts); we need its brandId to tell a platform seat from

@@ -2,6 +2,7 @@
  * PATCH /api/admin/ultra/creators/[id]/brand — assign creator to brand org.
  */
 import { NextRequest, NextResponse } from "next/server";
+import { Prisma } from "@prisma/client";
 import { z } from "zod";
 import { requireAdmin } from "@/lib/admin-auth";
 import { prisma } from "@/lib/prisma";
@@ -30,6 +31,24 @@ class ReassignCreatorVanishedError extends Error {
   constructor(creatorId: string) {
     super(`Creator ${creatorId} was deleted concurrently with this reassign`);
     this.name = "ReassignCreatorVanishedError";
+  }
+}
+
+/**
+ * (J9-c) The creator was still an ULTRA/CREATOR at the pre-tx check (~:60) but a
+ * concurrent admin plan-downgrade or role change — a write path that does NOT take
+ * the creator-lifecycle lock — committed before the atomic eligibility CAS on the
+ * final brand flip. The CAS (updateMany scoped to plan:"ULTRA" role:"CREATOR")
+ * matched 0 rows, so the creator is no longer eligible for org membership; the
+ * whole tx (including the membership teardown that already ran) rolls back. Mapped
+ * to a retryable 409, distinct from the 404 the in-tx re-read raises when the row
+ * VANISHED (deleted): under the lifecycle lock a concurrent delete cannot commit,
+ * so a 0-count with the row still present is a downgrade, not a delete.
+ */
+class ReassignCreatorIneligibleError extends Error {
+  constructor(creatorId: string) {
+    super(`Creator ${creatorId} is no longer an eligible Ultra creator`);
+    this.name = "ReassignCreatorIneligibleError";
   }
 }
 
@@ -264,10 +283,26 @@ export async function PATCH(
     // statement — the SAME key user-delete now takes first — is the PRIMARY
     // serialization point that keeps a concurrent reassign + account-delete of the
     // same creator from deadlocking.
-    await tx.user.update({
-      where: { id: creatorId },
+    // (J9-c) ATOMIC eligibility CAS. The brand flip is the AUTHORITATIVE
+    // ULTRA/CREATOR guard — the pre-tx snapshot (~:60) is only a fast pre-reject.
+    // A concurrent admin plan-downgrade or role change (a write path that does NOT
+    // take the lifecycle lock, so it is NOT serialized behind us) can commit
+    // between that pre-check and this write. updateMany scoped to plan:"ULTRA"
+    // role:"CREATOR" is a compare-and-set: under READ COMMITTED it observes that
+    // concurrent commit and matches 0 rows → we throw → the whole tx (including the
+    // membership/pool/warmup teardown above) ROLLS BACK, so a non-ULTRA user never
+    // ends up with mutated memberships. Merely widening the in-tx re-read SELECT
+    // would NOT close this — that snapshot predates a downgrade committed just
+    // before this statement; only the CAS on the write itself is authoritative. A
+    // 0-count here means "row present but ineligible" (the in-tx re-read already
+    // 404'd a VANISHED row), so it maps to a 409, not a 404.
+    const eligible = await tx.user.updateMany({
+      where: { id: creatorId, plan: "ULTRA", role: "CREATOR" },
       data: { brandId },
     });
+    if (eligible.count === 0) {
+      throw new ReassignCreatorIneligibleError(creatorId);
+    }
 
     if (brandId) {
       await tx.brandMembership.upsert({
@@ -279,6 +314,15 @@ export async function PATCH(
 
     return batches;
     },
+    // (J9-b) Explicit tx budget. The reassign's FIRST statement is the lifecycle
+    // advisory lock, which BLOCKS behind a concurrent account-delete of the same
+    // creator holding the SAME key for up to its own 60s budget
+    // (lib/user-delete.ts:{timeout:60_000}). On Prisma's default 5s
+    // interactive-transaction timeout that wait dies with P2028 → 500. Match the
+    // delete's window so the reassign can wait the lock out, and allow queueing
+    // for a pooled connection; a genuine overrun still maps to a retryable 409
+    // (see the catch), never a 500.
+    { timeout: 60_000, maxWait: 10_000 },
     ),
   );
   } catch (err) {
@@ -286,6 +330,28 @@ export async function PATCH(
     // creator before our in-tx re-read — idempotent 404, not a P2025 500.
     if (err instanceof ReassignCreatorVanishedError) {
       return NextResponse.json({ error: "Ultra creator not found" }, { status: 404 });
+    }
+    // (J9-c) A concurrent plan-downgrade/role-change slipped the creator out of
+    // ULTRA/CREATOR after the pre-check; the eligibility CAS matched 0 rows and
+    // rolled the tx back. Retryable conflict, not a 500.
+    if (err instanceof ReassignCreatorIneligibleError) {
+      return NextResponse.json(
+        { error: "Creator is no longer an eligible Ultra creator" },
+        { status: 409 },
+      );
+    }
+    // (J9-b) The tx exceeded its budget — in practice blocking on the lifecycle
+    // advisory lock behind a long-running account-delete of the same creator.
+    // Prisma surfaces an interactive-transaction timeout as P2028. Map it to a
+    // retryable 409 so the admin can re-issue the reassign, never a 500.
+    if (
+      err instanceof Prisma.PrismaClientKnownRequestError &&
+      err.code === "P2028"
+    ) {
+      return NextResponse.json(
+        { error: "That reassign timed out, please try again" },
+        { status: 409 },
+      );
     }
     throw err;
   }

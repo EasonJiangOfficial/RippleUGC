@@ -68,7 +68,9 @@ const code = raw
 const iDelete = code.indexOf("tx.brandMembership.deleteMany(");
 const iScan = code.indexOf("tx.communityOpportunityApplication.findMany(");
 const iForceDecline = code.indexOf("forceDeclineMemberApplications(");
-const iUserUpdate = code.indexOf("tx.user.update(");
+// (J9-c) the brand flip is now the eligibility CAS `tx.user.updateMany(`, NOT a
+// bare `tx.user.update(` — count===0 rolls back a reassign of a downgraded user.
+const iUserUpdate = code.indexOf("tx.user.updateMany(");
 const iUpsert = code.indexOf("tx.brandMembership.upsert(");
 // (J8-1) the lifecycle lock (FIRST tx statement) and the in-tx brandId re-read
 // (tx.user.findUnique) that recomputes orgChanged under the lock.
@@ -86,10 +88,24 @@ describe("J7 reassign route — DELETE-FIRST statement ordering", () => {
     expect(iUpsert).toBeGreaterThan(-1);
     // deleteMany appears once (upsert is a different call).
     expect(code.indexOf("tx.brandMembership.deleteMany(", iDelete + 1)).toBe(-1);
-    expect(code.indexOf("tx.user.update(", iUserUpdate + 1)).toBe(-1);
+    expect(code.indexOf("tx.user.updateMany(", iUserUpdate + 1)).toBe(-1);
     expect(
       code.indexOf("forceDeclineMemberApplications(", iForceDecline + 1),
     ).toBe(-1);
+  });
+
+  it("(J9-c) the brand flip is an ATOMIC eligibility CAS scoped to plan:ULTRA role:CREATOR — not a bare update (a concurrent downgrade rolls the reassign back)", () => {
+    // The authoritative guard is the WHERE on the write itself, so the token must
+    // be updateMany AND its where-clause must carry the plan/role predicate.
+    expect(iUserUpdate).toBeGreaterThan(-1);
+    expect(code).not.toMatch(/tx\.user\.update\(\{/);
+    const casRegion = code.slice(iUserUpdate, iUpsert > -1 ? iUpsert : undefined);
+    expect(casRegion).toMatch(/plan:\s*"ULTRA"/);
+    expect(casRegion).toMatch(/role:\s*"CREATOR"/);
+  });
+
+  it("(J9-b) the reassign tx carries an explicit timeout compatible with the 60s lock hold (so it can wait the lifecycle lock out instead of dying P2028 at 5s)", () => {
+    expect(code).toMatch(/timeout:\s*60_000/);
   });
 
   it("DELETE-FIRST: membership deleteMany precedes the applicant-scoped scan AND the force-decline (membership → opportunity order; decline reads the post-delete snapshot)", () => {

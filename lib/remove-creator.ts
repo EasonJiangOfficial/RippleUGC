@@ -63,6 +63,7 @@
  */
 import { prisma } from "@/lib/prisma";
 import type { Prisma } from "@prisma/client";
+import { acquireCreatorLifecycleLock } from "@/lib/creator-lifecycle-lock";
 import { cleanupCreatorPoolTasks } from "@/lib/editor/pool-org-cleanup";
 import { transferOrCancelVaWarmup } from "@/lib/va/warmup-transfer";
 import { notifyApplicationDecision } from "@/lib/community/opportunities/notifications";
@@ -122,6 +123,18 @@ export async function removeCreatorFromOrg(
       result: RemoveCreatorResult;
       forcedDeclines: ForcedDeclineDescriptor[];
     }> => {
+    // (J9-d) Lifecycle lock FIRST — the SAME per-creator advisory key the ultra
+    // brand-reassign and account-delete txs take first, acquired BEFORE the
+    // community row lock below. This removal deletes the creator's
+    // BrandMembership(orgId) row, so without serializing on the creator-lifecycle
+    // lock it can interleave with a concurrent reassign or delete of the same
+    // creator and leave a stale cross-org membership (the J8-1 class). The advisory
+    // lock is a DIFFERENT lock space than the row locks (community FOR SHARE →
+    // membership → opportunity) taken below, and is the only advisory lock in the
+    // tx — matching lib/user-delete.ts's {advisory(creator) → row locks} order, so
+    // no new deadlock is introduced (one-advisory-lock-per-tx invariant preserved).
+    await acquireCreatorLifecycleLock(tx, creatorId);
+
     // Lock-order step 1 (CJ-1): take the org `User` row FOR SHARE first so this
     // removal follows THE ONE LOCK ORDER (community → membership → opportunity)
     // and is deadlock-free by construction against the leader accept/decision

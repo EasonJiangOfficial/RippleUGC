@@ -13,6 +13,7 @@ import type { UltraApplicationStatus } from "@prisma/client";
 import { z } from "zod";
 import { requireAdmin } from "@/lib/admin-auth";
 import { prisma } from "@/lib/prisma";
+import { acquireCreatorLifecycleLock } from "@/lib/creator-lifecycle-lock";
 import { recordAlert } from "@/lib/alerts/record";
 import { ALERT_CODES, ALERT_SOURCES } from "@/lib/alerts/registry";
 import { notifyAdminsInApp } from "@/lib/notify-admins";
@@ -109,6 +110,14 @@ export async function PATCH(
   // pointers (read inside the same tx off the plan flip) so the cancel below
   // acts on fresh state, not the pre-transaction snapshot.
   const claim = await prisma.$transaction(async (tx) => {
+    // (J9-d) Lifecycle lock FIRST — the SAME per-creator key the ultra
+    // brand-reassign and account-delete txs take first. The approve path below
+    // upserts a platform BrandMembership and stamps User.brandId; without this
+    // lock that membership/brandId write can interleave with a concurrent reassign
+    // or delete of the same creator and leave a stale cross-org membership (the
+    // J8-1 class). Keyed on the creator (application.userId), not the application.
+    await acquireCreatorLifecycleLock(tx, application.userId);
+
     const { count } = await tx.ultraApplication.updateMany({
       where: { id, status: { in: claimableStatuses } },
       data: {
