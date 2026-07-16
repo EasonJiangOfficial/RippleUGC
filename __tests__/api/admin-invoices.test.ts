@@ -29,8 +29,8 @@ vi.mock("@/lib/admin-auth", () => ({
 
 // ─── Storage mock (S3 never hit in tests) ───────────────────────────────────
 const storageMock = vi.hoisted(() => ({
-  uploadBuffer: vi.fn(async () => undefined),
-  downloadFile: vi.fn(async () => new Blob([new Uint8Array([0x25, 0x50, 0x44, 0x46])])),
+  uploadBuffer: vi.fn(async (..._args: unknown[]) => undefined),
+  downloadFile: vi.fn(async (..._args: unknown[]) => new Blob([new Uint8Array([0x25, 0x50, 0x44, 0x46])])),
 }));
 vi.mock("@/lib/storage", () => ({
   uploadBuffer: (...args: unknown[]) => storageMock.uploadBuffer(...args),
