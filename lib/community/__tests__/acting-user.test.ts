@@ -109,6 +109,7 @@ describe("lib/community/acting-user — resolveActingUserId", () => {
     const result = await resolveActingUserId();
 
     expect(result.actingUserId).toBeNull();
+    expect(result.sessionUserId).toBeNull();
     expect(result.impersonating).toBe(false);
     expect(result.error).not.toBeNull();
     expect(result.error!.status).toBe(401);
@@ -124,6 +125,8 @@ describe("lib/community/acting-user — resolveActingUserId", () => {
     expect(result.error).toBeNull();
     expect(result.impersonating).toBe(false);
     expect(result.actingUserId).toBe(LEADER);
+    // Not impersonating → sessionUserId mirrors the acting (self) id.
+    expect(result.sessionUserId).toBe(LEADER);
     expect(mocks.prisma.user.findUnique).not.toHaveBeenCalled();
   });
 
@@ -186,6 +189,9 @@ describe("lib/community/acting-user — resolveActingUserId", () => {
     expect(result.error).toBeNull();
     expect(result.impersonating).toBe(true);
     expect(result.actingUserId).toBe(CREATOR);
+    // The acting id is the impersonated creator, but sessionUserId stays the
+    // real logged-in team manager — the id downstream tenant guards reconcile on.
+    expect(result.sessionUserId).toBe("manager-9");
   });
 
   it("returns the impersonated creator id for a valid live COMMUNITY session", async () => {
@@ -207,6 +213,8 @@ describe("lib/community/acting-user — resolveActingUserId", () => {
     expect(result.error).toBeNull();
     expect(result.impersonating).toBe(true);
     expect(result.actingUserId).toBe(CREATOR);
+    // Impersonator (session) id is the leader, distinct from the acting creator.
+    expect(result.sessionUserId).toBe(LEADER);
   });
 
   it("acts as the creator for a NON-community (brand) org leader", async () => {

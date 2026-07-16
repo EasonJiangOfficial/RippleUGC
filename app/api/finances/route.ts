@@ -45,6 +45,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { Prisma } from "@prisma/client";
 import { resolveActingUserId } from "@/lib/community";
+import { filterSessionControlledCampaigns } from "@/lib/community/session-scope";
 import { prisma } from "@/lib/prisma";
 import { isOrgRootBrandCampaign } from "@/lib/campaigns/creator-scope";
 import { toNum, toNumOrNull, roundCents } from "@/lib/money";
@@ -391,7 +392,12 @@ async function buildProjection(opts: {
 }
 
 export async function GET(req: NextRequest) {
-  const { actingUserId: userId, error } = await resolveActingUserId();
+  const {
+    actingUserId: userId,
+    sessionUserId,
+    impersonating,
+    error,
+  } = await resolveActingUserId();
   if (error) return error;
 
   const { searchParams } = new URL(req.url);
@@ -488,9 +494,36 @@ export async function GET(req: NextRequest) {
   // fallback-rate map, or be projected. Every `userId: userId!` row shares the
   // acting user's id, so for an isCreatorEnabled brand owner the org-root row is
   // the only one this predicate removes; a no-op for pure creators.
-  const campaigns = allUserCampaigns.filter(
+  const ownCampaigns = allUserCampaigns.filter(
     (c) => !isOrgRootBrandCampaign({ userId: userId!, brandId: c.brandId }),
   );
+
+  // Impersonation scope (TENANT-BOUND): when a leader "views as" a member M who
+  // also belongs to another brand B, none of M's OTHER-brand pay configs,
+  // overrides, per-video earnings, aggregates or totals may leak to the leader.
+  // Scope the campaign set to those the SESSION user's org owns/manages (the
+  // #848 predicate) — EVERYTHING below derives from `campaigns` (accountIds →
+  // posts → aggregates → totals → projection), so this one filter scopes the
+  // whole payload. `userId` is synthesized as the acting user's id (every row
+  // here shares it, per the `where: { userId }` query). No-op when not
+  // impersonating → a normal creator's finances are byte-identical.
+  const allowedIds = impersonating
+    ? new Set(
+        (
+          await filterSessionControlledCampaigns(
+            sessionUserId!,
+            ownCampaigns.map((c) => ({
+              id: c.id,
+              userId: userId!,
+              brandId: c.brandId,
+            })),
+          )
+        ).map((a) => a.id),
+      )
+    : null;
+  const campaigns = allowedIds
+    ? ownCampaigns.filter((c) => allowedIds.has(c.id))
+    : ownCampaigns;
 
   // Build a map of connectedAccountId → campaign identity + fallback rate.
   // The fallback is used ONLY when a PlatformPost has no snapshot (legacy

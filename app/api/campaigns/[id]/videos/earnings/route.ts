@@ -27,22 +27,32 @@
  */
 import { NextRequest, NextResponse } from "next/server";
 import { resolveActingUserId } from "@/lib/community";
+import { sessionControlsCampaign } from "@/lib/community/session-scope";
 import { prisma } from "@/lib/prisma";
 import { buildVideoEarningsBreakdown } from "@/lib/video-earnings";
 
 type Params = { params: Promise<{ id: string }> };
 
 export async function GET(_req: NextRequest, { params }: Params) {
-  const { actingUserId: userId, error } = await resolveActingUserId();
+  const {
+    actingUserId: userId,
+    sessionUserId,
+    impersonating,
+    error,
+  } = await resolveActingUserId();
   if (error) return error;
 
   const { id } = await params;
 
   // The campaign must be the acting user's own (their brand-linked copy or a
   // personal campaign). 404 — never reveal whether a foreign id exists.
+  // `userId`/`brandId` are also selected to reconcile the campaign's tenant
+  // against the session user under impersonation (guard below).
   const campaign = await prisma.campaign.findFirst({
     where: { id, userId: userId! },
     select: {
+      userId: true,
+      brandId: true,
       paymentPerVideo: true,
       basePayMinViews: true,
       viewBonuses: true,
@@ -58,6 +68,19 @@ export async function GET(_req: NextRequest, { params }: Params) {
   });
   if (!campaign) {
     return NextResponse.json({ error: "Not found" }, { status: 404 });
+  }
+
+  // Impersonation scope (TENANT-BOUND): a leader "viewing as" a member M may not
+  // read per-video earnings for a campaign controlled by ANOTHER brand M happens
+  // to belong to. Reconcile the campaign's tenant against the SESSION user (the
+  // impersonator) — the same predicate the program-leaderboard guard uses
+  // (#848), 403 per that sibling's idiom. No-op when not impersonating, so
+  // normal creator self-access is byte-identical.
+  if (impersonating && !(await sessionControlsCampaign(sessionUserId!, campaign))) {
+    return NextResponse.json(
+      { error: "Not authorized for this campaign" },
+      { status: 403 },
+    );
   }
 
   // Same select + lens shape as the brand route: all posts on the creator's

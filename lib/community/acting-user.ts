@@ -30,6 +30,13 @@ import { validateImpersonationClaimForSession } from "@/lib/community/impersonat
 export interface ActingUserResult {
   /** The user whose data to serve: impersonated creator, or the session user. */
   actingUserId: string;
+  /**
+   * The LIVE session user (the impersonator when impersonating; otherwise the
+   * same as actingUserId). Callers that must reconcile the DATA's tenant against
+   * the real logged-in user — not the widened acting id — use this. It is the
+   * SESSION user id (owner login → orgId, or the raw team-manager user id).
+   */
+  sessionUserId: string;
   /** True when a valid, live impersonation session is in effect. */
   impersonating: boolean;
   error: null;
@@ -37,6 +44,7 @@ export interface ActingUserResult {
 
 export interface ActingUserError {
   actingUserId: null;
+  sessionUserId: null;
   impersonating: false;
   error: NextResponse;
 }
@@ -59,6 +67,7 @@ export async function resolveActingUserId(sessionUserId?: string): Promise<
     if (sessionResult.error || !sessionResult.userId) {
       return {
         actingUserId: null,
+        sessionUserId: null,
         impersonating: false,
         error:
           sessionResult.error ??
@@ -85,7 +94,12 @@ export async function resolveActingUserId(sessionUserId?: string): Promise<
   // No (valid) cookie → act as self. (Cheap exit before any extra DB work — the
   // community-id resolution below only runs when a signed claim is present.)
   if (!claim) {
-    return { actingUserId: userId, impersonating: false, error: null };
+    return {
+      actingUserId: userId,
+      sessionUserId: userId,
+      impersonating: false,
+      error: null,
+    };
   }
 
   // Resolve the org the live session controls (its own org for a BRAND login, or
@@ -101,16 +115,27 @@ export async function resolveActingUserId(sessionUserId?: string): Promise<
   const orgId = brand.error ? null : brand.brandId;
 
   if (!orgId || claim.leaderId !== orgId) {
-    return { actingUserId: userId, impersonating: false, error: null };
+    return {
+      actingUserId: userId,
+      sessionUserId: userId,
+      impersonating: false,
+      error: null,
+    };
   }
 
   const validClaim = await validateImpersonationClaimForSession(orgId, claim);
   if (!validClaim) {
-    return { actingUserId: userId, impersonating: false, error: null };
+    return {
+      actingUserId: userId,
+      sessionUserId: userId,
+      impersonating: false,
+      error: null,
+    };
   }
 
   return {
     actingUserId: validClaim.creatorId,
+    sessionUserId: userId,
     impersonating: true,
     error: null,
   };
