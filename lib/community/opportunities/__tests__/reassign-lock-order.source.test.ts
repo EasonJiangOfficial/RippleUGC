@@ -159,6 +159,15 @@ describe("J8-1 reassign route — lifecycle lock is FIRST + orgChanged re-read i
     expect(iLifecycleLock).toBeLessThan(iUpsert);
   });
 
+  it("(J10-4) the lock is the FIRST non-comment statement of the tx callback EXACTLY — nothing runs between `=> {` and the lock (an inserted read before it now FAILS here)", () => {
+    // Tighter than "before the in-tx re-read + writes": the stripped code must run
+    // straight from the callback body-open `=> {` into `await
+    // acquireCreatorLifecycleLock`. A statement inserted before the lock would put
+    // non-whitespace between `{` and `await`, breaking this match.
+    const between = code.slice(iTxOpen, iLifecycleLock);
+    expect(between).toMatch(/=>\s*\{\s*await\s+$/);
+  });
+
   it("orgChanged is computed from an IN-tx re-read (tx.user.findUnique) that runs AFTER the lock and BEFORE the writes — not from the pre-tx snapshot", () => {
     // The in-tx re-read exists, sits under the lock, and precedes the mutations.
     expect(iInTxReRead).toBeGreaterThan(-1);

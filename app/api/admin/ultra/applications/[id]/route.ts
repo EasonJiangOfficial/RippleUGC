@@ -9,7 +9,7 @@
  * manual then.
  */
 import { NextRequest, NextResponse } from "next/server";
-import type { UltraApplicationStatus } from "@prisma/client";
+import { Prisma, type UltraApplicationStatus } from "@prisma/client";
 import { z } from "zod";
 import { requireAdmin } from "@/lib/admin-auth";
 import { prisma } from "@/lib/prisma";
@@ -109,62 +109,105 @@ export async function PATCH(
   // re-sent. The winning claim also returns the user's POST-CLAIM billing
   // pointers (read inside the same tx off the plan flip) so the cancel below
   // acts on fresh state, not the pre-transaction snapshot.
-  const claim = await prisma.$transaction(async (tx) => {
-    // (J9-d) Lifecycle lock FIRST — the SAME per-creator key the ultra
-    // brand-reassign and account-delete txs take first. The approve path below
-    // upserts a platform BrandMembership and stamps User.brandId; without this
-    // lock that membership/brandId write can interleave with a concurrent reassign
-    // or delete of the same creator and leave a stale cross-org membership (the
-    // J8-1 class). Keyed on the creator (application.userId), not the application.
-    await acquireCreatorLifecycleLock(tx, application.userId);
-
-    const { count } = await tx.ultraApplication.updateMany({
-      where: { id, status: { in: claimableStatuses } },
-      data: {
-        status,
-        notes: parsed.data.notes ?? application.notes,
-        reviewedAt,
-        reviewedByAdminId: adminId!,
-      },
-    });
-    if (count === 0) return { claimed: false as const };
-
-    if (parsed.data.action === "approve") {
-      const updated = await tx.user.update({
-        where: { id: application.userId },
-        data: { plan: "ULTRA", trialDecisionMade: true },
-        select: { stripeCustomerId: true, stripeSubscriptionId: true },
-      });
-
-      // Attach the freshly-approved Ultra creator to the Ripple PLATFORM org,
-      // ATOMICALLY with the approval (same claim tx). Ultra creators are
-      // Ripple's managed clients, so they belong to the platform org — this is
-      // what makes them assignable to platform VAs/editors with no extra admin
-      // step. The membership upsert is idempotent; User.brandId is stamped ONLY
-      // when currently null, so an existing (possibly different) org is NEVER
-      // overwritten. getOrCreatePlatformOrg lazily creates the org if needed.
-      const platformOrg = await getOrCreatePlatformOrg(tx);
-      await tx.brandMembership.upsert({
-        where: {
-          brandId_creatorId: {
-            brandId: platformOrg.id,
-            creatorId: application.userId,
+  let claim:
+    | { claimed: false }
+    | {
+        claimed: true;
+        billing: {
+          stripeCustomerId: string | null;
+          stripeSubscriptionId: string | null;
+        } | null;
+      };
+  try {
+    claim = await prisma.$transaction(
+      async (tx) => {
+        const { count } = await tx.ultraApplication.updateMany({
+          where: { id, status: { in: claimableStatuses } },
+          data: {
+            status,
+            notes: parsed.data.notes ?? application.notes,
+            reviewedAt,
+            reviewedByAdminId: adminId!,
           },
-        },
-        create: { brandId: platformOrg.id, creatorId: application.userId },
-        update: {},
-      });
-      if (application.user.brandId === null) {
-        await tx.user.update({
-          where: { id: application.userId },
-          data: { brandId: platformOrg.id },
         });
-      }
+        if (count === 0) return { claimed: false as const };
 
-      return { claimed: true as const, billing: updated };
+        if (parsed.data.action === "approve") {
+          // (J9-d / J10-1) Lifecycle lock — taken ONLY on the APPROVE branch, the
+          // only decision that writes a membership / stamps User.brandId. reject
+          // and waitlist write NEITHER (the application-row compare-and-set above
+          // already serializes competing decisions), so they need no lifecycle
+          // lock and must not block on it. Taken BEFORE the platform-org membership
+          // upsert + brandId stamp below so those writes can't interleave with a
+          // concurrent reassign/delete of the same creator and leave a stale
+          // cross-org membership (the J8-1 class); the reassign and account-delete
+          // txs take the SAME per-creator key first. Keyed on the creator
+          // (application.userId), not the application.
+          await acquireCreatorLifecycleLock(tx, application.userId);
+
+          const updated = await tx.user.update({
+            where: { id: application.userId },
+            data: { plan: "ULTRA", trialDecisionMade: true },
+            select: { stripeCustomerId: true, stripeSubscriptionId: true },
+          });
+
+          // Attach the freshly-approved Ultra creator to the Ripple PLATFORM org,
+          // ATOMICALLY with the approval (same claim tx). Ultra creators are
+          // Ripple's managed clients, so they belong to the platform org — this is
+          // what makes them assignable to platform VAs/editors with no extra admin
+          // step. The membership upsert is idempotent. getOrCreatePlatformOrg
+          // lazily creates the org if needed.
+          const platformOrg = await getOrCreatePlatformOrg(tx);
+          await tx.brandMembership.upsert({
+            where: {
+              brandId_creatorId: {
+                brandId: platformOrg.id,
+                creatorId: application.userId,
+              },
+            },
+            create: { brandId: platformOrg.id, creatorId: application.userId },
+            update: {},
+          });
+
+          // (J10-1d) Stamp User.brandId ONLY when it is STILL null IN-TX, as an
+          // atomic compare-and-set (updateMany WHERE brandId:null) — NOT gated on
+          // the pre-tx `application.user.brandId` snapshot read outside the lock.
+          // A brandId set by a concurrent reassign / VA-assign after that snapshot
+          // is therefore NEVER overwritten (the CAS matches 0 rows); an existing
+          // (possibly different) org is preserved.
+          await tx.user.updateMany({
+            where: { id: application.userId, brandId: null },
+            data: { brandId: platformOrg.id },
+          });
+
+          return { claimed: true as const, billing: updated };
+        }
+        return { claimed: true as const, billing: null };
+      },
+      // (J10-1) Explicit tx budget: the approve branch's lifecycle lock can BLOCK
+      // behind a concurrent account-delete of the same creator holding the SAME
+      // key up to 60s (lib/user-delete.ts). On Prisma's default 5s interactive
+      // timeout that wait dies P2028 → an uncaught 500. Match the delete's window
+      // so approve can wait the lock out; a genuine overrun maps to a retryable
+      // 409 (see the catch), never a 500.
+      { timeout: 60_000, maxWait: 10_000 },
+    );
+  } catch (err) {
+    // (J10-1) The tx exceeded its budget — in practice blocking on the lifecycle
+    // advisory lock behind a long-running account-delete of the same creator.
+    // Prisma surfaces the interactive-transaction timeout as P2028. Map it to a
+    // retryable 409 so the admin can re-issue the decision, never a 500.
+    if (
+      err instanceof Prisma.PrismaClientKnownRequestError &&
+      err.code === "P2028"
+    ) {
+      return NextResponse.json(
+        { error: "That decision timed out, please try again" },
+        { status: 409 },
+      );
     }
-    return { claimed: true as const, billing: null };
-  });
+    throw err;
+  }
 
   if (!claim.claimed) {
     // A prior (or concurrent winning) call already decided this application.

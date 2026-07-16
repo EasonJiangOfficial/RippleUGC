@@ -24,6 +24,7 @@ import { memberVisibleAccountWhere } from "@/lib/brand/member-visibility";
 import { resolveDisplayImage } from "@/lib/resolve-image";
 import { COMMUNITY_ORG_TYPE } from "@/lib/community/constants";
 import { removeCreatorFromOrg } from "@/lib/remove-creator";
+import { RemoveCreatorConflictError } from "@/lib/remove-creator-errors";
 import { buildPlatformVideos } from "@/lib/community/dashboard/content";
 import { buildProfileUrlMap } from "@/lib/account-profile-url";
 import type { DashboardPlatform } from "@/lib/community/dashboard-types";
@@ -396,11 +397,23 @@ async function deleteHandler(
     );
   }
 
-  const result = await removeCreatorFromOrg(
-    brand.brandId,
-    creatorId,
-    brand.userId,
-  );
+  // (J10-2) The removal tx holds the creator-lifecycle advisory lock for up to
+  // 60s and can block behind a concurrent account-delete of the same creator. A
+  // terminal interactive-transaction timeout is translated by the engine into a
+  // typed RemoveCreatorConflictError — map it to a retryable 409 (mirrors the
+  // reassign route's P2028→409) instead of letting withJsonErrorBoundary 500 it.
+  let result;
+  try {
+    result = await removeCreatorFromOrg(brand.brandId, creatorId, brand.userId);
+  } catch (err) {
+    if (err instanceof RemoveCreatorConflictError) {
+      return NextResponse.json(
+        { error: "That removal timed out, please try again" },
+        { status: 409 },
+      );
+    }
+    throw err;
+  }
 
   // Not a member of THIS brand (another org's creator, or already removed) →
   // 404 without leaking whether the user exists elsewhere.

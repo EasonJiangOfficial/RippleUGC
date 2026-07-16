@@ -6,18 +6,38 @@ vi.mock("@/lib/admin-auth", () => ({
   requireAdmin: (...a: unknown[]) => requireAdminMock(...a),
 }));
 
+// (J10-1) The creator-lifecycle lock is mocked so tests can assert it is acquired
+// ONLY on the approve branch (reject/waitlist take none). The real helper skips on
+// a tx without $executeRaw (the txMock below has none), so spying on it makes the
+// per-branch acquisition observable.
+const lifecycleLockMock = vi.hoisted(() =>
+  vi.fn(async (..._a: unknown[]) => undefined),
+);
+vi.mock("@/lib/creator-lifecycle-lock", () => ({
+  acquireCreatorLifecycleLock: (...a: unknown[]) => lifecycleLockMock(...a),
+}));
+
 const findUniqueMock = vi.hoisted(() => vi.fn());
 const userUpdateManyMock = vi.hoisted(() => vi.fn());
 const txMock = vi.hoisted(() => ({
   ultraApplication: { updateMany: vi.fn() },
   // getOrCreatePlatformOrg (REAL) runs on the approve path: user.findFirst
   // (flagged/"Ripple" probes), user.update (stamp), user.create (lazy create);
-  // brandMembership.upsert attaches the creator to the platform org.
-  user: { update: vi.fn(), findFirst: vi.fn(), create: vi.fn() },
+  // brandMembership.upsert attaches the creator to the platform org. The brandId
+  // stamp is an in-tx CAS via user.updateMany (J10-1d).
+  user: {
+    update: vi.fn(),
+    updateMany: vi.fn(),
+    findFirst: vi.fn(),
+    create: vi.fn(),
+  },
   brandMembership: { upsert: vi.fn() },
 }));
 const transactionMock = vi.hoisted(() =>
-  vi.fn(async (fn: (tx: typeof txMock) => Promise<unknown>) => fn(txMock)),
+  vi.fn(
+    async (fn: (tx: typeof txMock) => Promise<unknown>, ..._rest: unknown[]) =>
+      fn(txMock),
+  ),
 );
 const sendEmailMock = vi.hoisted(() => vi.fn());
 
@@ -25,8 +45,10 @@ vi.mock("@/lib/prisma", () => ({
   prisma: {
     ultraApplication: { findUnique: (...a: unknown[]) => findUniqueMock(...a) },
     user: { updateMany: (...a: unknown[]) => userUpdateManyMock(...a) },
-    $transaction: (fn: (tx: typeof txMock) => Promise<unknown>) =>
-      transactionMock(fn),
+    // Forward BOTH args (callback + options) so tests can pin the tx budget
+    // options the route now passes (J10-1: { timeout, maxWait }).
+    $transaction: (fn: (tx: typeof txMock) => Promise<unknown>, opts?: unknown) =>
+      transactionMock(fn, opts),
   },
 }));
 
@@ -94,6 +116,10 @@ beforeEach(() => {
     stripeCustomerId: "cus_1",
     stripeSubscriptionId: "sub_legacy",
   });
+  // brandId stamp CAS (updateMany WHERE brandId:null) — matches 1 row by default
+  // (creator had no org yet). Tests override to {count:0} to model an org set
+  // concurrently after the pre-tx snapshot.
+  txMock.user.updateMany.mockResolvedValue({ count: 1 });
   // Platform org already exists + flagged → getOrCreatePlatformOrg returns it
   // with NO create/stamp (path a). Membership upsert is a no-op-ish idempotent.
   txMock.user.findFirst.mockResolvedValue({ id: "platform-org", isPlatformOrg: true });
@@ -489,7 +515,7 @@ describe("PATCH approve — legacy Stripe subscription cancel (Inc 9)", () => {
 });
 
 describe("PATCH approve — Ripple platform-org attach (Ultra creators belong to Ripple)", () => {
-  it("(19) approve attaches the creator to the platform org: membership upserted + brandId stamped when null", async () => {
+  it("(19) approve attaches the creator to the platform org: membership upserted + brandId stamped via in-tx CAS when null", async () => {
     findUniqueMock.mockResolvedValueOnce({
       ...baseApp,
       user: { ...baseApp.user, brandId: null },
@@ -505,24 +531,33 @@ describe("PATCH approve — Ripple platform-org attach (Ultra creators belong to
       create: { brandId: "platform-org", creatorId: "u-creator" },
       update: {},
     });
-    // brandId was null → stamped to the platform org (a SECOND user.update).
-    expect(txMock.user.update).toHaveBeenCalledWith({
-      where: { id: "u-creator" },
+    // (J10-1d) brandId is stamped by an in-tx compare-and-set: updateMany scoped
+    // to brandId:null — NOT a plain update off the pre-tx snapshot.
+    expect(txMock.user.updateMany).toHaveBeenCalledWith({
+      where: { id: "u-creator", brandId: null },
       data: { brandId: "platform-org" },
     });
   });
 
-  it("(20) approve when the creator is already on a DIFFERENT org → membership upserted, brandId NOT overwritten", async () => {
+  it("(20) approve when the creator is already on a DIFFERENT org → membership upserted, brandId stamp is a no-overwrite CAS (WHERE brandId:null)", async () => {
     findUniqueMock.mockResolvedValueOnce({
       ...baseApp,
       user: { ...baseApp.user, brandId: "other-org" },
     });
+    // In the real DB this CAS matches 0 rows (brandId is "other-org", not null).
+    txMock.user.updateMany.mockResolvedValueOnce({ count: 0 });
     const res = await PATCH(makeReq({ action: "approve" }), {
       params: Promise.resolve({ id: "app-1" }),
     });
     expect(res.status).toBe(200);
     expect(txMock.brandMembership.upsert).toHaveBeenCalledTimes(1);
-    // brandId already set → NEVER stamped. No user.update carried a brandId.
+    // The stamp is a CAS scoped to brandId:null — so it can NEVER overwrite the
+    // creator's existing (different) org, regardless of the pre-tx snapshot.
+    expect(txMock.user.updateMany).toHaveBeenCalledWith({
+      where: { id: "u-creator", brandId: null },
+      data: { brandId: "platform-org" },
+    });
+    // The plan flip (a plain update) never carries a brandId.
     const brandIdWrites = txMock.user.update.mock.calls.filter((c) =>
       Object.prototype.hasOwnProperty.call(
         (c[0] as { data: Record<string, unknown> }).data,
@@ -538,7 +573,7 @@ describe("PATCH approve — Ripple platform-org attach (Ultra creators belong to
     });
   });
 
-  it("(21) approve with NO platform org anywhere → the platform org is lazily CREATED (non-loginable), then the creator attached", async () => {
+  it("(21) approve with NO platform org anywhere → the platform org is lazily CREATED (non-loginable), then the creator attached via CAS", async () => {
     findUniqueMock.mockResolvedValueOnce({
       ...baseApp,
       user: { ...baseApp.user, brandId: null },
@@ -568,13 +603,13 @@ describe("PATCH approve — Ripple platform-org attach (Ultra creators belong to
       create: { brandId: "platform-new", creatorId: "u-creator" },
       update: {},
     });
-    expect(txMock.user.update).toHaveBeenCalledWith({
-      where: { id: "u-creator" },
+    expect(txMock.user.updateMany).toHaveBeenCalledWith({
+      where: { id: "u-creator", brandId: null },
       data: { brandId: "platform-new" },
     });
   });
 
-  it("reject does NOT attach the creator to the platform org", async () => {
+  it("reject does NOT attach the creator to the platform org (no membership, no plan flip, no brandId CAS)", async () => {
     findUniqueMock.mockResolvedValueOnce({
       ...baseApp,
       user: { ...baseApp.user, brandId: null },
@@ -585,5 +620,119 @@ describe("PATCH approve — Ripple platform-org attach (Ultra creators belong to
     expect(res.status).toBe(200);
     expect(txMock.brandMembership.upsert).not.toHaveBeenCalled();
     expect(txMock.user.update).not.toHaveBeenCalled();
+    expect(txMock.user.updateMany).not.toHaveBeenCalled();
+  });
+});
+
+describe("PATCH — (J10-1) lifecycle lock is scoped to the APPROVE branch", () => {
+  it("approve acquires the creator-lifecycle lock exactly once, keyed on the CREATOR (not the application)", async () => {
+    const res = await PATCH(makeReq({ action: "approve" }), {
+      params: Promise.resolve({ id: "app-1" }),
+    });
+    expect(res.status).toBe(200);
+    expect(lifecycleLockMock).toHaveBeenCalledTimes(1);
+    // Second arg is the creator id (application.userId), not the application id.
+    expect(lifecycleLockMock.mock.calls[0][1]).toBe("u-creator");
+  });
+
+  it("reject acquires NO lifecycle lock (it writes no membership/brandId — the CAS claim already serializes it)", async () => {
+    const res = await PATCH(makeReq({ action: "reject" }), {
+      params: Promise.resolve({ id: "app-1" }),
+    });
+    expect(res.status).toBe(200);
+    expect(lifecycleLockMock).not.toHaveBeenCalled();
+  });
+
+  it("waitlist acquires NO lifecycle lock", async () => {
+    const res = await PATCH(makeReq({ action: "waitlist" }), {
+      params: Promise.resolve({ id: "app-1" }),
+    });
+    expect(res.status).toBe(200);
+    expect(lifecycleLockMock).not.toHaveBeenCalled();
+  });
+
+  it("a losing claim (already decided, count 0) acquires NO lock — the lock lives PAST the CAS, inside the approve branch", async () => {
+    txMock.ultraApplication.updateMany.mockResolvedValueOnce({ count: 0 });
+    const res = await PATCH(makeReq({ action: "approve" }), {
+      params: Promise.resolve({ id: "app-1" }),
+    });
+    expect(res.status).toBe(409);
+    expect(lifecycleLockMock).not.toHaveBeenCalled();
+  });
+});
+
+describe("PATCH — (J10-1) tx budget + P2028 mapping", () => {
+  it("pins the explicit tx budget (60s timeout, 10s maxWait) so approve can wait the lifecycle lock out", async () => {
+    await PATCH(makeReq({ action: "approve" }), {
+      params: Promise.resolve({ id: "app-1" }),
+    });
+    expect(transactionMock).toHaveBeenCalledTimes(1);
+    const opts = transactionMock.mock.calls[0][1] as {
+      timeout?: number;
+      maxWait?: number;
+    };
+    expect(opts).toMatchObject({ timeout: 60_000, maxWait: 10_000 });
+  });
+
+  it("P2028 from the approve tx → retryable 409, never a 500; no post-commit side effects run", async () => {
+    const { Prisma } = await import("@prisma/client");
+    transactionMock.mockImplementationOnce(async () => {
+      throw new Prisma.PrismaClientKnownRequestError(
+        "Transaction API error: Transaction already closed (timeout)",
+        { code: "P2028", clientVersion: "6.3.1" },
+      );
+    });
+    const res = await PATCH(makeReq({ action: "approve" }), {
+      params: Promise.resolve({ id: "app-1" }),
+    });
+    expect(res.status).toBe(409);
+    const body = (await res.json()) as { error: string };
+    expect(body.error).toMatch(/timed out/i);
+    // The tx never committed → the Stripe cancel and the decision email must not run.
+    expect(cancelLegacyMock).not.toHaveBeenCalled();
+    expect(sendEmailMock).not.toHaveBeenCalled();
+  });
+
+  it("a non-P2028 tx error still propagates (not swallowed into a 409)", async () => {
+    transactionMock.mockImplementationOnce(async () => {
+      throw new Error("unexpected boom");
+    });
+    await expect(
+      PATCH(makeReq({ action: "approve" }), {
+        params: Promise.resolve({ id: "app-1" }),
+      }),
+    ).rejects.toThrow("unexpected boom");
+  });
+
+  it("(5/J10-1d) a brandId set concurrently AFTER the pre-tx snapshot is NOT overwritten: the null-scoped CAS (count 0) is skipped, yet membership + approval + email still succeed", async () => {
+    // Pre-tx snapshot says brandId null (the OLD code would blindly stamp), but the
+    // in-tx CAS matches 0 rows — modelling a concurrent reassign/assign that set a
+    // DIFFERENT brandId after the snapshot.
+    findUniqueMock.mockResolvedValueOnce({
+      ...baseApp,
+      user: { ...baseApp.user, brandId: null },
+    });
+    txMock.user.updateMany.mockResolvedValueOnce({ count: 0 });
+
+    const res = await PATCH(makeReq({ action: "approve" }), {
+      params: Promise.resolve({ id: "app-1" }),
+    });
+
+    expect(res.status).toBe(200);
+    // The stamp WAS attempted as a null-scoped CAS (so it can't clobber the
+    // concurrently-set org)…
+    expect(txMock.user.updateMany).toHaveBeenCalledWith({
+      where: { id: "u-creator", brandId: null },
+      data: { brandId: "platform-org" },
+    });
+    // …and the rest of the approval is unaffected: plan flipped, membership
+    // upserted, decision email sent.
+    expect(txMock.user.update).toHaveBeenCalledWith({
+      where: { id: "u-creator" },
+      data: { plan: "ULTRA", trialDecisionMade: true },
+      select: { stripeCustomerId: true, stripeSubscriptionId: true },
+    });
+    expect(txMock.brandMembership.upsert).toHaveBeenCalledTimes(1);
+    expect(sendEmailMock).toHaveBeenCalledTimes(1);
   });
 });

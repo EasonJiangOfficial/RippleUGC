@@ -71,7 +71,9 @@ const mockPrisma = vi.hoisted(() => {
     user: { delete: vi.fn() },
     video: { deleteMany: vi.fn() },
     platformPost: { deleteMany: vi.fn() },
-    $transaction: vi.fn(async (cb: (tx: unknown) => unknown) => cb(prismaObj)),
+    $transaction: vi.fn(
+      async (cb: (tx: unknown) => unknown, ..._rest: unknown[]) => cb(prismaObj),
+    ),
   };
   return prismaObj;
 });
@@ -84,6 +86,8 @@ vi.mock("@/lib/community/opportunities/notifications", () => ({
 }));
 
 import { removeCreatorFromOrg } from "@/lib/remove-creator";
+import { RemoveCreatorConflictError } from "@/lib/remove-creator-errors";
+import { Prisma } from "@prisma/client";
 
 const ORG = "org-1";
 const CREATOR = "creator-1";
@@ -588,5 +592,45 @@ describe("removeCreatorFromOrg", () => {
     expect(notifyMock).toHaveBeenCalledWith(
       expect.objectContaining({ appId: "app-1", status: "DECLINED", decisionVersion: 1 }),
     );
+  });
+
+  // ── (J10-2) tx budget + P2028 translation. These live INSIDE the main describe
+  //    so the beforeEach (clearAllMocks + the removal mock defaults) applies. ──
+  it("pins the explicit tx budget (60s timeout, 10s maxWait) on the removal tx", async () => {
+    await removeCreatorFromOrg(ORG, CREATOR);
+    // Second arg to prisma.$transaction is the options object (first is the cb).
+    const opts = mockPrisma.$transaction.mock.calls[0][1] as {
+      timeout?: number;
+      maxWait?: number;
+    };
+    expect(opts).toMatchObject({ timeout: 60_000, maxWait: 10_000 });
+  });
+
+  it("translates a terminal P2028 into a typed RemoveCreatorConflictError — never leaks the raw Prisma error to the caller routes (which withJsonErrorBoundary would 500)", async () => {
+    // P2028 is NOT retryable (isRetryableTxConflict is P2034/40001/40P01 only), so
+    // withOpportunityTxRetry rethrows it on the first attempt → the engine's catch
+    // translates it.
+    mockPrisma.$transaction.mockRejectedValueOnce(
+      new Prisma.PrismaClientKnownRequestError(
+        "Transaction API error: Transaction already closed (timeout)",
+        { code: "P2028", clientVersion: "6.3.1" },
+      ),
+    );
+
+    const err = await removeCreatorFromOrg(ORG, CREATOR).catch((e) => e);
+    expect(err).toBeInstanceOf(RemoveCreatorConflictError);
+    expect(err).not.toBeInstanceOf(Prisma.PrismaClientKnownRequestError);
+    expect((err as RemoveCreatorConflictError).creatorId).toBe(CREATOR);
+    expect((err as RemoveCreatorConflictError).orgId).toBe(ORG);
+    // P2028 is terminal here — the tx was only attempted once (no retry).
+    expect(mockPrisma.$transaction).toHaveBeenCalledTimes(1);
+  });
+
+  it("a non-P2028 error still propagates UNCHANGED (not masked as a conflict)", async () => {
+    mockPrisma.$transaction.mockRejectedValueOnce(new Error("db exploded"));
+    const err = await removeCreatorFromOrg(ORG, CREATOR).catch((e) => e);
+    expect(err).toBeInstanceOf(Error);
+    expect(err).not.toBeInstanceOf(RemoveCreatorConflictError);
+    expect((err as Error).message).toBe("db exploded");
   });
 });

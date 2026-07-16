@@ -57,4 +57,13 @@ describe("J9-d remove-creator — lifecycle lock FIRST", () => {
     expect(iLifecycleLock).toBeLessThan(iCommunityLock);
     expect(iLifecycleLock).toBeLessThan(iMembershipDelete);
   });
+
+  it("(J10-4) the lock is the FIRST non-comment statement of the tx callback EXACTLY — nothing runs between `=> {` and the lock (an inserted read before it now FAILS here)", () => {
+    // Tighter than "before the community + membership anchors": the stripped code
+    // must run straight from the callback body-open `=> {` into `await
+    // acquireCreatorLifecycleLock`. A statement inserted before the lock would put
+    // non-whitespace between `{` and `await`, breaking this match.
+    const between = code.slice(iTxOpen, iLifecycleLock);
+    expect(between).toMatch(/=>\s*\{\s*await\s+$/);
+  });
 });

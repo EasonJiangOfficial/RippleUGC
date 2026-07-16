@@ -343,6 +343,42 @@ describe("POST /api/admin/ultra/va-assignments", () => {
   });
 });
 
+describe("POST — (J10-3) tx budget + P2028 mapping", () => {
+  it("pins the explicit tx budget (Serializable + 60s timeout, 10s maxWait) so the assignment can wait the lifecycle lock out", async () => {
+    const tx = makeTx();
+    transactionMock.mockImplementation(async (fn: (t: unknown) => Promise<void>) => fn(tx));
+
+    const res = await POST(postReq({ vaUserId: "va-1", creatorUserId: "creator-1" }));
+    expect(res.status).toBe(200);
+
+    const opts = transactionMock.mock.calls[0][1] as {
+      isolationLevel?: unknown;
+      timeout?: number;
+      maxWait?: number;
+    };
+    // Isolation is preserved AND the budget is added (without a budget the 5s
+    // default would 409 spuriously while blocked on the lifecycle advisory lock).
+    expect(opts).toMatchObject({ timeout: 60_000, maxWait: 10_000 });
+    expect(opts.isolationLevel).toBeDefined();
+  });
+
+  it("P2028 (tx blocked on the lifecycle lock past its budget) → 409, never a 500", async () => {
+    const { Prisma } = await import("@prisma/client");
+    transactionMock.mockImplementationOnce(async () => {
+      throw new Prisma.PrismaClientKnownRequestError(
+        "Transaction API error: Transaction already closed (timeout)",
+        { code: "P2028", clientVersion: "6.3.1" },
+      );
+    });
+
+    const res = await POST(postReq({ vaUserId: "va-1", creatorUserId: "creator-1" }));
+    expect(res.status).toBe(409);
+    const body = await res.json();
+    expect(body.error).toMatch(/try again/i);
+    expect(vaCreateMock).not.toHaveBeenCalled();
+  });
+});
+
 // ─────────────────────────────────────────────────────────────────────────────
 // POST — Ripple PLATFORM-org VA seats auto-attach the creator (isPlatformOrgId is
 // REAL; the fake tx's user.findUnique answers BOTH the creator lookup and the

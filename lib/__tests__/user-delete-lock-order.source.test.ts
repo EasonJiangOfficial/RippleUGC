@@ -68,6 +68,15 @@ describe("J8-2 user-delete — lifecycle lock FIRST + retry-wrapped tx", () => {
     expect(iLifecycleLock).toBeLessThan(iUserDelete);
   });
 
+  it("(J10-4) the lock is the FIRST non-comment statement of the tx callback EXACTLY — nothing runs between `=> {` and the lock (an inserted read before it now FAILS here)", () => {
+    // Tighter than "before the other anchors": the stripped code must run
+    // straight from the callback body-open `=> {` into `await
+    // acquireCreatorLifecycleLock`. A statement inserted before the lock would put
+    // non-whitespace between `{` and `await`, breaking this match.
+    const between = code.slice(iTxOpen, iLifecycleLock);
+    expect(between).toMatch(/=>\s*\{\s*await\s+$/);
+  });
+
   it("still deletes the user LAST (guard/lock precede the cascade)", () => {
     expect(iGuard).toBeLessThan(iUserDelete);
   });

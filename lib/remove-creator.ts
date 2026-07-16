@@ -62,8 +62,9 @@
  * surface `removed: false` as a 404 "not found" without erroring.
  */
 import { prisma } from "@/lib/prisma";
-import type { Prisma } from "@prisma/client";
+import { Prisma } from "@prisma/client";
 import { acquireCreatorLifecycleLock } from "@/lib/creator-lifecycle-lock";
+import { RemoveCreatorConflictError } from "@/lib/remove-creator-errors";
 import { cleanupCreatorPoolTasks } from "@/lib/editor/pool-org-cleanup";
 import { transferOrCancelVaWarmup } from "@/lib/va/warmup-transfer";
 import { notifyApplicationDecision } from "@/lib/community/opportunities/notifications";
@@ -118,7 +119,10 @@ export async function removeCreatorFromOrg(
   // pushed onto an outer array) so a rolled-back withOpportunityTxRetry attempt
   // cannot leak its descriptors into the post-commit dispatch — only the COMMITTED
   // attempt's list is notified.
-  const { result, forcedDeclines } = await withOpportunityTxRetry(() =>
+  let result: RemoveCreatorResult;
+  let forcedDeclines: ForcedDeclineDescriptor[];
+  try {
+    ({ result, forcedDeclines } = await withOpportunityTxRetry(() =>
     prisma.$transaction(async (tx): Promise<{
       result: RemoveCreatorResult;
       forcedDeclines: ForcedDeclineDescriptor[];
@@ -275,8 +279,32 @@ export async function removeCreatorFromOrg(
         },
         forcedDeclines,
       };
-    }),
-  );
+    },
+    // (J10-2) Explicit tx budget: the tx's FIRST statement is the creator-
+    // lifecycle advisory lock, which can BLOCK behind a concurrent account-delete
+    // of the same creator holding the SAME key up to its 60s budget
+    // (lib/user-delete.ts). On Prisma's default 5s interactive timeout that wait
+    // dies P2028 → withJsonErrorBoundary maps it to a 500 at both caller routes.
+    // Match the delete's window so the removal can wait the lock out; a genuine
+    // overrun is translated to a typed conflict below (→ retryable 409), never 500.
+    { timeout: 60_000, maxWait: 10_000 },
+    ),
+    ));
+  } catch (err) {
+    // (J10-2) The tx exceeded its budget — in practice blocking on the lifecycle
+    // advisory lock behind a long-running account-delete of the same creator.
+    // Prisma surfaces the interactive-transaction timeout as P2028; the
+    // withOpportunityTxRetry wrap already exhausted the retryable 40001/40P01
+    // conflicts, so a P2028 here is terminal. Translate it to a typed conflict that
+    // BOTH caller routes map to a retryable 409 (never a 500).
+    if (
+      err instanceof Prisma.PrismaClientKnownRequestError &&
+      err.code === "P2028"
+    ) {
+      throw new RemoveCreatorConflictError(orgId, creatorId);
+    }
+    throw err;
+  }
 
   // Post-commit: best-effort forced-decline notifications (applicant is the
   // removed creator, always non-null; each notify catches its own errors).

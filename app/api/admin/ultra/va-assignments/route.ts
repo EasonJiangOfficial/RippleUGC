@@ -298,7 +298,19 @@ export async function POST(req: NextRequest) {
           await tx.vaAssignment.create({ data: { vaUserId, creatorUserId } });
         }
       },
-      { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
+      // (J10-3) Serializable + an explicit tx budget. The tx's FIRST statement is
+      // the creator-lifecycle advisory lock, which can BLOCK behind a concurrent
+      // account-delete of the same creator holding the SAME key up to its 60s
+      // budget (lib/user-delete.ts). On Prisma's default 5s interactive timeout
+      // that wait dies P2028 — caught below and mapped to a 409 by the catch-all,
+      // so the assignment 409s spuriously instead of succeeding once the lock
+      // clears. Match the delete's window so it can wait the lock out and commit;
+      // a genuine overrun still maps to a retryable 409.
+      {
+        isolationLevel: Prisma.TransactionIsolationLevel.Serializable,
+        timeout: 60_000,
+        maxWait: 10_000,
+      },
     );
   } catch (e) {
     if (e instanceof AssignError) {
