@@ -63,6 +63,9 @@ const mockPrisma = vi.hoisted(() => {
     __tx: tx,
     payment: {
       findFirst: vi.fn(),
+      // Codex G5(a): the post-CONFIRM reversal path re-reads the row's CURRENT
+      // status. Reflect the in-memory store so it sees post-transaction state.
+      findUnique: vi.fn(async ({ where }: any) => store.payments.get(where.id) ?? null),
     },
     $transaction: vi.fn(async (fn: (db: typeof tx) => Promise<unknown>, _opts?: unknown) => {
       return fn(tx);
@@ -71,6 +74,7 @@ const mockPrisma = vi.hoisted(() => {
 });
 
 const mockCreateNotification = vi.hoisted(() => vi.fn());
+const mockRecordAlert = vi.hoisted(() => vi.fn(async (..._a: unknown[]) => {}));
 
 const mockCryptoVerify = vi.hoisted(() => ({
   update: vi.fn(),
@@ -86,6 +90,10 @@ vi.mock("@/lib/prisma", () => ({
 
 vi.mock("@/lib/notification-service", () => ({
   createNotification: mockCreateNotification,
+}));
+
+vi.mock("@/lib/alerts/record", () => ({
+  recordAlert: (...a: unknown[]) => mockRecordAlert(...a),
 }));
 
 vi.mock("node:crypto", async () => {
@@ -316,7 +324,7 @@ describe("handleWiseWebhookEvent — transfers#state-change", () => {
     expect(mockCreateNotification).not.toHaveBeenCalled();
   });
 
-  it("terminal state protection: CONFIRMED payment stays CONFIRMED on funds_refunded", async () => {
+  it("terminal state protection: CONFIRMED payment stays CONFIRMED on funds_refunded (Codex G5(a): now ALSO alerts + notifies the brand)", async () => {
     mockPrisma.payment.findFirst.mockResolvedValue(
       paymentFixture({ status: "CONFIRMED" }),
     );
@@ -328,10 +336,17 @@ describe("handleWiseWebhookEvent — transfers#state-change", () => {
 
     // Transaction log is always recorded. updateMany runs but with
     // `status: { notIn: ["CONFIRMED", "FAILED"] }`, so count=0 and the
-    // stored Payment stays CONFIRMED. No notification fires.
+    // stored Payment stays CONFIRMED (protection intact).
     expect(mockPrisma.__tx.paymentTransaction.upsert).toHaveBeenCalled();
     expect(store.payments.get("payment-1")!.status).toBe("CONFIRMED");
-    expect(mockCreateNotification).not.toHaveBeenCalled();
+    // Codex G5(a): a post-CONFIRM reversal is no longer SILENT — the brand is
+    // notified and a REVERSED_POST_CONFIRM alert fires (money-return remediation).
+    expect(mockCreateNotification).toHaveBeenCalledWith(
+      expect.objectContaining({ userId: "brand-1", type: "PAYMENT_FAILED" }),
+    );
+    expect(mockRecordAlert).toHaveBeenCalledWith(
+      expect.objectContaining({ code: "WISE_PAYOUT_REVERSED_POST_CONFIRM" }),
+    );
   });
 
   it("terminal state protection: FAILED stays FAILED on delayed processing state", async () => {
@@ -399,6 +414,167 @@ describe("handleWiseWebhookEvent — transfers#state-change", () => {
         }),
       }),
     );
+  });
+});
+
+// Codex G5(F5): reversal-class states on an ALREADY-CONFIRMED payment, plus the new
+// transfers#payout-failure / transfers#refund events. Alert-only — NEVER mutate status.
+describe("handleWiseWebhookEvent — G5 post-CONFIRM reversals + failure/refund events", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    store.payments.clear();
+    store.transactions.clear();
+  });
+
+  function genericEvent(eventType: string, transferId: number | string = 5555) {
+    return {
+      event_type: eventType,
+      data: { resource: { id: transferId, type: "transfer" } },
+    };
+  }
+
+  it.each(["bounced_back", "funds_refunded", "charged_back"])(
+    "%s on an already-CONFIRMED payment → REVERSED_POST_CONFIRM alert + brand notice, row STAYS CONFIRMED",
+    async (state) => {
+      mockPrisma.payment.findFirst.mockResolvedValue(
+        paymentFixture({ status: "CONFIRMED" }),
+      );
+
+      await handleWiseWebhookEvent(stateChangeEvent({ state }), {
+        deliveryId: `rev-${state}`,
+      });
+
+      // Row is NOT mutated — the FAILED guard leaves CONFIRMED untouched.
+      expect(store.payments.get("payment-1")!.status).toBe("CONFIRMED");
+      const alerts = mockRecordAlert.mock.calls.filter(
+        (c) => (c[0] as { code: string }).code === "WISE_PAYOUT_REVERSED_POST_CONFIRM",
+      );
+      expect(alerts).toHaveLength(1);
+      expect(alerts[0][0]).toMatchObject({
+        severity: "CRITICAL",
+        entityType: "payment",
+        entityId: "payment-1",
+      });
+      // Brand notified of the reversal.
+      expect(mockCreateNotification).toHaveBeenCalledWith(
+        expect.objectContaining({ userId: "brand-1", type: "PAYMENT_FAILED" }),
+      );
+    },
+  );
+
+  it("pre-CONFIRMED bounced_back (row SENT) → FAILED as before, NO post-confirm alert (regression)", async () => {
+    mockPrisma.payment.findFirst.mockResolvedValue(paymentFixture({ status: "SENT" }));
+
+    await handleWiseWebhookEvent(stateChangeEvent({ state: "bounced_back" }), {
+      deliveryId: "pre-confirm-bounce",
+    });
+
+    // Byte-identical old behaviour: SENT → FAILED, brand notified.
+    expect(store.payments.get("payment-1")!.status).toBe("FAILED");
+    expect(mockCreateNotification).toHaveBeenCalledWith(
+      expect.objectContaining({ userId: "brand-1", type: "PAYMENT_FAILED" }),
+    );
+    // The post-confirm reversal alert must NOT fire (row was not CONFIRMED).
+    expect(mockRecordAlert).not.toHaveBeenCalled();
+  });
+
+  it("transfers#payout-failure matched by transferId → alert + brand notice, NO status mutation", async () => {
+    mockPrisma.payment.findFirst.mockResolvedValue(paymentFixture({ status: "SENT" }));
+
+    await handleWiseWebhookEvent(genericEvent("transfers#payout-failure"), {
+      deliveryId: "pf-1",
+    });
+
+    expect(mockRecordAlert).toHaveBeenCalledWith(
+      expect.objectContaining({ code: "WISE_PAYOUT_FAILURE_EVENT", entityId: "payment-1" }),
+    );
+    expect(mockCreateNotification).toHaveBeenCalledWith(
+      expect.objectContaining({ userId: "brand-1" }),
+    );
+    // Alert-only — never opens the status transaction.
+    expect(mockPrisma.__tx.payment.updateMany).not.toHaveBeenCalled();
+  });
+
+  it("transfers#refund matched by transferId → alert + brand notice, NO status mutation", async () => {
+    mockPrisma.payment.findFirst.mockResolvedValue(paymentFixture({ status: "CONFIRMED" }));
+
+    await handleWiseWebhookEvent(genericEvent("transfers#refund"), {
+      deliveryId: "rf-1",
+    });
+
+    expect(mockRecordAlert).toHaveBeenCalledWith(
+      expect.objectContaining({ code: "WISE_PAYOUT_FAILURE_EVENT" }),
+    );
+    expect(store.payments.get("payment-1")!.status).toBe("CONFIRMED"); // untouched
+  });
+
+  it("transfers#payout-failure with an UNMATCHED transferId → clean no-op (no alert, no notice, no throw)", async () => {
+    mockPrisma.payment.findFirst.mockResolvedValue(null);
+
+    await expect(
+      handleWiseWebhookEvent(genericEvent("transfers#payout-failure", 9999), {
+        deliveryId: "pf-unmatched",
+      }),
+    ).resolves.toBeUndefined();
+
+    expect(mockRecordAlert).not.toHaveBeenCalled();
+    expect(mockCreateNotification).not.toHaveBeenCalled();
+  });
+});
+
+// Codex G6(F6): infra failures PROPAGATE (route → 500 → Wise redelivers); business
+// no-ops resolve (→ 200); redelivery is idempotent.
+describe("handleWiseWebhookEvent — G6 durability + idempotency", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    store.payments.clear();
+    store.transactions.clear();
+  });
+
+  it("a DB failure during processing PROPAGATES (handler rethrows → route 500)", async () => {
+    mockPrisma.payment.findFirst.mockResolvedValue(paymentFixture());
+    // The status transaction throws (infra/DB failure).
+    mockPrisma.$transaction.mockImplementationOnce(async () => {
+      throw new Error("db connection lost");
+    });
+
+    await expect(
+      handleWiseWebhookEvent(stateChangeEvent({ state: "outgoing_payment_sent" }), {
+        deliveryId: "infra-1",
+      }),
+    ).rejects.toThrow(/db connection lost/);
+  });
+
+  it("an unknown event type is a business no-op → resolves, no throw, no alert", async () => {
+    await expect(
+      handleWiseWebhookEvent({ event_type: "transfers#totally-unknown", data: {} }, {
+        deliveryId: "unknown-1",
+      }),
+    ).resolves.toBeUndefined();
+
+    expect(mockRecordAlert).not.toHaveBeenCalled();
+    expect(mockPrisma.__tx.payment.updateMany).not.toHaveBeenCalled();
+  });
+
+  it("the SAME event delivered twice → exactly ONE transition + ONE notification (idempotent)", async () => {
+    mockPrisma.payment.findFirst.mockResolvedValue(paymentFixture({ status: "SENT" }));
+
+    await handleWiseWebhookEvent(stateChangeEvent({ state: "outgoing_payment_sent" }), {
+      deliveryId: "same-delivery",
+    });
+    await handleWiseWebhookEvent(stateChangeEvent({ state: "outgoing_payment_sent" }), {
+      deliveryId: "same-delivery",
+    });
+
+    // First call did the CONFIRMED transition; the second deduped (same deliveryId).
+    const confirmedTransitions = mockPrisma.__tx.payment.updateMany.mock.calls.filter(
+      (c) => (c[0] as { data?: { status?: string } }).data?.status === "CONFIRMED",
+    );
+    expect(confirmedTransitions).toHaveLength(1);
+    const confirmedNotices = mockCreateNotification.mock.calls.filter(
+      (c) => (c[0] as { type: string }).type === "PAYMENT_CONFIRMED",
+    );
+    expect(confirmedNotices).toHaveLength(1);
   });
 });
 

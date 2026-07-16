@@ -65,6 +65,11 @@ vi.mock("@/lib/payout/wise-payouts", () => ({
   sendWisePayout: mockSendWisePayout,
 }));
 
+const mockRecordAlert = vi.hoisted(() => vi.fn(async (..._a: unknown[]) => {}));
+vi.mock("@/lib/alerts/record", () => ({
+  recordAlert: (...a: unknown[]) => mockRecordAlert(...a),
+}));
+
 // ── Import under test ──────────────────────────────────────────────────────
 import { POST } from "@/app/api/brand/payments/[id]/payout/wise/route";
 import { NextRequest, NextResponse } from "next/server";
@@ -350,6 +355,90 @@ describe("POST /api/brand/payments/[id]/payout/wise", () => {
         userId: "brand-1",
         type: "PAYMENT_FAILED",
       }),
+    );
+  });
+
+  // Codex G3(b)(F4): the manual lane must classify funding outcomes exactly like the
+  // batch lane — a definitive REJECTED marks FAILED + alerts; an AMBIGUOUS leaves the
+  // row SENT for reconciliation; both suppress the "on the way" creator notice.
+  it("definitive REJECTED → 502 FAILED + WISE_FUND_REJECTED alert (errorCode) + NO creator notice", async () => {
+    mockRequireBrandSession.mockResolvedValue(successSession());
+    mockPrisma.payment.findFirst.mockResolvedValue(validPayment());
+    mockPrisma.creatorPayoutInfo.findUnique.mockResolvedValue(validPayoutInfo());
+    mockSendWisePayout.mockResolvedValue({
+      ok: false,
+      fundingOutcome: "REJECTED",
+      errorCode: "transfer.insufficient_funds",
+      transferId: 9001,
+      error: "Wise funding REJECTED",
+    });
+
+    const res = await POST(makeRequest(), makeParams("pay-1"));
+
+    expect(res.status).toBe(502);
+    expect(mockPrisma.__tx.payment.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ status: "FAILED" }),
+      }),
+    );
+    const rejected = mockRecordAlert.mock.calls.filter(
+      (c) => (c[0] as { code: string }).code === "WISE_FUND_REJECTED",
+    );
+    expect(rejected).toHaveLength(1);
+    expect(rejected[0][0]).toMatchObject({
+      context: expect.objectContaining({ errorCode: "transfer.insufficient_funds" }),
+    });
+    // Creator NOT told "on the way"; brand IS notified of the failure.
+    expect(mockCreateNotification).not.toHaveBeenCalledWith(
+      expect.objectContaining({ type: "PAYMENT_SENT" }),
+    );
+    expect(mockCreateNotification).toHaveBeenCalledWith(
+      expect.objectContaining({ userId: "brand-1", type: "PAYMENT_FAILED" }),
+    );
+  });
+
+  it("AMBIGUOUS + transferId → 202, row LEFT SENT (never FAILED), indeterminate alert, NO creator notice", async () => {
+    mockRequireBrandSession.mockResolvedValue(successSession());
+    mockPrisma.payment.findFirst.mockResolvedValue(validPayment());
+    mockPrisma.creatorPayoutInfo.findUnique.mockResolvedValue(validPayoutInfo());
+    mockSendWisePayout.mockResolvedValue({
+      ok: false,
+      fundingOutcome: "AMBIGUOUS",
+      transferId: 9002,
+      error: "Wise request timed out",
+    });
+
+    const res = await POST(makeRequest(), makeParams("pay-1"));
+    const body = await res.json();
+
+    expect(res.status).toBe(202);
+    expect(body).toMatchObject({ ok: true, status: "SENT", reconciling: true });
+    // Never flipped FAILED.
+    const failed = mockPrisma.__tx.payment.update.mock.calls.filter(
+      (c) => (c[0] as { data?: { status?: string } }).data?.status === "FAILED",
+    );
+    expect(failed).toHaveLength(0);
+    expect(mockRecordAlert).toHaveBeenCalledWith(
+      expect.objectContaining({ code: "WISE_FUND_INDETERMINATE" }),
+    );
+    expect(mockCreateNotification).not.toHaveBeenCalledWith(
+      expect.objectContaining({ type: "PAYMENT_SENT" }),
+    );
+  });
+
+  it("passes an onTransferCreated hook into sendWisePayout (G3(c) — persist id before fund)", async () => {
+    mockRequireBrandSession.mockResolvedValue(successSession());
+    mockPrisma.payment.findFirst.mockResolvedValue(validPayment());
+    mockPrisma.creatorPayoutInfo.findUnique.mockResolvedValue(validPayoutInfo());
+    mockSendWisePayout.mockResolvedValue({ ok: true, transferId: 1 });
+
+    await POST(makeRequest(), makeParams("pay-1"));
+
+    // The 3rd arg carries the pre-fund persist hook (matches the batch lane).
+    expect(mockSendWisePayout).toHaveBeenCalledWith(
+      "brand-1",
+      expect.objectContaining({ paymentId: "pay-1" }),
+      expect.objectContaining({ onTransferCreated: expect.any(Function) }),
     );
   });
 });

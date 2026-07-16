@@ -48,6 +48,14 @@ vi.mock("@/lib/alerts/record", () => ({
   recordAlert: (...a: unknown[]) => mockRecordAlert(...a),
 }));
 
+// Codex G2(F7): the batch rechecks the Wise kill switch FRESH at run start.
+const mockGetWisePayoutsEnabled = vi.hoisted(() =>
+  vi.fn(async (..._a: unknown[]) => true),
+);
+vi.mock("@/lib/site-settings", () => ({
+  getWisePayoutsEnabled: (...a: unknown[]) => mockGetWisePayoutsEnabled(...a),
+}));
+
 const mockAcquireBoundaryLock = vi.hoisted(() =>
   vi.fn(async (..._a: unknown[]) => undefined),
 );
@@ -134,6 +142,7 @@ beforeEach(() => {
     recipientId: 7,
   });
   mockGetBalance.mockResolvedValue({ ok: true, availableUsd: 1_000_000 });
+  mockGetWisePayoutsEnabled.mockResolvedValue(true); // kill switch ON by default
 });
 
 describe("runWiseBatchPayout — balance pre-flight (all-or-nothing)", () => {
@@ -146,13 +155,25 @@ describe("runWiseBatchPayout — balance pre-flight (all-or-nothing)", () => {
     await runWiseBatchPayout({ payCycleId: "cycle-1" });
 
     expect(mockSendWisePayout).not.toHaveBeenCalled();
-    expect(mockPrisma.payment.updateMany).not.toHaveBeenCalled(); // no claim = rows stay PENDING
+    // No SENT-CLAIM happened — the eligible row stays PENDING. (The G1 un-stamp
+    // updateMany may fire, but it reverts provider→null, never flips status→SENT.)
+    const sentClaims = mockPrisma.payment.updateMany.mock.calls.filter(
+      (c) => (c[0] as { data?: { status?: string } }).data?.status === "SENT",
+    );
+    expect(sentClaims).toHaveLength(0);
     expect(mockCreateNotification).toHaveBeenCalledWith(
       expect.objectContaining({
         userId: "brand-1",
         title: "Top up your Wise balance",
       }),
     );
+    // Codex G4(F2): the dead-end "re-close the cycle" copy is GONE (impossible — the
+    // close route 400s a non-OPEN cycle); it points to the retry action instead.
+    const topUp = mockCreateNotification.mock.calls.find(
+      (c) => (c[0] as { title: string }).title === "Top up your Wise balance",
+    )!;
+    expect((topUp[0] as { body: string }).body).not.toMatch(/re-close/i);
+    expect((topUp[0] as { body: string }).body).toMatch(/retry/i);
   });
 
   it("unknown balance (probe failed) → fails CLOSED: sends nothing", async () => {
@@ -339,11 +360,12 @@ describe("runWiseBatchPayout — eligibility + payout", () => {
     await runWiseBatchPayout({ payCycleId: "cycle-1" });
 
     expect(mockSendWisePayout).not.toHaveBeenCalled();
-    // The claim predicate is the exact status+provider guard from the manual route.
-    const claim = mockPrisma.payment.updateMany.mock.calls[0][0] as {
-      where: { status: unknown; OR: unknown };
-      data: { status: string };
-    };
+    // The CLAIM predicate is the exact status+provider guard from the manual route.
+    // (Find the SENT-claim call specifically — the G1 un-stamp updateMany runs first.)
+    const claim = mockPrisma.payment.updateMany.mock.calls
+      .map((c) => c[0] as { where: { status: unknown; OR: unknown }; data: { status?: string } })
+      .find((arg) => arg.data?.status === "SENT")!;
+    expect(claim).toBeDefined();
     expect(claim.where.status).toEqual({ in: ["PENDING", "APPROVED"] });
     expect(claim.where.OR).toEqual([{ provider: null }, { provider: "WISE" }]);
     expect(claim.data.status).toBe("SENT");
@@ -356,6 +378,278 @@ describe("runWiseBatchPayout — eligibility + payout", () => {
 
     expect(mockPrisma.payment.findMany).not.toHaveBeenCalled();
     expect(mockSendWisePayout).not.toHaveBeenCalled();
+  });
+});
+
+// Codex G1(F1): the batch must UN-STAMP ineligible sentinel-WISE rows so a
+// non-Wise creator stays payable by their own lane. Helper to read the revert call.
+function revertCalls() {
+  return mockPrisma.payment.updateMany.mock.calls
+    .map((c) => c[0] as { where: Record<string, unknown>; data: { provider?: unknown } })
+    .filter((arg) => arg.data?.provider === null);
+}
+function sentClaimCalls() {
+  return mockPrisma.payment.updateMany.mock.calls
+    .map((c) => c[0] as { where: { id?: unknown }; data: { status?: string } })
+    .filter((arg) => arg.data?.status === "SENT");
+}
+
+describe("runWiseBatchPayout — G1 un-stamp ineligible rows", () => {
+  it("mixed roster: pays the WISE-eligible creator, reverts PAYPAL + no-email rows to provider=null, never reverts the eligible row", async () => {
+    wireRows([
+      { id: "pW", creatorId: "cW", amount: "40.00", method: "WISE", wiseEmail: "w@w.com" },
+      { id: "pP", creatorId: "cP", amount: "30.00", method: "PAYPAL", wiseEmail: "p@w.com" },
+      { id: "pWN", creatorId: "cWN", amount: "20.00", method: "WISE" /* no email */ },
+    ]);
+
+    await runWiseBatchPayout({ payCycleId: "cycle-1" });
+
+    // Only the eligible WISE row is sent.
+    expect(mockSendWisePayout).toHaveBeenCalledTimes(1);
+    expect(mockSendWisePayout).toHaveBeenCalledWith(
+      "brand-1",
+      expect.objectContaining({ paymentId: "pW" }),
+      expect.anything(),
+    );
+    // The revert is a guarded, CAS-style updateMany scoped to THIS cycle's WISE
+    // PENDING/APPROVED rows, EXCLUDING the eligible ids (id notIn), setting provider→null.
+    const reverts = revertCalls();
+    expect(reverts).toHaveLength(1);
+    expect(reverts[0].where).toMatchObject({
+      payCycleId: "cycle-1",
+      provider: "WISE",
+      status: { in: ["PENDING", "APPROVED"] },
+      id: { notIn: ["pW"] },
+    });
+    // The eligible row is EXCLUDED from the revert (its id is in notIn).
+    expect((reverts[0].where.id as { notIn: string[] }).notIn).toContain("pW");
+  });
+
+  it("revert runs EVEN on an insufficient-balance abort (rows must revert regardless)", async () => {
+    wireRows([
+      { id: "pW", creatorId: "cW", amount: "40.00", method: "WISE", wiseEmail: "w@w.com" },
+      { id: "pP", creatorId: "cP", amount: "30.00", method: "PAYPAL", wiseEmail: "p@w.com" },
+    ]);
+    mockGetBalance.mockResolvedValue({ ok: true, availableUsd: 1 }); // short
+
+    await runWiseBatchPayout({ payCycleId: "cycle-1" });
+
+    expect(mockSendWisePayout).not.toHaveBeenCalled();
+    // The revert STILL fired before the balance short-circuit returned.
+    expect(revertCalls()).toHaveLength(1);
+  });
+
+  it("all rows ineligible → reverts them all, sends nothing, no crash", async () => {
+    wireRows([
+      { id: "pP", creatorId: "cP", amount: "30.00", method: "PAYPAL", wiseEmail: "p@w.com" },
+    ]);
+
+    await runWiseBatchPayout({ payCycleId: "cycle-1" });
+
+    expect(mockSendWisePayout).not.toHaveBeenCalled();
+    const reverts = revertCalls();
+    expect(reverts).toHaveLength(1);
+    // No eligible ids → notIn is empty, so every WISE PENDING row reverts.
+    expect((reverts[0].where.id as { notIn: string[] }).notIn).toEqual([]);
+  });
+
+  it("the revert is scoped to THIS cycle (payCycleId in the where) — other cycles untouched", async () => {
+    wireRows([
+      { id: "pW", creatorId: "cW", amount: "40.00", method: "WISE", wiseEmail: "w@w.com" },
+      { id: "pP", creatorId: "cP", amount: "30.00", method: "PAYPAL", wiseEmail: "p@w.com" },
+    ]);
+
+    await runWiseBatchPayout({ payCycleId: "cycle-1" });
+
+    expect(revertCalls()[0].where.payCycleId).toBe("cycle-1");
+  });
+
+  it("after revert (provider=null) the PayPal Pay-Now provider guard predicate ACCEPTS the row", () => {
+    // The PayPal route guard: `payment.provider && payment.provider !== "PAYPAL"` → 400.
+    const paypalGuardBlocks = (provider: string | null) =>
+      Boolean(provider && provider !== "PAYPAL");
+    // Before revert the row is stamped WISE → the PayPal guard BLOCKS it (the bug).
+    expect(paypalGuardBlocks("WISE")).toBe(true);
+    // After revert provider is null → the guard PASSES (row is payable again).
+    expect(paypalGuardBlocks(null)).toBe(false);
+  });
+});
+
+describe("runWiseBatchPayout — G2 kill switch recheck", () => {
+  it("switch OFF at execution → ZERO Wise sends, ONE kill-switch alert, NO top-up notification, eligible row not claimed", async () => {
+    wireRows([
+      { id: "pW", creatorId: "cW", amount: "40.00", method: "WISE", wiseEmail: "w@w.com" },
+    ]);
+    mockGetWisePayoutsEnabled.mockResolvedValue(false);
+
+    await runWiseBatchPayout({ payCycleId: "cycle-1" });
+
+    expect(mockSendWisePayout).not.toHaveBeenCalled();
+    expect(mockGetBalance).not.toHaveBeenCalled(); // returns before the balance read
+    expect(sentClaimCalls()).toHaveLength(0); // eligible row stays PENDING+WISE
+    const killAlerts = mockRecordAlert.mock.calls.filter(
+      (c) => (c[0] as { code: string }).code === "WISE_BATCH_KILLED_BY_SWITCH",
+    );
+    expect(killAlerts).toHaveLength(1);
+    expect(killAlerts[0][0]).toMatchObject({
+      code: "WISE_BATCH_KILLED_BY_SWITCH",
+      entityType: "payCycle",
+      entityId: "cycle-1",
+    });
+    expect(mockCreateNotification).not.toHaveBeenCalled();
+  });
+
+  it("the G1 revert still runs BEFORE the kill-switch return (ineligible rows revert regardless of the switch)", async () => {
+    wireRows([
+      { id: "pW", creatorId: "cW", amount: "40.00", method: "WISE", wiseEmail: "w@w.com" },
+      { id: "pP", creatorId: "cP", amount: "30.00", method: "PAYPAL", wiseEmail: "p@w.com" },
+    ]);
+    mockGetWisePayoutsEnabled.mockResolvedValue(false);
+
+    await runWiseBatchPayout({ payCycleId: "cycle-1" });
+
+    expect(revertCalls()).toHaveLength(1);
+    expect(mockSendWisePayout).not.toHaveBeenCalled();
+  });
+
+  it("switch ON → normal path (creator paid)", async () => {
+    wireRows([
+      { id: "pW", creatorId: "cW", amount: "40.00", method: "WISE", wiseEmail: "w@w.com" },
+    ]);
+    mockGetWisePayoutsEnabled.mockResolvedValue(true);
+
+    await runWiseBatchPayout({ payCycleId: "cycle-1" });
+
+    expect(mockSendWisePayout).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("runWiseBatchPayout — G3(b) funding outcomes (batch lane)", () => {
+  it("definitive REJECTED → Payment FAILED + WISE_FUND_REJECTED alert (errorCode) + NO 'on the way' creator notice", async () => {
+    wireRows([
+      { id: "pW", creatorId: "cW", amount: "40.00", method: "WISE", wiseEmail: "w@w.com" },
+    ]);
+    mockSendWisePayout.mockResolvedValue({
+      ok: false,
+      fundingOutcome: "REJECTED",
+      errorCode: "transfer.insufficient_funds",
+      transferId: 9001,
+      error: "Wise funding REJECTED",
+    });
+
+    await runWiseBatchPayout({ payCycleId: "cycle-1" });
+
+    expect(mockPrisma.payment.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { id: "pW" },
+        data: expect.objectContaining({ status: "FAILED" }),
+      }),
+    );
+    const rejected = mockRecordAlert.mock.calls.filter(
+      (c) => (c[0] as { code: string }).code === "WISE_FUND_REJECTED",
+    );
+    expect(rejected).toHaveLength(1);
+    expect(rejected[0][0]).toMatchObject({
+      code: "WISE_FUND_REJECTED",
+      entityId: "pW",
+      context: expect.objectContaining({ errorCode: "transfer.insufficient_funds" }),
+    });
+    // Creator is NOT told the payout is on the way (no money moved).
+    const onTheWay = mockCreateNotification.mock.calls.filter(
+      (c) => (c[0] as { type: string }).type === "PAYMENT_SENT",
+    );
+    expect(onTheWay).toHaveLength(0);
+  });
+
+  it("AMBIGUOUS + transferId → row LEFT SENT (never FAILED) + indeterminate alert + NO creator notice", async () => {
+    wireRows([
+      { id: "pW", creatorId: "cW", amount: "40.00", method: "WISE", wiseEmail: "w@w.com" },
+    ]);
+    mockSendWisePayout.mockResolvedValue({
+      ok: false,
+      fundingOutcome: "AMBIGUOUS",
+      transferId: 9002,
+      error: "Wise request timed out",
+    });
+
+    await runWiseBatchPayout({ payCycleId: "cycle-1" });
+
+    // Row is NEVER flipped FAILED on an ambiguous outcome.
+    const failedUpdates = mockPrisma.payment.update.mock.calls.filter(
+      (c) => (c[0] as { data?: { status?: string } }).data?.status === "FAILED",
+    );
+    expect(failedUpdates).toHaveLength(0);
+    // The transferId is (defensively) persisted; status untouched → stays SENT.
+    expect(mockPrisma.payment.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { id: "pW" },
+        data: { providerPayoutId: "9002" },
+      }),
+    );
+    const indeterminate = mockRecordAlert.mock.calls.filter(
+      (c) => (c[0] as { code: string }).code === "WISE_FUND_INDETERMINATE",
+    );
+    expect(indeterminate).toHaveLength(1);
+    expect(
+      mockCreateNotification.mock.calls.filter(
+        (c) => (c[0] as { type: string }).type === "PAYMENT_SENT",
+      ),
+    ).toHaveLength(0);
+  });
+
+  it("transfer-CREATE failure (no id) → FAILED (retryable) with NO REJECTED/indeterminate alert", async () => {
+    wireRows([
+      { id: "pW", creatorId: "cW", amount: "40.00", method: "WISE", wiseEmail: "w@w.com" },
+    ]);
+    mockSendWisePayout.mockResolvedValue({ ok: false, error: "Invalid transfer" });
+
+    await runWiseBatchPayout({ payCycleId: "cycle-1" });
+
+    expect(mockPrisma.payment.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { id: "pW" },
+        data: expect.objectContaining({ status: "FAILED", failureReason: "Invalid transfer" }),
+      }),
+    );
+    const codes = mockRecordAlert.mock.calls.map((c) => (c[0] as { code: string }).code);
+    expect(codes).not.toContain("WISE_FUND_REJECTED");
+    expect(codes).not.toContain("WISE_FUND_INDETERMINATE");
+    // The brand is notified of the failure.
+    expect(mockCreateNotification).toHaveBeenCalledWith(
+      expect.objectContaining({ userId: "brand-1", type: "PAYMENT_FAILED" }),
+    );
+  });
+});
+
+describe("runWiseBatchPayout — G8 preflight hardening", () => {
+  it("(a) a non-CLOSED (OPEN) cycle → ZERO sends, never even resolves eligibility", async () => {
+    mockPrisma.payCycle.findUnique.mockResolvedValue({
+      id: "cycle-1",
+      brandId: "brand-1",
+      status: "OPEN",
+      campaignId: null,
+    });
+
+    await runWiseBatchPayout({ payCycleId: "cycle-1" });
+
+    expect(mockPrisma.payment.findMany).not.toHaveBeenCalled();
+    expect(mockSendWisePayout).not.toHaveBeenCalled();
+  });
+
+  it("(b) cent-boundary: sub-cent amounts summing to EXACTLY the balance proceed (no float false-insufficient)", async () => {
+    // 0.10 * 3 = 0.30, but 0.1+0.1+0.1 === 0.30000000000000004 in float — a float
+    // compare vs a 0.30 balance would FALSELY report insufficient. Cents (10*3=30
+    // <= 30) proceed. This is the mutation-proof guard for G8(b).
+    wireRows([
+      { id: "p1", creatorId: "c1", amount: "0.10", method: "WISE", wiseEmail: "a@w.com" },
+      { id: "p2", creatorId: "c2", amount: "0.10", method: "WISE", wiseEmail: "b@w.com" },
+      { id: "p3", creatorId: "c3", amount: "0.10", method: "WISE", wiseEmail: "c@w.com" },
+    ]);
+    mockGetBalance.mockResolvedValue({ ok: true, availableUsd: 0.3 });
+
+    await runWiseBatchPayout({ payCycleId: "cycle-1" });
+
+    expect(mockSendWisePayout).toHaveBeenCalledTimes(3);
   });
 });
 

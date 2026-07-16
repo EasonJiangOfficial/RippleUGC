@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState, useCallback } from "react";
+import { payoutRowDisabledReason } from "@/lib/brand/payout-row-status";
 import { GlassCard } from "@/components/ui/GlassCard";
 import { Badge, type BadgeProps } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
@@ -91,6 +92,9 @@ interface PaymentRecord {
   provider: string | null;
   status: string;
   referenceId: string | null;
+  /** Wise/PayPal provider payout id. Present on a Wise row means a transfer was
+   *  created at Wise (Codex G3(d) — gates FAILED-retry). */
+  providerPayoutId: string | null;
   approvedAt: string | null;
   sentAt: string | null;
   confirmedAt: string | null;
@@ -109,12 +113,9 @@ interface PaymentRecord {
   deletedBrandEmail: string | null;
 }
 
-function disabledReason(p: PaymentRecord): string | null {
-  if (p.status === "CONFIRMED") return "Already confirmed";
-  if (p.status === "SENT") return "Payout in flight, check back soon";
-  if (p.status === "FAILED") return null; // allow retry
-  return null;
-}
+// Codex G3(d)(F4): retry-gating lives in a pure, unit-tested helper.
+const disabledReason = (p: PaymentRecord): string | null =>
+  payoutRowDisabledReason(p);
 
 interface PaymentSummary {
   totalPaid: number;
