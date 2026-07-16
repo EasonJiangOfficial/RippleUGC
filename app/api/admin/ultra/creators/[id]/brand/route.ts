@@ -10,7 +10,9 @@ import { transferOrCancelVaWarmup } from "@/lib/va/warmup-transfer";
 import {
   lockCommunityRow,
   lockMembershipRow,
+  withOpportunityTxRetry,
 } from "@/lib/community/opportunities/lock-order";
+import { COMMUNITY_ORG_TYPE } from "@/lib/community/constants";
 import {
   forceDeclineMemberApplications,
   type ForcedDeclineDescriptor,
@@ -66,7 +68,8 @@ export async function PATCH(
   // VA/editor links, so the cleanup only runs on a real change.
   const orgChanged = creator.brandId !== brandId;
 
-  const forcedDeclineBatches = await prisma.$transaction(
+  const forcedDeclineBatches = await withOpportunityTxRetry(() =>
+    prisma.$transaction(
     async (
       tx,
     ): Promise<Array<{ communityId: string; declines: ForcedDeclineDescriptor[] }>> => {
@@ -78,7 +81,7 @@ export async function PATCH(
     });
 
     if (orgChanged) {
-      // (J5-1) Community Opportunities forced-decline BEFORE the membership
+      // (J5-1 / J6) Community Opportunities forced-decline BEFORE the membership
       // deleteMany below wipes the creator's community BrandMemberships. A brand
       // reassign detaches the creator from EVERY community (the new brandId is a
       // BRAND org, validated above — never a community), so any ACCEPTED community
@@ -90,24 +93,60 @@ export async function PATCH(
       // over-subscribes. Mirror lib/user-delete.ts / lib/remove-creator.ts: route
       // through the SHARED forceDeclineMemberApplications under THE ONE LOCK ORDER
       // — community User FOR SHARE → applicant BrandMembership FOR UPDATE →
-      // opportunity FOR UPDATE → decline — scoped to the communities where the
-      // creator has open apps, in sorted id order for a deadlock-free lock graph.
-      // The BrandMembership rows locked here are the same ones the deleteMany
-      // removes next (same tx holds the lock — no conflict).
-      const openApps = await tx.communityOpportunityApplication.findMany({
+      // opportunity FOR UPDATE → decline.
+      //
+      // (J6 — close the J5-1 TOCTOU race) The J5-1 scan was scoped to the
+      // communities where the creator had a PENDING/ACCEPTED app AT SCAN TIME, but
+      // the deleteMany below removes EVERY community membership. In the scan→delete
+      // window a concurrent leader accept (which locks ONLY the applicant
+      // membership of the ONE community it touches, J2-1) could flip an app to
+      // ACCEPTED in a community that was NOT in the scan-time-open set (a
+      // DECLINED→ACCEPTED re-accept, or a fresh apply+accept on the still-live
+      // membership). That community's membership was never locked, so the accept
+      // proceeded; the deleteMany then removed the membership WITHOUT declining the
+      // now-ACCEPTED app → a stale ACCEPTED row with no live member → #3
+      // over-subscription on rejoin. FIX (lock-all-first): resolve the FULL set of
+      // departing community memberships — the same set the deleteMany removes,
+      // intersected with COMMUNITY orgs — and lock EVERY ONE of them FOR UPDATE
+      // (community FOR SHARE → membership FOR UPDATE) in canonical sorted order
+      // BEFORE scanning any application. Once every departing membership is locked,
+      // a concurrent accept on ANY of them serializes BEHIND this reassign, so no
+      // app can transition to ACCEPTED after the scan. THEN scan + force-decline
+      // each locked community. The decline set now provably equals the (community)
+      // delete set — no window. The whole tx is withOpportunityTxRetry-wrapped
+      // (like remove-creator.ts) so the extra locks' transient 40001/40P01 vs a
+      // concurrent accept RETRY instead of 500.
+      const departingCommunities = await tx.brandMembership.findMany({
         where: {
-          applicantId: creatorId,
-          status: { in: ["PENDING", "ACCEPTED"] },
+          creatorId,
+          ...(brandId ? { brandId: { not: brandId } } : {}),
+          // Only COMMUNITY orgs own opportunities/applications; a plain BRAND
+          // membership (e.g. the old brand) has no apps to decline. Matches the
+          // canonical community discriminator (lib/community/auth.ts: role=BRAND +
+          // orgType=COMMUNITY).
+          brand: { role: "BRAND", orgType: COMMUNITY_ORG_TYPE },
         },
-        select: { communityId: true },
-        distinct: ["communityId"],
+        select: { brandId: true },
       });
       const affectedCommunityIds = Array.from(
-        new Set(openApps.map((a) => a.communityId)),
+        new Set(departingCommunities.map((m) => m.brandId)),
       ).sort();
+
+      // PHASE 1 (J6) — lock EVERY departing community membership FOR UPDATE up
+      // front, in canonical sorted order, BEFORE any application scan. This is the
+      // serialization point that closes the race: a concurrent accept on any of
+      // these communities blocks on the membership FOR UPDATE until this reassign
+      // commits, then finds the membership gone → 409 applicant_not_member.
       for (const communityId of affectedCommunityIds) {
         await lockCommunityRow(tx, communityId);
         await lockMembershipRow(tx, communityId, creatorId);
+      }
+
+      // PHASE 2 (J6) — NOW scan + force-decline each locked community's open apps
+      // via the SHARED helper (opportunity FOR UPDATE → re-read → decline). Because
+      // every departing membership is already locked, no app can flip to ACCEPTED
+      // between here and the deleteMany — the decline set equals the delete set.
+      for (const communityId of affectedCommunityIds) {
         const declines = await forceDeclineMemberApplications(tx, {
           communityId,
           applicantId: creatorId,
@@ -185,6 +224,7 @@ export async function PATCH(
 
     return batches;
     },
+    ),
   );
 
   // (J5-1) Post-commit: tell the reassigned creator — who SURVIVES, unlike the

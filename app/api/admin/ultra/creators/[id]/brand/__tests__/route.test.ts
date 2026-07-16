@@ -19,7 +19,9 @@ const userFindUniqueMock = vi.hoisted(() => vi.fn());
 const userFindFirstMock = vi.hoisted(() => vi.fn());
 const txMock = vi.hoisted(() => ({
   user: { update: vi.fn() },
-  brandMembership: { upsert: vi.fn(), deleteMany: vi.fn() },
+  // (J6) `findMany` resolves the FULL set of departing COMMUNITY memberships the
+  // reassign must lock+decline (the delete set), replacing J5-1's app-scoped scan.
+  brandMembership: { upsert: vi.fn(), deleteMany: vi.fn(), findMany: vi.fn() },
   vaAssignment: { deleteMany: vi.fn() },
   editorAssignment: { deleteMany: vi.fn() },
   // (S1 a/b/c + A3) org-move pool + campaign + warmup teardown surfaces.
@@ -75,6 +77,9 @@ beforeEach(() => {
   txMock.vaWarmupTask.updateMany.mockResolvedValue({ count: 0 });
   txMock.vaWarmupTask.deleteMany.mockResolvedValue({ count: 0 });
   txMock.warmupTask.deleteMany.mockResolvedValue({ count: 0 });
+  // (J6) Default: the creator has NO departing COMMUNITY memberships, so the
+  // lock+decline loops are a no-op and every EXISTING teardown test is unchanged.
+  txMock.brandMembership.findMany.mockResolvedValue([]);
   // (J5-1) Default: the creator holds NO open community applications, so the
   // forced-decline loop is a no-op and every EXISTING teardown test is unchanged.
   txMock.communityOpportunityApplication.findMany.mockResolvedValue([]);
@@ -263,16 +268,14 @@ describe("PATCH /api/admin/ultra/creators/[id]/brand", () => {
     const title = opts?.title ?? "Launch UGC";
     const status = opts?.status ?? "ACCEPTED";
     const decisionVersion = opts?.decisionVersion ?? 3;
-    // The route's openApps scan is `distinct` on communityId; the SHARED helper's
-    // affected-apps read selects id/opportunityId/opportunity.title.
-    txMock.communityOpportunityApplication.findMany.mockImplementation(
-      (args: { distinct?: unknown }) =>
-        args?.distinct
-          ? Promise.resolve([{ communityId: "comm-1" }])
-          : Promise.resolve([
-              { id: "app-M", opportunityId: "opp-1", opportunity: { title } },
-            ]),
-    );
+    // (J6) The route resolves the departing COMMUNITY memberships via
+    // brandMembership.findMany — comm-1 is the creator's one departing community.
+    txMock.brandMembership.findMany.mockResolvedValue([{ brandId: "comm-1" }]);
+    // The SHARED helper's affected-apps read selects id/opportunityId/
+    // opportunity.title for the (now membership-scoped) community.
+    txMock.communityOpportunityApplication.findMany.mockResolvedValue([
+      { id: "app-M", opportunityId: "opp-1", opportunity: { title } },
+    ]);
     // Re-read under the opportunity lock: still open → the helper declines it.
     txMock.communityOpportunityApplication.findUnique.mockResolvedValue({ status });
     txMock.communityOpportunityApplication.update.mockResolvedValue({ decisionVersion });
@@ -396,8 +399,192 @@ describe("PATCH /api/admin/ultra/creators/[id]/brand", () => {
     expect(res.status).toBe(200);
     // The forced-decline lives inside the orgChanged branch — a same-org save
     // must not touch the roster or decline anything.
+    expect(txMock.brandMembership.findMany).not.toHaveBeenCalled();
     expect(txMock.communityOpportunityApplication.findMany).not.toHaveBeenCalled();
     expect(txMock.communityOpportunityApplication.update).not.toHaveBeenCalled();
     expect(notifyDecisionMock).not.toHaveBeenCalled();
+  });
+
+  // ── J6 [codex re-gate]: close the J5-1 scan→delete TOCTOU race. The J5-1 scan
+  //    was scoped to communities with a scan-time-OPEN app, but the deleteMany
+  //    removes EVERY community membership; a concurrent accept could flip an app
+  //    to ACCEPTED in an UNSCANNED community within the window → stale ACCEPTED
+  //    after the membership delete → #3 over-subscription on rejoin. The fix
+  //    locks EVERY departing community membership FOR UPDATE up front (the delete
+  //    set), then scans+declines under those locks, so decline set == delete set
+  //    and a concurrent accept serializes behind the reassign. ──
+
+  // Capture every raw lock SELECT as [table, mode, firstBoundParam]. The lock
+  // helpers bind the row key first: lockCommunityRow → communityId (User),
+  // lockMembershipRow → communityId (BrandMembership), lockOpportunityRow →
+  // opportunityId (CommunityOpportunity).
+  function captureLocks(): Array<[string, string, string]> {
+    const locks: Array<[string, string, string]> = [];
+    txMock.$queryRaw.mockImplementation(
+      (strings: TemplateStringsArray, ...vals: unknown[]) => {
+        const sql = strings.join(" ");
+        const table = sql.includes('"BrandMembership"')
+          ? "BrandMembership"
+          : sql.includes('"CommunityOpportunity"')
+            ? "CommunityOpportunity"
+            : sql.includes('"User"')
+              ? "User"
+              : "other";
+        const mode = sql.includes("FOR SHARE")
+          ? "FOR SHARE"
+          : sql.includes("FOR UPDATE")
+            ? "FOR UPDATE"
+            : "none";
+        locks.push([table, mode, String(vals[0] ?? "")]);
+        return Promise.resolve([]);
+      },
+    );
+    return locks;
+  }
+
+  // Drive the SHARED helper's affected-apps read per-community: `withApps`
+  // communities return one open ACCEPTED app, the rest return none.
+  function seedPerCommunityApps(withApps: Set<string>) {
+    txMock.communityOpportunityApplication.findMany.mockImplementation(
+      (args: { where?: { communityId?: string } }) => {
+        const c = args?.where?.communityId ?? "";
+        return withApps.has(c)
+          ? Promise.resolve([
+              { id: `app-${c}`, opportunityId: `opp-${c}`, opportunity: { title: c } },
+            ])
+          : Promise.resolve([]);
+      },
+    );
+    txMock.communityOpportunityApplication.findUnique.mockResolvedValue({ status: "ACCEPTED" });
+    txMock.communityOpportunityApplication.update.mockResolvedValue({ decisionVersion: 7 });
+  }
+
+  it("J6: locks EVERY departing community membership — the DELETE set — even one with NO scan-time-open app (no scope asymmetry; FAILS on the J5-1 app-scoped scan)", async () => {
+    // comm-open has an open ACCEPTED app; comm-stale has NONE (its app was
+    // DECLINED at scan time). BOTH memberships are removed by the deleteMany, so
+    // BOTH must be LOCKED FOR UPDATE — closing the window where a concurrent
+    // accept flips comm-stale's app back to ACCEPTED. The J5-1 app-scoped scan
+    // locked ONLY comm-open (comm-stale had no open app) → this assertion fails
+    // on pre-fix code.
+    txMock.brandMembership.findMany.mockResolvedValue([
+      { brandId: "comm-open" },
+      { brandId: "comm-stale" },
+    ]);
+    seedPerCommunityApps(new Set(["comm-open"]));
+    const locks = captureLocks();
+
+    const res = await PATCH(makeReq({ brandId: "brand-1" }), ctx);
+    expect(res.status).toBe(200);
+
+    // Both departing communities are locked (community FOR SHARE + membership FOR
+    // UPDATE), in canonical sorted order — the LOCK set.
+    const membershipLocks = locks
+      .filter(([t, m]) => t === "BrandMembership" && m === "FOR UPDATE")
+      .map(([, , id]) => id);
+    expect(membershipLocks).toEqual(["comm-open", "comm-stale"]);
+
+    // Both are SCANNED under their lock (the SHARED helper's affected-apps read
+    // ran for each) — the DECLINE-scan set equals the LOCK set.
+    const scanned = txMock.communityOpportunityApplication.findMany.mock.calls
+      .map(
+        (c: unknown[]) =>
+          (c[0] as { where?: { communityId?: string } } | undefined)?.where
+            ?.communityId,
+      )
+      .sort();
+    expect(scanned).toEqual(["comm-open", "comm-stale"]);
+
+    // Only comm-open actually had an open app to decline; comm-stale's scan found
+    // none (no redundant update).
+    expect(txMock.communityOpportunityApplication.update).toHaveBeenCalledTimes(1);
+    expect(txMock.communityOpportunityApplication.update).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { id: "app-comm-open" } }),
+    );
+
+    // The delete set: EVERY non-new membership (the same set we locked+scanned).
+    expect(txMock.brandMembership.deleteMany).toHaveBeenCalledWith({
+      where: { creatorId: "creator-1", brandId: { not: "brand-1" } },
+    });
+  });
+
+  it("J6: the departing-membership scan is filtered to the DELETE set — creatorId + brandId≠new + COMMUNITY org", async () => {
+    txMock.brandMembership.findMany.mockResolvedValue([{ brandId: "comm-1" }]);
+    seedPerCommunityApps(new Set());
+    const res = await PATCH(makeReq({ brandId: "brand-1" }), ctx);
+    expect(res.status).toBe(200);
+    expect(txMock.brandMembership.findMany).toHaveBeenCalledWith({
+      where: {
+        creatorId: "creator-1",
+        brandId: { not: "brand-1" },
+        brand: { role: "BRAND", orgType: "COMMUNITY" },
+      },
+      select: { brandId: true },
+    });
+    // DETACH (brandId=null) drops the brandId filter — every community departs.
+    txMock.brandMembership.findMany.mockClear();
+    txMock.brandMembership.findMany.mockResolvedValue([{ brandId: "comm-1" }]);
+    const res2 = await PATCH(makeReq({ brandId: null }), ctx);
+    expect(res2.status).toBe(200);
+    expect(txMock.brandMembership.findMany).toHaveBeenCalledWith({
+      where: {
+        creatorId: "creator-1",
+        brand: { role: "BRAND", orgType: "COMMUNITY" },
+      },
+      select: { brandId: true },
+    });
+  });
+
+  it("J6: multi-community reassign locks ALL departing memberships (community FOR SHARE → membership FOR UPDATE) BEFORE any opportunity lock, in sorted order (no membership↔opportunity inversion / deadlock)", async () => {
+    // Deliberately UNSORTED input so the sort is exercised.
+    txMock.brandMembership.findMany.mockResolvedValue([
+      { brandId: "comm-b" },
+      { brandId: "comm-a" },
+    ]);
+    seedPerCommunityApps(new Set(["comm-a", "comm-b"]));
+    const locks = captureLocks();
+
+    const res = await PATCH(makeReq({ brandId: "brand-1" }), ctx);
+    expect(res.status).toBe(200);
+
+    // Phase 1: EVERY community's (User FOR SHARE → BrandMembership FOR UPDATE) in
+    // sorted id order, entirely BEFORE Phase 2's opportunity FOR UPDATE locks —
+    // exactly THE ONE LOCK ORDER, generalized to the whole departing set. A
+    // single-community interleave (lock+decline comm-a, THEN lock comm-b) or a
+    // membership-after-opportunity inversion would reorder these.
+    expect(locks).toEqual([
+      ["User", "FOR SHARE", "comm-a"],
+      ["BrandMembership", "FOR UPDATE", "comm-a"],
+      ["User", "FOR SHARE", "comm-b"],
+      ["BrandMembership", "FOR UPDATE", "comm-b"],
+      ["CommunityOpportunity", "FOR UPDATE", "opp-comm-a"],
+      ["CommunityOpportunity", "FOR UPDATE", "opp-comm-b"],
+    ]);
+  });
+
+  it("J6: a transient write-conflict inside the tx is RETRIED (withOpportunityTxRetry wrap), not surfaced as a 500", async () => {
+    seedOpenApp();
+    let attempts = 0;
+    transactionMock.mockImplementation(async (fn: (tx: typeof txMock) => Promise<void>) => {
+      attempts += 1;
+      if (attempts === 1) {
+        // Postgres serialization failure — the class the extra J6 locks can raise
+        // against a concurrent accept. isRetryableTxConflict must classify it and
+        // withOpportunityTxRetry must re-run the tx.
+        throw { code: "P2034" };
+      }
+      return fn(txMock);
+    });
+    const res = await PATCH(makeReq({ brandId: "brand-1" }), ctx);
+    expect(res.status).toBe(200);
+    expect(attempts).toBe(2);
+    // The committed (2nd) attempt still force-declines the open app.
+    expect(txMock.communityOpportunityApplication.update).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { id: "app-M" } }),
+    );
+    // Restore the default pass-through (vi.clearAllMocks does NOT reset
+    // implementations, so this override would otherwise leak to later tests).
+    transactionMock.mockImplementation(
+      async (fn: (tx: typeof txMock) => Promise<void>) => fn(txMock),
+    );
   });
 });

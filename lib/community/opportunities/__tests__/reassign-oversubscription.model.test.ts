@@ -109,3 +109,79 @@ describe("J5-1 over-subscription — reassign → replacement accept → rejoin 
     expect(countAcceptedApplications(apps, memberships, OPP)).toBe(0);
   });
 });
+
+/**
+ * J6 [codex re-gate] — the RESIDUAL over-subscription the J5-1 forced-decline
+ * still left: its app scan was scoped to communities with a PENDING/ACCEPTED app
+ * AT SCAN TIME, but the reassign's deleteMany removes EVERY community membership.
+ * In the scan→delete window a concurrent leader accept can flip an app to
+ * ACCEPTED in a community that was NOT in the scan-time-open set (a
+ * DECLINED→ACCEPTED re-accept, or a fresh apply+accept on the still-live
+ * membership). That app is never declined → stale ACCEPTED survives the
+ * membership delete → resurrects on rejoin.
+ *
+ * The J6 fix locks EVERY departing community membership FOR UPDATE up front (the
+ * whole delete set, not just the scan-time-open subset) BEFORE scanning, so the
+ * concurrent accept serializes behind the reassign and every departing
+ * community's app is scanned + declined under the lock. Modeled here at the same
+ * semantic level as the J5-1 cases above (the LOCKING that serializes the accept
+ * is pinned separately by the route's lock-order tests; this proves the END-STATE
+ * invariant the locks protect).
+ */
+describe("J6 residual — concurrent accept in a scan-time-CLOSED community (slots=1)", () => {
+  it("PRE-FIX (app-scoped scan): app DECLINED at scan → concurrent accept flips it ACCEPTED before the membership delete → the reassign never declines it → stale ACCEPTED resurrects on rejoin → over-subscribes to 2", () => {
+    // At the reassign's scan, M's app in COMM is DECLINED — so an APP-scoped scan
+    // ("communities where the creator has a PENDING/ACCEPTED app") does NOT
+    // include COMM, and COMM's membership is left UNLOCKED.
+    const apps: App[] = [
+      { opportunityId: OPP, communityId: COMM, applicantId: M, status: "DECLINED" },
+    ];
+    let memberships: Membership[] = [{ brandId: COMM, creatorId: M }];
+
+    // A concurrent leader RE-ACCEPTS M (DECLINED→ACCEPTED) — allowed while the
+    // membership is still live and unlocked by the app-scoped reassign.
+    apps[0].status = "ACCEPTED";
+
+    // The reassign proceeds to delete EVERY membership but, having skipped COMM
+    // in its app-scoped scan, never declines M's now-ACCEPTED app.
+    memberships = memberships.filter((m) => m.creatorId !== M);
+    expect(countAcceptedApplications(apps, memberships, OPP)).toBe(0); // slot looks free; stale ACCEPTED lingers
+
+    // Replacement N is accepted into the apparently-free slot.
+    apps.push({ opportunityId: OPP, communityId: COMM, applicantId: N, status: "ACCEPTED" });
+    memberships.push({ brandId: COMM, creatorId: N });
+    expect(countAcceptedApplications(apps, memberships, OPP)).toBe(1);
+
+    // M rejoins (join-campaign re-creates the BrandMembership). M's stale ACCEPTED
+    // row re-satisfies the live-membership JOIN → 2 for slots=1 (the J5-1 residual
+    // BUG this round closes).
+    memberships.push({ brandId: COMM, creatorId: M });
+    expect(countAcceptedApplications(apps, memberships, OPP)).toBe(2); // OVER-SUBSCRIBED
+  });
+
+  it("POST-FIX (lock-all-first, membership-scoped scan): COMM's departing membership is LOCKED regardless of the app's scan-time status → the accept serializes, the reassign scans+declines COMM → M's app DECLINED → no resurrection, count stays 1", () => {
+    // The fix locks COMM's membership because it is a DEPARTING membership (in the
+    // delete set), NOT because it had an open app. The concurrent accept therefore
+    // serializes behind the reassign; whether it committed just before (app
+    // ACCEPTED) or is blocked, the reassign's scan runs under the lock and
+    // force-declines COMM's app.
+    const apps: App[] = [
+      { opportunityId: OPP, communityId: COMM, applicantId: M, status: "ACCEPTED" },
+    ];
+    let memberships: Membership[] = [{ brandId: COMM, creatorId: M }];
+
+    // Forced-decline under the lock (membership-scoped, covers COMM).
+    apps[0].status = "DECLINED";
+    memberships = memberships.filter((m) => m.creatorId !== M);
+    expect(countAcceptedApplications(apps, memberships, OPP)).toBe(0);
+
+    apps.push({ opportunityId: OPP, communityId: COMM, applicantId: N, status: "ACCEPTED" });
+    memberships.push({ brandId: COMM, creatorId: N });
+    expect(countAcceptedApplications(apps, memberships, OPP)).toBe(1);
+
+    // M rejoins — but M's row is DECLINED, so the ACCEPTED filter excludes it
+    // forever. No resurrection; slots=1 holds.
+    memberships.push({ brandId: COMM, creatorId: M });
+    expect(countAcceptedApplications(apps, memberships, OPP)).toBe(1); // safe
+  });
+});
