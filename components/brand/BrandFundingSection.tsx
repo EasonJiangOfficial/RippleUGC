@@ -1,19 +1,20 @@
 "use client";
 
 /**
- * BrandFundingSection — chooses the brand's payments-page funding card based on
- * the STRIPE_CONNECT_ENABLED flag, which is server-only and surfaced to the
- * client purely through the funding-source endpoint's 404.
+ * BrandFundingSection — chooses the brand's payments-page funding card. It respects
+ * the brand's CHOSEN payout rail first, then the STRIPE_CONNECT_ENABLED flag (which
+ * is server-only and surfaced to the client purely through the funding-source
+ * endpoint's 404):
  *
- *   - flag OFF (GET /api/stripe/connect/funding-source → 404): render the
- *     existing greyed-out Wise/PayPal PaymentIntegrationsCard exactly as before
- *     (zero visible change).
- *   - flag ON (200): render the real Stripe Connect ConnectBankCard (ACH bank
- *     connect + mandate), and DON'T show the greyed card.
+ *   - chosen method WISE: always render the Wise/PayPal PaymentIntegrationsCard so
+ *     the brand can connect/manage the Wise integration their payouts run on —
+ *     regardless of the Connect flag (Wise is an independent rail).
+ *   - chosen method STRIPE_CONNECT (or unset): keep the original probe behaviour —
+ *     flag ON (200) → the real Stripe ConnectBankCard (ACH bank connect + mandate);
+ *     flag OFF (404) / error → the greyed-out legacy PaymentIntegrationsCard.
  *
- * The decision is made by probing the same endpoint ConnectBankCard uses, so
- * the two can never disagree. While probing we render the greyed card (the
- * safe default) to avoid a flash of the new surface before we know.
+ * While probing we render the greyed card (the safe default) to avoid a flash of the
+ * new surface before we know.
  */
 
 import { useEffect, useState } from "react";
@@ -28,15 +29,25 @@ interface BrandFundingSectionProps {
    * new funding status through from ConnectBankCard.
    */
   onFundingChanged?: (status: string) => void;
+  /**
+   * The brand's chosen payout rail. When WISE, the Wise integrations card is shown
+   * regardless of the Connect probe (Wise is an independent rail). Defaults to
+   * STRIPE_CONNECT so the pre-existing probe behaviour is unchanged when unset.
+   */
+  payoutMethod?: "STRIPE_CONNECT" | "WISE";
 }
 
 export function BrandFundingSection({
   onFundingChanged,
+  payoutMethod = "STRIPE_CONNECT",
 }: BrandFundingSectionProps = {}) {
   // null = probing; true = Connect live; false = flag off (legacy card).
   const [connectEnabled, setConnectEnabled] = useState<boolean | null>(null);
 
   useEffect(() => {
+    // A WISE-routed brand never needs the Connect probe — it always shows the Wise
+    // integration card. Skip the fetch entirely.
+    if (payoutMethod === "WISE") return;
     let cancelled = false;
     (async () => {
       try {
@@ -54,7 +65,10 @@ export function BrandFundingSection({
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [payoutMethod]);
+
+  // WISE brands manage their rail through the Wise/PayPal integrations card.
+  if (payoutMethod === "WISE") return <PaymentIntegrationsCard />;
 
   if (connectEnabled === true)
     return <ConnectBankCard onFundingChanged={onFundingChanged} />;

@@ -21,11 +21,40 @@ import { z } from "zod";
 import { requireBrandSession } from "@/lib/brand-auth";
 import { guardAdminImpersonation } from "@/lib/admin/impersonation";
 import { blockIfCommunityOrg } from "@/lib/community";
+import { brandHasUsableConnectFundingSource } from "@/lib/stripe/connect-funding";
 import { prisma } from "@/lib/prisma";
 
 const bodySchema = z.object({
   method: z.enum(["STRIPE_CONNECT", "WISE"]),
 });
+
+/**
+ * GET — the brand's current payout rail + the prerequisite flags the payments-page
+ * "Payout method" card uses to grey each option (WISE needs a CONNECTED Wise
+ * integration; STRIPE_CONNECT needs a usable ACTIVE funding source).
+ */
+export async function GET(): Promise<NextResponse> {
+  const { brandId, error } = await requireBrandSession();
+  if (error) return error;
+
+  const [brand, wiseIntegration, hasActiveConnectFunding] = await Promise.all([
+    prisma.user.findUnique({
+      where: { id: brandId! },
+      select: { brandPayoutMethod: true },
+    }),
+    prisma.paymentIntegration.findFirst({
+      where: { brandId: brandId!, provider: "WISE", status: "CONNECTED" },
+      select: { id: true },
+    }),
+    brandHasUsableConnectFundingSource(brandId!),
+  ]);
+
+  return NextResponse.json({
+    method: brand?.brandPayoutMethod ?? "STRIPE_CONNECT",
+    hasConnectedWise: wiseIntegration !== null,
+    hasActiveConnectFunding,
+  });
+}
 
 export async function PATCH(req: NextRequest): Promise<NextResponse> {
   const { brandId, error } = await requireBrandSession();

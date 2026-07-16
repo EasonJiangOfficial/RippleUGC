@@ -406,6 +406,71 @@ export default function BrandCreatorPaymentsPage() {
     void refreshConnectAutoPay();
   }, [refreshConnectAutoPay]);
 
+  // Brand's chosen payout rail (STRIPE_CONNECT | WISE) + the prerequisite flags used
+  // to grey each option. Loaded from GET /api/brand/payout-method; the close-confirm
+  // modal branches on it (WISE brands see the Wise copy, not a Stripe fee breakdown).
+  const [payoutMethod, setPayoutMethod] = useState<"STRIPE_CONNECT" | "WISE">(
+    "STRIPE_CONNECT",
+  );
+  const [hasConnectedWise, setHasConnectedWise] = useState(false);
+  const [hasActiveConnectFunding, setHasActiveConnectFunding] = useState(false);
+  const [savingPayoutMethod, setSavingPayoutMethod] = useState(false);
+  const [payoutMethodError, setPayoutMethodError] = useState("");
+  const refreshPayoutMethod = useCallback(async () => {
+    try {
+      const res = await fetch("/api/brand/payout-method");
+      if (!res.ok) return;
+      const body = (await res.json().catch(() => null)) as {
+        method?: "STRIPE_CONNECT" | "WISE";
+        hasConnectedWise?: boolean;
+        hasActiveConnectFunding?: boolean;
+      } | null;
+      if (!body) return;
+      if (body.method === "STRIPE_CONNECT" || body.method === "WISE") {
+        setPayoutMethod(body.method);
+      }
+      setHasConnectedWise(Boolean(body.hasConnectedWise));
+      setHasActiveConnectFunding(Boolean(body.hasActiveConnectFunding));
+    } catch {
+      /* leave defaults — the card just shows STRIPE_CONNECT selected */
+    }
+  }, []);
+  useEffect(() => {
+    void refreshPayoutMethod();
+  }, [refreshPayoutMethod]);
+
+  const savePayoutMethod = useCallback(
+    async (method: "STRIPE_CONNECT" | "WISE") => {
+      if (method === payoutMethod) return;
+      setSavingPayoutMethod(true);
+      setPayoutMethodError("");
+      const previous = payoutMethod;
+      setPayoutMethod(method); // optimistic
+      try {
+        const res = await fetch("/api/brand/payout-method", {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ method }),
+        });
+        if (!res.ok) {
+          const body = (await res.json().catch(() => null)) as {
+            error?: string;
+          } | null;
+          setPayoutMethod(previous); // revert on rejection
+          setPayoutMethodError(
+            body?.error ?? "Couldn't save your payout method. Try again.",
+          );
+        }
+      } catch {
+        setPayoutMethod(previous);
+        setPayoutMethodError("Couldn't save your payout method. Try again.");
+      } finally {
+        setSavingPayoutMethod(false);
+      }
+    },
+    [payoutMethod],
+  );
+
   // Payments state
   const [payments, setPayments] = useState<PaymentRecord[]>([]);
   const [summary, setSummary] = useState<PaymentSummary>({
@@ -1148,9 +1213,78 @@ export default function BrandCreatorPaymentsPage() {
         </div>
       </div>
 
-      {/* Funding source — Stripe Connect ACH bank-connect when the flag is on,
-          otherwise the greyed-out Wise/PayPal integrations card. */}
-      <BrandFundingSection onFundingChanged={refreshConnectAutoPay} />
+      {/* Funding source — respects the brand's chosen rail: WISE brands see the
+          Wise/PayPal integrations card; STRIPE_CONNECT brands see the ACH bank card
+          (or the legacy card when the Connect flag is off). */}
+      <BrandFundingSection
+        onFundingChanged={refreshConnectAutoPay}
+        payoutMethod={payoutMethod}
+      />
+
+      {/* Payout method — how this brand's pay cycles pay creators at close. */}
+      <GlassCard>
+        <div className="flex items-center gap-3 mb-4 pb-4 border-b border-themed">
+          <DollarSign className="h-5 w-5 text-emerald-500 dark:text-emerald-400" />
+          <h2 className="text-base font-semibold text-themed">Payout method</h2>
+        </div>
+        <p className="text-xs text-themed-dim mb-3">
+          How your pay cycles pay creators when you close them. Stripe auto-debits
+          your connected bank and covers the payout fees; Wise pays creators from
+          your own Wise balance (Wise&apos;s own fees apply).
+        </p>
+        {payoutMethodError && (
+          <div className="mb-3 rounded-xl border border-red-500/30 bg-red-500/10 px-3 py-2 text-xs text-red-600 dark:text-red-300">
+            {payoutMethodError}
+          </div>
+        )}
+        <div
+          className="flex flex-wrap gap-2"
+          role="group"
+          aria-label="Payout method"
+        >
+          {(
+            [
+              ["STRIPE_CONNECT", "Stripe (bank auto-debit)", hasActiveConnectFunding],
+              ["WISE", "Wise (batch payout)", hasConnectedWise],
+            ] as const
+          ).map(([value, label, ready]) => {
+            const selected = payoutMethod === value;
+            // Greyed unless its prerequisite is met — UNLESS it's already the saved
+            // method (never lock a brand out of the rail they're currently on).
+            const disabled =
+              savingPayoutMethod || (!ready && !selected);
+            return (
+              <button
+                key={value}
+                type="button"
+                disabled={disabled}
+                onClick={() => void savePayoutMethod(value)}
+                aria-pressed={selected}
+                className={`text-xs px-3 py-1.5 rounded-lg border transition-colors ${
+                  selected
+                    ? "border-emerald-500/60 bg-emerald-500/15 text-emerald-600 dark:text-emerald-300 font-medium"
+                    : disabled
+                      ? "border-themed text-themed-dim opacity-50 cursor-not-allowed"
+                      : "border-themed text-themed-muted hover:text-themed"
+                }`}
+              >
+                {label}
+              </button>
+            );
+          })}
+        </div>
+        {/* Prerequisite CTAs — deep-link to the setup flows above (the funding card). */}
+        {!hasConnectedWise && payoutMethod !== "WISE" && (
+          <p className="mt-2 text-xs text-themed-dim">
+            Connect Wise in the card above to pay creators from your Wise balance.
+          </p>
+        )}
+        {!hasActiveConnectFunding && payoutMethod !== "STRIPE_CONNECT" && (
+          <p className="mt-2 text-xs text-themed-dim">
+            Connect a bank in the card above to auto-debit via Stripe.
+          </p>
+        )}
+      </GlassCard>
 
       {/* Inline payment error banner */}
       {paymentsError && payments.length > 0 && (
@@ -2351,10 +2485,25 @@ export default function BrandCreatorPaymentsPage() {
               <span className="font-semibold text-themed">
                 pays {formatCurrency(confirmCloseCycle?.totalOwed ?? 0)}
               </span>{" "}
-              to its creators. Creators on Stripe Connect are debited from your
-              bank via ACH and paid automatically — this can&apos;t be undone.
+              to its creators.{" "}
+              {payoutMethod === "WISE"
+                ? "Eligible creators are paid automatically from your Wise balance — this can't be undone."
+                : "Creators on Stripe Connect are debited from your bank via ACH and paid automatically — this can't be undone."}
             </p>
           </div>
+          {/* WISE-routed brands: no Stripe fee breakdown — paid from the Wise
+              balance, Wise's own fees apply. */}
+          {payoutMethod === "WISE" && (
+            <div className="rounded-xl border border-themed px-4 py-3 text-sm">
+              <p className="text-themed-muted">
+                Eligible creators are paid from your{" "}
+                <span className="font-semibold text-themed">Wise balance</span>{" "}
+                when this cycle closes. Wise&apos;s own fees apply and there are no
+                Stripe fees on this cycle — make sure your Wise balance covers{" "}
+                {formatCurrency(confirmCloseCycle?.totalOwed ?? 0)}.
+              </p>
+            </div>
+          )}
           {connectAutoPay &&
             (fundingPreviewLoading || fundingPreview !== null) && (
               <div className="rounded-xl border border-themed px-4 py-3 text-sm">
