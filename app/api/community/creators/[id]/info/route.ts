@@ -15,6 +15,7 @@ import { requireCommunityLeader } from "@/lib/community/auth";
 import { resolveMemberPortfolioUrl } from "@/lib/community/creator-info";
 import { resolveDigestDiscordStatus } from "@/lib/community/discord-digest";
 import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
+import { httpUrlSchema } from "@/lib/portfolio/schema";
 
 async function isMember(brandId: string, creatorId: string): Promise<boolean> {
   const m = await prisma.brandMembership.findUnique({
@@ -90,9 +91,13 @@ const patchSchema = z.object({
     blankToNull,
     z.string().regex(HHMM, "Meeting time must be HH:MM (24-hour)").nullable().optional(),
   ),
+  // Hardened http(s)-only schema (same one the roadmap-fields URL type and
+  // the portfolio-maker form use) — a bare z.string().url() accepts
+  // `javascript:`/`data:`/`file:` schemes into this SAME BrandMembership
+  // column, which read surfaces could later render as a plain href.
   portfolioUrl: z.preprocess(
     blankToNull,
-    z.string().trim().url("Enter a valid URL").nullable().optional(),
+    httpUrlSchema().nullable().optional(),
   ),
   discordDigestEnabled: z.boolean().optional(),
 });
