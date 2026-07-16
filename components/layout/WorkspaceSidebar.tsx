@@ -288,31 +288,34 @@ export const WorkspaceSidebarContent = ({
                     ? "justify-center px-2 py-2"
                     : "gap-x-2.5 px-2.5 py-1.5",
                   isActive
-                    ? "text-themed"
+                    ? "text-blue-700 dark:text-blue-300"
                     : "text-themed-muted hover:bg-[var(--surface-hover)] hover:text-themed",
                 )}
               >
                 {isActive && (
                   <>
+                    {/* Soft blue-tinted pill — mirrors Sidebar.tsx's redesigned
+                        active-item treatment (blue scale, item 3/4). */}
                     <motion.div
                       layoutId="workspace-active"
-                      className="absolute inset-0 rounded-lg bg-[var(--surface-secondary)]"
+                      className="absolute inset-0 rounded-lg bg-blue-500/10"
                       transition={{ type: "spring", stiffness: 350, damping: 30 }}
                     />
                     {!collapsed && (
                       <motion.div
                         layoutId="workspace-active-bar"
-                        className="absolute -left-4 inset-y-1.5 w-[3px] rounded-r-full bg-blue-600"
+                        className="absolute -left-4 inset-y-1.5 w-[3px] rounded-r-full bg-blue-600 dark:bg-blue-400"
                         transition={{ type: "spring", stiffness: 350, damping: 30 }}
                       />
                     )}
                   </>
                 )}
                 <item.icon
+                  strokeWidth={1.75}
                   className={cn(
                     "relative z-10 h-[18px] w-[18px] shrink-0 transition-colors",
                     isActive
-                      ? "text-themed"
+                      ? "text-blue-600 dark:text-blue-400"
                       : "text-themed-dim group-hover:text-themed-muted",
                   )}
                   aria-hidden="true"

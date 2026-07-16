@@ -757,7 +757,7 @@ export const SidebarContent = ({ onNavigate, onToggleCollapse, collapsed = false
               {section.label && !collapsed && (
                 <p
                   className={cn(
-                    "px-2.5 text-[10px] font-semibold uppercase tracking-[0.14em] text-themed-dim",
+                    "px-2.5 text-[11px] font-semibold uppercase tracking-[0.14em] text-themed-dim",
                     sIdx > 0 && "mt-4 border-t border-themed pt-4",
                   )}
                 >
@@ -802,21 +802,24 @@ export const SidebarContent = ({ onNavigate, onToggleCollapse, collapsed = false
                           : undefined
                     }
                     className={cn(
-                      "group relative flex items-center rounded-lg text-sm font-medium transition-colors duration-150",
+                      "group relative flex items-center rounded-lg text-sm transition-colors duration-150",
                       collapsed
                         ? "justify-center px-2 py-2"
                         : "gap-x-2.5 px-2.5 py-1.5",
                       locked && "opacity-40 cursor-not-allowed",
                       isActive
-                        ? "text-themed"
-                        : "text-themed-muted hover:bg-[var(--surface-hover)] hover:text-themed"
+                        ? "font-medium text-blue-700 dark:text-blue-300"
+                        : "font-medium text-themed-muted hover:bg-[var(--surface-hover)] hover:text-themed"
                     )}
                   >
                     {isActive && (
                       <>
+                        {/* Soft blue-tinted pill — the redesign's active-item
+                            treatment (blue scale, item 3/4), replacing the old
+                            neutral surface-secondary fill. */}
                         <motion.div
                           layoutId="sidebar-active"
-                          className="absolute inset-0 rounded-lg bg-[var(--surface-secondary)]"
+                          className="absolute inset-0 rounded-lg bg-blue-500/10"
                           transition={{ type: "spring", stiffness: 350, damping: 30 }}
                         />
                         {/* Blue left-edge indicator — slides between items on
@@ -830,16 +833,17 @@ export const SidebarContent = ({ onNavigate, onToggleCollapse, collapsed = false
                         {!collapsed && (
                           <motion.div
                             layoutId="sidebar-active-bar"
-                            className="absolute -left-4 inset-y-1.5 w-[3px] rounded-r-full bg-blue-600"
+                            className="absolute -left-4 inset-y-1.5 w-[3px] rounded-r-full bg-blue-600 dark:bg-blue-400"
                             transition={{ type: "spring", stiffness: 350, damping: 30 }}
                           />
                         )}
                       </>
                     )}
                     <item.icon
+                      strokeWidth={1.75}
                       className={cn(
                         "relative z-10 h-[18px] w-[18px] shrink-0 transition-colors",
-                        isActive ? "text-themed" : "text-themed-dim group-hover:text-themed-muted"
+                        isActive ? "text-blue-600 dark:text-blue-400" : "text-themed-dim group-hover:text-themed-muted"
                       )}
                       aria-hidden="true"
                     />
@@ -977,7 +981,7 @@ export const SidebarContent = ({ onNavigate, onToggleCollapse, collapsed = false
           <Link
             href="/dashboard/ultra"
             onClick={onNavigate}
-            className="flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-indigo-600 text-white text-xs font-medium hover:bg-indigo-500 transition-colors"
+            className="flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-blue-800 text-white text-xs font-medium hover:bg-blue-700 transition-colors"
           >
             <Sparkles className="h-3.5 w-3.5" />
             Apply for Ultra
