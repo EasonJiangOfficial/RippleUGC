@@ -65,6 +65,7 @@ import { prisma } from "@/lib/prisma";
 import type { Prisma } from "@prisma/client";
 import { cleanupCreatorPoolTasks } from "@/lib/editor/pool-org-cleanup";
 import { transferOrCancelVaWarmup } from "@/lib/va/warmup-transfer";
+import { notifyApplicationDecision } from "@/lib/community/opportunities/notifications";
 
 type Tx = Prisma.TransactionClient;
 
@@ -102,8 +103,17 @@ const EMPTY_RESULT: RemoveCreatorResult = {
 export async function removeCreatorFromOrg(
   orgId: string,
   creatorId: string,
+  removedByUserId?: string,
 ): Promise<RemoveCreatorResult> {
-  return prisma.$transaction(async (tx) => {
+  // Captured INSIDE the tx, dispatched AFTER it commits (best-effort, never
+  // rolls the removal back) — the forced-decline notifications (plan §2.5/§5).
+  const forcedDeclines: Array<{
+    appId: string;
+    opportunityTitle: string;
+    newDecisionVersion: number;
+  }> = [];
+
+  const result = await prisma.$transaction(async (tx) => {
     // Membership is the trust boundary AND the atomic claim: only a CURRENT
     // member of THIS org can be removed. `deleteMany` keyed on (orgId,
     // creatorId) is concurrency-safe — a second/concurrent remove sees
@@ -209,6 +219,48 @@ export async function removeCreatorFromOrg(
       creatorCampaignIds,
     );
 
+    // 6. Opportunities forced-decline (plan §2.5/§8). The membership row lock is
+    //    ALREADY held (the deleteMany above), so this serializes against a
+    //    concurrent member Apply/decision on the SAME lock order — no write
+    //    commits after removal linearizes. The removed creator's PENDING/ACCEPTED
+    //    applications in THIS community are force-DECLINED (decidedAt + remover +
+    //    decisionVersion++); their posted referrals remain (leader owns
+    //    moderation). Captured before the updateMany for the post-commit notify.
+    const affectedApps = await tx.communityOpportunityApplication.findMany({
+      where: {
+        communityId: orgId,
+        applicantId: creatorId,
+        status: { in: ["PENDING", "ACCEPTED"] },
+      },
+      select: {
+        id: true,
+        decisionVersion: true,
+        opportunity: { select: { title: true } },
+      },
+    });
+    if (affectedApps.length > 0) {
+      await tx.communityOpportunityApplication.updateMany({
+        where: {
+          communityId: orgId,
+          applicantId: creatorId,
+          status: { in: ["PENDING", "ACCEPTED"] },
+        },
+        data: {
+          status: "DECLINED",
+          decidedAt: new Date(),
+          decidedByUserId: removedByUserId ?? null,
+          decisionVersion: { increment: 1 },
+        },
+      });
+      for (const a of affectedApps) {
+        forcedDeclines.push({
+          appId: a.id,
+          opportunityTitle: a.opportunity?.title ?? "",
+          newDecisionVersion: a.decisionVersion + 1,
+        });
+      }
+    }
+
     return {
       removed: true,
       detachedAccounts: detach.count,
@@ -217,6 +269,21 @@ export async function removeCreatorFromOrg(
       removedInspirationSources,
     };
   });
+
+  // Post-commit: best-effort forced-decline notifications (applicant is the
+  // removed creator, always non-null; each notify catches its own errors).
+  for (const fd of forcedDeclines) {
+    await notifyApplicationDecision({
+      applicantId: creatorId,
+      communityId: orgId,
+      opportunityTitle: fd.opportunityTitle,
+      status: "DECLINED",
+      appId: fd.appId,
+      decisionVersion: fd.newDecisionVersion,
+    });
+  }
+
+  return result;
 }
 
 /**

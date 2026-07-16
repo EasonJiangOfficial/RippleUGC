@@ -359,6 +359,13 @@ const mockPrisma = vi.hoisted(() => ({
     updateMany: vi.fn(async () => ({ count: 0 })),
     deleteMany: vi.fn(async () => ({ count: 0 })),
   },
+  // Opportunities forced-decline surface — this store models no opportunity
+  // applications, so it answers "none" and the forced-decline is a no-op here
+  // (the behaviour is proven separately in the opportunities test suite).
+  communityOpportunityApplication: {
+    findMany: vi.fn(async () => []),
+    updateMany: vi.fn(async () => ({ count: 0 })),
+  },
   scheduledPost: { updateMany: vi.fn(async () => ({ count: 0 })) },
   // (G1) Warmup teardown, modelled faithfully so org scoping is provable
   // end-to-end. removeCreatorFromOrg only ever UNASSIGNS (deleteMany), never

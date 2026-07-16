@@ -396,7 +396,11 @@ async function deleteHandler(
     );
   }
 
-  const result = await removeCreatorFromOrg(brand.brandId, creatorId);
+  const result = await removeCreatorFromOrg(
+    brand.brandId,
+    creatorId,
+    brand.userId,
+  );
 
   // Not a member of THIS brand (another org's creator, or already removed) →
   // 404 without leaking whether the user exists elsewhere.

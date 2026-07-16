@@ -348,7 +348,11 @@ async function deleteHandler(
     );
   }
 
-  const result = await removeCreatorFromOrg(leader.communityId, creatorId);
+  const result = await removeCreatorFromOrg(
+    leader.communityId,
+    creatorId,
+    leader.userId,
+  );
 
   if (!result.removed) {
     return NextResponse.json(

@@ -40,6 +40,12 @@ const mockPrisma = vi.hoisted(() => {
     campaignRefreshLink: {
       deleteMany: vi.fn(),
     },
+    // Opportunities forced-decline surface (plan §2.5). Defaults to "no apps"
+    // in beforeEach so the existing removal assertions are unaffected.
+    communityOpportunityApplication: {
+      findMany: vi.fn(),
+      updateMany: vi.fn(),
+    },
     // (A2) Ultra pool + warmup teardown surfaces (side-effect cleanup — not part
     // of the reported RemoveCreatorResult counts).
     editTask: {
@@ -96,6 +102,11 @@ describe("removeCreatorFromOrg", () => {
     mockPrisma.creatorPayoutInfo.deleteMany.mockResolvedValue({ count: 1 });
     mockPrisma.publicCreator.findMany.mockResolvedValue([{ id: "pc-1" }]);
     mockPrisma.campaignRefreshLink.deleteMany.mockResolvedValue({ count: 3 });
+    // No opportunity applications by default → forced-decline is a no-op.
+    mockPrisma.communityOpportunityApplication.findMany.mockResolvedValue([]);
+    mockPrisma.communityOpportunityApplication.updateMany.mockResolvedValue({
+      count: 0,
+    });
     // A2 teardown defaults: no open pool tasks, nothing to clear.
     mockPrisma.editTask.findMany.mockResolvedValue([]);
     mockPrisma.editTask.updateMany.mockResolvedValue({ count: 0 });

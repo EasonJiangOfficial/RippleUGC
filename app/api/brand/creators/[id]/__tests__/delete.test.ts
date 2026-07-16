@@ -59,8 +59,9 @@ describe("DELETE /api/brand/creators/[id]", () => {
     const body = await res.json();
     expect(body).toEqual({ removed: true, detachedAccounts: 1 });
 
-    // Keyed on the SESSION brandId, never a request value (IDOR-safe).
-    expect(mockRemove).toHaveBeenCalledWith("brand-1", "creator-1");
+    // Keyed on the SESSION brandId + threads the remover userId (never a
+    // request value — IDOR-safe).
+    expect(mockRemove).toHaveBeenCalledWith("brand-1", "creator-1", "brand-1");
   });
 
   it("propagates the 401/403 from requireBrandSession (unauthorized)", async () => {
@@ -89,7 +90,7 @@ describe("DELETE /api/brand/creators/[id]", () => {
     const res = await DELETE(req(), params("other-orgs-creator"));
     expect(res.status).toBe(404);
     // Still scoped to the caller's own brandId — never touched another org.
-    expect(mockRemove).toHaveBeenCalledWith("brand-1", "other-orgs-creator");
+    expect(mockRemove).toHaveBeenCalledWith("brand-1", "other-orgs-creator", "brand-1");
   });
 
   it("rejects removing the brand's own org/self id with 400", async () => {
@@ -107,7 +108,7 @@ describe("DELETE /api/brand/creators/[id]", () => {
     });
     const res = await DELETE(req(), params("creator-1"));
     expect(res.status).toBe(200);
-    expect(mockRemove).toHaveBeenCalledWith("brand-1", "creator-1");
+    expect(mockRemove).toHaveBeenCalledWith("brand-1", "creator-1", "manager-1");
   });
 
   it("idempotent: a second remove of an already-removed creator → 404", async () => {

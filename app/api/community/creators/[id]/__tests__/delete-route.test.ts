@@ -56,8 +56,9 @@ describe("DELETE /api/community/creators/[id]", () => {
     const body = await res.json();
     expect(body).toEqual({ removed: true, detachedAccounts: 3 });
 
-    // Keyed on the SESSION communityId, never a request value (IDOR-safe).
-    expect(mockRemove).toHaveBeenCalledWith("community-1", "creator-1");
+    // Keyed on the SESSION communityId + threads the leader userId as the
+    // forced-decline actor (never a request value — IDOR-safe).
+    expect(mockRemove).toHaveBeenCalledWith("community-1", "creator-1", "leader-1");
   });
 
   it("propagates 403 when the caller is not a community leader", async () => {
@@ -84,6 +85,7 @@ describe("DELETE /api/community/creators/[id]", () => {
     expect(mockRemove).toHaveBeenCalledWith(
       "community-1",
       "other-communitys-member",
+      "leader-1",
     );
   });
 
@@ -101,7 +103,7 @@ describe("DELETE /api/community/creators/[id]", () => {
     });
     const res = await DELETE(req(), params("creator-1"));
     expect(res.status).toBe(200);
-    expect(mockRemove).toHaveBeenCalledWith("community-1", "creator-1");
+    expect(mockRemove).toHaveBeenCalledWith("community-1", "creator-1", "manager-1");
   });
 
   it("idempotent: a second remove of an already-removed member → 404", async () => {
