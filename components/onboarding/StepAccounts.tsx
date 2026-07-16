@@ -205,23 +205,54 @@ export function StepAccounts({ campaign, onNext, onBack }: StepAccountsProps) {
   // OAuth completion signals — same trio the accounts page listens for:
   // postMessage from the popup, the localStorage fallback, and window focus.
   useEffect(() => {
-    const onSignal = () => {
+    const onSignal = (
+      signal?: { platform?: unknown; boundElsewhere?: unknown } | null,
+    ) => {
       if (!pendingRef.current) return;
       pendingRef.current = false;
       // A real completion signal arrived — stop watching the popup so a
       // later close can't reset a flow that already finished.
       closeWatchRef.current?.();
       closeWatchRef.current = null;
+      // Seed a one-shot "couldn't attach" outcome the OAuth callback threaded
+      // onto the completion signal. slot_occupied is non-idempotent (the row
+      // is already orphaned server-side), so the poll below can't re-derive it
+      // — seed from the signal (through the trusted normalizer, never raw) and
+      // resolve the spinner without polling. The focus fallback carries no
+      // payload, so it still falls through to the reconcile poll.
+      const platform = pendingPlatformRef.current;
+      if (signal && platform) {
+        const seeded = parseBoundElsewhere(signal).find(
+          (b) => b.platform.toUpperCase() === platform.toUpperCase(),
+        );
+        if (seeded) {
+          setBoundElsewhere((prev) => ({
+            ...prev,
+            [platform]: {
+              campaignName: seeded.campaignName ?? "another campaign",
+              reason: seeded.reason ?? "bound_elsewhere",
+            },
+          }));
+          setConnecting(null);
+          return;
+        }
+      }
       void runPolling();
     };
     const messageHandler = (e: MessageEvent) => {
       if (e.origin !== window.location.origin) return;
       const t = (e.data as { type?: string })?.type;
-      if (t === "oauth_complete" || t === "oauth-success") onSignal();
+      if (t === "oauth_complete" || t === "oauth-success") onSignal(e.data);
     };
     const storageHandler = (e: StorageEvent) => {
       if (e.key !== "oauth_signal" || !e.newValue) return;
-      onSignal();
+      let parsed: { platform?: unknown; boundElsewhere?: unknown } | null = null;
+      try {
+        parsed = JSON.parse(e.newValue);
+      } catch {
+        parsed = null;
+      }
+      onSignal(parsed);
     };
     const focusHandler = () => onSignal();
     window.addEventListener("message", messageHandler);

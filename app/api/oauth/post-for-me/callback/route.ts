@@ -102,11 +102,17 @@ export async function GET(req: NextRequest) {
     const successPath = attachCampaignId
       ? `/campaigns/${attachCampaignId}?success=${platformSlug}`
       : `${returnUrlBase}?success=${platformSlug}`;
+    // Thread the authoritative server-side reconcile's "couldn't attach"
+    // outcomes to the opener. The slot_occupied case is non-idempotent (it
+    // also orphaned the row), so the client's later poll can't re-derive it —
+    // this signal is the only channel that carries it. `?? []` guards older
+    // reconcile results that predate the field.
     const res = popupCloseOrRedirect(
       req,
       `${nextAuthUrl}${successPath}`,
       platformSlug,
       true,
+      result.boundElsewhere ?? [],
     );
     res.cookies.delete("pfm_return");
     return res;

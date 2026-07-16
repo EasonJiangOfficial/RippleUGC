@@ -279,7 +279,12 @@ describe("reconcilePfmAccounts — R3: reconnect into an OCCUPIED slot", () => {
       username: "creator",
       campaignId: args.update?.campaignId ?? args.create?.campaignId ?? null,
     }));
-    mockUpdateMany.mockResolvedValue({ count: 0 });
+    // The guarded atomic claim (race fix) is the FIRST updateMany call in the
+    // R3 branch; the disconnect-healing updateMany after the loop is the
+    // second. Default to the WINNER path (claim → count 1) so the single-caller
+    // R3 assertions still see the outcome pushed; the healing call (and any
+    // loser-path claim) resolves to count 0.
+    mockUpdateMany.mockResolvedValueOnce({ count: 1 }).mockResolvedValue({ count: 0 });
   }
 
   it("reactivates the row ORPHANED (campaignId: null) instead of its stale campaignId, and reports boundElsewhere", async () => {
@@ -422,5 +427,102 @@ describe("reconcilePfmAccounts — R3: reconnect into an OCCUPIED slot", () => {
     });
 
     expect(mockUpsert.mock.calls[0][0].update).toHaveProperty("campaignId", null);
+  });
+
+  it("claims the orphan transition with a guarded updateMany asserting the EXACT pre-state (id + user + still-disconnected + stale campaignId)", async () => {
+    // The atomicity primitive: the disconnected→orphaned flip is a single
+    // updateMany whose WHERE can match for at most one concurrent caller. A
+    // revert to the old read-then-write (findFirst → upsert) would NOT issue
+    // this guarded claim — this call-shape assertion is the mutation smoke for
+    // Finding 2's race fix.
+    seedSingleIgWithSlotConflict({
+      id: "local-1",
+      campaignId: "stale-camp",
+      disconnectedAt: new Date("2026-07-01T00:00:00Z"),
+    });
+    mockCampaignFindFirst.mockResolvedValue({ name: "New Campaign" });
+
+    await runReconcile({
+      attachCampaignId: "camp-requested",
+      connectedPlatform: "INSTAGRAM",
+    });
+
+    expect(mockUpdateMany).toHaveBeenCalledWith({
+      where: {
+        id: "local-1",
+        userId: "user-1",
+        disconnectedAt: { not: null },
+        campaignId: "stale-camp",
+      },
+      data: { campaignId: null, disconnectedAt: null },
+    });
+  });
+
+  it("RACE: two concurrent reconciles claim once — exactly ONE slot_occupied outcome; the loser reports nothing and does no name lookup", async () => {
+    // Both callers (the campaign page's mount reconcile + the connect poll's
+    // attach reconcile) observe the SAME soft-disconnected row + occupied slot
+    // — the real race window. The guarded claim resolves count:1 for the first
+    // (winner) and count:0 for the second (loser). Only the winner reports.
+    mockAxiosGet.mockResolvedValue({
+      data: {
+        data: [
+          {
+            id: "sa_ig",
+            platform: "instagram",
+            username: "creator",
+            user_id: "ig-1",
+            status: "connected",
+          },
+        ],
+      },
+    });
+    mockFindUnique.mockResolvedValue({
+      id: "local-1",
+      campaignId: "stale-camp",
+      disconnectedAt: new Date("2026-07-01T00:00:00Z"),
+    });
+    mockFindFirst.mockResolvedValue({ id: "slot-holder-1" });
+    mockUpsert.mockImplementation(async (args) => ({
+      id: "local-1",
+      platform: "INSTAGRAM",
+      username: "creator",
+      campaignId: args.update?.campaignId ?? args.create?.campaignId ?? null,
+    }));
+    mockCampaignFindFirst.mockResolvedValue({ name: "New Campaign" });
+    // 1st updateMany (winner's claim) → count 1; EVERY later updateMany
+    // (winner's healing, loser's claim, loser's healing) → count 0.
+    mockUpdateMany
+      .mockResolvedValueOnce({ count: 1 })
+      .mockResolvedValue({ count: 0 });
+
+    const { reconcilePfmAccounts } = await import("../pfm-reconcile");
+    const winner = await reconcilePfmAccounts({
+      userId: "user-1",
+      attachCampaignId: "camp-requested",
+      connectedPlatform: "INSTAGRAM",
+    });
+    const nameLookupsAfterWinner = mockCampaignFindFirst.mock.calls.length;
+    const loser = await reconcilePfmAccounts({
+      userId: "user-1",
+      attachCampaignId: "camp-requested",
+      connectedPlatform: "INSTAGRAM",
+    });
+
+    // Winner: exactly ONE slot_occupied outcome.
+    expect(winner.boundElsewhere).toEqual([
+      {
+        platform: "INSTAGRAM",
+        campaignId: "camp-requested",
+        campaignName: "New Campaign",
+        reason: "slot_occupied",
+      },
+    ]);
+    // Loser: lost the atomic claim → reports NOTHING new (the winner already
+    // orphaned + reported the row).
+    expect(loser.boundElsewhere).toEqual([]);
+    // The campaign-name lookup is gated behind count===1, so the loser did
+    // ZERO name lookups — the only one was the winner's.
+    expect(nameLookupsAfterWinner).toBe(1);
+    expect(mockCampaignFindFirst.mock.calls.length).toBe(nameLookupsAfterWinner);
   });
 });

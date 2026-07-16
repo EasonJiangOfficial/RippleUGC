@@ -37,6 +37,7 @@ import {
   normalisePlatform,
   resolvePlatformLabel,
   parseBoundElsewhere,
+  parseBoundElsewhereFromQuery,
   CONNECT_PHASE2_MAX_ATTEMPTS,
   CONNECT_POLL_INTERVAL_MS,
   CONNECT_POPUP_CLOSED_GRACE_MS,
@@ -545,7 +546,35 @@ export default function CampaignDetailPage() {
       toast.error(`Connection failed: ${explanation}`);
     } else if (success) {
       const platform = normalisePlatform(success);
-      if (platform) void runConnectPolling(platform);
+      if (platform) {
+        // Mobile full-page-redirect return: the callback threaded any
+        // "couldn't attach" outcome as allow-listed be_* query params (there
+        // was no opener to postMessage). Seed it through the SAME normalizer
+        // the trusted API path uses (forged params are dropped/normalized,
+        // the name is only ever rendered as inert text). A seeded slot_occupied
+        // is one-shot — the row is already orphaned server-side — so DON'T run
+        // the poll (it would re-derive nothing and just spin); the card renders
+        // straight from state.
+        const seeded = parseBoundElsewhereFromQuery(params).find(
+          (b) => b.platform.toUpperCase() === platform.toUpperCase(),
+        );
+        if (seeded) {
+          const P = platform.toUpperCase() as
+            | "INSTAGRAM"
+            | "TIKTOK"
+            | "YOUTUBE"
+            | "FACEBOOK";
+          setBoundElsewhere((prev) => ({
+            ...prev,
+            [P]: {
+              campaignName: seeded.campaignName ?? "another campaign",
+              reason: seeded.reason ?? "bound_elsewhere",
+            },
+          }));
+        } else {
+          void runConnectPolling(platform);
+        }
+      }
     }
 
     // Strip the query param without a navigation so a manual refresh doesn't
@@ -933,7 +962,10 @@ export default function CampaignDetailPage() {
 
   // Listen for OAuth popup completion and refresh campaign data
   useEffect(() => {
-    const onOAuthComplete = (platformRaw: string | null | undefined) => {
+    const onOAuthComplete = (
+      signal: { platform?: unknown; boundElsewhere?: unknown } | null | undefined,
+    ) => {
+      const platformRaw = signal?.platform;
       // Resolve to a REAL platform before doing anything else. The PFM hosted
       // callback historically sent the provider name ("post-for-me"), which
       // normalises to null — runConnectPolling() then hit its platform guard
@@ -941,7 +973,9 @@ export default function CampaignDetailPage() {
       // root cause of the stuck-connect bug). Fall back to the platform the
       // user actually clicked Connect for (pendingPlatformRef) so a bad/legacy
       // signal payload can never strand the spinner again.
-      const platform = normalisePlatform(platformRaw) ?? pendingPlatformRef.current;
+      const platform =
+        normalisePlatform(platformRaw as string | null | undefined) ??
+        pendingPlatformRef.current;
       if (!platform) {
         console.warn(
           "[oauth] unknown platform value from OAuth callback:",
@@ -954,6 +988,33 @@ export default function CampaignDetailPage() {
         return;
       }
       oauthPendingRef.current = false;
+      const P = platform.toUpperCase() as
+        | "INSTAGRAM"
+        | "TIKTOK"
+        | "YOUTUBE"
+        | "FACEBOOK";
+      // The authoritative server-side reconcile ran INSIDE the OAuth callback
+      // and threaded any "couldn't attach" outcome onto this signal. Seed it
+      // (through the trusted normalizer — never raw) instead of polling: the
+      // slot_occupied outcome is one-shot (the row was orphaned server-side),
+      // so a poll would re-derive nothing and just spin. Resolve the spinner
+      // and clear the connect watchdogs so the seeded state can't be undone by
+      // the 90s cap or the popup-closed poller (SPINNER_CAP_MS / watchPopup).
+      const seeded = signal
+        ? parseBoundElsewhere(signal).find((b) => b.platform.toUpperCase() === P)
+        : undefined;
+      if (seeded) {
+        setBoundElsewhere((prev) => ({
+          ...prev,
+          [P]: {
+            campaignName: seeded.campaignName ?? "another campaign",
+            reason: seeded.reason ?? "bound_elsewhere",
+          },
+        }));
+        setConnectingPlatform(null);
+        clearConnectTimers();
+        return;
+      }
       // Don't claim success here — the OAuth popup only tells us the user
       // FINISHED the flow, not WHICH account/platform came back. runConnect-
       // Polling reconciles, then shows "connected!" only if the platform you
@@ -966,7 +1027,7 @@ export default function CampaignDetailPage() {
     const messageHandler = (e: MessageEvent) => {
       if (e.origin !== window.location.origin) return;
       if (e.data?.type === "oauth_complete" && e.data?.success) {
-        onOAuthComplete(e.data.platform);
+        onOAuthComplete(e.data);
       }
     };
 
@@ -977,7 +1038,7 @@ export default function CampaignDetailPage() {
       try {
         const data = JSON.parse(e.newValue);
         if (data.type === "oauth_complete" && data.success) {
-          onOAuthComplete(data.platform);
+          onOAuthComplete(data);
         }
       } catch {}
       localStorage.removeItem("oauth_signal");
