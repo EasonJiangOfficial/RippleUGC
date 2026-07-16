@@ -37,6 +37,13 @@ const TRANSFER_NOT_READY_REASON =
 // becoming READY after a brand refund can never be paid from clawed-back funds.
 const FUNDING_REFUNDED_TRANSFER_REASON =
   "Funding ACH charge refunded — transfer halted before send (platform funds clawed back)";
+// N-2 [run-8 #4]: failure reason stamped on a transfer HELD (terminalized FAILED, never
+// sent) at the execution boundary because its cycle's durable route/status is not
+// CONNECT+CLOSED (a stale / mis-created / reopened / mis-routed cycle). Terminal FAILED —
+// never re-armed (rearm filters TRANSFER_NOT_READY_REASON only), so a mis-routed row can
+// never be paid over Stripe.
+const TRANSFER_ROUTE_MISMATCH_REASON =
+  "Transfer halted before send — cycle route/status is not CONNECT+CLOSED at the execution boundary (invariant violation; reconcile by hand)";
 // F5: how long a PAYMENT_PROCESSING funding may sit with a NULL PaymentIntent id
 // (on the ON path, after a backfill attempt still can't rediscover the PI) before
 // we ALERT/HOLD instead of silently continuing. Longer than Stripe search lag.
@@ -2436,43 +2443,44 @@ async function recoverStalledTransfers(limit: number): Promise<number> {
         },
       });
     } else {
-      // No transfer exists AND the scan was COMPLETE (has_more:false) — the crash was before
-      // Stripe accepted it. Re-queue for a normal, idempotency-keyed single re-issue by the
-      // main scan.
-      const requeued = await prisma.payoutTransfer.updateMany({
+      // N-3 [run-8 #5]: the paginated scan COMPLETED (has_more:false) and found NO matching
+      // transfer. The PRE-N-3 code treated that as authoritative proof "no transfer was
+      // created" and requeued PROCESSING→PENDING. But a negative list-search is NOT
+      // authoritative even when complete: Stripe's transfers.list is eventually consistent and
+      // can TRANSIENTLY omit a transfer it already accepted (replication / index lag). Requeuing
+      // lets the main scan re-issue createTransfer; if that re-issue lands after Stripe's ~24h
+      // idempotency-key retention, it DOUBLE-PAYS the creator. So NEVER requeue on a negative
+      // list-search — even a complete one. Leave the row PROCESSING (never treated as unsent),
+      // annotate it, and require authoritative / manual reconciliation. Only a DEFINITE
+      // authoritative API rejection of the create (classifyStripeTransferCreateError ===
+      // "definite_not_created", handled in the main send path) may requeue — an
+      // absence-from-search never may. (M-2 already held the INCOMPLETE-scan case above; this
+      // closes the complete-scan-but-transiently-wrong case M-2 left. Trades auto-recovery for
+      // safety: more manual reconciliation, ZERO double-send — intended. This also SUBSUMES the
+      // L-3 requeue-strand path: with no requeue here, a REFUNDED/DISPUTED funding can no longer
+      // be silently re-stranded PENDING — the row is HELD + alerted regardless of funding.)
+      await prisma.payoutTransfer.updateMany({
         where: { id: row.id, transferStatus: "PROCESSING", stripeTransferId: null },
         data: {
-          transferStatus: "PENDING",
-          failureReason: "Recovered stalled transfer — no Stripe transfer found, re-queued",
+          failureReason:
+            "Stalled-transfer recovery scan COMPLETED with no matching Stripe transfer, but a negative list-search is NOT authoritative (Stripe search can transiently omit a just-created transfer) — HELD in PROCESSING, NOT requeued (an expired-idempotency-key re-issue could double-pay). Reconcile by hand.",
         },
       });
-      // L-3 (Lens-1 additional concern): if the re-queue fired on a row whose funding
-      // was clawed back (REFUNDED/DISPUTED), the reset to PENDING is money-SAFE — the
-      // main scan requires funding:FUNDS_AVAILABLE, so it will NEVER re-select this row
-      // and no re-send happens — but it strands the transfer SILENTLY (stuck PENDING
-      // forever, never paid, never surfaced). Emit a reconciliation alert so the strand
-      // is visible. Observability ONLY: the money behaviour is unchanged (still no
-      // re-send). REFUNDED/DISPUTED are exactly the funding states the main-scan filter
-      // will never re-select, so this fires only on a genuine silent strand.
-      if (
-        requeued.count > 0 &&
-        (row.funding.status === "REFUNDED" || row.funding.status === "DISPUTED")
-      ) {
-        await recordAlert({
-          severity: "WARN",
-          source: ALERT_SOURCES.STRIPE_CONNECT_PAYOUTS,
-          code: ALERT_CODES.STRIPE_RECONCILIATION_DIVERGENCE,
-          message: `Stalled transfer ${row.id} (creator payout in pay cycle ${row.payCycleId}) was re-queued to PENDING with no Stripe transfer found, but its funding is ${row.funding.status} — the main scan requires FUNDS_AVAILABLE so it will NEVER re-select this row. No money moves (safe), but the transfer is now silently STRANDED PENDING; reconcile by hand.`,
-          entityType: "payoutTransfer",
-          entityId: row.id,
-          context: {
-            payoutTransferId: row.id,
-            payCycleId: row.payCycleId,
-            fundingStatus: row.funding.status,
-            strandedPending: true,
-          },
-        });
-      }
+      await recordAlert({
+        severity: "WARN",
+        source: ALERT_SOURCES.STRIPE_CONNECT_PAYOUTS,
+        code: ALERT_CODES.STRIPE_RECONCILIATION_DIVERGENCE,
+        message: `Stalled transfer ${row.id} (creator payout in pay cycle ${row.payCycleId}) could not be reconciled: a COMPLETE Stripe transfer scan found no match, but a negative list-search is not authoritative (a just-created transfer can be transiently omitted). Left PROCESSING (NOT requeued) to avoid an expired-idempotency-key double-send; reconcile by hand.`,
+        entityType: "payoutTransfer",
+        entityId: row.id,
+        context: {
+          payoutTransferId: row.id,
+          payCycleId: row.payCycleId,
+          scanComplete: true,
+          requeued: false,
+          fundingStatus: row.funding.status,
+        },
+      });
     }
   }
   return recovered;
@@ -2742,12 +2750,73 @@ export async function runStripeConnectTransferJob(params: {
           });
           return { kind: "skip" as const };
         }
+        // N-2 [run-8 #4]: EXTEND the M-4 CONNECT+CLOSED route assert (which M-4 added to the
+        // FUND job only, deliberately skipping the transfer job) to the TRANSFER execution
+        // boundary. Under the SAME final funding lock, DURABLY re-read the cycle's route +
+        // status (NOT the stale in-memory `row` copy from the job-start scan) and FAIL CLOSED
+        // unless it is CONNECT+CLOSED. A PayoutTransfer/PayCycleFunding row exists only for a
+        // CONNECT-routed cycle, so a transfer whose cycle is Wise / null-route / manual /
+        // reopened (non-CLOSED) is an invariant violation (a stale/mis-created/reopened row) —
+        // never send it over Stripe. Terminalize the durably-claimed row PROCESSING→FAILED (it
+        // never sent, so it is "unsent"), mirroring the refund-skip above; alert AFTER the tx.
+        // Strictly-stronger: transparent to a correct CONNECT+CLOSED cycle (the only reachable
+        // case today) — it can only WITHHOLD a send, never enable one. It NEVER resets
+        // PROCESSING→PENDING and no send has occurred, so it does not reintroduce the K-1
+        // crash-double-transfer hazard.
+        const freshCycle = await tx.payCycle.findUnique({
+          where: { id: row.payCycleId },
+          select: { status: true, payoutRoute: true },
+        });
+        if (
+          freshCycle?.payoutRoute !== "CONNECT" ||
+          freshCycle?.status !== "CLOSED"
+        ) {
+          await tx.payoutTransfer.updateMany({
+            where: {
+              id: row.id,
+              transferStatus: "PROCESSING",
+              stripeTransferId: null,
+            },
+            data: {
+              transferStatus: "FAILED",
+              failureReason: TRANSFER_ROUTE_MISMATCH_REASON,
+            },
+          });
+          return {
+            kind: "route_mismatch" as const,
+            route: freshCycle?.payoutRoute ?? null,
+            status: freshCycle?.status ?? null,
+          };
+        }
         return { kind: "send" as const };
       },
       { timeout: 15_000, maxWait: 5_000 },
     );
     if (preSend.kind === "skip") {
       // The send was skipped (no transfer created this tick); the row is terminalized FAILED.
+      skipped += 1;
+      continue;
+    }
+    if (preSend.kind === "route_mismatch") {
+      // N-2: the durably-claimed row's cycle is not CONNECT+CLOSED at the send boundary — the
+      // row was terminalized FAILED inside the lock above (no transfer created). Surface the
+      // invariant violation for manual reconciliation (mirrors the M-4 fund-job alert + the
+      // L-3 strand taxonomy). Alert OUTSIDE the tx (recordAlert uses the module client).
+      await recordAlert({
+        severity: "ERROR",
+        source: ALERT_SOURCES.STRIPE_CONNECT_PAYOUTS,
+        code: ALERT_CODES.STRIPE_RECONCILIATION_DIVERGENCE,
+        message: `Connect transfer for creator ${row.userId} in pay cycle ${row.payCycleId} was REFUSED at the execution boundary: the cycle's durable payoutRoute is ${preSend.route ?? "NULL"} (status ${preSend.status ?? "unknown"}), not CONNECT+CLOSED. A PayoutTransfer row exists only for a CONNECT cycle, so this is an invariant violation (a stale/mis-created/reopened cycle) — the row was terminalized FAILED and NO Stripe transfer was created. Reconcile by hand.`,
+        entityType: "payoutTransfer",
+        entityId: row.id,
+        context: {
+          payCycleId: row.payCycleId,
+          creatorId: row.userId,
+          payoutRoute: preSend.route,
+          status: preSend.status,
+          routeMismatch: true,
+        },
+      });
       skipped += 1;
       continue;
     }
@@ -2929,15 +2998,69 @@ export async function handlePayoutTransferEvent(
     }
   }
 
-  return prisma.payoutTransfer.updateMany({
-    where,
+  if (reversed) {
+    // A reversal is TERMINAL and always wins — terminalize to REVERSED/FAILED regardless of the
+    // prior state (REVERSED is the top of the state lattice; a forward, monotonic move).
+    return prisma.payoutTransfer.updateMany({
+      where,
+      data: {
+        stripeTransferId: transfer.id,
+        transferStatus: "REVERSED",
+        payoutStatus: "FAILED",
+        failureReason: "Stripe transfer reversed",
+      },
+    });
+  }
+
+  // N-1 [run-8 #6]: transfer state is MONOTONIC at the terminal end. Stripe does NOT guarantee
+  // webhook ordering, so a DELAYED (Stripe-older) transfer.created / transfer.updated can arrive
+  // AFTER a transfer.reversed already recorded REVERSED/FAILED. The pre-N-1 unconditional
+  // updateMany overwrote that terminal row back to a LIVE TRANSFERRED/IN_TRANSIT state — and a
+  // correlated delayed payout.paid (which settles ONLY transferStatus=TRANSFERRED rows and then
+  // flips the creator's sentinel Payment CONFIRMED) would HIDE the reversal. Guard the live
+  // transition with a compare-and-set that REFUSES to regress a terminal row: a stale
+  // created/updated on a REVERSED/FAILED transfer matches 0 rows → idempotent no-op → the row
+  // STAYS terminal and the reversal wins (and the payout.paid sentinel flip, gated on TRANSFERRED,
+  // can never fire for it). Transparent to a correct created→updated→paid sequence (the row is
+  // never terminal in that ordering). Strictly-safer: it can only PREVENT a hidden reversal.
+  const applied = await prisma.payoutTransfer.updateMany({
+    where: { ...where, transferStatus: { notIn: ["REVERSED", "FAILED"] } },
     data: {
       stripeTransferId: transfer.id,
-      transferStatus: reversed ? "REVERSED" : "TRANSFERRED",
-      payoutStatus: reversed ? "FAILED" : "IN_TRANSIT",
-      failureReason: reversed ? "Stripe transfer reversed" : null,
+      transferStatus: "TRANSFERRED",
+      payoutStatus: "IN_TRANSIT",
+      failureReason: null,
     },
   });
+  if (applied.count === 0) {
+    // The live transition matched nothing. If that is because the transfer is already TERMINAL
+    // (REVERSED/FAILED), a stale event was correctly rejected — surface it (entity-scoped, so
+    // webhook redelivery dedupes). A genuinely-absent row alerts nothing.
+    const terminal = await prisma.payoutTransfer.findFirst({
+      where: { ...where, transferStatus: { in: ["REVERSED", "FAILED"] } },
+      select: { id: true, payCycleId: true, userId: true, transferStatus: true },
+    });
+    if (terminal) {
+      await recordAlert({
+        severity: "WARN",
+        source: ALERT_SOURCES.API_STRIPE_WEBHOOK,
+        code: ALERT_CODES.STRIPE_RECONCILIATION_DIVERGENCE,
+        message: `A stale ${eventType} for creator ${terminal.userId} in pay cycle ${terminal.payCycleId} was REJECTED — the transfer is already terminal ${terminal.transferStatus} (a reversal/failure won). The live transition was ignored so the reversal is not hidden; reconcile by hand if unexpected.`,
+        entityType: "payoutTransfer",
+        entityId: terminal.id,
+        context: {
+          payoutTransferId: terminal.id,
+          payCycleId: terminal.payCycleId,
+          creatorId: terminal.userId,
+          stripeTransferId: transfer.id ?? null,
+          eventType,
+          rejectedStaleEvent: true,
+          currentStatus: terminal.transferStatus,
+        },
+      });
+    }
+  }
+  return applied;
 }
 
 /**
