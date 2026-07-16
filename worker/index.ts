@@ -141,6 +141,7 @@ import type { WiseBatchJobData } from "@/lib/payout/wise-batch-queue";
 import {
   runWiseBatchPayout,
   runWiseBatchTracking,
+  runWiseConfirmedReversalBackstop,
   runWiseBatchStrandObserver,
   runWiseBatchSentNoIdSweep,
 } from "@/lib/payout/wise-batch";
@@ -2138,6 +2139,9 @@ const wiseBatchPayoutWorker = roles.has("housekeeping") ? new Worker<WiseBatchJo
           break;
         case "track-payouts":
           await runWiseBatchTracking();
+          // F9: on the same hourly poll tick, re-check recently-CONFIRMED Wise transfers
+          // for a MISSED post-CONFIRM reversal webhook (alert-only, never mutates money).
+          await runWiseConfirmedReversalBackstop();
           break;
         case "strand-recovery":
           await runWiseBatchStrandObserver();

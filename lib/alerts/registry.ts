@@ -290,12 +290,27 @@ export const ALERT_CODES = {
   // Entity-scoped per cycle so it dedupes.
   STRIPE_CONNECT_FUNDING_DISPUTED_WITH_TRANSFERS:
     "STRIPE_CONNECT_FUNDING_DISPUTED_WITH_TRANSFERS",
-  // Codex G11(b) — a charge.refunded event mapped to a brand Connect FUNDING charge
-  // (matched by the funding's stripePaymentIntentId). The brand's ACH debit that funded
-  // a cycle was refunded; PayCycleFundingStatus.REFUNDED is deliberately NEVER written
-  // (status policy is a DEFERRED owner decision), so this is ALERT-ONLY — no mutation —
-  // replacing the previous silent "unknown customer" skip. `context` carries whether the
-  // cycle's transfers already fired. Entity-scoped per cycle.
+  // F4 — a dispute (chargeback) landed on a brand's Connect FUNDING charge. This ALWAYS
+  // fires now (the pre-H code only alerted when transfers had already been sent), so a
+  // dispute that lands BEFORE any transfer — which silently flips the funding DISPUTED
+  // and blocks every creator — is finally visible. The higher-severity
+  // STRIPE_CONNECT_FUNDING_DISPUTED_WITH_TRANSFERS still fires additionally when money
+  // already left the platform. Entity-scoped per cycle so it dedupes.
+  STRIPE_CONNECT_FUNDING_DISPUTED: "STRIPE_CONNECT_FUNDING_DISPUTED",
+  // F4 — a dispute RESOLUTION (charge.dispute.closed) on a brand's Connect FUNDING
+  // charge. Previously unregistered → dropped at the default ack. Alert-only on
+  // resolution (won/lost): auto-resuming blocked creators on a dispute-win is a DEFERRED
+  // owner decision (ACH disputes are effectively final), so this just makes the outcome
+  // observable. Entity-scoped per cycle.
+  STRIPE_CONNECT_FUNDING_DISPUTE_CLOSED: "STRIPE_CONNECT_FUNDING_DISPUTE_CLOSED",
+  // F3 (supersedes Codex G11(b)) — a charge.refunded event mapped to a brand Connect
+  // FUNDING charge (matched by the funding's stripePaymentIntentId). The brand's ACH
+  // debit was reversed. Unlike the prior alert-only behaviour, this now ATOMICALLY moves
+  // the funding to PayCycleFundingStatus.REFUNDED AND halts every UNSENT transfer
+  // (PENDING + re-armable INELIGIBLE → FAILED) so no creator is paid from clawed-back
+  // platform funds. Already-SENT transfers are NOT reversed (brand-side liability, per
+  // the owner's alert-only-reversals decision). `context` carries the halted count.
+  // Entity-scoped per cycle.
   STRIPE_CONNECT_FUNDING_REFUNDED: "STRIPE_CONNECT_FUNDING_REFUNDED",
   // Codex G11(c) — a transfer.reversed lifecycle event flipped a PayoutTransfer to
   // REVERSED / payoutStatus FAILED (existing bookkeeping, unchanged). Previously this

@@ -13,7 +13,8 @@
  * Events we care about:
  *   - transfers#state-change:
  *       outgoing_payment_sent → Payment.status = CONFIRMED
- *       funds_refunded / cancelled / bounced_back / charged_back → FAILED
+ *       funds_refunded / cancelled / charged_back → FAILED (terminal)
+ *       bounced_back → SENT (F9: NON-terminal — can still deliver or refund)
  *       (other intermediate states left as SENT)
  *   - balances#update → ignored
  *   - transfers#active-cases → logged but not actioned
@@ -40,6 +41,15 @@ const REVERSAL_STATES = new Set([
   "funds_refunded",
   "charged_back",
 ]);
+
+/**
+ * F9 — is `state` a Wise reversal-class state (money coming back after it left)? Used
+ * by the CONFIRMED reversal poll backstop (runWiseConfirmedReversalBackstop) to catch a
+ * MISSED post-CONFIRM reversal webhook, so a late return is eventually visible.
+ */
+export function isWiseReversalState(state: string): boolean {
+  return REVERSAL_STATES.has(state);
+}
 
 const WISE_PUBKEY_LIVE = "https://wise.com/public-keys/notifications/live";
 const WISE_PUBKEY_SANDBOX = "https://wise.com/public-keys/notifications/sandbox";
@@ -187,9 +197,18 @@ export function mapWiseStateToPaymentStatus(
   switch (state) {
     case "outgoing_payment_sent":
       return "CONFIRMED";
+    // F9: `bounced_back` is NON-terminal in Wise semantics — a bounce can still be
+    // followed by delivery (outgoing_payment_sent → CONFIRMED) OR by a real reversal
+    // (funds_refunded → FAILED). Mapping it straight to terminal FAILED was wrong: it
+    // froze a row that could still deliver (false-FAILED / duplicate-pay risk) and, when
+    // it lands AFTER CONFIRMED, it is handled by the post-CONFIRM reversal alert path
+    // (REVERSAL_STATES below). Keep it SENT (non-terminal) so the track backstop + a
+    // later terminal webhook resolve it to the real outcome. ONLY funds_refunded /
+    // cancelled / charged_back are terminal FAILED.
+    case "bounced_back":
+      return "SENT";
     case "funds_refunded":
     case "cancelled":
-    case "bounced_back":
     case "charged_back":
       return "FAILED";
     case "incoming_payment_waiting":

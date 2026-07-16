@@ -21,6 +21,7 @@ const mockUserFindUnique = vi.fn();
 const mockPreview = vi.fn();
 const mockResolveRoute = vi.fn();
 const mockWiseSplit = vi.fn();
+const mockMaterialize = vi.fn();
 
 vi.mock("@/lib/brand-auth", () => ({
   requireBrandSession: () => mockRequireBrandSession(),
@@ -43,6 +44,10 @@ vi.mock("@/lib/stripe/connect-payouts-worker", () => ({
 }));
 vi.mock("@/lib/pay-cycle-service", () => ({
   resolvePayoutRoute: (...args: unknown[]) => mockResolveRoute(...args),
+  // Fix-round H (F1): the route materialises the OPEN cycle's entries before
+  // computing the preview so the modal shows the REAL debit, not a phantom $0.
+  materializePayCycleEntriesForPreview: (...args: unknown[]) =>
+    mockMaterialize(...args),
 }));
 vi.mock("@/lib/payout/wise-eligibility", () => ({
   previewWiseEligibilitySplit: (...args: unknown[]) => mockWiseSplit(...args),
@@ -92,6 +97,7 @@ describe("GET /api/brand/pay-cycles/[id]/funding-preview", () => {
     mockResolveRoute.mockResolvedValue("CONNECT");
     mockPreview.mockResolvedValue(PREVIEW);
     mockWiseSplit.mockResolvedValue(SPLIT);
+    mockMaterialize.mockResolvedValue(undefined);
   });
 
   it("act-as is BLOCKED: guardAdminImpersonation 403s BEFORE any preview is computed", async () => {
@@ -128,12 +134,45 @@ describe("GET /api/brand/pay-cycles/[id]/funding-preview", () => {
     expect(mockWiseSplit).not.toHaveBeenCalled();
   });
 
-  it("CONNECT route with a null preview (no fundable creators) → 404", async () => {
+  it("Fix-round H (F1): CONNECT route with a null preview (no fundable creators) → 200 with the resolved route + a ZERO debit (never a 404 the UI could mistake for 'safe')", async () => {
     mockPreview.mockResolvedValue(null);
+
+    const res = await GET(req(), params());
+    const json = await res.json();
+
+    expect(res.status).toBe(200);
+    // The modal must always learn the route; nothing is fundable so the debit is 0.
+    expect(json).toEqual({
+      route: "CONNECT",
+      breakdown: null,
+      totalDebitCents: 0,
+    });
+  });
+
+  it("Fix-round H (F1): the OPEN cycle's entries are MATERIALISED (under lock) before the preview is computed — the modal never shows a phantom $0", async () => {
+    const res = await GET(req(), params());
+
+    expect(res.status).toBe(200);
+    // Materialisation runs, and it runs for THIS cycle, before the fee breakdown.
+    expect(mockMaterialize).toHaveBeenCalledWith("cycle-1");
+    expect(mockMaterialize).toHaveBeenCalledTimes(1);
+  });
+
+  it("Fix-round H (F1): a materialise failure that is NOT a mid-request delete propagates (never a fabricated $0 preview the brand could close against)", async () => {
+    mockMaterialize.mockRejectedValue(new Error("boundary lock timeout"));
+
+    await expect(GET(req(), params())).rejects.toThrow("boundary lock timeout");
+    // The preview must NOT have been computed on a half-materialised cycle.
+    expect(mockPreview).not.toHaveBeenCalled();
+  });
+
+  it("Fix-round H (F1): a cycle deleted DURING materialise ('Pay cycle not found') → 404 parity, no 500", async () => {
+    mockMaterialize.mockRejectedValue(new Error("Pay cycle not found"));
 
     const res = await GET(req(), params());
 
     expect(res.status).toBe(404);
+    expect(mockPreview).not.toHaveBeenCalled();
   });
 
   it("WISE_BATCH route → the Wise-eligible split, NO Stripe fee breakdown", async () => {

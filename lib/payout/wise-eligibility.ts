@@ -15,6 +15,7 @@
  *   self-payment (creatorId === brandId).
  */
 import { prisma } from "@/lib/prisma";
+import type { Prisma } from "@prisma/client";
 import { decrypt } from "@/lib/encrypt";
 import { toNum } from "@/lib/money";
 
@@ -65,8 +66,14 @@ export interface WiseEligibilitySplit {
 export async function previewWiseEligibilitySplit(
   brandId: string,
   payCycleId: string,
+  // Codex fix-round H (F1/F2): pass a `tx` to read the cycle's entries INSIDE a
+  // caller's transaction — the close-tx re-assert computes the Wise-eligible total
+  // from entries recomputed under the boundary lock (uncommitted), which the module
+  // `prisma` client could not see. Defaults to `prisma` (byte-identical for the
+  // pre-close preview route, which reads committed entries).
+  db: Prisma.TransactionClient = prisma,
 ): Promise<WiseEligibilitySplit> {
-  const cycle = await prisma.payCycle.findUnique({
+  const cycle = await db.payCycle.findUnique({
     where: { id: payCycleId },
     select: {
       id: true,
@@ -92,7 +99,7 @@ export async function previewWiseEligibilitySplit(
     return { wiseEligibleTotalCents: 0, eligibleCount: 0, ineligibleCount: 0 };
   }
 
-  const infos = await prisma.creatorPayoutInfo.findMany({
+  const infos = await db.creatorPayoutInfo.findMany({
     where: {
       brandId,
       creatorId: { in: payable.map((e) => e.creatorId) },

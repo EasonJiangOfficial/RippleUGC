@@ -50,7 +50,9 @@ import { handleReferralTransferWebhook } from "@/lib/referral/withdraw";
 
 import {
   handleConnectedAccountPayoutEvent,
+  handleFundingChargeDisputeClosed,
   handleFundingChargeDisputeCreated,
+  handleFundingChargeRefunded,
   handleFundingPaymentIntentFailed,
   handleFundingPaymentIntentSucceeded,
   handlePayoutTransferEvent,
@@ -726,13 +728,13 @@ async function alertPlatformChargeReversal(
       return;
     }
 
-    // Codex G11(b): a refund on a brand Connect FUNDING charge, matched by the
-    // funding's stripePaymentIntentId. This previously fell through to the "unknown
-    // customer" logged skip below and was dropped silently. Alert-only — we do NOT
-    // write PayCycleFundingStatus.REFUNDED (status policy is a deferred owner
-    // decision) — and include whether the cycle's creator transfers already fired.
-    // (A funding DISPUTE never reaches here: handleFundingChargeDisputeCreated matches
-    // it earlier in the dispatch and breaks before this platform alert.)
+    // DEFENSIVE FALLBACK ONLY (normally unreachable): a refund/dispute on a brand
+    // Connect FUNDING charge is now matched EARLIER in the dispatch —
+    // handleFundingChargeRefunded (F3, which flips REFUNDED + halts unsent transfers)
+    // and handleFundingChargeDisputeCreated both break before this platform alert. This
+    // block survives only as a last-resort visibility net if a funding charge somehow
+    // reaches the platform reversal path; it records an alert (no status change) so the
+    // reversal is never silently dropped.
     const funding = await prisma.payCycleFunding.findFirst({
       where: { stripePaymentIntentId: paymentIntentId },
       select: { id: true, payCycleId: true },
@@ -891,10 +893,31 @@ async function dispatchStripeEvent(event: Stripe.Event): Promise<void> {
         );
         break;
       }
-      await alertPlatformChargeReversal(
-        event.data.object as Stripe.Charge,
-        "refunded",
-      );
+      const refundedCharge = event.data.object as Stripe.Charge;
+      // F3 (CRITICAL): try the FUNDING refund handler FIRST. If the charge maps to a
+      // brand Connect funding, it ATOMICALLY moves the funding to REFUNDED and halts
+      // its unsent creator transfers (so no creator is paid from clawed-back money).
+      // A funding match (count > 0) means we're done — otherwise fall through to the
+      // PLAN/Portfolio reversal alert. Mirrors the dispute-created dispatch above.
+      const refundedFunding = await handleFundingChargeRefunded(refundedCharge);
+      if (refundedFunding.count > 0) break;
+
+      await alertPlatformChargeReversal(refundedCharge, "refunded");
+      break;
+    }
+
+    // F4: a dispute RESOLUTION. Previously unregistered → dropped at the default ack, so
+    // an operator never learned a funding dispute was won/lost. Same event.account split:
+    // a connected-account dispute is the creator's own activity, not our funding charge.
+    case "charge.dispute.closed": {
+      const dispute = event.data.object as Stripe.Dispute;
+      if (event.account) {
+        console.log(
+          `[stripe/webhook] charge.dispute.closed on connected account ${event.account} — creator's own dispute, not our funding charge; no-op`,
+        );
+        break;
+      }
+      await handleFundingChargeDisputeClosed(dispute);
       break;
     }
 

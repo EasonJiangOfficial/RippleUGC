@@ -5,6 +5,12 @@
  * brand ACH debit (pay-cycle-service). An admin acting-as a brand must never
  * initiate that — this route gained `guardAdminImpersonation()`, mirroring the
  * creator-onboarding / funding-source guards.
+ *
+ * Fix-round H (F1/F2): the route no longer pre-asserts drift. It threads the
+ * parsed confirm-modal echo into `closePayCycle(id, { expectation })`, which
+ * HARD-BINDS the debit that fires to that echo INSIDE its boundary-locked tx and
+ * throws PayCycleCloseError on drift (mapped here to 409). The drift-matrix LOGIC
+ * is unit-tested in lib/__tests__/close-drift.test.ts.
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { NextRequest, NextResponse } from "next/server";
@@ -14,11 +20,6 @@ const mockGuardImpersonation = vi.fn();
 const mockBlockIfCommunityOrg = vi.fn();
 const mockPayCycleFindUnique = vi.fn();
 const mockClosePayCycle = vi.fn();
-// Codex G14: the route now resolves the route + hard-binds it to the modal's echo
-// BEFORE closing. Both are mocked here; the drift LOGIC itself is unit-tested in
-// lib/__tests__/close-drift.test.ts.
-const mockResolveRoute = vi.fn();
-const mockAssertClose = vi.fn();
 
 vi.mock("@/lib/session", () => ({
   requireSession: () => mockRequireSession(),
@@ -59,8 +60,6 @@ vi.mock("@/lib/pay-cycle-service", () => {
   }
   return {
     closePayCycle: (...args: unknown[]) => mockClosePayCycle(...args),
-    resolvePayoutRoute: (...args: unknown[]) => mockResolveRoute(...args),
-    assertCloseMatchesPreview: (...args: unknown[]) => mockAssertClose(...args),
     PayCycleCloseError,
   };
 });
@@ -100,8 +99,6 @@ describe("POST /api/brand/pay-cycles/[id]/close", () => {
       brandId: "brand-1",
       status: "OPEN",
     });
-    mockResolveRoute.mockResolvedValue("LEGACY_MANUAL");
-    mockAssertClose.mockResolvedValue(undefined); // no drift by default
     mockClosePayCycle.mockResolvedValue({
       id: "cycle-1",
       totalAmount: 100,
@@ -109,12 +106,17 @@ describe("POST /api/brand/pay-cycles/[id]/close", () => {
     });
   });
 
-  it("closes an OPEN cycle owned by the caller", async () => {
+  it("closes an OPEN cycle owned by the caller and threads the (empty) echo", async () => {
     const res = await POST(req(), params());
     const json = await res.json();
 
     expect(res.status).toBe(200);
-    expect(mockClosePayCycle).toHaveBeenCalledWith("cycle-1");
+    // The route ALWAYS threads an expectation object (parsed, possibly empty) so the
+    // in-tx bind is enforced — never a bare closePayCycle(id) that skips the bind.
+    expect(mockClosePayCycle).toHaveBeenCalledWith(
+      "cycle-1",
+      { expectation: {} },
+    );
     expect(json.totalAmount).toBe(100);
     expect(json.entries[0]).toEqual(
       expect.objectContaining({ basePay: 80, bonusPay: 20, totalPay: 100 }),
@@ -146,8 +148,6 @@ describe("POST /api/brand/pay-cycles/[id]/close", () => {
 
     expect(res.status).toBe(403);
     expect(json.error).toBe("impersonation");
-    // The guard runs BEFORE the community check, the cycle lookup, and the
-    // real ACH-debit-initiating closePayCycle call.
     expect(mockBlockIfCommunityOrg).not.toHaveBeenCalled();
     expect(mockPayCycleFindUnique).not.toHaveBeenCalled();
     expect(mockClosePayCycle).not.toHaveBeenCalled();
@@ -160,7 +160,10 @@ describe("POST /api/brand/pay-cycles/[id]/close", () => {
 
     expect(res.status).toBe(200);
     expect(mockGuardImpersonation).toHaveBeenCalledTimes(1);
-    expect(mockClosePayCycle).toHaveBeenCalledWith("cycle-1");
+    expect(mockClosePayCycle).toHaveBeenCalledWith(
+      "cycle-1",
+      { expectation: {} },
+    );
   });
 
   // ─── existing authz / status guards (unchanged by D5) ───────────────────
@@ -210,7 +213,7 @@ describe("POST /api/brand/pay-cycles/[id]/close", () => {
     expect(mockClosePayCycle).not.toHaveBeenCalled();
   });
 
-  it("returns a 500 with the error message when closePayCycle throws", async () => {
+  it("returns a 500 with the error message when closePayCycle throws a plain error", async () => {
     mockClosePayCycle.mockRejectedValue(new Error("db exploded"));
 
     const res = await POST(req(), params());
@@ -220,30 +223,25 @@ describe("POST /api/brand/pay-cycles/[id]/close", () => {
     expect(json.error).toBe("db exploded");
   });
 
-  // ── Codex G14: drift 409 mapping + ZERO side effects ──
-  it("maps a ROUTE_DRIFT PayCycleCloseError to 409 { code, currentRoute } and NEVER calls closePayCycle", async () => {
-    mockResolveRoute.mockResolvedValue("CONNECT");
-    mockAssertClose.mockRejectedValue(
+  // ── Fix-round H (F1/F2): drift/PREVIEW_REQUIRED 409 mapping ──
+  // The in-tx bind throws PayCycleCloseError from INSIDE closePayCycle (its tx rolls
+  // back → zero side effects). The route maps it to 409 { code, currentRoute, debit }.
+  it("maps a ROUTE_DRIFT PayCycleCloseError from closePayCycle to 409 { code, currentRoute }", async () => {
+    mockClosePayCycle.mockRejectedValue(
       new PayCycleCloseError("ROUTE_DRIFT", "CONNECT", 10_131),
     );
 
-    const res = await POST(
-      bodyReq({ expectedRoute: "LEGACY_MANUAL" }),
-      params(),
-    );
+    const res = await POST(bodyReq({ expectedRoute: "LEGACY_MANUAL" }), params());
     const json = await res.json();
 
     expect(res.status).toBe(409);
     expect(json.code).toBe("ROUTE_DRIFT");
     expect(json.currentRoute).toBe("CONNECT");
     expect(json.currentTotalDebitCents).toBe(10_131);
-    // ZERO side effects: the money-minting close is never invoked.
-    expect(mockClosePayCycle).not.toHaveBeenCalled();
   });
 
-  it("maps a DEBIT_DRIFT to 409 and does not close", async () => {
-    mockResolveRoute.mockResolvedValue("CONNECT");
-    mockAssertClose.mockRejectedValue(
+  it("maps a DEBIT_DRIFT to 409", async () => {
+    mockClosePayCycle.mockRejectedValue(
       new PayCycleCloseError("DEBIT_DRIFT", "CONNECT", 20_000),
     );
 
@@ -255,12 +253,10 @@ describe("POST /api/brand/pay-cycles/[id]/close", () => {
 
     expect(res.status).toBe(409);
     expect(json.code).toBe("DEBIT_DRIFT");
-    expect(mockClosePayCycle).not.toHaveBeenCalled();
   });
 
-  it("maps a PREVIEW_REQUIRED (missing echo on an auto-debit route) to 409 and does not close", async () => {
-    mockResolveRoute.mockResolvedValue("CONNECT");
-    mockAssertClose.mockRejectedValue(
+  it("maps a PREVIEW_REQUIRED (missing echo on an auto-debit route with owed>0) to 409", async () => {
+    mockClosePayCycle.mockRejectedValue(
       new PayCycleCloseError("PREVIEW_REQUIRED", "CONNECT", 10_131),
     );
 
@@ -269,23 +265,20 @@ describe("POST /api/brand/pay-cycles/[id]/close", () => {
 
     expect(res.status).toBe(409);
     expect(json.code).toBe("PREVIEW_REQUIRED");
-    expect(mockClosePayCycle).not.toHaveBeenCalled();
   });
 
-  it("passes the parsed echo to assertCloseMatchesPreview and closes on no drift", async () => {
-    mockResolveRoute.mockResolvedValue("CONNECT");
-    mockAssertClose.mockResolvedValue(undefined);
-
+  it("threads the parsed echo into closePayCycle and closes on no drift", async () => {
     const res = await POST(
       bodyReq({ expectedRoute: "CONNECT", expectedTotalDebitCents: 10_131 }),
       params(),
     );
 
     expect(res.status).toBe(200);
-    expect(mockAssertClose).toHaveBeenCalledWith("cycle-1", "CONNECT", {
-      expectedRoute: "CONNECT",
-      expectedTotalDebitCents: 10_131,
+    expect(mockClosePayCycle).toHaveBeenCalledWith("cycle-1", {
+      expectation: {
+        expectedRoute: "CONNECT",
+        expectedTotalDebitCents: 10_131,
+      },
     });
-    expect(mockClosePayCycle).toHaveBeenCalledWith("cycle-1");
   });
 });

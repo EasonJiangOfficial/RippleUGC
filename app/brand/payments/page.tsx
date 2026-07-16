@@ -583,11 +583,14 @@ export default function BrandCreatorPaymentsPage() {
           `/api/brand/pay-cycles/${cycleId}/funding-preview`,
         );
         if (!res.ok) {
-          // Codex G14: distinguish a real failure from a no-debit result. A 404 means
-          // "no fundable creators / not found" — the close is safe (no ACH debit), so
-          // it must NOT block. A 5xx/other means we genuinely couldn't resolve the
-          // preview → mark previewError so an auto-debit close is blocked with a retry.
-          if (!cancelled && res.status >= 500) setPreviewError(true);
+          // Fix-round H (F1): NEVER treat a non-ok preview as "safe" on an auto-debit
+          // rail. The server now returns 200 WITH the resolved route even when nothing
+          // is fundable (a genuine no-debit CONNECT close), so a non-ok response here is
+          // a REAL failure to confirm the numbers (not-found / 5xx / network) — block the
+          // auto-debit close with a retry affordance (the block is gated on the rail
+          // auto-paying, so a LEGACY_MANUAL close is never blocked). The authoritative
+          // guard is still server-side: a real debit without a fresh echo 409s.
+          if (!cancelled) setPreviewError(true);
           return;
         }
         const body = (await res.json().catch(() => null)) as

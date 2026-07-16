@@ -109,7 +109,36 @@ vi.mock("node:crypto", async () => {
 import {
   handleWiseWebhookEvent,
   verifyWiseSignature,
+  mapWiseStateToPaymentStatus,
+  isWiseReversalState,
 } from "@/lib/payout/wise-webhook";
+
+// F9 — direct unit tests for the pure state classifiers. These pin the exact
+// terminal-vs-non-terminal split the webhook + poll backstop rely on.
+describe("F9 — mapWiseStateToPaymentStatus / isWiseReversalState (pure)", () => {
+  it("bounced_back is NON-terminal → SENT (not FAILED)", () => {
+    expect(mapWiseStateToPaymentStatus("bounced_back")).toBe("SENT");
+  });
+
+  it("only funds_refunded / cancelled / charged_back are terminal FAILED", () => {
+    expect(mapWiseStateToPaymentStatus("funds_refunded")).toBe("FAILED");
+    expect(mapWiseStateToPaymentStatus("cancelled")).toBe("FAILED");
+    expect(mapWiseStateToPaymentStatus("charged_back")).toBe("FAILED");
+  });
+
+  it("outgoing_payment_sent → CONFIRMED; unknown → null", () => {
+    expect(mapWiseStateToPaymentStatus("outgoing_payment_sent")).toBe("CONFIRMED");
+    expect(mapWiseStateToPaymentStatus("some_unknown_state")).toBeNull();
+  });
+
+  it("isWiseReversalState covers the money-came-back states (incl. bounced_back) but not delivery/progress states", () => {
+    expect(isWiseReversalState("bounced_back")).toBe(true);
+    expect(isWiseReversalState("funds_refunded")).toBe(true);
+    expect(isWiseReversalState("charged_back")).toBe(true);
+    expect(isWiseReversalState("outgoing_payment_sent")).toBe(false);
+    expect(isWiseReversalState("processing")).toBe(false);
+  });
+});
 
 // ── Helpers ────────────────────────────────────────────────────────────────
 
@@ -235,13 +264,19 @@ describe("handleWiseWebhookEvent — transfers#state-change", () => {
     );
   });
 
-  it("bounced_back → FAILED", async () => {
+  it("F9: bounced_back → SENT (NON-terminal — a bounce can still deliver or later reverse; never terminal FAILED)", async () => {
     mockPrisma.payment.findFirst.mockResolvedValue(paymentFixture());
     await handleWiseWebhookEvent(
       stateChangeEvent({ state: "bounced_back" }),
       { deliveryId: "d-4" },
     );
+    // Non-terminal: the state update targets SENT, never terminal FAILED.
     expect(mockPrisma.__tx.payment.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ status: "SENT" }),
+      }),
+    );
+    expect(mockPrisma.__tx.payment.updateMany).not.toHaveBeenCalledWith(
       expect.objectContaining({
         data: expect.objectContaining({ status: "FAILED" }),
       }),
@@ -462,19 +497,20 @@ describe("handleWiseWebhookEvent — G5 post-CONFIRM reversals + failure/refund 
     },
   );
 
-  it("pre-CONFIRMED bounced_back (row SENT) → FAILED as before, NO post-confirm alert (regression)", async () => {
+  it("F9: pre-CONFIRMED bounced_back (row already SENT) STAYS SENT — non-terminal, NO failure, NO post-confirm alert", async () => {
     mockPrisma.payment.findFirst.mockResolvedValue(paymentFixture({ status: "SENT" }));
 
     await handleWiseWebhookEvent(stateChangeEvent({ state: "bounced_back" }), {
       deliveryId: "pre-confirm-bounce",
     });
 
-    // Byte-identical old behaviour: SENT → FAILED, brand notified.
-    expect(store.payments.get("payment-1")!.status).toBe("FAILED");
-    expect(mockCreateNotification).toHaveBeenCalledWith(
-      expect.objectContaining({ userId: "brand-1", type: "PAYMENT_FAILED" }),
-    );
-    // The post-confirm reversal alert must NOT fire (row was not CONFIRMED).
+    // F9 fix: bounced_back is NON-terminal. A row already SENT is not flipped to
+    // FAILED (the old false-FAILED / duplicate-pay risk) — it stays SENT so a later
+    // delivered/refund webhook (or the track/backstop poll) resolves the real outcome.
+    expect(store.payments.get("payment-1")!.status).toBe("SENT");
+    // Nothing failed → no brand PAYMENT_FAILED notice.
+    expect(mockCreateNotification).not.toHaveBeenCalled();
+    // Not CONFIRMED → the post-confirm reversal alert must NOT fire either.
     expect(mockRecordAlert).not.toHaveBeenCalled();
   });
 

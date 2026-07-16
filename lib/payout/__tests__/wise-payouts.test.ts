@@ -119,6 +119,47 @@ describe("sendWisePayout", () => {
     expect(fetchMock).toHaveBeenCalledTimes(4);
   });
 
+  it("F12: the quote request pins BOTH payOut AND preferredPayIn to BALANCE (so the headline option is the real balance-funded one)", async () => {
+    setConnectedIntegration(false);
+    queueHappyPath();
+
+    await sendWisePayout(BRAND_ID, baseInput);
+
+    const fetchMock = global.fetch as unknown as ReturnType<typeof vi.fn>;
+    // Call order: 0 recipient, 1 quote, 2 transfer, 3 fund.
+    const quoteBody = JSON.parse(
+      (fetchMock.mock.calls[1][1] as { body: string }).body,
+    );
+    expect(quoteBody.payOut).toBe("BALANCE");
+    expect(quoteBody.preferredPayIn).toBe("BALANCE");
+  });
+
+  it("F12: a DISABLED BALANCE→BALANCE payment option fails the payout CLEANLY at quote time — never creates a transfer or funds", async () => {
+    setConnectedIntegration(false);
+    queueFetchResponses([
+      okOutcome({ id: 777 }), // createRecipient
+      okOutcome({
+        id: "quote-id-1",
+        paymentOptions: [
+          {
+            payIn: "BALANCE",
+            payOut: "BALANCE",
+            disabled: true,
+            disabledReason: { code: "balance.frozen", message: "balance frozen" },
+          },
+        ],
+      }), // createQuote — BALANCE pay-in disabled
+    ]);
+
+    const result = await sendWisePayout(BRAND_ID, baseInput);
+
+    expect(result.ok).toBe(false);
+    expect(result.error).toMatch(/balance/i);
+    const fetchMock = global.fetch as unknown as ReturnType<typeof vi.fn>;
+    // Stopped after the quote: NO transfer create, NO fund call.
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
   it("Codex F3(a): onTransferCreated fires with the transferId BEFORE funding", async () => {
     setConnectedIntegration(false);
     queueHappyPath();

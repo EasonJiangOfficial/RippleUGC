@@ -4,8 +4,6 @@ import { guardAdminImpersonation } from "@/lib/admin/impersonation";
 import { prisma } from "@/lib/prisma";
 import {
   closePayCycle,
-  resolvePayoutRoute,
-  assertCloseMatchesPreview,
   PayCycleCloseError,
   type CloseExpectation,
   type PayoutRoute,
@@ -88,14 +86,14 @@ export async function POST(
   }
 
   try {
-    // Codex G14: hard-bind the close to the confirm modal's echoed route + debit
-    // BEFORE any money-minting work. On drift this throws PayCycleCloseError and
-    // closePayCycle is never called — so a ROUTE_DRIFT/DEBIT_DRIFT/PREVIEW_REQUIRED
-    // leaves ZERO side effects (no PaymentIntent, no queue job, cycle stays OPEN).
-    const route = await resolvePayoutRoute(payCycle.brandId);
-    await assertCloseMatchesPreview(id, route, expectation);
-
-    const closed = await closePayCycle(id);
+    // Codex G14 + fix-round H (F1/F2): hard-bind the close to the confirm modal's
+    // echoed route + debit. The bind now happens INSIDE closePayCycle's boundary-locked
+    // tx, AFTER the entries are recomputed — so the debit that actually fires is the one
+    // asserted (an OPEN cycle's phantom-$0 preview can no longer let a real debit slip
+    // through). On drift closePayCycle throws PayCycleCloseError from inside the tx,
+    // which rolls back — a ROUTE_DRIFT / DEBIT_DRIFT / PREVIEW_REQUIRED leaves ZERO side
+    // effects (no Payment rows, no PaymentIntent, no queue job, cycle stays OPEN).
+    const closed = await closePayCycle(id, { expectation });
     // Serialize Decimal money columns to plain numbers (audit P1-8).
     return NextResponse.json({
       ...closed,

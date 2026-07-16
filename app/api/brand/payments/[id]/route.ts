@@ -3,7 +3,8 @@
  */
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
-import { requireSession } from "@/lib/session";
+import { requireBrandSession } from "@/lib/brand-auth";
+import { guardAdminImpersonation } from "@/lib/admin/impersonation";
 import { prisma } from "@/lib/prisma";
 import { toNum } from "@/lib/money";
 import { blockIfCommunityOrg } from "@/lib/community";
@@ -23,30 +24,31 @@ const patchSchema = z.object({
   referenceId: z.string().max(200).optional(),
 });
 
-async function requireBrand(userId: string): Promise<boolean> {
-  const user = await prisma.user.findUnique({
-    where: { id: userId },
-    select: { role: true },
-  });
-  return user?.role === "BRAND";
-}
-
 export async function PATCH(
   req: NextRequest,
   { params }: { params: Promise<{ id: string }> },
 ) {
-  const { userId, error } = await requireSession();
+  const { brandId, teamRole, error } = await requireBrandSession();
   if (error) return error;
 
-  if (!(await requireBrand(userId!))) {
+  // F10: a paid-state PATCH advances a MONEY state, and a provider-null CONFIRMED
+  // manual payment left flippable back to APPROVED enables a SECOND real Pay-Now
+  // send. Gate it with the same money-action stack as the Pay-Now routes:
+  //   - OWNER-only: a VA seat (teamRole=MANAGER) must not mutate payment money state;
+  //   - block admin act-as (an admin acting AS a brand must never move its money);
+  //   - block community orgs (metrics-only).
+  if (teamRole !== "OWNER") {
     return NextResponse.json(
-      { error: "Access denied. Brand account required." },
+      { error: "Only owners can update a payment's status" },
       { status: 403 },
     );
   }
 
+  const guarded = await guardAdminImpersonation();
+  if (guarded) return guarded;
+
   // COMMUNITY orgs are metrics-only — no payment status mutations.
-  const communityBlocked = await blockIfCommunityOrg(userId!);
+  const communityBlocked = await blockIfCommunityOrg(brandId!);
   if (communityBlocked) return communityBlocked;
 
   const { id } = await params;
@@ -76,7 +78,7 @@ export async function PATCH(
     },
   });
 
-  if (!existing || existing.brandId !== userId!) {
+  if (!existing || existing.brandId !== brandId!) {
     return NextResponse.json(
       { error: "Payment not found" },
       { status: 404 },
@@ -148,9 +150,31 @@ export async function PATCH(
   const isPaidStateTransition =
     status === "APPROVED" || status === "SENT" || status === "CONFIRMED";
   if (isPaidStateTransition) {
+    // F10: paid-state transitions are FORWARD-ONLY (APPROVED → SENT → CONFIRMED),
+    // mirroring the recovery-branch status CAS below. A target paid state is
+    // reachable ONLY from a strictly-earlier (or equal, for an idempotent re-write)
+    // NON-FAILED state:
+    //   → APPROVED  from {PENDING, APPROVED}
+    //   → SENT      from {PENDING, APPROVED, SENT}
+    //   → CONFIRMED from {PENDING, APPROVED, SENT, CONFIRMED}
+    // so any transition OUT of SENT/CONFIRMED matches 0 rows → 409, and CONFIRMED is
+    // terminal. This closes the money bug in the defect: a provider-null CONFIRMED
+    // manual payment could otherwise be PATCHed back to APPROVED and then sent a
+    // SECOND time via Pay Now (which re-claims a PENDING/APPROVED row). The provider
+    // exclusion below (the pre-existing Connect double-pay guard) is kept in the SAME
+    // statement, so a 0-row claim is either an illegal transition or a Connect row.
+    const paidAllowedFrom =
+      status === "APPROVED"
+        ? (["PENDING", "APPROVED"] as const)
+        : status === "SENT"
+          ? (["PENDING", "APPROVED", "SENT"] as const)
+          : (["PENDING", "APPROVED", "SENT", "CONFIRMED"] as const); // CONFIRMED
     const claimed = await prisma.payment.updateMany({
       where: {
         id,
+        // Forward-only status CAS (F10) — a transition out of SENT/CONFIRMED (or from
+        // FAILED) is not in the legal source set → 0 rows.
+        status: { in: [...paidAllowedFrom] },
         // Everything EXCEPT the Connect sentinel — explicit null branch because a
         // Prisma `not` on a nullable column must not silently exclude null rows.
         OR: [
@@ -164,7 +188,7 @@ export async function PATCH(
       return NextResponse.json(
         {
           error:
-            "This pay cycle is paid out via Stripe Connect — manual status changes are disabled for it.",
+            "This payment cannot be updated to that status — it is either paid out via Stripe Connect or no longer in a state that allows this change.",
         },
         { status: 409 },
       );

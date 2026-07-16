@@ -28,7 +28,10 @@ import { requireBrandSession } from "@/lib/brand-auth";
 import { guardAdminImpersonation } from "@/lib/admin/impersonation";
 import { prisma } from "@/lib/prisma";
 import { previewCycleFundingBreakdown } from "@/lib/stripe/connect-payouts-worker";
-import { resolvePayoutRoute } from "@/lib/pay-cycle-service";
+import {
+  resolvePayoutRoute,
+  materializePayCycleEntriesForPreview,
+} from "@/lib/pay-cycle-service";
 import { previewWiseEligibilitySplit } from "@/lib/payout/wise-eligibility";
 
 type Params = { params: Promise<{ id: string }> };
@@ -52,6 +55,25 @@ export async function GET(_req: NextRequest, { params }: Params) {
     return NextResponse.json({ error: "Pay cycle not found" }, { status: 404 });
   }
 
+  // Fix-round H (F1): an OPEN cycle carries NO materialised PayCycleEntry rows, so the
+  // CONNECT/Wise preview below would read empty rows and report a phantom $0 debit
+  // while the actual close (which recomputes) debits the full amount — the silent
+  // surprise-debit bug. Recompute the OPEN cycle's entries from the live post set FIRST
+  // (under the campaign boundary lock; no-op for a CLOSED cycle) so the number the brand
+  // confirms is the real one. The authoritative bind still happens under the lock inside
+  // closePayCycle; this only feeds the modal an honest preview.
+  try {
+    await materializePayCycleEntriesForPreview(payCycleId);
+  } catch (err) {
+    // A mid-request delete surfaces as "Pay cycle not found" → 404 parity (below). Any
+    // other failure to recompute must NOT fabricate a $0 preview the brand could close
+    // against — propagate to the 500 path so the modal blocks the auto-debit close.
+    if (err instanceof Error && err.message === "Pay cycle not found") {
+      return NextResponse.json({ error: "Pay cycle not found" }, { status: 404 });
+    }
+    throw err;
+  }
+
   // The SINGLE source of truth: resolve the route the actual close will take —
   // re-checks the kill switch FRESH + the integration status live. This is what
   // makes the WISE-chosen-but-unavailable case surface as LEGACY_MANUAL here.
@@ -68,12 +90,15 @@ export async function GET(_req: NextRequest, { params }: Params) {
     if (route === "CONNECT") {
       const preview = await previewCycleFundingBreakdown(payCycleId);
       if (!preview) {
-        // Connect route but nothing fundable (no eligible creators) — same 404 the
-        // prior contract returned; the modal treats it as "no preview".
-        return NextResponse.json(
-          { error: "No funding preview available" },
-          { status: 404 },
-        );
+        // Connect route but nothing fundable (no eligible creators). Fix-round H (F1):
+        // return 200 WITH the resolved route + a zero debit instead of a 404 — the modal
+        // must always learn the route so it never mistakes an unresolved 404 for "safe".
+        // No creator is fundable, so this close fires NO ACH debit (breakdown null).
+        return NextResponse.json({
+          route: "CONNECT",
+          breakdown: null,
+          totalDebitCents: 0,
+        });
       }
       return NextResponse.json({ route: "CONNECT", ...preview });
     }

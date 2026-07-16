@@ -77,7 +77,13 @@ interface WiseRecipient {
 
 interface WiseQuote {
   id: string;
-  paymentOptions?: Array<{ disabled?: boolean; fee?: { total?: number } }>;
+  paymentOptions?: Array<{
+    payIn?: string;
+    payOut?: string;
+    disabled?: boolean;
+    disabledReason?: { code?: string; message?: string };
+    fee?: { total?: number };
+  }>;
 }
 
 interface WiseTransfer {
@@ -267,6 +273,12 @@ async function createQuote(
         targetCurrency: currency,
         sourceAmount: amount,
         payOut: "BALANCE",
+        // F12: pin the pay-IN to BALANCE too (we later fund the transfer from BALANCE).
+        // Without it Wise defaults `preferredPayIn` to BANK_TRANSFER, so the quote's
+        // headline payment option is a bank-debit option — a robustness nit (settlement
+        // still uses the real BALANCE pay-in, so no wrong fee is charged) that also lets
+        // us assert below that the BALANCE→BALANCE option is actually available.
+        preferredPayIn: "BALANCE",
       }),
     },
   );
@@ -277,6 +289,26 @@ async function createQuote(
   const quote = body as WiseQuote | null;
   if (!quote || typeof quote.id !== "string") {
     return { ok: false, error: "Wise returned no quote ID" };
+  }
+  // F12: assert a NON-disabled BALANCE→BALANCE payment option exists before we hand this
+  // quote to createTransfer. If Wise has disabled BALANCE pay-in (e.g. balance frozen,
+  // unsupported corridor), fail CLEANLY here rather than creating a transfer that can
+  // only fail at the fund step. Tolerate an absent paymentOptions array (older API
+  // shape) — the fund step still parses a real REJECTED there.
+  if (Array.isArray(quote.paymentOptions)) {
+    const balanceOption = quote.paymentOptions.find(
+      (o) => o.payIn === "BALANCE" && o.payOut === "BALANCE",
+    );
+    if (balanceOption && balanceOption.disabled === true) {
+      return {
+        ok: false,
+        error: `Wise BALANCE pay-in is disabled for this quote${
+          balanceOption.disabledReason?.message
+            ? ` (${balanceOption.disabledReason.message})`
+            : ""
+        } — cannot fund from balance`,
+      };
+    }
   }
   return { ok: true, id: quote.id };
 }

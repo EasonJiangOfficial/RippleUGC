@@ -18,15 +18,16 @@
  *  - guardAdminImpersonation — an admin acting-AS a brand must not initiate payouts.
  *  - blockIfCommunityOrg — community orgs are metrics-only.
  *  - 404 for an unknown id or a cross-tenant cycle (never leak existence).
- *  - 400 unless the cycle is CLOSED AND the brand's resolved payout route is
- *    WISE_BATCH (the kill switch is ON + a CONNECTED Wise integration exists).
+ *  - 400 unless the cycle is CLOSED AND it still has unsent WISE-sentinel rows (F13:
+ *    keyed to THIS cycle's own route — the provider=WISE PENDING/APPROVED rows it was
+ *    closed with — NOT the brand's current live route).
  */
 import { NextRequest, NextResponse } from "next/server";
 import { requireBrandSession } from "@/lib/brand-auth";
 import { guardAdminImpersonation } from "@/lib/admin/impersonation";
 import { blockIfCommunityOrg } from "@/lib/community";
 import { prisma } from "@/lib/prisma";
-import { resolvePayoutRoute } from "@/lib/pay-cycle-service";
+import { WISE_PAYMENT_PROVIDER } from "@/lib/payout/wise-batch-queue";
 import { enqueueWiseBatchPayoutRetry } from "@/lib/payout/wise-batch-queue";
 
 export async function POST(
@@ -72,15 +73,26 @@ export async function POST(
     );
   }
 
-  // The brand's resolved payout route must currently be WISE_BATCH (kill switch ON
-  // + CONNECTED Wise integration). Resolves FRESH — a brand whose Wise lane is off
-  // or whose integration soft-disconnected can't re-drive a Wise batch.
-  const route = await resolvePayoutRoute(brandId!);
-  if (route !== "WISE_BATCH") {
+  // F13: gate on THIS cycle's OWN route, not the brand's CURRENT one. A cycle closed as
+  // a Wise batch stamped its rows provider=WISE at close; the presence of still-unsent
+  // WISE-sentinel rows (PENDING/APPROVED) is the durable proof this cycle is a genuine
+  // Wise batch to re-drive. Gating on resolvePayoutRoute(brandId) (the pre-H bug) let a
+  // brand that LATER switched TO Wise re-drive a historical MANUAL/LEGACY cycle —
+  // auto-paying creators never previewed as a Wise batch — and BLOCKED recovery of a
+  // real Wise cycle once the brand switched AWAY from Wise. The batch itself rechecks
+  // the kill switch FRESH at run time (F8-wise), so no route resolution is needed here.
+  const wiseSentinelRowCount = await prisma.payment.count({
+    where: {
+      payCycleId,
+      provider: WISE_PAYMENT_PROVIDER,
+      status: { in: ["PENDING", "APPROVED"] },
+    },
+  });
+  if (wiseSentinelRowCount === 0) {
     return NextResponse.json(
       {
         error:
-          "This brand is not currently on the Wise batch payout lane — pay these creators manually or check your Wise connection and payout settings.",
+          "This cycle has no unsent Wise payouts to retry — it was not closed as a Wise batch, or all its Wise creators are already paid. Pay any remaining creators manually.",
       },
       { status: 400 },
     );

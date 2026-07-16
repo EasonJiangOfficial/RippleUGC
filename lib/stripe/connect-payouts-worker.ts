@@ -30,6 +30,19 @@ export { CONNECT_PAYMENT_PROVIDER };
 // Connect account is not READY — matched by the account.updated re-arm (F5b).
 const TRANSFER_NOT_READY_REASON =
   "Creator does not have a READY Stripe Connect payout account";
+// F3: failure reason stamped on an UNSENT transfer HALTED because its funding ACH
+// charge was refunded. Terminal FAILED — never re-armed (rearm filters funding
+// FUNDS_AVAILABLE, and this reason is not TRANSFER_NOT_READY_REASON) so a creator
+// becoming READY after a brand refund can never be paid from clawed-back funds.
+const FUNDING_REFUNDED_TRANSFER_REASON =
+  "Funding ACH charge refunded — transfer halted before send (platform funds clawed back)";
+// F5: how long a PAYMENT_PROCESSING funding may sit with a NULL PaymentIntent id
+// (on the ON path, after a backfill attempt still can't rediscover the PI) before
+// we ALERT/HOLD instead of silently continuing. Longer than Stripe search lag.
+const AGED_ORPHAN_FUNDING_GRACE_MS = 15 * 60 * 1000;
+// F6: how long a TRANSFERRED transfer may sit IN_TRANSIT before payout tracking
+// polls Stripe for its connected-account payout status (missed payout webhook).
+const STALE_IN_TRANSIT_GRACE_MS = 60 * 60 * 1000;
 const STRIPE_ACH_FEE_BPS = 80; // 0.8%
 const STRIPE_ACH_FEE_CAP_CENTS = 500;
 
@@ -263,7 +276,7 @@ interface FundingPlan {
  *     null. A re-close uses the existing row's achFeeCents = NULL as the era
  *     discriminator so an old funding is never silently re-priced.
  */
-async function computeFundingPlan(
+export async function computeFundingPlan(
   tx: PrismaTx,
   payCycleId: string,
   applyFees: boolean,
@@ -1125,6 +1138,24 @@ export async function runStripeConnectFundJob(params: {
     return { scanned: 1, updated: released.count, skipped: 0 };
   }
 
+  // F8-connect: re-read the kill switch FRESH immediately before the irreversible ACH
+  // debit. An operator flipping Connect OFF mid-incident (after this row was claimed
+  // PAYMENT_PROCESSING) must not fire the debit. No PaymentIntent exists yet, so it is
+  // safe to revert the claim to PENDING (guarded on a still-null PI id) for a clean
+  // retry once re-enabled — this is NOT the post-create indeterminate case (D1) where a
+  // reset could double-charge.
+  if (!(await enabled())) {
+    await prisma.payCycleFunding.updateMany({
+      where: {
+        id: funding.id,
+        status: "PAYMENT_PROCESSING",
+        stripePaymentIntentId: null,
+      },
+      data: { status: "PENDING" },
+    });
+    return { scanned: 1, updated: 0, skipped: 1 };
+  }
+
   try {
     const paymentIntent = await getStripe().paymentIntents.create(
       {
@@ -1359,6 +1390,26 @@ export async function handleFundingChargeDisputeCreated(
       _sum: { amountCents: true },
     });
     const transferredCount = transferred._count._all;
+    // F4: ALWAYS alert on a funding dispute (the pre-H code only alerted when
+    // transfers had already fired, so a dispute landing BEFORE any transfer flipped the
+    // funding DISPUTED and blocked every creator with ZERO signal). A zero-transfer
+    // dispute is now visible; when money already left the platform the higher-severity
+    // WITH_TRANSFERS alert ALSO fires. Entity-scoped per cycle → dedupes on redelivery.
+    await recordAlert({
+      severity: "ERROR",
+      source: ALERT_SOURCES.API_STRIPE_WEBHOOK,
+      code: ALERT_CODES.STRIPE_CONNECT_FUNDING_DISPUTED,
+      message: `Chargeback on Connect funding for pay cycle ${funding.payCycleId} (paymentIntent ${paymentIntentId}) — the funding is marked DISPUTED and its creators are blocked until resolved. ${transferredCount} creator transfer(s) had already been sent.`,
+      entityType: "payCycle",
+      entityId: funding.payCycleId,
+      context: {
+        payCycleId: funding.payCycleId,
+        fundingId: funding.id,
+        paymentIntentId,
+        transferredCount,
+        transferredAmountCents: transferred._sum.amountCents ?? 0,
+      },
+    });
     if (transferredCount > 0) {
       await recordAlert({
         severity: "ERROR",
@@ -1382,6 +1433,147 @@ export async function handleFundingChargeDisputeCreated(
     where: { stripePaymentIntentId: paymentIntentId },
     data: { status: "DISPUTED" },
   });
+}
+
+/**
+ * F4 — handle a dispute RESOLUTION (charge.dispute.closed) on a brand's Connect FUNDING
+ * charge. Match the dispute's charge → PaymentIntent to our funding rows and ALERT on
+ * the outcome (won/lost). Alert-only: auto-resuming blocked creators on a dispute-win is
+ * a DEFERRED owner decision (ACH disputes are effectively final), so we make the outcome
+ * observable without mutating money state. Returns the count of funding rows matched so
+ * the webhook can suppress the generic platform reversal fallthrough (mirrors the
+ * dispute-created handler).
+ */
+export async function handleFundingChargeDisputeClosed(
+  dispute: Stripe.Dispute,
+): Promise<{ count: number }> {
+  const chargeId =
+    typeof dispute.charge === "string" ? dispute.charge : dispute.charge?.id;
+  if (!chargeId) return { count: 0 };
+  const charge =
+    typeof dispute.charge === "string"
+      ? await getStripe().charges.retrieve(chargeId)
+      : dispute.charge;
+  const paymentIntentId = paymentIntentIdFromCharge(charge as Stripe.Charge);
+  if (!paymentIntentId) return { count: 0 };
+
+  const fundings = await prisma.payCycleFunding.findMany({
+    where: { stripePaymentIntentId: paymentIntentId },
+    select: { id: true, payCycleId: true },
+  });
+  for (const funding of fundings) {
+    await recordAlert({
+      severity: dispute.status === "won" ? "WARN" : "ERROR",
+      source: ALERT_SOURCES.API_STRIPE_WEBHOOK,
+      code: ALERT_CODES.STRIPE_CONNECT_FUNDING_DISPUTE_CLOSED,
+      message: `Dispute on Connect funding for pay cycle ${funding.payCycleId} (paymentIntent ${paymentIntentId}) closed as "${dispute.status}". The funding stays DISPUTED and creators stay blocked (auto-resume on a win is a deferred decision) — reconcile by hand if the cycle should now pay out.`,
+      entityType: "payCycle",
+      entityId: funding.payCycleId,
+      context: {
+        payCycleId: funding.payCycleId,
+        fundingId: funding.id,
+        paymentIntentId,
+        disputeStatus: dispute.status,
+      },
+    });
+  }
+  return { count: fundings.length };
+}
+
+/**
+ * F3 (CRITICAL) — a brand's Connect FUNDING ACH charge was refunded (e.g. a late
+ * ACH return clawed the money back). ATOMICALLY, in one transaction:
+ *   1. move the funding OUT of any collected/in-flight state to REFUNDED, and
+ *   2. HALT every UNSENT transfer for that funding — PENDING and the re-armable
+ *      INELIGIBLE rows — to terminal FAILED, so a creator who later becomes READY
+ *      can NEVER be re-armed and paid out of platform funds Stripe already clawed
+ *      back (`rearmIneligibleTransfersOnAccountReady` filters funding FUNDS_AVAILABLE,
+ *      so the REFUNDED flip alone stops future re-arms; halting the rows makes the
+ *      already-PENDING ones dead too).
+ * Already-SENT transfers (TRANSFERRED/PROCESSING/REVERSED) are NOT touched — that
+ * money already left the platform and clawback is a brand-side liability (mirrors
+ * the owner's alert-only decision for post-send reversals). Idempotent: a redelivered
+ * charge.refunded finds the funding already REFUNDED and no unsent rows, updating 0.
+ */
+async function haltFundingOnRefund(args: {
+  fundingId: string;
+  payCycleId: string;
+  paymentIntentId: string;
+  chargeId: string | null;
+}): Promise<{ fundingFlipped: number; transfersHalted: number }> {
+  const { fundingId, payCycleId, paymentIntentId, chargeId } = args;
+  const result = await prisma.$transaction(async (tx) => {
+    const flipped = await tx.payCycleFunding.updateMany({
+      where: {
+        id: fundingId,
+        status: {
+          in: ["PAYMENT_PROCESSING", "PAYMENT_SUCCEEDED", "FUNDS_AVAILABLE"],
+        },
+      },
+      data: { status: "REFUNDED" },
+    });
+    const halted = await tx.payoutTransfer.updateMany({
+      where: {
+        payCycleFundingId: fundingId,
+        transferStatus: { in: ["PENDING", "INELIGIBLE"] },
+      },
+      data: {
+        transferStatus: "FAILED",
+        failureReason: FUNDING_REFUNDED_TRANSFER_REASON,
+      },
+    });
+    return { fundingFlipped: flipped.count, transfersHalted: halted.count };
+  });
+
+  // Alert regardless (entity-scoped per cycle → dedupes on webhook redelivery). We
+  // do change status now (F3), unlike the prior alert-only G11(b) behaviour, because
+  // leaving the funding FUNDS_AVAILABLE is exactly what let the transfer worker keep
+  // paying creators from refunded money.
+  await recordAlert({
+    severity: "ERROR",
+    source: ALERT_SOURCES.API_STRIPE_WEBHOOK,
+    code: ALERT_CODES.STRIPE_CONNECT_FUNDING_REFUNDED,
+    message: `Connect funding charge refunded for pay cycle ${payCycleId} (paymentIntent ${paymentIntentId}) — the brand's ACH debit was reversed. Funding moved to REFUNDED and ${result.transfersHalted} unsent creator transfer(s) halted so no platform-funded payout fires against clawed-back money. Already-sent transfers are NOT reversed; reconcile by hand.`,
+    entityType: "payCycle",
+    entityId: payCycleId,
+    context: {
+      payCycleId,
+      fundingId,
+      paymentIntentId,
+      chargeId,
+      fundingFlippedToRefunded: result.fundingFlipped,
+      transfersHalted: result.transfersHalted,
+    },
+  });
+  return result;
+}
+
+/**
+ * F3 — webhook entry point for a refund on a brand's Connect funding charge. Matches
+ * the charge's PaymentIntent to PayCycleFunding rows and halts each (see
+ * haltFundingOnRefund). Returns the number of funding rows MATCHED by the PI so the
+ * webhook can suppress the generic platform-charge reversal alert (mirrors the
+ * dispute handler's `count`); a matched-but-already-REFUNDED redelivery still counts,
+ * keeping the suppression stable.
+ */
+export async function handleFundingChargeRefunded(
+  charge: Stripe.Charge,
+): Promise<{ count: number }> {
+  const paymentIntentId = paymentIntentIdFromCharge(charge);
+  if (!paymentIntentId) return { count: 0 };
+  const fundings = await prisma.payCycleFunding.findMany({
+    where: { stripePaymentIntentId: paymentIntentId },
+    select: { id: true, payCycleId: true },
+  });
+  for (const funding of fundings) {
+    await haltFundingOnRefund({
+      fundingId: funding.id,
+      payCycleId: funding.payCycleId,
+      paymentIntentId,
+      chargeId: charge.id,
+    });
+  }
+  return { count: fundings.length };
 }
 
 async function retrieveBalanceTransaction(
@@ -1461,6 +1653,46 @@ async function backfillOrphanedFundingPaymentIntents(limit: number): Promise<num
     backfilled += claimed.count;
   }
   return backfilled;
+}
+
+/**
+ * F5 — alert (HOLD) on aged PAYMENT_PROCESSING fundings that STILL have a null
+ * PaymentIntent id after the backfill pass could not rediscover one. Only rows older
+ * than AGED_ORPHAN_FUNDING_GRACE_MS are touched, so a legitimately just-claimed row
+ * whose PI is a few seconds from being search-visible is never falsely alerted. We do
+ * NOT auto-reset PAYMENT_PROCESSING→PENDING: a create that threw AFTER Stripe accepted
+ * it could still surface a real PI, and a blind reset would risk a double debit — the
+ * safe minimum is to surface it for a human. Entity-scoped per cycle so it dedupes.
+ */
+async function alertAgedOrphanedFundingWithoutPi(limit: number): Promise<void> {
+  const cutoff = new Date(Date.now() - AGED_ORPHAN_FUNDING_GRACE_MS);
+  const aged = await prisma.payCycleFunding.findMany({
+    where: {
+      status: "PAYMENT_PROCESSING",
+      stripePaymentIntentId: null,
+      updatedAt: { lt: cutoff },
+    },
+    select: { id: true, payCycleId: true },
+    take: limit,
+  });
+  for (const f of aged) {
+    await recordAlert({
+      severity: "ERROR",
+      source: ALERT_SOURCES.STRIPE_CONNECT_PAYOUTS,
+      code: ALERT_CODES.STRIPE_CONNECT_STRAND_DETECTED,
+      message: `Aged in-flight debit with no PaymentIntent id: pay cycle ${f.payCycleId} funding has been PAYMENT_PROCESSING with a NULL stripePaymentIntentId for over ${Math.round(AGED_ORPHAN_FUNDING_GRACE_MS / 60000)} min, and a Stripe search could not rediscover its PaymentIntent — held (NOT auto-reset to avoid a double debit). Reconcile by hand: confirm in Stripe whether the ACH debit fired.`,
+      entityType: "payCycle",
+      entityId: f.payCycleId,
+      context: {
+        payCycleId: f.payCycleId,
+        fundingId: f.id,
+        fundingStatus: "PAYMENT_PROCESSING",
+        missingPaymentIntentId: true,
+        aged: true,
+        held: true,
+      },
+    });
+  }
 }
 
 /**
@@ -1659,6 +1891,15 @@ export async function runStripeConnectFundingReconciliation(params: {
     params.limit ?? 50,
   );
 
+  // F5: the ON-path strand the OFF-path already alerts (case (b) above). A funding
+  // claimed PAYMENT_PROCESSING BEFORE the PI create, then a SIGKILL before the create
+  // reached Stripe (or after, but Stripe search still can't rediscover it), leaves it
+  // PAYMENT_PROCESSING + null PI FOREVER: the fund job scans PENDING, this reconciler
+  // loop below requires a non-null PI, and backfill just failed to find one. Instead of
+  // silently continuing (the pre-H behaviour on the ON path), ALERT/HOLD once the row is
+  // aged past the Stripe-search-lag grace, so an operator reconciles by hand.
+  await alertAgedOrphanedFundingWithoutPi(params.limit ?? 50);
+
   const rows = await prisma.payCycleFunding.findMany({
     where: {
       status: { in: ["PAYMENT_PROCESSING", "PAYMENT_SUCCEEDED"] },
@@ -1756,6 +1997,27 @@ export async function runStripeConnectFundingReconciliation(params: {
         },
       });
       skipped += 1;
+      continue;
+    }
+
+    // F3: the PI succeeded, but a late ACH RETURN can refund the funding charge
+    // between success and this reconcile pass. If it did, NEVER advance to
+    // FUNDS_AVAILABLE (which opens the transfer lane) — atomically move the funding
+    // to REFUNDED and halt its unsent transfers instead, so no creator is paid from
+    // clawed-back money. Inspect the live charge's refund flags directly.
+    const settleCharge = await latestCharge(paymentIntent);
+    if (
+      settleCharge &&
+      (settleCharge.refunded === true ||
+        (settleCharge.amount_refunded ?? 0) > 0)
+    ) {
+      await haltFundingOnRefund({
+        fundingId: row.id,
+        payCycleId: row.payCycleId,
+        paymentIntentId: paymentIntent.id,
+        chargeId: settleCharge.id,
+      });
+      updated += 1;
       continue;
     }
 
@@ -2029,6 +2291,27 @@ export async function runStripeConnectTransferJob(params: {
           },
         });
       }
+      continue;
+    }
+
+    // F8-connect: re-read the kill switch FRESH immediately before this irreversible
+    // transfer create. The batch checked it once (top of the job) before a loop of up
+    // to 100 sends; an operator turning payouts OFF mid-incident must stop the rows not
+    // yet sent. On OFF, leave this row PENDING (unclaimed) so it resumes when re-enabled.
+    if (!(await enabled())) {
+      skipped += 1;
+      continue;
+    }
+    // F3: re-read the funding status FRESH. A charge.refunded (or reconcile refund
+    // check) can flip the funding to REFUNDED after this batch was selected; never send
+    // a creator transfer against clawed-back funds. On anything but FUNDS_AVAILABLE,
+    // skip (the refund halt has already flipped this row's siblings to FAILED).
+    const freshFunding = await prisma.payCycleFunding.findUnique({
+      where: { id: row.payCycleFundingId },
+      select: { status: true },
+    });
+    if (freshFunding?.status !== "FUNDS_AVAILABLE") {
+      skipped += 1;
       continue;
     }
 
@@ -2570,20 +2853,106 @@ export async function runStripeConnectPayoutTracking(params: {
   limit?: number;
 } = {}): Promise<StripeConnectJobResult> {
   if (!(await enabled())) return { scanned: 0, updated: 0, skipped: 0 };
-  const rows = await prisma.payoutTransfer.findMany({
+  const limit = params.limit ?? 100;
+
+  // (1) Bootstrap: a freshly TRANSFERRED transfer begins payoutStatus UNKNOWN. Flip it
+  // to IN_TRANSIT so the stale poll below has a definite "waiting on a bank payout"
+  // state to age from.
+  const bootstrap = await prisma.payoutTransfer.findMany({
+    where: { transferStatus: "TRANSFERRED", payoutStatus: "UNKNOWN" },
+    select: { id: true },
+    take: limit,
+  });
+  let updated = 0;
+  if (bootstrap.length > 0) {
+    const flip = await prisma.payoutTransfer.updateMany({
+      where: {
+        id: { in: bootstrap.map((r) => r.id) },
+        payoutStatus: "UNKNOWN",
+      },
+      data: { payoutStatus: "IN_TRANSIT" },
+    });
+    updated += flip.count;
+  }
+
+  // (2) F6: actively POLL Stripe for STALE IN_TRANSIT transfers. Money landing in a
+  // creator's bank is driven by a connected-account payout, whose paid/failed webhook
+  // can be missed once Stripe exhausts delivery — leaving the transfer IN_TRANSIT and
+  // its sentinel Payment unsettled forever (the pre-H bug: this job only ever flipped
+  // UNKNOWN→IN_TRANSIT and never queried Stripe). For every connected account with a
+  // stale IN_TRANSIT transfer, list its recent payouts and drive the SAME settlement
+  // path a webhook would (handleConnectedAccountPayoutEvent) — which correlates by the
+  // payout's balance transactions and flips only the transfers in THAT batch.
+  const staleCutoff = new Date(Date.now() - STALE_IN_TRANSIT_GRACE_MS);
+  const stale = await prisma.payoutTransfer.findMany({
     where: {
       transferStatus: "TRANSFERRED",
-      payoutStatus: "UNKNOWN",
+      payoutStatus: "IN_TRANSIT",
+      stripeTransferId: { not: null },
+      updatedAt: { lt: staleCutoff },
     },
-    select: { id: true },
-    take: params.limit ?? 100,
+    select: {
+      id: true,
+      user: {
+        select: {
+          connectedPayoutAccount: { select: { stripeAccountId: true } },
+        },
+      },
+    },
+    take: limit,
   });
-  if (rows.length === 0) return { scanned: 0, updated: 0, skipped: 0 };
-  const update = await prisma.payoutTransfer.updateMany({
-    where: { id: { in: rows.map((row) => row.id) }, payoutStatus: "UNKNOWN" },
-    data: { payoutStatus: "IN_TRANSIT" },
-  });
-  return { scanned: rows.length, updated: update.count, skipped: 0 };
+
+  const accountIds = [
+    ...new Set(
+      stale
+        .map((r) => r.user.connectedPayoutAccount?.stripeAccountId)
+        .filter((id): id is string => !!id),
+    ),
+  ];
+
+  let skipped = 0;
+  for (const accountId of accountIds) {
+    let payouts: Stripe.ApiList<Stripe.Payout>;
+    try {
+      payouts = await getStripe().payouts.list(
+        { limit: 100 },
+        { stripeAccount: accountId },
+      );
+    } catch (err) {
+      // Could not poll this account's payouts — surface it rather than leaving the
+      // stale transfers silently IN_TRANSIT. Entity-scoped per account so it dedupes.
+      skipped += 1;
+      await recordAlert({
+        severity: "WARN",
+        source: ALERT_SOURCES.STRIPE_CONNECT_PAYOUTS,
+        code: ALERT_CODES.STRIPE_RECONCILIATION_DIVERGENCE,
+        message: `Payout tracking could not list payouts for connected account ${accountId} to settle stale IN_TRANSIT transfers — will retry next tick. ${err instanceof Error ? err.message : String(err)}`,
+        entityType: "connectedPayoutAccount",
+        entityId: accountId,
+        context: { stripeAccountId: accountId },
+      });
+      continue;
+    }
+    for (const payout of payouts.data) {
+      if (payout.status === "paid") {
+        const res = await handleConnectedAccountPayoutEvent(
+          payout,
+          accountId,
+          "PAID",
+        );
+        updated += res.count;
+      } else if (payout.status === "failed" || payout.status === "canceled") {
+        const res = await handleConnectedAccountPayoutEvent(
+          payout,
+          accountId,
+          "FAILED",
+        );
+        updated += res.count;
+      }
+    }
+  }
+
+  return { scanned: bootstrap.length + stale.length, updated, skipped };
 }
 
 export async function runStripeConnectMoneyMovementReconciliation(): Promise<{

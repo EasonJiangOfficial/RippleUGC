@@ -14,14 +14,15 @@ const mockGuardImpersonation = vi.hoisted(() =>
 const mockBlockCommunity = vi.hoisted(() =>
   vi.fn(async (): Promise<unknown> => null),
 );
-const mockResolveRoute = vi.hoisted(() =>
-  vi.fn(async (): Promise<string> => "WISE_BATCH"),
-);
 const mockEnqueueRetry = vi.hoisted(() =>
   vi.fn(async (..._a: unknown[]) => "wise-batch-cycle-1-retry-29000000"),
 );
+// F13: the route now gates on THIS cycle's own WISE-sentinel rows
+// (prisma.payment.count where provider=WISE + PENDING/APPROVED), NOT on the brand's
+// CURRENT resolvePayoutRoute. mockPrisma gains payment.count.
 const mockPrisma = vi.hoisted(() => ({
   payCycle: { findFirst: vi.fn() },
+  payment: { count: vi.fn() },
 }));
 
 vi.mock("@/lib/brand-auth", () => ({
@@ -34,10 +35,8 @@ vi.mock("@/lib/community", () => ({
   blockIfCommunityOrg: () => mockBlockCommunity(),
 }));
 vi.mock("@/lib/prisma", () => ({ prisma: mockPrisma }));
-vi.mock("@/lib/pay-cycle-service", () => ({
-  resolvePayoutRoute: () => mockResolveRoute(),
-}));
 vi.mock("@/lib/payout/wise-batch-queue", () => ({
+  WISE_PAYMENT_PROVIDER: "WISE",
   enqueueWiseBatchPayoutRetry: (...a: unknown[]) => mockEnqueueRetry(...a),
 }));
 
@@ -58,16 +57,17 @@ beforeEach(() => {
   vi.clearAllMocks();
   mockGuardImpersonation.mockResolvedValue(null);
   mockBlockCommunity.mockResolvedValue(null);
-  mockResolveRoute.mockResolvedValue("WISE_BATCH");
   mockEnqueueRetry.mockResolvedValue("wise-batch-cycle-1-retry-29000000");
   mockPrisma.payCycle.findFirst.mockResolvedValue({
     id: "cycle-1",
     status: "CLOSED",
   });
+  // Default: the cycle HAS unsent WISE-sentinel rows → it is a genuine Wise batch.
+  mockPrisma.payment.count.mockResolvedValue(2);
 });
 
 describe("POST retry-wise-batch", () => {
-  it("OWNER + CLOSED + WISE_BATCH → 200, enqueues with a FRESH jobId (never wise-batch-<id>)", async () => {
+  it("OWNER + CLOSED + has unsent WISE-sentinel rows → 200, enqueues with a FRESH jobId (never wise-batch-<id>)", async () => {
     mockRequireBrandSession.mockResolvedValue(owner());
 
     const res = await POST(makeReq(), params());
@@ -76,10 +76,32 @@ describe("POST retry-wise-batch", () => {
     expect(res.status).toBe(200);
     expect(body.ok).toBe(true);
     expect(mockEnqueueRetry).toHaveBeenCalledWith("cycle-1");
+    // F13: the gate counts THIS cycle's own provider=WISE PENDING/APPROVED sentinel rows.
+    expect(mockPrisma.payment.count).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({
+          payCycleId: "cycle-1",
+          provider: "WISE",
+          status: { in: ["PENDING", "APPROVED"] },
+        }),
+      }),
+    );
     // The returned jobId must NOT be the deterministic close-time id (which BullMQ
     // would swallow). enqueueWiseBatchPayoutRetry mints a fresh, bucketed id.
     expect(body.jobId).not.toBe("wise-batch-cycle-1");
     expect(body.jobId).toContain("retry");
+  });
+
+  it("F13: a genuine Wise cycle is retryable EVEN AFTER the brand switched its live route away from Wise (the gate keys on the cycle's own sentinel rows, not the brand's current route)", async () => {
+    mockRequireBrandSession.mockResolvedValue(owner());
+    // The brand's current route is irrelevant now — resolvePayoutRoute is not even
+    // imported. What matters is that this closed cycle still has unsent WISE rows.
+    mockPrisma.payment.count.mockResolvedValue(3);
+
+    const res = await POST(makeReq(), params());
+
+    expect(res.status).toBe(200);
+    expect(mockEnqueueRetry).toHaveBeenCalledWith("cycle-1");
   });
 
   it("MANAGER (non-owner) → 403, nothing enqueued", async () => {
@@ -145,9 +167,9 @@ describe("POST retry-wise-batch", () => {
     expect(mockEnqueueRetry).not.toHaveBeenCalled();
   });
 
-  it("a brand NOT on the Wise batch lane (resolvePayoutRoute !== WISE_BATCH) → 400, nothing enqueued", async () => {
+  it("F13: a historical MANUAL/LEGACY closed cycle (NO unsent WISE-sentinel rows, count 0) → 400, nothing enqueued (never auto-pays a cycle it was not closed as a Wise batch)", async () => {
     mockRequireBrandSession.mockResolvedValue(owner());
-    mockResolveRoute.mockResolvedValue("LEGACY_MANUAL");
+    mockPrisma.payment.count.mockResolvedValue(0); // no provider=WISE PENDING/APPROVED rows
 
     const res = await POST(makeReq(), params());
 

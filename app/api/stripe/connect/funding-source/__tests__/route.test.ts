@@ -285,6 +285,69 @@ describe("brand funding source routes", () => {
     errorSpy.mockRestore();
   });
 
+  // ── F14: the BILLABLE balance refresh gets the same money-action stack as the
+  // sibling funding-source mutations. Every denied path must NOT incur the charge. ──
+  it("F14: a MANAGER (non-OWNER) is 403'd on balance refresh — the billable FC refresh is NEVER invoked, guards after the OWNER check not reached", async () => {
+    const { balance } = await loadRoutes(true, true);
+    mockRequireBrandSession.mockResolvedValue({
+      brandId: "brand-1",
+      userId: "brand-1",
+      teamRole: "MANAGER",
+      error: null,
+    });
+
+    const res = await balance.POST();
+
+    expect(res.status).toBe(403);
+    expect(mockRefreshBalance).not.toHaveBeenCalled();
+    // The OWNER check precedes the impersonation + community guards.
+    expect(mockGuardImpersonation).not.toHaveBeenCalled();
+    expect(mockBlockCommunity).not.toHaveBeenCalled();
+  });
+
+  it("F14: admin act-as is BLOCKED on balance refresh (guard 403) — no billable refresh", async () => {
+    const { balance } = await loadRoutes(true, true);
+    mockGuardImpersonation.mockResolvedValue(
+      NextResponse.json({ error: "impersonation" }, { status: 403 }),
+    );
+
+    const res = await balance.POST();
+    const json = await res.json();
+
+    expect(res.status).toBe(403);
+    expect(json.error).toBe("impersonation");
+    expect(mockRefreshBalance).not.toHaveBeenCalled();
+  });
+
+  it("F14: a community org is BLOCKED on balance refresh — no billable refresh", async () => {
+    const { balance } = await loadRoutes(true, true);
+    mockBlockCommunity.mockResolvedValue(
+      NextResponse.json({ error: "community orgs are metrics-only" }, { status: 403 }),
+    );
+
+    const res = await balance.POST();
+
+    expect(res.status).toBe(403);
+    expect(mockBlockCommunity).toHaveBeenCalledWith("brand-1");
+    expect(mockRefreshBalance).not.toHaveBeenCalled();
+  });
+
+  it("F14: an OWNER who is not impersonating and not community proceeds — the refresh IS invoked exactly once", async () => {
+    const { balance } = await loadRoutes(true, true);
+    mockRefreshBalance.mockResolvedValue({
+      balanceCents: 100000,
+      balanceCurrency: "usd",
+      available: true,
+    });
+
+    const res = await balance.POST();
+
+    expect(res.status).toBe(200);
+    expect(mockGuardImpersonation).toHaveBeenCalledTimes(1);
+    expect(mockRefreshBalance).toHaveBeenCalledTimes(1);
+    expect(mockRefreshBalance).toHaveBeenCalledWith("brand-1");
+  });
+
   it("DELETE 404s with the flag off before auth or Stripe calls", async () => {
     const { status } = await loadRoutes(false);
 

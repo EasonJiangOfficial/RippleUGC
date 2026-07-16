@@ -89,13 +89,25 @@ vi.mock("@/lib/stripe/event-ledger", () => ({
 }));
 
 const mockHandleFundingDispute = vi.fn();
+// F3/F4: the route now routes charge.refunded → handleFundingChargeRefunded and
+// charge.dispute.closed → handleFundingChargeDisputeClosed BEFORE the platform
+// fallback. Mocked here (deep halt/alert behaviour is unit-tested in
+// connect-payouts-worker.test.ts) so these platform-path tests can control whether
+// a funding match short-circuits the platform reversal alert.
+const mockHandleFundingRefunded = vi.fn();
+const mockHandleFundingDisputeClosed = vi.fn();
 vi.mock("@/lib/stripe/connect-payouts-worker", () => ({
   handleFundingChargeDisputeCreated: (...a: unknown[]) =>
     mockHandleFundingDispute(...a),
+  handleFundingChargeDisputeClosed: (...a: unknown[]) =>
+    mockHandleFundingDisputeClosed(...a),
+  handleFundingChargeRefunded: (...a: unknown[]) =>
+    mockHandleFundingRefunded(...a),
   handleConnectedAccountPayoutEvent: vi.fn(),
   handleFundingPaymentIntentFailed: vi.fn(),
   handleFundingPaymentIntentSucceeded: vi.fn(),
   handlePayoutTransferEvent: vi.fn(),
+  rearmIneligibleTransfersOnAccountReady: vi.fn(),
 }));
 
 vi.mock("@/lib/portfolio/lifecycle", () => ({
@@ -132,6 +144,10 @@ beforeEach(() => {
   mockInsertLedger.mockResolvedValue({ inserted: true, succeeded: false });
   mockMarkLedgerProcessed.mockResolvedValue({});
   mockHandleFundingDispute.mockResolvedValue({ count: 0 });
+  // F3/F4 default: no funding match, so charge.refunded / dispute.closed fall
+  // through to the platform plan/portfolio reversal path these tests exercise.
+  mockHandleFundingRefunded.mockResolvedValue({ count: 0 });
+  mockHandleFundingDisputeClosed.mockResolvedValue({ count: 0 });
   mockRecordAlert.mockResolvedValue(undefined);
   mockPortfolioFindFirst.mockResolvedValue(null);
   mockUserFindFirst.mockResolvedValue(null);
@@ -283,6 +299,64 @@ describe("charge.dispute.created — Connect vs platform split on event.account"
 });
 
 describe("charge.refunded — platform plan/portfolio visibility", () => {
+  it("F3: a refund that MATCHES a brand funding charge is routed to handleFundingChargeRefunded and SHORT-CIRCUITS the platform reversal path (no plan/portfolio lookup, no platform alert)", async () => {
+    mockConstructEvent.mockReturnValue({
+      id: "evt_refund_funding",
+      type: "charge.refunded",
+      livemode: false,
+      data: {
+        object: {
+          id: "ch_fund",
+          payment_intent: "pi_fund",
+          customer: "cus_brand",
+          amount_refunded: 1000000,
+        },
+      },
+    });
+    // The funding handler matched (and, in prod, flipped REFUNDED + halted transfers).
+    mockHandleFundingRefunded.mockResolvedValue({ count: 1 });
+
+    const res = await POST(makeReq());
+
+    expect(res.status).toBe(200);
+    expect(mockHandleFundingRefunded).toHaveBeenCalledTimes(1);
+    // Dispatch broke on the funding match: the platform plan/portfolio fallback and
+    // its user-plan alert are NEVER reached.
+    expect(mockPortfolioFindFirst).not.toHaveBeenCalled();
+    expect(mockUserFindFirst).not.toHaveBeenCalled();
+    expect(mockRecordAlert).not.toHaveBeenCalled();
+  });
+
+  it("F4: charge.dispute.closed with NO event.account is routed to handleFundingChargeDisputeClosed (not dropped at the default ack)", async () => {
+    mockConstructEvent.mockReturnValue({
+      id: "evt_dispute_closed",
+      type: "charge.dispute.closed",
+      livemode: false,
+      data: { object: { id: "dp_1", charge: "ch_d", status: "lost" } },
+    });
+    mockHandleFundingDisputeClosed.mockResolvedValue({ count: 1 });
+
+    const res = await POST(makeReq());
+
+    expect(res.status).toBe(200);
+    expect(mockHandleFundingDisputeClosed).toHaveBeenCalledTimes(1);
+  });
+
+  it("F4: charge.dispute.closed on a CONNECTED account (event.account set) is a NO-OP — the creator's own dispute", async () => {
+    mockConstructEvent.mockReturnValue({
+      id: "evt_dispute_closed_conn",
+      type: "charge.dispute.closed",
+      account: "acct_creator",
+      livemode: false,
+      data: { object: { id: "dp_2", charge: "ch_d2", status: "won" } },
+    });
+
+    const res = await POST(makeReq());
+
+    expect(res.status).toBe(200);
+    expect(mockHandleFundingDisputeClosed).not.toHaveBeenCalled();
+  });
+
   it("platform plan refund (no event.account, no portfolio match) → ONE WARN user alert", async () => {
     mockConstructEvent.mockReturnValue({
       id: "evt_refund_plan",

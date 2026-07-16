@@ -23,14 +23,21 @@ vi.mock("@/lib/payout/wise-payouts", () => ({
   getWiseTransferStatus: (...a: unknown[]) => mockGetTransferStatus(...a),
 }));
 
-// Real state mapper (pure) — but avoid loading the webhook's prisma graph.
+// Real state mapper (pure) — but avoid loading the webhook's prisma graph. F9:
+// bounced_back is NON-terminal (→ SENT); only funds_refunded/cancelled/charged_back
+// are terminal FAILED. isWiseReversalState (used by the F9 CONFIRMED-reversal
+// backstop) classifies the money-came-back states.
 vi.mock("@/lib/payout/wise-webhook", () => ({
   mapWiseStateToPaymentStatus: (state: string) =>
     state === "outgoing_payment_sent"
       ? "CONFIRMED"
-      : ["funds_refunded", "cancelled", "bounced_back", "charged_back"].includes(state)
+      : ["funds_refunded", "cancelled", "charged_back"].includes(state)
         ? "FAILED"
-        : null,
+        : state === "bounced_back"
+          ? "SENT"
+          : null,
+  isWiseReversalState: (state: string) =>
+    ["bounced_back", "funds_refunded", "charged_back"].includes(state),
 }));
 
 const mockDecrypt = vi.hoisted(() => vi.fn((s: string) => s));
@@ -80,6 +87,7 @@ vi.mock("@/lib/prisma", () => ({ prisma: mockPrisma }));
 import {
   runWiseBatchPayout,
   runWiseBatchTracking,
+  runWiseConfirmedReversalBackstop,
   runWiseBatchStrandObserver,
   runWiseBatchSentNoIdSweep,
 } from "@/lib/payout/wise-batch";
@@ -522,6 +530,35 @@ describe("runWiseBatchPayout — G2 kill switch recheck", () => {
 
     expect(mockSendWisePayout).toHaveBeenCalledTimes(1);
   });
+
+  it("F8-wise: flipping the switch OFF MID-BATCH (after the first send) stops the SECOND creator — only ONE send, remaining row left PENDING, kill-switch alert", async () => {
+    // Two eligible Wise creators. The switch is ON through the first send, then an
+    // operator flips it OFF mid-incident. Robust to the exact getWisePayoutsEnabled
+    // call count: ON until the first send fires, OFF thereafter.
+    wireRows([
+      { id: "pW1", creatorId: "cW1", amount: "40.00", method: "WISE", wiseEmail: "w1@w.com" },
+      { id: "pW2", creatorId: "cW2", amount: "35.00", method: "WISE", wiseEmail: "w2@w.com" },
+    ]);
+    mockGetWisePayoutsEnabled.mockImplementation(
+      async () => mockSendWisePayout.mock.calls.length === 0,
+    );
+
+    await runWiseBatchPayout({ payCycleId: "cycle-1" });
+
+    // Only the FIRST creator was paid; the mid-batch OFF stopped the second.
+    expect(mockSendWisePayout).toHaveBeenCalledTimes(1);
+    // Exactly one SENT claim (the first row); the second stays PENDING+WISE for retry.
+    expect(sentClaimCalls()).toHaveLength(1);
+    const killAlerts = mockRecordAlert.mock.calls.filter(
+      (c) => (c[0] as { code: string }).code === "WISE_BATCH_KILLED_BY_SWITCH",
+    );
+    expect(killAlerts).toHaveLength(1);
+    expect(killAlerts[0][0]).toMatchObject({
+      code: "WISE_BATCH_KILLED_BY_SWITCH",
+      entityType: "payCycle",
+      entityId: "cycle-1",
+    });
+  });
 });
 
 describe("runWiseBatchPayout — G3(b) funding outcomes (batch lane)", () => {
@@ -906,6 +943,85 @@ describe("runWiseBatchStrandObserver — CLOSED WISE cycle stuck PENDING", () =>
 
     await runWiseBatchStrandObserver();
 
+    expect(mockRecordAlert).not.toHaveBeenCalled();
+  });
+});
+
+// F9 — the CONFIRMED reversal poll backstop catches a MISSED post-CONFIRM reversal
+// webhook: it re-polls recently-CONFIRMED Wise transfers and, on a reversal state,
+// alerts + notifies the brand WITHOUT mutating the row (owner accounting decision).
+describe("runWiseConfirmedReversalBackstop — F9 missed-reversal catch", () => {
+  beforeEach(() => {
+    mockGetTransferStatus.mockReset();
+    mockPrisma.payment.findMany.mockReset();
+    mockPrisma.payment.update.mockReset();
+    mockPrisma.payment.updateMany.mockReset();
+  });
+
+  function confirmedRow(overrides: Record<string, unknown> = {}) {
+    return {
+      id: "pay-conf-1",
+      brandId: "brand-1",
+      providerPayoutId: "9001",
+      amount: dec("40.00"),
+      currency: "USD",
+      payCycleId: "cycle-1",
+      ...overrides,
+    };
+  }
+
+  it("a CONFIRMED transfer that Wise now reports as funds_refunded → CRITICAL alert + brand notice, and the row is NEVER mutated", async () => {
+    mockPrisma.payment.findMany.mockResolvedValue([confirmedRow()]);
+    mockGetTransferStatus.mockResolvedValue({ status: "funds_refunded" });
+
+    await runWiseConfirmedReversalBackstop();
+
+    expect(mockGetTransferStatus).toHaveBeenCalledWith("brand-1", 9001);
+    expect(mockRecordAlert).toHaveBeenCalledWith(
+      expect.objectContaining({
+        code: "WISE_PAYOUT_REVERSED_POST_CONFIRM",
+        severity: "CRITICAL",
+        entityType: "payment",
+        entityId: "pay-conf-1",
+        context: expect.objectContaining({
+          wiseStatus: "funds_refunded",
+          detectedBy: "poll-backstop",
+        }),
+      }),
+    );
+    expect(mockCreateNotification).toHaveBeenCalledWith(
+      expect.objectContaining({ userId: "brand-1", type: "PAYMENT_FAILED" }),
+    );
+    // NEVER mutates the money row (the accounting decision is the owner's).
+    expect(mockPrisma.payment.update).not.toHaveBeenCalled();
+    expect(mockPrisma.payment.updateMany).not.toHaveBeenCalled();
+  });
+
+  it("a CONFIRMED transfer still reported delivered (outgoing_payment_sent) → NO alert, NO notice", async () => {
+    mockPrisma.payment.findMany.mockResolvedValue([confirmedRow()]);
+    mockGetTransferStatus.mockResolvedValue({ status: "outgoing_payment_sent" });
+
+    await runWiseConfirmedReversalBackstop();
+
+    expect(mockRecordAlert).not.toHaveBeenCalled();
+    expect(mockCreateNotification).not.toHaveBeenCalled();
+  });
+
+  it("a transfer whose status probe returns null (transient) is skipped without alert or crash", async () => {
+    mockPrisma.payment.findMany.mockResolvedValue([confirmedRow()]);
+    mockGetTransferStatus.mockResolvedValue(null);
+
+    await runWiseConfirmedReversalBackstop();
+
+    expect(mockRecordAlert).not.toHaveBeenCalled();
+  });
+
+  it("no recently-CONFIRMED Wise transfers → no polling, no alert", async () => {
+    mockPrisma.payment.findMany.mockResolvedValue([]);
+
+    await runWiseConfirmedReversalBackstop();
+
+    expect(mockGetTransferStatus).not.toHaveBeenCalled();
     expect(mockRecordAlert).not.toHaveBeenCalled();
   });
 });

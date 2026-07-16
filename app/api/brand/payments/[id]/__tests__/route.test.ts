@@ -4,9 +4,13 @@
  * not be manually flipped to a paid/approve state via the legacy lane.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { NextRequest } from "next/server";
+import { NextRequest, NextResponse } from "next/server";
 
-const mockRequireSession = vi.hoisted(() => vi.fn());
+// F10: auth moved from requireSession+inline requireBrand to requireBrandSession
+// (OWNER-scoped, brandId-resolved) + guardAdminImpersonation, mirroring the Pay-Now
+// money routes. The tests mock those two.
+const mockRequireBrandSession = vi.hoisted(() => vi.fn());
+const mockGuardImpersonation = vi.hoisted(() => vi.fn());
 const mockBlockIfCommunityOrg = vi.hoisted(() => vi.fn());
 const mockPrisma = vi.hoisted(() => ({
   user: { findUnique: vi.fn() },
@@ -20,7 +24,12 @@ const mockPrisma = vi.hoisted(() => ({
   payoutTransfer: { findUnique: vi.fn() },
 }));
 
-vi.mock("@/lib/session", () => ({ requireSession: () => mockRequireSession() }));
+vi.mock("@/lib/brand-auth", () => ({
+  requireBrandSession: () => mockRequireBrandSession(),
+}));
+vi.mock("@/lib/admin/impersonation", () => ({
+  guardAdminImpersonation: () => mockGuardImpersonation(),
+}));
 vi.mock("@/lib/community", () => ({
   blockIfCommunityOrg: (...a: unknown[]) => mockBlockIfCommunityOrg(...a),
 }));
@@ -50,7 +59,13 @@ function updatedRow(status: string) {
 describe("PATCH /api/brand/payments/[id] — Connect guard", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    mockRequireSession.mockResolvedValue({ userId: "brand-1", error: null });
+    mockRequireBrandSession.mockResolvedValue({
+      userId: "brand-1",
+      brandId: "brand-1",
+      teamRole: "OWNER",
+      error: null,
+    });
+    mockGuardImpersonation.mockResolvedValue(null);
     mockBlockIfCommunityOrg.mockResolvedValue(null);
     mockPrisma.user.findUnique.mockResolvedValue({ role: "BRAND" });
     mockPrisma.payment.findUnique.mockResolvedValue({
@@ -165,7 +180,13 @@ describe("PATCH /api/brand/payments/[id] — Connect guard", () => {
 describe("PATCH /api/brand/payments/[id] — G13(e) recovery-transition matrix", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    mockRequireSession.mockResolvedValue({ userId: "brand-1", error: null });
+    mockRequireBrandSession.mockResolvedValue({
+      userId: "brand-1",
+      brandId: "brand-1",
+      teamRole: "OWNER",
+      error: null,
+    });
+    mockGuardImpersonation.mockResolvedValue(null);
     mockBlockIfCommunityOrg.mockResolvedValue(null);
     mockPrisma.user.findUnique.mockResolvedValue({ role: "BRAND" });
     mockPrisma.payoutTransfer.findUnique.mockResolvedValue(null);
@@ -237,7 +258,13 @@ describe("PATCH /api/brand/payments/[id] — G13(e) recovery-transition matrix",
 describe("PATCH /api/brand/payments/[id] — org-root self-payment guard (task #75)", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    mockRequireSession.mockResolvedValue({ userId: "brand-1", error: null });
+    mockRequireBrandSession.mockResolvedValue({
+      userId: "brand-1",
+      brandId: "brand-1",
+      teamRole: "OWNER",
+      error: null,
+    });
+    mockGuardImpersonation.mockResolvedValue(null);
     mockBlockIfCommunityOrg.mockResolvedValue(null);
     mockPrisma.user.findUnique.mockResolvedValue({ role: "BRAND" });
     mockPrisma.payoutTransfer.findUnique.mockResolvedValue(null);
@@ -306,7 +333,13 @@ describe("PATCH /api/brand/payments/[id] — org-root self-payment guard (task #
 describe("PATCH /api/brand/payments/[id] — null FK rows are not misclassified as self-payment (post-#830)", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    mockRequireSession.mockResolvedValue({ userId: "brand-1", error: null });
+    mockRequireBrandSession.mockResolvedValue({
+      userId: "brand-1",
+      brandId: "brand-1",
+      teamRole: "OWNER",
+      error: null,
+    });
+    mockGuardImpersonation.mockResolvedValue(null);
     mockBlockIfCommunityOrg.mockResolvedValue(null);
     mockPrisma.user.findUnique.mockResolvedValue({ role: "BRAND" });
     mockPrisma.payoutTransfer.findUnique.mockResolvedValue(null);
@@ -348,5 +381,251 @@ describe("PATCH /api/brand/payments/[id] — null FK rows are not misclassified 
 
     expect(res.status).not.toBe(422);
     expect(res.status).toBe(200);
+  });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// F10 [HIGH] — the paid-state PATCH is a MONEY action: (a) OWNER-only + admin
+// act-as blocked + community blocked (money-action stack), and (b) a FORWARD-ONLY
+// status CAS so a provider-null CONFIRMED payment can never be flipped back to
+// APPROVED and paid a SECOND time via Pay Now. Every DENIED path must NOT mutate
+// the row (updateMany never runs, or claims 0 rows and the success re-read is
+// skipped).
+// ─────────────────────────────────────────────────────────────────────────────
+describe("PATCH /api/brand/payments/[id] — F10 money-action guards", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockRequireBrandSession.mockResolvedValue({
+      userId: "brand-1",
+      brandId: "brand-1",
+      teamRole: "OWNER",
+      error: null,
+    });
+    mockGuardImpersonation.mockResolvedValue(null);
+    mockBlockIfCommunityOrg.mockResolvedValue(null);
+    mockPrisma.payoutTransfer.findUnique.mockResolvedValue(null);
+    mockPrisma.payment.findUnique.mockResolvedValue({
+      brandId: "brand-1",
+      status: "PENDING",
+      payCycleId: null,
+      creatorId: "creator-1",
+    });
+    mockPrisma.payment.updateMany.mockResolvedValue({ count: 1 });
+    mockPrisma.payment.findUniqueOrThrow.mockResolvedValue(updatedRow("SENT"));
+  });
+
+  it("a MANAGER (non-OWNER) is 403'd BEFORE any lookup or mutation", async () => {
+    mockRequireBrandSession.mockResolvedValue({
+      userId: "va-1",
+      brandId: "brand-1",
+      teamRole: "MANAGER",
+      error: null,
+    });
+
+    const res = await PATCH(req({ status: "SENT" }), ctx("pay-1"));
+    const body = await res.json();
+
+    expect(res.status).toBe(403);
+    expect(body.error).toMatch(/only owners/i);
+    // Denied BEFORE the impersonation/community guards and any DB read/write.
+    expect(mockGuardImpersonation).not.toHaveBeenCalled();
+    expect(mockBlockIfCommunityOrg).not.toHaveBeenCalled();
+    expect(mockPrisma.payment.findUnique).not.toHaveBeenCalled();
+    expect(mockPrisma.payment.updateMany).not.toHaveBeenCalled();
+  });
+
+  it("admin act-as is BLOCKED by guardAdminImpersonation → 403, and the row is NEVER mutated", async () => {
+    mockGuardImpersonation.mockResolvedValue(
+      NextResponse.json({ error: "impersonation" }, { status: 403 }),
+    );
+
+    const res = await PATCH(req({ status: "CONFIRMED" }), ctx("pay-1"));
+    const body = await res.json();
+
+    expect(res.status).toBe(403);
+    expect(body.error).toBe("impersonation");
+    // The money mutation is never reached.
+    expect(mockPrisma.payment.findUnique).not.toHaveBeenCalled();
+    expect(mockPrisma.payment.updateMany).not.toHaveBeenCalled();
+  });
+
+  it("a community org is BLOCKED → the block's 403, no mutation", async () => {
+    mockBlockIfCommunityOrg.mockResolvedValue(
+      NextResponse.json({ error: "community orgs are metrics-only" }, { status: 403 }),
+    );
+
+    const res = await PATCH(req({ status: "SENT" }), ctx("pay-1"));
+
+    expect(res.status).toBe(403);
+    expect(mockBlockIfCommunityOrg).toHaveBeenCalledWith("brand-1");
+    expect(mockPrisma.payment.updateMany).not.toHaveBeenCalled();
+  });
+
+  it("propagates the auth error (401) and never reads/writes", async () => {
+    mockRequireBrandSession.mockResolvedValue({
+      userId: null,
+      brandId: null,
+      teamRole: null,
+      error: NextResponse.json({ error: "Unauthorized" }, { status: 401 }),
+    });
+
+    const res = await PATCH(req({ status: "SENT" }), ctx("pay-1"));
+
+    expect(res.status).toBe(401);
+    expect(mockPrisma.payment.findUnique).not.toHaveBeenCalled();
+    expect(mockPrisma.payment.updateMany).not.toHaveBeenCalled();
+  });
+
+  it("ownership is scoped to the RESOLVED brandId — a payment owned by another brand → 404", async () => {
+    mockPrisma.payment.findUnique.mockResolvedValue({
+      brandId: "brand-2", // a different brand's payment
+      status: "PENDING",
+      payCycleId: null,
+      creatorId: "creator-1",
+    });
+
+    const res = await PATCH(req({ status: "SENT" }), ctx("pay-1"));
+
+    expect(res.status).toBe(404);
+    expect(mockPrisma.payment.updateMany).not.toHaveBeenCalled();
+  });
+});
+
+// F10 — the forward-only paid-state CAS. The DB is mocked, so we (1) assert the
+// updateMany WHERE carries the correct legal-source set for the target (this fails
+// if the code drops the status CAS — the mutation-smoke anchor), and (2) simulate
+// the claim matching 0 rows for a backward/illegal transition and assert 409 with
+// the success re-read NEVER reached (the row is not advanced).
+describe("PATCH /api/brand/payments/[id] — F10 forward-only paid-state matrix", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockRequireBrandSession.mockResolvedValue({
+      userId: "brand-1",
+      brandId: "brand-1",
+      teamRole: "OWNER",
+      error: null,
+    });
+    mockGuardImpersonation.mockResolvedValue(null);
+    mockBlockIfCommunityOrg.mockResolvedValue(null);
+    mockPrisma.payoutTransfer.findUnique.mockResolvedValue(null);
+  });
+
+  async function patchPaid(
+    from: string,
+    to: string,
+    claimCount: number,
+    provider: string | null = null,
+  ) {
+    mockPrisma.payment.findUnique.mockResolvedValue({
+      brandId: "brand-1",
+      status: from,
+      payCycleId: null,
+      creatorId: "creator-1",
+    });
+    mockPrisma.payment.updateMany.mockResolvedValue({ count: claimCount });
+    mockPrisma.payment.findUniqueOrThrow.mockResolvedValue({
+      ...updatedRow(to),
+      provider,
+    });
+    return PATCH(req({ status: to }), ctx("pay-1"));
+  }
+
+  it("→ APPROVED claims with fromStatus {PENDING, APPROVED} (never SENT/CONFIRMED)", async () => {
+    await patchPaid("PENDING", "APPROVED", 1);
+    expect(mockPrisma.payment.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({
+          id: "pay-1",
+          status: { in: ["PENDING", "APPROVED"] },
+          OR: [{ provider: null }, { provider: { not: "STRIPE_CONNECT" } }],
+        }),
+      }),
+    );
+  });
+
+  it("→ SENT claims with fromStatus {PENDING, APPROVED, SENT}", async () => {
+    await patchPaid("APPROVED", "SENT", 1);
+    expect(mockPrisma.payment.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({
+          status: { in: ["PENDING", "APPROVED", "SENT"] },
+        }),
+      }),
+    );
+  });
+
+  it("→ CONFIRMED claims with fromStatus {PENDING, APPROVED, SENT, CONFIRMED} (idempotent, but forward only)", async () => {
+    await patchPaid("SENT", "CONFIRMED", 1);
+    expect(mockPrisma.payment.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({
+          status: { in: ["PENDING", "APPROVED", "SENT", "CONFIRMED"] },
+        }),
+      }),
+    );
+  });
+
+  it("forward PENDING → APPROVED is allowed → 200", async () => {
+    const res = await patchPaid("PENDING", "APPROVED", 1);
+    expect(res.status).toBe(200);
+  });
+
+  it("forward APPROVED → SENT is allowed → 200", async () => {
+    const res = await patchPaid("APPROVED", "SENT", 1);
+    expect(res.status).toBe(200);
+  });
+
+  it("forward SENT → CONFIRMED is allowed → 200", async () => {
+    const res = await patchPaid("SENT", "CONFIRMED", 1);
+    expect(res.status).toBe(200);
+  });
+
+  it("CRITICAL: CONFIRMED → APPROVED is FORBIDDEN → 409, row NOT advanced (the double-pay re-arm)", async () => {
+    // The claim's WHERE excludes CONFIRMED from APPROVED's legal source set, so a
+    // real DB matches 0 rows. We simulate that and assert 409 + no success re-read.
+    const res = await patchPaid("CONFIRMED", "APPROVED", 0);
+    expect(res.status).toBe(409);
+    // The APPROVED claim's legal source set never contains CONFIRMED.
+    expect(mockPrisma.payment.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({
+          status: { in: ["PENDING", "APPROVED"] },
+        }),
+      }),
+    );
+    // Row is NOT mutated: the success re-read is skipped, no bare update.
+    expect(mockPrisma.payment.findUniqueOrThrow).not.toHaveBeenCalled();
+    expect(mockPrisma.payment.update).not.toHaveBeenCalled();
+  });
+
+  it("SENT → APPROVED is FORBIDDEN (backward) → 409, row NOT advanced", async () => {
+    const res = await patchPaid("SENT", "APPROVED", 0);
+    expect(res.status).toBe(409);
+    expect(mockPrisma.payment.findUniqueOrThrow).not.toHaveBeenCalled();
+  });
+
+  it("CONFIRMED is terminal: CONFIRMED → SENT is FORBIDDEN → 409, row NOT advanced", async () => {
+    const res = await patchPaid("CONFIRMED", "SENT", 0);
+    expect(res.status).toBe(409);
+    // SENT's legal source set never contains CONFIRMED.
+    expect(mockPrisma.payment.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({
+          status: { in: ["PENDING", "APPROVED", "SENT"] },
+        }),
+      }),
+    );
+    expect(mockPrisma.payment.findUniqueOrThrow).not.toHaveBeenCalled();
+  });
+
+  it("the paid-state claim ALWAYS excludes the Connect sentinel provider (double-pay guard preserved)", async () => {
+    await patchPaid("PENDING", "SENT", 1);
+    expect(mockPrisma.payment.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({
+          OR: [{ provider: null }, { provider: { not: "STRIPE_CONNECT" } }],
+        }),
+      }),
+    );
   });
 });

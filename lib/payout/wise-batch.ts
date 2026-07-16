@@ -28,7 +28,10 @@ import {
   getWiseAvailableBalance,
   getWiseTransferStatus,
 } from "@/lib/payout/wise-payouts";
-import { mapWiseStateToPaymentStatus } from "@/lib/payout/wise-webhook";
+import {
+  mapWiseStateToPaymentStatus,
+  isWiseReversalState,
+} from "@/lib/payout/wise-webhook";
 import { WISE_PAYMENT_PROVIDER } from "@/lib/payout/wise-batch-queue";
 import { parseWiseEmail } from "@/lib/payout/wise-eligibility";
 import { acquirePayCycleBoundaryLock } from "@/lib/pay-cycle-boundary-lock";
@@ -411,6 +414,23 @@ export async function runWiseBatchPayout(args: {
 
   // ── Funded: pay each eligible creator with per-creator failure isolation ──
   for (const e of eligible) {
+    // F8-wise: re-read the kill switch FRESH before EACH send (not just once at the top
+    // of the batch). An operator flipping `wisePayoutsEnabled` OFF mid-batch — mid-
+    // incident — must stop every creator not yet sent. On OFF: stop here; the remaining
+    // eligible rows stay provider=WISE PENDING (recoverable via the cycle's retry
+    // action). Entity-scoped per cycle → the alert dedupes with the pre-loop one.
+    if (!(await getWisePayoutsEnabled({ fresh: true }))) {
+      await recordAlert({
+        severity: "WARN",
+        source: ALERT_SOURCES.WISE_BATCH_PAYOUTS,
+        code: ALERT_CODES.WISE_BATCH_KILLED_BY_SWITCH,
+        message: `Wise batch for cycle ${payCycleId} was HALTED MID-BATCH: the admin Wise payouts kill switch was flipped OFF while sending. Creators not yet sent were left provider=WISE PENDING — turn the switch back on and use the cycle's "retry Wise batch" action, or pay them via the manual Wise lane.`,
+        entityType: "payCycle",
+        entityId: payCycleId,
+        context: { payCycleId, brandId, haltedMidBatch: true },
+      });
+      return;
+    }
     try {
       await payOneCreator(brandId, e, campaignId);
     } catch (err) {
@@ -529,6 +549,77 @@ export async function runWiseBatchTracking(): Promise<void> {
         linkUrl: `/creator/payments`,
       });
     }
+  }
+}
+
+/**
+ * F9 — CONFIRMED reversal poll backstop (hourly). A reversal webhook that arrives AFTER
+ * a payout is CONFIRMED (funds_refunded / charged_back / bounced_back-then-refunded) is
+ * alert-only in the webhook path — but if that webhook is MISSED, the reversal is
+ * permanently invisible: the SENT track backstop skips CONFIRMED rows, and nothing else
+ * re-checks them. Re-poll recently-CONFIRMED WISE transfers for a late reversal and
+ * alert (WISE_PAYOUT_REVERSED_POST_CONFIRM) + notify the brand — NEVER mutating status
+ * (post-CONFIRM reversal accounting is the owner's decision, same as the webhook path).
+ * Entity-scoped per payment so it dedupes across hourly ticks.
+ */
+export async function runWiseConfirmedReversalBackstop(): Promise<void> {
+  // Wise can return funds days-to-weeks later (ACH-style returns, recipient disputes),
+  // so look back a generous window. recordAlert dedup keeps repeated ticks quiet.
+  const WINDOW_MS = 30 * 24 * 60 * 60 * 1000; // 30 days
+  const windowStart = new Date(Date.now() - WINDOW_MS);
+  const rows = await prisma.payment.findMany({
+    where: {
+      provider: WISE_PAYMENT_PROVIDER,
+      status: "CONFIRMED",
+      providerPayoutId: { not: null },
+      confirmedAt: { gt: windowStart },
+    },
+    select: {
+      id: true,
+      brandId: true,
+      providerPayoutId: true,
+      amount: true,
+      currency: true,
+      payCycleId: true,
+    },
+    take: 200,
+  });
+
+  for (const row of rows) {
+    if (!row.brandId || !row.providerPayoutId) continue;
+    const transferId = Number(row.providerPayoutId);
+    if (!Number.isFinite(transferId)) continue;
+
+    const status = await getWiseTransferStatus(row.brandId, transferId);
+    if (!status) continue;
+    if (!isWiseReversalState(status.status)) continue; // still delivered — nothing to do
+
+    // A CONFIRMED payout whose Wise transfer now reports a reversal state: the money we
+    // showed the creator as paid came back and the reversal webhook was missed. Alert +
+    // notify; NEVER mutate the row (owner accounting decision), mirroring the webhook.
+    await recordAlert({
+      severity: "CRITICAL",
+      source: ALERT_SOURCES.API_WISE_WEBHOOK,
+      code: ALERT_CODES.WISE_PAYOUT_REVERSED_POST_CONFIRM,
+      message: `Wise reversal "${status.status}" detected by the poll backstop for payment ${row.id} (transfer ${transferId}) that is ALREADY CONFIRMED — money shown to the creator as paid was returned/charged back and the reversal webhook was missed. The row is left CONFIRMED (reversal accounting is an owner decision); manual remediation required.`,
+      entityType: "payment",
+      entityId: row.id,
+      context: {
+        paymentId: row.id,
+        brandId: row.brandId,
+        payCycleId: row.payCycleId,
+        transferId,
+        wiseStatus: status.status,
+        detectedBy: "poll-backstop",
+      },
+    });
+    await createNotification({
+      userId: row.brandId,
+      type: "PAYMENT_FAILED",
+      title: "Creator payout reversed",
+      body: `A Wise payout that already completed for a creator was reversed (${status.status}). The money was returned but the creator still shows as paid — please review and remediate manually.`,
+      linkUrl: `/brand/payments/${row.id}`,
+    });
   }
 }
 

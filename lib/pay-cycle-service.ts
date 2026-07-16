@@ -28,9 +28,10 @@ import {
 import { brandHasUsableConnectFundingSource } from "@/lib/stripe/connect-funding";
 import {
   prepareStripeConnectPayoutsForCycle,
-  previewCycleFundingBreakdown,
+  computeFundingPlan,
   CONNECT_PAYMENT_PROVIDER,
 } from "@/lib/stripe/connect-payouts-worker";
+import { previewWiseEligibilitySplit } from "@/lib/payout/wise-eligibility";
 import {
   enqueueWiseBatchPayout,
   WISE_PAYMENT_PROVIDER,
@@ -693,20 +694,34 @@ export function connectDebitDriftToleranceCents(debitCents: number): number {
 }
 
 /**
- * Codex G14 — hard-bind the close against what the confirm modal previewed. The close
- * route calls this with the route it just resolved, BEFORE invoking closePayCycle, so a
- * drift 409 leaves ZERO side effects (the cycle stays OPEN). Throws PayCycleCloseError.
- * NOTE (residual): closePayCycle re-resolves the route internally, so a toggle flip in
- * the sub-millisecond window between this resolve and that one is not caught — but the
- * human-scale window (the modal open for seconds/minutes) is fully closed.
+ * Codex G14 + fix-round H (F1/F2) — hard-bind the close against what the confirm modal
+ * previewed. PURE (no DB read): the caller passes the auto-debit amount that WILL fire
+ * for `route`, computed from entries recomputed UNDER THE BOUNDARY LOCK inside the close
+ * tx, so the debit we assert is exactly the one that fires (never a pre-close read of
+ * empty/stale PayCycleEntry). Throws PayCycleCloseError → the close tx rolls back →
+ * ZERO side effects (the cycle stays OPEN, no PaymentIntent, no queue job).
+ *
+ * `currentAutoDebitCents` semantics per route:
+ *   - CONNECT      → the recomputed ACH debit, or `null` when NO creator is fundable
+ *                    (no debit fires — a bare close is safe).
+ *   - WISE_BATCH   → the Wise-eligible total (money paid from the brand's own Wise
+ *                    balance; there is no ACH debit to amount-compare, only "does money
+ *                    move"). `0`/`null` ⇒ nobody is Wise-payable → a bare close is safe.
+ *   - LEGACY_MANUAL→ always `null` (no auto-debit at all).
+ *
+ * F1: a null/absent modal echo on an auto-debit route WHERE MONEY WILL MOVE returns
+ * 409 PREVIEW_REQUIRED — it never silently passes. The `null`/`0` (no-money) case is
+ * the ONLY thing that closes without an echo, and only when nothing actually debits.
  */
-export async function assertCloseMatchesPreview(
-  payCycleId: string,
+export function assertCloseMatchesPreview(
   route: PayoutRoute,
   expectation: CloseExpectation | undefined,
-): Promise<void> {
+  currentAutoDebitCents: number | null,
+): void {
   const expectedRoute = expectation?.expectedRoute;
   const expectedDebit = expectation?.expectedTotalDebitCents;
+  const moneyMoves =
+    currentAutoDebitCents !== null && currentAutoDebitCents > 0;
 
   if (route === "LEGACY_MANUAL") {
     // No auto-debit — a bare close is safe. Only refuse an explicit route mismatch
@@ -719,29 +734,29 @@ export async function assertCloseMatchesPreview(
 
   if (route === "WISE_BATCH") {
     // Paid from the brand's own Wise balance — no platform ACH debit, so no debit echo
-    // to compare. Require the route echo so a silent WISE_BATCH close after a preview
-    // failure is refused, and refuse a route mismatch.
-    if (!expectedRoute) {
+    // to amount-compare. When money WILL move (≥1 Wise-eligible creator) require the
+    // route echo so a silent WISE_BATCH close after an empty/failed preview is refused
+    // (F1). Always refuse a route mismatch.
+    if (moneyMoves && !expectedRoute) {
       throw new PayCycleCloseError("PREVIEW_REQUIRED", route, null);
     }
-    if (expectedRoute !== route) {
-      throw new PayCycleCloseError("ROUTE_DRIFT", route, null);
-    }
-    return;
-  }
-
-  // CONNECT — the debit-bearing route.
-  const preview = await previewCycleFundingBreakdown(payCycleId);
-  const currentDebit = preview?.totalDebitCents ?? null;
-
-  // No fundable creators ⇒ this close makes NO ACH debit; nothing to hard-bind. Still
-  // refuse an explicit route mismatch.
-  if (currentDebit === null) {
     if (expectedRoute && expectedRoute !== route) {
       throw new PayCycleCloseError("ROUTE_DRIFT", route, null);
     }
     return;
   }
+
+  // CONNECT — the debit-bearing route. currentAutoDebitCents was computed from the
+  // UNDER-LOCK recompute, so this binds the debit that actually fires.
+  if (!moneyMoves) {
+    // No fundable creators ⇒ this close makes NO ACH debit; nothing to hard-bind. Still
+    // refuse an explicit route mismatch.
+    if (expectedRoute && expectedRoute !== route) {
+      throw new PayCycleCloseError("ROUTE_DRIFT", route, currentAutoDebitCents);
+    }
+    return;
+  }
+  const currentDebit = currentAutoDebitCents as number;
 
   // An explicit route mismatch is the ROOT CAUSE (e.g. the payout toggle flipped ON
   // between preview and close) — surface it as ROUTE_DRIFT even when the stale echo
@@ -761,6 +776,34 @@ export async function assertCloseMatchesPreview(
   }
 }
 
+/**
+ * Fix-round H (F1) — materialise an OPEN cycle's PayCycleEntry rows from the LIVE post
+ * set so the close-confirm funding preview reflects the REAL owed amount, not a phantom
+ * $0. Before this, an OPEN cycle carried NO materialised entries, so the CONNECT/Wise
+ * preview read empty rows and reported "no debit" while the actual close (which
+ * recomputes) then debited the full amount — a silent surprise debit. Runs UNDER the
+ * campaign boundary lock (serialised vs. capture-extend / auto-create), and ONLY for
+ * OPEN cycles: a CLOSED/PAID cycle's entries are frozen and must never be re-derived.
+ * The authoritative bind still happens under the lock inside closePayCycle; this only
+ * feeds the preview the honest number.
+ */
+export async function materializePayCycleEntriesForPreview(
+  payCycleId: string,
+): Promise<void> {
+  const cycle = await prisma.payCycle.findUnique({
+    where: { id: payCycleId },
+    select: { status: true, campaignId: true },
+  });
+  if (!cycle || cycle.status !== "OPEN") return;
+  await prisma.$transaction(
+    async (tx) => {
+      await acquirePayCycleBoundaryLock(tx, cycle.campaignId);
+      await calculatePayCycleEntries(payCycleId, tx);
+    },
+    { timeout: 30_000, maxWait: 5_000 },
+  );
+}
+
 async function maybePrepareStripeConnectPayouts(
   payCycleId: string,
   connectEnabled: boolean,
@@ -776,6 +819,14 @@ async function maybePrepareStripeConnectPayouts(
 
 export async function closePayCycle(
   payCycleId: string,
+  // Fix-round H (F1/F2): the close route threads the confirm-modal echo here. When an
+  // `expectation` object is passed (always, from the route), the close HARD-BINDS the
+  // debit that fires — computed under the boundary lock post-recompute — to that echo
+  // and throws PayCycleCloseError on drift/absence (F1 PREVIEW_REQUIRED). Omitting opts
+  // (legacy/test callers) keeps the pre-H behaviour byte-identical: no bind, route
+  // resolved internally. `route`, when passed, is reused so the rail is resolved ONCE
+  // (F2) for the assert + pre-stamp + prep instead of re-resolving mid-close.
+  opts?: { route?: PayoutRoute; expectation?: CloseExpectation },
 ): Promise<ClosedPayCycle> {
   // Read once OUTSIDE the tx for the campaign id we lock on and a fast-fail
   // guard. The authoritative status re-check happens under the lock below.
@@ -785,6 +836,11 @@ export async function closePayCycle(
 
   if (!payCycle) throw new Error("Pay cycle not found");
   if (payCycle.status !== "OPEN") throw new Error("Pay cycle is not open");
+
+  // F2: the route the assert binds against MUST be the one the close acts on — resolve
+  // it ONCE. The route handler already resolved it (to gate act-as etc.) and threads it
+  // here; a legacy caller with no opts resolves it internally exactly as before.
+  const enforceBind = opts?.expectation !== undefined;
 
   // Capture the ROUTING decision ONCE, before the tx, and thread the SAME value
   // through both the in-tx pre-stamp below and the post-commit prep/enqueue. Reading
@@ -799,7 +855,7 @@ export async function closePayCycle(
   //     integration (an INDEPENDENT rail — never gated on stripeConnectEnabled).
   //   - LEGACY_MANUAL: anything else — no sentinel pre-stamp, no prep, no enqueue,
   //     exactly the pre-Connect behaviour (the brand pays each creator by hand).
-  const route = await resolvePayoutRoute(payCycle.brandId);
+  const route = opts?.route ?? (await resolvePayoutRoute(payCycle.brandId));
 
   const closed = await prisma.$transaction(
     async (tx) => {
@@ -824,6 +880,42 @@ export async function closePayCycle(
       // Recompute the materialised entries IN THIS TX (calculatePayCycleEntries
       // is tx-aware since round 1) so they can't drift from the locked window.
       await calculatePayCycleEntries(payCycleId, tx);
+
+      // F1/F2: HARD-BIND the debit that is about to fire to the confirm-modal echo,
+      // computed from the entries we JUST recomputed under this lock — never a
+      // pre-close read of empty/stale PayCycleEntry. A null/absent echo on an
+      // auto-debit route where money will move throws PREVIEW_REQUIRED; a route or
+      // debit that drifted from the echo throws ROUTE_DRIFT / DEBIT_DRIFT. Throwing
+      // rolls this whole tx back, so a drift leaves the cycle OPEN with ZERO side
+      // effects (no Payment rows minted, no sentinel stamp, no prep/enqueue).
+      if (enforceBind) {
+        let currentAutoDebitCents: number | null = null;
+        if (route === "CONNECT") {
+          // Era-pin the preview exactly as prep/preview do (a re-close of an
+          // OLD-era funding must not phantom NEW-era fee lines).
+          const existingFunding = await tx.payCycleFunding.findUnique({
+            where: { payCycleId },
+            select: { achFeeCents: true },
+          });
+          const applyFees = existingFunding
+            ? existingFunding.achFeeCents !== null
+            : true;
+          const plan = await computeFundingPlan(tx, payCycleId, applyFees);
+          // A CONNECT close only debits when ≥1 creator is fundable; otherwise no
+          // ACH debit fires (null ⇒ "no money moves" for the assert).
+          currentAutoDebitCents =
+            plan.fundableCount > 0 ? plan.totalFundingAmountCents : null;
+        } else if (route === "WISE_BATCH") {
+          const split = await previewWiseEligibilitySplit(
+            payCycle.brandId,
+            payCycleId,
+            tx,
+          );
+          currentAutoDebitCents = split.wiseEligibleTotalCents;
+        }
+        // Throws PayCycleCloseError on drift → rolls back this tx (zero side effects).
+        assertCloseMatchesPreview(route, opts?.expectation, currentAutoDebitCents);
+      }
 
       const entries = await tx.payCycleEntry.findMany({
         where: { payCycleId },
