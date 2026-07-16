@@ -586,7 +586,9 @@ export function CommunitySettingsSections() {
       <VisibilitySettingsCard endpoint="/api/community/settings" />
 
       {/* ── Features ───────────────────────────────────────────────── */}
-      <FeaturesSettingsCard endpoint="/api/community/settings" />
+      {/* showOpportunities: the Opportunities master toggle is COMMUNITY-only —
+          only this community surface exposes it; the brand mount omits it. */}
+      <FeaturesSettingsCard endpoint="/api/community/settings" showOpportunities />
     </div>
   );
 }
