@@ -1,17 +1,59 @@
 /**
- * Shared helper to fetch SiteSettings (upserts default row if missing).
+ * Shared helper to fetch SiteSettings.
+ *
+ * K-5 (codex findings 4 + 7): this is a PURE READ — `findUnique` + in-memory
+ * defaults, NEVER a write-capable `upsert`. Seeding the singleton row lazily on
+ * read made the funding-preview GET a writer (a write on a read-only route) AND
+ * forced a SECOND pooled connection inside the funding-locked Connect transfer tx
+ * (`createTransfer → assertEnabled → getSiteSettings`), which self-blocks at
+ * `connection_limit=1` and amplifies pool exhaustion under concurrent workers. The
+ * `default` row is now seeded by migration (…_seed_site_settings_default) and by
+ * the admin settings/costs `upsert` on first write; a read never creates it.
  */
 import { prisma } from "@/lib/prisma";
-import type { SiteSettings } from "@prisma/client";
+import { Prisma, type SiteSettings } from "@prisma/client";
 
 let cached: SiteSettings | null = null;
 let cachedAt = 0;
 const CACHE_TTL_MS = 30_000; // 30 seconds
 
 /**
- * Returns the single SiteSettings row, creating it with defaults if it
- * doesn't exist yet.  Result is cached in-memory for 30 s to avoid
- * hitting the DB on every request.
+ * In-memory default used ONLY when the `default` row does not exist yet. Mirrors
+ * the schema `@default(...)` for every column so a fresh DB (pre-seed) reads the
+ * documented defaults — critically both payout kill switches default ON. Never
+ * persisted; the migration/admin-write path owns the real row.
+ */
+function defaultSiteSettings(): SiteSettings {
+  return {
+    id: "default",
+    prePostScrollMin: 5,
+    postPostScrollMin: 5,
+    maxFreeRefreshes: 1,
+    maxProRefreshes: 3,
+    maxMaxRefreshes: 5,
+    viewFreezeDays: 30,
+    maintenanceMode: false,
+    stripeConnectEnabled: true,
+    wisePayoutsEnabled: true,
+    inspirationAutoRefresh: true,
+    inspirationRefreshHour: 3,
+    inspirationMaxScrapePerRun: 100,
+    autoRefreshEnabled: true,
+    autoRefreshHour: 6,
+    refreshOrchestratorHour: null,
+    costOverrides: {},
+    brandSeatPriceUsd: new Prisma.Decimal(49),
+    brandCalendlyUrl: null,
+    opsAlertEmails: null,
+    updatedAt: new Date(),
+  };
+}
+
+/**
+ * Returns the single SiteSettings row, or the in-memory defaults when it does not
+ * exist yet. Result is cached in-memory for 30 s to avoid hitting the DB on every
+ * request; `{ fresh: true }` bypasses the cache (money kill-switch freshness).
+ * NEVER writes — see the module doc comment.
  */
 export async function getSiteSettings(opts?: {
   fresh?: boolean;
@@ -20,11 +62,10 @@ export async function getSiteSettings(opts?: {
     return cached;
   }
 
-  const settings = await prisma.siteSettings.upsert({
+  const row = await prisma.siteSettings.findUnique({
     where: { id: "default" },
-    update: {},
-    create: { id: "default" },
   });
+  const settings = row ?? defaultSiteSettings();
 
   cached = settings;
   cachedAt = Date.now();
