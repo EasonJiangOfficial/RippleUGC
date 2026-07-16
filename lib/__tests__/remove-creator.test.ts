@@ -24,8 +24,9 @@ const mockPrisma = vi.hoisted(() => {
   const prismaObj = {
     // Lock-order raw locks (community FOR SHARE + opportunity FOR UPDATE, CJ-1).
     // The removal only ACQUIRES these — it does not gate on the result — so an
-    // empty array is a fine stand-in for the mock tx client.
-    $queryRaw: vi.fn(async () => []),
+    // empty array is a fine stand-in for the mock tx client. Variadic params so
+    // tests can inspect the interpolated lock ids (strings + bound values).
+    $queryRaw: vi.fn(async (..._args: unknown[]) => []),
     brandMembership: {
       deleteMany: vi.fn(),
     },

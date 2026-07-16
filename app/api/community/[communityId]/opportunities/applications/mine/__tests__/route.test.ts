@@ -48,7 +48,8 @@ const h = vi.hoisted(() => {
       // ARGUMENT-SENSITIVE: filters by whatever predicate the route actually
       // passed. Missing predicate === no filter on that axis (so a dropped
       // tenant key over-matches and the test catches it).
-      findMany: vi.fn(async ({ where }: { where: Record<string, unknown> }) => {
+      findMany: vi.fn(async (args: { where: Record<string, unknown>; select?: unknown }) => {
+        const where = args.where;
         return rows
           .filter((r) => where.communityId === undefined || r.communityId === where.communityId)
           .filter((r) => where.applicantId === undefined || r.applicantId === where.applicantId)
