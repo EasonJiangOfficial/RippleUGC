@@ -240,6 +240,16 @@ model User {
   // /creators/[slug] page 404s. Default false — listed by default.
   marketplaceHidden Boolean @default(false)
 
+  // ─── Creator-written "About me" (Community Creator List — Feature 1) ─────────
+  // CREATOR-OWNED, global, canonical self-description a creator edits themselves
+  // (GET/PATCH /api/user/profile, self-scoped). Rendered on the community leader's
+  // creator-list CARD GRID, taking precedence over the marketplace headline/bio
+  // fallback. Nullable/additive (zero-downtime). NEVER selected by a PUBLIC
+  // marketplace endpoint — the public directory reads the portfolio's own
+  // headline/tagline, not these fields. Lengths mirror the API zod caps (CR-7).
+  creatorHeadline   String? @db.VarChar(160)
+  creatorBio        String? @db.VarChar(1000)
+
   // ─── Dual-account: brand-side humans who ALSO want a creator account ─────────
   // A first-class opt-in so a role=BRAND owner OR a brand TEAM MEMBER (editor /
   // VA / manager — global role CREATOR, provisioned via team invite) can also
