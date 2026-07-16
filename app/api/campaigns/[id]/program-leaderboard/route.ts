@@ -9,7 +9,8 @@
  * brand program (BrandMembership) tied to the underlying brand.
  */
 import { NextRequest, NextResponse } from "next/server";
-import { resolveActingUserId } from "@/lib/community";
+import { requireSession } from "@/lib/session";
+import { resolveActingUserId } from "@/lib/community/acting-user";
 import { prisma } from "@/lib/prisma";
 import { Prisma } from "@prisma/client";
 import { toNum } from "@/lib/money";
@@ -71,8 +72,15 @@ export async function GET(
   req: NextRequest,
   { params }: { params: Promise<{ id: string }> },
 ) {
-  const { actingUserId: userId, error } = await resolveActingUserId();
-  if (error) return error;
+  // Authenticate — caller identity comes from the SESSION, never the client.
+  const { userId: sessionUserId, error } = await requireSession();
+  if (error || !sessionUserId) {
+    return error ?? NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  }
+  // A brand/community leader "viewing as" a creator reads as that creator
+  // (GET-only; mutations are blocked by middleware); otherwise the session user.
+  const acting = await resolveActingUserId(sessionUserId);
+  const userId = acting.actingUserId ?? sessionUserId;
 
   const { id: campaignId } = await params;
   const view = (req.nextUrl.searchParams.get("view") ?? "creators") as View;
@@ -113,6 +121,28 @@ export async function GET(
       { error: "Not a member of this program" },
       { status: 403 },
     );
+  }
+
+  // Impersonation scope: a brand/community leader "viewing as" a creator may
+  // only see programs THEIR OWN org controls — never another brand's roster the
+  // shared member happens to also belong to. Validate the SESSION user (the
+  // impersonator) owns/manages this campaign's brand, BEFORE any roster/payment
+  // reads and covering BOTH the creators and videos views below.
+  if (acting.impersonating) {
+    const sessionControlsCampaign =
+      campaign.userId === sessionUserId ||
+      campaign.brandId === sessionUserId ||
+      (campaign.brandId != null &&
+        (await prisma.brandTeamMember.findFirst({
+          where: { brandId: campaign.brandId, userId: sessionUserId },
+          select: { id: true },
+        })) != null);
+    if (!sessionControlsCampaign) {
+      return NextResponse.json(
+        { error: "Not authorized for this campaign" },
+        { status: 403 },
+      );
+    }
   }
 
   const programCampaigns = await prisma.campaign.findMany({
