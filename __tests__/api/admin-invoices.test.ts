@@ -1013,6 +1013,41 @@ describe("PATCH/DELETE lifecycle CAS", () => {
     expect(stored?.billToName).toBe(validPayload().billToName);
   });
 
+  it("T5: DELETE race — status flips DRAFT->ISSUED between pre-read and CAS deleteMany -> 409, row + line items survive", async () => {
+    const invoice = await createDraft();
+    const lineItemsBefore = [...store.lineItems.values()].filter((li) => li.invoiceId === invoice.id);
+    expect(lineItemsBefore.length).toBeGreaterThan(0); // guard: the row really has line items to protect
+
+    // The DELETE pre-read still returns DRAFT (passes assertMutable), but the
+    // row is actually ISSUED by the time the guarded CAS deleteMany runs — we
+    // flip the real store row to ISSUED as a side effect of the pre-read
+    // findUnique, so the REAL mock deleteMany({ id, status:'DRAFT' }) matches 0.
+    mp.invoice.findUnique.mockImplementationOnce(async ({ where }: { where: { id: string } }) => {
+      const row = store.invoices.get(where.id);
+      if (!row) return null;
+      const draftSnapshot = { ...row, status: "DRAFT" as const };
+      store.invoices.set(where.id, { ...row, status: "ISSUED" }); // concurrent issue() lands
+      return draftSnapshot;
+    });
+    mp.invoice.deleteMany.mockClear();
+    mp.invoiceLineItem.deleteMany.mockClear();
+
+    const res = await detailDELETE(jsonReq(`/api/admin/invoices/${invoice.id}`, "DELETE"), {
+      params: Promise.resolve({ id: invoice.id }),
+    });
+    expect(res.status).toBe(409);
+
+    // The status-guarded CAS ran but matched nothing destructive: the row is
+    // still present as ISSUED and none of its line items were cascade-wiped.
+    expect(mp.invoice.deleteMany).toHaveBeenCalledTimes(1);
+    expect(mp.invoiceLineItem.deleteMany).not.toHaveBeenCalled();
+    const stored = store.invoices.get(invoice.id);
+    expect(stored).toBeDefined();
+    expect(stored?.status).toBe("ISSUED"); // untouched by the lost race
+    const lineItemsAfter = [...store.lineItems.values()].filter((li) => li.invoiceId === invoice.id);
+    expect(lineItemsAfter).toEqual(lineItemsBefore); // intact, nothing removed
+  });
+
   it("T6: normal PATCH on a DRAFT updates fields + replaces line items (200)", async () => {
     const invoice = await createDraft();
     const res = await detailPATCH(
