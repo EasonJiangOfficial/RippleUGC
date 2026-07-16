@@ -1,0 +1,917 @@
+/**
+ * Route-level tests for the admin offline-payment invoicing API
+ * (app/api/admin/invoices/**). Covers:
+ *  - AUTHZ on every route (401 unauthenticated, 403 non-admin, 200/201 admin)
+ *  - VALIDATION (structure-required-fields, negative/zero/NaN inputs,
+ *    dueDate ordering, payment methods, cross-tenant brandId)
+ *  - Server-computed totals ignore client-supplied totals (tamper test)
+ *  - NUMBERING (sequential, P2002-retry, year rollover, PATCH immutability)
+ *  - LIFECYCLE (draft-only mutation, issue/mark-paid/void 409 boundaries)
+ *  - issue() calls uploadBuffer exactly once with invoices/<id>.pdf
+ *  - prefill() returns membership count + SiteSettings price
+ *
+ * Mocks: @/lib/admin-auth (requireAdmin), @/lib/prisma (in-memory store),
+ * @/lib/storage (uploadBuffer/downloadFile — S3 is never hit in tests).
+ * lib/invoice/invoice-pdf.ts is NOT mocked — issue()/pdf() exercise the real
+ * resvg+pdf-lib render (see invoice-pdf.test.ts for a lighter-weight probe
+ * of the render pipeline itself); this makes the PATCH/issue/pdf tests
+ * slightly slower but proves the route wiring actually produces bytes.
+ */
+import { describe, it, expect, vi, beforeEach } from "vitest";
+import { NextRequest } from "next/server";
+import { Prisma } from "@prisma/client";
+
+// ─── Auth mock ──────────────────────────────────────────────────────────────
+const adminAuthMock = vi.hoisted(() => ({ requireAdmin: vi.fn() }));
+vi.mock("@/lib/admin-auth", () => ({
+  requireAdmin: (...args: unknown[]) => adminAuthMock.requireAdmin(...args),
+}));
+
+// ─── Storage mock (S3 never hit in tests) ───────────────────────────────────
+const storageMock = vi.hoisted(() => ({
+  uploadBuffer: vi.fn(async (..._args: unknown[]) => undefined),
+  downloadFile: vi.fn(async (..._args: unknown[]) => new Blob([new Uint8Array([0x25, 0x50, 0x44, 0x46])])),
+}));
+vi.mock("@/lib/storage", () => ({
+  uploadBuffer: (...args: unknown[]) => storageMock.uploadBuffer(...args),
+  downloadFile: (...args: unknown[]) => storageMock.downloadFile(...args),
+}));
+
+// ─── Prisma mock — in-memory store ─────────────────────────────────────────
+interface UserRow {
+  id: string;
+  email: string;
+  role: "BRAND" | "CREATOR" | "VA";
+  brandName: string | null;
+}
+interface InvoiceRow {
+  id: string;
+  invoiceNumber: string;
+  brandId: string;
+  status: "DRAFT" | "ISSUED" | "PAID" | "VOID";
+  structure: "SEAT_BASED" | "FLAT_MONTHLY";
+  seats: number | null;
+  perSeat: Prisma.Decimal | null;
+  flatMonthly: Prisma.Decimal | null;
+  currency: string;
+  invoiceDate: Date;
+  dueDate: Date | null;
+  terms: string;
+  periodLabel: string | null;
+  subtotal: Prisma.Decimal;
+  tax: Prisma.Decimal;
+  total: Prisma.Decimal;
+  paymentMethods: string[];
+  notes: string | null;
+  billToName: string;
+  billToEmail: string | null;
+  billToLine: string | null;
+  coverNote: string | null;
+  s3Path: string | null;
+  createdBy: string;
+  createdAt: Date;
+  updatedAt: Date;
+  issuedAt: Date | null;
+  paidAt: Date | null;
+}
+interface LineItemRow {
+  id: string;
+  invoiceId: string;
+  title: string;
+  description: string | null;
+  quantity: Prisma.Decimal;
+  unitAmount: Prisma.Decimal;
+  amount: Prisma.Decimal;
+  sortOrder: number;
+}
+
+const store = vi.hoisted(() => ({
+  users: new Map<string, UserRow>(),
+  memberships: [] as { brandId: string }[],
+  siteSettings: { brandSeatPriceUsd: 49 },
+  invoices: new Map<string, InvoiceRow>(),
+  lineItems: new Map<string, LineItemRow>(),
+  seq: 0,
+}));
+
+function withLineItems(row: InvoiceRow) {
+  const items = [...store.lineItems.values()]
+    .filter((li) => li.invoiceId === row.id)
+    .sort((a, b) => a.sortOrder - b.sortOrder);
+  return { ...row, lineItems: items };
+}
+
+function applySelect<T extends object>(row: T, select: Record<string, boolean> | undefined) {
+  if (!select) return row;
+  const out: Record<string, unknown> = {};
+  for (const key of Object.keys(select)) {
+    if (select[key]) out[key] = (row as Record<string, unknown>)[key];
+  }
+  return out;
+}
+
+function createLineItems(invoiceId: string, creates: Partial<LineItemRow>[]) {
+  return creates.map((c, i) => {
+    const row: LineItemRow = {
+      id: `li-${++store.seq}`,
+      invoiceId,
+      title: c.title ?? "",
+      description: c.description ?? null,
+      quantity: c.quantity as Prisma.Decimal,
+      unitAmount: c.unitAmount as Prisma.Decimal,
+      amount: c.amount as Prisma.Decimal,
+      sortOrder: c.sortOrder ?? i,
+    };
+    store.lineItems.set(row.id, row);
+    return row;
+  });
+}
+
+vi.mock("@/lib/prisma", () => {
+  const prismaMock = {
+    user: {
+      findUnique: vi.fn(async ({ where, select }: { where: { id: string }; select?: Record<string, boolean> }) => {
+        const row = store.users.get(where.id);
+        if (!row) return null;
+        return applySelect(row, select);
+      }),
+    },
+    brandMembership: {
+      count: vi.fn(async ({ where }: { where: { brandId: string } }) => {
+        return store.memberships.filter((m) => m.brandId === where.brandId).length;
+      }),
+    },
+    siteSettings: {
+      findUnique: vi.fn(async () => ({ brandSeatPriceUsd: new Prisma.Decimal(store.siteSettings.brandSeatPriceUsd) })),
+    },
+    invoiceLineItem: {
+      deleteMany: vi.fn(async ({ where }: { where: { invoiceId: string } }) => {
+        for (const [id, li] of store.lineItems) {
+          if (li.invoiceId === where.invoiceId) store.lineItems.delete(id);
+        }
+      }),
+    },
+    invoice: {
+      findMany: vi.fn(async ({ where, include }: { where?: Record<string, unknown>; include?: { lineItems?: boolean } } = {}) => {
+        let rows = [...store.invoices.values()];
+        if (where?.brandId) rows = rows.filter((r) => r.brandId === where.brandId);
+        if (where?.status) rows = rows.filter((r) => r.status === where.status);
+        const invoiceNumberWhere = where?.invoiceNumber as { startsWith?: string } | undefined;
+        if (invoiceNumberWhere?.startsWith) {
+          rows = rows.filter((r) => r.invoiceNumber.startsWith(invoiceNumberWhere.startsWith!));
+        }
+        return include?.lineItems ? rows.map(withLineItems) : rows.map((r) => ({ invoiceNumber: r.invoiceNumber }));
+      }),
+      findUnique: vi.fn(async ({ where, include, select }: { where: { id: string }; include?: { lineItems?: boolean }; select?: Record<string, boolean> }) => {
+        const row = store.invoices.get(where.id);
+        if (!row) return null;
+        if (select) return applySelect(row, select);
+        return include?.lineItems ? withLineItems(row) : row;
+      }),
+      create: vi.fn(async ({ data, include }: { data: Record<string, unknown>; include?: { lineItems?: boolean } }) => {
+        const id = `inv-${++store.seq}`;
+        const now = new Date();
+        const { lineItems, ...fields } = data;
+        const row: InvoiceRow = {
+          id,
+          createdAt: now,
+          updatedAt: now,
+          issuedAt: null,
+          paidAt: null,
+          s3Path: null,
+          ...fields,
+        } as InvoiceRow;
+        store.invoices.set(id, row);
+        const nested = (lineItems as { create?: Partial<LineItemRow>[] } | undefined)?.create ?? [];
+        createLineItems(id, nested);
+        return include?.lineItems ? withLineItems(row) : row;
+      }),
+      update: vi.fn(async ({ where, data, include }: { where: { id: string }; data: Record<string, unknown>; include?: { lineItems?: boolean } }) => {
+        const existing = store.invoices.get(where.id);
+        if (!existing) throw new Error("not found");
+        const { lineItems, ...fields } = data;
+        const updated: InvoiceRow = { ...existing, ...fields, updatedAt: new Date() } as InvoiceRow;
+        store.invoices.set(where.id, updated);
+        const nested = (lineItems as { create?: Partial<LineItemRow>[] } | undefined)?.create;
+        if (nested) createLineItems(where.id, nested);
+        return include?.lineItems ? withLineItems(updated) : updated;
+      }),
+      // Compare-and-swap primitive backing the issue/mark-paid/void
+      // concurrency fix: only applies the update (and reports count: 1) when
+      // the row's CURRENT status matches `where.status` (a plain string or a
+      // `{ in: [...] }` shape) — otherwise count: 0, no write. This mirrors
+      // real Postgres updateMany semantics closely enough for the race tests.
+      updateMany: vi.fn(async ({ where, data }: { where: { id: string; status?: string | { in: string[] } }; data: Record<string, unknown> }) => {
+        const existing = store.invoices.get(where.id);
+        if (!existing) return { count: 0 };
+        const statusFilter = where.status;
+        const statusMatches =
+          statusFilter === undefined
+            ? true
+            : typeof statusFilter === "string"
+              ? existing.status === statusFilter
+              : Array.isArray(statusFilter.in) && statusFilter.in.includes(existing.status);
+        if (!statusMatches) return { count: 0 };
+        const updated: InvoiceRow = { ...existing, ...data, updatedAt: new Date() } as InvoiceRow;
+        store.invoices.set(where.id, updated);
+        return { count: 1 };
+      }),
+      delete: vi.fn(async ({ where }: { where: { id: string } }) => {
+        store.invoices.delete(where.id);
+        for (const [id, li] of store.lineItems) {
+          if (li.invoiceId === where.id) store.lineItems.delete(id);
+        }
+      }),
+    },
+    $transaction: vi.fn(async (callback: (tx: unknown) => Promise<unknown>) => {
+      // The mock's tx === prisma itself (no real isolation needed for tests).
+      return callback(prismaMock);
+    }),
+  };
+  return { prisma: prismaMock };
+});
+
+// Import AFTER mocks so route modules pick them up.
+import { GET as listGET, POST as createPOST } from "@/app/api/admin/invoices/route";
+import { GET as prefillGET } from "@/app/api/admin/invoices/prefill/route";
+import {
+  GET as detailGET,
+  PATCH as detailPATCH,
+  DELETE as detailDELETE,
+} from "@/app/api/admin/invoices/[id]/route";
+import { GET as pdfGET } from "@/app/api/admin/invoices/[id]/pdf/route";
+import { POST as issuePOST } from "@/app/api/admin/invoices/[id]/issue/route";
+import { POST as markPaidPOST } from "@/app/api/admin/invoices/[id]/mark-paid/route";
+import { POST as voidPOST } from "@/app/api/admin/invoices/[id]/void/route";
+import { prisma } from "@/lib/prisma";
+
+const mp = prisma as unknown as {
+  user: { findUnique: ReturnType<typeof vi.fn> };
+  invoice: {
+    findMany: ReturnType<typeof vi.fn>;
+    findUnique: ReturnType<typeof vi.fn>;
+    create: ReturnType<typeof vi.fn>;
+    update: ReturnType<typeof vi.fn>;
+    updateMany: ReturnType<typeof vi.fn>;
+    delete: ReturnType<typeof vi.fn>;
+  };
+};
+
+beforeEach(() => {
+  store.users.clear();
+  store.memberships = [];
+  store.invoices.clear();
+  store.lineItems.clear();
+  store.seq = 0;
+  store.siteSettings.brandSeatPriceUsd = 49;
+
+  store.users.set("brand-1", { id: "brand-1", email: "brand1@example.com", role: "BRAND", brandName: "Creator Catalyst" });
+  store.users.set("brand-2", { id: "brand-2", email: "brand2@example.com", role: "BRAND", brandName: "Other Org" });
+  store.users.set("creator-1", { id: "creator-1", email: "creator1@example.com", role: "CREATOR", brandName: null });
+  store.memberships = Array.from({ length: 25 }, () => ({ brandId: "brand-1" }));
+
+  adminAuthMock.requireAdmin.mockReset();
+  adminAuthMock.requireAdmin.mockResolvedValue({ userId: "admin-1", error: null });
+
+  storageMock.uploadBuffer.mockReset();
+  storageMock.uploadBuffer.mockResolvedValue(undefined);
+  storageMock.downloadFile.mockReset();
+  storageMock.downloadFile.mockResolvedValue(new Blob([new Uint8Array([0x25, 0x50, 0x44, 0x46])]));
+
+  for (const fn of Object.values(mp.user)) if (typeof fn?.mockClear === "function") fn.mockClear();
+  mp.invoice.findMany.mockClear();
+  mp.invoice.findUnique.mockClear();
+  mp.invoice.create.mockClear();
+  mp.invoice.update.mockClear();
+  mp.invoice.updateMany.mockClear();
+  mp.invoice.delete.mockClear();
+});
+
+// ─── helpers ────────────────────────────────────────────────────────────────
+
+const validPayload = () => ({
+  brandId: "brand-1",
+  structure: "SEAT_BASED",
+  seats: 25,
+  perSeat: 49,
+  invoiceDate: "2026-07-15T00:00:00.000Z",
+  dueDate: "2026-07-15T00:00:00.000Z",
+  terms: "Due on receipt",
+  periodLabel: "July 2026",
+  billToName: "Creator Catalyst",
+  billToEmail: "brand1@example.com",
+  lineItems: [{ title: "Ripple UGC — Creator Access", quantity: 25, unitAmount: 49 }],
+});
+
+function jsonReq(url: string, method: string, body?: unknown) {
+  return new NextRequest(`http://localhost${url}`, {
+    method,
+    ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+    headers: { "Content-Type": "application/json" },
+  });
+}
+
+async function createDraft(overrides: Record<string, unknown> = {}) {
+  const res = await createPOST(jsonReq("/api/admin/invoices", "POST", { ...validPayload(), ...overrides }));
+  expect(res.status).toBe(201);
+  const body = await res.json();
+  return body.invoice;
+}
+
+function nonAdmin() {
+  adminAuthMock.requireAdmin.mockResolvedValueOnce({
+    userId: null,
+    error: new Response(JSON.stringify({ error: "Forbidden" }), { status: 403 }) as unknown as ReturnType<typeof Response.json>,
+  });
+}
+function unauth() {
+  adminAuthMock.requireAdmin.mockResolvedValueOnce({
+    userId: null,
+    error: new Response(JSON.stringify({ error: "Unauthorized" }), { status: 401 }) as unknown as ReturnType<typeof Response.json>,
+  });
+}
+
+// ─── AUTHZ — every route ────────────────────────────────────────────────────
+
+describe("AUTHZ", () => {
+  it("GET list: 401 unauthenticated, 403 non-admin, 200 admin", async () => {
+    unauth();
+    expect((await listGET(jsonReq("/api/admin/invoices", "GET"))).status).toBe(401);
+    nonAdmin();
+    expect((await listGET(jsonReq("/api/admin/invoices", "GET"))).status).toBe(403);
+    expect((await listGET(jsonReq("/api/admin/invoices", "GET"))).status).toBe(200);
+  });
+
+  it("POST create: 401 unauthenticated, 403 non-admin", async () => {
+    unauth();
+    expect((await createPOST(jsonReq("/api/admin/invoices", "POST", validPayload()))).status).toBe(401);
+    nonAdmin();
+    expect((await createPOST(jsonReq("/api/admin/invoices", "POST", validPayload()))).status).toBe(403);
+  });
+
+  it("GET prefill: 401 unauthenticated, 403 non-admin", async () => {
+    unauth();
+    expect((await prefillGET(jsonReq("/api/admin/invoices/prefill?brandId=brand-1", "GET"))).status).toBe(401);
+    nonAdmin();
+    expect((await prefillGET(jsonReq("/api/admin/invoices/prefill?brandId=brand-1", "GET"))).status).toBe(403);
+  });
+
+  it("GET/PATCH/DELETE [id]: 401 unauthenticated, 403 non-admin", async () => {
+    const params = Promise.resolve({ id: "does-not-matter" });
+    unauth();
+    expect((await detailGET(jsonReq("/api/admin/invoices/x", "GET"), { params })).status).toBe(401);
+    unauth();
+    expect((await detailPATCH(jsonReq("/api/admin/invoices/x", "PATCH", validPayload()), { params })).status).toBe(401);
+    unauth();
+    expect((await detailDELETE(jsonReq("/api/admin/invoices/x", "DELETE"), { params })).status).toBe(401);
+
+    nonAdmin();
+    expect((await detailGET(jsonReq("/api/admin/invoices/x", "GET"), { params })).status).toBe(403);
+    nonAdmin();
+    expect((await detailPATCH(jsonReq("/api/admin/invoices/x", "PATCH", validPayload()), { params })).status).toBe(403);
+    nonAdmin();
+    expect((await detailDELETE(jsonReq("/api/admin/invoices/x", "DELETE"), { params })).status).toBe(403);
+  });
+
+  it("GET pdf / POST issue / mark-paid / void: 401 unauthenticated, 403 non-admin", async () => {
+    const params = Promise.resolve({ id: "does-not-matter" });
+    unauth();
+    expect((await pdfGET(jsonReq("/api/admin/invoices/x/pdf", "GET"), { params })).status).toBe(401);
+    unauth();
+    expect((await issuePOST(jsonReq("/api/admin/invoices/x/issue", "POST"), { params })).status).toBe(401);
+    unauth();
+    expect((await markPaidPOST(jsonReq("/api/admin/invoices/x/mark-paid", "POST"), { params })).status).toBe(401);
+    unauth();
+    expect((await voidPOST(jsonReq("/api/admin/invoices/x/void", "POST"), { params })).status).toBe(401);
+
+    nonAdmin();
+    expect((await pdfGET(jsonReq("/api/admin/invoices/x/pdf", "GET"), { params })).status).toBe(403);
+    nonAdmin();
+    expect((await issuePOST(jsonReq("/api/admin/invoices/x/issue", "POST"), { params })).status).toBe(403);
+    nonAdmin();
+    expect((await markPaidPOST(jsonReq("/api/admin/invoices/x/mark-paid", "POST"), { params })).status).toBe(403);
+    nonAdmin();
+    expect((await voidPOST(jsonReq("/api/admin/invoices/x/void", "POST"), { params })).status).toBe(403);
+  });
+});
+
+// ─── VALIDATION ──────────────────────────────────────────────────────────────
+
+describe("POST /api/admin/invoices — validation", () => {
+  it("SEAT_BASED without seats/perSeat -> 400", async () => {
+    const { seats, perSeat, ...rest } = validPayload();
+    const res = await createPOST(jsonReq("/api/admin/invoices", "POST", rest));
+    expect(res.status).toBe(400);
+  });
+
+  it("FLAT_MONTHLY without flatMonthly -> 400", async () => {
+    const res = await createPOST(
+      jsonReq("/api/admin/invoices", "POST", { ...validPayload(), structure: "FLAT_MONTHLY" }),
+    );
+    expect(res.status).toBe(400);
+  });
+
+  it("negative/zero/NaN seats -> 400", async () => {
+    for (const seats of [0, -5, NaN]) {
+      const res = await createPOST(jsonReq("/api/admin/invoices", "POST", { ...validPayload(), seats }));
+      expect(res.status).toBe(400);
+    }
+  });
+
+  it("negative line-item unitAmount -> 400", async () => {
+    const res = await createPOST(
+      jsonReq("/api/admin/invoices", "POST", {
+        ...validPayload(),
+        lineItems: [{ title: "x", quantity: 1, unitAmount: -5 }],
+      }),
+    );
+    expect(res.status).toBe(400);
+  });
+
+  it("dueDate before invoiceDate -> 400", async () => {
+    const res = await createPOST(
+      jsonReq("/api/admin/invoices", "POST", {
+        ...validPayload(),
+        invoiceDate: "2026-07-15T00:00:00.000Z",
+        dueDate: "2026-07-01T00:00:00.000Z",
+      }),
+    );
+    expect(res.status).toBe(400);
+  });
+
+  it("invalid paymentMethods value -> 400", async () => {
+    const res = await createPOST(
+      jsonReq("/api/admin/invoices", "POST", { ...validPayload(), paymentMethods: ["BITCOIN"] }),
+    );
+    expect(res.status).toBe(400);
+  });
+
+  it("cross-structure fields are ignored, not rejected (documented choice)", async () => {
+    const invoice = await createDraft({ flatMonthly: 999 });
+    expect(invoice.flatMonthly).toBe(0); // structure is SEAT_BASED -> flatMonthly nulled -> toNum(null) = 0
+    expect(invoice.seats).toBe(25);
+  });
+
+  it("brandId of a CREATOR user -> 404", async () => {
+    const res = await createPOST(jsonReq("/api/admin/invoices", "POST", { ...validPayload(), brandId: "creator-1" }));
+    expect(res.status).toBe(404);
+  });
+
+  it("brandId that doesn't exist -> 404", async () => {
+    const res = await createPOST(jsonReq("/api/admin/invoices", "POST", { ...validPayload(), brandId: "no-such-user" }));
+    expect(res.status).toBe(404);
+  });
+
+  it("invalid JSON body -> 400", async () => {
+    const req = new NextRequest("http://localhost/api/admin/invoices", {
+      method: "POST",
+      body: "{not json",
+      headers: { "Content-Type": "application/json" },
+    });
+    const res = await createPOST(req);
+    expect(res.status).toBe(400);
+  });
+
+  // ─── Decimal(12,2) overflow guard ─────────────────────────────────────────
+
+  it("line-item unitAmount over the per-field cap -> 400, no write", async () => {
+    const res = await createPOST(
+      jsonReq("/api/admin/invoices", "POST", {
+        ...validPayload(),
+        lineItems: [{ title: "x", quantity: 1, unitAmount: 10_000_000 }],
+      }),
+    );
+    expect(res.status).toBe(400);
+    expect(mp.invoice.create).not.toHaveBeenCalled();
+  });
+
+  it("fields individually under-cap but whose computed total exceeds the guard -> 400, no write", async () => {
+    // quantity=2000 and unitAmount=9_999_999 each pass the per-field zod
+    // caps, but the product blows past the computed-total guard.
+    const res = await createPOST(
+      jsonReq("/api/admin/invoices", "POST", {
+        ...validPayload(),
+        seats: 2000,
+        perSeat: 9_999_999,
+        lineItems: [{ title: "x", quantity: 2000, unitAmount: 9_999_999 }],
+      }),
+    );
+    expect(res.status).toBe(400);
+    expect(mp.invoice.create).not.toHaveBeenCalled();
+  });
+});
+
+describe("PATCH /api/admin/invoices/[id] — decimal overflow guard", () => {
+  it("line-item unitAmount over the per-field cap -> 400, no write", async () => {
+    const invoice = await createDraft();
+    mp.invoice.update.mockClear();
+    const res = await detailPATCH(
+      jsonReq(`/api/admin/invoices/${invoice.id}`, "PATCH", {
+        ...validPayload(),
+        lineItems: [{ title: "x", quantity: 1, unitAmount: 10_000_000 }],
+      }),
+      { params: Promise.resolve({ id: invoice.id }) },
+    );
+    expect(res.status).toBe(400);
+    expect(mp.invoice.update).not.toHaveBeenCalled();
+  });
+
+  it("fields individually under-cap but whose computed total exceeds the guard -> 400, no write", async () => {
+    const invoice = await createDraft();
+    mp.invoice.update.mockClear();
+    const res = await detailPATCH(
+      jsonReq(`/api/admin/invoices/${invoice.id}`, "PATCH", {
+        ...validPayload(),
+        seats: 2000,
+        perSeat: 9_999_999,
+        lineItems: [{ title: "x", quantity: 2000, unitAmount: 9_999_999 }],
+      }),
+      { params: Promise.resolve({ id: invoice.id }) },
+    );
+    expect(res.status).toBe(400);
+    expect(mp.invoice.update).not.toHaveBeenCalled();
+  });
+});
+
+// ─── TAMPER TEST — server-computed totals ──────────────────────────────────
+
+describe("server-computed totals (tamper resistance)", () => {
+  it("client-supplied total/subtotal fields are ignored; stored total is server-computed", async () => {
+    const payload = {
+      ...validPayload(),
+      // The schema doesn't even declare these fields, but prove a client
+      // that tries to smuggle them through has zero effect.
+      total: 1,
+      subtotal: 1,
+    };
+    const invoice = await createDraft(payload);
+    expect(invoice.total).not.toBe(1);
+    expect(invoice.total).toBe(1225); // 25 * 49
+    expect(invoice.subtotal).toBe(1225);
+  });
+});
+
+// ─── NUMBERING ───────────────────────────────────────────────────────────────
+
+describe("invoice numbering", () => {
+  it("two sequential creates increment NNNN", async () => {
+    const first = await createDraft();
+    const second = await createDraft();
+    expect(first.invoiceNumber).toBe("RPL-2026-0001");
+    expect(second.invoiceNumber).toBe("RPL-2026-0002");
+  });
+
+  it("year rollover (invoiceDate-based) starts a new sequence", async () => {
+    await createDraft({ invoiceDate: "2025-12-31T00:00:00.000Z" });
+    const nextYear = await createDraft({ invoiceDate: "2026-01-01T00:00:00.000Z" });
+    expect(nextYear.invoiceNumber).toBe("RPL-2026-0001");
+  });
+
+  it("a simulated P2002 collision retries and lands on the NEXT number", async () => {
+    // Simulate a concurrent winner: the first create() call throws P2002 AND,
+    // as a side effect, plants the row that "won" the race — so the retry's
+    // fresh findMany-based number allocation correctly skips past it.
+    mp.invoice.create.mockImplementationOnce(async () => {
+      store.invoices.set("inv-concurrent-winner", {
+        id: "inv-concurrent-winner",
+        invoiceNumber: "RPL-2026-0001",
+        brandId: "brand-1",
+        status: "DRAFT",
+        structure: "SEAT_BASED",
+        seats: 1,
+        perSeat: new Prisma.Decimal(1),
+        flatMonthly: null,
+        currency: "USD",
+        invoiceDate: new Date("2026-07-15T00:00:00.000Z"),
+        dueDate: null,
+        terms: "Due on receipt",
+        periodLabel: null,
+        subtotal: new Prisma.Decimal(1),
+        tax: new Prisma.Decimal(0),
+        total: new Prisma.Decimal(1),
+        paymentMethods: ["PAYPAL", "WISE", "ACH", "WIRE"],
+        notes: null,
+        billToName: "Concurrent Winner",
+        billToEmail: null,
+        billToLine: null,
+        coverNote: null,
+        s3Path: null,
+        createdBy: "admin-1",
+        createdAt: new Date(),
+        updatedAt: new Date(),
+        issuedAt: null,
+        paidAt: null,
+      });
+      throw new Prisma.PrismaClientKnownRequestError("Unique constraint failed on invoiceNumber", {
+        code: "P2002",
+        clientVersion: "test",
+      });
+    });
+
+    const res = await createPOST(jsonReq("/api/admin/invoices", "POST", validPayload()));
+    expect(res.status).toBe(201);
+    const body = await res.json();
+    expect(body.invoice.invoiceNumber).toBe("RPL-2026-0002");
+    expect(mp.invoice.create).toHaveBeenCalledTimes(2);
+  });
+
+  it("PATCH cannot change invoiceNumber (field is not in the schema/payload contract)", async () => {
+    const invoice = await createDraft();
+    const res = await detailPATCH(
+      jsonReq(`/api/admin/invoices/${invoice.id}`, "PATCH", {
+        ...validPayload(),
+        invoiceNumber: "RPL-2026-9999",
+      }),
+      { params: Promise.resolve({ id: invoice.id }) },
+    );
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.invoice.invoiceNumber).toBe(invoice.invoiceNumber); // unchanged
+  });
+});
+
+// ─── LIFECYCLE ───────────────────────────────────────────────────────────────
+
+describe("lifecycle", () => {
+  it("PATCH on an ISSUED invoice -> 409 and no write", async () => {
+    const invoice = await createDraft();
+    await issuePOST(jsonReq(`/api/admin/invoices/${invoice.id}/issue`, "POST"), {
+      params: Promise.resolve({ id: invoice.id }),
+    });
+    mp.invoice.update.mockClear();
+    const res = await detailPATCH(
+      jsonReq(`/api/admin/invoices/${invoice.id}`, "PATCH", { ...validPayload(), billToName: "Tampered" }),
+      { params: Promise.resolve({ id: invoice.id }) },
+    );
+    expect(res.status).toBe(409);
+    expect(mp.invoice.update).not.toHaveBeenCalled();
+  });
+
+  it("DELETE on an ISSUED invoice -> 409", async () => {
+    const invoice = await createDraft();
+    await issuePOST(jsonReq(`/api/admin/invoices/${invoice.id}/issue`, "POST"), {
+      params: Promise.resolve({ id: invoice.id }),
+    });
+    const res = await detailDELETE(jsonReq(`/api/admin/invoices/${invoice.id}`, "DELETE"), {
+      params: Promise.resolve({ id: invoice.id }),
+    });
+    expect(res.status).toBe(409);
+  });
+
+  it("issue() uploads to S3 EXACTLY ONCE at invoices/<id>.pdf and flips status", async () => {
+    const invoice = await createDraft();
+    const res = await issuePOST(jsonReq(`/api/admin/invoices/${invoice.id}/issue`, "POST"), {
+      params: Promise.resolve({ id: invoice.id }),
+    });
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.invoice.status).toBe("ISSUED");
+    expect(body.invoice.issuedAt).not.toBeNull();
+    expect(storageMock.uploadBuffer).toHaveBeenCalledTimes(1);
+    expect(storageMock.uploadBuffer).toHaveBeenCalledWith(
+      `invoices/${invoice.id}.pdf`,
+      expect.any(Buffer),
+      "application/pdf",
+    );
+  }, 15_000);
+
+  it("issue() on a VOID invoice -> 409", async () => {
+    const invoice = await createDraft();
+    await voidPOST(jsonReq(`/api/admin/invoices/${invoice.id}/void`, "POST"), {
+      params: Promise.resolve({ id: invoice.id }),
+    });
+    const res = await issuePOST(jsonReq(`/api/admin/invoices/${invoice.id}/issue`, "POST"), {
+      params: Promise.resolve({ id: invoice.id }),
+    });
+    expect(res.status).toBe(409);
+  });
+
+  it("issue() on a PAID invoice -> 409", async () => {
+    const invoice = await createDraft();
+    await issuePOST(jsonReq(`/api/admin/invoices/${invoice.id}/issue`, "POST"), {
+      params: Promise.resolve({ id: invoice.id }),
+    });
+    await markPaidPOST(jsonReq(`/api/admin/invoices/${invoice.id}/mark-paid`, "POST"), {
+      params: Promise.resolve({ id: invoice.id }),
+    });
+    const res = await issuePOST(jsonReq(`/api/admin/invoices/${invoice.id}/issue`, "POST"), {
+      params: Promise.resolve({ id: invoice.id }),
+    });
+    expect(res.status).toBe(409);
+  }, 15_000);
+
+  it("mark-paid sets paidAt once; a second call 409s (not idempotent by design)", async () => {
+    const invoice = await createDraft();
+    await issuePOST(jsonReq(`/api/admin/invoices/${invoice.id}/issue`, "POST"), {
+      params: Promise.resolve({ id: invoice.id }),
+    });
+    const first = await markPaidPOST(jsonReq(`/api/admin/invoices/${invoice.id}/mark-paid`, "POST"), {
+      params: Promise.resolve({ id: invoice.id }),
+    });
+    expect(first.status).toBe(200);
+    const firstBody = await first.json();
+    expect(firstBody.invoice.paidAt).not.toBeNull();
+
+    const second = await markPaidPOST(jsonReq(`/api/admin/invoices/${invoice.id}/mark-paid`, "POST"), {
+      params: Promise.resolve({ id: invoice.id }),
+    });
+    expect(second.status).toBe(409);
+  }, 15_000);
+
+  it("mark-paid on a DRAFT invoice (not yet issued) -> 409", async () => {
+    const invoice = await createDraft();
+    const res = await markPaidPOST(jsonReq(`/api/admin/invoices/${invoice.id}/mark-paid`, "POST"), {
+      params: Promise.resolve({ id: invoice.id }),
+    });
+    expect(res.status).toBe(409);
+  });
+
+  it("void on a PAID invoice -> 409; void on DRAFT/ISSUED succeeds", async () => {
+    const draft = await createDraft();
+    const draftVoid = await voidPOST(jsonReq(`/api/admin/invoices/${draft.id}/void`, "POST"), {
+      params: Promise.resolve({ id: draft.id }),
+    });
+    expect(draftVoid.status).toBe(200);
+
+    const paidFlow = await createDraft();
+    await issuePOST(jsonReq(`/api/admin/invoices/${paidFlow.id}/issue`, "POST"), {
+      params: Promise.resolve({ id: paidFlow.id }),
+    });
+    await markPaidPOST(jsonReq(`/api/admin/invoices/${paidFlow.id}/mark-paid`, "POST"), {
+      params: Promise.resolve({ id: paidFlow.id }),
+    });
+    const voidPaid = await voidPOST(jsonReq(`/api/admin/invoices/${paidFlow.id}/void`, "POST"), {
+      params: Promise.resolve({ id: paidFlow.id }),
+    });
+    expect(voidPaid.status).toBe(409);
+  }, 15_000);
+
+  it("pdf() on a VOID invoice -> 409", async () => {
+    const invoice = await createDraft();
+    await voidPOST(jsonReq(`/api/admin/invoices/${invoice.id}/void`, "POST"), {
+      params: Promise.resolve({ id: invoice.id }),
+    });
+    const res = await pdfGET(jsonReq(`/api/admin/invoices/${invoice.id}/pdf`, "GET"), {
+      params: Promise.resolve({ id: invoice.id }),
+    });
+    expect(res.status).toBe(409);
+  });
+
+  it("pdf() on a DRAFT invoice renders on-demand and returns a PDF", async () => {
+    const invoice = await createDraft();
+    const res = await pdfGET(jsonReq(`/api/admin/invoices/${invoice.id}/pdf`, "GET"), {
+      params: Promise.resolve({ id: invoice.id }),
+    });
+    expect(res.status).toBe(200);
+    expect(res.headers.get("Content-Type")).toBe("application/pdf");
+    expect(res.headers.get("Content-Disposition")).toContain(invoice.invoiceNumber);
+    const bytes = Buffer.from(await res.arrayBuffer());
+    expect(bytes.subarray(0, 4).toString("ascii")).toBe("%PDF");
+  }, 15_000);
+
+  it("pdf() on an ISSUED invoice serves the frozen S3 copy (downloadFile, not a fresh render)", async () => {
+    const invoice = await createDraft();
+    await issuePOST(jsonReq(`/api/admin/invoices/${invoice.id}/issue`, "POST"), {
+      params: Promise.resolve({ id: invoice.id }),
+    });
+    storageMock.downloadFile.mockClear();
+    const res = await pdfGET(jsonReq(`/api/admin/invoices/${invoice.id}/pdf`, "GET"), {
+      params: Promise.resolve({ id: invoice.id }),
+    });
+    expect(res.status).toBe(200);
+    expect(storageMock.downloadFile).toHaveBeenCalledTimes(1);
+    expect(storageMock.downloadFile).toHaveBeenCalledWith(`invoices/${invoice.id}.pdf`);
+  }, 15_000);
+
+  it("404 for a non-existent invoice on every [id] route", async () => {
+    const params = Promise.resolve({ id: "does-not-exist" });
+    expect((await detailGET(jsonReq("/api/admin/invoices/x", "GET"), { params })).status).toBe(404);
+    expect((await detailPATCH(jsonReq("/api/admin/invoices/x", "PATCH", validPayload()), { params })).status).toBe(404);
+    expect((await detailDELETE(jsonReq("/api/admin/invoices/x", "DELETE"), { params })).status).toBe(404);
+    expect((await pdfGET(jsonReq("/api/admin/invoices/x/pdf", "GET"), { params })).status).toBe(404);
+    expect((await issuePOST(jsonReq("/api/admin/invoices/x/issue", "POST"), { params })).status).toBe(404);
+    expect((await markPaidPOST(jsonReq("/api/admin/invoices/x/mark-paid", "POST"), { params })).status).toBe(404);
+    expect((await voidPOST(jsonReq("/api/admin/invoices/x/void", "POST"), { params })).status).toBe(404);
+  });
+});
+
+// ─── CONCURRENCY (CAS) — double-submit / race on issue, mark-paid, void ────
+//
+// Two concurrent requests both read the invoice while it's still in the
+// pre-transition status (both pass the assertX() guard), then race on the
+// CAS. We simulate that race deterministically by overriding
+// invoice.updateMany to resolve { count: 1 } for the first call and
+// { count: 0 } for the second — exactly the "one winner, one loser" shape a
+// real Postgres updateMany race produces — then fire both requests together.
+
+describe("concurrency (CAS) — issue/mark-paid/void", () => {
+  it("issue(): concurrent double-submit -> one 200, one 409, uploadBuffer called exactly once", async () => {
+    const invoice = await createDraft();
+    storageMock.uploadBuffer.mockClear();
+    mp.invoice.updateMany.mockResolvedValueOnce({ count: 1 }).mockResolvedValueOnce({ count: 0 });
+
+    const [first, second] = await Promise.all([
+      issuePOST(jsonReq(`/api/admin/invoices/${invoice.id}/issue`, "POST"), {
+        params: Promise.resolve({ id: invoice.id }),
+      }),
+      issuePOST(jsonReq(`/api/admin/invoices/${invoice.id}/issue`, "POST"), {
+        params: Promise.resolve({ id: invoice.id }),
+      }),
+    ]);
+
+    const statuses = [first.status, second.status].sort();
+    expect(statuses).toEqual([200, 409]);
+    // uploadBuffer is only ever reached after WINNING the CAS (it's called
+    // after the updateMany check, before any render happens for a loser) —
+    // exactly-once here is the double-render/double-upload regression check.
+    expect(storageMock.uploadBuffer).toHaveBeenCalledTimes(1);
+  }, 15_000);
+
+  it("issue(): render/upload failure after winning the CAS reverts status back to DRAFT", async () => {
+    const invoice = await createDraft();
+    storageMock.uploadBuffer.mockRejectedValueOnce(new Error("S3 unavailable"));
+
+    await expect(
+      issuePOST(jsonReq(`/api/admin/invoices/${invoice.id}/issue`, "POST"), {
+        params: Promise.resolve({ id: invoice.id }),
+      }),
+    ).rejects.toThrow("S3 unavailable");
+
+    const stored = store.invoices.get(invoice.id);
+    expect(stored?.status).toBe("DRAFT");
+    expect(stored?.issuedAt).toBeNull();
+  }, 15_000);
+
+  it("mark-paid(): concurrent double-submit -> one 200, one 409", async () => {
+    const invoice = await createDraft();
+    await issuePOST(jsonReq(`/api/admin/invoices/${invoice.id}/issue`, "POST"), {
+      params: Promise.resolve({ id: invoice.id }),
+    });
+    mp.invoice.updateMany.mockResolvedValueOnce({ count: 1 }).mockResolvedValueOnce({ count: 0 });
+
+    const [first, second] = await Promise.all([
+      markPaidPOST(jsonReq(`/api/admin/invoices/${invoice.id}/mark-paid`, "POST"), {
+        params: Promise.resolve({ id: invoice.id }),
+      }),
+      markPaidPOST(jsonReq(`/api/admin/invoices/${invoice.id}/mark-paid`, "POST"), {
+        params: Promise.resolve({ id: invoice.id }),
+      }),
+    ]);
+
+    const statuses = [first.status, second.status].sort();
+    expect(statuses).toEqual([200, 409]);
+  }, 15_000);
+
+  it("void(): concurrent double-submit -> one 200, one 409", async () => {
+    const invoice = await createDraft();
+    mp.invoice.updateMany.mockResolvedValueOnce({ count: 1 }).mockResolvedValueOnce({ count: 0 });
+
+    const [first, second] = await Promise.all([
+      voidPOST(jsonReq(`/api/admin/invoices/${invoice.id}/void`, "POST"), {
+        params: Promise.resolve({ id: invoice.id }),
+      }),
+      voidPOST(jsonReq(`/api/admin/invoices/${invoice.id}/void`, "POST"), {
+        params: Promise.resolve({ id: invoice.id }),
+      }),
+    ]);
+
+    const statuses = [first.status, second.status].sort();
+    expect(statuses).toEqual([200, 409]);
+  });
+});
+
+// ─── PREFILL ─────────────────────────────────────────────────────────────────
+
+describe("GET /api/admin/invoices/prefill", () => {
+  it("returns BrandMembership count and SiteSettings.brandSeatPriceUsd", async () => {
+    const res = await prefillGET(jsonReq("/api/admin/invoices/prefill?brandId=brand-1", "GET"));
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.seats).toBe(25);
+    expect(body.perSeat).toBe(49);
+    expect(body.brandName).toBe("Creator Catalyst");
+  });
+
+  it("400 without brandId", async () => {
+    const res = await prefillGET(jsonReq("/api/admin/invoices/prefill", "GET"));
+    expect(res.status).toBe(400);
+  });
+
+  it("404 for a CREATOR-role brandId", async () => {
+    const res = await prefillGET(jsonReq("/api/admin/invoices/prefill?brandId=creator-1", "GET"));
+    expect(res.status).toBe(404);
+  });
+});
+
+// ─── Cross-tenant isolation sanity ──────────────────────────────────────────
+
+describe("cross-tenant listing", () => {
+  it("brandId filter on GET list only returns that brand's invoices", async () => {
+    await createDraft({ brandId: "brand-1", billToName: "Creator Catalyst" });
+    await createDraft({ brandId: "brand-2", billToName: "Other Org" });
+    const res = await listGET(jsonReq("/api/admin/invoices?brandId=brand-2", "GET"));
+    const body = await res.json();
+    expect(body.invoices).toHaveLength(1);
+    expect(body.invoices[0].brandId).toBe("brand-2");
+  });
+});

@@ -355,6 +355,11 @@ model User {
   savedCreators    SavedCreator[]   @relation("BrandSavedCreators")
   savedByBrands    SavedCreator[]   @relation("SavedByBrands")
 
+  // Admin offline-payment invoicing (docs/maps/invoice-design-spec.md). Rows
+  // where this user is the billed brand org. Separate from the existing
+  // Stripe invoice flow (app/api/admin/brand-billing/invoice/route.ts).
+  invoices Invoice[] @relation("BrandInvoices")
+
   // ─── ULTRA managed tier ────────────────────────────────────────────────
   // The brand this ULTRA creator is grouped under (admin-set; mirrors a
   // BrandMembership row). SetNull — deleting a brand never deletes creators.
@@ -4634,4 +4639,98 @@ model ReferralWithdrawal {
 
   @@index([userId, status])
   @@index([createdAt])
+}
+
+// ─── Admin invoicing (offline payment: PayPal / Wise / ACH / wire) ────────────
+// Separate, NEW system from the existing Stripe invoice flow
+// (app/api/admin/brand-billing/invoice/route.ts, which stays untouched).
+// Design contract: docs/maps/invoice-design-spec.md.
+
+enum InvoiceStatus {
+  DRAFT
+  ISSUED
+  PAID
+  VOID
+}
+
+enum InvoiceStructure {
+  SEAT_BASED
+  FLAT_MONTHLY
+}
+
+/// Offline-payment invoice issued by an admin to a brand org. DRAFT rows are
+/// fully editable; ISSUED rows are immutable except mark-paid/void (see
+/// lib/invoice/invoice-service.ts for the lifecycle transitions).
+model Invoice {
+  id            String           @id @default(cuid())
+  /// Stored ASCII "RPL-{YYYY}-{NNNN}" (rendered with em-dashes in the PDF).
+  /// Per-year sequence, server-assigned; immutable once ISSUED.
+  invoiceNumber String           @unique
+  brandId       String
+  status        InvoiceStatus    @default(DRAFT)
+  structure     InvoiceStructure
+
+  // SEAT_BASED fields (both required when structure == SEAT_BASED).
+  seats   Int?
+  perSeat Decimal? @db.Decimal(12, 2)
+
+  // FLAT_MONTHLY field (required when structure == FLAT_MONTHLY).
+  flatMonthly Decimal? @db.Decimal(12, 2)
+
+  currency    String    @default("USD")
+  invoiceDate DateTime
+  dueDate     DateTime?
+  terms       String    @default("Due on receipt")
+  /// Billing period caption, e.g. "July 2026".
+  periodLabel String?
+
+  // Server-computed from structure + line items — NEVER trust client input
+  // for these (see lib/invoice/invoice-service.ts computeInvoiceTotals).
+  subtotal Decimal @db.Decimal(12, 2)
+  tax      Decimal @default(0) @db.Decimal(12, 2)
+  total    Decimal @db.Decimal(12, 2)
+
+  /// Subset of PAYPAL | WISE | ACH | WIRE.
+  paymentMethods String[] @default(["PAYPAL", "WISE", "ACH", "WIRE"])
+  notes          String?
+
+  // Bill-to snapshot — the org User has no address fields, so this is
+  // captured per-invoice at creation time.
+  billToName  String
+  billToEmail String?
+  billToLine  String?
+
+  /// Override for the auto-composed cover paragraph on page 1.
+  coverNote String?
+
+  /// S3 key of the frozen PDF, set once at issue time.
+  s3Path String?
+
+  createdBy String
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  issuedAt  DateTime?
+  paidAt    DateTime?
+
+  brand     User              @relation("BrandInvoices", fields: [brandId], references: [id])
+  lineItems InvoiceLineItem[]
+
+  @@index([brandId])
+  @@index([status])
+  @@index([invoiceDate])
+}
+
+model InvoiceLineItem {
+  id          String  @id @default(cuid())
+  invoiceId   String
+  title       String
+  description String?
+  quantity    Decimal @default(1) @db.Decimal(12, 2)
+  unitAmount  Decimal @db.Decimal(12, 2)
+  amount      Decimal @db.Decimal(12, 2)
+  sortOrder   Int     @default(0)
+
+  invoice Invoice @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+
+  @@index([invoiceId])
 }

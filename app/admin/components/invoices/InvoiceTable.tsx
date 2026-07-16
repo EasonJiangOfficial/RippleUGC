@@ -1,0 +1,148 @@
+"use client";
+
+import { Download, FileEdit, Send, CheckCircle2, Ban, Trash2 } from "lucide-react";
+import type { InvoiceStatus, InvoiceUI } from "./invoice-ui-types";
+
+interface InvoiceTableProps {
+  invoices: InvoiceUI[];
+  loading: boolean;
+  busyId: string | null;
+  onEdit: (invoice: InvoiceUI) => void;
+  onDownload: (invoice: InvoiceUI) => void;
+  onIssue: (invoice: InvoiceUI) => void;
+  onMarkPaid: (invoice: InvoiceUI) => void;
+  onVoid: (invoice: InvoiceUI) => void;
+  onDelete: (invoice: InvoiceUI) => void;
+}
+
+const STATUS_STYLE: Record<InvoiceStatus, string> = {
+  DRAFT: "bg-slate-500/20 text-slate-300",
+  ISSUED: "bg-blue-500/20 text-blue-400",
+  PAID: "bg-emerald-500/20 text-emerald-400",
+  VOID: "bg-red-500/20 text-red-400",
+};
+
+function fmtMoney(n: number): string {
+  return `$${n.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+}
+
+function fmtDate(iso: string): string {
+  const d = new Date(iso);
+  return d.toLocaleDateString("en-US", { month: "2-digit", day: "2-digit", year: "numeric", timeZone: "UTC" });
+}
+
+export default function InvoiceTable({
+  invoices,
+  loading,
+  busyId,
+  onEdit,
+  onDownload,
+  onIssue,
+  onMarkPaid,
+  onVoid,
+  onDelete,
+}: InvoiceTableProps) {
+  if (loading) {
+    return <p className="text-sm text-themed-muted py-8 text-center">Loading invoices...</p>;
+  }
+  if (invoices.length === 0) {
+    return <p className="text-sm text-themed-muted py-8 text-center">No invoices yet</p>;
+  }
+
+  return (
+    <div className="overflow-x-auto">
+      <table className="w-full text-sm">
+        <thead>
+          <tr className="border-b border-white/10">
+            <th className="text-left py-3 px-3 text-themed-muted font-medium">Number</th>
+            <th className="text-left py-3 px-3 text-themed-muted font-medium">Org</th>
+            <th className="text-left py-3 px-3 text-themed-muted font-medium">Invoice date</th>
+            <th className="text-right py-3 px-3 text-themed-muted font-medium">Total</th>
+            <th className="text-center py-3 px-3 text-themed-muted font-medium">Status</th>
+            <th className="text-right py-3 px-3 text-themed-muted font-medium">Actions</th>
+          </tr>
+        </thead>
+        <tbody>
+          {invoices.map((invoice) => {
+            const busy = busyId === invoice.id;
+            return (
+              <tr key={invoice.id} className="border-b border-white/5 hover:bg-white/5 transition-colors">
+                <td className="py-3 px-3 font-mono text-xs text-themed">{invoice.invoiceNumber}</td>
+                <td className="py-3 px-3 font-medium text-themed">{invoice.billToName}</td>
+                <td className="py-3 px-3 text-themed-muted font-mono text-xs">{fmtDate(invoice.invoiceDate)}</td>
+                <td className="py-3 px-3 text-right font-mono tabular-nums text-themed">{fmtMoney(invoice.total)}</td>
+                <td className="py-3 px-3 text-center">
+                  <span className={`inline-block px-2 py-0.5 rounded-full text-[11px] font-semibold ${STATUS_STYLE[invoice.status]}`}>
+                    {invoice.status}
+                  </span>
+                </td>
+                <td className="py-3 px-3">
+                  <div className="flex items-center justify-end gap-1.5">
+                    <button
+                      title="Download PDF"
+                      onClick={() => onDownload(invoice)}
+                      disabled={invoice.status === "VOID" || busy}
+                      className="p-1.5 rounded-lg hover:bg-blue-500/20 text-blue-400 transition-colors disabled:opacity-30"
+                    >
+                      <Download className="w-3.5 h-3.5" />
+                    </button>
+                    {invoice.status === "DRAFT" && (
+                      <button
+                        title="Edit"
+                        onClick={() => onEdit(invoice)}
+                        disabled={busy}
+                        className="p-1.5 rounded-lg hover:bg-blue-500/20 text-blue-400 transition-colors disabled:opacity-30"
+                      >
+                        <FileEdit className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                    {invoice.status === "DRAFT" && (
+                      <button
+                        title="Issue"
+                        onClick={() => onIssue(invoice)}
+                        disabled={busy}
+                        className="p-1.5 rounded-lg hover:bg-emerald-500/20 text-emerald-400 transition-colors disabled:opacity-30"
+                      >
+                        <Send className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                    {invoice.status === "ISSUED" && (
+                      <button
+                        title="Mark paid"
+                        onClick={() => onMarkPaid(invoice)}
+                        disabled={busy}
+                        className="p-1.5 rounded-lg hover:bg-emerald-500/20 text-emerald-400 transition-colors disabled:opacity-30"
+                      >
+                        <CheckCircle2 className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                    {(invoice.status === "DRAFT" || invoice.status === "ISSUED") && (
+                      <button
+                        title="Void"
+                        onClick={() => onVoid(invoice)}
+                        disabled={busy}
+                        className="p-1.5 rounded-lg hover:bg-red-500/20 text-red-400 transition-colors disabled:opacity-30"
+                      >
+                        <Ban className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                    {invoice.status === "DRAFT" && (
+                      <button
+                        title="Delete"
+                        onClick={() => onDelete(invoice)}
+                        disabled={busy}
+                        className="p-1.5 rounded-lg hover:bg-red-500/20 text-red-400 transition-colors disabled:opacity-30"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                  </div>
+                </td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+    </div>
+  );
+}
