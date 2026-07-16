@@ -30,11 +30,13 @@ import { FacebookIcon } from "@/components/ui/PlatformIcon";
 import { useToast } from "@/lib/toast-context";
 import { startOAuthFlow } from "@/lib/oauth-popup";
 import { ConnectWarmupWarningModal } from "@/components/accounts/ConnectWarmupWarningModal";
+import { BoundElsewhereCard } from "@/components/accounts/BoundElsewhereCard";
 import { useConnectWithWarning } from "@/lib/hooks/useConnectWithWarning";
 import {
   isPfmManaged,
   normalisePlatform,
   resolvePlatformLabel,
+  parseBoundElsewhere,
   CONNECT_PHASE2_MAX_ATTEMPTS,
   CONNECT_POLL_INTERVAL_MS,
   CONNECT_POPUP_CLOSED_GRACE_MS,
@@ -590,6 +592,14 @@ export default function CampaignDetailPage() {
     "INSTAGRAM" | "TIKTOK" | "YOUTUBE" | "FACEBOOK" | null
   >(null);
   const [matchingActive, setMatchingActive] = useState(false);
+  // Platform → the campaign name it's actively bound to, set when a connect
+  // attempt's sync-from-pfm poll reports the account already in use on
+  // another campaign (R1: this card used to stay silent — see
+  // components/accounts/BoundElsewhereCard.tsx, which both this page and the
+  // wizard's StepAccounts render for the same outcome).
+  const [boundElsewhere, setBoundElsewhere] = useState<
+    Partial<Record<"INSTAGRAM" | "TIKTOK" | "YOUTUBE" | "FACEBOOK", string>>
+  >({});
 
   // Begin a Connect button's OAuth popup, recording the platform so the
   // focus-fallback knows what was being connected. Spinner is set
@@ -605,9 +615,20 @@ export default function CampaignDetailPage() {
   ) => {
     oauthPendingRef.current = true;
     pendingPlatformRef.current = platform;
-    setConnectingPlatform(
-      platform.toUpperCase() as "INSTAGRAM" | "TIKTOK" | "YOUTUBE" | "FACEBOOK",
-    );
+    const P0 = platform.toUpperCase() as
+      | "INSTAGRAM"
+      | "TIKTOK"
+      | "YOUTUBE"
+      | "FACEBOOK";
+    setConnectingPlatform(P0);
+    // A fresh attempt supersedes any prior "already connected elsewhere"
+    // state for this platform.
+    setBoundElsewhere((prev) => {
+      if (!(P0 in prev)) return prev;
+      const next = { ...prev };
+      delete next[P0];
+      return next;
+    });
 
     const launch = startOAuthFlow(`/api/oauth/${platform}?campaignId=${id}`);
 
@@ -712,6 +733,13 @@ export default function CampaignDetailPage() {
       const maxAttempts = P === "FACEBOOK" ? 10 : 6;
       const earlyBreakAt = P === "FACEBOOK" ? maxAttempts - 1 : 4;
       let found = false;
+      // R1: set when sync-from-pfm reports the account actively bound to
+      // ANOTHER campaign (BoundElsewhereOutcome) — takes precedence over the
+      // wrong-platform error below and stops the loop immediately. Previously
+      // this response field was read only by the wizard's StepAccounts; the
+      // campaign-detail connect card ignored it entirely and stayed on "No
+      // <platform> accounts linked" forever with zero explanation.
+      let boundElsewhereHit = false;
       // PFM's answer to "did the platform you clicked actually come back?".
       // false ⇒ a wrong-platform connect (e.g. clicked TikTok but a Google/
       // YouTube account was signed into the browser, so PFM linked YouTube) —
@@ -728,6 +756,17 @@ export default function CampaignDetailPage() {
           const body = await syncRes.json().catch(() => null);
           if (body && typeof body.requestedPlatformPresent === "boolean") {
             requestedPlatformPresent = body.requestedPlatformPresent;
+          }
+          const be = parseBoundElsewhere(body).find(
+            (b) => b.platform.toUpperCase() === P,
+          );
+          if (be) {
+            boundElsewhereHit = true;
+            setBoundElsewhere((prev) => ({
+              ...prev,
+              [P]: be.campaignName ?? "another campaign",
+            }));
+            break;
           }
         }
         const data = await fetchCampaign();
@@ -749,6 +788,12 @@ export default function CampaignDetailPage() {
       setConnectingPlatform(null);
       if (found) {
         toast.success(`${resolvePlatformLabel(P)} connected!`);
+      } else if (boundElsewhereHit) {
+        // The connect card now renders an explicit "already connected to
+        // <campaign>" state (BoundElsewhereCard) — no toast needed, and
+        // definitely no wrong-account error below (the platform DID come
+        // back from PFM, it's just already claimed elsewhere).
+        return;
       } else {
         // Only show the wrong-account error when PFM positively reported no
         // account on the clicked platform. If the platform IS present but the
@@ -2539,10 +2584,14 @@ export default function CampaignDetailPage() {
           </div>
           {connectingPlatform === "INSTAGRAM" && <ConnectingRow />}
           {instagramAccounts.length === 0 && connectingPlatform !== "INSTAGRAM" ? (
+            boundElsewhere.INSTAGRAM ? (
+              <BoundElsewhereCard platformLabel="Instagram" campaignName={boundElsewhere.INSTAGRAM} />
+            ) : (
             <div className="py-5 text-center border border-dashed border-themed rounded-xl">
               <p className="text-sm text-themed-dim">No Instagram accounts linked</p>
               <button onClick={() => startConnect("instagram")} className="mt-2 text-xs text-blue-400 hover:text-blue-300 transition-colors">Connect Instagram →</button>
             </div>
+            )
           ) : (
             <div className="space-y-2">
               {instagramAccounts.map((a) => {
@@ -2602,10 +2651,14 @@ export default function CampaignDetailPage() {
           </div>
           {connectingPlatform === "TIKTOK" && <ConnectingRow />}
           {tiktokAccounts.length === 0 && connectingPlatform !== "TIKTOK" ? (
+            boundElsewhere.TIKTOK ? (
+              <BoundElsewhereCard platformLabel="TikTok" campaignName={boundElsewhere.TIKTOK} />
+            ) : (
             <div className="py-5 text-center border border-dashed border-themed rounded-xl">
               <p className="text-sm text-themed-dim">No TikTok accounts linked</p>
               <button onClick={() => startConnect("tiktok")} className="mt-2 text-xs text-themed-dim hover:text-themed-muted transition-colors">Connect TikTok →</button>
             </div>
+            )
           ) : (
             <div className="space-y-2">
               {tiktokAccounts.map((a) => {
@@ -2668,10 +2721,14 @@ export default function CampaignDetailPage() {
           </div>
           {connectingPlatform === "YOUTUBE" && <ConnectingRow />}
           {youtubeAccounts.length === 0 && connectingPlatform !== "YOUTUBE" ? (
+            boundElsewhere.YOUTUBE ? (
+              <BoundElsewhereCard platformLabel="YouTube" campaignName={boundElsewhere.YOUTUBE} />
+            ) : (
             <div className="py-5 text-center border border-dashed border-themed rounded-xl">
               <p className="text-sm text-themed-dim">No YouTube accounts linked</p>
               <button onClick={() => startConnect("youtube")} className="mt-2 text-xs text-[var(--chart-youtube)] hover:opacity-80 transition-opacity">Connect YouTube →</button>
             </div>
+            )
           ) : (
             <div className="space-y-2">
               {youtubeAccounts.map((a) => {
@@ -2728,6 +2785,9 @@ export default function CampaignDetailPage() {
           </div>
           {connectingPlatform === "FACEBOOK" && <ConnectingRow />}
           {facebookAccounts.length === 0 && connectingPlatform !== "FACEBOOK" ? (
+            boundElsewhere.FACEBOOK ? (
+              <BoundElsewhereCard platformLabel="Facebook" campaignName={boundElsewhere.FACEBOOK} />
+            ) : (
             <div className="py-5 text-center border border-dashed border-themed rounded-xl">
               <p className="text-sm text-themed-dim">No Facebook pages linked</p>
               <p className="mt-1 mx-auto max-w-xs text-xs text-themed-dim">
@@ -2735,6 +2795,7 @@ export default function CampaignDetailPage() {
               </p>
               <button onClick={() => startConnect("facebook")} className="mt-2 text-xs text-blue-400 hover:text-blue-300 transition-colors">Connect Facebook →</button>
             </div>
+            )
           ) : (
             <div className="space-y-2">
               {facebookAccounts.map((a) => {

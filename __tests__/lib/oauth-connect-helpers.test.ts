@@ -21,6 +21,7 @@ import {
   isPfmManaged,
   normalisePlatform,
   resolvePlatformLabel,
+  parseBoundElsewhere,
   CONNECT_PHASE1_MAX_ATTEMPTS,
   CONNECT_PHASE2_MAX_ATTEMPTS,
   CONNECT_POLL_INTERVAL_MS,
@@ -146,6 +147,54 @@ describe("isPfmManaged", () => {
     expect(isPfmManaged("")).toBe(false);
     expect(isPfmManaged(null)).toBe(false);
     expect(isPfmManaged(undefined)).toBe(false);
+  });
+});
+
+describe("parseBoundElsewhere", () => {
+  it("returns the boundElsewhere array when every item is well-formed", () => {
+    const body = {
+      boundElsewhere: [
+        { platform: "INSTAGRAM", campaignId: "camp-1", campaignName: "Growth Push" },
+        { platform: "TIKTOK", campaignId: "camp-2", campaignName: null },
+      ],
+    };
+    expect(parseBoundElsewhere(body)).toEqual(body.boundElsewhere);
+  });
+
+  it("returns [] when boundElsewhere is missing, not an array, or the body is garbage", () => {
+    expect(parseBoundElsewhere({})).toEqual([]);
+    expect(parseBoundElsewhere({ boundElsewhere: "nope" })).toEqual([]);
+    expect(parseBoundElsewhere({ boundElsewhere: null })).toEqual([]);
+    expect(parseBoundElsewhere(null)).toEqual([]);
+    expect(parseBoundElsewhere(undefined)).toEqual([]);
+    expect(parseBoundElsewhere("garbage")).toEqual([]);
+    expect(parseBoundElsewhere(42)).toEqual([]);
+  });
+
+  it("filters out malformed items instead of throwing (platform must be a string)", () => {
+    const body = {
+      boundElsewhere: [
+        { platform: "INSTAGRAM", campaignId: "camp-1", campaignName: "Ok" },
+        { platform: 123, campaignId: "camp-2", campaignName: "Bad platform type" },
+        { campaignId: "camp-3", campaignName: "Missing platform" },
+        null,
+        "not an object",
+      ],
+    };
+    expect(parseBoundElsewhere(body)).toEqual([
+      { platform: "INSTAGRAM", campaignId: "camp-1", campaignName: "Ok" },
+    ]);
+  });
+
+  it("filters out items missing campaignId — the real BoundElsewhereOutcome contract always includes it", () => {
+    // Matches lib/providers/pfm-reconcile.ts's BoundElsewhereOutcome, which
+    // always sets campaignId (bound_elsewhere reports the current OR
+    // requested campaign id, never omits it). A response missing it is
+    // malformed and must be dropped, not rendered with an undefined id.
+    const body = {
+      boundElsewhere: [{ platform: "INSTAGRAM", campaignName: "No id" }],
+    };
+    expect(parseBoundElsewhere(body)).toEqual([]);
   });
 });
 
