@@ -186,6 +186,49 @@ describe("member page authorization — denial paths never read org data", () =>
   });
 });
 
+describe("T10 (CJ-7): impersonation is reconciled against the URL community", () => {
+  /** Seed a live session whose impersonation is bound to `leaderId`. */
+  function seedImpersonation(actingUserId: string, leaderId: string) {
+    mocks.requireSession.mockResolvedValue({ userId: "leader-session", error: null });
+    mocks.resolveActingUserId.mockResolvedValue({
+      actingUserId,
+      impersonating: true,
+      leaderId,
+      error: null,
+    });
+  }
+
+  it("leader of A 'viewing as' M cannot render community B → notFound() before ANY org read", async () => {
+    seedImpersonation("member-shared", "community-A");
+    seedOrg({ role: "BRAND", orgType: "COMMUNITY" }); // would admit — but never reached
+    seedMembership(true);
+
+    await expect(renderPage("community-B")).rejects.toThrow(NotFoundError);
+    // The reconcile short-circuits ahead of the org type read.
+    expect(mocks.prisma.user.findUnique).not.toHaveBeenCalled();
+    expect(mocks.prisma.brandMembership.findUnique).not.toHaveBeenCalled();
+    expect(sensitiveFieldReadIssued()).toBe(false);
+  });
+
+  it("leader of A 'viewing as' M CAN render community A (the impersonation's own community)", async () => {
+    seedImpersonation("member-shared", "community-A");
+    seedOrg({ role: "BRAND", orgType: "COMMUNITY" }, true);
+    seedMembership(true);
+
+    await renderPage("community-A");
+    expect(screen.getByTestId("member-tabs")).toBeTruthy();
+    expect(tabsProps.at(-1)?.opportunitiesEnabled).toBe(true);
+  });
+
+  it("M's OWN (non-impersonated) access to any of their communities is never reconciled", async () => {
+    seedSession("member-1"); // impersonating:false
+    seedOrg({ role: "BRAND", orgType: "COMMUNITY" }, true);
+    seedMembership(true);
+    await renderPage("community-B");
+    expect(screen.getByTestId("member-tabs")).toBeTruthy();
+  });
+});
+
 describe("member page authorization — a verified member is admitted with the validated flag", () => {
   it("flag OFF → CommunityMemberTabs receives opportunitiesEnabled=false", async () => {
     seedSession("member-1");

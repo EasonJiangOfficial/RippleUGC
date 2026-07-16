@@ -60,6 +60,14 @@ export default async function CommunityMemberViewPage({ params }: PageProps) {
   const acting = await resolveActingUserId(sessionUserId);
   const userId = acting.actingUserId ?? sessionUserId;
 
+  // 1b. CJ-7: an active impersonation is bound to ITS OWN community (leaderId).
+  // A leader of A "viewing as" a member who is ALSO shared with community B must
+  // not render B's member page (board + branding + opportunitiesEnabled) through
+  // the impersonation. Reconcile the impersonation's leaderId against the URL
+  // communityId BEFORE any org field is read → notFound() (learns nothing). The
+  // member's OWN, non-impersonated access is unaffected (impersonating=false).
+  if (acting.impersonating && acting.leaderId !== communityId) notFound();
+
   // 2. The target must be a real role=BRAND, orgType=COMMUNITY org. Selected
   //    WITHOUT brandColors/opportunitiesEnabled — existence/type only, so no
   //    org data or feature-flag state is read for a would-be non-member yet.

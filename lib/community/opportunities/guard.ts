@@ -75,6 +75,19 @@ export async function requireCommunityMemberForOpportunities(
   }
   const memberId = acting.actingUserId;
 
+  // 1b. CJ-7: an active impersonation is bound to ITS OWN community (leaderId).
+  // A leader of A "viewing as" a member who is ALSO shared with B must NOT reach
+  // B's member Opportunities surface through the impersonation. Reconcile the
+  // cookie's leaderId against the accessed communityId BEFORE any org/membership
+  // lookup — 404 (never reveal the org, its branding, or the flag). Only the NEW
+  // opportunities surface is scoped here; the pre-existing members-view route is
+  // deliberately untouched.
+  if (acting.impersonating && acting.leaderId !== communityId) {
+    return memberError(
+      NextResponse.json({ error: "Community not found" }, { status: 404 }),
+    );
+  }
+
   // 2. The org must exist AND be a role=BRAND, orgType=COMMUNITY org. Both are
   //    independent fields (F11): a role!=BRAND org, an orgType!=COMMUNITY org, or
   //    a missing row all → 404 (never reveal the flag or membership beyond this).

@@ -162,6 +162,48 @@ describe("requireCommunityMemberForOpportunities — NEGATIVE / edge", () => {
     });
   });
 
+  // T10 (CJ-7): an active impersonation is bound to its own community. A leader
+  // of A "viewing as" a member shared with B must not reach B's opportunities.
+  it("T10: while impersonating (leaderId=A), a request to community B → 404 BEFORE any org/membership lookup", async () => {
+    mocks.resolveActingUserId.mockResolvedValue({
+      actingUserId: MEMBER,
+      impersonating: true,
+      leaderId: "community-a", // the impersonation is bound to A
+      error: null,
+    });
+
+    const res = await requireCommunityMemberForOpportunities("community-b");
+
+    expect(res.error!.status).toBe(404);
+    // The reconcile short-circuits ahead of the org existence read — leaks nothing.
+    expect(mocks.prisma.user.findUnique).not.toHaveBeenCalled();
+    expect(mocks.prisma.brandMembership.findUnique).not.toHaveBeenCalled();
+  });
+
+  it("T10: while impersonating (leaderId=A), the member's OWN-community (A) access still works", async () => {
+    mocks.resolveActingUserId.mockResolvedValue({
+      actingUserId: MEMBER,
+      impersonating: true,
+      leaderId: COMMUNITY_A, // === the accessed community
+      error: null,
+    });
+    // org + membership defaults from beforeEach admit the member.
+
+    const res = await requireCommunityMemberForOpportunities(COMMUNITY_A);
+
+    expect(res.error).toBeNull();
+    expect(res.memberId).toBe(MEMBER);
+    expect(mocks.prisma.user.findUnique).toHaveBeenCalled();
+  });
+
+  it("T10: a NON-impersonated member is never reconciled (leaderId ignored)", async () => {
+    // impersonating=false → the reconcile branch is skipped even if leaderId is
+    // stale; a real member of A reading A is admitted as before.
+    seedActing(MEMBER); // impersonating:false
+    const res = await requireCommunityMemberForOpportunities(COMMUNITY_A);
+    expect(res.error).toBeNull();
+  });
+
   it("404s `opportunities_disabled` for a MEMBER when the flag is OFF (reached only past membership)", async () => {
     mocks.prisma.user.findUnique.mockResolvedValue({
       role: "BRAND",
