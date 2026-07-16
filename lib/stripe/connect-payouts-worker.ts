@@ -1436,17 +1436,38 @@ export async function handleFundingChargeDisputeCreated(
     select: { id: true, payCycleId: true },
   });
   for (const funding of fundings) {
-    // Fix-round I (I-5): MONOTONIC funding state. A dispute must NEVER regress a funding a
-    // refund already moved to REFUNDED (a refund clawed the ACH debit back — terminal money
-    // state; the pre-I code flipped DISPUTED unconditionally, so a refund→late-dispute
-    // regressed REFUNDED→DISPUTED). CAS: flip to DISPUTED only from a non-REFUNDED state.
-    // The alert wording below is keyed off whether the CAS ACTUALLY transitioned the row, so
-    // we never claim "marked DISPUTED" when it stayed REFUNDED.
-    const flip = await prisma.payCycleFunding.updateMany({
-      where: { id: funding.id, status: { not: "REFUNDED" } },
-      data: { status: "DISPUTED" },
-    });
-    const transitioned = flip.count > 0;
+    // Fix-round I (I-5) + K-4 (codex finding 5): MONOTONIC funding state — flip to DISPUTED
+    // ONLY from a non-REFUNDED state (a refund that landed first must NOT be regressed
+    // REFUNDED→DISPUTED). Read the ACTUAL predecessor + committed status in ONE tx and key
+    // the wording off {previousStatus, committedStatus}, NOT the row count: a DUPLICATE
+    // DISPUTED→DISPUTED redelivery matches count 1 under `{not: REFUNDED}` yet did NOT
+    // transition, and an already-REFUNDED funding matches 0 (left REFUNDED).
+    const { previousStatus, committedStatus } = await prisma.$transaction(
+      async (tx) => {
+        const before = await tx.payCycleFunding.findUnique({
+          where: { id: funding.id },
+          select: { status: true },
+        });
+        await tx.payCycleFunding.updateMany({
+          where: { id: funding.id, status: { not: "REFUNDED" } },
+          data: { status: "DISPUTED" },
+        });
+        const after = await tx.payCycleFunding.findUnique({
+          where: { id: funding.id },
+          select: { status: true },
+        });
+        return {
+          previousStatus: before?.status ?? null,
+          committedStatus: after?.status ?? null,
+        };
+      },
+    );
+    // A REAL transition INTO disputed happened only if the committed state is DISPUTED and it
+    // was NOT already DISPUTED — a duplicate DISPUTED→DISPUTED must NOT report transitioned.
+    const transitioned =
+      committedStatus === "DISPUTED" && previousStatus !== "DISPUTED";
+    const alreadyRefunded = previousStatus === "REFUNDED";
+    const duplicateDispute = previousStatus === "DISPUTED";
 
     const transferred = await prisma.payoutTransfer.aggregate({
       where: { payCycleId: funding.payCycleId, transferStatus: "TRANSFERRED" },
@@ -1465,7 +1486,11 @@ export async function handleFundingChargeDisputeCreated(
       code: ALERT_CODES.STRIPE_CONNECT_FUNDING_DISPUTED,
       message: transitioned
         ? `Chargeback on Connect funding for pay cycle ${funding.payCycleId} (paymentIntent ${paymentIntentId}) — the funding is marked DISPUTED and its creators are blocked until resolved. ${transferredCount} creator transfer(s) had already been sent.`
-        : `Chargeback on Connect funding for pay cycle ${funding.payCycleId} (paymentIntent ${paymentIntentId}) arrived, but the funding was ALREADY REFUNDED (a refund clawed the debit back first) — left REFUNDED, NOT regressed to DISPUTED. ${transferredCount} creator transfer(s) had already been sent.`,
+        : alreadyRefunded
+          ? `Chargeback on Connect funding for pay cycle ${funding.payCycleId} (paymentIntent ${paymentIntentId}) arrived, but the funding was ALREADY REFUNDED (a refund clawed the debit back first) — left REFUNDED, NOT regressed to DISPUTED. ${transferredCount} creator transfer(s) had already been sent.`
+          : duplicateDispute
+            ? `Chargeback on Connect funding for pay cycle ${funding.payCycleId} (paymentIntent ${paymentIntentId}) is a DUPLICATE dispute delivery — the funding was ALREADY DISPUTED; no transition this pass. ${transferredCount} creator transfer(s) had already been sent.`
+            : `Chargeback on Connect funding for pay cycle ${funding.payCycleId} (paymentIntent ${paymentIntentId}) did NOT transition the funding to DISPUTED — it is in the UNEXPECTED state "${previousStatus ?? "absent/deleted"}". INVESTIGATE. ${transferredCount} creator transfer(s) had already been sent.`,
       entityType: "payCycle",
       entityId: funding.payCycleId,
       context: {
@@ -1474,6 +1499,8 @@ export async function handleFundingChargeDisputeCreated(
         paymentIntentId,
         transferredCount,
         transferredAmountCents: transferred._sum.amountCents ?? 0,
+        previousStatus,
+        committedStatus,
         transitionedToDisputed: transitioned,
       },
     });
@@ -1578,10 +1605,20 @@ async function haltFundingOnRefund(args: {
     // lock, so the send skips. Released at COMMIT/ROLLBACK.
     await acquirePayCycleFundingLock(tx, fundingId);
 
+    // K-4 (codex finding 5): read the ACTUAL predecessor state under the lock BEFORE the
+    // CAS, and the ACTUAL committed state AFTER it, IN THIS TX. The alert is built from
+    // {previousStatus, committedStatus} — NOT the row count. A zero-count CAS is NOT proof
+    // of "already REFUNDED": it can equally be an unexpected/absent source state where the
+    // refund did NOT persist, which must surface as an accurate divergence (not a false
+    // idempotent-redelivery message that hides an unpersisted refund).
+    const before = await tx.payCycleFunding.findUnique({
+      where: { id: fundingId },
+      select: { status: true },
+    });
+
     // Fix-round I (I-5): MONOTONIC funding state. Allow DISPUTED→REFUNDED (a dispute that
     // landed first must NOT block the refund from recording the terminal clawback) by
-    // including DISPUTED in the source states. An already-REFUNDED funding matches nothing
-    // (idempotent redelivery) → flipped.count 0, and the alert wording keys off that.
+    // including DISPUTED in the source states. An already-REFUNDED funding matches nothing.
     const flipped = await tx.payCycleFunding.updateMany({
       where: {
         id: fundingId,
@@ -1596,6 +1633,13 @@ async function haltFundingOnRefund(args: {
       },
       data: { status: "REFUNDED" },
     });
+    // Post-CAS read in the SAME tx (the matched row is row-locked by the updateMany until
+    // commit; an unmatched row is in a terminal/monotonic state that stays put) — so this
+    // reflects the TRUE committed status, whatever it is.
+    const after = await tx.payCycleFunding.findUnique({
+      where: { id: fundingId },
+      select: { status: true },
+    });
     const halted = await tx.payoutTransfer.updateMany({
       where: {
         payCycleFundingId: fundingId,
@@ -1606,8 +1650,22 @@ async function haltFundingOnRefund(args: {
         failureReason: FUNDING_REFUNDED_TRANSFER_REASON,
       },
     });
-    return { fundingFlipped: flipped.count, transfersHalted: halted.count };
+    return {
+      previousStatus: before?.status ?? null,
+      committedStatus: after?.status ?? null,
+      fundingFlipped: flipped.count,
+      transfersHalted: halted.count,
+    };
   });
+
+  // K-4: derive the alert from the ACTUAL {previousStatus, committedStatus}, not the count.
+  const movedToRefunded =
+    result.committedStatus === "REFUNDED" && result.previousStatus !== "REFUNDED";
+  const alreadyRefunded = result.previousStatus === "REFUNDED";
+  // Committed state is NOT REFUNDED after a refund CAS → the refund did not persist (an
+  // unexpected/absent source state the CAS could not move). This is the case the old
+  // count-only wording mislabelled as "already REFUNDED".
+  const didNotPersist = result.committedStatus !== "REFUNDED";
 
   // Alert regardless (entity-scoped per cycle → dedupes on webhook redelivery). We
   // do change status now (F3), unlike the prior alert-only G11(b) behaviour, because
@@ -1617,12 +1675,11 @@ async function haltFundingOnRefund(args: {
     severity: "ERROR",
     source: ALERT_SOURCES.API_STRIPE_WEBHOOK,
     code: ALERT_CODES.STRIPE_CONNECT_FUNDING_REFUNDED,
-    // Fix-round I (I-5): key the wording on whether the CAS ACTUALLY moved the funding to
-    // REFUNDED this pass — never claim "moved to REFUNDED" for an idempotent redelivery
-    // that found it already REFUNDED (or an unexpected terminal state the CAS couldn't move).
-    message: result.fundingFlipped > 0
+    message: movedToRefunded
       ? `Connect funding charge refunded for pay cycle ${payCycleId} (paymentIntent ${paymentIntentId}) — the brand's ACH debit was reversed. Funding moved to REFUNDED and ${result.transfersHalted} unsent creator transfer(s) halted so no platform-funded payout fires against clawed-back money. Already-sent transfers are NOT reversed; reconcile by hand.`
-      : `Connect funding charge refunded for pay cycle ${payCycleId} (paymentIntent ${paymentIntentId}) — the funding was ALREADY REFUNDED (idempotent webhook redelivery or a prior refund); no status change this pass. ${result.transfersHalted} still-unsent creator transfer(s) halted. Already-sent transfers are NOT reversed; reconcile by hand.`,
+      : alreadyRefunded
+        ? `Connect funding charge refunded for pay cycle ${payCycleId} (paymentIntent ${paymentIntentId}) — the funding was ALREADY REFUNDED (idempotent webhook redelivery or a prior refund); no status change this pass. ${result.transfersHalted} still-unsent creator transfer(s) halted. Already-sent transfers are NOT reversed; reconcile by hand.`
+        : `Connect funding charge refunded for pay cycle ${payCycleId} (paymentIntent ${paymentIntentId}) but the refund CAS did NOT persist — the funding is in the UNEXPECTED state "${result.previousStatus ?? "absent/deleted"}" (not a collected/in-flight state the refund moves), so it was NOT set to REFUNDED. ${result.transfersHalted} unsent creator transfer(s) halted. INVESTIGATE — this is NOT an idempotent redelivery; a legitimate refund may be unrecorded.`,
     entityType: "payCycle",
     entityId: payCycleId,
     context: {
@@ -1630,11 +1687,17 @@ async function haltFundingOnRefund(args: {
       fundingId,
       paymentIntentId,
       chargeId,
+      previousStatus: result.previousStatus,
+      committedStatus: result.committedStatus,
+      refundPersisted: didNotPersist ? false : true,
       fundingFlippedToRefunded: result.fundingFlipped,
       transfersHalted: result.transfersHalted,
     },
   });
-  return result;
+  return {
+    fundingFlipped: result.fundingFlipped,
+    transfersHalted: result.transfersHalted,
+  };
 }
 
 /**
@@ -2391,103 +2454,142 @@ export async function runStripeConnectTransferJob(params: {
       skipped += 1;
       continue;
     }
-    // Fix-round I (I-4): hold the per-funding advisory lock across the FINAL funding read,
-    // the PROCESSING claim, AND createTransfer — one atomic critical section vs. the refund
-    // halt (which takes the SAME lock first). This closes the TOCTOU where a refund
-    // committing between the funding re-read and transfers.create left the row PROCESSING
-    // (which the refund does NOT halt) yet still paid the creator from clawed-back funds.
-    // Under the lock: the refund either wins (flips REFUNDED before we re-read → we skip) or
-    // waits (we send, then it sees the row PROCESSING/TRANSFERRED and leaves it alone).
+    // K-1 (codex finding 3, F-I4 REGRESSED): make the PROCESSING claim DURABLE *before*
+    // the Stripe call, so a hard kill (OOM / pod-evict / SIGKILL) after Stripe ACCEPTS the
+    // transfer but before we commit can NEVER roll the claim back to PENDING and let the
+    // next scan re-send (a >24h-delayed re-send outlives Stripe's idempotency-key retention
+    // and DOUBLE-PAYS). The former single tx held the funding lock across createTransfer, so
+    // a crash rolled the whole tx back — claim included — to PENDING.
     //
-    // The outcome is captured (NOT thrown) out of the tx so the D1 error-state writes below
-    // COMMIT rather than roll back: a rollback would revert an indeterminate PROCESSING hold
-    // to PENDING (the double-transfer path). createTransfer is idempotency-keyed, so a crash
-    // that rolls the claim back to PENDING re-sends the SAME transfer, never a second one.
-    type SendOutcome =
-      | { kind: "skip" }
-      | { kind: "sent"; transfer: Stripe.Transfer }
-      | { kind: "fail_definite"; err: unknown }
-      | { kind: "fail_indeterminate"; err: unknown; failureReason: string };
+    // Split into two short, committed critical sections plus a lock-free Stripe call:
+    //
+    //  TX1 (durable claim, holds the funding lock): re-read funding FRESH under the lock;
+    //  skip if not FUNDS_AVAILABLE (the refund-halt path); claim PENDING→PROCESSING; COMMIT.
+    //  Once committed the intent is durable and the lock is RELEASED.
+    //
+    //  createTransfer (NO lock, NO tx): a crash from here on leaves the row committed
+    //  PROCESSING → recoverStalledTransfers adopts it by transfer_group/metadata and never
+    //  blind re-sends. Because the send is no longer inside a tx, there is no tx to roll the
+    //  PROCESSING hold back — the D1 no-double-transfer invariant now holds STRUCTURALLY.
+    //
+    // REFUND-vs-SEND SERIALIZATION PRESERVED (both orderings), because the refund halt
+    // (haltFundingOnRefund) takes the SAME funding lock FIRST and only halts PENDING/
+    // INELIGIBLE rows (never PROCESSING):
+    //   - refund commits BEFORE the durable claim → TX1's under-lock fresh re-read sees
+    //     REFUNDED (and the row already flipped PENDING→FAILED) → skip, ZERO createTransfer.
+    //   - refund commits AFTER the durable claim → it acquires the lock, sees the row is
+    //     PROCESSING (in-flight), leaves it alone (NOT treated as unsent), and we send. Same
+    //     net outcome as the old lock-held-across-send design (money moves; the clawback is
+    //     a brand-side liability, alert-only) — a durably-claimed row is never "unsent".
+    const claimOutcome: { kind: "skip" } | { kind: "claimed" } =
+      await prisma.$transaction(
+        async (tx) => {
+          await acquirePayCycleFundingLock(tx, row.payCycleFundingId);
 
-    const outcome: SendOutcome = await prisma.$transaction(
-      async (tx) => {
-        await acquirePayCycleFundingLock(tx, row.payCycleFundingId);
-
-        // F3: re-read the funding status FRESH, now UNDER the lock. A charge.refunded can
-        // flip the funding to REFUNDED after this batch was selected; never send against
-        // clawed-back funds. On anything but FUNDS_AVAILABLE, skip (the refund halt has
-        // already flipped this row's siblings to FAILED — and, holding the lock, cannot be
-        // mid-flight).
-        const freshFunding = await tx.payCycleFunding.findUnique({
-          where: { id: row.payCycleFundingId },
-          select: { status: true },
-        });
-        if (freshFunding?.status !== "FUNDS_AVAILABLE") {
-          return { kind: "skip" };
-        }
-
-        const claim = await tx.payoutTransfer.updateMany({
-          where: { id: row.id, transferStatus: "PENDING" },
-          data: { transferStatus: "PROCESSING", failureReason: null },
-        });
-        if (claim.count !== 1) {
-          return { kind: "skip" };
-        }
-
-        try {
-          const created = await createTransfer({
-            amountCents: row.amountCents,
-            destinationAccountId: account.stripeAccountId,
-            idempotencyKey: row.idempotencyKey,
-            transferGroup: cycleTransferGroup(row.funding.payCycleId),
-            metadata: {
-              kind: "pay_cycle_payout",
-              payCycleId: row.payCycleId,
-              userId: row.userId,
-              payoutTransferId: row.id,
-            },
+          // F3: re-read the funding status FRESH, now UNDER the lock. A charge.refunded can
+          // flip the funding to REFUNDED after this batch was selected; never send against
+          // clawed-back funds. Holding the lock, the refund halt cannot be mid-flight.
+          const freshFunding = await tx.payCycleFunding.findUnique({
+            where: { id: row.payCycleFundingId },
+            select: { status: true },
           });
-          return { kind: "sent", transfer: created };
-        } catch (err) {
-          // Codex D1 (CRITICAL): do NOT blind-reset an indeterminate result to PENDING —
-          // that is the double-transfer path. Only a POSITIVE Stripe rejection means no
-          // transfer was created; then a PENDING reset for a fresh idempotency-keyed retry
-          // is safe. Otherwise HOLD PROCESSING/null so search-based recoverStalledTransfers
-          // is the ONLY path back. These writes are on the tx (they COMMIT, not roll back).
-          const failureReason = err instanceof Error ? err.message : String(err);
-          if (classifyStripeTransferCreateError(err) === "definite_not_created") {
-            await tx.payoutTransfer.updateMany({
-              where: { id: row.id, transferStatus: "PROCESSING", stripeTransferId: null },
-              data: { transferStatus: "PENDING", failureReason },
-            });
-            return { kind: "fail_definite", err };
+          if (freshFunding?.status !== "FUNDS_AVAILABLE") {
+            return { kind: "skip" };
           }
-          await tx.payoutTransfer.updateMany({
-            where: { id: row.id, transferStatus: "PROCESSING", stripeTransferId: null },
-            data: {
-              failureReason: `Indeterminate transfer result — HELD in PROCESSING for search-based reconciliation (never blind-retried): ${failureReason}`,
-            },
-          });
-          return { kind: "fail_indeterminate", err, failureReason };
-        }
-      },
-      // Hold time spans the Stripe createTransfer call — give it room (matches the close tx).
-      { timeout: 30_000, maxWait: 5_000 },
-    );
 
-    if (outcome.kind === "skip") {
+          const claim = await tx.payoutTransfer.updateMany({
+            where: { id: row.id, transferStatus: "PENDING" },
+            data: { transferStatus: "PROCESSING", failureReason: null },
+          });
+          if (claim.count !== 1) {
+            return { kind: "skip" };
+          }
+          return { kind: "claimed" };
+        },
+        // Short critical section (lock + two small queries); generous enough to wait out a
+        // concurrent refund holding the lock (its tx uses the default ~5s interactive timeout).
+        { timeout: 15_000, maxWait: 5_000 },
+      );
+
+    if (claimOutcome.kind === "skip") {
       skipped += 1;
       continue;
     }
-    if (outcome.kind === "fail_definite") {
-      throw outcome.err;
-    }
-    if (outcome.kind === "fail_indeterminate") {
+
+    // The PROCESSING claim is now DURABLY COMMITTED and the funding lock is RELEASED. Send
+    // with the SAME stable idempotencyKey, OUTSIDE any tx/lock.
+    let created: Stripe.Transfer;
+    try {
+      created = await createTransfer({
+        amountCents: row.amountCents,
+        destinationAccountId: account.stripeAccountId,
+        idempotencyKey: row.idempotencyKey,
+        transferGroup: cycleTransferGroup(row.funding.payCycleId),
+        metadata: {
+          kind: "pay_cycle_payout",
+          payCycleId: row.payCycleId,
+          userId: row.userId,
+          payoutTransferId: row.id,
+        },
+      });
+    } catch (err) {
+      const failureReason = err instanceof Error ? err.message : String(err);
+      if (classifyStripeTransferCreateError(err) === "definite_not_created") {
+        // Codex D1: a POSITIVE Stripe rejection means NO transfer was created, so a reset for
+        // a fresh idempotency-keyed retry is safe — BUT the funding lock was released across
+        // the send, so a refund may have landed meanwhile. Re-take the lock, re-read funding
+        // FRESH, and ONLY reset PROCESSING→PENDING if still FUNDS_AVAILABLE (never re-arm a
+        // row against clawed-back money). If a refund/dispute landed, terminalize the row to
+        // FAILED exactly as haltFundingOnRefund would have — it never sent, so it is "unsent".
+        await prisma.$transaction(
+          async (tx) => {
+            await acquirePayCycleFundingLock(tx, row.payCycleFundingId);
+            const f = await tx.payCycleFunding.findUnique({
+              where: { id: row.payCycleFundingId },
+              select: { status: true },
+            });
+            if (f?.status === "FUNDS_AVAILABLE") {
+              await tx.payoutTransfer.updateMany({
+                where: {
+                  id: row.id,
+                  transferStatus: "PROCESSING",
+                  stripeTransferId: null,
+                },
+                data: { transferStatus: "PENDING", failureReason },
+              });
+            } else {
+              await tx.payoutTransfer.updateMany({
+                where: {
+                  id: row.id,
+                  transferStatus: "PROCESSING",
+                  stripeTransferId: null,
+                },
+                data: {
+                  transferStatus: "FAILED",
+                  failureReason: FUNDING_REFUNDED_TRANSFER_REASON,
+                },
+              });
+            }
+          },
+          { timeout: 15_000, maxWait: 5_000 },
+        );
+        throw err;
+      }
+      // Indeterminate (network error / timeout / 5xx after the request left): the transfer
+      // MAY have been created. The row is ALREADY committed PROCESSING/null — LEAVE it there
+      // (never reset to PENDING) so recoverStalledTransfers is the ONLY path back, adopting it
+      // by transfer_group/metadata. Annotate the reason (no tx to roll back) and surface it.
+      await prisma.payoutTransfer.updateMany({
+        where: { id: row.id, transferStatus: "PROCESSING", stripeTransferId: null },
+        data: {
+          failureReason: `Indeterminate transfer result — HELD in PROCESSING for search-based reconciliation (never blind-retried): ${failureReason}`,
+        },
+      });
       await recordAlert({
         severity: "ERROR",
         source: ALERT_SOURCES.STRIPE_CONNECT_PAYOUTS,
         code: ALERT_CODES.STRIPE_RECONCILIATION_DIVERGENCE,
-        message: `Transfer for creator ${row.userId} in pay cycle ${row.payCycleId} hit an INDETERMINATE Stripe error — the transfer may or may not have been created. Held in PROCESSING (NOT requeued) so recoverStalledTransfers reconciles it against Stripe by transfer_group. ${outcome.failureReason}`,
+        message: `Transfer for creator ${row.userId} in pay cycle ${row.payCycleId} hit an INDETERMINATE Stripe error — the transfer may or may not have been created. Held in PROCESSING (NOT requeued) so recoverStalledTransfers reconciles it against Stripe by transfer_group. ${failureReason}`,
         entityType: "payoutTransfer",
         entityId: row.id,
         context: {
@@ -2496,19 +2598,18 @@ export async function runStripeConnectTransferJob(params: {
           indeterminate: true,
         },
       });
-      throw outcome.err;
+      throw err;
     }
 
-    // Sent: the row is committed PROCESSING under the lock (which is now released), so the
-    // refund can no longer treat it as unsent. Record TRANSFERRED OUTSIDE the lock exactly
-    // as before — on a recording failure the row is LEFT PROCESSING for recoverStalledTransfers
-    // (never reset to PENDING), preserving the D1 no-double-transfer invariant.
-    const transfer = outcome.transfer;
+    // Sent: the row is durably committed PROCESSING (the lock is released), so a concurrent
+    // refund can no longer treat it as unsent. Record TRANSFERRED — on a recording failure
+    // the row is LEFT PROCESSING for recoverStalledTransfers (never reset to PENDING),
+    // preserving the D1 no-double-transfer invariant.
     try {
       await prisma.payoutTransfer.updateMany({
         where: { id: row.id, transferStatus: "PROCESSING" },
         data: {
-          stripeTransferId: transfer.id,
+          stripeTransferId: created.id,
           transferStatus: "TRANSFERRED",
           payoutStatus: "IN_TRANSIT",
           failureReason: null,
@@ -2516,20 +2617,20 @@ export async function runStripeConnectTransferJob(params: {
       });
       updated += 1;
     } catch (err) {
-      // Codex D1: the transfer WAS created (we hold transfer.id) but recording it
-      // failed. NEVER reset to PENDING — recoverStalledTransfers adopts it by search.
-      // Leave PROCESSING/null and surface the divergence.
+      // Codex D1: the transfer WAS created (we hold created.id) but recording it failed.
+      // NEVER reset to PENDING — recoverStalledTransfers adopts it by search. Leave
+      // PROCESSING/null and surface the divergence.
       await recordAlert({
         severity: "ERROR",
         source: ALERT_SOURCES.STRIPE_CONNECT_PAYOUTS,
         code: ALERT_CODES.STRIPE_RECONCILIATION_DIVERGENCE,
-        message: `Transfer ${transfer.id} for creator ${row.userId} in pay cycle ${row.payCycleId} was CREATED but recording it failed — left PROCESSING for recoverStalledTransfers to adopt (NEVER requeued). ${err instanceof Error ? err.message : String(err)}`,
+        message: `Transfer ${created.id} for creator ${row.userId} in pay cycle ${row.payCycleId} was CREATED but recording it failed — left PROCESSING for recoverStalledTransfers to adopt (NEVER requeued). ${err instanceof Error ? err.message : String(err)}`,
         entityType: "payoutTransfer",
         entityId: row.id,
         context: {
           payCycleId: row.payCycleId,
           creatorId: row.userId,
-          stripeTransferId: transfer.id,
+          stripeTransferId: created.id,
         },
       });
     }
