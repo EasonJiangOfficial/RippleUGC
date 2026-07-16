@@ -150,3 +150,55 @@ describe("PATCH /info — validation + partial update", () => {
     expect(mockMembershipUpdate.mock.calls[0][0].data).toEqual({ meetingDayOfWeek: null });
   });
 });
+
+describe("PATCH /info — portfolioUrl scheme hardening (httpUrlSchema)", () => {
+  // This column is rendered elsewhere as a plain href (or could be) — a bare
+  // z.string().url() would let a javascript:/data: URL land in the SAME
+  // BrandMembership.portfolioUrl column that other surfaces treat as
+  // http(s)-only hardened. Regression guard for that gap.
+
+  it("400s and does NOT write a javascript: URL", async () => {
+    const res = await PATCH(patchReq({ portfolioUrl: "javascript:alert(1)" }), params("u1"));
+    expect(res.status).toBe(400);
+    expect(mockMembershipUpdate).not.toHaveBeenCalled();
+  });
+
+  it("400s and does NOT write a data: URL", async () => {
+    const res = await PATCH(
+      patchReq({ portfolioUrl: "data:text/html,<script>alert(1)</script>" }),
+      params("u1"),
+    );
+    expect(res.status).toBe(400);
+    expect(mockMembershipUpdate).not.toHaveBeenCalled();
+  });
+
+  it("400s and does NOT write an ftp: URL", async () => {
+    const res = await PATCH(patchReq({ portfolioUrl: "ftp://example.com/file" }), params("u1"));
+    expect(res.status).toBe(400);
+    expect(mockMembershipUpdate).not.toHaveBeenCalled();
+  });
+
+  it("400s a schemeless URL (httpUrlSchema requires an explicit http(s) scheme)", async () => {
+    const res = await PATCH(patchReq({ portfolioUrl: "example.com" }), params("u1"));
+    expect(res.status).toBe(400);
+    expect(mockMembershipUpdate).not.toHaveBeenCalled();
+  });
+
+  it("400s a URL over httpUrlSchema's 512-char cap", async () => {
+    const oversized = `https://example.com/${"a".repeat(600)}`;
+    const res = await PATCH(patchReq({ portfolioUrl: oversized }), params("u1"));
+    expect(res.status).toBe(400);
+    expect(mockMembershipUpdate).not.toHaveBeenCalled();
+  });
+
+  it("accepts and writes a valid https URL verbatim", async () => {
+    const res = await PATCH(
+      patchReq({ portfolioUrl: "https://valid.example/x" }),
+      params("u1"),
+    );
+    expect(res.status).toBe(200);
+    expect(mockMembershipUpdate.mock.calls[0][0].data).toEqual({
+      portfolioUrl: "https://valid.example/x",
+    });
+  });
+});

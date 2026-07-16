@@ -470,18 +470,47 @@ export async function reconcilePfmAccounts(args: {
           // now, but the requested campaign is the one the user was trying
           // to reach and couldn't, which is what the "already connected to
           // <campaign>" card needs to explain why nothing happened.
+          //
+          // RACE FIX: this branch is reachable CONCURRENTLY — the campaign
+          // page fires a mount passive/attach reconcile AND the connect poll's
+          // attach reconcile at nearly the same instant for the same account.
+          // The old read (`existing`) → write (upsert) → push sequence was
+          // non-atomic, so both callers could observe the soft-disconnect,
+          // both orphan the row, and both emit a slot_occupied outcome (a
+          // double report). Guard the disconnected→orphaned transition with a
+          // single `updateMany` asserting the EXACT pre-state (this row, this
+          // user, still disconnected, still on the same stale campaignId). At
+          // most one concurrent caller can flip it, and ONLY that caller
+          // (count === 1) reports the outcome; a caller that lost the race
+          // (count === 0) pushes nothing new — the winner already reported it.
+          // Default isolation suffices: the predicate can match once. The
+          // upsert below still runs and idempotently re-asserts
+          // `campaignId: null` (kept so the existing R3 assertions on the
+          // upsert's `update` payload hold, and so the row's username/token
+          // stay fresh).
           canAttach = false;
           attachCampaignData = { campaignId: null };
-          const requestedCamp = await prisma.campaign.findFirst({
-            where: { id: attachCampaignId, userId },
-            select: { name: true },
+          const claim = await prisma.connectedAccount.updateMany({
+            where: {
+              id: existing.id,
+              userId,
+              disconnectedAt: { not: null },
+              campaignId: existing.campaignId,
+            },
+            data: { campaignId: null, disconnectedAt: null },
           });
-          boundElsewhere.push({
-            platform,
-            campaignId: attachCampaignId,
-            campaignName: requestedCamp?.name ?? null,
-            reason: "slot_occupied",
-          });
+          if (claim.count === 1) {
+            const requestedCamp = await prisma.campaign.findFirst({
+              where: { id: attachCampaignId, userId },
+              select: { name: true },
+            });
+            boundElsewhere.push({
+              platform,
+              campaignId: attachCampaignId,
+              campaignName: requestedCamp?.name ?? null,
+              reason: "slot_occupied",
+            });
+          }
         } else {
           canAttach = false;
         }
