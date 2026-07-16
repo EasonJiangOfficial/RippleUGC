@@ -395,7 +395,12 @@ export async function PATCH(req: NextRequest, { params }: Params) {
     const updated = await prisma.campaign.update({
       where: { id },
       data: updateData,
-      include: { connectedAccounts: true },
+      // Display surface (the PATCH response's connectedAccounts, mirrored
+      // into client campaign state) — exclude soft-disconnected rows so a
+      // rename/recolor response can't resurrect a disconnected account as
+      // "connected". Mirrors the GET handler's filter above (~:121, fixed by
+      // #838) — this PATCH handler was the residual unfixed site.
+      include: { connectedAccounts: { where: { disconnectedAt: null } } },
     });
     if (typeof updateData.dailyVideos === "number" && updateData.dailyVideos > 0) {
       try {
