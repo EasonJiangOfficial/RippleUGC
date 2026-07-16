@@ -80,6 +80,51 @@ export function stripeAchFeeCents(totalAmountCents: number): number {
   );
 }
 
+// Brand-borne Stripe Connect per-creator fees (Interpretation A, owner-confirmed
+// 2026-07). Verified fee facts — do NOT re-derive:
+//   payout fee      = 0.25% of the creator's amount + $0.25 per payout (one payout
+//                     per eligible creator);
+//   cross-border    = 0.25% of the creator's amount when the connected-account
+//                     country is not "US";
+//   FX estimate     = ~1% of the creator's amount when country is not "US" (an
+//                     ESTIMATE — Stripe applies the real FX rate at payout time; we
+//                     persist a best-effort line and do NOT reconcile it to actuals).
+const STRIPE_PAYOUT_FEE_BPS = 25; // 0.25%
+const STRIPE_PAYOUT_FEE_FIXED_CENTS = 25; // $0.25 per payout
+const STRIPE_CROSS_BORDER_FEE_BPS = 25; // 0.25% (non-US connected account)
+const STRIPE_FX_ESTIMATE_BPS = 100; // ~1% ESTIMATE (non-US; real rate applied at payout)
+
+// Deterministic HALF-UP rounding to whole cents. Chosen (over bankers'/round-half-even)
+// so the persisted fee lines are reproducible across re-closes and match a hand check:
+// `Math.floor(n + 0.5)` rounds a `.5` boundary UP for the non-negative fee amounts here.
+function roundHalfUpCents(n: number): number {
+  return Math.floor(n + 0.5);
+}
+
+/** Stripe payout fee for ONE creator's payout: 0.25% (half-up) + $0.25 fixed. */
+export function payoutFeeCents(amountCents: number): number {
+  if (amountCents <= 0) return 0;
+  return (
+    roundHalfUpCents((amountCents * STRIPE_PAYOUT_FEE_BPS) / 10_000) +
+    STRIPE_PAYOUT_FEE_FIXED_CENTS
+  );
+}
+
+/** Cross-border fee: 0.25% (half-up) only when the connected account is non-US. */
+export function crossBorderFeeCents(
+  amountCents: number,
+  country: string,
+): number {
+  if (amountCents <= 0 || country === "US") return 0;
+  return roundHalfUpCents((amountCents * STRIPE_CROSS_BORDER_FEE_BPS) / 10_000);
+}
+
+/** FX ESTIMATE: ~1% (half-up) only when the connected account is non-US. */
+export function fxEstimateCents(amountCents: number, country: string): number {
+  if (amountCents <= 0 || country === "US") return 0;
+  return roundHalfUpCents((amountCents * STRIPE_FX_ESTIMATE_BPS) / 10_000);
+}
+
 function allocateNetTransferAmounts(
   grossAmountsCents: Array<{ creatorId: string; grossAmountCents: number }>,
 ): Map<string, { grossAmountCents: number; feeAmountCents: number; netAmountCents: number }> {
@@ -171,9 +216,26 @@ export async function prepareStripeConnectPayoutsForCycle(
 interface FundingPlanEntry {
   creatorId: string;
   grossAmountCents: number;
-  /** Net (post-ACH-fee) cents for a PENDING transfer, or null when ineligible. */
-  netAmountCents: number | null;
+  /**
+   * What we actually pay this creator for a PENDING transfer, or null when
+   * ineligible. NEW era = the FULL gross (creators are made whole; the brand
+   * covers fees). OLD era = the net after the ACH fee (allocateNetTransferAmounts).
+   */
+  transferAmountCents: number | null;
   ineligibleReason: string | null;
+}
+
+/**
+ * The persisted brand-borne fee breakdown for a NEW-era funding row. Every field is
+ * integer cents; their sum plus `creatorAmountCents` equals the brand's ACH debit
+ * (`totalFundingAmountCents`). OLD-era plans carry `breakdown = null`.
+ */
+export interface FundingBreakdown {
+  creatorAmountCents: number;
+  achFeeCents: number;
+  payoutFeesCents: number;
+  crossBorderFeesCents: number;
+  fxEstimateCents: number;
 }
 
 interface FundingPlan {
@@ -181,6 +243,8 @@ interface FundingPlan {
   entries: FundingPlanEntry[];
   totalFundingAmountCents: number;
   fundableCount: number;
+  /** NEW-era fee breakdown, or null for an OLD-era (net-transfer) plan. */
+  breakdown: FundingBreakdown | null;
 }
 
 /**
@@ -189,10 +253,20 @@ interface FundingPlan {
  * funding and, on re-close, to recompute the target totals so a PENDING
  * funding can be updated in place (M3) instead of paying the first close's
  * stale numbers.
+ *
+ * ERA-AWARE. `applyFees` selects the money model:
+ *   - true  (NEW era): creators are paid their FULL gross; the brand's debit
+ *     (totalFundingAmountCents) covers every per-creator Connect fee, and the
+ *     plan carries a non-null `breakdown` of those fee lines.
+ *   - false (OLD era): BYTE-IDENTICAL to the pre-fee behaviour — creators are
+ *     paid net of the allocated ACH fee, the debit is Σ gross, `breakdown` is
+ *     null. A re-close uses the existing row's achFeeCents = NULL as the era
+ *     discriminator so an old funding is never silently re-priced.
  */
 async function computeFundingPlan(
   tx: PrismaTx,
   payCycleId: string,
+  applyFees: boolean,
 ): Promise<FundingPlan> {
   const payCycle = await tx.payCycle.findUnique({
     where: { id: payCycleId },
@@ -230,9 +304,16 @@ async function computeFundingPlan(
             payoutsEnabled: true,
             transfersActive: true,
           },
-          select: { userId: true },
+          // country drives the cross-border + FX fee lines (non-US only).
+          select: { userId: true, country: true },
         });
   const readyCreatorIds = new Set(readyAccounts.map((row) => row.userId));
+  // Connected-account country per fundable creator. Default "US" when a fundable
+  // creator somehow lacks a country (schema default is "US"): a missing country
+  // must never fabricate a cross-border/FX fee.
+  const countryByCreator = new Map<string, string>(
+    readyAccounts.map((row) => [row.userId, row.country ?? "US"]),
+  );
 
   // Codex F2 (belt-and-braces vs. the manual-PATCH race): never build a PAYABLE
   // Connect transfer for a creator whose Payment for THIS cycle was already
@@ -268,11 +349,74 @@ async function computeFundingPlan(
     // #9: deterministic order so the fee-rounding remainder (allocated to the
     // last row) lands on a stable creator across re-closes / DB-ordering changes.
     .sort((a, b) => a.creatorId.localeCompare(b.creatorId));
-  const netByCreator = allocateNetTransferAmounts(fundableGrossRows);
-  const totalFundingAmountCents = fundableGrossRows.reduce(
+
+  // The Σ-gross of every fundable creator — the creator-amount base for BOTH the
+  // ACH fee (matching the existing base) and, in the OLD era, the net allocation.
+  const creatorAmountCents = fundableGrossRows.reduce(
     (sum, row) => sum + row.grossAmountCents,
     0,
   );
+
+  let breakdown: FundingBreakdown | null;
+  let totalFundingAmountCents: number;
+  // creatorId -> the amount we actually pay an ELIGIBLE creator (era-appropriate).
+  let transferByCreator: Map<string, number>;
+
+  if (applyFees) {
+    // NEW era: creators receive FULL gross; the brand's debit covers every fee.
+    const payoutFeesCents = fundableGrossRows.reduce(
+      (sum, row) => sum + payoutFeeCents(row.grossAmountCents),
+      0,
+    );
+    const crossBorderFeesCents = fundableGrossRows.reduce(
+      (sum, row) =>
+        sum +
+        crossBorderFeeCents(
+          row.grossAmountCents,
+          countryByCreator.get(row.creatorId) ?? "US",
+        ),
+      0,
+    );
+    const fxEstimateTotalCents = fundableGrossRows.reduce(
+      (sum, row) =>
+        sum +
+        fxEstimateCents(
+          row.grossAmountCents,
+          countryByCreator.get(row.creatorId) ?? "US",
+        ),
+      0,
+    );
+    const achFeeCents = stripeAchFeeCents(creatorAmountCents);
+    totalFundingAmountCents =
+      creatorAmountCents +
+      achFeeCents +
+      payoutFeesCents +
+      crossBorderFeesCents +
+      fxEstimateTotalCents;
+    breakdown = {
+      creatorAmountCents,
+      achFeeCents,
+      payoutFeesCents,
+      crossBorderFeesCents,
+      fxEstimateCents: fxEstimateTotalCents,
+    };
+    // FULL gross to every eligible creator.
+    transferByCreator = new Map<string, number>(
+      fundableGrossRows.map((row) => [row.creatorId, row.grossAmountCents]),
+    );
+  } else {
+    // OLD era: BYTE-IDENTICAL to the pre-fee behaviour — net transfers, Σ-gross
+    // debit, no fee lines.
+    const netByCreator = allocateNetTransferAmounts(fundableGrossRows);
+    totalFundingAmountCents = creatorAmountCents;
+    breakdown = null;
+    transferByCreator = new Map<string, number>(
+      [...netByCreator].map(([creatorId, alloc]) => [
+        creatorId,
+        alloc.netAmountCents,
+      ]),
+    );
+  }
 
   const entries: FundingPlanEntry[] = positiveEntries.map((entry) => {
     const reason = alreadyPaidCreatorIds.has(entry.creatorId)
@@ -281,11 +425,12 @@ async function computeFundingPlan(
           grossAmountCents: entry.grossAmountCents,
           hasReadyAccount: readyCreatorIds.has(entry.creatorId),
         });
-    const net = netByCreator.get(entry.creatorId);
     return {
       creatorId: entry.creatorId,
       grossAmountCents: entry.grossAmountCents,
-      netAmountCents: reason ? null : (net?.netAmountCents ?? 0),
+      transferAmountCents: reason
+        ? null
+        : (transferByCreator.get(entry.creatorId) ?? 0),
       ineligibleReason: reason,
     };
   });
@@ -295,6 +440,7 @@ async function computeFundingPlan(
     entries,
     totalFundingAmountCents,
     fundableCount: fundableGrossRows.length,
+    breakdown,
   };
 }
 
@@ -363,6 +509,8 @@ async function prepareStripeConnectPayoutsForCycleTx(
       status: true,
       stripePaymentIntentId: true,
       totalAmountCents: true,
+      // Era discriminator for re-close: NULL => OLD-era funding (net transfers).
+      achFeeCents: true,
       transfers: { select: { transferStatus: true } },
     },
   });
@@ -370,7 +518,8 @@ async function prepareStripeConnectPayoutsForCycleTx(
     return reconcileExistingFundingOnReclose(tx, payCycleId, existing);
   }
 
-  const plan = await computeFundingPlan(tx, payCycleId);
+  // Fresh create → NEW era: creators are paid FULL gross, the brand covers fees.
+  const plan = await computeFundingPlan(tx, payCycleId, true);
   const { totalFundingAmountCents } = plan;
 
   const funding = await tx.payCycleFunding.create({
@@ -378,6 +527,8 @@ async function prepareStripeConnectPayoutsForCycleTx(
       payCycleId,
       brandId: plan.brandId,
       totalAmountCents: totalFundingAmountCents,
+      // Persist the brand-borne fee breakdown (NEW era => breakdown is non-null).
+      ...(plan.breakdown ?? {}),
       idempotencyKey: fundingIdempotencyKey(payCycleId),
       status: totalFundingAmountCents > 0 ? "PENDING" : "FUNDS_AVAILABLE",
       ...(totalFundingAmountCents === 0 ? { availableAt: new Date() } : {}),
@@ -393,7 +544,7 @@ async function prepareStripeConnectPayoutsForCycleTx(
         userId: entry.creatorId,
         amountCents: entry.ineligibleReason
           ? entry.grossAmountCents
-          : (entry.netAmountCents ?? 0),
+          : (entry.transferAmountCents ?? 0),
         idempotencyKey: transferIdempotencyKey(payCycleId, entry.creatorId),
         transferStatus: entry.ineligibleReason ? "INELIGIBLE" : "PENDING",
         payoutStatus: "UNKNOWN",
@@ -445,14 +596,21 @@ async function reconcileExistingFundingOnReclose(
     status: string;
     stripePaymentIntentId: string | null;
     totalAmountCents: number;
+    /** Era discriminator: NULL => OLD-era funding (net transfers, no fee lines). */
+    achFeeCents: number | null;
     transfers: { transferStatus: string }[];
   },
 ): Promise<PrepareConnectPayoutsResult> {
+  // ERA is pinned to the EXISTING row, never re-decided: a funding created before
+  // brand-borne fees (achFeeCents = NULL) stays OLD-era on every re-close so its
+  // amounts are never silently re-priced (HARD RAIL: never retro-bill).
+  const applyFees = existing.achFeeCents !== null;
+
   // Only an un-debited PENDING funding (no PaymentIntent yet) is safe to mutate
   // in place. A PENDING row that already carries a PI (e.g. an ambiguous fund-job
   // failure that reset status but left the PI) is treated as past-PENDING below.
   if (existing.status === "PENDING" && existing.stripePaymentIntentId === null) {
-    const plan = await computeFundingPlan(tx, payCycleId);
+    const plan = await computeFundingPlan(tx, payCycleId, applyFees);
 
     // Recompute the debit total AND re-assert the funding is STILL an un-debited
     // PENDING in one guarded write. The updateMany row-locks the funding row for
@@ -467,7 +625,13 @@ async function reconcileExistingFundingOnReclose(
         status: "PENDING",
         stripePaymentIntentId: null,
       },
-      data: { totalAmountCents: plan.totalFundingAmountCents },
+      // NEW era co-updates the five fee-breakdown columns so the persisted debit
+      // stays self-consistent; OLD era (breakdown null) sets ONLY the total,
+      // leaving the columns NULL exactly as before (era preserved).
+      data: {
+        totalAmountCents: plan.totalFundingAmountCents,
+        ...(plan.breakdown ?? {}),
+      },
     });
     if (claimed.count === 0) {
       await recordAlert({
@@ -510,7 +674,7 @@ async function reconcileExistingFundingOnReclose(
           }
         : {
             transferStatus: "PENDING" as const,
-            amountCents: entry.netAmountCents ?? 0,
+            amountCents: entry.transferAmountCents ?? 0,
             failureReason: null,
           };
       const row = existingByCreator.get(entry.creatorId);
@@ -588,7 +752,12 @@ async function reconcileExistingFundingOnReclose(
   // amount) against the latest entries and alert. A creator swap at an equal
   // gross total, or a per-creator amount change, would slip past a total-only
   // check and silently pay the wrong creator / amount.
-  const plan = await computeFundingPlan(tx, payCycleId).catch(() => null);
+  // Recompute in the SAME era as the in-flight funding (achFeeCents discriminator)
+  // so the divergence comparison is like-for-like — a NEW-era row compares its
+  // fee-inclusive per-creator gross, an OLD-era row its net.
+  const plan = await computeFundingPlan(tx, payCycleId, applyFees).catch(
+    () => null,
+  );
   if (plan) {
     const payingRows = await tx.payoutTransfer.findMany({
       where: {
@@ -603,7 +772,7 @@ async function reconcileExistingFundingOnReclose(
     const desiredByCreator = new Map(
       plan.entries
         .filter((e) => !e.ineligibleReason)
-        .map((e) => [e.creatorId, e.netAmountCents ?? 0]),
+        .map((e) => [e.creatorId, e.transferAmountCents ?? 0]),
     );
     const totalChanged =
       plan.totalFundingAmountCents !== existing.totalAmountCents;
