@@ -647,7 +647,21 @@ async function getHandler(_req: NextRequest, { params }: Params) {
         },
       },
       targets: {
-        include: { connectedAccount: true },
+        // Response-safe connectedAccount projection: the enriched targets are
+        // serialized into the post-detail JSON (this route is impersonation-
+        // readable). A bare `include: { connectedAccount: true }` shipped EVERY
+        // ConnectedAccount column — the AES-256-GCM ciphertexts (accessToken,
+        // refreshToken, pageAccessToken, browserCookies), the residential
+        // proxyUrl and the anti-detection fingerprintSeed — to the browser, a
+        // cross-tenant account-takeover primitive. The creator post-detail UI
+        // only reads id / platform / username off each target (see
+        // app/posts/[id]/page.tsx PostTarget + PlannerSlideout), so select
+        // exactly those.
+        include: {
+          connectedAccount: {
+            select: { id: true, platform: true, username: true },
+          },
+        },
       },
       // Latest decided approval record — feeds the creator's "Brand feedback"
       // card (who/when rejected). Owner-only by construction: this whole query

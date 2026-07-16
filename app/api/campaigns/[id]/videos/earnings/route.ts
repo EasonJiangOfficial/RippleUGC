@@ -36,7 +36,7 @@ type Params = { params: Promise<{ id: string }> };
 export async function GET(_req: NextRequest, { params }: Params) {
   const {
     actingUserId: userId,
-    sessionUserId,
+    scopeOrgId,
     impersonating,
     error,
   } = await resolveActingUserId();
@@ -46,13 +46,15 @@ export async function GET(_req: NextRequest, { params }: Params) {
 
   // The campaign must be the acting user's own (their brand-linked copy or a
   // personal campaign). 404 — never reveal whether a foreign id exists.
-  // `userId`/`brandId` are also selected to reconcile the campaign's tenant
-  // against the session user under impersonation (guard below).
+  // `userId`/`brandId`/`masterCampaignId` are also selected to reconcile the
+  // campaign's tenant against the impersonation org under "View as" (guard
+  // below): standalone-master replicas carry brandId null + a masterCampaignId.
   const campaign = await prisma.campaign.findFirst({
     where: { id, userId: userId! },
     select: {
       userId: true,
       brandId: true,
+      masterCampaignId: true,
       paymentPerVideo: true,
       basePayMinViews: true,
       viewBonuses: true,
@@ -71,12 +73,12 @@ export async function GET(_req: NextRequest, { params }: Params) {
   }
 
   // Impersonation scope (TENANT-BOUND): a leader "viewing as" a member M may not
-  // read per-video earnings for a campaign controlled by ANOTHER brand M happens
-  // to belong to. Reconcile the campaign's tenant against the SESSION user (the
-  // impersonator) — the same predicate the program-leaderboard guard uses
-  // (#848), 403 per that sibling's idiom. No-op when not impersonating, so
-  // normal creator self-access is byte-identical.
-  if (impersonating && !(await sessionControlsCampaign(sessionUserId!, campaign))) {
+  // read per-video earnings for a campaign owned by ANOTHER brand M happens to
+  // belong to. Admit the campaign iff its owning org === the org the "View as"
+  // session is bound to (`scopeOrgId`) — brand tenant, or a standalone-master
+  // replica whose master belongs to that org; 403 otherwise. No-op when not
+  // impersonating, so normal creator self-access is byte-identical.
+  if (impersonating && !(await sessionControlsCampaign(scopeOrgId!, campaign))) {
     return NextResponse.json(
       { error: "Not authorized for this campaign" },
       { status: 403 },

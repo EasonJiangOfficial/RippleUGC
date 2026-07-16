@@ -37,6 +37,16 @@ export interface ActingUserResult {
    * SESSION user id (owner login → orgId, or the raw team-manager user id).
    */
   sessionUserId: string;
+  /**
+   * The ORG the impersonation session is BOUND to (the cookie's/claim's
+   * `leaderId`, i.e. the single brand/community the live session proved it
+   * controls via requireBrandSession). This is the ONLY tenant a "View as"
+   * read may authorize — NOT every org the session user manages. Tenant guards
+   * (lib/community/session-scope.ts) admit a campaign iff its resolved org ===
+   * `scopeOrgId`, so a multi-org leader viewing member M can never reach M's
+   * OTHER-org data. `null` when not impersonating (the guards never run then).
+   */
+  scopeOrgId: string | null;
   /** True when a valid, live impersonation session is in effect. */
   impersonating: boolean;
   error: null;
@@ -45,6 +55,7 @@ export interface ActingUserResult {
 export interface ActingUserError {
   actingUserId: null;
   sessionUserId: null;
+  scopeOrgId: null;
   impersonating: false;
   error: NextResponse;
 }
@@ -68,6 +79,7 @@ export async function resolveActingUserId(sessionUserId?: string): Promise<
       return {
         actingUserId: null,
         sessionUserId: null,
+        scopeOrgId: null,
         impersonating: false,
         error:
           sessionResult.error ??
@@ -97,6 +109,7 @@ export async function resolveActingUserId(sessionUserId?: string): Promise<
     return {
       actingUserId: userId,
       sessionUserId: userId,
+      scopeOrgId: null,
       impersonating: false,
       error: null,
     };
@@ -118,6 +131,7 @@ export async function resolveActingUserId(sessionUserId?: string): Promise<
     return {
       actingUserId: userId,
       sessionUserId: userId,
+      scopeOrgId: null,
       impersonating: false,
       error: null,
     };
@@ -128,6 +142,7 @@ export async function resolveActingUserId(sessionUserId?: string): Promise<
     return {
       actingUserId: userId,
       sessionUserId: userId,
+      scopeOrgId: null,
       impersonating: false,
       error: null,
     };
@@ -136,6 +151,11 @@ export async function resolveActingUserId(sessionUserId?: string): Promise<
   return {
     actingUserId: validClaim.creatorId,
     sessionUserId: userId,
+    // Bind the read to the org the impersonation cookie was minted for (===
+    // orgId, since validateImpersonationClaimForSession required claim.leaderId
+    // === orgId). Tenant guards authorize ONLY this org — never the full set of
+    // brands the session user manages.
+    scopeOrgId: validClaim.leaderId,
     impersonating: true,
     error: null,
   };

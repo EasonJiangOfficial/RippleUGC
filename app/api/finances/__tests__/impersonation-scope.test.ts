@@ -1,17 +1,17 @@
 /**
- * GET /api/finances — impersonation cross-tenant scope (LANE P1 hotfix).
+ * GET /api/finances — impersonation cross-tenant scope (LANE P1 + R2 hardening).
  *
  * Threat model: leader L runs org A. Member M ALSO belongs to brand B. L uses
  * read-only "View as M". The `where: { userId: M }` campaign query returns ALL
- * of M's campaigns (both brands), so WITHOUT the session-scope filter the
- * finances route sums brand-B's per-video pay, overrides and totals into a
- * payload L can read. The filter scopes the campaign set to those L's own org
- * owns/manages BEFORE building accountIds — so brand-B's accounts, posts and
- * money never enter the calculation.
+ * of M's campaigns (both brands), so WITHOUT the tenant guard the finances route
+ * sums brand-B's per-video pay, overrides and totals into a payload L can read.
+ * The guard scopes the campaign set to those OWNED by the org the "View as"
+ * session is BOUND to (`scopeOrgId`) BEFORE building accountIds — brand-B's
+ * accounts, posts and money never enter the calculation (R2-1) — while still
+ * ADMITTING standalone-master replicas whose master belongs to that org (R2-2).
  *
- * This suite mocks resolveActingUserId to force impersonation (the real resolver
- * is exercised by acting-user.test.ts) and asserts on the SERIALIZED money, not
- * just status codes. A non-impersonated run proves the sum is byte-identical.
+ * resolveActingUserId is mocked to force impersonation (the real resolver is
+ * exercised by acting-user.test.ts); assertions are on the SERIALIZED money.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { NextRequest } from "next/server";
@@ -22,11 +22,17 @@ vi.mock("@/lib/community", () => ({
 }));
 
 const mockPrisma = vi.hoisted(() => ({
-  campaign: { findMany: vi.fn() },
+  mainCampaigns: vi.fn(),
+  masterRows: vi.fn(),
+  campaign: {
+    // The route's main list AND the session-scope master-owner resolution both
+    // hit prisma.campaign.findMany. Branch on the master-resolution shape.
+    findMany: (a: { where?: { id?: { in?: string[] } } }) =>
+      a?.where?.id?.in ? mockPrisma.masterRows(a) : mockPrisma.mainCampaigns(a),
+  },
   platformPost: { findMany: vi.fn() },
   postTarget: { findMany: vi.fn() },
   creatorPaymentOverride: { findMany: vi.fn() },
-  brandTeamMember: { findMany: vi.fn() },
 }));
 vi.mock("@/lib/prisma", () => ({ prisma: mockPrisma }));
 
@@ -34,8 +40,8 @@ import { GET } from "@/app/api/finances/route";
 
 const LEADER = "leader-L";
 const MEMBER = "member-M";
-const BRAND_A = "brand-A";
-const BRAND_B = "brand-B";
+const ORG_A = "brand-A";
+const ORG_B = "brand-B";
 
 function getReq(): NextRequest {
   return new NextRequest("http://localhost/api/finances");
@@ -47,11 +53,12 @@ function makeCampaign(opts: {
   brandId: string | null;
   accountId: string;
   paymentPerVideo: number;
+  masterCampaignId?: string | null;
 }) {
   return {
     id: opts.id,
     name: opts.name,
-    masterCampaignId: null,
+    masterCampaignId: opts.masterCampaignId ?? null,
     paymentPerVideo: opts.paymentPerVideo,
     basePayMinViews: 0,
     viewBonuses: null,
@@ -117,18 +124,19 @@ beforeEach(() => {
   vi.clearAllMocks();
   mockPrisma.postTarget.findMany.mockResolvedValue([]);
   mockPrisma.creatorPaymentOverride.findMany.mockResolvedValue([]);
-  mockPrisma.brandTeamMember.findMany.mockResolvedValue([]);
-  // Default: leader L viewing-as member M.
+  mockPrisma.masterRows.mockResolvedValue([]);
+  // Default: leader L viewing-as member M, bound to org A.
   resolveActingUserIdMock.mockResolvedValue({
     actingUserId: MEMBER,
     sessionUserId: LEADER,
+    scopeOrgId: ORG_A,
     impersonating: true,
     error: null,
   });
-  // M owns campaigns in brand-A (L manages) and brand-B (L does NOT).
-  mockPrisma.campaign.findMany.mockResolvedValue([
-    makeCampaign({ id: "campA", name: "Brand A", brandId: BRAND_A, accountId: "acct-A", paymentPerVideo: 10 }),
-    makeCampaign({ id: "campB", name: "Brand B", brandId: BRAND_B, accountId: "acct-B", paymentPerVideo: 999 }),
+  // M owns campaigns in brand-A (bound org) and brand-B (foreign).
+  mockPrisma.mainCampaigns.mockResolvedValue([
+    makeCampaign({ id: "campA", name: "Brand A", brandId: ORG_A, accountId: "acct-A", paymentPerVideo: 10 }),
+    makeCampaign({ id: "campB", name: "Brand B", brandId: ORG_B, accountId: "acct-B", paymentPerVideo: 999 }),
   ]);
   // Posts for BOTH accounts — brand-B's must be excluded from the sum.
   mockPrisma.platformPost.findMany.mockResolvedValue([
@@ -138,9 +146,7 @@ beforeEach(() => {
 });
 
 describe("GET /api/finances — impersonation tenant scope", () => {
-  it("sums ONLY the session-org's brand — brand-B pay/config never enters the payload", async () => {
-    mockPrisma.brandTeamMember.findMany.mockResolvedValue([{ brandId: BRAND_A }]);
-
+  it("R2-1: sums ONLY the bound org's brand — brand-B pay/config never enters the payload", async () => {
     const res = await GET(getReq());
     expect(res.status).toBe(200);
     const body = await res.json();
@@ -152,20 +158,45 @@ describe("GET /api/finances — impersonation tenant scope", () => {
     expect(body.campaigns).toEqual([{ id: "campA", name: "Brand A" }]);
     // Brand-B's confidential pay appears NOWHERE in the serialized response.
     expect(JSON.stringify(body)).not.toContain("999");
-    // The post read was scoped to brand-A's account before it ever ran — so
-    // brand-B's posts were never even fetched.
+    // The post read was scoped to brand-A's account before it ever ran.
     const postArgs = mockPrisma.platformPost.findMany.mock.calls[0][0];
     expect(postArgs.where.connectedAccountId.in).toEqual(["acct-A"]);
-    // Guard keyed on the SESSION user (L), not the acting member M.
-    expect(mockPrisma.brandTeamMember.findMany).toHaveBeenCalledWith(
-      expect.objectContaining({
-        where: expect.objectContaining({ userId: LEADER }),
-      }),
-    );
   });
 
-  it("returns zeroed finances when the leader controls NONE of the member's brands", async () => {
-    mockPrisma.brandTeamMember.findMany.mockResolvedValue([]); // controls neither
+  it("R2-2: admits a standalone-master replica of the bound org; denies personal + foreign-master replicas", async () => {
+    mockPrisma.masterRows.mockResolvedValue([
+      { id: "masterA", brandId: null, userId: ORG_A },
+      { id: "masterForeign", brandId: null, userId: ORG_B },
+    ]);
+    mockPrisma.mainCampaigns.mockResolvedValue([
+      // Standalone-master replica whose master belongs to ORG_A → admitted.
+      makeCampaign({ id: "repA", name: "Program A", brandId: null, masterCampaignId: "masterA", accountId: "acct-repA", paymentPerVideo: 10 }),
+      // Personal (no master) → denied.
+      makeCampaign({ id: "repPersonal", name: "Solo", brandId: null, masterCampaignId: null, accountId: "acct-solo", paymentPerVideo: 5 }),
+      // Foreign-master replica → denied.
+      makeCampaign({ id: "repForeign", name: "Foreign Program", brandId: null, masterCampaignId: "masterForeign", accountId: "acct-foreign", paymentPerVideo: 777 }),
+    ]);
+    mockPrisma.platformPost.findMany.mockResolvedValue([
+      makePost({ id: "pp-repA", connectedAccountId: "acct-repA", platformPostId: "ig-repA", paymentPerVideoSnapshot: 10 }),
+    ]);
+
+    const res = await GET(getReq());
+    const body = await res.json();
+
+    // Only the ORG_A-owned program is in the dropdown + summed.
+    expect(body.campaigns).toEqual([{ id: "repA", name: "Program A" }]);
+    expect(body.summary.totalEarned).toBe(10);
+    expect(JSON.stringify(body)).not.toContain("777");
+    expect(JSON.stringify(body)).not.toContain("Foreign Program");
+    // Post read scoped to the admitted account only.
+    const postArgs = mockPrisma.platformPost.findMany.mock.calls[0][0];
+    expect(postArgs.where.connectedAccountId.in).toEqual(["acct-repA"]);
+  });
+
+  it("returns zeroed finances when NONE of the member's campaigns belong to the bound org", async () => {
+    mockPrisma.mainCampaigns.mockResolvedValue([
+      makeCampaign({ id: "campB", name: "Brand B", brandId: ORG_B, accountId: "acct-B", paymentPerVideo: 999 }),
+    ]);
 
     const res = await GET(getReq());
     const body = await res.json();
@@ -180,6 +211,7 @@ describe("GET /api/finances — impersonation tenant scope", () => {
     resolveActingUserIdMock.mockResolvedValue({
       actingUserId: MEMBER,
       sessionUserId: MEMBER,
+      scopeOrgId: null,
       impersonating: false,
       error: null,
     });
@@ -194,7 +226,7 @@ describe("GET /api/finances — impersonation tenant scope", () => {
       { id: "campA", name: "Brand A" },
       { id: "campB", name: "Brand B" },
     ]);
-    // Off-impersonation the tenant guard never runs.
-    expect(mockPrisma.brandTeamMember.findMany).not.toHaveBeenCalled();
+    // Off-impersonation the tenant guard never runs → no master lookup.
+    expect(mockPrisma.masterRows).not.toHaveBeenCalled();
   });
 });

@@ -1,23 +1,37 @@
 /**
- * Session-scope guard for the read-only "View as" (impersonation) surface.
+ * Tenant-scope guard for the read-only "View as" (impersonation) surface.
  *
  * THREAT MODEL: a brand/community leader L runs org A. Member M belongs to a
  * DIFFERENT brand B (and also happens to be in A). L uses read-only "View as M".
  * Because the acting id is M (see lib/community/acting-user.ts), the userId-
  * scoped personal read routes (campaigns list, finances, per-campaign earnings)
  * would serve B's confidential data to L — M legitimately owns those rows, but L
- * does not control B. The fix reconciles the DATA's tenant against the SESSION
- * user (L, the impersonator), NOT the widened acting id (M).
+ * does not control B. The fix reconciles the DATA's tenant against the ORG the
+ * impersonation session is BOUND to (`scopeOrgId` — the cookie's `leaderId`),
+ * NOT the widened acting id (M) and NOT the full set of brands the session user
+ * happens to manage.
  *
- * A campaign is "controlled by the session user's org" when the session user
- * owns the campaign row, IS the brand (owner login, brandId === sessionUserId),
- * or is a BrandTeamMember of the campaign's brand — the exact `sessionControls
- * Campaign` predicate the blessed program-leaderboard guard uses (#848).
+ * WHY scopeOrgId (not the session user's every membership): resolveActingUserId
+ * already proved the live session controls `scopeOrgId` (requireBrandSession +
+ * validateImpersonationClaimForSession, which require the cookie's leaderId to
+ * equal the org the session controls). So a campaign is admissible under
+ * impersonation iff its OWNING ORG === scopeOrgId. Enumerating BrandTeamMember
+ * rows would WIDEN scope: a multi-org leader viewing M could then read an org-B
+ * campaign they also happen to manage — the exact leak this guard closes.
+ *
+ * TENANT RESOLUTION (one canonical resolver for all three routes):
+ *   - campaign.brandId present            → owning org = brandId.
+ *   - brandId null + masterCampaignId set → resolve the master; owning org =
+ *     master.brandId ?? master.userId (a brand-linked master's brand, else the
+ *     org that owns a STANDALONE master — e.g. a community program). This is the
+ *     SAME "prefer brand relation, else the master's owner" precedent the
+ *     campaign-detail route uses (app/api/campaigns/[id]/route.ts:207-217).
+ *     A dangling link (master deleted) fails CLOSED.
+ *   - plain personal campaign (brandId null, no master) → no org owns it → DENY.
+ * Admit the campaign iff its owning org === scopeOrgId.
  *
  * These helpers ONLY narrow scope; callers gate them on `impersonating === true`
- * so NON-impersonated self-access is byte-identical. Fail closed: a campaign
- * whose brand the session user neither owns nor manages is excluded — including
- * a brandId-null personal campaign of M's, which no org "controls".
+ * so NON-impersonated self-access is byte-identical.
  */
 import { prisma } from "@/lib/prisma";
 
@@ -25,74 +39,97 @@ import { prisma } from "@/lib/prisma";
 export interface SessionScopeCampaign {
   userId: string;
   brandId: string | null;
+  /** Set on replica rows — the master this copy was created from / grouped under. */
+  masterCampaignId: string | null;
+}
+
+/** The owning-org columns of a master campaign (brand-linked OR standalone). */
+interface MasterOrgRow {
+  brandId: string | null;
+  userId: string;
 }
 
 /**
- * Which of `brandIds` the session user's org controls: a brand the session user
- * IS (owner login, brandId === sessionUserId) or manages via a BrandTeamMember
- * row. ONE batched query for the team-membership check — never N per campaign.
+ * The org that owns a master campaign: its brand when brand-linked, else the
+ * user that owns a STANDALONE master (e.g. a community that runs the program).
  */
-async function controlledBrandIds(
-  sessionUserId: string,
-  brandIds: readonly string[],
-): Promise<Set<string>> {
-  const distinct = [...new Set(brandIds)];
-  if (distinct.length === 0) return new Set<string>();
-
-  const controlled = new Set<string>();
-  // Owner login: the session user id IS the brand id.
-  for (const b of distinct) {
-    if (b === sessionUserId) controlled.add(b);
-  }
-  // Team managers: a BrandTeamMember row for this session user on the brand.
-  const remaining = distinct.filter((b) => !controlled.has(b));
-  if (remaining.length > 0) {
-    const rows = await prisma.brandTeamMember.findMany({
-      where: { userId: sessionUserId, brandId: { in: remaining } },
-      select: { brandId: true },
-    });
-    for (const r of rows) controlled.add(r.brandId);
-  }
-  return controlled;
+function masterOwningOrgId(master: MasterOrgRow): string {
+  return master.brandId ?? master.userId;
 }
 
 /**
- * Filter a set of the acting user's campaigns down to those the SESSION user's
- * org controls — for the campaigns-list and finances reads under impersonation.
- * Preserves input order. Mirrors the single-campaign predicate below.
+ * Batch-resolve the owning org id of each requested master campaign into a map
+ * keyed by master id. Masters that no longer exist (dangling `masterCampaignId`)
+ * are simply absent from the map → the caller denies (fail closed).
+ */
+async function resolveMasterOwningOrgIds(
+  masterIds: readonly string[],
+): Promise<Map<string, string>> {
+  const distinct = [...new Set(masterIds)];
+  if (distinct.length === 0) return new Map<string, string>();
+
+  const rows = await prisma.campaign.findMany({
+    where: { id: { in: distinct } },
+    select: { id: true, brandId: true, userId: true },
+  });
+  const out = new Map<string, string>();
+  for (const r of rows) out.set(r.id, masterOwningOrgId(r));
+  return out;
+}
+
+/**
+ * Whether a single campaign's OWNING ORG is `scopeOrgId`, using a pre-resolved
+ * master-owner map for the brandId-null replica case (no per-campaign query).
+ */
+function campaignOwnedByScopeOrg(
+  scopeOrgId: string,
+  campaign: SessionScopeCampaign,
+  masterOwners: Map<string, string>,
+): boolean {
+  if (campaign.brandId !== null) return campaign.brandId === scopeOrgId;
+  if (campaign.masterCampaignId !== null) {
+    const owner = masterOwners.get(campaign.masterCampaignId);
+    return owner !== undefined && owner === scopeOrgId;
+  }
+  // Plain personal campaign — no org controls it.
+  return false;
+}
+
+/**
+ * Filter a set of the acting user's campaigns down to those OWNED by the org the
+ * impersonation session is bound to (`scopeOrgId`) — for the campaigns-list and
+ * finances reads under impersonation. Preserves input order. Standalone-master
+ * replicas (brandId null) are resolved to their master's owning org in ONE
+ * batched query — never N per campaign.
  */
 export async function filterSessionControlledCampaigns<
   T extends SessionScopeCampaign,
->(sessionUserId: string, campaigns: readonly T[]): Promise<T[]> {
-  const controlled = await controlledBrandIds(
-    sessionUserId,
+>(scopeOrgId: string, campaigns: readonly T[]): Promise<T[]> {
+  const masterOwners = await resolveMasterOwningOrgIds(
     campaigns
-      .map((c) => c.brandId)
-      .filter((b): b is string => b !== null),
+      .filter((c) => c.brandId === null && c.masterCampaignId !== null)
+      .map((c) => c.masterCampaignId as string),
   );
-  return campaigns.filter(
-    (c) =>
-      c.userId === sessionUserId ||
-      (c.brandId !== null && controlled.has(c.brandId)),
+  return campaigns.filter((c) =>
+    campaignOwnedByScopeOrg(scopeOrgId, c, masterOwners),
   );
 }
 
 /**
- * Whether the SESSION user's org controls ONE campaign — the single-campaign
- * form for the per-campaign earnings read. Mirrors the blessed program-
- * leaderboard predicate EXACTLY (owner row, brand-owner login, or a
- * BrandTeamMember row).
+ * Whether ONE campaign is OWNED by the org the impersonation session is bound to
+ * (`scopeOrgId`) — the single-campaign form for the per-campaign earnings read.
+ * Mirrors the list filter exactly (brand tenant, else standalone-master owner).
  */
 export async function sessionControlsCampaign(
-  sessionUserId: string,
+  scopeOrgId: string,
   campaign: SessionScopeCampaign,
 ): Promise<boolean> {
-  if (campaign.userId === sessionUserId) return true;
-  if (campaign.brandId === null) return false;
-  if (campaign.brandId === sessionUserId) return true;
-  const row = await prisma.brandTeamMember.findFirst({
-    where: { brandId: campaign.brandId, userId: sessionUserId },
-    select: { id: true },
+  if (campaign.brandId !== null) return campaign.brandId === scopeOrgId;
+  if (campaign.masterCampaignId === null) return false;
+  const master = await prisma.campaign.findUnique({
+    where: { id: campaign.masterCampaignId },
+    select: { brandId: true, userId: true },
   });
-  return row !== null;
+  if (!master) return false;
+  return masterOwningOrgId(master) === scopeOrgId;
 }

@@ -394,7 +394,7 @@ async function buildProjection(opts: {
 export async function GET(req: NextRequest) {
   const {
     actingUserId: userId,
-    sessionUserId,
+    scopeOrgId,
     impersonating,
     error,
   } = await resolveActingUserId();
@@ -501,21 +501,24 @@ export async function GET(req: NextRequest) {
   // Impersonation scope (TENANT-BOUND): when a leader "views as" a member M who
   // also belongs to another brand B, none of M's OTHER-brand pay configs,
   // overrides, per-video earnings, aggregates or totals may leak to the leader.
-  // Scope the campaign set to those the SESSION user's org owns/manages (the
-  // #848 predicate) — EVERYTHING below derives from `campaigns` (accountIds →
-  // posts → aggregates → totals → projection), so this one filter scopes the
-  // whole payload. `userId` is synthesized as the acting user's id (every row
-  // here shares it, per the `where: { userId }` query). No-op when not
-  // impersonating → a normal creator's finances are byte-identical.
+  // Scope the campaign set to those OWNED by the org the "View as" session is
+  // bound to (`scopeOrgId`): brand-linked rows whose brandId matches, plus
+  // standalone-master replicas (brandId null) whose master belongs to that org.
+  // EVERYTHING below derives from `campaigns` (accountIds → posts → aggregates →
+  // totals → projection), so this one filter scopes the whole payload. `userId`
+  // is synthesized as the acting user's id (every row here shares it, per the
+  // `where: { userId }` query). No-op when not impersonating → a normal
+  // creator's finances are byte-identical.
   const allowedIds = impersonating
     ? new Set(
         (
           await filterSessionControlledCampaigns(
-            sessionUserId!,
+            scopeOrgId!,
             ownCampaigns.map((c) => ({
               id: c.id,
               userId: userId!,
               brandId: c.brandId,
+              masterCampaignId: c.masterCampaignId,
             })),
           )
         ).map((a) => a.id),

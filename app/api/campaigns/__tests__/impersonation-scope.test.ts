@@ -1,26 +1,25 @@
 /**
- * GET /api/campaigns — impersonation cross-tenant scope (LANE P1 hotfix).
+ * GET /api/campaigns — impersonation cross-tenant scope (LANE P1 + R2 hardening).
  *
  * Threat model: leader L runs org A. Member M ALSO belongs to brand B. L uses
  * read-only "View as M". Because the acting id is M, the `where: { userId: M }`
  * query legitimately returns EVERY M campaign — including M's brand-B rows and
- * their per-video pay. WITHOUT the session-scope filter, L reads brand B's
- * confidential campaign + paymentPerVideo. The filter reconciles each row's
- * tenant against the SESSION user (L): only campaigns L's own org owns/manages
- * survive; M's other-brand and personal (brandId-null) campaigns are excluded.
+ * their per-video pay. The tenant guard admits ONLY campaigns OWNED by the org
+ * the "View as" session is BOUND to (`scopeOrgId`, the cookie's leaderId) — NOT
+ * every brand the impersonator happens to manage (R2-1: a multi-org leader must
+ * not reach M's OTHER-org data) — and correctly ADMITS standalone-master
+ * replicas (brandId null) whose master belongs to that org (R2-2: those are
+ * legitimately shared community-program campaigns, not a leak).
  *
  * Non-impersonated self-access stays byte-identical (the filter is gated on
  * impersonating === true) — asserted here too.
- *
- * Mocks mirror org-root-filter.test.ts (session/community/prisma/money/image),
- * adding prisma.brandTeamMember + an impersonating resolveActingUserId.
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
 
 const resolveActingUserIdMock = vi.fn();
-const campaignFindManyMock = vi.fn();
-const brandTeamMemberFindManyMock = vi.fn();
+const mainCampaignsMock = vi.fn();
+const masterRowsMock = vi.fn();
 const resolveDisplayImageMock = vi.fn();
 
 vi.mock("@/lib/session", () => ({
@@ -50,9 +49,12 @@ vi.mock("@/lib/resolve-image", () => ({
 
 vi.mock("@/lib/prisma", () => ({
   prisma: {
-    campaign: { findMany: (a: unknown) => campaignFindManyMock(a) },
-    brandTeamMember: {
-      findMany: (a: unknown) => brandTeamMemberFindManyMock(a),
+    campaign: {
+      // The route's main list AND the session-scope master-owner resolution both
+      // hit prisma.campaign.findMany. Branch on the master-resolution shape
+      // (`where.id.in`) so each gets its own fixture.
+      findMany: (a: { where?: { id?: { in?: string[] } } }) =>
+        a?.where?.id?.in ? masterRowsMock(a) : mainCampaignsMock(a),
     },
   },
 }));
@@ -61,8 +63,8 @@ import { GET } from "../route";
 
 const LEADER = "leader-L";
 const MEMBER = "member-M";
-const BRAND_A = "brand-A";
-const BRAND_B = "brand-B";
+const ORG_A = "brand-A";
+const ORG_B = "brand-B";
 
 function getReq(url = "http://localhost/api/campaigns"): NextRequest {
   return new NextRequest(url, { method: "GET" });
@@ -75,6 +77,7 @@ function campaign(overrides: Record<string, unknown>) {
     color: "#000",
     logo: null,
     paymentPerVideo: null,
+    masterCampaignId: null,
     connectedAccounts: [],
     brand: null,
     driveWatchFolder: null,
@@ -86,38 +89,38 @@ function campaign(overrides: Record<string, unknown>) {
 beforeEach(() => {
   vi.clearAllMocks();
   resolveDisplayImageMock.mockResolvedValue(null);
-  // Default: leader L is viewing-as member M (read-only impersonation).
+  masterRowsMock.mockResolvedValue([]);
+  // Default: leader L is viewing-as member M, bound to org A (owner login here,
+  // so the bound org id === leaderId === the session user id).
   resolveActingUserIdMock.mockResolvedValue({
     actingUserId: MEMBER,
     sessionUserId: LEADER,
+    scopeOrgId: ORG_A,
     impersonating: true,
     error: null,
   });
-  // Default: L manages no brand via a team-member row (each test opts in).
-  brandTeamMemberFindManyMock.mockResolvedValue([]);
 });
 
 describe("GET /api/campaigns — impersonation tenant scope", () => {
-  it("excludes M's OTHER-brand campaign (and its paymentPerVideo) from a leader viewing-as M", async () => {
-    // L manages brand-A only (team-member row); brand-B is NOT L's.
-    brandTeamMemberFindManyMock.mockResolvedValue([{ brandId: BRAND_A }]);
-    campaignFindManyMock.mockResolvedValue([
+  it("R2-1: excludes M's OTHER-org campaign (and its paymentPerVideo) — only the bound org survives", async () => {
+    mainCampaignsMock.mockResolvedValue([
       campaign({
         id: "campA",
         userId: MEMBER,
-        brandId: BRAND_A,
+        brandId: ORG_A,
         name: "Brand A Program",
         paymentPerVideo: "12.5",
       }),
-      // M's brand-B campaign — confidential to B; MUST NOT leak to L.
+      // M's brand-B campaign — confidential to B; MUST NOT leak to L even if L
+      // ALSO manages B, because the "View as" session is bound to org A only.
       campaign({
         id: "campB",
         userId: MEMBER,
-        brandId: BRAND_B,
+        brandId: ORG_B,
         name: "Brand B Program",
         paymentPerVideo: "999",
       }),
-      // M's personal (brandId null) campaign — no org controls it → excluded.
+      // M's personal (brandId null, no master) campaign — no org controls it.
       campaign({
         id: "campPersonal",
         userId: MEMBER,
@@ -141,50 +144,65 @@ describe("GET /api/campaigns — impersonation tenant scope", () => {
     expect(serialized).not.toContain("999");
     expect(serialized).not.toContain("Brand B Program");
     expect(body[0].paymentPerVideo).toBe(12.5);
-
-    // The guard keyed on the SESSION user (leader L), not the acting member M —
-    // the mutation-smoke tripwire: keying on M would query userId: member-M.
-    expect(brandTeamMemberFindManyMock).toHaveBeenCalledWith(
-      expect.objectContaining({
-        where: expect.objectContaining({ userId: LEADER }),
-      }),
-    );
   });
 
-  it("allows M's campaign in a brand the SESSION user OWNS (brandId === sessionUserId), no team-member lookup needed", async () => {
-    // L IS brand-A (owner login: sessionUserId === brandId). No BrandTeamMember
-    // row is required — the owner-id short-circuit authorizes the read.
-    resolveActingUserIdMock.mockResolvedValue({
-      actingUserId: MEMBER,
-      sessionUserId: BRAND_A,
-      impersonating: true,
-      error: null,
-    });
-    campaignFindManyMock.mockResolvedValue([
-      campaign({ id: "campA", userId: MEMBER, brandId: BRAND_A, name: "Owned" }),
-      campaign({ id: "campB", userId: MEMBER, brandId: BRAND_B, name: "Foreign" }),
+  it("R2-2: ADMITS a branded replica AND a standalone-master replica of the bound org; DENIES personal + foreign-master replicas", async () => {
+    // masterA is a STANDALONE master (brandId null) owned by ORG_A via its
+    // userId — the exact shape the brief's literal `master.brandId === scopeOrgId`
+    // would WRONGLY reject. masterForeign is owned by ORG_B.
+    masterRowsMock.mockResolvedValue([
+      { id: "masterA", brandId: null, userId: ORG_A },
+      { id: "masterForeign", brandId: null, userId: ORG_B },
+    ]);
+    mainCampaignsMock.mockResolvedValue([
+      // Brand-linked replica of ORG_A (brandId set) → admitted via brand tenant.
+      campaign({
+        id: "rep1",
+        userId: MEMBER,
+        brandId: ORG_A,
+        masterCampaignId: "masterBranded",
+        name: "Branded Replica",
+      }),
+      // Standalone-master replica whose master belongs to ORG_A → admitted.
+      campaign({
+        id: "rep2",
+        userId: MEMBER,
+        brandId: null,
+        masterCampaignId: "masterA",
+        name: "Community Program Replica",
+      }),
+      // Plain personal campaign (no master) → denied.
+      campaign({
+        id: "rep3",
+        userId: MEMBER,
+        brandId: null,
+        masterCampaignId: null,
+        name: "Personal",
+      }),
+      // Standalone replica whose master belongs to a FOREIGN org → denied.
+      campaign({
+        id: "rep4",
+        userId: MEMBER,
+        brandId: null,
+        masterCampaignId: "masterForeign",
+        name: "Foreign Program Replica",
+      }),
     ]);
 
     const res = await GET(getReq());
+    expect(res.status).toBe(200);
     const body = await res.json();
 
-    expect(body.map((c: { id: string }) => c.id)).toEqual(["campA"]);
-    // brand-A resolved by the owner-id short-circuit; only brand-B needed a
-    // team-member lookup (and returned none → excluded).
-    expect(brandTeamMemberFindManyMock).toHaveBeenCalledWith(
-      expect.objectContaining({
-        where: expect.objectContaining({
-          userId: BRAND_A,
-          brandId: { in: [BRAND_B] },
-        }),
-      }),
-    );
+    expect(body.map((c: { id: string }) => c.id)).toEqual(["rep1", "rep2"]);
+    // The master-owner query only ran for the brandId-null replicas (rep2/rep4).
+    const masterArgs = masterRowsMock.mock.calls[0][0];
+    expect(masterArgs.where.id.in.sort()).toEqual(["masterA", "masterForeign"]);
+    expect(JSON.stringify(body)).not.toContain("Foreign Program Replica");
   });
 
-  it("returns EMPTY when the leader controls NONE of the viewed member's brands", async () => {
-    brandTeamMemberFindManyMock.mockResolvedValue([]); // L manages nothing here
-    campaignFindManyMock.mockResolvedValue([
-      campaign({ id: "campB", userId: MEMBER, brandId: BRAND_B, name: "Foreign" }),
+  it("returns EMPTY when NONE of the viewed member's campaigns belong to the bound org", async () => {
+    mainCampaignsMock.mockResolvedValue([
+      campaign({ id: "campB", userId: MEMBER, brandId: ORG_B, name: "Foreign" }),
     ]);
 
     const res = await GET(getReq());
@@ -197,12 +215,13 @@ describe("GET /api/campaigns — impersonation tenant scope", () => {
     resolveActingUserIdMock.mockResolvedValue({
       actingUserId: MEMBER,
       sessionUserId: MEMBER,
+      scopeOrgId: null,
       impersonating: false,
       error: null,
     });
-    campaignFindManyMock.mockResolvedValue([
-      campaign({ id: "campA", userId: MEMBER, brandId: BRAND_A, name: "A", paymentPerVideo: "12.5" }),
-      campaign({ id: "campB", userId: MEMBER, brandId: BRAND_B, name: "B", paymentPerVideo: "999" }),
+    mainCampaignsMock.mockResolvedValue([
+      campaign({ id: "campA", userId: MEMBER, brandId: ORG_A, name: "A", paymentPerVideo: "12.5" }),
+      campaign({ id: "campB", userId: MEMBER, brandId: ORG_B, name: "B", paymentPerVideo: "999" }),
       campaign({ id: "campPersonal", userId: MEMBER, brandId: null, name: "Solo", paymentPerVideo: "7" }),
     ]);
 
@@ -216,7 +235,7 @@ describe("GET /api/campaigns — impersonation tenant scope", () => {
       "campPersonal",
     ]);
     expect(body[1].paymentPerVideo).toBe(999);
-    // The session-scope guard never runs off-impersonation → no team lookup.
-    expect(brandTeamMemberFindManyMock).not.toHaveBeenCalled();
+    // The session-scope guard never runs off-impersonation → no master lookup.
+    expect(masterRowsMock).not.toHaveBeenCalled();
   });
 });

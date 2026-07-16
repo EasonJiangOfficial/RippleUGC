@@ -32,7 +32,7 @@ const createSchema = z.object({
 export async function GET(req: NextRequest) {
   const {
     actingUserId: userId,
-    sessionUserId,
+    scopeOrgId,
     impersonating,
     error,
   } = await resolveActingUserId();
@@ -110,12 +110,13 @@ export async function GET(req: NextRequest) {
 
   // Impersonation scope (TENANT-BOUND): when a leader "views as" a member M who
   // also belongs to another brand B, M's OTHER-brand campaigns must NOT leak to
-  // the leader. Reconcile every row's tenant against the SESSION user (the
-  // impersonator), keeping only campaigns their own org owns/manages — the same
-  // predicate the program-leaderboard guard uses (#848). No-op when not
-  // impersonating, so a normal creator's self-access is byte-identical.
+  // the leader. Keep only campaigns OWNED by the org the "View as" session is
+  // bound to (`scopeOrgId`) — brand-linked rows whose brandId matches, plus
+  // standalone-master replicas (brandId null) whose master belongs to that org.
+  // No-op when not impersonating, so a normal creator's self-access is
+  // byte-identical.
   const creatorCampaigns = impersonating
-    ? await filterSessionControlledCampaigns(sessionUserId!, ownCreatorCampaigns)
+    ? await filterSessionControlledCampaigns(scopeOrgId!, ownCreatorCampaigns)
     : ownCreatorCampaigns;
 
   // paymentPerVideo is a Decimal money column — a raw Decimal JSON-stringifies
