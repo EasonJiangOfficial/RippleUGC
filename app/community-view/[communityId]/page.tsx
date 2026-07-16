@@ -32,9 +32,14 @@ export default async function CommunityMemberViewPage({ params }: PageProps) {
   // Apply the community's brand theme at the PAGE level so `--color-primary`
   // covers EVERY tab — the journey trail lives on the Roadmap tab, not Members
   // (the per-tab mount inside MemberLeaderboardClient only themed Members).
+  // Also grab the org's Roadmap MASTER toggle (Settings → Features) here —
+  // this server component already loads the org row for theming, so riding
+  // the flag along on the SAME query avoids a second client-side fetch (the
+  // pattern components/layout/Sidebar.tsx uses for the nav instead, since it
+  // has no equivalent server-loaded org row to piggyback on).
   const community = await prisma.user.findUnique({
     where: { id: communityId },
-    select: { brandColors: true },
+    select: { brandColors: true, roadmapEnabled: true },
   });
   const theme = parseBrandThemeColors(community?.brandColors ?? null);
 
@@ -44,7 +49,10 @@ export default async function CommunityMemberViewPage({ params }: PageProps) {
       {/* Suspense boundary: CommunityMemberTabs reads `?tab=` via
           useSearchParams, which Next requires to be wrapped. */}
       <Suspense fallback={null}>
-        <CommunityMemberTabs communityId={communityId} />
+        <CommunityMemberTabs
+          communityId={communityId}
+          roadmapEnabled={community?.roadmapEnabled ?? true}
+        />
       </Suspense>
     </div>
   );
