@@ -199,9 +199,13 @@ vi.mock("@/lib/prisma", () => {
       // Compare-and-swap primitive backing the issue/mark-paid/void
       // concurrency fix: only applies the update (and reports count: 1) when
       // the row's CURRENT status matches `where.status` (a plain string or a
-      // `{ in: [...] }` shape) — otherwise count: 0, no write. This mirrors
-      // real Postgres updateMany semantics closely enough for the race tests.
-      updateMany: vi.fn(async ({ where, data }: { where: { id: string; status?: string | { in: string[] } }; data: Record<string, unknown> }) => {
+      // `{ in: [...] }` shape) AND, when present, `where.issuedAt` matches the
+      // row's current issuedAt — otherwise count: 0, no write. Both predicates
+      // are ANDed exactly like real Postgres updateMany. The issuedAt condition
+      // is what scopes the issue() compensating revert to THIS request's own
+      // issuance (a foreign re-issuance writes a different issuedAt and is left
+      // untouched); every other caller omits it, so the extra check is inert.
+      updateMany: vi.fn(async ({ where, data }: { where: { id: string; status?: string | { in: string[] }; issuedAt?: Date | null }; data: Record<string, unknown> }) => {
         const existing = store.invoices.get(where.id);
         if (!existing) return { count: 0 };
         const statusFilter = where.status;
@@ -211,7 +215,14 @@ vi.mock("@/lib/prisma", () => {
             : typeof statusFilter === "string"
               ? existing.status === statusFilter
               : Array.isArray(statusFilter.in) && statusFilter.in.includes(existing.status);
-        if (!statusMatches) return { count: 0 };
+        const issuedAtFilter = where.issuedAt;
+        const issuedAtMatches =
+          issuedAtFilter === undefined
+            ? true
+            : existing.issuedAt instanceof Date && issuedAtFilter instanceof Date
+              ? existing.issuedAt.getTime() === issuedAtFilter.getTime()
+              : existing.issuedAt === issuedAtFilter;
+        if (!statusMatches || !issuedAtMatches) return { count: 0 };
         const updated: InvoiceRow = { ...existing, ...data, updatedAt: new Date() } as InvoiceRow;
         store.invoices.set(where.id, updated);
         return { count: 1 };
@@ -1497,6 +1508,118 @@ describe("issue() round-4: bounded compensating-revert retries (R4-2)", () => {
     expect(stored?.status).toBe("ISSUED");
     expect(stored?.issuedAt).not.toBeNull();
     expect(storageMock.uploadBuffer).toHaveBeenCalledTimes(1);
+  }, 20_000);
+});
+
+// ─── ROUND 5 (billing seam): issuedAt-scoped revert + tx-failure logging ────
+//
+// Codex re-gate 3 confirmed round-4's two findings CLOSED and raised two more:
+//  R5-1  the compensating revert CAS'd on status:"ISSUED" ONLY. If a revert
+//        attempt COMMITS but the client sees an ambiguous connection failure and
+//        retries, a concurrent request that re-issues the now-DRAFT row during
+//        the backoff would be reverted by the NEXT retry — clobbering a FOREIGN
+//        issuance. Fix: scope every revert attempt to status:"ISSUED" AND the
+//        issuedAt THIS request wrote when it won the CAS.
+//  R5-2  the CAS+re-read tx catch swallowed EVERY database cause behind a
+//        misleading "Invoice not found after issue" 500 with NO server log. Fix:
+//        log the real cause once ({ invoiceId, error }) + return a generic 500.
+
+describe("issue() round-5: issuedAt-scoped compensating revert (R5-1)", () => {
+  it("R5-1: revert commits under an ambiguous error + a concurrent re-issue lands during backoff -> the retry does NOT revert the FOREIGN issuance (count 0, terminal, no 3rd attempt)", async () => {
+    const invoice = await createDraft();
+    const errOrig = new Error("S3 down (original root cause)");
+    // Stub the render so the test exercises the revert loop, not resvg/pdf-lib.
+    const renderSpy = vi
+      .spyOn(invoicePdfModule, "renderInvoicePdf")
+      .mockResolvedValue(Buffer.from("%PDF-1.4 stub"));
+    storageMock.uploadBuffer.mockRejectedValueOnce(errOrig);
+
+    const baseUpdateMany = mp.invoice.updateMany.getMockImplementation() as (
+      ...args: unknown[]
+    ) => Promise<{ count: number }>;
+    let foreignIssuedAt: Date | undefined;
+    mp.invoice.updateMany
+      // #1 CAS DRAFT->ISSUED (REAL): row genuinely flips, issuedAt = OUR value X.
+      .mockImplementationOnce((...args) => baseUpdateMany(...args))
+      // #2 revert attempt 1: the DB commit LANDS (row -> DRAFT) but the client
+      // observes an ambiguous connection failure. During the backoff a concurrent
+      // issue() re-issues the now-DRAFT row with a DIFFERENT issuedAt Y, then this
+      // attempt rejects so the route retries.
+      .mockImplementationOnce(async () => {
+        const row = store.invoices.get(invoice.id)!;
+        foreignIssuedAt = new Date(row.issuedAt!.getTime() + 10_000); // Y !== X
+        store.invoices.set(invoice.id, { ...row, status: "ISSUED", issuedAt: foreignIssuedAt });
+        throw new Error("ambiguous connection failure (revert may have committed)");
+      })
+      // #3 revert attempt 2 (REAL): predicate { status:"ISSUED", issuedAt: X }.
+      // The row is ISSUED but its issuedAt is now Y -> count 0 -> terminal.
+      .mockImplementationOnce((...args) => baseUpdateMany(...args));
+
+    let caught: unknown;
+    try {
+      await issuePOST(jsonReq(`/api/admin/invoices/${invoice.id}/issue`, "POST"), {
+        params: Promise.resolve({ id: invoice.id }),
+      });
+    } catch (e) {
+      caught = e;
+    }
+    renderSpy.mockRestore();
+
+    // The ORIGINAL render/upload error surfaces (never the revert blip).
+    expect(caught).toBe(errOrig);
+    // The FOREIGN re-issuance is untouched: still ISSUED, still carrying Y — the
+    // issuedAt-scoped predicate refused to clobber someone else's issuance.
+    const stored = store.invoices.get(invoice.id);
+    expect(stored?.status).toBe("ISSUED");
+    expect(foreignIssuedAt).toBeDefined();
+    expect(stored?.issuedAt?.getTime()).toBe(foreignIssuedAt!.getTime());
+    // Exactly CAS + 2 revert attempts: the count-0 resolve on attempt 2 is
+    // terminal, so NO third revert attempt fired.
+    expect(mp.invoice.updateMany).toHaveBeenCalledTimes(3);
+  }, 20_000);
+});
+
+describe("issue() round-5: CAS+re-read tx-failure logging (R5-2)", () => {
+  it("R5-2: the CAS+re-read tx REJECTS -> exactly ONE structured error log ({ invoiceId, error }) + a generic 500 ('Failed to issue invoice')", async () => {
+    const invoice = await createDraft();
+    storageMock.uploadBuffer.mockClear();
+    const dbErr = new Error("connection reset committing the issue tx");
+    // findUnique #1 = pre-read (real DRAFT, passes assertIssuable);
+    // findUnique #2 = the in-tx authoritative re-read -> rejects with a DB error,
+    // which propagates out of $transaction so the CAS rolls back (row stays DRAFT).
+    mp.invoice.findUnique
+      .mockImplementationOnce(async ({ where }: { where: { id: string } }) => {
+        const row = store.invoices.get(where.id);
+        return row ? withLineItems(row) : null;
+      })
+      .mockImplementationOnce(async () => {
+        throw dbErr;
+      });
+    const errSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+
+    const res = await issuePOST(jsonReq(`/api/admin/invoices/${invoice.id}/issue`, "POST"), {
+      params: Promise.resolve({ id: invoice.id }),
+    });
+
+    // Snapshot log state BEFORE restore (mockRestore clears call history).
+    const logCalls = [...errSpy.mock.calls];
+    errSpy.mockRestore();
+
+    expect(res.status).toBe(500);
+    const body = await res.json();
+    // Generic message — NOT the old misleading "Invoice not found after issue".
+    expect(body.error).toBe("Failed to issue invoice");
+    // Exactly ONE structured log carrying the invoice id + the underlying cause.
+    expect(logCalls).toHaveLength(1);
+    expect(typeof logCalls[0][0]).toBe("string");
+    const payload = logCalls[0][1] as { invoiceId: string; error: unknown };
+    expect(payload.invoiceId).toBe(invoice.id);
+    expect(payload.error).toBe(dbErr);
+    // The tx rolled back: row still DRAFT, no render/upload ran.
+    const stored = store.invoices.get(invoice.id);
+    expect(stored?.status).toBe("DRAFT");
+    expect(stored?.issuedAt).toBeNull();
+    expect(storageMock.uploadBuffer).not.toHaveBeenCalled();
   }, 20_000);
 });
 

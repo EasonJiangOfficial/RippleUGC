@@ -30,12 +30,15 @@
  * window: a concurrent void() (ISSUED->VOID) or mark-paid() (ISSUED->PAID) can
  * legitimately transition it. So both post-render writes are CAS'd on status:
  *  - REVERT on render/upload failure is scoped (per attempt) to status:"ISSUED"
- *    only — a plain unconditional revert would resurrect a VOIDED/PAID invoice
- *    into an editable DRAFT. Each revert attempt is CAS'd and RETRIED (bounded)
- *    on a transient DB blip; a resolved updateMany (even count 0 — a concurrent
- *    void/mark-paid legitimately won) is terminal. On exhausted retries we emit
- *    one structured error log and ALWAYS rethrow the ORIGINAL render/upload
- *    error, never the revert error, so the caller sees the root cause.
+ *    AND this request's issuedAt — a plain unconditional revert would resurrect a
+ *    VOIDED/PAID invoice into an editable DRAFT, and a status-only revert could,
+ *    after a revert attempt commits under an ambiguous DB error, revert a DIFFERENT
+ *    request's fresh re-issuance that landed during the backoff. Each revert attempt
+ *    is CAS'd and RETRIED (bounded) on a transient DB blip; a resolved updateMany
+ *    (even count 0 — a concurrent void/mark-paid, or our own already-committed
+ *    revert, legitimately resolved) is terminal. On exhausted retries we emit one
+ *    structured error log and ALWAYS rethrow the ORIGINAL render/upload error,
+ *    never the revert error, so the caller sees the root cause.
  *  - The post-upload s3Path write is CAS'd to status IN ("ISSUED","PAID"): a
  *    mark-paid() may have advanced the row ISSUED->PAID during the upload
  *    window, and a PAID invoice is still an immutable money document that MUST
@@ -62,23 +65,32 @@ function delay(ms: number): Promise<void> {
 
 /**
  * Compensating revert of a won ISSUED CAS after render/upload fails. Each
- * attempt is itself CAS'd to status:"ISSUED", so a concurrent void()/mark-paid()
- * that legitimately advanced the row is never resurrected into an editable
- * DRAFT — a resolved updateMany (even count 0) is terminal success: there is
- * nothing of ours to revert. Only a REJECTED revert (transient DB blip) is
- * retried, up to REVERT_MAX_ATTEMPTS with a brief linear backoff. On exhaustion
- * we emit ONE structured console.error (invoice id + the original render/upload
- * error + the final revert error) so an operator can reconcile the stuck
- * ISSUED/s3Path-null row by hand — there is deliberately no alerting or
+ * attempt is CAS'd to status:"ISSUED" AND `issuedAt` — the exact timestamp THIS
+ * request wrote when it won the DRAFT->ISSUED CAS — so the revert can only ever
+ * undo OUR OWN issuance. Two things this scoping protects against:
+ *  1. a concurrent void()/mark-paid() that legitimately advanced the row is
+ *     never resurrected into an editable DRAFT (status no longer "ISSUED"); and
+ *  2. if a revert attempt COMMITS on the DB but the client observes an ambiguous
+ *     connection failure and retries, a concurrent request that re-issues the
+ *     now-DRAFT row during the backoff writes a DIFFERENT issuedAt — our retry's
+ *     `{ status:"ISSUED", issuedAt }` predicate no longer matches it, so we never
+ *     clobber someone else's fresh issuance.
+ * A resolved updateMany (even count 0 — a concurrent void/mark-paid, a foreign
+ * re-issuance, or our own already-committed revert) is terminal success: there
+ * is nothing of ours left to revert. Only a REJECTED revert (transient DB blip)
+ * is retried, up to REVERT_MAX_ATTEMPTS with a brief linear backoff. On
+ * exhaustion we emit ONE structured console.error (invoice id + the original
+ * render/upload error + the final revert error) so an operator can reconcile the
+ * stuck ISSUED/s3Path-null row by hand — there is deliberately no alerting or
  * reconciliation infra here. This helper NEVER throws: the caller always
  * rethrows the ORIGINAL render/upload error.
  */
-async function revertIssuedToDraft(id: string, originalError: unknown): Promise<void> {
+async function revertIssuedToDraft(id: string, issuedAt: Date, originalError: unknown): Promise<void> {
   let lastRevertError: unknown;
   for (let attempt = 1; attempt <= REVERT_MAX_ATTEMPTS; attempt++) {
     try {
       await prisma.invoice.updateMany({
-        where: { id, status: "ISSUED" },
+        where: { id, status: "ISSUED", issuedAt },
         data: { status: "DRAFT", issuedAt: null },
       });
       return;
@@ -144,12 +156,22 @@ export async function POST(_req: NextRequest, { params }: Params) {
       }
       return { kind: "won" as const, invoice: reread };
     })
-    .catch(() => ({ kind: "reread-failed" as const }));
+    .catch((error: unknown) => {
+      // ANY database cause landed here — a failed CAS, a rejected in-tx re-read,
+      // a failed commit, or the deliberate throw on an empty re-read. In every
+      // case the tx rolled back: the row is still DRAFT and no render/upload ran.
+      // Log the REAL cause exactly once (the previous code swallowed every cause
+      // behind a misleading "Invoice not found after issue" message with NO
+      // server log, leaving operators blind) and fall through to a generic 500.
+      console.error("[invoices/issue] issue transaction failed", { invoiceId: id, error });
+      return { kind: "failed" as const };
+    });
 
-  if (outcome.kind === "reread-failed") {
-    // The re-read was missing or the DB rejected INSIDE the tx: the CAS rolled
-    // back, the row is still DRAFT, and no render/upload has run. Surface 500.
-    return NextResponse.json({ error: "Invoice not found after issue" }, { status: 500 });
+  if (outcome.kind === "failed") {
+    // The CAS / in-tx re-read / commit rejected (cause already logged above). The
+    // CAS rolled back with the tx, so the row is still DRAFT and no render/upload
+    // has run. Surface a generic 500 — distinct from the lost-CAS 409 below.
+    return NextResponse.json({ error: "Failed to issue invoice" }, { status: 500 });
   }
   if (outcome.kind === "lost") {
     // Lost the DRAFT->ISSUED race — another request already flipped this row
@@ -164,12 +186,13 @@ export async function POST(_req: NextRequest, { params }: Params) {
     await uploadBuffer(s3Path, pdfBytes, "application/pdf");
   } catch (err) {
     // Compensating revert ISSUED->DRAFT, scoped (per attempt) to status:"ISSUED"
-    // and retried on a transient DB blip. If a concurrent void()/mark-paid()
-    // transitioned the row during render/upload, the CAS matches 0 rows and we
-    // must NOT resurrect it into an editable DRAFT — that transition legitimately
-    // won. The revert helper never throws; we ALWAYS rethrow the ORIGINAL
-    // render/upload error so the caller sees the root cause regardless.
-    await revertIssuedToDraft(id, err);
+    // AND this request's issuedAt, retried on a transient DB blip. If a concurrent
+    // void()/mark-paid() transitioned the row during render/upload — or a foreign
+    // request re-issued it with a different issuedAt after an ambiguous revert
+    // commit — the CAS matches 0 rows and we must NOT resurrect/clobber it: only
+    // our own issuance is reverted. The revert helper never throws; we ALWAYS
+    // rethrow the ORIGINAL render/upload error so the caller sees the root cause.
+    await revertIssuedToDraft(id, issuedAt, err);
     throw err;
   }
 
