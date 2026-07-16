@@ -14,10 +14,29 @@
  *   method === "WISE" AND a non-empty wiseEmail, AND not detached, AND not a
  *   self-payment (creatorId === brandId).
  */
+import { createHash } from "node:crypto";
 import { prisma } from "@/lib/prisma";
 import type { Prisma } from "@prisma/client";
 import { decrypt } from "@/lib/encrypt";
 import { toNum } from "@/lib/money";
+
+/**
+ * K-3 (codex finding 1, F-I2): a canonical, order-independent digest of the Wise-eligible
+ * SET — sorted `creatorId:amountCents` pairs, hashed. Binds BOTH set membership AND each
+ * creator's exact cents, so an equal-total creator SWAP and a per-creator amount change both
+ * change the digest. The close echoes the preview's digest and requires EXACT equality (no
+ * tolerance on the Wise rail — the amount is known exactly), so neither a swap nor a +1¢
+ * inflation between preview and close can pass.
+ */
+export function wiseEligibleSetDigest(
+  pairs: ReadonlyArray<{ creatorId: string; amountCents: number }>,
+): string {
+  const canonical = pairs
+    .map((p) => `${p.creatorId}:${p.amountCents}`)
+    .sort()
+    .join("|");
+  return createHash("sha256").update(canonical).digest("hex");
+}
 
 /**
  * Extract a trimmed `wiseEmail` from an encrypted `CreatorPayoutInfo.details`
@@ -56,6 +75,12 @@ export interface WiseEligibilitySplit {
    * the batch may pay, so a creator switching to Wise after close can never be pulled in.
    */
   eligibleCreatorIds: string[];
+  /**
+   * K-3 (F-I2): canonical digest of the eligible SET — sorted `creatorId:amountCents`
+   * pairs (see {@link wiseEligibleSetDigest}). The preview echoes it to the close-confirm
+   * modal; the close recomputes it under the boundary lock and requires EXACT equality.
+   */
+  digest: string;
 }
 
 /**
@@ -126,6 +151,7 @@ export async function previewWiseEligibilitySplit(
       eligibleCount: 0,
       ineligibleCount: 0,
       eligibleCreatorIds: [],
+      digest: wiseEligibleSetDigest([]),
     };
   }
 
@@ -142,6 +168,7 @@ export async function previewWiseEligibilitySplit(
   let eligibleCount = 0;
   let ineligibleCount = 0;
   const eligibleCreatorIds: string[] = [];
+  const eligiblePairs: Array<{ creatorId: string; amountCents: number }> = [];
 
   for (const entry of payable) {
     const info = infoByCreator.get(entry.creatorId);
@@ -151,6 +178,7 @@ export async function previewWiseEligibilitySplit(
       wiseEligibleTotalCents += entry.cents;
       eligibleCount += 1;
       eligibleCreatorIds.push(entry.creatorId);
+      eligiblePairs.push({ creatorId: entry.creatorId, amountCents: entry.cents });
     } else {
       ineligibleCount += 1;
     }
@@ -161,5 +189,7 @@ export async function previewWiseEligibilitySplit(
     eligibleCount,
     ineligibleCount,
     eligibleCreatorIds,
+    // K-3: bind the exact set + per-creator cents (order-independent).
+    digest: wiseEligibleSetDigest(eligiblePairs),
   };
 }

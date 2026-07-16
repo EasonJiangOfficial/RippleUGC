@@ -755,6 +755,13 @@ export class PayCycleCloseError extends Error {
 export interface CloseExpectation {
   expectedRoute?: PayoutRoute;
   expectedTotalDebitCents?: number;
+  /**
+   * K-3 (F-I2): the canonical digest of the WISE-eligible SET the preview showed
+   * (see {@link wiseEligibleSetDigest}). Bound EXACTLY (no tolerance) on the Wise rail so
+   * an equal-total creator SWAP or a per-creator amount change between preview and close is
+   * refused. Only meaningful for a WISE_BATCH close where money moves.
+   */
+  expectedWiseSetDigest?: string;
 }
 
 /**
@@ -792,6 +799,9 @@ export function assertCloseMatchesPreview(
   route: PayoutRoute,
   expectation: CloseExpectation | undefined,
   currentAutoDebitCents: number | null,
+  // K-3 (F-I2): the WISE-eligible SET digest recomputed under the boundary lock at close.
+  // Only consulted on the WISE_BATCH money-moving path; ignored for CONNECT/LEGACY_MANUAL.
+  currentWiseSetDigest?: string | null,
 ): void {
   const expectedRoute = expectation?.expectedRoute;
   const expectedDebit = expectation?.expectedTotalDebitCents;
@@ -808,15 +818,14 @@ export function assertCloseMatchesPreview(
   }
 
   if (route === "WISE_BATCH") {
-    // Paid from the brand's own Wise balance. Fix-round I (I-2): bind BOTH the route AND
-    // the Wise-eligible total the confirm modal echoed. Before, only the route was bound —
-    // so a creator switching to Wise between preview and close could inflate the batch
-    // beyond the confirmed amount with NO drift check. `currentAutoDebitCents` is the
-    // close-time Wise-eligible total (computed from entries recomputed under the boundary
-    // lock). When money WILL move (≥1 Wise-eligible creator) require the echo (route +
-    // amount) and refuse a material drift — SAME taxonomy + tolerance as the CONNECT debit
-    // (DEBIT_DRIFT, the owner's 1% band). A route mismatch is always refused; the
-    // no-money (0) case still closes without an echo.
+    // Paid from the brand's own Wise balance. K-3 (F-I2): bind the route, the EXACT Wise
+    // cents, AND the eligible-SET digest — with NO tolerance on the Wise rail. The Wise
+    // amount is known exactly (no ACH fee/FX variance), so the CONNECT 1% DEBIT_DRIFT band
+    // MUST NOT apply here: it let an equal-total creator SWAP AND a +1% inflation pass. The
+    // digest (sorted creatorId:amountCents) binds set membership AND per-creator cents, so a
+    // swap changes it even at an equal total. `currentAutoDebitCents` is the close-time
+    // Wise-eligible total (from entries recomputed under the boundary lock). A route mismatch
+    // is always ROUTE_DRIFT; the no-money (0) case still closes without an echo.
     if (moneyMoves && !expectedRoute) {
       throw new PayCycleCloseError(
         "PREVIEW_REQUIRED",
@@ -829,13 +838,16 @@ export function assertCloseMatchesPreview(
     }
     if (moneyMoves) {
       const currentDebit = currentAutoDebitCents as number;
-      if (expectedDebit == null) {
+      // A null/absent echo — amount OR set digest — on a money-moving Wise close never passes.
+      if (expectedDebit == null || expectation?.expectedWiseSetDigest == null) {
         throw new PayCycleCloseError("PREVIEW_REQUIRED", route, currentDebit);
       }
-      if (
-        Math.abs(currentDebit - expectedDebit) >
-        connectDebitDriftToleranceCents(currentDebit)
-      ) {
+      // EXACT cents — no tolerance (a +1¢ Wise inflation is a mismatch, not "within band").
+      if (currentDebit !== expectedDebit) {
+        throw new PayCycleCloseError("DEBIT_DRIFT", route, currentDebit);
+      }
+      // EXACT set — an equal-total creator SWAP changes the digest even though cents match.
+      if (currentWiseSetDigest !== expectation.expectedWiseSetDigest) {
         throw new PayCycleCloseError("DEBIT_DRIFT", route, currentDebit);
       }
     }
@@ -1003,7 +1015,14 @@ export async function closePayCycle(
           currentAutoDebitCents = wiseSplit!.wiseEligibleTotalCents;
         }
         // Throws PayCycleCloseError on drift → rolls back this tx (zero side effects).
-        assertCloseMatchesPreview(route, opts?.expectation, currentAutoDebitCents);
+        // K-3: pass the close-time Wise SET digest (recomputed under the boundary lock from
+        // the entries just recomputed) so the assert can require EXACT set equality.
+        assertCloseMatchesPreview(
+          route,
+          opts?.expectation,
+          currentAutoDebitCents,
+          route === "WISE_BATCH" ? (wiseSplit?.digest ?? null) : null,
+        );
       }
 
       const entries = await tx.payCycleEntry.findMany({

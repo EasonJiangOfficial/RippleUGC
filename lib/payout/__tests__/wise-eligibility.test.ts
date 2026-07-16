@@ -16,7 +16,11 @@ vi.mock("@/lib/prisma", () => ({ prisma: mockPrisma }));
 // decrypt is identity so `details` can be plain JSON in the fixtures.
 vi.mock("@/lib/encrypt", () => ({ decrypt: (s: string) => s }));
 
-import { previewWiseEligibilitySplit, parseWiseEmail } from "@/lib/payout/wise-eligibility";
+import {
+  previewWiseEligibilitySplit,
+  parseWiseEmail,
+  wiseEligibleSetDigest,
+} from "@/lib/payout/wise-eligibility";
 
 interface EntrySpec {
   creatorId: string | null;
@@ -94,6 +98,11 @@ describe("previewWiseEligibilitySplit", () => {
       eligibleCount: 2,
       ineligibleCount: 3,
       eligibleCreatorIds: ["c1", "c2"],
+      // K-3: the SET digest binds {c1:4000, c2:2000} exactly.
+      digest: wiseEligibleSetDigest([
+        { creatorId: "c1", amountCents: 4_000 },
+        { creatorId: "c2", amountCents: 2_000 },
+      ]),
     });
   });
 
@@ -118,6 +127,7 @@ describe("previewWiseEligibilitySplit", () => {
       eligibleCount: 1,
       ineligibleCount: 0,
       eligibleCreatorIds: ["c2"],
+      digest: wiseEligibleSetDigest([{ creatorId: "c2", amountCents: 2_500 }]),
     });
   });
 
@@ -140,6 +150,7 @@ describe("previewWiseEligibilitySplit", () => {
       eligibleCount: 0,
       ineligibleCount: 2,
       eligibleCreatorIds: [],
+      digest: wiseEligibleSetDigest([]),
     });
   });
 
@@ -153,7 +164,54 @@ describe("previewWiseEligibilitySplit", () => {
       eligibleCount: 0,
       ineligibleCount: 0,
       eligibleCreatorIds: [],
+      digest: wiseEligibleSetDigest([]),
     });
     expect(mockPrisma.creatorPayoutInfo.findMany).not.toHaveBeenCalled();
+  });
+});
+
+describe("wiseEligibleSetDigest — K-3 set + cents binding", () => {
+  it("is ORDER-INDEPENDENT (same set, different input order → same digest)", () => {
+    const a = wiseEligibleSetDigest([
+      { creatorId: "c1", amountCents: 4_000 },
+      { creatorId: "c2", amountCents: 2_000 },
+    ]);
+    const b = wiseEligibleSetDigest([
+      { creatorId: "c2", amountCents: 2_000 },
+      { creatorId: "c1", amountCents: 4_000 },
+    ]);
+    expect(a).toBe(b);
+  });
+
+  it("an equal-total creator SWAP changes the digest (binds the SET, not just the total)", () => {
+    // {c1:4000,c2:2000} vs {c1:5000,c2:1000} — SAME total (6000), DIFFERENT set.
+    const original = wiseEligibleSetDigest([
+      { creatorId: "c1", amountCents: 4_000 },
+      { creatorId: "c2", amountCents: 2_000 },
+    ]);
+    const swapped = wiseEligibleSetDigest([
+      { creatorId: "c1", amountCents: 5_000 },
+      { creatorId: "c2", amountCents: 1_000 },
+    ]);
+    expect(original).not.toBe(swapped);
+  });
+
+  it("a +1¢ per-creator change changes the digest", () => {
+    const base = wiseEligibleSetDigest([{ creatorId: "c1", amountCents: 4_000 }]);
+    const inflated = wiseEligibleSetDigest([{ creatorId: "c1", amountCents: 4_001 }]);
+    expect(base).not.toBe(inflated);
+  });
+
+  it("a DIFFERENT creator membership (add/remove) changes the digest", () => {
+    const two = wiseEligibleSetDigest([
+      { creatorId: "c1", amountCents: 4_000 },
+      { creatorId: "c2", amountCents: 2_000 },
+    ]);
+    const three = wiseEligibleSetDigest([
+      { creatorId: "c1", amountCents: 4_000 },
+      { creatorId: "c2", amountCents: 2_000 },
+      { creatorId: "c3", amountCents: 0 },
+    ]);
+    expect(two).not.toBe(three);
   });
 });

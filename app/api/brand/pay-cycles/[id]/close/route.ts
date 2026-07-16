@@ -35,7 +35,13 @@ function parseExpectation(body: unknown): CloseExpectation {
     Number.isFinite(b.expectedTotalDebitCents)
       ? b.expectedTotalDebitCents
       : undefined;
-  return { expectedRoute, expectedTotalDebitCents };
+  // K-3 (F-I2): the WISE-eligible SET digest the modal previewed. A non-string/missing value
+  // resolves to undefined → the service enforces PREVIEW_REQUIRED on a money-moving Wise close.
+  const expectedWiseSetDigest =
+    typeof b.expectedWiseSetDigest === "string" && b.expectedWiseSetDigest.length > 0
+      ? b.expectedWiseSetDigest
+      : undefined;
+  return { expectedRoute, expectedTotalDebitCents, expectedWiseSetDigest };
 }
 
 export async function POST(

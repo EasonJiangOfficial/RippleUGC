@@ -257,6 +257,8 @@ interface WiseSplit {
   wiseEligibleTotalCents: number;
   eligibleCount: number;
   ineligibleCount: number;
+  // K-3 (F-I2): the eligible-SET digest to echo back at close (exact set + cents bind).
+  digest?: string;
 }
 
 /**
@@ -609,6 +611,8 @@ export default function BrandCreatorPaymentsPage() {
             wiseEligibleTotalCents: body.wiseEligibleTotalCents,
             eligibleCount: body.eligibleCount ?? 0,
             ineligibleCount: body.ineligibleCount ?? 0,
+            // K-3: carry the SET digest so the close echoes it back for the exact bind.
+            digest: body.digest,
           });
         }
       } catch {
@@ -1071,6 +1075,7 @@ export default function BrandCreatorPaymentsPage() {
     expected: {
       expectedRoute: ResolvedPayoutRoute | null;
       expectedTotalDebitCents: number | undefined;
+      expectedWiseSetDigest?: string;
     },
   ): Promise<boolean> => {
     setClosingId(id);
@@ -1081,6 +1086,8 @@ export default function BrandCreatorPaymentsPage() {
         body: JSON.stringify({
           expectedRoute: expected.expectedRoute ?? undefined,
           expectedTotalDebitCents: expected.expectedTotalDebitCents,
+          // K-3 (F-I2): echo the WISE-eligible SET digest so the close binds the exact set.
+          expectedWiseSetDigest: expected.expectedWiseSetDigest,
         }),
       });
       if (res.status === 409) {
@@ -1131,6 +1138,9 @@ export default function BrandCreatorPaymentsPage() {
         resolvedRoute === "WISE_BATCH"
           ? wiseSplit?.wiseEligibleTotalCents
           : fundingPreview?.totalDebitCents,
+      // K-3 (F-I2): only the Wise rail binds the SET digest; CONNECT/LEGACY_MANUAL omit it.
+      expectedWiseSetDigest:
+        resolvedRoute === "WISE_BATCH" ? wiseSplit?.digest : undefined,
     });
     if (ok) setConfirmCloseCycle(null);
   };
