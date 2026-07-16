@@ -86,6 +86,15 @@ const h = vi.hoisted(() => {
         state.lockLog.push({ table: "BrandMembership", mode, creatorId: values[1] });
         return state.applicantIsMember && values[1] ? [{ creatorId: values[1] }] : [];
       }
+      if (
+        sql.includes('FROM "CommunityOpportunityApplication"') &&
+        sql.includes("COUNT(")
+      ) {
+        // Slot-truth count (J2-2): ACCEPTED apps INNER-JOINed to a live
+        // BrandMembership. Model the seeded slot-consuming count as a bigint,
+        // exactly as Postgres returns COUNT(*) via $queryRaw.
+        return [{ count: BigInt(state.acceptedCount) }];
+      }
       if (sql.includes('FROM "CommunityOpportunity"')) {
         state.lockLog.push({ table: "CommunityOpportunity", mode });
         // values[0] = opportunityId, values[1] = communityId
@@ -183,15 +192,20 @@ describe("PATCH decision route", () => {
     h.createInAppNotification.mockResolvedValue({ ok: true });
   });
 
-  it("accepts a PENDING app: counts on the TX client, bumps decisionVersion, notifies", async () => {
+  it("accepts a PENDING app: counts slot-truth on the TX client, bumps decisionVersion, notifies", async () => {
     h.state.acceptedCount = 1; // room (slots 3)
     const res = await PATCH(req({ status: "ACCEPTED" }), ctx);
     expect(res.status).toBe(200);
 
-    const countMock = (h.prisma.communityOpportunityApplication as { count: ReturnType<typeof vi.fn> }).count;
-    expect(countMock).toHaveBeenCalledWith({
-      where: { opportunityId: "opp-1", status: "ACCEPTED" },
-    });
+    // Slot truth is a membership-JOINed COUNT run on the tx client (J2-2), NOT a
+    // bare application count — a tombstone / removed member never pins a slot.
+    const qr = (h.prisma.$queryRaw as ReturnType<typeof vi.fn>).mock.calls;
+    const countCall = qr.find(
+      (c) =>
+        (c[0] as TemplateStringsArray).join("?").includes("COUNT(") &&
+        (c[0] as TemplateStringsArray).join("?").includes('JOIN "BrandMembership"'),
+    );
+    expect(countCall).toBeDefined();
     const updMock = (h.prisma.communityOpportunityApplication as { update: ReturnType<typeof vi.fn> }).update;
     expect(updMock).toHaveBeenCalledWith(
       expect.objectContaining({

@@ -18,13 +18,18 @@ const h = vi.hoisted(() => {
   const prisma: Record<string, unknown> = {
     $queryRaw: vi.fn(async (strings: TemplateStringsArray) => {
       const sql = strings.join("?");
+      // Slot-truth count (J2-2): membership-JOINed COUNT over ACCEPTED apps. Check
+      // this BEFORE the plain-table branches so its FROM
+      // "CommunityOpportunityApplication" is not misread as an opportunity lock.
+      if (sql.includes("COUNT(") && sql.includes('JOIN "BrandMembership"')) {
+        return [{ count: BigInt(state.acceptedCount) }];
+      }
       if (sql.includes('FROM "User"')) return state.community ? [state.community] : [];
       if (sql.includes('FROM "BrandMembership"')) return state.membership ? [state.membership] : [];
       if (sql.includes('FROM "CommunityOpportunity"')) return state.opportunity ? [state.opportunity] : [];
       return [];
     }),
     communityOpportunityApplication: {
-      count: vi.fn(async () => state.acceptedCount),
       create: vi.fn(async () => {
         if (state.createThrows) throw state.createThrows;
         return state.createResult;

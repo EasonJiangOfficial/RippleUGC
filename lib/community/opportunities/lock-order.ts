@@ -119,14 +119,30 @@ export async function lockOpportunityRow(
  * The accepted-application count derived UNDER the opportunity row lock (step 3),
  * used to evaluate slots/auto-close. `slots` is a target, never a decrement
  * counter — the truth is always this count (plan §8).
+ *
+ * SLOT TRUTH (codex #2 / J2-2): a slot is consumed ONLY by an ACCEPTED
+ * application whose applicant is STILL a live member of this community. An
+ * ACCEPTED row can outlive its member two ways — account deletion SET-NULLs
+ * `applicantId` (a "tombstone"), and roster removal deletes the BrandMembership
+ * while (pre-J2-1) the ACCEPTED row lingered — and either would otherwise pin a
+ * slot forever. So we INNER JOIN `BrandMembership(brandId = application
+ * communityId, creatorId = applicantId)`: a null applicantId can never match, and
+ * a removed member has no row, so both are excluded and the slot is freed for a
+ * real member. Runs under the opportunity FOR UPDATE lock like the old count.
+ * The literal 'ACCEPTED' is a constant; `opportunityId` is parameterized.
  */
 export async function countAcceptedApplications(
   tx: OpportunityTx,
   opportunityId: string,
 ): Promise<number> {
-  return tx.communityOpportunityApplication.count({
-    where: { opportunityId, status: "ACCEPTED" },
-  });
+  const rows = await tx.$queryRaw<Array<{ count: bigint }>>`
+    SELECT COUNT(*) AS count
+    FROM "CommunityOpportunityApplication" AS a
+    JOIN "BrandMembership" AS m
+      ON m."brandId" = a."communityId" AND m."creatorId" = a."applicantId"
+    WHERE a."opportunityId" = ${opportunityId}
+      AND a."status" = 'ACCEPTED'`;
+  return Number(rows[0]?.count ?? 0);
 }
 
 /** The locked snapshots returned by {@link acquireOpportunityWriteLocks}. */

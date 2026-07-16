@@ -141,15 +141,37 @@ describe("acquireOpportunityWriteLocks — lock ORDER + mode", () => {
   });
 });
 
-describe("countAcceptedApplications — derived under the lock", () => {
-  it("counts only ACCEPTED applications for the opportunity", async () => {
-    const count = vi.fn().mockResolvedValue(2);
-    const tx = { communityOpportunityApplication: { count } } as never;
+describe("countAcceptedApplications — slot truth (membership-JOINed), under the lock", () => {
+  it("counts ACCEPTED apps INNER-JOINed to a live BrandMembership (excludes tombstones / removed members)", async () => {
+    // COUNT(*) comes back as a bigint from Postgres via $queryRaw; the helper
+    // coerces to a Number.
+    const $queryRaw = vi.fn().mockResolvedValue([{ count: 2n }]);
+    const tx = { $queryRaw } as never;
 
     const n = await countAcceptedApplications(tx, OPP);
 
     expect(n).toBe(2);
-    expect(count).toHaveBeenCalledWith({ where: { opportunityId: OPP, status: "ACCEPTED" } });
+    // The query JOINs BrandMembership on (communityId, applicantId) and filters
+    // status ACCEPTED — a null applicantId (tombstone) or a removed member has no
+    // membership row and is excluded. The opportunityId is the bound param.
+    const [strings, ...vals] = $queryRaw.mock.calls[0] as [TemplateStringsArray, ...unknown[]];
+    const sql = strings.join("?");
+    expect(sql).toContain('FROM "CommunityOpportunityApplication"');
+    expect(sql).toContain('JOIN "BrandMembership"');
+    expect(sql).toContain("COUNT(");
+    expect(sql).toContain(`a."status" = 'ACCEPTED'`);
+    // The JOIN correlates BOTH tenant (communityId=brandId) AND applicant
+    // (applicantId=creatorId) — dropping either lets a tombstone / cross-tenant /
+    // removed-member row be counted. Assert the exact ON predicate.
+    expect(sql).toContain(`m."brandId" = a."communityId"`);
+    expect(sql).toContain(`m."creatorId" = a."applicantId"`);
+    expect(vals).toEqual([OPP]);
+  });
+
+  it("returns 0 when no ACCEPTED app has a live member (all tombstones / removed)", async () => {
+    const $queryRaw = vi.fn().mockResolvedValue([{ count: 0n }]);
+    const tx = { $queryRaw } as never;
+    expect(await countAcceptedApplications(tx, OPP)).toBe(0);
   });
 });
 
