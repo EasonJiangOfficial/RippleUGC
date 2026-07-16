@@ -212,6 +212,19 @@ export const ALERT_CODES = {
   // the Wise client can't cleanly look a transfer up by customerTransactionId to
   // re-drive) so an operator reconciles by hand. Entity-scoped per payment.
   WISE_BATCH_SENT_NO_TRANSFER_ID: "WISE_BATCH_SENT_NO_TRANSFER_ID",
+  // The STUCK non-terminal strand: a Payment SENT + provider=WISE with its
+  // providerPayoutId SET (transfer created) but whose Wise transfer is STILL in a
+  // non-terminal state (incoming_payment_waiting / processing / funds_converted, or
+  // any state that maps to neither CONFIRMED nor FAILED) more than 6h after send.
+  // The Codex F3(a) pre-fund id persist means a worker kill BETWEEN the transferId
+  // persist and fundTransfer leaves the transfer created-but-UNFUNDED — Wise reports
+  // it incoming_payment_waiting, which maps back to SENT, so the track backstop
+  // no-ops on it forever and the null-id sweep skips it (its id IS set). The creator
+  // sits unpaid with NO operator signal until Wise itself expires/cancels the
+  // transfer days later. The track backstop alerts (alert-only: money state must not
+  // be guessed — no auto-fund/auto-cancel) so an operator funds/re-drives or cancels
+  // it in Wise by hand. Entity-scoped per payment (dedupes across hourly ticks).
+  WISE_BATCH_SENT_STUCK_NONTERMINAL: "WISE_BATCH_SENT_STUCK_NONTERMINAL",
   // Codex F5(a) — a Connect cycle's funding failed PRE-DEBIT (no ACH debit ever
   // succeeded: no usable brand funding source, or the PaymentIntent came back
   // requires_payment_method/canceled). Its PENDING transfers were cancelled and

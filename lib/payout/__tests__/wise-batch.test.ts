@@ -430,6 +430,107 @@ describe("runWiseBatchTracking — stale SENT reconcile backstop", () => {
   });
 });
 
+describe("runWiseBatchTracking — stuck non-terminal (SENT + id-set, unfunded/wedged)", () => {
+  const stuckRow = (over: Partial<Record<string, unknown>> = {}) => ({
+    id: "pStuck",
+    brandId: "brand-1",
+    creatorId: "cB",
+    providerPayoutId: "5001",
+    amount: dec("60.00"),
+    currency: "USD",
+    payCycleId: "cycle-1",
+    sentAt: new Date(Date.now() - 7 * 60 * 60 * 1000), // 7h ago (> 6h threshold)
+    ...over,
+  });
+
+  it("(a) non-terminal + sentAt older than 6h → exactly ONE stuck alert, row status UNCHANGED", async () => {
+    mockPrisma.payment.findMany.mockResolvedValue([stuckRow()]);
+    // incoming_payment_waiting maps to SENT (non-terminal) — the exact unfunded shape.
+    mockGetTransferStatus.mockResolvedValue({ status: "incoming_payment_waiting" });
+
+    await runWiseBatchTracking();
+
+    const stuck = mockRecordAlert.mock.calls.filter(
+      (c) => (c[0] as { code: string }).code === "WISE_BATCH_SENT_STUCK_NONTERMINAL",
+    );
+    expect(stuck).toHaveLength(1);
+    expect(stuck[0][0]).toMatchObject({
+      code: "WISE_BATCH_SENT_STUCK_NONTERMINAL",
+      severity: "ERROR",
+      entityType: "payment",
+      entityId: "pStuck",
+    });
+    // Alert-only: the money row is NEVER mutated on a guessed/non-terminal state.
+    expect(mockPrisma.payment.updateMany).not.toHaveBeenCalled();
+    // Message names paymentId, transferId, and the observed Wise status.
+    const msg = (stuck[0][0] as { message: string }).message;
+    expect(msg).toContain("pStuck");
+    expect(msg).toContain("5001");
+    expect(msg).toContain("incoming_payment_waiting");
+    // Context carries the machine-readable fields for the operator.
+    expect((stuck[0][0] as { context: Record<string, unknown> }).context).toMatchObject({
+      paymentId: "pStuck",
+      transferId: 5001,
+      wiseStatus: "incoming_payment_waiting",
+    });
+  });
+
+  it("(b) non-terminal but sentAt younger than 6h → NO stuck alert, row untouched", async () => {
+    mockPrisma.payment.findMany.mockResolvedValue([
+      stuckRow({ id: "pYoung", sentAt: new Date(Date.now() - 2 * 60 * 60 * 1000) }), // 2h
+    ]);
+    mockGetTransferStatus.mockResolvedValue({ status: "processing" }); // non-terminal
+
+    await runWiseBatchTracking();
+
+    expect(mockRecordAlert).not.toHaveBeenCalled();
+    expect(mockPrisma.payment.updateMany).not.toHaveBeenCalled();
+  });
+
+  it("(c) terminal CONFIRMED past 6h still advances + notifies, fires NO stuck alert", async () => {
+    mockPrisma.payment.findMany.mockResolvedValue([stuckRow({ id: "pDone" })]);
+    mockGetTransferStatus.mockResolvedValue({ status: "outgoing_payment_sent" }); // CONFIRMED
+    mockPrisma.payment.updateMany.mockResolvedValue({ count: 1 });
+
+    await runWiseBatchTracking();
+
+    expect(mockPrisma.payment.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { id: "pDone", status: "SENT" },
+        data: expect.objectContaining({ status: "CONFIRMED" }),
+      }),
+    );
+    expect(mockCreateNotification).toHaveBeenCalledWith(
+      expect.objectContaining({ userId: "cB", type: "PAYMENT_CONFIRMED" }),
+    );
+    // A terminal state must never trip the stuck-non-terminal alert, even past 6h.
+    expect(mockRecordAlert).not.toHaveBeenCalled();
+  });
+
+  it("(c') terminal FAILED past 6h still fails the row, fires NO stuck alert", async () => {
+    mockPrisma.payment.findMany.mockResolvedValue([stuckRow({ id: "pFail" })]);
+    mockGetTransferStatus.mockResolvedValue({ status: "cancelled" }); // FAILED
+    mockPrisma.payment.updateMany.mockResolvedValue({ count: 1 });
+
+    await runWiseBatchTracking();
+
+    expect(mockPrisma.payment.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({ data: expect.objectContaining({ status: "FAILED" }) }),
+    );
+    expect(mockRecordAlert).not.toHaveBeenCalled();
+  });
+
+  it("does not alert when Wise status is unreadable (getTransferStatus null) — can't judge", async () => {
+    mockPrisma.payment.findMany.mockResolvedValue([stuckRow()]);
+    mockGetTransferStatus.mockResolvedValue(null); // Wise unreachable / transfer not found
+
+    await runWiseBatchTracking();
+
+    expect(mockRecordAlert).not.toHaveBeenCalled();
+    expect(mockPrisma.payment.updateMany).not.toHaveBeenCalled();
+  });
+});
+
 describe("runWiseBatchSentNoIdSweep — invisible SENT/null-id strand (Codex F3(b))", () => {
   it("alerts (WISE_BATCH_SENT_NO_TRANSFER_ID) per stale SENT row with no transferId", async () => {
     mockPrisma.payment.findMany.mockResolvedValue([
@@ -458,6 +559,25 @@ describe("runWiseBatchSentNoIdSweep — invisible SENT/null-id strand (Codex F3(
         entityId: "pStuck",
       }),
     );
+  });
+
+  it("(d) null-id rows fire ONLY the null-id code, never WISE_BATCH_SENT_STUCK_NONTERMINAL, and never poll Wise", async () => {
+    mockPrisma.payment.findMany.mockResolvedValue([
+      {
+        id: "pNull",
+        brandId: "brand-1",
+        payCycleId: "cycle-1",
+        sentAt: new Date("2026-07-14T00:00:00Z"),
+      },
+    ]);
+
+    await runWiseBatchSentNoIdSweep();
+
+    const codes = mockRecordAlert.mock.calls.map((c) => (c[0] as { code: string }).code);
+    expect(codes).toContain("WISE_BATCH_SENT_NO_TRANSFER_ID");
+    expect(codes).not.toContain("WISE_BATCH_SENT_STUCK_NONTERMINAL");
+    // The null-id sweep has no transferId to look up — it never calls the Wise API.
+    expect(mockGetTransferStatus).not.toHaveBeenCalled();
   });
 
   it("does not alert when there are no stuck rows (fresher rows are excluded by the sentAt cutoff)", async () => {

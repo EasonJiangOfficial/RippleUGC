@@ -299,7 +299,17 @@ export async function runWiseBatchPayout(args: {
  */
 export async function runWiseBatchTracking(): Promise<void> {
   const STALE_MS = 60 * 60 * 1000; // poll rows sent > 1h ago
+  // A SENT + id-set row whose Wise transfer is STILL non-terminal this long after
+  // send is STUCK: the Codex F3(a) pre-fund id persist means a worker kill BETWEEN
+  // the transferId persist and fundTransfer leaves the transfer created-but-UNFUNDED
+  // (Wise reports it incoming_payment_waiting → maps back to SENT → the advance below
+  // no-ops on it forever), or it is otherwise wedged non-terminal until Wise
+  // expires/cancels it days later — the creator sits unpaid with no other signal. We
+  // alert ops once per row (entity-scoped dedup) so a human funds/re-drives/cancels it
+  // in Wise by hand; we NEVER auto-fund/auto-cancel (money state must not be guessed).
+  const STUCK_NONTERMINAL_MS = 6 * 60 * 60 * 1000; // 6h
   const cutoff = new Date(Date.now() - STALE_MS);
+  const stuckCutoff = new Date(Date.now() - STUCK_NONTERMINAL_MS);
   const rows = await prisma.payment.findMany({
     where: {
       provider: WISE_PAYMENT_PROVIDER,
@@ -309,6 +319,7 @@ export async function runWiseBatchTracking(): Promise<void> {
     },
     // creatorId/amount/currency are needed to fire the SAME PAYMENT_CONFIRMED
     // creator notification the webhook path sends when IT wins (Codex F6).
+    // payCycleId/sentAt feed the stuck-non-terminal ops alert below.
     select: {
       id: true,
       brandId: true,
@@ -316,6 +327,8 @@ export async function runWiseBatchTracking(): Promise<void> {
       providerPayoutId: true,
       amount: true,
       currency: true,
+      payCycleId: true,
+      sentAt: true,
     },
     take: 200,
   });
@@ -328,7 +341,35 @@ export async function runWiseBatchTracking(): Promise<void> {
     const status = await getWiseTransferStatus(row.brandId, transferId);
     if (!status) continue;
     const next = mapWiseStateToPaymentStatus(status.status);
-    if (next !== "CONFIRMED" && next !== "FAILED") continue;
+    if (next !== "CONFIRMED" && next !== "FAILED") {
+      // Non-terminal: the CONFIRMED/FAILED advance below cannot run. If the row has
+      // been stuck in this non-terminal state past STUCK_NONTERMINAL_MS, alert ops
+      // once (recordAlert dedupes on the source:code:payment fingerprint across the
+      // hourly ticks). Alert-only — never mutate the money row from a guessed state.
+      if (row.sentAt && row.sentAt < stuckCutoff) {
+        const ageHours = Math.floor(
+          (Date.now() - row.sentAt.getTime()) / (60 * 60 * 1000),
+        );
+        await recordAlert({
+          severity: "ERROR",
+          source: ALERT_SOURCES.WISE_BATCH_PAYOUTS,
+          code: ALERT_CODES.WISE_BATCH_SENT_STUCK_NONTERMINAL,
+          message: `Payment ${row.id} is SENT + provider=WISE with providerPayoutId ${row.providerPayoutId} (Wise transfer ${transferId}) but its Wise transfer is still in the NON-TERMINAL state "${status.status}" ~${ageHours}h after send. A worker kill between the transfer-id persist and funding can leave the transfer created-but-UNFUNDED (Wise reports incoming_payment_waiting), or it is otherwise wedged non-terminal and will silently expire days later — the creator sits unpaid with no other signal. Check transfer ${transferId} in Wise: if unfunded, fund/re-drive it; if it will not settle, cancel it and pay via the manual Wise lane. (Alert-only — no auto-fund/auto-cancel.)`,
+          entityType: "payment",
+          entityId: row.id,
+          context: {
+            paymentId: row.id,
+            brandId: row.brandId,
+            payCycleId: row.payCycleId,
+            transferId,
+            wiseStatus: status.status,
+            sentAt: row.sentAt,
+            ageHours,
+          },
+        });
+      }
+      continue;
+    }
 
     // Only advance a row still SENT — the webhook may have set a terminal state in
     // the meantime; never overwrite it (mirrors the webhook's terminal guard). The
