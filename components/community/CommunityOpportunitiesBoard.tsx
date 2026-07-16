@@ -1,0 +1,511 @@
+"use client";
+
+/**
+ * Community LEADER Opportunities board (/community/opportunities). Self-fetching,
+ * no props. Four status sub-tabs (Open / Pending referrals / Closed / Rejected),
+ * each backed by GET /api/community/opportunities?status=… — the response's
+ * `counts` drives the tab labels regardless of which tab is active. Leaders can
+ * create/edit posts, close/reopen/delete them, moderate member-submitted
+ * referrals (approve/reject/re-approve), and accept/decline applicants.
+ *
+ * A 404 from the list endpoint means the feature is turned off for this
+ * community → a friendly empty state (not an error).
+ */
+import { useCallback, useEffect, useState } from "react";
+import {
+  Handshake,
+  Plus,
+  Pencil,
+  Trash2,
+  EyeOff,
+  RotateCcw,
+  Check,
+  X,
+  ExternalLink,
+} from "lucide-react";
+import { GlassCard } from "@/components/ui/GlassCard";
+import { Button } from "@/components/ui/Button";
+import { Badge } from "@/components/ui/Badge";
+import { Modal } from "@/components/ui/Modal";
+import { Spinner } from "@/components/ui/Spinner";
+import { useToast } from "@/lib/toast-context";
+import { OpportunityFormModal } from "./OpportunityFormModal";
+import { OpportunityApplicationsPanel } from "./OpportunityApplicationsPanel";
+import {
+  buildOpportunityBody,
+  fmtDeadline,
+  isHttpUrl,
+  leaderSlotsLabel,
+  toDateInputValue,
+  type LeaderCounts,
+  type LeaderListResponse,
+  type LeaderOpp,
+  type OpportunityFormValues,
+  type OpportunityStatus,
+} from "./opportunities-shared";
+
+const TABS: { id: OpportunityStatus; label: string; countKey: keyof LeaderCounts }[] = [
+  { id: "OPEN", label: "Open", countKey: "open" },
+  { id: "PENDING", label: "Pending referrals", countKey: "pending" },
+  { id: "CLOSED", label: "Closed", countKey: "closed" },
+  { id: "REJECTED", label: "Rejected", countKey: "rejected" },
+];
+
+const EMPTY_COUNTS: LeaderCounts = { open: 0, pending: 0, closed: 0, rejected: 0 };
+
+function KindBadge({ kind }: { kind: LeaderOpp["kind"] }) {
+  return <Badge variant="glass">{kind === "REFERRAL" ? "Referral" : "Opportunity"}</Badge>;
+}
+
+function NicheChips({ niches }: { niches: string[] }) {
+  if (niches.length === 0) return null;
+  return (
+    <div className="mt-2 flex flex-wrap gap-1.5">
+      {niches.map((n) => (
+        <span
+          key={n}
+          className="rounded-full bg-themed-hover px-2 py-0.5 text-xs text-themed-muted"
+        >
+          {n}
+        </span>
+      ))}
+    </div>
+  );
+}
+
+function MetaLine({ opp }: { opp: LeaderOpp }) {
+  const bits: string[] = [];
+  if (opp.videoType) bits.push(opp.videoType);
+  if (opp.payRange) bits.push(opp.payRange);
+  const deadline = fmtDeadline(opp.deadline);
+  if (deadline) bits.push(`Due ${deadline}`);
+  const slots = leaderSlotsLabel(opp.slots, opp.applicationCount);
+  if (slots) bits.push(slots);
+  if (bits.length === 0) return null;
+  return <p className="mt-2 text-xs text-themed-dim">{bits.join(" · ")}</p>;
+}
+
+export function CommunityOpportunitiesBoard() {
+  const toast = useToast();
+  const [tab, setTab] = useState<OpportunityStatus>("OPEN");
+  const [opps, setOpps] = useState<LeaderOpp[]>([]);
+  const [counts, setCounts] = useState<LeaderCounts>(EMPTY_COUNTS);
+  const [nextCursor, setNextCursor] = useState<string | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [disabled, setDisabled] = useState(false);
+  const [error, setError] = useState(false);
+
+  const [formOpen, setFormOpen] = useState(false);
+  const [editing, setEditing] = useState<LeaderOpp | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [pendingDelete, setPendingDelete] = useState<LeaderOpp | null>(null);
+  const [deleting, setDeleting] = useState(false);
+  const [busyId, setBusyId] = useState<string | null>(null);
+
+  const load = useCallback(
+    async (status: OpportunityStatus, cursor?: string) => {
+      if (cursor) setLoadingMore(true);
+      else setLoading(true);
+      setError(false);
+      try {
+        const params = new URLSearchParams({ status, sort: "newest" });
+        if (cursor) params.set("cursor", cursor);
+        const res = await fetch(`/api/community/opportunities?${params.toString()}`);
+        if (res.status === 404) {
+          setDisabled(true);
+          setOpps([]);
+          return;
+        }
+        if (!res.ok) throw new Error(String(res.status));
+        const data = (await res.json()) as LeaderListResponse;
+        setDisabled(false);
+        setCounts(data.counts);
+        setNextCursor(data.nextCursor);
+        setOpps((prev) => (cursor ? [...prev, ...data.opportunities] : data.opportunities));
+      } catch {
+        setError(true);
+        if (!cursor) toast.error("Failed to load opportunities.");
+      } finally {
+        setLoading(false);
+        setLoadingMore(false);
+      }
+    },
+    [toast],
+  );
+
+  useEffect(() => {
+    void load(tab);
+  }, [tab, load]);
+
+  const reload = useCallback(() => void load(tab), [load, tab]);
+
+  async function patchBody(id: string, body: Record<string, unknown>): Promise<string | null> {
+    const res = await fetch(`/api/community/opportunities/${id}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    if (res.ok) return null;
+    const data = (await res.json().catch(() => ({}))) as { error?: string };
+    return data.error ?? "request_failed";
+  }
+
+  async function handleFormSubmit(values: OpportunityFormValues) {
+    setSaving(true);
+    try {
+      if (editing) {
+        const err = await patchBody(editing.id, buildOpportunityBody(values, { includeKind: false }));
+        if (err) {
+          toast.error(err === "invalid_body" ? "Please check the form and try again." : "Couldn't save changes.");
+          return;
+        }
+        toast.success("Post updated.");
+      } else {
+        const res = await fetch("/api/community/opportunities", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(buildOpportunityBody(values, { includeKind: true })),
+        });
+        if (res.status === 400) {
+          toast.error("Please check the form and try again.");
+          return;
+        }
+        if (res.status === 429) {
+          toast.error("You're posting too fast — try again in a moment.");
+          return;
+        }
+        if (!res.ok) throw new Error(String(res.status));
+        toast.success("Opportunity posted.");
+      }
+      setFormOpen(false);
+      setEditing(null);
+      reload();
+    } catch {
+      toast.error("Couldn't save the post.");
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function changeStatus(o: LeaderOpp, status: "OPEN" | "CLOSED" | "REJECTED", successMsg: string) {
+    setBusyId(o.id);
+    try {
+      const err = await patchBody(o.id, { status });
+      if (err === "slots_full") {
+        toast.warning("This opportunity is full — raise the slot count to reopen it.");
+        return;
+      }
+      if (err === "invalid_transition") {
+        toast.error("That status change isn't allowed.");
+        return;
+      }
+      if (err) {
+        toast.error("Couldn't update the post.");
+        return;
+      }
+      toast.success(successMsg);
+      reload();
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  async function confirmDelete() {
+    if (!pendingDelete) return;
+    setDeleting(true);
+    try {
+      const res = await fetch(`/api/community/opportunities/${pendingDelete.id}`, {
+        method: "DELETE",
+      });
+      if (res.status === 409) {
+        toast.error("This post has applications — close it instead.");
+        setPendingDelete(null);
+        return;
+      }
+      if (!res.ok) throw new Error(String(res.status));
+      toast.success("Post deleted.");
+      setPendingDelete(null);
+      reload();
+    } catch {
+      toast.error("Couldn't delete the post.");
+    } finally {
+      setDeleting(false);
+    }
+  }
+
+  function openCreate() {
+    setEditing(null);
+    setFormOpen(true);
+  }
+
+  function openEdit(o: LeaderOpp) {
+    setEditing(o);
+    setFormOpen(true);
+  }
+
+  const editingValues: OpportunityFormValues | null = editing
+    ? {
+        title: editing.title,
+        description: editing.description ?? "",
+        niches: editing.niches,
+        videoType: editing.videoType ?? "",
+        payRange: editing.payRange ?? "",
+        bonuses: editing.bonuses ?? "",
+        deadline: toDateInputValue(editing.deadline),
+        slots: editing.slots != null ? String(editing.slots) : "",
+        externalLink: editing.externalLink ?? "",
+        kind: editing.kind,
+      }
+    : null;
+
+  return (
+    <div>
+      <div className="mb-6 flex items-center justify-between gap-3">
+        <div className="flex items-center gap-2">
+          <Handshake className="h-6 w-6 text-themed-dim" />
+          <h1 className="text-2xl font-semibold text-themed">Opportunities</h1>
+        </div>
+        <Button variant="primary" size="sm" onClick={openCreate}>
+          <Plus className="mr-1.5 h-4 w-4" />
+          Post opportunity
+        </Button>
+      </div>
+
+      <nav className="mb-6 flex gap-1 overflow-x-auto whitespace-nowrap border-b border-themed">
+        {TABS.map(({ id, label, countKey }) => (
+          <button
+            key={id}
+            type="button"
+            onClick={() => setTab(id)}
+            className={`inline-flex items-center gap-1.5 border-b-2 px-4 py-2.5 text-sm font-medium transition ${
+              tab === id
+                ? "border-[var(--color-primary)] text-themed"
+                : "border-transparent text-themed-muted hover:text-themed"
+            }`}
+          >
+            {label} ({counts[countKey]})
+          </button>
+        ))}
+      </nav>
+
+      {loading ? (
+        <div className="flex min-h-[30vh] items-center justify-center">
+          <Spinner />
+        </div>
+      ) : disabled ? (
+        <GlassCard>
+          <p className="text-sm text-themed-muted">
+            Opportunities is turned off for your community. Turn it back on in
+            Settings → Features to start posting.
+          </p>
+        </GlassCard>
+      ) : error ? (
+        <p className="py-16 text-center text-themed-muted">
+          Something went wrong loading opportunities. Please try again.
+        </p>
+      ) : opps.length === 0 ? (
+        <p className="py-16 text-center text-themed-muted">{emptyLabel(tab)}</p>
+      ) : (
+        <div className="space-y-3">
+          {opps.map((o) => (
+            <div key={o.id} className="rounded-xl surface-card p-4">
+              <div className="flex items-start justify-between gap-3">
+                <div className="min-w-0">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h3 className="text-sm font-semibold text-themed">{o.title}</h3>
+                    <KindBadge kind={o.kind} />
+                    {o.effectiveStatus === "EXPIRED" && (
+                      <Badge variant="warning">Expired</Badge>
+                    )}
+                  </div>
+                  {o.description && (
+                    <p className="mt-1 whitespace-pre-wrap text-sm text-themed-muted">
+                      {o.description}
+                    </p>
+                  )}
+                  <NicheChips niches={o.niches} />
+                  <MetaLine opp={o} />
+                  {o.bonuses && (
+                    <p className="mt-1 text-xs text-themed-dim">Bonuses: {o.bonuses}</p>
+                  )}
+                  <div className="mt-2 flex flex-wrap items-center gap-3">
+                    {isHttpUrl(o.externalLink) && (
+                      <a
+                        href={o.externalLink}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1 text-xs font-medium text-blue-600 hover:underline dark:text-blue-300"
+                      >
+                        View brief <ExternalLink className="h-3 w-3" />
+                      </a>
+                    )}
+                    {o.postedByUserId === null && (
+                      <span className="text-xs text-themed-dim">Posted by a former member</span>
+                    )}
+                  </div>
+                </div>
+
+                <div className="flex shrink-0 items-center gap-1">
+                  {tab === "PENDING" ? (
+                    <>
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        onClick={() => void changeStatus(o, "REJECTED", "Referral rejected.")}
+                        disabled={busyId === o.id}
+                      >
+                        <X className="mr-1 h-3.5 w-3.5" />
+                        Reject
+                      </Button>
+                      <Button
+                        variant="primary"
+                        size="sm"
+                        onClick={() => void changeStatus(o, "OPEN", "Referral approved.")}
+                        disabled={busyId === o.id}
+                      >
+                        <Check className="mr-1 h-3.5 w-3.5" />
+                        Approve
+                      </Button>
+                    </>
+                  ) : tab === "REJECTED" ? (
+                    <Button
+                      variant="primary"
+                      size="sm"
+                      onClick={() => void changeStatus(o, "OPEN", "Referral re-approved.")}
+                      disabled={busyId === o.id}
+                    >
+                      <RotateCcw className="mr-1 h-3.5 w-3.5" />
+                      Re-approve
+                    </Button>
+                  ) : (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => openEdit(o)}
+                        aria-label="Edit"
+                        className="rounded-lg p-1.5 text-themed-dim transition hover:bg-themed-hover hover:text-themed"
+                      >
+                        <Pencil className="h-4 w-4" />
+                      </button>
+                      {tab === "OPEN" ? (
+                        <button
+                          type="button"
+                          onClick={() => void changeStatus(o, "CLOSED", "Opportunity closed.")}
+                          disabled={busyId === o.id}
+                          aria-label="Close"
+                          className="rounded-lg p-1.5 text-themed-dim transition hover:bg-themed-hover hover:text-themed disabled:opacity-50"
+                        >
+                          <EyeOff className="h-4 w-4" />
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => void changeStatus(o, "OPEN", "Opportunity reopened.")}
+                          disabled={busyId === o.id}
+                          aria-label="Reopen"
+                          className="rounded-lg p-1.5 text-themed-dim transition hover:bg-themed-hover hover:text-themed disabled:opacity-50"
+                        >
+                          <RotateCcw className="h-4 w-4" />
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => setPendingDelete(o)}
+                        aria-label="Delete"
+                        className="rounded-lg p-1.5 text-themed-dim transition hover:bg-red-500/15 hover:text-red-500"
+                      >
+                        <Trash2 className="h-4 w-4" />
+                      </button>
+                    </>
+                  )}
+                </div>
+              </div>
+
+              {(tab === "OPEN" || tab === "CLOSED") && (
+                <OpportunityApplicationsPanel
+                  opportunityId={o.id}
+                  count={o.applicationCount}
+                  onDecision={reload}
+                />
+              )}
+            </div>
+          ))}
+
+          {nextCursor && (
+            <div className="pt-2 text-center">
+              <Button
+                variant="secondary"
+                size="sm"
+                onClick={() => void load(tab, nextCursor)}
+                isLoading={loadingMore}
+              >
+                Load more
+              </Button>
+            </div>
+          )}
+        </div>
+      )}
+
+      <OpportunityFormModal
+        isOpen={formOpen}
+        mode={editing ? "edit" : "create"}
+        initial={editingValues}
+        isSaving={saving}
+        title={editing ? "Edit post" : "Post an opportunity"}
+        submitLabel={editing ? "Save changes" : "Post"}
+        onClose={() => {
+          if (saving) return;
+          setFormOpen(false);
+          setEditing(null);
+        }}
+        onSubmit={handleFormSubmit}
+      />
+
+      <Modal
+        isOpen={!!pendingDelete}
+        onClose={deleting ? () => {} : () => setPendingDelete(null)}
+        title="Delete post?"
+      >
+        <div className="space-y-5">
+          <p className="text-sm leading-relaxed text-themed-muted">
+            Delete{" "}
+            <span className="font-semibold text-themed">{pendingDelete?.title}</span>? This
+            can't be undone. If it already has applications, close it instead.
+          </p>
+          <div className="flex justify-end gap-3">
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={() => setPendingDelete(null)}
+              disabled={deleting}
+            >
+              Cancel
+            </Button>
+            <Button
+              variant="danger"
+              size="sm"
+              onClick={() => void confirmDelete()}
+              isLoading={deleting}
+            >
+              Delete
+            </Button>
+          </div>
+        </div>
+      </Modal>
+    </div>
+  );
+}
+
+function emptyLabel(tab: OpportunityStatus): string {
+  switch (tab) {
+    case "OPEN":
+      return 'No open opportunities yet — click "Post opportunity" to add one.';
+    case "PENDING":
+      return "No referrals waiting for approval.";
+    case "CLOSED":
+      return "No closed opportunities.";
+    case "REJECTED":
+      return "No rejected referrals.";
+  }
+}
