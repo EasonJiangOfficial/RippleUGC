@@ -7,6 +7,15 @@ import { requireAdmin } from "@/lib/admin-auth";
 import { prisma } from "@/lib/prisma";
 import { cleanupCreatorPoolTasks } from "@/lib/editor/pool-org-cleanup";
 import { transferOrCancelVaWarmup } from "@/lib/va/warmup-transfer";
+import {
+  lockCommunityRow,
+  lockMembershipRow,
+} from "@/lib/community/opportunities/lock-order";
+import {
+  forceDeclineMemberApplications,
+  type ForcedDeclineDescriptor,
+} from "@/lib/community/opportunities/forced-decline";
+import { notifyApplicationDecision } from "@/lib/community/opportunities/notifications";
 
 const patchSchema = z.object({
   brandId: z.string().min(1).nullable(),
@@ -57,13 +66,56 @@ export async function PATCH(
   // VA/editor links, so the cleanup only runs on a real change.
   const orgChanged = creator.brandId !== brandId;
 
-  await prisma.$transaction(async (tx) => {
+  const forcedDeclineBatches = await prisma.$transaction(
+    async (
+      tx,
+    ): Promise<Array<{ communityId: string; declines: ForcedDeclineDescriptor[] }>> => {
+    const batches: Array<{ communityId: string; declines: ForcedDeclineDescriptor[] }> = [];
+
     await tx.user.update({
       where: { id: creatorId },
       data: { brandId },
     });
 
     if (orgChanged) {
+      // (J5-1) Community Opportunities forced-decline BEFORE the membership
+      // deleteMany below wipes the creator's community BrandMemberships. A brand
+      // reassign detaches the creator from EVERY community (the new brandId is a
+      // BRAND org, validated above — never a community), so any ACCEPTED community
+      // opportunity application they still hold would otherwise linger: it pins a
+      // slot as a tombstone (countAcceptedApplications' live-membership JOIN no
+      // longer sees the removed member, so a leader can accept a replacement) AND
+      // resurrects on rejoin — join-campaign re-creates the BrandMembership, the
+      // never-declined ACCEPTED row re-satisfies the JOIN, and the slot silently
+      // over-subscribes. Mirror lib/user-delete.ts / lib/remove-creator.ts: route
+      // through the SHARED forceDeclineMemberApplications under THE ONE LOCK ORDER
+      // — community User FOR SHARE → applicant BrandMembership FOR UPDATE →
+      // opportunity FOR UPDATE → decline — scoped to the communities where the
+      // creator has open apps, in sorted id order for a deadlock-free lock graph.
+      // The BrandMembership rows locked here are the same ones the deleteMany
+      // removes next (same tx holds the lock — no conflict).
+      const openApps = await tx.communityOpportunityApplication.findMany({
+        where: {
+          applicantId: creatorId,
+          status: { in: ["PENDING", "ACCEPTED"] },
+        },
+        select: { communityId: true },
+        distinct: ["communityId"],
+      });
+      const affectedCommunityIds = Array.from(
+        new Set(openApps.map((a) => a.communityId)),
+      ).sort();
+      for (const communityId of affectedCommunityIds) {
+        await lockCommunityRow(tx, communityId);
+        await lockMembershipRow(tx, communityId, creatorId);
+        const declines = await forceDeclineMemberApplications(tx, {
+          communityId,
+          applicantId: creatorId,
+          decidedByUserId: null,
+        });
+        if (declines.length) batches.push({ communityId, declines });
+      }
+
       // Collapse the double-scope intersection so a stale VA/editor from the
       // OLD org loses access. resolveVaCreatorIds (lib/va/auth.ts) and the
       // leader overview intersect VaAssignment with the creator's
@@ -130,7 +182,28 @@ export async function PATCH(
         update: {},
       });
     }
-  });
+
+    return batches;
+    },
+  );
+
+  // (J5-1) Post-commit: tell the reassigned creator — who SURVIVES, unlike the
+  // account-deletion path (lib/user-delete.ts discards descriptors) — that their
+  // community applications were force-declined. Mirrors lib/remove-creator.ts:
+  // best-effort (notifyApplicationDecision swallows its own errors), only after
+  // the tx commits, and only for rows that actually transitioned.
+  for (const { communityId, declines } of forcedDeclineBatches) {
+    for (const fd of declines) {
+      await notifyApplicationDecision({
+        applicantId: creatorId,
+        communityId,
+        opportunityTitle: fd.opportunityTitle,
+        status: "DECLINED",
+        appId: fd.appId,
+        decisionVersion: fd.newDecisionVersion,
+      });
+    }
+  }
 
   return NextResponse.json({ ok: true, brandId });
 }

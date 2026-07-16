@@ -6,6 +6,15 @@ vi.mock("@/lib/admin-auth", () => ({
   requireAdmin: (...a: unknown[]) => requireAdminMock(...a),
 }));
 
+// (J5-1) The reassign now routes departing-community removal through the SHARED
+// forceDeclineMemberApplications + post-commit notifyApplicationDecision. The
+// real forced-decline helper runs against the tx surface below (so we exercise
+// its actual decline logic); only the notify sink is mocked to assert dispatch.
+const notifyDecisionMock = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/community/opportunities/notifications", () => ({
+  notifyApplicationDecision: (...a: unknown[]) => notifyDecisionMock(...a),
+}));
+
 const userFindUniqueMock = vi.hoisted(() => vi.fn());
 const userFindFirstMock = vi.hoisted(() => vi.fn());
 const txMock = vi.hoisted(() => ({
@@ -19,6 +28,16 @@ const txMock = vi.hoisted(() => ({
   campaign: { updateMany: vi.fn() },
   vaWarmupTask: { updateMany: vi.fn(), deleteMany: vi.fn() },
   warmupTask: { deleteMany: vi.fn() },
+  // (J5-1) Community Opportunities forced-decline surfaces: the openApps scan +
+  // the shared helper's affected-apps read / re-read-under-lock / decline, plus
+  // the raw lock SELECTs (community FOR SHARE, membership FOR UPDATE, opportunity
+  // FOR UPDATE).
+  communityOpportunityApplication: {
+    findMany: vi.fn(),
+    findUnique: vi.fn(),
+    update: vi.fn(),
+  },
+  $queryRaw: vi.fn(),
 }));
 const transactionMock = vi.hoisted(() =>
   vi.fn(async (fn: (tx: typeof txMock) => Promise<void>) => fn(txMock)),
@@ -56,6 +75,12 @@ beforeEach(() => {
   txMock.vaWarmupTask.updateMany.mockResolvedValue({ count: 0 });
   txMock.vaWarmupTask.deleteMany.mockResolvedValue({ count: 0 });
   txMock.warmupTask.deleteMany.mockResolvedValue({ count: 0 });
+  // (J5-1) Default: the creator holds NO open community applications, so the
+  // forced-decline loop is a no-op and every EXISTING teardown test is unchanged.
+  txMock.communityOpportunityApplication.findMany.mockResolvedValue([]);
+  txMock.communityOpportunityApplication.findUnique.mockResolvedValue(null);
+  txMock.communityOpportunityApplication.update.mockResolvedValue({ decisionVersion: 1 });
+  txMock.$queryRaw.mockResolvedValue([]);
 });
 
 describe("PATCH /api/admin/ultra/creators/[id]/brand", () => {
@@ -228,5 +253,151 @@ describe("PATCH /api/admin/ultra/creators/[id]/brand", () => {
     expect(txMock.vaWarmupTask.deleteMany).not.toHaveBeenCalled();
     // The new membership is still established.
     expect(txMock.brandMembership.upsert).toHaveBeenCalled();
+  });
+
+  // ── J5-1 [codex #3]: a brand reassign detaches the creator from EVERY
+  //    community; their ACCEPTED/PENDING community opportunity applications MUST
+  //    be force-declined in the same tx (canonical path), or the row lingers as a
+  //    slot-consuming tombstone that resurrects on rejoin → over-subscription. ──
+  function seedOpenApp(opts?: { title?: string; status?: string; decisionVersion?: number }) {
+    const title = opts?.title ?? "Launch UGC";
+    const status = opts?.status ?? "ACCEPTED";
+    const decisionVersion = opts?.decisionVersion ?? 3;
+    // The route's openApps scan is `distinct` on communityId; the SHARED helper's
+    // affected-apps read selects id/opportunityId/opportunity.title.
+    txMock.communityOpportunityApplication.findMany.mockImplementation(
+      (args: { distinct?: unknown }) =>
+        args?.distinct
+          ? Promise.resolve([{ communityId: "comm-1" }])
+          : Promise.resolve([
+              { id: "app-M", opportunityId: "opp-1", opportunity: { title } },
+            ]),
+    );
+    // Re-read under the opportunity lock: still open → the helper declines it.
+    txMock.communityOpportunityApplication.findUnique.mockResolvedValue({ status });
+    txMock.communityOpportunityApplication.update.mockResolvedValue({ decisionVersion });
+  }
+
+  it("J5-1: reassigning a creator who holds an ACCEPTED community application FORCE-DECLINES it in the same tx (FAILS on pre-fix code — no decline ran)", async () => {
+    seedOpenApp();
+    const res = await PATCH(makeReq({ brandId: "brand-1" }), ctx);
+    expect(res.status).toBe(200);
+
+    // The ACCEPTED application transitions to DECLINED via the SHARED helper —
+    // status flip + decisionVersion bump, under the opportunity FOR UPDATE lock.
+    // On the pre-fix route this update was NEVER issued (the row stayed ACCEPTED
+    // and re-satisfied the live-membership JOIN on rejoin → over-subscription).
+    expect(txMock.communityOpportunityApplication.update).toHaveBeenCalledWith({
+      where: { id: "app-M" },
+      data: {
+        status: "DECLINED",
+        decidedAt: expect.any(Date),
+        decidedByUserId: null,
+        decisionVersion: { increment: 1 },
+      },
+      select: { decisionVersion: true },
+    });
+    // The community membership is torn down in the same tx (the deleteMany that
+    // wipes every non-new membership), so M is truly gone from the roster.
+    expect(txMock.brandMembership.deleteMany).toHaveBeenCalledWith({
+      where: { creatorId: "creator-1", brandId: { not: "brand-1" } },
+    });
+    // Post-commit the SURVIVING creator is notified of the decline, keyed on the
+    // committed decisionVersion (mirrors lib/remove-creator.ts).
+    expect(notifyDecisionMock).toHaveBeenCalledWith({
+      applicantId: "creator-1",
+      communityId: "comm-1",
+      opportunityTitle: "Launch UGC",
+      status: "DECLINED",
+      appId: "app-M",
+      decisionVersion: 3,
+    });
+  });
+
+  it("J5-1: the forced-decline acquires locks in THE ONE LOCK ORDER — community User FOR SHARE → membership FOR UPDATE → opportunity FOR UPDATE (no inversion / deadlock)", async () => {
+    seedOpenApp();
+    const locks: Array<[string, string]> = [];
+    txMock.$queryRaw.mockImplementation((strings: TemplateStringsArray) => {
+      const sql = strings.join(" ");
+      const table = sql.includes('"BrandMembership"')
+        ? "BrandMembership"
+        : sql.includes('"CommunityOpportunity"')
+          ? "CommunityOpportunity"
+          : sql.includes('"User"')
+            ? "User"
+            : "other";
+      const mode = sql.includes("FOR SHARE")
+        ? "FOR SHARE"
+        : sql.includes("FOR UPDATE")
+          ? "FOR UPDATE"
+          : "none";
+      locks.push([table, mode]);
+      return Promise.resolve([]);
+    });
+
+    const res = await PATCH(makeReq({ brandId: "brand-1" }), ctx);
+    expect(res.status).toBe(200);
+    // Exactly the deadlock-free order documented in lock-order.ts. A membership-
+    // before-community inversion (or a missing community lock before the
+    // opportunity) would reorder / drop an entry here and fail.
+    expect(locks).toEqual([
+      ["User", "FOR SHARE"],
+      ["BrandMembership", "FOR UPDATE"],
+      ["CommunityOpportunity", "FOR UPDATE"],
+    ]);
+  });
+
+  it("J5-1: DETACH (brandId=null) also force-declines the creator's open community application", async () => {
+    seedOpenApp();
+    const res = await PATCH(makeReq({ brandId: null }), ctx);
+    expect(res.status).toBe(200);
+    expect(txMock.communityOpportunityApplication.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { id: "app-M" },
+        data: expect.objectContaining({ status: "DECLINED" }),
+      }),
+    );
+    // Detach purges ALL memberships (no brandId filter) — every community left.
+    expect(txMock.brandMembership.deleteMany).toHaveBeenCalledWith({
+      where: { creatorId: "creator-1" },
+    });
+  });
+
+  it("J5-1 [negative]: a reassign of a creator with NO open community applications runs NO decline and NO notify", async () => {
+    // beforeEach default: openApps → [] → the forced-decline loop is skipped.
+    const res = await PATCH(makeReq({ brandId: "brand-1" }), ctx);
+    expect(res.status).toBe(200);
+    expect(txMock.communityOpportunityApplication.update).not.toHaveBeenCalled();
+    expect(notifyDecisionMock).not.toHaveBeenCalled();
+    // The rest of the reassign teardown is unchanged.
+    expect(txMock.brandMembership.deleteMany).toHaveBeenCalled();
+  });
+
+  it("J5-1 [negative]: an application already DECLINED in the read→lock window is NOT re-declined (no duplicate bump / notify)", async () => {
+    seedOpenApp();
+    // The re-read under the opportunity lock finds it already DECLINED (a leader
+    // decided concurrently) → the SHARED helper skips it (J2-5): no bump, no dup.
+    txMock.communityOpportunityApplication.findUnique.mockResolvedValue({ status: "DECLINED" });
+    const res = await PATCH(makeReq({ brandId: "brand-1" }), ctx);
+    expect(res.status).toBe(200);
+    expect(txMock.communityOpportunityApplication.update).not.toHaveBeenCalled();
+    expect(notifyDecisionMock).not.toHaveBeenCalled();
+  });
+
+  it("J5-1 [negative]: a NO-OP re-assign to the SAME org (orgChanged=false) never scans or declines community applications", async () => {
+    userFindUniqueMock.mockResolvedValueOnce({
+      id: "creator-1",
+      plan: "ULTRA",
+      role: "CREATOR",
+      brandId: "brand-1",
+    });
+    seedOpenApp();
+    const res = await PATCH(makeReq({ brandId: "brand-1" }), ctx);
+    expect(res.status).toBe(200);
+    // The forced-decline lives inside the orgChanged branch — a same-org save
+    // must not touch the roster or decline anything.
+    expect(txMock.communityOpportunityApplication.findMany).not.toHaveBeenCalled();
+    expect(txMock.communityOpportunityApplication.update).not.toHaveBeenCalled();
+    expect(notifyDecisionMock).not.toHaveBeenCalled();
   });
 });
