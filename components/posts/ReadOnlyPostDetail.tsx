@@ -44,7 +44,7 @@ const STATE_LABEL: Record<ViewerEditorState, { label: string; className: string 
   },
   IN_PROGRESS: {
     label: "Editing",
-    className: "bg-purple-500/15 text-purple-600 dark:text-purple-300",
+    className: "bg-blue-500/15 text-blue-600 dark:text-blue-300",
   },
   DONE: {
     label: "Done",

@@ -2532,7 +2532,7 @@ function Row({
         )}
         {ultraScriptDropped && (
           <span
-            className="mt-0.5 inline-flex items-center gap-1 text-[10px] font-medium text-indigo-600 dark:text-indigo-400"
+            className="mt-0.5 inline-flex items-center gap-1 text-[10px] font-medium text-blue-600 dark:text-blue-400"
             title="Today's script from your brand inspiration — film this and attach your video"
             data-testid="ultra-script-marker"
           >
@@ -2542,7 +2542,7 @@ function Row({
         )}
         {formatContext && (
           <span
-            className="mt-0.5 inline-flex items-center gap-1 text-[10px] font-medium text-purple-600 dark:text-purple-400"
+            className="mt-0.5 inline-flex items-center gap-1 text-[10px] font-medium text-blue-800 dark:text-blue-300"
             title={formatContext.whyThisWorks ?? undefined}
             data-testid="format-context-marker"
           >

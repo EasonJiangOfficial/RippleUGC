@@ -64,7 +64,7 @@ const STAGE_TAG: Record<
   },
   EDITING: {
     label: "Editing",
-    className: "bg-purple-500/15 text-purple-500 dark:text-purple-300",
+    className: "bg-blue-800/15 text-blue-800 dark:text-blue-300",
   },
   POSTED: {
     label: "Posted",

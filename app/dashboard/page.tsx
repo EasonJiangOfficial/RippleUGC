@@ -534,7 +534,7 @@ export default function DashboardPage() {
         <Link href="/campaigns">
           <motion.div whileHover={{ y: -2 }} whileTap={{ scale: 0.98 }} transition={{ type: "spring", stiffness: 400, damping: 25 }}>
             <div className="surface-card flex items-center gap-3 p-4 hover:bg-[var(--surface-hover)] transition-colors cursor-pointer">
-              <div className="rounded-lg p-2 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400">
+              <div className="rounded-lg p-2 bg-blue-800/10 text-blue-800 dark:text-blue-300">
                 <Folders className="h-4 w-4" />
               </div>
               <div>
@@ -547,7 +547,7 @@ export default function DashboardPage() {
         <Link href="/accounts">
           <motion.div whileHover={{ y: -2 }} whileTap={{ scale: 0.98 }} transition={{ type: "spring", stiffness: 400, damping: 25 }}>
             <div className="surface-card flex items-center gap-3 p-4 hover:bg-[var(--surface-hover)] transition-colors cursor-pointer">
-              <div className="rounded-lg p-2 bg-purple-500/10 text-purple-600 dark:text-purple-400">
+              <div className="rounded-lg p-2 bg-blue-400/10 text-blue-500 dark:text-blue-300">
                 <Share2 className="h-4 w-4" />
               </div>
               <div>
@@ -574,8 +574,8 @@ export default function DashboardPage() {
             // account history of every connected platform. The label makes
             // that scope explicit so the two numbers don't read as
             // contradictory.
-            { label: "Via Ripple (7d)", value: data.publishedThisWeek, icon: TrendingUp, color: "text-cyan-500" },
-            { label: "Videos", value: data.platformPostCount, icon: Video, color: "text-violet-500" },
+            { label: "Via Ripple (7d)", value: data.publishedThisWeek, icon: TrendingUp, color: "text-blue-400" },
+            { label: "Videos", value: data.platformPostCount, icon: Video, color: "text-blue-700 dark:text-blue-300" },
             {
               label: "Earnings",
               value: data.totalEarnings,

@@ -38,14 +38,14 @@ interface FeedbackSummary {
 
 const CATEGORY_CONFIG = {
   BUG: { label: "Bug", icon: Bug, color: "text-red-400", bg: "bg-red-500/10" },
-  FEATURE_REQUEST: { label: "Feature", icon: Lightbulb, color: "text-amber-400", bg: "bg-amber-500/10" },
-  USABILITY: { label: "Usability", icon: AlertTriangle, color: "text-orange-400", bg: "bg-orange-500/10" },
+  FEATURE_REQUEST: { label: "Feature", icon: Lightbulb, color: "text-blue-700", bg: "bg-blue-600/10" },
+  USABILITY: { label: "Usability", icon: AlertTriangle, color: "text-blue-300", bg: "bg-blue-300/10" },
   OTHER: { label: "Other", icon: HelpCircle, color: "text-blue-400", bg: "bg-blue-500/10" },
 };
 
 const STATUS_CONFIG = {
-  OPEN: { label: "Open", color: "text-yellow-400", bg: "bg-yellow-500/10" },
-  ACKNOWLEDGED: { label: "Acknowledged", color: "text-blue-400", bg: "bg-blue-500/10" },
+  OPEN: { label: "Open", color: "text-blue-300", bg: "bg-blue-400/10" },
+  ACKNOWLEDGED: { label: "Acknowledged", color: "text-blue-500", bg: "bg-blue-600/10" },
   RESOLVED: { label: "Resolved", color: "text-emerald-400", bg: "bg-emerald-500/10" },
   DISMISSED: { label: "Dismissed", color: "text-zinc-400", bg: "bg-zinc-500/10" },
 };

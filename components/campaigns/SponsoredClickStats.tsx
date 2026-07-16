@@ -33,7 +33,7 @@ export function SponsoredClickStats({ campaignId }: Props) {
 
   return (
     <Card className="p-4 flex items-center gap-3">
-      <MousePointerClick className="w-5 h-5 text-indigo-500 shrink-0" />
+      <MousePointerClick className="w-5 h-5 text-blue-500 shrink-0" />
       <div>
         <p className="text-sm font-medium text-themed">Sponsored click-through</p>
         <p className="text-xs text-themed-muted">

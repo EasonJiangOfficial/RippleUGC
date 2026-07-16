@@ -204,7 +204,7 @@ export default function AdminManageTab({
                       several at once (community leader + brand creator). */}
                   {u.communities.length > 0 && (
                     <span
-                      className="shrink-0 px-1.5 py-0.5 rounded-full text-[10px] font-medium uppercase tracking-wide bg-violet-500/15 text-violet-500 dark:text-violet-300"
+                      className="shrink-0 px-1.5 py-0.5 rounded-full text-[10px] font-medium uppercase tracking-wide bg-blue-700/15 text-blue-700 dark:text-blue-300"
                       title={`Community: ${u.communities.join(", ")}`}
                     >
                       Community
@@ -212,7 +212,7 @@ export default function AdminManageTab({
                   )}
                   {u.brands.length > 0 && (
                     <span
-                      className="shrink-0 px-1.5 py-0.5 rounded-full text-[10px] font-medium uppercase tracking-wide bg-sky-500/15 text-sky-600 dark:text-sky-300"
+                      className="shrink-0 px-1.5 py-0.5 rounded-full text-[10px] font-medium uppercase tracking-wide bg-blue-500/15 text-blue-600 dark:text-blue-300"
                       title={`Brand: ${u.brands.join(", ")}`}
                     >
                       Brand

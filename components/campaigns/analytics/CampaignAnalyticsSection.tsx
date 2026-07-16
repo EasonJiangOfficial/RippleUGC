@@ -288,7 +288,7 @@ export function CampaignAnalyticsSection({
       >
         <span
           aria-hidden
-          className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-indigo-500/12 text-indigo-500"
+          className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-blue-500/12 text-blue-500"
         >
           <BarChart3 className="w-[18px] h-[18px]" />
         </span>

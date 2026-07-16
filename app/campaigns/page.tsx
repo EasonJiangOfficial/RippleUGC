@@ -219,7 +219,7 @@ function CampaignCard({
             <div className="flex items-center gap-2 flex-wrap">
               <h3 className="text-lg font-bold text-themed">{campaign.name}</h3>
               {campaign.isSponsored && (
-                <span className="shrink-0 px-2 py-0.5 rounded-full text-[10px] font-semibold uppercase tracking-wide bg-indigo-500/15 text-indigo-500 border border-indigo-500/25">
+                <span className="shrink-0 px-2 py-0.5 rounded-full text-[10px] font-semibold uppercase tracking-wide bg-blue-500/15 text-blue-500 border border-blue-500/25">
                   Sponsored
                 </span>
               )}
@@ -606,7 +606,7 @@ export default function CampaignsPage() {
         {/* Stats row */}
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
           {[
-            { label: "Total Videos", value: totalVideos, icon: VideoIcon, color: "text-violet-500" },
+            { label: "Total Videos", value: totalVideos, icon: VideoIcon, color: "text-blue-700 dark:text-blue-300" },
             { label: "Published", value: totalPublished, icon: CheckCircle2, color: "text-emerald-500" },
             { label: "Instagram", value: igPosts, icon: Instagram, color: "text-[var(--color-instagram)]" },
             {

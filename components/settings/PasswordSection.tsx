@@ -81,7 +81,7 @@ export function PasswordSection() {
   return (
     <Card className="p-5" data-tutorial="settings-password">
       <div className="flex items-center gap-3 mb-6">
-        <div className="p-2.5 rounded-xl bg-emerald-500/10 border border-themed text-emerald-600 dark:text-emerald-400">
+        <div className="p-2.5 rounded-xl bg-blue-500/10 border border-themed text-blue-600 dark:text-blue-400">
           <KeyRound className="h-5 w-5" />
         </div>
         <h2 className="text-lg font-semibold text-themed">Password</h2>

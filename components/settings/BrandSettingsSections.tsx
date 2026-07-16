@@ -575,7 +575,7 @@ export function BrandSettingsSections() {
       {/* ── Brand Colors ───────────────────────────────────────────── */}
       <Card className="p-5">
         <div className="flex items-center gap-3 mb-6 pb-4 border-b border-themed">
-          <Palette className="h-5 w-5 text-cyan-500 dark:text-cyan-400" />
+          <Palette className="h-5 w-5 text-blue-500 dark:text-blue-400" />
           <h2 className="text-base font-semibold text-themed">Brand Colors</h2>
         </div>
 

@@ -82,27 +82,30 @@
     --color-danger: #dc2626;
 
     /* ── Data-viz palette (dashboard charts) ──────────────────
-       A single harmonized categorical ramp anchored on the app's
-       blue primary, walking cool → warm so adjacent series stay
-       distinct. Used across all 16 dashboard visuals via --chart-N
-       instead of recharts defaults. Light-mode values are slightly
-       deeper for contrast on the white surface. */
-    --chart-1: #2563eb; /* blue   — primary anchor */
-    --chart-2: #0891b2; /* cyan   */
-    --chart-3: #7c3aed; /* violet */
-    --chart-4: #059669; /* emerald*/
-    --chart-5: #d97706; /* amber  */
-    --chart-6: #db2777; /* pink   */
-    --chart-7: #0d9488; /* teal   */
-    --chart-8: #e11d48; /* rose   */
+       Monochromatic blue ramp (palette consolidation, redesign finishing
+       round item 3 — owner: "just different shades of blue"). Every
+       DECORATIVE series color is a shade of the brand blue scale (Tailwind
+       blue-200 through blue-900), varied by lightness only so adjacent
+       series stay distinct. Used across all 16 dashboard visuals via
+       --chart-N instead of recharts defaults. --chart-positive/-negative
+       stay green/red — SEMANTIC (trend up/down), not decorative — see
+       docs/DESIGN_SYSTEM.md. */
+    --chart-1: #2563eb; /* blue-600 — primary anchor */
+    --chart-2: #3b82f6; /* blue-500 */
+    --chart-3: #1d4ed8; /* blue-700 */
+    --chart-4: #60a5fa; /* blue-400 */
+    --chart-5: #1e40af; /* blue-800 */
+    --chart-6: #93c5fd; /* blue-300 */
+    --chart-7: #1e3a8a; /* blue-900 */
+    --chart-8: #bfdbfe; /* blue-200 */
 
     /* Semantic series accents (single-series charts + deltas). */
-    --chart-views: #0891b2;
-    --chart-videos: #7c3aed;
-    --chart-earnings: #059669;
-    --chart-members: #2563eb;
-    --chart-positive: #059669;
-    --chart-negative: #e11d48;
+    --chart-views: #3b82f6; /* blue-500 */
+    --chart-videos: #1d4ed8; /* blue-700 */
+    --chart-earnings: #1e40af; /* blue-800 */
+    --chart-members: #2563eb; /* blue-600 */
+    --chart-positive: #059669; /* semantic success (trend up) — kept green */
+    --chart-negative: #e11d48; /* semantic danger (trend down) — kept red */
     --chart-neutral: #94a3b8;
 
     /* Platform hues — evoke each brand, tuned for chart legibility
@@ -166,23 +169,24 @@
     --color-warning: #f59e0b;
     --color-danger: #ef4444;
 
-    /* ── Data-viz palette (dark) — same hue family, lifted for
-       luminance on the near-black surface so series stay vivid. */
-    --chart-1: #60a5fa; /* blue   */
-    --chart-2: #22d3ee; /* cyan   */
-    --chart-3: #a78bfa; /* violet */
-    --chart-4: #34d399; /* emerald*/
-    --chart-5: #fbbf24; /* amber  */
-    --chart-6: #f472b6; /* pink   */
-    --chart-7: #2dd4bf; /* teal   */
-    --chart-8: #fb7185; /* rose   */
+    /* ── Data-viz palette (dark) — monochromatic blue ramp, lifted for
+       luminance on the near-black surface so series stay vivid.
+       --chart-positive/-negative stay green/red — semantic, not decorative. */
+    --chart-1: #60a5fa; /* blue-400 */
+    --chart-2: #93c5fd; /* blue-300 */
+    --chart-3: #3b82f6; /* blue-500 */
+    --chart-4: #bfdbfe; /* blue-200 */
+    --chart-5: #2563eb; /* blue-600 */
+    --chart-6: #dbeafe; /* blue-100 */
+    --chart-7: #1d4ed8; /* blue-700 */
+    --chart-8: #eff6ff; /* blue-50 */
 
-    --chart-views: #22d3ee;
-    --chart-videos: #a78bfa;
-    --chart-earnings: #34d399;
-    --chart-members: #60a5fa;
-    --chart-positive: #34d399;
-    --chart-negative: #fb7185;
+    --chart-views: #93c5fd; /* blue-300 */
+    --chart-videos: #3b82f6; /* blue-500 */
+    --chart-earnings: #2563eb; /* blue-600 */
+    --chart-members: #60a5fa; /* blue-400 */
+    --chart-positive: #34d399; /* semantic success (trend up) — kept green */
+    --chart-negative: #fb7185; /* semantic danger (trend down) — kept red */
     --chart-neutral: #64748b;
 
     --chart-instagram: #f0588f;

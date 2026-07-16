@@ -164,7 +164,7 @@ export function ConsistencyHeatmap() {
     <Card className="p-5">
       <div className="flex items-center justify-between mb-4 gap-3 flex-wrap">
         <div className="flex items-center gap-2 min-w-0">
-          <CalendarDays className="h-4 w-4 text-emerald-500 shrink-0" />
+          <CalendarDays className="h-4 w-4 text-blue-500 shrink-0" />
           <h2 className="text-sm font-semibold text-themed truncate">
             Posting consistency
           </h2>
@@ -173,14 +173,14 @@ export function ConsistencyHeatmap() {
         {data && (
           <div className="flex items-center gap-4 text-xs text-themed-muted">
             <span className="inline-flex items-center gap-1.5">
-              <Flame className="h-3.5 w-3.5 text-orange-500" />
+              <Flame className="h-3.5 w-3.5 text-blue-500" />
               <span className="tabular-nums font-medium text-themed">
                 {data.currentStreak}
               </span>{" "}
               <span className="text-themed-dim">day streak</span>
             </span>
             <span className="inline-flex items-center gap-1.5">
-              <Trophy className="h-3.5 w-3.5 text-amber-500" />
+              <Trophy className="h-3.5 w-3.5 text-blue-700 dark:text-blue-300" />
               <span className="tabular-nums font-medium text-themed">
                 {data.longestStreak}
               </span>{" "}
