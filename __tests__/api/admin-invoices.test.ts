@@ -264,6 +264,7 @@ import { GET as pdfGET } from "@/app/api/admin/invoices/[id]/pdf/route";
 import { POST as issuePOST } from "@/app/api/admin/invoices/[id]/issue/route";
 import { POST as markPaidPOST } from "@/app/api/admin/invoices/[id]/mark-paid/route";
 import { POST as voidPOST } from "@/app/api/admin/invoices/[id]/void/route";
+import * as invoicePdfModule from "@/lib/invoice/invoice-pdf";
 import { prisma } from "@/lib/prisma";
 
 const mp = prisma as unknown as {
@@ -1122,6 +1123,169 @@ describe("issue() render/upload revert CAS", () => {
     expect(stored?.status).toBe("DRAFT");
     expect(stored?.issuedAt).toBeNull();
     expect(stored?.s3Path).toBeNull();
+  }, 20_000);
+});
+
+// ─── ROUND 3 (billing seam): authoritative snapshot + revert/s3Path CAS ─────
+//
+// Codex ultra cross-engine review found three defects the Claude verifier
+// panel missed, all confirmed against the code:
+//  O3-1  the render/upload catch reverted THEN threw — if the revert itself
+//        rejected, the caller saw the revert error, masking the root cause.
+//  O3-2  the PDF was rendered from the pre-CAS :37 snapshot, so a PATCH that
+//        committed between the read and the CAS left the frozen S3 PDF
+//        permanently disagreeing with the immutable DB invoice.
+//  O3-3  the post-upload s3Path write was CAS'd to ISSUED only, so a
+//        mark-paid() landing during upload dropped the frozen PDF path and a
+//        PAID (immutable money) invoice was left re-rendering on demand.
+
+describe("issue() round-3 billing hardening", () => {
+  it("T-A [O3-1]: render/upload fails AND the revert also rejects -> ORIGINAL error surfaces, not the revert error", async () => {
+    const invoice = await createDraft();
+    const errA = new Error("upload failed (ORIGINAL root cause)");
+    const errB = new Error("revert DB blip (must NOT surface)");
+    // Render runs for real; the UPLOAD rejects with the original error.
+    storageMock.uploadBuffer.mockRejectedValueOnce(errA);
+    // CAS DRAFT->ISSUED wins (count 1); the revert updateMany then rejects.
+    mp.invoice.updateMany.mockResolvedValueOnce({ count: 1 }).mockRejectedValueOnce(errB);
+    const errSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+
+    let caught: unknown;
+    try {
+      await issuePOST(jsonReq(`/api/admin/invoices/${invoice.id}/issue`, "POST"), {
+        params: Promise.resolve({ id: invoice.id }),
+      });
+    } catch (e) {
+      caught = e;
+    }
+    // Capture the log state BEFORE restoring — mockRestore() clears call history.
+    const revertLoggedWithErrB = errSpy.mock.calls.some(
+      (args) => typeof args[0] === "string" && args[0].includes("revert") && args[1] === errB,
+    );
+    errSpy.mockRestore();
+
+    // The caller must receive the ORIGINAL render/upload error by identity —
+    // never the revert error.
+    expect(caught).toBe(errA);
+    expect(caught).not.toBe(errB);
+    // The revert failure was recorded (not silently swallowed).
+    expect(revertLoggedWithErrB).toBe(true);
+  }, 20_000);
+
+  it("T-B [O3-2]: a PATCH commits between the pre-read and the CAS -> the PDF is rendered from the POST-CAS snapshot, not the stale one", async () => {
+    const invoice = await createDraft();
+    // Pre-read returns the DRAFT S1 snapshot, but a concurrent PATCH lands as a
+    // side effect: mutate the store row's billToName + line item (still DRAFT,
+    // so issue's DRAFT->ISSUED CAS still wins) so the post-CAS re-read is S2.
+    mp.invoice.findUnique.mockImplementationOnce(async ({ where }: { where: { id: string } }) => {
+      const row = store.invoices.get(where.id);
+      if (!row) return null;
+      const s1 = withLineItems(row); // pre-CAS snapshot, still "Creator Catalyst"
+      store.invoices.set(where.id, { ...row, billToName: "PATCHED Co" });
+      for (const [liId, li] of store.lineItems) {
+        if (li.invoiceId === where.id) {
+          store.lineItems.set(liId, { ...li, title: "PATCHED Item" });
+        }
+      }
+      return s1;
+    });
+    const renderSpy = vi
+      .spyOn(invoicePdfModule, "renderInvoicePdf")
+      .mockResolvedValue(Buffer.from("%PDF-1.4 stub"));
+
+    try {
+      const res = await issuePOST(jsonReq(`/api/admin/invoices/${invoice.id}/issue`, "POST"), {
+        params: Promise.resolve({ id: invoice.id }),
+      });
+      expect(res.status).toBe(200);
+      expect(renderSpy).toHaveBeenCalledTimes(1);
+      const rendered = renderSpy.mock.calls[0][0];
+      // S2 (post-PATCH), NOT S1 — a stale-snapshot render would show the
+      // original validPayload() values.
+      expect(rendered.billToName).toBe("PATCHED Co");
+      expect(rendered.billToName).not.toBe(validPayload().billToName);
+      expect(rendered.lineItems[0].title).toBe("PATCHED Item");
+    } finally {
+      renderSpy.mockRestore();
+    }
+  }, 20_000);
+
+  it("T-C [O3-3]: mark-paid() lands during upload (ISSUED->PAID) -> the PAID invoice KEEPS its frozen s3Path", async () => {
+    const invoice = await createDraft();
+    const s3Path = `invoices/${invoice.id}.pdf`;
+    // Upload succeeds, but a concurrent mark-paid() flips ISSUED->PAID during
+    // the upload window (store side effect).
+    storageMock.uploadBuffer.mockImplementationOnce(async () => {
+      const row = store.invoices.get(invoice.id);
+      store.invoices.set(invoice.id, { ...row!, status: "PAID", paidAt: new Date() });
+      return undefined;
+    });
+
+    const res = await issuePOST(jsonReq(`/api/admin/invoices/${invoice.id}/issue`, "POST"), {
+      params: Promise.resolve({ id: invoice.id }),
+    });
+    expect(res.status).toBe(200);
+
+    const stored = store.invoices.get(invoice.id);
+    expect(stored?.status).toBe("PAID"); // mark-paid won during upload
+    // The s3Path write is CAS'd to status IN (ISSUED, PAID) -> a PAID row still
+    // records its frozen PDF (money document immutability).
+    expect(stored?.s3Path).toBe(s3Path);
+  }, 20_000);
+
+  it("T-C [O3-3]: void() lands during upload (ISSUED->VOID) -> s3Path stays null (VOID excluded)", async () => {
+    const invoice = await createDraft();
+    // Upload succeeds, but a concurrent void() flips ISSUED->VOID during upload.
+    storageMock.uploadBuffer.mockImplementationOnce(async () => {
+      const row = store.invoices.get(invoice.id);
+      store.invoices.set(invoice.id, { ...row!, status: "VOID" });
+      return undefined;
+    });
+
+    const res = await issuePOST(jsonReq(`/api/admin/invoices/${invoice.id}/issue`, "POST"), {
+      params: Promise.resolve({ id: invoice.id }),
+    });
+    expect(res.status).toBe(200);
+
+    const stored = store.invoices.get(invoice.id);
+    expect(stored?.status).toBe("VOID");
+    // VOID is excluded from the s3Path CAS — a voided invoice's PDF is never
+    // served, so no path is recorded.
+    expect(stored?.s3Path).toBeNull();
+  }, 20_000);
+
+  it("T-D regression: no-race revert still reverts ISSUED->DRAFT and surfaces the original error", async () => {
+    const invoice = await createDraft();
+    const errOrig = new Error("S3 down (no concurrent transition)");
+    storageMock.uploadBuffer.mockRejectedValueOnce(errOrig);
+
+    let caught: unknown;
+    try {
+      await issuePOST(jsonReq(`/api/admin/invoices/${invoice.id}/issue`, "POST"), {
+        params: Promise.resolve({ id: invoice.id }),
+      });
+    } catch (e) {
+      caught = e;
+    }
+    expect(caught).toBe(errOrig);
+    const stored = store.invoices.get(invoice.id);
+    expect(stored?.status).toBe("DRAFT"); // reverted
+    expect(stored?.issuedAt).toBeNull();
+    expect(stored?.s3Path).toBeNull();
+  }, 20_000);
+
+  it("T-D regression: happy path (no race) -> 200, status ISSUED, s3Path recorded", async () => {
+    const invoice = await createDraft();
+    const res = await issuePOST(jsonReq(`/api/admin/invoices/${invoice.id}/issue`, "POST"), {
+      params: Promise.resolve({ id: invoice.id }),
+    });
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.invoice.status).toBe("ISSUED");
+    expect(body.invoice.s3Path).toBe(`invoices/${invoice.id}.pdf`);
+    const stored = store.invoices.get(invoice.id);
+    expect(stored?.status).toBe("ISSUED");
+    expect(stored?.s3Path).toBe(`invoices/${invoice.id}.pdf`);
   }, 20_000);
 });
 
