@@ -121,6 +121,11 @@ export interface SiteSettingsData {
   // Ops-alert recipients — comma-separated override (task #183). Nullable: the
   // GET returns null when unset (fall back to ADMIN_ALERT_EMAILS env → admins).
   opsAlertEmails: string | null;
+  // Brand billing defaults (relocated off the retired Brand Billing tab — the
+  // GET /api/admin/settings response already includes these; the money value
+  // is pre-serialized server-side via `toNum`, so this is a plain number here).
+  brandSeatPriceUsd: number;
+  brandCalendlyUrl: string | null;
 }
 
 export interface InspirationStats {

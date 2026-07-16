@@ -1,7 +1,7 @@
 "use client";
 
 /**
- * AdminSystemHealthTab — unified failure / health feed.
+ * AdminSystemHealthTab — unified failure / health feed, plus user feedback.
  *
  * Lists SystemAlert rows pulled from `/api/admin/alerts`. Lets the admin:
  *   - filter by severity / source / state (open vs resolved vs all) / free-text
@@ -11,6 +11,11 @@
  * Polls every 30 s when mounted so a freshly-recorded alert appears without
  * a refresh. Pure client component — server-side filtering lives in the
  * API route.
+ *
+ * The retired standalone Feedback tab now renders BELOW the System Health
+ * content here (own section, divider + heading) — the owner asked to
+ * combine the two admin surfaces. `AdminFeedbackTab` is reused as-is (own
+ * polling/filters/actions untouched); this file only adds the mount point.
  */
 import { useCallback, useEffect, useMemo, useState } from "react";
 import type { ReactElement } from "react";
@@ -50,11 +55,13 @@ import {
   BarChart3,
   ArrowUpDown,
   Archive,
+  MessageSquare,
 } from "lucide-react";
 import { StatCard, chartTooltipStyle } from "./AdminUI";
 import { AdminSubViewTabs, AdminSegmented } from "./AdminPrimitives";
 import type { SubViewItem, SegmentedOption } from "./AdminPrimitives";
 import AdminDebugArchive from "./AdminDebugArchive";
+import AdminFeedbackTab from "./AdminFeedbackTab";
 
 type Severity = "INFO" | "WARN" | "ERROR" | "CRITICAL";
 
@@ -1118,6 +1125,15 @@ export default function AdminSystemHealthTab() {
         )}
       </div>
       )}
+
+      {/* ── Feedback (merged from the retired standalone Feedback tab) ─── */}
+      <div className="border-t border-[var(--glass-border)] pt-6 mt-2">
+        <h2 className="text-base font-semibold text-themed flex items-center gap-2 mb-4">
+          <MessageSquare className="h-4 w-4 text-blue-500" />
+          Feedback
+        </h2>
+        <AdminFeedbackTab />
+      </div>
     </motion.div>
   );
 }
