@@ -160,6 +160,63 @@ describe("evaluateOpportunityPatch — slots + reopen guards", () => {
   });
 });
 
+describe("T7: deadline-on-open (CJ-5 / codex CX-7)", () => {
+  // NOW = 2026-06-01T12:00:00Z. An already-past stored deadline.
+  const PAST = new Date("2026-05-01T00:00:00.000Z");
+  const FUTURE_STR = "2026-12-31"; // combined-patch future deadline (schema-valid)
+
+  it.each(["PENDING", "REJECTED", "CLOSED"])(
+    "%s → OPEN with an expired stored deadline (no new deadline) → 409 deadline_passed, no fan-out",
+    (from) => {
+      const r = evalPatch(
+        state({ status: from, deadline: PAST, openedAt: from === "CLOSED" ? new Date("2026-01-01") : null }),
+        { status: "OPEN" },
+      );
+      expect(r.kind).toBe("error");
+      if (r.kind !== "error") return;
+      expect(r.status).toBe(409);
+      expect(r.code).toBe("deadline_passed");
+    },
+  );
+
+  it("combined {deadline: future, status: OPEN} un-expires and succeeds (PENDING→OPEN, fan-out first time)", () => {
+    const r = evalPatch(
+      state({ status: "PENDING", deadline: PAST, openedAt: null }),
+      { status: "OPEN", deadline: FUTURE_STR },
+    );
+    expect(r.kind).toBe("ok");
+    if (r.kind !== "ok") return;
+    expect(r.data.status).toBe("OPEN");
+    expect(r.fanOut).toBe(true);
+  });
+
+  it("CLOSED→OPEN reopen with a supplied FUTURE deadline succeeds (never opened-before dedupe still holds)", () => {
+    const r = evalPatch(
+      state({ status: "CLOSED", deadline: PAST, closeReason: "MANUAL", slots: 3, openedAt: new Date("2026-01-01") }),
+      { status: "OPEN", deadline: FUTURE_STR },
+      1,
+    );
+    expect(r.kind).toBe("ok");
+    if (r.kind !== "ok") return;
+    expect(r.data.status).toBe("OPEN");
+    expect(r.fanOut).toBe(false); // openedAt preserved → no re-fanout
+  });
+
+  it("a NULL deadline never blocks a transition to OPEN (unchanged behavior)", () => {
+    const r = evalPatch(state({ status: "PENDING", deadline: null, openedAt: null }), { status: "OPEN" });
+    expect(r.kind).toBe("ok");
+  });
+
+  it("a still-FUTURE stored deadline does not block reopen", () => {
+    const r = evalPatch(
+      state({ status: "CLOSED", deadline: new Date("2026-09-01T00:00:00.000Z"), slots: 5, openedAt: new Date("2026-01-01") }),
+      { status: "OPEN" },
+      1,
+    );
+    expect(r.kind).toBe("ok");
+  });
+});
+
 describe("evaluateOpportunityPatch — no-op", () => {
   it("same-state OPEN→OPEN with no other change is an empty lifecycle write, no fan-out", () => {
     const r = evalPatch(state({ status: "OPEN" }), { status: "OPEN" });

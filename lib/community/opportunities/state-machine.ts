@@ -22,6 +22,7 @@
  * row. Pure + deterministic (inject `now`): unit-testable without a DB.
  */
 import type { PatchOpportunityInput } from "./schemas";
+import { deadlineDateToInstant } from "./deadline";
 
 export interface OpportunityCurrentState {
   status: string;
@@ -59,6 +60,26 @@ export function evaluateOpportunityPatch(
   const target = patch.status;
 
   if (target !== undefined && target !== from) {
+    // CJ-5 / codex CX-7: never (re)open past a non-null EFFECTIVE deadline.
+    // Every transition TO OPEN (PENDING/REJECTED/CLOSED → OPEN) must honour the
+    // deadline — previously only the accept path did, so an expired referral
+    // could be reopened and first-open fan-out would notify members even though
+    // browse filters hide it as expired. Combined-patch aware: a `deadline`
+    // supplied in the SAME PATCH is the effective one (the schema guarantees a
+    // supplied deadline is a future date, so a combined {deadline: future,
+    // status: OPEN} succeeds); otherwise the stored deadline governs.
+    if (target === "OPEN") {
+      const effectiveDeadline =
+        patch.deadline !== undefined
+          ? deadlineDateToInstant(patch.deadline)
+          : current.deadline;
+      if (
+        effectiveDeadline !== null &&
+        effectiveDeadline.getTime() < now.getTime()
+      ) {
+        return { kind: "error", status: 409, code: "deadline_passed" };
+      }
+    }
     if (from === "PENDING" && target === "OPEN") {
       const firstOpen = current.openedAt === null;
       data.status = "OPEN";

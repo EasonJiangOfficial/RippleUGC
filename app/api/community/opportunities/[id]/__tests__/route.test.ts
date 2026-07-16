@@ -107,6 +107,35 @@ describe("leader [id] route", () => {
     expect(data.status).toBeUndefined();
   });
 
+  it("T7: reopening an EXPIRED CLOSED row (no new deadline) → 409 deadline_passed, NO fan-out", async () => {
+    // Locked opportunity carries a past deadline; a bare status:OPEN reopen must
+    // be rejected and fan-out must NOT fire.
+    h.state.opportunity = {
+      id: "opp-1", status: "CLOSED", deadline: new Date("2020-01-01T00:00:00.000Z"),
+      slots: null, closeReason: "MANUAL", postedByUserId: "leader-1",
+    };
+    const { fanOutOpportunityOpen } = await import("@/lib/community/opportunities/notifications");
+    const res = await PATCH(patchReq({ status: "OPEN" }), ctx);
+    const body = await res.json();
+    expect(res.status).toBe(409);
+    expect(body.error).toBe("deadline_passed");
+    expect(fanOutOpportunityOpen).not.toHaveBeenCalled();
+    expect((h.prisma.communityOpportunity as { update: ReturnType<typeof vi.fn> }).update).not.toHaveBeenCalled();
+  });
+
+  it("T7: combined {deadline: future, status: OPEN} un-expires and reopens (200)", async () => {
+    h.state.opportunity = {
+      id: "opp-1", status: "CLOSED", deadline: new Date("2020-01-01T00:00:00.000Z"),
+      slots: null, closeReason: "MANUAL", postedByUserId: "leader-1",
+    };
+    const res = await PATCH(patchReq({ status: "OPEN", deadline: "2099-01-01" }), ctx);
+    expect(res.status).toBe(200);
+    const upd = (h.prisma.communityOpportunity as { update: ReturnType<typeof vi.fn> }).update;
+    expect(upd).toHaveBeenCalledWith(
+      expect.objectContaining({ data: expect.objectContaining({ status: "OPEN", deadline: expect.any(Date) }) }),
+    );
+  });
+
   it("PATCH with the flag disabled → 404", async () => {
     h.requireCommunityLeader.mockResolvedValue({
       userId: "leader-1", communityId: "comm-A", communityName: "A", teamRole: "OWNER", opportunitiesEnabled: false, error: null,
