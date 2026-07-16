@@ -6,7 +6,7 @@ import { TrialGate } from "./TrialGate";
 import { ReconcileGate } from "./ReconcileGate";
 import { useSession } from "next-auth/react";
 import { useRouter, usePathname } from "next/navigation";
-import { Spinner } from "@/components/ui/Spinner";
+import { RippleLoader } from "@/components/shadcn/ripple-loader";
 import { ToastProvider } from "@/lib/toast-context";
 import { PendingInviteResolver } from "@/components/invites/PendingInviteResolver";
 import { isResolvingPendingInvite } from "@/lib/invites/pending-invite-storage";
@@ -174,11 +174,7 @@ export const AppLayout = ({ children }: { children: React.ReactNode }) => {
   }, [pathname]);
 
   if (status === "loading" && !isPublicPage) {
-    return (
-      <div className="flex min-h-screen items-center justify-center">
-        <Spinner size="lg" />
-      </div>
-    );
+    return <RippleLoader variant="drop" />;
   }
 
   // Portfolio Maker is shell-less only for anonymous visitors (logged-in

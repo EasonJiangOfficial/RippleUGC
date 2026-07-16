@@ -27,8 +27,8 @@ vi.mock("next-auth/react", () => ({
   useSession: () => ({ data: { user: { role: "CREATOR" } }, status: "authenticated" }),
 }));
 
-vi.mock("@/components/ui/Spinner", () => ({
-  Spinner: () => <div data-testid="spinner" />,
+vi.mock("@/components/shadcn/ripple-loader", () => ({
+  RippleLoader: () => <div data-testid="spinner" />,
 }));
 
 import { TrialGate } from "@/components/layout/TrialGate";
