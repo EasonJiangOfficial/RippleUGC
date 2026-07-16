@@ -162,3 +162,101 @@ describe("AlertsDigestToggle · toggling", () => {
     expect(sw.getAttribute("aria-checked")).toBe("true");
   });
 });
+
+describe("AlertsDigestToggle · per-creator list integration", () => {
+  /**
+   * URL-routed fetch mock covering the bulk counts endpoint, the per-creator
+   * list endpoint (AlertsDigestCreatorList's GET, fetched only once expanded)
+   * and the per-creator PATCH — all live under the same AlertsDigestToggle
+   * mount here, exactly like the real Alerts page composes them.
+   */
+  function installFetch(initial: { enabledCount: number; totalCount: number }) {
+    let counts = { ...initial };
+    const creators = [
+      { id: "c1", name: "Casey", email: "casey@example.com", image: null, discordDigestEnabled: false, discord: { connected: true, channelMapped: true } },
+      { id: "c2", name: "Robin", email: "robin@example.com", image: null, discordDigestEnabled: true, discord: { connected: true, channelMapped: true } },
+      { id: "c3", name: "Jamie", email: "jamie@example.com", image: null, discordDigestEnabled: false, discord: { connected: true, channelMapped: true } },
+    ];
+    const mock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = init?.method ?? "GET";
+      if (method === "GET" && url === "/api/brand/alerts/digest") {
+        return { ok: true, json: () => Promise.resolve(counts) };
+      }
+      if (method === "GET" && url === "/api/brand/alerts/digest/creators") {
+        return { ok: true, json: () => Promise.resolve({ creators }) };
+      }
+      if (method === "PATCH" && url === "/api/brand/alerts/digest") {
+        const body = JSON.parse(String(init?.body)) as { discordDigestEnabled: boolean };
+        counts = {
+          enabledCount: body.discordDigestEnabled ? counts.totalCount : 0,
+          totalCount: counts.totalCount,
+        };
+        return { ok: true, json: () => Promise.resolve({ ok: true, updatedCount: counts.totalCount }) };
+      }
+      if (method === "PATCH" && url === "/api/brand/creators/c1/digest") {
+        const body = JSON.parse(String(init?.body)) as { discordDigestEnabled: boolean };
+        creators[0] = { ...creators[0], discordDigestEnabled: body.discordDigestEnabled };
+        counts = {
+          ...counts,
+          enabledCount: counts.enabledCount + (body.discordDigestEnabled ? 1 : -1),
+        };
+        return { ok: true, json: () => Promise.resolve({ ok: true }) };
+      }
+      return { ok: false, json: () => Promise.resolve({ error: "unexpected" }) };
+    });
+    fetchMock.mockImplementation(mock as unknown as typeof fetch);
+    return mock;
+  }
+
+  it("updates the mixed caption after toggling a single creator in the expanded list", async () => {
+    // c1 off, c2 on, c3 off — still mixed after flipping c1, so the caption
+    // (rather than disappearing into fully-on) is the thing under test.
+    installFetch({ enabledCount: 1, totalCount: 3 });
+    render(<AlertsDigestToggle />);
+
+    expect(
+      await screen.findByTestId("alerts-digest-mixed"),
+    ).toHaveTextContent("On for 1 of 3 creators");
+
+    fireEvent.click(screen.getByTestId("alerts-digest-manage-toggle"));
+    const c1Toggle = await screen.findByTestId(
+      "alerts-digest-creator-toggle-c1",
+    );
+    fireEvent.click(c1Toggle); // c1: off -> on
+
+    await waitFor(() =>
+      expect(screen.getByTestId("alerts-digest-mixed")).toHaveTextContent(
+        "On for 2 of 3 creators",
+      ),
+    );
+  });
+
+  it("mirrors a bulk change onto the expanded per-creator list without a second GET to the list endpoint", async () => {
+    const mock = installFetch({ enabledCount: 1, totalCount: 2 });
+    render(<AlertsDigestToggle />);
+    await screen.findByTestId("alerts-digest-toggle");
+
+    fireEvent.click(screen.getByTestId("alerts-digest-manage-toggle"));
+    await screen.findByTestId("alerts-digest-creator-toggle-c1");
+    const listGetCallsBefore = mock.mock.calls.filter(
+      ([input]) => String(input) === "/api/brand/alerts/digest/creators",
+    ).length;
+    expect(listGetCallsBefore).toBe(1);
+
+    // Bulk-set everyone ON.
+    fireEvent.click(screen.getByTestId("alerts-digest-toggle"));
+
+    await waitFor(() =>
+      expect(
+        screen.getByTestId("alerts-digest-creator-toggle-c1"),
+      ).toHaveAttribute("aria-checked", "true"),
+    );
+    const listGetCallsAfter = mock.mock.calls.filter(
+      ([input]) => String(input) === "/api/brand/alerts/digest/creators",
+    ).length;
+    // The per-creator row updated WITHOUT the list re-fetching from the
+    // network — purely local sync via the bulkChange prop.
+    expect(listGetCallsAfter).toBe(1);
+  });
+});

@@ -9,21 +9,29 @@
  *
  * State display: ON if every creator in the org has the digest enabled, OFF
  * if none do. When it's MIXED (some on, some off — e.g. a creator was opted
- * out individually via the per-creator toggle on their detail page), the
- * switch itself renders in the OFF position but a caption discloses the
- * split ("On for X of Y creators") so the control never lies about state.
- * Toggling ALWAYS bulk-sets every creator to the new value — clicking from
- * mixed always moves to fully-on first (matches the switch's own
- * checked=false rendering while mixed).
+ * out individually via the per-creator list below), the switch itself
+ * renders in the OFF position but a caption discloses the split ("On for X
+ * of Y creators") so the control never lies about state. Toggling ALWAYS
+ * bulk-sets every creator to the new value — clicking from mixed always
+ * moves to fully-on first (matches the switch's own checked=false rendering
+ * while mixed).
  *
- * The per-creator override (CreatorDigestToggleCard) is untouched; this is
- * purely a bulk convenience sitting on top of the same column.
+ * Owns the "Manage per creator" list (AlertsDigestCreatorList) rendered
+ * inside this same card (owner decision 2026-07-16: relocated here from the
+ * creator-detail pages' CreatorDigestToggleCard / CreatorInfoCard checkbox,
+ * both removed). Sync between the bulk switch and the per-creator rows is
+ * pure local state (no extra fetches, see the two callbacks below) so this
+ * component's existing mount-fetch / toggle-PATCH contract is unchanged.
  */
 import { useEffect, useState } from "react";
 import { MessageSquare } from "lucide-react";
 import { GlassCard } from "@/components/ui/GlassCard";
 import { Toggle } from "@/components/ui/Toggle";
 import { useToast } from "@/lib/toast-context";
+import {
+  AlertsDigestCreatorList,
+  type BulkDigestChange,
+} from "./AlertsDigestCreatorList";
 
 interface DigestCounts {
   enabledCount: number;
@@ -38,6 +46,10 @@ export function AlertsDigestToggle() {
     totalCount: 0,
   });
   const [saving, setSaving] = useState(false);
+  // Bumped after a successful bulk PATCH so the (possibly-expanded)
+  // per-creator list below mirrors the new value onto every row it already
+  // loaded — purely local, no second GET.
+  const [bulkChange, setBulkChange] = useState<BulkDigestChange | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -77,12 +89,26 @@ export function AlertsDigestToggle() {
       toast.success(
         next ? "Daily digest on for all creators" : "Daily digest off for all creators",
       );
+      setBulkChange((prevChange) => ({
+        value: next,
+        version: (prevChange?.version ?? 0) + 1,
+      }));
     } catch {
       setCounts(prev);
       toast.error("Could not update the digest setting");
     } finally {
       setSaving(false);
     }
+  };
+
+  // A per-creator row changed in the list below — adjust the aggregate count
+  // locally (no GET) so the mixed caption never goes stale.
+  const handleCreatorChanged = (wasEnabled: boolean, isEnabled: boolean) => {
+    if (wasEnabled === isEnabled) return;
+    setCounts((c) => ({
+      ...c,
+      enabledCount: c.enabledCount + (isEnabled ? 1 : -1),
+    }));
   };
 
   if (!loaded) return null;
@@ -107,6 +133,10 @@ export function AlertsDigestToggle() {
           applies it to everyone; turning it off applies to everyone too.
         </p>
       )}
+      <AlertsDigestCreatorList
+        bulkChange={bulkChange}
+        onCreatorChanged={handleCreatorChanged}
+      />
     </GlassCard>
   );
 }

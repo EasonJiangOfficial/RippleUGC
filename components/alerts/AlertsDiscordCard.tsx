@@ -12,7 +12,10 @@
  * Both variants also get:
  *  - AlertsDigestToggle — the brand/community-WIDE "Daily Discord digest" bulk
  *    on/off control (org-kind-agnostic; same component, same endpoint for both
- *    variants since the digest worker already serves both org kinds).
+ *    variants since the digest worker already serves both org kinds). It also
+ *    owns the "Manage per creator" expandable list (AlertsDigestCreatorList)
+ *    — the only per-creator digest control now that the creator-detail-page
+ *    versions are gone (owner decision 2026-07-16).
  *  - AlertRoutingMatrix — the Phase-2 per-alert-type auto-ping grid plus the
  *    shared Wins channel picker (self-hiding until Discord is connected). The
  *    per-alert manual "Ping Discord" lives on each AlertCard.

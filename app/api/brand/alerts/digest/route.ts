@@ -20,8 +20,12 @@
  * below is scoped `where: { brandId }`. No client-supplied org id exists on
  * this route, so there is no id to spoof.
  *
- * The per-creator override (CreatorDigestToggleCard / the per-[id] digest
- * route) is untouched — this bulk control just mass-sets the same column.
+ * The per-creator override now lives in the Alerts page's "Manage per
+ * creator" list (components/alerts/AlertsDigestCreatorList.tsx), which
+ * reuses the per-[id] digest route below unchanged (owner decision
+ * 2026-07-16: the old creator-detail-page controls — CreatorDigestToggleCard
+ * / CreatorInfoCard's checkbox — are gone). This bulk control just mass-sets
+ * the same column.
  */
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";

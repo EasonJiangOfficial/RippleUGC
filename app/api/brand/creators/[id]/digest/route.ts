@@ -8,6 +8,14 @@
  * otherwise). Mirrors the community info route's guard; the digest worker is
  * shared across both org kinds. Brands already have the Discord connect +
  * channel-mapping UI in brand settings, so this route only owns the toggle.
+ *
+ * PATCH is REUSED (unchanged) by the Alerts page's per-creator digest list
+ * (components/alerts/AlertsDigestCreatorList.tsx) — the old caller,
+ * CreatorDigestToggleCard on the creator-detail page, was removed (owner
+ * decision 2026-07-16). That list's GET (listing every creator at once) is a
+ * separate sibling route, app/api/brand/alerts/digest/creators/route.ts,
+ * which batches Discord-status resolution instead of calling THIS GET once
+ * per creator.
  */
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
