@@ -169,6 +169,14 @@ model User {
   /// (same limitation `orgType` itself has for team members; see lib/auth.ts).
   showNotificationBell Boolean @default(true)
 
+  /// Brand-level (role=BRAND) payout rail the brand's pay cycles use to pay
+  /// creators when a cycle CLOSES. STRIPE_CONNECT (default, back-compat for every
+  /// existing brand) auto-debits the brand's connected bank at close and covers
+  /// the per-creator Connect fees; WISE runs an automatic batch payout at close
+  /// from the brand's OWN Wise balance. Read FRESH from DB at close-time by the
+  /// routing resolver (lib/pay-cycle-service.ts). Meaningless for non-brand rows.
+  brandPayoutMethod BrandPayoutMethod @default(STRIPE_CONNECT)
+
   /// Delivery status from Resend / SES bounce + complaint webhooks.
   /// "ok"         — no delivery problems recorded
   /// "bounced"    — hard bounce (mailbox full / does-not-exist / blocked)
@@ -1177,6 +1185,14 @@ model SiteSettings {
   // PayPal/Wise lane. Read by both the Next app AND the Railway worker via the
   // same DB. Replaces the legacy STRIPE_CONNECT_ENABLED env flag.
   stripeConnectEnabled Boolean @default(true)
+
+  // Master switch for the automatic Wise batch-payout lane (brands whose
+  // brandPayoutMethod = WISE). Default ON — an INDEPENDENT admin kill switch from
+  // stripeConnectEnabled: Wise pays from the brand's OWN Wise balance, a separate
+  // rail. When off, closing a WISE-routed cycle falls back to the manual lane and
+  // no batch job is enqueued. Read FRESH by the cycle-close routing decision (a
+  // money seam — pass { fresh: true }) via getWisePayoutsEnabled.
+  wisePayoutsEnabled Boolean @default(true)
 
   // Public creator inspiration settings
   inspirationAutoRefresh     Boolean @default(true) // enable daily auto-refresh
@@ -2349,6 +2365,15 @@ enum PayoutBankStatus {
   IN_TRANSIT
   PAID
   FAILED
+}
+
+/// Which payout rail a brand's pay cycles use to pay creators at close.
+/// STRIPE_CONNECT = existing rail (brand's connected bank auto-debited at close,
+/// brand covers Connect fees). WISE = automatic batch payout at close from the
+/// brand's own Wise balance. Persisted as `User.brandPayoutMethod`.
+enum BrandPayoutMethod {
+  STRIPE_CONNECT
+  WISE
 }
 
 model PayCycle {

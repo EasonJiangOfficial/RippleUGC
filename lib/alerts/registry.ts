@@ -32,6 +32,7 @@ export const ALERT_SOURCES = {
   VA_WARMUP_REMINDER: "worker/va-warmup-reminder",
   DRIVE_WATCH: "worker/drive-watch",
   STRIPE_CONNECT_PAYOUTS: "worker/stripe-connect-payouts",
+  WISE_BATCH_PAYOUTS: "worker/wise-batch-payouts",
   WORKER_PROCESS: "worker/process",
   MATCH_VIDEOS: "worker/match-videos",
   ALERT_WEBHOOK_DISPATCH: "worker/alert-webhook-dispatch",
@@ -59,6 +60,7 @@ export const ALERT_SOURCES = {
   CRON_PAYDAY_VIEW_REFRESH: "cron/payday-view-refresh",
   CRON_SAPIENT_POLL_SWEEP: "cron/sapient-poll-sweep",
   CRON_STRIPE_CONNECT_PAYOUTS: "cron/stripe-connect-payouts",
+  CRON_WISE_BATCH_PAYOUTS: "cron/wise-batch-payouts",
   // ULTRA editor pool stale sweep (Inc 6b) — unclaimed >2h admin alerts.
   CRON_EDITOR_POOL_STALE_SWEEP: "cron/editor-pool-stale-sweep",
   // ULTRA late-rollover sweep (Inc 5b) — marks unfilmed script rows LATE past
@@ -186,6 +188,20 @@ export const ALERT_CODES = {
   // fire, and unattended sentinel-unlock on a money seam is too risky) — an
   // operator must decide. Entity-scoped per cycle so it dedupes across ticks.
   STRIPE_CONNECT_STRAND_DETECTED: "STRIPE_CONNECT_STRAND_DETECTED",
+  // Wise batch enqueue failed AFTER a WISE-routed pay cycle's close tx already
+  // committed. The cycle is CLOSED and its Payment rows were sentinel-stamped WISE
+  // inside the close tx, but the follow-up `wiseBatchPayoutQueue.add` threw — so no
+  // batch job will run. Rows stay PENDING+WISE (still payable by the manual Wise
+  // "Pay Now" lane by hand). The strand observer also catches this durably; we alert
+  // at the source so an operator sees it immediately. Entity-scoped per cycle.
+  WISE_BATCH_ENQUEUE_FAILED: "WISE_BATCH_ENQUEUE_FAILED",
+  // Strand observer found a CLOSED cycle with Payment rows sentinel-stamped WISE
+  // still PENDING past the threshold — the batch job never claimed them (enqueue
+  // failure, a job that errored before claiming, OR a legitimately unfunded/short
+  // balance the brand hasn't topped up). An operator/brand must reconcile: top up
+  // the Wise balance and re-run, or pay by hand. Entity-scoped per cycle (dedupes
+  // across hourly ticks).
+  WISE_BATCH_STRAND_DETECTED: "WISE_BATCH_STRAND_DETECTED",
   // Codex F5(a) — a Connect cycle's funding failed PRE-DEBIT (no ACH debit ever
   // succeeded: no usable brand funding source, or the PaymentIntent came back
   // requires_payment_method/canceled). Its PENDING transfers were cancelled and

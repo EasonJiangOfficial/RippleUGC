@@ -42,7 +42,30 @@ export async function GET(_req: NextRequest, { params }: Params) {
     return NextResponse.json({ error: "Pay cycle not found" }, { status: 404 });
   }
 
-  const preview = await previewCycleFundingBreakdown(payCycleId);
+  // WISE-routed brands: there is NO Stripe fee breakdown — creators are paid from the
+  // brand's own Wise balance and Wise charges its own fees. Return a Wise-branch
+  // payload the close-confirm modal renders as its Wise copy (no Stripe fee lines),
+  // and never run the Connect preview (which would compute an irrelevant breakdown).
+  const brand = await prisma.user.findUnique({
+    where: { id: brandId! },
+    select: { brandPayoutMethod: true },
+  });
+  if (brand?.brandPayoutMethod === "WISE") {
+    return NextResponse.json({ method: "WISE" });
+  }
+
+  let preview: Awaited<ReturnType<typeof previewCycleFundingBreakdown>>;
+  try {
+    preview = await previewCycleFundingBreakdown(payCycleId);
+  } catch (err) {
+    // C4: the cycle can be deleted between the ownership read above and this call
+    // (computeFundingPlan throws "Pay cycle not found"). Treat a mid-request delete
+    // as 404, never a 500.
+    if (err instanceof Error && err.message === "Pay cycle not found") {
+      return NextResponse.json({ error: "Pay cycle not found" }, { status: 404 });
+    }
+    throw err;
+  }
   if (!preview) {
     return NextResponse.json(
       { error: "No funding preview available" },

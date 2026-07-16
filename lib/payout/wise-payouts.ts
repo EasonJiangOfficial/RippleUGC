@@ -21,6 +21,7 @@
 import crypto from "crypto";
 import { decrypt } from "@/lib/encrypt";
 import { prisma } from "@/lib/prisma";
+import { wiseGetBalances, sumAvailableBalance } from "@/lib/payout/wise-client";
 
 const WISE_SANDBOX_BASE = "https://api.sandbox.transferwise.tech";
 const WISE_LIVE_BASE = "https://api.wise.com";
@@ -359,6 +360,35 @@ export async function sendWisePayout(
     };
   } catch (err: unknown) {
     const msg = err instanceof Error ? err.message : "Unknown Wise payout error";
+    return { ok: false, error: msg };
+  }
+}
+
+/**
+ * Batch pre-flight: the brand's AVAILABLE Wise balance in the given currency.
+ *
+ * Reuses the SAME integration loader (token/profile/live) as the payout flow, then
+ * hits the v4 balances endpoint. Returns a structured result — the batch job uses
+ * this to decide, all-or-nothing, whether to send the whole cycle: if the balance
+ * is short (or unknown), it sends NOTHING and alerts the brand to top up. Never
+ * throws.
+ */
+export async function getWiseAvailableBalance(
+  brandId: string,
+  currency: "USD",
+): Promise<{ ok: true; availableUsd: number } | { ok: false; error: string }> {
+  try {
+    const loaded = await loadWiseIntegration(brandId);
+    if (!loaded.ok) return { ok: false, error: loaded.error };
+
+    const { token, profileId, live } = loaded.value;
+    const balances = await wiseGetBalances(token, live, profileId);
+    if (balances === null) {
+      return { ok: false, error: "Unable to read Wise balance" };
+    }
+    return { ok: true, availableUsd: sumAvailableBalance(balances, currency) };
+  } catch (err: unknown) {
+    const msg = err instanceof Error ? err.message : "Unknown Wise balance error";
     return { ok: false, error: msg };
   }
 }

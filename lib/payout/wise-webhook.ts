@@ -166,7 +166,7 @@ function appendDelivery(
  * Maps a Wise transfer state to our internal Payment status.
  * Returns null for states we want to leave unchanged.
  */
-function mapWiseStateToPaymentStatus(
+export function mapWiseStateToPaymentStatus(
   state: string,
 ): "CONFIRMED" | "FAILED" | "SENT" | null {
   switch (state) {

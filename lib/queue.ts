@@ -284,6 +284,25 @@ export const stripeConnectPayoutQueue = new Queue("stripe-connect-payouts", {
   },
 });
 
+// ─── Wise batch-payout queue ────────────────────────────────────────────────
+// Automatic batch payout when a WISE-routed pay cycle closes: one `batch` job per
+// cycle (jobId `wise-batch-<payCycleId>` dedups a double-close), plus hourly
+// `track-payouts` (reconcile stale SENT rows) and `strand-recovery` (alert on a
+// CLOSED WISE cycle whose rows never got claimed) observer ticks — mirrors the
+// stripe-connect-payouts queue shape.
+export const wiseBatchPayoutQueue = new Queue("wise-batch-payouts", {
+  connection: getRedisConnection(),
+  defaultJobOptions: {
+    attempts: 5,
+    backoff: {
+      type: "exponential",
+      delay: 60_000,
+    },
+    removeOnComplete: { count: 500 },
+    removeOnFail: { count: 1_000 },
+  },
+});
+
 // ─── Scrape queue (runs on Railway worker to avoid Vercel IP blocks) ────────
 
 export const scrapeQueue = new Queue("scrape-creator", {

@@ -20,12 +20,19 @@ import {
   type VideoEarningsCampaign,
   type VideoEarningsPostRow,
 } from "@/lib/video-earnings";
-import { getStripeConnectEnabled } from "@/lib/site-settings";
+import {
+  getStripeConnectEnabled,
+  getWisePayoutsEnabled,
+} from "@/lib/site-settings";
 import { brandHasUsableConnectFundingSource } from "@/lib/stripe/connect-funding";
 import {
   prepareStripeConnectPayoutsForCycle,
   CONNECT_PAYMENT_PROVIDER,
 } from "@/lib/stripe/connect-payouts-worker";
+import {
+  enqueueWiseBatchPayout,
+  WISE_PAYMENT_PROVIDER,
+} from "@/lib/payout/wise-batch-queue";
 import { acquirePayCycleBoundaryLock } from "@/lib/pay-cycle-boundary-lock";
 import { recordAlert } from "@/lib/alerts/record";
 import { ALERT_SOURCES, ALERT_CODES } from "@/lib/alerts/registry";
@@ -552,6 +559,54 @@ type ClosedPayCycle = Prisma.PayCycleGetPayload<{
   };
 }>;
 
+/**
+ * Which money lane a closing cycle routes through, decided ONCE before the close
+ * tx from the brand's chosen `brandPayoutMethod` (read FRESH) + the relevant admin
+ * kill switch + the brand's usable rail:
+ *   - CONNECT       — the brand chose STRIPE_CONNECT, Connect is ON, and the brand
+ *                     has a usable ACTIVE funding source (BYTE-IDENTICAL to the
+ *                     pre-choice behaviour — the regression bar for every existing
+ *                     brand, which defaults to STRIPE_CONNECT).
+ *   - WISE_BATCH    — the brand chose WISE, the Wise lane is ON, and the brand has a
+ *                     CONNECTED Wise integration (status re-checked live: a
+ *                     soft-disconnect keeps creds but flips status).
+ *   - LEGACY_MANUAL — anything else: no sentinel, no prep, no enqueue (the brand
+ *                     pays each creator by hand via the manual Pay-Now lane).
+ */
+type PayoutRoute = "CONNECT" | "WISE_BATCH" | "LEGACY_MANUAL";
+
+async function resolvePayoutRoute(brandId: string): Promise<PayoutRoute> {
+  // FRESH read of the brand's chosen rail. A missing/default column ⇒ STRIPE_CONNECT
+  // (back-compat: every pre-existing brand behaves exactly as before).
+  const brand = await prisma.user.findUnique({
+    where: { id: brandId },
+    select: { brandPayoutMethod: true },
+  });
+  const method = brand?.brandPayoutMethod ?? "STRIPE_CONNECT";
+
+  if (method === "WISE") {
+    // INDEPENDENT rail — the brand's OWN Wise balance. Must NOT consult
+    // stripeConnectEnabled; it is gated solely by the Wise admin kill switch.
+    if (!(await getWisePayoutsEnabled({ fresh: true }))) return "LEGACY_MANUAL";
+    // Status re-check is MANDATORY: a soft-disconnect (DELETE /api/brand/integrations/wise)
+    // retains the encrypted creds but flips status → DISCONNECTED, so a `provider=WISE`
+    // row without `status=CONNECTED` must fall back to the manual lane, never batch.
+    const integration = await prisma.paymentIntegration.findFirst({
+      where: { brandId, provider: "WISE", status: "CONNECTED" },
+      select: { id: true },
+    });
+    return integration ? "WISE_BATCH" : "LEGACY_MANUAL";
+  }
+
+  // STRIPE_CONNECT (default) — evaluate EXACTLY the pre-existing predicate, same
+  // short-circuit order, so this branch is byte-identical to the old behaviour:
+  //   (toggle ON) && (brand has a usable ACTIVE funding source).
+  if (!(await getStripeConnectEnabled({ fresh: true }))) return "LEGACY_MANUAL";
+  return (await brandHasUsableConnectFundingSource(brandId))
+    ? "CONNECT"
+    : "LEGACY_MANUAL";
+}
+
 async function maybePrepareStripeConnectPayouts(
   payCycleId: string,
   connectEnabled: boolean,
@@ -577,24 +632,20 @@ export async function closePayCycle(
   if (!payCycle) throw new Error("Pay cycle not found");
   if (payCycle.status !== "OPEN") throw new Error("Pay cycle is not open");
 
-  // Capture the Connect ROUTING decision ONCE, before the tx, and thread the SAME
-  // value through both the in-tx pre-stamp below and the post-commit prep. Reading
-  // it twice could straddle a toggle flip and either re-open the double-pay window
-  // or strand pre-stamped rows. The cycle routes through Connect ONLY when BOTH:
-  //   (a) the global admin toggle is ON — read FRESH (bypass the 30 s cache) so an
-  //       admin OFF routes new cycles to legacy immediately; AND
-  //   (b) THIS brand has a usable ACTIVE funding source (Codex F1). Without (b) a
-  //       default-ON deploy would take the Connect lane for brands that cannot be
-  //       debited (no/inactive BrandFundingSource), stranding every such cycle:
-  //       the fund job flips the funding to FAILED while the Payment rows stay
-  //       sentinel-locked, so neither the Connect nor the legacy lane can pay. This
-  //       is the SAME "ACTIVE funding source" signal the Close-Cycle button label
-  //       promises, so the label and the routing can never diverge.
-  // When either is false the cycle is routed WHOLLY to the legacy lane below: no
-  // sentinel pre-stamp, no prep — exactly the pre-Connect behaviour.
-  const connectEnabled =
-    (await getStripeConnectEnabled({ fresh: true })) &&
-    (await brandHasUsableConnectFundingSource(payCycle.brandId));
+  // Capture the ROUTING decision ONCE, before the tx, and thread the SAME value
+  // through both the in-tx pre-stamp below and the post-commit prep/enqueue. Reading
+  // it twice could straddle a toggle flip and either re-open the double-pay window or
+  // strand pre-stamped rows. The 3-way resolver reads the brand's chosen rail FRESH:
+  //   - CONNECT: the global toggle is ON (read FRESH so an admin OFF routes new
+  //     cycles to legacy immediately) AND this brand has a usable ACTIVE funding
+  //     source (Codex F1) — otherwise a default-ON deploy would take the Connect lane
+  //     for brands that cannot be debited, stranding every such cycle. Byte-identical
+  //     to the pre-choice behaviour for the STRIPE_CONNECT default.
+  //   - WISE_BATCH: the Wise kill switch is ON AND the brand has a CONNECTED Wise
+  //     integration (an INDEPENDENT rail — never gated on stripeConnectEnabled).
+  //   - LEGACY_MANUAL: anything else — no sentinel pre-stamp, no prep, no enqueue,
+  //     exactly the pre-Connect behaviour (the brand pays each creator by hand).
+  const route = await resolvePayoutRoute(payCycle.brandId);
 
   const closed = await prisma.$transaction(
     async (tx) => {
@@ -710,7 +761,7 @@ export async function closePayCycle(
       // claimed. Prep then UNLOCKS the ineligible creators' rows back to null
       // (legacy-payable) — see lockEligiblePaymentRows. No Stripe API call is
       // made here; this is a pure DB stamp.
-      if (connectEnabled) {
+      if (route === "CONNECT") {
         await tx.payment.updateMany({
           where: {
             payCycleId,
@@ -718,6 +769,22 @@ export async function closePayCycle(
             provider: null,
           },
           data: { provider: CONNECT_PAYMENT_PROVIDER },
+        });
+      } else if (route === "WISE_BATCH") {
+        // Mirror the Connect pre-stamp for the Wise batch lane: mark EVERY still-
+        // legacy Payment row of THIS cycle with the WISE sentinel inside the close
+        // tx (same row filter). This MARKS the cycle WISE-routed so the strand
+        // observer can find it and lets the batch load exactly its own rows. It does
+        // NOT block the manual Wise "Pay Now" lane (that lane allows provider WISE);
+        // mutual exclusion between batch + a manual Pay-Now is the status-based
+        // atomic claim (PENDING/APPROVED → SENT), so exactly one settles each row.
+        await tx.payment.updateMany({
+          where: {
+            payCycleId,
+            status: { in: ["PENDING", "APPROVED"] },
+            provider: null,
+          },
+          data: { provider: WISE_PAYMENT_PROVIDER },
         });
       }
 
@@ -735,9 +802,10 @@ export async function closePayCycle(
     { timeout: 30_000, maxWait: 5_000 },
   );
 
-  // Stripe Connect prep is DB-only + toggle-gated and must run on a COMMITTED
-  // cycle — keep it AFTER the tx so it never holds the boundary lock. Uses the
-  // SAME captured `connectEnabled` as the in-tx pre-stamp above.
+  // Post-commit lane work runs on a COMMITTED cycle — kept AFTER the tx so it never
+  // holds the boundary lock. Uses the SAME captured `route` as the in-tx pre-stamp
+  // above: CONNECT → DB-only prep; WISE_BATCH → enqueue the batch job; LEGACY →
+  // nothing.
   //
   // STRAND-ON-PREP-FAILURE guard: the close tx has ALREADY committed (money is
   // not lost). But when Connect is on, every Payment row of this cycle was
@@ -747,24 +815,52 @@ export async function closePayCycle(
   // signal and no re-prep path. Record an operator alert BEFORE re-raising, so the
   // failure both surfaces to the caller (the throw) and is recoverable by ops.
   // recordAlert never throws, so the original error is always the one propagated.
-  try {
-    await maybePrepareStripeConnectPayouts(payCycleId, connectEnabled);
-  } catch (err) {
-    await recordAlert({
-      severity: "ERROR",
-      source: ALERT_SOURCES.STRIPE_CONNECT_PAYOUTS,
-      code: ALERT_CODES.STRIPE_CONNECT_PREP_FAILED,
-      message: `Stripe Connect prep FAILED after pay cycle ${payCycleId} was already CLOSED — its Payment rows are sentinel-locked to Connect but no funding/transfer rows exist, so the cycle is payable by neither lane until prep is re-run or reconciled by hand. ${err instanceof Error ? err.message : String(err)}`,
-      error: err,
-      entityType: "payCycle",
-      entityId: payCycleId,
-      context: {
-        payCycleId,
-        brandId: payCycle.brandId,
-        error: err instanceof Error ? err.message : String(err),
-      },
-    });
-    throw err;
+  if (route === "CONNECT") {
+    try {
+      await maybePrepareStripeConnectPayouts(payCycleId, true);
+    } catch (err) {
+      await recordAlert({
+        severity: "ERROR",
+        source: ALERT_SOURCES.STRIPE_CONNECT_PAYOUTS,
+        code: ALERT_CODES.STRIPE_CONNECT_PREP_FAILED,
+        message: `Stripe Connect prep FAILED after pay cycle ${payCycleId} was already CLOSED — its Payment rows are sentinel-locked to Connect but no funding/transfer rows exist, so the cycle is payable by neither lane until prep is re-run or reconciled by hand. ${err instanceof Error ? err.message : String(err)}`,
+        error: err,
+        entityType: "payCycle",
+        entityId: payCycleId,
+        context: {
+          payCycleId,
+          brandId: payCycle.brandId,
+          error: err instanceof Error ? err.message : String(err),
+        },
+      });
+      throw err;
+    }
+  } else if (route === "WISE_BATCH") {
+    // Post-commit Wise batch enqueue, guarded EXACTLY like the Connect prep above:
+    // the close tx already committed (money is safe) and stamped the cycle's rows
+    // WISE. If the enqueue throws, no batch job runs — the rows stay PENDING+WISE
+    // (still manually payable), but that would strand SILENTLY. Record an ops alert
+    // BEFORE re-raising so the failure both surfaces to the caller and is durably
+    // visible (the strand observer is the backstop). recordAlert never throws.
+    try {
+      await enqueueWiseBatchPayout(payCycleId);
+    } catch (err) {
+      await recordAlert({
+        severity: "ERROR",
+        source: ALERT_SOURCES.WISE_BATCH_PAYOUTS,
+        code: ALERT_CODES.WISE_BATCH_ENQUEUE_FAILED,
+        message: `Wise batch enqueue FAILED after pay cycle ${payCycleId} was already CLOSED — its Payment rows are sentinel-stamped WISE but no batch job was enqueued, so no automatic payout will run until this is re-enqueued or the creators are paid via the manual Wise lane by hand. ${err instanceof Error ? err.message : String(err)}`,
+        error: err,
+        entityType: "payCycle",
+        entityId: payCycleId,
+        context: {
+          payCycleId,
+          brandId: payCycle.brandId,
+          error: err instanceof Error ? err.message : String(err),
+        },
+      });
+      throw err;
+    }
   }
 
   return closed;

@@ -866,9 +866,19 @@ export async function previewCycleFundingBreakdown(
   payCycleId: string,
 ): Promise<{ breakdown: FundingBreakdown; totalDebitCents: number } | null> {
   if (!(await enabled())) return null;
-  const plan = await prisma.$transaction((tx) =>
-    computeFundingPlan(tx, payCycleId, true),
-  );
+  const plan = await prisma.$transaction(async (tx) => {
+    // C2 (era-aware preview): a re-close finds an existing PayCycleFunding whose era
+    // is PINNED by its achFeeCents-null discriminator. Deriving applyFees from it —
+    // instead of hard-coding NEW (true) — stops the preview from showing phantom
+    // NEW-era fee lines the actual re-close (which stays OLD-era) will never charge.
+    // A first-close (no existing row) assumes NEW, exactly as before.
+    const existing = await tx.payCycleFunding.findUnique({
+      where: { payCycleId },
+      select: { achFeeCents: true },
+    });
+    const applyFees = existing ? existing.achFeeCents !== null : true;
+    return computeFundingPlan(tx, payCycleId, applyFees);
+  });
   if (plan.fundableCount === 0 || !plan.breakdown) return null;
   return {
     breakdown: plan.breakdown,

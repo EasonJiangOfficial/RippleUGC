@@ -50,6 +50,24 @@ export async function getStripeConnectEnabled(opts?: {
   return settings.stripeConnectEnabled;
 }
 
+/**
+ * Returns the master Wise batch-payout switch (`SiteSettings.wisePayoutsEnabled`,
+ * default ON). INDEPENDENT of `stripeConnectEnabled` — Wise pays creators from the
+ * brand's OWN Wise balance, a separate rail, so the two kill switches never gate
+ * each other.
+ *
+ * ⚠️ KILL-SWITCH FRESHNESS: same worker/web split-cache caveat as
+ * `getStripeConnectEnabled` — the cycle-close routing decision is a MONEY seam, so
+ * it passes `{ fresh: true }` to halt the Wise lane within one close instead of up
+ * to 30 s later.
+ */
+export async function getWisePayoutsEnabled(opts?: {
+  fresh?: boolean;
+}): Promise<boolean> {
+  const settings = await getSiteSettings(opts);
+  return settings.wisePayoutsEnabled;
+}
+
 /** Invalidate the in-memory cache (call after PATCH). */
 export function invalidateSettingsCache() {
   cached = null;

@@ -1,0 +1,348 @@
+/**
+ * Wise batch-payout orchestration (worker-side).
+ *
+ * Runs when a WISE-routed pay cycle CLOSES: pays every Wise-eligible creator in the
+ * cycle from the brand's OWN Wise balance in one pass. Reuses the SAME primitives as
+ * the manual "Pay Now" lane (sendWisePayout — idempotent via a deterministic
+ * customerTransactionId; the exact status-based atomic claim), so the two lanes can
+ * never double-pay a row.
+ *
+ * Invariants:
+ *  - ALL-OR-NOTHING pre-flight: if the brand's available USD balance can't cover the
+ *    whole Wise-eligible total, send NOTHING and alert the brand to top up — never
+ *    half-drain a cycle.
+ *  - SKIP, don't fail: a creator whose method isn't WISE / has no wiseEmail is left
+ *    PENDING for the manual lane (mirrors Connect's INELIGIBLE), never errored.
+ *  - PER-CREATOR ISOLATION: one creator's failure (FAILED + brand notification) must
+ *    never abort the rest of the batch.
+ *  - MANDATORY providerPayoutId persist: the transferId is saved on every SENT row —
+ *    the Wise webhook joins reconciliation on it, so an unsaved id = a stuck row.
+ *
+ * Never imported into the Next.js app — the worker owns it (the close path enqueues
+ * via the leaf `wise-batch-queue` module instead).
+ */
+import { prisma } from "@/lib/prisma";
+import { decrypt } from "@/lib/encrypt";
+import { toNum } from "@/lib/money";
+import {
+  sendWisePayout,
+  getWiseAvailableBalance,
+  getWiseTransferStatus,
+} from "@/lib/payout/wise-payouts";
+import { mapWiseStateToPaymentStatus } from "@/lib/payout/wise-webhook";
+import { WISE_PAYMENT_PROVIDER } from "@/lib/payout/wise-batch-queue";
+import { createNotification } from "@/lib/notification-service";
+import { recordAlert } from "@/lib/alerts/record";
+import { ALERT_SOURCES, ALERT_CODES } from "@/lib/alerts/registry";
+
+interface EligiblePayout {
+  paymentId: string;
+  creatorId: string;
+  amount: number;
+  wiseEmail: string;
+  recipientName: string;
+}
+
+function parseWiseEmail(encryptedDetails: string): string | undefined {
+  try {
+    const parsed = JSON.parse(decrypt(encryptedDetails));
+    if (parsed && typeof parsed === "object") {
+      const email = (parsed as { wiseEmail?: unknown }).wiseEmail;
+      if (typeof email === "string" && email.trim().length > 0) {
+        return email.trim();
+      }
+    }
+  } catch {
+    /* corrupted / undecryptable details → treat as no email (skip) */
+  }
+  return undefined;
+}
+
+/**
+ * Resolve which of the cycle's batch rows are Wise-payable right now. Rows that are
+ * detached, self-payments, non-WISE, or missing a wiseEmail are SKIPPED (left
+ * PENDING for the manual lane) rather than errored.
+ */
+async function resolveEligiblePayouts(
+  brandId: string,
+  payCycleId: string,
+): Promise<EligiblePayout[]> {
+  const rows = await prisma.payment.findMany({
+    where: {
+      payCycleId,
+      status: { in: ["PENDING", "APPROVED"] },
+      // The batch owns exactly the rows sentinel-stamped WISE at close, plus any
+      // that were somehow left null. Never touches STRIPE_CONNECT/PAYPAL rows.
+      OR: [{ provider: null }, { provider: WISE_PAYMENT_PROVIDER }],
+    },
+    include: { creator: { select: { id: true, name: true, email: true } } },
+  });
+
+  const eligible: EligiblePayout[] = [];
+  for (const row of rows) {
+    // Detached row (creator deleted → creatorId SET NULL): can't pay, leave as-is.
+    if (!row.creatorId || !row.creator) continue;
+    // Self-payment leak guard (org paying its own owner): never move money.
+    if (row.brandId && row.creatorId === row.brandId) continue;
+
+    const info = await prisma.creatorPayoutInfo.findUnique({
+      where: { creatorId_brandId: { creatorId: row.creatorId, brandId } },
+    });
+    if (!info || info.method !== "WISE") continue; // manual lane / not Wise → skip
+    const wiseEmail = parseWiseEmail(info.details);
+    if (!wiseEmail) continue; // no Wise email → skip (manual lane flags it)
+
+    eligible.push({
+      paymentId: row.id,
+      creatorId: row.creatorId,
+      amount: toNum(row.amount),
+      wiseEmail,
+      recipientName: row.creator.name?.trim() || row.creator.email || "Creator",
+    });
+  }
+  return eligible;
+}
+
+/** Pays one creator with full failure isolation. Never throws. */
+async function payOneCreator(
+  brandId: string,
+  e: EligiblePayout,
+): Promise<void> {
+  // Atomic claim — flip PENDING/APPROVED → SENT only if still unclaimed. Identical
+  // predicate to the manual Wise Pay-Now route, so a concurrent manual click and the
+  // batch race on the SAME row and exactly one wins (the loser's updateMany matches
+  // 0). A re-run of the job also matches 0 on already-SENT rows → no double send.
+  const claim = await prisma.payment.updateMany({
+    where: {
+      id: e.paymentId,
+      brandId,
+      status: { in: ["PENDING", "APPROVED"] },
+      OR: [{ provider: null }, { provider: WISE_PAYMENT_PROVIDER }],
+    },
+    data: { status: "SENT", provider: WISE_PAYMENT_PROVIDER, sentAt: new Date() },
+  });
+  if (claim.count === 0) return; // already claimed by the manual lane or a prior run
+
+  const result = await sendWisePayout(brandId, {
+    paymentId: e.paymentId,
+    recipientEmail: e.wiseEmail,
+    recipientName: e.recipientName,
+    amount: e.amount,
+    currency: "USD",
+  });
+
+  if (!result.ok) {
+    const failureReason = result.error ?? "Unknown Wise error";
+    await prisma.$transaction(async (db) => {
+      await db.payment.update({
+        where: { id: e.paymentId },
+        data: { status: "FAILED", provider: WISE_PAYMENT_PROVIDER, failureReason },
+      });
+      await db.paymentTransaction.upsert({
+        where: { paymentId: e.paymentId },
+        create: {
+          paymentId: e.paymentId,
+          provider: WISE_PAYMENT_PROVIDER,
+          providerPayoutId: result.transferId ? String(result.transferId) : null,
+          providerStatus: "FAILED",
+          responsePayload: { error: failureReason } as unknown as object,
+        },
+        update: {
+          providerPayoutId: result.transferId ? String(result.transferId) : null,
+          providerStatus: "FAILED",
+          responsePayload: { error: failureReason } as unknown as object,
+        },
+      });
+    });
+    await createNotification({
+      userId: brandId,
+      type: "PAYMENT_FAILED",
+      title: "Wise payout failed",
+      body: `A creator payout in this cycle could not be sent: ${failureReason}`,
+      linkUrl: `/brand/payments/${e.paymentId}`,
+    });
+    return;
+  }
+
+  // MANDATORY: persist providerPayoutId = transferId. The Wise webhook joins
+  // reconciliation on it — an unsaved id leaves the row permanently stuck SENT.
+  const transferIdStr = result.transferId != null ? String(result.transferId) : null;
+  await prisma.$transaction(async (db) => {
+    await db.payment.update({
+      where: { id: e.paymentId },
+      data: { providerPayoutId: transferIdStr, failureReason: null },
+    });
+    await db.paymentTransaction.upsert({
+      where: { paymentId: e.paymentId },
+      create: {
+        paymentId: e.paymentId,
+        provider: WISE_PAYMENT_PROVIDER,
+        providerPayoutId: transferIdStr,
+        providerStatus: "SENT",
+        responsePayload: {
+          transferId: result.transferId,
+          quoteId: result.quoteId,
+          recipientId: result.recipientId,
+        } as unknown as object,
+      },
+      update: {
+        providerPayoutId: transferIdStr,
+        providerStatus: "SENT",
+        responsePayload: {
+          transferId: result.transferId,
+          quoteId: result.quoteId,
+          recipientId: result.recipientId,
+        } as unknown as object,
+      },
+    });
+  });
+  await createNotification({
+    userId: e.creatorId,
+    type: "PAYMENT_SENT",
+    title: "Your payout is on the way!",
+    body: `$${e.amount.toFixed(2)} USD has been sent to your Wise account.`,
+    linkUrl: `/creator/payments`,
+  });
+}
+
+/**
+ * Main batch job: pay every Wise-eligible creator of a freshly CLOSED WISE-routed
+ * cycle from the brand's Wise balance. Enqueued post-commit by closePayCycle.
+ */
+export async function runWiseBatchPayout(args: {
+  payCycleId: string;
+}): Promise<void> {
+  const { payCycleId } = args;
+
+  const cycle = await prisma.payCycle.findUnique({
+    where: { id: payCycleId },
+    select: { id: true, brandId: true, status: true },
+  });
+  // Cycle deleted between enqueue and run, or somehow not closed — nothing to do.
+  if (!cycle) return;
+  const { brandId } = cycle;
+
+  const eligible = await resolveEligiblePayouts(brandId, payCycleId);
+  if (eligible.length === 0) return; // only skipped/detached rows — leave PENDING
+
+  const eligibleTotalUsd = eligible.reduce((sum, e) => sum + e.amount, 0);
+
+  // ── ALL-OR-NOTHING BALANCE PRE-FLIGHT ────────────────────────────────────
+  const balance = await getWiseAvailableBalance(brandId, "USD");
+  const funded = balance.ok && balance.availableUsd >= eligibleTotalUsd;
+  if (!funded) {
+    // Send NOTHING; leave every row PENDING; alert the brand to top up. An unknown
+    // balance (balance.ok === false) fails CLOSED for the same reason.
+    await createNotification({
+      userId: brandId,
+      type: "PAYMENT_FAILED",
+      title: "Top up your Wise balance",
+      body: balance.ok
+        ? `Your available Wise balance ($${balance.availableUsd.toFixed(2)}) is short of the $${eligibleTotalUsd.toFixed(2)} needed to pay this cycle's creators. No one was paid — top up your Wise balance and re-close the cycle, or pay them manually.`
+        : `We couldn't confirm your Wise balance, so no creators were paid for this cycle. Check your Wise connection and re-close the cycle, or pay them manually.`,
+      linkUrl: `/brand/payments`,
+    });
+    return;
+  }
+
+  // ── Funded: pay each eligible creator with per-creator failure isolation ──
+  for (const e of eligible) {
+    try {
+      await payOneCreator(brandId, e);
+    } catch (err) {
+      // payOneCreator handles its own failures; this is a last-resort guard so one
+      // creator's unexpected throw can never abort the rest of the batch.
+      console.error(
+        `[wise-batch] unexpected error paying payment ${e.paymentId}`,
+        err instanceof Error ? err.message : String(err),
+      );
+    }
+  }
+}
+
+/**
+ * Track backstop (hourly): for missed webhooks, poll Wise for stale SENT WISE rows
+ * and advance any that reached a terminal transfer state. Idempotent — only rows
+ * still SENT are advanced, never regressing a terminal state the webhook already set.
+ */
+export async function runWiseBatchTracking(): Promise<void> {
+  const STALE_MS = 60 * 60 * 1000; // poll rows sent > 1h ago
+  const cutoff = new Date(Date.now() - STALE_MS);
+  const rows = await prisma.payment.findMany({
+    where: {
+      provider: WISE_PAYMENT_PROVIDER,
+      status: "SENT",
+      providerPayoutId: { not: null },
+      sentAt: { lt: cutoff },
+    },
+    select: { id: true, brandId: true, providerPayoutId: true },
+    take: 200,
+  });
+
+  for (const row of rows) {
+    if (!row.brandId || !row.providerPayoutId) continue;
+    const transferId = Number(row.providerPayoutId);
+    if (!Number.isFinite(transferId)) continue;
+
+    const status = await getWiseTransferStatus(row.brandId, transferId);
+    if (!status) continue;
+    const next = mapWiseStateToPaymentStatus(status.status);
+    if (next !== "CONFIRMED" && next !== "FAILED") continue;
+
+    // Only advance a row still SENT — the webhook may have set a terminal state in
+    // the meantime; never overwrite it (mirrors the webhook's terminal guard).
+    await prisma.payment.updateMany({
+      where: { id: row.id, status: "SENT" },
+      data:
+        next === "CONFIRMED"
+          ? { status: "CONFIRMED", confirmedAt: new Date() }
+          : { status: "FAILED", failureReason: `Wise transfer ${status.status}` },
+    });
+  }
+}
+
+/**
+ * Strand observer (hourly): a CLOSED cycle whose Payment rows are still sentinel-
+ * stamped WISE and PENDING past the threshold means the batch never claimed them
+ * (a post-commit enqueue failure, a job that errored before claiming, OR a short/
+ * unfunded balance the brand hasn't topped up). Alert per cycle (entity-scoped so it
+ * dedupes across ticks) — mirrors Connect's strand-recovery alerting.
+ */
+export async function runWiseBatchStrandObserver(): Promise<void> {
+  const STRAND_MS = 2 * 60 * 60 * 1000; // alert cycles PENDING > 2h after close
+  const cutoff = new Date(Date.now() - STRAND_MS);
+  const stranded = await prisma.payCycle.findMany({
+    where: {
+      status: "CLOSED",
+      closedAt: { lt: cutoff },
+      payments: {
+        some: {
+          status: { in: ["PENDING", "APPROVED"] },
+          provider: WISE_PAYMENT_PROVIDER,
+        },
+      },
+    },
+    select: { id: true, brandId: true },
+    take: 100,
+  });
+
+  for (const cycle of stranded) {
+    const pendingCount = await prisma.payment.count({
+      where: {
+        payCycleId: cycle.id,
+        status: { in: ["PENDING", "APPROVED"] },
+        provider: WISE_PAYMENT_PROVIDER,
+      },
+    });
+    if (pendingCount === 0) continue;
+    await recordAlert({
+      severity: "ERROR",
+      source: ALERT_SOURCES.WISE_BATCH_PAYOUTS,
+      code: ALERT_CODES.WISE_BATCH_STRAND_DETECTED,
+      message: `Pay cycle ${cycle.id} was CLOSED and routed to the Wise batch lane, but ${pendingCount} Payment row(s) are still PENDING+WISE over 2h after close — the batch never claimed them (a post-commit enqueue failure, a failed job, OR a short/unfunded Wise balance not yet topped up). Re-run the batch after topping up the brand's Wise balance, or pay these creators via the manual Wise lane by hand.`,
+      entityType: "payCycle",
+      entityId: cycle.id,
+      context: { payCycleId: cycle.id, brandId: cycle.brandId, pendingCount },
+    });
+  }
+}

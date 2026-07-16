@@ -133,9 +133,16 @@ import {
   driveWatchQueue,
   popularCreatorMetricRefreshQueue,
   stripeConnectPayoutQueue,
+  wiseBatchPayoutQueue,
   enqueuePostReminder,
   type StripeConnectPayoutJobData,
 } from "@/lib/queue";
+import type { WiseBatchJobData } from "@/lib/payout/wise-batch-queue";
+import {
+  runWiseBatchPayout,
+  runWiseBatchTracking,
+  runWiseBatchStrandObserver,
+} from "@/lib/payout/wise-batch";
 import {
   recoverOverdueScheduledPosts,
   reEnqueueScheduledPublish,
@@ -2107,6 +2114,66 @@ stripeConnectPayoutWorker?.on("failed", (job, err) => {
   );
 });
 
+// ─── Wise batch-payout worker ───────────────────────────────────────────────
+// Pays a WISE-routed cycle's creators from the brand's own Wise balance at close
+// (kind "batch"), plus hourly reconcile ticks (track-payouts, strand-recovery).
+// Same housekeeping role + alert wrapper shape as the Connect payout worker.
+
+const wiseBatchPayoutWorker = roles.has("housekeeping") ? new Worker<WiseBatchJobData>(
+  "wise-batch-payouts",
+  withWorkerAlerts<WiseBatchJobData, void>(
+    {
+      source: ALERT_SOURCES.WISE_BATCH_PAYOUTS,
+      buildContext: (job) => ({
+        kind: job.data.kind,
+        payCycleId:
+          "payCycleId" in job.data ? job.data.payCycleId : undefined,
+      }),
+    },
+    async (job: Job<WiseBatchJobData>) => {
+      switch (job.data.kind) {
+        case "batch":
+          await runWiseBatchPayout({ payCycleId: job.data.payCycleId });
+          break;
+        case "track-payouts":
+          await runWiseBatchTracking();
+          break;
+        case "strand-recovery":
+          await runWiseBatchStrandObserver();
+          break;
+      }
+    },
+  ),
+  {
+    connection: getRedisConnection(),
+    concurrency: 3,
+    stalledInterval: 5 * 60 * 1000,
+    maxStalledCount: 2,
+  },
+) : null;
+
+if (wiseBatchPayoutWorker) attachWorkerEventAlerts(
+  wiseBatchPayoutWorker,
+  ALERT_SOURCES.WISE_BATCH_PAYOUTS,
+);
+
+wiseBatchPayoutWorker?.on("completed", (job) => {
+  console.log(`[wise-batch-payouts] Job ${job.id} completed (${job.data.kind})`);
+  heartbeat("wise-batch-payouts", "ok", `Completed ${job.data.kind}`);
+});
+
+wiseBatchPayoutWorker?.on("failed", (job, err) => {
+  console.error(
+    `[wise-batch-payouts] Job ${job?.id} failed (${job?.data.kind}):`,
+    err.message,
+  );
+  heartbeat(
+    "wise-batch-payouts",
+    "error",
+    `Job ${job?.id} failed: ${err.message}`,
+  );
+});
+
 // ─── Token refresh cron — runs daily at 02:00 ─────────────────────────────
 
 if (roles.has("housekeeping")) cron.schedule("0 2 * * *", () => {
@@ -2592,6 +2659,51 @@ if (roles.has("housekeeping")) cron.schedule("20 * * * *", () => {
       await recordAlert({
         severity: "ERROR",
         source: ALERT_SOURCES.CRON_STRIPE_CONNECT_PAYOUTS,
+        code: ALERT_CODES.WORKER_UNHANDLED_ERROR,
+        message: err instanceof Error ? err.message : String(err),
+        error: err,
+      });
+    }
+  });
+});
+
+// ─── Wise batch-payout reconcile cron — hourly track + strand sweep ─────────
+// The batch job itself is enqueued at cycle close. This cron only enqueues the two
+// idempotent PASSIVE observers each tick — they DETECT + advance/alert but never
+// initiate a new payout, so (unlike the batch) they are NOT gated on the Wise kill
+// switch: a stranded/short cycle must still be surfaced while the lane is OFF.
+if (roles.has("housekeeping")) cron.schedule("25 * * * *", () => {
+  void safeWithCronLock("wise-batch-payouts", 20 * 60 * 1000, async () => {
+    const start = Date.now();
+    try {
+      const bucket = Math.floor(Date.now() / (60 * 60 * 1000));
+      await wiseBatchPayoutQueue.add(
+        "strand-recovery",
+        { kind: "strand-recovery" },
+        { jobId: `wise-batch-strand-recovery-${bucket}` },
+      );
+      await wiseBatchPayoutQueue.add(
+        "track-payouts",
+        { kind: "track-payouts" },
+        { jobId: `wise-batch-track-payouts-${bucket}` },
+      );
+      await heartbeat(
+        "wise-batch-payouts",
+        "ok",
+        "Enqueued Wise strand-recovery + payout-tracking ticks",
+        Date.now() - start,
+      );
+    } catch (err) {
+      console.error("[cron] Wise batch payout enqueue error:", err);
+      await heartbeat(
+        "wise-batch-payouts",
+        "error",
+        err instanceof Error ? err.message : "Unknown error",
+        Date.now() - start,
+      );
+      await recordAlert({
+        severity: "ERROR",
+        source: ALERT_SOURCES.CRON_WISE_BATCH_PAYOUTS,
         code: ALERT_CODES.WORKER_UNHANDLED_ERROR,
         message: err instanceof Error ? err.message : String(err),
         error: err,
