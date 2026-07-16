@@ -54,6 +54,7 @@ import {
 import { toggleCreatorAccount } from "@/lib/creator/toggle-account";
 import { useToast } from "@/lib/toast-context";
 import { useUnreadAlerts } from "@/components/alerts/useUnreadAlerts";
+import { JoinDiscordCard } from "@/components/layout/JoinDiscordCard";
 import { useCreatorOnboardingRoadmap } from "@/components/creator/useCreatorOnboardingRoadmap";
 import {
   navLockReason,
@@ -981,6 +982,10 @@ export const SidebarContent = ({ onNavigate, onCollapse }: SidebarContentProps) 
           </Link>
         </div>
       )}
+
+      {/* Join Discord — general community invite, shown for every role/org
+          kind directly above the account/profile block below. */}
+      <JoinDiscordCard />
 
       {/* Profile menu */}
       <div className="relative border-t border-themed/60 p-3" ref={menuRef}>
