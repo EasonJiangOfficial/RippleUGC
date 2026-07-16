@@ -2548,6 +2548,18 @@ model PayCycleFunding {
   payCycleId            String                @unique
   brandId               String
   totalAmountCents      Int
+  // Brand-borne Connect fee breakdown (Interpretation A). ALL nullable: a row with
+  // achFeeCents = NULL is an OLD-era funding (created before brand-borne fees) and is
+  // handled by the OLD net-transfer allocator (total = Σ gross, no fee lines). A row
+  // with achFeeCents != NULL is NEW-era: creators are paid FULL gross and the brand's
+  // debit (totalAmountCents) = creatorAmountCents + achFeeCents + payoutFeesCents +
+  // crossBorderFeesCents + fxEstimateCents. NEVER back-fill old rows — the NULL is the
+  // era discriminator.
+  creatorAmountCents    Int?
+  achFeeCents           Int?
+  payoutFeesCents       Int?
+  crossBorderFeesCents  Int?
+  fxEstimateCents       Int?
   stripePaymentIntentId String?               @unique
   idempotencyKey        String                @unique
   status                PayCycleFundingStatus @default(PENDING)
