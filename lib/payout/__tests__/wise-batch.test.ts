@@ -36,12 +36,14 @@ vi.mock("@/lib/payout/wise-webhook", () => ({
 const mockDecrypt = vi.hoisted(() => vi.fn((s: string) => s));
 vi.mock("@/lib/encrypt", () => ({ decrypt: (s: string) => mockDecrypt(s) }));
 
-const mockCreateNotification = vi.hoisted(() => vi.fn(async () => undefined));
+const mockCreateNotification = vi.hoisted(() =>
+  vi.fn(async (..._a: unknown[]) => undefined),
+);
 vi.mock("@/lib/notification-service", () => ({
   createNotification: (...a: unknown[]) => mockCreateNotification(...a),
 }));
 
-const mockRecordAlert = vi.hoisted(() => vi.fn(async () => undefined));
+const mockRecordAlert = vi.hoisted(() => vi.fn(async (..._a: unknown[]) => undefined));
 vi.mock("@/lib/alerts/record", () => ({
   recordAlert: (...a: unknown[]) => mockRecordAlert(...a),
 }));

@@ -101,7 +101,7 @@ function extractWorkerSites(): WorkerSite[] {
 describe("worker/index.ts — new Worker( sites are gated per ROLE_QUEUES", () => {
   const sites = extractWorkerSites();
 
-  it("finds exactly 6 new Worker( construction sites — pinned; update ONLY when a queue is added to/removed from ROLE_QUEUES (and update ROLE_QUEUES + this count together)", () => {
+  it("finds exactly 7 new Worker( construction sites — pinned; update ONLY when a queue is added to/removed from ROLE_QUEUES (and update ROLE_QUEUES + this count together)", () => {
     // Cross-check: every non-comment line mentioning `new Worker` must have
     // been parsed as a site above. If this ever diverges from sites.length,
     // the regex failed to parse a real construction site — that is a defect
@@ -110,7 +110,7 @@ describe("worker/index.ts — new Worker( sites are gated per ROLE_QUEUES", () =
       (l) => /new Worker\b/.test(l) && !l.trim().startsWith("//"),
     );
     expect(rawLines.length).toBe(sites.length);
-    expect(sites.length).toBe(6);
+    expect(sites.length).toBe(7);
   });
 
   it("every site resolved a queue name (parse sanity)", () => {
@@ -165,8 +165,8 @@ describe("worker/index.ts — cron.schedule( sites are role-gated", () => {
     if (/cron\.schedule\(/.test(l)) cronLineIdxs.push(idx);
   });
 
-  it("registers exactly 39 cron.schedule( sites — pinned; update ONLY when a cron is deliberately added to or removed from index.ts", () => {
-    expect(cronLineIdxs.length).toBe(39);
+  it("registers exactly 40 cron.schedule( sites — pinned; update ONLY when a cron is deliberately added to or removed from index.ts", () => {
+    expect(cronLineIdxs.length).toBe(40);
   });
 
   it("every cron.schedule( site is role-gated — either inline on the same line (`if (roles.has(\"role\")) cron.schedule(`) or wrapped by an `if (publishActive) {` / `if (roles.has(\"role\")) {` block opener within the preceding 15 lines", () => {
