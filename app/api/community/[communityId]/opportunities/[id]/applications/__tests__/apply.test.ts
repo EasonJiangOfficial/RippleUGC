@@ -16,7 +16,13 @@ const h = vi.hoisted(() => {
     createThrows: null as unknown,
   };
   const prisma: Record<string, unknown> = {
-    $queryRaw: vi.fn(async (strings: TemplateStringsArray) => {
+    // ARGUMENT-SENSITIVE (J2-6): the lock SELECTs FAIL CLOSED unless the bound
+    // tenant/member/opportunity values match — dropping communityId/memberId/
+    // opportunityId from a production lock query interpolates the wrong value here
+    // and MISSES (returns nothing), so a leaked tenant predicate goes RED rather
+    // than matching by table name. Bound values: communityId=comm-A,
+    // memberId=member-1, opportunityId=opp-1.
+    $queryRaw: vi.fn(async (strings: TemplateStringsArray, ...vals: unknown[]) => {
       const sql = strings.join("?");
       // Slot-truth count (J2-2): membership-JOINed COUNT over ACCEPTED apps. Check
       // this BEFORE the plain-table branches so its FROM
@@ -24,9 +30,22 @@ const h = vi.hoisted(() => {
       if (sql.includes("COUNT(") && sql.includes('JOIN "BrandMembership"')) {
         return [{ count: BigInt(state.acceptedCount) }];
       }
-      if (sql.includes('FROM "User"')) return state.community ? [state.community] : [];
-      if (sql.includes('FROM "BrandMembership"')) return state.membership ? [state.membership] : [];
-      if (sql.includes('FROM "CommunityOpportunity"')) return state.opportunity ? [state.opportunity] : [];
+      if (sql.includes('FROM "User"')) {
+        // lockCommunityRow: WHERE "id" = $1 FOR SHARE
+        return state.community && vals[0] === "comm-A" ? [state.community] : [];
+      }
+      if (sql.includes('FROM "BrandMembership"')) {
+        // lockMembershipRow: WHERE "brandId" = $1 AND "creatorId" = $2 FOR UPDATE
+        return state.membership && vals[0] === "comm-A" && vals[1] === "member-1"
+          ? [state.membership]
+          : [];
+      }
+      if (sql.includes('FROM "CommunityOpportunity"')) {
+        // lockOpportunityRow: WHERE "id" = $1 AND "communityId" = $2 FOR UPDATE
+        return state.opportunity && vals[0] === "opp-1" && vals[1] === "comm-A"
+          ? [state.opportunity]
+          : [];
+      }
       return [];
     }),
     communityOpportunityApplication: {

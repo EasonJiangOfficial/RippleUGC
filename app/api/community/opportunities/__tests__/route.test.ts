@@ -38,8 +38,16 @@ const h = vi.hoisted(() => {
       create: vi.fn(async ({ data }: { data: Record<string, unknown> }) =>
         leaderRow({ status: data.status, openedAt: data.openedAt, postedByUserId: data.postedByUserId, kind: data.kind, title: data.title }),
       ),
-      findMany: vi.fn(async () => [leaderRow()]),
-      groupBy: vi.fn(async () => state.grouped),
+      // ARGUMENT-SENSITIVE (J2-6): the leader board is tenant-scoped by
+      // `where.communityId`. FAIL CLOSED unless the bound communityId matches —
+      // dropping the tenant predicate from the production query returns nothing
+      // (the list/counts tests go RED) instead of leaking every tenant's board.
+      findMany: vi.fn(async ({ where }: { where?: { communityId?: string } }) =>
+        where?.communityId === state.communityId ? [leaderRow()] : [],
+      ),
+      groupBy: vi.fn(async ({ where }: { where?: { communityId?: string } }) =>
+        where?.communityId === state.communityId ? state.grouped : [],
+      ),
     },
   };
   prisma.$transaction = vi.fn(async (cb: (tx: unknown) => unknown) => cb(prisma));
@@ -117,6 +125,18 @@ describe("leader board POST + GET (T4)", () => {
     expect(res.status).toBe(429);
     expect((h.prisma.communityOpportunity as { create: ReturnType<typeof vi.fn> }).create).not.toHaveBeenCalled();
     expect(h.fanOut).not.toHaveBeenCalled();
+  });
+
+  it("J2-6: the board list AND counts are BOTH scoped by the leader's communityId (tenant predicate present)", async () => {
+    h.state.grouped = [{ status: "OPEN", _count: { _all: 1 } }];
+    await GET(getReq());
+    // Assert the PRODUCTION query carries the tenant predicate — dropping it (an
+    // IDOR that leaks every tenant's board) makes communityId undefined → RED,
+    // and the argument-sensitive fakes above return nothing.
+    const findManyWhere = (h.prisma.communityOpportunity as { findMany: ReturnType<typeof vi.fn> }).findMany.mock.calls[0][0].where;
+    const groupByWhere = (h.prisma.communityOpportunity as { groupBy: ReturnType<typeof vi.fn> }).groupBy.mock.calls[0][0].where;
+    expect(findManyWhere.communityId).toBe("comm-A");
+    expect(groupByWhere.communityId).toBe("comm-A");
   });
 
   it("GET maps the status groupBy → {open,pending,closed,rejected}, a zero-row status is 0", async () => {

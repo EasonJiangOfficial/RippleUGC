@@ -24,7 +24,17 @@ interface RecordedLock {
 
 /**
  * Build a spy `tx` whose `$queryRaw` records every locking SELECT (table + lock
- * mode) and returns the seeded rows for that table. `null` seed → 0 rows.
+ * mode) and returns the seeded rows for that table.
+ *
+ * ARGUMENT-SENSITIVE (J2-6): each branch FAILS CLOSED unless the BOUND predicate
+ * values match the expected ids — a production lock query that drops
+ * communityId/memberId/opportunityId interpolates the wrong value here and MISSES
+ * (returns nothing), so a dropped tenant predicate goes RED instead of matching
+ * by table name. Expected bind:
+ *   lockCommunityRow:    WHERE "id" = $1(COMMUNITY) FOR SHARE
+ *   lockMembershipRow:   WHERE "brandId" = $1(COMMUNITY) AND "creatorId" = $2(MEMBER) FOR UPDATE
+ *   lockOpportunityRow:  WHERE "id" = $1(OPP) AND "communityId" = $2(COMMUNITY) FOR UPDATE
+ * `null` seed → the row is absent even when the bind matches.
  */
 function makeTx(seed: {
   community?: unknown;
@@ -32,7 +42,7 @@ function makeTx(seed: {
   opportunity?: unknown;
 }) {
   const locks: RecordedLock[] = [];
-  const $queryRaw = vi.fn((strings: TemplateStringsArray, ..._vals: unknown[]) => {
+  const $queryRaw = vi.fn((strings: TemplateStringsArray, ...vals: unknown[]) => {
     const sql = strings.join(" ");
     const table: RecordedLock["table"] = sql.includes('"BrandMembership"')
       ? "BrandMembership"
@@ -47,9 +57,25 @@ function makeTx(seed: {
         ? "FOR UPDATE"
         : "none";
     locks.push({ table, mode, sql });
-    if (table === "User") return Promise.resolve(seed.community == null ? [] : [seed.community]);
-    if (table === "BrandMembership") return Promise.resolve(seed.membership == null ? [] : [seed.membership]);
-    if (table === "CommunityOpportunity") return Promise.resolve(seed.opportunity == null ? [] : [seed.opportunity]);
+    if (table === "User") {
+      return Promise.resolve(
+        seed.community != null && vals[0] === COMMUNITY ? [seed.community] : [],
+      );
+    }
+    if (table === "BrandMembership") {
+      return Promise.resolve(
+        seed.membership != null && vals[0] === COMMUNITY && vals[1] === MEMBER
+          ? [seed.membership]
+          : [],
+      );
+    }
+    if (table === "CommunityOpportunity") {
+      return Promise.resolve(
+        seed.opportunity != null && vals[0] === OPP && vals[1] === COMMUNITY
+          ? [seed.opportunity]
+          : [],
+      );
+    }
     return Promise.resolve([]);
   });
   return { tx: { $queryRaw } as never, locks, $queryRaw };
@@ -139,13 +165,36 @@ describe("acquireOpportunityWriteLocks — lock ORDER + mode", () => {
     expect(res.community).toEqual(communitySeed);
     expect(res.opportunity).toBeNull();
   });
+
+  // ── J2-6: fail-closed — a WRONG bound value on ANY lock predicate misses the
+  //    seeded row. These couple the suite to the exact tenant/member/opportunity
+  //    predicates: a production query that drops one would bind the wrong value
+  //    (or none) here and MISS, exactly as these do.
+  it("a WRONG communityId misses the community lock (→ community=null, never leaks a foreign tenant)", async () => {
+    const { tx } = makeTx({ community: communitySeed, membership: membershipSeed, opportunity: opportunitySeed });
+    const res = await acquireOpportunityWriteLocks(tx, { communityId: "community-OTHER", memberId: MEMBER, opportunityId: OPP });
+    expect(res.community).toBeNull();
+  });
+
+  it("a WRONG memberId misses the membership lock (→ membership=null)", async () => {
+    const { tx } = makeTx({ community: communitySeed, membership: membershipSeed, opportunity: opportunitySeed });
+    const res = await acquireOpportunityWriteLocks(tx, { communityId: COMMUNITY, memberId: "member-OTHER", opportunityId: OPP });
+    expect(res.membership).toBeNull();
+    expect(res.opportunity).toBeUndefined(); // short-circuits — never locks the opp
+  });
+
+  it("a WRONG opportunityId misses the opportunity lock (→ opportunity=null)", async () => {
+    const { tx } = makeTx({ community: communitySeed, membership: membershipSeed, opportunity: opportunitySeed });
+    const res = await acquireOpportunityWriteLocks(tx, { communityId: COMMUNITY, memberId: MEMBER, opportunityId: "opp-OTHER" });
+    expect(res.opportunity).toBeNull();
+  });
 });
 
 describe("countAcceptedApplications — slot truth (membership-JOINed), under the lock", () => {
   it("counts ACCEPTED apps INNER-JOINed to a live BrandMembership (excludes tombstones / removed members)", async () => {
     // COUNT(*) comes back as a bigint from Postgres via $queryRaw; the helper
     // coerces to a Number.
-    const $queryRaw = vi.fn().mockResolvedValue([{ count: 2n }]);
+    const $queryRaw = vi.fn().mockResolvedValue([{ count: BigInt(2) }]);
     const tx = { $queryRaw } as never;
 
     const n = await countAcceptedApplications(tx, OPP);
@@ -169,7 +218,7 @@ describe("countAcceptedApplications — slot truth (membership-JOINed), under th
   });
 
   it("returns 0 when no ACCEPTED app has a live member (all tombstones / removed)", async () => {
-    const $queryRaw = vi.fn().mockResolvedValue([{ count: 0n }]);
+    const $queryRaw = vi.fn().mockResolvedValue([{ count: BigInt(0) }]);
     const tx = { $queryRaw } as never;
     expect(await countAcceptedApplications(tx, OPP)).toBe(0);
   });
