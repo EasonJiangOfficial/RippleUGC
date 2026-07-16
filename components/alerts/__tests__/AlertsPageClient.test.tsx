@@ -112,6 +112,21 @@ function payload(over: Partial<Record<string, unknown>> = {}) {
   };
 }
 
+// n alerts alternating WINS/NEEDS_ATTENTION, titled "Alert title 1".."Alert
+// title n" — used to prove the collapse slices the FETCHED-ORDER array (not
+// a per-group slice) before the Wins/Needs-Attention split happens.
+function manyAlerts(n: number): CreatorTrendAlertDTO[] {
+  return Array.from({ length: n }, (_, i) =>
+    dto({
+      id: `alert-${i + 1}`,
+      creatorId: `creator-${i + 1}`,
+      creatorName: `Creator ${i + 1}`,
+      title: `Alert title ${i + 1}`,
+      group: i % 2 === 0 ? "WINS" : "NEEDS_ATTENTION",
+    }),
+  );
+}
+
 const fetchMock = vi.fn();
 
 beforeEach(() => {
@@ -221,12 +236,22 @@ describe("AlertsPageClient · grouping + filters", () => {
 });
 
 describe("AlertsPageClient · pagination math", () => {
-  it("47 alerts → 'Showing 1-20 of 47' and 3 page buttons", async () => {
+  it("47 alerts → 'Showing 1-20 of 47' and 3 page buttons (after expanding)", async () => {
     fetchMock.mockResolvedValue({
       ok: true,
       json: () => Promise.resolve(payload({ total: 47 })),
     });
     render(<AlertsPageClient variant="brand" />);
+    // total (47) > COLLAPSED_LIMIT collapses the list by default — pagination
+    // only reappears once the org expands, exactly like today's full list.
+    await waitFor(() =>
+      expect(
+        screen.getByRole("button", { name: /show all 47 alerts/i }),
+      ).toBeTruthy(),
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: /show all 47 alerts/i }),
+    );
     await waitFor(() =>
       expect(screen.getByText(/showing 1-20 of 47 alerts/i)).toBeTruthy(),
     );
@@ -235,6 +260,168 @@ describe("AlertsPageClient · pagination math", () => {
     expect(screen.getByRole("button", { name: "3" })).toBeTruthy();
     expect(screen.queryByRole("button", { name: "4" })).toBeNull();
   });
+});
+
+describe("AlertsPageClient · collapsed list (§7 follow-up)", () => {
+  it("collapses to 3 AlertCards with a 'Show all N' button sourced from data.total, not alerts.length", async () => {
+    fetchMock.mockResolvedValue({
+      ok: true,
+      json: () =>
+        Promise.resolve(
+          payload({ alerts: manyAlerts(7), total: 24, unreadCount: 24 }),
+        ),
+    });
+    render(<AlertsPageClient variant="brand" />);
+    await waitFor(() => expect(screen.getByText("Alert title 1")).toBeTruthy());
+
+    // First 3 in fetched order render (2 WINS + 1 NEEDS_ATTENTION split
+    // across their sections); the rest are hidden.
+    expect(screen.getByText("Alert title 2")).toBeTruthy();
+    expect(screen.getByText("Alert title 3")).toBeTruthy();
+    expect(screen.queryByText("Alert title 4")).toBeNull();
+    expect(screen.queryByText("Alert title 7")).toBeNull();
+    expect(
+      screen.getAllByRole("button", { name: /mark alert as read/i }),
+    ).toHaveLength(3);
+
+    // "24", not "7" (data.alerts.length) — the button must read the real
+    // cross-page total, not what happened to be fetched for this page.
+    expect(
+      screen.getByRole("button", { name: /show all 24 alerts/i }),
+    ).toBeTruthy();
+
+    // The Discord integrations card renders in every collapse state.
+    expect(await screen.findByTestId("alerts-digest-toggle")).toBeTruthy();
+  });
+
+  it("expanding renders every fetched alert plus pagination, and removes the button", async () => {
+    fetchMock.mockResolvedValue({
+      ok: true,
+      json: () =>
+        Promise.resolve(payload({ alerts: manyAlerts(7), total: 24 })),
+    });
+    render(<AlertsPageClient variant="brand" />);
+    await waitFor(() => expect(screen.getByText("Alert title 1")).toBeTruthy());
+
+    fireEvent.click(
+      screen.getByRole("button", { name: /show all 24 alerts/i }),
+    );
+
+    await waitFor(() =>
+      expect(screen.getByText("Alert title 7")).toBeTruthy(),
+    );
+    for (let i = 1; i <= 7; i++) {
+      expect(screen.getByText(`Alert title ${i}`)).toBeTruthy();
+    }
+    expect(
+      screen.queryByRole("button", { name: /show all 24 alerts/i }),
+    ).toBeNull();
+    // Pagination math for the fetched page (limit 20) is now visible.
+    expect(screen.getByText(/showing 1-20 of 24 alerts/i)).toBeTruthy();
+  });
+
+  it("total <= 3 shows no expand button — every alert renders as before", async () => {
+    fetchMock.mockResolvedValue({
+      ok: true,
+      json: () =>
+        Promise.resolve(
+          payload({ alerts: manyAlerts(3), total: 3, unreadCount: 3 }),
+        ),
+    });
+    render(<AlertsPageClient variant="brand" />);
+    await waitFor(() => expect(screen.getByText("Alert title 1")).toBeTruthy());
+
+    expect(screen.getByText("Alert title 2")).toBeTruthy();
+    expect(screen.getByText("Alert title 3")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /show all/i })).toBeNull();
+    // Nothing else changes — the ordinary pagination bar still renders.
+    expect(screen.getByText(/showing 1-3 of 3 alerts/i)).toBeTruthy();
+  });
+
+  it("0 alerts still shows the empty state and Discord card, no expand button", async () => {
+    fetchMock.mockResolvedValue({
+      ok: true,
+      json: () =>
+        Promise.resolve(
+          payload({ alerts: [], unreadCount: 0, total: 0, page: 1, limit: 20 }),
+        ),
+    });
+    render(<AlertsPageClient variant="brand" />);
+    await waitFor(() => expect(screen.getByText("No alerts yet")).toBeTruthy());
+    expect(screen.queryByRole("button", { name: /show all/i })).toBeNull();
+    expect(await screen.findByTestId("alerts-digest-toggle")).toBeTruthy();
+  });
+
+  it("mark-as-read still works on a card visible only in the collapsed view", async () => {
+    fetchMock.mockResolvedValue({
+      ok: true,
+      json: () =>
+        Promise.resolve(
+          payload({ alerts: manyAlerts(7), total: 24, unreadCount: 24 }),
+        ),
+    });
+    render(<AlertsPageClient variant="brand" />);
+    await waitFor(() => expect(screen.getByText("Alert title 1")).toBeTruthy());
+
+    fetchMock.mockResolvedValueOnce({
+      ok: true,
+      json: () => Promise.resolve({ success: true }),
+    });
+    const markButtons = screen.getAllByRole("button", {
+      name: /mark alert as read/i,
+    });
+    expect(markButtons).toHaveLength(3);
+    fireEvent.click(markButtons[0]); // Alert title 1 (alert-1)
+
+    await waitFor(() => {
+      const posted = fetchMock.mock.calls.find(
+        (c) => c[1]?.method === "POST" && String(c[0]).includes("/read"),
+      );
+      expect(posted).toBeTruthy();
+      expect(String(posted![0])).toBe("/api/brand/alerts/alert-1/read");
+    });
+    // The now-read card's Mark Read button disappears; the other 2 stay.
+    expect(
+      screen.getAllByRole("button", { name: /mark alert as read/i }),
+    ).toHaveLength(2);
+  });
+
+  it("shows a 3-row skeleton (not 5) while loading", () => {
+    let resolveFetch: ((v: unknown) => void) | undefined;
+    fetchMock.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          resolveFetch = resolve;
+        }),
+    );
+    const { container } = render(<AlertsPageClient variant="brand" />);
+    expect(screen.getByLabelText(/loading alerts/i)).toBeTruthy();
+    expect(container.querySelectorAll(".skeleton-shimmer")).toHaveLength(3);
+    // Avoid an unresolved-promise dangling past the test.
+    resolveFetch?.({ ok: true, json: () => Promise.resolve(payload()) });
+  });
+
+  it.each(["brand", "community"] as const)(
+    "collapses to 3 with a Show all button on the %s variant",
+    async (variant) => {
+      fetchMock.mockResolvedValue({
+        ok: true,
+        json: () =>
+          Promise.resolve(
+            payload({ alerts: manyAlerts(5), total: 12, unreadCount: 12 }),
+          ),
+      });
+      render(<AlertsPageClient variant={variant} />);
+      await waitFor(() =>
+        expect(screen.getByText("Alert title 1")).toBeTruthy(),
+      );
+      expect(screen.getByText("Alert title 3")).toBeTruthy();
+      expect(screen.queryByText("Alert title 4")).toBeNull();
+      expect(
+        screen.getByRole("button", { name: /show all 12 alerts/i }),
+      ).toBeTruthy();
+    },
+  );
 });
 
 describe("AlertsPageClient · optimistic actions", () => {
