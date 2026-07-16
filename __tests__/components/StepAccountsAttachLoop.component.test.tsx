@@ -335,6 +335,68 @@ describe("StepAccounts — connect-attach loop fix", () => {
     ).not.toBeInTheDocument();
   });
 
+  // Finding 1 (client seed): the one-shot slot_occupied outcome is threaded
+  // onto the popup completion signal because the server already orphaned the
+  // row — the reconcile poll can NOT re-derive it. The signal handler must
+  // seed the card straight from the signal and short-circuit the poll.
+  it("SEED: renders slot_occupied from the popup signal's boundElsewhere WITHOUT polling", async () => {
+    const popup = { closed: false } as unknown as Window & { closed: boolean };
+    vi.spyOn(window, "open").mockReturnValue(popup as Window);
+    // The poll can't re-derive it: sync-from-pfm returns NO boundElsewhere.
+    const fetchMock = installFetch({
+      before: [],
+      after: [],
+      sync: { created: [], updated: [], total: 0 },
+    });
+
+    render(<StepAccounts campaign={campaign} onNext={vi.fn()} onBack={vi.fn()} />);
+    fireEvent.click(await screen.findByRole("button", { name: /^Connect Instagram/i }));
+    fireEvent.click(await screen.findByRole("button", { name: /I understand/i }));
+    await screen.findByText(/finish in the popup window/i);
+
+    // Deliver the popup completion signal carrying the threaded outcome.
+    await act(async () => {
+      window.dispatchEvent(
+        new MessageEvent("message", {
+          origin: window.location.origin,
+          data: {
+            type: "oauth_complete",
+            success: true,
+            platform: "instagram",
+            boundElsewhere: [
+              {
+                platform: "INSTAGRAM",
+                campaignId: "camp-growth",
+                campaignName: "Growth Push",
+                reason: "slot_occupied",
+              },
+            ],
+          },
+        }),
+      );
+    });
+
+    // Seeded from the signal → the distinct slot_occupied copy renders…
+    await screen.findByText(/connected but not attached to “Growth Push”/i);
+    // …the spinner resolves…
+    expect(
+      screen.queryByText(/finish in the popup window/i),
+    ).not.toBeInTheDocument();
+    // …and the poll was short-circuited: ZERO attach reconcile calls fired.
+    expect(syncAttachCalls(fetchMock).length).toBe(0);
+
+    // A NEW connect attempt supersedes the seeded outcome (must clear).
+    fireEvent.click(
+      screen.getByRole("button", { name: /^Connect Instagram/i }),
+    );
+    fireEvent.click(await screen.findByRole("button", { name: /I understand/i }));
+    await waitFor(() =>
+      expect(
+        screen.queryByText(/connected but not attached to “Growth Push”/i),
+      ).not.toBeInTheDocument(),
+    );
+  });
+
   it("flips the card to Connected once the account attaches to this campaign", async () => {
     const popup = { closed: false } as unknown as Window & { closed: boolean };
     vi.spyOn(window, "open").mockReturnValue(popup as Window);

@@ -235,3 +235,83 @@ export function parseBoundElsewhere(
       b.reason === "slot_occupied" ? { ...b, reason: "slot_occupied" as const } : { ...b, reason: "bound_elsewhere" as const },
     );
 }
+
+/* ------------------------------------------------------------------ *
+ * Mobile full-page-redirect channel
+ *
+ * The OAuth callback can't postMessage/localStorage when it lands as a
+ * full-page redirect (mobile), so it threads a single bound-elsewhere outcome
+ * back as allow-listed query params (be_platform / be_campaignId /
+ * be_campaignName / be_reason — see lib/oauth-callback.ts). These params are
+ * ATTACKER-FORGEABLE (anyone can craft the URL), so this helper:
+ *   - reads ONLY the four allow-listed keys, ignoring everything else;
+ *   - length-caps every value and treats any oversized value as ABSENT
+ *     (drops the whole outcome), so a 10 KB forged payload yields nothing;
+ *   - funnels the result through the SAME `parseBoundElsewhere` normalization
+ *     as the trusted API path, so a forged `reason` can only ever resolve to
+ *     the exact literals "slot_occupied"/"bound_elsewhere", never raw.
+ * The campaign name is returned as a plain string and MUST only ever be
+ * rendered as inert React text (never dangerouslySetInnerHTML) — a forged URL
+ * can then at worst show misleading inert copy, never execute anything.
+ * ------------------------------------------------------------------ */
+
+/** Length caps for redirect-channel params — oversized ⇒ outcome dropped. */
+const REDIRECT_BE_PLATFORM_MAX = 32;
+const REDIRECT_BE_CAMPAIGN_ID_MAX = 128;
+const REDIRECT_BE_CAMPAIGN_NAME_MAX = 200;
+const REDIRECT_BE_REASON_MAX = 32;
+
+/**
+ * Reconstruct at most one bound-elsewhere outcome from redirect query params
+ * and normalize it through {@link parseBoundElsewhere}. Returns `[]` when the
+ * required keys are missing, or when ANY present value exceeds its cap
+ * (treated as a malformed/oversized — hence absent — payload).
+ */
+export function parseBoundElsewhereFromQuery(
+  input: URLSearchParams | string,
+): readonly BoundElsewhereItem[] {
+  const params =
+    typeof input === "string" ? new URLSearchParams(input) : input;
+
+  const platform = params.get("be_platform");
+  const campaignId = params.get("be_campaignId");
+  // Required keys — absent ⇒ no outcome to seed.
+  if (platform == null || campaignId == null) return [];
+  // Oversized required keys ⇒ treat the whole payload as absent.
+  if (
+    platform.length > REDIRECT_BE_PLATFORM_MAX ||
+    campaignId.length > REDIRECT_BE_CAMPAIGN_ID_MAX
+  ) {
+    return [];
+  }
+
+  const campaignNameRaw = params.get("be_campaignName");
+  // Oversized name (the classic forged-10KB payload) ⇒ drop the outcome
+  // entirely rather than truncate an attacker string into the UI.
+  if (
+    campaignNameRaw != null &&
+    campaignNameRaw.length > REDIRECT_BE_CAMPAIGN_NAME_MAX
+  ) {
+    return [];
+  }
+
+  const reasonRaw = params.get("be_reason");
+  // An oversized reason can't be a real literal — drop the outcome.
+  if (reasonRaw != null && reasonRaw.length > REDIRECT_BE_REASON_MAX) {
+    return [];
+  }
+
+  // Hand off to the single trusted normalizer. It re-validates platform/
+  // campaignId as strings and coerces `reason` to the exact literal union
+  // (unknown/garbage → "bound_elsewhere"), so no forged value survives raw.
+  return parseBoundElsewhere({
+    boundElsewhere: [
+      {
+        platform,
+        campaignId,
+        campaignName: campaignNameRaw,
+        ...(reasonRaw != null ? { reason: reasonRaw } : {}),
+      },
+    ],
+  });
+}
