@@ -418,28 +418,18 @@ export default function CampaignsPage() {
       .finally(() => setJoinableLoading(false));
   }, [showCreate]);
 
-  const handleJoinOpenCampaign = async (target: JoinableCampaign) => {
+  // Joining an OPEN campaign now routes into the guided JOIN wizard
+  // (/campaigns/join?master=<id>) instead of a one-click POST + toast. The
+  // wizard does the actual join at its entry (link-or-create the replica),
+  // then lets the joiner SEE the prefilled defaults and edit what's theirs to
+  // edit (brand-fixed lanes are shown read-only) before committing. Routing —
+  // not fetching — keeps this handler thin; the wizard owns the join response
+  // handling (created / already-linked / plan-cap / name-conflict / not-creator).
+  const handleJoinOpenCampaign = (target: JoinableCampaign) => {
     if (joiningId) return;
     setJoiningId(target.id);
-    try {
-      const res = await fetch(`/api/campaigns/joinable/${target.id}/join`, {
-        method: "POST",
-      });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) {
-        toast.error(data?.error || "Failed to join campaign");
-        return;
-      }
-      toast.success(data?.message || `Joined "${target.name}"`);
-      setShowCreate(false);
-      // Refresh the list so the new (or re-linked) campaign appears at once.
-      const fresh = await fetch("/api/campaigns")
-        .then((r) => r.json())
-        .catch(() => null);
-      if (Array.isArray(fresh)) setCampaigns(fresh);
-    } finally {
-      setJoiningId(null);
-    }
+    setShowCreate(false);
+    router.push(`/campaigns/join?master=${encodeURIComponent(target.id)}`);
   };
 
   useEffect(() => {
