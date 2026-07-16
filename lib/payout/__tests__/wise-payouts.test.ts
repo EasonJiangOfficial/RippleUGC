@@ -119,6 +119,48 @@ describe("sendWisePayout", () => {
     expect(fetchMock).toHaveBeenCalledTimes(4);
   });
 
+  it("Codex F3(a): onTransferCreated fires with the transferId BEFORE funding", async () => {
+    setConnectedIntegration(false);
+    queueHappyPath();
+    const fetchMock = global.fetch as unknown as ReturnType<typeof vi.fn>;
+
+    let transferIdAtHook: number | undefined;
+    let fetchCallsAtHook = -1;
+    const onTransferCreated = vi.fn(async (transferId: number) => {
+      transferIdAtHook = transferId;
+      fetchCallsAtHook = fetchMock.mock.calls.length;
+    });
+
+    const result = await sendWisePayout(BRAND_ID, baseInput, { onTransferCreated });
+
+    expect(result.ok).toBe(true);
+    expect(onTransferCreated).toHaveBeenCalledTimes(1);
+    expect(transferIdAtHook).toBe(5555);
+    // Recipient(1) + quote(2) + transfer(3) had run; fund(4) had NOT yet — the hook
+    // sits strictly between transfer-create and fund.
+    expect(fetchCallsAtHook).toBe(3);
+    expect(fetchMock).toHaveBeenCalledTimes(4);
+  });
+
+  it("Codex F3(a): a throwing onTransferCreated SKIPS funding and returns the transferId (ok:false)", async () => {
+    setConnectedIntegration(false);
+    queueHappyPath();
+    const fetchMock = global.fetch as unknown as ReturnType<typeof vi.fn>;
+
+    const result = await sendWisePayout(BRAND_ID, baseInput, {
+      onTransferCreated: async () => {
+        throw new Error("db write failed");
+      },
+    });
+
+    expect(result.ok).toBe(false);
+    expect(result.error).toMatch(/db write failed/);
+    // The transferId is still surfaced so the caller can persist it (recoverable).
+    expect(result.transferId).toBe(5555);
+    // Funding (4th fetch) was NEVER attempted — only 3 calls happened.
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+  });
+
   it("returns { ok: false, error: /connected/i } when no PaymentIntegration", async () => {
     mockPrisma.paymentIntegration.findFirst.mockResolvedValue(null);
 

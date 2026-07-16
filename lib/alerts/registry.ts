@@ -202,6 +202,16 @@ export const ALERT_CODES = {
   // the Wise balance and re-run, or pay by hand. Entity-scoped per cycle (dedupes
   // across hourly ticks).
   WISE_BATCH_STRAND_DETECTED: "WISE_BATCH_STRAND_DETECTED",
+  // Codex F3(b) — the INVISIBLE strand: a Payment claimed SENT + provider=WISE but
+  // with providerPayoutId still NULL past the threshold. This is a row whose Wise
+  // transfer creation never persisted an id — a worker kill in the ~40s send window,
+  // or a FAILED-persist tx that threw before the id was saved. Such a row is invisible
+  // to resolveEligiblePayouts (PENDING/APPROVED only), the track backstop (needs
+  // providerPayoutId not-null), and the strand observer (PENDING/APPROVED only), so it
+  // would sit SENT forever with nobody paid and no signal. The sweep alerts (alert-only:
+  // the Wise client can't cleanly look a transfer up by customerTransactionId to
+  // re-drive) so an operator reconciles by hand. Entity-scoped per payment.
+  WISE_BATCH_SENT_NO_TRANSFER_ID: "WISE_BATCH_SENT_NO_TRANSFER_ID",
   // Codex F5(a) — a Connect cycle's funding failed PRE-DEBIT (no ACH debit ever
   // succeeded: no usable brand funding source, or the PaymentIntent came back
   // requires_payment_method/canceled). Its PENDING transfers were cancelled and

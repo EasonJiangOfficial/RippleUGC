@@ -1,0 +1,121 @@
+/**
+ * Shared Wise-eligibility rules for a pay cycle's creators.
+ *
+ * App-safe (no worker-only imports): imported by BOTH the worker batch
+ * (`wise-batch.ts`, which pays the eligible set) AND the Next.js close-confirm
+ * funding preview (`app/api/brand/pay-cycles/[id]/funding-preview/route.ts`,
+ * which shows the brand the eligible total + how many creators fall to the manual
+ * lane — Codex F1/F8). Keeping the "is this creator Wise-payable" rule in ONE
+ * place stops the preview from promising a payout the batch won't actually make.
+ *
+ * The batch resolves eligibility from materialised Payment rows (post-close); the
+ * preview runs BEFORE close (Payment rows don't exist yet) and resolves from the
+ * cycle's PayCycleEntry set. Both apply the SAME per-creator rule:
+ *   method === "WISE" AND a non-empty wiseEmail, AND not detached, AND not a
+ *   self-payment (creatorId === brandId).
+ */
+import { prisma } from "@/lib/prisma";
+import { decrypt } from "@/lib/encrypt";
+import { toNum } from "@/lib/money";
+
+/**
+ * Extract a trimmed `wiseEmail` from an encrypted `CreatorPayoutInfo.details`
+ * blob, or `undefined` when it's absent/corrupted/undecryptable. Single source
+ * used by both the batch and the preview so the two never disagree on "has a
+ * usable Wise email".
+ */
+export function parseWiseEmail(encryptedDetails: string): string | undefined {
+  try {
+    const parsed = JSON.parse(decrypt(encryptedDetails));
+    if (parsed && typeof parsed === "object") {
+      const email = (parsed as { wiseEmail?: unknown }).wiseEmail;
+      if (typeof email === "string" && email.trim().length > 0) {
+        return email.trim();
+      }
+    }
+  } catch {
+    /* corrupted / undecryptable details → treat as no email (not eligible) */
+  }
+  return undefined;
+}
+
+export interface WiseEligibilitySplit {
+  /** Σ of the Wise-payable creators' cycle pay, in whole cents. */
+  wiseEligibleTotalCents: number;
+  /** How many positive-pay creators the batch WILL pay via Wise. */
+  eligibleCount: number;
+  /**
+   * How many positive-pay creators are NOT Wise-payable (different method / no
+   * Wise email) and therefore remain for the manual payout lane.
+   */
+  ineligibleCount: number;
+}
+
+/**
+ * Pre-close preview of a cycle's Wise-eligible split, computed from its
+ * PayCycleEntry set + each creator's CreatorPayoutInfo. Mirrors the batch's
+ * `resolveEligiblePayouts` rule (see file header). Detached entries (creatorId
+ * null) and self-payment leaks (creatorId === brandId) are skipped from BOTH
+ * counts exactly as the batch skips them.
+ *
+ * Throws "Pay cycle not found" when the cycle doesn't exist (Codex F9: the route
+ * maps this to 404, giving deleted/foreign cycles the same 404 on the Wise path
+ * as on the Connect path).
+ */
+export async function previewWiseEligibilitySplit(
+  brandId: string,
+  payCycleId: string,
+): Promise<WiseEligibilitySplit> {
+  const cycle = await prisma.payCycle.findUnique({
+    where: { id: payCycleId },
+    select: {
+      id: true,
+      entries: { select: { creatorId: true, totalPay: true } },
+    },
+  });
+  if (!cycle) throw new Error("Pay cycle not found");
+
+  // Positive-pay, attached, non-self-payment entries — the universe the batch
+  // would ever consider paying.
+  const payable = cycle.entries
+    .filter(
+      (e): e is { creatorId: string; totalPay: (typeof e)["totalPay"] } =>
+        e.creatorId !== null && e.creatorId !== brandId,
+    )
+    .map((e) => ({
+      creatorId: e.creatorId,
+      cents: Math.round(toNum(e.totalPay) * 100),
+    }))
+    .filter((e) => e.cents > 0);
+
+  if (payable.length === 0) {
+    return { wiseEligibleTotalCents: 0, eligibleCount: 0, ineligibleCount: 0 };
+  }
+
+  const infos = await prisma.creatorPayoutInfo.findMany({
+    where: {
+      brandId,
+      creatorId: { in: payable.map((e) => e.creatorId) },
+    },
+    select: { creatorId: true, method: true, details: true },
+  });
+  const infoByCreator = new Map(infos.map((i) => [i.creatorId, i]));
+
+  let wiseEligibleTotalCents = 0;
+  let eligibleCount = 0;
+  let ineligibleCount = 0;
+
+  for (const entry of payable) {
+    const info = infoByCreator.get(entry.creatorId);
+    const wiseEmail =
+      info && info.method === "WISE" ? parseWiseEmail(info.details) : undefined;
+    if (info && info.method === "WISE" && wiseEmail) {
+      wiseEligibleTotalCents += entry.cents;
+      eligibleCount += 1;
+    } else {
+      ineligibleCount += 1;
+    }
+  }
+
+  return { wiseEligibleTotalCents, eligibleCount, ineligibleCount };
+}

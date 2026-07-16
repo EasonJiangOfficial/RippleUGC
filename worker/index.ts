@@ -142,6 +142,7 @@ import {
   runWiseBatchPayout,
   runWiseBatchTracking,
   runWiseBatchStrandObserver,
+  runWiseBatchSentNoIdSweep,
 } from "@/lib/payout/wise-batch";
 import {
   recoverOverdueScheduledPosts,
@@ -2140,13 +2141,23 @@ const wiseBatchPayoutWorker = roles.has("housekeeping") ? new Worker<WiseBatchJo
           break;
         case "strand-recovery":
           await runWiseBatchStrandObserver();
+          // Codex F3(b): the invisible SENT/null-id strand — a separate sweep on
+          // the same hourly reconcile tick as the PENDING-strand observer.
+          await runWiseBatchSentNoIdSweep();
           break;
       }
     },
   ),
   {
     connection: getRedisConnection(),
-    concurrency: 3,
+    // Codex F4/F5(a): GLOBAL serialization (was 3). The all-or-nothing balance
+    // pre-flight in runWiseBatchPayout is a check-then-drain against the brand's
+    // SHARED Wise balance — two same-brand batches at concurrency > 1 could both
+    // pass the check then over-draw, partially paying a cycle and breaking the
+    // all-or-nothing invariant. Batches are rare (one per WISE cycle close), so
+    // serializing every batch globally is a cheap, safe fix; per-transfer Wise
+    // insufficient-balance failures remain the second line vs. the manual lane.
+    concurrency: 1,
     stalledInterval: 5 * 60 * 1000,
     maxStalledCount: 2,
   },

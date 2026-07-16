@@ -278,6 +278,24 @@ describe("handleWiseWebhookEvent — transfers#state-change", () => {
     expect(mockPrisma.__tx.payment.updateMany).not.toHaveBeenCalled();
   });
 
+  it("Codex F6: a no-match (unrelated / pre-persist transfer) resolves benignly — no update, no throw (route still 200s)", async () => {
+    // No Payment seeded → findFirst returns null (the brand's own unrelated Wise
+    // transfer, or an event that beat providerPayoutId persistence).
+    mockPrisma.payment.findFirst.mockResolvedValue(null);
+
+    await expect(
+      handleWiseWebhookEvent(
+        stateChangeEvent({ state: "outgoing_payment_sent" }),
+        { deliveryId: "no-match-1" },
+      ),
+    ).resolves.toBeUndefined();
+
+    // Never mutates and never throws → the route returns 200; Wise won't retry-storm
+    // and disable the endpoint. The track backstop recovers a genuinely-ours row.
+    expect(mockPrisma.__tx.payment.updateMany).not.toHaveBeenCalled();
+    expect(mockCreateNotification).not.toHaveBeenCalled();
+  });
+
   it("duplicate delivery ID → no-op (no update, no upsert)", async () => {
     mockPrisma.payment.findFirst.mockResolvedValue(
       paymentFixture({

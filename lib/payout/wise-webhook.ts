@@ -261,6 +261,14 @@ async function handleTransferStateChange(
     : null;
 
   if (!payment) {
+    // Codex F6: a no-match MUST stay 2xx (the route returns 200 after this void).
+    // Two legitimate reasons a state-change no-matches: (1) the brand's OWN Wise
+    // account also sends unrelated transfers we never recorded; (2) a race where
+    // this event arrives before the batch/manual lane persisted providerPayoutId
+    // (F3(a) shrinks that window; the hourly track backstop recovers the status AND
+    // now fires the same PAYMENT_CONFIRMED notification — see runWiseBatchTracking).
+    // Returning non-2xx here would make Wise retry every unrelated transfer and, on
+    // repeated failures, DISABLE the endpoint — so we log and ACK, never error.
     console.warn("[wise-webhook] No matching Payment for transfer", {
       transferIdStr,
       state,

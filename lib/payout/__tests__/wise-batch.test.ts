@@ -48,6 +48,13 @@ vi.mock("@/lib/alerts/record", () => ({
   recordAlert: (...a: unknown[]) => mockRecordAlert(...a),
 }));
 
+const mockAcquireBoundaryLock = vi.hoisted(() =>
+  vi.fn(async (..._a: unknown[]) => undefined),
+);
+vi.mock("@/lib/pay-cycle-boundary-lock", () => ({
+  acquirePayCycleBoundaryLock: (...a: unknown[]) => mockAcquireBoundaryLock(...a),
+}));
+
 const mockPrisma = vi.hoisted(() => ({
   $transaction: vi.fn(),
   payCycle: { findUnique: vi.fn(), findMany: vi.fn() },
@@ -66,6 +73,7 @@ import {
   runWiseBatchPayout,
   runWiseBatchTracking,
   runWiseBatchStrandObserver,
+  runWiseBatchSentNoIdSweep,
 } from "@/lib/payout/wise-batch";
 
 const dec = (v: string) => new Prisma.Decimal(v);
@@ -186,6 +194,8 @@ describe("runWiseBatchPayout — eligibility + payout", () => {
     expect(mockSendWisePayout).toHaveBeenCalledWith(
       "brand-1",
       expect.objectContaining({ paymentId: "pB", recipientEmail: "b@w.com" }),
+      // Codex F3(a): the batch now passes an onTransferCreated persist hook.
+      expect.objectContaining({ onTransferCreated: expect.any(Function) }),
     );
     // The skipped creator's row was never claimed.
     const claimedIds = mockPrisma.payment.updateMany.mock.calls.map(
@@ -248,6 +258,32 @@ describe("runWiseBatchPayout — eligibility + payout", () => {
     expect(mockCreateNotification).toHaveBeenCalledWith(
       expect.objectContaining({ userId: "cB", type: "PAYMENT_SENT" }),
     );
+  });
+
+  it("Codex F5(b): the claim takes the campaign boundary lock, keyed on the cycle's campaignId", async () => {
+    mockPrisma.payCycle.findUnique.mockResolvedValue({
+      id: "cycle-1",
+      brandId: "brand-1",
+      status: "CLOSED",
+      campaignId: "camp-9",
+    });
+    wireRows([
+      { id: "pB", creatorId: "cB", amount: "60.00", method: "WISE", wiseEmail: "b@w.com" },
+    ]);
+
+    await runWiseBatchPayout({ payCycleId: "cycle-1" });
+
+    // The boundary lock was acquired inside the claim tx with the campaign key,
+    // exactly like the manual Wise Pay-Now lane. The updateMany (balance re-read
+    // sits before it) still fired to actually claim the row.
+    expect(mockAcquireBoundaryLock).toHaveBeenCalledWith(
+      expect.anything(),
+      "camp-9",
+    );
+    const claimedIds = mockPrisma.payment.updateMany.mock.calls.map(
+      (c) => (c[0] as { where: { id: string } }).where.id,
+    );
+    expect(claimedIds).toContain("pB");
   });
 
   it("per-creator failure isolation: creator B fails → FAILED + brand notice, creator C still paid", async () => {
@@ -349,6 +385,87 @@ describe("runWiseBatchTracking — stale SENT reconcile backstop", () => {
     await runWiseBatchTracking();
 
     expect(mockPrisma.payment.updateMany).not.toHaveBeenCalled();
+  });
+
+  it("Codex F6: when the backstop wins CONFIRMED, it sends PAYMENT_CONFIRMED exactly once", async () => {
+    mockPrisma.payment.findMany.mockResolvedValue([
+      {
+        id: "pB",
+        brandId: "brand-1",
+        creatorId: "cB",
+        providerPayoutId: "5001",
+        amount: dec("60.00"),
+        currency: "USD",
+      },
+    ]);
+    mockGetTransferStatus.mockResolvedValue({ status: "outgoing_payment_sent" });
+    mockPrisma.payment.updateMany.mockResolvedValue({ count: 1 }); // backstop wins
+
+    await runWiseBatchTracking();
+
+    const confirmed = mockCreateNotification.mock.calls.filter(
+      (c) => (c[0] as { type: string }).type === "PAYMENT_CONFIRMED",
+    );
+    expect(confirmed).toHaveLength(1);
+    expect(confirmed[0][0]).toMatchObject({ userId: "cB", type: "PAYMENT_CONFIRMED" });
+  });
+
+  it("Codex F6: when the webhook already advanced the row (count 0), the backstop sends NO duplicate", async () => {
+    mockPrisma.payment.findMany.mockResolvedValue([
+      {
+        id: "pB",
+        brandId: "brand-1",
+        creatorId: "cB",
+        providerPayoutId: "5001",
+        amount: dec("60.00"),
+        currency: "USD",
+      },
+    ]);
+    mockGetTransferStatus.mockResolvedValue({ status: "outgoing_payment_sent" });
+    mockPrisma.payment.updateMany.mockResolvedValue({ count: 0 }); // webhook already won
+
+    await runWiseBatchTracking();
+
+    expect(mockCreateNotification).not.toHaveBeenCalled();
+  });
+});
+
+describe("runWiseBatchSentNoIdSweep — invisible SENT/null-id strand (Codex F3(b))", () => {
+  it("alerts (WISE_BATCH_SENT_NO_TRANSFER_ID) per stale SENT row with no transferId", async () => {
+    mockPrisma.payment.findMany.mockResolvedValue([
+      {
+        id: "pStuck",
+        brandId: "brand-1",
+        payCycleId: "cycle-1",
+        sentAt: new Date("2026-07-14T00:00:00Z"),
+      },
+    ]);
+
+    await runWiseBatchSentNoIdSweep();
+
+    // The query targets SENT + WISE + providerPayoutId NULL past the threshold.
+    const where = mockPrisma.payment.findMany.mock.calls[0][0].where;
+    expect(where).toMatchObject({
+      provider: "WISE",
+      status: "SENT",
+      providerPayoutId: null,
+    });
+    expect(where.sentAt.lt).toBeInstanceOf(Date);
+    expect(mockRecordAlert).toHaveBeenCalledWith(
+      expect.objectContaining({
+        code: "WISE_BATCH_SENT_NO_TRANSFER_ID",
+        entityType: "payment",
+        entityId: "pStuck",
+      }),
+    );
+  });
+
+  it("does not alert when there are no stuck rows (fresher rows are excluded by the sentAt cutoff)", async () => {
+    mockPrisma.payment.findMany.mockResolvedValue([]);
+
+    await runWiseBatchSentNoIdSweep();
+
+    expect(mockRecordAlert).not.toHaveBeenCalled();
   });
 });
 

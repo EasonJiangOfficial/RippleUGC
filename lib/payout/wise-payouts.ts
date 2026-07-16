@@ -302,6 +302,20 @@ async function fundTransfer(
   return { ok: true };
 }
 
+export interface SendWisePayoutOptions {
+  /**
+   * Codex F3(a) — invoked with the Wise transferId the INSTANT the transfer is
+   * created and BEFORE it is funded. The caller persists `providerPayoutId =
+   * transferId` here so a worker kill (or a persist throw) in the ~40s create→fund
+   * window leaves a SENT row that is still RECOVERABLE — the webhook/track backstop
+   * join on providerPayoutId. Creation is idempotent via the deterministic
+   * customerTransactionId, so a retry never doubles the transfer. If this hook
+   * THROWS, funding is skipped and the result carries the transferId (ok:false) so
+   * the caller can still persist it; it is never swallowed silently.
+   */
+  onTransferCreated?: (transferId: number) => Promise<void>;
+}
+
 /**
  * Executes the full Wise payout flow for a given Payment.
  *
@@ -311,6 +325,7 @@ async function fundTransfer(
 export async function sendWisePayout(
   brandId: string,
   input: WisePayoutInput,
+  opts: SendWisePayoutOptions = {},
 ): Promise<WisePayoutResult> {
   try {
     const loaded = await loadWiseIntegration(brandId);
@@ -339,6 +354,28 @@ export async function sendWisePayout(
     }
 
     if (!transfer.ok) return { ok: false, error: transfer.error };
+
+    // Codex F3(a): persist the transferId NOW — before funding. If the caller's
+    // persist throws, do NOT fund (an unfunded transfer harmlessly expires); return
+    // the transferId on the failure so the caller can still record it and the row
+    // stays recoverable rather than becoming an invisible SENT/null-id strand.
+    if (opts.onTransferCreated) {
+      try {
+        await opts.onTransferCreated(transfer.id);
+      } catch (hookErr: unknown) {
+        const msg =
+          hookErr instanceof Error
+            ? hookErr.message
+            : "Failed to persist Wise transferId before funding";
+        return {
+          ok: false,
+          error: msg,
+          transferId: transfer.id,
+          quoteId: activeQuoteId,
+          recipientId: recipient.id,
+        };
+      }
+    }
 
     // Step 4 — fund
     const funded = await fundTransfer(base, token, profileId, transfer.id);

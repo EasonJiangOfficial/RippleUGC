@@ -573,9 +573,18 @@ type ClosedPayCycle = Prisma.PayCycleGetPayload<{
  *   - LEGACY_MANUAL — anything else: no sentinel, no prep, no enqueue (the brand
  *                     pays each creator by hand via the manual Pay-Now lane).
  */
-type PayoutRoute = "CONNECT" | "WISE_BATCH" | "LEGACY_MANUAL";
+export type PayoutRoute = "CONNECT" | "WISE_BATCH" | "LEGACY_MANUAL";
 
-async function resolvePayoutRoute(brandId: string): Promise<PayoutRoute> {
+/**
+ * The SINGLE source of truth for which money lane a closing cycle takes. Exported
+ * (Codex F1) so read-only surfaces — the close-confirm funding preview — resolve
+ * the SAME route the actual close will, instead of keying UI copy on the brand's
+ * chosen `brandPayoutMethod` alone. A WISE brand whose kill switch is OFF or whose
+ * integration soft-disconnected resolves to LEGACY_MANUAL here, so the preview can
+ * warn "Wise payouts are currently unavailable" rather than promising auto-pay.
+ * Re-checks the kill switch FRESH and the integration status live on every call.
+ */
+export async function resolvePayoutRoute(brandId: string): Promise<PayoutRoute> {
   // FRESH read of the brand's chosen rail. A missing/default column ⇒ STRIPE_CONNECT
   // (back-compat: every pre-existing brand behaves exactly as before).
   const brand = await prisma.user.findUnique({
