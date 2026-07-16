@@ -218,6 +218,98 @@
 > new presentational shell (Card surface, empty state with no fabricated
 > rows, real-data rendering, disabled-Download-when-no-URL).
 >
+> ### R4 — finishing round: one loader, blue-only palette, restyled nav
+> Four owner-approved fixes cleared for production merge.
+>
+> **1. Killed the pre-RippleLoader spinner.** The owner's screenshot ("blue
+> arc around a white circle before the RippleLoader appears") traced to FOUR
+> boot-path components still rendering the retired `components/ui/Spinner`
+> (or a hand-rolled `border-t-blue-600 … animate-spin` div) ahead of whatever
+> RippleLoader the destination page showed — `app/loading.tsx` (root Suspense
+> fallback, the very first paint), `components/layout/AppLayout.tsx`
+> (`status === "loading"` NextAuth gate), `components/layout/TrialGate.tsx`,
+> `components/layout/ReconcileGate.tsx`. All four now render
+> `<RippleLoader variant="drop" />` — one loading experience end to end, not
+> two chained ones. Regression test:
+> `app/__tests__/boot-path-ripple-loader.test.tsx` (renders the root fallback
+> + source-scans all four files for the retired spinner).
+>
+> **2. RippleLoader rebuilt as a water-drop ripple**
+> (`components/shadcn/ripple-loader.tsx`, API unchanged —
+> `variant="drop"|"inline"`, `label`, `className`). Full-screen `drop`:
+> a small dot lands with a splash overshoot (~130ms) → 4 concentric rings
+> emanate outward, staggered 130ms apart, cubic-bezier(0.22, 0.61, 0.36, 1),
+> each ring sized to `100vmax` (≈ the viewport's longest side) and scaled to
+> **1.5×** that at full expansion so every ring visibly reaches the edges —
+> opacity and border-width decay with expansion (physics: amplitude dies as
+> the wave spreads) → the whole overlay fades ~250ms as the last ring nears
+> the edge. One pass completes in **~1.15s**, safely under the 1.2s budget.
+> If the loader is still mounted past a full pass (a genuinely long
+> plan-check/Suspense wait — not fixed-duration), it replays the cycle
+> rather than going blank, so every call site (the ~5 full-page
+> `app/**/loading.tsx` files, unchanged) still renders sensibly no matter how
+> long the real condition takes. `prefers-reduced-motion: reduce` **skips
+> the rings entirely** — a plain, quick fade only, no droplet/ring markup in
+> the DOM. `variant="inline"` (buttons/section loaders) is a compact
+> single dot + 2-ring pulse, same visual language, no full-screen overlay —
+> unchanged call sites across ~35 files. All animation is CSS
+> transforms/opacity (keyframes + one-shot `setTimeout`s for phase
+> bookkeeping only, no per-frame JS). Tests:
+> `components/shadcn/__tests__/ripple-loader.test.tsx` — ring/drop geometry,
+> the 1.2s reveal budget via fake timers, the long-wait replay, and the
+> reduced-motion zero-rings branch (mutation-tested: deleting the
+> reduced-motion branch turns that test red).
+>
+> **3. Palette consolidated to blue.** Every DECORATIVE accent color (chart
+> series, section-header icon chips, status/stage badges, icon tints) is now
+> a shade of the brand blue scale (Tailwind blue-200…blue-900). Centralized
+> at the token source: `app/globals.css`'s `--chart-1`…`--chart-8` and the
+> named series (`--chart-views/videos/earnings/members`) are a monochromatic
+> blue ramp in both themes — every chart reading those CSS vars (dashboard,
+> community, brand, onboarding demo, posting-cadence heatmap) retinted with
+> zero per-component changes. `components/inspiration/SectionHeader.tsx` and
+> `app/admin/components/AdminSectionHeader.tsx` now only carry two accent
+> slots, `blue` and `red` — `amber`/`emerald`/`orange`/`violet`/`cyan` all
+> remap to blue (the legacy union members stay for source compatibility).
+> Remaining hardcoded decorative classes (icon tints, status/stage badges,
+> quick-action chips) were swept file-by-file across the dashboard,
+> campaigns, posts, settings, onboarding, admin, and sidebar/nav surfaces —
+> distinguishable via lightness only (blue-300/400/500/700/800), never hue.
+> **Kept, per the semantic-state exception:** destructive/danger red,
+> warning amber (genuine warnings — trial/plan callouts, near-limit
+> notices), success green (checkmarks/"Posted"/"Done"/"Resolved" terminal
+> states, `--chart-positive`/`--chart-negative` trend deltas). **Kept, per
+> the platform-brand exception:** TikTok/Instagram/YouTube/Facebook icon
+> colors and chart series, and Instagram's purple→pink→orange brand gradient
+> on the "Connect Instagram" onboarding button. **Kept, per the Discord
+> exception:** `JoinDiscordCard`'s blurple gradient. **Kept, not a palette
+> token:** user-configurable `campaign.color` (a per-campaign accent bar the
+> creator picks themselves — functional data, not a design choice). Not
+> swept (out of the redesigned-surface scope this round): alerts
+> routing/digest UI, brand messaging/payment integration cards, Ultra
+> apply/status/VA-invite cards, community warmup-qa, the landing page, the
+> accounts page, VA/editor workspace tooling, and the admin portfolio
+> builder detail view — these still carry pre-consolidation decorative
+> colors and are flagged for a follow-up sweep.
+>
+> **4. Sidebar/WorkspaceSidebar restyled to the redesign's visual language.**
+> Nav structure, routes, feature-flag gating, badge logic, and the Discord
+> card are UNCHANGED — only the item look. Active item: a soft
+> `bg-blue-500/10` pill (was a neutral `--surface-secondary` fill), medium-
+> weight `text-blue-700 dark:text-blue-300` label, `text-blue-600
+> dark:text-blue-400` icon, plus the existing sliding left-edge bar
+> (now `dark:bg-blue-400` too, not just light-mode blue-600). Inactive stays
+> muted-neutral with the existing clean hover. Icons: explicit
+> `strokeWidth={1.75}` for a slightly finer, more consistent line at the
+> existing `h-[18px] w-[18px]`. Section labels (CREATOR/BRAND/COMMUNITY):
+> `text-[11px]` (was `10px`, matching the Inspiration `SectionHeader`
+> eyebrow size) at the same `tracking-[0.14em]`. Applied identically to
+> `components/layout/Sidebar.tsx`, `components/layout/WorkspaceSidebar.tsx`,
+> and the nested `components/workspace/WorkspaceAssigneeNav.tsx` so the
+> whole rail reads as one system. All pre-existing sidebar behavioral tests
+> (collapse rail, org feature toggles, join-discord, workspace nav) stay
+> green unmodified — the changes are class-string only.
+>
 > ---
 > *(Everything below documents the CURRENT/live app kit — still authoritative
 > until each surface is migrated off it.)*
