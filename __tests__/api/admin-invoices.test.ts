@@ -222,6 +222,27 @@ vi.mock("@/lib/prisma", () => {
           if (li.invoiceId === where.id) store.lineItems.delete(id);
         }
       }),
+      // CAS-capable delete backing the DELETE-route race fix: only removes the
+      // row (and cascade-deletes its line items, mirroring the schema's
+      // onDelete: Cascade) when the current status matches `where.status`.
+      // count: 0 with no write when it doesn't — exactly Postgres deleteMany.
+      deleteMany: vi.fn(async ({ where }: { where: { id: string; status?: string | { in: string[] } } }) => {
+        const existing = store.invoices.get(where.id);
+        if (!existing) return { count: 0 };
+        const statusFilter = where.status;
+        const statusMatches =
+          statusFilter === undefined
+            ? true
+            : typeof statusFilter === "string"
+              ? existing.status === statusFilter
+              : Array.isArray(statusFilter.in) && statusFilter.in.includes(existing.status);
+        if (!statusMatches) return { count: 0 };
+        store.invoices.delete(where.id);
+        for (const [id, li] of store.lineItems) {
+          if (li.invoiceId === where.id) store.lineItems.delete(id);
+        }
+        return { count: 1 };
+      }),
     },
     $transaction: vi.fn(async (callback: (tx: unknown) => Promise<unknown>) => {
       // The mock's tx === prisma itself (no real isolation needed for tests).
@@ -247,6 +268,7 @@ import { prisma } from "@/lib/prisma";
 
 const mp = prisma as unknown as {
   user: { findUnique: ReturnType<typeof vi.fn> };
+  invoiceLineItem: { deleteMany: ReturnType<typeof vi.fn> };
   invoice: {
     findMany: ReturnType<typeof vi.fn>;
     findUnique: ReturnType<typeof vi.fn>;
@@ -254,6 +276,7 @@ const mp = prisma as unknown as {
     update: ReturnType<typeof vi.fn>;
     updateMany: ReturnType<typeof vi.fn>;
     delete: ReturnType<typeof vi.fn>;
+    deleteMany: ReturnType<typeof vi.fn>;
   };
 };
 
@@ -285,6 +308,8 @@ beforeEach(() => {
   mp.invoice.update.mockClear();
   mp.invoice.updateMany.mockClear();
   mp.invoice.delete.mockClear();
+  mp.invoice.deleteMany.mockClear();
+  mp.invoiceLineItem.deleteMany.mockClear();
 });
 
 // ─── helpers ────────────────────────────────────────────────────────────────
@@ -877,6 +902,226 @@ describe("concurrency (CAS) — issue/mark-paid/void", () => {
 
     const statuses = [first.status, second.status].sort();
     expect(statuses).toEqual([200, 409]);
+  });
+});
+
+// ─── PATCH / DELETE lifecycle CAS (immutability of ISSUED+ rows) ───────────
+//
+// Fix round: the PATCH/DELETE guards read status OUTSIDE any CAS, then their
+// transaction mutated/deleted with NO status condition. A concurrent issue()
+// flipping DRAFT->ISSUED between the read and the write could silently mutate
+// (or delete + cascade-wipe) an immutable ISSUED invoice. The fix makes the
+// PATCH tx CAS the DRAFT->DRAFT edit FIRST (line-item deleteMany only runs on
+// count===1) and the DELETE a deleteMany({ where:{id,status:'DRAFT'} }).
+
+describe("PATCH/DELETE lifecycle CAS", () => {
+  it("T1: PATCH on an ISSUED invoice -> 409, invoice + line items byte-identical", async () => {
+    const invoice = await createDraft();
+    await issuePOST(jsonReq(`/api/admin/invoices/${invoice.id}/issue`, "POST"), {
+      params: Promise.resolve({ id: invoice.id }),
+    });
+    const beforeRes = await detailGET(jsonReq(`/api/admin/invoices/${invoice.id}`, "GET"), {
+      params: Promise.resolve({ id: invoice.id }),
+    });
+    const before = (await beforeRes.json()).invoice;
+
+    mp.invoice.update.mockClear();
+    mp.invoiceLineItem.deleteMany.mockClear();
+    const res = await detailPATCH(
+      jsonReq(`/api/admin/invoices/${invoice.id}`, "PATCH", {
+        ...validPayload(),
+        billToName: "Tampered",
+        lineItems: [{ title: "HACKED", quantity: 99, unitAmount: 1 }],
+      }),
+      { params: Promise.resolve({ id: invoice.id }) },
+    );
+    expect(res.status).toBe(409);
+    expect(mp.invoice.update).not.toHaveBeenCalled();
+    expect(mp.invoiceLineItem.deleteMany).not.toHaveBeenCalled();
+
+    const afterRes = await detailGET(jsonReq(`/api/admin/invoices/${invoice.id}`, "GET"), {
+      params: Promise.resolve({ id: invoice.id }),
+    });
+    const after = (await afterRes.json()).invoice;
+    expect(after).toEqual(before);
+  }, 20_000);
+
+  it("T2: DELETE on ISSUED / VOID / PAID -> 409, row intact each time", async () => {
+    // ISSUED
+    const issued = await createDraft();
+    await issuePOST(jsonReq(`/api/admin/invoices/${issued.id}/issue`, "POST"), {
+      params: Promise.resolve({ id: issued.id }),
+    });
+    let res = await detailDELETE(jsonReq(`/api/admin/invoices/${issued.id}`, "DELETE"), {
+      params: Promise.resolve({ id: issued.id }),
+    });
+    expect(res.status).toBe(409);
+    expect(store.invoices.has(issued.id)).toBe(true);
+
+    // VOID
+    const voided = await createDraft();
+    await voidPOST(jsonReq(`/api/admin/invoices/${voided.id}/void`, "POST"), {
+      params: Promise.resolve({ id: voided.id }),
+    });
+    res = await detailDELETE(jsonReq(`/api/admin/invoices/${voided.id}`, "DELETE"), {
+      params: Promise.resolve({ id: voided.id }),
+    });
+    expect(res.status).toBe(409);
+    expect(store.invoices.has(voided.id)).toBe(true);
+
+    // PAID
+    const paid = await createDraft();
+    await issuePOST(jsonReq(`/api/admin/invoices/${paid.id}/issue`, "POST"), {
+      params: Promise.resolve({ id: paid.id }),
+    });
+    await markPaidPOST(jsonReq(`/api/admin/invoices/${paid.id}/mark-paid`, "POST"), {
+      params: Promise.resolve({ id: paid.id }),
+    });
+    res = await detailDELETE(jsonReq(`/api/admin/invoices/${paid.id}`, "DELETE"), {
+      params: Promise.resolve({ id: paid.id }),
+    });
+    expect(res.status).toBe(409);
+    expect(store.invoices.has(paid.id)).toBe(true);
+  }, 30_000);
+
+  it("T3: PATCH race — status flips DRAFT->ISSUED between pre-read and in-tx CAS -> 409, no destructive write", async () => {
+    const invoice = await createDraft();
+    // The pre-read still returns DRAFT (passes assertMutable), but the row is
+    // actually ISSUED by the time the guarded CAS runs — we flip the real
+    // store row to ISSUED as a side effect of the pre-read findUnique, so the
+    // REAL mock updateMany({ status:'DRAFT' }) legitimately matches 0 rows.
+    mp.invoice.findUnique.mockImplementationOnce(async ({ where }: { where: { id: string } }) => {
+      const row = store.invoices.get(where.id);
+      if (!row) return null;
+      const draftSnapshot = { ...row, status: "DRAFT" as const };
+      store.invoices.set(where.id, { ...row, status: "ISSUED" }); // concurrent issue() lands
+      return draftSnapshot;
+    });
+    mp.invoiceLineItem.deleteMany.mockClear();
+    mp.invoice.update.mockClear();
+
+    const res = await detailPATCH(
+      jsonReq(`/api/admin/invoices/${invoice.id}`, "PATCH", { ...validPayload(), billToName: "Racer" }),
+      { params: Promise.resolve({ id: invoice.id }) },
+    );
+    expect(res.status).toBe(409);
+    // The destructive line-item deleteMany must NEVER run when the CAS lost.
+    expect(mp.invoiceLineItem.deleteMany).not.toHaveBeenCalled();
+    expect(mp.invoice.update).not.toHaveBeenCalled();
+    const stored = store.invoices.get(invoice.id);
+    expect(stored?.status).toBe("ISSUED"); // untouched by the lost race
+    expect(stored?.billToName).toBe(validPayload().billToName);
+  });
+
+  it("T6: normal PATCH on a DRAFT updates fields + replaces line items (200)", async () => {
+    const invoice = await createDraft();
+    const res = await detailPATCH(
+      jsonReq(`/api/admin/invoices/${invoice.id}`, "PATCH", {
+        ...validPayload(),
+        billToName: "Renamed Co",
+        lineItems: [{ title: "New Item", quantity: 2, unitAmount: 100 }],
+      }),
+      { params: Promise.resolve({ id: invoice.id }) },
+    );
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.invoice.status).toBe("DRAFT");
+    expect(body.invoice.billToName).toBe("Renamed Co");
+    expect(body.invoice.lineItems).toHaveLength(1);
+    expect(body.invoice.lineItems[0].title).toBe("New Item");
+    expect(body.invoice.total).toBe(200); // 2 * 100, server-computed
+  });
+
+  it("T6: DELETE on a DRAFT invoice succeeds (200) and removes the row + line items", async () => {
+    const invoice = await createDraft();
+    const res = await detailDELETE(jsonReq(`/api/admin/invoices/${invoice.id}`, "DELETE"), {
+      params: Promise.resolve({ id: invoice.id }),
+    });
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.ok).toBe(true);
+    expect(store.invoices.has(invoice.id)).toBe(false);
+    expect([...store.lineItems.values()].filter((li) => li.invoiceId === invoice.id)).toHaveLength(0);
+  });
+});
+
+// ─── issue() revert CAS (don't resurrect a VOIDED/PAID invoice) ─────────────
+
+describe("issue() render/upload revert CAS", () => {
+  it("T4: issue() render/upload fails while a concurrent void() won -> revert no-ops, stays VOID", async () => {
+    const invoice = await createDraft();
+    // issue() wins its DRAFT->ISSUED CAS via the real mock. Simulate a
+    // concurrent void() landing DURING the render/upload window by flipping
+    // the store row to VOID as a side effect of the failing upload.
+    storageMock.uploadBuffer.mockImplementationOnce(async () => {
+      const row = store.invoices.get(invoice.id);
+      store.invoices.set(invoice.id, { ...row!, status: "VOID" });
+      throw new Error("S3 unavailable");
+    });
+
+    await expect(
+      issuePOST(jsonReq(`/api/admin/invoices/${invoice.id}/issue`, "POST"), {
+        params: Promise.resolve({ id: invoice.id }),
+      }),
+    ).rejects.toThrow("S3 unavailable");
+
+    const stored = store.invoices.get(invoice.id);
+    // Revert CAS scoped to status:'ISSUED' matched 0 rows -> the void survives;
+    // the invoice must NOT be resurrected into an editable DRAFT.
+    expect(stored?.status).toBe("VOID");
+    expect(stored?.issuedAt).not.toBeNull(); // revert never ran -> issuedAt untouched
+    expect(stored?.paidAt).toBeNull();
+  }, 20_000);
+
+  it("T5: issue() render/upload fails with NO concurrent transition -> reverts ISSUED->DRAFT, issuedAt null", async () => {
+    const invoice = await createDraft();
+    storageMock.uploadBuffer.mockRejectedValueOnce(new Error("S3 down"));
+
+    await expect(
+      issuePOST(jsonReq(`/api/admin/invoices/${invoice.id}/issue`, "POST"), {
+        params: Promise.resolve({ id: invoice.id }),
+      }),
+    ).rejects.toThrow("S3 down");
+
+    const stored = store.invoices.get(invoice.id);
+    expect(stored?.status).toBe("DRAFT");
+    expect(stored?.issuedAt).toBeNull();
+    expect(stored?.s3Path).toBeNull();
+  }, 20_000);
+});
+
+// ─── T7: currency restricted to USD ────────────────────────────────────────
+
+describe("currency is restricted to USD (renderer hardcodes '$')", () => {
+  it("create with currency 'EUR' -> 400, no write", async () => {
+    const res = await createPOST(jsonReq("/api/admin/invoices", "POST", { ...validPayload(), currency: "EUR" }));
+    expect(res.status).toBe(400);
+    expect(mp.invoice.create).not.toHaveBeenCalled();
+  });
+
+  it("create with currency 'USD' -> 201", async () => {
+    const res = await createPOST(jsonReq("/api/admin/invoices", "POST", { ...validPayload(), currency: "USD" }));
+    expect(res.status).toBe(201);
+    const body = await res.json();
+    expect(body.invoice.currency).toBe("USD");
+  });
+
+  it("create with currency omitted -> 201, defaults to USD", async () => {
+    const res = await createPOST(jsonReq("/api/admin/invoices", "POST", validPayload()));
+    expect(res.status).toBe(201);
+    const body = await res.json();
+    expect(body.invoice.currency).toBe("USD");
+  });
+
+  it("PATCH with currency 'EUR' -> 400, no write", async () => {
+    const invoice = await createDraft();
+    mp.invoice.updateMany.mockClear();
+    const res = await detailPATCH(
+      jsonReq(`/api/admin/invoices/${invoice.id}`, "PATCH", { ...validPayload(), currency: "EUR" }),
+      { params: Promise.resolve({ id: invoice.id }) },
+    );
+    expect(res.status).toBe(400);
+    expect(mp.invoice.updateMany).not.toHaveBeenCalled();
   });
 });
 

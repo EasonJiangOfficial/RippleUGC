@@ -85,7 +85,11 @@ export const invoiceInputSchema = z
       .max(MAX_MONEY_FIELD, `flatMonthly cannot exceed ${MAX_MONEY_FIELD}`)
       .nullable()
       .optional(),
-    currency: z.string().trim().min(1).max(10).optional(),
+    // The PDF renderer (lib/invoice/invoice-svg.ts fmtMoney + the page-2
+    // currency chip) hardcodes the "$" glyph, so only USD renders correctly.
+    // Accept USD (or omit -> defaults to USD); reject any other code with a
+    // 400 rather than silently rendering non-USD amounts with a "$" sign.
+    currency: z.literal("USD").optional(),
     invoiceDate: z.coerce.date(),
     dueDate: z.coerce.date().nullable().optional(),
     terms: z.string().trim().min(1).max(200).optional(),
