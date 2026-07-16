@@ -94,6 +94,8 @@ import {
   payoutFeeCents,
   crossBorderFeeCents,
   fxEstimateCents,
+  stripeAchFeeCents,
+  achFeeGrossedUpCents,
   previewCycleFundingBreakdown,
   handleFundingChargeDisputeCreated,
   handleFundingChargeDisputeClosed,
@@ -176,13 +178,15 @@ describe("Stripe Connect payout worker helpers", () => {
 
     // Brand debit (Codex G12 gross-up): ACH fee is computed on the FULL debit base,
     // not creator-gross alone. base = Σgross 10000 + payout (0.25%*10000=25 + 25
-    // fixed)=50 + CB 0 + FX 0 = 10050; ACH = ceil(10050*0.8%)=81; total = 10050+81 = 10131.
+    // fixed)=50 + CB 0 + FX 0 = 10050. I-7 FIXED POINT: Stripe assesses 0.8% against the
+    // FINAL debit, so the fee is grossed up until stable — ceil(10050*0.8%)=81, then
+    // ceil(10131*0.8%)=82 (stable) → ACH 82 (one-pass 81 under-collected 1¢); total 10132.
     expect(result).toEqual(
       expect.objectContaining({
         created: true,
         pendingTransferCount: 1,
         ineligibleTransferCount: 2,
-        totalFundingAmountCents: 10_131,
+        totalFundingAmountCents: 10_132,
       }),
     );
     // funding.create carries the fee-inclusive total AND the five breakdown columns.
@@ -191,9 +195,9 @@ describe("Stripe Connect payout worker helpers", () => {
         data: expect.objectContaining({
           payCycleId: "cycle-1",
           brandId: "brand-1",
-          totalAmountCents: 10_131,
+          totalAmountCents: 10_132,
           creatorAmountCents: 10_000,
-          achFeeCents: 81,
+          achFeeCents: 82,
           payoutFeesCents: 50,
           crossBorderFeesCents: 0,
           fxEstimateCents: 0,
@@ -257,17 +261,18 @@ describe("Stripe Connect payout worker helpers", () => {
     // payout: (25+25) + (50+25) = 50 + 75 = 125.
     // CB: US 0 + CA roundHalfUp(20000*0.25%)=50 → 50.
     // FX: US 0 + CA roundHalfUp(20000*1%)=200 → 200.
-    // Codex G12 gross-up: ACH base = 30000 + 125 + 50 + 200 = 30375;
-    // ACH = min(ceil(30375*0.8%),500)=min(243,500)=243. total = 30375 + 243 = 30618.
+    // Codex G12 gross-up: ACH base = 30000 + 125 + 50 + 200 = 30375.
+    // I-7 FIXED POINT: ceil(30375*0.8%)=243, then ceil(30618*0.8%)=245 (stable) → ACH 245
+    // (one-pass 243 under-collected 2¢); total = 30375 + 245 = 30620.
     expect(result).toEqual(
-      expect.objectContaining({ totalFundingAmountCents: 30_618 }),
+      expect.objectContaining({ totalFundingAmountCents: 30_620 }),
     );
     expect(mockPrisma.payCycleFunding.create).toHaveBeenCalledWith(
       expect.objectContaining({
         data: expect.objectContaining({
-          totalAmountCents: 30_618,
+          totalAmountCents: 30_620,
           creatorAmountCents: 30_000,
-          achFeeCents: 243,
+          achFeeCents: 245,
           payoutFeesCents: 125,
           crossBorderFeesCents: 50,
           fxEstimateCents: 200,
@@ -275,7 +280,7 @@ describe("Stripe Connect payout worker helpers", () => {
       }),
     );
     // Fee lines (excluding ACH) sum to total − Σgross − ACH.
-    expect(125 + 50 + 200).toBe(30_618 - 30_000 - 243);
+    expect(125 + 50 + 200).toBe(30_620 - 30_000 - 245);
     const transferRows = mockPrisma.payoutTransfer.createMany.mock.calls[0][0].data;
     // Every eligible creator is paid their FULL gross regardless of country.
     expect(transferRows).toEqual(
@@ -314,20 +319,20 @@ describe("Stripe Connect payout worker helpers", () => {
     const result = await prepareStripeConnectPayoutsForCycle("cycle-1");
 
     // Only the $100 ready creator is fundable (Codex G12 gross-up): base = 10000 +
-    // payout 50 = 10050; ACH = ceil(10050*0.8%)=81; total = 10131. The $500 no-account
-    // creator adds NOTHING to the debit or any fee line.
+    // payout 50 = 10050. I-7 FIXED POINT: ceil(10050*0.8%)=81, ceil(10131*0.8%)=82
+    // (stable) → ACH 82; total = 10132. The $500 no-account creator adds NOTHING.
     expect(result).toEqual(
       expect.objectContaining({
         pendingTransferCount: 1,
         ineligibleTransferCount: 1,
-        totalFundingAmountCents: 10_131,
+        totalFundingAmountCents: 10_132,
       }),
     );
     expect(mockPrisma.payCycleFunding.create).toHaveBeenCalledWith(
       expect.objectContaining({
         data: expect.objectContaining({
           creatorAmountCents: 10_000,
-          achFeeCents: 81,
+          achFeeCents: 82,
           payoutFeesCents: 50,
           crossBorderFeesCents: 0,
           fxEstimateCents: 0,
@@ -374,11 +379,11 @@ describe("Stripe Connect payout worker helpers", () => {
     const result = await prepareStripeConnectPayoutsForCycle("cycle-1");
 
     expect(result).toEqual(
-      expect.objectContaining({ totalFundingAmountCents: 10_131 }),
+      expect.objectContaining({ totalFundingAmountCents: 10_132 }),
     );
     // The in-place update re-writes the SAME total AND the SAME five breakdown
-    // columns — proving a second pass does not add fees on top of fees. (Codex G12:
-    // total is 10131 — ACH grossed up on the fee-inclusive base 10050.)
+    // columns — proving a second pass does not add fees on top of fees. (I-7 fixed
+    // point: total 10132 — ACH grossed up to 82 on the fee-inclusive base 10050.)
     expect(mockPrisma.payCycleFunding.updateMany).toHaveBeenCalledWith(
       expect.objectContaining({
         where: {
@@ -387,9 +392,9 @@ describe("Stripe Connect payout worker helpers", () => {
           stripePaymentIntentId: null,
         },
         data: {
-          totalAmountCents: 10_131,
+          totalAmountCents: 10_132,
           creatorAmountCents: 10_000,
-          achFeeCents: 81,
+          achFeeCents: 82,
           payoutFeesCents: 50,
           crossBorderFeesCents: 0,
           fxEstimateCents: 0,
@@ -535,21 +540,22 @@ describe("Stripe Connect payout worker helpers", () => {
 
     const result = await prepareStripeConnectPayoutsForCycle("cycle-1");
 
-    // Only $100.01 is fundable. payout(10001)=roundHalfUp(25.0025)+25=50,
-    // ACH=ceil(10001*0.8%)=ceil(80.008)=81, total=10001+81+50=10132. The $15
-    // creator is below the floor → contributes 0 to creatorAmount + every fee line.
+    // Only $100.01 is fundable. payout(10001)=roundHalfUp(25.0025)+25=50, so ACH base =
+    // 10001 + 50 = 10051. I-7 FIXED POINT: ceil(10051*0.8%)=81, ceil(10132*0.8%)=82
+    // (stable) → ACH 82; total = 10051 + 82 = 10133. The $15 creator is below the floor
+    // → contributes 0 to creatorAmount + every fee line.
     expect(result).toEqual(
       expect.objectContaining({
         pendingTransferCount: 1,
         ineligibleTransferCount: 1,
-        totalFundingAmountCents: 10_132,
+        totalFundingAmountCents: 10_133,
       }),
     );
     expect(mockPrisma.payCycleFunding.create).toHaveBeenCalledWith(
       expect.objectContaining({
         data: expect.objectContaining({
           creatorAmountCents: 10_001,
-          achFeeCents: 81,
+          achFeeCents: 82,
           payoutFeesCents: 50,
           crossBorderFeesCents: 0,
           fxEstimateCents: 0,
@@ -3760,8 +3766,12 @@ describe("F6 — payout tracking polls Stripe for stale IN_TRANSIT transfers", (
       }),
     );
     // F6: it ACTUALLY polls Stripe for the stale account (the pre-H bug: it never did).
+    // I-6: the list is now windowed (created[gte]) and paginated, not "newest 100".
     expect(mockStripe.payouts.list).toHaveBeenCalledWith(
-      { limit: 100 },
+      expect.objectContaining({
+        limit: 100,
+        created: { gte: expect.any(Number) },
+      }),
       { stripeAccount: "acct_stale" },
     );
     // A paid payout drives the settlement correlation path.
@@ -3781,6 +3791,258 @@ describe("F6 — payout tracking polls Stripe for stale IN_TRANSIT transfers", (
       ),
     ).toBe(true);
     expect(res.skipped).toBeGreaterThanOrEqual(1);
+  });
+});
+
+describe("I-6 — payout tracking: toggle-independent, oldest-first, paginated, unmatched alert", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockGetStripeConnectEnabled.mockResolvedValue(true);
+    mockRecordAlert.mockResolvedValue(undefined);
+    mockPrisma.payoutTransfer.updateMany.mockResolvedValue({ count: 1 });
+    mockPrisma.$transaction.mockImplementation(
+      async (fn: (tx: typeof mockPrisma) => unknown) => fn(mockPrisma),
+    );
+    // Default: a paid payout correlates to no transfer (empty balance-tx batch) unless a
+    // test overrides — keeps the settlement path reachable without wiring correlation.
+    mockStripe.balanceTransactions.list.mockResolvedValue({
+      data: [],
+      has_more: false,
+    });
+  });
+
+  // where-aware payoutTransfer.findMany covering the THREE reads the tracker issues:
+  // (bootstrap: payoutStatus UNKNOWN), (stale: payoutStatus IN_TRANSIT + updatedAt filter),
+  // (unmatched re-query: id IN + payoutStatus IN_TRANSIT). Only the last carries an id-IN.
+  function trackerFindMany(opts: {
+    bootstrap?: Array<{ id: string }>;
+    stale?: Array<{ id: string; updatedAt: Date; accountId: string }>;
+    stillUnmatched?: Array<{
+      id: string;
+      payCycleId: string;
+      userId: string;
+      stripeTransferId: string;
+    }>;
+  }) {
+    const { bootstrap = [], stale = [], stillUnmatched = [] } = opts;
+    mockPrisma.payoutTransfer.findMany.mockImplementation(
+      async (args: {
+        where?: { payoutStatus?: unknown; id?: unknown };
+      }) => {
+        const w = args?.where ?? {};
+        if (w.payoutStatus === "UNKNOWN") return bootstrap;
+        if (w.id && typeof w.id === "object" && "in" in (w.id as object)) {
+          return stillUnmatched;
+        }
+        if (w.payoutStatus === "IN_TRANSIT") {
+          return stale.map((s) => ({
+            id: s.id,
+            updatedAt: s.updatedAt,
+            user: { connectedPayoutAccount: { stripeAccountId: s.accountId } },
+          }));
+        }
+        return [];
+      },
+    );
+  }
+
+  const hoursAgo = (h: number) => new Date(Date.now() - h * 60 * 60 * 1000);
+
+  it("I-6: with Connect OFF, tracking STILL polls Stripe and settles — it never initiates money", async () => {
+    mockGetStripeConnectEnabled.mockResolvedValue(false);
+    trackerFindMany({
+      stale: [{ id: "pt_off", updatedAt: hoursAgo(3), accountId: "acct_off" }],
+    });
+    mockStripe.payouts.list.mockResolvedValue({
+      data: [{ id: "po_off", status: "paid" }],
+      has_more: false,
+    });
+
+    const res = await runStripeConnectPayoutTracking();
+
+    // Toggle-independent: it polled Stripe even though Connect is OFF (the pre-I gate
+    // returned zeros here, freezing already-sent transfers half-settled).
+    expect(mockStripe.payouts.list).toHaveBeenCalledWith(
+      expect.objectContaining({ created: { gte: expect.any(Number) } }),
+      { stripeAccount: "acct_off" },
+    );
+    // ...but it NEVER creates a transfer — money INITIATION stays gated in the transfer job.
+    expect(mockCreateTransfer).not.toHaveBeenCalled();
+    expect(res.scanned).toBeGreaterThanOrEqual(1);
+  });
+
+  it("I-6: the stale scan is ordered OLDEST-FIRST (a bounded take never starves old transfers)", async () => {
+    trackerFindMany({ stale: [] });
+    mockStripe.payouts.list.mockResolvedValue({ data: [], has_more: false });
+
+    await runStripeConnectPayoutTracking();
+
+    const staleCall = mockPrisma.payoutTransfer.findMany.mock.calls.find((c) => {
+      const w = (c[0] as { where?: { payoutStatus?: unknown } })?.where;
+      return w?.payoutStatus === "IN_TRANSIT";
+    });
+    expect(staleCall).toBeDefined();
+    expect((staleCall![0] as { orderBy?: unknown }).orderBy).toEqual({
+      updatedAt: "asc",
+    });
+  });
+
+  it("I-6: paginates past page 1 with a starting_after cursor — a payout beyond the newest 100 is still scanned", async () => {
+    trackerFindMany({
+      stale: [{ id: "pt_pg", updatedAt: hoursAgo(4), accountId: "acct_pg" }],
+    });
+    mockStripe.payouts.list
+      .mockResolvedValueOnce({
+        data: [{ id: "po_a", status: "pending" }],
+        has_more: true,
+      })
+      .mockResolvedValueOnce({
+        data: [{ id: "po_b", status: "paid" }],
+        has_more: false,
+      });
+
+    await runStripeConnectPayoutTracking();
+
+    expect(mockStripe.payouts.list).toHaveBeenCalledTimes(2);
+    // Page 2 advanced the cursor to page 1's last id (real "not just newest 100" pagination).
+    expect(mockStripe.payouts.list).toHaveBeenNthCalledWith(
+      2,
+      expect.objectContaining({ starting_after: "po_a" }),
+      { stripeAccount: "acct_pg" },
+    );
+    // The page-2 PAID payout drove the settlement correlation path (balance-tx lookup).
+    expect(mockStripe.balanceTransactions.list).toHaveBeenCalled();
+  });
+
+  it("I-6: a stale transfer still IN_TRANSIT after a COMPLETE scan is ALERTED as unmatched (not retried forever silently)", async () => {
+    trackerFindMany({
+      stale: [{ id: "pt_lost", updatedAt: hoursAgo(6), accountId: "acct_lost" }],
+      // After settling, the transfer is STILL IN_TRANSIT — no payout in the window matched it.
+      stillUnmatched: [
+        {
+          id: "pt_lost",
+          payCycleId: "cycle-lost",
+          userId: "creator-lost",
+          stripeTransferId: "tr_lost",
+        },
+      ],
+    });
+    // Complete scan: no more pages, nothing correlates.
+    mockStripe.payouts.list.mockResolvedValue({
+      data: [{ id: "po_other", status: "paid" }],
+      has_more: false,
+    });
+
+    await runStripeConnectPayoutTracking();
+
+    const unmatched = mockRecordAlert.mock.calls.find(
+      (c) =>
+        (c[0] as { entityType?: string }).entityType === "payoutTransfer" &&
+        (c[0] as { entityId?: string }).entityId === "pt_lost",
+    );
+    expect(unmatched).toBeDefined();
+    expect((unmatched![0] as { code?: string }).code).toBe(
+      "STRIPE_RECONCILIATION_DIVERGENCE",
+    );
+    expect((unmatched![0] as { message: string }).message).toContain(
+      "UNMATCHED after a COMPLETE scan",
+    );
+  });
+
+  it("I-6 NEGATIVE: when the payout settles the transfer, NO unmatched alert fires (re-query finds it gone)", async () => {
+    trackerFindMany({
+      stale: [{ id: "pt_ok", updatedAt: hoursAgo(6), accountId: "acct_ok" }],
+      // The settlement moved it out of IN_TRANSIT → the unmatched re-query returns nothing.
+      stillUnmatched: [],
+    });
+    mockStripe.payouts.list.mockResolvedValue({
+      data: [{ id: "po_ok", status: "paid" }],
+      has_more: false,
+    });
+
+    await runStripeConnectPayoutTracking();
+
+    const unmatched = mockRecordAlert.mock.calls.find(
+      (c) =>
+        (c[0] as { entityType?: string }).entityType === "payoutTransfer" &&
+        String((c[0] as { message?: string }).message).includes(
+          "UNMATCHED after a COMPLETE scan",
+        ),
+    );
+    expect(unmatched).toBeUndefined();
+  });
+
+  it("I-6 NEGATIVE: a payouts.list failure is NOT a complete scan — it alerts the poll failure but NEVER a false 'unmatched'", async () => {
+    trackerFindMany({
+      stale: [{ id: "pt_err", updatedAt: hoursAgo(6), accountId: "acct_err" }],
+      // Even if this were re-queried, a failed scan must not consult it.
+      stillUnmatched: [
+        {
+          id: "pt_err",
+          payCycleId: "cycle-err",
+          userId: "creator-err",
+          stripeTransferId: "tr_err",
+        },
+      ],
+    });
+    mockStripe.payouts.list.mockRejectedValue(new Error("stripe 503"));
+
+    const res = await runStripeConnectPayoutTracking();
+
+    expect(res.skipped).toBeGreaterThanOrEqual(1);
+    // The poll-failure alert fires (entity = the account)...
+    expect(
+      mockRecordAlert.mock.calls.some(
+        (c) =>
+          (c[0] as { entityType?: string }).entityType ===
+            "connectedPayoutAccount" &&
+          (c[0] as { entityId?: string }).entityId === "acct_err",
+      ),
+    ).toBe(true);
+    // ...but the "unmatched after COMPLETE scan" alert must NOT (the scan never completed).
+    expect(
+      mockRecordAlert.mock.calls.some((c) =>
+        String((c[0] as { message?: string }).message).includes(
+          "UNMATCHED after a COMPLETE scan",
+        ),
+      ),
+    ).toBe(false);
+  });
+});
+
+describe("I-7 — ACH fee grossed up to a fixed point (fee on the FINAL debit, not the base)", () => {
+  it("collects the fee Stripe charges on the FINAL debit — no under-collection at 47,000¢", () => {
+    const base = 47_000;
+    const fee = achFeeGrossedUpCents(base);
+    // Fixed point: the collected fee equals the fee on (base + fee) — what Stripe assesses.
+    expect(fee).toBe(stripeAchFeeCents(base + fee));
+    // Strictly MORE than the naive one-pass fee (the pre-I under-collection).
+    expect(fee).toBeGreaterThan(stripeAchFeeCents(base));
+    // Concretely: one-pass 376¢ under-collects by 4¢; the fixed point is 380¢.
+    expect(stripeAchFeeCents(base)).toBe(376);
+    expect(fee).toBe(380);
+  });
+
+  it("is a true fixed point across a range of bases", () => {
+    for (const base of [1, 100, 1_000, 12_345, 47_000, 55_500, 61_000, 62_000]) {
+      const fee = achFeeGrossedUpCents(base);
+      expect(fee).toBe(stripeAchFeeCents(base + fee));
+    }
+  });
+
+  it("honours the $5 cap — at/above the cap the fee is flat 500¢ and stable", () => {
+    // 0.8% reaches the $5 cap at a base of 62,500¢ (500 / 0.008). At and beyond it, 500¢ flat.
+    expect(achFeeGrossedUpCents(62_500)).toBe(500);
+    expect(achFeeGrossedUpCents(1_000_000)).toBe(500);
+    // Just below the cap it is NOT capped and is still a fixed point.
+    const nearCap = achFeeGrossedUpCents(61_000);
+    expect(nearCap).toBeLessThanOrEqual(500);
+    expect(nearCap).toBe(stripeAchFeeCents(61_000 + nearCap));
+  });
+
+  it("returns 0 for a non-positive base", () => {
+    expect(achFeeGrossedUpCents(0)).toBe(0);
+    expect(achFeeGrossedUpCents(-100)).toBe(0);
   });
 });
 

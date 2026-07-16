@@ -2647,16 +2647,21 @@ if (roles.has("housekeeping")) cron.schedule("20 * * * *", () => {
         { kind: "reconcile-funding" },
         { jobId: `stripe-connect-reconcile-funding-${bucket}` },
       );
+      // I-6: payout tracking is a PASSIVE observer too — it only READS Stripe payouts and
+      // settles already-sent transfers to their terminal PAID/FAILED state (never initiates
+      // money). Enqueue it REGARDLESS of the toggle, alongside strand-recovery and
+      // reconcile-funding, so turning Connect OFF cannot freeze in-flight transfers unsettled.
+      await stripeConnectPayoutQueue.add(
+        "track-payouts",
+        { kind: "track-payouts" },
+        { jobId: `stripe-connect-track-payouts-${bucket}` },
+      );
+      // Only the transfer job CREATES transfers, so it alone is gated on the toggle here.
       if (isEnabled) {
         await stripeConnectPayoutQueue.add(
           "transfer",
           { kind: "transfer" },
           { jobId: `stripe-connect-transfer-${bucket}` },
-        );
-        await stripeConnectPayoutQueue.add(
-          "track-payouts",
-          { kind: "track-payouts" },
-          { jobId: `stripe-connect-track-payouts-${bucket}` },
         );
       }
       await heartbeat(
@@ -2664,7 +2669,7 @@ if (roles.has("housekeeping")) cron.schedule("20 * * * *", () => {
         "ok",
         isEnabled
           ? "Enqueued strand-recovery, reconcile-funding, transfer, and payout-tracking ticks"
-          : "Connect OFF — enqueued PASSIVE observers only (strand-recovery + reconcile-funding); money initiation skipped",
+          : "Connect OFF — enqueued PASSIVE observers only (strand-recovery + reconcile-funding + payout-tracking); money initiation skipped",
         Date.now() - start,
       );
     } catch (err) {

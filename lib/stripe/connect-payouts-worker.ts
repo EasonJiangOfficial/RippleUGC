@@ -44,6 +44,15 @@ const AGED_ORPHAN_FUNDING_GRACE_MS = 15 * 60 * 1000;
 // F6: how long a TRANSFERRED transfer may sit IN_TRANSIT before payout tracking
 // polls Stripe for its connected-account payout status (missed payout webhook).
 const STALE_IN_TRANSIT_GRACE_MS = 60 * 60 * 1000;
+// I-6: payout-tracking scan window. Payouts that settle a stale transfer are created
+// at/after that transfer, so the scan starts a buffer BEFORE the oldest stale transfer
+// (clock skew) and is floored so we never page through more than the max lookback of a
+// connected account's payout history. MAX_PAYOUTS_PER_ACCOUNT bounds pagination so a
+// pathological account can't spin the tick forever (and, if hit, we do NOT claim a
+// complete scan — no false "unmatched" alert).
+const PAYOUT_SCAN_BUFFER_MS = 2 * 24 * 60 * 60 * 1000; // 2 days before oldest stale
+const PAYOUT_SCAN_MAX_LOOKBACK_MS = 90 * 24 * 60 * 60 * 1000; // never scan >90 days back
+const MAX_PAYOUTS_PER_ACCOUNT = 1_000;
 const STRIPE_ACH_FEE_BPS = 80; // 0.8%
 const STRIPE_ACH_FEE_CAP_CENTS = 500;
 
@@ -92,6 +101,26 @@ export function stripeAchFeeCents(totalAmountCents: number): number {
     Math.ceil((totalAmountCents * STRIPE_ACH_FEE_BPS) / 10_000),
     STRIPE_ACH_FEE_CAP_CENTS,
   );
+}
+
+/**
+ * I-7: gross the ACH fee up to a FIXED POINT. Stripe assesses the 0.8% ACH fee against the
+ * FINAL amount debited (base + fee), NOT the pre-fee base — so computing the fee once on the
+ * base under-collects by up to a few cents before the $5 cap. Reapply
+ * `stripeAchFeeCents(base + fee)` until the fee stops changing: at the fixed point the fee
+ * we collect EQUALS the fee Stripe charges on the resulting debit. The sequence is monotone
+ * non-decreasing (adding fee only grows the base) and bounded by the $5 cap, so it converges
+ * in a handful of integer-cent steps; the iteration cap is a belt against a pathological loop.
+ */
+export function achFeeGrossedUpCents(baseCents: number): number {
+  if (baseCents <= 0) return 0;
+  let fee = stripeAchFeeCents(baseCents);
+  for (let i = 0; i < 16; i += 1) {
+    const next = stripeAchFeeCents(baseCents + fee);
+    if (next === fee) return fee;
+    fee = next;
+  }
+  return fee;
 }
 
 // Brand-borne Stripe Connect per-creator fees (Interpretation A, owner-confirmed
@@ -411,17 +440,18 @@ export async function computeFundingPlan(
       0,
     );
     // Codex G12: the us_bank_account ACH debit is the FULL brand debit — creator
-    // gross + payout + cross-border + FX — not creator gross alone. Grossing the ACH
-    // fee up against that full base (one pass) stops the ~2¢-per-$100 under-collection
-    // where the fee was computed on `creatorAmountCents` but the debit was larger. A
-    // residual sub-cent error (the fee on the fee) is accepted; once the debit reaches
-    // the 0.8%/$5 ACH cap the fee is flat and the base makes no difference.
+    // gross + payout + cross-border + FX — not creator gross alone.
+    // I-7: gross the ACH fee up to a FIXED POINT against that full base. Stripe assesses the
+    // 0.8% against the FINAL debit (base + fee); computing it once on the base under-collected
+    // by up to ~4¢ before the $5 cap. achFeeGrossedUpCents iterates `stripeAchFeeCents(base +
+    // fee)` until stable, so the collected fee equals the fee on the resulting debit (integer
+    // cents, $5 cap honoured — once the debit reaches the cap the fee is flat).
     const achBaseCents =
       creatorAmountCents +
       payoutFeesCents +
       crossBorderFeesCents +
       fxEstimateTotalCents;
-    const achFeeCents = stripeAchFeeCents(achBaseCents);
+    const achFeeCents = achFeeGrossedUpCents(achBaseCents);
     totalFundingAmountCents = achBaseCents + achFeeCents;
     breakdown = {
       creatorAmountCents,
@@ -2951,7 +2981,10 @@ export async function runStripeConnectStrandRecoveryJob(params: {
 export async function runStripeConnectPayoutTracking(params: {
   limit?: number;
 } = {}): Promise<StripeConnectJobResult> {
-  if (!(await enabled())) return { scanned: 0, updated: 0, skipped: 0 };
+  // I-6: passive payout tracking NEVER initiates money — it only READS Stripe payouts and
+  // drives the SAME settlement a paid/failed webhook would (handleConnectedAccountPayoutEvent).
+  // So, unlike the transfer job, it must run REGARDLESS of the Connect toggle: turning Connect
+  // OFF must not freeze already-sent transfers half-settled with no path to a terminal state.
   const limit = params.limit ?? 100;
 
   // (1) Bootstrap: a freshly TRANSFERRED transfer begins payoutStatus UNKNOWN. Flip it
@@ -2992,34 +3025,105 @@ export async function runStripeConnectPayoutTracking(params: {
     },
     select: {
       id: true,
+      updatedAt: true,
       user: {
         select: {
           connectedPayoutAccount: { select: { stripeAccountId: true } },
         },
       },
     },
+    // I-6: OLDEST-FIRST so a bounded `take` never STARVES the oldest stale transfers (the
+    // pre-I unordered `take` could keep re-selecting the same newest rows every tick).
+    orderBy: { updatedAt: "asc" },
     take: limit,
   });
 
-  const accountIds = [
-    ...new Set(
-      stale
-        .map((r) => r.user.connectedPayoutAccount?.stripeAccountId)
-        .filter((id): id is string => !!id),
-    ),
-  ];
+  // I-6: keep the per-account stale set (needed for the unmatched-after-scan check) and
+  // derive the scan window from the OLDEST stale transfer (payouts settling it were created
+  // at/after it), buffered for clock skew and floored at the max lookback.
+  const staleByAccount = new Map<string, string[]>();
+  let oldestStaleMs = Date.now();
+  for (const r of stale) {
+    const accountId = r.user.connectedPayoutAccount?.stripeAccountId;
+    if (!accountId) continue;
+    const ids = staleByAccount.get(accountId) ?? [];
+    ids.push(r.id);
+    staleByAccount.set(accountId, ids);
+    const ts = r.updatedAt instanceof Date ? r.updatedAt.getTime() : Date.now();
+    if (ts < oldestStaleMs) oldestStaleMs = ts;
+  }
+  const createdGteSec = Math.floor(
+    Math.max(
+      Date.now() - PAYOUT_SCAN_MAX_LOOKBACK_MS,
+      oldestStaleMs - PAYOUT_SCAN_BUFFER_MS,
+    ) / 1000,
+  );
 
   let skipped = 0;
-  for (const accountId of accountIds) {
-    let payouts: Stripe.ApiList<Stripe.Payout>;
+  for (const [accountId, staleIds] of staleByAccount) {
+    let scanComplete = false;
+    let scannedForAccount = 0;
+    let startingAfter: string | undefined;
     try {
-      payouts = await getStripe().payouts.list(
-        { limit: 100 },
-        { stripeAccount: accountId },
-      );
+      // I-6: manual cursor pagination through the window — NOT just the newest 100. A payout
+      // that settles a stale transfer can be beyond page 1; page until has_more is false (a
+      // COMPLETE scan) or the safety bound trips (then we do NOT claim completeness, so no
+      // false "unmatched" alert fires).
+      for (;;) {
+        const page: Stripe.ApiList<Stripe.Payout> = await getStripe().payouts.list(
+          {
+            limit: 100,
+            created: { gte: createdGteSec },
+            ...(startingAfter ? { starting_after: startingAfter } : {}),
+          },
+          { stripeAccount: accountId },
+        );
+        for (const payout of page.data) {
+          scannedForAccount += 1;
+          if (payout.status === "paid") {
+            const res = await handleConnectedAccountPayoutEvent(
+              payout,
+              accountId,
+              "PAID",
+            );
+            updated += res.count;
+          } else if (
+            payout.status === "failed" ||
+            payout.status === "canceled"
+          ) {
+            const res = await handleConnectedAccountPayoutEvent(
+              payout,
+              accountId,
+              "FAILED",
+            );
+            updated += res.count;
+          }
+        }
+        const last = page.data[page.data.length - 1];
+        if (!page.has_more || !last) {
+          scanComplete = true;
+          break;
+        }
+        if (scannedForAccount >= MAX_PAYOUTS_PER_ACCOUNT) {
+          // Safety bound tripped before the window was exhausted — do NOT claim a complete
+          // scan (avoid false "unmatched" alerts); surface the truncation and move on.
+          await recordAlert({
+            severity: "WARN",
+            source: ALERT_SOURCES.STRIPE_CONNECT_PAYOUTS,
+            code: ALERT_CODES.STRIPE_RECONCILIATION_DIVERGENCE,
+            message: `Payout tracking hit the ${MAX_PAYOUTS_PER_ACCOUNT}-payout scan bound for connected account ${accountId} before exhausting the window — stale IN_TRANSIT transfers may remain unmatched this tick; continues next tick.`,
+            entityType: "connectedPayoutAccount",
+            entityId: accountId,
+            context: { stripeAccountId: accountId, scanned: scannedForAccount },
+          });
+          break;
+        }
+        startingAfter = last.id;
+      }
     } catch (err) {
-      // Could not poll this account's payouts — surface it rather than leaving the
-      // stale transfers silently IN_TRANSIT. Entity-scoped per account so it dedupes.
+      // Could not poll this account's payouts — surface it rather than leaving the stale
+      // transfers silently IN_TRANSIT. Entity-scoped per account so it dedupes. Not a
+      // complete scan → no unmatched alert this tick.
       skipped += 1;
       await recordAlert({
         severity: "WARN",
@@ -3032,21 +3136,39 @@ export async function runStripeConnectPayoutTracking(params: {
       });
       continue;
     }
-    for (const payout of payouts.data) {
-      if (payout.status === "paid") {
-        const res = await handleConnectedAccountPayoutEvent(
-          payout,
-          accountId,
-          "PAID",
-        );
-        updated += res.count;
-      } else if (payout.status === "failed" || payout.status === "canceled") {
-        const res = await handleConnectedAccountPayoutEvent(
-          payout,
-          accountId,
-          "FAILED",
-        );
-        updated += res.count;
+
+    // I-6: after a COMPLETE scan, any of THIS account's stale transfers still IN_TRANSIT
+    // matched no payout in the window — a genuine divergence (missed/reversed payout or an
+    // account mismatch), not a "poll again next tick". Alert each so it is reconciled by
+    // hand instead of retried forever with no signal.
+    if (scanComplete) {
+      const unmatched = await prisma.payoutTransfer.findMany({
+        where: {
+          id: { in: staleIds },
+          transferStatus: "TRANSFERRED",
+          payoutStatus: "IN_TRANSIT",
+        },
+        select: {
+          id: true,
+          payCycleId: true,
+          userId: true,
+          stripeTransferId: true,
+        },
+      });
+      for (const t of unmatched) {
+        await recordAlert({
+          severity: "WARN",
+          source: ALERT_SOURCES.STRIPE_CONNECT_PAYOUTS,
+          code: ALERT_CODES.STRIPE_RECONCILIATION_DIVERGENCE,
+          message: `Stale IN_TRANSIT transfer ${t.id} (creator ${t.userId}, pay cycle ${t.payCycleId}, stripeTransfer ${t.stripeTransferId ?? "?"}) remained UNMATCHED after a COMPLETE scan of connected account ${accountId}'s payouts in the window — no payout correlates to it. Reconcile by hand (missed payout webhook, reversed payout, or account mismatch).`,
+          entityType: "payoutTransfer",
+          entityId: t.id,
+          context: {
+            stripeAccountId: accountId,
+            payCycleId: t.payCycleId,
+            creatorId: t.userId,
+          },
+        });
       }
     }
   }
@@ -3059,13 +3181,11 @@ export async function runStripeConnectMoneyMovementReconciliation(): Promise<{
   transfers: StripeConnectJobResult;
   payouts: StripeConnectJobResult;
 }> {
-  if (!(await enabled())) {
-    return {
-      funding: { scanned: 0, updated: 0, skipped: 0 },
-      transfers: { scanned: 0, updated: 0, skipped: 0 },
-      payouts: { scanned: 0, updated: 0, skipped: 0 },
-    };
-  }
+  // I-6: payout tracking is READ/SETTLE-only (never initiates money) so it runs REGARDLESS of
+  // the toggle. funding reconciliation carries its own OFF-detection/alert path (it never
+  // debits while OFF) and the transfer job self-gates internally (returns zeros when OFF), so
+  // both are safe to call unconditionally here — the toggle is enforced INSIDE each, not by
+  // an all-or-nothing early return that used to suppress even the passive observers.
   const funding = await runStripeConnectFundingReconciliation();
   const transfers = await runStripeConnectTransferJob();
   const payouts = await runStripeConnectPayoutTracking();

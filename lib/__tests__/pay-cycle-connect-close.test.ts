@@ -161,16 +161,17 @@ describe("closePayCycle — Stripe Connect Phase 3 hook", () => {
     expect(mockPrisma.payCycleFunding.create).toHaveBeenCalledTimes(1);
     // NEW era (fresh close): only creator-ready ($100) is fundable. The brand's
     // debit is fee-inclusive (Codex G12 gross-up) — base = Σgross 10000 + payout
-    // (25+25)=50 = 10050; ACH = ceil(10050*0.8%)=81; total = 10131 — and the five
-    // breakdown columns are persisted (CB/FX 0 for a US creator).
+    // (25+25)=50 = 10050. I-7 FIXED POINT: ceil(10050*0.8%)=81, ceil(10131*0.8%)=82
+    // (stable) → ACH 82; total = 10132 — and the five breakdown columns are persisted
+    // (CB/FX 0 for a US creator).
     expect(mockPrisma.payCycleFunding.create).toHaveBeenCalledWith(
       expect.objectContaining({
         data: expect.objectContaining({
           payCycleId: "cycle-1",
           brandId: "brand-1",
-          totalAmountCents: 10_131,
+          totalAmountCents: 10_132,
           creatorAmountCents: 10_000,
-          achFeeCents: 81,
+          achFeeCents: 82,
           payoutFeesCents: 50,
           crossBorderFeesCents: 0,
           fxEstimateCents: 0,
