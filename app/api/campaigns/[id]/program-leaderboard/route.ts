@@ -9,7 +9,8 @@
  * brand program (BrandMembership) tied to the underlying brand.
  */
 import { NextRequest, NextResponse } from "next/server";
-import { resolveActingUserId } from "@/lib/community";
+import { requireSession } from "@/lib/session";
+import { resolveActingUserId } from "@/lib/community/acting-user";
 import { prisma } from "@/lib/prisma";
 import { Prisma } from "@prisma/client";
 import { toNum } from "@/lib/money";
@@ -71,8 +72,16 @@ export async function GET(
   req: NextRequest,
   { params }: { params: Promise<{ id: string }> },
 ) {
-  const { actingUserId: userId, error } = await resolveActingUserId();
-  if (error) return error;
+  // Caller identity comes from the SESSION, never the client. A brand/community
+  // leader "viewing as" a creator reads as that creator (mutations are blocked by
+  // middleware); the impersonation-scope guard below re-validates the SESSION user
+  // so the "view as" cannot cross into another org's program.
+  const { userId: sessionUserId, error } = await requireSession();
+  if (error || !sessionUserId) {
+    return error ?? NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  }
+  const acting = await resolveActingUserId(sessionUserId);
+  const userId = acting.actingUserId ?? sessionUserId;
 
   const { id: campaignId } = await params;
   const view = (req.nextUrl.searchParams.get("view") ?? "creators") as View;
@@ -96,13 +105,13 @@ export async function GET(
   }
 
   const brandId = campaign.brandId;
-  const isOwner = campaign.userId === userId!;
-  const isBrand = brandId === userId!;
+  const isOwner = campaign.userId === userId;
+  const isBrand = brandId === userId;
 
   let isMember = isOwner || isBrand;
   if (!isMember) {
     const membership = await prisma.brandMembership.findUnique({
-      where: { brandId_creatorId: { brandId, creatorId: userId! } },
+      where: { brandId_creatorId: { brandId, creatorId: userId } },
       select: { id: true },
     });
     isMember = Boolean(membership);
@@ -113,6 +122,28 @@ export async function GET(
       { error: "Not a member of this program" },
       { status: 403 },
     );
+  }
+
+  // Impersonation scope: a leader "viewing as" a creator may only see the roster
+  // for campaigns THEIR OWN org controls — never another brand's program the
+  // shared member happens to also belong to. Validate the SESSION user (the
+  // impersonator) owns/manages this campaign's brand. Without this, a leader of
+  // org A "viewing as" member M ∈ brand B would pass the isMember(B, M) check
+  // above and read B's full roster + per-creator totalPaid (money). (J4)
+  if (acting.impersonating) {
+    const sessionControlsCampaign =
+      campaign.userId === sessionUserId ||
+      brandId === sessionUserId ||
+      (await prisma.brandTeamMember.findFirst({
+        where: { brandId, userId: sessionUserId },
+        select: { id: true },
+      })) != null;
+    if (!sessionControlsCampaign) {
+      return NextResponse.json(
+        { error: "Not authorized for this campaign" },
+        { status: 403 },
+      );
+    }
   }
 
   const programCampaigns = await prisma.campaign.findMany({
