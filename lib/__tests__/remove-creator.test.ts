@@ -380,4 +380,51 @@ describe("removeCreatorFromOrg", () => {
     // No campaign ids → no unlink updateMany, no inspiration deletes.
     expect(mockPrisma.campaign.updateMany).not.toHaveBeenCalled();
   });
+
+  // ── Opportunities forced-decline (plan §2.5/§8) ─────────────────────────────
+  it("force-declines the removed member's PENDING/ACCEPTED apps, stamping the remover + decisionVersion++", async () => {
+    mockPrisma.communityOpportunityApplication.findMany.mockResolvedValue([
+      { id: "app-1", decisionVersion: 0, opportunity: { title: "Gig A" } },
+      { id: "app-2", decisionVersion: 2, opportunity: { title: "Gig B" } },
+    ]);
+    mockPrisma.communityOpportunityApplication.updateMany.mockResolvedValue({ count: 2 });
+
+    await removeCreatorFromOrg(ORG, CREATOR, "remover-1");
+
+    // Only this creator's PENDING/ACCEPTED apps IN THIS org are declined.
+    expect(mockPrisma.communityOpportunityApplication.updateMany).toHaveBeenCalledWith({
+      where: {
+        communityId: ORG,
+        applicantId: CREATOR,
+        status: { in: ["PENDING", "ACCEPTED"] },
+      },
+      data: {
+        status: "DECLINED",
+        decidedAt: expect.any(Date),
+        decidedByUserId: "remover-1",
+        decisionVersion: { increment: 1 },
+      },
+    });
+  });
+
+  it("defaults decidedByUserId to null when no remover id is threaded", async () => {
+    mockPrisma.communityOpportunityApplication.findMany.mockResolvedValue([
+      { id: "app-1", decisionVersion: 0, opportunity: { title: "Gig A" } },
+    ]);
+    mockPrisma.communityOpportunityApplication.updateMany.mockResolvedValue({ count: 1 });
+
+    await removeCreatorFromOrg(ORG, CREATOR);
+
+    expect(mockPrisma.communityOpportunityApplication.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ decidedByUserId: null }),
+      }),
+    );
+  });
+
+  it("no PENDING/ACCEPTED apps → no forced-decline updateMany", async () => {
+    // findMany defaults to [] in beforeEach.
+    await removeCreatorFromOrg(ORG, CREATOR, "remover-1");
+    expect(mockPrisma.communityOpportunityApplication.updateMany).not.toHaveBeenCalled();
+  });
 });
