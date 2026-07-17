@@ -23,8 +23,15 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { Prisma } from "@prisma/client";
 
 const txUserFindUniqueMock = vi.fn();
-const txCampaignFindFirstMock = vi.fn();
+// The in-tx findFirst is called TWICE now: once to re-validate the MASTER (query
+// keyed by `where.id`) and once to PRE-CLASSIFY any active same-name row for this
+// creator (query keyed by `where.userId`, no `where.id`). Route the two to
+// dedicated mocks so each test can set the master and the existing-row shape
+// independently — the WHERE-ignoring single mock could not tell them apart.
+const txMasterFindFirstMock = vi.fn();
+const txExistingFindFirstMock = vi.fn();
 const txCampaignCreateMock = vi.fn();
+const txCampaignUpdateMock = vi.fn();
 const txBrandMembershipUpsertMock = vi.fn();
 const outsideCampaignFindFirstMock = vi.fn();
 const canCreateCampaignMock = vi.fn();
@@ -38,8 +45,12 @@ const stampNicheMock = vi.fn();
 const txMock = {
   user: { findUnique: (a: unknown) => txUserFindUniqueMock(a) },
   campaign: {
-    findFirst: (a: unknown) => txCampaignFindFirstMock(a),
+    findFirst: (a: { where?: { id?: unknown } }) =>
+      a?.where?.id !== undefined
+        ? txMasterFindFirstMock(a)
+        : txExistingFindFirstMock(a),
     create: (a: unknown) => txCampaignCreateMock(a),
+    update: (a: unknown) => txCampaignUpdateMock(a),
     count: (a: unknown) => txCampaignCountMockUnused(a),
   },
   brandMembership: { upsert: (a: unknown) => txBrandMembershipUpsertMock(a) },
@@ -141,6 +152,9 @@ beforeEach(() => {
     role: "CREATOR",
     isCreatorEnabled: false,
   });
+  // Default: NO pre-existing same-name row → the create branch runs. Tests that
+  // exercise the link / conflict / already-joined paths override this per-case.
+  txExistingFindFirstMock.mockResolvedValue(null);
   txBrandMembershipUpsertMock.mockResolvedValue({});
   canCreateCampaignMock.mockResolvedValue({ allowed: true });
   autoAddInspirationMock.mockResolvedValue(undefined);
@@ -150,11 +164,17 @@ beforeEach(() => {
   txCampaignCreateMock.mockImplementation((args: { data: Record<string, unknown> }) =>
     Promise.resolve({ id: "replica-new", ...args.data }),
   );
+  // update echoes the existing id + patched data back, so link tests can assert
+  // the exact mutation set.
+  txCampaignUpdateMock.mockImplementation(
+    (args: { where: { id: string }; data: Record<string, unknown> }) =>
+      Promise.resolve({ id: args.where.id, ...args.data }),
+  );
 });
 
 describe("finishJoinOpenCampaign — (a) commit persists the joiner's edited values", () => {
   it("STANDALONE replica: edits (name/hashtags/limit/pay) land EXACTLY on the create + no brand membership", async () => {
-    txCampaignFindFirstMock.mockResolvedValue(standaloneMaster());
+    txMasterFindFirstMock.mockResolvedValue(standaloneMaster());
 
     const r = await finishJoinOpenCampaign({
       creatorId: CREATOR,
@@ -194,7 +214,7 @@ describe("finishJoinOpenCampaign — (a) commit persists the joiner's edited val
   });
 
   it("BRAND replica: brand-controlled edits are STRIPPED (master values win); only notes + membership persist", async () => {
-    txCampaignFindFirstMock.mockResolvedValue(brandMaster());
+    txMasterFindFirstMock.mockResolvedValue(brandMaster());
 
     const r = await finishJoinOpenCampaign({
       creatorId: CREATOR,
@@ -238,7 +258,7 @@ describe("finishJoinOpenCampaign — (a) commit persists the joiner's edited val
   });
 
   it("empty notes ('   ') collapse to null on the create", async () => {
-    txCampaignFindFirstMock.mockResolvedValue(brandMaster());
+    txMasterFindFirstMock.mockResolvedValue(brandMaster());
     await finishJoinOpenCampaign({
       creatorId: CREATOR,
       masterCampaignId: MASTER_ID,
@@ -250,12 +270,13 @@ describe("finishJoinOpenCampaign — (a) commit persists the joiner's edited val
 
 describe("finishJoinOpenCampaign — (c) P2002 idempotent, P2003 rethrows", () => {
   it("create throws P2002 → idempotent 'already joined' with the existing id, exactly ONE create attempt", async () => {
-    txCampaignFindFirstMock.mockResolvedValue(brandMaster());
+    txMasterFindFirstMock.mockResolvedValue(brandMaster());
     txCampaignCreateMock.mockRejectedValue(p2002());
     const existing = {
       id: "replica-winner",
       userId: CREATOR,
       name: "Acme Open",
+      masterCampaignId: MASTER_ID,
       archivedAt: null,
     };
     outsideCampaignFindFirstMock.mockResolvedValue(existing);
@@ -272,9 +293,10 @@ describe("finishJoinOpenCampaign — (c) P2002 idempotent, P2003 rethrows", () =
     }
     // The loser never retries the create — the winner's row is authoritative.
     expect(txCampaignCreateMock).toHaveBeenCalledTimes(1);
-    // Recovery looked the winner up by the attempted (brand-authoritative) name.
+    // HIGH fix: recovery is SCOPED to THIS master (masterCampaignId), NOT name-
+    // only — a raced non-replica same-name row can never be returned here.
     expect(outsideCampaignFindFirstMock).toHaveBeenCalledWith({
-      where: { userId: CREATOR, name: "Acme Open", archivedAt: null },
+      where: { userId: CREATOR, masterCampaignId: MASTER_ID, archivedAt: null },
     });
     // The loser must NOT re-run the winner's side effects.
     expect(txBrandMembershipUpsertMock).not.toHaveBeenCalled();
@@ -283,7 +305,7 @@ describe("finishJoinOpenCampaign — (c) P2002 idempotent, P2003 rethrows", () =
   });
 
   it("create throws P2003 (foreign key) → RETHROWN untouched, no idempotent recovery", async () => {
-    txCampaignFindFirstMock.mockResolvedValue(brandMaster());
+    txMasterFindFirstMock.mockResolvedValue(brandMaster());
     const err = p2003();
     txCampaignCreateMock.mockRejectedValue(err);
 
@@ -296,7 +318,7 @@ describe("finishJoinOpenCampaign — (c) P2002 idempotent, P2003 rethrows", () =
   });
 
   it("P2002 but recovery finds NOTHING (pathological) → the original P2002 rethrows", async () => {
-    txCampaignFindFirstMock.mockResolvedValue(brandMaster());
+    txMasterFindFirstMock.mockResolvedValue(brandMaster());
     const err = p2002();
     txCampaignCreateMock.mockRejectedValue(err);
     outsideCampaignFindFirstMock.mockResolvedValue(null);
@@ -309,7 +331,7 @@ describe("finishJoinOpenCampaign — (c) P2002 idempotent, P2003 rethrows", () =
 
 describe("finishJoinOpenCampaign — (d) master gone between entry and finish", () => {
   it("archived/closed master (in-tx re-validate returns null) → MASTER_NOT_FOUND, ZERO create", async () => {
-    txCampaignFindFirstMock.mockResolvedValue(null);
+    txMasterFindFirstMock.mockResolvedValue(null);
 
     const r = await finishJoinOpenCampaign({
       creatorId: CREATOR,
@@ -326,7 +348,7 @@ describe("finishJoinOpenCampaign — (d) master gone between entry and finish", 
   });
 
   it("a row that is a REPLICA (masterCampaignId set) is never joinable → MASTER_NOT_FOUND, ZERO create", async () => {
-    txCampaignFindFirstMock.mockResolvedValue(
+    txMasterFindFirstMock.mockResolvedValue(
       brandMaster({ masterCampaignId: "some-other-master" }),
     );
     const r = await finishJoinOpenCampaign({
@@ -345,7 +367,7 @@ describe("finishJoinOpenCampaign — (e) foreign/hidden/nonexistent → identica
     // null for a nonexistent id, a hidden (isJoinable false) master, AND a
     // foreign/replica row alike — so the three are indistinguishable downstream.
     const run = async () => {
-      txCampaignFindFirstMock.mockResolvedValueOnce(null);
+      txMasterFindFirstMock.mockResolvedValueOnce(null);
       return finishJoinOpenCampaign({
         creatorId: CREATOR,
         masterCampaignId: "whatever",
@@ -366,7 +388,7 @@ describe("finishJoinOpenCampaign — (e) foreign/hidden/nonexistent → identica
 
 describe("finishJoinOpenCampaign — (f1) own-campaigns at cap rejects", () => {
   it("cap check IN-TX fails → PLAN_CAP with the cap reason, ZERO create", async () => {
-    txCampaignFindFirstMock.mockResolvedValue(brandMaster());
+    txMasterFindFirstMock.mockResolvedValue(brandMaster());
     canCreateCampaignMock.mockResolvedValue({
       allowed: false,
       reason: "Campaign limit reached (1 max). Delete a campaign to create a new one.",
@@ -403,7 +425,7 @@ describe("finishJoinOpenCampaign — (f1) own-campaigns at cap rejects", () => {
   });
 
   it("creator joining a master they OWN → OWN_CAMPAIGN, ZERO create", async () => {
-    txCampaignFindFirstMock.mockResolvedValue(brandMaster({ userId: CREATOR }));
+    txMasterFindFirstMock.mockResolvedValue(brandMaster({ userId: CREATOR }));
     const r = await finishJoinOpenCampaign({
       creatorId: CREATOR,
       masterCampaignId: MASTER_ID,
@@ -411,5 +433,168 @@ describe("finishJoinOpenCampaign — (f1) own-campaigns at cap rejects", () => {
     expect(r.ok).toBe(false);
     if (!r.ok) expect(r.code).toBe("OWN_CAMPAIGN");
     expect(txCampaignCreateMock).not.toHaveBeenCalled();
+  });
+});
+
+/**
+ * HIGH-fix suite — the in-tx pre-classification of an ACTIVE same-name row that
+ * is NOT a genuine replica of the master being joined. The old code UN-SCOPED the
+ * P2002 recovery to name-only, so any unrelated same-name row was mis-returned as
+ * "already-joined" → 200 "Joined <name>" pointing at the WRONG campaign. The fix
+ * mirrors legacy joinBrandCampaign (lib/campaign/join-campaign.ts:152-197):
+ *   - genuine replica of THIS master → "already-joined" (the ONLY already-joined)
+ *   - eligible non-replica same-name row → LINK it in ("linked")
+ *   - same-name row of a DIFFERENT brand / DIFFERENT master → NAME_CONFLICT (409)
+ */
+describe("finishJoinOpenCampaign — HIGH fix: legacy name-collision semantics", () => {
+  it("(h1) creator OWNS an active standalone same-name campaign, joins a BRAND master → LINKED (legacy), replica NEVER already-joined", async () => {
+    txMasterFindFirstMock.mockResolvedValue(brandMaster());
+    // The creator's own standalone (brandId null, masterCampaignId null) row.
+    const existing = {
+      id: "own-standalone",
+      userId: CREATOR,
+      name: "Acme Open",
+      brandId: null,
+      masterCampaignId: null,
+      archivedAt: null,
+    };
+    txExistingFindFirstMock.mockResolvedValue(existing);
+
+    const r = await finishJoinOpenCampaign({
+      creatorId: CREATOR,
+      masterCampaignId: MASTER_ID,
+    });
+
+    // Legacy outcome for a standalone (no brand, no master group) same-name row
+    // joining a brand master is a LINK, NOT already-joined and NOT a fresh create.
+    expect(r.ok).toBe(true);
+    if (r.ok) expect(r.status).toBe("linked");
+    expect(txCampaignCreateMock).not.toHaveBeenCalled();
+    // The existing row is re-pointed in place: brandId + masterCampaignId set and
+    // the master's FULL pay lane copied (mirrors legacy payFields copyPay:true).
+    expect(txCampaignUpdateMock).toHaveBeenCalledTimes(1);
+    const upd = txCampaignUpdateMock.mock.calls[0][0];
+    expect(upd.where).toEqual({ id: "own-standalone" });
+    expect(upd.data).toEqual(
+      expect.objectContaining({
+        brandId: BRAND_ID,
+        masterCampaignId: MASTER_ID,
+        paymentPerVideo: 25,
+        basePayMinViews: 1000,
+        defaultHashtags: "#brand #fixed",
+        dailyVideos: 4,
+      }),
+    );
+    // Load-bearing membership row is created (brand master) — a real join.
+    expect(txBrandMembershipUpsertMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { brandId_creatorId: { brandId: BRAND_ID, creatorId: CREATOR } },
+        create: { brandId: BRAND_ID, creatorId: CREATOR },
+        update: {},
+      }),
+    );
+    // A link IS a join → post-commit side effects run (unlike already-joined).
+    expect(autoAddInspirationMock).toHaveBeenCalledWith("own-standalone", CREATOR);
+    expect(stampNicheMock).toHaveBeenCalledWith("own-standalone", CREATOR);
+  });
+
+  it("(h2a) same-name row linked to a DIFFERENT brand → NAME_CONFLICT (409), NEVER already-joined, ZERO writes", async () => {
+    txMasterFindFirstMock.mockResolvedValue(brandMaster());
+    txExistingFindFirstMock.mockResolvedValue({
+      id: "other-brand-row",
+      userId: CREATOR,
+      name: "Acme Open",
+      brandId: "brand-OTHER",
+      masterCampaignId: "master-OTHER",
+      archivedAt: null,
+    });
+
+    const r = await finishJoinOpenCampaign({
+      creatorId: CREATOR,
+      masterCampaignId: MASTER_ID,
+    });
+
+    expect(r.ok).toBe(false);
+    if (!r.ok) {
+      expect(r.code).toBe("NAME_CONFLICT");
+      expect(r.message).toContain("another brand");
+    }
+    expect(txCampaignCreateMock).not.toHaveBeenCalled();
+    expect(txCampaignUpdateMock).not.toHaveBeenCalled();
+    expect(txBrandMembershipUpsertMock).not.toHaveBeenCalled();
+  });
+
+  it("(h2b) creator has a replica of a DIFFERENT master (same brand, same name) → NAME_CONFLICT (409), NEVER already-joined, ZERO writes", async () => {
+    txMasterFindFirstMock.mockResolvedValue(brandMaster());
+    txExistingFindFirstMock.mockResolvedValue({
+      id: "other-group-replica",
+      userId: CREATOR,
+      name: "Acme Open",
+      brandId: BRAND_ID, // SAME brand as the master being joined…
+      masterCampaignId: "master-OTHER", // …but grouped under a DIFFERENT master.
+      archivedAt: null,
+    });
+
+    const r = await finishJoinOpenCampaign({
+      creatorId: CREATOR,
+      masterCampaignId: MASTER_ID,
+    });
+
+    expect(r.ok).toBe(false);
+    if (!r.ok) {
+      expect(r.code).toBe("NAME_CONFLICT");
+      expect(r.message).toContain("another campaign group");
+    }
+    // The cardinal HIGH bug: this must NEVER be reported as a successful join.
+    if (r.ok) throw new Error("a different-master replica must not be a success");
+    expect(txCampaignCreateMock).not.toHaveBeenCalled();
+    expect(txCampaignUpdateMock).not.toHaveBeenCalled();
+  });
+
+  it("(h3) genuine double-submit (existing replica of THIS master) → already-joined with THIS master's row, ZERO mutation + ZERO side effects", async () => {
+    txMasterFindFirstMock.mockResolvedValue(brandMaster());
+    const replica = {
+      id: "my-replica-of-this-master",
+      userId: CREATOR,
+      name: "Acme Open",
+      brandId: BRAND_ID,
+      masterCampaignId: MASTER_ID, // a genuine replica of THE master being joined.
+      archivedAt: null,
+    };
+    txExistingFindFirstMock.mockResolvedValue(replica);
+
+    const r = await finishJoinOpenCampaign({
+      creatorId: CREATOR,
+      masterCampaignId: MASTER_ID,
+    });
+
+    expect(r.ok).toBe(true);
+    if (r.ok) {
+      expect(r.status).toBe("already-joined");
+      expect(r.campaign).toEqual(replica);
+    }
+    // Idempotent: no create, no update, and NONE of the join side effects re-run.
+    expect(txCampaignCreateMock).not.toHaveBeenCalled();
+    expect(txCampaignUpdateMock).not.toHaveBeenCalled();
+    expect(txBrandMembershipUpsertMock).not.toHaveBeenCalled();
+    expect(autoAddInspirationMock).not.toHaveBeenCalled();
+    expect(stampNicheMock).not.toHaveBeenCalled();
+  });
+
+  it("(h4) P2002 raced but pre-classification found nothing AND scoped recovery finds nothing → rethrow, NEVER false success", async () => {
+    txMasterFindFirstMock.mockResolvedValue(brandMaster());
+    // Pre-classification finds no same-name row (default null) → create attempted.
+    const err = p2002();
+    txCampaignCreateMock.mockRejectedValue(err);
+    // The scoped recovery (by masterCampaignId) finds no replica of THIS master.
+    outsideCampaignFindFirstMock.mockResolvedValue(null);
+
+    await expect(
+      finishJoinOpenCampaign({ creatorId: CREATOR, masterCampaignId: MASTER_ID }),
+    ).rejects.toBe(err);
+    // The recovery was SCOPED to this master, never name-only.
+    expect(outsideCampaignFindFirstMock).toHaveBeenCalledWith({
+      where: { userId: CREATOR, masterCampaignId: MASTER_ID, archivedAt: null },
+    });
   });
 });

@@ -136,10 +136,18 @@ async function postHandler(req: NextRequest, { params }: Params) {
 
   if (!result.ok) {
     // PLAN_CAP + NOT_CREATOR → 403 (only PLAN_CAP carries upgradeRequired, so the
-    // wizard routes it to the capped/upgrade screen); MASTER_NOT_FOUND +
-    // OWN_CAMPAIGN → 404. Matches the wizard's entry/finish phase machine.
-    const status =
-      result.code === "PLAN_CAP" || result.code === "NOT_CREATOR" ? 403 : 404;
+    // wizard routes it to the capped/upgrade screen); NAME_CONFLICT → 409 with the
+    // legacy connect-route error body (the wizard shows it inline as finishError,
+    // no wizard reopen); MASTER_NOT_FOUND + OWN_CAMPAIGN → 404. Matches the
+    // wizard's entry/finish phase machine.
+    let status: number;
+    if (result.code === "PLAN_CAP" || result.code === "NOT_CREATOR") {
+      status = 403;
+    } else if (result.code === "NAME_CONFLICT") {
+      status = 409;
+    } else {
+      status = 404;
+    }
     return NextResponse.json(
       {
         error: result.message,
@@ -149,6 +157,8 @@ async function postHandler(req: NextRequest, { params }: Params) {
     );
   }
 
+  // created → 201 (new replica); already-joined + linked → 200 (an existing row
+  // is now attached to this master — the wizard opens the campaign either way).
   return NextResponse.json(
     {
       message: `Joined "${result.campaign.name}"`,

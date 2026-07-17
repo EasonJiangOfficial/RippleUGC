@@ -19,22 +19,32 @@
  *      creator's OWN active campaigns (masterCampaignId: null) count — joined
  *      replicas NEVER do — but today the check DOES reject a join when the
  *      creator's own campaigns are at cap, and that is preserved exactly.
- *   4. Create the Campaign replica (masterCampaignId set, brand-controlled
- *      fields authoritative from the master, the joiner's edits applied only on
- *      a standalone/community replica). The AUTHORITATIVE claim is the partial
- *      unique (userId, name) WHERE archivedAt IS NULL AND isMaster = false: a
- *      P2002 from the create — and ONLY a P2002 — is mapped to an idempotent
- *      "already joined" success returning the existing replica's id. Every
- *      other error code (e.g. P2003) propagates untouched.
+ *   4. PRE-CLASSIFY any ACTIVE same-name row for this creator IN-TX, mirroring
+ *      the legacy joinBrandCampaign existing-row rules (lib/campaign/join-
+ *      campaign.ts:152-197) so the create/link/conflict/already-joined decision
+ *      is ATOMIC under the advisory lock. For an existing (userId, name) row:
+ *        - linked to a DIFFERENT brand → NAME_CONFLICT (409, rename first)
+ *        - grouped under a DIFFERENT master → NAME_CONFLICT (409, rename first)
+ *        - a genuine replica of THIS master (masterCampaignId === master.id) →
+ *          idempotent "already-joined" (ZERO mutation) — the ONLY shape that maps
+ *          to already-joined
+ *        - otherwise eligible → LINK it into this master (brandId +
+ *          masterCampaignId + the legacy FULL pay copy), status "linked"
+ *      Only when NO same-name row exists does the cap gate run and the replica
+ *      get created. The AUTHORITATIVE claim is still the partial unique
+ *      (userId, name) WHERE archivedAt IS NULL AND isMaster = false.
  *   5. Upsert the BrandMembership in the SAME transaction (load-bearing: the
- *      brand creators list reads it). An upsert never throws P2002 — it is NOT
- *      the claim mechanism.
+ *      brand creators list reads it) for both the create and the link branch. An
+ *      upsert never throws P2002 — it is NOT the claim mechanism.
  *
- * The P2002 recovery lookup runs OUTSIDE the transaction on purpose: once a
+ * The P2002 recovery lookup runs OUTSIDE the transaction and is SCOPED to THIS
+ * master { userId, masterCampaignId: master.id, archivedAt: null }: once a
  * statement violates a constraint, Postgres marks the whole transaction failed
  * and refuses every later query in it — so the create's P2002 must ROLL BACK
- * the transaction (zero rows for the loser), and the winner's existing replica
- * is then read on a fresh connection.
+ * the transaction (zero rows for the loser), and the winner's genuine replica of
+ * THIS master is then read on a fresh connection. The recovery is DELIBERATELY
+ * scoped (not name-only): a raced same-name row that is NOT a replica of this
+ * master is never returned as false "already-joined" — it dead-ends (rethrow).
  *
  * The best-effort side effects (inspiration auto-add, group inspiration sync,
  * niche stamp) STAY post-commit and best-effort, exactly as
@@ -56,10 +66,11 @@ export type FinishJoinFailureCode =
   | "NOT_CREATOR"
   | "MASTER_NOT_FOUND"
   | "OWN_CAMPAIGN"
+  | "NAME_CONFLICT"
   | "PLAN_CAP";
 
 export type FinishJoinResult =
-  | { ok: true; status: "created" | "already-joined"; campaign: Campaign }
+  | { ok: true; status: "created" | "already-joined" | "linked"; campaign: Campaign }
   | { ok: false; code: FinishJoinFailureCode; message: string };
 
 /**
@@ -221,6 +232,35 @@ function buildReplicaData(
   };
 }
 
+/**
+ * The legacy pay/defaults lane copied onto a same-name row when it is LINKED
+ * into the master — a BYTE-FOR-BYTE mirror of joinBrandCampaign's `copyPay:true`
+ * payFields (lib/campaign/join-campaign.ts:126-146): the full pay columns plus
+ * the non-pay defaults (defaultHashtags, dailyVideos, logo). The joiner's wizard
+ * edits are DELIBERATELY not applied on a link — legacy has no edits concept and
+ * copies the master's lane; matching it literally is the required semantics.
+ */
+function buildLegacyPayFields(
+  master: MasterRow,
+): Prisma.CampaignUncheckedUpdateInput {
+  return {
+    paymentPerVideo: master.paymentPerVideo,
+    basePayMinViews: master.basePayMinViews,
+    viewBonuses: (master.viewBonuses ?? Prisma.JsonNull) as Prisma.InputJsonValue,
+    viewBonusMode: master.viewBonusMode,
+    cpmRate: master.cpmRate,
+    cpmViewUnit: master.cpmViewUnit,
+    cpmCapViews: master.cpmCapViews,
+    cpmTiers: (master.cpmTiers ?? Prisma.JsonNull) as Prisma.InputJsonValue,
+    cpmMode: master.cpmMode,
+    cpmMinViews: master.cpmMinViews,
+    tierEvaluationMode: master.tierEvaluationMode,
+    defaultHashtags: master.defaultHashtags,
+    dailyVideos: master.dailyVideos,
+    logo: master.logo,
+  };
+}
+
 /** The master re-validation query the commit runs INSIDE the transaction. */
 const MASTER_SELECT = {
   id: true,
@@ -252,6 +292,8 @@ const MASTER_SELECT = {
 /** Discriminated result of the transactional body. */
 type TxOutcome =
   | { readonly kind: "created"; readonly campaign: Campaign; readonly brandId: string | null }
+  | { readonly kind: "linked"; readonly campaign: Campaign; readonly brandId: string | null }
+  | { readonly kind: "already-joined"; readonly campaign: Campaign }
   | { readonly kind: "fail"; readonly code: FinishJoinFailureCode; readonly message: string };
 
 /**
@@ -269,12 +311,10 @@ export async function finishJoinOpenCampaign(
   const { creatorId, masterCampaignId } = input;
   const edits = input.edits ?? {};
 
-  // Captured inside the tx so the OUTSIDE-tx P2002 recovery knows which name to
-  // look the winner's replica up by (the closure survives the rollback).
-  let attemptedName = "";
   let outcomeBrandId: string | null = null;
 
   let created: Campaign;
+  let finalStatus: "created" | "linked" = "created";
   try {
     const outcome = await db.$transaction(async (tx): Promise<TxOutcome> => {
       // 1. Per-creator advisory lock FIRST — before any read the cap acts on.
@@ -328,7 +368,77 @@ export async function finishJoinOpenCampaign(
         };
       }
 
-      // 3. Own-campaigns cap check IN-TX (same semantics, hardened by the lock).
+      // Build the replica data up front so the pre-classification looks the
+      // existing row up by the SAME (userId, name) the create would claim (a
+      // standalone replica may use an EDITED name; the collision is on that name).
+      const data = buildReplicaData(master, creatorId, edits);
+      const attemptedName = data.name;
+
+      // 3. IN-TX pre-classification of any ACTIVE same-name row — mirrors the
+      //    legacy joinBrandCampaign existing-row rules (join-campaign.ts:152-197).
+      //    Under the per-creator advisory lock this makes the create/link/conflict/
+      //    already-joined decision ATOMIC for this creator. The scoped P2002
+      //    recovery below is only the race backstop against non-lock paths.
+      const existing = await tx.campaign.findFirst({
+        where: { userId: creatorId, name: attemptedName, archivedAt: null },
+      });
+      if (existing) {
+        // Legacy rule (join-campaign.ts:161-167): a same-name row already linked
+        // to a DIFFERENT brand is a hard conflict — never silently re-point it.
+        if (existing.brandId && existing.brandId !== master.brandId) {
+          return {
+            kind: "fail",
+            code: "NAME_CONFLICT",
+            message:
+              "You already have a campaign with this name linked to another brand. Rename it first, then join.",
+          };
+        }
+        // Legacy rule (join-campaign.ts:172-182): same brand, but the row is
+        // grouped under a DIFFERENT master — re-pointing would detach its posts/
+        // history from that group and overwrite its pay. Hard conflict.
+        if (existing.masterCampaignId && existing.masterCampaignId !== master.id) {
+          return {
+            kind: "fail",
+            code: "NAME_CONFLICT",
+            message:
+              "You already have a campaign with this name in another campaign group. Rename it first, then join.",
+          };
+        }
+        // Genuine replica of THIS master → idempotent "already-joined" with ZERO
+        // mutation. This is the ONLY shape that returns already-joined (the HIGH
+        // fix: the old name-only recovery mis-returned unrelated same-name rows).
+        if (existing.masterCampaignId === master.id) {
+          return { kind: "already-joined", campaign: existing };
+        }
+        // Otherwise an eligible existing row (no master group; brand null or the
+        // SAME brand) → LINK it into this master, mirroring legacy's update
+        // (brandId + masterCampaignId + the legacy FULL pay copy). Legacy runs NO
+        // cap gate on a link (it re-points an existing row, creates nothing).
+        const linked = await tx.campaign.update({
+          where: { id: existing.id },
+          data: {
+            brandId: master.brandId,
+            masterCampaignId: master.id,
+            ...buildLegacyPayFields(master),
+          },
+        });
+        // Load-bearing membership upsert IN-TX (same as the create branch).
+        if (master.brandId) {
+          await tx.brandMembership.upsert({
+            where: {
+              brandId_creatorId: { brandId: master.brandId, creatorId },
+            },
+            create: { brandId: master.brandId, creatorId },
+            update: {},
+          });
+        }
+        return { kind: "linked", campaign: linked, brandId: master.brandId };
+      }
+
+      // 4. No same-name row → own-campaigns cap check IN-TX (legacy runs the cap
+      //    ONLY on the create branch), then create the replica. The partial unique
+      //    (userId, name) is the claim: a P2002 here ROLLS BACK the whole tx and is
+      //    recovered OUTSIDE (below).
       const planCheck = await canCreateCampaign(creatorId, tx);
       if (!planCheck.allowed) {
         return {
@@ -337,11 +447,6 @@ export async function finishJoinOpenCampaign(
           message: planCheck.reason ?? "Campaign limit reached.",
         };
       }
-
-      // 4. Create the replica. The partial unique (userId, name) is the claim:
-      //    a P2002 here ROLLS BACK the whole tx and is recovered OUTSIDE (below).
-      const data = buildReplicaData(master, creatorId, edits);
-      attemptedName = data.name;
       const campaign = await tx.campaign.create({ data });
 
       // 5. Load-bearing membership upsert IN-TX (the brand creators list reads
@@ -362,19 +467,32 @@ export async function finishJoinOpenCampaign(
     if (outcome.kind === "fail") {
       return { ok: false, code: outcome.code, message: outcome.message };
     }
+    // Idempotent already-joined: return the genuine replica untouched. NO
+    // post-commit side effects — the original join already ran them (matches the
+    // legacy loser path, join-campaign.ts:239-244).
+    if (outcome.kind === "already-joined") {
+      return { ok: true, status: "already-joined", campaign: outcome.campaign };
+    }
     created = outcome.campaign;
     outcomeBrandId = outcome.brandId;
+    finalStatus = outcome.kind; // "created" | "linked"
   } catch (err) {
     // ONLY a P2002 (partial-unique race) is idempotent success — the transaction
-    // has already rolled back (zero rows for this loser), so we read the winner's
-    // existing replica on a fresh connection and hand it back. Every other error
-    // (P2003 foreign-key, connection reset, ...) propagates untouched.
+    // has already rolled back (zero rows for this loser). The recovery is SCOPED
+    // to THIS master: only a genuine replica of the master being joined is a valid
+    // "already-joined". A raced same-name row that is NOT a replica of this master
+    // is never returned as false success — it dead-ends (rethrow). Every other
+    // error (P2003 foreign-key, connection reset, ...) also propagates untouched.
     if (
       err instanceof Prisma.PrismaClientKnownRequestError &&
       err.code === "P2002"
     ) {
       const existing = await db.campaign.findFirst({
-        where: { userId: creatorId, name: attemptedName, archivedAt: null },
+        where: {
+          userId: creatorId,
+          masterCampaignId: masterCampaignId,
+          archivedAt: null,
+        },
       });
       if (existing) {
         return { ok: true, status: "already-joined", campaign: existing };
@@ -403,5 +521,7 @@ export async function finishJoinOpenCampaign(
   }
   await stampCreatorNicheFromCampaign(created.id, creatorId);
 
-  return { ok: true, status: "created", campaign: created };
+  // "created" (new replica) or "linked" (an eligible same-name row re-pointed
+  // into this master) — both are real joins that ran the side effects above.
+  return { ok: true, status: finalStatus, campaign: created };
 }

@@ -189,4 +189,69 @@ describe("finish-join concurrency (real Postgres)", () => {
     // No replica was written.
     expect(await ownReplicaCount(creatorId)).toBe(0);
   });
+
+  // ─── HIGH fix (join-finish-r2): same-name collision that is NOT a replica of
+  //     the master being joined must NOT be mis-returned as "already-joined". The
+  //     old name-only P2002 recovery would create → P2002 → return the unrelated
+  //     row as a false success. These two prove the fix against real Postgres.
+  it("(h1-real) an OWN standalone same-name campaign is LINKED into the master, never a false 'already-joined' or a duplicate", async () => {
+    const creatorId = await createCreator();
+    // The creator's own standalone campaign, SAME name as the master they join.
+    const own = await prisma.campaign.create({
+      data: { userId: creatorId, name: "Collide Run" },
+    });
+    const masterId = await createJoinableMaster("Collide Run");
+
+    const r = await finishJoinOpenCampaign(
+      { creatorId, masterCampaignId: masterId },
+      prisma,
+    );
+
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    // Legacy semantics: an eligible same-name row is LINKED in place — NOT a
+    // false "already-joined", NOT a fresh duplicate replica.
+    expect(r.status).toBe("linked");
+    expect(r.campaign.id).toBe(own.id);
+
+    // EXACTLY ONE active row for this name — the existing row re-pointed in place,
+    // now carrying THIS master's id (link happened even though the cap-1 creator
+    // was "at cap": a link runs no cap gate, mirroring legacy joinBrandCampaign).
+    const rows = await prisma.campaign.findMany({
+      where: { userId: creatorId, name: "Collide Run", archivedAt: null },
+    });
+    expect(rows).toHaveLength(1);
+    expect(rows[0].id).toBe(own.id);
+    expect(rows[0].masterCampaignId).toBe(masterId);
+  });
+
+  it("(h2-real) a same-name replica of a DIFFERENT master → NAME_CONFLICT, never a false success or a second replica", async () => {
+    const creatorId = await createCreator();
+    const masterA = await createJoinableMaster("Shared Name");
+    // First join master A → creates the replica "Shared Name" grouped under A.
+    const first = await finishJoinOpenCampaign(
+      { creatorId, masterCampaignId: masterA },
+      prisma,
+    );
+    expect(first.ok).toBe(true);
+    if (first.ok) expect(first.status).toBe("created");
+
+    // A DIFFERENT master with the SAME name — joining it must NOT silently
+    // re-point the replica of A, and must NEVER report already-joined.
+    const masterB = await createJoinableMaster("Shared Name");
+    const r = await finishJoinOpenCampaign(
+      { creatorId, masterCampaignId: masterB },
+      prisma,
+    );
+
+    expect(r.ok).toBe(false);
+    if (!r.ok) expect(r.code).toBe("NAME_CONFLICT");
+
+    // The one replica still belongs to master A — no second replica, no re-point.
+    const rows = await prisma.campaign.findMany({
+      where: { userId: creatorId, name: "Shared Name", archivedAt: null },
+    });
+    expect(rows).toHaveLength(1);
+    expect(rows[0].masterCampaignId).toBe(masterA);
+  });
 });

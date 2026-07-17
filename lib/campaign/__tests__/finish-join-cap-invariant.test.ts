@@ -18,16 +18,26 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const txUserFindUniqueMock = vi.fn();
-const txCampaignFindFirstMock = vi.fn();
+// The in-tx findFirst is called twice: master re-validation (query keyed by
+// `where.id`) and the same-name pre-classification (keyed by `where.userId`).
+// Route them to dedicated mocks; the pre-classification defaults to "no existing
+// row" so these cap tests exercise the create branch, not the link branch.
+const txCampaignMasterFindFirstMock = vi.fn();
+const txCampaignExistingFindFirstMock = vi.fn();
 const txCampaignCreateMock = vi.fn();
+const txCampaignUpdateMock = vi.fn();
 const txCampaignCountMock = vi.fn();
 const txBrandMembershipUpsertMock = vi.fn();
 
 const txMock = {
   user: { findUnique: (a: unknown) => txUserFindUniqueMock(a) },
   campaign: {
-    findFirst: (a: unknown) => txCampaignFindFirstMock(a),
+    findFirst: (a: { where?: { id?: unknown } }) =>
+      a?.where?.id !== undefined
+        ? txCampaignMasterFindFirstMock(a)
+        : txCampaignExistingFindFirstMock(a),
     create: (a: unknown) => txCampaignCreateMock(a),
+    update: (a: unknown) => txCampaignUpdateMock(a),
     count: (a: unknown) => txCampaignCountMock(a),
   },
   brandMembership: { upsert: (a: unknown) => txBrandMembershipUpsertMock(a) },
@@ -98,7 +108,9 @@ function wireFreeCreator(ownCount: number, replicaCount: number) {
     stripeSubscriptionId: null,
     trialDecisionMade: true,
   });
-  txCampaignFindFirstMock.mockResolvedValue(brandMaster());
+  txCampaignMasterFindFirstMock.mockResolvedValue(brandMaster());
+  // No pre-existing same-name row → the create/cap branch runs (not the link).
+  txCampaignExistingFindFirstMock.mockResolvedValue(null);
   txCampaignCreateMock.mockImplementation(
     (args: { data: Record<string, unknown> }) =>
       Promise.resolve({ id: "replica-new", ...args.data }),

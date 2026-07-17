@@ -104,6 +104,33 @@ describe("finish-commit route — status mapping", () => {
     expect((await res.json()).campaignId).toBe("replica-existing");
   });
 
+  it("linked → 200 { campaignId } (an eligible same-name row re-pointed into this master)", async () => {
+    finishJoinOpenCampaignMock.mockResolvedValue({
+      ok: true,
+      status: "linked",
+      campaign: { id: "replica-linked", name: "Acme Open" },
+    });
+    const res = await POST(req(), params());
+    expect(res.status).toBe(200);
+    expect((await res.json()).campaignId).toBe("replica-linked");
+  });
+
+  it("NAME_CONFLICT → 409 with the legacy error body, no upgradeRequired", async () => {
+    finishJoinOpenCampaignMock.mockResolvedValue({
+      ok: false,
+      code: "NAME_CONFLICT",
+      message:
+        "You already have a campaign with this name in another campaign group. Rename it first, then join.",
+    });
+    const res = await POST(req(), params());
+    expect(res.status).toBe(409);
+    const body = await res.json();
+    expect(body.error).toBe(
+      "You already have a campaign with this name in another campaign group. Rename it first, then join.",
+    );
+    expect(body.upgradeRequired).toBeUndefined();
+  });
+
   it("PLAN_CAP → 403 with upgradeRequired", async () => {
     finishJoinOpenCampaignMock.mockResolvedValue({
       ok: false,
