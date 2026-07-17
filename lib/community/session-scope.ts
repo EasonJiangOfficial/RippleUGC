@@ -161,3 +161,45 @@ export async function scopeControlledCampaignIds(
   const allowed = await filterSessionControlledCampaigns(scopeOrgId, rows);
   return new Set(allowed.map((c) => c.id));
 }
+
+/**
+ * Resolve the ACTING user's connected-account ids that are in scope under
+ * impersonation: an account is admissible iff its CURRENT campaign is OWNED by
+ * `scopeOrgId`. Built ONCE per request so callers can apply it as a query-time
+ * predicate (`connectedAccountId: { in: [...] }`) at EVERY relation boundary that
+ * serializes a connected-account-bearing child (post targets, engagement
+ * sessions, per-target PlatformPost metrics).
+ *
+ * WHY the connected-account id set (not just the campaign set): a PostTarget /
+ * EngagementSession references a connectedAccount by id, and that account's
+ * `campaignId` can be REASSIGNED to another org AFTER the parent campaign/post
+ * tenant guard has already passed. Filtering the child rows to the account's
+ * PARENT campaign is not enough — the account itself may have since moved. So we
+ * resolve the acting user's accounts whose CURRENT `campaignId` is owned by the
+ * bound org and admit only those; a reassigned account (campaignId now a foreign
+ * campaign) or a detached one (campaignId null) is excluded — fail-closed.
+ *
+ * Reuses `filterSessionControlledCampaigns` (brand tenant, else standalone-master
+ * owner) so the admission rule is byte-identical to the list/single/ids forms —
+ * never a forked copy of the tenant logic. Callers gate this on
+ * `impersonating === true`, so non-impersonated self-access never runs it and is
+ * byte-identical. Mirrors the inline computation the dashboard route (r1) already
+ * performs, extracted here so every relation boundary shares one implementation.
+ */
+export async function scopeControlledConnectedAccountIdSet(
+  scopeOrgId: string,
+  actingUserId: string,
+): Promise<Set<string>> {
+  const allCampaigns = await prisma.campaign.findMany({
+    where: { userId: actingUserId },
+    select: { id: true, userId: true, brandId: true, masterCampaignId: true },
+  });
+  const owned = await filterSessionControlledCampaigns(scopeOrgId, allCampaigns);
+  const ownedIds = owned.map((c) => c.id);
+  if (ownedIds.length === 0) return new Set<string>();
+  const accounts = await prisma.connectedAccount.findMany({
+    where: { userId: actingUserId, campaignId: { in: ownedIds } },
+    select: { id: true },
+  });
+  return new Set(accounts.map((a) => a.id));
+}

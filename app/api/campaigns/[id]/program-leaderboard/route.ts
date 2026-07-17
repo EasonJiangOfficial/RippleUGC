@@ -174,7 +174,18 @@ export async function GET(
               name: true,
               email: true,
               image: true,
+              // REASSIGNMENT ESCAPE (codex FINAL F1): a creator's account whose
+              // `campaignId` points at ANOTHER brand's program (e.g. @private-b
+              // assigned to a brand-B campaign) must NOT surface as a handle on
+              // THIS brand's leaderboard — the whole `creator.connectedAccounts`
+              // relation loads every account the creator owns regardless of
+              // program. Constrain the relation to accounts CURRENTLY assigned to
+              // a campaign in this program (`programCampaignIds`); an account
+              // reassigned out of the program leaves the set. Applied for EVERY
+              // viewer (owner/brand/member/View-as), so no cross-org handle leaks
+              // on any path.
               connectedAccounts: {
+                where: { campaignId: { in: programCampaignIds } },
                 select: { platform: true, username: true },
               },
             },
@@ -275,6 +286,14 @@ export async function GET(
         campaignId: { in: programCampaignIds },
         status: "PUBLISHED",
       },
+      // REASSIGNMENT ESCAPE (codex FINAL F1): a target belongs to an in-program
+      // post, but its connectedAccount may have been REASSIGNED to another org's
+      // campaign after publish — and the videos view serializes that account's
+      // CURRENT platform + username. Constrain the target's account to one still
+      // assigned to this program (`programCampaignIds`); a reassigned account
+      // (campaignId now foreign) or detached one (campaignId null) drops out, so
+      // no foreign handle is serialized. Applied for every viewer.
+      connectedAccount: { campaignId: { in: programCampaignIds } },
     },
     select: {
       platformPostId: true,

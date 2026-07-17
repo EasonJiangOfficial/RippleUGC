@@ -16,7 +16,10 @@
 import { NextResponse } from "next/server";
 
 import { resolveActingUserId } from "@/lib/community";
-import { scopeControlledCampaignIds } from "@/lib/community/session-scope";
+import {
+  scopeControlledCampaignIds,
+  scopeControlledConnectedAccountIdSet,
+} from "@/lib/community/session-scope";
 import { prisma } from "@/lib/prisma";
 import { decrypt } from "@/lib/encrypt";
 import {
@@ -42,6 +45,19 @@ export async function GET(_req: Request, { params }: Params): Promise<NextRespon
 
   const { id } = await params;
 
+  // REASSIGNMENT ESCAPE (codex FINAL sweep): the post's campaign is tenant-scoped
+  // below, but the IG target is picked from `targets` and its connectedAccount's
+  // accessToken is DECRYPTED and used to call the IG Graph API — returning that
+  // account's insights (reach/views/likes/…). If the target's connectedAccount
+  // was REASSIGNED to another org's campaign after the post's guard passed, a
+  // View-as leader would trigger a call with a foreign token and receive foreign
+  // metrics. Constrain the target's account to the acting user's in-scope set so
+  // a reassigned account is never even selected (→ "No Instagram target" 404,
+  // never a decrypt). No-op / byte-identical off-impersonation.
+  const scopedAccountIdSet = impersonating
+    ? await scopeControlledConnectedAccountIdSet(scopeOrgId!, userId!)
+    : null;
+
   const post = await prisma.scheduledPost.findFirst({
     where: { id, userId: userId! },
     select: {
@@ -56,6 +72,9 @@ export async function GET(_req: Request, { params }: Params): Promise<NextRespon
             platform: "INSTAGRAM",
             disconnectedAt: null,
           },
+          ...(scopedAccountIdSet
+            ? { connectedAccountId: { in: [...scopedAccountIdSet] } }
+            : {}),
         },
         select: {
           platformPostId: true,

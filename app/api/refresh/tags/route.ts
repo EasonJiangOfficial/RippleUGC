@@ -3,7 +3,10 @@
  * POST /api/refresh/tags — create a tag (name, optional color)
  */
 import { NextRequest, NextResponse } from "next/server";
-import { resolveActingUserId } from "@/lib/community";
+import {
+  resolveActingUserId,
+  impersonationCookiePresent,
+} from "@/lib/community";
 import { prisma } from "@/lib/prisma";
 import { createTagSchema } from "@/lib/refresh/tag-schemas";
 import { listUserRefreshTags } from "@/lib/refresh/tag-queries";
@@ -23,7 +26,18 @@ export async function GET() {
   // shown a live-looking UI that would only 403 at the middleware (P1-GATE2 F7).
   // Self-access omits the flag → controls render (impersonating === false), so the
   // normal creator response is byte-identical.
-  if (impersonating) {
+  //
+  // COOKIE-PRESENCE PARITY (codex FINAL F4): the Edge middleware's mutation block
+  // fires on cookie PRESENCE (assertNotImpersonatingMutation → req.cookies.has),
+  // NOT on a valid claim. So an EXPIRED / invalid / ended-but-still-present
+  // rc_impersonate cookie resolves here as NON-impersonating (impersonating ===
+  // false) yet EVERY tag mutation still 403s at the middleware. Keying `readOnly`
+  // only on `impersonating` therefore left the create/delete/refresh/assign
+  // controls rendered "live" against a dead middleware — the exact dead-end this
+  // signal exists to prevent. Match the middleware EXACTLY: read-only + no
+  // cross-org tags whenever the cookie is PRESENT, valid claim or not. Only a
+  // genuinely cookieless self-session falls through to the editable tag list.
+  if (impersonating || (await impersonationCookiePresent())) {
     return NextResponse.json({ tags: [], readOnly: true });
   }
 

@@ -175,6 +175,14 @@ export async function GET(
       user: { select: { name: true } },
       video: { select: { thumbnailPath: true } },
       targets: {
+        // REASSIGNMENT ESCAPE (codex FINAL sweep): a target's connectedAccount
+        // can be reassigned to another org's campaign after publish, and this
+        // feed serializes that account's CURRENT platform into the `platforms`
+        // chip set. Constrain the target's account to one still assigned to this
+        // program (`programCampaignIds`, already the validated brand-program
+        // scope) so a reassigned account's platform never surfaces. Applied for
+        // every viewer (the whole feed is program-scoped already).
+        where: { connectedAccount: { campaignId: { in: programCampaignIds } } },
         select: { connectedAccount: { select: { platform: true } } },
       },
       // The decided-when of the rejection itself, where a record captured it

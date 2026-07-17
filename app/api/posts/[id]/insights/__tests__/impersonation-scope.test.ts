@@ -17,6 +17,7 @@ const mocks = vi.hoisted(() => ({
     scheduledPost: { findFirst: vi.fn() },
     platformPost: { findFirst: vi.fn() },
     campaign: { findMany: vi.fn() },
+    connectedAccount: { findMany: vi.fn() },
   },
   decrypt: vi.fn((_v: string) => "DECRYPTED_TOKEN"),
   fetchMediaInsights: vi.fn(),
@@ -78,6 +79,7 @@ beforeEach(() => {
         (args?.where?.id?.in ?? []).map((id) => TENANT[id]).filter(Boolean),
       ),
   );
+  mocks.prisma.connectedAccount.findMany.mockResolvedValue([]);
 });
 
 function viewingAs(scopeOrgId: string) {
@@ -121,6 +123,49 @@ describe("GET /api/posts/[id]/insights — impersonation tenant scope", () => {
     expect(serialized).not.toContain(SECRET_TOKEN);
     expect(serialized).not.toContain("accessToken");
     expect(serialized).toContain("reach");
+  });
+
+  it("F-sweep: a post whose IG target was REASSIGNED to a foreign account is denied — no decrypt, no IG call", async () => {
+    viewingAs(ORG_A);
+    // M owns campA (org A); the IG target's account was reassigned to org B, so
+    // it is NOT in the acting user's in-scope account set.
+    mocks.prisma.campaign.findMany.mockImplementation((args: { where?: { userId?: string; id?: { in?: string[] } } }) =>
+      Promise.resolve(
+        args?.where?.userId
+          ? [TENANT.campA]
+          : (args?.where?.id?.in ?? []).map((id) => TENANT[id]).filter(Boolean),
+      ),
+    );
+    mocks.prisma.connectedAccount.findMany.mockResolvedValue([{ id: "acc-good" }]);
+    // findFirst honors the targets where: the reassigned account (acc-foreign) is
+    // filtered out, so the post surfaces with ZERO IG targets.
+    mocks.prisma.scheduledPost.findFirst.mockImplementation((args: {
+      select?: { targets?: { where?: { connectedAccountId?: { in?: string[] } } } };
+    }) => {
+      const allowed = args?.select?.targets?.where?.connectedAccountId?.in;
+      const rawTargets = [
+        {
+          platformPostId: "ig-media-1",
+          status: "PUBLISHED",
+          connectedAccountId: "acc-foreign",
+          connectedAccount: {
+            id: "acc-foreign",
+            platformUserId: "ig-user-foreign",
+            accessToken: SECRET_TOKEN,
+          },
+        },
+      ];
+      const kept = allowed
+        ? rawTargets.filter((t) => allowed.includes(t.connectedAccountId))
+        : rawTargets; // predicate absent (regression) → foreign target survives
+      return Promise.resolve({ id: "post-1", status: "PUBLISHED", campaignId: "campA", targets: kept });
+    });
+
+    const res = await GET(_req, ctx());
+    expect(res.status).toBe(404);
+    // The foreign account's token is never decrypted and the IG API never called.
+    expect(mocks.decrypt).not.toHaveBeenCalled();
+    expect(mocks.fetchMediaInsights).not.toHaveBeenCalled();
   });
 
   it("self-session (not impersonating) is byte-identical: foreign-brand post still serves, no scope resolver", async () => {

@@ -20,7 +20,8 @@ import { Prisma } from "@prisma/client";
 const mocks = vi.hoisted(() => ({
   resolveActingUserId: vi.fn(),
   prisma: {
-    campaign: { findFirst: vi.fn(), findUnique: vi.fn() },
+    campaign: { findFirst: vi.fn(), findUnique: vi.fn(), findMany: vi.fn() },
+    connectedAccount: { findMany: vi.fn() },
   },
 }));
 
@@ -133,6 +134,13 @@ function viewingAs(scopeOrgId: string) {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  // scopeControlledConnectedAccountIdSet() runs under impersonation: with an
+  // empty acting-user campaign set it early-returns an empty account set (no
+  // connectedAccount query), so the targets predicate is `{ in: [] }` and the
+  // pre-existing tests (all with scheduledPosts: []) are unaffected. The
+  // reassignment test below overrides these with real fixtures.
+  mocks.prisma.campaign.findMany.mockResolvedValue([]);
+  mocks.prisma.connectedAccount.findMany.mockResolvedValue([]);
 });
 
 describe("GET /api/campaigns/[id] — impersonation tenant scope", () => {
@@ -246,5 +254,84 @@ describe("GET /api/campaigns/[id] — impersonation tenant scope", () => {
     expect(body.paymentPerVideo).toBe(12.5);
     // The tenant guard never resolves a master off-impersonation.
     expect(mocks.prisma.campaign.findUnique).not.toHaveBeenCalled();
+  });
+
+  // ── Reassignment escape (codex FINAL F2) ─────────────────────────────────
+  // The parent campaign is owned by the bound org, but one of its posts' targets
+  // is on a connectedAccount REASSIGNED to a foreign org after the guard passed.
+  // The targets relation is constrained to the acting user's in-scope account id
+  // set, so the reassigned target (its connectedAccountId, handle, platformPostId,
+  // privacy flag, publishing metadata) never serializes.
+  it("F2: a reassigned foreign target under an allowed campaign is NOT serialized", async () => {
+    viewingAs(ORG_A);
+    // Acting user M owns the campaign; it is owned by the bound org A.
+    mocks.prisma.campaign.findMany.mockImplementation(
+      (args: { where?: { userId?: string } }) =>
+        Promise.resolve(
+          args?.where?.userId
+            ? [{ id: CAMPAIGN_ID, userId: MEMBER, brandId: ORG_A, masterCampaignId: null }]
+            : [],
+        ),
+    );
+    // Only acct-good is in an org-A campaign; acct-foreign was reassigned to B.
+    mocks.prisma.connectedAccount.findMany.mockResolvedValue([{ id: "acct-good" }]);
+    // findFirst HONORS the targets where predicate (Prisma's real behavior).
+    mocks.prisma.campaign.findFirst.mockImplementation((args: {
+      include?: { scheduledPosts?: { include?: { targets?: { where?: { connectedAccountId?: { in?: string[] } } } } } };
+    }) => {
+      const allowed =
+        args?.include?.scheduledPosts?.include?.targets?.where?.connectedAccountId?.in;
+      const rawTargets = [
+        {
+          id: "t-good",
+          connectedAccountId: "acct-good",
+          platformPostId: "GOOD_PPID",
+          tiktokPrivacyLevel: "PUBLIC_TO_EVERYONE",
+          connectedAccount: { platform: "TIKTOK", username: "good_handle" },
+        },
+        {
+          id: "t-foreign",
+          connectedAccountId: "acct-foreign",
+          platformPostId: "FOREIGN_PPID",
+          tiktokPrivacyLevel: "SELF_ONLY",
+          connectedAccount: { platform: "TIKTOK", username: "foreign_handle" },
+        },
+      ];
+      const keptTargets = allowed
+        ? rawTargets.filter((t) => allowed.includes(t.connectedAccountId))
+        : rawTargets; // predicate absent (regression) → leaks the foreign target
+      return Promise.resolve({
+        id: CAMPAIGN_ID,
+        userId: MEMBER,
+        brandId: ORG_A,
+        masterCampaignId: null,
+        logo: null,
+        paymentPerVideo: new Prisma.Decimal("12.5"),
+        cpmRate: null,
+        brand: null,
+        connectedAccounts: [],
+        scheduledPosts: [
+          {
+            id: "sp-1",
+            scheduledAt: new Date("2026-05-01T00:00:00Z"),
+            video: null,
+            targets: keptTargets,
+          },
+        ],
+        _count: { scheduledPosts: 1, connectedAccounts: 0 },
+      });
+    });
+
+    const res = await GET(reqGet(), params());
+    expect(res.status).toBe(200);
+    const serialized = JSON.stringify(await res.json());
+    // The in-scope target survives; the reassigned foreign one is gone entirely.
+    expect(serialized).toContain("good_handle");
+    expect(serialized).not.toContain("foreign_handle");
+    expect(serialized).not.toContain("acct-foreign");
+    expect(serialized).not.toContain("FOREIGN_PPID");
+    expect(serialized).not.toContain("SELF_ONLY");
+    // The account set was resolved from M's own accounts in owned campaigns.
+    expect(mocks.prisma.connectedAccount.findMany).toHaveBeenCalled();
   });
 });

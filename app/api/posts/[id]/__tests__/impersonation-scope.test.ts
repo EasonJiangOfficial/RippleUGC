@@ -20,6 +20,7 @@ const platformPostFindManyMock = vi.fn();
 const platformPostFindFirstMock = vi.fn();
 const unifiedVideoFindFirstMock = vi.fn();
 const campaignFindManyMock = vi.fn();
+const connectedAccountFindManyMock = vi.fn();
 const trendingFormatFindUniqueMock = vi.fn();
 
 vi.mock("@/lib/community", () => ({
@@ -37,6 +38,7 @@ vi.mock("@/lib/prisma", () => ({
     },
     unifiedVideo: { findFirst: (a: unknown) => unifiedVideoFindFirstMock(a) },
     campaign: { findMany: (a: unknown) => campaignFindManyMock(a) },
+    connectedAccount: { findMany: (a: unknown) => connectedAccountFindManyMock(a) },
     trendingFormat: { findUnique: (a: unknown) => trendingFormatFindUniqueMock(a) },
   },
 }));
@@ -180,6 +182,7 @@ beforeEach(() => {
   platformPostFindManyMock.mockResolvedValue([]);
   platformPostFindFirstMock.mockResolvedValue(null);
   unifiedVideoFindFirstMock.mockResolvedValue(null);
+  connectedAccountFindManyMock.mockResolvedValue([]);
   trendingFormatFindUniqueMock.mockResolvedValue(null);
   campaignFindManyMock.mockImplementation(
     (args: { where?: { id?: { in?: string[] } } }) =>
@@ -215,8 +218,14 @@ describe("GET /api/posts/[id] — impersonation tenant scope (primary path)", ()
 
     const res = await GET(req(), params);
     expect(res.status).toBe(404);
-    // The scope resolver is never consulted for a campaignless post.
-    expect(campaignFindManyMock).not.toHaveBeenCalled();
+    // The PARENT tenant guard (scopeControlledCampaignIds → campaign.findMany with
+    // { id: { in } }) is never consulted for a campaignless post. The account-scope
+    // pre-resolve DOES query M's own campaigns ({ where: { userId } }) — a distinct,
+    // tenant-safe lookup — so assert specifically that NO id-scoped guard query ran.
+    const idScopedCalls = campaignFindManyMock.mock.calls.filter(
+      (c) => (c[0] as { where?: { id?: unknown } } | undefined)?.where?.id !== undefined,
+    );
+    expect(idScopedCalls).toHaveLength(0);
   });
 
   it("serves the detail for a post owned by the BOUND org", async () => {
@@ -227,6 +236,92 @@ describe("GET /api/posts/[id] — impersonation tenant scope (primary path)", ()
     expect(res.status).toBe(200);
     const body = await res.json();
     expect(body.campaign.id).toBe("campA");
+  });
+
+  // ── Reassignment escape (codex FINAL F3) ─────────────────────────────────
+  // The post's campaign is owned by the bound org, but a target AND an
+  // engagement session reference a connectedAccount reassigned to a foreign org.
+  // Both relations are constrained to the acting user's in-scope account id set,
+  // so the reassigned handle / platformPostId / privacy flag / engagement handle
+  // never serialize (and the foreign account's PlatformPost is never queried).
+  it("F3: a reassigned foreign target + engagement session are NOT serialized", async () => {
+    viewingAs(ORG_A);
+    campaignFindManyMock.mockImplementation((args: { where?: { userId?: string; id?: { in?: string[] } } }) =>
+      Promise.resolve(
+        args?.where?.userId
+          ? [TENANT.campA]
+          : (args?.where?.id?.in ?? []).map((id) => TENANT[id]).filter(Boolean),
+      ),
+    );
+    connectedAccountFindManyMock.mockResolvedValue([{ id: "acc-good" }]);
+
+    scheduledPostFindFirstMock.mockImplementation((args: {
+      include?: {
+        targets?: { where?: { connectedAccountId?: { in?: string[] } } };
+        engagementSessions?: { where?: { connectedAccountId?: { in?: string[] } } };
+      };
+    }) => {
+      const tAllowed = args?.include?.targets?.where?.connectedAccountId?.in;
+      const eAllowed = args?.include?.engagementSessions?.where?.connectedAccountId?.in;
+      const rawTargets = [
+        {
+          id: "t-good",
+          connectedAccountId: "acc-good",
+          platformPostId: "GOOD_PP",
+          status: "PUBLISHED",
+          viewCount: 100,
+          tiktokPrivacyLevel: "PUBLIC_TO_EVERYONE",
+          connectedAccount: { id: "acc-good", platform: "TIKTOK", username: "good_h" },
+        },
+        {
+          id: "t-foreign",
+          connectedAccountId: "acc-foreign",
+          platformPostId: "FOREIGN_PP",
+          status: "PUBLISHED",
+          viewCount: 200,
+          tiktokPrivacyLevel: "SELF_ONLY",
+          connectedAccount: { id: "acc-foreign", platform: "TIKTOK", username: "foreign_h" },
+        },
+      ];
+      const rawSessions = [
+        {
+          id: "es-foreign",
+          platform: "TIKTOK",
+          sessionType: "post-post",
+          status: "COMPLETED",
+          recordingUrl: "https://rec/foreign",
+          connectedAccountId: "acc-foreign",
+          connectedAccount: { username: "eng_foreign_h", platform: "TIKTOK" },
+        },
+      ];
+      return Promise.resolve({
+        ...scheduledPost("campA"),
+        targets: tAllowed
+          ? rawTargets.filter((t) => tAllowed.includes(t.connectedAccountId))
+          : rawTargets,
+        engagementSessions: eAllowed
+          ? rawSessions.filter((s) => eAllowed.includes(s.connectedAccountId))
+          : rawSessions,
+      });
+    });
+
+    const res = await GET(req(), params);
+    expect(res.status).toBe(200);
+    const serialized = JSON.stringify(await res.json());
+    expect(serialized).toContain("good_h");
+    expect(serialized).not.toContain("foreign_h");
+    expect(serialized).not.toContain("acc-foreign");
+    expect(serialized).not.toContain("FOREIGN_PP");
+    expect(serialized).not.toContain("SELF_ONLY");
+    expect(serialized).not.toContain("eng_foreign_h");
+    // The per-target PlatformPost lookup only asked for the in-scope account key.
+    const ppCall = platformPostFindManyMock.mock.calls[0]?.[0] as
+      | { where: { OR: { connectedAccountId: string }[] } }
+      | undefined;
+    if (ppCall) {
+      const ids = ppCall.where.OR.map((k) => k.connectedAccountId);
+      expect(ids).not.toContain("acc-foreign");
+    }
   });
 
   it("self-session (not impersonating) is byte-identical: the foreign-brand post's detail still loads", async () => {
@@ -354,8 +449,13 @@ describe("GET /api/posts/[id] — impersonation tenant scope (UnifiedVideo group
 
     const res = await GET(req(), params);
     expect(res.status).toBe(404);
-    // A null-campaign link short-circuits BEFORE the tenant lookup.
-    expect(campaignFindManyMock).not.toHaveBeenCalled();
+    // A null-campaign link short-circuits BEFORE the tenant lookup: the PARENT
+    // guard's id-scoped campaign.findMany never runs. (The account-scope
+    // pre-resolve queries M's own campaigns by { userId }, which is unrelated.)
+    const idScopedCalls = campaignFindManyMock.mock.calls.filter(
+      (c) => (c[0] as { where?: { id?: unknown } } | undefined)?.where?.id !== undefined,
+    );
+    expect(idScopedCalls).toHaveLength(0);
   });
 
   it("404s a group whose only link is a foreign org-B campaign", async () => {

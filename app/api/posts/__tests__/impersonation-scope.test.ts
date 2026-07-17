@@ -18,6 +18,7 @@ const mocks = vi.hoisted(() => ({
   prisma: {
     scheduledPost: { findMany: vi.fn() },
     campaign: { findMany: vi.fn() },
+    connectedAccount: { findMany: vi.fn() },
     trendingFormat: { findMany: vi.fn() },
   },
 }));
@@ -80,6 +81,7 @@ const TENANT: Record<string, { id: string; userId: string; brandId: string | nul
 beforeEach(() => {
   vi.clearAllMocks();
   mocks.prisma.trendingFormat.findMany.mockResolvedValue([]);
+  mocks.prisma.connectedAccount.findMany.mockResolvedValue([]);
   mocks.prisma.campaign.findMany.mockImplementation(
     (args: { where?: { id?: { in?: string[] } } }) =>
       Promise.resolve(
@@ -140,5 +142,45 @@ describe("GET /api/posts — impersonation tenant scope", () => {
       "postNoCampaign",
     ]);
     expect(mocks.prisma.campaign.findMany).not.toHaveBeenCalled();
+  });
+
+  // ── Reassignment escape (codex FINAL sweep) ──────────────────────────────
+  // A visible bound-org post carries a target on an account reassigned to a
+  // foreign org: the target relation is constrained to the in-scope account set,
+  // so the reassigned handle never serializes on the list.
+  it("F-sweep: a bound-org post's target on a REASSIGNED account is not serialized", async () => {
+    mocks.resolveActingUserId.mockResolvedValue({
+      actingUserId: MEMBER,
+      sessionUserId: "leader-L",
+      scopeOrgId: ORG_A,
+      impersonating: true,
+      error: null,
+    });
+    mocks.prisma.campaign.findMany.mockImplementation((args: { where?: { userId?: string; id?: { in?: string[] } } }) =>
+      Promise.resolve(
+        args?.where?.userId
+          ? [TENANT.campA]
+          : (args?.where?.id?.in ?? []).map((id) => TENANT[id]).filter(Boolean),
+      ),
+    );
+    mocks.prisma.connectedAccount.findMany.mockResolvedValue([{ id: "acc-good" }]);
+    // scheduledPost.findMany honors the targets where predicate.
+    mocks.prisma.scheduledPost.findMany.mockImplementation((args: {
+      include?: { targets?: { where?: { connectedAccountId?: { in?: string[] } } } };
+    }) => {
+      const allowed = args?.include?.targets?.where?.connectedAccountId?.in;
+      const rawTargets = [
+        { id: "tg", connectedAccountId: "acc-good", viewCount: 1, status: "PUBLISHED", platformPostId: "GOOD", connectedAccount: { id: "acc-good", platform: "TIKTOK", username: "good_h" } },
+        { id: "tf", connectedAccountId: "acc-foreign", viewCount: 2, status: "PUBLISHED", platformPostId: "FOREIGN", connectedAccount: { id: "acc-foreign", platform: "TIKTOK", username: "foreign_h" } },
+      ];
+      const kept = allowed ? rawTargets.filter((t) => allowed.includes(t.connectedAccountId)) : rawTargets;
+      return Promise.resolve([{ ...post("postA", "campA"), targets: kept }]);
+    });
+
+    const res = await GET(req());
+    const serialized = JSON.stringify(await res.json());
+    expect(serialized).toContain("good_h");
+    expect(serialized).not.toContain("foreign_h");
+    expect(serialized).not.toContain("acc-foreign");
   });
 });

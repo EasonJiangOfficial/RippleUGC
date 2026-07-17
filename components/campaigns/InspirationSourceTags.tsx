@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Loader2, Plus, RefreshCw, Tag, Trash2 } from "lucide-react";
 
 export interface RefreshTag {
@@ -39,35 +39,55 @@ export function useRefreshTags(campaignId: string) {
   const [assignments, setAssignments] = useState<Record<string, RefreshTag[]>>({});
   const [loading, setLoading] = useState(true);
   const [editState, setEditState] = useState<TagEditState>("unknown");
+  // Monotonic request token: every refresh claims the next id, and ONLY the
+  // latest in-flight request may commit state. Guards against an out-of-order /
+  // stale response resurrecting an editable UI after a newer refresh has already
+  // moved the permission back to "unknown"/"readonly" (codex F4).
+  const requestIdRef = useRef(0);
 
   const refresh = useCallback(async () => {
     if (!campaignId) {
       setLoading(false);
       return;
     }
+    const requestId = ++requestIdRef.current;
+    // Fail closed for the DURATION of every refresh: reset to "unknown" up front
+    // so a pending / rejected / non-OK / read-only re-fetch hides the mutation
+    // controls immediately — they only reappear on a fresh explicit "editable"
+    // confirmation. Without this, an earlier "editable" resolution stayed sticky
+    // across a later refresh that never re-confirmed it (codex F4).
+    setEditState("unknown");
+    setLoading(true);
     try {
       const [tagsRes, assignRes] = await Promise.all([
         fetch("/api/refresh/tags"),
         fetch(`/api/refresh/tags/assignments?campaignId=${encodeURIComponent(campaignId)}`),
       ]);
+      // A newer refresh superseded this one → drop its result entirely.
+      if (requestId !== requestIdRef.current) return;
       if (tagsRes.ok) {
         const data = await tagsRes.json();
+        if (requestId !== requestIdRef.current) return;
         setTags(data.tags ?? []);
         // Only an explicit OK response resolves the edit permission; a read-only
         // "View as" session sends { readOnly: true }, anything else that is a
         // genuine 200 is editable. A non-OK / thrown request never reaches here,
-        // so the state stays "unknown" → controls hidden.
+        // so the state stays "unknown" (reset above) → controls hidden.
         setEditState(data.readOnly === true ? "readonly" : "editable");
       }
       if (assignRes.ok) {
         const data = await assignRes.json();
+        if (requestId !== requestIdRef.current) return;
         setAssignments(data.assignments ?? {});
       }
     } catch {
       // Gracefully skip when refresh tags are unavailable — editState stays
-      // "unknown" (fail closed), so the mutation controls remain hidden.
+      // "unknown" (reset above / fail closed), so the mutation controls remain
+      // hidden.
     } finally {
-      setLoading(false);
+      // Only the latest request owns the loading flag — a superseded one must not
+      // clear a spinner the newer request is still showing.
+      if (requestId === requestIdRef.current) setLoading(false);
     }
   }, [campaignId]);
 

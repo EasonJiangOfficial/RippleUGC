@@ -8,7 +8,10 @@ import { z } from "zod";
 import { Prisma, type ScheduledPost } from "@prisma/client";
 import { requireSession } from "@/lib/session";
 import { resolveActingUserId } from "@/lib/community";
-import { scopeControlledCampaignIds } from "@/lib/community/session-scope";
+import {
+  scopeControlledCampaignIds,
+  scopeControlledConnectedAccountIdSet,
+} from "@/lib/community/session-scope";
 import { prisma } from "@/lib/prisma";
 import {
   postQueue,
@@ -625,6 +628,20 @@ async function getHandler(_req: NextRequest, { params }: Params) {
 
   const { id } = await params;
 
+  // REASSIGNMENT ESCAPE (codex FINAL F3): the post's CAMPAIGN is tenant-scoped
+  // below (~:713), but its `targets` serialize each target's connectedAccount
+  // id/handle AND drive the per-target PlatformPost metrics/mediaUrl/permalink
+  // lookup, and `engagementSessions.connectedAccount` serializes a handle too. A
+  // target's / session's connectedAccount can be REASSIGNED to another org after
+  // the post's campaign guard passes. Resolve the acting user's in-scope account
+  // id set ONCE and apply it as a query-time predicate at BOTH relation
+  // boundaries; a reassigned/detached account drops out, and its PlatformPost is
+  // never queried (targetKeys derive from the filtered targets). `null`
+  // off-impersonation → no-op predicates, byte-identical self-access.
+  const scopedAccountIdSet = impersonating
+    ? await scopeControlledConnectedAccountIdSet(scopeOrgId!, userId!)
+    : null;
+
   const post = await prisma.scheduledPost.findFirst({
     where: { id, userId: userId! },
     include: {
@@ -663,6 +680,13 @@ async function getHandler(_req: NextRequest, { params }: Params) {
         // only reads id / platform / username off each target (see
         // app/posts/[id]/page.tsx PostTarget + PlannerSlideout), so select
         // exactly those.
+        //
+        // Reassignment escape (codex FINAL F3): under View-as admit only targets
+        // whose connectedAccount is STILL owned by the bound org. `where: {}`
+        // off-impersonation → byte-identical self-access.
+        where: scopedAccountIdSet
+          ? { connectedAccountId: { in: [...scopedAccountIdSet] } }
+          : {},
         include: {
           connectedAccount: {
             select: { id: true, platform: true, username: true },
@@ -682,7 +706,17 @@ async function getHandler(_req: NextRequest, { params }: Params) {
       },
       logs: { orderBy: { createdAt: "desc" } },
       engagementSessions: {
-        where: { recordingUrl: { not: null } },
+        // Reassignment escape (codex FINAL F3): `connectedAccount` here has the
+        // same unchecked current-assignment relationship as targets — admit only
+        // sessions on an account STILL owned by the bound org under View-as.
+        // `connectedAccountId` is non-null on EngagementSession, so a reassigned
+        // account (now foreign) is excluded. No-op off-impersonation.
+        where: {
+          recordingUrl: { not: null },
+          ...(scopedAccountIdSet
+            ? { connectedAccountId: { in: [...scopedAccountIdSet] } }
+            : {}),
+        },
         select: {
           id: true,
           platform: true,

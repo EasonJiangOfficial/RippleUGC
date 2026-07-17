@@ -8,6 +8,10 @@ const createMock = vi.fn();
 
 vi.mock("@/lib/community", () => ({
   resolveActingUserId: () => resolveActingUserIdMock(),
+  // Self-session CRUD tests: no impersonation cookie present, so the GET reads
+  // the real tag list (the readOnly cookie-presence branch is exercised in
+  // app/api/refresh/tags/__tests__/impersonation-scope.test.ts).
+  impersonationCookiePresent: () => Promise.resolve(false),
 }));
 
 vi.mock("@/lib/refresh/tag-queries", () => ({

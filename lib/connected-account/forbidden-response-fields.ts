@@ -7,9 +7,14 @@
  *    pageAccessToken, browserCookies), the residential proxyUrl, and the
  *    anti-detection fingerprintSeed — a leaked token is a cross-tenant
  *    account-takeover primitive on an impersonation-readable ("View as") route.
- *  - RAW LIFECYCLE METADATA: cookieLinkedAt / cookieExpiresAt — never expose the
- *    raw timestamps; if a caller needs cookie health, return DERIVED status
- *    fields (cookieLinked / cookieExpired / cookieExpiresInDays) instead.
+ *  - RAW LIFECYCLE METADATA: cookieLinkedAt / cookieExpiresAt / needsReauthAt —
+ *    never expose the raw timestamps; if a caller needs cookie / re-auth health,
+ *    return DERIVED status fields (cookieLinked / cookieExpired /
+ *    cookieExpiresInDays / tokenExpired) instead. needsReauthAt is SELECTED by
+ *    the accounts + campaign-GET routes to derive tokenExpired, then stripped;
+ *    the campaign PATCH + post-detail routes never select it. Listing it here
+ *    centralizes the PATCH/GET parity guard the sentinels assert, superseding the
+ *    prior per-route separate assertion (codex FINAL F4).
  *
  * This is the single source of truth the connected-account response sentinels
  * assert against — both the post-detail credential sentinel

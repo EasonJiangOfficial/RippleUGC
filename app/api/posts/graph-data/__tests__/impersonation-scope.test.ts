@@ -97,6 +97,39 @@ describe("GET /api/posts/graph-data — impersonation tenant scope", () => {
     expect(views).not.toContain(42); // campaignless account excluded
   });
 
+  it("F-sweep: a scheduled post's target on a REASSIGNED account is excluded from its platforms + views", async () => {
+    mocks.resolveActingUserId.mockResolvedValue({
+      actingUserId: MEMBER,
+      sessionUserId: "leader-L",
+      scopeOrgId: ORG_A,
+      impersonating: true,
+      error: null,
+    });
+    // One in-scope post (campA) with an in-scope target (accA) AND a target on an
+    // account reassigned to org B (accB) — the latter must not feed the chart.
+    mocks.prisma.scheduledPost.findMany.mockResolvedValue([
+      {
+        id: "sp-1",
+        scheduledAt: new Date("2026-05-01T00:00:00Z"),
+        status: "PUBLISHED",
+        campaignId: "campA",
+        targets: [
+          { viewCount: 100, platformPostId: "pA", connectedAccountId: "accA", connectedAccount: { platform: "TIKTOK" } },
+          { viewCount: 999, platformPostId: "pB", connectedAccountId: "accB", connectedAccount: { platform: "INSTAGRAM" } },
+        ],
+      },
+    ]);
+
+    const res = await GET(req());
+    const body: Array<{ source: string; views: number; platforms: string[] }> = await res.json();
+    const scheduled = body.find((e) => e.source === "scheduled");
+    expect(scheduled).toBeDefined();
+    // Only the in-scope accA target counts: 100 views, TikTok only.
+    expect(scheduled!.views).toBe(100);
+    expect(scheduled!.platforms).toEqual(["tiktok"]);
+    expect(scheduled!.platforms).not.toContain("instagram");
+  });
+
   it("self-session (not impersonating) is byte-identical: all accounts charted, no scope resolver", async () => {
     mocks.resolveActingUserId.mockResolvedValue({
       actingUserId: MEMBER,

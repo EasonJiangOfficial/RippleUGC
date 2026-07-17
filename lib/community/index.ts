@@ -51,3 +51,7 @@ export type {
   ActingUserResult,
   ActingUserError,
 } from "@/lib/community/acting-user";
+
+export {
+  impersonationCookiePresent,
+} from "@/lib/community/impersonation-cookie-presence";

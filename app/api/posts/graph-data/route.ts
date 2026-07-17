@@ -54,6 +54,11 @@ export async function GET(req: NextRequest) {
         select: {
           viewCount: true,
           platformPostId: true,
+          // connectedAccountId feeds the reassignment-escape filter below: a
+          // target's account may have been reassigned to a foreign org's campaign
+          // after publish, so under View-as its CURRENT platform + viewCount must
+          // be excluded from the graph (codex FINAL sweep).
+          connectedAccountId: true,
           connectedAccount: { select: { platform: true } },
         },
       },
@@ -90,10 +95,22 @@ export async function GET(req: NextRequest) {
       )
     : allScheduledPosts;
 
+  // Reassignment escape (codex FINAL sweep): under View-as (scopedCampaignIds
+  // set), drop a post's targets whose connectedAccount is NOT in the scoped
+  // account set — the account was reassigned to a foreign org after publish, so
+  // its current platform / viewCount must not feed the chart. `accountIds` is the
+  // scoped set under impersonation; off-impersonation it is the acting user's own
+  // accounts, so gate the filter on `scopedCampaignIds` to keep self byte-
+  // identical. Mirrors this route's existing post-scope filtering style.
+  const usableTargetsFor = (targets: (typeof scheduledPosts)[number]["targets"]) =>
+    scopedCampaignIds
+      ? targets.filter((t) => accountIds.has(t.connectedAccountId))
+      : targets;
+
   // Collect platformPostIds already counted via ScheduledPost targets
   const countedPlatformPostIds = new Set<string>();
   for (const sp of scheduledPosts) {
-    for (const t of sp.targets) {
+    for (const t of usableTargetsFor(sp.targets)) {
       if (t.platformPostId) countedPlatformPostIds.add(t.platformPostId);
     }
   }
@@ -127,13 +144,14 @@ export async function GET(req: NextRequest) {
 
   // Add scheduled posts
   for (const sp of scheduledPosts) {
+    const usableTargets = usableTargetsFor(sp.targets);
     const platforms = [
-      ...new Set(sp.targets.map((t) => t.connectedAccount.platform.toLowerCase())),
+      ...new Set(usableTargets.map((t) => t.connectedAccount.platform.toLowerCase())),
     ];
     graphEntries.push({
       date: sp.scheduledAt.toISOString(),
       status: sp.status,
-      views: sp.targets.reduce((sum, t) => sum + (t.viewCount ?? 0), 0),
+      views: usableTargets.reduce((sum, t) => sum + (t.viewCount ?? 0), 0),
       platforms,
       source: "scheduled",
     });

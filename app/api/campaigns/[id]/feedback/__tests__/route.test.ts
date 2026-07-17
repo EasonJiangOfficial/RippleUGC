@@ -242,6 +242,16 @@ describe("campaign feedback feed · scoping", () => {
     // The creator identity is the display NAME only.
     expect(args.select.user).toEqual({ select: { name: true } });
   });
+
+  it("F-sweep: constrains each target's connectedAccount to the program's campaigns (reassignment escape)", async () => {
+    await GET(new Request("http://t/"), ctx());
+    const args = mockPrisma.scheduledPost.findMany.mock.calls[0][0];
+    // A target whose account was reassigned to a foreign campaign would otherwise
+    // leak its CURRENT platform into the feed's chip set — the where drops it.
+    expect(args.select.targets.where).toEqual({
+      connectedAccount: { campaignId: { in: [CAMPAIGN, "camp-copy-2"] } },
+    });
+  });
 });
 
 // ─────────────────────────────────────────────────────────────────────────────

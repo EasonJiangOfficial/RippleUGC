@@ -851,3 +851,143 @@ describe("program-leaderboard · impersonation scope", () => {
     expect(mockPrisma.brandTeamMember.findFirst).not.toHaveBeenCalled();
   });
 });
+
+// ───────────────────────────────────────────────────────────────────────────
+// Reassignment escape (codex FINAL F1) — a creator's / target's connectedAccount
+// that has been reassigned to ANOTHER brand's campaign must NOT surface on THIS
+// program's leaderboard. Both views constrain the connectedAccount relation to
+// `programCampaignIds`; the mocks below HONOR that predicate, so removing it
+// makes the foreign handle reappear (RED — the mutation-smoke target).
+// ───────────────────────────────────────────────────────────────────────────
+describe("program-leaderboard · reassignment escape (F1)", () => {
+  // programCampaignIds resolves to these three (the beforeEach default).
+  const PROGRAM_IDS = ["camp-brand", "camp-creator-1", "camp-creator-2"];
+  const FOREIGN_CAMPAIGN = "camp-brand-B"; // a DIFFERENT brand's campaign
+
+  beforeEach(() => {
+    stubBrandAccess();
+  });
+
+  // ── creators view ────────────────────────────────────────────────────────
+  it("creators: asks Prisma to constrain creator.connectedAccounts to programCampaignIds", async () => {
+    await GET(makeRequest("creators"), {
+      params: Promise.resolve({ id: "camp-1" }),
+    });
+    const call = mockPrisma.brandMembership.findMany.mock.calls[0][0];
+    const caNode = call.select.creator.select.connectedAccounts;
+    expect(caNode.where.campaignId.in).toEqual(PROGRAM_IDS);
+  });
+
+  it("creators: a foreign-program account (@private_b) is NEVER serialized as a handle", async () => {
+    // The mock HONORS the connectedAccounts where — exactly Prisma's behavior.
+    mockPrisma.brandMembership.findMany.mockImplementation((args: {
+      select: { creator: { select: { connectedAccounts: { where?: { campaignId?: { in?: string[] } } } } } };
+    }) => {
+      const allowed =
+        args.select.creator.select.connectedAccounts.where?.campaignId?.in;
+      // Each fixture account carries an INTERNAL campaignId used only to apply
+      // the where; the route selects { platform, username }, so project to that.
+      const rawAccounts = [
+        { platform: "INSTAGRAM", username: "alice_ig", campaignId: "camp-creator-2" },
+        { platform: "INSTAGRAM", username: "private_b", campaignId: FOREIGN_CAMPAIGN },
+      ];
+      const kept = allowed
+        ? rawAccounts.filter((a) => allowed.includes(a.campaignId))
+        : rawAccounts; // predicate absent (regression) → leaks everything
+      return Promise.resolve([
+        {
+          creatorId: "creator-a",
+          joinedAt: new Date("2026-01-01T00:00:00Z"),
+          creator: {
+            id: "creator-a",
+            name: "Alice",
+            email: "alice@test.com",
+            image: null,
+            connectedAccounts: kept.map(({ platform, username }) => ({ platform, username })),
+          },
+        },
+      ]);
+    });
+
+    const res = await GET(makeRequest("creators"), {
+      params: Promise.resolve({ id: "camp-1" }),
+    });
+    const body = await res.json();
+    const serialized = JSON.stringify(body);
+
+    expect(res.status).toBe(200);
+    // The in-program handle stays; the reassigned org-B handle is gone.
+    expect(serialized).toContain("alice_ig");
+    expect(serialized).not.toContain("private_b");
+    expect(body[0].handles).toEqual([
+      { platform: "INSTAGRAM", username: "alice_ig" },
+    ]);
+    expect(body[0].accountCount).toBe(1);
+  });
+
+  // ── videos view ──────────────────────────────────────────────────────────
+  it("videos: asks Prisma to constrain the target's connectedAccount to programCampaignIds", async () => {
+    await GET(makeRequest("videos"), {
+      params: Promise.resolve({ id: "camp-1" }),
+    });
+    const call = mockPrisma.postTarget.findMany.mock.calls[0][0];
+    expect(call.where.connectedAccount.campaignId.in).toEqual(PROGRAM_IDS);
+  });
+
+  it("videos: a target whose account was reassigned to org B (@reassigned_b) is NEVER serialized", async () => {
+    mockPrisma.postTarget.findMany.mockImplementation((args: {
+      where: { connectedAccount?: { campaignId?: { in?: string[] } } };
+    }) => {
+      const allowed = args.where.connectedAccount?.campaignId?.in;
+      const rawTargets = [
+        {
+          platformPostId: "IG_GOOD",
+          publishedAt: new Date("2026-04-10T10:00:00Z"),
+          viewCount: 5000,
+          _acctCampaignId: "camp-creator-1",
+          connectedAccount: { platform: "INSTAGRAM", username: "alice_ig" },
+          scheduledPost: {
+            id: "post-good",
+            userId: "creator-a",
+            video: { thumbnailPath: null },
+            user: { name: "Alice", image: null },
+          },
+        },
+        {
+          platformPostId: "IG_FOREIGN",
+          publishedAt: new Date("2026-04-11T10:00:00Z"),
+          viewCount: 9000, // higher — would rank #1 if it leaked
+          _acctCampaignId: FOREIGN_CAMPAIGN,
+          connectedAccount: { platform: "INSTAGRAM", username: "reassigned_b" },
+          scheduledPost: {
+            id: "post-foreign",
+            userId: "creator-b",
+            video: { thumbnailPath: null },
+            user: { name: "Bob", image: null },
+          },
+        },
+      ];
+      const kept = allowed
+        ? rawTargets.filter((t) => allowed.includes(t._acctCampaignId))
+        : rawTargets; // predicate absent (regression) → leaks the reassigned target
+      // Strip the internal marker (Prisma would only return selected columns).
+      return Promise.resolve(
+        kept.map(({ _acctCampaignId, ...rest }) => rest),
+      );
+    });
+
+    const res = await GET(makeRequest("videos"), {
+      params: Promise.resolve({ id: "camp-1" }),
+    });
+    const body = await res.json();
+    const serialized = JSON.stringify(body);
+
+    expect(res.status).toBe(200);
+    expect(body).toHaveLength(1);
+    expect(body[0].username).toBe("alice_ig");
+    // The reassigned org-B handle + its post id never reach the client.
+    expect(serialized).not.toContain("reassigned_b");
+    expect(serialized).not.toContain("IG_FOREIGN");
+    expect(serialized).not.toContain("post-foreign");
+  });
+});
