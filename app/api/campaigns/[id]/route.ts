@@ -400,7 +400,41 @@ export async function PATCH(req: NextRequest, { params }: Params) {
       // rename/recolor response can't resurrect a disconnected account as
       // "connected". Mirrors the GET handler's filter above (~:121, fixed by
       // #838) — this PATCH handler was the residual unfixed site.
-      include: { connectedAccounts: { where: { disconnectedAt: null } } },
+      //
+      // CREDENTIAL SENTINEL (P1-GATE2 F5 + codex F4): a bare `include` shipped
+      // EVERY ConnectedAccount column into this browser response — the AES-256-GCM
+      // ciphertexts (accessToken, refreshToken, pageAccessToken, browserCookies),
+      // the residential proxyUrl and the anti-detection fingerprintSeed. Project
+      // an explicit response-safe field set so the secrets are never queried, let
+      // alone serialized. cookieLinkedAt / cookieExpiresAt are raw account
+      // lifecycle metadata — the shared forbidden-field sentinel classifies both
+      // as never-serialize (they belong to the same class the post-detail
+      // credential sentinel enforces). This PATCH response's connectedAccounts is
+      // not read by the client (the rename/recolor handlers consume only
+      // data.name / color / … — see app/campaigns/[id]/page.tsx), so no derived
+      // cookie-health field is needed here; if a caller ever needs it, expose
+      // derived booleans (cookieLinked / cookieExpired) like the GET handler, NOT
+      // the raw timestamps.
+      // Matches the GET handler's response-safe connectedAccounts projection.
+      // needsReauthAt is NOT selected: the GET handler only queries it to derive
+      // tokenExpired then strips it, and this PATCH response derives nothing, so
+      // there is no reason to query it here — keeping it out makes the two verbs'
+      // raw-column projections identical (codex F4 round-2).
+      include: {
+        connectedAccounts: {
+          where: { disconnectedAt: null },
+          select: {
+            id: true,
+            platform: true,
+            username: true,
+            platformUserId: true,
+            provider: true,
+            tokenExpiresAt: true,
+            autoWarmup: true,
+            createdAt: true,
+          },
+        },
+      },
     });
     if (typeof updateData.dailyVideos === "number" && updateData.dailyVideos > 0) {
       try {
