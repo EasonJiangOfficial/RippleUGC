@@ -272,6 +272,24 @@ describe("BrandCreatorDetailPage — connected accounts block", () => {
   });
 });
 
+describe("BrandCreatorDetailPage — per-creator digest control relocated", () => {
+  it("no longer renders CreatorDigestToggleCard (removed, owner decision 2026-07-16)", async () => {
+    const { calls } = installFetch();
+    renderPage();
+    expect(await screen.findByText("12.0K")).toBeInTheDocument();
+
+    // The card's own copy — if it ever regresses back onto this page, this
+    // text is exactly what would reappear.
+    expect(screen.queryByText("Daily Discord digest")).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: /send test digest now/i }),
+    ).not.toBeInTheDocument();
+    // The card's own GET (the only remaining trace it would leave behind)
+    // was never issued.
+    expect(calls.some((c) => c.url.endsWith("/digest"))).toBe(false);
+  });
+});
+
 describe("BrandCreatorDetailPage — the matching library IS the Videos surface", () => {
   it("mounts the library inside the page's Videos card (one surface, one header)", async () => {
     installFetch();

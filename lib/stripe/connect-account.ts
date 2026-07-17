@@ -89,8 +89,23 @@ export async function syncConnectedPayoutAccountFromStripe(
   account: StripeAccountForPayout,
   lastSyncedEventAt?: Date,
 ): Promise<{ count: number }> {
+  // Codex D4: enforce MONOTONIC application. Stripe does not guarantee account.updated
+  // ordering, so a late (older) event must NEVER clobber a newer snapshot. When a
+  // timestamp is provided, guard the write so it applies ONLY when the incoming event
+  // is newer than what we last stored (or we've never stored one). A live
+  // accounts.retrieve persists with its retrieval time (see the rearm path), so it
+  // supersedes any already-delivered event and later genuinely-newer events supersede it.
+  const where: Prisma.ConnectedPayoutAccountWhereInput = lastSyncedEventAt
+    ? {
+        stripeAccountId: account.id,
+        OR: [
+          { lastSyncedEventAt: null },
+          { lastSyncedEventAt: { lt: lastSyncedEventAt } },
+        ],
+      }
+    : { stripeAccountId: account.id };
   return prisma.connectedPayoutAccount.updateMany({
-    where: { stripeAccountId: account.id },
+    where,
     data: connectedPayoutAccountDataFromStripe(account, {
       lastSyncedEventAt,
       omitCountry: true,

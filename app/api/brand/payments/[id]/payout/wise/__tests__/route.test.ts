@@ -44,8 +44,17 @@ const mockDecrypt = vi.hoisted(() => vi.fn());
 const mockCreateNotification = vi.hoisted(() => vi.fn(async () => {}));
 const mockSendWisePayout = vi.hoisted(() => vi.fn());
 
+const mockGuardImpersonation = vi.hoisted(() =>
+  vi.fn<() => Promise<Response | null>>(async () => null),
+);
+
 vi.mock("@/lib/brand-auth", () => ({
   requireBrandSession: () => mockRequireBrandSession(),
+}));
+
+// Codex G13(b): the Pay-Now route gained an OWNER check + admin-impersonation guard.
+vi.mock("@/lib/admin/impersonation", () => ({
+  guardAdminImpersonation: () => mockGuardImpersonation(),
 }));
 
 vi.mock("@/lib/prisma", () => ({
@@ -63,6 +72,11 @@ vi.mock("@/lib/notification-service", () => ({
 
 vi.mock("@/lib/payout/wise-payouts", () => ({
   sendWisePayout: mockSendWisePayout,
+}));
+
+const mockRecordAlert = vi.hoisted(() => vi.fn(async (..._a: unknown[]) => {}));
+vi.mock("@/lib/alerts/record", () => ({
+  recordAlert: (...a: unknown[]) => mockRecordAlert(...a),
 }));
 
 // ── Import under test ──────────────────────────────────────────────────────
@@ -120,6 +134,7 @@ function validPayoutInfo(overrides: Record<string, unknown> = {}) {
 describe("POST /api/brand/payments/[id]/payout/wise", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mockGuardImpersonation.mockResolvedValue(null); // not impersonating by default
     mockDecrypt.mockImplementation(() =>
       JSON.stringify({ wiseEmail: "jane@example.com" }),
     );
@@ -136,6 +151,37 @@ describe("POST /api/brand/payments/[id]/payout/wise", () => {
     const res = await POST(makeRequest(), makeParams("pay-1"));
 
     expect(res.status).toBe(401);
+  });
+
+  // ── Codex G13(b): OWNER-only + admin-impersonation guard on the Pay-Now route ──
+  it("G13(b): a MANAGER (non-OWNER) is 403'd BEFORE any payment lookup or Wise call", async () => {
+    mockRequireBrandSession.mockResolvedValue({
+      userId: "brand-1",
+      brandId: "brand-1",
+      teamRole: "MANAGER",
+      error: null,
+    });
+
+    const res = await POST(makeRequest(), makeParams("pay-1"));
+
+    expect(res.status).toBe(403);
+    expect(mockPrisma.payment.findFirst).not.toHaveBeenCalled();
+    expect(mockSendWisePayout).not.toHaveBeenCalled();
+    // OWNER check precedes the impersonation guard.
+    expect(mockGuardImpersonation).not.toHaveBeenCalled();
+  });
+
+  it("G13(b): an admin acting-AS a brand (impersonation guard 403) cannot Pay-Now", async () => {
+    mockRequireBrandSession.mockResolvedValue(successSession());
+    mockGuardImpersonation.mockResolvedValue(
+      NextResponse.json({ error: "impersonation" }, { status: 403 }),
+    );
+
+    const res = await POST(makeRequest(), makeParams("pay-1"));
+
+    expect(res.status).toBe(403);
+    expect(mockPrisma.payment.findFirst).not.toHaveBeenCalled();
+    expect(mockSendWisePayout).not.toHaveBeenCalled();
   });
 
   it("returns 403 when authenticated user is not a brand", async () => {
@@ -352,6 +398,90 @@ describe("POST /api/brand/payments/[id]/payout/wise", () => {
       }),
     );
   });
+
+  // Codex G3(b)(F4): the manual lane must classify funding outcomes exactly like the
+  // batch lane — a definitive REJECTED marks FAILED + alerts; an AMBIGUOUS leaves the
+  // row SENT for reconciliation; both suppress the "on the way" creator notice.
+  it("definitive REJECTED → 502 FAILED + WISE_FUND_REJECTED alert (errorCode) + NO creator notice", async () => {
+    mockRequireBrandSession.mockResolvedValue(successSession());
+    mockPrisma.payment.findFirst.mockResolvedValue(validPayment());
+    mockPrisma.creatorPayoutInfo.findUnique.mockResolvedValue(validPayoutInfo());
+    mockSendWisePayout.mockResolvedValue({
+      ok: false,
+      fundingOutcome: "REJECTED",
+      errorCode: "transfer.insufficient_funds",
+      transferId: 9001,
+      error: "Wise funding REJECTED",
+    });
+
+    const res = await POST(makeRequest(), makeParams("pay-1"));
+
+    expect(res.status).toBe(502);
+    expect(mockPrisma.__tx.payment.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ status: "FAILED" }),
+      }),
+    );
+    const rejected = mockRecordAlert.mock.calls.filter(
+      (c) => (c[0] as { code: string }).code === "WISE_FUND_REJECTED",
+    );
+    expect(rejected).toHaveLength(1);
+    expect(rejected[0][0]).toMatchObject({
+      context: expect.objectContaining({ errorCode: "transfer.insufficient_funds" }),
+    });
+    // Creator NOT told "on the way"; brand IS notified of the failure.
+    expect(mockCreateNotification).not.toHaveBeenCalledWith(
+      expect.objectContaining({ type: "PAYMENT_SENT" }),
+    );
+    expect(mockCreateNotification).toHaveBeenCalledWith(
+      expect.objectContaining({ userId: "brand-1", type: "PAYMENT_FAILED" }),
+    );
+  });
+
+  it("AMBIGUOUS + transferId → 202, row LEFT SENT (never FAILED), indeterminate alert, NO creator notice", async () => {
+    mockRequireBrandSession.mockResolvedValue(successSession());
+    mockPrisma.payment.findFirst.mockResolvedValue(validPayment());
+    mockPrisma.creatorPayoutInfo.findUnique.mockResolvedValue(validPayoutInfo());
+    mockSendWisePayout.mockResolvedValue({
+      ok: false,
+      fundingOutcome: "AMBIGUOUS",
+      transferId: 9002,
+      error: "Wise request timed out",
+    });
+
+    const res = await POST(makeRequest(), makeParams("pay-1"));
+    const body = await res.json();
+
+    expect(res.status).toBe(202);
+    expect(body).toMatchObject({ ok: true, status: "SENT", reconciling: true });
+    // Never flipped FAILED.
+    const failed = mockPrisma.__tx.payment.update.mock.calls.filter(
+      (c) => (c[0] as { data?: { status?: string } }).data?.status === "FAILED",
+    );
+    expect(failed).toHaveLength(0);
+    expect(mockRecordAlert).toHaveBeenCalledWith(
+      expect.objectContaining({ code: "WISE_FUND_INDETERMINATE" }),
+    );
+    expect(mockCreateNotification).not.toHaveBeenCalledWith(
+      expect.objectContaining({ type: "PAYMENT_SENT" }),
+    );
+  });
+
+  it("passes an onTransferCreated hook into sendWisePayout (G3(c) — persist id before fund)", async () => {
+    mockRequireBrandSession.mockResolvedValue(successSession());
+    mockPrisma.payment.findFirst.mockResolvedValue(validPayment());
+    mockPrisma.creatorPayoutInfo.findUnique.mockResolvedValue(validPayoutInfo());
+    mockSendWisePayout.mockResolvedValue({ ok: true, transferId: 1 });
+
+    await POST(makeRequest(), makeParams("pay-1"));
+
+    // The 3rd arg carries the pre-fund persist hook (matches the batch lane).
+    expect(mockSendWisePayout).toHaveBeenCalledWith(
+      "brand-1",
+      expect.objectContaining({ paymentId: "pay-1" }),
+      expect.objectContaining({ onTransferCreated: expect.any(Function) }),
+    );
+  });
 });
 
 /**
@@ -363,6 +493,7 @@ describe("POST /api/brand/payments/[id]/payout/wise", () => {
 describe("POST /api/brand/payments/[id]/payout/wise — self-payment + detached guards", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mockGuardImpersonation.mockResolvedValue(null); // not impersonating by default
     mockRequireBrandSession.mockResolvedValue(successSession());
     mockPrisma.payoutTransfer.findUnique.mockResolvedValue(null);
     mockPrisma.creatorPayoutInfo.findUnique.mockResolvedValue(validPayoutInfo());
