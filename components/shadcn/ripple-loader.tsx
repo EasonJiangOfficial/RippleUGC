@@ -93,6 +93,18 @@ const keyframes = `
   from { opacity: 0; }
   to   { opacity: 1; }
 }
+/*
+ * Pre-hydration reduced-motion guard. usePrefersReducedMotion() starts false
+ * and only resolves in an effect after mount, so SSR / the first client paint
+ * would otherwise render animated rings for a prefers-reduced-motion user.
+ * This @media branch ships in the markup and suppresses every animated element
+ * (marked .rl-motion) BEFORE hydration — the !important beats the inline
+ * animation/opacity styles. The JS reduced branch remains the post-hydration
+ * source of truth (it drops the ring/drop markup entirely).
+ */
+@media (prefers-reduced-motion: reduce) {
+  .rl-motion { animation: none !important; opacity: 0 !important; }
+}
 `
 
 function FullScreenDrop({ label, reduced }: { label: string; reduced: boolean }) {
@@ -105,7 +117,11 @@ function FullScreenDrop({ label, reduced }: { label: string; reduced: boolean })
   React.useEffect(() => {
     if (reduced) return
     setRevealed(false)
-    const revealTimer = setTimeout(() => setRevealed(true), TOTAL_CYCLE_MS)
+    // Fade STARTS at FADE_DELAY_MS (900ms) and, over FADE_DURATION_MS (250ms),
+    // COMPLETES at TOTAL_CYCLE_MS (1150ms). Replay only fires after the fade has
+    // fully completed plus a brief pause (1350ms) — never mid-fade, so a long
+    // wait never strobes the opacity back up while the overlay is still fading.
+    const revealTimer = setTimeout(() => setRevealed(true), FADE_DELAY_MS)
     const loopTimer = setTimeout(() => setCycle((c) => c + 1), TOTAL_CYCLE_MS + CYCLE_PAUSE_MS)
     return () => {
       clearTimeout(revealTimer)
@@ -140,7 +156,7 @@ function FullScreenDrop({ label, reduced }: { label: string; reduced: boolean })
         {/* falling droplet */}
         <span
           data-testid="ripple-drop"
-          className="absolute h-3 w-3 rounded-full bg-[var(--color-primary)]"
+          className="rl-motion absolute h-3 w-3 rounded-full bg-[var(--color-primary)]"
           style={{ animation: `rl-drop ${DROP_MS}ms cubic-bezier(0.34, 1.56, 0.64, 1) both` }}
         />
         {/* impact rings — expand toward the viewport edges while thinning/fading */}
@@ -148,7 +164,7 @@ function FullScreenDrop({ label, reduced }: { label: string; reduced: boolean })
           <span
             key={i}
             data-testid="ripple-ring"
-            className="absolute rounded-full border-solid border-[color:var(--color-primary)]"
+            className="rl-motion absolute rounded-full border-solid border-[color:var(--color-primary)]"
             style={{
               width: "100vmax",
               height: "100vmax",
@@ -186,14 +202,14 @@ function InlineMini({ label, reduced }: { label: string; reduced: boolean }) {
       <span className="relative inline-flex h-[18px] w-[18px] items-center justify-center">
         <span
           data-testid="ripple-drop"
-          className="absolute h-1 w-1 rounded-full bg-[var(--color-primary)]"
+          className="rl-motion absolute h-1 w-1 rounded-full bg-[var(--color-primary)]"
           style={{ animation: "rl-pulse-dot 1200ms ease-in-out infinite" }}
         />
         {Array.from({ length: 2 }).map((_, i) => (
           <span
             key={i}
             data-testid="ripple-ring"
-            className="absolute rounded-full border-solid border-[color:var(--color-primary)]"
+            className="rl-motion absolute rounded-full border-solid border-[color:var(--color-primary)]"
             style={{
               width: 18,
               height: 18,

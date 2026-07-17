@@ -120,7 +120,7 @@ function CustomRangePicker({
   disabled,
 }: CustomRangePickerProps) {
   const inputCls =
-    "rounded-md border border-themed bg-[var(--surface-secondary)] px-2 py-1 text-xs text-themed focus:outline-none focus:ring-1 focus:ring-[var(--chart-3)] disabled:opacity-60";
+    "rounded-md border border-themed bg-[var(--surface-secondary)] px-2 py-1 text-xs text-themed focus:outline-none focus:ring-1 focus:ring-[var(--ring)] disabled:opacity-60";
   return (
     <div className="flex flex-wrap items-center gap-2">
       <label className="flex items-center gap-1.5 text-xs text-themed-dim">
@@ -404,7 +404,7 @@ function AccountHandle({ account }: { account: TopCreatorAccount }) {
       aria-label={`Open @${account.username} on ${
         PLATFORM_LABELS[account.platform] ?? account.platform
       }`}
-      className={`inline-flex min-w-0 items-center gap-1 rounded text-[11px] font-medium transition-opacity hover:opacity-80 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--chart-3)] ${tint}`}
+      className={`inline-flex min-w-0 items-center gap-1 rounded text-[11px] font-medium transition-opacity hover:opacity-80 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)] ${tint}`}
     >
       {inner}
     </a>

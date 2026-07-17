@@ -417,7 +417,7 @@ export const WorkspaceSidebarContent = ({
               // (a glass token meant to sit over a blurred backdrop), so this
               // floating menu needs a solid surface in both themes.
               className={cn(
-                "absolute bottom-full mb-2 z-50 bg-white dark:bg-[#18181b] border border-themed p-2 shadow-xl rounded-lg",
+                "absolute bottom-full mb-2 z-50 bg-[var(--surface-solid)] border border-themed p-2 shadow-xl rounded-lg",
                 collapsed ? "left-2 min-w-[190px]" : "left-4 right-4",
               )}
             >

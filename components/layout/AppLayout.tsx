@@ -24,7 +24,7 @@ import { GlobalNotificationBell } from "@/components/layout/GlobalNotificationBe
 import { ImpersonationBanner } from "@/components/ImpersonationBanner";
 import { AdminImpersonationBanner } from "@/components/AdminImpersonationBanner";
 import { classifyRoute, isShellLessRoute } from "@/lib/route-classification";
-import { useSidebarCollapse } from "@/lib/hooks/useSidebarCollapse";
+import { useSidebarCollapse } from "@/components/layout/useSidebarCollapse";
 import { useAdminImpersonationStatus } from "@/lib/admin/use-admin-impersonation";
 import { adminActAsWorkspaceRedirect } from "@/lib/admin/act-as-routing";
 import { useImpersonationStatus } from "@/lib/community/use-impersonation";

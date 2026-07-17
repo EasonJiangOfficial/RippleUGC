@@ -27,7 +27,7 @@ import {
   SheetTitle,
 } from "@/components/shadcn/sheet";
 import { NotificationInbox } from "@/components/notifications/NotificationInbox";
-import { useSidebarCollapse } from "@/lib/hooks/useSidebarCollapse";
+import { useSidebarCollapse } from "@/components/layout/useSidebarCollapse";
 import {
   WorkspaceSidebar,
   WorkspaceSidebarContent,

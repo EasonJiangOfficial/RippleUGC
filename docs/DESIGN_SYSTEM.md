@@ -310,6 +310,44 @@
 > (collapse rail, org feature toggles, join-discord, workspace nav) stay
 > green unmodified — the changes are class-string only.
 >
+> ### R5 — pre-merge accessibility + token fixes
+> Seven gate findings resolved before the redesign branch merged.
+>
+> - **`AlertDialogAction` takes a typed `variant`** (`Pick<VariantProps<typeof
+>   buttonVariants>, "variant">`, default `"default"`). It renders its OWN
+>   `buttonVariants()` button (bypassing the impersonation-gated app `Button`),
+>   so a destructive confirmation MUST pass `variant="destructive"` to get the
+>   semantic danger token — a bare `<AlertDialogAction>` is blue. Audit any new
+>   call site with delete/remove/void/disconnect semantics and set
+>   `variant="destructive"`.
+> - **Focus rings use the semantic `--ring` token, never chart tokens.**
+>   `--chart-*` (esp. `--chart-8` = blue-200, ~1.4:1 on white) are DATA-VIZ
+>   fills only; a `focus-visible:ring-[var(--chart-N)]` after `outline-none` is
+>   an invisible keyboard indicator. Use `ring-[var(--ring)]`
+>   (`--ring` = `--color-primary`). Applies across the brand dashboard
+>   (`BrandTopVideosSection`, `BrandOverviewSection`, `BrandTopCreatorsSection`,
+>   `CostPerDownloadTile`) and `PostingCadenceCalendar`.
+> - **10px status/category badges use light/dark-aware text pairs** (`text-*-700
+>   dark:text-*-300`) so badge text clears 4.5:1 in BOTH themes; differentiation
+>   rides the `bg` tint lightness, not an illegibly-light text hue
+>   (`AdminFeedbackTab`).
+> - **Floating menus over `--surface` use `--surface-solid`.** `--surface` is 6%
+>   alpha in dark mode (a glass token); solid floating panels take
+>   `bg-[var(--surface-solid)]` (`#ffffff` / `#18181b`) instead of a hardcoded
+>   `bg-white dark:bg-[#18181b]` (`WorkspaceSidebar` account menu).
+> - **`RippleLoader` reduced-motion is now suppressed pre-hydration.** The JS
+>   `usePrefersReducedMotion` hook resolves post-paint, so animated rings marked
+>   `.rl-motion` are ALSO killed by a `@media (prefers-reduced-motion: reduce)`
+>   rule shipped in the component's inline `<style>` (`animation/opacity` with
+>   `!important`) — no animated paint before hydration. The JS branch (dropping
+>   the ring markup) remains the post-hydration source of truth.
+> - **`RippleLoader` drop timing:** the fade STARTS at `FADE_DELAY_MS` (900ms)
+>   and completes by `TOTAL_CYCLE_MS` (1150ms); replay only fires at 1350ms
+>   (`TOTAL_CYCLE_MS + CYCLE_PAUSE_MS`), after the fade fully completes — never
+>   mid-fade.
+> - **`lib/hooks/useSidebarCollapse` moved to `components/layout/`** — a stateful
+>   layout hook lives beside the shells that use it, not under `lib/**`.
+>
 > ---
 > *(Everything below documents the CURRENT/live app kit — still authoritative
 > until each surface is migrated off it.)*

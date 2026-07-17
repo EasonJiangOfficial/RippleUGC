@@ -209,7 +209,7 @@ export function CostPerDownloadTile({ window }: CostPerDownloadTileProps) {
                 value={editMonth ?? ""}
                 onChange={(e) => setEditMonth(Number(e.target.value))}
                 disabled={isSaving}
-                className="rounded-md border border-themed bg-[var(--surface-secondary)] px-2 py-1 text-xs text-themed focus:outline-none focus:ring-1 focus:ring-[var(--chart-earnings)] disabled:opacity-60"
+                className="rounded-md border border-themed bg-[var(--surface-secondary)] px-2 py-1 text-xs text-themed focus:outline-none focus:ring-1 focus:ring-[var(--ring)] disabled:opacity-60"
               >
                 {MONTH_LABELS.map((label, i) => (
                   <option key={label} value={i + 1}>
@@ -229,7 +229,7 @@ export function CostPerDownloadTile({ window }: CostPerDownloadTileProps) {
                 onChange={(e) => setDraft(e.target.value)}
                 disabled={isSaving}
                 placeholder="0"
-                className="w-28 rounded-md border border-themed bg-[var(--surface-secondary)] px-2 py-1 text-xs text-themed focus:outline-none focus:ring-1 focus:ring-[var(--chart-earnings)] disabled:opacity-60"
+                className="w-28 rounded-md border border-themed bg-[var(--surface-secondary)] px-2 py-1 text-xs text-themed focus:outline-none focus:ring-1 focus:ring-[var(--ring)] disabled:opacity-60"
               />
             </label>
             <button

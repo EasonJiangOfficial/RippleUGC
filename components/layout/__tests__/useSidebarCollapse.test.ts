@@ -15,7 +15,7 @@
  */
 import { describe, it, expect, beforeEach, vi, afterEach } from "vitest";
 import { renderHook, act } from "@testing-library/react";
-import { useSidebarCollapse } from "@/lib/hooks/useSidebarCollapse";
+import { useSidebarCollapse } from "@/components/layout/useSidebarCollapse";
 
 const KEY = "ripple:sidebar-collapsed";
 const WS_KEY = "ripple:workspace-sidebar-collapsed";

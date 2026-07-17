@@ -36,18 +36,25 @@ interface FeedbackSummary {
   total: number;
 }
 
+// Badge/icon color pairs. The badge text renders at 10px, so each `color`
+// MUST clear 4.5:1 against the tinted surface in BOTH themes — hence every
+// value is a light/dark-aware pair (light text-*-700 on light surfaces,
+// dark:text-*-300 on dark). Category/status differentiation is carried by the
+// `bg` tint lightness (blue-300/10 … blue-600/10), not by an illegibly-light
+// text hue. Semantic tones (red = bug/danger, emerald = resolved/success,
+// zinc = dismissed/neutral) are kept; everything non-semantic stays blue.
 const CATEGORY_CONFIG = {
-  BUG: { label: "Bug", icon: Bug, color: "text-red-400", bg: "bg-red-500/10" },
-  FEATURE_REQUEST: { label: "Feature", icon: Lightbulb, color: "text-blue-700", bg: "bg-blue-600/10" },
-  USABILITY: { label: "Usability", icon: AlertTriangle, color: "text-blue-300", bg: "bg-blue-300/10" },
-  OTHER: { label: "Other", icon: HelpCircle, color: "text-blue-400", bg: "bg-blue-500/10" },
+  BUG: { label: "Bug", icon: Bug, color: "text-red-700 dark:text-red-300", bg: "bg-red-500/10" },
+  FEATURE_REQUEST: { label: "Feature", icon: Lightbulb, color: "text-blue-700 dark:text-blue-300", bg: "bg-blue-600/10" },
+  USABILITY: { label: "Usability", icon: AlertTriangle, color: "text-blue-700 dark:text-blue-300", bg: "bg-blue-300/10" },
+  OTHER: { label: "Other", icon: HelpCircle, color: "text-blue-700 dark:text-blue-300", bg: "bg-blue-500/10" },
 };
 
 const STATUS_CONFIG = {
-  OPEN: { label: "Open", color: "text-blue-300", bg: "bg-blue-400/10" },
-  ACKNOWLEDGED: { label: "Acknowledged", color: "text-blue-500", bg: "bg-blue-600/10" },
-  RESOLVED: { label: "Resolved", color: "text-emerald-400", bg: "bg-emerald-500/10" },
-  DISMISSED: { label: "Dismissed", color: "text-zinc-400", bg: "bg-zinc-500/10" },
+  OPEN: { label: "Open", color: "text-blue-700 dark:text-blue-300", bg: "bg-blue-400/10" },
+  ACKNOWLEDGED: { label: "Acknowledged", color: "text-blue-700 dark:text-blue-300", bg: "bg-blue-600/10" },
+  RESOLVED: { label: "Resolved", color: "text-emerald-700 dark:text-emerald-300", bg: "bg-emerald-500/10" },
+  DISMISSED: { label: "Dismissed", color: "text-zinc-600 dark:text-zinc-400", bg: "bg-zinc-500/10" },
 };
 
 export default function AdminFeedbackTab() {
