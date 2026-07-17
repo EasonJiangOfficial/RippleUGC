@@ -47,6 +47,7 @@ function seedCommunityOwner(communityId: string) {
     user: { id: communityId, role: "BRAND", orgType: "COMMUNITY" },
   });
   mocks.prisma.user.findUnique.mockResolvedValue({
+    role: "BRAND",
     orgType: "COMMUNITY",
     brandName: "Acme Community",
   });
@@ -61,6 +62,7 @@ function seedCommunityManager(userId: string, communityId: string) {
     { brandId: communityId, role: "MANAGER", brand: { orgType: "COMMUNITY" } },
   ]);
   mocks.prisma.user.findUnique.mockResolvedValue({
+    role: "BRAND",
     orgType: "COMMUNITY",
     brandName: "Acme Community",
   });
@@ -84,6 +86,7 @@ function seedDualManager(
     { brandId: communityId, role: "MANAGER", brand: { orgType: "COMMUNITY" } },
   ]);
   mocks.prisma.user.findUnique.mockResolvedValue({
+    role: "BRAND",
     orgType: "COMMUNITY",
     brandName: "Acme Community",
   });
@@ -93,14 +96,35 @@ function seedUnauthenticated() {
   mocks.getServerSession.mockResolvedValue(null);
 }
 
-/** Authenticated but their resolved org is a BRAND, not a community. */
+/**
+ * Authenticated, resolves as an org OWNER, but the DB org row is a real BRAND
+ * org — role BRAND + orgType BRAND. requireCommunityLeader's fail-safe
+ * (lib/community/auth.ts:97) must 403 on the orgType half (wrong orgType).
+ */
 function seedBrandOrgResolution(communityIdLikeButBrand: string) {
   mocks.getServerSession.mockResolvedValue({
     user: { id: communityIdLikeButBrand, role: "BRAND" },
   });
   mocks.prisma.user.findUnique.mockResolvedValue({
+    role: "BRAND",
     orgType: "BRAND",
     brandName: "Acme Brand",
+  });
+}
+
+/**
+ * Authenticated, resolves as an org OWNER (BRAND-role token), but the DB org
+ * row is INCONSISTENT: orgType COMMUNITY yet role is NOT BRAND (a stale/
+ * corrupted row). requireCommunityLeader's fail-safe must 403 on the role half.
+ */
+function seedInconsistentRoleOrg(orgId: string) {
+  mocks.getServerSession.mockResolvedValue({
+    user: { id: orgId, role: "BRAND" },
+  });
+  mocks.prisma.user.findUnique.mockResolvedValue({
+    role: "CREATOR",
+    orgType: "COMMUNITY",
+    brandName: "Acme Community",
   });
 }
 
@@ -173,6 +197,13 @@ describe("GET /api/community/alerts/digest — org resolution + scoping", () => 
 
   it("returns 403 when the resolved org is a BRAND (community access required)", async () => {
     seedBrandOrgResolution("brand-1");
+    const res = await GET();
+    expect(res.status).toBe(403);
+    expect(mocks.prisma.brandMembership.count).not.toHaveBeenCalled();
+  });
+
+  it("returns 403 when the DB org row's role is not BRAND (stale/inconsistent row) and reads nothing", async () => {
+    seedInconsistentRoleOrg("comm-1");
     const res = await GET();
     expect(res.status).toBe(403);
     expect(mocks.prisma.brandMembership.count).not.toHaveBeenCalled();

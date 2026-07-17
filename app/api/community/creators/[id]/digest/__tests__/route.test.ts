@@ -48,6 +48,7 @@ function seedCommunityOwner(communityId: string) {
     user: { id: communityId, role: "BRAND", orgType: "COMMUNITY" },
   });
   mocks.prisma.user.findUnique.mockResolvedValue({
+    role: "BRAND",
     orgType: "COMMUNITY",
     brandName: "Acme Community",
   });
@@ -61,6 +62,7 @@ function seedDualManager(userId: string, communityId: string) {
     { brandId: communityId, role: "MANAGER", brand: { orgType: "COMMUNITY" } },
   ]);
   mocks.prisma.user.findUnique.mockResolvedValue({
+    role: "BRAND",
     orgType: "COMMUNITY",
     brandName: "Acme Community",
   });
@@ -69,8 +71,23 @@ function seedDualManager(userId: string, communityId: string) {
 function seedBrandOrgResolution(id: string) {
   mocks.getServerSession.mockResolvedValue({ user: { id, role: "BRAND" } });
   mocks.prisma.user.findUnique.mockResolvedValue({
+    role: "BRAND",
     orgType: "BRAND",
     brandName: "Acme Brand",
+  });
+}
+
+/**
+ * Resolves as an org OWNER (BRAND-role token) but the DB org row is
+ * INCONSISTENT: orgType COMMUNITY yet role is NOT BRAND. requireCommunityLeader
+ * must 403 on the role half of its fail-safe (lib/community/auth.ts:97).
+ */
+function seedInconsistentRoleOrg(orgId: string) {
+  mocks.getServerSession.mockResolvedValue({ user: { id: orgId, role: "BRAND" } });
+  mocks.prisma.user.findUnique.mockResolvedValue({
+    role: "CREATOR",
+    orgType: "COMMUNITY",
+    brandName: "Acme Community",
   });
 }
 
@@ -125,6 +142,13 @@ describe("GET /api/community/creators/[id]/digest", () => {
 
   it("returns 403 when the resolved org is a BRAND", async () => {
     seedBrandOrgResolution("brand-1");
+    const res = await GET(new NextRequest("http://localhost"), params("c1"));
+    expect(res.status).toBe(403);
+    expect(mocks.prisma.brandMembership.findUnique).not.toHaveBeenCalled();
+  });
+
+  it("returns 403 when the DB org row's role is not BRAND (stale/inconsistent row) and reads nothing", async () => {
+    seedInconsistentRoleOrg("comm-1");
     const res = await GET(new NextRequest("http://localhost"), params("c1"));
     expect(res.status).toBe(403);
     expect(mocks.prisma.brandMembership.findUnique).not.toHaveBeenCalled();
