@@ -1,13 +1,22 @@
 /**
- * Static content guard for the fix-round R Wise-eligibility CUTOVER TRIGGER added to
- * migration 20260716220000_payout_settlement_provenance.
+ * Static content guard for the fix-round R Wise-eligibility CUTOVER TRIGGER.
  *
- * This is a STATIC read of the migration.sql file, NOT a live migration run: it proves the
- * SQL declares the temporary trigger + function, that the trigger fires only on the
- * transition INTO CLOSED (WHEN clause), and that its stamping predicate MIRRORS the one-shot
- * backfill predicate EXACTLY. It does NOT prove `prisma migrate deploy` succeeds, nor that the
- * trigger's FOR-EACH-ROW / WHEN semantics behave as intended against a real Postgres (see the
- * run-ledger CONCERN — trigger behavior is proven only against SQL text here).
+ * REPACKAGED: the trigger + its post-install catch-up now live in a SEPARATE follow-up
+ * migration `20260717000000_wise_eligibility_cutover_trigger` (NOT edited into the already
+ * shippable `20260716220000_payout_settlement_provenance`, whose one-shot backfill stays put).
+ * Editing an applied migration is a no-op under `prisma migrate deploy` (it only runs PENDING
+ * migrations), which would leave the trigger uninstalled — codex HIGH #1. This suite proves:
+ *   • the follow-up migration declares the temporary trigger + function;
+ *   • the trigger fires only on the transition INTO CLOSED (WHEN clause);
+ *   • its stamping predicate MIRRORS the one-shot backfill predicate (now cross-file) EXACTLY;
+ *   • trigger INSTALLATION precedes the final catch-up UPDATE — the race-closing order (codex
+ *     HIGH #2), and the whole thing is a bounded-lock (codex MEDIUM #3), BEGIN/COMMIT-atomic tx;
+ *   • the applied `20260716220000` migration was NOT edited to carry the trigger.
+ *
+ * This is a STATIC read of the migration.sql files, NOT a live migration run: it does NOT prove
+ * `prisma migrate deploy` succeeds, nor that the trigger's FOR-EACH-ROW / WHEN / lock semantics
+ * behave as intended against a real Postgres with concurrent writers (see the run-ledger
+ * CONCERN — trigger + race behavior is proven only against SQL text here).
  *
  * NOTE: lives in prisma/__tests__, NOT prisma/migrations/__tests__ — `prisma migrate deploy`
  * treats every directory under prisma/migrations as a migration and fails the whole deploy
@@ -17,19 +26,33 @@ import { describe, it, expect } from "vitest";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 
-const MIG_DIR = path.resolve(
+const PROVENANCE_DIR = path.resolve(
   __dirname,
   "..",
   "migrations",
   "20260716220000_payout_settlement_provenance",
 );
-const sql = readFileSync(path.join(MIG_DIR, "migration.sql"), "utf8");
-// Strip line comments so predicate matching never trips on prose in the comment block.
-const ddl = sql
-  .split("\n")
-  .filter((line) => !line.trim().startsWith("--"))
-  .join("\n");
+const CUTOVER_DIR = path.resolve(
+  __dirname,
+  "..",
+  "migrations",
+  "20260717000000_wise_eligibility_cutover_trigger",
+);
+
+// The follow-up migration that installs the trigger + runs the catch-up.
+const sql = readFileSync(path.join(CUTOVER_DIR, "migration.sql"), "utf8");
+// The already-shippable provenance migration that carries the one-shot backfill.
+const provenanceSql = readFileSync(path.join(PROVENANCE_DIR, "migration.sql"), "utf8");
+
+// Strip line comments so predicate/ordering matching never trips on prose in the comment block.
+const stripComments = (s: string): string =>
+  s
+    .split("\n")
+    .filter((line) => !line.trim().startsWith("--"))
+    .join("\n");
+const ddl = stripComments(sql); // executable cutover DDL
 const upper = ddl.toUpperCase();
+const provenanceDdl = stripComments(provenanceSql);
 
 describe("fix-round R — Wise-eligibility cutover trigger (migration static guard)", () => {
   it("creates the temporary trigger tmp_wise_eligibility_cutover on PayCycle", () => {
@@ -77,9 +100,10 @@ describe("fix-round R — Wise-eligibility cutover trigger (migration static gua
     expect(clause).toMatch(/"payCycleId"\s*=\s*NEW\."id"/i);
   });
 
-  it("the trigger's predicate matches the one-shot backfill UPDATE's predicate (same provider + status filters)", () => {
-    // Backfill UPDATE (…FROM "PayCycle"…) — the snapshot the trigger extends into the window.
-    const backfill = ddl.match(
+  it("the trigger's predicate matches the one-shot backfill UPDATE's predicate (same provider + status filters, cross-file)", () => {
+    // Backfill UPDATE (…FROM "PayCycle"…) lives in the SEPARATE provenance migration now — the
+    // snapshot the trigger + catch-up extend into the cutover window. Assert it there.
+    const backfill = provenanceDdl.match(
       /UPDATE\s+"Payment"\s+AS\s+p[\s\S]*?FROM\s+"PayCycle"\s+AS\s+c[\s\S]*?;/i,
     );
     expect(backfill).not.toBeNull();
@@ -89,13 +113,47 @@ describe("fix-round R — Wise-eligibility cutover trigger (migration static gua
     expect(b).toMatch(/p\."wiseEligibleAtClose"\s*=\s*false/i);
   });
 
+  it("installs the trigger BEFORE the final catch-up UPDATE — the race-closing order (codex HIGH #2 / proposed test 6)", () => {
+    // Race closure requires: (1) function, (2) CREATE TRIGGER, (3) catch-up backfill AFTER
+    // install. The catch-up is uniquely identified by its `AS p … FROM "PayCycle" AS c` shape
+    // (the function body UPDATE has neither alias). If someone moves the catch-up above the
+    // CREATE TRIGGER, the cutover race reopens — this assertion must go RED.
+    const fnIdx = ddl.search(
+      /CREATE\s+OR\s+REPLACE\s+FUNCTION\s+tmp_wise_eligibility_cutover_fn/i,
+    );
+    const triggerIdx = ddl.search(/CREATE\s+TRIGGER\s+tmp_wise_eligibility_cutover/i);
+    const catchupIdx = ddl.search(
+      /UPDATE\s+"Payment"\s+AS\s+p[\s\S]*?FROM\s+"PayCycle"\s+AS\s+c/i,
+    );
+    expect(fnIdx).toBeGreaterThanOrEqual(0);
+    expect(triggerIdx).toBeGreaterThanOrEqual(0);
+    expect(catchupIdx).toBeGreaterThanOrEqual(0);
+    // function precedes trigger install…
+    expect(fnIdx).toBeLessThan(triggerIdx);
+    // …and trigger install precedes the catch-up backfill (the load-bearing order).
+    expect(triggerIdx).toBeLessThan(catchupIdx);
+  });
+
+  it("bounds the CREATE TRIGGER lock (SET LOCAL lock_timeout) and wraps the migration in an explicit BEGIN/COMMIT (codex MEDIUM #3 + Postgres migrations are not auto-transactional)", () => {
+    // Explicit transaction — Prisma does NOT auto-wrap Postgres migrations; also required for
+    // SET LOCAL to take effect.
+    expect(upper).toMatch(/^\s*BEGIN\s*;/m);
+    expect(upper).toMatch(/^\s*COMMIT\s*;/m);
+    // Bounded lock acquisition, scoped to this tx (SET LOCAL, not a session-level SET).
+    expect(ddl).toMatch(/SET\s+LOCAL\s+lock_timeout\s*=\s*'[^']+'/i);
+    // The bound must be set BEFORE the CREATE TRIGGER whose lock it guards.
+    const lockIdx = ddl.search(/SET\s+LOCAL\s+lock_timeout/i);
+    const triggerIdx = ddl.search(/CREATE\s+TRIGGER\s+tmp_wise_eligibility_cutover/i);
+    expect(lockIdx).toBeGreaterThanOrEqual(0);
+    expect(lockIdx).toBeLessThan(triggerIdx);
+  });
+
   it("is labelled TEMPORARY with a drop instruction (no silent permanent trigger)", () => {
     // The TEMPORARY label lives in the comment block by design — Postgres has no
     // `CREATE TEMPORARY TRIGGER`, so temporariness is documented, not a DDL keyword. Assert the
-    // RAW SQL (comments included), NOT the comment-stripped `upper`, or the label is invisible here.
+    // RAW SQL (comments included), NOT the comment-stripped `ddl`, or the label is invisible here.
     expect(sql.toUpperCase()).toContain("TEMPORARY");
-    // The drop instruction itself is real, executable DDL (the idempotent-create guard) and must
-    // survive comment-stripping — assert it against `ddl`.
+    // The idempotent-create guard is real, executable DDL and must survive comment-stripping.
     expect(ddl).toMatch(/DROP TRIGGER IF EXISTS tmp_wise_eligibility_cutover ON "PayCycle"/i);
   });
 
@@ -110,7 +168,15 @@ describe("fix-round R — Wise-eligibility cutover trigger (migration static gua
     }
   });
 
-  it("RUNBOOK documents the drop step + verification query for the shim", () => {
+  it("the applied 20260716220000 migration was NOT edited to carry the trigger (packaging split — codex HIGH #1)", () => {
+    // Editing an already-applied migration is a no-op under `prisma migrate deploy`. The trigger
+    // MUST live only in the follow-up migration; the provenance migration keeps ONLY its columns,
+    // index, and one-shot backfill.
+    expect(provenanceSql).not.toMatch(/CREATE\s+TRIGGER\s+tmp_wise_eligibility_cutover/i);
+    expect(provenanceSql).not.toMatch(/tmp_wise_eligibility_cutover_fn/i);
+  });
+
+  it("RUNBOOK documents the drop step + verification query for the shim, and points at the follow-up migration", () => {
     const runbook = readFileSync(
       path.resolve(__dirname, "..", "..", "docs", "RUNBOOK.md"),
       "utf8",
@@ -119,5 +185,9 @@ describe("fix-round R — Wise-eligibility cutover trigger (migration static gua
     expect(runbook).toMatch(/DROP\s+TRIGGER\s+IF\s+EXISTS\s+tmp_wise_eligibility_cutover/i);
     expect(runbook).toMatch(/DROP\s+FUNCTION\s+IF\s+EXISTS\s+tmp_wise_eligibility_cutover_fn/i);
     expect(runbook).toMatch(/pg_trigger/i);
+    // References the follow-up migration that INSTALLS the trigger…
+    expect(runbook).toMatch(/20260717000000_wise_eligibility_cutover_trigger/);
+    // …and documents the bounded-lock / on-timeout retry procedure (codex MEDIUM #3).
+    expect(runbook).toMatch(/lock_timeout/i);
   });
 });

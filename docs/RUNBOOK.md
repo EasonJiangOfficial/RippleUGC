@@ -103,16 +103,41 @@ The four per-row outcomes are documented at the top of
 
 ## Wise-eligibility cutover shim — drop after full cutover (fix-round R)
 
-Migration `20260716220000_payout_settlement_provenance` installs a **TEMPORARY**
-Postgres trigger `tmp_wise_eligibility_cutover` (function
+The follow-up migration `20260717000000_wise_eligibility_cutover_trigger` installs a
+**TEMPORARY** Postgres trigger `tmp_wise_eligibility_cutover` (function
 `tmp_wise_eligibility_cutover_fn`) on `"PayCycle"`. It exists ONLY to cover the
-split-deploy window where the migration has committed (so the one-shot
-`wiseEligibleAtClose` backfill ran) but the **old** Railway worker / Vercel app is
-still closing pay cycles with code that does not stamp the flag. On every
-transition into `CLOSED` it stamps `"wiseEligibleAtClose" = true` on that cycle's
-Wise Payment rows (`"provider" = 'WISE' AND "status" IN ('PENDING','APPROVED')`),
-exactly mirroring the backfill predicate. It is a no-op for new-code closes (they
-already stamp the frozen eligible set inside the close tx).
+split-deploy window where the provenance migration `20260716220000_payout_settlement_provenance`
+has committed (so its one-shot `wiseEligibleAtClose` backfill ran) but the **old** Railway
+worker / Vercel app is still closing pay cycles with code that does not stamp the flag. On
+every transition into `CLOSED` it stamps `"wiseEligibleAtClose" = true` on that cycle's Wise
+Payment rows (`"provider" = 'WISE' AND "status" IN ('PENDING','APPROVED')`), exactly mirroring
+the backfill predicate. It is a no-op for new-code closes (they already stamp the frozen
+eligible set inside the close tx).
+
+**Why a separate migration (not part of `20260716220000`):** `prisma migrate deploy` runs only
+PENDING migrations — editing a migration that a prior deploy already recorded as applied is a
+silent no-op (it warns the file changed but never re-runs it), which would leave the trigger
+uninstalled. So the trigger ships as a NEW follow-up migration; the provenance migration is left
+byte-for-byte unchanged.
+
+**Race closure (why the order matters):** the follow-up migration runs, IN ONE explicit
+`BEGIN … COMMIT` transaction: (1) create the function, (2) `CREATE TRIGGER`, (3) a catch-up
+`UPDATE` of all already-CLOSED cycles' Wise rows — **after** the trigger is installed. The
+`CREATE TRIGGER` `SHARE ROW EXCLUSIVE` lock on `"PayCycle"` blocks concurrent closes until
+COMMIT, so a cycle closed before the lock is caught by the catch-up, a cycle closing during the
+migration is blocked, and a cycle closing after COMMIT is stamped by the now-live trigger — no
+interval is left uncovered and there is no DROP/CREATE replay gap.
+
+**Bounded DDL lock + on-timeout retry:** the migration sets `SET LOCAL lock_timeout = '5s'`
+before the `CREATE TRIGGER`, so the DDL cannot stall the deploy indefinitely behind a
+long-running `"PayCycle"` writer. On timeout the statement errors, the whole transaction rolls
+back, and `prisma migrate deploy` fails with **nothing applied** (atomic) — the previous
+version stays live (Vercel red X / Railway halted release, per "Migration deploy procedure"
+above). To recover: **retry the deploy during a quiet window** (low pay-cycle-close traffic);
+if it keeps timing out, temporarily raise the `lock_timeout` value in the migration SQL and
+re-deploy, or pause the Railway worker briefly so no cycle-close holds the conflicting lock,
+deploy, then resume. Because the transaction is atomic, a timed-out attempt leaves no partial
+state to reconcile — just re-run.
 
 ### When to drop it
 
@@ -146,6 +171,7 @@ SELECT proname FROM pg_proc WHERE proname = 'tmp_wise_eligibility_cutover_fn';
 -- After the drop migration: BOTH queries must return zero rows.
 ```
 
-Never edit the original `20260716220000_payout_settlement_provenance` migration
-once it has been applied to production — always drop the shim via a new follow-up
-migration (see "Never edit a migration that has already been applied" above).
+Never edit the `20260716220000_payout_settlement_provenance` or
+`20260717000000_wise_eligibility_cutover_trigger` migrations once either has been applied to
+production — always drop the shim via a new follow-up migration (see "Never edit a migration
+that has already been applied" above).
