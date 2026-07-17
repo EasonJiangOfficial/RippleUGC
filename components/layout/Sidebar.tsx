@@ -1062,8 +1062,9 @@ export const SidebarContent = ({ onNavigate, onToggleCollapse, collapsed = false
       )}
 
       {/* Join Discord — general community invite, shown for every role/org
-          kind directly above the account/profile block below. */}
-      <JoinDiscordCard />
+          kind directly above the account/profile block below. Hidden in the
+          icon rail (no room for the fixed h-14 promo pill). */}
+      {!collapsed && <JoinDiscordCard />}
 
       {/* Profile menu */}
       <div className="relative border-t border-themed/60 p-3" ref={menuRef}>
