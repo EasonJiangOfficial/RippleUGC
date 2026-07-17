@@ -1965,15 +1965,31 @@ export default function CampaignDetailPage() {
                   <Icon className={`w-5 h-5 ${stat.color}`} />
                 </div>
                 <div className="min-w-0 flex-1">
-                  <div className="flex items-center justify-between gap-2">
+                  {/* flex-wrap (not justify-between on a single nowrap line):
+                      at narrow card widths (e.g. lg:grid-cols-4 on medium
+                      viewports) a `justify-between` row squeezes the title
+                      toward 0 width via its flex-shrink auto-min-size, since
+                      the 3-button toggle is shrink-0 and claims whatever
+                      space it needs — the title can end up reduced to a
+                      sliver of a single character sitting right against the
+                      toggle (looks like the toggle is "on top of" the
+                      title). Wrapping lets the toggle drop to its own line,
+                      right-aligned via ml-auto, so the title is always
+                      rendered at full (or gracefully truncated) width. */}
+                  <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
                     <p className="text-xs text-themed-dim truncate">{stat.label}</p>
                     {"scopeToggle" in stat && stat.scopeToggle && (
-                      <div className="flex gap-0.5 p-0.5 surface-secondary border border-themed rounded-md shrink-0">
+                      <div
+                        role="group"
+                        aria-label="Earnings range"
+                        className="flex gap-0.5 p-0.5 surface-secondary border border-themed rounded-md shrink-0 ml-auto"
+                      >
                         {(["day", "month", "all"] as const).map((s) => (
                           <button
                             key={s}
                             type="button"
                             onClick={() => setEarningsScope(s)}
+                            aria-pressed={earningsScope === s}
                             className={`px-2 py-0.5 rounded-[5px] text-[10px] font-medium transition-colors ${
                               earningsScope === s
                                 ? "bg-black/10 dark:bg-white/10 text-themed"
