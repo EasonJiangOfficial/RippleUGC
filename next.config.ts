@@ -26,6 +26,46 @@ const nextConfig: NextConfig = {
         source: "/(.*)",
         headers: securityHeaders,
       },
+      // Auth surface hardening (Google Safe Browsing "deceptive pages"
+      // classification, 2026-07-16). NextAuth API + OAuth callback:
+      // noindex so the callback (which carries Google's one-time `code`) is
+      // never crawled/classified, and `no-referrer` so that one-time code
+      // never leaks via the Referer header — even same-origin. This entry
+      // is placed AFTER the "/(.*)" block so its Referrer-Policy: no-referrer
+      // is the LAST value for /api/auth/* and wins over the site-wide
+      // strict-origin-when-cross-origin per the Referrer-Policy spec.
+      {
+        source: "/api/auth/:path*",
+        headers: [
+          { key: "X-Robots-Tag", value: "noindex, nofollow" },
+          { key: "Referrer-Policy", value: "no-referrer" },
+        ],
+      },
+      // Belt-and-suspenders noindex on the auth/account pages alongside the
+      // per-route layout `metadata.robots` (index:false). Response-header
+      // X-Robots-Tag is honored by Googlebot even if the HTML meta tag is
+      // missed. `follow` is left to each page's metadata (login/register
+      // keep follow:true so link equity flows to indexable pages).
+      {
+        source: "/login",
+        headers: [{ key: "X-Robots-Tag", value: "noindex" }],
+      },
+      {
+        source: "/login/:path*",
+        headers: [{ key: "X-Robots-Tag", value: "noindex" }],
+      },
+      {
+        source: "/register",
+        headers: [{ key: "X-Robots-Tag", value: "noindex" }],
+      },
+      {
+        source: "/settings",
+        headers: [{ key: "X-Robots-Tag", value: "noindex" }],
+      },
+      {
+        source: "/settings/:path*",
+        headers: [{ key: "X-Robots-Tag", value: "noindex" }],
+      },
     ];
   },
 };
