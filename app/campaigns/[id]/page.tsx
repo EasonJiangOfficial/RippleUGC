@@ -1954,7 +1954,7 @@ export default function CampaignDetailPage() {
       </div>
 
       {/* Stats */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4" data-tutorial="campaign-stats">
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 items-stretch" data-tutorial="campaign-stats">
         {[
           { label: "Published", value: publishedCount, icon: CheckCircle2, color: "text-emerald-400", bg: "bg-emerald-400/10" },
           { label: "Scheduled", value: scheduledCount, icon: CalendarClock, color: "text-blue-400", bg: "bg-blue-400/10" },
@@ -1975,8 +1975,17 @@ export default function CampaignDetailPage() {
         ].map((stat, i) => {
           const Icon = stat.icon;
           return (
-            <motion.div key={stat.label} initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: i * 0.07 }}>
-              <Card className="flex items-center gap-4 p-5 min-w-0">
+            <motion.div key={stat.label} className="h-full" initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: i * 0.07 }}>
+              {/* h-full: the grid row's default align-items:stretch already
+                  stretches this motion.div (the actual grid item) to match
+                  the tallest sibling, but the Card *inside* it is a plain
+                  block div and won't fill that stretched height on its own
+                  — h-full here (and on the Card below) is what makes all
+                  four visible card borders line up instead of only the
+                  invisible motion.div wrapper matching height while the
+                  Earnings card (taller — it carries the period toggle)
+                  visibly towers over its siblings. */}
+              <Card className="flex items-center gap-4 p-5 min-w-0 h-full">
                 <div className={`p-3 rounded-xl ${stat.bg} border border-themed shrink-0`}>
                   <Icon className={`w-5 h-5 ${stat.color}`} />
                 </div>
@@ -1991,7 +2000,14 @@ export default function CampaignDetailPage() {
                       toggle (looks like the toggle is "on top of" the
                       title). Wrapping lets the toggle drop to its own line,
                       right-aligned via ml-auto, so the title is always
-                      rendered at full (or gracefully truncated) width. */}
+                      rendered at full (or gracefully truncated) width.
+                      This wrap is the proven (#858, owner-verified) fix for
+                      the overlap bug — kept as-is on purpose. Any resulting
+                      extra line only affects this card's *intrinsic*
+                      content height; the h-full/items-stretch above is what
+                      keeps all four cards' *rendered* height equal so the
+                      Earnings card never again reads as "bigger than the
+                      others" regardless of whether the toggle wraps. */}
                   <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
                     <p className="text-xs text-themed-dim truncate">{stat.label}</p>
                     {"scopeToggle" in stat && stat.scopeToggle && (
@@ -2006,7 +2022,7 @@ export default function CampaignDetailPage() {
                             type="button"
                             onClick={() => setEarningsScope(s)}
                             aria-pressed={earningsScope === s}
-                            className={`px-2 py-0.5 rounded-[5px] text-[10px] font-medium transition-colors ${
+                            className={`px-1.5 py-0.5 rounded-[5px] text-[10px] font-medium transition-colors ${
                               earningsScope === s
                                 ? "bg-black/10 dark:bg-white/10 text-themed"
                                 : "text-themed-dim hover:text-themed-muted"
