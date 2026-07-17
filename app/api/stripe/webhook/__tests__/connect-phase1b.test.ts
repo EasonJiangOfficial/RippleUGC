@@ -201,6 +201,9 @@ describe("POST /api/stripe/webhook — Stripe Connect Phase 1b", () => {
     mockPayoutsRetrieve.mockImplementation(async (id: string) => ({
       id,
       status: "paid",
+      // Q1 (fix-round Q): settlement now REJECTS a payout with no `created` (its cross-payout
+      // ordering key). Stripe always sets it — default a valid one so common-case tests settle.
+      created: 1_767_000_000,
     }));
     // D4/D4.2 rearm + D2(c) live-PI check: default both live reads to FAIL
     // (fail-safe) so a test that doesn't care about rearm/release still exercises
@@ -597,10 +600,12 @@ describe("POST /api/stripe/webhook — Stripe Connect Phase 1b", () => {
       has_more: false,
     });
     // O-1: the fresh retrieve is authoritative — return the failed status.
+    // Q1: include `created` — settlement now rejects a payout without it.
     mockPayoutsRetrieve.mockResolvedValue({
       id: "po_1",
       status: "failed",
       failure_message: "R01",
+      created: 1_767_000_011,
     });
     mockConstructEvent.mockReturnValue({
       id: "evt_payout_failed",

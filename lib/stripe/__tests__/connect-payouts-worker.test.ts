@@ -1,5 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { Prisma } from "@prisma/client";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 
 const mockGetStripeConnectEnabled = vi.hoisted(() =>
   vi.fn(async () => true),
@@ -167,6 +169,9 @@ describe("Stripe Connect payout worker helpers", () => {
     mockStripe.payouts.retrieve.mockImplementation(async (id: string) => ({
       id,
       status: "paid",
+      // Q1 (fix-round Q): Stripe ALWAYS sets `created`; settlement now REJECTS a payout with no
+      // `created` (the cross-payout ordering key). Default a valid one so common-case tests settle.
+      created: 1_700_000_000,
     }));
     // N-2 [run-8 #4]: the transfer job's final under-lock re-read asserts the cycle is
     // CONNECT+CLOSED before createTransfer. Default a correct CONNECT+CLOSED cycle so a
@@ -2551,6 +2556,155 @@ describe("Stripe Connect payout worker helpers", () => {
     );
   });
 
+  it("Q3 (test5-full): stalled-transfer recovery of a FULLY-reversed PROCESSING transfer terminalizes REVERSED/FAILED AND couples the sentinel Payment → FAILED atomically (shared helper) — reversal reason correct, alert fires (mutation-smoke c: a recovery direct-write bypassing terminalizeReversedTransfer drops the coupling → RED)", async () => {
+    mockPrisma.payoutTransfer.findMany.mockImplementation(
+      async (args: { where?: { transferStatus?: unknown } }) =>
+        args?.where?.transferStatus === "PROCESSING"
+          ? [
+              {
+                id: "pt_q3full",
+                userId: "creator-q3",
+                payCycleId: "cycle-q3",
+                amountCents: 9_920,
+                funding: { payCycleId: "cycle-q3", status: "FUNDS_AVAILABLE" },
+                user: { connectedPayoutAccount: { stripeAccountId: "acct_1" } },
+              },
+            ]
+          : [],
+    );
+    mockStripe.transfers.list.mockResolvedValue({
+      data: [
+        {
+          id: "tr_q3rev",
+          metadata: { payoutTransferId: "pt_q3full" },
+          destination: "acct_1",
+          amount: 9_920,
+          reversed: true,
+          amount_reversed: 9_920,
+        },
+      ],
+      has_more: false,
+    });
+    mockPrisma.payoutTransfer.updateMany.mockResolvedValue({ count: 1 });
+    mockPrisma.payment.updateMany.mockResolvedValue({ count: 1 });
+
+    await runStripeConnectTransferJob();
+
+    // Transfer terminalized REVERSED/FAILED (full-reversal reason)...
+    expect(mockPrisma.payoutTransfer.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { id: "pt_q3full", transferStatus: "PROCESSING", stripeTransferId: null },
+        data: expect.objectContaining({
+          stripeTransferId: "tr_q3rev",
+          transferStatus: "REVERSED",
+          payoutStatus: "FAILED",
+          failureReason: "Stripe transfer reversed",
+        }),
+      }),
+    );
+    // ...AND the sentinel Payment coupled to FAILED in the SAME reversal tx. mutation-smoke c: a
+    // recovery path that writes the transfer via a bare prisma.payoutTransfer.updateMany (bypassing
+    // terminalizeReversedTransfer) never issues this coupling → RED.
+    const coupling = mockPrisma.payment.updateMany.mock.calls.find(
+      (c) =>
+        (c[0] as { where?: { provider?: string; creatorId?: { in?: string[] } } }).where
+          ?.provider === "STRIPE_CONNECT" &&
+        ((c[0] as { where: { creatorId: { in: string[] } } }).where.creatorId.in ?? []).includes(
+          "creator-q3",
+        ),
+    );
+    expect(coupling).toBeDefined();
+    expect((coupling![0] as { where: { payCycleId: { in: string[] } } }).where.payCycleId).toEqual({
+      in: ["cycle-q3"],
+    });
+    expect((coupling![0] as { where: { status: { in: string[] } } }).where.status.in).toContain(
+      "CONFIRMED",
+    );
+    expect(
+      (coupling![0] as { data: { status?: string; confirmedAt?: unknown; failureReason?: string } })
+        .data,
+    ).toEqual(
+      expect.objectContaining({
+        status: "FAILED",
+        confirmedAt: null,
+        failureReason: "Stripe transfer reversed",
+      }),
+    );
+    const alert = mockRecordAlert.mock.calls.find(
+      (c) => (c[0] as { code?: string }).code === "STRIPE_CONNECT_TRANSFER_REVERSED",
+    );
+    expect(alert).toBeDefined();
+  });
+
+  it("Q3 (test5-partial): stalled-transfer recovery of a PARTIALLY-reversed PROCESSING transfer terminalizes REVERSED/FAILED (partial reason) AND couples the sentinel Payment → FAILED (shared helper), NOT adopted as clean live", async () => {
+    mockPrisma.payoutTransfer.findMany.mockImplementation(
+      async (args: { where?: { transferStatus?: unknown } }) =>
+        args?.where?.transferStatus === "PROCESSING"
+          ? [
+              {
+                id: "pt_q3part",
+                userId: "creator-q3p",
+                payCycleId: "cycle-q3p",
+                amountCents: 9_920,
+                funding: { payCycleId: "cycle-q3p", status: "FUNDS_AVAILABLE" },
+                user: { connectedPayoutAccount: { stripeAccountId: "acct_1" } },
+              },
+            ]
+          : [],
+    );
+    mockStripe.transfers.list.mockResolvedValue({
+      data: [
+        {
+          id: "tr_q3part",
+          metadata: { payoutTransferId: "pt_q3part" },
+          destination: "acct_1",
+          amount: 9_920,
+          reversed: false,
+          amount_reversed: 4_000,
+        },
+      ],
+      has_more: false,
+    });
+    mockPrisma.payoutTransfer.updateMany.mockResolvedValue({ count: 1 });
+    mockPrisma.payment.updateMany.mockResolvedValue({ count: 1 });
+
+    await runStripeConnectTransferJob();
+
+    // Never adopted as clean live.
+    expect(mockPrisma.payoutTransfer.updateMany).not.toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ transferStatus: "TRANSFERRED" }),
+      }),
+    );
+    // Transfer terminalized REVERSED/FAILED with the PARTIAL reason...
+    expect(mockPrisma.payoutTransfer.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { id: "pt_q3part", transferStatus: "PROCESSING", stripeTransferId: null },
+        data: expect.objectContaining({
+          transferStatus: "REVERSED",
+          payoutStatus: "FAILED",
+          failureReason: expect.stringContaining("PARTIALLY reversed"),
+        }),
+      }),
+    );
+    // ...AND the sentinel Payment coupled to FAILED with the SAME partial reason.
+    const coupling = mockPrisma.payment.updateMany.mock.calls.find(
+      (c) =>
+        (c[0] as { where?: { provider?: string; creatorId?: { in?: string[] } } }).where
+          ?.provider === "STRIPE_CONNECT" &&
+        ((c[0] as { where: { creatorId: { in: string[] } } }).where.creatorId.in ?? []).includes(
+          "creator-q3p",
+        ),
+    );
+    expect(coupling).toBeDefined();
+    expect(
+      (coupling![0] as { data: { status?: string; failureReason?: string } }).data.status,
+    ).toBe("FAILED");
+    expect(
+      (coupling![0] as { data: { failureReason?: string } }).data.failureReason,
+    ).toEqual(expect.stringContaining("PARTIALLY reversed"));
+  });
+
   it("N-3 [run-8 #5]: a COMPLETE scan with NO match STAYS PROCESSING (never requeued on a negative list-search) + alerts", async () => {
     mockPrisma.payoutTransfer.findMany.mockImplementation(
       async (args: { where?: { transferStatus?: unknown } }) =>
@@ -3027,10 +3181,12 @@ describe("Stripe Connect payout worker helpers", () => {
       has_more: false,
     });
     // O-1: fresh retrieve returns the failed status (delivery-order-independent authority).
+    // Q1: include `created` — the settlement now rejects a payout without it.
     mockStripe.payouts.retrieve.mockResolvedValue({
       id: "po_off",
       status: "failed",
       failure_message: "insufficient funds",
+      created: 1_700_000_000,
     });
 
     const result = await handleConnectedAccountPayoutEvent(
@@ -3253,6 +3409,27 @@ describe("Stripe Connect payout worker helpers", () => {
       (c) => (c[0] as { data?: { payoutStatus?: string } }).data?.payoutStatus === "FAILED",
     );
 
+  // Q1 (fix-round Q): settlement now issues TWO distinct payoutTransfer.findMany reads —
+  // the reconciliation PRE-SCAN (where.payoutStatus is `{ in: ["PAID","FAILED"] }`, an object)
+  // and the post-flip SETTLED RE-READ (where.payoutStatus is the settled status STRING). This
+  // where-aware helper routes each so a reconciliation fixture never pollutes the settled re-read
+  // (and vice-versa). Mirrors the trackerFindMany helper used by the polling tests.
+  const settlementFindMany = (opts: {
+    settled?: unknown[];
+    reconciliation?: unknown[];
+  } = {}) => {
+    const { settled = [], reconciliation = [] } = opts;
+    mockPrisma.payoutTransfer.findMany.mockImplementation(
+      async (args: { where?: { payoutStatus?: unknown } }) => {
+        const ps = args?.where?.payoutStatus;
+        if (ps && typeof ps === "object" && Array.isArray((ps as { in?: unknown }).in)) {
+          return reconciliation; // reconciliation pre-scan
+        }
+        return settled; // post-flip settled re-read
+      },
+    );
+  };
+
   it("F-P1 (test1): FAILED for the SAME payout DOMINATES a stale PAID — the PAID guard excludes a same-payout FAILED row (differentPayout branch only), and the FAILED guard has the paid→failed bounce branch (mutation-smoke A: revert to {not} → RED)", async () => {
     mockStripe.balanceTransactions.list.mockResolvedValue({
       data: [{ source: "tr_1" }],
@@ -3266,10 +3443,15 @@ describe("Stripe Connect payout worker helpers", () => {
     const paidWhere = (paidFlipCall()![0] as { where: { OR?: unknown[] } }).where;
     // Direction-aware OR (mutation-smoke A: a revert to `payoutStatus: { not: "PAID" }` removes this).
     expect(Array.isArray(paidWhere.OR)).toBe(true);
-    // The only way PAID reaches a terminal row is a DIFFERENT payout (never same-payout FAILED).
+    // The only way PAID reaches a terminal row is a STRICTLY-NEWER DIFFERENT payout (never
+    // same-payout FAILED). Q1: the guard is now `eventCreated < incoming` (strict).
     const paidJson = JSON.stringify(paidWhere.OR);
-    expect(paidJson).toContain('"not":"po_x"'); // differentPayout: stripePayoutId not po_x
-    expect(paidJson).toContain('"stripePayoutId":null'); // ...including legacy null
+    expect(paidJson).toContain('"not":"po_x"'); // differentPayoutStrictlyOlder: stripePayoutId not po_x
+    expect(paidJson).toContain('"lt":100'); // Q1: STRICT older-than on eventCreated (was lte)
+    // Q1: a NULL-provenance (legacy) row is NO LONGER auto-accepted by the flip guard — it is
+    // routed to the reconciliation pre-scan instead, so the flip WHERE must NOT admit it.
+    expect(paidJson).not.toContain('"stripePayoutId":null');
+    expect(paidJson).not.toContain('"lte"'); // the pre-Q lte guard is gone
     expect(paidJson).not.toContain('"payoutStatus":"PAID"'); // PAID guard never re-targets a PAID/FAILED-same row
 
     vi.clearAllMocks();
@@ -3330,6 +3512,124 @@ describe("Stripe Connect payout worker helpers", () => {
     expect((flip[0] as { data: Record<string, unknown> }).data).toEqual(
       expect.objectContaining({ payoutStatus: "PAID", stripePayoutId: "po_new2", eventCreated: 9_000 }),
     );
+  });
+
+  it("Q1 (test1): two DIFFERENT payout ids sharing the SAME `created` second do NOT overwrite each other — the flip guard is STRICT `<` (excludes equal-time) and the equal-time collision is a reconciliation alert, in BOTH PAID and FAILED orderings (mutation-smoke a: revert < to <= → RED)", async () => {
+    // ORDER 1 — incoming PAID @created 100; a stored FAILED terminal from a DIFFERENT payout @100.
+    mockStripe.balanceTransactions.list.mockResolvedValue({ data: [{ source: "tr_c" }], has_more: false });
+    mockStripe.payouts.retrieve.mockResolvedValue({ id: "po_A", status: "paid", created: 100 });
+    mockPrisma.payoutTransfer.updateMany.mockResolvedValue({ count: 0 });
+    settlementFindMany({
+      settled: [],
+      reconciliation: [
+        { id: "pt_collide", payCycleId: "cycle-1", userId: "creator-1", stripePayoutId: "po_B", eventCreated: 100, payoutStatus: "FAILED" },
+      ],
+    });
+
+    await handleConnectedAccountPayoutEvent({ id: "po_A", status: "paid" } as never, "acct_1", "PAID");
+
+    // STRICT `<` (mutation-smoke a: reverting to `<=`/`lte` breaks these two assertions).
+    const paidJson = JSON.stringify((paidFlipCall()![0] as { where: { OR?: unknown[] } }).where.OR);
+    expect(paidJson).toContain('"lt":100');
+    expect(paidJson).not.toContain('"lte"');
+    // The equal-`created` different-payout collision is surfaced (NOT clobbered), NOT null-provenance.
+    const collide1 = mockRecordAlert.mock.calls.find(
+      (c) =>
+        (c[0] as { code?: string }).code === "STRIPE_RECONCILIATION_DIVERGENCE" &&
+        (c[0] as { entityId?: string }).entityId === "pt_collide" &&
+        (c[0] as { context?: { reconciliationRequired?: boolean } }).context?.reconciliationRequired === true,
+    );
+    expect(collide1).toBeDefined();
+    expect((collide1![0] as { context: { nullProvenance?: boolean } }).context.nullProvenance).toBe(false);
+
+    // ORDER 2 — incoming FAILED @created 100; a stored PAID terminal from a DIFFERENT payout @100.
+    vi.clearAllMocks();
+    mockGetStripeConnectEnabled.mockResolvedValue(true);
+    mockPrisma.$transaction.mockImplementation(async (fn: (tx: typeof mockPrisma) => unknown) => fn(mockPrisma));
+    mockPrisma.payoutTransfer.updateMany.mockResolvedValue({ count: 0 });
+    mockStripe.balanceTransactions.list.mockResolvedValue({ data: [{ source: "tr_c" }], has_more: false });
+    mockStripe.payouts.retrieve.mockResolvedValue({ id: "po_A", status: "failed", failure_message: "x", created: 100 });
+    settlementFindMany({
+      settled: [],
+      reconciliation: [
+        { id: "pt_collide2", payCycleId: "cycle-1", userId: "creator-1", stripePayoutId: "po_B", eventCreated: 100, payoutStatus: "PAID" },
+      ],
+    });
+
+    await handleConnectedAccountPayoutEvent({ id: "po_A", status: "failed" } as never, "acct_1", "FAILED");
+
+    const failJson = JSON.stringify((failedFlipCall()![0] as { where: { OR?: unknown[] } }).where.OR);
+    expect(failJson).toContain('"lt":100');
+    expect(failJson).not.toContain('"lte"');
+    const collide2 = mockRecordAlert.mock.calls.find(
+      (c) =>
+        (c[0] as { code?: string }).code === "STRIPE_RECONCILIATION_DIVERGENCE" &&
+        (c[0] as { entityId?: string }).entityId === "pt_collide2",
+    );
+    expect(collide2).toBeDefined();
+  });
+
+  it("Q1 (test2): a payout with NO Stripe `created` is REFUSED — no flip, no sentinel write, a missing-`created` reconciliation alert (never substitutes now())", async () => {
+    mockStripe.balanceTransactions.list.mockResolvedValue({ data: [{ source: "tr_nc" }], has_more: false });
+    mockStripe.payouts.retrieve.mockResolvedValue({ id: "po_nc", status: "paid" }); // NO created
+    settlementFindMany({ settled: [{ payCycleId: "cycle-1", userId: "creator-1" }] });
+
+    const result = await handleConnectedAccountPayoutEvent({ id: "po_nc", status: "paid" } as never, "acct_1", "PAID");
+
+    expect(result).toEqual({ count: 0 });
+    expect(mockPrisma.payoutTransfer.updateMany).not.toHaveBeenCalled();
+    expect(mockPrisma.payment.updateMany).not.toHaveBeenCalled();
+    const alert = mockRecordAlert.mock.calls.find(
+      (c) =>
+        (c[0] as { code?: string }).code === "STRIPE_RECONCILIATION_DIVERGENCE" &&
+        (c[0] as { context?: { missingEventCreated?: boolean } }).context?.missingEventCreated === true,
+    );
+    expect(alert).toBeDefined();
+  });
+
+  it("Q1 (test3): a terminal row with NULL provenance (legacy/migrated) is NOT auto-accepted by a different payout — it is routed to reconciliation (alert + the flip guard never admits it)", async () => {
+    mockStripe.balanceTransactions.list.mockResolvedValue({ data: [{ source: "tr_legacy" }], has_more: false });
+    mockStripe.payouts.retrieve.mockResolvedValue({ id: "po_incoming", status: "paid", created: 50 });
+    mockPrisma.payoutTransfer.updateMany.mockResolvedValue({ count: 0 });
+    settlementFindMany({
+      settled: [],
+      reconciliation: [
+        { id: "pt_legacy", payCycleId: "cycle-9", userId: "creator-9", stripePayoutId: null, eventCreated: null, payoutStatus: "FAILED" },
+      ],
+    });
+
+    await handleConnectedAccountPayoutEvent({ id: "po_incoming", status: "paid" } as never, "acct_1", "PAID");
+
+    // A NULL-provenance row can never be admitted by the flip guard (Prisma `not` drops nulls;
+    // `{ lt }` excludes a null eventCreated) — so no `stripePayoutId:null` auto-advance branch.
+    const paidJson = JSON.stringify((paidFlipCall()![0] as { where: { OR?: unknown[] } }).where.OR);
+    expect(paidJson).not.toContain('"stripePayoutId":null');
+    // The legacy row is surfaced for reconciliation, flagged null-provenance — never auto-accepted.
+    const alert = mockRecordAlert.mock.calls.find(
+      (c) =>
+        (c[0] as { code?: string }).code === "STRIPE_RECONCILIATION_DIVERGENCE" &&
+        (c[0] as { entityId?: string }).entityId === "pt_legacy",
+    );
+    expect(alert).toBeDefined();
+    expect((alert![0] as { context: { nullProvenance?: boolean } }).context.nullProvenance).toBe(true);
+  });
+
+  it("Q1/P-full (test7): one creator with cycles split across TWO payouts — settling payout A confirms ONLY payout A's cycle sentinel, never payout B's (coupling scope derives from A's settled re-read)", async () => {
+    mockStripe.balanceTransactions.list.mockResolvedValue({ data: [{ source: "tr_A" }], has_more: false });
+    mockStripe.payouts.retrieve.mockResolvedValue({ id: "po_A", status: "paid", created: 1_000 });
+    // A's post-flip settled re-read returns ONLY cycle-A's row (payout B's transfer is a different
+    // batch → never in A's correlated set). The coupling scope is derived from THIS set.
+    settlementFindMany({ settled: [{ payCycleId: "cycle-A", userId: "creator-1" }], reconciliation: [] });
+    mockPrisma.payoutTransfer.updateMany.mockResolvedValue({ count: 1 });
+
+    await handleConnectedAccountPayoutEvent({ id: "po_A", status: "paid" } as never, "acct_1", "PAID");
+
+    const confirm = mockPrisma.payment.updateMany.mock.calls.find(
+      (c) => (c[0] as { data?: { status?: string } }).data?.status === "CONFIRMED",
+    );
+    expect(confirm).toBeDefined();
+    expect((confirm![0] as { where: { payCycleId: { in: string[] } } }).where.payCycleId).toEqual({ in: ["cycle-A"] });
+    expect((confirm![0] as { where: { creatorId: { in: string[] } } }).where.creatorId).toEqual({ in: ["creator-1"] });
   });
 
   it("F-P3 (test6): batch settlement at 100/500/2000 correlated ids is ONE bounded tx with ONE flip updateMany (no per-row N+1) + explicit {timeout, maxWait}", async () => {
@@ -6440,5 +6740,69 @@ describe("F8-connect — the kill switch is re-checked before EACH transfer, not
         where: { id: "pt_b", transferStatus: "PENDING" },
       }),
     );
+  });
+});
+
+// ── Q4 (fix-round Q): wiseEligibleAtClose backfill for pre-migration CLOSED cycles ──
+// Raw-SQL migrations are NOT executed under vitest (no live Postgres here), so this suite
+// verifies the backfill TWO ways: (1) the actual shipped migration SQL text carries the exact
+// predicate, and (2) a TS MIRROR of that predicate marks exactly the rows the pre-P provider-based
+// resolveEligiblePayouts would have owned. State clearly: this proves the MIRROR + the shipped SQL
+// TEXT, not a live-Postgres execution (logged as a sim-vs-live CONCERN).
+describe("Q4 — wiseEligibleAtClose backfill migration (SQL text + mirrored predicate)", () => {
+  const sql = readFileSync(
+    join(
+      process.cwd(),
+      "prisma/migrations/20260716220000_payout_settlement_provenance/migration.sql",
+    ),
+    "utf8",
+  );
+
+  // The EXECUTABLE statement only (comment lines stripped) — the design comment intentionally
+  // mentions payoutRoute, so the NO-payoutRoute-filter check must run on the statement, not the doc.
+  const executable = sql
+    .split("\n")
+    .filter((l) => !l.trim().startsWith("--"))
+    .join("\n");
+
+  it("the shipped migration SQL backfills the flag with the pre-P provider-based predicate (provider=WISE, status IN PENDING/APPROVED, cycle CLOSED, idempotent, NO payoutRoute filter)", () => {
+    expect(executable).toMatch(/UPDATE\s+"Payment"[\s\S]*SET\s+"wiseEligibleAtClose"\s*=\s*true/);
+    expect(executable).toMatch(/FROM\s+"PayCycle"/);
+    expect(executable).toMatch(/c\."status"\s*=\s*'CLOSED'/);
+    expect(executable).toMatch(/p\."provider"\s*=\s*'WISE'/);
+    expect(executable).toMatch(/p\."status"\s+IN\s+\('PENDING',\s*'APPROVED'\)/);
+    // Idempotent (only touches still-default rows).
+    expect(executable).toMatch(/p\."wiseEligibleAtClose"\s*=\s*false/);
+    // Mirrors resolveEligiblePayouts EXACTLY: provider=WISE is the discriminator, so NULL-route
+    // legacy cycles are covered — the executable statement must have NO payoutRoute filter.
+    expect(executable).not.toMatch(/payoutRoute/);
+  });
+
+  // TS mirror of the shipped SQL predicate — mirrors resolveEligiblePayouts@9c4a8b8d
+  // (provider=WISE AND status IN [PENDING,APPROVED]) scoped to a CLOSED cycle.
+  const backfillMarks = (row: {
+    provider: string | null;
+    status: string;
+    cycleStatus: string;
+  }): boolean =>
+    row.cycleStatus === "CLOSED" &&
+    row.provider === "WISE" &&
+    (row.status === "PENDING" || row.status === "APPROVED");
+
+  it("the mirrored predicate marks EXACTLY the rows the old provider-based logic would retry, and nothing else", () => {
+    // MARKED — Wise-stamped, still-claimable, on a closed cycle (incl. NULL payoutRoute legacy).
+    expect(backfillMarks({ provider: "WISE", status: "PENDING", cycleStatus: "CLOSED" })).toBe(true);
+    expect(backfillMarks({ provider: "WISE", status: "APPROVED", cycleStatus: "CLOSED" })).toBe(true);
+
+    // NOT marked — a non-Wise lane (the old batch never owned these).
+    expect(backfillMarks({ provider: "PAYPAL", status: "PENDING", cycleStatus: "CLOSED" })).toBe(false);
+    expect(backfillMarks({ provider: null, status: "PENDING", cycleStatus: "CLOSED" })).toBe(false);
+    // NOT marked — statuses the old resolveEligiblePayouts did NOT accept (already sent/settled/failed).
+    expect(backfillMarks({ provider: "WISE", status: "SENT", cycleStatus: "CLOSED" })).toBe(false);
+    expect(backfillMarks({ provider: "WISE", status: "CONFIRMED", cycleStatus: "CLOSED" })).toBe(false);
+    expect(backfillMarks({ provider: "WISE", status: "FAILED", cycleStatus: "CLOSED" })).toBe(false);
+    // NOT marked — cycle not yet CLOSED (its close tx will stamp the frozen set going forward).
+    expect(backfillMarks({ provider: "WISE", status: "PENDING", cycleStatus: "OPEN" })).toBe(false);
+    expect(backfillMarks({ provider: "WISE", status: "PENDING", cycleStatus: "PAID" })).toBe(false);
   });
 });

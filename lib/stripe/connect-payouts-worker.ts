@@ -2377,6 +2377,9 @@ async function recoverStalledTransfers(limit: number): Promise<number> {
     },
     select: {
       id: true,
+      // Q3 (fix-round Q): userId is now needed to couple the sentinel Payment → FAILED when a
+      // stalled row is found REVERSED (via the shared terminalizeReversedTransfer helper).
+      userId: true,
       payCycleId: true,
       amountCents: true,
       // L-3 (Lens-1 additional concern): read the funding status so the absent-reset
@@ -2443,15 +2446,19 @@ async function recoverStalledTransfers(limit: number): Promise<number> {
         matchAmountReversed < match.amount;
 
       if (matchFullyReversed) {
-        // Fully reversed — terminalize REVERSED/FAILED (never adopt as live) + alert.
-        const done = await prisma.payoutTransfer.updateMany({
-          where: { id: row.id, transferStatus: "PROCESSING", stripeTransferId: null },
-          data: {
+        // Fully reversed — terminalize REVERSED/FAILED (never adopt as live) AND couple the
+        // sentinel Payment → FAILED (Q3: via the SHARED helper, so recovery no longer strands the
+        // sentinel PENDING/APPROVED where settlement could never repair it) + alert.
+        const done = await terminalizeReversedTransfer({
+          transferWhere: { id: row.id, transferStatus: "PROCESSING", stripeTransferId: null },
+          transferData: {
             stripeTransferId: match.id,
             transferStatus: "REVERSED",
             payoutStatus: "FAILED",
             failureReason: TRANSFER_FULLY_REVERSED_REASON,
           },
+          couplingReason: TRANSFER_FULLY_REVERSED_REASON,
+          affected: [{ payCycleId: row.payCycleId, userId: row.userId }],
         });
         if (done.count > 0) {
           await recordAlert({
@@ -2473,16 +2480,19 @@ async function recoverStalledTransfers(limit: number): Promise<number> {
         recovered += done.count;
       } else if (matchPartiallyReversed) {
         // Partially reversed — do NOT adopt as clean live. Terminalize REVERSED out of settlement
-        // (consistent with O-4) with a distinct reason + DIVERGENCE alert carrying the ACTUAL
-        // reversed amount; the un-reversed remainder is reconciled by hand.
-        const done = await prisma.payoutTransfer.updateMany({
-          where: { id: row.id, transferStatus: "PROCESSING", stripeTransferId: null },
-          data: {
+        // (consistent with O-4) with a distinct reason AND couple the sentinel Payment → FAILED
+        // (Q3: shared helper) + DIVERGENCE alert carrying the ACTUAL reversed amount; the
+        // un-reversed remainder is reconciled by hand.
+        const done = await terminalizeReversedTransfer({
+          transferWhere: { id: row.id, transferStatus: "PROCESSING", stripeTransferId: null },
+          transferData: {
             stripeTransferId: match.id,
             transferStatus: "REVERSED",
             payoutStatus: "FAILED",
             failureReason: TRANSFER_PARTIALLY_REVERSED_REASON,
           },
+          couplingReason: TRANSFER_PARTIALLY_REVERSED_REASON,
+          affected: [{ payCycleId: row.payCycleId, userId: row.userId }],
         });
         if (done.count > 0) {
           await recordAlert({
@@ -3133,6 +3143,59 @@ export async function runStripeConnectTransferJob(params: {
   };
 }
 
+/**
+ * Q3 (fix-round Q) — SHARED reversal-terminalization core used by BOTH the transfer.reversed
+ * webhook path (handlePayoutTransferEvent) AND stalled-transfer recovery (recoverStalledTransfers).
+ * It terminalizes the transfer to REVERSED / payoutStatus FAILED (via the caller's guarded CAS
+ * WHERE) AND couples the STRIPE_CONNECT sentinel Payment → FAILED in ONE tx. The pre-Q recovery
+ * path updated ONLY the transfer, leaving the sentinel Payment stuck PENDING/APPROVED — settlement
+ * (which only touches TRANSFERRED rows) could never repair it and the manual lanes still saw the
+ * creator Connect-managed. Routing BOTH paths through this helper closes that gap.
+ *
+ * The caller supplies the transfer CAS `transferWhere` (the webhook's monotonic partial-vs-full
+ * guard, or recovery's PROCESSING/null claim) and `transferData`, so each path keeps its EXACT CAS
+ * semantics. The Payment coupling scope comes from `affected` (pre-read for the webhook; the single
+ * recovered row for recovery); the source set INCLUDES CONFIRMED so a reversal winning AFTER a
+ * payout.paid settled the sentinel re-fails it, and FAILED is terminal so a later stale payout.paid
+ * can never re-confirm it. Idempotent on redelivery. Callers fire their own entity-scoped alerts
+ * AFTER this resolves (i.e. AFTER commit), preserving each path's distinct alert wording and the
+ * "no slow alert widens the transfer↔sentinel divergence window" property.
+ */
+async function terminalizeReversedTransfer(params: {
+  transferWhere: Prisma.PayoutTransferWhereInput;
+  transferData: Prisma.PayoutTransferUpdateManyMutationInput;
+  couplingReason: string;
+  affected: ReadonlyArray<{ payCycleId: string; userId: string }>;
+}): Promise<{ count: number }> {
+  return prisma.$transaction(
+    async (tx) => {
+      const transferResult = await tx.payoutTransfer.updateMany({
+        where: params.transferWhere,
+        data: params.transferData,
+      });
+      const cycleIds = [...new Set(params.affected.map((a) => a.payCycleId))];
+      const creatorIds = [...new Set(params.affected.map((a) => a.userId))];
+      if (cycleIds.length > 0) {
+        await tx.payment.updateMany({
+          where: {
+            payCycleId: { in: cycleIds },
+            creatorId: { in: creatorIds },
+            provider: CONNECT_PAYMENT_PROVIDER,
+            status: { in: ["PENDING", "APPROVED", "SENT", "CONFIRMED"] },
+          },
+          data: {
+            status: "FAILED",
+            confirmedAt: null,
+            failureReason: params.couplingReason,
+          },
+        });
+      }
+      return transferResult;
+    },
+    { timeout: 30_000, maxWait: 8_000 },
+  );
+}
+
 export async function handlePayoutTransferEvent(
   transfer: Stripe.Transfer,
   eventType: "transfer.created" | "transfer.reversed" | "transfer.updated",
@@ -3190,65 +3253,31 @@ export async function handlePayoutTransferEvent(
       ? TRANSFER_PARTIALLY_REVERSED_REASON
       : TRANSFER_FULLY_REVERSED_REASON;
 
-    // F-P2: transfer terminalization + sentinel coupling in ONE tx. The updateMany-CAS on
-    // transferStatus is the row-lock ordering (mirrors the O-6 / settlement idiom): whichever of
-    // settlement and reversal commits SECOND still leaves transfer + sentinel coupled — a
-    // reversal committing after a settlement CONFIRMED the sentinel re-fails it (CONFIRMED is in
-    // the coupling source set); a settlement committing after a reversal matches 0 rows (the
-    // transfer is already REVERSED, not TRANSFERRED) so it can never re-confirm the sentinel.
-    const result = await prisma.$transaction(
-      async (tx) => {
-        let transferResult: { count: number };
-        if (partiallyReversed) {
-          // P-7: the PARTIAL reason write is MONOTONIC — a delayed PARTIAL snapshot arriving after
-          // a FULL reversal already terminalized the row with the stronger full reason must NOT
-          // downgrade it. The WHERE excludes an already-full-reversed row (its terminal state is
-          // unchanged — reason bookkeeping only).
-          transferResult = await tx.payoutTransfer.updateMany({
-            where: { ...where, NOT: { failureReason: TRANSFER_FULLY_REVERSED_REASON } },
-            data: {
-              stripeTransferId: transfer.id,
-              transferStatus: "REVERSED",
-              payoutStatus: "FAILED",
-              failureReason: TRANSFER_PARTIALLY_REVERSED_REASON,
-            },
-          });
-        } else {
-          // FULL reversal (or an ambiguous reversed snapshot) — the strongest terminal reason; it
-          // ALWAYS wins and OVERWRITES a prior partial reason (no monotonic guard needed).
-          transferResult = await tx.payoutTransfer.updateMany({
-            where,
-            data: {
-              stripeTransferId: transfer.id,
-              transferStatus: "REVERSED",
-              payoutStatus: "FAILED",
-              failureReason: TRANSFER_FULLY_REVERSED_REASON,
-            },
-          });
-        }
-
-        // Couple the STRIPE_CONNECT sentinel → FAILED in the SAME tx. Scope to the affected
-        // creators/cycles; include CONFIRMED in the source set to catch the settled-then-reversed
-        // case; FAILED is terminal, so a late stale payout.paid (which confirms only
-        // PENDING/APPROVED/SENT) can never re-confirm it. Idempotent on redelivery.
-        const cycleIds = [...new Set(affected.map((a) => a.payCycleId))];
-        const creatorIds = [...new Set(affected.map((a) => a.userId))];
-        if (cycleIds.length > 0) {
-          await tx.payment.updateMany({
-            where: {
-              payCycleId: { in: cycleIds },
-              creatorId: { in: creatorIds },
-              provider: CONNECT_PAYMENT_PROVIDER,
-              status: { in: ["PENDING", "APPROVED", "SENT", "CONFIRMED"] },
-            },
-            data: { status: "FAILED", confirmedAt: null, failureReason: reversalReason },
-          });
-        }
-
-        return transferResult;
+    // F-P2 + Q3 (fix-round Q): transfer terminalization + sentinel coupling in ONE tx via the
+    // SHARED terminalizeReversedTransfer helper (also used by stalled-transfer recovery). The
+    // updateMany-CAS on transferStatus is the row-lock ordering (mirrors the O-6 / settlement
+    // idiom): whichever of settlement and reversal commits SECOND still leaves transfer + sentinel
+    // coupled — a reversal committing after a settlement CONFIRMED the sentinel re-fails it
+    // (CONFIRMED is in the coupling source set); a settlement committing after a reversal matches 0
+    // rows (the transfer is already REVERSED, not TRANSFERRED) so it can never re-confirm the
+    // sentinel. P-7 MONOTONIC-reason semantics are preserved EXACTLY: the PARTIAL write excludes an
+    // already-FULL-reversed row (NOT guard) so a delayed partial can't downgrade the full reason;
+    // the FULL write carries no guard and ALWAYS wins.
+    const result = await terminalizeReversedTransfer({
+      transferWhere: partiallyReversed
+        ? { ...where, NOT: { failureReason: TRANSFER_FULLY_REVERSED_REASON } }
+        : where,
+      transferData: {
+        stripeTransferId: transfer.id,
+        transferStatus: "REVERSED",
+        payoutStatus: "FAILED",
+        failureReason: partiallyReversed
+          ? TRANSFER_PARTIALLY_REVERSED_REASON
+          : TRANSFER_FULLY_REVERSED_REASON,
       },
-      { timeout: 30_000, maxWait: 8_000 },
-    );
+      couplingReason: reversalReason,
+      affected,
+    });
 
     // Alerts AFTER commit (F-P2): the state is durable, so a slow alert cannot widen the
     // divergence window. Entity-scoped per transfer, so webhook redelivery dedupes.
@@ -3514,14 +3543,31 @@ export async function handleConnectedAccountPayoutEvent(
   // settlement is MONOTONIC and direction-aware. stripePayoutId distinguishes "same payout"
   // (FAILED dominates a stale/duplicate PAID; a paid→failed BOUNCE flips PAID→FAILED) from a
   // "newer payout" (which MAY settle a previously-FAILED transfer). eventCreated is the payout's
-  // Stripe `created` (unix seconds) — the cross-payout freshness key (a strictly-newer payout
-  // wins; a stale snapshot matches 0 rows). Stripe always sets `created`; fall back to now
-  // (freshest) if a fixture/edge omits it — a missing key can only make THIS payout look newest.
+  // Stripe `created` (unix seconds) — the cross-payout freshness key (a strictly-newer payout wins).
+  //
+  // Q1 (fix-round Q): Stripe ALWAYS sets `created`. The pre-Q code substituted Date.now() when it
+  // was missing, which makes THIS payout spuriously "newest" and lets it clobber a genuinely-newer
+  // terminal row. A payout with no `created` is UNORDERABLE against existing provenance → REFUSE to
+  // settle and alert for manual reconciliation (never guess a money-ordering key).
+  if (typeof freshPayout.created !== "number") {
+    await recordAlert({
+      severity: "ERROR",
+      source: ALERT_SOURCES.STRIPE_CONNECT_PAYOUTS,
+      code: ALERT_CODES.STRIPE_RECONCILIATION_DIVERGENCE,
+      message: `payout.${effectiveStatus.toLowerCase()} ${freshPayout.id} on account ${stripeAccountId} is missing its Stripe \`created\` timestamp — the sole cross-payout settlement ordering key. Refusing to settle (a substituted clock could clobber a newer payout's terminal state); reconcile by hand.`,
+      entityType: "connectedPayoutAccount",
+      entityId: stripeAccountId,
+      context: {
+        payoutId: freshPayout.id,
+        stripeAccountId,
+        status: effectiveStatus,
+        missingEventCreated: true,
+      },
+    });
+    return { count: 0 };
+  }
   const payoutId = freshPayout.id;
-  const eventCreated =
-    typeof freshPayout.created === "number"
-      ? freshPayout.created
-      : Math.floor(Date.now() / 1000);
+  const eventCreated = freshPayout.created;
   const now = new Date();
 
   const batchBase = {
@@ -3530,15 +3576,19 @@ export async function handleConnectedAccountPayoutEvent(
     user: { connectedPayoutAccount: { stripeAccountId } },
   };
 
-  // A DIFFERENT payout id — INCLUDING a legacy row with no provenance (null). Prisma's `not`
-  // on a nullable column silently drops null rows, so the null branch is spelled out explicitly.
-  const differentPayout: Prisma.PayoutTransferWhereInput = {
-    OR: [{ stripePayoutId: null }, { stripePayoutId: { not: payoutId } }],
-  };
-  // The stored terminal came from a strictly-older-or-equal payout (this one is newer-or-equal),
-  // or the row carries no provenance (legacy) — either way THIS payout may advance it.
-  const storedOlderOrUnset: Prisma.PayoutTransferWhereInput = {
-    OR: [{ eventCreated: null }, { eventCreated: { lte: eventCreated } }],
+  // Q1: a DIFFERENT payout id whose stored terminal is STRICTLY older than this payout — the ONLY
+  // cross-payout advance auto-applied. Strict `<` (was `<=`): Stripe `created` is SECOND-precision,
+  // so two DIFFERENT payout ids sharing the same `created` second are NOT orderable and must not
+  // clobber each other — they are routed to the reconciliation pre-scan below instead. Prisma's
+  // `not` on a nullable column drops NULL rows, and `{ lt }` excludes a NULL eventCreated, so a
+  // NULL-provenance (legacy/migrated) terminal row is EXCLUDED here — never auto-accepted; it too
+  // goes to reconciliation. This REPLACES the pre-Q differentPayout(null-inclusive) +
+  // storedOlderOrUnset(lte, null-inclusive) guard that auto-accepted ANY different/legacy payout.
+  const differentPayoutStrictlyOlder: Prisma.PayoutTransferWhereInput = {
+    AND: [
+      { stripePayoutId: { not: payoutId } },
+      { eventCreated: { lt: eventCreated } },
+    ],
   };
   const nonTerminal: Prisma.PayoutTransferWhereInput = {
     payoutStatus: { in: ["UNKNOWN", "IN_TRANSIT"] },
@@ -3556,8 +3606,8 @@ export async function handleConnectedAccountPayoutEvent(
           ...batchBase,
           OR: [
             nonTerminal,
-            // A newer/legacy DIFFERENT payout paid → settle even a previously-FAILED transfer.
-            { AND: [differentPayout, storedOlderOrUnset] },
+            // Q1: a STRICTLY-NEWER DIFFERENT payout paid → settle even a previously-FAILED transfer.
+            differentPayoutStrictlyOlder,
           ],
         }
       : {
@@ -3566,8 +3616,8 @@ export async function handleConnectedAccountPayoutEvent(
             nonTerminal,
             // paid→failed BOUNCE for the SAME payout — FAILED dominates the PAID it just wrote.
             { AND: [{ stripePayoutId: payoutId }, { payoutStatus: "PAID" }] },
-            // A newer/legacy DIFFERENT payout failed.
-            { AND: [differentPayout, storedOlderOrUnset] },
+            // Q1: a STRICTLY-NEWER DIFFERENT payout failed.
+            differentPayoutStrictlyOlder,
           ],
         };
 
@@ -3575,6 +3625,36 @@ export async function handleConnectedAccountPayoutEvent(
     freshPayout.failure_message ??
     freshPayout.failure_code ??
     "Stripe payout failed";
+
+  // Q1 reconciliation pre-scan: terminal rows in THIS batch that a DIFFERENT payout cannot safely
+  // order against, so they are EXCLUDED from the flip above (differentPayoutStrictlyOlder admits
+  // only a strictly-older, non-null-provenance different payout) and are surfaced for an operator
+  // instead of being silently clobbered or silently auto-accepted. Two classes:
+  //   (a) NULL provenance — a legacy/migrated terminal row (no stripePayoutId, or no eventCreated):
+  //       do NOT auto-accept a different payout onto it.
+  //   (b) equal-`created`-second collision — a DIFFERENT payout id whose stored eventCreated ==
+  //       this payout's `created` (Stripe second-precision → unorderable).
+  // A SAME-payout redelivery (stripePayoutId == payoutId) is NOT a candidate (handled normally by
+  // the flip). Read BEFORE the settlement tx; alerted AFTER it commits.
+  const reconciliationCandidates = await prisma.payoutTransfer.findMany({
+    where: {
+      ...batchBase,
+      payoutStatus: { in: ["PAID", "FAILED"] },
+      OR: [
+        { stripePayoutId: null },
+        { AND: [{ stripePayoutId: { not: payoutId } }, { eventCreated: null }] },
+        { AND: [{ stripePayoutId: { not: payoutId } }, { eventCreated: eventCreated }] },
+      ],
+    },
+    select: {
+      id: true,
+      payCycleId: true,
+      userId: true,
+      stripePayoutId: true,
+      eventCreated: true,
+      payoutStatus: true,
+    },
+  });
 
   // F-P3: replace the O-6 per-row N+1 interactive tx with a BATCHED settlement — ONE guarded
   // updateMany over the whole correlated set (≤ ~2000 ids, indexed on stripeTransferId), ONE
@@ -3586,7 +3666,7 @@ export async function handleConnectedAccountPayoutEvent(
   // the settled cycle ids. Bounded {timeout, maxWait}: THREE set-based statements over ≤2000
   // indexed rows with NO per-row awaits — 30s is deep headroom over the measured set-op cost;
   // 8s to acquire a pooled connection under load (sized like closePayCycle's 30s/5s roster tx).
-  return prisma.$transaction(
+  const result = await prisma.$transaction(
     async (tx) => {
       const flip = await tx.payoutTransfer.updateMany({
         where: transitionWhere,
@@ -3656,6 +3736,37 @@ export async function handleConnectedAccountPayoutEvent(
     },
     { timeout: 30_000, maxWait: 8_000 },
   );
+
+  // Q1: surface the unorderable terminal rows AFTER the settlement commit (the durable state is
+  // final; a slow alert cannot widen any window). Entity-scoped per transfer, so webhook/poll
+  // redelivery dedupes.
+  for (const cand of reconciliationCandidates) {
+    const nullProvenance =
+      cand.stripePayoutId == null || cand.eventCreated == null;
+    await recordAlert({
+      severity: "WARN",
+      source: ALERT_SOURCES.STRIPE_CONNECT_PAYOUTS,
+      code: ALERT_CODES.STRIPE_RECONCILIATION_DIVERGENCE,
+      message: `payout.${effectiveStatus.toLowerCase()} ${payoutId} (created ${eventCreated}) on account ${stripeAccountId} could not be safely ordered against creator ${cand.userId}'s existing terminal payout state in pay cycle ${cand.payCycleId} (stored payout ${cand.stripePayoutId ?? "NULL(legacy)"}, created ${cand.eventCreated ?? "NULL"}, status ${cand.payoutStatus}). ${nullProvenance ? "The stored row has NULL provenance (legacy/migrated) and was NOT auto-accepted." : "Two DIFFERENT payout ids share the same second-precision `created` — unorderable."} This row was NOT settled by this payout; reconcile by hand.`,
+      entityType: "payoutTransfer",
+      entityId: cand.id,
+      context: {
+        payoutTransferId: cand.id,
+        payCycleId: cand.payCycleId,
+        creatorId: cand.userId,
+        incomingPayoutId: payoutId,
+        incomingEventCreated: eventCreated,
+        storedPayoutId: cand.stripePayoutId,
+        storedEventCreated: cand.eventCreated,
+        storedPayoutStatus: cand.payoutStatus,
+        status: effectiveStatus,
+        reconciliationRequired: true,
+        nullProvenance,
+      },
+    });
+  }
+
+  return result;
 }
 
 /**
