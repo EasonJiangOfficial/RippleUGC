@@ -2009,7 +2009,7 @@ export default function CampaignDetailPage() {
           </span>
         </div>
       )}
-      <div className="grid grid-cols-1 md:grid-cols-2 2xl:grid-cols-4 gap-4" data-tutorial="campaign-accounts">
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4" data-tutorial="campaign-accounts">
         {/* Instagram */}
         <Card className="p-5">
           <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
