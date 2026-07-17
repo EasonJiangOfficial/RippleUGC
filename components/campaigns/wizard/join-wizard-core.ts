@@ -31,6 +31,7 @@
 
 import {
   isBrandCampaign,
+  parseWizardCampaign,
   type WizardCampaign,
 } from "@/components/onboarding/wizard-core";
 import { CONNECT_ACCOUNTS_STEP } from "@/components/campaigns/wizard/create-wizard-core";
@@ -100,10 +101,81 @@ export type JoinOutcome =
 
 const DEFAULT_ERROR = "Couldn't join this campaign. Please try again.";
 
-/** Pull a string `error` message out of a join response body. */
+/**
+ * Pull a human-readable message out of a join response body's `error`. The join
+ * route returns `error` as EITHER a plain string (route/commit failures) OR a
+ * zod `fieldErrors` object `{ field: string[] }` on a field-validation failure
+ * (finishSchema.safeParse). The old string-only extraction dropped the object
+ * form on the floor, so a creator who submitted, say, a bad pay field saw the
+ * generic retry copy instead of WHICH field to fix (Codex R2 #6). Surface the
+ * concrete field messages so the wizard can show them inline.
+ */
 function bodyMessage(body: unknown, fallback: string): string {
   const err = (body as { error?: unknown })?.error;
-  return typeof err === "string" && err.trim() !== "" ? err : fallback;
+  if (typeof err === "string" && err.trim() !== "") return err;
+  // zod fieldErrors: { [field]: string[] } (and a possible formErrors: string[]).
+  // Collect every concrete string message, de-duplicated, and join them.
+  if (err !== null && typeof err === "object") {
+    const messages: string[] = [];
+    for (const value of Object.values(err as Record<string, unknown>)) {
+      if (Array.isArray(value)) {
+        for (const m of value) {
+          if (typeof m === "string" && m.trim() !== "" && !messages.includes(m)) {
+            messages.push(m);
+          }
+        }
+      } else if (
+        typeof value === "string" &&
+        value.trim() !== "" &&
+        !messages.includes(value)
+      ) {
+        messages.push(value);
+      }
+    }
+    if (messages.length > 0) return messages.join(" ");
+  }
+  return fallback;
+}
+
+// ─── Entry preview interpretation (pure) ────────────────────────────────────
+
+/**
+ * The outcome of the entry PREVIEW (GET /api/campaigns/joinable/[id]) — the
+ * read-only, zero-write seed for the wizard (Resolution B). The commit no
+ * longer happens at entry, so a preview never yields "capped" (the plan-cap
+ * check moved to FINISH); the only failures are notCreator (403) and a generic
+ * error (404 master gone / anything else). A 2xx must parse into a
+ * WizardCampaign or it is treated as an error (never open the wizard blank).
+ */
+export type PreviewOutcome =
+  | { readonly kind: "ready"; readonly campaign: WizardCampaign }
+  | { readonly kind: "notCreator"; readonly message: string }
+  | { readonly kind: "error"; readonly message: string };
+
+/**
+ * Interpret a preview response into a UI outcome. `ok` mirrors `Response.ok`.
+ * Kept pure so the wizard's entry branching is unit-testable without a DOM.
+ */
+export function interpretPreviewResponse(
+  ok: boolean,
+  status: number,
+  body: unknown,
+): PreviewOutcome {
+  if (ok) {
+    const campaign = parseWizardCampaign(body);
+    if (campaign) return { kind: "ready", campaign };
+    // A 2xx we can't parse is a real failure — never open the wizard blank.
+    return {
+      kind: "error",
+      message: "Couldn't load this campaign. Refresh and try again.",
+    };
+  }
+  // 403 (not a creator) → the creator-required affordance; 404 / anything else
+  // → inline error, the wizard must NOT open.
+  if (status === 403) {
+    return { kind: "notCreator", message: bodyMessage(body, DEFAULT_ERROR) };
+  }
+  return { kind: "error", message: bodyMessage(body, DEFAULT_ERROR) };
 }
 
 /**

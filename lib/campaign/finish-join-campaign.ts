@@ -1,0 +1,704 @@
+/**
+ * finishJoinOpenCampaign — commit an open-campaign join at wizard FINISH
+ * (Resolution B; plan: docs/plans/admin-campaigns-and-join.md).
+ *
+ * The open-campaign join wizard now performs ZERO DB writes at entry (it only
+ * PREVIEWS the master's config into client-held, editable state). EVERYTHING is
+ * committed here, at FINISH, inside ONE interactive Prisma transaction:
+ *
+ *   1. Take a per-creator transaction-scoped advisory lock FIRST
+ *      (lib/campaign/join-creator-lock.ts — the pg_advisory_xact_lock idiom
+ *      shared with lib/pay-cycle-boundary-lock.ts / lib/campaign-archive.ts),
+ *      so two concurrent finish-commits for the same creator serialise and the
+ *      cap check below can't be double-spent.
+ *   2. Re-validate IN-TX that the caller is creator-capable and the master is
+ *      still open / joinable / a real master / not the caller's own — fail
+ *      cleanly with zero rows if any changed since entry.
+ *   3. Re-run the EXISTING own-campaigns plan-cap check IN-TX. Semantics are
+ *      unchanged (owner invariant 2026-07-02, lib/plan.ts:212-216): only the
+ *      creator's OWN active campaigns (masterCampaignId: null) count — joined
+ *      replicas NEVER do — but today the check DOES reject a join when the
+ *      creator's own campaigns are at cap, and that is preserved exactly.
+ *   4. IDEMPOTENCY FIRST — look up an ACTIVE replica of THIS master for this
+ *      creator by { userId, masterCampaignId: master.id, archivedAt: null },
+ *      INDEPENDENT of the (possibly edited) name. If one exists the finish is a
+ *      genuine double-submit → idempotent "already-joined" (ZERO mutation). This
+ *      closes the two-tabs / rejoin-after-rename DUPLICATE hazard (Codex R2 #1):
+ *      the second finish sees the first replica regardless of the edited name, so
+ *      the (userId, name) partial unique can no longer admit a second replica of
+ *      the same master under two different edited names.
+ *   5. PAY INVARIANTS — for a STANDALONE replica (brandId null) enforce the SAME
+ *      cross-field pay guards every other pay writer runs on the RESULTING
+ *      structure (edits merged over the master): bonuses XOR CPM
+ *      (violatesBonusExclusivity) and COMBINED_FLAT non-decreasing rates
+ *      (violatesFlatMonotonicRates). Brand replicas strip edits, so their pay is
+ *      the master's already-validated lane — skipped, exactly as PATCH
+ *      /api/campaigns/[id] skips its post-strip pay checks (Codex R2 #4).
+ *   6. NAME-COLLISION classification on the attempted name, with isMaster:false
+ *      as the ONLY valid LINK target, mirroring the legacy joinBrandCampaign
+ *      existing-row rules (lib/campaign/join-campaign.ts:152-197) so the decision
+ *      is ATOMIC under the advisory lock. A replica of THIS master was already
+ *      handled by step 4, so any row found here is NOT one. For an existing
+ *      (userId, name) row:
+ *        - a MASTER the creator OWNS → NAME_CONFLICT (409): masters are exempt
+ *          from the active-name unique, so the collision is valid input, and
+ *          linking it would assign the master a foreign masterCampaignId and
+ *          orphan its replicas (Codex R2 #2)
+ *        - linked to a DIFFERENT brand → NAME_CONFLICT (409, rename first)
+ *        - grouped under a DIFFERENT master → NAME_CONFLICT (409, rename first)
+ *        - otherwise eligible → LINK it into this master (brandId +
+ *          masterCampaignId + legacy pay base + the joiner's PERMITTED wizard
+ *          edits on top — Codex R2 #3), status "linked"
+ *      Only when NO same-name row exists does the cap gate run and the replica
+ *      get created. The AUTHORITATIVE claim is still the partial unique
+ *      (userId, name) WHERE archivedAt IS NULL AND isMaster = false.
+ *   7. Upsert the BrandMembership in the SAME transaction (load-bearing: the
+ *      brand creators list reads it) for both the create and the link branch. An
+ *      upsert never throws P2002 — it is NOT the claim mechanism.
+ *
+ * The P2002 recovery lookup runs OUTSIDE the transaction and is SCOPED to THIS
+ * master { userId, masterCampaignId: master.id, archivedAt: null }: once a
+ * statement violates a constraint, Postgres marks the whole transaction failed
+ * and refuses every later query in it — so the create's P2002 must ROLL BACK
+ * the transaction (zero rows for the loser), and the winner's genuine replica of
+ * THIS master is then read on a fresh connection. The recovery is DELIBERATELY
+ * scoped (not name-only): a raced same-name row that is NOT a replica of this
+ * master is never returned as false "already-joined" — it dead-ends (rethrow).
+ *
+ * The best-effort side effects (inspiration auto-add, group inspiration sync,
+ * niche stamp) STAY post-commit and best-effort, exactly as
+ * lib/campaign/join-campaign.ts:261-268 does — they are DELIBERATELY NOT part
+ * of the transaction (see the block at the end of this function).
+ */
+import { Prisma, type Campaign, type PrismaClient } from "@prisma/client";
+import { prisma } from "@/lib/prisma";
+import { canCreateCampaign } from "@/lib/plan";
+import { isCreatorCapable } from "@/lib/creator/capability";
+import {
+  autoAddBrandCreatorsAsInspirationSources,
+  syncGroupInspirationForCreator,
+} from "@/lib/brand-inspiration";
+import { stampCreatorNicheFromCampaign } from "@/lib/campaign/niche-stamp";
+import { acquireJoinCreatorLock } from "@/lib/campaign/join-creator-lock";
+import {
+  violatesBonusExclusivity,
+  BONUS_EXCLUSIVITY_MESSAGE,
+  violatesFlatMonotonicRates,
+  FLAT_DECREASING_RATE_MESSAGE,
+} from "@/lib/pay-validation";
+
+export type FinishJoinFailureCode =
+  | "NOT_CREATOR"
+  | "MASTER_NOT_FOUND"
+  | "OWN_CAMPAIGN"
+  | "NAME_CONFLICT"
+  | "PAY_INVALID"
+  | "PLAN_CAP";
+
+export type FinishJoinResult =
+  | { ok: true; status: "created" | "already-joined" | "linked"; campaign: Campaign }
+  | { ok: false; code: FinishJoinFailureCode; message: string };
+
+/**
+ * The joiner's edited config from client-held wizard state. Every field is
+ * OPTIONAL; a missing field falls back to the master's copied value. On a BRAND
+ * replica (master.brandId !== null) every field here EXCEPT `notes` is ignored
+ * — brand-controlled config is authoritative from the master (the same strip
+ * PATCH /api/campaigns/[id] applies). `notes` is the creator's own field and is
+ * honoured for both cases.
+ */
+export interface JoinEdits {
+  readonly name?: string;
+  readonly color?: string;
+  readonly description?: string | null;
+  readonly defaultHashtags?: string | null;
+  readonly dailyVideos?: number;
+  readonly paymentPerVideo?: number | null;
+  readonly basePayMinViews?: number;
+  readonly viewBonuses?: ReadonlyArray<{ views: number; bonus: number }> | null;
+  readonly viewBonusMode?: "REPLACE" | "ADD";
+  readonly cpmRate?: number | null;
+  readonly cpmViewUnit?: number;
+  readonly cpmCapViews?: number | null;
+  readonly cpmTiers?: ReadonlyArray<{ views: number; ratePerUnit: number }> | null;
+  readonly cpmMode?: "ADD" | "REPLACE";
+  readonly cpmMinViews?: number | null;
+  readonly tierEvaluationMode?: "PER_VIDEO" | "COMBINED_BRACKETED" | "COMBINED_FLAT";
+  readonly notes?: string | null;
+}
+
+export interface FinishJoinInput {
+  readonly creatorId: string;
+  readonly masterCampaignId: string;
+  readonly edits?: JoinEdits;
+}
+
+/** The master row shape the commit reads (full config copy). */
+type MasterRow = Pick<
+  Campaign,
+  | "id"
+  | "userId"
+  | "brandId"
+  | "isMaster"
+  | "masterCampaignId"
+  | "archivedAt"
+  | "isJoinable"
+  | "name"
+  | "description"
+  | "color"
+  | "logo"
+  | "paymentPerVideo"
+  | "basePayMinViews"
+  | "viewBonuses"
+  | "viewBonusMode"
+  | "cpmRate"
+  | "cpmViewUnit"
+  | "cpmCapViews"
+  | "cpmTiers"
+  | "cpmMode"
+  | "cpmMinViews"
+  | "tierEvaluationMode"
+  | "defaultHashtags"
+  | "dailyVideos"
+>;
+
+/** Trim an incoming notes value; empty string collapses to null. */
+function normalizeNotes(notes: string | null | undefined): string | null {
+  if (notes == null) return null;
+  const trimmed = notes.trim();
+  return trimmed === "" ? null : trimmed;
+}
+
+/**
+ * Assemble the replica's create data. Starts from a FULL copy of the master's
+ * config (the creator copy is what campaign-pay-snapshot snapshots from, so a
+ * missing pay field would make new joiners snapshot defaults — Codex HIGH
+ * PR #280), then, ONLY for a standalone/community replica (brandId null), lays
+ * the joiner's provided edits on top. For a BRAND replica every edit except
+ * `notes` is dropped — the master's brand-controlled values win.
+ */
+function buildReplicaData(
+  master: MasterRow,
+  creatorId: string,
+  edits: JoinEdits,
+): Prisma.CampaignUncheckedCreateInput {
+  const isBrand = master.brandId !== null; // CASE A brand replica
+
+  // Full master copy — the baseline both cases share.
+  const base: Prisma.CampaignUncheckedCreateInput = {
+    userId: creatorId,
+    name: master.name,
+    description: master.description,
+    color: master.color,
+    brandId: master.brandId,
+    masterCampaignId: master.id,
+    logo: master.logo,
+    paymentPerVideo: master.paymentPerVideo,
+    basePayMinViews: master.basePayMinViews,
+    viewBonuses: (master.viewBonuses ?? Prisma.JsonNull) as Prisma.InputJsonValue,
+    viewBonusMode: master.viewBonusMode,
+    cpmRate: master.cpmRate,
+    cpmViewUnit: master.cpmViewUnit,
+    cpmCapViews: master.cpmCapViews,
+    cpmTiers: (master.cpmTiers ?? Prisma.JsonNull) as Prisma.InputJsonValue,
+    cpmMode: master.cpmMode,
+    cpmMinViews: master.cpmMinViews,
+    tierEvaluationMode: master.tierEvaluationMode,
+    defaultHashtags: master.defaultHashtags,
+    dailyVideos: master.dailyVideos,
+    // notes is the creator's OWN field — honoured for BOTH cases.
+    notes: normalizeNotes(edits.notes),
+  };
+
+  if (isBrand) {
+    // CASE A: brand-controlled config is authoritative from the master. Every
+    // edit except notes (already applied above) is intentionally dropped — the
+    // server-side backstop mirroring PATCH /api/campaigns/[id]'s brand strip.
+    return base;
+  }
+
+  // CASE B standalone/community replica: the joiner owns every facet, so apply
+  // each provided edit over the master seed (a field the joiner never touched
+  // keeps the master's value). `undefined` means "not edited" → keep master.
+  return {
+    ...base,
+    ...(edits.name !== undefined ? { name: edits.name } : {}),
+    ...(edits.color !== undefined ? { color: edits.color } : {}),
+    ...(edits.description !== undefined ? { description: edits.description } : {}),
+    ...(edits.defaultHashtags !== undefined
+      ? { defaultHashtags: edits.defaultHashtags }
+      : {}),
+    ...(edits.dailyVideos !== undefined ? { dailyVideos: edits.dailyVideos } : {}),
+    ...(edits.paymentPerVideo !== undefined
+      ? { paymentPerVideo: edits.paymentPerVideo }
+      : {}),
+    ...(edits.basePayMinViews !== undefined
+      ? { basePayMinViews: edits.basePayMinViews }
+      : {}),
+    ...(edits.viewBonuses !== undefined
+      ? {
+          viewBonuses: (edits.viewBonuses ??
+            Prisma.JsonNull) as Prisma.InputJsonValue,
+        }
+      : {}),
+    ...(edits.viewBonusMode !== undefined
+      ? { viewBonusMode: edits.viewBonusMode }
+      : {}),
+    ...(edits.cpmRate !== undefined ? { cpmRate: edits.cpmRate } : {}),
+    ...(edits.cpmViewUnit !== undefined ? { cpmViewUnit: edits.cpmViewUnit } : {}),
+    ...(edits.cpmCapViews !== undefined ? { cpmCapViews: edits.cpmCapViews } : {}),
+    ...(edits.cpmTiers !== undefined
+      ? { cpmTiers: (edits.cpmTiers ?? Prisma.JsonNull) as Prisma.InputJsonValue }
+      : {}),
+    ...(edits.cpmMode !== undefined ? { cpmMode: edits.cpmMode } : {}),
+    ...(edits.cpmMinViews !== undefined ? { cpmMinViews: edits.cpmMinViews } : {}),
+    ...(edits.tierEvaluationMode !== undefined
+      ? { tierEvaluationMode: edits.tierEvaluationMode }
+      : {}),
+  };
+}
+
+/**
+ * The legacy pay/defaults lane copied onto a same-name row when it is LINKED
+ * into the master — a BYTE-FOR-BYTE mirror of joinBrandCampaign's `copyPay:true`
+ * payFields (lib/campaign/join-campaign.ts:126-146): the full pay columns plus
+ * the non-pay defaults (defaultHashtags, dailyVideos, logo). The joiner's wizard
+ * edits are DELIBERATELY not applied on a link — legacy has no edits concept and
+ * copies the master's lane; matching it literally is the required semantics.
+ */
+function buildLegacyPayFields(
+  master: MasterRow,
+): Prisma.CampaignUncheckedUpdateInput {
+  return {
+    paymentPerVideo: master.paymentPerVideo,
+    basePayMinViews: master.basePayMinViews,
+    viewBonuses: (master.viewBonuses ?? Prisma.JsonNull) as Prisma.InputJsonValue,
+    viewBonusMode: master.viewBonusMode,
+    cpmRate: master.cpmRate,
+    cpmViewUnit: master.cpmViewUnit,
+    cpmCapViews: master.cpmCapViews,
+    cpmTiers: (master.cpmTiers ?? Prisma.JsonNull) as Prisma.InputJsonValue,
+    cpmMode: master.cpmMode,
+    cpmMinViews: master.cpmMinViews,
+    tierEvaluationMode: master.tierEvaluationMode,
+    defaultHashtags: master.defaultHashtags,
+    dailyVideos: master.dailyVideos,
+    logo: master.logo,
+  };
+}
+
+/**
+ * The joiner's PERMITTED editable facets for a STANDALONE (brandId null) replica,
+ * as an update overlay — the exact CASE B set buildReplicaData applies on create,
+ * each present ONLY when the joiner actually edited it (`!== undefined`). Used on
+ * the LINK path so a link no longer DISCARDS the wizard edits (Codex R2 #3): it
+ * lays these OVER the legacy pay base, so a field the joiner never touched keeps
+ * the master's copied value. `notes` is handled by the caller (it is permitted for
+ * BOTH cases). Not applied to a brand replica — brand-controlled fields win there.
+ */
+function buildStandaloneEditOverlay(
+  edits: JoinEdits,
+): Prisma.CampaignUncheckedUpdateInput {
+  return {
+    ...(edits.name !== undefined ? { name: edits.name } : {}),
+    ...(edits.color !== undefined ? { color: edits.color } : {}),
+    ...(edits.description !== undefined ? { description: edits.description } : {}),
+    ...(edits.defaultHashtags !== undefined
+      ? { defaultHashtags: edits.defaultHashtags }
+      : {}),
+    ...(edits.dailyVideos !== undefined ? { dailyVideos: edits.dailyVideos } : {}),
+    ...(edits.paymentPerVideo !== undefined
+      ? { paymentPerVideo: edits.paymentPerVideo }
+      : {}),
+    ...(edits.basePayMinViews !== undefined
+      ? { basePayMinViews: edits.basePayMinViews }
+      : {}),
+    ...(edits.viewBonuses !== undefined
+      ? {
+          viewBonuses: (edits.viewBonuses ??
+            Prisma.JsonNull) as Prisma.InputJsonValue,
+        }
+      : {}),
+    ...(edits.viewBonusMode !== undefined
+      ? { viewBonusMode: edits.viewBonusMode }
+      : {}),
+    ...(edits.cpmRate !== undefined ? { cpmRate: edits.cpmRate } : {}),
+    ...(edits.cpmViewUnit !== undefined ? { cpmViewUnit: edits.cpmViewUnit } : {}),
+    ...(edits.cpmCapViews !== undefined ? { cpmCapViews: edits.cpmCapViews } : {}),
+    ...(edits.cpmTiers !== undefined
+      ? { cpmTiers: (edits.cpmTiers ?? Prisma.JsonNull) as Prisma.InputJsonValue }
+      : {}),
+    ...(edits.cpmMode !== undefined ? { cpmMode: edits.cpmMode } : {}),
+    ...(edits.cpmMinViews !== undefined ? { cpmMinViews: edits.cpmMinViews } : {}),
+    ...(edits.tierEvaluationMode !== undefined
+      ? { tierEvaluationMode: edits.tierEvaluationMode }
+      : {}),
+  };
+}
+
+/**
+ * Cross-field pay validation of the RESULTING standalone replica structure —
+ * the joiner's edits merged over the master (an untouched field keeps the
+ * master's value), the SAME "payload over current row" shape every other pay
+ * writer validates (Codex R2 #4). Returns the client-facing message to fail with,
+ * or null when the structure is valid. Only meaningful for a standalone replica;
+ * the caller gates on brandId === null (a brand replica strips edits).
+ */
+function resultingPayViolation(
+  master: MasterRow,
+  edits: JoinEdits,
+): string | null {
+  const viewBonuses =
+    edits.viewBonuses !== undefined
+      ? edits.viewBonuses
+      : (master.viewBonuses as ReadonlyArray<unknown> | null);
+  const cpmRate = edits.cpmRate !== undefined ? edits.cpmRate : master.cpmRate;
+  const cpmTiers =
+    edits.cpmTiers !== undefined
+      ? edits.cpmTiers
+      : (master.cpmTiers as
+          | ReadonlyArray<{ views: number; ratePerUnit: number }>
+          | null);
+  const mode =
+    edits.tierEvaluationMode !== undefined
+      ? edits.tierEvaluationMode
+      : master.tierEvaluationMode;
+
+  // Bonuses XOR CPM: the RESULTING structure may activate at most one lane.
+  if (violatesBonusExclusivity({ viewBonuses, cpmRate, cpmTiers })) {
+    return BONUS_EXCLUSIVITY_MESSAGE;
+  }
+  // COMBINED_FLAT reprices every view at the highest crossed tier — a downward
+  // rate step is a payout cliff, so rates must be non-decreasing by threshold.
+  if (
+    mode === "COMBINED_FLAT" &&
+    violatesFlatMonotonicRates({ cpmRate, cpmTiers })
+  ) {
+    return FLAT_DECREASING_RATE_MESSAGE;
+  }
+  return null;
+}
+
+/** The master re-validation query the commit runs INSIDE the transaction. */
+const MASTER_SELECT = {
+  id: true,
+  userId: true,
+  brandId: true,
+  isMaster: true,
+  masterCampaignId: true,
+  archivedAt: true,
+  isJoinable: true,
+  name: true,
+  description: true,
+  color: true,
+  logo: true,
+  paymentPerVideo: true,
+  basePayMinViews: true,
+  viewBonuses: true,
+  viewBonusMode: true,
+  cpmRate: true,
+  cpmViewUnit: true,
+  cpmCapViews: true,
+  cpmTiers: true,
+  cpmMode: true,
+  cpmMinViews: true,
+  tierEvaluationMode: true,
+  defaultHashtags: true,
+  dailyVideos: true,
+} as const;
+
+/** Discriminated result of the transactional body. */
+type TxOutcome =
+  | { readonly kind: "created"; readonly campaign: Campaign; readonly brandId: string | null }
+  | { readonly kind: "linked"; readonly campaign: Campaign; readonly brandId: string | null }
+  | { readonly kind: "already-joined"; readonly campaign: Campaign }
+  | { readonly kind: "fail"; readonly code: FinishJoinFailureCode; readonly message: string };
+
+/**
+ * The minimal Prisma surface the commit needs. Defaults to the shared
+ * singleton; injectable so unit tests can pass a mock and the integration
+ * suite can pass a test-bound client. `$transaction` must be present for the
+ * atomic guarantee; a client lacking it is a degraded/legacy mock only.
+ */
+type FinishJoinDb = Pick<PrismaClient, "$transaction" | "campaign">;
+
+export async function finishJoinOpenCampaign(
+  input: FinishJoinInput,
+  db: FinishJoinDb = prisma,
+): Promise<FinishJoinResult> {
+  const { creatorId, masterCampaignId } = input;
+  const edits = input.edits ?? {};
+
+  let outcomeBrandId: string | null = null;
+
+  let created: Campaign;
+  let finalStatus: "created" | "linked" = "created";
+  try {
+    const outcome = await db.$transaction(async (tx): Promise<TxOutcome> => {
+      // 1. Per-creator advisory lock FIRST — before any read the cap acts on.
+      await acquireJoinCreatorLock(tx, creatorId);
+
+      // 2a. Creator-capable? (classic CREATOR or a dual-account BRAND opt-in.)
+      const me = await tx.user.findUnique({
+        where: { id: creatorId },
+        select: { role: true, isCreatorEnabled: true },
+      });
+      if (!isCreatorCapable(me)) {
+        return {
+          kind: "fail",
+          code: "NOT_CREATOR",
+          message: "Only creator accounts can join a brand campaign.",
+        };
+      }
+
+      // 2b. Master still open / joinable / a real (non-replica) master?
+      const master = (await tx.campaign.findFirst({
+        where: {
+          id: masterCampaignId,
+          isJoinable: true,
+          archivedAt: null,
+          OR: [{ brandId: { not: null } }, { isMaster: true }],
+        },
+        select: MASTER_SELECT,
+      })) as MasterRow | null;
+      // Strict master check — a replica (masterCampaignId set) or a row that
+      // isn't a real master (isMaster false and not the legacy userId==brandId
+      // shape) must never be open-joinable even if its isJoinable bit is set.
+      if (
+        !master ||
+        master.masterCampaignId ||
+        !(master.isMaster || master.userId === master.brandId)
+      ) {
+        return {
+          kind: "fail",
+          code: "MASTER_NOT_FOUND",
+          message: "This campaign is not open for joining.",
+        };
+      }
+
+      // 2c. A creator can't join a master they OWN (would corrupt the master).
+      if (master.userId === creatorId) {
+        return {
+          kind: "fail",
+          code: "OWN_CAMPAIGN",
+          message:
+            "This is a campaign you created — it's already yours. To test joining, use a different creator account.",
+        };
+      }
+
+      // 3. IDEMPOTENCY FIRST (Codex R2 #1): an ACTIVE replica of THIS master for
+      //    this creator — looked up by masterCampaignId INDEPENDENT of the
+      //    (possibly edited) name — is a genuine double-submit → idempotent
+      //    already-joined, ZERO mutation. Keying on the name would MISS the first
+      //    replica when the second finish used a DIFFERENT edited name (two tabs /
+      //    rejoin-after-rename), letting the (userId, name) partial unique admit a
+      //    SECOND replica of the same master. The per-creator advisory lock above
+      //    serialises same-creator finishes, so this lookup sees the committed
+      //    winner. (There is no @@unique(userId, masterCampaignId) — this ordering
+      //    is what enforces one-replica-per-master without a schema change.)
+      const priorReplica = await tx.campaign.findFirst({
+        where: {
+          userId: creatorId,
+          masterCampaignId: master.id,
+          archivedAt: null,
+        },
+      });
+      if (priorReplica) {
+        return { kind: "already-joined", campaign: priorReplica };
+      }
+
+      // 4. PAY INVARIANTS (Codex R2 #4): a STANDALONE replica applies the joiner's
+      //    edits, so the RESULTING pay structure (edits merged over the master)
+      //    must satisfy the SAME cross-field guards every other pay writer runs —
+      //    bonuses XOR CPM, and COMBINED_FLAT non-decreasing rates — BEFORE any
+      //    write. A brand replica strips edits (its pay is the master's
+      //    already-validated lane) → skip, exactly as PATCH /api/campaigns/[id]
+      //    skips its post-strip pay checks. Applies to both create and link (both
+      //    apply the standalone edits), so it runs before the classification below.
+      if (master.brandId === null) {
+        const payError = resultingPayViolation(master, edits);
+        if (payError) {
+          return { kind: "fail", code: "PAY_INVALID", message: payError };
+        }
+      }
+
+      // Build the replica data so the name-collision classification looks the
+      // existing row up by the SAME (userId, name) the create would claim (a
+      // standalone replica may use an EDITED name; the collision is on that name).
+      const data = buildReplicaData(master, creatorId, edits);
+      const attemptedName = data.name;
+
+      // 5. NAME-COLLISION classification of any ACTIVE same-name row — mirrors the
+      //    legacy joinBrandCampaign existing-row rules (join-campaign.ts:152-197).
+      //    Under the per-creator advisory lock this makes the create/link/conflict
+      //    decision ATOMIC for this creator. A replica of THIS master was already
+      //    handled by step 3, so any row found here is NOT one. The scoped P2002
+      //    recovery below is only the race backstop against non-lock paths.
+      const existing = await tx.campaign.findFirst({
+        where: { userId: creatorId, name: attemptedName, archivedAt: null },
+      });
+      if (existing) {
+        // Codex R2 #2: a same-name row that is a MASTER the creator OWNS is NEVER
+        // a link target — masters are exempt from the active-name unique index, so
+        // this collision is valid input, and linking it would assign the master a
+        // foreign masterCampaignId and orphan its replicas. Rename-first conflict.
+        if (existing.isMaster) {
+          return {
+            kind: "fail",
+            code: "NAME_CONFLICT",
+            message:
+              "You already have a campaign with this name that you own as a master campaign. Rename this join first, then join.",
+          };
+        }
+        // Legacy rule (join-campaign.ts:161-167): a same-name row already linked
+        // to a DIFFERENT brand is a hard conflict — never silently re-point it.
+        if (existing.brandId && existing.brandId !== master.brandId) {
+          return {
+            kind: "fail",
+            code: "NAME_CONFLICT",
+            message:
+              "You already have a campaign with this name linked to another brand. Rename it first, then join.",
+          };
+        }
+        // Legacy rule (join-campaign.ts:172-182): same brand, but the row is
+        // grouped under a DIFFERENT master — re-pointing would detach its posts/
+        // history from that group and overwrite its pay. Hard conflict.
+        if (existing.masterCampaignId && existing.masterCampaignId !== master.id) {
+          return {
+            kind: "fail",
+            code: "NAME_CONFLICT",
+            message:
+              "You already have a campaign with this name in another campaign group. Rename it first, then join.",
+          };
+        }
+        // Defensive backstop: a genuine replica of THIS master is already returned
+        // by step 3 (masterCampaignId lookup) before we reach here — but if one
+        // slips through (name matched, masterCampaignId === master.id) treat it as
+        // idempotent already-joined (ZERO mutation) rather than re-linking.
+        if (existing.masterCampaignId === master.id) {
+          return { kind: "already-joined", campaign: existing };
+        }
+        // Otherwise an eligible existing row (no master group; brand null or the
+        // SAME brand) → LINK it into this master: the legacy FULL pay base, then
+        // the joiner's PERMITTED wizard edits on top (Codex R2 #3 — a finish-time
+        // link must not DISCARD the edits the previous flow PATCHed). Legacy runs
+        // NO cap gate on a link (it re-points an existing row, creates nothing).
+        const linked = await tx.campaign.update({
+          where: { id: existing.id },
+          data: {
+            brandId: master.brandId,
+            masterCampaignId: master.id,
+            ...buildLegacyPayFields(master),
+            // Standalone: every editable facet the joiner touched overrides the
+            // master pay base. Brand: only notes (brand-controlled fields win).
+            ...(master.brandId === null
+              ? buildStandaloneEditOverlay(edits)
+              : {}),
+            ...(edits.notes !== undefined
+              ? { notes: normalizeNotes(edits.notes) }
+              : {}),
+          },
+        });
+        // Load-bearing membership upsert IN-TX (same as the create branch).
+        if (master.brandId) {
+          await tx.brandMembership.upsert({
+            where: {
+              brandId_creatorId: { brandId: master.brandId, creatorId },
+            },
+            create: { brandId: master.brandId, creatorId },
+            update: {},
+          });
+        }
+        return { kind: "linked", campaign: linked, brandId: master.brandId };
+      }
+
+      // 6. No same-name row → own-campaigns cap check IN-TX (legacy runs the cap
+      //    ONLY on the create branch), then create the replica. The partial unique
+      //    (userId, name) is the claim: a P2002 here ROLLS BACK the whole tx and is
+      //    recovered OUTSIDE (below).
+      const planCheck = await canCreateCampaign(creatorId, tx);
+      if (!planCheck.allowed) {
+        return {
+          kind: "fail",
+          code: "PLAN_CAP",
+          message: planCheck.reason ?? "Campaign limit reached.",
+        };
+      }
+      const campaign = await tx.campaign.create({ data });
+
+      // 7. Load-bearing membership upsert IN-TX (the brand creators list reads
+      //    it). An upsert never throws P2002 — it is NOT the claim mechanism.
+      if (master.brandId) {
+        await tx.brandMembership.upsert({
+          where: {
+            brandId_creatorId: { brandId: master.brandId, creatorId },
+          },
+          create: { brandId: master.brandId, creatorId },
+          update: {},
+        });
+      }
+
+      return { kind: "created", campaign, brandId: master.brandId };
+    });
+
+    if (outcome.kind === "fail") {
+      return { ok: false, code: outcome.code, message: outcome.message };
+    }
+    // Idempotent already-joined: return the genuine replica untouched. NO
+    // post-commit side effects — the original join already ran them (matches the
+    // legacy loser path, join-campaign.ts:239-244).
+    if (outcome.kind === "already-joined") {
+      return { ok: true, status: "already-joined", campaign: outcome.campaign };
+    }
+    created = outcome.campaign;
+    outcomeBrandId = outcome.brandId;
+    finalStatus = outcome.kind; // "created" | "linked"
+  } catch (err) {
+    // ONLY a P2002 (partial-unique race) is idempotent success — the transaction
+    // has already rolled back (zero rows for this loser). The recovery is SCOPED
+    // to THIS master: only a genuine replica of the master being joined is a valid
+    // "already-joined". A raced same-name row that is NOT a replica of this master
+    // is never returned as false success — it dead-ends (rethrow). Every other
+    // error (P2003 foreign-key, connection reset, ...) also propagates untouched.
+    if (
+      err instanceof Prisma.PrismaClientKnownRequestError &&
+      err.code === "P2002"
+    ) {
+      const existing = await db.campaign.findFirst({
+        where: {
+          userId: creatorId,
+          masterCampaignId: masterCampaignId,
+          archivedAt: null,
+        },
+      });
+      if (existing) {
+        return { ok: true, status: "already-joined", campaign: existing };
+      }
+    }
+    throw err;
+  }
+
+  // ─── POST-COMMIT SIDE EFFECTS (DELIBERATELY OUTSIDE THE TRANSACTION) ────────
+  // These are the SAME side effects, in the SAME order and with the SAME
+  // failure handling, as lib/campaign/join-campaign.ts:261-268 — kept byte-for-
+  // byte on purpose ("exactly as today"): only the brand inspiration auto-add is
+  // `.catch`-swallowed best-effort; the standalone group-inspiration sync and
+  // the niche stamp are awaited bare (a throw there surfaces as a 500 exactly as
+  // it does today). They run AFTER the tx has COMMITTED (the replica + membership
+  // are durable) and are NOT in the transaction: they touch many rows / other
+  // creators, and holding the per-creator lock across them would serialise
+  // unrelated work and risk the K-5 nested-connection hazard.
+  if (outcomeBrandId) {
+    await autoAddBrandCreatorsAsInspirationSources(created.id, creatorId).catch(
+      (e) => console.error("[finish-join] inspiration auto-add failed:", e),
+    );
+  } else if (created.masterCampaignId) {
+    // Standalone group: mutual inspiration among the master's members.
+    await syncGroupInspirationForCreator(created.masterCampaignId, creatorId);
+  }
+  await stampCreatorNicheFromCampaign(created.id, creatorId);
+
+  // "created" (new replica) or "linked" (an eligible same-name row re-pointed
+  // into this master) — both are real joins that ran the side effects above.
+  return { ok: true, status: finalStatus, campaign: created };
+}
