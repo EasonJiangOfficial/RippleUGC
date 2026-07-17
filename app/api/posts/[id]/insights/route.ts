@@ -16,6 +16,7 @@
 import { NextResponse } from "next/server";
 
 import { resolveActingUserId } from "@/lib/community";
+import { scopeControlledCampaignIds } from "@/lib/community/session-scope";
 import { prisma } from "@/lib/prisma";
 import { decrypt } from "@/lib/encrypt";
 import {
@@ -31,7 +32,12 @@ interface InsightsResponse {
 }
 
 export async function GET(_req: Request, { params }: Params): Promise<NextResponse<InsightsResponse>> {
-  const { actingUserId: userId, error } = await resolveActingUserId();
+  const {
+    actingUserId: userId,
+    scopeOrgId,
+    impersonating,
+    error,
+  } = await resolveActingUserId();
   if (error) return error as NextResponse<InsightsResponse>;
 
   const { id } = await params;
@@ -41,6 +47,9 @@ export async function GET(_req: Request, { params }: Params): Promise<NextRespon
     select: {
       id: true,
       status: true,
+      // Impersonation scoping reconciles the post's campaign against the bound
+      // org; never serialized (the response is `{ insights }`).
+      campaignId: true,
       targets: {
         where: {
           connectedAccount: {
@@ -65,6 +74,25 @@ export async function GET(_req: Request, { params }: Params): Promise<NextRespon
 
   if (!post) {
     return NextResponse.json({ insights: null, error: "Post not found" }, { status: 404 });
+  }
+
+  // Impersonation scope (TENANT-BOUND): a leader "viewing as" M may not read IG
+  // insights for a post whose campaign is owned by ANOTHER brand M belongs to.
+  // Admit iff the post's campaign is owned by the bound org (`scopeOrgId`); a
+  // post with no campaign is denied under impersonation (fail-closed). 404 to
+  // hide existence, matching this route's not-found style. No-op for self.
+  if (impersonating) {
+    if (
+      post.campaignId === null ||
+      !(await scopeControlledCampaignIds(scopeOrgId!, [post.campaignId])).has(
+        post.campaignId,
+      )
+    ) {
+      return NextResponse.json(
+        { insights: null, error: "Post not found" },
+        { status: 404 },
+      );
+    }
   }
 
   if (post.targets.length === 0) {

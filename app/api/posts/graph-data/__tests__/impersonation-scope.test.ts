@@ -1,0 +1,116 @@
+/**
+ * GET /api/posts/graph-data — impersonation cross-tenant scope (VIEW-AS wave A /
+ * A3). Under "View as" only accounts/posts whose CAMPAIGN is owned by the bound
+ * org may feed the graph; accounts/posts with no campaign are denied
+ * (fail-closed). Non-impersonated self-access is byte-identical.
+ *
+ * Real scopeControlledCampaignIds runs against mocked Prisma. SIM-VS-LIVE: filter
+ * logic only.
+ */
+import { describe, it, expect, vi, beforeEach } from "vitest";
+import { NextRequest } from "next/server";
+
+const mocks = vi.hoisted(() => ({
+  resolveActingUserId: vi.fn(),
+  prisma: {
+    connectedAccount: { findMany: vi.fn() },
+    scheduledPost: { findMany: vi.fn() },
+    campaign: { findMany: vi.fn() },
+    platformPost: { findMany: vi.fn() },
+  },
+}));
+
+vi.mock("@/lib/community", () => ({
+  resolveActingUserId: () => mocks.resolveActingUserId(),
+}));
+vi.mock("@/lib/prisma", () => ({ prisma: mocks.prisma }));
+
+import { GET } from "@/app/api/posts/graph-data/route";
+
+const MEMBER = "member-M";
+const ORG_A = "brand-A";
+const ORG_B = "brand-B";
+
+function req() {
+  return new NextRequest("http://localhost/api/posts/graph-data");
+}
+
+const TENANT: Record<string, { id: string; userId: string; brandId: string | null; masterCampaignId: string | null }> = {
+  campA: { id: "campA", userId: MEMBER, brandId: ORG_A, masterCampaignId: null },
+  campB: { id: "campB", userId: MEMBER, brandId: ORG_B, masterCampaignId: null },
+};
+
+function pp(id: string, accountId: string, views: number) {
+  return {
+    id,
+    platform: "TIKTOK",
+    postedAt: new Date("2026-04-15T00:00:00Z"),
+    viewCount: views,
+    connectedAccountId: accountId,
+    unifiedVideoLink: null,
+  };
+}
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  mocks.prisma.connectedAccount.findMany.mockResolvedValue([
+    { id: "accA", campaignId: "campA" },
+    { id: "accB", campaignId: "campB" },
+    { id: "accNull", campaignId: null },
+  ]);
+  mocks.prisma.scheduledPost.findMany.mockResolvedValue([]);
+  mocks.prisma.campaign.findMany.mockImplementation(
+    (args: { where?: { id?: { in?: string[] } } }) =>
+      Promise.resolve(
+        (args?.where?.id?.in ?? []).map((id) => TENANT[id]).filter(Boolean),
+      ),
+  );
+  // Each account pays distinct views so a leak is detectable.
+  mocks.prisma.platformPost.findMany.mockImplementation(
+    (args: { where?: { connectedAccountId?: { in?: string[] } } }) => {
+      const ids = args?.where?.connectedAccountId?.in ?? [];
+      const rows: ReturnType<typeof pp>[] = [];
+      if (ids.includes("accA")) rows.push(pp("ppA", "accA", 100));
+      if (ids.includes("accB")) rows.push(pp("ppB", "accB", 999));
+      if (ids.includes("accNull")) rows.push(pp("ppN", "accNull", 42));
+      return Promise.resolve(rows);
+    },
+  );
+});
+
+describe("GET /api/posts/graph-data — impersonation tenant scope", () => {
+  it("charts ONLY bound-org accounts — brand B's 999-view post and the campaignless account never appear", async () => {
+    mocks.resolveActingUserId.mockResolvedValue({
+      actingUserId: MEMBER,
+      sessionUserId: "leader-L",
+      scopeOrgId: ORG_A,
+      impersonating: true,
+      error: null,
+    });
+
+    const res = await GET(req());
+    expect(res.status).toBe(200);
+    const body: Array<{ views: number }> = await res.json();
+    const views = body.map((e) => e.views);
+    expect(views).toContain(100); // accA (org A) present
+    expect(views).not.toContain(999); // accB (org B) excluded
+    expect(views).not.toContain(42); // campaignless account excluded
+  });
+
+  it("self-session (not impersonating) is byte-identical: all accounts charted, no scope resolver", async () => {
+    mocks.resolveActingUserId.mockResolvedValue({
+      actingUserId: MEMBER,
+      sessionUserId: MEMBER,
+      scopeOrgId: null,
+      impersonating: false,
+      error: null,
+    });
+
+    const res = await GET(req());
+    const body: Array<{ views: number }> = await res.json();
+    const views = body.map((e) => e.views);
+    expect(views).toContain(999);
+    expect(views).toContain(42);
+    expect(mocks.prisma.campaign.findMany).not.toHaveBeenCalled();
+  });
+});

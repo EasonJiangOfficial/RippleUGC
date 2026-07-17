@@ -133,3 +133,31 @@ export async function sessionControlsCampaign(
   if (!master) return false;
   return masterOwningOrgId(master) === scopeOrgId;
 }
+
+/**
+ * Resolve which of the given campaign ids are OWNED by `scopeOrgId` — for the
+ * impersonation-scoped posts / videos / graph read surfaces, where a row (post,
+ * target, connected account) is admissible iff its CAMPAIGN passes the canonical
+ * tenant guard.
+ *
+ * Fetches the requested campaigns' tenant columns in ONE batched query, then
+ * reuses `filterSessionControlledCampaigns` (brand tenant, else standalone-master
+ * owner) so the admission rule is identical to the list/single forms — never a
+ * forked copy. Campaign ids that no longer exist are simply absent from the
+ * returned set, so the caller denies (fail closed). Callers gate this on
+ * `impersonating === true`, so non-impersonated self-access never runs it and is
+ * byte-identical.
+ */
+export async function scopeControlledCampaignIds(
+  scopeOrgId: string,
+  campaignIds: readonly string[],
+): Promise<Set<string>> {
+  const distinct = [...new Set(campaignIds)];
+  if (distinct.length === 0) return new Set<string>();
+  const rows = await prisma.campaign.findMany({
+    where: { id: { in: distinct } },
+    select: { id: true, userId: true, brandId: true, masterCampaignId: true },
+  });
+  const allowed = await filterSessionControlledCampaigns(scopeOrgId, rows);
+  return new Set(allowed.map((c) => c.id));
+}

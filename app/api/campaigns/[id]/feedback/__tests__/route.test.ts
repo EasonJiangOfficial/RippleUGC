@@ -361,26 +361,32 @@ describe("campaign feedback feed · payload", () => {
 // IMPERSONATION — "View as" must be scoped to the impersonator's own org
 // ─────────────────────────────────────────────────────────────────────────────
 describe("campaign feedback feed · impersonation (View as)", () => {
-  it("refuses an impersonating session whose org does NOT control this campaign", async () => {
-    mockRequireSession.mockResolvedValue({ userId: "other-brand", error: null });
+  it("refuses an impersonating session whose BOUND org does NOT control this campaign", async () => {
+    mockRequireSession.mockResolvedValue({ userId: "leader-L", error: null });
     mockResolveActingUserId.mockResolvedValue({
       actingUserId: MEMBER,
+      sessionUserId: "leader-L",
+      // Bound to a different org than the campaign's brand (BRAND).
+      scopeOrgId: "other-brand",
       impersonating: true,
       error: null,
     });
     // The impersonated creator IS a member of the campaign's brand…
     mockPrisma.brandMembership.findUnique.mockResolvedValue({ id: "bm-1" });
-    // …but the SESSION user neither owns nor manages this brand.
-    mockPrisma.brandTeamMember.findFirst.mockResolvedValue(null);
     const res = await GET(new Request("http://t/"), ctx());
     expect(res.status).toBe(403);
+    // Blocked before the feedback fan-out — no post read, and the canonical
+    // brand-tenant compare never enumerates brandTeamMember.
     expect(mockPrisma.scheduledPost.findMany).not.toHaveBeenCalled();
+    expect(mockPrisma.brandTeamMember.findFirst).not.toHaveBeenCalled();
   });
 
-  it("allows the brand impersonating its own creator", async () => {
+  it("allows the brand impersonating its own creator (bound org IS the campaign's brand)", async () => {
     mockRequireSession.mockResolvedValue({ userId: BRAND, error: null });
     mockResolveActingUserId.mockResolvedValue({
       actingUserId: MEMBER,
+      sessionUserId: BRAND,
+      scopeOrgId: BRAND,
       impersonating: true,
       error: null,
     });

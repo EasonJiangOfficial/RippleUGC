@@ -8,6 +8,7 @@ import { z } from "zod";
 import { Prisma, type ScheduledPost } from "@prisma/client";
 import { requireSession } from "@/lib/session";
 import { resolveActingUserId } from "@/lib/community";
+import { scopeControlledCampaignIds } from "@/lib/community/session-scope";
 import { prisma } from "@/lib/prisma";
 import {
   postQueue,
@@ -614,7 +615,12 @@ async function alignWithCampaignAggregate(
 // ─── GET ──────────────────────────────────────────────────────────────────────
 
 async function getHandler(_req: NextRequest, { params }: Params) {
-  const { actingUserId: userId, error } = await resolveActingUserId();
+  const {
+    actingUserId: userId,
+    scopeOrgId,
+    impersonating,
+    error,
+  } = await resolveActingUserId();
   if (error) return error;
 
   const { id } = await params;
@@ -694,7 +700,25 @@ async function getHandler(_req: NextRequest, { params }: Params) {
 
   if (!post) {
     // Fall back to PlatformPost or UnifiedVideo (for synced videos from finances)
-    return handlePlatformPostFallback(id, userId!);
+    return handlePlatformPostFallback(id, userId!, { impersonating, scopeOrgId });
+  }
+
+  // Impersonation scope (TENANT-BOUND): a leader "viewing as" a member M may not
+  // read M's post detail (pay config, connected-account identifiers, scheduled
+  // content) for a campaign owned by ANOTHER brand M happens to belong to. Admit
+  // iff the post's CAMPAIGN is owned by the bound org (`scopeOrgId`). A post with
+  // NO campaign linkage is denied under impersonation (fail-closed). 404 (never
+  // reveal a foreign id exists), matching this route's not-found style. No-op /
+  // byte-identical when not impersonating.
+  if (impersonating) {
+    if (
+      !post.campaign ||
+      !(await scopeControlledCampaignIds(scopeOrgId!, [post.campaign.id])).has(
+        post.campaign.id,
+      )
+    ) {
+      return NextResponse.json({ error: "Not found" }, { status: 404 });
+    }
   }
 
   // Fetch PlatformPost metrics for each published target.
@@ -859,7 +883,11 @@ async function getHandler(_req: NextRequest, { params }: Params) {
 
 // ─── Fallback: PlatformPost / UnifiedVideo ───────────────────────────────────
 
-async function handlePlatformPostFallback(id: string, userId: string) {
+async function handlePlatformPostFallback(
+  id: string,
+  userId: string,
+  scope: { impersonating: boolean; scopeOrgId: string | null },
+) {
   // Try as UnifiedVideo (cross-platform matched group)
   const unified = await prisma.unifiedVideo.findFirst({
     where: { id, userId },
@@ -928,6 +956,18 @@ async function handlePlatformPostFallback(id: string, userId: string) {
   if (unified && unified.links.length > 0) {
     const firstPost = unified.links[0].platformPost;
     const campaign = firstPost.connectedAccount.campaign;
+    // Impersonation scope: the synced group is admissible only if its display
+    // campaign is owned by the bound org (`scopeOrgId`). No campaign (unattached
+    // account) → denied under impersonation (fail-closed). No-op for self.
+    if (
+      scope.impersonating &&
+      (!campaign ||
+        !(
+          await scopeControlledCampaignIds(scope.scopeOrgId!, [campaign.id])
+        ).has(campaign.id))
+    ) {
+      return NextResponse.json({ error: "Not found" }, { status: 404 });
+    }
     const allLinkedPosts = unified.links.map((l) => l.platformPost);
 
     const targets = unified.links.map((l) => ({
@@ -1044,6 +1084,18 @@ async function handlePlatformPostFallback(id: string, userId: string) {
 
   if (platformPost) {
     const campaign = platformPost.connectedAccount.campaign;
+    // Impersonation scope: admit the standalone synced post only if its campaign
+    // is owned by the bound org (`scopeOrgId`). No campaign → denied under
+    // impersonation (fail-closed). No-op for self.
+    if (
+      scope.impersonating &&
+      (!campaign ||
+        !(
+          await scopeControlledCampaignIds(scope.scopeOrgId!, [campaign.id])
+        ).has(campaign.id))
+    ) {
+      return NextResponse.json({ error: "Not found" }, { status: 404 });
+    }
 
     const targets = [{
       id: platformPost.id,

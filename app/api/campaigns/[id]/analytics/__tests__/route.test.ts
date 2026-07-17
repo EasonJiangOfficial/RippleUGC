@@ -354,12 +354,15 @@ describe("campaign analytics · authz", () => {
 // IMPERSONATION — "View as" + the org-scope check
 // ───────────────────────────────────────────────────────────────────────────
 describe("campaign analytics · impersonation (View as)", () => {
-  it("serves the IMPERSONATED creator's analytics (their earnings, not the session's)", async () => {
+  it("serves the IMPERSONATED creator's analytics (their earnings, not the session's) when bound to this campaign's org", async () => {
     // Session is the brand; a valid impersonation cookie makes the acting user
-    // VIEWER → the viewerEarnings is computed for VIEWER.
+    // VIEWER → the viewerEarnings is computed for VIEWER. The View-as session is
+    // bound to this campaign's brand (scopeOrgId === BRAND), so the guard admits.
     mockRequireSession.mockResolvedValue({ userId: BRAND, error: null });
     mockResolveActingUserId.mockResolvedValue({
       actingUserId: VIEWER,
+      sessionUserId: BRAND,
+      scopeOrgId: BRAND,
       impersonating: true,
       error: null,
     });
@@ -379,40 +382,46 @@ describe("campaign analytics · impersonation (View as)", () => {
     });
   });
 
-  it("403s an impersonating leader whose org does NOT control this campaign", async () => {
-    // Another brand's leader impersonates a shared creator who IS a participant
-    // here — the scope check must still deny THIS campaign's analytics.
-    mockRequireSession.mockResolvedValue({ userId: "other-brand", error: null });
+  it("403s an impersonating leader whose BOUND org does NOT control this campaign", async () => {
+    // Another brand's leader (bound to 'other-brand') impersonates a shared
+    // creator who IS a participant here — the tenant guard must still deny THIS
+    // campaign's analytics because the bound org !== the campaign's brand.
+    mockRequireSession.mockResolvedValue({ userId: "leader-L", error: null });
     mockResolveActingUserId.mockResolvedValue({
       actingUserId: VIEWER,
+      sessionUserId: "leader-L",
+      scopeOrgId: "other-brand",
       impersonating: true,
       error: null,
     });
     mockPrisma.connectedAccount.findFirst.mockResolvedValue({ id: "acc-1" });
-    mockPrisma.brandTeamMember.findFirst.mockResolvedValue(null);
     const res = await GET(req(), ctx());
     expect(res.status).toBe(403);
     const body = await res.json();
     expect(body.error).toMatch(/not authorized/i);
     expect(mockPrisma.platformPost.findMany).not.toHaveBeenCalled();
+    // Canonical brand-tenant compare short-circuits — the widening brandTeamMember
+    // enumeration is gone.
+    expect(mockPrisma.brandTeamMember.findFirst).not.toHaveBeenCalled();
   });
 
-  it("allows an impersonating TEAM MANAGER of this campaign's brand", async () => {
+  it("allows an impersonating team manager whose bound org IS this campaign's brand", async () => {
+    // A team manager's View-as session is bound to the brand they manage
+    // (scopeOrgId === BRAND) — the canonical guard admits via brand tenant,
+    // without enumerating brandTeamMember.
     mockRequireSession.mockResolvedValue({ userId: "team-manager", error: null });
     mockResolveActingUserId.mockResolvedValue({
       actingUserId: VIEWER,
+      sessionUserId: "team-manager",
+      scopeOrgId: BRAND,
       impersonating: true,
       error: null,
     });
     mockPrisma.connectedAccount.findFirst.mockResolvedValue({ id: "acc-1" });
-    mockPrisma.brandTeamMember.findFirst.mockResolvedValue({ id: "btm-1" });
     twoCreatorsOnCampaign();
     const res = await GET(req(), ctx());
     expect(res.status).toBe(200);
-    expect(mockPrisma.brandTeamMember.findFirst).toHaveBeenCalledWith({
-      where: { brandId: BRAND, userId: "team-manager" },
-      select: { id: true },
-    });
+    expect(mockPrisma.brandTeamMember.findFirst).not.toHaveBeenCalled();
   });
 });
 

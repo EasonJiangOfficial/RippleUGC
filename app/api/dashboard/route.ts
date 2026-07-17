@@ -15,6 +15,7 @@ import {
   type EffectivePlanUser,
 } from "@/lib/plan";
 import { resolveActingUserId } from "@/lib/community";
+import { scopeControlledCampaignIds } from "@/lib/community/session-scope";
 import { isOrgRootBrandCampaign } from "@/lib/campaigns/creator-scope";
 import { toNum, toNumOrNull } from "@/lib/money";
 import {
@@ -82,6 +83,14 @@ export async function GET(_req: NextRequest) {
   const acting = await resolveActingUserId(sessionUserId!);
   if (acting.error) return acting.error;
   const userId = acting.actingUserId;
+  // Impersonation scope (TENANT-BOUND): when a leader "views as" a member M who
+  // also belongs to another brand B, none of M's OTHER-brand campaigns, their
+  // connected-account identifiers, or their dollars may leak to the leader. Both
+  // the earnings source (revenueData → totalEarnings) and the display campaign
+  // cards are filtered to campaigns OWNED by the org the "View as" session is
+  // bound to (`scopeOrgId`). `null` / false when not impersonating, so a normal
+  // creator's dashboard is byte-identical.
+  const { scopeOrgId, impersonating } = acting;
 
   try {
   const todayStart = utcStartOfDay();
@@ -292,6 +301,22 @@ export async function GET(_req: NextRequest) {
     getSiteSettings(),
   ]);
 
+  // Impersonation scope: resolve which of the acting user's campaigns are OWNED
+  // by the bound org (`scopeOrgId`) in ONE batched query over the union of the
+  // display-card ids and the earnings-source ids. Everything downstream
+  // (accountScopes → totalEarnings, and the campaign cards) is filtered through
+  // this set. `null` when not impersonating → the filters below are no-ops and
+  // the response is byte-identical to a normal creator's dashboard.
+  const scopedCampaignIds = impersonating
+    ? await scopeControlledCampaignIds(scopeOrgId!, [
+        ...campaigns.map((c) => c.id),
+        ...revenueData.map((c) => c.id),
+      ])
+    : null;
+  const scopedRevenueData = scopedCampaignIds
+    ? revenueData.filter((c) => scopedCampaignIds.has(c.id))
+    : revenueData;
+
   // Calculate refresh limits (siteSettings already resolved above in Promise.all)
   const plan = user ? effectivePlan(user as EffectivePlanUser) : "FREE";
   // Admin gate is `adminRole === "ADMIN"`, NOT plan. See POST handler for
@@ -317,7 +342,7 @@ export async function GET(_req: NextRequest) {
   // for legacy rows with no snapshot, so a rate edit can never reprice
   // historical dashboard totals (Codex MEDIUM, PR #280).
   const accountScopes = new Map<string, CampaignRateScope>();
-  for (const campaign of revenueData) {
+  for (const campaign of scopedRevenueData) {
     const fallback = {
       // paymentPerVideo / cpmRate are Decimal money columns — collapse at
       // the boundary.
@@ -431,9 +456,14 @@ export async function GET(_req: NextRequest) {
     // (userId === brandId) from this creator-facing list so an isCreatorEnabled
     // brand owner never sees it as one of "their" creator campaigns. brandId was
     // selected only for this predicate — strip it so it never reaches the wire.
+    // Impersonation scope: also drop any card NOT owned by the bound org
+    // (`scopedCampaignIds`) so a leader "viewing as" M never sees M's other-brand
+    // campaign identities or their connected-account handles. No-op for self.
     campaigns: campaigns
       .filter(
-        (c) => !isOrgRootBrandCampaign({ userId: userId!, brandId: c.brandId }),
+        (c) =>
+          !isOrgRootBrandCampaign({ userId: userId!, brandId: c.brandId }) &&
+          (scopedCampaignIds === null || scopedCampaignIds.has(c.id)),
       )
       .map(({ brandId: _brandId, ...rest }) => rest),
   });

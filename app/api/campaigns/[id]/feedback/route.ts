@@ -33,6 +33,7 @@
 import { NextResponse } from "next/server";
 import { requireSession } from "@/lib/session";
 import { resolveActingUserId } from "@/lib/community/acting-user";
+import { sessionControlsCampaign } from "@/lib/community/session-scope";
 import { prisma } from "@/lib/prisma";
 import { getPublicUrl } from "@/lib/storage";
 import { isBrandSponsoredCampaign } from "@/lib/posts/warmup-gate";
@@ -82,6 +83,9 @@ export async function GET(
       id: true,
       userId: true,
       brandId: true,
+      // masterCampaignId feeds the canonical session-scope guard (standalone-
+      // master replica handling); brandId is required non-null just below anyway.
+      masterCampaignId: true,
       // orgType feeds isBrandSponsoredCampaign so the feed heading distinguishes
       // a genuine brand-sponsored campaign from an Ultra community campaign.
       brand: { select: { orgType: true } },
@@ -116,24 +120,21 @@ export async function GET(
     );
   }
 
-  // Impersonation scope: a leader "viewing as" a creator may only see feeds
-  // for campaigns THEIR OWN org controls — never another brand's campaign the
-  // shared creator happens to also be on. Validate the SESSION user (the
-  // impersonator) owns/manages this campaign's brand.
-  if (acting.impersonating) {
-    const sessionControlsCampaign =
-      campaign.userId === sessionUserId ||
-      brandId === sessionUserId ||
-      (await prisma.brandTeamMember.findFirst({
-        where: { brandId, userId: sessionUserId },
-        select: { id: true },
-      })) != null;
-    if (!sessionControlsCampaign) {
-      return NextResponse.json(
-        { error: "Not authorized for this campaign" },
-        { status: 403 },
-      );
-    }
+  // Impersonation scope (TENANT-BOUND): a leader "viewing as" a creator may only
+  // see feeds for campaigns the org the "View as" session is BOUND to
+  // (`scopeOrgId`) controls — never another brand's campaign the shared creator
+  // happens to also be on, and never every org the impersonator manages. The
+  // canonical session-scope guard (brand tenant, else standalone-master owner)
+  // replaces the prior inline copy, which authorized ANY brand the session user
+  // managed (widening) and had no replica handling.
+  if (
+    acting.impersonating &&
+    !(await sessionControlsCampaign(acting.scopeOrgId!, campaign))
+  ) {
+    return NextResponse.json(
+      { error: "Not authorized for this campaign" },
+      { status: 403 },
+    );
   }
 
   // 4. The program's campaign rows — every creator copy of this brand

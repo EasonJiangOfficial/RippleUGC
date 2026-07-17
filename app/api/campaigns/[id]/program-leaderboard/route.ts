@@ -11,6 +11,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireSession } from "@/lib/session";
 import { resolveActingUserId } from "@/lib/community/acting-user";
+import { sessionControlsCampaign } from "@/lib/community/session-scope";
 import { prisma } from "@/lib/prisma";
 import { Prisma } from "@prisma/client";
 import { toNum } from "@/lib/money";
@@ -93,7 +94,9 @@ export async function GET(
 
   const campaign = await prisma.campaign.findUnique({
     where: { id: campaignId },
-    select: { brandId: true, userId: true },
+    // masterCampaignId feeds the canonical session-scope guard (standalone-master
+    // replica handling); brandId is required non-null just below anyway.
+    select: { brandId: true, userId: true, masterCampaignId: true },
   });
 
   if (!campaign || !campaign.brandId) {
@@ -123,26 +126,22 @@ export async function GET(
     );
   }
 
-  // Impersonation scope: a brand/community leader "viewing as" a creator may
-  // only see programs THEIR OWN org controls — never another brand's roster the
-  // shared member happens to also belong to. Validate the SESSION user (the
-  // impersonator) owns/manages this campaign's brand, BEFORE any roster/payment
-  // reads and covering BOTH the creators and videos views below.
-  if (acting.impersonating) {
-    const sessionControlsCampaign =
-      campaign.userId === sessionUserId ||
-      campaign.brandId === sessionUserId ||
-      (campaign.brandId != null &&
-        (await prisma.brandTeamMember.findFirst({
-          where: { brandId: campaign.brandId, userId: sessionUserId },
-          select: { id: true },
-        })) != null);
-    if (!sessionControlsCampaign) {
-      return NextResponse.json(
-        { error: "Not authorized for this campaign" },
-        { status: 403 },
-      );
-    }
+  // Impersonation scope (TENANT-BOUND): a brand/community leader "viewing as" a
+  // creator may only see programs the org the "View as" session is BOUND to
+  // (`scopeOrgId`) controls — never another brand's roster the shared member
+  // happens to also belong to, and never every org the impersonator manages.
+  // The canonical session-scope guard (brand tenant, else standalone-master
+  // owner) replaces the prior inline copy, which authorized ANY brand the
+  // session user managed (widening) and had no replica handling. Runs BEFORE any
+  // roster/payment reads and covers BOTH the creators and videos views below.
+  if (
+    acting.impersonating &&
+    !(await sessionControlsCampaign(acting.scopeOrgId!, campaign))
+  ) {
+    return NextResponse.json(
+      { error: "Not authorized for this campaign" },
+      { status: 403 },
+    );
   }
 
   const programCampaigns = await prisma.campaign.findMany({

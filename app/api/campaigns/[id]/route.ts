@@ -8,6 +8,7 @@ import { z } from "zod";
 import { addHours, differenceInDays, isBefore } from "date-fns";
 import { requireSession } from "@/lib/session";
 import { resolveActingUserId } from "@/lib/community";
+import { sessionControlsCampaign } from "@/lib/community/session-scope";
 import { prisma } from "@/lib/prisma";
 import { getPublicUrl } from "@/lib/storage";
 import { resolveDisplayImage } from "@/lib/resolve-image";
@@ -88,7 +89,12 @@ const patchSchema = z.object({
 type Params = { params: Promise<{ id: string }> };
 
 export async function GET(_req: NextRequest, { params }: Params) {
-  const { actingUserId: userId, error } = await resolveActingUserId();
+  const {
+    actingUserId: userId,
+    scopeOrgId,
+    impersonating,
+    error,
+  } = await resolveActingUserId();
   if (error) return error;
 
   const { id } = await params;
@@ -162,6 +168,21 @@ export async function GET(_req: NextRequest, { params }: Params) {
   });
 
   if (!campaign) {
+    return NextResponse.json({ error: "Not found" }, { status: 404 });
+  }
+
+  // Impersonation scope (TENANT-BOUND): a leader "viewing as" a member M may not
+  // read the full pay config, connected-account identifiers, or scheduled content
+  // of a campaign owned by ANOTHER brand M happens to belong to. Admit the
+  // campaign iff its owning org === the org the "View as" session is bound to
+  // (`scopeOrgId`) — brand tenant, or a standalone-master replica whose master
+  // belongs to that org; the SAME "prefer brand relation, else master owner"
+  // precedent the brandLogo fallback below (~:202) uses, unified into the one
+  // canonical resolver. 404 (never reveal a foreign id exists), matching this
+  // route's not-owned style. No-op when not impersonating → self-access is
+  // byte-identical. `campaign` from the findFirst above carries userId/brandId/
+  // masterCampaignId as scalars, exactly the tenant columns the guard reconciles.
+  if (impersonating && !(await sessionControlsCampaign(scopeOrgId!, campaign))) {
     return NextResponse.json({ error: "Not found" }, { status: 404 });
   }
 

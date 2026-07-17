@@ -11,29 +11,36 @@
  */
 import { NextRequest, NextResponse } from "next/server";
 import { resolveActingUserId } from "@/lib/community";
+import { scopeControlledCampaignIds } from "@/lib/community/session-scope";
 import { prisma } from "@/lib/prisma";
 
 export async function GET(req: NextRequest) {
-  const { actingUserId: userId, error } = await resolveActingUserId();
+  const {
+    actingUserId: userId,
+    scopeOrgId,
+    impersonating,
+    error,
+  } = await resolveActingUserId();
   if (error) return error;
 
   const campaignId = req.nextUrl.searchParams.get("campaignId");
 
   // Get the user's connected account IDs (optionally scoped to campaign).
   // Exclude soft-disconnected accounts so old PlatformPost rows from
-  // disconnected platforms don't leak into the graph.
+  // disconnected platforms don't leak into the graph. `campaignId` is also
+  // selected so impersonation scoping (below) can reconcile each account/post's
+  // campaign against the bound org — dropped before the response is built.
   const connectedAccounts = await prisma.connectedAccount.findMany({
     where: {
       userId: userId!,
       disconnectedAt: null,
       ...(campaignId ? { campaignId } : {}),
     },
-    select: { id: true },
+    select: { id: true, campaignId: true },
   });
-  const accountIds = new Set(connectedAccounts.map((a) => a.id));
 
   // 1. Get scheduled posts
-  const scheduledPosts = await prisma.scheduledPost.findMany({
+  const allScheduledPosts = await prisma.scheduledPost.findMany({
     where: {
       userId: userId!,
       ...(campaignId ? { campaignId } : {}),
@@ -42,6 +49,7 @@ export async function GET(req: NextRequest) {
       id: true,
       scheduledAt: true,
       status: true,
+      campaignId: true,
       targets: {
         select: {
           viewCount: true,
@@ -51,6 +59,36 @@ export async function GET(req: NextRequest) {
       },
     },
   });
+
+  // Impersonation scope (TENANT-BOUND): under "View as" only accounts/posts whose
+  // CAMPAIGN is owned by the bound org (`scopeOrgId`) may feed the graph — a
+  // leader viewing member M must never chart M's other-brand reach. Accounts/
+  // posts with NO campaign linkage are denied under impersonation (fail-closed).
+  // ONE batched resolve over the union of both sources' campaign ids. No-op /
+  // byte-identical when not impersonating.
+  const scopedCampaignIds = impersonating
+    ? await scopeControlledCampaignIds(scopeOrgId!, [
+        ...connectedAccounts
+          .map((a) => a.campaignId)
+          .filter((c): c is string => c !== null),
+        ...allScheduledPosts
+          .map((p) => p.campaignId)
+          .filter((c): c is string => c !== null),
+      ])
+    : null;
+  const accountIds = new Set(
+    (scopedCampaignIds
+      ? connectedAccounts.filter(
+          (a) => a.campaignId !== null && scopedCampaignIds.has(a.campaignId),
+        )
+      : connectedAccounts
+    ).map((a) => a.id),
+  );
+  const scheduledPosts = scopedCampaignIds
+    ? allScheduledPosts.filter(
+        (p) => p.campaignId !== null && scopedCampaignIds.has(p.campaignId),
+      )
+    : allScheduledPosts;
 
   // Collect platformPostIds already counted via ScheduledPost targets
   const countedPlatformPostIds = new Set<string>();
