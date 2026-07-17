@@ -1,8 +1,16 @@
 // @vitest-environment jsdom
-import { afterEach, describe, expect, it, vi } from "vitest"
-import { act, render, screen } from "@testing-library/react"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { render, screen } from "@testing-library/react"
 
 import { RippleLoader } from "@/components/shadcn/ripple-loader"
+import {
+  __resetRippleOverlayForTests,
+  RO_CREST_TRAVEL_MS,
+  RO_IDLE_AT_MS,
+  RO_RELEASE_GRACE_MS,
+  RO_REVEAL_MS,
+  RO_REVEAL_READY_MS,
+} from "@/components/shadcn/ripple-overlay"
 
 /**
  * Override window.matchMedia so `(prefers-reduced-motion: reduce)` reports the
@@ -22,246 +30,195 @@ function setReducedMotion(matches: boolean) {
   })) as unknown as typeof window.matchMedia
 }
 
+const bodyOverlay = () =>
+  document.querySelector<HTMLElement>('[data-testid="ripple-overlay"]')
+
+beforeEach(() => {
+  setReducedMotion(false)
+})
+
 afterEach(() => {
+  __resetRippleOverlayForTests()
   setReducedMotion(false)
   vi.useRealTimers()
 })
 
-// Timeline constants mirrored from the component (owner spec 2026-07-17).
-const IMPACT_MS = 500
-const RING_STAGGER_MS = 140
-const REVEAL_AT_MS = 1500
-const REVEAL_DONE_MS = 1950
-const REPLAY_HOLD_MS = 600
-const REPLAY_FADE_IN_MS = 500
-
-describe("RippleLoader — one-shot water-drop reveal (drop variant)", () => {
-  it("renders the full choreography cast: droplet, splash rebound, sheen, five wave fronts", () => {
-    setReducedMotion(false)
+describe("RippleLoader — managed full-screen drop (the Suspense-yank fix)", () => {
+  it("renders a plain in-tree veil and mounts the body overlay", () => {
+    vi.useFakeTimers()
     render(<RippleLoader variant="drop" />)
 
     const loader = screen.getByTestId("ripple-loader")
     expect(loader).toHaveAttribute("data-variant", "drop")
-    expect(loader).toHaveAttribute("data-reduced", "false")
+    expect(loader).toHaveAttribute("data-managed", "true")
     expect(loader).toHaveAttribute("role", "status")
+
+    expect(bodyOverlay()).not.toBeNull()
+    // The animation cast lives in the OVERLAY, not the yankable React tree.
+    expect(loader.querySelector('[data-testid="rlo-crest"]')).toBeNull()
+    expect(bodyOverlay()!.querySelectorAll('[data-testid="rlo-crest"]')).toHaveLength(3)
+  })
+
+  it("SURVIVES unmount: the overlay outlives the component and completes the reveal on its own", () => {
+    vi.useFakeTimers()
+    const { unmount } = render(<RippleLoader variant="drop" />)
+    vi.advanceTimersByTime(200)
+
+    unmount() // Suspense resolved — the fallback is yanked mid-droplet
+
+    // The water does NOT vanish with the component…
+    expect(screen.queryByTestId("ripple-loader")).toBeNull()
+    expect(bodyOverlay()).not.toBeNull()
+    expect(bodyOverlay()!.dataset.phase).toBe("running")
+
+    // …it plays to the reveal checkpoint, wipes open, then removes itself.
+    vi.advanceTimersByTime(RO_REVEAL_READY_MS - 200 + RO_RELEASE_GRACE_MS)
+    expect(bodyOverlay()!.dataset.phase).toBe("revealing")
+    vi.advanceTimersByTime(RO_REVEAL_MS)
+    expect(bodyOverlay()).toBeNull()
+  })
+
+  it("two managed loaders in a route transition share ONE overlay and only the last unmount releases it", () => {
+    vi.useFakeTimers()
+    const first = render(<RippleLoader variant="drop" />)
+    const second = render(<RippleLoader variant="drop" />)
+    expect(document.querySelectorAll('[data-testid="ripple-overlay"]')).toHaveLength(1)
+
+    first.unmount()
+    vi.advanceTimersByTime(20_000)
+    expect(bodyOverlay()).not.toBeNull()
+    expect(bodyOverlay()!.dataset.phase).toBe("running")
+
+    second.unmount()
+    vi.advanceTimersByTime(RO_RELEASE_GRACE_MS + RO_REVEAL_MS + 1)
+    expect(bodyOverlay()).toBeNull()
+  })
+
+  it("managed + reduced motion: overlay renders the reduced veil, no choreography", () => {
+    vi.useFakeTimers()
+    setReducedMotion(true)
+    render(<RippleLoader variant="drop" />)
+    expect(screen.getByTestId("ripple-loader")).toHaveAttribute("data-reduced", "true")
+    expect(bodyOverlay()!.dataset.phase).toBe("reduced")
+    expect(bodyOverlay()!.querySelectorAll('[data-testid="rlo-crest"]')).toHaveLength(0)
+  })
+})
+
+describe("RippleLoader — bounded drop (in-container previews and section gates)", () => {
+  it('className="absolute" opts into bounded mode: full cast in-tree, NO body overlay', () => {
+    vi.useFakeTimers()
+    render(<RippleLoader variant="drop" className="absolute" />)
+
+    const loader = screen.getByTestId("ripple-loader")
+    expect(loader).toHaveAttribute("data-managed", "false")
+    expect(bodyOverlay()).toBeNull()
 
     expect(screen.getByTestId("ripple-drop")).toBeInTheDocument()
     expect(screen.getByTestId("ripple-rebound")).toBeInTheDocument()
-    expect(screen.getByTestId("ripple-sheen")).toBeInTheDocument()
-    expect(screen.getAllByTestId("ripple-ring")).toHaveLength(5)
-    // The motionless fallback must NOT be present when motion is allowed.
+    expect(screen.getByTestId("ripple-wobble")).toBeInTheDocument()
+    expect(screen.getAllByTestId("ripple-crest")).toHaveLength(3)
+    expect(screen.getAllByTestId("ripple-breath")).toHaveLength(2)
     expect(screen.queryByTestId("ripple-fade")).toBeNull()
   })
 
-  it("wave fronts and sheen are sized to reach past the screen edge (165vmax)", () => {
-    setReducedMotion(false)
-    render(<RippleLoader variant="drop" />)
-
-    for (const ring of screen.getAllByTestId("ripple-ring")) {
-      expect(ring.style.width).toBe("165vmax")
-      expect(ring.style.height).toBe("165vmax")
-    }
-    const sheen = screen.getByTestId("ripple-sheen")
-    expect(sheen.style.width).toBe("165vmax")
-    expect(sheen.style.height).toBe("165vmax")
-  })
-
-  it("nothing disturbs the water before impact: every ripple element waits for the drop to land", () => {
-    setReducedMotion(false)
-    render(<RippleLoader variant="drop" />)
-
-    // Wave fronts fire AT or AFTER impact, staggered, and run exactly once —
-    // this is a one-shot reveal, not a loop. A negative delay here would mean
-    // rings visible before the droplet lands (spec violation).
-    screen.getAllByTestId("ripple-ring").forEach((ring, i) => {
-      expect(ring.style.animationName).toBe("rl-wavefront")
-      expect(parseFloat(ring.style.animationDelay)).toBe(IMPACT_MS + i * RING_STAGGER_MS)
-      expect(ring.style.animationIterationCount).toBe("1")
-    })
-    const sheen = screen.getByTestId("ripple-sheen")
-    expect(parseFloat(sheen.style.animationDelay)).toBe(IMPACT_MS)
-    expect(sheen.style.animationIterationCount).toBe("1")
-    // The rebound droplet pops only after the splash begins.
-    const rebound = screen.getByTestId("ripple-rebound")
-    expect(parseFloat(rebound.style.animationDelay)).toBeGreaterThanOrEqual(IMPACT_MS)
-  })
-
-  it("wave fronts are feathered gradient bands (water ridges), not hard outlines", () => {
-    setReducedMotion(false)
-    render(<RippleLoader variant="drop" />)
-
-    for (const ring of screen.getAllByTestId("ripple-ring")) {
-      expect(ring.style.background).toContain("radial-gradient")
-      // No border-based ring — the border approach reads as a drawn circle.
-      expect(ring.style.borderWidth || "").toBe("")
-    }
-  })
-
-  it("reveals the page: overlay opacity drops to 0 only after REVEAL_AT_MS, not before", () => {
+  it("bounded mode is PURE CSS — it schedules zero timers", () => {
     vi.useFakeTimers()
-    setReducedMotion(false)
-    render(<RippleLoader variant="drop" />)
-
-    const cycleEl = () => screen.getByTestId("ripple-drop-cycle")
-    // Mid-ripple: still fully opaque — the white must NOT start fading while
-    // the rings are only part-way out.
-    act(() => {
-      vi.advanceTimersByTime(REVEAL_AT_MS - 100)
-    })
-    expect(cycleEl().getAttribute("data-phase")).toBe("running")
-    expect(cycleEl().style.opacity).toBe("1")
-
-    act(() => {
-      vi.advanceTimersByTime(200) // now past REVEAL_AT_MS
-    })
-    expect(cycleEl().getAttribute("data-phase")).toBe("revealed")
-    expect(cycleEl().style.opacity).toBe("0")
-  })
-
-  it("replays only after the reveal has FULLY completed plus the hold — never mid-fade (anti-strobe)", () => {
-    vi.useFakeTimers()
-    setReducedMotion(false)
-    render(<RippleLoader variant="drop" />)
-
-    const cycleEl = () => screen.getByTestId("ripple-drop-cycle")
-
-    // During the fade and through the post-reveal hold: still revealed,
-    // opacity stays 0 — no replay may re-whiten the screen in this window.
-    act(() => {
-      vi.advanceTimersByTime(REVEAL_DONE_MS + REPLAY_HOLD_MS - 50)
-    })
-    expect(cycleEl().getAttribute("data-phase")).toBe("revealed")
-    expect(cycleEl().style.opacity).toBe("0")
-
-    // Then the white refills (its own gentle fade-back)…
-    act(() => {
-      vi.advanceTimersByTime(100)
-    })
-    expect(cycleEl().getAttribute("data-phase")).toBe("refilling")
-    expect(cycleEl().style.opacity).toBe("1")
-
-    // …and only after the refill completes does the next cycle's droplet fall.
-    act(() => {
-      vi.advanceTimersByTime(REPLAY_FADE_IN_MS)
-    })
-    expect(cycleEl().getAttribute("data-phase")).toBe("running")
-  })
-
-  it("cleans up every pending timer on unmount", () => {
-    vi.useFakeTimers()
-    setReducedMotion(false)
-    const { unmount } = render(<RippleLoader variant="drop" />)
-    expect(vi.getTimerCount()).toBeGreaterThan(0)
-    unmount()
+    render(<RippleLoader variant="drop" className="absolute" />)
     expect(vi.getTimerCount()).toBe(0)
   })
 
-  it("honours a custom label in both variants", () => {
-    setReducedMotion(false)
-    const { unmount } = render(<RippleLoader variant="inline" label="SAVING" />)
-    expect(screen.getByText("SAVING")).toBeInTheDocument()
-    unmount()
+  it("an explicit bounded prop wins over the className heuristic", () => {
+    vi.useFakeTimers()
+    render(<RippleLoader variant="drop" bounded />)
+    expect(screen.getByTestId("ripple-loader")).toHaveAttribute("data-managed", "false")
+    expect(bodyOverlay()).toBeNull()
+  })
 
-    render(<RippleLoader variant="drop" label="SYNCING" />)
-    expect(screen.getByTestId("ripple-loader")).toHaveAttribute("aria-label", "SYNCING")
+  it("crest train disperses: increasing travel/delay, decreasing amplitude, one-shot only", () => {
+    render(<RippleLoader variant="drop" className="absolute" />)
+    const crests = screen.getAllByTestId("ripple-crest")
+    const durations = crests.map((c) => parseFloat(c.style.animationDuration))
+    const delays = crests.map((c) => parseFloat(c.style.animationDelay))
+    const peaks = crests.map((c) => parseFloat(c.style.getPropertyValue("--rl-peak")))
+    expect(durations).toEqual([...RO_CREST_TRAVEL_MS])
+    for (let i = 1; i < 3; i++) {
+      expect(delays[i]).toBeGreaterThan(delays[i - 1])
+      expect(peaks[i]).toBeLessThan(peaks[i - 1])
+    }
+    for (const crest of crests) {
+      expect(crest.style.animationIterationCount).toBe("1")
+      expect(crest.style.background).toContain("radial-gradient")
+      expect(crest.style.borderWidth || "").toBe("")
+    }
+  })
+
+  it("breathing swells start only at the idle checkpoint and loop; the droplet never loops", () => {
+    render(<RippleLoader variant="drop" className="absolute" />)
+    for (const breath of screen.getAllByTestId("ripple-breath")) {
+      expect(parseFloat(breath.style.animationDelay)).toBeGreaterThanOrEqual(RO_IDLE_AT_MS)
+      expect(breath.style.animationIterationCount).toBe("infinite")
+    }
+    expect(screen.getByTestId("ripple-drop").style.animationIterationCount).toBe("1, 1")
+  })
+
+  it("bounded + reduced motion: plain fade, no cast", () => {
+    setReducedMotion(true)
+    render(<RippleLoader variant="drop" className="absolute" />)
+    expect(screen.getByTestId("ripple-fade")).toBeInTheDocument()
+    expect(screen.queryByTestId("ripple-drop")).toBeNull()
+    expect(screen.queryAllByTestId("ripple-crest")).toHaveLength(0)
+    expect(bodyOverlay()).toBeNull()
   })
 })
 
 describe("RippleLoader — inline variant (steady mini pulse)", () => {
   it("renders two looping rings and a LOADING label, no overlay machinery", () => {
-    setReducedMotion(false)
+    vi.useFakeTimers()
     render(<RippleLoader variant="inline" />)
 
     const loader = screen.getByTestId("ripple-loader")
     expect(loader).toHaveAttribute("data-variant", "inline")
     expect(screen.getAllByTestId("ripple-ring")).toHaveLength(2)
     expect(screen.getByText("LOADING")).toBeInTheDocument()
-    expect(screen.queryByTestId("ripple-drop-cycle")).toBeNull()
-    expect(screen.queryByTestId("ripple-fade")).toBeNull()
-  })
-
-  it("schedules zero timers — the mini loop is pure CSS", () => {
-    vi.useFakeTimers()
-    setReducedMotion(false)
-    render(<RippleLoader variant="inline" />)
-    expect(vi.getTimerCount()).toBe(0)
-  })
-})
-
-describe("RippleLoader — prefers-reduced-motion", () => {
-  it("drop variant skips droplet, rebound, sheen, and rings entirely — plain fade only", () => {
-    setReducedMotion(true)
-    render(<RippleLoader variant="drop" />)
-
-    const loader = screen.getByTestId("ripple-loader")
-    expect(loader).toHaveAttribute("data-reduced", "true")
-    expect(screen.getByTestId("ripple-fade")).toBeInTheDocument()
-    expect(screen.queryByTestId("ripple-drop")).toBeNull()
-    expect(screen.queryByTestId("ripple-rebound")).toBeNull()
-    expect(screen.queryByTestId("ripple-sheen")).toBeNull()
-    expect(screen.queryAllByTestId("ripple-ring")).toHaveLength(0)
-  })
-
-  it("drop variant schedules NO reveal/replay timers when reduced — no hidden cycling", () => {
-    vi.useFakeTimers()
-    setReducedMotion(true)
-    render(<RippleLoader variant="drop" />)
-    // The reduced effect resolves via matchMedia synchronously in the mount
-    // effect; after that no choreography timers may exist.
+    expect(bodyOverlay()).toBeNull()
     expect(vi.getTimerCount()).toBe(0)
   })
 
-  it("inline variant swaps to a motionless fade fallback with no rings", () => {
+  it("inline + reduced motion swaps to a motionless fade fallback with no rings", () => {
     setReducedMotion(true)
     render(<RippleLoader variant="inline" />)
-
     expect(screen.getByTestId("ripple-loader")).toHaveAttribute("data-reduced", "true")
     expect(screen.getByTestId("ripple-fade")).toBeInTheDocument()
-    expect(screen.getByText("LOADING")).toBeInTheDocument()
     expect(screen.queryAllByTestId("ripple-ring")).toHaveLength(0)
   })
 })
 
-describe("RippleLoader — pre-hydration reduced-motion CSS suppression", () => {
-  // usePrefersReducedMotion starts false and only resolves post-mount, so SSR /
-  // the first client paint renders animated elements even for reduced-motion
-  // users. A CSS @media (prefers-reduced-motion: reduce) branch must suppress
-  // them from the markup regardless of the JS state — verified with JS FULL
-  // motion here.
-  it("every animated element (drop, rebound, sheen, rings) carries the .rl-motion suppression class", () => {
-    setReducedMotion(false)
-    render(<RippleLoader variant="drop" />)
+describe("RippleLoader — labels and pre-hydration motion suppression", () => {
+  it("honours a custom label in both variants", () => {
+    const { unmount } = render(<RippleLoader variant="inline" label="SAVING" />)
+    expect(screen.getByText("SAVING")).toBeInTheDocument()
+    unmount()
 
-    for (const ring of screen.getAllByTestId("ripple-ring")) {
-      expect(ring.className).toContain("rl-motion")
+    render(<RippleLoader variant="drop" label="SYNCING" className="absolute" />)
+    expect(screen.getByTestId("ripple-loader")).toHaveAttribute("aria-label", "SYNCING")
+  })
+
+  it("every bounded animated element carries the .rl-motion suppression class", () => {
+    render(<RippleLoader variant="drop" className="absolute" />)
+    for (const id of ["ripple-drop", "ripple-rebound", "ripple-wobble"]) {
+      expect(screen.getByTestId(id).className).toContain("rl-motion")
     }
-    expect(screen.getByTestId("ripple-drop").className).toContain("rl-motion")
-    expect(screen.getByTestId("ripple-rebound").className).toContain("rl-motion")
-    expect(screen.getByTestId("ripple-sheen").className).toContain("rl-motion")
+    for (const crest of screen.getAllByTestId("ripple-crest")) {
+      expect(crest.className).toContain("rl-motion")
+    }
   })
 
   it("ships the prefers-reduced-motion @media rule that disables .rl-motion animation", () => {
-    setReducedMotion(false)
-    render(<RippleLoader variant="drop" />)
-
-    const styleEl = screen.getByTestId("ripple-loader").querySelector("style")
-    expect(styleEl).not.toBeNull()
-    const css = styleEl?.textContent ?? ""
-    expect(css).toContain("prefers-reduced-motion: reduce")
-    expect(css).toContain(".rl-motion")
-    expect(css).toContain("animation: none !important")
-  })
-
-  it("also suppresses the inline variant's animated elements", () => {
-    setReducedMotion(false)
-    render(<RippleLoader variant="inline" />)
-
-    for (const ring of screen.getAllByTestId("ripple-ring")) {
-      expect(ring.className).toContain("rl-motion")
-    }
-    expect(screen.getByTestId("ripple-drop").className).toContain("rl-motion")
+    render(<RippleLoader variant="drop" className="absolute" />)
     const css =
       screen.getByTestId("ripple-loader").querySelector("style")?.textContent ?? ""
     expect(css).toContain("prefers-reduced-motion: reduce")
+    expect(css).toContain(".rl-motion")
+    expect(css).toContain("animation: none !important")
   })
 })
