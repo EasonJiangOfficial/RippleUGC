@@ -19,12 +19,6 @@ vi.mock("@/lib/prisma", () => ({
     user: { findUnique: (a: unknown) => mockUserFindUnique(a) },
   },
 }));
-vi.mock("@/lib/community/discord-digest", () => ({
-  resolveDigestDiscordStatus: vi.fn().mockResolvedValue({
-    connected: false,
-    digestEnabled: false,
-  }),
-}));
 vi.mock("@/lib/community/creator-info", () => ({
   resolveMemberPortfolioUrl: (a: unknown) => mockResolveUrl(a),
 }));
@@ -92,13 +86,22 @@ describe("GET /info", () => {
         meetingDayOfWeek: 3,
         meetingTime: "14:00",
         portfolioUrl: null,
-        discordDigestEnabled: false,
       },
       email: "member@x.com",
       suggestedPortfolioUrl: "https://jane.rippleugc.com",
-      discord: { connected: false, digestEnabled: false },
     });
     expect(mockResolveUrl).toHaveBeenCalledWith({ id: "u1", email: "member@x.com" });
+  });
+
+  // Round 2: the digest relocation (AlertsDigestCreatorList) made
+  // discordDigestEnabled / discord{connected,channelMapped} dead payload on
+  // this GET — no remaining consumer reads them. Pruned; regression guard so
+  // they don't silently creep back in via a shared select/response shape.
+  it("no longer returns the pruned discordDigestEnabled / discord fields", async () => {
+    const res = await GET(new NextRequest("https://app/x"), params("u1"));
+    const body = (await res.json()) as Record<string, unknown>;
+    expect(body).not.toHaveProperty("discord");
+    expect(body.info).not.toHaveProperty("discordDigestEnabled");
   });
 });
 

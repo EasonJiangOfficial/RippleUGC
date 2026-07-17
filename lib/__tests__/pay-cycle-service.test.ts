@@ -33,6 +33,7 @@ vi.mock("@/lib/prisma", () => ({
 import {
   calculateLivePayCycleOwedEntries,
   calculatePayCycleEntries,
+  computePreviewPayCycleEntries,
 } from "@/lib/pay-cycle-service";
 import { Prisma } from "@prisma/client";
 
@@ -1291,5 +1292,55 @@ describe("pay-cycle self-payment backstop (dual-account F1)", () => {
       expect.stringContaining("BLOCKED self-payment"),
     );
     errSpy.mockRestore();
+  });
+});
+
+// ── Fix-round I (I-1): the PURE, non-persisting funding-preview calculator ────
+describe("computePreviewPayCycleEntries (I-1 pure preview)", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockPrisma.platformPost.findMany.mockResolvedValue([]);
+  });
+
+  it("returns the same per-creator owed values the close would materialise", async () => {
+    const campaign = makeCampaign(); // paymentPerVideo 25, basePayMinViews 0
+    mockPrisma.payCycle.findUnique.mockResolvedValue(makePayCycle(campaign));
+    mockPrisma.scheduledPost.findMany.mockResolvedValue([
+      makePost("creator-a", [100]),
+      makePost("creator-b", [50]),
+    ]);
+
+    const entries = await computePreviewPayCycleEntries("pc-1");
+
+    const byCreator = new Map(entries.map((e) => [e.creatorId, money(e.totalPay)]));
+    // One published video each at the $25 flat rate.
+    expect(byCreator.get("creator-a")).toBe(25);
+    expect(byCreator.get("creator-b")).toBe(25);
+  });
+
+  it("writes NOTHING — no PayCycleEntry upsert/delete, no cycle-total rewrite (the whole point of I-1)", async () => {
+    const campaign = makeCampaign();
+    mockPrisma.payCycle.findUnique.mockResolvedValue(makePayCycle(campaign));
+    mockPrisma.scheduledPost.findMany.mockResolvedValue([
+      makePost("creator-a", [100]),
+    ]);
+
+    await computePreviewPayCycleEntries("pc-1");
+
+    // The GET can never rewrite a cycle a concurrent close already CLOSED, because it
+    // performs ZERO writes. Any of these firing means the preview mutates payout data.
+    expect(mockPrisma.payCycleEntry.upsert).not.toHaveBeenCalled();
+    expect(mockPrisma.payCycleEntry.deleteMany).not.toHaveBeenCalled();
+    expect(mockPrisma.payCycleEntry.aggregate).not.toHaveBeenCalled();
+    expect(mockPrisma.payCycle.update).not.toHaveBeenCalled();
+  });
+
+  it("throws 'Pay cycle not found' (route maps to 404) when the cycle was deleted mid-request", async () => {
+    mockPrisma.payCycle.findUnique.mockResolvedValue(null);
+
+    await expect(computePreviewPayCycleEntries("gone")).rejects.toThrow(
+      "Pay cycle not found",
+    );
+    expect(mockPrisma.payCycleEntry.upsert).not.toHaveBeenCalled();
   });
 });

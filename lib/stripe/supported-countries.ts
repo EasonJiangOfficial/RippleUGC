@@ -18,10 +18,13 @@
  * them. (`recipient` + Global Payouts is a different product/architecture and is
  * intentionally out of scope here.)
  *
- * MONEY MODEL: the brand funds in USD, transfers stay in USD (the platform's
- * settlement currency), and Stripe converts to the creator's local currency at
- * the payout step (a small cross-border fee may apply). No currency is threaded
- * into transfers — see lib/stripe/connect.ts createTransfer (currency "usd").
+ * MONEY MODEL: the brand funds in USD and transfers stay in USD (the platform's
+ * settlement currency). Stripe applies any currency conversion to the creator's
+ * local currency itself — per docs.stripe.com/connect/currencies the FX can occur
+ * on the TRANSFER (when the platform and connected-account balance currencies
+ * differ) or later at the bank payout, so we do NOT promise a single fixed
+ * conversion step here; a cross-border fee and FX spread may apply. No currency is
+ * threaded into transfers — see lib/stripe/connect.ts createTransfer (currency "usd").
  *
  * The `country` param on account creation needs an ISO 3166-1 alpha-2 code, not a
  * region, so "EEA" is expanded to its member states (EU-27 + Iceland,

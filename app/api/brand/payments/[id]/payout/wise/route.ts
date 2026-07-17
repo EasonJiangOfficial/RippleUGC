@@ -21,8 +21,11 @@ import { decrypt } from "@/lib/encrypt";
 import { createNotification } from "@/lib/notification-service";
 import { sendWisePayout } from "@/lib/payout/wise-payouts";
 import { blockIfCommunityOrg } from "@/lib/community";
+import { guardAdminImpersonation } from "@/lib/admin/impersonation";
 import { isConnectManagedPayout } from "@/lib/stripe/connect-guard";
 import { acquirePayCycleBoundaryLock } from "@/lib/pay-cycle-boundary-lock";
+import { recordAlert } from "@/lib/alerts/record";
+import { ALERT_SOURCES, ALERT_CODES } from "@/lib/alerts/registry";
 
 interface WisePayoutDetails {
   wiseEmail?: string;
@@ -44,8 +47,22 @@ export async function POST(
   _req: NextRequest,
   { params }: { params: Promise<{ id: string }> },
 ): Promise<NextResponse> {
-  const { brandId, error } = await requireBrandSession();
+  const { brandId, teamRole, error } = await requireBrandSession();
   if (error) return error;
+
+  // Codex G13(b): a manual Pay-Now moves REAL money — gate it with the same
+  // money-action stack as the retry-wise-batch / payout-method routes. OWNER-only:
+  // VA seats (teamRole=MANAGER) must not initiate a payout.
+  if (teamRole !== "OWNER") {
+    return NextResponse.json(
+      { error: "Only owners can send a payout" },
+      { status: 403 },
+    );
+  }
+
+  // An admin acting-AS a brand must never initiate that brand's real payout.
+  const guarded = await guardAdminImpersonation();
+  if (guarded) return guarded;
 
   // COMMUNITY orgs are metrics-only — no payouts.
   const communityBlocked = await blockIfCommunityOrg(brandId!);
@@ -192,20 +209,98 @@ export async function POST(
   }
 
   // ── Execute Wise payout ─────────────────────────────────────────────────
-  const result = await sendWisePayout(brandId!, {
-    paymentId: payment.id,
-    recipientEmail: wiseEmail,
-    recipientWiseLink: details?.wisePaymentLink,
-    recipientName,
-    amount: toNum(payment.amount),
-    currency: "USD",
-  });
+  // Codex G3(c)(F4): pass the SAME pre-fund onTransferCreated persist hook the batch
+  // lane passes, so a crash between transfer-create and fund leaves a SENT row with
+  // its providerPayoutId set (covered by the 6h stuck alert) — never an invisible
+  // SENT/null-id strand that the null-id sweep would otherwise flag as lost.
+  const result = await sendWisePayout(
+    brandId!,
+    {
+      paymentId: payment.id,
+      recipientEmail: wiseEmail,
+      recipientWiseLink: details?.wisePaymentLink,
+      recipientName,
+      amount: toNum(payment.amount),
+      currency: "USD",
+    },
+    {
+      onTransferCreated: async (transferId) => {
+        const idStr = String(transferId);
+        await prisma.$transaction(async (db) => {
+          await db.payment.update({
+            where: { id: payment.id },
+            data: { providerPayoutId: idStr },
+          });
+          await db.paymentTransaction.upsert({
+            where: { paymentId: payment.id },
+            create: {
+              paymentId: payment.id,
+              provider: "WISE",
+              providerPayoutId: idStr,
+              providerStatus: "CREATED",
+              responsePayload: { transferId } as unknown as object,
+            },
+            update: { providerPayoutId: idStr, providerStatus: "CREATED" },
+          });
+        });
+      },
+    },
+  );
 
   const now = new Date();
 
   if (!result.ok) {
     const failureReason = result.error ?? "Unknown Wise error";
 
+    // Codex G3(F4): AMBIGUOUS funding AFTER the transfer was created — outcome
+    // unknown. LEAVE the row SENT (the claim set it; the pre-fund hook persisted the
+    // id) so the hourly track backstop + the 6h stuck alert reconcile it. Never guess
+    // FAILED; never notify the creator (money unconfirmed).
+    if (result.fundingOutcome === "AMBIGUOUS" && result.transferId != null) {
+      const transferIdStr = String(result.transferId);
+      await prisma.$transaction(async (db) => {
+        await db.payment.update({
+          where: { id: payment.id },
+          data: { providerPayoutId: transferIdStr },
+        });
+        await db.paymentTransaction.upsert({
+          where: { paymentId: payment.id },
+          create: {
+            paymentId: payment.id,
+            provider: "WISE",
+            providerPayoutId: transferIdStr,
+            providerStatus: "FUNDING_INDETERMINATE",
+            responsePayload: { error: failureReason } as unknown as object,
+          },
+          update: {
+            providerPayoutId: transferIdStr,
+            providerStatus: "FUNDING_INDETERMINATE",
+            responsePayload: { error: failureReason } as unknown as object,
+          },
+        });
+      });
+      await recordAlert({
+        severity: "ERROR",
+        source: ALERT_SOURCES.API_BRAND_WISE_PAYOUT,
+        code: ALERT_CODES.WISE_FUND_INDETERMINATE,
+        message: `Payment ${payment.id}: manual Wise payout funding outcome INDETERMINATE (${failureReason}) after transfer ${transferIdStr} was created. Left SENT for reconciliation — the track backstop + 6h stuck alert resolve it. Creator NOT notified (money unconfirmed).`,
+        entityType: "payment",
+        entityId: payment.id,
+        context: {
+          paymentId: payment.id,
+          brandId: brandId!,
+          transferId: result.transferId,
+        },
+      });
+      // The row is in flight / being reconciled — 202 Accepted, no creator notice.
+      return NextResponse.json(
+        { ok: true, paymentId: payment.id, status: "SENT", reconciling: true },
+        { status: 202 },
+      );
+    }
+
+    // Definitive REJECTED (money did NOT move), OR a transfer-CREATE failure /
+    // no-id ambiguous → FAILED.
     await prisma.$transaction(async (db) => {
       await db.payment.update({
         where: { id: payment.id },
@@ -231,6 +326,23 @@ export async function POST(
         },
       });
     });
+
+    if (result.fundingOutcome === "REJECTED") {
+      await recordAlert({
+        severity: "ERROR",
+        source: ALERT_SOURCES.API_BRAND_WISE_PAYOUT,
+        code: ALERT_CODES.WISE_FUND_REJECTED,
+        message: `Payment ${payment.id}: Wise DEFINITIVELY rejected funding (${failureReason}${result.errorCode ? `, errorCode ${result.errorCode}` : ""})${result.transferId != null ? ` for transfer ${result.transferId}` : ""}. Marked FAILED; no money moved.`,
+        entityType: "payment",
+        entityId: payment.id,
+        context: {
+          paymentId: payment.id,
+          brandId: brandId!,
+          transferId: result.transferId ?? null,
+          errorCode: result.errorCode ?? null,
+        },
+      });
+    }
 
     await createNotification({
       userId: brandId!,

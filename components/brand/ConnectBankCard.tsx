@@ -106,7 +106,16 @@ const MANDATE_TEXT =
 
 // ─── Component ────────────────────────────────────────────────────────────────
 
-export function ConnectBankCard() {
+interface ConnectBankCardProps {
+  /**
+   * Codex D9 — invoked after a successful connect or disconnect with the new
+   * funding status, so a parent (the payments page) can re-probe and keep its
+   * auto-pay label consistent with the server.
+   */
+  onFundingChanged?: (status: FundingStatus) => void;
+}
+
+export function ConnectBankCard({ onFundingChanged }: ConnectBankCardProps = {}) {
   const toast = useToast();
   const [available, setAvailable] = useState<boolean | null>(null);
   const [source, setSource] = useState<FundingSourceResponse | null>(null);
@@ -264,8 +273,12 @@ export function ConnectBankCard() {
         );
       }
 
-      setSource(confirmData as FundingSourceResponse);
+      const connectedSource = confirmData as FundingSourceResponse;
+      setSource(connectedSource);
       setMandateAccepted(false);
+      // Codex D9: tell the parent the funding source changed so the payments-page
+      // auto-pay label re-syncs without a reload.
+      onFundingChanged?.(connectedSource.status);
       toast.success("Bank account connected");
     } catch (err: unknown) {
       const message =
@@ -274,7 +287,7 @@ export function ConnectBankCard() {
     } finally {
       setIsConnecting(false);
     }
-  }, [isConnecting, mandateAccepted, toast]);
+  }, [isConnecting, mandateAccepted, toast, onFundingChanged]);
 
   const disconnectBank = useCallback(async () => {
     if (isDisconnecting) return;
@@ -291,9 +304,13 @@ export function ConnectBankCard() {
             : "Could not disconnect the bank",
         );
       }
-      setSource(data as FundingSourceResponse);
+      const disconnectedSource = data as FundingSourceResponse;
+      setSource(disconnectedSource);
       setConfirmDisconnect(false);
       setMandateAccepted(false);
+      // Codex D9: notify the parent so its auto-pay label reflects the removed
+      // funding source immediately.
+      onFundingChanged?.(disconnectedSource.status);
       toast.success("Bank disconnected");
     } catch (err: unknown) {
       toast.error(
@@ -302,7 +319,7 @@ export function ConnectBankCard() {
     } finally {
       setIsDisconnecting(false);
     }
-  }, [isDisconnecting, toast]);
+  }, [isDisconnecting, toast, onFundingChanged]);
 
   // Flag off / not a brand owner / error → render nothing.
   if (available === false) return null;

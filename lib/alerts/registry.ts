@@ -32,6 +32,7 @@ export const ALERT_SOURCES = {
   VA_WARMUP_REMINDER: "worker/va-warmup-reminder",
   DRIVE_WATCH: "worker/drive-watch",
   STRIPE_CONNECT_PAYOUTS: "worker/stripe-connect-payouts",
+  WISE_BATCH_PAYOUTS: "worker/wise-batch-payouts",
   WORKER_PROCESS: "worker/process",
   MATCH_VIDEOS: "worker/match-videos",
   ALERT_WEBHOOK_DISPATCH: "worker/alert-webhook-dispatch",
@@ -45,6 +46,7 @@ export const ALERT_SOURCES = {
   CRON_BRAND_INSPIRATION_RECONCILER: "cron/brand-inspiration-reconciler",
   CRON_ALERT_CLEANUP: "cron/alert-cleanup",
   CRON_REFERRAL_WITHDRAWAL_RECONCILE: "cron/referral-withdrawal-reconcile",
+  API_REFERRAL_WITHDRAWAL: "api/referral-withdrawal",
   CRON_STRIPE_RECONCILIATION: "cron/stripe-reconciliation",
   CRON_HEALTH_ALERT_DIGEST: "cron/health-alert-digest",
   CRON_CAPACITY_CHECK: "cron/capacity-check",
@@ -58,6 +60,7 @@ export const ALERT_SOURCES = {
   CRON_PAYDAY_VIEW_REFRESH: "cron/payday-view-refresh",
   CRON_SAPIENT_POLL_SWEEP: "cron/sapient-poll-sweep",
   CRON_STRIPE_CONNECT_PAYOUTS: "cron/stripe-connect-payouts",
+  CRON_WISE_BATCH_PAYOUTS: "cron/wise-batch-payouts",
   // ULTRA editor pool stale sweep (Inc 6b) — unclaimed >2h admin alerts.
   CRON_EDITOR_POOL_STALE_SWEEP: "cron/editor-pool-stale-sweep",
   // ULTRA late-rollover sweep (Inc 5b) — marks unfilmed script rows LATE past
@@ -67,6 +70,13 @@ export const ALERT_SOURCES = {
   // lib/posts/recover-scheduled.ts) — surfaces posts stranded past the
   // auto-publish window + genuinely-abandoned videoless shells.
   CRON_SCHEDULED_RECOVERY: "cron/scheduled-recovery",
+  // Manual Wise "Pay Now" lane (app/api/brand/payments/[id]/payout/wise). Records
+  // the SAME Wise-funding failure codes as the worker batch lane, but under an api/
+  // source so ops can tell an operator-triggered Pay-Now apart from the auto-batch.
+  API_BRAND_WISE_PAYOUT: "api/brand/wise-payout",
+  // Wise notifications endpoint (app/api/webhooks/wise). Post-CONFIRM reversals and
+  // payout-failure/refund events that need operator/brand attention are filed here.
+  API_WISE_WEBHOOK: "api/wise/webhook",
   // API routes — only the ones we actively wrap with withRouteAlerts
   API_STRIPE_WEBHOOK: "api/stripe/webhook",
   API_STRIPE_CHECKOUT: "api/stripe/checkout",
@@ -161,12 +171,167 @@ export const ALERT_CODES = {
   STRIPE_PLAN_CHARGE_REVERSED: "STRIPE_PLAN_CHARGE_REVERSED",
   STRIPE_RECONCILIATION_DIVERGENCE: "STRIPE_RECONCILIATION_DIVERGENCE",
   STRIPE_RECONCILIATION_FETCH_FAILED: "STRIPE_RECONCILIATION_FETCH_FAILED",
+  // Connect payout money-strand: a funded creator was flipped PENDING→INELIGIBLE
+  // at transfer time because their payout account is no longer READY — the
+  // brand's money was collected but won't move via Connect. Entity-scoped per
+  // (cycle, creator) so it dedupes. Operator must reconcile (manual payout).
+  STRIPE_PAYOUT_ACCOUNT_INELIGIBLE: "STRIPE_PAYOUT_ACCOUNT_INELIGIBLE",
+  // Connect payout money-strand: a funded creator's transfer amount computed to
+  // zero (or less) after ACH fees, so it was flipped PENDING→INELIGIBLE and never
+  // sent. Same money-strand class as above, distinct failure mode.
+  STRIPE_PAYOUT_ZERO_AMOUNT: "STRIPE_PAYOUT_ZERO_AMOUNT",
+  // Connect prep failed AFTER a pay cycle's close tx already committed. The cycle
+  // is CLOSED and its Payment rows were sentinel-stamped STRIPE_CONNECT inside
+  // the close tx, but the follow-up prep (which creates the PayCycleFunding /
+  // PayoutTransfer rows AND unlocks ineligible creators back to the legacy lane)
+  // threw — so the whole cycle is payable by NEITHER lane until prep is re-run.
+  // Entity-scoped per cycle. Operators must re-run prep or reconcile by hand.
+  STRIPE_CONNECT_PREP_FAILED: "STRIPE_CONNECT_PREP_FAILED",
+  // Strand-recovery sweep found a CLOSED cycle whose Payment rows are sentinel-
+  // locked STRIPE_CONNECT but which has ZERO PayCycleFunding rows (prep never
+  // committed — a throw the try/catch missed, or a process crash between the
+  // close-commit and prep), WHILE Stripe Connect is DISABLED. The sweep does not
+  // auto-recover when OFF (a re-prep would create transfers the fund job won't
+  // fire, and unattended sentinel-unlock on a money seam is too risky) — an
+  // operator must decide. Entity-scoped per cycle so it dedupes across ticks.
+  STRIPE_CONNECT_STRAND_DETECTED: "STRIPE_CONNECT_STRAND_DETECTED",
+  // Wise batch enqueue failed AFTER a WISE-routed pay cycle's close tx already
+  // committed. The cycle is CLOSED and its Payment rows were sentinel-stamped WISE
+  // inside the close tx, but the follow-up `wiseBatchPayoutQueue.add` threw — so no
+  // batch job will run. Rows stay PENDING+WISE (still payable by the manual Wise
+  // "Pay Now" lane by hand). The strand observer also catches this durably; we alert
+  // at the source so an operator sees it immediately. Entity-scoped per cycle.
+  WISE_BATCH_ENQUEUE_FAILED: "WISE_BATCH_ENQUEUE_FAILED",
+  // Strand observer found a CLOSED cycle with Payment rows sentinel-stamped WISE
+  // still PENDING past the threshold — the batch job never claimed them (enqueue
+  // failure, a job that errored before claiming, OR a legitimately unfunded/short
+  // balance the brand hasn't topped up). An operator/brand must reconcile: top up
+  // the Wise balance and re-run, or pay by hand. Entity-scoped per cycle (dedupes
+  // across hourly ticks).
+  WISE_BATCH_STRAND_DETECTED: "WISE_BATCH_STRAND_DETECTED",
+  // Codex F3(b) — the INVISIBLE strand: a Payment claimed SENT + provider=WISE but
+  // with providerPayoutId still NULL past the threshold. This is a row whose Wise
+  // transfer creation never persisted an id — a worker kill in the ~40s send window,
+  // or a FAILED-persist tx that threw before the id was saved. Such a row is invisible
+  // to resolveEligiblePayouts (PENDING/APPROVED only), the track backstop (needs
+  // providerPayoutId not-null), and the strand observer (PENDING/APPROVED only), so it
+  // would sit SENT forever with nobody paid and no signal. The sweep alerts (alert-only:
+  // the Wise client can't cleanly look a transfer up by customerTransactionId to
+  // re-drive) so an operator reconciles by hand. Entity-scoped per payment.
+  WISE_BATCH_SENT_NO_TRANSFER_ID: "WISE_BATCH_SENT_NO_TRANSFER_ID",
+  // The STUCK non-terminal strand: a Payment SENT + provider=WISE with its
+  // providerPayoutId SET (transfer created) but whose Wise transfer is STILL in a
+  // non-terminal state (incoming_payment_waiting / processing / funds_converted, or
+  // any state that maps to neither CONFIRMED nor FAILED) more than 6h after send.
+  // The Codex F3(a) pre-fund id persist means a worker kill BETWEEN the transferId
+  // persist and fundTransfer leaves the transfer created-but-UNFUNDED — Wise reports
+  // it incoming_payment_waiting, which maps back to SENT, so the track backstop
+  // no-ops on it forever and the null-id sweep skips it (its id IS set). The creator
+  // sits unpaid with NO operator signal until Wise itself expires/cancels the
+  // transfer days later. The track backstop alerts (alert-only: money state must not
+  // be guessed — no auto-fund/auto-cancel) so an operator funds/re-drives or cancels
+  // it in Wise by hand. Entity-scoped per payment (dedupes across hourly ticks).
+  WISE_BATCH_SENT_STUCK_NONTERMINAL: "WISE_BATCH_SENT_STUCK_NONTERMINAL",
+  // Codex G2 — the Wise batch was queued but the admin `wisePayoutsEnabled` kill
+  // switch was flipped OFF before the job ran. The batch sent NOTHING; the cycle's
+  // rows stay provider=WISE PENDING (recoverable via the operator retry endpoint
+  // once the switch is turned back on). Alert-only so an operator knows a queued
+  // batch was intentionally halted. Entity-scoped per cycle.
+  WISE_BATCH_KILLED_BY_SWITCH: "WISE_BATCH_KILLED_BY_SWITCH",
+  // Codex G3(b) — a Wise transfer's FUNDING was DEFINITIVELY rejected: the fund
+  // endpoint returned an explicit non-COMPLETED business status (e.g. REJECTED with
+  // errorCode transfer.insufficient_funds). No money moved; the Payment is marked
+  // FAILED and the creator is NOT told "on the way". `context` carries the Wise
+  // errorCode + transferId. Recorded by BOTH lanes (worker source for the batch,
+  // api/brand/wise-payout for the manual Pay-Now). Entity-scoped per payment.
+  WISE_FUND_REJECTED: "WISE_FUND_REJECTED",
+  // Codex G3(b) — a Wise transfer's funding outcome is INDETERMINATE: a network
+  // error/timeout/5xx after the transfer was created (transferId persisted) left us
+  // unable to confirm whether Wise moved the money. The row is LEFT SENT (never
+  // guessed FAILED) so the hourly track backstop + the 6h stuck alert reconcile it.
+  // Alert-only. Entity-scoped per payment.
+  WISE_FUND_INDETERMINATE: "WISE_FUND_INDETERMINATE",
+  // Codex G5(a) — a Wise reversal-class state (bounced_back / funds_refunded /
+  // charged_back) arrived for a Payment that is ALREADY CONFIRMED. Wise can send
+  // funds_refunded AFTER outgoing_payment_sent, so money we already showed the
+  // creator as paid was returned. The status model for post-CONFIRM reversals is an
+  // owner accounting decision, so this is ALERT-ONLY (no status mutation) + a brand
+  // notification: manual remediation required. High-severity. Entity-scoped per payment.
+  WISE_PAYOUT_REVERSED_POST_CONFIRM: "WISE_PAYOUT_REVERSED_POST_CONFIRM",
+  // Codex G5(b) — a Wise transfers#payout-failure or transfers#refund event. We
+  // locate the Payment by transferId when possible and alert + notify the brand with
+  // NO status mutation (accounting decision belongs to the owner). Unmatched events
+  // log + return cleanly. Entity-scoped per payment when matched.
+  WISE_PAYOUT_FAILURE_EVENT: "WISE_PAYOUT_FAILURE_EVENT",
+  // Codex F5(a) — a Connect cycle's funding failed PRE-DEBIT (no ACH debit ever
+  // succeeded: no usable brand funding source, or the PaymentIntent came back
+  // requires_payment_method/canceled). Its PENDING transfers were cancelled and
+  // its sentinel-locked Payment rows were unlocked back to the legacy lane so the
+  // cycle is payable by hand — no money moved via Connect. Entity-scoped per cycle.
+  STRIPE_CONNECT_FUNDING_RELEASED: "STRIPE_CONNECT_FUNDING_RELEASED",
+  // Codex F5(b) — a creator whose funded transfer was flipped INELIGIBLE at
+  // transfer time (account not READY, funds already collected) became READY again
+  // via account.updated; the transfer was re-armed PENDING so the next transfer
+  // tick pays them via Connect. Entity-scoped per transfer.
+  STRIPE_CONNECT_TRANSFER_REARMED: "STRIPE_CONNECT_TRANSFER_REARMED",
   // A user with a Stripe Connect payout account was deleted; the cascade removed
   // our ConnectedPayoutAccount row but the Stripe Express account still exists
   // (unmanaged). Operators must deactivate/deauthorize it in Stripe. Context
   // carries { userId, stripeAccountId, country }. Deletion is NOT blocked (#830).
   STRIPE_CONNECT_ACCOUNT_ORPHANED_ON_DELETE:
     "STRIPE_CONNECT_ACCOUNT_ORPHANED_ON_DELETE",
+  // Codex G11(a) — a dispute (chargeback) landed on a brand's Connect FUNDING charge
+  // whose cycle ALREADY has TRANSFERRED PayoutTransfer rows: creators were already
+  // paid out of money the brand is now clawing back via its bank. We mark the funding
+  // DISPUTED as before (unchanged) but the money is NOT reversed on the creators (a
+  // brand-side liability). HIGH-severity alert so finance decides whether to recover
+  // from the brand. Auto-resume/liability policy is a DEFERRED owner decision — this
+  // is alert-only. `context` names the paymentIntent, cycle, and transferred count/amount.
+  // Entity-scoped per cycle so it dedupes.
+  STRIPE_CONNECT_FUNDING_DISPUTED_WITH_TRANSFERS:
+    "STRIPE_CONNECT_FUNDING_DISPUTED_WITH_TRANSFERS",
+  // F4 — a dispute (chargeback) landed on a brand's Connect FUNDING charge. This ALWAYS
+  // fires now (the pre-H code only alerted when transfers had already been sent), so a
+  // dispute that lands BEFORE any transfer — which silently flips the funding DISPUTED
+  // and blocks every creator — is finally visible. The higher-severity
+  // STRIPE_CONNECT_FUNDING_DISPUTED_WITH_TRANSFERS still fires additionally when money
+  // already left the platform. Entity-scoped per cycle so it dedupes.
+  STRIPE_CONNECT_FUNDING_DISPUTED: "STRIPE_CONNECT_FUNDING_DISPUTED",
+  // F4 — a dispute RESOLUTION (charge.dispute.closed) on a brand's Connect FUNDING
+  // charge. Previously unregistered → dropped at the default ack. Alert-only on
+  // resolution (won/lost): auto-resuming blocked creators on a dispute-win is a DEFERRED
+  // owner decision (ACH disputes are effectively final), so this just makes the outcome
+  // observable. Entity-scoped per cycle.
+  STRIPE_CONNECT_FUNDING_DISPUTE_CLOSED: "STRIPE_CONNECT_FUNDING_DISPUTE_CLOSED",
+  // F3 (supersedes Codex G11(b)) — a charge.refunded event mapped to a brand Connect
+  // FUNDING charge (matched by the funding's stripePaymentIntentId). The brand's ACH
+  // debit was reversed. Unlike the prior alert-only behaviour, this now ATOMICALLY moves
+  // the funding to PayCycleFundingStatus.REFUNDED AND halts every UNSENT transfer
+  // (PENDING + re-armable INELIGIBLE → FAILED) so no creator is paid from clawed-back
+  // platform funds. Already-SENT transfers are NOT reversed (brand-side liability, per
+  // the owner's alert-only-reversals decision). `context` carries the halted count.
+  // Entity-scoped per cycle.
+  STRIPE_CONNECT_FUNDING_REFUNDED: "STRIPE_CONNECT_FUNDING_REFUNDED",
+  // Codex G11(c) — a transfer.reversed lifecycle event flipped a PayoutTransfer to
+  // REVERSED / payoutStatus FAILED (existing bookkeeping, unchanged). Previously this
+  // moved money-state with NO signal. Now we ALSO alert so an operator sees a reversed
+  // creator transfer. `context` carries the transferId, payment (cycle+creator), and
+  // amount. Entity-scoped per transfer.
+  STRIPE_CONNECT_TRANSFER_REVERSED: "STRIPE_CONNECT_TRANSFER_REVERSED",
+  // P-4 — the admin Stripe Connect kill switch was flipped OFF in the ~30s window AFTER a
+  // payout row was durably claimed (PROCESSING) and passed the pre-send funding/route gates
+  // but BEFORE createTransfer. The final send gate re-reads the toggle FRESH and, on OFF,
+  // reverts the claim PROCESSING→PENDING (money untouched, nothing sent) so it resumes when
+  // Connect is re-enabled — mirrors the Wise WISE_BATCH_KILLED_BY_SWITCH idiom. Alert-only so
+  // an operator knows a fully-gated transfer was intentionally halted. Entity-scoped per row.
+  STRIPE_CONNECT_KILLED_BY_SWITCH: "STRIPE_CONNECT_KILLED_BY_SWITCH",
+  // Codex D6 — a referral withdrawal's transfers.create hit an INDETERMINATE Stripe
+  // error (the transfer may or may not have been created). The withdrawal is HELD in
+  // PROCESSING (never marked FAILED / commissions never released) so the reconciler can
+  // adopt-or-fail against Stripe by transfer_group — a blind fail-then-retry would
+  // double-pay. Entity-scoped per withdrawal.
+  REFERRAL_WITHDRAWAL_INDETERMINATE_HELD:
+    "REFERRAL_WITHDRAWAL_INDETERMINATE_HELD",
   // Plan sync (lib/plan.ts syncPlanFromStripe)
   PLAN_SYNC_FAILED: "PLAN_SYNC_FAILED",
   // Stripe checkout

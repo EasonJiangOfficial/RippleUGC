@@ -14,6 +14,7 @@ import {
   Bot,
   Power,
   Mail,
+  Banknote,
   DollarSign,
   Pencil,
   Check,
@@ -661,6 +662,68 @@ export default function AdminSettingsTab({
                 }
                 tone="danger"
               />
+            </SettingsGroup>
+
+            <SettingsGroup
+              icon={Banknote}
+              iconBg="bg-emerald-500/10"
+              iconColor="text-emerald-600 dark:text-emerald-400"
+              title="Stripe Connect automatic payouts"
+              hint="Master switch for the automatic ACH-debit + Connect transfer payout pipeline"
+              className="lg:col-span-2"
+            >
+              <AdminToggle
+                checked={settingsForm.stripeConnectEnabled}
+                onChange={(next) =>
+                  onSetSettingsForm({
+                    ...settingsForm,
+                    stripeConnectEnabled: next,
+                  })
+                }
+                label="Automatic Connect payouts"
+                description={
+                  settingsForm.stripeConnectEnabled
+                    ? "ON — closing a pay cycle debits the brand's bank via ACH and pays Connect-eligible creators automatically."
+                    : "OFF — new cycles fall back to manual PayPal/Wise payouts (the brand pays each creator with Pay Now)."
+                }
+              />
+              <p className="mt-2 text-xs leading-relaxed text-themed-muted">
+                Turning this off routes newly closed cycles to manual payout AND
+                pauses the automatic creator transfers of already-debited cycles
+                (funds collected, creators not yet paid) — those stay paused until
+                you re-enable, then resume. It does not claw back transfers already
+                sent. While off, stranded cycles are surfaced as admin alerts, not
+                advanced.
+              </p>
+            </SettingsGroup>
+
+            <SettingsGroup
+              icon={Banknote}
+              iconBg="bg-sky-500/10"
+              iconColor="text-sky-600 dark:text-sky-400"
+              title="Wise automatic payouts"
+              hint="Master switch for the Wise batch-payout lane (brands whose payout rail is Wise)"
+              className="lg:col-span-2"
+            >
+              <AdminToggle
+                checked={settingsForm.wisePayoutsEnabled}
+                onChange={(next) =>
+                  onSetSettingsForm({
+                    ...settingsForm,
+                    wisePayoutsEnabled: next,
+                  })
+                }
+                label="Automatic Wise batch payouts"
+                description={
+                  settingsForm.wisePayoutsEnabled
+                    ? "ON — closing a Wise-routed pay cycle pays eligible creators from the brand's own Wise balance in one batch."
+                    : "OFF — new Wise-routed cycles fall back to the manual Wise/PayPal lane and no batch is sent."
+                }
+              />
+              <p className="mt-2 text-xs leading-relaxed text-themed-muted">
+                Turning this off stops NEW batch sends — it does not cancel Wise
+                transfers already sent to Wise for an in-flight batch.
+              </p>
             </SettingsGroup>
           </div>
 

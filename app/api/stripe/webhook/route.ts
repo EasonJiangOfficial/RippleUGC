@@ -35,7 +35,6 @@ import { isPortfolioFreeForEmail } from "@/lib/portfolio/entitlement";
 import { enqueuePortfolioJob } from "@/lib/portfolio/queue";
 import { recordAlert } from "@/lib/alerts/record";
 import { ALERT_SOURCES, ALERT_CODES } from "@/lib/alerts/registry";
-import { STRIPE_CONNECT_ENABLED } from "@/lib/feature-flags";
 import {
   getStripeEventPolicy,
   isStripeConnectEventType,
@@ -51,10 +50,13 @@ import { handleReferralTransferWebhook } from "@/lib/referral/withdraw";
 
 import {
   handleConnectedAccountPayoutEvent,
+  handleFundingChargeDisputeClosed,
   handleFundingChargeDisputeCreated,
+  handleFundingChargeRefunded,
   handleFundingPaymentIntentFailed,
   handleFundingPaymentIntentSucceeded,
   handlePayoutTransferEvent,
+  rearmIneligibleTransfersOnAccountReady,
 } from "@/lib/stripe/connect-payouts-worker";
 
 /**
@@ -725,6 +727,43 @@ async function alertPlatformChargeReversal(
       });
       return;
     }
+
+    // DEFENSIVE FALLBACK ONLY (normally unreachable): a refund/dispute on a brand
+    // Connect FUNDING charge is now matched EARLIER in the dispatch —
+    // handleFundingChargeRefunded (F3, which flips REFUNDED + halts unsent transfers)
+    // and handleFundingChargeDisputeCreated both break before this platform alert. This
+    // block survives only as a last-resort visibility net if a funding charge somehow
+    // reaches the platform reversal path; it records an alert (no status change) so the
+    // reversal is never silently dropped.
+    const funding = await prisma.payCycleFunding.findFirst({
+      where: { stripePaymentIntentId: paymentIntentId },
+      select: { id: true, payCycleId: true },
+    });
+    if (funding) {
+      const transferredCount = await prisma.payoutTransfer.count({
+        where: {
+          payCycleId: funding.payCycleId,
+          transferStatus: "TRANSFERRED",
+        },
+      });
+      await recordAlert({
+        severity,
+        source: ALERT_SOURCES.API_STRIPE_WEBHOOK,
+        code: ALERT_CODES.STRIPE_CONNECT_FUNDING_REFUNDED,
+        message: `Connect funding charge ${kind} for pay cycle ${funding.payCycleId} (paymentIntent ${paymentIntentId}) — the brand's ACH debit was reversed. ${transferredCount} creator transfer(s) already fired. No status change is applied; reconcile by hand.`,
+        entityType: "payCycle",
+        entityId: funding.payCycleId,
+        context: {
+          paymentIntentId,
+          chargeId: charge.id,
+          fundingId: funding.id,
+          transfersAlreadyFired: transferredCount > 0,
+          transferredCount,
+          kind,
+        },
+      });
+      return;
+    }
   }
 
   // 2. Platform subscription (plan) charge, matched by customer id.
@@ -781,16 +820,21 @@ function eventCreatedAt(event: Stripe.Event): Date {
 async function dispatchStripeEvent(event: Stripe.Event): Promise<void> {
   switch (event.type) {
     case "account.updated": {
-      await syncConnectedPayoutAccountFromStripe(
-        event.data.object as Stripe.Account,
-        eventCreatedAt(event),
-      );
+      const account = event.data.object as Stripe.Account;
+      await syncConnectedPayoutAccountFromStripe(account, eventCreatedAt(event));
+      // F5(b): if this account just became READY, re-arm any POST-DEBIT transfers
+      // that were flipped INELIGIBLE while it was not READY, so the next transfer
+      // tick pays those already-funded creators via Connect.
+      await rearmIneligibleTransfersOnAccountReady(account);
       break;
     }
 
     case "payment_intent.succeeded": {
+      // Codex D2(a): pass event.account so a connected-account PI (never our platform
+      // ACH funding) is ignored rather than driving a funding on colliding metadata.
       await handleFundingPaymentIntentSucceeded(
         event.data.object as Stripe.PaymentIntent,
+        event.account,
       );
       break;
     }
@@ -798,21 +842,34 @@ async function dispatchStripeEvent(event: Stripe.Event): Promise<void> {
     case "payment_intent.payment_failed": {
       await handleFundingPaymentIntentFailed(
         event.data.object as Stripe.PaymentIntent,
+        event.account,
       );
       break;
     }
 
     case "charge.dispute.created": {
       const dispute = event.data.object as Stripe.Dispute;
-      // B2: branch Connect-vs-platform on `event.account`, NOT on "did a funding
-      // row match". A Connect (connected-account) dispute carries event.account
-      // and is the funding/Connect worker's domain — running the platform
-      // plan/portfolio alert on it would resolve the wrong entity. A PLATFORM
-      // dispute (no event.account) is a PLAN or Portfolio charge.
+      // Codex B3: the funding PaymentIntent is created on the PLATFORM account (the
+      // fund job calls paymentIntents.create with NO stripeAccount option), so a
+      // dispute on OUR funding charge arrives as a PLATFORM event with NO
+      // event.account. A dispute WITH event.account is the connected creator's OWN
+      // Stripe activity on their OWN account — neither our funding charge nor a
+      // platform plan/portfolio charge — so it is a no-op here (mirrors the
+      // charge.refunded connected-account branch).
       if (event.account) {
-        await handleFundingChargeDisputeCreated(dispute);
+        console.log(
+          `[stripe/webhook] charge.dispute.created on connected account ${event.account} — creator's own dispute, not our funding charge; no-op`,
+        );
         break;
       }
+      // No event.account → platform event. Try the FUNDING dispute handler FIRST:
+      // it matches the dispute's charge → payment_intent against our PayCycleFunding
+      // rows and marks the funding DISPUTED. If a funding row matched (count > 0),
+      // this was our ACH funding charge and we're done. Otherwise it's a PLAN or
+      // Portfolio charge → fall through to the platform reversal alert.
+      const funding = await handleFundingChargeDisputeCreated(dispute);
+      if (funding.count > 0) break;
+
       const chargeId = disputeChargeId(dispute);
       let charge: Stripe.Charge | null = null;
       if (chargeId) {
@@ -836,10 +893,31 @@ async function dispatchStripeEvent(event: Stripe.Event): Promise<void> {
         );
         break;
       }
-      await alertPlatformChargeReversal(
-        event.data.object as Stripe.Charge,
-        "refunded",
-      );
+      const refundedCharge = event.data.object as Stripe.Charge;
+      // F3 (CRITICAL): try the FUNDING refund handler FIRST. If the charge maps to a
+      // brand Connect funding, it ATOMICALLY moves the funding to REFUNDED and halts
+      // its unsent creator transfers (so no creator is paid from clawed-back money).
+      // A funding match (count > 0) means we're done — otherwise fall through to the
+      // PLAN/Portfolio reversal alert. Mirrors the dispute-created dispatch above.
+      const refundedFunding = await handleFundingChargeRefunded(refundedCharge);
+      if (refundedFunding.count > 0) break;
+
+      await alertPlatformChargeReversal(refundedCharge, "refunded");
+      break;
+    }
+
+    // F4: a dispute RESOLUTION. Previously unregistered → dropped at the default ack, so
+    // an operator never learned a funding dispute was won/lost. Same event.account split:
+    // a connected-account dispute is the creator's own activity, not our funding charge.
+    case "charge.dispute.closed": {
+      const dispute = event.data.object as Stripe.Dispute;
+      if (event.account) {
+        console.log(
+          `[stripe/webhook] charge.dispute.closed on connected account ${event.account} — creator's own dispute, not our funding charge; no-op`,
+        );
+        break;
+      }
+      await handleFundingChargeDisputeClosed(dispute);
       break;
     }
 
@@ -1309,13 +1387,16 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    // Connect events are inert until the flag is on — ledger + ack, no dispatch.
-    if (!STRIPE_CONNECT_ENABLED) {
-      await markStripeEventLedgerProcessed(event.id).catch((e) => {
-        console.error("[stripe/webhook] failed to mark disabled Connect event processed:", e);
-      });
-      return NextResponse.json({ received: true, disabled: true });
-    }
+    // Codex F4: Connect events are NOT gated on the toggle here. The kill switch
+    // gates INITIATION of debits/transfers (the fund and transfer jobs — all fresh
+    // reads), NOT passive lifecycle bookkeeping for money already in flight. The
+    // old OFF-branch marked the event PROCESSED and 200-acked it, and Stripe never
+    // retries a 200 — so a transfer.reversed / payout.failed that arrived while OFF
+    // was permanently dropped, and (because charge.dispute.created is a Connect
+    // event by TYPE) even PLATFORM disputes were dropped while OFF. Dispatching
+    // unconditionally — after signature verification + the Connect ledger dedup
+    // above — lets the passive handlers record lifecycle state; the event.account
+    // split inside dispatchStripeEvent still routes Connect-vs-platform correctly.
   }
 
   // Idempotency log — record receipt + check for prior success.

@@ -1,0 +1,375 @@
+/**
+ * closePayCycle — 3-way payout routing (STRIPE_CONNECT / WISE_BATCH / LEGACY).
+ *
+ * Seam-level tests against a DB-shaped prisma mock. The Connect prep and the Wise
+ * batch enqueue are mocked so each test asserts ONLY the routing DECISION: which
+ * sentinel (if any) is stamped in the close tx, and which post-commit lane fires.
+ */
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { Prisma } from "@prisma/client";
+
+const mockGetStripeConnectEnabled = vi.hoisted(() => vi.fn(async () => true));
+const mockGetWisePayoutsEnabled = vi.hoisted(() => vi.fn(async () => true));
+vi.mock("@/lib/site-settings", () => ({
+  getStripeConnectEnabled: mockGetStripeConnectEnabled,
+  getWisePayoutsEnabled: mockGetWisePayoutsEnabled,
+  getSiteSettings: vi.fn(),
+  invalidateSettingsCache: vi.fn(),
+}));
+
+const mockUsableFunding = vi.hoisted(() => vi.fn(async () => true));
+vi.mock("@/lib/stripe/connect-funding", () => ({
+  brandHasUsableConnectFundingSource: mockUsableFunding,
+}));
+
+const mockPrepareConnect = vi.hoisted(() => vi.fn(async () => undefined));
+vi.mock("@/lib/stripe/connect-payouts-worker", () => ({
+  prepareStripeConnectPayoutsForCycle: mockPrepareConnect,
+  CONNECT_PAYMENT_PROVIDER: "STRIPE_CONNECT",
+}));
+
+// I-2: closePayCycle now resolves the Wise-eligible SET + total via previewWiseEligibilitySplit
+// for EVERY WISE_BATCH close (to freeze which creators the batch may pay + amount-bind).
+// This seam test asserts the routing DECISION + freeze, so the split is mocked to a
+// controlled eligible set rather than decrypting real Wise emails.
+const mockPreviewWiseSplit = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/payout/wise-eligibility", () => ({
+  previewWiseEligibilitySplit: (...a: unknown[]) => mockPreviewWiseSplit(...a),
+}));
+
+const mockEnqueueWiseBatch = vi.hoisted(() => vi.fn(async () => undefined));
+vi.mock("@/lib/payout/wise-batch-queue", () => ({
+  enqueueWiseBatchPayout: mockEnqueueWiseBatch,
+  WISE_PAYMENT_PROVIDER: "WISE",
+}));
+
+const mockRecordAlert = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/alerts/record", () => ({
+  recordAlert: (...args: unknown[]) => mockRecordAlert(...args),
+}));
+
+const mockPrisma = vi.hoisted(() => ({
+  $transaction: vi.fn(),
+  $executeRaw: vi.fn(async () => 0),
+  user: { findUnique: vi.fn() },
+  paymentIntegration: { findFirst: vi.fn() },
+  payCycle: { findUnique: vi.fn(), update: vi.fn() },
+  payCycleEntry: {
+    findMany: vi.fn(),
+    upsert: vi.fn(),
+    deleteMany: vi.fn(),
+    aggregate: vi.fn(),
+  },
+  scheduledPost: { findMany: vi.fn() },
+  platformPost: { findMany: vi.fn() },
+  creatorPayoutInfo: { findUnique: vi.fn() },
+  payment: {
+    findFirst: vi.fn(),
+    findMany: vi.fn(),
+    create: vi.fn(),
+    update: vi.fn(),
+    updateMany: vi.fn(),
+  },
+}));
+vi.mock("@/lib/prisma", () => ({ prisma: mockPrisma }));
+
+import { closePayCycle } from "@/lib/pay-cycle-service";
+
+const dec = (v: string) => new Prisma.Decimal(v);
+
+function cycle() {
+  return {
+    id: "cycle-1",
+    campaignId: "camp-1",
+    brandId: "brand-1",
+    frequency: "MONTHLY",
+    status: "OPEN",
+    periodStart: new Date("2026-06-01T00:00:00Z"),
+    periodEnd: new Date("2026-07-01T00:00:00Z"),
+    campaign: {
+      paymentPerVideo: dec("25.00"),
+      basePayMinViews: 0,
+      viewBonuses: null,
+      viewBonusMode: "REPLACE",
+      cpmRate: null,
+      cpmViewUnit: 1000,
+      cpmCapViews: null,
+      cpmTiers: null,
+      cpmMode: "ADD",
+      cpmMinViews: null,
+    },
+    entries: [{ creatorId: "creator-1", totalPay: dec("100.00") }],
+  };
+}
+
+/** Every provider-stamp updateMany the close tx issued (the sentinel pre-stamp). */
+function stampProviders(): unknown[] {
+  return mockPrisma.payment.updateMany.mock.calls
+    .map((c) => (c[0] as { data?: { provider?: unknown } })?.data?.provider)
+    .filter((p) => p !== undefined);
+}
+
+// K-3: fixed SET digests — closePayCycle only compares the confirmed echo to the
+// (mocked) close-time split's digest for equality.
+const WISE_DIGEST_DEFAULT = "sha256:wise-set-preview";
+const WISE_DIGEST_INFLATED = "sha256:wise-set-inflated";
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  mockGetStripeConnectEnabled.mockResolvedValue(true);
+  mockGetWisePayoutsEnabled.mockResolvedValue(true);
+  mockUsableFunding.mockResolvedValue(true);
+  mockPrisma.$transaction.mockImplementation(
+    async (fn: (tx: typeof mockPrisma) => unknown) => fn(mockPrisma),
+  );
+  mockPrisma.payCycle.findUnique.mockResolvedValue(cycle());
+  mockPrisma.scheduledPost.findMany.mockResolvedValue([]);
+  mockPrisma.platformPost.findMany.mockResolvedValue([]);
+  mockPrisma.payCycleEntry.deleteMany.mockResolvedValue({ count: 0 });
+  mockPrisma.payCycleEntry.aggregate.mockResolvedValue({
+    _sum: { totalPay: dec("100.00") },
+  });
+  mockPrisma.payCycleEntry.findMany.mockResolvedValue(cycle().entries);
+  mockPrisma.payCycle.update.mockResolvedValue({
+    id: "cycle-1",
+    totalAmount: dec("100.00"),
+    entries: [],
+  });
+  mockPrisma.creatorPayoutInfo.findUnique.mockResolvedValue(null);
+  // Default WISE_BATCH close: creator-1 is Wise-eligible at close (the frozen set).
+  // K-3: the split now carries the eligible-SET digest the close binds EXACTLY.
+  mockPreviewWiseSplit.mockResolvedValue({
+    wiseEligibleTotalCents: 10_000,
+    eligibleCount: 1,
+    ineligibleCount: 0,
+    eligibleCreatorIds: ["creator-1"],
+    digest: WISE_DIGEST_DEFAULT,
+  });
+  mockPrisma.payment.findFirst.mockResolvedValue(null);
+  mockPrisma.payment.findMany.mockResolvedValue([]);
+  mockPrisma.payment.create.mockResolvedValue({});
+  mockPrisma.payment.update.mockResolvedValue({});
+  mockPrisma.payment.updateMany.mockResolvedValue({ count: 1 });
+  // Default: brand chose WISE with a CONNECTED integration.
+  mockPrisma.user.findUnique.mockResolvedValue({ brandPayoutMethod: "WISE" });
+  mockPrisma.paymentIntegration.findFirst.mockResolvedValue({ id: "int-1" });
+});
+
+describe("closePayCycle — WISE routing", () => {
+  it("WISE + CONNECTED integration → WISE_BATCH: stamps WISE + enqueues, no Connect prep", async () => {
+    await closePayCycle("cycle-1");
+
+    // Sentinel stamp is WISE (not STRIPE_CONNECT).
+    expect(stampProviders()).toContain("WISE");
+    expect(stampProviders()).not.toContain("STRIPE_CONNECT");
+    // I-2: the stamp targets only the FROZEN close-time-eligible creators of THIS cycle,
+    // provider=null — NOT every PENDING/APPROVED row. A creator switching to Wise after
+    // close (not in eligibleCreatorIds) can therefore never be stamped into the batch.
+    const stamp = mockPrisma.payment.updateMany.mock.calls.find(
+      (c) => (c[0] as { data?: { provider?: unknown } })?.data?.provider === "WISE",
+    )?.[0] as {
+      where: {
+        payCycleId: string;
+        status: unknown;
+        provider: unknown;
+        creatorId: unknown;
+      };
+      data: { provider: unknown; wiseEligibleAtClose?: unknown };
+    };
+    expect(stamp.where.payCycleId).toBe("cycle-1");
+    expect(stamp.where.status).toEqual({ in: ["PENDING", "APPROVED"] });
+    expect(stamp.where.provider).toBeNull();
+    expect(stamp.where.creatorId).toEqual({ in: ["creator-1"] });
+    // F-P5: the SAME stamp writes the IMMUTABLE close-time eligibility flag on exactly the
+    // frozen eligible set — the batch/retry gate on it, never on the mutable provider.
+    expect(stamp.data.wiseEligibleAtClose).toBe(true);
+    // Post-commit: batch enqueued for THIS cycle, Connect prep never touched.
+    expect(mockEnqueueWiseBatch).toHaveBeenCalledWith("cycle-1");
+    expect(mockPrepareConnect).not.toHaveBeenCalled();
+    // The Wise integration status was re-checked (status=CONNECTED filter).
+    expect(mockPrisma.paymentIntegration.findFirst).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({
+          brandId: "brand-1",
+          provider: "WISE",
+          status: "CONNECTED",
+        }),
+      }),
+    );
+  });
+
+  it("WISE + DISCONNECTED integration → LEGACY: no stamp, no enqueue, no Connect prep", async () => {
+    // Soft-disconnect: creds retained but status flipped → the CONNECTED filter finds nothing.
+    mockPrisma.paymentIntegration.findFirst.mockResolvedValue(null);
+
+    await closePayCycle("cycle-1");
+
+    expect(stampProviders()).toHaveLength(0);
+    expect(mockEnqueueWiseBatch).not.toHaveBeenCalled();
+    expect(mockPrepareConnect).not.toHaveBeenCalled();
+  });
+
+  it("WISE stays WISE_BATCH even when stripeConnectEnabled=false (independent rails)", async () => {
+    mockGetStripeConnectEnabled.mockResolvedValue(false);
+
+    await closePayCycle("cycle-1");
+
+    expect(stampProviders()).toContain("WISE");
+    expect(mockEnqueueWiseBatch).toHaveBeenCalledWith("cycle-1");
+    expect(mockPrepareConnect).not.toHaveBeenCalled();
+  });
+
+  it("WISE with wisePayoutsEnabled=false → LEGACY (no stamp, no enqueue)", async () => {
+    mockGetWisePayoutsEnabled.mockResolvedValue(false);
+
+    await closePayCycle("cycle-1");
+
+    expect(stampProviders()).toHaveLength(0);
+    expect(mockEnqueueWiseBatch).not.toHaveBeenCalled();
+    expect(mockPrepareConnect).not.toHaveBeenCalled();
+    // The kill switch short-circuits BEFORE the integration status probe.
+    expect(mockPrisma.paymentIntegration.findFirst).not.toHaveBeenCalled();
+  });
+
+  it("WISE routing NEVER consults stripeConnectEnabled", async () => {
+    await closePayCycle("cycle-1");
+    expect(mockGetStripeConnectEnabled).not.toHaveBeenCalled();
+  });
+
+  it("I-2: a creator switching PayPal→Wise between preview and close INFLATES the close-time total → 409 DEBIT_DRIFT with ZERO close-side mutations", async () => {
+    // Confirm modal previewed a $100 Wise batch...
+    // ...but by close time a $900 creator has switched to Wise → close-time eligible = $1000.
+    mockPreviewWiseSplit.mockResolvedValue({
+      wiseEligibleTotalCents: 100_000,
+      eligibleCount: 2,
+      ineligibleCount: 0,
+      eligibleCreatorIds: ["creator-1", "creator-900"],
+      // K-3: the inflated close-time set has a DIFFERENT digest than the confirmed one.
+      digest: WISE_DIGEST_INFLATED,
+    });
+
+    await expect(
+      closePayCycle("cycle-1", {
+        expectation: {
+          expectedRoute: "WISE_BATCH",
+          expectedTotalDebitCents: 10_000, // the $100 the brand confirmed
+          expectedWiseSetDigest: WISE_DIGEST_DEFAULT, // the set the brand confirmed
+        },
+      }),
+    ).rejects.toMatchObject({ name: "PayCycleCloseError", code: "DEBIT_DRIFT" });
+
+    // The drift throws in the bind check, BEFORE any Payment mint / sentinel stamp /
+    // status flip. On real Postgres the whole tx (incl. the calculatePayCycleEntries
+    // totalAmount write) rolls back; the mock can't roll back, so we assert the precise
+    // batch-arming side effects are never reached: no Payment mint, no WISE sentinel
+    // stamp, no CLOSED status flip, no batch enqueue.
+    expect(mockPrisma.payment.create).not.toHaveBeenCalled();
+    expect(stampProviders()).toHaveLength(0);
+    const closedFlip = mockPrisma.payCycle.update.mock.calls.find(
+      (c) => (c[0] as { data?: { status?: unknown } })?.data?.status === "CLOSED",
+    );
+    expect(closedFlip).toBeUndefined();
+    expect(mockEnqueueWiseBatch).not.toHaveBeenCalled();
+  });
+
+  it("I-2: an EXACT match between the confirmed total and the close-time Wise total closes and freezes exactly the eligible set", async () => {
+    await closePayCycle("cycle-1", {
+      expectation: {
+        expectedRoute: "WISE_BATCH",
+        expectedTotalDebitCents: 10_000, // matches the default $100 eligible split
+        expectedWiseSetDigest: WISE_DIGEST_DEFAULT, // matches the default frozen set
+      },
+    });
+
+    // Closes cleanly and stamps ONLY the frozen eligible creator (creator-1).
+    const stamp = mockPrisma.payment.updateMany.mock.calls.find(
+      (c) => (c[0] as { data?: { provider?: unknown } })?.data?.provider === "WISE",
+    )?.[0] as { where: { creatorId: unknown } };
+    expect(stamp.where.creatorId).toEqual({ in: ["creator-1"] });
+    expect(mockEnqueueWiseBatch).toHaveBeenCalledWith("cycle-1");
+    // I-3: the DURABLE route is persisted on the cycle at close (the Wise retry gate keys
+    // on it — never on a Payment's provider).
+    expect(mockPrisma.payCycle.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ payoutRoute: "WISE_BATCH" }),
+      }),
+    );
+  });
+});
+
+describe("closePayCycle — STRIPE_CONNECT + default back-compat routing", () => {
+  it("STRIPE_CONNECT + toggle ON + usable funding → CONNECT: stamps STRIPE_CONNECT + preps, no Wise enqueue", async () => {
+    mockPrisma.user.findUnique.mockResolvedValue({
+      brandPayoutMethod: "STRIPE_CONNECT",
+    });
+
+    await closePayCycle("cycle-1");
+
+    expect(stampProviders()).toContain("STRIPE_CONNECT");
+    expect(stampProviders()).not.toContain("WISE");
+    expect(mockPrepareConnect).toHaveBeenCalledWith("cycle-1", {
+      skipEnabledCheck: true,
+    });
+    expect(mockEnqueueWiseBatch).not.toHaveBeenCalled();
+    // WISE kill switch is never read on the Connect path.
+    expect(mockGetWisePayoutsEnabled).not.toHaveBeenCalled();
+  });
+
+  it("STRIPE_CONNECT without a usable funding source → LEGACY (regression)", async () => {
+    mockPrisma.user.findUnique.mockResolvedValue({
+      brandPayoutMethod: "STRIPE_CONNECT",
+    });
+    mockUsableFunding.mockResolvedValue(false);
+
+    await closePayCycle("cycle-1");
+
+    expect(stampProviders()).toHaveLength(0);
+    expect(mockPrepareConnect).not.toHaveBeenCalled();
+    expect(mockEnqueueWiseBatch).not.toHaveBeenCalled();
+  });
+
+  it("missing/default brandPayoutMethod column behaves EXACTLY like STRIPE_CONNECT", async () => {
+    // A pre-existing brand row read that returns no method (back-compat default).
+    mockPrisma.user.findUnique.mockResolvedValue({});
+
+    await closePayCycle("cycle-1");
+
+    expect(stampProviders()).toContain("STRIPE_CONNECT");
+    expect(mockPrepareConnect).toHaveBeenCalledWith("cycle-1", {
+      skipEnabledCheck: true,
+    });
+    expect(mockEnqueueWiseBatch).not.toHaveBeenCalled();
+  });
+
+  it("null brand row (deleted mid-close) defaults to STRIPE_CONNECT path", async () => {
+    mockPrisma.user.findUnique.mockResolvedValue(null);
+
+    await closePayCycle("cycle-1");
+
+    expect(stampProviders()).toContain("STRIPE_CONNECT");
+    expect(mockEnqueueWiseBatch).not.toHaveBeenCalled();
+  });
+});
+
+describe("closePayCycle — WISE post-commit enqueue strand guard", () => {
+  it("enqueue failure alerts (WISE_BATCH_ENQUEUE_FAILED) and re-raises — cycle stays CLOSED", async () => {
+    mockEnqueueWiseBatch.mockRejectedValueOnce(new Error("redis unavailable"));
+
+    await expect(closePayCycle("cycle-1")).rejects.toThrow("redis unavailable");
+
+    expect(mockRecordAlert).toHaveBeenCalledTimes(1);
+    expect(mockRecordAlert).toHaveBeenCalledWith(
+      expect.objectContaining({
+        code: "WISE_BATCH_ENQUEUE_FAILED",
+        entityType: "payCycle",
+        entityId: "cycle-1",
+      }),
+    );
+    // The close tx committed BEFORE the enqueue — the cycle was marked CLOSED.
+    expect(mockPrisma.payCycle.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ status: "CLOSED" }),
+      }),
+    );
+  });
+});

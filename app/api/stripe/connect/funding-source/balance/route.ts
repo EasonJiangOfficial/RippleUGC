@@ -1,6 +1,9 @@
 import { NextResponse } from "next/server";
-import { STRIPE_CONNECT_ENABLED, STRIPE_FC_BALANCES_ENABLED } from "@/lib/feature-flags";
+import { STRIPE_FC_BALANCES_ENABLED } from "@/lib/feature-flags";
+import { getStripeConnectEnabled } from "@/lib/site-settings";
 import { requireBrandSession } from "@/lib/brand-auth";
+import { guardAdminImpersonation } from "@/lib/admin/impersonation";
+import { blockIfCommunityOrg } from "@/lib/community";
 import { refreshBrandBankBalance } from "@/lib/stripe/connect-funding";
 
 function notFound() {
@@ -16,10 +19,31 @@ function notFound() {
  * close-cycle modal / a Refresh button), not on every render.
  */
 export async function POST() {
-  if (!STRIPE_CONNECT_ENABLED || !STRIPE_FC_BALANCES_ENABLED) return notFound();
+  if (!(await getStripeConnectEnabled()) || !STRIPE_FC_BALANCES_ENABLED)
+    return notFound();
 
-  const { brandId, error } = await requireBrandSession();
+  const { brandId, teamRole, error } = await requireBrandSession();
   if (error) return error;
+
+  // F14: a Financial Connections balance refresh is BILLABLE (Stripe charges per
+  // refresh) and reads the linked bank's balance — gate it with the SAME money-action
+  // stack as the sibling funding-source routes (setup / confirm / DELETE):
+  //   - OWNER-only: a VA seat (teamRole=MANAGER) must not incur refresh charges or
+  //     read the balance;
+  //   - block admin act-as (an admin acting AS a brand must not spend the brand's money);
+  //   - block community orgs (metrics-only, never a funding configuration).
+  if (teamRole !== "OWNER") {
+    return NextResponse.json(
+      { error: "Only owners can manage the payout bank" },
+      { status: 403 },
+    );
+  }
+
+  const guarded = await guardAdminImpersonation();
+  if (guarded) return guarded;
+
+  const communityBlocked = await blockIfCommunityOrg(brandId!);
+  if (communityBlocked) return communityBlocked;
 
   try {
     const balance = await refreshBrandBankBalance(brandId);

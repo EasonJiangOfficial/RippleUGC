@@ -1,0 +1,147 @@
+// @vitest-environment jsdom
+/**
+ * Component tests for CreatorInfoCard — pinning that the "Daily Discord
+ * digest" checkbox (+ its "send test digest now" affordance) is GONE (owner
+ * decision 2026-07-16, relocated to the Alerts page's per-creator list) while
+ * every other field (phone, weekly meeting, portfolio) still round-trips
+ * through /api/community/creators/[id]/info exactly as before.
+ */
+import { describe, it, expect, vi, beforeEach } from "vitest";
+import { render, screen, fireEvent, waitFor } from "@testing-library/react";
+
+vi.mock("framer-motion", () => {
+  const React = require("react");
+  const cache = new Map<string, unknown>();
+  const passthrough = (tag: string) => {
+    if (!cache.has(tag)) {
+      cache.set(
+        tag,
+        React.forwardRef((props: Record<string, unknown>, ref: unknown) => {
+          const { initial, animate, exit, transition, whileTap, ...rest } = props;
+          return React.createElement(tag, { ...rest, ref });
+        }),
+      );
+    }
+    return cache.get(tag);
+  };
+  return {
+    AnimatePresence: ({ children }: { children: React.ReactNode }) => children,
+    motion: new Proxy({}, { get: (_t, tag: string) => passthrough(tag) }),
+  };
+});
+
+import { CreatorInfoCard } from "@/components/community/CreatorInfoCard";
+
+const fetchMock = vi.fn();
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  vi.stubGlobal("fetch", fetchMock);
+});
+
+function mockGet(over: Partial<{
+  phone: string | null;
+  meetingDayOfWeek: number | null;
+  meetingTime: string | null;
+  portfolioUrl: string | null;
+}> = {}) {
+  fetchMock.mockResolvedValueOnce({
+    ok: true,
+    json: () =>
+      Promise.resolve({
+        info: {
+          phone: over.phone ?? null,
+          meetingDayOfWeek: over.meetingDayOfWeek ?? null,
+          meetingTime: over.meetingTime ?? null,
+          portfolioUrl: over.portfolioUrl ?? null,
+          // Server may still send this (route unchanged) — the client must
+          // simply never render it.
+          discordDigestEnabled: true,
+        },
+        email: "member@example.com",
+        suggestedPortfolioUrl: null,
+        discord: { connected: true, channelMapped: true },
+      }),
+  });
+}
+
+describe("CreatorInfoCard · digest control removed", () => {
+  it("never renders the 'Daily Discord digest' checkbox or label", async () => {
+    mockGet();
+    render(<CreatorInfoCard memberId="m1" />);
+    expect(await screen.findByText("member@example.com")).toBeInTheDocument();
+
+    expect(screen.queryByText("Daily Discord digest")).not.toBeInTheDocument();
+    expect(screen.queryByRole("checkbox")).not.toBeInTheDocument();
+  });
+
+  it("never renders the 'Send test digest now' affordance", async () => {
+    mockGet();
+    render(<CreatorInfoCard memberId="m1" />);
+    await screen.findByText("member@example.com");
+
+    expect(
+      screen.queryByRole("button", { name: /send test digest now/i }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("save PATCH payload omits discordDigestEnabled entirely", async () => {
+    mockGet({ phone: "555-1234" });
+    fetchMock.mockResolvedValueOnce({ ok: true, json: () => Promise.resolve({ ok: true }) });
+    render(<CreatorInfoCard memberId="m1" />);
+    await screen.findByText("member@example.com");
+
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+
+    await waitFor(() =>
+      expect(fetchMock).toHaveBeenLastCalledWith(
+        "/api/community/creators/m1/info",
+        expect.objectContaining({ method: "PATCH" }),
+      ),
+    );
+    const [, init] = fetchMock.mock.calls[fetchMock.mock.calls.length - 1];
+    const body = JSON.parse(String(init.body));
+    expect(body).not.toHaveProperty("discordDigestEnabled");
+    expect(body).toEqual({
+      phone: "555-1234",
+      meetingDayOfWeek: null,
+      meetingTime: "",
+      portfolioUrl: "",
+    });
+  });
+});
+
+describe("CreatorInfoCard · other fields still work", () => {
+  it("loads and edits phone/meeting/portfolio, saving the new values", async () => {
+    mockGet({
+      phone: "555-0000",
+      meetingDayOfWeek: 2,
+      meetingTime: "09:00",
+      portfolioUrl: "https://example.com/portfolio",
+    });
+    fetchMock.mockResolvedValueOnce({ ok: true, json: () => Promise.resolve({ ok: true }) });
+    render(<CreatorInfoCard memberId="m1" />);
+
+    const phoneInput = await screen.findByLabelText("Phone");
+    expect(phoneInput).toHaveValue("555-0000");
+    fireEvent.change(phoneInput, { target: { value: "555-9999" } });
+
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+
+    await waitFor(() =>
+      expect(fetchMock).toHaveBeenLastCalledWith(
+        "/api/community/creators/m1/info",
+        expect.objectContaining({
+          method: "PATCH",
+          body: JSON.stringify({
+            phone: "555-9999",
+            meetingDayOfWeek: 2,
+            meetingTime: "09:00",
+            portfolioUrl: "https://example.com/portfolio",
+          }),
+        }),
+      ),
+    );
+    expect(await screen.findByText("Saved")).toBeInTheDocument();
+  });
+});

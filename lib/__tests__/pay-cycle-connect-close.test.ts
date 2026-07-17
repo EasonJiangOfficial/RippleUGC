@@ -1,14 +1,28 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { Prisma } from "@prisma/client";
 
-vi.mock("@/lib/feature-flags", () => ({
-  STRIPE_CONNECT_ENABLED: true,
+const mockGetStripeConnectEnabled = vi.hoisted(() =>
+  vi.fn(async () => true),
+);
+const mockGetWisePayoutsEnabled = vi.hoisted(() => vi.fn(async () => true));
+vi.mock("@/lib/site-settings", () => ({
+  getStripeConnectEnabled: mockGetStripeConnectEnabled,
+  getWisePayoutsEnabled: mockGetWisePayoutsEnabled,
+  getSiteSettings: vi.fn(),
+  invalidateSettingsCache: vi.fn(),
 }));
 
 const mockPrisma = vi.hoisted(() => ({
   $transaction: vi.fn(),
   // closePayCycle takes the best-effort boundary lock via tx.$executeRaw first.
   $executeRaw: vi.fn(async () => 0),
+  // The routing resolver reads the brand's chosen rail FRESH (brandPayoutMethod).
+  user: {
+    findUnique: vi.fn(),
+  },
+  paymentIntegration: {
+    findFirst: vi.fn(),
+  },
   payCycle: {
     findUnique: vi.fn(),
     update: vi.fn(),
@@ -33,6 +47,11 @@ const mockPrisma = vi.hoisted(() => ({
     findUnique: vi.fn(),
     create: vi.fn(),
   },
+  // F1: closePayCycle now routes to Connect only when the brand has a usable
+  // ACTIVE funding source (brandHasUsableConnectFundingSource reads this).
+  brandFundingSource: {
+    findUnique: vi.fn(),
+  },
   connectedPayoutAccount: {
     findMany: vi.fn(),
   },
@@ -52,6 +71,11 @@ vi.mock("@/lib/queue", () => ({
   stripeConnectPayoutQueue: {
     add: (...args: unknown[]) => mockStripeConnectPayoutQueueAdd(...args),
   },
+}));
+
+const mockRecordAlert = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/alerts/record", () => ({
+  recordAlert: (...args: unknown[]) => mockRecordAlert(...args),
 }));
 
 import { closePayCycle } from "@/lib/pay-cycle-service";
@@ -89,6 +113,19 @@ function cycle() {
 describe("closePayCycle — Stripe Connect Phase 3 hook", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mockGetStripeConnectEnabled.mockResolvedValue(true);
+    mockGetWisePayoutsEnabled.mockResolvedValue(true);
+    // Brand chose the default STRIPE_CONNECT rail — routing evaluates the Connect
+    // predicate exactly as before (byte-identical regression bar).
+    mockPrisma.user.findUnique.mockResolvedValue({
+      brandPayoutMethod: "STRIPE_CONNECT",
+    });
+    mockPrisma.paymentIntegration.findFirst.mockResolvedValue(null);
+    // F1: brand has a usable ACTIVE funding source, so the cycle routes to Connect.
+    mockPrisma.brandFundingSource.findUnique.mockResolvedValue({
+      status: "ACTIVE",
+      stripePaymentMethodId: "pm_1",
+    });
     mockPrisma.$transaction.mockImplementation(
       async (fn: (tx: typeof mockPrisma) => unknown) => fn(mockPrisma),
     );
@@ -112,7 +149,7 @@ describe("closePayCycle — Stripe Connect Phase 3 hook", () => {
     mockPrisma.payCycleFunding.findUnique.mockResolvedValue(null);
     mockPrisma.payCycleFunding.create.mockResolvedValue({ id: "funding-1" });
     mockPrisma.connectedPayoutAccount.findMany.mockResolvedValue([
-      { userId: "creator-ready" },
+      { userId: "creator-ready", country: "US" },
     ]);
     mockPrisma.payoutTransfer.createMany.mockResolvedValue({ count: 2 });
   });
@@ -122,12 +159,22 @@ describe("closePayCycle — Stripe Connect Phase 3 hook", () => {
 
     expect(mockPrisma.payment.create).toHaveBeenCalledTimes(2);
     expect(mockPrisma.payCycleFunding.create).toHaveBeenCalledTimes(1);
+    // NEW era (fresh close): only creator-ready ($100) is fundable. The brand's
+    // debit is fee-inclusive (Codex G12 gross-up) — base = Σgross 10000 + payout
+    // (25+25)=50 = 10050. I-7 FIXED POINT: ceil(10050*0.8%)=81, ceil(10131*0.8%)=82
+    // (stable) → ACH 82; total = 10132 — and the five breakdown columns are persisted
+    // (CB/FX 0 for a US creator).
     expect(mockPrisma.payCycleFunding.create).toHaveBeenCalledWith(
       expect.objectContaining({
         data: expect.objectContaining({
           payCycleId: "cycle-1",
           brandId: "brand-1",
-          totalAmountCents: 10_000,
+          totalAmountCents: 10_132,
+          creatorAmountCents: 10_000,
+          achFeeCents: 82,
+          payoutFeesCents: 50,
+          crossBorderFeesCents: 0,
+          fxEstimateCents: 0,
           idempotencyKey: "funding:cycle-1",
         }),
       }),
@@ -166,6 +213,203 @@ describe("closePayCycle — Stripe Connect Phase 3 hook", () => {
       expect.objectContaining({
         where: expect.objectContaining({ transferStatus: "PENDING" }),
         data: expect.objectContaining({ transferStatus: "INELIGIBLE" }),
+      }),
+    );
+  });
+});
+
+// ── #3: close-window double-pay ────────────────────────────────────────────
+// Helpers scan the payment.updateMany calls (the mock records every call) to
+// distinguish the pre-stamp (no creatorId filter) from the per-creator lock/
+// unlock in prepareStripeConnectPayoutsForCycle.
+type PaymentUpdateManyArg = {
+  where: {
+    payCycleId?: string;
+    status?: unknown;
+    provider?: unknown;
+    creatorId?: { in?: string[]; notIn?: string[] } | undefined;
+  };
+  data: { provider?: unknown };
+};
+
+function paymentUpdateManyCalls(): PaymentUpdateManyArg[] {
+  return mockPrisma.payment.updateMany.mock.calls.map(
+    (c) => c[0] as PaymentUpdateManyArg,
+  );
+}
+
+/** The pessimistic pre-stamp: every legacy row of the cycle → sentinel, no creatorId filter. */
+function preStampCall(): PaymentUpdateManyArg | undefined {
+  return paymentUpdateManyCalls().find(
+    (c) =>
+      c.where.payCycleId === "cycle-1" &&
+      c.where.provider === null &&
+      c.where.creatorId === undefined &&
+      c.data.provider === "STRIPE_CONNECT",
+  );
+}
+
+/** The prep unlock: sentinel-stamped rows of NON-eligible creators → back to null. */
+function unlockCall(): PaymentUpdateManyArg | undefined {
+  return paymentUpdateManyCalls().find(
+    (c) =>
+      c.where.payCycleId === "cycle-1" &&
+      c.where.provider === "STRIPE_CONNECT" &&
+      c.data.provider === null,
+  );
+}
+
+describe("closePayCycle — #3 close-window double-pay guard", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockGetStripeConnectEnabled.mockResolvedValue(true);
+    mockGetWisePayoutsEnabled.mockResolvedValue(true);
+    // Brand chose the default STRIPE_CONNECT rail — routing evaluates the Connect
+    // predicate exactly as before (byte-identical regression bar).
+    mockPrisma.user.findUnique.mockResolvedValue({
+      brandPayoutMethod: "STRIPE_CONNECT",
+    });
+    mockPrisma.paymentIntegration.findFirst.mockResolvedValue(null);
+    // F1: brand has a usable ACTIVE funding source, so the cycle routes to Connect.
+    mockPrisma.brandFundingSource.findUnique.mockResolvedValue({
+      status: "ACTIVE",
+      stripePaymentMethodId: "pm_1",
+    });
+    mockPrisma.$transaction.mockImplementation(
+      async (fn: (tx: typeof mockPrisma) => unknown) => fn(mockPrisma),
+    );
+    mockPrisma.payCycle.findUnique.mockResolvedValue(cycle());
+    mockPrisma.scheduledPost.findMany.mockResolvedValue([]);
+    mockPrisma.platformPost.findMany.mockResolvedValue([]);
+    mockPrisma.payCycleEntry.deleteMany.mockResolvedValue({ count: 0 });
+    mockPrisma.payCycleEntry.aggregate.mockResolvedValue({
+      _sum: { totalPay: dec("150.00") },
+    });
+    mockPrisma.payCycleEntry.findMany.mockResolvedValue(cycle().entries);
+    mockPrisma.payCycle.update.mockResolvedValue({
+      id: "cycle-1",
+      totalAmount: dec("150.00"),
+      entries: [],
+    });
+    mockPrisma.creatorPayoutInfo.findUnique.mockResolvedValue(null);
+    mockPrisma.payment.findFirst.mockResolvedValue(null);
+    mockPrisma.payment.findMany.mockResolvedValue([]);
+    mockPrisma.payment.create.mockResolvedValue({});
+    mockPrisma.payment.update.mockResolvedValue({});
+    mockPrisma.payment.updateMany.mockResolvedValue({ count: 2 });
+    mockPrisma.payoutTransfer.findMany.mockResolvedValue([]);
+    mockPrisma.payCycleFunding.findUnique.mockResolvedValue(null);
+    mockPrisma.payCycleFunding.create.mockResolvedValue({ id: "funding-1" });
+    // Only creator-ready has a READY account → creator-no-account is INELIGIBLE.
+    mockPrisma.connectedPayoutAccount.findMany.mockResolvedValue([
+      { userId: "creator-ready" },
+    ]);
+    mockPrisma.payoutTransfer.createMany.mockResolvedValue({ count: 2 });
+  });
+
+  it("pre-stamps EVERY Connect-cycle Payment row with the sentinel provider inside the close tx", async () => {
+    await closePayCycle("cycle-1");
+
+    const stamp = preStampCall();
+    expect(stamp).toBeDefined();
+    // Only still-payable rows are stamped (never a SENT/CONFIRMED row).
+    expect(stamp?.where.status).toEqual({ in: ["PENDING", "APPROVED"] });
+    expect(stamp?.data.provider).toBe("STRIPE_CONNECT");
+  });
+
+  it("unlocks the ineligible creator's row back to legacy-payable after prep", async () => {
+    await closePayCycle("cycle-1");
+
+    const unlock = unlockCall();
+    expect(unlock).toBeDefined();
+    // Everyone NOT in the eligible set (here: creator-no-account) is unlocked.
+    expect(unlock?.where.creatorId).toEqual({ notIn: ["creator-ready"] });
+    expect(unlock?.data.provider).toBeNull();
+  });
+
+  it("does NOT pre-stamp and does NOT run Connect prep when the toggle is OFF", async () => {
+    mockGetStripeConnectEnabled.mockResolvedValue(false);
+
+    await closePayCycle("cycle-1");
+
+    // No sentinel is written anywhere (no pre-stamp, no lock) → all rows stay
+    // legacy-payable, and prep never creates a funding batch.
+    expect(preStampCall()).toBeUndefined();
+    const anySentinelWrite = paymentUpdateManyCalls().some(
+      (c) => c.data.provider === "STRIPE_CONNECT",
+    );
+    expect(anySentinelWrite).toBe(false);
+    expect(mockPrisma.payCycleFunding.create).not.toHaveBeenCalled();
+    expect(mockPrisma.payoutTransfer.createMany).not.toHaveBeenCalled();
+  });
+
+  it("F1: routes WHOLLY to legacy when the toggle is ON but the brand has NO usable funding source (no sentinel, no prep)", async () => {
+    // Default-ON deploy, brand with no ACTIVE BrandFundingSource. Close must NOT
+    // take the Connect lane: no sentinel stamp, no funding — exactly pre-Connect
+    // behaviour — so the cycle can't strand (sentinel-locked + FAILED funding).
+    mockGetStripeConnectEnabled.mockResolvedValue(true);
+    mockPrisma.brandFundingSource.findUnique.mockResolvedValue(null);
+
+    await closePayCycle("cycle-1");
+
+    expect(preStampCall()).toBeUndefined();
+    const anySentinelWrite = paymentUpdateManyCalls().some(
+      (c) => c.data.provider === "STRIPE_CONNECT",
+    );
+    expect(anySentinelWrite).toBe(false);
+    expect(mockPrisma.payCycleFunding.create).not.toHaveBeenCalled();
+    expect(mockPrisma.payoutTransfer.createMany).not.toHaveBeenCalled();
+  });
+
+  it("F1: an ACTIVE source MISSING its payment method also stays wholly legacy (unusable = not routed)", async () => {
+    mockGetStripeConnectEnabled.mockResolvedValue(true);
+    // Status ACTIVE but no payment method → the fund job could not debit it, so it
+    // must not be routed into Connect (matches the fund job's usability predicate).
+    mockPrisma.brandFundingSource.findUnique.mockResolvedValue({
+      status: "ACTIVE",
+      stripePaymentMethodId: null,
+    });
+
+    await closePayCycle("cycle-1");
+
+    expect(preStampCall()).toBeUndefined();
+    expect(mockPrisma.payCycleFunding.create).not.toHaveBeenCalled();
+  });
+
+  it("prep failing AFTER the close tx committed alerts once (STRIPE_CONNECT_PREP_FAILED) and re-raises — cycle stays CLOSED", async () => {
+    // The close tx commits first (payCycle.update → CLOSED), THEN prep runs and
+    // throws (a DB error while creating the funding row). The cycle is already
+    // CLOSED and its rows are sentinel-locked, so an operator alert is the only
+    // recovery signal.
+    mockPrisma.payCycleFunding.create.mockRejectedValue(
+      new Error("db connection lost"),
+    );
+
+    await expect(closePayCycle("cycle-1")).rejects.toThrow("db connection lost");
+
+    // The close tx committed — the cycle was marked CLOSED before prep ran.
+    expect(mockPrisma.payCycle.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { id: "cycle-1" },
+        data: expect.objectContaining({ status: "CLOSED" }),
+      }),
+    );
+
+    // Exactly one operator alert with the new code + the cycle id in context.
+    const prepFailedAlerts = mockRecordAlert.mock.calls.filter(
+      (c) => (c[0] as { code?: string }).code === "STRIPE_CONNECT_PREP_FAILED",
+    );
+    expect(prepFailedAlerts).toHaveLength(1);
+    expect(prepFailedAlerts[0][0]).toEqual(
+      expect.objectContaining({
+        severity: "ERROR",
+        code: "STRIPE_CONNECT_PREP_FAILED",
+        entityType: "payCycle",
+        entityId: "cycle-1",
+        context: expect.objectContaining({
+          payCycleId: "cycle-1",
+          brandId: "brand-1",
+        }),
       }),
     );
   });

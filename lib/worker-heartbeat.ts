@@ -36,6 +36,7 @@ export type ServiceName =
   | "payday-view-refresh"
   | "sapient-poll-sweep"
   | "stripe-connect-payouts"
+  | "wise-batch-payouts"
   | "referral-withdrawal-reconcile";
 
 export interface ServiceHeartbeat {
@@ -107,6 +108,8 @@ export const STALE_THRESHOLDS: Record<ServiceName, number> = {
   "sapient-poll-sweep":    25 * 60 * 1000,
   // Stripe Connect funding/transfer reconciliation — hourly.
   "stripe-connect-payouts": 2 * 60 * 60 * 1000,
+  // Wise batch payout + reconcile ticks — hourly.
+  "wise-batch-payouts": 2 * 60 * 60 * 1000,
   "referral-withdrawal-reconcile": 2 * 60 * 60 * 1000,
 };
 

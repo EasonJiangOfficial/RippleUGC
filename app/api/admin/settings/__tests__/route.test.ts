@@ -195,3 +195,123 @@ describe("PATCH /api/admin/settings — ops-alert recipients", () => {
     expect(upsert.mock.calls[0][0].update.maxFreeRefreshes).toBe(2);
   });
 });
+
+describe("PATCH /api/admin/settings — stripeConnectEnabled toggle", () => {
+  it("admin sets the toggle OFF → persisted false AND cache invalidated", async () => {
+    asAdmin();
+    const res = await PATCH(
+      patchReq({ stripeConnectEnabled: false }),
+      undefined,
+    );
+    expect(res.status).toBe(200);
+    expect(upsert).toHaveBeenCalledTimes(1);
+    expect(upsert.mock.calls[0][0].update.stripeConnectEnabled).toBe(false);
+    // Both branches of the upsert carry the field.
+    expect(upsert.mock.calls[0][0].create.stripeConnectEnabled).toBe(false);
+    // The web-process cache is cleared so this request's process reflects it.
+    expect(siteSettingsMock.invalidateSettingsCache).toHaveBeenCalledTimes(1);
+  });
+
+  it("admin sets the toggle ON → persisted true", async () => {
+    asAdmin();
+    const res = await PATCH(
+      patchReq({ stripeConnectEnabled: true }),
+      undefined,
+    );
+    expect(res.status).toBe(200);
+    expect(upsert.mock.calls[0][0].update.stripeConnectEnabled).toBe(true);
+  });
+
+  it("non-admin can NOT flip the toggle → 403, no DB write", async () => {
+    asNonAdmin();
+    const res = await PATCH(
+      patchReq({ stripeConnectEnabled: false }),
+      undefined,
+    );
+    expect(res.status).toBe(403);
+    expect(upsert).not.toHaveBeenCalled();
+    expect(siteSettingsMock.invalidateSettingsCache).not.toHaveBeenCalled();
+  });
+
+  it("rejects a non-boolean toggle value → 400, no DB write", async () => {
+    asAdmin();
+    const res = await PATCH(
+      patchReq({ stripeConnectEnabled: "yes" }),
+      undefined,
+    );
+    expect(res.status).toBe(400);
+    expect(upsert).not.toHaveBeenCalled();
+  });
+
+  it("leaves the toggle untouched when the field is omitted", async () => {
+    asAdmin();
+    const res = await PATCH(patchReq({ maxFreeRefreshes: 3 }), undefined);
+    expect(res.status).toBe(200);
+    expect("stripeConnectEnabled" in upsert.mock.calls[0][0].update).toBe(false);
+  });
+});
+
+// Codex G2(F7): the Wise kill switch must round-trip through the PATCH schema — it
+// was previously ABSENT from the schema, so zod silently STRIPPED it and the toggle
+// never persisted. These lock in that it is a real, admin-only, persisted boolean.
+describe("PATCH /api/admin/settings — wisePayoutsEnabled toggle (Wise kill switch)", () => {
+  it("admin sets Wise payouts OFF → persisted false on BOTH branches + cache invalidated", async () => {
+    asAdmin();
+    const res = await PATCH(patchReq({ wisePayoutsEnabled: false }), undefined);
+    expect(res.status).toBe(200);
+    expect(upsert).toHaveBeenCalledTimes(1);
+    // The key is no longer stripped — it reaches both upsert branches.
+    expect(upsert.mock.calls[0][0].update.wisePayoutsEnabled).toBe(false);
+    expect(upsert.mock.calls[0][0].create.wisePayoutsEnabled).toBe(false);
+    expect(siteSettingsMock.invalidateSettingsCache).toHaveBeenCalledTimes(1);
+    const json = await res.json();
+    expect(json.wisePayoutsEnabled).toBe(false);
+  });
+
+  it("admin sets Wise payouts ON → persisted true", async () => {
+    asAdmin();
+    const res = await PATCH(patchReq({ wisePayoutsEnabled: true }), undefined);
+    expect(res.status).toBe(200);
+    expect(upsert.mock.calls[0][0].update.wisePayoutsEnabled).toBe(true);
+  });
+
+  it("is INDEPENDENT of stripeConnectEnabled — both persist together", async () => {
+    asAdmin();
+    const res = await PATCH(
+      patchReq({ wisePayoutsEnabled: false, stripeConnectEnabled: true }),
+      undefined,
+    );
+    expect(res.status).toBe(200);
+    expect(upsert.mock.calls[0][0].update.wisePayoutsEnabled).toBe(false);
+    expect(upsert.mock.calls[0][0].update.stripeConnectEnabled).toBe(true);
+  });
+
+  it("non-admin can NOT flip the Wise switch → 403, no DB write", async () => {
+    asNonAdmin();
+    const res = await PATCH(patchReq({ wisePayoutsEnabled: false }), undefined);
+    expect(res.status).toBe(403);
+    expect(upsert).not.toHaveBeenCalled();
+  });
+
+  it("rejects a non-boolean Wise switch value → 400, no DB write", async () => {
+    asAdmin();
+    const res = await PATCH(patchReq({ wisePayoutsEnabled: "off" }), undefined);
+    expect(res.status).toBe(400);
+    expect(upsert).not.toHaveBeenCalled();
+  });
+
+  it("unknown-key stripping no longer applies to wisePayoutsEnabled (it survives PATCH)", async () => {
+    asAdmin();
+    const res = await PATCH(patchReq({ wisePayoutsEnabled: false }), undefined);
+    expect(res.status).toBe(200);
+    // If the key were still stripped it would be absent from the update payload.
+    expect("wisePayoutsEnabled" in upsert.mock.calls[0][0].update).toBe(true);
+  });
+
+  it("leaves the Wise switch untouched when the field is omitted", async () => {
+    asAdmin();
+    const res = await PATCH(patchReq({ maxFreeRefreshes: 3 }), undefined);
+    expect(res.status).toBe(200);
+    expect("wisePayoutsEnabled" in upsert.mock.calls[0][0].update).toBe(false);
+  });
+});

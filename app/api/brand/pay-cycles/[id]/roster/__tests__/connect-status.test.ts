@@ -25,9 +25,18 @@ const mocks = vi.hoisted(() => ({
   },
 }));
 
+const mockGetStripeConnectEnabled = vi.hoisted(() =>
+  vi.fn(async () => true),
+);
+
 vi.mock("next-auth", () => ({ getServerSession: mocks.getServerSession }));
 vi.mock("@/lib/auth", () => ({ authOptions: { providers: [] } }));
 vi.mock("@/lib/prisma", () => ({ prisma: mocks.prisma }));
+vi.mock("@/lib/site-settings", () => ({
+  getStripeConnectEnabled: mockGetStripeConnectEnabled,
+  getSiteSettings: vi.fn(),
+  invalidateSettingsCache: vi.fn(),
+}));
 vi.mock("@/lib/resolve-image", () => ({
   resolveDisplayImage: async (v: string | null) => v ?? null,
 }));
@@ -60,13 +69,13 @@ function cycleRow() {
 
 async function loadRoute(enabled: boolean) {
   vi.resetModules();
-  process.env.STRIPE_CONNECT_ENABLED = enabled ? "true" : "false";
+  mockGetStripeConnectEnabled.mockResolvedValue(enabled);
   return import("../route");
 }
 
 beforeEach(() => {
   vi.clearAllMocks();
-  delete process.env.STRIPE_CONNECT_ENABLED;
+  mockGetStripeConnectEnabled.mockResolvedValue(true);
   mocks.getServerSession.mockResolvedValue({
     user: { id: BRAND_ID, role: "BRAND" },
   });

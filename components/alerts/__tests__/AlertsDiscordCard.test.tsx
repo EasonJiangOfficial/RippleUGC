@@ -78,14 +78,19 @@ describe("AlertsDiscordCard · brand variant", () => {
 });
 
 describe("AlertsDiscordCard · community variant", () => {
-  it("renders the community Discord card, the SAME digest bulk toggle, and AlertRoutingMatrix", async () => {
+  it("renders the community Discord card, the digest bulk toggle, and AlertRoutingMatrix", async () => {
     render(<AlertsDiscordCard variant="community" />);
     expect(screen.getByTestId("messaging-integration-card")).toBeTruthy();
     expect(await screen.findByTestId("alerts-digest-toggle")).toBeTruthy();
     expect(screen.getByTestId("alert-routing-matrix")).toBeTruthy();
-    // Same endpoint as the brand variant — org-kind-agnostic by design.
+    // Workspace-aware: the community variant hits the COMMUNITY bulk endpoint
+    // (requireCommunityLeader), never the brand-preferred one — a dual
+    // brand+community leader must act on their community org here.
     await waitFor(() =>
-      expect(fetchMock).toHaveBeenCalledWith("/api/brand/alerts/digest"),
+      expect(fetchMock).toHaveBeenCalledWith("/api/community/alerts/digest"),
     );
+    for (const call of fetchMock.mock.calls) {
+      expect(call[0]).not.toBe("/api/brand/alerts/digest");
+    }
   });
 });
