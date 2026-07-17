@@ -54,11 +54,14 @@ function call(communityId: string) {
   return GET(new NextRequest(`http://localhost/api/community/${communityId}/members-view`), ctx(communityId));
 }
 
-function viewingAs(scopeOrgId: string) {
+function viewingAs(boundOrg: string) {
+  // Production resolveActingUserId sets scopeOrgId === leaderId === the bound
+  // org; the route reconciles on leaderId, so seed both to the same value.
   mocks.resolveActingUserId.mockResolvedValue({
     actingUserId: MEMBER,
     sessionUserId: LEADER,
-    scopeOrgId,
+    scopeOrgId: boundOrg,
+    leaderId: boundOrg,
     impersonating: true,
     error: null,
   });

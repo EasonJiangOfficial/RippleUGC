@@ -57,11 +57,14 @@ function stubCommunityCampaign(communityId: string) {
   });
 }
 
-function viewingAs(scopeOrgId: string) {
+function viewingAs(boundOrg: string) {
+  // Production resolveActingUserId sets scopeOrgId === leaderId === the bound
+  // org; the route reconciles on leaderId, so seed both to the same value.
   mocks.resolveActingUserId.mockResolvedValue({
     actingUserId: MEMBER,
     sessionUserId: "leader-L",
-    scopeOrgId,
+    scopeOrgId: boundOrg,
+    leaderId: boundOrg,
     impersonating: true,
     error: null,
   });
