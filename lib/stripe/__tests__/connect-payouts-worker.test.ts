@@ -2705,6 +2705,114 @@ describe("Stripe Connect payout worker helpers", () => {
     ).toEqual(expect.stringContaining("PARTIALLY reversed"));
   });
 
+  it("R1 (fix-round R, recovery FULL): a FULLY-reversed recovery whose guarded transfer CAS matches 0 rows (a concurrent webhook/newer payout already terminalized it) does NOT couple the sentinel Payment and does NOT fire a reversal alert (mutation-smoke a: remove the count===0 early-return in terminalizeReversedTransfer → the CONFIRMED sentinel is silently re-FAILED → RED)", async () => {
+    mockPrisma.payoutTransfer.findMany.mockImplementation(
+      async (args: { where?: { transferStatus?: unknown } }) =>
+        args?.where?.transferStatus === "PROCESSING"
+          ? [
+              {
+                id: "pt_lostfull",
+                userId: "creator-lost",
+                payCycleId: "cycle-lost",
+                amountCents: 9_920,
+                funding: { payCycleId: "cycle-lost", status: "FUNDS_AVAILABLE" },
+                user: { connectedPayoutAccount: { stripeAccountId: "acct_1" } },
+              },
+            ]
+          : [],
+    );
+    mockStripe.transfers.list.mockResolvedValue({
+      data: [
+        {
+          id: "tr_lostfull",
+          metadata: { payoutTransferId: "pt_lostfull" },
+          destination: "acct_1",
+          amount: 9_920,
+          reversed: true,
+          amount_reversed: 9_920,
+        },
+      ],
+      has_more: false,
+    });
+    // The guarded transfer CAS LOSES the race — 0 rows updated.
+    mockPrisma.payoutTransfer.updateMany.mockResolvedValue({ count: 0 });
+    // If the coupling were (wrongly) still issued it would return a nonempty count; make that
+    // observable so a regression can't hide behind a 0-count default.
+    mockPrisma.payment.updateMany.mockResolvedValue({ count: 1 });
+
+    await runStripeConnectTransferJob();
+
+    // NO sentinel coupling to FAILED for the lost-race creator (the winner already owns the row).
+    const coupling = mockPrisma.payment.updateMany.mock.calls.find(
+      (c) =>
+        (c[0] as { where?: { provider?: string; creatorId?: { in?: string[] } } }).where
+          ?.provider === "STRIPE_CONNECT" &&
+        ((c[0] as { where?: { creatorId?: { in?: string[] } } }).where?.creatorId?.in ?? []).includes(
+          "creator-lost",
+        ),
+    );
+    expect(coupling).toBeUndefined();
+    // And NO reversal alert for a terminalization this call did not perform.
+    const alert = mockRecordAlert.mock.calls.find(
+      (c) =>
+        (c[0] as { entityId?: string }).entityId === "pt_lostfull" &&
+        ((c[0] as { code?: string }).code === "STRIPE_CONNECT_TRANSFER_REVERSED" ||
+          (c[0] as { code?: string }).code === "STRIPE_RECONCILIATION_DIVERGENCE"),
+    );
+    expect(alert).toBeUndefined();
+  });
+
+  it("R1 (fix-round R, recovery PARTIAL): a PARTIALLY-reversed recovery whose guarded transfer CAS matches 0 rows does NOT couple the sentinel Payment and does NOT fire a divergence alert", async () => {
+    mockPrisma.payoutTransfer.findMany.mockImplementation(
+      async (args: { where?: { transferStatus?: unknown } }) =>
+        args?.where?.transferStatus === "PROCESSING"
+          ? [
+              {
+                id: "pt_lostpart",
+                userId: "creator-lostp",
+                payCycleId: "cycle-lostp",
+                amountCents: 9_920,
+                funding: { payCycleId: "cycle-lostp", status: "FUNDS_AVAILABLE" },
+                user: { connectedPayoutAccount: { stripeAccountId: "acct_1" } },
+              },
+            ]
+          : [],
+    );
+    mockStripe.transfers.list.mockResolvedValue({
+      data: [
+        {
+          id: "tr_lostpart",
+          metadata: { payoutTransferId: "pt_lostpart" },
+          destination: "acct_1",
+          amount: 9_920,
+          reversed: false,
+          amount_reversed: 4_000,
+        },
+      ],
+      has_more: false,
+    });
+    mockPrisma.payoutTransfer.updateMany.mockResolvedValue({ count: 0 });
+    mockPrisma.payment.updateMany.mockResolvedValue({ count: 1 });
+
+    await runStripeConnectTransferJob();
+
+    const coupling = mockPrisma.payment.updateMany.mock.calls.find(
+      (c) =>
+        (c[0] as { where?: { provider?: string; creatorId?: { in?: string[] } } }).where
+          ?.provider === "STRIPE_CONNECT" &&
+        ((c[0] as { where?: { creatorId?: { in?: string[] } } }).where?.creatorId?.in ?? []).includes(
+          "creator-lostp",
+        ),
+    );
+    expect(coupling).toBeUndefined();
+    const alert = mockRecordAlert.mock.calls.find(
+      (c) =>
+        (c[0] as { entityId?: string }).entityId === "pt_lostpart" &&
+        (c[0] as { context?: { partialReversal?: boolean } }).context?.partialReversal === true,
+    );
+    expect(alert).toBeUndefined();
+  });
+
   it("N-3 [run-8 #5]: a COMPLETE scan with NO match STAYS PROCESSING (never requeued on a negative list-search) + alerts", async () => {
     mockPrisma.payoutTransfer.findMany.mockImplementation(
       async (args: { where?: { transferStatus?: unknown } }) =>
@@ -3567,6 +3675,79 @@ describe("Stripe Connect payout worker helpers", () => {
         (c[0] as { entityId?: string }).entityId === "pt_collide2",
     );
     expect(collide2).toBeDefined();
+  });
+
+  it("R2 (fix-round R): an equal-second DIFFERENT-payout settlement LOSER (flip CAS matches 0 rows) re-runs the reconciliation candidate scan POST-FLIP inside the settlement tx and STILL emits the unorderable alert naming BOTH payout ids (mutation-smoke: revert to a pre-tx-only scan → the scan precedes the flip → the ordering assertion goes RED)", async () => {
+    mockStripe.balanceTransactions.list.mockResolvedValue({ data: [{ source: "tr_race" }], has_more: false });
+    mockStripe.payouts.retrieve.mockResolvedValue({ id: "po_loser", status: "paid", created: 100 });
+    // The loser's strict-`<` CAS matches 0 rows — the concurrent equal-second WINNER already
+    // stamped the row (its `created` == this payout's, so neither can order against the other),
+    // so this settlement correctly writes nothing.
+    mockPrisma.payoutTransfer.updateMany.mockResolvedValue({ count: 0 });
+    // POST-FLIP the row bears the WINNER's DIFFERENT payout id at the SAME created-second. The
+    // where-shape router returns it to the reconciliation scan (payoutStatus is `{ in: [...] }`)
+    // and [] to the settled re-read (payoutStatus is a status STRING).
+    settlementFindMany({
+      settled: [],
+      reconciliation: [
+        { id: "pt_race", payCycleId: "cycle-1", userId: "creator-1", stripePayoutId: "po_winner", eventCreated: 100, payoutStatus: "PAID" },
+      ],
+    });
+
+    await handleConnectedAccountPayoutEvent({ id: "po_loser", status: "paid" } as never, "acct_1", "PAID");
+
+    // The reconciliation candidate scan now runs AFTER the flip updateMany (post-CAS, in-tx) — NOT
+    // as the removed pre-tx pre-scan. invocationCallOrder is a global monotonic counter across
+    // mocks, so recon-scan order > flip order proves the move. Reverting to a pre-tx-only scan
+    // makes recon order < flip order → this assertion RED (the named mutation-smoke).
+    const flipIdx = mockPrisma.payoutTransfer.updateMany.mock.calls.findIndex((c) => {
+      const ps = (c[0] as { data?: { payoutStatus?: string } }).data?.payoutStatus;
+      return ps === "PAID" || ps === "FAILED";
+    });
+    expect(flipIdx).toBeGreaterThanOrEqual(0);
+    const flipOrder = mockPrisma.payoutTransfer.updateMany.mock.invocationCallOrder[flipIdx];
+    const reconIdx = mockPrisma.payoutTransfer.findMany.mock.calls.findIndex((c) => {
+      const ps = (c[0] as { where?: { payoutStatus?: unknown } }).where?.payoutStatus;
+      return !!ps && typeof ps === "object" && Array.isArray((ps as { in?: unknown }).in);
+    });
+    expect(reconIdx).toBeGreaterThanOrEqual(0);
+    const reconOrder = mockPrisma.payoutTransfer.findMany.mock.invocationCallOrder[reconIdx];
+    expect(reconOrder).toBeGreaterThan(flipOrder);
+
+    // ...and the loser emits the unorderable reconciliation alert naming BOTH payout ids.
+    const alert = mockRecordAlert.mock.calls.find(
+      (c) =>
+        (c[0] as { code?: string }).code === "STRIPE_RECONCILIATION_DIVERGENCE" &&
+        (c[0] as { entityId?: string }).entityId === "pt_race",
+    );
+    expect(alert).toBeDefined();
+    expect((alert![0] as { context: { incomingPayoutId?: string } }).context.incomingPayoutId).toBe("po_loser");
+    expect((alert![0] as { context: { storedPayoutId?: string } }).context.storedPayoutId).toBe("po_winner");
+    expect((alert![0] as { context: { reconciliationRequired?: boolean } }).context.reconciliationRequired).toBe(true);
+    expect((alert![0] as { context: { nullProvenance?: boolean } }).context.nullProvenance).toBe(false);
+  });
+
+  it("R2 (fix-round R): the settlement WINNER (flip CAS matches rows) excludes its OWN freshly-stamped rows from the post-flip reconciliation scan → NO spurious unorderable alert; the sentinel is CONFIRMED (winner path unchanged)", async () => {
+    mockStripe.balanceTransactions.list.mockResolvedValue({ data: [{ source: "tr_win" }], has_more: false });
+    mockStripe.payouts.retrieve.mockResolvedValue({ id: "po_win", status: "paid", created: 200 });
+    mockPrisma.payoutTransfer.updateMany.mockResolvedValue({ count: 1 });
+    // The winner's own rows now bear stripePayoutId == po_win → excluded from candidates (empty).
+    settlementFindMany({ settled: [{ payCycleId: "cycle-1", userId: "creator-1" }], reconciliation: [] });
+
+    await handleConnectedAccountPayoutEvent({ id: "po_win", status: "paid" } as never, "acct_1", "PAID");
+
+    // No unorderable/divergence reconciliation alert for the winner.
+    const recon = mockRecordAlert.mock.calls.find(
+      (c) =>
+        (c[0] as { code?: string }).code === "STRIPE_RECONCILIATION_DIVERGENCE" &&
+        (c[0] as { context?: { reconciliationRequired?: boolean } }).context?.reconciliationRequired === true,
+    );
+    expect(recon).toBeUndefined();
+    // The sentinel is CONFIRMED (winner settled normally) — winner path unchanged.
+    const confirm = mockPrisma.payment.updateMany.mock.calls.find(
+      (c) => (c[0] as { data?: { status?: string } }).data?.status === "CONFIRMED",
+    );
+    expect(confirm).toBeDefined();
   });
 
   it("Q1 (test2): a payout with NO Stripe `created` is REFUSED — no flip, no sentinel write, a missing-`created` reconciliation alert (never substitutes now())", async () => {
@@ -4580,6 +4761,28 @@ describe("handlePayoutTransferEvent — G11(c) reversal alert", () => {
     const txOrder = mockPrisma.$transaction.mock.invocationCallOrder[0];
     const alertOrder = mockRecordAlert.mock.invocationCallOrder[0];
     expect(txOrder).toBeLessThan(alertOrder);
+  });
+
+  it("R1 (fix-round R, webhook): a reversal whose guarded transfer CAS matches 0 rows (a concurrent newer payout/webhook already terminalized it) does NOT couple the sentinel Payment and does NOT fire a reversal alert (mutation-smoke a: remove the count===0 early-return → the CONFIRMED sentinel is silently re-FAILED → RED)", async () => {
+    // The pre-read affected set is nonempty (the row exists)...
+    mockPrisma.payoutTransfer.findMany.mockResolvedValue([
+      { id: "pt1", payCycleId: "cycle-1", userId: "u1", amountCents: 5_000 },
+    ]);
+    // ...but the guarded transfer CAS matches 0 rows — this call LOST the race.
+    mockPrisma.payoutTransfer.updateMany.mockResolvedValue({ count: 0 });
+    mockPrisma.payment.updateMany.mockResolvedValue({ count: 1 });
+
+    await handlePayoutTransferEvent(reversedTransfer, "transfer.reversed");
+
+    // No sentinel coupling issued at all (the count===0 early-return short-circuits before it).
+    expect(mockPrisma.payment.updateMany).not.toHaveBeenCalled();
+    // And no reversal alert for a terminalization this call did not perform.
+    const alert = mockRecordAlert.mock.calls.find(
+      (c) =>
+        (c[0] as { code?: string }).code === "STRIPE_CONNECT_TRANSFER_REVERSED" ||
+        (c[0] as { code?: string }).code === "STRIPE_RECONCILIATION_DIVERGENCE",
+    );
+    expect(alert).toBeUndefined();
   });
 
   it("records STRIPE_CONNECT_TRANSFER_REVERSED (id, payment, amount) AND applies the REVERSED/FAILED bookkeeping", async () => {

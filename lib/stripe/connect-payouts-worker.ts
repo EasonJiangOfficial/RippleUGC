@@ -3173,6 +3173,18 @@ async function terminalizeReversedTransfer(params: {
         where: params.transferWhere,
         data: params.transferData,
       });
+      // R1 (fix-round R): the guarded transfer CAS is the SOLE authority for whether THIS call
+      // won the reversal. If it matched 0 rows, a concurrent webhook / newer payout already
+      // terminalized this transfer (and may have CONFIRMED the sentinel via a settlement that
+      // committed while this path was doing slow Stripe pagination). Coupling the Payment here off
+      // the pre-read `affected` — which is stale — would silently re-write a CONFIRMED sentinel →
+      // FAILED that this call never actually earned. So couple the Payment ONLY when the transfer
+      // CAS won: on a lost race, return the {count:0} shape WITHOUT any Payment write. Every caller
+      // gates its post-commit reversal alert on this count (`done.count > 0` / `result.count > 0`),
+      // so a lost race also emits no alert — a lost race is a correct silent no-op, not a divergence.
+      if (transferResult.count === 0) {
+        return transferResult;
+      }
       const cycleIds = [...new Set(params.affected.map((a) => a.payCycleId))];
       const creatorIds = [...new Set(params.affected.map((a) => a.userId))];
       if (cycleIds.length > 0) {
@@ -3281,43 +3293,49 @@ export async function handlePayoutTransferEvent(
 
     // Alerts AFTER commit (F-P2): the state is durable, so a slow alert cannot widen the
     // divergence window. Entity-scoped per transfer, so webhook redelivery dedupes.
-    for (const row of affected) {
-      if (partiallyReversed) {
-        // O-4: a PARTIAL reversal — surface the ACTUAL reversed amount as a DIVERGENCE (never the
-        // row's full amount) so the un-reversed remainder is reconciled by hand.
-        await recordAlert({
-          severity: "ERROR",
-          source: ALERT_SOURCES.API_STRIPE_WEBHOOK,
-          code: ALERT_CODES.STRIPE_RECONCILIATION_DIVERGENCE,
-          message: `Stripe transfer ${transfer.id ?? "(unknown)"} for creator ${row.userId} in pay cycle ${row.payCycleId} was PARTIALLY reversed (${amountReversed}¢ of ${transferAmount ?? row.amountCents}¢) — held OUT of settlement (marked REVERSED so no payout.paid can confirm it as fully paid) and the sentinel Payment re-FAILED; the un-reversed remainder may still be owed. Reconcile by hand.`,
-          entityType: "payoutTransfer",
-          entityId: row.id,
-          context: {
-            payoutTransferId: row.id,
-            payCycleId: row.payCycleId,
-            creatorId: row.userId,
-            stripeTransferId: transfer.id,
-            amountCents: row.amountCents,
-            amountReversedCents: amountReversed,
-            partialReversal: true,
-          },
-        });
-      } else {
-        await recordAlert({
-          severity: "ERROR",
-          source: ALERT_SOURCES.API_STRIPE_WEBHOOK,
-          code: ALERT_CODES.STRIPE_CONNECT_TRANSFER_REVERSED,
-          message: `Stripe transfer ${transfer.id ?? "(unknown)"} for creator ${row.userId} in pay cycle ${row.payCycleId} was REVERSED (amount ${row.amountCents}¢) — the payout is now REVERSED/FAILED and the sentinel Payment was re-FAILED (the creator returns to owed totals); reconcile whether the creator still needs paying.`,
-          entityType: "payoutTransfer",
-          entityId: row.id,
-          context: {
-            payoutTransferId: row.id,
-            payCycleId: row.payCycleId,
-            creatorId: row.userId,
-            stripeTransferId: transfer.id,
-            amountCents: row.amountCents,
-          },
-        });
+    // R1 (fix-round R): alert ONLY when the transfer CAS actually won (result.count > 0). A
+    // partial reversal whose monotonic NOT-guard lost to an already-committed FULL reversal (or
+    // any lost race) matched 0 rows and did NOT couple the sentinel — so it must not emit a
+    // reversal/divergence alert for a terminalization it did not perform (the winner already did).
+    if (result.count > 0) {
+      for (const row of affected) {
+        if (partiallyReversed) {
+          // O-4: a PARTIAL reversal — surface the ACTUAL reversed amount as a DIVERGENCE (never the
+          // row's full amount) so the un-reversed remainder is reconciled by hand.
+          await recordAlert({
+            severity: "ERROR",
+            source: ALERT_SOURCES.API_STRIPE_WEBHOOK,
+            code: ALERT_CODES.STRIPE_RECONCILIATION_DIVERGENCE,
+            message: `Stripe transfer ${transfer.id ?? "(unknown)"} for creator ${row.userId} in pay cycle ${row.payCycleId} was PARTIALLY reversed (${amountReversed}¢ of ${transferAmount ?? row.amountCents}¢) — held OUT of settlement (marked REVERSED so no payout.paid can confirm it as fully paid) and the sentinel Payment re-FAILED; the un-reversed remainder may still be owed. Reconcile by hand.`,
+            entityType: "payoutTransfer",
+            entityId: row.id,
+            context: {
+              payoutTransferId: row.id,
+              payCycleId: row.payCycleId,
+              creatorId: row.userId,
+              stripeTransferId: transfer.id,
+              amountCents: row.amountCents,
+              amountReversedCents: amountReversed,
+              partialReversal: true,
+            },
+          });
+        } else {
+          await recordAlert({
+            severity: "ERROR",
+            source: ALERT_SOURCES.API_STRIPE_WEBHOOK,
+            code: ALERT_CODES.STRIPE_CONNECT_TRANSFER_REVERSED,
+            message: `Stripe transfer ${transfer.id ?? "(unknown)"} for creator ${row.userId} in pay cycle ${row.payCycleId} was REVERSED (amount ${row.amountCents}¢) — the payout is now REVERSED/FAILED and the sentinel Payment was re-FAILED (the creator returns to owed totals); reconcile whether the creator still needs paying.`,
+            entityType: "payoutTransfer",
+            entityId: row.id,
+            context: {
+              payoutTransferId: row.id,
+              payCycleId: row.payCycleId,
+              creatorId: row.userId,
+              stripeTransferId: transfer.id,
+              amountCents: row.amountCents,
+            },
+          });
+        }
       }
     }
 
@@ -3626,7 +3644,7 @@ export async function handleConnectedAccountPayoutEvent(
     freshPayout.failure_code ??
     "Stripe payout failed";
 
-  // Q1 reconciliation pre-scan: terminal rows in THIS batch that a DIFFERENT payout cannot safely
+  // Q1 reconciliation scan: terminal rows in THIS batch that a DIFFERENT payout cannot safely
   // order against, so they are EXCLUDED from the flip above (differentPayoutStrictlyOlder admits
   // only a strictly-older, non-null-provenance different payout) and are surfaced for an operator
   // instead of being silently clobbered or silently auto-accepted. Two classes:
@@ -3635,26 +3653,27 @@ export async function handleConnectedAccountPayoutEvent(
   //   (b) equal-`created`-second collision — a DIFFERENT payout id whose stored eventCreated ==
   //       this payout's `created` (Stripe second-precision → unorderable).
   // A SAME-payout redelivery (stripePayoutId == payoutId) is NOT a candidate (handled normally by
-  // the flip). Read BEFORE the settlement tx; alerted AFTER it commits.
-  const reconciliationCandidates = await prisma.payoutTransfer.findMany({
-    where: {
-      ...batchBase,
-      payoutStatus: { in: ["PAID", "FAILED"] },
-      OR: [
-        { stripePayoutId: null },
-        { AND: [{ stripePayoutId: { not: payoutId } }, { eventCreated: null }] },
-        { AND: [{ stripePayoutId: { not: payoutId } }, { eventCreated: eventCreated }] },
-      ],
-    },
-    select: {
-      id: true,
-      payCycleId: true,
-      userId: true,
-      stripePayoutId: true,
-      eventCreated: true,
-      payoutStatus: true,
-    },
-  });
+  // the flip).
+  //
+  // R2 (fix-round R): this scan now runs INSIDE the settlement tx AFTER the flip CAS, not before
+  // it. The pre-R pre-scan missed the live race: two equal-second DIFFERENT-payout events on a
+  // still-NON-terminal row both pre-scan EMPTY (the row isn't yet PAID/FAILED), one wins the flip,
+  // and the LOSER — whose strict-`<` CAS correctly matches 0 rows — held its stale empty pre-scan
+  // and emitted NO operator alert for the unorderable collision the winner just created. Running
+  // the SAME query post-CAS inside the tx fixes observability without changing any write: the
+  // winner's own freshly-stamped rows carry stripePayoutId == payoutId so they are excluded (the
+  // winner still alerts nothing), while the loser now reads the winner's committed equal-second
+  // terminal stamp and surfaces the collision. Alerted AFTER the tx commits (durable state; a slow
+  // alert can't widen any window).
+  const reconciliationWhere: Prisma.PayoutTransferWhereInput = {
+    ...batchBase,
+    payoutStatus: { in: ["PAID", "FAILED"] },
+    OR: [
+      { stripePayoutId: null },
+      { AND: [{ stripePayoutId: { not: payoutId } }, { eventCreated: null }] },
+      { AND: [{ stripePayoutId: { not: payoutId } }, { eventCreated: eventCreated }] },
+    ],
+  };
 
   // F-P3: replace the O-6 per-row N+1 interactive tx with a BATCHED settlement — ONE guarded
   // updateMany over the whole correlated set (≤ ~2000 ids, indexed on stripeTransferId), ONE
@@ -3666,7 +3685,7 @@ export async function handleConnectedAccountPayoutEvent(
   // the settled cycle ids. Bounded {timeout, maxWait}: THREE set-based statements over ≤2000
   // indexed rows with NO per-row awaits — 30s is deep headroom over the measured set-op cost;
   // 8s to acquire a pooled connection under load (sized like closePayCycle's 30s/5s roster tx).
-  const result = await prisma.$transaction(
+  const { result, reconciliationCandidates } = await prisma.$transaction(
     async (tx) => {
       const flip = await tx.payoutTransfer.updateMany({
         where: transitionWhere,
@@ -3732,7 +3751,24 @@ export async function handleConnectedAccountPayoutEvent(
         }
       }
 
-      return { count: flip.count };
+      // R2 (fix-round R): re-run the unorderable-terminal-row scan POST-CAS inside this tx so the
+      // race LOSER (flip.count === 0, its equal-second strict-`<` CAS lost) reads the winner's now-
+      // committed terminal stamp and surfaces the collision. The winner's own rows are excluded
+      // (they bear stripePayoutId == payoutId), so the winner still alerts nothing. Returned for the
+      // post-commit alert emission below.
+      const reconciliationCandidates = await tx.payoutTransfer.findMany({
+        where: reconciliationWhere,
+        select: {
+          id: true,
+          payCycleId: true,
+          userId: true,
+          stripePayoutId: true,
+          eventCreated: true,
+          payoutStatus: true,
+        },
+      });
+
+      return { result: { count: flip.count }, reconciliationCandidates };
     },
     { timeout: 30_000, maxWait: 8_000 },
   );

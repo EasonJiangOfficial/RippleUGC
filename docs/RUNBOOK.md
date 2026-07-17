@@ -98,3 +98,54 @@ The four per-row outcomes are documented at the top of
 `lib/inspiration/backfill-mediaurls.ts`. The enrich workers
 (`worker/popular-creator-enrich.ts`, `worker/trend-enrich.ts`) filter
 `unEnrichable: false` so a marked row is never re-claimed.
+
+---
+
+## Wise-eligibility cutover shim — drop after full cutover (fix-round R)
+
+Migration `20260716220000_payout_settlement_provenance` installs a **TEMPORARY**
+Postgres trigger `tmp_wise_eligibility_cutover` (function
+`tmp_wise_eligibility_cutover_fn`) on `"PayCycle"`. It exists ONLY to cover the
+split-deploy window where the migration has committed (so the one-shot
+`wiseEligibleAtClose` backfill ran) but the **old** Railway worker / Vercel app is
+still closing pay cycles with code that does not stamp the flag. On every
+transition into `CLOSED` it stamps `"wiseEligibleAtClose" = true` on that cycle's
+Wise Payment rows (`"provider" = 'WISE' AND "status" IN ('PENDING','APPROVED')`),
+exactly mirroring the backfill predicate. It is a no-op for new-code closes (they
+already stamp the frozen eligible set inside the close tx).
+
+### When to drop it
+
+Once **both** Vercel (`ripple-ugc`) and the Railway worker are confirmed running
+the build that contains the new close-tx `wiseEligibleAtClose` stamp
+(`lib/pay-cycle-service.ts`), the trigger is redundant. Drop it in the **first
+post-cutover migration**:
+
+```sql
+-- prisma/migrations/<new-timestamp>_drop_wise_eligibility_cutover_shim/migration.sql
+DROP TRIGGER IF EXISTS tmp_wise_eligibility_cutover ON "PayCycle";
+DROP FUNCTION IF EXISTS tmp_wise_eligibility_cutover_fn();
+```
+
+Create it with `npx prisma migrate dev --name drop_wise_eligibility_cutover_shim`
+(or hand-author the folder + `migration.sql`), then deploy via the standard
+migration path above.
+
+### Verify the shim is present before cutover, and gone after
+
+```sql
+-- Present (during the window): returns exactly one row.
+SELECT tgname, tgenabled
+FROM pg_trigger
+WHERE tgname = 'tmp_wise_eligibility_cutover'
+  AND NOT tgisinternal;
+
+-- Function present:
+SELECT proname FROM pg_proc WHERE proname = 'tmp_wise_eligibility_cutover_fn';
+
+-- After the drop migration: BOTH queries must return zero rows.
+```
+
+Never edit the original `20260716220000_payout_settlement_provenance` migration
+once it has been applied to production — always drop the shim via a new follow-up
+migration (see "Never edit a migration that has already been applied" above).
