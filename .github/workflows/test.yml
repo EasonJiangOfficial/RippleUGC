@@ -40,7 +40,9 @@ jobs:
     timeout-minutes: 20
     services:
       postgres:
-        image: postgres:16
+        # pgvector/pgvector:pg16, not stock postgres:16 — the schema's
+        # Unsupported("vector(1536)") columns need the `vector` extension to build.
+        image: pgvector/pgvector:pg16
         env:
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: postgres
@@ -63,6 +65,8 @@ jobs:
           cache: npm
       # `npm ci` runs the `postinstall` → `prisma generate`, so the client exists.
       - run: npm ci
-      # globalSetup runs `prisma migrate deploy` against the service container.
+      # globalSetup enables the vector/pg_trgm extensions and runs `prisma db
+      # push` against the service container (db-push is a stopgap while the
+      # migration chain is repaired — see integration/global-setup.ts).
       - name: Integration tests (real Postgres)
         run: npx vitest run --config vitest.integration.config.ts

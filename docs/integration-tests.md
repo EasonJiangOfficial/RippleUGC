@@ -24,7 +24,7 @@ needs no Docker.
 ## Running locally (requires Docker)
 
 ```bash
-npm run test:integration:pg:up      # start postgres:16 (host port 5433), wait for healthy
+npm run test:integration:pg:up      # start pgvector/pgvector:pg16 (host port 5433), wait for healthy
 npm run test:integration:pg         # run the integration suite against it
 npm run test:integration:pg:down    # stop + delete the volume
 
@@ -32,9 +32,16 @@ npm run test:integration:pg:down    # stop + delete the volume
 npm run test:integration:pg:local
 ```
 
-The harness applies migrations with `prisma migrate deploy` in vitest
-`globalSetup`, then each test truncates the tables it touches. Data lives on
-`tmpfs`, so every run is a clean slate.
+The harness builds the schema with `prisma db push` in vitest `globalSetup`
+(after enabling the `vector` and `pg_trgm` extensions), then each test truncates
+the tables it touches. Data lives on `tmpfs`, so every run is a clean slate.
+
+> **Stopgap — `db push`, not `migrate deploy`:** the committed migration chain in
+> `prisma/migrations` does not replay cleanly from an empty database (a known
+> defect, tracked separately for a migration-chain repair). `db push` diffs the
+> live DB against `schema.prisma` and applies the result directly, sidestepping
+> the broken replay. Once the chain is repaired, move this bootstrap back to
+> `prisma migrate deploy` so the tests exercise the real prod migration path.
 
 ### Safety rail
 
