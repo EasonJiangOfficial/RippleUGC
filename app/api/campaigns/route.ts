@@ -177,7 +177,29 @@ async function postHandler(req: NextRequest) {
       color,
       ...rest,
     },
-    include: { connectedAccounts: true },
+    // A bare `include: { connectedAccounts: true }` serializes EVERY
+    // ConnectedAccount column into this browser-facing response — the
+    // AES-256-GCM ciphertexts (accessToken / refreshToken / pageAccessToken /
+    // browserCookies), the residential proxyUrl, the anti-detection
+    // fingerprintSeed, and the raw cookie / re-auth lifecycle timestamps. A
+    // just-created campaign has zero linked accounts, so today this array is
+    // empty, but the bare include is a latent token-leak footgun that violates
+    // the forbidden-response-fields contract. Narrow to the response-safe
+    // projection the GET handler uses (id / platform / username /
+    // tokenExpiresAt / provider) — the only account fields any client surface
+    // reads. The create-campaign wizard consumer (parseWizardCampaign) ignores
+    // connectedAccounts entirely, so no field the UI needs is lost.
+    include: {
+      connectedAccounts: {
+        select: {
+          id: true,
+          platform: true,
+          username: true,
+          tokenExpiresAt: true,
+          provider: true,
+        },
+      },
+    },
   });
 
   await incrementCampaignUsage(userId!);
