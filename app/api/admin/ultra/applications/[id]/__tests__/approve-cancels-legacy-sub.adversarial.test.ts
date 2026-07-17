@@ -30,8 +30,14 @@ const txMock = vi.hoisted(() => ({
   ultraApplication: { updateMany: vi.fn() },
   // The approve path now attaches the creator to the Ripple platform org via
   // getOrCreatePlatformOrg (REAL): user.findFirst/update/create + a membership
-  // upsert. See lib/platform-org.ts.
-  user: { update: vi.fn(), findFirst: vi.fn(), create: vi.fn() },
+  // upsert. The brandId stamp is an in-tx CAS via user.updateMany (J10-1d). See
+  // lib/platform-org.ts.
+  user: {
+    update: vi.fn(),
+    updateMany: vi.fn(),
+    findFirst: vi.fn(),
+    create: vi.fn(),
+  },
   brandMembership: { upsert: vi.fn() },
 }));
 const transactionMock = vi.hoisted(() =>
@@ -136,6 +142,9 @@ beforeEach(() => {
     stripeCustomerId: "cus_legacy",
     stripeSubscriptionId: "sub_legacy_123",
   });
+  // brandId stamp CAS (updateMany WHERE brandId:null) — irrelevant to these
+  // Stripe-focused assertions, but must be a function on the approve path.
+  txMock.user.updateMany.mockResolvedValue({ count: 1 });
   // Platform org already exists + flagged → getOrCreatePlatformOrg returns it
   // (path a: no create, no stamp). Membership upsert is idempotent.
   txMock.user.findFirst.mockResolvedValue({ id: "platform-org", isPlatformOrg: true });

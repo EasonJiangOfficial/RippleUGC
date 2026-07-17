@@ -50,6 +50,7 @@ import {
   Camera,
   X,
   RotateCcw,
+  Pencil,
 } from "lucide-react";
 import { format } from "date-fns";
 
@@ -61,6 +62,10 @@ interface UserProfile {
   plan: string;
   role: string;
   createdAt: string;
+  creatorHeadline: string | null;
+  creatorBio: string | null;
+  /** SELF-ONLY marketplace About source for the "Use my marketplace bio" prefill. */
+  marketplaceAbout: { headline: string | null; bio: string | null } | null;
   emailOnPostSuccess: boolean;
   emailOnPostFailure: boolean;
   emailOnPostReminder: boolean;
@@ -98,6 +103,12 @@ export function CreatorSettingsSections() {
   const [editName, setEditName] = useState("");
   const [isSavingName, setIsSavingName] = useState(false);
 
+  // Creator "About you" (headline + bio) — creator-owned, self-edited. Surfaced
+  // on the community leader's creator-list card grid (Feature 1).
+  const [aboutHeadline, setAboutHeadline] = useState("");
+  const [aboutBio, setAboutBio] = useState("");
+  const [isSavingAbout, setIsSavingAbout] = useState(false);
+
   // Avatar
   const [isUploadingAvatar, setIsUploadingAvatar] = useState(false);
 
@@ -129,6 +140,8 @@ export function CreatorSettingsSections() {
         .then(([profileData, accountsData]) => {
           setProfile(profileData);
           setEditName(profileData.name ?? "");
+          setAboutHeadline(profileData.creatorHeadline ?? "");
+          setAboutBio(profileData.creatorBio ?? "");
           if (Array.isArray(accountsData)) setAccounts(accountsData);
         })
         .catch((err) => {
@@ -179,6 +192,56 @@ export function CreatorSettingsSections() {
     } finally {
       setIsSavingName(false);
     }
+  };
+
+  const handleSaveAbout = async () => {
+    setIsSavingAbout(true);
+    try {
+      const res = await fetch("/api/user/profile", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        // Send trimmed values; the server normalizes "" → null so a cleared
+        // field never persists as an empty string.
+        body: JSON.stringify({
+          creatorHeadline: aboutHeadline.trim(),
+          creatorBio: aboutBio.trim(),
+        }),
+      });
+      if (res.ok) {
+        const updated = await safeJson<{
+          creatorHeadline: string | null;
+          creatorBio: string | null;
+        }>(res);
+        setProfile((prev) =>
+          prev
+            ? {
+                ...prev,
+                creatorHeadline: updated?.creatorHeadline ?? null,
+                creatorBio: updated?.creatorBio ?? null,
+              }
+            : prev,
+        );
+        toast.success("About updated");
+      } else {
+        const data = await safeJson<{ error?: string }>(res);
+        toast.error(data?.error ?? `Failed to update About (HTTP ${res.status}).`);
+      }
+    } catch (err) {
+      console.error("[Settings] Failed to update About:", err);
+      toast.error("Failed to update About");
+    } finally {
+      setIsSavingAbout(false);
+    }
+  };
+
+  const handleUseMarketplaceBio = () => {
+    const market = profile?.marketplaceAbout;
+    if (!market || (!market.headline && !market.bio)) {
+      toast.error("No marketplace bio to import yet");
+      return;
+    }
+    if (market.headline) setAboutHeadline(market.headline);
+    if (market.bio) setAboutBio(market.bio);
   };
 
   const handleToggleEmailPref = async (key: EmailPrefKey, next: boolean) => {
@@ -443,6 +506,86 @@ export function CreatorSettingsSections() {
           </div>
         </div>
       </Card>
+
+      {/* ── About you (creator-written, shown on the community roster) ───── */}
+      <GlassCard>
+        <div className="mb-6 flex items-center justify-between gap-3">
+          <div className="flex items-center gap-3">
+            <div className="rounded-xl border border-themed bg-blue-600/10 p-2.5 text-blue-600 dark:text-blue-500">
+              <Pencil className="h-5 w-5" />
+            </div>
+            <div>
+              <h2 className="text-lg font-semibold text-themed">About you</h2>
+              <p className="text-xs text-themed-dim">
+                Shown to community leaders on your creator card.
+              </p>
+            </div>
+          </div>
+          {profile?.marketplaceAbout &&
+            (profile.marketplaceAbout.headline || profile.marketplaceAbout.bio) && (
+              <button
+                type="button"
+                onClick={handleUseMarketplaceBio}
+                className="shrink-0 text-xs font-medium text-blue-600 transition hover:underline dark:text-blue-400"
+              >
+                Use my marketplace bio
+              </button>
+            )}
+        </div>
+
+        <div className="space-y-4">
+          <div>
+            <label className="mb-1.5 block text-sm text-themed-muted">
+              Headline
+            </label>
+            <Input
+              value={aboutHeadline}
+              maxLength={160}
+              onChange={(e) => setAboutHeadline(e.target.value)}
+              placeholder="e.g. UGC creator for beauty & wellness brands"
+            />
+            <p className="mt-1 text-right text-xs text-themed-dim tabular-nums">
+              {aboutHeadline.length}/160
+            </p>
+          </div>
+
+          <div>
+            <label className="mb-1.5 block text-sm text-themed-muted">Bio</label>
+            <textarea
+              value={aboutBio}
+              maxLength={1000}
+              rows={4}
+              onChange={(e) => setAboutBio(e.target.value)}
+              placeholder="A short description of who you are and the content you make."
+              className="glass-input w-full resize-y rounded-xl px-4 py-3 text-sm text-themed"
+            />
+            <p className="mt-1 text-right text-xs text-themed-dim tabular-nums">
+              {aboutBio.length}/1000
+            </p>
+          </div>
+
+          {!aboutHeadline.trim() && !aboutBio.trim() && (
+            <p className="text-xs italic text-themed-dim">
+              Add a headline and bio so leaders know who you are at a glance.
+            </p>
+          )}
+
+          <div className="flex justify-end">
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={handleSaveAbout}
+              isLoading={isSavingAbout}
+              disabled={
+                aboutHeadline.trim() === (profile?.creatorHeadline ?? "") &&
+                aboutBio.trim() === (profile?.creatorBio ?? "")
+              }
+            >
+              Save
+            </Button>
+          </div>
+        </div>
+      </GlassCard>
 
       {/* ── Password ────────────────────────────────────────── */}
       <PasswordSection />

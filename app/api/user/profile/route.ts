@@ -5,14 +5,34 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireSession } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
+import { getMarketplaceAbout } from "@/lib/marketplace/public-about";
 import { z } from "zod";
 
+/**
+ * Normalize a nullable string field to a persisted value: an empty/blank string
+ * (or explicit null) becomes `null`, so the About fields never store `""` — the
+ * community creator-list treats a blank About as "no About", so persisting an
+ * empty string would masquerade as content (CR-6 "add real blankToNull").
+ */
+function blankToNull(value: string | null | undefined): string | null {
+  if (value == null) return null;
+  const trimmed = value.trim();
+  return trimmed === "" ? null : trimmed;
+}
+
 // All fields are optional — the client may PATCH `{ name }`, just the email
-// prefs, or any combination. `.refine` rejects an empty body so a bug on the
-// client doesn't silently no-op without surfacing.
+// prefs, the creator About, or any combination. `.refine` rejects an empty body
+// so a bug on the client doesn't silently no-op without surfacing.
+//
+// `creatorHeadline`/`creatorBio` are CREATOR-OWNED (self-scoped, edited only by
+// the account owner — a leader can NEVER write a member's About). Length caps
+// mirror the DB columns (VarChar 160 / 1000); `.nullable()` lets the client
+// clear a field to null.
 const updateSchema = z
   .object({
     name: z.string().min(1).max(100).optional(),
+    creatorHeadline: z.string().trim().max(160).nullable().optional(),
+    creatorBio: z.string().trim().max(1000).nullable().optional(),
     emailOnPostSuccess: z.boolean().optional(),
     emailOnPostFailure: z.boolean().optional(),
     emailOnPostReminder: z.boolean().optional(),
@@ -23,6 +43,8 @@ const updateSchema = z
   .refine(
     (v) =>
       v.name !== undefined ||
+      v.creatorHeadline !== undefined ||
+      v.creatorBio !== undefined ||
       v.emailOnPostSuccess !== undefined ||
       v.emailOnPostFailure !== undefined ||
       v.emailOnPostReminder !== undefined ||
@@ -56,6 +78,8 @@ export async function PATCH(req: NextRequest) {
   // versa.
   const data: {
     name?: string;
+    creatorHeadline?: string | null;
+    creatorBio?: string | null;
     emailOnPostSuccess?: boolean;
     emailOnPostFailure?: boolean;
     emailOnPostReminder?: boolean;
@@ -64,6 +88,11 @@ export async function PATCH(req: NextRequest) {
     autoLoadTrendingFormats?: boolean;
   } = {};
   if (parsed.data.name !== undefined) data.name = parsed.data.name;
+  // Persist the creator About with real blank→null normalization (never "").
+  if (parsed.data.creatorHeadline !== undefined)
+    data.creatorHeadline = blankToNull(parsed.data.creatorHeadline);
+  if (parsed.data.creatorBio !== undefined)
+    data.creatorBio = blankToNull(parsed.data.creatorBio);
   if (parsed.data.emailOnPostSuccess !== undefined)
     data.emailOnPostSuccess = parsed.data.emailOnPostSuccess;
   if (parsed.data.emailOnPostFailure !== undefined)
@@ -85,6 +114,8 @@ export async function PATCH(req: NextRequest) {
       name: true,
       email: true,
       plan: true,
+      creatorHeadline: true,
+      creatorBio: true,
       emailOnPostSuccess: true,
       emailOnPostFailure: true,
       emailOnPostReminder: true,
@@ -114,6 +145,8 @@ export async function GET() {
       image: true,
       plan: true,
       role: true,
+      creatorHeadline: true,
+      creatorBio: true,
       onboardingCompleted: true,
       createdAt: true,
       emailOnPostSuccess: true,
@@ -136,6 +169,13 @@ export async function GET() {
     return NextResponse.json({ error: "User not found" }, { status: 404 });
   }
 
+  // SELF-ONLY "Use my marketplace bio" source: the caller's own listed-portfolio
+  // headline/bio, resolved through the SAME public-safe gate as the roster
+  // fallback. `null` when they have no listed profile (or are hidden). This is
+  // the acting user reading their OWN marketplace about — never anyone else's.
+  const marketplaceAbout =
+    (await getMarketplaceAbout([userId!])).get(userId!) ?? null;
+
   // For external URLs (Google profile pic), use directly
   // For S3 paths, use the avatar API endpoint which generates signed URLs
   const result = {
@@ -143,6 +183,7 @@ export async function GET() {
     image: user.image
       ? user.image.startsWith("http") ? user.image : `/api/user/avatar?v=${Date.now()}`
       : null,
+    marketplaceAbout,
   };
 
   return NextResponse.json(result);

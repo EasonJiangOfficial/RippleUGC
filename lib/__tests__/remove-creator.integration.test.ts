@@ -117,6 +117,9 @@ function campaignById(id: string | null): Campaign | undefined {
 // the exact `where` semantics they pass.
 const mockPrisma = vi.hoisted(() => ({
   $transaction: vi.fn(async (cb: (tx: unknown) => unknown) => cb(mockPrisma)),
+  // Lock-order raw locks (community FOR SHARE + opportunity FOR UPDATE, CJ-1) —
+  // acquired but not gated on, so an empty result is a faithful stand-in.
+  $queryRaw: vi.fn(async () => []),
   brandMembership: {
     findMany: vi.fn(
       async ({ where }: { where: { brandId: string } }) =>
@@ -358,6 +361,15 @@ const mockPrisma = vi.hoisted(() => ({
     findMany: vi.fn(async () => []),
     updateMany: vi.fn(async () => ({ count: 0 })),
     deleteMany: vi.fn(async () => ({ count: 0 })),
+  },
+  // Opportunities forced-decline surface — this store models no opportunity
+  // applications, so it answers "none" and the forced-decline is a no-op here
+  // (the behaviour is proven separately in the opportunities test suite).
+  communityOpportunityApplication: {
+    findMany: vi.fn(async () => []),
+    // Post-CJ-1 the forced-decline is a per-row `update` (returns the committed
+    // decisionVersion); no apps here → never called.
+    update: vi.fn(async () => ({ decisionVersion: 1 })),
   },
   scheduledPost: { updateMany: vi.fn(async () => ({ count: 0 })) },
   // (G1) Warmup teardown, modelled faithfully so org scoping is provable

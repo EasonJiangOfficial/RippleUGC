@@ -315,12 +315,14 @@ describe("members-view — SECURITY guard", () => {
 
 // ───────────────────────────── MONEY PRIVACY ──────────────────────────────
 
-describe("members-view — impersonation (Bugbot #233)", () => {
-  it("acts as the impersonated creator while a leader is viewing-as", async () => {
+describe("members-view — impersonation (Bugbot #233 + J2-3 binding)", () => {
+  it("acts as the impersonated creator when viewing-as WITHIN the leader's OWN community", async () => {
     seedHealthyCommunity();
     // The SESSION is the community LEADER (NOT a member of their own community).
     // resolveActingUserId returns the impersonated creator (VIEWER_ID, who IS a
-    // member) — so membership + ranking must use the creator, not the leader.
+    // member) AND the impersonation is bound to THIS community (leaderId ===
+    // COMMUNITY_ID) — so membership + ranking use the creator, and the J2-3
+    // reconciliation admits it (own-community view-as still works).
     mockRequireSession.mockResolvedValue({
       session: { user: { id: "leader-1" } },
       userId: "leader-1",
@@ -329,6 +331,7 @@ describe("members-view — impersonation (Bugbot #233)", () => {
     mockResolveActingUserId.mockResolvedValue({
       actingUserId: VIEWER_ID,
       impersonating: true,
+      leaderId: COMMUNITY_ID, // bound to the community being viewed
       error: null,
     });
 
@@ -342,6 +345,42 @@ describe("members-view — impersonation (Bugbot #233)", () => {
         },
       }),
     );
+  });
+
+  it("J2-3: a leader viewing-as a member SHARED with ANOTHER community → 404 for that other community, BEFORE any query", async () => {
+    seedHealthyCommunity();
+    // A leader of community "other-community" is viewing-as VIEWER_ID (a member
+    // shared with BOTH). Reaching COMMUNITY_ID (a DIFFERENT community) through the
+    // impersonation must be rejected — the impersonation is bound to leaderId.
+    mockRequireSession.mockResolvedValue({
+      session: { user: { id: "leader-of-other" } },
+      userId: "leader-of-other",
+      error: null,
+    });
+    mockResolveActingUserId.mockResolvedValue({
+      actingUserId: VIEWER_ID,
+      impersonating: true,
+      leaderId: "other-community", // bound to a DIFFERENT community than the URL
+      error: null,
+    });
+
+    const res = await call(); // hits COMMUNITY_ID
+    expect(res.status).toBe(404);
+    const body = (await res.json()) as { error: string };
+    expect(body.error).toMatch(/not found/i);
+    // Reconciliation short-circuits BEFORE the target-community org / membership
+    // is ever read — B's org, branding, and roster leak nothing.
+    expect(mockPrisma.user.findUnique).not.toHaveBeenCalled();
+    expect(mockPrisma.brandMembership.findUnique).not.toHaveBeenCalled();
+    expect(mockPrisma.platformPost.findMany).not.toHaveBeenCalled();
+  });
+
+  it("J2-3: a NON-impersonated member is never reconciled (leaderId ignored)", async () => {
+    // The default beforeEach mock returns impersonating:false → the reconcile is
+    // skipped and a real member reads their own community as before.
+    seedHealthyCommunity();
+    const res = await call();
+    expect(res.status).toBe(200);
   });
 });
 

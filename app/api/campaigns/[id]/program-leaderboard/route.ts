@@ -75,13 +75,14 @@ export async function GET(
   req: NextRequest,
   { params }: { params: Promise<{ id: string }> },
 ) {
-  // Authenticate — caller identity comes from the SESSION, never the client.
+  // Caller identity comes from the SESSION, never the client. A brand/community
+  // leader "viewing as" a creator reads as that creator (mutations are blocked by
+  // middleware); the impersonation-scope guard below re-validates the SESSION user
+  // so the "view as" cannot cross into another org's program.
   const { userId: sessionUserId, error } = await requireSession();
   if (error || !sessionUserId) {
     return error ?? NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
-  // A brand/community leader "viewing as" a creator reads as that creator
-  // (GET-only; mutations are blocked by middleware); otherwise the session user.
   const acting = await resolveActingUserId(sessionUserId);
   const userId = acting.actingUserId ?? sessionUserId;
 
@@ -107,13 +108,13 @@ export async function GET(
   }
 
   const brandId = campaign.brandId;
-  const isOwner = campaign.userId === userId!;
-  const isBrand = brandId === userId!;
+  const isOwner = campaign.userId === userId;
+  const isBrand = brandId === userId;
 
   let isMember = isOwner || isBrand;
   if (!isMember) {
     const membership = await prisma.brandMembership.findUnique({
-      where: { brandId_creatorId: { brandId, creatorId: userId! } },
+      where: { brandId_creatorId: { brandId, creatorId: userId } },
       select: { id: true },
     });
     isMember = Boolean(membership);
@@ -126,20 +127,20 @@ export async function GET(
     );
   }
 
-  // Impersonation scope: a brand/community leader "viewing as" a creator may
-  // only see programs THEIR OWN org controls — never another brand's roster the
+  // Impersonation scope: a leader "viewing as" a creator may only see the roster
+  // for campaigns THEIR OWN org controls — never another brand's program the
   // shared member happens to also belong to. Validate the SESSION user (the
-  // impersonator) owns/manages this campaign's brand, BEFORE any roster/payment
-  // reads and covering BOTH the creators and videos views below.
+  // impersonator) owns/manages this campaign's brand. Without this, a leader of
+  // org A "viewing as" member M ∈ brand B would pass the isMember(B, M) check
+  // above and read B's full roster + per-creator totalPaid (money). (J4)
   if (acting.impersonating) {
     const sessionControlsCampaign =
       campaign.userId === sessionUserId ||
-      campaign.brandId === sessionUserId ||
-      (campaign.brandId != null &&
-        (await prisma.brandTeamMember.findFirst({
-          where: { brandId: campaign.brandId, userId: sessionUserId },
-          select: { id: true },
-        })) != null);
+      brandId === sessionUserId ||
+      (await prisma.brandTeamMember.findFirst({
+        where: { brandId, userId: sessionUserId },
+        select: { id: true },
+      })) != null;
     if (!sessionControlsCampaign) {
       return NextResponse.json(
         { error: "Not authorized for this campaign" },

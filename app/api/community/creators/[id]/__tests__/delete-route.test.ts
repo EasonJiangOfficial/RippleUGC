@@ -26,6 +26,9 @@ vi.mock("@/lib/remove-creator", () => ({
 }));
 
 import { DELETE } from "@/app/api/community/creators/[id]/route";
+// The typed conflict lives in its OWN module (NOT mocked above), so `instanceof`
+// holds identically in the route and here.
+import { RemoveCreatorConflictError } from "@/lib/remove-creator-errors";
 
 const req = () =>
   new NextRequest("http://localhost/api/community/creators/creator-1", {
@@ -56,8 +59,9 @@ describe("DELETE /api/community/creators/[id]", () => {
     const body = await res.json();
     expect(body).toEqual({ removed: true, detachedAccounts: 3 });
 
-    // Keyed on the SESSION communityId, never a request value (IDOR-safe).
-    expect(mockRemove).toHaveBeenCalledWith("community-1", "creator-1");
+    // Keyed on the SESSION communityId + threads the leader userId as the
+    // forced-decline actor (never a request value — IDOR-safe).
+    expect(mockRemove).toHaveBeenCalledWith("community-1", "creator-1", "leader-1");
   });
 
   it("propagates 403 when the caller is not a community leader", async () => {
@@ -84,6 +88,7 @@ describe("DELETE /api/community/creators/[id]", () => {
     expect(mockRemove).toHaveBeenCalledWith(
       "community-1",
       "other-communitys-member",
+      "leader-1",
     );
   });
 
@@ -101,12 +106,28 @@ describe("DELETE /api/community/creators/[id]", () => {
     });
     const res = await DELETE(req(), params("creator-1"));
     expect(res.status).toBe(200);
-    expect(mockRemove).toHaveBeenCalledWith("community-1", "creator-1");
+    expect(mockRemove).toHaveBeenCalledWith("community-1", "creator-1", "manager-1");
   });
 
   it("idempotent: a second remove of an already-removed member → 404", async () => {
     mockRemove.mockResolvedValue({ removed: false, detachedAccounts: 0 });
     const res = await DELETE(req(), params("creator-1"));
     expect(res.status).toBe(404);
+  });
+
+  it("(J10-2) maps the engine's RemoveCreatorConflictError (tx timeout) to a retryable 409, never a 500", async () => {
+    mockRemove.mockRejectedValueOnce(
+      new RemoveCreatorConflictError("community-1", "creator-1"),
+    );
+    const res = await DELETE(req(), params("creator-1"));
+    expect(res.status).toBe(409);
+    const body = await res.json();
+    expect(body.error).toMatch(/timed out/i);
+  });
+
+  it("(J10-2) a NON-conflict engine error still surfaces as a 500 via the boundary (the catch is scoped to the typed conflict, not a blanket 409)", async () => {
+    mockRemove.mockRejectedValueOnce(new Error("db exploded"));
+    const res = await DELETE(req(), params("creator-1"));
+    expect(res.status).toBe(500);
   });
 });
