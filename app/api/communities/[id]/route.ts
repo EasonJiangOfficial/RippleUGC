@@ -43,7 +43,8 @@ export async function GET(
   req: NextRequest,
   { params }: RouteContext,
 ): Promise<NextResponse> {
-  const { actingUserId: userId, error } = await resolveActingUserId();
+  const { actingUserId: userId, scopeOrgId, impersonating, error } =
+    await resolveActingUserId();
   if (error) return error;
 
   const { id: campaignId } = await params;
@@ -71,6 +72,21 @@ export async function GET(
   }
 
   const communityId = campaign.brandId;
+
+  // Impersonation scope (TENANT-BOUND / auth seam): the acting id is the
+  // impersonated member M, so a BrandMembership check alone would let a leader
+  // "viewing as" M unlock ANY community M belongs to — including a community
+  // owned by a DIFFERENT org. Authorize the community against the CLAIM ORG the
+  // "View as" session is bound to (`scopeOrgId`), not M's memberships: the
+  // community must be the very org the session controls. Same 403 as the
+  // non-member branch below (the leader's session is not authorized for a foreign
+  // community). No-op off-impersonation → self-access is byte-identical.
+  if (impersonating && communityId !== scopeOrgId) {
+    return NextResponse.json(
+      { error: "You are not a member of this community" },
+      { status: 403 },
+    );
+  }
 
   // Authorize: members only see communities they belong to (automatic access,
   // no consent — a BrandMembership to the community org is the membership).

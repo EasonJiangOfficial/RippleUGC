@@ -6,6 +6,7 @@
  */
 import { NextRequest, NextResponse } from "next/server";
 import { resolveActingUserId } from "@/lib/community";
+import { sessionControlsCampaign } from "@/lib/community/session-scope";
 import { prisma } from "@/lib/prisma";
 
 type Params = { params: Promise<{ id: string; videoId: string }> };
@@ -62,7 +63,12 @@ const postSelect = {
 } as const;
 
 export async function GET(_req: NextRequest, { params }: Params) {
-  const { actingUserId: userId, error } = await resolveActingUserId();
+  const {
+    actingUserId: userId,
+    scopeOrgId,
+    impersonating,
+    error,
+  } = await resolveActingUserId();
   if (error) return error;
 
   const { id: campaignId, videoId } = await params;
@@ -70,10 +76,27 @@ export async function GET(_req: NextRequest, { params }: Params) {
   // Verify campaign ownership
   const campaign = await prisma.campaign.findFirst({
     where: { id: campaignId, userId: userId! },
-    select: { id: true, name: true, color: true, connectedAccounts: { select: { id: true } } },
+    // brandId/userId/masterCampaignId feed the impersonation tenant guard below.
+    select: {
+      id: true,
+      name: true,
+      color: true,
+      brandId: true,
+      userId: true,
+      masterCampaignId: true,
+      connectedAccounts: { select: { id: true } },
+    },
   });
 
   if (!campaign) {
+    return NextResponse.json({ error: "Campaign not found" }, { status: 404 });
+  }
+
+  // Impersonation scope (TENANT-BOUND): a leader "viewing as" member M must not
+  // read a single-video detail of a campaign owned by ANOTHER brand M belongs to.
+  // Admit iff the campaign's owning org === the bound org (`scopeOrgId`). 404
+  // (this route's not-owned style). No-op off-impersonation → byte-identical self.
+  if (impersonating && !(await sessionControlsCampaign(scopeOrgId!, campaign))) {
     return NextResponse.json({ error: "Campaign not found" }, { status: 404 });
   }
 

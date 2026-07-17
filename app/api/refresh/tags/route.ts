@@ -10,8 +10,18 @@ import { listUserRefreshTags } from "@/lib/refresh/tag-queries";
 import { withJsonErrorBoundary, parseJsonBody } from "@/lib/api/json-boundary";
 
 export async function GET() {
-  const { actingUserId: userId, error } = await resolveActingUserId();
+  const { actingUserId: userId, impersonating, error } = await resolveActingUserId();
   if (error) return error;
+
+  // Impersonation scope (FAIL-CLOSED / auth seam): RefreshTag is a CREATOR-WIDE
+  // private label set — keyed on userId only (@@unique([userId, name])), with NO
+  // campaign or org linkage in the schema. There is therefore no way to narrow M's
+  // tags to the claim org the "View as" session is bound to, so under impersonation
+  // we deny by returning an EMPTY list rather than exposing M's cross-org private
+  // taxonomy to the leader. Self-access is byte-identical (impersonating === false).
+  if (impersonating) {
+    return NextResponse.json({ tags: [] });
+  }
 
   const tags = await listUserRefreshTags(userId!);
   return NextResponse.json({ tags });

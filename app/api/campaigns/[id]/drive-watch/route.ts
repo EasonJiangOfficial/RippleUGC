@@ -8,6 +8,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { requireSession } from "@/lib/session";
 import { requireProUser } from "@/lib/plan";
 import { resolveActingUserId } from "@/lib/community";
+import { sessionControlsCampaign } from "@/lib/community/session-scope";
 import { prisma } from "@/lib/prisma";
 import { isOrgRootBrandCampaign } from "@/lib/campaigns/creator-scope";
 import {
@@ -123,13 +124,27 @@ export async function GET(
   _req: NextRequest,
   { params }: { params: Promise<{ id: string }> },
 ) {
-  const { actingUserId: userId, error } = await resolveActingUserId();
+  const {
+    actingUserId: userId,
+    scopeOrgId,
+    impersonating,
+    error,
+  } = await resolveActingUserId();
   if (error) return error;
 
   const { id } = await params;
 
   const campaign = await verifyCampaignOwnership(id, userId!);
   if (!campaign) {
+    return NextResponse.json({ error: "Campaign not found" }, { status: 404 });
+  }
+
+  // Impersonation scope (TENANT-BOUND): a leader "viewing as" member M must not
+  // read the Drive folder ids/names, target account ids, or scheduling config of
+  // a campaign owned by ANOTHER brand M belongs to. Admit iff the campaign's
+  // owning org === the bound org (`scopeOrgId`) — same 404 as the ownership miss
+  // (no enumeration oracle). No-op off-impersonation → self-access byte-identical.
+  if (impersonating && !(await sessionControlsCampaign(scopeOrgId!, campaign))) {
     return NextResponse.json({ error: "Campaign not found" }, { status: 404 });
   }
 

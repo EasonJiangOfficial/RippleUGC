@@ -1,0 +1,131 @@
+/**
+ * Refresh tags — impersonation scope (VIEW-AS wave B / B5).
+ *
+ * GET /api/refresh/tags: RefreshTag is CREATOR-WIDE (userId-only, no campaign/org
+ * linkage) → cannot be scoped to the claim org → DENY fail-closed (empty list)
+ * under impersonation.
+ * GET /api/refresh/tags/assignments: per-campaign → canonical campaign guard
+ * (owning org === scopeOrgId, else 404).
+ *
+ * Self-access is byte-identical in both.
+ */
+import { describe, it, expect, vi, beforeEach } from "vitest";
+import { NextRequest } from "next/server";
+
+const mocks = vi.hoisted(() => ({
+  resolveActingUserId: vi.fn(),
+  listUserRefreshTags: vi.fn(),
+  listCampaignTagAssignments: vi.fn(),
+  prisma: {
+    campaign: { findFirst: vi.fn(), findUnique: vi.fn() },
+  },
+}));
+
+vi.mock("@/lib/community", () => ({
+  resolveActingUserId: () => mocks.resolveActingUserId(),
+}));
+vi.mock("@/lib/prisma", () => ({ prisma: mocks.prisma }));
+vi.mock("@/lib/refresh/tag-queries", () => ({
+  listUserRefreshTags: (...a: unknown[]) => mocks.listUserRefreshTags(...a),
+  listCampaignTagAssignments: (...a: unknown[]) => mocks.listCampaignTagAssignments(...a),
+}));
+
+import { GET as GET_TAGS } from "@/app/api/refresh/tags/route";
+import { GET as GET_ASSIGNMENTS } from "@/app/api/refresh/tags/assignments/route";
+
+const MEMBER = "member-M";
+const ORG_A = "brand-A";
+const ORG_B = "brand-B";
+const CAMPAIGN_ID = "camp-1";
+
+function viewingAs(scopeOrgId: string) {
+  mocks.resolveActingUserId.mockResolvedValue({
+    actingUserId: MEMBER,
+    sessionUserId: "leader-L",
+    scopeOrgId,
+    impersonating: true,
+    error: null,
+  });
+}
+function selfSession() {
+  mocks.resolveActingUserId.mockResolvedValue({
+    actingUserId: MEMBER,
+    sessionUserId: MEMBER,
+    scopeOrgId: null,
+    impersonating: false,
+    error: null,
+  });
+}
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  mocks.listUserRefreshTags.mockResolvedValue([{ id: "t-1", name: "Secret", color: null, sortOrder: 0 }]);
+  mocks.listCampaignTagAssignments.mockResolvedValue({ "pc-1": [{ id: "t-1", name: "Secret" }] });
+});
+
+describe("GET /api/refresh/tags — impersonation deny fail-closed", () => {
+  it("returns an EMPTY tag list under impersonation (creator-wide tags cannot be org-scoped)", async () => {
+    viewingAs(ORG_A);
+
+    const res = await GET_TAGS();
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.tags).toEqual([]);
+    // M's private cross-org taxonomy is never even read.
+    expect(mocks.listUserRefreshTags).not.toHaveBeenCalled();
+  });
+
+  it("self-session (not impersonating) is byte-identical: full tag list", async () => {
+    selfSession();
+
+    const res = await GET_TAGS();
+    const body = await res.json();
+    expect(body.tags).toHaveLength(1);
+    expect(mocks.listUserRefreshTags).toHaveBeenCalledWith(MEMBER);
+  });
+});
+
+describe("GET /api/refresh/tags/assignments — impersonation campaign guard", () => {
+  function req() {
+    return new NextRequest(
+      `http://localhost/api/refresh/tags/assignments?campaignId=${CAMPAIGN_ID}`,
+    );
+  }
+  function stubCampaign(brandId: string | null, masterCampaignId: string | null = null) {
+    mocks.prisma.campaign.findFirst.mockResolvedValue({
+      id: CAMPAIGN_ID,
+      userId: MEMBER,
+      brandId,
+      masterCampaignId,
+    });
+  }
+
+  it("404s a leader (org A) viewing M for a brand-B campaign — assignments never listed", async () => {
+    viewingAs(ORG_A);
+    stubCampaign(ORG_B);
+
+    const res = await GET_ASSIGNMENTS(req());
+    expect(res.status).toBe(404);
+    expect(mocks.listCampaignTagAssignments).not.toHaveBeenCalled();
+  });
+
+  it("200s for a branded campaign whose brand IS the bound org", async () => {
+    viewingAs(ORG_A);
+    stubCampaign(ORG_A);
+
+    const res = await GET_ASSIGNMENTS(req());
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.assignments).toBeDefined();
+    expect(mocks.listCampaignTagAssignments).toHaveBeenCalledWith(MEMBER, CAMPAIGN_ID);
+  });
+
+  it("self-session is byte-identical: a brand-B campaign's assignments still list", async () => {
+    selfSession();
+    stubCampaign(ORG_B);
+
+    const res = await GET_ASSIGNMENTS(req());
+    expect(res.status).toBe(200);
+    expect(mocks.prisma.campaign.findUnique).not.toHaveBeenCalled();
+  });
+});
