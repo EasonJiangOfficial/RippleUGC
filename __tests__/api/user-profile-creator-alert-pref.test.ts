@@ -16,6 +16,9 @@ const mocks = vi.hoisted(() => ({
   requireSession: vi.fn(),
   prisma: {
     user: { update: vi.fn(), findUnique: vi.fn() },
+    // GET now resolves a self-only marketplaceAbout via getMarketplaceAbout,
+    // which reads prisma.portfolio.findMany — supply the dependency.
+    portfolio: { findMany: vi.fn() },
   },
 }));
 
@@ -46,6 +49,7 @@ beforeEach(() => {
     emailOnPostReminder: true,
     emailOnCreatorAlerts: false,
   });
+  mocks.prisma.portfolio.findMany.mockResolvedValue([]);
 });
 
 describe("PATCH /api/user/profile — emailOnCreatorAlerts", () => {

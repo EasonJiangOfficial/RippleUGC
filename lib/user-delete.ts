@@ -57,6 +57,13 @@ import {
 } from "@prisma/client";
 import { recordAlert } from "@/lib/alerts/record";
 import { ALERT_SOURCES, ALERT_CODES } from "@/lib/alerts/registry";
+import {
+  lockCommunityRow,
+  lockMembershipRow,
+  withOpportunityTxRetry,
+} from "@/lib/community/opportunities/lock-order";
+import { forceDeclineMemberApplications } from "@/lib/community/opportunities/forced-decline";
+import { acquireCreatorLifecycleLock } from "@/lib/creator-lifecycle-lock";
 
 /**
  * PayoutTransfer states that represent money IN MOTION to a creator. PENDING (a
@@ -189,8 +196,27 @@ export async function deleteUserPreservingFinancials(
     | { stripeAccountId: string; country: string }
     | null = null;
   try {
-    const result = await prisma.$transaction(
+    // (J8-2) withOpportunityTxRetry-wrap the whole delete so a transient
+    // 40001/40P01 write-conflict/deadlock (e.g. lost against a concurrent
+    // reassign of the same creator, or a community accept) RETRIES instead of
+    // 500ing. P2025 (row vanished) is NOT retryable, so it propagates immediately
+    // and the outer catch still maps it to UserNotFoundError (idempotent
+    // double-delete). orphanedPayoutAccount is re-set on each attempt (before the
+    // user.delete below), so only the committed attempt's value drives the
+    // post-commit alert.
+    const result = await withOpportunityTxRetry(() =>
+      prisma.$transaction(
       async (tx) => {
+        // (J8-2) Lifecycle lock FIRST — the SAME per-creator key the ultra
+        // brand-reassign tx takes first. A reassign holds the departing
+        // BrandMembership locks (its deleteMany) and wants User(creator)
+        // (user.update); an account-delete of a creator with NO open apps reaches
+        // user.delete holding no membership locks, then the ON DELETE CASCADE takes
+        // those membership locks → a {membership ↔ User} deadlock. Serializing both
+        // paths on this advisory lock (whoever wins runs to completion; the other
+        // waits holding no row locks) removes the cycle.
+        await acquireCreatorLifecycleLock(tx, userId);
+
         // 0. AUTHORITATIVE in-flight guard — inside the transaction so the count
         //    and the destructive cascade below are near-atomic (see the
         //    residual-race note in the module docstring).
@@ -232,6 +258,43 @@ export async function deleteUserPreservingFinancials(
         //    none.
         const cycles = await tx.payCycle.deleteMany({ where: { brandId: userId } });
 
+        // 2b. Community Opportunities (codex #2 / J2-2): force-decline the
+        //     departing creator's PENDING/ACCEPTED applications BEFORE the
+        //     user.delete below SET-NULLs applicantId. Without this an ACCEPTED
+        //     row survives as a "tombstone" (applicantId null) that the slot count
+        //     would otherwise pin forever. Mirrors the roster-removal forced
+        //     decline via the SHARED helper (no ad-hoc lock logic), under THE ONE
+        //     LOCK ORDER — community FOR SHARE → applicant BrandMembership FOR
+        //     UPDATE → opportunity FOR UPDATE → decline — so it serializes against
+        //     a concurrent leader accept (which now locks the applicant membership
+        //     FOR UPDATE, J2-1) and roster removal. Scoped to the communities
+        //     where the creator has open apps, processed in sorted id order for a
+        //     deadlock-free lock graph. The BrandMembership rows locked here are
+        //     the same ones the user.delete cascade removes next (same tx holds
+        //     the lock — no conflict). The applicant is being deleted, so there is
+        //     NO post-commit notify (they no longer exist to be told); the
+        //     descriptors are intentionally discarded.
+        const openApps = await tx.communityOpportunityApplication.findMany({
+          where: {
+            applicantId: userId,
+            status: { in: ["PENDING", "ACCEPTED"] },
+          },
+          select: { communityId: true },
+          distinct: ["communityId"],
+        });
+        const affectedCommunityIds = Array.from(
+          new Set(openApps.map((a) => a.communityId)),
+        ).sort();
+        for (const communityId of affectedCommunityIds) {
+          await lockCommunityRow(tx, communityId);
+          await lockMembershipRow(tx, communityId, userId);
+          await forceDeclineMemberApplications(tx, {
+            communityId,
+            applicantId: userId,
+            decidedByUserId: null,
+          });
+        }
+
         // 3. Delete the account. Surviving Payment.brandId / .creatorId and this
         //    user's PayCycleEntry.creatorId (in other brands' cycles) detach via
         //    ON DELETE SET NULL; everything else cascades.
@@ -248,6 +311,7 @@ export async function deleteUserPreservingFinancials(
       // exceeding it throws P2028 and rolls back — the exact 500 this task
       // removes. Give the whole delete room, and allow queueing for a connection.
       { timeout: 60_000, maxWait: 10_000 },
+      ),
     );
 
     // F3: the delete committed. If the user had a Stripe Connect payout account,

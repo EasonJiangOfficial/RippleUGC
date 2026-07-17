@@ -305,3 +305,44 @@ describe("PATCH /api/brand/settings — OWNER-ONLY (brand identity)", () => {
     expect(mocks.prisma.user.update).not.toHaveBeenCalled();
   });
 });
+
+describe("PATCH /api/brand/settings — opportunitiesEnabled is COMMUNITY-only and NEVER settable here (codex #17)", () => {
+  it("silently STRIPS opportunitiesEnabled from a brand PATCH — the field is never persisted", async () => {
+    seedOwner();
+    mocks.prisma.user.update.mockResolvedValue({
+      ...BRAND_PROFILE,
+      brandName: "Renamed",
+    });
+    // A crafted brand PATCH that tries to sneak the community-only flag in
+    // alongside a legitimate field. brandName persists; opportunitiesEnabled
+    // must be zod-stripped and never reach prisma.user.update.
+    const res = await PATCH(
+      patchReq({ brandName: "Renamed", opportunitiesEnabled: false }),
+    );
+    expect(res.status).toBe(200);
+    expect(mocks.prisma.user.update).toHaveBeenCalledTimes(1);
+    const updateArg = mocks.prisma.user.update.mock.calls[0][0] as {
+      data: Record<string, unknown>;
+    };
+    expect(updateArg.data.brandName).toBe("Renamed");
+    // THE ISOLATION: the brand write must NOT carry opportunitiesEnabled.
+    expect(updateArg.data).not.toHaveProperty("opportunitiesEnabled");
+  });
+
+  it("a brand PATCH carrying ONLY opportunitiesEnabled writes nothing → 400 (field stripped, empty update)", async () => {
+    seedOwner();
+    const res = await PATCH(patchReq({ opportunitiesEnabled: false }));
+    expect(res.status).toBe(400);
+    expect((await res.json()).error).toMatch(/no fields to update/i);
+    expect(mocks.prisma.user.update).not.toHaveBeenCalled();
+  });
+
+  it("GET /api/brand/settings never selects opportunitiesEnabled (not part of the brand shape)", async () => {
+    seedOwner();
+    await GET();
+    const selectArg = mocks.prisma.user.findUnique.mock.calls[0][0] as {
+      select: Record<string, unknown>;
+    };
+    expect(selectArg.select).not.toHaveProperty("opportunitiesEnabled");
+  });
+});

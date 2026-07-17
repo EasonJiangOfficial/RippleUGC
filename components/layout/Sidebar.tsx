@@ -27,6 +27,7 @@ import {
   UserCog,
   Film,
   Flame,
+  Handshake,
   Trophy,
   Brain,
   GraduationCap,
@@ -130,6 +131,10 @@ const brandNavigation = [
 const communityNavigation = [
   { name: "Dashboard", href: "/community/dashboard", icon: LayoutDashboard },
   { name: "Creators", href: "/community/creators", icon: Users },
+  // Opportunities board (leader). Gated by the community's opportunitiesEnabled
+  // master toggle via filterOrgNavByFeatureFlags below (like Roadmap/Alerts).
+  // The Creators entry above is ALWAYS shown (Creator List is not flag-gated).
+  { name: "Opportunities", href: "/community/opportunities", icon: Handshake },
   { name: "Course", href: "/community/course", icon: GraduationCap },
   { name: "Roadmap", href: "/community/roadmap", icon: Map },
   { name: "Alerts", href: "/community/alerts", icon: AlertCircle },
@@ -149,14 +154,20 @@ const communityNavigation = [
 interface OrgFeatureFlags {
   roadmapEnabled: boolean;
   alertsEnabled: boolean;
+  // COMMUNITY-only master toggle. Gates the /community/opportunities nav entry.
+  // Brand navs have no Opportunities item, so this flag is inert there; it
+  // stays true for a brand so filterOrgNavByFeatureFlags is a no-op on it.
+  opportunitiesEnabled: boolean;
 }
 const DEFAULT_ORG_FEATURE_FLAGS: OrgFeatureFlags = {
   roadmapEnabled: true,
   alertsEnabled: true,
+  opportunitiesEnabled: true,
 };
 
-/** Filters the Roadmap/Alerts items out of a brand/community nav array per
- *  the org's feature flags. Every other item is unaffected. */
+/** Filters the Roadmap/Alerts/Opportunities items out of a brand/community nav
+ *  array per the org's feature flags. Every other item (incl. Creators) is
+ *  unaffected — Creator List is never flag-gated. */
 function filterOrgNavByFeatureFlags(
   items: typeof brandNavigation,
   flags: OrgFeatureFlags,
@@ -167,6 +178,9 @@ function filterOrgNavByFeatureFlags(
     }
     if (item.href === "/brand/alerts" || item.href === "/community/alerts") {
       return flags.alertsEnabled;
+    }
+    if (item.href === "/community/opportunities") {
+      return flags.opportunitiesEnabled;
     }
     return true;
   });
@@ -478,6 +492,8 @@ export const SidebarContent = ({ onNavigate, onCollapse }: SidebarContentProps) 
         setBrandOrgFlags({
           roadmapEnabled: d.roadmapEnabled ?? true,
           alertsEnabled: d.alertsEnabled ?? true,
+          // Brand navs have no Opportunities item — keep it true (inert).
+          opportunitiesEnabled: true,
         });
       })
       .catch(() => {
@@ -498,6 +514,8 @@ export const SidebarContent = ({ onNavigate, onCollapse }: SidebarContentProps) 
         setCommunityOrgFlags({
           roadmapEnabled: d.roadmapEnabled ?? true,
           alertsEnabled: d.alertsEnabled ?? true,
+          // Default SHOWING until the fetch proves otherwise (never flash-hide).
+          opportunitiesEnabled: d.opportunitiesEnabled ?? true,
         });
       })
       .catch(() => {
