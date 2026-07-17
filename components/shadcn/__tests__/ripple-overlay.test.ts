@@ -4,11 +4,17 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import {
   __resetRippleOverlayForTests,
   acquireRippleOverlay,
-  RO_IDLE_AT_MS,
+  addImpulse,
+  createWaveField,
+  fieldEnergy,
+  RO4_DROP_AMPLITUDES,
+  RO4_DROP_TIMES_MS,
+  RO4_IDLE_AT_MS,
   RO_REDUCED_FADE_MS,
   RO_RELEASE_GRACE_MS,
   RO_REVEAL_MS,
   RO_REVEAL_READY_MS,
+  stepWaveField,
 } from "@/components/shadcn/ripple-overlay"
 
 function setReducedMotion(matches: boolean) {
@@ -26,6 +32,10 @@ function setReducedMotion(matches: boolean) {
 
 const overlay = () => document.querySelector<HTMLElement>('[data-testid="ripple-overlay"]')
 
+/* jsdom has no canvas 2d context, so the overlay runs its veil-only fallback
+ * here: identical lifecycle, timers, phases and reveal — no sim loop. The
+ * wave physics itself is unit-tested below on the exported pure functions. */
+
 beforeEach(() => {
   vi.useFakeTimers()
   setReducedMotion(false)
@@ -37,7 +47,7 @@ afterEach(() => {
   vi.useRealTimers()
 })
 
-describe("ripple-overlay — lifecycle", () => {
+describe("ripple-overlay v4 — lifecycle", () => {
   it("acquire mounts exactly ONE body overlay; concurrent acquires share it", () => {
     const r1 = acquireRippleOverlay()
     const r2 = acquireRippleOverlay()
@@ -48,7 +58,15 @@ describe("ripple-overlay — lifecycle", () => {
     r2()
   })
 
-  it("an early release NEVER yanks the overlay — the reveal waits for the choreography checkpoint", () => {
+  it("mounts the white veil plus the particle-field canvas (storyboard: white first, water on top)", () => {
+    const release = acquireRippleOverlay()
+    const node = overlay()!
+    expect(node.querySelector('[data-testid="rlo-veil"]')).not.toBeNull()
+    expect(node.querySelector('[data-testid="rlo-canvas"]')).not.toBeNull()
+    release()
+  })
+
+  it("an early release NEVER yanks the overlay — the reveal waits until the wavefront can reach the edges", () => {
     const release = acquireRippleOverlay()
     vi.advanceTimersByTime(300)
     release() // content ready long before the water has settled
@@ -62,14 +80,12 @@ describe("ripple-overlay — lifecycle", () => {
     vi.advanceTimersByTime(RO_REVEAL_READY_MS - 300 - RO_RELEASE_GRACE_MS - 1)
     expect(overlay()!.dataset.phase).toBe("running")
 
-    // At the checkpoint the reveal crest launches and the veil starts opening.
+    // At the checkpoint the fade launches — "everything fades in".
     vi.advanceTimersByTime(1)
     expect(overlay()!.dataset.phase).toBe("revealing")
-    expect(overlay()!.querySelector('[data-testid="rlo-reveal-crest"]')).not.toBeNull()
-    const veil = overlay()!.querySelector('[data-testid="rlo-veil"]')!
-    expect(veil.className).toMatch(/rlo-open(-fallback)?/)
+    expect(overlay()!.style.opacity).toBe("0")
 
-    // And only after the wipe completes does the overlay remove itself.
+    // Only after the fade completes does the overlay remove itself.
     vi.advanceTimersByTime(RO_REVEAL_MS - 1)
     expect(overlay()).not.toBeNull()
     vi.advanceTimersByTime(1)
@@ -78,9 +94,7 @@ describe("ripple-overlay — lifecycle", () => {
 
   it("a late release (slow load) reveals after only the grace window", () => {
     const release = acquireRippleOverlay()
-    vi.advanceTimersByTime(5000) // well past REVEAL_READY; idle water by now
-    expect(overlay()!.dataset.rloIdle).toBe("true")
-
+    vi.advanceTimersByTime(5000) // well past REVEAL_READY
     release()
     vi.advanceTimersByTime(RO_RELEASE_GRACE_MS - 1)
     expect(overlay()!.dataset.phase).toBe("running")
@@ -98,8 +112,8 @@ describe("ripple-overlay — lifecycle", () => {
     vi.advanceTimersByTime(RO_RELEASE_GRACE_MS / 2)
     const r2 = acquireRippleOverlay() // next gate mounts before the water settles
     vi.advanceTimersByTime(10_000)
-    // The SAME node — a removed-and-recreated surface would replay the
-    // droplet, which is exactly the strobe this design forbids.
+    // The SAME node — a removed-and-recreated surface would replay the dot,
+    // which is exactly the strobe this design forbids.
     expect(overlay()).toBe(surface)
     expect(overlay()!.dataset.phase).toBe("running")
     r2()
@@ -111,11 +125,9 @@ describe("ripple-overlay — lifecycle", () => {
     const surface = overlay()
     r1()
     vi.advanceTimersByTime(10_000)
-    // Identity matters: a broken refcount reveals early and re-creates a
-    // fresh overlay for the surviving holder — presence alone can't see it.
     expect(overlay()).toBe(surface)
     expect(overlay()!.dataset.phase).toBe("running")
-    expect(overlay()!.querySelector('[data-testid="rlo-reveal-crest"]')).toBeNull()
+    expect(overlay()!.style.opacity).not.toBe("0")
     r2()
     vi.advanceTimersByTime(RO_RELEASE_GRACE_MS + RO_REVEAL_MS + 1)
     expect(overlay()).toBeNull()
@@ -133,25 +145,25 @@ describe("ripple-overlay — lifecycle", () => {
     r2()
   })
 
-  it("an acquire while the wipe is in flight gets a FRESH surface after it completes", () => {
+  it("an acquire while the fade is in flight gets a FRESH surface after it completes", () => {
     const r1 = acquireRippleOverlay()
     vi.advanceTimersByTime(RO_REVEAL_READY_MS)
     r1()
     vi.advanceTimersByTime(RO_RELEASE_GRACE_MS)
     expect(overlay()!.dataset.phase).toBe("revealing")
 
-    const r2 = acquireRippleOverlay() // new load begins mid-wipe
+    const r2 = acquireRippleOverlay() // new load begins mid-fade
     vi.advanceTimersByTime(RO_REVEAL_MS)
     // Old overlay finished and was replaced by a brand-new running one.
     expect(overlay()).not.toBeNull()
     expect(overlay()!.dataset.phase).toBe("running")
-    expect(overlay()!.querySelector('[data-testid="rlo-reveal-crest"]')).toBeNull()
+    expect(overlay()!.style.opacity).not.toBe("0")
     r2()
   })
 
-  it("flags idle water exactly at the idle checkpoint", () => {
+  it("flags idle water exactly at the ambient-droplet checkpoint", () => {
     const release = acquireRippleOverlay()
-    vi.advanceTimersByTime(RO_IDLE_AT_MS - 1)
+    vi.advanceTimersByTime(RO4_IDLE_AT_MS - 1)
     expect(overlay()!.dataset.rloIdle).toBe("false")
     vi.advanceTimersByTime(1)
     expect(overlay()!.dataset.rloIdle).toBe("true")
@@ -159,59 +171,89 @@ describe("ripple-overlay — lifecycle", () => {
   })
 })
 
-describe("ripple-overlay — choreography contract", () => {
-  it("renders the physical cast: droplet, rebound, THREE dispersing crests, wobble, breathing swells", () => {
-    const release = acquireRippleOverlay()
-    const node = overlay()!
-    expect(node.querySelector('[data-testid="rlo-drop"]')).not.toBeNull()
-    expect(node.querySelector('[data-testid="rlo-rebound"]')).not.toBeNull()
-    expect(node.querySelector('[data-testid="rlo-wobble"]')).not.toBeNull()
-    expect(node.querySelectorAll('[data-testid="rlo-crest"]')).toHaveLength(3)
-    expect(node.querySelectorAll('[data-testid="rlo-breath"]')).toHaveLength(2)
-    release()
+describe("ripple-overlay v4 — storyboard contract", () => {
+  it("fires MULTIPLE ripples: a strictly increasing drop schedule with strictly decaying amplitudes", () => {
+    expect(RO4_DROP_TIMES_MS.length).toBeGreaterThanOrEqual(3)
+    expect(RO4_DROP_AMPLITUDES.length).toBe(RO4_DROP_TIMES_MS.length)
+    for (let i = 1; i < RO4_DROP_TIMES_MS.length; i++) {
+      expect(RO4_DROP_TIMES_MS[i]).toBeGreaterThan(RO4_DROP_TIMES_MS[i - 1])
+      expect(RO4_DROP_AMPLITUDES[i]).toBeLessThan(RO4_DROP_AMPLITUDES[i - 1])
+    }
   })
 
-  it("crests disperse: strictly increasing travel time and launch delay, strictly decreasing amplitude", () => {
-    const release = acquireRippleOverlay()
-    const crests = Array.from(
-      overlay()!.querySelectorAll<HTMLElement>('[data-testid="rlo-crest"]')
-    )
-    const durations = crests.map((c) => parseFloat(c.style.animationDuration))
-    const delays = crests.map((c) => parseFloat(c.style.animationDelay))
-    const peaks = crests.map((c) => parseFloat(c.style.getPropertyValue("--rlo-peak")))
-    for (let i = 1; i < 3; i++) {
-      expect(durations[i]).toBeGreaterThan(durations[i - 1])
-      expect(delays[i]).toBeGreaterThan(delays[i - 1])
-      expect(peaks[i]).toBeLessThan(peaks[i - 1])
-    }
-    // One-shot wavefronts — a looping crest train is the old stamped look.
-    for (const crest of crests) {
-      expect(crest.style.animationIterationCount ?? "").not.toBe("infinite")
-    }
-    release()
-  })
-
-  it("crests are slim asymmetric ridges (feathered gradient), never border donuts", () => {
-    const release = acquireRippleOverlay()
-    for (const crest of Array.from(
-      overlay()!.querySelectorAll<HTMLElement>('[data-testid="rlo-crest"]')
-    )) {
-      expect(crest.style.background).toContain("radial-gradient")
-      expect((crest.style.background.match(/color-mix/g) ?? []).length).toBeGreaterThanOrEqual(3)
-      expect(crest.style.borderWidth || "").toBe("")
-    }
-    release()
+  it("stays fast: earliest-reveal checkpoint + fade fit the owner's speed budget", () => {
+    // Owner 2026-07-17: "this animation should not take that long" — v3's
+    // minimum was 1250 + 820 = 2070ms. v4 must keep the typical path ≤1.3s.
+    expect(RO_REVEAL_READY_MS + RO_REVEAL_MS).toBeLessThanOrEqual(1300)
   })
 })
 
-describe("ripple-overlay — reduced motion", () => {
-  it("renders a plain veil with no choreography, and releases via a quick fade", () => {
+describe("wave physics — pure simulation core", () => {
+  it("a droplet impulse propagates OUTWARD at finite speed (no teleporting rings)", () => {
+    const f = createWaveField(61, 61)
+    addImpulse(f, 30, 30, 1, 1.5)
+    const probe = () => Math.abs(f.cur[30 * 61 + 42]) // r = 12 cells from center
+
+    for (let i = 0; i < 5; i++) stepWaveField(f)
+    expect(probe()).toBeLessThan(1e-8) // front cannot have arrived yet
+
+    for (let i = 0; i < 35; i++) stepWaveField(f)
+    expect(probe()).toBeGreaterThan(1e-3) // front has swept past the probe
+  })
+
+  it("viscous damping: total wave energy decays over time instead of ringing forever", () => {
+    const f = createWaveField(41, 41)
+    addImpulse(f, 20, 20, 1, 1.5)
+    for (let i = 0; i < 20; i++) stepWaveField(f)
+    const early = fieldEnergy(f)
+    expect(early).toBeGreaterThan(0)
+    for (let i = 0; i < 180; i++) stepWaveField(f)
+    expect(fieldEnergy(f)).toBeLessThan(early * 0.5)
+  })
+
+  it("ripples SUPERPOSE linearly — two drops interfere like real water, not like stacked sprites", () => {
+    const a = createWaveField(41, 41)
+    const b = createWaveField(41, 41)
+    const both = createWaveField(41, 41)
+    addImpulse(a, 12, 20, 0.8, 1.5)
+    addImpulse(b, 28, 20, 0.6, 1.5)
+    addImpulse(both, 12, 20, 0.8, 1.5)
+    addImpulse(both, 28, 20, 0.6, 1.5)
+    for (let i = 0; i < 30; i++) {
+      stepWaveField(a)
+      stepWaveField(b)
+      stepWaveField(both)
+    }
+    let maxDiff = 0
+    for (let i = 0; i < both.cur.length; i++) {
+      const diff = Math.abs(both.cur[i] - (a.cur[i] + b.cur[i]))
+      if (diff > maxDiff) maxDiff = diff
+    }
+    expect(maxDiff).toBeLessThan(1e-4)
+  })
+
+  it("fixed edges stay pinned (the sim never writes outside its boundary)", () => {
+    const f = createWaveField(31, 31)
+    addImpulse(f, 15, 15, 1, 1.5)
+    for (let i = 0; i < 120; i++) stepWaveField(f)
+    for (let x = 0; x < 31; x++) {
+      expect(f.cur[x]).toBe(0) // top row
+      expect(f.cur[30 * 31 + x]).toBe(0) // bottom row
+    }
+    for (let y = 0; y < 31; y++) {
+      expect(f.cur[y * 31]).toBe(0) // left column
+      expect(f.cur[y * 31 + 30]).toBe(0) // right column
+    }
+  })
+})
+
+describe("ripple-overlay v4 — reduced motion", () => {
+  it("renders a plain veil with no canvas, and releases via a quick fade", () => {
     setReducedMotion(true)
     const release = acquireRippleOverlay()
     const node = overlay()!
     expect(node.dataset.phase).toBe("reduced")
-    expect(node.querySelector('[data-testid="rlo-drop"]')).toBeNull()
-    expect(node.querySelectorAll('[data-testid="rlo-crest"]')).toHaveLength(0)
+    expect(node.querySelector('[data-testid="rlo-canvas"]')).toBeNull()
 
     release()
     vi.advanceTimersByTime(RO_RELEASE_GRACE_MS)
