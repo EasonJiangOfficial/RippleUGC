@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { motion } from "framer-motion";
+import { Card } from "@/components/shadcn/card";
 import { Button } from "@/components/ui/Button";
 import {
   Settings,
@@ -59,9 +60,7 @@ function SettingsGroup({
   children,
 }: SettingsGroupProps) {
   return (
-    <div
-      className={`rounded-xl border border-themed bg-[var(--surface)] p-6 space-y-4 ${className ?? ""}`}
-    >
+    <Card className={`p-5 space-y-4 ${className ?? ""}`}>
       <div className="flex items-start gap-3 border-b border-themed pb-4">
         <span
           className={`flex h-9 w-9 items-center justify-center rounded-lg ${iconBg}`}
@@ -75,7 +74,7 @@ function SettingsGroup({
         </div>
       </div>
       {children}
-    </div>
+    </Card>
   );
 }
 
@@ -456,9 +455,9 @@ export default function AdminSettingsTab({
       className="space-y-6"
     >
       {!settingsForm ? (
-        <div className="surface-card flex items-center justify-center py-20 text-themed-muted">
+        <Card className="flex items-center justify-center py-20 text-themed-muted">
           Loading settings…
-        </div>
+        </Card>
       ) : (
         <>
           <AdminSectionHeader
@@ -666,7 +665,7 @@ export default function AdminSettingsTab({
           </div>
 
           {/* Save action */}
-          <div className="surface-card flex items-center justify-between gap-3 px-5 py-4">
+          <Card className="flex items-center justify-between gap-3 px-5 py-4">
             <div className="text-xs text-themed-muted">
               Changes apply immediately after saving.
             </div>
@@ -693,7 +692,7 @@ export default function AdminSettingsTab({
                 Save settings
               </Button>
             </div>
-          </div>
+          </Card>
         </>
       )}
     </motion.div>

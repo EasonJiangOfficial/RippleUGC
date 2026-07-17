@@ -53,7 +53,7 @@ export default function InvoiceTable({
     <div className="overflow-x-auto">
       <table className="w-full text-sm">
         <thead>
-          <tr className="border-b border-white/10">
+          <tr className="border-b border-[var(--glass-border)]">
             <th className="text-left py-3 px-3 text-themed-muted font-medium">Number</th>
             <th className="text-left py-3 px-3 text-themed-muted font-medium">Org</th>
             <th className="text-left py-3 px-3 text-themed-muted font-medium">Invoice date</th>
@@ -66,7 +66,7 @@ export default function InvoiceTable({
           {invoices.map((invoice) => {
             const busy = busyId === invoice.id;
             return (
-              <tr key={invoice.id} className="border-b border-white/5 hover:bg-white/5 transition-colors">
+              <tr key={invoice.id} className="border-b border-[var(--glass-border)]/60 hover:bg-[var(--surface-hover)] transition-colors">
                 <td className="py-3 px-3 font-mono text-xs text-themed">{invoice.invoiceNumber}</td>
                 <td className="py-3 px-3 font-medium text-themed">{invoice.billToName}</td>
                 <td className="py-3 px-3 text-themed-muted font-mono text-xs">{fmtDate(invoice.invoiceDate)}</td>

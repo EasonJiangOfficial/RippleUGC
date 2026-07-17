@@ -11,7 +11,7 @@
 import React, { useMemo, useState } from "react";
 import { motion } from "framer-motion";
 import { Hash } from "lucide-react";
-import { GlassCard } from "@/components/ui/GlassCard";
+import { Card } from "@/components/shadcn/card";
 import {
   stepListVariants,
   stepItemVariants,
@@ -71,7 +71,7 @@ export function StepHashtags({ campaign, onSave, onNext }: StepHashtagsProps) {
       />
 
       <motion.div variants={stepItemVariants}>
-        <GlassCard className="p-6 space-y-4">
+        <Card className="p-5 space-y-4">
           <div>
             <label htmlFor="wizard-hashtags" className="block text-sm font-medium text-themed-muted mb-2">
               Hashtags <span className="text-themed-dim">(up to {MAX_DEFAULT_HASHTAGS}, optional)</span>
@@ -114,7 +114,7 @@ export function StepHashtags({ campaign, onSave, onNext }: StepHashtagsProps) {
               Maximum {MAX_DEFAULT_HASHTAGS} hashtags allowed
             </p>
           )}
-        </GlassCard>
+        </Card>
       </motion.div>
 
       <StepError message={error} />

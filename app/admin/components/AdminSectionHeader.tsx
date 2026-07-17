@@ -13,10 +13,13 @@ import { cn } from "@/lib/utils";
  */
 
 /**
- * Reduced to the on-palette set: blue (primary) + amber (warning) + emerald
- * (success) + red (danger). The legacy `violet`/`cyan` values are kept in the
- * union so existing callsites compile, but both remap to blue — no off-palette
- * tints in admin section headers.
+ * Palette consolidation (redesign finishing round item 3): every DECORATIVE
+ * section identity is a shade of the brand blue. `amber`/`emerald` were only
+ * ever used as decorative per-section labels ("Ultra managed" cards picking
+ * a different color for variety, never an actual warning/success message),
+ * so both now remap to blue alongside the legacy `violet`/`cyan` values.
+ * `red` stays reserved as the genuine semantic-danger slot. The legacy union
+ * members are kept so existing callsites compile without a rename.
  */
 export type AdminSectionAccent =
   | "blue"
@@ -27,7 +30,7 @@ export type AdminSectionAccent =
   | "cyan";
 
 const ACCENT: Record<
-  "blue" | "amber" | "emerald" | "red",
+  "blue" | "red",
   { text: string; iconBg: string; icon: string; dot: string }
 > = {
   blue: {
@@ -35,18 +38,6 @@ const ACCENT: Record<
     iconBg: "bg-blue-500/10",
     icon: "text-blue-600 dark:text-blue-400",
     dot: "bg-blue-500",
-  },
-  amber: {
-    text: "text-amber-600 dark:text-amber-400",
-    iconBg: "bg-amber-500/10",
-    icon: "text-amber-500 dark:text-amber-400",
-    dot: "bg-amber-500",
-  },
-  emerald: {
-    text: "text-emerald-600 dark:text-emerald-400",
-    iconBg: "bg-emerald-500/10",
-    icon: "text-emerald-600 dark:text-emerald-400",
-    dot: "bg-emerald-500",
   },
   red: {
     text: "text-red-600 dark:text-red-400",
@@ -56,12 +47,8 @@ const ACCENT: Record<
   },
 };
 
-/** Remap any accent to its on-palette equivalent (violet/cyan → blue). */
-function resolveAccent(
-  accent: AdminSectionAccent,
-): "blue" | "amber" | "emerald" | "red" {
-  if (accent === "amber") return "amber";
-  if (accent === "emerald") return "emerald";
+/** Remap any accent to its on-palette equivalent (only `red` stays distinct). */
+function resolveAccent(accent: AdminSectionAccent): "blue" | "red" {
   if (accent === "red") return "red";
   return "blue";
 }

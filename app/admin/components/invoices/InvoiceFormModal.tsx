@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { X, Plus, Trash2 } from "lucide-react";
+import { Card } from "@/components/shadcn/card";
 import {
   ALL_PAYMENT_METHODS,
   PAYMENT_METHOD_LABEL,
@@ -196,10 +197,10 @@ export default function InvoiceFormModal({ brands, initial, onClose, onSaved }: 
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
-      <div className="w-full max-w-3xl max-h-[90vh] overflow-y-auto rounded-xl border border-themed bg-[var(--surface)] p-6">
+      <Card className="w-full max-w-3xl max-h-[90vh] overflow-y-auto p-6">
         <div className="flex items-center justify-between mb-4">
           <h3 className="text-lg font-semibold text-themed">{isEdit ? "Edit invoice" : "New invoice"}</h3>
-          <button onClick={onClose} className="p-1.5 rounded-lg hover:bg-white/10 text-themed-muted">
+          <button onClick={onClose} className="p-1.5 rounded-lg hover:bg-[var(--surface-hover)] text-themed-muted">
             <X className="w-4 h-4" />
           </button>
         </div>
@@ -486,7 +487,7 @@ export default function InvoiceFormModal({ brands, initial, onClose, onSaved }: 
           <div className="flex items-center justify-end gap-2 pt-2">
             <button
               onClick={onClose}
-              className="px-4 py-2 rounded-lg text-sm text-themed-muted hover:bg-white/10"
+              className="px-4 py-2 rounded-lg text-sm text-themed-muted hover:bg-[var(--surface-hover)]"
             >
               Cancel
             </button>
@@ -499,7 +500,7 @@ export default function InvoiceFormModal({ brands, initial, onClose, onSaved }: 
             </button>
           </div>
         </div>
-      </div>
+      </Card>
     </div>
   );
 }

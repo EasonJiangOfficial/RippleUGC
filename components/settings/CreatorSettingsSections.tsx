@@ -21,7 +21,8 @@ import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useSession } from "next-auth/react";
 import { fullLogout } from "@/lib/auth/logout";
-import { GlassCard } from "@/components/ui/GlassCard";
+import { Card } from "@/components/shadcn/card";
+import { RippleLoader } from "@/components/shadcn/ripple-loader";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
 import { Badge } from "@/components/ui/Badge";
@@ -390,16 +391,16 @@ export function CreatorSettingsSections() {
 
   if (isLoading) {
     return (
-      <div className="flex h-[50vh] items-center justify-center">
-        <Spinner size="lg" />
+      <div className="relative flex h-[50vh] items-center justify-center">
+        <RippleLoader variant="drop" className="absolute" />
       </div>
     );
   }
 
   return (
-    <div className="space-y-8">
+    <div className="space-y-6">
       {/* ── Profile ─────────────────────────────────────────── */}
-      <GlassCard data-tutorial="settings-profile">
+      <Card className="p-5" data-tutorial="settings-profile">
         <div className="flex items-center gap-3 mb-6">
           <div className="p-2.5 rounded-xl bg-blue-600/10 border border-themed text-blue-600 dark:text-blue-500">
             <User className="h-5 w-5" />
@@ -504,10 +505,10 @@ export function CreatorSettingsSections() {
             </div>
           </div>
         </div>
-      </GlassCard>
+      </Card>
 
       {/* ── About you (creator-written, shown on the community roster) ───── */}
-      <GlassCard>
+      <Card className="p-5">
         <div className="mb-6 flex items-center justify-between gap-3">
           <div className="flex items-center gap-3">
             <div className="rounded-xl border border-themed bg-blue-600/10 p-2.5 text-blue-600 dark:text-blue-500">
@@ -584,13 +585,13 @@ export function CreatorSettingsSections() {
             </Button>
           </div>
         </div>
-      </GlassCard>
+      </Card>
 
       {/* ── Password ────────────────────────────────────────── */}
       <PasswordSection />
 
       {/* ── Appearance ──────────────────────────────────────── */}
-      <GlassCard data-tutorial="settings-appearance">
+      <Card className="p-5" data-tutorial="settings-appearance">
         <div className="flex items-center gap-3 mb-6">
           <div className="p-2.5 rounded-xl bg-blue-500/10 border border-themed text-blue-500 dark:text-blue-400">
             {theme === "dark" ? <Moon className="h-5 w-5" /> : <Sun className="h-5 w-5" />}
@@ -622,7 +623,7 @@ export function CreatorSettingsSections() {
             </div>
           </button>
         </div>
-      </GlassCard>
+      </Card>
 
       {/* ── Email Notifications ─────────────────────────────── */}
       <EmailNotificationsCard
@@ -637,9 +638,9 @@ export function CreatorSettingsSections() {
       />
 
       {/* ── Plan & Billing ──────────────────────────────────── */}
-      <GlassCard>
+      <Card className="p-5">
         <div className="flex items-center gap-3 mb-6">
-          <div className="p-2.5 rounded-xl bg-yellow-500/10 border border-themed text-yellow-500 dark:text-yellow-400">
+          <div className="p-2.5 rounded-xl bg-blue-800/10 border border-themed text-blue-800 dark:text-blue-300">
             <Crown className="h-5 w-5" />
           </div>
           <h2 className="text-lg font-semibold text-themed">
@@ -731,12 +732,12 @@ export function CreatorSettingsSections() {
             <p className="text-xs text-themed-dim mt-1">Accounts</p>
           </div>
         </div>
-      </GlassCard>
+      </Card>
 
       {/* ── Connected Accounts ──────────────────────────────── */}
-      <GlassCard>
+      <Card className="p-5">
         <div className="flex items-center gap-3 mb-6">
-          <div className="p-2.5 rounded-xl bg-emerald-500/10 border border-themed text-emerald-600 dark:text-emerald-400">
+          <div className="p-2.5 rounded-xl bg-blue-500/10 border border-themed text-blue-600 dark:text-blue-400">
             <Share2 className="h-5 w-5" />
           </div>
           <h2 className="text-lg font-semibold text-themed">
@@ -801,7 +802,7 @@ export function CreatorSettingsSections() {
             ))}
           </div>
         )}
-      </GlassCard>
+      </Card>
 
       {/* ── Payouts (Stripe Connect) ────────────────────────────
           Self-gating: renders nothing unless STRIPE_CONNECT_ENABLED is on
@@ -811,7 +812,7 @@ export function CreatorSettingsSections() {
       {profile?.role !== "BRAND" && <ConnectPayoutsCard />}
 
       {/* ── Setup guide ─────────────────────────────────────── */}
-      <GlassCard data-tutorial="replay-tutorial">
+      <Card className="p-5" data-tutorial="replay-tutorial">
         <div className="flex items-center gap-3 mb-6">
           <div className="p-2.5 rounded-xl bg-blue-500/10 border border-themed text-blue-500 dark:text-blue-400">
             <RotateCcw className="h-5 w-5" />
@@ -843,10 +844,10 @@ export function CreatorSettingsSections() {
             Replay
           </Button>
         </div>
-      </GlassCard>
+      </Card>
 
       {/* ── Danger Zone ─────────────────────────────────────── */}
-      <GlassCard className="border-red-500/20">
+      <Card className="p-5 border-red-500/20">
         <div className="flex items-center gap-3 mb-6">
           <div className="p-2.5 rounded-xl bg-red-500/10 border border-red-500/20 text-red-500 dark:text-red-400">
             <Shield className="h-5 w-5" />
@@ -879,7 +880,7 @@ export function CreatorSettingsSections() {
             Delete Account
           </Button>
         </div>
-      </GlassCard>
+      </Card>
     </div>
   );
 }

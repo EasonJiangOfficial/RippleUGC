@@ -7,58 +7,122 @@ const config: Config = {
     "./components/**/*.{js,ts,jsx,tsx,mdx}",
   ],
   theme: {
-    extend: {
-      fontFamily: {
-        sans: ['var(--font-inter)', 'Inter', 'ui-sans-serif', 'system-ui', 'sans-serif'],
-        display: ['var(--font-display)', 'Libre Caslon Display', 'Georgia', 'serif'],
-      },
-      colors: {
-        background: "var(--background)",
-        foreground: "var(--foreground)",
-        surface: {
-          DEFAULT: "var(--surface)",
-          secondary: "var(--surface-secondary)",
-          hover: "var(--surface-hover)",
-        },
-        glass: {
-          light: "rgba(255, 255, 255, 0.05)",
-          border: "rgba(255, 255, 255, 0.1)",
-        },
-        platform: {
-          instagram: "var(--color-instagram)",
-          tiktok: "var(--color-tiktok)",
-          "tiktok-accent": "var(--color-tiktok-accent)",
-        },
-        semantic: {
-          primary: "var(--color-primary)",
-          success: "var(--color-success)",
-          warning: "var(--color-warning)",
-          danger: "var(--color-danger)",
-        },
-      },
-      animation: {
-        'blob': 'blob 10s infinite',
-        'slow-spin': 'spin 20s linear infinite',
-      },
-      keyframes: {
-        blob: {
-          '0%': {
-            transform: 'translate(0px, 0px) scale(1)',
-          },
-          '33%': {
-            transform: 'translate(30px, -50px) scale(1.1)',
-          },
-          '66%': {
-            transform: 'translate(-20px, 20px) scale(0.9)',
-          },
-          '100%': {
-            transform: 'translate(0px, 0px) scale(1)',
-          },
-        }
-      }
-    },
+  	extend: {
+  		fontFamily: {
+  			sans: [
+  				'var(--font-inter)',
+  				'Inter',
+  				'ui-sans-serif',
+  				'system-ui',
+  				'sans-serif'
+  			],
+  			display: [
+  				'var(--font-display)',
+  				'Libre Caslon Display',
+  				'Georgia',
+  				'serif'
+  			]
+  		},
+  		colors: {
+  			background: 'var(--background)',
+  			foreground: 'var(--foreground)',
+  			surface: {
+  				DEFAULT: 'var(--surface)',
+  				secondary: 'var(--surface-secondary)',
+  				hover: 'var(--surface-hover)'
+  			},
+  			glass: {
+  				light: 'rgba(255, 255, 255, 0.05)',
+  				border: 'rgba(255, 255, 255, 0.1)'
+  			},
+  			platform: {
+  				instagram: 'var(--color-instagram)',
+  				tiktok: 'var(--color-tiktok)',
+  				'tiktok-accent': 'var(--color-tiktok-accent)'
+  			},
+  			semantic: {
+  				primary: 'var(--color-primary)',
+  				success: 'var(--color-success)',
+  				warning: 'var(--color-warning)',
+  				danger: 'var(--color-danger)'
+  			},
+  			card: {
+  				DEFAULT: 'var(--card)',
+  				foreground: 'var(--card-foreground)'
+  			},
+  			popover: {
+  				DEFAULT: 'var(--popover)',
+  				foreground: 'var(--popover-foreground)'
+  			},
+  			primary: {
+  				DEFAULT: 'var(--primary)',
+  				foreground: 'var(--primary-foreground)'
+  			},
+  			secondary: {
+  				DEFAULT: 'var(--secondary)',
+  				foreground: 'var(--secondary-foreground)'
+  			},
+  			muted: {
+  				DEFAULT: 'var(--muted)',
+  				foreground: 'var(--muted-foreground)'
+  			},
+  			accent: {
+  				DEFAULT: 'var(--accent)',
+  				foreground: 'var(--accent-foreground)'
+  			},
+  			destructive: {
+  				DEFAULT: 'var(--destructive)',
+  				foreground: 'var(--destructive-foreground)'
+  			},
+  			border: 'var(--border)',
+  			input: 'var(--input)',
+  			ring: 'var(--ring)'
+  		},
+  		borderRadius: {
+  			lg: 'var(--radius)',
+  			md: 'calc(var(--radius) - 2px)'
+  		},
+  		animation: {
+  			blob: 'blob 10s infinite',
+  			'slow-spin': 'spin 20s linear infinite',
+  			'accordion-down': 'accordion-down 0.2s ease-out',
+  			'accordion-up': 'accordion-up 0.2s ease-out'
+  		},
+  		keyframes: {
+  			'accordion-down': {
+  				from: {
+  					height: '0'
+  				},
+  				to: {
+  					height: 'var(--radix-accordion-content-height)'
+  				}
+  			},
+  			'accordion-up': {
+  				from: {
+  					height: 'var(--radix-accordion-content-height)'
+  				},
+  				to: {
+  					height: '0'
+  				}
+  			},
+  			blob: {
+  				'0%': {
+  					transform: 'translate(0px, 0px) scale(1)'
+  				},
+  				'33%': {
+  					transform: 'translate(30px, -50px) scale(1.1)'
+  				},
+  				'66%': {
+  					transform: 'translate(-20px, 20px) scale(0.9)'
+  				},
+  				'100%': {
+  					transform: 'translate(0px, 0px) scale(1)'
+  				}
+  			}
+  		}
+  	}
   },
-  plugins: [],
+  plugins: [require("tailwindcss-animate")],
 };
 
 export default config;

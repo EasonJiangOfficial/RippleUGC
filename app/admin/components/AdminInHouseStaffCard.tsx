@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { UserPlus, Loader2, Link2, Trash2 } from "lucide-react";
+import { Card } from "@/components/shadcn/card";
 import { AdminSectionHeader } from "./AdminSectionHeader";
 import {
   readAdminApiResponse,
@@ -199,7 +200,7 @@ export function AdminInHouseStaffCard({
   };
 
   return (
-    <div className="rounded-xl border border-themed bg-[var(--surface)] p-6 space-y-4">
+    <Card className="p-5 space-y-4">
       <AdminSectionHeader
         eyebrow="Ultra managed"
         title={<>In-house <em>staff</em></>}
@@ -398,6 +399,6 @@ export function AdminInHouseStaffCard({
           ))
         )}
       </div>
-    </div>
+    </Card>
   );
 }

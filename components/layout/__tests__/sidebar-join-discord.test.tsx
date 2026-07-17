@@ -138,6 +138,12 @@ describe("Sidebar · Join Discord card", () => {
     render(<SidebarContent />);
     expect(screen.getByRole("link", { name: /join our discord community/i })).toBeTruthy();
   });
+
+  it("does NOT render in the collapsed icon rail (no room for the fixed h-14 promo pill)", () => {
+    stubSession({ id: "creator-1", role: "CREATOR", name: "Cami Creator", email: "cami@example.com" });
+    render(<SidebarContent collapsed onToggleCollapse={vi.fn()} />);
+    expect(screen.queryByRole("link", { name: /join our discord community/i })).toBeNull();
+  });
 });
 
 describe("Sidebar · Join Discord card · dismiss X", () => {

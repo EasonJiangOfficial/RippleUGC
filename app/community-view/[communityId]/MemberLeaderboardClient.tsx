@@ -537,7 +537,7 @@ export function MemberLeaderboardClient({
             label="Members"
             value={data.totalMembers}
             icon={Users}
-            color="text-violet-500"
+            color="text-blue-700 dark:text-blue-300"
           />
           <StatCard
             label="Videos"
