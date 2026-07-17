@@ -1,0 +1,35 @@
+-- Add YOUTUBE to the Platform enum.
+--
+-- DISASTER-RECOVERY / migration-chain repair. The YOUTUBE enum value reached
+-- production out-of-band — no migration in this chain ever added it — so a
+-- fresh replay from an empty database died at the very next migration.
+-- 20260520_add_youtube_post_target_fields runs:
+--
+--   UPDATE "ConnectedAccount" SET "provider" = 'YOUTUBE_DIRECT'
+--     WHERE "platform" = 'YOUTUBE' AND "provider" = 'META_DIRECT';
+--
+-- and Postgres rejects the literal with 22P02 `invalid input value for enum
+-- "Platform": "YOUTUBE"`. This migration adds the value so the replay gets
+-- PAST this point — the immediately-following backfill no longer throws.
+--
+-- SCOPE: this repairs the YOUTUBE enum gap ONLY. It does NOT make the full
+-- committed chain replay cleanly end-to-end: a fresh `prisma migrate deploy`
+-- still fails further downstream at 20260521_fk_and_composite_indexes, which
+-- indexes tables (PayCycleEntry, PayCycle, DriveWatchFolder, BrandInvite,
+-- BrandTeamMember, CampaignDocument, PostComment, BrandMembership,
+-- Notification) that no migration in the chain ever CREATEs. Those are
+-- separate pre-existing gaps, tracked for their own migration-chain-repair
+-- pass; do not read this migration as evidence the whole chain is whole.
+--
+-- PLACEMENT: this directory name sorts immediately BEFORE
+-- 20260520_add_youtube_post_target_fields (`…_add_youtube_platform` <
+-- `…_add_youtube_post_target_fields`), so on a fresh replay the value exists
+-- before the backfill that references it. Do NOT rename either directory.
+--
+-- IDEMPOTENT: production already has this value, so `ADD VALUE IF NOT EXISTS`
+-- is a clean no-op there when the deploy pipeline applies it. Standalone,
+-- single-statement migration (no other DDL) — matches the precedent set by
+-- 20260609120000_add_facebook_platform and keeps the added value out of any
+-- transaction that also uses it (Postgres forbids using an enum value added in
+-- the same transaction).
+ALTER TYPE "Platform" ADD VALUE IF NOT EXISTS 'YOUTUBE';

@@ -1,0 +1,33 @@
+-- Add ConnectedAccount.disconnectedAt (soft-delete marker) + its index.
+--
+-- DISASTER-RECOVERY / migration-chain repair. Like the YOUTUBE Platform enum
+-- value, this column reached production out-of-band: it is declared in
+-- schema.prisma (`ConnectedAccount.disconnectedAt DateTime?` with
+-- `@@index([userId, disconnectedAt])`) and exists in prod, but NO migration in
+-- this chain ever added it. A fresh replay therefore died at the next migration
+-- that references it — 20260520_purge_soft_deleted_accounts runs:
+--
+--   DELETE FROM "ConnectedAccount" WHERE "disconnectedAt" IS NOT NULL;
+--
+-- and Postgres rejects it with 42703 `column "disconnectedAt" does not exist`.
+-- This migration adds the column so the replay gets PAST that DELETE.
+--
+-- SCOPE: this repairs the disconnectedAt gap ONLY — it reconstructs exactly the
+-- column + index schema.prisma declares (no drift for THIS object). It does NOT
+-- make the full committed chain replay end-to-end; see the note in the YOUTUBE
+-- companion migration (20260520_add_youtube_platform) — the chain still fails
+-- downstream at 20260521_fk_and_composite_indexes on tables no migration
+-- CREATEs, a separate pre-existing gap tracked for its own repair pass.
+--
+-- PLACEMENT: this directory name sorts BEFORE
+-- 20260520_purge_soft_deleted_accounts (`add_…` < `purge_…`), so on a fresh
+-- replay the column exists before that DELETE references it. Do NOT rename.
+--
+-- IDEMPOTENT + additive: production already has this column and index, so
+-- `ADD COLUMN IF NOT EXISTS` / `CREATE INDEX IF NOT EXISTS` are clean no-ops
+-- there when the deploy pipeline applies it. The column type (TIMESTAMP(3),
+-- nullable) and index name (ConnectedAccount_userId_disconnectedAt_idx) match
+-- exactly what schema.prisma declares.
+ALTER TABLE "ConnectedAccount" ADD COLUMN IF NOT EXISTS "disconnectedAt" TIMESTAMP(3);
+
+CREATE INDEX IF NOT EXISTS "ConnectedAccount_userId_disconnectedAt_idx" ON "ConnectedAccount"("userId", "disconnectedAt");
