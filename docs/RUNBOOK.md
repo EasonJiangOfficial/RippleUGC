@@ -128,16 +128,45 @@ COMMIT, so a cycle closed before the lock is caught by the catch-up, a cycle clo
 migration is blocked, and a cycle closing after COMMIT is stamped by the now-live trigger — no
 interval is left uncovered and there is no DROP/CREATE replay gap.
 
-**Bounded DDL lock + on-timeout retry:** the migration sets `SET LOCAL lock_timeout = '5s'`
+**Bounded DDL lock + on-timeout recovery:** the migration sets `SET LOCAL lock_timeout = '5s'`
 before the `CREATE TRIGGER`, so the DDL cannot stall the deploy indefinitely behind a
 long-running `"PayCycle"` writer. On timeout the statement errors, the whole transaction rolls
-back, and `prisma migrate deploy` fails with **nothing applied** (atomic) — the previous
+back (atomic — **no partial schema change**), and `prisma migrate deploy` fails; the previous
 version stays live (Vercel red X / Railway halted release, per "Migration deploy procedure"
-above). To recover: **retry the deploy during a quiet window** (low pay-cycle-close traffic);
-if it keeps timing out, temporarily raise the `lock_timeout` value in the migration SQL and
-re-deploy, or pause the Railway worker briefly so no cycle-close holds the conflicting lock,
-deploy, then resume. Because the transaction is atomic, a timed-out attempt leaves no partial
-state to reconcile — just re-run.
+above).
+
+A `lock_timeout` failure **is a failed migration**: Prisma records
+`20260717000000_wise_eligibility_cutover_trigger` in `_prisma_migrations` as
+started-but-not-finished, so the **next** `prisma migrate deploy` aborts with **P3009**
+(`migrate found failed migrations in the target database, new migrations will not be applied`)
+and will NOT retry it on its own — re-running deploy without reconciling first fails on the same
+step every time. Recover in this order:
+
+1. **Reconcile the failed row FIRST** (see "What to do when a migration fails on deploy" above
+   and the `prisma migrate resolve` note there). The transaction rolled back cleanly and nothing
+   was applied, so mark it rolled-back — point `DIRECT_URL`/`DATABASE_URL` at production, then:
+   ```bash
+   npx prisma migrate resolve --rolled-back 20260717000000_wise_eligibility_cutover_trigger
+   ```
+   Confirm with `npx prisma migrate status` (no failed migrations) before proceeding.
+2. **Re-deploy during a quiet window** (low pay-cycle-close traffic) — or pause the Railway
+   worker briefly so no cycle-close holds the conflicting lock, deploy, then resume. The
+   `CREATE TRIGGER` lock is only contended by an in-flight close, so this is usually enough.
+3. **If the timeout PERSISTS even in a quiet window**, do NOT edit `migration.sql` to raise the
+   value — that mutates a migration Prisma has already recorded (a checksum change), which
+   violates the "Never edit a migration that has already been applied" rule below. Instead, do
+   ONE of:
+   - Ship a **NEW follow-up migration** (e.g. `<new-timestamp>_wise_cutover_trigger_relock`)
+     that re-runs the same `CREATE OR REPLACE FUNCTION` + `DROP TRIGGER IF EXISTS`/`CREATE TRIGGER`
+     + `= false`-guarded catch-up `UPDATE` with a higher `SET LOCAL lock_timeout`. Every
+     statement is idempotent, so re-running the shim is safe. Then reconcile the timed-out
+     original as in step 1 and deploy the new migration.
+   - Or run that function + trigger + catch-up DDL **by hand in a maintenance window** (holding
+     the lock only as long as needed), then mark the original migration **applied** (use
+     `--applied`, NOT `--rolled-back`, because you completed the DDL manually):
+     ```bash
+     npx prisma migrate resolve --applied 20260717000000_wise_eligibility_cutover_trigger
+     ```
 
 ### When to drop it
 
