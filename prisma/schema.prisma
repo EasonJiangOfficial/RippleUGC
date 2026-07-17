@@ -4627,6 +4627,7 @@ model ReferralWithdrawal {
 
 enum InvoiceStatus {
   DRAFT
+  ISSUING
   ISSUED
   PAID
   VOID
@@ -4682,8 +4683,18 @@ model Invoice {
   /// Override for the auto-composed cover paragraph on page 1.
   coverNote String?
 
-  /// S3 key of the frozen PDF, set once at issue time.
+  /// S3 key of the frozen PDF, set once at issue time (written atomically with
+  /// the ISSUING -> ISSUED finalize CAS; an ISSUED/PAID row therefore ALWAYS
+  /// has a frozen PDF, and an ISSUING row NEVER does).
   s3Path String?
+
+  /// Per-attempt ownership token minted when issue() wins the DRAFT -> ISSUING
+  /// CAS. Compensation (revert to DRAFT) and finalize (to ISSUED) are both CAS'd
+  /// on { status: ISSUING, issuanceAttemptId } so they can only ever act on THIS
+  /// request's own in-flight issuance — collision-proof where a same-millisecond
+  /// issuedAt is not. Null except while a row is transiently ISSUING (and retained
+  /// as an audit trail on the ISSUED row that this attempt froze).
+  issuanceAttemptId String?
 
   createdBy String
   createdAt DateTime @default(now())
