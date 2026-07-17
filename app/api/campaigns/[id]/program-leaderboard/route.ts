@@ -11,6 +11,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireSession } from "@/lib/session";
 import { resolveActingUserId } from "@/lib/community/acting-user";
+import { sessionControlsCampaign } from "@/lib/community/session-scope";
 import { prisma } from "@/lib/prisma";
 import { Prisma } from "@prisma/client";
 import { toNum } from "@/lib/money";
@@ -97,10 +98,34 @@ export async function GET(
 
   const campaign = await prisma.campaign.findUnique({
     where: { id: campaignId },
-    select: { brandId: true, userId: true },
+    // masterCampaignId feeds the canonical session-scope guard (standalone-master
+    // replica handling); brandId is required non-null just below anyway.
+    select: { brandId: true, userId: true, masterCampaignId: true },
   });
 
   if (!campaign || !campaign.brandId) {
+    return NextResponse.json(
+      { error: "Campaign not found or not a brand campaign" },
+      { status: 404 },
+    );
+  }
+
+  // Impersonation scope (TENANT-BOUND) — evaluated IMMEDIATELY after existence /
+  // brand-campaign validation and BEFORE the membership check, so a foreign
+  // existing program is indistinguishable from a missing one: BOTH 404,
+  // regardless of whether the impersonated member belongs to it. A brand/
+  // community leader "viewing as" a creator may only see programs the org the
+  // "View as" session is BOUND to (`scopeOrgId`) controls — never another brand's
+  // roster the shared member happens to also belong to, and never every org the
+  // impersonator manages. The canonical session-scope guard (brand tenant, else
+  // standalone-master owner) fails closed and covers BOTH the creators and videos
+  // views below. If this ran AFTER the 403 membership check, a non-member foreign
+  // program would 403 while a nonexistent id 404s — an existence oracle (P1-GATE2
+  // F6 / codex F1). No-op when not impersonating.
+  if (
+    acting.impersonating &&
+    !(await sessionControlsCampaign(acting.scopeOrgId!, campaign))
+  ) {
     return NextResponse.json(
       { error: "Campaign not found or not a brand campaign" },
       { status: 404 },
@@ -125,28 +150,6 @@ export async function GET(
       { error: "Not a member of this program" },
       { status: 403 },
     );
-  }
-
-  // Impersonation scope: a leader "viewing as" a creator may only see the roster
-  // for campaigns THEIR OWN org controls — never another brand's program the
-  // shared member happens to also belong to. Validate the SESSION user (the
-  // impersonator) owns/manages this campaign's brand. Without this, a leader of
-  // org A "viewing as" member M ∈ brand B would pass the isMember(B, M) check
-  // above and read B's full roster + per-creator totalPaid (money). (J4)
-  if (acting.impersonating) {
-    const sessionControlsCampaign =
-      campaign.userId === sessionUserId ||
-      brandId === sessionUserId ||
-      (await prisma.brandTeamMember.findFirst({
-        where: { brandId, userId: sessionUserId },
-        select: { id: true },
-      })) != null;
-    if (!sessionControlsCampaign) {
-      return NextResponse.json(
-        { error: "Not authorized for this campaign" },
-        { status: 403 },
-      );
-    }
   }
 
   const programCampaigns = await prisma.campaign.findMany({
@@ -201,7 +204,18 @@ export async function GET(
               name: true,
               email: true,
               image: true,
+              // REASSIGNMENT ESCAPE (codex FINAL F1): a creator's account whose
+              // `campaignId` points at ANOTHER brand's program (e.g. @private-b
+              // assigned to a brand-B campaign) must NOT surface as a handle on
+              // THIS brand's leaderboard — the whole `creator.connectedAccounts`
+              // relation loads every account the creator owns regardless of
+              // program. Constrain the relation to accounts CURRENTLY assigned to
+              // a campaign in this program (`programCampaignIds`); an account
+              // reassigned out of the program leaves the set. Applied for EVERY
+              // viewer (owner/brand/member/View-as), so no cross-org handle leaks
+              // on any path.
               connectedAccounts: {
+                where: { campaignId: { in: programCampaignIds } },
                 select: { platform: true, username: true },
               },
             },
@@ -215,7 +229,19 @@ export async function GET(
         },
         select: {
           userId: true,
-          targets: { select: { viewCount: true } },
+          // REASSIGNMENT ESCAPE (codex F1-r4): a PUBLISHED in-program post may own
+          // a target whose connectedAccount was REASSIGNED to ANOTHER org's
+          // campaign after publish. Its viewCount must NOT enter this creator's
+          // totalViews / rank — that leaks a foreign-org metric through org A even
+          // though the foreign HANDLE is already hidden. Constrain the aggregated
+          // targets to accounts STILL assigned to a program campaign
+          // (`programCampaignIds`), exactly mirroring the videos view's target
+          // predicate below; a reassigned (campaignId now foreign) or detached
+          // (campaignId null) account drops out. Applied for EVERY viewer.
+          targets: {
+            where: { connectedAccount: { campaignId: { in: programCampaignIds } } },
+            select: { viewCount: true },
+          },
         },
       }),
       canSeeMoney
@@ -310,6 +336,14 @@ export async function GET(
         campaignId: { in: programCampaignIds },
         status: "PUBLISHED",
       },
+      // REASSIGNMENT ESCAPE (codex FINAL F1): a target belongs to an in-program
+      // post, but its connectedAccount may have been REASSIGNED to another org's
+      // campaign after publish — and the videos view serializes that account's
+      // CURRENT platform + username. Constrain the target's account to one still
+      // assigned to this program (`programCampaignIds`); a reassigned account
+      // (campaignId now foreign) or detached one (campaignId null) drops out, so
+      // no foreign handle is serialized. Applied for every viewer.
+      connectedAccount: { campaignId: { in: programCampaignIds } },
     },
     select: {
       platformPostId: true,

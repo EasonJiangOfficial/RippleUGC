@@ -7,6 +7,7 @@
  */
 import { NextRequest, NextResponse } from "next/server";
 import { resolveActingUserId } from "@/lib/community";
+import { scopeControlledCampaignIds } from "@/lib/community/session-scope";
 import { prisma } from "@/lib/prisma";
 import {
   utcDateKey,
@@ -23,7 +24,12 @@ const UNCATEGORIZED_CAMPAIGN = {
 } as const;
 
 export async function GET(req: NextRequest) {
-  const { actingUserId: userId, error } = await resolveActingUserId();
+  const {
+    actingUserId: userId,
+    scopeOrgId,
+    impersonating,
+    error,
+  } = await resolveActingUserId();
   if (error) return error;
 
   const rangeParam = Number(req.nextUrl.searchParams.get("range") ?? "30");
@@ -33,7 +39,7 @@ export async function GET(req: NextRequest) {
 
   // Fetch all platform posts within the date range for this user,
   // joining through ConnectedAccount to get campaign info.
-  const posts = await prisma.platformPost.findMany({
+  const allPosts = await prisma.platformPost.findMany({
     where: {
       // Exclude soft-disconnected accounts so their historical view
       // counts don't leak into the views-by-campaign chart.
@@ -52,6 +58,27 @@ export async function GET(req: NextRequest) {
       },
     },
   });
+
+  // Impersonation scope (TENANT-BOUND): under "View as" the chart must include
+  // ONLY posts whose CAMPAIGN is owned by the bound org (`scopeOrgId`) — never
+  // M's other-brand campaigns. Uncategorized (campaignless) posts have no owning
+  // org, so they are dropped under impersonation (fail-closed). No-op /
+  // byte-identical when not impersonating.
+  const scopedCampaignIds = impersonating
+    ? await scopeControlledCampaignIds(
+        scopeOrgId!,
+        allPosts
+          .map((p) => p.connectedAccount.campaign?.id)
+          .filter((c): c is string => c != null),
+      )
+    : null;
+  const posts = scopedCampaignIds
+    ? allPosts.filter(
+        (p) =>
+          p.connectedAccount.campaign != null &&
+          scopedCampaignIds.has(p.connectedAccount.campaign.id),
+      )
+    : allPosts;
 
   // Build a map of campaign id -> campaign metadata
   const campaignMap = new Map<string, { id: string; name: string; color: string }>();

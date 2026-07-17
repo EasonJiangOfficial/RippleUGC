@@ -8,6 +8,10 @@ import { z } from "zod";
 import { Prisma, type ScheduledPost } from "@prisma/client";
 import { requireSession } from "@/lib/session";
 import { resolveActingUserId } from "@/lib/community";
+import {
+  scopeControlledCampaignIds,
+  connectedAccountScopeWhere,
+} from "@/lib/community/session-scope";
 import { prisma } from "@/lib/prisma";
 import {
   postQueue,
@@ -614,10 +618,30 @@ async function alignWithCampaignAggregate(
 // ─── GET ──────────────────────────────────────────────────────────────────────
 
 async function getHandler(_req: NextRequest, { params }: Params) {
-  const { actingUserId: userId, error } = await resolveActingUserId();
+  const {
+    actingUserId: userId,
+    scopeOrgId,
+    impersonating,
+    error,
+  } = await resolveActingUserId();
   if (error) return error;
 
   const { id } = await params;
+
+  // REASSIGNMENT ESCAPE (codex F3-r4): the post's CAMPAIGN is tenant-scoped
+  // below (~:713), but its `targets` serialize each target's connectedAccount
+  // id/handle AND drive the per-target PlatformPost metrics/mediaUrl/permalink
+  // lookup, and `engagementSessions.connectedAccount` serializes a handle too. A
+  // target's / session's connectedAccount can be REASSIGNED to another org after
+  // the post's campaign guard passes. Embed the scope as a RELATION predicate on
+  // the connectedAccount at BOTH relation boundaries so its CURRENT campaign is
+  // read ATOMICALLY with the child (no snapshot-set check/use race); a reassigned/
+  // detached account drops out, and its PlatformPost is never queried (targetKeys
+  // derive from the filtered targets). `null` off-impersonation → no-op
+  // predicates, byte-identical self-access.
+  const accountScopeWhere = impersonating
+    ? await connectedAccountScopeWhere(scopeOrgId!, userId!)
+    : null;
 
   const post = await prisma.scheduledPost.findFirst({
     where: { id, userId: userId! },
@@ -648,14 +672,20 @@ async function getHandler(_req: NextRequest, { params }: Params) {
       },
       targets: {
         // Response-safe connectedAccount projection: the enriched targets are
-        // serialized into the post-detail JSON. A bare
-        // `include: { connectedAccount: true }` shipped EVERY ConnectedAccount
-        // column — the AES-256-GCM ciphertexts (accessToken, refreshToken,
-        // pageAccessToken, browserCookies), the residential proxyUrl and the
-        // anti-detection fingerprintSeed — to the browser, a cross-tenant
-        // account-takeover primitive. The creator post-detail UI only reads
-        // id / platform / username off each target (see app/posts/[id]/page.tsx
-        // PostTarget), so select exactly those.
+        // serialized into the post-detail JSON (this route is impersonation-
+        // readable). A bare `include: { connectedAccount: true }` shipped EVERY
+        // ConnectedAccount column — the AES-256-GCM ciphertexts (accessToken,
+        // refreshToken, pageAccessToken, browserCookies), the residential
+        // proxyUrl and the anti-detection fingerprintSeed — to the browser, a
+        // cross-tenant account-takeover primitive. The creator post-detail UI
+        // only reads id / platform / username off each target (see
+        // app/posts/[id]/page.tsx PostTarget + PlannerSlideout), so select
+        // exactly those.
+        //
+        // Reassignment escape (codex F3-r4): under View-as admit only targets
+        // whose connectedAccount is STILL owned by the bound org, read atomically
+        // via the relation predicate. `where: {}` off-impersonation → byte-identical.
+        where: accountScopeWhere ? { connectedAccount: accountScopeWhere } : {},
         include: {
           connectedAccount: {
             select: { id: true, platform: true, username: true },
@@ -675,7 +705,18 @@ async function getHandler(_req: NextRequest, { params }: Params) {
       },
       logs: { orderBy: { createdAt: "desc" } },
       engagementSessions: {
-        where: { recordingUrl: { not: null } },
+        // Reassignment escape (codex F3-r4): `connectedAccount` here has the
+        // same unchecked current-assignment relationship as targets — admit only
+        // sessions on an account STILL owned by the bound org under View-as, read
+        // atomically via the relation predicate. `connectedAccount` is required on
+        // EngagementSession, so a reassigned account (now foreign) is excluded.
+        // No-op off-impersonation.
+        where: {
+          recordingUrl: { not: null },
+          ...(accountScopeWhere
+            ? { connectedAccount: accountScopeWhere }
+            : {}),
+        },
         select: {
           id: true,
           platform: true,
@@ -693,7 +734,25 @@ async function getHandler(_req: NextRequest, { params }: Params) {
 
   if (!post) {
     // Fall back to PlatformPost or UnifiedVideo (for synced videos from finances)
-    return handlePlatformPostFallback(id, userId!);
+    return handlePlatformPostFallback(id, userId!, { impersonating, scopeOrgId });
+  }
+
+  // Impersonation scope (TENANT-BOUND): a leader "viewing as" a member M may not
+  // read M's post detail (pay config, connected-account identifiers, scheduled
+  // content) for a campaign owned by ANOTHER brand M happens to belong to. Admit
+  // iff the post's CAMPAIGN is owned by the bound org (`scopeOrgId`). A post with
+  // NO campaign linkage is denied under impersonation (fail-closed). 404 (never
+  // reveal a foreign id exists), matching this route's not-found style. No-op /
+  // byte-identical when not impersonating.
+  if (impersonating) {
+    if (
+      !post.campaign ||
+      !(await scopeControlledCampaignIds(scopeOrgId!, [post.campaign.id])).has(
+        post.campaign.id,
+      )
+    ) {
+      return NextResponse.json({ error: "Not found" }, { status: 404 });
+    }
   }
 
   // Fetch PlatformPost metrics for each published target.
@@ -858,7 +917,11 @@ async function getHandler(_req: NextRequest, { params }: Params) {
 
 // ─── Fallback: PlatformPost / UnifiedVideo ───────────────────────────────────
 
-async function handlePlatformPostFallback(id: string, userId: string) {
+async function handlePlatformPostFallback(
+  id: string,
+  userId: string,
+  scope: { impersonating: boolean; scopeOrgId: string | null },
+) {
   // Try as UnifiedVideo (cross-platform matched group)
   const unified = await prisma.unifiedVideo.findFirst({
     where: { id, userId },
@@ -927,6 +990,31 @@ async function handlePlatformPostFallback(id: string, userId: string) {
   if (unified && unified.links.length > 0) {
     const firstPost = unified.links[0].platformPost;
     const campaign = firstPost.connectedAccount.campaign;
+    // Impersonation scope (TENANT-BOUND, P1-GATE2 F4): the fallback serializes
+    // EVERY linked post's handle, metrics, media/permalink and payout inputs — so
+    // it is NOT enough to gate the whole group on links[0]'s campaign. Account
+    // reassignment (app/api/accounts/[id]/route.ts) can split a unified group
+    // across orgs; a group whose FIRST link is org A but which also carries an
+    // org-B link would then leak org B's row to a "View as" org-A leader. Admit
+    // the group only if EVERY link's campaign is owned by the bound org
+    // (`scopeOrgId`); any link with no campaign linkage, or any cross-org link,
+    // denies the whole group (fail-closed). 404 — never reveal a foreign id
+    // exists. No-op / byte-identical when not impersonating.
+    if (scope.impersonating) {
+      const linkCampaignIds = unified.links.map(
+        (l) => l.platformPost.connectedAccount.campaign?.id ?? null,
+      );
+      if (linkCampaignIds.some((cid) => cid === null)) {
+        return NextResponse.json({ error: "Not found" }, { status: 404 });
+      }
+      const allowed = await scopeControlledCampaignIds(
+        scope.scopeOrgId!,
+        linkCampaignIds as string[],
+      );
+      if (!(linkCampaignIds as string[]).every((cid) => allowed.has(cid))) {
+        return NextResponse.json({ error: "Not found" }, { status: 404 });
+      }
+    }
     const allLinkedPosts = unified.links.map((l) => l.platformPost);
 
     const targets = unified.links.map((l) => ({
@@ -1043,6 +1131,18 @@ async function handlePlatformPostFallback(id: string, userId: string) {
 
   if (platformPost) {
     const campaign = platformPost.connectedAccount.campaign;
+    // Impersonation scope: admit the standalone synced post only if its campaign
+    // is owned by the bound org (`scopeOrgId`). No campaign → denied under
+    // impersonation (fail-closed). No-op for self.
+    if (
+      scope.impersonating &&
+      (!campaign ||
+        !(
+          await scopeControlledCampaignIds(scope.scopeOrgId!, [campaign.id])
+        ).has(campaign.id))
+    ) {
+      return NextResponse.json({ error: "Not found" }, { status: 404 });
+    }
 
     const targets = [{
       id: platformPost.id,

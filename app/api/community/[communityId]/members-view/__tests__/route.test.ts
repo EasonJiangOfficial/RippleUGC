@@ -330,6 +330,9 @@ describe("members-view — impersonation (Bugbot #233 + J2-3 binding)", () => {
     });
     mockResolveActingUserId.mockResolvedValue({
       actingUserId: VIEWER_ID,
+      // The leader controls THIS community (scopeOrgId === communityId), so the
+      // wave-B claim-org guard admits it.
+      scopeOrgId: COMMUNITY_ID,
       impersonating: true,
       leaderId: COMMUNITY_ID, // bound to the community being viewed
       error: null,

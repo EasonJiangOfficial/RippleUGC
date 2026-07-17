@@ -15,6 +15,11 @@ import {
   type EffectivePlanUser,
 } from "@/lib/plan";
 import { resolveActingUserId } from "@/lib/community";
+import {
+  filterSessionControlledCampaigns,
+  campaignOwnedByScopeOrgWhere,
+} from "@/lib/community/session-scope";
+import { Prisma } from "@prisma/client";
 import { isOrgRootBrandCampaign } from "@/lib/campaigns/creator-scope";
 import { toNum, toNumOrNull } from "@/lib/money";
 import {
@@ -82,11 +87,83 @@ export async function GET(_req: NextRequest) {
   const acting = await resolveActingUserId(sessionUserId!);
   if (acting.error) return acting.error;
   const userId = acting.actingUserId;
+  // Impersonation scope (TENANT-BOUND): when a leader "views as" a member M who
+  // also belongs to another brand B, NONE of M's OTHER-brand data may leak to the
+  // leader — not the counts, not the recent posts (campaign names + account
+  // handles), not the aggregate engagement / per-platform views / unique-video
+  // totals, and not the dollars. EVERY aggregate below is bounded to campaigns +
+  // accounts OWNED by the org the "View as" session is bound to (`scopeOrgId`),
+  // resolved ONCE up front (P1-GATE2 F1 — Wave B scoped only earnings + cards).
+  // `null` / false when not impersonating, so a normal creator's dashboard is
+  // byte-identical (the pre-scope queries + every filter below are skipped).
+  const { scopeOrgId, impersonating } = acting;
 
   try {
   const todayStart = utcStartOfDay();
   const todayEnd = utcEndOfDay();
   const weekStart = utcStartOfDayNDaysAgo(7);
+
+  // Pre-scope (impersonation only): resolve the allowed campaign + connected-
+  // account id sets for the acting user under the bound org, BEFORE the aggregate
+  // queries so every count / recent-post / platform aggregate / group-by /
+  // unique-video lane can be filtered to them. An account is in scope iff its
+  // campaign is owned by `scopeOrgId`; personal accounts (campaignId null) and
+  // personal scheduled posts (campaignId null) are denied under "View as".
+  let scopedCampaignIdSet: Set<string> | null = null;
+  // Account-level scope as a RELATION predicate (codex F3-r4): each account's
+  // CURRENT campaign is read ATOMICALLY with the row it authorizes, so a
+  // reassigned account can't survive the live JOIN — replaces the prior
+  // materialized account-id snapshot (a check/use race). Null off-impersonation.
+  let accountCampaignWhere: Prisma.ConnectedAccountWhereInput | null = null;
+  if (impersonating) {
+    const allCampaigns = await prisma.campaign.findMany({
+      where: { userId: userId! },
+      select: { id: true, userId: true, brandId: true, masterCampaignId: true },
+    });
+    const owned = await filterSessionControlledCampaigns(scopeOrgId!, allCampaigns);
+    scopedCampaignIdSet = new Set(owned.map((c) => c.id));
+    // Owned standalone-master ids the acting user references — derivable straight
+    // from `owned` (a brandId-null owned campaign is admissible ONLY because its
+    // master is owned by scopeOrgId), so no extra query. Feeds the relation
+    // predicate's standalone-master branch (masterCampaignId has no Prisma FK).
+    const ownedMasterIds = [
+      ...new Set(
+        owned
+          .filter((c) => c.brandId === null && c.masterCampaignId !== null)
+          .map((c) => c.masterCampaignId as string),
+      ),
+    ];
+    accountCampaignWhere = {
+      campaign: campaignOwnedByScopeOrgWhere(scopeOrgId!, ownedMasterIds),
+    };
+  }
+  // Prisma `where` fragments that narrow to the in-scope campaigns / accounts
+  // under impersonation and are no-ops (empty spread) for a normal self-session.
+  const scopedScheduledWhere = scopedCampaignIdSet
+    ? { campaignId: { in: [...scopedCampaignIdSet] } }
+    : {};
+  // Account-level relation predicate spread into every connectedAccount filter;
+  // `{}` off-impersonation → byte-identical self-session.
+  const scopedAccountFilter: Prisma.ConnectedAccountWhereInput =
+    accountCampaignWhere ?? {};
+  // Query-time tenant binding for the campaign-scoped reads (cards + revenue):
+  // the allowed campaign-id set applied at the Prisma `where` boundary, not a
+  // post-filter (codex F3). No-op for a normal self-session.
+  const scopedCampaignIdWhere = scopedCampaignIdSet
+    ? { id: { in: [...scopedCampaignIdSet] } }
+    : {};
+  // Unique-video grouped lane: a UnifiedVideo counts for the bound org iff it has
+  // at least one link on an account whose CURRENT campaign is in scope (relation
+  // predicate — atomic). No-op for a normal self-session.
+  const scopedUnifiedLinksWhere = accountCampaignWhere
+    ? {
+        links: {
+          some: {
+            platformPost: { connectedAccount: accountCampaignWhere },
+          },
+        },
+      }
+    : {};
 
   const [
     user,
@@ -118,7 +195,7 @@ export async function GET(_req: NextRequest) {
     }),
 
     prisma.scheduledPost.count({
-      where: { userId: userId!, status: "SCHEDULED" },
+      where: { userId: userId!, status: "SCHEDULED", ...scopedScheduledWhere },
     }),
 
     prisma.scheduledPost.count({
@@ -126,6 +203,7 @@ export async function GET(_req: NextRequest) {
         userId: userId!,
         status: "PUBLISHED",
         updatedAt: { gte: todayStart, lte: todayEnd },
+        ...scopedScheduledWhere,
       },
     }),
 
@@ -134,15 +212,16 @@ export async function GET(_req: NextRequest) {
         userId: userId!,
         status: "PUBLISHED",
         updatedAt: { gte: weekStart },
+        ...scopedScheduledWhere,
       },
     }),
 
     prisma.scheduledPost.count({
-      where: { userId: userId!, status: "FAILED" },
+      where: { userId: userId!, status: "FAILED", ...scopedScheduledWhere },
     }),
 
     prisma.scheduledPost.count({
-      where: { userId: userId!, status: "PUBLISHED" },
+      where: { userId: userId!, status: "PUBLISHED", ...scopedScheduledWhere },
     }),
 
     prisma.scheduledPost.findMany({
@@ -155,6 +234,9 @@ export async function GET(_req: NextRequest) {
       // video-or-targets test wrongly hid those in-progress drafts.
       where: {
         userId: userId!,
+        // Impersonation scope applied BEFORE the take:10 limit so the recent-post
+        // slice is drawn only from in-scope campaigns (no cross-org names/handles).
+        ...scopedScheduledWhere,
         NOT: {
           videoId: null,
           targets: { none: {} },
@@ -168,6 +250,13 @@ export async function GET(_req: NextRequest) {
         video: { select: { id: true, filename: true, storagePath: true, thumbnailPath: true } },
         campaign: { select: { id: true, name: true, color: true } },
         targets: {
+          // Reassignment escape (codex F3-r4): under View-as admit only targets
+          // whose connectedAccount's CURRENT campaign is in scope, read atomically
+          // via the relation predicate (replaces the prior post-filter over a
+          // materialized account-id set). `where: {}` off-impersonation.
+          where: accountCampaignWhere
+            ? { connectedAccount: accountCampaignWhere }
+            : {},
           include: {
             connectedAccount: {
               select: { platform: true, username: true },
@@ -180,7 +269,10 @@ export async function GET(_req: NextRequest) {
     prisma.campaign.findMany({
       // Active dashboard view — archived hidden; isMaster group templates
       // (admin-owned) excluded so they never show as a creator campaign.
-      where: { userId: userId!, isMaster: false, archivedAt: null },
+      // Impersonation scope (codex F3): bound to the in-scope campaign-id set at
+      // the DB boundary so a foreign card is never fetched, not merely filtered
+      // out below. No-op for a normal self-session.
+      where: { userId: userId!, isMaster: false, archivedAt: null, ...scopedCampaignIdWhere },
       orderBy: { createdAt: "asc" },
       select: {
         id: true,
@@ -218,7 +310,12 @@ export async function GET(_req: NextRequest) {
         // lens — the creator's OWN dashboard keeps the post's views/counts.
         // Only the earnings query further down drops it (the brand will
         // never pay it, so it can't show as creator money).
-        connectedAccount: { userId: userId!, disconnectedAt: null },
+        // Impersonation scope: also bound to in-scope accounts (no-op for self).
+        connectedAccount: {
+          userId: userId!,
+          disconnectedAt: null,
+          ...scopedAccountFilter,
+        },
       },
       _sum: {
         viewCount: true,
@@ -231,11 +328,16 @@ export async function GET(_req: NextRequest) {
     // Count unique videos (UnifiedVideo groups count as 1, ungrouped posts count as 1 each)
     Promise.all([
       prisma.unifiedVideo.count({
-        where: { userId: userId! },
+        // Impersonation scope: only groups touching an in-scope account (no-op self).
+        where: { userId: userId!, ...scopedUnifiedLinksWhere },
       }),
       prisma.platformPost.count({
         where: {
-          connectedAccount: { userId: userId!, disconnectedAt: null },
+          connectedAccount: {
+            userId: userId!,
+            disconnectedAt: null,
+            ...scopedAccountFilter,
+          },
           unifiedVideoLink: null, // posts NOT grouped into a UnifiedVideo
         },
       }),
@@ -244,7 +346,11 @@ export async function GET(_req: NextRequest) {
     prisma.platformPost.groupBy({
       by: ["platform"],
       where: {
-        connectedAccount: { userId: userId!, disconnectedAt: null },
+        connectedAccount: {
+          userId: userId!,
+          disconnectedAt: null,
+          ...scopedAccountFilter,
+        },
       },
       _sum: { viewCount: true },
     }),
@@ -261,7 +367,10 @@ export async function GET(_req: NextRequest) {
     // campaign falls back to a $0/no-bonus/no-CPM rate, so its legacy posts
     // contribute nothing (self-gating; no explicit config filter needed).
     prisma.campaign.findMany({
-      where: { userId: userId! },
+      // Impersonation scope (codex F3): the earnings source is bound to the
+      // in-scope campaign-id set at the DB boundary (query-time tenant binding),
+      // so a foreign campaign's pay config is never fetched. No-op off-impersonation.
+      where: { userId: userId!, ...scopedCampaignIdWhere },
       select: {
         id: true,
         name: true,
@@ -292,6 +401,16 @@ export async function GET(_req: NextRequest) {
     getSiteSettings(),
   ]);
 
+  // Impersonation scope: reuse the pre-resolved in-scope campaign id set
+  // (`scopedCampaignIdSet`, computed above over ALL of the acting user's
+  // campaigns) — it is a superset of both the display-card ids and the
+  // earnings-source ids, so it filters the earnings source and the campaign cards
+  // without a second scope query. `null` when not impersonating → the filters
+  // are no-ops and the response is byte-identical to a normal creator's dashboard.
+  const scopedRevenueData = scopedCampaignIdSet
+    ? revenueData.filter((c) => scopedCampaignIdSet!.has(c.id))
+    : revenueData;
+
   // Calculate refresh limits (siteSettings already resolved above in Promise.all)
   const plan = user ? effectivePlan(user as EffectivePlanUser) : "FREE";
   // Admin gate is `adminRole === "ADMIN"`, NOT plan. See POST handler for
@@ -317,7 +436,7 @@ export async function GET(_req: NextRequest) {
   // for legacy rows with no snapshot, so a rate edit can never reprice
   // historical dashboard totals (Codex MEDIUM, PR #280).
   const accountScopes = new Map<string, CampaignRateScope>();
-  for (const campaign of revenueData) {
+  for (const campaign of scopedRevenueData) {
     const fallback = {
       // paymentPerVideo / cpmRate are Decimal money columns — collapse at
       // the boundary.
@@ -397,8 +516,15 @@ export async function GET(_req: NextRequest) {
     const thumbnailUrl = post.video?.thumbnailPath
       ? getPublicUrl(post.video.thumbnailPath)
       : null;
+    // Impersonation scope (codex F3-r4): a TARGET can point at a connected account
+    // reassigned to ANOTHER org's campaign after this post was created (PATCH
+    // /api/accounts/[id]). That escape is now closed at the DB `where` boundary of
+    // the recent-posts fetch above (targets are filtered by the relation predicate
+    // `connectedAccount.campaign` — read atomically, no stale-set window), so
+    // `post.targets` here already carries only in-scope targets.
     return {
       ...post,
+      targets: post.targets,
       video: post.video
         ? { id: post.video.id, filename: post.video.filename, thumbnailUrl }
         : post.video,
@@ -431,9 +557,14 @@ export async function GET(_req: NextRequest) {
     // (userId === brandId) from this creator-facing list so an isCreatorEnabled
     // brand owner never sees it as one of "their" creator campaigns. brandId was
     // selected only for this predicate — strip it so it never reaches the wire.
+    // Impersonation scope: also drop any card NOT owned by the bound org
+    // (`scopedCampaignIdSet`) so a leader "viewing as" M never sees M's other-brand
+    // campaign identities or their connected-account handles. No-op for self.
     campaigns: campaigns
       .filter(
-        (c) => !isOrgRootBrandCampaign({ userId: userId!, brandId: c.brandId }),
+        (c) =>
+          !isOrgRootBrandCampaign({ userId: userId!, brandId: c.brandId }) &&
+          (scopedCampaignIdSet === null || scopedCampaignIdSet.has(c.id)),
       )
       .map(({ brandId: _brandId, ...rest }) => rest),
   });

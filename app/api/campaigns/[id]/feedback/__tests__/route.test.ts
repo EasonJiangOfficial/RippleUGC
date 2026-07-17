@@ -242,6 +242,16 @@ describe("campaign feedback feed · scoping", () => {
     // The creator identity is the display NAME only.
     expect(args.select.user).toEqual({ select: { name: true } });
   });
+
+  it("F-sweep: constrains each target's connectedAccount to the program's campaigns (reassignment escape)", async () => {
+    await GET(new Request("http://t/"), ctx());
+    const args = mockPrisma.scheduledPost.findMany.mock.calls[0][0];
+    // A target whose account was reassigned to a foreign campaign would otherwise
+    // leak its CURRENT platform into the feed's chip set — the where drops it.
+    expect(args.select.targets.where).toEqual({
+      connectedAccount: { campaignId: { in: [CAMPAIGN, "camp-copy-2"] } },
+    });
+  });
 });
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -361,26 +371,59 @@ describe("campaign feedback feed · payload", () => {
 // IMPERSONATION — "View as" must be scoped to the impersonator's own org
 // ─────────────────────────────────────────────────────────────────────────────
 describe("campaign feedback feed · impersonation (View as)", () => {
-  it("refuses an impersonating session whose org does NOT control this campaign", async () => {
-    mockRequireSession.mockResolvedValue({ userId: "other-brand", error: null });
+  it("refuses an impersonating session whose BOUND org does NOT control this campaign", async () => {
+    mockRequireSession.mockResolvedValue({ userId: "leader-L", error: null });
     mockResolveActingUserId.mockResolvedValue({
       actingUserId: MEMBER,
+      sessionUserId: "leader-L",
+      // Bound to a different org than the campaign's brand (BRAND).
+      scopeOrgId: "other-brand",
       impersonating: true,
       error: null,
     });
     // The impersonated creator IS a member of the campaign's brand…
     mockPrisma.brandMembership.findUnique.mockResolvedValue({ id: "bm-1" });
-    // …but the SESSION user neither owns nor manages this brand.
-    mockPrisma.brandTeamMember.findFirst.mockResolvedValue(null);
     const res = await GET(new Request("http://t/"), ctx());
-    expect(res.status).toBe(403);
+    // 404 (not 403) so a foreign campaign is indistinguishable from a missing one
+    // — the impersonation guard must not be an existence oracle (P1-GATE2 F6).
+    expect(res.status).toBe(404);
+    // Blocked before the feedback fan-out — no post read, and the canonical
+    // brand-tenant compare never enumerates brandTeamMember.
+    expect(mockPrisma.scheduledPost.findMany).not.toHaveBeenCalled();
+    expect(mockPrisma.brandTeamMember.findFirst).not.toHaveBeenCalled();
+  });
+
+  it("404s a FOREIGN existing brand campaign where the impersonated creator is NOT a member — the membership query never fires (F6 oracle: indistinguishable from a nonexistent id)", async () => {
+    // Leader bound to 'other-brand' views-as MEMBER. The campaign EXISTS and is a
+    // brand campaign, but its brand (BRAND) is not the bound org, and MEMBER is
+    // NOT a member here (brandMembership.findUnique → null). The guard runs BEFORE
+    // the membership check, so this is 404 (== a nonexistent / non-brand id), NOT
+    // the 403 a non-member would otherwise get — closing the existence oracle.
+    mockRequireSession.mockResolvedValue({ userId: "leader-L", error: null });
+    mockResolveActingUserId.mockResolvedValue({
+      actingUserId: MEMBER,
+      sessionUserId: "leader-L",
+      scopeOrgId: "other-brand",
+      impersonating: true,
+      error: null,
+    });
+    mockPrisma.brandMembership.findUnique.mockResolvedValue(null); // NOT a member
+
+    const res = await GET(new Request("http://t/"), ctx());
+    expect(res.status).toBe(404);
+    expect((await res.json()).error).toBe("Campaign not found or not a brand campaign");
+    // The membership query never ran — the guard short-circuits it, so a
+    // non-member foreign campaign is indistinguishable from a missing id.
+    expect(mockPrisma.brandMembership.findUnique).not.toHaveBeenCalled();
     expect(mockPrisma.scheduledPost.findMany).not.toHaveBeenCalled();
   });
 
-  it("allows the brand impersonating its own creator", async () => {
+  it("allows the brand impersonating its own creator (bound org IS the campaign's brand)", async () => {
     mockRequireSession.mockResolvedValue({ userId: BRAND, error: null });
     mockResolveActingUserId.mockResolvedValue({
       actingUserId: MEMBER,
+      sessionUserId: BRAND,
+      scopeOrgId: BRAND,
       impersonating: true,
       error: null,
     });

@@ -14,6 +14,7 @@
 import { NextResponse } from "next/server";
 
 import { resolveActingUserId } from "@/lib/community";
+import { scopeControlledCampaignIds } from "@/lib/community/session-scope";
 import { prisma } from "@/lib/prisma";
 import { decrypt } from "@/lib/encrypt";
 import {
@@ -43,40 +44,117 @@ interface DashboardInstagramResponse {
 }
 
 export async function GET(): Promise<NextResponse<DashboardInstagramResponse>> {
-  const { actingUserId: userId, error } = await resolveActingUserId();
+  const {
+    actingUserId: userId,
+    scopeOrgId,
+    impersonating,
+    error,
+  } = await resolveActingUserId();
   if (error) return error as NextResponse<DashboardInstagramResponse>;
 
-  // Pick the user's first non-disconnected Instagram account whose
-  // provider is direct Meta (not POST_FOR_ME). Only direct-Meta tokens
-  // carry the `instagram_manage_insights` scope this widget needs;
-  // PFM-managed accounts post fine but can't power this widget.
-  const account = await prisma.connectedAccount.findFirst({
-    where: {
-      userId: userId!,
-      platform: "INSTAGRAM",
-      disconnectedAt: null,
-      provider: { not: "POST_FOR_ME" },
-    },
-    orderBy: { createdAt: "asc" },
-    select: {
-      username: true,
-      profilePictureUrl: true,
-      platformUserId: true,
-      accessToken: true,
-    },
-  });
+  // Base filter: the user's non-disconnected direct-Meta (not POST_FOR_ME)
+  // Instagram accounts. Only direct-Meta tokens carry the
+  // `instagram_manage_insights` scope this widget needs; PFM-managed accounts
+  // post fine but can't power this widget.
+  const igDirectWhere = {
+    userId: userId!,
+    platform: "INSTAGRAM" as const,
+    disconnectedAt: null,
+    provider: { not: "POST_FOR_ME" as const },
+  };
+
+  // Pick the FIRST such account (createdAt asc). Under impersonation the widget
+  // must never surface an account (its insights, handle, or profile pic) whose
+  // CAMPAIGN is owned by another org M happens to belong to — so restrict the
+  // candidate set to accounts whose campaign is owned by the bound org
+  // (`scopeOrgId`); a campaignless account is denied (fail-closed). Self-access
+  // is byte-identical (the plain findFirst path is unchanged).
+  let account:
+    | {
+        username: string;
+        profilePictureUrl: string | null;
+        platformUserId: string;
+        accessToken: string;
+      }
+    | null;
+  if (impersonating) {
+    const candidates = await prisma.connectedAccount.findMany({
+      where: igDirectWhere,
+      orderBy: { createdAt: "asc" },
+      select: {
+        username: true,
+        profilePictureUrl: true,
+        platformUserId: true,
+        accessToken: true,
+        campaignId: true,
+      },
+    });
+    const scoped = await scopeControlledCampaignIds(
+      scopeOrgId!,
+      candidates
+        .map((c) => c.campaignId)
+        .filter((c): c is string => c !== null),
+    );
+    const picked =
+      candidates.find(
+        (c) => c.campaignId !== null && scoped.has(c.campaignId),
+      ) ?? null;
+    account = picked
+      ? {
+          username: picked.username,
+          profilePictureUrl: picked.profilePictureUrl,
+          platformUserId: picked.platformUserId,
+          accessToken: picked.accessToken,
+        }
+      : null;
+  } else {
+    account = await prisma.connectedAccount.findFirst({
+      where: igDirectWhere,
+      orderBy: { createdAt: "asc" },
+      select: {
+        username: true,
+        profilePictureUrl: true,
+        platformUserId: true,
+        accessToken: true,
+      },
+    });
+  }
 
   if (!account) {
     // Distinguish "no IG at all" from "PFM-only" so the widget can hide
-    // itself in the latter case instead of nagging to connect.
-    const pfmCount = await prisma.connectedAccount.count({
-      where: {
-        userId: userId!,
-        platform: "INSTAGRAM",
-        disconnectedAt: null,
-        provider: "POST_FOR_ME",
-      },
-    });
+    // itself in the latter case instead of nagging to connect. Under
+    // impersonation, scope the PFM presence check to the bound org too — never
+    // reveal that M has a PFM Instagram account in another org.
+    let pfmCount: number;
+    if (impersonating) {
+      const pfmCandidates = await prisma.connectedAccount.findMany({
+        where: {
+          userId: userId!,
+          platform: "INSTAGRAM",
+          disconnectedAt: null,
+          provider: "POST_FOR_ME",
+        },
+        select: { campaignId: true },
+      });
+      const scopedPfm = await scopeControlledCampaignIds(
+        scopeOrgId!,
+        pfmCandidates
+          .map((c) => c.campaignId)
+          .filter((c): c is string => c !== null),
+      );
+      pfmCount = pfmCandidates.filter(
+        (c) => c.campaignId !== null && scopedPfm.has(c.campaignId),
+      ).length;
+    } else {
+      pfmCount = await prisma.connectedAccount.count({
+        where: {
+          userId: userId!,
+          platform: "INSTAGRAM",
+          disconnectedAt: null,
+          provider: "POST_FOR_ME",
+        },
+      });
+    }
     return NextResponse.json({
       accountInsights: null,
       account: null,

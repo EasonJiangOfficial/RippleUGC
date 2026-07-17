@@ -105,6 +105,10 @@ describe("GET /api/campaigns/[id]/videos", () => {
     expect(mockPrisma.campaign.findFirst).toHaveBeenCalledWith({
       where: { id: "c1", userId: "u1" },
       select: {
+        // Tenant columns for the View-as (impersonation) scope guard (wave B).
+        brandId: true,
+        userId: true,
+        masterCampaignId: true,
         connectedAccounts: {
           where: { disconnectedAt: null },
           select: { id: true },
