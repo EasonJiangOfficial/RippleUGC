@@ -104,6 +104,17 @@ export default function AdminInvoicesTab() {
       const res = await fetch(`/api/admin/invoices/${invoice.id}/${action}`, { method: "POST" });
       const data = await res.json();
       if (!res.ok) {
+        // A 409 carrying the authoritative invoice means a concurrent transition
+        // (e.g. the invoice was voided) superseded this action. Reconcile the row to
+        // the authoritative state and surface a conflict — never a generic failure,
+        // and never drop the row out of sync. A 409 without an invoice body (e.g. the
+        // lost-start-CAS race) stays a plain error.
+        if (res.status === 409 && data?.invoice) {
+          setInvoices((prev) => prev.map((i) => (i.id === invoice.id ? data.invoice : i)));
+          const verb = data.invoice.status === "VOID" ? "voided" : "changed";
+          showBanner(`Error: Invoice ${invoice.invoiceNumber} was ${verb} by another action`);
+          return;
+        }
         showBanner(`Error: ${data.error ?? "Action failed"}`);
         return;
       }

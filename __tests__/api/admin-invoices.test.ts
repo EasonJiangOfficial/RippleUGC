@@ -298,6 +298,14 @@ vi.mock("@/lib/prisma", () => {
         throw err;
       }
     }),
+    // Raw-SQL escape hatch. The routes use it ONLY for the id-only settling row
+    // lock (`SELECT "id" FROM "Invoice" WHERE "id" = <id> FOR UPDATE`) inside the
+    // ambiguous-start / finalize reconcilers. A mock cannot reproduce real
+    // Postgres FOR UPDATE blocking/wait semantics (see the MANDATORY concern in
+    // the round-8 report), so this is an inert resolver: the store already reflects
+    // the "settled" row on the same connection, and tests assert on the CALL
+    // ORDER of $queryRaw relative to the revert write to prove the lock is taken.
+    $queryRaw: vi.fn(async () => [] as unknown[]),
   };
   return { prisma: prismaMock };
 });
@@ -330,6 +338,7 @@ const mp = prisma as unknown as {
     deleteMany: ReturnType<typeof vi.fn>;
   };
   $transaction: ReturnType<typeof vi.fn>;
+  $queryRaw: ReturnType<typeof vi.fn>;
 };
 
 beforeEach(() => {
@@ -366,6 +375,7 @@ beforeEach(() => {
   // implementation the issue() flow depends on). mockImplementationOnce overrides
   // in individual tests auto-consume, so nothing leaks across tests.
   mp.$transaction.mockClear();
+  mp.$queryRaw.mockClear();
 });
 
 // ─── helpers ────────────────────────────────────────────────────────────────
@@ -1329,7 +1339,7 @@ describe("issue() round-3 billing hardening", () => {
     expect(stored?.paidAt).toBeNull();
   }, 20_000);
 
-  it("T-C [O3-3, adapted]: void() lands during upload (ISSUING->VOID) -> finalize no-ops, s3Path stays null, 200 with the void row", async () => {
+  it("T-C [O3-3, adapted; F3]: void() lands during upload (ISSUING->VOID) -> finalize no-ops, s3Path stays null, 409 with the authoritative void row (NOT 200)", async () => {
     const invoice = await createDraft();
     // Upload succeeds, but a concurrent void() flips ISSUING->VOID during upload.
     storageMock.uploadBuffer.mockImplementationOnce(async () => {
@@ -1342,14 +1352,20 @@ describe("issue() round-3 billing hardening", () => {
       params: Promise.resolve({ id: invoice.id }),
     });
     // Finalize CAS {status:ISSUING, attemptId} matched 0 rows (row is VOID); the
-    // re-read shows VOID, so we return it (200) rather than resurrecting it.
-    expect(res.status).toBe(200);
+    // settled re-read shows VOID. F3: a 2xx would tell the client issuance SUCCEEDED
+    // (AdminInvoicesTab keys on res.ok) — return 409 with the authoritative VOID
+    // invoice instead so the client reconciles its row, never resurrecting it.
+    expect(res.status).toBe(409);
+    const body = await res.json();
+    expect(body.invoice.status).toBe("VOID");
 
     const stored = store.invoices.get(invoice.id);
     expect(stored?.status).toBe("VOID");
     // The finalize never wrote s3Path onto the VOID row — a voided invoice's PDF
     // is never served, so the uploaded object is orphaned (harmless).
     expect(stored?.s3Path).toBeNull();
+    // The settling reconcile took the id-only FOR UPDATE lock before branching.
+    expect(mp.$queryRaw).toHaveBeenCalled();
   }, 20_000);
 
   it("T-D regression: no-race revert still reverts ISSUED->DRAFT and surfaces the original error", async () => {
@@ -1985,8 +2001,8 @@ describe("issue() round-6: ISSUING state machine", () => {
 //  R7-3  the lost-start-CAS 409 said 'already issued' while the winner may still be
 //        ISSUING. Fix: 'no longer a draft (issuance in progress or complete)'.
 
-describe("issue() round-7: ambiguous-start reconcile writes before reading (R7-1)", () => {
-  it("R7-1: the start CAS commits under an ambiguous rejection while a plain read would still see DRAFT -> the token-scoped revert (WRITE first) undoes it to DRAFT, 500, no upload", async () => {
+describe("issue() round-8: ambiguous-start reconcile settles under a FOR UPDATE lock (F1)", () => {
+  it("F1: the start CAS commits under an ambiguous rejection -> the reconciler takes the id-only FOR UPDATE lock BEFORE the revert write, sees the SETTLED ISSUING+our-token row, and reverts it to DRAFT, 500, no upload", async () => {
     const invoice = await createDraft();
     storageMock.uploadBuffer.mockClear();
     const ambiguousErr = new Error("connection reset after commit (ambiguous)");
@@ -1997,23 +2013,6 @@ describe("issue() round-7: ambiguous-start reconcile writes before reading (R7-1
     mp.$transaction.mockImplementationOnce(async (cb: (tx: unknown) => Promise<unknown>) => {
       await cb(prisma);
       throw ambiguousErr;
-    });
-
-    // Model READ COMMITTED: a plain reconcile READ observes the last-committed
-    // snapshot and still reports DRAFT (it does NOT wait for the in-flight writer).
-    // Only the SELECT-shaped reconcile re-read is faked; the include-shaped pre-read
-    // (and the in-tx re-read) delegate to the real store. This is exactly what makes
-    // read-before-write UNSAFE: it would trust the stale DRAFT, skip the revert, and
-    // leave the row stuck ISSUING. The WRITE-first revert instead blocks on the row
-    // lock, sees the SETTLED ISSUING row carrying our token, and reverts it.
-    const realFindUnique = mp.invoice.findUnique.getMockImplementation() as (
-      args: { where: { id: string }; select?: unknown; include?: unknown },
-    ) => Promise<unknown>;
-    mp.invoice.findUnique.mockImplementation(async (args) => {
-      if (args.select) {
-        return { status: "DRAFT", issuanceAttemptId: null };
-      }
-      return realFindUnique(args);
     });
     const errSpy = vi.spyOn(console, "error").mockImplementation(() => {});
 
@@ -2027,8 +2026,96 @@ describe("issue() round-7: ambiguous-start reconcile writes before reading (R7-1
       expect(stored?.issuedAt).toBeNull();
       expect(stored?.issuanceAttemptId).toBeNull();
       expect(storageMock.uploadBuffer).not.toHaveBeenCalled();
+      // MUTATION SMOKE (a): the id-only SELECT ... FOR UPDATE settling read must run
+      // BEFORE the revert write. A real mock cannot reproduce Postgres FOR UPDATE
+      // blocking, so the ORDER of $queryRaw relative to the revert updateMany is the
+      // observable proof the lock is taken first. Reverting settledInvoiceTx to a
+      // plain read (dropping the $queryRaw) leaves $queryRaw uncalled -> RED here.
+      expect(mp.$queryRaw).toHaveBeenCalled();
+      const forUpdateOrder = mp.$queryRaw.mock.invocationCallOrder[0];
+      const revertUpdateManyOrder =
+        mp.invoice.updateMany.mock.invocationCallOrder[
+          mp.invoice.updateMany.mock.invocationCallOrder.length - 1
+        ];
+      expect(forUpdateOrder).toBeLessThan(revertUpdateManyOrder);
     } finally {
-      mp.invoice.findUnique.mockImplementation(realFindUnique);
+      errSpy.mockRestore();
+    }
+  }, 20_000);
+
+  it("F1 (negative): the start tx genuinely ROLLED BACK (store stays DRAFT, no token) -> the settled read sees DRAFT, does NOT revert, 500, and logs no 'unexpected state'", async () => {
+    const invoice = await createDraft();
+    storageMock.uploadBuffer.mockClear();
+    // The start tx rejects WITHOUT the CAS landing (mock rolls back on throw) — a
+    // clean rollback. The store row stays DRAFT with no token.
+    mp.$transaction.mockImplementationOnce(async () => {
+      throw new Error("start tx rolled back cleanly");
+    });
+    const errSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    mp.invoice.updateMany.mockClear();
+
+    try {
+      const res = await issuePOST(jsonReq(`/api/admin/invoices/${invoice.id}/issue`, "POST"), {
+        params: Promise.resolve({ id: invoice.id }),
+      });
+      expect(res.status).toBe(500);
+      const stored = store.invoices.get(invoice.id);
+      expect(stored?.status).toBe("DRAFT");
+      expect(stored?.issuanceAttemptId).toBeNull();
+      // The settling read DID run (lock taken) but NO revert write happened — the
+      // settled row was a clean DRAFT, not our ISSUING.
+      expect(mp.$queryRaw).toHaveBeenCalled();
+      expect(mp.invoice.updateMany).not.toHaveBeenCalled();
+      // A clean DRAFT is NOT an "unexpected state" — that log must not fire.
+      const unexpectedLog = errSpy.mock.calls.find(
+        (args) => typeof args[0] === "string" && args[0].includes("unexpected state"),
+      );
+      expect(unexpectedLog).toBeUndefined();
+      expect(storageMock.uploadBuffer).not.toHaveBeenCalled();
+    } finally {
+      errSpy.mockRestore();
+    }
+  }, 20_000);
+
+  it("F1 (negative): a FOREIGN issuance owns the settled row (ISSUING, different token) -> the token-conditional revert does NOT fire, 500, 'unexpected state' logged, foreign row untouched", async () => {
+    const invoice = await createDraft();
+    storageMock.uploadBuffer.mockClear();
+    const ambiguousErr = new Error("connection reset (ambiguous) + a foreign re-issuance");
+    // The start tx rejects; by the time the reconciler settles, a DIFFERENT request
+    // owns the row as ISSUING under a FOREIGN token. Plant that state and DON'T roll
+    // it back (models a concurrent foreign issuance that legitimately holds the row).
+    mp.$transaction.mockImplementationOnce(async () => {
+      const row = store.invoices.get(invoice.id)!;
+      store.invoices.set(invoice.id, {
+        ...row,
+        status: "ISSUING",
+        issuedAt: new Date(),
+        issuanceAttemptId: "foreign-attempt-token",
+      });
+      throw ambiguousErr;
+    });
+    const errSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    mp.invoice.updateMany.mockClear();
+
+    try {
+      const res = await issuePOST(jsonReq(`/api/admin/invoices/${invoice.id}/issue`, "POST"), {
+        params: Promise.resolve({ id: invoice.id }),
+      });
+      expect(res.status).toBe(500);
+      // The foreign issuance's row is NEVER clobbered by our reconcile.
+      const stored = store.invoices.get(invoice.id);
+      expect(stored?.status).toBe("ISSUING");
+      expect(stored?.issuanceAttemptId).toBe("foreign-attempt-token");
+      expect(mp.$queryRaw).toHaveBeenCalled();
+      // Token-conditional: our revert (updateMany) must NOT have run against the
+      // foreign row.
+      expect(mp.invoice.updateMany).not.toHaveBeenCalled();
+      const unexpectedLog = errSpy.mock.calls.find(
+        (args) => typeof args[0] === "string" && args[0].includes("unexpected state"),
+      );
+      expect(unexpectedLog).toBeDefined();
+      expect(storageMock.uploadBuffer).not.toHaveBeenCalled();
+    } finally {
       errSpy.mockRestore();
     }
   }, 20_000);
@@ -2074,6 +2161,10 @@ describe("issue() round-7: shared finalization reconciler (R7-2)", () => {
     const stored = store.invoices.get(invoice.id);
     expect(stored?.status).toBe("ISSUED");
     expect(stored?.s3Path).toBe(s3Path);
+    // F2 / MUTATION SMOKE (a): the finalize reconciler settled under the id-only FOR
+    // UPDATE lock before branching (a plain read could observe the still-committing
+    // ISSUED as stale ISSUING and 500 falsely). Dropping the $queryRaw -> RED here.
+    expect(mp.$queryRaw).toHaveBeenCalled();
   }, 20_000);
 
   it("R7-2(3): our finalize commit landed, then a mark-paid raced in (row PAID, same token+path) before our re-read -> reconciler accepts PAID as SUCCESS 200", async () => {
@@ -2154,6 +2245,82 @@ describe("issue() round-7: shared finalization reconciler (R7-2)", () => {
     expect(stored?.s3Path).toBe(s3Path);
     expect(stored?.issuanceAttemptId).toBe("foreign-attempt-token");
     expect(foreignLog).toBeDefined();
+  }, 20_000);
+});
+
+describe("issue() round-8: finalize null-branch log (F2) + count-1 VOID contract (F3)", () => {
+  it("F2: the finalize count-0 reconcile finds the row GONE after issue -> 500 WITH a structured log (the null branch previously 500'd silently)", async () => {
+    const invoice = await createDraft();
+    const renderSpy = vi
+      .spyOn(invoicePdfModule, "renderInvoicePdf")
+      .mockResolvedValue(Buffer.from("%PDF-1.4 stub"));
+    const baseUpdateMany = mp.invoice.updateMany.getMockImplementation() as (
+      ...args: unknown[]
+    ) => Promise<{ count: number }>;
+    // #1 START CAS (real -> ISSUING, our token). #2 finalize CAS matches nothing AND
+    // the row vanishes (a concurrent delete) -> the settled reconcile re-read is null.
+    mp.invoice.updateMany
+      .mockImplementationOnce((...a) => baseUpdateMany(...a))
+      .mockImplementationOnce(async () => {
+        store.invoices.delete(invoice.id);
+        return { count: 0 };
+      });
+    const errSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+
+    const res = await issuePOST(jsonReq(`/api/admin/invoices/${invoice.id}/issue`, "POST"), {
+      params: Promise.resolve({ id: invoice.id }),
+    });
+    const nullLog = errSpy.mock.calls.find(
+      (args) =>
+        typeof args[0] === "string" &&
+        args[0].includes("finalize reconcile") &&
+        args[0].includes("no invoice"),
+    );
+    errSpy.mockRestore();
+    renderSpy.mockRestore();
+
+    expect(res.status).toBe(500);
+    // F2: the null branch now emits a structured log (invoiceId/attemptId/s3Path) so
+    // an operator can reconcile the orphaned S3 object — it no longer 500s silently.
+    expect(nullLog).toBeDefined();
+    const payload = nullLog![1] as { invoiceId: string; attemptId: string; s3Path: string };
+    expect(payload.invoiceId).toBe(invoice.id);
+    expect(payload.s3Path).toBe(`invoices/${invoice.id}.pdf`);
+    // The settling lock was still taken before the null branch resolved.
+    expect(mp.$queryRaw).toHaveBeenCalled();
+  }, 20_000);
+
+  it("F3: finalize wins ISSUED (count 1) but a concurrent void() lands BEFORE the count-1 re-read -> 409 with the authoritative VOID invoice (a VOID re-read must NOT return 200)", async () => {
+    const invoice = await createDraft();
+    const renderSpy = vi
+      .spyOn(invoicePdfModule, "renderInvoicePdf")
+      .mockResolvedValue(Buffer.from("%PDF-1.4 stub"));
+    const baseUpdateMany = mp.invoice.updateMany.getMockImplementation() as (
+      ...args: unknown[]
+    ) => Promise<{ count: number }>;
+    // #1 START CAS (real -> ISSUING). #2 finalize CAS wins ISSUED (count 1), then a
+    // concurrent void() flips the row to VOID before our count-1 re-read observes it.
+    mp.invoice.updateMany
+      .mockImplementationOnce((...a) => baseUpdateMany(...a))
+      .mockImplementationOnce(async (...a) => {
+        const result = await baseUpdateMany(...a); // finalize -> ISSUED, count 1
+        const row = store.invoices.get(invoice.id)!;
+        store.invoices.set(invoice.id, { ...row, status: "VOID" }); // void lands after
+        return result;
+      });
+
+    const res = await issuePOST(jsonReq(`/api/admin/invoices/${invoice.id}/issue`, "POST"), {
+      params: Promise.resolve({ id: invoice.id }),
+    });
+    renderSpy.mockRestore();
+
+    // The count-1 success path re-read saw VOID: F3 forbids a 200 there (res.ok would
+    // tell the client issuance succeeded). It returns 409 + the authoritative VOID row.
+    expect(res.status).toBe(409);
+    const body = await res.json();
+    expect(body.invoice.status).toBe("VOID");
+    const stored = store.invoices.get(invoice.id);
+    expect(stored?.status).toBe("VOID");
   }, 20_000);
 });
 

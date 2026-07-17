@@ -51,9 +51,63 @@ function delay(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
+// The interactive transaction client passed to prisma.$transaction's callback.
+type Tx = Parameters<Parameters<typeof prisma.$transaction>[0]>[0];
+
+// ── Settling-read tx bounds ─────────────────────────────────────────────────
+// The id-only FOR UPDATE row lock may briefly WAIT on a concurrent in-flight
+// writer (that is the whole point — see settledInvoiceTx), so give the tx more
+// headroom than Prisma's 5s default and a real maxWait to acquire a pool conn.
+const SETTLE_TX_TIMEOUT_MS = 10_000;
+const SETTLE_TX_MAXWAIT_MS = 5_000;
+
+type SettledRead<T> = { kind: "read"; row: T } | { kind: "failed"; error: unknown };
+
 /**
- * Compensating revert of a won ISSUING CAS (render/upload failed, or an ambiguous
- * start-tx commit needs undoing). Each attempt is CAS'd to {status:"ISSUING",
+ * Run `reader` inside a bounded-retry interactive transaction that FIRST takes an
+ * id-only row lock: `SELECT "id" FROM "Invoice" WHERE "id" = <id> FOR UPDATE`.
+ *
+ * ── Why an id-only FOR UPDATE, not a plain read (F1/F2) ─────────────────────
+ * Under READ COMMITTED a plain read does NOT wait for a concurrent uncommitted
+ * writer, and a status-scoped UPDATE only locks rows it already FINDS as targets
+ * — while a competing start/finalize tx is uncommitted the visible row still
+ * carries the PRE-image (e.g. DRAFT, no token), so a status/token-predicated
+ * write matches 0 rows and returns WITHOUT waiting. The id-only predicate matches
+ * the row's pre-image regardless of status/token, so FOR UPDATE BLOCKS until any
+ * in-flight writer on this row commits or rolls back; the reader then observes the
+ * SETTLED row — the only read that is authoritative after an ambiguous rejection.
+ *
+ * Retried on a transient tx REJECTION (mirrors the CAS helpers). Returns
+ * { kind:"failed" } after CAS_MAX_ATTEMPTS so the caller logs + 500s rather than
+ * branching on an un-settled snapshot. Retrying is safe for a writing reader too:
+ * the settled read reflects committed truth, so a revert that already landed is a
+ * no-op on retry.
+ */
+async function settledInvoiceTx<T>(id: string, reader: (tx: Tx) => Promise<T>): Promise<SettledRead<T>> {
+  let lastError: unknown;
+  for (let attempt = 1; attempt <= CAS_MAX_ATTEMPTS; attempt++) {
+    try {
+      const row = await prisma.$transaction(
+        async (tx) => {
+          await tx.$queryRaw`SELECT "id" FROM "Invoice" WHERE "id" = ${id} FOR UPDATE`;
+          return reader(tx);
+        },
+        { timeout: SETTLE_TX_TIMEOUT_MS, maxWait: SETTLE_TX_MAXWAIT_MS },
+      );
+      return { kind: "read", row };
+    } catch (error) {
+      lastError = error;
+      if (attempt < CAS_MAX_ATTEMPTS) {
+        await delay(CAS_BACKOFF_BASE_MS * attempt);
+      }
+    }
+  }
+  return { kind: "failed", error: lastError };
+}
+
+/**
+ * Compensating revert of a won ISSUING CAS after a render/upload failure. Each
+ * attempt is CAS'd to {status:"ISSUING",
  * issuanceAttemptId} so it can ONLY undo THIS request's own in-flight issuance:
  *  1. a concurrent void()/mark-paid() that legitimately advanced the row is never
  *     resurrected into an editable DRAFT (status no longer "ISSUING"); and
@@ -66,9 +120,10 @@ function delay(ms: number): Promise<void> {
  * REJECTED revert (transient DB blip) is retried, up to CAS_MAX_ATTEMPTS. On
  * exhaustion we emit ONE structured console.error so an operator can reconcile the
  * stuck ISSUING/s3Path-null row by hand. This helper NEVER throws. It returns the
- * resolved updateMany count (so the ambiguous-start reconciler can distinguish a
- * revert that undid OUR committed CAS (count 1) from one that matched nothing
- * (count 0)), or "exhausted" when every retry rejected.
+ * resolved updateMany count (count 1 undid OUR committed CAS, count 0 matched
+ * nothing), or "exhausted" when every retry rejected. (The ambiguous-start path no
+ * longer uses this helper — it settles under a FOR UPDATE lock; see
+ * reconcileAmbiguousStart. This revert remains the render/upload-failure compensation.)
  */
 type RevertResult = { kind: "resolved"; count: number } | { kind: "exhausted" };
 
@@ -149,65 +204,72 @@ async function finalizeIssued(id: string, attemptId: string, s3Path: string): Pr
  * before the client saw a connection failure — so we must NOT assume rollback
  * (that assumption is exactly F1).
  *
- * ── Why WRITE first, then read (R7-1) ──────────────────────────────────────
- * Under READ COMMITTED a plain read does NOT wait for a concurrent writer: a
- * rejected-but-still-committing start tx can land ISSUING right after a read
- * observed DRAFT, so a DRAFT read is not proof of rollback. We therefore perform
- * the token-scoped ISSUING->DRAFT revert UNCONDITIONALLY and FIRST. Because it is
- * a WRITE it acquires the row lock — a competing in-flight writer BLOCKS it until
- * that writer resolves — and only then does its {status:"ISSUING", attemptId}
- * predicate re-check the SETTLED row. We branch on the resolved count, and only
- * re-read AFTER the write has settled:
- *  - count 1 -> the CAS DID commit; the revert undid it (row now DRAFT), 500.
- *  - count 0 (or exhausted) -> the settled write matched no ISSUING row of ours;
- *    re-read and branch on the ACTUAL state (DRAFT rolled back, or a concurrent /
- *    foreign transition we must not touch).
+ * ── Why a SETTLING FOR UPDATE read, then a token-scoped revert (F1) ─────────
+ * Under READ COMMITTED neither a plain read NOR a status-scoped write waits for a
+ * still-committing start tx: while it is uncommitted the visible row is DRAFT with
+ * no token, so a {status:"ISSUING", attemptId} write matches 0 rows and returns
+ * WITHOUT waiting — a DRAFT read (or a count-0 write) is NOT proof of rollback, and
+ * the row could then commit ISSUING and be left stuck. We instead take an id-only
+ * FOR UPDATE row lock (settledInvoiceTx) which DOES block on the in-flight writer;
+ * only after it settles do we read the row IN THE SAME TX and conditionally revert:
+ *  - settled ISSUING carrying OUR token -> the CAS committed; revert it to DRAFT
+ *    under the same lock (no writer can slip between the settled read and revert).
+ *  - settled DRAFT / gone            -> genuinely rolled back; nothing stuck.
+ *  - settled ISSUED/PAID/VOID or a FOREIGN-token ISSUING -> not ours; log + 500.
+ * Every terminal path is 500 (issuance failed); the reconciler never returns a row.
  */
 async function reconcileAmbiguousStart(
   id: string,
   attemptId: string,
   originalError: unknown,
 ): Promise<NextResponse> {
-  // WRITE first: blocks on any in-flight competing writer, then re-checks the row.
-  const reverted = await revertIssuingToDraft(id, attemptId, originalError);
-  if (reverted.kind === "resolved" && reverted.count === 1) {
-    // The DRAFT->ISSUING CAS committed despite the client seeing a rejection — the
-    // revert undid it so the row is not left stuck ISSUING with no render/upload
-    // behind it. Surface the failure.
-    return NextResponse.json({ error: "Failed to issue invoice" }, { status: 500 });
-  }
-
-  // count 0 (or an exhausted revert): the settled write did not match our ISSUING
-  // row. Only NOW is a read authoritative — the competing writer, if any, has
-  // resolved. Re-read and branch on the ACTUAL state; never assume rollback.
-  let current: { status: string; issuanceAttemptId: string | null } | null;
-  try {
-    current = await prisma.invoice.findUnique({
+  const settled = await settledInvoiceTx(id, async (tx) => {
+    const row = await tx.invoice.findUnique({
       where: { id },
       select: { status: true, issuanceAttemptId: true },
     });
-  } catch (rereadError) {
-    console.error("[invoices/issue] ambiguous-commit reconcile re-read failed", {
+    if (row && row.status === "ISSUING" && row.issuanceAttemptId === attemptId) {
+      // Our DRAFT->ISSUING CAS committed despite the client seeing a rejection.
+      // Revert it token-scoped, under the SAME lock so no concurrent writer can
+      // slip between this settled read and the revert.
+      await tx.invoice.updateMany({
+        where: { id, status: "ISSUING", issuanceAttemptId: attemptId },
+        data: { status: "DRAFT", issuedAt: null, issuanceAttemptId: null },
+      });
+      return { reverted: true as const, status: row.status };
+    }
+    return { reverted: false as const, status: row ? row.status : null };
+  });
+
+  if (settled.kind === "failed") {
+    // Every settling attempt rejected — we could not authoritatively settle the
+    // row. Emit ONE structured log so an operator can reconcile a possibly-stuck
+    // ISSUING/s3Path-null row by hand, then surface the failure.
+    console.error("[invoices/issue] ambiguous-start settle+revert exhausted retries", {
       invoiceId: id,
       attemptId,
+      attempts: CAS_MAX_ATTEMPTS,
       originalError,
-      rereadError,
+      finalError: settled.error,
     });
     return NextResponse.json({ error: "Failed to issue invoice" }, { status: 500 });
   }
 
-  if (!current || current.status === "DRAFT") {
-    // The tx genuinely rolled back (or the row is gone), or our revert already
-    // returned it to DRAFT — nothing left stuck.
+  if (settled.row.reverted) {
+    // The CAS committed and we undid it (row now DRAFT) — nothing left stuck.
     return NextResponse.json({ error: "Failed to issue invoice" }, { status: 500 });
   }
-  // ISSUED / PAID / VOID, or an ISSUING carrying a DIFFERENT attempt token (incl. our
-  // own row still ISSUING after an exhausted revert): not ours to touch. Record it so
-  // an operator can inspect / reconcile the unexpected state.
-  console.error("[invoices/issue] ambiguous-commit reconcile found an unexpected state", {
+  const status = settled.row.status;
+  if (status === null || status === "DRAFT") {
+    // The tx genuinely rolled back (or the row is gone) — nothing stuck.
+    return NextResponse.json({ error: "Failed to issue invoice" }, { status: 500 });
+  }
+  // ISSUED / PAID / VOID, or an ISSUING carrying a DIFFERENT attempt token: not ours
+  // to touch. Record it so an operator can inspect / reconcile the unexpected state.
+  console.error("[invoices/issue] ambiguous-start reconcile found an unexpected state", {
     invoiceId: id,
     attemptId,
-    actualStatus: current.status,
+    actualStatus: status,
   });
   return NextResponse.json({ error: "Failed to issue invoice" }, { status: 500 });
 }
@@ -223,7 +285,9 @@ async function reconcileAmbiguousStart(
  * Acceptance table (attemptId = our token, s3Path = our frozen path):
  *   ISSUED|PAID + attemptId ours + s3Path ours  -> SUCCESS 200 (our write landed; a
  *                                                   mark-paid may have advanced it)
- *   VOID                                         -> 200 (authoritative loss, no write)
+ *   VOID                                         -> 409 + the authoritative VOID row
+ *                                                   (F3: authoritative loss; a 2xx
+ *                                                   would read as issuance success)
  *   s3Path ours + attemptId FOREIGN              -> 500 (foreign issuance; log)
  *   ISSUING + attemptId ours                     -> 500 (stuck; finalize already logged)
  *   anything else                                -> 500 (unexpected; log)
@@ -233,19 +297,31 @@ async function reconcileFinalization(
   attemptId: string,
   s3Path: string,
 ): Promise<NextResponse> {
-  let current;
-  try {
-    current = await prisma.invoice.findUnique({ where: { id }, include: { lineItems: true } });
-  } catch (rereadError) {
-    console.error("[invoices/issue] finalize reconcile re-read failed", {
+  // Settle first (F2): after an exhausted/count-0 finalize the last CAS may still
+  // be committing under READ COMMITTED, so a plain read can observe a stale ISSUING
+  // and 500 falsely. The id-only FOR UPDATE lock waits for that commit; only the
+  // settled row drives the ownership/status matrix below.
+  const settled = await settledInvoiceTx(id, (tx) =>
+    tx.invoice.findUnique({ where: { id }, include: { lineItems: true } }),
+  );
+  if (settled.kind === "failed") {
+    console.error("[invoices/issue] finalize reconcile settled re-read failed", {
       invoiceId: id,
       attemptId,
       s3Path,
-      rereadError,
+      rereadError: settled.error,
     });
     return NextResponse.json({ error: "Failed to finalize invoice issuance" }, { status: 500 });
   }
+  const current = settled.row;
   if (!current) {
+    // The row is gone after issue — unexpected. Log it (the null branch previously
+    // 500'd silently) so an operator can reconcile the orphaned S3 object.
+    console.error("[invoices/issue] finalize reconcile found no invoice after issue", {
+      invoiceId: id,
+      attemptId,
+      s3Path,
+    });
     return NextResponse.json({ error: "Invoice not found after issue" }, { status: 500 });
   }
   if (
@@ -258,10 +334,12 @@ async function reconcileFinalization(
     return NextResponse.json({ invoice: serializeInvoice(current) });
   }
   if (current.status === "VOID") {
-    // A concurrent void() superseded the in-flight issuance. Authoritative loss —
-    // return the void row, never resurrect it. The uploaded S3 object is orphaned
-    // but never served (VOID pdf is blocked).
-    return NextResponse.json({ invoice: serializeInvoice(current) });
+    // A concurrent void() superseded the in-flight issuance. Authoritative LOSS:
+    // a 2xx would tell the client issuance SUCCEEDED (AdminInvoicesTab keys on
+    // res.ok), so return 409 (F3) with the authoritative VOID invoice so the client
+    // reconciles its row to VOID. Never resurrect it. The uploaded S3 object is
+    // orphaned but never served (VOID pdf is blocked).
+    return NextResponse.json({ invoice: serializeInvoice(current) }, { status: 409 });
   }
   if (current.s3Path === s3Path && current.issuanceAttemptId !== attemptId) {
     // Our frozen path is present but a DIFFERENT issuance owns the row: never claim
@@ -396,6 +474,12 @@ export async function POST(_req: NextRequest, { params }: Params) {
     });
     if (!current) {
       return NextResponse.json({ error: "Invoice not found after issue" }, { status: 500 });
+    }
+    if (current.status === "VOID") {
+      // Our finalize landed ISSUED, but a concurrent void() advanced the row before
+      // this re-read. A VOID re-read must NOT return 200 (F3) — surface the
+      // authoritative loss as 409 with the VOID invoice so the client reconciles.
+      return NextResponse.json({ invoice: serializeInvoice(current) }, { status: 409 });
     }
     return NextResponse.json({ invoice: serializeInvoice(current) });
   }
