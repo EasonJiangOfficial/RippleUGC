@@ -93,6 +93,25 @@ export async function GET(
     return NextResponse.json({ error: "Campaign not found" }, { status: 404 });
   }
 
+  // Impersonation scope (TENANT-BOUND) — evaluated IMMEDIATELY after existence
+  // validation and BEFORE the participant check, so a foreign existing campaign
+  // is indistinguishable from a missing one: BOTH 404, regardless of whether the
+  // impersonated creator participates. A brand/community admin "viewing as" a
+  // creator may only read boards for campaigns the org the "View as" session is
+  // BOUND to (`scopeOrgId`) controls — never another brand's campaign the shared
+  // creator happens to also be on, and never every org the impersonator manages.
+  // The canonical session-scope guard (brand tenant, else standalone-master
+  // owner) fails closed. If this ran AFTER the 403 participant check, a
+  // NON-participant foreign campaign would 403 while a nonexistent id 404s — an
+  // existence oracle (P1-GATE2 F6 / codex F1). No-op when not impersonating →
+  // self-access is byte-identical.
+  if (
+    acting.impersonating &&
+    !(await sessionControlsCampaign(acting.scopeOrgId!, campaign))
+  ) {
+    return NextResponse.json({ error: "Campaign not found" }, { status: 404 });
+  }
+
   // 3. AUTHZ — the caller must be a legitimate participant in THIS campaign.
   //    Participant = owns a ConnectedAccount on this campaign, OR is the
   //    campaign-row owner, OR is the brand itself. Checked server-side from the
@@ -112,24 +131,6 @@ export async function GET(
       { error: "You are not a participant in this campaign" },
       { status: 403 },
     );
-  }
-
-  // Impersonation scope (TENANT-BOUND): a brand/community admin "viewing as" a
-  // creator may only see boards for campaigns the org the "View as" session is
-  // BOUND to (`scopeOrgId`) controls — never another brand's campaign the shared
-  // creator happens to also be on, and never every org the impersonator manages.
-  // The canonical session-scope guard (brand tenant, else standalone-master
-  // owner) replaces the prior inline copy, which authorized ANY brand the session
-  // user managed (widening) and had no replica handling.
-  // 404 (not 403) so a foreign campaign the shared creator participates in is
-  // indistinguishable from a missing one — the impersonation guard must not
-  // become an existence oracle (P1-GATE2 F6). Matches this route's not-found
-  // shape above.
-  if (
-    acting.impersonating &&
-    !(await sessionControlsCampaign(acting.scopeOrgId!, campaign))
-  ) {
-    return NextResponse.json({ error: "Campaign not found" }, { status: 404 });
   }
 
   // 4. ELIGIBILITY — only brand-sponsored campaigns get a peer board. Own /

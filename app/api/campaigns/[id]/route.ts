@@ -422,12 +422,20 @@ export async function PATCH(req: NextRequest, { params }: Params) {
       // "connected". Mirrors the GET handler's filter above (~:121, fixed by
       // #838) — this PATCH handler was the residual unfixed site.
       //
-      // CREDENTIAL SENTINEL (P1-GATE2 F5): a bare `include` shipped EVERY
-      // ConnectedAccount column into this browser response — the AES-256-GCM
+      // CREDENTIAL SENTINEL (P1-GATE2 F5 + codex F4): a bare `include` shipped
+      // EVERY ConnectedAccount column into this browser response — the AES-256-GCM
       // ciphertexts (accessToken, refreshToken, pageAccessToken, browserCookies),
-      // the residential proxyUrl and the anti-detection fingerprintSeed. Use the
-      // EXACT response-safe projection the GET handler selects (~:128) so the
-      // secrets are never queried, let alone serialized.
+      // the residential proxyUrl and the anti-detection fingerprintSeed. Project
+      // an explicit response-safe field set so the secrets are never queried, let
+      // alone serialized. cookieLinkedAt / cookieExpiresAt are raw account
+      // lifecycle metadata — the shared forbidden-field sentinel classifies both
+      // as never-serialize (they belong to the same class the post-detail
+      // credential sentinel enforces). This PATCH response's connectedAccounts is
+      // not read by the client (the rename/recolor handlers consume only
+      // data.name / color / … — see app/campaigns/[id]/page.tsx), so no derived
+      // cookie-health field is needed here; if a caller ever needs it, expose
+      // derived booleans (cookieLinked / cookieExpired) like the GET handler, NOT
+      // the raw timestamps.
       include: {
         connectedAccounts: {
           where: { disconnectedAt: null },
@@ -439,8 +447,6 @@ export async function PATCH(req: NextRequest, { params }: Params) {
             provider: true,
             tokenExpiresAt: true,
             needsReauthAt: true,
-            cookieLinkedAt: true,
-            cookieExpiresAt: true,
             autoWarmup: true,
             createdAt: true,
           },

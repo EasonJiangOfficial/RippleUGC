@@ -407,6 +407,31 @@ describe("campaign analytics · impersonation (View as)", () => {
     expect(mockPrisma.brandTeamMember.findFirst).not.toHaveBeenCalled();
   });
 
+  it("404s a FOREIGN existing campaign where the impersonated creator is NOT a participant — the participant query never fires (F6 oracle: indistinguishable from a nonexistent id)", async () => {
+    // Leader L bound to 'other-brand' views-as VIEWER. The campaign EXISTS and is
+    // brand-sponsored, but its brand is BRAND (not the bound org), and VIEWER is
+    // NOT a participant (findFirst → null). The tenant guard fires BEFORE the
+    // participant check, so the response is 404 (a nonexistent id also 404s), not
+    // the 403 a non-participant would otherwise get — closing the existence oracle.
+    mockRequireSession.mockResolvedValue({ userId: "leader-L", error: null });
+    mockResolveActingUserId.mockResolvedValue({
+      actingUserId: VIEWER,
+      sessionUserId: "leader-L",
+      scopeOrgId: "other-brand",
+      impersonating: true,
+      error: null,
+    });
+    mockPrisma.connectedAccount.findFirst.mockResolvedValue(null); // NOT a participant
+
+    const res = await GET(req(), ctx());
+    expect(res.status).toBe(404);
+    expect((await res.json()).error).toMatch(/not found/i);
+    // The participant query never ran — the guard short-circuits it, so a
+    // non-participant foreign campaign is indistinguishable from a missing id.
+    expect(mockPrisma.connectedAccount.findFirst).not.toHaveBeenCalled();
+    expect(mockPrisma.platformPost.findMany).not.toHaveBeenCalled();
+  });
+
   it("allows an impersonating team manager whose bound org IS this campaign's brand", async () => {
     // A team manager's View-as session is bound to the brand they manage
     // (scopeOrgId === BRAND) — the canonical guard admits via brand tenant,

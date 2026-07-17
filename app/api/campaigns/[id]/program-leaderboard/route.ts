@@ -106,6 +106,28 @@ export async function GET(
     );
   }
 
+  // Impersonation scope (TENANT-BOUND) — evaluated IMMEDIATELY after existence /
+  // brand-campaign validation and BEFORE the membership check, so a foreign
+  // existing program is indistinguishable from a missing one: BOTH 404,
+  // regardless of whether the impersonated member belongs to it. A brand/
+  // community leader "viewing as" a creator may only see programs the org the
+  // "View as" session is BOUND to (`scopeOrgId`) controls — never another brand's
+  // roster the shared member happens to also belong to, and never every org the
+  // impersonator manages. The canonical session-scope guard (brand tenant, else
+  // standalone-master owner) fails closed and covers BOTH the creators and videos
+  // views below. If this ran AFTER the 403 membership check, a non-member foreign
+  // program would 403 while a nonexistent id 404s — an existence oracle (P1-GATE2
+  // F6 / codex F1). No-op when not impersonating.
+  if (
+    acting.impersonating &&
+    !(await sessionControlsCampaign(acting.scopeOrgId!, campaign))
+  ) {
+    return NextResponse.json(
+      { error: "Campaign not found or not a brand campaign" },
+      { status: 404 },
+    );
+  }
+
   const brandId = campaign.brandId;
   const isOwner = campaign.userId === userId!;
   const isBrand = brandId === userId!;
@@ -123,28 +145,6 @@ export async function GET(
     return NextResponse.json(
       { error: "Not a member of this program" },
       { status: 403 },
-    );
-  }
-
-  // Impersonation scope (TENANT-BOUND): a brand/community leader "viewing as" a
-  // creator may only see programs the org the "View as" session is BOUND to
-  // (`scopeOrgId`) controls — never another brand's roster the shared member
-  // happens to also belong to, and never every org the impersonator manages.
-  // The canonical session-scope guard (brand tenant, else standalone-master
-  // owner) replaces the prior inline copy, which authorized ANY brand the
-  // session user managed (widening) and had no replica handling. Runs BEFORE any
-  // roster/payment reads and covers BOTH the creators and videos views below.
-  // 404 (not 403) so a foreign program the shared member belongs to is
-  // indistinguishable from a missing one — the impersonation guard must not
-  // become an existence oracle (P1-GATE2 F6). Matches this route's not-found
-  // shape above.
-  if (
-    acting.impersonating &&
-    !(await sessionControlsCampaign(acting.scopeOrgId!, campaign))
-  ) {
-    return NextResponse.json(
-      { error: "Campaign not found or not a brand campaign" },
-      { status: 404 },
     );
   }
 

@@ -383,6 +383,31 @@ describe("campaign feedback feed · impersonation (View as)", () => {
     expect(mockPrisma.brandTeamMember.findFirst).not.toHaveBeenCalled();
   });
 
+  it("404s a FOREIGN existing brand campaign where the impersonated creator is NOT a member — the membership query never fires (F6 oracle: indistinguishable from a nonexistent id)", async () => {
+    // Leader bound to 'other-brand' views-as MEMBER. The campaign EXISTS and is a
+    // brand campaign, but its brand (BRAND) is not the bound org, and MEMBER is
+    // NOT a member here (brandMembership.findUnique → null). The guard runs BEFORE
+    // the membership check, so this is 404 (== a nonexistent / non-brand id), NOT
+    // the 403 a non-member would otherwise get — closing the existence oracle.
+    mockRequireSession.mockResolvedValue({ userId: "leader-L", error: null });
+    mockResolveActingUserId.mockResolvedValue({
+      actingUserId: MEMBER,
+      sessionUserId: "leader-L",
+      scopeOrgId: "other-brand",
+      impersonating: true,
+      error: null,
+    });
+    mockPrisma.brandMembership.findUnique.mockResolvedValue(null); // NOT a member
+
+    const res = await GET(new Request("http://t/"), ctx());
+    expect(res.status).toBe(404);
+    expect((await res.json()).error).toBe("Campaign not found or not a brand campaign");
+    // The membership query never ran — the guard short-circuits it, so a
+    // non-member foreign campaign is indistinguishable from a missing id.
+    expect(mockPrisma.brandMembership.findUnique).not.toHaveBeenCalled();
+    expect(mockPrisma.scheduledPost.findMany).not.toHaveBeenCalled();
+  });
+
   it("allows the brand impersonating its own creator (bound org IS the campaign's brand)", async () => {
     mockRequireSession.mockResolvedValue({ userId: BRAND, error: null });
     mockResolveActingUserId.mockResolvedValue({

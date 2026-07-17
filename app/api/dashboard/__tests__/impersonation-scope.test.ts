@@ -229,31 +229,36 @@ beforeEach(() => {
     );
   });
 
-  // campaign.findMany — four shapes distinguished by where/select:
-  //   where.id.in            → master resolution (standalone-master owner lookup)
-  //   select.paymentPerVideo → revenueData
-  //   select.connectedAccounts → display chips
-  //   select.masterCampaignId  → F1 pre-scope (all of M's tenant rows)
+  // campaign.findMany — shapes distinguished by select FIRST, then where.id.in:
+  //   select.paymentPerVideo   → revenueData (now ALSO scoped where.id.in, F3)
+  //   select.connectedAccounts → display chips (now ALSO scoped where.id.in, F3)
+  //   where.id.in (tenant sel) → master resolution (standalone-master owner)
+  //   else                     → F1 pre-scope (all of M's tenant rows)
+  // Revenue + chips are checked before the bare `where.id.in` branch because F3
+  // added a query-time campaign-id predicate to BOTH — the mock must honor it
+  // (filter by inIds) exactly as Postgres would, not treat it as master lookup.
   mocks.prisma.campaign.findMany.mockImplementation(
     (args: { where?: { id?: { in?: string[] } }; select?: Record<string, unknown> }) => {
       const inIds = args?.where?.id?.in;
-      if (inIds) {
-        return Promise.resolve(inIds.map((id) => TENANT_ROWS[id]).filter(Boolean));
-      }
       const sel = args?.select ?? {};
       if ("paymentPerVideo" in sel) {
-        return Promise.resolve([
+        const all = [
           revenueCampaign("campA", "acc-A"),
           revenueCampaign("campB", "acc-B"),
           revenueCampaign("campPersonal", "acc-P"),
-        ]);
+        ];
+        return Promise.resolve(inIds ? all.filter((c) => inIds.includes(c.id)) : all);
       }
       if ("connectedAccounts" in sel) {
-        return Promise.resolve([
+        const all = [
           displayCampaign("campA", "Brand A Program", ORG_A),
           displayCampaign("campB", "Brand B Program", ORG_B),
           displayCampaign("campPersonal", "M Solo", null),
-        ]);
+        ];
+        return Promise.resolve(inIds ? all.filter((c) => inIds.includes(c.id)) : all);
+      }
+      if (inIds) {
+        return Promise.resolve(inIds.map((id) => TENANT_ROWS[id]).filter(Boolean));
       }
       // F1 pre-scope: ALL of M's campaigns with tenant columns.
       return Promise.resolve(Object.values(TENANT_ROWS));
@@ -261,11 +266,22 @@ beforeEach(() => {
   );
 
   // Pre-scope connected accounts: acc-A→campA, acc-B→campB, acc-P→campPersonal.
-  mocks.prisma.connectedAccount.findMany.mockResolvedValue([
-    { id: "acc-A", campaignId: "campA" },
-    { id: "acc-B", campaignId: "campB" },
-    { id: "acc-P", campaignId: "campPersonal" },
-  ]);
+  // F3 binds this query at the DB boundary (where.campaignId.in) — the mock
+  // honors that predicate so scopedAccountIdSet reflects the query, not a
+  // post-filter (a leak here would silently widen the account scope).
+  mocks.prisma.connectedAccount.findMany.mockImplementation(
+    (args: { where?: { campaignId?: { in?: string[] } } }) => {
+      const all = [
+        { id: "acc-A", campaignId: "campA" },
+        { id: "acc-B", campaignId: "campB" },
+        { id: "acc-P", campaignId: "campPersonal" },
+      ];
+      const inIds = args?.where?.campaignId?.in;
+      return Promise.resolve(
+        inIds ? all.filter((a) => inIds.includes(a.campaignId)) : all,
+      );
+    },
+  );
 
   // Earnings posts: acc-A → $30 (allowed); acc-B → $999; acc-P → $7 (excluded).
   mocks.prisma.platformPost.findMany.mockImplementation(
@@ -408,5 +424,80 @@ describe("GET /api/dashboard — impersonation tenant scope (F1)", () => {
     for (const [args] of mocks.prisma.platformPost.aggregate.mock.calls) {
       expect(args.where.connectedAccount.id).toBeUndefined();
     }
+  });
+
+  it("binds the campaign-card, revenue, and account queries to the allowed id set at the Prisma where boundary (F3 query-time tenant binding)", async () => {
+    await GET(req());
+
+    type CampaignFindManyArgs = {
+      where?: { userId?: string; id?: unknown };
+      select?: Record<string, unknown>;
+    };
+    const campaignCalls = mocks.prisma.campaign.findMany.mock.calls.map(
+      (call) => call[0] as CampaignFindManyArgs,
+    );
+
+    // Campaign-card query (select.connectedAccounts) carries where.id.in = allowed set.
+    const cardArgs = campaignCalls.find(
+      (a) => a?.select && "connectedAccounts" in a.select,
+    );
+    expect(cardArgs).toBeTruthy();
+    expect(cardArgs!.where!.userId).toBe(MEMBER);
+    expect(cardArgs!.where!.id).toEqual({ in: ["campA"] });
+
+    // Revenue query (select.paymentPerVideo) carries where.id.in = allowed set.
+    const revArgs = campaignCalls.find(
+      (a) => a?.select && "paymentPerVideo" in a.select,
+    );
+    expect(revArgs).toBeTruthy();
+    expect(revArgs!.where!.userId).toBe(MEMBER);
+    expect(revArgs!.where!.id).toEqual({ in: ["campA"] });
+
+    // Account pre-scope query is bound at the DB boundary (where.campaignId.in),
+    // not fetched with the widened `where: { userId: M }` and filtered afterward.
+    const acctArgs = mocks.prisma.connectedAccount.findMany.mock.calls[0][0] as {
+      where: { userId: string; campaignId: unknown };
+    };
+    expect(acctArgs.where.userId).toBe(MEMBER);
+    expect(acctArgs.where.campaignId).toEqual({ in: ["campA"] });
+  });
+
+  it("strips a recent-post target whose connected account was reassigned to another org (F2)", async () => {
+    // An in-scope org-A post (campA) whose target points at acc-B — an account
+    // that now lives on org B's campaign after a reassignment (PATCH
+    // /api/accounts/[id]). The parent still passes the campaignId filter, but the
+    // target's foreign connectedAccountId / platform / handle must NOT serialize.
+    mocks.prisma.scheduledPost.findMany.mockImplementation(
+      (args: { where?: { campaignId?: { in?: string[] } } }) => {
+        const ids = args?.where?.campaignId?.in;
+        const post = {
+          id: "sp-A",
+          campaignId: "campA",
+          campaign: { id: "campA", name: "Brand A Program", color: "#111" },
+          video: null,
+          targets: [
+            {
+              id: "t-reassigned",
+              connectedAccountId: "acc-B",
+              connectedAccount: {
+                platform: "INSTAGRAM",
+                username: "foreign-b-handle",
+              },
+            },
+          ],
+        };
+        return Promise.resolve(ids && ids.includes("campA") ? [post] : []);
+      },
+    );
+
+    const res = await GET(req());
+    const body = await res.json();
+
+    // The in-scope parent survives, but its foreign target is stripped.
+    expect(body.recentPosts.map((p: { id: string }) => p.id)).toEqual(["sp-A"]);
+    expect(body.recentPosts[0].targets).toEqual([]);
+    const serialized = JSON.stringify(body);
+    expect(serialized).not.toContain("foreign-b-handle");
+    expect(serialized).not.toContain("acc-B");
   });
 });

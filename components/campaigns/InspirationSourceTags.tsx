@@ -19,16 +19,26 @@ function tagStyle(color: string | null): React.CSSProperties | undefined {
   };
 }
 
+/**
+ * Tri-state edit permission for the tag controls (codex F5 — the flag must FAIL
+ * CLOSED). "unknown" is the initial + error/pending state; the mutation controls
+ * render ONLY once we have an explicit "editable" confirmation:
+ *  - "unknown"  → no /api/refresh/tags response yet, or the request failed /
+ *                 returned non-OK. Controls stay HIDDEN (fail closed).
+ *  - "readonly" → a "View as" session: GET /api/refresh/tags returned
+ *                 { readOnly: true }; every mutation 403s at the middleware.
+ *  - "editable" → a normal session: a 200 tags response NOT flagged read-only.
+ * The previous boolean started `false`, so during load or on a throttled/failed
+ * tags request the create control rendered clickable — a dead-end live-looking UI
+ * (the mutation still 403s, so it was a UI-hardening gap, not a bypass).
+ */
+type TagEditState = "unknown" | "readonly" | "editable";
+
 export function useRefreshTags(campaignId: string) {
   const [tags, setTags] = useState<RefreshTag[]>([]);
   const [assignments, setAssignments] = useState<Record<string, RefreshTag[]>>({});
   const [loading, setLoading] = useState(true);
-  // Under a read-only "View as" session GET /api/refresh/tags returns
-  // { tags: [], readOnly: true }; the tag mutation controls (create / delete /
-  // refresh / assign) all 403 at the middleware, so we hide them (P1-GATE2 F7).
-  // The assignment BADGES stay visible — they come from the campaign-guarded
-  // assignments route, not this flag.
-  const [readOnly, setReadOnly] = useState(false);
+  const [editState, setEditState] = useState<TagEditState>("unknown");
 
   const refresh = useCallback(async () => {
     if (!campaignId) {
@@ -43,14 +53,19 @@ export function useRefreshTags(campaignId: string) {
       if (tagsRes.ok) {
         const data = await tagsRes.json();
         setTags(data.tags ?? []);
-        setReadOnly(data.readOnly === true);
+        // Only an explicit OK response resolves the edit permission; a read-only
+        // "View as" session sends { readOnly: true }, anything else that is a
+        // genuine 200 is editable. A non-OK / thrown request never reaches here,
+        // so the state stays "unknown" → controls hidden.
+        setEditState(data.readOnly === true ? "readonly" : "editable");
       }
       if (assignRes.ok) {
         const data = await assignRes.json();
         setAssignments(data.assignments ?? {});
       }
     } catch {
-      // Gracefully skip when refresh tags are unavailable.
+      // Gracefully skip when refresh tags are unavailable — editState stays
+      // "unknown" (fail closed), so the mutation controls remain hidden.
     } finally {
       setLoading(false);
     }
@@ -60,7 +75,20 @@ export function useRefreshTags(campaignId: string) {
     void refresh();
   }, [refresh]);
 
-  return { tags, setTags, assignments, setAssignments, loading, readOnly, refresh };
+  // `readOnly` is TRUE for BOTH "unknown" (pending/error) and "readonly" — the
+  // mutation controls render only when the permission is explicitly "editable".
+  const readOnly = editState !== "editable";
+
+  return {
+    tags,
+    setTags,
+    assignments,
+    setAssignments,
+    loading,
+    readOnly,
+    editState,
+    refresh,
+  };
 }
 
 export function InspirationTagManager({

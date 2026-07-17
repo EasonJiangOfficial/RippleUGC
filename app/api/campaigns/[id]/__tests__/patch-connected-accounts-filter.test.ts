@@ -36,6 +36,7 @@ vi.mock("@/lib/campaign-delete", () => ({
 }));
 
 import { PATCH } from "@/app/api/campaigns/[id]/route";
+import { CONNECTED_ACCOUNT_FORBIDDEN_RESPONSE_FIELDS } from "@/lib/connected-account/forbidden-response-fields";
 
 const USER_ID = "user-1";
 const CAMPAIGN_ID = "camp-1";
@@ -67,15 +68,14 @@ beforeEach(() => {
   mocks.prisma.campaign.findFirst.mockResolvedValue(CAMPAIGN);
 });
 
-/** ConnectedAccount secret columns that must NEVER be queried into this response. */
-const CREDENTIAL_KEYS = [
-  "accessToken",
-  "refreshToken",
-  "pageAccessToken",
-  "browserCookies",
-  "proxyUrl",
-  "fingerprintSeed",
-];
+/**
+ * ConnectedAccount secret + raw-cookie-lifecycle columns that must NEVER be
+ * queried into this response. Sourced from the ONE shared list so this sentinel
+ * and the post-detail credential sentinel enforce the SAME contract — the cookie
+ * timestamps (cookieLinkedAt / cookieExpiresAt) are included here now, closing the
+ * gap where this sentinel omitted them and masked a live PATCH leak (codex F4).
+ */
+const CREDENTIAL_KEYS = CONNECTED_ACCOUNT_FORBIDDEN_RESPONSE_FIELDS;
 
 describe("PATCH /api/campaigns/[id] — connectedAccounts include filter", () => {
   it("scopes connectedAccounts to disconnectedAt: null AND selects a response-safe projection (no credentials queried, P1-GATE2 F5)", async () => {

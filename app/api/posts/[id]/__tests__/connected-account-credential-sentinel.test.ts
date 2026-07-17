@@ -75,20 +75,16 @@ vi.mock("@/lib/money", async () => {
 });
 
 import { GET } from "@/app/api/posts/[id]/route";
+import { CONNECTED_ACCOUNT_FORBIDDEN_RESPONSE_FIELDS } from "@/lib/connected-account/forbidden-response-fields";
 
 const MEMBER = "member-M";
 
-/** Every credential/secret column that must NEVER reach the client. */
-const CREDENTIAL_KEYS = [
-  "accessToken",
-  "refreshToken",
-  "pageAccessToken",
-  "browserCookies",
-  "proxyUrl",
-  "fingerprintSeed",
-  "cookieLinkedAt",
-  "cookieExpiresAt",
-];
+/**
+ * Every credential/secret + raw-cookie-lifecycle column that must NEVER reach the
+ * client. Sourced from the ONE shared list so this sentinel and the campaign
+ * PATCH sentinel can never drift apart (codex F4).
+ */
+const CREDENTIAL_KEYS = CONNECTED_ACCOUNT_FORBIDDEN_RESPONSE_FIELDS;
 
 /** A full ConnectedAccount row as Postgres would return it (secrets included). */
 const FULL_CONNECTED_ACCOUNT: Record<string, unknown> = {

@@ -778,6 +778,42 @@ describe("program-leaderboard · impersonation scope", () => {
     expect(mockPrisma.brandMembership.findMany).toHaveBeenCalled();
   });
 
+  it("404s a FOREIGN existing brand program where the impersonated member is NOT a member — the membership query never fires (F6 oracle: indistinguishable from a nonexistent id)", async () => {
+    // Leader bound to org A views-as M for a brand-B program, and M is NOT a
+    // member here (brandMembership.findUnique → null). The tenant guard runs
+    // BEFORE the membership check, so this is 404 (== a nonexistent / non-brand
+    // id), NOT the 403 a non-member would otherwise get — closing the oracle.
+    mockRequireSession.mockResolvedValue({
+      session: { user: { id: "leader-L" } },
+      userId: "leader-L",
+      error: null,
+    });
+    mockResolveActingUserId.mockResolvedValue({
+      actingUserId: "member-M",
+      sessionUserId: "leader-L",
+      scopeOrgId: "brand-A",
+      impersonating: true,
+      error: null,
+    });
+    mockPrisma.campaign.findUnique.mockResolvedValue({
+      brandId: "brand-B",
+      userId: "owner-B",
+      masterCampaignId: null,
+    });
+    mockPrisma.brandMembership.findUnique.mockResolvedValue(null); // NOT a member
+
+    const res = await GET(makeRequest("creators"), {
+      params: Promise.resolve({ id: "camp-B" }),
+    });
+
+    expect(res.status).toBe(404);
+    expect((await res.json()).error).toBe("Campaign not found or not a brand campaign");
+    // The membership query never ran — the guard short-circuits it, so a
+    // non-member foreign program is indistinguishable from a missing id.
+    expect(mockPrisma.brandMembership.findUnique).not.toHaveBeenCalled();
+    expect(mockPrisma.campaign.findMany).not.toHaveBeenCalled();
+  });
+
   it("does NOT apply the session-scope guard when not impersonating (member happy path unchanged): 200 + no brandTeamMember lookup", async () => {
     // Plain member, no impersonation (default echo mock → impersonating:false).
     mockRequireSession.mockResolvedValue({
