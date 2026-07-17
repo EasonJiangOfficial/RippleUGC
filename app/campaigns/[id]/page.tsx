@@ -1832,111 +1832,126 @@ export default function CampaignDetailPage() {
       {/* Brand onboarding documents (only for brand campaigns) */}
       {campaign.brandId && <DocumentList campaignId={campaign.id} />}
 
-      {/* Default Hashtags */}
-      <Card className="p-4">
-        <div className="flex items-center justify-between">
-          <div className="flex items-center gap-2">
-            <Hash className="w-4 h-4 text-blue-500" />
-            <span className="text-sm font-medium text-themed-muted">Default Hashtags</span>
+      {/* Default Hashtags + Daily Video Target — same row (owner request:
+          "put these in the same row on the campaign page"). 1 column on
+          mobile, 2 on md+, matching #864's connect grid / #847's admin
+          same-row cards. items-stretch + h-full on each Card keeps both
+          equal height so a long hashtag list doesn't leave Daily Video
+          Target floating short. Internal markup/icons/conditional
+          rendering of each card (edit mode, brandId-gated Edit button) is
+          untouched — neither card is ever conditionally absent today, so
+          each always occupies its column; if that ever changes, the
+          remaining card still renders correctly in its own column
+          (CSS grid does not auto-expand a lone item across columns without
+          an explicit span, which is a follow-up if a card becomes
+          optional). */}
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-stretch" data-testid="hashtags-daily-target-row">
+        {/* Default Hashtags */}
+        <Card className="p-4 h-full min-w-0">
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-2">
+              <Hash className="w-4 h-4 text-blue-500" />
+              <span className="text-sm font-medium text-themed-muted">Default Hashtags</span>
+            </div>
+            {!editingHashtags && !campaign.brandId && (
+              <button
+                onClick={() => { setDraftHashtags(campaign.defaultHashtags ?? ""); setEditingHashtags(true); }}
+                className="text-xs text-themed-dim hover:text-themed-muted transition-colors flex items-center gap-1"
+              >
+                <Pencil className="w-3 h-3" />
+                Edit
+              </button>
+            )}
           </div>
-          {!editingHashtags && !campaign.brandId && (
-            <button
-              onClick={() => { setDraftHashtags(campaign.defaultHashtags ?? ""); setEditingHashtags(true); }}
-              className="text-xs text-themed-dim hover:text-themed-muted transition-colors flex items-center gap-1"
-            >
-              <Pencil className="w-3 h-3" />
-              Edit
-            </button>
+          {editingHashtags ? (
+            <div className="mt-3 space-y-2">
+              <textarea
+                value={draftHashtags}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  const count = (val.match(/#\S+/g) ?? []).length;
+                  if (count <= 5) setDraftHashtags(val);
+                }}
+                placeholder="#brand #marketing #ugc"
+                rows={2}
+                className="w-full bg-black/5 dark:bg-white/5 border border-themed focus:border-blue-600/50 rounded-xl px-3 py-2 text-sm text-themed focus:outline-none transition-all resize-none"
+              />
+              <div className="flex items-center justify-between">
+                <span className={`text-xs ${(draftHashtags.match(/#\S+/g) ?? []).length >= 5 ? "text-amber-400" : "text-themed-dim"}`}>
+                  {(draftHashtags.match(/#\S+/g) ?? []).length} / 5 hashtags
+                </span>
+                <div className="flex gap-2">
+                  <button onClick={() => setEditingHashtags(false)} className="text-xs text-themed-dim hover:text-themed-muted px-2 py-1 transition-colors">
+                    Cancel
+                  </button>
+                  <button
+                    onClick={handleSaveHashtags}
+                    disabled={savingHashtags}
+                    className="flex items-center gap-1 text-xs text-blue-500 hover:text-blue-400 border border-blue-600/30 hover:border-blue-600/50 rounded-lg px-3 py-1.5 transition-colors disabled:opacity-50"
+                  >
+                    {savingHashtags ? <Loader2 className="w-3 h-3 animate-spin" /> : <Check className="w-3 h-3" />}
+                    Save
+                  </button>
+                </div>
+              </div>
+            </div>
+          ) : (
+            <p className="mt-1 text-sm text-themed-dim break-words">
+              {campaign.defaultHashtags || "No default hashtags set"}
+            </p>
           )}
-        </div>
-        {editingHashtags ? (
-          <div className="mt-3 space-y-2">
-            <textarea
-              value={draftHashtags}
-              onChange={(e) => {
-                const val = e.target.value;
-                const count = (val.match(/#\S+/g) ?? []).length;
-                if (count <= 5) setDraftHashtags(val);
-              }}
-              placeholder="#brand #marketing #ugc"
-              rows={2}
-              className="w-full bg-black/5 dark:bg-white/5 border border-themed focus:border-blue-600/50 rounded-xl px-3 py-2 text-sm text-themed focus:outline-none transition-all resize-none"
-            />
-            <div className="flex items-center justify-between">
-              <span className={`text-xs ${(draftHashtags.match(/#\S+/g) ?? []).length >= 5 ? "text-amber-400" : "text-themed-dim"}`}>
-                {(draftHashtags.match(/#\S+/g) ?? []).length} / 5 hashtags
-              </span>
-              <div className="flex gap-2">
-                <button onClick={() => setEditingHashtags(false)} className="text-xs text-themed-dim hover:text-themed-muted px-2 py-1 transition-colors">
+        </Card>
+
+        {/* Daily Video Target */}
+        <Card className="p-4 h-full min-w-0">
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-2">
+              <CalendarClock className="w-4 h-4 text-blue-500" />
+              <span className="text-sm font-medium text-themed-muted">Daily Video Target</span>
+            </div>
+            {!editingDailyVideos && !campaign.brandId && (
+              <button
+                onClick={() => { setDraftDailyVideos(campaign.dailyVideos ?? 1); setEditingDailyVideos(true); }}
+                className="text-xs text-themed-dim hover:text-themed-muted transition-colors flex items-center gap-1"
+              >
+                <Pencil className="w-3 h-3" />
+                Edit
+              </button>
+            )}
+          </div>
+          {editingDailyVideos ? (
+            <div className="mt-3 flex items-center gap-3">
+              <input
+                type="number"
+                min={1}
+                max={30}
+                value={draftDailyVideos}
+                onChange={(e) => setDraftDailyVideos(e.target.value === "" ? "" : parseInt(e.target.value) || "")}
+                onBlur={() => setDraftDailyVideos((v) => Math.min(30, Math.max(1, Number(v) || 1)))}
+                className="w-20 bg-black/5 dark:bg-white/5 border border-themed focus:border-blue-600/50 rounded-xl px-3 py-2 text-sm text-themed focus:outline-none transition-all [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
+              />
+              <span className="text-xs text-themed-dim">videos per day</span>
+              <div className="flex gap-2 ml-auto">
+                <button onClick={() => setEditingDailyVideos(false)} className="text-xs text-themed-dim hover:text-themed-muted px-2 py-1 transition-colors">
                   Cancel
                 </button>
                 <button
-                  onClick={handleSaveHashtags}
-                  disabled={savingHashtags}
+                  onClick={handleSaveDailyVideos}
+                  disabled={savingDailyVideos}
                   className="flex items-center gap-1 text-xs text-blue-500 hover:text-blue-400 border border-blue-600/30 hover:border-blue-600/50 rounded-lg px-3 py-1.5 transition-colors disabled:opacity-50"
                 >
-                  {savingHashtags ? <Loader2 className="w-3 h-3 animate-spin" /> : <Check className="w-3 h-3" />}
+                  {savingDailyVideos ? <Loader2 className="w-3 h-3 animate-spin" /> : <Check className="w-3 h-3" />}
                   Save
                 </button>
               </div>
             </div>
-          </div>
-        ) : (
-          <p className="mt-1 text-sm text-themed-dim">
-            {campaign.defaultHashtags || "No default hashtags set"}
-          </p>
-        )}
-      </Card>
-
-      {/* Daily Video Target */}
-      <Card className="p-4">
-        <div className="flex items-center justify-between">
-          <div className="flex items-center gap-2">
-            <CalendarClock className="w-4 h-4 text-blue-500" />
-            <span className="text-sm font-medium text-themed-muted">Daily Video Target</span>
-          </div>
-          {!editingDailyVideos && !campaign.brandId && (
-            <button
-              onClick={() => { setDraftDailyVideos(campaign.dailyVideos ?? 1); setEditingDailyVideos(true); }}
-              className="text-xs text-themed-dim hover:text-themed-muted transition-colors flex items-center gap-1"
-            >
-              <Pencil className="w-3 h-3" />
-              Edit
-            </button>
+          ) : (
+            <p className="mt-1 text-sm text-themed-dim">
+              {campaign.dailyVideos ?? 1} video{(campaign.dailyVideos ?? 1) !== 1 ? "s" : ""} per day
+            </p>
           )}
-        </div>
-        {editingDailyVideos ? (
-          <div className="mt-3 flex items-center gap-3">
-            <input
-              type="number"
-              min={1}
-              max={30}
-              value={draftDailyVideos}
-              onChange={(e) => setDraftDailyVideos(e.target.value === "" ? "" : parseInt(e.target.value) || "")}
-              onBlur={() => setDraftDailyVideos((v) => Math.min(30, Math.max(1, Number(v) || 1)))}
-              className="w-20 bg-black/5 dark:bg-white/5 border border-themed focus:border-blue-600/50 rounded-xl px-3 py-2 text-sm text-themed focus:outline-none transition-all [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
-            />
-            <span className="text-xs text-themed-dim">videos per day</span>
-            <div className="flex gap-2 ml-auto">
-              <button onClick={() => setEditingDailyVideos(false)} className="text-xs text-themed-dim hover:text-themed-muted px-2 py-1 transition-colors">
-                Cancel
-              </button>
-              <button
-                onClick={handleSaveDailyVideos}
-                disabled={savingDailyVideos}
-                className="flex items-center gap-1 text-xs text-blue-500 hover:text-blue-400 border border-blue-600/30 hover:border-blue-600/50 rounded-lg px-3 py-1.5 transition-colors disabled:opacity-50"
-              >
-                {savingDailyVideos ? <Loader2 className="w-3 h-3 animate-spin" /> : <Check className="w-3 h-3" />}
-                Save
-              </button>
-            </div>
-          </div>
-        ) : (
-          <p className="mt-1 text-sm text-themed-dim">
-            {campaign.dailyVideos ?? 1} video{(campaign.dailyVideos ?? 1) !== 1 ? "s" : ""} per day
-          </p>
-        )}
-      </Card>
+        </Card>
+      </div>
 
       {/* Stats */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4" data-tutorial="campaign-stats">
