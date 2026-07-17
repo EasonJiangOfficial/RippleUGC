@@ -6,34 +6,33 @@ import { X, CheckCircle, AlertTriangle, AlertCircle, Info } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useToast, useToastList, type ToastItem } from "@/lib/toast-context";
 
+// Solid-surface toast: background is the app's opaque --surface token (same
+// card the sidebar/dropdowns/modals use), not a low-alpha tint. The old
+// bg-{color}-500/10 + backdrop-blur-xl combo left the toast ~10% opaque over
+// page content — nearly transparent and unreadable (owner report). Each
+// variant now reads via a solid left accent bar + icon/text color only; the
+// background stays fully opaque in both themes so message text keeps the
+// same on-surface contrast every other card in the app relies on.
 const typeConfig = {
   success: {
     icon: CheckCircle,
-    border: "border-emerald-500/30",
-    bg: "bg-emerald-500/10",
+    accent: "border-l-emerald-500",
     text: "text-emerald-600 dark:text-emerald-300",
-    glow: "shadow-[0_0_15px_rgba(16,185,129,0.15)]",
   },
   error: {
     icon: AlertCircle,
-    border: "border-red-500/30",
-    bg: "bg-red-500/10",
+    accent: "border-l-red-500",
     text: "text-red-600 dark:text-red-300",
-    glow: "shadow-[0_0_15px_rgba(239,68,68,0.15)]",
   },
   warning: {
     icon: AlertTriangle,
-    border: "border-amber-500/30",
-    bg: "bg-amber-500/10",
+    accent: "border-l-amber-500",
     text: "text-amber-600 dark:text-amber-300",
-    glow: "shadow-[0_0_15px_rgba(245,158,11,0.15)]",
   },
   info: {
     icon: Info,
-    border: "border-blue-500/30",
-    bg: "bg-blue-500/10",
+    accent: "border-l-blue-500",
     text: "text-blue-600 dark:text-blue-300",
-    glow: "shadow-[0_0_15px_rgba(59,130,246,0.15)]",
   },
 } as const;
 
@@ -49,16 +48,15 @@ function ToastItemComponent({ toast, onDismiss }: ToastItemProps) {
   return (
     <motion.div
       layout
+      role={toast.type === "error" ? "alert" : "status"}
+      aria-live={toast.type === "error" ? "assertive" : "polite"}
       initial={{ opacity: 0, y: -20, scale: 0.95 }}
       animate={{ opacity: 1, y: 0, scale: 1 }}
       exit={{ opacity: 0, y: -10, scale: 0.95 }}
       transition={{ type: "spring", stiffness: 400, damping: 25 }}
       className={cn(
-        "pointer-events-auto flex items-start gap-3 rounded-xl border px-4 py-3 backdrop-blur-xl",
-        "shadow-[inset_0_1px_1px_rgba(255,255,255,0.05)]",
-        config.border,
-        config.bg,
-        config.glow
+        "pointer-events-auto flex items-start gap-3 rounded-xl border border-themed border-l-4 bg-[var(--surface)] px-4 py-3 shadow-lg",
+        config.accent
       )}
     >
       <Icon className={cn("mt-0.5 h-5 w-5 shrink-0", config.text)} />
