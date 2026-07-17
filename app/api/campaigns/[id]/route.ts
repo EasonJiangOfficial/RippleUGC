@@ -246,10 +246,14 @@ export async function GET(_req: NextRequest, { params }: Params) {
     cpmRate: toNumOrNull(campaign.cpmRate),
     scheduledPosts: postsWithThumbnails,
     connectedAccounts: campaign.connectedAccounts.map((a) => {
-      // Strip the raw needsReauthAt timestamp before sending to the client —
-      // it only drives the computed tokenExpired boolean below; the response
-      // contract doesn't otherwise expose it (mirrors app/api/accounts/route.ts).
-      const { needsReauthAt, ...rest } = a;
+      // Strip the raw needsReauthAt / cookieLinkedAt / cookieExpiresAt timestamps
+      // before sending to the client — they ONLY drive the computed tokenExpired
+      // / cookieLinked / cookieExpired booleans below; the response contract
+      // exposes the derived status, never the raw lifecycle metadata (codex F4
+      // round-2: the prior `...rest` spread leaked both cookie timestamps, the
+      // same class as the PATCH leak, and the shared forbidden-field sentinel now
+      // classifies both as never-serialize). Mirrors app/api/accounts/route.ts.
+      const { needsReauthAt, cookieLinkedAt, cookieExpiresAt, ...rest } = a;
       return {
         ...rest,
         // TikTok access tokens expire every 24h. Normally the worker refreshes
@@ -278,12 +282,12 @@ export async function GET(_req: NextRequest, { params }: Params) {
             : a.tokenExpiresAt
               ? differenceInDays(a.tokenExpiresAt, new Date())
               : null,
-        cookieLinked: !!a.cookieLinkedAt,
-        cookieExpired: a.cookieExpiresAt
-          ? isBefore(a.cookieExpiresAt, new Date())
+        cookieLinked: !!cookieLinkedAt,
+        cookieExpired: cookieExpiresAt
+          ? isBefore(cookieExpiresAt, new Date())
           : false,
-        cookieExpiresInDays: a.cookieExpiresAt
-          ? differenceInDays(a.cookieExpiresAt, new Date())
+        cookieExpiresInDays: cookieExpiresAt
+          ? differenceInDays(cookieExpiresAt, new Date())
           : null,
       };
     }),
@@ -436,6 +440,11 @@ export async function PATCH(req: NextRequest, { params }: Params) {
       // cookie-health field is needed here; if a caller ever needs it, expose
       // derived booleans (cookieLinked / cookieExpired) like the GET handler, NOT
       // the raw timestamps.
+      // Matches the GET handler's response-safe connectedAccounts projection.
+      // needsReauthAt is NOT selected: the GET handler only queries it to derive
+      // tokenExpired then strips it, and this PATCH response derives nothing, so
+      // there is no reason to query it here — keeping it out makes the two verbs'
+      // raw-column projections identical (codex F4 round-2).
       include: {
         connectedAccounts: {
           where: { disconnectedAt: null },
@@ -446,7 +455,6 @@ export async function PATCH(req: NextRequest, { params }: Params) {
             platformUserId: true,
             provider: true,
             tokenExpiresAt: true,
-            needsReauthAt: true,
             autoWarmup: true,
             createdAt: true,
           },
