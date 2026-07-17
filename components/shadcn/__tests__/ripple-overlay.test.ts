@@ -5,17 +5,24 @@ import {
   __resetRippleOverlayForTests,
   acquireRippleOverlay,
   addImpulse,
+  ballisticHeight,
+  buildEdgeDamp,
+  buildRadialGain,
   createWaveField,
+  dropletFallY,
   fieldEnergy,
   RO4_DROP_AMPLITUDES,
   RO4_DROP_TIMES_MS,
   RO4_IDLE_AT_MS,
+  RO5_IMPACT_MS,
   RO_REDUCED_FADE_MS,
   RO_RELEASE_GRACE_MS,
   RO_REVEAL_MS,
   RO_REVEAL_READY_MS,
   sampleWaveField,
+  shadeWaterField,
   stepWaveField,
+  type WaterColors,
 } from "@/components/shadcn/ripple-overlay"
 
 function setReducedMotion(matches: boolean) {
@@ -262,7 +269,7 @@ describe("wave physics — pure simulation core", () => {
   })
 })
 
-describe("wave sampling — bilinear surface reads (the ring renderer's probe)", () => {
+describe("wave sampling — bilinear surface reads (exported surface probe)", () => {
   it("reproduces grid values exactly at integer coordinates", () => {
     const f = createWaveField(9, 9)
     f.cur[4 * 9 + 5] = 0.75
@@ -290,6 +297,118 @@ describe("wave sampling — bilinear surface reads (the ring renderer's probe)",
     expect(sampleWaveField(f, 8.5, 4)).toBe(0) // x0 = cols-1 has no right neighbour
     expect(sampleWaveField(f, 4, 9.01)).toBe(0)
     expect(Number.isNaN(sampleWaveField(f, 1e9, 1e9))).toBe(false)
+  })
+})
+
+const SHADE_COLORS: WaterColors = {
+  base: [246, 245, 241],
+  tint: [190, 210, 250],
+  deep: [35, 35, 240],
+}
+
+describe("lit-water shader — pure surface shading (v5)", () => {
+  it("CALM WATER IS INVISIBLE: a flat field shades to exactly the base color, opaque", () => {
+    const f = createWaveField(12, 10)
+    const gain = buildRadialGain(12, 10, 4, 24, 20)
+    const out = new Uint8ClampedArray(12 * 10 * 4)
+    shadeWaterField(f, gain, out, SHADE_COLORS)
+    for (let i = 0; i < 12 * 10; i++) {
+      expect(out[i * 4]).toBe(246)
+      expect(out[i * 4 + 1]).toBe(245)
+      expect(out[i * 4 + 2]).toBe(241)
+      expect(out[i * 4 + 3]).toBe(255)
+    }
+  })
+
+  it("a crest is LIT from the top-left: the light-facing slope renders brighter than the shadow slope", () => {
+    const f = createWaveField(21, 21)
+    addImpulse(f, 10, 10, 1, 2)
+    const gain = new Float32Array(21 * 21).fill(1)
+    const out = new Uint8ClampedArray(21 * 21 * 4)
+    shadeWaterField(f, gain, out, SHADE_COLORS)
+    const sum = (x: number, y: number) => {
+      const o = (y * 21 + x) * 4
+      return out[o] + out[o + 1] + out[o + 2]
+    }
+    // Same distance from the peak, opposite sides: the top-left flank faces
+    // the light, the bottom-right flank faces away.
+    expect(sum(7, 7)).toBeGreaterThan(sum(13, 13))
+  })
+
+  it("moving water carries the blue tint (some pixel goes bluer than the base)", () => {
+    const f = createWaveField(21, 21)
+    addImpulse(f, 10, 10, 1.6, 3)
+    const gain = new Float32Array(21 * 21).fill(1.5)
+    const out = new Uint8ClampedArray(21 * 21 * 4)
+    shadeWaterField(f, gain, out, SHADE_COLORS)
+    let foundBluer = false
+    for (let i = 0; i < 21 * 21; i++) {
+      expect(out[i * 4 + 3]).toBe(255)
+      if (out[i * 4 + 2] > out[i * 4] + 4) foundBluer = true
+    }
+    expect(foundBluer).toBe(true)
+  })
+})
+
+describe("sponge boundary — open sea, not a reflecting basin (v5)", () => {
+  it("damping mask: 1.0 in the interior, strongest absorption at the border, all within (0.8, 1]", () => {
+    const damp = buildEdgeDamp(60, 40)
+    expect(damp[20 * 60 + 30]).toBe(1) // deep interior
+    const corner = damp[1 * 60 + 1]
+    const edgeMid = damp[1 * 60 + 30]
+    const inner = damp[6 * 60 + 30]
+    expect(corner).toBeLessThan(1)
+    expect(edgeMid).toBeLessThan(inner)
+    for (let i = 0; i < damp.length; i++) {
+      expect(damp[i]).toBeGreaterThan(0.8)
+      expect(damp[i]).toBeLessThanOrEqual(1)
+    }
+  })
+
+  it("stepping WITH the sponge drains energy faster than without, and edges stay pinned", () => {
+    const plain = createWaveField(41, 41)
+    const sponged = createWaveField(41, 41)
+    addImpulse(plain, 20, 20, 1, 2)
+    addImpulse(sponged, 20, 20, 1, 2)
+    const damp = buildEdgeDamp(41, 41)
+    for (let i = 0; i < 100; i++) {
+      stepWaveField(plain)
+      stepWaveField(sponged, damp)
+    }
+    expect(fieldEnergy(sponged)).toBeLessThan(fieldEnergy(plain))
+    for (let x = 0; x < 41; x++) {
+      expect(sponged.cur[x]).toBe(0)
+      expect(sponged.cur[40 * 41 + x]).toBe(0)
+    }
+  })
+})
+
+describe("droplet kinematics — real free fall + ballistic hops (v5)", () => {
+  it("free fall: starts fallDist above the surface, lands exactly at impact time, and ACCELERATES", () => {
+    expect(dropletFallY(0, 500, 300)).toBe(200)
+    expect(dropletFallY(RO5_IMPACT_MS, 500, 300)).toBe(500)
+    const half = dropletFallY(RO5_IMPACT_MS / 2, 500, 300)
+    // First half of the fall covers only a quarter of the distance (½at²).
+    expect(half - 200).toBeCloseTo(75, 5)
+    expect(500 - half).toBeCloseTo(225, 5)
+    // Monotonic descent, clamped outside the window.
+    expect(dropletFallY(-50, 500, 300)).toBe(200)
+    expect(dropletFallY(RO5_IMPACT_MS + 50, 500, 300)).toBe(500)
+  })
+
+  it("ballistic hop: zero at launch and landing, peak ≈ apex at midpoint, symmetric", () => {
+    expect(ballisticHeight(0, 50, 200)).toBe(0)
+    expect(ballisticHeight(200, 50, 200)).toBe(0)
+    expect(ballisticHeight(100, 50, 200)).toBeCloseTo(50, 6)
+    expect(ballisticHeight(60, 50, 200)).toBeCloseTo(ballisticHeight(140, 50, 200), 6)
+  })
+
+  it("radial gain grows with distance from the drop point and is capped", () => {
+    const gain = buildRadialGain(100, 100, 4, 200, 200)
+    const at = (x: number, y: number) => gain[y * 100 + x]
+    expect(at(50, 50)).toBeLessThan(at(90, 50))
+    expect(at(90, 50)).toBeLessThanOrEqual(2.2)
+    for (let i = 0; i < gain.length; i++) expect(gain[i]).toBeGreaterThan(0)
   })
 })
 

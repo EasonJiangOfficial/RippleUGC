@@ -1,41 +1,44 @@
 /**
- * Imperative full-screen ripple overlay — v4 (owner storyboard, 2026-07-17):
+ * Imperative full-screen ripple overlay — v5 (owner direction, 2026-07-17):
+ * "a realistic physics animation … like literally recording a video of water."
  *
- *   1. the screen starts completely white
- *   2. a small dot appears at the center and MERGES into the background
- *   3. as it merges, a vector field of smooth water waves lights up blue and
- *      extends from the center to the screen edges — a real damped 2D
- *      wave-equation simulation (multiple superposed ripples), not stamped
- *      CSS rings
- *   4. everything fades in — the overlay fades out over the settled page
+ *   1. the screen is a calm sea (the light veil IS the water surface)
+ *   2. a glossy droplet free-falls to the center — real 1/2·g·t² acceleration,
+ *      slight stretch as it speeds up
+ *   3. impact: a cavity punches into the surface, a small crown of micro-
+ *      droplets kicks up, then the cavity collapses into a rebound jet that
+ *      pinches off a secondary droplet (Worthington jet) which falls back in
+ *   4. ripples race outward fast enough to reach the screen edges before the
+ *      reveal, glinting light blue on the moving crests
+ *   5. everything fades in — the overlay fades out over the settled page
  *
- * Fast by design: the reveal may start at RO_REVEAL_READY_MS (900ms) and the
- * fade is RO_REVEAL_MS (350ms) — typical total ~1.25s, down from v3's ~2.1s
- * minimum. On slow loads, sparse ambient droplets keep the water alive
- * (data-rlo-idle flips for tests) instead of stretching a fixed timeline.
+ * RENDERING (the v5 change): the surface is drawn as physically-lit water.
+ * Each sim cell's height gradient gives a surface normal; a fixed top-left
+ * light produces diffuse shading plus a specular glint normalized so FLAT
+ * water renders EXACTLY the veil color (calm sea is invisible — the screen
+ * just looks white until the water moves). Crest slopes tint toward light
+ * blue, troughs toward the deep brand blue. The shader writes an ImageData
+ * at sim resolution and the canvas upscales it with smoothing — soft, real,
+ * and cheap. The vector rings of v4 are gone: no stylization, just light on
+ * moving water.
+ *
+ * PHYSICS (unchanged core, retuned): damped wave equation u'' = c²∇²u on a
+ * Float32Array double buffer — now at ~4px cells with 10 substeps/frame so
+ * the wavefront genuinely crosses a 1440px screen in ~0.6s. Impulses are
+ * NEGATIVE (a droplet punches a cavity; the rebound crest emerges from the
+ * physics, not from a stamped ring). The sim core + shader + kinematics are
+ * exported pure and unit-tested; jsdom has no canvas 2d context, so in tests
+ * the overlay keeps the plain veil and the exact same lifecycle/timers.
  *
  * WHY module-level + body-mounted (unchanged from v3): route loading.tsx
  * files are Suspense fallbacks that React yanks the instant content resolves;
  * the refcounted overlay OUTLIVES the React unmount, so the water always
  * settles before the page is revealed.
  *
- * PHYSICS: damped wave equation u'' = c²∇²u on a coarse grid (Float32Array
- * double buffer), WAVE_SUBSTEPS per frame. Center impulses fire at
- * RO4_DROP_TIMES_MS with decaying amplitudes (a droplet's successive
- * rebounds), superposing into a multi-ripple wave train. Rendered as smooth
- * engraved vector rings concentric with the wave origin: each ring is one
- * stroked path whose radius swells with the bilinearly-sampled surface
- * height and whose ink deepens with wave amplitude — calm water is a faint
- * engraved field; wave energy lights the rings up blue. The sim core is
- * exported as pure functions and unit-tested directly (propagation speed,
- * damping, superposition, bilinear sampling) — jsdom has no canvas 2d
- * context, so in tests the overlay keeps the plain veil and the exact same
- * lifecycle/timers.
- *
  * Brand color note: the water tints from --color-primary, but a very light
- * brand primary would be invisible on the white veil (the same failure class
- * as the themed-button contrast bug, 2026-07-17) — light primaries are
- * blended toward the default ripple blue before building the ramp.
+ * brand primary would be invisible on the light veil — light primaries are
+ * blended toward the default ripple blue before shading (same failure class
+ * as the themed-button contrast bug, 2026-07-17).
  *
  * Reduced motion: plain veil; release → RO_REDUCED_FADE_MS opacity fade.
  * SSR: acquiring on the server is a no-op returning a no-op.
@@ -54,11 +57,19 @@ export const RO_CREST_FINAL_SCALE = [1, 0.9, 0.78] as const
 export const RO_WOBBLE_MS = 900
 export const RO_IDLE_AT_MS = 3000 // bounded-mode breathing swells only
 
-/* ── v4 managed-overlay timeline ────────────────────────────────────────── */
-export const RO4_DOT_IN_MS = 200 // dot fully visible
-export const RO4_DOT_MERGED_MS = 620 // dot fully dissolved into the water
-export const RO4_DROP_TIMES_MS = [230, 430, 640] as const // impulse schedule
-export const RO4_DROP_AMPLITUDES = [1, 0.55, 0.3] as const // decaying rebounds
+/* ── v5 managed-overlay timeline ────────────────────────────────────────── */
+/** Droplet touches the surface (free-fall ends, cavity impulse fires). */
+export const RO5_IMPACT_MS = 360
+/** Rebound jet rises out of the collapsing cavity, then falls back. */
+export const RO5_JET_START_MS = 430
+export const RO5_JET_END_MS = 560
+/** Secondary droplet pinches off the jet tip, flies, and lands. */
+export const RO5_SECONDARY_LAUNCH_MS = 495
+export const RO5_SECONDARY_LAND_MS = 720
+/** Impulse schedule: impact cavity, jet fall-back, secondary-droplet landing.
+ *  Amplitudes are magnitudes — they are applied as NEGATIVE (cavity) bumps. */
+export const RO4_DROP_TIMES_MS = [RO5_IMPACT_MS, RO5_JET_END_MS, RO5_SECONDARY_LAND_MS] as const
+export const RO4_DROP_AMPLITUDES = [1.6, 0.55, 0.26] as const // decaying rebounds
 export const RO4_IDLE_AT_MS = 1500 // ambient droplets begin on slow loads
 export const RO4_AMBIENT_EVERY_MS = 700
 export const RO_REVEAL_READY_MS = 900 // earliest reveal — wavefront ≈ at edges
@@ -68,8 +79,8 @@ export const RO_REDUCED_FADE_MS = 200
 
 /* ── wave-equation core (pure, unit-tested) ─────────────────────────────── */
 export const WAVE_C2 = 0.3 // c² — must stay < 0.5 for numerical stability
-export const WAVE_DAMPING = 0.992
-export const WAVE_SUBSTEPS = 3 // sim steps per rendered frame
+export const WAVE_DAMPING = 0.998
+export const WAVE_SUBSTEPS = 10 // sim steps per rendered frame
 
 export interface WaveField {
   cols: number
@@ -90,7 +101,7 @@ export function createWaveField(cols: number, rows: number): WaveField {
 }
 
 /** Gaussian droplet bump. prev gets a smaller copy so the bump starts with
- *  outward velocity instead of oscillating in place. */
+ *  outward velocity instead of oscillating in place. Negative amp = cavity. */
 export function addImpulse(
   field: WaveField,
   cx: number,
@@ -114,9 +125,11 @@ export function addImpulse(
 }
 
 /** One integration substep: u_next = 2u - u_prev + c²∇²u, then damping.
- *  Edges are held at 0 (fixed boundary) — the reveal starts as the front
- *  arrives, so the slight reflection never dominates. */
-export function stepWaveField(field: WaveField): void {
+ *  Edges are held at 0. Pass `edgeDamp` (per-cell factors ≤1, heavier near
+ *  the border) to make the boundary ABSORB instead of reflect — open sea,
+ *  not a basin: without it the front bounces back and criss-crosses into
+ *  standing-wave chatter that reads as scratched glass, not water. */
+export function stepWaveField(field: WaveField, edgeDamp?: Float32Array): void {
   const { cols, rows, cur, prev } = field
   // prev's array is recycled as the "next" buffer, then the two are swapped.
   const next = prev
@@ -126,10 +139,29 @@ export function stepWaveField(field: WaveField): void {
       const i = row + x
       const lap = cur[i - 1] + cur[i + 1] + cur[i - cols] + cur[i + cols] - 4 * cur[i]
       next[i] = (2 * cur[i] - next[i] + WAVE_C2 * lap) * WAVE_DAMPING
+      if (edgeDamp) next[i] *= edgeDamp[i]
     }
   }
   field.prev = cur
   field.cur = next
+}
+
+/** Sponge-boundary damping mask: 1.0 in the interior, easing to ~0.92 per
+ *  substep across a band at the border, so outgoing ripples die at the
+ *  "shore" instead of reflecting. */
+export function buildEdgeDamp(cols: number, rows: number): Float32Array {
+  const damp = new Float32Array(cols * rows).fill(1)
+  const band = Math.max(10, Math.round(Math.min(cols, rows) * 0.12))
+  for (let y = 0; y < rows; y++) {
+    for (let x = 0; x < cols; x++) {
+      const d = Math.min(x, y, cols - 1 - x, rows - 1 - y)
+      if (d < band) {
+        const s = 1 - d / band
+        damp[y * cols + x] = 1 - 0.15 * s * s
+      }
+    }
+  }
+  return damp
 }
 
 /** Σu² over the field — test/diagnostic helper. */
@@ -155,13 +187,146 @@ export function sampleWaveField(field: WaveField, fx: number, fy: number): numbe
   return a + (b - a) * tx + (c - a) * ty + (a - b - c + d) * tx * ty
 }
 
-/* ── rendering constants ────────────────────────────────────────────────── */
-const RAMP_STEPS = 24
-const GAIN = 8 // peak |height| → intensity, pre-curve
-const GAMMA = 1.7 // >1 suppresses the wake so only real crests light up
-const RING_SPACING = 16 // px between engraved rings
-const RING_DISPLACE = 12 // px of radial swell per unit surface height
-const TARGET_CELLS = 20000 // sim-lattice resolution budget
+/* ── lit-water shader (pure, unit-tested) ───────────────────────────────── */
+
+/** Fixed light: above and to the top-left, like window light on a basin. */
+const LIGHT_RAW: [number, number, number] = [-0.45, -0.6, 0.75]
+const LIGHT_LEN = Math.hypot(LIGHT_RAW[0], LIGHT_RAW[1], LIGHT_RAW[2])
+const LX = LIGHT_RAW[0] / LIGHT_LEN
+const LY = LIGHT_RAW[1] / LIGHT_LEN
+const LZ = LIGHT_RAW[2] / LIGHT_LEN
+/** Half-vector between the light and the straight-down viewer (Blinn spec). */
+const HALF_RAW: [number, number, number] = [LX, LY, LZ + 1]
+const HALF_LEN = Math.hypot(HALF_RAW[0], HALF_RAW[1], HALF_RAW[2])
+const HX = HALF_RAW[0] / HALF_LEN
+const HY = HALF_RAW[1] / HALF_LEN
+const HZ = HALF_RAW[2] / HALF_LEN
+/** N·L and N·H of perfectly flat water — shading is normalized against these
+ *  so a calm surface renders EXACTLY the base color. */
+const FLAT_DIFF = LZ
+const FLAT_SD = HZ
+
+const SLOPE_GAIN = 3.0 // height-gradient → normal tilt
+const DIFF_GAIN = 0.8 // how hard slopes darken/brighten
+const SPEC_STRENGTH = 0.9 // glint push toward white (0..1)
+const TINT_SLOPE = 3.2 // slope magnitude → light-blue tint
+const TINT_DEPTH = 0.6 // trough depth → deep-blue tint
+
+export interface WaterColors {
+  /** calm-water color — the veil background, so flat water disappears */
+  base: [number, number, number]
+  /** light-blue crest tint ("hints of light blue") */
+  tint: [number, number, number]
+  /** deep brand blue for troughs and the droplet body */
+  deep: [number, number, number]
+}
+
+/** Per-cell radial gain compensating 1/√r geometric spreading, so crests stay
+ *  visible all the way to the corners without the center blowing out. */
+export function buildRadialGain(
+  cols: number,
+  rows: number,
+  cellPx: number,
+  cxPx: number,
+  cyPx: number
+): Float32Array {
+  const gain = new Float32Array(cols * rows)
+  for (let y = 0; y < rows; y++) {
+    for (let x = 0; x < cols; x++) {
+      const dx = x * cellPx - cxPx
+      const dy = y * cellPx - cyPx
+      const r = Math.max(60, Math.hypot(dx, dy))
+      gain[y * cols + x] = Math.min(2.2, 0.55 * Math.sqrt(r / 140))
+    }
+  }
+  return gain
+}
+
+/**
+ * Shade the whole field into an RGBA buffer (cols×rows, row-major, 4 bytes
+ * per cell). Physically-motivated: normals from the height gradient, Lambert
+ * diffuse + Blinn specular from the fixed light, blue tint by slope/depth.
+ * Flat water ⇒ exactly `colors.base`, alpha 255.
+ */
+export function shadeWaterField(
+  field: WaveField,
+  gain: Float32Array,
+  out: Uint8ClampedArray,
+  colors: WaterColors
+): void {
+  const { cols, rows, cur } = field
+  const [br, bg, bb] = colors.base
+  const [tr, tg, tb] = colors.tint
+  const [dr, dg, db] = colors.deep
+  for (let y = 0; y < rows; y++) {
+    for (let x = 0; x < cols; x++) {
+      const i = y * cols + x
+      const o = i * 4
+      if (x === 0 || y === 0 || x === cols - 1 || y === rows - 1) {
+        out[o] = br
+        out[o + 1] = bg
+        out[o + 2] = bb
+        out[o + 3] = 255
+        continue
+      }
+      const g = gain[i] * SLOPE_GAIN
+      const gx = (cur[i + 1] - cur[i - 1]) * g
+      const gy = (cur[i + cols] - cur[i - cols]) * g
+      const inv = 1 / Math.sqrt(gx * gx + gy * gy + 1)
+      const nx = -gx * inv
+      const ny = -gy * inv
+      const nz = inv
+      const diff = nx * LX + ny * LY + nz * LZ
+      const sdRaw = (nx * HX + ny * HY + nz * HZ - FLAT_SD) / (1 - FLAT_SD)
+      const spec = sdRaw > 0 ? sdRaw * sdRaw * sdRaw * SPEC_STRENGTH : 0
+      const h = cur[i] * gain[i]
+      const lum = 1 + (diff - FLAT_DIFF) * DIFF_GAIN
+      const slopeMag = Math.sqrt(gx * gx + gy * gy)
+      const depth = h < 0 ? Math.min(1, -h * TINT_DEPTH) : 0
+      let tAmt = Math.min(1, slopeMag * TINT_SLOPE) * 0.9 + depth * 0.45
+      if (tAmt > 1) tAmt = 1
+      let r = br + (tr - br) * tAmt
+      let gc = bg + (tg - bg) * tAmt
+      let b = bb + (tb - bb) * tAmt
+      const deepMix = depth * 0.35
+      r += (dr - r) * deepMix
+      gc += (dg - gc) * deepMix
+      b += (db - b) * deepMix
+      r *= lum
+      gc *= lum
+      b *= lum
+      out[o] = r + (255 - r) * spec
+      out[o + 1] = gc + (255 - gc) * spec
+      out[o + 2] = b + (255 - b) * spec
+      out[o + 3] = 255
+    }
+  }
+}
+
+/* ── droplet kinematics (pure, unit-tested) ─────────────────────────────── */
+
+/** Free-fall from rest: the droplet's center y at time t (0..RO5_IMPACT_MS),
+ *  starting fallDist above surfaceY and arriving exactly at impact. Real
+ *  y = y₀ + ½at² shape — it drifts in, then RUSHES the last stretch. */
+export function dropletFallY(t: number, surfaceY: number, fallDist: number): number {
+  const p = Math.min(1, Math.max(0, t / RO5_IMPACT_MS))
+  return surfaceY - fallDist * (1 - p * p)
+}
+
+/** Ballistic arc height (px above the surface) for a hop that leaves at 0,
+ *  peaks at apex, and lands at 0 over `duration` ms. */
+export function ballisticHeight(tSinceLaunch: number, apex: number, duration: number): number {
+  const p = tSinceLaunch / duration
+  if (p <= 0 || p >= 1) return 0
+  return 4 * apex * p * (1 - p)
+}
+
+/* ── DOM plumbing ───────────────────────────────────────────────────────── */
+
+const TARGET_CELLS = 90000 // sim-lattice resolution budget (~4px cells)
+const DROP_R = 7
+const CROWN_N = 9
+const CROWN_LIFE_MS = 330
 const DEFAULT_BLUE: [number, number, number] = [37, 99, 235] // #2563eb
 const LIGHT_BLUE: [number, number, number] = [219, 234, 254] // #dbeafe
 
@@ -189,10 +354,16 @@ interface OverlayState {
   node: HTMLDivElement
   canvas: HTMLCanvasElement | null
   ctx: CanvasRenderingContext2D | null
+  simCanvas: HTMLCanvasElement | null
+  simCtx: CanvasRenderingContext2D | null
+  img: ImageData | null
   field: WaveField | null
+  gain: Float32Array | null
+  edgeDamp: Float32Array | null
   cellPx: number
   width: number
   height: number
+  fallDist: number
   createdAt: number
   startPerf: number
   rafId: number | null
@@ -200,9 +371,7 @@ interface OverlayState {
   idle: boolean
   dropsFired: number
   lastAmbientAt: number
-  ramp: string[]
-  baseRing: string
-  dotRgb: [number, number, number]
+  colors: WaterColors
   reduced: boolean
 }
 
@@ -260,27 +429,20 @@ function mix(
   ]
 }
 
-function buildRamp(ctx: CanvasRenderingContext2D): {
-  ramp: string[]
-  baseRing: string
-  dotRgb: [number, number, number]
-} {
+function buildWaterColors(ctx: CanvasRenderingContext2D, veil: HTMLElement | null): WaterColors {
   const raw =
     getComputedStyle(document.documentElement).getPropertyValue("--color-primary").trim()
   let deep = parseColor(ctx, raw)
   const luminance = (0.2126 * deep[0] + 0.7152 * deep[1] + 0.0722 * deep[2]) / 255
-  // A light brand primary would be invisible water on the white veil — the
+  // A light brand primary would be invisible water on the light veil — the
   // same failure class as the themed-button contrast bug. Pull it blue-ward.
   if (luminance > 0.7) deep = mix(deep, DEFAULT_BLUE, 0.65)
-  const ramp: string[] = []
-  for (let s = 0; s < RAMP_STEPS; s++) {
-    const t = s / (RAMP_STEPS - 1)
-    const [r, g, b] = mix(LIGHT_BLUE, deep, t)
-    const alpha = (0.1 + 0.9 * t).toFixed(3)
-    ramp.push(`rgba(${r}, ${g}, ${b}, ${alpha})`)
+  let base: [number, number, number] = [255, 255, 255]
+  if (veil) {
+    const bg = getComputedStyle(veil).backgroundColor
+    if (bg && bg !== "transparent" && bg !== "rgba(0, 0, 0, 0)") base = parseColor(ctx, bg)
   }
-  const [br, bg, bb] = mix(LIGHT_BLUE, deep, 0.3)
-  return { ramp, baseRing: `rgba(${br}, ${bg}, ${bb}, 0.06)`, dotRgb: deep }
+  return { base, tint: mix(LIGHT_BLUE, deep, 0.28), deep }
 }
 
 /* ── simulation + render loop ───────────────────────────────────────────── */
@@ -288,7 +450,7 @@ function buildRamp(ctx: CanvasRenderingContext2D): {
 function initSim(s: OverlayState): void {
   const w = window.innerWidth || 1280
   const h = window.innerHeight || 800
-  const cell = Math.max(7, Math.ceil(Math.sqrt((w * h) / TARGET_CELLS)))
+  const cell = Math.max(3, Math.ceil(Math.sqrt((w * h) / TARGET_CELLS)))
   const cols = Math.floor(w / cell) + 2
   const rows = Math.floor(h / cell) + 2
   const dpr = Math.min(window.devicePixelRatio || 1, 1.75)
@@ -299,76 +461,136 @@ function initSim(s: OverlayState): void {
   // its dpr-scaled intrinsic size, pushing the drawing off-center.
   canvas.style.width = `${w}px`
   canvas.style.height = `${h}px`
-  s.ctx!.setTransform(dpr, 0, 0, dpr, 0, 0)
+  const ctx = s.ctx!
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
+  ctx.imageSmoothingEnabled = true
+  ctx.imageSmoothingQuality = "high"
   s.field = createWaveField(cols, rows)
+  s.gain = buildRadialGain(cols, rows, cell, w / 2, h / 2)
+  s.edgeDamp = buildEdgeDamp(cols, rows)
   s.cellPx = cell
   s.width = w
   s.height = h
-  const colors = buildRamp(s.ctx!)
-  s.ramp = colors.ramp
-  s.baseRing = colors.baseRing
-  s.dotRgb = colors.dotRgb
+  s.fallDist = Math.min(300, h * 0.34)
+  s.colors = buildWaterColors(ctx, s.node.querySelector<HTMLElement>(".rlo-veil"))
+  const simCanvas = document.createElement("canvas")
+  simCanvas.width = cols
+  simCanvas.height = rows
+  s.simCanvas = simCanvas
+  s.simCtx = simCanvas.getContext("2d")
+  s.img = s.simCtx ? s.simCtx.createImageData(cols, rows) : null
+}
+
+function rgba(c: [number, number, number], a: number): string {
+  return `rgba(${c[0]}, ${c[1]}, ${c[2]}, ${a.toFixed(3)})`
+}
+
+/** Glossy droplet: offset white highlight over a light→deep blue body. */
+function drawDrop(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  r: number,
+  stretch: number,
+  colors: WaterColors,
+  alpha: number
+): void {
+  // The body must read as a BLUE ball with a white glint — a pale center on
+  // the white veil renders as an invisible disc with only a rim (v5.0 bug).
+  const grad = ctx.createRadialGradient(x - r * 0.32, y - r * 0.38 * stretch, r * 0.08, x, y, r)
+  grad.addColorStop(0, rgba([255, 255, 255], 0.95 * alpha))
+  grad.addColorStop(0.18, rgba(colors.tint, 0.92 * alpha))
+  grad.addColorStop(0.5, rgba(mix(colors.tint, colors.deep, 0.6), 0.92 * alpha))
+  grad.addColorStop(1, rgba(colors.deep, 0.95 * alpha))
+  ctx.fillStyle = grad
+  ctx.beginPath()
+  ctx.ellipse(x, y, r * 0.9, r * stretch, 0, 0, Math.PI * 2)
+  ctx.fill()
+}
+
+/** Deterministic per-index pseudo-random in [0,1) — no Math.random so frames
+ *  are reproducible (and screenshot-testable). */
+function hash01(i: number): number {
+  const s = Math.sin(i * 12.9898) * 43758.5453
+  return s - Math.floor(s)
 }
 
 function renderFrame(s: OverlayState, t: number): void {
   const ctx = s.ctx!
   const field = s.field!
-  const cell = s.cellPx
-  ctx.clearRect(0, 0, s.width, s.height)
 
-  // The center dot: appears, then dissolves outward — "merges with the
-  // background" — exactly as its impulses raise the water around it.
-  if (t < RO4_DOT_MERGED_MS) {
-    const fadeIn = Math.min(1, t / RO4_DOT_IN_MS)
-    const merge =
-      t <= RO4_DOT_IN_MS ? 0 : (t - RO4_DOT_IN_MS) / (RO4_DOT_MERGED_MS - RO4_DOT_IN_MS)
-    const alpha = fadeIn * (1 - merge)
-    if (alpha > 0.01) {
-      const [r, g, b] = s.dotRgb
-      ctx.fillStyle = `rgba(${r}, ${g}, ${b}, ${alpha.toFixed(3)})`
+  // 1. The lit water surface — shade at sim resolution, upscale smoothly.
+  if (s.img && s.simCtx && s.simCanvas) {
+    shadeWaterField(field, s.gain!, s.img.data, s.colors)
+    s.simCtx.putImageData(s.img, 0, 0)
+    ctx.clearRect(0, 0, s.width, s.height)
+    ctx.drawImage(
+      s.simCanvas,
+      0, 0, field.cols, field.rows,
+      0, 0, field.cols * s.cellPx, field.rows * s.cellPx
+    )
+  }
+
+  const cx = s.width / 2
+  const cy = s.height / 2
+  const colors = s.colors
+
+  // 2. The falling droplet — real free-fall, stretching as it accelerates,
+  //    with a soft focus shadow growing on the surface beneath it.
+  if (t < RO5_IMPACT_MS) {
+    const p = t / RO5_IMPACT_MS
+    const y = dropletFallY(t, cy, s.fallDist)
+    ctx.fillStyle = rgba(colors.deep, 0.05 + 0.08 * p * p)
+    ctx.beginPath()
+    ctx.ellipse(cx, cy, DROP_R * (0.7 + 0.9 * p), DROP_R * (0.35 + 0.45 * p), 0, 0, Math.PI * 2)
+    ctx.fill()
+    drawDrop(ctx, cx, y, DROP_R * (1 + 0.1 * p), 1 + 0.45 * p * p, colors, 1)
+  }
+
+  // 3. Crown splash: micro-droplets kicked up and out by the impact, each on
+  //    its own little ballistic arc, fading as they fall back.
+  if (t >= RO5_IMPACT_MS && t < RO5_IMPACT_MS + CROWN_LIFE_MS) {
+    const ts = t - RO5_IMPACT_MS
+    const life = ts / CROWN_LIFE_MS
+    for (let i = 0; i < CROWN_N; i++) {
+      const h1 = hash01(i + 1)
+      const h2 = hash01(i + 101)
+      const angle = ((i + h1 * 0.6) / CROWN_N) * Math.PI * 2
+      const reach = 10 + (20 + 18 * h2) * life
+      const px = cx + Math.cos(angle) * reach
+      const py = cy + Math.sin(angle) * reach * 0.5 - ballisticHeight(ts, 22 + 26 * h1, CROWN_LIFE_MS)
+      const alpha = 0.85 * (1 - life)
+      ctx.fillStyle = rgba(mix(colors.tint, colors.deep, 0.5), alpha)
       ctx.beginPath()
-      ctx.arc(s.width / 2, s.height / 2, 4 + merge * 10, 0, Math.PI * 2)
+      ctx.arc(px, py, 2.6 - 1.4 * life, 0, Math.PI * 2)
       ctx.fill()
     }
   }
 
-  // Engraved concentric rings centered on screen, each drawn as one smooth
-  // vector path whose radius swells with the local surface height. Waves
-  // launched from the center cross every angle of a ring simultaneously, so
-  // a single stroke style per ring is exact: rings light up ink-blue and
-  // bulge outward as each wavefront passes through them.
-  const cx = s.width / 2
-  const cy = s.height / 2
-  const maxR = Math.hypot(cx, cy) + RING_SPACING
-  for (let r = RING_SPACING; r <= maxR; r += RING_SPACING) {
-    // ~9px of arc per sample keeps the path visually smooth at every radius.
-    const n = Math.max(48, Math.min(220, (r * 0.7) | 0))
-    let peak = 0
-    ctx.beginPath()
-    for (let k = 0; k <= n; k++) {
-      const a = ((k % n) / n) * Math.PI * 2
-      const cos = Math.cos(a)
-      const sin = Math.sin(a)
-      const u = sampleWaveField(field, (cx + cos * r) / cell, (cy + sin * r) / cell)
-      const au = u < 0 ? -u : u
-      if (au > peak) peak = au
-      const rr = r + u * RING_DISPLACE
-      if (k === 0) ctx.moveTo(cx + cos * rr, cy + sin * rr)
-      else ctx.lineTo(cx + cos * rr, cy + sin * rr)
+  // 4. Rebound jet: the cavity collapses and throws a tapering column up.
+  if (t >= RO5_JET_START_MS && t <= RO5_JET_END_MS) {
+    const phase = (t - RO5_JET_START_MS) / (RO5_JET_END_MS - RO5_JET_START_MS)
+    const jetH = s.fallDist * 0.3 * Math.sin(Math.PI * phase)
+    if (jetH > 1) {
+      const grad = ctx.createLinearGradient(cx, cy, cx, cy - jetH)
+      grad.addColorStop(0, rgba(colors.deep, 0.55))
+      grad.addColorStop(1, rgba(colors.tint, 0.85))
+      ctx.fillStyle = grad
+      ctx.beginPath()
+      ctx.ellipse(cx, cy - jetH / 2, 3.4 - 1.2 * phase, jetH / 2 + 3, 0, 0, Math.PI * 2)
+      ctx.fill()
+      drawDrop(ctx, cx, cy - jetH, 3.6, 1, colors, 0.9)
     }
-    // Gamma-curved peak response with √r spreading compensation: a 2D front
-    // thins as 1/√r, so without the boost it dies visually before reaching
-    // the edges; with it, crests stay inked to the corners while the wake
-    // still fades back into the paper.
-    const intensity = Math.min(1, Math.pow(peak * GAIN * Math.sqrt(r / 140), GAMMA))
-    if (intensity > 0.04) {
-      ctx.strokeStyle = s.ramp[Math.min(RAMP_STEPS - 1, (intensity * RAMP_STEPS) | 0)]
-      ctx.lineWidth = 1 + 1.8 * intensity
-    } else {
-      ctx.strokeStyle = s.baseRing
-      ctx.lineWidth = 1
-    }
-    ctx.stroke()
+  }
+
+  // 5. Secondary droplet: pinches off the jet tip, hops, and falls back in.
+  if (t >= RO5_SECONDARY_LAUNCH_MS && t <= RO5_SECONDARY_LAND_MS) {
+    const ts = t - RO5_SECONDARY_LAUNCH_MS
+    const hop = ballisticHeight(ts, s.fallDist * 0.17, RO5_SECONDARY_LAND_MS - RO5_SECONDARY_LAUNCH_MS)
+    const baseH = t <= RO5_JET_END_MS
+      ? s.fallDist * 0.3 * Math.sin(Math.PI * ((t - RO5_JET_START_MS) / (RO5_JET_END_MS - RO5_JET_START_MS)))
+      : 0
+    drawDrop(ctx, cx, cy - baseH - hop, 4.2, 1.05, colors, 0.95)
   }
 }
 
@@ -379,12 +601,16 @@ function frame(): void {
   if (!ctx || !field) return
   const t = performance.now() - s.startPerf
 
-  // Exact screen center in cell coordinates — the renderer's rings share
-  // this origin, so the wavefronts and rings stay concentric.
+  // Exact screen center in cell coordinates — impulses share the droplet's
+  // impact point, so the splash and the wave train stay concentric.
   const cx = s.width / 2 / s.cellPx
   const cy = s.height / 2 / s.cellPx
   while (s.dropsFired < RO4_DROP_TIMES_MS.length && t >= RO4_DROP_TIMES_MS[s.dropsFired]) {
-    addImpulse(field, cx, cy, RO4_DROP_AMPLITUDES[s.dropsFired] * 1.4)
+    // Negative: a droplet punches a CAVITY; the crest is the physical rebound.
+    // Wide gaussians → long-wavelength swells (thin impulses make thin,
+    // scratchy rings — real drop ripples are broad).
+    const first = s.dropsFired === 0
+    addImpulse(field, cx, cy, -RO4_DROP_AMPLITUDES[s.dropsFired], first ? 7 : 4.6)
     s.dropsFired++
   }
   // Slow loads: sparse ambient droplets — rain on calm water, never a replay.
@@ -392,10 +618,10 @@ function frame(): void {
     s.lastAmbientAt = t
     const rx = 2 + Math.floor(Math.random() * (field.cols - 4))
     const ry = 2 + Math.floor(Math.random() * (field.rows - 4))
-    addImpulse(field, rx, ry, 0.25, 1.8)
+    addImpulse(field, rx, ry, -0.22, 3)
   }
 
-  for (let i = 0; i < WAVE_SUBSTEPS; i++) stepWaveField(field)
+  for (let i = 0; i < WAVE_SUBSTEPS; i++) stepWaveField(field, s.edgeDamp ?? undefined)
   renderFrame(s, t)
   s.rafId = requestAnimationFrame(frame)
 }
@@ -448,10 +674,16 @@ function createOverlay(): void {
     node,
     canvas,
     ctx,
+    simCanvas: null,
+    simCtx: null,
+    img: null,
     field: null,
-    cellPx: 9,
+    gain: null,
+    edgeDamp: null,
+    cellPx: 4,
     width: 0,
     height: 0,
+    fallDist: 260,
     createdAt: Date.now(),
     startPerf: typeof performance !== "undefined" ? performance.now() : 0,
     rafId: null,
@@ -459,9 +691,7 @@ function createOverlay(): void {
     idle: false,
     dropsFired: 0,
     lastAmbientAt: 0,
-    ramp: [],
-    baseRing: "rgba(219, 234, 254, 0.12)",
-    dotRgb: [...DEFAULT_BLUE],
+    colors: { base: [255, 255, 255], tint: [...LIGHT_BLUE], deep: [...DEFAULT_BLUE] },
     reduced,
   }
   state = s
