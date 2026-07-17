@@ -84,9 +84,11 @@ describe("RippleLoader — managed full-screen drop (the Suspense-yank fix)", ()
     const second = render(<RippleLoader variant="drop" />)
     expect(document.querySelectorAll('[data-testid="ripple-overlay"]')).toHaveLength(1)
 
+    const surface = bodyOverlay()
     first.unmount()
     vi.advanceTimersByTime(20_000)
-    expect(bodyOverlay()).not.toBeNull()
+    // Same surface — a refcount bug would wipe + recreate it (visible strobe).
+    expect(bodyOverlay()).toBe(surface)
     expect(bodyOverlay()!.dataset.phase).toBe("running")
 
     second.unmount()

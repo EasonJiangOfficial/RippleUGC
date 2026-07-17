@@ -92,23 +92,30 @@ describe("ripple-overlay — lifecycle", () => {
 
   it("a re-acquire inside the grace window cancels the pending reveal — chained gates share one continuous surface", () => {
     const r1 = acquireRippleOverlay()
+    const surface = overlay()
     vi.advanceTimersByTime(2000)
     r1()
     vi.advanceTimersByTime(RO_RELEASE_GRACE_MS / 2)
     const r2 = acquireRippleOverlay() // next gate mounts before the water settles
     vi.advanceTimersByTime(10_000)
-    expect(overlay()).not.toBeNull()
+    // The SAME node — a removed-and-recreated surface would replay the
+    // droplet, which is exactly the strobe this design forbids.
+    expect(overlay()).toBe(surface)
     expect(overlay()!.dataset.phase).toBe("running")
     r2()
   })
 
-  it("refcounting: releasing one of two holders must not reveal", () => {
+  it("refcounting: releasing one of two holders must not reveal (same surface, no hidden restart)", () => {
     const r1 = acquireRippleOverlay()
     const r2 = acquireRippleOverlay()
+    const surface = overlay()
     r1()
     vi.advanceTimersByTime(10_000)
-    expect(overlay()).not.toBeNull()
+    // Identity matters: a broken refcount reveals early and re-creates a
+    // fresh overlay for the surviving holder — presence alone can't see it.
+    expect(overlay()).toBe(surface)
     expect(overlay()!.dataset.phase).toBe("running")
+    expect(overlay()!.querySelector('[data-testid="rlo-reveal-crest"]')).toBeNull()
     r2()
     vi.advanceTimersByTime(RO_RELEASE_GRACE_MS + RO_REVEAL_MS + 1)
     expect(overlay()).toBeNull()
@@ -117,10 +124,12 @@ describe("ripple-overlay — lifecycle", () => {
   it("double-releasing the same handle is a no-op (must not steal the other holder's reference)", () => {
     const r1 = acquireRippleOverlay()
     const r2 = acquireRippleOverlay()
+    const surface = overlay()
     r1()
     r1() // buggy double-release would drop the count to 0
     vi.advanceTimersByTime(10_000)
-    expect(overlay()).not.toBeNull()
+    expect(overlay()).toBe(surface)
+    expect(overlay()!.dataset.phase).toBe("running")
     r2()
   })
 
