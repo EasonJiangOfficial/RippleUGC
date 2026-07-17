@@ -132,8 +132,8 @@ export function CreatorToolsHub() {
               <PortfolioContent />
             ) : (
               <LockedToolPanel
-                title="Portfolio unlocks after your first publish"
-                description="Publish your first video to unlock portfolio tools."
+                title="Portfolio unlocks after you plan your first week"
+                description="Plan your first week in the planner to unlock portfolio tools."
                 nextHref={nextStep?.href ?? "/posts/create"}
                 nextLabel={nextStep?.title ?? "Continue setup"}
               />
@@ -144,8 +144,8 @@ export function CreatorToolsHub() {
               <VideoFeedback />
             ) : (
               <LockedToolPanel
-                title="AI feedback unlocks after your first publish"
-                description="Publish your first video to unlock AI video feedback."
+                title="AI feedback unlocks after you plan your first week"
+                description="Plan your first week in the planner to unlock AI video feedback."
                 nextHref={nextStep?.href ?? "/posts/create"}
                 nextLabel={nextStep?.title ?? "Continue setup"}
               />

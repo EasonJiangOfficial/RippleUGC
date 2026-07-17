@@ -95,7 +95,7 @@ describe("redirectIfCreatorNavLocked", () => {
         campaignCount: 1,
         driveLinked: true,
         accountCount: 1,
-        plannedPostCount: 1,
+        plannedPostCount: 0,
         publishedPostCount: 0,
         requiresDrive: true,
       }),
@@ -126,17 +126,20 @@ describe("redirectIfCreatorNavLocked", () => {
     ["/accounts", "campaign"],
     ["/finances", "accounts"],
     ["/inspiration", "plan"],
-    ["/tools", "publish"],
-    ["/dashboard/portfolio", "publish"],
-    ["/referrals", "publish"],
-    ["/video-feedback", "publish"],
+    ["/tools", "plan"],
+    ["/dashboard/portfolio", "plan"],
+    ["/referrals", "plan"],
+    ["/video-feedback", "plan"],
   ] as const)("redirects locked $href to the next onboarding step", async (href, blockedStep) => {
     const signals = {
       campaignCount: blockedStep === "campaign" ? 0 : 1,
       driveLinked: true,
       accountCount: blockedStep === "accounts" ? 0 : 1,
       plannedPostCount: blockedStep === "plan" ? 0 : 1,
-      publishedPostCount: blockedStep === "publish" ? 0 : 1,
+      // "publish" is never the blocked step in this table any more (every
+      // route here is gated at "plan" or earlier) — always mark it done so
+      // nextStep resolves to the actual blockedStep, not publish.
+      publishedPostCount: 1,
       requiresDrive: false,
     };
     const roadmap = buildCreatorOnboardingRoadmap(signals);

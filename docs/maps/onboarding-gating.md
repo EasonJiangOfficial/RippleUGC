@@ -19,13 +19,17 @@ creator exactly what unlocks it.
   | Route | Requires step |
   |---|---|
   | `/finances` | `accounts` |
-  | `/tools` | `publish` |
+  | `/tools` | `plan` |
   | `/accounts` | `campaign` |
   | `/inspiration` | `plan` |
-  | `/dashboard/portfolio` | `publish` |
-  | `/referrals` | `publish` |
-  | `/video-feedback` | `publish` |
-  A route with no entry is always unlocked.
+  | `/dashboard/portfolio` | `plan` |
+  | `/referrals` | `plan` |
+  | `/video-feedback` | `plan` |
+  A route with no entry is always unlocked. (Owner directive 2026-07-17: every
+  route previously gated on `publish` moved to `plan` — a creator who has
+  scheduled their first post no longer has to wait for it to actually go live
+  to unlock these tabs. No route is gated on `publish` any more; the step
+  still exists for `focusMode` and roadmap-progress display.)
 - `isNavUnlocked(href, steps)` — boolean gate. Fails OPEN (returns `true`,
   i.e. unlocked) if the route has no rule, or the required step can't be
   found in `steps` — a defensive default so a shape mismatch never traps a
