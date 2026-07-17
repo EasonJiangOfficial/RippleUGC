@@ -40,6 +40,8 @@ import {
   Clock,
   Wrench,
   Lock,
+  ClipboardCheck,
+  ShieldCheck,
 } from "lucide-react";
 import { useSession } from "next-auth/react";
 import { fullLogout } from "@/lib/auth/logout";
@@ -74,6 +76,13 @@ type CreatorNavItem = {
   href: string;
   icon: typeof LayoutDashboard;
   proOnly?: boolean;
+  /** MAX-tier gate (MAX/ULTRA/ADMIN, or an active trial — trial resolves to
+   *  MAX in `effectivePlan()`, see lib/plan.ts). Mirrors `proOnly` exactly,
+   *  one tier up. Used by Video Feedback, whose API-side gate
+   *  (lib/sapient/access.ts) already requires MAX/ULTRA/admin — this keeps
+   *  the client-side nav filter from ever showing a FREE/PRO creator a link
+   *  that 403s on click. */
+  maxOnly?: boolean;
   locked?: boolean;
   lockReason?: string;
 };
@@ -103,6 +112,15 @@ const creatorCoreNavigation: CreatorNavItem[] = [
   { name: "Inspiration", href: "/inspiration", icon: Sparkles, proOnly: true },
   { name: "Post Planner", href: "/posts/create", icon: ListVideo },
   { name: "Finances", href: "/finances", icon: DollarSign },
+  // Reachability quick-win (redesign Phase 0): these three were previously
+  // reachable ONLY as tabs inside the "Tools" junk-drawer
+  // (components/creator/CreatorToolsHub.tsx) — zero inbound nav Link/href.
+  // Promoted to first-class items; Tools itself stays (below, extended nav)
+  // as the junk-drawer host, but no longer owns their active-highlight (see
+  // the isToolsRoute rewire in the render loop).
+  { name: "Profile & Portfolio", href: "/dashboard/profile", icon: Globe },
+  { name: "Video Feedback", href: "/video-feedback", icon: Brain, maxOnly: true },
+  { name: "Accounts", href: "/accounts", icon: Share2 },
 ];
 
 const creatorExtendedNavigation: CreatorNavItem[] = [
@@ -121,6 +139,12 @@ const creatorNavigation: CreatorNavItem[] = [
 const brandNavigation = [
   { name: "Dashboard", href: "/brand/dashboard", icon: LayoutDashboard },
   { name: "Creators", href: "/brand/creators", icon: Users },
+  // Reachability quick-win (redesign Phase 0): app/brand/approvals/page.tsx
+  // previously had zero inbound nav Link/href. The "Campaigns" nav entry
+  // (brand campaign list) is DEFERRED to Phase 6 per the planner's
+  // recommendation, to avoid a dead link — Phase 6 builds the list route
+  // this would need to point at.
+  { name: "Approvals", href: "/brand/approvals", icon: ClipboardCheck },
   { name: "Course", href: "/brand/course", icon: GraduationCap },
   { name: "Roadmap", href: "/brand/roadmap", icon: Map },
   { name: "Alerts", href: "/brand/alerts", icon: AlertCircle },
@@ -149,6 +173,15 @@ const communityNavigation = [
   { name: "Team", href: "/community/team", icon: UserCog },
   { name: "Editors", href: "/community/team/editors", icon: Film },
   { name: "VAs", href: "/community/team/va", icon: Flame },
+  // Reachability quick-win (redesign Phase 0): app/community/warmup-qa/page.tsx
+  // (VA product, #172) previously had zero inbound nav Link/href. Flows through
+  // filterOrgNavByFeatureFlags unchanged (its href matches none of the gated
+  // hrefs, so the filter is a no-op here — same as every other ungated item).
+  // NOTE: the "Approvals" item the plan asked to mirror from brandNavigation
+  // has NO community route to point at (app/brand/layout.tsx explicitly
+  // bounces COMMUNITY-org sessions away from /brand/approvals) — deferred,
+  // see CONCERNS. Community "Campaigns" is deferred to Phase 6 per plan.
+  { name: "Warmup QA", href: "/community/warmup-qa", icon: ShieldCheck },
   // Unified settings (feature #71): the ONE canonical /settings page composes the
   // community facet group for a leader. The legacy /community/settings redirects here.
   { name: "Settings", href: "/settings", icon: Settings },
@@ -395,6 +428,18 @@ export const SidebarContent = ({ onNavigate, onToggleCollapse, collapsed = false
     planData.plan === "ULTRA" ||
     planData.plan === "ADMIN" ||
     Boolean(planData.trial?.isTrialing);
+  // MAX-tier gate (redesign Phase 0 — Video Feedback nav item). Mirrors
+  // hasProAccess one tier up: MAX/ULTRA/ADMIN, or an active trial (a trial
+  // resolves to MAX in effectivePlan(), lib/plan.ts:108) — trial creators
+  // must see the item exactly like they see Inspiration. PRO alone does NOT
+  // qualify (unlike hasProAccess). Must mirror lib/sapient/access.ts's
+  // MAX/ULTRA/admin server-side gate so the nav never dangles a link that
+  // 403s on click.
+  const hasMaxAccess =
+    planData.plan === "MAX" ||
+    planData.plan === "ULTRA" ||
+    planData.plan === "ADMIN" ||
+    Boolean(planData.trial?.isTrialing);
   // Coach-ONLY nav (provisioned coaching accounts with no creator life): the
   // org workspace nav everywhere — the org IS their home. The flavor pick is
   // the SAME deterministic home rule as the /login landing
@@ -470,9 +515,11 @@ export const SidebarContent = ({ onNavigate, onToggleCollapse, collapsed = false
   // items out entirely (unchanged, out of scope for the onboarding-lock work).
   const extendedItems: CreatorNavItem[] = creatorExtendedNavigation
     .filter((item) => !item.proOnly || hasProAccess)
+    .filter((item) => !item.maxOnly || hasMaxAccess)
     .map((item) => applyOnboardingLock(item, creatorRoadmap?.steps));
   const creatorCoreItems: CreatorNavItem[] = creatorCoreNavigation
     .filter((item) => !item.proOnly || hasProAccess)
+    .filter((item) => !item.maxOnly || hasMaxAccess)
     .map((item) => applyOnboardingLock(item, creatorRoadmap?.steps));
   const creatorItems: CreatorNavItem[] = [...creatorCoreItems, ...extendedItems];
 
@@ -791,20 +838,35 @@ export const SidebarContent = ({ onNavigate, onToggleCollapse, collapsed = false
               {section.items.map((item) => {
                 const locked = Boolean((item as CreatorNavItem).locked);
                 const lockReason = (item as CreatorNavItem).lockReason ?? "Locked";
-                const isToolsRoute =
-                  pathname === "/tools" ||
-                  pathname.startsWith("/accounts") ||
+                // Redesign Phase 0: /accounts and /video-feedback each got
+                // their OWN dedicated nav item above (Accounts, Video
+                // Feedback) — removed from this union so Tools no longer
+                // steals their active highlight. Tools itself still hosts
+                // them as tabs (CreatorToolsHub) for anyone who lands there
+                // directly.
+                const isToolsRoute = pathname === "/tools";
+                // /dashboard/portfolio (still its own route, reachable via
+                // the sub-links the plan describes living inside the new
+                // /dashboard/profile hub page) and /dashboard/inbox both need
+                // to keep highlighting SOMETHING now that they're out of
+                // isToolsRoute — they roll up under the new "Profile &
+                // Portfolio" item instead of going dark, mirroring the exact
+                // union technique isToolsRoute used before this rewire.
+                const isProfileHubRoute =
+                  pathname === "/dashboard/profile" ||
                   pathname.startsWith("/dashboard/portfolio") ||
-                  pathname.startsWith("/video-feedback");
+                  pathname.startsWith("/dashboard/inbox");
                 const isActive =
                   !locked &&
                   (item.href === "/tools"
                     ? isToolsRoute
-                    : item.href === "/dashboard" ||
-                        item.href === "/brand/dashboard" ||
-                        item.href === "/community/dashboard"
-                      ? pathname === item.href
-                      : pathname.startsWith(item.href));
+                    : item.href === "/dashboard/profile"
+                      ? isProfileHubRoute
+                      : item.href === "/dashboard" ||
+                          item.href === "/brand/dashboard" ||
+                          item.href === "/community/dashboard"
+                        ? pathname === item.href
+                        : pathname.startsWith(item.href));
                 const linkEl = (
                   <Link
                     key={item.href}
