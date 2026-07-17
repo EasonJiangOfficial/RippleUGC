@@ -1399,9 +1399,11 @@ export default function LandingPage() {
           <a href="#pricing" className="hover:text-gray-900 transition-colors">
             Pricing
           </a>
+          {/* Marketplace disabled (owner directive 2026-07-17 — /marketplace route killed). Restore this link when the route is re-enabled.
           <Link href="/marketplace" className="hover:text-gray-900 transition-colors">
             Marketplace
           </Link>
+          */}
         </div>
 
         <div className="flex items-center gap-3">
@@ -1444,7 +1446,9 @@ export default function LandingPage() {
               <a href="#features" onClick={() => setMobileNavOpen(false)} className="text-sm text-gray-600 hover:text-gray-900 py-2 transition-colors">Features</a>
               <a href="#how-it-works" onClick={() => setMobileNavOpen(false)} className="text-sm text-gray-600 hover:text-gray-900 py-2 transition-colors">How It Works</a>
               <a href="#pricing" onClick={() => setMobileNavOpen(false)} className="text-sm text-gray-600 hover:text-gray-900 py-2 transition-colors">Pricing</a>
+              {/* Marketplace disabled (owner directive 2026-07-17 — /marketplace route killed). Restore when re-enabled.
               <Link href="/marketplace" onClick={() => setMobileNavOpen(false)} className="text-sm text-gray-600 hover:text-gray-900 py-2 transition-colors">Marketplace</Link>
+              */}
               <div className="border-t border-gray-200 my-2" />
               <Link href="/login" onClick={() => setMobileNavOpen(false)} className="text-sm text-gray-600 hover:text-gray-900 py-2 transition-colors">Sign In</Link>
               <Link href="/register" onClick={() => setMobileNavOpen(false)} className="block text-sm font-semibold text-white bg-gray-900 rounded-xl py-2.5 text-center hover:bg-gray-800 transition-colors">Get Started</Link>
@@ -2888,7 +2892,9 @@ export default function LandingPage() {
                 <li><a href="#features" className="hover:text-gray-900 transition-colors">Features</a></li>
                 <li><a href="#pricing" className="hover:text-gray-900 transition-colors">Pricing</a></li>
                 <li><a href="#how-it-works" className="hover:text-gray-900 transition-colors">How It Works</a></li>
+                {/* Marketplace disabled (owner directive 2026-07-17 — /marketplace route killed). Restore when re-enabled.
                 <li><Link href="/marketplace" className="hover:text-gray-900 transition-colors">Marketplace</Link></li>
+                */}
               </ul>
             </div>
             <div>
