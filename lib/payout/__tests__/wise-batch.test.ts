@@ -214,6 +214,92 @@ describe("runWiseBatchPayout — K-2 payoutRoute fail-closed at the execution bo
   });
 });
 
+describe("runWiseBatchPayout — F-P5 immutable close-time eligibility", () => {
+  it("test7: the batch resolves + claims on wiseEligibleAtClose (immutable), NOT mutable provider — a row NOT eligible at close (later stamped provider=WISE by a manual attempt + PATCHed back to PENDING) is NEVER swept into the batch, while an eligible-at-close row IS still retried (mutation-smoke C: revert to provider-only → RED)", async () => {
+    const eligibleAtClose = makeRow({
+      id: "p_elig",
+      creatorId: "c_elig",
+      amount: "100.00",
+      method: "WISE",
+      wiseEmail: "e@w.com",
+    });
+    const postCloseManual = makeRow({
+      id: "p_manual",
+      creatorId: "c_manual",
+      amount: "50.00",
+      method: "WISE",
+      wiseEmail: "m@w.com",
+    });
+    // Simulate the DB: the resolve query is expected to gate on the IMMUTABLE flag. Only when the
+    // WHERE carries wiseEligibleAtClose:true does the excluded manual row drop out — a provider-only
+    // query (the pre-P bug / mutation-smoke C) would return BOTH and sweep the manual row in.
+    mockPrisma.payment.findMany.mockImplementation(
+      async (args: { where?: { wiseEligibleAtClose?: unknown } }) => {
+        const w = args?.where ?? {};
+        return w.wiseEligibleAtClose === true
+          ? [eligibleAtClose]
+          : [eligibleAtClose, postCloseManual];
+      },
+    );
+    // BOTH creators have a valid WISE method+email — so the ONLY thing that can exclude the
+    // manual row is the wiseEligibleAtClose gate, not the method/email re-check.
+    mockPrisma.creatorPayoutInfo.findUnique.mockImplementation(
+      async ({ where }: { where: { creatorId_brandId: { creatorId: string } } }) => ({
+        method: "WISE",
+        details: JSON.stringify({
+          wiseEmail:
+            where.creatorId_brandId.creatorId === "c_elig" ? "e@w.com" : "m@w.com",
+        }),
+      }),
+    );
+
+    await runWiseBatchPayout({ payCycleId: "cycle-1" });
+
+    // Only the eligible-at-close creator is paid; the post-close manual row is never swept in.
+    expect(mockSendWisePayout).toHaveBeenCalledTimes(1);
+    expect(
+      (mockSendWisePayout.mock.calls[0][1] as { paymentId: string }).paymentId,
+    ).toBe("p_elig");
+    // The resolve query gates on the IMMUTABLE close-time flag (+ provider for mutual-exclusion).
+    expect(mockPrisma.payment.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({
+          provider: "WISE",
+          wiseEligibleAtClose: true,
+          status: { in: ["PENDING", "APPROVED"] },
+        }),
+      }),
+    );
+    // The atomic PENDING→SENT claim ALSO re-affirms the immutable gate.
+    const claim = mockPrisma.payment.updateMany.mock.calls.find(
+      (c) => (c[0] as { data?: { status?: string } }).data?.status === "SENT",
+    );
+    expect(claim).toBeDefined();
+    expect(
+      (claim![0] as { where: { wiseEligibleAtClose?: unknown } }).where
+        .wiseEligibleAtClose,
+    ).toBe(true);
+  });
+
+  it("test7 (retry still works): an eligible-at-close row left PENDING by a short-balance first run is re-resolved on the immutable flag and paid on retry", async () => {
+    // A row that WAS eligible at close (wiseEligibleAtClose:true) is still returned by the resolve
+    // query on a retry run — the immutable flag is never cleared by a failed/short first attempt.
+    mockPrisma.payment.findMany.mockImplementation(
+      async (args: { where?: { wiseEligibleAtClose?: unknown } }) =>
+        args?.where?.wiseEligibleAtClose === true
+          ? [makeRow({ id: "p_retry", creatorId: "c_retry", amount: "100.00", method: "WISE", wiseEmail: "r@w.com" })]
+          : [],
+    );
+
+    await runWiseBatchPayout({ payCycleId: "cycle-1" });
+
+    expect(mockSendWisePayout).toHaveBeenCalledTimes(1);
+    expect(
+      (mockSendWisePayout.mock.calls[0][1] as { paymentId: string }).paymentId,
+    ).toBe("p_retry");
+  });
+});
+
 describe("runWiseBatchPayout — balance pre-flight (all-or-nothing)", () => {
   it("short balance → sends NOTHING, claims NOTHING, alerts the brand to top up", async () => {
     wireRows([

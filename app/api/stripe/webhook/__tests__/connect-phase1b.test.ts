@@ -716,6 +716,8 @@ describe("POST /api/stripe/webhook — Stripe Connect Phase 1b", () => {
     const res = await POST(makeReq());
 
     expect(res.status).toBe(200);
+    // F-P1/F-P3: the flip is the direction-aware CAS (batchBase spread into an OR guard) and
+    // PERSISTS the payout provenance (stripePayoutId/eventCreated/payoutStatusUpdatedAt).
     expect(mockPayoutTransferUpdateMany).toHaveBeenCalledWith(
       expect.objectContaining({
         where: expect.objectContaining({
@@ -727,14 +729,21 @@ describe("POST /api/stripe/webhook — Stripe Connect Phase 1b", () => {
             },
           },
         }),
-        data: { payoutStatus: "PAID", failureReason: null },
+        data: expect.objectContaining({
+          payoutStatus: "PAID",
+          failureReason: null,
+          stripePayoutId: "po_1",
+          eventCreated: expect.any(Number),
+          payoutStatusUpdatedAt: expect.any(Date),
+        }),
       }),
     );
+    // F-P3: the sentinel confirm is ONE batched update keyed by creator + settled cycle ids.
     expect(mockPaymentUpdateMany).toHaveBeenCalledWith(
       expect.objectContaining({
         where: expect.objectContaining({
-          payCycleId: "cycle-1",
-          creatorId: "creator-1",
+          payCycleId: { in: ["cycle-1"] },
+          creatorId: { in: ["creator-1"] },
           provider: "STRIPE_CONNECT",
           status: { in: ["PENDING", "APPROVED", "SENT"] },
         }),

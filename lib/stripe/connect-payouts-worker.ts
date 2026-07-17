@@ -3174,24 +3174,93 @@ export async function handlePayoutTransferEvent(
     amountReversed > 0 &&
     amountReversed < transferAmount;
 
-  // Codex G11(c): a reversal flips creator money-state (→ REVERSED / payoutStatus FAILED) but
-  // previously did so with NO signal. Read the affected rows FIRST so we can alert per transfer
-  // (entity-scoped, so webhook redelivery dedupes), then apply the status bookkeeping below.
+  // Codex G11(c) + F-P2: a reversal flips creator money-state (→ REVERSED / payoutStatus FAILED)
+  // AND must couple the sentinel Payment (a reversal winning AFTER settlement — the transfer was
+  // already CONFIRMED-sentinel by a prior payout.paid — must leave the sentinel FAILED, not
+  // CONFIRMED). Read the affected rows FIRST (for the alert payloads + the coupling scope), do
+  // BOTH writes atomically in ONE tx, and fire the awaited alerts AFTER the commit so a slow
+  // alert can never widen the window in which transfer + sentinel diverge.
   if (eventSaysReversed) {
     const affected = await prisma.payoutTransfer.findMany({
       where,
       select: { id: true, payCycleId: true, userId: true, amountCents: true },
     });
+
+    const reversalReason = partiallyReversed
+      ? TRANSFER_PARTIALLY_REVERSED_REASON
+      : TRANSFER_FULLY_REVERSED_REASON;
+
+    // F-P2: transfer terminalization + sentinel coupling in ONE tx. The updateMany-CAS on
+    // transferStatus is the row-lock ordering (mirrors the O-6 / settlement idiom): whichever of
+    // settlement and reversal commits SECOND still leaves transfer + sentinel coupled — a
+    // reversal committing after a settlement CONFIRMED the sentinel re-fails it (CONFIRMED is in
+    // the coupling source set); a settlement committing after a reversal matches 0 rows (the
+    // transfer is already REVERSED, not TRANSFERRED) so it can never re-confirm the sentinel.
+    const result = await prisma.$transaction(
+      async (tx) => {
+        let transferResult: { count: number };
+        if (partiallyReversed) {
+          // P-7: the PARTIAL reason write is MONOTONIC — a delayed PARTIAL snapshot arriving after
+          // a FULL reversal already terminalized the row with the stronger full reason must NOT
+          // downgrade it. The WHERE excludes an already-full-reversed row (its terminal state is
+          // unchanged — reason bookkeeping only).
+          transferResult = await tx.payoutTransfer.updateMany({
+            where: { ...where, NOT: { failureReason: TRANSFER_FULLY_REVERSED_REASON } },
+            data: {
+              stripeTransferId: transfer.id,
+              transferStatus: "REVERSED",
+              payoutStatus: "FAILED",
+              failureReason: TRANSFER_PARTIALLY_REVERSED_REASON,
+            },
+          });
+        } else {
+          // FULL reversal (or an ambiguous reversed snapshot) — the strongest terminal reason; it
+          // ALWAYS wins and OVERWRITES a prior partial reason (no monotonic guard needed).
+          transferResult = await tx.payoutTransfer.updateMany({
+            where,
+            data: {
+              stripeTransferId: transfer.id,
+              transferStatus: "REVERSED",
+              payoutStatus: "FAILED",
+              failureReason: TRANSFER_FULLY_REVERSED_REASON,
+            },
+          });
+        }
+
+        // Couple the STRIPE_CONNECT sentinel → FAILED in the SAME tx. Scope to the affected
+        // creators/cycles; include CONFIRMED in the source set to catch the settled-then-reversed
+        // case; FAILED is terminal, so a late stale payout.paid (which confirms only
+        // PENDING/APPROVED/SENT) can never re-confirm it. Idempotent on redelivery.
+        const cycleIds = [...new Set(affected.map((a) => a.payCycleId))];
+        const creatorIds = [...new Set(affected.map((a) => a.userId))];
+        if (cycleIds.length > 0) {
+          await tx.payment.updateMany({
+            where: {
+              payCycleId: { in: cycleIds },
+              creatorId: { in: creatorIds },
+              provider: CONNECT_PAYMENT_PROVIDER,
+              status: { in: ["PENDING", "APPROVED", "SENT", "CONFIRMED"] },
+            },
+            data: { status: "FAILED", confirmedAt: null, failureReason: reversalReason },
+          });
+        }
+
+        return transferResult;
+      },
+      { timeout: 30_000, maxWait: 8_000 },
+    );
+
+    // Alerts AFTER commit (F-P2): the state is durable, so a slow alert cannot widen the
+    // divergence window. Entity-scoped per transfer, so webhook redelivery dedupes.
     for (const row of affected) {
       if (partiallyReversed) {
         // O-4: a PARTIAL reversal — surface the ACTUAL reversed amount as a DIVERGENCE (never the
-        // row's full amount) so the un-reversed remainder is reconciled by hand, not recorded as a
-        // full reversal.
+        // row's full amount) so the un-reversed remainder is reconciled by hand.
         await recordAlert({
           severity: "ERROR",
           source: ALERT_SOURCES.API_STRIPE_WEBHOOK,
           code: ALERT_CODES.STRIPE_RECONCILIATION_DIVERGENCE,
-          message: `Stripe transfer ${transfer.id ?? "(unknown)"} for creator ${row.userId} in pay cycle ${row.payCycleId} was PARTIALLY reversed (${amountReversed}¢ of ${transferAmount ?? row.amountCents}¢) — held OUT of settlement (marked REVERSED so no payout.paid can confirm it as fully paid); the un-reversed remainder may still be owed. Reconcile by hand.`,
+          message: `Stripe transfer ${transfer.id ?? "(unknown)"} for creator ${row.userId} in pay cycle ${row.payCycleId} was PARTIALLY reversed (${amountReversed}¢ of ${transferAmount ?? row.amountCents}¢) — held OUT of settlement (marked REVERSED so no payout.paid can confirm it as fully paid) and the sentinel Payment re-FAILED; the un-reversed remainder may still be owed. Reconcile by hand.`,
           entityType: "payoutTransfer",
           entityId: row.id,
           context: {
@@ -3209,7 +3278,7 @@ export async function handlePayoutTransferEvent(
           severity: "ERROR",
           source: ALERT_SOURCES.API_STRIPE_WEBHOOK,
           code: ALERT_CODES.STRIPE_CONNECT_TRANSFER_REVERSED,
-          message: `Stripe transfer ${transfer.id ?? "(unknown)"} for creator ${row.userId} in pay cycle ${row.payCycleId} was REVERSED (amount ${row.amountCents}¢) — the payout is now REVERSED/FAILED; reconcile whether the creator still needs paying.`,
+          message: `Stripe transfer ${transfer.id ?? "(unknown)"} for creator ${row.userId} in pay cycle ${row.payCycleId} was REVERSED (amount ${row.amountCents}¢) — the payout is now REVERSED/FAILED and the sentinel Payment was re-FAILED (the creator returns to owed totals); reconcile whether the creator still needs paying.`,
           entityType: "payoutTransfer",
           entityId: row.id,
           context: {
@@ -3222,43 +3291,8 @@ export async function handlePayoutTransferEvent(
         });
       }
     }
-  }
 
-  if (eventSaysReversed) {
-    // A reversal is TERMINAL and always wins — terminalize to REVERSED/FAILED regardless of the
-    // prior state (REVERSED is the top of the state lattice; a forward, monotonic move). Both FULL
-    // and PARTIAL move the row OUT of settlement; the failure reason distinguishes them so a
-    // partial reversal is never silently recorded as a full one (O-4).
-    if (partiallyReversed) {
-      // P-7: the PARTIAL reason write must be MONOTONIC. Stripe does not guarantee webhook
-      // ordering, so a delayed PARTIAL snapshot can arrive AFTER a FULL reversal already
-      // terminalized the row with the (stronger) full reason — and the pre-P-7 unconditional
-      // write downgraded it to "partially reversed, remainder may still be owed". Guard the
-      // partial write with a WHERE that EXCLUDES an already-full-reversed row: that row is
-      // already terminal REVERSED/FAILED (the full path sets status + reason together, and the
-      // recovery path uses the same constant), so skipping it changes NO row's terminal state
-      // (reason bookkeeping only) — it only preserves the stronger full-reversal reason.
-      return prisma.payoutTransfer.updateMany({
-        where: { ...where, NOT: { failureReason: TRANSFER_FULLY_REVERSED_REASON } },
-        data: {
-          stripeTransferId: transfer.id,
-          transferStatus: "REVERSED",
-          payoutStatus: "FAILED",
-          failureReason: TRANSFER_PARTIALLY_REVERSED_REASON,
-        },
-      });
-    }
-    // FULL reversal (or an ambiguous reversed snapshot) — the strongest terminal reason; it
-    // ALWAYS wins and OVERWRITES a prior partial reason (no monotonic guard needed).
-    return prisma.payoutTransfer.updateMany({
-      where,
-      data: {
-        stripeTransferId: transfer.id,
-        transferStatus: "REVERSED",
-        payoutStatus: "FAILED",
-        failureReason: TRANSFER_FULLY_REVERSED_REASON,
-      },
-    });
+    return result;
   }
 
   // N-1 [run-8 #6]: transfer state is MONOTONIC at the terminal end. Stripe does NOT guarantee
@@ -3395,9 +3429,12 @@ export async function handleConnectedAccountPayoutEvent(
   // overwrite an authoritative FAILED (clearing the reason and confirming the sentinel). So do
   // NOT trust the snapshot: re-retrieve the payout FRESH and apply its CURRENT status — delivery
   // order becomes irrelevant (a stale PAID re-retrieves and sees FAILED). Fail closed on a
-  // retrieve failure (throw → webhook 500 → Stripe redelivers). The F6 payout-tracking path
-  // already reads payouts LIVE via payouts.list, so it passes payoutAlreadyFresh to skip a
-  // redundant retrieve.
+  // retrieve failure (throw → webhook 500 → Stripe redelivers). F-P1: the F6 payout-tracking
+  // poll NO LONGER passes payoutAlreadyFresh — a payouts.list snapshot can be stale too (a
+  // "paid" list item for a payout that has since failed), and the monotonic guard can't catch a
+  // stale PAID on a still-non-terminal transfer, so the poll re-retrieves like the webhook. The
+  // option remains only as an explicit escape hatch for a caller that already holds a fresh
+  // payout; no live caller sets it today.
   let effectiveStatus: "PAID" | "FAILED";
   let freshPayout = payout;
   if (options.payoutAlreadyFresh) {
@@ -3473,80 +3510,152 @@ export async function handleConnectedAccountPayoutEvent(
     return { count: 0 };
   }
 
-  const transferWhere = {
+  // F-P1: this payout's identity + Stripe emit-order key, persisted on every terminal write so
+  // settlement is MONOTONIC and direction-aware. stripePayoutId distinguishes "same payout"
+  // (FAILED dominates a stale/duplicate PAID; a paid→failed BOUNCE flips PAID→FAILED) from a
+  // "newer payout" (which MAY settle a previously-FAILED transfer). eventCreated is the payout's
+  // Stripe `created` (unix seconds) — the cross-payout freshness key (a strictly-newer payout
+  // wins; a stale snapshot matches 0 rows). Stripe always sets `created`; fall back to now
+  // (freshest) if a fixture/edge omits it — a missing key can only make THIS payout look newest.
+  const payoutId = freshPayout.id;
+  const eventCreated =
+    typeof freshPayout.created === "number"
+      ? freshPayout.created
+      : Math.floor(Date.now() / 1000);
+  const now = new Date();
+
+  const batchBase = {
     transferStatus: "TRANSFERRED" as const,
-    payoutStatus: { not: effectiveStatus },
     stripeTransferId: { in: batchTransferIds },
-    user: {
-      connectedPayoutAccount: {
-        stripeAccountId,
-      },
-    },
+    user: { connectedPayoutAccount: { stripeAccountId } },
   };
 
-  // Codex D8 — a settled payout is the Connect lifecycle's "money landed in the
-  // creator's bank" truth. Propagate it to the sentinel Payment so the brand's
-  // legacy accounting agrees: mark the creator's STRIPE_CONNECT-sentinel Payment
-  // CONFIRMED so it drops out of the cycle's `totalOwed` and the payments page
-  // stops offering Pay Now / Mark Sent (which only 409 against the sentinel lock).
-  // This is a pure status/audit write on a provider=STRIPE_CONNECT row — it opens
-  // NO payout lane (the Connect send is driven by PayoutTransfer, never by Payment
-  // status; the legacy lanes refuse STRIPE_CONNECT rows), so it cannot double-pay.
-  // Done in ONE $transaction with the payoutStatus flip so the two records can
-  // never diverge. FAILED is deliberately NOT propagated: a bounced payout leaves
-  // the transfer TRANSFERRED (money already left the platform) and Stripe auto-
-  // retries the bank payout, so the sentinel must stay as-is and operator-visible.
-  if (effectiveStatus !== "PAID") {
-    return prisma.payoutTransfer.updateMany({
-      where: transferWhere,
-      data: {
-        payoutStatus: effectiveStatus,
-        failureReason:
-          freshPayout.failure_message ??
-          freshPayout.failure_code ??
-          "Stripe payout failed",
-      },
-    });
-  }
+  // A DIFFERENT payout id — INCLUDING a legacy row with no provenance (null). Prisma's `not`
+  // on a nullable column silently drops null rows, so the null branch is spelled out explicitly.
+  const differentPayout: Prisma.PayoutTransferWhereInput = {
+    OR: [{ stripePayoutId: null }, { stripePayoutId: { not: payoutId } }],
+  };
+  // The stored terminal came from a strictly-older-or-equal payout (this one is newer-or-equal),
+  // or the row carries no provenance (legacy) — either way THIS payout may advance it.
+  const storedOlderOrUnset: Prisma.PayoutTransferWhereInput = {
+    OR: [{ eventCreated: null }, { eventCreated: { lte: eventCreated } }],
+  };
+  const nonTerminal: Prisma.PayoutTransferWhereInput = {
+    payoutStatus: { in: ["UNKNOWN", "IN_TRANSIT"] },
+  };
 
-  return prisma.$transaction(async (tx) => {
-    // O-6: derive the sentinel-Payment confirms ONLY from rows the flip ACTUALLY changed, never
-    // from a pre-read snapshot. The pre-O-6 code captured `settling` via findMany BEFORE the
-    // guarded updateMany and confirmed Payments off that STALE list — so a transfer.reversed
-    // committing between the two statements (making a row transferStatus=REVERSED, excluded from
-    // the updateMany) still confirmed its sentinel off the stale list → REVERSED transfer +
-    // CONFIRMED Payment. Instead, read the candidate ids, then flip each row under the FULL guard
-    // per-row: a reversal since the read makes that row's transferStatus != TRANSFERRED, so its
-    // per-row updateMany matches 0 (count !== 1) → we do NOT confirm its sentinel. Only a genuine
-    // TRANSFERRED→PAID transition (count === 1) confirms the creator's Payment. The
-    // `payoutStatus: { not: "PAID" }` guard keeps it idempotent: a redelivered payout.paid finds
-    // nothing left to flip and confirms nothing a second time.
-    const candidates = await tx.payoutTransfer.findMany({
-      where: transferWhere,
-      select: { id: true, payCycleId: true, userId: true },
-    });
+  // F-P1 monotonic, direction-aware CAS — REPLACES the old direction-BLIND
+  // `payoutStatus: { not: effectiveStatus }` (which let a stale PAID overwrite a FAILED and a
+  // stale FAILED overwrite a PAID, last-writer-wins in either direction). FAILED DOMINATES a
+  // stale/duplicate PAID for the SAME payout; a paid→failed BOUNCE (same payout) flips
+  // PAID→FAILED; a NEWER (different) payout may settle a previously-FAILED transfer; an
+  // older/stale snapshot matches 0 rows → idempotent no-op → state never regresses.
+  const transitionWhere: Prisma.PayoutTransferWhereInput =
+    effectiveStatus === "PAID"
+      ? {
+          ...batchBase,
+          OR: [
+            nonTerminal,
+            // A newer/legacy DIFFERENT payout paid → settle even a previously-FAILED transfer.
+            { AND: [differentPayout, storedOlderOrUnset] },
+          ],
+        }
+      : {
+          ...batchBase,
+          OR: [
+            nonTerminal,
+            // paid→failed BOUNCE for the SAME payout — FAILED dominates the PAID it just wrote.
+            { AND: [{ stripePayoutId: payoutId }, { payoutStatus: "PAID" }] },
+            // A newer/legacy DIFFERENT payout failed.
+            { AND: [differentPayout, storedOlderOrUnset] },
+          ],
+        };
 
-    let updatedCount = 0;
-    for (const c of candidates) {
-      const flipped = await tx.payoutTransfer.updateMany({
-        where: { ...transferWhere, id: c.id },
-        data: { payoutStatus: "PAID", failureReason: null },
+  const failureReason =
+    freshPayout.failure_message ??
+    freshPayout.failure_code ??
+    "Stripe payout failed";
+
+  // F-P3: replace the O-6 per-row N+1 interactive tx with a BATCHED settlement — ONE guarded
+  // updateMany over the whole correlated set (≤ ~2000 ids, indexed on stripeTransferId), ONE
+  // re-read to derive the ACTUALLY-settled rows (a row concurrently REVERSED since the flip is
+  // transferStatus!=TRANSFERRED → excluded, preserving the O-6 "confirm only what changed"
+  // invariant WITHOUT a per-row loop), and ONE batched sentinel Payment coupling. The whole
+  // batch is a single connected account = a single creator (ConnectedPayoutAccount.userId and
+  // stripeAccountId are both @unique), so the coupling is one updateMany keyed by that creator +
+  // the settled cycle ids. Bounded {timeout, maxWait}: THREE set-based statements over ≤2000
+  // indexed rows with NO per-row awaits — 30s is deep headroom over the measured set-op cost;
+  // 8s to acquire a pooled connection under load (sized like closePayCycle's 30s/5s roster tx).
+  return prisma.$transaction(
+    async (tx) => {
+      const flip = await tx.payoutTransfer.updateMany({
+        where: transitionWhere,
+        data:
+          effectiveStatus === "PAID"
+            ? {
+                payoutStatus: "PAID",
+                stripePayoutId: payoutId,
+                eventCreated,
+                payoutStatusUpdatedAt: now,
+                failureReason: null,
+              }
+            : {
+                payoutStatus: "FAILED",
+                stripePayoutId: payoutId,
+                eventCreated,
+                payoutStatusUpdatedAt: now,
+                failureReason,
+              },
       });
-      if (flipped.count !== 1) continue;
-      updatedCount += 1;
-      await tx.payment.updateMany({
-        where: {
-          payCycleId: c.payCycleId,
-          creatorId: c.userId,
-          provider: CONNECT_PAYMENT_PROVIDER,
-          status: { in: ["PENDING", "APPROVED", "SENT"] },
-        },
-        data: { status: "CONFIRMED", confirmedAt: new Date() },
-      });
-    }
 
-    return { count: updatedCount };
-  });
+      // Re-derive the rows now bearing THIS payout's terminal stamp (the flip's own writes plus
+      // any idempotent redelivery of the same payout). A row REVERSED since the flip committed is
+      // transferStatus!=TRANSFERRED and is excluded → its sentinel is never (wrongly) coupled.
+      const settled = await tx.payoutTransfer.findMany({
+        where: { ...batchBase, payoutStatus: effectiveStatus, stripePayoutId: payoutId },
+        select: { payCycleId: true, userId: true },
+      });
+      const cycleIds = [...new Set(settled.map((s) => s.payCycleId))];
+      const creatorIds = [...new Set(settled.map((s) => s.userId))];
+
+      if (cycleIds.length > 0) {
+        if (effectiveStatus === "PAID") {
+          // D8: a settled payout is "money landed in the creator's bank" — CONFIRM the
+          // STRIPE_CONNECT sentinel so it drops out of totalOwed and the payments page stops
+          // offering Pay Now. Source states EXCLUDE FAILED, so a payout-FAILED sentinel is never
+          // re-confirmed by a late stale PAID (brief #3 Payment monotonicity).
+          await tx.payment.updateMany({
+            where: {
+              payCycleId: { in: cycleIds },
+              creatorId: { in: creatorIds },
+              provider: CONNECT_PAYMENT_PROVIDER,
+              status: { in: ["PENDING", "APPROVED", "SENT"] },
+            },
+            data: { status: "CONFIRMED", confirmedAt: now },
+          });
+        } else {
+          // Brief #3 SENTINEL COUPLING (pending-owner-ratification): a payout FAILURE couples the
+          // sentinel Payment to FAILED in the SAME tx — CONFIRMED→FAILED (a paid→failed bounce),
+          // confirmedAt cleared, failureReason set — so the creator RETURNS to owed totals
+          // instead of silently staying CONFIRMED against money that bounced (the F-P1 defect).
+          // CONFIRMED is in the source set precisely to catch the bounce; FAILED is terminal, so
+          // a late stale PAID (which confirms only PENDING/APPROVED/SENT) can never overwrite it.
+          await tx.payment.updateMany({
+            where: {
+              payCycleId: { in: cycleIds },
+              creatorId: { in: creatorIds },
+              provider: CONNECT_PAYMENT_PROVIDER,
+              status: { in: ["PENDING", "APPROVED", "SENT", "CONFIRMED"] },
+            },
+            data: { status: "FAILED", confirmedAt: null, failureReason },
+          });
+        }
+      }
+
+      return { count: flip.count };
+    },
+    { timeout: 30_000, maxWait: 8_000 },
+  );
 }
 
 /**
@@ -3878,15 +3987,18 @@ export async function runStripeConnectPayoutTracking(params: {
         );
         for (const payout of page.data) {
           scannedForAccount += 1;
-          // O-1: these payouts were just read LIVE from payouts.list, so they are already fresh —
-          // pass payoutAlreadyFresh to skip the handler's re-retrieve (the delivery-order staleness
-          // O-1 defends against only affects webhook event snapshots, not this live poll).
+          // F-P1: do NOT trust the payouts.list snapshot for a TERMINAL transition — a payout
+          // paged here can already have moved on (a "paid" snapshot for a payout that has since
+          // bounced to "failed"). Applying the stale snapshot would confirm the sentinel against
+          // money that failed, and the monotonic guard alone cannot catch it (the transfer is
+          // still non-terminal IN_TRANSIT). So DROP payoutAlreadyFresh: the handler re-retrieves
+          // the payout FRESH and applies its CURRENT status (list-order becomes irrelevant). The
+          // `status` arg is now advisory — only used to pick the branch; the handler re-derives.
           if (payout.status === "paid") {
             const res = await handleConnectedAccountPayoutEvent(
               payout,
               accountId,
               "PAID",
-              { payoutAlreadyFresh: true },
             );
             updated += res.count;
           } else if (
@@ -3897,7 +4009,6 @@ export async function runStripeConnectPayoutTracking(params: {
               payout,
               accountId,
               "FAILED",
-              { payoutAlreadyFresh: true },
             );
             updated += res.count;
           }

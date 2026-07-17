@@ -1155,7 +1155,13 @@ export async function closePayCycle(
               provider: null,
               creatorId: { in: eligibleIds },
             },
-            data: { provider: WISE_PAYMENT_PROVIDER },
+            // Fix-round P (F-P5): stamp the IMMUTABLE close-time eligibility flag in the
+            // SAME statement that stamps provider=WISE, on exactly the frozen eligible set.
+            // provider is MUTABLE (a post-close manual Wise attempt stamps it; a
+            // FAILED→PENDING recovery PATCH keeps it), so the batch + retry gate on
+            // wiseEligibleAtClose — NEVER re-written by any lane change — so a row not
+            // eligible at close can never be swept into the automatic batch retry.
+            data: { provider: WISE_PAYMENT_PROVIDER, wiseEligibleAtClose: true },
           });
         }
       }

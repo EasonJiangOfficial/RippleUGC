@@ -78,12 +78,16 @@ describe("POST retry-wise-batch", () => {
     expect(res.status).toBe(200);
     expect(body.ok).toBe(true);
     expect(mockEnqueueRetry).toHaveBeenCalledWith("cycle-1");
-    // F13: the gate counts THIS cycle's own provider=WISE PENDING/APPROVED sentinel rows.
+    // F13 + F-P5: the gate counts THIS cycle's own provider=WISE PENDING/APPROVED sentinel rows
+    // that were IMMUTABLY eligible at close (wiseEligibleAtClose) — NOT rows that merely carry a
+    // mutable provider=WISE now (a post-close manual attempt PATCHed back to PENDING). Reverting
+    // to a provider-only count re-opens the F-P5 sweep → this assertion goes RED (mutation-smoke C).
     expect(mockPrisma.payment.count).toHaveBeenCalledWith(
       expect.objectContaining({
         where: expect.objectContaining({
           payCycleId: "cycle-1",
           provider: "WISE",
+          wiseEligibleAtClose: true,
           status: { in: ["PENDING", "APPROVED"] },
         }),
       }),

@@ -93,16 +93,18 @@ export async function POST(
   }
 
   // A genuine WISE_BATCH cycle: confirm it still has unsent Wise rows to re-drive (all
-  // creators already paid → nothing to retry). O-7f: this count is a broad gate, NOT a
-  // guarantee of "exactly the batch's own rows" — it counts EVERY PENDING/APPROVED
-  // provider=WISE Payment on the cycle. The enqueued retry job re-resolves the eligible set
-  // FRESH at run time (it does not replay a frozen close-time set), so a row that became
-  // eligible after close can be swept into the retry. That post-close sweep is a documented,
-  // owner-accepted residual; this endpoint only asserts there is Wise work left to do.
+  // creators already paid → nothing to retry). Fix-round P (F-P5): gate on the IMMUTABLE
+  // close-time eligibility flag, NOT the mutable provider. The batch's retry job resolves
+  // its eligible set on wiseEligibleAtClose (never re-written by a lane change), so a row
+  // that became provider=WISE AFTER close (a post-close manual Wise attempt that was PATCHed
+  // FAILED→PENDING) is NOT close-eligible and can never be swept into the batch — this count
+  // must mirror that gate so the endpoint does not report "there is Wise work" for rows the
+  // job will never touch. A close-eligible row still PENDING is genuine retry work.
   const wiseSentinelRowCount = await prisma.payment.count({
     where: {
       payCycleId,
       provider: WISE_PAYMENT_PROVIDER,
+      wiseEligibleAtClose: true,
       status: { in: ["PENDING", "APPROVED"] },
     },
   });

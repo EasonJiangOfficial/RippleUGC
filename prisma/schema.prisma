@@ -1837,6 +1837,14 @@ model Payment {
   providerPayoutId String? // PayPal sender_batch_id or Wise transferId
   status           PaymentStatus @default(PENDING)
   referenceId      String? // external payment ID from PayPal/Wise/etc.
+  // Fix-round P (F-P5): IMMUTABLE close-time Wise eligibility. `provider = WISE`
+  // is MUTABLE lane state (a post-close manual Wise attempt stamps it; a
+  // FAILED→PENDING recovery PATCH keeps it), so gating the automatic Wise batch
+  // on provider let a row NOT eligible at close be swept into a batch retry. This
+  // flag is stamped ONCE inside the close tx on exactly the creators Wise-eligible
+  // at close and is NEVER mutated by any lane change — the batch + retry filter on
+  // IT. Defaults false: every existing/legacy row is close-ineligible (fail-closed).
+  wiseEligibleAtClose Boolean     @default(false)
   failureReason    String?       @db.Text
   approvedAt       DateTime?
   sentAt           DateTime?
@@ -2673,6 +2681,20 @@ model PayoutTransfer {
   stripeTransferId  String?              @unique
   transferStatus    PayoutTransferStatus @default(PENDING)
   payoutStatus      PayoutBankStatus     @default(UNKNOWN)
+  // Fix-round P (F-P1): per-payout settlement provenance for a MONOTONIC,
+  // direction-aware settlement. A connected-account payout can go paid→failed
+  // (bank bounce) with events arriving in either order / redelivered; the
+  // pre-P `payoutStatus != incoming` guard was direction-blind. Persist the
+  // payout that produced the current terminal payoutStatus (stripePayoutId,
+  // set at first correlation) so FAILED can dominate a stale PAID for the SAME
+  // payout while a NEWER (different) payout may still settle a previously-failed
+  // transfer; eventCreated is that payout's Stripe `created` (unix seconds), the
+  // cross-payout freshness key (a strictly-newer payout wins). payoutStatusUpdatedAt
+  // is the server clock of the last terminal write (audit / tie-break only —
+  // eventCreated is the ordering authority since it is Stripe's own emit order).
+  stripePayoutId        String?
+  eventCreated          Int?
+  payoutStatusUpdatedAt DateTime?
   failureReason     String?              @db.Text
   createdAt         DateTime             @default(now())
   updatedAt         DateTime             @updatedAt
@@ -2686,6 +2708,7 @@ model PayoutTransfer {
   @@index([userId])
   @@index([transferStatus])
   @@index([payoutStatus])
+  @@index([stripePayoutId])
 }
 
 // ─── Per-creator payment overrides (brand side) ─────────────────────────────

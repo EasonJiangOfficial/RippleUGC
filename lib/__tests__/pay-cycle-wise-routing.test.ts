@@ -174,11 +174,15 @@ describe("closePayCycle — WISE routing", () => {
         provider: unknown;
         creatorId: unknown;
       };
+      data: { provider: unknown; wiseEligibleAtClose?: unknown };
     };
     expect(stamp.where.payCycleId).toBe("cycle-1");
     expect(stamp.where.status).toEqual({ in: ["PENDING", "APPROVED"] });
     expect(stamp.where.provider).toBeNull();
     expect(stamp.where.creatorId).toEqual({ in: ["creator-1"] });
+    // F-P5: the SAME stamp writes the IMMUTABLE close-time eligibility flag on exactly the
+    // frozen eligible set — the batch/retry gate on it, never on the mutable provider.
+    expect(stamp.data.wiseEligibleAtClose).toBe(true);
     // Post-commit: batch enqueued for THIS cycle, Connect prep never touched.
     expect(mockEnqueueWiseBatch).toHaveBeenCalledWith("cycle-1");
     expect(mockPrepareConnect).not.toHaveBeenCalled();

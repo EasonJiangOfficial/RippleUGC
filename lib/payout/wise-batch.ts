@@ -61,14 +61,18 @@ async function resolveEligiblePayouts(
     where: {
       payCycleId,
       status: { in: ["PENDING", "APPROVED"] },
-      // Fix-round I (I-2): the batch owns EXACTLY the rows sentinel-stamped WISE at close —
-      // the FROZEN eligible set (closePayCycle now stamps ONLY the close-time-eligible
-      // creators). Do NOT pull provider=null rows: a creator who switches TO Wise AFTER
-      // close leaves their row provider=null and must NEVER be pulled into a batch that was
-      // confirmed for a smaller amount (the inflation bug). Never touches
-      // STRIPE_CONNECT/PAYPAL rows. The method/wiseEmail re-check below can only SHRINK
-      // this set (a creator who left Wise since close), never grow it.
+      // Fix-round P (F-P5): the batch owns EXACTLY the rows flagged Wise-eligible AT CLOSE
+      // (the IMMUTABLE, close-time-stamped frozen set) — NOT rows that merely carry a
+      // MUTABLE provider=WISE now. `provider` can be re-stamped WISE after close (a manual
+      // Wise Pay-Now attempt, or a FAILED→PENDING recovery PATCH that keeps provider=WISE),
+      // so gating on it let a row that was NOT eligible at close be swept into the automatic
+      // batch retry. wiseEligibleAtClose is stamped ONCE in the close tx and never mutated
+      // by any lane change, so a post-close manual attempt can never enter the batch.
+      // provider=WISE is kept as a co-filter so the mutual-exclusion claim (a concurrent
+      // manual Pay-Now that already took provider=WISE) still races on the same predicate;
+      // the method/wiseEmail re-check below can only SHRINK this set, never grow it.
       provider: WISE_PAYMENT_PROVIDER,
+      wiseEligibleAtClose: true,
     },
     include: { creator: { select: { id: true, name: true, email: true } } },
   });
@@ -129,6 +133,10 @@ async function payOneCreator(
         // or the G1 un-stamp of a sibling) could still be claimed and paid. The batch owns
         // exactly the rows it resolved as WISE; a null row belongs to its own lane.
         provider: WISE_PAYMENT_PROVIDER,
+        // Fix-round P (F-P5): re-affirm the IMMUTABLE close-time gate in the atomic claim
+        // too — a row provider=WISE but NOT wiseEligibleAtClose (a post-close manual attempt
+        // that was PATCHed back to PENDING) can never be claimed by the batch.
+        wiseEligibleAtClose: true,
       },
       data: { status: "SENT", provider: WISE_PAYMENT_PROVIDER, sentAt: new Date() },
     });
@@ -401,10 +409,19 @@ export async function runWiseBatchPayout(args: {
   // the Connect lane's lockEligiblePaymentRows unlock) so each creator's OWN lane
   // (PayPal / manual) can pay them. Runs even when the batch later aborts for
   // insufficient balance / a flipped kill switch — the revert must happen regardless.
+  //
+  // Fix-round P (F-P5): scope the un-stamp to the close-stamped set (wiseEligibleAtClose)
+  // so it reverts ONLY rows the close pessimistically stamped that turned out ineligible at
+  // batch time (a creator who left Wise since close). A row provider=WISE but NOT
+  // wiseEligibleAtClose is a POST-CLOSE manual Wise attempt — never the batch's to touch, so
+  // it is left alone (its own manual lane owns it). wiseEligibleAtClose itself is immutable
+  // and untouched; reverting provider→null still excludes the row from the batch (resolve
+  // requires provider=WISE) while freeing its own lane.
   await prisma.payment.updateMany({
     where: {
       payCycleId,
       provider: WISE_PAYMENT_PROVIDER,
+      wiseEligibleAtClose: true,
       status: { in: ["PENDING", "APPROVED"] },
       id: { notIn: eligibleIds },
     },
@@ -748,6 +765,12 @@ export async function runWiseBatchStrandObserver(): Promise<void> {
         some: {
           status: { in: ["PENDING", "APPROVED"] },
           provider: WISE_PAYMENT_PROVIDER,
+          // Fix-round P (F-P5): only the IMMUTABLE close-time-eligible rows are the batch's
+          // to pay, so only they can STRAND the batch. A PENDING+WISE row that was not
+          // eligible at close (a post-close manual Wise attempt reverted to PENDING) is not
+          // a batch strand — its own lane pays it; excluding it prevents a false strand
+          // alert whose "Retry Wise payout" remediation would never touch it anyway.
+          wiseEligibleAtClose: true,
         },
       },
     },
@@ -761,6 +784,7 @@ export async function runWiseBatchStrandObserver(): Promise<void> {
         payCycleId: cycle.id,
         status: { in: ["PENDING", "APPROVED"] },
         provider: WISE_PAYMENT_PROVIDER,
+        wiseEligibleAtClose: true,
       },
     });
     if (pendingCount === 0) continue;
