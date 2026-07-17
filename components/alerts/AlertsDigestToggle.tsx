@@ -24,7 +24,7 @@
  * pure local state (no extra fetches, see the two callbacks below) so this
  * component's existing mount-fetch / toggle-PATCH contract is unchanged.
  */
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { MessageSquare } from "lucide-react";
 import { GlassCard } from "@/components/ui/GlassCard";
 import { Toggle } from "@/components/ui/Toggle";
@@ -36,6 +36,8 @@ import {
 import {
   useDigestMutationGuard,
   DIGEST_PATCH_TIMEOUT_MS,
+  DIGEST_RECONCILE_BACKOFF_MS,
+  reconcileWithBackoff,
 } from "./useDigestMutationGuard";
 import type { AlertsVariant } from "./useUnreadAlerts";
 
@@ -81,6 +83,20 @@ export function AlertsDigestToggle({ variant }: AlertsDigestToggleProps) {
   // mutation lands. Parent-owned so both the bulk switch here and the rows
   // below coordinate through the SAME refs.
   const guard = useDigestMutationGuard();
+  // Parent-owned reconciliation counter (round 6). Bumped on EITHER timeout —
+  // the bulk PATCH here OR a per-creator row PATCH (reported up via
+  // `onRequestReconcile`). Passed to the list below so the child's authoritative
+  // list re-read and this component's counts re-read are ONE coherent operation
+  // driven by a single signal — never the child synthesizing row values.
+  const [reconcileSignal, setReconcileSignal] = useState(0);
+  // True when the bounded-backoff counts re-read could not establish
+  // authoritative state (every GET failed). Drives a retry affordance instead
+  // of leaving confidently-stale counts on screen (round 6, finding 3).
+  const [countsReconcileFailed, setCountsReconcileFailed] = useState(false);
+  // Generation token so only the latest counts reconcile loop writes the
+  // failed/converged outcome (a retry started while a prior loop is mid-flight
+  // must not have the stale loop stomp its result).
+  const countsReconcileGen = useRef(0);
 
   useEffect(() => {
     let cancelled = false;
@@ -100,22 +116,55 @@ export function AlertsDigestToggle({ variant }: AlertsDigestToggleProps) {
     };
   }, [bulkUrl]);
 
-  // Re-read the authoritative aggregate counts from the server. Used after an
-  // AMBIGUOUS bulk PATCH (timeout) where blind-reverting the optimistic value
-  // could lie if the write actually committed (finding 3).
-  const refetchCounts = useCallback(async () => {
-    try {
-      const r = await fetch(bulkUrl);
-      if (!r.ok) return;
-      const d = (await r.json()) as DigestCounts;
-      setCounts({
-        enabledCount: d.enabledCount ?? 0,
-        totalCount: d.totalCount ?? 0,
-      });
-    } catch {
-      // Nothing better to do — leave the optimistic counts in place.
-    }
-  }, [bulkUrl]);
+  // Re-read the authoritative aggregate counts from the server after an
+  // AMBIGUOUS PATCH (timeout) where blind-reverting the optimistic value could
+  // lie if the write actually committed (finding 3). Uses a BOUNDED-BACKOFF
+  // schedule: aborting the browser fetch does not cancel the server write, so a
+  // late commit can land after the first re-read — the last successful read
+  // wins. If every read fails, flag the failure so a retry affordance shows. An
+  // in-progress newer mutation (epoch advanced) causes a yield so we never
+  // clobber its state.
+  const reconcileCounts = useCallback((): Promise<void> => {
+    const gen = ++countsReconcileGen.current;
+    const epochAtStart = guard.readEpoch();
+    const shouldYield = () =>
+      gen !== countsReconcileGen.current || guard.readEpoch() !== epochAtStart;
+    setCountsReconcileFailed(false);
+    return reconcileWithBackoff(
+      async () => {
+        try {
+          const r = await fetch(bulkUrl);
+          if (!r.ok) return false;
+          const d = (await r.json()) as DigestCounts;
+          if (shouldYield()) return false;
+          setCounts({
+            enabledCount: d.enabledCount ?? 0,
+            totalCount: d.totalCount ?? 0,
+          });
+          return true;
+        } catch {
+          return false;
+        }
+      },
+      shouldYield,
+      DIGEST_RECONCILE_BACKOFF_MS,
+    ).then((outcome) => {
+      if (gen === countsReconcileGen.current) {
+        setCountsReconcileFailed(outcome === "failed");
+      }
+    });
+  }, [bulkUrl, guard]);
+
+  // Single coherent reconciliation entry point (round 6). Drives BOTH state
+  // slices from one call: bumps the parent-owned signal so the per-creator list
+  // re-reads its rows, and re-reads the aggregate counts here. Invoked on a bulk
+  // timeout, on a per-creator row timeout (via `onRequestReconcile` from the
+  // list), and by the retry affordances. The mutation lock is released by the
+  // caller's `finally` BEFORE this runs — reconciliation never holds the lock.
+  const reconcile = useCallback(() => {
+    setReconcileSignal((s) => s + 1);
+    void reconcileCounts();
+  }, [reconcileCounts]);
 
   const { enabledCount, totalCount } = counts;
   const allEnabled = totalCount > 0 && enabledCount === totalCount;
@@ -163,10 +212,13 @@ export function AlertsDigestToggle({ variant }: AlertsDigestToggleProps) {
       if (controller.signal.aborted) {
         // Timeout — an AMBIGUOUS write: the bulk PATCH may or may not have
         // committed. Do NOT blind-revert the optimistic counts (that would lie
-        // if it DID commit). Re-fetch authoritative counts and let the server
-        // decide. The epoch bump invalidates any list GET already in flight.
+        // if it DID commit). Reconcile BOTH slices — the aggregate counts here
+        // AND the already-loaded per-creator rows (finding 2: refreshing counts
+        // alone left every loaded row stale). The epoch bump invalidates any
+        // list GET already in flight; `reconcile()` then re-reads both with a
+        // bounded backoff so a late server commit is still picked up (finding 3).
         guard.bumpEpoch();
-        void refetchCounts();
+        reconcile();
         toast.error("Digest update timed out — refreshing");
       } else {
         setCounts(prev);
@@ -224,6 +276,22 @@ export function AlertsDigestToggle({ variant }: AlertsDigestToggleProps) {
           applies it to everyone; turning it off applies to everyone too.
         </p>
       )}
+      {countsReconcileFailed && (
+        <p
+          className="mt-2 flex items-center gap-2 text-xs text-red-500"
+          data-testid="alerts-digest-counts-error"
+        >
+          Couldn&apos;t confirm the latest digest state.
+          <button
+            type="button"
+            onClick={reconcile}
+            className="font-medium text-[var(--color-primary)] hover:underline"
+            data-testid="alerts-digest-counts-retry"
+          >
+            Retry
+          </button>
+        </p>
+      )}
       <AlertsDigestCreatorList
         variant={variant}
         bulkChange={bulkChange}
@@ -231,6 +299,8 @@ export function AlertsDigestToggle({ variant }: AlertsDigestToggleProps) {
         bulkSaving={saving}
         onBusyChange={handleBusyChange}
         guard={guard}
+        reconcileSignal={reconcileSignal}
+        onRequestReconcile={reconcile}
       />
     </GlassCard>
   );

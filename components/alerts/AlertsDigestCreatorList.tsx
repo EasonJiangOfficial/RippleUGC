@@ -52,6 +52,8 @@ import { useToast } from "@/lib/toast-context";
 import {
   useDigestMutationGuard,
   DIGEST_PATCH_TIMEOUT_MS,
+  DIGEST_RECONCILE_BACKOFF_MS,
+  reconcileWithBackoff,
   type DigestMutationGuard,
 } from "./useDigestMutationGuard";
 import type { AlertsVariant } from "./useUnreadAlerts";
@@ -92,6 +94,16 @@ interface AlertsDigestCreatorListProps {
    *  parent (AlertsDigestToggle) provides it, bulk and row mutations share the
    *  SAME refs. Standalone mounts fall back to an internal one. */
   guard?: DigestMutationGuard;
+  /** Parent-owned reconciliation counter (round 6). When it changes, the list
+   *  re-reads authoritative row state with a bounded backoff — one coherent
+   *  operation with the parent's counts re-read. Standalone mounts drive this
+   *  from an internal counter instead. */
+  reconcileSignal?: number;
+  /** Called on a per-creator row timeout so the PARENT orchestrates the coherent
+   *  reconciliation (bump the shared signal + re-read aggregate counts), rather
+   *  than the list reconciling its rows in isolation and leaving counts stale
+   *  (finding 1). Absent on standalone mounts, which reconcile locally. */
+  onRequestReconcile?: () => void;
 }
 
 const REASON_MSG: Record<string, string> = {
@@ -107,6 +119,8 @@ export function AlertsDigestCreatorList({
   bulkSaving = false,
   onBusyChange,
   guard: guardProp,
+  reconcileSignal,
+  onRequestReconcile,
 }: AlertsDigestCreatorListProps) {
   const toast = useToast();
   // Fall back to an internally-owned guard when mounted without a parent
@@ -133,6 +147,25 @@ export function AlertsDigestCreatorList({
   // stay frozen until this catches up to the latest version, closing the
   // render gap between `saving` clearing and the mirror effect running.
   const [appliedBulkVersion, setAppliedBulkVersion] = useState(0);
+  // Standalone reconciliation counter — used only when there is no parent to
+  // orchestrate (no `onRequestReconcile`). Parented mounts react to the
+  // parent-owned `reconcileSignal` prop instead, so the child list re-read and
+  // the parent counts re-read are one coherent operation (round 6).
+  const [localReconcileSignal, setLocalReconcileSignal] = useState(0);
+  const reconcileTrigger = onRequestReconcile
+    ? reconcileSignal ?? 0
+    : localReconcileSignal;
+  // True when the bounded-backoff list re-read couldn't establish authoritative
+  // row state (every GET failed). Surfaces a retry affordance rather than
+  // leaving confidently-stale rows (round 6, finding 3).
+  const [reconcileFailed, setReconcileFailed] = useState(false);
+  // Fire the coherent reconciliation. Parented → ask the parent (which bumps
+  // the shared signal AND re-reads counts). Standalone → bump the local signal
+  // (list-only reconcile; there are no aggregate counts to reconcile).
+  const triggerReconcile = useCallback(() => {
+    if (onRequestReconcile) onRequestReconcile();
+    else setLocalReconcileSignal((n) => n + 1);
+  }, [onRequestReconcile]);
 
   // Synchronous mirrors of in-flight state, read inside the async list-GET
   // resolve (a closure can't see the latest state, and the GET must know
@@ -148,13 +181,15 @@ export function AlertsDigestCreatorList({
   useEffect(() => {
     creatorsRef.current = creators;
   }, [creators]);
-  // Latest bulk change, readable inside the async list-GET resolve. When a slow
-  // FIRST-load GET carries pre-bulk flags and there are no prior rows to
-  // preserve, we apply this bulk value to the freshly-installed rows instead of
-  // showing the stale flags (a row set is impossible before the list ever
-  // loads, so the only mutation that can race a first GET is a bulk set).
-  const bulkChangeRef = useRef(bulkChange);
-  bulkChangeRef.current = bulkChange;
+  // Read `expanded` inside the reconcile effect without making it a trigger:
+  // only a genuine `reconcileTrigger` change should start a backoff re-read,
+  // never an expand/collapse toggle.
+  const expandedRef = useRef(expanded);
+  expandedRef.current = expanded;
+  // Last reconcile-trigger value we actually acted on. Guards the effect so it
+  // no-ops on mount and on a StrictMode double-invoke (trigger unchanged), and
+  // fires ONLY when the parent (or local) counter genuinely advances.
+  const lastReconcileTrigger = useRef(reconcileTrigger);
 
   // Row controls freeze while a bulk set is in flight AND until its successful
   // value has been mirrored onto row state (version applied). Both the toggle
@@ -220,6 +255,51 @@ export function AlertsDigestCreatorList({
       cancelled = true;
     };
   }, [expanded, apiBase, guard, reloadKey, reloadList]);
+
+  // Bounded-backoff reconciliation of the loaded rows (round 6). Fires ONLY when
+  // `reconcileTrigger` genuinely advances — a bulk/row timeout, or a retry — so
+  // an expand/collapse never re-triggers it. Aborting the browser fetch does NOT
+  // cancel the server write, so the first re-read can race a late commit; we
+  // re-read on a bounded schedule and let the LAST successful read win (finding
+  // 3). If a NEWER mutation lands (epoch advances) we yield so its optimistic /
+  // committed state is never clobbered. If every read fails, flag it so a retry
+  // affordance shows instead of confidently-stale rows.
+  useEffect(() => {
+    if (reconcileTrigger === lastReconcileTrigger.current) return;
+    lastReconcileTrigger.current = reconcileTrigger;
+    // Nothing loaded to reconcile (collapsed / never expanded). The next expand
+    // fetches fresh state anyway.
+    if (!expandedRef.current) return;
+
+    let cancelled = false;
+    const epochAtStart = guard.readEpoch();
+    const shouldYield = () =>
+      cancelled || guard.readEpoch() !== epochAtStart;
+    setReconcileFailed(false);
+    reconcileWithBackoff(
+      async () => {
+        try {
+          const r = await fetch(`${apiBase}/alerts/digest/creators`);
+          if (!r.ok) return false;
+          const d = (await r.json()) as { creators?: CreatorDigestRow[] };
+          if (shouldYield()) return false;
+          setCreators(d.creators ?? []);
+          setLoaded(true);
+          setLoadError(false);
+          return true;
+        } catch {
+          return false;
+        }
+      },
+      shouldYield,
+      DIGEST_RECONCILE_BACKOFF_MS,
+    ).then((outcome) => {
+      if (!cancelled) setReconcileFailed(outcome === "failed");
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [reconcileTrigger, apiBase, guard]);
 
   // Tell the parent whether any row mutation is in flight so it can freeze the
   // bulk switch while a per-row PATCH runs (the inverse of `bulkSaving`).
@@ -303,11 +383,15 @@ export function AlertsDigestCreatorList({
       if (controller.signal.aborted) {
         // Timeout — an AMBIGUOUS write: the PATCH may or may not have committed.
         // Do NOT blind-rollback the optimistic flag (that would lie if it DID
-        // commit). Re-fetch authoritative list state and let the DB decide the
-        // row's value. The epoch bump invalidates any list GET already in
-        // flight so only the fresh re-fetch wins.
+        // commit). Reconcile authoritative state — the row's own value AND (via
+        // the parent) the aggregate counts, which a row-only reload used to
+        // leave stale (finding 1). The epoch bump invalidates any list GET
+        // already in flight; `triggerReconcile()` then re-reads with a bounded
+        // backoff so a late server commit is still picked up (finding 3). The
+        // row lock is released in the `finally` below BEFORE the backoff runs —
+        // reconciliation never holds the lock.
         guard.bumpEpoch();
-        reloadList();
+        triggerReconcile();
         toast.error("Digest update timed out — refreshing");
       } else {
         // A definite failure (non-OK response or network error) — roll back
@@ -380,6 +464,22 @@ export function AlertsDigestCreatorList({
           {!loaded && <p className="text-xs text-themed-dim">Loading…</p>}
           {loaded && loadError && (
             <p className="text-xs text-red-500">Could not load creators.</p>
+          )}
+          {loaded && !loadError && reconcileFailed && (
+            <p
+              className="flex items-center gap-2 text-xs text-red-500"
+              data-testid="alerts-digest-reconcile-error"
+            >
+              Couldn&apos;t confirm the latest digest state.
+              <button
+                type="button"
+                onClick={triggerReconcile}
+                className="font-medium text-[var(--color-primary)] hover:underline"
+                data-testid="alerts-digest-reconcile-retry"
+              >
+                Retry
+              </button>
+            </p>
           )}
           {loaded && !loadError && creators.length === 0 && (
             <p className="text-xs text-themed-dim">No creators yet.</p>

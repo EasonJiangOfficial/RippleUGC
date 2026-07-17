@@ -39,6 +39,51 @@ import { useMemo, useRef } from "react";
  *  rather than blind-rolling-back the optimistic value. */
 export const DIGEST_PATCH_TIMEOUT_MS = 15_000;
 
+/** Spaced delays (ms) for post-timeout reconciliation re-reads (round 6,
+ *  codex finding 3). Aborting the browser `fetch` does NOT cancel the Next
+ *  route / Prisma write, so the FIRST re-read can race a late server commit and
+ *  read the OLD value. We therefore re-read on a small BOUNDED schedule and let
+ *  the LAST successful read win, so a commit that lands within the window is
+ *  picked up. The schedule is bounded (never unbounded polling): a commit that
+ *  lands AFTER the last read is not observed until the next interaction, and if
+ *  every read fails the caller surfaces a retry affordance rather than
+ *  confidently-stale UI. `0` first = read immediately, then at +400ms, +1200ms. */
+export const DIGEST_RECONCILE_BACKOFF_MS: readonly number[] = [0, 400, 1200];
+
+/** Outcome of a bounded-backoff reconciliation: `converged` = at least one read
+ *  applied authoritative state; `failed` = every read in the schedule failed
+ *  (surface a retry); `yielded` = a newer mutation superseded the reconcile
+ *  (its optimistic/committed state wins — do not clobber it). */
+export type ReconcileOutcome = "converged" | "failed" | "yielded";
+
+/**
+ * Run a bounded-backoff reconciliation. Walks `delays`, sleeping the (non-zero)
+ * delay before each `read()`. `read` performs one authoritative GET and applies
+ * it, returning true iff it applied (false on a non-OK / thrown / stale read).
+ * The LAST successful read wins (no early stop), so a late commit that lands
+ * mid-schedule is picked up. `shouldYield` is checked before and after each
+ * read: when it returns true a newer mutation is in progress, so we stop
+ * WITHOUT applying (its state must win). Returns `converged` if any read
+ * applied, `failed` if none did, `yielded` if superseded.
+ */
+export async function reconcileWithBackoff(
+  read: () => Promise<boolean>,
+  shouldYield: () => boolean,
+  delays: readonly number[] = DIGEST_RECONCILE_BACKOFF_MS,
+): Promise<ReconcileOutcome> {
+  let anyApplied = false;
+  for (const delay of delays) {
+    if (delay > 0) {
+      await new Promise<void>((resolve) => setTimeout(resolve, delay));
+    }
+    if (shouldYield()) return "yielded";
+    const applied = await read();
+    if (shouldYield()) return "yielded";
+    if (applied) anyApplied = true;
+  }
+  return anyApplied ? "converged" : "failed";
+}
+
 export interface DigestMutationGuard {
   /** Synchronously take the exclusive bulk lock. Returns false unless the lock
    *  is fully idle (no bulk, no rows). */
