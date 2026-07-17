@@ -13,7 +13,10 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { getPublicCreatorProfile } from "@/lib/marketplace/profile";
+import {
+  getPublicCreatorProfile,
+  isEstablishedPublicProfile,
+} from "@/lib/marketplace/profile";
 import { CreatorProfileView } from "@/components/marketplace/CreatorProfileView";
 
 /** Re-fetch live stats at most every 5 minutes (ISR). */
@@ -31,10 +34,21 @@ export async function generateMetadata({ params }: Params): Promise<Metadata> {
     profile.headline ??
     (profile.bio ? profile.bio.slice(0, 155) : `See ${profile.displayName}'s work, reach, and brand partnerships.`);
   const canonical = `/creators/${profile.slug}`;
+  // A verified creator's page always resolves so they can share their own link,
+  // but keep an unsubstantiated ("empty shell") profile OUT of search indexes:
+  // Googlebot must not be able to DISCOVER a low-quality/abusive profile. An
+  // ESTABLISHED profile (connected-account activity OR portfolio content) stays
+  // indexable. noindex only takes effect on the NEXT crawl — it does not retro-
+  // actively purge already-indexed pages (owner must Request Review in Search
+  // Console to lift the existing Safe Browsing flag).
+  const established = isEstablishedPublicProfile(profile);
   return {
     title,
     description,
     alternates: { canonical },
+    ...(established
+      ? {}
+      : { robots: { index: false, follow: false } }),
     openGraph: {
       title,
       description,

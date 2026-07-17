@@ -67,7 +67,9 @@ import {
   getCreatorProfileEditorData,
   savePortfolioProfile,
   savePortfolioProfileSchema,
+  isEstablishedPublicProfile,
 } from "@/lib/marketplace/profile";
+import type { CreatorPublicProfile } from "@/lib/marketplace/types";
 import type { PortfolioFormValues } from "@/lib/portfolio/schema";
 
 // ─── Fixtures ────────────────────────────────────────────────────────────────
@@ -279,9 +281,9 @@ describe("getPublicCreatorProfile · returns null when no public match", () => {
     expect(where.slug).toBe("katie");
     expect(where.marketplaceListed).toBe(true);
     expect(where.status).toEqual({ not: "DELETED" });
-    // Owner must still be a non-hidden creator (defense-in-depth).
+    // Owner must still be a non-hidden, VERIFIED creator (defense-in-depth).
     expect(where.user).toEqual({
-      is: { role: "CREATOR", marketplaceHidden: false },
+      is: { role: "CREATOR", marketplaceHidden: false, emailVerified: true },
     });
   });
 
@@ -347,6 +349,7 @@ describe("getPublicCreatorProfile · resolve by marketplaceSlug", () => {
       marketplaceSlug: "katie",
       role: "CREATOR",
       marketplaceHidden: false,
+      emailVerified: true,
     });
     // loadCreatorPortfolio scopes by the resolved userId + listed.
     const pfWhere = mockPrisma.portfolio.findFirst.mock.calls[0][0].where;
@@ -362,6 +365,112 @@ describe("getPublicCreatorProfile · resolve by marketplaceSlug", () => {
     mockPrisma.portfolio.findFirst.mockResolvedValue(null);
     expect(await getPublicCreatorProfile("hidden-katie")).toBeNull();
     expect(mockPrisma.connectedAccount.findMany).not.toHaveBeenCalled();
+  });
+});
+
+// ─── getPublicCreatorProfile · VERIFIED-EMAIL gate (unverified abuse shells) ──
+
+describe("getPublicCreatorProfile · verified-email gate", () => {
+  it("scopes the marketplaceSlug resolver to emailVerified:true (unverified → notFound)", async () => {
+    // Model the DB: an unverified creator row EXISTS, but the verified-only filter
+    // must exclude it. The mock honors the gate — returns a row ONLY when the query
+    // is NOT verified-scoped — so a correctly-gated resolver gets null and the page
+    // 404s. Removing `emailVerified:true` makes the mock hand a row back → the
+    // `toBeNull()` assertion goes RED (the intended mutation tripwire).
+    mockPrisma.user.findFirst.mockImplementation(async (arg: any) =>
+      arg?.where?.emailVerified === true ? null : creatorUser(),
+    );
+    mockPrisma.portfolio.findFirst.mockResolvedValue(null);
+
+    const profile = await getPublicCreatorProfile("unverified-katie");
+    expect(profile).toBeNull();
+
+    const where = mockPrisma.user.findFirst.mock.calls[0][0].where;
+    expect(where.emailVerified).toBe(true);
+    // An unresolved (unverified) creator triggers no content reads.
+    expect(mockPrisma.connectedAccount.findMany).not.toHaveBeenCalled();
+  });
+
+  it("resolves a VERIFIED creator (gate present, row matches) → profile built", async () => {
+    // Same gated mock, but the resolver's verified-scoped query DOES match here.
+    mockPrisma.user.findFirst.mockImplementation(async (arg: any) =>
+      arg?.where?.emailVerified === true ? creatorUser() : null,
+    );
+    mockPrisma.portfolio.findFirst.mockResolvedValue(null);
+    wireReads({ accounts: [account({ followersCount: 42 })], stats: [statsRow({ viewCount: 9 })] });
+
+    const profile = await getPublicCreatorProfile("katie");
+    expect(profile).not.toBeNull();
+    expect(profile!.slug).toBe("katie");
+  });
+
+  it("the legacy portfolio-slug fallback also requires a VERIFIED owner", async () => {
+    mockPrisma.user.findFirst.mockResolvedValue(null);
+    mockPrisma.portfolio.findFirst.mockResolvedValue(null);
+    await getPublicCreatorProfile("some-portfolio-slug");
+    const where = mockPrisma.portfolio.findFirst.mock.calls[0][0].where;
+    expect(where.user).toEqual({
+      is: { role: "CREATOR", marketplaceHidden: false, emailVerified: true },
+    });
+  });
+});
+
+// ─── isEstablishedPublicProfile (indexability heuristic) ─────────────────────
+
+describe("isEstablishedPublicProfile", () => {
+  type EstInput = Parameters<typeof isEstablishedPublicProfile>[0];
+  const base: EstInput = {
+    topAccounts: [],
+    followers: 0,
+    videoCount: 0,
+    totalViews: 0,
+    generatedSiteUrl: null,
+    headline: null,
+    bio: null,
+    tags: [],
+  };
+  const acct = {} as CreatorPublicProfile["topAccounts"][number];
+
+  it("empty shell (verified, nothing connected, no portfolio) → NOT established", () => {
+    expect(isEstablishedPublicProfile(base)).toBe(false);
+  });
+  it("whitespace-only headline + bio, otherwise empty → NOT established", () => {
+    expect(
+      isEstablishedPublicProfile({ ...base, headline: "   ", bio: "\n\t " }),
+    ).toBe(false);
+  });
+  it("≥1 connected account (topAccounts) → established", () => {
+    expect(isEstablishedPublicProfile({ ...base, topAccounts: [acct] })).toBe(true);
+  });
+  it("non-zero followers → established", () => {
+    expect(isEstablishedPublicProfile({ ...base, followers: 1200 })).toBe(true);
+  });
+  it("non-zero videoCount → established", () => {
+    expect(isEstablishedPublicProfile({ ...base, videoCount: 3 })).toBe(true);
+  });
+  it("non-zero totalViews → established", () => {
+    expect(isEstablishedPublicProfile({ ...base, totalViews: 50000 })).toBe(true);
+  });
+  it("a live generated portfolio site → established", () => {
+    expect(
+      isEstablishedPublicProfile({
+        ...base,
+        generatedSiteUrl: "https://katie.rippleugc.com",
+      }),
+    ).toBe(true);
+  });
+  it("a real headline → established", () => {
+    expect(
+      isEstablishedPublicProfile({ ...base, headline: "Top 1% beauty UGC" }),
+    ).toBe(true);
+  });
+  it("a real bio → established", () => {
+    expect(
+      isEstablishedPublicProfile({ ...base, bio: "I make DTC brands go viral." }),
+    ).toBe(true);
+  });
+  it("discovery tags → established", () => {
+    expect(isEstablishedPublicProfile({ ...base, tags: ["beauty"] })).toBe(true);
   });
 });
 

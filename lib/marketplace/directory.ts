@@ -19,6 +19,7 @@
  * large. A hard `CREATOR_SCAN_CAP` bounds the scan and is logged when hit so the
  * cutover isn't silent.
  */
+import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { PortfolioFormSchema } from "@/lib/portfolio/schema";
 import { buildPlatformVideos } from "@/lib/community/dashboard/content";
@@ -35,6 +36,30 @@ import type {
 const CREATOR_SCAN_CAP = 2000;
 const DEFAULT_LIMIT = 24;
 const MAX_LIMIT = 60;
+
+/**
+ * The verified-email + "established" gate every crawlable directory scan applies,
+ * as a fresh Prisma `User` where-fragment.
+ *
+ * `emailVerified: true` (the column is a Boolean, not a nullable DateTime) drops
+ * unverified self-signup shells; the `OR` requires REAL substance — at least one
+ * still-connected social account OR a real (non-deleted) portfolio. Together they
+ * keep empty/unverified profiles OUT of the Googlebot-crawlable /marketplace
+ * listing (the discovery entry point that got rippleugc.com Safe-Browsing-flagged)
+ * while every genuinely active creator still lists. Returns a NEW object each call
+ * (no shared mutable filter across queries). HEURISTIC, not a wall — a determined
+ * attacker who connects an account or builds a portfolio can still clear it; it is
+ * defense-in-depth, the primary levers being the verified gate + noindex.
+ */
+function verifiedEstablishedCreatorWhere(): Prisma.UserWhereInput {
+  return {
+    emailVerified: true,
+    OR: [
+      { connectedAccounts: { some: { disconnectedAt: null } } },
+      { portfolios: { some: { status: { not: "DELETED" } } } },
+    ],
+  };
+}
 
 const KNOWN_PLATFORMS: ReadonlySet<string> = new Set([
   "INSTAGRAM",
@@ -351,6 +376,7 @@ export async function buildDirectoryCardsByUserId(
       id: { in: [...userIds] },
       role: "CREATOR",
       marketplaceHidden: false,
+      ...verifiedEstablishedCreatorWhere(),
     },
     select: CREATOR_IDENTITY_SELECT,
   })) as unknown as CreatorIdentityRow[];
@@ -381,6 +407,7 @@ export async function getMarketplaceDirectory(
     where: {
       role: "CREATOR",
       marketplaceHidden: false,
+      ...verifiedEstablishedCreatorWhere(),
     },
     select: CREATOR_IDENTITY_SELECT,
     take: CREATOR_SCAN_CAP,
