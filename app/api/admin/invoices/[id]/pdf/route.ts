@@ -6,6 +6,11 @@
  * blocked (409) — the design intentionally never serves a voided invoice's
  * PDF, even though the record itself is kept for audit purposes.
  *
+ * A post-DRAFT row with s3Path still null (an in-flight ISSUING row, or a stuck
+ * row whose issue() finalize never landed) is NOT served by re-rendering — that
+ * would hand out a "frozen" document rendered from live, possibly-mutated DB
+ * data. It returns an explicit 409 'issuance incomplete' instead.
+ *
  * Must run on the Node runtime (resvg/pdf-lib are native/Node-only) and
  * never be statically optimized (invoice data changes per request).
  */
@@ -34,17 +39,27 @@ export async function GET(_req: NextRequest, { params }: Params) {
   if (!invoice) {
     return NextResponse.json({ error: "Invoice not found" }, { status: 404 });
   }
-  const servable = assertPdfServable(invoice.status);
+  const servable = assertPdfServable(invoice.status, invoice.s3Path);
   if (!servable.ok) {
     return NextResponse.json({ error: servable.error }, { status: 409 });
   }
 
   let bytes: Buffer;
-  if (invoice.s3Path) {
+  if (invoice.status === "DRAFT") {
+    // Preview render on-demand; a DRAFT has no frozen copy.
+    bytes = await renderInvoicePdf(invoiceToRenderData(invoice));
+  } else if (invoice.s3Path) {
+    // ISSUED / PAID: serve the FROZEN copy. Never re-render a supposedly-frozen
+    // document (the assertPdfServable guard already rejected a null s3Path here).
     const blob = await downloadFile(invoice.s3Path);
     bytes = Buffer.from(await blob.arrayBuffer());
   } else {
-    bytes = await renderInvoicePdf(invoiceToRenderData(invoice));
+    // Unreachable: assertPdfServable rejects a non-DRAFT row with a null s3Path.
+    // Defensive belt-and-suspenders — never fall through to a live re-render.
+    return NextResponse.json(
+      { error: "Invoice issuance is incomplete — the frozen PDF is not yet available." },
+      { status: 409 },
+    );
   }
 
   return new NextResponse(new Uint8Array(bytes), {

@@ -5,9 +5,11 @@
  *  1. "Create your own" no longer renders the old one-shot name+color form — it
  *     routes into the guided wizard at /campaigns/new (the STANDARD create flow).
  *  2. The old inline POST /api/campaigns path is gone from this page entirely.
- *  3. Joining an OPEN campaign is a strict regression guard: the Join tab still
- *     lists open campaigns and Join still hits the unchanged
- *     /api/campaigns/joinable/[id]/join endpoint.
+ *  3. Joining an OPEN campaign now ROUTES INTO THE JOIN WIZARD
+ *     (/campaigns/join?master=<id>) instead of the old one-click POST + toast.
+ *     The Join tab still lists open campaigns, but clicking Join navigates —
+ *     it does NOT POST the join from this page (the wizard does the join at its
+ *     own entry). This asserts the NEW contract; it is not a weakened guard.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen, waitFor } from "@testing-library/react";
@@ -147,7 +149,7 @@ describe("Campaigns page · create-your-own routes into the wizard", () => {
     ).toHaveLength(0);
   });
 
-  it("regression: joining an OPEN campaign still hits the unchanged join endpoint", async () => {
+  it("clicking Join on an OPEN campaign routes into the join wizard and does NOT POST the join from this page", async () => {
     const user = userEvent.setup();
     render(<CampaignsPage />);
     await openNewCampaignModal(user);
@@ -158,16 +160,22 @@ describe("Campaigns page · create-your-own routes into the wizard", () => {
 
     await user.click(screen.getByRole("button", { name: /^join$/i }));
 
+    // NEW contract: Join navigates into the guided join wizard, seeded by the
+    // master's id — the wizard performs the actual join at its own entry.
     await waitFor(() =>
-      expect(
-        calls.some(
-          (c) =>
-            c.url === "/api/campaigns/joinable/open1/join" && c.method === "POST",
-        ),
-      ).toBe(true),
+      expect(pushSpy).toHaveBeenCalledWith("/campaigns/join?master=open1"),
     );
 
-    // Joining must NOT route into the create wizard.
+    // The campaigns page itself must NEVER hit the join endpoint anymore — a
+    // one-click POST here is exactly the behavior we replaced.
+    expect(
+      calls.filter(
+        (c) =>
+          c.url.startsWith("/api/campaigns/joinable/") && c.method === "POST",
+      ),
+    ).toHaveLength(0);
+
+    // And it must not route into the CREATE wizard.
     expect(pushSpy).not.toHaveBeenCalledWith("/campaigns/new");
   });
 });

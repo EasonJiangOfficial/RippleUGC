@@ -40,9 +40,22 @@ export interface StepPayProps {
   ) => Promise<string | null>;
   readonly onNext: () => void;
   readonly onBack: () => void;
+  /**
+   * Display-only mode (JOIN wizard, brand replica): the pay lane is set by the
+   * brand, so the editor renders disabled and Continue advances WITHOUT any
+   * PATCH — the joiner can never write pay on a brand replica (the server strip
+   * in PATCH /api/campaigns/[id] is the backstop). Defaults to false.
+   */
+  readonly readOnly?: boolean;
 }
 
-export function StepPay({ campaign, onSave, onNext, onBack }: StepPayProps) {
+export function StepPay({
+  campaign,
+  onSave,
+  onNext,
+  onBack,
+  readOnly = false,
+}: StepPayProps) {
   // Snapshot the editor's initial values once per campaign — the form owns
   // its drafts after mount, so re-renders from parent state churn must not
   // rebuild this object.
@@ -72,22 +85,37 @@ export function StepPay({ campaign, onSave, onNext, onBack }: StepPayProps) {
         icon={DollarSign}
         kicker="Step 4"
         title="Pay structure"
-        sub="Track what you earn per video — this is the same pay editor you'll find on your campaign later. Set your base rate, then add view bonuses or CPM pay on top. Leave anything blank to skip it."
+        sub={
+          readOnly
+            ? "This campaign's pay is set by the brand — shown here so you know what you'll earn. It isn't editable from your side."
+            : "Track what you earn per video — this is the same pay editor you'll find on your campaign later. Set your base rate, then add view bonuses or CPM pay on top. Leave anything blank to skip it."
+        }
       />
 
       <motion.div variants={stepItemVariants}>
-        <Card className="p-5">
+        <Card className="p-5 space-y-4">
+          {readOnly && (
+            <p
+              className="inline-flex items-center gap-1.5 text-xs font-medium text-themed-muted rounded-full border border-themed px-2.5 py-1"
+              role="note"
+            >
+              Set by the brand
+            </p>
+          )}
           <PayStructureForm
             initial={initial}
             saving={saving}
+            readOnly={readOnly}
             onSubmit={handleSubmit}
             renderActions={({ submit, invalid }) => (
               <>
-                <StepError message={error} />
+                {!readOnly && <StepError message={error} />}
                 <StepActions
                   primaryLabel="Continue"
-                  onPrimary={submit}
-                  primaryDisabled={invalid}
+                  // Read-only brand pay never writes: advance straight to the
+                  // next step instead of submitting the (disabled) editor.
+                  onPrimary={readOnly ? onNext : submit}
+                  primaryDisabled={readOnly ? false : invalid}
                   loading={saving}
                   onBack={onBack}
                 />

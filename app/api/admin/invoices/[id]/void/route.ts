@@ -1,9 +1,12 @@
 /**
- * POST /api/admin/invoices/[id]/void — void a DRAFT or ISSUED invoice. The
- * record is kept (never deleted) but blocks pdf/issue/mark-paid afterwards.
+ * POST /api/admin/invoices/[id]/void — void a DRAFT, ISSUING, or ISSUED invoice.
+ * The record is kept (never deleted) but blocks pdf/issue/mark-paid afterwards.
+ * Voiding an ISSUING row is the operator's lever to clear a stuck in-flight
+ * issuance; the issue() finalize/revert CASs are attempt-scoped so they never
+ * resurrect a row voided out from under them.
  *
- * Concurrency: the DRAFT|ISSUED -> VOID transition is a CAS (updateMany
- * where status IN [DRAFT, ISSUED]) so a concurrent void racing another
+ * Concurrency: the DRAFT|ISSUING|ISSUED -> VOID transition is a CAS (updateMany
+ * where status IN [DRAFT, ISSUING, ISSUED]) so a concurrent void racing another
  * lifecycle call (e.g. mark-paid) can't both "win".
  */
 import { NextRequest, NextResponse } from "next/server";
@@ -29,7 +32,7 @@ export async function POST(_req: NextRequest, { params }: Params) {
   }
 
   const won = await prisma.invoice.updateMany({
-    where: { id, status: { in: ["DRAFT", "ISSUED"] } },
+    where: { id, status: { in: ["DRAFT", "ISSUING", "ISSUED"] } },
     data: { status: "VOID" },
   });
   if (won.count === 0) {
