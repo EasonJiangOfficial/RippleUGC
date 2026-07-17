@@ -1,32 +1,138 @@
 /**
- * Shared helper to fetch SiteSettings (upserts default row if missing).
+ * Shared helper to fetch SiteSettings.
+ *
+ * K-5 (codex findings 4 + 7): this is a PURE READ — `findUnique` + in-memory
+ * defaults, NEVER a write-capable `upsert`. Seeding the singleton row lazily on
+ * read made the funding-preview GET a writer (a write on a read-only route) AND
+ * forced a SECOND pooled connection inside the funding-locked Connect transfer tx
+ * (`createTransfer → assertEnabled → getSiteSettings`), which self-blocks at
+ * `connection_limit=1` and amplifies pool exhaustion under concurrent workers. The
+ * `default` row is now seeded by migration (…_seed_site_settings_default) and by
+ * the admin settings/costs `upsert` on first write; a read never creates it.
  */
 import { prisma } from "@/lib/prisma";
-import type { SiteSettings } from "@prisma/client";
+import { Prisma, type SiteSettings } from "@prisma/client";
 
 let cached: SiteSettings | null = null;
 let cachedAt = 0;
 const CACHE_TTL_MS = 30_000; // 30 seconds
 
 /**
- * Returns the single SiteSettings row, creating it with defaults if it
- * doesn't exist yet.  Result is cached in-memory for 30 s to avoid
- * hitting the DB on every request.
+ * In-memory mirror of the schema `@default(...)` for every column. This is what a
+ * SEEDED `default` row looks like (both payout kill switches default ON in the
+ * schema). It is NOT the value returned for a genuinely absent row — see
+ * `absentRowFailClosedSettings` (L-2): a MISSING row fails the two payout money
+ * seams CLOSED. Never persisted; the migration/admin-write path owns the real row.
  */
-export async function getSiteSettings(): Promise<SiteSettings> {
-  if (cached && Date.now() - cachedAt < CACHE_TTL_MS) {
+function defaultSiteSettings(): SiteSettings {
+  return {
+    id: "default",
+    prePostScrollMin: 5,
+    postPostScrollMin: 5,
+    maxFreeRefreshes: 1,
+    maxProRefreshes: 3,
+    maxMaxRefreshes: 5,
+    viewFreezeDays: 30,
+    maintenanceMode: false,
+    stripeConnectEnabled: true,
+    wisePayoutsEnabled: true,
+    inspirationAutoRefresh: true,
+    inspirationRefreshHour: 3,
+    inspirationMaxScrapePerRun: 100,
+    autoRefreshEnabled: true,
+    autoRefreshHour: 6,
+    refreshOrchestratorHour: null,
+    costOverrides: {},
+    brandSeatPriceUsd: new Prisma.Decimal(49),
+    brandCalendlyUrl: null,
+    opsAlertEmails: null,
+    updatedAt: new Date(),
+  };
+}
+
+/**
+ * L-2 (Lens-3 LOW#2): fail-CLOSED fallback for a genuinely ABSENT SiteSettings row.
+ *
+ * A missing `default` row means the seed migration (…_seed_site_settings_default)
+ * has NOT applied yet — a fresh/unseeded DB, or a deploy-ordering window where the
+ * worker reads settings before the migration runs. In that state the two payout
+ * MONEY seams must NEVER default ON: a missing settings row must never enable money
+ * movement. So this overrides `stripeConnectEnabled` and `wisePayoutsEnabled` to
+ * FALSE while leaving every OTHER field at its schema default (a missing row still
+ * yields sane non-money defaults — refresh caps, freeze window, seat price, etc.).
+ *
+ * This is reached ONLY when `findUnique` → null. When the row EXISTS (the normal,
+ * seeded case) the row's real values win and this is never consulted — so a seeded
+ * schema default of ON is preserved exactly.
+ */
+function absentRowFailClosedSettings(): SiteSettings {
+  return {
+    ...defaultSiteSettings(),
+    stripeConnectEnabled: false,
+    wisePayoutsEnabled: false,
+  };
+}
+
+/**
+ * Returns the single SiteSettings row, or a fail-CLOSED fallback when it does not
+ * exist yet (L-2: a missing row disables both payout money seams; all other fields
+ * keep their schema default). Result is cached in-memory for 30 s to avoid hitting
+ * the DB on every request; `{ fresh: true }` bypasses the cache (money kill-switch
+ * freshness). NEVER writes — see the module doc comment.
+ */
+export async function getSiteSettings(opts?: {
+  fresh?: boolean;
+}): Promise<SiteSettings> {
+  if (!opts?.fresh && cached && Date.now() - cachedAt < CACHE_TTL_MS) {
     return cached;
   }
 
-  const settings = await prisma.siteSettings.upsert({
+  const row = await prisma.siteSettings.findUnique({
     where: { id: "default" },
-    update: {},
-    create: { id: "default" },
   });
+  // L-2: a genuinely absent row fails the payout money seams CLOSED (never ON).
+  const settings = row ?? absentRowFailClosedSettings();
 
   cached = settings;
   cachedAt = Date.now();
   return settings;
+}
+
+/**
+ * Returns the master Stripe Connect payouts switch (`SiteSettings.stripeConnectEnabled`,
+ * default ON). Replaces the legacy `STRIPE_CONNECT_ENABLED` env flag.
+ *
+ * ⚠️ KILL-SWITCH FRESHNESS: the worker runs in a SEPARATE process with its OWN
+ * 30 s cache, and `invalidateSettingsCache()` only clears the web process that
+ * handled the admin PATCH. For MONEY-MOVEMENT seams (the worker payout tick, the
+ * Connect payouts worker's `enabled()` gate, and the cycle-close routing
+ * decision) pass `{ fresh: true }` so toggling OFF halts payouts within one tick
+ * instead of up to 30 s later. Non-money read seams (funding-source 404 probes,
+ * roster chip, webhook dispatch) may use the cached read.
+ */
+export async function getStripeConnectEnabled(opts?: {
+  fresh?: boolean;
+}): Promise<boolean> {
+  const settings = await getSiteSettings(opts);
+  return settings.stripeConnectEnabled;
+}
+
+/**
+ * Returns the master Wise batch-payout switch (`SiteSettings.wisePayoutsEnabled`,
+ * default ON). INDEPENDENT of `stripeConnectEnabled` — Wise pays creators from the
+ * brand's OWN Wise balance, a separate rail, so the two kill switches never gate
+ * each other.
+ *
+ * ⚠️ KILL-SWITCH FRESHNESS: same worker/web split-cache caveat as
+ * `getStripeConnectEnabled` — the cycle-close routing decision is a MONEY seam, so
+ * it passes `{ fresh: true }` to halt the Wise lane within one close instead of up
+ * to 30 s later.
+ */
+export async function getWisePayoutsEnabled(opts?: {
+  fresh?: boolean;
+}): Promise<boolean> {
+  const settings = await getSiteSettings(opts);
+  return settings.wisePayoutsEnabled;
 }
 
 /** Invalidate the in-memory cache (call after PATCH). */

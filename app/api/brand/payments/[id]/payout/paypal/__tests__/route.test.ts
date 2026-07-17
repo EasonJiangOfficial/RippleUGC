@@ -15,6 +15,14 @@ vi.mock("@/lib/brand-auth", () => ({
   requireBrandOwner: (...args: unknown[]) => mockRequireBrandSession(...args),
 }));
 
+// Codex G13(b): the Pay-Now route gained an OWNER check + admin-impersonation guard.
+const mockGuardImpersonation = vi.hoisted(() =>
+  vi.fn<() => Promise<Response | null>>(async () => null),
+);
+vi.mock("@/lib/admin/impersonation", () => ({
+  guardAdminImpersonation: () => mockGuardImpersonation(),
+}));
+
 // ── Mock Prisma ────────────────────────────────────────────────────────────
 const mockPrisma = vi.hoisted(() => {
   // The settle claim now runs inside prisma.$transaction under the campaign
@@ -124,6 +132,7 @@ describe("POST /api/brand/payments/[id]/payout/paypal", () => {
   beforeEach(() => {
     vi.clearAllMocks();
 
+    mockGuardImpersonation.mockResolvedValue(null); // not impersonating by default
     mockRequireBrandSession.mockResolvedValue(brandSession);
     mockPrisma.payment.findUnique.mockResolvedValue(basePayment());
     mockPrisma.payment.update.mockResolvedValue({});
@@ -166,6 +175,32 @@ describe("POST /api/brand/payments/[id]/payout/paypal", () => {
     const res = await POST(req(), ctx("pay-1"));
     expect(res.status).toBe(401);
     expect(mockPrisma.payment.findUnique).not.toHaveBeenCalled();
+  });
+
+  it("G13(b): a MANAGER (non-OWNER) is 403'd BEFORE any payment lookup or PayPal call", async () => {
+    mockRequireBrandSession.mockResolvedValueOnce({
+      userId: "brand-1",
+      brandId: "brand-1",
+      teamRole: "MANAGER",
+      error: null,
+    });
+
+    const res = await POST(req(), ctx("pay-1"));
+    expect(res.status).toBe(403);
+    expect(mockPrisma.payment.findUnique).not.toHaveBeenCalled();
+    expect(mockSendPayPalPayout).not.toHaveBeenCalled();
+    expect(mockGuardImpersonation).not.toHaveBeenCalled();
+  });
+
+  it("G13(b): an admin acting-AS a brand (impersonation guard 403) cannot Pay-Now", async () => {
+    mockGuardImpersonation.mockResolvedValue(
+      new Response(JSON.stringify({ error: "impersonation" }), { status: 403 }),
+    );
+
+    const res = await POST(req(), ctx("pay-1"));
+    expect(res.status).toBe(403);
+    expect(mockPrisma.payment.findUnique).not.toHaveBeenCalled();
+    expect(mockSendPayPalPayout).not.toHaveBeenCalled();
   });
 
   it("returns 403 for non-brand users", async () => {
@@ -391,6 +426,7 @@ describe("POST /api/brand/payments/[id]/payout/paypal", () => {
 describe("POST /api/brand/payments/[id]/payout/paypal — self-payment + detached guards", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mockGuardImpersonation.mockResolvedValue(null); // not impersonating by default
     mockRequireBrandSession.mockResolvedValue(brandSession);
     mockPrisma.payment.update.mockResolvedValue({});
     mockPrisma.payoutTransfer.findUnique.mockResolvedValue(null);

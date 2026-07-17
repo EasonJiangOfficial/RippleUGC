@@ -37,6 +37,9 @@ const mockUserUpdate = vi.fn();
 const mockUserUpdateMany = vi.fn();
 const mockStripeEventUpsert = vi.fn();
 const mockStripeEventUpdate = vi.fn();
+const mockPortfolioFindFirst = vi.fn();
+const mockFundingFindFirst = vi.fn();
+const mockPayoutTransferCount = vi.fn();
 vi.mock("@/lib/prisma", () => ({
   prisma: {
     user: {
@@ -45,7 +48,17 @@ vi.mock("@/lib/prisma", () => ({
       update: (...args: unknown[]) => mockUserUpdate(...args),
       updateMany: (...args: unknown[]) => mockUserUpdateMany(...args),
     },
-    portfolio: { findUnique: vi.fn() },
+    portfolio: {
+      findUnique: vi.fn(),
+      findFirst: (...args: unknown[]) => mockPortfolioFindFirst(...args),
+    },
+    // Codex G11(b): charge.refunded now maps a funding by its PI + counts transfers.
+    payCycleFunding: {
+      findFirst: (...args: unknown[]) => mockFundingFindFirst(...args),
+    },
+    payoutTransfer: {
+      count: (...args: unknown[]) => mockPayoutTransferCount(...args),
+    },
     portfolioJob: { create: vi.fn(), update: vi.fn() },
     stripeEvent: {
       upsert: (...args: unknown[]) => mockStripeEventUpsert(...args),
@@ -54,9 +67,36 @@ vi.mock("@/lib/prisma", () => ({
   },
 }));
 
+// ── Mock the Connect worker handlers ───────────────────────────────────────
+// F3/F4: the route routes charge.refunded → handleFundingChargeRefunded and
+// charge.dispute.closed → handleFundingChargeDisputeClosed BEFORE the local
+// platform reversal fallback. Mocked here so this is a pure DISPATCH-routing test;
+// the deep halt/alert behaviour is unit-tested in connect-payouts-worker.test.ts.
+const mockHandleFundingRefunded = vi.fn();
+const mockHandleFundingDisputeClosed = vi.fn();
+vi.mock("@/lib/stripe/connect-payouts-worker", () => ({
+  handleConnectedAccountPayoutEvent: vi.fn(),
+  handleFundingChargeDisputeClosed: (...a: unknown[]) =>
+    mockHandleFundingDisputeClosed(...a),
+  handleFundingChargeDisputeCreated: vi.fn(async () => ({ count: 0 })),
+  handleFundingChargeRefunded: (...a: unknown[]) =>
+    mockHandleFundingRefunded(...a),
+  handleFundingPaymentIntentFailed: vi.fn(),
+  handleFundingPaymentIntentSucceeded: vi.fn(),
+  handlePayoutTransferEvent: vi.fn(),
+  rearmIneligibleTransfersOnAccountReady: vi.fn(),
+}));
+
 // ── Mock downstream side-effects ───────────────────────────────────────────
 vi.mock("@/lib/portfolio/lifecycle", () => ({ markPaid: vi.fn() }));
 vi.mock("@/lib/portfolio/queue", () => ({ enqueuePortfolioJob: vi.fn() }));
+
+const mockRecordAlert = vi.fn<(...args: unknown[]) => Promise<void>>(
+  async () => {},
+);
+vi.mock("@/lib/alerts/record", () => ({
+  recordAlert: (...args: unknown[]) => mockRecordAlert(...args),
+}));
 
 import { POST } from "../route";
 
@@ -78,6 +118,10 @@ describe("POST /api/stripe/webhook", () => {
     mockStripeEventUpsert.mockResolvedValue({ id: "ledger_1", succeeded: false });
     mockStripeEventUpdate.mockResolvedValue({});
     mockPlanForPriceId.mockReturnValue("PRO");
+    // F3/F4 default: no funding match, so a charge.refunded / dispute.closed falls
+    // through to the local platform reversal fallback.
+    mockHandleFundingRefunded.mockResolvedValue({ count: 0 });
+    mockHandleFundingDisputeClosed.mockResolvedValue({ count: 0 });
   });
 
   it("returns 400 when the stripe-signature header is missing", async () => {
@@ -145,6 +189,62 @@ describe("POST /api/stripe/webhook", () => {
     const res = await POST(makeReq("{}", "sig"));
     expect(res.status).toBe(200);
   });
+
+  // ── F3: charge.refunded routed to the funding-refund handler FIRST ──
+  it("F3: charge.refunded on a brand funding charge is routed to handleFundingChargeRefunded, which (on a match) SHORT-CIRCUITS the platform reversal fallback", async () => {
+    mockConstructEvent.mockReturnValue({
+      id: "evt_fund_refund",
+      type: "charge.refunded",
+      // No event.account → a PLATFORM charge (the funding ACH debit).
+      data: { object: { id: "ch_f", payment_intent: "pi_fund" } },
+    });
+    // The funding handler matched a PayCycleFunding (and, in prod, atomically
+    // flipped it REFUNDED + halted its unsent transfers — see the worker unit test).
+    mockHandleFundingRefunded.mockResolvedValue({ count: 1 });
+
+    const res = await POST(makeReq("{}", "sig"));
+
+    expect(res.status).toBe(200);
+    // The handler ran with the refunded Charge object.
+    expect(mockHandleFundingRefunded).toHaveBeenCalledTimes(1);
+    expect(mockHandleFundingRefunded).toHaveBeenCalledWith(
+      expect.objectContaining({ id: "ch_f", payment_intent: "pi_fund" }),
+    );
+    // A funding match breaks the dispatch: the platform plan/user reversal fallback
+    // (findFirst funding probe + user lookup) is NEVER reached.
+    expect(mockFundingFindFirst).not.toHaveBeenCalled();
+    expect(mockUserFindFirst).not.toHaveBeenCalled();
+  });
+
+  it("F3 NEGATIVE: charge.refunded with NO funding match falls through to the platform reversal path (silent skip when there is also no plan/user)", async () => {
+    mockConstructEvent.mockReturnValue({
+      id: "evt_unmatched",
+      type: "charge.refunded",
+      data: { object: { id: "ch_u", payment_intent: "pi_none", customer: "cus_x" } },
+    });
+    mockHandleFundingRefunded.mockResolvedValue({ count: 0 }); // no funding matched
+    mockPortfolioFindFirst.mockResolvedValue(null);
+    mockFundingFindFirst.mockResolvedValue(null); // not a funding charge in the fallback either
+    mockUserFindFirst.mockResolvedValue(null); // not a plan customer either
+
+    const res = await POST(makeReq("{}", "sig"));
+
+    expect(res.status).toBe(200);
+    // The funding handler was consulted first, then the fallback ran (no match → skip).
+    expect(mockHandleFundingRefunded).toHaveBeenCalledTimes(1);
+    expect(mockUserFindFirst).toHaveBeenCalled();
+    expect(
+      mockRecordAlert.mock.calls.filter(
+        (c) =>
+          (c[0] as { code?: string }).code ===
+          "STRIPE_CONNECT_FUNDING_REFUNDED",
+      ),
+    ).toHaveLength(0);
+  });
+
+  // (F4 charge.dispute.closed dispatch — including the connected-account no-op — is
+  // covered in charge-reversal-visibility.test.ts, which mocks getStripeConnectEnabled
+  // so the Connect-gated event actually dispatches.)
 
   it("maps subscription price IDs to the stored plan", async () => {
     mockConstructEvent.mockReturnValue({

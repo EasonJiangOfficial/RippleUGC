@@ -83,6 +83,85 @@ export async function wiseGetProfiles(
   );
 }
 
+/**
+ * A single Wise balance account (v4). We only read the available `amount` and
+ * `currency` — enough for the batch pre-flight (is there enough USD to cover the
+ * whole cycle?). Wise returns `amount.value` as the AVAILABLE balance (reserved
+ * funds are exposed separately as `reservedAmount`), so summing `amount.value`
+ * over the USD STANDARD balances is the spendable figure.
+ */
+export interface WiseBalance {
+  currency: string;
+  amount: { value: number; currency: string };
+}
+
+/**
+ * Fetches the brand's Wise balance accounts (v4 balances endpoint). Used by the
+ * batch pre-flight to confirm the brand has enough available USD to cover the whole
+ * cycle BEFORE any transfer is sent (all-or-nothing — never half-drain a cycle).
+ *
+ * Returns null on ANY error (network, auth, unexpected shape) so the caller can
+ * fail closed and send NOTHING rather than proceed on an unknown balance.
+ *
+ * NOTE (assumption, logged as a CONCERN): validated against Wise's DOCUMENTED v4
+ * balances contract — `GET /v4/profiles/{profileId}/balances?types=STANDARD`
+ * returns an array of balance objects each with `{ currency, amount: { value } }`.
+ * Not exercised against a live/sandbox Wise account in this change.
+ */
+export async function wiseGetBalances(
+  token: string,
+  live: boolean,
+  profileId: number,
+): Promise<WiseBalance[] | null> {
+  const base = getWiseBaseUrl(live);
+
+  let res: Response;
+  try {
+    res = await fetch(`${base}/v4/profiles/${profileId}/balances?types=STANDARD`, {
+      method: "GET",
+      headers: {
+        Authorization: `Bearer ${token}`,
+        Accept: "application/json",
+      },
+      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+    });
+  } catch {
+    return null;
+  }
+
+  if (!res.ok) return null;
+
+  let parsed: unknown;
+  try {
+    parsed = await res.json();
+  } catch {
+    return null;
+  }
+
+  if (!Array.isArray(parsed)) return null;
+
+  return (parsed as WiseBalance[]).filter(
+    (b) =>
+      b != null &&
+      typeof b.currency === "string" &&
+      b.amount != null &&
+      typeof b.amount.value === "number",
+  );
+}
+
+/**
+ * Sums the AVAILABLE balance (in dollars) the brand holds in the given currency.
+ * Case-insensitive currency match; returns 0 when there is no matching balance.
+ */
+export function sumAvailableBalance(
+  balances: WiseBalance[],
+  currency: string,
+): number {
+  return balances
+    .filter((b) => b.currency.toUpperCase() === currency.toUpperCase())
+    .reduce((sum, b) => sum + b.amount.value, 0);
+}
+
 function describeProfile(profile: WiseProfile): string {
   const { details } = profile;
   if (details?.businessName) return details.businessName;

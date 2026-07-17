@@ -37,7 +37,7 @@ import {
   calculateLivePayCycleOwedEntries,
   payCycleEarningsCampaignSelect,
 } from "@/lib/pay-cycle-service";
-import { STRIPE_CONNECT_ENABLED } from "@/lib/feature-flags";
+import { getStripeConnectEnabled } from "@/lib/site-settings";
 import {
   derivePayoutChipStatus,
   type PayoutChipStatus,
@@ -75,9 +75,9 @@ interface RosterCreator {
    */
   viewsSyncedAt: string | null;
   /**
-   * Stripe Connect payout-pipeline chip status. ONLY present when
-   * STRIPE_CONNECT_ENABLED — omitted entirely otherwise so the roster UI
-   * renders no Connect chip until the feature ships.
+   * Stripe Connect payout-pipeline chip status. ONLY present when the Stripe
+   * Connect admin toggle (SiteSettings.stripeConnectEnabled) is ON — omitted
+   * entirely otherwise so the roster UI renders no Connect chip.
    */
   connectStatus?: PayoutChipStatus;
 }
@@ -201,7 +201,7 @@ export async function GET(_req: NextRequest, { params }: Params) {
   // ZERO extra queries and attach no `connectStatus`, so the roster behaves
   // exactly as before the feature existed. When on, derive each creator's chip
   // from their ConnectedPayoutAccount + this cycle's funding batch + transfer.
-  const connectByCreator = STRIPE_CONNECT_ENABLED
+  const connectByCreator = (await getStripeConnectEnabled())
     ? await buildConnectStatusByCreator({ payCycleId, creatorIds })
     : null;
 

@@ -1,18 +1,23 @@
 /**
- * B2 — refund/dispute visibility for PLATFORM (plan + portfolio) charges.
+ * B2 + Codex B3 — refund/dispute visibility for PLATFORM (plan + portfolio) charges.
  *
- * Corrected contract (gate round): the Connect-vs-platform split is decided by
- * `event.account`, NOT by "did a funding row match".
- *   - `event.account` SET  → Connect / connected-account reversal. The funding
- *     worker owns disputes; refunds are the connected account's own activity.
- *     No platform plan/portfolio alert.
- *   - `event.account` UNSET → PLATFORM charge. Match a Portfolio one-time charge
- *     by `stripePaymentIntentId` first (suppressing the intentional
- *     entitled-owner refund where `paidAt` is null), else a plan subscription
- *     charge by the User's `stripeCustomerId`. Alert-only (no auto-downgrade).
+ * Corrected contract (Codex B3): our funding PaymentIntent is created on the
+ * PLATFORM account (the fund job calls paymentIntents.create with NO stripeAccount
+ * option), so a dispute on OUR ACH funding charge arrives as a PLATFORM event with
+ * NO event.account. The dispute split is therefore:
+ *   - `event.account` SET   → the connected creator's OWN Stripe activity on their
+ *     OWN account. Neither our funding charge nor a platform plan/portfolio charge
+ *     → NO-OP (mirrors the charge.refunded connected-account branch).
+ *   - `event.account` UNSET → PLATFORM event. Try the FUNDING dispute handler FIRST
+ *     (it matches the dispute's charge→payment_intent against PayCycleFunding and
+ *     marks it DISPUTED). If a funding row matched (count > 0) we're done. Otherwise
+ *     fall through to the platform plan/portfolio alert: match a Portfolio one-time
+ *     charge by `stripePaymentIntentId` (suppressing the intentional entitled-owner
+ *     refund where `paidAt` is null), else a plan subscription charge by the User's
+ *     `stripeCustomerId`. Alert-only (no auto-downgrade).
  *
- * `charge.refunded` is now retry-on-failure (it has a real handler), so a
- * transient failure returns 500 and Stripe redelivers.
+ * `charge.refunded` is retry-on-failure (it has a real handler), so a transient
+ * failure returns 500 and Stripe redelivers.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { NextRequest } from "next/server";
@@ -35,6 +40,11 @@ const mockUserFindFirst = vi.fn();
 const mockPortfolioFindFirst = vi.fn();
 const mockStripeEventUpsert = vi.fn();
 const mockStripeEventUpdate = vi.fn();
+// Codex G11(b): alertPlatformChargeReversal now probes for a Connect FUNDING charge
+// (by PI) between the portfolio and the plan lookups. These platform-path tests match
+// no funding → findFirst null, count 0.
+const mockFundingFindFirst = vi.fn();
+const mockPayoutTransferCount = vi.fn();
 vi.mock("@/lib/prisma", () => ({
   prisma: {
     user: {
@@ -48,6 +58,12 @@ vi.mock("@/lib/prisma", () => ({
       findUnique: vi.fn(),
       update: vi.fn(),
     },
+    payCycleFunding: {
+      findFirst: (...args: unknown[]) => mockFundingFindFirst(...args),
+    },
+    payoutTransfer: {
+      count: (...args: unknown[]) => mockPayoutTransferCount(...args),
+    },
     portfolioJob: { create: vi.fn(), update: vi.fn() },
     stripeEvent: {
       upsert: (...args: unknown[]) => mockStripeEventUpsert(...args),
@@ -58,7 +74,11 @@ vi.mock("@/lib/prisma", () => ({
 
 // Connect ENABLED so charge.dispute.created (a Connect event type) is dispatched
 // rather than acked-and-dropped.
-vi.mock("@/lib/feature-flags", () => ({ STRIPE_CONNECT_ENABLED: true }));
+vi.mock("@/lib/site-settings", () => ({
+  getStripeConnectEnabled: vi.fn(async () => true),
+  getSiteSettings: vi.fn(),
+  invalidateSettingsCache: vi.fn(),
+}));
 
 const mockInsertLedger = vi.fn();
 const mockMarkLedgerProcessed = vi.fn();
@@ -69,13 +89,25 @@ vi.mock("@/lib/stripe/event-ledger", () => ({
 }));
 
 const mockHandleFundingDispute = vi.fn();
+// F3/F4: the route now routes charge.refunded → handleFundingChargeRefunded and
+// charge.dispute.closed → handleFundingChargeDisputeClosed BEFORE the platform
+// fallback. Mocked here (deep halt/alert behaviour is unit-tested in
+// connect-payouts-worker.test.ts) so these platform-path tests can control whether
+// a funding match short-circuits the platform reversal alert.
+const mockHandleFundingRefunded = vi.fn();
+const mockHandleFundingDisputeClosed = vi.fn();
 vi.mock("@/lib/stripe/connect-payouts-worker", () => ({
   handleFundingChargeDisputeCreated: (...a: unknown[]) =>
     mockHandleFundingDispute(...a),
+  handleFundingChargeDisputeClosed: (...a: unknown[]) =>
+    mockHandleFundingDisputeClosed(...a),
+  handleFundingChargeRefunded: (...a: unknown[]) =>
+    mockHandleFundingRefunded(...a),
   handleConnectedAccountPayoutEvent: vi.fn(),
   handleFundingPaymentIntentFailed: vi.fn(),
   handleFundingPaymentIntentSucceeded: vi.fn(),
   handlePayoutTransferEvent: vi.fn(),
+  rearmIneligibleTransfersOnAccountReady: vi.fn(),
 }));
 
 vi.mock("@/lib/portfolio/lifecycle", () => ({
@@ -112,13 +144,19 @@ beforeEach(() => {
   mockInsertLedger.mockResolvedValue({ inserted: true, succeeded: false });
   mockMarkLedgerProcessed.mockResolvedValue({});
   mockHandleFundingDispute.mockResolvedValue({ count: 0 });
+  // F3/F4 default: no funding match, so charge.refunded / dispute.closed fall
+  // through to the platform plan/portfolio reversal path these tests exercise.
+  mockHandleFundingRefunded.mockResolvedValue({ count: 0 });
+  mockHandleFundingDisputeClosed.mockResolvedValue({ count: 0 });
   mockRecordAlert.mockResolvedValue(undefined);
   mockPortfolioFindFirst.mockResolvedValue(null);
   mockUserFindFirst.mockResolvedValue(null);
+  mockFundingFindFirst.mockResolvedValue(null); // not a Connect funding charge
+  mockPayoutTransferCount.mockResolvedValue(0);
 });
 
 describe("charge.dispute.created — Connect vs platform split on event.account", () => {
-  it("Connect dispute (event.account set) → funding handler, NO plan alert", async () => {
+  it("Codex B3: a connected-account dispute (event.account SET) is a NO-OP — creator's own dispute, not our funding charge", async () => {
     mockConstructEvent.mockReturnValue({
       id: "evt_dispute_connect",
       type: "charge.dispute.created",
@@ -130,24 +168,54 @@ describe("charge.dispute.created — Connect vs platform split on event.account"
     const res = await POST(makeReq());
 
     expect(res.status).toBe(200);
-    expect(mockHandleFundingDispute).toHaveBeenCalledTimes(1);
-    expect(mockHandleFundingDispute).toHaveBeenCalledWith(
-      expect.objectContaining({ id: "dp_conn" }),
-    );
-    // A Connect dispute never resolves a platform entity or fires an alert.
+    // event.account SET → the creator's OWN activity on their OWN account. Our
+    // funding charge lives on the PLATFORM (no event.account), so this must NOT be
+    // routed to the funding handler, and it is not a platform plan/portfolio charge
+    // either. No handler, no lookup, no alert. Mutation-smoke: route event.account
+    // to the funding handler (the old wrong behavior) and this goes RED.
+    expect(mockHandleFundingDispute).not.toHaveBeenCalled();
     expect(mockChargeRetrieve).not.toHaveBeenCalled();
     expect(mockPortfolioFindFirst).not.toHaveBeenCalled();
     expect(mockUserFindFirst).not.toHaveBeenCalled();
     expect(mockRecordAlert).not.toHaveBeenCalled();
   });
 
-  it("platform subscription dispute (no event.account) → ERROR plan alert, funding handler NOT called", async () => {
+  it("Codex B3: OUR funding dispute (no event.account, funding handler matches) marks DISPUTED and fires NO platform alert", async () => {
+    mockConstructEvent.mockReturnValue({
+      id: "evt_dispute_funding",
+      type: "charge.dispute.created",
+      livemode: false,
+      data: { object: { id: "dp_fund", charge: "ch_fund" } },
+    });
+    // A funding row matched → this WAS our platform ACH funding charge.
+    mockHandleFundingDispute.mockResolvedValue({ count: 1 });
+
+    const res = await POST(makeReq());
+
+    expect(res.status).toBe(200);
+    // The funding handler is tried FIRST on a platform-scoped dispute...
+    expect(mockHandleFundingDispute).toHaveBeenCalledTimes(1);
+    expect(mockHandleFundingDispute).toHaveBeenCalledWith(
+      expect.objectContaining({ id: "dp_fund" }),
+    );
+    // ...and because it matched (count > 0), we short-circuit — NO platform lookup,
+    // NO plan/portfolio alert. Mutation-smoke: drop the count>0 short-circuit and a
+    // spurious platform alert (or charge retrieve) appears → RED.
+    expect(mockChargeRetrieve).not.toHaveBeenCalled();
+    expect(mockPortfolioFindFirst).not.toHaveBeenCalled();
+    expect(mockUserFindFirst).not.toHaveBeenCalled();
+    expect(mockRecordAlert).not.toHaveBeenCalled();
+  });
+
+  it("platform subscription dispute (no event.account, funding handler no match) → ERROR plan alert", async () => {
     mockConstructEvent.mockReturnValue({
       id: "evt_dispute_platform",
       type: "charge.dispute.created",
       livemode: false,
       data: { object: { id: "dp_plan", charge: "ch_plan" } },
     });
+    // No funding row matched → this is a real PLATFORM plan/portfolio charge.
+    mockHandleFundingDispute.mockResolvedValue({ count: 0 });
     mockChargeRetrieve.mockResolvedValue({
       id: "ch_plan",
       payment_intent: "pi_plan",
@@ -163,8 +231,9 @@ describe("charge.dispute.created — Connect vs platform split on event.account"
     const res = await POST(makeReq());
 
     expect(res.status).toBe(200);
-    // Platform dispute: NOT routed through the funding handler.
-    expect(mockHandleFundingDispute).not.toHaveBeenCalled();
+    // Codex B3: the funding handler is consulted FIRST (matched nothing)...
+    expect(mockHandleFundingDispute).toHaveBeenCalledTimes(1);
+    // ...then we fall through to the platform plan alert.
     expect(mockChargeRetrieve).toHaveBeenCalledWith("ch_plan");
     expect(mockPortfolioFindFirst).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -188,13 +257,14 @@ describe("charge.dispute.created — Connect vs platform split on event.account"
     );
   });
 
-  it("platform portfolio dispute (PI matches a portfolio) → ERROR portfolio-scoped alert", async () => {
+  it("platform portfolio dispute (no event.account, funding no match, PI matches a portfolio) → ERROR portfolio-scoped alert", async () => {
     mockConstructEvent.mockReturnValue({
       id: "evt_dispute_portfolio",
       type: "charge.dispute.created",
       livemode: false,
       data: { object: { id: "dp_pf", charge: "ch_pf" } },
     });
+    mockHandleFundingDispute.mockResolvedValue({ count: 0 });
     mockChargeRetrieve.mockResolvedValue({
       id: "ch_pf",
       payment_intent: "pi_pf",
@@ -209,7 +279,7 @@ describe("charge.dispute.created — Connect vs platform split on event.account"
     const res = await POST(makeReq());
 
     expect(res.status).toBe(200);
-    expect(mockHandleFundingDispute).not.toHaveBeenCalled();
+    expect(mockHandleFundingDispute).toHaveBeenCalledTimes(1);
     // A matched portfolio short-circuits before the user lookup.
     expect(mockUserFindFirst).not.toHaveBeenCalled();
     expect(mockRecordAlert).toHaveBeenCalledTimes(1);
@@ -229,6 +299,64 @@ describe("charge.dispute.created — Connect vs platform split on event.account"
 });
 
 describe("charge.refunded — platform plan/portfolio visibility", () => {
+  it("F3: a refund that MATCHES a brand funding charge is routed to handleFundingChargeRefunded and SHORT-CIRCUITS the platform reversal path (no plan/portfolio lookup, no platform alert)", async () => {
+    mockConstructEvent.mockReturnValue({
+      id: "evt_refund_funding",
+      type: "charge.refunded",
+      livemode: false,
+      data: {
+        object: {
+          id: "ch_fund",
+          payment_intent: "pi_fund",
+          customer: "cus_brand",
+          amount_refunded: 1000000,
+        },
+      },
+    });
+    // The funding handler matched (and, in prod, flipped REFUNDED + halted transfers).
+    mockHandleFundingRefunded.mockResolvedValue({ count: 1 });
+
+    const res = await POST(makeReq());
+
+    expect(res.status).toBe(200);
+    expect(mockHandleFundingRefunded).toHaveBeenCalledTimes(1);
+    // Dispatch broke on the funding match: the platform plan/portfolio fallback and
+    // its user-plan alert are NEVER reached.
+    expect(mockPortfolioFindFirst).not.toHaveBeenCalled();
+    expect(mockUserFindFirst).not.toHaveBeenCalled();
+    expect(mockRecordAlert).not.toHaveBeenCalled();
+  });
+
+  it("F4: charge.dispute.closed with NO event.account is routed to handleFundingChargeDisputeClosed (not dropped at the default ack)", async () => {
+    mockConstructEvent.mockReturnValue({
+      id: "evt_dispute_closed",
+      type: "charge.dispute.closed",
+      livemode: false,
+      data: { object: { id: "dp_1", charge: "ch_d", status: "lost" } },
+    });
+    mockHandleFundingDisputeClosed.mockResolvedValue({ count: 1 });
+
+    const res = await POST(makeReq());
+
+    expect(res.status).toBe(200);
+    expect(mockHandleFundingDisputeClosed).toHaveBeenCalledTimes(1);
+  });
+
+  it("F4: charge.dispute.closed on a CONNECTED account (event.account set) is a NO-OP — the creator's own dispute", async () => {
+    mockConstructEvent.mockReturnValue({
+      id: "evt_dispute_closed_conn",
+      type: "charge.dispute.closed",
+      account: "acct_creator",
+      livemode: false,
+      data: { object: { id: "dp_2", charge: "ch_d2", status: "won" } },
+    });
+
+    const res = await POST(makeReq());
+
+    expect(res.status).toBe(200);
+    expect(mockHandleFundingDisputeClosed).not.toHaveBeenCalled();
+  });
+
   it("platform plan refund (no event.account, no portfolio match) → ONE WARN user alert", async () => {
     mockConstructEvent.mockReturnValue({
       id: "evt_refund_plan",

@@ -2,10 +2,10 @@
  * Stripe Connect client for creator payouts (pay-cycle payouts).
  *
  * Scope of THIS module (Phase 1 — see docs/plans/stripe-connect-payouts.md):
- * the typed Stripe Connect primitives + pure helpers, gated behind
- * STRIPE_CONNECT_ENABLED. No money moves until the flag is on AND the platform
- * is live in the Stripe dashboard. The flag defaults OFF so this ships with
- * zero runtime impact.
+ * the typed Stripe Connect primitives + pure helpers, gated behind the
+ * DB-backed admin toggle `SiteSettings.stripeConnectEnabled` (read FRESH here).
+ * No money moves while the toggle is OFF; it defaults ON now that the platform
+ * Connect profile is live in the Stripe dashboard.
  *
  * Money-flow model (marketplace): brand bank --(ACH debit)--> platform balance
  * --(transfers.create)--> creator Express account --(payout)--> creator bank.
@@ -14,19 +14,15 @@
  */
 import type Stripe from "stripe";
 import { getStripe } from "@/lib/stripe";
-import { STRIPE_CONNECT_ENABLED as STRIPE_CONNECT_FLAG } from "@/lib/feature-flags";
+// Merge (go-live × cross-border): the master kill-switch is now the DB-backed admin
+// toggle `getStripeConnectEnabled` (this branch's migration off the static
+// `STRIPE_CONNECT_ENABLED` feature flag), and #835's cross-border payouts add the
+// supported-country allowlist. Both are kept.
+import { getStripeConnectEnabled } from "@/lib/site-settings";
 import {
   isSupportedPayoutCountry,
   type SupportedPayoutCountry,
 } from "@/lib/stripe/supported-countries";
-
-/**
- * Master kill-switch. Every Connect surface (onboarding endpoints, webhook
- * handling, closePayCycle transfer execution) checks this. Off in prod until
- * the platform's Connect profile is activated and the flow is verified in
- * Stripe test mode.
- */
-export const STRIPE_CONNECT_ENABLED = STRIPE_CONNECT_FLAG;
 
 /** Derived onboarding status of a creator's Express account. */
 export type ConnectOnboardingStatus =
@@ -123,11 +119,19 @@ export function cycleTransferGroup(payCycleId: string): string {
   return `paycycle_${payCycleId}`;
 }
 
-// ─── Stripe calls (live only when STRIPE_CONNECT_ENABLED) ────────────────────
+// ─── Stripe calls (live only when the admin toggle is ON) ────────────────────
 
-function assertEnabled(): void {
-  if (!STRIPE_CONNECT_ENABLED) {
-    throw new Error("Stripe Connect is disabled (STRIPE_CONNECT_ENABLED).");
+/**
+ * Money-path guard. Reads the DB-backed toggle FRESH (bypassing the 30 s cache)
+ * so that flipping Stripe Connect OFF in admin halts every Stripe call — a
+ * transfer, an Express-account create, an account link — within one operation,
+ * not up to 30 s later.
+ */
+async function assertEnabled(): Promise<void> {
+  if (!(await getStripeConnectEnabled({ fresh: true }))) {
+    throw new Error(
+      "Stripe Connect is disabled (SiteSettings.stripeConnectEnabled).",
+    );
   }
 }
 
@@ -142,8 +146,10 @@ function assertEnabled(): void {
  * agreement. Per docs.stripe.com/connect/cross-border-payouts, cross-border
  * payouts must NOT set `tos_acceptance.service_agreement="recipient"` (that is the
  * separate Global Payouts product), so nothing extra is set for non-US accounts.
- * The transfer stays USD ({@link createTransfer}); Stripe converts to the
- * creator's local currency at payout.
+ * The transfer stays USD ({@link createTransfer}); Stripe applies any conversion
+ * to the creator's local currency itself. Per docs.stripe.com/connect/currencies
+ * the FX may occur on the transfer (differing balance currencies) or at the bank
+ * payout — we do not assume a single fixed conversion step.
  */
 export async function createExpressAccount(params: {
   email?: string;
@@ -151,10 +157,10 @@ export async function createExpressAccount(params: {
   metadata?: Record<string, string>;
   idempotencyKey?: string;
 }): Promise<Stripe.Account> {
-  assertEnabled();
-  // Defense-in-depth: the type already constrains `country`, but a JS caller or
-  // an `as any` cast could still smuggle an unsupported/region string past the
-  // route boundary. Never open an account in a country outside the allowlist.
+  await assertEnabled();
+  // Defense-in-depth (#835 cross-border): the type already constrains `country`,
+  // but a JS caller or an `as any` cast could still smuggle an unsupported/region
+  // string past the route boundary. Never open an account outside the allowlist.
   if (params.country !== undefined && !isSupportedPayoutCountry(params.country)) {
     throw new Error(`Unsupported payout country: ${params.country}`);
   }
@@ -183,7 +189,7 @@ export async function createAccountLink(
   accountId: string,
   urls: { refreshUrl: string; returnUrl: string },
 ): Promise<Stripe.AccountLink> {
-  assertEnabled();
+  await assertEnabled();
   return getStripe().accountLinks.create({
     account: accountId,
     refresh_url: urls.refreshUrl,
@@ -196,7 +202,7 @@ export async function createAccountLink(
 export async function getAccountState(
   accountId: string,
 ): Promise<ConnectAccountState> {
-  assertEnabled();
+  await assertEnabled();
   const account = await getStripe().accounts.retrieve(accountId);
   return deriveConnectStatus(account as AccountStatusFields);
 }
@@ -213,7 +219,7 @@ export async function createTransfer(params: {
   transferGroup?: string;
   metadata?: Record<string, string>;
 }): Promise<Stripe.Transfer> {
-  assertEnabled();
+  await assertEnabled();
   if (!Number.isInteger(params.amountCents) || params.amountCents <= 0) {
     throw new Error(`Invalid transfer amount: ${params.amountCents}`);
   }

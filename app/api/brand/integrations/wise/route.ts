@@ -8,6 +8,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { requireBrandSession } from "@/lib/brand-auth";
+import { guardAdminImpersonation } from "@/lib/admin/impersonation";
 import { prisma } from "@/lib/prisma";
 import { encrypt } from "@/lib/encrypt";
 import { wiseTestConnection } from "@/lib/payout/wise-client";
@@ -28,6 +29,11 @@ export async function POST(req: NextRequest) {
       { status: 403 },
     );
   }
+
+  // Codex G13(d): saving/removing payout credentials is a money-config mutation —
+  // an admin acting-AS a brand must not change it (mirrors payout-method).
+  const guarded = await guardAdminImpersonation();
+  if (guarded) return guarded;
 
   // COMMUNITY orgs are metrics-only — no payment integrations.
   const communityBlocked = await blockIfCommunityOrg(brandId!);
@@ -119,6 +125,11 @@ export async function DELETE() {
     );
   }
 
+  // Codex G13(d): saving/removing payout credentials is a money-config mutation —
+  // an admin acting-AS a brand must not change it (mirrors payout-method).
+  const guarded = await guardAdminImpersonation();
+  if (guarded) return guarded;
+
   // COMMUNITY orgs are metrics-only — no payment integrations.
   const communityBlocked = await blockIfCommunityOrg(brandId!);
   if (communityBlocked) return communityBlocked;
@@ -137,7 +148,10 @@ export async function DELETE() {
     data: {
       status: "DISCONNECTED",
       // wiseApiToken / wiseProfileId intentionally preserved.
-      wiseLive: false,
+      // Codex G7(F13): PRESERVE wiseLive — a transfer created while CONNECTED must
+      // be polled against the SAME environment (live vs sandbox) during read-only
+      // reconciliation after a soft-disconnect. Reconnect (POST) sets wiseLive
+      // explicitly from the re-test, so it is never left stale on reconnect.
       connectedAt: null,
       lastError: null,
     },
