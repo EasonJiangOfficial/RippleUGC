@@ -206,18 +206,45 @@ export async function joinBrandCampaign({
         };
       }
     }
-    campaign = await prisma.campaign.create({
-      data: {
-        userId: creatorId,
-        name: master.name,
-        description: master.description,
-        color: master.color,
-        brandId: master.brandId,
-        masterCampaignId: master.id,
-        ...payFields,
-      },
-    });
-    status = "created";
+    try {
+      campaign = await prisma.campaign.create({
+        data: {
+          userId: creatorId,
+          name: master.name,
+          description: master.description,
+          color: master.color,
+          brandId: master.brandId,
+          masterCampaignId: master.id,
+          ...payFields,
+        },
+      });
+      status = "created";
+    } catch (err) {
+      // Graceful concurrent first-join (verifier F2): two parallel first-joins
+      // (two tabs) both read `existing` as null, then race this create against
+      // the partial unique Campaign_userId_name_active_key. The data invariant
+      // already holds either way (the DB refuses the duplicate row) — only the
+      // LOSER's response needs to look graceful instead of a generic 500. On a
+      // unique-constraint miss, re-run the same existing-replica lookup the
+      // alreadyLinked branch above uses and hand back its row with alreadyLinked
+      // semantics; the winner's own call already ran the membership/inspiration/
+      // niche side effects, so this loser does NOT re-run them (would race the
+      // winner's still-in-flight side effects and duplicate work). Any other
+      // error (including the pathological case where the race lookup finds
+      // nothing) propagates untouched.
+      if (
+        err instanceof Prisma.PrismaClientKnownRequestError &&
+        err.code === "P2002"
+      ) {
+        const racedExisting = await prisma.campaign.findFirst({
+          where: { userId: creatorId, name: master.name, archivedAt: null },
+        });
+        if (racedExisting) {
+          return { ok: true, status: "linked", campaign: racedExisting };
+        }
+      }
+      throw err;
+    }
   }
 
   // Load-bearing membership FIRST (the brand creators list reads it), then the
