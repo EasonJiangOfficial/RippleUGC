@@ -514,6 +514,15 @@ function ThemePanel({ theme }: { theme: "light" | "dark" }) {
 export default function DesignLabPage() {
   const [showDrop, setShowDrop] = React.useState(false)
 
+  // The managed drop overlay outlives its component and finishes with the
+  // reveal wipe — auto-dismiss so the preview demonstrates the whole cycle
+  // (drop → crest train → wipe) without relying on a click target.
+  React.useEffect(() => {
+    if (!showDrop) return
+    const timer = setTimeout(() => setShowDrop(false), 4500)
+    return () => clearTimeout(timer)
+  }, [showDrop])
+
   return (
     <div className="min-h-screen bg-background p-6 text-foreground">
       <Toaster />
