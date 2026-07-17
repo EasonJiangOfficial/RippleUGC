@@ -16,16 +16,30 @@ export default function AdminInvoicesTab() {
   const [formOpen, setFormOpen] = useState(false);
   const [editing, setEditing] = useState<InvoiceUI | null>(null);
   const [banner, setBanner] = useState<string | null>(null);
+  // Owner decision ("invoice notice"): a 409-class conflict from the
+  // finalize(issue)/mark-paid CAS (invoice-CAS PR #871 — voided/changed
+  // concurrently) leaves the on-screen row stale. Surface a persistent
+  // notice (does NOT auto-dismiss like `banner`) with an explicit refresh
+  // action instead of leaving the stale row silently in place. A 500 from
+  // the same routes is NOT this class — it keeps the existing generic
+  // `banner` error handling.
+  const [conflictNotice, setConflictNotice] = useState(false);
 
-  const loadInvoices = useCallback(async () => {
+  // Returns true ONLY when the authoritative list was refetched and applied
+  // (2xx + parsed). A rejected fetch or a non-2xx response returns false so
+  // callers (notably the conflict-notice Refresh) can distinguish a verified
+  // reload from a silent failure and avoid dismissing a warning over stale rows.
+  const loadInvoices = useCallback(async (): Promise<boolean> => {
     try {
       const res = await fetch("/api/admin/invoices");
       if (res.ok) {
         const data = await res.json();
         setInvoices(data.invoices);
+        return true;
       }
+      return false;
     } catch {
-      // ignore
+      return false;
     } finally {
       setLoading(false);
     }
@@ -105,16 +119,23 @@ export default function AdminInvoicesTab() {
       const res = await fetch(`/api/admin/invoices/${invoice.id}/${action}`, { method: "POST" });
       const data = await res.json();
       if (!res.ok) {
-        // A 409 carrying the authoritative invoice means a concurrent void() superseded
-        // this issuance. Reconcile the on-screen row ONLY when the 409 body is fully
-        // trustworthy: the failed action is `issue` (the only route that returns a
-        // 409-with-row, and always a VOID one — both the pre-check and finalize paths),
-        // the returned invoice IS this row (id match — never key a replacement on a
-        // foreign/mismatched id), and its status is the expected VOID. Any malformed,
-        // mismatched, non-VOID, or wrong-action 409 body falls through to the plain
-        // error toast and NEVER replaces the row.
+        // Conflict class (owner decision "invoice notice"): a 409 from the
+        // finalize(issue)/mark-paid CAS means the row was voided/changed
+        // concurrently (invoice-CAS PR #871). ONLY these two routes' 409s are
+        // this class — a 500 (or a 409 from void/delete) does NOT set the
+        // persistent notice; it falls straight to the generic banner below.
+        //
+        // This is ADDITIVE, not a replacement: the pre-existing hardened
+        // validation (round-8/round-9) for the specific "issue" 409-with-row
+        // case is preserved byte-for-byte (id match, VOID-only reconciliation,
+        // the exact "was voided by another action" toast) so a malformed,
+        // mismatched, non-VOID, or wrong-action 409 body still NEVER replaces
+        // the row. The persistent notice layers on top of whichever banner
+        // fires, giving the admin an explicit refresh action instead of
+        // relying on the auto-dismissing toast alone.
+        const isConflictClass = res.status === 409 && (action === "issue" || action === "mark-paid");
         if (
-          res.status === 409 &&
+          isConflictClass &&
           action === "issue" &&
           data?.invoice &&
           data.invoice.id === invoice.id &&
@@ -122,9 +143,12 @@ export default function AdminInvoicesTab() {
         ) {
           setInvoices((prev) => prev.map((i) => (i.id === invoice.id ? data.invoice : i)));
           showBanner(`Error: Invoice ${invoice.invoiceNumber} was voided by another action`);
-          return;
+        } else {
+          showBanner(`Error: ${data.error ?? "Action failed"}`);
         }
-        showBanner(`Error: ${data.error ?? "Action failed"}`);
+        if (isConflictClass) {
+          setConflictNotice(true);
+        }
         return;
       }
       setInvoices((prev) => prev.map((i) => (i.id === invoice.id ? data.invoice : i)));
@@ -133,6 +157,23 @@ export default function AdminInvoicesTab() {
       showBanner("Network error");
     } finally {
       setBusyId(null);
+    }
+  }
+
+  // Refresh action for the conflict notice: refetches the authoritative list
+  // (never appends — loadInvoices replaces state wholesale via setInvoices,
+  // so double-clicking is idempotent: each click issues one refetch and the
+  // result never duplicates rows). Dismisses the notice ONLY after a
+  // verified-successful reload (loadInvoices returns true); a failed refetch
+  // (fetch rejects or non-2xx) keeps the notice up over the stale rows and
+  // surfaces the generic error banner so the warning is never removed while
+  // the on-screen data is still stale.
+  async function handleConflictRefresh() {
+    const refreshed = await loadInvoices();
+    if (refreshed) {
+      setConflictNotice(false);
+    } else {
+      showBanner("Error: Failed to refresh — please try again");
     }
   }
 
@@ -163,6 +204,21 @@ export default function AdminInvoicesTab() {
       exit={{ opacity: 0, y: -10 }}
       className="space-y-6"
     >
+      {conflictNotice && (
+        <div
+          role="alert"
+          className="flex items-center justify-between gap-3 px-4 py-3 rounded-xl text-sm font-medium bg-amber-500/20 text-amber-400"
+        >
+          <span>This invoice changed in another session — refresh</span>
+          <button
+            onClick={handleConflictRefresh}
+            className="shrink-0 px-3 py-1.5 rounded-lg bg-amber-500/30 hover:bg-amber-500/40 text-amber-100 text-xs font-semibold transition-colors"
+          >
+            Refresh
+          </button>
+        </div>
+      )}
+
       {banner && (
         <div
           className={`px-4 py-3 rounded-xl text-sm font-medium ${

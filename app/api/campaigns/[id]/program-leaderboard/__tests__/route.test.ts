@@ -336,6 +336,142 @@ describe("program-leaderboard · creators view", () => {
     });
   });
 
+  // ── Email masking (owner decision: "mask it") ──────────────────────────
+  // Cross-user-visible: every roster member sees every other member's row,
+  // so a raw email must never appear ANYWHERE in the response payload.
+  describe("creator name masking (no raw email ever)", () => {
+    it("shows the display name as-is when the creator has one, and the response contains no email", async () => {
+      mockPrisma.brandMembership.findMany.mockResolvedValue([
+        {
+          creatorId: "creator-a",
+          joinedAt: new Date("2026-01-01T00:00:00Z"),
+          creator: {
+            id: "creator-a",
+            name: "Alice",
+            email: "sentinel-leak-check@example.com",
+            image: null,
+            connectedAccounts: [],
+          },
+        },
+      ]);
+
+      const res = await GET(makeRequest("creators"), {
+        params: Promise.resolve({ id: "camp-1" }),
+      });
+      const body = await res.json();
+
+      expect(body[0].name).toBe("Alice");
+      const raw = JSON.stringify(body);
+      expect(raw).not.toContain("sentinel-leak-check@example.com");
+      expect(raw).not.toContain("@example.com");
+    });
+
+    it("masks the local part when the creator has no name, and never leaks the raw email anywhere in the payload", async () => {
+      mockPrisma.brandMembership.findMany.mockResolvedValue([
+        {
+          creatorId: "creator-a",
+          joinedAt: new Date("2026-01-01T00:00:00Z"),
+          creator: {
+            id: "creator-a",
+            name: null,
+            email: "sentinel-leak-check@example.com",
+            image: null,
+            connectedAccounts: [],
+          },
+        },
+      ]);
+
+      const res = await GET(makeRequest("creators"), {
+        params: Promise.resolve({ id: "camp-1" }),
+      });
+      const body = await res.json();
+
+      // Masked local part: first 3 chars + ellipsis, no domain, no raw email.
+      expect(body[0].name).toBe("sen…");
+      expect(body[0].name).not.toBe("Unknown Creator");
+
+      const raw = JSON.stringify(body);
+      expect(raw).not.toContain("sentinel-leak-check@example.com");
+      expect(raw).not.toContain("sentinel-leak-check");
+    });
+
+    it("never emits the domain part of the email, even for short local parts", async () => {
+      mockPrisma.brandMembership.findMany.mockResolvedValue([
+        {
+          creatorId: "creator-a",
+          joinedAt: new Date("2026-01-01T00:00:00Z"),
+          creator: {
+            id: "creator-a",
+            name: null,
+            email: "jo@sentinel-domain-check.example",
+            image: null,
+            connectedAccounts: [],
+          },
+        },
+      ]);
+
+      const res = await GET(makeRequest("creators"), {
+        params: Promise.resolve({ id: "camp-1" }),
+      });
+      const body = await res.json();
+
+      expect(body[0].name).toBe("jo…");
+      const raw = JSON.stringify(body);
+      expect(raw).not.toContain("sentinel-domain-check");
+      expect(raw).not.toContain("@");
+    });
+
+    it("keeps ordering/ties unchanged when some rows fall back to a masked name", async () => {
+      mockPrisma.brandMembership.findMany.mockResolvedValue([
+        {
+          creatorId: "creator-a",
+          joinedAt: new Date("2026-01-02T00:00:00Z"),
+          creator: {
+            id: "creator-a",
+            name: null,
+            email: "aaron-sentinel@example.com",
+            image: null,
+            connectedAccounts: [],
+          },
+        },
+        {
+          creatorId: "creator-b",
+          joinedAt: new Date("2026-01-01T00:00:00Z"),
+          creator: {
+            id: "creator-b",
+            name: "Bob",
+            email: "bob-sentinel@example.com",
+            image: null,
+            connectedAccounts: [],
+          },
+        },
+      ]);
+      // Tie on totalViews AND videoCount -> break on joinedAt (older first),
+      // same rule as before masking existed.
+      mockPrisma.scheduledPost.findMany.mockResolvedValue([
+        { userId: "creator-a", targets: [{ viewCount: 100 }] },
+        { userId: "creator-b", targets: [{ viewCount: 100 }] },
+      ]);
+
+      const res = await GET(makeRequest("creators"), {
+        params: Promise.resolve({ id: "camp-1" }),
+      });
+      const body = await res.json();
+
+      expect(body).toHaveLength(2);
+      // Bob joined earlier -> ranks first despite alphabetical order of the
+      // masked name vs "Bob".
+      expect(body[0].creatorId).toBe("creator-b");
+      expect(body[0].name).toBe("Bob");
+      expect(body[1].creatorId).toBe("creator-a");
+      expect(body[1].name).toBe("aar…");
+
+      const raw = JSON.stringify(body);
+      expect(raw).not.toContain("aaron-sentinel@example.com");
+      expect(raw).not.toContain("bob-sentinel@example.com");
+    });
+  });
+
   it("handles posts with null viewCount as 0 views", async () => {
     mockPrisma.brandMembership.findMany.mockResolvedValue([
       {

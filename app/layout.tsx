@@ -69,6 +69,9 @@ export default async function RootLayout({
         <script
           type="application/ld+json"
           nonce={nonce}
+          // Browsers blank the nonce content attribute after parsing, so client
+          // hydration always sees "" here — the mismatch is expected and benign.
+          suppressHydrationWarning
           dangerouslySetInnerHTML={{
             __html: JSON.stringify({
               "@context": "https://schema.org",
