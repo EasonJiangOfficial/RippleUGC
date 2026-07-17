@@ -288,7 +288,7 @@ describe("(a) FACEBOOK phantom-promotion path — sparse feed never clobbers", (
   });
 });
 
-describe("(b) Instagram/TikTok payloads are byte-identical (regression pin, NOT fixed this round)", () => {
+describe("(b) Instagram/TikTok/YouTube payloads are byte-identical (regression pin, NOT fixed this round)", () => {
   it("Instagram sparse metrics {} STILL write zeros + viewsFrozen:false + viewsSyncedAt", async () => {
     feedWith({
       platform: "instagram",
@@ -359,6 +359,59 @@ describe("(b) Instagram/TikTok payloads are byte-identical (regression pin, NOT 
       likeCount: 0,
       commentCount: 0,
       shareCount: 0,
+      savedCount: 0,
+      viewsFrozen: false,
+    });
+    expect(update.viewsSyncedAt).toBeInstanceOf(Date);
+  });
+
+  it("YouTube sparse metrics {} STILL write zeros + viewsFrozen:false + viewsSyncedAt", async () => {
+    feedWith({
+      platform: "youtube",
+      platform_post_id: "yt_1",
+      posted_at: "2026-06-01T10:00:00Z",
+      caption: "yt",
+      media: [{ thumbnail_url: "https://cdn/t.jpg" }],
+      metrics: {},
+    });
+    const { postForMeProvider } = await import("../post-for-me");
+
+    await postForMeProvider.syncPosts(makeAccount("YOUTUBE"), { force: true });
+
+    const update = mockUpsert.mock.calls[0][0].update as Record<string, unknown>;
+    expect(update).toMatchObject({
+      viewCount: 0,
+      likeCount: 0,
+      commentCount: 0,
+      shareCount: 0,
+      savedCount: 0,
+      viewsFrozen: false,
+    });
+    expect(update.viewsSyncedAt).toBeInstanceOf(Date);
+  });
+
+  it("YouTube real metrics write the unconditional payload verbatim (views/likes/comments/shares); savedCount is ALWAYS 0 — YouTubePostMetricsDto has no saved concept, even when a stray `saved` field is present on the feed item", async () => {
+    feedWith({
+      platform: "youtube",
+      platform_post_id: "yt_2",
+      posted_at: "2026-06-01T10:00:00Z",
+      caption: "yt2",
+      media: [{ thumbnail_url: "https://cdn/t.jpg" }],
+      // `saved: 99` is a stray field YouTube's DTO doesn't define — must be
+      // ignored (normalizeMetrics hardcodes savedCount: 0 for YOUTUBE, unlike
+      // Instagram which reads `m.saved`).
+      metrics: { views: 400, likes: 20, comments: 6, shares: 3, saved: 99 },
+    });
+    const { postForMeProvider } = await import("../post-for-me");
+
+    await postForMeProvider.syncPosts(makeAccount("YOUTUBE"), { force: true });
+
+    const update = mockUpsert.mock.calls[0][0].update as Record<string, unknown>;
+    expect(update).toMatchObject({
+      viewCount: 400,
+      likeCount: 20,
+      commentCount: 6,
+      shareCount: 3,
       savedCount: 0,
       viewsFrozen: false,
     });
