@@ -225,10 +225,14 @@ export async function GET(_req: NextRequest, { params }: Params) {
     cpmRate: toNumOrNull(campaign.cpmRate),
     scheduledPosts: postsWithThumbnails,
     connectedAccounts: campaign.connectedAccounts.map((a) => {
-      // Strip the raw needsReauthAt timestamp before sending to the client —
-      // it only drives the computed tokenExpired boolean below; the response
-      // contract doesn't otherwise expose it (mirrors app/api/accounts/route.ts).
-      const { needsReauthAt, ...rest } = a;
+      // Strip the raw needsReauthAt / cookieLinkedAt / cookieExpiresAt timestamps
+      // before sending to the client — they ONLY drive the computed tokenExpired
+      // / cookieLinked / cookieExpired booleans below; the response contract
+      // exposes the derived status, never the raw lifecycle metadata (codex F4
+      // round-2: the prior `...rest` spread leaked both cookie timestamps, the
+      // same class as the PATCH leak, and the shared forbidden-field sentinel now
+      // classifies both as never-serialize). Mirrors app/api/accounts/route.ts.
+      const { needsReauthAt, cookieLinkedAt, cookieExpiresAt, ...rest } = a;
       return {
         ...rest,
         // TikTok access tokens expire every 24h. Normally the worker refreshes
@@ -257,12 +261,12 @@ export async function GET(_req: NextRequest, { params }: Params) {
             : a.tokenExpiresAt
               ? differenceInDays(a.tokenExpiresAt, new Date())
               : null,
-        cookieLinked: !!a.cookieLinkedAt,
-        cookieExpired: a.cookieExpiresAt
-          ? isBefore(a.cookieExpiresAt, new Date())
+        cookieLinked: !!cookieLinkedAt,
+        cookieExpired: cookieExpiresAt
+          ? isBefore(cookieExpiresAt, new Date())
           : false,
-        cookieExpiresInDays: a.cookieExpiresAt
-          ? differenceInDays(a.cookieExpiresAt, new Date())
+        cookieExpiresInDays: cookieExpiresAt
+          ? differenceInDays(cookieExpiresAt, new Date())
           : null,
       };
     }),
@@ -400,7 +404,41 @@ export async function PATCH(req: NextRequest, { params }: Params) {
       // rename/recolor response can't resurrect a disconnected account as
       // "connected". Mirrors the GET handler's filter above (~:121, fixed by
       // #838) — this PATCH handler was the residual unfixed site.
-      include: { connectedAccounts: { where: { disconnectedAt: null } } },
+      //
+      // CREDENTIAL SENTINEL (P1-GATE2 F5 + codex F4): a bare `include` shipped
+      // EVERY ConnectedAccount column into this browser response — the AES-256-GCM
+      // ciphertexts (accessToken, refreshToken, pageAccessToken, browserCookies),
+      // the residential proxyUrl and the anti-detection fingerprintSeed. Project
+      // an explicit response-safe field set so the secrets are never queried, let
+      // alone serialized. cookieLinkedAt / cookieExpiresAt are raw account
+      // lifecycle metadata — the shared forbidden-field sentinel classifies both
+      // as never-serialize (they belong to the same class the post-detail
+      // credential sentinel enforces). This PATCH response's connectedAccounts is
+      // not read by the client (the rename/recolor handlers consume only
+      // data.name / color / … — see app/campaigns/[id]/page.tsx), so no derived
+      // cookie-health field is needed here; if a caller ever needs it, expose
+      // derived booleans (cookieLinked / cookieExpired) like the GET handler, NOT
+      // the raw timestamps.
+      // Matches the GET handler's response-safe connectedAccounts projection.
+      // needsReauthAt is NOT selected: the GET handler only queries it to derive
+      // tokenExpired then strips it, and this PATCH response derives nothing, so
+      // there is no reason to query it here — keeping it out makes the two verbs'
+      // raw-column projections identical (codex F4 round-2).
+      include: {
+        connectedAccounts: {
+          where: { disconnectedAt: null },
+          select: {
+            id: true,
+            platform: true,
+            username: true,
+            platformUserId: true,
+            provider: true,
+            tokenExpiresAt: true,
+            autoWarmup: true,
+            createdAt: true,
+          },
+        },
+      },
     });
     if (typeof updateData.dailyVideos === "number" && updateData.dailyVideos > 0) {
       try {
