@@ -15,10 +15,12 @@ import { MemberOpportunitiesView } from "./MemberOpportunitiesView";
 import { MemberTodoView } from "./MemberTodoView";
 import { MemberWeeklyGoalsView } from "./MemberWeeklyGoalsView";
 
-type Tab = "members" | "course" | "roadmap" | "opportunities" | "todos" | "weekly-goals";
 // The Opportunities tab is only present when the community's opportunitiesEnabled
 // flag is on (SSR-validated in the parent page). It is inserted between Roadmap
-// and To-Dos when enabled. Every other tab is always present.
+// and To-Dos when enabled. The Roadmap tab is only present when the org-level
+// Roadmap MASTER toggle (User.roadmapEnabled) is on. Every other tab is always
+// present.
+type Tab = "members" | "course" | "roadmap" | "opportunities" | "todos" | "weekly-goals";
 const ALL_TABS: { id: Tab; label: string; Icon: typeof Users }[] = [
   { id: "members", label: "Members", Icon: Users },
   { id: "course", label: "Course", Icon: GraduationCap },
@@ -28,22 +30,43 @@ const ALL_TABS: { id: Tab; label: string; Icon: typeof Users }[] = [
   { id: "weekly-goals", label: "Weekly Goals", Icon: Target },
 ];
 
+interface CommunityMemberTabsProps {
+  communityId: string;
+  /** Org-level Opportunities flag (SSR-validated by the parent page). When
+   *  false, the Opportunities tab is dropped entirely, and a disabled
+   *  `?tab=opportunities` deep-link is treated as unrecognized (resets to
+   *  Members). Defaults false (fail closed). */
+  opportunitiesEnabled?: boolean;
+  /** Org-level Roadmap MASTER toggle (Settings → Features,
+   *  User.roadmapEnabled). When false, the Roadmap tab is dropped entirely —
+   *  a member of a community whose leader disabled Roadmap must not see a
+   *  tab that only opens a disabled/empty state. Defaults true (fail open,
+   *  matching the Sidebar's nav-flag convention) so existing callers/tests
+   *  that don't pass it keep the current behavior. */
+  roadmapEnabled?: boolean;
+}
+
 export function CommunityMemberTabs({
   communityId,
   opportunitiesEnabled = false,
-}: {
-  communityId: string;
-  opportunitiesEnabled?: boolean;
-}) {
-  // The Opportunities tab exists ONLY when the SSR-validated flag is on. A
-  // disabled community never renders it — and a `?tab=opportunities` deep-link
-  // while disabled is treated as unrecognized (resets to Members below).
-  const tabs = ALL_TABS.filter(
-    (t) => t.id !== "opportunities" || opportunitiesEnabled,
-  );
+  roadmapEnabled = true,
+}: CommunityMemberTabsProps) {
+  // The Opportunities tab exists ONLY when the SSR-validated flag is on, and
+  // the Roadmap tab is dropped entirely (not just disabled) when the org's
+  // Roadmap MASTER toggle is off. Filtering `tabs` here also makes the
+  // deep-link fallback below "just work": an unavailable tab id no longer
+  // matches any entry in `tabs`, so it falls back to Members like any other
+  // unrecognized tab id — no separate disabled-tab special case needed.
+  const tabs = ALL_TABS.filter((t) => {
+    if (t.id === "opportunities") return opportunitiesEnabled;
+    if (t.id === "roadmap") return roadmapEnabled;
+    return true;
+  });
+
   // Deep-linkable: `?tab=roadmap` opens that tab (e.g. the dashboard "View full
   // roadmap" link). Falls back to Members for anything unrecognized — including
-  // `?tab=opportunities` when the feature is OFF (the tab isn't in `tabs`).
+  // `?tab=opportunities` when the feature is OFF, or `?tab=roadmap` when the
+  // org's Roadmap MASTER toggle is off (neither is in `tabs`).
   const requested = useSearchParams().get("tab");
   const isVisibleTab = (id: string | null): id is Tab =>
     tabs.some((t) => t.id === id);
@@ -51,19 +74,22 @@ export function CommunityMemberTabs({
   const [tab, setTab] = useState<Tab>(initialTab);
   // Stay in sync when the query param changes after mount (e.g. a roadmap
   // LESSON row deep-links to `?tab=course&lesson=<id>` via router.push). A
-  // disabled `?tab=opportunities` is never honored (not a visible tab).
+  // disabled `?tab=opportunities` or `?tab=roadmap` is never honored (not a
+  // visible tab).
   useEffect(() => {
     const visible =
       !!requested &&
       ALL_TABS.some(
         (t) =>
           t.id === requested &&
-          (t.id !== "opportunities" || opportunitiesEnabled),
+          (t.id !== "opportunities" || opportunitiesEnabled) &&
+          (t.id !== "roadmap" || roadmapEnabled),
       );
     if (visible) {
       setTab(requested as Tab);
     }
-  }, [requested, opportunitiesEnabled]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [requested, opportunitiesEnabled, roadmapEnabled]);
 
   return (
     <div>

@@ -39,17 +39,19 @@ interface PageProps {
  * non-member visitor could probe a community's branding (and, once the
  * Opportunities flag was added, would read it too). The authorization now runs
  * FIRST, ordered so a non-member is denied BEFORE the sensitive org fields
- * (`brandColors`, `opportunitiesEnabled`) are ever selected:
+ * (`brandColors`, `opportunitiesEnabled`, `roadmapEnabled`) are ever selected:
  *
  *   1. session identity (impersonation-aware) — no session → notFound().
  *   2. the target is a real role=BRAND, orgType=COMMUNITY org — else notFound().
  *   3. a live BrandMembership for the acting user — else notFound().
- *   4. ONLY THEN read brandColors + opportunitiesEnabled and hand the validated
- *      flag to CommunityMemberTabs (which omits the Opportunities tab and resets
- *      a disabled `?tab=opportunities` deep-link when the flag is false).
+ *   4. ONLY THEN read brandColors + opportunitiesEnabled + roadmapEnabled and
+ *      hand the validated flags to CommunityMemberTabs (which omits the
+ *      Opportunities tab and resets a disabled `?tab=opportunities` deep-link
+ *      when that flag is false, and drops the Roadmap tab entirely when its
+ *      org-level MASTER toggle is off).
  *
  * `notFound()` (not a 403) is used throughout so a non-member learns nothing
- * about the community — including whether Opportunities is enabled.
+ * about the community — including whether Opportunities or Roadmap is enabled.
  */
 export default async function CommunityMemberViewPage({ params }: PageProps) {
   const { communityId } = await params;
@@ -69,8 +71,9 @@ export default async function CommunityMemberViewPage({ params }: PageProps) {
   if (isImpersonationCommunityMismatch(acting, communityId)) notFound();
 
   // 2. The target must be a real role=BRAND, orgType=COMMUNITY org. Selected
-  //    WITHOUT brandColors/opportunitiesEnabled — existence/type only, so no
-  //    org data or feature-flag state is read for a would-be non-member yet.
+  //    WITHOUT brandColors/opportunitiesEnabled/roadmapEnabled — existence/type
+  //    only, so no org data or feature-flag state is read for a would-be
+  //    non-member yet.
   const org = await prisma.user.findUnique({
     where: { id: communityId },
     select: { role: true, orgType: true },
@@ -80,8 +83,8 @@ export default async function CommunityMemberViewPage({ params }: PageProps) {
   }
 
   // 3. Live membership — a non-member is denied HERE, before any org field or
-  //    the Opportunities flag is read. Ordered ahead of the field read so a
-  //    non-member never learns the flag (codex finding 13).
+  //    the Opportunities/Roadmap flags are read. Ordered ahead of the field
+  //    read so a non-member never learns either flag (codex finding 13).
   const membership = await prisma.brandMembership.findUnique({
     where: {
       brandId_creatorId: { brandId: communityId, creatorId: userId },
@@ -90,15 +93,20 @@ export default async function CommunityMemberViewPage({ params }: PageProps) {
   });
   if (!membership) notFound();
 
-  // 4. ONLY NOW read the org fields. brandColors themes every tab;
-  //    opportunitiesEnabled gates the member Opportunities tab. Fail CLOSED
-  //    (`?? false`) — a missing flag never leaves the tab silently reachable.
+  // 4. ONLY NOW read the org fields. brandColors themes every tab at the PAGE
+  //    level so `--color-primary` covers every tab, including Roadmap's
+  //    journey trail (the per-tab mount inside MemberLeaderboardClient only
+  //    themed Members). opportunitiesEnabled gates the member Opportunities
+  //    tab — fail CLOSED (`?? false`), a missing flag never leaves the tab
+  //    silently reachable. roadmapEnabled gates the Roadmap tab — fail OPEN
+  //    (`?? true`), matching the Sidebar's nav-flag convention.
   const communityFields = await prisma.user.findUnique({
     where: { id: communityId },
-    select: { brandColors: true, opportunitiesEnabled: true },
+    select: { brandColors: true, opportunitiesEnabled: true, roadmapEnabled: true },
   });
   const theme = parseBrandThemeColors(communityFields?.brandColors ?? null);
   const opportunitiesEnabled = communityFields?.opportunitiesEnabled ?? false;
+  const roadmapEnabled = communityFields?.roadmapEnabled ?? true;
 
   return (
     <div className="container mx-auto px-4 py-8">
@@ -109,6 +117,7 @@ export default async function CommunityMemberViewPage({ params }: PageProps) {
         <CommunityMemberTabs
           communityId={communityId}
           opportunitiesEnabled={opportunitiesEnabled}
+          roadmapEnabled={roadmapEnabled}
         />
       </Suspense>
     </div>

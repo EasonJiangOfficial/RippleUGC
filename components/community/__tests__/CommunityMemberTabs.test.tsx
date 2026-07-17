@@ -1,17 +1,25 @@
 // @vitest-environment jsdom
 /**
- * CommunityMemberTabs · the Opportunities tab is gated on the SSR-validated
- * opportunitiesEnabled flag, and a disabled `?tab=opportunities` deep-link is
- * reset to the default Members tab (plan §3.5 / CR-14).
+ * CommunityMemberTabs · two independent tab-gating flags, each filtering
+ * `ALL_TABS` down to what's actually rendered:
  *
- *   - opportunitiesEnabled=false → no Opportunities tab button; a
+ *   - opportunitiesEnabled (SSR-validated, plan §3.5 / CR-14): the
+ *     Opportunities tab is present ONLY when true. A disabled
  *     `?tab=opportunities` deep-link falls back to Members (never renders a
- *     disabled tab, never mounts MemberOpportunitiesView).
- *   - opportunitiesEnabled=true  → the Opportunities tab is present and a
- *     `?tab=opportunities` deep-link opens MemberOpportunitiesView.
+ *     disabled tab, never mounts MemberOpportunitiesView). Defaults false
+ *     (fail closed).
+ *   - roadmapEnabled (Settings → Features master toggle, piggybacked on the
+ *     community-view page's existing prisma read — see
+ *     app/community-view/[communityId]/page.tsx): the Roadmap tab is present
+ *     ONLY when true (or the prop omitted — defaults true, fail open). A
+ *     disabled `?tab=roadmap` deep-link falls back to Members the same way.
+ *
+ * Every OTHER tab view is mocked to a lightweight stand-in — this suite
+ * verifies tab-bar composition and routing, not the tab contents.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 
 const searchParams = { tab: null as string | null };
 vi.mock("next/navigation", () => ({
@@ -79,9 +87,57 @@ describe("CommunityMemberTabs · Opportunities tab gating", () => {
     expect(screen.queryByTestId("view-members")).toBeNull();
   });
 
-  it("a normal `?tab=roadmap` deep-link still works regardless of the flag", () => {
+  it("a normal `?tab=roadmap` deep-link still works regardless of the Opportunities flag", () => {
     searchParams.tab = "roadmap";
     render(<CommunityMemberTabs communityId="c-1" opportunitiesEnabled={false} />);
+    expect(screen.getByTestId("view-roadmap")).toBeTruthy();
+  });
+});
+
+describe("CommunityMemberTabs · roadmapEnabled gating", () => {
+  it("roadmapEnabled=false: the Roadmap tab button does not render", () => {
+    searchParams.tab = null;
+    render(<CommunityMemberTabs communityId="c1" roadmapEnabled={false} />);
+
+    expect(screen.queryByRole("button", { name: /roadmap/i })).toBeNull();
+    // The other tabs are unaffected.
+    expect(screen.getByRole("button", { name: /members/i })).toBeTruthy();
+    expect(screen.getByRole("button", { name: /course/i })).toBeTruthy();
+    expect(screen.getByRole("button", { name: /to-dos/i })).toBeTruthy();
+    expect(screen.getByRole("button", { name: /weekly goals/i })).toBeTruthy();
+  });
+
+  it("roadmapEnabled=false + ?tab=roadmap deep-link: falls back to Members, not a disabled Roadmap pane", () => {
+    searchParams.tab = "roadmap";
+    render(<CommunityMemberTabs communityId="c1" roadmapEnabled={false} />);
+
+    expect(screen.getByTestId("view-members")).toBeTruthy();
+    expect(screen.queryByTestId("view-roadmap")).toBeNull();
+    expect(screen.queryByRole("button", { name: /roadmap/i })).toBeNull();
+  });
+
+  it("roadmapEnabled=true: Roadmap tab is present and opens the roadmap view (regression)", async () => {
+    searchParams.tab = null;
+    const user = userEvent.setup();
+    render(<CommunityMemberTabs communityId="c1" roadmapEnabled={true} />);
+
+    const roadmapTab = screen.getByRole("button", { name: /roadmap/i });
+    expect(roadmapTab).toBeTruthy();
+    await user.click(roadmapTab);
+    expect(screen.getByTestId("view-roadmap")).toBeTruthy();
+  });
+
+  it("roadmapEnabled omitted (prop default): behaves as enabled — Roadmap tab present (regression for existing callers)", () => {
+    searchParams.tab = null;
+    render(<CommunityMemberTabs communityId="c1" />);
+
+    expect(screen.getByRole("button", { name: /roadmap/i })).toBeTruthy();
+  });
+
+  it("roadmapEnabled=true + ?tab=roadmap deep-link: opens the Roadmap tab directly (regression for the existing deep-link)", () => {
+    searchParams.tab = "roadmap";
+    render(<CommunityMemberTabs communityId="c1" roadmapEnabled={true} />);
+
     expect(screen.getByTestId("view-roadmap")).toBeTruthy();
   });
 });

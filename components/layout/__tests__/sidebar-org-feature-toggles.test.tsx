@@ -101,6 +101,29 @@ function stubSession(orgType: "BRAND" | "COMMUNITY") {
   });
 }
 
+/** A coach-ONLY team-member session (auto-provisioned staff account with no
+ *  creator life of its own — role stays "CREATOR", never "BRAND") holding a
+ *  single team membership on the given org type. This is the
+ *  `coachOnlyNav` path in Sidebar.tsx: it renders brandNavigation/
+ *  communityNavigation (same arrays an org OWNER session renders), gated by
+ *  the SAME showsBrandNav/showsCommunityNav → /api/{brand,community}/settings
+ *  fetch → filterOrgNavByFeatureFlags pipeline as the owner session. */
+function stubCoachSession(orgType: "BRAND" | "COMMUNITY", role: string = "MANAGER") {
+  mockUseSession.mockReturnValue({
+    data: {
+      user: {
+        id: "coach-1",
+        role: "CREATOR",
+        name: "Coach",
+        email: "coach@example.com",
+        isCoachingAccount: true,
+        teamMemberships: [{ brandId: "org-1", role, orgType }],
+      },
+    },
+    status: "authenticated",
+  });
+}
+
 /** Settings response drives BOTH the nav-gate fetch and (indirectly) nothing
  * else — the alerts badge poll hits a SEPARATE endpoint (/api/{variant}/alerts).
  */
@@ -274,5 +297,70 @@ describe("Sidebar · Alerts unread-badge poll stops when alertsEnabled:false", (
     ).length;
 
     expect(callsAfterInterval).toBeGreaterThan(callsAfterMount);
+  });
+});
+
+describe("Sidebar · TEAM-MEMBER (coach-only) session feature toggles", () => {
+  // A team member (any part of the org's staff — MANAGER here, but the
+  // underlying guard collapses OWNER/MANAGER/EDITOR/HEAD_EDITOR/VA alike, see
+  // requireOrgSession in lib/brand-auth.ts) is NOT the org account itself
+  // (session role stays "CREATOR") but still renders the org's
+  // brandNavigation/communityNavigation via the `coachOnlyNav` path, gated
+  // by the SAME /api/{brand,community}/settings fetch the owner session
+  // uses. This is the surface GAP 2 of the brief asked to verify: does a
+  // team-member session actually receive the org's Roadmap/Alerts flags and
+  // hide the nav items when the org disabled them.
+  it("brand team-member (coach-only nav): hides Roadmap + Alerts once /api/brand/settings resolves both disabled", async () => {
+    stubCoachSession("BRAND");
+    stubFetch({ settings: { roadmapEnabled: false, alertsEnabled: false } });
+    render(<SidebarContent />);
+
+    await waitFor(() =>
+      expect(screen.queryByRole("link", { name: /roadmap/i })).toBeNull(),
+    );
+    expect(screen.queryByRole("link", { name: /alerts/i })).toBeNull();
+    // A non-gated item stays, proving the nav rendered at all (not an empty tree).
+    expect(screen.getByRole("link", { name: /creators/i }).getAttribute("href")).toBe(
+      "/brand/creators",
+    );
+  });
+
+  it("community team-member (coach-only nav): hides Roadmap + Alerts once /api/community/settings resolves both disabled", async () => {
+    stubCoachSession("COMMUNITY");
+    stubFetch({ settings: { roadmapEnabled: false, alertsEnabled: false } });
+    render(<SidebarContent />);
+
+    await waitFor(() =>
+      expect(screen.queryByRole("link", { name: /roadmap/i })).toBeNull(),
+    );
+    expect(screen.queryByRole("link", { name: /alerts/i })).toBeNull();
+    expect(screen.getByRole("link", { name: /leaderboard/i }).getAttribute("href")).toBe(
+      "/community/leaderboard",
+    );
+  });
+
+  it("MUTATION-SMOKE contrast: a brand team-member session with both flags true keeps both items (the gate isn't dropping everything for team sessions either)", async () => {
+    stubCoachSession("BRAND");
+    stubFetch({ settings: { roadmapEnabled: true, alertsEnabled: true } });
+    render(<SidebarContent />);
+
+    await waitFor(() => expect(fetchMock).toHaveBeenCalled());
+    expect(screen.getByRole("link", { name: /roadmap/i }).getAttribute("href")).toBe(
+      "/brand/roadmap",
+    );
+    expect(screen.getByRole("link", { name: /alerts/i }).getAttribute("href")).toBe(
+      "/brand/alerts",
+    );
+  });
+
+  it("a non-owner team role (EDITOR, not just MANAGER) still gets the org's flags applied — the settings guard collapses all non-owner roles alike", async () => {
+    stubCoachSession("COMMUNITY", "EDITOR");
+    stubFetch({ settings: { roadmapEnabled: false, alertsEnabled: true } });
+    render(<SidebarContent />);
+
+    await waitFor(() =>
+      expect(screen.queryByRole("link", { name: /roadmap/i })).toBeNull(),
+    );
+    expect(screen.getByRole("link", { name: /alerts/i })).toBeTruthy();
   });
 });
