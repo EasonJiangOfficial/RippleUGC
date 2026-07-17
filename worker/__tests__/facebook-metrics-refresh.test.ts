@@ -434,11 +434,14 @@ describe("(f) account-scoped + unambiguous matching", () => {
     );
   });
 
-  it("an item whose id matches only ANOTHER account's row is never applied cross-account", async () => {
+  it("an item's own (misleading) inputUrl pointing at another account's page is never used for matching — the run's account group decides", async () => {
     // acc1 has post 1001, acc2 has post 9999. acc1's page returns an item that
-    // carries acc2's page as (misleading) inputUrl but a postId matching acc1.
-    // Matching is by the RUN's group (acc1), so acc1's row updates and acc2's
-    // row is never touched by acc1's run.
+    // carries acc2's page as (misleading) inputUrl but a postId matching acc1's
+    // OWN row (1001) — this does NOT exercise a cross-account collision (1001
+    // only ever resolves within acc1's own group map); it exercises that
+    // `inputUrl` is never consulted for matching, only the run's account group
+    // is. See the next test for the actual cross-account negative (a candidate
+    // id owned ONLY by another account).
     findMany.mockResolvedValue([
       makePost("acc1", "1001"),
       makePost("acc2", "9999"),
@@ -471,6 +474,39 @@ describe("(f) account-scoped + unambiguous matching", () => {
         where: expect.objectContaining({ id: "acc2-9999-dbid" }),
       }),
     );
+  });
+
+  it("acc1's run returns a candidate id owned ONLY by acc2 — no match within acc1's group, no write, no cross-account leak", async () => {
+    // The TRUE cross-account negative: acc1 has post 1001, acc2 has post 9999.
+    // acc1's page (run scoped to acc1's OWN group.postIdByPlatformId map)
+    // returns an item whose ONLY candidate id (9999) is a REAL platformPostId —
+    // but it belongs exclusively to acc2's row, which is never in acc1's group
+    // map (collectAccountGroups scopes each group to its own account's posts).
+    // The lookup must miss entirely: no match, no write to ANY row (not acc1's
+    // 1001 — the id doesn't match that either — and structurally never acc2's
+    // 9999, since acc1's run never even consults acc2's map).
+    findMany.mockResolvedValue([
+      makePost("acc1", "1001"),
+      makePost("acc2", "9999"),
+    ] as never);
+    const runActor = fakeActorPerPage({
+      acc1: [
+        {
+          postId: "9999", // real id, but owned only by acc2 — absent from acc1's map
+          url: "https://www.facebook.com/reel/9999/",
+          topLevelUrl: "https://www.facebook.com/acc1pg/posts/9999",
+          inputUrl: pageUrlFor("acc1"),
+          viewsCount: 999,
+        },
+      ],
+      acc2: [], // acc2's own run this cycle returns nothing
+    });
+
+    const res = await runFacebookMetricsRefresh(runActor);
+
+    expect(res.postsMatched).toBe(0);
+    expect(res.postsUpdated).toBe(0);
+    expect(updateMany).not.toHaveBeenCalled();
   });
 
   it("two candidate ids resolving to two distinct rows → ambiguous, skipped + logged", async () => {

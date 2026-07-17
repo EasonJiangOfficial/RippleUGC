@@ -140,6 +140,21 @@ describe("MessagingIntegrationCard — manual Discord setup", () => {
     fireEvent.change(screen.getByTestId("discord-manual-guild-id"), {
       target: { value: GUILD },
     });
+    // DiscordManualSetup loads its OWN `configured` flag via a separate GET
+    // (MANUAL_PATH) fired from its own mount effect — independent of the
+    // parent card's `load()`. The Save button stays `disabled` until that
+    // fetch resolves. Under CPU contention that resolution can still be
+    // in flight when this synchronous fireEvent chain runs; clicking a
+    // disabled button is a silent no-op (no POST, no state change), and the
+    // final waitFor below then times out waiting for a state that was never
+    // going to happen. This was the actual root cause of the ~1/3 CI flake —
+    // #789's asyncUtilTimeout bump patched the wrong layer (a slower final
+    // assertion) without addressing the click that never fired. Waiting for
+    // the button to become enabled makes the click deterministic regardless
+    // of scheduling.
+    await waitFor(() =>
+      expect(screen.getByTestId("discord-manual-save")).not.toBeDisabled(),
+    );
     fireEvent.click(screen.getByTestId("discord-manual-save"));
 
     // The save flips the stub's state; the card reloads → Connected badge +
