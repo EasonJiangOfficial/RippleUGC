@@ -119,6 +119,89 @@ describe("sendWisePayout", () => {
     expect(fetchMock).toHaveBeenCalledTimes(4);
   });
 
+  it("F12: the quote request pins BOTH payOut AND preferredPayIn to BALANCE (so the headline option is the real balance-funded one)", async () => {
+    setConnectedIntegration(false);
+    queueHappyPath();
+
+    await sendWisePayout(BRAND_ID, baseInput);
+
+    const fetchMock = global.fetch as unknown as ReturnType<typeof vi.fn>;
+    // Call order: 0 recipient, 1 quote, 2 transfer, 3 fund.
+    const quoteBody = JSON.parse(
+      (fetchMock.mock.calls[1][1] as { body: string }).body,
+    );
+    expect(quoteBody.payOut).toBe("BALANCE");
+    expect(quoteBody.preferredPayIn).toBe("BALANCE");
+  });
+
+  it("F12: a DISABLED BALANCE→BALANCE payment option fails the payout CLEANLY at quote time — never creates a transfer or funds", async () => {
+    setConnectedIntegration(false);
+    queueFetchResponses([
+      okOutcome({ id: 777 }), // createRecipient
+      okOutcome({
+        id: "quote-id-1",
+        paymentOptions: [
+          {
+            payIn: "BALANCE",
+            payOut: "BALANCE",
+            disabled: true,
+            disabledReason: { code: "balance.frozen", message: "balance frozen" },
+          },
+        ],
+      }), // createQuote — BALANCE pay-in disabled
+    ]);
+
+    const result = await sendWisePayout(BRAND_ID, baseInput);
+
+    expect(result.ok).toBe(false);
+    expect(result.error).toMatch(/balance/i);
+    const fetchMock = global.fetch as unknown as ReturnType<typeof vi.fn>;
+    // Stopped after the quote: NO transfer create, NO fund call.
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("Codex F3(a): onTransferCreated fires with the transferId BEFORE funding", async () => {
+    setConnectedIntegration(false);
+    queueHappyPath();
+    const fetchMock = global.fetch as unknown as ReturnType<typeof vi.fn>;
+
+    let transferIdAtHook: number | undefined;
+    let fetchCallsAtHook = -1;
+    const onTransferCreated = vi.fn(async (transferId: number) => {
+      transferIdAtHook = transferId;
+      fetchCallsAtHook = fetchMock.mock.calls.length;
+    });
+
+    const result = await sendWisePayout(BRAND_ID, baseInput, { onTransferCreated });
+
+    expect(result.ok).toBe(true);
+    expect(onTransferCreated).toHaveBeenCalledTimes(1);
+    expect(transferIdAtHook).toBe(5555);
+    // Recipient(1) + quote(2) + transfer(3) had run; fund(4) had NOT yet — the hook
+    // sits strictly between transfer-create and fund.
+    expect(fetchCallsAtHook).toBe(3);
+    expect(fetchMock).toHaveBeenCalledTimes(4);
+  });
+
+  it("Codex F3(a): a throwing onTransferCreated SKIPS funding and returns the transferId (ok:false)", async () => {
+    setConnectedIntegration(false);
+    queueHappyPath();
+    const fetchMock = global.fetch as unknown as ReturnType<typeof vi.fn>;
+
+    const result = await sendWisePayout(BRAND_ID, baseInput, {
+      onTransferCreated: async () => {
+        throw new Error("db write failed");
+      },
+    });
+
+    expect(result.ok).toBe(false);
+    expect(result.error).toMatch(/db write failed/);
+    // The transferId is still surfaced so the caller can persist it (recoverable).
+    expect(result.transferId).toBe(5555);
+    // Funding (4th fetch) was NEVER attempted — only 3 calls happened.
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+  });
+
   it("returns { ok: false, error: /connected/i } when no PaymentIntegration", async () => {
     mockPrisma.paymentIntegration.findFirst.mockResolvedValue(null);
 
@@ -260,6 +343,110 @@ describe("sendWisePayout", () => {
   });
 });
 
+// Codex G3(a)(F4): the fund step must PARSE the response body — Wise returns HTTP
+// 200/201 EVEN on a rejected funding, with the real outcome in body.status. The old
+// "any 2xx is success" marked an insufficient-balance rejection SENT.
+describe("sendWisePayout — funding outcome parsing (G3/F4)", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    global.fetch = vi.fn();
+    process.env.PAYMENT_MODE = "sandbox";
+  });
+  afterEach(() => {
+    delete process.env.PAYMENT_MODE;
+  });
+
+  function queueThroughTransfer(): void {
+    queueFetchResponses([
+      okOutcome({ id: 777 }), // recipient
+      okOutcome({ id: "quote-id-1" }), // quote
+      okOutcome({ id: 5555 }), // transfer
+    ]);
+  }
+
+  it("fund body REJECTED on HTTP 201 → ok:false, fundingOutcome REJECTED, errorCode + transferId surfaced (NOT success)", async () => {
+    setConnectedIntegration(false);
+    queueThroughTransfer();
+    queueFetchResponses([
+      {
+        ok: true,
+        status: 201,
+        body: {
+          type: "BALANCE",
+          status: "REJECTED",
+          errorCode: "transfer.insufficient_funds",
+        },
+      },
+    ]);
+
+    const result = await sendWisePayout(BRAND_ID, baseInput);
+
+    expect(result.ok).toBe(false);
+    expect(result.fundingOutcome).toBe("REJECTED");
+    expect(result.errorCode).toBe("transfer.insufficient_funds");
+    // The transfer WAS created — the id is surfaced so the caller can persist it.
+    expect(result.transferId).toBe(5555);
+  });
+
+  it("fund body COMPLETED → ok:true, fundingOutcome COMPLETED (happy path unchanged)", async () => {
+    setConnectedIntegration(false);
+    queueThroughTransfer();
+    queueFetchResponses([
+      { ok: true, status: 201, body: { type: "BALANCE", status: "COMPLETED" } },
+    ]);
+
+    const result = await sendWisePayout(BRAND_ID, baseInput);
+
+    expect(result.ok).toBe(true);
+    expect(result.fundingOutcome).toBe("COMPLETED");
+    expect(result.transferId).toBe(5555);
+  });
+
+  it("back-compat: a clean 2xx with an EMPTY body ({}) is still treated as COMPLETED success", async () => {
+    setConnectedIntegration(false);
+    queueThroughTransfer();
+    queueFetchResponses([okOutcome({})]); // 200, {} — Wise void funding response
+
+    const result = await sendWisePayout(BRAND_ID, baseInput);
+
+    expect(result.ok).toBe(true);
+    expect(result.fundingOutcome).toBe("COMPLETED");
+  });
+
+  it("network timeout on the FUND call (transfer already created) → ok:false, fundingOutcome AMBIGUOUS, transferId set", async () => {
+    setConnectedIntegration(false);
+    queueThroughTransfer();
+    const timeoutError = new Error("The operation was aborted.");
+    timeoutError.name = "TimeoutError";
+    (global.fetch as unknown as ReturnType<typeof vi.fn>).mockRejectedValueOnce(
+      timeoutError,
+    );
+
+    const result = await sendWisePayout(BRAND_ID, baseInput);
+
+    // AMBIGUOUS is distinct from a definitive REJECTED — the caller must NOT mark
+    // FAILED (the money may have moved); it leaves the row SENT for reconciliation.
+    expect(result.ok).toBe(false);
+    expect(result.fundingOutcome).toBe("AMBIGUOUS");
+    expect(result.transferId).toBe(5555);
+  });
+
+  it("transfer CREATE failure (no transfer created) → ok:false, NO fundingOutcome, NO transferId (legit retryable)", async () => {
+    setConnectedIntegration(false);
+    queueFetchResponses([
+      okOutcome({ id: 777 }), // recipient
+      okOutcome({ id: "quote-id-1" }), // quote
+      errOutcome(400, { errors: [{ message: "Invalid transfer" }] }), // create fails
+    ]);
+
+    const result = await sendWisePayout(BRAND_ID, baseInput);
+
+    expect(result.ok).toBe(false);
+    expect(result.fundingOutcome).toBeUndefined();
+    expect(result.transferId).toBeUndefined();
+  });
+});
+
 describe("getWiseTransferStatus", () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -287,5 +474,36 @@ describe("getWiseTransferStatus", () => {
     const status = await getWiseTransferStatus(BRAND_ID, 9);
 
     expect(status).toBeNull();
+  });
+
+  // Codex G7(F13): READ-ONLY status polling must survive a soft-disconnect — the
+  // integration query includes DISCONNECTED (creds retained) so the reconciler + the
+  // 6h stuck alert keep working. SEND paths still require CONNECTED.
+  it("polls a DISCONNECTED-but-credentialed integration (status filter includes DISCONNECTED)", async () => {
+    setConnectedIntegration(false);
+    queueFetchResponses([okOutcome({ id: 9, status: "processing" })]);
+
+    await getWiseTransferStatus(BRAND_ID, 9);
+
+    const where = mockPrisma.paymentIntegration.findFirst.mock.calls[0][0].where;
+    expect(where.status).toEqual({ in: ["CONNECTED", "DISCONNECTED"] });
+  });
+
+  it("returns null when NO integration (creds absent) → not polled", async () => {
+    mockPrisma.paymentIntegration.findFirst.mockResolvedValue(null);
+
+    const status = await getWiseTransferStatus(BRAND_ID, 9);
+
+    expect(status).toBeNull();
+  });
+
+  it("SEND path (sendWisePayout) still REQUIRES status CONNECTED (never DISCONNECTED)", async () => {
+    setConnectedIntegration(false);
+    queueHappyPath();
+
+    await sendWisePayout(BRAND_ID, baseInput);
+
+    const where = mockPrisma.paymentIntegration.findFirst.mock.calls[0][0].where;
+    expect(where.status).toBe("CONNECTED");
   });
 });

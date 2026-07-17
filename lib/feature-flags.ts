@@ -83,11 +83,12 @@ export const WARMUP_FEATURE_ENABLED: boolean =
   process.env.WARMUP_FEATURE_ENABLED === "true";
 
 /**
- * Stripe Connect creator payouts. Default OFF until the platform Connect
- * profile is activated and the full test-mode flow is verified.
+ * Stripe Connect creator payouts are now controlled by a DB-backed admin toggle
+ * (`SiteSettings.stripeConnectEnabled`, default ON) rather than an env flag —
+ * read it via `getStripeConnectEnabled()` from `@/lib/site-settings`. The old
+ * `STRIPE_CONNECT_ENABLED` env const was removed (owner requirement) so no code
+ * path depends on `process.env.STRIPE_CONNECT_ENABLED` anymore.
  */
-export const STRIPE_CONNECT_ENABLED: boolean =
-  process.env.STRIPE_CONNECT_ENABLED === "true";
 
 /**
  * Financial Connections balance retrieval for the brand funding source

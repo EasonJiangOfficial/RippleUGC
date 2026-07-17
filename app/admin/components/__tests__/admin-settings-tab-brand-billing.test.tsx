@@ -45,6 +45,8 @@ function baseForm(overrides: Partial<SiteSettingsData> = {}): SiteSettingsData {
     maxMaxRefreshes: 20,
     viewFreezeDays: 30,
     maintenanceMode: false,
+    stripeConnectEnabled: true,
+    wisePayoutsEnabled: true,
     inspirationAutoRefresh: true,
     inspirationRefreshHour: 4,
     inspirationMaxScrapePerRun: 50,

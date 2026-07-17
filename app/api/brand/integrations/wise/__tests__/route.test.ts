@@ -21,6 +21,7 @@ const mocks = vi.hoisted(() => ({
     },
   },
   requireBrandSession: vi.fn(),
+  guardAdminImpersonation: vi.fn(),
   encrypt: vi.fn(),
   wiseTestConnection: vi.fn(),
 }));
@@ -28,6 +29,10 @@ const mocks = vi.hoisted(() => ({
 vi.mock("@/lib/prisma", () => ({ prisma: mocks.prisma }));
 vi.mock("@/lib/brand-auth", () => ({
   requireBrandSession: mocks.requireBrandSession,
+}));
+// Codex G13(d): POST/DELETE gained an admin-impersonation guard.
+vi.mock("@/lib/admin/impersonation", () => ({
+  guardAdminImpersonation: () => mocks.guardAdminImpersonation(),
 }));
 vi.mock("@/lib/encrypt", () => ({
   encrypt: mocks.encrypt,
@@ -74,8 +79,21 @@ describe("POST /api/brand/integrations/wise", () => {
     vi.clearAllMocks();
     mocks.encrypt.mockImplementation((value: string) => `enc(${value})`);
     mocks.prisma.paymentIntegration.upsert.mockResolvedValue({});
+    mocks.guardAdminImpersonation.mockResolvedValue(null); // not impersonating by default
     // Default: acting org is a normal BRAND (gating guard passes through).
     mocks.prisma.user.findUnique.mockResolvedValue({ orgType: "BRAND" });
+  });
+
+  it("G13(d): an admin acting-AS a brand (impersonation guard 403) cannot save Wise creds", async () => {
+    seedOwner();
+    mocks.guardAdminImpersonation.mockResolvedValue(
+      NextResponse.json({ error: "impersonation" }, { status: 403 }),
+    );
+
+    const res = await POST(postReq({ apiToken: "t", live: false }));
+    expect(res.status).toBe(403);
+    expect(mocks.wiseTestConnection).not.toHaveBeenCalled();
+    expect(mocks.prisma.paymentIntegration.upsert).not.toHaveBeenCalled();
   });
 
   it("returns 401 when unauthenticated", async () => {
@@ -259,8 +277,19 @@ describe("DELETE /api/brand/integrations/wise", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mocks.prisma.paymentIntegration.updateMany.mockResolvedValue({ count: 1 });
+    mocks.guardAdminImpersonation.mockResolvedValue(null); // not impersonating by default
     // Default: acting org is a normal BRAND (gating guard passes through).
     mocks.prisma.user.findUnique.mockResolvedValue({ orgType: "BRAND" });
+  });
+
+  it("G13(d): an admin acting-AS a brand (impersonation guard 403) cannot disconnect Wise", async () => {
+    seedOwner();
+    mocks.guardAdminImpersonation.mockResolvedValue(
+      NextResponse.json({ error: "impersonation" }, { status: 403 }),
+    );
+    const res = await DELETE();
+    expect(res.status).toBe(403);
+    expect(mocks.prisma.paymentIntegration.updateMany).not.toHaveBeenCalled();
   });
 
   it("returns 403 for MANAGER", async () => {
@@ -282,11 +311,13 @@ describe("DELETE /api/brand/integrations/wise", () => {
     // brand's token), so technically Wise doesn't strictly need the retention
     // policy — but we mirror the PayPal shape for consistency and for any
     // future Wise API calls that need to reconcile a delayed webhook.
+    // Codex G7(F13): wiseLive is now PRESERVED on soft-disconnect — a transfer
+    // created while CONNECTED must be polled against the SAME environment (live vs
+    // sandbox) during read-only reconciliation. Reconnect (POST) sets it explicitly.
     expect(mocks.prisma.paymentIntegration.updateMany).toHaveBeenCalledWith({
       where: { brandId: "brand-del-wise", provider: "WISE" },
       data: {
         status: "DISCONNECTED",
-        wiseLive: false,
         connectedAt: null,
         lastError: null,
       },
@@ -298,6 +329,8 @@ describe("DELETE /api/brand/integrations/wise", () => {
         | undefined;
     expect(call?.data).not.toHaveProperty("wiseApiToken");
     expect(call?.data).not.toHaveProperty("wiseProfileId");
+    // wiseLive must NOT be in the update payload (preserved, not reset).
+    expect(call?.data).not.toHaveProperty("wiseLive");
   });
 
   it("is idempotent when no existing row exists (updateMany count=0)", async () => {

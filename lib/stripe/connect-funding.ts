@@ -262,6 +262,34 @@ export async function confirmBrandFundingSetupIntent(params: {
   return saved;
 }
 
+/**
+ * Server-authoritative Connect ROUTING signal for a brand (Codex F1).
+ *
+ * A cycle-close routes its creators through Stripe Connect (auto-pay) for THIS
+ * brand ONLY when the brand has a usable ACH funding source: `status === "ACTIVE"`
+ * with a saved `stripePaymentMethodId`. This is the EXACT predicate the fund job
+ * debits on (`runStripeConnectFundJob`), and — because an ACTIVE source is only
+ * ever written together with `stripePaymentMethodId` in
+ * `confirmBrandFundingSetupIntent` — it is equivalent to the plain `status ===
+ * "ACTIVE"` that the Close-Cycle button label derives from the funding-source
+ * probe. Sharing this one predicate is what keeps the label promise and the close
+ * routing from ever diverging.
+ *
+ * When this is false, `closePayCycle` MUST route the cycle WHOLLY to the legacy
+ * lane (no sentinel stamp, no prep). Routing a no-usable-source brand into Connect
+ * strands every such cycle on a default-ON deploy: the fund job flips the funding
+ * to FAILED while the Payment rows stay sentinel-locked, so neither lane can pay.
+ */
+export async function brandHasUsableConnectFundingSource(
+  brandId: string,
+): Promise<boolean> {
+  const source = await prisma.brandFundingSource.findUnique({
+    where: { brandId },
+    select: { status: true, stripePaymentMethodId: true },
+  });
+  return source?.status === "ACTIVE" && source.stripePaymentMethodId != null;
+}
+
 export async function getBrandFundingSourceStatus(
   brandId: string,
 ): Promise<BrandFundingSourceStatusResponse> {

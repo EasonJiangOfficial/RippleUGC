@@ -21,9 +21,27 @@ import {
   type VideoEarningsCampaign,
   type VideoEarningsPostRow,
 } from "@/lib/video-earnings";
-import { STRIPE_CONNECT_ENABLED } from "@/lib/feature-flags";
-import { prepareStripeConnectPayoutsForCycle } from "@/lib/stripe/connect-payouts-worker";
+import {
+  getStripeConnectEnabled,
+  getWisePayoutsEnabled,
+} from "@/lib/site-settings";
+import { brandHasUsableConnectFundingSource } from "@/lib/stripe/connect-funding";
+import {
+  prepareStripeConnectPayoutsForCycle,
+  computeFundingPlan,
+  CONNECT_PAYMENT_PROVIDER,
+} from "@/lib/stripe/connect-payouts-worker";
+import {
+  previewWiseEligibilitySplit,
+  type WiseEligibilitySplit,
+} from "@/lib/payout/wise-eligibility";
+import {
+  enqueueWiseBatchPayout,
+  WISE_PAYMENT_PROVIDER,
+} from "@/lib/payout/wise-batch-queue";
 import { acquirePayCycleBoundaryLock } from "@/lib/pay-cycle-boundary-lock";
+import { recordAlert } from "@/lib/alerts/record";
+import { ALERT_SOURCES, ALERT_CODES } from "@/lib/alerts/registry";
 
 export const payCycleEarningsCampaignSelect = {
   id: true,
@@ -205,19 +223,36 @@ export async function createPayCycle(
 }
 
 /**
- * Recompute a pay cycle's materialized PayCycleEntry rows (and totalAmount)
- * from the current window on its row. `db` defaults to the module `prisma`
- * client; pass a `Prisma.TransactionClient` (a `tx`) to run the whole recompute
- * INSIDE a caller's transaction — the capture-anchored snapshot uses this to
- * re-derive a next cycle's entries in the SAME atomic step that moves its
- * periodStart, so the entries can never drift from the row's window. Every
- * query/write below routes through `db`, so a `tx` keeps them all in one
- * transaction; the default keeps closePayCycle's behavior byte-identical.
+ * The per-creator owed values a pay cycle would materialise, keyed by creatorId.
+ * Fix-round I (I-1): produced by the PURE, non-persisting compute core below so a
+ * read-only surface (the close-confirm funding preview) can get the exact numbers the
+ * close will bind WITHOUT writing a single PayCycleEntry row or rewriting the total.
  */
-export async function calculatePayCycleEntries(
+interface ComputedPayCycleEntry {
+  videoCount: number;
+  totalViews: number;
+  basePay: Prisma.Decimal;
+  bonusPay: Prisma.Decimal;
+  cpmPay: Prisma.Decimal;
+  totalPay: Prisma.Decimal;
+}
+
+/**
+ * PURE compute core (Fix-round I, I-1): derive a pay cycle's per-creator owed values
+ * from the current window on its row, WITHOUT persisting anything. Every statement here
+ * is a READ — no PayCycleEntry upsert/delete, no cycle-total rewrite, no advisory lock.
+ * `calculatePayCycleEntries` wraps this with the persistence writes (the authoritative
+ * close path); `computePreviewPayCycleEntries` returns the in-memory result for the
+ * non-persisting funding preview. Extracting the compute means the preview and the close
+ * agree by CONSTRUCTION (same code), not by round-tripping through the DB.
+ *
+ * `db` defaults to the module `prisma`; pass a `Prisma.TransactionClient` (a `tx`) to
+ * read INSIDE a caller's transaction. Reads only, so it never mutates through `db`.
+ */
+async function computePayCycleEntryValues(
   payCycleId: string,
   db: Prisma.TransactionClient = prisma,
-): Promise<void> {
+): Promise<Map<string, ComputedPayCycleEntry>> {
   const payCycle = await db.payCycle.findUnique({
     where: { id: payCycleId },
     include: {
@@ -475,17 +510,12 @@ export async function calculatePayCycleEntries(
     creatorVideoGroups.delete(payCycle.brandId);
   }
 
-  // Delete stale PayCycleEntry rows (architecture P0-3 / P1-9): a creator whose
-  // posts all left the period since the last calc won't be in the recomputed
-  // set; without this their old entry survives and closePayCycle still pays it.
-  const activeCreatorIds = Array.from(creatorVideoGroups.keys());
-  await db.payCycleEntry.deleteMany({
-    where: {
-      payCycleId,
-      creatorId: { notIn: activeCreatorIds.length > 0 ? activeCreatorIds : ["__none__"] },
-    },
-  });
-
+  // Compute (in memory) the per-creator owed values from each video group. NO writes —
+  // the persisting wrapper (calculatePayCycleEntries) does the delete/upsert/total
+  // rewrite; the preview (computePreviewPayCycleEntries) consumes this map WITHOUT
+  // persisting (I-1). Every creator in creatorVideoGroups gets an entry (even $0), matching
+  // the pre-I upsert behaviour so the persisted set and the preview agree exactly.
+  const result = new Map<string, ComputedPayCycleEntry>();
   for (const [creatorId, groups] of creatorVideoGroups) {
     // Collapse each video group to its best (most-viewed) platform row, then
     // hand the set to the SHARED aggregate-pay helper. The per-video bonus +
@@ -526,34 +556,84 @@ export async function calculatePayCycleEntries(
     }
 
     const agg = computeAggregatePay(videoInputs);
-    const { videoCount, totalViews } = agg;
-    const basePay = agg.basePay;
-    const bonusPay = agg.bonusPay;
-    // CPM earnings are their own entry line (never folded into basePay /
-    // bonusPay); totalPay = base/bonus combination + cpmPay + overrides —
-    // see lib/pay-aggregate.ts for the REPLACE/ADD interaction.
-    const cpmPay = agg.cpmPay;
-    const totalPay = agg.totalPay;
+    result.set(creatorId, {
+      videoCount: agg.videoCount,
+      totalViews: agg.totalViews,
+      basePay: agg.basePay,
+      bonusPay: agg.bonusPay,
+      // CPM earnings are their own entry line (never folded into basePay /
+      // bonusPay); totalPay = base/bonus combination + cpmPay + overrides —
+      // see lib/pay-aggregate.ts for the REPLACE/ADD interaction.
+      cpmPay: agg.cpmPay,
+      // L-5 (Lens-2 LOW#2): round totalPay to whole cents (2dp = the Decimal(12,2)
+      // PayCycleEntry.totalPay column precision) at this SHARED compute-core boundary,
+      // so BOTH consumers carry the IDENTICAL value: the persist path
+      // (calculatePayCycleEntries) writes an already-2dp Decimal into the 2dp column
+      // (identity — the DB never re-rounds), and the pure in-memory funding preview
+      // (computePreviewPayCycleEntries) returns that same 2dp value. The Wise-eligible
+      // SET digest is computed pre-close from the in-memory entries and at close from
+      // the DB-persisted entries; rounding here makes the two digests agree BY
+      // CONSTRUCTION, with zero dependence on the DB's rounding mode. Today every pay
+      // component is exactly 2dp (cpmPay is pre-rounded in lib/pay-cpm; base/bonus/
+      // override are 2dp columns), so this is a NO-OP identity — it forecloses a FUTURE
+      // sub-cent pay component making preview-cents and close-cents differ by 1 → a
+      // spurious DEBIT_DRIFT that would fail-CLOSE a legitimate Wise close.
+      totalPay: agg.totalPay.toDecimalPlaces(2, Prisma.Decimal.ROUND_HALF_UP),
+    });
+  }
 
+  return result;
+}
+
+/**
+ * Recompute a pay cycle's materialized PayCycleEntry rows (and totalAmount) from the
+ * current window on its row — the AUTHORITATIVE persisting path (close +
+ * capture-anchored snapshot). Byte-identical to the pre-I behaviour: delete stale rows,
+ * upsert a row per creator, then rewrite totalAmount from the persisted set. Fix-round I
+ * (I-1) only moved the READ+math half into `computePayCycleEntryValues`; the writes below
+ * are unchanged. `db` defaults to `prisma`; pass a `tx` to run the whole recompute INSIDE
+ * a caller's transaction (the capture-anchored snapshot re-derives a next cycle's entries
+ * in the SAME atomic step that moves its periodStart).
+ */
+export async function calculatePayCycleEntries(
+  payCycleId: string,
+  db: Prisma.TransactionClient = prisma,
+): Promise<void> {
+  const values = await computePayCycleEntryValues(payCycleId, db);
+
+  // Delete stale PayCycleEntry rows (architecture P0-3 / P1-9): a creator whose
+  // posts all left the period since the last calc won't be in the recomputed
+  // set; without this their old entry survives and closePayCycle still pays it.
+  const activeCreatorIds = Array.from(values.keys());
+  await db.payCycleEntry.deleteMany({
+    where: {
+      payCycleId,
+      creatorId: {
+        notIn: activeCreatorIds.length > 0 ? activeCreatorIds : ["__none__"],
+      },
+    },
+  });
+
+  for (const [creatorId, v] of values) {
     await db.payCycleEntry.upsert({
       where: { payCycleId_creatorId: { payCycleId, creatorId } },
       update: {
-        videoCount,
-        totalViews,
-        basePay,
-        bonusPay,
-        cpmPay,
-        totalPay,
+        videoCount: v.videoCount,
+        totalViews: v.totalViews,
+        basePay: v.basePay,
+        bonusPay: v.bonusPay,
+        cpmPay: v.cpmPay,
+        totalPay: v.totalPay,
       },
       create: {
         payCycleId,
         creatorId,
-        videoCount,
-        totalViews,
-        basePay,
-        bonusPay,
-        cpmPay,
-        totalPay,
+        videoCount: v.videoCount,
+        totalViews: v.totalViews,
+        basePay: v.basePay,
+        bonusPay: v.bonusPay,
+        cpmPay: v.cpmPay,
+        totalPay: v.totalPay,
       },
     });
   }
@@ -572,19 +652,283 @@ export async function calculatePayCycleEntries(
   });
 }
 
+/**
+ * Fix-round I (I-1) — the PURE, non-persisting funding-preview calculator. Returns the
+ * would-be per-creator entries (creatorId + totalPay) computed IN MEMORY from the live
+ * window, WITHOUT writing a single PayCycleEntry row, rewriting the cycle total, or taking
+ * the boundary lock. The close-confirm funding preview feeds these to the CONNECT / Wise
+ * plan calculators so the modal shows the real number the close will bind, while the GET
+ * stays a true read: it can never rewrite a cycle a concurrent close already CLOSED, and a
+ * non-OWNER session can no longer mutate payout data through it (there is NO mutation). The
+ * ONLY code that MATERIALISES entries is `closePayCycle`, under the boundary lock, on an
+ * OPEN cycle. Throws "Pay cycle not found" (parity with `calculatePayCycleEntries`) if the
+ * cycle was deleted mid-request, which the route maps to 404.
+ */
+export async function computePreviewPayCycleEntries(
+  payCycleId: string,
+  db: Prisma.TransactionClient = prisma,
+): Promise<Array<{ creatorId: string; totalPay: Prisma.Decimal }>> {
+  const values = await computePayCycleEntryValues(payCycleId, db);
+  return Array.from(values, ([creatorId, v]) => ({
+    creatorId,
+    totalPay: v.totalPay,
+  }));
+}
+
 type ClosedPayCycle = Prisma.PayCycleGetPayload<{
   include: {
     entries: { include: { creator: { select: { name: true; image: true } } } };
   };
 }>;
 
-async function maybePrepareStripeConnectPayouts(payCycleId: string): Promise<void> {
-  if (!STRIPE_CONNECT_ENABLED) return;
-  await prepareStripeConnectPayoutsForCycle(payCycleId);
+/**
+ * Which money lane a closing cycle routes through, decided ONCE before the close
+ * tx from the brand's chosen `brandPayoutMethod` (read FRESH) + the relevant admin
+ * kill switch + the brand's usable rail:
+ *   - CONNECT       — the brand chose STRIPE_CONNECT, Connect is ON, and the brand
+ *                     has a usable ACTIVE funding source (BYTE-IDENTICAL to the
+ *                     pre-choice behaviour — the regression bar for every existing
+ *                     brand, which defaults to STRIPE_CONNECT).
+ *   - WISE_BATCH    — the brand chose WISE, the Wise lane is ON, and the brand has a
+ *                     CONNECTED Wise integration (status re-checked live: a
+ *                     soft-disconnect keeps creds but flips status).
+ *   - LEGACY_MANUAL — anything else: no sentinel, no prep, no enqueue (the brand
+ *                     pays each creator by hand via the manual Pay-Now lane).
+ */
+export type PayoutRoute = "CONNECT" | "WISE_BATCH" | "LEGACY_MANUAL";
+
+/**
+ * The SINGLE source of truth for which money lane a closing cycle takes. Exported
+ * (Codex F1) so read-only surfaces — the close-confirm funding preview — resolve
+ * the SAME route the actual close will, instead of keying UI copy on the brand's
+ * chosen `brandPayoutMethod` alone. A WISE brand whose kill switch is OFF or whose
+ * integration soft-disconnected resolves to LEGACY_MANUAL here, so the preview can
+ * warn "Wise payouts are currently unavailable" rather than promising auto-pay.
+ * Re-checks the kill switch FRESH and the integration status live on every call.
+ */
+export async function resolvePayoutRoute(brandId: string): Promise<PayoutRoute> {
+  // FRESH read of the brand's chosen rail. A missing/default column ⇒ STRIPE_CONNECT
+  // (back-compat: every pre-existing brand behaves exactly as before).
+  const brand = await prisma.user.findUnique({
+    where: { id: brandId },
+    select: { brandPayoutMethod: true },
+  });
+  const method = brand?.brandPayoutMethod ?? "STRIPE_CONNECT";
+
+  if (method === "WISE") {
+    // INDEPENDENT rail — the brand's OWN Wise balance. Must NOT consult
+    // stripeConnectEnabled; it is gated solely by the Wise admin kill switch.
+    if (!(await getWisePayoutsEnabled({ fresh: true }))) return "LEGACY_MANUAL";
+    // Status re-check is MANDATORY: a soft-disconnect (DELETE /api/brand/integrations/wise)
+    // retains the encrypted creds but flips status → DISCONNECTED, so a `provider=WISE`
+    // row without `status=CONNECTED` must fall back to the manual lane, never batch.
+    const integration = await prisma.paymentIntegration.findFirst({
+      where: { brandId, provider: "WISE", status: "CONNECTED" },
+      select: { id: true },
+    });
+    return integration ? "WISE_BATCH" : "LEGACY_MANUAL";
+  }
+
+  // STRIPE_CONNECT (default) — evaluate EXACTLY the pre-existing predicate, same
+  // short-circuit order, so this branch is byte-identical to the old behaviour:
+  //   (toggle ON) && (brand has a usable ACTIVE funding source).
+  if (!(await getStripeConnectEnabled({ fresh: true }))) return "LEGACY_MANUAL";
+  return (await brandHasUsableConnectFundingSource(brandId))
+    ? "CONNECT"
+    : "LEGACY_MANUAL";
+}
+
+/**
+ * Codex G14 — the hard-bind close-drift codes. The close-confirm modal echoes the
+ * route + total debit it showed the brand; the close path re-resolves and refuses to
+ * proceed if reality drifted (an admin toggle flip mid-modal turning a "manual / no
+ * debit" close into a real ACH debit, or the debit changing materially). Surfaced as a
+ * typed error the close route maps to 409 { code, currentRoute, currentTotalDebitCents }.
+ */
+export type CloseDriftCode = "ROUTE_DRIFT" | "DEBIT_DRIFT" | "PREVIEW_REQUIRED";
+
+export class PayCycleCloseError extends Error {
+  readonly code: CloseDriftCode;
+  readonly currentRoute: PayoutRoute;
+  readonly currentTotalDebitCents: number | null;
+  constructor(
+    code: CloseDriftCode,
+    currentRoute: PayoutRoute,
+    currentTotalDebitCents: number | null,
+  ) {
+    super(`Pay cycle close blocked: ${code}`);
+    this.name = "PayCycleCloseError";
+    this.code = code;
+    this.currentRoute = currentRoute;
+    this.currentTotalDebitCents = currentTotalDebitCents;
+  }
+}
+
+/** The expected route + debit the close-confirm modal echoes back (Codex G14). */
+export interface CloseExpectation {
+  expectedRoute?: PayoutRoute;
+  expectedTotalDebitCents?: number;
+  /**
+   * K-3 (F-I2): the canonical digest of the WISE-eligible SET the preview showed
+   * (see {@link wiseEligibleSetDigest}). Bound EXACTLY (no tolerance) on the Wise rail so
+   * an equal-total creator SWAP or a per-creator amount change between preview and close is
+   * refused. Only meaningful for a WISE_BATCH close where money moves.
+   */
+  expectedWiseSetDigest?: string;
+}
+
+/**
+ * Codex G14: DEBIT_DRIFT tolerance for the CONNECT ACH debit — 1% of the debit,
+ * floored at 2¢. The 2¢ floor absorbs the sub-cent ACH gross-up rounding (G12) and any
+ * tiny recompute jitter; the 1% band still catches a MATERIAL change (a single creator
+ * entering/leaving the fundable set moves the debit far more than 1%). A route flip
+ * (toggle/integration change) is caught earlier by ROUTE_DRIFT, not this band.
+ */
+export function connectDebitDriftToleranceCents(debitCents: number): number {
+  return Math.max(2, Math.floor(debitCents * 0.01));
+}
+
+/**
+ * Codex G14 + fix-round H (F1/F2) — hard-bind the close against what the confirm modal
+ * previewed. PURE (no DB read): the caller passes the auto-debit amount that WILL fire
+ * for `route`, computed from entries recomputed UNDER THE BOUNDARY LOCK inside the close
+ * tx, so the debit we assert is exactly the one that fires (never a pre-close read of
+ * empty/stale PayCycleEntry). Throws PayCycleCloseError → the close tx rolls back →
+ * ZERO side effects (the cycle stays OPEN, no PaymentIntent, no queue job).
+ *
+ * `currentAutoDebitCents` semantics per route:
+ *   - CONNECT      → the recomputed ACH debit, or `null` when NO creator is fundable
+ *                    (no debit fires — a bare close is safe).
+ *   - WISE_BATCH   → the Wise-eligible total (money paid from the brand's own Wise
+ *                    balance; there is no ACH debit to amount-compare, only "does money
+ *                    move"). `0`/`null` ⇒ nobody is Wise-payable → a bare close is safe.
+ *   - LEGACY_MANUAL→ always `null` (no auto-debit at all).
+ *
+ * F1: a null/absent modal echo on an auto-debit route WHERE MONEY WILL MOVE returns
+ * 409 PREVIEW_REQUIRED — it never silently passes. The `null`/`0` (no-money) case is
+ * the ONLY thing that closes without an echo, and only when nothing actually debits.
+ */
+export function assertCloseMatchesPreview(
+  route: PayoutRoute,
+  expectation: CloseExpectation | undefined,
+  currentAutoDebitCents: number | null,
+  // K-3 (F-I2): the WISE-eligible SET digest recomputed under the boundary lock at close.
+  // Only consulted on the WISE_BATCH money-moving path; ignored for CONNECT/LEGACY_MANUAL.
+  currentWiseSetDigest?: string | null,
+): void {
+  const expectedRoute = expectation?.expectedRoute;
+  const expectedDebit = expectation?.expectedTotalDebitCents;
+  const moneyMoves =
+    currentAutoDebitCents !== null && currentAutoDebitCents > 0;
+
+  if (route === "LEGACY_MANUAL") {
+    // No auto-debit — a bare close is safe. Only refuse an explicit route mismatch
+    // (the modal promised an auto-pay rail; re-confirm against the manual reality).
+    if (expectedRoute && expectedRoute !== route) {
+      throw new PayCycleCloseError("ROUTE_DRIFT", route, null);
+    }
+    return;
+  }
+
+  if (route === "WISE_BATCH") {
+    // Paid from the brand's own Wise balance. K-3 (F-I2): bind the route, the EXACT Wise
+    // cents, AND the eligible-SET digest — with NO tolerance on the Wise rail. The Wise
+    // amount is known exactly (no ACH fee/FX variance), so the CONNECT 1% DEBIT_DRIFT band
+    // MUST NOT apply here: it let an equal-total creator SWAP AND a +1% inflation pass. The
+    // digest (sorted creatorId:amountCents) binds set membership AND per-creator cents, so a
+    // swap changes it even at an equal total. `currentAutoDebitCents` is the close-time
+    // Wise-eligible total (from entries recomputed under the boundary lock). A route mismatch
+    // is always ROUTE_DRIFT; the no-money (0) case still closes without an echo.
+    if (moneyMoves && !expectedRoute) {
+      throw new PayCycleCloseError(
+        "PREVIEW_REQUIRED",
+        route,
+        currentAutoDebitCents,
+      );
+    }
+    if (expectedRoute && expectedRoute !== route) {
+      throw new PayCycleCloseError("ROUTE_DRIFT", route, currentAutoDebitCents);
+    }
+    if (moneyMoves) {
+      const currentDebit = currentAutoDebitCents as number;
+      // A null/absent echo — amount OR set digest — on a money-moving Wise close never passes.
+      if (expectedDebit == null || expectation?.expectedWiseSetDigest == null) {
+        throw new PayCycleCloseError("PREVIEW_REQUIRED", route, currentDebit);
+      }
+      // EXACT cents — no tolerance (a +1¢ Wise inflation is a mismatch, not "within band").
+      if (currentDebit !== expectedDebit) {
+        throw new PayCycleCloseError("DEBIT_DRIFT", route, currentDebit);
+      }
+      // EXACT set — an equal-total creator SWAP changes the digest even though cents match.
+      if (currentWiseSetDigest !== expectation.expectedWiseSetDigest) {
+        throw new PayCycleCloseError("DEBIT_DRIFT", route, currentDebit);
+      }
+    }
+    return;
+  }
+
+  // CONNECT — the debit-bearing route. currentAutoDebitCents was computed from the
+  // UNDER-LOCK recompute, so this binds the debit that actually fires.
+  if (!moneyMoves) {
+    // No fundable creators ⇒ this close makes NO ACH debit; nothing to hard-bind. Still
+    // refuse an explicit route mismatch.
+    if (expectedRoute && expectedRoute !== route) {
+      throw new PayCycleCloseError("ROUTE_DRIFT", route, currentAutoDebitCents);
+    }
+    return;
+  }
+  const currentDebit = currentAutoDebitCents as number;
+
+  // An explicit route mismatch is the ROOT CAUSE (e.g. the payout toggle flipped ON
+  // between preview and close) — surface it as ROUTE_DRIFT even when the stale echo
+  // carried no debit (its origin route, e.g. LEGACY_MANUAL, had none), rather than the
+  // vaguer PREVIEW_REQUIRED which hides the rail flip from the operator.
+  if (expectedRoute && expectedRoute !== route) {
+    throw new PayCycleCloseError("ROUTE_DRIFT", route, currentDebit);
+  }
+  if (!expectedRoute || expectedDebit == null) {
+    throw new PayCycleCloseError("PREVIEW_REQUIRED", route, currentDebit);
+  }
+  if (
+    Math.abs(currentDebit - expectedDebit) >
+    connectDebitDriftToleranceCents(currentDebit)
+  ) {
+    throw new PayCycleCloseError("DEBIT_DRIFT", route, currentDebit);
+  }
+}
+
+// Fix-round I (I-1): `materializePayCycleEntriesForPreview` was REMOVED. The round-H F1
+// fix made the funding-preview GET materialise PayCycleEntry rows + rewrite the cycle
+// total under the boundary lock — a WRITE on a read-only route that (1) could clobber a
+// cycle a concurrent close had just CLOSED (status was checked before the lock, never
+// re-read under it) and (2) let a non-OWNER / community / impersonated GET mutate payout
+// data. The preview is now a PURE calculator (computePreviewPayCycleEntries): it computes
+// the would-be entries IN MEMORY and never writes. The ONLY code that materialises entries
+// is closePayCycle, under the boundary lock, on an OPEN cycle (below).
+
+async function maybePrepareStripeConnectPayouts(
+  payCycleId: string,
+  connectEnabled: boolean,
+): Promise<void> {
+  if (!connectEnabled) return;
+  // Pass `skipEnabledCheck` — the decision (and the in-tx pre-stamp that depends
+  // on it) was already made from the SAME captured `connectEnabled`, so prep must
+  // not re-read and possibly diverge, which could strand the pre-stamped rows.
+  await prepareStripeConnectPayoutsForCycle(payCycleId, {
+    skipEnabledCheck: true,
+  });
 }
 
 export async function closePayCycle(
   payCycleId: string,
+  // Fix-round H (F1/F2): the close route threads the confirm-modal echo here. When an
+  // `expectation` object is passed (always, from the route), the close HARD-BINDS the
+  // debit that fires — computed under the boundary lock post-recompute — to that echo
+  // and throws PayCycleCloseError on drift/absence (F1 PREVIEW_REQUIRED). Omitting opts
+  // (legacy/test callers) keeps the pre-H behaviour byte-identical: no bind, route
+  // resolved internally. `route`, when passed, is reused so the rail is resolved ONCE
+  // (F2) for the assert + pre-stamp + prep instead of re-resolving mid-close.
+  opts?: { route?: PayoutRoute; expectation?: CloseExpectation },
 ): Promise<ClosedPayCycle> {
   // Read once OUTSIDE the tx for the campaign id we lock on and a fast-fail
   // guard. The authoritative status re-check happens under the lock below.
@@ -594,6 +938,26 @@ export async function closePayCycle(
 
   if (!payCycle) throw new Error("Pay cycle not found");
   if (payCycle.status !== "OPEN") throw new Error("Pay cycle is not open");
+
+  // F2: the route the assert binds against MUST be the one the close acts on — resolve
+  // it ONCE. The route handler already resolved it (to gate act-as etc.) and threads it
+  // here; a legacy caller with no opts resolves it internally exactly as before.
+  const enforceBind = opts?.expectation !== undefined;
+
+  // Capture the ROUTING decision ONCE, before the tx, and thread the SAME value
+  // through both the in-tx pre-stamp below and the post-commit prep/enqueue. Reading
+  // it twice could straddle a toggle flip and either re-open the double-pay window or
+  // strand pre-stamped rows. The 3-way resolver reads the brand's chosen rail FRESH:
+  //   - CONNECT: the global toggle is ON (read FRESH so an admin OFF routes new
+  //     cycles to legacy immediately) AND this brand has a usable ACTIVE funding
+  //     source (Codex F1) — otherwise a default-ON deploy would take the Connect lane
+  //     for brands that cannot be debited, stranding every such cycle. Byte-identical
+  //     to the pre-choice behaviour for the STRIPE_CONNECT default.
+  //   - WISE_BATCH: the Wise kill switch is ON AND the brand has a CONNECTED Wise
+  //     integration (an INDEPENDENT rail — never gated on stripeConnectEnabled).
+  //   - LEGACY_MANUAL: anything else — no sentinel pre-stamp, no prep, no enqueue,
+  //     exactly the pre-Connect behaviour (the brand pays each creator by hand).
+  const route = opts?.route ?? (await resolvePayoutRoute(payCycle.brandId));
 
   const closed = await prisma.$transaction(
     async (tx) => {
@@ -618,6 +982,61 @@ export async function closePayCycle(
       // Recompute the materialised entries IN THIS TX (calculatePayCycleEntries
       // is tx-aware since round 1) so they can't drift from the locked window.
       await calculatePayCycleEntries(payCycleId, tx);
+
+      // Fix-round I (I-2): for a WISE_BATCH close, resolve the close-time Wise-eligible
+      // SET + total ONCE under this lock, from the entries just recomputed. The eligible
+      // creator IDs FREEZE which rows the batch may pay (stamped below); the total is
+      // amount-bound in assertCloseMatchesPreview. Computed for EVERY WISE_BATCH close
+      // (independent of enforceBind) because the freeze must happen even for a legacy/test
+      // caller with no expectation — otherwise the pessimistic all-rows stamp returns.
+      let wiseSplit: WiseEligibilitySplit | null = null;
+      if (route === "WISE_BATCH") {
+        wiseSplit = await previewWiseEligibilitySplit(
+          payCycle.brandId,
+          payCycleId,
+          tx,
+        );
+      }
+
+      // F1/F2: HARD-BIND the debit that is about to fire to the confirm-modal echo,
+      // computed from the entries we JUST recomputed under this lock — never a
+      // pre-close read of empty/stale PayCycleEntry. A null/absent echo on an
+      // auto-debit route where money will move throws PREVIEW_REQUIRED; a route or
+      // debit that drifted from the echo throws ROUTE_DRIFT / DEBIT_DRIFT. Throwing
+      // rolls this whole tx back, so a drift leaves the cycle OPEN with ZERO side
+      // effects (no Payment rows minted, no sentinel stamp, no prep/enqueue).
+      if (enforceBind) {
+        let currentAutoDebitCents: number | null = null;
+        if (route === "CONNECT") {
+          // Era-pin the preview exactly as prep/preview do (a re-close of an
+          // OLD-era funding must not phantom NEW-era fee lines).
+          const existingFunding = await tx.payCycleFunding.findUnique({
+            where: { payCycleId },
+            select: { achFeeCents: true },
+          });
+          const applyFees = existingFunding
+            ? existingFunding.achFeeCents !== null
+            : true;
+          const plan = await computeFundingPlan(tx, payCycleId, applyFees);
+          // A CONNECT close only debits when ≥1 creator is fundable; otherwise no
+          // ACH debit fires (null ⇒ "no money moves" for the assert).
+          currentAutoDebitCents =
+            plan.fundableCount > 0 ? plan.totalFundingAmountCents : null;
+        } else if (route === "WISE_BATCH") {
+          // I-2: bind the Wise-eligible total resolved above (the amount the batch will
+          // actually pay from the frozen set).
+          currentAutoDebitCents = wiseSplit!.wiseEligibleTotalCents;
+        }
+        // Throws PayCycleCloseError on drift → rolls back this tx (zero side effects).
+        // K-3: pass the close-time Wise SET digest (recomputed under the boundary lock from
+        // the entries just recomputed) so the assert can require EXACT set equality.
+        assertCloseMatchesPreview(
+          route,
+          opts?.expectation,
+          currentAutoDebitCents,
+          route === "WISE_BATCH" ? (wiseSplit?.digest ?? null) : null,
+        );
+      }
 
       const entries = await tx.payCycleEntry.findMany({
         where: { payCycleId },
@@ -700,9 +1119,61 @@ export async function closePayCycle(
         });
       }
 
+      // #3 HARDENING (close-window double-pay): when this cycle will be
+      // Connect-managed, PESSIMISTICALLY stamp the Connect sentinel provider on
+      // EVERY still-legacy Payment row of the cycle INSIDE this close tx, before
+      // prep runs post-commit. This slams the double-pay window shut from the
+      // very first instant: the legacy PayPal/Wise/PATCH atomic claim requires
+      // provider IN (null, PAYPAL/WISE), so a sentinel-stamped row can't be
+      // claimed. Prep then UNLOCKS the ineligible creators' rows back to null
+      // (legacy-payable) — see lockEligiblePaymentRows. No Stripe API call is
+      // made here; this is a pure DB stamp.
+      if (route === "CONNECT") {
+        await tx.payment.updateMany({
+          where: {
+            payCycleId,
+            status: { in: ["PENDING", "APPROVED"] },
+            provider: null,
+          },
+          data: { provider: CONNECT_PAYMENT_PROVIDER },
+        });
+      } else if (route === "WISE_BATCH") {
+        // Fix-round I (I-2): FREEZE the close-time eligible set. Stamp the WISE sentinel
+        // on ONLY the creators Wise-eligible at close (wiseSplit.eligibleCreatorIds) — NOT
+        // every PENDING/APPROVED row. A creator who switches TO Wise AFTER close can no
+        // longer be pulled into the batch (their row stays provider=null → their own lane
+        // pays them), so the batch can never inflate beyond the confirmed amount. This
+        // still MARKS the batch's rows (the strand observer + the batch query find them by
+        // provider=WISE) and does NOT block the manual Wise "Pay Now" lane; mutual
+        // exclusion with a manual Pay-Now stays the status-based atomic claim.
+        const eligibleIds = wiseSplit?.eligibleCreatorIds ?? [];
+        if (eligibleIds.length > 0) {
+          await tx.payment.updateMany({
+            where: {
+              payCycleId,
+              status: { in: ["PENDING", "APPROVED"] },
+              provider: null,
+              creatorId: { in: eligibleIds },
+            },
+            // Fix-round P (F-P5): stamp the IMMUTABLE close-time eligibility flag in the
+            // SAME statement that stamps provider=WISE, on exactly the frozen eligible set.
+            // provider is MUTABLE (a post-close manual Wise attempt stamps it; a
+            // FAILED→PENDING recovery PATCH keeps it), so the batch + retry gate on
+            // wiseEligibleAtClose — NEVER re-written by any lane change — so a row not
+            // eligible at close can never be swept into the automatic batch retry.
+            data: { provider: WISE_PAYMENT_PROVIDER, wiseEligibleAtClose: true },
+          });
+        }
+      }
+
       return tx.payCycle.update({
         where: { id: payCycleId },
-        data: { status: "CLOSED", closedAt: new Date() },
+        // Fix-round I (I-3): persist the resolved route DURABLY on the cycle so no
+        // downstream code has to infer it from a Payment's provider (which a FAILED manual
+        // Wise payout or a re-PENDING'd row could spoof). The Wise retry endpoint gates on
+        // payoutRoute === "WISE_BATCH"; a legacy cycle closed before this field existed is
+        // NULL and treated as "not a Wise batch" (fail-closed).
+        data: { status: "CLOSED", closedAt: new Date(), payoutRoute: route },
         include: { entries: { include: { creator: { select: { name: true, image: true } } } } },
       });
     },
@@ -714,9 +1185,66 @@ export async function closePayCycle(
     { timeout: 30_000, maxWait: 5_000 },
   );
 
-  // Stripe Connect prep is DB-only + flag-gated (off in prod) and must run on a
-  // COMMITTED cycle — keep it AFTER the tx so it never holds the boundary lock.
-  await maybePrepareStripeConnectPayouts(payCycleId);
+  // Post-commit lane work runs on a COMMITTED cycle — kept AFTER the tx so it never
+  // holds the boundary lock. Uses the SAME captured `route` as the in-tx pre-stamp
+  // above: CONNECT → DB-only prep; WISE_BATCH → enqueue the batch job; LEGACY →
+  // nothing.
+  //
+  // STRAND-ON-PREP-FAILURE guard: the close tx has ALREADY committed (money is
+  // not lost). But when Connect is on, every Payment row of this cycle was
+  // sentinel-stamped STRIPE_CONNECT inside that tx, and prep is what creates the
+  // funding/transfer rows AND unlocks ineligible creators back to the legacy
+  // lane. If prep throws here the whole cycle is payable by NEITHER lane, with no
+  // signal and no re-prep path. Record an operator alert BEFORE re-raising, so the
+  // failure both surfaces to the caller (the throw) and is recoverable by ops.
+  // recordAlert never throws, so the original error is always the one propagated.
+  if (route === "CONNECT") {
+    try {
+      await maybePrepareStripeConnectPayouts(payCycleId, true);
+    } catch (err) {
+      await recordAlert({
+        severity: "ERROR",
+        source: ALERT_SOURCES.STRIPE_CONNECT_PAYOUTS,
+        code: ALERT_CODES.STRIPE_CONNECT_PREP_FAILED,
+        message: `Stripe Connect prep FAILED after pay cycle ${payCycleId} was already CLOSED — its Payment rows are sentinel-locked to Connect but no funding/transfer rows exist, so the cycle is payable by neither lane until prep is re-run or reconciled by hand. ${err instanceof Error ? err.message : String(err)}`,
+        error: err,
+        entityType: "payCycle",
+        entityId: payCycleId,
+        context: {
+          payCycleId,
+          brandId: payCycle.brandId,
+          error: err instanceof Error ? err.message : String(err),
+        },
+      });
+      throw err;
+    }
+  } else if (route === "WISE_BATCH") {
+    // Post-commit Wise batch enqueue, guarded EXACTLY like the Connect prep above:
+    // the close tx already committed (money is safe) and stamped the cycle's rows
+    // WISE. If the enqueue throws, no batch job runs — the rows stay PENDING+WISE
+    // (still manually payable), but that would strand SILENTLY. Record an ops alert
+    // BEFORE re-raising so the failure both surfaces to the caller and is durably
+    // visible (the strand observer is the backstop). recordAlert never throws.
+    try {
+      await enqueueWiseBatchPayout(payCycleId);
+    } catch (err) {
+      await recordAlert({
+        severity: "ERROR",
+        source: ALERT_SOURCES.WISE_BATCH_PAYOUTS,
+        code: ALERT_CODES.WISE_BATCH_ENQUEUE_FAILED,
+        message: `Wise batch enqueue FAILED after pay cycle ${payCycleId} was already CLOSED — its Payment rows are sentinel-stamped WISE but no batch job was enqueued, so no automatic payout will run until this is re-enqueued or the creators are paid via the manual Wise lane by hand. ${err instanceof Error ? err.message : String(err)}`,
+        error: err,
+        entityType: "payCycle",
+        entityId: payCycleId,
+        context: {
+          payCycleId,
+          brandId: payCycle.brandId,
+          error: err instanceof Error ? err.message : String(err),
+        },
+      });
+      throw err;
+    }
+  }
 
   return closed;
 }

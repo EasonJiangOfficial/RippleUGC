@@ -134,9 +134,14 @@ export const ROLE_QUEUES: Record<WorkerRole, readonly string[]> = {
     "format-discover",
     "inspiration-ask",
   ],
-  // stripe-connect-payouts worker (index.ts :2276) + email-outbox +
-  // media-url-backfill required under housekeeping.
-  housekeeping: ["stripe-connect-payouts", "media-url-backfill", "email-outbox"],
+  // stripe-connect-payouts worker (index.ts :2276) + wise-batch-payouts +
+  // email-outbox + media-url-backfill required under housekeeping.
+  housekeeping: [
+    "stripe-connect-payouts",
+    "wise-batch-payouts",
+    "media-url-backfill",
+    "email-outbox",
+  ],
 };
 
 /**
@@ -203,5 +208,6 @@ export const HEARTBEAT_OWNER: Record<ServiceName, WorkerRole> = {
   "payday-view-refresh": "housekeeping",
   "sapient-poll-sweep": "housekeeping",
   "stripe-connect-payouts": "housekeeping",
+  "wise-batch-payouts": "housekeeping",
   "referral-withdrawal-reconcile": "housekeeping",
 };

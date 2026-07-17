@@ -15,6 +15,15 @@ const mockUserFindUnique = vi.fn();
 const mockPayoutFindUnique = vi.fn();
 const mockPayoutUpdate = vi.fn();
 const mockAccountRetrieve = vi.fn();
+const mockGetStripeConnectEnabled = vi.hoisted(() =>
+  vi.fn(async () => true),
+);
+
+vi.mock("@/lib/site-settings", () => ({
+  getStripeConnectEnabled: mockGetStripeConnectEnabled,
+  getSiteSettings: vi.fn(),
+  invalidateSettingsCache: vi.fn(),
+}));
 
 vi.mock("@/lib/session", () => ({
   requireSession: () => mockRequireSession(),
@@ -38,7 +47,7 @@ vi.mock("@/lib/stripe", () => ({
 
 async function loadGet() {
   vi.resetModules();
-  process.env.STRIPE_CONNECT_ENABLED = "true";
+  mockGetStripeConnectEnabled.mockResolvedValue(true);
   const mod = await import("../route");
   return mod.GET;
 }
