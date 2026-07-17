@@ -36,7 +36,10 @@ vi.mock("@/lib/campaign-delete", () => ({
 }));
 
 import { PATCH } from "@/app/api/campaigns/[id]/route";
-import { CONNECTED_ACCOUNT_FORBIDDEN_RESPONSE_FIELDS } from "@/lib/connected-account/forbidden-response-fields";
+import {
+  CONNECTED_ACCOUNT_FORBIDDEN_RESPONSE_FIELDS,
+  CONNECTED_ACCOUNT_FORBIDDEN_SELECT_FIELDS,
+} from "@/lib/connected-account/forbidden-response-fields";
 
 const USER_ID = "user-1";
 const CAMPAIGN_ID = "camp-1";
@@ -69,13 +72,15 @@ beforeEach(() => {
 });
 
 /**
- * ConnectedAccount secret + raw-cookie-lifecycle columns that must NEVER be
- * queried into this response. Sourced from the ONE shared list so this sentinel
- * and the post-detail credential sentinel enforce the SAME contract — the cookie
- * timestamps (cookieLinkedAt / cookieExpiresAt) are included here now, closing the
- * gap where this sentinel omitted them and masked a live PATCH leak (codex F4).
+ * The raw cookie/re-auth lifecycle timestamps: the response-superset members that
+ * are NOT secrets. PATCH derives no status, so — unlike the GET handler — it must
+ * not select these either. Derived as the response list MINUS the select list so
+ * it stays in lockstep with both (codex F5-r4).
  */
-const CREDENTIAL_KEYS = CONNECTED_ACCOUNT_FORBIDDEN_RESPONSE_FIELDS;
+const RAW_TIMESTAMP_KEYS = CONNECTED_ACCOUNT_FORBIDDEN_RESPONSE_FIELDS.filter(
+  (k) =>
+    !(CONNECTED_ACCOUNT_FORBIDDEN_SELECT_FIELDS as readonly string[]).includes(k),
+);
 
 describe("PATCH /api/campaigns/[id] — connectedAccounts include filter", () => {
   it("scopes connectedAccounts to disconnectedAt: null AND selects a response-safe projection (no credentials queried, P1-GATE2 F5)", async () => {
@@ -99,8 +104,16 @@ describe("PATCH /api/campaigns/[id] — connectedAccounts include filter", () =>
     // would have NO select — the sentinel is the explicit field projection.
     expect(node.select).toBeTruthy();
     const select = node.select!;
-    // No AES-256-GCM ciphertext / proxy / fingerprint column is ever queried.
-    for (const key of CREDENTIAL_KEYS) {
+    // Select-shape sentinel → the SECRET (select) list is the mandatory contract:
+    // no AES-256-GCM ciphertext / proxy / fingerprint column is ever queried.
+    for (const key of CONNECTED_ACCOUNT_FORBIDDEN_SELECT_FIELDS) {
+      expect(select[key]).toBeUndefined();
+    }
+    // PATCH derives nothing, so the raw lifecycle timestamps (cookieLinkedAt /
+    // cookieExpiresAt / needsReauthAt) must not be selected here either — asserted
+    // explicitly so this verb's projection stays identical to the GET handler's
+    // raw-column set (no reason to query what it never derives).
+    for (const key of RAW_TIMESTAMP_KEYS) {
       expect(select[key]).toBeUndefined();
     }
     // The identity/status fields the campaign + connect views render survive.

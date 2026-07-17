@@ -271,3 +271,56 @@ describe("useRefreshTags — stale out-of-order response is ignored (F4)", () =>
     expect(screen.queryByPlaceholderText("New tag name")).toBeNull();
   });
 });
+
+/**
+ * F4-r4 (directive D): when `campaignId` goes EMPTY, the hook's early return must
+ * FIRST bump the request token + reset editState to "unknown" — otherwise a still
+ * in-flight request from the PREVIOUS (non-empty) campaignId resolves editable and
+ * resurrects the mutation controls, because the early return never superseded it.
+ */
+describe("useRefreshTags — empty campaignId supersedes an in-flight request (F4-r4)", () => {
+  it("a late editable response from the PREVIOUS campaignId is dropped after campaignId goes empty; controls stay hidden", async () => {
+    let releaseFirst: (r: Response) => void = () => {};
+    let tagsCall = 0;
+    fetchMock.mockImplementation((url: unknown) => {
+      if (typeof url === "string" && url.startsWith("/api/refresh/tags/assignments")) {
+        return okJson({ assignments: {} });
+      }
+      if (typeof url === "string" && url.startsWith("/api/refresh/tags")) {
+        tagsCall += 1;
+        // camp-1's tags request is DEFERRED so it is still in flight when the id
+        // goes empty.
+        return new Promise<Response>((resolve) => {
+          releaseFirst = resolve;
+        });
+      }
+      return okJson({});
+    });
+
+    const { rerender } = render(<RefreshableHarness campaignId="camp-1" />);
+    // Mount fired refresh #1 for camp-1 (pending → editState unknown).
+    await waitFor(() => expect(fetchMock).toHaveBeenCalled());
+    expect(screen.getByTestId("edit-state")).toHaveTextContent("unknown");
+    expect(tagsCall).toBe(1);
+
+    // campaignId → empty. The hook's refresh early-returns, but must first bump the
+    // token + reset to unknown (fail closed). No new tags fetch fires.
+    rerender(<RefreshableHarness campaignId="" />);
+    await waitFor(() =>
+      expect(screen.getByTestId("edit-state")).toHaveTextContent("unknown"),
+    );
+    expect(tagsCall).toBe(1); // empty id issued no new request
+
+    // Release the STALE camp-1 response as editable — the token check must DROP it.
+    releaseFirst({
+      ok: true,
+      json: () => Promise.resolve({ tags: [], readOnly: false }),
+    } as Response);
+    await Promise.resolve();
+    // State stays "unknown"; the create control never reappears.
+    await waitFor(() =>
+      expect(screen.getByTestId("edit-state")).toHaveTextContent("unknown"),
+    );
+    expect(screen.queryByPlaceholderText("New tag name")).toBeNull();
+  });
+});

@@ -47,6 +47,13 @@ export function useRefreshTags(campaignId: string) {
 
   const refresh = useCallback(async () => {
     if (!campaignId) {
+      // Bump the request token FIRST so any in-flight fetch from a PREVIOUS
+      // (non-empty) campaignId is superseded — its late { readOnly: false }
+      // response is dropped by the token check and can no longer resurrect an
+      // editable UI after the id went empty (codex F4-r4). Fail closed to
+      // "unknown" so the mutation controls stay hidden on an empty campaignId.
+      ++requestIdRef.current;
+      setEditState("unknown");
       setLoading(false);
       return;
     }

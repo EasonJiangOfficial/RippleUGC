@@ -10,7 +10,7 @@ import { requireSession } from "@/lib/session";
 import { resolveActingUserId } from "@/lib/community";
 import {
   scopeControlledCampaignIds,
-  scopeControlledConnectedAccountIdSet,
+  connectedAccountScopeWhere,
 } from "@/lib/community/session-scope";
 import { prisma } from "@/lib/prisma";
 import {
@@ -628,18 +628,19 @@ async function getHandler(_req: NextRequest, { params }: Params) {
 
   const { id } = await params;
 
-  // REASSIGNMENT ESCAPE (codex FINAL F3): the post's CAMPAIGN is tenant-scoped
+  // REASSIGNMENT ESCAPE (codex F3-r4): the post's CAMPAIGN is tenant-scoped
   // below (~:713), but its `targets` serialize each target's connectedAccount
   // id/handle AND drive the per-target PlatformPost metrics/mediaUrl/permalink
   // lookup, and `engagementSessions.connectedAccount` serializes a handle too. A
   // target's / session's connectedAccount can be REASSIGNED to another org after
-  // the post's campaign guard passes. Resolve the acting user's in-scope account
-  // id set ONCE and apply it as a query-time predicate at BOTH relation
-  // boundaries; a reassigned/detached account drops out, and its PlatformPost is
-  // never queried (targetKeys derive from the filtered targets). `null`
-  // off-impersonation → no-op predicates, byte-identical self-access.
-  const scopedAccountIdSet = impersonating
-    ? await scopeControlledConnectedAccountIdSet(scopeOrgId!, userId!)
+  // the post's campaign guard passes. Embed the scope as a RELATION predicate on
+  // the connectedAccount at BOTH relation boundaries so its CURRENT campaign is
+  // read ATOMICALLY with the child (no snapshot-set check/use race); a reassigned/
+  // detached account drops out, and its PlatformPost is never queried (targetKeys
+  // derive from the filtered targets). `null` off-impersonation → no-op
+  // predicates, byte-identical self-access.
+  const accountScopeWhere = impersonating
+    ? await connectedAccountScopeWhere(scopeOrgId!, userId!)
     : null;
 
   const post = await prisma.scheduledPost.findFirst({
@@ -681,12 +682,10 @@ async function getHandler(_req: NextRequest, { params }: Params) {
         // app/posts/[id]/page.tsx PostTarget + PlannerSlideout), so select
         // exactly those.
         //
-        // Reassignment escape (codex FINAL F3): under View-as admit only targets
-        // whose connectedAccount is STILL owned by the bound org. `where: {}`
-        // off-impersonation → byte-identical self-access.
-        where: scopedAccountIdSet
-          ? { connectedAccountId: { in: [...scopedAccountIdSet] } }
-          : {},
+        // Reassignment escape (codex F3-r4): under View-as admit only targets
+        // whose connectedAccount is STILL owned by the bound org, read atomically
+        // via the relation predicate. `where: {}` off-impersonation → byte-identical.
+        where: accountScopeWhere ? { connectedAccount: accountScopeWhere } : {},
         include: {
           connectedAccount: {
             select: { id: true, platform: true, username: true },
@@ -706,15 +705,16 @@ async function getHandler(_req: NextRequest, { params }: Params) {
       },
       logs: { orderBy: { createdAt: "desc" } },
       engagementSessions: {
-        // Reassignment escape (codex FINAL F3): `connectedAccount` here has the
+        // Reassignment escape (codex F3-r4): `connectedAccount` here has the
         // same unchecked current-assignment relationship as targets — admit only
-        // sessions on an account STILL owned by the bound org under View-as.
-        // `connectedAccountId` is non-null on EngagementSession, so a reassigned
-        // account (now foreign) is excluded. No-op off-impersonation.
+        // sessions on an account STILL owned by the bound org under View-as, read
+        // atomically via the relation predicate. `connectedAccount` is required on
+        // EngagementSession, so a reassigned account (now foreign) is excluded.
+        // No-op off-impersonation.
         where: {
           recordingUrl: { not: null },
-          ...(scopedAccountIdSet
-            ? { connectedAccountId: { in: [...scopedAccountIdSet] } }
+          ...(accountScopeWhere
+            ? { connectedAccount: accountScopeWhere }
             : {}),
         },
         select: {

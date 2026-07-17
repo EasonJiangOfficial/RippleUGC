@@ -34,6 +34,7 @@
  * so NON-impersonated self-access is byte-identical.
  */
 import { prisma } from "@/lib/prisma";
+import { Prisma } from "@prisma/client";
 
 /** The minimal campaign shape the guard reconciles (owner + tenant columns). */
 export interface SessionScopeCampaign {
@@ -163,43 +164,92 @@ export async function scopeControlledCampaignIds(
 }
 
 /**
- * Resolve the ACTING user's connected-account ids that are in scope under
- * impersonation: an account is admissible iff its CURRENT campaign is OWNED by
- * `scopeOrgId`. Built ONCE per request so callers can apply it as a query-time
- * predicate (`connectedAccountId: { in: [...] }`) at EVERY relation boundary that
- * serializes a connected-account-bearing child (post targets, engagement
- * sessions, per-target PlatformPost metrics).
+ * RELATION-FILTER form of the canonical tenant guard: a Prisma
+ * `CampaignWhereInput` that matches iff a campaign is OWNED by `scopeOrgId`.
  *
- * WHY the connected-account id set (not just the campaign set): a PostTarget /
- * EngagementSession references a connectedAccount by id, and that account's
- * `campaignId` can be REASSIGNED to another org AFTER the parent campaign/post
- * tenant guard has already passed. Filtering the child rows to the account's
- * PARENT campaign is not enough — the account itself may have since moved. So we
- * resolve the acting user's accounts whose CURRENT `campaignId` is owned by the
- * bound org and admit only those; a reassigned account (campaignId now a foreign
- * campaign) or a detached one (campaignId null) is excluded — fail-closed.
+ * WHY (r4 / codex F3-r4): the prior guard materialized a SNAPSHOT set of the
+ * acting user's in-scope connected-account ids and filtered children with
+ * `connectedAccountId: { in: <snapshot> }`. That is a check/use race — an account
+ * reassigned to a FOREIGN org's campaign AFTER the snapshot still carries a stale
+ * id that passes `in`, so a child read (a decrypt-and-Graph-call at
+ * posts/[id]/insights, a handle serialization elsewhere) could leak foreign data.
+ * Embedding THIS predicate on a child's `connectedAccount.campaign` relation makes
+ * the account's CURRENT campaign read ATOMICALLY with the row it authorizes — a
+ * reassigned account can't survive the live JOIN to its now-foreign campaign.
  *
- * Reuses `filterSessionControlledCampaigns` (brand tenant, else standalone-master
- * owner) so the admission rule is byte-identical to the list/single/ids forms —
- * never a forked copy of the tenant logic. Callers gate this on
- * `impersonating === true`, so non-impersonated self-access never runs it and is
- * byte-identical. Mirrors the inline computation the dashboard route (r1) already
- * performs, extracted here so every relation boundary shares one implementation.
+ * The direct-brand branch (`brandId === scopeOrgId`) is fully relational — no
+ * pre-resolution, so even a campaign-brandId reassignment is caught atomically.
+ * The standalone-master branch CANNOT be a pure relation traversal:
+ * `masterCampaignId` carries NO Prisma relation (schema: "No FK — a deleted master
+ * must never cascade into creators' rows"), so the scope-owned master ids are
+ * resolved up front (`resolveScopeOwnedMasterIds`) and matched by id. A brandId-
+ * null campaign with no owned master (empty `in`) matches nothing → fail-closed,
+ * identical to the set-based guard's deny for plain-personal / dangling rows.
  */
-export async function scopeControlledConnectedAccountIdSet(
+export function campaignOwnedByScopeOrgWhere(
+  scopeOrgId: string,
+  ownedMasterIds: readonly string[],
+): Prisma.CampaignWhereInput {
+  return {
+    OR: [
+      { brandId: scopeOrgId },
+      { brandId: null, masterCampaignId: { in: [...ownedMasterIds] } },
+    ],
+  };
+}
+
+/**
+ * Resolve the STANDALONE-master campaign ids (referenced by the acting user's
+ * brandId-null replica campaigns) whose owning org === `scopeOrgId` — the only
+ * non-relational input `campaignOwnedByScopeOrgWhere` needs (the direct-brand
+ * branch is fully relational). Uses the SAME `masterOwningOrgId` (brand tenant,
+ * else standalone-master owner) as every other form so the admission rule never
+ * forks. Empty when the acting user references no scope-owned standalone masters.
+ */
+export async function resolveScopeOwnedMasterIds(
   scopeOrgId: string,
   actingUserId: string,
-): Promise<Set<string>> {
-  const allCampaigns = await prisma.campaign.findMany({
-    where: { userId: actingUserId },
-    select: { id: true, userId: true, brandId: true, masterCampaignId: true },
+): Promise<string[]> {
+  const replicas = await prisma.campaign.findMany({
+    where: { userId: actingUserId, brandId: null, masterCampaignId: { not: null } },
+    select: { masterCampaignId: true },
   });
-  const owned = await filterSessionControlledCampaigns(scopeOrgId, allCampaigns);
-  const ownedIds = owned.map((c) => c.id);
-  if (ownedIds.length === 0) return new Set<string>();
-  const accounts = await prisma.connectedAccount.findMany({
-    where: { userId: actingUserId, campaignId: { in: ownedIds } },
-    select: { id: true },
+  const masterIds = [
+    ...new Set(
+      replicas
+        .map((r) => r.masterCampaignId)
+        .filter((id): id is string => id !== null),
+    ),
+  ];
+  if (masterIds.length === 0) return [];
+  const masters = await prisma.campaign.findMany({
+    where: { id: { in: masterIds } },
+    select: { id: true, brandId: true, userId: true },
   });
-  return new Set(accounts.map((a) => a.id));
+  return masters
+    .filter((m) => masterOwningOrgId(m) === scopeOrgId)
+    .map((m) => m.id);
+}
+
+/**
+ * Prisma `ConnectedAccountWhereInput` admitting an acting-user account iff its
+ * CURRENT campaign is OWNED by `scopeOrgId`. Embed on a child's `connectedAccount`
+ * relation (`where: { connectedAccount: <this> }`) so the account→campaign JOIN is
+ * evaluated ATOMICALLY with the child read — the r4 replacement for the
+ * materialized account-id snapshot (kills the reassignment TOCTOU / codex F3-r4).
+ *
+ * A reassigned account (campaign now foreign) or a detached one (campaign null)
+ * fails the relation predicate and is excluded — fail-closed. Callers gate this on
+ * `impersonating === true`, so non-impersonated self-access never builds it and
+ * stays byte-identical (the caller spreads `{}` off-impersonation).
+ */
+export async function connectedAccountScopeWhere(
+  scopeOrgId: string,
+  actingUserId: string,
+): Promise<Prisma.ConnectedAccountWhereInput> {
+  const ownedMasterIds = await resolveScopeOwnedMasterIds(scopeOrgId, actingUserId);
+  return {
+    userId: actingUserId,
+    campaign: campaignOwnedByScopeOrgWhere(scopeOrgId, ownedMasterIds),
+  };
 }

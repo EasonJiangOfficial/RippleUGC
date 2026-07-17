@@ -15,7 +15,8 @@ import { NextRequest } from "next/server";
 const mocks = vi.hoisted(() => ({
   resolveActingUserId: vi.fn(),
   prisma: {
-    campaign: { findFirst: vi.fn(), findUnique: vi.fn() },
+    campaign: { findFirst: vi.fn(), findUnique: vi.fn(), findMany: vi.fn() },
+    connectedAccount: { findMany: vi.fn() },
     driveWatchFolder: { findUnique: vi.fn() },
   },
 }));
@@ -31,6 +32,39 @@ const MEMBER = "member-M";
 const ORG_A = "brand-A";
 const ORG_B = "brand-B";
 const CAMPAIGN_ID = "camp-1";
+
+/**
+ * Faithful stand-in for how Postgres would evaluate the connectedAccount scope
+ * predicate `connectedAccountScopeWhere` builds: an account passes iff its
+ * CURRENT campaign is a brand-linked campaign of the bound org, or a standalone-
+ * master replica whose master the bound org owns. Mirrors the evaluator used by
+ * the other impersonation-scope suites so the intersection is genuinely exercised.
+ */
+function passesAccountScope(
+  campWhere:
+    | { OR?: Array<{ brandId?: string | null; masterCampaignId?: { in: string[] } }> }
+    | undefined,
+  acctCampaign: { brandId: string | null; masterCampaignId: string | null } | null,
+): boolean {
+  if (!campWhere) return true;
+  return (campWhere.OR ?? []).some((b) => {
+    if (b.masterCampaignId?.in !== undefined) {
+      return (
+        acctCampaign?.brandId == null &&
+        acctCampaign?.masterCampaignId != null &&
+        b.masterCampaignId.in.includes(acctCampaign.masterCampaignId)
+      );
+    }
+    return acctCampaign != null && acctCampaign.brandId === b.brandId;
+  });
+}
+
+/** Two accounts referenced by drive-watch postToAccountIds: one on the bound
+ *  org's campaign, one reassigned to a FOREIGN org. */
+const ACCT_FIXTURES = [
+  { id: "acct-1", userId: MEMBER, campaign: { brandId: ORG_A, masterCampaignId: null } },
+  { id: "acct-foreign", userId: MEMBER, campaign: { brandId: ORG_B, masterCampaignId: null } },
+];
 
 function params() {
   return { params: Promise.resolve({ id: CAMPAIGN_ID }) };
@@ -97,6 +131,37 @@ function viewingAs(scopeOrgId: string) {
 beforeEach(() => {
   vi.clearAllMocks();
   mocks.prisma.driveWatchFolder.findUnique.mockResolvedValue(WATCH_FOLDER);
+  // connectedAccountScopeWhere -> resolveScopeOwnedMasterIds: the acting user
+  // owns no standalone-master replicas by default (ownedMasterIds -> []), so the
+  // scope predicate reduces to brand-linked-to-bound-org. Tests that need master
+  // ownership override this.
+  mocks.prisma.campaign.findMany.mockResolvedValue([]);
+  // The postToAccountIds intersection: return exactly the referenced accounts
+  // that pass the scope predicate (id ∈ requested ids AND same acting user AND
+  // current campaign owned by the bound org).
+  mocks.prisma.connectedAccount.findMany.mockImplementation(
+    (args: {
+      where?: {
+        id?: { in?: string[] };
+        userId?: string;
+        campaign?: {
+          OR?: Array<{ brandId?: string | null; masterCampaignId?: { in: string[] } }>;
+        };
+      };
+    }) => {
+      const ids = args?.where?.id?.in ?? [];
+      const userId = args?.where?.userId;
+      const campWhere = args?.where?.campaign;
+      return Promise.resolve(
+        ACCT_FIXTURES.filter(
+          (a) =>
+            ids.includes(a.id) &&
+            (userId === undefined || a.userId === userId) &&
+            passesAccountScope(campWhere, a.campaign),
+        ).map((a) => ({ id: a.id })),
+      );
+    },
+  );
 });
 
 describe("GET /api/campaigns/[id]/drive-watch — impersonation tenant scope", () => {
@@ -175,6 +240,53 @@ describe("GET /api/campaigns/[id]/drive-watch — impersonation tenant scope", (
       expect(serialized).not.toContain(key);
     }
     expect(serialized).not.toContain("ENC_DRIVE_REFRESH_secret");
+  });
+
+  it("postToAccountIds intersection (F/test2): a FOREIGN account referenced by the folder is filtered out of the serialized response", async () => {
+    // The bound org owns the campaign, so the folder loads — but its
+    // postToAccountIds references BOTH an account on the bound org (acct-1) AND
+    // one reassigned to a foreign org (acct-foreign). Under "View as" only the
+    // in-scope id may be serialized; the foreign id must be dropped relationally
+    // at read time (r4 directive C).
+    viewingAs(ORG_A);
+    stubCampaign(ORG_A);
+    mocks.prisma.driveWatchFolder.findUnique.mockResolvedValue({
+      ...WATCH_FOLDER,
+      postToAccountIds: ["acct-1", "acct-foreign"],
+    });
+
+    const res = await GET(reqGet(), params());
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.postToAccountIds).toEqual(["acct-1"]);
+    expect(body.postToAccountIds).not.toContain("acct-foreign");
+    // The intersection was driven by a relational read keyed on the requested ids.
+    expect(mocks.prisma.connectedAccount.findMany).toHaveBeenCalledTimes(1);
+    const call = mocks.prisma.connectedAccount.findMany.mock.calls[0][0];
+    expect(call.where.id.in).toEqual(["acct-1", "acct-foreign"]);
+    expect(call.where.campaign).toBeDefined();
+  });
+
+  it("self-session (not impersonating) leaves postToAccountIds untouched (no scope query)", async () => {
+    mocks.resolveActingUserId.mockResolvedValue({
+      actingUserId: MEMBER,
+      sessionUserId: MEMBER,
+      scopeOrgId: null,
+      impersonating: false,
+      error: null,
+    });
+    stubCampaign(ORG_B);
+    mocks.prisma.driveWatchFolder.findUnique.mockResolvedValue({
+      ...WATCH_FOLDER,
+      postToAccountIds: ["acct-1", "acct-foreign"],
+    });
+
+    const res = await GET(reqGet(), params());
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    // Self-access is byte-identical: no intersection, both ids survive.
+    expect(body.postToAccountIds).toEqual(["acct-1", "acct-foreign"]);
+    expect(mocks.prisma.connectedAccount.findMany).not.toHaveBeenCalled();
   });
 
   it("self-session (not impersonating) is byte-identical: a brand-B campaign still loads", async () => {

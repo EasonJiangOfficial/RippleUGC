@@ -44,6 +44,33 @@ function ctx() {
 }
 const _req = new Request("http://localhost/api/posts/post-1/insights");
 
+/**
+ * Faithful stand-in for Prisma's relation filter on the r4 account-scope predicate
+ * `{ userId, campaign: { OR: [{ brandId }, { brandId: null, masterCampaignId: { in } }] } }`.
+ * Decides whether a child (target) survives, given its account's CURRENT campaign
+ * tenant. Absent predicate (self / not impersonating) → row survives. This is what
+ * makes the reassignment atomic: the account's campaign is read AT match time, so a
+ * reassigned account's stale id can never resurrect it.
+ */
+function passesAccountScope(
+  connectedAccountWhere:
+    | { campaign?: { OR?: Array<{ brandId?: string | null; masterCampaignId?: { in?: string[] } }> } }
+    | undefined,
+  accountCampaign: { brandId: string | null; masterCampaignId: string | null } | null,
+): boolean {
+  const campWhere = connectedAccountWhere?.campaign;
+  if (!campWhere) return true;
+  return (campWhere.OR ?? []).some((b) => {
+    if (b.masterCampaignId?.in !== undefined) {
+      return (
+        accountCampaign?.brandId == null &&
+        b.masterCampaignId.in.includes(accountCampaign?.masterCampaignId as string)
+      );
+    }
+    return accountCampaign != null && accountCampaign.brandId === b.brandId;
+  });
+}
+
 /** A post owned by M attached to `campaignId`, with one published IG target. */
 function stubPost(campaignId: string | null) {
   mocks.prisma.scheduledPost.findFirst.mockResolvedValue({
@@ -125,24 +152,29 @@ describe("GET /api/posts/[id]/insights — impersonation tenant scope", () => {
     expect(serialized).toContain("reach");
   });
 
-  it("F-sweep: a post whose IG target was REASSIGNED to a foreign account is denied — no decrypt, no IG call", async () => {
+  it("F-sweep / TOCTOU (r4): a post whose IG target's account was REASSIGNED to a foreign campaign is denied atomically — no decrypt, no IG call", async () => {
     viewingAs(ORG_A);
-    // M owns campA (org A); the IG target's account was reassigned to org B, so
-    // it is NOT in the acting user's in-scope account set.
-    mocks.prisma.campaign.findMany.mockImplementation((args: { where?: { userId?: string; id?: { in?: string[] } } }) =>
+    // M owns campA (org A). The IG target's account (acc-foreign) has ALREADY been
+    // reassigned to an org-B campaign by the time the child read runs. The r4
+    // predicate embeds the account→campaign JOIN on the target read, so the
+    // findFirst mock evaluates the CURRENT campaign of each raw target's account:
+    // acc-foreign now points at org B → filtered out at match time (no stale-set
+    // window). The post surfaces with ZERO IG targets → 404, never a decrypt.
+    mocks.prisma.campaign.findMany.mockImplementation((args: { where?: { userId?: string; brandId?: null; masterCampaignId?: unknown; id?: { in?: string[] } } }) =>
       Promise.resolve(
-        args?.where?.userId
-          ? [TENANT.campA]
+        // resolveScopeOwnedMasterIds' replica query (userId + brandId:null) → M has
+        // no brandId-null replicas → no owned standalone masters.
+        args?.where?.brandId === null
+          ? []
           : (args?.where?.id?.in ?? []).map((id) => TENANT[id]).filter(Boolean),
       ),
     );
-    mocks.prisma.connectedAccount.findMany.mockResolvedValue([{ id: "acc-good" }]);
-    // findFirst honors the targets where: the reassigned account (acc-foreign) is
-    // filtered out, so the post surfaces with ZERO IG targets.
+    // acc-foreign's CURRENT campaign is org B (the reassignment target).
+    const foreignAccountCampaign = { brandId: ORG_B, masterCampaignId: null };
     mocks.prisma.scheduledPost.findFirst.mockImplementation((args: {
-      select?: { targets?: { where?: { connectedAccountId?: { in?: string[] } } } };
+      select?: { targets?: { where?: { connectedAccount?: Parameters<typeof passesAccountScope>[0] } } };
     }) => {
-      const allowed = args?.select?.targets?.where?.connectedAccountId?.in;
+      const caWhere = args?.select?.targets?.where?.connectedAccount;
       const rawTargets = [
         {
           platformPostId: "ig-media-1",
@@ -155,9 +187,11 @@ describe("GET /api/posts/[id]/insights — impersonation tenant scope", () => {
           },
         },
       ];
-      const kept = allowed
-        ? rawTargets.filter((t) => allowed.includes(t.connectedAccountId))
-        : rawTargets; // predicate absent (regression) → foreign target survives
+      // predicate absent (regression) → passesAccountScope returns true → foreign
+      // target survives → route would decrypt → test goes RED (mutation guard).
+      const kept = rawTargets.filter(() =>
+        passesAccountScope(caWhere, foreignAccountCampaign),
+      );
       return Promise.resolve({ id: "post-1", status: "PUBLISHED", campaignId: "campA", targets: kept });
     });
 
@@ -166,6 +200,45 @@ describe("GET /api/posts/[id]/insights — impersonation tenant scope", () => {
     // The foreign account's token is never decrypted and the IG API never called.
     expect(mocks.decrypt).not.toHaveBeenCalled();
     expect(mocks.fetchMediaInsights).not.toHaveBeenCalled();
+  });
+
+  it("F-sweep positive control: a target whose account is STILL on the bound org's campaign serves insights (predicate is not over-restrictive)", async () => {
+    viewingAs(ORG_A);
+    mocks.prisma.campaign.findMany.mockImplementation((args: { where?: { brandId?: null; id?: { in?: string[] } } }) =>
+      Promise.resolve(
+        args?.where?.brandId === null
+          ? []
+          : (args?.where?.id?.in ?? []).map((id) => TENANT[id]).filter(Boolean),
+      ),
+    );
+    // The IG target's account is on campA (brandId ORG_A) — in scope.
+    const inScopeCampaign = { brandId: ORG_A, masterCampaignId: null };
+    mocks.prisma.scheduledPost.findFirst.mockImplementation((args: {
+      select?: { targets?: { where?: { connectedAccount?: Parameters<typeof passesAccountScope>[0] } } };
+    }) => {
+      const caWhere = args?.select?.targets?.where?.connectedAccount;
+      const rawTargets = [
+        {
+          platformPostId: "ig-media-1",
+          status: "PUBLISHED",
+          connectedAccountId: "acc-good",
+          connectedAccount: {
+            id: "acc-good",
+            platformUserId: "ig-user-good",
+            accessToken: SECRET_TOKEN,
+          },
+        },
+      ];
+      const kept = rawTargets.filter(() =>
+        passesAccountScope(caWhere, inScopeCampaign),
+      );
+      return Promise.resolve({ id: "post-1", status: "PUBLISHED", campaignId: "campA", targets: kept });
+    });
+
+    const res = await GET(_req, ctx());
+    expect(res.status).toBe(200);
+    expect(mocks.decrypt).toHaveBeenCalled();
+    expect(mocks.fetchMediaInsights).toHaveBeenCalled();
   });
 
   it("self-session (not impersonating) is byte-identical: foreign-brand post still serves, no scope resolver", async () => {

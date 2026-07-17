@@ -925,6 +925,86 @@ describe("program-leaderboard · reassignment escape (F1)", () => {
     expect(body[0].accountCount).toBe(1);
   });
 
+  // ── creators view: the AGGREGATE-NUMBER leak (directive B / finding 1) ─────
+  it("creators: asks Prisma to constrain the aggregated targets to programCampaignIds", async () => {
+    await GET(makeRequest("creators"), {
+      params: Promise.resolve({ id: "camp-1" }),
+    });
+    const call = mockPrisma.scheduledPost.findMany.mock.calls[0][0];
+    // The targets aggregation carries the SAME connectedAccount predicate the
+    // videos view uses — removing it is the finding-1 regression.
+    expect(call.select.targets.where.connectedAccount.campaignId.in).toEqual(
+      PROGRAM_IDS,
+    );
+  });
+
+  it("creators: a reassigned foreign target's 9000 views do NOT enter totalViews or the rank (mutation-smoke target)", async () => {
+    // creator-a's single in-program post owns TWO targets: an in-program one (100
+    // views) and one whose account was REASSIGNED to org B (9000 views). Even
+    // though the foreign HANDLE is already hidden, the foreign VIEWS must not
+    // inflate totalViews (9100) or the rank. The mock HONORS the aggregation's
+    // connectedAccount predicate exactly as Postgres would.
+    mockPrisma.brandMembership.findMany.mockResolvedValue([
+      {
+        creatorId: "creator-a",
+        joinedAt: new Date("2026-01-01T00:00:00Z"),
+        creator: { id: "creator-a", name: "Alice", email: "a@t.com", image: null, connectedAccounts: [] },
+      },
+      {
+        creatorId: "creator-b",
+        joinedAt: new Date("2026-01-02T00:00:00Z"),
+        creator: { id: "creator-b", name: "Bob", email: "b@t.com", image: null, connectedAccounts: [] },
+      },
+    ]);
+    mockPrisma.scheduledPost.findMany.mockImplementation((args: {
+      select: { targets: { where?: { connectedAccount?: { campaignId?: { in?: string[] } } } } };
+    }) => {
+      const allowed = args.select.targets.where?.connectedAccount?.campaignId?.in;
+      const rawPosts = [
+        {
+          userId: "creator-a",
+          _targets: [
+            { viewCount: 100, _acctCampaignId: "camp-creator-1" }, // in program
+            { viewCount: 9000, _acctCampaignId: FOREIGN_CAMPAIGN }, // reassigned to org B
+          ],
+        },
+        {
+          userId: "creator-b",
+          _targets: [{ viewCount: 200, _acctCampaignId: "camp-creator-2" }],
+        },
+      ];
+      return Promise.resolve(
+        rawPosts.map((p) => ({
+          userId: p.userId,
+          // predicate absent (regression) → foreign target survives → totalViews 9100 → RED.
+          targets: (allowed
+            ? p._targets.filter((t) => allowed.includes(t._acctCampaignId))
+            : p._targets
+          ).map(({ viewCount }) => ({ viewCount })),
+        })),
+      );
+    });
+
+    const res = await GET(makeRequest("creators"), {
+      params: Promise.resolve({ id: "camp-1" }),
+    });
+    const body = await res.json();
+    expect(res.status).toBe(200);
+
+    const alice = body.find((c: { creatorId: string }) => c.creatorId === "creator-a");
+    const bob = body.find((c: { creatorId: string }) => c.creatorId === "creator-b");
+    // The foreign 9000-view target is excluded → 100, never 9100.
+    expect(alice.totalViews).toBe(100);
+    expect(bob.totalViews).toBe(200);
+    // Rank reflects the SANITIZED totals: Bob (200) outranks Alice (100). A leak
+    // would make Alice 9100 → rank 1 (the exact leak signature this guards).
+    expect(bob.rank).toBe(1);
+    expect(alice.rank).toBe(2);
+    const serialized = JSON.stringify(body);
+    expect(serialized).not.toContain("9000");
+    expect(serialized).not.toContain("9100");
+  });
+
   // ── videos view ──────────────────────────────────────────────────────────
   it("videos: asks Prisma to constrain the target's connectedAccount to programCampaignIds", async () => {
     await GET(makeRequest("videos"), {

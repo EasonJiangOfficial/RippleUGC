@@ -199,7 +199,19 @@ export async function GET(
         },
         select: {
           userId: true,
-          targets: { select: { viewCount: true } },
+          // REASSIGNMENT ESCAPE (codex F1-r4): a PUBLISHED in-program post may own
+          // a target whose connectedAccount was REASSIGNED to ANOTHER org's
+          // campaign after publish. Its viewCount must NOT enter this creator's
+          // totalViews / rank — that leaks a foreign-org metric through org A even
+          // though the foreign HANDLE is already hidden. Constrain the aggregated
+          // targets to accounts STILL assigned to a program campaign
+          // (`programCampaignIds`), exactly mirroring the videos view's target
+          // predicate below; a reassigned (campaignId now foreign) or detached
+          // (campaignId null) account drops out. Applied for EVERY viewer.
+          targets: {
+            where: { connectedAccount: { campaignId: { in: programCampaignIds } } },
+            select: { viewCount: true },
+          },
         },
       }),
       prisma.payment.findMany({

@@ -88,6 +88,30 @@ const TENANT: Record<string, { id: string; userId: string; brandId: string | nul
   campB: { id: "campB", userId: MEMBER, brandId: ORG_B, masterCampaignId: null },
 };
 
+/**
+ * Faithful stand-in for Prisma's relation filter on the r4 account-scope predicate
+ * `{ userId, campaign: { OR: [{ brandId }, { brandId: null, masterCampaignId: { in } }] } }`,
+ * evaluated against an account's CURRENT campaign tenant. Absent → row survives.
+ */
+function passesAccountScope(
+  connectedAccountWhere:
+    | { campaign?: { OR?: Array<{ brandId?: string | null; masterCampaignId?: { in?: string[] } }> } }
+    | undefined,
+  accountCampaign: { brandId: string | null; masterCampaignId: string | null } | null,
+): boolean {
+  const campWhere = connectedAccountWhere?.campaign;
+  if (!campWhere) return true;
+  return (campWhere.OR ?? []).some((b) => {
+    if (b.masterCampaignId?.in !== undefined) {
+      return (
+        accountCampaign?.brandId == null &&
+        b.masterCampaignId.in.includes(accountCampaign?.masterCampaignId as string)
+      );
+    }
+    return accountCampaign != null && accountCampaign.brandId === b.brandId;
+  });
+}
+
 /** A ScheduledPost (primary path) attached to `campaignId` (brand `brandId`). */
 function scheduledPost(campaignId: string | null) {
   return {
@@ -246,23 +270,30 @@ describe("GET /api/posts/[id] — impersonation tenant scope (primary path)", ()
   // never serialize (and the foreign account's PlatformPost is never queried).
   it("F3: a reassigned foreign target + engagement session are NOT serialized", async () => {
     viewingAs(ORG_A);
-    campaignFindManyMock.mockImplementation((args: { where?: { userId?: string; id?: { in?: string[] } } }) =>
+    campaignFindManyMock.mockImplementation((args: { where?: { brandId?: null; id?: { in?: string[] } } }) =>
       Promise.resolve(
-        args?.where?.userId
-          ? [TENANT.campA]
+        // resolveScopeOwnedMasterIds' replica query (brandId:null) → M has none.
+        args?.where?.brandId === null
+          ? []
           : (args?.where?.id?.in ?? []).map((id) => TENANT[id]).filter(Boolean),
       ),
     );
-    connectedAccountFindManyMock.mockResolvedValue([{ id: "acc-good" }]);
 
+    // Each referenced account's CURRENT campaign tenant: acc-good on campA (org A,
+    // in scope); acc-foreign reassigned to org B. The r4 relation predicate reads
+    // that CURRENT campaign atomically at BOTH the targets + sessions `where`.
+    const accountCampaign: Record<string, { brandId: string | null; masterCampaignId: string | null }> = {
+      "acc-good": { brandId: ORG_A, masterCampaignId: null },
+      "acc-foreign": { brandId: ORG_B, masterCampaignId: null },
+    };
     scheduledPostFindFirstMock.mockImplementation((args: {
       include?: {
-        targets?: { where?: { connectedAccountId?: { in?: string[] } } };
-        engagementSessions?: { where?: { connectedAccountId?: { in?: string[] } } };
+        targets?: { where?: { connectedAccount?: Parameters<typeof passesAccountScope>[0] } };
+        engagementSessions?: { where?: { connectedAccount?: Parameters<typeof passesAccountScope>[0] } };
       };
     }) => {
-      const tAllowed = args?.include?.targets?.where?.connectedAccountId?.in;
-      const eAllowed = args?.include?.engagementSessions?.where?.connectedAccountId?.in;
+      const tWhere = args?.include?.targets?.where?.connectedAccount;
+      const eWhere = args?.include?.engagementSessions?.where?.connectedAccount;
       const rawTargets = [
         {
           id: "t-good",
@@ -296,12 +327,13 @@ describe("GET /api/posts/[id] — impersonation tenant scope (primary path)", ()
       ];
       return Promise.resolve({
         ...scheduledPost("campA"),
-        targets: tAllowed
-          ? rawTargets.filter((t) => tAllowed.includes(t.connectedAccountId))
-          : rawTargets,
-        engagementSessions: eAllowed
-          ? rawSessions.filter((s) => eAllowed.includes(s.connectedAccountId))
-          : rawSessions,
+        // predicate absent (regression) → passesAccountScope true → foreign survives → RED.
+        targets: rawTargets.filter((t) =>
+          passesAccountScope(tWhere, accountCampaign[t.connectedAccountId]),
+        ),
+        engagementSessions: rawSessions.filter((s) =>
+          passesAccountScope(eWhere, accountCampaign[s.connectedAccountId]),
+        ),
       });
     });
 

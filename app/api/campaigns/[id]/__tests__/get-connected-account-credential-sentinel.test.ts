@@ -21,7 +21,10 @@
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { NextRequest } from "next/server";
-import { CONNECTED_ACCOUNT_FORBIDDEN_RESPONSE_FIELDS } from "@/lib/connected-account/forbidden-response-fields";
+import {
+  CONNECTED_ACCOUNT_FORBIDDEN_RESPONSE_FIELDS,
+  CONNECTED_ACCOUNT_FORBIDDEN_SELECT_FIELDS,
+} from "@/lib/connected-account/forbidden-response-fields";
 
 const mocks = vi.hoisted(() => ({
   resolveActingUserId: vi.fn(),
@@ -174,16 +177,10 @@ describe("GET /api/campaigns/[id] — connectedAccount credential/cookie sentine
     await GET(req(), params());
     const select = lastFindFirstArgs.include?.connectedAccounts?.select;
     expect(select).toBeTruthy();
-    // The route legitimately selects the cookie timestamps to DERIVE status, so
-    // only the SECRET subset must be absent from the query.
-    for (const key of [
-      "accessToken",
-      "refreshToken",
-      "pageAccessToken",
-      "browserCookies",
-      "proxyUrl",
-      "fingerprintSeed",
-    ]) {
+    // The route legitimately selects the cookie timestamps + needsReauthAt to
+    // DERIVE status, so only the SECRET subset (the SELECT list) must be absent
+    // from the query — NOT the full response superset.
+    for (const key of CONNECTED_ACCOUNT_FORBIDDEN_SELECT_FIELDS) {
       expect(select![key]).toBeUndefined();
     }
     expect(select!.id).toBe(true);

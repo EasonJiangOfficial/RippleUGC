@@ -45,6 +45,30 @@ const ORG_A = "brand-A";
 const ORG_B = "brand-B";
 const CAMPAIGN_ID = "camp-1";
 
+/**
+ * Faithful stand-in for Prisma's relation filter on the r4 account-scope predicate
+ * `{ userId, campaign: { OR: [{ brandId }, { brandId: null, masterCampaignId: { in } }] } }`,
+ * evaluated against an account's CURRENT campaign tenant. Absent → row survives.
+ */
+function passesAccountScope(
+  connectedAccountWhere:
+    | { campaign?: { OR?: Array<{ brandId?: string | null; masterCampaignId?: { in?: string[] } }> } }
+    | undefined,
+  accountCampaign: { brandId: string | null; masterCampaignId: string | null } | null,
+): boolean {
+  const campWhere = connectedAccountWhere?.campaign;
+  if (!campWhere) return true;
+  return (campWhere.OR ?? []).some((b) => {
+    if (b.masterCampaignId?.in !== undefined) {
+      return (
+        accountCampaign?.brandId == null &&
+        b.masterCampaignId.in.includes(accountCampaign?.masterCampaignId as string)
+      );
+    }
+    return accountCampaign != null && accountCampaign.brandId === b.brandId;
+  });
+}
+
 function params() {
   return { params: Promise.resolve({ id: CAMPAIGN_ID }) };
 }
@@ -134,11 +158,11 @@ function viewingAs(scopeOrgId: string) {
 
 beforeEach(() => {
   vi.clearAllMocks();
-  // scopeControlledConnectedAccountIdSet() runs under impersonation: with an
-  // empty acting-user campaign set it early-returns an empty account set (no
-  // connectedAccount query), so the targets predicate is `{ in: [] }` and the
-  // pre-existing tests (all with scheduledPosts: []) are unaffected. The
-  // reassignment test below overrides these with real fixtures.
+  // connectedAccountScopeWhere() runs under impersonation: its
+  // resolveScopeOwnedMasterIds replica query returns [] here (no brandId-null
+  // replicas), so the targets predicate resolves to the direct-brand relation
+  // filter and the pre-existing tests (all with scheduledPosts: []) are
+  // unaffected. The reassignment test below overrides these with real fixtures.
   mocks.prisma.campaign.findMany.mockResolvedValue([]);
   mocks.prisma.connectedAccount.findMany.mockResolvedValue([]);
 });
@@ -264,23 +288,20 @@ describe("GET /api/campaigns/[id] — impersonation tenant scope", () => {
   // privacy flag, publishing metadata) never serializes.
   it("F2: a reassigned foreign target under an allowed campaign is NOT serialized", async () => {
     viewingAs(ORG_A);
-    // Acting user M owns the campaign; it is owned by the bound org A.
-    mocks.prisma.campaign.findMany.mockImplementation(
-      (args: { where?: { userId?: string } }) =>
-        Promise.resolve(
-          args?.where?.userId
-            ? [{ id: CAMPAIGN_ID, userId: MEMBER, brandId: ORG_A, masterCampaignId: null }]
-            : [],
-        ),
-    );
-    // Only acct-good is in an org-A campaign; acct-foreign was reassigned to B.
-    mocks.prisma.connectedAccount.findMany.mockResolvedValue([{ id: "acct-good" }]);
-    // findFirst HONORS the targets where predicate (Prisma's real behavior).
+    // Acting user M owns the campaign; it is owned by the bound org A. M has no
+    // brandId-null replicas → resolveScopeOwnedMasterIds returns [].
+    mocks.prisma.campaign.findMany.mockResolvedValue([]);
+    // acct-good is on an org-A campaign; acct-foreign was reassigned to org B.
+    const accountCampaign: Record<string, { brandId: string | null; masterCampaignId: string | null }> = {
+      "acct-good": { brandId: ORG_A, masterCampaignId: null },
+      "acct-foreign": { brandId: ORG_B, masterCampaignId: null },
+    };
+    // findFirst HONORS the targets relation predicate (Prisma's real behavior).
     mocks.prisma.campaign.findFirst.mockImplementation((args: {
-      include?: { scheduledPosts?: { include?: { targets?: { where?: { connectedAccountId?: { in?: string[] } } } } } };
+      include?: { scheduledPosts?: { include?: { targets?: { where?: { connectedAccount?: Parameters<typeof passesAccountScope>[0] } } } } };
     }) => {
-      const allowed =
-        args?.include?.scheduledPosts?.include?.targets?.where?.connectedAccountId?.in;
+      const caWhere =
+        args?.include?.scheduledPosts?.include?.targets?.where?.connectedAccount;
       const rawTargets = [
         {
           id: "t-good",
@@ -297,9 +318,10 @@ describe("GET /api/campaigns/[id] — impersonation tenant scope", () => {
           connectedAccount: { platform: "TIKTOK", username: "foreign_handle" },
         },
       ];
-      const keptTargets = allowed
-        ? rawTargets.filter((t) => allowed.includes(t.connectedAccountId))
-        : rawTargets; // predicate absent (regression) → leaks the foreign target
+      // predicate absent (regression) → passesAccountScope true → foreign leaks → RED.
+      const keptTargets = rawTargets.filter((t) =>
+        passesAccountScope(caWhere, accountCampaign[t.connectedAccountId]),
+      );
       return Promise.resolve({
         id: CAMPAIGN_ID,
         userId: MEMBER,
@@ -331,7 +353,10 @@ describe("GET /api/campaigns/[id] — impersonation tenant scope", () => {
     expect(serialized).not.toContain("acct-foreign");
     expect(serialized).not.toContain("FOREIGN_PPID");
     expect(serialized).not.toContain("SELF_ONLY");
-    // The account set was resolved from M's own accounts in owned campaigns.
-    expect(mocks.prisma.connectedAccount.findMany).toHaveBeenCalled();
+    // r4: scope is now a RELATION predicate embedded on the targets read (no
+    // separate materialized account-id query), so the foreign target is excluded
+    // by the live account→campaign JOIN — proven by the absence checks above.
+    // connectedAccount.findMany is NO LONGER called for account-scope resolution.
+    expect(mocks.prisma.connectedAccount.findMany).not.toHaveBeenCalled();
   });
 });

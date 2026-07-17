@@ -11,7 +11,10 @@
  */
 import { NextRequest, NextResponse } from "next/server";
 import { resolveActingUserId } from "@/lib/community";
-import { scopeControlledCampaignIds } from "@/lib/community/session-scope";
+import {
+  scopeControlledCampaignIds,
+  connectedAccountScopeWhere,
+} from "@/lib/community/session-scope";
 import { prisma } from "@/lib/prisma";
 
 export async function GET(req: NextRequest) {
@@ -24,6 +27,19 @@ export async function GET(req: NextRequest) {
   if (error) return error;
 
   const campaignId = req.nextUrl.searchParams.get("campaignId");
+
+  // POST-FILTER ARCHITECTURE (directive A exception): this route resolves scope
+  // over already-fetched rows (`scopedCampaignIds` post-filter) rather than a pure
+  // relation query. To close the connected-account-reassignment TOCTOU atomically
+  // WITHOUT reworking that architecture, embed the account scope as a RELATION
+  // predicate ANDed onto the two child READS that serialize view data — the
+  // scheduled-post `targets` fetch and the `platformPosts` fetch — so a reassigned
+  // account's row is dropped at the DB `where` boundary (its CURRENT campaign is
+  // read atomically), regardless of the stale `accountIds` snapshot the existing
+  // post-filters use. Null off-impersonation → no predicate, byte-identical self.
+  const accountScopeWhere = impersonating
+    ? await connectedAccountScopeWhere(scopeOrgId!, userId!)
+    : null;
 
   // Get the user's connected account IDs (optionally scoped to campaign).
   // Exclude soft-disconnected accounts so old PlatformPost rows from
@@ -51,13 +67,16 @@ export async function GET(req: NextRequest) {
       status: true,
       campaignId: true,
       targets: {
+        // Reassignment escape (codex F3-r4): admit only targets whose
+        // connectedAccount's CURRENT campaign is in scope, read ATOMICALLY via the
+        // relation predicate at the DB boundary (the `usableTargetsFor` post-filter
+        // below still runs on top — belt-and-suspenders, can only further
+        // restrict). `where: {}` off-impersonation → byte-identical.
+        where: accountScopeWhere ? { connectedAccount: accountScopeWhere } : {},
         select: {
           viewCount: true,
           platformPostId: true,
-          // connectedAccountId feeds the reassignment-escape filter below: a
-          // target's account may have been reassigned to a foreign org's campaign
-          // after publish, so under View-as its CURRENT platform + viewCount must
-          // be excluded from the graph (codex FINAL sweep).
+          // connectedAccountId feeds the reassignment-escape post-filter below.
           connectedAccountId: true,
           connectedAccount: { select: { platform: true } },
         },
@@ -115,10 +134,14 @@ export async function GET(req: NextRequest) {
     }
   }
 
-  // 2. Get all PlatformPosts for this user's connected accounts
+  // 2. Get all PlatformPosts for this user's connected accounts. Under View-as
+  // the account scope is ALSO applied as a relation predicate (codex F3-r4) so a
+  // reassigned account (still in the stale `accountIds` snapshot) is dropped by the
+  // live JOIN to its CURRENT campaign — ANDed with the id-set for defence-in-depth.
   const platformPosts = await prisma.platformPost.findMany({
     where: {
       connectedAccountId: { in: [...accountIds] },
+      ...(accountScopeWhere ? { connectedAccount: accountScopeWhere } : {}),
     },
     select: {
       id: true,

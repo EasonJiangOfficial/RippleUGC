@@ -9,7 +9,7 @@ import { requireSession } from "@/lib/session";
 import { resolveActingUserId } from "@/lib/community";
 import {
   scopeControlledCampaignIds,
-  scopeControlledConnectedAccountIdSet,
+  connectedAccountScopeWhere,
 } from "@/lib/community/session-scope";
 import { prisma } from "@/lib/prisma";
 import { postQueue, enqueuePostReminder } from "@/lib/queue";
@@ -617,15 +617,16 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ error: "Invalid status filter" }, { status: 400 });
   }
 
-  // REASSIGNMENT ESCAPE (codex FINAL sweep): the per-post `targets` serialize
-  // each target's connectedAccount id/handle. Post-level campaign scoping
+  // REASSIGNMENT ESCAPE (codex F3-r4): the per-post `targets` serialize each
+  // target's connectedAccount id/handle. Post-level campaign scoping
   // (`scopedPosts`, below) keys on the post's immutable `campaignId` and does NOT
   // protect a target whose connectedAccount was later reassigned to a foreign
-  // org's campaign. Resolve the acting user's in-scope account id set ONCE and
-  // apply it as a query-time predicate at the targets relation boundary. `null`
-  // off-impersonation → no-op, byte-identical self-listing.
-  const scopedAccountIdSet = impersonating
-    ? await scopeControlledConnectedAccountIdSet(scopeOrgId!, userId!)
+  // org's campaign. Embed the scope as a RELATION predicate on the target's
+  // connectedAccount so its CURRENT campaign is read ATOMICALLY with the target
+  // (no snapshot-set check/use race). `null` off-impersonation → no-op,
+  // byte-identical self-listing.
+  const accountScopeWhere = impersonating
+    ? await connectedAccountScopeWhere(scopeOrgId!, userId!)
     : null;
 
   const posts = await prisma.scheduledPost.findMany({
@@ -657,11 +658,9 @@ export async function GET(req: NextRequest) {
       video: { select: { id: true, filename: true, storagePath: true, thumbnailPath: true } },
       targets: {
         // Reassignment escape: under View-as admit only targets whose
-        // connectedAccount is STILL owned by the bound org. `where: {}`
-        // off-impersonation → byte-identical self-listing.
-        where: scopedAccountIdSet
-          ? { connectedAccountId: { in: [...scopedAccountIdSet] } }
-          : {},
+        // connectedAccount is STILL owned by the bound org, read atomically via
+        // the relation predicate. `where: {}` off-impersonation → byte-identical.
+        where: accountScopeWhere ? { connectedAccount: accountScopeWhere } : {},
         select: {
           id: true,
           viewCount: true,

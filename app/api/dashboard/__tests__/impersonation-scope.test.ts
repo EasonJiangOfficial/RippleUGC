@@ -148,11 +148,50 @@ const ACCT_METRICS: Record<string, { v: number; l: number; c: number; platform: 
   "acc-P": { v: 70, l: 7, c: 0, platform: "YOUTUBE" },
 };
 
-/** Resolve which account ids an aggregate `where` targets (all if unscoped). */
+/** Each account's CURRENT campaign tenant (acc-A→campA→org A, acc-B→campB→org B,
+ *  acc-P→campPersonal→no org) — read by the r4 relation predicate at query time. */
+const ACCT_CAMPAIGN: Record<string, { brandId: string | null; masterCampaignId: string | null }> = {
+  "acc-A": { brandId: ORG_A, masterCampaignId: null },
+  "acc-B": { brandId: ORG_B, masterCampaignId: null },
+  "acc-P": { brandId: null, masterCampaignId: null },
+};
+
+/**
+ * Faithful stand-in for Prisma's relation filter on the r4 account-scope predicate
+ * `{ userId, campaign: { OR: [{ brandId }, { brandId: null, masterCampaignId: { in } }] } }`,
+ * evaluated against an account's CURRENT campaign tenant. Absent → account passes.
+ */
+function passesAccountScope(
+  connectedAccountWhere:
+    | { campaign?: { OR?: Array<{ brandId?: string | null; masterCampaignId?: { in?: string[] } }> } }
+    | undefined,
+  accountCampaign: { brandId: string | null; masterCampaignId: string | null } | null,
+): boolean {
+  const campWhere = connectedAccountWhere?.campaign;
+  if (!campWhere) return true;
+  return (campWhere.OR ?? []).some((b) => {
+    if (b.masterCampaignId?.in !== undefined) {
+      return (
+        accountCampaign?.brandId == null &&
+        b.masterCampaignId.in.includes(accountCampaign?.masterCampaignId as string)
+      );
+    }
+    return accountCampaign != null && accountCampaign.brandId === b.brandId;
+  });
+}
+
+/**
+ * Resolve which account ids an aggregate `where` targets. r4: scope is now a
+ * RELATION predicate on `connectedAccount.campaign` (read atomically), so evaluate
+ * each account's CURRENT campaign against it. No predicate → all accounts.
+ */
 function targetedAccountIds(where: unknown): string[] {
-  const inIds = (where as { connectedAccount?: { id?: { in?: string[] } } })
-    ?.connectedAccount?.id?.in;
-  return inIds ?? Object.keys(ACCT_METRICS);
+  const caWhere = (where as {
+    connectedAccount?: Parameters<typeof passesAccountScope>[0];
+  })?.connectedAccount;
+  return Object.keys(ACCT_METRICS).filter((id) =>
+    passesAccountScope(caWhere, ACCT_CAMPAIGN[id]),
+  );
 }
 
 beforeEach(() => {
@@ -359,11 +398,16 @@ describe("GET /api/dashboard — impersonation tenant scope (F1)", () => {
     for (const [args] of mocks.prisma.scheduledPost.count.mock.calls) {
       expect(args.where.campaignId).toEqual({ in: ["campA"] });
     }
+    // r4: the engagement aggregates now scope via a `connectedAccount.campaign`
+    // RELATION predicate (read atomically), not a materialized `connectedAccount.id`
+    // set. Prove it resolves to exactly the bound org's account (acc-A).
     for (const [args] of mocks.prisma.platformPost.aggregate.mock.calls) {
-      expect(args.where.connectedAccount.id).toEqual({ in: ["acc-A"] });
+      expect(args.where.connectedAccount.campaign).toBeTruthy();
+      expect(targetedAccountIds(args.where)).toEqual(["acc-A"]);
     }
     for (const [args] of mocks.prisma.platformPost.groupBy.mock.calls) {
-      expect(args.where.connectedAccount.id).toEqual({ in: ["acc-A"] });
+      expect(args.where.connectedAccount.campaign).toBeTruthy();
+      expect(targetedAccountIds(args.where)).toEqual(["acc-A"]);
     }
   });
 
@@ -422,7 +466,8 @@ describe("GET /api/dashboard — impersonation tenant scope (F1)", () => {
       expect(args.where.campaignId).toBeUndefined();
     }
     for (const [args] of mocks.prisma.platformPost.aggregate.mock.calls) {
-      expect(args.where.connectedAccount.id).toBeUndefined();
+      // No account scope predicate off-impersonation (byte-identical self-session).
+      expect(args.where.connectedAccount.campaign).toBeUndefined();
     }
   });
 
@@ -453,13 +498,18 @@ describe("GET /api/dashboard — impersonation tenant scope (F1)", () => {
     expect(revArgs!.where!.userId).toBe(MEMBER);
     expect(revArgs!.where!.id).toEqual({ in: ["campA"] });
 
-    // Account pre-scope query is bound at the DB boundary (where.campaignId.in),
-    // not fetched with the widened `where: { userId: M }` and filtered afterward.
-    const acctArgs = mocks.prisma.connectedAccount.findMany.mock.calls[0][0] as {
-      where: { userId: string; campaignId: unknown };
+    // r4: the per-account engagement scope is now a RELATION predicate on
+    // `connectedAccount.campaign` embedded on each aggregate read (no separate
+    // materialized account-id query — connectedAccount.findMany is no longer called
+    // for scope resolution), so the account→campaign JOIN is atomic. Prove the
+    // predicate resolves to exactly the bound org's account.
+    expect(mocks.prisma.connectedAccount.findMany).not.toHaveBeenCalled();
+    const aggArgs = mocks.prisma.platformPost.aggregate.mock.calls[0][0] as {
+      where: { connectedAccount: { userId: string; campaign?: unknown } };
     };
-    expect(acctArgs.where.userId).toBe(MEMBER);
-    expect(acctArgs.where.campaignId).toEqual({ in: ["campA"] });
+    expect(aggArgs.where.connectedAccount.userId).toBe(MEMBER);
+    expect(aggArgs.where.connectedAccount.campaign).toBeTruthy();
+    expect(targetedAccountIds(aggArgs.where)).toEqual(["acc-A"]);
   });
 
   it("strips a recent-post target whose connected account was reassigned to another org (F2)", async () => {
@@ -468,23 +518,35 @@ describe("GET /api/dashboard — impersonation tenant scope (F1)", () => {
     // /api/accounts/[id]). The parent still passes the campaignId filter, but the
     // target's foreign connectedAccountId / platform / handle must NOT serialize.
     mocks.prisma.scheduledPost.findMany.mockImplementation(
-      (args: { where?: { campaignId?: { in?: string[] } } }) => {
+      (args: {
+        where?: { campaignId?: { in?: string[] } };
+        include?: { targets?: { where?: { connectedAccount?: Parameters<typeof passesAccountScope>[0] } } };
+      }) => {
         const ids = args?.where?.campaignId?.in;
+        // r4: the recent-posts targets are filtered at the DB `where` boundary by
+        // the account→campaign relation predicate — acc-B's CURRENT campaign (campB,
+        // org B) fails it, so the reassigned target never loads. predicate absent
+        // (regression) → passesAccountScope true → foreign survives → RED.
+        const caWhere = args?.include?.targets?.where?.connectedAccount;
+        const rawTargets = [
+          {
+            id: "t-reassigned",
+            connectedAccountId: "acc-B",
+            connectedAccount: {
+              platform: "INSTAGRAM",
+              username: "foreign-b-handle",
+            },
+          },
+        ];
+        const targets = rawTargets.filter((t) =>
+          passesAccountScope(caWhere, ACCT_CAMPAIGN[t.connectedAccountId]),
+        );
         const post = {
           id: "sp-A",
           campaignId: "campA",
           campaign: { id: "campA", name: "Brand A Program", color: "#111" },
           video: null,
-          targets: [
-            {
-              id: "t-reassigned",
-              connectedAccountId: "acc-B",
-              connectedAccount: {
-                platform: "INSTAGRAM",
-                username: "foreign-b-handle",
-              },
-            },
-          ],
+          targets,
         };
         return Promise.resolve(ids && ids.includes("campA") ? [post] : []);
       },

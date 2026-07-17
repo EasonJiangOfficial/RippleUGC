@@ -15,7 +15,11 @@ import {
   type EffectivePlanUser,
 } from "@/lib/plan";
 import { resolveActingUserId } from "@/lib/community";
-import { filterSessionControlledCampaigns } from "@/lib/community/session-scope";
+import {
+  filterSessionControlledCampaigns,
+  campaignOwnedByScopeOrgWhere,
+} from "@/lib/community/session-scope";
+import { Prisma } from "@prisma/client";
 import { isOrgRootBrandCampaign } from "@/lib/campaigns/creator-scope";
 import { toNum, toNumOrNull } from "@/lib/money";
 import {
@@ -106,7 +110,11 @@ export async function GET(_req: NextRequest) {
   // campaign is owned by `scopeOrgId`; personal accounts (campaignId null) and
   // personal scheduled posts (campaignId null) are denied under "View as".
   let scopedCampaignIdSet: Set<string> | null = null;
-  let scopedAccountIdSet: Set<string> | null = null;
+  // Account-level scope as a RELATION predicate (codex F3-r4): each account's
+  // CURRENT campaign is read ATOMICALLY with the row it authorizes, so a
+  // reassigned account can't survive the live JOIN — replaces the prior
+  // materialized account-id snapshot (a check/use race). Null off-impersonation.
+  let accountCampaignWhere: Prisma.ConnectedAccountWhereInput | null = null;
   if (impersonating) {
     const allCampaigns = await prisma.campaign.findMany({
       where: { userId: userId! },
@@ -114,29 +122,30 @@ export async function GET(_req: NextRequest) {
     });
     const owned = await filterSessionControlledCampaigns(scopeOrgId!, allCampaigns);
     scopedCampaignIdSet = new Set(owned.map((c) => c.id));
-    // Query-time tenant binding (codex F3): fetch ONLY the acting user's accounts
-    // whose campaign is OWNED by the bound org — the scoped-campaign-id predicate
-    // lives at the DB `where` boundary, not a post-filter. A personal account
-    // (campaignId null) can never match an `in` list, so it stays excluded — the
-    // exact deny the prior post-filter applied. An empty scoped set → `{ in: [] }`
-    // → no accounts.
-    const scopedAccounts = await prisma.connectedAccount.findMany({
-      where: {
-        userId: userId!,
-        campaignId: { in: [...scopedCampaignIdSet] },
-      },
-      select: { id: true },
-    });
-    scopedAccountIdSet = new Set(scopedAccounts.map((a) => a.id));
+    // Owned standalone-master ids the acting user references — derivable straight
+    // from `owned` (a brandId-null owned campaign is admissible ONLY because its
+    // master is owned by scopeOrgId), so no extra query. Feeds the relation
+    // predicate's standalone-master branch (masterCampaignId has no Prisma FK).
+    const ownedMasterIds = [
+      ...new Set(
+        owned
+          .filter((c) => c.brandId === null && c.masterCampaignId !== null)
+          .map((c) => c.masterCampaignId as string),
+      ),
+    ];
+    accountCampaignWhere = {
+      campaign: campaignOwnedByScopeOrgWhere(scopeOrgId!, ownedMasterIds),
+    };
   }
   // Prisma `where` fragments that narrow to the in-scope campaigns / accounts
   // under impersonation and are no-ops (empty spread) for a normal self-session.
   const scopedScheduledWhere = scopedCampaignIdSet
     ? { campaignId: { in: [...scopedCampaignIdSet] } }
     : {};
-  const scopedAccountFilter = scopedAccountIdSet
-    ? { id: { in: [...scopedAccountIdSet] } }
-    : {};
+  // Account-level relation predicate spread into every connectedAccount filter;
+  // `{}` off-impersonation → byte-identical self-session.
+  const scopedAccountFilter: Prisma.ConnectedAccountWhereInput =
+    accountCampaignWhere ?? {};
   // Query-time tenant binding for the campaign-scoped reads (cards + revenue):
   // the allowed campaign-id set applied at the Prisma `where` boundary, not a
   // post-filter (codex F3). No-op for a normal self-session.
@@ -144,14 +153,13 @@ export async function GET(_req: NextRequest) {
     ? { id: { in: [...scopedCampaignIdSet] } }
     : {};
   // Unique-video grouped lane: a UnifiedVideo counts for the bound org iff it has
-  // at least one link on an in-scope account. No-op for a normal self-session.
-  const scopedUnifiedLinksWhere = scopedAccountIdSet
+  // at least one link on an account whose CURRENT campaign is in scope (relation
+  // predicate — atomic). No-op for a normal self-session.
+  const scopedUnifiedLinksWhere = accountCampaignWhere
     ? {
         links: {
           some: {
-            platformPost: {
-              connectedAccountId: { in: [...scopedAccountIdSet] },
-            },
+            platformPost: { connectedAccount: accountCampaignWhere },
           },
         },
       }
@@ -242,6 +250,13 @@ export async function GET(_req: NextRequest) {
         video: { select: { id: true, filename: true, storagePath: true, thumbnailPath: true } },
         campaign: { select: { id: true, name: true, color: true } },
         targets: {
+          // Reassignment escape (codex F3-r4): under View-as admit only targets
+          // whose connectedAccount's CURRENT campaign is in scope, read atomically
+          // via the relation predicate (replaces the prior post-filter over a
+          // materialized account-id set). `where: {}` off-impersonation.
+          where: accountCampaignWhere
+            ? { connectedAccount: accountCampaignWhere }
+            : {},
           include: {
             connectedAccount: {
               select: { platform: true, username: true },
@@ -501,20 +516,15 @@ export async function GET(_req: NextRequest) {
     const thumbnailUrl = post.video?.thumbnailPath
       ? getPublicUrl(post.video.thumbnailPath)
       : null;
-    // Impersonation scope (codex F2): the recent-post parent is already bound to
-    // an in-scope campaign, but a TARGET can point at a connected account that was
+    // Impersonation scope (codex F3-r4): a TARGET can point at a connected account
     // reassigned to ANOTHER org's campaign after this post was created (PATCH
-    // /api/accounts/[id]). Such a target still passes the parent's campaignId
-    // filter, so strip any target whose current connected account is NOT in the
-    // bound org's account set — otherwise its org-B connectedAccountId / platform
-    // / username would serialize to the org-A leader. No-op off-impersonation
-    // (scopedAccountIdSet is null).
-    const scopedTargets = scopedAccountIdSet
-      ? post.targets.filter((t) => scopedAccountIdSet!.has(t.connectedAccountId))
-      : post.targets;
+    // /api/accounts/[id]). That escape is now closed at the DB `where` boundary of
+    // the recent-posts fetch above (targets are filtered by the relation predicate
+    // `connectedAccount.campaign` — read atomically, no stale-set window), so
+    // `post.targets` here already carries only in-scope targets.
     return {
       ...post,
-      targets: scopedTargets,
+      targets: post.targets,
       video: post.video
         ? { id: post.video.id, filename: post.video.filename, thumbnailUrl }
         : post.video,

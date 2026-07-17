@@ -75,14 +75,18 @@ vi.mock("@/lib/money", async () => {
 });
 
 import { GET } from "@/app/api/posts/[id]/route";
-import { CONNECTED_ACCOUNT_FORBIDDEN_RESPONSE_FIELDS } from "@/lib/connected-account/forbidden-response-fields";
+import {
+  CONNECTED_ACCOUNT_FORBIDDEN_RESPONSE_FIELDS,
+  CONNECTED_ACCOUNT_FORBIDDEN_SELECT_FIELDS,
+} from "@/lib/connected-account/forbidden-response-fields";
 
 const MEMBER = "member-M";
 
 /**
- * Every credential/secret + raw-cookie-lifecycle column that must NEVER reach the
- * client. Sourced from the ONE shared list so this sentinel and the campaign
- * PATCH sentinel can never drift apart (codex F4).
+ * Every credential/secret + raw-cookie/re-auth-lifecycle column that must NEVER be
+ * SERIALIZED to the client (the response superset). Sourced from the ONE shared
+ * list so this sentinel and the campaign sentinels can never drift apart (codex
+ * F4/F5).
  */
 const CREDENTIAL_KEYS = CONNECTED_ACCOUNT_FORBIDDEN_RESPONSE_FIELDS;
 
@@ -100,7 +104,9 @@ const FULL_CONNECTED_ACCOUNT: Record<string, unknown> = {
   fbPageId: null,
   fbPageName: null,
   tokenExpiresAt: null,
-  needsReauthAt: null,
+  // Non-null seed so a response-body sentinel PROVES needsReauthAt is stripped
+  // (an absent-vs-null value would pass trivially) — codex F5-r4.
+  needsReauthAt: new Date("2026-07-01T00:00:00Z"),
   disconnectedAt: null,
   // ── secrets that must never be serialized ──
   accessToken: "ENC_ACCESS_TOKEN_ciphertext",
@@ -215,7 +221,10 @@ describe("GET /api/posts/[id] — connectedAccount credential sentinel", () => {
     // A bare `connectedAccount: true` (the leaky shape) has no `select`.
     expect(caNode.select).toBeTruthy();
     const select = caNode.select!;
-    for (const key of CREDENTIAL_KEYS) {
+    // Select-shape sentinel → iterate the SELECT (secret) list. Post-detail
+    // derives no cookie/re-auth status, so it also selects none of the raw
+    // timestamps, but the mandatory contract this sentinel guards is the secrets.
+    for (const key of CONNECTED_ACCOUNT_FORBIDDEN_SELECT_FIELDS) {
       expect(select[key]).toBeUndefined();
     }
     expect(select.platform).toBe(true);

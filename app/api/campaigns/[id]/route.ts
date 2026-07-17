@@ -10,7 +10,7 @@ import { requireSession } from "@/lib/session";
 import { resolveActingUserId } from "@/lib/community";
 import {
   sessionControlsCampaign,
-  scopeControlledConnectedAccountIdSet,
+  connectedAccountScopeWhere,
 } from "@/lib/community/session-scope";
 import { prisma } from "@/lib/prisma";
 import { getPublicUrl } from "@/lib/storage";
@@ -102,17 +102,17 @@ export async function GET(_req: NextRequest, { params }: Params) {
 
   const { id } = await params;
 
-  // REASSIGNMENT ESCAPE (codex FINAL F2): the parent campaign is tenant-scoped
+  // REASSIGNMENT ESCAPE (codex F3-r4): the parent campaign is tenant-scoped
   // below (~:185), but `scheduledPosts.targets` serializes each target's full
   // PostTarget row + its connectedAccount handle. A target's connectedAccount can
   // be REASSIGNED to another org's campaign after this campaign's guard passes,
   // leaking the foreign connectedAccountId / handle / platformPostId / privacy
-  // flags / publishing metadata. Resolve the acting user's in-scope account id
-  // set ONCE and apply it as a query-time predicate at the targets relation
-  // boundary. `null` off-impersonation → the predicate is a no-op (`where: {}`),
-  // so self-access is byte-identical.
-  const scopedAccountIdSet = impersonating
-    ? await scopeControlledConnectedAccountIdSet(scopeOrgId!, userId!)
+  // flags / publishing metadata. Embed the scope as a RELATION predicate on the
+  // target's connectedAccount so its CURRENT campaign is read ATOMICALLY with the
+  // target (no snapshot-set check/use race). `null` off-impersonation → the
+  // predicate is a no-op (`where: {}`), so self-access is byte-identical.
+  const accountScopeWhere = impersonating
+    ? await connectedAccountScopeWhere(scopeOrgId!, userId!)
     : null;
 
   const campaign = await prisma.campaign.findFirst({
@@ -166,12 +166,11 @@ export async function GET(_req: NextRequest, { params }: Params) {
         include: {
           video: { select: { id: true, filename: true, storagePath: true, thumbnailPath: true } },
           targets: {
-            // Reassignment escape (codex FINAL F2): admit only targets whose
-            // connectedAccount is STILL owned by the bound org under View-as.
-            // `where: {}` off-impersonation → byte-identical self-access.
-            where: scopedAccountIdSet
-              ? { connectedAccountId: { in: [...scopedAccountIdSet] } }
-              : {},
+            // Reassignment escape (codex F3-r4): admit only targets whose
+            // connectedAccount is STILL owned by the bound org under View-as, read
+            // atomically via the relation predicate. `where: {}` off-impersonation
+            // → byte-identical self-access.
+            where: accountScopeWhere ? { connectedAccount: accountScopeWhere } : {},
             include: {
               connectedAccount: { select: { platform: true, username: true } },
             },

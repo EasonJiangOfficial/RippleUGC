@@ -78,6 +78,31 @@ const TENANT: Record<string, { id: string; userId: string; brandId: string | nul
   campB: { id: "campB", userId: MEMBER, brandId: ORG_B, masterCampaignId: null },
 };
 
+/**
+ * Faithful stand-in for Prisma's relation filter on the r4 account-scope predicate
+ * `{ userId, campaign: { OR: [{ brandId }, { brandId: null, masterCampaignId: { in } }] } }`,
+ * evaluated against an account's CURRENT campaign tenant. Absent predicate → row
+ * survives (self / not impersonating).
+ */
+function passesAccountScope(
+  connectedAccountWhere:
+    | { campaign?: { OR?: Array<{ brandId?: string | null; masterCampaignId?: { in?: string[] } }> } }
+    | undefined,
+  accountCampaign: { brandId: string | null; masterCampaignId: string | null } | null,
+): boolean {
+  const campWhere = connectedAccountWhere?.campaign;
+  if (!campWhere) return true;
+  return (campWhere.OR ?? []).some((b) => {
+    if (b.masterCampaignId?.in !== undefined) {
+      return (
+        accountCampaign?.brandId == null &&
+        b.masterCampaignId.in.includes(accountCampaign?.masterCampaignId as string)
+      );
+    }
+    return accountCampaign != null && accountCampaign.brandId === b.brandId;
+  });
+}
+
 beforeEach(() => {
   vi.clearAllMocks();
   mocks.prisma.trendingFormat.findMany.mockResolvedValue([]);
@@ -156,24 +181,33 @@ describe("GET /api/posts — impersonation tenant scope", () => {
       impersonating: true,
       error: null,
     });
-    mocks.prisma.campaign.findMany.mockImplementation((args: { where?: { userId?: string; id?: { in?: string[] } } }) =>
+    mocks.prisma.campaign.findMany.mockImplementation((args: { where?: { brandId?: null; id?: { in?: string[] } } }) =>
       Promise.resolve(
-        args?.where?.userId
-          ? [TENANT.campA]
+        // resolveScopeOwnedMasterIds' replica query (brandId:null) → M has none.
+        args?.where?.brandId === null
+          ? []
           : (args?.where?.id?.in ?? []).map((id) => TENANT[id]).filter(Boolean),
       ),
     );
-    mocks.prisma.connectedAccount.findMany.mockResolvedValue([{ id: "acc-good" }]);
-    // scheduledPost.findMany honors the targets where predicate.
+    // Each raw target's account carries its CURRENT campaign tenant: acc-good is on
+    // campA (org A, in scope); acc-foreign was reassigned to org B. The r4 relation
+    // predicate reads that CURRENT campaign atomically at the targets `where`.
+    const accountCampaign: Record<string, { brandId: string | null; masterCampaignId: string | null }> = {
+      "acc-good": { brandId: ORG_A, masterCampaignId: null },
+      "acc-foreign": { brandId: ORG_B, masterCampaignId: null },
+    };
     mocks.prisma.scheduledPost.findMany.mockImplementation((args: {
-      include?: { targets?: { where?: { connectedAccountId?: { in?: string[] } } } };
+      include?: { targets?: { where?: { connectedAccount?: Parameters<typeof passesAccountScope>[0] } } };
     }) => {
-      const allowed = args?.include?.targets?.where?.connectedAccountId?.in;
+      const caWhere = args?.include?.targets?.where?.connectedAccount;
       const rawTargets = [
         { id: "tg", connectedAccountId: "acc-good", viewCount: 1, status: "PUBLISHED", platformPostId: "GOOD", connectedAccount: { id: "acc-good", platform: "TIKTOK", username: "good_h" } },
         { id: "tf", connectedAccountId: "acc-foreign", viewCount: 2, status: "PUBLISHED", platformPostId: "FOREIGN", connectedAccount: { id: "acc-foreign", platform: "TIKTOK", username: "foreign_h" } },
       ];
-      const kept = allowed ? rawTargets.filter((t) => allowed.includes(t.connectedAccountId)) : rawTargets;
+      // predicate absent (regression) → passesAccountScope true → foreign survives → RED.
+      const kept = rawTargets.filter((t) =>
+        passesAccountScope(caWhere, accountCampaign[t.connectedAccountId]),
+      );
       return Promise.resolve([{ ...post("postA", "campA"), targets: kept }]);
     });
 

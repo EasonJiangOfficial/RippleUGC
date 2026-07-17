@@ -8,7 +8,10 @@ import { NextRequest, NextResponse } from "next/server";
 import { requireSession } from "@/lib/session";
 import { requireProUser } from "@/lib/plan";
 import { resolveActingUserId } from "@/lib/community";
-import { sessionControlsCampaign } from "@/lib/community/session-scope";
+import {
+  sessionControlsCampaign,
+  connectedAccountScopeWhere,
+} from "@/lib/community/session-scope";
 import { prisma } from "@/lib/prisma";
 import { isOrgRootBrandCampaign } from "@/lib/campaigns/creator-scope";
 import {
@@ -156,7 +159,30 @@ export async function GET(
     return NextResponse.json(null);
   }
 
-  return NextResponse.json(sanitizeWatchFolder(watchFolder));
+  // REASSIGNMENT ESCAPE (codex F2-r4): postToAccountIds is a stored ID ARRAY, not
+  // a Prisma relation, so the relation-reassignment sweep never rescoped it. Under
+  // View-as, an id here whose connectedAccount was REASSIGNED to ANOTHER org's
+  // campaign after it was added must NOT be serialized to the bound org's leader.
+  // Intersect the array with accounts whose CURRENT campaign is owned by the bound
+  // org, read RELATIONALLY at request time (`connectedAccountScopeWhere`). No-op
+  // off-impersonation → self-access byte-identical.
+  let responseFolder = watchFolder;
+  if (impersonating && watchFolder.postToAccountIds.length > 0) {
+    const accountScopeWhere = await connectedAccountScopeWhere(scopeOrgId!, userId!);
+    const scopedAccounts = await prisma.connectedAccount.findMany({
+      where: { id: { in: watchFolder.postToAccountIds }, ...accountScopeWhere },
+      select: { id: true },
+    });
+    const scopedIds = new Set(scopedAccounts.map((a) => a.id));
+    responseFolder = {
+      ...watchFolder,
+      postToAccountIds: watchFolder.postToAccountIds.filter((aid) =>
+        scopedIds.has(aid),
+      ),
+    };
+  }
+
+  return NextResponse.json(sanitizeWatchFolder(responseFolder));
 }
 
 // ─── POST ─────────────────────────────────────────────────────────────────────
