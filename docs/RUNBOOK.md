@@ -154,16 +154,29 @@ step every time. Recover in this order:
    `CREATE TRIGGER` lock is only contended by an in-flight close, so this is usually enough.
 3. **If the timeout PERSISTS even in a quiet window**, do NOT edit `migration.sql` to raise the
    value — that mutates a migration Prisma has already recorded (a checksum change), which
-   violates the "Never edit a migration that has already been applied" rule below. Instead, do
-   ONE of:
-   - Ship a **NEW follow-up migration** (e.g. `<new-timestamp>_wise_cutover_trigger_relock`)
-     that re-runs the same `CREATE OR REPLACE FUNCTION` + `DROP TRIGGER IF EXISTS`/`CREATE TRIGGER`
-     + `= false`-guarded catch-up `UPDATE` with a higher `SET LOCAL lock_timeout`. Every
-     statement is idempotent, so re-running the shim is safe. Then reconcile the timed-out
-     original as in step 1 and deploy the new migration.
+   violates the "Never edit a migration that has already been applied" rule below. Do **NOT**
+   mark the original `--rolled-back` here either: `--rolled-back` returns the migration to
+   *pending*, and because `20260717000000` sorts BEFORE any replacement, the next
+   `prisma migrate deploy` re-runs the ORIGINAL (still `lock_timeout = '5s'`) first — it times
+   out again and never reaches the replacement, straight back to P3009. Instead, do ONE of:
+   - **Replacement migration, original superseded.** Commit a **NEW follow-up migration FIRST**
+     (e.g. `<new-timestamp>_wise_cutover_trigger_relock`, a strictly later timestamp) that
+     re-runs the same `CREATE OR REPLACE FUNCTION` + `DROP TRIGGER IF EXISTS`/`CREATE TRIGGER` +
+     `= false`-guarded catch-up `UPDATE` with a higher `SET LOCAL lock_timeout`; every statement
+     is idempotent, so re-running the shim is safe. THEN mark the failed original **`--applied`**
+     (it is *superseded*, not re-run — the replacement does the real work):
+     ```bash
+     npx prisma migrate resolve --applied 20260717000000_wise_eligibility_cutover_trigger
+     ```
+     THEN `prisma migrate deploy`: Prisma skips the now-applied original and reaches the
+     replacement, which installs the trigger with the longer timeout. Marking the original
+     `--applied` even though its DDL never ran is safe **only because** the replacement's
+     idempotent statements install everything — which is why the replacement must be committed
+     BEFORE you resolve + deploy (resolve→deploy with no replacement present would skip the
+     original and leave the trigger uninstalled).
    - Or run that function + trigger + catch-up DDL **by hand in a maintenance window** (holding
-     the lock only as long as needed), then mark the original migration **applied** (use
-     `--applied`, NOT `--rolled-back`, because you completed the DDL manually):
+     the lock only as long as needed), then mark the original migration **`--applied`** (because
+     you completed the DDL manually — NOT `--rolled-back`, which would re-run it):
      ```bash
      npx prisma migrate resolve --applied 20260717000000_wise_eligibility_cutover_trigger
      ```
