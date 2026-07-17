@@ -1,10 +1,13 @@
 "use client";
 
 /**
- * Community LEADER members page — full cross-brand member list. Mirrors
- * `app/brand/creators/page.tsx` but aggregates each member across ALL their
- * campaigns/brands and adds a per-row "View as" read-only entry. Metrics-only:
- * earnings shown read-only, no payment actions. See docs/plans/community-feature.md.
+ * Community LEADER creator-list ROSTER — a CARD GRID (Feature 1), replacing the
+ * legacy table. Each card shows the creator's identity, connected-account handle
+ * chips, a single portfolio link, the creator-written About, and their
+ * currently-active deal chips. Metrics-only + MONEY-FREE: no earnings anywhere.
+ * The whole card navigates to the member's analytics; interactive children
+ * (chips, portfolio link, footer actions) stop propagation. See
+ * docs/plans/community-feature.md + tmp/community-features-plan-2026-07.md §4.1.
  */
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
@@ -13,11 +16,11 @@ import {
   Users,
   Eye,
   Video,
-  DollarSign,
-  Building2,
   ArrowUpDown,
   Eye as EyeIcon,
   Trash2,
+  Link2,
+  BarChart3,
 } from "lucide-react";
 import { GlassCard } from "@/components/ui/GlassCard";
 import { Button } from "@/components/ui/Button";
@@ -26,26 +29,46 @@ import { useToast } from "@/lib/toast-context";
 import { useImpersonation } from "@/components/ImpersonationBanner";
 import { RemoveCreatorDialog } from "@/components/brand/RemoveCreatorDialog";
 import { CommunityInviteCard } from "@/components/community/CommunityInviteCard";
-import { ViewProfileButton } from "@/components/marketplace/ViewProfileButton";
-import type { CommunityMemberRowWithEarnings } from "@/lib/community/types";
+import { PlatformGlyph } from "@/components/marketplace/PlatformGlyph";
+import type { MarketplacePlatform } from "@/lib/marketplace/types";
 
-interface CreatorRow extends CommunityMemberRowWithEarnings {
+interface CreatorAccount {
+  platform: string;
+  username: string;
+  profileUrl: string | null;
+}
+interface CreatorDeal {
+  campaignName: string;
+  brandName: string;
+}
+interface CreatorRow {
+  creatorId: string;
+  name: string | null;
+  image: string | null;
+  totalViews: number;
+  videoCount: number;
+  brandCount: number;
+  brands: string[];
+  campaigns: string[];
+  campaignCount: number;
   platforms: string[];
   connectedAccountCount: number;
-  publicProfileUrl: string | null;
+  about: { headline: string | null; bio: string | null };
+  accounts: CreatorAccount[];
+  portfolioUrl: string | null;
+  deals: CreatorDeal[];
 }
 
-type SortKey = "name" | "videoCount" | "totalViews" | "brandCount" | "totalEarnings";
+type SortKey = "name" | "videoCount" | "totalViews";
 type SortDir = "asc" | "desc";
+
+// Show at most this many deal chips before collapsing to "+N".
+const MAX_VISIBLE_DEALS = 3;
 
 function formatNumber(n: number): string {
   if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
   if (n >= 1_000) return `${(n / 1_000).toFixed(1)}K`;
   return String(n);
-}
-
-function formatMoney(n: number): string {
-  return n.toLocaleString("en-US", { style: "currency", currency: "USD" });
 }
 
 export default function CommunityCreatorsPage() {
@@ -79,6 +102,11 @@ export default function CommunityCreatorsPage() {
   useEffect(() => {
     load();
   }, [load]);
+
+  const openAnalytics = useCallback(
+    (creatorId: string) => router.push(`/community/creators/${creatorId}`),
+    [router],
+  );
 
   const viewAs = useCallback(
     async (creatorId: string) => {
@@ -153,26 +181,12 @@ export default function CommunityCreatorsPage() {
         case "totalViews":
           cmp = a.totalViews - b.totalViews;
           break;
-        case "brandCount":
-          cmp = a.brandCount - b.brandCount;
-          break;
-        case "totalEarnings":
-          cmp = a.totalEarnings - b.totalEarnings;
-          break;
       }
       return sortDir === "asc" ? cmp : -cmp;
     });
   }, [creators, sortKey, sortDir]);
 
-  const toggleSort = (key: SortKey) => {
-    if (key === sortKey) {
-      setSortDir((prev) => (prev === "asc" ? "desc" : "asc"));
-    } else {
-      setSortKey(key);
-      setSortDir("desc");
-    }
-  };
-
+  // Summary bar — Total Earnings intentionally DROPPED (CR-8). Money-free.
   const stats = [
     { label: "Creators", value: String(creators.length), icon: Users, color: "text-blue-500" },
     {
@@ -186,12 +200,6 @@ export default function CommunityCreatorsPage() {
       value: formatNumber(creators.reduce((s, c) => s + c.totalViews, 0)),
       icon: Eye,
       color: "text-blue-500",
-    },
-    {
-      label: "Total Earnings",
-      value: formatMoney(creators.reduce((s, c) => s + c.totalEarnings, 0)),
-      icon: DollarSign,
-      color: "text-emerald-500",
     },
   ];
 
@@ -218,14 +226,12 @@ export default function CommunityCreatorsPage() {
       </div>
 
       {/* Invite creators — code + link + email, plus the sent-invites list.
-          Moved here from the team page (which now manages only the leadership
-          team) so inviting creators lives with the creators roster. Hidden
-          while "viewing as" a member: the acting session is the member's, so
-          the leader-guarded invites API isn't theirs to call. */}
+          Hidden while "viewing as" a member: the acting session is the member's,
+          so the leader-guarded invites API isn't theirs to call. */}
       {!readOnly && <CommunityInviteCard onInvited={load} />}
 
       <div className="surface-card p-0 overflow-hidden">
-        <div className="grid grid-cols-2 lg:grid-cols-4 divide-x divide-[var(--glass-border)]">
+        <div className="grid grid-cols-3 divide-x divide-[var(--glass-border)]">
           {stats.map((stat, i) => {
             const Icon = stat.icon;
             return (
@@ -249,8 +255,8 @@ export default function CommunityCreatorsPage() {
         </div>
       </div>
 
-      <GlassCard>
-        {sorted.length === 0 ? (
+      {sorted.length === 0 ? (
+        <GlassCard>
           <div className="flex flex-col items-center justify-center py-12 text-center">
             <Users className="h-10 w-10 text-themed-dim mb-3" />
             <h2 className="text-base font-semibold text-themed mb-1">
@@ -261,144 +267,52 @@ export default function CommunityCreatorsPage() {
               automatically, no approval needed.
             </p>
           </div>
-        ) : (
-          <div className="overflow-x-auto -mx-6">
-            <table className="w-full min-w-[820px]">
-              <thead>
-                <tr className="border-b border-themed">
-                  <SortableHeader label="Creator" sortKey="name" currentKey={sortKey} currentDir={sortDir} onClick={toggleSort} />
-                  <SortableHeader label="Videos" sortKey="videoCount" currentKey={sortKey} currentDir={sortDir} onClick={toggleSort} />
-                  <SortableHeader label="Views" sortKey="totalViews" currentKey={sortKey} currentDir={sortDir} onClick={toggleSort} />
-                  <th className="px-4 py-3 text-left text-xs font-medium text-themed-dim uppercase tracking-wide">
-                    Platforms
-                  </th>
-                  <SortableHeader label="Campaigns" sortKey="brandCount" currentKey={sortKey} currentDir={sortDir} onClick={toggleSort} />
-                  <SortableHeader label="Earnings" sortKey="totalEarnings" currentKey={sortKey} currentDir={sortDir} onClick={toggleSort} />
-                  <th className="px-4 py-3 text-right text-xs font-medium text-themed-dim uppercase tracking-wide">
-                    Actions
-                  </th>
-                </tr>
-              </thead>
-              <tbody>
-                {sorted.map((m) => (
-                  // Clicking anywhere on the row (except the action buttons, see
-                  // the stopPropagation wrapper on the Actions cell) opens this
-                  // member's analytics detail page. Keyboard-accessible: Enter /
-                  // Space activate the same navigation.
-                  <tr
-                    key={m.creatorId}
-                    role="link"
-                    tabIndex={0}
-                    aria-label={`View ${m.name ?? "member"} analytics`}
-                    onClick={() =>
-                      router.push(`/community/creators/${m.creatorId}`)
-                    }
-                    onKeyDown={(e) => {
-                      if (e.key === "Enter" || e.key === " ") {
-                        e.preventDefault();
-                        router.push(`/community/creators/${m.creatorId}`);
-                      }
-                    }}
-                    className="cursor-pointer border-b border-themed last:border-0 hover:bg-[var(--surface-hover)] transition-colors"
-                  >
-                    <td className="px-4 py-3 text-sm">
-                      <div className="flex items-center gap-3">
-                        {m.image ? (
-                          // eslint-disable-next-line @next/next/no-img-element
-                          <img
-                            src={m.image}
-                            alt={m.name ?? "Member"}
-                            className="w-8 h-8 rounded-full object-cover"
-                          />
-                        ) : (
-                          <div className="w-8 h-8 rounded-full surface-secondary flex items-center justify-center text-xs font-bold text-themed-muted">
-                            {(m.name ?? "?")[0]?.toUpperCase()}
-                          </div>
-                        )}
-                        <span className="font-medium text-themed">
-                          {m.name ?? "Unknown Member"}
-                        </span>
-                      </div>
-                    </td>
-                    <td className="px-4 py-3 text-sm text-themed-muted tabular-nums">
-                      {m.videoCount.toLocaleString()}
-                    </td>
-                    <td className="px-4 py-3 text-sm text-themed-muted tabular-nums">
-                      {m.totalViews.toLocaleString()}
-                    </td>
-                    <td className="px-4 py-3 text-sm text-themed-muted">
-                      {m.platforms.length > 0 ? (
-                        <div className="flex flex-wrap gap-1">
-                          {m.platforms.map((p) => (
-                            <span
-                              key={p}
-                              className="text-xs px-1.5 py-0.5 rounded surface-secondary text-themed-muted"
-                            >
-                              {p.charAt(0) + p.slice(1).toLowerCase()}
-                            </span>
-                          ))}
-                        </div>
-                      ) : (
-                        <span className="text-themed-dim">-</span>
-                      )}
-                    </td>
-                    <td className="px-4 py-3 text-sm text-themed-muted">
-                      <span
-                        className="inline-flex items-center gap-1.5"
-                        title={m.brands.join(", ")}
-                      >
-                        <Building2 className="h-3.5 w-3.5 text-themed-dim" />
-                        {m.brandCount}
-                      </span>
-                    </td>
-                    <td className="px-4 py-3 text-sm font-medium text-themed tabular-nums">
-                      {formatMoney(m.totalEarnings)}
-                    </td>
-                    <td className="px-4 py-3 text-right">
-                      {/* stopPropagation: the row is a navigable link, so a
-                          click on any action ("View as" / "Remove" / "View
-                          profile") must NOT also fire the row navigation.
-                          Mirrors the brand creators leaderboard pattern. */}
-                      <div
-                        className="inline-flex items-center justify-end gap-2"
-                        onClick={(e) => e.stopPropagation()}
-                      >
-                        <ViewProfileButton href={m.publicProfileUrl} />
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          className="border border-themed"
-                          isLoading={viewingAs === m.creatorId}
-                          disabled={viewingAs !== null || removingId !== null}
-                          onClick={() => viewAs(m.creatorId)}
-                        >
-                          <EyeIcon className="h-3.5 w-3.5 mr-1.5" />
-                          View as
-                        </Button>
-                        {/* Hide the destructive Remove entirely while
-                            impersonating (read-only) — not just disabled. */}
-                        {!readOnly && (
-                          <Button
-                            variant="danger"
-                            size="sm"
-                            aria-label={`Remove ${m.name ?? "member"}`}
-                            isLoading={removingId === m.creatorId}
-                            disabled={viewingAs !== null || removingId !== null}
-                            onClick={() => setPendingRemove(m)}
-                          >
-                            <Trash2 className="h-3.5 w-3.5 mr-1.5" />
-                            Remove
-                          </Button>
-                        )}
-                      </div>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+        </GlassCard>
+      ) : (
+        <>
+          {/* Sort control — name / videos / views. No earnings sort (CR-8). */}
+          <div className="flex items-center justify-end gap-2">
+            <label htmlFor="creator-sort" className="text-xs text-themed-dim">
+              Sort by
+            </label>
+            <div className="relative inline-flex items-center">
+              <ArrowUpDown className="pointer-events-none absolute left-2.5 h-3.5 w-3.5 text-themed-dim" />
+              <select
+                id="creator-sort"
+                value={`${sortKey}:${sortDir}`}
+                onChange={(e) => {
+                  const [k, d] = e.target.value.split(":") as [SortKey, SortDir];
+                  setSortKey(k);
+                  setSortDir(d);
+                }}
+                className="glass-input rounded-lg py-1.5 pl-8 pr-3 text-xs text-themed"
+              >
+                <option value="totalViews:desc">Most views</option>
+                <option value="totalViews:asc">Fewest views</option>
+                <option value="videoCount:desc">Most videos</option>
+                <option value="videoCount:asc">Fewest videos</option>
+                <option value="name:asc">Name (A–Z)</option>
+                <option value="name:desc">Name (Z–A)</option>
+              </select>
+            </div>
           </div>
-        )}
-      </GlassCard>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+            {sorted.map((m) => (
+              <CreatorCard
+                key={m.creatorId}
+                creator={m}
+                readOnly={readOnly}
+                viewingAs={viewingAs}
+                removingId={removingId}
+                onOpenAnalytics={openAnalytics}
+                onViewAs={viewAs}
+                onRequestRemove={setPendingRemove}
+              />
+            ))}
+          </div>
+        </>
+      )}
 
       {/* Remove-member confirm dialog (shared with the brand creators page). */}
       <RemoveCreatorDialog
@@ -413,39 +327,210 @@ export default function CommunityCreatorsPage() {
   );
 }
 
-interface SortableHeaderProps {
-  label: string;
-  sortKey: SortKey;
-  currentKey: SortKey;
-  currentDir: SortDir;
-  onClick: (key: SortKey) => void;
+interface CreatorCardProps {
+  creator: CreatorRow;
+  readOnly: boolean;
+  viewingAs: string | null;
+  removingId: string | null;
+  onOpenAnalytics: (creatorId: string) => void;
+  onViewAs: (creatorId: string) => void;
+  onRequestRemove: (creator: CreatorRow) => void;
 }
 
-function SortableHeader({
-  label,
-  sortKey,
-  currentKey,
-  currentDir,
-  onClick,
-}: SortableHeaderProps) {
-  const active = sortKey === currentKey;
+function CreatorCard({
+  creator: m,
+  readOnly,
+  viewingAs,
+  removingId,
+  onOpenAnalytics,
+  onViewAs,
+  onRequestRemove,
+}: CreatorCardProps) {
+  const busy = viewingAs !== null || removingId !== null;
+  const visibleDeals = m.deals.slice(0, MAX_VISIBLE_DEALS);
+  const extraDeals = m.deals.length - visibleDeals.length;
+
   return (
-    <th className="px-4 py-3 text-left text-xs font-medium text-themed-dim uppercase tracking-wide">
-      <button
-        type="button"
-        onClick={() => onClick(sortKey)}
-        className={`inline-flex items-center gap-1 transition-colors hover:text-themed ${
-          active ? "text-themed" : ""
-        }`}
+    <div
+      role="link"
+      tabIndex={0}
+      aria-label={`View ${m.name ?? "member"} analytics`}
+      onClick={() => onOpenAnalytics(m.creatorId)}
+      onKeyDown={(e) => {
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          onOpenAnalytics(m.creatorId);
+        }
+      }}
+      className="surface-card flex cursor-pointer flex-col gap-3 rounded-2xl p-4 transition-colors hover:bg-[var(--surface-hover)] focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/50"
+    >
+      {/* Identity */}
+      <div className="flex items-center gap-3">
+        {m.image ? (
+          // eslint-disable-next-line @next/next/no-img-element
+          <img
+            src={m.image}
+            alt={m.name ?? "Member"}
+            className="h-11 w-11 shrink-0 rounded-full object-cover"
+          />
+        ) : (
+          <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full surface-secondary text-sm font-bold text-themed-muted">
+            {(m.name ?? "?")[0]?.toUpperCase()}
+          </div>
+        )}
+        <div className="min-w-0">
+          <p className="truncate font-semibold text-themed">
+            {m.name ?? "Unknown Member"}
+          </p>
+          <p className="text-xs text-themed-dim tabular-nums">
+            {m.videoCount.toLocaleString()} videos ·{" "}
+            {m.totalViews.toLocaleString()} views
+          </p>
+        </div>
+      </div>
+
+      {/* About — headline bold, bio line-clamped */}
+      {m.about.headline || m.about.bio ? (
+        <div className="min-w-0">
+          {m.about.headline && (
+            <p className="truncate text-sm font-medium text-themed">
+              {m.about.headline}
+            </p>
+          )}
+          {m.about.bio && (
+            <p className="line-clamp-3 text-xs text-themed-muted">
+              {m.about.bio}
+            </p>
+          )}
+        </div>
+      ) : (
+        <p className="text-xs italic text-themed-dim">No about yet</p>
+      )}
+
+      {/* Connected-account handle chips */}
+      {m.accounts.length > 0 && (
+        <div
+          className="flex flex-wrap items-center gap-1.5"
+          onClick={(e) => e.stopPropagation()}
+        >
+          {m.accounts.map((a) => {
+            const key = `${a.platform}:${a.username}`;
+            const body = (
+              <>
+                <PlatformGlyph
+                  platform={a.platform as MarketplacePlatform}
+                  className="h-3 w-3"
+                />
+                <span className="max-w-[7rem] truncate">@{a.username}</span>
+              </>
+            );
+            return a.profileUrl ? (
+              <a
+                key={key}
+                href={a.profileUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1 rounded surface-secondary px-1.5 py-0.5 text-xs text-themed-muted transition hover:text-themed hover:underline"
+                aria-label={`Open @${a.username} on ${a.platform}`}
+              >
+                {body}
+              </a>
+            ) : (
+              <span
+                key={key}
+                className="inline-flex items-center gap-1 rounded surface-secondary px-1.5 py-0.5 text-xs text-themed-muted"
+              >
+                {body}
+              </span>
+            );
+          })}
+        </div>
+      )}
+
+      {/* Portfolio link — hidden when empty */}
+      {m.portfolioUrl && (
+        <a
+          href={m.portfolioUrl}
+          target="_blank"
+          rel="noopener noreferrer"
+          onClick={(e) => e.stopPropagation()}
+          className="inline-flex w-fit items-center gap-1.5 text-xs font-medium text-blue-600 transition hover:underline dark:text-blue-400"
+        >
+          <Link2 className="h-3.5 w-3.5" />
+          Portfolio ↗
+        </a>
+      )}
+
+      {/* Active deals */}
+      <div>
+        {m.deals.length > 0 ? (
+          <div className="flex flex-wrap items-center gap-1.5">
+            {visibleDeals.map((d) => (
+              <span
+                key={`${d.campaignName}::${d.brandName}`}
+                className="inline-flex max-w-full items-center truncate rounded-full surface-secondary px-2 py-0.5 text-xs text-themed"
+                title={`${d.campaignName} — ${d.brandName}`}
+              >
+                {d.campaignName} — {d.brandName}
+              </span>
+            ))}
+            {extraDeals > 0 && (
+              <span
+                className="text-xs text-themed-dim"
+                title={m.deals
+                  .slice(MAX_VISIBLE_DEALS)
+                  .map((d) => `${d.campaignName} — ${d.brandName}`)
+                  .join(", ")}
+              >
+                +{extraDeals} more
+              </span>
+            )}
+          </div>
+        ) : (
+          <p className="text-xs text-themed-dim">No active campaigns</p>
+        )}
+      </div>
+
+      {/* Footer actions */}
+      <div
+        className="mt-auto flex items-center gap-2 border-t border-themed pt-3"
+        onClick={(e) => e.stopPropagation()}
       >
-        {label}
-        <ArrowUpDown
-          className={`h-3 w-3 ${active ? "opacity-100" : "opacity-40"}`}
-          style={{
-            transform: active && currentDir === "asc" ? "scaleY(-1)" : undefined,
-          }}
-        />
-      </button>
-    </th>
+        <Button
+          variant="ghost"
+          size="sm"
+          className="border border-themed"
+          onClick={() => onOpenAnalytics(m.creatorId)}
+        >
+          <BarChart3 className="mr-1.5 h-3.5 w-3.5" />
+          Analytics
+        </Button>
+        <Button
+          variant="ghost"
+          size="sm"
+          className="border border-themed"
+          isLoading={viewingAs === m.creatorId}
+          disabled={busy}
+          onClick={() => onViewAs(m.creatorId)}
+        >
+          <EyeIcon className="mr-1.5 h-3.5 w-3.5" />
+          View as
+        </Button>
+        {/* Hide the destructive Remove entirely while impersonating (read-only). */}
+        {!readOnly && (
+          <Button
+            variant="danger"
+            size="sm"
+            className="ml-auto"
+            aria-label={`Remove ${m.name ?? "member"}`}
+            isLoading={removingId === m.creatorId}
+            disabled={busy}
+            onClick={() => onRequestRemove(m)}
+          >
+            <Trash2 className="h-3.5 w-3.5" />
+          </Button>
+        )}
+      </div>
+    </div>
   );
 }

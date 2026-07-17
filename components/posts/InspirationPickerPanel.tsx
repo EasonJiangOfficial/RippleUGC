@@ -59,6 +59,7 @@ import {
   SLIDEOUT_LAYER_ELEVATED,
 } from "@/components/ui/SlideoutPanel";
 import { Spinner } from "@/components/ui/Spinner";
+import { RippleLoader } from "@/components/shadcn/ripple-loader";
 import { Button } from "@/components/ui/Button";
 import { useToast } from "@/lib/toast-context";
 import { InstagramIcon, TikTokIcon, YouTubeIcon } from "@/components/ui/PlatformIcon";
@@ -906,7 +907,7 @@ export function InspirationPickerPanel({
 
         {/* Sentinel + loading indicator */}
         <div ref={sentinelCallback} className="py-3 flex justify-center">
-          {loading && <Spinner size="sm" />}
+          {loading && <RippleLoader variant="inline" />}
           {!loading && !hasMore && filtered.length > 0 && (
             <div className="text-[10px] text-themed-dim uppercase tracking-wider">
               end of list
@@ -1365,7 +1366,7 @@ function CampaignTabContent({
       {/* Loading */}
       {loading && shown.length === 0 && (
         <div className="py-6 flex justify-center">
-          <Spinner size="sm" />
+          <RippleLoader variant="inline" />
         </div>
       )}
 

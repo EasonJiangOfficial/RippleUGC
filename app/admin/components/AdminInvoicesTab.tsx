@@ -3,6 +3,7 @@
 import { useState, useEffect, useCallback } from "react";
 import { motion } from "framer-motion";
 import { FileText, Plus } from "lucide-react";
+import { Card } from "@/components/shadcn/card";
 import InvoiceTable from "./invoices/InvoiceTable";
 import InvoiceFormModal from "./invoices/InvoiceFormModal";
 import type { BrandOption, InvoiceUI } from "./invoices/invoice-ui-types";
@@ -104,6 +105,25 @@ export default function AdminInvoicesTab() {
       const res = await fetch(`/api/admin/invoices/${invoice.id}/${action}`, { method: "POST" });
       const data = await res.json();
       if (!res.ok) {
+        // A 409 carrying the authoritative invoice means a concurrent void() superseded
+        // this issuance. Reconcile the on-screen row ONLY when the 409 body is fully
+        // trustworthy: the failed action is `issue` (the only route that returns a
+        // 409-with-row, and always a VOID one — both the pre-check and finalize paths),
+        // the returned invoice IS this row (id match — never key a replacement on a
+        // foreign/mismatched id), and its status is the expected VOID. Any malformed,
+        // mismatched, non-VOID, or wrong-action 409 body falls through to the plain
+        // error toast and NEVER replaces the row.
+        if (
+          res.status === 409 &&
+          action === "issue" &&
+          data?.invoice &&
+          data.invoice.id === invoice.id &&
+          data.invoice.status === "VOID"
+        ) {
+          setInvoices((prev) => prev.map((i) => (i.id === invoice.id ? data.invoice : i)));
+          showBanner(`Error: Invoice ${invoice.invoiceNumber} was voided by another action`);
+          return;
+        }
         showBanner(`Error: ${data.error ?? "Action failed"}`);
         return;
       }
@@ -153,7 +173,7 @@ export default function AdminInvoicesTab() {
         </div>
       )}
 
-      <div className="rounded-xl border border-themed bg-[var(--surface)] p-6">
+      <Card className="p-5">
         <div className="flex items-center justify-between mb-4">
           <h2 className="text-lg font-semibold text-themed flex items-center gap-2">
             <FileText className="w-5 h-5 text-blue-500" />
@@ -179,7 +199,7 @@ export default function AdminInvoicesTab() {
           onVoid={(invoice) => runAction(invoice, "void")}
           onDelete={handleDelete}
         />
-      </div>
+      </Card>
 
       {formOpen && (
         <InvoiceFormModal

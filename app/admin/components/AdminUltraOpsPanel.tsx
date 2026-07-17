@@ -10,6 +10,7 @@
  */
 import { useCallback, useEffect, useState } from "react";
 import { Activity, AlertTriangle, Loader2, RefreshCw } from "lucide-react";
+import { Card } from "@/components/shadcn/card";
 import { Badge } from "@/components/ui/Badge";
 import { AdminSectionHeader } from "./AdminSectionHeader";
 import {
@@ -61,7 +62,7 @@ export function AdminUltraOpsPanel() {
   }, [load]);
 
   return (
-    <div className="rounded-xl border border-themed bg-[var(--surface)] p-6 space-y-4">
+    <Card className="p-5 space-y-4">
       <AdminSectionHeader
         eyebrow="Ultra managed"
         title={<><em>Today&rsquo;s</em> operations</>}
@@ -165,6 +166,6 @@ export function AdminUltraOpsPanel() {
           ))}
         </div>
       )}
-    </div>
+    </Card>
   );
 }

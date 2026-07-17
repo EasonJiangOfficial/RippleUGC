@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Users, Loader2, Link2, Unlink } from "lucide-react";
+import { Card } from "@/components/shadcn/card";
 import { AdminSectionHeader } from "./AdminSectionHeader";
 import {
   readAdminApiResponse,
@@ -247,7 +248,7 @@ export function AdminStaffAssignmentsCard() {
   const assignable = isVa || isEditor;
 
   return (
-    <div className="rounded-xl border border-themed bg-[var(--surface)] p-6 space-y-4">
+    <Card className="p-5 space-y-4">
       <AdminSectionHeader
         eyebrow="Ultra managed"
         title={
@@ -389,6 +390,6 @@ export function AdminStaffAssignmentsCard() {
           )}
         </>
       )}
-    </div>
+    </Card>
   );
 }

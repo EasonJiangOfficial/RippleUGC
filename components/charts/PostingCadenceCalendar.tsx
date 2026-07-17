@@ -213,7 +213,7 @@ export function PostingCadenceCalendar({
                       data-count={cell.count}
                       data-date={cell.date}
                       title={label}
-                      className="h-[13px] w-[13px] rounded-[3px] outline-none ring-offset-1 transition-transform hover:scale-110 focus-visible:ring-2 focus-visible:ring-[var(--chart-videos)]"
+                      className="h-[13px] w-[13px] rounded-[3px] outline-none ring-offset-1 transition-transform hover:scale-110 focus-visible:ring-2 focus-visible:ring-[var(--ring)]"
                       style={{
                         background: bucketColor(bucket),
                         border: "1px solid var(--glass-border)",

@@ -2,6 +2,8 @@
 
 import { useEffect, useState, useCallback } from "react";
 import { Button } from "@/components/ui/Button";
+import { Card } from "@/components/shadcn/card";
+import { RippleLoader } from "@/components/shadcn/ripple-loader";
 import { MessageCircle, Send } from "lucide-react";
 import { timeAgo } from "@/lib/relative-time";
 
@@ -88,20 +90,20 @@ export function PostCommentThread({ scheduledPostId }: PostCommentThreadProps) {
 
   if (loading) {
     return (
-      <div className="surface-card p-5">
+      <Card className="p-5">
         <div className="flex items-center gap-2 mb-3">
           <MessageCircle className="w-4 h-4 text-themed-dim" />
           <h3 className="text-sm font-semibold text-themed">Comments</h3>
         </div>
         <div className="flex items-center justify-center py-6">
-          <div className="w-5 h-5 border-2 border-themed-dim border-t-blue-500 rounded-full animate-spin" />
+          <RippleLoader variant="inline" />
         </div>
-      </div>
+      </Card>
     );
   }
 
   return (
-    <div className="surface-card p-5">
+    <Card className="p-5">
       <div className="flex items-center gap-2 mb-4">
         <MessageCircle className="w-4 h-4 text-themed-dim" />
         <h3 className="text-sm font-semibold text-themed">
@@ -168,6 +170,6 @@ export function PostCommentThread({ scheduledPostId }: PostCommentThreadProps) {
           <Send className="w-3.5 h-3.5" />
         </Button>
       </div>
-    </div>
+    </Card>
   );
 }

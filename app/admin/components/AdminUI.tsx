@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useEffect } from "react";
+import { Card } from "@/components/shadcn/card";
 
 // ─── Types (shared across admin tabs) ───────────────────────────────────────
 
@@ -285,7 +286,7 @@ export function StatCard({
   suffix?: string;
 }) {
   return (
-    <div className="flex flex-col gap-3.5 rounded-xl border border-themed bg-[var(--surface)] p-5">
+    <Card className="flex flex-col gap-3.5 p-5">
       <div className="flex items-center justify-between">
         <span className="font-mono text-[10px] font-medium uppercase tracking-[0.18em] text-themed-muted">
           {label}
@@ -300,7 +301,7 @@ export function StatCard({
           </span>
         )}
       </p>
-    </div>
+    </Card>
   );
 }
 

@@ -78,8 +78,8 @@ import { formatNumber, formatCurrency, chartTooltipStyle } from "@/lib/format";
 import { resolveOnboardingHome, type OnboardingSessionUser } from "@/lib/onboarding/home";
 import { appendSkipToPopover } from "@/lib/onboarding/popover-skip";
 import { TikTokIcon } from "@/components/ui/PlatformIcon";
-import { Spinner } from "@/components/ui/Spinner";
-import { GlassCard } from "@/components/ui/GlassCard";
+import { RippleLoader } from "@/components/shadcn/ripple-loader";
+import { Card } from "@/components/shadcn/card";
 import { Button } from "@/components/ui/Button";
 
 // ─── Demo data ────────────────────────────────────────────────────────────
@@ -648,7 +648,7 @@ function BrandDashboardView() {
       {/* 90-day charts — mirrors the real DashboardCharts (Views / Videos /
           Engagement / Payments), 2-column grid on large screens. */}
       <div data-tutorial="dashboard-charts" className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        <GlassCard>
+        <Card className="p-5">
           <div className="flex items-center gap-3 mb-4 pb-4 border-b border-themed">
             <Eye className="h-5 w-5 text-blue-500 dark:text-blue-400" />
             <div className="min-w-0">
@@ -673,9 +673,9 @@ function BrandDashboardView() {
               </AreaChart>
             </ResponsiveContainer>
           </div>
-        </GlassCard>
+        </Card>
 
-        <GlassCard>
+        <Card className="p-5">
           <div className="flex items-center gap-3 mb-4 pb-4 border-b border-themed">
             <Video className="h-5 w-5 text-blue-500 dark:text-blue-400" />
             <div className="min-w-0">
@@ -694,9 +694,9 @@ function BrandDashboardView() {
               </BarChart>
             </ResponsiveContainer>
           </div>
-        </GlassCard>
+        </Card>
 
-        <GlassCard>
+        <Card className="p-5">
           <div className="flex items-center gap-3 mb-4 pb-4 border-b border-themed">
             <MessageSquare className="h-5 w-5 text-blue-500 dark:text-blue-400" />
             <div className="min-w-0">
@@ -721,9 +721,9 @@ function BrandDashboardView() {
               </AreaChart>
             </ResponsiveContainer>
           </div>
-        </GlassCard>
+        </Card>
 
-        <GlassCard>
+        <Card className="p-5">
           <div className="flex items-center gap-3 mb-4 pb-4 border-b border-themed">
             <TrendingUp className="h-5 w-5 text-emerald-500 dark:text-emerald-400" />
             <div className="min-w-0">
@@ -742,7 +742,7 @@ function BrandDashboardView() {
               </BarChart>
             </ResponsiveContainer>
           </div>
-        </GlassCard>
+        </Card>
       </div>
 
       {/* Creator Performance Table — matches real columns: Creator, Videos, Total Views, Avg Views, Earnings, Payment Status */}
@@ -752,7 +752,7 @@ function BrandDashboardView() {
         transition={{ duration: 0.35, ease: "easeOut", delay: 0.1 }}
         data-tutorial="creator-performance"
       >
-        <GlassCard>
+        <Card className="p-5">
           <div className="flex items-center gap-3 mb-6 pb-4 border-b border-themed">
             <Users className="h-5 w-5 text-blue-500 dark:text-blue-400" />
             <h2 className="text-base font-semibold text-themed">
@@ -816,7 +816,7 @@ function BrandDashboardView() {
               </tbody>
             </table>
           </div>
-        </GlassCard>
+        </Card>
       </motion.div>
 
       {/* Recent Creator Activity — matches real layout (campaign · time + views) */}
@@ -826,7 +826,7 @@ function BrandDashboardView() {
         transition={{ duration: 0.35, ease: "easeOut", delay: 0.15 }}
         data-tutorial="recent-activity"
       >
-        <GlassCard>
+        <Card className="p-5">
           <div className="flex items-center gap-3 mb-6 pb-4 border-b border-themed">
             <Activity className="h-5 w-5 text-blue-500 dark:text-blue-400" />
             <h2 className="text-base font-semibold text-themed">
@@ -868,7 +868,7 @@ function BrandDashboardView() {
               </div>
             ))}
           </div>
-        </GlassCard>
+        </Card>
       </motion.div>
     </div>
   );
@@ -949,7 +949,7 @@ function BrandCreatorsView() {
         transition={{ type: "spring", damping: 25, stiffness: 300, delay: 0.05 }}
         data-tutorial="creators-leaderboard"
       >
-        <GlassCard className="!p-0 overflow-hidden">
+        <Card className="p-0 overflow-hidden">
           <button
             type="button"
             onClick={() => setLeaderboardExpanded((v) => !v)}
@@ -1110,7 +1110,7 @@ function BrandCreatorsView() {
               )}
             </>
           )}
-        </GlassCard>
+        </Card>
       </motion.div>
 
       {/* Invite Creators Card — 1:1 mirror of InviteCreatorsCard: collapsed
@@ -1122,7 +1122,7 @@ function BrandCreatorsView() {
         transition={{ type: "spring", damping: 25, stiffness: 300, delay: 0.1 }}
         data-tutorial="invite-creators-card"
       >
-        <GlassCard>
+        <Card className="p-5">
           <button
             type="button"
             onClick={() => setInviteExpanded((v) => !v)}
@@ -1186,7 +1186,7 @@ function BrandCreatorsView() {
               </div>
             </div>
           )}
-        </GlassCard>
+        </Card>
       </motion.div>
     </div>
   );
@@ -1263,7 +1263,7 @@ function BrandCreatorDetailView() {
       </button>
 
       {/* Creator header */}
-      <GlassCard>
+      <Card className="p-5">
         <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
           <div className="flex items-center gap-4">
             <div className="flex h-16 w-16 items-center justify-center rounded-full bg-[var(--color-primary)]/15 border border-themed text-lg font-bold text-themed">
@@ -1286,11 +1286,11 @@ function BrandCreatorDetailView() {
             <TikTokIcon className="h-5 w-5 text-themed" />
           </div>
         </div>
-      </GlassCard>
+      </Card>
 
       {/* Payout Info */}
       <div data-tutorial="creator-payout">
-        <GlassCard>
+        <Card className="p-5">
           <div className="flex items-center gap-3 mb-6 pb-4 border-b border-themed">
             <DollarSign className="h-5 w-5 text-emerald-500 dark:text-emerald-400" />
             <h2 className="text-base font-semibold text-themed">Payout Info</h2>
@@ -1303,7 +1303,7 @@ function BrandCreatorDetailView() {
             </div>
             <p className="text-sm text-themed-muted">s••••@gmail.com</p>
           </div>
-        </GlassCard>
+        </Card>
       </div>
 
       {/* Compact Stat Strip */}
@@ -1340,7 +1340,7 @@ function BrandCreatorDetailView() {
         animate={{ opacity: 1, y: 0 }}
         transition={{ type: "spring", damping: 25, stiffness: 300, delay: 0.1 }}
       >
-        <GlassCard>
+        <Card className="p-5">
           <div className="flex items-center gap-3 mb-6 pb-4 border-b border-themed">
             <BarChart3 className="h-5 w-5 text-blue-500 dark:text-blue-400" />
             <h2 className="text-base font-semibold text-themed">Views Over Time (last 90 days)</h2>
@@ -1376,7 +1376,7 @@ function BrandCreatorDetailView() {
               />
             </AreaChart>
           </ResponsiveContainer>
-        </GlassCard>
+        </Card>
       </motion.div>
 
       {/* Chart 2: Views Per Platform */}
@@ -1385,7 +1385,7 @@ function BrandCreatorDetailView() {
         animate={{ opacity: 1, y: 0 }}
         transition={{ type: "spring", damping: 25, stiffness: 300, delay: 0.15 }}
       >
-        <GlassCard>
+        <Card className="p-5">
           <div className="flex items-center gap-3 mb-6 pb-4 border-b border-themed">
             <Share2 className="h-5 w-5 text-blue-500 dark:text-blue-400" />
             <h2 className="text-base font-semibold text-themed">Views Per Platform</h2>
@@ -1408,7 +1408,7 @@ function BrandCreatorDetailView() {
               <Bar dataKey="views" radius={[8, 8, 0, 0]} />
             </BarChart>
           </ResponsiveContainer>
-        </GlassCard>
+        </Card>
       </motion.div>
 
       {/* Chart 3: Earnings Per Month (last 12 months) */}
@@ -1417,7 +1417,7 @@ function BrandCreatorDetailView() {
         animate={{ opacity: 1, y: 0 }}
         transition={{ type: "spring", damping: 25, stiffness: 300, delay: 0.2 }}
       >
-        <GlassCard>
+        <Card className="p-5">
           <div className="flex items-center gap-3 mb-6 pb-4 border-b border-themed">
             <TrendingUp className="h-5 w-5 text-amber-500 dark:text-amber-400" />
             <h2 className="text-base font-semibold text-themed">Earnings Per Month (last 12 months)</h2>
@@ -1440,7 +1440,7 @@ function BrandCreatorDetailView() {
               <Bar dataKey="earnings" fill="#f59e0b" radius={[8, 8, 0, 0]} />
             </BarChart>
           </ResponsiveContainer>
-        </GlassCard>
+        </Card>
       </motion.div>
 
       {/* Chart 4: Post Frequency (last 90 days) */}
@@ -1449,7 +1449,7 @@ function BrandCreatorDetailView() {
         animate={{ opacity: 1, y: 0 }}
         transition={{ type: "spring", damping: 25, stiffness: 300, delay: 0.25 }}
       >
-        <GlassCard>
+        <Card className="p-5">
           <div className="flex items-center gap-3 mb-6 pb-4 border-b border-themed">
             <Calendar className="h-5 w-5 text-emerald-500 dark:text-emerald-400" />
             <h2 className="text-base font-semibold text-themed">Post Frequency (last 90 days)</h2>
@@ -1473,7 +1473,7 @@ function BrandCreatorDetailView() {
               <Bar dataKey="posts" fill="#10b981" radius={[4, 4, 0, 0]} />
             </BarChart>
           </ResponsiveContainer>
-        </GlassCard>
+        </Card>
       </motion.div>
       </div>
 
@@ -1484,7 +1484,7 @@ function BrandCreatorDetailView() {
         transition={{ type: "spring", damping: 25, stiffness: 300, delay: 0.3 }}
         data-tutorial="top-videos"
       >
-        <GlassCard>
+        <Card className="p-5">
           <div className="flex items-center gap-3 mb-6 pb-4 border-b border-themed">
             <Video className="h-5 w-5 text-emerald-500 dark:text-emerald-400" />
             <h2 className="text-base font-semibold text-themed">Top Videos</h2>
@@ -1544,7 +1544,7 @@ function BrandCreatorDetailView() {
               </tbody>
             </table>
           </div>
-        </GlassCard>
+        </Card>
       </motion.div>
     </div>
   );
@@ -1572,7 +1572,7 @@ function BrandTeamView() {
         animate={{ opacity: 1, y: 0 }}
         data-tutorial="team-invite"
       >
-        <GlassCard>
+        <Card className="p-5">
           <div className="flex items-center gap-3 mb-6 pb-4 border-b border-themed">
             <UserPlus className="h-5 w-5 text-blue-500 dark:text-blue-400" />
             <h2 className="text-base font-semibold text-themed">Invite Team Member</h2>
@@ -1584,7 +1584,7 @@ function BrandTeamView() {
             </div>
             <Button size="sm">Invite</Button>
           </div>
-        </GlassCard>
+        </Card>
       </motion.div>
 
       {/* Team Members — mirrors real list-row layout with role pill + remove action */}
@@ -1594,7 +1594,7 @@ function BrandTeamView() {
         transition={{ delay: 0.15 }}
         data-tutorial="team-list"
       >
-        <GlassCard>
+        <Card className="p-5">
           <div className="flex items-center gap-3 mb-6 pb-4 border-b border-themed">
             <Users className="h-5 w-5 text-blue-500 dark:text-blue-400" />
             <h2 className="text-base font-semibold text-themed">Team Members</h2>
@@ -1625,7 +1625,7 @@ function BrandTeamView() {
               </div>
             ))}
           </div>
-        </GlassCard>
+        </Card>
       </motion.div>
     </div>
   );
@@ -1722,7 +1722,7 @@ function BrandPaymentsView() {
 
       {/* Payment Integrations Card — mirrors PaymentIntegrationsCard */}
       <div data-tutorial="payment-integrations">
-        <GlassCard>
+        <Card className="p-5">
           <div className="flex items-center gap-3 mb-6 pb-4 border-b border-themed">
             <CreditCard className="h-5 w-5 text-blue-500 dark:text-blue-400" />
             <h2 className="text-base font-semibold text-themed">Payment Integrations</h2>
@@ -1759,7 +1759,7 @@ function BrandPaymentsView() {
               </div>
             </div>
           </div>
-        </GlassCard>
+        </Card>
       </div>
 
       {/* Compact Stat Strip — 4 stats: Paid / Pending / Failed / Open Cycles */}
@@ -1791,7 +1791,7 @@ function BrandPaymentsView() {
       {/* Payment Settings — Pay Cycle + Payment Structure side-by-side */}
       <div data-tutorial="payment-settings" className="space-y-4">
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-          <GlassCard>
+          <Card className="p-5">
             <div className="flex items-center gap-3 mb-6 pb-4 border-b border-themed">
               <Calendar className="h-5 w-5 text-blue-500 dark:text-blue-400" />
               <h2 className="text-base font-semibold text-themed">Pay Cycle</h2>
@@ -1810,9 +1810,9 @@ function BrandPaymentsView() {
                 Auto pay cycles aggregate each creator&apos;s earnings into periodic payouts.
               </p>
             </div>
-          </GlassCard>
+          </Card>
 
-          <GlassCard>
+          <Card className="p-5">
             <div className="flex items-center gap-3 mb-6 pb-4 border-b border-themed">
               <DollarSign className="h-5 w-5 text-amber-500 dark:text-amber-400" />
               <h2 className="text-base font-semibold text-themed">Payment Structure</h2>
@@ -1879,7 +1879,7 @@ function BrandPaymentsView() {
                 </div>
               </div>
             </div>
-          </GlassCard>
+          </Card>
         </div>
         <div className="flex justify-end">
           <Button>
@@ -1929,7 +1929,7 @@ function BrandPaymentsView() {
             );
             const expanded = expandedId === cycle.id;
             return (
-              <GlassCard key={cycle.id} className="!p-0 overflow-hidden">
+              <Card key={cycle.id} className="p-0 overflow-hidden">
                 <button
                   type="button"
                   onClick={() => setExpandedId(expanded ? null : cycle.id)}
@@ -2035,14 +2035,14 @@ function BrandPaymentsView() {
                     </div>
                   </div>
                 )}
-              </GlassCard>
+              </Card>
             );
           })}
         </div>
       )}
 
       {activeTab === "payments" && (
-        <GlassCard>
+        <Card className="p-5">
           <div className="flex items-center gap-3 mb-6 pb-4 border-b border-themed">
             <DollarSign className="text-blue-500 dark:text-blue-400 h-5 w-5" />
             <h2 className="text-base font-semibold text-themed">All Payments</h2>
@@ -2119,7 +2119,7 @@ function BrandPaymentsView() {
               </tbody>
             </table>
           </div>
-        </GlassCard>
+        </Card>
       )}
     </div>
   );
@@ -2142,7 +2142,7 @@ function BrandSettingsView() {
 
       {/* Program Details — mirrors Program Details card on real page */}
       <div data-tutorial="settings-program">
-        <GlassCard>
+        <Card className="p-5">
           <div className="flex items-center gap-3 mb-6 pb-4 border-b border-themed">
             <Building2 className="h-5 w-5 text-blue-500 dark:text-blue-400" />
             <h2 className="text-base font-semibold text-themed">Program Details</h2>
@@ -2220,12 +2220,12 @@ function BrandSettingsView() {
               </Button>
             </div>
           </div>
-        </GlassCard>
+        </Card>
       </div>
 
       {/* Brand Colors — mirrors Brand Colors card on real page */}
       <div data-tutorial="settings-colors">
-        <GlassCard>
+        <Card className="p-5">
           <div className="flex items-center gap-3 mb-6 pb-4 border-b border-themed">
             <Palette className="h-5 w-5 text-blue-500 dark:text-blue-400" />
             <h2 className="text-base font-semibold text-themed">Brand Colors</h2>
@@ -2283,12 +2283,12 @@ function BrandSettingsView() {
               </Button>
             </div>
           </div>
-        </GlassCard>
+        </Card>
       </div>
 
       {/* Danger Zone — mirrors the red-outlined delete card */}
       <div data-tutorial="settings-danger">
-        <GlassCard className="border-red-500/20">
+        <Card className="p-5 border-red-500/20">
           <div className="flex items-center gap-3 mb-6 pb-4 border-b border-themed">
             <Shield className="h-5 w-5 text-red-500 dark:text-red-400" />
             <h2 className="text-base font-semibold text-red-500 dark:text-red-300/90">Danger Zone</h2>
@@ -2307,7 +2307,7 @@ function BrandSettingsView() {
               Delete Account
             </Button>
           </div>
-        </GlassCard>
+        </Card>
       </div>
     </div>
   );
@@ -2490,13 +2490,8 @@ export default function BrandOnboardingPage() {
 
   if (status === "loading") {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-gray-50 dark:bg-[var(--background)]">
-        <div className="text-center">
-          <Spinner size="lg" />
-          <p className="mt-4 text-themed-muted text-sm animate-pulse">
-            Preparing your brand demo...
-          </p>
-        </div>
+      <div className="relative min-h-screen flex items-center justify-center bg-gray-50 dark:bg-[var(--background)]">
+        <RippleLoader variant="drop" label="Preparing your brand demo…" className="absolute" />
       </div>
     );
   }

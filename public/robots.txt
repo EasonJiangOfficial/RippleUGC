@@ -10,4 +10,6 @@ Disallow: /finances
 Disallow: /accounts
 Disallow: /settings
 Disallow: /onboarding
+Disallow: /login
+Disallow: /register
 Sitemap: https://rippleugc.com/sitemap.xml

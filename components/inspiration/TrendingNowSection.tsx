@@ -369,7 +369,7 @@ function TrendingVideoCard({
             <Eye className="h-3 w-3" />
             {formatCompact(item.viewCount)}
           </span>
-          <span className="flex items-center gap-0.5 text-[10px] font-semibold text-orange-300">
+          <span className="flex items-center gap-0.5 text-[10px] font-semibold text-blue-300">
             <Flame className="h-3 w-3" />
             {formatVelocity(item.velocity)}
           </span>

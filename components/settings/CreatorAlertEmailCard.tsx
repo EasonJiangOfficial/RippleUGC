@@ -15,7 +15,7 @@
  */
 import { useEffect, useState } from "react";
 import { useSession } from "next-auth/react";
-import { GlassCard } from "@/components/ui/GlassCard";
+import { Card } from "@/components/shadcn/card";
 import { useToast } from "@/lib/toast-context";
 import { Bell } from "lucide-react";
 
@@ -80,9 +80,9 @@ export function CreatorAlertEmailCard() {
   };
 
   return (
-    <GlassCard>
+    <Card className="p-5">
       <div className="flex items-center gap-3 mb-6 pb-4 border-b border-themed">
-        <Bell className="h-5 w-5 text-purple-500 dark:text-purple-400" />
+        <Bell className="h-5 w-5 text-blue-500 dark:text-blue-400" />
         <h2 className="text-base font-semibold text-themed">
           Email notifications
         </h2>
@@ -104,9 +104,9 @@ export function CreatorAlertEmailCard() {
           disabled={saving || enabled === null}
           onChange={(e) => handleToggle(e.target.checked)}
           aria-label="Creator alert emails"
-          className="h-5 w-5 shrink-0 cursor-pointer accent-purple-500 disabled:opacity-50"
+          className="h-5 w-5 shrink-0 cursor-pointer accent-blue-500 disabled:opacity-50"
         />
       </div>
-    </GlassCard>
+    </Card>
   );
 }

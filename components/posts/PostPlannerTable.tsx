@@ -66,8 +66,8 @@ import {
   readPlannerSortMode,
   writePlannerSortMode,
 } from "@/lib/planner/post-sort";
-import { GlassCard } from "@/components/ui/GlassCard";
-import { Spinner } from "@/components/ui/Spinner";
+import { Card } from "@/components/shadcn/card";
+import { RippleLoader } from "@/components/shadcn/ripple-loader";
 import { FacebookIcon, InstagramIcon, TikTokIcon, YouTubeIcon } from "@/components/ui/PlatformIcon";
 import { useToast } from "@/lib/toast-context";
 import { StatusPicker } from "@/components/posts/StatusPicker";
@@ -1763,8 +1763,8 @@ export function PostPlannerTable({
 
   if (isLoading) {
     return (
-      <div className="flex h-[40vh] items-center justify-center">
-        <Spinner size="lg" />
+      <div className="relative flex h-[40vh] items-center justify-center">
+        <RippleLoader variant="drop" className="absolute" />
       </div>
     );
   }
@@ -1818,12 +1818,12 @@ export function PostPlannerTable({
       </div>
 
       {query.trim() && sections.length === 0 && (
-        <GlassCard className="p-12 text-center">
+        <Card className="p-12 text-center">
           <Inbox className="w-12 h-12 mx-auto mb-4 text-themed-dim" />
           <p className="text-lg text-themed-muted">
             No posts match your search.
           </p>
-        </GlassCard>
+        </Card>
       )}
 
       {sections.map((phaseGroup) => {
@@ -2532,7 +2532,7 @@ function Row({
         )}
         {ultraScriptDropped && (
           <span
-            className="mt-0.5 inline-flex items-center gap-1 text-[10px] font-medium text-indigo-600 dark:text-indigo-400"
+            className="mt-0.5 inline-flex items-center gap-1 text-[10px] font-medium text-blue-600 dark:text-blue-400"
             title="Today's script from your brand inspiration — film this and attach your video"
             data-testid="ultra-script-marker"
           >
@@ -2542,7 +2542,7 @@ function Row({
         )}
         {formatContext && (
           <span
-            className="mt-0.5 inline-flex items-center gap-1 text-[10px] font-medium text-purple-600 dark:text-purple-400"
+            className="mt-0.5 inline-flex items-center gap-1 text-[10px] font-medium text-blue-800 dark:text-blue-300"
             title={formatContext.whyThisWorks ?? undefined}
             data-testid="format-context-marker"
           >

@@ -104,6 +104,15 @@ export interface PayStructureFormProps {
     saving: boolean;
     invalid: boolean;
   }) => ReactNode;
+  /**
+   * Display-only mode: every control is disabled and the tier add/remove
+   * affordances are hidden, so the form shows the current pay lane without
+   * letting the viewer change it. Used by the JOIN wizard for a brand replica,
+   * whose pay is brand-controlled (the PATCH /api/campaigns/[id] strip is the
+   * server-side backstop). Defaults to false → fully editable (finances +
+   * onboarding + create wizard are unaffected).
+   */
+  readonly readOnly?: boolean;
 }
 
 export function PayStructureForm({
@@ -112,6 +121,7 @@ export function PayStructureForm({
   onSubmit,
   onCancel,
   renderActions,
+  readOnly = false,
 }: PayStructureFormProps) {
   const [mode, setMode] = useState<Mode>(hasCpmValues(initial) ? "cpm" : "bonus");
   const [draftBasePay, setDraftBasePay] = useState(
@@ -150,7 +160,8 @@ export function PayStructureForm({
   const invalid = invalidMessage !== null;
 
   const submit = () => {
-    if (saving || invalid) return;
+    // Display-only mode never writes — the pay lane is brand-controlled here.
+    if (readOnly || saving || invalid) return;
     const num = (s: string) => {
       const n = parseFloat(s);
       return isNaN(n) ? null : n;
@@ -180,6 +191,14 @@ export function PayStructureForm({
 
   return (
     <div className="space-y-2.5">
+      {/* A disabled fieldset natively disables EVERY nested control (inputs,
+          mode toggle, tier add/remove) — the read-only affordance for a brand
+          replica's brand-controlled pay lane. The action row below stays
+          OUTSIDE it so Continue/Back remain usable. */}
+      <fieldset
+        disabled={readOnly}
+        className="space-y-2.5 min-w-0 m-0 p-0 border-0 disabled:opacity-70"
+      >
       <div className="flex items-center gap-2">
         <label className="text-xs text-themed-dim shrink-0 w-28">Base pay / video</label>
         <div className="relative flex-1 max-w-[120px]">
@@ -267,7 +286,9 @@ export function PayStructureForm({
         </div>
       )}
 
-      {invalidMessage && (
+      </fieldset>
+
+      {!readOnly && invalidMessage && (
         <p className="text-xs text-amber-500" role="alert">
           {invalidMessage}
         </p>

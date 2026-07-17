@@ -203,6 +203,55 @@ export function sessionHasCommunityAccess(
 }
 
 /**
+ * True when ≥1 membership is an OWNER seat verifiably belonging to a `kind`
+ * org. Fail-closed on a missing `orgType` claim (an OWNER seat with no orgType
+ * grants nothing) — same posture as {@link hasBrandMembership}. The org OWNER's
+ * own session (role BRAND) always carries a synthetic OWNER membership for its
+ * org (lib/auth.ts), so ownership can be read off the membership set uniformly
+ * for both the org's own record AND a delegated OWNER seat on a SEPARATE org.
+ */
+function ownsOrgOfKind(
+  memberships: readonly WorkspaceMembership[],
+  kind: WorkspaceKind,
+): boolean {
+  return memberships.some((m) => m.role === "OWNER" && m.orgType === kind);
+}
+
+/**
+ * True when this session OWNS a brand org — the visibility key for the brand
+ * settings group (feature #71 dual-account fix). Ownership, NOT primary role:
+ *   - the org's own record (role BRAND, non-COMMUNITY orgType), OR
+ *   - a creator-primary session (role !== BRAND) holding an OWNER seat on a
+ *     BRAND org (a true dual account — separate creator identity + owned org).
+ * A NON-owner staff seat (VA / EDITOR / MANAGER) never qualifies — its
+ * membership `role` is not "OWNER" — which is exactly the confinement the old
+ * `role === "BRAND" &&` gate on /settings enforced, now expressed as ownership.
+ * Fail-closed on a stale (missing-orgType) OWNER claim.
+ */
+export function sessionOwnsBrandOrg(
+  user: WorkspaceSessionUser | undefined,
+): boolean {
+  if (!user) return false;
+  if (user.role === "BRAND") return user.orgType !== COMMUNITY_ORG_TYPE;
+  return ownsOrgOfKind(user.teamMemberships ?? [], BRAND_ORG_TYPE);
+}
+
+/**
+ * True when this session OWNS a community org — the community mirror of
+ * {@link sessionOwnsBrandOrg}: the community org's own record (role BRAND +
+ * COMMUNITY orgType) OR a creator-primary session holding an OWNER seat on a
+ * COMMUNITY org. Non-owner community staff (VA / EDITOR / MANAGER) never
+ * qualify. Fail-closed on a stale (missing-orgType) OWNER claim.
+ */
+export function sessionOwnsCommunityOrg(
+  user: WorkspaceSessionUser | undefined,
+): boolean {
+  if (!user) return false;
+  if (user.role === "BRAND") return user.orgType === COMMUNITY_ORG_TYPE;
+  return ownsOrgOfKind(user.teamMemberships ?? [], COMMUNITY_ORG_TYPE);
+}
+
+/**
  * True when this session's home is the community workspace — used by the
  * /brand layout to bounce community-only sessions to /community/dashboard
  * instead of the creator dashboard. Follows the home rule: community is

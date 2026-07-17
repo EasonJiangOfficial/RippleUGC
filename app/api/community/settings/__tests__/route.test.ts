@@ -36,6 +36,7 @@ const COMMUNITY_PROFILE = {
   showNotificationBell: true,
   roadmapEnabled: true,
   alertsEnabled: true,
+  opportunitiesEnabled: true,
 };
 
 function patchReq(body: unknown): NextRequest {
@@ -289,6 +290,59 @@ describe("PATCH /api/community/settings — Features master toggles (roadmapEnab
     seedUnauthorized();
     const res = await PATCH(patchReq({ alertsEnabled: false }));
     expect(res.status).toBe(403);
+    expect(mocks.prisma.user.update).not.toHaveBeenCalled();
+  });
+});
+
+describe("community settings — opportunitiesEnabled master toggle (COMMUNITY-only, codex #17)", () => {
+  it("GET selects the opportunitiesEnabled field", async () => {
+    seedLeader();
+    await GET();
+    expect(mocks.prisma.user.findUnique).toHaveBeenCalledWith(
+      expect.objectContaining({
+        select: expect.objectContaining({ opportunitiesEnabled: true }),
+      }),
+    );
+  });
+
+  it("the OWNER can disable opportunitiesEnabled — persisted and returned", async () => {
+    seedLeader("OWNER");
+    mocks.prisma.user.update.mockResolvedValue({
+      ...COMMUNITY_PROFILE,
+      opportunitiesEnabled: false,
+    });
+    const res = await PATCH(patchReq({ opportunitiesEnabled: false }));
+    expect(res.status).toBe(200);
+    expect(mocks.prisma.user.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { id: "community-1" },
+        data: expect.objectContaining({ opportunitiesEnabled: false }),
+      }),
+    );
+    expect((await res.json()).opportunitiesEnabled).toBe(false);
+  });
+
+  it("a MANAGER (leader, non-owner) is BLOCKED from setting opportunitiesEnabled — 403, row untouched", async () => {
+    seedLeader("MANAGER");
+    const res = await PATCH(patchReq({ opportunitiesEnabled: false }));
+    expect(res.status).toBe(403);
+    expect((await res.json()).error).toBe("Owner access required");
+    expect(mocks.prisma.user.update).not.toHaveBeenCalled();
+  });
+
+  it("a MANAGER is BLOCKED even when opportunitiesEnabled is mixed into an otherwise leader-accessible PATCH", async () => {
+    seedLeader("MANAGER");
+    const res = await PATCH(
+      patchReq({ brandName: "New Name", opportunitiesEnabled: true }),
+    );
+    expect(res.status).toBe(403);
+    expect(mocks.prisma.user.update).not.toHaveBeenCalled();
+  });
+
+  it("rejects a non-boolean value for opportunitiesEnabled (400, nothing written)", async () => {
+    seedLeader();
+    const res = await PATCH(patchReq({ opportunitiesEnabled: "off" }));
+    expect(res.status).toBe(400);
     expect(mocks.prisma.user.update).not.toHaveBeenCalled();
   });
 });

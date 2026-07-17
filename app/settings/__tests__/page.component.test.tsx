@@ -1,0 +1,172 @@
+// @vitest-environment jsdom
+/**
+ * /settings facet-group visibility (feature #71, dual-account fix 2026-07-17).
+ *
+ * The page composes creator / brand / community settings groups out of the
+ * session, showing ONLY the groups the account is entitled to. The regression
+ * fixed here: visibility keyed on the session's PRIMARY role (role === "BRAND")
+ * instead of on ORG OWNERSHIP, so a creator-primary account that OWNS a
+ * community org (a "dual account": role CREATOR + an OWNER community membership,
+ * exactly what lib/auth.ts.loadTeamMembershipClaims carries onto the session)
+ * never saw its community group. The load-bearing negative that the old
+ * role==="BRAND" AND protected — a VA/editor/manager (non-owner) staff seat must
+ * NEVER see an org group — is pinned here too.
+ *
+ * Each section component is stubbed to a marker so the test asserts ONLY the
+ * gate decisions, never the section internals.
+ */
+import { describe, it, expect, vi, beforeEach } from "vitest";
+import { render, screen, cleanup } from "@testing-library/react";
+
+// --- Controllable session mock ---------------------------------------------
+let sessionState: { status: string; data: { user: unknown } | null };
+
+vi.mock("next-auth/react", () => ({
+  useSession: () => sessionState,
+}));
+
+// Stub every facet section to a marker — we assert gate decisions, not content.
+vi.mock("@/components/settings/CreatorSettingsSections", () => ({
+  CreatorSettingsSections: () => <div data-testid="group-creator" />,
+}));
+vi.mock("@/components/settings/BrandSettingsSections", () => ({
+  BrandSettingsSections: () => <div data-testid="group-brand" />,
+}));
+vi.mock("@/components/settings/CommunitySettingsSections", () => ({
+  CommunitySettingsSections: () => <div data-testid="group-community" />,
+}));
+vi.mock("@/components/settings/CreatorAccountCard", () => ({
+  CreatorAccountCard: () => <div data-testid="creator-account-card" />,
+}));
+
+import SettingsPage from "@/app/settings/page";
+
+const authed = (user: unknown) => ({
+  status: "authenticated",
+  data: { user },
+});
+
+const groups = () => ({
+  creator: !!screen.queryByTestId("group-creator"),
+  brand: !!screen.queryByTestId("group-brand"),
+  community: !!screen.queryByTestId("group-community"),
+});
+
+// Membership claim shapes exactly as lib/auth.ts writes them.
+const ownsCommunity = { brandId: "org-c", role: "OWNER", orgType: "COMMUNITY" };
+const ownsBrand = { brandId: "org-b", role: "OWNER", orgType: "BRAND" };
+const vaOfCommunity = { brandId: "org-c", role: "VA", orgType: "COMMUNITY" };
+const editorOfBrand = { brandId: "org-b", role: "EDITOR", orgType: "BRAND" };
+
+describe("/settings facet groups — visibility keys on ownership", () => {
+  beforeEach(() => {
+    cleanup();
+    sessionState = { status: "authenticated", data: null };
+  });
+
+  it("1. community-owner dual account (creator-primary) → community group renders (owner repro)", () => {
+    // role CREATOR (creator-primary) + an OWNER community membership.
+    sessionState = authed({
+      role: "CREATOR",
+      isCreatorEnabled: true,
+      teamMemberships: [ownsCommunity],
+    });
+    render(<SettingsPage />);
+    const g = groups();
+    expect(g.community).toBe(true);
+    expect(g.creator).toBe(true);
+    expect(g.brand).toBe(false);
+  });
+
+  it("2. brand-owner dual (role BRAND, creator-enabled) → creator + brand groups both render", () => {
+    sessionState = authed({
+      role: "BRAND",
+      orgType: "BRAND",
+      isCreatorEnabled: true,
+      teamMemberships: [ownsBrand],
+    });
+    render(<SettingsPage />);
+    const g = groups();
+    expect(g.brand).toBe(true);
+    expect(g.creator).toBe(true);
+    expect(g.community).toBe(false);
+  });
+
+  it("3. brand + community owner (creator-primary, owns both) → both org groups render", () => {
+    sessionState = authed({
+      role: "CREATOR",
+      isCreatorEnabled: true,
+      teamMemberships: [ownsBrand, ownsCommunity],
+    });
+    render(<SettingsPage />);
+    const g = groups();
+    expect(g.brand).toBe(true);
+    expect(g.community).toBe(true);
+    expect(g.creator).toBe(true);
+  });
+
+  it("4. pure creator (no org) → creator only; brand/community absent", () => {
+    sessionState = authed({ role: "CREATOR", teamMemberships: [] });
+    render(<SettingsPage />);
+    const g = groups();
+    expect(g.creator).toBe(true);
+    expect(g.brand).toBe(false);
+    expect(g.community).toBe(false);
+  });
+
+  it("5. VA / editor (non-owner) of a community org → community group ABSENT (load-bearing negative)", () => {
+    sessionState = authed({
+      role: "CREATOR",
+      teamMemberships: [vaOfCommunity],
+    });
+    render(<SettingsPage />);
+    const g = groups();
+    expect(g.community).toBe(false);
+    expect(g.brand).toBe(false);
+    // A VA is still a (non-brand) creator session, so the creator/account group shows.
+    expect(g.creator).toBe(true);
+  });
+
+  it("6. editor of brand org B who OWNS community org A → community(A) shows, brand hidden", () => {
+    sessionState = authed({
+      role: "CREATOR",
+      teamMemberships: [editorOfBrand, ownsCommunity],
+    });
+    render(<SettingsPage />);
+    const g = groups();
+    expect(g.community).toBe(true);
+    expect(g.brand).toBe(false);
+  });
+
+  it("7. role BRAND community owner (single account) → community group renders, brand hidden", () => {
+    sessionState = authed({
+      role: "BRAND",
+      orgType: "COMMUNITY",
+      teamMemberships: [ownsCommunity],
+    });
+    render(<SettingsPage />);
+    const g = groups();
+    expect(g.community).toBe(true);
+    expect(g.brand).toBe(false);
+  });
+
+  it("8. anonymous / no session → no groups render", () => {
+    sessionState = { status: "unauthenticated", data: null };
+    render(<SettingsPage />);
+    const g = groups();
+    expect(g.creator).toBe(false);
+    expect(g.brand).toBe(false);
+    expect(g.community).toBe(false);
+  });
+
+  it("FAILS CLOSED: an OWNER membership with a MISSING orgType grants no org group", () => {
+    sessionState = authed({
+      role: "CREATOR",
+      teamMemberships: [{ brandId: "org-x", role: "OWNER" }],
+    });
+    render(<SettingsPage />);
+    const g = groups();
+    expect(g.brand).toBe(false);
+    expect(g.community).toBe(false);
+  });
+});

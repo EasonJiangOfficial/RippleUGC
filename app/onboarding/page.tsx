@@ -25,7 +25,7 @@
 import React, { useCallback, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useSession } from "next-auth/react";
-import { Spinner } from "@/components/ui/Spinner";
+import { RippleLoader } from "@/components/shadcn/ripple-loader";
 import {
   resolveOnboardingHome,
   type OnboardingSessionUser,
@@ -197,13 +197,8 @@ export default function OnboardingPage() {
 
   if (!ready) {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-gray-50 dark:bg-[var(--background)]">
-        <div className="text-center">
-          <Spinner size="lg" />
-          <p className="mt-4 text-themed-muted text-sm animate-pulse">
-            Setting things up…
-          </p>
-        </div>
+      <div className="relative min-h-screen flex items-center justify-center bg-gray-50 dark:bg-[var(--background)]">
+        <RippleLoader variant="drop" label="Setting things up…" className="absolute" />
       </div>
     );
   }

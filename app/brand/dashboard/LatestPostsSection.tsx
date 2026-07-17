@@ -24,7 +24,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { motion } from "framer-motion";
 import { History, ImageOff, Loader2, Play } from "lucide-react";
-import { GlassCard } from "@/components/ui/GlassCard";
+import { Card } from "@/components/shadcn/card";
+import { RippleLoader } from "@/components/shadcn/ripple-loader";
 import {
   TikTokIcon,
   InstagramIcon,
@@ -171,8 +172,8 @@ export function LatestPostsSection({
       animate={{ opacity: 1, y: 0 }}
       transition={{ duration: 0.35, ease: "easeOut" }}
     >
-      <GlassCard>
-        <div className="mb-6 flex flex-wrap items-center gap-3 border-b border-themed pb-4">
+      <Card className="p-5">
+        <div className="mb-5 flex flex-wrap items-center gap-3 border-b border-themed pb-4">
           <History className="h-5 w-5 text-blue-500 dark:text-blue-400" />
           <div>
             <h2 className="text-base font-semibold text-themed">
@@ -201,7 +202,7 @@ export function LatestPostsSection({
         ) : posts.length === 0 ? (
           <div className="flex flex-col items-center justify-center py-12 text-center">
             {isLoading ? (
-              <Loader2 className="h-6 w-6 animate-spin text-themed-dim" />
+              <RippleLoader variant="inline" />
             ) : (
               <>
                 <History className="mb-3 h-10 w-10 text-themed-dim" />
@@ -254,7 +255,7 @@ export function LatestPostsSection({
             )}
           </>
         )}
-      </GlassCard>
+      </Card>
     </motion.div>
   );
 }

@@ -11,7 +11,7 @@
  * shapes the two pages used, so no behavior changed.
  */
 import { useEffect, useState } from "react";
-import { GlassCard } from "@/components/ui/GlassCard";
+import { Card } from "@/components/shadcn/card";
 import { Button } from "@/components/ui/Button";
 import { Toggle } from "@/components/ui/Toggle";
 import { useToast } from "@/lib/toast-context";
@@ -74,9 +74,9 @@ export function VisibilitySettingsCard({ endpoint }: { endpoint: string }) {
   };
 
   return (
-    <GlassCard>
+    <Card className="p-5">
       <div className="flex items-center gap-3 mb-6 pb-4 border-b border-themed">
-        <Eye className="h-5 w-5 text-indigo-500 dark:text-indigo-400" />
+        <Eye className="h-5 w-5 text-blue-500 dark:text-blue-400" />
         <h2 className="text-base font-semibold text-themed">Visibility</h2>
       </div>
 
@@ -110,6 +110,6 @@ export function VisibilitySettingsCard({ endpoint }: { endpoint: string }) {
           </Button>
         </div>
       </div>
-    </GlassCard>
+    </Card>
   );
 }

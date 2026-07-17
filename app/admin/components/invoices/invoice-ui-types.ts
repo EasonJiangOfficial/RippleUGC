@@ -6,7 +6,7 @@
  */
 
 export type InvoiceStructure = "SEAT_BASED" | "FLAT_MONTHLY";
-export type InvoiceStatus = "DRAFT" | "ISSUED" | "PAID" | "VOID";
+export type InvoiceStatus = "DRAFT" | "ISSUING" | "ISSUED" | "PAID" | "VOID";
 export type InvoicePaymentMethod = "PAYPAL" | "WISE" | "ACH" | "WIRE";
 
 export const ALL_PAYMENT_METHODS: readonly InvoicePaymentMethod[] = [

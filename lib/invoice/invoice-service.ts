@@ -85,7 +85,11 @@ export const invoiceInputSchema = z
       .max(MAX_MONEY_FIELD, `flatMonthly cannot exceed ${MAX_MONEY_FIELD}`)
       .nullable()
       .optional(),
-    currency: z.string().trim().min(1).max(10).optional(),
+    // The PDF renderer (lib/invoice/invoice-svg.ts fmtMoney + the page-2
+    // currency chip) hardcodes the "$" glyph, so only USD renders correctly.
+    // Accept USD (or omit -> defaults to USD); reject any other code with a
+    // 400 rather than silently rendering non-USD amounts with a "$" sign.
+    currency: z.literal("USD").optional(),
     invoiceDate: z.coerce.date(),
     dueDate: z.coerce.date().nullable().optional(),
     terms: z.string().trim().min(1).max(200).optional(),
@@ -237,46 +241,89 @@ export interface LifecycleCheck {
   error?: string;
 }
 
-/** DRAFT invoices are fully editable/deletable; anything else is 409. */
+/**
+ * DRAFT invoices are fully editable/deletable; anything else is 409. An ISSUING
+ * (in-flight issuance) row is explicitly NOT mutable/deletable — it is a transient
+ * state owned by the issue() request that is mid-render/upload.
+ */
 export function assertMutable(status: InvoiceStatus): LifecycleCheck {
   if (status !== "DRAFT") {
-    return { ok: false, error: `Invoice is ${status.toLowerCase()} and can no longer be edited` };
+    return { ok: false, error: `Invoice is ${statusLabel(status)} and can no longer be edited` };
   }
   return { ok: true };
 }
 
-/** Only a DRAFT invoice can be issued. */
+/** Only a DRAFT invoice can be issued (an ISSUING row is already mid-issuance). */
 export function assertIssuable(status: InvoiceStatus): LifecycleCheck {
   if (status !== "DRAFT") {
-    return { ok: false, error: `Invoice is already ${status.toLowerCase()}` };
+    return { ok: false, error: `Invoice is already ${statusLabel(status)}` };
   }
   return { ok: true };
 }
 
-/** Only an ISSUED invoice can be marked paid (idempotent-documented: a
- *  second call on an already-PAID invoice 409s rather than silently no-op,
- *  so a double-click surfaces instead of masking a real state bug). */
-export function assertMarkPayable(status: InvoiceStatus): LifecycleCheck {
+/**
+ * Only a FULLY-FINALIZED ISSUED invoice (status ISSUED AND a frozen s3Path) can
+ * be marked paid. An in-flight ISSUING row — or, defensively, an ISSUED row whose
+ * s3Path finalize has not landed — is rejected with a 'still issuing' 409 so a
+ * payment can never be recorded against an invoice with no frozen money document.
+ * Not idempotent by design: a second call on an already-PAID invoice 409s rather
+ * than silently no-op, so a double-click surfaces instead of masking a state bug.
+ */
+export function assertMarkPayable(status: InvoiceStatus, s3Path: string | null): LifecycleCheck {
+  if (status === "ISSUING" || (status === "ISSUED" && !s3Path)) {
+    return {
+      ok: false,
+      error: "Invoice is still issuing — wait for issuance to finish before marking it paid",
+    };
+  }
   if (status !== "ISSUED") {
-    return { ok: false, error: `Invoice must be issued before it can be marked paid (current status: ${status.toLowerCase()})` };
+    return {
+      ok: false,
+      error: `Invoice must be issued before it can be marked paid (current status: ${statusLabel(status)})`,
+    };
   }
   return { ok: true };
 }
 
-/** DRAFT or ISSUED invoices can be voided; PAID or already-VOID cannot. */
+/**
+ * DRAFT, ISSUING, or ISSUED invoices can be voided; PAID or already-VOID cannot.
+ * Voiding an ISSUING row is the operator's manual lever to clear a stuck in-flight
+ * issuance (e.g. one whose finalize exhausted its retries) — the compensating
+ * revert / finalize CAS are attempt-scoped, so they never resurrect a voided row.
+ */
 export function assertVoidable(status: InvoiceStatus): LifecycleCheck {
   if (status === "PAID" || status === "VOID") {
-    return { ok: false, error: `Invoice is ${status.toLowerCase()} and cannot be voided` };
+    return { ok: false, error: `Invoice is ${statusLabel(status)} and cannot be voided` };
   }
   return { ok: true };
 }
 
-/** PDF generation/serving is blocked once an invoice is voided. */
-export function assertPdfServable(status: InvoiceStatus): LifecycleCheck {
+/**
+ * PDF serving rules by status:
+ *  - VOID: blocked (a voided invoice's PDF is never served).
+ *  - DRAFT: allowed — rendered on-demand as a preview (no frozen copy exists).
+ *  - ISSUING / ISSUED / PAID: must serve the FROZEN s3 copy. If s3Path is null the
+ *    issuance is incomplete (an in-flight ISSUING row, or a stuck row whose
+ *    finalize never landed) — return a 409 rather than silently re-rendering a
+ *    supposedly-frozen document from live (possibly mutated) DB data.
+ */
+export function assertPdfServable(status: InvoiceStatus, s3Path: string | null): LifecycleCheck {
   if (status === "VOID") {
     return { ok: false, error: "Invoice is void" };
   }
+  if (status !== "DRAFT" && !s3Path) {
+    return {
+      ok: false,
+      error:
+        "Invoice issuance is incomplete — the frozen PDF is not yet available. Please retry shortly.",
+    };
+  }
   return { ok: true };
+}
+
+/** Human-facing status word ('issuing' reads better than the raw enum). */
+function statusLabel(status: InvoiceStatus): string {
+  return status.toLowerCase();
 }
 
 // ─── Auto-composed copy (structure-driven, override-able) ──────────────────
