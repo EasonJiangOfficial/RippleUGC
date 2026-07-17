@@ -89,36 +89,82 @@ describe("mapApifyPostMetrics — negatives / adversarial", () => {
     expect(m.viewCount).toBeUndefined();
   });
 
+  // fixture[0] carries a positive `videoPostViewCount` fallback. To isolate a
+  // garbage PRIMARY's rejection (no valid fallback to fall through to under the
+  // first-positive rule), strip the fallback for these cases.
+  const noFallback = (viewsCount: unknown): ApifyFacebookPost => {
+    const item: ApifyFacebookPost = { ...base, viewsCount: viewsCount as number };
+    delete (item as Record<string, unknown>).videoPostViewCount;
+    return item;
+  };
+
   it("negative viewsCount is rejected (untrusted input)", () => {
-    const m = mapApifyPostMetrics({ ...base, viewsCount: -5 });
-    expect(m.viewCount).toBeUndefined();
+    expect(mapApifyPostMetrics(noFallback(-5)).viewCount).toBeUndefined();
   });
 
   it("string viewsCount is rejected (untrusted input)", () => {
-    const m = mapApifyPostMetrics({
-      ...base,
-      viewsCount: "123" as unknown as number,
-    });
-    expect(m.viewCount).toBeUndefined();
+    expect(mapApifyPostMetrics(noFallback("123")).viewCount).toBeUndefined();
   });
 
   it("NaN/Infinity view counts are rejected", () => {
-    expect(mapApifyPostMetrics({ ...base, viewsCount: NaN }).viewCount).toBeUndefined();
-    expect(
-      mapApifyPostMetrics({ ...base, viewsCount: Infinity }).viewCount,
-    ).toBeUndefined();
+    expect(mapApifyPostMetrics(noFallback(NaN)).viewCount).toBeUndefined();
+    expect(mapApifyPostMetrics(noFallback(Infinity)).viewCount).toBeUndefined();
+  });
+
+  it("a garbage/zero primary falls THROUGH to a positive videoPostViewCount (first-positive)", () => {
+    // First-positive semantics: skip a non-positive/garbage primary and use the
+    // next positive source — not `??`, which would keep the garbage/zero.
+    expect(mapApifyPostMetrics({ ...base, viewsCount: -5, videoPostViewCount: 88 }).viewCount).toBe(88);
+    expect(mapApifyPostMetrics({ ...base, viewsCount: NaN, videoPostViewCount: 88 }).viewCount).toBe(88);
+    expect(mapApifyPostMetrics({ ...base, viewsCount: 0, videoPostViewCount: 88 }).viewCount).toBe(88);
   });
 
   it("truncates a fractional view count", () => {
     expect(mapApifyPostMetrics({ ...base, viewsCount: 100.9 }).viewCount).toBe(100);
   });
 
-  it("a present zero like count is preserved (real 0), absent comment is undefined", () => {
-    const item: ApifyFacebookPost = { ...base, likes: 0 };
+  it("a present zero like count maps through as 0 but is NEVER written (zero-clobber guard)", () => {
+    // FLIPPED (r2 P1): the mapper still records the raw value, but the WRITER
+    // must never persist a 0 engagement count — it would clobber a real value
+    // written by the other FB writer (PFM feed sync) with 0.
+    const item: ApifyFacebookPost = { ...base, likes: 0, viewsCount: 500 };
     delete (item as Record<string, unknown>).comments;
     const m = mapApifyPostMetrics(item);
-    expect(m.likeCount).toBe(0);
-    expect(m.commentCount).toBeUndefined();
+    expect(m.likeCount).toBe(0); // mapper: raw value preserved
+    expect(m.commentCount).toBeUndefined(); // absent stays undefined
+    const update = buildFacebookMetricsUpdate(m);
+    expect(update.likeCount).toBeUndefined(); // writer: the 0 is dropped
+    expect(update.commentCount).toBeUndefined();
+  });
+
+  it("(c) zeros for engagement over real values are absent from the update payload", () => {
+    // Real views, but engagement all zero → only viewCount is written; the
+    // zero like/comment/share never touch the row (no-clobber of a real value).
+    const m = mapApifyPostMetrics({
+      ...base,
+      viewsCount: 500,
+      likes: 0,
+      comments: 0,
+      shares: 0,
+    });
+    const update = buildFacebookMetricsUpdate(m);
+    expect(update.viewCount).toBe(500);
+    expect(update.likeCount).toBeUndefined();
+    expect(update.commentCount).toBeUndefined();
+    expect(update.shareCount).toBeUndefined();
+  });
+
+  it("(d) first-positive view: viewsCount 0 falls through to videoPostViewCount 42", () => {
+    // `??` would keep the 0 and drop the real 42 — first-positive must ingest 42.
+    const m = mapApifyPostMetrics({
+      ...base,
+      viewsCount: 0,
+      videoPostViewCount: 42,
+    });
+    expect(m.viewCount).toBe(42);
+    const update = buildFacebookMetricsUpdate(m);
+    expect(update.viewCount).toBe(42);
+    expect(update.viewsSyncedAt).toBeDefined();
   });
 
   it("non-numeric postId is not a candidate id", () => {

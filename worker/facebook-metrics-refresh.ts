@@ -3,11 +3,12 @@
  *
  * Runs ON THE RAILWAY WORKER only (registered from worker/index.ts). Collects
  * published Facebook PlatformPost rows whose views are stale, crawls each
- * account's FB Page with the Apify actor (batched into as few runs as the
- * actor's PAGE-url input schema allows), maps `viewsCount` + sibling engagement
- * onto the same PlatformPost columns every other platform uses, and updates
- * them under a no-overwrite guard so a failed/partial run never clobbers a real
- * value with 0/null.
+ * account's FB Page with the Apify actor — ONE actor run per page, because
+ * `resultsLimit` is a per-RUN budget: batching several pages into one run let
+ * the first page consume the budget and starved the rest. Maps `viewsCount` +
+ * sibling engagement onto the same PlatformPost columns every other platform
+ * uses, and updates them under a no-overwrite guard so a failed/partial run
+ * never clobbers a real value with 0/null.
  *
  * Feature-flag semantics: with APIFY_TOKEN unset the job logs a warning and
  * skips — the worker never crashes on an env that hasn't provisioned the token.
@@ -32,10 +33,12 @@ import {
  * run's cohort without re-hitting fresh posts (idempotency + cost control).
  */
 const FACEBOOK_METRICS_STALE_MS = 5 * 60 * 60 * 1000;
-/** Recent posts to pull per page — bounds actor `post`-event cost + run time. */
+/**
+ * Recent posts to pull per page — bounds actor `post`-event cost + run time.
+ * This is a per-RUN budget, which is exactly why we submit ONE page per run:
+ * shared across many pages it would starve every page after the first.
+ */
 const RESULTS_LIMIT_PER_PAGE = 50;
-/** FB pages per actor run — chunked to stay well under the 300s run-sync cap. */
-const PAGES_PER_RUN = 5;
 
 export interface FacebookMetricsRefreshResult {
   status: "ok" | "skipped-no-token";
@@ -74,12 +77,6 @@ function emptyResult(
 function readApifyToken(): string | null {
   const raw = process.env.APIFY_TOKEN?.trim();
   return raw && raw.length > 0 ? raw : null;
-}
-
-function chunk<T>(items: T[], size: number): T[][] {
-  const out: T[][] = [];
-  for (let i = 0; i < items.length; i += size) out.push(items.slice(i, i + size));
-  return out;
 }
 
 /**
@@ -188,26 +185,18 @@ export async function runFacebookMetricsRefresh(
     return result;
   }
 
-  // Index groups by their submitted page url so each returned item (which echoes
-  // `inputUrl`) is matched back to the right account scope — the same
-  // platformPostId can exist under two accounts, so we never match globally.
-  for (const batch of chunk(groups, PAGES_PER_RUN)) {
-    const pageUrls = [...new Set(batch.map((g) => g.pageUrl))];
-    const groupsByPageUrl = new Map<string, AccountGroup[]>();
-    for (const g of batch) {
-      const list = groupsByPageUrl.get(g.pageUrl) ?? [];
-      list.push(g);
-      groupsByPageUrl.set(g.pageUrl, list);
-    }
-
+  // ONE actor run per page (serial). `resultsLimit` is a per-RUN budget, so a
+  // page must own its own run. Serial keeps matching unambiguous — the run IS
+  // exactly one account's page — and bounds concurrent actor cost.
+  for (const group of groups) {
     result.runs++;
     let run;
     try {
-      run = await runActor(token, pageUrls, {
+      run = await runActor(token, [group.pageUrl], {
         resultsLimit: RESULTS_LIMIT_PER_PAGE,
       });
     } catch (err) {
-      // runActor is documented never-throw, but guard anyway: a thrown batch
+      // runActor is documented never-throw, but guard anyway: a thrown run
       // must not sink the whole refresh, and must not write anything.
       run = {
         ok: false as const,
@@ -219,50 +208,67 @@ export async function runFacebookMetricsRefresh(
     if (!run.ok) {
       result.runsFailed++;
       console.error(
-        `[fb-metrics] actor run failed (status=${"status" in run ? run.status : "?"}) — ` +
-          `skipping ${batch.length} account(s), metrics preserved: ${run.error ?? "unknown"}`,
+        `[fb-metrics] actor run failed for account ${group.accountId} ` +
+          `(status=${"status" in run ? run.status : "?"}) — metrics preserved: ${run.error ?? "unknown"}`,
       );
       continue; // no writes → existing metrics preserved
     }
 
-    result.accountsCrawled += batch.length;
-    const updatedPostIds = new Set<string>(); // idempotency within a run
+    result.accountsCrawled++;
+    const updatedPostIds = new Set<string>(); // idempotency within this run
 
     for (const item of run.items) {
       try {
         const metrics = mapApifyPostMetrics(item);
         if (metrics.candidateIds.length === 0) continue;
 
-        // Scope to the account(s) whose page produced this item; fall back to
-        // the whole batch when inputUrl is absent on the item.
-        const inputUrl = typeof item.inputUrl === "string" ? item.inputUrl : "";
-        const candidateGroups =
-          groupsByPageUrl.get(inputUrl) ?? (inputUrl ? [] : batch);
+        // Matching is scoped to THIS run's account only. The run IS a single
+        // page, so every returned item belongs to `group` — `inputUrl` (often
+        // absent on items) is never needed here and is NEVER used as a
+        // batch-wide or cross-account fallback. Collect ALL distinct rows any
+        // candidate id resolves to; only an UNAMBIGUOUS single match is written
+        // (two candidate ids resolving to two different rows = skip + log).
+        const matchedDbIds = new Set<string>();
+        for (const id of metrics.candidateIds) {
+          const hit = group.postIdByPlatformId.get(id);
+          if (hit) matchedDbIds.add(hit);
+        }
+        if (matchedDbIds.size === 0) continue;
+        if (matchedDbIds.size > 1) {
+          console.warn(
+            `[fb-metrics] ambiguous match for account ${group.accountId}: ` +
+              `candidate ids [${metrics.candidateIds.join(", ")}] resolve to ` +
+              `${matchedDbIds.size} distinct rows [${[...matchedDbIds].join(", ")}] — skipping`,
+          );
+          continue;
+        }
+        const postDbId = [...matchedDbIds][0];
+        if (updatedPostIds.has(postDbId)) continue;
 
-        for (const group of candidateGroups) {
-          let postDbId: string | undefined;
-          for (const id of metrics.candidateIds) {
-            const hit = group.postIdByPlatformId.get(id);
-            if (hit) {
-              postDbId = hit;
-              break;
-            }
-          }
-          if (!postDbId || updatedPostIds.has(postDbId)) continue;
+        result.postsMatched++;
+        const update = buildFacebookMetricsUpdate(metrics);
+        if (!hasWritableMetrics(update)) continue;
 
-          result.postsMatched++;
-          const update = buildFacebookMetricsUpdate(metrics);
-          if (!hasWritableMetrics(update)) continue;
-
-          await prisma.platformPost.update({
-            where: { id: postDbId },
-            data: update,
-          });
+        // Atomic write eligibility: re-assert the pay-relevant guards AT WRITE
+        // time. `collectAccountGroups` read the row before the long actor run;
+        // a concurrent freeze / earnings-exclude / mark-irrelevant in that gap
+        // must win, so the guards live in the WHERE clause and we count a
+        // success only when updateMany actually touched the row (count === 1).
+        const written = await prisma.platformPost.updateMany({
+          where: {
+            id: postDbId,
+            viewsFrozen: false,
+            excludeFromEarnings: false,
+            markedIrrelevantAt: null,
+          },
+          data: update,
+        });
+        if (written.count === 1) {
           updatedPostIds.add(postDbId);
           result.postsUpdated++;
         }
       } catch (err) {
-        // One bad item never sinks the batch.
+        // One bad item never sinks the run.
         result.errors++;
         console.error(
           `[fb-metrics] failed to apply metrics for item ${

@@ -4,36 +4,71 @@
  * prisma is mocked (per-method vi.fn) and the Apify actor is INJECTED as a fake
  * — no network, no cost. These cover the seams the pure-logic suite can't:
  * env-absent skip, actor-failure isolation (no-overwrite), per-item isolation,
- * batching math, idempotent re-runs, and cross-account match scoping.
+ * one-run-per-page fan-out, idempotent re-runs, account-scoped + unambiguous
+ * matching, and the atomic (updateMany-guarded) write eligibility race.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 
 vi.mock("@/lib/prisma", () => ({
   prisma: {
     platformPost: {
       findMany: vi.fn(),
-      update: vi.fn(),
+      // r2: writes go through updateMany with an eligibility WHERE clause
+      // (atomic check-then-act), never a bare id `update`.
+      updateMany: vi.fn(),
     },
   },
 }));
 
 import { prisma } from "@/lib/prisma";
 import { runFacebookMetricsRefresh } from "../facebook-metrics-refresh";
-import type { ApifyRunResult, RunActorOptions } from "@/lib/apify/client";
+import type {
+  ApifyRunResult,
+  RunActorOptions,
+} from "@/lib/apify/client";
+import type { ApifyFacebookPost } from "@/lib/apify/facebook-posts";
 
 const findMany = vi.mocked(prisma.platformPost.findMany);
-const update = vi.mocked(prisma.platformPost.update);
+const updateMany = vi.mocked(prisma.platformPost.updateMany);
 
 /**
  * Build a typed actor fake with an implementation-inferred signature (so
  * `mock.calls[i][1]` is `string[]`). Pass a result or a thunk (for rejection).
+ * Returns the SAME result for every page — fine for single-page tests.
  */
 function fakeActor(
   result: ApifyRunResult | (() => Promise<ApifyRunResult>),
 ) {
   return vi.fn(
-    (_token: string, _pageUrls: string[], _options?: RunActorOptions): Promise<ApifyRunResult> =>
+    (
+      _token: string,
+      _pageUrls: string[],
+      _options?: RunActorOptions,
+    ): Promise<ApifyRunResult> =>
       typeof result === "function" ? result() : Promise.resolve(result),
+  );
+}
+
+/**
+ * Page-aware fake: returns ONLY the items whose account's page url was the one
+ * submitted for this run — the realistic actor crawls one page and returns that
+ * page's posts. Keyed by account id (the reverse of `pageUrlFor`).
+ */
+function fakeActorPerPage(itemsByAccount: Record<string, ApifyFacebookPost[]>) {
+  return vi.fn(
+    (
+      _token: string,
+      pageUrls: string[],
+      _options?: RunActorOptions,
+    ): Promise<ApifyRunResult> => {
+      const url = pageUrls[0];
+      const items = Object.entries(itemsByAccount).flatMap(([accId, its]) =>
+        pageUrlFor(accId) === url ? its : [],
+      );
+      return Promise.resolve({ ok: true, items });
+    },
   );
 }
 
@@ -78,11 +113,12 @@ function reelItem(
   postId: string,
   metrics: {
     viewsCount?: number | null;
+    videoPostViewCount?: number | null;
     likes?: number;
     comments?: number;
     shares?: number;
   },
-) {
+): ApifyFacebookPost {
   return {
     postId,
     url: `https://www.facebook.com/reel/${postId}/`,
@@ -94,7 +130,8 @@ function reelItem(
 
 beforeEach(() => {
   vi.clearAllMocks();
-  update.mockResolvedValue({} as never);
+  // Default: an eligible row was written (count 1). Race tests override.
+  updateMany.mockResolvedValue({ count: 1 } as never);
   vi.stubEnv("APIFY_TOKEN", "apify_api_testtoken");
 });
 
@@ -112,26 +149,48 @@ describe("env-absent skip path (feature flag)", () => {
       expect(res.status).toBe("skipped-no-token");
       expect(runActor).not.toHaveBeenCalled();
       expect(findMany).not.toHaveBeenCalled();
-      expect(update).not.toHaveBeenCalled();
+      expect(updateMany).not.toHaveBeenCalled();
     },
   );
+
+  it("(h) APIFY_TOKEN deleted entirely (key absent) → skipped, no actor or DB calls", async () => {
+    delete process.env.APIFY_TOKEN;
+    const runActor = vi.fn();
+    const res = await runFacebookMetricsRefresh(runActor);
+    expect(res.status).toBe("skipped-no-token");
+    expect(runActor).not.toHaveBeenCalled();
+    expect(findMany).not.toHaveBeenCalled();
+    expect(updateMany).not.toHaveBeenCalled();
+  });
 });
 
 describe("happy path", () => {
-  it("maps a matched item onto the PlatformPost row and stamps viewsSyncedAt", async () => {
+  it("maps a matched item onto the PlatformPost row via an eligibility-guarded updateMany", async () => {
     findMany.mockResolvedValue([makePost("acc1", "1001")] as never);
     const runActor = fakeActor({
       ok: true,
-      items: [reelItem("acc1", "1001", { viewsCount: 500, likes: 10, comments: 2, shares: 1 })],
+      items: [
+        reelItem("acc1", "1001", {
+          viewsCount: 500,
+          likes: 10,
+          comments: 2,
+          shares: 1,
+        }),
+      ],
     });
 
     const res = await runFacebookMetricsRefresh(runActor);
 
     expect(res.status).toBe("ok");
     expect(res.postsUpdated).toBe(1);
-    expect(update).toHaveBeenCalledTimes(1);
-    expect(update).toHaveBeenCalledWith({
-      where: { id: "acc1-1001-dbid" },
+    expect(updateMany).toHaveBeenCalledTimes(1);
+    expect(updateMany).toHaveBeenCalledWith({
+      where: {
+        id: "acc1-1001-dbid",
+        viewsFrozen: false,
+        excludeFromEarnings: false,
+        markedIrrelevantAt: null,
+      },
       data: {
         viewCount: 500,
         likeCount: 10,
@@ -140,6 +199,17 @@ describe("happy path", () => {
         viewsSyncedAt: expect.any(Date),
       },
     });
+  });
+
+  it("submits exactly one page url + resultsLimit 50 per run", async () => {
+    findMany.mockResolvedValue([makePost("acc1", "1001")] as never);
+    const runActor = fakeActor({ ok: true, items: [] });
+
+    await runFacebookMetricsRefresh(runActor);
+
+    expect(runActor).toHaveBeenCalledTimes(1);
+    expect(runActor.mock.calls[0][1]).toEqual([pageUrlFor("acc1")]);
+    expect(runActor.mock.calls[0][2]).toEqual({ resultsLimit: 50 });
   });
 
   it("matches when our stored id is the /reel/ slug (different id-space than postId)", async () => {
@@ -160,8 +230,10 @@ describe("happy path", () => {
 
     const res = await runFacebookMetricsRefresh(runActor);
     expect(res.postsUpdated).toBe(1);
-    expect(update).toHaveBeenCalledWith(
-      expect.objectContaining({ where: { id: "acc1-9999-dbid" } }),
+    expect(updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({ id: "acc1-9999-dbid" }),
+      }),
     );
   });
 });
@@ -175,7 +247,7 @@ describe("actor-failure isolation (no-overwrite-on-failure)", () => {
 
     expect(res.runsFailed).toBe(1);
     expect(res.postsUpdated).toBe(0);
-    expect(update).not.toHaveBeenCalled();
+    expect(updateMany).not.toHaveBeenCalled();
   });
 
   it("a thrown actor call is caught → NO update, run counted failed", async () => {
@@ -186,19 +258,19 @@ describe("actor-failure isolation (no-overwrite-on-failure)", () => {
 
     expect(res.runsFailed).toBe(1);
     expect(res.postsUpdated).toBe(0);
-    expect(update).not.toHaveBeenCalled();
+    expect(updateMany).not.toHaveBeenCalled();
   });
 });
 
 describe("per-item isolation", () => {
-  it("one failing DB update does not sink the rest of the batch", async () => {
+  it("one failing DB update does not sink the rest of the run", async () => {
     findMany.mockResolvedValue([
       makePost("acc1", "1001"),
       makePost("acc1", "1002"),
     ] as never);
-    update
+    updateMany
       .mockRejectedValueOnce(new Error("deadlock") as never)
-      .mockResolvedValueOnce({} as never);
+      .mockResolvedValueOnce({ count: 1 } as never);
     const runActor = fakeActor({
       ok: true,
       items: [
@@ -211,7 +283,7 @@ describe("per-item isolation", () => {
 
     expect(res.errors).toBe(1);
     expect(res.postsUpdated).toBe(1);
-    expect(update).toHaveBeenCalledTimes(2);
+    expect(updateMany).toHaveBeenCalledTimes(2);
   });
 });
 
@@ -227,22 +299,27 @@ describe("no-overwrite: unwritable metrics are never written", () => {
 
     expect(res.postsMatched).toBe(1);
     expect(res.postsUpdated).toBe(0);
-    expect(update).not.toHaveBeenCalled();
+    expect(updateMany).not.toHaveBeenCalled();
   });
 });
 
-describe("batching math", () => {
-  it("12 accounts → 3 runs chunked 5/5/2", async () => {
+describe("one actor run per page (no batching)", () => {
+  it("(e) 12 accounts → 12 runs, each exactly one page URL + resultsLimit 50", async () => {
     const posts = Array.from({ length: 12 }, (_, i) => makePost(`acc${i}`, `10${i}`));
     findMany.mockResolvedValue(posts as never);
     const runActor = fakeActor({ ok: true, items: [] });
 
     const res = await runFacebookMetricsRefresh(runActor);
 
-    expect(res.runs).toBe(3);
-    expect(runActor).toHaveBeenCalledTimes(3);
-    const batchSizes = runActor.mock.calls.map((c) => c[1].length);
-    expect(batchSizes).toEqual([5, 5, 2]);
+    expect(res.runs).toBe(12);
+    expect(runActor).toHaveBeenCalledTimes(12);
+    for (const call of runActor.mock.calls) {
+      expect(call[1]).toHaveLength(1); // exactly one page url per run
+      expect(call[2]).toEqual({ resultsLimit: 50 }); // per-run budget
+    }
+    // Every submitted page url is distinct — one run per account's page.
+    const urls = runActor.mock.calls.map((c) => c[1][0]);
+    expect(new Set(urls).size).toBe(12);
   });
 });
 
@@ -260,7 +337,7 @@ describe("idempotency", () => {
     const res = await runFacebookMetricsRefresh(runActor);
 
     expect(res.postsUpdated).toBe(1);
-    expect(update).toHaveBeenCalledTimes(1);
+    expect(updateMany).toHaveBeenCalledTimes(1);
   });
 
   it("re-running with the same actor output writes the same absolute values (no churn)", async () => {
@@ -273,8 +350,14 @@ describe("idempotency", () => {
     await runFacebookMetricsRefresh(runActor);
     await runFacebookMetricsRefresh(runActor);
 
-    const firstData = update.mock.calls[0][0].data as { viewCount?: number; likeCount?: number };
-    const secondData = update.mock.calls[1][0].data as { viewCount?: number; likeCount?: number };
+    const firstData = updateMany.mock.calls[0][0].data as {
+      viewCount?: number;
+      likeCount?: number;
+    };
+    const secondData = updateMany.mock.calls[1][0].data as {
+      viewCount?: number;
+      likeCount?: number;
+    };
     expect(firstData).toMatchObject({ viewCount: 500, likeCount: 10 });
     // Absolute set (not increment): identical view/like values both runs.
     expect(secondData.viewCount).toBe(firstData.viewCount);
@@ -294,38 +377,162 @@ describe("account without a usable page identifier", () => {
     expect(res.accountsConsidered).toBe(1);
     expect(res.runs).toBe(0);
     expect(runActor).not.toHaveBeenCalled();
-    expect(update).not.toHaveBeenCalled();
+    expect(updateMany).not.toHaveBeenCalled();
   });
 });
 
-describe("cross-account match scoping", () => {
+describe("(f) account-scoped + unambiguous matching", () => {
   it("same platformPostId under two accounts updates each from its OWN page's item", async () => {
     findMany.mockResolvedValue([
       makePost("acc1", "1001"),
       makePost("acc2", "1001"),
     ] as never);
-    const runActor = fakeActor({
-      ok: true,
-      items: [
-        reelItem("acc1", "1001", { viewsCount: 100 }),
-        reelItem("acc2", "1001", { viewsCount: 200 }),
-      ],
+    // Page-aware fake: acc1's run returns only acc1's item, acc2's only acc2's.
+    const runActor = fakeActorPerPage({
+      acc1: [reelItem("acc1", "1001", { viewsCount: 100 })],
+      acc2: [reelItem("acc2", "1001", { viewsCount: 200 })],
     });
 
     const res = await runFacebookMetricsRefresh(runActor);
 
     expect(res.postsUpdated).toBe(2);
-    expect(update).toHaveBeenCalledWith(
+    expect(updateMany).toHaveBeenCalledWith(
       expect.objectContaining({
-        where: { id: "acc1-1001-dbid" },
+        where: expect.objectContaining({ id: "acc1-1001-dbid" }),
         data: expect.objectContaining({ viewCount: 100 }),
       }),
     );
-    expect(update).toHaveBeenCalledWith(
+    expect(updateMany).toHaveBeenCalledWith(
       expect.objectContaining({
-        where: { id: "acc2-1001-dbid" },
+        where: expect.objectContaining({ id: "acc2-1001-dbid" }),
         data: expect.objectContaining({ viewCount: 200 }),
       }),
     );
+  });
+
+  it("an item MISSING inputUrl still matches within its own single-page run", async () => {
+    findMany.mockResolvedValue([makePost("acc1", "1001")] as never);
+    const runActor = fakeActor({
+      ok: true,
+      items: [
+        {
+          postId: "1001",
+          url: "https://www.facebook.com/reel/1001/",
+          topLevelUrl: "https://www.facebook.com/acc1pg/posts/1001",
+          // inputUrl intentionally absent — the run IS the page.
+          viewsCount: 500,
+        },
+      ],
+    });
+
+    const res = await runFacebookMetricsRefresh(runActor);
+    expect(res.postsUpdated).toBe(1);
+    expect(updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({ id: "acc1-1001-dbid" }),
+      }),
+    );
+  });
+
+  it("an item whose id matches only ANOTHER account's row is never applied cross-account", async () => {
+    // acc1 has post 1001, acc2 has post 9999. acc1's page returns an item that
+    // carries acc2's page as (misleading) inputUrl but a postId matching acc1.
+    // Matching is by the RUN's group (acc1), so acc1's row updates and acc2's
+    // row is never touched by acc1's run.
+    findMany.mockResolvedValue([
+      makePost("acc1", "1001"),
+      makePost("acc2", "9999"),
+    ] as never);
+    const runActor = fakeActorPerPage({
+      acc1: [
+        {
+          postId: "1001",
+          url: "https://www.facebook.com/reel/1001/",
+          topLevelUrl: "https://www.facebook.com/acc1pg/posts/1001",
+          inputUrl: pageUrlFor("acc2"), // unknown/misleading for this run
+          viewsCount: 321,
+        },
+      ],
+      acc2: [], // acc2's page returns nothing matching
+    });
+
+    const res = await runFacebookMetricsRefresh(runActor);
+
+    expect(res.postsUpdated).toBe(1);
+    expect(updateMany).toHaveBeenCalledTimes(1);
+    expect(updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({ id: "acc1-1001-dbid" }),
+      }),
+    );
+    // acc2's row is never written by acc1's run.
+    expect(updateMany).not.toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({ id: "acc2-9999-dbid" }),
+      }),
+    );
+  });
+
+  it("two candidate ids resolving to two distinct rows → ambiguous, skipped + logged", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    // acc1 owns BOTH rows 1001 and 2002. A single item's candidate ids resolve
+    // to both → we cannot know which one it is → skip (never guess).
+    findMany.mockResolvedValue([
+      makePost("acc1", "1001"),
+      makePost("acc1", "2002"),
+    ] as never);
+    const runActor = fakeActor({
+      ok: true,
+      items: [
+        {
+          postId: "1001", // → row 1001
+          url: "https://www.facebook.com/reel/2002/", // → row 2002
+          topLevelUrl: "https://www.facebook.com/acc1pg/posts/1001",
+          inputUrl: pageUrlFor("acc1"),
+          viewsCount: 500,
+        },
+      ],
+    });
+
+    const res = await runFacebookMetricsRefresh(runActor);
+
+    expect(res.postsUpdated).toBe(0);
+    expect(updateMany).not.toHaveBeenCalled();
+    expect(warn).toHaveBeenCalledWith(
+      expect.stringContaining("ambiguous match"),
+    );
+    warn.mockRestore();
+  });
+});
+
+describe("(g) atomic write eligibility race", () => {
+  it("updateMany matches 0 rows (frozen/excluded/irrelevant between read and write) → postsUpdated stays 0", async () => {
+    findMany.mockResolvedValue([makePost("acc1", "1001")] as never);
+    updateMany.mockResolvedValue({ count: 0 } as never);
+    const runActor = fakeActor({
+      ok: true,
+      items: [reelItem("acc1", "1001", { viewsCount: 500 })],
+    });
+
+    const res = await runFacebookMetricsRefresh(runActor);
+
+    expect(res.postsMatched).toBe(1); // it matched an item to a row…
+    expect(res.postsUpdated).toBe(0); // …but the guarded write touched nothing
+    expect(updateMany).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("(j) cron wiring — static source contract", () => {
+  const src = readFileSync(resolve(__dirname, "..", "index.ts"), "utf8");
+
+  it("registers facebook-metrics-refresh on a 6-hourly cron behind the enrich role gate", () => {
+    const marker = "// ─── Facebook metrics refresh (Apify facebook-posts-scraper)";
+    const idx = src.indexOf(marker);
+    expect(idx).toBeGreaterThan(-1);
+    // Slice past the comment block (~460 chars) to the actual registration.
+    const block = src.slice(idx, idx + 900);
+    expect(block).toContain('if (roles.has("enrich")) cron.schedule("0 */6 * * *"');
+    expect(block).toContain('safeWithCronLock("facebook-metrics-refresh"');
+    expect(block).toContain("runFacebookMetricsRefresh()");
   });
 });

@@ -3157,7 +3157,7 @@ if (roles.has("enrich")) cron.schedule("0 * * * *", () => {
 // this supplemental source runs on a deliberately cheaper cadence. Feature-
 // flagged: the job self-skips with a warning when APIFY_TOKEN is unset, so a
 // worker without the token provisioned never crashes. 55-min lock TTL covers a
-// large FB fleet (chunked actor runs, each capped near the 300s run-sync limit).
+// large FB fleet (ONE serial actor run per page, each near the 300s run-sync limit).
 if (roles.has("enrich")) cron.schedule("0 */6 * * *", () => {
   void safeWithCronLock("facebook-metrics-refresh", 55 * 60 * 1000, async () => {
     await runFacebookMetricsRefresh();

@@ -10,10 +10,9 @@
  * Actor reality (verified against the live actor build + a live probe run on
  * 2026-07-17, fixture __tests__/fixtures/facebook-posts-scraper.sample.json):
  * the actor accepts Facebook PAGE urls (`startUrls`) and returns the N
- * most-recent posts per page (capped by `resultsLimit`). It does NOT accept a
- * list of individual post urls, so metrics are collected one actor run per page
- * (batched into as few runs as the schema allows) and matched back to our
- * PlatformPost rows by post id.
+ * most-recent posts per page (capped by `resultsLimit`, a per-RUN budget). It
+ * does NOT accept a list of individual post urls, so metrics are collected ONE
+ * actor run per page and matched back to our PlatformPost rows by post id.
  */
 
 /** The locked vendor actor id (owner decision — do not swap). */
@@ -95,6 +94,21 @@ function toCount(v: unknown): number | undefined {
 }
 
 /**
+ * Pick the first source that yields a POSITIVE count. Unlike `a ?? b` (which
+ * only skips null/undefined and would keep a real `0`), this skips a `0`/absent
+ * primary and falls through to the next source — so `{viewsCount: 0,
+ * videoPostViewCount: 42}` resolves to 42 instead of dropping the real 42.
+ * Returns `undefined` when no source is a usable positive count.
+ */
+function firstPositiveCount(...vals: unknown[]): number | undefined {
+  for (const v of vals) {
+    const n = toCount(v);
+    if (n !== undefined && n > 0) return n;
+  }
+  return undefined;
+}
+
+/**
  * Build a Facebook PAGE url the actor can crawl from a connected account.
  * Prefers the explicit FB Page id, falls back to `platformUserId` (which IS the
  * FB Page id for FACEBOOK accounts, per normalize-facebook-post-id), then the
@@ -158,16 +172,19 @@ export function apifyItemCandidateIds(item: ApifyFacebookPost): string[] {
 }
 
 /**
- * Map one raw Apify dataset item onto our metrics shape. Prefers `viewsCount`,
- * falling back to `videoPostViewCount`. All counts are `undefined` when the
- * source field is absent/unusable (no-overwrite semantics).
+ * Map one raw Apify dataset item onto our metrics shape. `viewCount` takes the
+ * first POSITIVE of `viewsCount` then `videoPostViewCount` (a `0` primary must
+ * not shadow a real fallback). Engagement counts are the raw non-negative
+ * integer (a real `0` is preserved here as data; the no-overwrite write guard
+ * in `buildFacebookMetricsUpdate` is what decides never to persist a `0`). All
+ * counts are `undefined` when the source field is absent/unusable.
  */
 export function mapApifyPostMetrics(
   item: ApifyFacebookPost,
 ): MappedFacebookMetrics {
   return {
     candidateIds: apifyItemCandidateIds(item),
-    viewCount: toCount(item.viewsCount ?? item.videoPostViewCount),
+    viewCount: firstPositiveCount(item.viewsCount, item.videoPostViewCount),
     likeCount: toCount(item.likes),
     commentCount: toCount(item.comments),
     shareCount: toCount(item.shares),
@@ -179,10 +196,13 @@ export function mapApifyPostMetrics(
  * no-overwrite guard: a field is written ONLY when we have a usable value, so a
  * failed/partial/photo payload never clobbers a real stored value with 0/null.
  *
- * `viewCount` additionally requires `> 0` (mirrors instagram-sync's refresh
- * guard: a 0 / absent view read is dropped, never written) and, when written,
- * stamps `viewsSyncedAt` — matching the repo rule that the freshness watermark
- * moves ONLY when view data was actually pulled.
+ * EVERY count requires `> 0` before it is written (mirrors instagram-sync's
+ * refresh guard: a 0 / absent read is dropped, never written). This is the
+ * dual-writer safety rail — the PFM feed sync writes these SAME columns, so a
+ * sparse Apify item must never clobber a real stored like/comment/share/view
+ * with a 0. `viewCount`, when written, also stamps `viewsSyncedAt` — matching
+ * the repo rule that the freshness watermark moves ONLY when view data was
+ * actually pulled.
  *
  * Returns `{}` when nothing is writable — the caller then skips the DB write.
  */
@@ -195,9 +215,15 @@ export function buildFacebookMetricsUpdate(
     update.viewCount = metrics.viewCount;
     update.viewsSyncedAt = now;
   }
-  if (metrics.likeCount != null) update.likeCount = metrics.likeCount;
-  if (metrics.commentCount != null) update.commentCount = metrics.commentCount;
-  if (metrics.shareCount != null) update.shareCount = metrics.shareCount;
+  if (metrics.likeCount != null && metrics.likeCount > 0) {
+    update.likeCount = metrics.likeCount;
+  }
+  if (metrics.commentCount != null && metrics.commentCount > 0) {
+    update.commentCount = metrics.commentCount;
+  }
+  if (metrics.shareCount != null && metrics.shareCount > 0) {
+    update.shareCount = metrics.shareCount;
+  }
   return update;
 }
 
