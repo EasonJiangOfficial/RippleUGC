@@ -39,16 +39,34 @@ import { useMemo, useRef } from "react";
  *  rather than blind-rolling-back the optimistic value. */
 export const DIGEST_PATCH_TIMEOUT_MS = 15_000;
 
-/** Spaced delays (ms) for post-timeout reconciliation re-reads (round 6,
- *  codex finding 3). Aborting the browser `fetch` does NOT cancel the Next
- *  route / Prisma write, so the FIRST re-read can race a late server commit and
- *  read the OLD value. We therefore re-read on a small BOUNDED schedule and let
- *  the LAST successful read win, so a commit that lands within the window is
- *  picked up. The schedule is bounded (never unbounded polling): a commit that
- *  lands AFTER the last read is not observed until the next interaction, and if
- *  every read fails the caller surfaces a retry affordance rather than
- *  confidently-stale UI. `0` first = read immediately, then at +400ms, +1200ms. */
+/** ABSOLUTE offsets (ms) from the schedule start at which each post-timeout
+ *  reconciliation re-read is ATTEMPTED (round 6, codex finding 3; round 7,
+ *  finding 4). Aborting the browser `fetch` does NOT cancel the Next route /
+ *  Prisma write, so the FIRST re-read can race a late server commit and read the
+ *  OLD value. We therefore re-read on a small BOUNDED schedule and let the LAST
+ *  successful read win, so a commit that lands within the window is picked up.
+ *  The schedule is bounded (never unbounded polling): a commit that lands AFTER
+ *  the last read is not observed until the next interaction, and if every read
+ *  fails the caller surfaces a retry affordance rather than confidently-stale UI.
+ *
+ *  These are ABSOLUTE offsets, NOT inter-read gaps: read immediately (0ms), then
+ *  at +400ms, then at +1200ms (measured from the schedule start).
+ *  `reconcileWithBackoff` sleeps the DELTA between consecutive offsets, so the
+ *  reads land at exactly these times when each read resolves promptly. (Round 7
+ *  finding 4: the previous loop treated the array as cumulative GAPS, so `1200`
+ *  actually fired the third read at 1600ms — code, doc, and tests now agree on
+ *  the absolute-offset reading.) A read aborted at DIGEST_RECONCILE_READ_TIMEOUT_MS
+ *  pushes the later reads out by that much. */
 export const DIGEST_RECONCILE_BACKOFF_MS: readonly number[] = [0, 400, 1200];
+
+/** Bounded wall-clock per reconciliation GET (round 7, codex finding 3). Each
+ *  reconcile re-read gets its OWN AbortController armed with this timeout, so a
+ *  reconciliation GET that never settles cannot block the schedule forever: the
+ *  stalled read is aborted, counts as a failed read, and the loop advances to
+ *  the next offset (or, if every read fails, surfaces the retry affordance). A
+ *  late response to an aborted read can never mutate state — the fetch rejects
+ *  and the post-await `shouldYield` guard already blocks any stale apply. */
+export const DIGEST_RECONCILE_READ_TIMEOUT_MS = 10_000;
 
 /** Outcome of a bounded-backoff reconciliation: `converged` = at least one read
  *  applied authoritative state; `failed` = every read in the schedule failed
@@ -57,24 +75,31 @@ export const DIGEST_RECONCILE_BACKOFF_MS: readonly number[] = [0, 400, 1200];
 export type ReconcileOutcome = "converged" | "failed" | "yielded";
 
 /**
- * Run a bounded-backoff reconciliation. Walks `delays`, sleeping the (non-zero)
- * delay before each `read()`. `read` performs one authoritative GET and applies
- * it, returning true iff it applied (false on a non-OK / thrown / stale read).
- * The LAST successful read wins (no early stop), so a late commit that lands
+ * Run a bounded-backoff reconciliation. Walks `offsets` — treated as ABSOLUTE
+ * offsets from the schedule start (NOT inter-read gaps) — sleeping only the
+ * DELTA between the previous offset and the current one before each `read()`, so
+ * a read scheduled at absolute offset N fires at ~N ms when reads resolve
+ * promptly (round 7, finding 4: the previous cumulative-gap loop fired the last
+ * read late). `read` performs one authoritative GET and applies it, returning
+ * true iff it applied (false on a non-OK / thrown / timed-out / stale read). The
+ * LAST successful read wins (no early stop), so a late commit that lands
  * mid-schedule is picked up. `shouldYield` is checked before and after each
- * read: when it returns true a newer mutation is in progress, so we stop
- * WITHOUT applying (its state must win). Returns `converged` if any read
- * applied, `failed` if none did, `yielded` if superseded.
+ * read: when it returns true a newer mutation is in progress, so we stop WITHOUT
+ * applying (its state must win). Returns `converged` if any read applied,
+ * `failed` if none did, `yielded` if superseded.
  */
 export async function reconcileWithBackoff(
   read: () => Promise<boolean>,
   shouldYield: () => boolean,
-  delays: readonly number[] = DIGEST_RECONCILE_BACKOFF_MS,
+  offsets: readonly number[] = DIGEST_RECONCILE_BACKOFF_MS,
 ): Promise<ReconcileOutcome> {
   let anyApplied = false;
-  for (const delay of delays) {
-    if (delay > 0) {
-      await new Promise<void>((resolve) => setTimeout(resolve, delay));
+  let elapsed = 0;
+  for (const offset of offsets) {
+    const wait = offset - elapsed;
+    if (wait > 0) {
+      await new Promise<void>((resolve) => setTimeout(resolve, wait));
+      elapsed = offset;
     }
     if (shouldYield()) return "yielded";
     const applied = await read();
@@ -102,6 +127,16 @@ export interface DigestMutationGuard {
   bumpEpoch: () => void;
   /** Read the current mutation epoch (snapshot it when a list GET starts). */
   readEpoch: () => number;
+  /** True when NO mutation (bulk or any row) is in flight. Reconciliation runs
+   *  ONLY when this is true (round 7, directive A) — a reconcile requested or
+   *  yielded while a mutation is in flight is deferred and re-run on the next
+   *  settle, so 'yielded' always converges to a later authoritative read and can
+   *  never strand divergence. */
+  isIdle: () => boolean;
+  /** Subscribe to the moment the guard returns to idle (the last in-flight bulk
+   *  or row mutation released). Returns an unsubscribe fn. Used to re-run a
+   *  deferred reconcile the instant every superseding mutation has settled. */
+  onSettle: (listener: () => void) => () => void;
 }
 
 export function useDigestMutationGuard(): DigestMutationGuard {
@@ -112,9 +147,17 @@ export function useDigestMutationGuard(): DigestMutationGuard {
   // the update being visible synchronously within the acquiring tick.
   const activeRowsRef = useRef<Set<string>>(new Set());
   const epochRef = useRef(0);
+  // Listeners fired the instant the guard transitions back to idle (round 7,
+  // directive A). Ref-held so the memoized guard closures see the live set.
+  const settleListenersRef = useRef<Set<() => void>>(new Set());
 
-  return useMemo<DigestMutationGuard>(
-    () => ({
+  return useMemo<DigestMutationGuard>(() => {
+    const fireSettle = () => {
+      // Snapshot so a listener that (un)subscribes mid-iteration can't mutate
+      // the set we're walking.
+      for (const fn of Array.from(settleListenersRef.current)) fn();
+    };
+    return {
       tryAcquireBulk: () => {
         if (modeRef.current !== "idle") return false;
         modeRef.current = "bulk";
@@ -122,6 +165,7 @@ export function useDigestMutationGuard(): DigestMutationGuard {
       },
       releaseBulk: () => {
         modeRef.current = "idle";
+        fireSettle();
       },
       tryAcquireRow: (id) => {
         // Blocked by an in-flight bulk set.
@@ -135,13 +179,22 @@ export function useDigestMutationGuard(): DigestMutationGuard {
       },
       releaseRow: (id) => {
         activeRowsRef.current.delete(id);
-        if (activeRowsRef.current.size === 0) modeRef.current = "idle";
+        if (activeRowsRef.current.size === 0) {
+          modeRef.current = "idle";
+          fireSettle();
+        }
       },
       bumpEpoch: () => {
         epochRef.current += 1;
       },
       readEpoch: () => epochRef.current,
-    }),
-    [],
-  );
+      isIdle: () => modeRef.current === "idle",
+      onSettle: (listener) => {
+        settleListenersRef.current.add(listener);
+        return () => {
+          settleListenersRef.current.delete(listener);
+        };
+      },
+    };
+  }, []);
 }

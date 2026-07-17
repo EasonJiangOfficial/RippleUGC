@@ -53,6 +53,7 @@ import {
   useDigestMutationGuard,
   DIGEST_PATCH_TIMEOUT_MS,
   DIGEST_RECONCILE_BACKOFF_MS,
+  DIGEST_RECONCILE_READ_TIMEOUT_MS,
   reconcileWithBackoff,
   type DigestMutationGuard,
 } from "./useDigestMutationGuard";
@@ -190,6 +191,27 @@ export function AlertsDigestCreatorList({
   // no-ops on mount and on a StrictMode double-invoke (trigger unchanged), and
   // fires ONLY when the parent (or local) counter genuinely advances.
   const lastReconcileTrigger = useRef(reconcileTrigger);
+  // Generation token so only the latest rows-reconcile loop writes its outcome.
+  const rowsReconcileGen = useRef(0);
+  // A rows reconcile was requested (or yielded) while a mutation was still in
+  // flight (round 7, directive A). The guard's settle subscription re-runs it
+  // the instant every superseding mutation settles, so a reconcile GET carrying
+  // a concurrently-saving sibling's OLD value can never clobber the committed
+  // row (codex finding 1).
+  const rowsReconcilePendingRef = useRef(false);
+  // Ref to the latest `requestRowsReconcile` so the reconcile loop can re-arm
+  // itself on a `yielded` outcome without a circular useCallback dependency.
+  const requestRowsReconcileRef = useRef<() => void>(() => {});
+  // Set once on unmount so a reconcile backoff loop still sleeping between reads
+  // stops immediately (its next `shouldYield` short-circuits) and the yield
+  // re-arm is suppressed — no orphaned reconcile GET fires after the component
+  // is gone (and, in tests, no read bleeds into the next test's fetch mock).
+  const unmountedRef = useRef(false);
+  useEffect(() => {
+    return () => {
+      unmountedRef.current = true;
+    };
+  }, []);
 
   // Row controls freeze while a bulk set is in flight AND until its successful
   // value has been mirrored onto row state (version applied). Both the toggle
@@ -256,30 +278,36 @@ export function AlertsDigestCreatorList({
     };
   }, [expanded, apiBase, guard, reloadKey, reloadList]);
 
-  // Bounded-backoff reconciliation of the loaded rows (round 6). Fires ONLY when
-  // `reconcileTrigger` genuinely advances — a bulk/row timeout, or a retry — so
-  // an expand/collapse never re-triggers it. Aborting the browser fetch does NOT
-  // cancel the server write, so the first re-read can race a late commit; we
-  // re-read on a bounded schedule and let the LAST successful read win (finding
-  // 3). If a NEWER mutation lands (epoch advances) we yield so its optimistic /
-  // committed state is never clobbered. If every read fails, flag it so a retry
-  // affordance shows instead of confidently-stale rows.
-  useEffect(() => {
-    if (reconcileTrigger === lastReconcileTrigger.current) return;
-    lastReconcileTrigger.current = reconcileTrigger;
-    // Nothing loaded to reconcile (collapsed / never expanded). The next expand
-    // fetches fresh state anyway.
-    if (!expandedRef.current) return;
-
-    let cancelled = false;
+  // Run the bounded-backoff re-read of the loaded rows (round 6). Aborting the
+  // browser fetch does NOT cancel the server write, so the first re-read can race
+  // a late commit; we re-read on a bounded schedule and let the LAST successful
+  // read win (finding 3). Each read gets its OWN AbortController timeout (round 7,
+  // directive D) so a reconcile GET that never settles can't block the schedule.
+  // If a NEWER mutation lands (epoch advances) we YIELD and re-arm — the re-run
+  // fires once that mutation settles (directive A), so a reconcile can never
+  // clobber a concurrently-saving sibling's committed value (codex finding 1).
+  //
+  // Invariant: `runRowsReconcile` is only ever invoked when the guard is idle
+  // (via `requestRowsReconcile`), so it never races a mutation still dispatching.
+  const runRowsReconcile = useCallback((): Promise<void> => {
+    const gen = ++rowsReconcileGen.current;
     const epochAtStart = guard.readEpoch();
     const shouldYield = () =>
-      cancelled || guard.readEpoch() !== epochAtStart;
+      gen !== rowsReconcileGen.current ||
+      unmountedRef.current ||
+      guard.readEpoch() !== epochAtStart;
     setReconcileFailed(false);
-    reconcileWithBackoff(
+    return reconcileWithBackoff(
       async () => {
+        const controller = new AbortController();
+        const t = setTimeout(
+          () => controller.abort(),
+          DIGEST_RECONCILE_READ_TIMEOUT_MS,
+        );
         try {
-          const r = await fetch(`${apiBase}/alerts/digest/creators`);
+          const r = await fetch(`${apiBase}/alerts/digest/creators`, {
+            signal: controller.signal,
+          });
           if (!r.ok) return false;
           const d = (await r.json()) as { creators?: CreatorDigestRow[] };
           if (shouldYield()) return false;
@@ -289,17 +317,57 @@ export function AlertsDigestCreatorList({
           return true;
         } catch {
           return false;
+        } finally {
+          clearTimeout(t);
         }
       },
       shouldYield,
       DIGEST_RECONCILE_BACKOFF_MS,
     ).then((outcome) => {
-      if (!cancelled) setReconcileFailed(outcome === "failed");
+      if (gen !== rowsReconcileGen.current) return;
+      if (outcome === "failed") setReconcileFailed(true);
+      else if (outcome === "yielded") requestRowsReconcileRef.current();
     });
-    return () => {
-      cancelled = true;
-    };
-  }, [reconcileTrigger, apiBase, guard]);
+  }, [apiBase, guard]);
+
+  // Gate the rows reconcile on idle (round 7, directive A). Collapsed → drop (the
+  // next expand fetches fresh state anyway). A mutation in flight → defer; the
+  // guard's settle subscription re-runs it the instant the last mutation
+  // releases. Only when idle AND expanded do we start the bounded-backoff read.
+  const requestRowsReconcile = useCallback(() => {
+    if (unmountedRef.current) return;
+    if (!expandedRef.current) {
+      rowsReconcilePendingRef.current = false;
+      return;
+    }
+    if (!guard.isIdle()) {
+      rowsReconcilePendingRef.current = true;
+      return;
+    }
+    rowsReconcilePendingRef.current = false;
+    void runRowsReconcile();
+  }, [guard, runRowsReconcile]);
+  requestRowsReconcileRef.current = requestRowsReconcile;
+
+  // A reconcile is WANTED when `reconcileTrigger` genuinely advances — a
+  // bulk/row timeout, or a retry — so an expand/collapse never re-triggers it.
+  // The actual re-read is idle-gated by `requestRowsReconcile`.
+  useEffect(() => {
+    if (reconcileTrigger === lastReconcileTrigger.current) return;
+    lastReconcileTrigger.current = reconcileTrigger;
+    requestRowsReconcile();
+  }, [reconcileTrigger, requestRowsReconcile]);
+
+  // Re-run a deferred rows reconcile the moment every superseding mutation has
+  // settled (directive A). No-ops unless a reconcile was actually pending.
+  useEffect(() => {
+    return guard.onSettle(() => {
+      if (rowsReconcilePendingRef.current) {
+        rowsReconcilePendingRef.current = false;
+        requestRowsReconcile();
+      }
+    });
+  }, [guard, requestRowsReconcile]);
 
   // Tell the parent whether any row mutation is in flight so it can freeze the
   // bulk switch while a per-row PATCH runs (the inverse of `bulkSaving`).

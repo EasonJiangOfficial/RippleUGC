@@ -37,6 +37,7 @@ import {
   useDigestMutationGuard,
   DIGEST_PATCH_TIMEOUT_MS,
   DIGEST_RECONCILE_BACKOFF_MS,
+  DIGEST_RECONCILE_READ_TIMEOUT_MS,
   reconcileWithBackoff,
 } from "./useDigestMutationGuard";
 import type { AlertsVariant } from "./useUnreadAlerts";
@@ -97,6 +98,24 @@ export function AlertsDigestToggle({ variant }: AlertsDigestToggleProps) {
   // failed/converged outcome (a retry started while a prior loop is mid-flight
   // must not have the stale loop stomp its result).
   const countsReconcileGen = useRef(0);
+  // A counts reconcile was requested (or yielded) while a mutation was still in
+  // flight (round 7, directive A). The guard's settle subscription re-runs it
+  // the instant every superseding mutation has settled, so a reconcile can never
+  // apply stale counts over a still-committing PATCH.
+  const countsReconcilePendingRef = useRef(false);
+  // Ref to the latest `requestCountsReconcile` so the reconcile loop can re-arm
+  // itself on a `yielded` outcome without a circular useCallback dependency.
+  const requestCountsReconcileRef = useRef<() => void>(() => {});
+  // Set once on unmount so a reconcile backoff loop still sleeping between reads
+  // stops immediately (its next `shouldYield` short-circuits) and the yield
+  // re-arm is suppressed — no orphaned reconcile GET fires after the component
+  // is gone (and, in tests, no read bleeds into the next test's fetch mock).
+  const unmountedRef = useRef(false);
+  useEffect(() => {
+    return () => {
+      unmountedRef.current = true;
+    };
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -116,24 +135,37 @@ export function AlertsDigestToggle({ variant }: AlertsDigestToggleProps) {
     };
   }, [bulkUrl]);
 
-  // Re-read the authoritative aggregate counts from the server after an
-  // AMBIGUOUS PATCH (timeout) where blind-reverting the optimistic value could
-  // lie if the write actually committed (finding 3). Uses a BOUNDED-BACKOFF
-  // schedule: aborting the browser fetch does not cancel the server write, so a
-  // late commit can land after the first re-read — the last successful read
-  // wins. If every read fails, flag the failure so a retry affordance shows. An
-  // in-progress newer mutation (epoch advanced) causes a yield so we never
-  // clobber its state.
-  const reconcileCounts = useCallback((): Promise<void> => {
+  // Run the bounded-backoff re-read of the authoritative aggregate counts after
+  // an AMBIGUOUS PATCH (timeout) where blind-reverting the optimistic value could
+  // lie if the write actually committed (finding 3). Aborting the browser fetch
+  // does not cancel the server write, so a late commit can land after the first
+  // re-read — the LAST successful read wins. Each read gets its OWN
+  // AbortController timeout (round 7, directive D) so a reconcile GET that never
+  // settles can't block the schedule forever. If every read fails, flag the
+  // failure so a retry affordance shows. If a newer mutation supersedes us
+  // (epoch advanced) we YIELD and re-arm — the re-run fires once that mutation
+  // settles (directive A), so a yield never strands stale counts.
+  //
+  // Invariant: `runCountsReconcile` is only ever invoked when the guard is idle
+  // (via `requestCountsReconcile`), so it never races a mutation that is still
+  // dispatching.
+  const runCountsReconcile = useCallback((): Promise<void> => {
     const gen = ++countsReconcileGen.current;
     const epochAtStart = guard.readEpoch();
     const shouldYield = () =>
-      gen !== countsReconcileGen.current || guard.readEpoch() !== epochAtStart;
+      gen !== countsReconcileGen.current ||
+      unmountedRef.current ||
+      guard.readEpoch() !== epochAtStart;
     setCountsReconcileFailed(false);
     return reconcileWithBackoff(
       async () => {
+        const controller = new AbortController();
+        const t = setTimeout(
+          () => controller.abort(),
+          DIGEST_RECONCILE_READ_TIMEOUT_MS,
+        );
         try {
-          const r = await fetch(bulkUrl);
+          const r = await fetch(bulkUrl, { signal: controller.signal });
           if (!r.ok) return false;
           const d = (await r.json()) as DigestCounts;
           if (shouldYield()) return false;
@@ -144,27 +176,59 @@ export function AlertsDigestToggle({ variant }: AlertsDigestToggleProps) {
           return true;
         } catch {
           return false;
+        } finally {
+          clearTimeout(t);
         }
       },
       shouldYield,
       DIGEST_RECONCILE_BACKOFF_MS,
     ).then((outcome) => {
-      if (gen === countsReconcileGen.current) {
-        setCountsReconcileFailed(outcome === "failed");
-      }
+      if (gen !== countsReconcileGen.current) return;
+      if (outcome === "failed") setCountsReconcileFailed(true);
+      // Superseded by a newer mutation — re-arm; the settle subscription (or an
+      // immediate idle re-check) runs it again once that mutation settles.
+      else if (outcome === "yielded") requestCountsReconcileRef.current();
     });
   }, [bulkUrl, guard]);
 
+  // Gate the counts reconcile on idle (round 7, directive A). If any mutation is
+  // in flight, mark it pending; the guard's settle subscription re-runs it the
+  // instant the last mutation releases. Only when the guard is idle do we start
+  // the bounded-backoff read immediately.
+  const requestCountsReconcile = useCallback(() => {
+    if (unmountedRef.current) return;
+    if (!guard.isIdle()) {
+      countsReconcilePendingRef.current = true;
+      return;
+    }
+    countsReconcilePendingRef.current = false;
+    void runCountsReconcile();
+  }, [guard, runCountsReconcile]);
+  requestCountsReconcileRef.current = requestCountsReconcile;
+
+  // Re-run a deferred counts reconcile the moment every superseding mutation has
+  // settled (directive A). Nothing happens unless a reconcile was actually
+  // pending, so ordinary successful mutations don't trigger a re-read.
+  useEffect(() => {
+    return guard.onSettle(() => {
+      if (countsReconcilePendingRef.current) {
+        countsReconcilePendingRef.current = false;
+        requestCountsReconcile();
+      }
+    });
+  }, [guard, requestCountsReconcile]);
+
   // Single coherent reconciliation entry point (round 6). Drives BOTH state
   // slices from one call: bumps the parent-owned signal so the per-creator list
-  // re-reads its rows, and re-reads the aggregate counts here. Invoked on a bulk
-  // timeout, on a per-creator row timeout (via `onRequestReconcile` from the
-  // list), and by the retry affordances. The mutation lock is released by the
-  // caller's `finally` BEFORE this runs — reconciliation never holds the lock.
+  // re-reads its rows, and requests the aggregate counts re-read here. Invoked on
+  // a bulk timeout, on a per-creator row timeout (via `onRequestReconcile` from
+  // the list), and by the retry affordances. Both slices are idle-gated
+  // (directive A): if a mutation is still in flight the reconcile defers until it
+  // settles, never clobbering a still-committing PATCH.
   const reconcile = useCallback(() => {
     setReconcileSignal((s) => s + 1);
-    void reconcileCounts();
-  }, [reconcileCounts]);
+    requestCountsReconcile();
+  }, [requestCountsReconcile]);
 
   const { enabledCount, totalCount } = counts;
   const allEnabled = totalCount > 0 && enabledCount === totalCount;
@@ -180,8 +244,18 @@ export function AlertsDigestToggle({ variant }: AlertsDigestToggleProps) {
     // Optimistic — revert on failure so the switch never lies about state.
     // next ? totalCount : 0 is inherently within [0, totalCount].
     const prev = counts;
-    setCounts({ enabledCount: next ? totalCount : 0, totalCount });
+    const optimistic: DigestCounts = {
+      enabledCount: next ? totalCount : 0,
+      totalCount,
+    };
+    setCounts(optimistic);
     setSaving(true);
+    // Bump the shared epoch at DISPATCH, exactly like a row mutation (round 7,
+    // directive B — removes the old bulk-vs-row asymmetry). A counts reconcile
+    // or per-creator list GET already in flight is invalidated the INSTANT the
+    // bulk set is dispatched, not only when it commits, so a stale read started
+    // before this click can never apply old counts over the optimistic value.
+    guard.bumpEpoch();
     // Bound the PATCH: a stalled fetch that never settles would otherwise hold
     // the bulk lock (and the `saving` freeze) until reload (finding 3).
     const controller = new AbortController();
@@ -200,10 +274,18 @@ export function AlertsDigestToggle({ variant }: AlertsDigestToggleProps) {
       toast.success(
         next ? "Daily digest on for all creators" : "Daily digest off for all creators",
       );
-      // Mutation applied — invalidate any per-creator list GET currently in
-      // flight (it may carry pre-bulk flags), THEN mirror the new value onto
-      // already-loaded rows.
+      // Completion bump (round 7, directive B — symmetry with the row path): a
+      // list GET / counts reconcile that STARTED after the dispatch bump
+      // snapshots the post-dispatch epoch, so only a completion bump marks it
+      // stale.
       guard.bumpEpoch();
+      // Reassert the authoritative post-bulk counts (round 7, directive C). A
+      // concurrent reconcile read may have applied stale counts while this PATCH
+      // was in flight; the committed bulk value wins. (`optimistic` IS the
+      // authoritative post-bulk aggregate: every creator set to `next`.) If a
+      // reconcile is still pending it re-runs after this mutation settles
+      // (directive A) and reads the same truth.
+      setCounts(optimistic);
       setBulkChange((prevChange) => ({
         value: next,
         version: (prevChange?.version ?? 0) + 1,
@@ -222,11 +304,16 @@ export function AlertsDigestToggle({ variant }: AlertsDigestToggleProps) {
         toast.error("Digest update timed out — refreshing");
       } else {
         setCounts(prev);
+        // The rollback is itself a state change a stale GET must not undo
+        // (symmetry with the row path — directive B).
+        guard.bumpEpoch();
         toast.error("Could not update the digest setting");
       }
     } finally {
       clearTimeout(timer);
       setSaving(false);
+      // Releasing to idle fires the guard's settle subscription, which re-runs
+      // any reconcile that was deferred because this mutation was in flight.
       guard.releaseBulk();
     }
   };
