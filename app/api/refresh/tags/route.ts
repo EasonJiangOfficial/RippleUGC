@@ -18,9 +18,13 @@ export async function GET() {
   // campaign or org linkage in the schema. There is therefore no way to narrow M's
   // tags to the claim org the "View as" session is bound to, so under impersonation
   // we deny by returning an EMPTY list rather than exposing M's cross-org private
-  // taxonomy to the leader. Self-access is byte-identical (impersonating === false).
+  // taxonomy to the leader. `readOnly: true` tells the client to hide the tag
+  // mutation controls (create / delete / refresh / assign) so the leader isn't
+  // shown a live-looking UI that would only 403 at the middleware (P1-GATE2 F7).
+  // Self-access omits the flag → controls render (impersonating === false), so the
+  // normal creator response is byte-identical.
   if (impersonating) {
-    return NextResponse.json({ tags: [] });
+    return NextResponse.json({ tags: [], readOnly: true });
   }
 
   const tags = await listUserRefreshTags(userId!);

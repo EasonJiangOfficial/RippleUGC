@@ -71,16 +71,21 @@ describe("GET /api/refresh/tags — impersonation deny fail-closed", () => {
     expect(res.status).toBe(200);
     const body = await res.json();
     expect(body.tags).toEqual([]);
+    // readOnly: true tells the client to hide the create/delete/refresh/assign
+    // controls (they all 403 at the middleware) — P1-GATE2 F7.
+    expect(body.readOnly).toBe(true);
     // M's private cross-org taxonomy is never even read.
     expect(mocks.listUserRefreshTags).not.toHaveBeenCalled();
   });
 
-  it("self-session (not impersonating) is byte-identical: full tag list", async () => {
+  it("self-session (not impersonating) is byte-identical: full tag list, NO readOnly flag", async () => {
     selfSession();
 
     const res = await GET_TAGS();
     const body = await res.json();
     expect(body.tags).toHaveLength(1);
+    // The normal creator response must not carry the read-only flag (byte-identical).
+    expect(body.readOnly).toBeUndefined();
     expect(mocks.listUserRefreshTags).toHaveBeenCalledWith(MEMBER);
   });
 });

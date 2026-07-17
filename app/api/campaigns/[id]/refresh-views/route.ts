@@ -18,6 +18,7 @@ import {
   type EffectivePlanUser,
 } from "@/lib/plan";
 import { resolveActingUserId } from "@/lib/community";
+import { sessionControlsCampaign } from "@/lib/community/session-scope";
 import { prisma } from "@/lib/prisma";
 import { getSiteSettings } from "@/lib/site-settings";
 import { syncPostsForAccount } from "@/lib/providers";
@@ -257,17 +258,36 @@ export async function POST(_req: NextRequest, { params }: Params) {
 }
 
 export async function GET(_req: NextRequest, { params }: Params) {
-  const { actingUserId: userId, error } = await resolveActingUserId();
+  const {
+    actingUserId: userId,
+    scopeOrgId,
+    impersonating,
+    error,
+  } = await resolveActingUserId();
   if (error) return error;
 
   const { id } = await params;
 
   const campaign = await prisma.campaign.findFirst({
     where: { id, userId: userId! },
-    select: { id: true },
+    // Tenant columns feed the canonical session-scope guard below (standalone-
+    // master replicas carry brandId null + a masterCampaignId).
+    select: { id: true, userId: true, brandId: true, masterCampaignId: true },
   });
 
   if (!campaign) {
+    return NextResponse.json({ error: "Not found" }, { status: 404 });
+  }
+
+  // Impersonation scope (TENANT-BOUND / auth seam, P1-GATE2 F3): the acting id is
+  // the impersonated member M, so a bare `{ id, userId }` match would hand a
+  // leader "viewing as" M the subscription-derived refresh allowance + usage +
+  // ownership confirmation for a campaign owned by ANOTHER brand M belongs to.
+  // Admit iff the campaign's owning org === the bound org (`scopeOrgId`); runs
+  // BEFORE any user / site-settings read so a denied request performs no further
+  // work. 404 (matches the ownership miss above — never reveal a foreign id
+  // exists). No-op / byte-identical when not impersonating.
+  if (impersonating && !(await sessionControlsCampaign(scopeOrgId!, campaign))) {
     return NextResponse.json({ error: "Not found" }, { status: 404 });
   }
 

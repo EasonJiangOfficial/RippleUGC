@@ -382,7 +382,7 @@ describe("campaign analytics · impersonation (View as)", () => {
     });
   });
 
-  it("403s an impersonating leader whose BOUND org does NOT control this campaign", async () => {
+  it("404s an impersonating leader whose BOUND org does NOT control this campaign", async () => {
     // Another brand's leader (bound to 'other-brand') impersonates a shared
     // creator who IS a participant here — the tenant guard must still deny THIS
     // campaign's analytics because the bound org !== the campaign's brand.
@@ -396,9 +396,11 @@ describe("campaign analytics · impersonation (View as)", () => {
     });
     mockPrisma.connectedAccount.findFirst.mockResolvedValue({ id: "acc-1" });
     const res = await GET(req(), ctx());
-    expect(res.status).toBe(403);
+    // 404 (not 403) so a foreign campaign is indistinguishable from a missing one
+    // — the impersonation guard must not be an existence oracle (P1-GATE2 F6).
+    expect(res.status).toBe(404);
     const body = await res.json();
-    expect(body.error).toMatch(/not authorized/i);
+    expect(body.error).toMatch(/not found/i);
     expect(mockPrisma.platformPost.findMany).not.toHaveBeenCalled();
     // Canonical brand-tenant compare short-circuits — the widening brandTeamMember
     // enumeration is gone.

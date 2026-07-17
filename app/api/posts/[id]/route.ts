@@ -956,17 +956,30 @@ async function handlePlatformPostFallback(
   if (unified && unified.links.length > 0) {
     const firstPost = unified.links[0].platformPost;
     const campaign = firstPost.connectedAccount.campaign;
-    // Impersonation scope: the synced group is admissible only if its display
-    // campaign is owned by the bound org (`scopeOrgId`). No campaign (unattached
-    // account) → denied under impersonation (fail-closed). No-op for self.
-    if (
-      scope.impersonating &&
-      (!campaign ||
-        !(
-          await scopeControlledCampaignIds(scope.scopeOrgId!, [campaign.id])
-        ).has(campaign.id))
-    ) {
-      return NextResponse.json({ error: "Not found" }, { status: 404 });
+    // Impersonation scope (TENANT-BOUND, P1-GATE2 F4): the fallback serializes
+    // EVERY linked post's handle, metrics, media/permalink and payout inputs — so
+    // it is NOT enough to gate the whole group on links[0]'s campaign. Account
+    // reassignment (app/api/accounts/[id]/route.ts) can split a unified group
+    // across orgs; a group whose FIRST link is org A but which also carries an
+    // org-B link would then leak org B's row to a "View as" org-A leader. Admit
+    // the group only if EVERY link's campaign is owned by the bound org
+    // (`scopeOrgId`); any link with no campaign linkage, or any cross-org link,
+    // denies the whole group (fail-closed). 404 — never reveal a foreign id
+    // exists. No-op / byte-identical when not impersonating.
+    if (scope.impersonating) {
+      const linkCampaignIds = unified.links.map(
+        (l) => l.platformPost.connectedAccount.campaign?.id ?? null,
+      );
+      if (linkCampaignIds.some((cid) => cid === null)) {
+        return NextResponse.json({ error: "Not found" }, { status: 404 });
+      }
+      const allowed = await scopeControlledCampaignIds(
+        scope.scopeOrgId!,
+        linkCampaignIds as string[],
+      );
+      if (!(linkCampaignIds as string[]).every((cid) => allowed.has(cid))) {
+        return NextResponse.json({ error: "Not found" }, { status: 404 });
+      }
     }
     const allLinkedPosts = unified.links.map((l) => l.platformPost);
 

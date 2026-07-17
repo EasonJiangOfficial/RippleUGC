@@ -67,8 +67,18 @@ beforeEach(() => {
   mocks.prisma.campaign.findFirst.mockResolvedValue(CAMPAIGN);
 });
 
+/** ConnectedAccount secret columns that must NEVER be queried into this response. */
+const CREDENTIAL_KEYS = [
+  "accessToken",
+  "refreshToken",
+  "pageAccessToken",
+  "browserCookies",
+  "proxyUrl",
+  "fingerprintSeed",
+];
+
 describe("PATCH /api/campaigns/[id] — connectedAccounts include filter", () => {
-  it("requests connectedAccounts scoped to disconnectedAt: null on the update include", async () => {
+  it("scopes connectedAccounts to disconnectedAt: null AND selects a response-safe projection (no credentials queried, P1-GATE2 F5)", async () => {
     mocks.prisma.campaign.update.mockResolvedValue({
       ...CAMPAIGN,
       name: "Renamed",
@@ -79,9 +89,24 @@ describe("PATCH /api/campaigns/[id] — connectedAccounts include filter", () =>
 
     expect(res.status).toBe(200);
     const call = mocks.prisma.campaign.update.mock.calls[0][0];
-    expect(call.include).toEqual({
-      connectedAccounts: { where: { disconnectedAt: null } },
-    });
+    const node = call.include.connectedAccounts as {
+      where?: unknown;
+      select?: Record<string, unknown>;
+    };
+    // Soft-disconnected rows still excluded at the DB level.
+    expect(node.where).toEqual({ disconnectedAt: null });
+    // A bare `connectedAccounts: true` / a where-only include (the leaky shapes)
+    // would have NO select — the sentinel is the explicit field projection.
+    expect(node.select).toBeTruthy();
+    const select = node.select!;
+    // No AES-256-GCM ciphertext / proxy / fingerprint column is ever queried.
+    for (const key of CREDENTIAL_KEYS) {
+      expect(select[key]).toBeUndefined();
+    }
+    // The identity/status fields the campaign + connect views render survive.
+    expect(select.id).toBe(true);
+    expect(select.platform).toBe(true);
+    expect(select.username).toBe(true);
   });
 
   it("never surfaces a disconnected account even if Prisma's mock ignores the where clause", async () => {

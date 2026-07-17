@@ -134,13 +134,17 @@ export async function GET(
   // owner) replaces the prior inline copy, which authorized ANY brand the
   // session user managed (widening) and had no replica handling. Runs BEFORE any
   // roster/payment reads and covers BOTH the creators and videos views below.
+  // 404 (not 403) so a foreign program the shared member belongs to is
+  // indistinguishable from a missing one — the impersonation guard must not
+  // become an existence oracle (P1-GATE2 F6). Matches this route's not-found
+  // shape above.
   if (
     acting.impersonating &&
     !(await sessionControlsCampaign(acting.scopeOrgId!, campaign))
   ) {
     return NextResponse.json(
-      { error: "Not authorized for this campaign" },
-      { status: 403 },
+      { error: "Campaign not found or not a brand campaign" },
+      { status: 404 },
     );
   }
 

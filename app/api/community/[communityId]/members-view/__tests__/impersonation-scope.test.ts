@@ -87,13 +87,15 @@ beforeEach(() => {
 });
 
 describe("GET members-view — impersonation cross-community scope", () => {
-  it("403s a leader (bound to community A) viewing M for community B — membership never checked", async () => {
+  it("404s a leader (bound to community A) viewing M for community B — membership never checked", async () => {
     viewingAs(COMMUNITY_A);
 
     const res = await call(COMMUNITY_B);
-    expect(res.status).toBe(403);
+    // 404 (not 403) so a foreign community is indistinguishable from a missing one
+    // — the impersonation guard must not be an existence oracle (P1-GATE2 F6).
+    expect(res.status).toBe(404);
     const body = await res.json();
-    expect(body.error).toMatch(/not a member/i);
+    expect(body.error).toMatch(/not found/i);
     expect(mocks.prisma.brandMembership.findUnique).not.toHaveBeenCalled();
     expect(mocks.aggregateMemberLeaderboard).not.toHaveBeenCalled();
   });

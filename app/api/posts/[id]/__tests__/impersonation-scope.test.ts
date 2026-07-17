@@ -267,3 +267,134 @@ describe("GET /api/posts/[id] — impersonation tenant scope (synced fallback pa
     expect(body.campaign.id).toBe("campA");
   });
 });
+
+/**
+ * One UnifiedVideo link's platformPost (fallback group path). `campaignId` null
+ * → the link's connectedAccount.campaign is null (fail-closed under scope).
+ */
+function linkedPlatformPost(postId: string, campaignId: string | null) {
+  return {
+    id: postId,
+    platform: "TIKTOK",
+    platformPostId: `tt-${postId}`,
+    caption: "grouped",
+    mediaUrl: null,
+    permalinkUrl: null,
+    viewCount: 500,
+    likeCount: 0,
+    commentCount: 0,
+    postedAt: new Date("2026-04-15T00:00:00Z"),
+    paymentPerVideoSnapshot: null,
+    basePayMinViewsSnapshot: 0,
+    viewBonusesSnapshot: null,
+    viewBonusModeSnapshot: "REPLACE",
+    cpmRateSnapshot: null,
+    cpmViewUnitSnapshot: 1000,
+    cpmCapViewsSnapshot: null,
+    cpmTiersSnapshot: null,
+    cpmModeSnapshot: "ADD",
+    cpmMinViewsSnapshot: null,
+    tierEvaluationModeSnapshot: "PER_VIDEO",
+    manualEarningsOverride: null,
+    connectedAccount: {
+      id: `acc-${postId}`,
+      platform: "TIKTOK",
+      username: `creator_${postId}`,
+      campaign:
+        campaignId === null
+          ? null
+          : {
+              id: campaignId,
+              name: `C-${campaignId}`,
+              color: "#000",
+              paymentPerVideo: null,
+              basePayMinViews: 0,
+              viewBonuses: null,
+              viewBonusMode: "REPLACE",
+              cpmRate: null,
+              cpmViewUnit: 1000,
+              cpmCapViews: null,
+              cpmTiers: null,
+              cpmMode: "ADD",
+              cpmMinViews: null,
+              tierEvaluationMode: "PER_VIDEO",
+            },
+    },
+  };
+}
+
+/** A UnifiedVideo group whose links belong to the given campaigns (in order). */
+function unifiedGroup(...campaignIds: (string | null)[]) {
+  return {
+    id: "uv-1",
+    label: "grouped clip",
+    links: campaignIds.map((cid, i) => ({
+      id: `l-${i}`,
+      platformPost: linkedPlatformPost(`pp-${i}`, cid),
+    })),
+  };
+}
+
+describe("GET /api/posts/[id] — impersonation tenant scope (UnifiedVideo group, F4)", () => {
+  it("404s a group whose FIRST link is the bound org but which ALSO carries a FOREIGN org-B link (per-link, not links[0])", async () => {
+    viewingAs(ORG_A);
+    scheduledPostFindFirstMock.mockResolvedValue(null); // → fallback
+    // links[0]=campA (bound) but links[1]=campB (foreign): the whole group denies.
+    unifiedVideoFindFirstMock.mockResolvedValue(unifiedGroup("campA", "campB"));
+
+    const res = await GET(req(), params);
+    expect(res.status).toBe(404);
+    expect((await res.json()).error).toBe("Not found");
+  });
+
+  it("404s a group where ANY link has no campaign linkage (fail-closed) — scope resolver never consulted", async () => {
+    viewingAs(ORG_A);
+    scheduledPostFindFirstMock.mockResolvedValue(null);
+    unifiedVideoFindFirstMock.mockResolvedValue(unifiedGroup("campA", null));
+
+    const res = await GET(req(), params);
+    expect(res.status).toBe(404);
+    // A null-campaign link short-circuits BEFORE the tenant lookup.
+    expect(campaignFindManyMock).not.toHaveBeenCalled();
+  });
+
+  it("404s a group whose only link is a foreign org-B campaign", async () => {
+    viewingAs(ORG_A);
+    scheduledPostFindFirstMock.mockResolvedValue(null);
+    unifiedVideoFindFirstMock.mockResolvedValue(unifiedGroup("campB"));
+
+    const res = await GET(req(), params);
+    expect(res.status).toBe(404);
+  });
+
+  it("serves a group whose EVERY link is owned by the bound org (200)", async () => {
+    viewingAs(ORG_A);
+    scheduledPostFindFirstMock.mockResolvedValue(null);
+    unifiedVideoFindFirstMock.mockResolvedValue(unifiedGroup("campA", "campA"));
+
+    const res = await GET(req(), params);
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body._type).toBe("synced");
+    expect(body.campaign.id).toBe("campA");
+    // No foreign handle/name leaked into the serialized group.
+    expect(JSON.stringify(body)).not.toContain("campB");
+  });
+
+  it("self-session (not impersonating) is byte-identical: a mixed org-A/org-B group still serves in full", async () => {
+    resolveActingUserIdMock.mockResolvedValue({
+      actingUserId: MEMBER,
+      sessionUserId: MEMBER,
+      scopeOrgId: null,
+      impersonating: false,
+      error: null,
+    });
+    scheduledPostFindFirstMock.mockResolvedValue(null);
+    unifiedVideoFindFirstMock.mockResolvedValue(unifiedGroup("campA", "campB"));
+
+    const res = await GET(req(), params);
+    expect(res.status).toBe(200);
+    // The tenant guard never ran off-impersonation.
+    expect(campaignFindManyMock).not.toHaveBeenCalled();
+  });
+});

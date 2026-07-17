@@ -23,7 +23,7 @@ const mocks = vi.hoisted(() => ({
   matchQueueAdd: vi.fn(),
   prisma: {
     user: { findUnique: vi.fn() },
-    campaign: { findFirst: vi.fn() },
+    campaign: { findFirst: vi.fn(), findUnique: vi.fn() },
   },
 }));
 
@@ -58,7 +58,7 @@ vi.mock("@/lib/refresh-cap", () => ({
   claimDailyRefresh: (...a: unknown[]) => mocks.claimDailyRefresh(...a),
 }));
 
-import { POST } from "@/app/api/campaigns/[id]/refresh-views/route";
+import { POST, GET } from "@/app/api/campaigns/[id]/refresh-views/route";
 
 const CAMPAIGN_ID = "camp-1";
 
@@ -183,5 +183,130 @@ describe("POST /api/campaigns/[id]/refresh-views — platform coverage", () => {
     expect(mocks.syncPostsForAccount).toHaveBeenCalledTimes(1);
     // The token-expired account never reaches its follower refresh either.
     expect(mocks.syncFollowerCount).toHaveBeenCalledTimes(1);
+  });
+});
+
+// ── GET /api/campaigns/[id]/refresh-views — impersonation tenant scope (F3) ──
+//
+// The GET returns a campaign's subscription-derived refresh allowance + usage +
+// (implicitly) confirmation the campaign exists. The acting id is the
+// impersonated member M, so a bare `{ id, userId: M }` match would hand a leader
+// "viewing as" M that data for a campaign owned by ANOTHER brand M belongs to.
+// Admit iff the campaign's owning org === the bound org (`scopeOrgId`); 404
+// otherwise (never reveal a foreign id exists). No user/site-settings read on a
+// denied request. Self-access is byte-identical.
+const ORG_A = "brand-A";
+const ORG_B = "brand-B";
+const MEMBER = "member-M";
+
+function getReq() {
+  return new NextRequest(
+    `http://localhost/api/campaigns/${CAMPAIGN_ID}/refresh-views`,
+  );
+}
+function invokeGet() {
+  return GET(getReq(), { params: Promise.resolve({ id: CAMPAIGN_ID }) });
+}
+function campaignRow(over: Record<string, unknown> = {}) {
+  return {
+    id: CAMPAIGN_ID,
+    userId: MEMBER,
+    brandId: null,
+    masterCampaignId: null,
+    ...over,
+  };
+}
+function viewingAs(scopeOrgId: string) {
+  mocks.resolveActingUserId.mockResolvedValue({
+    actingUserId: MEMBER,
+    sessionUserId: "leader-L",
+    scopeOrgId,
+    impersonating: true,
+    error: null,
+  });
+}
+
+describe("GET /api/campaigns/[id]/refresh-views — impersonation tenant scope (F3)", () => {
+  it("404s a leader (bound to org A) viewing M for a FOREIGN brand-B campaign — no user/allowance read", async () => {
+    viewingAs(ORG_A);
+    mocks.prisma.campaign.findFirst.mockResolvedValue(campaignRow({ brandId: ORG_B }));
+
+    const res = await invokeGet();
+    expect(res.status).toBe(404);
+    expect((await res.json()).error).toBe("Not found");
+    // Denied BEFORE any subscription/allowance read.
+    expect(mocks.prisma.user.findUnique).not.toHaveBeenCalled();
+    expect(mocks.getSiteSettings).not.toHaveBeenCalled();
+  });
+
+  it("404s (fail-closed) a plain personal campaign (brandId null, no master) under impersonation", async () => {
+    viewingAs(ORG_A);
+    mocks.prisma.campaign.findFirst.mockResolvedValue(
+      campaignRow({ brandId: null, masterCampaignId: null }),
+    );
+
+    const res = await invokeGet();
+    expect(res.status).toBe(404);
+    // No org owns a personal campaign → no master resolution attempted.
+    expect(mocks.prisma.campaign.findUnique).not.toHaveBeenCalled();
+    expect(mocks.prisma.user.findUnique).not.toHaveBeenCalled();
+  });
+
+  it("404s a standalone-master replica whose master belongs to a FOREIGN org", async () => {
+    viewingAs(ORG_A);
+    mocks.prisma.campaign.findFirst.mockResolvedValue(
+      campaignRow({ brandId: null, masterCampaignId: "master-foreign" }),
+    );
+    mocks.prisma.campaign.findUnique.mockResolvedValue({ brandId: null, userId: ORG_B });
+
+    const res = await invokeGet();
+    expect(res.status).toBe(404);
+    expect(mocks.prisma.user.findUnique).not.toHaveBeenCalled();
+  });
+
+  it("200s for a brand campaign whose brand IS the bound org — allowance served", async () => {
+    viewingAs(ORG_A);
+    mocks.prisma.campaign.findFirst.mockResolvedValue(campaignRow({ brandId: ORG_A }));
+    mocks.prisma.user.findUnique.mockResolvedValue({
+      plan: "PRO",
+      stripeSubscriptionId: "sub_1",
+      trialEndsAt: null,
+      trialDecisionMade: true,
+      adminRole: "NONE",
+      dashboardRefreshCount: 0,
+      dashboardRefreshDate: null,
+    });
+
+    const res = await invokeGet();
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.maxRefreshes).toBe(3);
+    expect(body.refreshesRemaining).toBe(3);
+    expect(mocks.prisma.user.findUnique).toHaveBeenCalled();
+  });
+
+  it("self-session (not impersonating) is byte-identical: a foreign brand-B campaign's allowance still serves", async () => {
+    mocks.resolveActingUserId.mockResolvedValue({
+      actingUserId: MEMBER,
+      sessionUserId: MEMBER,
+      scopeOrgId: null,
+      impersonating: false,
+      error: null,
+    });
+    mocks.prisma.campaign.findFirst.mockResolvedValue(campaignRow({ brandId: ORG_B }));
+    mocks.prisma.user.findUnique.mockResolvedValue({
+      plan: "PRO",
+      stripeSubscriptionId: "sub_1",
+      trialEndsAt: null,
+      trialDecisionMade: true,
+      adminRole: "NONE",
+      dashboardRefreshCount: 0,
+      dashboardRefreshDate: null,
+    });
+
+    const res = await invokeGet();
+    expect(res.status).toBe(200);
+    // No tenant guard ran off-impersonation.
+    expect(mocks.prisma.campaign.findUnique).not.toHaveBeenCalled();
   });
 });

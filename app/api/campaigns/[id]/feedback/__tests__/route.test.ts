@@ -374,7 +374,9 @@ describe("campaign feedback feed · impersonation (View as)", () => {
     // The impersonated creator IS a member of the campaign's brand…
     mockPrisma.brandMembership.findUnique.mockResolvedValue({ id: "bm-1" });
     const res = await GET(new Request("http://t/"), ctx());
-    expect(res.status).toBe(403);
+    // 404 (not 403) so a foreign campaign is indistinguishable from a missing one
+    // — the impersonation guard must not be an existence oracle (P1-GATE2 F6).
+    expect(res.status).toBe(404);
     // Blocked before the feedback fan-out — no post read, and the canonical
     // brand-tenant compare never enumerates brandTeamMember.
     expect(mockPrisma.scheduledPost.findMany).not.toHaveBeenCalled();

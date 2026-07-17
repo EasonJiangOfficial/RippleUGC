@@ -79,12 +79,14 @@ beforeEach(() => {
 });
 
 describe("GET /api/campaigns/[id]/videos/earnings — impersonation tenant scope", () => {
-  it("R2-1: rejects (403) a foreign-brand campaign — no post read, no master lookup", async () => {
+  it("R2-1: rejects (404) a foreign-brand campaign — no post read, no master lookup", async () => {
     mockPrisma.campaign.findFirst.mockResolvedValue(campaignRow({ brandId: ORG_B }));
 
     const res = await GET(req(), params);
-    expect(res.status).toBe(403);
-    expect((await res.json()).error).toBe("Not authorized for this campaign");
+    // 404 (not 403) so a foreign campaign is indistinguishable from a missing one
+    // — the guard must not be an existence oracle (P1-GATE2 F6).
+    expect(res.status).toBe(404);
+    expect((await res.json()).error).toBe("Not found");
     // No per-video earnings ever fetched for a foreign-tenant campaign.
     expect(mockPrisma.platformPost.findMany).not.toHaveBeenCalled();
     // Brand tenant matched directly → no master resolution needed.
@@ -117,25 +119,25 @@ describe("GET /api/campaigns/[id]/videos/earnings — impersonation tenant scope
     expect(mockPrisma.platformPost.findMany).toHaveBeenCalled();
   });
 
-  it("R2-2: rejects (403) a plain personal campaign (brandId null, no master) — no master lookup", async () => {
+  it("R2-2: rejects (404) a plain personal campaign (brandId null, no master) — no master lookup", async () => {
     mockPrisma.campaign.findFirst.mockResolvedValue(
       campaignRow({ brandId: null, masterCampaignId: null }),
     );
 
     const res = await GET(req(), params);
-    expect(res.status).toBe(403);
+    expect(res.status).toBe(404);
     expect(mockPrisma.campaign.findUnique).not.toHaveBeenCalled();
     expect(mockPrisma.platformPost.findMany).not.toHaveBeenCalled();
   });
 
-  it("R2-2: rejects (403) a replica whose master belongs to a FOREIGN org", async () => {
+  it("R2-2: rejects (404) a replica whose master belongs to a FOREIGN org", async () => {
     mockPrisma.campaign.findFirst.mockResolvedValue(
       campaignRow({ brandId: null, masterCampaignId: "masterForeign" }),
     );
     mockPrisma.campaign.findUnique.mockResolvedValue({ brandId: null, userId: ORG_B });
 
     const res = await GET(req(), params);
-    expect(res.status).toBe(403);
+    expect(res.status).toBe(404);
     expect(mockPrisma.platformPost.findMany).not.toHaveBeenCalled();
   });
 

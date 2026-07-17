@@ -493,7 +493,7 @@ describe("campaign leaderboard · impersonation (View as)", () => {
     });
   });
 
-  it("403s an impersonating leader whose BOUND org does NOT control this campaign, even if the acting member IS a participant", async () => {
+  it("404s an impersonating leader whose BOUND org does NOT control this campaign, even if the acting member IS a participant", async () => {
     // Leader is bound to org 'other-org' but the campaign belongs to BRAND. The
     // shared member VIEWER is a legitimate participant (so the participant check
     // passes on the ACTING id) — only the tenant guard closes the cross-org read.
@@ -508,8 +508,10 @@ describe("campaign leaderboard · impersonation (View as)", () => {
     mockPrisma.connectedAccount.findFirst.mockResolvedValue({ id: "acc-1" });
 
     const res = await GET(new Request("http://t/"), ctx());
-    expect(res.status).toBe(403);
-    expect((await res.json()).error).toBe("Not authorized for this campaign");
+    // 404 (not 403) so a foreign campaign is indistinguishable from a missing one
+    // — the impersonation guard must not be an existence oracle (P1-GATE2 F6).
+    expect(res.status).toBe(404);
+    expect((await res.json()).error).toBe("Campaign not found");
     // Blocked BEFORE the eligibility / board aggregation reads.
     expect(mockPrisma.user.findMany).not.toHaveBeenCalled();
   });

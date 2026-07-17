@@ -76,13 +76,12 @@ export async function GET(_req: NextRequest, { params }: Params) {
   // read per-video earnings for a campaign owned by ANOTHER brand M happens to
   // belong to. Admit the campaign iff its owning org === the org the "View as"
   // session is bound to (`scopeOrgId`) — brand tenant, or a standalone-master
-  // replica whose master belongs to that org; 403 otherwise. No-op when not
-  // impersonating, so normal creator self-access is byte-identical.
+  // replica whose master belongs to that org. 404 (not 403) so a foreign
+  // campaign M owns is indistinguishable from a missing one — the guard must not
+  // become an existence oracle (P1-GATE2 F6); matches the ownership miss above.
+  // No-op when not impersonating, so normal creator self-access is byte-identical.
   if (impersonating && !(await sessionControlsCampaign(scopeOrgId!, campaign))) {
-    return NextResponse.json(
-      { error: "Not authorized for this campaign" },
-      { status: 403 },
-    );
+    return NextResponse.json({ error: "Not found" }, { status: 404 });
   }
 
   // Same select + lens shape as the brand route: all posts on the creator's

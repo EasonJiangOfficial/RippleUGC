@@ -710,7 +710,7 @@ describe("program-leaderboard · impersonation scope", () => {
     mockPrisma.brandMembership.findUnique.mockResolvedValue({ id: "bm-M" });
   }
 
-  it("blocks a leader BOUND to org A viewing-as M for a brand-B campaign EVEN IF L also manages B (?view=creators): 403 + zero roster reads", async () => {
+  it("blocks a leader BOUND to org A viewing-as M for a brand-B campaign EVEN IF L also manages B (?view=creators): 404 + zero roster reads", async () => {
     stubImpersonatingLeader("brand-A");
     mockPrisma.campaign.findUnique.mockResolvedValue({
       brandId: "brand-B",
@@ -726,8 +726,10 @@ describe("program-leaderboard · impersonation scope", () => {
       params: Promise.resolve({ id: "camp-B" }),
     });
 
-    expect(res.status).toBe(403);
-    expect((await res.json()).error).toBe("Not authorized for this campaign");
+    // 404 (not 403) so a foreign campaign is indistinguishable from a missing one
+    // — the impersonation guard must not be an existence oracle (P1-GATE2 F6).
+    expect(res.status).toBe(404);
+    expect((await res.json()).error).toBe("Campaign not found or not a brand campaign");
     // Canonical brand-tenant compare short-circuits before ANY prisma call — the
     // widening brandTeamMember enumeration is gone.
     expect(mockPrisma.brandTeamMember.findFirst).not.toHaveBeenCalled();
@@ -738,7 +740,7 @@ describe("program-leaderboard · impersonation scope", () => {
     expect(mockPrisma.scheduledPost.findMany).not.toHaveBeenCalled();
   });
 
-  it("blocks the same cross-tenant read on the videos view too (?view=videos): 403 + zero post reads", async () => {
+  it("blocks the same cross-tenant read on the videos view too (?view=videos): 404 + zero post reads", async () => {
     stubImpersonatingLeader("brand-A");
     mockPrisma.campaign.findUnique.mockResolvedValue({
       brandId: "brand-B",
@@ -750,8 +752,8 @@ describe("program-leaderboard · impersonation scope", () => {
       params: Promise.resolve({ id: "camp-B" }),
     });
 
-    expect(res.status).toBe(403);
-    expect((await res.json()).error).toBe("Not authorized for this campaign");
+    expect(res.status).toBe(404);
+    expect((await res.json()).error).toBe("Campaign not found or not a brand campaign");
     // The guard sits before the view branch, so the videos path is covered too.
     expect(mockPrisma.campaign.findMany).not.toHaveBeenCalled();
     expect(mockPrisma.postTarget.findMany).not.toHaveBeenCalled();

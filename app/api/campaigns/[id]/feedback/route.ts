@@ -127,13 +127,17 @@ export async function GET(
   // canonical session-scope guard (brand tenant, else standalone-master owner)
   // replaces the prior inline copy, which authorized ANY brand the session user
   // managed (widening) and had no replica handling.
+  // 404 (not 403) so a foreign campaign the shared creator is a member of is
+  // indistinguishable from a missing one — the impersonation guard must not
+  // become an existence oracle (P1-GATE2 F6). Matches this route's not-found
+  // shape above.
   if (
     acting.impersonating &&
     !(await sessionControlsCampaign(acting.scopeOrgId!, campaign))
   ) {
     return NextResponse.json(
-      { error: "Not authorized for this campaign" },
-      { status: 403 },
+      { error: "Campaign not found or not a brand campaign" },
+      { status: 404 },
     );
   }
 

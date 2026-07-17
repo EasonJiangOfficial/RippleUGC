@@ -100,14 +100,12 @@ export async function GET(
   //     a leader unlock ANY community M belongs to — including one owned by a
   //     DIFFERENT org. Authorize the community against the CLAIM ORG the session
   //     is bound to (`scopeOrgId`): the target community must be the very org the
-  //     session controls. 403 (same as the non-member branch) — the leader's
-  //     session is not authorized for a foreign community. No-op off-impersonation
-  //     → self-access is byte-identical.
+  //     session controls. 404 (not 403) so a foreign community M belongs to is
+  //     indistinguishable from a missing one — the impersonation guard must not
+  //     become an existence oracle (P1-GATE2 F6); matches the not-a-community 404
+  //     above. No-op off-impersonation → self-access is byte-identical.
   if (acting.impersonating && communityId !== acting.scopeOrgId) {
-    return NextResponse.json(
-      { error: "You are not a member of this community" },
-      { status: 403 },
-    );
+    return NextResponse.json({ error: "Community not found" }, { status: 404 });
   }
 
   // 3. MEMBER GUARD — verified server-side from the session userId. A non-member

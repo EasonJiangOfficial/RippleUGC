@@ -23,6 +23,12 @@ export function useRefreshTags(campaignId: string) {
   const [tags, setTags] = useState<RefreshTag[]>([]);
   const [assignments, setAssignments] = useState<Record<string, RefreshTag[]>>({});
   const [loading, setLoading] = useState(true);
+  // Under a read-only "View as" session GET /api/refresh/tags returns
+  // { tags: [], readOnly: true }; the tag mutation controls (create / delete /
+  // refresh / assign) all 403 at the middleware, so we hide them (P1-GATE2 F7).
+  // The assignment BADGES stay visible — they come from the campaign-guarded
+  // assignments route, not this flag.
+  const [readOnly, setReadOnly] = useState(false);
 
   const refresh = useCallback(async () => {
     if (!campaignId) {
@@ -37,6 +43,7 @@ export function useRefreshTags(campaignId: string) {
       if (tagsRes.ok) {
         const data = await tagsRes.json();
         setTags(data.tags ?? []);
+        setReadOnly(data.readOnly === true);
       }
       if (assignRes.ok) {
         const data = await assignRes.json();
@@ -53,17 +60,24 @@ export function useRefreshTags(campaignId: string) {
     void refresh();
   }, [refresh]);
 
-  return { tags, setTags, assignments, setAssignments, loading, refresh };
+  return { tags, setTags, assignments, setAssignments, loading, readOnly, refresh };
 }
 
 export function InspirationTagManager({
   tags,
   onTagsChange,
   onAssignmentsPrune,
+  readOnly = false,
 }: {
   tags: RefreshTag[];
   onTagsChange: (next: RefreshTag[]) => void;
   onAssignmentsPrune?: (tagId: string) => void;
+  /**
+   * Read-only "View as" session — hide every tag mutation control (create form,
+   * per-tag refresh + delete). All of them 403 at the middleware, so showing them
+   * to an impersonating leader is a dead-end live-looking UI (P1-GATE2 F7).
+   */
+  readOnly?: boolean;
 }) {
   const [newName, setNewName] = useState("");
   const [busy, setBusy] = useState(false);
@@ -136,24 +150,26 @@ export function InspirationTagManager({
       <p className="text-xs text-themed/50 font-medium uppercase tracking-wider">
         Inspiration Tags
       </p>
-      <form onSubmit={handleCreate} className="flex items-center gap-2">
-        <input
-          type="text"
-          value={newName}
-          onChange={(e) => setNewName(e.target.value)}
-          placeholder="New tag name"
-          maxLength={50}
-          className="flex-1 surface-secondary border border-themed rounded-lg px-2.5 py-1.5 text-xs text-themed placeholder:text-themed/40 focus:outline-none focus:ring-2 focus:ring-blue-600/50"
-        />
-        <button
-          type="submit"
-          disabled={busy || !newName.trim()}
-          className="flex items-center gap-1 bg-blue-700 hover:bg-blue-800 disabled:opacity-50 disabled:cursor-not-allowed text-white px-2.5 py-1.5 rounded-lg text-xs font-medium transition-colors"
-        >
-          {busy ? <Loader2 className="w-3 h-3 animate-spin" /> : <Plus className="w-3 h-3" />}
-          Add
-        </button>
-      </form>
+      {!readOnly && (
+        <form onSubmit={handleCreate} className="flex items-center gap-2">
+          <input
+            type="text"
+            value={newName}
+            onChange={(e) => setNewName(e.target.value)}
+            placeholder="New tag name"
+            maxLength={50}
+            className="flex-1 surface-secondary border border-themed rounded-lg px-2.5 py-1.5 text-xs text-themed placeholder:text-themed/40 focus:outline-none focus:ring-2 focus:ring-blue-600/50"
+          />
+          <button
+            type="submit"
+            disabled={busy || !newName.trim()}
+            className="flex items-center gap-1 bg-blue-700 hover:bg-blue-800 disabled:opacity-50 disabled:cursor-not-allowed text-white px-2.5 py-1.5 rounded-lg text-xs font-medium transition-colors"
+          >
+            {busy ? <Loader2 className="w-3 h-3 animate-spin" /> : <Plus className="w-3 h-3" />}
+            Add
+          </button>
+        </form>
+      )}
       {error && <p className="text-[10px] text-red-400">{error}</p>}
       {status && <p className="text-[10px] text-emerald-400">{status}</p>}
       {tags.length > 0 && (
@@ -165,28 +181,32 @@ export function InspirationTagManager({
               style={tagStyle(tag.color)}
             >
               {tag.name}
-              <button
-                type="button"
-                disabled={busy || refreshingTagId !== null}
-                onClick={() => void handleRefreshTagged(tag)}
-                className="text-themed/40 hover:text-blue-400 disabled:cursor-not-allowed transition-colors"
-                title={`Refresh tagged — ${tag.name}`}
-              >
-                {refreshingTagId === tag.id ? (
-                  <Loader2 className="w-2.5 h-2.5 animate-spin" />
-                ) : (
-                  <RefreshCw className="w-2.5 h-2.5" />
-                )}
-              </button>
-              <button
-                type="button"
-                disabled={busy || refreshingTagId !== null}
-                onClick={() => void handleDelete(tag)}
-                className="text-themed/40 hover:text-red-400 disabled:cursor-not-allowed transition-colors"
-                title={`Delete ${tag.name}`}
-              >
-                <Trash2 className="w-2.5 h-2.5" />
-              </button>
+              {!readOnly && (
+                <>
+                  <button
+                    type="button"
+                    disabled={busy || refreshingTagId !== null}
+                    onClick={() => void handleRefreshTagged(tag)}
+                    className="text-themed/40 hover:text-blue-400 disabled:cursor-not-allowed transition-colors"
+                    title={`Refresh tagged — ${tag.name}`}
+                  >
+                    {refreshingTagId === tag.id ? (
+                      <Loader2 className="w-2.5 h-2.5 animate-spin" />
+                    ) : (
+                      <RefreshCw className="w-2.5 h-2.5" />
+                    )}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={busy || refreshingTagId !== null}
+                    onClick={() => void handleDelete(tag)}
+                    className="text-themed/40 hover:text-red-400 disabled:cursor-not-allowed transition-colors"
+                    title={`Delete ${tag.name}`}
+                  >
+                    <Trash2 className="w-2.5 h-2.5" />
+                  </button>
+                </>
+              )}
             </span>
           ))}
         </div>

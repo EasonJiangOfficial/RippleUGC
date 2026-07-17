@@ -185,6 +185,10 @@ export function InspirationSection({ campaignId, compact = false, onUseTranscrip
     setTags: setRefreshTags,
     assignments: tagAssignments,
     setAssignments: setTagAssignments,
+    // Read-only "View as" session — the tag mutation controls all 403 at the
+    // middleware, so hide the create/delete/refresh manager and the per-source
+    // assignment picker (P1-GATE2 F7). Assigned-tag BADGES stay visible.
+    readOnly: tagsReadOnly,
   } = useRefreshTags(campaignId);
 
   const handleTagAssignmentChange = useCallback(
@@ -471,6 +475,7 @@ export function InspirationSection({ campaignId, compact = false, onUseTranscrip
                 tags={refreshTags}
                 onTagsChange={setRefreshTags}
                 onAssignmentsPrune={handleTagDeleted}
+                readOnly={tagsReadOnly}
               />
 
               {/* Tracked Creators — manually added only (#190) */}
@@ -501,7 +506,7 @@ export function InspirationSection({ campaignId, compact = false, onUseTranscrip
                         tagAssignments,
                         availableTags: refreshTags,
                         onTagAssignmentChange: handleTagAssignmentChange,
-                        editableTags: true,
+                        editableTags: !tagsReadOnly,
                       }),
                     )}
                     {renderShowMoreToggle(

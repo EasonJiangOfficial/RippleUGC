@@ -1,22 +1,21 @@
 /**
- * GET /api/dashboard — impersonation cross-tenant scope (VIEW-AS wave A / A1).
+ * GET /api/dashboard — impersonation cross-tenant scope (P1-GATE2 F1).
  *
  * Threat model: leader L runs org A (the org the "View as" session is BOUND to,
- * scopeOrgId). Member M ALSO belongs to brand B. L uses read-only "View as M".
- * Because the acting id is M, the dashboard's `where: { userId: M }` campaign
- * queries legitimately return EVERY M campaign — including M's brand-B rows and
- * their snapshot earnings. Both the TOTAL EARNINGS aggregate (revenueData →
- * accountScopes → platformPost earnings) AND the display campaign chips (with
- * their connected-account handles) must be scoped to campaigns OWNED by the
- * bound org — never every brand M happens to belong to.
+ * scopeOrgId). Member M ALSO belongs to brand B (and has a personal campaign,
+ * plus a dangling-master replica). L uses read-only "View as M". Because the
+ * acting id is M, EVERY `where: { userId: M }` dashboard query legitimately
+ * returns M's cross-org rows. Wave B scoped only the earnings total + the display
+ * chips; F1 scopes EVERY aggregate — scheduled/published/failed counts, recent
+ * posts (names + handles), the engagement aggregate, per-platform views, and the
+ * unique-video count — to campaigns + accounts OWNED by the bound org.
  *
- * Non-impersonated self-access stays byte-identical (the filter is gated on
- * impersonating === true) — asserted here too.
+ * Non-impersonated self-access stays byte-identical (all scoping is gated on
+ * impersonating === true), asserted here too.
  *
  * All Prisma is mocked; the pay math runs REAL code (lib/dashboard-earnings +
- * lib/pay-aggregate) so the asserted dollars are canonical. SIM-VS-LIVE: this
- * proves the FILTER logic + wiring, NOT the live Prisma projection or a real
- * impersonation cookie/session resolution.
+ * lib/pay-aggregate). SIM-VS-LIVE: this proves the FILTER logic + query wiring,
+ * NOT the live Prisma projection or a real impersonation cookie/session.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { NextRequest } from "next/server";
@@ -89,12 +88,7 @@ function revenueCampaign(id: string, accountId: string) {
   };
 }
 
-/**
- * A display-chips campaign row, shaped EXACTLY as the route's display select
- * projects it (id, name, color, brandId, connectedAccounts, _count) — the route
- * resolves tenancy via a separate id-set query, so masterCampaignId is NOT
- * selected here and must never appear on the wire.
- */
+/** A display-chips campaign row, shaped as the route's display select projects. */
 function displayCampaign(id: string, name: string, brandId: string | null) {
   return {
     id,
@@ -133,14 +127,33 @@ function snapshotPost(connectedAccountId: string, dollars: number) {
 }
 
 /**
- * Tenant rows for the canonical scope resolver (campaign.findMany where.id.in).
- * campA → org A (bound), campB → org B (foreign), campPersonal → no org.
+ * Tenant rows for the canonical scope resolver. campA → org A (bound), campB →
+ * org B (foreign), campPersonal → no org, campDangling → brandId null + a master
+ * that no longer resolves (fails closed).
  */
-const TENANT_ROWS: Record<string, { id: string; userId: string; brandId: string | null; masterCampaignId: string | null }> = {
+const TENANT_ROWS: Record<
+  string,
+  { id: string; userId: string; brandId: string | null; masterCampaignId: string | null }
+> = {
   campA: { id: "campA", userId: MEMBER, brandId: ORG_A, masterCampaignId: null },
   campB: { id: "campB", userId: MEMBER, brandId: ORG_B, masterCampaignId: null },
   campPersonal: { id: "campPersonal", userId: MEMBER, brandId: null, masterCampaignId: null },
+  campDangling: { id: "campDangling", userId: MEMBER, brandId: null, masterCampaignId: "gone" },
 };
+
+/** Per-account engagement so a cross-org leak is numerically visible. */
+const ACCT_METRICS: Record<string, { v: number; l: number; c: number; platform: string }> = {
+  "acc-A": { v: 100, l: 10, c: 1, platform: "TIKTOK" },
+  "acc-B": { v: 9000, l: 900, c: 90, platform: "INSTAGRAM" },
+  "acc-P": { v: 70, l: 7, c: 0, platform: "YOUTUBE" },
+};
+
+/** Resolve which account ids an aggregate `where` targets (all if unscoped). */
+function targetedAccountIds(where: unknown): string[] {
+  const inIds = (where as { connectedAccount?: { id?: { in?: string[] } } })
+    ?.connectedAccount?.id?.in;
+  return inIds ?? Object.keys(ACCT_METRICS);
+}
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -157,15 +170,6 @@ beforeEach(() => {
     dashboardRefreshCount: 0,
     dashboardRefreshDate: null,
   });
-  mocks.prisma.scheduledPost.count.mockResolvedValue(0);
-  mocks.prisma.scheduledPost.findMany.mockResolvedValue([]);
-  mocks.prisma.platformPost.aggregate.mockResolvedValue({
-    _sum: { viewCount: 0, likeCount: 0, commentCount: 0 },
-    _count: 0,
-  });
-  mocks.prisma.platformPost.count.mockResolvedValue(0);
-  mocks.prisma.platformPost.groupBy.mockResolvedValue([]);
-  mocks.prisma.unifiedVideo.count.mockResolvedValue(0);
 
   // Default: leader L is viewing-as member M, bound to org A.
   mocks.resolveActingUserId.mockResolvedValue({
@@ -176,35 +180,94 @@ beforeEach(() => {
     error: null,
   });
 
-  // Three campaign.findMany shapes: scope resolver (where.id.in), revenueData
-  // (select paymentPerVideo), display chips (else).
+  // scheduledPost.count is filter-aware: 5 scoped SCHEDULED, but 50 unscoped —
+  // the response value proves whether the campaignId filter was applied.
+  mocks.prisma.scheduledPost.count.mockImplementation(
+    (args: { where?: { campaignId?: { in?: string[] } } }) => {
+      const scoped = Array.isArray(args?.where?.campaignId?.in);
+      return Promise.resolve(scoped ? 5 : 50);
+    },
+  );
+
+  // recentPosts: return an org-A post ONLY when the scoped campaignId filter is
+  // present; a foreign campB post when unscoped, so a leak surfaces by name.
+  mocks.prisma.scheduledPost.findMany.mockImplementation(
+    (args: { where?: { campaignId?: { in?: string[] } } }) => {
+      const ids = args?.where?.campaignId?.in;
+      const rows = [
+        { id: "sp-A", campaignId: "campA", campaign: { id: "campA", name: "Brand A Program", color: "#111" }, video: null, targets: [] },
+        { id: "sp-B", campaignId: "campB", campaign: { id: "campB", name: "Brand B Program", color: "#222" }, video: null, targets: [] },
+      ];
+      return Promise.resolve(ids ? rows.filter((r) => ids.includes(r.campaignId)) : rows);
+    },
+  );
+
+  mocks.prisma.platformPost.aggregate.mockImplementation((args: { where?: unknown }) => {
+    const ids = targetedAccountIds(args?.where);
+    let v = 0, l = 0, c = 0, n = 0;
+    for (const id of ids) {
+      const m = ACCT_METRICS[id];
+      if (!m) continue;
+      v += m.v; l += m.l; c += m.c; n += 1;
+    }
+    return Promise.resolve({ _sum: { viewCount: v, likeCount: l, commentCount: c }, _count: n });
+  });
+
+  // Unique videos: ungrouped platformPost.count = number of in-scope accounts;
+  // grouped unifiedVideo.count = 0. Off-scope this counts all 3 accounts.
+  mocks.prisma.platformPost.count.mockImplementation((args: { where?: unknown }) => {
+    return Promise.resolve(targetedAccountIds(args?.where).length);
+  });
+  mocks.prisma.unifiedVideo.count.mockResolvedValue(0);
+
+  mocks.prisma.platformPost.groupBy.mockImplementation((args: { where?: unknown }) => {
+    const ids = targetedAccountIds(args?.where);
+    return Promise.resolve(
+      ids
+        .filter((id) => ACCT_METRICS[id])
+        .map((id) => ({ platform: ACCT_METRICS[id].platform, _sum: { viewCount: ACCT_METRICS[id].v } })),
+    );
+  });
+
+  // campaign.findMany — four shapes distinguished by where/select:
+  //   where.id.in            → master resolution (standalone-master owner lookup)
+  //   select.paymentPerVideo → revenueData
+  //   select.connectedAccounts → display chips
+  //   select.masterCampaignId  → F1 pre-scope (all of M's tenant rows)
   mocks.prisma.campaign.findMany.mockImplementation(
-    (args: {
-      where?: { id?: { in?: string[] } };
-      select?: Record<string, unknown>;
-    }) => {
+    (args: { where?: { id?: { in?: string[] } }; select?: Record<string, unknown> }) => {
       const inIds = args?.where?.id?.in;
       if (inIds) {
         return Promise.resolve(inIds.map((id) => TENANT_ROWS[id]).filter(Boolean));
       }
-      if (args?.select && "paymentPerVideo" in args.select) {
+      const sel = args?.select ?? {};
+      if ("paymentPerVideo" in sel) {
         return Promise.resolve([
           revenueCampaign("campA", "acc-A"),
           revenueCampaign("campB", "acc-B"),
           revenueCampaign("campPersonal", "acc-P"),
         ]);
       }
-      return Promise.resolve([
-        displayCampaign("campA", "Brand A Program", ORG_A),
-        displayCampaign("campB", "Brand B Program", ORG_B),
-        displayCampaign("campPersonal", "M Solo", null),
-      ]);
+      if ("connectedAccounts" in sel) {
+        return Promise.resolve([
+          displayCampaign("campA", "Brand A Program", ORG_A),
+          displayCampaign("campB", "Brand B Program", ORG_B),
+          displayCampaign("campPersonal", "M Solo", null),
+        ]);
+      }
+      // F1 pre-scope: ALL of M's campaigns with tenant columns.
+      return Promise.resolve(Object.values(TENANT_ROWS));
     },
   );
 
-  // Earnings posts: each account pays a distinct amount so a leak is visible.
-  // acc-A → $30 (org A, allowed); acc-B → $999 (org B, MUST be excluded);
-  // acc-P → $7 (personal, excluded).
+  // Pre-scope connected accounts: acc-A→campA, acc-B→campB, acc-P→campPersonal.
+  mocks.prisma.connectedAccount.findMany.mockResolvedValue([
+    { id: "acc-A", campaignId: "campA" },
+    { id: "acc-B", campaignId: "campB" },
+    { id: "acc-P", campaignId: "campPersonal" },
+  ]);
+
+  // Earnings posts: acc-A → $30 (allowed); acc-B → $999; acc-P → $7 (excluded).
   mocks.prisma.platformPost.findMany.mockImplementation(
     (args: { where?: { connectedAccountId?: { in?: string[] } } }) => {
       const ids = args?.where?.connectedAccountId?.in ?? [];
@@ -217,20 +280,53 @@ beforeEach(() => {
   );
 });
 
-describe("GET /api/dashboard — impersonation tenant scope", () => {
-  it("totalEarnings covers ONLY the bound org's campaigns — brand B's $999 and the personal $7 never count", async () => {
+describe("GET /api/dashboard — impersonation tenant scope (F1)", () => {
+  it("EVERY aggregate is bounded to the bound org — counts, engagement, views, unique videos, earnings", async () => {
     const res = await GET(req());
     expect(res.status).toBe(200);
     const body = await res.json();
 
-    // Only campA (org A) survives → only its $30 post feeds the earnings.
+    // Counts carry the scoped value (5), never the unscoped 50.
+    expect(body.scheduledCount).toBe(5);
+    expect(body.publishedToday).toBe(5);
+    expect(body.publishedThisWeek).toBe(5);
+    expect(body.failedTotal).toBe(5);
+
+    // Engagement aggregate: ONLY acc-A (org A). acc-B's 9000 views never count.
+    expect(body.totalViews).toBe(100);
+    expect(body.totalLikes).toBe(10);
+    expect(body.totalComments).toBe(1);
+
+    // Per-platform views: only TIKTOK (acc-A). IG (acc-B) + YT (acc-P) excluded.
+    expect(body.tiktokViews).toBe(100);
+    expect(body.instagramViews).toBe(0);
+    expect(body.youtubeViews).toBe(0);
+
+    // Unique videos: 1 in-scope account (acc-A) → 0 grouped + 1 ungrouped.
+    expect(body.totalPosted).toBe(1);
+    expect(body.platformPostCount).toBe(1);
+
+    // Earnings: only campA/acc-A's $30. B's $999 + personal $7 excluded.
     expect(body.totalEarnings).toBe(30);
+
     const serialized = JSON.stringify(body);
     expect(serialized).not.toContain("999");
+    expect(serialized).not.toContain("9000");
     expect(serialized).not.toContain("Brand B Program");
   });
 
-  it("the display campaign chips include ONLY the bound org's campaign (zero B/personal leakage, brandId stripped)", async () => {
+  it("recent posts are drawn only from in-scope campaigns (no foreign names/handles), scoped BEFORE take:10", async () => {
+    const res = await GET(req());
+    const body = await res.json();
+
+    expect(body.recentPosts.map((p: { id: string }) => p.id)).toEqual(["sp-A"]);
+    // The recent-posts query carried the campaignId filter (scoped pre-limit).
+    const findManyArgs = mocks.prisma.scheduledPost.findMany.mock.calls[0][0];
+    expect(findManyArgs.where.campaignId).toEqual({ in: ["campA"] });
+    expect(findManyArgs.take).toBe(10);
+  });
+
+  it("the display campaign chips include ONLY the bound org's campaign (brandId stripped)", async () => {
     const res = await GET(req());
     const body = await res.json();
 
@@ -239,12 +335,23 @@ describe("GET /api/dashboard — impersonation tenant scope", () => {
       expect(c).not.toHaveProperty("brandId");
       expect(c).not.toHaveProperty("masterCampaignId");
     }
-    // Brand B's connected-account handle must not appear anywhere.
     expect(JSON.stringify(body.campaigns)).not.toContain("u-campB");
   });
 
-  it("returns EMPTY chips + $0 earnings when NONE of the member's campaigns belong to the bound org", async () => {
-    // Rebind the session to an org that owns none of M's campaigns.
+  it("every count/engagement query carried the tenant filter under impersonation", async () => {
+    await GET(req());
+    for (const [args] of mocks.prisma.scheduledPost.count.mock.calls) {
+      expect(args.where.campaignId).toEqual({ in: ["campA"] });
+    }
+    for (const [args] of mocks.prisma.platformPost.aggregate.mock.calls) {
+      expect(args.where.connectedAccount.id).toEqual({ in: ["acc-A"] });
+    }
+    for (const [args] of mocks.prisma.platformPost.groupBy.mock.calls) {
+      expect(args.where.connectedAccount.id).toEqual({ in: ["acc-A"] });
+    }
+  });
+
+  it("returns EMPTY chips + all-zero aggregates when NONE of the member's campaigns belong to the bound org", async () => {
     mocks.resolveActingUserId.mockResolvedValue({
       actingUserId: MEMBER,
       sessionUserId: LEADER,
@@ -257,9 +364,14 @@ describe("GET /api/dashboard — impersonation tenant scope", () => {
     const body = await res.json();
     expect(body.campaigns).toEqual([]);
     expect(body.totalEarnings).toBe(0);
+    expect(body.totalViews).toBe(0);
+    expect(body.totalPosted).toBe(0);
+    // Empty scoped id set → `{ in: [] }` matches nothing.
+    const countArgs = mocks.prisma.scheduledPost.count.mock.calls[0][0];
+    expect(countArgs.where.campaignId).toEqual({ in: [] });
   });
 
-  it("does NOT scope when not impersonating — a normal creator sees ALL campaigns + FULL earnings (byte-identical)", async () => {
+  it("does NOT scope when not impersonating — a normal creator sees ALL data (byte-identical)", async () => {
     mocks.resolveActingUserId.mockResolvedValue({
       actingUserId: MEMBER,
       sessionUserId: MEMBER,
@@ -271,18 +383,30 @@ describe("GET /api/dashboard — impersonation tenant scope", () => {
     const res = await GET(req());
     const body = await res.json();
 
-    // All three chips present (org-root filter is a no-op here — none match).
+    // All three chips present (org-root filter is a no-op — none match).
     expect(body.campaigns.map((c: { id: string }) => c.id)).toEqual([
       "campA",
       "campB",
       "campPersonal",
     ]);
-    // All three accounts' earnings counted: 30 + 999 + 7 = 1036.
+    // Full superset: unscoped counts (50), full engagement (all 3 accounts),
+    // full earnings 30 + 999 + 7 = 1036.
+    expect(body.scheduledCount).toBe(50);
+    expect(body.totalViews).toBe(9170);
     expect(body.totalEarnings).toBe(1036);
-    // The scope resolver (where.id.in) never ran off-impersonation.
+
+    // NONE of the pre-scope / scope machinery ran off-impersonation.
+    expect(mocks.prisma.connectedAccount.findMany).not.toHaveBeenCalled();
     const ranScopeResolver = mocks.prisma.campaign.findMany.mock.calls.some(
       ([args]) => args?.where?.id?.in,
     );
     expect(ranScopeResolver).toBe(false);
+    // No count/aggregate query carried a scoping filter.
+    for (const [args] of mocks.prisma.scheduledPost.count.mock.calls) {
+      expect(args.where.campaignId).toBeUndefined();
+    }
+    for (const [args] of mocks.prisma.platformPost.aggregate.mock.calls) {
+      expect(args.where.connectedAccount.id).toBeUndefined();
+    }
   });
 });

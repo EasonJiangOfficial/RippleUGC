@@ -421,7 +421,31 @@ export async function PATCH(req: NextRequest, { params }: Params) {
       // rename/recolor response can't resurrect a disconnected account as
       // "connected". Mirrors the GET handler's filter above (~:121, fixed by
       // #838) — this PATCH handler was the residual unfixed site.
-      include: { connectedAccounts: { where: { disconnectedAt: null } } },
+      //
+      // CREDENTIAL SENTINEL (P1-GATE2 F5): a bare `include` shipped EVERY
+      // ConnectedAccount column into this browser response — the AES-256-GCM
+      // ciphertexts (accessToken, refreshToken, pageAccessToken, browserCookies),
+      // the residential proxyUrl and the anti-detection fingerprintSeed. Use the
+      // EXACT response-safe projection the GET handler selects (~:128) so the
+      // secrets are never queried, let alone serialized.
+      include: {
+        connectedAccounts: {
+          where: { disconnectedAt: null },
+          select: {
+            id: true,
+            platform: true,
+            username: true,
+            platformUserId: true,
+            provider: true,
+            tokenExpiresAt: true,
+            needsReauthAt: true,
+            cookieLinkedAt: true,
+            cookieExpiresAt: true,
+            autoWarmup: true,
+            createdAt: true,
+          },
+        },
+      },
     });
     if (typeof updateData.dailyVideos === "number" && updateData.dailyVideos > 0) {
       try {
