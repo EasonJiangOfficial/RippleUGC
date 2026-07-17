@@ -23,8 +23,11 @@
  * moving water.
  *
  * PHYSICS (unchanged core, retuned): damped wave equation u'' = c²∇²u on a
- * Float32Array double buffer — now at ~4px cells with 10 substeps/frame so
- * the wavefront genuinely crosses a 1440px screen in ~0.6s. Impulses are
+ * Float32Array double buffer — ~4px cells, 6 substeps/frame: the wavefront
+ * crosses the screen at an unhurried, real-water pace. The domain extends
+ * PAD_FRAC past every screen edge and the render center-crops it, so ripples
+ * exit the frame and die in off-screen sponge, never at a visible border.
+ * Impulses are
  * NEGATIVE (a droplet punches a cavity; the rebound crest emerges from the
  * physics, not from a stamped ring). The sim core + shader + kinematics are
  * exported pure and unit-tested; jsdom has no canvas 2d context, so in tests
@@ -69,7 +72,7 @@ export const RO5_SECONDARY_LAND_MS = 720
 /** Impulse schedule: impact cavity, jet fall-back, secondary-droplet landing.
  *  Amplitudes are magnitudes — they are applied as NEGATIVE (cavity) bumps. */
 export const RO4_DROP_TIMES_MS = [RO5_IMPACT_MS, RO5_JET_END_MS, RO5_SECONDARY_LAND_MS] as const
-export const RO4_DROP_AMPLITUDES = [1.6, 0.55, 0.26] as const // decaying rebounds
+export const RO4_DROP_AMPLITUDES = [1.15, 0.42, 0.2] as const // decaying rebounds
 export const RO4_IDLE_AT_MS = 1500 // ambient droplets begin on slow loads
 export const RO4_AMBIENT_EVERY_MS = 700
 export const RO_REVEAL_READY_MS = 900 // earliest reveal — wavefront ≈ at edges
@@ -80,7 +83,7 @@ export const RO_REDUCED_FADE_MS = 200
 /* ── wave-equation core (pure, unit-tested) ─────────────────────────────── */
 export const WAVE_C2 = 0.3 // c² — must stay < 0.5 for numerical stability
 export const WAVE_DAMPING = 0.998
-export const WAVE_SUBSTEPS = 10 // sim steps per rendered frame
+export const WAVE_SUBSTEPS = 6 // sim steps per rendered frame — relaxed pace
 
 export interface WaveField {
   cols: number
@@ -146,12 +149,13 @@ export function stepWaveField(field: WaveField, edgeDamp?: Float32Array): void {
   field.cur = next
 }
 
-/** Sponge-boundary damping mask: 1.0 in the interior, easing to ~0.92 per
- *  substep across a band at the border, so outgoing ripples die at the
- *  "shore" instead of reflecting. */
-export function buildEdgeDamp(cols: number, rows: number): Float32Array {
+/** Sponge-boundary damping mask: 1.0 in the interior, easing to ~0.85 per
+ *  substep across a band at the border, so outgoing ripples die out instead
+ *  of reflecting. Pass `bandOverride` to confine the sponge to the
+ *  off-screen padding so no absorption is ever visible on camera. */
+export function buildEdgeDamp(cols: number, rows: number, bandOverride?: number): Float32Array {
   const damp = new Float32Array(cols * rows).fill(1)
-  const band = Math.max(10, Math.round(Math.min(cols, rows) * 0.12))
+  const band = bandOverride ?? Math.max(10, Math.round(Math.min(cols, rows) * 0.12))
   for (let y = 0; y < rows; y++) {
     for (let x = 0; x < cols; x++) {
       const d = Math.min(x, y, cols - 1 - x, rows - 1 - y)
@@ -206,7 +210,7 @@ const HZ = HALF_RAW[2] / HALF_LEN
 const FLAT_DIFF = LZ
 const FLAT_SD = HZ
 
-const SLOPE_GAIN = 3.0 // height-gradient → normal tilt
+const SLOPE_GAIN = 2.4 // height-gradient → normal tilt
 const DIFF_GAIN = 0.8 // how hard slopes darken/brighten
 const SPEC_STRENGTH = 0.9 // glint push toward white (0..1)
 const TINT_SLOPE = 3.2 // slope magnitude → light-blue tint
@@ -323,8 +327,12 @@ export function ballisticHeight(tSinceLaunch: number, apex: number, duration: nu
 
 /* ── DOM plumbing ───────────────────────────────────────────────────────── */
 
-const TARGET_CELLS = 90000 // sim-lattice resolution budget (~4px cells)
-const DROP_R = 7
+const TARGET_CELLS = 140000 // sim-lattice resolution budget (padded domain)
+/** The sim extends this fraction of the viewport PAST each screen edge, so
+ *  ripples run off-camera and fade out there — the sponge boundary lives
+ *  entirely off-screen and no "invisible barrier" is ever visible. */
+const PAD_FRAC = 0.25
+const DROP_R = 4.5
 const CROWN_N = 9
 const CROWN_LIFE_MS = 330
 const DEFAULT_BLUE: [number, number, number] = [37, 99, 235] // #2563eb
@@ -361,6 +369,15 @@ interface OverlayState {
   gain: Float32Array | null
   edgeDamp: Float32Array | null
   cellPx: number
+  /** sim-grid cells of off-screen padding on each side (x / y) */
+  padCols: number
+  padRows: number
+  /** sim-grid cells covering the visible viewport */
+  visCols: number
+  visRows: number
+  /** droplet impact point in sim-grid coordinates (padded-grid center) */
+  simCx: number
+  simCy: number
   width: number
   height: number
   fallDist: number
@@ -450,9 +467,20 @@ function buildWaterColors(ctx: CanvasRenderingContext2D, veil: HTMLElement | nul
 function initSim(s: OverlayState): void {
   const w = window.innerWidth || 1280
   const h = window.innerHeight || 800
-  const cell = Math.max(3, Math.ceil(Math.sqrt((w * h) / TARGET_CELLS)))
-  const cols = Math.floor(w / cell) + 2
-  const rows = Math.floor(h / cell) + 2
+  // The sim domain is the viewport plus PAD_FRAC of off-screen water on every
+  // side: ripples leave the frame, get absorbed out there, and never show a
+  // boundary on camera ("extend beyond the edge and fade").
+  const padX = Math.round(w * PAD_FRAC)
+  const padY = Math.round(h * PAD_FRAC)
+  const simW = w + 2 * padX
+  const simH = h + 2 * padY
+  const cell = Math.max(3, Math.ceil(Math.sqrt((simW * simH) / TARGET_CELLS)))
+  const padCols = Math.ceil(padX / cell)
+  const padRows = Math.ceil(padY / cell)
+  const visCols = Math.ceil(w / cell) + 1
+  const visRows = Math.ceil(h / cell) + 1
+  const cols = visCols + 2 * padCols
+  const rows = visRows + 2 * padRows
   const dpr = Math.min(window.devicePixelRatio || 1, 1.75)
   const canvas = s.canvas!
   canvas.width = Math.round(w * dpr)
@@ -466,12 +494,20 @@ function initSim(s: OverlayState): void {
   ctx.imageSmoothingEnabled = true
   ctx.imageSmoothingQuality = "high"
   s.field = createWaveField(cols, rows)
-  s.gain = buildRadialGain(cols, rows, cell, w / 2, h / 2)
-  s.edgeDamp = buildEdgeDamp(cols, rows)
+  s.gain = buildRadialGain(cols, rows, cell, padCols * cell + w / 2, padRows * cell + h / 2)
+  // Sponge band sized to the off-screen padding (× ~0.9 so a sliver of clean
+  // water separates the visible crop from the first absorbing cell).
+  s.edgeDamp = buildEdgeDamp(cols, rows, Math.max(8, Math.round(Math.min(padCols, padRows) * 0.9)))
   s.cellPx = cell
+  s.padCols = padCols
+  s.padRows = padRows
+  s.visCols = visCols
+  s.visRows = visRows
+  s.simCx = padCols + w / 2 / cell
+  s.simCy = padRows + h / 2 / cell
   s.width = w
   s.height = h
-  s.fallDist = Math.min(300, h * 0.34)
+  s.fallDist = Math.min(210, h * 0.25)
   s.colors = buildWaterColors(ctx, s.node.querySelector<HTMLElement>(".rlo-veil"))
   const simCanvas = document.createElement("canvas")
   simCanvas.width = cols
@@ -524,10 +560,12 @@ function renderFrame(s: OverlayState, t: number): void {
     shadeWaterField(field, s.gain!, s.img.data, s.colors)
     s.simCtx.putImageData(s.img, 0, 0)
     ctx.clearRect(0, 0, s.width, s.height)
+    // Center-crop: draw only the visible window of the padded domain, so the
+    // off-screen sponge (and any boundary artifact) never appears on camera.
     ctx.drawImage(
       s.simCanvas,
-      0, 0, field.cols, field.rows,
-      0, 0, field.cols * s.cellPx, field.rows * s.cellPx
+      s.padCols, s.padRows, s.visCols, s.visRows,
+      0, 0, s.visCols * s.cellPx, s.visRows * s.cellPx
     )
   }
 
@@ -556,13 +594,13 @@ function renderFrame(s: OverlayState, t: number): void {
       const h1 = hash01(i + 1)
       const h2 = hash01(i + 101)
       const angle = ((i + h1 * 0.6) / CROWN_N) * Math.PI * 2
-      const reach = 10 + (20 + 18 * h2) * life
+      const reach = 7 + (14 + 12 * h2) * life
       const px = cx + Math.cos(angle) * reach
-      const py = cy + Math.sin(angle) * reach * 0.5 - ballisticHeight(ts, 22 + 26 * h1, CROWN_LIFE_MS)
+      const py = cy + Math.sin(angle) * reach * 0.5 - ballisticHeight(ts, 15 + 18 * h1, CROWN_LIFE_MS)
       const alpha = 0.85 * (1 - life)
       ctx.fillStyle = rgba(mix(colors.tint, colors.deep, 0.5), alpha)
       ctx.beginPath()
-      ctx.arc(px, py, 2.6 - 1.4 * life, 0, Math.PI * 2)
+      ctx.arc(px, py, 2 - 1.1 * life, 0, Math.PI * 2)
       ctx.fill()
     }
   }
@@ -570,27 +608,27 @@ function renderFrame(s: OverlayState, t: number): void {
   // 4. Rebound jet: the cavity collapses and throws a tapering column up.
   if (t >= RO5_JET_START_MS && t <= RO5_JET_END_MS) {
     const phase = (t - RO5_JET_START_MS) / (RO5_JET_END_MS - RO5_JET_START_MS)
-    const jetH = s.fallDist * 0.3 * Math.sin(Math.PI * phase)
+    const jetH = s.fallDist * 0.22 * Math.sin(Math.PI * phase)
     if (jetH > 1) {
       const grad = ctx.createLinearGradient(cx, cy, cx, cy - jetH)
       grad.addColorStop(0, rgba(colors.deep, 0.55))
       grad.addColorStop(1, rgba(colors.tint, 0.85))
       ctx.fillStyle = grad
       ctx.beginPath()
-      ctx.ellipse(cx, cy - jetH / 2, 3.4 - 1.2 * phase, jetH / 2 + 3, 0, 0, Math.PI * 2)
+      ctx.ellipse(cx, cy - jetH / 2, 2.6 - 0.9 * phase, jetH / 2 + 2.4, 0, 0, Math.PI * 2)
       ctx.fill()
-      drawDrop(ctx, cx, cy - jetH, 3.6, 1, colors, 0.9)
+      drawDrop(ctx, cx, cy - jetH, 2.8, 1, colors, 0.9)
     }
   }
 
   // 5. Secondary droplet: pinches off the jet tip, hops, and falls back in.
   if (t >= RO5_SECONDARY_LAUNCH_MS && t <= RO5_SECONDARY_LAND_MS) {
     const ts = t - RO5_SECONDARY_LAUNCH_MS
-    const hop = ballisticHeight(ts, s.fallDist * 0.17, RO5_SECONDARY_LAND_MS - RO5_SECONDARY_LAUNCH_MS)
+    const hop = ballisticHeight(ts, s.fallDist * 0.13, RO5_SECONDARY_LAND_MS - RO5_SECONDARY_LAUNCH_MS)
     const baseH = t <= RO5_JET_END_MS
-      ? s.fallDist * 0.3 * Math.sin(Math.PI * ((t - RO5_JET_START_MS) / (RO5_JET_END_MS - RO5_JET_START_MS)))
+      ? s.fallDist * 0.22 * Math.sin(Math.PI * ((t - RO5_JET_START_MS) / (RO5_JET_END_MS - RO5_JET_START_MS)))
       : 0
-    drawDrop(ctx, cx, cy - baseH - hop, 4.2, 1.05, colors, 0.95)
+    drawDrop(ctx, cx, cy - baseH - hop, 3.2, 1.05, colors, 0.95)
   }
 }
 
@@ -601,10 +639,10 @@ function frame(): void {
   if (!ctx || !field) return
   const t = performance.now() - s.startPerf
 
-  // Exact screen center in cell coordinates — impulses share the droplet's
-  // impact point, so the splash and the wave train stay concentric.
-  const cx = s.width / 2 / s.cellPx
-  const cy = s.height / 2 / s.cellPx
+  // Exact screen center in PADDED-grid coordinates — impulses share the
+  // droplet's impact point, so the splash and the wave train stay concentric.
+  const cx = s.simCx
+  const cy = s.simCy
   while (s.dropsFired < RO4_DROP_TIMES_MS.length && t >= RO4_DROP_TIMES_MS[s.dropsFired]) {
     // Negative: a droplet punches a CAVITY; the crest is the physical rebound.
     // Wide gaussians → long-wavelength swells (thin impulses make thin,
@@ -681,6 +719,12 @@ function createOverlay(): void {
     gain: null,
     edgeDamp: null,
     cellPx: 4,
+    padCols: 0,
+    padRows: 0,
+    visCols: 0,
+    visRows: 0,
+    simCx: 0,
+    simCy: 0,
     width: 0,
     height: 0,
     fallDist: 260,
