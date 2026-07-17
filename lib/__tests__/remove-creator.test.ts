@@ -606,6 +606,12 @@ describe("removeCreatorFromOrg", () => {
     expect(opts).toMatchObject({ timeout: 60_000, maxWait: 10_000 });
   });
 
+  // (J11-F2) EXPLICIT-ACCEPT policy test for THIS budget site: waiter budget ==
+  // holder budget (both 60s), so a full-budget wait on the advisory lock is
+  // INTENTIONALLY translated to a retryable conflict (→ 409 at both caller routes)
+  // rather than the budget being grown to leave teardown headroom (a 60s request
+  // already brushes platform request limits). P2028 is the "waited the full budget"
+  // signal; RemoveCreatorConflictError is the typed retryable the routes map to 409.
   it("translates a terminal P2028 into a typed RemoveCreatorConflictError — never leaks the raw Prisma error to the caller routes (which withJsonErrorBoundary would 500)", async () => {
     // P2028 is NOT retryable (isRetryableTxConflict is P2034/40001/40P01 only), so
     // withOpportunityTxRetry rethrows it on the first attempt → the engine's catch

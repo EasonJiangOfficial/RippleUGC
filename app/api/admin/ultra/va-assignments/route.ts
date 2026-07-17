@@ -306,6 +306,12 @@ export async function POST(req: NextRequest) {
       // so the assignment 409s spuriously instead of succeeding once the lock
       // clears. Match the delete's window so it can wait the lock out and commit;
       // a genuine overrun still maps to a retryable 409.
+      //
+      // (J11-F2) ACCEPTED POLICY — waiter budget == holder budget (both 60s). A
+      // near-maximal wait on the advisory lock is INTENTIONALLY allowed to exhaust
+      // the budget and return a retryable 409 (the catch-all below) rather than
+      // enlarging the budget to leave teardown headroom: a 60s request already
+      // brushes platform request limits, so we do NOT grow it. The admin re-issues.
       {
         isolationLevel: Prisma.TransactionIsolationLevel.Serializable,
         timeout: 60_000,

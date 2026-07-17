@@ -287,6 +287,13 @@ export async function removeCreatorFromOrg(
     // dies P2028 → withJsonErrorBoundary maps it to a 500 at both caller routes.
     // Match the delete's window so the removal can wait the lock out; a genuine
     // overrun is translated to a typed conflict below (→ retryable 409), never 500.
+    //
+    // (J11-F2) ACCEPTED POLICY — waiter budget == holder budget (both 60s). A
+    // near-maximal wait on the advisory lock is INTENTIONALLY allowed to exhaust
+    // the budget and translate to a retryable 409 (via RemoveCreatorConflictError,
+    // below) rather than enlarging the budget to leave teardown headroom: a 60s
+    // request already brushes platform request limits, so we do NOT grow it. The
+    // caller re-issues; the deleteMany claim keeps the retry idempotent.
     { timeout: 60_000, maxWait: 10_000 },
     ),
     ));

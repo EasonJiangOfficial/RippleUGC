@@ -14,6 +14,7 @@ import { z } from "zod";
 import { requireAdmin } from "@/lib/admin-auth";
 import { prisma } from "@/lib/prisma";
 import { acquireCreatorLifecycleLock } from "@/lib/creator-lifecycle-lock";
+import { isRetryableTxConflict } from "@/lib/db/tx-conflict";
 import { recordAlert } from "@/lib/alerts/record";
 import { ALERT_CODES, ALERT_SOURCES } from "@/lib/alerts/registry";
 import { notifyAdminsInApp } from "@/lib/notify-admins";
@@ -121,6 +122,30 @@ export async function PATCH(
   try {
     claim = await prisma.$transaction(
       async (tx) => {
+        // (J11) Lifecycle lock FIRST on the APPROVE branch — BEFORE the
+        // application-row compare-and-set below — restoring the {advisory(creator)
+        // → row locks} order every other lifecycle writer takes (lib/user-delete.ts,
+        // lib/remove-creator.ts, the ultra brand-reassign). J10 scoped the lock to
+        // approve correctly but placed it AFTER the CAS: the CAS grabbed the
+        // application ROW lock, then approve blocked waiting for the advisory lock a
+        // concurrent account-delete held — while that delete's user.delete CASCADE
+        // (UltraApplication.userId ON DELETE Cascade) blocked waiting for THIS tx's
+        // application row lock → a textbook ABBA Postgres deadlock (aborted P2034,
+        // which the P2028-only catch below rethrew as a 500). Taking the advisory
+        // lock first collapses the cycle: the approve and the delete serialize on
+        // the advisory key, and whichever loses waits holding NO row locks.
+        //
+        // reject and waitlist write NO membership / brandId (the CAS alone
+        // serializes competing decisions), so they take NO lock and must not block
+        // on it. A losing / concurrent approve now MAY wait on the advisory lock
+        // before its CAS returns count 0 — that ordering wait is REQUIRED, not
+        // wasted; do not "optimise" the lock back behind the CAS. Keyed on the
+        // creator (application.userId, from the pre-tx read), not the application;
+        // the CAS still guards against a stale decision.
+        if (parsed.data.action === "approve") {
+          await acquireCreatorLifecycleLock(tx, application.userId);
+        }
+
         const { count } = await tx.ultraApplication.updateMany({
           where: { id, status: { in: claimableStatuses } },
           data: {
@@ -133,18 +158,10 @@ export async function PATCH(
         if (count === 0) return { claimed: false as const };
 
         if (parsed.data.action === "approve") {
-          // (J9-d / J10-1) Lifecycle lock — taken ONLY on the APPROVE branch, the
-          // only decision that writes a membership / stamps User.brandId. reject
-          // and waitlist write NEITHER (the application-row compare-and-set above
-          // already serializes competing decisions), so they need no lifecycle
-          // lock and must not block on it. Taken BEFORE the platform-org membership
-          // upsert + brandId stamp below so those writes can't interleave with a
-          // concurrent reassign/delete of the same creator and leave a stale
-          // cross-org membership (the J8-1 class); the reassign and account-delete
-          // txs take the SAME per-creator key first. Keyed on the creator
-          // (application.userId), not the application.
-          await acquireCreatorLifecycleLock(tx, application.userId);
-
+          // Membership upsert + brandId stamp — guarded by the advisory lock taken
+          // above (BEFORE the CAS), so they can't interleave with a concurrent
+          // reassign/delete of the same creator and leave a stale cross-org
+          // membership (the J8-1 class).
           const updated = await tx.user.update({
             where: { id: application.userId },
             data: { plan: "ULTRA", trialDecisionMade: true },
@@ -190,6 +207,13 @@ export async function PATCH(
       // timeout that wait dies P2028 → an uncaught 500. Match the delete's window
       // so approve can wait the lock out; a genuine overrun maps to a retryable
       // 409 (see the catch), never a 500.
+      //
+      // (J11-F2) ACCEPTED POLICY — waiter budget == holder budget (both 60s). A
+      // near-maximal wait on the advisory lock is INTENTIONALLY allowed to exhaust
+      // the budget and return a retryable 409 (P2028 → below) rather than enlarging
+      // the budget to leave teardown headroom: a 60s request already brushes the
+      // platform's request limits, so we do NOT grow it. The admin simply
+      // re-issues; the CAS makes the retry idempotent.
       { timeout: 60_000, maxWait: 10_000 },
     );
   } catch (err) {
@@ -203,6 +227,20 @@ export async function PATCH(
     ) {
       return NextResponse.json(
         { error: "That decision timed out, please try again" },
+        { status: 409 },
+      );
+    }
+    // (J11-F1) A Postgres deadlock / serialization abort (P2034, or the raw
+    // 40P01/40001 SQLSTATEs). Taking the advisory lock before the CAS removes the
+    // known approve↔account-delete ABBA cycle, but Postgres can still elect this
+    // tx as a deadlock victim against a different concurrent writer and abort it.
+    // An aborted tx commits NOTHING, so the post-commit Stripe cancel / decision
+    // email / alerts (all gated on claim.claimed below) never run. Surface the
+    // abort as a retryable 409 — NEVER a 500 — using the repo-wide classifier that
+    // lib/community/opportunities/lock-order.ts uses (P2034 + raw SQLSTATEs).
+    if (isRetryableTxConflict(err)) {
+      return NextResponse.json(
+        { error: "That decision hit a write conflict, please try again" },
         { status: 409 },
       );
     }

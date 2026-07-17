@@ -362,7 +362,12 @@ describe("POST — (J10-3) tx budget + P2028 mapping", () => {
     expect(opts.isolationLevel).toBeDefined();
   });
 
-  it("P2028 (tx blocked on the lifecycle lock past its budget) → 409, never a 500", async () => {
+  // (J11-F2) EXPLICIT-ACCEPT policy test for THIS budget site: waiter budget ==
+  // holder budget (both 60s), so a full-budget wait on the advisory lock is
+  // INTENTIONALLY returned as a retryable 409 rather than the budget being grown to
+  // leave teardown headroom (a 60s request already brushes platform request
+  // limits). P2028 is the "waited the full budget" signal.
+  it("P2028 (waited the full budget on the lifecycle lock) → 409 retryable, never a 500", async () => {
     const { Prisma } = await import("@prisma/client");
     transactionMock.mockImplementationOnce(async () => {
       throw new Prisma.PrismaClientKnownRequestError(

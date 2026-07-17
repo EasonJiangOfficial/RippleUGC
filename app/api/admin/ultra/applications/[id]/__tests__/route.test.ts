@@ -651,17 +651,28 @@ describe("PATCH — (J10-1) lifecycle lock is scoped to the APPROVE branch", () 
     expect(lifecycleLockMock).not.toHaveBeenCalled();
   });
 
-  it("a losing claim (already decided, count 0) acquires NO lock — the lock lives PAST the CAS, inside the approve branch", async () => {
+  it("(J11) a losing approve (already decided, count 0) STILL acquires the lock — it now lives BEFORE the CAS — yet runs no post-claim side effects", async () => {
     txMock.ultraApplication.updateMany.mockResolvedValueOnce({ count: 0 });
     const res = await PATCH(makeReq({ action: "approve" }), {
       params: Promise.resolve({ id: "app-1" }),
     });
     expect(res.status).toBe(409);
-    expect(lifecycleLockMock).not.toHaveBeenCalled();
+    // (J11) The advisory lock is taken BEFORE the CAS to preserve the {advisory →
+    // row lock} order that removes the approve↔account-delete ABBA deadlock, so a
+    // losing approve acquires it FIRST, then finds count 0. This
+    // wait-then-lose is REQUIRED for deadlock-freedom — NOT wasted work.
+    expect(lifecycleLockMock).toHaveBeenCalledTimes(1);
+    expect(lifecycleLockMock.mock.calls[0][1]).toBe("u-creator");
+    // But nothing PAST the CAS runs for the loser: no plan flip, no membership
+    // upsert, no Stripe cancel, no email.
+    expect(txMock.user.update).not.toHaveBeenCalled();
+    expect(txMock.brandMembership.upsert).not.toHaveBeenCalled();
+    expect(cancelLegacyMock).not.toHaveBeenCalled();
+    expect(sendEmailMock).not.toHaveBeenCalled();
   });
 });
 
-describe("PATCH — (J10-1) tx budget + P2028 mapping", () => {
+describe("PATCH — (J10-1/J11) tx budget + P2028/P2034 conflict mapping", () => {
   it("pins the explicit tx budget (60s timeout, 10s maxWait) so approve can wait the lifecycle lock out", async () => {
     await PATCH(makeReq({ action: "approve" }), {
       params: Promise.resolve({ id: "app-1" }),
@@ -674,7 +685,13 @@ describe("PATCH — (J10-1) tx budget + P2028 mapping", () => {
     expect(opts).toMatchObject({ timeout: 60_000, maxWait: 10_000 });
   });
 
-  it("P2028 from the approve tx → retryable 409, never a 500; no post-commit side effects run", async () => {
+  // (J11-F2) EXPLICIT-ACCEPT policy test for THIS budget site: waiter budget ==
+  // holder budget (both 60s), so a near-maximal wait on the advisory lock is
+  // INTENTIONALLY allowed to exhaust the budget and return a retryable 409 rather
+  // than enlarging the budget to leave teardown headroom (a 60s request already
+  // brushes platform request limits). P2028 IS the "waited the full budget and lost
+  // the race" signal.
+  it("P2028 (waited the full budget on the lifecycle lock) → retryable 409, never a 500; no post-commit side effects run", async () => {
     const { Prisma } = await import("@prisma/client");
     transactionMock.mockImplementationOnce(async () => {
       throw new Prisma.PrismaClientKnownRequestError(
@@ -693,7 +710,49 @@ describe("PATCH — (J10-1) tx budget + P2028 mapping", () => {
     expect(sendEmailMock).not.toHaveBeenCalled();
   });
 
-  it("a non-P2028 tx error still propagates (not swallowed into a 409)", async () => {
+  it("(J11-F1) P2034 deadlock/serialization abort from the approve tx → retryable 409 (NOT 500); ZERO post-commit side effects", async () => {
+    const { Prisma } = await import("@prisma/client");
+    transactionMock.mockImplementationOnce(async () => {
+      throw new Prisma.PrismaClientKnownRequestError(
+        "Transaction failed due to a write conflict or a deadlock. Please retry your transaction.",
+        { code: "P2034", clientVersion: "6.3.1" },
+      );
+    });
+    const res = await PATCH(makeReq({ action: "approve" }), {
+      params: Promise.resolve({ id: "app-1" }),
+    });
+    // Before J11 this rethrew (P2028-only catch) → an uncaught 500. Now the
+    // repo-wide classifier maps it to a retryable 409.
+    expect(res.status).toBe(409);
+    const body = (await res.json()) as { error: string };
+    expect(body.error).toMatch(/conflict|try again/i);
+    // The tx aborted → committed NOTHING → post-commit Stripe cancel / decision
+    // email / alerts / admin notifications must ALL be skipped.
+    expect(cancelLegacyMock).not.toHaveBeenCalled();
+    expect(sendEmailMock).not.toHaveBeenCalled();
+    expect(recordAlertMock).not.toHaveBeenCalled();
+    expect(notifyAdminsMock).not.toHaveBeenCalled();
+  });
+
+  it("(J11-F1) a raw 40P01 deadlock SQLSTATE (native, not rolled up to P2034) → retryable 409, ZERO post-commit side effects", async () => {
+    transactionMock.mockImplementationOnce(async () => {
+      const e = new Error("deadlock detected") as Error & { code: string };
+      e.code = "40P01";
+      throw e;
+    });
+    const res = await PATCH(makeReq({ action: "approve" }), {
+      params: Promise.resolve({ id: "app-1" }),
+    });
+    expect(res.status).toBe(409);
+    const body = (await res.json()) as { error: string };
+    expect(body.error).toMatch(/conflict|try again/i);
+    expect(cancelLegacyMock).not.toHaveBeenCalled();
+    expect(sendEmailMock).not.toHaveBeenCalled();
+    expect(recordAlertMock).not.toHaveBeenCalled();
+    expect(notifyAdminsMock).not.toHaveBeenCalled();
+  });
+
+  it("a non-conflict tx error still propagates (not swallowed into a 409)", async () => {
     transactionMock.mockImplementationOnce(async () => {
       throw new Error("unexpected boom");
     });
