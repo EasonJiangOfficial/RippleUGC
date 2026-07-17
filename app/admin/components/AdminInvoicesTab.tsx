@@ -3,6 +3,7 @@
 import { useState, useEffect, useCallback } from "react";
 import { motion } from "framer-motion";
 import { FileText, Plus } from "lucide-react";
+import { Card } from "@/components/shadcn/card";
 import InvoiceTable from "./invoices/InvoiceTable";
 import InvoiceFormModal from "./invoices/InvoiceFormModal";
 import type { BrandOption, InvoiceUI } from "./invoices/invoice-ui-types";
@@ -172,7 +173,7 @@ export default function AdminInvoicesTab() {
         </div>
       )}
 
-      <div className="rounded-xl border border-themed bg-[var(--surface)] p-6">
+      <Card className="p-5">
         <div className="flex items-center justify-between mb-4">
           <h2 className="text-lg font-semibold text-themed flex items-center gap-2">
             <FileText className="w-5 h-5 text-blue-500" />
@@ -198,7 +199,7 @@ export default function AdminInvoicesTab() {
           onVoid={(invoice) => runAction(invoice, "void")}
           onDelete={handleDelete}
         />
-      </div>
+      </Card>
 
       {formOpen && (
         <InvoiceFormModal

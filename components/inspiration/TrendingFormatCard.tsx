@@ -80,7 +80,7 @@ export function TrendingFormatCard({
         {trendSignal && (
           <div className="flex shrink-0 flex-col items-end gap-1.5">
             <Badge variant="glass" className="!px-2 !py-0.5 !text-[10px]">
-              <Flame className="mr-0.5 h-3 w-3 text-orange-500" />
+              <Flame className="mr-0.5 h-3 w-3 text-blue-500" />
               {formatCompact(trendSignal.trendScore)}
             </Badge>
             {trendSignal.direction === "rising" && (

@@ -1,0 +1,204 @@
+"use client";
+
+/**
+ * Join wizard — Review & finish (step 6).
+ *
+ * A sibling of the create wizard's StepReview: it summarises the campaign the
+ * joiner is about to commit to (name/color, default hashtags, daily limit, pay)
+ * and adds an editable PERSONAL NOTES field.
+ *
+ * Notes are the creator's OWN free-form field (Campaign.notes) — never
+ * propagated from the brand and never stripped on PATCH — so they are editable
+ * for BOTH a brand replica (CASE A) and a standalone one (CASE B), unlike the
+ * brand-controlled hashtags/limit/pay lanes above. Saving goes through the
+ * wizard's shared PATCH (onSaveNotes), the same route every step uses.
+ */
+
+import React, { useState } from "react";
+import { motion } from "framer-motion";
+import {
+  CheckCircle2,
+  Hash,
+  CalendarClock,
+  DollarSign,
+  Share2,
+  NotebookPen,
+} from "lucide-react";
+import { GlassCard } from "@/components/ui/GlassCard";
+import {
+  stepListVariants,
+  stepItemVariants,
+  StepHeading,
+  StepActions,
+  StepError,
+} from "@/components/onboarding/WizardChrome";
+import type { WizardCampaign } from "@/components/onboarding/wizard-core";
+import {
+  summarizeHashtags,
+  summarizePay,
+  dailyVideosLabel,
+} from "@/components/campaigns/wizard/create-wizard-core";
+
+/** Campaign.notes is capped at 10k chars server-side (patchSchema). */
+const MAX_NOTES = 10_000;
+
+export interface JoinStepReviewProps {
+  readonly campaign: WizardCampaign;
+  /** The replica's current personal notes (from the join-seed GET). */
+  readonly initialNotes: string | null;
+  /**
+   * PATCH the replica's notes; resolves to an error message or null on success.
+   * Reuses the wizard's shared save so the server contract is identical.
+   */
+  readonly onSaveNotes: (notes: string | null) => Promise<string | null>;
+  readonly onFinish: () => void;
+  readonly onBack: () => void;
+  readonly finishing: boolean;
+  /**
+   * True for a brand replica (CASE A) — surfaced in the copy so the joiner
+   * understands why the lanes above are fixed. The notes field stays editable
+   * regardless.
+   */
+  readonly brandControlled: boolean;
+}
+
+interface ReviewRowProps {
+  readonly icon: React.ReactNode;
+  readonly label: string;
+  readonly children: React.ReactNode;
+}
+
+function ReviewRow({ icon, label, children }: ReviewRowProps) {
+  return (
+    <div className="flex items-start gap-3 py-3">
+      <div className="mt-0.5 text-blue-500 dark:text-blue-400 shrink-0">{icon}</div>
+      <div className="min-w-0 flex-1">
+        <p className="text-xs uppercase tracking-wide text-themed-dim">{label}</p>
+        <div className="mt-0.5 text-sm text-themed">{children}</div>
+      </div>
+    </div>
+  );
+}
+
+export function JoinStepReview({
+  campaign,
+  initialNotes,
+  onSaveNotes,
+  onFinish,
+  onBack,
+  finishing,
+  brandControlled,
+}: JoinStepReviewProps) {
+  const hashtags = summarizeHashtags(campaign);
+  const [notes, setNotes] = useState(initialNotes ?? "");
+  const [error, setError] = useState<string | null>(null);
+  const [savingNotes, setSavingNotes] = useState(false);
+
+  const handleFinish = async () => {
+    if (finishing || savingNotes) return;
+    const trimmed = notes.trim();
+    const original = (initialNotes ?? "").trim();
+    // Notes unchanged → skip the PATCH and just finish.
+    if (trimmed === original) {
+      onFinish();
+      return;
+    }
+    setSavingNotes(true);
+    setError(null);
+    const msg = await onSaveNotes(trimmed === "" ? null : trimmed);
+    setSavingNotes(false);
+    if (msg) {
+      setError(msg);
+      return;
+    }
+    onFinish();
+  };
+
+  return (
+    <motion.div variants={stepListVariants} initial="hidden" animate="show">
+      <StepHeading
+        icon={CheckCircle2}
+        kicker="Step 6"
+        title="Review &amp; finish"
+        sub={
+          brandControlled
+            ? "Here's the campaign you're joining. The brand sets the hashtags, daily limit, and pay above — add your own private notes below, then finish to start scheduling posts."
+            : "Here's your campaign. Everything is editable later from the campaign page — add any notes, then finish to start scheduling posts."
+        }
+      />
+
+      <motion.div variants={stepItemVariants}>
+        <GlassCard className="p-6 divide-y divide-themed">
+          <ReviewRow
+            icon={
+              <span
+                className="block h-4 w-4 rounded-full"
+                style={{ backgroundColor: campaign.color }}
+                aria-hidden
+              />
+            }
+            label="Campaign"
+          >
+            <span className="font-medium">{campaign.name}</span>
+          </ReviewRow>
+
+          <ReviewRow icon={<Hash className="h-4 w-4" />} label="Default hashtags">
+            {hashtags.length > 0 ? (
+              <span className="flex flex-wrap gap-1.5">
+                {hashtags.map((t, i) => (
+                  <span
+                    key={`${t}-${i}`}
+                    className="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-blue-500/10 border border-blue-500/20 text-blue-500 dark:text-blue-400"
+                  >
+                    {t}
+                  </span>
+                ))}
+              </span>
+            ) : (
+              <span className="text-themed-dim">None</span>
+            )}
+          </ReviewRow>
+
+          <ReviewRow
+            icon={<CalendarClock className="h-4 w-4" />}
+            label="Daily video limit"
+          >
+            {dailyVideosLabel(campaign)}
+          </ReviewRow>
+
+          <ReviewRow icon={<DollarSign className="h-4 w-4" />} label="Pay structure">
+            {summarizePay(campaign)}
+          </ReviewRow>
+
+          <ReviewRow icon={<Share2 className="h-4 w-4" />} label="Accounts">
+            <span className="text-themed-muted">
+              Accounts you connected are linked to this campaign. Add more anytime
+              from the campaign page.
+            </span>
+          </ReviewRow>
+
+          <ReviewRow icon={<NotebookPen className="h-4 w-4" />} label="Personal notes">
+            <textarea
+              aria-label="Personal notes"
+              value={notes}
+              maxLength={MAX_NOTES}
+              onChange={(e) => setNotes(e.target.value)}
+              rows={3}
+              placeholder="Private notes for yourself — reminders, ideas, anything. Only you can see these."
+              className="w-full bg-black/5 dark:bg-white/5 border border-themed focus:border-blue-500/50 rounded-xl px-3 py-2 text-themed text-sm focus:outline-none transition-all resize-y"
+            />
+          </ReviewRow>
+        </GlassCard>
+      </motion.div>
+
+      <StepError message={error} />
+
+      <StepActions
+        primaryLabel="Go to campaign"
+        onPrimary={() => void handleFinish()}
+        loading={finishing || savingNotes}
+        onBack={onBack}
+      />
+    </motion.div>
+  );
+}

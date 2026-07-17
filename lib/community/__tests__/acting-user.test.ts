@@ -124,6 +124,8 @@ describe("lib/community/acting-user — resolveActingUserId", () => {
     expect(result.error).toBeNull();
     expect(result.impersonating).toBe(false);
     expect(result.actingUserId).toBe(LEADER);
+    // Acting as self → no impersonation binding.
+    expect(result.leaderId).toBeNull();
     expect(mocks.prisma.user.findUnique).not.toHaveBeenCalled();
   });
 
@@ -186,6 +188,8 @@ describe("lib/community/acting-user — resolveActingUserId", () => {
     expect(result.error).toBeNull();
     expect(result.impersonating).toBe(true);
     expect(result.actingUserId).toBe(CREATOR);
+    // CJ-7: the resolved leaderId is the controlled community (used to reconcile).
+    expect(result.leaderId).toBe(COMMUNITY);
   });
 
   it("returns the impersonated creator id for a valid live COMMUNITY session", async () => {

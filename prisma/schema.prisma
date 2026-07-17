@@ -192,6 +192,15 @@ model User {
   /// Defaults ON.
   alertsEnabled Boolean @default(true)
 
+  /// Org-level (role=BRAND, orgType=COMMUNITY) MASTER feature toggle for the
+  /// Opportunities board (Feature 2). When false the leader nav item is gone and
+  /// every leader/member opportunity route 404s (WITHOUT deleting any row), so
+  /// re-enabling instantly restores the board with no data loss. Defaults ON —
+  /// never flash-hide. Only meaningful on a COMMUNITY org. The exclusive row lock
+  /// a settings-disable `User.update` takes is the serialization counterpart to
+  /// lock-order step 1 (FOR SHARE) in lib/community/opportunities/lock-order.ts.
+  opportunitiesEnabled Boolean @default(true)
+
   /// Delivery status from Resend / SES bounce + complaint webhooks.
   /// "ok"         — no delivery problems recorded
   /// "bounced"    — hard bounce (mailbox full / does-not-exist / blocked)
@@ -231,6 +240,16 @@ model User {
   // /creators/[slug] page 404s. Default false — listed by default.
   marketplaceHidden Boolean @default(false)
 
+  // ─── Creator-written "About me" (Community Creator List — Feature 1) ─────────
+  // CREATOR-OWNED, global, canonical self-description a creator edits themselves
+  // (GET/PATCH /api/user/profile, self-scoped). Rendered on the community leader's
+  // creator-list CARD GRID, taking precedence over the marketplace headline/bio
+  // fallback. Nullable/additive (zero-downtime). NEVER selected by a PUBLIC
+  // marketplace endpoint — the public directory reads the portfolio's own
+  // headline/tagline, not these fields. Lengths mirror the API zod caps (CR-7).
+  creatorHeadline   String? @db.VarChar(160)
+  creatorBio        String? @db.VarChar(1000)
+
   // ─── Dual-account: brand-side humans who ALSO want a creator account ─────────
   // A first-class opt-in so a role=BRAND owner OR a brand TEAM MEMBER (editor /
   // VA / manager — global role CREATOR, provisioned via team invite) can also
@@ -268,6 +287,9 @@ model User {
   // Brand platform relations
   brandMembers           BrandMembership[]        @relation("BrandMembers")
   creatorMemberships     BrandMembership[]        @relation("CreatorMemberships")
+  communityOpportunities  CommunityOpportunity[]            @relation("CommunityOpportunities")
+  postedOpportunities     CommunityOpportunity[]            @relation("OpportunityPoster")
+  opportunityApplications CommunityOpportunityApplication[] @relation("ApplicationApplicant")
   creatorViewSnapshots   CreatorViewSnapshot[]    @relation("CreatorViewSnapshots")
   communityCreatorTodos  CreatorTodo[]            @relation("CommunityCreatorTodos")
   assignedCreatorTodos   CreatorTodo[]            @relation("CreatorAssignedTodos")
@@ -4701,4 +4723,119 @@ model InvoiceLineItem {
   invoice Invoice @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
 
   @@index([invoiceId])
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Community Opportunities board (Feature 2). Gated per-org by
+// User.opportunitiesEnabled. Leaders/team post opportunities (OPEN instantly);
+// members submit referrals (PENDING → leader moderates). Members apply in-app.
+//
+// Enum names are NAMESPACED with the `CommunityOpportunity` prefix so they never
+// collide with the Marketplace / affiliate-Referral enums already in this schema
+// (ReferralAttributionStatus / ReferralCommissionStatus / etc.). See
+// tmp/community-features-plan-2026-07.md §2.
+// ─────────────────────────────────────────────────────────────────────────────
+
+enum CommunityOpportunityKind {
+  OPPORTUNITY
+  REFERRAL
+}
+
+enum CommunityOpportunityStatus {
+  PENDING
+  OPEN
+  CLOSED
+  REJECTED
+}
+
+enum CommunityOpportunityApplicationStatus {
+  PENDING
+  ACCEPTED
+  DECLINED
+}
+
+// Distinguishes a manual leader Close from an automatic (slots-full) close. Set
+// when status → CLOSED; cleared on reopen. See plan §6/§8.
+enum CommunityOpportunityCloseReason {
+  MANUAL
+  FULL
+}
+
+/// A community opportunity or member referral. `communityId` is the COMMUNITY
+/// org (User.id); `postedByUserId` is the leader/team member (opportunity) or
+/// member (referral) who created it — nullable so a poster deletion SET-NULLs it
+/// to a "Former member" tombstone rather than cascading the row away. Deleting
+/// the community org CASCADEs every opportunity (and, transitively, every
+/// application). `slots` is a TARGET, not a decrement counter — the accepted
+/// count is derived under the row lock at decision time (plan §8).
+model CommunityOpportunity {
+  id                String                          @id @default(cuid())
+  communityId       String
+  postedByUserId    String?
+  title             String                          @db.VarChar(200)
+  description       String?                         @db.VarChar(2000)
+  niches            String[]                        @default([])
+  videoType         String?                         @db.VarChar(100)
+  bonuses           String?                         @db.VarChar(500)
+  payRange          String?                         @db.VarChar(120)
+  deadline          DateTime?
+  slots             Int?
+  externalLink      String?                         @db.VarChar(2048)
+  kind              CommunityOpportunityKind
+  status            CommunityOpportunityStatus      @default(PENDING)
+  closeReason       CommunityOpportunityCloseReason?
+  openedAt          DateTime?
+  moderatedAt       DateTime?
+  moderatedByUserId String?
+  closedAt          DateTime?
+  createdAt         DateTime                        @default(now())
+  updatedAt         DateTime                        @updatedAt
+
+  community    User                              @relation("CommunityOpportunities", fields: [communityId], references: [id], onDelete: Cascade)
+  postedBy     User?                             @relation("OpportunityPoster", fields: [postedByUserId], references: [id], onDelete: SetNull)
+  applications CommunityOpportunityApplication[]
+
+  // Composite-FK target: lets the application's (opportunityId, communityId) FK
+  // make `application.communityId == opportunity.communityId` a DB invariant.
+  @@unique([id, communityId])
+  @@index([communityId, status, createdAt(sort: Desc), id(sort: Desc)])
+  @@index([communityId, createdAt(sort: Desc), id(sort: Desc)])
+  @@index([communityId, status, deadline])
+  @@index([communityId, postedByUserId, status, createdAt(sort: Desc), id(sort: Desc)], map: "CommunityOpportunity_comm_poster_status_recent_idx")
+  @@index([postedByUserId])
+}
+
+/// A member's in-app application to a CommunityOpportunity. `communityId` is
+/// denormalized (join-free IDOR checks) AND DB-enforced equal to the parent's
+/// community via the composite `(opportunityId, communityId)` FK, so a row can
+/// never point at an opportunity in another community. `applicantId` is nullable
+/// → a creator deletion SET-NULLs it to a "Former member" tombstone (the row +
+/// its status survive for retention). `decisionVersion` increments on every real
+/// decision transition so the notification dedupe key
+/// (`app-decided:${appId}:${decisionVersion}`) is unique per decision and a
+/// re-accept after a reversal is not globally suppressed (plan §2.4/§5).
+model CommunityOpportunityApplication {
+  id              String                                @id @default(cuid())
+  opportunityId   String
+  communityId     String
+  applicantId     String?
+  status          CommunityOpportunityApplicationStatus @default(PENDING)
+  decisionVersion Int                                   @default(0)
+  note            String?                               @db.VarChar(1000)
+  decidedAt       DateTime?
+  decidedByUserId String?
+  createdAt       DateTime                              @default(now())
+  updatedAt       DateTime                              @updatedAt
+
+  opportunity CommunityOpportunity @relation(fields: [opportunityId, communityId], references: [id, communityId], onDelete: Cascade)
+  applicant   User?                @relation("ApplicationApplicant", fields: [applicantId], references: [id], onDelete: SetNull)
+
+  // Double-submit guard. NULLs are distinct in Postgres, so multiple "Former
+  // member" tombstones (applicantId null) coexist — only a live applicant is
+  // one-per-opportunity. A collision → P2002 → 409 already_applied.
+  @@unique([opportunityId, applicantId])
+  @@index([opportunityId, createdAt(sort: Desc), id(sort: Desc)])
+  @@index([opportunityId, status, createdAt(sort: Desc), id(sort: Desc)], map: "CommunityOpportunityApplication_opp_status_recent_idx")
+  @@index([communityId, applicantId, createdAt(sort: Desc), id(sort: Desc)], map: "CommunityOpportunityApplication_comm_applicant_idx")
+  @@index([applicantId])
 }

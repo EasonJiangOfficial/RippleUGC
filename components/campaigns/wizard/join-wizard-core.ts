@@ -1,0 +1,143 @@
+/**
+ * join-wizard-core — pure helpers for the "join an open campaign" wizard
+ * (app/campaigns/join/page.tsx).
+ *
+ * Owner request: joining an OPEN campaign should route through a create-LIKE,
+ * PREFILLED, EDITABLE wizard instead of the old one-click POST+toast. The join
+ * itself is done at flow entry (link-or-create the creator's replica via
+ * POST /api/campaigns/joinable/[id]/join); the wizard then seeds from that
+ * replica and lets the joiner review/edit before committing.
+ *
+ * ADAPTIVE editability:
+ *   - CASE A — brand-linked replica (brandId != null): hashtags / daily limit /
+ *     pay are brand-controlled, shown READ-ONLY; only connect-accounts + the
+ *     review/notes step are editable. (The PATCH /api/campaigns/[id] brand
+ *     strip is the server-side backstop — this flow adds no bypass.)
+ *   - CASE B — standalone replica (brandId == null, creator-owned): every step
+ *     is editable + prefilled, exactly like the create wizard.
+ *
+ * This module deliberately REUSES the create wizard's step registry
+ * (CREATE_WIZARD_STEPS) and the shared WizardCampaign shape. Step 1 (name &
+ * color) is handled differently per case (fix round, queued owner item):
+ *   - CASE A: brand-owned, server-stripped on PATCH — the wizard skips it
+ *     entirely and starts on hashtags (2), exactly as the create wizard's
+ *     StepBasics-POST seam is replaced wholesale by the join seed.
+ *   - CASE B: the creator's OWN name/color — the wizard now INCLUDES step 1,
+ *     prefilled from the seeded replica, editable via the same PATCH contract
+ *     as every other join-wizard leaf (JoinStepBasics, not StepBasics — this
+ *     step already has a campaign row and PATCHes it; it never POSTs).
+ * Everything here is client-safe and side-effect-free.
+ */
+
+import {
+  isBrandCampaign,
+  type WizardCampaign,
+} from "@/components/onboarding/wizard-core";
+import { CONNECT_ACCOUNTS_STEP } from "@/components/campaigns/wizard/create-wizard-core";
+
+// ─── Where the join wizard starts ───────────────────────────────────────────
+
+/**
+ * First VISIBLE step for CASE A (brand replica) and the pre-load fallback
+ * (used for the initial `useState` before the seeded campaign — and thus its
+ * case — is known; the phase is "loading" then, so nothing renders off it).
+ * Step 1 (name & color) is brand-owned there — skipped — so the joiner starts
+ * on the hashtags step. The step numbering matches CREATE_WIZARD_STEPS so the
+ * reused leaf "Step N" kickers and the progress rail stay in lockstep.
+ */
+export const JOIN_FIRST_STEP = 2;
+
+/**
+ * First VISIBLE step of the join wizard for THIS campaign, by case:
+ *   - CASE A (brandId set): step 1 is brand-owned/server-stripped — skip to
+ *     hashtags (JOIN_FIRST_STEP = 2), unchanged from the original contract.
+ *   - CASE B (brandId null): step 1 (name & color) is the creator's own
+ *     editable facet — include it, so the joiner starts at 1.
+ */
+export function joinFirstStep(
+  campaign: Pick<WizardCampaign, "brandId">,
+): number {
+  return campaign.brandId === null ? 1 : JOIN_FIRST_STEP;
+}
+
+/**
+ * A brand replica's hashtags / daily-limit / pay steps (2, 3, 4) are
+ * brand-controlled — rendered read-only. The connect-accounts step (5) and the
+ * review/notes step (6) stay editable for BOTH campaign types. A standalone
+ * replica has nothing read-only (every step is the creator's own).
+ */
+export function isStepReadOnly(
+  campaign: Pick<WizardCampaign, "brandId">,
+  step: number,
+): boolean {
+  if (campaign.brandId === null) return false; // CASE B — all editable
+  return step > 1 && step < CONNECT_ACCOUNTS_STEP; // CASE A — steps 2..4 fixed
+}
+
+/** True when the whole configuration lane (steps 2-4) is brand-fixed. */
+export function isBrandReplica(
+  campaign: Pick<WizardCampaign, "brandId">,
+): boolean {
+  return isBrandCampaign(campaign as WizardCampaign);
+}
+
+// ─── Join-response interpretation (pure) ────────────────────────────────────
+
+/**
+ * The outcome of POST /api/campaigns/joinable/[id]/join, mapped from the HTTP
+ * status + body to a UI phase decision. The join route returns:
+ *   - 201 created / 200 already-linked → { campaignId } (open the wizard)
+ *   - 403 { upgradeRequired: true }    → PLAN_CAP (show the capped screen)
+ *   - 403 (no upgradeRequired)         → NOT_CREATOR (not-creator affordance)
+ *   - 409                              → NAME_CONFLICT (inline error, no wizard)
+ *   - 404 / other                      → error (inline error, no wizard)
+ */
+export type JoinOutcome =
+  | { readonly kind: "ready"; readonly campaignId: string }
+  | { readonly kind: "capped" }
+  | { readonly kind: "notCreator"; readonly message: string }
+  | { readonly kind: "error"; readonly message: string };
+
+const DEFAULT_ERROR = "Couldn't join this campaign. Please try again.";
+
+/** Pull a string `error` message out of a join response body. */
+function bodyMessage(body: unknown, fallback: string): string {
+  const err = (body as { error?: unknown })?.error;
+  return typeof err === "string" && err.trim() !== "" ? err : fallback;
+}
+
+/**
+ * Interpret a join response into a UI outcome. `ok` mirrors `Response.ok`
+ * (2xx). Kept pure so the wizard's branching is unit-testable without a DOM.
+ */
+export function interpretJoinResponse(
+  ok: boolean,
+  status: number,
+  body: unknown,
+): JoinOutcome {
+  if (ok) {
+    const campaignId = (body as { campaignId?: unknown })?.campaignId;
+    if (typeof campaignId === "string" && campaignId !== "") {
+      return { kind: "ready", campaignId };
+    }
+    // A 2xx we can't seed from is a real failure — never open the wizard on an
+    // unknown campaign.
+    return {
+      kind: "error",
+      message: "Joined, but your campaign didn't load. Refresh and try again.",
+    };
+  }
+
+  // PLAN_CAP is the only 403 that carries upgradeRequired — route it to the
+  // capped/upgrade screen instead of a dead-end.
+  if (status === 403) {
+    if ((body as { upgradeRequired?: unknown })?.upgradeRequired === true) {
+      return { kind: "capped" };
+    }
+    return { kind: "notCreator", message: bodyMessage(body, DEFAULT_ERROR) };
+  }
+
+  // 409 name-conflict + 404 (master gone / own campaign) + anything else →
+  // inline error; the wizard must NOT open so the joiner wastes no edits.
+  return { kind: "error", message: bodyMessage(body, DEFAULT_ERROR) };
+}

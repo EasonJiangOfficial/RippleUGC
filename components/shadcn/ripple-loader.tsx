@@ -1,0 +1,389 @@
+"use client"
+
+import * as React from "react"
+
+import { cn } from "@/lib/utils"
+import {
+  acquireRippleOverlay,
+  RO_CALM_MS,
+  RO_CREST_DELAYS_MS,
+  RO_CREST_FINAL_SCALE,
+  RO_CREST_PEAK_OPACITY,
+  RO_CREST_TRAVEL_MS,
+  RO_DROP_FALL_MS,
+  RO_IDLE_AT_MS,
+  RO_IMPACT_MS,
+  RO_SPLASH_MS,
+  RO_WOBBLE_MS,
+} from "@/components/shadcn/ripple-overlay"
+
+/**
+ * RippleLoader — the redesign's loading motif (owner spec v3, 2026-07-17):
+ * a water-drop whose final ripple *is* the page reveal.
+ *
+ * `variant="drop"` has two modes:
+ *
+ *  - MANAGED (default for full-screen use — route `loading.tsx` files,
+ *    AppLayout/TrialGate/ReconcileGate): the component renders only a plain
+ *    white veil in-tree (so SSR paints calm water) and delegates the whole
+ *    animation to the module-level overlay in `ripple-overlay.ts`, mounted
+ *    under document.body. Because Suspense yanks fallbacks the moment content
+ *    resolves, an in-tree animation can never finish — the managed overlay
+ *    OUTLIVES the React unmount and always completes: droplet → dispersing
+ *    crest train → (breathing swells on slow loads) → one final reveal crest
+ *    whose expanding mask wipes the veil open over the real page.
+ *
+ *  - BOUNDED (any call site passing `className="absolute"`, or explicit
+ *    `bounded`): a self-contained, pure-CSS one-shot of the same choreography
+ *    inside the positioned parent — design-lab previews and section-level
+ *    gates. No timers, no overlay; the parent controls its lifetime.
+ *
+ * The wave physics both modes share: three crests (not a stamped stack) —
+ * trailing crests launch later, travel slower, and die sooner (dispersion +
+ * 1/r amplitude decay), each an asymmetric slim ridge (steep leading face,
+ * long tail), never a thick glowing band. A small damped wobble marks the
+ * impact point. Nothing eases out like a UI element; wavefronts run at
+ * near-constant speed with only viscous decay.
+ *
+ * `prefers-reduced-motion: reduce` → no droplet, no crests; a plain quick
+ * fade (component) / plain veil + fade-out (overlay). A CSS @media guard
+ * (.rl-motion) additionally suppresses every animated element before
+ * hydration resolves the JS preference.
+ */
+
+// Effect-based detection (starts false, resolves after mount) so SSR and the
+// hydrated client agree — no hydration mismatch — while RTL still flushes the
+// swap inside act(). Tests drive this by overriding window.matchMedia.
+function usePrefersReducedMotion(): boolean {
+  const [reduced, setReduced] = React.useState(false)
+
+  React.useEffect(() => {
+    if (typeof window === "undefined" || typeof window.matchMedia !== "function") {
+      return
+    }
+    const mq = window.matchMedia("(prefers-reduced-motion: reduce)")
+    setReduced(mq.matches)
+    const onChange = (event: MediaQueryListEvent) => setReduced(event.matches)
+    mq.addEventListener?.("change", onChange)
+    return () => mq.removeEventListener?.("change", onChange)
+  }, [])
+
+  return reduced
+}
+
+interface RippleLoaderProps {
+  variant?: "drop" | "inline"
+  label?: string
+  className?: string
+  /** Force bounded (in-tree) mode. Defaults to true when className contains
+   *  "absolute" — those call sites position the loader inside a container. */
+  bounded?: boolean
+}
+
+/* Keyframes for the in-tree modes (bounded drop + inline). The managed
+ * overlay carries its own copy in ripple-overlay.ts. */
+const keyframes = `
+@keyframes rl-drop-fall {
+  0%   { transform: translateY(-42vh) scale(0.9, 1.25); opacity: 0; }
+  16%  { opacity: 1; }
+  88%  { transform: translateY(-2vh) scale(0.94, 1.18); }
+  100% { transform: translateY(0) scale(1, 1); opacity: 1; }
+}
+@keyframes rl-splash {
+  0%   { transform: scale(1, 1); opacity: 0.9; }
+  40%  { transform: scale(1.5, 0.4); opacity: 0.65; }
+  100% { transform: scale(0.3, 0.3); opacity: 0; }
+}
+@keyframes rl-rebound {
+  0%   { transform: translateY(0) scale(0.45); opacity: 0; }
+  28%  { transform: translateY(-1.9rem) scale(0.75); opacity: 0.75; }
+  100% { transform: translateY(0) scale(0.3); opacity: 0; }
+}
+@keyframes rl-crest {
+  0%   { transform: scale(0.04); opacity: 0; }
+  6%   { opacity: var(--rl-peak); }
+  40%  { opacity: calc(var(--rl-peak) * 0.55); }
+  75%  { opacity: calc(var(--rl-peak) * 0.28); }
+  100% { transform: scale(var(--rl-final, 1)); opacity: 0; }
+}
+@keyframes rl-wobble {
+  0%   { transform: scale(0.2); opacity: 0.3; }
+  30%  { transform: scale(0.55); opacity: 0.18; }
+  55%  { transform: scale(0.4); opacity: 0.1; }
+  80%  { transform: scale(0.5); opacity: 0.05; }
+  100% { transform: scale(0.45); opacity: 0; }
+}
+@keyframes rl-breath {
+  0%   { transform: scale(0.1); opacity: 0; }
+  35%  { opacity: 0.09; }
+  100% { transform: scale(0.55); opacity: 0; }
+}
+@keyframes rl-fade-in {
+  from { opacity: 0; }
+  to   { opacity: 1; }
+}
+@keyframes rl-pulse-dot {
+  0%, 100% { transform: scale(0.6); opacity: 0.5; }
+  50%      { transform: scale(1); opacity: 1; }
+}
+@keyframes rl-ring-inline {
+  0%   { transform: scale(0.3); opacity: 0.6; border-width: 2px; }
+  100% { transform: scale(1); opacity: 0; border-width: 0.5px; }
+}
+/*
+ * Pre-hydration reduced-motion guard. usePrefersReducedMotion() starts false
+ * and only resolves in an effect after mount, so SSR / the first client paint
+ * would otherwise render animated elements for a prefers-reduced-motion user.
+ * This @media branch ships in the markup and suppresses every animated element
+ * (marked .rl-motion) BEFORE hydration — the !important beats the inline
+ * animation styles. The JS reduced branch remains the post-hydration source of
+ * truth (it drops the animated markup entirely).
+ */
+@media (prefers-reduced-motion: reduce) {
+  .rl-motion { animation: none !important; opacity: 0 !important; }
+}
+`
+
+/* Wavefronts travel at near-constant speed with a whisper of viscous decay. */
+const WAVE_EASING = "cubic-bezier(0.25, 0.45, 0.6, 0.98)"
+
+function tint(strength: number): string {
+  return `color-mix(in oklab, var(--color-primary) ${strength}%, transparent)`
+}
+
+/* Asymmetric slim ridge — steep leading face, long trailing tail. Thin enough
+ * (≈2% of radius) that it stays a fine line even fully expanded. */
+function crestBackground(strength: number): string {
+  return `radial-gradient(circle,
+    transparent 57.4%,
+    ${tint(Math.round(strength * 0.4))} 58.2%,
+    ${tint(strength)} 58.8%,
+    ${tint(Math.round(strength * 0.28))} 59.6%,
+    transparent 60.4%)`
+}
+
+/** One crest of the bounded drop's wave train. */
+function Crest({ index }: { index: number }) {
+  return (
+    <span
+      data-testid="ripple-crest"
+      data-crest-index={index}
+      aria-hidden
+      className="rl-motion absolute rounded-full"
+      style={
+        {
+          width: "200%",
+          height: "200%",
+          background: crestBackground(Math.round(RO_CREST_PEAK_OPACITY[index] * 100)),
+          "--rl-peak": String(RO_CREST_PEAK_OPACITY[index]),
+          "--rl-final": String(RO_CREST_FINAL_SCALE[index]),
+          animationName: "rl-crest",
+          animationDuration: `${RO_CREST_TRAVEL_MS[index]}ms`,
+          animationTimingFunction: WAVE_EASING,
+          animationDelay: `${RO_IMPACT_MS + RO_CREST_DELAYS_MS[index]}ms`,
+          animationIterationCount: 1,
+          animationFillMode: "both",
+          opacity: 0,
+        } as React.CSSProperties
+      }
+    />
+  )
+}
+
+/** Bounded (in-tree) drop: the full choreography as a pure-CSS one-shot —
+ *  no timers, no overlay. After the crest train, late-starting breathing
+ *  swells loop for as long as the parent keeps it mounted. */
+function BoundedDrop({ label, reduced }: { label: string; reduced: boolean }) {
+  if (reduced) {
+    return (
+      <div
+        data-testid="ripple-fade"
+        data-reduced="true"
+        className="flex flex-col items-center justify-center gap-3"
+        style={{ animation: "rl-fade-in 200ms ease-out both" }}
+      >
+        <span className="text-xs font-medium uppercase tracking-[0.2em] text-muted-foreground">
+          {label}
+        </span>
+      </div>
+    )
+  }
+
+  return (
+    <div className="relative flex h-full w-full items-center justify-center">
+      {/* the falling droplet — gravity easing, slight in-flight elongation */}
+      <span
+        data-testid="ripple-drop"
+        aria-hidden
+        className="rl-motion absolute h-3.5 w-3.5 rounded-full bg-[var(--color-primary)]"
+        style={{
+          animationName: "rl-drop-fall, rl-splash",
+          animationDuration: `${RO_DROP_FALL_MS}ms, ${RO_SPLASH_MS}ms`,
+          animationTimingFunction: "cubic-bezier(0.55, 0, 0.9, 0.6), ease-out",
+          animationDelay: `${RO_CALM_MS}ms, ${RO_IMPACT_MS}ms`,
+          animationIterationCount: "1, 1",
+          animationFillMode: "both, both",
+          opacity: 0,
+        }}
+      />
+      {/* one damped rebound bead — the "plip" */}
+      <span
+        data-testid="ripple-rebound"
+        aria-hidden
+        className="rl-motion absolute h-[7px] w-[7px] rounded-full bg-[var(--color-primary)]"
+        style={{
+          animationName: "rl-rebound",
+          animationDuration: `${RO_SPLASH_MS + 120}ms`,
+          animationTimingFunction: "cubic-bezier(0.2, 0.7, 0.4, 1)",
+          animationDelay: `${RO_IMPACT_MS + 30}ms`,
+          animationIterationCount: 1,
+          animationFillMode: "both",
+          opacity: 0,
+        }}
+      />
+      {/* dispersing crest train */}
+      {RO_CREST_DELAYS_MS.map((_, i) => (
+        <Crest key={i} index={i} />
+      ))}
+      {/* damped after-wobble at the impact point */}
+      <span
+        data-testid="ripple-wobble"
+        aria-hidden
+        className="rl-motion absolute rounded-full"
+        style={{
+          width: "14%",
+          height: "14%",
+          background: `radial-gradient(circle, transparent 52%, ${tint(14)} 57%, transparent 63%)`,
+          animationName: "rl-wobble",
+          animationDuration: `${RO_WOBBLE_MS}ms`,
+          animationTimingFunction: "ease-out",
+          animationDelay: `${RO_IMPACT_MS}ms`,
+          animationIterationCount: 1,
+          animationFillMode: "both",
+          opacity: 0,
+        }}
+      />
+      {/* calm breathing swells for long waits — start late, loop forever */}
+      {[0, 1750].map((breathDelay, i) => (
+        <span
+          key={i}
+          data-testid="ripple-breath"
+          aria-hidden
+          className="rl-motion absolute rounded-full"
+          style={
+            {
+              width: "120%",
+              height: "120%",
+              background: `radial-gradient(circle, transparent 55%, ${tint(9)} 58.5%, transparent 62%)`,
+              animationName: "rl-breath",
+              animationDuration: "3500ms",
+              animationTimingFunction: WAVE_EASING,
+              animationDelay: `${RO_IDLE_AT_MS + breathDelay}ms`,
+              animationIterationCount: "infinite",
+              animationFillMode: "both",
+              opacity: 0,
+            } as React.CSSProperties
+          }
+        />
+      ))}
+    </div>
+  )
+}
+
+/** Managed drop: a plain in-tree veil (SSR paints calm water) + an acquire on
+ *  the body-mounted overlay, which survives this component's unmount and
+ *  finishes the reveal on its own. */
+function ManagedDrop() {
+  React.useEffect(() => acquireRippleOverlay(), [])
+  return null
+}
+
+function InlineMini({ label, reduced }: { label: string; reduced: boolean }) {
+  if (reduced) {
+    return (
+      <span
+        data-testid="ripple-fade"
+        data-reduced="true"
+        className="inline-flex items-center gap-2"
+        style={{ animation: "rl-fade-in 200ms ease-out both" }}
+      >
+        <span className="text-[10px] font-medium uppercase tracking-[0.18em] text-muted-foreground">
+          {label}
+        </span>
+      </span>
+    )
+  }
+
+  return (
+    <span className="inline-flex items-center gap-2">
+      <span className="relative inline-flex h-[18px] w-[18px] items-center justify-center">
+        <span
+          data-testid="ripple-drop"
+          className="rl-motion absolute h-1 w-1 rounded-full bg-[var(--color-primary)]"
+          style={{ animation: "rl-pulse-dot 1200ms ease-in-out infinite" }}
+        />
+        {Array.from({ length: 2 }).map((_, i) => (
+          <span
+            key={i}
+            data-testid="ripple-ring"
+            className="rl-motion absolute rounded-full border-solid border-[color:var(--color-primary)]"
+            style={{
+              width: 18,
+              height: 18,
+              animation: `rl-ring-inline 1200ms cubic-bezier(0.22, 0.61, 0.36, 1) ${i * 350}ms infinite`,
+            }}
+          />
+        ))}
+      </span>
+      <span className="text-[10px] font-medium uppercase tracking-[0.18em] text-muted-foreground">
+        {label}
+      </span>
+    </span>
+  )
+}
+
+export function RippleLoader({
+  variant = "inline",
+  label = "LOADING",
+  className,
+  bounded,
+}: RippleLoaderProps) {
+  const reduced = usePrefersReducedMotion()
+
+  if (variant === "drop") {
+    const isBounded = bounded ?? (className?.includes("absolute") ?? false)
+    return (
+      <div
+        role="status"
+        aria-label={label}
+        data-testid="ripple-loader"
+        data-variant="drop"
+        data-managed={isBounded ? "false" : "true"}
+        data-reduced={reduced ? "true" : "false"}
+        className={cn(
+          "pointer-events-none fixed inset-0 z-50 flex items-center justify-center overflow-hidden bg-background text-[color:var(--color-primary)]",
+          className
+        )}
+      >
+        <style>{keyframes}</style>
+        {isBounded ? <BoundedDrop label={label} reduced={reduced} /> : <ManagedDrop />}
+      </div>
+    )
+  }
+
+  return (
+    <span
+      role="status"
+      aria-label={label}
+      data-testid="ripple-loader"
+      data-variant="inline"
+      data-reduced={reduced ? "true" : "false"}
+      className={cn("text-[color:var(--color-primary)]", className)}
+    >
+      <style>{keyframes}</style>
+      <InlineMini label={label} reduced={reduced} />
+    </span>
+  )
+}
+
+export default RippleLoader

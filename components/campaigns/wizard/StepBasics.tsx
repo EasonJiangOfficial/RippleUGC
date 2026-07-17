@@ -15,7 +15,7 @@ import React, { useState } from "react";
 import { motion } from "framer-motion";
 import { Folders, Check } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { GlassCard } from "@/components/ui/GlassCard";
+import { Card } from "@/components/shadcn/card";
 import {
   stepListVariants,
   stepItemVariants,
@@ -78,7 +78,7 @@ export function StepBasics({ onCreated }: StepBasicsProps) {
       />
 
       <motion.div variants={stepItemVariants}>
-        <GlassCard className="p-6 space-y-6">
+        <Card className="p-5 space-y-5">
           <div>
             <label
               htmlFor="create-campaign-name"
@@ -125,7 +125,7 @@ export function StepBasics({ onCreated }: StepBasicsProps) {
               ))}
             </div>
           </div>
-        </GlassCard>
+        </Card>
       </motion.div>
 
       <StepError message={error} />

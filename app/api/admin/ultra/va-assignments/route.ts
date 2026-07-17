@@ -6,6 +6,7 @@ import { Prisma } from "@prisma/client";
 import { z } from "zod";
 import { requireAdmin } from "@/lib/admin-auth";
 import { prisma } from "@/lib/prisma";
+import { acquireCreatorLifecycleLock } from "@/lib/creator-lifecycle-lock";
 import { VA_ROLE, VA_MAX_CREATORS, resolveVaMaxCreators } from "@/lib/va/auth";
 import { countAssignmentsByVa } from "@/lib/ultra/capacity";
 import {
@@ -111,6 +112,16 @@ export async function POST(req: NextRequest) {
   try {
     await prisma.$transaction(
       async (tx) => {
+        // (J9-d) Lifecycle lock FIRST — the SAME per-creator key the ultra
+        // brand-reassign and account-delete txs take first. The platform-org
+        // auto-attach below upserts a BrandMembership and (when null) stamps
+        // User.brandId; without this lock that membership/brandId write can
+        // interleave with a concurrent reassign or delete of the same creator and
+        // leave a stale cross-org membership (the J8-1 class). This path takes NO
+        // va-slot/pay-cycle advisory lock, so this is the only advisory lock in the
+        // tx (one-advisory-lock-per-tx invariant preserved).
+        await acquireCreatorLifecycleLock(tx, creatorUserId);
+
         const [vaSeat, creator] = await Promise.all([
           // The VA's OLDEST seat resolves their org (matches resolveVaCreatorIds
           // in lib/va/auth.ts); we need its brandId to tell a platform seat from
@@ -287,7 +298,25 @@ export async function POST(req: NextRequest) {
           await tx.vaAssignment.create({ data: { vaUserId, creatorUserId } });
         }
       },
-      { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
+      // (J10-3) Serializable + an explicit tx budget. The tx's FIRST statement is
+      // the creator-lifecycle advisory lock, which can BLOCK behind a concurrent
+      // account-delete of the same creator holding the SAME key up to its 60s
+      // budget (lib/user-delete.ts). On Prisma's default 5s interactive timeout
+      // that wait dies P2028 — caught below and mapped to a 409 by the catch-all,
+      // so the assignment 409s spuriously instead of succeeding once the lock
+      // clears. Match the delete's window so it can wait the lock out and commit;
+      // a genuine overrun still maps to a retryable 409.
+      //
+      // (J11-F2) ACCEPTED POLICY — waiter budget == holder budget (both 60s). A
+      // near-maximal wait on the advisory lock is INTENTIONALLY allowed to exhaust
+      // the budget and return a retryable 409 (the catch-all below) rather than
+      // enlarging the budget to leave teardown headroom: a 60s request already
+      // brushes platform request limits, so we do NOT grow it. The admin re-issues.
+      {
+        isolationLevel: Prisma.TransactionIsolationLevel.Serializable,
+        timeout: 60_000,
+        maxWait: 10_000,
+      },
     );
   } catch (e) {
     if (e instanceof AssignError) {

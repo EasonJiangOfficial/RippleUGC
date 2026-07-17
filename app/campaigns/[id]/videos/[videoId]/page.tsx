@@ -3,9 +3,9 @@
 import { useEffect, useState, useCallback } from "react";
 import { useParams, useRouter } from "next/navigation";
 import Link from "next/link";
-import { GlassCard } from "@/components/ui/GlassCard";
+import { Card } from "@/components/shadcn/card";
 import { Badge } from "@/components/ui/Badge";
-import { Spinner } from "@/components/ui/Spinner";
+import { RippleLoader } from "@/components/shadcn/ripple-loader";
 import { motion } from "framer-motion";
 import { format } from "date-fns";
 import { UnlinkButton } from "@/components/campaigns/UnlinkButton";
@@ -129,8 +129,8 @@ export default function PostedVideoDetailPage() {
 
   if (isLoading) {
     return (
-      <div className="flex h-[50vh] items-center justify-center">
-        <Spinner size="lg" />
+      <div className="relative flex h-[50vh] items-center justify-center">
+        <RippleLoader variant="drop" className="absolute" />
       </div>
     );
   }
@@ -176,7 +176,7 @@ export default function PostedVideoDetailPage() {
       {/* ─── Top section: Thumbnail + Info ──────────────────────────────────── */}
       <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
         {/* Video thumbnail */}
-        <GlassCard className="!p-0 overflow-hidden md:col-span-1">
+        <Card className="p-0 overflow-hidden md:col-span-1">
           <div className="aspect-[9/16] bg-black/20 dark:bg-white/5 relative">
             {healedThumbUrl && !thumbBroken ? (
               <img
@@ -195,12 +195,12 @@ export default function PostedVideoDetailPage() {
               </div>
             )}
           </div>
-        </GlassCard>
+        </Card>
 
         {/* Video info */}
         <div className="md:col-span-2 space-y-4">
           {/* Caption */}
-          <GlassCard className="!p-5">
+          <Card className="p-5">
             <div className="space-y-3">
               <p className="text-themed leading-relaxed">
                 {video.caption || <span className="text-themed-dim italic">No caption</span>}
@@ -230,31 +230,31 @@ export default function PostedVideoDetailPage() {
                 </Link>
               </div>
             </div>
-          </GlassCard>
+          </Card>
 
           {/* Stats overview */}
           <div className="grid grid-cols-3 gap-3">
-            <GlassCard className="!p-4 text-center">
+            <Card className="p-4 text-center">
               <Eye className="w-5 h-5 mx-auto mb-1.5 text-blue-500" />
               <p className="text-2xl font-bold text-themed">{fmtNumber(video.totalViews)}</p>
               <p className="text-xs text-themed-dim mt-0.5">Views</p>
-            </GlassCard>
-            <GlassCard className="!p-4 text-center">
+            </Card>
+            <Card className="p-4 text-center">
               <Heart className="w-5 h-5 mx-auto mb-1.5 text-blue-400" />
               <p className="text-2xl font-bold text-themed">{fmtNumber(video.totalLikes)}</p>
               <p className="text-xs text-themed-dim mt-0.5">Likes</p>
-            </GlassCard>
-            <GlassCard className="!p-4 text-center">
+            </Card>
+            <Card className="p-4 text-center">
               <MessageCircle className="w-5 h-5 mx-auto mb-1.5 text-blue-400" />
               <p className="text-2xl font-bold text-themed">{fmtNumber(video.totalComments)}</p>
               <p className="text-xs text-themed-dim mt-0.5">Comments</p>
-            </GlassCard>
+            </Card>
           </div>
         </div>
       </div>
 
       {/* ─── Platform breakdown ───────────────────────────────────────────── */}
-      <GlassCard className="!p-5">
+      <Card className="p-5">
         <h3 className="text-sm font-semibold text-themed mb-4">Platform Performance</h3>
         <div className="space-y-3">
           {video.posts.map((post) => {
@@ -345,11 +345,11 @@ export default function PostedVideoDetailPage() {
             );
           })}
         </div>
-      </GlassCard>
+      </Card>
 
       {/* ─── Per-platform caption comparison (if different) ────────────────── */}
       {video.posts.length > 1 && video.posts.some((p) => p.caption !== video.posts[0].caption) && (
-        <GlassCard className="!p-5">
+        <Card className="p-5">
           <h3 className="text-sm font-semibold text-themed mb-4">Captions by Platform</h3>
           <div className="space-y-3">
             {video.posts.map((post) => (
@@ -367,7 +367,7 @@ export default function PostedVideoDetailPage() {
               </div>
             ))}
           </div>
-        </GlassCard>
+        </Card>
       )}
     </div>
   );
