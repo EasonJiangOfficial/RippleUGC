@@ -58,7 +58,62 @@ export const payCycleEarningsCampaignSelect = {
   tierEvaluationMode: true,
 } as const;
 
+/**
+ * The SHARED PlatformPost projection every pay-cycle read uses — the in-window
+ * selector (`selectEligiblePayCyclePosts`), the full-group sibling fetch
+ * (`selectPayCycleVideoGroupRows`), and the cutover guard. Extracted so every
+ * read returns a byte-identical row shape: a video group's members must be
+ * interchangeable regardless of which query surfaced them.
+ *
+ * `scheduledPostTarget.scheduledPostId` (fix round 2) is the parent
+ * ScheduledPost of a PlatformPost that RippleUGC's own publish path minted
+ * (PlatformPost → PostTarget → ScheduledPost). It underpins the canonical pay
+ * IDENTITY (see `canonicalPayGroupKey`): the unlinked cross-platform rows of ONE
+ * scheduled post — which carry no UnifiedVideoLink yet because the async
+ * cross-platform matcher may lag — still collapse to ONE paid video via the
+ * `s:` identity, exactly as the pre-native-seam close did when it grouped by
+ * ScheduledPost.id. Native (feed-synced) posts have no target, so this is null
+ * for them and they keep their standalone `p:` identity.
+ */
+const payCyclePostSelect = {
+  id: true,
+  platform: true,
+  viewCount: true,
+  mediaUrl: true,
+  postedAt: true,
+  excludeFromEarnings: true,
+  markedIrrelevantAt: true,
+  paymentPerVideoSnapshot: true,
+  basePayMinViewsSnapshot: true,
+  viewBonusesSnapshot: true,
+  viewBonusModeSnapshot: true,
+  cpmRateSnapshot: true,
+  cpmViewUnitSnapshot: true,
+  cpmCapViewsSnapshot: true,
+  cpmTiersSnapshot: true,
+  cpmModeSnapshot: true,
+  cpmMinViewsSnapshot: true,
+  tierEvaluationModeSnapshot: true,
+  manualEarningsOverride: true,
+  // Override attribution: a BRAND-set override outranks a SELF/legacy one when a
+  // matched group carries more than one, so the pay never pays a creator's rival
+  // amount over the brand's decision (money-safety, identical on preview + close).
+  overrideSource: true,
+  unifiedVideoLink: { select: { unifiedVideoId: true } },
+  scheduledPostTarget: { select: { scheduledPostId: true } },
+  connectedAccount: {
+    select: {
+      userId: true,
+      campaign: { select: payCycleEarningsCampaignSelect },
+    },
+  },
+} as const;
+
 type BrandScopedVideoEarningsPostRow = VideoEarningsPostRow & {
+  // The parent ScheduledPost (via PostTarget) when RippleUGC's publish path
+  // minted this row; null for feed-synced native posts. Drives the `s:` pay
+  // identity (fix round 2).
+  scheduledPostTarget: { scheduledPostId: string } | null;
   connectedAccount: {
     userId: string;
     campaign: VideoEarningsCampaign | null;
@@ -76,18 +131,22 @@ export interface LivePayCycleOwedEntry {
 }
 
 /**
- * MONEY SEAM — pay native posts at close. The SINGLE eligible-posts selector
- * shared by BOTH the live-owed preview (`calculateLivePayCycleOwedEntries`) and
- * the authoritative close (`computePayCycleEntryValues`/`calculatePayCycleEntries`),
- * so a creator can never see an owed amount in the preview that the close won't pay.
+ * MONEY SEAM — pay native posts at close. The IN-WINDOW eligible-posts read,
+ * shared (via `selectPayCycleVideoGroupRows`) by BOTH the live-owed preview
+ * (`calculateLivePayCycleOwedEntries`) and the authoritative close
+ * (`computePayCycleEntryValues`/`calculatePayCycleEntries`), so a creator can
+ * never see an owed amount in the preview that the close won't pay.
  *
  * Returns every PlatformPost on an account ATTACHED to one of the brand's
  * campaigns (connectedAccount.campaign.brandId === brandId), still connected
  * (disconnectedAt: null), whose `postedAt` falls in [periodStart, periodEnd)
  * (upper bound EXCLUSIVE — a post at exactly `periodEnd` belongs to the next
- * cycle, whose periodStart equals this periodEnd). An optional `creatorIds`
- * narrows to specific creators (the roster/snapshot preview surfaces); an empty
- * list short-circuits to no posts.
+ * cycle, whose periodStart equals this periodEnd).
+ *
+ * Fix round 2 (MED-3): this read is ALWAYS the full brand-scoped map — it takes
+ * NO `creatorIds`. Roster scoping is a DISPLAY concern applied to the RESULT
+ * (see `calculateLivePayCycleOwedEntries`), never to the money computation, so
+ * the preview and close feed literally identical inputs into the aggregate.
  *
  * Crucially this INCLUDES PFM-feed-synced NATIVE posts — a PlatformPost that has
  * no ScheduledPost of its own. A native-only creator (zero ScheduledPosts, real
@@ -97,23 +156,25 @@ export interface LivePayCycleOwedEntry {
  * reads to double-count (HARD REQ 1).
  *
  * `db` defaults to the module `prisma`; the close passes its transaction client
- * (`tx`) so this read runs INSIDE the boundary-locked close transaction — a
- * metric write landing mid-close (PFM hourly / Apify 6h) is serialized by the
- * boundary lock and cannot produce a torn read (HARD REQ 2).
+ * (`tx`) so this read runs INSIDE the boundary-locked close transaction. What
+ * that lock actually buys (fix round 2 comment correction): it serialises this
+ * close against a concurrent CLOSE / capture-extend / auto-create on the SAME
+ * campaign (the boundary movers) — NOT against ordinary metric writers (PFM
+ * hourly / Apify 6h), which do NOT take the lock. Torn-read safety comes from
+ * this being a SINGLE `findMany` statement: under READ COMMITTED a lone SELECT
+ * sees one consistent snapshot, so a metric write lands wholly before or wholly
+ * after it and can never tear it (HARD REQ 2).
  */
 export async function selectEligiblePayCyclePosts(params: {
   brandId: string;
   periodStart: Date;
   periodEnd: Date;
-  creatorIds?: string[];
   db?: Prisma.TransactionClient;
 }): Promise<BrandScopedVideoEarningsPostRow[]> {
-  if (params.creatorIds && params.creatorIds.length === 0) return [];
   const db = params.db ?? prisma;
   return db.platformPost.findMany({
     where: {
       connectedAccount: {
-        ...(params.creatorIds ? { userId: { in: params.creatorIds } } : {}),
         // Attachment is via the ACCOUNT's campaign (connectedAccount.campaign).
         // A native post's account is attached to a brand campaign exactly like a
         // scheduled post's — the earning eligibility is the account attachment,
@@ -126,41 +187,141 @@ export async function selectEligiblePayCyclePosts(params: {
       },
       postedAt: { gte: params.periodStart, lt: params.periodEnd },
     },
-    select: {
-      id: true,
-      platform: true,
-      viewCount: true,
-      mediaUrl: true,
-      postedAt: true,
-      excludeFromEarnings: true,
-      markedIrrelevantAt: true,
-      paymentPerVideoSnapshot: true,
-      basePayMinViewsSnapshot: true,
-      viewBonusesSnapshot: true,
-      viewBonusModeSnapshot: true,
-      cpmRateSnapshot: true,
-      cpmViewUnitSnapshot: true,
-      cpmCapViewsSnapshot: true,
-      cpmTiersSnapshot: true,
-      cpmModeSnapshot: true,
-      cpmMinViewsSnapshot: true,
-      tierEvaluationModeSnapshot: true,
-      manualEarningsOverride: true,
-      // Override attribution: buildVideoEarningsBreakdown prefers a BRAND-set
-      // override over a SELF/legacy one when a matched group carries more than
-      // one, so the pay never pays a creator's rival amount over the brand's
-      // decision (money-safety, identical on preview and close).
-      overrideSource: true,
-      unifiedVideoLink: { select: { unifiedVideoId: true } },
-      connectedAccount: {
-        select: {
-          userId: true,
-          campaign: { select: payCycleEarningsCampaignSelect },
-        },
-      },
-    },
+    select: payCyclePostSelect,
     orderBy: { postedAt: "desc" },
   });
+}
+
+/**
+ * The canonical pay IDENTITY of a PlatformPost row (fix round 2, HIGH-1). ONE
+ * real-world video maps to ONE key, so every surface that groups by it pays that
+ * video exactly once:
+ *   1. `u:${unifiedVideoId}` — the cross-platform matcher already linked this
+ *      post into a UnifiedVideo (the strongest signal; spans platforms).
+ *   2. `s:${scheduledPostId}` — else, this post descends from a ScheduledPost
+ *      target. Its unlinked cross-platform siblings (the matcher may not have
+ *      run yet) share this key, so they collapse to ONE video exactly as the
+ *      pre-native-seam close did by grouping on ScheduledPost.id. The round-1
+ *      fallback `s:${platformPost.id}` LOST this collapse and paid each such
+ *      sibling as a separate video (HIGH-1) — this restores it.
+ *   3. `p:${platformPost.id}` — a genuinely standalone native post (no link, no
+ *      scheduled parent) keeps its own identity.
+ */
+function canonicalPayGroupKey(row: BrandScopedVideoEarningsPostRow): string {
+  const uvid = row.unifiedVideoLink?.unifiedVideoId ?? null;
+  if (uvid) return `u:${uvid}`;
+  const scheduledPostId = row.scheduledPostTarget?.scheduledPostId ?? null;
+  if (scheduledPostId) return `s:${scheduledPostId}`;
+  return `p:${row.id}`;
+}
+
+/**
+ * ONE-CYCLE-PER-GROUP assignment (fix round 2, HIGH-2) — the SHARED resolver both
+ * the preview and the close run, so their inputs are identical BY CONSTRUCTION.
+ *
+ * Round 1 windowed the raw PlatformPost rows and THEN grouped, so a linked video
+ * whose member posts straddle a cycle boundary was paid in BOTH cycles (each
+ * cycle saw one of its members in-window and had no cross-cycle claim). This
+ * resolver windows at the VIDEO level instead:
+ *
+ *   1. Read the in-window rows (`selectEligiblePayCyclePosts`).
+ *   2. Collect the linked (unifiedVideoId) and scheduled-parent (scheduledPostId)
+ *      keys those rows carry, and fetch the FULL membership of each such group —
+ *      brand-scoped + connected, but with NO postedAt filter, so out-of-window
+ *      siblings are pulled in too. (No keys ⇒ no second query: pure-native /
+ *      standalone cycles issue exactly ONE read.)
+ *   3. Merge + dedup by PlatformPost id.
+ *   4. Group by `canonicalPayGroupKey`; a group's CANONICAL TIMESTAMP is the
+ *      EARLIEST member `postedAt`. The group is eligible ONLY in the cycle whose
+ *      [periodStart, periodEnd) window contains that canonical timestamp — every
+ *      other cycle DROPS it. So a straddling video pays exactly once, in the
+ *      cycle of its earliest member, and that cycle aggregates ALL its members'
+ *      views (in-window and out).
+ *
+ * A standalone `p:` group has a single member, so its canonical timestamp is its
+ * own in-window postedAt and it is always kept — byte-identical to the pre-fix
+ * behaviour for native/standalone posts.
+ *
+ * `db` defaults to `prisma`; the close threads its `tx` so both reads run inside
+ * the boundary-locked transaction.
+ */
+async function selectPayCycleVideoGroupRows(params: {
+  brandId: string;
+  periodStart: Date;
+  periodEnd: Date;
+  db?: Prisma.TransactionClient;
+}): Promise<BrandScopedVideoEarningsPostRow[]> {
+  const db = params.db ?? prisma;
+  const inWindow = await selectEligiblePayCyclePosts(params);
+  if (inWindow.length === 0) return [];
+
+  // Collect the group keys the in-window rows belong to, so we can pull each
+  // group's FULL membership (including out-of-window siblings) for a correct
+  // canonical timestamp + view aggregate.
+  const unifiedVideoIds = new Set<string>();
+  const scheduledPostIds = new Set<string>();
+  for (const row of inWindow) {
+    const uvid = row.unifiedVideoLink?.unifiedVideoId;
+    if (uvid) unifiedVideoIds.add(uvid);
+    const schedId = row.scheduledPostTarget?.scheduledPostId;
+    if (schedId) scheduledPostIds.add(schedId);
+  }
+
+  const orClauses: Prisma.PlatformPostWhereInput[] = [];
+  if (unifiedVideoIds.size > 0) {
+    orClauses.push({
+      unifiedVideoLink: { unifiedVideoId: { in: [...unifiedVideoIds] } },
+    });
+  }
+  if (scheduledPostIds.size > 0) {
+    orClauses.push({
+      scheduledPostTarget: { scheduledPostId: { in: [...scheduledPostIds] } },
+    });
+  }
+
+  const byId = new Map<string, BrandScopedVideoEarningsPostRow>();
+  for (const row of inWindow) byId.set(row.id, row);
+
+  if (orClauses.length > 0) {
+    // The full-group read: SAME brand attachment + detachment filter as the
+    // in-window selector (so a cross-brand sibling never enters this brand's
+    // computation), but NO postedAt filter — that is the whole point, we need
+    // the straddling siblings the window would otherwise hide.
+    const siblings = await db.platformPost.findMany({
+      where: {
+        connectedAccount: {
+          campaign: { brandId: params.brandId },
+          disconnectedAt: null,
+        },
+        OR: orClauses,
+      },
+      select: payCyclePostSelect,
+    });
+    for (const row of siblings) byId.set(row.id, row);
+  }
+
+  // Group by canonical identity, keep only the groups this cycle owns.
+  const groups = new Map<string, BrandScopedVideoEarningsPostRow[]>();
+  for (const row of byId.values()) {
+    const key = canonicalPayGroupKey(row);
+    const list = groups.get(key);
+    if (list) list.push(row);
+    else groups.set(key, [row]);
+  }
+
+  const kept: BrandScopedVideoEarningsPostRow[] = [];
+  for (const rows of groups.values()) {
+    let canonicalTs = rows[0].postedAt;
+    for (const row of rows) {
+      if (row.postedAt < canonicalTs) canonicalTs = row.postedAt;
+    }
+    // Eligible ONLY in the cycle whose window contains the canonical timestamp
+    // (exclusive upper bound — a boundary timestamp belongs to the next cycle).
+    if (canonicalTs >= params.periodStart && canonicalTs < params.periodEnd) {
+      for (const row of rows) kept.push(row);
+    }
+  }
+  return kept;
 }
 
 /** The campaign's CURRENT rate as the fallback for snapshot-less legacy rows. */
@@ -199,13 +360,14 @@ function aggregateCreatorPay(
   posts: BrandScopedVideoEarningsPostRow[],
   campaign: VideoEarningsCampaign,
 ): AggregatePayResult {
-  // Group by unifiedVideoId (a cross-platform video is ONE video paid once) or,
-  // for an unmatched row, its own PlatformPost id — identical keying to
-  // buildVideoEarningsBreakdown.
+  // Group by the CANONICAL pay identity (fix round 2): a linked cross-platform
+  // video (u:) is ONE video paid once; the unlinked cross-platform rows of ONE
+  // ScheduledPost (s:) collapse to ONE video the same way; a standalone native
+  // post (p:) keeps its own identity. This is the SAME key the video-group
+  // resolver used to window, so the two groupings can never disagree.
   const groups = new Map<string, BrandScopedVideoEarningsPostRow[]>();
   for (const row of posts) {
-    const uvid = row.unifiedVideoLink?.unifiedVideoId ?? null;
-    const key = uvid ? `u:${uvid}` : `s:${row.id}`;
+    const key = canonicalPayGroupKey(row);
     const list = groups.get(key) ?? [];
     list.push(row);
     groups.set(key, list);
@@ -315,13 +477,20 @@ function owedFromAggregate(agg: AggregatePayResult): {
 
 /**
  * Live owed totals for an OPEN cycle, scoped to the brand's whole program:
- * connectedAccount.campaign.brandId === brandId (+ optional creator ids).
- * Snapshot-less legacy rows fall back to each post's own campaign rate.
+ * connectedAccount.campaign.brandId === brandId. Snapshot-less legacy rows fall
+ * back to each post's own campaign rate.
  *
- * MONEY SEAM: uses the SHARED `selectEligiblePayCyclePosts` selector and the
+ * MONEY SEAM: uses the SHARED `selectPayCycleVideoGroupRows` resolver and the
  * SHARED `computePayCycleAggregatesByCreator` — the exact same set + math the
  * authoritative close runs, so this preview can never promise an owed amount the
  * close won't pay (native posts included).
+ *
+ * Fix round 2 (MED-3): the money computation is ALWAYS the full brand-scoped map
+ * — `creatorIds` is applied ONLY to the RESULT as a display filter (the roster
+ * surface renders a subset of creators). The selector + aggregate never see it,
+ * so preview and close consume literally identical inputs; scoping the preview
+ * can no longer make it diverge from the unscoped close for roster-inconsistent
+ * rows.
  */
 export async function calculateLivePayCycleOwedEntries(params: {
   brandId: string;
@@ -330,11 +499,10 @@ export async function calculateLivePayCycleOwedEntries(params: {
   campaign: VideoEarningsCampaign;
   creatorIds?: string[];
 }): Promise<Map<string, LivePayCycleOwedEntry>> {
-  const posts = await selectEligiblePayCyclePosts({
+  const posts = await selectPayCycleVideoGroupRows({
     brandId: params.brandId,
     periodStart: params.periodStart,
     periodEnd: params.periodEnd,
-    creatorIds: params.creatorIds,
   });
 
   const aggregates = computePayCycleAggregatesByCreator(
@@ -343,8 +511,13 @@ export async function calculateLivePayCycleOwedEntries(params: {
     params.brandId,
   );
 
+  // Roster DISPLAY filter (fix round 2, MED-3): applied to the RESULT only,
+  // never the money computation above. `creatorIds` present ⇒ keep just those
+  // creators for display; the amounts are byte-identical to the unscoped map.
+  const rosterFilter = params.creatorIds ? new Set(params.creatorIds) : null;
   const entries = new Map<string, LivePayCycleOwedEntry>();
   for (const [creatorId, agg] of aggregates) {
+    if (rosterFilter && !rosterFilter.has(creatorId)) continue;
     entries.set(creatorId, { creatorId, ...owedFromAggregate(agg) });
   }
   return entries;
@@ -411,6 +584,12 @@ interface ComputedPayCycleEntry {
 async function computePayCycleEntryValues(
   payCycleId: string,
   db: Prisma.TransactionClient = prisma,
+  // Fix round 2: the close resolves the video-group rows ONCE (for the cutover
+  // guard + the entry math) and threads them here, so the boundary-locked close
+  // tx does the windowed read a SINGLE time. Omitted (preview / capture-anchored
+  // snapshot) ⇒ this resolves them itself via the SHARED resolver, so every path
+  // still consumes byte-identical inputs.
+  presolvedRows?: BrandScopedVideoEarningsPostRow[],
 ): Promise<Map<string, ComputedPayCycleEntry>> {
   const payCycle = await db.payCycle.findUnique({
     where: { id: payCycleId },
@@ -421,28 +600,34 @@ async function computePayCycleEntryValues(
 
   if (!payCycle) throw new Error("Pay cycle not found");
 
-  // MONEY SEAM — pay native posts at close. The close now reads the SAME
-  // eligible-post set as the live-owed preview via the shared selector: every
-  // PlatformPost on an attached account whose postedAt falls in [periodStart,
-  // periodEnd), NATIVE (PFM-feed-synced) posts INCLUDED. It NO LONGER reads
-  // ScheduledPost targets — a native-only creator has NO ScheduledPost, so the
-  // old targets-only read paid them $0 while the preview/ledger already showed
-  // them owed. That was the UNDERPAYMENT bug this seam closes. Because the set
-  // is keyed on PlatformPost identity, a post that ALSO came from a published
-  // ScheduledPost is counted EXACTLY ONCE (no union → no double-pay, HARD REQ 1).
+  // MONEY SEAM — pay native posts at close. The close reads the SAME video-group
+  // set as the live-owed preview via the shared resolver: every PlatformPost on
+  // an attached account whose canonical video is owned by this cycle's window,
+  // NATIVE (PFM-feed-synced) posts INCLUDED. It NO LONGER reads ScheduledPost
+  // targets — a native-only creator has NO ScheduledPost, so the old
+  // targets-only read paid them $0 while the preview/ledger already showed them
+  // owed. That was the UNDERPAYMENT bug this seam closes. Identity is canonical
+  // (u:/s:/p:) and each video is assigned to exactly ONE cycle, so a post is
+  // counted EXACTLY ONCE and a straddling video pays in ONE cycle only (no
+  // double-pay, HARD REQ 1 + HIGH-2).
   //
   // `db` is the close's transaction client, so the read runs INSIDE the boundary
-  // lock — a metric write landing mid-close can't produce a torn read (HARD
-  // REQ 2). The campaign is the per-post current-rate FALLBACK for snapshot-less
-  // legacy rows (each post normally carries its own sync-time snapshot,
-  // including override-resolved values for creators with a CreatorPaymentOverride).
+  // lock. That lock serialises this close against concurrent CLOSES /
+  // capture-extends on the campaign (the boundary movers), NOT against ordinary
+  // metric writers, which don't take it; the single-statement `findMany` under
+  // READ COMMITTED is what guarantees a torn-read can't happen (HARD REQ 2). The
+  // campaign is the per-post current-rate FALLBACK for snapshot-less legacy rows
+  // (each post normally carries its own sync-time snapshot, including
+  // override-resolved values for creators with a CreatorPaymentOverride).
   const { campaign } = payCycle;
-  const posts = await selectEligiblePayCyclePosts({
-    brandId: payCycle.brandId,
-    periodStart: payCycle.periodStart,
-    periodEnd: payCycle.periodEnd,
-    db,
-  });
+  const posts =
+    presolvedRows ??
+    (await selectPayCycleVideoGroupRows({
+      brandId: payCycle.brandId,
+      periodStart: payCycle.periodStart,
+      periodEnd: payCycle.periodEnd,
+      db,
+    }));
 
   // Group by creator and run the SHARED aggregate helper — the SAME code the
   // live-owed preview runs (computePayCycleAggregatesByCreator → the canonical
@@ -499,8 +684,11 @@ async function computePayCycleEntryValues(
 export async function calculatePayCycleEntries(
   payCycleId: string,
   db: Prisma.TransactionClient = prisma,
+  // Fix round 2: the close threads the video-group rows it already resolved for
+  // the cutover guard, so the entry math reuses them instead of re-reading.
+  presolvedRows?: BrandScopedVideoEarningsPostRow[],
 ): Promise<void> {
-  const values = await computePayCycleEntryValues(payCycleId, db);
+  const values = await computePayCycleEntryValues(payCycleId, db, presolvedRows);
 
   // Delete stale PayCycleEntry rows (architecture P0-3 / P1-9): a creator whose
   // posts all left the period since the last calc won't be in the recomputed
@@ -665,6 +853,41 @@ export class PayCycleCloseError extends Error {
   }
 }
 
+/**
+ * ONE (platformPost, scheduledPost, oldCycle) collision the cutover guard found:
+ * an in-window PlatformPost this close would pay whose ScheduledPost had a
+ * sibling target `publishedAt` inside an already CLOSED/PAID cycle that paid the
+ * creator — i.e. the pre-native-seam close (which qualified the whole scheduled
+ * post via ANY sibling's publishedAt) may already have paid this video there.
+ */
+export interface CutoverCollision {
+  platformPostId: string;
+  scheduledPostId: string;
+  oldCycleId: string;
+}
+
+/**
+ * Fix round 2 (MED-6 cutover guard). Thrown from the close tx (⇒ rolls back,
+ * ZERO side effects) when the fail-closed cutover check finds a video this cycle
+ * would pay that a pre-deploy CLOSED cycle may already have paid under the old
+ * any-sibling-publishedAt qualification. The owner reconciles the listed
+ * collisions by hand before re-closing; there is no per-video durable pay record
+ * to resolve it automatically (PayCycleEntry stores per-CREATOR aggregates only).
+ */
+export class PayCycleCutoverError extends Error {
+  readonly code = "CUTOVER_DOUBLE_PAY_RISK" as const;
+  readonly collisions: CutoverCollision[];
+  constructor(collisions: CutoverCollision[]) {
+    super(
+      `Pay cycle close blocked: ${collisions.length} video(s) may already have ` +
+        `been paid in a prior closed cycle under the pre-native-seam qualification. ` +
+        `Reconcile manually before re-closing.`,
+    );
+    this.name = "PayCycleCutoverError";
+    this.collisions = collisions;
+  }
+}
+
 /** The expected route + debit the close-confirm modal echoes back (Codex G14). */
 export interface CloseExpectation {
   expectedRoute?: PayoutRoute;
@@ -820,6 +1043,127 @@ async function maybePrepareStripeConnectPayouts(
   });
 }
 
+/**
+ * Fix round 2 (MED-6) — the CUTOVER pre-close guard. Fails the close CLOSED if a
+ * video it is about to pay may already have been paid in a prior CLOSED/PAID
+ * cycle under the OLD close semantics (which qualified a whole multi-platform
+ * ScheduledPost via ANY sibling target's `publishedAt`). The new close keys on
+ * `PlatformPost.postedAt`, so such a post can re-enter a later cycle — a
+ * one-time double-pay across the deploy boundary.
+ *
+ * Runs over the RESOLVED video-group rows (`resolvedRows`) — the exact set this
+ * close will pay — NOT the raw in-window rows. That matters: a normal straddling
+ * multi-platform post is assigned by `selectPayCycleVideoGroupRows` to the cycle
+ * of its earliest member and DROPPED from every other cycle, so it never reaches
+ * this guard in the later cycle. Only a video genuinely owned by THIS cycle
+ * whose scheduled parent also published a sibling into a prior paid cycle is
+ * flagged — the real MED-6 collision.
+ *
+ * The check is intentionally FAIL-CLOSED and coarse (there is no per-video
+ * durable pay record — PayCycleEntry stores per-creator aggregates only): it
+ * throws on the first ambiguous collision and lists every one for the owner to
+ * reconcile. It is a no-op for pure-native / standalone closes (no scheduled
+ * parent ⇒ the old close never paid them) and issues NO extra query for them.
+ */
+async function assertNoCutoverDoublePayForClose(
+  payCycle: { brandId: string },
+  resolvedRows: BrandScopedVideoEarningsPostRow[],
+  tx: Prisma.TransactionClient,
+): Promise<void> {
+  // Only scheduled-origin rows can collide with the old any-sibling-publishedAt
+  // qualification; native/standalone posts never had a ScheduledPost, so the old
+  // close could not have paid them. Map each scheduled parent → its creator + a
+  // representative platformPostId (for the collision listing).
+  const creatorByScheduledPostId = new Map<string, string>();
+  const platformPostByScheduledPostId = new Map<string, string>();
+  for (const row of resolvedRows) {
+    const schedId = row.scheduledPostTarget?.scheduledPostId;
+    if (!schedId) continue;
+    if (!creatorByScheduledPostId.has(schedId)) {
+      creatorByScheduledPostId.set(schedId, row.connectedAccount.userId);
+      platformPostByScheduledPostId.set(schedId, row.id);
+    }
+  }
+  if (creatorByScheduledPostId.size === 0) return;
+
+  const scheduledPostIds = [...creatorByScheduledPostId.keys()];
+
+  // Every sibling target of those scheduled posts that actually PUBLISHED (the
+  // old close's qualification key). A target with no publishedAt was never paid.
+  const targets = await tx.postTarget.findMany({
+    where: {
+      scheduledPostId: { in: scheduledPostIds },
+      publishedAt: { not: null },
+    },
+    select: { scheduledPostId: true, publishedAt: true },
+  });
+  if (targets.length === 0) return;
+
+  // The brand's already CLOSED/PAID cycles — the only ones that could have paid.
+  const closedCycles = await tx.payCycle.findMany({
+    where: { brandId: payCycle.brandId, status: { in: ["CLOSED", "PAID"] } },
+    select: { id: true, periodStart: true, periodEnd: true },
+  });
+  if (closedCycles.length === 0) return;
+
+  // Candidate (oldCycle, creator) pairs: a sibling target published inside a
+  // closed cycle's window. Collect them, then confirm the creator was actually
+  // PAID (a positive entry) in that cycle with a single batched read.
+  interface Candidate {
+    scheduledPostId: string;
+    creatorId: string;
+    oldCycleId: string;
+  }
+  const candidates: Candidate[] = [];
+  const cyclePairs = new Set<string>();
+  for (const target of targets) {
+    const publishedAt = target.publishedAt;
+    if (!publishedAt) continue;
+    const creatorId = creatorByScheduledPostId.get(target.scheduledPostId);
+    if (!creatorId) continue;
+    for (const cycle of closedCycles) {
+      if (publishedAt >= cycle.periodStart && publishedAt < cycle.periodEnd) {
+        candidates.push({
+          scheduledPostId: target.scheduledPostId,
+          creatorId,
+          oldCycleId: cycle.id,
+        });
+        cyclePairs.add(`${cycle.id}:${creatorId}`);
+      }
+    }
+  }
+  if (candidates.length === 0) return;
+
+  // A creator "was paid" in a closed cycle iff they have a PayCycleEntry there
+  // with totalPay > 0 (a $0 entry means the old close counted no money for them).
+  const paidEntries = await tx.payCycleEntry.findMany({
+    where: {
+      payCycleId: { in: [...new Set(candidates.map((c) => c.oldCycleId))] },
+      creatorId: { in: [...new Set(candidates.map((c) => c.creatorId))] },
+      totalPay: { gt: 0 },
+    },
+    select: { payCycleId: true, creatorId: true },
+  });
+  const paid = new Set(paidEntries.map((e) => `${e.payCycleId}:${e.creatorId}`));
+
+  const collisions: CutoverCollision[] = [];
+  const seen = new Set<string>();
+  for (const candidate of candidates) {
+    if (!paid.has(`${candidate.oldCycleId}:${candidate.creatorId}`)) continue;
+    const key = `${candidate.scheduledPostId}:${candidate.oldCycleId}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    collisions.push({
+      platformPostId:
+        platformPostByScheduledPostId.get(candidate.scheduledPostId) ?? "",
+      scheduledPostId: candidate.scheduledPostId,
+      oldCycleId: candidate.oldCycleId,
+    });
+  }
+
+  if (collisions.length > 0) throw new PayCycleCutoverError(collisions);
+}
+
 export async function closePayCycle(
   payCycleId: string,
   // Fix-round H (F1/F2): the close route threads the confirm-modal echo here. When an
@@ -880,9 +1224,25 @@ export async function closePayCycle(
       if (!current) throw new Error("Pay cycle not found");
       if (current.status !== "OPEN") throw new Error("Pay cycle is not open");
 
+      // Fix round 2: resolve the video-group rows ONCE under the lock — the exact
+      // set this close will pay — and share them between the cutover guard and
+      // the entry math, so the windowed read happens a SINGLE time in the tx.
+      const resolvedRows = await selectPayCycleVideoGroupRows({
+        brandId: payCycle.brandId,
+        periodStart: payCycle.periodStart,
+        periodEnd: payCycle.periodEnd,
+        db: tx,
+      });
+
+      // MED-6 cutover guard: FAIL CLOSED (throw → roll back → zero side effects)
+      // if a video this close would pay may already have been paid in a prior
+      // CLOSED/PAID cycle under the old any-sibling-publishedAt qualification.
+      await assertNoCutoverDoublePayForClose(payCycle, resolvedRows, tx);
+
       // Recompute the materialised entries IN THIS TX (calculatePayCycleEntries
-      // is tx-aware since round 1) so they can't drift from the locked window.
-      await calculatePayCycleEntries(payCycleId, tx);
+      // is tx-aware since round 1) so they can't drift from the locked window,
+      // reusing the rows resolved above (no second windowed read).
+      await calculatePayCycleEntries(payCycleId, tx, resolvedRows);
 
       // Fix-round I (I-2): for a WISE_BATCH close, resolve the close-time Wise-eligible
       // SET + total ONCE under this lock, from the entries just recomputed. The eligible

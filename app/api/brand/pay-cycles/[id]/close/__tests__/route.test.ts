@@ -58,14 +58,38 @@ vi.mock("@/lib/pay-cycle-service", () => {
       this.currentTotalDebitCents = currentTotalDebitCents;
     }
   }
+  // Fix round 2 (MED-6): the route also maps the cutover guard's structured abort.
+  class PayCycleCutoverError extends Error {
+    code = "CUTOVER_DOUBLE_PAY_RISK" as const;
+    collisions: Array<{
+      platformPostId: string;
+      scheduledPostId: string;
+      oldCycleId: string;
+    }>;
+    constructor(
+      collisions: Array<{
+        platformPostId: string;
+        scheduledPostId: string;
+        oldCycleId: string;
+      }>,
+    ) {
+      super("Pay cycle close blocked: cutover double-pay risk");
+      this.name = "PayCycleCutoverError";
+      this.collisions = collisions;
+    }
+  }
   return {
     closePayCycle: (...args: unknown[]) => mockClosePayCycle(...args),
     PayCycleCloseError,
+    PayCycleCutoverError,
   };
 });
 
 import { POST } from "../route";
-import { PayCycleCloseError } from "@/lib/pay-cycle-service";
+import {
+  PayCycleCloseError,
+  PayCycleCutoverError,
+} from "@/lib/pay-cycle-service";
 
 function bodyReq(body: unknown): NextRequest {
   return new NextRequest(
@@ -221,6 +245,20 @@ describe("POST /api/brand/pay-cycles/[id]/close", () => {
 
     expect(res.status).toBe(500);
     expect(json.error).toBe("db exploded");
+  });
+
+  it("maps a PayCycleCutoverError to 409 { code, collisions } (fix round 2, MED-6)", async () => {
+    const collisions = [
+      { platformPostId: "pp-cut", scheduledPostId: "sp-cut", oldCycleId: "old-cycle" },
+    ];
+    mockClosePayCycle.mockRejectedValue(new PayCycleCutoverError(collisions));
+
+    const res = await POST(req(), params());
+    const json = await res.json();
+
+    expect(res.status).toBe(409);
+    expect(json.code).toBe("CUTOVER_DOUBLE_PAY_RISK");
+    expect(json.collisions).toEqual(collisions);
   });
 
   // ── Fix-round H (F1/F2): drift/PREVIEW_REQUIRED 409 mapping ──

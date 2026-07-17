@@ -127,6 +127,8 @@ function ppRow(
     manualEarningsOverride?: number | null;
     overrideSource?: string | null;
     unifiedVideoId?: string | null;
+    // Parent ScheduledPost id (via PostTarget) → `s:` canonical identity.
+    scheduledPostId?: string | null;
     paymentPerVideoSnapshot?: number | null;
     basePayMinViewsSnapshot?: number;
     viewBonusesSnapshot?: unknown;
@@ -160,6 +162,9 @@ function ppRow(
     overrideSource: opts.overrideSource ?? null,
     unifiedVideoLink: opts.unifiedVideoId
       ? { unifiedVideoId: opts.unifiedVideoId }
+      : null,
+    scheduledPostTarget: opts.scheduledPostId
+      ? { scheduledPostId: opts.scheduledPostId }
       : null,
     connectedAccount: { userId, campaign: opts.campaign ?? null },
   };
@@ -468,18 +473,29 @@ describe("(e) scope selector — both paths query the SAME brand/attachment filt
     expect(closeArgs.where).toEqual(previewArgs.where);
   });
 
-  it("empty creatorIds short-circuits to no posts (roster preview edge)", async () => {
-    const campaign = makeCampaign();
-    const preview = await calculateLivePayCycleOwedEntries({
+  it("creatorIds is a RESULT display filter, NOT a selector scope (fix round 2, MED-3)", async () => {
+    // Fix round 2: `creatorIds` no longer scopes the money computation — it is a
+    // display filter on the RESULT. So an empty creatorIds yields an empty MAP,
+    // but the full brand-scoped read STILL runs (the money computation is always
+    // the full map — that is precisely what keeps preview ≡ close). The WHERE the
+    // selector issues must carry NO `userId` predicate.
+    const campaign = makeCampaign({ paymentPerVideo: 25, basePayMinViews: 0 });
+    mockPrisma.platformPost.findMany.mockResolvedValue([ppRow("creator-1", 1000)]);
+    seedCycle(campaign);
+
+    const empty = await calculateLivePayCycleOwedEntries({
       brandId: BRAND_ID,
       periodStart: PERIOD_START,
       periodEnd: PERIOD_END,
       campaign,
       creatorIds: [],
     });
-    expect(preview.size).toBe(0);
-    // No DB read is issued for an explicitly empty creator set.
-    expect(mockPrisma.platformPost.findMany).not.toHaveBeenCalled();
+    expect(empty.size).toBe(0);
+    // The money computation ran anyway (the read WAS issued) — not short-circuited.
+    expect(mockPrisma.platformPost.findMany).toHaveBeenCalled();
+    const args = mockPrisma.platformPost.findMany.mock.calls[0][0];
+    expect(args.where.connectedAccount.campaign).toEqual({ brandId: BRAND_ID });
+    expect("userId" in args.where.connectedAccount).toBe(false);
   });
 });
 
@@ -632,5 +648,147 @@ describe("self-payment guard — brand's own id never becomes a payee", () => {
     // The brand's id is excluded from the active set → purged by deleteMany.
     const del = mockPrisma.payCycleEntry.deleteMany.mock.calls[0][0];
     expect(del.where.creatorId.notIn).toEqual(["creator-1"]);
+  });
+});
+
+// ── (ii) STRADDLE — a linked video across a cycle boundary pays ONCE ───────────
+
+describe("(ii) straddle — one-cycle-per-group assignment (fix round 2, HIGH-2)", () => {
+  it("closing BOTH adjacent cycles pays the straddling video once, in the earliest-member cycle", async () => {
+    const campaign = makeCampaign({ paymentPerVideo: 40, basePayMinViews: 0 });
+    const CYCLE_N = {
+      id: "pc-N",
+      campaignId: "camp-1",
+      brandId: BRAND_ID,
+      periodStart: new Date("2026-01-01T00:00:00.000Z"),
+      periodEnd: new Date("2026-01-07T00:00:00.000Z"),
+      campaign,
+    };
+    const CYCLE_NEXT = {
+      id: "pc-Nplus1",
+      campaignId: "camp-1",
+      brandId: BRAND_ID,
+      periodStart: new Date("2026-01-07T00:00:00.000Z"),
+      periodEnd: new Date("2026-01-14T00:00:00.000Z"),
+      campaign,
+    };
+    // ONE linked video (shared unifiedVideoId) whose two platform members
+    // straddle the Jan-7 boundary: IG posted Jan 3 (cycle N), TikTok Jan 9 (N+1).
+    const rows = [
+      ppRow("creator-1", 1000, {
+        platform: "instagram",
+        unifiedVideoId: "uv-straddle",
+        postedAt: new Date("2026-01-03T00:00:00.000Z"),
+      }),
+      ppRow("creator-1", 1500, {
+        platform: "tiktok",
+        unifiedVideoId: "uv-straddle",
+        postedAt: new Date("2026-01-09T00:00:00.000Z"),
+      }),
+    ];
+    mockPrisma.platformPost.findMany.mockResolvedValue(rows);
+
+    // Close cycle N — its window contains the canonical (earliest) timestamp.
+    mockPrisma.payCycle.findUnique.mockResolvedValue(CYCLE_N);
+    const capturedN = installCloseCapture();
+    await calculatePayCycleEntries("pc-N");
+
+    // Close cycle N+1 — the later window; the group's canonical ts (Jan 3) is out.
+    mockPrisma.payCycle.findUnique.mockResolvedValue(CYCLE_NEXT);
+    const capturedNext = installCloseCapture();
+    await calculatePayCycleEntries("pc-Nplus1");
+
+    // Paid EXACTLY once, in cycle N (the earliest-member cycle), aggregating BOTH
+    // members' views (best 1500). Cycle N+1 pays nothing for it.
+    expect(capturedN.get("creator-1")?.videoCount).toBe(1);
+    expect(capturedN.get("creator-1")?.totalViews).toBe(1500);
+    expect(capturedN.get("creator-1")?.totalPay).toBe(40);
+    expect(capturedNext.has("creator-1")).toBe(false);
+  });
+});
+
+// ── (iii) roster DISPLAY filter — creatorIds never touches the money ──────────
+
+describe("(iii) creatorIds is a display filter — preview (unscoped) === close", () => {
+  it("preview WITHOUT creatorIds equals close; a roster filter only removes creators from the map", async () => {
+    const campaign = makeCampaign({ paymentPerVideo: 25, basePayMinViews: 0 });
+    mockPrisma.platformPost.findMany.mockResolvedValue([
+      ppRow("creator-A", 1000),
+      ppRow("creator-B", 2000),
+    ]);
+    seedCycle(campaign);
+    const captured = installCloseCapture();
+
+    const previewAll = await calculateLivePayCycleOwedEntries({
+      brandId: BRAND_ID,
+      periodStart: PERIOD_START,
+      periodEnd: PERIOD_END,
+      campaign,
+    });
+    await calculatePayCycleEntries("pc-1");
+
+    // Unscoped preview === close: same creator set + amounts.
+    expect(new Set(previewAll.keys())).toEqual(new Set(captured.keys()));
+    for (const [id, prev] of previewAll) {
+      expect(captured.get(id)!.totalPay).toBe(prev.totalPay);
+    }
+
+    // Scoping to creator-A removes B from the DISPLAY but A's amount is identical
+    // to the unscoped map — the filter never touched the numbers.
+    const previewRoster = await calculateLivePayCycleOwedEntries({
+      brandId: BRAND_ID,
+      periodStart: PERIOD_START,
+      periodEnd: PERIOD_END,
+      campaign,
+      creatorIds: ["creator-A"],
+    });
+    expect([...previewRoster.keys()]).toEqual(["creator-A"]);
+    expect(previewRoster.get("creator-A")!.totalPay).toBe(
+      previewAll.get("creator-A")!.totalPay,
+    );
+    expect(previewRoster.has("creator-B")).toBe(false);
+  });
+});
+
+// ── (vi) equality invariant across ALL canonical identities ───────────────────
+
+describe("(vi) preview === close across native (p:), unlinked-scheduled (s:) and linked (u:)", () => {
+  it("every identity class collapses identically in preview and close", async () => {
+    const campaign = makeCampaign({ paymentPerVideo: 10, basePayMinViews: 0 });
+    const rows = [
+      // creator-A: standalone native post (p: identity).
+      ppRow("creator-A", 500),
+      // creator-B: two UNLINKED rows of ONE scheduled post (s:) → one video.
+      ppRow("creator-B", 800, { platform: "instagram", scheduledPostId: "sp-b" }),
+      ppRow("creator-B", 300, { platform: "tiktok", scheduledPostId: "sp-b" }),
+      // creator-C: two matcher-LINKED rows (u:) → one video.
+      ppRow("creator-C", 1200, { platform: "instagram", unifiedVideoId: "uv-c" }),
+      ppRow("creator-C", 400, { platform: "tiktok", unifiedVideoId: "uv-c" }),
+    ];
+    mockPrisma.platformPost.findMany.mockResolvedValue(rows);
+    seedCycle(campaign);
+    const captured = installCloseCapture();
+
+    const preview = await calculateLivePayCycleOwedEntries({
+      brandId: BRAND_ID,
+      periodStart: PERIOD_START,
+      periodEnd: PERIOD_END,
+      campaign,
+    });
+    await calculatePayCycleEntries("pc-1");
+
+    expect(new Set(captured.keys())).toEqual(new Set(preview.keys()));
+    for (const [id, prev] of preview) {
+      const close = captured.get(id)!;
+      expect(close.totalPay).toBe(prev.totalPay);
+      expect(close.videoCount).toBe(prev.videoCount);
+      expect(close.totalViews).toBe(prev.totalViews);
+    }
+    // Anchors: each creator is exactly ONE paid video at $10.
+    expect(captured.get("creator-A")!.videoCount).toBe(1);
+    expect(captured.get("creator-B")!.videoCount).toBe(1);
+    expect(captured.get("creator-B")!.totalViews).toBe(800); // best of the s: pair
+    expect(captured.get("creator-C")!.videoCount).toBe(1);
+    expect(captured.get("creator-C")!.totalViews).toBe(1200); // best of the u: pair
   });
 });

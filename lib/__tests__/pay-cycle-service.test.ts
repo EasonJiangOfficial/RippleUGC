@@ -102,6 +102,10 @@ function makePlatformPost(
     manualEarningsOverride?: number | string | Prisma.Decimal | null;
     overrideSource?: string | null;
     unifiedVideoId?: string | null;
+    // The parent ScheduledPost id (via PostTarget) — drives the `s:` canonical
+    // pay identity so the unlinked cross-platform rows of ONE scheduled post
+    // collapse to one paid video. Null (default) → standalone `p:` identity.
+    scheduledPostId?: string | null;
     paymentPerVideoSnapshot?: number | Prisma.Decimal | null;
     basePayMinViewsSnapshot?: number;
     viewBonusesSnapshot?: unknown;
@@ -142,6 +146,9 @@ function makePlatformPost(
     overrideSource: opts.overrideSource ?? null,
     unifiedVideoLink: opts.unifiedVideoId
       ? { unifiedVideoId: opts.unifiedVideoId }
+      : null,
+    scheduledPostTarget: opts.scheduledPostId
+      ? { scheduledPostId: opts.scheduledPostId }
       : null,
     connectedAccount: { userId, campaign: opts.campaign ?? null },
   };
@@ -407,24 +414,54 @@ describe("calculatePayCycleEntries", () => {
   it("counts a post's targets as ONE video at its best-platform views (max, not sum)", async () => {
     const campaign = makeCampaign({ paymentPerVideo: 20 });
     mockPrisma.payCycle.findUnique.mockResolvedValue(makePayCycle(campaign));
-    // Single post (one video) cross-posted to three platforms. The targets are
-    // the SAME video on different platforms, so it's one video paid once on the
-    // most-viewed platform — never the sum of the platforms' views.
-    // One video cross-posted to three platforms — represented as three
-    // PlatformPost rows sharing ONE unifiedVideoId, so they collapse to one
-    // video paid on the most-viewed platform (null views → 0).
+    // ORIGINAL PREMISE (fix round 2, restores HIGH-1 coverage): ONE ScheduledPost
+    // cross-posted to three platforms. Each target minted its OWN PlatformPost,
+    // and the async cross-platform matcher has NOT linked them yet — so they carry
+    // NO unifiedVideoId. They must STILL collapse to ONE paid video via the `s:`
+    // canonical identity (shared scheduledPostId), exactly as the pre-native-seam
+    // close did by grouping on ScheduledPost.id — never three separate videos.
+    // (Round 1 rewrote this to already-linked uv rows, which hid the HIGH-1
+    // regression: the `s:${platformPost.id}` fallback paid each as its own video.)
     mockPrisma.platformPost.findMany.mockResolvedValue([
-      makePlatformPost("creator-1", 300, { unifiedVideoId: "uv-agg" }),
-      makePlatformPost("creator-1", 200, { unifiedVideoId: "uv-agg" }),
-      makePlatformPost("creator-1", 0, { unifiedVideoId: "uv-agg" }),
+      makePlatformPost("creator-1", 300, { scheduledPostId: "sp-agg" }),
+      makePlatformPost("creator-1", 200, { scheduledPostId: "sp-agg" }),
+      makePlatformPost("creator-1", 0, { scheduledPostId: "sp-agg" }),
     ]);
 
     await calculatePayCycleEntries("pc-1");
 
+    expect(mockPrisma.payCycleEntry.upsert).toHaveBeenCalledOnce();
     const upsertCall = mockPrisma.payCycleEntry.upsert.mock.calls[0][0];
     expect(upsertCall.create.videoCount).toBe(1); // one video, not three
     expect(upsertCall.create.totalViews).toBe(300); // max(300,200,0), not 500
     expect(money(upsertCall.create.basePay)).toBe(20); // base pay charged ONCE
+    expect(money(upsertCall.create.totalPay)).toBe(20); // not 60 (3 × 20)
+  });
+
+  it("(fix round 2 test i) two same-ScheduledPost rows, no UnifiedVideoLink → ONE video, ONE base payment", async () => {
+    const campaign = makeCampaign({ paymentPerVideo: 37, basePayMinViews: 0 });
+    mockPrisma.payCycle.findUnique.mockResolvedValue(makePayCycle(campaign));
+    // Two platform posts of ONE scheduled post, not yet linked by the matcher.
+    // Genuinely true now via the `s:` identity (round 1 would have paid $74).
+    mockPrisma.platformPost.findMany.mockResolvedValue([
+      makePlatformPost("creator-1", 900, {
+        platform: "instagram",
+        scheduledPostId: "sp-twin",
+      }),
+      makePlatformPost("creator-1", 400, {
+        platform: "tiktok",
+        scheduledPostId: "sp-twin",
+      }),
+    ]);
+
+    await calculatePayCycleEntries("pc-1");
+
+    expect(mockPrisma.payCycleEntry.upsert).toHaveBeenCalledOnce();
+    const upsertCall = mockPrisma.payCycleEntry.upsert.mock.calls[0][0];
+    expect(upsertCall.create.videoCount).toBe(1);
+    expect(upsertCall.create.totalViews).toBe(900); // best of the two
+    expect(money(upsertCall.create.basePay)).toBe(37); // ONE base payment, exact
+    expect(money(upsertCall.create.totalPay)).toBe(37); // never $74
   });
 
   it("cross-platform matched video pays ONCE on its best platform (regression: payments stacking)", async () => {
@@ -750,17 +787,33 @@ describe("calculatePayCycleEntries", () => {
 
   // ── NEW: PlatformPost.viewCount is the source of truth ─────────────────────
 
-  it("pays on PlatformPost.viewCount, not the stale PostTarget.viewCount (PFM sync)", async () => {
+  it("pays on the fresh best-platform viewCount, not a stale competing sibling (PFM sync)", async () => {
     const campaign = makeCampaign({
       paymentPerVideo: 0,
       viewBonuses: [{ views: 5000, bonus: 80 }],
       viewBonusMode: "ADD",
     });
     mockPrisma.payCycle.findUnique.mockResolvedValue(makePayCycle(campaign));
-    // PlatformPost.viewCount (the PFM-synced source of truth) is 6000. We must
-    // pay on 6000 (crosses the 5000 tier).
+    // COMPETING STALE VALUE (fix round 2, restores the gutted negative control):
+    // ONE scheduled post cross-posted to two platforms (shared `s:` identity). The
+    // fresh PFM-synced row carries the source-of-truth 6000 views; a STALE sibling
+    // still reads 100. The pay must ride the BEST member (6000, crossing the 5000
+    // tier) and count the video ONCE — never the stale 100 (bonus 0), never the
+    // sum 6100, never two videos. Round 1 dropped the competing sibling, so a
+    // best-selection or grouping regression could no longer be caught.
     mockPrisma.platformPost.findMany.mockResolvedValue([
+      makePlatformPost("creator-1", 100, {
+        id: "pp-stale",
+        platform: "tiktok",
+        scheduledPostId: "sp-pfm",
+        paymentPerVideoSnapshot: 0,
+        viewBonusesSnapshot: [{ views: 5000, bonus: 80 }],
+        viewBonusModeSnapshot: "ADD",
+      }),
       makePlatformPost("creator-1", 6000, {
+        id: "pp-fresh",
+        platform: "instagram",
+        scheduledPostId: "sp-pfm",
         paymentPerVideoSnapshot: 0,
         viewBonusesSnapshot: [{ views: 5000, bonus: 80 }],
         viewBonusModeSnapshot: "ADD",
@@ -769,9 +822,11 @@ describe("calculatePayCycleEntries", () => {
 
     await calculatePayCycleEntries("pc-1");
 
+    expect(mockPrisma.payCycleEntry.upsert).toHaveBeenCalledOnce();
     const upsertCall = mockPrisma.payCycleEntry.upsert.mock.calls[0][0];
-    expect(upsertCall.create.totalViews).toBe(6000); // PlatformPost, not 100
-    expect(money(upsertCall.create.bonusPay)).toBe(80); // 6000 >= 5000 tier
+    expect(upsertCall.create.videoCount).toBe(1); // ONE video, not two
+    expect(upsertCall.create.totalViews).toBe(6000); // best member, not 100 or 6100
+    expect(money(upsertCall.create.bonusPay)).toBe(80); // 6000 >= 5000 tier, not 0
   });
 
   it("a scheduled target with NO linked PlatformPost is NOT paid at close (matches the preview)", async () => {
@@ -979,11 +1034,14 @@ describe("calculateLivePayCycleOwedEntries", () => {
       creatorIds: ["creator-a"],
     });
 
+    // Fix round 2 (MED-3): the money selector is ALWAYS the full brand-scoped map
+    // — `creatorIds` NEVER enters the WHERE (it is a result-only display filter),
+    // so the query has NO `userId` predicate. This is exactly what keeps the
+    // preview's inputs identical to the (unscoped) close.
     expect(mockPrisma.platformPost.findMany).toHaveBeenCalledWith(
       expect.objectContaining({
         where: {
           connectedAccount: {
-            userId: { in: ["creator-a"] },
             campaign: { brandId: "brand-1" },
             disconnectedAt: null,
           },
