@@ -10,12 +10,6 @@ import { attributeSignup } from "@/lib/referral/attribution";
 import { hashIp, readReferralCodeFromRequest } from "@/lib/referral/cookie";
 
 
-// Control chars U+0000..U+001F plus DEL (U+007F). Built via RegExp so only ASCII
-// escapes live in the source — no literal control byte (mirrors lib/safe-redirect.ts).
-// `name` flows into the public /creators/[slug] <title>/meta/body, so a control
-// char (newline/ESC/NUL) in it is an injection/log-forgery vector — reject it.
-const NAME_CONTROL_CHARS = new RegExp("[\\u0000-\\u001f\\u007f]");
-
 const registerSchema = z.object({
   // Canonicalize the email at the validation boundary: trim + lowercase BEFORE
   // `.email()` so a padded/mixed-case address (`  Foo@Bar.COM `) is normalised
@@ -27,15 +21,7 @@ const registerSchema = z.object({
   // `.toLowerCase()` transforms before the `.email()` check.
   email: z.string().trim().toLowerCase().email(),
   password: z.string().min(8, "Password must be at least 8 characters"),
-  // `name` is later rendered on the PUBLIC creator profile page, so bound it:
-  // trim, cap at a sane 80 chars, and reject any control character. Left optional.
-  name: z
-    .string()
-    .trim()
-    .min(1)
-    .max(80)
-    .refine((s) => !NAME_CONTROL_CHARS.test(s), "Name contains invalid characters")
-    .optional(),
+  name: z.string().min(1).optional(),
   role: z.enum(["CREATOR", "BRAND"]).optional().default("CREATOR"),
   // Brand-specific fields (only required when role === "BRAND")
   brandName: z.string().min(1).optional(),

@@ -747,18 +747,9 @@ async function loadCreatorPortfolio(
 async function resolveCreatorBySlug(
   slug: string,
 ): Promise<ResolvedCreator | null> {
-  // (1) marketplaceSlug — every non-hidden, VERIFIED creator, portfolio or not.
-  // `emailVerified: true` (the column is Boolean, not a nullable DateTime) keeps
-  // an unverified self-signup shell from EVER resolving a public profile — the
-  // abuse vector that got the domain Safe-Browsing-flagged. Login already refuses
-  // unverified accounts (lib/auth/credentials.ts), so no real creator is hidden.
+  // (1) marketplaceSlug — every non-hidden creator, portfolio or not.
   const user = await prisma.user.findFirst({
-    where: {
-      marketplaceSlug: slug,
-      role: "CREATOR",
-      marketplaceHidden: false,
-      emailVerified: true,
-    },
+    where: { marketplaceSlug: slug, role: "CREATOR", marketplaceHidden: false },
     select: { id: true, name: true, image: true },
   });
   if (user) {
@@ -778,9 +769,7 @@ async function resolveCreatorBySlug(
       slug,
       marketplaceListed: true,
       status: { not: "DELETED" },
-      user: {
-        is: { role: "CREATOR", marketplaceHidden: false, emailVerified: true },
-      },
+      user: { is: { role: "CREATOR", marketplaceHidden: false } },
     },
     select: {
       ...PORTFOLIO_SELECT,
@@ -832,52 +821,6 @@ export async function getPublicCreatorProfile(
     resolved.name,
     resolved.image,
   );
-}
-
-/**
- * "Established" gate for public INDEXABILITY of a resolved creator profile.
- *
- * A verified creator's /creators/[slug] page always RESOLVES (so they can share
- * their own link), but generateMetadata only lets it into search indexes once the
- * profile carries REAL substance:
- *   - connected-account activity — at least one surfaced account, or non-zero
- *     followers / videos / views (all derived from the creator's ConnectedAccounts
- *     + PlatformPosts), OR
- *   - portfolio content — a live generated site, a headline, a bio, or discovery
- *     tags.
- *
- * An empty shell (verified but nothing connected and no portfolio) stays
- * `noindex`, so an abusive throwaway profile can never be DISCOVERED via Google
- * even though the link itself still works. This is the public-DTO mirror of the
- * directory's established filter (see lib/marketplace/directory.ts) — the two must
- * agree so a listed creator's page is also indexable. HEURISTIC, not a guarantee:
- * a determined attacker who builds out a full profile can still clear this bar,
- * so it is defense-in-depth layered on the verified-email gate, not a wall.
- */
-export function isEstablishedPublicProfile(
-  profile: Pick<
-    CreatorPublicProfile,
-    | "topAccounts"
-    | "followers"
-    | "videoCount"
-    | "totalViews"
-    | "generatedSiteUrl"
-    | "headline"
-    | "bio"
-    | "tags"
-  >,
-): boolean {
-  const hasConnectedActivity =
-    profile.topAccounts.length > 0 ||
-    profile.followers > 0 ||
-    profile.videoCount > 0 ||
-    profile.totalViews > 0;
-  const hasPortfolioContent =
-    profile.generatedSiteUrl != null ||
-    (profile.headline?.trim().length ?? 0) > 0 ||
-    (profile.bio?.trim().length ?? 0) > 0 ||
-    profile.tags.length > 0;
-  return hasConnectedActivity || hasPortfolioContent;
 }
 
 // ─── Settings ────────────────────────────────────────────────────────────────

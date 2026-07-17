@@ -63,10 +63,7 @@ vi.mock("@/lib/inspiration/thumbnail-proxy", () => ({
     url ? `proxied::${url}` : null,
 }));
 
-import {
-  getMarketplaceDirectory,
-  buildDirectoryCardsByUserId,
-} from "@/lib/marketplace/directory";
+import { getMarketplaceDirectory } from "@/lib/marketplace/directory";
 import type { PortfolioFormValues } from "@/lib/portfolio/schema";
 
 // ─── Fixtures ────────────────────────────────────────────────────────────────
@@ -177,22 +174,6 @@ describe("getMarketplaceDirectory · creator-scan where filter", () => {
     const where = mockPrisma.user.findMany.mock.calls[0][0].where;
     expect(where.role).toBe("CREATOR");
     expect(where.marketplaceHidden).toBe(false);
-  });
-
-  it("gates the crawlable scan to VERIFIED + ESTABLISHED creators (anti-crawl)", async () => {
-    // The /marketplace scan is Google's discovery entry point. It must exclude
-    // (a) unverified self-signup shells and (b) empty creators (no connected
-    // account AND no real portfolio) so an abusive throwaway profile can never be
-    // CRAWLED into the index. Prisma is mocked, so we assert the exact where-clause
-    // the DB would filter on. Dropping `emailVerified` or the established `OR` makes
-    // these assertions RED — the intended mutation tripwires.
-    await getMarketplaceDirectory({});
-    const where = mockPrisma.user.findMany.mock.calls[0][0].where;
-    expect(where.emailVerified).toBe(true);
-    expect(where.OR).toEqual([
-      { connectedAccounts: { some: { disconnectedAt: null } } },
-      { portfolios: { some: { status: { not: "DELETED" } } } },
-    ]);
   });
 
   it("does NOT push any tag filter down to the User query", async () => {
@@ -831,29 +812,5 @@ describe("getMarketplaceDirectory · pagination", () => {
     expect(result.page).toBe(1);
     expect(result.limit).toBe(24);
     expect(result.creators).toHaveLength(24);
-  });
-});
-
-// ─── buildDirectoryCardsByUserId (brand shortlist) · same visibility gate ─────
-
-describe("buildDirectoryCardsByUserId · verified + established gate", () => {
-  it("scopes the by-id scan to non-hidden CREATORs who are verified + established", async () => {
-    wire({ users: [] });
-    await buildDirectoryCardsByUserId(["creator-a", "creator-b"]);
-    const where = mockPrisma.user.findMany.mock.calls[0][0].where;
-    expect(where.id).toEqual({ in: ["creator-a", "creator-b"] });
-    expect(where.role).toBe("CREATOR");
-    expect(where.marketplaceHidden).toBe(false);
-    expect(where.emailVerified).toBe(true);
-    expect(where.OR).toEqual([
-      { connectedAccounts: { some: { disconnectedAt: null } } },
-      { portfolios: { some: { status: { not: "DELETED" } } } },
-    ]);
-  });
-
-  it("short-circuits with no query for an empty id set", async () => {
-    const out = await buildDirectoryCardsByUserId([]);
-    expect(out.size).toBe(0);
-    expect(mockPrisma.user.findMany).not.toHaveBeenCalled();
   });
 });

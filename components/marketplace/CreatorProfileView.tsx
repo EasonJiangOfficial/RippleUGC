@@ -207,7 +207,7 @@ export function CreatorProfileView({
             <a
               href={profile.generatedSiteUrl}
               target="_blank"
-              rel="nofollow noopener noreferrer"
+              rel="noopener noreferrer"
               className="mt-5 inline-flex items-center gap-1.5 text-sm font-medium text-[var(--color-primary)] transition hover:opacity-80"
             >
               View full portfolio →
