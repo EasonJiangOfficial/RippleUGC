@@ -19,11 +19,23 @@
  *   - TRANSITIVE: A~B by `unifiedVideoId` and B~C by `scheduledPostId` ⇒ A, B, C
  *     are ONE video. Precedence keying could not express this.
  *
- * Canonical key of a component (the STABLE anchor CP-C's `PayClaim` is keyed on,
- * strategy 3a): `u:<min unifiedVideoId>` if the component has any unified id,
- * else `s:<min scheduledPostId>`, else `p:<the post id>`. `min` is the
- * lexicographic minimum so the key is deterministic and INDEPENDENT of
- * edge-insertion order — the same set of edges always yields the same key.
+ * Canonical key of a component: `u:<min unifiedVideoId>` if the component has
+ * any unified id, else `s:<min scheduledPostId>`, else `p:<min post id>`. `min`
+ * is the lexicographic minimum, so the key is DETERMINISTIC for a GIVEN edge set
+ * — the same edges always yield the same key, independent of input / edge-
+ * insertion order.
+ *
+ * NOT a stable anchor under graph enrichment (codex F1 — corrects an earlier
+ * claim that CP-C's `PayClaim` is keyed on this as a stable anchor). The key is
+ * stable only for a FIXED edge set; it RE-KEYS as the graph gains edges. A
+ * component keyed `s:X` (scheduled-only) re-keys to `u:Y` the moment the async
+ * cross-platform matcher adds a unifiedVideoId edge — a higher-precedence key
+ * part appears (and even within one precedence lane `min` can shift as members
+ * merge in). CP-C therefore MUST reconcile prior claims via ALL component-member
+ * anchors (every member post id + every unifiedVideoId + every scheduledPostId
+ * in the component — "claim-as-authority", program doc strategy 3a), NOT by
+ * canonical-key equality alone: matching on the key would orphan a claim whose
+ * component has since re-keyed.
  *
  * Cycle assignment: the component's EARLIEST-member `postedAt` (a straddling
  * video pays once, in the cycle of its earliest member). Null `postedAt` (legacy

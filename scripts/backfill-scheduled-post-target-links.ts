@@ -32,12 +32,14 @@ async function main(): Promise<void> {
     JSON.stringify(
       {
         ...report,
-        // Trim the sample in the summary line; full list is above the cap.
+        // Trim the samples in the summary line; full lists are above the cap.
         unrecoverableSample: report.unrecoverableSample.slice(0, 20),
+        corruptOwnershipSample: report.corruptOwnershipSample.slice(0, 20),
         unrecoverableTotal:
           report.unrecoverableNoMatch +
           report.unrecoverableTargetClaimed +
-          report.unrecoverableAmbiguous,
+          report.unrecoverableAmbiguous +
+          report.corruptOwnership,
       },
       null,
       2,
