@@ -8,13 +8,19 @@
  */
 import { NextRequest, NextResponse } from "next/server";
 import { resolveActingUserId } from "@/lib/community";
+import { sessionControlsCampaign } from "@/lib/community/session-scope";
 import { prisma } from "@/lib/prisma";
 import { sortVideosByMostRecentMatch } from "@/lib/matching/sort";
 
 type Params = { params: Promise<{ id: string }> };
 
 export async function GET(_req: NextRequest, { params }: Params) {
-  const { actingUserId: userId, error } = await resolveActingUserId();
+  const {
+    actingUserId: userId,
+    scopeOrgId,
+    impersonating,
+    error,
+  } = await resolveActingUserId();
   if (error) return error;
 
   const { id } = await params;
@@ -23,6 +29,10 @@ export async function GET(_req: NextRequest, { params }: Params) {
   const campaign = await prisma.campaign.findFirst({
     where: { id, userId: userId! },
     select: {
+      // brandId/userId/masterCampaignId feed the impersonation tenant guard below.
+      brandId: true,
+      userId: true,
+      masterCampaignId: true,
       // Display surface (the campaign's video/post grid) — exclude
       // soft-disconnected accounts so a disconnected account's posts don't
       // keep showing as active campaign content forever. PlatformPost rows
@@ -34,6 +44,14 @@ export async function GET(_req: NextRequest, { params }: Params) {
   });
 
   if (!campaign) {
+    return NextResponse.json({ error: "Not found" }, { status: 404 });
+  }
+
+  // Impersonation scope (TENANT-BOUND): a leader "viewing as" member M must not
+  // read the synced videos + per-platform metrics of a campaign owned by ANOTHER
+  // brand M belongs to. Admit iff the campaign's owning org === the bound org
+  // (`scopeOrgId`). 404 (this route's not-owned style). No-op off-impersonation.
+  if (impersonating && !(await sessionControlsCampaign(scopeOrgId!, campaign))) {
     return NextResponse.json({ error: "Not found" }, { status: 404 });
   }
 

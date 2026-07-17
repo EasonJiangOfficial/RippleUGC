@@ -6,6 +6,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { requireSession } from "@/lib/session";
 import { resolveActingUserId } from "@/lib/community";
+import { filterSessionControlledCampaigns } from "@/lib/community/session-scope";
 import { prisma } from "@/lib/prisma";
 import { canCreateCampaign, incrementCampaignUsage } from "@/lib/plan";
 import { requireNonEmptyString } from "@/lib/guards";
@@ -29,7 +30,12 @@ const createSchema = z.object({
 });
 
 export async function GET(req: NextRequest) {
-  const { actingUserId: userId, error } = await resolveActingUserId();
+  const {
+    actingUserId: userId,
+    scopeOrgId,
+    impersonating,
+    error,
+  } = await resolveActingUserId();
   if (error) return error;
 
   // `?archived=1` returns the soft-archived (deactivated) campaigns for the
@@ -98,9 +104,20 @@ export async function GET(req: NextRequest) {
   // Prisma `where` — because the discriminator compares two columns (userId vs
   // brandId), which a single findMany filter can't express; this list has no
   // pagination cap so post-filtering is exact.
-  const creatorCampaigns = campaigns.filter(
+  const ownCreatorCampaigns = campaigns.filter(
     (c) => !isOrgRootBrandCampaign(c),
   );
+
+  // Impersonation scope (TENANT-BOUND): when a leader "views as" a member M who
+  // also belongs to another brand B, M's OTHER-brand campaigns must NOT leak to
+  // the leader. Keep only campaigns OWNED by the org the "View as" session is
+  // bound to (`scopeOrgId`) — brand-linked rows whose brandId matches, plus
+  // standalone-master replicas (brandId null) whose master belongs to that org.
+  // No-op when not impersonating, so a normal creator's self-access is
+  // byte-identical.
+  const creatorCampaigns = impersonating
+    ? await filterSessionControlledCampaigns(scopeOrgId!, ownCreatorCampaigns)
+    : ownCreatorCampaigns;
 
   // paymentPerVideo is a Decimal money column — a raw Decimal JSON-stringifies
   // to a quoted string and breaks clients that expect a number (audit P1-8).

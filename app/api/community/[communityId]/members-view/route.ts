@@ -105,6 +105,19 @@ export async function GET(
     return NextResponse.json({ error: "Community not found" }, { status: 404 });
   }
 
+  // 2b. IMPERSONATION SCOPE (TENANT-BOUND / auth seam): under "View as" the acting
+  //     id is the impersonated creator M, so the membership guard below would let
+  //     a leader unlock ANY community M belongs to — including one owned by a
+  //     DIFFERENT org. Authorize the community against the CLAIM ORG the session
+  //     is bound to (`scopeOrgId`): the target community must be the very org the
+  //     session controls. 404 (not 403) so a foreign community M belongs to is
+  //     indistinguishable from a missing one — the impersonation guard must not
+  //     become an existence oracle (P1-GATE2 F6); matches the not-a-community 404
+  //     above. No-op off-impersonation → self-access is byte-identical.
+  if (acting.impersonating && communityId !== acting.scopeOrgId) {
+    return NextResponse.json({ error: "Community not found" }, { status: 404 });
+  }
+
   // 3. MEMBER GUARD — verified server-side from the session userId. A non-member
   //    (or a stale/forged client identity) can never read another community's
   //    members. 403, not 404, so a member who mistypes still gets the right

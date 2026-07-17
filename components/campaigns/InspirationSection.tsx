@@ -186,6 +186,10 @@ export function InspirationSection({ campaignId, compact = false, onUseTranscrip
     setTags: setRefreshTags,
     assignments: tagAssignments,
     setAssignments: setTagAssignments,
+    // Read-only "View as" session — the tag mutation controls all 403 at the
+    // middleware, so hide the create/delete/refresh manager and the per-source
+    // assignment picker (P1-GATE2 F7). Assigned-tag BADGES stay visible.
+    readOnly: tagsReadOnly,
   } = useRefreshTags(campaignId);
 
   const handleTagAssignmentChange = useCallback(
@@ -425,53 +429,62 @@ export function InspirationSection({ campaignId, compact = false, onUseTranscrip
                 </div>
               )}
 
-              {/* Add Source Form */}
-              <div className="flex items-center gap-2">
-                <input
-                  type="text"
-                  value={newUsername}
-                  onChange={(e) => setNewUsername(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter") {
-                      e.preventDefault();
-                      handleAddSource(e as unknown as React.FormEvent);
-                    }
-                  }}
-                  placeholder="Enter username (e.g. @brandname)"
-                  className="flex-1 surface-secondary border border-themed rounded-lg px-3 py-2 text-sm text-themed placeholder:text-themed/40 focus:outline-none focus:ring-2 focus:ring-blue-600/50"
-                />
-                <select
-                  value={newPlatform}
-                  onChange={(e) =>
-                    setNewPlatform(e.target.value as "INSTAGRAM" | "TIKTOK")
-                  }
-                  className="surface-secondary border border-themed rounded-lg px-3 py-2 text-sm text-themed focus:outline-none focus:ring-2 focus:ring-blue-600/50"
-                >
-                  <option value="INSTAGRAM">Instagram</option>
-                  <option value="TIKTOK">TikTok</option>
-                </select>
-                <button
-                  type="button"
-                  onClick={handleAddSource}
-                  disabled={adding || !newUsername.trim()}
-                  className="flex items-center gap-1 bg-blue-700 hover:bg-blue-800 disabled:opacity-50 disabled:cursor-not-allowed text-white px-3 py-2 rounded-lg text-sm font-medium transition-colors"
-                >
-                  {adding ? (
-                    <Loader2 className="w-4 h-4 animate-spin" />
-                  ) : (
-                    <Plus className="w-4 h-4" />
+              {/* Add Source Form — hidden under a read-only "View as" session:
+                  its POST /api/campaigns/[id]/inspiration is mutation-blocked at
+                  the middleware, so showing it is the same dead-end live-looking
+                  UI the tag controls already hide (codex FINAL F5). Same signal
+                  (tagsReadOnly) as the tag manager. */}
+              {!tagsReadOnly && (
+                <>
+                  <div className="flex items-center gap-2">
+                    <input
+                      type="text"
+                      value={newUsername}
+                      onChange={(e) => setNewUsername(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter") {
+                          e.preventDefault();
+                          handleAddSource(e as unknown as React.FormEvent);
+                        }
+                      }}
+                      placeholder="Enter username (e.g. @brandname)"
+                      className="flex-1 surface-secondary border border-themed rounded-lg px-3 py-2 text-sm text-themed placeholder:text-themed/40 focus:outline-none focus:ring-2 focus:ring-blue-600/50"
+                    />
+                    <select
+                      value={newPlatform}
+                      onChange={(e) =>
+                        setNewPlatform(e.target.value as "INSTAGRAM" | "TIKTOK")
+                      }
+                      className="surface-secondary border border-themed rounded-lg px-3 py-2 text-sm text-themed focus:outline-none focus:ring-2 focus:ring-blue-600/50"
+                    >
+                      <option value="INSTAGRAM">Instagram</option>
+                      <option value="TIKTOK">TikTok</option>
+                    </select>
+                    <button
+                      type="button"
+                      onClick={handleAddSource}
+                      disabled={adding || !newUsername.trim()}
+                      className="flex items-center gap-1 bg-blue-700 hover:bg-blue-800 disabled:opacity-50 disabled:cursor-not-allowed text-white px-3 py-2 rounded-lg text-sm font-medium transition-colors"
+                    >
+                      {adding ? (
+                        <Loader2 className="w-4 h-4 animate-spin" />
+                      ) : (
+                        <Plus className="w-4 h-4" />
+                      )}
+                      Add
+                    </button>
+                  </div>
+                  {addError && (
+                    <p className="text-xs text-red-400">{addError}</p>
                   )}
-                  Add
-                </button>
-              </div>
-              {addError && (
-                <p className="text-xs text-red-400">{addError}</p>
+                </>
               )}
 
               <InspirationTagManager
                 tags={refreshTags}
                 onTagsChange={setRefreshTags}
                 onAssignmentsPrune={handleTagDeleted}
+                readOnly={tagsReadOnly}
               />
 
               {/* Tracked Creators — manually added only (#190) */}
@@ -498,11 +511,16 @@ export function InspirationSection({ campaignId, compact = false, onUseTranscrip
                       renderSourceChip(source, {
                         scrapingSourceIds,
                         deletingSourceId,
-                        onDelete: handleDeleteSource,
+                        // Read-only "View as": the per-source trash button DELETEs
+                        // /api/campaigns/[id]/inspiration/[sourceId], mutation-
+                        // blocked at the middleware. Withhold onDelete so the
+                        // button never renders (codex FINAL F5) — renderSourceChip
+                        // gates the trash on `onDelete &&`.
+                        onDelete: tagsReadOnly ? undefined : handleDeleteSource,
                         tagAssignments,
                         availableTags: refreshTags,
                         onTagAssignmentChange: handleTagAssignmentChange,
-                        editableTags: true,
+                        editableTags: !tagsReadOnly,
                       }),
                     )}
                     {renderShowMoreToggle(

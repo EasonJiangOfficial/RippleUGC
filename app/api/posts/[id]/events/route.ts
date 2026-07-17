@@ -6,6 +6,7 @@
  */
 import { NextRequest, NextResponse } from "next/server";
 import { resolveActingUserId } from "@/lib/community";
+import { scopeControlledCampaignIds } from "@/lib/community/session-scope";
 import { createSubscriber } from "@/lib/redis-pubsub";
 import { prisma } from "@/lib/prisma";
 
@@ -16,7 +17,12 @@ export async function GET(
   req: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
-  const { actingUserId: userId, error } = await resolveActingUserId();
+  const {
+    actingUserId: userId,
+    scopeOrgId,
+    impersonating,
+    error,
+  } = await resolveActingUserId();
   if (error) return error;
 
   const { id } = await params;
@@ -28,10 +34,30 @@ export async function GET(
   // expanding the event payload reinforces the need for this guard.)
   const post = await prisma.scheduledPost.findFirst({
     where: { id, userId: userId! },
-    select: { id: true },
+    select: { id: true, campaignId: true },
   });
   if (!post) {
     return NextResponse.json({ error: "Not found" }, { status: 404 });
+  }
+
+  // Impersonation scope (TENANT-BOUND / auth seam, P1-GATE2 F2): the acting id is
+  // the impersonated member M, so a bare `{ id, userId }` match would let a leader
+  // "viewing as" M subscribe to the live status / creative-phase / footage /
+  // scheduling event stream of a post on a campaign owned by ANOTHER brand M
+  // belongs to. Admit iff the post's CAMPAIGN is owned by the bound org
+  // (`scopeOrgId`); a post with NO campaign linkage is denied (fail-closed). This
+  // runs BEFORE the subscriber is created, so a denied request opens no Redis
+  // connection. 404 (never reveal a foreign id exists). No-op / byte-identical
+  // when not impersonating.
+  if (impersonating) {
+    if (
+      !post.campaignId ||
+      !(await scopeControlledCampaignIds(scopeOrgId!, [post.campaignId])).has(
+        post.campaignId,
+      )
+    ) {
+      return NextResponse.json({ error: "Not found" }, { status: 404 });
+    }
   }
 
   const encoder = new TextEncoder();

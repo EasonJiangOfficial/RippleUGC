@@ -455,15 +455,20 @@ describe("campaign leaderboard · ranking", () => {
 });
 
 // ───────────────────────────────────────────────────────────────────────────
-// IMPERSONATION — "View as" resolves to the impersonated creator
+// IMPERSONATION — "View as" resolves to the impersonated creator, and the
+// canonical tenant guard admits only campaigns owned by the BOUND org.
 // ───────────────────────────────────────────────────────────────────────────
 describe("campaign leaderboard · impersonation (View as)", () => {
-  it("flags the IMPERSONATED creator's row, not the live session user's", async () => {
+  it("flags the IMPERSONATED creator's row, not the live session user's (campaign IS the bound org)", async () => {
     // Session is the brand, but a valid impersonation cookie makes the acting
-    // user VIEWER → VIEWER's row is the one flagged isViewer.
+    // user VIEWER → VIEWER's row is the one flagged isViewer. The View-as session
+    // is bound to this campaign's brand (scopeOrgId === BRAND), so the tenant
+    // guard admits it.
     mockRequireSession.mockResolvedValue({ userId: BRAND, error: null });
     mockResolveActingUserId.mockResolvedValue({
       actingUserId: VIEWER,
+      sessionUserId: BRAND,
+      scopeOrgId: BRAND,
       impersonating: true,
       error: null,
     });
@@ -486,5 +491,72 @@ describe("campaign leaderboard · impersonation (View as)", () => {
       where: { campaignId: CAMPAIGN, userId: VIEWER, disconnectedAt: null },
       select: { id: true },
     });
+  });
+
+  it("404s an impersonating leader whose BOUND org does NOT control this campaign, even if the acting member IS a participant", async () => {
+    // Leader is bound to org 'other-org' but the campaign belongs to BRAND. The
+    // shared member VIEWER is a legitimate participant (so the participant check
+    // passes on the ACTING id) — only the tenant guard closes the cross-org read.
+    mockRequireSession.mockResolvedValue({ userId: "leader-L", error: null });
+    mockResolveActingUserId.mockResolvedValue({
+      actingUserId: VIEWER,
+      sessionUserId: "leader-L",
+      scopeOrgId: "other-org",
+      impersonating: true,
+      error: null,
+    });
+    mockPrisma.connectedAccount.findFirst.mockResolvedValue({ id: "acc-1" });
+
+    const res = await GET(new Request("http://t/"), ctx());
+    // 404 (not 403) so a foreign campaign is indistinguishable from a missing one
+    // — the impersonation guard must not be an existence oracle (P1-GATE2 F6).
+    expect(res.status).toBe(404);
+    expect((await res.json()).error).toBe("Campaign not found");
+    // Blocked BEFORE the eligibility / board aggregation reads.
+    expect(mockPrisma.user.findMany).not.toHaveBeenCalled();
+  });
+
+  it("404s a FOREIGN existing campaign where the impersonated creator is NOT a participant — the participant query never fires (F6 oracle: indistinguishable from a nonexistent id)", async () => {
+    // Leader bound to 'other-org' views-as VIEWER. The campaign EXISTS, but its
+    // brand (BRAND) is not the bound org, and VIEWER is NOT a participant
+    // (findFirst → null). The guard runs BEFORE the participant check, so this is
+    // 404 (== a nonexistent id), NOT the 403 a non-participant would otherwise
+    // get — closing the existence oracle.
+    mockRequireSession.mockResolvedValue({ userId: "leader-L", error: null });
+    mockResolveActingUserId.mockResolvedValue({
+      actingUserId: VIEWER,
+      sessionUserId: "leader-L",
+      scopeOrgId: "other-org",
+      impersonating: true,
+      error: null,
+    });
+    mockPrisma.connectedAccount.findFirst.mockResolvedValue(null); // NOT a participant
+
+    const res = await GET(new Request("http://t/"), ctx());
+    expect(res.status).toBe(404);
+    expect((await res.json()).error).toBe("Campaign not found");
+    // The participant query never ran — the guard short-circuits it, so a
+    // non-participant foreign campaign is indistinguishable from a missing id.
+    expect(mockPrisma.connectedAccount.findFirst).not.toHaveBeenCalled();
+    expect(mockPrisma.user.findMany).not.toHaveBeenCalled();
+  });
+
+  it("does NOT apply the tenant guard for a normal self-session (byte-identical): the participant's own board renders", async () => {
+    authAs(VIEWER); // impersonating:false, no scopeOrgId
+    mockPrisma.connectedAccount.findFirst.mockResolvedValue({ id: "acc-1" });
+    twoCreatorsOnCampaign();
+    mockPrisma.user.findMany.mockResolvedValue([
+      { id: VIEWER, name: "Me", image: null },
+      { id: OTHER, name: "Other", image: null },
+    ]);
+    setPosts([mkPost("v1", VIEWER, 100), mkPost("o1", OTHER, 999)]);
+
+    const res = await GET(new Request("http://t/"), ctx());
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.eligible).toBe(true);
+    // campaign.findUnique returned brandCampaign; the guard never ran (no master
+    // lookup, no second findUnique for tenant resolution).
+    expect(mockPrisma.campaign.findUnique).toHaveBeenCalledTimes(1);
   });
 });

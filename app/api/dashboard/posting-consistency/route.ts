@@ -31,6 +31,7 @@
  */
 import { NextResponse } from "next/server";
 import { resolveActingUserId } from "@/lib/community";
+import { scopeControlledCampaignIds } from "@/lib/community/session-scope";
 import { prisma } from "@/lib/prisma";
 
 const WINDOW_DAYS = 365;
@@ -145,7 +146,12 @@ export function buildConsistencyResponse(
 }
 
 export async function GET(): Promise<NextResponse<ConsistencyResponse | { error: string }>> {
-  const { actingUserId: userId, error } = await resolveActingUserId();
+  const {
+    actingUserId: userId,
+    scopeOrgId,
+    impersonating,
+    error,
+  } = await resolveActingUserId();
   if (error) return error as NextResponse<ConsistencyResponse | { error: string }>;
 
   const since = new Date();
@@ -157,6 +163,8 @@ export async function GET(): Promise<NextResponse<ConsistencyResponse | { error:
   // this go live on the platform" timestamp — same field used for the
   // dashboard's Recent Activity feed and the Views chart, so the
   // heatmap stays consistent with the rest of the page.
+  // `connectedAccount.campaignId` is selected so impersonation scoping (below)
+  // can reconcile each post's campaign against the bound org.
   const rows = await prisma.platformPost.findMany({
     where: {
       postedAt: { gte: since },
@@ -165,11 +173,33 @@ export async function GET(): Promise<NextResponse<ConsistencyResponse | { error:
     select: {
       postedAt: true,
       platform: true,
+      connectedAccount: { select: { campaignId: true } },
     },
   });
 
+  // Impersonation scope (TENANT-BOUND): under "View as" the heatmap must count
+  // ONLY posts whose CAMPAIGN is owned by the bound org (`scopeOrgId`) — a leader
+  // viewing member M must never see M's other-brand posting cadence. Posts on a
+  // campaignless account are dropped (fail-closed). No-op / byte-identical when
+  // not impersonating.
+  const scopedCampaignIds = impersonating
+    ? await scopeControlledCampaignIds(
+        scopeOrgId!,
+        rows
+          .map((r) => r.connectedAccount.campaignId)
+          .filter((c): c is string => c !== null),
+      )
+    : null;
+  const scopedRows = scopedCampaignIds
+    ? rows.filter(
+        (r) =>
+          r.connectedAccount.campaignId !== null &&
+          scopedCampaignIds.has(r.connectedAccount.campaignId),
+      )
+    : rows;
+
   const response = buildConsistencyResponse(
-    rows.map((r) => ({ postedAt: r.postedAt, platform: r.platform })),
+    scopedRows.map((r) => ({ postedAt: r.postedAt, platform: r.platform })),
     since,
     new Date(),
     WINDOW_DAYS,

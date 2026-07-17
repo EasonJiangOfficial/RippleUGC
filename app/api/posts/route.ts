@@ -7,6 +7,10 @@ import { z } from "zod";
 import { Prisma } from "@prisma/client";
 import { requireSession } from "@/lib/session";
 import { resolveActingUserId } from "@/lib/community";
+import {
+  scopeControlledCampaignIds,
+  connectedAccountScopeWhere,
+} from "@/lib/community/session-scope";
 import { prisma } from "@/lib/prisma";
 import { postQueue, enqueuePostReminder } from "@/lib/queue";
 import type { PublishJobData } from "@/lib/queue";
@@ -597,7 +601,12 @@ export async function POST(req: NextRequest) {
 // ─── GET ──────────────────────────────────────────────────────────────────────
 
 export async function GET(req: NextRequest) {
-  const { actingUserId: userId, error } = await resolveActingUserId();
+  const {
+    actingUserId: userId,
+    scopeOrgId,
+    impersonating,
+    error,
+  } = await resolveActingUserId();
   if (error) return error;
 
   const { searchParams } = new URL(req.url);
@@ -607,6 +616,18 @@ export async function GET(req: NextRequest) {
   if (status && !validStatuses.includes(status as typeof validStatuses[number])) {
     return NextResponse.json({ error: "Invalid status filter" }, { status: 400 });
   }
+
+  // REASSIGNMENT ESCAPE (codex F3-r4): the per-post `targets` serialize each
+  // target's connectedAccount id/handle. Post-level campaign scoping
+  // (`scopedPosts`, below) keys on the post's immutable `campaignId` and does NOT
+  // protect a target whose connectedAccount was later reassigned to a foreign
+  // org's campaign. Embed the scope as a RELATION predicate on the target's
+  // connectedAccount so its CURRENT campaign is read ATOMICALLY with the target
+  // (no snapshot-set check/use race). `null` off-impersonation → no-op,
+  // byte-identical self-listing.
+  const accountScopeWhere = impersonating
+    ? await connectedAccountScopeWhere(scopeOrgId!, userId!)
+    : null;
 
   const posts = await prisma.scheduledPost.findMany({
     where: {
@@ -636,6 +657,10 @@ export async function GET(req: NextRequest) {
     include: {
       video: { select: { id: true, filename: true, storagePath: true, thumbnailPath: true } },
       targets: {
+        // Reassignment escape: under View-as admit only targets whose
+        // connectedAccount is STILL owned by the bound org, read atomically via
+        // the relation predicate. `where: {}` off-impersonation → byte-identical.
+        where: accountScopeWhere ? { connectedAccount: accountScopeWhere } : {},
         select: {
           id: true,
           viewCount: true,
@@ -649,6 +674,25 @@ export async function GET(req: NextRequest) {
     },
   });
 
+  // Impersonation scope (TENANT-BOUND): under "View as" only posts whose
+  // CAMPAIGN is owned by the bound org (`scopeOrgId`) are visible — a leader
+  // viewing member M must never see M's other-brand posts. Posts with NO campaign
+  // linkage are denied under impersonation (fail-closed). No-op / byte-identical
+  // when not impersonating (a normal creator sees all their own posts).
+  const scopedCampaignIds = impersonating
+    ? await scopeControlledCampaignIds(
+        scopeOrgId!,
+        posts
+          .map((p) => p.campaignId)
+          .filter((c): c is string => c !== null),
+      )
+    : null;
+  const scopedPosts = scopedCampaignIds
+    ? posts.filter(
+        (p) => p.campaignId !== null && scopedCampaignIds.has(p.campaignId),
+      )
+    : posts;
+
   // Ultra viral-script P3 (creator surface) — join TrendingFormat name +
   // description for rows the daily script-drop stamped with a
   // `trendingFormatId` (P1 provenance, see prisma/schema.prisma). ONE batched
@@ -658,7 +702,7 @@ export async function GET(req: NextRequest) {
   // several slots) share the same query result too.
   const formatIds = [
     ...new Set(
-      posts
+      scopedPosts
         .map((post) => post.trendingFormatId)
         .filter((id): id is string => !!id),
     ),
@@ -673,7 +717,7 @@ export async function GET(req: NextRequest) {
     formats.map((f) => [f.id, { name: f.name, description: f.description }]),
   );
 
-  const postsWithThumbnails = posts.map((post) => {
+  const postsWithThumbnails = scopedPosts.map((post) => {
     const thumbnailUrl = post.video?.thumbnailPath
       ? getPublicUrl(post.video.thumbnailPath)
       : null;
