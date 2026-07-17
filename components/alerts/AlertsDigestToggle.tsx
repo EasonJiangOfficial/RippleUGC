@@ -33,7 +33,10 @@ import {
   AlertsDigestCreatorList,
   type BulkDigestChange,
 } from "./AlertsDigestCreatorList";
-import { useDigestMutationGuard } from "./useDigestMutationGuard";
+import {
+  useDigestMutationGuard,
+  DIGEST_PATCH_TIMEOUT_MS,
+} from "./useDigestMutationGuard";
 import type { AlertsVariant } from "./useUnreadAlerts";
 
 interface DigestCounts {
@@ -97,6 +100,23 @@ export function AlertsDigestToggle({ variant }: AlertsDigestToggleProps) {
     };
   }, [bulkUrl]);
 
+  // Re-read the authoritative aggregate counts from the server. Used after an
+  // AMBIGUOUS bulk PATCH (timeout) where blind-reverting the optimistic value
+  // could lie if the write actually committed (finding 3).
+  const refetchCounts = useCallback(async () => {
+    try {
+      const r = await fetch(bulkUrl);
+      if (!r.ok) return;
+      const d = (await r.json()) as DigestCounts;
+      setCounts({
+        enabledCount: d.enabledCount ?? 0,
+        totalCount: d.totalCount ?? 0,
+      });
+    } catch {
+      // Nothing better to do — leave the optimistic counts in place.
+    }
+  }, [bulkUrl]);
+
   const { enabledCount, totalCount } = counts;
   const allEnabled = totalCount > 0 && enabledCount === totalCount;
   const noneEnabled = enabledCount === 0;
@@ -107,17 +127,25 @@ export function AlertsDigestToggle({ variant }: AlertsDigestToggleProps) {
     // per-creator row grabbed the lock earlier this batch, we no-op — the
     // effect-driven `rowBusy` disable can lag a render, so this ref is the real
     // guarantee that a bulk set and a row set never both dispatch.
-    if (!guard.tryAcquire("bulk")) return;
+    if (!guard.tryAcquireBulk()) return;
     // Optimistic — revert on failure so the switch never lies about state.
     // next ? totalCount : 0 is inherently within [0, totalCount].
     const prev = counts;
     setCounts({ enabledCount: next ? totalCount : 0, totalCount });
     setSaving(true);
+    // Bound the PATCH: a stalled fetch that never settles would otherwise hold
+    // the bulk lock (and the `saving` freeze) until reload (finding 3).
+    const controller = new AbortController();
+    const timer = setTimeout(
+      () => controller.abort(),
+      DIGEST_PATCH_TIMEOUT_MS,
+    );
     try {
       const res = await fetch(bulkUrl, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ discordDigestEnabled: next }),
+        signal: controller.signal,
       });
       if (!res.ok) throw new Error("save failed");
       toast.success(
@@ -132,11 +160,22 @@ export function AlertsDigestToggle({ variant }: AlertsDigestToggleProps) {
         version: (prevChange?.version ?? 0) + 1,
       }));
     } catch {
-      setCounts(prev);
-      toast.error("Could not update the digest setting");
+      if (controller.signal.aborted) {
+        // Timeout — an AMBIGUOUS write: the bulk PATCH may or may not have
+        // committed. Do NOT blind-revert the optimistic counts (that would lie
+        // if it DID commit). Re-fetch authoritative counts and let the server
+        // decide. The epoch bump invalidates any list GET already in flight.
+        guard.bumpEpoch();
+        void refetchCounts();
+        toast.error("Digest update timed out — refreshing");
+      } else {
+        setCounts(prev);
+        toast.error("Could not update the digest setting");
+      }
     } finally {
+      clearTimeout(timer);
       setSaving(false);
-      guard.release("bulk");
+      guard.releaseBulk();
     }
   };
 

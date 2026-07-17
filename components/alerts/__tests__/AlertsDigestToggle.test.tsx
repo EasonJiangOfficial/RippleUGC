@@ -405,14 +405,25 @@ describe("AlertsDigestToggle · G1 stale list GET vs mutation (round 4)", () => 
   it("a slow FIRST list GET with pre-bulk flags does NOT undo a bulk set that completed first", async () => {
     // The list GET is deferred so the bulk PATCH completes while it is still in
     // flight — the exact ordering that used to restore the old all-off flags.
+    // On resolve the stale first-load payload is DISCARDED (not synthesized from
+    // bulkChange, round 5 finding 2) and the component RE-fetches authoritative
+    // list state; the retry returns the committed all-ON rows.
     const listGate = deferred<{ ok: boolean; json: () => Promise<unknown> }>();
+    let listGetCount = 0;
     fetchMock.mockImplementation((input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
       const method = init?.method ?? "GET";
       if (method === "GET" && url === "/api/brand/alerts/digest")
         return jsonRes({ enabledCount: 0, totalCount: 2 });
-      if (method === "GET" && url === "/api/brand/alerts/digest/creators")
-        return listGate.promise; // still in flight when the bulk PATCH lands
+      if (method === "GET" && url === "/api/brand/alerts/digest/creators") {
+        listGetCount += 1;
+        // First GET: the slow one, still in flight when the bulk PATCH lands;
+        // it will resolve carrying PRE-bulk (all-off) flags. The authoritative
+        // RE-fetch (after the stale payload is discarded) returns committed ON.
+        return listGetCount === 1
+          ? listGate.promise
+          : jsonRes({ creators: [rowOn("c1"), rowOn("c2")] });
+      }
       if (method === "PATCH" && url === "/api/brand/alerts/digest")
         return jsonRes({ ok: true, updatedCount: 2 });
       return jsonRes({}, false);
@@ -445,11 +456,14 @@ describe("AlertsDigestToggle · G1 stale list GET vs mutation (round 4)", () => 
     });
 
     const c1 = await screen.findByTestId("alerts-digest-creator-toggle-c1");
-    // Rows reflect the bulk value (ON), never the stale pre-bulk OFF flags.
+    // Rows reflect the authoritative re-fetch (ON) — the stale pre-bulk payload
+    // was discarded and re-fetched, never installed or synthesized.
     expect(c1).toHaveAttribute("aria-checked", "true");
     expect(
       screen.getByTestId("alerts-digest-creator-toggle-c2"),
     ).toHaveAttribute("aria-checked", "true");
+    // A second (authoritative) list GET was actually issued.
+    expect(listGetCount).toBe(2);
     // Counts stayed within [0, totalCount]: fully-on → no mixed caption.
     expect(screen.queryByTestId("alerts-digest-mixed")).toBeNull();
   });
@@ -614,5 +628,129 @@ describe("AlertsDigestToggle · test-send exempt from the lock (round 4)", () =>
       expect(toastMock.success).toHaveBeenCalledWith("Test digest sent"),
     );
     expect(testPosted).toBe(true);
+  });
+});
+
+/**
+ * G3 (round 5, finding 2) — when a bulk set races a slow FIRST-load list GET,
+ * the stale pre-bulk payload is NOT authoritatively reconcilable (some returned
+ * rows may never have been touched by the bulk: a creator added after it, or a
+ * row another admin turned OFF). The component must DISCARD it and re-fetch
+ * authoritative list state, never synthesize every flag from `bulkChange`.
+ */
+describe("AlertsDigestToggle · G3 stale first-load payload re-fetched, not synthesized (round 5)", () => {
+  it("a row that was never part of the bulk survives OFF via the authoritative retry", async () => {
+    const listGate = deferred<{ ok: boolean; json: () => Promise<unknown> }>();
+    let listGetCount = 0;
+    fetchMock.mockImplementation((input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = init?.method ?? "GET";
+      if (method === "GET" && url === "/api/brand/alerts/digest")
+        return jsonRes({ enabledCount: 0, totalCount: 2 });
+      if (method === "GET" && url === "/api/brand/alerts/digest/creators") {
+        listGetCount += 1;
+        // First GET: slow, pre-bulk flags (both OFF). Authoritative re-fetch:
+        // c1 ON (the bulk set it) but c2 OFF — c2 was added / toggled-off AFTER
+        // the bulk and was NEVER part of it. Synthesizing every returned flag
+        // from bulkChange would force c2 ON while the DB holds OFF (the bug).
+        return listGetCount === 1
+          ? listGate.promise
+          : jsonRes({ creators: [rowOn("c1"), rowOff("c2")] });
+      }
+      if (method === "PATCH" && url === "/api/brand/alerts/digest")
+        return jsonRes({ ok: true, updatedCount: 2 });
+      return jsonRes({}, false);
+    });
+
+    render(<AlertsDigestToggle variant="brand" />);
+    const bulk = await screen.findByTestId("alerts-digest-toggle");
+    await waitFor(() => expect(bulk.getAttribute("aria-checked")).toBe("false"));
+
+    fireEvent.click(screen.getByTestId("alerts-digest-manage-toggle")); // expand → first GET
+    fireEvent.click(bulk); // bulk ON completes before the first GET resolves
+    await waitFor(() => expect(bulk.getAttribute("aria-checked")).toBe("true"));
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    // Stale first GET resolves with pre-bulk (all-off) flags → discarded.
+    await act(async () => {
+      listGate.resolve({
+        ok: true,
+        json: () => Promise.resolve({ creators: [rowOff("c1"), rowOff("c2")] }),
+      });
+    });
+
+    // Authoritative retry: real per-row state — c1 ON, c2 OFF (never forced ON).
+    const c1 = await screen.findByTestId("alerts-digest-creator-toggle-c1");
+    expect(c1).toHaveAttribute("aria-checked", "true");
+    expect(
+      screen.getByTestId("alerts-digest-creator-toggle-c2"),
+    ).toHaveAttribute("aria-checked", "false");
+    expect(listGetCount).toBe(2);
+  });
+});
+
+/**
+ * G4 (round 5, finding 1) — a rejected same-row duplicate must not leave a
+ * phantom row lock. The OLD row holder was un-tracked: two same-batch clicks on
+ * one row both acquired it (ref-count 2); if only one settled, the lock stayed
+ * in "row" mode and every later bulk click silently no-op'd. The ID-aware lock
+ * fires exactly one PATCH and releases cleanly.
+ */
+describe("AlertsDigestToggle · G4 same-row duplicate leaves the shared lock clean (round 5)", () => {
+  const click = (el: Element) =>
+    el.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
+
+  it("fires one PATCH for a same-row double click and keeps the bulk usable once it settles", async () => {
+    let resolveRow: (v: unknown) => void = () => {};
+    const patchCalls: string[] = [];
+    fetchMock.mockImplementation((input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = init?.method ?? "GET";
+      if (method === "GET" && url === "/api/brand/alerts/digest")
+        return jsonRes({ enabledCount: 1, totalCount: 2 });
+      if (method === "GET" && url === "/api/brand/alerts/digest/creators")
+        return jsonRes({ creators: [rowOff("c1"), rowOn("c2")] });
+      if (method === "PATCH" && url === "/api/brand/creators/c1/digest") {
+        patchCalls.push(url);
+        return new Promise((r) => {
+          resolveRow = r;
+        });
+      }
+      if (method === "PATCH" && url === "/api/brand/alerts/digest")
+        return jsonRes({ ok: true, updatedCount: 2 });
+      return jsonRes({}, false);
+    });
+
+    render(<AlertsDigestToggle variant="brand" />);
+    const bulk = await screen.findByTestId("alerts-digest-toggle");
+    fireEvent.click(screen.getByTestId("alerts-digest-manage-toggle"));
+    const rowToggle = await screen.findByTestId("alerts-digest-creator-toggle-c1");
+
+    // Two clicks on c1 in one batch → exactly one PATCH (duplicate rejected by
+    // the ID-aware lock, NOT by acquiring a second never-released row lock).
+    act(() => {
+      click(rowToggle);
+      click(rowToggle);
+    });
+    expect(patchCalls).toHaveLength(1);
+
+    // Bulk frozen while the row PATCH is in flight.
+    await waitFor(() => expect(bulk).toBeDisabled());
+
+    // Resolve the single row PATCH → the shared lock returns to idle.
+    resolveRow({ ok: true, json: () => Promise.resolve({ ok: true }) });
+    await waitFor(() => expect(bulk).not.toBeDisabled());
+
+    // Prove the lock is truly idle: a bulk set now actually dispatches (a
+    // phantom row lock would make this click silently no-op).
+    fireEvent.click(bulk);
+    await waitFor(() =>
+      expect(fetchMock).toHaveBeenLastCalledWith(
+        "/api/brand/alerts/digest",
+        expect.objectContaining({ method: "PATCH" }),
+      ),
+    );
   });
 });

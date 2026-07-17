@@ -10,7 +10,7 @@
  * callback.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render, screen, fireEvent, waitFor } from "@testing-library/react";
+import { render, screen, fireEvent, waitFor, act } from "@testing-library/react";
 
 const { toastMock } = vi.hoisted(() => ({
   toastMock: {
@@ -563,5 +563,163 @@ describe("AlertsDigestCreatorList · F4 concurrent row PATCH isolation (deferred
 
     await waitFor(() => expect(sw1).toHaveAttribute("aria-checked", "false"));
     expect(sw2).toHaveAttribute("aria-checked", "true");
+  });
+});
+
+/**
+ * F5 (round 5, finding 1) — the row lock is ID-AWARE. Two clicks on the SAME
+ * row dispatched in ONE React batch (both closures see the stale, empty
+ * `savingIds`) must resolve to exactly ONE PATCH: the second acquire of an
+ * already-active row id is rejected. Two DIFFERENT rows in one batch still
+ * dispatch concurrently — the per-row isolation is preserved.
+ */
+describe("AlertsDigestCreatorList · F5 same-row reentrancy (round 5)", () => {
+  // Native dispatch so BOTH clicks land in one synchronous batch, with no
+  // re-render (and no `disabled` flip) between them — only the synchronous
+  // ID-aware lock can prevent the second mutation.
+  const click = (el: Element) =>
+    el.dispatchEvent(
+      new MouseEvent("click", { bubbles: true, cancelable: true }),
+    );
+
+  it("two same-row clicks in one batch fire exactly ONE PATCH and adjust the aggregate exactly once", async () => {
+    const onCreatorChanged = vi.fn();
+    const patchCalls: string[] = [];
+    fetchMock.mockImplementation(
+      (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        const method = init?.method ?? "GET";
+        if (method === "GET" && url === "/api/brand/alerts/digest/creators")
+          return Promise.resolve({
+            ok: true,
+            json: () =>
+              Promise.resolve({
+                creators: [row({ id: "c1", discordDigestEnabled: false })],
+              }),
+          });
+        if (method === "PATCH" && url === "/api/brand/creators/c1/digest") {
+          patchCalls.push(url);
+          return Promise.resolve({
+            ok: true,
+            json: () => Promise.resolve({ ok: true }),
+          });
+        }
+        throw new Error(`unexpected ${method} ${url}`);
+      },
+    );
+
+    render(
+      <AlertsDigestCreatorList
+        variant="brand"
+        bulkChange={null}
+        onCreatorChanged={onCreatorChanged}
+      />,
+    );
+    fireEvent.click(screen.getByTestId("alerts-digest-manage-toggle"));
+    const sw = await screen.findByTestId("alerts-digest-creator-toggle-c1");
+
+    await act(async () => {
+      click(sw);
+      click(sw); // duplicate — the ID-aware lock must reject this one
+    });
+
+    await waitFor(() => expect(patchCalls).toHaveLength(1));
+    // exactly one aggregate adjustment (a doubled PATCH would double-count).
+    expect(onCreatorChanged).toHaveBeenCalledTimes(1);
+    expect(onCreatorChanged).toHaveBeenCalledWith(false, true);
+  });
+
+  it("two DIFFERENT rows clicked in one batch both dispatch (per-row concurrency preserved)", async () => {
+    const patchCalls: string[] = [];
+    fetchMock.mockImplementation(
+      (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        const method = init?.method ?? "GET";
+        if (method === "GET" && url === "/api/brand/alerts/digest/creators")
+          return Promise.resolve({
+            ok: true,
+            json: () =>
+              Promise.resolve({
+                creators: [
+                  row({ id: "c1", discordDigestEnabled: false }),
+                  row({ id: "c2", discordDigestEnabled: false }),
+                ],
+              }),
+          });
+        if (method === "PATCH") {
+          patchCalls.push(url);
+          // Never resolve — we assert only that both mutations STARTED.
+          return new Promise(() => {});
+        }
+        throw new Error(`unexpected ${method} ${url}`);
+      },
+    );
+
+    render(
+      <AlertsDigestCreatorList
+        variant="brand"
+        bulkChange={null}
+        onCreatorChanged={vi.fn()}
+      />,
+    );
+    fireEvent.click(screen.getByTestId("alerts-digest-manage-toggle"));
+    const sw1 = await screen.findByTestId("alerts-digest-creator-toggle-c1");
+    const sw2 = screen.getByTestId("alerts-digest-creator-toggle-c2");
+
+    act(() => {
+      click(sw1);
+      click(sw2);
+    });
+
+    expect(patchCalls).toHaveLength(2);
+    expect(patchCalls).toContain("/api/brand/creators/c1/digest");
+    expect(patchCalls).toContain("/api/brand/creators/c2/digest");
+  });
+
+  it("a same-row click repeated AFTER the first PATCH settles dispatches again (lock released, not stuck)", async () => {
+    const patchCalls: string[] = [];
+    fetchMock.mockImplementation(
+      (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        const method = init?.method ?? "GET";
+        if (method === "GET" && url === "/api/brand/alerts/digest/creators")
+          return Promise.resolve({
+            ok: true,
+            json: () =>
+              Promise.resolve({
+                creators: [row({ id: "c1", discordDigestEnabled: false })],
+              }),
+          });
+        if (method === "PATCH" && url === "/api/brand/creators/c1/digest") {
+          patchCalls.push(url);
+          return Promise.resolve({
+            ok: true,
+            json: () => Promise.resolve({ ok: true }),
+          });
+        }
+        throw new Error(`unexpected ${method} ${url}`);
+      },
+    );
+
+    render(
+      <AlertsDigestCreatorList
+        variant="brand"
+        bulkChange={null}
+        onCreatorChanged={vi.fn()}
+      />,
+    );
+    fireEvent.click(screen.getByTestId("alerts-digest-manage-toggle"));
+    const sw = await screen.findByTestId("alerts-digest-creator-toggle-c1");
+
+    fireEvent.click(sw); // OFF -> ON
+    await waitFor(() =>
+      expect(
+        screen.getByTestId("alerts-digest-creator-toggle-c1"),
+      ).toHaveAttribute("aria-checked", "true"),
+    );
+    expect(patchCalls).toHaveLength(1);
+
+    fireEvent.click(screen.getByTestId("alerts-digest-creator-toggle-c1")); // ON -> OFF
+    await waitFor(() => expect(patchCalls).toHaveLength(2));
   });
 });

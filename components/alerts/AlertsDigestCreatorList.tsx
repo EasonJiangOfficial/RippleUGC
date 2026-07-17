@@ -45,12 +45,13 @@
  * (success/failure is reported via toast only, the toggle state is untouched
  * either way).
  */
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { ChevronDown, ChevronUp } from "lucide-react";
 import { Toggle } from "@/components/ui/Toggle";
 import { useToast } from "@/lib/toast-context";
 import {
   useDigestMutationGuard,
+  DIGEST_PATCH_TIMEOUT_MS,
   type DigestMutationGuard,
 } from "./useDigestMutationGuard";
 import type { AlertsVariant } from "./useUnreadAlerts";
@@ -118,6 +119,12 @@ export function AlertsDigestCreatorList({
   const [loaded, setLoaded] = useState(false);
   const [loadError, setLoadError] = useState(false);
   const [creators, setCreators] = useState<CreatorDigestRow[]>([]);
+  // Bumped to force an authoritative list re-fetch: after a stale first-load
+  // payload is discarded (epoch mismatch, no prior rows — finding 2) and after
+  // an AMBIGUOUS row-PATCH timeout (finding 3), where the DB truth must be
+  // re-read rather than synthesized or blind-rolled-back.
+  const [reloadKey, setReloadKey] = useState(0);
+  const reloadList = useCallback(() => setReloadKey((k) => k + 1), []);
   // Per-row in-flight sets — never scalar (a scalar id lets a second row's
   // action clear/re-enable the first row's pending state).
   const [savingIds, setSavingIds] = useState<Set<string>>(() => new Set());
@@ -133,6 +140,14 @@ export function AlertsDigestCreatorList({
   const savingIdsRef = useRef<Set<string>>(savingIds);
   const bulkSavingRef = useRef(bulkSaving);
   bulkSavingRef.current = bulkSaving;
+  // Committed row count, read synchronously inside the async list-GET resolve
+  // to decide "prior rows to preserve?" without depending on a stale closure.
+  // Distinguishes the first-load race (empty → discard + authoritative retry,
+  // finding 2) from the already-loaded race (keep the mutated rows).
+  const creatorsRef = useRef<CreatorDigestRow[]>(creators);
+  useEffect(() => {
+    creatorsRef.current = creators;
+  }, [creators]);
   // Latest bulk change, readable inside the async list-GET resolve. When a slow
   // FIRST-load GET carries pre-bulk flags and there are no prior rows to
   // preserve, we apply this bulk value to the freshly-installed rows instead of
@@ -166,26 +181,35 @@ export function AlertsDigestCreatorList({
           epochAtStart !== guard.readEpoch() ||
           savingIdsRef.current.size > 0 ||
           bulkSavingRef.current;
-        const bulk = bulkChangeRef.current;
-        setCreators((prev) => {
+
+        if (!mutatedSinceStart) {
           // Nothing mutated since the request started — the payload wins.
-          if (!mutatedSinceStart) return fresh;
-          // A mutation landed while the GET was in flight AND we already hold
-          // rows: those rows reflect the mutation (optimistically or committed),
-          // so keep them rather than clobbering with the stale payload.
-          if (prev.length > 0) return prev;
-          // A mutation landed but there are no prior rows to preserve (a slow
-          // first-load GET). Only a bulk set can race a first GET, so apply its
-          // value to the fresh rows instead of installing pre-bulk flags.
-          return bulk
-            ? fresh.map((c) => ({ ...c, discordDigestEnabled: bulk.value }))
-            : fresh;
-        });
-        // If we just applied a bulk value to freshly-loaded rows, record the
-        // version so the row-freeze (`bulkPending`) can release. (Idempotent
-        // when the mirror effect already applied it for the prev.length>0 path.)
-        if (mutatedSinceStart && bulk) setAppliedBulkVersion(bulk.version);
-        setLoaded(true);
+          setCreators(fresh);
+          setLoaded(true);
+          return;
+        }
+
+        // A mutation landed while the GET was in flight AND we already hold
+        // rows: those rows reflect the mutation (optimistically or committed),
+        // so keep them rather than clobbering with the stale payload.
+        if (creatorsRef.current.length > 0) {
+          setLoaded(true);
+          return;
+        }
+
+        // A mutation landed but there are NO prior rows to preserve (a slow
+        // first-load GET). The payload is NOT authoritatively reconcilable:
+        // some rows may pre-date the mutation while others were never touched
+        // by it — a creator added (default OFF) after a bulk ON, or a row
+        // another admin turned OFF before the GET read it. Synthesizing every
+        // flag from `bulkChange` would force those untouched rows ON while the
+        // DB holds OFF (finding 2). Discard the payload and re-fetch
+        // authoritative list state instead; the row freeze is released
+        // independently by the bulk mirror effect, so `bulkPending` is not
+        // stuck waiting on this GET. Leave `loaded` false so the list keeps
+        // showing "Loading…" (no flash of stale/empty state) until the
+        // authoritative re-fetch resolves.
+        reloadList();
       })
       .catch(() => {
         if (cancelled) return;
@@ -195,7 +219,7 @@ export function AlertsDigestCreatorList({
     return () => {
       cancelled = true;
     };
-  }, [expanded, apiBase, guard]);
+  }, [expanded, apiBase, guard, reloadKey, reloadList]);
 
   // Tell the parent whether any row mutation is in flight so it can freeze the
   // bulk switch while a per-row PATCH runs (the inverse of `bulkSaving`).
@@ -221,21 +245,31 @@ export function AlertsDigestCreatorList({
   }, [bulkChange?.version]);
 
   const toggleCreator = async (row: CreatorDigestRow, next: boolean) => {
-    // Guard against a duplicate invocation while this row is already saving,
-    // and against a bulk set in flight / not-yet-mirrored (serialize bulk vs
-    // row).
-    if (savingIds.has(row.id) || bulkPending) return;
+    // Serialize against a bulk set in flight / not-yet-mirrored (the `savingIds`
+    // state read is intentionally NOT the duplicate guard — in a same-batch
+    // double click both closures see the stale, empty Set. The ID-aware row
+    // lock below is the real exclusion).
+    if (bulkPending) return;
     const canSend = row.discord.connected && row.discord.channelMapped;
     // Turning a row OFF is always allowed; ENABLING requires Discord readiness
     // (an enabled-but-unready row must still be turn-off-able — F2).
     if (next && !canSend) return;
-    // Take the shared row lock synchronously before any network call. Fails
-    // only if a bulk set holds it (concurrent DIFFERENT rows both succeed —
-    // per-row isolation, F4). The loser no-ops; this ref beats the
-    // effect-delayed `bulkPending`/`rowBusy` disables in a same-batch race.
-    if (!guard.tryAcquire("row")) return;
+    // Take the shared row lock synchronously before any network call. Fails if
+    // a bulk set holds it OR this exact row is already mutating — so two clicks
+    // on the SAME row in one batch resolve to one PATCH (finding 1), while two
+    // DIFFERENT rows still mutate concurrently (F4). The loser no-ops; this ref
+    // beats the effect-delayed `bulkPending`/`rowBusy` disables in a same-batch
+    // race.
+    if (!guard.tryAcquireRow(row.id)) return;
 
     const wasEnabled = row.discordDigestEnabled;
+    // Update the synchronous in-flight mirror BEFORE `setSavingIds` — a list-GET
+    // resolve reads `savingIdsRef.current`, and exclusion must never depend on a
+    // state-updater closure React runs later (finding 1).
+    const nextSaving = new Set(savingIdsRef.current);
+    nextSaving.add(row.id);
+    savingIdsRef.current = nextSaving;
+    setSavingIds(nextSaving);
     setCreators((cs) =>
       cs.map((c) =>
         c.id === row.id ? { ...c, discordDigestEnabled: next } : c,
@@ -244,16 +278,19 @@ export function AlertsDigestCreatorList({
     // Mutation applied — invalidate any list GET in flight so it can't restore
     // the pre-toggle flag.
     guard.bumpEpoch();
-    setSavingIds((s) => {
-      const n = new Set(s).add(row.id);
-      savingIdsRef.current = n;
-      return n;
-    });
+    // Bound the PATCH: a stalled fetch that never settles would otherwise hold
+    // the row lock + saving state until reload (finding 3).
+    const controller = new AbortController();
+    const timer = setTimeout(
+      () => controller.abort(),
+      DIGEST_PATCH_TIMEOUT_MS,
+    );
     try {
       const res = await fetch(`${apiBase}/creators/${row.id}/digest`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ discordDigestEnabled: next }),
+        signal: controller.signal,
       });
       if (!res.ok) throw new Error("save failed");
       onCreatorChanged(wasEnabled, next);
@@ -263,24 +300,35 @@ export function AlertsDigestCreatorList({
       // marks it stale and stops the slow GET restoring the pre-toggle flag.
       guard.bumpEpoch();
     } catch {
-      // Roll back ONLY this row — never a whole-array snapshot, which could
-      // erase a concurrent sibling row's committed change (F4).
-      setCreators((cs) =>
-        cs.map((c) =>
-          c.id === row.id ? { ...c, discordDigestEnabled: wasEnabled } : c,
-        ),
-      );
-      // The rollback is itself a state change a stale GET must not undo.
-      guard.bumpEpoch();
-      toast.error("Could not update the digest setting");
+      if (controller.signal.aborted) {
+        // Timeout — an AMBIGUOUS write: the PATCH may or may not have committed.
+        // Do NOT blind-rollback the optimistic flag (that would lie if it DID
+        // commit). Re-fetch authoritative list state and let the DB decide the
+        // row's value. The epoch bump invalidates any list GET already in
+        // flight so only the fresh re-fetch wins.
+        guard.bumpEpoch();
+        reloadList();
+        toast.error("Digest update timed out — refreshing");
+      } else {
+        // A definite failure (non-OK response or network error) — roll back
+        // ONLY this row, never a whole-array snapshot which could erase a
+        // concurrent sibling row's committed change (F4).
+        setCreators((cs) =>
+          cs.map((c) =>
+            c.id === row.id ? { ...c, discordDigestEnabled: wasEnabled } : c,
+          ),
+        );
+        // The rollback is itself a state change a stale GET must not undo.
+        guard.bumpEpoch();
+        toast.error("Could not update the digest setting");
+      }
     } finally {
-      setSavingIds((s) => {
-        const n = new Set(s);
-        n.delete(row.id);
-        savingIdsRef.current = n;
-        return n;
-      });
-      guard.release("row");
+      clearTimeout(timer);
+      const clearedSaving = new Set(savingIdsRef.current);
+      clearedSaving.delete(row.id);
+      savingIdsRef.current = clearedSaving;
+      setSavingIds(clearedSaving);
+      guard.releaseRow(row.id);
     }
   };
 
