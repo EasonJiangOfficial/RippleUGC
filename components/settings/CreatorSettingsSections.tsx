@@ -508,7 +508,7 @@ export function CreatorSettingsSections() {
       </Card>
 
       {/* ── About you (creator-written, shown on the community roster) ───── */}
-      <GlassCard>
+      <Card className="p-5">
         <div className="mb-6 flex items-center justify-between gap-3">
           <div className="flex items-center gap-3">
             <div className="rounded-xl border border-themed bg-blue-600/10 p-2.5 text-blue-600 dark:text-blue-500">
@@ -585,7 +585,7 @@ export function CreatorSettingsSections() {
             </Button>
           </div>
         </div>
-      </GlassCard>
+      </Card>
 
       {/* ── Password ────────────────────────────────────────── */}
       <PasswordSection />
