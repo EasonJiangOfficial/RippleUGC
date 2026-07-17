@@ -165,8 +165,8 @@ describe("worker/index.ts — cron.schedule( sites are role-gated", () => {
     if (/cron\.schedule\(/.test(l)) cronLineIdxs.push(idx);
   });
 
-  it("registers exactly 40 cron.schedule( sites — pinned; update ONLY when a cron is deliberately added to or removed from index.ts", () => {
-    expect(cronLineIdxs.length).toBe(40);
+  it("registers exactly 41 cron.schedule( sites — pinned; update ONLY when a cron is deliberately added to or removed from index.ts", () => {
+    expect(cronLineIdxs.length).toBe(41);
   });
 
   it("every cron.schedule( site is role-gated — either inline on the same line (`if (roles.has(\"role\")) cron.schedule(`) or wrapped by an `if (publishActive) {` / `if (roles.has(\"role\")) {` block opener within the preceding 15 lines", () => {
