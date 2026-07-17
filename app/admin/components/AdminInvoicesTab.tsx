@@ -104,15 +104,23 @@ export default function AdminInvoicesTab() {
       const res = await fetch(`/api/admin/invoices/${invoice.id}/${action}`, { method: "POST" });
       const data = await res.json();
       if (!res.ok) {
-        // A 409 carrying the authoritative invoice means a concurrent transition
-        // (e.g. the invoice was voided) superseded this action. Reconcile the row to
-        // the authoritative state and surface a conflict — never a generic failure,
-        // and never drop the row out of sync. A 409 without an invoice body (e.g. the
-        // lost-start-CAS race) stays a plain error.
-        if (res.status === 409 && data?.invoice) {
+        // A 409 carrying the authoritative invoice means a concurrent void() superseded
+        // this issuance. Reconcile the on-screen row ONLY when the 409 body is fully
+        // trustworthy: the failed action is `issue` (the only route that returns a
+        // 409-with-row, and always a VOID one — both the pre-check and finalize paths),
+        // the returned invoice IS this row (id match — never key a replacement on a
+        // foreign/mismatched id), and its status is the expected VOID. Any malformed,
+        // mismatched, non-VOID, or wrong-action 409 body falls through to the plain
+        // error toast and NEVER replaces the row.
+        if (
+          res.status === 409 &&
+          action === "issue" &&
+          data?.invoice &&
+          data.invoice.id === invoice.id &&
+          data.invoice.status === "VOID"
+        ) {
           setInvoices((prev) => prev.map((i) => (i.id === invoice.id ? data.invoice : i)));
-          const verb = data.invoice.status === "VOID" ? "voided" : "changed";
-          showBanner(`Error: Invoice ${invoice.invoiceNumber} was ${verb} by another action`);
+          showBanner(`Error: Invoice ${invoice.invoiceNumber} was voided by another action`);
           return;
         }
         showBanner(`Error: ${data.error ?? "Action failed"}`);

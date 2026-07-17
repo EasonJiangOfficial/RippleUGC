@@ -2324,6 +2324,170 @@ describe("issue() round-8: finalize null-branch log (F2) + count-1 VOID contract
   }, 20_000);
 });
 
+// ─── ROUND 9 (billing seam): convergent optional hardening ───────────────────
+//
+// From TWO independent gates (a codex review + a 3-lens opus panel), both of
+// which rated the round-8 CAS fix SOUND with only OPTIONAL hardening left:
+//   (1) an explicit server-side status ALLOWLIST on the count-1 finalize re-read
+//       — accept only ISSUED/PAID as success, VOID as 409-loss, and log+500 on any
+//       OTHER status (future lifecycle change / manual data corruption) instead of
+//       silently returning it as a 2xx success; and
+//   (3) the assertIssuable PRE-CHECK 409 carrying the authoritative row on a
+//       concurrent VOID, so a stale on-screen DRAFT reconciles the same way the
+//       finalize-path VOID already does (previously it 409'd with { error } only).
+describe("issue() round-9: count-1 finalize status allowlist (hardening 1)", () => {
+  it("count-1 finalize but the re-read finds an UNEXPECTED status (DRAFT — a future transition / manual data edit reverted it) -> structured 500 + log, NEVER a false 200", async () => {
+    const invoice = await createDraft();
+    const renderSpy = vi
+      .spyOn(invoicePdfModule, "renderInvoicePdf")
+      .mockResolvedValue(Buffer.from("%PDF-1.4 stub"));
+    const baseUpdateMany = mp.invoice.updateMany.getMockImplementation() as (
+      ...args: unknown[]
+    ) => Promise<{ count: number }>;
+    // #1 START CAS (real -> ISSUING). #2 finalize CAS wins ISSUED (count 1), then an
+    // out-of-band transition reverts the row to DRAFT before our count-1 re-read.
+    mp.invoice.updateMany
+      .mockImplementationOnce((...a) => baseUpdateMany(...a))
+      .mockImplementationOnce(async (...a) => {
+        const result = await baseUpdateMany(...a); // finalize -> ISSUED, count 1
+        const row = store.invoices.get(invoice.id)!;
+        store.invoices.set(invoice.id, { ...row, status: "DRAFT" }); // unexpected status lands after
+        return result;
+      });
+    const errSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+
+    const res = await issuePOST(jsonReq(`/api/admin/invoices/${invoice.id}/issue`, "POST"), {
+      params: Promise.resolve({ id: invoice.id }),
+    });
+    const unexpectedLog = errSpy.mock.calls.find(
+      (args) =>
+        typeof args[0] === "string" &&
+        args[0].includes("finalize count-1") &&
+        args[0].includes("unexpected status"),
+    );
+    errSpy.mockRestore();
+    renderSpy.mockRestore();
+
+    // The allowlist accepts ONLY ISSUED/PAID as success; DRAFT is neither that nor VOID,
+    // so it is a structured 500 — never a false 200 reporting issuance success.
+    expect(res.status).toBe(500);
+    const body = await res.json();
+    expect(body.error).toBe("Failed to finalize invoice issuance");
+    expect(body.invoice).toBeUndefined();
+    expect(unexpectedLog).toBeDefined();
+    const payload = unexpectedLog![1] as { invoiceId: string; attemptId: string; actualStatus: string };
+    expect(payload.invoiceId).toBe(invoice.id);
+    expect(payload.actualStatus).toBe("DRAFT");
+  }, 20_000);
+
+  it("count-1 finalize but the re-read finds ISSUING (a stuck/foreign transient) -> structured 500 + log, NEVER a false 200", async () => {
+    const invoice = await createDraft();
+    const renderSpy = vi
+      .spyOn(invoicePdfModule, "renderInvoicePdf")
+      .mockResolvedValue(Buffer.from("%PDF-1.4 stub"));
+    const baseUpdateMany = mp.invoice.updateMany.getMockImplementation() as (
+      ...args: unknown[]
+    ) => Promise<{ count: number }>;
+    // #1 START CAS. #2 finalize wins ISSUED (count 1), then the row is forced back to
+    // ISSUING before the re-read — an impossible state under the current lifecycle.
+    mp.invoice.updateMany
+      .mockImplementationOnce((...a) => baseUpdateMany(...a))
+      .mockImplementationOnce(async (...a) => {
+        const result = await baseUpdateMany(...a);
+        const row = store.invoices.get(invoice.id)!;
+        store.invoices.set(invoice.id, { ...row, status: "ISSUING" });
+        return result;
+      });
+    const errSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+
+    const res = await issuePOST(jsonReq(`/api/admin/invoices/${invoice.id}/issue`, "POST"), {
+      params: Promise.resolve({ id: invoice.id }),
+    });
+    const unexpectedLog = errSpy.mock.calls.find(
+      (args) =>
+        typeof args[0] === "string" &&
+        args[0].includes("finalize count-1") &&
+        args[0].includes("unexpected status"),
+    );
+    errSpy.mockRestore();
+    renderSpy.mockRestore();
+
+    expect(res.status).toBe(500);
+    const body = await res.json();
+    expect(body.error).toBe("Failed to finalize invoice issuance");
+    expect(body.invoice).toBeUndefined();
+    expect(unexpectedLog).toBeDefined();
+    const payload = unexpectedLog![1] as { actualStatus: string };
+    expect(payload.actualStatus).toBe("ISSUING");
+  }, 20_000);
+
+  it("allowlist regression: a clean count-1 finalize landing on ISSUED still returns 200 with the invoice (the happy terminal is untouched)", async () => {
+    const invoice = await createDraft();
+    const res = await issuePOST(jsonReq(`/api/admin/invoices/${invoice.id}/issue`, "POST"), {
+      params: Promise.resolve({ id: invoice.id }),
+    });
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.invoice.status).toBe("ISSUED");
+    expect(body.invoice.s3Path).toBe(`invoices/${invoice.id}.pdf`);
+  }, 20_000);
+});
+
+describe("issue() round-9: pre-check VOID 409 carries the authoritative row (hardening 3)", () => {
+  it("issue() on a row a concurrent void() already advanced to VOID -> pre-check 409 WITH the authoritative VOID invoice (so a stale DRAFT reconciles), NOT a bare { error }", async () => {
+    const invoice = await createDraft();
+    // A concurrent void() advanced the row to VOID before this issue request pre-reads.
+    await voidPOST(jsonReq(`/api/admin/invoices/${invoice.id}/void`, "POST"), {
+      params: Promise.resolve({ id: invoice.id }),
+    });
+    const res = await issuePOST(jsonReq(`/api/admin/invoices/${invoice.id}/issue`, "POST"), {
+      params: Promise.resolve({ id: invoice.id }),
+    });
+    expect(res.status).toBe(409);
+    const body = await res.json();
+    // The pre-check now carries the serialized authoritative row (not just { error }),
+    // shaped identically to the finalize-path VOID 409 the client already reconciles.
+    expect(body.invoice).toBeDefined();
+    expect(body.invoice.id).toBe(invoice.id);
+    expect(body.invoice.status).toBe("VOID");
+    // No render/upload happens on the pre-check reject path.
+    expect(storageMock.uploadBuffer).not.toHaveBeenCalled();
+  }, 20_000);
+
+  it("pre-check negative: issue() on an already-ISSUED row -> 409 with { error } ONLY, no invoice body (only VOID carries the row)", async () => {
+    const invoice = await createDraft();
+    await issuePOST(jsonReq(`/api/admin/invoices/${invoice.id}/issue`, "POST"), {
+      params: Promise.resolve({ id: invoice.id }),
+    });
+    // Second issue: pre-check sees ISSUED (not DRAFT, not VOID) -> plain-error 409.
+    const res = await issuePOST(jsonReq(`/api/admin/invoices/${invoice.id}/issue`, "POST"), {
+      params: Promise.resolve({ id: invoice.id }),
+    });
+    expect(res.status).toBe(409);
+    const body = await res.json();
+    expect(body.invoice).toBeUndefined();
+    expect(body.error).toBeDefined();
+    expect(String(body.error).toLowerCase()).toContain("issued");
+  }, 20_000);
+
+  it("pre-check negative: issue() on a PAID row -> 409 with { error } ONLY, no invoice body", async () => {
+    const invoice = await createDraft();
+    await issuePOST(jsonReq(`/api/admin/invoices/${invoice.id}/issue`, "POST"), {
+      params: Promise.resolve({ id: invoice.id }),
+    });
+    await markPaidPOST(jsonReq(`/api/admin/invoices/${invoice.id}/mark-paid`, "POST"), {
+      params: Promise.resolve({ id: invoice.id }),
+    });
+    const res = await issuePOST(jsonReq(`/api/admin/invoices/${invoice.id}/issue`, "POST"), {
+      params: Promise.resolve({ id: invoice.id }),
+    });
+    expect(res.status).toBe(409);
+    const body = await res.json();
+    expect(body.invoice).toBeUndefined();
+    expect(body.error).toBeDefined();
+  }, 20_000);
+});
+
 describe("issue() round-7: accurate lost-race 409 message (R7-3)", () => {
   it("R7-3: losing the DRAFT->ISSUING CAS -> 409 with the accurate 'no longer a draft' message (winner may still be ISSUING, so 'already issued' would be wrong)", async () => {
     const invoice = await createDraft();

@@ -35,9 +35,11 @@ vi.mock("@/app/admin/components/invoices/InvoiceTable", () => ({
   default: ({
     invoices,
     onIssue,
+    onMarkPaid,
   }: {
     invoices: { id: string; invoiceNumber: string; status: string }[];
     onIssue: (invoice: { id: string }) => void;
+    onMarkPaid: (invoice: { id: string }) => void;
   }) => (
     <div>
       {invoices.map((inv) => (
@@ -45,6 +47,11 @@ vi.mock("@/app/admin/components/invoices/InvoiceTable", () => ({
           <span data-testid={`status-${inv.id}`}>{inv.status}</span>
           <button data-testid={`issue-${inv.id}`} onClick={() => onIssue(inv)}>
             issue
+          </button>
+          {/* mark-paid has no confirm() guard (unlike void), so it's the clean seam
+              for exercising the client's "wrong action" 409-with-row rejection. */}
+          <button data-testid={`markpaid-${inv.id}`} onClick={() => onMarkPaid(inv)}>
+            mark-paid
           </button>
         </div>
       ))}
@@ -72,7 +79,10 @@ function stubFetch(postResponse: { ok: boolean; status: number; body: unknown })
   const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
     const method = init?.method ?? "GET";
-    if (method === "POST" && url.includes("/issue")) {
+    // Match ANY lifecycle action POST (issue / mark-paid / void) so a test can drive
+    // the "wrong action" path — a non-issue action receiving a 409-with-row body must
+    // still be rejected by the client.
+    if (method === "POST" && /\/(issue|mark-paid|void)$/.test(url)) {
       return {
         ok: postResponse.ok,
         status: postResponse.status,
@@ -154,5 +164,95 @@ describe("AdminInvoicesTab — issue() void-loss conflict (F3)", () => {
     expect(screen.getByText(/RUGC-0001 updated/i)).toBeInTheDocument();
     // The success path never renders a conflict/error toast.
     expect(screen.queryByText(/Error:/i)).not.toBeInTheDocument();
+  });
+});
+
+/**
+ * Round-9 hardening (item 2): the client MUST NOT trust a 409 `data.invoice`
+ * wholesale. It reconciles ONLY when the failed action is `issue`, the returned
+ * invoice's id matches THIS row, and its status is VOID. Every malformed,
+ * mismatched, non-VOID, or wrong-action 409 body falls through to the plain
+ * error toast and NEVER replaces the row. Item 3: a pre-check VOID 409 is the
+ * same wire shape as the finalize-path VOID 409, so it reconciles the same way.
+ */
+describe("AdminInvoicesTab — round-9 hardened 409 validation (item 2 negatives)", () => {
+  it("MISMATCHED id: 409 + VOID invoice whose id is NOT this row -> row NOT replaced (never key on a foreign id), plain error, row stays DRAFT", async () => {
+    stubFetch({
+      ok: false,
+      status: 409,
+      body: { invoice: { ...DRAFT_INVOICE, id: "inv-OTHER", status: "VOID" } },
+    });
+    await renderAndAwaitRow();
+
+    await userEvent.click(screen.getByTestId("issue-inv-1"));
+
+    await waitFor(() => expect(screen.getByText(/Error:/i)).toBeInTheDocument());
+    // The foreign-id body never replaced our row: inv-1 is still present + DRAFT, and
+    // no phantom inv-OTHER row was injected.
+    expect(screen.getByTestId("status-inv-1")).toHaveTextContent("DRAFT");
+    expect(screen.queryByTestId("status-inv-OTHER")).not.toBeInTheDocument();
+    expect(screen.queryByText(/was voided by another action/i)).not.toBeInTheDocument();
+  });
+
+  it("NON-VOID status: 409 + invoice matching this row but status ISSUED -> row NOT replaced, plain error (only VOID reconciles)", async () => {
+    stubFetch({
+      ok: false,
+      status: 409,
+      body: { invoice: { ...DRAFT_INVOICE, status: "ISSUED" } },
+    });
+    await renderAndAwaitRow();
+
+    await userEvent.click(screen.getByTestId("issue-inv-1"));
+
+    await waitFor(() => expect(screen.getByText(/Error:/i)).toBeInTheDocument());
+    expect(screen.getByTestId("status-inv-1")).toHaveTextContent("DRAFT");
+    expect(screen.queryByText(/was voided by another action/i)).not.toBeInTheDocument();
+  });
+
+  it("MALFORMED body: 409 with { invoice: null } -> row NOT replaced, plain error toast", async () => {
+    stubFetch({ ok: false, status: 409, body: { invoice: null } });
+    await renderAndAwaitRow();
+
+    await userEvent.click(screen.getByTestId("issue-inv-1"));
+
+    await waitFor(() => expect(screen.getByText(/Error:/i)).toBeInTheDocument());
+    expect(screen.getByTestId("status-inv-1")).toHaveTextContent("DRAFT");
+    expect(screen.queryByText(/was voided by another action/i)).not.toBeInTheDocument();
+  });
+
+  it("WRONG action: a NON-issue action (mark-paid) that receives a 409 + VOID row -> NOT reconciled (only issue reconciles), plain error, row stays DRAFT", async () => {
+    // No route actually returns a 409-with-row for mark-paid, but the client must be
+    // defensive: a 409-with-VOID-row arriving on any action OTHER than issue is not
+    // trusted to replace the row.
+    stubFetch({
+      ok: false,
+      status: 409,
+      body: { invoice: { ...DRAFT_INVOICE, status: "VOID" } },
+    });
+    await renderAndAwaitRow();
+
+    await userEvent.click(screen.getByTestId("markpaid-inv-1"));
+
+    await waitFor(() => expect(screen.getByText(/Error:/i)).toBeInTheDocument());
+    expect(screen.getByTestId("status-inv-1")).toHaveTextContent("DRAFT");
+    expect(screen.queryByText(/was voided by another action/i)).not.toBeInTheDocument();
+  });
+
+  it("item 3: a PRE-CHECK VOID 409 (same wire shape as the finalize-path VOID) on the issue action -> row flips to VOID through the same validated path", async () => {
+    // The issue route's assertIssuable pre-check now returns 409 + the authoritative
+    // VOID row when the invoice was concurrently voided. From the client it is
+    // indistinguishable from the finalize-path VOID 409, and reconciles identically.
+    stubFetch({
+      ok: false,
+      status: 409,
+      body: { invoice: { ...DRAFT_INVOICE, status: "VOID" } },
+    });
+    await renderAndAwaitRow();
+    expect(screen.getByTestId("status-inv-1")).toHaveTextContent("DRAFT");
+
+    await userEvent.click(screen.getByTestId("issue-inv-1"));
+
+    await waitFor(() => expect(screen.getByTestId("status-inv-1")).toHaveTextContent("VOID"));
+    expect(screen.getByText(/was voided by another action/i)).toBeInTheDocument();
   });
 });

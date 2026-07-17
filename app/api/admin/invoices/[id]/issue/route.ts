@@ -383,6 +383,15 @@ export async function POST(_req: NextRequest, { params }: Params) {
   }
   const issuable = assertIssuable(invoice.status);
   if (!issuable.ok) {
+    // A concurrent void() may have advanced this row to VOID between the client's
+    // last render and this request. Carry the authoritative serialized row alongside
+    // the 409 (invoice already includes lineItems) so the client reconciles its stale
+    // DRAFT to VOID through the SAME validated path as the finalize-loss 409. Other
+    // non-DRAFT statuses (already ISSUED / ISSUING / PAID) stay a plain-error 409 —
+    // the client only reconciles a VOID body.
+    if (invoice.status === "VOID") {
+      return NextResponse.json({ invoice: serializeInvoice(invoice) }, { status: 409 });
+    }
     return NextResponse.json({ error: issuable.error }, { status: 409 });
   }
 
@@ -481,7 +490,22 @@ export async function POST(_req: NextRequest, { params }: Params) {
       // authoritative loss as 409 with the VOID invoice so the client reconciles.
       return NextResponse.json({ invoice: serializeInvoice(current) }, { status: 409 });
     }
-    return NextResponse.json({ invoice: serializeInvoice(current) });
+    if (current.status === "ISSUED" || current.status === "PAID") {
+      // The ONLY success terminals after a count-1 finalize: our own ISSUED write, or
+      // a concurrent mark-paid that legitimately advanced our frozen row to PAID.
+      return NextResponse.json({ invoice: serializeInvoice(current) });
+    }
+    // Explicit allowlist (not a silent fall-through): we won the ISSUING->ISSUED CAS
+    // (count===1) yet the re-read is neither ISSUED/PAID nor VOID. That is impossible
+    // under the current lifecycle — a future transition or manual data corruption
+    // could produce it (e.g. a revert to DRAFT/ISSUING). Never report issuance success
+    // on an unrecognized status: log for an operator and return a structured 500.
+    console.error("[invoices/issue] finalize count-1 re-read found an unexpected status", {
+      invoiceId: id,
+      attemptId,
+      actualStatus: current.status,
+    });
+    return NextResponse.json({ error: "Failed to finalize invoice issuance" }, { status: 500 });
   }
 
   // finalize.count === 0: the CAS matched nothing — the row is no longer our
