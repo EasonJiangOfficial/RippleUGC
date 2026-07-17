@@ -14,6 +14,7 @@
  * in the sibling files, whose in-flight PATCHes would otherwise be aborted by a
  * short global timeout.
  */
+import { StrictMode } from "react";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import {
   render,
@@ -950,5 +951,411 @@ describe("AlertsDigestCreatorList · a yielded reconcile auto-restarts after the
     expect(
       screen.getByTestId("alerts-digest-creator-toggle-c2"),
     ).toHaveAttribute("aria-checked", "true");
+  });
+});
+
+/**
+ * Round 8 (codex review G) — the reconcile lifecycle effect sets
+ * `unmountedRef.current = true` in cleanup but must ALSO reset it to `false` in
+ * the setup body. React Strict Mode's DEV setup→cleanup→setup cycle preserves
+ * the ref, so without the reset the cleanup's `true` persists onto the still-
+ * mounted re-run and permanently short-circuits `requestCountsReconcile` /
+ * `requestRowsReconcile` — silently disabling the whole reconcile feature.
+ *
+ * TEST 1 (mutation-smoke target): under <StrictMode>, a bulk PATCH timeout must
+ * STILL run reconciliation GETs and converge to authoritative state. Removing
+ * the setup-body reset makes this go RED (no reconcile GET fires; the switch is
+ * stranded on the optimistic value).
+ */
+describe("AlertsDigestToggle · StrictMode reconcile survives the dev double-invoke (round 8, test 1)", () => {
+  it("under <StrictMode>, a bulk PATCH timeout still runs reconciliation GETs and converges the switch to authoritative state", async () => {
+    let countsGet = 0;
+    const patchCalls: string[] = [];
+    fetchMock.mockImplementation(
+      (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        const method = init?.method ?? "GET";
+        if (method === "GET" && url === "/api/brand/alerts/digest") {
+          countsGet += 1;
+          // Server NEVER commits (the PATCH stalls, then aborts) — authoritative
+          // stays OFF. A working reconcile converges the optimistic ON back to
+          // OFF; a StrictMode-poisoned `unmountedRef` never lets the reconcile
+          // run, stranding the switch ON.
+          return jsonRes({ enabledCount: 0, totalCount: 10 });
+        }
+        if (method === "PATCH" && url === "/api/brand/alerts/digest") {
+          patchCalls.push(url);
+          return stallUntilAbort(init);
+        }
+        throw new Error(`unexpected ${method} ${url}`);
+      },
+    );
+
+    render(
+      <StrictMode>
+        <AlertsDigestToggle variant="brand" />
+      </StrictMode>,
+    );
+    const sw = await screen.findByTestId("alerts-digest-toggle");
+    await waitFor(() => expect(sw.getAttribute("aria-checked")).toBe("false"));
+    // Baseline: only the mount GET(s) so far — no reconcile has run yet.
+    const countsGetAfterMount = countsGet;
+
+    fireEvent.click(sw); // OFF -> ON optimistic; bulk PATCH stalls → times out
+    await waitFor(() => expect(patchCalls).toHaveLength(1));
+    await waitFor(() =>
+      expect(toastMock.error).toHaveBeenCalledWith(
+        "Digest update timed out — refreshing",
+      ),
+    );
+
+    // LOAD-BEARING (mutation smoke): with the setup-body reset removed, the
+    // StrictMode cleanup leaves `unmountedRef` permanently true, so
+    // requestCountsReconcile early-returns — NO reconcile GET fires and the
+    // switch stays stranded on the optimistic ON. Both assertions then flip → RED.
+    await waitFor(() => expect(countsGet).toBeGreaterThan(countsGetAfterMount));
+    await waitFor(() => expect(sw.getAttribute("aria-checked")).toBe("false"));
+  });
+});
+
+/**
+ * TEST 2 (mutation-smoke target) — the standalone AlertsDigestCreatorList row
+ * path, symmetric to test 1. Under <StrictMode> a row PATCH timeout must STILL
+ * run reconciliation GETs and converge the row to authoritative state.
+ */
+describe("AlertsDigestCreatorList · StrictMode reconcile survives the dev double-invoke (round 8, test 2)", () => {
+  it("under <StrictMode>, a standalone row PATCH timeout still runs reconciliation GETs and converges the row to authoritative state", async () => {
+    let listGet = 0;
+    const patchCalls: string[] = [];
+    fetchMock.mockImplementation(
+      (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        const method = init?.method ?? "GET";
+        if (method === "GET" && url === "/api/brand/alerts/digest/creators") {
+          listGet += 1;
+          // Server NEVER commits — authoritative stays OFF. A working reconcile
+          // converges the optimistic ON back to OFF; a StrictMode-poisoned
+          // `unmountedRef` never lets it run, stranding the row ON.
+          return jsonRes({ creators: [row("c1", false)] });
+        }
+        if (method === "PATCH" && url === "/api/brand/creators/c1/digest") {
+          patchCalls.push(url);
+          return stallUntilAbort(init);
+        }
+        throw new Error(`unexpected ${method} ${url}`);
+      },
+    );
+
+    render(
+      <StrictMode>
+        <AlertsDigestCreatorList
+          variant="brand"
+          bulkChange={null}
+          onCreatorChanged={vi.fn()}
+        />
+      </StrictMode>,
+    );
+    fireEvent.click(screen.getByTestId("alerts-digest-manage-toggle"));
+    const sw = await screen.findByTestId("alerts-digest-creator-toggle-c1");
+    expect(sw).toHaveAttribute("aria-checked", "false");
+    // Baseline: only the expand/load GET so far — no reconcile has run yet.
+    const listGetAfterLoad = listGet;
+
+    fireEvent.click(sw); // OFF -> ON optimistic; row PATCH stalls → times out
+    await waitFor(() => expect(patchCalls).toHaveLength(1));
+    await waitFor(() =>
+      expect(toastMock.error).toHaveBeenCalledWith(
+        "Digest update timed out — refreshing",
+      ),
+    );
+
+    // LOAD-BEARING (mutation smoke): with the setup-body reset removed, the
+    // StrictMode cleanup leaves `unmountedRef` permanently true, so
+    // requestRowsReconcile early-returns — NO reconcile GET fires and the row
+    // stays stranded on the optimistic ON. Both assertions then flip → RED.
+    await waitFor(() => expect(listGet).toBeGreaterThan(listGetAfterLoad));
+    await waitFor(() =>
+      expect(
+        screen.getByTestId("alerts-digest-creator-toggle-c1"),
+      ).toHaveAttribute("aria-checked", "false"),
+    );
+  });
+});
+
+/**
+ * TEST 3 — repeated supersession chain. A reconcile must survive being
+ * superseded MORE THAN ONCE: c1 times out → its reconcile read is superseded by
+ * a c2 mutation (yield + re-arm) → the read restarted after c2 settles is
+ * superseded by a c3 mutation (yield + re-arm again) → only after c3 settles
+ * does the twice-superseded reconcile finally run against authoritative state
+ * and converge. c1's optimistic ON (never committed) landing OFF at the end
+ * proves the whole yield→re-arm→yield→re-arm→converge chain held.
+ */
+describe("AlertsDigestCreatorList · reconcile survives a repeated supersession chain (round 8, test 3)", () => {
+  it("timeout → B supersedes (yield+re-arm) → B settles → C supersedes the restart (yield+re-arm) → C settles → final reconcile converges", async () => {
+    let dbC1 = false; // c1 ambiguous timeout — server NEVER commits (stays OFF)
+    let dbC2 = false; // c2 commits ON when its gate resolves
+    let dbC3 = false; // c3 commits ON when its gate resolves
+    let listGet = 0;
+    const readGate1 = deferred<{ ok: boolean; json: () => Promise<unknown> }>();
+    const readGate2 = deferred<{ ok: boolean; json: () => Promise<unknown> }>();
+    const patch2Gate = deferred<{ ok: boolean; json: () => Promise<unknown> }>();
+    const patch3Gate = deferred<{ ok: boolean; json: () => Promise<unknown> }>();
+    const patchCalls: string[] = [];
+    fetchMock.mockImplementation(
+      (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        const method = init?.method ?? "GET";
+        if (method === "GET" && url === "/api/brand/alerts/digest/creators") {
+          listGet += 1;
+          // #2 = reconcile A's read (held; will yield to c2). #3 = the read after
+          // c2 settles (held; will yield to c3). Both carry a STALE c1 ON so, if a
+          // yielded read wrongly applied, c1 would be stranded ON.
+          if (listGet === 2) return readGate1.promise;
+          if (listGet === 3) return readGate2.promise;
+          return jsonRes({
+            creators: [row("c1", dbC1), row("c2", dbC2), row("c3", dbC3)],
+          });
+        }
+        if (method === "PATCH" && url === "/api/brand/creators/c1/digest") {
+          patchCalls.push("c1");
+          return stallUntilAbort(init); // ambiguous timeout; never commits
+        }
+        if (method === "PATCH" && url === "/api/brand/creators/c2/digest") {
+          patchCalls.push("c2");
+          return patch2Gate.promise;
+        }
+        if (method === "PATCH" && url === "/api/brand/creators/c3/digest") {
+          patchCalls.push("c3");
+          return patch3Gate.promise;
+        }
+        throw new Error(`unexpected ${method} ${url}`);
+      },
+    );
+
+    render(
+      <AlertsDigestCreatorList
+        variant="brand"
+        bulkChange={null}
+        onCreatorChanged={vi.fn()}
+      />,
+    );
+    fireEvent.click(screen.getByTestId("alerts-digest-manage-toggle"));
+    const swC1 = await screen.findByTestId("alerts-digest-creator-toggle-c1");
+    expect(swC1).toHaveAttribute("aria-checked", "false");
+
+    // c1 times out → reconcile A starts; its first read is held (listGet=2).
+    fireEvent.click(swC1);
+    await waitFor(() => expect(patchCalls).toContain("c1"));
+    await waitFor(() =>
+      expect(toastMock.error).toHaveBeenCalledWith(
+        "Digest update timed out — refreshing",
+      ),
+    );
+    await waitFor(() => expect(listGet).toBe(2));
+
+    // B (c2) supersedes: its dispatch bumps the epoch while reconcile A's read is
+    // in flight. Resolving the held read now makes reconcile A YIELD.
+    fireEvent.click(screen.getByTestId("alerts-digest-creator-toggle-c2"));
+    await waitFor(() => expect(patchCalls).toContain("c2"));
+    await act(async () => {
+      readGate1.resolve({
+        ok: true,
+        json: () =>
+          Promise.resolve({
+            creators: [row("c1", true), row("c2", false), row("c3", false)],
+          }),
+      });
+    });
+
+    // B settles → the deferred reconcile re-arms and its read is held (listGet=3).
+    dbC2 = true;
+    await act(async () => {
+      patch2Gate.resolve({ ok: true, json: () => Promise.resolve({ ok: true }) });
+    });
+    await waitFor(() => expect(listGet).toBe(3));
+
+    // C (c3) supersedes the RESTARTED reconcile: another dispatch bumps the epoch.
+    fireEvent.click(screen.getByTestId("alerts-digest-creator-toggle-c3"));
+    await waitFor(() => expect(patchCalls).toContain("c3"));
+    await act(async () => {
+      readGate2.resolve({
+        ok: true,
+        json: () =>
+          Promise.resolve({
+            creators: [row("c1", true), row("c2", true), row("c3", false)],
+          }),
+      });
+    });
+
+    // C settles → the twice-superseded reconcile re-arms once more and now reads
+    // authoritative state (listGet=4+) with no further mutation → it converges.
+    dbC3 = true;
+    await act(async () => {
+      patch3Gate.resolve({ ok: true, json: () => Promise.resolve({ ok: true }) });
+    });
+
+    // c1's optimistic ON — never committed — is corrected to OFF ONLY by the
+    // final reconcile at the end of the chain. c2 and c3 stay at committed ON.
+    await waitFor(() =>
+      expect(
+        screen.getByTestId("alerts-digest-creator-toggle-c1"),
+      ).toHaveAttribute("aria-checked", "false"),
+    );
+    expect(
+      screen.getByTestId("alerts-digest-creator-toggle-c2"),
+    ).toHaveAttribute("aria-checked", "true");
+    expect(
+      screen.getByTestId("alerts-digest-creator-toggle-c3"),
+    ).toHaveAttribute("aria-checked", "true");
+  });
+});
+
+/**
+ * TEST 4 — settle-emitter ordering pin. A stale reconcile counts read that is
+ * IN FLIGHT when a superseding bulk toggle succeeds must NOT overwrite the new
+ * value (it yields on the dispatch epoch bump), and the settle-emitter must
+ * re-run the deferred reconcile once the superseding toggle commits so the LATER
+ * authoritative read wins. Pins both halves of the ordering: no stale overwrite,
+ * later reconciliation state wins.
+ */
+describe("AlertsDigestToggle · settle-emitter ordering pin — stale read yields, re-armed reconcile wins (round 8, test 4)", () => {
+  it("an in-flight stale counts read does NOT overwrite a superseding successful toggle; the settle-driven re-read applies authoritative state", async () => {
+    let dbEnabled = 0;
+    const total = 3;
+    let countsGet = 0;
+    let bulkPatch = 0;
+    let sawReconcileAfterSettle = false;
+    const staleReadGate =
+      deferred<{ ok: boolean; json: () => Promise<unknown> }>();
+    const secondPatchGate =
+      deferred<{ ok: boolean; json: () => Promise<unknown> }>();
+    fetchMock.mockImplementation(
+      (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        const method = init?.method ?? "GET";
+        if (method === "GET" && url === "/api/brand/alerts/digest") {
+          countsGet += 1;
+          if (countsGet === 2) return staleReadGate.promise; // reconcile read #1 — held, goes stale
+          if (countsGet >= 3) sawReconcileAfterSettle = true; // the re-armed, post-settle read
+          return jsonRes({ enabledCount: dbEnabled, totalCount: total });
+        }
+        if (method === "PATCH" && url === "/api/brand/alerts/digest") {
+          bulkPatch += 1;
+          if (bulkPatch === 1) {
+            dbEnabled = total; // #1 ON commits server-side; response stalls → timeout
+            return stallUntilAbort(init);
+          }
+          return secondPatchGate.promise; // #2 OFF — held pending
+        }
+        throw new Error(`unexpected ${method} ${url}`);
+      },
+    );
+
+    render(<AlertsDigestToggle variant="brand" />); // list stays collapsed
+    const bulk = await screen.findByTestId("alerts-digest-toggle");
+    await waitFor(() => expect(bulk.getAttribute("aria-checked")).toBe("false"));
+
+    fireEvent.click(bulk); // #1 ON → optimistic all-on; PATCH stalls → times out
+    await waitFor(() => expect(bulkPatch).toBe(1));
+    await waitFor(() =>
+      expect(toastMock.error).toHaveBeenCalledWith(
+        "Digest update timed out — refreshing",
+      ),
+    );
+    await waitFor(() => expect(countsGet).toBe(2)); // reconcile read #1 in flight (held)
+    expect(bulk.getAttribute("aria-checked")).toBe("true"); // optimistic ON preserved
+
+    // #2 OFF dispatched WHILE the reconcile read is in flight → epoch bumps.
+    fireEvent.click(bulk);
+    await waitFor(() => expect(bulkPatch).toBe(2));
+    expect(bulk.getAttribute("aria-checked")).toBe("false"); // new optimistic OFF
+
+    // The stale reconcile read resolves carrying the OLD all-ON — it MUST yield
+    // (no stale overwrite): the switch stays on the new OFF.
+    await act(async () => {
+      staleReadGate.resolve({
+        ok: true,
+        json: () => Promise.resolve({ enabledCount: total, totalCount: total }),
+      });
+    });
+    expect(bulk.getAttribute("aria-checked")).toBe("false");
+
+    // #2 commits OFF and settles → the deferred reconcile re-arms and reads
+    // authoritative all-OFF (later reconciliation wins). Switch stays OFF.
+    dbEnabled = 0;
+    await act(async () => {
+      secondPatchGate.resolve({
+        ok: true,
+        json: () => Promise.resolve({ ok: true }),
+      });
+    });
+    await waitFor(() => expect(sawReconcileAfterSettle).toBe(true));
+    await waitFor(() => expect(bulk.getAttribute("aria-checked")).toBe("false"));
+  });
+});
+
+/**
+ * TEST 5 — hung-read for the AGGREGATE COUNTS reconcile (symmetric counterpart
+ * to the existing "never-resolving reconcile GET is bounded per-read" row-list
+ * test). A never-resolving counts GET is aborted at DIGEST_RECONCILE_READ_TIMEOUT_MS
+ * so the backoff still advances; when every read fails, a Retry affordance
+ * appears (never confidently-stale UI); recovering + retrying converges.
+ */
+describe("AlertsDigestToggle · never-resolving counts reconcile GET is bounded per-read (round 8, test 5)", () => {
+  it("aborts each stalled counts reconcile read at the per-read timeout, still makes later attempts, then surfaces Retry", async () => {
+    let countsGet = 0;
+    let stallReconcile = true;
+    const patchCalls: string[] = [];
+    fetchMock.mockImplementation(
+      (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        const method = init?.method ?? "GET";
+        if (method === "GET" && url === "/api/brand/alerts/digest") {
+          countsGet += 1;
+          if (countsGet === 1) return jsonRes({ enabledCount: 0, totalCount: 3 });
+          // Reconcile reads: never settle on their own → the per-read
+          // AbortController timeout must abort each one.
+          if (stallReconcile) return stallUntilAbort(init);
+          return jsonRes({ enabledCount: 3, totalCount: 3 }); // recovered: committed ON
+        }
+        if (method === "PATCH" && url === "/api/brand/alerts/digest") {
+          patchCalls.push(url);
+          return stallUntilAbort(init); // PATCH times out
+        }
+        throw new Error(`unexpected ${method} ${url}`);
+      },
+    );
+
+    render(<AlertsDigestToggle variant="brand" />); // list stays collapsed
+    const bulk = await screen.findByTestId("alerts-digest-toggle");
+    await waitFor(() => expect(bulk.getAttribute("aria-checked")).toBe("false"));
+
+    fireEvent.click(bulk); // OFF -> ON optimistic; bulk PATCH stalls → times out
+    await waitFor(() => expect(patchCalls).toHaveLength(1));
+    await waitFor(() =>
+      expect(toastMock.error).toHaveBeenCalledWith(
+        "Digest update timed out — refreshing",
+      ),
+    );
+
+    // Later reconcile reads STILL occur despite the first never resolving on its
+    // own — the per-read timeout unblocks the schedule. mount(1) + 3 bounded
+    // reconcile reads = 4.
+    await waitFor(() => expect(countsGet).toBeGreaterThanOrEqual(4), {
+      timeout: 3000,
+    });
+
+    // Every read failed → a Retry affordance appears, not confidently-stale UI.
+    const retry = await screen.findByTestId("alerts-digest-counts-retry");
+
+    // Recover the server + retry → the counts re-read the committed ON and the
+    // retry disappears.
+    stallReconcile = false;
+    fireEvent.click(retry);
+    await waitFor(() =>
+      expect(screen.queryByTestId("alerts-digest-counts-retry")).toBeNull(),
+    );
+    await waitFor(() => expect(bulk.getAttribute("aria-checked")).toBe("true"));
   });
 });

@@ -106,14 +106,26 @@ export function AlertsDigestToggle({ variant }: AlertsDigestToggleProps) {
   // Ref to the latest `requestCountsReconcile` so the reconcile loop can re-arm
   // itself on a `yielded` outcome without a circular useCallback dependency.
   const requestCountsReconcileRef = useRef<() => void>(() => {});
-  // Set once on unmount so a reconcile backoff loop still sleeping between reads
+  // Set on unmount so a reconcile backoff loop still sleeping between reads
   // stops immediately (its next `shouldYield` short-circuits) and the yield
   // re-arm is suppressed — no orphaned reconcile GET fires after the component
   // is gone (and, in tests, no read bleeds into the next test's fetch mock).
   const unmountedRef = useRef(false);
+  // AbortController(s) of any reconcile GET(s) currently in flight. The unmount
+  // cleanup aborts them so an in-flight reconcile read is cancelled the instant
+  // the component leaves, rather than running up to DIGEST_RECONCILE_READ_TIMEOUT_MS
+  // afterwards (closes the r7 "trailing no-op timers post-unmount" concern).
+  const activeReconcileControllersRef = useRef<Set<AbortController>>(new Set());
   useEffect(() => {
+    // MUST reset on EVERY setup: React Strict Mode's dev setup→cleanup→setup
+    // cycle PRESERVES the ref, so without this reset the cleanup's `true` would
+    // persist onto the still-mounted re-run and permanently disable reconcile.
+    unmountedRef.current = false;
     return () => {
       unmountedRef.current = true;
+      // Cancel any in-flight reconcile GET immediately on unmount.
+      for (const c of activeReconcileControllersRef.current) c.abort();
+      activeReconcileControllersRef.current.clear();
     };
   }, []);
 
@@ -160,6 +172,7 @@ export function AlertsDigestToggle({ variant }: AlertsDigestToggleProps) {
     return reconcileWithBackoff(
       async () => {
         const controller = new AbortController();
+        activeReconcileControllersRef.current.add(controller);
         const t = setTimeout(
           () => controller.abort(),
           DIGEST_RECONCILE_READ_TIMEOUT_MS,
@@ -178,6 +191,7 @@ export function AlertsDigestToggle({ variant }: AlertsDigestToggleProps) {
           return false;
         } finally {
           clearTimeout(t);
+          activeReconcileControllersRef.current.delete(controller);
         }
       },
       shouldYield,
