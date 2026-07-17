@@ -41,6 +41,20 @@ export default defineConfig({
       // the root; excluding them keeps the local suite clean and prevents
       // duplicate / stale-branch tests from poisoning the result.
       '.claude/worktrees/**',
+      // Real-Postgres integration tests (CP-A, docs/plans/data-integrity-
+      // program-2026-07.md §4) live in the top-level `integration/` dir and run
+      // ONLY via vitest.integration.config.ts (they need a live database). They
+      // sit outside any `__tests__/` dir so the `include` globs above never match
+      // them; this exclude is a belt-and-suspenders guard so the default
+      // `npx vitest run` can never pick them up and the ~65s unit suite stays
+      // untouched.
+      //
+      // NOTE: scoped to the `integration/` DIRECTORY, NOT the broad
+      // `**/*.integration.test.ts` glob the program doc suggested — that glob
+      // would ALSO drop `lib/__tests__/remove-creator.integration.test.ts`, an
+      // existing MOCK-based unit test that shares the `.integration.test.ts`
+      // suffix and must stay in the unit suite. See docs/integration-tests.md.
+      'integration/**',
     ],
     setupFiles: ['./vitest.setup.ts'],
   },

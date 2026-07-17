@@ -30,3 +30,43 @@ jobs:
           NODE_OPTIONS: --max-old-space-size=5120
       - name: Unit + integration tests (full suite — never scoped)
         run: npx vitest run
+
+  # Real-Postgres integration suite (CP-A, docs/plans/data-integrity-program-2026-07.md §4).
+  # A SEPARATE job so it runs in PARALLEL with `test` and never extends the unit
+  # suite's wall clock. Uses a Postgres 16 service container; the unit `test` job
+  # above is completely unchanged and needs no database.
+  integration:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      postgres:
+        # pgvector/pgvector:pg16, not stock postgres:16 — the schema's
+        # Unsupported("vector(1536)") columns need the `vector` extension to build.
+        image: pgvector/pgvector:pg16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: ripple_integration_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d ripple_integration_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    env:
+      DATABASE_URL: postgresql://postgres:postgres@localhost:5432/ripple_integration_test?schema=public
+      DIRECT_URL: postgresql://postgres:postgres@localhost:5432/ripple_integration_test?schema=public
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      # `npm ci` runs the `postinstall` → `prisma generate`, so the client exists.
+      - run: npm ci
+      # globalSetup enables the vector/pg_trgm extensions and runs `prisma db
+      # push` against the service container (db-push is a stopgap while the
+      # migration chain is repaired — see integration/global-setup.ts).
+      - name: Integration tests (real Postgres)
+        run: npx vitest run --config vitest.integration.config.ts
