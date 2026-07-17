@@ -10,6 +10,8 @@ const { prismaMock, viewStatsMock, leaderTodosMock, selfTodosMock, weeklyGoalsMo
       campaign: { findMany: vi.fn().mockResolvedValue([]) },
       scheduledPost: { count: vi.fn().mockResolvedValue(0) },
       creatorTrendAlert: { findMany: vi.fn().mockResolvedValue([]) },
+      campaignMessaging: { findFirst: vi.fn() },
+      creatorApprovalChannel: { findUnique: vi.fn(), findMany: vi.fn() },
     },
     viewStatsMock: vi.fn(),
     leaderTodosMock: vi.fn(),
@@ -37,6 +39,7 @@ import {
   formatCompact,
   classifyViewPerformance,
   dayIndex,
+  resolveDigestDiscordStatusForCreators,
   type CreatorDigestData,
 } from "@/lib/community/discord-digest";
 
@@ -399,5 +402,71 @@ describe("formatDigestEmbed", () => {
     const v = fieldValue(e, "Roadmap");
     expect(v).toContain("Step 4 of 4");
     expect(v).toContain("1 step left"); // singular
+  });
+});
+
+describe("resolveDigestDiscordStatusForCreators (batched per-creator status)", () => {
+  beforeEach(() => {
+    prismaMock.campaignMessaging.findFirst.mockReset();
+    prismaMock.creatorApprovalChannel.findMany.mockReset();
+  });
+
+  it("returns an empty map without querying prisma for an empty creatorIds list", async () => {
+    const result = await resolveDigestDiscordStatusForCreators(BID, []);
+    expect(result.size).toBe(0);
+    expect(prismaMock.campaignMessaging.findFirst).not.toHaveBeenCalled();
+  });
+
+  it("marks every creator connected=false, channelMapped=false when the org has no usable Discord integration", async () => {
+    prismaMock.campaignMessaging.findFirst.mockResolvedValue(null);
+    const result = await resolveDigestDiscordStatusForCreators(BID, ["c1", "c2"]);
+    expect(result.get("c1")).toEqual({ connected: false, channelMapped: false });
+    expect(result.get("c2")).toEqual({ connected: false, channelMapped: false });
+    // Short-circuits before ever querying per-creator mappings.
+    expect(prismaMock.creatorApprovalChannel.findMany).not.toHaveBeenCalled();
+  });
+
+  it("marks connected=false when the integration row exists but is missing a token/guild", async () => {
+    prismaMock.campaignMessaging.findFirst.mockResolvedValue({
+      id: "msg1",
+      botAccessToken: null,
+      guildId: "guild1",
+    });
+    const result = await resolveDigestDiscordStatusForCreators(BID, ["c1"]);
+    expect(result.get("c1")).toEqual({ connected: false, channelMapped: false });
+  });
+
+  it("marks ONLY creators with a real per-creator channel mapping as channelMapped, in ONE findMany call", async () => {
+    prismaMock.campaignMessaging.findFirst.mockResolvedValue({
+      id: "msg1",
+      botAccessToken: "token",
+      guildId: "guild1",
+    });
+    prismaMock.creatorApprovalChannel.findMany.mockResolvedValue([
+      { creatorUserId: "c1", channelId: "chan-1" },
+      // c2 has a row but a blank channelId — must NOT count as mapped.
+      { creatorUserId: "c2", channelId: "" },
+      // c4 isn't in the requested creatorIds at all — must be ignored.
+      { creatorUserId: "c4", channelId: "chan-4" },
+    ]);
+
+    const result = await resolveDigestDiscordStatusForCreators(BID, [
+      "c1",
+      "c2",
+      "c3",
+    ]);
+
+    expect(result.get("c1")).toEqual({ connected: true, channelMapped: true });
+    expect(result.get("c2")).toEqual({ connected: true, channelMapped: false });
+    expect(result.get("c3")).toEqual({ connected: true, channelMapped: false });
+    expect(result.has("c4")).toBe(false);
+    expect(prismaMock.creatorApprovalChannel.findMany).toHaveBeenCalledTimes(1);
+    expect(prismaMock.creatorApprovalChannel.findMany).toHaveBeenCalledWith({
+      where: {
+        campaignMessagingId: "msg1",
+        creatorUserId: { in: ["c1", "c2", "c3"] },
+      },
+      select: { creatorUserId: true, channelId: true },
+    });
   });
 });

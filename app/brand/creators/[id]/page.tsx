@@ -39,7 +39,6 @@ import type { CreatorDetailTopVideo } from "@/components/creator/CreatorTopVideo
 import { BrandMatchingLibrary } from "@/components/brand/BrandVideoMatchingSection";
 import { CreatorPayoutInfoCard } from "@/components/brand/CreatorPayoutInfoCard";
 import { CreatorPaymentCustomizeCard } from "@/components/brand/CreatorPaymentCustomizeCard";
-import { CreatorDigestToggleCard } from "@/components/brand/CreatorDigestToggleCard";
 import { CreatorWeeklyGoalEditor } from "@/components/community/CreatorWeeklyGoalEditor";
 import { useToast } from "@/lib/toast-context";
 
@@ -373,8 +372,8 @@ export default function BrandCreatorDetailPage({
           (base pay / CPM / view bonuses, each independently inheritable). */}
       <CreatorPaymentCustomizeCard creatorId={creatorId} />
 
-      {/* Daily Discord digest — opt this creator into the morning rundown. */}
-      <CreatorDigestToggleCard creatorId={creatorId} />
+      {/* Daily Discord digest — relocated to the Alerts page's per-creator
+          list (owner decision 2026-07-16); CreatorDigestToggleCard removed. */}
 
       <CreatorWeeklyGoalEditor memberId={creatorId} apiPrefix="/api/brand/creators" orgLabel="brand" />
 
