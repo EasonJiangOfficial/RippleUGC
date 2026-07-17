@@ -482,7 +482,7 @@ export default function AdminUltraTab() {
             type="button"
             disabled={!selectedCreatorId || !selectedBrandId || assigningBrand}
             onClick={() => void handleAssignBrand(selectedBrandId)}
-            className="glass-button-primary inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-sm font-semibold text-white disabled:opacity-50"
+            className="glass-button-primary inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-sm font-semibold disabled:opacity-50"
           >
             {assigningBrand ? <Loader2 className="h-4 w-4 animate-spin" /> : <Link2 className="h-4 w-4" />}
             Assign brand
@@ -567,7 +567,7 @@ export default function AdminUltraTab() {
                 vaSlotsUsed >= vaCap
               }
               onClick={() => void handleVaAssign()}
-              className="glass-button-primary inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-sm font-semibold text-white disabled:opacity-50"
+              className="glass-button-primary inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-sm font-semibold disabled:opacity-50"
             >
               {vaAssigning ? <Loader2 className="h-4 w-4 animate-spin" /> : <Link2 className="h-4 w-4" />}
               Assign to VA
