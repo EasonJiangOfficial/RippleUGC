@@ -33,12 +33,19 @@ import {
   AlertsDigestCreatorList,
   type BulkDigestChange,
 } from "./AlertsDigestCreatorList";
+import { useDigestMutationGuard } from "./useDigestMutationGuard";
 import type { AlertsVariant } from "./useUnreadAlerts";
 
 interface DigestCounts {
   enabledCount: number;
   totalCount: number;
 }
+
+/** Keep an aggregate count inside [0, totalCount] so a divergent row event
+ *  (e.g. a stale-flag row click) can never make the caption read "X of Y"
+ *  with X < 0 or X > Y. */
+const clampCount = (n: number, total: number): number =>
+  Math.max(0, Math.min(n, total));
 
 interface AlertsDigestToggleProps {
   /** Which workspace's endpoints to call ("brand" | "community"). */
@@ -65,6 +72,12 @@ export function AlertsDigestToggle({ variant }: AlertsDigestToggleProps) {
   // per-creator list below mirrors the new value onto every row it already
   // loaded — purely local, no second GET.
   const [bulkChange, setBulkChange] = useState<BulkDigestChange | null>(null);
+  // Synchronous, ref-backed guard shared with the per-creator list: a
+  // bulk-vs-row mutual-exclusion lock (the loser of a same-batch race no-ops)
+  // and a mutation epoch that invalidates any list GET in flight when a
+  // mutation lands. Parent-owned so both the bulk switch here and the rows
+  // below coordinate through the SAME refs.
+  const guard = useDigestMutationGuard();
 
   useEffect(() => {
     let cancelled = false;
@@ -90,7 +103,13 @@ export function AlertsDigestToggle({ variant }: AlertsDigestToggleProps) {
   const mixed = totalCount > 0 && !allEnabled && !noneEnabled;
 
   const toggle = async (next: boolean) => {
+    // Synchronously take the exclusive bulk lock BEFORE any network call. If a
+    // per-creator row grabbed the lock earlier this batch, we no-op — the
+    // effect-driven `rowBusy` disable can lag a render, so this ref is the real
+    // guarantee that a bulk set and a row set never both dispatch.
+    if (!guard.tryAcquire("bulk")) return;
     // Optimistic — revert on failure so the switch never lies about state.
+    // next ? totalCount : 0 is inherently within [0, totalCount].
     const prev = counts;
     setCounts({ enabledCount: next ? totalCount : 0, totalCount });
     setSaving(true);
@@ -104,6 +123,10 @@ export function AlertsDigestToggle({ variant }: AlertsDigestToggleProps) {
       toast.success(
         next ? "Daily digest on for all creators" : "Daily digest off for all creators",
       );
+      // Mutation applied — invalidate any per-creator list GET currently in
+      // flight (it may carry pre-bulk flags), THEN mirror the new value onto
+      // already-loaded rows.
+      guard.bumpEpoch();
       setBulkChange((prevChange) => ({
         value: next,
         version: (prevChange?.version ?? 0) + 1,
@@ -113,6 +136,7 @@ export function AlertsDigestToggle({ variant }: AlertsDigestToggleProps) {
       toast.error("Could not update the digest setting");
     } finally {
       setSaving(false);
+      guard.release("bulk");
     }
   };
 
@@ -122,7 +146,12 @@ export function AlertsDigestToggle({ variant }: AlertsDigestToggleProps) {
     if (wasEnabled === isEnabled) return;
     setCounts((c) => ({
       ...c,
-      enabledCount: c.enabledCount + (isEnabled ? 1 : -1),
+      // Clamp so the aggregate can never leave [0, totalCount] even if a row
+      // reports a transition from a stale base value.
+      enabledCount: clampCount(
+        c.enabledCount + (isEnabled ? 1 : -1),
+        c.totalCount,
+      ),
     }));
   };
 
@@ -162,6 +191,7 @@ export function AlertsDigestToggle({ variant }: AlertsDigestToggleProps) {
         onCreatorChanged={handleCreatorChanged}
         bulkSaving={saving}
         onBusyChange={handleBusyChange}
+        guard={guard}
       />
     </GlassCard>
   );
