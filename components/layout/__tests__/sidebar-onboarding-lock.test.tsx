@@ -143,7 +143,7 @@ beforeEach(() => {
 describe("Sidebar · onboarding-locked items are RENDERED, not absent", () => {
   it.each([
     ["Finances", "/finances", "accounts" as const, "Locked — Connect your accounts to unlock"],
-    ["Tools", "/tools", "publish" as const, "Locked — Publish your first video to unlock"],
+    ["Tools", "/tools", "plan" as const, "Locked — Plan your first week to unlock"],
   ])("%s is present, greyed, and href-neutralized when %s is incomplete", (name, href, stepId, reason) => {
     stubRoadmap(buildSteps({ [stepId]: { completed: false, skipped: false } }));
     render(<SidebarContent />);

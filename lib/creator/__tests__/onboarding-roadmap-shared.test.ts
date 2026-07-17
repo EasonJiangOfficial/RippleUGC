@@ -155,8 +155,20 @@ describe("isNavUnlocked", () => {
     expect(isNavUnlocked(href, late)).toBe(true);
   });
 
-  it.each(["/tools", "/video-feedback"] as const)("locks %s until publish", (href) => {
+  it.each(["/tools", "/video-feedback"] as const)("locks %s until plan (not publish)", (href) => {
     const mid = buildCreatorOnboardingRoadmap({
+      ...base,
+      campaignCount: 1,
+      driveLinked: true,
+      accountCount: 1,
+      plannedPostCount: 0,
+      publishedPostCount: 0,
+      requiresDrive: true,
+    }).steps;
+    expect(isNavUnlocked(href, mid)).toBe(false);
+    // Planned but not yet published: plan step complete, publish step not —
+    // this route must be unlocked already (it no longer waits for publish).
+    const plannedNotPublished = buildCreatorOnboardingRoadmap({
       ...base,
       campaignCount: 1,
       driveLinked: true,
@@ -165,12 +177,22 @@ describe("isNavUnlocked", () => {
       publishedPostCount: 0,
       requiresDrive: true,
     }).steps;
-    expect(isNavUnlocked(href, mid)).toBe(false);
+    expect(isNavUnlocked(href, plannedNotPublished)).toBe(true);
     expect(isNavUnlocked(href, late)).toBe(true);
   });
 
-  it.each(["/dashboard/portfolio", "/referrals"] as const)("locks %s until publish", (href) => {
+  it.each(["/dashboard/portfolio", "/referrals"] as const)("locks %s until plan (not publish)", (href) => {
     const mid = buildCreatorOnboardingRoadmap({
+      ...base,
+      campaignCount: 1,
+      driveLinked: true,
+      accountCount: 1,
+      plannedPostCount: 0,
+      publishedPostCount: 0,
+      requiresDrive: true,
+    }).steps;
+    expect(isNavUnlocked(href, mid)).toBe(false);
+    const plannedNotPublished = buildCreatorOnboardingRoadmap({
       ...base,
       campaignCount: 1,
       driveLinked: true,
@@ -179,7 +201,7 @@ describe("isNavUnlocked", () => {
       publishedPostCount: 0,
       requiresDrive: true,
     }).steps;
-    expect(isNavUnlocked(href, mid)).toBe(false);
+    expect(isNavUnlocked(href, plannedNotPublished)).toBe(true);
     expect(isNavUnlocked(href, late)).toBe(true);
   });
 
@@ -212,10 +234,10 @@ describe("navLockReason", () => {
     ["/accounts", "Set up your campaign"],
     ["/finances", "Connect your accounts"],
     ["/inspiration", "Plan your first week"],
-    ["/tools", "Publish your first video"],
-    ["/video-feedback", "Publish your first video"],
-    ["/dashboard/portfolio", "Publish your first video"],
-    ["/referrals", "Publish your first video"],
+    ["/tools", "Plan your first week"],
+    ["/video-feedback", "Plan your first week"],
+    ["/dashboard/portfolio", "Plan your first week"],
+    ["/referrals", "Plan your first week"],
   ] as const)("%s → \"Locked — %s to unlock\" while incomplete", (href, stepTitle) => {
     expect(navLockReason(href, early)).toBe(`Locked — ${stepTitle} to unlock`);
   });
@@ -307,6 +329,67 @@ describe("navLockReason", () => {
       const reason = navLockReason(href, mid);
       expect(reason === null).toBe(unlocked);
     }
+  });
+});
+
+describe("first-post-gated tabs unlock at plan, not publish (owner directive 2026-07-17)", () => {
+  const PLAN_GATED_ROUTES = ["/tools", "/dashboard/portfolio", "/referrals", "/video-feedback"] as const;
+
+  it("planned-but-not-published creator: all four plan-gated routes are unlocked", () => {
+    const steps = buildCreatorOnboardingRoadmap({
+      ...base,
+      campaignCount: 1,
+      driveLinked: true,
+      accountCount: 1,
+      plannedPostCount: 1,
+      publishedPostCount: 0,
+      requiresDrive: true,
+    }).steps;
+
+    for (const href of PLAN_GATED_ROUTES) {
+      expect(isNavUnlocked(href, steps)).toBe(true);
+      expect(navLockReason(href, steps)).toBeNull();
+    }
+
+    // Routes gated earlier than publish/plan are untouched by this change.
+    expect(isNavUnlocked("/finances", steps)).toBe(true); // accounts done
+    expect(isNavUnlocked("/inspiration", steps)).toBe(true); // plan done
+  });
+
+  it("not-yet-planned creator: all four plan-gated routes stay locked with plan-step copy", () => {
+    const steps = buildCreatorOnboardingRoadmap({
+      ...base,
+      campaignCount: 1,
+      driveLinked: true,
+      accountCount: 1,
+      plannedPostCount: 0,
+      publishedPostCount: 0,
+      requiresDrive: true,
+    }).steps;
+
+    for (const href of PLAN_GATED_ROUTES) {
+      expect(isNavUnlocked(href, steps)).toBe(false);
+      expect(navLockReason(href, steps)).toBe("Locked — Plan your first week to unlock");
+    }
+
+    // /finances only needs accounts (done here) — still unlocked.
+    expect(isNavUnlocked("/finances", steps)).toBe(true);
+    // /inspiration needs plan (not done here) — still locked, same as before.
+    expect(isNavUnlocked("/inspiration", steps)).toBe(false);
+    expect(navLockReason("/inspiration", steps)).toBe("Locked — Plan your first week to unlock");
+  });
+
+  it("/finances still needs accounts specifically (unaffected by the plan-gate move)", () => {
+    const accountsIncomplete = buildCreatorOnboardingRoadmap({
+      ...base,
+      campaignCount: 1,
+      driveLinked: true,
+      accountCount: 0,
+      plannedPostCount: 1,
+      publishedPostCount: 1,
+      requiresDrive: true,
+    }).steps;
+    expect(isNavUnlocked("/finances", accountsIncomplete)).toBe(false);
   });
 });
 

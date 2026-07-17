@@ -94,7 +94,7 @@ export function buildCreatorOnboardingRoadmap(
     {
       id: "publish",
       title: "Publish your first video",
-      description: "Your first post goes live — then the full dashboard unlocks.",
+      description: "Your first post goes live.",
       href: "/posts/create",
       completed: signals.publishedPostCount > 0,
       skipped: false,
@@ -128,12 +128,12 @@ export function buildCreatorOnboardingRoadmap(
 
 const NAV_RULES: Record<string, CreatorOnboardingStepId> = {
   "/finances": "accounts",
-  "/tools": "publish",
+  "/tools": "plan",
   "/accounts": "campaign",
   "/inspiration": "plan",
-  "/dashboard/portfolio": "publish",
-  "/referrals": "publish",
-  "/video-feedback": "publish",
+  "/dashboard/portfolio": "plan",
+  "/referrals": "plan",
+  "/video-feedback": "plan",
 };
 
 export function isNavUnlocked(href: string, steps: CreatorOnboardingStep[]): boolean {
