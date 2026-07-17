@@ -43,6 +43,10 @@ import {
   type CpmTier,
 } from "@/lib/pay-cpm";
 import { pickPreferredOverrideRow } from "@/lib/override-source";
+// THE shared connected-component video identity (§3 / CP-B). Both this ledger
+// and the pay cycle group posts into videos through this ONE module so the
+// creator-facing owed number and the close can never key a video differently.
+import { groupByVideoIdentity } from "@/lib/video-identity";
 // The canonical per-post attribution helper — distributes the ONE aggregate
 // view bonus across videos by best-platform view share so per-video display
 // amounts reconcile with the canonical total (same cross-route import
@@ -83,6 +87,13 @@ export interface VideoEarningsPostRow extends RateSnapshotRow {
   overrideOriginalCents?: number | null;
   overrideReason?: string | null;
   unifiedVideoLink: { unifiedVideoId: string } | null;
+  // Scheduled-post identity edge (§3 / CP-B): PostTarget.scheduledPostId reached
+  // via PlatformPost.scheduledPostTargetId. OPTIONAL — when a caller does not
+  // select it (the two earnings routes today), grouping falls back to
+  // unifiedVideoId-only edges, i.e. BYTE-IDENTICAL to the pre-CP-B keying. When
+  // supplied, posts published together through one scheduled post collapse into
+  // ONE video even before the async matcher assigns a unifiedVideoId.
+  scheduledPostId?: string | null;
 }
 
 export interface VideoBreakdownRow {
@@ -284,16 +295,20 @@ export function buildVideoEarningsBreakdown<Row extends VideoEarningsPostRow>(
   // columns stay Decimal; the helper converts at its own boundary).
   const attributionFallback = attributionFallbackFromCampaign(campaign);
 
-  // Group rows by unifiedVideoId (cross-platform), falling back to the post id
-  // for unmatched rows — exactly like the pay-cycle grouping.
-  const groups = new Map<string, VideoEarningsPostRow[]>();
-  for (const row of platformPosts) {
-    const uvid = row.unifiedVideoLink?.unifiedVideoId ?? null;
-    const key = uvid ? `u:${uvid}` : `s:${row.id}`;
-    const list = groups.get(key) ?? [];
-    list.push(row);
-    groups.set(key, list);
-  }
+  // Group rows into cross-platform videos through the SHARED connected-component
+  // identity (§3 / CP-B). Edges: shared unifiedVideoId (the matcher) OR shared
+  // scheduledPostId (published together). When no row carries a scheduledPostId
+  // (the current earnings routes select none), this reduces to unifiedVideoId-
+  // only components — the exact partition the old `u:<uvid> ?? s:<postId>` keying
+  // produced, so the output is byte-identical. The component KEY string is
+  // internal here (discarded below); earningId is still sourced from the group's
+  // best row, unchanged.
+  const groups = groupByVideoIdentity<Row>(platformPosts, (row) => ({
+    id: row.id,
+    unifiedVideoId: row.unifiedVideoLink?.unifiedVideoId || null,
+    scheduledPostId: row.scheduledPostId || null,
+    postedAt: row.postedAt,
+  }));
 
   // Build the per-video breakdown rows AND the parallel AggregateVideoInput[]
   // that feeds the SHARED canonical pay helper. The breakdown shows each
@@ -575,6 +590,10 @@ export interface OffCampaignPostRow {
   mediaUrl: string | null;
   postedAt: Date;
   unifiedVideoLink: { unifiedVideoId: string } | null;
+  // Scheduled-post identity edge (§3 / CP-B) — OPTIONAL, same contract as
+  // VideoEarningsPostRow.scheduledPostId. Off-campaign rows never carry pay, so
+  // this only affects which display rows collapse into one video.
+  scheduledPostId?: string | null;
 }
 
 /**
@@ -594,14 +613,15 @@ export interface OffCampaignPostRow {
 export function buildOffCampaignDisplayRows(
   posts: OffCampaignPostRow[],
 ): VideoBreakdownRow[] {
-  const groups = new Map<string, OffCampaignPostRow[]>();
-  for (const row of posts) {
-    const uvid = row.unifiedVideoLink?.unifiedVideoId ?? null;
-    const key = uvid ? `u:${uvid}` : `s:${row.id}`;
-    const list = groups.get(key) ?? [];
-    list.push(row);
-    groups.set(key, list);
-  }
+  // Same shared connected-component grouping as the paid breakdown (§3 / CP-B).
+  // byte-identical to the old `u:<uvid> ?? s:<postId>` keying when no
+  // scheduledPostId is supplied (these display rows currently select none).
+  const groups = groupByVideoIdentity<OffCampaignPostRow>(posts, (row) => ({
+    id: row.id,
+    unifiedVideoId: row.unifiedVideoLink?.unifiedVideoId || null,
+    scheduledPostId: row.scheduledPostId || null,
+    postedAt: row.postedAt,
+  }));
 
   const rows: VideoBreakdownRow[] = [];
   for (const [, groupRows] of groups) {
