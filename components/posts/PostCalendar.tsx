@@ -402,7 +402,7 @@ export function PostCalendar() {
               setIsLoading(true);
               fetchPosts();
             }}
-            className="inline-flex items-center gap-2 px-4 py-2 rounded-xl text-sm font-medium glass-button-primary text-white transition-all"
+            className="inline-flex items-center gap-2 px-4 py-2 rounded-xl text-sm font-medium glass-button-primary transition-all"
           >
             Try again
           </button>
@@ -489,7 +489,7 @@ export function PostCalendar() {
           </p>
           <Link
             href="/posts/create"
-            className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl text-sm font-medium glass-button-primary text-white transition-all"
+            className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl text-sm font-medium glass-button-primary transition-all"
           >
             <Plus className="w-4 h-4" />
             Schedule a Post
@@ -837,7 +837,7 @@ export function PostCalendar() {
             </div>
             <button
               onClick={() => handleCreateOnDate(currentDate)}
-              className="flex items-center gap-1.5 text-xs px-3 py-1.5 rounded-lg glass-button-primary text-white"
+              className="flex items-center gap-1.5 text-xs px-3 py-1.5 rounded-lg glass-button-primary"
             >
               <Plus className="w-3.5 h-3.5" />
               New Post

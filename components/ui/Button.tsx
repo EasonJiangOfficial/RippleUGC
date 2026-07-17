@@ -30,7 +30,11 @@ export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
     const baseStyles = "inline-flex items-center justify-center whitespace-nowrap font-medium transition-all focus:outline-none focus:ring-2 focus:ring-blue-500/20 disabled:pointer-events-none";
 
     const variants = {
-      primary: "glass-button-primary text-white font-semibold disabled:opacity-50",
+      // Text color comes from glass-button-primary's theme-aware
+      // color rule (--color-primary-foreground) — do NOT hardcode
+      // text-white here, it wins the cascade over the class and breaks
+      // contrast on light/cream brand primaries (community report).
+      primary: "glass-button-primary font-semibold disabled:opacity-50",
       secondary: "glass-button text-themed hover:text-themed disabled:opacity-50",
       ghost: "text-themed-muted hover:text-themed bg-themed-hover rounded-xl disabled:opacity-50",
       danger: "bg-red-500/15 hover:bg-red-500/25 text-red-500 dark:text-red-200 border border-red-500/30 rounded-xl disabled:opacity-50",

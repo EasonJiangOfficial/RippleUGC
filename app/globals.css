@@ -272,7 +272,13 @@
      + the admin editorial look). */
   .glass-button-primary {
     @apply relative overflow-hidden bg-[var(--color-primary)] hover:bg-[var(--color-primary-hover)] border border-transparent rounded-xl transition-all active:scale-95;
-    color: #ffffff;
+    /* Contrast-aware: --color-primary-foreground is set theme-independently
+       (see lib/brand-theme.ts primaryColorCss, applied to :root/.dark/.dark:root)
+       so this base (dark-theme) rule must react to it too, not just the
+       .light override below — dark ink on a light/cream brand primary, white
+       on a dark one, in BOTH page themes. Falls back to white when no brand
+       color is injected (the default blue primary). */
+    color: var(--color-primary-foreground, #ffffff);
   }
   .glass-button-primary:disabled {
     background: rgba(156, 163, 175, 0.4);

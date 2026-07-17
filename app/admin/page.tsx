@@ -757,7 +757,7 @@ export default function AdminPage() {
               <button
                 type="submit"
                 disabled={authLoading || !password}
-                className="glass-button-primary h-11 w-full rounded-xl text-sm font-semibold text-white transition-colors disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/60 focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--background)]"
+                className="glass-button-primary h-11 w-full rounded-xl text-sm font-semibold transition-colors disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/60 focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--background)]"
               >
                 {authLoading ? "Verifying…" : "Unlock"}
               </button>
