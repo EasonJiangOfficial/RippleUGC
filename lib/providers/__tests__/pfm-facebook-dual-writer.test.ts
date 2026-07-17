@@ -1,15 +1,20 @@
 /**
- * Dual-writer safety tests for the PFM feed sync (lib/providers/post-for-me.ts).
+ * Sparse zero-guard tests for the PFM feed sync (lib/providers/post-for-me.ts).
  *
  * Facebook metrics are written by TWO independent jobs: this PFM feed sync AND
  * the Apify facebook-metrics-refresh worker. `normalizeMetrics` zero-fills
- * absent FB fields, so a SPARSE FB feed item must never (a) clobber an
- * Apify-written real metric with 0, nor (b) stamp viewsSyncedAt / reset
- * viewsFrozen (which would hide the row from the Apify stale cohort). These
- * tests drive the REAL syncPosts code path (both the ordinary upsert-update and
- * the phantom-promotion claim) and pin the FB no-overwrite behavior — while
- * asserting Instagram/TikTok payloads are left byte-identical (their identical
- * hazard is a separate, ledgered owner decision, intentionally NOT fixed here).
+ * absent fields for EVERY platform, so a SPARSE feed item must never clobber a
+ * stored positive counter with 0. Owner decision (2026-07-17): "extend it" —
+ * the guard that was FB-only now applies to Instagram/TikTok/YouTube too:
+ * every counter is omitted (not written) when zero/absent, and viewsSyncedAt
+ * stamps only on a positive view write, on ALL platforms. viewsFrozen
+ * un-freezing stays gated to that same positive-view condition FOR FACEBOOK
+ * ONLY (the real Apify dual-writer hazard — see buildPfmMetricsUpdate's
+ * docstring); IG/TikTok/YouTube have no second writer of these columns for a
+ * POST_FOR_ME-routed row, so their viewsFrozen reset stays the historical
+ * UNCONDITIONAL `false` on every update, sparse or not — untouched by this
+ * change. These tests drive the REAL syncPosts code path (both the ordinary
+ * upsert-update and the phantom-promotion claim).
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import type { ConnectedAccount, Platform } from "@prisma/client";
@@ -288,133 +293,394 @@ describe("(a) FACEBOOK phantom-promotion path — sparse feed never clobbers", (
   });
 });
 
-describe("(b) Instagram/TikTok/YouTube payloads are byte-identical (regression pin, NOT fixed this round)", () => {
-  it("Instagram sparse metrics {} STILL write zeros + viewsFrozen:false + viewsSyncedAt", async () => {
-    feedWith({
-      platform: "instagram",
-      platform_post_id: "ig_1",
-      posted_at: "2026-06-01T10:00:00Z",
-      caption: "ig",
-      media: [{ thumbnail_url: "https://cdn/t.jpg" }],
-      metrics: {},
-    });
-    const { postForMeProvider } = await import("../post-for-me");
+/**
+ * (b) Instagram/TikTok/YouTube — sparse zero-guard now extended (owner
+ * decision 2026-07-17). PIN CHANGES vs PR #878 (each listed explicitly, per
+ * the "never silently rewrite a pin" rail):
+ *
+ *   1. "sparse metrics {} STILL write zeros" (IG/TT/YT) → OLD expected
+ *      viewCount/likeCount/commentCount/shareCount/savedCount all `0` +
+ *      viewsSyncedAt a Date. NEW expected: all five counters `undefined`
+ *      (omitted) + viewsSyncedAt `undefined`. viewsFrozen stays `false`
+ *      either way (unconditional un-freeze is UNCHANGED for non-FB).
+ *   2. YouTube "real metrics" pin → OLD expected savedCount: 0 (written,
+ *      since normalizeMetrics hardcodes it to 0 for YouTube). NEW expected:
+ *      savedCount `undefined` (omitted) — a hardcoded-0 incoming value is
+ *      indistinguishable from a genuinely-absent one, so the same zero-guard
+ *      that omits it for IG/TikTok now omits it for YouTube too. Views/
+ *      likes/comments/shares (all positive) are unaffected — still written.
+ */
+describe("(b) Instagram/TikTok/YouTube — sparse zero-guard extended (owner decision 2026-07-17)", () => {
+  describe("Instagram", () => {
+    it("PIN CHANGE — sparse metrics {} → OLD: zeros written + viewsSyncedAt stamped. NEW: all counters + viewsSyncedAt omitted; viewsFrozen still false (unconditional, unchanged)", async () => {
+      feedWith({
+        platform: "instagram",
+        platform_post_id: "ig_1",
+        posted_at: "2026-06-01T10:00:00Z",
+        caption: "ig",
+        media: [{ thumbnail_url: "https://cdn/t.jpg" }],
+        metrics: {},
+      });
+      const { postForMeProvider } = await import("../post-for-me");
 
-    await postForMeProvider.syncPosts(makeAccount("INSTAGRAM"), { force: true });
+      await postForMeProvider.syncPosts(makeAccount("INSTAGRAM"), { force: true });
 
-    const update = mockUpsert.mock.calls[0][0].update as Record<string, unknown>;
-    // UNCHANGED behavior: zeros ARE written, watermark IS stamped, un-frozen.
-    expect(update).toMatchObject({
-      viewCount: 0,
-      likeCount: 0,
-      commentCount: 0,
-      shareCount: 0,
-      savedCount: 0,
-      viewsFrozen: false,
+      const update = mockUpsert.mock.calls[0][0].update as Record<string, unknown>;
+      expect(update.viewCount).toBeUndefined();
+      expect(update.likeCount).toBeUndefined();
+      expect(update.commentCount).toBeUndefined();
+      expect(update.shareCount).toBeUndefined();
+      expect(update.savedCount).toBeUndefined();
+      expect(update.viewsSyncedAt).toBeUndefined();
+      // viewsFrozen: UNCHANGED — non-FB keeps the unconditional un-freeze
+      // (no dual-writer hazard to gate against for a PFM-routed IG row).
+      expect(update.viewsFrozen).toBe(false);
     });
-    expect(update.viewsSyncedAt).toBeInstanceOf(Date);
+
+    it("metrics: null → identical to {} (matches the FB precedent: null and zero-fields both fully omit)", async () => {
+      feedWith({
+        platform: "instagram",
+        platform_post_id: "ig_null",
+        posted_at: "2026-06-01T10:00:00Z",
+        caption: "ig-null",
+        media: [{ thumbnail_url: "https://cdn/t.jpg" }],
+        metrics: null,
+      });
+      const { postForMeProvider } = await import("../post-for-me");
+
+      await postForMeProvider.syncPosts(makeAccount("INSTAGRAM"), { force: true });
+
+      const update = mockUpsert.mock.calls[0][0].update as Record<string, unknown>;
+      expect(update.viewCount).toBeUndefined();
+      expect(update.viewsSyncedAt).toBeUndefined();
+      expect(update.viewsFrozen).toBe(false);
+    });
+
+    it("real metrics still write the full payload (all five counters + freshness) — positive values are never guarded", async () => {
+      feedWith({
+        platform: "instagram",
+        platform_post_id: "ig_2",
+        posted_at: "2026-06-01T10:00:00Z",
+        caption: "ig2",
+        media: [{ thumbnail_url: "https://cdn/t.jpg" }],
+        metrics: { views: 100, likes: 5, comments: 2, shares: 1, saved: 3 },
+      });
+      const { postForMeProvider } = await import("../post-for-me");
+
+      await postForMeProvider.syncPosts(makeAccount("INSTAGRAM"), { force: true });
+
+      const update = mockUpsert.mock.calls[0][0].update as Record<string, unknown>;
+      expect(update).toMatchObject({
+        viewCount: 100,
+        likeCount: 5,
+        commentCount: 2,
+        shareCount: 1,
+        savedCount: 3,
+        viewsFrozen: false,
+      });
+      expect(update.viewsSyncedAt).toBeInstanceOf(Date);
+    });
+
+    it("DECREASE to a smaller positive view count still writes (this is a zero-guard, not a monotonic clamp)", async () => {
+      feedWith({
+        platform: "instagram",
+        platform_post_id: "ig_decrease",
+        posted_at: "2026-06-01T10:00:00Z",
+        caption: "ig-decrease",
+        media: [{ thumbnail_url: "https://cdn/t.jpg" }],
+        // A tiny positive number — if the guard were a "never decrease"
+        // clamp instead of a zero-guard, this would wrongly be blocked.
+        metrics: { views: 3, likes: 1, comments: 0, shares: 0, saved: 0 },
+      });
+      const { postForMeProvider } = await import("../post-for-me");
+
+      await postForMeProvider.syncPosts(makeAccount("INSTAGRAM"), { force: true });
+
+      const update = mockUpsert.mock.calls[0][0].update as Record<string, unknown>;
+      expect(update.viewCount).toBe(3);
+      expect(update.likeCount).toBe(1);
+      expect(update.viewsSyncedAt).toBeInstanceOf(Date);
+      // The genuinely-zero counters are still omitted, not zero-written.
+      expect(update.commentCount).toBeUndefined();
+      expect(update.shareCount).toBeUndefined();
+      expect(update.savedCount).toBeUndefined();
+    });
+
+    it("partial {comments: 21} (views absent) → only commentCount written; viewsSyncedAt stays omitted (freshness gates on a POSITIVE VIEW write, not any counter)", async () => {
+      feedWith({
+        platform: "instagram",
+        platform_post_id: "ig_partial",
+        posted_at: "2026-06-01T10:00:00Z",
+        caption: "ig-partial",
+        media: [{ thumbnail_url: "https://cdn/t.jpg" }],
+        metrics: { comments: 21 },
+      });
+      const { postForMeProvider } = await import("../post-for-me");
+
+      await postForMeProvider.syncPosts(makeAccount("INSTAGRAM"), { force: true });
+
+      const update = mockUpsert.mock.calls[0][0].update as Record<string, unknown>;
+      expect(update.commentCount).toBe(21);
+      expect(update.viewCount).toBeUndefined();
+      expect(update.viewsSyncedAt).toBeUndefined();
+      expect(update.viewsFrozen).toBe(false);
+    });
+
+    it("TRUE cross-account negative — a same-caption phantom owned only by another account is never promoted/written by this account's sync (mirrors #878's FB pattern)", async () => {
+      // acc-A syncs; a phantom with the IDENTICAL caption/time exists but
+      // belongs ONLY to acc-B. The ripplePhantoms query is scoped by
+      // connectedAccountId, so acc-B's phantom must never even enter acc-A's
+      // candidate pool — simulate that real DB filtering behavior instead of
+      // an unconditional stub, so a regression that drops the scoping filter
+      // would actually fail this test.
+      const allPhantoms = [
+        {
+          id: "phantom-acc-A",
+          connectedAccountId: "acc-A",
+          caption: "shared reel caption",
+          postedAt: new Date("2026-06-01T10:00:00Z"),
+        },
+        {
+          id: "phantom-acc-B",
+          connectedAccountId: "acc-B",
+          caption: "shared reel caption",
+          postedAt: new Date("2026-06-01T10:00:00Z"),
+        },
+      ];
+      mockFindMany.mockImplementation(
+        async (args: { where: { connectedAccountId: string } }) =>
+          allPhantoms
+            .filter((p) => p.connectedAccountId === args.where.connectedAccountId)
+            .map(({ connectedAccountId: _omit, ...rest }) => rest),
+      );
+      mockFindUnique.mockResolvedValue(null); // no native row yet → phantom branch
+      feedWith({
+        platform: "instagram",
+        platform_post_id: "ig_native_promoted",
+        posted_at: "2026-06-01T10:00:00Z",
+        caption: "shared reel caption",
+        media: [{ thumbnail_url: "https://cdn/t.jpg" }],
+        metrics: { views: 50 },
+      });
+      const { postForMeProvider } = await import("../post-for-me");
+
+      const res = await postForMeProvider.syncPosts(
+        makeAccount("INSTAGRAM", { id: "acc-A" }),
+        { force: true },
+      );
+
+      expect(res).toEqual({ synced: 1, errors: 0 });
+      expect(mockFindMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: expect.objectContaining({ connectedAccountId: "acc-A" }),
+        }),
+      );
+      expect(mockUpdateMany).toHaveBeenCalledTimes(1);
+      const claim = mockUpdateMany.mock.calls[0][0] as { where: { id: string } };
+      // Only acc-A's own phantom is ever eligible — acc-B's row is
+      // structurally excluded before promotion is even attempted.
+      expect(claim.where.id).toBe("phantom-acc-A");
+    });
   });
 
-  it("Instagram real metrics write the full payload shape (all five counters + freshness)", async () => {
-    feedWith({
-      platform: "instagram",
-      platform_post_id: "ig_2",
-      posted_at: "2026-06-01T10:00:00Z",
-      caption: "ig2",
-      media: [{ thumbnail_url: "https://cdn/t.jpg" }],
-      metrics: { views: 100, likes: 5, comments: 2, shares: 1, saved: 3 },
-    });
-    const { postForMeProvider } = await import("../post-for-me");
+  describe("TikTok", () => {
+    it("PIN CHANGE — sparse metrics {} → OLD: zeros written + viewsSyncedAt stamped. NEW: all counters + viewsSyncedAt omitted; viewsFrozen still false (unconditional, unchanged)", async () => {
+      feedWith({
+        platform: "tiktok",
+        platform_post_id: "tt_1",
+        posted_at: "2026-06-01T10:00:00Z",
+        caption: "tt",
+        media: [{ thumbnail_url: "https://cdn/t.jpg" }],
+        metrics: {},
+      });
+      const { postForMeProvider } = await import("../post-for-me");
 
-    await postForMeProvider.syncPosts(makeAccount("INSTAGRAM"), { force: true });
+      await postForMeProvider.syncPosts(makeAccount("TIKTOK"), { force: true });
 
-    const update = mockUpsert.mock.calls[0][0].update as Record<string, unknown>;
-    expect(update).toMatchObject({
-      viewCount: 100,
-      likeCount: 5,
-      commentCount: 2,
-      shareCount: 1,
-      savedCount: 3,
-      viewsFrozen: false,
+      const update = mockUpsert.mock.calls[0][0].update as Record<string, unknown>;
+      expect(update.viewCount).toBeUndefined();
+      expect(update.likeCount).toBeUndefined();
+      expect(update.commentCount).toBeUndefined();
+      expect(update.shareCount).toBeUndefined();
+      expect(update.savedCount).toBeUndefined();
+      expect(update.viewsSyncedAt).toBeUndefined();
+      expect(update.viewsFrozen).toBe(false);
     });
-    expect(update.viewsSyncedAt).toBeInstanceOf(Date);
+
+    it("null/zero stored + zero incoming matches the FB precedent — a row that never had a positive value still just omits on a zero refresh", async () => {
+      feedWith({
+        platform: "tiktok",
+        platform_post_id: "tt_zero",
+        posted_at: "2026-06-01T10:00:00Z",
+        caption: "tt-zero",
+        media: [{ thumbnail_url: "https://cdn/t.jpg" }],
+        metrics: { view_count: 0, like_count: 0, comment_count: 0, share_count: 0 },
+      });
+      const { postForMeProvider } = await import("../post-for-me");
+
+      await postForMeProvider.syncPosts(makeAccount("TIKTOK"), { force: true });
+
+      const update = mockUpsert.mock.calls[0][0].update as Record<string, unknown>;
+      expect(update.viewCount).toBeUndefined();
+      expect(update.viewsSyncedAt).toBeUndefined();
+      expect(update.viewsFrozen).toBe(false);
+    });
+
+    it("real metrics still write the full payload (consumer *_count shape)", async () => {
+      feedWith({
+        platform: "tiktok",
+        platform_post_id: "tt_2",
+        posted_at: "2026-06-01T10:00:00Z",
+        caption: "tt2",
+        media: [{ thumbnail_url: "https://cdn/t.jpg" }],
+        metrics: { view_count: 5000, like_count: 50, comment_count: 2, share_count: 1 },
+      });
+      const { postForMeProvider } = await import("../post-for-me");
+
+      await postForMeProvider.syncPosts(makeAccount("TIKTOK"), { force: true });
+
+      const update = mockUpsert.mock.calls[0][0].update as Record<string, unknown>;
+      expect(update).toMatchObject({
+        viewCount: 5000,
+        likeCount: 50,
+        commentCount: 2,
+        shareCount: 1,
+        viewsFrozen: false,
+      });
+      expect(update.viewsSyncedAt).toBeInstanceOf(Date);
+    });
+
+    it("DECREASE to a smaller positive view count still writes", async () => {
+      feedWith({
+        platform: "tiktok",
+        platform_post_id: "tt_decrease",
+        posted_at: "2026-06-01T10:00:00Z",
+        caption: "tt-decrease",
+        media: [{ thumbnail_url: "https://cdn/t.jpg" }],
+        metrics: { view_count: 7, like_count: 0 },
+      });
+      const { postForMeProvider } = await import("../post-for-me");
+
+      await postForMeProvider.syncPosts(makeAccount("TIKTOK"), { force: true });
+
+      const update = mockUpsert.mock.calls[0][0].update as Record<string, unknown>;
+      expect(update.viewCount).toBe(7);
+      expect(update.viewsSyncedAt).toBeInstanceOf(Date);
+      expect(update.likeCount).toBeUndefined();
+    });
+
+    it("partial (only comments positive, views absent) → viewsSyncedAt stays omitted; viewsFrozen still unconditionally false", async () => {
+      feedWith({
+        platform: "tiktok",
+        platform_post_id: "tt_partial",
+        posted_at: "2026-06-01T10:00:00Z",
+        caption: "tt-partial",
+        media: [{ thumbnail_url: "https://cdn/t.jpg" }],
+        metrics: { comment_count: 9 },
+      });
+      const { postForMeProvider } = await import("../post-for-me");
+
+      await postForMeProvider.syncPosts(makeAccount("TIKTOK"), { force: true });
+
+      const update = mockUpsert.mock.calls[0][0].update as Record<string, unknown>;
+      expect(update.commentCount).toBe(9);
+      expect(update.viewCount).toBeUndefined();
+      expect(update.viewsSyncedAt).toBeUndefined();
+      expect(update.viewsFrozen).toBe(false);
+    });
   });
 
-  it("TikTok sparse metrics {} STILL write zeros + viewsFrozen:false + viewsSyncedAt", async () => {
-    feedWith({
-      platform: "tiktok",
-      platform_post_id: "tt_1",
-      posted_at: "2026-06-01T10:00:00Z",
-      caption: "tt",
-      media: [{ thumbnail_url: "https://cdn/t.jpg" }],
-      metrics: {},
+  describe("YouTube", () => {
+    it("PIN CHANGE — sparse metrics {} → OLD: zeros written + viewsSyncedAt stamped. NEW: all counters + viewsSyncedAt omitted; viewsFrozen still false (unconditional, unchanged)", async () => {
+      feedWith({
+        platform: "youtube",
+        platform_post_id: "yt_1",
+        posted_at: "2026-06-01T10:00:00Z",
+        caption: "yt",
+        media: [{ thumbnail_url: "https://cdn/t.jpg" }],
+        metrics: {},
+      });
+      const { postForMeProvider } = await import("../post-for-me");
+
+      await postForMeProvider.syncPosts(makeAccount("YOUTUBE"), { force: true });
+
+      const update = mockUpsert.mock.calls[0][0].update as Record<string, unknown>;
+      expect(update.viewCount).toBeUndefined();
+      expect(update.likeCount).toBeUndefined();
+      expect(update.commentCount).toBeUndefined();
+      expect(update.shareCount).toBeUndefined();
+      expect(update.savedCount).toBeUndefined();
+      expect(update.viewsSyncedAt).toBeUndefined();
+      expect(update.viewsFrozen).toBe(false);
     });
-    const { postForMeProvider } = await import("../post-for-me");
 
-    await postForMeProvider.syncPosts(makeAccount("TIKTOK"), { force: true });
+    it("PIN CHANGE — real metrics: OLD expected savedCount: 0 (written, since YouTube's DTO has no saved concept so normalizeMetrics hardcodes it). NEW expected savedCount: undefined (omitted) — the zero-guard cannot distinguish a hardcoded-0 from an absent field, by design. views/likes/comments/shares (all positive) are unaffected.", async () => {
+        feedWith({
+          platform: "youtube",
+          platform_post_id: "yt_2",
+          posted_at: "2026-06-01T10:00:00Z",
+          caption: "yt2",
+          media: [{ thumbnail_url: "https://cdn/t.jpg" }],
+          // `saved: 99` is a stray field YouTube's DTO doesn't define — still
+          // ignored (normalizeMetrics hardcodes savedCount: 0 for YOUTUBE).
+          metrics: { views: 400, likes: 20, comments: 6, shares: 3, saved: 99 },
+        });
+        const { postForMeProvider } = await import("../post-for-me");
 
-    const update = mockUpsert.mock.calls[0][0].update as Record<string, unknown>;
-    expect(update).toMatchObject({
-      viewCount: 0,
-      likeCount: 0,
-      commentCount: 0,
-      shareCount: 0,
-      savedCount: 0,
-      viewsFrozen: false,
+        await postForMeProvider.syncPosts(makeAccount("YOUTUBE"), { force: true });
+
+        const update = mockUpsert.mock.calls[0][0].update as Record<string, unknown>;
+        expect(update).toMatchObject({
+          viewCount: 400,
+          likeCount: 20,
+          commentCount: 6,
+          shareCount: 3,
+          viewsFrozen: false,
+        });
+        expect(update.savedCount).toBeUndefined();
+        expect(update.viewsSyncedAt).toBeInstanceOf(Date);
+      },
+    );
+
+    it("DECREASE to a smaller positive view count still writes", async () => {
+      feedWith({
+        platform: "youtube",
+        platform_post_id: "yt_decrease",
+        posted_at: "2026-06-01T10:00:00Z",
+        caption: "yt-decrease",
+        media: [{ thumbnail_url: "https://cdn/t.jpg" }],
+        metrics: { views: 12, likes: 0, comments: 0, shares: 0 },
+      });
+      const { postForMeProvider } = await import("../post-for-me");
+
+      await postForMeProvider.syncPosts(makeAccount("YOUTUBE"), { force: true });
+
+      const update = mockUpsert.mock.calls[0][0].update as Record<string, unknown>;
+      expect(update.viewCount).toBe(12);
+      expect(update.viewsSyncedAt).toBeInstanceOf(Date);
+      expect(update.likeCount).toBeUndefined();
+      expect(update.commentCount).toBeUndefined();
+      expect(update.shareCount).toBeUndefined();
     });
-    expect(update.viewsSyncedAt).toBeInstanceOf(Date);
-  });
 
-  it("YouTube sparse metrics {} STILL write zeros + viewsFrozen:false + viewsSyncedAt", async () => {
-    feedWith({
-      platform: "youtube",
-      platform_post_id: "yt_1",
-      posted_at: "2026-06-01T10:00:00Z",
-      caption: "yt",
-      media: [{ thumbnail_url: "https://cdn/t.jpg" }],
-      metrics: {},
+    it("partial (only shares positive, views absent) → viewsSyncedAt stays omitted; viewsFrozen still unconditionally false", async () => {
+      feedWith({
+        platform: "youtube",
+        platform_post_id: "yt_partial",
+        posted_at: "2026-06-01T10:00:00Z",
+        caption: "yt-partial",
+        media: [{ thumbnail_url: "https://cdn/t.jpg" }],
+        metrics: { shares: 4 },
+      });
+      const { postForMeProvider } = await import("../post-for-me");
+
+      await postForMeProvider.syncPosts(makeAccount("YOUTUBE"), { force: true });
+
+      const update = mockUpsert.mock.calls[0][0].update as Record<string, unknown>;
+      expect(update.shareCount).toBe(4);
+      expect(update.viewCount).toBeUndefined();
+      expect(update.viewsSyncedAt).toBeUndefined();
+      expect(update.viewsFrozen).toBe(false);
     });
-    const { postForMeProvider } = await import("../post-for-me");
-
-    await postForMeProvider.syncPosts(makeAccount("YOUTUBE"), { force: true });
-
-    const update = mockUpsert.mock.calls[0][0].update as Record<string, unknown>;
-    expect(update).toMatchObject({
-      viewCount: 0,
-      likeCount: 0,
-      commentCount: 0,
-      shareCount: 0,
-      savedCount: 0,
-      viewsFrozen: false,
-    });
-    expect(update.viewsSyncedAt).toBeInstanceOf(Date);
-  });
-
-  it("YouTube real metrics write the unconditional payload verbatim (views/likes/comments/shares); savedCount is ALWAYS 0 — YouTubePostMetricsDto has no saved concept, even when a stray `saved` field is present on the feed item", async () => {
-    feedWith({
-      platform: "youtube",
-      platform_post_id: "yt_2",
-      posted_at: "2026-06-01T10:00:00Z",
-      caption: "yt2",
-      media: [{ thumbnail_url: "https://cdn/t.jpg" }],
-      // `saved: 99` is a stray field YouTube's DTO doesn't define — must be
-      // ignored (normalizeMetrics hardcodes savedCount: 0 for YOUTUBE, unlike
-      // Instagram which reads `m.saved`).
-      metrics: { views: 400, likes: 20, comments: 6, shares: 3, saved: 99 },
-    });
-    const { postForMeProvider } = await import("../post-for-me");
-
-    await postForMeProvider.syncPosts(makeAccount("YOUTUBE"), { force: true });
-
-    const update = mockUpsert.mock.calls[0][0].update as Record<string, unknown>;
-    expect(update).toMatchObject({
-      viewCount: 400,
-      likeCount: 20,
-      commentCount: 6,
-      shareCount: 3,
-      savedCount: 0,
-      viewsFrozen: false,
-    });
-    expect(update.viewsSyncedAt).toBeInstanceOf(Date);
   });
 });
