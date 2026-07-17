@@ -116,22 +116,33 @@ export default function AdminInvoicesTab() {
         // Conflict class (owner decision "invoice notice"): a 409 from the
         // finalize(issue)/mark-paid CAS means the row was voided/changed
         // concurrently (invoice-CAS PR #871). ONLY these two routes' 409s are
-        // this class — a 500 (or a 409 from void/delete) keeps the existing
-        // generic banner below. Show the persistent notice + refresh action
-        // instead of a transient toast the admin could miss.
-        if (res.status === 409 && (action === "issue" || action === "mark-paid")) {
-          // Best-effort immediate reconciliation when the 409 body carries the
-          // authoritative row (issue's VOID-conflict path): id match required —
-          // never key a replacement on a foreign/mismatched id. mark-paid's
-          // conflict body carries no row, so this is a no-op there; either way
-          // the notice's Refresh action refetches the full list next.
-          if (data?.invoice && data.invoice.id === invoice.id) {
-            setInvoices((prev) => prev.map((i) => (i.id === invoice.id ? data.invoice : i)));
-          }
-          setConflictNotice(true);
-          return;
+        // this class — a 500 (or a 409 from void/delete) does NOT set the
+        // persistent notice; it falls straight to the generic banner below.
+        //
+        // This is ADDITIVE, not a replacement: the pre-existing hardened
+        // validation (round-8/round-9) for the specific "issue" 409-with-row
+        // case is preserved byte-for-byte (id match, VOID-only reconciliation,
+        // the exact "was voided by another action" toast) so a malformed,
+        // mismatched, non-VOID, or wrong-action 409 body still NEVER replaces
+        // the row. The persistent notice layers on top of whichever banner
+        // fires, giving the admin an explicit refresh action instead of
+        // relying on the auto-dismissing toast alone.
+        const isConflictClass = res.status === 409 && (action === "issue" || action === "mark-paid");
+        if (
+          isConflictClass &&
+          action === "issue" &&
+          data?.invoice &&
+          data.invoice.id === invoice.id &&
+          data.invoice.status === "VOID"
+        ) {
+          setInvoices((prev) => prev.map((i) => (i.id === invoice.id ? data.invoice : i)));
+          showBanner(`Error: Invoice ${invoice.invoiceNumber} was voided by another action`);
+        } else {
+          showBanner(`Error: ${data.error ?? "Action failed"}`);
         }
-        showBanner(`Error: ${data.error ?? "Action failed"}`);
+        if (isConflictClass) {
+          setConflictNotice(true);
+        }
         return;
       }
       setInvoices((prev) => prev.map((i) => (i.id === invoice.id ? data.invoice : i)));

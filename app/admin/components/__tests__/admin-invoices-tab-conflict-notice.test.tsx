@@ -143,9 +143,15 @@ describe("AdminInvoicesTab — conflict notice", () => {
 
     fireEvent.click(screen.getByTitle("Mark paid"));
 
+    // The persistent notice is ADDITIVE — it layers on top of the existing
+    // (pre-existing, round-8/9 hardened) specific error banner, it does not
+    // replace it.
     await screen.findByText(NOTICE_TEXT);
-    // Conflict class does NOT fall through to the generic error banner.
-    expect(screen.queryByText(/^Error:/)).not.toBeInTheDocument();
+    expect(
+      screen.getByText(
+        "Error: Invoice must be fully issued before it can be marked paid (status changed concurrently)",
+      ),
+    ).toBeInTheDocument();
 
     const getCallsBeforeRefresh = getCalls.length;
     fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
