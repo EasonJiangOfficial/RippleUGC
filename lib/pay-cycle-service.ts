@@ -1,23 +1,23 @@
 import { prisma } from "@/lib/prisma";
 import { Prisma, type PayCycle } from "@prisma/client";
 import { getOrCreateBrandCampaign } from "@/lib/brand-campaign";
-import { toNum, toNumOrNull } from "@/lib/money";
+import {
+  nextAutoCycleWindow,
+  type PayCycleCreateFrequency,
+  type AutoPayCycleFrequency,
+} from "@/lib/pay-cycle-dates";
+import { toNum, toNumOrNull, roundCents } from "@/lib/money";
 import {
   resolveRowRate,
   computeAggregatePay,
   type ViewBonus,
   type FallbackRate,
   type AggregateVideoInput,
+  type AggregatePayResult,
 } from "@/lib/pay-aggregate";
 import { sanitizeCpmTiers, type CpmTier } from "@/lib/pay-cpm";
 import { pickPreferredOverrideRow } from "@/lib/override-source";
 import {
-  nextAutoCycleWindow,
-  type PayCycleCreateFrequency,
-  type AutoPayCycleFrequency,
-} from "@/lib/pay-cycle-dates";
-import {
-  buildVideoEarningsBreakdown,
   type VideoEarningsCampaign,
   type VideoEarningsPostRow,
 } from "@/lib/video-earnings";
@@ -75,43 +75,53 @@ export interface LivePayCycleOwedEntry {
   totalPay: number;
 }
 
-function fallbackRateFromCampaign(campaign: VideoEarningsCampaign): FallbackRate {
-  return {
-    paymentPerVideo: toNum(campaign.paymentPerVideo),
-    basePayMinViews: campaign.basePayMinViews,
-    viewBonuses: (campaign.viewBonuses as ViewBonus[] | null) ?? [],
-    viewBonusMode: campaign.viewBonusMode,
-    cpmRatePerUnit: toNumOrNull(campaign.cpmRate ?? null),
-    cpmViewUnit: campaign.cpmViewUnit ?? 1000,
-    cpmCapViews: campaign.cpmCapViews ?? null,
-    cpmTiers: sanitizeCpmTiers((campaign.cpmTiers as CpmTier[] | null) ?? null),
-    cpmMode: campaign.cpmMode ?? "ADD",
-    cpmMinViews: campaign.cpmMinViews ?? null,
-    tierEvaluationMode: campaign.tierEvaluationMode ?? "PER_VIDEO",
-  };
-}
-
 /**
- * Live owed totals for an OPEN cycle, scoped to the brand's whole program:
- * connectedAccount.campaign.brandId === brandId (+ optional creator ids).
- * Snapshot-less legacy rows fall back to each post's own campaign rate.
+ * MONEY SEAM — pay native posts at close. The SINGLE eligible-posts selector
+ * shared by BOTH the live-owed preview (`calculateLivePayCycleOwedEntries`) and
+ * the authoritative close (`computePayCycleEntryValues`/`calculatePayCycleEntries`),
+ * so a creator can never see an owed amount in the preview that the close won't pay.
+ *
+ * Returns every PlatformPost on an account ATTACHED to one of the brand's
+ * campaigns (connectedAccount.campaign.brandId === brandId), still connected
+ * (disconnectedAt: null), whose `postedAt` falls in [periodStart, periodEnd)
+ * (upper bound EXCLUSIVE — a post at exactly `periodEnd` belongs to the next
+ * cycle, whose periodStart equals this periodEnd). An optional `creatorIds`
+ * narrows to specific creators (the roster/snapshot preview surfaces); an empty
+ * list short-circuits to no posts.
+ *
+ * Crucially this INCLUDES PFM-feed-synced NATIVE posts — a PlatformPost that has
+ * no ScheduledPost of its own. A native-only creator (zero ScheduledPosts, real
+ * PlatformPosts on an attached account) is a first-class payee. Because the set
+ * is keyed on PlatformPost IDENTITY, a post that ALSO originated from a
+ * published ScheduledPost is counted EXACTLY ONCE — there is no union of two
+ * reads to double-count (HARD REQ 1).
+ *
+ * `db` defaults to the module `prisma`; the close passes its transaction client
+ * (`tx`) so this read runs INSIDE the boundary-locked close transaction — a
+ * metric write landing mid-close (PFM hourly / Apify 6h) is serialized by the
+ * boundary lock and cannot produce a torn read (HARD REQ 2).
  */
-export async function calculateLivePayCycleOwedEntries(params: {
+export async function selectEligiblePayCyclePosts(params: {
   brandId: string;
   periodStart: Date;
   periodEnd: Date;
-  campaign: VideoEarningsCampaign;
   creatorIds?: string[];
-}): Promise<Map<string, LivePayCycleOwedEntry>> {
-  if (params.creatorIds && params.creatorIds.length === 0) {
-    return new Map();
-  }
-
-  const platformPosts = await prisma.platformPost.findMany({
+  db?: Prisma.TransactionClient;
+}): Promise<BrandScopedVideoEarningsPostRow[]> {
+  if (params.creatorIds && params.creatorIds.length === 0) return [];
+  const db = params.db ?? prisma;
+  return db.platformPost.findMany({
     where: {
       connectedAccount: {
         ...(params.creatorIds ? { userId: { in: params.creatorIds } } : {}),
+        // Attachment is via the ACCOUNT's campaign (connectedAccount.campaign).
+        // A native post's account is attached to a brand campaign exactly like a
+        // scheduled post's — the earning eligibility is the account attachment,
+        // never whether the platform posted the content.
         campaign: { brandId: params.brandId },
+        // Detachment semantics (HARD REQ 4): an account DISCONNECTED from the
+        // campaign before close drops out of BOTH paths — the read filters
+        // disconnectedAt: null, exactly as the preview always has.
         disconnectedAt: null,
       },
       postedAt: { gte: params.periodStart, lt: params.periodEnd },
@@ -138,8 +148,8 @@ export async function calculateLivePayCycleOwedEntries(params: {
       manualEarningsOverride: true,
       // Override attribution: buildVideoEarningsBreakdown prefers a BRAND-set
       // override over a SELF/legacy one when a matched group carries more than
-      // one, so the live-owed preview never pays a creator's rival amount over
-      // the brand's decision (money-safety, parity with the close path).
+      // one, so the pay never pays a creator's rival amount over the brand's
+      // decision (money-safety, identical on preview and close).
       overrideSource: true,
       unifiedVideoLink: { select: { unifiedVideoId: true } },
       connectedAccount: {
@@ -151,43 +161,192 @@ export async function calculateLivePayCycleOwedEntries(params: {
     },
     orderBy: { postedAt: "desc" },
   });
+}
 
-  const postsByCreator = new Map<string, BrandScopedVideoEarningsPostRow[]>();
-  for (const post of platformPosts) {
-    const list = postsByCreator.get(post.connectedAccount.userId) ?? [];
-    list.push(post);
-    postsByCreator.set(post.connectedAccount.userId, list);
+/** The campaign's CURRENT rate as the fallback for snapshot-less legacy rows. */
+function fallbackRateFromCampaign(campaign: VideoEarningsCampaign): FallbackRate {
+  return {
+    paymentPerVideo: toNum(campaign.paymentPerVideo),
+    basePayMinViews: campaign.basePayMinViews,
+    viewBonuses: (campaign.viewBonuses as ViewBonus[] | null) ?? [],
+    viewBonusMode: campaign.viewBonusMode,
+    cpmRatePerUnit: toNumOrNull(campaign.cpmRate ?? null),
+    cpmViewUnit: campaign.cpmViewUnit ?? 1000,
+    cpmCapViews: campaign.cpmCapViews ?? null,
+    cpmTiers: sanitizeCpmTiers((campaign.cpmTiers as CpmTier[] | null) ?? null),
+    cpmMode: campaign.cpmMode ?? "ADD",
+    cpmMinViews: campaign.cpmMinViews ?? null,
+    tierEvaluationMode: campaign.tierEvaluationMode ?? "PER_VIDEO",
+  };
+}
+
+/**
+ * Reduce ONE creator's eligible PlatformPost rows to their canonical pay
+ * aggregate via the SHARED `computeAggregatePay` (lib/pay-aggregate) — the SINGLE
+ * source of truth the brand ledger also uses. LINEAR in the creator's post count:
+ * it groups by cross-platform video, collapses each group to its best (most-viewed)
+ * platform, and runs the aggregate ONCE.
+ *
+ * This is the exact grouping + AggregateVideoInput construction that
+ * `buildVideoEarningsBreakdown` runs for its aggregate lines, so the preview and
+ * the pay cycle produce IDENTICAL creator totals — WITHOUT the per-video display
+ * attribution (`alignRevenueWithAggregate`) that the breakdown adds for the UI and
+ * that made a per-group re-aggregation O(videos²) per creator. The pay cycle needs
+ * only the creator-level aggregate, so it must not pay that quadratic cost inside
+ * the boundary-locked close transaction.
+ */
+function aggregateCreatorPay(
+  posts: BrandScopedVideoEarningsPostRow[],
+  campaign: VideoEarningsCampaign,
+): AggregatePayResult {
+  // Group by unifiedVideoId (a cross-platform video is ONE video paid once) or,
+  // for an unmatched row, its own PlatformPost id — identical keying to
+  // buildVideoEarningsBreakdown.
+  const groups = new Map<string, BrandScopedVideoEarningsPostRow[]>();
+  for (const row of posts) {
+    const uvid = row.unifiedVideoLink?.unifiedVideoId ?? null;
+    const key = uvid ? `u:${uvid}` : `s:${row.id}`;
+    const list = groups.get(key) ?? [];
+    list.push(row);
+    groups.set(key, list);
   }
+
+  const videoInputs: AggregateVideoInput[] = [];
+  for (const [, rows] of groups) {
+    // Best (most-viewed) platform drives the pay structure; equal-view ties break
+    // on the stable PlatformPost id so `best` is deterministic across surfaces (F3).
+    const best = rows.reduce((a, b) =>
+      b.viewCount > a.viewCount || (b.viewCount === a.viewCount && b.id > a.id)
+        ? b
+        : a,
+    );
+    videoInputs.push({
+      bestViews: best.viewCount,
+      // Each row's rate comes from its sync-time snapshot; the post's own
+      // campaign (or the cycle campaign) is the fallback for legacy rows.
+      rate: resolveRowRate(
+        best,
+        fallbackRateFromCampaign(best.connectedAccount.campaign ?? campaign),
+      ),
+      // A BRAND-set override outranks a SELF/legacy one when a matched group
+      // carries more than one; deterministic regardless of row order.
+      override:
+        pickPreferredOverrideRow(
+          rows.filter((r) => r.manualEarningsOverride !== null),
+        )?.manualEarningsOverride ?? null,
+      // Excluded when ANY platform row is excludeFromEarnings OR markedIrrelevant
+      // — the whole video is then $0 and its views leave the bonus aggregate.
+      excluded: rows.some(
+        (r) => r.excludeFromEarnings || r.markedIrrelevantAt !== null,
+      ),
+      postedAt: best.postedAt,
+      dealKey: best.id,
+    });
+  }
+
+  return computeAggregatePay(videoInputs);
+}
+
+/**
+ * Group the eligible posts by creator and reduce each to their canonical pay
+ * aggregate. Consumed by BOTH the preview (`calculateLivePayCycleOwedEntries`)
+ * and the close (`computePayCycleEntryValues`), so the two produce byte-identical
+ * per-creator totals BY CONSTRUCTION (identical selector + identical aggregate).
+ *
+ * Defense in depth (dual-account F1): the brand's OWN id is dropped so neither
+ * path can ever pay the org its own owner (an org-root campaign that leaked into
+ * a creator post upstream). Dropping it BEFORE the caller computes its active
+ * set means the close's stale-row deleteMany purges any historical self-payment
+ * entry, and the upsert loop never re-creates it.
+ */
+function computePayCycleAggregatesByCreator(
+  posts: BrandScopedVideoEarningsPostRow[],
+  campaign: VideoEarningsCampaign,
+  brandId: string,
+): Map<string, AggregatePayResult> {
+  const postsByCreator = new Map<string, BrandScopedVideoEarningsPostRow[]>();
+  for (const post of posts) {
+    const creatorId = post.connectedAccount.userId;
+    const list = postsByCreator.get(creatorId) ?? [];
+    list.push(post);
+    postsByCreator.set(creatorId, list);
+  }
+
+  if (postsByCreator.has(brandId)) {
+    console.error(
+      `[pay-cycle] BLOCKED self-payment: creatorId === brandId (${brandId}). ` +
+        `The org-root program campaign leaked into a creator post — investigate ` +
+        `the upstream campaign-scope guards.`,
+    );
+    postsByCreator.delete(brandId);
+  }
+
+  const aggregates = new Map<string, AggregatePayResult>();
+  for (const [creatorId, rows] of postsByCreator) {
+    aggregates.set(creatorId, aggregateCreatorPay(rows, campaign));
+  }
+  return aggregates;
+}
+
+/**
+ * Map one creator's aggregate to the pay-cycle owed shape (the numbers BOTH the
+ * preview and close carry). Every money line is rounded to whole cents (2dp = the
+ * Decimal(12,2) PayCycleEntry columns), so the preview's numbers and the close's
+ * persisted Decimals are identical to the cent — the Wise-eligible SET digest
+ * derived from either agrees BY CONSTRUCTION.
+ */
+function owedFromAggregate(agg: AggregatePayResult): {
+  videoCount: number;
+  totalViews: number;
+  basePay: number;
+  bonusPay: number;
+  cpmPay: number;
+  totalPay: number;
+} {
+  return {
+    videoCount: agg.videoCount,
+    totalViews: agg.totalViews,
+    basePay: roundCents(toNum(agg.basePay)),
+    bonusPay: roundCents(toNum(agg.bonusPay)),
+    cpmPay: roundCents(toNum(agg.cpmPay)),
+    totalPay: roundCents(toNum(agg.totalPay)),
+  };
+}
+
+/**
+ * Live owed totals for an OPEN cycle, scoped to the brand's whole program:
+ * connectedAccount.campaign.brandId === brandId (+ optional creator ids).
+ * Snapshot-less legacy rows fall back to each post's own campaign rate.
+ *
+ * MONEY SEAM: uses the SHARED `selectEligiblePayCyclePosts` selector and the
+ * SHARED `computePayCycleAggregatesByCreator` — the exact same set + math the
+ * authoritative close runs, so this preview can never promise an owed amount the
+ * close won't pay (native posts included).
+ */
+export async function calculateLivePayCycleOwedEntries(params: {
+  brandId: string;
+  periodStart: Date;
+  periodEnd: Date;
+  campaign: VideoEarningsCampaign;
+  creatorIds?: string[];
+}): Promise<Map<string, LivePayCycleOwedEntry>> {
+  const posts = await selectEligiblePayCyclePosts({
+    brandId: params.brandId,
+    periodStart: params.periodStart,
+    periodEnd: params.periodEnd,
+    creatorIds: params.creatorIds,
+  });
+
+  const aggregates = computePayCycleAggregatesByCreator(
+    posts,
+    params.campaign,
+    params.brandId,
+  );
 
   const entries = new Map<string, LivePayCycleOwedEntry>();
-  for (const [creatorId, rows] of postsByCreator) {
-    // Defense in depth (dual-account F1): never show the org paying its own owner
-    // (creatorId === brandId). Mirrors the authoritative calculatePayCycleEntries
-    // backstop so the live/preview totals can't diverge from what actually pays.
-    if (creatorId === params.brandId) {
-      console.error(
-        `[pay-cycle] live-owed BLOCKED self-payment: creatorId === brandId ` +
-          `(${params.brandId}). Org-root campaign leaked into a creator post upstream.`,
-      );
-      continue;
-    }
-    const breakdown = buildVideoEarningsBreakdown(params.campaign, rows, {
-      fallbackCampaignForPost: (post) =>
-        post.connectedAccount.campaign ?? params.campaign,
-    });
-    entries.set(creatorId, {
-      creatorId,
-      videoCount: breakdown.videos.filter(
-        (v) => !v.excluded && !v.markedIrrelevant,
-      ).length,
-      totalViews: breakdown.bonus.totalViews,
-      basePay: breakdown.bonus.basePay,
-      bonusPay: breakdown.bonus.amount,
-      cpmPay: breakdown.cpm.amount,
-      totalPay: breakdown.totalEarnings,
-    });
+  for (const [creatorId, agg] of aggregates) {
+    entries.set(creatorId, { creatorId, ...owedFromAggregate(agg) });
   }
-
   return entries;
 }
 
@@ -262,323 +421,65 @@ async function computePayCycleEntryValues(
 
   if (!payCycle) throw new Error("Pay cycle not found");
 
-  // Campaign is used as a FALLBACK only — for legacy ScheduledPosts whose
-  // PostTargets have no linked PlatformPost (and thus no snapshot). Each
-  // post / target normally carries its own snapshot from sync time —
-  // including the override-resolved values for creators with a
-  // CreatorPaymentOverride (resolved at SNAPSHOT time, never here).
+  // MONEY SEAM — pay native posts at close. The close now reads the SAME
+  // eligible-post set as the live-owed preview via the shared selector: every
+  // PlatformPost on an attached account whose postedAt falls in [periodStart,
+  // periodEnd), NATIVE (PFM-feed-synced) posts INCLUDED. It NO LONGER reads
+  // ScheduledPost targets — a native-only creator has NO ScheduledPost, so the
+  // old targets-only read paid them $0 while the preview/ledger already showed
+  // them owed. That was the UNDERPAYMENT bug this seam closes. Because the set
+  // is keyed on PlatformPost identity, a post that ALSO came from a published
+  // ScheduledPost is counted EXACTLY ONCE (no union → no double-pay, HARD REQ 1).
+  //
+  // `db` is the close's transaction client, so the read runs INSIDE the boundary
+  // lock — a metric write landing mid-close can't produce a torn read (HARD
+  // REQ 2). The campaign is the per-post current-rate FALLBACK for snapshot-less
+  // legacy rows (each post normally carries its own sync-time snapshot,
+  // including override-resolved values for creators with a CreatorPaymentOverride).
   const { campaign } = payCycle;
-  // campaign.paymentPerVideo / cpmRate are Decimal columns — collapse to
-  // plain numbers for the per-video rate (a single rate; accumulation below
-  // uses Decimal). Defensive ?? on the cpm fields keeps legacy/partial
-  // campaign shapes (tests, old fixtures) at "no CPM" instead of NaN.
-  const posts = await db.scheduledPost.findMany({
-    where: {
-      campaign: { brandId: payCycle.brandId },
-      // PARTIALLY_PUBLISHED posts (added 2026-05-21) have live targets that
-      // earned views — they MUST be paid. Excluding them would underpay the
-      // creator for already-live content. Per-target earnings are filtered
-      // below by `publishedAt` so failed targets in a partial post still
-      // contribute zero (no platformPostId / no viewCount).
-      status: { in: ["PUBLISHED", "PARTIALLY_PUBLISHED"] },
-      targets: {
-        some: {
-          connectedAccount: {
-            campaign: { brandId: payCycle.brandId },
-            disconnectedAt: null,
-          },
-          // Upper bound is EXCLUSIVE (lt) to prevent a post published at
-          // exactly `periodEnd` from being counted in both this cycle and
-          // the next one (which has `periodStart = previousCycle.periodEnd`).
-          publishedAt: {
-            gte: payCycle.periodStart,
-            lt: payCycle.periodEnd,
-          },
-        },
-      },
-    },
-    include: {
-      campaign: { select: payCycleEarningsCampaignSelect },
-      targets: {
-        where: {
-          connectedAccount: {
-            campaign: { brandId: payCycle.brandId },
-            disconnectedAt: null,
-          },
-        },
-        select: {
-          viewCount: true,
-          platformPostId: true,
-          connectedAccountId: true,
-        },
-      },
-    },
+  const posts = await selectEligiblePayCyclePosts({
+    brandId: payCycle.brandId,
+    periodStart: payCycle.periodStart,
+    periodEnd: payCycle.periodEnd,
+    db,
   });
 
-  // Pull all linked PlatformPost rows (with their snapshots) in ONE query so
-  // we can read the per-post pay rate without an N+1.
-  const platformPostKeys = posts
-    .flatMap((p) => p.targets)
-    .filter((t) => t.platformPostId !== null)
-    .map((t) => ({
-      connectedAccountId: t.connectedAccountId,
-      platformPostId: t.platformPostId as string,
-    }));
+  // Group by creator and run the SHARED aggregate helper — the SAME code the
+  // live-owed preview runs (computePayCycleAggregatesByCreator → the canonical
+  // computeAggregatePay). Cross-platform collapse by unifiedVideoId,
+  // excluded/markedIrrelevant → $0 and out of the bonus aggregate, and BRAND-set
+  // override precedence are ALL identical to the preview by construction, so the
+  // close pays EXACTLY what the preview showed. The self-payment guard (drop the
+  // brand's OWN id) lives in the helper and runs BEFORE the caller computes its
+  // active set, so calculatePayCycleEntries' stale-row deleteMany purges any
+  // historical self-payment entry and the upsert loop never re-creates it.
+  const aggregates = computePayCycleAggregatesByCreator(
+    posts,
+    campaign,
+    payCycle.brandId,
+  );
 
-  const platformPostRows = platformPostKeys.length === 0
-    ? []
-    : await db.platformPost.findMany({
-        where: {
-          connectedAccount: {
-            campaign: { brandId: payCycle.brandId },
-            disconnectedAt: null,
-          },
-          OR: platformPostKeys.map((k) => ({
-            connectedAccountId: k.connectedAccountId,
-            platformPostId: k.platformPostId,
-          })),
-        },
-        select: {
-          // PlatformPost primary key — used BOTH as the deterministic final
-          // tiebreak when a group carries more than one override (shared
-          // override-resolver parity) AND as the stable per-row key for the
-          // latest-deal vote + best-platform tie-break (#836 F3).
-          id: true,
-          connectedAccountId: true,
-          platformPostId: true,
-          // PlatformPost.viewCount is the source of truth for paid views —
-          // it is what /api/finances reads and what the PFM (Performance &
-          // Finance) sync keeps fresh. PostTarget.viewCount is only used as a
-          // legacy fallback for targets that never minted a PlatformPost row.
-          viewCount: true,
-          // postedAt lets us pick the bonus-tier table DETERMINISTICALLY (the
-          // chronologically-latest video's snapshot = the latest deal) instead
-          // of relying on the unordered Map iteration order, which made the
-          // bonus non-deterministic when tiers changed mid-cycle.
-          postedAt: true,
-          // excludeFromEarnings mirrors /api/finances: an excluded video earns
-          // $0 and its views must NOT count toward the creator's bonus aggregate.
-          excludeFromEarnings: true,
-          // markedIrrelevantAt ("Mark Irrelevant", brand-side) composes with
-          // excludeFromEarnings below: an irrelevant video is paid $0 and its
-          // views never reach the bonus aggregate — the brand disowned it.
-          markedIrrelevantAt: true,
-          paymentPerVideoSnapshot: true,
-          basePayMinViewsSnapshot: true,
-          viewBonusesSnapshot: true,
-          viewBonusModeSnapshot: true,
-          cpmRateSnapshot: true,
-          cpmViewUnitSnapshot: true,
-          cpmCapViewsSnapshot: true,
-          cpmTiersSnapshot: true,
-          cpmModeSnapshot: true,
-          cpmMinViewsSnapshot: true,
-          tierEvaluationModeSnapshot: true,
-          manualEarningsOverride: true,
-          // Override attribution: a BRAND-set override outranks a SELF/legacy
-          // one when a matched group carries more than one, so the pay cycle
-          // never pays a creator's rival amount over the brand's decision.
-          overrideSource: true,
-          connectedAccount: {
-            select: {
-              campaign: { select: payCycleEarningsCampaignSelect },
-            },
-          },
-          // The cross-platform matcher links the same video's platform posts
-          // under one unifiedVideoId. We group by it below so a video posted
-          // to IG + TikTok + YouTube is paid ONCE, on its best platform.
-          unifiedVideoLink: { select: { unifiedVideoId: true } },
-        },
-        // Explicit, stable order so a group's override resolution (below) is
-        // deterministic regardless of the DB's natural row order.
-        orderBy: { postedAt: "desc" },
-      });
-
-  const platformPostMap = new Map<string, (typeof platformPostRows)[number]>();
-  for (const row of platformPostRows) {
-    platformPostMap.set(`${row.connectedAccountId}:${row.platformPostId}`, row);
-  }
-
-  // resolveRowRate + the aggregate-bonus math now live in lib/pay-aggregate.ts
-  // so this calc and the brand-facing breakdown can never diverge.
-
-  // Group every published platform row into VIDEO groups, keyed by the
-  // cross-platform matcher's unifiedVideoId (so the SAME video on IG + TikTok
-  // + YouTube is ONE video), falling back to the scheduled-post id for rows
-  // not yet matched. Each group is paid ONCE, on its best (most-viewed)
-  // platform. Previously the loop counted each ScheduledPost as a separate
-  // video and summed cross-platform views, so a matched cross-platform video
-  // paid base pay TWICE and tier-matched on inflated 2x views — the
-  // double-payment bug.
-  interface VideoRow {
-    // PlatformPost id (empty string for a legacy target with no linked row —
-    // such a row never carries an override, so it is never an override
-    // candidate). Used only as the deterministic override tiebreak.
-    id: string;
-    viewCount: number;
-    // Stable unique key for the deterministic latest-deal vote + best-platform
-    // tie-break (the linked PlatformPost id, or a stable target composite when
-    // no post is linked) — F3.
-    dealKey: string;
-    rate: ReturnType<typeof resolveRowRate>;
-    override: Prisma.Decimal | null;
-    // Attribution of `override` ("BRAND" | "SELF" | null) — lets the group
-    // collapse prefer a brand-set amount over a creator's rival override.
-    overrideSource: string | null;
-    // True when the linked PlatformPost is flagged excludeFromEarnings OR
-    // markedIrrelevantAt ("Mark Irrelevant" composes with the pay-only flag) —
-    // the whole video group is then skipped (no base pay, no override, no
-    // views in the bonus aggregate), matching /api/finances ($0).
-    excluded: boolean;
-    // Posting time of the linked PlatformPost (null for legacy targets without
-    // a snapshot). Used only to pick the cycle's bonus-tier table from the
-    // chronologically-latest video — the "latest deal" — deterministically.
-    postedAt: Date | null;
-  }
-  const creatorVideoGroups = new Map<string, Map<string, VideoRow[]>>();
-  for (const post of posts) {
-    // A ScheduledPost is ONE video; its targets are that video on different
-    // platforms, which the matcher links under a single unifiedVideoId (a post
-    // never spans two unified videos). Take the first non-null one. A target
-    // with no platformPostId (failed publish) contributes 0 views but stays in
-    // the post's group, so it never spawns a phantom extra video.
-    let unifiedVideoId: string | null = null;
-    const postRows: VideoRow[] = [];
-    for (const target of post.targets) {
-      const row =
-        target.platformPostId !== null
-          ? platformPostMap.get(
-              `${target.connectedAccountId}:${target.platformPostId}`,
-            )
-          : undefined;
-      if (!unifiedVideoId && row?.unifiedVideoLink?.unifiedVideoId) {
-        unifiedVideoId = row.unifiedVideoLink.unifiedVideoId;
-      }
-      postRows.push({
-        id: row?.id ?? "",
-        // Source of truth: PlatformPost.viewCount (kept fresh by the PFM sync
-        // and the value /api/finances pays on). It is a non-null `@default(0)`
-        // column in prod, so a linked row always carries a number. Fall back to
-        // the legacy PostTarget.viewCount only when there is no linked
-        // PlatformPost row (or, defensively, when the row carries no count).
-        viewCount: row?.viewCount ?? target.viewCount ?? 0,
-        // Stable per-row key: the PlatformPost id when linked, else a stable
-        // target composite (a failed-publish target has no post) — F3.
-        dealKey:
-          row?.id ??
-          `t:${target.connectedAccountId}:${target.platformPostId ?? ""}`,
-        rate: resolveRowRate(
-          row,
-          fallbackRateFromCampaign(
-            row?.connectedAccount?.campaign ?? post.campaign ?? campaign,
-          ),
-        ),
-        override: row?.manualEarningsOverride ?? null,
-        overrideSource: row?.overrideSource ?? null,
-        excluded:
-          (row?.excludeFromEarnings ?? false) ||
-          (row?.markedIrrelevantAt ?? null) !== null,
-        postedAt: row?.postedAt ?? null,
-      });
-    }
-    // Posts sharing a unifiedVideoId (the same video cross-posted as separate
-    // IG/TikTok posts, then matched) collapse into one group; unmatched posts
-    // stand alone under their own id.
-    const groupKey = unifiedVideoId ? `u:${unifiedVideoId}` : `s:${post.id}`;
-    const byKey =
-      creatorVideoGroups.get(post.userId) ?? new Map<string, VideoRow[]>();
-    const rows = byKey.get(groupKey) ?? [];
-    rows.push(...postRows);
-    byKey.set(groupKey, rows);
-    creatorVideoGroups.set(post.userId, byKey);
-  }
-
-  // Defense in depth (dual-account F1): a video group keyed by the brand's OWN
-  // id means a PUBLISHED post had creatorId === brandId — the org would pay its
-  // own owner. That can only arise if the org-root program campaign leaked into
-  // a creator post upstream (the primary guards live in GET /api/campaigns and
-  // the POST/draft/move post paths). DROP it here and log LOUDLY so the leak is
-  // visible. Removing it BEFORE activeCreatorIds is computed also means the
-  // stale-row deleteMany below purges any historical self-payment entry (it is
-  // no longer in activeCreatorIds), and the upsert loop never re-creates it.
-  if (creatorVideoGroups.has(payCycle.brandId)) {
-    console.error(
-      `[pay-cycle] BLOCKED self-payment: creatorId === brandId (${payCycle.brandId}) ` +
-        `on payCycle ${payCycleId}. The org-root program campaign leaked into a ` +
-        `creator post — investigate the upstream campaign-scope guards.`,
-    );
-    creatorVideoGroups.delete(payCycle.brandId);
-  }
-
-  // Compute (in memory) the per-creator owed values from each video group. NO writes —
-  // the persisting wrapper (calculatePayCycleEntries) does the delete/upsert/total
-  // rewrite; the preview (computePreviewPayCycleEntries) consumes this map WITHOUT
-  // persisting (I-1). Every creator in creatorVideoGroups gets an entry (even $0), matching
-  // the pre-I upsert behaviour so the persisted set and the preview agree exactly.
+  // Every creator with eligible posts gets an entry (even $0), matching the
+  // pre-fix upsert behaviour so the persisted set and the preview agree exactly.
   const result = new Map<string, ComputedPayCycleEntry>();
-  for (const [creatorId, groups] of creatorVideoGroups) {
-    // Collapse each video group to its best (most-viewed) platform row, then
-    // hand the set to the SHARED aggregate-pay helper. The per-video bonus +
-    // base + override math (and the deterministic latest-deal tier table) live
-    // in lib/pay-aggregate.ts so this calc and the brand-facing breakdown can
-    // never diverge.
-    const videoInputs: AggregateVideoInput[] = [];
-    for (const [, rows] of groups) {
-      // The platform with the MOST views drives this video's pay structure
-      // (base-pay qualification, tier table, and the views it contributes to
-      // the creator's aggregate) — never the sum across platforms.
-      // Equal-view ties break on the stable dealKey so `best` is deterministic
-      // across surfaces (F3).
-      const best = rows.reduce((a, b) =>
-        b.viewCount > a.viewCount ||
-        (b.viewCount === a.viewCount && b.dealKey > a.dealKey)
-          ? b
-          : a,
-      );
-      videoInputs.push({
-        bestViews: best.viewCount,
-        rate: best.rate,
-        // A manual override on ANY of the video's platform rows sets its pay.
-        // A BRAND-set override outranks a SELF/legacy one when a matched group
-        // carries more than one, and the pick is deterministic regardless of row
-        // order (shared resolver: money-safety — the pay cycle must never pay a
-        // creator's rival amount over the brand's decision, and must agree with
-        // finances/buildVideoEarningsBreakdown on WHICH decision survives).
-        override:
-          pickPreferredOverrideRow(rows.filter((r) => r.override !== null))
-            ?.override ?? null,
-        // Excluded when ANY of its platform rows is flagged (mirrors finances'
-        // `posts.some(p => p.excludeFromEarnings)`).
-        excluded: rows.some((r) => r.excluded),
-        postedAt: best.postedAt,
-        dealKey: best.dealKey,
-      });
-    }
-
-    const agg = computeAggregatePay(videoInputs);
+  for (const [creatorId, agg] of aggregates) {
+    const owed = owedFromAggregate(agg);
     result.set(creatorId, {
-      videoCount: agg.videoCount,
-      totalViews: agg.totalViews,
-      basePay: agg.basePay,
-      bonusPay: agg.bonusPay,
+      videoCount: owed.videoCount,
+      totalViews: owed.totalViews,
+      // buildVideoEarningsBreakdown already rounds every money line to whole
+      // cents (2dp = the Decimal(12,2) PayCycleEntry columns). Wrapping the
+      // number in Decimal preserves it exactly, and the preview returns the SAME
+      // numbers, so preview-cents and close-cents (and the Wise-eligible SET
+      // digest derived from either) agree BY CONSTRUCTION — the two paths run
+      // the IDENTICAL helper. This subsumes the old L-5 "round here" safeguard:
+      // there is no longer a second compute path that could round differently.
+      basePay: new Prisma.Decimal(owed.basePay),
+      bonusPay: new Prisma.Decimal(owed.bonusPay),
       // CPM earnings are their own entry line (never folded into basePay /
-      // bonusPay); totalPay = base/bonus combination + cpmPay + overrides —
-      // see lib/pay-aggregate.ts for the REPLACE/ADD interaction.
-      cpmPay: agg.cpmPay,
-      // L-5 (Lens-2 LOW#2): round totalPay to whole cents (2dp = the Decimal(12,2)
-      // PayCycleEntry.totalPay column precision) at this SHARED compute-core boundary,
-      // so BOTH consumers carry the IDENTICAL value: the persist path
-      // (calculatePayCycleEntries) writes an already-2dp Decimal into the 2dp column
-      // (identity — the DB never re-rounds), and the pure in-memory funding preview
-      // (computePreviewPayCycleEntries) returns that same 2dp value. The Wise-eligible
-      // SET digest is computed pre-close from the in-memory entries and at close from
-      // the DB-persisted entries; rounding here makes the two digests agree BY
-      // CONSTRUCTION, with zero dependence on the DB's rounding mode. Today every pay
-      // component is exactly 2dp (cpmPay is pre-rounded in lib/pay-cpm; base/bonus/
-      // override are 2dp columns), so this is a NO-OP identity — it forecloses a FUTURE
-      // sub-cent pay component making preview-cents and close-cents differ by 1 → a
-      // spurious DEBIT_DRIFT that would fail-CLOSE a legitimate Wise close.
-      totalPay: agg.totalPay.toDecimalPlaces(2, Prisma.Decimal.ROUND_HALF_UP),
+      // bonusPay); owed.totalPay already composes base/bonus + cpm + overrides.
+      cpmPay: new Prisma.Decimal(owed.cpmPay),
+      totalPay: new Prisma.Decimal(owed.totalPay),
     });
   }
 

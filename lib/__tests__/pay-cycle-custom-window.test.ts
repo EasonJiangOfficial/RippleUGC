@@ -50,6 +50,70 @@ function money(value: unknown): number {
 // An odd 33-day window no preset cadence could produce.
 const CUSTOM_START = new Date("2026-07-03T00:00:00.000Z");
 const CUSTOM_END = new Date("2026-08-05T00:00:00.000Z");
+const IN_WINDOW = new Date("2026-07-15T00:00:00.000Z");
+
+// The close now reads `prisma.platformPost.findMany` ONLY (the shared eligible-
+// posts selector), never `scheduledPost` — seeds are PlatformPost rows exactly
+// as `selectEligiblePayCyclePosts` selects them (modeled on the canonical
+// `ppRow` in pay-cycle-native-close-parity.test.ts).
+let _ppSeq = 0;
+function makePlatformPost(
+  userId: string,
+  viewCount: number,
+  opts: {
+    id?: string;
+    platform?: string;
+    postedAt?: Date;
+    excludeFromEarnings?: boolean;
+    markedIrrelevantAt?: Date | null;
+    manualEarningsOverride?: number | string | Prisma.Decimal | null;
+    overrideSource?: string | null;
+    unifiedVideoId?: string | null;
+    paymentPerVideoSnapshot?: number | Prisma.Decimal | null;
+    basePayMinViewsSnapshot?: number;
+    viewBonusesSnapshot?: unknown;
+    viewBonusModeSnapshot?: string;
+    cpmRateSnapshot?: number | Prisma.Decimal | null;
+    cpmViewUnitSnapshot?: number;
+    cpmCapViewsSnapshot?: number | null;
+    cpmTiersSnapshot?: unknown;
+    cpmModeSnapshot?: string;
+    cpmMinViewsSnapshot?: number | null;
+    tierEvaluationModeSnapshot?: string;
+    campaign?: Record<string, unknown> | null;
+  } = {},
+) {
+  _ppSeq += 1;
+  return {
+    id: opts.id ?? `pp-${_ppSeq}`,
+    platform: opts.platform ?? "instagram",
+    viewCount,
+    mediaUrl: null,
+    postedAt: opts.postedAt ?? IN_WINDOW,
+    excludeFromEarnings: opts.excludeFromEarnings ?? false,
+    markedIrrelevantAt: opts.markedIrrelevantAt ?? null,
+    paymentPerVideoSnapshot: opts.paymentPerVideoSnapshot ?? null,
+    basePayMinViewsSnapshot: opts.basePayMinViewsSnapshot ?? 0,
+    viewBonusesSnapshot: opts.viewBonusesSnapshot ?? null,
+    viewBonusModeSnapshot: opts.viewBonusModeSnapshot ?? "REPLACE",
+    cpmRateSnapshot: opts.cpmRateSnapshot ?? null,
+    cpmViewUnitSnapshot: opts.cpmViewUnitSnapshot ?? 1000,
+    cpmCapViewsSnapshot: opts.cpmCapViewsSnapshot ?? null,
+    cpmTiersSnapshot: opts.cpmTiersSnapshot ?? null,
+    cpmModeSnapshot: opts.cpmModeSnapshot ?? "ADD",
+    cpmMinViewsSnapshot: opts.cpmMinViewsSnapshot ?? null,
+    tierEvaluationModeSnapshot: opts.tierEvaluationModeSnapshot ?? "PER_VIDEO",
+    manualEarningsOverride:
+      opts.manualEarningsOverride != null
+        ? new Prisma.Decimal(opts.manualEarningsOverride)
+        : null,
+    overrideSource: opts.overrideSource ?? null,
+    unifiedVideoLink: opts.unifiedVideoId
+      ? { unifiedVideoId: opts.unifiedVideoId }
+      : null,
+    connectedAccount: { userId, campaign: opts.campaign ?? null },
+  };
+}
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -112,29 +176,20 @@ describe("calculatePayCycleEntries on a CUSTOM-window cycle", () => {
     });
     // The (mocked) DB returns the posts the window query matched — two
     // videos for one creator inside the 33-day window.
-    mockPrisma.scheduledPost.findMany.mockResolvedValue([
-      {
-        id: "sp-1",
-        userId: "creator-1",
-        targets: [
-          { viewCount: 500, platformPostId: null, connectedAccountId: "a-1" },
-        ],
-      },
-      {
-        id: "sp-2",
-        userId: "creator-1",
-        targets: [
-          { viewCount: 800, platformPostId: null, connectedAccountId: "a-1" },
-        ],
-      },
+    mockPrisma.platformPost.findMany.mockResolvedValue([
+      makePlatformPost("creator-1", 500),
+      makePlatformPost("creator-1", 800),
     ]);
 
     await calculatePayCycleEntries("pc-custom");
 
-    // The window filter must come from the ROW, not from any cadence math.
-    const query = mockPrisma.scheduledPost.findMany.mock.calls[0][0];
-    expect(query.where.campaign).toEqual({ brandId: "brand-1" });
-    expect(query.where.targets.some.publishedAt).toEqual({
+    // The window filter must come from the ROW, not from any cadence math —
+    // now on the shared platformPost selector (brand attachment + detachment +
+    // exclusive postedAt window).
+    const query = mockPrisma.platformPost.findMany.mock.calls[0][0];
+    expect(query.where.connectedAccount.campaign).toEqual({ brandId: "brand-1" });
+    expect(query.where.connectedAccount.disconnectedAt).toBeNull();
+    expect(query.where.postedAt).toEqual({
       gte: CUSTOM_START,
       lt: CUSTOM_END,
     });

@@ -71,56 +71,79 @@ function makePayCycle(campaign: Record<string, unknown>, overrides: Record<strin
   };
 }
 
-/**
- * Creates a minimal ScheduledPost fixture that will NOT trigger
- * prisma.platformPost.findMany — targets have platformPostId: null,
- * so the service's `t.platformPostId !== null` filter excludes them.
- */
-// Each fixture gets a unique id — production ScheduledPosts always carry one
-// (the service query uses `include`, returning all scalars), and the pay-cycle
-// groups unmatched posts by `post.id`, so distinct posts must have distinct ids.
-let _postIdSeq = 0;
-function nextPostId(): string {
-  _postIdSeq += 1;
-  return `sp-${_postIdSeq}`;
-}
+// The close now reads `prisma.platformPost.findMany` ONLY (the shared eligible-
+// posts selector), never `scheduledPost`. Seeds are PlatformPost rows exactly
+// as `selectEligiblePayCyclePosts` selects them — modeled on the canonical
+// `ppRow` in pay-cycle-native-close-parity.test.ts.
+const IN_WINDOW = new Date("2026-01-03T00:00:00.000Z");
 
-function makePost(
-  userId: string,
-  viewCounts: (number | null)[],
-  id: string = nextPostId(),
-) {
-  return {
-    id,
-    userId,
-    targets: viewCounts.map((v) => ({
-      viewCount: v,
-      platformPostId: null,
-      connectedAccountId: "acct-1",
-    })),
-  };
+let _ppSeq = 0;
+function nextPpId(): string {
+  _ppSeq += 1;
+  return `pp-${_ppSeq}`;
 }
 
 /**
- * Creates a ScheduledPost fixture whose targets have real platformPostId
- * and connectedAccountId values, so they trigger the platformPost.findMany
- * call. Use when you want to test snapshot behaviour.
+ * One PlatformPost row as the shared selector returns it. A null snapshot
+ * (the default) falls the row back to the cycle campaign's current rate; two
+ * rows sharing a `unifiedVideoId` collapse into ONE video paid on the
+ * best-views platform. `connectedAccount.campaign` is null here so the math
+ * falls back to the cycle's campaign rate.
  */
-function makePostWithPlatform(
+function makePlatformPost(
   userId: string,
-  viewCounts: (number | null)[],
-  connectedAccountId = "acct-snap",
-  platformPostIdPrefix = "pp",
-  id: string = nextPostId(),
+  viewCount: number,
+  opts: {
+    id?: string;
+    platform?: string;
+    postedAt?: Date;
+    excludeFromEarnings?: boolean;
+    markedIrrelevantAt?: Date | null;
+    manualEarningsOverride?: number | string | Prisma.Decimal | null;
+    overrideSource?: string | null;
+    unifiedVideoId?: string | null;
+    paymentPerVideoSnapshot?: number | Prisma.Decimal | null;
+    basePayMinViewsSnapshot?: number;
+    viewBonusesSnapshot?: unknown;
+    viewBonusModeSnapshot?: string;
+    cpmRateSnapshot?: number | Prisma.Decimal | null;
+    cpmViewUnitSnapshot?: number;
+    cpmCapViewsSnapshot?: number | null;
+    cpmTiersSnapshot?: unknown;
+    cpmModeSnapshot?: string;
+    cpmMinViewsSnapshot?: number | null;
+    tierEvaluationModeSnapshot?: string;
+    campaign?: Record<string, unknown> | null;
+  } = {},
 ) {
   return {
-    id,
-    userId,
-    targets: viewCounts.map((v, i) => ({
-      viewCount: v,
-      platformPostId: `${platformPostIdPrefix}-${i}`,
-      connectedAccountId,
-    })),
+    id: opts.id ?? nextPpId(),
+    platform: opts.platform ?? "instagram",
+    viewCount,
+    mediaUrl: null,
+    postedAt: opts.postedAt ?? IN_WINDOW,
+    excludeFromEarnings: opts.excludeFromEarnings ?? false,
+    markedIrrelevantAt: opts.markedIrrelevantAt ?? null,
+    paymentPerVideoSnapshot: opts.paymentPerVideoSnapshot ?? null,
+    basePayMinViewsSnapshot: opts.basePayMinViewsSnapshot ?? 0,
+    viewBonusesSnapshot: opts.viewBonusesSnapshot ?? null,
+    viewBonusModeSnapshot: opts.viewBonusModeSnapshot ?? "REPLACE",
+    cpmRateSnapshot: opts.cpmRateSnapshot ?? null,
+    cpmViewUnitSnapshot: opts.cpmViewUnitSnapshot ?? 1000,
+    cpmCapViewsSnapshot: opts.cpmCapViewsSnapshot ?? null,
+    cpmTiersSnapshot: opts.cpmTiersSnapshot ?? null,
+    cpmModeSnapshot: opts.cpmModeSnapshot ?? "ADD",
+    cpmMinViewsSnapshot: opts.cpmMinViewsSnapshot ?? null,
+    tierEvaluationModeSnapshot: opts.tierEvaluationModeSnapshot ?? "PER_VIDEO",
+    manualEarningsOverride:
+      opts.manualEarningsOverride != null
+        ? new Prisma.Decimal(opts.manualEarningsOverride)
+        : null,
+    overrideSource: opts.overrideSource ?? null,
+    unifiedVideoLink: opts.unifiedVideoId
+      ? { unifiedVideoId: opts.unifiedVideoId }
+      : null,
+    connectedAccount: { userId, campaign: opts.campaign ?? null },
   };
 }
 
@@ -166,7 +189,7 @@ describe("calculatePayCycleEntries", () => {
   it("handles zero videos — no entries created, totalAmount = 0", async () => {
     const campaign = makeCampaign();
     mockPrisma.payCycle.findUnique.mockResolvedValue(makePayCycle(campaign));
-    mockPrisma.scheduledPost.findMany.mockResolvedValue([]);
+    mockPrisma.platformPost.findMany.mockResolvedValue([]);
 
     await calculatePayCycleEntries("pc-1");
 
@@ -179,9 +202,9 @@ describe("calculatePayCycleEntries", () => {
   it("calculates base pay only when no view bonuses configured", async () => {
     const campaign = makeCampaign({ paymentPerVideo: 50 });
     mockPrisma.payCycle.findUnique.mockResolvedValue(makePayCycle(campaign));
-    mockPrisma.scheduledPost.findMany.mockResolvedValue([
-      makePost("creator-1", [100]),
-      makePost("creator-1", [200]),
+    mockPrisma.platformPost.findMany.mockResolvedValue([
+      makePlatformPost("creator-1", 100),
+      makePlatformPost("creator-1", 200),
     ]);
 
     await calculatePayCycleEntries("pc-1");
@@ -206,8 +229,8 @@ describe("calculatePayCycleEntries", () => {
     });
     mockPrisma.payCycle.findUnique.mockResolvedValue(makePayCycle(campaign));
     // 1 video with 6000 views total
-    mockPrisma.scheduledPost.findMany.mockResolvedValue([
-      makePost("creator-1", [6000]),
+    mockPrisma.platformPost.findMany.mockResolvedValue([
+      makePlatformPost("creator-1", 6000),
     ]);
 
     await calculatePayCycleEntries("pc-1");
@@ -226,9 +249,9 @@ describe("calculatePayCycleEntries", () => {
       viewBonusMode: "REPLACE",
     });
     mockPrisma.payCycle.findUnique.mockResolvedValue(makePayCycle(campaign));
-    mockPrisma.scheduledPost.findMany.mockResolvedValue([
-      makePost("creator-1", [1000]),
-      makePost("creator-1", [500]),
+    mockPrisma.platformPost.findMany.mockResolvedValue([
+      makePlatformPost("creator-1", 1000),
+      makePlatformPost("creator-1", 500),
     ]);
 
     await calculatePayCycleEntries("pc-1");
@@ -248,8 +271,8 @@ describe("calculatePayCycleEntries", () => {
       viewBonusMode: "ADD",
     });
     mockPrisma.payCycle.findUnique.mockResolvedValue(makePayCycle(campaign));
-    mockPrisma.scheduledPost.findMany.mockResolvedValue([
-      makePost("creator-1", [6000]),
+    mockPrisma.platformPost.findMany.mockResolvedValue([
+      makePlatformPost("creator-1", 6000),
     ]);
 
     await calculatePayCycleEntries("pc-1");
@@ -267,9 +290,9 @@ describe("calculatePayCycleEntries", () => {
       basePayMinViews: 500,
     });
     mockPrisma.payCycle.findUnique.mockResolvedValue(makePayCycle(campaign));
-    mockPrisma.scheduledPost.findMany.mockResolvedValue([
-      makePost("creator-1", [100]), // below threshold
-      makePost("creator-1", [600]), // above threshold
+    mockPrisma.platformPost.findMany.mockResolvedValue([
+      makePlatformPost("creator-1", 100), // below threshold
+      makePlatformPost("creator-1", 600), // above threshold
     ]);
 
     await calculatePayCycleEntries("pc-1");
@@ -284,10 +307,10 @@ describe("calculatePayCycleEntries", () => {
   it("handles multiple creators in one cycle", async () => {
     const campaign = makeCampaign({ paymentPerVideo: 30 });
     mockPrisma.payCycle.findUnique.mockResolvedValue(makePayCycle(campaign));
-    mockPrisma.scheduledPost.findMany.mockResolvedValue([
-      makePost("creator-1", [500]),
-      makePost("creator-1", [300]),
-      makePost("creator-2", [1000]),
+    mockPrisma.platformPost.findMany.mockResolvedValue([
+      makePlatformPost("creator-1", 500),
+      makePlatformPost("creator-1", 300),
+      makePlatformPost("creator-2", 1000),
     ]);
 
     await calculatePayCycleEntries("pc-1");
@@ -327,9 +350,9 @@ describe("calculatePayCycleEntries", () => {
     });
     mockPrisma.payCycle.findUnique.mockResolvedValue(makePayCycle(campaign));
     // Total views = 5000: qualifies for 1000 tier but not 10000
-    mockPrisma.scheduledPost.findMany.mockResolvedValue([
-      makePost("creator-1", [3000]),
-      makePost("creator-1", [2000]),
+    mockPrisma.platformPost.findMany.mockResolvedValue([
+      makePlatformPost("creator-1", 3000),
+      makePlatformPost("creator-1", 2000),
     ]);
 
     await calculatePayCycleEntries("pc-1");
@@ -349,8 +372,8 @@ describe("calculatePayCycleEntries", () => {
       viewBonusMode: "ADD",
     });
     mockPrisma.payCycle.findUnique.mockResolvedValue(makePayCycle(campaign));
-    mockPrisma.scheduledPost.findMany.mockResolvedValue([
-      makePost("creator-1", [5000]),
+    mockPrisma.platformPost.findMany.mockResolvedValue([
+      makePlatformPost("creator-1", 5000),
     ]);
 
     await calculatePayCycleEntries("pc-1");
@@ -370,8 +393,8 @@ describe("calculatePayCycleEntries", () => {
       viewBonusMode: "ADD",
     });
     mockPrisma.payCycle.findUnique.mockResolvedValue(makePayCycle(campaign));
-    mockPrisma.scheduledPost.findMany.mockResolvedValue([
-      makePost("creator-1", [500]),
+    mockPrisma.platformPost.findMany.mockResolvedValue([
+      makePlatformPost("creator-1", 500),
     ]);
 
     await calculatePayCycleEntries("pc-1");
@@ -387,16 +410,13 @@ describe("calculatePayCycleEntries", () => {
     // Single post (one video) cross-posted to three platforms. The targets are
     // the SAME video on different platforms, so it's one video paid once on the
     // most-viewed platform — never the sum of the platforms' views.
-    mockPrisma.scheduledPost.findMany.mockResolvedValue([
-      {
-        id: "sp-agg",
-        userId: "creator-1",
-        targets: [
-          { viewCount: 300, platformPostId: null, connectedAccountId: "acct-1" },
-          { viewCount: 200, platformPostId: null, connectedAccountId: "acct-1" },
-          { viewCount: null, platformPostId: null, connectedAccountId: "acct-1" },
-        ],
-      },
+    // One video cross-posted to three platforms — represented as three
+    // PlatformPost rows sharing ONE unifiedVideoId, so they collapse to one
+    // video paid on the most-viewed platform (null views → 0).
+    mockPrisma.platformPost.findMany.mockResolvedValue([
+      makePlatformPost("creator-1", 300, { unifiedVideoId: "uv-agg" }),
+      makePlatformPost("creator-1", 200, { unifiedVideoId: "uv-agg" }),
+      makePlatformPost("creator-1", 0, { unifiedVideoId: "uv-agg" }),
     ]);
 
     await calculatePayCycleEntries("pc-1");
@@ -419,34 +439,17 @@ describe("calculatePayCycleEntries", () => {
     });
     mockPrisma.payCycle.findUnique.mockResolvedValue(makePayCycle(campaign));
 
-    // Two separate ScheduledPosts (IG + TikTok) for the same underlying video.
-    mockPrisma.scheduledPost.findMany.mockResolvedValue([
-      makePostWithPlatform("creator-1", [1000], "acct-ig", "ig", "sp-ig"),
-      makePostWithPlatform("creator-1", [1200], "acct-tt", "tt", "sp-tt"),
-    ]);
-
-    // Both platform rows share unifiedVideoId "uv-1" → same video.
+    // Same underlying video on IG + TikTok, linked by the matcher (shared
+    // unifiedVideoId "uv-1") → ONE video paid on the most-viewed platform.
     mockPrisma.platformPost.findMany.mockResolvedValue([
-      {
-        connectedAccountId: "acct-ig",
-        platformPostId: "ig-0",
-        paymentPerVideoSnapshot: null,
-        basePayMinViewsSnapshot: 0,
-        viewBonusesSnapshot: null,
-        viewBonusModeSnapshot: "REPLACE",
-        manualEarningsOverride: null,
-        unifiedVideoLink: { unifiedVideoId: "uv-1" },
-      },
-      {
-        connectedAccountId: "acct-tt",
-        platformPostId: "tt-0",
-        paymentPerVideoSnapshot: null,
-        basePayMinViewsSnapshot: 0,
-        viewBonusesSnapshot: null,
-        viewBonusModeSnapshot: "REPLACE",
-        manualEarningsOverride: null,
-        unifiedVideoLink: { unifiedVideoId: "uv-1" },
-      },
+      makePlatformPost("creator-1", 1000, {
+        platform: "instagram",
+        unifiedVideoId: "uv-1",
+      }),
+      makePlatformPost("creator-1", 1200, {
+        platform: "tiktok",
+        unifiedVideoId: "uv-1",
+      }),
     ]);
 
     await calculatePayCycleEntries("pc-1");
@@ -467,22 +470,9 @@ describe("calculatePayCycleEntries", () => {
     const campaign = makeCampaign({ paymentPerVideo: 10, viewBonuses: null, viewBonusMode: null });
     mockPrisma.payCycle.findUnique.mockResolvedValue(makePayCycle(campaign));
 
-    // Post has a platformPostId, so it will look up the snapshot
-    mockPrisma.scheduledPost.findMany.mockResolvedValue([
-      makePostWithPlatform("creator-1", [1000], "acct-snap", "pp-snap"),
-    ]);
-
     // Snapshot says $5 — different from the campaign's current $10
     mockPrisma.platformPost.findMany.mockResolvedValue([
-      {
-        connectedAccountId: "acct-snap",
-        platformPostId: "pp-snap-0",
-        paymentPerVideoSnapshot: 5,
-        basePayMinViewsSnapshot: 0,
-        viewBonusesSnapshot: null,
-        viewBonusModeSnapshot: "REPLACE",
-        manualEarningsOverride: null,
-      },
+      makePlatformPost("creator-1", 1000, { paymentPerVideoSnapshot: 5 }),
     ]);
 
     await calculatePayCycleEntries("pc-1");
@@ -502,21 +492,13 @@ describe("calculatePayCycleEntries", () => {
     });
     mockPrisma.payCycle.findUnique.mockResolvedValue(makePayCycle(campaign));
 
-    mockPrisma.scheduledPost.findMany.mockResolvedValue([
-      makePostWithPlatform("creator-1", [6000], "acct-snap", "bonus-snap"),
-    ]);
-
     // Snapshot has bonuses: [{views:5000, bonus:100}] with ADD mode
     mockPrisma.platformPost.findMany.mockResolvedValue([
-      {
-        connectedAccountId: "acct-snap",
-        platformPostId: "bonus-snap-0",
+      makePlatformPost("creator-1", 6000, {
         paymentPerVideoSnapshot: 20,
-        basePayMinViewsSnapshot: 0,
         viewBonusesSnapshot: [{ views: 5000, bonus: 100 }],
         viewBonusModeSnapshot: "ADD",
-        manualEarningsOverride: null,
-      },
+      }),
     ]);
 
     await calculatePayCycleEntries("pc-1");
@@ -533,23 +515,10 @@ describe("calculatePayCycleEntries", () => {
     const campaign = makeCampaign({ paymentPerVideo: 10, viewBonuses: null, viewBonusMode: null });
     mockPrisma.payCycle.findUnique.mockResolvedValue(makePayCycle(campaign));
 
-    // Two posts: one with override, one without
-    mockPrisma.scheduledPost.findMany.mockResolvedValue([
-      makePostWithPlatform("creator-1", [500], "acct-1", "post-override"),
-      makePost("creator-1", [300]),
-    ]);
-
-    // The first post has a $99 manual override
+    // Two videos: one with a $99 manual override, one at the campaign rate.
     mockPrisma.platformPost.findMany.mockResolvedValue([
-      {
-        connectedAccountId: "acct-1",
-        platformPostId: "post-override-0",
-        paymentPerVideoSnapshot: null,
-        basePayMinViewsSnapshot: 0,
-        viewBonusesSnapshot: null,
-        viewBonusModeSnapshot: "REPLACE",
-        manualEarningsOverride: 99,
-      },
+      makePlatformPost("creator-1", 500, { manualEarningsOverride: 99 }),
+      makePlatformPost("creator-1", 300),
     ]);
 
     await calculatePayCycleEntries("pc-1");
@@ -566,20 +535,11 @@ describe("calculatePayCycleEntries", () => {
     const campaign = makeCampaign({ paymentPerVideo: 15 });
     mockPrisma.payCycle.findUnique.mockResolvedValue(makePayCycle(campaign));
 
-    mockPrisma.scheduledPost.findMany.mockResolvedValue([
-      makePostWithPlatform("creator-1", [800], "acct-1", "post-clear"),
-    ]);
-
     mockPrisma.platformPost.findMany.mockResolvedValue([
-      {
-        connectedAccountId: "acct-1",
-        platformPostId: "post-clear-0",
+      makePlatformPost("creator-1", 800, {
         paymentPerVideoSnapshot: 15,
-        basePayMinViewsSnapshot: 0,
-        viewBonusesSnapshot: null,
-        viewBonusModeSnapshot: "REPLACE",
         manualEarningsOverride: null, // explicitly null — no override
-      },
+      }),
     ]);
 
     await calculatePayCycleEntries("pc-1");
@@ -594,23 +554,12 @@ describe("calculatePayCycleEntries", () => {
   it("excludeFromEarnings video earns $0 and its views are not paid (HIGH)", async () => {
     const campaign = makeCampaign({ paymentPerVideo: 50 });
     mockPrisma.payCycle.findUnique.mockResolvedValue(makePayCycle(campaign));
-    mockPrisma.scheduledPost.findMany.mockResolvedValue([
-      makePostWithPlatform("creator-1", [1000], "acct-1", "excl"),
-    ]);
     // The single video is flagged excludeFromEarnings → finances shows $0.
     mockPrisma.platformPost.findMany.mockResolvedValue([
-      {
-        connectedAccountId: "acct-1",
-        platformPostId: "excl-0",
-        viewCount: 1000,
-        postedAt: new Date("2026-01-03"),
+      makePlatformPost("creator-1", 1000, {
         excludeFromEarnings: true,
         paymentPerVideoSnapshot: 50,
-        basePayMinViewsSnapshot: 0,
-        viewBonusesSnapshot: null,
-        viewBonusModeSnapshot: "REPLACE",
-        manualEarningsOverride: null,
-      },
+      }),
     ]);
 
     await calculatePayCycleEntries("pc-1");
@@ -634,35 +583,20 @@ describe("calculatePayCycleEntries", () => {
     // Two videos: a counted 3000-view video + an excluded 4000-view video.
     // If the excluded views counted, the 7000 aggregate would cross the 5000
     // tier and wrongly pay $100. They must NOT count → aggregate is 3000 → $0.
-    mockPrisma.scheduledPost.findMany.mockResolvedValue([
-      makePostWithPlatform("creator-1", [3000], "acct-a", "keep"),
-      makePostWithPlatform("creator-1", [4000], "acct-b", "drop"),
-    ]);
     mockPrisma.platformPost.findMany.mockResolvedValue([
-      {
-        connectedAccountId: "acct-a",
-        platformPostId: "keep-0",
-        viewCount: 3000,
+      makePlatformPost("creator-1", 3000, {
         postedAt: new Date("2026-01-02"),
-        excludeFromEarnings: false,
         paymentPerVideoSnapshot: 0,
-        basePayMinViewsSnapshot: 0,
         viewBonusesSnapshot: [{ views: 5000, bonus: 100 }],
         viewBonusModeSnapshot: "ADD",
-        manualEarningsOverride: null,
-      },
-      {
-        connectedAccountId: "acct-b",
-        platformPostId: "drop-0",
-        viewCount: 4000,
+      }),
+      makePlatformPost("creator-1", 4000, {
         postedAt: new Date("2026-01-04"),
         excludeFromEarnings: true,
         paymentPerVideoSnapshot: 0,
-        basePayMinViewsSnapshot: 0,
         viewBonusesSnapshot: [{ views: 5000, bonus: 100 }],
         viewBonusModeSnapshot: "ADD",
-        manualEarningsOverride: null,
-      },
+      }),
     ]);
 
     await calculatePayCycleEntries("pc-1");
@@ -677,24 +611,13 @@ describe("calculatePayCycleEntries", () => {
   it("an overridden BUT excluded video is not paid the override (MEDIUM)", async () => {
     const campaign = makeCampaign({ paymentPerVideo: 10 });
     mockPrisma.payCycle.findUnique.mockResolvedValue(makePayCycle(campaign));
-    mockPrisma.scheduledPost.findMany.mockResolvedValue([
-      makePostWithPlatform("creator-1", [500], "acct-1", "ovr-excl"),
-    ]);
     // Override of $99 but the video is also excludeFromEarnings → finances
     // reports $0, so pay-cycle must NOT add the override to the payout.
     mockPrisma.platformPost.findMany.mockResolvedValue([
-      {
-        connectedAccountId: "acct-1",
-        platformPostId: "ovr-excl-0",
-        viewCount: 500,
-        postedAt: new Date("2026-01-03"),
+      makePlatformPost("creator-1", 500, {
         excludeFromEarnings: true,
-        paymentPerVideoSnapshot: null,
-        basePayMinViewsSnapshot: 0,
-        viewBonusesSnapshot: null,
-        viewBonusModeSnapshot: "REPLACE",
         manualEarningsOverride: 99,
-      },
+      }),
     ]);
 
     await calculatePayCycleEntries("pc-1");
@@ -709,25 +632,13 @@ describe("calculatePayCycleEntries", () => {
   it("a marked-irrelevant video earns $0 and is dropped from the entry", async () => {
     const campaign = makeCampaign({ paymentPerVideo: 50 });
     mockPrisma.payCycle.findUnique.mockResolvedValue(makePayCycle(campaign));
-    mockPrisma.scheduledPost.findMany.mockResolvedValue([
-      makePostWithPlatform("creator-1", [1000], "acct-1", "irr"),
-    ]);
     // NOT excludeFromEarnings — markedIrrelevantAt alone must zero the video
     // (the brand disowned it; stronger than the pay-only exclude flag).
     mockPrisma.platformPost.findMany.mockResolvedValue([
-      {
-        connectedAccountId: "acct-1",
-        platformPostId: "irr-0",
-        viewCount: 1000,
-        postedAt: new Date("2026-01-03"),
-        excludeFromEarnings: false,
+      makePlatformPost("creator-1", 1000, {
         markedIrrelevantAt: new Date("2026-01-05"),
         paymentPerVideoSnapshot: 50,
-        basePayMinViewsSnapshot: 0,
-        viewBonusesSnapshot: null,
-        viewBonusModeSnapshot: "REPLACE",
-        manualEarningsOverride: null,
-      },
+      }),
     ]);
 
     await calculatePayCycleEntries("pc-1");
@@ -750,37 +661,20 @@ describe("calculatePayCycleEntries", () => {
       viewBonusMode: "ADD",
     });
     mockPrisma.payCycle.findUnique.mockResolvedValue(makePayCycle(campaign));
-    mockPrisma.scheduledPost.findMany.mockResolvedValue([
-      makePostWithPlatform("creator-1", [3000], "acct-a", "keep"),
-      makePostWithPlatform("creator-1", [4000], "acct-b", "irr"),
-    ]);
     mockPrisma.platformPost.findMany.mockResolvedValue([
-      {
-        connectedAccountId: "acct-a",
-        platformPostId: "keep-0",
-        viewCount: 3000,
+      makePlatformPost("creator-1", 3000, {
         postedAt: new Date("2026-01-02"),
-        excludeFromEarnings: false,
-        markedIrrelevantAt: null,
         paymentPerVideoSnapshot: 0,
-        basePayMinViewsSnapshot: 0,
         viewBonusesSnapshot: [{ views: 5000, bonus: 100 }],
         viewBonusModeSnapshot: "ADD",
-        manualEarningsOverride: null,
-      },
-      {
-        connectedAccountId: "acct-b",
-        platformPostId: "irr-0",
-        viewCount: 4000,
+      }),
+      makePlatformPost("creator-1", 4000, {
         postedAt: new Date("2026-01-04"),
-        excludeFromEarnings: false,
         markedIrrelevantAt: new Date("2026-01-05"),
         paymentPerVideoSnapshot: 0,
-        basePayMinViewsSnapshot: 0,
         viewBonusesSnapshot: [{ views: 5000, bonus: 100 }],
         viewBonusModeSnapshot: "ADD",
-        manualEarningsOverride: null,
-      },
+      }),
     ]);
 
     await calculatePayCycleEntries("pc-1");
@@ -801,34 +695,24 @@ describe("calculatePayCycleEntries", () => {
     // order the posts arrive from the DB (which has no orderBy).
     const campaign = makeCampaign({ paymentPerVideo: 0 });
 
-    const oldRow = {
-      connectedAccountId: "acct-old",
-      platformPostId: "old-0",
-      viewCount: 3000,
+    const oldRow = makePlatformPost("creator-1", 3000, {
+      id: "pp-old",
       postedAt: new Date("2026-01-02"),
-      excludeFromEarnings: false,
       paymentPerVideoSnapshot: 0,
-      basePayMinViewsSnapshot: 0,
       // Old deal: cheap bonus.
       viewBonusesSnapshot: [{ views: 5000, bonus: 50 }],
       viewBonusModeSnapshot: "ADD",
-      manualEarningsOverride: null,
-    };
-    const newRow = {
-      connectedAccountId: "acct-new",
-      platformPostId: "new-0",
-      viewCount: 3000,
+    });
+    const newRow = makePlatformPost("creator-1", 3000, {
+      id: "pp-new",
       postedAt: new Date("2026-01-05"), // posted later → the "latest deal"
-      excludeFromEarnings: false,
       paymentPerVideoSnapshot: 0,
-      basePayMinViewsSnapshot: 0,
       // New deal: richer bonus.
       viewBonusesSnapshot: [{ views: 5000, bonus: 300 }],
       viewBonusModeSnapshot: "ADD",
-      manualEarningsOverride: null,
-    };
+    });
 
-    async function runWithOrder(rows: unknown[], posts: unknown[]): Promise<number> {
+    async function runWithOrder(rows: unknown[]): Promise<number> {
       vi.clearAllMocks();
       const upsertedTotals = new Map<string, Prisma.Decimal>();
       let captured = 0;
@@ -850,18 +734,14 @@ describe("calculatePayCycleEntries", () => {
       });
       mockPrisma.payCycle.update.mockResolvedValue({});
       mockPrisma.payCycle.findUnique.mockResolvedValue(makePayCycle(campaign));
-      mockPrisma.scheduledPost.findMany.mockResolvedValue(posts);
       mockPrisma.platformPost.findMany.mockResolvedValue(rows);
       await calculatePayCycleEntries("pc-1");
       return captured;
     }
 
-    const postOld = makePostWithPlatform("creator-1", [3000], "acct-old", "old", "sp-old");
-    const postNew = makePostWithPlatform("creator-1", [3000], "acct-new", "new", "sp-new");
-
     // Both orderings must produce the SAME bonus from the latest deal ($300).
-    const bonusA = await runWithOrder([oldRow, newRow], [postOld, postNew]);
-    const bonusB = await runWithOrder([newRow, oldRow], [postNew, postOld]);
+    const bonusA = await runWithOrder([oldRow, newRow]);
+    const bonusB = await runWithOrder([newRow, oldRow]);
 
     expect(bonusA).toBe(300);
     expect(bonusB).toBe(300);
@@ -877,30 +757,14 @@ describe("calculatePayCycleEntries", () => {
       viewBonusMode: "ADD",
     });
     mockPrisma.payCycle.findUnique.mockResolvedValue(makePayCycle(campaign));
-    // PostTarget.viewCount is a stale 100; the PFM-synced PlatformPost.viewCount
-    // is 6000. We must pay on 6000 (crosses the 5000 tier), not on 100.
-    mockPrisma.scheduledPost.findMany.mockResolvedValue([
-      {
-        id: "sp-pfm",
-        userId: "creator-1",
-        targets: [
-          { viewCount: 100, platformPostId: "pfm-0", connectedAccountId: "acct-pfm" },
-        ],
-      },
-    ]);
+    // PlatformPost.viewCount (the PFM-synced source of truth) is 6000. We must
+    // pay on 6000 (crosses the 5000 tier).
     mockPrisma.platformPost.findMany.mockResolvedValue([
-      {
-        connectedAccountId: "acct-pfm",
-        platformPostId: "pfm-0",
-        viewCount: 6000,
-        postedAt: new Date("2026-01-03"),
-        excludeFromEarnings: false,
+      makePlatformPost("creator-1", 6000, {
         paymentPerVideoSnapshot: 0,
-        basePayMinViewsSnapshot: 0,
         viewBonusesSnapshot: [{ views: 5000, bonus: 80 }],
         viewBonusModeSnapshot: "ADD",
-        manualEarningsOverride: null,
-      },
+      }),
     ]);
 
     await calculatePayCycleEntries("pc-1");
@@ -910,20 +774,21 @@ describe("calculatePayCycleEntries", () => {
     expect(money(upsertCall.create.bonusPay)).toBe(80); // 6000 >= 5000 tier
   });
 
-  it("falls back to PostTarget.viewCount for legacy targets with no PlatformPost", async () => {
+  it("a scheduled target with NO linked PlatformPost is NOT paid at close (matches the preview)", async () => {
     const campaign = makeCampaign({ paymentPerVideo: 7 });
     mockPrisma.payCycle.findUnique.mockResolvedValue(makePayCycle(campaign));
-    // No platformPostId → no linked PlatformPost → legacy fallback to target.
-    mockPrisma.scheduledPost.findMany.mockResolvedValue([
-      makePost("creator-1", [1234]),
-    ]);
+    // REMOVED behavior: the close used to pay a scheduled target that had NO
+    // linked PlatformPost. The close now reads platformPost ONLY (the same set
+    // the live-owed preview reads), which never saw such a target — so a
+    // creator with no PlatformPost is paid $0 at close, exactly like the preview.
     mockPrisma.platformPost.findMany.mockResolvedValue([]);
 
     await calculatePayCycleEntries("pc-1");
 
-    const upsertCall = mockPrisma.payCycleEntry.upsert.mock.calls[0][0];
-    expect(upsertCall.create.totalViews).toBe(1234); // from PostTarget
-    expect(money(upsertCall.create.totalPay)).toBe(7);
+    // No eligible PlatformPost → no entry is minted and the cycle total is 0.
+    expect(mockPrisma.payCycleEntry.upsert).not.toHaveBeenCalled();
+    const updateArg = mockPrisma.payCycle.update.mock.calls[0][0];
+    expect(money(updateArg.data.totalAmount)).toBe(0);
   });
 
   // ── CPM component in pay-cycle entries ─────────────────────────────────
@@ -937,8 +802,8 @@ describe("calculatePayCycleEntries", () => {
       cpmTiers: null,
     });
     mockPrisma.payCycle.findUnique.mockResolvedValue(makePayCycle(campaign));
-    mockPrisma.scheduledPost.findMany.mockResolvedValue([
-      makePost("creator-1", [50_000]),
+    mockPrisma.platformPost.findMany.mockResolvedValue([
+      makePlatformPost("creator-1", 50_000),
     ]);
 
     await calculatePayCycleEntries("pc-1");
@@ -960,27 +825,16 @@ describe("calculatePayCycleEntries", () => {
       cpmViewUnit: 1000,
     });
     mockPrisma.payCycle.findUnique.mockResolvedValue(makePayCycle(campaign));
-    mockPrisma.scheduledPost.findMany.mockResolvedValue([
-      makePostWithPlatform("creator-1", [50_000], "acct-snap", "pp", "sp-cpm"),
-    ]);
+    // Snapshot: $2/1k capped at 10k views. No paymentPerVideoSnapshot → the
+    // snapshot's $0 base is used (a CPM-only snapshot still wins over the
+    // campaign's current $9/1k rate).
     mockPrisma.platformPost.findMany.mockResolvedValue([
-      {
-        connectedAccountId: "acct-snap",
-        platformPostId: "pp-0",
-        viewCount: 50_000,
+      makePlatformPost("creator-1", 50_000, {
         postedAt: new Date("2026-01-02"),
-        excludeFromEarnings: false,
-        paymentPerVideoSnapshot: null,
-        basePayMinViewsSnapshot: 0,
-        viewBonusesSnapshot: null,
-        viewBonusModeSnapshot: "REPLACE",
         cpmRateSnapshot: 2,
         cpmViewUnitSnapshot: 1000,
         cpmCapViewsSnapshot: 10_000,
-        cpmTiersSnapshot: null,
-        manualEarningsOverride: null,
-        unifiedVideoLink: null,
-      },
+      }),
     ]);
 
     await calculatePayCycleEntries("pc-1");
@@ -1000,9 +854,9 @@ describe("calculatePayCycleEntries", () => {
       viewBonusMode: "ADD",
     });
     mockPrisma.payCycle.findUnique.mockResolvedValue(makePayCycle(campaign));
-    mockPrisma.scheduledPost.findMany.mockResolvedValue([
-      makePost("creator-a", [120_000]), // base 10 + cpm 120 + bonus 100 = 230
-      makePost("creator-b", [10_000]), // base 10 + cpm 10 = 20
+    mockPrisma.platformPost.findMany.mockResolvedValue([
+      makePlatformPost("creator-a", 120_000), // base 10 + cpm 120 + bonus 100 = 230
+      makePlatformPost("creator-b", 10_000), // base 10 + cpm 10 = 20
     ]);
 
     await calculatePayCycleEntries("pc-1");
@@ -1036,8 +890,8 @@ describe("calculatePayCycleEntries", () => {
       viewBonusMode: "REPLACE",
     });
     mockPrisma.payCycle.findUnique.mockResolvedValue(makePayCycle(campaign));
-    mockPrisma.scheduledPost.findMany.mockResolvedValue([
-      makePost("creator-1", [5000]),
+    mockPrisma.platformPost.findMany.mockResolvedValue([
+      makePlatformPost("creator-1", 5000),
     ]);
 
     await calculatePayCycleEntries("pc-1");
@@ -1055,8 +909,8 @@ describe("calculatePayCycleEntries", () => {
       cpmViewUnit: 1000,
     });
     mockPrisma.payCycle.findUnique.mockResolvedValue(makePayCycle(campaign));
-    mockPrisma.scheduledPost.findMany.mockResolvedValue([
-      makePost("creator-1", [333_333]),
+    mockPrisma.platformPost.findMany.mockResolvedValue([
+      makePlatformPost("creator-1", 333_333),
     ]);
 
     await calculatePayCycleEntries("pc-1");
@@ -1185,9 +1039,9 @@ describe("pay-cycle self-payment backstop (dual-account F1)", () => {
     );
     // The brand owner (userId === brandId) leaked a published post in AND a
     // legit creator has real posts. Only the creator may be paid.
-    mockPrisma.scheduledPost.findMany.mockResolvedValue([
-      makePost("brand-1", [9999]), // self-payment attempt — must be dropped
-      makePost("creator-1", [500]),
+    mockPrisma.platformPost.findMany.mockResolvedValue([
+      makePlatformPost("brand-1", 9999), // self-payment attempt — must be dropped
+      makePlatformPost("creator-1", 500),
     ]);
 
     await calculatePayCycleEntries("pc-1");
@@ -1221,9 +1075,9 @@ describe("pay-cycle self-payment backstop (dual-account F1)", () => {
     mockPrisma.payCycle.findUnique.mockResolvedValue(
       makePayCycle(campaign, { brandId: "brand-1" }),
     );
-    mockPrisma.scheduledPost.findMany.mockResolvedValue([
-      makePost("brand-1", [1000]),
-      makePost("brand-1", [2000]),
+    mockPrisma.platformPost.findMany.mockResolvedValue([
+      makePlatformPost("brand-1", 1000),
+      makePlatformPost("brand-1", 2000),
     ]);
 
     await calculatePayCycleEntries("pc-1");
@@ -1305,9 +1159,9 @@ describe("computePreviewPayCycleEntries (I-1 pure preview)", () => {
   it("returns the same per-creator owed values the close would materialise", async () => {
     const campaign = makeCampaign(); // paymentPerVideo 25, basePayMinViews 0
     mockPrisma.payCycle.findUnique.mockResolvedValue(makePayCycle(campaign));
-    mockPrisma.scheduledPost.findMany.mockResolvedValue([
-      makePost("creator-a", [100]),
-      makePost("creator-b", [50]),
+    mockPrisma.platformPost.findMany.mockResolvedValue([
+      makePlatformPost("creator-a", 100),
+      makePlatformPost("creator-b", 50),
     ]);
 
     const entries = await computePreviewPayCycleEntries("pc-1");
@@ -1321,8 +1175,8 @@ describe("computePreviewPayCycleEntries (I-1 pure preview)", () => {
   it("writes NOTHING — no PayCycleEntry upsert/delete, no cycle-total rewrite (the whole point of I-1)", async () => {
     const campaign = makeCampaign();
     mockPrisma.payCycle.findUnique.mockResolvedValue(makePayCycle(campaign));
-    mockPrisma.scheduledPost.findMany.mockResolvedValue([
-      makePost("creator-a", [100]),
+    mockPrisma.platformPost.findMany.mockResolvedValue([
+      makePlatformPost("creator-a", 100),
     ]);
 
     await computePreviewPayCycleEntries("pc-1");
