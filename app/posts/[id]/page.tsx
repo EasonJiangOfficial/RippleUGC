@@ -35,6 +35,7 @@ import {
   AlertTriangle,
   Instagram,
   Youtube,
+  Facebook,
   FileText,
   Trash2,
   Pencil,
@@ -180,6 +181,13 @@ function PlatformIcon({ platform, className }: { platform: string; className?: s
   }
   if (p === "youtube") {
     return <Youtube className={className} />;
+  }
+  // Facebook has no bucket here before this fix, so it silently fell through
+  // to the TikTok glyph below — icon showed TikTok while the adjacent label
+  // (derived from the same target.connectedAccount.platform) correctly read
+  // "Facebook". Mirrors components/posts/PlannerSlideout.tsx's PlatformGlyph.
+  if (p === "facebook") {
+    return <Facebook className={className} />;
   }
   return <TikTokIcon className={className} />;
 }
@@ -1193,10 +1201,19 @@ export default function PostDetailPage() {
             return (
               <div
                 key={target.id}
-                className="flex items-center gap-4 p-4 rounded-xl surface-secondary border border-themed"
+                // flex-wrap: on narrow viewports the icon/handle + badge +
+                // Retry + metrics no longer fit one line — instead of
+                // clipping the Retry button and pushing the view/like counts
+                // off the card edge, excess items reflow onto a second line.
+                // Desktop stays single-row because everything still fits.
+                className="flex flex-wrap items-center gap-x-4 gap-y-2 p-4 rounded-xl surface-secondary border border-themed"
               >
-                {/* Platform icon + username */}
-                <div className="flex items-center gap-2.5 min-w-[160px]">
+                {/* Platform icon + username. min-w-0 on mobile lets this
+                    block (and the truncating handle inside it) shrink below
+                    its content width instead of forcing the row to overflow;
+                    sm:min-w-[160px] restores the original fixed floor once
+                    there's room, so desktop is pixel-identical. */}
+                <div className="flex items-center gap-2.5 min-w-0 sm:min-w-[160px]">
                   {(() => {
                     const platform = target.connectedAccount.platform.toUpperCase();
                     const containerClass =
@@ -1204,13 +1221,17 @@ export default function PostDetailPage() {
                         ? "bg-blue-500/10 border border-blue-500/20"
                         : platform === "YOUTUBE"
                           ? "bg-red-500/10 border border-red-500/20"
-                          : "bg-white/10 border border-white/20";
+                          : platform === "FACEBOOK"
+                            ? "bg-[var(--chart-facebook)]/10 border border-[var(--chart-facebook)]/20"
+                            : "bg-white/10 border border-white/20";
                     const iconClass =
                       platform === "INSTAGRAM"
                         ? "text-blue-400"
                         : platform === "YOUTUBE"
                           ? "text-red-500"
-                          : "text-themed-muted";
+                          : platform === "FACEBOOK"
+                            ? "text-[var(--chart-facebook)]"
+                            : "text-themed-muted";
                     // Click-through to the live post — shared URL builder
                     // (lib/platform-display) covers IG / TikTok / YT / FB.
                     // Only PUBLISHED targets with a platformPostId link out;
@@ -1228,29 +1249,29 @@ export default function PostDetailPage() {
                         : null;
                     return (
                       <>
-                        <div className={`w-9 h-9 rounded-lg flex items-center justify-center ${containerClass}`}>
+                        <div className={`w-9 h-9 rounded-lg flex items-center justify-center shrink-0 ${containerClass}`}>
                           <PlatformIcon
                             platform={target.connectedAccount.platform}
                             className={`w-4 h-4 ${iconClass}`}
                           />
                         </div>
-                        <div>
+                        <div className="min-w-0">
                           {postUrl ? (
                             <a
                               href={postUrl}
                               target="_blank"
                               rel="noopener noreferrer"
-                              className="text-sm font-medium text-themed hover:text-blue-500 transition-colors inline-flex items-center gap-1"
+                              className="text-sm font-medium text-themed hover:text-blue-500 transition-colors inline-flex items-center gap-1 min-w-0 max-w-full"
                             >
-                              @{target.connectedAccount.username}
-                              <ExternalLink className="w-3 h-3 opacity-70" />
+                              <span className="truncate">@{target.connectedAccount.username}</span>
+                              <ExternalLink className="w-3 h-3 opacity-70 shrink-0" />
                             </a>
                           ) : (
-                            <p className="text-sm font-medium text-themed">
+                            <p className="text-sm font-medium text-themed truncate">
                               @{target.connectedAccount.username}
                             </p>
                           )}
-                          <p className="text-[10px] text-themed-dim capitalize">
+                          <p className="text-[10px] text-themed-dim capitalize truncate">
                             {target.connectedAccount.platform.toLowerCase()}
                           </p>
                         </div>
@@ -1260,7 +1281,9 @@ export default function PostDetailPage() {
                 </div>
 
                 {/* Per-target status badge */}
-                <Badge variant={getStatusBadgeVariant(target.status)}>{target.status}</Badge>
+                <Badge variant={getStatusBadgeVariant(target.status)} className="shrink-0">
+                  {target.status}
+                </Badge>
 
                 {/* A FAILED target with a scheduled cap auto-retry (TikTok's
                     daily limit) shows the next attempt time INSTEAD of a manual
@@ -1272,7 +1295,7 @@ export default function PostDetailPage() {
                   (target.autoRetryAt &&
                   new Date(target.autoRetryAt).getTime() > Date.now() ? (
                     <span
-                      className="inline-flex items-center gap-1.5 text-xs font-medium text-amber-600 dark:text-amber-400"
+                      className="inline-flex items-center gap-1.5 text-xs font-medium text-amber-600 dark:text-amber-400 shrink-0"
                       title="TikTok hit its daily posting limit — we'll retry automatically when it resets. No action needed."
                     >
                       <Clock className="w-3.5 h-3.5" />
@@ -1285,6 +1308,7 @@ export default function PostDetailPage() {
                       size="sm"
                       disabled={retryingTargetId === target.id}
                       onClick={() => handleRetryTarget(target.id)}
+                      className="shrink-0"
                     >
                       <RefreshCw
                         className={`w-3.5 h-3.5 mr-1.5 ${retryingTargetId === target.id ? "animate-spin" : ""}`}
@@ -1293,8 +1317,10 @@ export default function PostDetailPage() {
                     </Button>
                   ))}
 
-                {/* Metrics */}
-                <div className="flex items-center gap-5 ml-auto">
+                {/* Metrics — flex-wrap lets views/likes/comments break onto
+                    their own line rather than overflow the card; ml-auto
+                    (desktop only) keeps them flush right exactly as before. */}
+                <div className="flex items-center flex-wrap gap-3 sm:gap-5 sm:ml-auto">
                   <div className="flex items-center gap-1 text-sm text-themed-muted">
                     <Eye className="w-3.5 h-3.5 text-blue-500" />
                     <span>{fmtNumber(views)}</span>
