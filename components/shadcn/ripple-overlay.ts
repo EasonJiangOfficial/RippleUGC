@@ -3,8 +3,8 @@
  *
  *   1. the screen starts completely white
  *   2. a small dot appears at the center and MERGES into the background
- *   3. as it merges, a vector particle field of water lights up blue and the
- *      waves extend across the screen to the edges — a real damped 2D
+ *   3. as it merges, a vector field of smooth water waves lights up blue and
+ *      extends from the center to the screen edges — a real damped 2D
  *      wave-equation simulation (multiple superposed ripples), not stamped
  *      CSS rings
  *   4. everything fades in — the overlay fades out over the settled page
@@ -22,13 +22,15 @@
  * PHYSICS: damped wave equation u'' = c²∇²u on a coarse grid (Float32Array
  * double buffer), WAVE_SUBSTEPS per frame. Center impulses fire at
  * RO4_DROP_TIMES_MS with decaying amplitudes (a droplet's successive
- * rebounds), superposing into a multi-ripple wave train. Rendered as a
- * particle lattice: each grid node is a dot displaced by the local surface
- * gradient and tinted by amplitude — calm water stays invisible against the
- * white veil; wave energy lights up blue. The sim core is exported as pure
- * functions and unit-tested directly (propagation speed, damping,
- * superposition) — jsdom has no canvas 2d context, so in tests the overlay
- * keeps the plain veil and the exact same lifecycle/timers.
+ * rebounds), superposing into a multi-ripple wave train. Rendered as smooth
+ * engraved vector rings concentric with the wave origin: each ring is one
+ * stroked path whose radius swells with the bilinearly-sampled surface
+ * height and whose ink deepens with wave amplitude — calm water is a faint
+ * engraved field; wave energy lights the rings up blue. The sim core is
+ * exported as pure functions and unit-tested directly (propagation speed,
+ * damping, superposition, bilinear sampling) — jsdom has no canvas 2d
+ * context, so in tests the overlay keeps the plain veil and the exact same
+ * lifecycle/timers.
  *
  * Brand color note: the water tints from --color-primary, but a very light
  * brand primary would be invisible on the white veil (the same failure class
@@ -66,7 +68,7 @@ export const RO_REDUCED_FADE_MS = 200
 
 /* ── wave-equation core (pure, unit-tested) ─────────────────────────────── */
 export const WAVE_C2 = 0.3 // c² — must stay < 0.5 for numerical stability
-export const WAVE_DAMPING = 0.985
+export const WAVE_DAMPING = 0.992
 export const WAVE_SUBSTEPS = 3 // sim steps per rendered frame
 
 export interface WaveField {
@@ -97,10 +99,11 @@ export function addImpulse(
   radius = 2.4
 ): void {
   const { cols, rows, cur, prev } = field
-  const reach = Math.ceil(radius * 3)
+  const reach = radius * 3
   const r2 = radius * radius
-  for (let y = Math.max(1, cy - reach); y <= Math.min(rows - 2, cy + reach); y++) {
-    for (let x = Math.max(1, cx - reach); x <= Math.min(cols - 2, cx + reach); x++) {
+  // ceil/floor bounds keep the loop on integer indices for fractional centers
+  for (let y = Math.max(1, Math.ceil(cy - reach)); y <= Math.min(rows - 2, Math.floor(cy + reach)); y++) {
+    for (let x = Math.max(1, Math.ceil(cx - reach)); x <= Math.min(cols - 2, Math.floor(cx + reach)); x++) {
       const d2 = (x - cx) * (x - cx) + (y - cy) * (y - cy)
       const bump = amp * Math.exp(-d2 / r2)
       const i = y * cols + x
@@ -136,11 +139,29 @@ export function fieldEnergy(field: WaveField): number {
   return sum
 }
 
+/** Bilinear surface-height sample at fractional cell coordinates. Points on
+ *  or beyond the outer cell ring read 0 — the boundary is pinned anyway. */
+export function sampleWaveField(field: WaveField, fx: number, fy: number): number {
+  const x0 = Math.floor(fx)
+  const y0 = Math.floor(fy)
+  if (x0 < 0 || y0 < 0 || x0 >= field.cols - 1 || y0 >= field.rows - 1) return 0
+  const tx = fx - x0
+  const ty = fy - y0
+  const i = y0 * field.cols + x0
+  const a = field.cur[i]
+  const b = field.cur[i + 1]
+  const c = field.cur[i + field.cols]
+  const d = field.cur[i + field.cols + 1]
+  return a + (b - a) * tx + (c - a) * ty + (a - b - c + d) * tx * ty
+}
+
 /* ── rendering constants ────────────────────────────────────────────────── */
 const RAMP_STEPS = 24
-const GAIN = 30 // |height| → visual intensity
-const DISPLACE = 12 // px of particle displacement per unit surface gradient
-const TARGET_PARTICLES = 16000
+const GAIN = 8 // peak |height| → intensity, pre-curve
+const GAMMA = 1.7 // >1 suppresses the wake so only real crests light up
+const RING_SPACING = 16 // px between engraved rings
+const RING_DISPLACE = 12 // px of radial swell per unit surface height
+const TARGET_CELLS = 20000 // sim-lattice resolution budget
 const DEFAULT_BLUE: [number, number, number] = [37, 99, 235] // #2563eb
 const LIGHT_BLUE: [number, number, number] = [219, 234, 254] // #dbeafe
 
@@ -180,6 +201,7 @@ interface OverlayState {
   dropsFired: number
   lastAmbientAt: number
   ramp: string[]
+  baseRing: string
   dotRgb: [number, number, number]
   reduced: boolean
 }
@@ -240,6 +262,7 @@ function mix(
 
 function buildRamp(ctx: CanvasRenderingContext2D): {
   ramp: string[]
+  baseRing: string
   dotRgb: [number, number, number]
 } {
   const raw =
@@ -256,7 +279,8 @@ function buildRamp(ctx: CanvasRenderingContext2D): {
     const alpha = (0.1 + 0.9 * t).toFixed(3)
     ramp.push(`rgba(${r}, ${g}, ${b}, ${alpha})`)
   }
-  return { ramp, dotRgb: deep }
+  const [br, bg, bb] = mix(LIGHT_BLUE, deep, 0.3)
+  return { ramp, baseRing: `rgba(${br}, ${bg}, ${bb}, 0.06)`, dotRgb: deep }
 }
 
 /* ── simulation + render loop ───────────────────────────────────────────── */
@@ -264,15 +288,17 @@ function buildRamp(ctx: CanvasRenderingContext2D): {
 function initSim(s: OverlayState): void {
   const w = window.innerWidth || 1280
   const h = window.innerHeight || 800
-  // Adaptive lattice spacing: dense enough to read as a particle field,
-  // capped so the per-frame particle count stays bounded on large screens.
-  const cell = Math.max(9, Math.ceil(Math.sqrt((w * h) / TARGET_PARTICLES)))
+  const cell = Math.max(7, Math.ceil(Math.sqrt((w * h) / TARGET_CELLS)))
   const cols = Math.floor(w / cell) + 2
   const rows = Math.floor(h / cell) + 2
   const dpr = Math.min(window.devicePixelRatio || 1, 1.75)
   const canvas = s.canvas!
   canvas.width = Math.round(w * dpr)
   canvas.height = Math.round(h * dpr)
+  // A canvas is a replaced element: without explicit CSS size it renders at
+  // its dpr-scaled intrinsic size, pushing the drawing off-center.
+  canvas.style.width = `${w}px`
+  canvas.style.height = `${h}px`
   s.ctx!.setTransform(dpr, 0, 0, dpr, 0, 0)
   s.field = createWaveField(cols, rows)
   s.cellPx = cell
@@ -280,17 +306,13 @@ function initSim(s: OverlayState): void {
   s.height = h
   const colors = buildRamp(s.ctx!)
   s.ramp = colors.ramp
+  s.baseRing = colors.baseRing
   s.dotRgb = colors.dotRgb
 }
-
-// Per-frame flat buckets [x, y, size, ...] keyed by ramp index — avoids a
-// fillStyle string assignment per particle (the dominant 2D-canvas cost).
-const buckets: number[][] = Array.from({ length: RAMP_STEPS }, () => [])
 
 function renderFrame(s: OverlayState, t: number): void {
   const ctx = s.ctx!
   const field = s.field!
-  const { cols, rows, cur } = field
   const cell = s.cellPx
   ctx.clearRect(0, 0, s.width, s.height)
 
@@ -310,32 +332,43 @@ function renderFrame(s: OverlayState, t: number): void {
     }
   }
 
-  for (const bucket of buckets) bucket.length = 0
-  for (let y = 1; y < rows - 1; y++) {
-    const row = y * cols
-    for (let x = 1; x < cols - 1; x++) {
-      const i = row + x
-      const u = cur[i]
-      const a = (u < 0 ? -u : u) * GAIN
-      if (a < 0.05) continue
-      const intensity = a > 1 ? 1 : a
-      const dx = (cur[i + 1] - cur[i - 1]) * DISPLACE
-      const dy = (cur[i + cols] - cur[i - cols]) * DISPLACE
-      const size = 1.4 + 1.8 * intensity
-      buckets[Math.min(RAMP_STEPS - 1, (intensity * RAMP_STEPS) | 0)].push(
-        x * cell + dx - size / 2,
-        y * cell + dy - size / 2,
-        size
-      )
+  // Engraved concentric rings centered on screen, each drawn as one smooth
+  // vector path whose radius swells with the local surface height. Waves
+  // launched from the center cross every angle of a ring simultaneously, so
+  // a single stroke style per ring is exact: rings light up ink-blue and
+  // bulge outward as each wavefront passes through them.
+  const cx = s.width / 2
+  const cy = s.height / 2
+  const maxR = Math.hypot(cx, cy) + RING_SPACING
+  for (let r = RING_SPACING; r <= maxR; r += RING_SPACING) {
+    // ~9px of arc per sample keeps the path visually smooth at every radius.
+    const n = Math.max(48, Math.min(220, (r * 0.7) | 0))
+    let peak = 0
+    ctx.beginPath()
+    for (let k = 0; k <= n; k++) {
+      const a = ((k % n) / n) * Math.PI * 2
+      const cos = Math.cos(a)
+      const sin = Math.sin(a)
+      const u = sampleWaveField(field, (cx + cos * r) / cell, (cy + sin * r) / cell)
+      const au = u < 0 ? -u : u
+      if (au > peak) peak = au
+      const rr = r + u * RING_DISPLACE
+      if (k === 0) ctx.moveTo(cx + cos * rr, cy + sin * rr)
+      else ctx.lineTo(cx + cos * rr, cy + sin * rr)
     }
-  }
-  for (let s2 = 0; s2 < RAMP_STEPS; s2++) {
-    const bucket = buckets[s2]
-    if (bucket.length === 0) continue
-    ctx.fillStyle = s.ramp[s2]
-    for (let k = 0; k < bucket.length; k += 3) {
-      ctx.fillRect(bucket[k], bucket[k + 1], bucket[k + 2], bucket[k + 2])
+    // Gamma-curved peak response with √r spreading compensation: a 2D front
+    // thins as 1/√r, so without the boost it dies visually before reaching
+    // the edges; with it, crests stay inked to the corners while the wake
+    // still fades back into the paper.
+    const intensity = Math.min(1, Math.pow(peak * GAIN * Math.sqrt(r / 140), GAMMA))
+    if (intensity > 0.04) {
+      ctx.strokeStyle = s.ramp[Math.min(RAMP_STEPS - 1, (intensity * RAMP_STEPS) | 0)]
+      ctx.lineWidth = 1 + 1.8 * intensity
+    } else {
+      ctx.strokeStyle = s.baseRing
+      ctx.lineWidth = 1
     }
+    ctx.stroke()
   }
 }
 
@@ -346,8 +379,10 @@ function frame(): void {
   if (!ctx || !field) return
   const t = performance.now() - s.startPerf
 
-  const cx = field.cols >> 1
-  const cy = field.rows >> 1
+  // Exact screen center in cell coordinates — the renderer's rings share
+  // this origin, so the wavefronts and rings stay concentric.
+  const cx = s.width / 2 / s.cellPx
+  const cy = s.height / 2 / s.cellPx
   while (s.dropsFired < RO4_DROP_TIMES_MS.length && t >= RO4_DROP_TIMES_MS[s.dropsFired]) {
     addImpulse(field, cx, cy, RO4_DROP_AMPLITUDES[s.dropsFired] * 1.4)
     s.dropsFired++
@@ -425,6 +460,7 @@ function createOverlay(): void {
     dropsFired: 0,
     lastAmbientAt: 0,
     ramp: [],
+    baseRing: "rgba(219, 234, 254, 0.12)",
     dotRgb: [...DEFAULT_BLUE],
     reduced,
   }

@@ -14,6 +14,7 @@ import {
   RO_RELEASE_GRACE_MS,
   RO_REVEAL_MS,
   RO_REVEAL_READY_MS,
+  sampleWaveField,
   stepWaveField,
 } from "@/components/shadcn/ripple-overlay"
 
@@ -58,7 +59,7 @@ describe("ripple-overlay v4 — lifecycle", () => {
     r2()
   })
 
-  it("mounts the white veil plus the particle-field canvas (storyboard: white first, water on top)", () => {
+  it("mounts the white veil plus the wave-field canvas (storyboard: white first, water on top)", () => {
     const release = acquireRippleOverlay()
     const node = overlay()!
     expect(node.querySelector('[data-testid="rlo-veil"]')).not.toBeNull()
@@ -244,6 +245,51 @@ describe("wave physics — pure simulation core", () => {
       expect(f.cur[y * 31]).toBe(0) // left column
       expect(f.cur[y * 31 + 30]).toBe(0) // right column
     }
+  })
+
+  it("a FRACTIONAL impulse center writes only integer cells and lands symmetric around it", () => {
+    const f = createWaveField(21, 21)
+    addImpulse(f, 10.5, 10, 1, 1.5)
+    // Every non-zero write hit a real array slot (a float index would have
+    // created a stray object property instead of raising the surface).
+    let energy = 0
+    for (let i = 0; i < f.cur.length; i++) energy += f.cur[i] * f.cur[i]
+    expect(energy).toBeGreaterThan(0)
+    expect(Object.keys(f.cur).every((k) => Number.isInteger(Number(k)))).toBe(true)
+    // Symmetric around x = 10.5: cells 10 and 11 got identical bumps.
+    expect(f.cur[10 * 21 + 10]).toBeCloseTo(f.cur[10 * 21 + 11], 6)
+    expect(f.cur[10 * 21 + 9]).toBeCloseTo(f.cur[10 * 21 + 12], 6)
+  })
+})
+
+describe("wave sampling — bilinear surface reads (the ring renderer's probe)", () => {
+  it("reproduces grid values exactly at integer coordinates", () => {
+    const f = createWaveField(9, 9)
+    f.cur[4 * 9 + 5] = 0.75
+    expect(sampleWaveField(f, 5, 4)).toBeCloseTo(0.75, 6)
+    expect(sampleWaveField(f, 6, 4)).toBeCloseTo(0, 6)
+  })
+
+  it("interpolates linearly between neighbours (midpoint = average, quarter = lerp)", () => {
+    const f = createWaveField(9, 9)
+    f.cur[4 * 9 + 4] = 1
+    f.cur[4 * 9 + 5] = 3
+    expect(sampleWaveField(f, 4.5, 4)).toBeCloseTo(2, 6)
+    expect(sampleWaveField(f, 4.25, 4)).toBeCloseTo(1.5, 6)
+    // 2D: center of a cell whose four corners are 0,0,0,4 reads the mean.
+    const g = createWaveField(9, 9)
+    g.cur[3 * 9 + 3] = 4
+    expect(sampleWaveField(g, 2.5, 2.5)).toBeCloseTo(1, 6)
+  })
+
+  it("reads OUTSIDE the field (screen corners past the lattice) as calm water, never NaN", () => {
+    const f = createWaveField(9, 9)
+    f.cur.fill(2)
+    expect(sampleWaveField(f, -0.5, 4)).toBe(0)
+    expect(sampleWaveField(f, 4, -3)).toBe(0)
+    expect(sampleWaveField(f, 8.5, 4)).toBe(0) // x0 = cols-1 has no right neighbour
+    expect(sampleWaveField(f, 4, 9.01)).toBe(0)
+    expect(Number.isNaN(sampleWaveField(f, 1e9, 1e9))).toBe(false)
   })
 })
 

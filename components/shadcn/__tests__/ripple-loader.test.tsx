@@ -54,8 +54,8 @@ describe("RippleLoader — managed full-screen drop (the Suspense-yank fix)", ()
     expect(loader).toHaveAttribute("role", "status")
 
     expect(bodyOverlay()).not.toBeNull()
-    // The animation lives in the OVERLAY (v4: particle-field canvas over the
-    // white veil), not the yankable React tree.
+    // The animation lives in the OVERLAY (v4: wave-field ring canvas over
+    // the white veil), not the yankable React tree.
     expect(loader.querySelector('[data-testid="rlo-canvas"]')).toBeNull()
     expect(bodyOverlay()!.querySelector('[data-testid="rlo-canvas"]')).not.toBeNull()
     expect(bodyOverlay()!.querySelector('[data-testid="rlo-veil"]')).not.toBeNull()
