@@ -11,7 +11,7 @@ import React, { useEffect, useState } from "react";
 import { motion } from "framer-motion";
 import { Folders, Check } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { GlassCard } from "@/components/ui/GlassCard";
+import { Card } from "@/components/shadcn/card";
 import { Button } from "@/components/ui/Button";
 import {
   stepListVariants,
@@ -184,7 +184,7 @@ export function StepCampaign({ onCreated }: StepCampaignProps) {
       />
 
       <motion.div variants={stepItemVariants}>
-        <GlassCard className="p-6 space-y-6">
+        <Card className="p-5 space-y-5">
           <div className="flex gap-1 p-1 rounded-xl bg-black/5 dark:bg-white/5">
             {(
               [
@@ -364,7 +364,7 @@ export function StepCampaign({ onCreated }: StepCampaignProps) {
               </div>
             </>
           )}
-        </GlassCard>
+        </Card>
       </motion.div>
 
       <StepError message={error} />

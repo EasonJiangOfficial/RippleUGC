@@ -15,7 +15,8 @@ import {
   User as UserIcon,
   AlertOctagon,
 } from "lucide-react";
-import { GlassCard } from "@/components/ui/GlassCard";
+import { Card } from "@/components/shadcn/card";
+import { Skeleton } from "@/components/shadcn/skeleton";
 import { TikTokIcon } from "@/components/ui/PlatformIcon";
 import {
   CartesianGrid,
@@ -63,7 +64,7 @@ interface CampaignStatsResponse {
 }
 
 // Each line in the engagement chart. Colors chosen to be distinct in
-// both light and dark themes — they sit on the GlassCard surface, so
+// both light and dark themes — they sit on the Card surface, so
 // they don't need to match a particular palette; they just need to be
 // visually distinguishable.
 const METRIC_SERIES: ReadonlyArray<{
@@ -187,31 +188,31 @@ function AccountRow({ account }: { account: ConnectedAccountSummary }) {
 
 function StatsSkeleton() {
   return (
-    <div className="animate-pulse">
-      <div className="h-4 w-40 rounded surface-secondary mb-4" />
+    <div>
+      <Skeleton className="h-4 w-40 mb-4" />
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mb-3">
         {Array.from({ length: 4 }).map((_, i) => (
-          <div
+          <Skeleton
             key={i}
-            className="surface-secondary border border-themed rounded-xl p-3 h-[68px]"
+            className="border border-themed rounded-xl h-[68px]"
           />
         ))}
       </div>
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mb-5">
         {Array.from({ length: 2 }).map((_, i) => (
-          <div
+          <Skeleton
             key={i}
-            className="surface-secondary border border-themed rounded-xl p-3 h-[68px]"
+            className="border border-themed rounded-xl h-[68px]"
           />
         ))}
       </div>
-      <div className="surface-secondary border border-themed rounded-xl p-3 mb-5 h-[240px]" />
-      <div className="h-3 w-32 rounded surface-secondary mb-3" />
+      <Skeleton className="border border-themed rounded-xl mb-5 h-[240px]" />
+      <Skeleton className="h-3 w-32 mb-3" />
       <div className="space-y-2">
         {Array.from({ length: 2 }).map((_, i) => (
-          <div
+          <Skeleton
             key={i}
-            className="surface-secondary border border-themed rounded-xl p-3 h-[60px]"
+            className="border border-themed rounded-xl h-[60px]"
           />
         ))}
       </div>
@@ -255,7 +256,7 @@ export function CampaignStatsCard({ campaignId }: CampaignStatsCardProps) {
   }, [campaignId, range]);
 
   return (
-    <GlassCard className="p-5">
+    <Card className="p-5">
       <motion.div
         initial={{ opacity: 0 }}
         animate={{ opacity: 1 }}
@@ -421,6 +422,6 @@ export function CampaignStatsCard({ campaignId }: CampaignStatsCardProps) {
           </>
         ) : null}
       </motion.div>
-    </GlassCard>
+    </Card>
   );
 }

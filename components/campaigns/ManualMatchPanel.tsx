@@ -20,9 +20,9 @@ import {
   TikTokIcon,
   YouTubeIcon,
 } from "@/components/ui/PlatformIcon";
-import { GlassCard } from "@/components/ui/GlassCard";
+import { Card } from "@/components/shadcn/card";
 import { SlideoutPanel } from "@/components/ui/SlideoutPanel";
-import { Spinner } from "@/components/ui/Spinner";
+import { RippleLoader } from "@/components/shadcn/ripple-loader";
 import { PostThumbnail } from "@/components/posts/PostThumbnail";
 import { useToast } from "@/lib/toast-context";
 import {
@@ -1210,7 +1210,7 @@ export function ManualMatchPanel({
 
       {loading ? (
         <div className="flex items-center justify-center py-20">
-          <Spinner size="md" />
+          <RippleLoader variant="inline" />
         </div>
       ) : tab === "matched" ? (
         <MatchedTab
@@ -1392,7 +1392,7 @@ function MatchedTab({
         const payout = getPayout ? getPayout(group.id) : null;
 
         return (
-          <GlassCard key={group.id} className="p-3 sm:p-4">
+          <Card key={group.id} className="p-3 sm:p-4">
             {/* Group header: color identity dot, per-platform version chips
                 with each platform's own views, and the canonical payout chip
                 for the whole group (paid once, on its best platform). */}
@@ -1479,7 +1479,7 @@ function MatchedTab({
                   );
                 })}
             </div>
-          </GlassCard>
+          </Card>
         );
       })}
     </div>
@@ -1686,7 +1686,7 @@ function PlaceholderSlot({
           </div>
           {loading ? (
             <div className="flex justify-center py-6">
-              <Loader2 className="w-4 h-4 animate-spin text-themed/40" />
+              <RippleLoader variant="inline" />
             </div>
           ) : options.length === 0 ? (
             <p className="text-[11px] text-themed/40 text-center py-6">

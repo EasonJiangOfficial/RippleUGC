@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { motion } from "framer-motion";
+import { RippleLoader } from "@/components/shadcn/ripple-loader";
 import {
   ClipboardList,
   Building2,
@@ -303,8 +304,7 @@ export default function AdminUltraTab() {
   if (loading) {
     return (
       <div className="flex items-center justify-center py-16 text-themed-muted">
-        <Loader2 className="h-6 w-6 animate-spin" aria-hidden />
-        <span className="ml-2 text-sm">Loading Ultra management…</span>
+        <RippleLoader variant="inline" label="Loading Ultra management" />
       </div>
     );
   }

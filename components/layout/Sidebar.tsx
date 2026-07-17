@@ -34,6 +34,7 @@ import {
   Map,
   Globe,
   PanelLeftClose,
+  PanelLeft,
   Shield,
   Gift,
   Clock,
@@ -61,6 +62,12 @@ import {
   navLockReason,
   type CreatorOnboardingStep,
 } from "@/lib/creator/onboarding-roadmap-shared";
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipProvider,
+  TooltipTrigger,
+} from "@/components/shadcn/tooltip";
 
 type CreatorNavItem = {
   name: string;
@@ -202,10 +209,17 @@ interface PlanData {
 
 interface SidebarContentProps {
   onNavigate?: () => void;
-  onCollapse?: () => void;
+  /** Toggles the desktop icon-rail collapse. Only supplied on the desktop
+   *  shell; the mobile drawer omits it. */
+  onToggleCollapse?: () => void;
+  /** When true the desktop sidebar renders as a slim icon rail: nav items
+   *  become icon-only with shadcn Tooltip labels. Nav hrefs/order/behavior are
+   *  unchanged — this is a presentation flag only. Defaults false (the full
+   *  expanded sidebar, byte-identical to before this flag existed). */
+  collapsed?: boolean;
 }
 
-export const SidebarContent = ({ onNavigate, onCollapse }: SidebarContentProps) => {
+export const SidebarContent = ({ onNavigate, onToggleCollapse, collapsed = false }: SidebarContentProps) => {
   const pathname = usePathname();
   const { data: session, update } = useSession();
   const { theme, toggle } = useTheme();
@@ -697,8 +711,9 @@ export const SidebarContent = ({ onNavigate, onCollapse }: SidebarContentProps) 
   const trialProgress = isTrialUser ? Math.max(0, Math.min(1, trialDaysLeft / 7)) : 0;
 
   return (
-    <>
-      <div className="flex h-16 shrink-0 items-center gap-2 px-5">
+    <TooltipProvider delayDuration={0}>
+      <div className={cn("flex h-16 shrink-0 items-center gap-2", collapsed ? "justify-center px-2" : "px-5")}>
+        {!collapsed && (
         <Link href={impersonating ? "/dashboard" : coachOnlyNav ? coachOnlyNav[0].href : isCommunity ? "/community/dashboard" : isBrand ? "/brand/dashboard" : "/dashboard"} className="flex items-center min-w-0 flex-1">
           {canShowOrgLogo && brandLogoUrl ? (
             <>
@@ -733,32 +748,45 @@ export const SidebarContent = ({ onNavigate, onCollapse }: SidebarContentProps) 
             </>
           )}
         </Link>
-        {onCollapse && (
+        )}
+        {onToggleCollapse && (
           <button
             type="button"
-            onClick={onCollapse}
-            aria-label="Collapse sidebar"
+            onClick={onToggleCollapse}
+            aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"}
             className="hidden lg:inline-flex shrink-0 p-1.5 rounded-lg text-themed-dim hover:bg-[var(--surface-hover)] hover:text-themed transition-colors"
           >
-            <PanelLeftClose className="h-4 w-4" />
+            {collapsed ? (
+              <PanelLeft className="h-4 w-4" />
+            ) : (
+              <PanelLeftClose className="h-4 w-4" />
+            )}
           </button>
         )}
       </div>
 
-      <nav data-testid="sidebar-nav" data-tutorial="sidebar-nav" className="relative flex min-h-0 flex-1 flex-col space-y-2 overflow-y-auto px-4 pt-4 pb-4">
+      <nav data-testid="sidebar-nav" data-tutorial="sidebar-nav" className={cn("relative flex min-h-0 flex-1 flex-col space-y-2 overflow-y-auto pt-4 pb-4", collapsed ? "px-2" : "px-4")}>
         <LayoutGroup>
           {navSections.map((section, sIdx) => (
             <div key={section.label ?? "main"} className="space-y-1">
-              {/* Section divider — only hybrids have labeled sections. */}
-              {section.label && (
+              {/* Section divider — only hybrids have labeled sections. In the
+                  icon rail the text label is suppressed; a plain rule keeps the
+                  grouping between sections. */}
+              {section.label && !collapsed && (
                 <p
                   className={cn(
-                    "px-2.5 text-[10px] font-semibold uppercase tracking-[0.14em] text-themed-dim",
+                    "px-2.5 text-[11px] font-semibold uppercase tracking-[0.14em] text-themed-dim",
                     sIdx > 0 && "mt-4 border-t border-themed pt-4",
                   )}
                 >
                   {section.label}
                 </p>
+              )}
+              {section.label && collapsed && sIdx > 0 && (
+                <div
+                  className="mx-2 mt-3 mb-1 border-t border-themed"
+                  aria-hidden="true"
+                />
               )}
               {section.items.map((item) => {
                 const locked = Boolean((item as CreatorNavItem).locked);
@@ -777,27 +805,39 @@ export const SidebarContent = ({ onNavigate, onCollapse }: SidebarContentProps) 
                         item.href === "/community/dashboard"
                       ? pathname === item.href
                       : pathname.startsWith(item.href));
-                return (
+                const linkEl = (
                   <Link
                     key={item.href}
                     href={locked ? "#" : item.href}
                     onClick={locked ? (e) => e.preventDefault() : onNavigate}
                     aria-disabled={locked || undefined}
                     title={locked ? lockReason : undefined}
-                    aria-label={locked ? `${item.name} — ${lockReason}` : undefined}
+                    aria-label={
+                      locked
+                        ? `${item.name} — ${lockReason}`
+                        : collapsed
+                          ? item.name
+                          : undefined
+                    }
                     className={cn(
-                      "group relative flex items-center gap-x-2.5 rounded-lg px-2.5 py-1.5 text-sm font-medium transition-colors duration-150",
+                      "group relative flex items-center rounded-lg text-sm transition-colors duration-150",
+                      collapsed
+                        ? "justify-center px-2 py-2"
+                        : "gap-x-2.5 px-2.5 py-1.5",
                       locked && "opacity-40 cursor-not-allowed",
                       isActive
-                        ? "text-themed"
-                        : "text-themed-muted hover:bg-[var(--surface-hover)] hover:text-themed"
+                        ? "font-medium text-blue-700 dark:text-blue-300"
+                        : "font-medium text-themed-muted hover:bg-[var(--surface-hover)] hover:text-themed"
                     )}
                   >
                     {isActive && (
                       <>
+                        {/* Soft blue-tinted pill — the redesign's active-item
+                            treatment (blue scale, item 3/4), replacing the old
+                            neutral surface-secondary fill. */}
                         <motion.div
                           layoutId="sidebar-active"
-                          className="absolute inset-0 rounded-lg bg-[var(--surface-secondary)]"
+                          className="absolute inset-0 rounded-lg bg-blue-500/10"
                           transition={{ type: "spring", stiffness: 350, damping: 30 }}
                         />
                         {/* Blue left-edge indicator — slides between items on
@@ -806,35 +846,42 @@ export const SidebarContent = ({ onNavigate, onCollapse }: SidebarContentProps) 
                             Centered via symmetric inset-y (NOT translate-y): a
                             framer-motion layoutId element gets its transform
                             overwritten by the layout animation, so a CSS
-                            -translate-y-1/2 was being dropped → misaligned bar. */}
-                        <motion.div
-                          layoutId="sidebar-active-bar"
-                          className="absolute -left-4 inset-y-1.5 w-[3px] rounded-r-full bg-blue-600"
-                          transition={{ type: "spring", stiffness: 350, damping: 30 }}
-                        />
+                            -translate-y-1/2 was being dropped → misaligned bar.
+                            Suppressed in the icon rail (no room at -left-4). */}
+                        {!collapsed && (
+                          <motion.div
+                            layoutId="sidebar-active-bar"
+                            className="absolute -left-4 inset-y-1.5 w-[3px] rounded-r-full bg-blue-600 dark:bg-blue-400"
+                            transition={{ type: "spring", stiffness: 350, damping: 30 }}
+                          />
+                        )}
                       </>
                     )}
                     <item.icon
+                      strokeWidth={1.75}
                       className={cn(
                         "relative z-10 h-[18px] w-[18px] shrink-0 transition-colors",
-                        isActive ? "text-themed" : "text-themed-dim group-hover:text-themed-muted"
+                        isActive ? "text-blue-600 dark:text-blue-400" : "text-themed-dim group-hover:text-themed-muted"
                       )}
                       aria-hidden="true"
                     />
-                    <span className="relative z-10">{item.name}</span>
-                    {locked && (
-                      <>
-                        <Lock
-                          className="relative z-10 ml-auto h-3 w-3 shrink-0 text-themed-dim"
-                          aria-hidden="true"
-                        />
-                        <span className="sr-only">{lockReason}</span>
-                      </>
+                    <span className={collapsed ? "sr-only" : "relative z-10"}>{item.name}</span>
+                    {locked && !collapsed && (
+                      <Lock
+                        className="relative z-10 ml-auto h-3 w-3 shrink-0 text-themed-dim"
+                        aria-hidden="true"
+                      />
                     )}
+                    {locked && <span className="sr-only">{lockReason}</span>}
                     {(alertsUnreadByHref[item.href] ?? 0) > 0 && (
                       <span
                         aria-label={`${alertsUnreadByHref[item.href]} unread alerts`}
-                        className="relative z-10 ml-auto inline-flex items-center justify-center min-w-[18px] h-[18px] px-1 text-[10px] font-bold text-white bg-red-500 rounded-full"
+                        className={cn(
+                          "z-10 inline-flex items-center justify-center min-w-[18px] h-[18px] px-1 text-[10px] font-bold text-white bg-red-500 rounded-full",
+                          collapsed
+                            ? "absolute -top-0.5 -right-0.5"
+                            : "relative ml-auto"
+                        )}
                       >
                         {alertsUnreadByHref[item.href] > 99
                           ? "99+"
@@ -842,6 +889,14 @@ export const SidebarContent = ({ onNavigate, onCollapse }: SidebarContentProps) 
                       </span>
                     )}
                   </Link>
+                );
+                return collapsed ? (
+                  <Tooltip key={item.href}>
+                    <TooltipTrigger asChild>{linkEl}</TooltipTrigger>
+                    <TooltipContent side="right">{item.name}</TooltipContent>
+                  </Tooltip>
+                ) : (
+                  linkEl
                 );
               })}
             </div>
@@ -856,28 +911,46 @@ export const SidebarContent = ({ onNavigate, onCollapse }: SidebarContentProps) 
             opt in from their own WorkspaceSidebar, never here. */}
         {canAddCreator && (
           <div className="mt-2 border-t border-themed/60 pt-2">
-            <button
-              type="button"
-              onClick={handleAddCreator}
-              disabled={creatorSaving}
-              data-testid="sidebar-creator-add"
-              className="group relative flex w-full items-center gap-x-2.5 rounded-lg px-2.5 py-1.5 text-sm font-medium text-themed-muted hover:bg-[var(--surface-hover)] hover:text-themed transition-colors duration-150 disabled:opacity-50 disabled:cursor-not-allowed"
-            >
-              {creatorSaving ? (
-                <Loader2
-                  className="relative z-10 h-[18px] w-[18px] shrink-0 animate-spin text-themed-dim"
-                  aria-hidden="true"
-                />
+            {(() => {
+              const addBtn = (
+                <button
+                  type="button"
+                  onClick={handleAddCreator}
+                  disabled={creatorSaving}
+                  data-testid="sidebar-creator-add"
+                  aria-label={collapsed ? "Add creator account" : undefined}
+                  className={cn(
+                    "group relative flex w-full items-center rounded-lg text-sm font-medium text-themed-muted hover:bg-[var(--surface-hover)] hover:text-themed transition-colors duration-150 disabled:opacity-50 disabled:cursor-not-allowed",
+                    collapsed
+                      ? "justify-center px-2 py-2"
+                      : "gap-x-2.5 px-2.5 py-1.5"
+                  )}
+                >
+                  {creatorSaving ? (
+                    <Loader2
+                      className="relative z-10 h-[18px] w-[18px] shrink-0 animate-spin text-themed-dim"
+                      aria-hidden="true"
+                    />
+                  ) : (
+                    <Clapperboard
+                      className="relative z-10 h-[18px] w-[18px] shrink-0 text-themed-dim group-hover:text-themed-muted transition-colors"
+                      aria-hidden="true"
+                    />
+                  )}
+                  <span className={collapsed ? "sr-only" : "relative z-10 text-left"}>
+                    Add creator account
+                  </span>
+                </button>
+              );
+              return collapsed ? (
+                <Tooltip>
+                  <TooltipTrigger asChild>{addBtn}</TooltipTrigger>
+                  <TooltipContent side="right">Add creator account</TooltipContent>
+                </Tooltip>
               ) : (
-                <Clapperboard
-                  className="relative z-10 h-[18px] w-[18px] shrink-0 text-themed-dim group-hover:text-themed-muted transition-colors"
-                  aria-hidden="true"
-                />
-              )}
-              <span className="relative z-10 text-left">
-                Add creator account
-              </span>
-            </button>
+                addBtn
+              );
+            })()}
           </div>
         )}
       </nav>
@@ -886,6 +959,9 @@ export const SidebarContent = ({ onNavigate, onCollapse }: SidebarContentProps) 
           nav so a long hybrid nav (Creator + Brand + Community + Admin) never
           paints over the account menu. */}
       <div className="relative z-10 shrink-0 bg-[var(--surface)]">
+      {/* Plan CTAs — hidden in the icon rail (no room for the promo cards). */}
+      {!collapsed && (
+      <>
       {/* Upgrade to Pro — only for genuine FREE creators. Trial users are on
           MAX (effectivePlan) and get the "Stay Max" trial block below; expired
           users get the "Choose your plan" block. Showing "Upgrade to Pro" to a
@@ -923,7 +999,7 @@ export const SidebarContent = ({ onNavigate, onCollapse }: SidebarContentProps) 
           <Link
             href="/dashboard/ultra"
             onClick={onNavigate}
-            className="flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-indigo-600 text-white text-xs font-medium hover:bg-indigo-500 transition-colors"
+            className="flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-blue-800 text-white text-xs font-medium hover:bg-blue-700 transition-colors"
           >
             <Sparkles className="h-3.5 w-3.5" />
             Apply for Ultra
@@ -1000,10 +1076,13 @@ export const SidebarContent = ({ onNavigate, onCollapse }: SidebarContentProps) 
           </Link>
         </div>
       )}
+      </>
+      )}
 
       {/* Join Discord — general community invite, shown for every role/org
-          kind directly above the account/profile block below. */}
-      <JoinDiscordCard />
+          kind directly above the account/profile block below. Hidden in the
+          icon rail (no room for the fixed h-14 promo pill). */}
+      {!collapsed && <JoinDiscordCard />}
 
       {/* Profile menu */}
       <div className="relative border-t border-themed/60 p-3" ref={menuRef}>
@@ -1095,50 +1174,75 @@ export const SidebarContent = ({ onNavigate, onCollapse }: SidebarContentProps) 
           )}
         </AnimatePresence>
 
-        <button
-          onClick={() => setMenuOpen((p) => !p)}
-          aria-label="User menu"
-          aria-expanded={menuOpen}
-          className="group flex w-full items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-sm font-medium text-themed-muted hover:bg-themed-hover hover:text-themed transition-colors duration-150"
-        >
-          {userImage ? (
-            <img
-              src={userImage}
-              alt="User profile picture"
-              className="h-6 w-6 shrink-0 rounded-md object-cover border border-themed"
-            />
+        {(() => {
+          const profileBtn = (
+            <button
+              onClick={() => setMenuOpen((p) => !p)}
+              aria-label="User menu"
+              aria-expanded={menuOpen}
+              className={cn(
+                "group flex w-full items-center rounded-lg text-sm font-medium text-themed-muted hover:bg-themed-hover hover:text-themed transition-colors duration-150",
+                collapsed ? "justify-center px-2 py-2" : "gap-2.5 px-2.5 py-1.5"
+              )}
+            >
+              {userImage ? (
+                <img
+                  src={userImage}
+                  alt="User profile picture"
+                  className="h-6 w-6 shrink-0 rounded-md object-cover border border-themed"
+                />
+              ) : (
+                <div className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md bg-blue-600/15 border border-themed text-[10px] font-bold text-themed">
+                  {initials}
+                </div>
+              )}
+              {!collapsed && (
+                <>
+                  <div className="min-w-0 flex-1 text-left leading-tight">
+                    <p className="truncate text-sm font-medium text-themed">{userName}</p>
+                    {userEmail ? (
+                      <p className="truncate text-[11px] text-themed-dim">{userEmail}</p>
+                    ) : null}
+                  </div>
+                  <ChevronUp
+                    className={cn(
+                      "h-3.5 w-3.5 shrink-0 text-themed-dim transition-transform duration-200",
+                      menuOpen && "rotate-180"
+                    )}
+                  />
+                </>
+              )}
+            </button>
+          );
+          return collapsed ? (
+            <Tooltip>
+              <TooltipTrigger asChild>{profileBtn}</TooltipTrigger>
+              <TooltipContent side="right">{userName}</TooltipContent>
+            </Tooltip>
           ) : (
-            <div className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md bg-blue-600/15 border border-themed text-[10px] font-bold text-themed">
-              {initials}
-            </div>
-          )}
-          <div className="min-w-0 flex-1 text-left leading-tight">
-            <p className="truncate text-sm font-medium text-themed">{userName}</p>
-            {userEmail ? (
-              <p className="truncate text-[11px] text-themed-dim">{userEmail}</p>
-            ) : null}
-          </div>
-          <ChevronUp
-            className={cn(
-              "h-3.5 w-3.5 shrink-0 text-themed-dim transition-transform duration-200",
-              menuOpen && "rotate-180"
-            )}
-          />
-        </button>
+            profileBtn
+          );
+        })()}
       </div>
       </div>
-    </>
+    </TooltipProvider>
   );
 };
 
 interface SidebarProps {
-  onCollapse?: () => void;
+  onToggleCollapse?: () => void;
+  collapsed?: boolean;
 }
 
-export const Sidebar = ({ onCollapse }: SidebarProps = {}) => {
+export const Sidebar = ({ onToggleCollapse, collapsed = false }: SidebarProps = {}) => {
   return (
-    <aside className="flex h-full w-60 flex-col bg-[var(--surface)] border-r border-themed relative z-20">
-      <SidebarContent onCollapse={onCollapse} />
+    <aside
+      className={cn(
+        "flex h-full flex-col bg-[var(--surface)] border-r border-themed relative z-20 transition-[width] duration-200 ease-out",
+        collapsed ? "w-16" : "w-60",
+      )}
+    >
+      <SidebarContent onToggleCollapse={onToggleCollapse} collapsed={collapsed} />
     </aside>
   );
 };

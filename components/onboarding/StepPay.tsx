@@ -19,7 +19,7 @@
 import React, { useMemo, useState } from "react";
 import { motion } from "framer-motion";
 import { DollarSign } from "lucide-react";
-import { GlassCard } from "@/components/ui/GlassCard";
+import { Card } from "@/components/shadcn/card";
 import {
   stepListVariants,
   stepItemVariants,
@@ -76,7 +76,7 @@ export function StepPay({ campaign, onSave, onNext, onBack }: StepPayProps) {
       />
 
       <motion.div variants={stepItemVariants}>
-        <GlassCard className="p-6">
+        <Card className="p-5">
           <PayStructureForm
             initial={initial}
             saving={saving}
@@ -94,7 +94,7 @@ export function StepPay({ campaign, onSave, onNext, onBack }: StepPayProps) {
               </>
             )}
           />
-        </GlassCard>
+        </Card>
       </motion.div>
     </motion.div>
   );

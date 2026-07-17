@@ -13,7 +13,7 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { motion } from "framer-motion";
 import { Share2, Instagram, CheckCircle2 } from "lucide-react";
-import { GlassCard } from "@/components/ui/GlassCard";
+import { Card } from "@/components/shadcn/card";
 import { Spinner } from "@/components/ui/Spinner";
 import { TikTokIcon } from "@/components/ui/PlatformIcon";
 import { ConnectWarmupWarningModal } from "@/components/accounts/ConnectWarmupWarningModal";
@@ -349,7 +349,7 @@ export function StepAccounts({ campaign, onNext, onBack }: StepAccountsProps) {
     const boundHere = boundElsewhere[platform];
     return (
       <motion.div variants={stepItemVariants}>
-        <GlassCard className="p-5 h-full flex flex-col">
+        <Card className="p-5 h-full flex flex-col">
           <div className="flex items-center justify-between mb-4">
             <div className="flex items-center gap-3">
               <div className="p-2 rounded-xl surface-secondary border border-themed">{icon}</div>
@@ -397,7 +397,7 @@ export function StepAccounts({ campaign, onNext, onBack }: StepAccountsProps) {
               {linked.length > 0 ? `Connect another ${title}` : `Connect ${title}`}
             </span>
           </button>
-        </GlassCard>
+        </Card>
       </motion.div>
     );
   };

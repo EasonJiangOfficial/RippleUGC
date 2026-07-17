@@ -1,9 +1,11 @@
+import { RippleLoader } from "@/components/shadcn/ripple-loader";
+
+// Root Suspense fallback — the FIRST thing painted on any navigation while
+// the server segment streams in, before the client bundle hydrates. This
+// used to be a hand-rolled blue-arc spinner, which then got replaced a
+// moment later by the RippleLoader on pages that had one — two different
+// loading experiences chained back to back. Now there is exactly one: this
+// IS the RippleLoader, full-screen.
 export default function Loading() {
-  return (
-    <div className="flex min-h-[60vh] items-center justify-center">
-      <div className="relative flex items-center justify-center w-12 h-12">
-        <div className="absolute inset-0 rounded-full border-2 border-black/10 dark:border-white/10 border-t-blue-600 dark:border-t-white animate-spin" />
-      </div>
-    </div>
-  );
+  return <RippleLoader variant="drop" />;
 }

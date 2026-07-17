@@ -367,11 +367,11 @@ export function CreatorCadenceSection({ creatorId }: { creatorId: string }) {
                     </div>
                     <div className="ml-auto flex items-center gap-4 text-sm">
                       <span className="inline-flex items-center gap-1 text-themed tabular-nums">
-                        <Eye className="h-3.5 w-3.5 text-cyan-500" />
+                        <Eye className="h-3.5 w-3.5 text-blue-500" />
                         {fmtNum(v.views)}
                       </span>
                       <span className="inline-flex items-center gap-1 text-themed-muted tabular-nums">
-                        <Heart className="h-3.5 w-3.5 text-pink-500" />
+                        <Heart className="h-3.5 w-3.5 text-blue-700 dark:text-blue-300" />
                         {fmtNum(v.engagement)}
                       </span>
                       <span className="hidden w-24 text-right text-xs text-themed-dim tabular-nums sm:inline">
