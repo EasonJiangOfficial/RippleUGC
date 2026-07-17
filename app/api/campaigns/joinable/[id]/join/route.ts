@@ -1,64 +1,145 @@
 /**
- * POST /api/campaigns/joinable/[id]/join — creator joins an OPEN campaign
- * (campaign overhaul Phase 2). No invite code: the master must be flagged
- * `isJoinable` by the admin. All join semantics live in the shared
- * lib/campaign/join-campaign.ts (replica link-or-create, full pay copy,
- * membership, inspiration sync, niche inheritance) — identical to the
- * invite-code and admin link paths.
+ * POST /api/campaigns/joinable/[id]/join — commit an open-campaign join at
+ * wizard FINISH (Resolution B; campaign overhaul Phase 2).
+ *
+ * This is the ONE write of the open-join flow. Entry only PREVIEWS the master
+ * (GET /api/campaigns/joinable/[id], zero writes); this POST carries the
+ * joiner's edited config and commits everything atomically —
+ * lib/campaign/finish-join-campaign.ts runs a per-creator advisory lock,
+ * re-validates the master + own-campaigns cap IN-TX, creates the replica
+ * (partial-unique claim → P2002 mapped to idempotent "already joined"), and
+ * upserts the BrandMembership in the same transaction. No invite code: the
+ * master must be admin-flagged `isJoinable`.
+ *
+ * The join is deliberately NOT impersonation-aware — the joiner is the raw
+ * SESSION user (requireSession), never resolveActingUserId.
  */
 import { NextRequest, NextResponse } from "next/server";
+import { z } from "zod";
 import { requireSession } from "@/lib/session";
-import { prisma } from "@/lib/prisma";
-import { joinBrandCampaign } from "@/lib/campaign/join-campaign";
+import {
+  finishJoinOpenCampaign,
+  type JoinEdits,
+} from "@/lib/campaign/finish-join-campaign";
 import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
+import {
+  hasUniqueViewThresholds,
+  DUPLICATE_VIEWS_MESSAGE,
+  MAX_PAY_RATE,
+  MAX_PAY_VIEWS,
+} from "@/lib/pay-validation";
 
 type Params = { params: Promise<{ id: string }> };
 
-async function postHandler(_req: NextRequest, { params }: Params) {
+// The joiner's edited config. Mirrors the bounds PATCH /api/campaigns/[id]
+// enforces so a standalone replica's edits are validated identically; a brand
+// replica ignores everything except notes server-side (finish-join brand strip).
+const viewBonusTierSchema = z.object({
+  views: z.number().int().nonnegative().max(MAX_PAY_VIEWS),
+  bonus: z.number().nonnegative().finite().max(MAX_PAY_RATE),
+});
+const cpmTierSchema = z.object({
+  views: z.number().int().positive().max(MAX_PAY_VIEWS),
+  ratePerUnit: z.number().nonnegative().finite().max(MAX_PAY_RATE),
+});
+
+const finishSchema = z.object({
+  name: z.string().min(1).max(80).optional(),
+  color: z
+    .string()
+    .regex(/^#[0-9a-fA-F]{6}$/)
+    .optional(),
+  description: z.string().max(500).nullable().optional(),
+  defaultHashtags: z
+    .string()
+    .max(2200)
+    .nullable()
+    .optional()
+    .refine(
+      (val) =>
+        val === null ||
+        val === undefined ||
+        (val.match(/#\S+/g) ?? []).length <= 5,
+      { message: "Maximum 5 hashtags allowed" },
+    ),
+  dailyVideos: z.number().int().min(1).optional(),
+  paymentPerVideo: z
+    .number()
+    .nonnegative()
+    .finite()
+    .max(MAX_PAY_RATE)
+    .nullable()
+    .optional(),
+  basePayMinViews: z.number().int().nonnegative().max(MAX_PAY_VIEWS).optional(),
+  viewBonuses: z
+    .array(viewBonusTierSchema)
+    .refine(hasUniqueViewThresholds, DUPLICATE_VIEWS_MESSAGE)
+    .nullable()
+    .optional(),
+  viewBonusMode: z.enum(["REPLACE", "ADD"]).optional(),
+  cpmRate: z
+    .number()
+    .nonnegative()
+    .finite()
+    .max(MAX_PAY_RATE)
+    .nullable()
+    .optional(),
+  cpmViewUnit: z.number().int().positive().max(MAX_PAY_VIEWS).optional(),
+  cpmCapViews: z
+    .number()
+    .int()
+    .nonnegative()
+    .max(MAX_PAY_VIEWS)
+    .nullable()
+    .optional(),
+  cpmTiers: z
+    .array(cpmTierSchema)
+    .refine(hasUniqueViewThresholds, DUPLICATE_VIEWS_MESSAGE)
+    .nullable()
+    .optional(),
+  cpmMode: z.enum(["ADD", "REPLACE"]).optional(),
+  cpmMinViews: z
+    .number()
+    .int()
+    .nonnegative()
+    .max(MAX_PAY_VIEWS)
+    .nullable()
+    .optional(),
+  tierEvaluationMode: z
+    .enum(["PER_VIDEO", "COMBINED_BRACKETED", "COMBINED_FLAT"])
+    .optional(),
+  notes: z.string().max(10_000).nullable().optional(),
+});
+
+async function postHandler(req: NextRequest, { params }: Params) {
   const { userId, error } = await requireSession();
   if (error) return error;
   const { id } = await params;
 
-  // OPEN-join gate: only an admin-flagged joinable master accepts codeless
-  // joins — a private brand campaign must keep requiring its invite code.
-  const master = await prisma.campaign.findFirst({
-    where: {
-      id,
-      isJoinable: true,
-      archivedAt: null,
-      OR: [{ brandId: { not: null } }, { isMaster: true }],
-    },
-    select: {
-      id: true,
-      name: true,
-      userId: true,
-      brandId: true,
-      isMaster: true,
-      brand: { select: { brandName: true, name: true } },
-    },
-  });
-  // Strict master check — a replica must never be open-joinable even if its
-  // isJoinable bit was somehow set (Codex #1 hardening). Standalone masters
-  // qualify via isMaster.
-  if (!master || !(master.isMaster || master.userId === master.brandId)) {
+  // Body is the joiner's edited wizard state. A missing / empty body (brand
+  // replica with no edits, or a plain "accept the defaults" finish) is valid —
+  // fall back to {} and let the master's copied config stand.
+  const raw: unknown = await req.json().catch(() => ({}));
+  const parsed = finishSchema.safeParse(raw ?? {});
+  if (!parsed.success) {
     return NextResponse.json(
-      { error: "This campaign is not open for joining." },
-      { status: 404 },
+      { error: parsed.error.flatten().fieldErrors },
+      { status: 400 },
     );
   }
 
-  const result = await joinBrandCampaign({
+  const result = await finishJoinOpenCampaign({
     creatorId: userId!,
-    masterCampaignId: master.id,
+    masterCampaignId: id,
+    edits: parsed.data as JoinEdits,
   });
 
   if (!result.ok) {
+    // PLAN_CAP + NOT_CREATOR → 403 (only PLAN_CAP carries upgradeRequired, so the
+    // wizard routes it to the capped/upgrade screen); MASTER_NOT_FOUND +
+    // OWN_CAMPAIGN → 404. Matches the wizard's entry/finish phase machine.
     const status =
-      result.code === "NAME_CONFLICT"
-        ? 409
-        : result.code === "PLAN_CAP" || result.code === "NOT_CREATOR"
-          ? 403
-          : 404;
+      result.code === "PLAN_CAP" || result.code === "NOT_CREATOR" ? 403 : 404;
     return NextResponse.json(
       {
         error: result.message,
@@ -68,14 +149,16 @@ async function postHandler(_req: NextRequest, { params }: Params) {
     );
   }
 
-  const brandLabel = master.brand?.brandName || master.brand?.name || "Ripple";
   return NextResponse.json(
     {
-      message: `Joined "${master.name}" by ${brandLabel}`,
+      message: `Joined "${result.campaign.name}"`,
       campaignId: result.campaign.id,
     },
     { status: result.status === "created" ? 201 : 200 },
   );
 }
 
-export const POST = withJsonErrorBoundary("campaigns/joinable/[id]/join POST", postHandler);
+export const POST = withJsonErrorBoundary(
+  "campaigns/joinable/[id]/join POST",
+  postHandler,
+);

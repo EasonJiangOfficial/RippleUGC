@@ -9,6 +9,7 @@
  * (`User.isCoachingAccount`) stay on FREE with no trial gate; their org role
  * grants workspace access independently of creator plan tiers.
  */
+import type { PrismaClient } from "@prisma/client";
 import { NextResponse } from "next/server";
 import { getServerSession } from "next-auth";
 
@@ -198,8 +199,21 @@ export async function canCreatePost(userId: string): Promise<LimitCheckResult> {
   return { allowed: true };
 }
 
-export async function canCreateCampaign(userId: string): Promise<LimitCheckResult> {
-  const user = await prisma.user.findUnique({
+/**
+ * The minimal Prisma surface `canCreateCampaign` reads. Defaults to the shared
+ * singleton; the open-campaign finish-commit passes the interactive-transaction
+ * client (`tx`) so the cap count runs INSIDE the advisory-locked transaction —
+ * a pure hardening of the same check (semantics unchanged), never a new gate.
+ * `Pick<PrismaClient, ...>` accepts both the singleton and a `TransactionClient`
+ * (their `user`/`campaign` delegates are the same types).
+ */
+type CampaignCapDb = Pick<PrismaClient, "user" | "campaign">;
+
+export async function canCreateCampaign(
+  userId: string,
+  db: CampaignCapDb = prisma,
+): Promise<LimitCheckResult> {
+  const user = await db.user.findUnique({
     where: { id: userId },
     select: EFFECTIVE_PLAN_SELECT,
   });
@@ -214,7 +228,7 @@ export async function canCreateCampaign(userId: string): Promise<LimitCheckResul
   // JOINED brand/community program replicas (masterCampaignId set) are not the
   // creator's own campaigns — neither may block creating a new one (owner bug
   // 2026-07-02: joining open programs must never eat the campaign quota).
-  const campaignCount = await prisma.campaign.count({
+  const campaignCount = await db.campaign.count({
     where: { userId, archivedAt: null, masterCampaignId: null },
   });
   if (campaignCount >= limit) {

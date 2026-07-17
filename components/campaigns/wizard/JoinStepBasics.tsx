@@ -11,16 +11,15 @@
  * different color before continuing.
  *
  * CASE A (brand replica) never renders this component: the master's name and
- * color are brand-owned and PATCH /api/campaigns/[id] strips both fields for
- * any campaign.brandId !== null row (the join wizard adds no bypass), so the
- * page simply never mounts a name step for that case — belt; the strip is the
- * backstop.
+ * color are brand-owned and the finish-commit strips both fields for any brand
+ * replica (the join wizard adds no bypass), so the page simply never mounts a
+ * name step for that case — belt; the server strip is the backstop.
  *
- * Unlike the create wizard's StepBasics (which POSTs a brand-new campaign),
- * this step already has a real campaign row seeded from the join response —
- * it PATCHes it, exactly like the other editable join-wizard leaves
- * (StepHashtags / StepDailyLimit / StepPay), skipping the PATCH entirely when
- * nothing changed.
+ * COMMIT AT FINISH (Resolution B): nothing exists to PATCH during the wizard.
+ * onSave merges { name, color } into the client-held edit accumulator (returns
+ * null — a local merge never fails), exactly like the other editable
+ * join-wizard leaves (StepHashtags / StepDailyLimit / StepPay), and skips even
+ * that when nothing changed. The one commit happens at FINISH.
  */
 
 import React, { useState } from "react";

@@ -31,6 +31,7 @@
 
 import {
   isBrandCampaign,
+  parseWizardCampaign,
   type WizardCampaign,
 } from "@/components/onboarding/wizard-core";
 import { CONNECT_ACCOUNTS_STEP } from "@/components/campaigns/wizard/create-wizard-core";
@@ -104,6 +105,47 @@ const DEFAULT_ERROR = "Couldn't join this campaign. Please try again.";
 function bodyMessage(body: unknown, fallback: string): string {
   const err = (body as { error?: unknown })?.error;
   return typeof err === "string" && err.trim() !== "" ? err : fallback;
+}
+
+// ─── Entry preview interpretation (pure) ────────────────────────────────────
+
+/**
+ * The outcome of the entry PREVIEW (GET /api/campaigns/joinable/[id]) — the
+ * read-only, zero-write seed for the wizard (Resolution B). The commit no
+ * longer happens at entry, so a preview never yields "capped" (the plan-cap
+ * check moved to FINISH); the only failures are notCreator (403) and a generic
+ * error (404 master gone / anything else). A 2xx must parse into a
+ * WizardCampaign or it is treated as an error (never open the wizard blank).
+ */
+export type PreviewOutcome =
+  | { readonly kind: "ready"; readonly campaign: WizardCampaign }
+  | { readonly kind: "notCreator"; readonly message: string }
+  | { readonly kind: "error"; readonly message: string };
+
+/**
+ * Interpret a preview response into a UI outcome. `ok` mirrors `Response.ok`.
+ * Kept pure so the wizard's entry branching is unit-testable without a DOM.
+ */
+export function interpretPreviewResponse(
+  ok: boolean,
+  status: number,
+  body: unknown,
+): PreviewOutcome {
+  if (ok) {
+    const campaign = parseWizardCampaign(body);
+    if (campaign) return { kind: "ready", campaign };
+    // A 2xx we can't parse is a real failure — never open the wizard blank.
+    return {
+      kind: "error",
+      message: "Couldn't load this campaign. Refresh and try again.",
+    };
+  }
+  // 403 (not a creator) → the creator-required affordance; 404 / anything else
+  // → inline error, the wizard must NOT open.
+  if (status === 403) {
+    return { kind: "notCreator", message: bodyMessage(body, DEFAULT_ERROR) };
+  }
+  return { kind: "error", message: bodyMessage(body, DEFAULT_ERROR) };
 }
 
 /**

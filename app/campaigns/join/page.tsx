@@ -8,23 +8,23 @@
  * EDITABLE wizard so the joiner SEES the campaign's defaults and can review /
  * edit before committing.
  *
- * Entry sequence (all before the wizard opens):
- *   1. The join is done HERE, at flow entry — POST /api/campaigns/joinable/
- *      [master]/join link-or-creates the creator's replica (idempotent on
- *      re-join; the replica already carries the master's name/color/pay/
- *      hashtags/limit copy). Join uses requireSession (the joiner is the raw
- *      session user — deliberately NOT impersonation-aware).
- *   2. The response decides the phase:
- *        201 created / 200 already-linked → seed the wizard from the replica
- *        403 { upgradeRequired }          → the plan-cap upgrade screen
- *        403 (not a creator)              → not-creator affordance
- *        409 / 404 / other                → inline error, wizard does NOT open
+ * COMMIT AT FINISH (Resolution B). Nothing is written at entry:
+ *   1. ENTRY previews the master READ-ONLY (GET /api/campaigns/joinable/[master],
+ *      ZERO DB writes) and seeds the wizard into CLIENT-HELD state. Every step's
+ *      "save" merges into that local state + an edits accumulator — NO PATCH.
+ *      Abandoning the wizard at any step leaves zero residue (nothing exists yet).
+ *   2. FINISH commits EVERYTHING in one POST /api/campaigns/joinable/[master]/join
+ *      — an interactive transaction that takes a per-creator advisory lock,
+ *      re-validates the master + own-campaigns cap IN-TX, creates the replica
+ *      (partial-unique claim → P2002 = idempotent "already joined"), and upserts
+ *      the BrandMembership. On success we redirect to /campaigns/<newId>, where
+ *      account-connect happens AFTER the commit.
  *
- * ADAPTIVE editability (isStepReadOnly):
+ * ADAPTIVE editability (isStepReadOnly), decided by the previewed master:
  *   - CASE A brand replica (brandId != null): hashtags / daily limit / pay are
  *     brand-controlled → rendered READ-ONLY; only connect-accounts + review/
- *     notes are editable. The read-only steps send NO PATCH (belt); the PATCH
- *     /api/campaigns/[id] brand strip is the server-side backstop (suspenders).
+ *     notes are editable. The read-only steps write NO edit (belt); the
+ *     finish-commit's brand strip is the server-side backstop (suspenders).
  *   - CASE B standalone replica (brandId == null): every step editable.
  *
  * It REUSES the create wizard's shell + the onboarding leaf steps; only Step 1
@@ -39,10 +39,10 @@ import { Button } from "@/components/ui/Button";
 import { CreateWizardShell } from "@/components/campaigns/wizard/CreateWizardChrome";
 import { JoinStepBasics } from "@/components/campaigns/wizard/JoinStepBasics";
 import { JoinStepReview } from "@/components/campaigns/wizard/JoinStepReview";
+import { JoinStepConnectLater } from "@/components/campaigns/wizard/JoinStepConnectLater";
 import { StepHashtags } from "@/components/onboarding/StepHashtags";
 import { StepDailyLimit } from "@/components/onboarding/StepDailyLimit";
 import { StepPay } from "@/components/onboarding/StepPay";
-import { StepAccounts } from "@/components/onboarding/StepAccounts";
 import {
   parseWizardCampaign,
   type WizardCampaign,
@@ -56,27 +56,9 @@ import {
   joinFirstStep,
   isStepReadOnly,
   isBrandReplica,
+  interpretPreviewResponse,
   interpretJoinResponse,
 } from "@/components/campaigns/wizard/join-wizard-core";
-
-/** Pull a human-readable message out of an API error payload. */
-function apiErrorMessage(data: unknown, fallback: string): string {
-  const err = (data as { error?: unknown })?.error;
-  if (typeof err === "string") return err;
-  if (typeof err === "object" && err !== null) {
-    const first = Object.values(err as Record<string, unknown>).find(
-      (v) => Array.isArray(v) && typeof v[0] === "string",
-    ) as string[] | undefined;
-    if (first?.[0]) return first[0];
-  }
-  return fallback;
-}
-
-/** Read the campaign's personal notes off the seed GET (null-safe). */
-function extractNotes(raw: unknown): string | null {
-  const n = (raw as { notes?: unknown })?.notes;
-  return typeof n === "string" ? n : null;
-}
 
 type Phase = "loading" | "capped" | "notCreator" | "error" | "ready";
 
@@ -86,11 +68,19 @@ export default function JoinCampaignWizardPage() {
   const [phase, setPhase] = useState<Phase>("loading");
   const [errorMessage, setErrorMessage] = useState<string>("");
   const [campaign, setCampaign] = useState<WizardCampaign | null>(null);
-  const [initialNotes, setInitialNotes] = useState<string | null>(null);
   const [step, setStep] = useState(JOIN_FIRST_STEP);
   const [finishing, setFinishing] = useState(false);
-  // The join POST is link-or-create + idempotent, but guard against a double
-  // fire (React strict-mode dev double-invoke) so we don't GET twice.
+  const [finishError, setFinishError] = useState<string | null>(null);
+
+  // The joiner's edited config, accumulated across steps and sent as the ONE
+  // finish-commit body. A ref (not state) because the leaf steps read `campaign`
+  // for prefill, not this — and the finish handler must read the LATEST edits
+  // synchronously (a notes edit merges here immediately before onFinish fires,
+  // with no async state-flush race).
+  const editsRef = useRef<Record<string, unknown>>({});
+  // The master id (= the preview's id) is the commit target for the finish POST.
+  const masterIdRef = useRef<string | null>(null);
+  // Guard against a double preview fetch (React strict-mode dev double-invoke).
   const startedRef = useRef(false);
 
   useEffect(() => {
@@ -107,16 +97,16 @@ export default function JoinCampaignWizardPage() {
         }
         return;
       }
+      masterIdRef.current = masterId;
 
-      // 1. Do the join (link-or-create the replica) at flow entry.
+      // ENTRY = read-only preview (ZERO writes). Seed the wizard from it.
       let outcome;
       try {
         const res = await fetch(
-          `/api/campaigns/joinable/${encodeURIComponent(masterId)}/join`,
-          { method: "POST" },
+          `/api/campaigns/joinable/${encodeURIComponent(masterId)}`,
         );
         const body: unknown = await res.json().catch(() => null);
-        outcome = interpretJoinResponse(res.ok, res.status, body);
+        outcome = interpretPreviewResponse(res.ok, res.status, body);
       } catch {
         outcome = {
           kind: "error" as const,
@@ -125,10 +115,6 @@ export default function JoinCampaignWizardPage() {
       }
       if (cancelled) return;
 
-      if (outcome.kind === "capped") {
-        setPhase("capped");
-        return;
-      }
       if (outcome.kind === "notCreator") {
         setErrorMessage(outcome.message);
         setPhase("notCreator");
@@ -140,32 +126,11 @@ export default function JoinCampaignWizardPage() {
         return;
       }
 
-      // 2. Seed the wizard from the replica (mirrors the create wizard's resume
-      //    GET). The replica already carries the master's copied defaults.
-      try {
-        const res = await fetch(`/api/campaigns/${outcome.campaignId}`);
-        const raw: unknown = res.ok ? await res.json() : null;
-        const parsed = raw ? parseWizardCampaign(raw) : null;
-        if (cancelled) return;
-        if (!parsed) {
-          setErrorMessage(
-            "Joined, but your campaign didn't load. Refresh and try again.",
-          );
-          setPhase("error");
-          return;
-        }
-        setCampaign(parsed);
-        setInitialNotes(extractNotes(raw));
-        setStep(joinFirstStep(parsed));
-        setPhase("ready");
-      } catch {
-        if (!cancelled) {
-          setErrorMessage(
-            "Joined, but your campaign didn't load. Refresh and try again.",
-          );
-          setPhase("error");
-        }
-      }
+      // ready — seed client-held state from the previewed master config.
+      editsRef.current = {};
+      setCampaign(outcome.campaign);
+      setStep(joinFirstStep(outcome.campaign));
+      setPhase("ready");
     })();
 
     return () => {
@@ -184,42 +149,74 @@ export default function JoinCampaignWizardPage() {
     [campaign],
   );
 
-  // Shared PATCH for the editable steps — identical contract to the create
-  // wizard's saveCampaign. For a brand replica the read-only steps never call
-  // this (belt); the server strip is the backstop (suspenders).
+  // Each editable step "saves" into CLIENT-HELD state only — no network. It
+  // merges the edit into the accumulator (sent at finish) and re-parses the
+  // display campaign so later steps prefill from the edited values. Always
+  // succeeds (returns null), matching the leaf steps' onSave contract.
   const saveCampaign = useCallback(
     async (data: Readonly<Record<string, unknown>>): Promise<string | null> => {
-      if (!campaign) return "No campaign loaded yet — please retry";
-      try {
-        const res = await fetch(`/api/campaigns/${campaign.id}`, {
-          method: "PATCH",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(data),
-        });
-        const body: unknown = await res.json().catch(() => null);
-        if (!res.ok) return apiErrorMessage(body, "Failed to save");
-        const updated = parseWizardCampaign(body);
-        if (!updated) {
-          return "Saved, but the response was unexpected — please try again";
-        }
-        setCampaign(updated);
-        return null;
-      } catch {
-        return "Failed to save — check your connection and try again";
-      }
+      editsRef.current = { ...editsRef.current, ...data };
+      setCampaign((prev) => {
+        if (!prev) return prev;
+        return parseWizardCampaign({ ...prev, ...data }) ?? prev;
+      });
+      return null;
     },
-    [campaign],
+    [],
   );
 
   const handleFinish = useCallback(() => {
     if (finishing || !campaign) return;
+    const masterId = masterIdRef.current;
+    if (!masterId) return;
     setFinishing(true);
-    router.push(`/campaigns/${campaign.id}`);
+    setFinishError(null);
+
+    void (async () => {
+      let outcome;
+      try {
+        const res = await fetch(
+          `/api/campaigns/joinable/${encodeURIComponent(masterId)}/join`,
+          {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(editsRef.current),
+          },
+        );
+        const body: unknown = await res.json().catch(() => null);
+        outcome = interpretJoinResponse(res.ok, res.status, body);
+      } catch {
+        outcome = {
+          kind: "error" as const,
+          message: "Couldn't reach the server. Check your connection and retry.",
+        };
+      }
+
+      if (outcome.kind === "ready") {
+        // Redirect BEFORE clearing `finishing` — the page unmounts, so the
+        // button stays disabled through navigation (no double-submit window).
+        router.push(`/campaigns/${outcome.campaignId}`);
+        return;
+      }
+      if (outcome.kind === "capped") {
+        setPhase("capped");
+        return;
+      }
+      if (outcome.kind === "notCreator") {
+        setErrorMessage(outcome.message);
+        setPhase("notCreator");
+        return;
+      }
+      // A transient/finish error (master gone, network) — keep the wizard open
+      // and surface it inline so the joiner can retry without losing edits.
+      setFinishError(outcome.message);
+      setFinishing(false);
+    })();
   }, [finishing, campaign, router]);
 
   const requestExit = useCallback(() => {
-    // The join is already committed (the replica exists) — leaving simply
-    // returns to the campaigns list; the campaign stays joined.
+    // Nothing was committed at entry — leaving simply returns to the campaigns
+    // list, with zero residue (no replica exists until FINISH).
     router.push("/campaigns");
   }, [router]);
 
@@ -229,7 +226,7 @@ export default function JoinCampaignWizardPage() {
         <div className="text-center">
           <Spinner size="lg" />
           <p className="mt-4 text-themed-muted text-sm animate-pulse">
-            Joining the campaign…
+            Loading the campaign…
           </p>
         </div>
       </div>
@@ -332,8 +329,7 @@ export default function JoinCampaignWizardPage() {
         />
       )}
       {step === 5 && (
-        <StepAccounts
-          campaign={campaign}
+        <JoinStepConnectLater
           onNext={() => goToStep(6)}
           onBack={() => goToStep(4)}
         />
@@ -341,11 +337,12 @@ export default function JoinCampaignWizardPage() {
       {step === 6 && (
         <JoinStepReview
           campaign={campaign}
-          initialNotes={initialNotes}
+          initialNotes={null}
           onSaveNotes={(notes) => saveCampaign({ notes })}
           onFinish={handleFinish}
           onBack={() => goToStep(5)}
           finishing={finishing}
+          finishError={finishError}
           brandControlled={brandControlled}
         />
       )}

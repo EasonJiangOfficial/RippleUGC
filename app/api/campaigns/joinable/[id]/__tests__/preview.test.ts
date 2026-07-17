@@ -1,0 +1,204 @@
+/**
+ * GET /api/campaigns/joinable/[id] — entry PREVIEW (Resolution B).
+ *
+ * The join wizard opens on this READ-ONLY preview — ZERO DB writes. This suite
+ * pins:
+ *   - a capable creator + a joinable master → 200 with the config shaped for
+ *     parseWizardCampaign (id = the MASTER id = the finish-commit target;
+ *     Decimal money serialized to plain numbers).
+ *   - a non-creator account → 403 (no upgradeRequired) → the wizard's
+ *     creator-required affordance.
+ *   - (e) foreign / hidden (isJoinable false) / nonexistent master → 404 with a
+ *     BYTE-IDENTICAL body (the joinable gate excludes all three the same way, so
+ *     the preview never reveals which case it was).
+ *   - the preview issues NO write (findFirst / findUnique only — no create/update).
+ */
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+const requireSessionMock = vi.fn();
+const userFindUniqueMock = vi.fn();
+const campaignFindFirstMock = vi.fn();
+const campaignCreateMock = vi.fn();
+const campaignUpdateMock = vi.fn();
+
+vi.mock("@/lib/session", () => ({
+  requireSession: () => requireSessionMock(),
+}));
+vi.mock("@/lib/prisma", () => ({
+  prisma: {
+    user: { findUnique: (a: unknown) => userFindUniqueMock(a) },
+    campaign: {
+      findFirst: (a: unknown) => campaignFindFirstMock(a),
+      create: (a: unknown) => campaignCreateMock(a),
+      update: (a: unknown) => campaignUpdateMock(a),
+    },
+  },
+}));
+
+import { GET } from "../route";
+
+const SESSION_USER = "creator-1";
+
+function params(id: string) {
+  return { params: Promise.resolve({ id }) };
+}
+function reqFor(id: string) {
+  return new Request(`http://localhost/api/campaigns/joinable/${id}`);
+}
+
+/** The master store; the findFirst mock applies the real joinable gate to it. */
+type Master = Record<string, unknown> & {
+  id: string;
+  isJoinable: boolean;
+  archivedAt: Date | null;
+  brandId: string | null;
+  isMaster: boolean;
+  masterCampaignId: string | null;
+  userId: string;
+};
+let store: Record<string, Master>;
+
+function wireGate() {
+  campaignFindFirstMock.mockImplementation(
+    (args: { where?: { id?: string } }) => {
+      const m = args?.where?.id ? store[args.where.id] : undefined;
+      if (!m) return Promise.resolve(null);
+      // Mirror the route's WHERE gate: isJoinable + not archived + master shape.
+      const passesGate =
+        m.isJoinable &&
+        m.archivedAt === null &&
+        (m.brandId !== null || m.isMaster);
+      if (!passesGate) return Promise.resolve(null);
+      return Promise.resolve(m);
+    },
+  );
+}
+
+function joinableMaster(over: Partial<Master> = {}): Master {
+  return {
+    id: "master-a",
+    userId: "admin-9",
+    brandId: "brand-7",
+    isMaster: true,
+    masterCampaignId: null,
+    archivedAt: null,
+    isJoinable: true,
+    name: "Acme Open",
+    description: "desc",
+    color: "#111111",
+    defaultHashtags: "#brand #fixed",
+    dailyVideos: 4,
+    paymentPerVideo: 25,
+    basePayMinViews: 1000,
+    viewBonuses: null,
+    viewBonusMode: "REPLACE",
+    cpmRate: null,
+    cpmViewUnit: 1000,
+    cpmCapViews: null,
+    cpmMinViews: null,
+    ...over,
+  };
+}
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  requireSessionMock.mockResolvedValue({ userId: SESSION_USER, error: null });
+  userFindUniqueMock.mockResolvedValue({
+    role: "CREATOR",
+    isCreatorEnabled: false,
+  });
+  store = {};
+  wireGate();
+});
+
+describe("preview GET — happy path", () => {
+  it("capable creator + joinable master → 200 with parse-ready config (id = master id, money as numbers)", async () => {
+    store["master-a"] = joinableMaster();
+
+    const res = await GET(reqFor("master-a"), params("master-a"));
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body).toEqual({
+      id: "master-a",
+      name: "Acme Open",
+      description: "desc",
+      color: "#111111",
+      brandId: "brand-7",
+      defaultHashtags: "#brand #fixed",
+      dailyVideos: 4,
+      paymentPerVideo: 25,
+      basePayMinViews: 1000,
+      viewBonuses: null,
+      viewBonusMode: "REPLACE",
+      cpmRate: null,
+      cpmViewUnit: 1000,
+      cpmCapViews: null,
+      cpmMinViews: null,
+    });
+    // ZERO writes at entry — the whole point of Resolution B.
+    expect(campaignCreateMock).not.toHaveBeenCalled();
+    expect(campaignUpdateMock).not.toHaveBeenCalled();
+  });
+
+  it("a STANDALONE master (brandId null, isMaster) previews with brandId null (drives CASE B)", async () => {
+    store["master-b"] = joinableMaster({
+      id: "master-b",
+      brandId: null,
+      userId: "admin-9",
+    });
+    const res = await GET(reqFor("master-b"), params("master-b"));
+    expect(res.status).toBe(200);
+    expect((await res.json()).brandId).toBeNull();
+  });
+});
+
+describe("preview GET — non-creator", () => {
+  it("a non-creator account → 403 without upgradeRequired (creator-required affordance)", async () => {
+    userFindUniqueMock.mockResolvedValue({ role: "VA", isCreatorEnabled: false });
+    store["master-a"] = joinableMaster();
+
+    const res = await GET(reqFor("master-a"), params("master-a"));
+    expect(res.status).toBe(403);
+    const body = await res.json();
+    expect(body.upgradeRequired).toBeUndefined();
+    expect(body.error).toMatch(/creator accounts/i);
+    // Gate short-circuits before touching the campaign row.
+    expect(campaignFindFirstMock).not.toHaveBeenCalled();
+  });
+});
+
+describe("preview GET — (e) foreign/hidden/nonexistent → identical 404", () => {
+  it("nonexistent id, a hidden (isJoinable false) master, and a replica all 404 with the SAME body", async () => {
+    // hidden: exists but isJoinable false → gated out.
+    store["hidden"] = joinableMaster({ id: "hidden", isJoinable: false });
+    // replica: masterCampaignId set → not a real master (gate + strict check).
+    store["replica"] = joinableMaster({
+      id: "replica",
+      isMaster: false,
+      brandId: null,
+      masterCampaignId: "some-master",
+    });
+
+    const nonexistent = await GET(reqFor("ghost"), params("ghost"));
+    const hidden = await GET(reqFor("hidden"), params("hidden"));
+    const replica = await GET(reqFor("replica"), params("replica"));
+
+    expect(nonexistent.status).toBe(404);
+    expect(hidden.status).toBe(404);
+    expect(replica.status).toBe(404);
+
+    const b1 = await nonexistent.json();
+    const b2 = await hidden.json();
+    const b3 = await replica.json();
+    expect(b1).toEqual(b2);
+    expect(b2).toEqual(b3);
+    expect(b1).toEqual({ error: "This campaign is not open for joining." });
+  });
+
+  it("a master the caller OWNS → 404 with the own-campaign message (distinct from the not-open case)", async () => {
+    store["mine"] = joinableMaster({ id: "mine", userId: SESSION_USER });
+    const res = await GET(reqFor("mine"), params("mine"));
+    expect(res.status).toBe(404);
+    expect((await res.json()).error).toMatch(/campaign you created/i);
+  });
+});
