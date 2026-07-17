@@ -9,6 +9,7 @@ import { Spinner } from "@/components/ui/Spinner";
 import { DateTimePicker } from "@/components/ui/DateTimePicker";
 import { VideoLinks } from "@/components/ui/VideoLinks";
 import { PostCard } from "@/components/posts/PostCard";
+import { ScheduledPostsPagination } from "@/components/posts/ScheduledPostsPagination";
 import { InspirationSection } from "@/components/campaigns/InspirationSection";
 import { CampaignStatsCard } from "@/components/campaigns/CampaignStatsCard";
 import {
@@ -93,6 +94,11 @@ import { format, isBefore, isSameDay, startOfDay, startOfMonth, subDays } from "
 type SortOption = "recent" | "upcoming" | "oldest";
 type PlatformFilter = "ALL" | "instagram" | "tiktok";
 type TimeRange = "7d" | "30d" | "90d";
+
+// Scheduled Posts list is paginated client-side (campaign.scheduledPosts is
+// already fully loaded with the campaign fetch — no separate limit/offset
+// endpoint to page against).
+const SCHEDULED_POSTS_PAGE_SIZE = 5;
 
 interface PostTarget {
   id: string;
@@ -402,6 +408,13 @@ export default function CampaignDetailPage() {
   const [isLoading, setIsLoading] = useState(true);
   const [platformFilter, setPlatformFilter] = useState<PlatformFilter>("ALL");
   const [sort, setSort] = useState<SortOption>("recent");
+  const [postsPage, setPostsPage] = useState(1);
+  // Changing the platform filter or sort re-derives the list from scratch —
+  // stay on a stale page number (e.g. page 3 of a now-shorter list) instead
+  // of silently resetting would show an empty page.
+  useEffect(() => {
+    setPostsPage(1);
+  }, [platformFilter, sort]);
   const [timeRange, setTimeRange] = useState<TimeRange>("30d");
   const [chartPlatform, setChartPlatform] = useState<PlatformFilter>("ALL");
   const [graphEntries, setGraphEntries] = useState<GraphEntry[]>([]);
@@ -1641,6 +1654,14 @@ export default function CampaignDetailPage() {
     return new Date(b.scheduledAt).getTime() - new Date(a.scheduledAt).getTime();
   });
 
+  // 5-per-page client-side slice — the count badge below still reads
+  // sortedPosts.length (the TOTAL), never pagedPosts.length.
+  const postsPageCount = Math.max(1, Math.ceil(sortedPosts.length / SCHEDULED_POSTS_PAGE_SIZE));
+  const pagedPosts = sortedPosts.slice(
+    (postsPage - 1) * SCHEDULED_POSTS_PAGE_SIZE,
+    postsPage * SCHEDULED_POSTS_PAGE_SIZE,
+  );
+
   const hasGraphData = graphEntries.length > 0;
   const chartData = hasGraphData ? buildChartData(graphEntries, timeRange, chartPlatform) : (hasPosts ? buildChartData([], timeRange, chartPlatform) : buildPlaceholderData());
   const accentColor = campaign.color ?? "#2563eb";
@@ -2400,73 +2421,6 @@ export default function CampaignDetailPage() {
         </div>
       </Card>
 
-      {/* Scheduled Posts */}
-      <div data-tutorial="campaign-posts">
-        <button
-          onClick={() => setPostsOpen(!postsOpen)}
-          className="flex items-center gap-3 w-full mb-5"
-        >
-          <ChevronDown className={`w-5 h-5 text-themed-dim transition-transform ${postsOpen ? "" : "-rotate-90"}`} />
-          <h2 className="text-xl font-bold text-themed flex-1 text-left">Scheduled Posts</h2>
-          <span className="text-xs text-themed-dim">{sortedPosts.length} post{sortedPosts.length !== 1 ? "s" : ""}</span>
-        </button>
-
-        <AnimatePresence initial={false}>
-          {postsOpen && (
-            <motion.div
-              initial={{ opacity: 0, height: 0 }}
-              animate={{ opacity: 1, height: "auto" }}
-              exit={{ opacity: 0, height: 0 }}
-              className="overflow-hidden"
-            >
-              <div className="flex flex-wrap gap-2 mb-4">
-                <div className="flex gap-1 p-1 glass-panel rounded-xl">
-                  {(["ALL", "instagram", "tiktok"] as PlatformFilter[]).map((f) => (
-                    <button key={f} onClick={() => setPlatformFilter(f)} className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-all ${platformFilter === f ? "bg-black/10 dark:bg-white/10 text-themed" : "text-themed-dim hover:text-themed-muted"}`}>
-                      {f === "ALL" ? "All Platforms" : f.charAt(0).toUpperCase() + f.slice(1)}
-                    </button>
-                  ))}
-                </div>
-                <div className="flex gap-1 p-1 glass-panel rounded-xl">
-                  {([{ value: "recent", label: "Recent" }, { value: "upcoming", label: "Upcoming" }, { value: "oldest", label: "Oldest" }] as { value: SortOption; label: string }[]).map((s) => (
-                    <button key={s.value} onClick={() => setSort(s.value)} className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-all ${sort === s.value ? "bg-black/10 dark:bg-white/10 text-themed" : "text-themed-dim hover:text-themed-muted"}`}>
-                      {s.label}
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              <div className="space-y-3">
-                {sortedPosts.length === 0 ? (
-                  <div className="py-16 text-center text-themed-dim border border-dashed border-themed rounded-2xl glass-panel">
-                    <VideoIcon className="w-10 h-10 mx-auto mb-3 text-themed-dim" />
-                    <p>No scheduled posts found.</p>
-                    <Link href="/posts/create" className="inline-block mt-3 text-blue-500 hover:text-blue-400 text-sm transition-colors">Schedule a post →</Link>
-                  </div>
-                ) : (
-                  sortedPosts.map((post, i) => (
-                    <motion.div
-                      key={post.id}
-                      initial={{ opacity: 0, x: -10 }}
-                      animate={{ opacity: 1, x: 0 }}
-                      transition={{ delay: i * 0.04 }}
-                    >
-                      <PostCard
-                        id={post.id}
-                        description={post.description}
-                        status={post.status}
-                        video={post.video}
-                        targets={post.targets}
-                      />
-                    </motion.div>
-                  ))
-                )}
-              </div>
-            </motion.div>
-          )}
-        </AnimatePresence>
-      </div>
-
       {/* Revenue Tracking */}
       <Card className="p-5">
         <div className="flex items-center justify-between mb-5">
@@ -3083,6 +3037,82 @@ export default function CampaignDetailPage() {
                 onMatched={() => fetchCampaign()}
                 onChanged={() => fetchCampaign()}
                 refreshToken={galleryRefreshToken}
+              />
+            </motion.div>
+          )}
+        </AnimatePresence>
+      </div>
+
+      {/* Scheduled Posts — moved below Posted Videos (owner request). Count
+          badge always shows the TOTAL (sortedPosts.length), never the
+          current page's count; the list itself renders only the current
+          page's 5 rows (pagedPosts). */}
+      <div data-tutorial="campaign-posts">
+        <button
+          onClick={() => setPostsOpen(!postsOpen)}
+          className="flex items-center gap-3 w-full mb-5"
+        >
+          <ChevronDown className={`w-5 h-5 text-themed-dim transition-transform ${postsOpen ? "" : "-rotate-90"}`} />
+          <h2 className="text-xl font-bold text-themed flex-1 text-left">Scheduled Posts</h2>
+          <span className="text-xs text-themed-dim">{sortedPosts.length} post{sortedPosts.length !== 1 ? "s" : ""}</span>
+        </button>
+
+        <AnimatePresence initial={false}>
+          {postsOpen && (
+            <motion.div
+              initial={{ opacity: 0, height: 0 }}
+              animate={{ opacity: 1, height: "auto" }}
+              exit={{ opacity: 0, height: 0 }}
+              className="overflow-hidden"
+            >
+              <div className="flex flex-wrap gap-2 mb-4">
+                <div className="flex gap-1 p-1 glass-panel rounded-xl">
+                  {(["ALL", "instagram", "tiktok"] as PlatformFilter[]).map((f) => (
+                    <button key={f} onClick={() => setPlatformFilter(f)} className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-all ${platformFilter === f ? "bg-black/10 dark:bg-white/10 text-themed" : "text-themed-dim hover:text-themed-muted"}`}>
+                      {f === "ALL" ? "All Platforms" : f.charAt(0).toUpperCase() + f.slice(1)}
+                    </button>
+                  ))}
+                </div>
+                <div className="flex gap-1 p-1 glass-panel rounded-xl">
+                  {([{ value: "recent", label: "Recent" }, { value: "upcoming", label: "Upcoming" }, { value: "oldest", label: "Oldest" }] as { value: SortOption; label: string }[]).map((s) => (
+                    <button key={s.value} onClick={() => setSort(s.value)} className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-all ${sort === s.value ? "bg-black/10 dark:bg-white/10 text-themed" : "text-themed-dim hover:text-themed-muted"}`}>
+                      {s.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="space-y-3">
+                {sortedPosts.length === 0 ? (
+                  <div className="py-16 text-center text-themed-dim border border-dashed border-themed rounded-2xl glass-panel">
+                    <VideoIcon className="w-10 h-10 mx-auto mb-3 text-themed-dim" />
+                    <p>No scheduled posts found.</p>
+                    <Link href="/posts/create" className="inline-block mt-3 text-blue-500 hover:text-blue-400 text-sm transition-colors">Schedule a post →</Link>
+                  </div>
+                ) : (
+                  pagedPosts.map((post, i) => (
+                    <motion.div
+                      key={post.id}
+                      initial={{ opacity: 0, x: -10 }}
+                      animate={{ opacity: 1, x: 0 }}
+                      transition={{ delay: i * 0.04 }}
+                    >
+                      <PostCard
+                        id={post.id}
+                        description={post.description}
+                        status={post.status}
+                        video={post.video}
+                        targets={post.targets}
+                      />
+                    </motion.div>
+                  ))
+                )}
+              </div>
+
+              <ScheduledPostsPagination
+                page={postsPage}
+                pageCount={postsPageCount}
+                onPageChange={setPostsPage}
               />
             </motion.div>
           )}
