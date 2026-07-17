@@ -1,0 +1,207 @@
+/**
+ * Pure mapping + URL logic for ingesting Facebook post metrics from the Apify
+ * `facebook-posts-scraper` actor (KoJrdxJCTtpon81KY).
+ *
+ * NO DB, NO worker, NO Next.js imports — this module is imported by BOTH the
+ * Railway worker (worker/facebook-metrics-refresh.ts) and its unit tests, so it
+ * stays side-effect-free (Watch-Out rail: never couple worker and app code —
+ * shared PURE logic lives in lib/).
+ *
+ * Actor reality (verified against the live actor build + a live probe run on
+ * 2026-07-17, fixture __tests__/fixtures/facebook-posts-scraper.sample.json):
+ * the actor accepts Facebook PAGE urls (`startUrls`) and returns the N
+ * most-recent posts per page (capped by `resultsLimit`). It does NOT accept a
+ * list of individual post urls, so metrics are collected one actor run per page
+ * (batched into as few runs as the schema allows) and matched back to our
+ * PlatformPost rows by post id.
+ */
+
+/** The locked vendor actor id (owner decision — do not swap). */
+export const APIFY_FACEBOOK_POSTS_ACTOR_ID = "KoJrdxJCTtpon81KY";
+
+const FACEBOOK_HOST_RE = /(?:facebook\.com|fb\.com|fb\.watch)/i;
+
+/** Input accepted by the actor (the subset we use). `startUrls` = FB PAGE urls. */
+export interface ApifyFacebookInput {
+  startUrls: { url: string }[];
+  resultsLimit?: number;
+  onlyPostsNewerThan?: string;
+}
+
+/**
+ * One dataset item returned by the actor. This is EXTERNAL / untrusted input —
+ * every field is optional and narrowed before use. Field names verified against
+ * the live probe fixture.
+ */
+export interface ApifyFacebookPost {
+  /** Post permalink, e.g. https://www.facebook.com/reel/{reelSlugId}/ */
+  url?: string | null;
+  /** Alternate canonical url, e.g. https://www.facebook.com/{pageId}/posts/{postId} */
+  topLevelUrl?: string | null;
+  /** Numeric FB post id as string — matches the /posts/{id} segment. */
+  postId?: string | null;
+  /** The page url we submitted (echoed from startUrls) — run-level correlation. */
+  inputUrl?: string | null;
+  /** View count — present on video/reel posts, ABSENT on photo posts. */
+  viewsCount?: number | null;
+  /** Fallback view field seen on some video items. */
+  videoPostViewCount?: number | null;
+  /** Aggregate reactions ("likes") count. NOTE: topReactionsCount is the count
+   * of distinct reaction TYPES (0-6), not a total — do not use it for likes. */
+  likes?: number | null;
+  comments?: number | null;
+  shares?: number | null;
+  [key: string]: unknown;
+}
+
+/**
+ * Metrics mapped onto the repo's PlatformPost columns. `undefined` means
+ * "unknown" (field absent / not a usable number) — the no-overwrite guard
+ * leaves such fields untouched so a failed/partial payload never clobbers a
+ * real stored value.
+ */
+export interface MappedFacebookMetrics {
+  /** Ids to match against PlatformPost.platformPostId (any candidate may hit). */
+  candidateIds: string[];
+  viewCount?: number;
+  likeCount?: number;
+  commentCount?: number;
+  shareCount?: number;
+}
+
+/** The PlatformPost update payload the metrics map to (partial by design). */
+export interface FacebookMetricsUpdate {
+  viewCount?: number;
+  likeCount?: number;
+  commentCount?: number;
+  shareCount?: number;
+  viewsSyncedAt?: Date;
+}
+
+function clean(v: unknown): string | null {
+  if (typeof v !== "string") return null;
+  const t = v.trim();
+  return t.length > 0 ? t : null;
+}
+
+/**
+ * Coerce an unknown into a non-negative integer count, or `undefined` when it
+ * is not a usable number (null / NaN / negative / non-finite / non-number).
+ * `undefined` = "unknown" and is skipped by the no-overwrite guard.
+ */
+function toCount(v: unknown): number | undefined {
+  if (typeof v !== "number" || !Number.isFinite(v) || v < 0) return undefined;
+  return Math.trunc(v);
+}
+
+/**
+ * Build a Facebook PAGE url the actor can crawl from a connected account.
+ * Prefers the explicit FB Page id, falls back to `platformUserId` (which IS the
+ * FB Page id for FACEBOOK accounts, per normalize-facebook-post-id), then the
+ * username handle. Returns null when no usable identifier exists — the caller
+ * skips that account.
+ */
+export function buildFacebookPageUrl(account: {
+  fbPageId?: string | null;
+  platformUserId?: string | null;
+  username?: string | null;
+}): string | null {
+  const id = clean(account.fbPageId) ?? clean(account.platformUserId);
+  if (id) return `https://www.facebook.com/${encodeURIComponent(id)}`;
+  const handle = clean(account.username);
+  if (handle) {
+    const h = handle.startsWith("@") ? handle.slice(1) : handle;
+    // Only build a handle url from a plausible FB username (no spaces/slashes).
+    if (/^[A-Za-z0-9.]+$/.test(h)) return `https://www.facebook.com/${h}`;
+  }
+  return null;
+}
+
+/**
+ * Pull the numeric post/reel/video id out of a Facebook url. Handles /reel/,
+ * /videos/, /posts/, /watch?v=, /permalink/ and story_fbid forms. Returns null
+ * for opaque `pfbid...` slugs (no numeric id) and non-facebook urls.
+ */
+export function extractFacebookPostId(url: unknown): string | null {
+  const u = clean(url);
+  if (!u || !FACEBOOK_HOST_RE.test(u)) return null;
+  const patterns = [
+    /\/reel\/(\d+)/,
+    /\/videos\/(\d+)/,
+    /\/posts\/(\d+)/,
+    /\/permalink\/(\d+)/,
+    /[?&]v=(\d+)/,
+    /story_fbid=(\d+)/,
+  ];
+  for (const re of patterns) {
+    const m = u.match(re);
+    if (m) return m[1];
+  }
+  return null;
+}
+
+/**
+ * All ids an Apify item could be matched by: its `postId` plus ids parsed from
+ * its `url` (the /reel/ slug) and `topLevelUrl` (the /posts/ id). These often
+ * differ, and our stored platformPostId may be in either id-space (publish-time
+ * reel id vs the PFM feed's canonicalized post id), so we try all of them.
+ */
+export function apifyItemCandidateIds(item: ApifyFacebookPost): string[] {
+  const ids = new Set<string>();
+  const pid = clean(item.postId);
+  if (pid && /^\d+$/.test(pid)) ids.add(pid);
+  for (const candidate of [item.url, item.topLevelUrl]) {
+    const id = extractFacebookPostId(candidate);
+    if (id) ids.add(id);
+  }
+  return [...ids];
+}
+
+/**
+ * Map one raw Apify dataset item onto our metrics shape. Prefers `viewsCount`,
+ * falling back to `videoPostViewCount`. All counts are `undefined` when the
+ * source field is absent/unusable (no-overwrite semantics).
+ */
+export function mapApifyPostMetrics(
+  item: ApifyFacebookPost,
+): MappedFacebookMetrics {
+  return {
+    candidateIds: apifyItemCandidateIds(item),
+    viewCount: toCount(item.viewsCount ?? item.videoPostViewCount),
+    likeCount: toCount(item.likes),
+    commentCount: toCount(item.comments),
+    shareCount: toCount(item.shares),
+  };
+}
+
+/**
+ * Build the PlatformPost update payload from mapped metrics, applying the
+ * no-overwrite guard: a field is written ONLY when we have a usable value, so a
+ * failed/partial/photo payload never clobbers a real stored value with 0/null.
+ *
+ * `viewCount` additionally requires `> 0` (mirrors instagram-sync's refresh
+ * guard: a 0 / absent view read is dropped, never written) and, when written,
+ * stamps `viewsSyncedAt` — matching the repo rule that the freshness watermark
+ * moves ONLY when view data was actually pulled.
+ *
+ * Returns `{}` when nothing is writable — the caller then skips the DB write.
+ */
+export function buildFacebookMetricsUpdate(
+  metrics: MappedFacebookMetrics,
+  now: Date = new Date(),
+): FacebookMetricsUpdate {
+  const update: FacebookMetricsUpdate = {};
+  if (metrics.viewCount != null && metrics.viewCount > 0) {
+    update.viewCount = metrics.viewCount;
+    update.viewsSyncedAt = now;
+  }
+  if (metrics.likeCount != null) update.likeCount = metrics.likeCount;
+  if (metrics.commentCount != null) update.commentCount = metrics.commentCount;
+  if (metrics.shareCount != null) update.shareCount = metrics.shareCount;
+  return update;
+}
+
+/** True when the update payload has at least one writable field. */
+export function hasWritableMetrics(update: FacebookMetricsUpdate): boolean {
+  return Object.keys(update).length > 0;
+}

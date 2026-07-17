@@ -187,6 +187,7 @@ import { writeHeartbeat, writeWorkerStarted, shouldWriteIdleHeartbeat } from "@/
 import type { ServiceName } from "@/lib/worker-heartbeat";
 import { parseWorkerRoles, ALL_ROLES, type WorkerRole } from "@/lib/worker/roles";
 import { runRefreshOrchestratorTick } from "./refresh-orchestrator-tick";
+import { runFacebookMetricsRefresh } from "./facebook-metrics-refresh";
 import { evaluateAllCreatorTrends } from "./creator-trend-alerts";
 import { evaluateAllEditorTrends } from "./editor-trend-alerts";
 import { evaluateAllVaTrends } from "./va-trend-alerts";
@@ -3147,6 +3148,19 @@ if (roles.has("enrich")) cron.schedule("0 * * * *", () => {
 if (roles.has("enrich")) cron.schedule("0 * * * *", () => {
   void safeWithCronLock("inspiration-refresh", 5 * 60 * 1000, async () => {
     await runRefreshOrchestratorTick();
+  });
+});
+
+// ─── Facebook metrics refresh (Apify facebook-posts-scraper) ────────────────
+// Every 6 hours, NOT hourly: Post for Me already refreshes FB views on the
+// hourly orchestrator, and each Apify actor run is billed per post-event — so
+// this supplemental source runs on a deliberately cheaper cadence. Feature-
+// flagged: the job self-skips with a warning when APIFY_TOKEN is unset, so a
+// worker without the token provisioned never crashes. 55-min lock TTL covers a
+// large FB fleet (chunked actor runs, each capped near the 300s run-sync limit).
+if (roles.has("enrich")) cron.schedule("0 */6 * * *", () => {
+  void safeWithCronLock("facebook-metrics-refresh", 55 * 60 * 1000, async () => {
+    await runFacebookMetricsRefresh();
   });
 });
 
