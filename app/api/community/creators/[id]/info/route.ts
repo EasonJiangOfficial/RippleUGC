@@ -13,7 +13,6 @@ import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { requireCommunityLeader } from "@/lib/community/auth";
 import { resolveMemberPortfolioUrl } from "@/lib/community/creator-info";
-import { resolveDigestDiscordStatus } from "@/lib/community/discord-digest";
 import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
 import { httpUrlSchema } from "@/lib/portfolio/schema";
 
@@ -36,7 +35,7 @@ export async function GET(
     return NextResponse.json({ error: "Not a member of this community" }, { status: 404 });
   }
 
-  const [membership, member, discord] = await Promise.all([
+  const [membership, member] = await Promise.all([
     prisma.brandMembership.findUnique({
       where: { brandId_creatorId: { brandId: communityId!, creatorId: id } },
       select: {
@@ -44,11 +43,9 @@ export async function GET(
         meetingDayOfWeek: true,
         meetingTime: true,
         portfolioUrl: true,
-        discordDigestEnabled: true,
       },
     }),
     prisma.user.findUnique({ where: { id }, select: { email: true } }),
-    resolveDigestDiscordStatus(communityId!, id),
   ]);
 
   const suggestedPortfolioUrl = await resolveMemberPortfolioUrl({
@@ -62,13 +59,9 @@ export async function GET(
       meetingDayOfWeek: membership?.meetingDayOfWeek ?? null,
       meetingTime: membership?.meetingTime ?? null,
       portfolioUrl: membership?.portfolioUrl ?? null,
-      discordDigestEnabled: membership?.discordDigestEnabled ?? false,
     },
     email: member?.email ?? null,
     suggestedPortfolioUrl,
-    // Delivery readiness for the daily Discord digest (drives the card's warning
-    // when the toggle is on but Discord isn't connected / no channel is mapped).
-    discord,
   });
 }
 

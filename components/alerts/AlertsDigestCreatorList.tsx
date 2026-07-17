@@ -22,6 +22,14 @@
  *    parent can adjust its aggregate "on for X of Y" count directly, instead
  *    of re-fetching counts (which would also disturb its own PATCH-then-toast
  *    test contract — see AlertsDigestToggle.tsx).
+ *
+ * Each row also carries a "Send test" action — the successor to the old
+ * CreatorDigestToggleCard's "Send test digest now" button (removed with that
+ * card, round 1). Same gating as the old card (enabled AND Discord ready:
+ * connected + channel mapped) and the same endpoint,
+ * POST /api/brand/creators/[id]/digest/test — never the bulk route, and it
+ * never touches `discordDigestEnabled` (success/failure is reported via toast
+ * only, the toggle state is untouched either way).
  */
 import { useEffect, useState } from "react";
 import { ChevronDown, ChevronUp } from "lucide-react";
@@ -54,6 +62,12 @@ interface AlertsDigestCreatorListProps {
   onCreatorChanged: (wasEnabled: boolean, isEnabled: boolean) => void;
 }
 
+const REASON_MSG: Record<string, string> = {
+  not_connected: "Connect Discord in Settings → Messaging first.",
+  no_channel: "Map a Discord channel for this creator first.",
+  send_failed: "Discord didn't accept the message — check the connection.",
+};
+
 export function AlertsDigestCreatorList({
   bulkChange,
   onCreatorChanged,
@@ -64,6 +78,7 @@ export function AlertsDigestCreatorList({
   const [loadError, setLoadError] = useState(false);
   const [creators, setCreators] = useState<CreatorDigestRow[]>([]);
   const [savingId, setSavingId] = useState<string | null>(null);
+  const [testingId, setTestingId] = useState<string | null>(null);
 
   useEffect(() => {
     if (!expanded) return;
@@ -123,6 +138,27 @@ export function AlertsDigestCreatorList({
       toast.error("Could not update the digest setting");
     } finally {
       setSavingId(null);
+    }
+  };
+
+  const sendTest = async (row: CreatorDigestRow) => {
+    setTestingId(row.id);
+    try {
+      const res = await fetch(`/api/brand/creators/${row.id}/digest/test`, {
+        method: "POST",
+      });
+      const d = (await res.json().catch(() => ({}))) as { reason?: string };
+      if (res.ok) {
+        toast.success("Test digest sent");
+      } else {
+        toast.error(
+          d.reason ? REASON_MSG[d.reason] ?? "Could not send test" : "Could not send test",
+        );
+      }
+    } catch {
+      toast.error("Could not send test");
+    } finally {
+      setTestingId(null);
     }
   };
 
@@ -192,14 +228,27 @@ export function AlertsDigestCreatorList({
                       )}
                     </div>
                   </div>
-                  <Toggle
-                    checked={c.discordDigestEnabled}
-                    onChange={(next) => toggleCreator(c, next)}
-                    disabled={savingId === c.id || !canSend}
-                    size="sm"
-                    ariaLabel={`Daily Discord digest for ${displayName}`}
-                    testId={`alerts-digest-creator-toggle-${c.id}`}
-                  />
+                  <div className="flex shrink-0 items-center gap-3">
+                    {c.discordDigestEnabled && canSend && (
+                      <button
+                        type="button"
+                        onClick={() => sendTest(c)}
+                        disabled={testingId === c.id}
+                        className="text-xs font-medium text-[var(--color-primary)] hover:underline disabled:opacity-50"
+                        data-testid={`alerts-digest-test-${c.id}`}
+                      >
+                        {testingId === c.id ? "Sending…" : "Send test"}
+                      </button>
+                    )}
+                    <Toggle
+                      checked={c.discordDigestEnabled}
+                      onChange={(next) => toggleCreator(c, next)}
+                      disabled={savingId === c.id || !canSend}
+                      size="sm"
+                      ariaLabel={`Daily Discord digest for ${displayName}`}
+                      testId={`alerts-digest-creator-toggle-${c.id}`}
+                    />
+                  </div>
                 </div>
               );
             })}

@@ -239,6 +239,97 @@ describe("AlertsDigestCreatorList · unmapped-channel readiness", () => {
   });
 });
 
+describe("AlertsDigestCreatorList · per-row 'Send test' action", () => {
+  it("shows 'Send test' only when the row is enabled AND Discord-ready", async () => {
+    mockList([
+      row({ id: "c1", discordDigestEnabled: true, discord: { connected: true, channelMapped: true } }), // ready + enabled
+      row({ id: "c2", discordDigestEnabled: false, discord: { connected: true, channelMapped: true } }), // ready but OFF
+      row({ id: "c3", discordDigestEnabled: true, discord: { connected: true, channelMapped: false } }), // enabled but no channel
+      row({ id: "c4", discordDigestEnabled: true, discord: { connected: false, channelMapped: false } }), // enabled but not connected
+    ]);
+    await expandList();
+    await screen.findByTestId("alerts-digest-creator-toggle-c1");
+
+    expect(screen.getByTestId("alerts-digest-test-c1")).toBeInTheDocument();
+    expect(screen.queryByTestId("alerts-digest-test-c2")).toBeNull();
+    expect(screen.queryByTestId("alerts-digest-test-c3")).toBeNull();
+    expect(screen.queryByTestId("alerts-digest-test-c4")).toBeNull();
+  });
+
+  it("POSTs the exact per-creator test endpoint (never the bulk digest route)", async () => {
+    mockList([
+      row({ id: "c1", discordDigestEnabled: true, discord: { connected: true, channelMapped: true } }),
+    ]);
+    fetchMock.mockResolvedValueOnce({
+      ok: true,
+      json: () => Promise.resolve({ ok: true }),
+    });
+    await expandList();
+
+    const btn = await screen.findByTestId("alerts-digest-test-c1");
+    fireEvent.click(btn);
+
+    await waitFor(() =>
+      expect(fetchMock).toHaveBeenLastCalledWith(
+        "/api/brand/creators/c1/digest/test",
+        expect.objectContaining({ method: "POST" }),
+      ),
+    );
+    expect(toastMock.success).toHaveBeenCalledWith("Test digest sent");
+    // Never the bulk route, never the per-creator PATCH route.
+    for (const call of fetchMock.mock.calls) {
+      expect(call[0]).not.toBe("/api/brand/alerts/digest");
+    }
+  });
+
+  it("surfaces error feedback and does NOT flip the toggle state", async () => {
+    mockList([
+      row({ id: "c1", discordDigestEnabled: true, discord: { connected: true, channelMapped: true } }),
+    ]);
+    fetchMock.mockResolvedValueOnce({
+      ok: false,
+      json: () => Promise.resolve({ reason: "send_failed" }),
+    });
+    await expandList();
+
+    const btn = await screen.findByTestId("alerts-digest-test-c1");
+    const toggle = screen.getByTestId("alerts-digest-creator-toggle-c1");
+    expect(toggle).toHaveAttribute("aria-checked", "true");
+    fireEvent.click(btn);
+
+    await waitFor(() =>
+      expect(toastMock.error).toHaveBeenCalledWith(
+        "Discord didn't accept the message — check the connection.",
+      ),
+    );
+    // The toggle never lies — a failed *test* send must not touch it.
+    expect(toggle).toHaveAttribute("aria-checked", "true");
+    expect(toastMock.success).not.toHaveBeenCalled();
+  });
+
+  it("shows a pending state while the test send is in flight, scoped to that row", async () => {
+    mockList([
+      row({ id: "c1", discordDigestEnabled: true, discord: { connected: true, channelMapped: true } }),
+    ]);
+    let resolveFetch: (v: unknown) => void = () => {};
+    fetchMock.mockReturnValueOnce(
+      new Promise((resolve) => {
+        resolveFetch = resolve;
+      }),
+    );
+    await expandList();
+
+    const btn = await screen.findByTestId("alerts-digest-test-c1");
+    fireEvent.click(btn);
+
+    await waitFor(() => expect(btn).toBeDisabled());
+    expect(btn).toHaveTextContent("Sending…");
+
+    resolveFetch({ ok: true, json: () => Promise.resolve({ ok: true }) });
+    await waitFor(() => expect(btn).not.toBeDisabled());
+  });
+});
+
 describe("AlertsDigestCreatorList · bulk-toggle sync (local, no extra fetch)", () => {
   it("mirrors a bulkChange onto every already-loaded row without an extra GET", async () => {
     mockList([
