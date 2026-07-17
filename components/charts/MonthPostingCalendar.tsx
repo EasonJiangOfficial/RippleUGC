@@ -17,10 +17,11 @@
  * tooltip pattern from `PostingCadenceCalendar`.
  *
  * Theming: the 6-step intensity scale walks the app's data-viz tokens —
- * surface gray → blue (--chart-members) → violet (--chart-videos) → green
- * (--chart-earnings) — all CSS variables, so it re-themes for light/dark from
- * one place. Date labels render with `timeZone: "UTC"` to match the UTC day
- * bucketing upstream (no off-by-one drift).
+ * surface gray → progressively deeper shades of blue (--chart-members →
+ * --chart-videos → --chart-earnings, a monochromatic blue ramp per the
+ * palette consolidation) — all CSS variables, so it re-themes for light/dark
+ * from one place. Date labels render with `timeZone: "UTC"` to match the UTC
+ * day bucketing upstream (no off-by-one drift).
  */
 import { useMemo, useRef, useState } from "react";
 import { ChevronLeft, ChevronRight } from "lucide-react";
@@ -55,7 +56,7 @@ const WEEKDAY_HEADERS = ["S", "M", "T", "W", "T", "F", "S"];
 
 /**
  * Background per intensity bucket (0..5): surface gray for empty days, then a
- * blue → violet → green walk across the theme's chart tokens. `color-mix`
+ * progressively deeper blue walk across the theme's chart tokens. `color-mix`
  * builds the in-between steps so both light and dark palettes blend natively.
  */
 const BUCKET_COLORS: readonly string[] = [

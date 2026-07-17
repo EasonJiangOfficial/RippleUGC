@@ -1,9 +1,10 @@
 "use client";
 
 import { useState, useEffect, useCallback, useRef } from "react";
-import { GlassCard } from "@/components/ui/GlassCard";
+import { Card } from "@/components/shadcn/card";
 import { Button } from "@/components/ui/Button";
 import { Spinner } from "@/components/ui/Spinner";
+import { RippleLoader } from "@/components/shadcn/ripple-loader";
 import { Toggle } from "@/components/ui/Toggle";
 import { useToast } from "@/lib/toast-context";
 import { motion, AnimatePresence } from "framer-motion";
@@ -932,7 +933,7 @@ export default function CreatePostPage() {
         <>
       {/* ─── Google Drive Auto-Post Section — Pro only ─────────────────── */}
       <div className={!isPro ? "pointer-events-none grayscale opacity-50" : ""}>
-        <GlassCard className="p-6 sm:p-8">
+        <Card className="p-5 sm:p-6">
             {/* Hero header — Drive auto-post is the page's primary flow. */}
             <div className="flex flex-col items-center text-center mb-6">
               <div className="w-12 h-12 rounded-2xl bg-blue-600/10 flex items-center justify-center mb-3">
@@ -1000,7 +1001,7 @@ export default function CreatePostPage() {
 
                   {driveWatchLoading ? (
                     <div className="flex items-center justify-center py-4">
-                      <Spinner size="sm" />
+                      <RippleLoader variant="inline" />
                     </div>
                   ) : !driveWatch?.driveConnected ? (
                     /* Not connected */
@@ -1440,7 +1441,7 @@ export default function CreatePostPage() {
                 )}
               </div>
             )}
-          </GlassCard>
+          </Card>
       </div>
 
       {/* Planner cluster — manual post planner is always available. */}

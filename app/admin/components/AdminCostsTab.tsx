@@ -2,6 +2,7 @@
 
 import { useState, useEffect } from "react";
 import { motion } from "framer-motion";
+import { RippleLoader } from "@/components/shadcn/ripple-loader";
 import {
   DollarSign,
   TrendingUp,
@@ -171,7 +172,7 @@ export default function AdminCostsTab() {
         exit={{ opacity: 0, y: -12 }}
         className="flex items-center justify-center py-20"
       >
-        <Loader2 className="w-8 h-8 text-blue-500 animate-spin" />
+        <RippleLoader variant="inline" />
       </motion.div>
     );
   }

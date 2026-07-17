@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Clock, Loader2, Plus, Trash2 } from "lucide-react";
+import { Card } from "@/components/shadcn/card";
 import { Badge } from "@/components/ui/Badge";
 import { AdminSectionHeader } from "./AdminSectionHeader";
 import {
@@ -181,7 +182,7 @@ export function AdminVaShiftCard({ vaUserId, vaLabel }: AdminVaShiftCardProps) {
   }, [useDefault, start, end, breaks, prePost, postPost, timezone, vaUserId, load]);
 
   return (
-    <div className="rounded-xl border border-themed bg-[var(--surface)] p-6 space-y-4">
+    <Card className="p-5 space-y-4">
       <AdminSectionHeader
         eyebrow="Ultra managed"
         title={<><em>Shift</em> &amp; capacity</>}
@@ -337,6 +338,6 @@ export function AdminVaShiftCard({ vaUserId, vaLabel }: AdminVaShiftCardProps) {
           </button>
         </div>
       )}
-    </div>
+    </Card>
   );
 }

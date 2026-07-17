@@ -12,7 +12,7 @@
 import React from "react";
 import { motion } from "framer-motion";
 import { CheckCircle2, Hash, CalendarClock, DollarSign, Share2 } from "lucide-react";
-import { GlassCard } from "@/components/ui/GlassCard";
+import { Card } from "@/components/shadcn/card";
 import {
   stepListVariants,
   stepItemVariants,
@@ -69,7 +69,7 @@ export function StepReview({
       />
 
       <motion.div variants={stepItemVariants}>
-        <GlassCard className="p-6 divide-y divide-themed">
+        <Card className="p-5 divide-y divide-themed">
           <ReviewRow
             icon={
               <span
@@ -117,7 +117,7 @@ export function StepReview({
               from the campaign page.
             </span>
           </ReviewRow>
-        </GlassCard>
+        </Card>
       </motion.div>
 
       <StepActions

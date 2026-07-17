@@ -13,10 +13,10 @@ import {
   ChevronDown,
   Clock,
   EyeOff,
-  Loader2,
   RefreshCw,
 } from "lucide-react";
-import { GlassCard } from "@/components/ui/GlassCard";
+import { Card } from "@/components/shadcn/card";
+import { RippleLoader } from "@/components/shadcn/ripple-loader";
 import { StatCard, DebugContextPill, type DebugRequestsData } from "./AdminUI";
 
 export default function AdminDebugArchive() {
@@ -50,7 +50,7 @@ export default function AdminDebugArchive() {
       animate={{ opacity: 1, y: 0 }}
       className="space-y-4"
     >
-      <div className="rounded-xl border border-themed bg-[var(--surface)] p-5">
+      <Card className="p-5">
         <h2 className="text-base font-semibold text-themed flex items-center gap-2">
           <Bug className="h-4 w-4" />
           Debug Request Archive
@@ -58,7 +58,7 @@ export default function AdminDebugArchive() {
         <p className="text-xs text-themed-muted mt-1">
           Historical manual bug reports (read-only). New issues are captured automatically in the Feed.
         </p>
-      </div>
+      </Card>
 
       {debugData && (
         <div className="grid grid-cols-2 md:grid-cols-5 gap-4">
@@ -101,7 +101,7 @@ export default function AdminDebugArchive() {
 
       {loading && !debugData ? (
         <div className="flex justify-center py-16">
-          <Loader2 className="w-6 h-6 animate-spin text-themed/40" />
+          <RippleLoader variant="inline" />
         </div>
       ) : !debugData || debugData.requests.length === 0 ? (
         <div className="text-center py-16 text-themed-muted text-sm">No archived debug requests.</div>
@@ -116,7 +116,7 @@ export default function AdminDebugArchive() {
               DISMISSED: "bg-zinc-500/15 text-themed-muted border-zinc-500/30",
             };
             return (
-              <GlassCard key={dr.id} className="!p-0 overflow-hidden">
+              <Card key={dr.id} className="overflow-hidden">
                 <button
                   type="button"
                   onClick={() => setExpandedDebugId(isExpanded ? null : dr.id)}
@@ -143,7 +143,7 @@ export default function AdminDebugArchive() {
                     )}
                   </div>
                 )}
-              </GlassCard>
+              </Card>
             );
           })}
         </div>

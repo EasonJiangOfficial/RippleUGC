@@ -3,8 +3,8 @@
 import { useEffect, useState, useCallback } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
-import { GlassCard } from "@/components/ui/GlassCard";
-import { Spinner } from "@/components/ui/Spinner";
+import { Card } from "@/components/shadcn/card";
+import { RippleLoader } from "@/components/shadcn/ripple-loader";
 import { Badge } from "@/components/ui/Badge";
 import { useToast } from "@/lib/toast-context";
 import { safeJson } from "@/lib/safe-json";
@@ -382,8 +382,8 @@ export function PostCalendar() {
 
   if (isLoading) {
     return (
-      <div className="flex h-[50vh] items-center justify-center">
-        <Spinner size="lg" />
+      <div className="relative flex h-[50vh] items-center justify-center">
+        <RippleLoader variant="drop" className="absolute" />
       </div>
     );
   }
@@ -391,7 +391,7 @@ export function PostCalendar() {
   if (fetchError) {
     return (
       <div className="flex h-[50vh] items-center justify-center animate-in fade-in duration-500">
-        <GlassCard className="!p-8 max-w-md text-center">
+        <Card className="p-8 max-w-md text-center">
           <div className="w-12 h-12 rounded-2xl bg-red-500/10 border border-red-500/20 flex items-center justify-center mx-auto mb-4">
             <CalendarDays className="w-6 h-6 text-red-400" />
           </div>
@@ -406,7 +406,7 @@ export function PostCalendar() {
           >
             Try again
           </button>
-        </GlassCard>
+        </Card>
       </div>
     );
   }
@@ -446,7 +446,7 @@ export function PostCalendar() {
       </div>
 
       {/* Navigation bar */}
-      <GlassCard className="!p-3">
+      <Card className="p-3">
         <div className="flex items-center justify-between">
           <button
             onClick={goBack}
@@ -472,11 +472,11 @@ export function PostCalendar() {
             <ChevronRight className="w-5 h-5" />
           </button>
         </div>
-      </GlassCard>
+      </Card>
 
       {/* ═══════════ EMPTY STATE ═══════════ */}
       {posts.length === 0 && (
-        <GlassCard className="!p-10 text-center">
+        <Card className="p-10 text-center">
           <div className="w-14 h-14 rounded-2xl bg-blue-600/10 border border-blue-600/20 flex items-center justify-center mx-auto mb-4">
             <CalendarDays className="w-7 h-7 text-blue-500" />
           </div>
@@ -494,13 +494,13 @@ export function PostCalendar() {
             <Plus className="w-4 h-4" />
             Schedule a Post
           </Link>
-        </GlassCard>
+        </Card>
       )}
 
       {/* ═══════════ MONTH VIEW ═══════════ */}
       {viewMode === "month" && (
         <>
-          <GlassCard data-tutorial="calendar-grid" className="!p-4">
+          <Card data-tutorial="calendar-grid" className="p-4">
             {/* Weekday headers */}
             <div className="grid grid-cols-7 mb-2">
               {WEEKDAYS.map((day) => (
@@ -627,7 +627,7 @@ export function PostCalendar() {
                 Double-click to create · Drag to reschedule
               </div>
             </div>
-          </GlassCard>
+          </Card>
 
           {/* Selected day detail panel */}
           <AnimatePresence>
@@ -638,7 +638,7 @@ export function PostCalendar() {
                 exit={{ opacity: 0, y: -10 }}
                 transition={{ duration: 0.2 }}
               >
-                <GlassCard className="!p-5">
+                <Card className="p-5">
                   <div className="flex items-center justify-between mb-4 pb-3 border-b border-themed">
                     <div className="flex items-center gap-3">
                       <CalendarDays className="w-5 h-5 text-blue-500" />
@@ -727,7 +727,7 @@ export function PostCalendar() {
                         ))}
                     </div>
                   )}
-                </GlassCard>
+                </Card>
               </motion.div>
             )}
           </AnimatePresence>
@@ -736,7 +736,7 @@ export function PostCalendar() {
 
       {/* ═══════════ WEEK VIEW ═══════════ */}
       {viewMode === "week" && (
-        <GlassCard className="!p-4 overflow-x-auto">
+        <Card className="p-4 overflow-x-auto">
           <div className="min-w-[700px]">
             {/* Day headers */}
             <div className="grid grid-cols-8 gap-1 mb-2">
@@ -821,12 +821,12 @@ export function PostCalendar() {
               </div>
             </div>
           </div>
-        </GlassCard>
+        </Card>
       )}
 
       {/* ═══════════ DAY VIEW ═══════════ */}
       {viewMode === "day" && (
-        <GlassCard className="!p-4">
+        <Card className="p-4">
           {/* Day summary */}
           <div className="flex items-center justify-between mb-4 pb-3 border-b border-themed">
             <div className="flex items-center gap-2">
@@ -963,7 +963,7 @@ export function PostCalendar() {
               Double-click to create · Drag to reschedule
             </div>
           </div>
-        </GlassCard>
+        </Card>
       )}
 
     </div>

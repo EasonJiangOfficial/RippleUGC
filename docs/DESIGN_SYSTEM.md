@@ -1,5 +1,357 @@
 # RippleUGC Design System
 
+> ## R0 — shadcn primitive kit (INTERIM, additive) — read this first
+>
+> The redesign is being executed in phases. **R0 introduced a shadcn/ui
+> primitive kit mapped onto TODAY's palette.** It is ADDITIVE ONLY — existing
+> pages render pixel-identical; nothing has been migrated yet.
+>
+> **DEFERRED by owner directive:** the visual-language pass in
+> `docs/plans/redesign-shadcn-2026-07.md` §§1–3 (the new blue-ink/paper
+> palette, Space Grotesk / IBM Plex Mono fonts, poster styling) is NOT applied
+> in R0. Do not introduce those tokens/fonts yet. The one styling exception
+> shipped in R0 is the **RippleLoader** (below), which replaces the spinner.
+>
+> ### Where things live
+> - **New / migrated code imports `@/components/shadcn/*`** (kebab-case files,
+>   e.g. `@/components/shadcn/button`). Config: `components.json`
+>   (style `new-york`, `cssVariables: true`, alias `ui → @/components/shadcn`,
+>   `utils → @/lib/utils` `cn`).
+> - The **old kit is DEPRECATED and retired wave by wave**: the PascalCase
+>   `components/ui/*` files (`Button`, `Input`, `Badge`, `Toggle`, `Modal`,
+>   `Toast`, `GlassCard`, `SlideoutPanel`, `Spinner`, …). Do not build new
+>   surfaces on them. Migration targets (per plan §5): `Modal → Dialog`,
+>   `SlideoutPanel → Sheet`, `Toast → sonner`, `GlassCard → Card`,
+>   `Button/Input/Badge/Toggle → shadcn` equivalents.
+>
+> ### Token bridge (shadcn ← today's palette)
+> `app/globals.css` adds one additive `:root` block mapping shadcn's semantic
+> slots onto the app's existing tokens (direct `var()` values, **no `hsl()`
+> wrapper** — matches how `--background` is already used). Because each maps to
+> a flip-aware token, a single `:root` definition auto-adapts under `.dark`
+> (custom properties resolve at the use site):
+>
+> | shadcn slot | bridges to | value (light / dark) |
+> |---|---|---|
+> | `--primary` / `--primary-foreground` | `--color-primary` / `--color-primary-foreground` | `#2563eb`/`#3b82f6` · `#fff` |
+> | `--card` / `--popover` | `--surface` | `#ffffff` / `#18181b` |
+> | `--secondary` / `--muted` | `--surface-secondary` | `#f0f0f2` / `rgba(255,255,255,.03)` |
+> | `--accent` | `--surface-hover` | `#eaeaed` / `rgba(255,255,255,.10)` |
+> | `--muted-foreground` | `--glass-text-muted` | `#6b7280` / `#a1a1aa` |
+> | `--border` | `--glass-border` | `rgba(0,0,0,.07)` / `rgba(255,255,255,.08)` |
+> | `--input` | `--input-border` | `rgba(0,0,0,.12)` / `rgba(255,255,255,.1)` |
+> | `--ring` | `--color-primary` | focus ink |
+> | `--destructive` | `--color-danger` | `#dc2626` / `#ef4444` (white fg) |
+>
+> These are bridge tokens to today's look, **not** the new language. Dark mode
+> stays class-based (`.dark` on `<html>`, driven by `@/lib/theme-context`).
+> `tailwind.config.ts` exposes the matching color keys plus `borderRadius`
+> `lg`/`md` (see below); `sonner` is wired to `@/lib/theme-context` (no
+> `next-themes`).
+>
+> ### Radius — ONE token
+> `--radius: 0.5rem` (plan §1 `md` default). Wired via `tailwind.config`
+> `borderRadius.lg = var(--radius)` (0.5rem) and `md = calc(var(--radius) - 2px)`
+> (0.375rem). At 0.5rem these **equal Tailwind v3 defaults**, so existing
+> `rounded-lg`/`rounded-md` are numerically unchanged; `sm`/`xl`/`2xl` are left
+> at defaults so nothing else shifts. shadcn primitives inherit this radius.
+>
+> ### Density targets (plan §1) — first-class variants, not global overrides
+> - **Default control height 36px** — shadcn `new-york` defaults (`Button`
+>   `size=default`, `Input`) are `h-9` (36px).
+> - **Compact 32px** — `Button size="compact"` (`h-8`); dense tables via
+>   `<Table dense>` → 32px rows (`h-8`) + tighter cell padding.
+> - **44px mobile touch target** — `Button size="touch"` (`h-11`).
+>
+> ### RippleLoader — `@/components/shadcn/ripple-loader`
+> The redesign loading motif, styled to the CURRENT palette (`--color-primary`
+> ink, current fonts). Pure CSS/SVG, no animation library.
+> - `<RippleLoader variant="drop" />` — full-screen "the drop": a droplet falls
+>   and its impact spawns 4 concentric rings that expand while the stroke thins
+>   and fades (<900ms). Fixed full-screen; pass `className="absolute"` to bound
+>   it inside a `relative` container.
+> - `<RippleLoader variant="inline" />` — mini two-ring pulse + a `LOADING`
+>   microlabel (override via `label`), for buttons/containers.
+> - `prefers-reduced-motion: reduce` → a motionless fade (MANDATORY, tested).
+> - **R0 does NOT yet replace existing spinners.** ~160 `animate-spin` sites
+>   remain (see `components/ui/Spinner.tsx`, `app/**/loading.tsx`, `Button`
+>   loading state) and are swapped in later migration waves.
+>
+> ### Review surface
+> `/design-lab` (`app/design-lab/page.tsx`, not linked in nav) renders every
+> primitive in both themes + the density demo + both loader variants.
+>
+> ### R3-W1 — dashboards wave (creator/brand/community)
+> First screen wave migrated off the old kit: `GlassCard` → `@/components/shadcn/card`
+> (`Card`), and standalone loading-circle spinners (`Spinner`, raw
+> `animate-spin` divs, `Loader2` full-section loaders) → `RippleLoader`
+> (`variant="drop"` for a page-level loading state bounded with
+> `className="absolute"` inside a `relative` wrapper; `variant="inline"` for
+> in-card loaders) — across `app/dashboard/page.tsx` + `loading.tsx`,
+> `app/brand/dashboard/page.tsx`, `app/community/dashboard/page.tsx`,
+> `app/brand/dashboard/LatestPostsSection.tsx`,
+> `app/brand/dashboard/BrandTopCreatorsSection.tsx`,
+> `components/dashboard/ConsistencyHeatmap.tsx`,
+> `components/community/{CommunityRoadmapOverview,EditorProductivitySection}.tsx`,
+> `components/alerts/AlertNotificationStrip.tsx`. Tiny inline button/icon
+> spinners paired with existing "Loading…" text (e.g. "Show more" pagination
+> buttons) were left as-is — those are micro-feedback, not the loading-circle
+> motif the ripple replaces.
+>
+> `Button`/`Badge` were deliberately NOT swapped in this wave: the old
+> `components/ui/Button.tsx` bakes in the impersonation read-only gate
+> (`useImpersonation()` disables the button by default unless
+> `allowDuringImpersonation`) and `components/ui/Badge.tsx`'s
+> success/warning/error/glass variants have no shadcn equivalent — swapping
+> either wholesale would silently change behavior, not just markup. Deferred
+> to a wave that explicitly re-wires those semantics.
+>
+> Plan §5 kills executed on the creator dashboard: the "Recent posts" vertical
+> `PostCard` list (owner: hated it) → `components/dashboard/RecentPostsCompact.tsx`,
+> a compact scroll-in-place module pattern-matched to the brand/community
+> "Latest Posts" row layout but fed from the SAME `/api/dashboard` payload (no
+> new fetch/route). The yellow/amber Earnings highlight (stat strip icon +
+> the Engagement card's amber-bordered Earnings tile) is now blue — no
+> amber/yellow anywhere on the page.
+>
+> `.chart-card`-based components (brand/community chart-kit, BrandOverviewSection,
+> CostPerDownloadTile, CreatorShare*, PostingCalendarSection) were left
+> untouched this wave — they already use a dedicated, already-compact tile
+> pattern distinct from the deprecated `GlassCard`, not the "hand-rolled
+> equivalent" this wave targets.
+>
+> ### R3-W2 — campaigns (list/detail/wizard) + posts + calendar
+> Second screen wave, per the plan's own §10 partition ("W2 campaigns
+> (list/detail/wizard) + posts + calendar"). Every remaining `GlassCard` usage
+> under `app/campaigns/`, `app/posts/`, `components/campaigns/`, and
+> `components/posts/` migrated to `@/components/shadcn/card` (`Card`), with
+> the padding compacted per W1's precedent (`p-6`→`p-5`, `!p-*` overrides
+> dropped since `Card` has no baked-in default padding to fight). Section/
+> page-level spinners (`Spinner`, `Loader2`, raw `animate-spin` rings) in
+> these routes → `RippleLoader` (`variant="drop"` full-page, `variant="inline"`
+> in-card/in-list); tiny inline button/status spinners paired with adjacent
+> text or rendered per-row/per-item in bulk (e.g. `ConnectingRow`,
+> `VideoThumbnail`'s per-thumbnail decode spinner, `BatchDriveModal`'s
+> per-file upload-status icon) were left as-is, matching W1's rule. One
+> hand-rolled skeleton (`CampaignStatsCard`'s `StatsSkeleton`) migrated to
+> `@/components/shadcn/skeleton` (`Skeleton`); `.chart-card`/`skeleton-shimmer`
+> components (`CampaignAnalyticsSection`) stayed untouched for the same
+> reason as W1's chart-kit exemption.
+>
+> Two hand-rolled fixed-overlay "modals" in `app/campaigns/page.tsx` (delete
+> confirmation, create/join-campaign forms) and `components/posts/
+> BatchDriveModal.tsx` kept their existing overlay/backdrop/AnimatePresence
+> shell — only the inner `GlassCard` wrapper became `Card`. They were NOT
+> converted to shadcn `Dialog`/`AlertDialog` this wave: `AlertDialogAction`/
+> `AlertDialogCancel` render their own `buttonVariants()`-styled button,
+> bypassing `components/ui/Button`'s impersonation read-only gate (the same
+> hazard flagged for Button itself) unless deliberately wired via `asChild`
+> with our gated Button — deferred to a wave that does that wiring
+> explicitly. Two `components/ui/Modal` usages (`ReadOnlyPostDetail`,
+> `ReferenceVideoViewer`) and `SlideoutPanel` usages (`ManualMatchPanel`,
+> `PlannerSlideout`, `InspirationPickerPanel`) were left as-is for the same
+> reason. Native `<select>` elements (8 files: `ManualMatchPanel`,
+> `InspirationSection`, `PostPlannerTable`, `TikTokPostSettings`,
+> `YouTubePostSettings`, `PostPlanner`, `BatchDriveModal`,
+> `app/posts/create/page.tsx`) were deferred to a follow-up wave rather than
+> swapped to shadcn `Select` — each is embedded in already-large, stateful
+> components and converting them wasn't reachable at the same confidence bar
+> as the Card/spinner swaps within this wave's time budget.
+>
+> ### R3-W3 — finances (+ new earnings/statements) + settings + auth + onboarding
+> Third screen wave, per the plan's own §10 partition ("W3 finances (+ new
+> earnings/statements) + settings (post-#827 reskin) + auth + onboarding").
+> `GlassCard` migrated to `@/components/shadcn/card` (`Card`) across
+> `app/finances/page.tsx`, `app/finances/video/[campaignId]/[videoId]/page.tsx`,
+> every `components/settings/*.tsx` facet card (`CreatorSettingsSections`,
+> `PasswordSection`, `EmailNotificationsCard`, `CreatorAccountCard`,
+> `CreatorAlertEmailCard`, `FeaturesSettingsCard`, `PayoutCycleCard`,
+> `VisibilitySettingsCard`, `BrandSettingsSections`,
+> `CommunitySettingsSections`), and the onboarding wizard
+> (`app/onboarding/brand/page.tsx` — 2615 lines, 25 cards — plus
+> `components/onboarding/{StepCampaign,StepHashtags,StepDailyLimit,StepPay,
+> StepAccounts,StepTour}.tsx`), with the same padding compaction as W1/W2
+> (`p-6`→`p-5`, `space-y-6`→`space-y-5`, `p-7`/`p-8` modal-style cards→`p-6`,
+> `!p-*` overrides on GlassCard dropped since `Card` has no baked-in padding
+> to fight). Section/page-level `Spinner` loaders → `RippleLoader`
+> (`variant="drop"` full-page bounded with `className="absolute"` inside a
+> `relative` wrapper); tiny inline button/status spinners paired with
+> adjacent text (avatar-upload overlay, OAuth "Connecting…"/"Waiting for
+> Google…" rows) were left as-is, matching W1/W2's rule.
+>
+> **§6 "new earnings/statements" scope decision:** the earnings-over-time
+> chart already existed (`components/finances/UnifiedEarningsChart.tsx`,
+> rendered from `app/finances/page.tsx`) — reskinned in place, no new
+> feature. "Payout statements" did NOT exist as a page, route, or API
+> (`app/api/finances/` has no statements endpoint; the underlying Prisma
+> models — `PayCycle`, `PayCycleEntry`, `PayoutTransfer`,
+> `PaymentTransaction` — exist but nothing assembles a creator-scoped
+> statement list from them). Per this wave's presentational-only mandate for
+> such additions, `components/finances/PayoutStatementsSection.tsx` was built
+> as a PRESENTATIONAL SHELL ONLY: it renders whatever `statements` prop it's
+> given (default `[]` → empty state, so it can never show fabricated
+> numbers), but is **NOT mounted anywhere** and has no data wiring. The
+> route, the API, the data query, and nav placement are FLAGGED as needing
+> an orchestrator brief — not invented here.
+>
+> **Auth route group (login/register/community-login) had NOTHING to
+> migrate**: `app/login/**`, `app/register/**`, `app/community/login/**`,
+> and `components/auth/{AuthShell,RippleField}.tsx` never used `GlassCard` —
+> they use a bespoke `AuthCard` component from a prior dedicated redesign
+> (PR #687, "auth card redesign + water-physics ripple field") that predates
+> and is unrelated to this shadcn migration, and contain no `Spinner`/
+> `Loader2`/`animate-spin` loading-circle usage (loading states route through
+> `Button`'s built-in `isLoading` spinner, out of scope per the Button
+> impersonation-gate hazard). `AuthCard`'s hand-rolled surface was left
+> as-is — same precedent as W1/W2 leaving raw `.glass-panel`/hand-rolled
+> non-GlassCard surfaces untouched — flagged for a future coherence sweep to
+> decide whether it should also become `Card`.
+>
+> One native `<select>` (`components/settings/PayoutCycleCard.tsx` — payout
+> cadence, drives conditional `DaysOfMonthPicker` rendering) was deferred for
+> the same reason as W2's 8: stateful entanglement with conditional UI, not a
+> clean drop-in within this wave's confidence bar.
+>
+> New regression tests: `__tests__/components/redesign-w3-glasscard-retired.test.ts`
+> source-scans every migrated file for `GlassCard` (mirrors the W2 test);
+> `components/finances/__tests__/PayoutStatementsSection.test.tsx` covers the
+> new presentational shell (Card surface, empty state with no fabricated
+> rows, real-data rendering, disabled-Download-when-no-URL).
+>
+> ### R4 — finishing round: one loader, blue-only palette, restyled nav
+> Four owner-approved fixes cleared for production merge.
+>
+> **1. Killed the pre-RippleLoader spinner.** The owner's screenshot ("blue
+> arc around a white circle before the RippleLoader appears") traced to FOUR
+> boot-path components still rendering the retired `components/ui/Spinner`
+> (or a hand-rolled `border-t-blue-600 … animate-spin` div) ahead of whatever
+> RippleLoader the destination page showed — `app/loading.tsx` (root Suspense
+> fallback, the very first paint), `components/layout/AppLayout.tsx`
+> (`status === "loading"` NextAuth gate), `components/layout/TrialGate.tsx`,
+> `components/layout/ReconcileGate.tsx`. All four now render
+> `<RippleLoader variant="drop" />` — one loading experience end to end, not
+> two chained ones. Regression test:
+> `app/__tests__/boot-path-ripple-loader.test.tsx` (renders the root fallback
+> + source-scans all four files for the retired spinner).
+>
+> **2. RippleLoader rebuilt as a water-drop ripple**
+> (`components/shadcn/ripple-loader.tsx`, API unchanged —
+> `variant="drop"|"inline"`, `label`, `className`). Full-screen `drop`:
+> a small dot lands with a splash overshoot (~130ms) → 4 concentric rings
+> emanate outward, staggered 130ms apart, cubic-bezier(0.22, 0.61, 0.36, 1),
+> each ring sized to `100vmax` (≈ the viewport's longest side) and scaled to
+> **1.5×** that at full expansion so every ring visibly reaches the edges —
+> opacity and border-width decay with expansion (physics: amplitude dies as
+> the wave spreads) → the whole overlay fades ~250ms as the last ring nears
+> the edge. One pass completes in **~1.15s**, safely under the 1.2s budget.
+> If the loader is still mounted past a full pass (a genuinely long
+> plan-check/Suspense wait — not fixed-duration), it replays the cycle
+> rather than going blank, so every call site (the ~5 full-page
+> `app/**/loading.tsx` files, unchanged) still renders sensibly no matter how
+> long the real condition takes. `prefers-reduced-motion: reduce` **skips
+> the rings entirely** — a plain, quick fade only, no droplet/ring markup in
+> the DOM. `variant="inline"` (buttons/section loaders) is a compact
+> single dot + 2-ring pulse, same visual language, no full-screen overlay —
+> unchanged call sites across ~35 files. All animation is CSS
+> transforms/opacity (keyframes + one-shot `setTimeout`s for phase
+> bookkeeping only, no per-frame JS). Tests:
+> `components/shadcn/__tests__/ripple-loader.test.tsx` — ring/drop geometry,
+> the 1.2s reveal budget via fake timers, the long-wait replay, and the
+> reduced-motion zero-rings branch (mutation-tested: deleting the
+> reduced-motion branch turns that test red).
+>
+> **3. Palette consolidated to blue.** Every DECORATIVE accent color (chart
+> series, section-header icon chips, status/stage badges, icon tints) is now
+> a shade of the brand blue scale (Tailwind blue-200…blue-900). Centralized
+> at the token source: `app/globals.css`'s `--chart-1`…`--chart-8` and the
+> named series (`--chart-views/videos/earnings/members`) are a monochromatic
+> blue ramp in both themes — every chart reading those CSS vars (dashboard,
+> community, brand, onboarding demo, posting-cadence heatmap) retinted with
+> zero per-component changes. `components/inspiration/SectionHeader.tsx` and
+> `app/admin/components/AdminSectionHeader.tsx` now only carry two accent
+> slots, `blue` and `red` — `amber`/`emerald`/`orange`/`violet`/`cyan` all
+> remap to blue (the legacy union members stay for source compatibility).
+> Remaining hardcoded decorative classes (icon tints, status/stage badges,
+> quick-action chips) were swept file-by-file across the dashboard,
+> campaigns, posts, settings, onboarding, admin, and sidebar/nav surfaces —
+> distinguishable via lightness only (blue-300/400/500/700/800), never hue.
+> **Kept, per the semantic-state exception:** destructive/danger red,
+> warning amber (genuine warnings — trial/plan callouts, near-limit
+> notices), success green (checkmarks/"Posted"/"Done"/"Resolved" terminal
+> states, `--chart-positive`/`--chart-negative` trend deltas). **Kept, per
+> the platform-brand exception:** TikTok/Instagram/YouTube/Facebook icon
+> colors and chart series, and Instagram's purple→pink→orange brand gradient
+> on the "Connect Instagram" onboarding button. **Kept, per the Discord
+> exception:** `JoinDiscordCard`'s blurple gradient. **Kept, not a palette
+> token:** user-configurable `campaign.color` (a per-campaign accent bar the
+> creator picks themselves — functional data, not a design choice). Not
+> swept (out of the redesigned-surface scope this round): alerts
+> routing/digest UI, brand messaging/payment integration cards, Ultra
+> apply/status/VA-invite cards, community warmup-qa, the landing page, the
+> accounts page, VA/editor workspace tooling, and the admin portfolio
+> builder detail view — these still carry pre-consolidation decorative
+> colors and are flagged for a follow-up sweep.
+>
+> **4. Sidebar/WorkspaceSidebar restyled to the redesign's visual language.**
+> Nav structure, routes, feature-flag gating, badge logic, and the Discord
+> card are UNCHANGED — only the item look. Active item: a soft
+> `bg-blue-500/10` pill (was a neutral `--surface-secondary` fill), medium-
+> weight `text-blue-700 dark:text-blue-300` label, `text-blue-600
+> dark:text-blue-400` icon, plus the existing sliding left-edge bar
+> (now `dark:bg-blue-400` too, not just light-mode blue-600). Inactive stays
+> muted-neutral with the existing clean hover. Icons: explicit
+> `strokeWidth={1.75}` for a slightly finer, more consistent line at the
+> existing `h-[18px] w-[18px]`. Section labels (CREATOR/BRAND/COMMUNITY):
+> `text-[11px]` (was `10px`, matching the Inspiration `SectionHeader`
+> eyebrow size) at the same `tracking-[0.14em]`. Applied identically to
+> `components/layout/Sidebar.tsx`, `components/layout/WorkspaceSidebar.tsx`,
+> and the nested `components/workspace/WorkspaceAssigneeNav.tsx` so the
+> whole rail reads as one system. All pre-existing sidebar behavioral tests
+> (collapse rail, org feature toggles, join-discord, workspace nav) stay
+> green unmodified — the changes are class-string only.
+>
+> ### R5 — pre-merge accessibility + token fixes
+> Seven gate findings resolved before the redesign branch merged.
+>
+> - **`AlertDialogAction` takes a typed `variant`** (`Pick<VariantProps<typeof
+>   buttonVariants>, "variant">`, default `"default"`). It renders its OWN
+>   `buttonVariants()` button (bypassing the impersonation-gated app `Button`),
+>   so a destructive confirmation MUST pass `variant="destructive"` to get the
+>   semantic danger token — a bare `<AlertDialogAction>` is blue. Audit any new
+>   call site with delete/remove/void/disconnect semantics and set
+>   `variant="destructive"`.
+> - **Focus rings use the semantic `--ring` token, never chart tokens.**
+>   `--chart-*` (esp. `--chart-8` = blue-200, ~1.4:1 on white) are DATA-VIZ
+>   fills only; a `focus-visible:ring-[var(--chart-N)]` after `outline-none` is
+>   an invisible keyboard indicator. Use `ring-[var(--ring)]`
+>   (`--ring` = `--color-primary`). Applies across the brand dashboard
+>   (`BrandTopVideosSection`, `BrandOverviewSection`, `BrandTopCreatorsSection`,
+>   `CostPerDownloadTile`) and `PostingCadenceCalendar`.
+> - **10px status/category badges use light/dark-aware text pairs** (`text-*-700
+>   dark:text-*-300`) so badge text clears 4.5:1 in BOTH themes; differentiation
+>   rides the `bg` tint lightness, not an illegibly-light text hue
+>   (`AdminFeedbackTab`).
+> - **Floating menus over `--surface` use `--surface-solid`.** `--surface` is 6%
+>   alpha in dark mode (a glass token); solid floating panels take
+>   `bg-[var(--surface-solid)]` (`#ffffff` / `#18181b`) instead of a hardcoded
+>   `bg-white dark:bg-[#18181b]` (`WorkspaceSidebar` account menu).
+> - **`RippleLoader` reduced-motion is now suppressed pre-hydration.** The JS
+>   `usePrefersReducedMotion` hook resolves post-paint, so animated rings marked
+>   `.rl-motion` are ALSO killed by a `@media (prefers-reduced-motion: reduce)`
+>   rule shipped in the component's inline `<style>` (`animation/opacity` with
+>   `!important`) — no animated paint before hydration. The JS branch (dropping
+>   the ring markup) remains the post-hydration source of truth.
+> - **`RippleLoader` drop timing:** the fade STARTS at `FADE_DELAY_MS` (900ms)
+>   and completes by `TOTAL_CYCLE_MS` (1150ms); replay only fires at 1350ms
+>   (`TOTAL_CYCLE_MS + CYCLE_PAUSE_MS`), after the fade fully completes — never
+>   mid-fade.
+> - **`lib/hooks/useSidebarCollapse` moved to `components/layout/`** — a stateful
+>   layout hook lives beside the shells that use it, not under `lib/**`.
+>
+> ---
+> *(Everything below documents the CURRENT/live app kit — still authoritative
+> until each surface is migrated off it.)*
+
 ## Visual Style
 Clean, professional, content-first. Solid surface cards for content areas, glass effects reserved for overlays and navigation. Minimal decoration — the content is the visual interest.
 
