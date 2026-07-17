@@ -737,9 +737,13 @@ export const postForMeProvider: PostingProvider = {
                   ...(permalinkUrl ? { permalinkUrl } : {}),
                   mediaType,
                   postedAt,
-                  // Metric columns + freshness/un-freeze. FB-scoped no-overwrite
-                  // (dual writer with the Apify facebook-metrics-refresh job);
-                  // unconditional + byte-identical for every other platform.
+                  // Metric columns + freshness/un-freeze. ALL-PLATFORM sparse
+                  // zero-guard: each counter is written only when > 0, so a
+                  // half-empty refresh can't clobber a stored positive with a
+                  // zero, and viewsSyncedAt stamps only on a positive-view
+                  // write. viewsFrozen un-freezing stays FB-gated to that same
+                  // positive-view condition (Apify facebook-metrics-refresh
+                  // dual writer); non-FB keeps the unconditional un-freeze.
                   ...buildPfmMetricsUpdate(account.platform, metrics, new Date()),
                 },
               });
@@ -808,12 +812,14 @@ export const postForMeProvider: PostingProvider = {
             // rows heal on their next sync pass.
             ...(permalinkUrl ? { permalinkUrl } : {}),
             mediaType,
-            // Metric columns + freshness/un-freeze. FB-scoped no-overwrite
-            // (dual writer with the Apify facebook-metrics-refresh job): a
-            // sparse FB feed item omits zero/absent metrics and does NOT stamp
-            // viewsSyncedAt / reset viewsFrozen, so it can't clobber an
-            // Apify-written real value nor hide the row from the stale cohort.
-            // Unconditional + byte-identical for every other platform.
+            // Metric columns + freshness/un-freeze. ALL-PLATFORM sparse
+            // zero-guard: a sparse feed item (any platform) omits zero/absent
+            // metrics and does NOT stamp viewsSyncedAt, so it can't clobber a
+            // stored positive value nor look "freshly synced". viewsFrozen
+            // un-freezing stays FB-gated to a positive-view write (dual writer
+            // with the Apify facebook-metrics-refresh job — un-freezing on a
+            // sparse write would hide the row from its stale cohort); non-FB
+            // has no such dual writer and keeps the unconditional un-freeze.
             ...buildPfmMetricsUpdate(account.platform, metrics, new Date()),
           },
         });
