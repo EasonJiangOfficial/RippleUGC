@@ -20,11 +20,15 @@
  *    staff — the same account settings they see on /settings today) PLUS a
  *    creator-ENABLED brand/community owner (dual account). A non-enabled BRAND
  *    owner therefore gets ONLY their org group.
- *  - brand group / community group: the org OWNER only (session role BRAND, split
- *    by orgType). Keying on role==="BRAND" excludes EVERY team member — VAs,
- *    editors AND coaches — so staff confinement holds by construction: no staff
- *    seat is ever role BRAND. (sessionHasBrandAccess / sessionHasCommunityAccess
- *    are permissive for team members, so they are AND-ed with role==="BRAND".)
+ *  - brand group / community group: the org OWNER only, keyed on OWNERSHIP not
+ *    primary role (#71 dual-account fix). sessionOwnsBrandOrg /
+ *    sessionOwnsCommunityOrg admit the org's own record (role BRAND, split by
+ *    orgType) AND a creator-primary session (role !== BRAND) that holds an OWNER
+ *    membership seat on a brand/community org — so a dual account (creator side +
+ *    an owned org) sees creator + its owned org group(s) together. NON-owner
+ *    staff seats (VA / editor / manager / coach) never qualify: their membership
+ *    role is not "OWNER", so staff confinement holds exactly as the old
+ *    role==="BRAND" AND did.
  *  - CreatorAccountCard (the dual-account opt-out): a creator-ENABLED org owner
  *    only. It is the DISABLE home; the enable home is the sidebar "Add creator
  *    account" button, which hides itself once enabled — so the two never overlap.
@@ -36,8 +40,8 @@ import { BrandSettingsSections } from "@/components/settings/BrandSettingsSectio
 import { CommunitySettingsSections } from "@/components/settings/CommunitySettingsSections";
 import { CreatorAccountCard } from "@/components/settings/CreatorAccountCard";
 import {
-  sessionHasBrandAccess,
-  sessionHasCommunityAccess,
+  sessionOwnsBrandOrg,
+  sessionOwnsCommunityOrg,
 } from "@/lib/team/workspace";
 
 /** The minimal session-user shape the facet gates read. */
@@ -68,10 +72,14 @@ export default function SettingsPage() {
   // that does NOT get it.
   const showCreator =
     !!user && (role !== "BRAND" || user.isCreatorEnabled === true);
-  // Owner-only. `role === "BRAND" &&` is load-bearing: it strips the permissive
-  // team-member branch of the predicate so no VA / editor / coach is admitted.
-  const showBrand = role === "BRAND" && sessionHasBrandAccess(user);
-  const showCommunity = role === "BRAND" && sessionHasCommunityAccess(user);
+  // Owner-only, keyed on ORG OWNERSHIP rather than primary role (#71 dual-account
+  // fix). A creator-primary account that OWNS a brand/community org (an OWNER
+  // membership seat) now sees that org group, so a dual account gets creator +
+  // its owned org group(s) together. NON-owner staff seats (VA / editor /
+  // manager / coach) still never qualify — sessionOwns*Org requires an OWNER
+  // membership, which no delegated seat carries — so staff confinement holds.
+  const showBrand = sessionOwnsBrandOrg(user);
+  const showCommunity = sessionOwnsCommunityOrg(user);
   // Disable-home for the creator opt-in — only when already enabled.
   const showCreatorAccountCard = role === "BRAND" && user?.isCreatorEnabled === true;
 
