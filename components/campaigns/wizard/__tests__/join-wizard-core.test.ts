@@ -12,14 +12,24 @@
 import { describe, it, expect } from "vitest";
 import {
   JOIN_FIRST_STEP,
+  joinFirstStep,
   isStepReadOnly,
   isBrandReplica,
   interpretJoinResponse,
 } from "@/components/campaigns/wizard/join-wizard-core";
 
 describe("join-wizard-core · JOIN_FIRST_STEP", () => {
-  it("starts on the hashtags step (2) — step 1 is the seeded create seam", () => {
+  it("is 2 — CASE A's first step / the pre-load fallback", () => {
     expect(JOIN_FIRST_STEP).toBe(2);
+  });
+});
+
+describe("join-wizard-core · joinFirstStep", () => {
+  it("CASE A brand replica → 2 (step 1 name/color is brand-owned, skipped)", () => {
+    expect(joinFirstStep({ brandId: "brand-1" })).toBe(2);
+  });
+  it("CASE B standalone replica → 1 (step 1 is now shown, editable)", () => {
+    expect(joinFirstStep({ brandId: null })).toBe(1);
   });
 });
 

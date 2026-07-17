@@ -37,6 +37,7 @@ import { Spinner } from "@/components/ui/Spinner";
 import { GlassCard } from "@/components/ui/GlassCard";
 import { Button } from "@/components/ui/Button";
 import { CreateWizardShell } from "@/components/campaigns/wizard/CreateWizardChrome";
+import { JoinStepBasics } from "@/components/campaigns/wizard/JoinStepBasics";
 import { JoinStepReview } from "@/components/campaigns/wizard/JoinStepReview";
 import { StepHashtags } from "@/components/onboarding/StepHashtags";
 import { StepDailyLimit } from "@/components/onboarding/StepDailyLimit";
@@ -52,6 +53,7 @@ import {
 } from "@/components/campaigns/wizard/create-wizard-core";
 import {
   JOIN_FIRST_STEP,
+  joinFirstStep,
   isStepReadOnly,
   isBrandReplica,
   interpretJoinResponse,
@@ -154,7 +156,7 @@ export default function JoinCampaignWizardPage() {
         }
         setCampaign(parsed);
         setInitialNotes(extractNotes(raw));
-        setStep(JOIN_FIRST_STEP);
+        setStep(joinFirstStep(parsed));
         setPhase("ready");
       } catch {
         if (!cancelled) {
@@ -171,11 +173,16 @@ export default function JoinCampaignWizardPage() {
     };
   }, []);
 
-  const goToStep = useCallback((next: number) => {
-    // Never fall below the first visible join step (step 1 is the seeded create
-    // seam, not shown here) or past the review step.
-    setStep(Math.max(JOIN_FIRST_STEP, clampCreateStep(next)));
-  }, []);
+  const goToStep = useCallback(
+    (next: number) => {
+      // Never fall below this campaign's first visible step (CASE A: 2 — step
+      // 1 is brand-owned and skipped; CASE B: 1 — step 1 is now shown) or past
+      // the review step.
+      const floor = campaign ? joinFirstStep(campaign) : JOIN_FIRST_STEP;
+      setStep(Math.max(floor, clampCreateStep(next)));
+    },
+    [campaign],
+  );
 
   // Shared PATCH for the editable steps — identical contract to the create
   // wizard's saveCampaign. For a brand replica the read-only steps never call
@@ -291,6 +298,13 @@ export default function JoinCampaignWizardPage() {
 
   return (
     <CreateWizardShell step={step} onExit={requestExit}>
+      {step === 1 && !brandControlled && (
+        <JoinStepBasics
+          campaign={campaign}
+          onSave={saveCampaign}
+          onNext={() => goToStep(2)}
+        />
+      )}
       {step === 2 && (
         <StepHashtags
           campaign={campaign}

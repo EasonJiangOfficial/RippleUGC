@@ -17,9 +17,16 @@
  *     is editable + prefilled, exactly like the create wizard.
  *
  * This module deliberately REUSES the create wizard's step registry
- * (CREATE_WIZARD_STEPS) and the shared WizardCampaign shape — only StepBasics
- * (the create seam, which POSTs a new campaign) is replaced by seeding from the
- * join response. Everything here is client-safe and side-effect-free.
+ * (CREATE_WIZARD_STEPS) and the shared WizardCampaign shape. Step 1 (name &
+ * color) is handled differently per case (fix round, queued owner item):
+ *   - CASE A: brand-owned, server-stripped on PATCH — the wizard skips it
+ *     entirely and starts on hashtags (2), exactly as the create wizard's
+ *     StepBasics-POST seam is replaced wholesale by the join seed.
+ *   - CASE B: the creator's OWN name/color — the wizard now INCLUDES step 1,
+ *     prefilled from the seeded replica, editable via the same PATCH contract
+ *     as every other join-wizard leaf (JoinStepBasics, not StepBasics — this
+ *     step already has a campaign row and PATCHes it; it never POSTs).
+ * Everything here is client-safe and side-effect-free.
  */
 
 import {
@@ -31,13 +38,27 @@ import { CONNECT_ACCOUNTS_STEP } from "@/components/campaigns/wizard/create-wiza
 // ─── Where the join wizard starts ───────────────────────────────────────────
 
 /**
- * First VISIBLE step of the join wizard (1-based). Step 1 (name & color) is the
- * create seam — replaced by seeding from the join response — so the joiner
- * starts on the hashtags step and walks the prefilled defaults forward. The
- * step numbering matches CREATE_WIZARD_STEPS so the reused leaf "Step N"
- * kickers and the progress rail stay in lockstep.
+ * First VISIBLE step for CASE A (brand replica) and the pre-load fallback
+ * (used for the initial `useState` before the seeded campaign — and thus its
+ * case — is known; the phase is "loading" then, so nothing renders off it).
+ * Step 1 (name & color) is brand-owned there — skipped — so the joiner starts
+ * on the hashtags step. The step numbering matches CREATE_WIZARD_STEPS so the
+ * reused leaf "Step N" kickers and the progress rail stay in lockstep.
  */
 export const JOIN_FIRST_STEP = 2;
+
+/**
+ * First VISIBLE step of the join wizard for THIS campaign, by case:
+ *   - CASE A (brandId set): step 1 is brand-owned/server-stripped — skip to
+ *     hashtags (JOIN_FIRST_STEP = 2), unchanged from the original contract.
+ *   - CASE B (brandId null): step 1 (name & color) is the creator's own
+ *     editable facet — include it, so the joiner starts at 1.
+ */
+export function joinFirstStep(
+  campaign: Pick<WizardCampaign, "brandId">,
+): number {
+  return campaign.brandId === null ? 1 : JOIN_FIRST_STEP;
+}
 
 /**
  * A brand replica's hashtags / daily-limit / pay steps (2, 3, 4) are

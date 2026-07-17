@@ -3,12 +3,16 @@
  * End-to-end driver behaviour for the JOIN wizard (app/campaigns/join/page.tsx).
  *
  * Covers the owner contract:
- *   - CASE A (brand replica): steps 2-4 (hashtags / limit / pay) render
- *     READ-ONLY, prefilled from the master's copied defaults, and the whole
- *     walk-through issues NO PATCH (belt); steps 5-6 (accounts / review-notes)
- *     stay editable — a notes edit DOES PATCH, and only `notes`.
- *   - CASE B (standalone replica): every step is editable + prefilled; edits to
- *     hashtags / limit / pay persist to the replica exactly.
+ *   - CASE A (brand replica): step 1 (name & color) is SKIPPED entirely — the
+ *     wizard opens straight on hashtags; steps 2-4 (hashtags / limit / pay)
+ *     render READ-ONLY, prefilled from the master's copied defaults, and the
+ *     whole walk-through issues NO PATCH (belt) — not even a malicious/
+ *     attacker-edited seed name ever reaches a PATCH; steps 5-6 (accounts /
+ *     review-notes) stay editable — a notes edit DOES PATCH, and only `notes`.
+ *   - CASE B (standalone replica): step 1 (name & color, fix round: queued
+ *     owner item) now renders, prefilled, editable, and PATCHes on change;
+ *     every later step is editable + prefilled; edits to hashtags / limit /
+ *     pay persist to the replica exactly.
  *   - Entry response handling BEFORE the wizard opens: plan-cap → capped screen
  *     (no wizard, no seed GET); name-conflict → inline error (no wizard);
  *     not-creator → creator-required screen (no wizard).
@@ -203,6 +207,12 @@ describe("JoinCampaignWizard · CASE A brand replica (read-only 2-4)", () => {
 
     // Step 2 — hashtags: prefilled AND disabled, with a "set by the brand" note.
     await screen.findByRole("heading", { name: /default hashtags/i });
+    // Step 1 (name & color) is SKIPPED entirely for a brand replica — the
+    // wizard never renders the name-step heading or a name input.
+    expect(
+      screen.queryByRole("heading", { name: /name & color/i }),
+    ).not.toBeInTheDocument();
+    expect(screen.queryByLabelText(/campaign name/i)).not.toBeInTheDocument();
     const tags = screen.getByLabelText(/hashtags/i) as HTMLInputElement;
     expect(tags.value).toBe("#brand #fixed"); // T5 prefill
     expect(tags).toBeDisabled(); // T2 read-only
@@ -290,14 +300,70 @@ describe("JoinCampaignWizard · CASE A brand replica (read-only 2-4)", () => {
     expect(store.defaultHashtags).toBe("#brand #fixed");
     expect(store.notes).toBe("remember to post mornings");
   });
+
+  it("NEGATIVE — even a malicious/attacker-tampered client-state name on the seed never reaches a PATCH", async () => {
+    // Threat model: the seed GET for a brand replica carries a spoofed `name`
+    // (e.g. a compromised brand admin, or a client-side state bug). The join
+    // wizard must still gate step 1 structurally on brandId, not on the name
+    // value — so no name-step ever renders and no PATCH ever carries `name`,
+    // regardless of what the seeded name looks like.
+    setMaster("master-a");
+    const tampered = { ...brandReplica(), name: "<script>alert(document.cookie)</script>" };
+    installFetch(tampered, CREATED("replica-1"));
+    const user = userEvent.setup();
+    render(<JoinCampaignWizardPage />);
+
+    await screen.findByRole("heading", { name: /default hashtags/i });
+    expect(
+      screen.queryByRole("heading", { name: /name & color/i }),
+    ).not.toBeInTheDocument();
+    expect(screen.queryByLabelText(/campaign name/i)).not.toBeInTheDocument();
+
+    // Walk the whole wizard to review and finish.
+    await user.click(screen.getByRole("button", { name: /continue/i }));
+    await screen.findByRole("heading", { name: /daily video limit/i });
+    await user.click(screen.getByRole("button", { name: /continue/i }));
+    await screen.findByRole("heading", { name: /pay structure/i });
+    await user.click(screen.getByRole("button", { name: /continue/i }));
+    await screen.findByText("accounts-continue");
+    await user.click(screen.getByText("accounts-continue"));
+    await screen.findByRole("heading", { name: /review & finish/i });
+    // Force at least one real PATCH (notes) so there is something to inspect —
+    // a walk with zero PATCHes at all would make this assertion vacuous.
+    await user.type(screen.getByLabelText(/personal notes/i), "tampered-name test");
+    await user.click(screen.getByRole("button", { name: /go to campaign/i }));
+
+    await waitFor(() => expect(pushSpy).toHaveBeenCalledWith("/campaigns/replica-1"));
+
+    const patches = calls.filter((c) => c.method === "PATCH");
+    expect(patches.length).toBeGreaterThan(0);
+    for (const c of patches) {
+      expect("name" in (c.body ?? {})).toBe(false);
+    }
+    expect(patches[0].body).toEqual({ notes: "tampered-name test" });
+    // The tampered name survives unchanged server-side (the wizard never wrote it).
+    expect(store.name).toBe("<script>alert(document.cookie)</script>");
+  });
 });
 
 describe("JoinCampaignWizard · CASE B standalone replica (all editable)", () => {
-  it("prefills every step and persists edits to hashtags/limit/pay exactly", async () => {
+  it("prefills every step (INCLUDING the new step 1) and persists edits to name/color/hashtags/limit/pay exactly", async () => {
     setMaster("master-b");
     installFetch(standaloneReplica(), CREATED("replica-2"));
     const user = userEvent.setup();
     render(<JoinCampaignWizardPage />);
+
+    // Step 1 — name & color: prefilled from the seeded replica, editable, PATCHes.
+    await screen.findByRole("heading", { name: /name & color/i });
+    const nameInput = screen.getByLabelText(/campaign name/i) as HTMLInputElement;
+    expect(nameInput.value).toBe("Solo Run"); // prefill
+    expect(
+      screen.getByRole("button", { name: /use color #2563eb/i }),
+    ).toBeInTheDocument();
+    await user.clear(nameInput);
+    await user.type(nameInput, "My Own Run");
+    await user.click(screen.getByRole("button", { name: /use color #10b981/i }));
+    await user.click(screen.getByRole("button", { name: /continue/i }));
 
     // Step 2 — hashtags: prefilled AND editable.
     await screen.findByRole("heading", { name: /default hashtags/i });
@@ -329,6 +395,7 @@ describe("JoinCampaignWizard · CASE B standalone replica (all editable)", () =>
     await screen.findByText("accounts-continue");
     await user.click(screen.getByText("accounts-continue"));
     await screen.findByRole("heading", { name: /review & finish/i });
+    expect(screen.getByText("My Own Run")).toBeInTheDocument(); // renamed step 1
     expect(screen.getByText("#more")).toBeInTheDocument();
     expect(screen.getByText("3 videos / day")).toBeInTheDocument();
     expect(screen.getByText("$20/video")).toBeInTheDocument();
@@ -337,9 +404,48 @@ describe("JoinCampaignWizard · CASE B standalone replica (all editable)", () =>
     expect(pushSpy).toHaveBeenCalledWith("/campaigns/replica-2");
 
     // The replica persisted the exact edits (standalone = creator-owned).
+    expect(store.name).toBe("My Own Run");
+    expect(store.color).toBe("#10b981");
     expect(store.defaultHashtags).toBe("#seed #more");
     expect(store.dailyVideos).toBe(3);
     expect(store.paymentPerVideo).toBe(20);
+    // Step 1's PATCH carried EXACTLY { name, color } — no leakage of other
+    // fields onto the name-step write.
+    const namePatch = calls.find(
+      (c) => c.method === "PATCH" && c.body && "name" in c.body,
+    );
+    expect(namePatch?.body).toEqual({ name: "My Own Run", color: "#10b981" });
+  });
+
+  it("NEGATIVE — clearing the name blocks Continue on step 1 and fires no PATCH (integration-level empty-name gate)", async () => {
+    setMaster("master-b");
+    installFetch(standaloneReplica(), CREATED("replica-2"));
+    const user = userEvent.setup();
+    render(<JoinCampaignWizardPage />);
+
+    await screen.findByRole("heading", { name: /name & color/i });
+    const nameInput = screen.getByLabelText(/campaign name/i);
+    await user.clear(nameInput);
+    expect(screen.getByRole("button", { name: /continue/i })).toBeDisabled();
+
+    // Still on step 1 — hashtags never rendered — and NOTHING was ever PATCHed.
+    expect(
+      screen.queryByRole("heading", { name: /default hashtags/i }),
+    ).not.toBeInTheDocument();
+    expect(calls.filter((c) => c.method === "PATCH")).toHaveLength(0);
+  });
+
+  it("NEGATIVE — leaving name/color unchanged on step 1 skips the PATCH but still advances to hashtags", async () => {
+    setMaster("master-b");
+    installFetch(standaloneReplica(), CREATED("replica-2"));
+    const user = userEvent.setup();
+    render(<JoinCampaignWizardPage />);
+
+    await screen.findByRole("heading", { name: /name & color/i });
+    await user.click(screen.getByRole("button", { name: /continue/i }));
+
+    await screen.findByRole("heading", { name: /default hashtags/i });
+    expect(calls.filter((c) => c.method === "PATCH")).toHaveLength(0);
   });
 });
 
