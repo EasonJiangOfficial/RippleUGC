@@ -15,6 +15,7 @@ import { prisma } from "@/lib/prisma";
 import { Prisma } from "@prisma/client";
 import { toNum } from "@/lib/money";
 import { resolveDisplayImage } from "@/lib/resolve-image";
+import { resolveCreatorDisplayName } from "@/lib/campaigns/creator-display-name";
 
 type View = "creators" | "videos";
 
@@ -275,7 +276,10 @@ export async function GET(
         }
         return {
           creatorId: m.creatorId,
-          name: m.creator.name ?? m.creator.email ?? "Unknown Creator",
+          // Cross-user-visible: every roster member sees every other
+          // member's row. Never emit the raw email — fall back to a masked
+          // local-part (never the domain) when the creator has no name.
+          name: resolveCreatorDisplayName(m.creator.name, m.creator.email),
           image: resolvedImages[idx],
           videoCount: stats.videoCount,
           totalViews: stats.totalViews,

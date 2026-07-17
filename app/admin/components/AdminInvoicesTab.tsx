@@ -16,6 +16,14 @@ export default function AdminInvoicesTab() {
   const [formOpen, setFormOpen] = useState(false);
   const [editing, setEditing] = useState<InvoiceUI | null>(null);
   const [banner, setBanner] = useState<string | null>(null);
+  // Owner decision ("invoice notice"): a 409-class conflict from the
+  // finalize(issue)/mark-paid CAS (invoice-CAS PR #871 — voided/changed
+  // concurrently) leaves the on-screen row stale. Surface a persistent
+  // notice (does NOT auto-dismiss like `banner`) with an explicit refresh
+  // action instead of leaving the stale row silently in place. A 500 from
+  // the same routes is NOT this class — it keeps the existing generic
+  // `banner` error handling.
+  const [conflictNotice, setConflictNotice] = useState(false);
 
   const loadInvoices = useCallback(async () => {
     try {
@@ -105,23 +113,22 @@ export default function AdminInvoicesTab() {
       const res = await fetch(`/api/admin/invoices/${invoice.id}/${action}`, { method: "POST" });
       const data = await res.json();
       if (!res.ok) {
-        // A 409 carrying the authoritative invoice means a concurrent void() superseded
-        // this issuance. Reconcile the on-screen row ONLY when the 409 body is fully
-        // trustworthy: the failed action is `issue` (the only route that returns a
-        // 409-with-row, and always a VOID one — both the pre-check and finalize paths),
-        // the returned invoice IS this row (id match — never key a replacement on a
-        // foreign/mismatched id), and its status is the expected VOID. Any malformed,
-        // mismatched, non-VOID, or wrong-action 409 body falls through to the plain
-        // error toast and NEVER replaces the row.
-        if (
-          res.status === 409 &&
-          action === "issue" &&
-          data?.invoice &&
-          data.invoice.id === invoice.id &&
-          data.invoice.status === "VOID"
-        ) {
-          setInvoices((prev) => prev.map((i) => (i.id === invoice.id ? data.invoice : i)));
-          showBanner(`Error: Invoice ${invoice.invoiceNumber} was voided by another action`);
+        // Conflict class (owner decision "invoice notice"): a 409 from the
+        // finalize(issue)/mark-paid CAS means the row was voided/changed
+        // concurrently (invoice-CAS PR #871). ONLY these two routes' 409s are
+        // this class — a 500 (or a 409 from void/delete) keeps the existing
+        // generic banner below. Show the persistent notice + refresh action
+        // instead of a transient toast the admin could miss.
+        if (res.status === 409 && (action === "issue" || action === "mark-paid")) {
+          // Best-effort immediate reconciliation when the 409 body carries the
+          // authoritative row (issue's VOID-conflict path): id match required —
+          // never key a replacement on a foreign/mismatched id. mark-paid's
+          // conflict body carries no row, so this is a no-op there; either way
+          // the notice's Refresh action refetches the full list next.
+          if (data?.invoice && data.invoice.id === invoice.id) {
+            setInvoices((prev) => prev.map((i) => (i.id === invoice.id ? data.invoice : i)));
+          }
+          setConflictNotice(true);
           return;
         }
         showBanner(`Error: ${data.error ?? "Action failed"}`);
@@ -134,6 +141,16 @@ export default function AdminInvoicesTab() {
     } finally {
       setBusyId(null);
     }
+  }
+
+  // Refresh action for the conflict notice: refetches the authoritative list
+  // (never appends — loadInvoices replaces state wholesale via setInvoices,
+  // so double-clicking is idempotent: each click issues one refetch and the
+  // result never duplicates rows). Dismisses the notice once the refetch
+  // settles so the admin sees the up-to-date row(s) it revealed.
+  async function handleConflictRefresh() {
+    await loadInvoices();
+    setConflictNotice(false);
   }
 
   async function handleDelete(invoice: InvoiceUI) {
@@ -163,6 +180,21 @@ export default function AdminInvoicesTab() {
       exit={{ opacity: 0, y: -10 }}
       className="space-y-6"
     >
+      {conflictNotice && (
+        <div
+          role="alert"
+          className="flex items-center justify-between gap-3 px-4 py-3 rounded-xl text-sm font-medium bg-amber-500/20 text-amber-400"
+        >
+          <span>This invoice changed in another session — refresh</span>
+          <button
+            onClick={handleConflictRefresh}
+            className="shrink-0 px-3 py-1.5 rounded-lg bg-amber-500/30 hover:bg-amber-500/40 text-amber-100 text-xs font-semibold transition-colors"
+          >
+            Refresh
+          </button>
+        </div>
+      )}
+
       {banner && (
         <div
           className={`px-4 py-3 rounded-xl text-sm font-medium ${
