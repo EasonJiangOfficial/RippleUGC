@@ -96,6 +96,43 @@ describe("join-wizard-core · interpretJoinResponse", () => {
     expect(out.kind).toBe("error");
     if (out.kind === "error") expect(out.message.length).toBeGreaterThan(0);
   });
+
+  // R2 #6: a 400 field-validation failure returns `error` as a zod fieldErrors
+  // OBJECT ({ field: string[] }), not a string. The old string-only extraction
+  // dropped it → generic retry copy. The wizard must surface WHICH field to fix.
+  it("400 with a zod fieldErrors OBJECT → error carrying the concrete field message", () => {
+    const out = interpretJoinResponse(false, 400, {
+      error: {
+        cpmTiers: ["Duplicate views thresholds are not allowed"],
+        defaultHashtags: ["Maximum 5 hashtags allowed"],
+      },
+    });
+    expect(out.kind).toBe("error");
+    if (out.kind === "error") {
+      // Both concrete messages are surfaced — never the generic default.
+      expect(out.message).toContain("Duplicate views thresholds are not allowed");
+      expect(out.message).toContain("Maximum 5 hashtags allowed");
+      expect(out.message).not.toContain("Please try again");
+    }
+  });
+
+  it("400 with an EMPTY fieldErrors object → falls back to the safe default", () => {
+    const out = interpretJoinResponse(false, 400, { error: {} });
+    expect(out.kind).toBe("error");
+    if (out.kind === "error") expect(out.message.length).toBeGreaterThan(0);
+  });
+
+  it("400 with a STRING error (e.g. PAY_INVALID) → carries that message verbatim", () => {
+    const out = interpretJoinResponse(false, 400, {
+      error:
+        "Choose either view bonuses or CPM pay, not both. One bonus type per campaign for now.",
+    });
+    expect(out).toEqual({
+      kind: "error",
+      message:
+        "Choose either view bonuses or CPM pay, not both. One bonus type per campaign for now.",
+    });
+  });
 });
 
 describe("join-wizard-core · isBrandReplica", () => {

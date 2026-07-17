@@ -254,4 +254,89 @@ describe("finish-join concurrency (real Postgres)", () => {
     expect(rows).toHaveLength(1);
     expect(rows[0].masterCampaignId).toBe(masterA);
   });
+
+  // ─── R2 #1 (dup-replica): the masterCampaignId-FIRST idempotency lookup must
+  //     catch a prior replica REGARDLESS of a re-edited name. Two sequential
+  //     finishes of the SAME master under DIFFERENT edited names must leave
+  //     EXACTLY ONE replica, the second returning already-joined — without a
+  //     @@unique(userId, masterCampaignId), name-keyed idempotency would MISS the
+  //     first replica and admit a second under the (userId, name) partial unique.
+  it("(r2-1-real) two sequential finishes, same master, DIFFERENT edited names → exactly ONE replica + second is already-joined", async () => {
+    const creatorId = await createCreator();
+    // A standalone master → CASE B, so the joiner's edited name is authoritative.
+    const masterId = await createJoinableMaster("Dup Program");
+
+    const first = await finishJoinOpenCampaign(
+      { creatorId, masterCampaignId: masterId, edits: { name: "Name Alpha" } },
+      prisma,
+    );
+    const second = await finishJoinOpenCampaign(
+      { creatorId, masterCampaignId: masterId, edits: { name: "Name Beta" } },
+      prisma,
+    );
+
+    expect(first.ok).toBe(true);
+    expect(second.ok).toBe(true);
+    if (!first.ok || !second.ok) return;
+    expect(first.status).toBe("created");
+    // The second finish, under a DIFFERENT edited name, is idempotent — the
+    // masterCampaignId lookup found the first replica regardless of its name.
+    expect(second.status).toBe("already-joined");
+    expect(second.campaign.id).toBe(first.campaign.id);
+
+    // EXACTLY ONE active replica of this master — no duplicate under "Name Beta".
+    const replicas = await prisma.campaign.findMany({
+      where: { userId: creatorId, masterCampaignId: masterId, archivedAt: null },
+    });
+    expect(replicas).toHaveLength(1);
+    expect(replicas[0].id).toBe(first.campaign.id);
+    expect(replicas[0].name).toBe("Name Alpha"); // the FIRST finish's name stands
+  });
+
+  // ─── R2 #2 (master-guard): joining a master whose name collides with one of the
+  //     creator's OWN active MASTER campaigns must NAME_CONFLICT, never link the
+  //     master (which would assign it a foreign masterCampaignId and orphan its
+  //     replicas). Masters are exempt from the active-name unique, so the collision
+  //     is valid input the classification must reject.
+  it("(r2-2-real) name collides with the creator's OWN master → NAME_CONFLICT and the master row is byte-unchanged", async () => {
+    const creatorId = await createCreator();
+    // The creator OWNS a standalone master with the colliding name.
+    const ownMaster = await prisma.campaign.create({
+      data: {
+        userId: creatorId,
+        name: "Guard Name",
+        isMaster: true,
+        isJoinable: false,
+        brandId: null,
+      },
+    });
+    // A DIFFERENT, joinable master (admin-owned) with the SAME name.
+    const foreignMaster = await createJoinableMaster("Guard Name");
+
+    const before = await prisma.campaign.findUniqueOrThrow({
+      where: { id: ownMaster.id },
+    });
+
+    const r = await finishJoinOpenCampaign(
+      { creatorId, masterCampaignId: foreignMaster },
+      prisma,
+    );
+
+    expect(r.ok).toBe(false);
+    if (!r.ok) expect(r.code).toBe("NAME_CONFLICT");
+
+    // The creator's own master is untouched — not linked, not re-pointed.
+    const after = await prisma.campaign.findUniqueOrThrow({
+      where: { id: ownMaster.id },
+    });
+    expect(after).toEqual(before);
+    expect(after.masterCampaignId).toBeNull();
+    expect(after.isMaster).toBe(true);
+
+    // No replica of the foreign master was created for this creator either.
+    const replicas = await prisma.campaign.findMany({
+      where: { userId: creatorId, masterCampaignId: foreignMaster, archivedAt: null },
+    });
+    expect(replicas).toHaveLength(0);
+  });
 });

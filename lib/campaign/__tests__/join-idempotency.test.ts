@@ -117,6 +117,32 @@ describe("joinBrandCampaign — re-join idempotency (T8)", () => {
     expect(data.cpmRate).toBeUndefined();
   });
 
+  it("R2 #2 — same-name row is a MASTER the creator OWNS → NAME_CONFLICT, NEVER linked (no master corruption)", async () => {
+    // The creator's own standalone master shares the joined master's name. Masters
+    // are exempt from the active-name unique, so this is valid input — linking it
+    // would set masterCampaignId on the master itself and orphan its replicas.
+    wire({
+      id: "my-own-master",
+      brandId: null,
+      masterCampaignId: null,
+      isMaster: true,
+    });
+
+    const r = await joinBrandCampaign({
+      creatorId: CREATOR,
+      masterCampaignId: MASTER_ID,
+    });
+
+    expect(r.ok).toBe(false);
+    if (!r.ok) {
+      expect(r.code).toBe("NAME_CONFLICT");
+      expect(r.message).toMatch(/master campaign/i);
+    }
+    // The master is NEVER re-pointed — zero update.
+    expect(campaignUpdateMock).not.toHaveBeenCalled();
+    expect(brandMembershipUpsertMock).not.toHaveBeenCalled();
+  });
+
   it("CONTROL — first link of an UNLINKED same-name row DOES seed the master defaults", async () => {
     // masterCampaignId null → not yet linked → the payFields copy runs (this is
     // the behavior the re-join case above deliberately skips).

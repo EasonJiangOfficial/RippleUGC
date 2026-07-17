@@ -116,10 +116,26 @@ async function postHandler(req: NextRequest, { params }: Params) {
   if (error) return error;
   const { id } = await params;
 
-  // Body is the joiner's edited wizard state. A missing / empty body (brand
-  // replica with no edits, or a plain "accept the defaults" finish) is valid —
-  // fall back to {} and let the master's copied config stand.
-  const raw: unknown = await req.json().catch(() => ({}));
+  // Body is the joiner's edited wizard state. Distinguish two cases the old
+  // `req.json().catch(() => ({}))` conflated (Codex R2 #5): a genuinely
+  // ABSENT/empty body (brand replica with no edits, or a plain "accept the
+  // defaults" finish) is valid and means "no edits" → {}; a NON-empty but
+  // MALFORMED/truncated body is a client error and must 400 with ZERO side
+  // effects, never commit an irreversible join with master defaults.
+  const rawText = await req.text();
+  let raw: unknown;
+  if (rawText.trim() === "") {
+    raw = {}; // absent/empty body → no edits
+  } else {
+    try {
+      raw = JSON.parse(rawText);
+    } catch {
+      return NextResponse.json(
+        { error: "Invalid request body." },
+        { status: 400 },
+      );
+    }
+  }
   const parsed = finishSchema.safeParse(raw ?? {});
   if (!parsed.success) {
     return NextResponse.json(
@@ -138,13 +154,17 @@ async function postHandler(req: NextRequest, { params }: Params) {
     // PLAN_CAP + NOT_CREATOR → 403 (only PLAN_CAP carries upgradeRequired, so the
     // wizard routes it to the capped/upgrade screen); NAME_CONFLICT → 409 with the
     // legacy connect-route error body (the wizard shows it inline as finishError,
-    // no wizard reopen); MASTER_NOT_FOUND + OWN_CAMPAIGN → 404. Matches the
-    // wizard's entry/finish phase machine.
+    // no wizard reopen); PAY_INVALID → 400 (a bad RESULTING pay structure — the
+    // same class the other pay writers reject at the edit boundary, Codex R2 #4);
+    // MASTER_NOT_FOUND + OWN_CAMPAIGN → 404. Matches the wizard's entry/finish
+    // phase machine.
     let status: number;
     if (result.code === "PLAN_CAP" || result.code === "NOT_CREATOR") {
       status = 403;
     } else if (result.code === "NAME_CONFLICT") {
       status = 409;
+    } else if (result.code === "PAY_INVALID") {
+      status = 400;
     } else {
       status = 404;
     }

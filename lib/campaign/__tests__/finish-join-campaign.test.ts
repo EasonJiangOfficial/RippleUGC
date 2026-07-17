@@ -23,12 +23,17 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { Prisma } from "@prisma/client";
 
 const txUserFindUniqueMock = vi.fn();
-// The in-tx findFirst is called TWICE now: once to re-validate the MASTER (query
-// keyed by `where.id`) and once to PRE-CLASSIFY any active same-name row for this
-// creator (query keyed by `where.userId`, no `where.id`). Route the two to
-// dedicated mocks so each test can set the master and the existing-row shape
-// independently — the WHERE-ignoring single mock could not tell them apart.
+// The in-tx findFirst is called THREE times now, routed by the WHERE shape:
+//   1. re-validate the MASTER               → keyed by `where.id`
+//   2. IDEMPOTENCY replica-of-this-master   → keyed by `where.masterCampaignId`
+//      (no `where.id`) — the masterCampaignId-first already-joined lookup (R2 #1)
+//   3. PRE-CLASSIFY any active same-name row → keyed by `where.name`
+//      (no `where.id`, no `where.masterCampaignId`)
+// Route all three to dedicated mocks so each test can set the master, the
+// already-joined replica, and the same-name row independently — a WHERE-ignoring
+// single mock could not tell them apart.
 const txMasterFindFirstMock = vi.fn();
+const txReplicaByMasterFindFirstMock = vi.fn();
 const txExistingFindFirstMock = vi.fn();
 const txCampaignCreateMock = vi.fn();
 const txCampaignUpdateMock = vi.fn();
@@ -45,10 +50,14 @@ const stampNicheMock = vi.fn();
 const txMock = {
   user: { findUnique: (a: unknown) => txUserFindUniqueMock(a) },
   campaign: {
-    findFirst: (a: { where?: { id?: unknown } }) =>
-      a?.where?.id !== undefined
-        ? txMasterFindFirstMock(a)
-        : txExistingFindFirstMock(a),
+    findFirst: (a: {
+      where?: { id?: unknown; masterCampaignId?: unknown };
+    }) => {
+      if (a?.where?.id !== undefined) return txMasterFindFirstMock(a);
+      if (a?.where?.masterCampaignId !== undefined)
+        return txReplicaByMasterFindFirstMock(a);
+      return txExistingFindFirstMock(a);
+    },
     create: (a: unknown) => txCampaignCreateMock(a),
     update: (a: unknown) => txCampaignUpdateMock(a),
     count: (a: unknown) => txCampaignCountMockUnused(a),
@@ -152,6 +161,9 @@ beforeEach(() => {
     role: "CREATOR",
     isCreatorEnabled: false,
   });
+  // Default: NO pre-existing replica of this master → the idempotency short-
+  // circuit is skipped; tests that exercise already-joined override this.
+  txReplicaByMasterFindFirstMock.mockResolvedValue(null);
   // Default: NO pre-existing same-name row → the create branch runs. Tests that
   // exercise the link / conflict / already-joined paths override this per-case.
   txExistingFindFirstMock.mockResolvedValue(null);
@@ -596,5 +608,223 @@ describe("finishJoinOpenCampaign — HIGH fix: legacy name-collision semantics",
     expect(outsideCampaignFindFirstMock).toHaveBeenCalledWith({
       where: { userId: CREATOR, masterCampaignId: MASTER_ID, archivedAt: null },
     });
+  });
+});
+
+/**
+ * R2 fix suite — the Codex round-2 findings:
+ *   #1 duplicate-replica: the masterCampaignId-FIRST idempotency lookup catches a
+ *      prior replica REGARDLESS of the (possibly re-edited) name, so a second
+ *      finish under a different edited name is already-joined, not a duplicate.
+ *   #2 master-guard: a same-name row that is a MASTER the creator OWNS is a hard
+ *      NAME_CONFLICT — never a link target (linking it corrupts the hierarchy).
+ *   #3 edits-on-link: a LINK applies the joiner's permitted edits on top of the
+ *      legacy pay base instead of discarding them.
+ *   #4 pay-invariants: the RESULTING standalone pay structure must satisfy the
+ *      same bonuses-XOR-CPM and COMBINED_FLAT-non-decreasing guards as every
+ *      other pay writer.
+ */
+describe("finishJoinOpenCampaign — R2 fixes", () => {
+  it("(r2-1) prior replica of THIS master (found by masterCampaignId, not name) → already-joined even under a DIFFERENT edited name, ZERO mutation", async () => {
+    txMasterFindFirstMock.mockResolvedValue(standaloneMaster());
+    const priorReplica = {
+      id: "prior-replica",
+      userId: CREATOR,
+      name: "Original Edited Name", // the FIRST finish's edited name
+      brandId: null,
+      masterCampaignId: "master-b",
+      archivedAt: null,
+    };
+    txReplicaByMasterFindFirstMock.mockResolvedValue(priorReplica);
+    // The same-name lookup must NEVER run — idempotency short-circuits first.
+    txExistingFindFirstMock.mockRejectedValue(
+      new Error("same-name lookup must not run when a replica already exists"),
+    );
+
+    const r = await finishJoinOpenCampaign({
+      creatorId: CREATOR,
+      masterCampaignId: "master-b",
+      edits: { name: "A Totally Different Name" }, // second tab renamed
+    });
+
+    expect(r.ok).toBe(true);
+    if (r.ok) {
+      expect(r.status).toBe("already-joined");
+      expect(r.campaign).toEqual(priorReplica);
+    }
+    // Idempotent: no second replica, no re-link, no side effects.
+    expect(txCampaignCreateMock).not.toHaveBeenCalled();
+    expect(txCampaignUpdateMock).not.toHaveBeenCalled();
+    expect(autoAddInspirationMock).not.toHaveBeenCalled();
+    expect(stampNicheMock).not.toHaveBeenCalled();
+    // The already-joined lookup is keyed by masterCampaignId (name-independent).
+    expect(txReplicaByMasterFindFirstMock).toHaveBeenCalledWith({
+      where: { userId: CREATOR, masterCampaignId: "master-b", archivedAt: null },
+    });
+  });
+
+  it("(r2-2) same-name row is a MASTER the creator OWNS → NAME_CONFLICT, ZERO writes", async () => {
+    txMasterFindFirstMock.mockResolvedValue(standaloneMaster());
+    // The creator's OWN standalone master, same name as the attempted join name.
+    // Masters are exempt from the active-name unique, so this collision is valid
+    // input — it must become a conflict, never a link target.
+    txExistingFindFirstMock.mockResolvedValue({
+      id: "my-own-master",
+      userId: CREATOR,
+      name: "Solo Run",
+      brandId: null,
+      masterCampaignId: null,
+      isMaster: true,
+      archivedAt: null,
+    });
+
+    const r = await finishJoinOpenCampaign({
+      creatorId: CREATOR,
+      masterCampaignId: "master-b",
+    });
+
+    expect(r.ok).toBe(false);
+    if (!r.ok) {
+      expect(r.code).toBe("NAME_CONFLICT");
+      expect(r.message).toMatch(/master campaign/i);
+    }
+    expect(txCampaignCreateMock).not.toHaveBeenCalled();
+    expect(txCampaignUpdateMock).not.toHaveBeenCalled();
+    expect(txBrandMembershipUpsertMock).not.toHaveBeenCalled();
+  });
+
+  it("(r2-3) LINK applies the joiner's standalone edits ON TOP of the legacy pay base (not discarded)", async () => {
+    txMasterFindFirstMock.mockResolvedValue(standaloneMaster());
+    // An eligible same-name standalone row (no brand, no master group) → LINK.
+    txExistingFindFirstMock.mockResolvedValue({
+      id: "own-standalone",
+      userId: CREATOR,
+      name: "Solo Run",
+      brandId: null,
+      masterCampaignId: null,
+      isMaster: false,
+      archivedAt: null,
+    });
+
+    const r = await finishJoinOpenCampaign({
+      creatorId: CREATOR,
+      masterCampaignId: "master-b",
+      edits: {
+        paymentPerVideo: 42, // overrides the master's copied 10
+        defaultHashtags: "#mine", // overrides the master's #seed
+        dailyVideos: 7,
+        notes: "link notes",
+      },
+    });
+
+    expect(r.ok).toBe(true);
+    if (r.ok) expect(r.status).toBe("linked");
+    const upd = txCampaignUpdateMock.mock.calls[0][0];
+    expect(upd.where).toEqual({ id: "own-standalone" });
+    // The legacy link keys are present…
+    expect(upd.data.masterCampaignId).toBe("master-b");
+    expect(upd.data.brandId).toBeNull();
+    // …and the joiner's edits WIN over the master's copied pay/defaults (R2 #3).
+    expect(upd.data.paymentPerVideo).toBe(42);
+    expect(upd.data.defaultHashtags).toBe("#mine");
+    expect(upd.data.dailyVideos).toBe(7);
+    expect(upd.data.notes).toBe("link notes");
+  });
+
+  it("(r2-3b) BRAND LINK still strips brand-controlled edits — only notes lands on top of the master's pay", async () => {
+    txMasterFindFirstMock.mockResolvedValue(brandMaster());
+    txExistingFindFirstMock.mockResolvedValue({
+      id: "own-standalone-brandable",
+      userId: CREATOR,
+      name: "Acme Open",
+      brandId: null,
+      masterCampaignId: null,
+      isMaster: false,
+      archivedAt: null,
+    });
+
+    const r = await finishJoinOpenCampaign({
+      creatorId: CREATOR,
+      masterCampaignId: MASTER_ID,
+      edits: {
+        paymentPerVideo: 9999, // a brand field — must be IGNORED on a brand link
+        defaultHashtags: "#evil",
+        notes: "my note", // the creator's own field — honoured
+      },
+    });
+
+    expect(r.ok).toBe(true);
+    if (r.ok) expect(r.status).toBe("linked");
+    const upd = txCampaignUpdateMock.mock.calls[0][0];
+    // Brand-controlled fields come from the MASTER, never the edits.
+    expect(upd.data.paymentPerVideo).toBe(25);
+    expect(upd.data.defaultHashtags).toBe("#brand #fixed");
+    // notes is the creator's own field — applied on both cases.
+    expect(upd.data.notes).toBe("my note");
+  });
+
+  it("(r2-4a) standalone RESULTING structure with BOTH view bonuses and CPM → PAY_INVALID, ZERO writes", async () => {
+    // Master carries an active CPM rate; the joiner ADDS a view-bonus lane on top.
+    txMasterFindFirstMock.mockResolvedValue(standaloneMaster({ cpmRate: 5 }));
+
+    const r = await finishJoinOpenCampaign({
+      creatorId: CREATOR,
+      masterCampaignId: "master-b",
+      edits: { viewBonuses: [{ views: 1000, bonus: 2 }] },
+    });
+
+    expect(r.ok).toBe(false);
+    if (!r.ok) expect(r.code).toBe("PAY_INVALID");
+    expect(txCampaignCreateMock).not.toHaveBeenCalled();
+    expect(txCampaignUpdateMock).not.toHaveBeenCalled();
+  });
+
+  it("(r2-4b) standalone COMBINED_FLAT with a DOWNWARD rate step → PAY_INVALID, ZERO writes", async () => {
+    txMasterFindFirstMock.mockResolvedValue(
+      standaloneMaster({ cpmRate: 5, tierEvaluationMode: "COMBINED_FLAT" }),
+    );
+
+    const r = await finishJoinOpenCampaign({
+      creatorId: CREATOR,
+      masterCampaignId: "master-b",
+      // A higher-threshold tier paying LESS than the base rate → payout cliff.
+      edits: { cpmTiers: [{ views: 500000, ratePerUnit: 1 }] },
+    });
+
+    expect(r.ok).toBe(false);
+    if (!r.ok) expect(r.code).toBe("PAY_INVALID");
+    expect(txCampaignCreateMock).not.toHaveBeenCalled();
+  });
+
+  it("(r2-4c) standalone COMBINED_FLAT with NON-decreasing rates is ACCEPTED (no false reject)", async () => {
+    txMasterFindFirstMock.mockResolvedValue(
+      standaloneMaster({ cpmRate: 5, tierEvaluationMode: "COMBINED_FLAT" }),
+    );
+
+    const r = await finishJoinOpenCampaign({
+      creatorId: CREATOR,
+      masterCampaignId: "master-b",
+      edits: { cpmTiers: [{ views: 500000, ratePerUnit: 8 }] }, // 8 >= base 5 → ok
+    });
+
+    expect(r.ok).toBe(true);
+    if (r.ok) expect(r.status).toBe("created");
+    expect(txCampaignCreateMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("(r2-4d) a BRAND replica NEVER trips the pay guard — edits are stripped, master pay stands", async () => {
+    // Even if the joiner submits a both-lanes edit, a brand replica ignores it, so
+    // the resulting pay is the master's already-validated lane — no PAY_INVALID.
+    txMasterFindFirstMock.mockResolvedValue(brandMaster({ cpmRate: 5 }));
+
+    const r = await finishJoinOpenCampaign({
+      creatorId: CREATOR,
+      masterCampaignId: MASTER_ID,
+      edits: { viewBonuses: [{ views: 1000, bonus: 2 }] },
+    });
+
+    expect(r.ok).toBe(true);
+    if (r.ok) expect(r.status).toBe("created");
+    expect(txCampaignCreateMock).toHaveBeenCalledTimes(1);
   });
 });

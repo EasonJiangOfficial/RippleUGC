@@ -151,13 +151,27 @@ export async function joinBrandCampaign({
   // partial unique on active rows).
   const existing = await prisma.campaign.findFirst({
     where: { userId: creatorId, name: master.name, archivedAt: null },
-    select: { id: true, brandId: true, masterCampaignId: true },
+    select: { id: true, brandId: true, masterCampaignId: true, isMaster: true },
   });
 
   let campaign: Campaign;
   let status: "linked" | "created";
 
   if (existing) {
+    // Same-class sweep (Codex R2 #2): a same-name row that is a MASTER the creator
+    // OWNS is NEVER a link target. Masters are exempt from the active-name unique
+    // index, so a creator-capable leader whose own standalone master shares this
+    // name would otherwise fall through to the link-update below, which sets
+    // masterCampaignId on the master itself — corrupting the hierarchy and
+    // orphaning its replicas. Force a rename-first conflict instead.
+    if (existing.isMaster) {
+      return {
+        ok: false,
+        code: "NAME_CONFLICT",
+        message:
+          "You already have a campaign with this name that you own as a master campaign. Rename it first, then join.",
+      };
+    }
     if (existing.brandId && existing.brandId !== master.brandId) {
       return {
         ok: false,

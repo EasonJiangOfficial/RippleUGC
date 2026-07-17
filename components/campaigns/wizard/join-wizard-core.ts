@@ -101,10 +101,40 @@ export type JoinOutcome =
 
 const DEFAULT_ERROR = "Couldn't join this campaign. Please try again.";
 
-/** Pull a string `error` message out of a join response body. */
+/**
+ * Pull a human-readable message out of a join response body's `error`. The join
+ * route returns `error` as EITHER a plain string (route/commit failures) OR a
+ * zod `fieldErrors` object `{ field: string[] }` on a field-validation failure
+ * (finishSchema.safeParse). The old string-only extraction dropped the object
+ * form on the floor, so a creator who submitted, say, a bad pay field saw the
+ * generic retry copy instead of WHICH field to fix (Codex R2 #6). Surface the
+ * concrete field messages so the wizard can show them inline.
+ */
 function bodyMessage(body: unknown, fallback: string): string {
   const err = (body as { error?: unknown })?.error;
-  return typeof err === "string" && err.trim() !== "" ? err : fallback;
+  if (typeof err === "string" && err.trim() !== "") return err;
+  // zod fieldErrors: { [field]: string[] } (and a possible formErrors: string[]).
+  // Collect every concrete string message, de-duplicated, and join them.
+  if (err !== null && typeof err === "object") {
+    const messages: string[] = [];
+    for (const value of Object.values(err as Record<string, unknown>)) {
+      if (Array.isArray(value)) {
+        for (const m of value) {
+          if (typeof m === "string" && m.trim() !== "" && !messages.includes(m)) {
+            messages.push(m);
+          }
+        }
+      } else if (
+        typeof value === "string" &&
+        value.trim() !== "" &&
+        !messages.includes(value)
+      ) {
+        messages.push(value);
+      }
+    }
+    if (messages.length > 0) return messages.join(" ");
+  }
+  return fallback;
 }
 
 // ─── Entry preview interpretation (pure) ────────────────────────────────────

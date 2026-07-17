@@ -47,6 +47,17 @@ function req(body?: unknown) {
     },
   );
 }
+/** A request carrying a RAW (possibly malformed) body string, verbatim. */
+function rawReq(bodyString: string) {
+  return new NextRequest(
+    `http://localhost/api/campaigns/joinable/${MASTER_ID}/join`,
+    {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: bodyString,
+    },
+  );
+}
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -191,5 +202,44 @@ describe("finish-commit route — input validation", () => {
     );
     expect(res.status).toBe(400);
     expect(finishJoinOpenCampaignMock).not.toHaveBeenCalled();
+  });
+
+  it("PAY_INVALID (bad resulting pay structure) → 400, no upgradeRequired", async () => {
+    finishJoinOpenCampaignMock.mockResolvedValue({
+      ok: false,
+      code: "PAY_INVALID",
+      message:
+        "Choose either view bonuses or CPM pay, not both. One bonus type per campaign for now.",
+    });
+    const res = await POST(
+      req({ viewBonuses: [{ views: 1000, bonus: 2 }] }),
+      params(),
+    );
+    expect(res.status).toBe(400);
+    const body = await res.json();
+    expect(body.error).toMatch(/view bonuses or CPM/i);
+    expect(body.upgradeRequired).toBeUndefined();
+  });
+
+  // R2 #5: a NON-empty but MALFORMED body must 400 with ZERO side effects — the
+  // old `req.json().catch(() => ({}))` swallowed it and committed with the master
+  // defaults, an irreversible join the joiner never confirmed.
+  it("a malformed / truncated JSON body → 400, commit never runs", async () => {
+    const res = await POST(rawReq('{"name":"Solo Run",'), params());
+    expect(res.status).toBe(400);
+    expect(finishJoinOpenCampaignMock).not.toHaveBeenCalled();
+  });
+
+  it("an explicit empty-string body is still treated as 'no edits' → edits {}", async () => {
+    finishJoinOpenCampaignMock.mockResolvedValue({
+      ok: true,
+      status: "created",
+      campaign: { id: "replica-1", name: "Acme Open" },
+    });
+    const res = await POST(rawReq(""), params());
+    expect(res.status).toBe(201);
+    expect(finishJoinOpenCampaignMock).toHaveBeenCalledWith(
+      expect.objectContaining({ edits: {} }),
+    );
   });
 });
