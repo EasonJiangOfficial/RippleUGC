@@ -44,6 +44,7 @@ the same posts/day cap as every other platform.
 | Single Drive URL (per-post source) | `/api/videos/from-drive` | session-only — equivalent to uploading one video; NOT the Pro batch feature |
 | Reference video (Inspiration picker) | `/api/posts/[id]/reference-video` (+ `/from-url`) | `requireProUser()` |
 | Inspiration page (server) | `app/inspiration/page.tsx` | client-greyed preview for Free; every `/api/inspiration/*` is `requireProUser()`/`requireMaxUser()` (API is the real gate) |
+| **Video Feedback** | `/video-feedback` + sidebar nav entry (`components/layout/Sidebar.tsx`) | MAX\|ULTRA\|ADMIN\|trial. Backend: `lib/sapient/access.ts` server gate (the real enforcement). Frontend: sidebar nav item filtered via `maxOnly` + `hasMaxAccess` — a **client-side mirror only**; it must be updated in lockstep with the server gate or the nav will dangle a link that 403s on click (or hide the item from someone the server would actually admit) |
 
 ## Downgrade reconcile (soft archive) — forced choose-what-to-keep
 When a creator's EFFECTIVE plan drops below their ACTIVE campaign count (a
