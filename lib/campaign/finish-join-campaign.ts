@@ -52,7 +52,7 @@
  *      Only when NO same-name row exists does the cap gate run and the replica
  *      get created. The AUTHORITATIVE claim is still the partial unique
  *      (userId, name) WHERE archivedAt IS NULL AND isMaster = false.
- *   5. Upsert the BrandMembership in the SAME transaction (load-bearing: the
+ *   7. Upsert the BrandMembership in the SAME transaction (load-bearing: the
  *      brand creators list reads it) for both the create and the link branch. An
  *      upsert never throws P2002 — it is NOT the claim mechanism.
  *
