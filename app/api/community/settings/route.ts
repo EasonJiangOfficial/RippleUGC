@@ -28,6 +28,11 @@ const communityFields = {
   showNotificationBell: true,
   roadmapEnabled: true,
   alertsEnabled: true,
+  // Opportunities MASTER toggle (Settings → Features) — COMMUNITY-only. There
+  // is deliberately NO counterpart on /api/brand/settings: opportunitiesEnabled
+  // is a community concept, so the brand route must never read or persist it
+  // (codex round-2 finding 17). See prisma/schema.prisma User.opportunitiesEnabled.
+  opportunitiesEnabled: true,
 } as const;
 
 const hexColor = z
@@ -48,6 +53,12 @@ const patchSchema = z.object({
   // See prisma/schema.prisma User.roadmapEnabled/alertsEnabled.
   roadmapEnabled: z.boolean().optional(),
   alertsEnabled: z.boolean().optional(),
+  // Opportunities MASTER toggle — COMMUNITY-only (this route only). Disabling
+  // it removes the leader nav entry AND puts the whole Opportunities feature
+  // out of effect (member routes 404, the member tab is dropped). Owner-only,
+  // like roadmapEnabled/alertsEnabled (gate below). The brand settings route
+  // intentionally omits this field (codex round-2 finding 17).
+  opportunitiesEnabled: z.boolean().optional(),
   brandColors: z
     .object({
       primary: hexColor,
@@ -113,7 +124,8 @@ export async function PATCH(req: NextRequest) {
   // the owner.
   if (
     (parsed.data.roadmapEnabled !== undefined ||
-      parsed.data.alertsEnabled !== undefined) &&
+      parsed.data.alertsEnabled !== undefined ||
+      parsed.data.opportunitiesEnabled !== undefined) &&
     teamRole !== "OWNER"
   ) {
     return NextResponse.json(

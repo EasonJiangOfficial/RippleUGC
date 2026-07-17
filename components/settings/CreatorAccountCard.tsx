@@ -23,7 +23,7 @@
 import { useState } from "react";
 import Link from "next/link";
 import { useSession } from "next-auth/react";
-import { GlassCard } from "@/components/ui/GlassCard";
+import { Card } from "@/components/shadcn/card";
 import { useToast } from "@/lib/toast-context";
 import { Clapperboard, ArrowRight } from "lucide-react";
 import { CREATOR_WORKSPACE_HOME } from "@/lib/team/workspace";
@@ -83,7 +83,7 @@ export function CreatorAccountCard() {
   };
 
   return (
-    <GlassCard>
+    <Card className="p-5">
       <div className="flex items-center gap-3 mb-6 pb-4 border-b border-themed">
         <Clapperboard className="h-5 w-5 text-blue-500 dark:text-blue-400" />
         <h2 className="text-base font-semibold text-themed">Creator account</h2>
@@ -119,6 +119,6 @@ export function CreatorAccountCard() {
           <ArrowRight className="h-4 w-4" />
         </Link>
       )}
-    </GlassCard>
+    </Card>
   );
 }

@@ -3,7 +3,7 @@
 import { useEffect } from "react";
 import { useRouter, usePathname } from "next/navigation";
 import { useSession } from "next-auth/react";
-import { Spinner } from "@/components/ui/Spinner";
+import { RippleLoader } from "@/components/shadcn/ripple-loader";
 import { PlanStatusProvider, usePlanStatus } from "@/lib/plan/use-plan-status";
 
 /**
@@ -12,8 +12,8 @@ import { PlanStatusProvider, usePlanStatus } from "@/lib/plan/use-plan-status";
  * When a user's 7-day trial has expired and they have not yet chosen a plan
  * (`trialDecisionMade` is false), they must resolve it on /pricing/decide
  * before using anything else. This client guard checks /api/user/plan and
- * force-redirects to the decision page; it renders a blocking spinner while
- * the check is in flight so gated content never flashes.
+ * force-redirects to the decision page; it renders a blocking RippleLoader
+ * while the check is in flight so gated content never flashes.
  *
  * Brand accounts have no trial/plan and are never gated. The gate also skips
  * onboarding (a brand-new user is not past their trial) and never runs on
@@ -94,11 +94,7 @@ function TrialGateContent({
   }
 
   if (planStatus.phase !== "resolved" || needsDecision) {
-    return (
-      <div className="flex min-h-[60vh] items-center justify-center">
-        <Spinner size="lg" />
-      </div>
-    );
+    return <RippleLoader variant="drop" />;
   }
 
   return <>{children}</>;

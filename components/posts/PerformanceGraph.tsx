@@ -1,7 +1,7 @@
 "use client";
 
 import { useMemo, useState, useEffect } from "react";
-import { GlassCard } from "@/components/ui/GlassCard";
+import { Card } from "@/components/shadcn/card";
 import {
   AreaChart,
   Area,
@@ -89,7 +89,7 @@ export function PerformanceGraph() {
   const scheduledCount = entries.filter((e) => e.status === "SCHEDULED").length;
 
   return (
-    <GlassCard className="p-6 space-y-5">
+    <Card className="p-5 space-y-5">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div className="flex gap-6">
           <div>
@@ -154,6 +154,6 @@ export function PerformanceGraph() {
           </AreaChart>
         </ResponsiveContainer>
       </div>
-    </GlassCard>
+    </Card>
   );
 }

@@ -27,6 +27,15 @@ export interface CommunityLeaderSuccess {
   communityId: string;
   communityName: string | null;
   teamRole: TeamRole;
+  /**
+   * The community org's Opportunities MASTER toggle (Settings → Features).
+   * Only meaningful to the Opportunities routes — every other community route
+   * ignores it. Opportunity routes MUST 404 when this is false (nav gone +
+   * routes unreachable, plan §3.2/§3.3). Fail CLOSED (`?? false`) so a missing
+   * org row never leaves the feature silently in effect — mirrors
+   * {@link requireOrgLeader}'s `roadmapEnabled`.
+   */
+  opportunitiesEnabled: boolean;
   error: null;
 }
 
@@ -35,6 +44,7 @@ export interface CommunityLeaderError {
   communityId: null;
   communityName: null;
   teamRole: null;
+  opportunitiesEnabled: false;
   error: NextResponse;
 }
 
@@ -48,6 +58,7 @@ function leaderError(error: NextResponse): CommunityLeaderError {
     communityId: null,
     communityName: null,
     teamRole: null,
+    opportunitiesEnabled: false,
     error,
   };
 }
@@ -72,10 +83,18 @@ export async function requireCommunityLeader(): Promise<CommunityLeaderResult> {
 
   const org = await prisma.user.findUnique({
     where: { id: brand.brandId },
-    select: { orgType: true, brandName: true },
+    select: { role: true, orgType: true, brandName: true, opportunitiesEnabled: true },
   });
 
-  if (org?.orgType !== COMMUNITY_ORG_TYPE) {
+  // Fail-safe DB re-check (codex CX-6). `requireOrgSession(COMMUNITY)` trusts a
+  // BRAND-role token for the owner case (userId===orgId) and only filters
+  // team-member memberships by `brand.orgType`; it never asserts the org row's
+  // `role === "BRAND"`. Leader GET read surfaces (roster/list/settings) gate on
+  // this guard alone (mutation locks recheck role later). So a stale token or an
+  // inconsistent `role != BRAND, orgType = COMMUNITY` row would pass. Require
+  // BOTH — a real community org is always role=BRAND + orgType=COMMUNITY, so a
+  // legitimate leader is never regressed; anything else 403s.
+  if (org?.role !== "BRAND" || org?.orgType !== COMMUNITY_ORG_TYPE) {
     return leaderError(
       NextResponse.json(
         { error: "Community access required" },
@@ -89,6 +108,9 @@ export async function requireCommunityLeader(): Promise<CommunityLeaderResult> {
     communityId: brand.brandId,
     communityName: org.brandName,
     teamRole: brand.teamRole,
+    // Fail CLOSED (not `?? true`) — a missing/false flag never leaves the
+    // Opportunities feature silently reachable (mirrors roadmapEnabled).
+    opportunitiesEnabled: org.opportunitiesEnabled ?? false,
     error: null,
   };
 }

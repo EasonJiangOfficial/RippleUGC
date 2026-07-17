@@ -10,7 +10,7 @@
 import React, { useState } from "react";
 import { motion } from "framer-motion";
 import { CalendarClock, Minus, Plus } from "lucide-react";
-import { GlassCard } from "@/components/ui/GlassCard";
+import { Card } from "@/components/shadcn/card";
 import {
   stepListVariants,
   stepItemVariants,
@@ -88,7 +88,7 @@ export function StepDailyLimit({
       />
 
       <motion.div variants={stepItemVariants}>
-        <GlassCard className="p-8 flex flex-col items-center gap-6">
+        <Card className="p-6 flex flex-col items-center gap-6">
           {readOnly && (
             <p
               className="inline-flex items-center gap-1.5 text-xs font-medium text-themed-muted rounded-full border border-themed px-2.5 py-1"
@@ -131,7 +131,7 @@ export function StepDailyLimit({
           <p className="text-sm text-themed-muted">
             {count === 1 ? "1 video per day" : `${count} videos per day`}
           </p>
-        </GlassCard>
+        </Card>
       </motion.div>
 
       <StepError message={error} />

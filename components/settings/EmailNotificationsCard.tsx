@@ -17,7 +17,7 @@
  * state and the persistence (`onToggle`), mirroring the original page so no
  * behavior changed for the four surviving toggles.
  */
-import { GlassCard } from "@/components/ui/GlassCard";
+import { Card } from "@/components/shadcn/card";
 import { Bell } from "lucide-react";
 
 export type EmailPrefKey =
@@ -38,7 +38,7 @@ export function EmailNotificationsCard({
   onToggle,
 }: EmailNotificationsCardProps) {
   return (
-    <GlassCard data-tutorial="settings-email-notifications">
+    <Card className="p-5" data-tutorial="settings-email-notifications">
       <div className="flex items-center gap-3 mb-6">
         <div className="p-2.5 rounded-xl bg-blue-500/10 border border-themed text-blue-500 dark:text-blue-400">
           <Bell className="h-5 w-5" />
@@ -126,6 +126,6 @@ export function EmailNotificationsCard({
           />
         </div>
       </div>
-    </GlassCard>
+    </Card>
   );
 }

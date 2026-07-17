@@ -16,6 +16,7 @@
  */
 import { useCallback, useEffect, useState } from "react";
 import { RotateCcw } from "lucide-react";
+import { Card } from "@/components/shadcn/card";
 import { AdminSectionHeader } from "./AdminSectionHeader";
 import {
   readAdminApiResponse,
@@ -104,7 +105,7 @@ export function AdminRevisionStatsCard() {
   }, [load]);
 
   return (
-    <div className="rounded-xl border border-themed bg-[var(--surface)] p-6 space-y-4">
+    <Card className="p-5 space-y-4">
       <AdminSectionHeader
         eyebrow="Ultra managed"
         title={<>Revision <em>iterations</em></>}
@@ -137,6 +138,6 @@ export function AdminRevisionStatsCard() {
           </div>
         </div>
       )}
-    </div>
+    </Card>
   );
 }

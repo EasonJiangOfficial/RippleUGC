@@ -28,8 +28,8 @@
 
 import React, { useCallback, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
-import { Spinner } from "@/components/ui/Spinner";
-import { GlassCard } from "@/components/ui/GlassCard";
+import { RippleLoader } from "@/components/shadcn/ripple-loader";
+import { Card } from "@/components/shadcn/card";
 import { Button } from "@/components/ui/Button";
 import { CreateWizardShell } from "@/components/campaigns/wizard/CreateWizardChrome";
 import { StepBasics } from "@/components/campaigns/wizard/StepBasics";
@@ -239,13 +239,8 @@ export default function CreateCampaignWizardPage() {
 
   if (phase === "loading") {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-gray-50 dark:bg-[var(--background)]">
-        <div className="text-center">
-          <Spinner size="lg" />
-          <p className="mt-4 text-themed-muted text-sm animate-pulse">
-            Setting things up…
-          </p>
-        </div>
+      <div className="relative min-h-screen">
+        <RippleLoader variant="drop" label="Setting things up…" />
       </div>
     );
   }
@@ -253,7 +248,7 @@ export default function CreateCampaignWizardPage() {
   if (phase === "capped") {
     return (
       <div className="min-h-screen flex items-center justify-center bg-gray-50 dark:bg-[var(--background)] px-4">
-        <GlassCard className="w-full max-w-md p-8 text-center space-y-4">
+        <Card className="w-full max-w-md p-6 text-center space-y-4">
           <h1 className="text-xl font-bold text-themed">Campaign limit reached</h1>
           <p className="text-sm text-themed-muted">
             You&apos;ve used every campaign your current plan allows. Upgrade to
@@ -275,7 +270,7 @@ export default function CreateCampaignWizardPage() {
               Upgrade plan
             </Button>
           </div>
-        </GlassCard>
+        </Card>
       </div>
     );
   }
@@ -341,7 +336,7 @@ export default function CreateCampaignWizardPage() {
             }
           }}
         >
-          <GlassCard className="w-full max-w-sm p-7 space-y-4">
+          <Card className="w-full max-w-sm p-6 space-y-4">
             <div className="text-center space-y-2">
               <h2 className="text-lg font-bold text-themed">
                 Leave campaign setup?
@@ -389,7 +384,7 @@ export default function CreateCampaignWizardPage() {
                 Keep editing
               </Button>
             </div>
-          </GlassCard>
+          </Card>
         </div>
       )}
     </>

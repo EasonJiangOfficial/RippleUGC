@@ -21,6 +21,7 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Megaphone, Plus, RefreshCw, Trash2, Upload } from "lucide-react";
+import { Card } from "@/components/shadcn/card";
 import { clusterBySimilarName } from "@/lib/campaign/name-match";
 import { COMMUNITY_ORG_TYPE } from "@/lib/community/constants";
 
@@ -693,9 +694,9 @@ export default function AdminCampaignsTab() {
 
   if (loading) {
     return (
-      <div className="rounded-xl border border-themed bg-[var(--surface)] p-6 text-sm text-themed-dim">
+      <Card className="p-5 text-sm text-themed-dim">
         Loading campaigns…
-      </div>
+      </Card>
     );
   }
   if (loadError) {
@@ -709,7 +710,7 @@ export default function AdminCampaignsTab() {
   return (
     <div className="space-y-6">
       {/* ── Create ─────────────────────────────────────────────────────── */}
-      <div className="rounded-xl border border-themed bg-[var(--surface)] p-6">
+      <Card className="p-5">
         <h2 className="text-lg font-semibold text-themed mb-1 flex items-center gap-2">
           <Plus className="w-5 h-5 text-themed-dim" />
           Create campaign
@@ -818,7 +819,7 @@ export default function AdminCampaignsTab() {
         {createError && (
           <p className="mt-2 text-xs text-red-500">{createError}</p>
         )}
-      </div>
+      </Card>
 
       {/* ── Open campaigns (quick list) ─────────────────────────────────── */}
       {openMasters.length > 0 && (
@@ -852,7 +853,7 @@ export default function AdminCampaignsTab() {
       )}
 
       {/* ── Masters ────────────────────────────────────────────────────── */}
-      <div className="rounded-xl border border-themed bg-[var(--surface)] p-6">
+      <Card className="p-5">
         <h2 className="text-lg font-semibold text-themed mb-4 flex items-center gap-2">
           <Megaphone className="w-5 h-5 text-themed-dim" />
           Master campaigns ({masters.length})
@@ -1270,10 +1271,10 @@ export default function AdminCampaignsTab() {
             </div>
           ))}
         </div>
-      </div>
+      </Card>
 
       {/* ── Ungrouped manual campaigns (grouping preview) ─────────────── */}
-      <div className="rounded-xl border border-themed bg-[var(--surface)] p-6">
+      <Card className="p-5">
         <h2 className="text-lg font-semibold text-themed mb-1">
           Ungrouped creator campaigns ({ungrouped.length})
         </h2>
@@ -1484,7 +1485,7 @@ export default function AdminCampaignsTab() {
             <p className="text-sm text-themed-dim">None — every campaign is brand-linked.</p>
           )}
         </div>
-      </div>
+      </Card>
     </div>
   );
 }

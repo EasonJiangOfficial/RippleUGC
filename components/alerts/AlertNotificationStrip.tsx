@@ -10,7 +10,7 @@
  */
 import Link from "next/link";
 import { Zap } from "lucide-react";
-import { GlassCard } from "@/components/ui/GlassCard";
+import { Card } from "@/components/shadcn/card";
 import { timeAgo } from "@/lib/relative-time";
 import type { OrgTrendAlertDTO } from "@/lib/alerts/org-trend-feed";
 import { useUnreadAlerts, type AlertsVariant } from "./useUnreadAlerts";
@@ -70,7 +70,7 @@ export function AlertNotificationStrip({
   const top = orderStripAlerts(alerts).slice(0, 3);
 
   return (
-    <GlassCard variant="surface" className="p-4">
+    <Card className="p-4">
       <div className="flex items-center gap-2.5">
         <Zap className="h-4 w-4 text-blue-500" aria-hidden="true" />
         <span className="text-sm font-semibold text-themed">
@@ -117,6 +117,6 @@ export function AlertNotificationStrip({
           ))}
         </ul>
       )}
-    </GlassCard>
+    </Card>
   );
 }

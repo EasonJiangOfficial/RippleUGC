@@ -162,7 +162,7 @@ function CustomRangePicker({
   disabled,
 }: CustomRangePickerProps) {
   const inputCls =
-    "rounded-md border border-themed bg-[var(--surface-secondary)] px-2 py-1 text-xs text-themed focus:outline-none focus:ring-1 focus:ring-[var(--chart-8)] disabled:opacity-60";
+    "rounded-md border border-themed bg-[var(--surface-secondary)] px-2 py-1 text-xs text-themed focus:outline-none focus:ring-1 focus:ring-[var(--ring)] disabled:opacity-60";
   return (
     <div className="flex flex-wrap items-center gap-2">
       <label className="flex items-center gap-1.5 text-xs text-themed-dim">
@@ -589,7 +589,7 @@ function TopVideoRankedRow({
           target="_blank"
           rel="noopener noreferrer"
           aria-label="Open this post on its platform"
-          className="shrink-0 rounded-lg transition-opacity hover:opacity-85 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--chart-8)]"
+          className="shrink-0 rounded-lg transition-opacity hover:opacity-85 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)]"
         >
           {thumbnail}
         </a>
@@ -608,7 +608,7 @@ function TopVideoRankedRow({
               target="_blank"
               rel="noopener noreferrer"
               aria-label={`Open @${video.username}'s ${PLATFORM_LABELS[video.platform]} profile`}
-              className="rounded transition-colors hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--chart-8)]"
+              className="rounded transition-colors hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)]"
             >
               @{video.username}
             </a>
@@ -630,7 +630,7 @@ function TopVideoRankedRow({
               target="_blank"
               rel="noopener noreferrer"
               aria-label={`Open this post on ${PLATFORM_LABELS[video.platform]}`}
-              className="inline-flex items-center gap-1 rounded transition-opacity hover:opacity-80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--chart-8)]"
+              className="inline-flex items-center gap-1 rounded transition-opacity hover:opacity-80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)]"
             >
               <PlatformInline platform={video.platform} />
               <ExternalLink className="h-3 w-3 text-themed-dim" />

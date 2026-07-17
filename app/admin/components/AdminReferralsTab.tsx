@@ -2,6 +2,7 @@
 
 import { useState, useEffect, useCallback } from "react";
 import { motion } from "framer-motion";
+import { RippleLoader } from "@/components/shadcn/ripple-loader";
 import {
   Gift,
   Save,
@@ -340,7 +341,7 @@ function AdminReferralsAnalyticsSection() {
 
       {loading && !data ? (
         <div className="flex items-center justify-center py-16">
-          <Loader2 className="h-6 w-6 animate-spin text-themed-muted" />
+          <RippleLoader variant="inline" />
         </div>
       ) : !data || data.attributions.length === 0 ? (
         <div className="surface-card py-16 text-center text-sm text-themed-muted">
