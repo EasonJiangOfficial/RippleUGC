@@ -3,9 +3,10 @@
 /**
  * AlertsDigestToggle — brand/community-WIDE "Daily Discord digest" bulk
  * control, living in the Discord section of the Alerts page (AlertsDiscordCard)
- * for BOTH variants. Backed by GET/PATCH /api/brand/alerts/digest, which is
- * org-kind-agnostic by design (see that route's docblock) — same endpoint for
- * brand and community.
+ * for BOTH variants. `variant` selects the workspace's bulk endpoint —
+ * GET/PATCH /api/{brand|community}/alerts/digest — so a dual brand+community
+ * leader on /community/alerts sets their COMMUNITY org's members (the brand
+ * endpoint's `requireBrandSession` would resolve their brand-preferred org).
  *
  * State display: ON if every creator in the org has the digest enabled, OFF
  * if none do. When it's MIXED (some on, some off — e.g. a creator was opted
@@ -23,7 +24,7 @@
  * pure local state (no extra fetches, see the two callbacks below) so this
  * component's existing mount-fetch / toggle-PATCH contract is unchanged.
  */
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { MessageSquare } from "lucide-react";
 import { GlassCard } from "@/components/ui/GlassCard";
 import { Toggle } from "@/components/ui/Toggle";
@@ -32,20 +33,34 @@ import {
   AlertsDigestCreatorList,
   type BulkDigestChange,
 } from "./AlertsDigestCreatorList";
+import type { AlertsVariant } from "./useUnreadAlerts";
 
 interface DigestCounts {
   enabledCount: number;
   totalCount: number;
 }
 
-export function AlertsDigestToggle() {
+interface AlertsDigestToggleProps {
+  /** Which workspace's endpoints to call ("brand" | "community"). */
+  variant: AlertsVariant;
+}
+
+export function AlertsDigestToggle({ variant }: AlertsDigestToggleProps) {
   const toast = useToast();
+  const bulkUrl =
+    variant === "brand"
+      ? "/api/brand/alerts/digest"
+      : "/api/community/alerts/digest";
   const [loaded, setLoaded] = useState(false);
   const [counts, setCounts] = useState<DigestCounts>({
     enabledCount: 0,
     totalCount: 0,
   });
   const [saving, setSaving] = useState(false);
+  // True while a per-creator row PATCH is in flight (reported up from the
+  // list) — freezes the bulk switch so a bulk set and a row set can't
+  // interleave and leave the DB / rows / count disagreeing.
+  const [rowBusy, setRowBusy] = useState(false);
   // Bumped after a successful bulk PATCH so the (possibly-expanded)
   // per-creator list below mirrors the new value onto every row it already
   // loaded — purely local, no second GET.
@@ -53,7 +68,7 @@ export function AlertsDigestToggle() {
 
   useEffect(() => {
     let cancelled = false;
-    fetch("/api/brand/alerts/digest")
+    fetch(bulkUrl)
       .then((r) => (r.ok ? r.json() : Promise.reject(new Error("load failed"))))
       .then((d: DigestCounts) => {
         if (cancelled) return;
@@ -67,7 +82,7 @@ export function AlertsDigestToggle() {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [bulkUrl]);
 
   const { enabledCount, totalCount } = counts;
   const allEnabled = totalCount > 0 && enabledCount === totalCount;
@@ -80,7 +95,7 @@ export function AlertsDigestToggle() {
     setCounts({ enabledCount: next ? totalCount : 0, totalCount });
     setSaving(true);
     try {
-      const res = await fetch("/api/brand/alerts/digest", {
+      const res = await fetch(bulkUrl, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ discordDigestEnabled: next }),
@@ -111,6 +126,12 @@ export function AlertsDigestToggle() {
     }));
   };
 
+  // Stable identity so the list's busy-reporting effect doesn't re-fire every
+  // render.
+  const handleBusyChange = useCallback((busy: boolean) => {
+    setRowBusy(busy);
+  }, []);
+
   if (!loaded) return null;
 
   return (
@@ -122,7 +143,9 @@ export function AlertsDigestToggle() {
       <Toggle
         checked={allEnabled}
         onChange={toggle}
-        disabled={saving}
+        // Frozen while a per-creator row PATCH runs (rowBusy) so a bulk set and
+        // a row set can't interleave into a divergent state.
+        disabled={saving || rowBusy}
         testId="alerts-digest-toggle"
         label="Daily Discord digest"
         description="A morning rundown (views, videos, to-dos, roadmap) sent to this creator's Discord channel each day."
@@ -134,8 +157,11 @@ export function AlertsDigestToggle() {
         </p>
       )}
       <AlertsDigestCreatorList
+        variant={variant}
         bulkChange={bulkChange}
         onCreatorChanged={handleCreatorChanged}
+        bulkSaving={saving}
+        onBusyChange={handleBusyChange}
       />
     </GlassCard>
   );

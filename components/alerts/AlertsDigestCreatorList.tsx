@@ -8,11 +8,18 @@
  * (CreatorDigestToggleCard / CreatorInfoCard's digest checkbox — both
  * removed, owner decision 2026-07-16).
  *
- * Backed by:
- *  - GET   /api/brand/alerts/digest/creators (org-kind-agnostic, list)
- *  - PATCH /api/brand/creators/[id]/digest (per-creator; reused unchanged
- *    from the removed CreatorDigestToggleCard — org-kind-agnostic via
- *    requireBrandSession, IDOR-safe, see that route's docblock)
+ * WORKSPACE-AWARE endpoints (`variant`): the brand Alerts page and the
+ * community Alerts page mount this same component, but a DUAL brand+community
+ * leader must act on the org whose surface they're on. The brand-workspace
+ * endpoints (`requireBrandSession`) resolve the caller's BRAND-preferred org,
+ * so a community leader who is also on a brand team would otherwise list +
+ * mutate their BRAND creators from /community/alerts. `variant` selects the
+ * community sibling routes (guarded by `requireCommunityLeader`) instead:
+ *  - GET   /api/{brand|community}/alerts/digest/creators (list)
+ *  - PATCH /api/{brand|community}/creators/[id]/digest (per-creator toggle)
+ *  - POST  /api/{brand|community}/creators/[id]/digest/test (test send)
+ * The client NEVER sends an org id — the resolved workspace determines it
+ * server-side.
  *
  * Sync with the sibling bulk toggle is PURELY local state, no extra network
  * round trips:
@@ -23,18 +30,26 @@
  *    of re-fetching counts (which would also disturb its own PATCH-then-toast
  *    test contract — see AlertsDigestToggle.tsx).
  *
+ * Concurrency: per-row in-flight Sets (`savingIds`, `testingIds`) — NOT scalar
+ * ids — so overlapping actions on DIFFERENT rows never re-enable or clear each
+ * other's pending state, and a failed row's rollback restores ONLY that row
+ * (never a whole-array snapshot that could erase a concurrent sibling's
+ * success). Row toggles are frozen while a bulk set is in flight (`bulkSaving`)
+ * and the parent freezes the bulk switch while any row is saving (via
+ * `onBusyChange`), so the DB, the rows and the aggregate count can't diverge.
+ *
  * Each row also carries a "Send test" action — the successor to the old
  * CreatorDigestToggleCard's "Send test digest now" button (removed with that
  * card, round 1). Same gating as the old card (enabled AND Discord ready:
- * connected + channel mapped) and the same endpoint,
- * POST /api/brand/creators/[id]/digest/test — never the bulk route, and it
- * never touches `discordDigestEnabled` (success/failure is reported via toast
- * only, the toggle state is untouched either way).
+ * connected + channel mapped); it never touches `discordDigestEnabled`
+ * (success/failure is reported via toast only, the toggle state is untouched
+ * either way).
  */
 import { useEffect, useState } from "react";
 import { ChevronDown, ChevronUp } from "lucide-react";
 import { Toggle } from "@/components/ui/Toggle";
 import { useToast } from "@/lib/toast-context";
+import type { AlertsVariant } from "./useUnreadAlerts";
 
 interface DiscordStatus {
   connected: boolean;
@@ -58,8 +73,16 @@ export interface BulkDigestChange {
 }
 
 interface AlertsDigestCreatorListProps {
+  /** Which workspace's endpoints to call ("brand" | "community"). */
+  variant: AlertsVariant;
   bulkChange: BulkDigestChange | null;
   onCreatorChanged: (wasEnabled: boolean, isEnabled: boolean) => void;
+  /** True while the parent bulk toggle's PATCH is in flight — row toggles are
+   *  frozen so a bulk set and a row set can't interleave. */
+  bulkSaving?: boolean;
+  /** Reports whether any per-row mutation is in flight, so the parent can
+   *  freeze the bulk switch for the duration (the inverse serialization). */
+  onBusyChange?: (busy: boolean) => void;
 }
 
 const REASON_MSG: Record<string, string> = {
@@ -69,23 +92,29 @@ const REASON_MSG: Record<string, string> = {
 };
 
 export function AlertsDigestCreatorList({
+  variant,
   bulkChange,
   onCreatorChanged,
+  bulkSaving = false,
+  onBusyChange,
 }: AlertsDigestCreatorListProps) {
   const toast = useToast();
+  const apiBase = variant === "brand" ? "/api/brand" : "/api/community";
   const [expanded, setExpanded] = useState(false);
   const [loaded, setLoaded] = useState(false);
   const [loadError, setLoadError] = useState(false);
   const [creators, setCreators] = useState<CreatorDigestRow[]>([]);
-  const [savingId, setSavingId] = useState<string | null>(null);
-  const [testingId, setTestingId] = useState<string | null>(null);
+  // Per-row in-flight sets — never scalar (a scalar id lets a second row's
+  // action clear/re-enable the first row's pending state).
+  const [savingIds, setSavingIds] = useState<Set<string>>(() => new Set());
+  const [testingIds, setTestingIds] = useState<Set<string>>(() => new Set());
 
   useEffect(() => {
     if (!expanded) return;
     let cancelled = false;
     setLoaded(false);
     setLoadError(false);
-    fetch("/api/brand/alerts/digest/creators")
+    fetch(`${apiBase}/alerts/digest/creators`)
       .then((r) => (r.ok ? r.json() : Promise.reject(new Error("load failed"))))
       .then((d: { creators: CreatorDigestRow[] }) => {
         if (cancelled) return;
@@ -100,7 +129,13 @@ export function AlertsDigestCreatorList({
     return () => {
       cancelled = true;
     };
-  }, [expanded]);
+  }, [expanded, apiBase]);
+
+  // Tell the parent whether any row mutation is in flight so it can freeze the
+  // bulk switch while a per-row PATCH runs (the inverse of `bulkSaving`).
+  useEffect(() => {
+    onBusyChange?.(savingIds.size > 0);
+  }, [savingIds, onBusyChange]);
 
   // The bulk toggle changed elsewhere on the page — mirror it onto every row
   // we've already loaded (no extra GET; the bulk PATCH already committed
@@ -117,16 +152,23 @@ export function AlertsDigestCreatorList({
   }, [bulkChange?.version]);
 
   const toggleCreator = async (row: CreatorDigestRow, next: boolean) => {
-    const prevCreators = creators;
+    // Guard against a duplicate invocation while this row is already saving,
+    // and against a bulk set in flight (serialize bulk vs row).
+    if (savingIds.has(row.id) || bulkSaving) return;
+    const canSend = row.discord.connected && row.discord.channelMapped;
+    // Turning a row OFF is always allowed; ENABLING requires Discord readiness
+    // (an enabled-but-unready row must still be turn-off-able — F2).
+    if (next && !canSend) return;
+
     const wasEnabled = row.discordDigestEnabled;
     setCreators((cs) =>
       cs.map((c) =>
         c.id === row.id ? { ...c, discordDigestEnabled: next } : c,
       ),
     );
-    setSavingId(row.id);
+    setSavingIds((s) => new Set(s).add(row.id));
     try {
-      const res = await fetch(`/api/brand/creators/${row.id}/digest`, {
+      const res = await fetch(`${apiBase}/creators/${row.id}/digest`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ discordDigestEnabled: next }),
@@ -134,17 +176,28 @@ export function AlertsDigestCreatorList({
       if (!res.ok) throw new Error("save failed");
       onCreatorChanged(wasEnabled, next);
     } catch {
-      setCreators(prevCreators);
+      // Roll back ONLY this row — never a whole-array snapshot, which could
+      // erase a concurrent sibling row's committed change (F4).
+      setCreators((cs) =>
+        cs.map((c) =>
+          c.id === row.id ? { ...c, discordDigestEnabled: wasEnabled } : c,
+        ),
+      );
       toast.error("Could not update the digest setting");
     } finally {
-      setSavingId(null);
+      setSavingIds((s) => {
+        const n = new Set(s);
+        n.delete(row.id);
+        return n;
+      });
     }
   };
 
   const sendTest = async (row: CreatorDigestRow) => {
-    setTestingId(row.id);
+    if (testingIds.has(row.id)) return; // no double-send while pending (F3)
+    setTestingIds((s) => new Set(s).add(row.id));
     try {
-      const res = await fetch(`/api/brand/creators/${row.id}/digest/test`, {
+      const res = await fetch(`${apiBase}/creators/${row.id}/digest/test`, {
         method: "POST",
       });
       const d = (await res.json().catch(() => ({}))) as { reason?: string };
@@ -158,7 +211,11 @@ export function AlertsDigestCreatorList({
     } catch {
       toast.error("Could not send test");
     } finally {
-      setTestingId(null);
+      setTestingIds((s) => {
+        const n = new Set(s);
+        n.delete(row.id);
+        return n;
+      });
     }
   };
 
@@ -233,17 +290,24 @@ export function AlertsDigestCreatorList({
                       <button
                         type="button"
                         onClick={() => sendTest(c)}
-                        disabled={testingId === c.id}
+                        disabled={testingIds.has(c.id)}
                         className="text-xs font-medium text-[var(--color-primary)] hover:underline disabled:opacity-50"
                         data-testid={`alerts-digest-test-${c.id}`}
                       >
-                        {testingId === c.id ? "Sending…" : "Send test"}
+                        {testingIds.has(c.id) ? "Sending…" : "Send test"}
                       </button>
                     )}
                     <Toggle
                       checked={c.discordDigestEnabled}
                       onChange={(next) => toggleCreator(c, next)}
-                      disabled={savingId === c.id || !canSend}
+                      // Turning OFF is always allowed; only ENABLING an
+                      // unready row is blocked (F2). Also frozen while this
+                      // row saves or a bulk set is in flight.
+                      disabled={
+                        savingIds.has(c.id) ||
+                        bulkSaving ||
+                        (!c.discordDigestEnabled && !canSend)
+                      }
                       size="sm"
                       ariaLabel={`Daily Discord digest for ${displayName}`}
                       testId={`alerts-digest-creator-toggle-${c.id}`}

@@ -52,7 +52,7 @@ export function AlertsDiscordCard({ variant }: AlertsDiscordCardProps) {
         </GlassCard>
       )}
 
-      <AlertsDigestToggle />
+      <AlertsDigestToggle variant={variant} />
 
       <AlertRoutingMatrix />
     </div>

@@ -60,7 +60,7 @@ function mockList(creators: Row[]) {
 
 async function expandList() {
   render(
-    <AlertsDigestCreatorList bulkChange={null} onCreatorChanged={vi.fn()} />,
+    <AlertsDigestCreatorList variant="brand" bulkChange={null} onCreatorChanged={vi.fn()} />,
   );
   const expandButton = screen.getByTestId("alerts-digest-manage-toggle");
   fireEvent.click(expandButton);
@@ -70,7 +70,7 @@ async function expandList() {
 describe("AlertsDigestCreatorList · collapsed by default", () => {
   it("does not fetch anything until expanded", () => {
     render(
-      <AlertsDigestCreatorList bulkChange={null} onCreatorChanged={vi.fn()} />,
+      <AlertsDigestCreatorList variant="brand" bulkChange={null} onCreatorChanged={vi.fn()} />,
     );
     expect(fetchMock).not.toHaveBeenCalled();
     expect(screen.queryByTestId("alerts-digest-creator-list")).toBeNull();
@@ -161,7 +161,7 @@ describe("AlertsDigestCreatorList · per-row toggling", () => {
       json: () => Promise.resolve({ ok: true }),
     });
     render(
-      <AlertsDigestCreatorList bulkChange={null} onCreatorChanged={onCreatorChanged} />,
+      <AlertsDigestCreatorList variant="brand" bulkChange={null} onCreatorChanged={onCreatorChanged} />,
     );
     fireEvent.click(screen.getByTestId("alerts-digest-manage-toggle"));
     const sw = await screen.findByTestId("alerts-digest-creator-toggle-c1");
@@ -177,7 +177,7 @@ describe("AlertsDigestCreatorList · per-row toggling", () => {
     mockList([row({ id: "c1", discordDigestEnabled: false })]);
     fetchMock.mockResolvedValueOnce({ ok: false, json: () => Promise.resolve({}) });
     render(
-      <AlertsDigestCreatorList bulkChange={null} onCreatorChanged={onCreatorChanged} />,
+      <AlertsDigestCreatorList variant="brand" bulkChange={null} onCreatorChanged={onCreatorChanged} />,
     );
     fireEvent.click(screen.getByTestId("alerts-digest-manage-toggle"));
     const sw = await screen.findByTestId("alerts-digest-creator-toggle-c1");
@@ -337,7 +337,7 @@ describe("AlertsDigestCreatorList · bulk-toggle sync (local, no extra fetch)", 
       row({ id: "c2", discordDigestEnabled: true }),
     ]);
     const { rerender } = render(
-      <AlertsDigestCreatorList bulkChange={null} onCreatorChanged={vi.fn()} />,
+      <AlertsDigestCreatorList variant="brand" bulkChange={null} onCreatorChanged={vi.fn()} />,
     );
     fireEvent.click(screen.getByTestId("alerts-digest-manage-toggle"));
     await screen.findByTestId("alerts-digest-creator-toggle-c1");
@@ -345,6 +345,7 @@ describe("AlertsDigestCreatorList · bulk-toggle sync (local, no extra fetch)", 
 
     rerender(
       <AlertsDigestCreatorList
+        variant="brand"
         bulkChange={{ value: true, version: 1 }}
         onCreatorChanged={vi.fn()}
       />,
@@ -360,5 +361,207 @@ describe("AlertsDigestCreatorList · bulk-toggle sync (local, no extra fetch)", 
     ).toHaveAttribute("aria-checked", "true");
     // No PATCH or extra GET was issued to mirror the bulk change.
     expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("AlertsDigestCreatorList · community variant endpoints", () => {
+  it("fetches the COMMUNITY list endpoint (never the brand one) when variant='community'", async () => {
+    mockList([row({ id: "c1" })]);
+    render(
+      <AlertsDigestCreatorList
+        variant="community"
+        bulkChange={null}
+        onCreatorChanged={vi.fn()}
+      />,
+    );
+    fireEvent.click(screen.getByTestId("alerts-digest-manage-toggle"));
+    await screen.findByTestId("alerts-digest-creator-list");
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/community/alerts/digest/creators",
+    );
+    for (const call of fetchMock.mock.calls) {
+      expect(call[0]).not.toBe("/api/brand/alerts/digest/creators");
+    }
+  });
+
+  it("PATCHes the COMMUNITY per-creator endpoint on toggle", async () => {
+    mockList([row({ id: "c1", discordDigestEnabled: false })]);
+    fetchMock.mockResolvedValueOnce({ ok: true, json: () => Promise.resolve({ ok: true }) });
+    render(
+      <AlertsDigestCreatorList
+        variant="community"
+        bulkChange={null}
+        onCreatorChanged={vi.fn()}
+      />,
+    );
+    fireEvent.click(screen.getByTestId("alerts-digest-manage-toggle"));
+    const sw = await screen.findByTestId("alerts-digest-creator-toggle-c1");
+    fireEvent.click(sw);
+
+    await waitFor(() =>
+      expect(fetchMock).toHaveBeenLastCalledWith(
+        "/api/community/creators/c1/digest",
+        expect.objectContaining({
+          method: "PATCH",
+          body: JSON.stringify({ discordDigestEnabled: true }),
+        }),
+      ),
+    );
+  });
+
+  it("POSTs the COMMUNITY test-send endpoint", async () => {
+    mockList([
+      row({ id: "c1", discordDigestEnabled: true, discord: { connected: true, channelMapped: true } }),
+    ]);
+    fetchMock.mockResolvedValueOnce({ ok: true, json: () => Promise.resolve({ ok: true }) });
+    render(
+      <AlertsDigestCreatorList
+        variant="community"
+        bulkChange={null}
+        onCreatorChanged={vi.fn()}
+      />,
+    );
+    fireEvent.click(screen.getByTestId("alerts-digest-manage-toggle"));
+    const btn = await screen.findByTestId("alerts-digest-test-c1");
+    fireEvent.click(btn);
+
+    await waitFor(() =>
+      expect(fetchMock).toHaveBeenLastCalledWith(
+        "/api/community/creators/c1/digest/test",
+        expect.objectContaining({ method: "POST" }),
+      ),
+    );
+  });
+});
+
+describe("AlertsDigestCreatorList · F2 enabled-but-unready row", () => {
+  it("lets an ENABLED but Discord-unready row be turned OFF (never locked on)", async () => {
+    // Enabled, but no channel mapped → the OLD `disabled = !canSend` locked
+    // this row permanently ON. It must be turn-off-able.
+    mockList([
+      row({
+        id: "c1",
+        discordDigestEnabled: true,
+        discord: { connected: true, channelMapped: false },
+      }),
+    ]);
+    fetchMock.mockResolvedValueOnce({ ok: true, json: () => Promise.resolve({ ok: true }) });
+    await expandList();
+
+    const sw = await screen.findByTestId("alerts-digest-creator-toggle-c1");
+    expect(sw).not.toBeDisabled();
+    // No "Send test" for an unready row.
+    expect(screen.queryByTestId("alerts-digest-test-c1")).toBeNull();
+
+    fireEvent.click(sw); // turn OFF
+    await waitFor(() =>
+      expect(fetchMock).toHaveBeenLastCalledWith(
+        "/api/brand/creators/c1/digest",
+        expect.objectContaining({
+          method: "PATCH",
+          body: JSON.stringify({ discordDigestEnabled: false }),
+        }),
+      ),
+    );
+    await waitFor(() => expect(sw).toHaveAttribute("aria-checked", "false"));
+  });
+
+  it("still BLOCKS enabling an OFF unready row (no PATCH)", async () => {
+    mockList([
+      row({
+        id: "c1",
+        discordDigestEnabled: false,
+        discord: { connected: true, channelMapped: false },
+      }),
+    ]);
+    await expandList();
+    const sw = await screen.findByTestId("alerts-digest-creator-toggle-c1");
+    expect(sw).toBeDisabled();
+    fireEvent.click(sw);
+    // Only the list GET happened — enabling an unready row never PATCHes.
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("AlertsDigestCreatorList · F3 concurrent test-sends (deferred)", () => {
+  it("sends exactly one POST per creator with independent pending state (A → B → A)", async () => {
+    mockList([
+      row({ id: "c1", discordDigestEnabled: true, discord: { connected: true, channelMapped: true } }),
+      row({ id: "c2", discordDigestEnabled: true, discord: { connected: true, channelMapped: true } }),
+    ]);
+    const resolvers: Record<string, (v: unknown) => void> = {};
+    const testPost = (id: string) =>
+      new Promise((resolve) => {
+        resolvers[id] = resolve;
+      });
+    // After the list GET, route test-send POSTs by URL to a deferred promise.
+    fetchMock.mockImplementation((input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (init?.method === "POST" && url === "/api/brand/creators/c1/digest/test") return testPost("c1");
+      if (init?.method === "POST" && url === "/api/brand/creators/c2/digest/test") return testPost("c2");
+      throw new Error(`unexpected fetch ${url}`);
+    });
+
+    await expandList();
+    const a = await screen.findByTestId("alerts-digest-test-c1");
+    const b = await screen.findByTestId("alerts-digest-test-c2");
+
+    fireEvent.click(a); // A pending
+    await waitFor(() => expect(a).toBeDisabled());
+    fireEvent.click(b); // B pending, independent of A
+    await waitFor(() => expect(b).toBeDisabled());
+    fireEvent.click(a); // A already pending → must NOT fire a second POST
+
+    const c1Posts = fetchMock.mock.calls.filter(
+      ([u, i]) => String(u) === "/api/brand/creators/c1/digest/test" && (i as RequestInit)?.method === "POST",
+    ).length;
+    expect(c1Posts).toBe(1);
+
+    // Resolving A clears ONLY A — B stays pending (a scalar testingId would
+    // have cleared both).
+    resolvers.c1({ ok: true, json: () => Promise.resolve({ ok: true }) });
+    await waitFor(() => expect(a).not.toBeDisabled());
+    expect(b).toBeDisabled();
+
+    resolvers.c2({ ok: true, json: () => Promise.resolve({ ok: true }) });
+    await waitFor(() => expect(b).not.toBeDisabled());
+  });
+});
+
+describe("AlertsDigestCreatorList · F4 concurrent row PATCH isolation (deferred)", () => {
+  it("rolls back ONLY the failed row — a concurrent sibling's success survives", async () => {
+    mockList([
+      row({ id: "c1", discordDigestEnabled: false }),
+      row({ id: "c2", discordDigestEnabled: false }),
+    ]);
+    const resolvers: Record<string, (v: unknown) => void> = {};
+    const patch = (id: string) =>
+      new Promise((resolve) => {
+        resolvers[id] = resolve;
+      });
+    fetchMock.mockImplementation((input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (init?.method === "PATCH" && url === "/api/brand/creators/c1/digest") return patch("c1");
+      if (init?.method === "PATCH" && url === "/api/brand/creators/c2/digest") return patch("c2");
+      throw new Error(`unexpected fetch ${url}`);
+    });
+
+    await expandList();
+    const sw1 = await screen.findByTestId("alerts-digest-creator-toggle-c1");
+    const sw2 = await screen.findByTestId("alerts-digest-creator-toggle-c2");
+
+    fireEvent.click(sw1); // c1 optimistic ON, pending
+    fireEvent.click(sw2); // c2 optimistic ON, pending
+    await waitFor(() => expect(sw1).toHaveAttribute("aria-checked", "true"));
+    expect(sw2).toHaveAttribute("aria-checked", "true");
+
+    // c2 succeeds first, then c1 FAILS. A whole-array rollback (the old bug)
+    // would restore c2 back to OFF; the per-row rollback must leave c2 ON.
+    resolvers.c2({ ok: true, json: () => Promise.resolve({ ok: true }) });
+    await waitFor(() => expect(sw2).not.toBeDisabled());
+    resolvers.c1({ ok: false, json: () => Promise.resolve({}) });
+
+    await waitFor(() => expect(sw1).toHaveAttribute("aria-checked", "false"));
+    expect(sw2).toHaveAttribute("aria-checked", "true");
   });
 });

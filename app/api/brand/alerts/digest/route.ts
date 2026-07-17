@@ -29,22 +29,18 @@
  */
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
-import { prisma } from "@/lib/prisma";
 import { requireBrandSession } from "@/lib/brand-auth";
+import {
+  getDigestCounts,
+  setDigestForAllCreators,
+} from "@/lib/alerts/digest-admin";
 import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
 
 export async function GET() {
   const { brandId, error } = await requireBrandSession();
   if (error) return error;
 
-  const [totalCount, enabledCount] = await Promise.all([
-    prisma.brandMembership.count({ where: { brandId: brandId! } }),
-    prisma.brandMembership.count({
-      where: { brandId: brandId!, discordDigestEnabled: true },
-    }),
-  ]);
-
-  return NextResponse.json({ enabledCount, totalCount });
+  return NextResponse.json(await getDigestCounts(brandId!));
 }
 
 const patchSchema = z.object({ discordDigestEnabled: z.boolean() });
@@ -58,12 +54,12 @@ async function patchHandler(req: NextRequest) {
     return NextResponse.json({ error: "Invalid input" }, { status: 400 });
   }
 
-  const result = await prisma.brandMembership.updateMany({
-    where: { brandId: brandId! },
-    data: { discordDigestEnabled: parsed.data.discordDigestEnabled },
-  });
+  const updatedCount = await setDigestForAllCreators(
+    brandId!,
+    parsed.data.discordDigestEnabled,
+  );
 
-  return NextResponse.json({ ok: true, updatedCount: result.count });
+  return NextResponse.json({ ok: true, updatedCount });
 }
 
 export const PATCH = withJsonErrorBoundary("brand/alerts/digest PATCH", patchHandler);
