@@ -48,7 +48,7 @@ interface InvoiceRow {
   id: string;
   invoiceNumber: string;
   brandId: string;
-  status: "DRAFT" | "ISSUED" | "PAID" | "VOID";
+  status: "DRAFT" | "ISSUING" | "ISSUED" | "PAID" | "VOID";
   structure: "SEAT_BASED" | "FLAT_MONTHLY";
   seats: number | null;
   perSeat: Prisma.Decimal | null;
@@ -68,6 +68,7 @@ interface InvoiceRow {
   billToLine: string | null;
   coverNote: string | null;
   s3Path: string | null;
+  issuanceAttemptId: string | null;
   createdBy: string;
   createdAt: Date;
   updatedAt: Date;
@@ -179,6 +180,7 @@ vi.mock("@/lib/prisma", () => {
           issuedAt: null,
           paidAt: null,
           s3Path: null,
+          issuanceAttemptId: null,
           ...fields,
         } as InvoiceRow;
         store.invoices.set(id, row);
@@ -198,14 +200,20 @@ vi.mock("@/lib/prisma", () => {
       }),
       // Compare-and-swap primitive backing the issue/mark-paid/void
       // concurrency fix: only applies the update (and reports count: 1) when
-      // the row's CURRENT status matches `where.status` (a plain string or a
-      // `{ in: [...] }` shape) AND, when present, `where.issuedAt` matches the
-      // row's current issuedAt — otherwise count: 0, no write. Both predicates
-      // are ANDed exactly like real Postgres updateMany. The issuedAt condition
-      // is what scopes the issue() compensating revert to THIS request's own
-      // issuance (a foreign re-issuance writes a different issuedAt and is left
-      // untouched); every other caller omits it, so the extra check is inert.
-      updateMany: vi.fn(async ({ where, data }: { where: { id: string; status?: string | { in: string[] }; issuedAt?: Date | null }; data: Record<string, unknown> }) => {
+      // EVERY present predicate matches the row's CURRENT value — otherwise
+      // count: 0, no write. Predicates are ANDed exactly like real Postgres
+      // updateMany. Supported shapes (only what the routes actually use):
+      //  - status: a plain string, or a `{ in: [...] }` set.
+      //  - issuedAt: exact Date/null equality (legacy — no longer used by the
+      //    route, kept inert for any caller that still passes it).
+      //  - issuanceAttemptId: exact string/null equality — the per-attempt
+      //    ownership token that scopes issue()'s compensating revert AND its
+      //    finalize CAS to THIS request's own in-flight issuance (a foreign
+      //    re-issuance writes a different token and is left untouched;
+      //    collision-proof where a same-millisecond issuedAt was not).
+      //  - s3Path: the `{ not: null }` shape used by mark-paid to require a
+      //    fully-finalized (frozen-PDF) invoice before recording payment.
+      updateMany: vi.fn(async ({ where, data }: { where: { id: string; status?: string | { in: string[] }; issuedAt?: Date | null; issuanceAttemptId?: string | null; s3Path?: { not: null } }; data: Record<string, unknown> }) => {
         const existing = store.invoices.get(where.id);
         if (!existing) return { count: 0 };
         const statusFilter = where.status;
@@ -222,7 +230,19 @@ vi.mock("@/lib/prisma", () => {
             : existing.issuedAt instanceof Date && issuedAtFilter instanceof Date
               ? existing.issuedAt.getTime() === issuedAtFilter.getTime()
               : existing.issuedAt === issuedAtFilter;
-        if (!statusMatches || !issuedAtMatches) return { count: 0 };
+        const attemptFilter = where.issuanceAttemptId;
+        const attemptMatches =
+          attemptFilter === undefined ? true : existing.issuanceAttemptId === attemptFilter;
+        const s3PathFilter = where.s3Path;
+        const s3PathMatches =
+          s3PathFilter === undefined
+            ? true
+            : "not" in s3PathFilter && s3PathFilter.not === null
+              ? existing.s3Path !== null
+              : true;
+        if (!statusMatches || !issuedAtMatches || !attemptMatches || !s3PathMatches) {
+          return { count: 0 };
+        }
         const updated: InvoiceRow = { ...existing, ...data, updatedAt: new Date() } as InvoiceRow;
         store.invoices.set(where.id, updated);
         return { count: 1 };
@@ -309,6 +329,7 @@ const mp = prisma as unknown as {
     delete: ReturnType<typeof vi.fn>;
     deleteMany: ReturnType<typeof vi.fn>;
   };
+  $transaction: ReturnType<typeof vi.fn>;
 };
 
 beforeEach(() => {
@@ -341,6 +362,10 @@ beforeEach(() => {
   mp.invoice.delete.mockClear();
   mp.invoice.deleteMany.mockClear();
   mp.invoiceLineItem.deleteMany.mockClear();
+  // Clear CALL HISTORY only — never mockReset (that would wipe the interactive-tx
+  // implementation the issue() flow depends on). mockImplementationOnce overrides
+  // in individual tests auto-consume, so nothing leaks across tests.
+  mp.$transaction.mockClear();
 });
 
 // ─── helpers ────────────────────────────────────────────────────────────────
@@ -652,6 +677,7 @@ describe("invoice numbering", () => {
         billToLine: null,
         coverNote: null,
         s3Path: null,
+        issuanceAttemptId: null,
         createdBy: "admin-1",
         createdAt: new Date(),
         updatedAt: new Date(),
@@ -864,23 +890,37 @@ describe("concurrency (CAS) — issue/mark-paid/void", () => {
   it("issue(): concurrent double-submit -> one 200, one 409, uploadBuffer called exactly once", async () => {
     const invoice = await createDraft();
     storageMock.uploadBuffer.mockClear();
-    mp.invoice.updateMany.mockResolvedValueOnce({ count: 1 }).mockResolvedValueOnce({ count: 0 });
+    // The new flow makes MULTIPLE CAS calls per request (DRAFT->ISSUING, then the
+    // finalize ISSUING->ISSUED), so forcing raw updateMany counts no longer models
+    // the race. Instead let the REAL store-backed DRAFT->ISSUING CAS pick the
+    // winner: whichever request flips DRAFT->ISSUING first wins; the other's CAS
+    // matches 0 rows (row no longer DRAFT) and 409s. The store state machine
+    // guarantees exactly one DRAFT->ISSUING transition regardless of interleaving.
+    const renderSpy = vi
+      .spyOn(invoicePdfModule, "renderInvoicePdf")
+      .mockResolvedValue(Buffer.from("%PDF-1.4 stub"));
+    try {
+      const [first, second] = await Promise.all([
+        issuePOST(jsonReq(`/api/admin/invoices/${invoice.id}/issue`, "POST"), {
+          params: Promise.resolve({ id: invoice.id }),
+        }),
+        issuePOST(jsonReq(`/api/admin/invoices/${invoice.id}/issue`, "POST"), {
+          params: Promise.resolve({ id: invoice.id }),
+        }),
+      ]);
 
-    const [first, second] = await Promise.all([
-      issuePOST(jsonReq(`/api/admin/invoices/${invoice.id}/issue`, "POST"), {
-        params: Promise.resolve({ id: invoice.id }),
-      }),
-      issuePOST(jsonReq(`/api/admin/invoices/${invoice.id}/issue`, "POST"), {
-        params: Promise.resolve({ id: invoice.id }),
-      }),
-    ]);
-
-    const statuses = [first.status, second.status].sort();
-    expect(statuses).toEqual([200, 409]);
-    // uploadBuffer is only ever reached after WINNING the CAS (it's called
-    // after the updateMany check, before any render happens for a loser) —
-    // exactly-once here is the double-render/double-upload regression check.
-    expect(storageMock.uploadBuffer).toHaveBeenCalledTimes(1);
+      const statuses = [first.status, second.status].sort();
+      expect(statuses).toEqual([200, 409]);
+      // uploadBuffer is only ever reached after WINNING the DRAFT->ISSUING CAS —
+      // exactly-once here is the double-render/double-upload regression check.
+      expect(storageMock.uploadBuffer).toHaveBeenCalledTimes(1);
+      // The winner finalized the row to ISSUED with a frozen s3Path.
+      const stored = store.invoices.get(invoice.id);
+      expect(stored?.status).toBe("ISSUED");
+      expect(stored?.s3Path).toBe(`invoices/${invoice.id}.pdf`);
+    } finally {
+      renderSpy.mockRestore();
+    }
   }, 15_000);
 
   it("issue(): render/upload failure after winning the CAS reverts status back to DRAFT", async () => {
@@ -893,9 +933,12 @@ describe("concurrency (CAS) — issue/mark-paid/void", () => {
       }),
     ).rejects.toThrow("S3 unavailable");
 
+    // The won DRAFT->ISSUING CAS is compensated back to DRAFT (attempt-scoped),
+    // clearing both the issuedAt and the attempt token.
     const stored = store.invoices.get(invoice.id);
     expect(stored?.status).toBe("DRAFT");
     expect(stored?.issuedAt).toBeNull();
+    expect(stored?.issuanceAttemptId).toBeNull();
   }, 15_000);
 
   it("mark-paid(): concurrent double-submit -> one 200, one 409", async () => {
@@ -1116,7 +1159,7 @@ describe("PATCH/DELETE lifecycle CAS", () => {
 describe("issue() render/upload revert CAS", () => {
   it("T4: issue() render/upload fails while a concurrent void() won -> revert no-ops, stays VOID", async () => {
     const invoice = await createDraft();
-    // issue() wins its DRAFT->ISSUED CAS via the real mock. Simulate a
+    // issue() wins its DRAFT->ISSUING CAS via the real mock. Simulate a
     // concurrent void() landing DURING the render/upload window by flipping
     // the store row to VOID as a side effect of the failing upload.
     storageMock.uploadBuffer.mockImplementationOnce(async () => {
@@ -1132,14 +1175,14 @@ describe("issue() render/upload revert CAS", () => {
     ).rejects.toThrow("S3 unavailable");
 
     const stored = store.invoices.get(invoice.id);
-    // Revert CAS scoped to status:'ISSUED' matched 0 rows -> the void survives;
-    // the invoice must NOT be resurrected into an editable DRAFT.
+    // Revert CAS scoped to {status:'ISSUING', issuanceAttemptId} matched 0 rows ->
+    // the void survives; the invoice must NOT be resurrected into an editable DRAFT.
     expect(stored?.status).toBe("VOID");
     expect(stored?.issuedAt).not.toBeNull(); // revert never ran -> issuedAt untouched
     expect(stored?.paidAt).toBeNull();
   }, 20_000);
 
-  it("T5: issue() render/upload fails with NO concurrent transition -> reverts ISSUED->DRAFT, issuedAt null", async () => {
+  it("T5: issue() render/upload fails with NO concurrent transition -> reverts ISSUING->DRAFT, issuedAt null", async () => {
     const invoice = await createDraft();
     storageMock.uploadBuffer.mockRejectedValueOnce(new Error("S3 down"));
 
@@ -1153,6 +1196,7 @@ describe("issue() render/upload revert CAS", () => {
     expect(stored?.status).toBe("DRAFT");
     expect(stored?.issuedAt).toBeNull();
     expect(stored?.s3Path).toBeNull();
+    expect(stored?.issuanceAttemptId).toBeNull();
   }, 20_000);
 });
 
@@ -1176,7 +1220,7 @@ describe("issue() round-3 billing hardening", () => {
     const errB = new Error("revert DB blip (must NOT surface)");
     // Render runs for real; the UPLOAD rejects with the original error.
     storageMock.uploadBuffer.mockRejectedValueOnce(errA);
-    // CAS DRAFT->ISSUED wins (count 1); every bounded revert retry then rejects,
+    // CAS DRAFT->ISSUING wins (count 1); every bounded revert retry then rejects,
     // so the compensating revert exhausts its attempts and logs once (round-4
     // R4-2 semantics: a single revert failure now self-heals via retry, so we
     // exhaust ALL attempts to prove the failure is still recorded, not swallowed).
@@ -1258,32 +1302,36 @@ describe("issue() round-3 billing hardening", () => {
     }
   }, 20_000);
 
-  it("T-C [O3-3]: mark-paid() lands during upload (ISSUED->PAID) -> the PAID invoice KEEPS its frozen s3Path", async () => {
+  it("T-C [O3-3, adapted]: PAID is unreachable during an in-flight issuance -> mark-paid on ISSUING 409s; PAID is only ever reached AFTER a frozen s3Path exists", async () => {
+    // Old machine flipped DRAFT->ISSUED (s3Path null) BEFORE upload, so mark-paid
+    // could land during the upload window and the s3Path write had to tolerate a
+    // PAID row. New machine: the upload window is spent in ISSUING (s3Path null),
+    // which mark-paid REFUSES — so PAID (money document) is only reachable after
+    // the finalize CAS wrote the frozen path. The invariant "PAID => s3Path" holds
+    // by construction, not by a tolerant post-upload CAS.
     const invoice = await createDraft();
-    const s3Path = `invoices/${invoice.id}.pdf`;
-    // Upload succeeds, but a concurrent mark-paid() flips ISSUED->PAID during
-    // the upload window (store side effect).
-    storageMock.uploadBuffer.mockImplementationOnce(async () => {
-      const row = store.invoices.get(invoice.id);
-      store.invoices.set(invoice.id, { ...row!, status: "PAID", paidAt: new Date() });
-      return undefined;
+    // Force the row into the in-flight ISSUING state (as during render/upload).
+    store.invoices.set(invoice.id, {
+      ...store.invoices.get(invoice.id)!,
+      status: "ISSUING",
+      issuedAt: new Date(),
+      issuanceAttemptId: "attempt-inflight",
+      s3Path: null,
     });
-
-    const res = await issuePOST(jsonReq(`/api/admin/invoices/${invoice.id}/issue`, "POST"), {
+    const res = await markPaidPOST(jsonReq(`/api/admin/invoices/${invoice.id}/mark-paid`, "POST"), {
       params: Promise.resolve({ id: invoice.id }),
     });
-    expect(res.status).toBe(200);
-
+    expect(res.status).toBe(409);
+    const body = await res.json();
+    expect(String(body.error).toLowerCase()).toContain("issuing");
     const stored = store.invoices.get(invoice.id);
-    expect(stored?.status).toBe("PAID"); // mark-paid won during upload
-    // The s3Path write is CAS'd to status IN (ISSUED, PAID) -> a PAID row still
-    // records its frozen PDF (money document immutability).
-    expect(stored?.s3Path).toBe(s3Path);
+    expect(stored?.status).toBe("ISSUING"); // never advanced to PAID
+    expect(stored?.paidAt).toBeNull();
   }, 20_000);
 
-  it("T-C [O3-3]: void() lands during upload (ISSUED->VOID) -> s3Path stays null (VOID excluded)", async () => {
+  it("T-C [O3-3, adapted]: void() lands during upload (ISSUING->VOID) -> finalize no-ops, s3Path stays null, 200 with the void row", async () => {
     const invoice = await createDraft();
-    // Upload succeeds, but a concurrent void() flips ISSUED->VOID during upload.
+    // Upload succeeds, but a concurrent void() flips ISSUING->VOID during upload.
     storageMock.uploadBuffer.mockImplementationOnce(async () => {
       const row = store.invoices.get(invoice.id);
       store.invoices.set(invoice.id, { ...row!, status: "VOID" });
@@ -1293,12 +1341,14 @@ describe("issue() round-3 billing hardening", () => {
     const res = await issuePOST(jsonReq(`/api/admin/invoices/${invoice.id}/issue`, "POST"), {
       params: Promise.resolve({ id: invoice.id }),
     });
+    // Finalize CAS {status:ISSUING, attemptId} matched 0 rows (row is VOID); the
+    // re-read shows VOID, so we return it (200) rather than resurrecting it.
     expect(res.status).toBe(200);
 
     const stored = store.invoices.get(invoice.id);
     expect(stored?.status).toBe("VOID");
-    // VOID is excluded from the s3Path CAS — a voided invoice's PDF is never
-    // served, so no path is recorded.
+    // The finalize never wrote s3Path onto the VOID row — a voided invoice's PDF
+    // is never served, so the uploaded object is orphaned (harmless).
     expect(stored?.s3Path).toBeNull();
   }, 20_000);
 
@@ -1502,30 +1552,34 @@ describe("issue() round-4: bounded compensating-revert retries (R4-2)", () => {
     expect(payload.invoiceId).toBe(invoice.id);
     expect(payload.originalError).toBe(errOrig);
     expect(payload.finalRevertError).toBe(r3); // the LAST revert error
-    // The revert never succeeded -> the row is stuck ISSUED; an operator must
+    // The revert never succeeded -> the row is stuck ISSUING; an operator must
     // reconcile it (there is deliberately no auto-reconciliation infra).
     const stored = store.invoices.get(invoice.id);
-    expect(stored?.status).toBe("ISSUED");
+    expect(stored?.status).toBe("ISSUING");
     expect(stored?.issuedAt).not.toBeNull();
+    expect(stored?.issuanceAttemptId).not.toBeNull();
     expect(storageMock.uploadBuffer).toHaveBeenCalledTimes(1);
   }, 20_000);
 });
 
-// ─── ROUND 5 (billing seam): issuedAt-scoped revert + tx-failure logging ────
+// ─── ROUND 5 (billing seam): attempt-scoped revert + tx-failure logging ─────
 //
-// Codex re-gate 3 confirmed round-4's two findings CLOSED and raised two more:
-//  R5-1  the compensating revert CAS'd on status:"ISSUED" ONLY. If a revert
-//        attempt COMMITS but the client sees an ambiguous connection failure and
-//        retries, a concurrent request that re-issues the now-DRAFT row during
-//        the backoff would be reverted by the NEXT retry — clobbering a FOREIGN
-//        issuance. Fix: scope every revert attempt to status:"ISSUED" AND the
-//        issuedAt THIS request wrote when it won the CAS.
+// Codex re-gate 3 confirmed round-4's two findings CLOSED and raised two more.
+// Round 6 re-expresses R5-1's fix on the new attempt-token machine (F4): scoping
+// a revert on a TIMESTAMP(3) issuedAt is not collision-proof, so every revert /
+// finalize CAS is now scoped on the per-attempt issuanceAttemptId instead.
+//  R5-1  the compensating revert must ONLY undo THIS request's own issuance. If a
+//        revert attempt COMMITS but the client sees an ambiguous connection
+//        failure and retries, a concurrent request that re-issues the now-DRAFT
+//        row during the backoff — even in the SAME millisecond — must NOT be
+//        reverted by the NEXT retry. The per-attempt token discriminates where a
+//        same-millisecond issuedAt cannot.
 //  R5-2  the CAS+re-read tx catch swallowed EVERY database cause behind a
 //        misleading "Invoice not found after issue" 500 with NO server log. Fix:
 //        log the real cause once ({ invoiceId, error }) + return a generic 500.
 
-describe("issue() round-5: issuedAt-scoped compensating revert (R5-1)", () => {
-  it("R5-1: revert commits under an ambiguous error + a concurrent re-issue lands during backoff -> the retry does NOT revert the FOREIGN issuance (count 0, terminal, no 3rd attempt)", async () => {
+describe("issue() round-5/6: attempt-scoped compensating revert (R5-1)", () => {
+  it("R5-1: revert commits under an ambiguous error + a SAME-MILLISECOND concurrent re-issue (different attempt token) lands during backoff -> the retry does NOT revert the FOREIGN issuance (count 0, terminal, no 3rd attempt)", async () => {
     const invoice = await createDraft();
     const errOrig = new Error("S3 down (original root cause)");
     // Stub the render so the test exercises the revert loop, not resvg/pdf-lib.
@@ -1537,22 +1591,28 @@ describe("issue() round-5: issuedAt-scoped compensating revert (R5-1)", () => {
     const baseUpdateMany = mp.invoice.updateMany.getMockImplementation() as (
       ...args: unknown[]
     ) => Promise<{ count: number }>;
-    let foreignIssuedAt: Date | undefined;
+    const foreignAttemptId = "foreign-attempt-uuid";
     mp.invoice.updateMany
-      // #1 CAS DRAFT->ISSUED (REAL): row genuinely flips, issuedAt = OUR value X.
+      // #1 CAS DRAFT->ISSUING (REAL): row genuinely flips, attemptId = OUR uuid X,
+      // issuedAt = T.
       .mockImplementationOnce((...args) => baseUpdateMany(...args))
       // #2 revert attempt 1: the DB commit LANDS (row -> DRAFT) but the client
       // observes an ambiguous connection failure. During the backoff a concurrent
-      // issue() re-issues the now-DRAFT row with a DIFFERENT issuedAt Y, then this
-      // attempt rejects so the route retries.
+      // issue() re-issues the now-DRAFT row in the SAME millisecond T but with a
+      // DIFFERENT attempt token Y, then this attempt rejects so the route retries.
+      // Crucially issuedAt is UNCHANGED (still T) — only the token differs, which
+      // is exactly what a timestamp-scoped revert could not tell apart.
       .mockImplementationOnce(async () => {
         const row = store.invoices.get(invoice.id)!;
-        foreignIssuedAt = new Date(row.issuedAt!.getTime() + 10_000); // Y !== X
-        store.invoices.set(invoice.id, { ...row, status: "ISSUED", issuedAt: foreignIssuedAt });
+        store.invoices.set(invoice.id, {
+          ...row,
+          status: "ISSUING",
+          issuanceAttemptId: foreignAttemptId, // Y !== X; issuedAt (T) unchanged
+        });
         throw new Error("ambiguous connection failure (revert may have committed)");
       })
-      // #3 revert attempt 2 (REAL): predicate { status:"ISSUED", issuedAt: X }.
-      // The row is ISSUED but its issuedAt is now Y -> count 0 -> terminal.
+      // #3 revert attempt 2 (REAL): predicate { status:"ISSUING", attemptId: X }.
+      // The row is ISSUING but its token is now Y -> count 0 -> terminal.
       .mockImplementationOnce((...args) => baseUpdateMany(...args));
 
     let caught: unknown;
@@ -1567,12 +1627,12 @@ describe("issue() round-5: issuedAt-scoped compensating revert (R5-1)", () => {
 
     // The ORIGINAL render/upload error surfaces (never the revert blip).
     expect(caught).toBe(errOrig);
-    // The FOREIGN re-issuance is untouched: still ISSUED, still carrying Y — the
-    // issuedAt-scoped predicate refused to clobber someone else's issuance.
+    // The FOREIGN re-issuance is untouched: still ISSUING, still carrying Y — the
+    // attempt-scoped predicate refused to clobber someone else's issuance even in
+    // the same millisecond.
     const stored = store.invoices.get(invoice.id);
-    expect(stored?.status).toBe("ISSUED");
-    expect(foreignIssuedAt).toBeDefined();
-    expect(stored?.issuedAt?.getTime()).toBe(foreignIssuedAt!.getTime());
+    expect(stored?.status).toBe("ISSUING");
+    expect(stored?.issuanceAttemptId).toBe(foreignAttemptId);
     // Exactly CAS + 2 revert attempts: the count-0 resolve on attempt 2 is
     // terminal, so NO third revert attempt fired.
     expect(mp.invoice.updateMany).toHaveBeenCalledTimes(3);
@@ -1621,6 +1681,289 @@ describe("issue() round-5: CAS+re-read tx-failure logging (R5-2)", () => {
     expect(stored?.issuedAt).toBeNull();
     expect(storageMock.uploadBuffer).not.toHaveBeenCalled();
   }, 20_000);
+});
+
+// ─── ROUND 6 (billing seam): explicit ISSUING state machine ─────────────────
+//
+// Codex's merge gate confirmed rounds 1-5 closed their targets but found the
+// structural root cause: the old machine exposed status=ISSUED (issuedAt set)
+// BEFORE render/upload/s3Path finalization, and compensation INFERRED state from
+// the issuedAt timestamp instead of OWNING it. Round 6 introduces a transient
+// ISSUING state + a per-attempt issuanceAttemptId ownership token:
+//   DRAFT --(CAS, mint token)--> ISSUING --render/upload--> ISSUED (s3Path written)
+// closing F1 (ambiguous-commit reconcile, not assume-rollback), F2 (mark-paid
+// requires a frozen s3Path), F3 (bounded-retried finalize; stuck row stays
+// ISSUING, repairable), F4 (attempt-token scoping is collision-proof).
+
+describe("issue() round-6: ISSUING state machine", () => {
+  it("test1 [mutation-a]: the finalize CAS is scoped to OUR attempt token — a same-millisecond foreign issuance (different uuid) is NOT finalized by us", async () => {
+    const invoice = await createDraft();
+    const renderSpy = vi
+      .spyOn(invoicePdfModule, "renderInvoicePdf")
+      .mockResolvedValue(Buffer.from("%PDF-1.4 stub"));
+    // Upload succeeds, but during the window a foreign issuance supersedes ours:
+    // the row stays ISSUING with the SAME issuedAt millisecond but a DIFFERENT
+    // attempt token. Our finalize {status:ISSUING, attemptId:OURS} must match 0 —
+    // a timestamp-scoped finalize could NOT tell the two attempts apart.
+    storageMock.uploadBuffer.mockImplementationOnce(async () => {
+      const row = store.invoices.get(invoice.id)!;
+      store.invoices.set(invoice.id, { ...row, status: "ISSUING", issuanceAttemptId: "foreign-uuid" });
+      return undefined;
+    });
+    const errSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    const res = await issuePOST(jsonReq(`/api/admin/invoices/${invoice.id}/issue`, "POST"), {
+      params: Promise.resolve({ id: invoice.id }),
+    });
+    errSpy.mockRestore();
+    renderSpy.mockRestore();
+
+    // We refused the foreign issuance: 500, and did NOT write ISSUED / s3Path onto
+    // someone else's in-flight row.
+    expect(res.status).toBe(500);
+    const stored = store.invoices.get(invoice.id);
+    expect(stored?.status).toBe("ISSUING");
+    expect(stored?.issuanceAttemptId).toBe("foreign-uuid");
+    expect(stored?.s3Path).toBeNull();
+  }, 20_000);
+
+  it("test2 [mutation-b]: START tx commits but $transaction rejects (ambiguous) -> reconcile finds OUR ISSUING row and reverts it to DRAFT (not stuck), 500, no upload", async () => {
+    const invoice = await createDraft();
+    storageMock.uploadBuffer.mockClear();
+    const ambiguousErr = new Error("connection reset after commit (ambiguous)");
+    // Model a commit-lost: the tx body APPLIES (the DRAFT->ISSUING CAS flips the
+    // store, mirroring a landed commit) but the outer $transaction REJECTS — the
+    // client cannot tell whether the commit persisted. The mock must NOT roll the
+    // store back (that models the commit actually landing).
+    mp.$transaction.mockImplementationOnce(async (cb: (tx: unknown) => Promise<unknown>) => {
+      await cb(prisma); // apply the CAS to the store (commit lands)
+      throw ambiguousErr; // ...but the client observes a rejection anyway
+    });
+
+    const res = await issuePOST(jsonReq(`/api/admin/invoices/${invoice.id}/issue`, "POST"), {
+      params: Promise.resolve({ id: invoice.id }),
+    });
+
+    expect(res.status).toBe(500);
+    // Reconcile re-read found OUR ISSUING row (our attempt token) and reverted it
+    // — the row must NOT be left stuck ISSUING behind an ambiguous 500.
+    const stored = store.invoices.get(invoice.id);
+    expect(stored?.status).toBe("DRAFT");
+    expect(stored?.issuedAt).toBeNull();
+    expect(stored?.issuanceAttemptId).toBeNull();
+    expect(storageMock.uploadBuffer).not.toHaveBeenCalled();
+  }, 20_000);
+
+  it("test3 [mutation-c]: mark-paid CAS refuses an ISSUED row whose s3Path is null — PAID requires a frozen path", async () => {
+    const invoice = await createDraft();
+    // Real store row: ISSUED but s3Path NULL (a finalize-incomplete row).
+    store.invoices.set(invoice.id, {
+      ...store.invoices.get(invoice.id)!,
+      status: "ISSUED",
+      s3Path: null,
+      issuedAt: new Date(),
+    });
+    // Pre-read reports a STALE non-null s3Path so the request passes
+    // assertMarkPayable and REACHES the CAS — which must still refuse (its
+    // s3Path:{not:null} predicate), never recording payment against a row with no
+    // frozen money document.
+    mp.invoice.findUnique.mockImplementationOnce(async ({ where }: { where: { id: string } }) => {
+      const row = store.invoices.get(where.id)!;
+      return { id: row.id, status: row.status, s3Path: `invoices/${row.id}.pdf` };
+    });
+    const res = await markPaidPOST(jsonReq(`/api/admin/invoices/${invoice.id}/mark-paid`, "POST"), {
+      params: Promise.resolve({ id: invoice.id }),
+    });
+    expect(res.status).toBe(409);
+    const stored = store.invoices.get(invoice.id);
+    expect(stored?.status).toBe("ISSUED"); // NOT PAID — the CAS refused
+    expect(stored?.paidAt).toBeNull();
+  }, 20_000);
+
+  it("test3b: mark-paid on an in-flight ISSUING invoice -> 409 'still issuing', never PAID", async () => {
+    const invoice = await createDraft();
+    store.invoices.set(invoice.id, {
+      ...store.invoices.get(invoice.id)!,
+      status: "ISSUING",
+      issuedAt: new Date(),
+      issuanceAttemptId: "attempt-x",
+      s3Path: null,
+    });
+    const res = await markPaidPOST(jsonReq(`/api/admin/invoices/${invoice.id}/mark-paid`, "POST"), {
+      params: Promise.resolve({ id: invoice.id }),
+    });
+    expect(res.status).toBe(409);
+    expect(String((await res.json()).error).toLowerCase()).toContain("issuing");
+    expect(store.invoices.get(invoice.id)?.status).toBe("ISSUING");
+  });
+
+  it("test4 [F3]: finalize write fails every retry after a successful upload -> row stuck ISSUING (s3Path null), structured log, pdf route 409 incomplete (never a render)", async () => {
+    const invoice = await createDraft();
+    const renderSpy = vi
+      .spyOn(invoicePdfModule, "renderInvoicePdf")
+      .mockResolvedValue(Buffer.from("%PDF-1.4 stub"));
+    // updateMany #1 = START CAS (real -> ISSUING); upload succeeds; every finalize
+    // attempt (#2..#4) rejects.
+    const baseUpdateMany = mp.invoice.updateMany.getMockImplementation() as (
+      ...args: unknown[]
+    ) => Promise<{ count: number }>;
+    mp.invoice.updateMany
+      .mockImplementationOnce((...args) => baseUpdateMany(...args))
+      .mockImplementationOnce(async () => {
+        throw new Error("finalize blip 1");
+      })
+      .mockImplementationOnce(async () => {
+        throw new Error("finalize blip 2");
+      })
+      .mockImplementationOnce(async () => {
+        throw new Error("finalize blip 3");
+      });
+    const errSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+
+    const res = await issuePOST(jsonReq(`/api/admin/invoices/${invoice.id}/issue`, "POST"), {
+      params: Promise.resolve({ id: invoice.id }),
+    });
+    const finalizeLog = errSpy.mock.calls.find(
+      (args) =>
+        typeof args[0] === "string" && args[0].includes("finalize") && args[0].includes("exhausted"),
+    );
+    errSpy.mockRestore();
+    renderSpy.mockRestore();
+
+    expect(res.status).toBe(500);
+    const stored = store.invoices.get(invoice.id);
+    expect(stored?.status).toBe("ISSUING"); // stuck, explicitly repairable
+    expect(stored?.s3Path).toBeNull(); // finalize never wrote it
+    expect(storageMock.uploadBuffer).toHaveBeenCalledTimes(1);
+    // The exhaustion log carries what an operator needs to reconcile by hand.
+    expect(finalizeLog).toBeDefined();
+    const payload = finalizeLog![1] as { invoiceId: string; attemptId: string; s3Path: string };
+    expect(payload.invoiceId).toBe(invoice.id);
+    expect(payload.s3Path).toBe(`invoices/${invoice.id}.pdf`);
+
+    // The pdf route must NOT silently re-render the supposedly-frozen document.
+    const renderSpy2 = vi
+      .spyOn(invoicePdfModule, "renderInvoicePdf")
+      .mockResolvedValue(Buffer.from("%PDF"));
+    storageMock.downloadFile.mockClear();
+    const pdfRes = await pdfGET(jsonReq(`/api/admin/invoices/${invoice.id}/pdf`, "GET"), {
+      params: Promise.resolve({ id: invoice.id }),
+    });
+    renderSpy2.mockRestore();
+    expect(pdfRes.status).toBe(409);
+    expect(renderSpy2).not.toHaveBeenCalled();
+    expect(storageMock.downloadFile).not.toHaveBeenCalled();
+  }, 20_000);
+
+  it("test5: pdf on an in-flight ISSUING invoice -> 409 issuance incomplete, no render, no download", async () => {
+    const invoice = await createDraft();
+    store.invoices.set(invoice.id, {
+      ...store.invoices.get(invoice.id)!,
+      status: "ISSUING",
+      issuedAt: new Date(),
+      issuanceAttemptId: "attempt-x",
+      s3Path: null,
+    });
+    const renderSpy = vi
+      .spyOn(invoicePdfModule, "renderInvoicePdf")
+      .mockResolvedValue(Buffer.from("%PDF"));
+    storageMock.downloadFile.mockClear();
+    const res = await pdfGET(jsonReq(`/api/admin/invoices/${invoice.id}/pdf`, "GET"), {
+      params: Promise.resolve({ id: invoice.id }),
+    });
+    renderSpy.mockRestore();
+    expect(res.status).toBe(409);
+    expect(String((await res.json()).error).toLowerCase()).toContain("incomplete");
+    expect(renderSpy).not.toHaveBeenCalled();
+    expect(storageMock.downloadFile).not.toHaveBeenCalled();
+  });
+
+  it("test5b: pdf on a stuck ISSUED row with s3Path null -> 409 (never silently re-renders a 'frozen' invoice)", async () => {
+    const invoice = await createDraft();
+    store.invoices.set(invoice.id, {
+      ...store.invoices.get(invoice.id)!,
+      status: "ISSUED",
+      s3Path: null,
+      issuedAt: new Date(),
+    });
+    const renderSpy = vi
+      .spyOn(invoicePdfModule, "renderInvoicePdf")
+      .mockResolvedValue(Buffer.from("%PDF"));
+    const res = await pdfGET(jsonReq(`/api/admin/invoices/${invoice.id}/pdf`, "GET"), {
+      params: Promise.resolve({ id: invoice.id }),
+    });
+    renderSpy.mockRestore();
+    expect(res.status).toBe(409);
+    expect(renderSpy).not.toHaveBeenCalled();
+  });
+
+  it("test6: DELETE and PATCH both reject an ISSUING invoice (409), row untouched", async () => {
+    const invoice = await createDraft();
+    store.invoices.set(invoice.id, {
+      ...store.invoices.get(invoice.id)!,
+      status: "ISSUING",
+      issuedAt: new Date(),
+      issuanceAttemptId: "attempt-x",
+    });
+    mp.invoice.deleteMany.mockClear();
+    mp.invoiceLineItem.deleteMany.mockClear();
+
+    const del = await detailDELETE(jsonReq(`/api/admin/invoices/${invoice.id}`, "DELETE"), {
+      params: Promise.resolve({ id: invoice.id }),
+    });
+    expect(del.status).toBe(409);
+    expect(store.invoices.has(invoice.id)).toBe(true);
+    // assertMutable 409s before any destructive CAS runs.
+    expect(mp.invoice.deleteMany).not.toHaveBeenCalled();
+
+    const patch = await detailPATCH(
+      jsonReq(`/api/admin/invoices/${invoice.id}`, "PATCH", { ...validPayload(), billToName: "Tampered" }),
+      { params: Promise.resolve({ id: invoice.id }) },
+    );
+    expect(patch.status).toBe(409);
+    expect(mp.invoiceLineItem.deleteMany).not.toHaveBeenCalled();
+    const stored = store.invoices.get(invoice.id);
+    expect(stored?.billToName).toBe(validPayload().billToName); // untouched
+    expect(stored?.status).toBe("ISSUING");
+  });
+
+  it("test7: full lifecycle DRAFT -> ISSUING -> ISSUED -> PAID with exact side effects", async () => {
+    const invoice = await createDraft();
+    expect(store.invoices.get(invoice.id)?.status).toBe("DRAFT");
+    expect(store.invoices.get(invoice.id)?.issuanceAttemptId).toBeNull();
+    storageMock.uploadBuffer.mockClear();
+
+    // DRAFT -> ISSUED (through the transient ISSUING state; the response reflects
+    // the finalized ISSUED row).
+    const issued = await issuePOST(jsonReq(`/api/admin/invoices/${invoice.id}/issue`, "POST"), {
+      params: Promise.resolve({ id: invoice.id }),
+    });
+    expect(issued.status).toBe(200);
+    const issuedBody = await issued.json();
+    expect(issuedBody.invoice.status).toBe("ISSUED");
+    expect(issuedBody.invoice.s3Path).toBe(`invoices/${invoice.id}.pdf`);
+    expect(issuedBody.invoice.issuedAt).not.toBeNull();
+    const afterIssue = store.invoices.get(invoice.id);
+    expect(afterIssue?.status).toBe("ISSUED");
+    expect(afterIssue?.s3Path).toBe(`invoices/${invoice.id}.pdf`);
+    expect(afterIssue?.issuanceAttemptId).not.toBeNull(); // token retained on the ISSUED row (audit)
+    expect(storageMock.uploadBuffer).toHaveBeenCalledTimes(1);
+    expect(storageMock.uploadBuffer).toHaveBeenCalledWith(
+      `invoices/${invoice.id}.pdf`,
+      expect.any(Buffer),
+      "application/pdf",
+    );
+
+    // ISSUED -> PAID (only reachable now that a frozen s3Path exists).
+    const paid = await markPaidPOST(jsonReq(`/api/admin/invoices/${invoice.id}/mark-paid`, "POST"), {
+      params: Promise.resolve({ id: invoice.id }),
+    });
+    expect(paid.status).toBe(200);
+    const paidBody = await paid.json();
+    expect(paidBody.invoice.status).toBe("PAID");
+    expect(paidBody.invoice.paidAt).not.toBeNull();
+    expect(paidBody.invoice.s3Path).toBe(`invoices/${invoice.id}.pdf`); // PAID keeps the frozen PDF
+    expect(store.invoices.get(invoice.id)?.status).toBe("PAID");
+  }, 25_000);
 });
 
 // ─── T7: currency restricted to USD ────────────────────────────────────────

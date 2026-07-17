@@ -347,7 +347,8 @@ describe("lifecycle guards", () => {
   it("assertMutable: DRAFT is mutable", () => {
     expect(assertMutable("DRAFT").ok).toBe(true);
   });
-  it("assertMutable: ISSUED/PAID/VOID are not mutable", () => {
+  it("assertMutable: ISSUING/ISSUED/PAID/VOID are not mutable", () => {
+    expect(assertMutable("ISSUING").ok).toBe(false); // in-flight issuance is not editable/deletable
     expect(assertMutable("ISSUED").ok).toBe(false);
     expect(assertMutable("PAID").ok).toBe(false);
     expect(assertMutable("VOID").ok).toBe(false);
@@ -355,30 +356,43 @@ describe("lifecycle guards", () => {
 
   it("assertIssuable: only DRAFT can be issued", () => {
     expect(assertIssuable("DRAFT").ok).toBe(true);
+    expect(assertIssuable("ISSUING").ok).toBe(false); // already mid-issuance
     expect(assertIssuable("ISSUED").ok).toBe(false);
     expect(assertIssuable("PAID").ok).toBe(false);
     expect(assertIssuable("VOID").ok).toBe(false);
   });
 
-  it("assertMarkPayable: only ISSUED can be marked paid", () => {
-    expect(assertMarkPayable("ISSUED").ok).toBe(true);
-    expect(assertMarkPayable("DRAFT").ok).toBe(false);
-    expect(assertMarkPayable("PAID").ok).toBe(false);
-    expect(assertMarkPayable("VOID").ok).toBe(false);
+  it("assertMarkPayable: only a FINALIZED ISSUED (s3Path present) can be marked paid", () => {
+    const s3 = "invoices/x.pdf";
+    expect(assertMarkPayable("ISSUED", s3).ok).toBe(true);
+    // An in-flight ISSUING row (never has a frozen PDF) is 'still issuing'.
+    expect(assertMarkPayable("ISSUING", null).ok).toBe(false);
+    // Defensive: an ISSUED row whose s3Path finalize hasn't landed is also rejected.
+    expect(assertMarkPayable("ISSUED", null).ok).toBe(false);
+    expect(assertMarkPayable("ISSUING", null).error).toMatch(/still issuing/i);
+    expect(assertMarkPayable("DRAFT", null).ok).toBe(false);
+    expect(assertMarkPayable("PAID", s3).ok).toBe(false);
+    expect(assertMarkPayable("VOID", null).ok).toBe(false);
   });
 
-  it("assertVoidable: DRAFT and ISSUED can be voided; PAID/VOID cannot", () => {
+  it("assertVoidable: DRAFT, ISSUING and ISSUED can be voided; PAID/VOID cannot", () => {
     expect(assertVoidable("DRAFT").ok).toBe(true);
+    expect(assertVoidable("ISSUING").ok).toBe(true); // operator lever to clear a stuck issuance
     expect(assertVoidable("ISSUED").ok).toBe(true);
     expect(assertVoidable("PAID").ok).toBe(false);
     expect(assertVoidable("VOID").ok).toBe(false);
   });
 
-  it("assertPdfServable: blocks only VOID", () => {
-    expect(assertPdfServable("DRAFT").ok).toBe(true);
-    expect(assertPdfServable("ISSUED").ok).toBe(true);
-    expect(assertPdfServable("PAID").ok).toBe(true);
-    expect(assertPdfServable("VOID").ok).toBe(false);
+  it("assertPdfServable: DRAFT previews; ISSUED/PAID serve frozen; VOID and s3Path-null incomplete are blocked", () => {
+    const s3 = "invoices/x.pdf";
+    expect(assertPdfServable("DRAFT", null).ok).toBe(true); // on-demand preview
+    expect(assertPdfServable("ISSUED", s3).ok).toBe(true);
+    expect(assertPdfServable("PAID", s3).ok).toBe(true);
+    expect(assertPdfServable("VOID", s3).ok).toBe(false);
+    // A post-DRAFT row with no frozen copy must NOT be re-rendered — 'incomplete'.
+    expect(assertPdfServable("ISSUING", null).ok).toBe(false);
+    expect(assertPdfServable("ISSUING", null).error).toMatch(/incomplete/i);
+    expect(assertPdfServable("ISSUED", null).ok).toBe(false); // stuck finalize
   });
 });
 
