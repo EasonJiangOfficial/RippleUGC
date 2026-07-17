@@ -64,4 +64,10 @@ describe("gated creator layouts call redirectIfCreatorNavLocked", () => {
     await Page();
     expect(redirectIfCreatorNavLocked).toHaveBeenCalledWith("/video-feedback");
   });
+
+  it("/dashboard/feedback layout", async () => {
+    const { default: Layout } = await import("@/app/dashboard/feedback/layout");
+    await Layout({ children: <div>child</div> });
+    expect(redirectIfCreatorNavLocked).toHaveBeenCalledWith("/dashboard/feedback");
+  });
 });

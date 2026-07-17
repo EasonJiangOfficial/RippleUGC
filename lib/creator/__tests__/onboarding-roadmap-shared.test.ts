@@ -169,7 +169,7 @@ describe("isNavUnlocked", () => {
     expect(isNavUnlocked(href, late)).toBe(true);
   });
 
-  it.each(["/dashboard/portfolio", "/referrals"] as const)("locks %s until publish", (href) => {
+  it.each(["/dashboard/portfolio", "/referrals", "/dashboard/feedback"] as const)("locks %s until publish", (href) => {
     const mid = buildCreatorOnboardingRoadmap({
       ...base,
       campaignCount: 1,
@@ -216,6 +216,7 @@ describe("navLockReason", () => {
     ["/video-feedback", "Publish your first video"],
     ["/dashboard/portfolio", "Publish your first video"],
     ["/referrals", "Publish your first video"],
+    ["/dashboard/feedback", "Publish your first video"],
   ] as const)("%s → \"Locked — %s to unlock\" while incomplete", (href, stepTitle) => {
     expect(navLockReason(href, early)).toBe(`Locked — ${stepTitle} to unlock`);
   });
@@ -228,6 +229,7 @@ describe("navLockReason", () => {
     "/video-feedback",
     "/dashboard/portfolio",
     "/referrals",
+    "/dashboard/feedback",
   ] as const)("%s → null once every step is completed", (href) => {
     expect(navLockReason(href, late)).toBeNull();
   });
@@ -300,6 +302,7 @@ describe("navLockReason", () => {
       "/video-feedback",
       "/dashboard/portfolio",
       "/referrals",
+      "/dashboard/feedback",
       "/dashboard",
     ];
     for (const href of routes) {

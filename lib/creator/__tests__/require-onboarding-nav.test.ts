@@ -130,6 +130,7 @@ describe("redirectIfCreatorNavLocked", () => {
     ["/dashboard/portfolio", "publish"],
     ["/referrals", "publish"],
     ["/video-feedback", "publish"],
+    ["/dashboard/feedback", "publish"],
   ] as const)("redirects locked $href to the next onboarding step", async (href, blockedStep) => {
     const signals = {
       campaignCount: blockedStep === "campaign" ? 0 : 1,

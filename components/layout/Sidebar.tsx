@@ -42,6 +42,7 @@ import {
   Lock,
   ClipboardCheck,
   ShieldCheck,
+  MessageSquare,
 } from "lucide-react";
 import { useSession } from "next-auth/react";
 import { fullLogout } from "@/lib/auth/logout";
@@ -121,6 +122,13 @@ const creatorCoreNavigation: CreatorNavItem[] = [
   { name: "Profile & Portfolio", href: "/dashboard/profile", icon: Globe },
   { name: "Video Feedback", href: "/video-feedback", icon: Brain, maxOnly: true },
   { name: "Accounts", href: "/accounts", icon: Share2 },
+  // Redesign Phase 1 (P0 net-new surface): a creator-side mirror of the
+  // brand approvals/feedback queue — aggregate rejections + VA revision
+  // notes that previously had no in-app list view (only per-post on
+  // app/posts/[id]). NOT plan-gated (rejections/revisions can happen on any
+  // plan) — locked via NAV_RULES until "publish" like its dashboard/profile
+  // + video-feedback siblings (no feedback exists before a first post ships).
+  { name: "Feedback Received", href: "/dashboard/feedback", icon: MessageSquare },
 ];
 
 const creatorExtendedNavigation: CreatorNavItem[] = [

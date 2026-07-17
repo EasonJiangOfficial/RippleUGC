@@ -134,6 +134,7 @@ const NAV_RULES: Record<string, CreatorOnboardingStepId> = {
   "/dashboard/portfolio": "publish",
   "/referrals": "publish",
   "/video-feedback": "publish",
+  "/dashboard/feedback": "publish",
 };
 
 export function isNavUnlocked(href: string, steps: CreatorOnboardingStep[]): boolean {
