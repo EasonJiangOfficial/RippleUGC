@@ -169,6 +169,32 @@ describe("CreatorProfileView", () => {
     expect(screen.queryByText(/View full portfolio/)).toBeNull();
   });
 
+  it("the generated-site CTA carries nofollow alongside the existing safe rel values", () => {
+    // generatedSiteUrl is creator-controlled (user-provided outbound URL) — it
+    // must not be a followable/indexable link on the public profile.
+    render(<CreatorProfileView profile={makeProfile()} />);
+    const cta = screen.getByRole("link", { name: /View full portfolio/ }) as HTMLAnchorElement;
+    expect(cta.getAttribute("href")).toBe("https://jane.rippleugc.com");
+    // Assert the FULL rel value — nofollow must be ADDED, not replace noopener/noreferrer.
+    expect(cta.getAttribute("rel")).toBe("nofollow noopener noreferrer");
+  });
+
+  it("does NOT add nofollow to internal navigation links (in-page anchor + directory back-link)", () => {
+    // Scope check: nofollow is for the user-controlled outbound generatedSiteUrl
+    // only. Internal links (the #contact hero CTA, the /marketplace back-link)
+    // must stay followable/indexable — they are our own site's navigation.
+    render(<CreatorProfileView profile={makeProfile()} />);
+    const heroCta = screen.getByRole("link", { name: /Work with Jane/ }) as HTMLAnchorElement;
+    expect(heroCta.getAttribute("href")).toBe("#contact");
+    // getAttribute returns null when the attribute is absent — normalize to ""
+    // so `.not.toContain` asserts against a string rather than throwing on null.
+    expect(heroCta.getAttribute("rel") ?? "").not.toContain("nofollow");
+
+    const backLink = screen.getByRole("link", { name: /Browse all creators/ }) as HTMLAnchorElement;
+    expect(backLink.getAttribute("href")).toBe("/marketplace");
+    expect(backLink.getAttribute("rel") ?? "").not.toContain("nofollow");
+  });
+
   it("omits empty sections without crashing", () => {
     render(
       <CreatorProfileView
