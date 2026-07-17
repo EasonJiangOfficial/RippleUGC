@@ -3,8 +3,8 @@
 import { useEffect, useState } from "react";
 import { useParams, useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
-import { GlassCard } from "@/components/ui/GlassCard";
-import { Spinner } from "@/components/ui/Spinner";
+import { Card } from "@/components/shadcn/card";
+import { RippleLoader } from "@/components/shadcn/ripple-loader";
 import { motion } from "framer-motion";
 import { format } from "date-fns";
 import { timeAgo } from "@/lib/relative-time";
@@ -113,8 +113,8 @@ export default function VideoDetailPage() {
 
   if (isLoading) {
     return (
-      <div className="flex h-[50vh] items-center justify-center">
-        <Spinner size="lg" />
+      <div className="relative flex h-[50vh] items-center justify-center">
+        <RippleLoader variant="drop" className="absolute" />
       </div>
     );
   }
@@ -177,7 +177,7 @@ export default function VideoDetailPage() {
       {/* ─── Top section: Thumbnail + Info ──────────────────────────────── */}
       <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
         {/* Thumbnail */}
-        <GlassCard className="!p-0 overflow-hidden md:col-span-1">
+        <Card className="p-0 overflow-hidden md:col-span-1">
           <div className="aspect-[9/16] bg-black/20 dark:bg-white/5 relative">
             {thumbnailUrl && !thumbBroken ? (
               <img
@@ -196,12 +196,12 @@ export default function VideoDetailPage() {
               </div>
             )}
           </div>
-        </GlassCard>
+        </Card>
 
         {/* Info */}
         <div className="md:col-span-2 space-y-4">
           {/* Description */}
-          <GlassCard className="!p-5">
+          <Card className="p-5">
             <div className="space-y-3">
               <p className="text-themed leading-relaxed">
                 {video.caption ?? <span className="text-themed-dim italic">No description</span>}
@@ -223,32 +223,32 @@ export default function VideoDetailPage() {
                 </Link>
               </div>
             </div>
-          </GlassCard>
+          </Card>
 
           {/* Stats overview */}
           <div className="grid grid-cols-3 gap-3">
-            <GlassCard className="!p-4 text-center">
+            <Card className="p-4 text-center">
               <Eye className="w-5 h-5 mx-auto mb-1.5 text-blue-500" />
               <p className="text-2xl font-bold text-themed">{fmtCount(video.totalViews)}</p>
               <p className="text-xs text-themed-dim mt-0.5">Views</p>
-            </GlassCard>
-            <GlassCard className="!p-4 text-center">
+            </Card>
+            <Card className="p-4 text-center">
               <Heart className="w-5 h-5 mx-auto mb-1.5 text-blue-400" />
               <p className="text-2xl font-bold text-themed">{fmtCount(video.totalLikes)}</p>
               <p className="text-xs text-themed-dim mt-0.5">Likes</p>
-            </GlassCard>
-            <GlassCard className="!p-4 text-center">
+            </Card>
+            <Card className="p-4 text-center">
               <MessageCircle className="w-5 h-5 mx-auto mb-1.5 text-blue-400" />
               <p className="text-2xl font-bold text-themed">{fmtCount(video.totalComments)}</p>
               <p className="text-xs text-themed-dim mt-0.5">Comments</p>
-            </GlassCard>
+            </Card>
           </div>
         </div>
       </div>
 
       {/* ─── Revenue card ──────────────────────────────────────────────── */}
       {totalEarned > 0 && (
-        <GlassCard className="!p-5">
+        <Card className="p-5">
           <div className="flex items-center gap-2 mb-4">
             <DollarSign className="w-5 h-5 text-emerald-400" />
             <h3 className="text-sm font-semibold text-themed">Estimated Revenue</h3>
@@ -272,11 +272,11 @@ export default function VideoDetailPage() {
               </p>
             </div>
           </div>
-        </GlassCard>
+        </Card>
       )}
 
       {/* ─── Platform breakdown ───────────────────────────────────────── */}
-      <GlassCard className="!p-5">
+      <Card className="p-5">
         <h3 className="text-sm font-semibold text-themed mb-4">Platform Performance</h3>
         <div className="space-y-3">
           {video.posts.map((post) => {
@@ -346,7 +346,7 @@ export default function VideoDetailPage() {
             );
           })}
         </div>
-      </GlassCard>
+      </Card>
     </div>
   );
 }

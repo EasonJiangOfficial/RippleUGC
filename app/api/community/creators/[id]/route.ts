@@ -43,6 +43,7 @@ import { getPublicProfileUrls } from "@/lib/marketplace/public-url";
 import { selfHealingThumbUrl } from "@/lib/inspiration/thumbnail-proxy";
 import { resolveDisplayImage } from "@/lib/resolve-image";
 import { removeCreatorFromOrg } from "@/lib/remove-creator";
+import { RemoveCreatorConflictError } from "@/lib/remove-creator-errors";
 import type { DashboardPlatform } from "@/lib/community/dashboard-types";
 import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
 
@@ -348,7 +349,27 @@ async function deleteHandler(
     );
   }
 
-  const result = await removeCreatorFromOrg(leader.communityId, creatorId);
+  // (J10-2) The removal tx holds the creator-lifecycle advisory lock for up to
+  // 60s and can block behind a concurrent account-delete of the same creator. A
+  // terminal interactive-transaction timeout is translated by the engine into a
+  // typed RemoveCreatorConflictError — map it to a retryable 409 (mirrors the
+  // reassign route's P2028→409) instead of letting withJsonErrorBoundary 500 it.
+  let result;
+  try {
+    result = await removeCreatorFromOrg(
+      leader.communityId,
+      creatorId,
+      leader.userId,
+    );
+  } catch (err) {
+    if (err instanceof RemoveCreatorConflictError) {
+      return NextResponse.json(
+        { error: "That removal timed out, please try again" },
+        { status: 409 },
+      );
+    }
+    throw err;
+  }
 
   if (!result.removed) {
     return NextResponse.json(

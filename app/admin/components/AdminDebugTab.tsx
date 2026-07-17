@@ -171,7 +171,7 @@ export default function AdminDebugTab({
                               fetch: "text-amber-400 bg-amber-500/10",
                               console: "text-red-400 bg-red-500/10",
                               error: "text-red-400 bg-red-500/10",
-                              rejection: "text-purple-400 bg-purple-500/10",
+                              rejection: "text-blue-400 bg-blue-500/10",
                             };
                             return (
                               <div key={i} className="px-3 py-2 border-b border-themed last:border-0 text-xs">

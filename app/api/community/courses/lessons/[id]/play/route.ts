@@ -27,7 +27,20 @@ export async function GET(
   }
 
   const { error } = await requireCommunityMember(lesson.module.course.brandId);
-  if (error) return error;
+  if (error) {
+    // J3-2: collapse the impersonation community-MISMATCH 404 ("Community not
+    // found") into the SAME lesson-not-found 404 body. Otherwise an impersonating
+    // leader can distinguish "published lesson in another community" (the
+    // reconcile 404) from "no such lesson" (the read-check 404) and enumerate
+    // which opaque lesson ids are published in OTHER communities. The reconcile
+    // mismatch is the ONLY 404 requireCommunityMember returns (401/403 are its
+    // other outcomes), and it only ever fires while impersonating — so the 401
+    // and the non-member 403 signals pass through unchanged.
+    if (error.status === 404) {
+      return NextResponse.json({ error: "Lesson not found" }, { status: 404 });
+    }
+    return error;
+  }
 
   const url = await createSignedDownloadUrl(path);
   return NextResponse.json({ url, contentType: lesson.contentType });

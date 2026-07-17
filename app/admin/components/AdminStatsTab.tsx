@@ -2,6 +2,7 @@
 
 import { useState, useEffect, useCallback } from "react";
 import { motion } from "framer-motion";
+import { RippleLoader } from "@/components/shadcn/ripple-loader";
 import {
   AreaChart,
   Area,
@@ -243,7 +244,7 @@ export default function AdminStatsTab({
       {/* Service Cost Cards */}
       {usageLoading && !usageData ? (
         <div className="flex items-center justify-center py-12">
-          <Loader2 className="w-6 h-6 animate-spin text-themed-muted" />
+          <RippleLoader variant="inline" />
         </div>
       ) : usageData ? (
         <>

@@ -3,7 +3,8 @@
 import { useCallback, useEffect, useState, useMemo, useRef } from "react";
 import { useParams, useRouter } from "next/navigation";
 import Link from "next/link";
-import { GlassCard } from "@/components/ui/GlassCard";
+import { Card } from "@/components/shadcn/card";
+import { RippleLoader } from "@/components/shadcn/ripple-loader";
 import { Spinner } from "@/components/ui/Spinner";
 import { DateTimePicker } from "@/components/ui/DateTimePicker";
 import { VideoLinks } from "@/components/ui/VideoLinks";
@@ -1592,8 +1593,8 @@ export default function CampaignDetailPage() {
 
   if (isLoading) {
     return (
-      <div className="flex h-[50vh] items-center justify-center">
-        <Spinner size="lg" />
+      <div className="relative flex h-[50vh] items-center justify-center">
+        <RippleLoader variant="drop" className="absolute" />
       </div>
     );
   }
@@ -1832,7 +1833,7 @@ export default function CampaignDetailPage() {
       {campaign.brandId && <DocumentList campaignId={campaign.id} />}
 
       {/* Default Hashtags */}
-      <GlassCard className="p-4">
+      <Card className="p-4">
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-2">
             <Hash className="w-4 h-4 text-blue-500" />
@@ -1885,10 +1886,10 @@ export default function CampaignDetailPage() {
             {campaign.defaultHashtags || "No default hashtags set"}
           </p>
         )}
-      </GlassCard>
+      </Card>
 
       {/* Daily Video Target */}
-      <GlassCard className="p-4">
+      <Card className="p-4">
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-2">
             <CalendarClock className="w-4 h-4 text-blue-500" />
@@ -1935,7 +1936,7 @@ export default function CampaignDetailPage() {
             {campaign.dailyVideos ?? 1} video{(campaign.dailyVideos ?? 1) !== 1 ? "s" : ""} per day
           </p>
         )}
-      </GlassCard>
+      </Card>
 
       {/* Stats */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4" data-tutorial="campaign-stats">
@@ -1960,20 +1961,36 @@ export default function CampaignDetailPage() {
           const Icon = stat.icon;
           return (
             <motion.div key={stat.label} initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: i * 0.07 }}>
-              <GlassCard className="flex items-center gap-4 p-5 min-w-0">
+              <Card className="flex items-center gap-4 p-5 min-w-0">
                 <div className={`p-3 rounded-xl ${stat.bg} border border-themed shrink-0`}>
                   <Icon className={`w-5 h-5 ${stat.color}`} />
                 </div>
                 <div className="min-w-0 flex-1">
-                  <div className="flex items-center justify-between gap-2">
+                  {/* flex-wrap (not justify-between on a single nowrap line):
+                      at narrow card widths (e.g. lg:grid-cols-4 on medium
+                      viewports) a `justify-between` row squeezes the title
+                      toward 0 width via its flex-shrink auto-min-size, since
+                      the 3-button toggle is shrink-0 and claims whatever
+                      space it needs — the title can end up reduced to a
+                      sliver of a single character sitting right against the
+                      toggle (looks like the toggle is "on top of" the
+                      title). Wrapping lets the toggle drop to its own line,
+                      right-aligned via ml-auto, so the title is always
+                      rendered at full (or gracefully truncated) width. */}
+                  <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
                     <p className="text-xs text-themed-dim truncate">{stat.label}</p>
                     {"scopeToggle" in stat && stat.scopeToggle && (
-                      <div className="flex gap-0.5 p-0.5 surface-secondary border border-themed rounded-md shrink-0">
+                      <div
+                        role="group"
+                        aria-label="Earnings range"
+                        className="flex gap-0.5 p-0.5 surface-secondary border border-themed rounded-md shrink-0 ml-auto"
+                      >
                         {(["day", "month", "all"] as const).map((s) => (
                           <button
                             key={s}
                             type="button"
                             onClick={() => setEarningsScope(s)}
+                            aria-pressed={earningsScope === s}
                             className={`px-2 py-0.5 rounded-[5px] text-[10px] font-medium transition-colors ${
                               earningsScope === s
                                 ? "bg-black/10 dark:bg-white/10 text-themed"
@@ -1988,7 +2005,7 @@ export default function CampaignDetailPage() {
                   </div>
                   <p className="text-2xl font-bold text-themed truncate tabular-nums">{stat.value}</p>
                 </div>
-              </GlassCard>
+              </Card>
             </motion.div>
           );
         })}
@@ -2010,7 +2027,7 @@ export default function CampaignDetailPage() {
       )}
       <div className="grid grid-cols-1 md:grid-cols-2 2xl:grid-cols-4 gap-4" data-tutorial="campaign-accounts">
         {/* Instagram */}
-        <GlassCard className="p-5">
+        <Card className="p-5">
           <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
             <div className="flex items-center gap-3">
               <div className="p-2 rounded-xl bg-[var(--color-primary)]/10 border border-themed">
@@ -2077,10 +2094,10 @@ export default function CampaignDetailPage() {
             platformLabel="Instagram"
             syncing={syncingPlatform === "INSTAGRAM"}
           />
-        </GlassCard>
+        </Card>
 
         {/* TikTok */}
-        <GlassCard className="p-5">
+        <Card className="p-5">
           <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
             <div className="flex items-center gap-3">
               <div className="p-2 rounded-xl bg-black/40 dark:bg-black/40 border border-themed">
@@ -2149,11 +2166,11 @@ export default function CampaignDetailPage() {
             platformLabel="TikTok"
             syncing={syncingPlatform === "TIKTOK"}
           />
-        </GlassCard>
+        </Card>
 
         {/* YouTube — no Auto Warmup (YouTube uses an API-only flow, no
             browser bot, so warmup never applies). */}
-        <GlassCard className="p-5">
+        <Card className="p-5">
           <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
             <div className="flex items-center gap-3">
               <div className="p-2 rounded-xl bg-[var(--chart-youtube)]/15 border border-themed">
@@ -2216,11 +2233,11 @@ export default function CampaignDetailPage() {
             platformLabel="YouTube"
             syncing={syncingPlatform === "YOUTUBE"}
           />
-        </GlassCard>
+        </Card>
 
         {/* Facebook — PFM-managed like Instagram (token lifecycle handled by
             Post-for-Me; no Auto Warmup, same as YouTube). */}
-        <GlassCard className="p-5">
+        <Card className="p-5">
           <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
             <div className="flex items-center gap-3">
               <div className="p-2 rounded-xl bg-[var(--chart-facebook)]/15 border border-themed">
@@ -2286,7 +2303,7 @@ export default function CampaignDetailPage() {
             platformLabel="Facebook"
             syncing={syncingPlatform === "FACEBOOK"}
           />
-        </GlassCard>
+        </Card>
       </div>
 
       {/* Campaign engagement metrics — aggregate views/likes/comments/
@@ -2296,7 +2313,7 @@ export default function CampaignDetailPage() {
       <CampaignStatsCard campaignId={id} />
 
       {/* Activity Chart */}
-      <GlassCard className="p-6 space-y-5">
+      <Card className="p-5 space-y-5">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div>
             <h2 className="text-base font-semibold text-themed">Post Activity</h2>
@@ -2350,7 +2367,7 @@ export default function CampaignDetailPage() {
             </div>
           )}
         </div>
-      </GlassCard>
+      </Card>
 
       {/* Scheduled Posts */}
       <div data-tutorial="campaign-posts">
@@ -2420,7 +2437,7 @@ export default function CampaignDetailPage() {
       </div>
 
       {/* Revenue Tracking */}
-      <GlassCard className="p-6">
+      <Card className="p-5">
         <div className="flex items-center justify-between mb-5">
           <div className="flex items-center gap-3">
             <div className="p-2 rounded-xl bg-emerald-500/10 border border-emerald-500/20">
@@ -2914,7 +2931,7 @@ export default function CampaignDetailPage() {
         {/* Display-only Current / Projected / Realistic — same lib math as
             the finances page, scoped to this campaign (never feeds payouts). */}
         <CampaignIncomeOutlook campaignId={campaign.id} />
-      </GlassCard>
+      </Card>
 
       {/* Video Inspiration — Pro only */}
       <div className="relative">

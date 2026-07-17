@@ -30,7 +30,7 @@
  *    account" button, which hides itself once enabled — so the two never overlap.
  */
 import { useSession } from "next-auth/react";
-import { Spinner } from "@/components/ui/Spinner";
+import { RippleLoader } from "@/components/shadcn/ripple-loader";
 import { CreatorSettingsSections } from "@/components/settings/CreatorSettingsSections";
 import { BrandSettingsSections } from "@/components/settings/BrandSettingsSections";
 import { CommunitySettingsSections } from "@/components/settings/CommunitySettingsSections";
@@ -53,8 +53,8 @@ export default function SettingsPage() {
 
   if (status === "loading") {
     return (
-      <div className="flex h-[50vh] items-center justify-center">
-        <Spinner size="lg" />
+      <div className="relative flex h-[50vh] items-center justify-center">
+        <RippleLoader variant="drop" className="absolute" />
       </div>
     );
   }

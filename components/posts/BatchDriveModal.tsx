@@ -24,8 +24,8 @@ import {
 } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
-import { Spinner } from "@/components/ui/Spinner";
-import { GlassCard } from "@/components/ui/GlassCard";
+import { RippleLoader } from "@/components/shadcn/ripple-loader";
+import { Card } from "@/components/shadcn/card";
 import { useToast } from "@/lib/toast-context";
 import { DateTimePicker } from "@/components/ui/DateTimePicker";
 
@@ -733,7 +733,7 @@ export function BatchDriveModal({ open, onClose, campaigns, onBatchComplete }: B
             transition={{ type: "spring", duration: 0.5, bounce: 0.25 }}
             className="relative z-10 w-full max-w-4xl mx-4 my-8"
           >
-            <GlassCard className="!p-0 overflow-hidden">
+            <Card className="p-0 overflow-hidden">
               {/* Header */}
               <div className="flex items-center justify-between p-6 border-b border-black/10 dark:border-white/10">
                 <div className="flex items-center gap-3">
@@ -852,7 +852,7 @@ export function BatchDriveModal({ open, onClose, campaigns, onBatchComplete }: B
                   {/* ─── Scanning spinner ──────────────────────────────────── */}
                   {scanning && (
                     <div className="flex flex-col items-center justify-center py-12 gap-3">
-                      <Spinner size="lg" />
+                      <RippleLoader variant="inline" />
                       <p className="text-sm text-themed-muted">Scanning folder for videos...</p>
                     </div>
                   )}
@@ -1405,7 +1405,7 @@ export function BatchDriveModal({ open, onClose, campaigns, onBatchComplete }: B
                   )}
                 </div>
               )}
-            </GlassCard>
+            </Card>
           </motion.div>
         </div>
       )}

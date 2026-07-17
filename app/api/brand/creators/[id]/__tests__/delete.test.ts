@@ -29,6 +29,9 @@ vi.mock("@/lib/remove-creator", () => ({
 }));
 
 import { DELETE } from "@/app/api/brand/creators/[id]/route";
+// The typed conflict lives in its OWN module (NOT mocked above), so `instanceof`
+// holds identically in the route and here.
+import { RemoveCreatorConflictError } from "@/lib/remove-creator-errors";
 
 const req = () =>
   new NextRequest("http://localhost/api/brand/creators/creator-1", {
@@ -59,8 +62,9 @@ describe("DELETE /api/brand/creators/[id]", () => {
     const body = await res.json();
     expect(body).toEqual({ removed: true, detachedAccounts: 1 });
 
-    // Keyed on the SESSION brandId, never a request value (IDOR-safe).
-    expect(mockRemove).toHaveBeenCalledWith("brand-1", "creator-1");
+    // Keyed on the SESSION brandId + threads the remover userId (never a
+    // request value — IDOR-safe).
+    expect(mockRemove).toHaveBeenCalledWith("brand-1", "creator-1", "brand-1");
   });
 
   it("propagates the 401/403 from requireBrandSession (unauthorized)", async () => {
@@ -89,7 +93,7 @@ describe("DELETE /api/brand/creators/[id]", () => {
     const res = await DELETE(req(), params("other-orgs-creator"));
     expect(res.status).toBe(404);
     // Still scoped to the caller's own brandId — never touched another org.
-    expect(mockRemove).toHaveBeenCalledWith("brand-1", "other-orgs-creator");
+    expect(mockRemove).toHaveBeenCalledWith("brand-1", "other-orgs-creator", "brand-1");
   });
 
   it("rejects removing the brand's own org/self id with 400", async () => {
@@ -107,12 +111,28 @@ describe("DELETE /api/brand/creators/[id]", () => {
     });
     const res = await DELETE(req(), params("creator-1"));
     expect(res.status).toBe(200);
-    expect(mockRemove).toHaveBeenCalledWith("brand-1", "creator-1");
+    expect(mockRemove).toHaveBeenCalledWith("brand-1", "creator-1", "manager-1");
   });
 
   it("idempotent: a second remove of an already-removed creator → 404", async () => {
     mockRemove.mockResolvedValue({ removed: false, detachedAccounts: 0 });
     const res = await DELETE(req(), params("creator-1"));
     expect(res.status).toBe(404);
+  });
+
+  it("(J10-2) maps the engine's RemoveCreatorConflictError (tx timeout) to a retryable 409, never a 500", async () => {
+    mockRemove.mockRejectedValueOnce(
+      new RemoveCreatorConflictError("brand-1", "creator-1"),
+    );
+    const res = await DELETE(req(), params("creator-1"));
+    expect(res.status).toBe(409);
+    const body = await res.json();
+    expect(body.error).toMatch(/timed out/i);
+  });
+
+  it("(J10-2) a NON-conflict engine error still surfaces as a 500 via the boundary (the catch is scoped to the typed conflict, not a blanket 409)", async () => {
+    mockRemove.mockRejectedValueOnce(new Error("db exploded"));
+    const res = await DELETE(req(), params("creator-1"));
+    expect(res.status).toBe(500);
   });
 });

@@ -25,7 +25,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { GlassCard } from "@/components/ui/GlassCard";
+import { Card } from "@/components/shadcn/card";
 import { Button } from "@/components/ui/Button";
 import { Spinner } from "@/components/ui/Spinner";
 import { openOAuthPopup, watchPopupClosed } from "@/lib/oauth-popup";
@@ -221,7 +221,7 @@ export function StepTour({ campaign, onFinish, finishing, onBack }: StepTourProp
       </motion.div>
 
       <motion.div variants={stepItemVariants}>
-        <GlassCard className="p-0 overflow-hidden">
+        <Card className="p-0 overflow-hidden">
           <AnimatePresence mode="wait">
             <motion.div
               key={panel}
@@ -267,7 +267,7 @@ export function StepTour({ campaign, onFinish, finishing, onBack }: StepTourProp
               )}
             </motion.div>
           </AnimatePresence>
-        </GlassCard>
+        </Card>
       </motion.div>
 
       {/* Navigation */}

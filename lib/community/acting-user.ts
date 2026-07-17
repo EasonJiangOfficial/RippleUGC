@@ -32,12 +32,21 @@ export interface ActingUserResult {
   actingUserId: string;
   /** True when a valid, live impersonation session is in effect. */
   impersonating: boolean;
+  /**
+   * When `impersonating`, the org the impersonation is bound to (the cookie's
+   * `leaderId`, === the org the session controls). `null` when acting as self.
+   * Callers on COMMUNITY-scoped surfaces reconcile this against the accessed
+   * `communityId` so a leader of A "viewing as" a member shared with B cannot
+   * read B's community through the impersonation (CJ-7).
+   */
+  leaderId: string | null;
   error: null;
 }
 
 export interface ActingUserError {
   actingUserId: null;
   impersonating: false;
+  leaderId: null;
   error: NextResponse;
 }
 
@@ -60,6 +69,7 @@ export async function resolveActingUserId(sessionUserId?: string): Promise<
       return {
         actingUserId: null,
         impersonating: false,
+        leaderId: null,
         error:
           sessionResult.error ??
           NextResponse.json({ error: "Unauthorized" }, { status: 401 }),
@@ -85,7 +95,7 @@ export async function resolveActingUserId(sessionUserId?: string): Promise<
   // No (valid) cookie → act as self. (Cheap exit before any extra DB work — the
   // community-id resolution below only runs when a signed claim is present.)
   if (!claim) {
-    return { actingUserId: userId, impersonating: false, error: null };
+    return { actingUserId: userId, impersonating: false, leaderId: null, error: null };
   }
 
   // Resolve the org the live session controls (its own org for a BRAND login, or
@@ -101,17 +111,20 @@ export async function resolveActingUserId(sessionUserId?: string): Promise<
   const orgId = brand.error ? null : brand.brandId;
 
   if (!orgId || claim.leaderId !== orgId) {
-    return { actingUserId: userId, impersonating: false, error: null };
+    return { actingUserId: userId, impersonating: false, leaderId: null, error: null };
   }
 
   const validClaim = await validateImpersonationClaimForSession(orgId, claim);
   if (!validClaim) {
-    return { actingUserId: userId, impersonating: false, error: null };
+    return { actingUserId: userId, impersonating: false, leaderId: null, error: null };
   }
 
   return {
     actingUserId: validClaim.creatorId,
     impersonating: true,
+    // The org this impersonation is bound to (=== the controlled orgId). Callers
+    // reconcile this against the accessed communityId (CJ-7).
+    leaderId: orgId,
     error: null,
   };
 }

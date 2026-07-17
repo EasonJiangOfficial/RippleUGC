@@ -3,7 +3,7 @@
 import { useEffect } from "react";
 import { useRouter, usePathname } from "next/navigation";
 import { useSession } from "next-auth/react";
-import { Spinner } from "@/components/ui/Spinner";
+import { RippleLoader } from "@/components/shadcn/ripple-loader";
 import { usePlanStatus } from "@/lib/plan/use-plan-status";
 
 /**
@@ -17,8 +17,8 @@ import { usePlanStatus } from "@/lib/plan/use-plan-status";
  * `/reconcile`, blocking everything else.
  *
  * Mirrors TrialGate: same fail-CLOSED behavior (a failed plan check never lets
- * gated content through), same blocking spinner while the check is in flight,
- * same skip for BRAND accounts (they have no creator campaign cap). It runs
+ * gated content through), same blocking RippleLoader while the check is in
+ * flight, same skip for BRAND accounts (they have no creator campaign cap). It runs
  * INSIDE TrialGate, so a trial decision is resolved first; only then can the
  * over-cap reconcile fire.
  *
@@ -75,11 +75,7 @@ export function ReconcileGate({ children }: { children: React.ReactNode }) {
   }
 
   if (planStatus.phase !== "resolved" || needsReconcile) {
-    return (
-      <div className="flex min-h-[60vh] items-center justify-center">
-        <Spinner size="lg" />
-      </div>
-    );
+    return <RippleLoader variant="drop" />;
   }
 
   return <>{children}</>;
