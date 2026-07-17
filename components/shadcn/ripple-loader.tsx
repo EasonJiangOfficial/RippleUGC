@@ -5,28 +5,41 @@ import * as React from "react"
 import { cn } from "@/lib/utils"
 
 /**
- * RippleLoader — the redesign's loading motif (plan §4), a water-drop
- * ripple: a small drop lands, four concentric rings emanate outward until
- * they visibly reach the edges of the viewport, and the overlay fades to
- * reveal the page as the last ring nears the edge. Pure CSS keyframes/
- * transitions — no per-frame JS. Two variants:
+ * RippleLoader — the redesign's loading motif: a one-shot water-drop reveal
+ * (owner spec, 2026-07-17). The choreography, in order:
  *
- *  - `drop`   full-screen: drop lands (~130ms) → 4 rings expand out to
- *             ~1.5x the viewport's longest side, staggered, easing out,
- *             fading/thinning as they grow (amplitude dies with distance)
- *             → the whole overlay fades ~250ms. One pass completes in
- *             ~1.15s (under the 1.2s budget). If the loader is still
- *             mounted after a pass (a genuinely long wait — Suspense/plan
- *             checks aren't fixed-duration), it replays rather than going
- *             blank, so every call site still renders sensibly no matter
- *             how long the real condition takes.
- *  - `inline` mini drop+ring cycle for containers/buttons — same visual
- *             language, no full-screen overlay, loops continuously.
+ *   1. CALM   (0–120ms)      screen is completely white — still water.
+ *   2. DROP   (120–500ms)    a droplet falls in from above and lands center.
+ *   3. SPLASH (500–780ms)    impact: the drop squashes and a rebound droplet
+ *                            pops up and falls back — the "plip".
+ *   4. RIPPLE (500–1650ms)   five feathered wave fronts disperse outward at
+ *                            near-constant speed (water waves don't ease-out),
+ *                            thinning and fading as amplitude dies with
+ *                            distance, until the lead ring passes the screen
+ *                            edge (165vmax covers any viewport). A faint
+ *                            expanding sheen tints the surface behind the
+ *                            rings so the whole screen reads as disturbed
+ *                            water, not just outlines.
+ *   5. REVEAL (1500–1950ms)  as the last rings near the edge the overlay —
+ *                            effect AND white background together — fades
+ *                            out, letting the page fade in beneath it.
  *
- * `prefers-reduced-motion: reduce` → rings are skipped entirely; a plain,
- * quick fade only (MANDATORY). The reduced-motion branch is the
- * load-bearing accessibility path and is covered by tests (a mutation
- * there must turn the suite red).
+ * Long waits: most call sites unmount the loader well before the reveal
+ * finishes. If one is still mounted 600ms AFTER the reveal has fully
+ * completed (a genuinely long condition — Suspense, plan checks), the white
+ * fades back in gently and the sequence replays from the droplet. The fade
+ * always completes before any replay — the v1 strobe (replaying mid-fade)
+ * is structurally impossible here.
+ *
+ * Two variants:
+ *  - `drop`   the full-screen reveal described above.
+ *  - `inline` a small steady-state drop+ring pulse for containers/buttons —
+ *             same visual language, loops continuously, no overlay.
+ *
+ * `prefers-reduced-motion: reduce` → no droplet, no rings, no replay; a
+ * plain quick fade only (MANDATORY accessibility path, test-covered). A CSS
+ * @media guard (.rl-motion) additionally suppresses every animated element
+ * before hydration resolves the JS preference.
  */
 
 // Effect-based detection (starts false, resolves after mount) so SSR and the
@@ -49,20 +62,23 @@ function usePrefersReducedMotion(): boolean {
   return reduced
 }
 
-const RING_COUNT = 4
-// Timing budget (ms), full-screen variant. Kept comfortably under the 1.2s
-// ceiling so the animation never reads as slow.
-const DROP_MS = 130
-const RING_STAGGER_MS = 130
-const RING_DURATION_MS = 620
-const FADE_DURATION_MS = 250
-// "mount to fully revealed" — the overlay starts fading as the last ring
-// (delay DROP_MS + 3*STAGGER = 520ms, ends 1140ms) nears the edge.
-const FADE_DELAY_MS = 900
-const TOTAL_CYCLE_MS = FADE_DELAY_MS + FADE_DURATION_MS // 1150ms, under the 1.2s budget
-// Brief invisible pause before replaying, only reached on genuinely long
-// waits (most call sites unmount the loader well before this).
-const CYCLE_PAUSE_MS = 200
+/* ── Timeline (ms from cycle start) ─────────────────────────────────────── */
+const CALM_MS = 120 // still white before the drop appears
+const DROP_FALL_MS = 380 // droplet fall duration
+const IMPACT_MS = CALM_MS + DROP_FALL_MS // 500 — the splash + first ring fire here
+const SPLASH_MS = 280 // squash + rebound droplet
+const RING_COUNT = 5
+const RING_STAGGER_MS = 140 // successive wave fronts
+const RING_TRAVEL_MS = 1150 // impact-center → past the screen edge
+// Lead ring reaches the edge region ≈ IMPACT+RING_TRAVEL (1650). The reveal
+// starts a touch earlier so the fade overlaps the rings' last stretch.
+const REVEAL_AT_MS = 1500
+const REVEAL_FADE_MS = 450
+const REVEAL_DONE_MS = REVEAL_AT_MS + REVEAL_FADE_MS // 1950
+// Replay only on genuinely long waits: hold fully-revealed, then fade the
+// white back before the next droplet. Next cycle starts at 3050ms.
+const REPLAY_HOLD_MS = 600
+const REPLAY_FADE_IN_MS = 500
 
 interface RippleLoaderProps {
   variant?: "drop" | "inline"
@@ -71,61 +87,124 @@ interface RippleLoaderProps {
 }
 
 const keyframes = `
-@keyframes rl-drop {
-  0%   { transform: scale(0.3); opacity: 0; }
-  55%  { transform: scale(1.2); opacity: 1; }
-  100% { transform: scale(1); opacity: 1; }
+@keyframes rl-drop-fall {
+  0%   { transform: translateY(-42vh) scale(0.55); opacity: 0; }
+  18%  { opacity: 1; }
+  100% { transform: translateY(0) scale(1); opacity: 1; }
 }
-@keyframes rl-ring {
-  0%   { transform: scale(0.02); opacity: 0.55; border-width: 5px; }
-  25%  { opacity: 0.4; }
-  100% { transform: scale(1.5); opacity: 0; border-width: 0.5px; }
+@keyframes rl-splash {
+  0%   { transform: scale(1, 1); opacity: 1; }
+  35%  { transform: scale(1.55, 0.45); opacity: 0.9; }
+  70%  { transform: scale(0.7, 1.2); opacity: 0.5; }
+  100% { transform: scale(0.4, 0.4); opacity: 0; }
 }
-@keyframes rl-ring-inline {
-  0%   { transform: scale(0.3); opacity: 0.6; border-width: 2px; }
-  100% { transform: scale(1); opacity: 0; border-width: 0.5px; }
+@keyframes rl-rebound {
+  0%   { transform: translateY(0) scale(0.5); opacity: 0; }
+  30%  { transform: translateY(-2.4rem) scale(0.85); opacity: 0.9; }
+  60%  { transform: translateY(-3rem) scale(0.7); opacity: 0.7; }
+  100% { transform: translateY(0) scale(0.35); opacity: 0; }
 }
-@keyframes rl-pulse-dot {
-  0%, 100% { transform: scale(0.6); opacity: 0.5; }
-  50%      { transform: scale(1); opacity: 1; }
+/* Wave fronts travel at near-constant speed — amplitude (opacity/thickness
+   via the feathered gradient) decays, velocity barely does. */
+@keyframes rl-wavefront {
+  0%   { transform: scale(0.015); opacity: 0.62; }
+  30%  { opacity: 0.44; }
+  100% { transform: scale(1); opacity: 0; }
+}
+/* Faint expanding sheen behind the rings — the disturbed-surface tint. */
+@keyframes rl-sheen {
+  0%   { transform: scale(0.02); opacity: 0.5; }
+  60%  { opacity: 0.22; }
+  100% { transform: scale(1); opacity: 0; }
 }
 @keyframes rl-fade-in {
   from { opacity: 0; }
   to   { opacity: 1; }
 }
+@keyframes rl-pulse-dot {
+  0%, 100% { transform: scale(0.6); opacity: 0.5; }
+  50%      { transform: scale(1); opacity: 1; }
+}
+@keyframes rl-ring-inline {
+  0%   { transform: scale(0.3); opacity: 0.6; border-width: 2px; }
+  100% { transform: scale(1); opacity: 0; border-width: 0.5px; }
+}
 /*
  * Pre-hydration reduced-motion guard. usePrefersReducedMotion() starts false
  * and only resolves in an effect after mount, so SSR / the first client paint
- * would otherwise render animated rings for a prefers-reduced-motion user.
+ * would otherwise render animated elements for a prefers-reduced-motion user.
  * This @media branch ships in the markup and suppresses every animated element
  * (marked .rl-motion) BEFORE hydration — the !important beats the inline
- * animation/opacity styles. The JS reduced branch remains the post-hydration
- * source of truth (it drops the ring/drop markup entirely).
+ * animation styles. The JS reduced branch remains the post-hydration source of
+ * truth (it drops the animated markup entirely).
  */
 @media (prefers-reduced-motion: reduce) {
   .rl-motion { animation: none !important; opacity: 0 !important; }
 }
 `
 
+/** One feathered wave front. The radial-gradient band (transparent → tint →
+ *  transparent) reads as a raised water ridge rather than a hard outline;
+ *  successive fronts get thinner/fainter — amplitude decay. */
+function WaveFront({ index }: { index: number }) {
+  const delay = IMPACT_MS + index * RING_STAGGER_MS
+  // Band thickness and strength fall off with each successive front.
+  const band = 7 - index // % of the radius the ridge occupies
+  const strength = 32 - index * 5 // color-mix percentage of the tint
+  return (
+    <span
+      data-testid="ripple-ring"
+      aria-hidden
+      className="rl-motion absolute rounded-full"
+      style={{
+        width: "165vmax",
+        height: "165vmax",
+        background: `radial-gradient(circle,
+          transparent ${58 - band}%,
+          color-mix(in oklab, var(--color-primary) ${strength}%, transparent) ${58 - band / 2}%,
+          color-mix(in oklab, var(--color-primary) ${Math.round(strength * 0.55)}%, transparent) ${58 + band / 2}%,
+          transparent ${58 + band}%)`,
+        animationName: "rl-wavefront",
+        animationDuration: `${RING_TRAVEL_MS + index * 60}ms`,
+        // Constant-speed travel with only a whisper of terminal easing —
+        // water waves do not ease out.
+        animationTimingFunction: "cubic-bezier(0.3, 0.5, 0.55, 0.95)",
+        animationDelay: `${delay}ms`,
+        animationIterationCount: 1,
+        animationFillMode: "both",
+        opacity: 0,
+      }}
+    />
+  )
+}
+
 function FullScreenDrop({ label, reduced }: { label: string; reduced: boolean }) {
-  // One-shot-per-cycle bookkeeping only — no per-frame JS. `key={cycle}`
-  // remounts the animated children so their CSS keyframes restart cleanly;
-  // `revealed` drives the overlay's own opacity transition.
+  // Cycle bookkeeping only — no per-frame JS. `key={cycle}` remounts the
+  // animated children so their one-shot keyframes restart cleanly; `phase`
+  // drives the overlay's own opacity transition.
   const [cycle, setCycle] = React.useState(0)
-  const [revealed, setRevealed] = React.useState(false)
+  const [phase, setPhase] = React.useState<"running" | "revealed" | "refilling">("running")
 
   React.useEffect(() => {
     if (reduced) return
-    setRevealed(false)
-    // Fade STARTS at FADE_DELAY_MS (900ms) and, over FADE_DURATION_MS (250ms),
-    // COMPLETES at TOTAL_CYCLE_MS (1150ms). Replay only fires after the fade has
-    // fully completed plus a brief pause (1350ms) — never mid-fade, so a long
-    // wait never strobes the opacity back up while the overlay is still fading.
-    const revealTimer = setTimeout(() => setRevealed(true), FADE_DELAY_MS)
-    const loopTimer = setTimeout(() => setCycle((c) => c + 1), TOTAL_CYCLE_MS + CYCLE_PAUSE_MS)
+    setPhase("running")
+    // Reveal STARTS at REVEAL_AT_MS and COMPLETES at REVEAL_DONE_MS. The
+    // replay chain only begins REPLAY_HOLD_MS after the fade has fully
+    // finished, and re-whitens over REPLAY_FADE_IN_MS before the next
+    // droplet — the fade is never interrupted mid-flight.
+    const revealTimer = setTimeout(() => setPhase("revealed"), REVEAL_AT_MS)
+    const refillTimer = setTimeout(
+      () => setPhase("refilling"),
+      REVEAL_DONE_MS + REPLAY_HOLD_MS
+    )
+    const replayTimer = setTimeout(
+      () => setCycle((c) => c + 1),
+      REVEAL_DONE_MS + REPLAY_HOLD_MS + REPLAY_FADE_IN_MS
+    )
     return () => {
       clearTimeout(revealTimer)
-      clearTimeout(loopTimer)
+      clearTimeout(refillTimer)
+      clearTimeout(replayTimer)
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [reduced, cycle])
@@ -148,33 +227,68 @@ function FullScreenDrop({ label, reduced }: { label: string; reduced: boolean })
   return (
     <div
       data-testid="ripple-drop-cycle"
-      data-revealed={revealed ? "true" : "false"}
+      data-phase={phase}
       className="relative flex h-full w-full items-center justify-center transition-opacity"
-      style={{ transitionDuration: `${FADE_DURATION_MS}ms`, opacity: revealed ? 0 : 1 }}
+      style={{
+        transitionDuration:
+          phase === "refilling" ? `${REPLAY_FADE_IN_MS}ms` : `${REVEAL_FADE_MS}ms`,
+        transitionTimingFunction: "ease-out",
+        opacity: phase === "revealed" ? 0 : 1,
+      }}
     >
       <React.Fragment key={cycle}>
-        {/* falling droplet */}
+        {/* the falling droplet — gravity easing (accelerates into impact) */}
         <span
           data-testid="ripple-drop"
-          className="rl-motion absolute h-3 w-3 rounded-full bg-[var(--color-primary)]"
-          style={{ animation: `rl-drop ${DROP_MS}ms cubic-bezier(0.34, 1.56, 0.64, 1) both` }}
+          aria-hidden
+          className="rl-motion absolute h-3.5 w-3.5 rounded-full bg-[var(--color-primary)]"
+          style={{
+            animationName: "rl-drop-fall, rl-splash",
+            animationDuration: `${DROP_FALL_MS}ms, ${SPLASH_MS}ms`,
+            animationTimingFunction: "cubic-bezier(0.5, 0, 0.95, 0.6), ease-out",
+            animationDelay: `${CALM_MS}ms, ${IMPACT_MS}ms`,
+            animationIterationCount: "1, 1",
+            animationFillMode: "both, both",
+            opacity: 0,
+          }}
         />
-        {/* impact rings — expand toward the viewport edges while thinning/fading */}
+        {/* the rebound droplet that pops back up off the surface */}
+        <span
+          data-testid="ripple-rebound"
+          aria-hidden
+          className="rl-motion absolute h-2 w-2 rounded-full bg-[var(--color-primary)]"
+          style={{
+            animationName: "rl-rebound",
+            animationDuration: `${SPLASH_MS + 140}ms`,
+            animationTimingFunction: "cubic-bezier(0.2, 0.7, 0.4, 1)",
+            animationDelay: `${IMPACT_MS + 40}ms`,
+            animationIterationCount: 1,
+            animationFillMode: "both",
+            opacity: 0,
+          }}
+        />
+        {/* disturbed-surface sheen expanding beneath the wave fronts */}
+        <span
+          data-testid="ripple-sheen"
+          aria-hidden
+          className="rl-motion absolute rounded-full"
+          style={{
+            width: "165vmax",
+            height: "165vmax",
+            background:
+              "radial-gradient(circle, color-mix(in oklab, var(--color-primary) 7%, transparent) 0%, color-mix(in oklab, var(--color-primary) 4%, transparent) 45%, transparent 70%)",
+            animationName: "rl-sheen",
+            animationDuration: `${RING_TRAVEL_MS + 250}ms`,
+            animationTimingFunction: "cubic-bezier(0.3, 0.5, 0.55, 0.95)",
+            animationDelay: `${IMPACT_MS}ms`,
+            animationIterationCount: 1,
+            animationFillMode: "both",
+            opacity: 0,
+          }}
+        />
+        {/* the dispersing wave fronts */}
         {Array.from({ length: RING_COUNT }).map((_, i) => (
-          <span
-            key={i}
-            data-testid="ripple-ring"
-            className="rl-motion absolute rounded-full border-solid border-[color:var(--color-primary)]"
-            style={{
-              width: "100vmax",
-              height: "100vmax",
-              marginLeft: "-50vmax",
-              marginTop: "-50vmax",
-              animation: `rl-ring ${RING_DURATION_MS}ms cubic-bezier(0.22, 0.61, 0.36, 1) ${
-                DROP_MS + i * RING_STAGGER_MS
-              }ms both`,
-            }}
-          />
+          <WaveFront key={i} index={i} />
         ))}
       </React.Fragment>
     </div>
@@ -241,7 +355,7 @@ export function RippleLoader({
         data-variant="drop"
         data-reduced={reduced ? "true" : "false"}
         className={cn(
-          "fixed inset-0 z-50 flex items-center justify-center overflow-hidden bg-background text-[color:var(--color-primary)]",
+          "pointer-events-none fixed inset-0 z-50 flex items-center justify-center overflow-hidden bg-background text-[color:var(--color-primary)]",
           className
         )}
       >
