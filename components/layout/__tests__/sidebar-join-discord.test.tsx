@@ -11,7 +11,8 @@
  * sidebar test files.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render, screen } from "@testing-library/react";
+import { render, screen, fireEvent } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 
 vi.mock("framer-motion", () => {
   const React = require("react");
@@ -136,5 +137,101 @@ describe("Sidebar · Join Discord card", () => {
     });
     render(<SidebarContent />);
     expect(screen.getByRole("link", { name: /join our discord community/i })).toBeTruthy();
+  });
+});
+
+describe("Sidebar · Join Discord card · dismiss X", () => {
+  const DISMISS_KEY = "ripple:joinDiscordDismissed";
+
+  beforeEach(() => {
+    window.localStorage.clear();
+  });
+
+  it("renders the X with an accessible name", () => {
+    stubSession({ id: "creator-1", role: "CREATOR", name: "Cami Creator", email: "cami@example.com" });
+    render(<SidebarContent />);
+
+    expect(screen.getByRole("button", { name: /dismiss join discord/i })).toBeTruthy();
+  });
+
+  it("clicking the X hides the card and does not navigate to Discord", () => {
+    stubSession({ id: "creator-1", role: "CREATOR", name: "Cami Creator", email: "cami@example.com" });
+    render(<SidebarContent />);
+
+    const dismissBtn = screen.getByRole("button", { name: /dismiss join discord/i });
+    // fireEvent.click returns the underlying element.dispatchEvent() result,
+    // which is `false` for a cancelable event iff preventDefault() was
+    // called during dispatch — the direct, propagation-order-independent
+    // proof that our handler blocked the anchor's default navigation
+    // (stopPropagation means an ancestor "did the anchor's click listener
+    // fire" check can't be used here: the whole point of stopPropagation is
+    // that the event never reaches the anchor).
+    const dispatchResult = fireEvent.click(dismissBtn);
+
+    expect(dispatchResult).toBe(false);
+    expect(screen.queryByRole("link", { name: /join our discord community/i })).toBeNull();
+    expect(screen.queryByRole("button", { name: /dismiss join discord/i })).toBeNull();
+  });
+
+  it("keyboard activation (Enter) on the focused X also dismisses without crashing or leaving the card", async () => {
+    stubSession({ id: "creator-1", role: "CREATOR", name: "Cami Creator", email: "cami@example.com" });
+    const user = userEvent.setup();
+    render(<SidebarContent />);
+
+    const dismissBtn = screen.getByRole("button", { name: /dismiss join discord/i });
+    dismissBtn.focus();
+    expect(dismissBtn).toHaveFocus();
+
+    // userEvent synthesizes the browser's native "Enter on a focused
+    // button fires click" behavior (jsdom itself does not implement this
+    // default action) and routes it through the same onClick handler
+    // proven above to call preventDefault/stopPropagation.
+    await user.keyboard("{Enter}");
+
+    expect(screen.queryByRole("link", { name: /join our discord community/i })).toBeNull();
+  });
+
+  it("persists dismissal to localStorage and stays dismissed across remount", async () => {
+    stubSession({ id: "creator-1", role: "CREATOR", name: "Cami Creator", email: "cami@example.com" });
+    const user = userEvent.setup();
+    const { unmount } = render(<SidebarContent />);
+
+    await user.click(screen.getByRole("button", { name: /dismiss join discord/i }));
+    expect(window.localStorage.getItem(DISMISS_KEY)).toBe("1");
+
+    unmount();
+
+    // Remount with the key already present — card must never render, not
+    // even a flash before an effect runs.
+    render(<SidebarContent />);
+    expect(screen.queryByRole("link", { name: /join our discord community/i })).toBeNull();
+  });
+
+  it("survives localStorage throwing (Safari private mode): card still renders and the X still hides it for the session", async () => {
+    const getSpy = vi
+      .spyOn(Object.getPrototypeOf(window.localStorage), "getItem")
+      .mockImplementation(() => {
+        throw new DOMException("QuotaExceededError");
+      });
+    const setSpy = vi
+      .spyOn(Object.getPrototypeOf(window.localStorage), "setItem")
+      .mockImplementation(() => {
+        throw new DOMException("QuotaExceededError");
+      });
+
+    stubSession({ id: "creator-1", role: "CREATOR", name: "Cami Creator", email: "cami@example.com" });
+    const user = userEvent.setup();
+
+    expect(() => render(<SidebarContent />)).not.toThrow();
+    expect(screen.getByRole("link", { name: /join our discord community/i })).toBeTruthy();
+
+    await expect(
+      user.click(screen.getByRole("button", { name: /dismiss join discord/i })),
+    ).resolves.not.toThrow();
+
+    expect(screen.queryByRole("link", { name: /join our discord community/i })).toBeNull();
+
+    getSpy.mockRestore();
+    setSpy.mockRestore();
   });
 });
