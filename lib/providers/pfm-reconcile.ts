@@ -189,6 +189,13 @@ export interface ReconcileResult {
    * Rows the user tried to campaign-scope-connect but that are actively bound
    * to another campaign (case (c) of decideCampaignAttach). Empty on passive
    * reconcile and whenever every requested attach either succeeded or no-op'd.
+   *
+   * SCOPE: the case-(c) outcome is emitted ONLY on a scoped reconcile (caller
+   * supplied providerAccountIds, so this is the just-connected identity). An
+   * UNSCOPED client poll (sync-from-pfm) suppresses case-(c) — it would
+   * otherwise mis-report an unrelated OLD account still on another campaign as
+   * "already connected" while the user connects a DIFFERENT account elsewhere.
+   * The `slot_occupied` R3 outcome is NOT scope-gated (it fires in both modes).
    */
   boundElsewhere: BoundElsewhereOutcome[];
 }
@@ -523,7 +530,33 @@ export async function reconcilePfmAccounts(args: {
       const decision = decideCampaignAttach(existing, attachCampaignId);
       if (decision.action === "attach") {
         attachCampaignData = { campaignId: attachCampaignId };
-      } else if (decision.action === "bound_elsewhere") {
+      } else if (
+        decision.action === "bound_elsewhere" &&
+        reconnectIdentityConfirmed
+      ) {
+        // SCOPE FENCE (the cross-campaign connect-block bug). Only emit the
+        // case-(c) "actively bound to a DIFFERENT campaign" outcome when THIS
+        // reconcile is scoped to the just-connected identity — i.e. the caller
+        // supplied providerAccountIds, so `pfmAccounts` (hence this `sa`) is
+        // already narrowed to only the account(s) PFM just walked through
+        // OAuth. `reconnectIdentityConfirmed` (== upsertFilter !== null) is
+        // exactly that gate: in scoped mode every iterated `sa` IS a member of
+        // providerAccountIds, so this is equivalent to "the account under
+        // evaluation is the just-connected identity".
+        //
+        // The UNSCOPED client poll (POST /accounts/sync-from-pfm with no
+        // providerAccountIds) iterates EVERY one of the user's PFM accounts, so
+        // an OLD account still live on Campaign A decides bound_elsewhere while
+        // the user is merely connecting a DIFFERENT account on Campaign B —
+        // which, before this fence, pushed a bogus "already connected to
+        // Campaign A" outcome, rendered BoundElsewhereCard, and broke the poll
+        // (the reported symptom). Suppress it: the account is still never MOVED
+        // (attachCampaignData stays empty regardless of this branch), we only
+        // drop the misleading OUTCOME. The authoritative, correctly-scoped
+        // bound_elsewhere for a genuinely in-use just-connected account still
+        // arrives via the OAuth callback, which passes providerAccountIds
+        // (PR #844) — nothing is lost.
+        //
         // Scoped to the caller: only name campaigns this user owns, so the
         // outcome can never leak another tenant's campaign name even if a
         // future path binds an account to a foreign campaign id.
@@ -537,7 +570,9 @@ export async function reconcilePfmAccounts(args: {
           campaignName: boundCamp?.name ?? null,
         });
       }
-      // decision.action === "noop" → leave attachCampaignData empty (no move).
+      // decision.action === "noop" (or an UNSCOPED-poll bound_elsewhere,
+      // suppressed by the fence above) → leave attachCampaignData empty (no
+      // move) and emit nothing.
     }
 
     const storedUsername = resolvePfmStoredUsername(
