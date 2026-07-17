@@ -31,7 +31,7 @@ export async function GET(req: NextRequest) {
   const brandId = searchParams.get("brandId");
   const status = searchParams.get("status");
 
-  const VALID_STATUSES: readonly InvoiceStatus[] = ["DRAFT", "ISSUED", "PAID", "VOID"];
+  const VALID_STATUSES: readonly InvoiceStatus[] = ["DRAFT", "ISSUING", "ISSUED", "PAID", "VOID"];
 
   const where: Prisma.InvoiceWhereInput = {};
   if (brandId) where.brandId = brandId;

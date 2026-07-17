@@ -49,6 +49,14 @@ export interface ActingUserResult {
   scopeOrgId: string | null;
   /** True when a valid, live impersonation session is in effect. */
   impersonating: boolean;
+  /**
+   * When `impersonating`, the org the impersonation is bound to (the cookie's
+   * `leaderId`, === the org the session controls). `null` when acting as self.
+   * Callers on COMMUNITY-scoped surfaces reconcile this against the accessed
+   * `communityId` so a leader of A "viewing as" a member shared with B cannot
+   * read B's community through the impersonation (CJ-7).
+   */
+  leaderId: string | null;
   error: null;
 }
 
@@ -57,6 +65,7 @@ export interface ActingUserError {
   sessionUserId: null;
   scopeOrgId: null;
   impersonating: false;
+  leaderId: null;
   error: NextResponse;
 }
 
@@ -81,6 +90,7 @@ export async function resolveActingUserId(sessionUserId?: string): Promise<
         sessionUserId: null,
         scopeOrgId: null,
         impersonating: false,
+        leaderId: null,
         error:
           sessionResult.error ??
           NextResponse.json({ error: "Unauthorized" }, { status: 401 }),
@@ -111,6 +121,7 @@ export async function resolveActingUserId(sessionUserId?: string): Promise<
       sessionUserId: userId,
       scopeOrgId: null,
       impersonating: false,
+      leaderId: null,
       error: null,
     };
   }
@@ -133,6 +144,7 @@ export async function resolveActingUserId(sessionUserId?: string): Promise<
       sessionUserId: userId,
       scopeOrgId: null,
       impersonating: false,
+      leaderId: null,
       error: null,
     };
   }
@@ -144,6 +156,7 @@ export async function resolveActingUserId(sessionUserId?: string): Promise<
       sessionUserId: userId,
       scopeOrgId: null,
       impersonating: false,
+      leaderId: null,
       error: null,
     };
   }
@@ -157,6 +170,9 @@ export async function resolveActingUserId(sessionUserId?: string): Promise<
     // brands the session user manages.
     scopeOrgId: validClaim.leaderId,
     impersonating: true,
+    // The org this impersonation is bound to (=== the controlled orgId). Callers
+    // reconcile this against the accessed communityId (CJ-7).
+    leaderId: orgId,
     error: null,
   };
 }

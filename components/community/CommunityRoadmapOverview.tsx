@@ -8,7 +8,7 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { Map as MapIcon, AlertCircle } from "lucide-react";
-import { GlassCard } from "@/components/ui/GlassCard";
+import { Card } from "@/components/shadcn/card";
 
 interface BehindMember {
   memberId: string;
@@ -49,8 +49,8 @@ export function CommunityRoadmapOverview() {
   if (!loaded || !overview) return null; // no published roadmap → render nothing
 
   return (
-    <GlassCard>
-      <div className="mb-5 flex items-center justify-between gap-3 border-b border-themed pb-4">
+    <Card className="p-5">
+      <div className="mb-4 flex items-center justify-between gap-3 border-b border-themed pb-4">
         <div className="flex items-center gap-3">
           <MapIcon className="h-5 w-5 text-[var(--color-primary)]" />
           <h2 className="text-base font-semibold text-themed">Roadmap</h2>
@@ -114,6 +114,6 @@ export function CommunityRoadmapOverview() {
       ) : (
         <p className="text-sm text-themed-muted">Everyone&apos;s on track. 🎉</p>
       )}
-    </GlassCard>
+    </Card>
   );
 }

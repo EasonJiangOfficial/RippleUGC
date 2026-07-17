@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { motion } from "framer-motion";
+import { Card } from "@/components/shadcn/card";
 import { Button } from "@/components/ui/Button";
 import {
   Settings,
@@ -13,10 +14,12 @@ import {
   Bot,
   Power,
   Mail,
+  Banknote,
   DollarSign,
   Pencil,
   Check,
   X,
+  Send,
 } from "lucide-react";
 import {
   SettingField,
@@ -58,9 +61,7 @@ function SettingsGroup({
   children,
 }: SettingsGroupProps) {
   return (
-    <div
-      className={`rounded-xl border border-themed bg-[var(--surface)] p-6 space-y-4 ${className ?? ""}`}
-    >
+    <Card className={`p-5 space-y-4 ${className ?? ""}`}>
       <div className="flex items-start gap-3 border-b border-themed pb-4">
         <span
           className={`flex h-9 w-9 items-center justify-center rounded-lg ${iconBg}`}
@@ -74,7 +75,7 @@ function SettingsGroup({
         </div>
       </div>
       {children}
-    </div>
+    </Card>
   );
 }
 
@@ -84,6 +85,21 @@ function SettingsGroup({
 interface BrandBillingSettingsGroupProps {
   settingsForm: SiteSettingsData;
   onSetSettingsForm: (form: SiteSettingsData) => void;
+}
+
+/**
+ * One brand row as returned by GET /api/admin/brand-billing — the same
+ * payload the Invoices tab consumes. `seatCount` drives the invoice amount
+ * (seatCount x brandSeatPriceUsd), computed authoritatively server-side by
+ * POST /api/admin/brand-billing/invoice.
+ */
+interface BrandBillingRow {
+  id: string;
+  email: string;
+  brandName: string | null;
+  stripeCustomerId: string | null;
+  seatCount: number;
+  createdAt: string;
 }
 
 /**
@@ -111,8 +127,84 @@ function BrandBillingSettingsGroup({
   const [savingSeatPrice, setSavingSeatPrice] = useState(false);
   const [savingCalendly, setSavingCalendly] = useState(false);
 
+  // Stripe "Send invoice" sender (restored from the retired AdminBrandBillingTab).
+  // Brands are loaded lazily the first time the admin opens the selector, so
+  // this card adds no fetch on the Settings tab's initial render.
+  const [brands, setBrands] = useState<BrandBillingRow[] | null>(null);
+  const [loadingBrands, setLoadingBrands] = useState(false);
+  const [loadBrandsError, setLoadBrandsError] = useState<string | null>(null);
+  const [selectedBrandId, setSelectedBrandId] = useState("");
+  const [sendingInvoice, setSendingInvoice] = useState(false);
+  const [invoiceResult, setInvoiceResult] = useState<string | null>(null);
+
   const seatPrice = settingsForm.brandSeatPriceUsd;
   const calendlyUrl = settingsForm.brandCalendlyUrl ?? "";
+
+  // On failure, `brands` is deliberately left `null` (not `[]`) so the
+  // `brands !== null || loadingBrands` guard below still allows a retry the
+  // next time the selector gains focus, instead of silently bricking the
+  // feature until a full page reload.
+  const loadBrands = async () => {
+    if (brands !== null || loadingBrands) return;
+    setLoadingBrands(true);
+    setLoadBrandsError(null);
+    try {
+      const res = await fetch("/api/admin/brand-billing");
+      if (res.ok) {
+        const data = await res.json();
+        setBrands(data.brands ?? []);
+      } else {
+        setLoadBrandsError("Error: Failed to load brands. Click the selector to retry.");
+      }
+    } catch {
+      setLoadBrandsError("Error: Failed to load brands. Click the selector to retry.");
+    } finally {
+      setLoadingBrands(false);
+    }
+  };
+
+  const handleSendInvoice = async () => {
+    const brand = (brands ?? []).find((b) => b.id === selectedBrandId);
+    if (!brand) return;
+
+    const amount = brand.seatCount * seatPrice;
+    if (amount <= 0) {
+      setInvoiceResult(
+        "Error: Cannot send invoice — amount is $0. Check seat count and per-seat price.",
+      );
+      return;
+    }
+
+    if (
+      !confirm(
+        `Send invoice to ${brand.brandName ?? brand.email}?\n\n${brand.seatCount} seats x $${seatPrice.toFixed(2)} = $${amount.toFixed(2)}`,
+      )
+    ) {
+      return;
+    }
+
+    setSendingInvoice(true);
+    setInvoiceResult(null);
+    try {
+      const res = await fetch("/api/admin/brand-billing/invoice", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ brandId: brand.id }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setInvoiceResult(`Error: ${data.error ?? "Failed to send invoice"}`);
+      } else {
+        setInvoiceResult(
+          `Invoice sent to ${brand.brandName ?? brand.email}: $${(data.amountCents / 100).toFixed(2)}`,
+        );
+      }
+    } catch {
+      setInvoiceResult("Error: Network error");
+    } finally {
+      setSendingInvoice(false);
+    }
+  };
 
   const handleSaveSeatPrice = async () => {
     const newPrice = parseFloat(editPrice);
@@ -274,6 +366,61 @@ function BrandBillingSettingsGroup({
           </div>
         )}
       </div>
+
+      {/* Send Stripe invoice — restored capability from the retired tab */}
+      <div className="space-y-3 border-t border-themed pt-4">
+        <div>
+          <p className="text-sm font-medium text-themed">Send Stripe invoice</p>
+          <p className="text-xs text-themed-muted">
+            Bill a brand for its current seat count at the per-seat price above.
+            The invoice is finalized and emailed via Stripe.
+          </p>
+        </div>
+        <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+          <select
+            aria-label="Brand to invoice"
+            value={selectedBrandId}
+            onChange={(e) => setSelectedBrandId(e.target.value)}
+            onFocus={loadBrands}
+            className="glass-input h-9 w-full rounded-lg border border-themed bg-[var(--surface-secondary)] px-3 text-sm text-themed sm:max-w-sm"
+          >
+            <option value="">
+              {loadingBrands ? "Loading brands…" : "Select a brand…"}
+            </option>
+            {(brands ?? []).map((b) => (
+              <option key={b.id} value={b.id}>
+                {(b.brandName ?? b.email) +
+                  ` · ${b.seatCount} seat${b.seatCount === 1 ? "" : "s"}`}
+              </option>
+            ))}
+          </select>
+          <button
+            type="button"
+            onClick={handleSendInvoice}
+            disabled={!selectedBrandId || sendingInvoice}
+            className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-blue-700 px-3 py-1.5 text-xs font-medium text-white transition-colors hover:bg-blue-600 disabled:opacity-50"
+          >
+            <Send className="h-3.5 w-3.5" />
+            {sendingInvoice ? "Sending…" : "Send invoice"}
+          </button>
+        </div>
+        {loadBrandsError && (
+          <div className="rounded-lg px-3 py-2 text-sm font-medium bg-red-500/20 text-red-400">
+            {loadBrandsError}
+          </div>
+        )}
+        {invoiceResult && (
+          <div
+            className={`rounded-lg px-3 py-2 text-sm font-medium ${
+              invoiceResult.startsWith("Error")
+                ? "bg-red-500/20 text-red-400"
+                : "bg-emerald-500/20 text-emerald-400"
+            }`}
+          >
+            {invoiceResult}
+          </div>
+        )}
+      </div>
     </SettingsGroup>
   );
 }
@@ -309,9 +456,9 @@ export default function AdminSettingsTab({
       className="space-y-6"
     >
       {!settingsForm ? (
-        <div className="surface-card flex items-center justify-center py-20 text-themed-muted">
+        <Card className="flex items-center justify-center py-20 text-themed-muted">
           Loading settings…
-        </div>
+        </Card>
       ) : (
         <>
           <AdminSectionHeader
@@ -516,10 +663,72 @@ export default function AdminSettingsTab({
                 tone="danger"
               />
             </SettingsGroup>
+
+            <SettingsGroup
+              icon={Banknote}
+              iconBg="bg-emerald-500/10"
+              iconColor="text-emerald-600 dark:text-emerald-400"
+              title="Stripe Connect automatic payouts"
+              hint="Master switch for the automatic ACH-debit + Connect transfer payout pipeline"
+              className="lg:col-span-2"
+            >
+              <AdminToggle
+                checked={settingsForm.stripeConnectEnabled}
+                onChange={(next) =>
+                  onSetSettingsForm({
+                    ...settingsForm,
+                    stripeConnectEnabled: next,
+                  })
+                }
+                label="Automatic Connect payouts"
+                description={
+                  settingsForm.stripeConnectEnabled
+                    ? "ON — closing a pay cycle debits the brand's bank via ACH and pays Connect-eligible creators automatically."
+                    : "OFF — new cycles fall back to manual PayPal/Wise payouts (the brand pays each creator with Pay Now)."
+                }
+              />
+              <p className="mt-2 text-xs leading-relaxed text-themed-muted">
+                Turning this off routes newly closed cycles to manual payout AND
+                pauses the automatic creator transfers of already-debited cycles
+                (funds collected, creators not yet paid) — those stay paused until
+                you re-enable, then resume. It does not claw back transfers already
+                sent. While off, stranded cycles are surfaced as admin alerts, not
+                advanced.
+              </p>
+            </SettingsGroup>
+
+            <SettingsGroup
+              icon={Banknote}
+              iconBg="bg-sky-500/10"
+              iconColor="text-sky-600 dark:text-sky-400"
+              title="Wise automatic payouts"
+              hint="Master switch for the Wise batch-payout lane (brands whose payout rail is Wise)"
+              className="lg:col-span-2"
+            >
+              <AdminToggle
+                checked={settingsForm.wisePayoutsEnabled}
+                onChange={(next) =>
+                  onSetSettingsForm({
+                    ...settingsForm,
+                    wisePayoutsEnabled: next,
+                  })
+                }
+                label="Automatic Wise batch payouts"
+                description={
+                  settingsForm.wisePayoutsEnabled
+                    ? "ON — closing a Wise-routed pay cycle pays eligible creators from the brand's own Wise balance in one batch."
+                    : "OFF — new Wise-routed cycles fall back to the manual Wise/PayPal lane and no batch is sent."
+                }
+              />
+              <p className="mt-2 text-xs leading-relaxed text-themed-muted">
+                Turning this off stops NEW batch sends — it does not cancel Wise
+                transfers already sent to Wise for an in-flight batch.
+              </p>
+            </SettingsGroup>
           </div>
 
           {/* Save action */}
-          <div className="surface-card flex items-center justify-between gap-3 px-5 py-4">
+          <Card className="flex items-center justify-between gap-3 px-5 py-4">
             <div className="text-xs text-themed-muted">
               Changes apply immediately after saving.
             </div>
@@ -546,7 +755,7 @@ export default function AdminSettingsTab({
                 Save settings
               </Button>
             </div>
-          </div>
+          </Card>
         </>
       )}
     </motion.div>

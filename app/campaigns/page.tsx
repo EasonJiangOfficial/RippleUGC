@@ -2,10 +2,10 @@
 
 import { useEffect, useState, useMemo } from "react";
 import { useRouter } from "next/navigation";
-import { GlassCard } from "@/components/ui/GlassCard";
+import { Card } from "@/components/shadcn/card";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
-import { Spinner } from "@/components/ui/Spinner";
+import { RippleLoader } from "@/components/shadcn/ripple-loader";
 import { motion, AnimatePresence } from "framer-motion";
 import {
   Folders,
@@ -189,8 +189,8 @@ function CampaignCard({
         )}
       </AnimatePresence>
 
-      <GlassCard
-        className="h-full min-h-[220px] flex flex-col p-6 transition-colors cursor-pointer"
+      <Card
+        className="h-full min-h-[220px] flex flex-col p-5 transition-colors cursor-pointer"
         style={
           campaign.brand?.brandColors?.primary
             ? {
@@ -219,7 +219,7 @@ function CampaignCard({
             <div className="flex items-center gap-2 flex-wrap">
               <h3 className="text-lg font-bold text-themed">{campaign.name}</h3>
               {campaign.isSponsored && (
-                <span className="shrink-0 px-2 py-0.5 rounded-full text-[10px] font-semibold uppercase tracking-wide bg-indigo-500/15 text-indigo-500 border border-indigo-500/25">
+                <span className="shrink-0 px-2 py-0.5 rounded-full text-[10px] font-semibold uppercase tracking-wide bg-blue-500/15 text-blue-500 border border-blue-500/25">
                   Sponsored
                 </span>
               )}
@@ -287,7 +287,7 @@ function CampaignCard({
           )}
         </div>
 
-      </GlassCard>
+      </Card>
     </div>
   );
 }
@@ -418,28 +418,18 @@ export default function CampaignsPage() {
       .finally(() => setJoinableLoading(false));
   }, [showCreate]);
 
-  const handleJoinOpenCampaign = async (target: JoinableCampaign) => {
+  // Joining an OPEN campaign now routes into the guided JOIN wizard
+  // (/campaigns/join?master=<id>) instead of a one-click POST + toast. The
+  // wizard does the actual join at its entry (link-or-create the replica),
+  // then lets the joiner SEE the prefilled defaults and edit what's theirs to
+  // edit (brand-fixed lanes are shown read-only) before committing. Routing —
+  // not fetching — keeps this handler thin; the wizard owns the join response
+  // handling (created / already-linked / plan-cap / name-conflict / not-creator).
+  const handleJoinOpenCampaign = (target: JoinableCampaign) => {
     if (joiningId) return;
     setJoiningId(target.id);
-    try {
-      const res = await fetch(`/api/campaigns/joinable/${target.id}/join`, {
-        method: "POST",
-      });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) {
-        toast.error(data?.error || "Failed to join campaign");
-        return;
-      }
-      toast.success(data?.message || `Joined "${target.name}"`);
-      setShowCreate(false);
-      // Refresh the list so the new (or re-linked) campaign appears at once.
-      const fresh = await fetch("/api/campaigns")
-        .then((r) => r.json())
-        .catch(() => null);
-      if (Array.isArray(fresh)) setCampaigns(fresh);
-    } finally {
-      setJoiningId(null);
-    }
+    setShowCreate(false);
+    router.push(`/campaigns/join?master=${encodeURIComponent(target.id)}`);
   };
 
   useEffect(() => {
@@ -542,8 +532,8 @@ export default function CampaignsPage() {
 
   if (isLoading) {
     return (
-      <div className="flex h-[50vh] items-center justify-center">
-        <Spinner size="lg" />
+      <div className="relative flex h-[50vh] items-center justify-center">
+        <RippleLoader variant="drop" className="absolute" />
       </div>
     );
   }
@@ -602,11 +592,11 @@ export default function CampaignsPage() {
       </div>
 
       {/* ── Analytics Section ── */}
-      <GlassCard className="p-6 space-y-6">
+      <Card className="p-5 space-y-5">
         {/* Stats row */}
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
           {[
-            { label: "Total Videos", value: totalVideos, icon: VideoIcon, color: "text-violet-500" },
+            { label: "Total Videos", value: totalVideos, icon: VideoIcon, color: "text-blue-700 dark:text-blue-300" },
             { label: "Published", value: totalPublished, icon: CheckCircle2, color: "text-emerald-500" },
             { label: "Instagram", value: igPosts, icon: Instagram, color: "text-[var(--color-instagram)]" },
             {
@@ -732,7 +722,7 @@ export default function CampaignsPage() {
             </AreaChart>
           </ResponsiveContainer>
         </div>
-      </GlassCard>
+      </Card>
 
       {/* ── Campaign sections ── */}
       {campaigns.length === 0 ? (
@@ -815,7 +805,7 @@ export default function CampaignsPage() {
               transition={{ duration: 0.2 }}
               className="w-full max-w-sm"
             >
-              <GlassCard variant="glass" className="p-7">
+              <Card className="p-6">
                 <div className="flex flex-col items-center text-center gap-4">
                   <div className="w-12 h-12 rounded-full bg-red-500/10 border border-red-500/20 flex items-center justify-center">
                     <TriangleAlert className="w-6 h-6 text-red-600 dark:text-red-400" />
@@ -855,7 +845,7 @@ export default function CampaignsPage() {
                     </Button>
                   </div>
                 </div>
-              </GlassCard>
+              </Card>
             </motion.div>
           </motion.div>
         )}
@@ -878,7 +868,7 @@ export default function CampaignsPage() {
               transition={{ duration: 0.2 }}
               className="w-full max-w-2xl"
             >
-              <GlassCard variant="glass" className="p-8 max-h-[90vh] overflow-y-auto">
+              <Card className="p-6 max-h-[90vh] overflow-y-auto">
                 <div className="flex items-center justify-between mb-6">
                   <h2 className="text-xl font-bold text-themed">New Campaign</h2>
                   <button
@@ -1075,7 +1065,7 @@ export default function CampaignsPage() {
                     </div>
                   </div>
                 )}
-              </GlassCard>
+              </Card>
             </motion.div>
           </motion.div>
         )}
@@ -1098,7 +1088,7 @@ export default function CampaignsPage() {
               transition={{ duration: 0.2 }}
               className="w-full max-w-md"
             >
-              <GlassCard variant="glass" className="p-8">
+              <Card className="p-6">
                 <div className="flex items-center justify-between mb-6">
                   <h2 className="text-xl font-bold text-themed">Join a Brand or Community</h2>
                   <button
@@ -1161,7 +1151,7 @@ export default function CampaignsPage() {
                     Join Campaign
                   </Button>
                 </form>
-              </GlassCard>
+              </Card>
             </motion.div>
           </motion.div>
         )}

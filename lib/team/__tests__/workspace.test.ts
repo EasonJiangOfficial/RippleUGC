@@ -18,6 +18,8 @@ import {
   sessionBelongsInCommunity,
   sessionHasBrandAccess,
   sessionHasCommunityAccess,
+  sessionOwnsBrandOrg,
+  sessionOwnsCommunityOrg,
   workspaceDashboard,
 } from "@/lib/team/workspace";
 
@@ -136,6 +138,100 @@ describe("sessionHasCommunityAccess — /community/* guard", () => {
       sessionHasCommunityAccess({ role: "CREATOR", teamMemberships: [stale] }),
     ).toBe(false);
     expect(sessionHasCommunityAccess(undefined)).toBe(false);
+  });
+});
+
+describe("sessionOwnsBrandOrg / sessionOwnsCommunityOrg — /settings ownership gate", () => {
+  const ownerBrandSeat = { role: "OWNER", orgType: "BRAND" };
+  const ownerCommunitySeat = { role: "OWNER", orgType: "COMMUNITY" };
+  const vaCommunitySeat = { role: "VA", orgType: "COMMUNITY" };
+  const editorBrandSeat = { role: "EDITOR", orgType: "BRAND" };
+  const staleOwnerSeat = { role: "OWNER" }; // OWNER but no orgType claim
+
+  it("admits the brand org's own record (role BRAND, non-community)", () => {
+    expect(sessionOwnsBrandOrg({ role: "BRAND", orgType: "BRAND" })).toBe(true);
+    expect(sessionOwnsCommunityOrg({ role: "BRAND", orgType: "BRAND" })).toBe(
+      false,
+    );
+  });
+
+  it("admits the community org's own record (role BRAND + COMMUNITY orgType)", () => {
+    expect(
+      sessionOwnsCommunityOrg({ role: "BRAND", orgType: "COMMUNITY" }),
+    ).toBe(true);
+    expect(sessionOwnsBrandOrg({ role: "BRAND", orgType: "COMMUNITY" })).toBe(
+      false,
+    );
+  });
+
+  it("admits a creator-primary session holding an OWNER seat (dual account)", () => {
+    expect(
+      sessionOwnsCommunityOrg({
+        role: "CREATOR",
+        teamMemberships: [ownerCommunitySeat],
+      }),
+    ).toBe(true);
+    expect(
+      sessionOwnsBrandOrg({
+        role: "CREATOR",
+        teamMemberships: [ownerBrandSeat],
+      }),
+    ).toBe(true);
+  });
+
+  it("admits BOTH when a creator-primary session owns a brand AND a community org", () => {
+    const user = {
+      role: "CREATOR",
+      teamMemberships: [ownerBrandSeat, ownerCommunitySeat],
+    };
+    expect(sessionOwnsBrandOrg(user)).toBe(true);
+    expect(sessionOwnsCommunityOrg(user)).toBe(true);
+  });
+
+  it("DENIES a non-owner staff seat (VA / editor) — the load-bearing confinement", () => {
+    expect(
+      sessionOwnsCommunityOrg({
+        role: "CREATOR",
+        teamMemberships: [vaCommunitySeat],
+      }),
+    ).toBe(false);
+    expect(
+      sessionOwnsBrandOrg({
+        role: "CREATOR",
+        teamMemberships: [editorBrandSeat],
+      }),
+    ).toBe(false);
+  });
+
+  it("keys on the OWNED org's kind: editor of brand B + OWNER of community A → community only", () => {
+    const user = {
+      role: "CREATOR",
+      teamMemberships: [editorBrandSeat, ownerCommunitySeat],
+    };
+    expect(sessionOwnsCommunityOrg(user)).toBe(true);
+    expect(sessionOwnsBrandOrg(user)).toBe(false);
+  });
+
+  it("FAILS CLOSED on an OWNER seat with a missing orgType (stale claim)", () => {
+    expect(
+      sessionOwnsBrandOrg({
+        role: "CREATOR",
+        teamMemberships: [staleOwnerSeat],
+      }),
+    ).toBe(false);
+    expect(
+      sessionOwnsCommunityOrg({
+        role: "CREATOR",
+        teamMemberships: [staleOwnerSeat],
+      }),
+    ).toBe(false);
+  });
+
+  it("denies plain creators and missing users", () => {
+    expect(sessionOwnsBrandOrg({ role: "CREATOR" })).toBe(false);
+    expect(sessionOwnsCommunityOrg({ role: "CREATOR" })).toBe(false);
+    expect(sessionOwnsBrandOrg(undefined)).toBe(false);
+    expect(sessionOwnsCommunityOrg(undefined)).toBe(false);
   });
 });
 

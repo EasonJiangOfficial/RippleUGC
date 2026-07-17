@@ -13,7 +13,7 @@ import { getPlatformPostUrl } from "@/lib/platform-display";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
-import { Spinner } from "@/components/ui/Spinner";
+import { RippleLoader } from "@/components/shadcn/ripple-loader";
 import { Toggle } from "@/components/ui/Toggle";
 import { useToast } from "@/lib/toast-context";
 import { safeJson } from "@/lib/safe-json";
@@ -1755,7 +1755,7 @@ export function PlannerSlideout({
     if (loadingPost) {
       return (
         <div className="flex items-center justify-center py-12">
-          <Spinner size="md" />
+          <RippleLoader variant="inline" />
         </div>
       );
     }
@@ -2118,7 +2118,7 @@ export function PlannerSlideout({
             className="flex items-start gap-2 rounded-xl surface-secondary border border-themed p-3"
             data-testid="format-context-section"
           >
-            <Sparkles className="w-4 h-4 text-purple-600 dark:text-purple-400 shrink-0 mt-0.5" aria-hidden="true" />
+            <Sparkles className="w-4 h-4 text-blue-600 dark:text-blue-400 shrink-0 mt-0.5" aria-hidden="true" />
             <div className="min-w-0">
               <p className="text-xs font-medium text-themed">{formatContext.name}</p>
               {formatContext.whyThisWorks && (
@@ -2970,7 +2970,7 @@ export function PlannerSlideout({
             className="flex items-start gap-2 rounded-xl surface-secondary border border-themed p-3"
             data-testid="format-context-section"
           >
-            <Sparkles className="w-4 h-4 text-purple-600 dark:text-purple-400 shrink-0 mt-0.5" aria-hidden="true" />
+            <Sparkles className="w-4 h-4 text-blue-600 dark:text-blue-400 shrink-0 mt-0.5" aria-hidden="true" />
             <div className="min-w-0">
               <p className="text-xs font-medium text-themed">{formatContext.name}</p>
               {formatContext.whyThisWorks && (

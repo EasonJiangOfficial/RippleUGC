@@ -129,6 +129,8 @@ describe("lib/community/acting-user — resolveActingUserId", () => {
     expect(result.sessionUserId).toBe(LEADER);
     // No impersonation → no bound org; tenant guards never run.
     expect(result.scopeOrgId).toBeNull();
+    // Acting as self → no impersonation binding.
+    expect(result.leaderId).toBeNull();
     expect(mocks.prisma.user.findUnique).not.toHaveBeenCalled();
   });
 
@@ -197,6 +199,8 @@ describe("lib/community/acting-user — resolveActingUserId", () => {
     // The read is BOUND to the community the cookie was minted for — the ONLY
     // org tenant guards may authorize (never every brand the manager manages).
     expect(result.scopeOrgId).toBe(COMMUNITY);
+    // CJ-7: the resolved leaderId is the controlled community (used to reconcile).
+    expect(result.leaderId).toBe(COMMUNITY);
   });
 
   it("returns the impersonated creator id for a valid live COMMUNITY session", async () => {

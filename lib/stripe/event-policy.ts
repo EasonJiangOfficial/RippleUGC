@@ -36,6 +36,11 @@ export const STRIPE_EVENT_POLICY: Record<string, StripeEventPolicy> = {
   "payment_intent.succeeded": "retry-on-failure",
   "payment_intent.payment_failed": "retry-on-failure",
   "charge.dispute.created": "retry-on-failure",
+  // F4: a dispute RESOLUTION on our funding charge. Previously unregistered, so it hit
+  // the default 200-ack and was dropped — an operator never learned a funding dispute
+  // was won/lost. Now handled (alert on resolution); a transient failure must retry so
+  // the resolution alert is not silently lost.
+  "charge.dispute.closed": "retry-on-failure",
   "transfer.created": "retry-on-failure",
   "transfer.reversed": "retry-on-failure",
   "transfer.updated": "retry-on-failure",
@@ -65,6 +70,7 @@ export const STRIPE_CONNECT_EVENT_TYPES = [
   "payment_intent.succeeded",
   "payment_intent.payment_failed",
   "charge.dispute.created",
+  "charge.dispute.closed",
   "transfer.created",
   "transfer.reversed",
   "transfer.updated",

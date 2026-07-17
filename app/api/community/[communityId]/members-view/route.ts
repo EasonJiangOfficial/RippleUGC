@@ -32,6 +32,7 @@ import { NextResponse, type NextRequest } from "next/server";
 import { z } from "zod";
 import { requireSession } from "@/lib/session";
 import { resolveActingUserId } from "@/lib/community/acting-user";
+import { reconcileImpersonatedCommunity } from "@/lib/community/member-access";
 import { prisma } from "@/lib/prisma";
 import { COMMUNITY_ORG_TYPE } from "@/lib/community/gating";
 import {
@@ -71,6 +72,15 @@ export async function GET(
   const userId = acting.actingUserId ?? sessionUserId;
 
   const { communityId } = await params;
+
+  // 1b. J2-3: an impersonation ("view as") is bound to the leader's OWN
+  //     community. A leader of A viewing a member shared with community B must
+  //     NOT read B's roster/dashboard through the impersonation. Reconcile via
+  //     the ONE shared member guard BEFORE any target-community query (404 —
+  //     never reveal B's org, branding, or members). This BINDS the previously
+  //     unbound "view as" on this live surface to the leader's own community.
+  const mismatch = reconcileImpersonatedCommunity(acting, communityId);
+  if (mismatch) return mismatch;
 
   // 2. The target must be a real COMMUNITY org (not an arbitrary user/brand id).
   const community = await prisma.user.findUnique({

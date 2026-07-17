@@ -13,7 +13,8 @@
  * Events we care about:
  *   - transfers#state-change:
  *       outgoing_payment_sent → Payment.status = CONFIRMED
- *       funds_refunded / cancelled / bounced_back / charged_back → FAILED
+ *       funds_refunded / cancelled / charged_back → FAILED (terminal)
+ *       bounced_back → SENT (F9: NON-terminal — can still deliver or refund)
  *       (other intermediate states left as SENT)
  *   - balances#update → ignored
  *   - transfers#active-cases → logged but not actioned
@@ -25,6 +26,30 @@
 import crypto from "crypto";
 import { prisma } from "@/lib/prisma";
 import { createNotification } from "@/lib/notification-service";
+import { recordAlert } from "@/lib/alerts/record";
+import { ALERT_SOURCES, ALERT_CODES } from "@/lib/alerts/registry";
+
+/**
+ * Codex G5(F5): Wise states that represent money coming BACK after it left. When one
+ * of these arrives for an ALREADY-CONFIRMED Payment (Wise can send funds_refunded
+ * AFTER outgoing_payment_sent), the FAILED transition is a no-op (terminal guard),
+ * so we alert + notify the brand instead — the status model for a post-CONFIRM
+ * reversal is an owner accounting decision, so we NEVER mutate the row here.
+ */
+const REVERSAL_STATES = new Set([
+  "bounced_back",
+  "funds_refunded",
+  "charged_back",
+]);
+
+/**
+ * F9 — is `state` a Wise reversal-class state (money coming back after it left)? Used
+ * by the CONFIRMED reversal poll backstop (runWiseConfirmedReversalBackstop) to catch a
+ * MISSED post-CONFIRM reversal webhook, so a late return is eventually visible.
+ */
+export function isWiseReversalState(state: string): boolean {
+  return REVERSAL_STATES.has(state);
+}
 
 const WISE_PUBKEY_LIVE = "https://wise.com/public-keys/notifications/live";
 const WISE_PUBKEY_SANDBOX = "https://wise.com/public-keys/notifications/sandbox";
@@ -166,15 +191,24 @@ function appendDelivery(
  * Maps a Wise transfer state to our internal Payment status.
  * Returns null for states we want to leave unchanged.
  */
-function mapWiseStateToPaymentStatus(
+export function mapWiseStateToPaymentStatus(
   state: string,
 ): "CONFIRMED" | "FAILED" | "SENT" | null {
   switch (state) {
     case "outgoing_payment_sent":
       return "CONFIRMED";
+    // F9: `bounced_back` is NON-terminal in Wise semantics — a bounce can still be
+    // followed by delivery (outgoing_payment_sent → CONFIRMED) OR by a real reversal
+    // (funds_refunded → FAILED). Mapping it straight to terminal FAILED was wrong: it
+    // froze a row that could still deliver (false-FAILED / duplicate-pay risk) and, when
+    // it lands AFTER CONFIRMED, it is handled by the post-CONFIRM reversal alert path
+    // (REVERSAL_STATES below). Keep it SENT (non-terminal) so the track backstop + a
+    // later terminal webhook resolve it to the real outcome. ONLY funds_refunded /
+    // cancelled / charged_back are terminal FAILED.
+    case "bounced_back":
+      return "SENT";
     case "funds_refunded":
     case "cancelled":
-    case "bounced_back":
     case "charged_back":
       return "FAILED";
     case "incoming_payment_waiting":
@@ -194,8 +228,12 @@ interface HandleOptions {
  * Core webhook dispatcher — routes a parsed Wise event to the appropriate
  * handler and updates Payment / PaymentTransaction accordingly.
  *
- * Never throws; all errors are logged and swallowed so the webhook endpoint
- * can still return 200 (Wise will retry only on non-2xx).
+ * Codex G6(F6): distinguishes an INFRA/DB failure from a BUSINESS no-op.
+ *   - Business no-ops (unmatched transfer, unknown/ignored event type) return
+ *     normally → the route returns 200 (Wise won't retry).
+ *   - Infra/DB failures during processing (a thrown Prisma error, etc.) PROPAGATE
+ *     → the route returns 500 → Wise redelivers. Double-processing is made safe by
+ *     the deliveryId dedup + the idempotent guarded transitions.
  */
 export async function handleWiseWebhookEvent(
   event: WiseEvent,
@@ -205,6 +243,15 @@ export async function handleWiseWebhookEvent(
     switch (event.event_type) {
       case "transfers#state-change":
         await handleTransferStateChange(event as WiseStateChangeEvent, opts);
+        return;
+      case "transfers#payout-failure":
+      case "transfers#refund":
+        // Codex G5(b): alert-only money-return signals; no status mutation.
+        await handleTransferReversalEvent(
+          event as WiseGenericEvent,
+          event.event_type,
+          opts,
+        );
         return;
       case "balances#update":
         return; // ignore
@@ -224,6 +271,84 @@ export async function handleWiseWebhookEvent(
     console.error("[wise-webhook] handleWiseWebhookEvent failed", {
       deliveryId: opts.deliveryId,
       err: err instanceof Error ? err.message : "unknown",
+    });
+    // Codex G6(F6): re-throw so the route returns 500 and Wise redelivers. Business
+    // no-ops above return WITHOUT throwing (they never reach this catch).
+    throw err;
+  }
+}
+
+/**
+ * Extract a Wise transfer id (as a string) from an event's `data.resource.id`.
+ * Returns null when absent/unusable so the caller treats it as an unmatched no-op.
+ */
+function transferIdFromResource(data: unknown): string | null {
+  if (!data || typeof data !== "object") return null;
+  const resource = (data as { resource?: { id?: unknown } }).resource;
+  const raw = resource?.id;
+  if (typeof raw === "number") return String(raw);
+  if (typeof raw === "string" && raw.length > 0) return raw;
+  return null;
+}
+
+/**
+ * Codex G5(b)(F5): handle transfers#payout-failure / transfers#refund. Locate the
+ * Payment by transferId when possible, then ALERT + notify the brand. NEVER mutate
+ * Payment.status (the accounting decision for a reversal is the owner's). An
+ * unmatched event (the brand's own unrelated transfer, or one we never recorded)
+ * logs + returns cleanly — a business no-op, so the route still 200s.
+ */
+async function handleTransferReversalEvent(
+  event: WiseGenericEvent,
+  eventType: string,
+  opts: HandleOptions,
+): Promise<void> {
+  const transferIdStr = transferIdFromResource(event.data);
+
+  const payment = transferIdStr
+    ? await prisma.payment.findFirst({
+        where: {
+          provider: "WISE",
+          OR: [
+            { providerPayoutId: transferIdStr },
+            { transaction: { providerPayoutId: transferIdStr } },
+          ],
+        },
+      })
+    : null;
+
+  if (!payment) {
+    console.warn("[wise-webhook] No matching Payment for reversal event", {
+      eventType,
+      transferIdStr,
+      deliveryId: opts.deliveryId,
+    });
+    return; // business no-op
+  }
+
+  await recordAlert({
+    severity: "ERROR",
+    source: ALERT_SOURCES.API_WISE_WEBHOOK,
+    code: ALERT_CODES.WISE_PAYOUT_FAILURE_EVENT,
+    message: `Wise ${eventType} for payment ${payment.id} (transfer ${transferIdStr}). Alert-only — no status change applied; an operator must reconcile whether the creator's payout must be re-sent or the record adjusted.`,
+    entityType: "payment",
+    entityId: payment.id,
+    context: {
+      paymentId: payment.id,
+      brandId: payment.brandId,
+      transferId: transferIdStr,
+      eventType,
+      paymentStatus: payment.status,
+    },
+  });
+
+  if (payment.brandId) {
+    await createNotification({
+      userId: payment.brandId,
+      type: "PAYMENT_FAILED",
+      title: "Wise payout needs attention",
+      body: `We received a Wise ${eventType.replace("transfers#", "")} event for a creator payout. Please review this payment — manual reconciliation may be required.`,
+      linkUrl: `/brand/payments/${payment.id}`,
     });
   }
 }
@@ -261,6 +386,14 @@ async function handleTransferStateChange(
     : null;
 
   if (!payment) {
+    // Codex F6: a no-match MUST stay 2xx (the route returns 200 after this void).
+    // Two legitimate reasons a state-change no-matches: (1) the brand's OWN Wise
+    // account also sends unrelated transfers we never recorded; (2) a race where
+    // this event arrives before the batch/manual lane persisted providerPayoutId
+    // (F3(a) shrinks that window; the hourly track backstop recovers the status AND
+    // now fires the same PAYMENT_CONFIRMED notification — see runWiseBatchTracking).
+    // Returning non-2xx here would make Wise retry every unrelated transfer and, on
+    // repeated failures, DISABLE the endpoint — so we log and ACK, never error.
     console.warn("[wise-webhook] No matching Payment for transfer", {
       transferIdStr,
       state,
@@ -378,6 +511,52 @@ async function handleTransferStateChange(
     },
     { isolationLevel: "Serializable" },
   );
+
+  // Codex G5(a)(F5): a reversal-class state whose FAILED transition was BLOCKED
+  // (statusChanged=false) because the row is already terminal. When that terminal
+  // state is CONFIRMED, this is a POST-CONFIRM reversal — money we already showed the
+  // creator as paid came back. The FAILED guard leaves CONFIRMED untouched, so without
+  // this it is silent. Alert (high-severity) + notify the brand; NEVER mutate status
+  // (the accounting decision is the owner's). Skipped on duplicate deliveries. A
+  // pre-CONFIRMED bounce (statusChanged=true → row went to FAILED) never enters here,
+  // so the existing pre-CONFIRMED bounced_back→FAILED path is byte-identical.
+  if (
+    !result.duplicate &&
+    !result.statusChanged &&
+    REVERSAL_STATES.has(state)
+  ) {
+    const current = await prisma.payment.findUnique({
+      where: { id: payment.id },
+      select: { status: true },
+    });
+    if (current?.status === "CONFIRMED") {
+      await recordAlert({
+        severity: "CRITICAL",
+        source: ALERT_SOURCES.API_WISE_WEBHOOK,
+        code: ALERT_CODES.WISE_PAYOUT_REVERSED_POST_CONFIRM,
+        message: `Wise reversal "${state}" arrived for payment ${payment.id} (transfer ${transferIdStr}) that is ALREADY CONFIRMED — money shown to the creator as paid was returned/charged back. The row is left CONFIRMED (reversal accounting is an owner decision); manual remediation required.`,
+        entityType: "payment",
+        entityId: payment.id,
+        context: {
+          paymentId: payment.id,
+          brandId: payment.brandId,
+          transferId: transferIdStr,
+          state,
+          amount: payment.amount != null ? String(payment.amount) : null,
+          currency: payment.currency,
+        },
+      });
+      if (payment.brandId) {
+        await createNotification({
+          userId: payment.brandId,
+          type: "PAYMENT_FAILED",
+          title: "Creator payout reversed",
+          body: `A Wise payout that already completed for a creator was reversed (${state}). The money was returned but the creator still shows as paid — please review and remediate manually.`,
+          linkUrl: `/brand/payments/${payment.id}`,
+        });
+      }
+    }
+  }
 
   // Fire notifications OUTSIDE the transaction, only when this caller was
   // the one that actually moved the state.

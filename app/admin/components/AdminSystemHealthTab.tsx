@@ -57,6 +57,8 @@ import {
   Archive,
   MessageSquare,
 } from "lucide-react";
+import { Card } from "@/components/shadcn/card";
+import { RippleLoader } from "@/components/shadcn/ripple-loader";
 import { StatCard, chartTooltipStyle } from "./AdminUI";
 import { AdminSubViewTabs, AdminSegmented } from "./AdminPrimitives";
 import type { SubViewItem, SegmentedOption } from "./AdminPrimitives";
@@ -374,7 +376,7 @@ function AlertsOverview({ onDrill }: { onDrill: (opts: DrillOpts) => void }): Re
   if (loading && !summary) {
     return (
       <div className="flex items-center justify-center py-16">
-        <Loader2 className="h-5 w-5 animate-spin text-themed-dim" />
+        <RippleLoader variant="inline" />
       </div>
     );
   }
@@ -493,7 +495,7 @@ function AlertsOverview({ onDrill }: { onDrill: (opts: DrillOpts) => void }): Re
       )}
 
       {/* Error RATE over time */}
-      <div className="rounded-xl border border-themed bg-[var(--surface)] p-6">
+      <Card className="p-5">
         <div className="flex items-center gap-2 mb-4">
           <Activity className="h-4 w-4 text-red-500" />
           <h3 className="text-sm font-semibold text-themed">Error rate</h3>
@@ -545,10 +547,10 @@ function AlertsOverview({ onDrill }: { onDrill: (opts: DrillOpts) => void }): Re
             No occurrences recorded in this window yet.
           </div>
         )}
-      </div>
+      </Card>
 
       {/* Error AREAS (by source) */}
-      <div className="rounded-xl border border-themed bg-[var(--surface)] p-6">
+      <Card className="p-5">
         <div className="flex items-center gap-2 mb-4">
           <BarChart3 className="h-4 w-4 text-themed-dim" />
           <h3 className="text-sm font-semibold text-themed">Error areas</h3>
@@ -590,10 +592,10 @@ function AlertsOverview({ onDrill }: { onDrill: (opts: DrillOpts) => void }): Re
         ) : (
           <div className="text-center py-10 text-xs text-themed-dim">No data yet.</div>
         )}
-      </div>
+      </Card>
 
       {/* Error TYPES (by code / fingerprint) */}
-      <div className="rounded-xl border border-themed bg-[var(--surface)] p-6">
+      <Card className="p-5">
         <div className="flex items-center justify-between gap-2 mb-4 flex-wrap">
           <div className="flex items-center gap-2">
             <Layers className="h-4 w-4 text-themed-dim" />
@@ -675,7 +677,7 @@ function AlertsOverview({ onDrill }: { onDrill: (opts: DrillOpts) => void }): Re
             No error types recorded in this window yet.
           </div>
         )}
-      </div>
+      </Card>
     </div>
   );
 }
@@ -849,7 +851,7 @@ export default function AdminSystemHealthTab() {
       ) : subView === "archive" ? (
         <AdminDebugArchive />
       ) : (
-      <div className="rounded-xl border border-themed bg-[var(--surface)] p-5">
+      <Card className="p-5">
         <div className="flex items-start justify-between gap-3 mb-4 flex-wrap">
           <div>
             <h2 className="text-base font-semibold text-themed flex items-center gap-2">
@@ -965,7 +967,7 @@ export default function AdminSystemHealthTab() {
         {/* Rows */}
         {loading ? (
           <div className="flex items-center justify-center py-12">
-            <Loader2 className="h-5 w-5 animate-spin text-themed-dim" />
+            <RippleLoader variant="inline" />
           </div>
         ) : error ? (
           <div className="text-center py-10 text-xs text-red-500">{error}</div>
@@ -1123,7 +1125,7 @@ export default function AdminSystemHealthTab() {
             </div>
           </div>
         )}
-      </div>
+      </Card>
       )}
 
       {/* ── Feedback (merged from the retired standalone Feedback tab) ─── */}

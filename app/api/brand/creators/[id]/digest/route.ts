@@ -8,21 +8,24 @@
  * otherwise). Mirrors the community info route's guard; the digest worker is
  * shared across both org kinds. Brands already have the Discord connect +
  * channel-mapping UI in brand settings, so this route only owns the toggle.
+ *
+ * PATCH is REUSED (unchanged) by the Alerts page's per-creator digest list
+ * (components/alerts/AlertsDigestCreatorList.tsx) — the old caller,
+ * CreatorDigestToggleCard on the creator-detail page, was removed (owner
+ * decision 2026-07-16). That list's GET (listing every creator at once) is a
+ * separate sibling route, app/api/brand/alerts/digest/creators/route.ts,
+ * which batches Discord-status resolution instead of calling THIS GET once
+ * per creator.
  */
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
-import { prisma } from "@/lib/prisma";
 import { requireBrandSession } from "@/lib/brand-auth";
-import { resolveDigestDiscordStatus } from "@/lib/community/discord-digest";
+import {
+  getCreatorDigestStatus,
+  isOrgMember,
+  setCreatorDigest,
+} from "@/lib/alerts/digest-admin";
 import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
-
-async function isMember(brandId: string, creatorId: string): Promise<boolean> {
-  const m = await prisma.brandMembership.findUnique({
-    where: { brandId_creatorId: { brandId, creatorId } },
-    select: { id: true },
-  });
-  return !!m;
-}
 
 export async function GET(
   _req: NextRequest,
@@ -31,22 +34,11 @@ export async function GET(
   const { brandId, error } = await requireBrandSession();
   if (error) return error;
   const { id } = await params;
-  if (!(await isMember(brandId!, id))) {
+  if (!(await isOrgMember(brandId!, id))) {
     return NextResponse.json({ error: "Not a member of this brand" }, { status: 404 });
   }
 
-  const [membership, discord] = await Promise.all([
-    prisma.brandMembership.findUnique({
-      where: { brandId_creatorId: { brandId: brandId!, creatorId: id } },
-      select: { discordDigestEnabled: true },
-    }),
-    resolveDigestDiscordStatus(brandId!, id),
-  ]);
-
-  return NextResponse.json({
-    discordDigestEnabled: membership?.discordDigestEnabled ?? false,
-    discord,
-  });
+  return NextResponse.json(await getCreatorDigestStatus(brandId!, id));
 }
 
 const patchSchema = z.object({ discordDigestEnabled: z.boolean() });
@@ -58,7 +50,7 @@ async function patchHandler(
   const { brandId, error } = await requireBrandSession();
   if (error) return error;
   const { id } = await params;
-  if (!(await isMember(brandId!, id))) {
+  if (!(await isOrgMember(brandId!, id))) {
     return NextResponse.json({ error: "Not a member of this brand" }, { status: 404 });
   }
 
@@ -67,10 +59,7 @@ async function patchHandler(
     return NextResponse.json({ error: "Invalid input" }, { status: 400 });
   }
 
-  await prisma.brandMembership.update({
-    where: { brandId_creatorId: { brandId: brandId!, creatorId: id } },
-    data: { discordDigestEnabled: parsed.data.discordDigestEnabled },
-  });
+  await setCreatorDigest(brandId!, id, parsed.data.discordDigestEnabled);
 
   return NextResponse.json({ ok: true });
 }

@@ -4,8 +4,11 @@
  * roadmap step check. Under "View as" the acting id is the impersonated member M,
  * so a BrandMembership(brandId=community, creatorId=M) check ALONE would unlock
  * the course/roadmap of ANY community M belongs to. The guard binds access to the
- * CLAIM ORG (scopeOrgId): the requested community must BE that org, else 403 — and
- * the membership lookup for a foreign community must never run.
+ * community the impersonation is bound to via the shared CJ-7 reconciliation
+ * ({@link reconcileImpersonatedCommunity}): a foreign community reconciles to a
+ * 404 "Community not found" (never revealing B's existence) BEFORE the membership
+ * lookup runs. resolveActingUserId sets `scopeOrgId` and `leaderId` to the SAME
+ * bound org, so both are seeded here to mirror the production acting shape.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
@@ -28,11 +31,13 @@ const COMMUNITY_A = "community-A";
 const COMMUNITY_B = "community-B";
 const JOINED = new Date("2026-01-01T00:00:00Z");
 
-function viewingAs(scopeOrgId: string) {
+function viewingAs(boundOrg: string) {
+  // Production resolveActingUserId sets scopeOrgId === leaderId === bound org.
   mocks.resolveActingUserId.mockResolvedValue({
     actingUserId: MEMBER,
     sessionUserId: "leader-L",
-    scopeOrgId,
+    scopeOrgId: boundOrg,
+    leaderId: boundOrg,
     impersonating: true,
     error: null,
   });
@@ -44,13 +49,15 @@ beforeEach(() => {
 });
 
 describe("requireCommunityMember — impersonation cross-community scope", () => {
-  it("403s a leader (bound to community A) viewing M for community B — membership never checked", async () => {
+  it("404s a leader (bound to community A) viewing M for community B — membership never checked", async () => {
     viewingAs(COMMUNITY_A);
 
     const result = await requireCommunityMember(COMMUNITY_B);
     expect(result.memberId).toBeNull();
     expect(result.error).not.toBeNull();
-    expect(result.error!.status).toBe(403);
+    // CJ-7 reconcile: foreign community → 404 "Community not found" (never
+    // revealing B's existence), short-circuiting BEFORE any membership query.
+    expect(result.error!.status).toBe(404);
     expect(mocks.prisma.brandMembership.findUnique).not.toHaveBeenCalled();
   });
 

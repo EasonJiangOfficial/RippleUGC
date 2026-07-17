@@ -2,12 +2,12 @@
 
 import { useCallback, useEffect, useState, useMemo } from "react";
 import { useRouter } from "next/navigation";
-import { GlassCard } from "@/components/ui/GlassCard";
+import { Card } from "@/components/shadcn/card";
 import {
   CampaignPayEditor,
   type CampaignPayInfo,
 } from "@/components/finances/CampaignPayEditor";
-import { Spinner } from "@/components/ui/Spinner";
+import { RippleLoader } from "@/components/shadcn/ripple-loader";
 import { Button } from "@/components/ui/Button";
 import { Badge } from "@/components/ui/Badge";
 import { VideoLinks } from "@/components/ui/VideoLinks";
@@ -303,7 +303,7 @@ function ProjectionBySummary({
   if (!projection || lines.length === 0) return null;
 
   return (
-    <GlassCard className="p-6">
+    <Card className="p-5">
       <h2 className="text-lg font-semibold text-themed mb-1 flex items-center gap-2">
         <TrendingUp className="w-5 h-5 text-blue-400" />
         Projected by Campaign
@@ -330,7 +330,7 @@ function ProjectionBySummary({
           </div>
         ))}
       </div>
-    </GlassCard>
+    </Card>
   );
 }
 
@@ -361,7 +361,7 @@ function BrandEarningsSummary({
   if (brandSummaries.length === 0) return null;
 
   return (
-    <GlassCard className="p-6">
+    <Card className="p-5">
       <h2 className="text-lg font-semibold text-themed mb-4 flex items-center gap-2">
         <DollarSign className="w-5 h-5 text-emerald-400" />
         Earnings by Campaign
@@ -401,7 +401,7 @@ function BrandEarningsSummary({
           </div>
         ))}
       </div>
-    </GlassCard>
+    </Card>
   );
 }
 
@@ -787,8 +787,8 @@ export default function FinancesPage() {
 
   if (isLoading) {
     return (
-      <div className="flex h-[50vh] items-center justify-center">
-        <Spinner size="lg" />
+      <div className="relative flex h-[50vh] items-center justify-center">
+        <RippleLoader variant="drop" className="absolute" />
       </div>
     );
   }
@@ -891,7 +891,7 @@ export default function FinancesPage() {
             animate={{ opacity: 1, y: 0 }}
             transition={{ delay: i * 0.08 }}
           >
-            <GlassCard className="p-5 min-w-0">
+            <Card className="p-5 min-w-0">
               <div className="flex items-center gap-3 mb-3 min-w-0">
                 <div className={`p-2 rounded-xl surface-secondary shrink-0 ${stat.color}`}>
                   <stat.icon className="w-4 h-4" />
@@ -904,7 +904,7 @@ export default function FinancesPage() {
               >
                 {stat.value}
               </p>
-            </GlassCard>
+            </Card>
           </motion.div>
         ))}
       </div>
@@ -917,19 +917,19 @@ export default function FinancesPage() {
           ("All Time" / incomplete custom range) the original history-only
           weekly chart renders below instead. */}
       {unifiedChartData.length > 0 && (
-        <GlassCard className="p-6">
+        <Card className="p-5">
           <h2 className="text-lg font-semibold text-themed mb-3">Earnings Over Time</h2>
           <UnifiedEarningsChart
             data={unifiedChartData}
             view={incomeView}
             onViewChange={setIncomeView}
           />
-        </GlassCard>
+        </Card>
       )}
 
       {/* History-only fallback chart — periods without projection buckets. */}
       {unifiedChartData.length === 0 && chartData.length > 0 && (
-        <GlassCard className="p-6">
+        <Card className="p-5">
           <h2 className="text-lg font-semibold text-themed mb-4">Earnings Over Time</h2>
           <div className="h-52">
             <ResponsiveContainer width="100%" height="100%">
@@ -969,7 +969,7 @@ export default function FinancesPage() {
               </AreaChart>
             </ResponsiveContainer>
           </div>
-        </GlassCard>
+        </Card>
       )}
 
       {/* Filters */}
@@ -1207,13 +1207,13 @@ export default function FinancesPage() {
       {/* Earnings Table */}
       <div data-tutorial="earnings-table">
       {filteredEarnings.length === 0 ? (
-        <GlassCard className="p-12 text-center">
+        <Card className="p-12 text-center">
           <DollarSign className="w-12 h-12 mx-auto mb-4 text-themed-dim" />
           <p className="text-lg text-themed-dim">No earnings yet.</p>
           <p className="text-sm text-themed-dim mt-1">Videos posted on accounts linked to campaigns with payment settings will show here.</p>
-        </GlassCard>
+        </Card>
       ) : (
-        <GlassCard className="overflow-hidden">
+        <Card className="overflow-hidden">
           <div className="px-4 pt-3 pb-1 text-xs text-themed-dim">
             Tip: click a post&apos;s payment amount to set a custom amount or
             ignore it. Use the checkboxes to apply changes to several posts
@@ -1408,7 +1408,7 @@ export default function FinancesPage() {
               </tbody>
             </table>
           </div>
-        </GlassCard>
+        </Card>
       )}
       </div>
 

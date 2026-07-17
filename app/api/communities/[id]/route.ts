@@ -18,6 +18,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { resolveActingUserId } from "@/lib/community";
+import { reconcileImpersonatedCommunity } from "@/lib/community/member-access";
 import { prisma } from "@/lib/prisma";
 import { COMMUNITY_ORG_TYPE } from "@/lib/community";
 import type {
@@ -43,9 +44,13 @@ export async function GET(
   req: NextRequest,
   { params }: RouteContext,
 ): Promise<NextResponse> {
-  const { actingUserId: userId, scopeOrgId, impersonating, error } =
-    await resolveActingUserId();
-  if (error) return error;
+  // Capture the FULL acting context (not just actingUserId) so the
+  // impersonation binding can be reconciled against the resolved community
+  // below. resolveActingUserId() (no-arg form) internally requireSession()s and
+  // populates `impersonating`/`leaderId` on a valid "view as" cookie.
+  const acting = await resolveActingUserId();
+  if (acting.error) return acting.error;
+  const userId = acting.actingUserId;
 
   const { id: campaignId } = await params;
 
@@ -73,24 +78,18 @@ export async function GET(
 
   const communityId = campaign.brandId;
 
-  // Impersonation scope (TENANT-BOUND / auth seam): the acting id is the
-  // impersonated member M, so a BrandMembership check alone would let a leader
-  // "viewing as" M unlock ANY community M belongs to — including a community
-  // owned by a DIFFERENT org. Authorize the community against the CLAIM ORG the
-  // "View as" session is bound to (`scopeOrgId`), not M's memberships: the
-  // community must be the very org the session controls. 404 (not 403) so a
-  // foreign community M belongs to is indistinguishable from a missing one — the
-  // impersonation guard must not become an existence oracle (P1-GATE2 F6);
-  // matches the not-a-community 404 above. No-op off-impersonation → self-access
-  // is byte-identical.
-  if (impersonating && communityId !== scopeOrgId) {
-    return NextResponse.json({ error: "Community not found" }, { status: 404 });
-  }
+  // J3-1: an impersonation ("view as") is bound to the leader's OWN community
+  // (`acting.leaderId`). A leader of A "viewing as" a member shared with B must
+  // NOT read B's roster/leaderboard through the impersonation. Reconcile via the
+  // ONE shared guard BEFORE the membership + aggregate reads (404 — never reveal
+  // B's org, branding, or members). Mirrors the members-view route.
+  const mismatch = reconcileImpersonatedCommunity(acting, communityId);
+  if (mismatch) return mismatch;
 
   // Authorize: members only see communities they belong to (automatic access,
   // no consent — a BrandMembership to the community org is the membership).
   const membership = await prisma.brandMembership.findUnique({
-    where: { brandId_creatorId: { brandId: communityId, creatorId: userId! } },
+    where: { brandId_creatorId: { brandId: communityId, creatorId: userId } },
     select: { id: true },
   });
 

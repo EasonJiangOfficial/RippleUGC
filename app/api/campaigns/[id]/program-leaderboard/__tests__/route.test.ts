@@ -45,6 +45,7 @@ const mockPrisma = vi.hoisted(() => ({
   },
   brandTeamMember: {
     findFirst: vi.fn(),
+    findUnique: vi.fn(),
   },
   scheduledPost: {
     findMany: vi.fn(),
@@ -1069,5 +1070,237 @@ describe("program-leaderboard · reassignment escape (F1)", () => {
     expect(serialized).not.toContain("reassigned_b");
     expect(serialized).not.toContain("IG_FOREIGN");
     expect(serialized).not.toContain("post-foreign");
+  });
+});
+
+// ───────────────────────────────────────────────────────────────────────────
+// Money-visibility gating — per-creator totalPaid is PRIVATE to brand
+// leadership (OWNER / MANAGER). Ordinary roster members and lower team roles
+// (EDITOR / HEAD_EDITOR / VA) get the leaderboard with the money key OMITTED.
+//
+// Threat model: a brand runs a competition; peers must not see each other's
+// pay. Before this gate, ANY BrandMembership member read every peer's
+// totalPaid. The fix: serialize totalPaid ONLY for the brand OWNER (the org
+// account) or a MANAGER-level team member; everyone else gets the key omitted
+// (absent, NOT zeroed — a client must never confuse 0 with hidden). Ranking is
+// by totalViews and stays identical regardless of money visibility.
+// ───────────────────────────────────────────────────────────────────────────
+describe("program-leaderboard · money visibility gating", () => {
+  // Two-creator roster; b out-views a so b always ranks first. Payment totals:
+  // creator-a = 100 + 50 = 150, creator-b = 25. Ranking is by views, so the
+  // money values never affect order — proving ordering is unchanged for members.
+  function seedRosterAndPayments() {
+    mockPrisma.brandMembership.findMany.mockResolvedValue([
+      {
+        creatorId: "creator-a",
+        joinedAt: new Date("2026-01-01T00:00:00Z"),
+        creator: {
+          id: "creator-a",
+          name: "Alice",
+          email: "alice@test.com",
+          image: null,
+          connectedAccounts: [],
+        },
+      },
+      {
+        creatorId: "creator-b",
+        joinedAt: new Date("2026-01-02T00:00:00Z"),
+        creator: {
+          id: "creator-b",
+          name: "Bob",
+          email: "bob@test.com",
+          image: null,
+          connectedAccounts: [],
+        },
+      },
+    ]);
+    mockPrisma.scheduledPost.findMany.mockResolvedValue([
+      { userId: "creator-a", targets: [{ viewCount: 100 }] },
+      { userId: "creator-b", targets: [{ viewCount: 500 }] },
+    ]);
+    mockPrisma.payment.findMany.mockResolvedValue([
+      { creatorId: "creator-a", amount: 100 },
+      { creatorId: "creator-a", amount: 50 },
+      { creatorId: "creator-b", amount: 25 },
+    ]);
+  }
+
+  it("ordinary member: 200, rows present, NO totalPaid on any row (own row included), payment read skipped", async () => {
+    // Acting user is roster member creator-a viewing their own program.
+    mockRequireSession.mockResolvedValue({
+      ...authedSession,
+      userId: "creator-a",
+    });
+    mockPrisma.campaign.findUnique.mockResolvedValue(brandCampaign);
+    mockPrisma.brandMembership.findUnique.mockResolvedValue({ id: "bm-a" });
+    // Not a team member → default findUnique null → cannot see money.
+    seedRosterAndPayments();
+
+    const res = await GET(makeRequest("creators"), {
+      params: Promise.resolve({ id: "camp-1" }),
+    });
+
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body).toHaveLength(2);
+
+    // NO money key on ANY row — including the requester's OWN row (creator-a).
+    for (const row of body) {
+      expect(row).not.toHaveProperty("totalPaid");
+    }
+    const ownRow = body.find(
+      (r: { creatorId: string }) => r.creatorId === "creator-a",
+    );
+    expect(ownRow).toBeDefined();
+    expect(ownRow).not.toHaveProperty("totalPaid");
+
+    // Ordering unchanged for members: ranked by totalViews desc (b:500, a:100).
+    expect(body.map((r: { creatorId: string }) => r.creatorId)).toEqual([
+      "creator-b",
+      "creator-a",
+    ]);
+    expect(body[0]).toMatchObject({ rank: 1, creatorId: "creator-b", totalViews: 500 });
+    expect(body[1]).toMatchObject({ rank: 2, creatorId: "creator-a", totalViews: 100 });
+
+    // The payment table is never even queried for a non-leadership requester.
+    expect(mockPrisma.payment.findMany).not.toHaveBeenCalled();
+    // The money-role lookup WAS consulted (member is not the org account).
+    expect(mockPrisma.brandTeamMember.findUnique).toHaveBeenCalledWith({
+      where: { brandId_userId: { brandId: "brand-1", userId: "creator-a" } },
+      select: { role: true },
+    });
+  });
+
+  it("brand OWNER (org account): full money fields with exact values, no role lookup needed", async () => {
+    stubBrandAccess(); // userId === brandId === "brand-1"
+    seedRosterAndPayments();
+
+    const res = await GET(makeRequest("creators"), {
+      params: Promise.resolve({ id: "camp-1" }),
+    });
+
+    expect(res.status).toBe(200);
+    const body = await res.json();
+
+    const a = body.find((r: { creatorId: string }) => r.creatorId === "creator-a");
+    const b = body.find((r: { creatorId: string }) => r.creatorId === "creator-b");
+    expect(a.totalPaid).toBe(150);
+    expect(b.totalPaid).toBe(25);
+
+    // Org account short-circuits the role lookup (isBrand ⇒ canSeeMoney).
+    expect(mockPrisma.brandTeamMember.findUnique).not.toHaveBeenCalled();
+    expect(mockPrisma.payment.findMany).toHaveBeenCalled();
+  });
+
+  it("MANAGER team member (also on the roster so the access gate passes): full money, exact values", async () => {
+    // A distinct user who is BOTH a roster member (passes isMember) AND holds a
+    // MANAGER team seat (grants money visibility).
+    mockRequireSession.mockResolvedValue({
+      ...authedSession,
+      userId: "manager-1",
+    });
+    mockPrisma.campaign.findUnique.mockResolvedValue(brandCampaign);
+    mockPrisma.brandMembership.findUnique.mockResolvedValue({ id: "bm-mgr" });
+    mockPrisma.brandTeamMember.findUnique.mockResolvedValue({ role: "MANAGER" });
+    seedRosterAndPayments();
+
+    const res = await GET(makeRequest("creators"), {
+      params: Promise.resolve({ id: "camp-1" }),
+    });
+
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    const a = body.find((r: { creatorId: string }) => r.creatorId === "creator-a");
+    const b = body.find((r: { creatorId: string }) => r.creatorId === "creator-b");
+    expect(a.totalPaid).toBe(150);
+    expect(b.totalPaid).toBe(25);
+    expect(mockPrisma.payment.findMany).toHaveBeenCalled();
+  });
+
+  it("lower team role (VA) on the roster: money OMITTED — VAs manage posting, not money", async () => {
+    mockRequireSession.mockResolvedValue({
+      ...authedSession,
+      userId: "va-1",
+    });
+    mockPrisma.campaign.findUnique.mockResolvedValue(brandCampaign);
+    mockPrisma.brandMembership.findUnique.mockResolvedValue({ id: "bm-va" });
+    mockPrisma.brandTeamMember.findUnique.mockResolvedValue({ role: "VA" });
+    seedRosterAndPayments();
+
+    const res = await GET(makeRequest("creators"), {
+      params: Promise.resolve({ id: "camp-1" }),
+    });
+
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    for (const row of body) {
+      expect(row).not.toHaveProperty("totalPaid");
+    }
+    expect(mockPrisma.payment.findMany).not.toHaveBeenCalled();
+  });
+
+  it("EDITOR team role on the roster: money OMITTED (only OWNER/MANAGER qualify)", async () => {
+    mockRequireSession.mockResolvedValue({
+      ...authedSession,
+      userId: "editor-1",
+    });
+    mockPrisma.campaign.findUnique.mockResolvedValue(brandCampaign);
+    mockPrisma.brandMembership.findUnique.mockResolvedValue({ id: "bm-ed" });
+    mockPrisma.brandTeamMember.findUnique.mockResolvedValue({ role: "EDITOR" });
+    seedRosterAndPayments();
+
+    const res = await GET(makeRequest("creators"), {
+      params: Promise.resolve({ id: "camp-1" }),
+    });
+
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    for (const row of body) {
+      expect(row).not.toHaveProperty("totalPaid");
+    }
+    expect(mockPrisma.payment.findMany).not.toHaveBeenCalled();
+  });
+
+  it("leader viewing-as a member (impersonation) reads the member's-eye view: money OMITTED", async () => {
+    // Session = leader-L bound to org "brand-1" (the campaign's brand → the
+    // canonical session-scope guard passes via brand-tenant compare), acting-as
+    // roster member creator-a. The money gate keys on the ACTING id (creator-a,
+    // an ordinary member) → no money. This proves view-as never leaks pay even
+    // for a real leader. (Adapted from #848's inline-guard variant to the merged
+    // branch scope guard: scopeOrgId === leaderId === the bound brand.)
+    mockRequireSession.mockResolvedValue({
+      session: { user: { id: "leader-L" } },
+      userId: "leader-L",
+      error: null,
+    });
+    mockResolveActingUserId.mockResolvedValue({
+      actingUserId: "creator-a",
+      sessionUserId: "leader-L",
+      scopeOrgId: "brand-1",
+      leaderId: "brand-1",
+      impersonating: true,
+      error: null,
+    });
+    mockPrisma.campaign.findUnique.mockResolvedValue(brandCampaign);
+    mockPrisma.brandMembership.findUnique.mockResolvedValue({ id: "bm-a" });
+    seedRosterAndPayments();
+
+    const res = await GET(makeRequest("creators"), {
+      params: Promise.resolve({ id: "camp-1" }),
+    });
+
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    for (const row of body) {
+      expect(row).not.toHaveProperty("totalPaid");
+    }
+    expect(mockPrisma.payment.findMany).not.toHaveBeenCalled();
+    // The money-role lookup keyed on the ACTING member (creator-a), never the
+    // impersonating session user — so a leader "view as" reads the member's-eye
+    // view without money.
+    expect(mockPrisma.brandTeamMember.findUnique).toHaveBeenCalledWith({
+      where: { brandId_userId: { brandId: "brand-1", userId: "creator-a" } },
+      select: { role: true },
+    });
   });
 });

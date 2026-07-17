@@ -18,7 +18,8 @@
  * See docs/plans/community-routing.md.
  */
 import { useEffect, useState, useCallback } from "react";
-import { GlassCard } from "@/components/ui/GlassCard";
+import { Card } from "@/components/shadcn/card";
+import { RippleLoader } from "@/components/shadcn/ripple-loader";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
 import { Spinner } from "@/components/ui/Spinner";
@@ -272,8 +273,8 @@ export function CommunitySettingsSections() {
 
   if (isLoading) {
     return (
-      <div className="flex h-[50vh] items-center justify-center">
-        <Spinner size="lg" />
+      <div className="relative flex h-[50vh] items-center justify-center">
+        <RippleLoader variant="drop" className="absolute" />
       </div>
     );
   }
@@ -283,7 +284,7 @@ export function CommunitySettingsSections() {
   return (
     <div className="space-y-6">
       {/* ── Community Profile ──────────────────────────────────────── */}
-      <GlassCard>
+      <Card className="p-5">
         <div className="flex items-center gap-3 mb-6 pb-4 border-b border-themed">
           <Building2 className="h-5 w-5 text-blue-500 dark:text-blue-400" />
           <h2 className="text-base font-semibold text-themed">
@@ -407,10 +408,10 @@ export function CommunitySettingsSections() {
             </Button>
           </div>
         </div>
-      </GlassCard>
+      </Card>
 
       {/* ── Brand Colors ───────────────────────────────────────────── */}
-      <GlassCard>
+      <Card className="p-5">
         <div className="flex items-center gap-3 mb-6 pb-4 border-b border-themed">
           <Palette className="h-5 w-5 text-blue-500 dark:text-blue-400" />
           <h2 className="text-base font-semibold text-themed">Brand Colors</h2>
@@ -574,7 +575,7 @@ export function CommunitySettingsSections() {
             </Button>
           </div>
         </div>
-      </GlassCard>
+      </Card>
 
       {/* Discord (daily digest + alert routing) moved to the Alerts page,
           where alert routing now lives. */}
@@ -586,7 +587,9 @@ export function CommunitySettingsSections() {
       <VisibilitySettingsCard endpoint="/api/community/settings" />
 
       {/* ── Features ───────────────────────────────────────────────── */}
-      <FeaturesSettingsCard endpoint="/api/community/settings" />
+      {/* showOpportunities: the Opportunities master toggle is COMMUNITY-only —
+          only this community surface exposes it; the brand mount omits it. */}
+      <FeaturesSettingsCard endpoint="/api/community/settings" showOpportunities />
     </div>
   );
 }

@@ -32,7 +32,11 @@ interface BalanceResponse {
 }
 
 interface CycleFundsCheckProps {
-  /** The cycle total to be debited, in dollars (matches `totalOwed`). */
+  /**
+   * The TRUE amount to be ACH-debited, in dollars — Codex G14: the fee-inclusive
+   * `fundingPreview.totalDebitCents / 100` (creator comp + payout/cross-border/FX/ACH
+   * fees), NOT `totalOwed` (creator comp only). Rendered only on the CONNECT route.
+   */
   cycleTotalDollars: number;
 }
 

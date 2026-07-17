@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useEffect } from "react";
+import { Card } from "@/components/shadcn/card";
 
 // ─── Types (shared across admin tabs) ───────────────────────────────────────
 
@@ -112,6 +113,10 @@ export interface SiteSettingsData {
   maxMaxRefreshes: number;
   viewFreezeDays: number;
   maintenanceMode: boolean;
+  // Master switch for automatic Stripe Connect creator payouts (default ON).
+  stripeConnectEnabled: boolean;
+  // Master switch for the automatic Wise batch-payout lane (default ON).
+  wisePayoutsEnabled: boolean;
   inspirationAutoRefresh: boolean;
   inspirationRefreshHour: number;
   inspirationMaxScrapePerRun: number;
@@ -281,7 +286,7 @@ export function StatCard({
   suffix?: string;
 }) {
   return (
-    <div className="flex flex-col gap-3.5 rounded-xl border border-themed bg-[var(--surface)] p-5">
+    <Card className="flex flex-col gap-3.5 p-5">
       <div className="flex items-center justify-between">
         <span className="font-mono text-[10px] font-medium uppercase tracking-[0.18em] text-themed-muted">
           {label}
@@ -296,7 +301,7 @@ export function StatCard({
           </span>
         )}
       </p>
-    </div>
+    </Card>
   );
 }
 

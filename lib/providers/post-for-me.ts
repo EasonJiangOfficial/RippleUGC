@@ -736,16 +736,11 @@ export const postForMeProvider: PostingProvider = {
                   // (PFM only reveals the native URL via this feed).
                   ...(permalinkUrl ? { permalinkUrl } : {}),
                   mediaType,
-                  viewCount: metrics.viewCount,
-                  likeCount: metrics.likeCount,
-                  commentCount: metrics.commentCount,
-                  shareCount: metrics.shareCount,
-                  savedCount: metrics.savedCount,
                   postedAt,
-                  viewsFrozen: false,
-                  // viewCount here comes from this feed fetch's metrics —
-                  // stamp the freshness watermark on the promoted row too.
-                  viewsSyncedAt: new Date(),
+                  // Metric columns + freshness/un-freeze. FB-scoped no-overwrite
+                  // (dual writer with the Apify facebook-metrics-refresh job);
+                  // unconditional + byte-identical for every other platform.
+                  ...buildPfmMetricsUpdate(account.platform, metrics, new Date()),
                 },
               });
               if (claim.count > 0) {
@@ -813,16 +808,13 @@ export const postForMeProvider: PostingProvider = {
             // rows heal on their next sync pass.
             ...(permalinkUrl ? { permalinkUrl } : {}),
             mediaType,
-            viewCount: metrics.viewCount,
-            likeCount: metrics.likeCount,
-            commentCount: metrics.commentCount,
-            shareCount: metrics.shareCount,
-            savedCount: metrics.savedCount,
-            viewsFrozen: false,
-            // viewCount above came from this feed fetch's metrics — stamp the
-            // freshness watermark on every provider view UPDATE too. (PFM has
-            // no frozen-skip branch; the feed always carries current metrics.)
-            viewsSyncedAt: new Date(),
+            // Metric columns + freshness/un-freeze. FB-scoped no-overwrite
+            // (dual writer with the Apify facebook-metrics-refresh job): a
+            // sparse FB feed item omits zero/absent metrics and does NOT stamp
+            // viewsSyncedAt / reset viewsFrozen, so it can't clobber an
+            // Apify-written real value nor hide the row from the stale cohort.
+            // Unconditional + byte-identical for every other platform.
+            ...buildPfmMetricsUpdate(account.platform, metrics, new Date()),
           },
         });
         synced++;
@@ -1315,6 +1307,64 @@ function normalizeMetrics(
     shareCount: m.share_count ?? m.shares ?? 0,
     savedCount: m.favorites ?? 0,
   };
+}
+
+/**
+ * Build the metric-column portion of a PFM sync UPDATE payload (used by BOTH
+ * the ordinary upsert-update branch and the phantom-promotion claim).
+ *
+ * NON-FACEBOOK — byte-identical to the historical behavior: all five counters
+ * are written verbatim and the freshness watermark + un-freeze are stamped
+ * unconditionally (the PFM feed always carries current metrics for those
+ * platforms; they have no second writer of these columns).
+ *
+ * FACEBOOK ONLY — dual-writer hazard. The Apify `facebook-metrics-refresh`
+ * worker writes these SAME columns from a different source. `normalizeMetrics`
+ * zero-fills absent FB fields, so a sparse FB feed item would otherwise (a)
+ * clobber an Apify-written real value with 0, and (b) stamp `viewsSyncedAt`
+ * (hiding the row from the Apify stale cohort) + reset `viewsFrozen`. So for FB
+ * each counter is written only when `> 0`, and `viewsSyncedAt` / `viewsFrozen:
+ * false` are stamped ONLY when a positive `viewCount` is actually written.
+ *
+ * `viewsFrozen` is a per-post refresh throttle (set true by IG/TikTok/YT syncs
+ * when a post ages out; unset only on a real positive view re-read). NO code
+ * path freezes FACEBOOK rows today, so gating the un-freeze here cannot break
+ * any FB reconnect/resume flow — it only aligns FB with the IG unit pattern
+ * where viewCount + viewsFrozen:false + viewsSyncedAt move together.
+ */
+function buildPfmMetricsUpdate(
+  platform: Platform,
+  metrics: {
+    viewCount: number;
+    likeCount: number;
+    commentCount: number;
+    shareCount: number;
+    savedCount: number;
+  },
+  now: Date,
+): Prisma.PlatformPostUpdateManyMutationInput {
+  if (platform !== "FACEBOOK") {
+    return {
+      viewCount: metrics.viewCount,
+      likeCount: metrics.likeCount,
+      commentCount: metrics.commentCount,
+      shareCount: metrics.shareCount,
+      savedCount: metrics.savedCount,
+      viewsFrozen: false,
+      viewsSyncedAt: now,
+    };
+  }
+  const payload: Prisma.PlatformPostUpdateManyMutationInput = {};
+  if (metrics.viewCount > 0) {
+    payload.viewCount = metrics.viewCount;
+    payload.viewsSyncedAt = now;
+    payload.viewsFrozen = false;
+  }
+  if (metrics.likeCount > 0) payload.likeCount = metrics.likeCount;
+  if (metrics.commentCount > 0) payload.commentCount = metrics.commentCount;
+  if (metrics.shareCount > 0) payload.shareCount = metrics.shareCount;
+  if (metrics.savedCount > 0) payload.savedCount = metrics.savedCount;
+  return payload;
 }
 
 function sleep(ms: number): Promise<void> {

@@ -15,7 +15,7 @@
  * promise to keep the modal in `loading` and never touch the network.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { render, screen } from "@testing-library/react";
+import { render, screen, fireEvent } from "@testing-library/react";
 import { ToastProvider } from "@/lib/toast-context";
 import { ToastWrapper } from "@/components/ui/ToastWrapper";
 import {
@@ -136,5 +136,108 @@ describe("PayNowModal — detached payment fallbacks", () => {
     });
     expect(screen.getByText("only-email@x.test")).toBeInTheDocument();
     expect(screen.queryByText("Deleted creator")).not.toBeInTheDocument();
+  });
+});
+
+/**
+ * Codex G15 — the manual Wise lane can return 202 { ok:true, status:"SENT",
+ * reconciling:true } when the transfer was CREATED but its funding outcome could not
+ * be confirmed (network error/timeout after the create). That AMBIGUOUS outcome must
+ * render a DISTINCT "confirming" state — never the plain green "Payout sent!" success,
+ * which would falsely tell the operator the money is confirmed on its way. A normal 200
+ * success (no reconciling flag) must be unchanged.
+ */
+describe("PayNowModal — G15 reconciling send outcome", () => {
+  const LIVE: PayNowPaymentRecord = {
+    ...BASE,
+    creator: { id: "cr-1", name: "Alice Creator", email: "alice@x.test" },
+    campaign: { id: "camp-1", name: "UGC Program" },
+    deletedCreatorName: null,
+    deletedCreatorEmail: null,
+  };
+
+  // Route the two load fetches to a ready WISE state, and the payout POST to a
+  // per-test configurable response.
+  function stubFetch(payout: { status: number; body: unknown }) {
+    const jsonRes = (status: number, body: unknown): Response =>
+      ({
+        ok: status >= 200 && status < 300,
+        status,
+        json: async () => body,
+      }) as unknown as Response;
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((input: RequestInfo | URL) => {
+        const url = typeof input === "string" ? input : input.toString();
+        if (url.includes("/payout-info")) {
+          return Promise.resolve(jsonRes(200, { method: "WISE", handle: "alice-wise" }));
+        }
+        if (url.includes("/api/brand/integrations")) {
+          return Promise.resolve(jsonRes(200, { wise: { connected: true } }));
+        }
+        if (url.includes("/payout/wise")) {
+          return Promise.resolve(jsonRes(payout.status, payout.body));
+        }
+        return Promise.resolve(jsonRes(200, {}));
+      }),
+    );
+  }
+
+  async function renderReadyAndSend(payout: { status: number; body: unknown }) {
+    const onPaid = vi.fn();
+    const onClose = vi.fn();
+    stubFetch(payout);
+    render(
+      <ToastProvider>
+        <ToastWrapper />
+        <PayNowModal payment={LIVE} onClose={onClose} onPaid={onPaid} />
+      </ToastProvider>,
+    );
+    // Wait for the "ready" state, then fire the send.
+    const sendBtn = await screen.findByRole("button", { name: /via Wise/i });
+    fireEvent.click(sendBtn);
+    return { onPaid, onClose };
+  }
+
+  it("202 reconciling:true → shows the amber 'confirming' outcome, NOT the green 'Payout sent!' success", async () => {
+    await renderReadyAndSend({
+      status: 202,
+      body: { ok: true, status: "SENT", reconciling: true },
+    });
+
+    expect(await screen.findByText("Sent to Wise — confirming")).toBeInTheDocument();
+    // The confident-success copy must be absent — this is the whole point of G15.
+    expect(screen.queryByText("Payout sent!")).not.toBeInTheDocument();
+    // The informational (not success) toast fired.
+    expect(
+      await screen.findByText("Sent to Wise — confirming payout"),
+    ).toBeInTheDocument();
+  });
+
+  it("200 ok with NO reconciling flag → unchanged confident 'Payout sent!' success", async () => {
+    await renderReadyAndSend({
+      status: 200,
+      body: { ok: true, status: "SENT" },
+    });
+
+    // "Payout sent!" appears in BOTH the SuccessBody and the toast; assert the
+    // ledger line that is UNIQUE to the success body to prove the success outcome
+    // (not merely the toast) rendered.
+    expect(
+      await screen.findByText("Recorded on your payment ledger"),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("Sent to Wise — confirming")).not.toBeInTheDocument();
+  });
+
+  it("non-2xx payout error → send-error, never the reconciling or success outcome", async () => {
+    await renderReadyAndSend({
+      status: 500,
+      body: { error: "Wise upstream exploded" },
+    });
+
+    expect(await screen.findByText("Wise upstream exploded")).toBeInTheDocument();
+    expect(screen.queryByText("Sent to Wise — confirming")).not.toBeInTheDocument();
+    expect(screen.queryByText("Payout sent!")).not.toBeInTheDocument();
   });
 });

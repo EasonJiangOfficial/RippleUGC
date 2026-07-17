@@ -69,7 +69,7 @@ export function FootageWorkflowActions({
           type="button"
           disabled={pending !== null}
           onClick={() => void run("HAND_OFF")}
-          className="inline-flex items-center gap-1 rounded-md bg-purple-500/15 px-2 py-1 text-[11px] font-medium text-purple-700 hover:bg-purple-500/25 disabled:opacity-50 dark:text-purple-300"
+          className="inline-flex items-center gap-1 rounded-md bg-blue-500/15 px-2 py-1 text-[11px] font-medium text-blue-700 hover:bg-blue-500/25 disabled:opacity-50 dark:text-blue-300"
         >
           <Send className="h-3 w-3" />
           {pending === "HAND_OFF" ? "Sending…" : "Hand off for editing"}

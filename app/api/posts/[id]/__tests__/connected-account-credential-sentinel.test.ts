@@ -1,19 +1,24 @@
 /**
- * GET /api/posts/[id] — connectedAccount credential sentinel (R2-3).
+ * GET /api/posts/[id] — connectedAccount credential sentinel.
  *
  * The post-detail response serializes `targets: enrichedTargets`, and each target
  * carries its `connectedAccount`. A bare `include: { connectedAccount: true }`
  * shipped EVERY ConnectedAccount column to the browser — including the
  * AES-256-GCM ciphertexts (accessToken, refreshToken, pageAccessToken,
  * browserCookies), the residential proxyUrl, and the anti-detection fingerprint
- * seed. This route is impersonation-readable ("View as"), so a leaked token is a
- * cross-tenant account-takeover primitive.
+ * seed — a cross-tenant account-takeover primitive. The route now narrows to an
+ * explicit response-safe projection (id / platform / username).
  *
- * The prisma mock HONORS the connectedAccount `select` (it projects a full row
- * down to exactly the requested fields, and returns the FULL row — credentials
- * included — for a bare `connectedAccount: true`). So this test fails RED if the
- * route ever reverts to the full include: the response would then carry the
- * ciphertexts. It ALSO asserts the query shape directly.
+ * The prisma mock HONORS the connectedAccount `select` (projects a full row down
+ * to exactly the requested fields, and returns the FULL row — credentials
+ * included — for a bare `connectedAccount: true`). So this sentinel fails RED on
+ * a regression: revert the select to a bare include → every forbidden field
+ * reappears in the serialized body (and the select-shape assertion loses its
+ * narrow select).
+ *
+ * The forbidden-field lists are IMPORTED from the shared single source of truth
+ * (lib/connected-account/forbidden-response-fields.ts) so this sentinel and the
+ * campaign sentinels can never drift apart.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { NextRequest } from "next/server";
@@ -83,10 +88,9 @@ import {
 const MEMBER = "member-M";
 
 /**
- * Every credential/secret + raw-cookie/re-auth-lifecycle column that must NEVER be
- * SERIALIZED to the client (the response superset). Sourced from the ONE shared
- * list so this sentinel and the campaign sentinels can never drift apart (codex
- * F4/F5).
+ * Every credential/secret + raw cookie/re-auth lifecycle column that must NEVER
+ * be SERIALIZED to the client (the response superset). Sourced from the ONE
+ * shared list so this sentinel and the campaign sentinels can never drift apart.
  */
 const CREDENTIAL_KEYS = CONNECTED_ACCOUNT_FORBIDDEN_RESPONSE_FIELDS;
 
@@ -104,8 +108,8 @@ const FULL_CONNECTED_ACCOUNT: Record<string, unknown> = {
   fbPageId: null,
   fbPageName: null,
   tokenExpiresAt: null,
-  // Non-null seed so a response-body sentinel PROVES needsReauthAt is stripped
-  // (an absent-vs-null value would pass trivially) — codex F5-r4.
+  // Non-null seeds so a response-body sentinel PROVES each field is stripped
+  // (an absent-vs-null value would pass trivially).
   needsReauthAt: new Date("2026-07-01T00:00:00Z"),
   disconnectedAt: null,
   // ── secrets that must never be serialized ──
@@ -115,6 +119,7 @@ const FULL_CONNECTED_ACCOUNT: Record<string, unknown> = {
   browserCookies: "ENC_BROWSER_COOKIES_json",
   proxyUrl: "http://user:secretpass@proxy.example:8080",
   fingerprintSeed: "fp-seed-uuid-secret",
+  // ── raw cookie lifecycle metadata: must be stripped from any body ──
   cookieLinkedAt: new Date("2026-01-01T00:00:00Z"),
   cookieExpiresAt: new Date("2026-04-01T00:00:00Z"),
 };
@@ -129,6 +134,18 @@ function projectConnectedAccount(caNode: unknown): Record<string, unknown> {
     if (want) out[k] = FULL_CONNECTED_ACCOUNT[k];
   }
   return out;
+}
+
+/** Recursively collect every object key in a JSON tree (deep scan). */
+function collectKeys(value: unknown, acc: Set<string>): void {
+  if (Array.isArray(value)) {
+    for (const v of value) collectKeys(v, acc);
+  } else if (value && typeof value === "object") {
+    for (const [k, v] of Object.entries(value)) {
+      acc.add(k);
+      collectKeys(v, acc);
+    }
+  }
 }
 
 let lastFindFirstArgs: {
@@ -185,7 +202,7 @@ beforeEach(() => {
 });
 
 describe("GET /api/posts/[id] — connectedAccount credential sentinel", () => {
-  it("serializes NO credential/cookie/proxy/fingerprint column into the response", async () => {
+  it("serializes NO credential/cookie/proxy/fingerprint column anywhere in the response", async () => {
     const res = await GET(req(), params);
     expect(res.status).toBe(200);
     const body = await res.json();
@@ -194,6 +211,12 @@ describe("GET /api/posts/[id] — connectedAccount credential sentinel", () => {
     for (const key of CREDENTIAL_KEYS) {
       expect(serialized).not.toContain(key);
     }
+    // Deep-scan: no forbidden key at ANY nesting depth, not just top level.
+    const keys = new Set<string>();
+    collectKeys(body, keys);
+    for (const key of CREDENTIAL_KEYS) {
+      expect(keys.has(key)).toBe(false);
+    }
     // Belt-and-suspenders: the secret VALUES must be absent too.
     expect(serialized).not.toContain("ENC_ACCESS_TOKEN_ciphertext");
     expect(serialized).not.toContain("ENC_REFRESH_TOKEN_ciphertext");
@@ -201,6 +224,16 @@ describe("GET /api/posts/[id] — connectedAccount credential sentinel", () => {
     expect(serialized).not.toContain("ENC_BROWSER_COOKIES_json");
     expect(serialized).not.toContain("secretpass");
     expect(serialized).not.toContain("fp-seed-uuid-secret");
+  });
+
+  it("strips every forbidden prop off the serialized target.connectedAccount object", async () => {
+    const res = await GET(req(), params);
+    const body = await res.json();
+    const ca = body.targets[0].connectedAccount;
+    expect(ca).toBeTruthy();
+    for (const key of CREDENTIAL_KEYS) {
+      expect(ca).not.toHaveProperty(key);
+    }
   });
 
   it("still serializes the identity/display fields the UI renders", async () => {

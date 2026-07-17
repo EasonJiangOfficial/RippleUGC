@@ -21,6 +21,7 @@
 import crypto from "crypto";
 import { decrypt } from "@/lib/encrypt";
 import { prisma } from "@/lib/prisma";
+import { wiseGetBalances, sumAvailableBalance } from "@/lib/payout/wise-client";
 
 const WISE_SANDBOX_BASE = "https://api.sandbox.transferwise.tech";
 const WISE_LIVE_BASE = "https://api.wise.com";
@@ -41,12 +42,31 @@ export interface WisePayoutInput {
   reference?: string;
 }
 
+/**
+ * Codex G3(F4) — classification of the FUNDING step outcome, so callers can tell a
+ * definitively-rejected funding (money did NOT move → mark FAILED) apart from an
+ * indeterminate one (a network error/timeout after the transfer was created → we
+ * do NOT know whether Wise moved the money → leave the row SENT for reconciliation).
+ *   - "COMPLETED"  — Wise confirmed the funding (or a clean 2xx with no rejecting
+ *                    status, back-compat with void-body funding responses).
+ *   - "REJECTED"   — Wise returned an explicit non-COMPLETED business status
+ *                    (e.g. REJECTED / transfer.insufficient_funds). Definitive.
+ *   - "AMBIGUOUS"  — network error/timeout/5xx/unparseable body: outcome unknown.
+ * Only present when funding was attempted (a transfer was created).
+ */
+export type WiseFundingOutcome = "COMPLETED" | "REJECTED" | "AMBIGUOUS";
+
 export interface WisePayoutResult {
   ok: boolean;
   transferId?: number;
   quoteId?: string;
   recipientId?: number;
   error?: string;
+  /** G3(F4): funding-step classification. Absent when no transfer was created. */
+  fundingOutcome?: WiseFundingOutcome;
+  /** G3(F4): Wise `errorCode` on a definitive funding REJECTED (e.g.
+   *  "transfer.insufficient_funds"). Absent otherwise. */
+  errorCode?: string;
 }
 
 interface WiseRecipient {
@@ -57,7 +77,13 @@ interface WiseRecipient {
 
 interface WiseQuote {
   id: string;
-  paymentOptions?: Array<{ disabled?: boolean; fee?: { total?: number } }>;
+  paymentOptions?: Array<{
+    payIn?: string;
+    payOut?: string;
+    disabled?: boolean;
+    disabledReason?: { code?: string; message?: string };
+    fee?: { total?: number };
+  }>;
 }
 
 interface WiseTransfer {
@@ -148,11 +174,32 @@ interface LoadedIntegration {
   live: boolean;
 }
 
+interface LoadWiseIntegrationOptions {
+  /**
+   * Codex G7(F13): allow loading a soft-DISCONNECTED-but-still-credentialed Wise
+   * integration for READ-ONLY reconciliation. A soft-disconnect (DELETE
+   * /api/brand/integrations/wise) flips status → DISCONNECTED but RETAINS the
+   * encrypted creds, so a transfer created while CONNECTED can still be polled.
+   * ONLY getWiseTransferStatus (read) sets this. SEND paths must NEVER set it — a
+   * disconnected brand must not be able to move money.
+   */
+  allowDisconnectedReadOnly?: boolean;
+}
+
 async function loadWiseIntegration(
   brandId: string,
+  opts: LoadWiseIntegrationOptions = {},
 ): Promise<{ ok: true; value: LoadedIntegration } | { ok: false; error: string }> {
   const integration = await prisma.paymentIntegration.findFirst({
-    where: { brandId, provider: "WISE", status: "CONNECTED" },
+    where: {
+      brandId,
+      provider: "WISE",
+      // Read-only reconciliation may run against a soft-disconnected integration
+      // (creds retained); every SEND path requires CONNECTED.
+      status: opts.allowDisconnectedReadOnly
+        ? { in: ["CONNECTED", "DISCONNECTED"] }
+        : "CONNECTED",
+    },
     select: {
       wiseApiToken: true,
       wiseProfileId: true,
@@ -226,6 +273,12 @@ async function createQuote(
         targetCurrency: currency,
         sourceAmount: amount,
         payOut: "BALANCE",
+        // F12: pin the pay-IN to BALANCE too (we later fund the transfer from BALANCE).
+        // Without it Wise defaults `preferredPayIn` to BANK_TRANSFER, so the quote's
+        // headline payment option is a bank-debit option — a robustness nit (settlement
+        // still uses the real BALANCE pay-in, so no wrong fee is charged) that also lets
+        // us assert below that the BALANCE→BALANCE option is actually available.
+        preferredPayIn: "BALANCE",
       }),
     },
   );
@@ -236,6 +289,26 @@ async function createQuote(
   const quote = body as WiseQuote | null;
   if (!quote || typeof quote.id !== "string") {
     return { ok: false, error: "Wise returned no quote ID" };
+  }
+  // F12: assert a NON-disabled BALANCE→BALANCE payment option exists before we hand this
+  // quote to createTransfer. If Wise has disabled BALANCE pay-in (e.g. balance frozen,
+  // unsupported corridor), fail CLEANLY here rather than creating a transfer that can
+  // only fail at the fund step. Tolerate an absent paymentOptions array (older API
+  // shape) — the fund step still parses a real REJECTED there.
+  if (Array.isArray(quote.paymentOptions)) {
+    const balanceOption = quote.paymentOptions.find(
+      (o) => o.payIn === "BALANCE" && o.payOut === "BALANCE",
+    );
+    if (balanceOption && balanceOption.disabled === true) {
+      return {
+        ok: false,
+        error: `Wise BALANCE pay-in is disabled for this quote${
+          balanceOption.disabledReason?.message
+            ? ` (${balanceOption.disabledReason.message})`
+            : ""
+        } — cannot fund from balance`,
+      };
+    }
   }
   return { ok: true, id: quote.id };
 }
@@ -280,12 +353,45 @@ async function createTransfer(
   return { ok: true, id: transfer.id };
 }
 
+interface WiseFundResponse {
+  type?: string;
+  status?: string;
+  errorCode?: string;
+}
+
+type FundTransferOutcome =
+  | { ok: true; definitive: true; status: "COMPLETED" }
+  | {
+      ok: false;
+      definitive: boolean;
+      status?: string;
+      errorCode?: string;
+      error: string;
+    };
+
+/**
+ * Fund a created Wise transfer from the brand's BALANCE and PARSE the outcome.
+ *
+ * Codex G3(F4): the Wise fund endpoint returns HTTP 200/201 EVEN when funding is
+ * REJECTED — the real outcome is in the body's `status` field, e.g.
+ * `{ type:"BALANCE", status:"REJECTED", errorCode:"transfer.insufficient_funds" }`.
+ * Treating any 2xx as success (the old behaviour) marked an insufficient-balance
+ * rejection SENT and told the creator "on the way" with $0 moved. We now classify:
+ *   - explicit `status === "COMPLETED"` → success.
+ *   - explicit non-COMPLETED business status (REJECTED, …) → DEFINITIVE failure,
+ *     carrying the Wise errorCode.
+ *   - a clean 2xx with a parseable body and NO rejecting status → success
+ *     (back-compat with Wise's void/`{}` funding responses).
+ *   - anything else (network error/timeout → httpStatus 0, a 4xx/5xx we cannot
+ *     classify, or an unparseable/null body) → AMBIGUOUS: we do not know whether
+ *     the money moved, so the caller leaves the row SENT for the reconciler.
+ */
 async function fundTransfer(
   base: string,
   token: string,
   profileId: number,
   transferId: number,
-): Promise<{ ok: true } | { ok: false; error: string }> {
+): Promise<FundTransferOutcome> {
   const { ok, body } = await wiseFetch(
     `${base}/v3/profiles/${profileId}/transfers/${transferId}/payments`,
     token,
@@ -295,10 +401,56 @@ async function fundTransfer(
     },
   );
 
-  if (!ok) {
-    return { ok: false, error: extractWiseError(body, "Failed to fund Wise transfer") };
+  const parsed =
+    body && typeof body === "object" ? (body as WiseFundResponse) : null;
+  const bizStatus =
+    typeof parsed?.status === "string" && parsed.status.length > 0
+      ? parsed.status
+      : undefined;
+
+  // An explicit business status is Wise telling us the funding outcome directly,
+  // independent of the HTTP envelope.
+  if (bizStatus === "COMPLETED") {
+    return { ok: true, definitive: true, status: "COMPLETED" };
   }
-  return { ok: true };
+  if (bizStatus !== undefined) {
+    return {
+      ok: false,
+      definitive: true,
+      status: bizStatus,
+      errorCode:
+        typeof parsed?.errorCode === "string" ? parsed.errorCode : undefined,
+      error: extractWiseError(body, `Wise funding ${bizStatus}`),
+    };
+  }
+
+  // No explicit status. A clean HTTP 2xx with a parseable (object) body is a
+  // success under Wise's void/`{}` funding responses (back-compat).
+  if (ok && parsed) {
+    return { ok: true, definitive: true, status: "COMPLETED" };
+  }
+
+  // Network error/timeout (httpStatus 0), a 4xx/5xx we cannot classify, or an
+  // unparseable body: INDETERMINATE. Distinct from a definitive rejection.
+  return {
+    ok: false,
+    definitive: false,
+    error: extractWiseError(body, "Wise funding outcome indeterminate"),
+  };
+}
+
+export interface SendWisePayoutOptions {
+  /**
+   * Codex F3(a) — invoked with the Wise transferId the INSTANT the transfer is
+   * created and BEFORE it is funded. The caller persists `providerPayoutId =
+   * transferId` here so a worker kill (or a persist throw) in the ~40s create→fund
+   * window leaves a SENT row that is still RECOVERABLE — the webhook/track backstop
+   * join on providerPayoutId. Creation is idempotent via the deterministic
+   * customerTransactionId, so a retry never doubles the transfer. If this hook
+   * THROWS, funding is skipped and the result carries the transferId (ok:false) so
+   * the caller can still persist it; it is never swallowed silently.
+   */
+  onTransferCreated?: (transferId: number) => Promise<void>;
 }
 
 /**
@@ -310,6 +462,7 @@ async function fundTransfer(
 export async function sendWisePayout(
   brandId: string,
   input: WisePayoutInput,
+  opts: SendWisePayoutOptions = {},
 ): Promise<WisePayoutResult> {
   try {
     const loaded = await loadWiseIntegration(brandId);
@@ -339,7 +492,29 @@ export async function sendWisePayout(
 
     if (!transfer.ok) return { ok: false, error: transfer.error };
 
-    // Step 4 — fund
+    // Codex F3(a): persist the transferId NOW — before funding. If the caller's
+    // persist throws, do NOT fund (an unfunded transfer harmlessly expires); return
+    // the transferId on the failure so the caller can still record it and the row
+    // stays recoverable rather than becoming an invisible SENT/null-id strand.
+    if (opts.onTransferCreated) {
+      try {
+        await opts.onTransferCreated(transfer.id);
+      } catch (hookErr: unknown) {
+        const msg =
+          hookErr instanceof Error
+            ? hookErr.message
+            : "Failed to persist Wise transferId before funding";
+        return {
+          ok: false,
+          error: msg,
+          transferId: transfer.id,
+          quoteId: activeQuoteId,
+          recipientId: recipient.id,
+        };
+      }
+    }
+
+    // Step 4 — fund (parsed: COMPLETED / REJECTED / AMBIGUOUS — see fundTransfer)
     const funded = await fundTransfer(base, token, profileId, transfer.id);
     if (!funded.ok) {
       return {
@@ -348,6 +523,10 @@ export async function sendWisePayout(
         transferId: transfer.id,
         quoteId: activeQuoteId,
         recipientId: recipient.id,
+        // Definitive → REJECTED (money did not move); otherwise → AMBIGUOUS
+        // (outcome unknown; caller keeps the row SENT for reconciliation).
+        fundingOutcome: funded.definitive ? "REJECTED" : "AMBIGUOUS",
+        errorCode: funded.errorCode,
       };
     }
 
@@ -356,9 +535,39 @@ export async function sendWisePayout(
       transferId: transfer.id,
       quoteId: activeQuoteId,
       recipientId: recipient.id,
+      fundingOutcome: "COMPLETED",
     };
   } catch (err: unknown) {
     const msg = err instanceof Error ? err.message : "Unknown Wise payout error";
+    return { ok: false, error: msg };
+  }
+}
+
+/**
+ * Batch pre-flight: the brand's AVAILABLE Wise balance in the given currency.
+ *
+ * Reuses the SAME integration loader (token/profile/live) as the payout flow, then
+ * hits the v4 balances endpoint. Returns a structured result — the batch job uses
+ * this to decide, all-or-nothing, whether to send the whole cycle: if the balance
+ * is short (or unknown), it sends NOTHING and alerts the brand to top up. Never
+ * throws.
+ */
+export async function getWiseAvailableBalance(
+  brandId: string,
+  currency: "USD",
+): Promise<{ ok: true; availableUsd: number } | { ok: false; error: string }> {
+  try {
+    const loaded = await loadWiseIntegration(brandId);
+    if (!loaded.ok) return { ok: false, error: loaded.error };
+
+    const { token, profileId, live } = loaded.value;
+    const balances = await wiseGetBalances(token, live, profileId);
+    if (balances === null) {
+      return { ok: false, error: "Unable to read Wise balance" };
+    }
+    return { ok: true, availableUsd: sumAvailableBalance(balances, currency) };
+  } catch (err: unknown) {
+    const msg = err instanceof Error ? err.message : "Unknown Wise balance error";
     return { ok: false, error: msg };
   }
 }
@@ -372,7 +581,12 @@ export async function getWiseTransferStatus(
   transferId: number,
 ): Promise<{ status: string } | null> {
   try {
-    const loaded = await loadWiseIntegration(brandId);
+    // Codex G7(F13): READ-ONLY — poll even a soft-disconnected (but credentialed)
+    // integration so the hourly reconciler + the 6h stuck alert survive a
+    // disconnect. This is the ONLY caller allowed to read a DISCONNECTED integration.
+    const loaded = await loadWiseIntegration(brandId, {
+      allowDisconnectedReadOnly: true,
+    });
     if (!loaded.ok) return null;
 
     const { token, live } = loaded.value;

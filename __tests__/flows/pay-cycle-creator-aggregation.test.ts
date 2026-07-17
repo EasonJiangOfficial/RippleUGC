@@ -30,6 +30,13 @@ const store = vi.hoisted(() => ({
   seq: 0,
 }));
 
+// Legacy (non-Connect) close path — keep the Connect toggle OFF.
+vi.mock("@/lib/site-settings", () => ({
+  getStripeConnectEnabled: vi.fn(async () => false),
+  getSiteSettings: vi.fn(),
+  invalidateSettingsCache: vi.fn(),
+}));
+
 vi.mock("@/lib/prisma", () => {
   const genId = () => `id-${++store.seq}`;
   const prisma = {

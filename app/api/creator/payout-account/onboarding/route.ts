@@ -1,7 +1,10 @@
 import { Prisma } from "@prisma/client";
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
-import { STRIPE_CONNECT_ENABLED } from "@/lib/feature-flags";
+// Merge (go-live × cross-border): the enable gate is now the DB-backed admin toggle
+// `getStripeConnectEnabled` (this branch), replacing the static STRIPE_CONNECT_ENABLED
+// feature flag; #835's zod body schema + country allowlist are retained below.
+import { getStripeConnectEnabled } from "@/lib/site-settings";
 import { prisma } from "@/lib/prisma";
 import { requireSession } from "@/lib/session";
 import { guardAdminImpersonation } from "@/lib/admin/impersonation";
@@ -51,7 +54,7 @@ function onboardingUrls(req: NextRequest) {
 }
 
 export async function POST(req: NextRequest) {
-  if (!STRIPE_CONNECT_ENABLED) return notFound();
+  if (!(await getStripeConnectEnabled())) return notFound();
 
   const { userId, error } = await requireSession();
   if (error) return error;

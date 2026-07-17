@@ -478,6 +478,53 @@ export async function resolveDigestDiscordStatus(
   return { connected, channelMapped };
 }
 
+/**
+ * Batched sibling of {@link resolveDigestDiscordStatus} for a per-creator LIST
+ * surface (the Alerts page's "Manage per creator" digest list) — resolves the
+ * org's Discord integration ONCE, then a single `findMany` for every
+ * creator's channel mapping, instead of the two round trips per creator the
+ * single-creator helper does. Same semantics: `channelMapped` is a
+ * per-creator mapping ONLY, never the org's shared fallback channel.
+ */
+export async function resolveDigestDiscordStatusForCreators(
+  brandId: string,
+  creatorIds: string[],
+): Promise<Map<string, { connected: boolean; channelMapped: boolean }>> {
+  const result = new Map<string, { connected: boolean; channelMapped: boolean }>();
+  if (creatorIds.length === 0) return result;
+
+  const integration = await prisma.campaignMessaging.findFirst({
+    where: {
+      platform: "DISCORD",
+      campaign: { brandId, userId: brandId, archivedAt: null },
+    },
+    orderBy: { campaign: { createdAt: "asc" } },
+    select: { id: true, botAccessToken: true, guildId: true },
+  });
+  const connected = !!(integration?.botAccessToken && integration.guildId);
+
+  if (!connected || !integration) {
+    for (const id of creatorIds) result.set(id, { connected, channelMapped: false });
+    return result;
+  }
+
+  const mappings = await prisma.creatorApprovalChannel.findMany({
+    where: {
+      campaignMessagingId: integration.id,
+      creatorUserId: { in: creatorIds },
+    },
+    select: { creatorUserId: true, channelId: true },
+  });
+  const mappedIds = new Set(
+    mappings.filter((m) => !!m.channelId).map((m) => m.creatorUserId),
+  );
+
+  for (const id of creatorIds) {
+    result.set(id, { connected, channelMapped: mappedIds.has(id) });
+  }
+  return result;
+}
+
 // ─── Delivery: resolve the org's Discord connection + channel, and send ──────
 
 /** The org's resolved + decrypted Discord connection, or null when unusable.

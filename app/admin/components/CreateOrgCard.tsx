@@ -15,6 +15,7 @@
  */
 
 import { useState } from "react";
+import { Card } from "@/components/shadcn/card";
 import { HexColorInput } from "@/components/ui/HexColorInput";
 import {
   Building2,
@@ -89,7 +90,7 @@ export default function CreateOrgCard({
   };
 
   return (
-    <div className="rounded-xl border border-themed bg-[var(--surface)] max-w-2xl p-6">
+    <Card className="max-w-2xl p-5">
       <div className="flex items-center justify-between mb-4">
         <h2 className="text-lg font-semibold text-themed flex items-center gap-2">
           <HeadingIcon className="w-5 h-5 text-themed-muted" />
@@ -233,6 +234,6 @@ export default function CreateOrgCard({
           </button>
         </div>
       )}
-    </div>
+    </Card>
   );
 }

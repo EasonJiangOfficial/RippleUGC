@@ -13,7 +13,8 @@ import {
   AlertCircle,
   Clock,
 } from "lucide-react";
-import { GlassCard } from "@/components/ui/GlassCard";
+import { Card } from "@/components/shadcn/card";
+import { RippleLoader } from "@/components/shadcn/ripple-loader";
 import { Badge } from "@/components/ui/Badge";
 import { TikTokIcon } from "@/components/ui/PlatformIcon";
 import { InspirationCard } from "./InspirationCard";
@@ -387,7 +388,7 @@ export function InspirationSection({ campaignId, compact = false, onUseTranscrip
   const hiddenCampaignCount = hiddenAccountCount(campaignSources.length, VISIBLE_ACCOUNTS);
 
   return (
-    <GlassCard className="!p-0 overflow-hidden">
+    <Card className="p-0 overflow-hidden">
       {/* Header */}
       <button
         type="button"
@@ -610,7 +611,7 @@ export function InspirationSection({ campaignId, compact = false, onUseTranscrip
 
                 return loading ? (
                 <div className="flex items-center justify-center py-8">
-                  <Loader2 className="w-6 h-6 animate-spin text-themed/40" />
+                  <RippleLoader variant="inline" />
                 </div>
               ) : filteredVideos.length > 0 ? (
                 <>
@@ -716,6 +717,6 @@ export function InspirationSection({ campaignId, compact = false, onUseTranscrip
           </motion.div>
         )}
       </AnimatePresence>
-    </GlassCard>
+    </Card>
   );
 }

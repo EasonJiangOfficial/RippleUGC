@@ -62,9 +62,20 @@
  * surface `removed: false` as a 404 "not found" without erroring.
  */
 import { prisma } from "@/lib/prisma";
-import type { Prisma } from "@prisma/client";
+import { Prisma } from "@prisma/client";
+import { acquireCreatorLifecycleLock } from "@/lib/creator-lifecycle-lock";
+import { RemoveCreatorConflictError } from "@/lib/remove-creator-errors";
 import { cleanupCreatorPoolTasks } from "@/lib/editor/pool-org-cleanup";
 import { transferOrCancelVaWarmup } from "@/lib/va/warmup-transfer";
+import { notifyApplicationDecision } from "@/lib/community/opportunities/notifications";
+import {
+  lockCommunityRow,
+  withOpportunityTxRetry,
+} from "@/lib/community/opportunities/lock-order";
+import {
+  forceDeclineMemberApplications,
+  type ForcedDeclineDescriptor,
+} from "@/lib/community/opportunities/forced-decline";
 
 type Tx = Prisma.TransactionClient;
 
@@ -102,8 +113,40 @@ const EMPTY_RESULT: RemoveCreatorResult = {
 export async function removeCreatorFromOrg(
   orgId: string,
   creatorId: string,
+  removedByUserId?: string,
 ): Promise<RemoveCreatorResult> {
-  return prisma.$transaction(async (tx) => {
+  // J2-4: the forced-decline descriptors are RETURNED from the transaction (never
+  // pushed onto an outer array) so a rolled-back withOpportunityTxRetry attempt
+  // cannot leak its descriptors into the post-commit dispatch — only the COMMITTED
+  // attempt's list is notified.
+  let result: RemoveCreatorResult;
+  let forcedDeclines: ForcedDeclineDescriptor[];
+  try {
+    ({ result, forcedDeclines } = await withOpportunityTxRetry(() =>
+    prisma.$transaction(async (tx): Promise<{
+      result: RemoveCreatorResult;
+      forcedDeclines: ForcedDeclineDescriptor[];
+    }> => {
+    // (J9-d) Lifecycle lock FIRST — the SAME per-creator advisory key the ultra
+    // brand-reassign and account-delete txs take first, acquired BEFORE the
+    // community row lock below. This removal deletes the creator's
+    // BrandMembership(orgId) row, so without serializing on the creator-lifecycle
+    // lock it can interleave with a concurrent reassign or delete of the same
+    // creator and leave a stale cross-org membership (the J8-1 class). The advisory
+    // lock is a DIFFERENT lock space than the row locks (community FOR SHARE →
+    // membership → opportunity) taken below, and is the only advisory lock in the
+    // tx — matching lib/user-delete.ts's {advisory(creator) → row locks} order, so
+    // no new deadlock is introduced (one-advisory-lock-per-tx invariant preserved).
+    await acquireCreatorLifecycleLock(tx, creatorId);
+
+    // Lock-order step 1 (CJ-1): take the org `User` row FOR SHARE first so this
+    // removal follows THE ONE LOCK ORDER (community → membership → opportunity)
+    // and is deadlock-free by construction against the leader accept/decision
+    // paths. Result unused — this is a lock acquisition, not a gate (the
+    // deleteMany below is the authoritative membership claim). Harmless on the
+    // brand-org path (no opportunities), which shares this helper.
+    await lockCommunityRow(tx, orgId);
+
     // Membership is the trust boundary AND the atomic claim: only a CURRENT
     // member of THIS org can be removed. `deleteMany` keyed on (orgId,
     // creatorId) is concurrency-safe — a second/concurrent remove sees
@@ -116,7 +159,7 @@ export async function removeCreatorFromOrg(
     });
 
     if (claim.count === 0) {
-      return EMPTY_RESULT;
+      return { result: EMPTY_RESULT, forcedDeclines: [] };
     }
 
     // Capture this creator's brand-linked campaigns for THIS org BEFORE we clear
@@ -209,14 +252,81 @@ export async function removeCreatorFromOrg(
       creatorCampaignIds,
     );
 
-    return {
-      removed: true,
-      detachedAccounts: detach.count,
-      unlinkedCampaigns: unlink.count,
-      removedPayoutInfo: payout.count,
-      removedInspirationSources,
-    };
-  });
+    // 6. Opportunities forced-decline (plan §2.5/§8), SERIALIZED against a
+    //    concurrent leader accept/decision. The membership row lock is ALREADY
+    //    held (the deleteMany above took + released it as the delete), and the
+    //    ACCEPT path now locks the applicant membership FOR UPDATE (J2-1), so a
+    //    concurrent accept blocks on the membership and — when it resumes — finds
+    //    it gone → 409 applicant_not_member, instead of re-accepting a removed
+    //    member or letting a SET-NULL tombstone consume a slot. The shared helper
+    //    locks each affected opportunity FOR UPDATE (step 3), re-reads each bound
+    //    app under the lock, and declines ONLY still-open rows (J2-5). Descriptors
+    //    are returned (never pushed to an outer array) so a retried attempt cannot
+    //    leak into the committed dispatch (J2-4).
+    const forcedDeclines = await forceDeclineMemberApplications(tx, {
+      communityId: orgId,
+      applicantId: creatorId,
+      decidedByUserId: removedByUserId ?? null,
+    });
+
+      return {
+        result: {
+          removed: true,
+          detachedAccounts: detach.count,
+          unlinkedCampaigns: unlink.count,
+          removedPayoutInfo: payout.count,
+          removedInspirationSources,
+        },
+        forcedDeclines,
+      };
+    },
+    // (J10-2) Explicit tx budget: the tx's FIRST statement is the creator-
+    // lifecycle advisory lock, which can BLOCK behind a concurrent account-delete
+    // of the same creator holding the SAME key up to its 60s budget
+    // (lib/user-delete.ts). On Prisma's default 5s interactive timeout that wait
+    // dies P2028 → withJsonErrorBoundary maps it to a 500 at both caller routes.
+    // Match the delete's window so the removal can wait the lock out; a genuine
+    // overrun is translated to a typed conflict below (→ retryable 409), never 500.
+    //
+    // (J11-F2) ACCEPTED POLICY — waiter budget == holder budget (both 60s). A
+    // near-maximal wait on the advisory lock is INTENTIONALLY allowed to exhaust
+    // the budget and translate to a retryable 409 (via RemoveCreatorConflictError,
+    // below) rather than enlarging the budget to leave teardown headroom: a 60s
+    // request already brushes platform request limits, so we do NOT grow it. The
+    // caller re-issues; the deleteMany claim keeps the retry idempotent.
+    { timeout: 60_000, maxWait: 10_000 },
+    ),
+    ));
+  } catch (err) {
+    // (J10-2) The tx exceeded its budget — in practice blocking on the lifecycle
+    // advisory lock behind a long-running account-delete of the same creator.
+    // Prisma surfaces the interactive-transaction timeout as P2028; the
+    // withOpportunityTxRetry wrap already exhausted the retryable 40001/40P01
+    // conflicts, so a P2028 here is terminal. Translate it to a typed conflict that
+    // BOTH caller routes map to a retryable 409 (never a 500).
+    if (
+      err instanceof Prisma.PrismaClientKnownRequestError &&
+      err.code === "P2028"
+    ) {
+      throw new RemoveCreatorConflictError(orgId, creatorId);
+    }
+    throw err;
+  }
+
+  // Post-commit: best-effort forced-decline notifications (applicant is the
+  // removed creator, always non-null; each notify catches its own errors).
+  for (const fd of forcedDeclines) {
+    await notifyApplicationDecision({
+      applicantId: creatorId,
+      communityId: orgId,
+      opportunityTitle: fd.opportunityTitle,
+      status: "DECLINED",
+      appId: fd.appId,
+      decisionVersion: fd.newDecisionVersion,
+    });
+  }
+
+  return result;
 }
 
 /**

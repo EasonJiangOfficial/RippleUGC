@@ -11,6 +11,7 @@
 import "dotenv/config";
 import { Worker, Job } from "bullmq";
 import { prisma } from "@/lib/prisma";
+import { getStripeConnectEnabled } from "@/lib/site-settings";
 import { createSignedDownloadUrl, uploadBuffer, getPublicUrl, deleteStorageObject, ensureVideoStoragePathInBucket, storagePathHasFileExtension } from "@/lib/storage";
 import { buildDriveImportStoragePath } from "@/lib/drive/import-storage-path";
 import { isOrgRootBrandCampaign } from "@/lib/campaigns/creator-scope";
@@ -132,9 +133,18 @@ import {
   driveWatchQueue,
   popularCreatorMetricRefreshQueue,
   stripeConnectPayoutQueue,
+  wiseBatchPayoutQueue,
   enqueuePostReminder,
   type StripeConnectPayoutJobData,
 } from "@/lib/queue";
+import type { WiseBatchJobData } from "@/lib/payout/wise-batch-queue";
+import {
+  runWiseBatchPayout,
+  runWiseBatchTracking,
+  runWiseConfirmedReversalBackstop,
+  runWiseBatchStrandObserver,
+  runWiseBatchSentNoIdSweep,
+} from "@/lib/payout/wise-batch";
 import {
   recoverOverdueScheduledPosts,
   reEnqueueScheduledPublish,
@@ -187,6 +197,7 @@ import { writeHeartbeat, writeWorkerStarted, shouldWriteIdleHeartbeat } from "@/
 import type { ServiceName } from "@/lib/worker-heartbeat";
 import { parseWorkerRoles, ALL_ROLES, type WorkerRole } from "@/lib/worker/roles";
 import { runRefreshOrchestratorTick } from "./refresh-orchestrator-tick";
+import { runFacebookMetricsRefresh } from "./facebook-metrics-refresh";
 import { evaluateAllCreatorTrends } from "./creator-trend-alerts";
 import { evaluateAllEditorTrends } from "./editor-trend-alerts";
 import { evaluateAllVaTrends } from "./va-trend-alerts";
@@ -224,6 +235,7 @@ import {
   runStripeConnectFundingReconciliation,
   runStripeConnectPayoutTracking,
   runStripeConnectTransferJob,
+  runStripeConnectStrandRecoveryJob,
 } from "@/lib/stripe/connect-payouts-worker";
 // ─── WORKER_ROLES gate (health phase 2) ─────────────────────────────────────
 // Parse the plural WORKER_ROLES env ONCE, before ANY worker/cron registration.
@@ -2059,6 +2071,9 @@ const stripeConnectPayoutWorker = roles.has("housekeeping") ? new Worker<StripeC
         case "reconcile-funding":
           await runStripeConnectFundingReconciliation();
           break;
+        case "strand-recovery":
+          await runStripeConnectStrandRecoveryJob();
+          break;
         case "transfer":
           await runStripeConnectTransferJob();
           break;
@@ -2097,6 +2112,83 @@ stripeConnectPayoutWorker?.on("failed", (job, err) => {
   );
   heartbeat(
     "stripe-connect-payouts",
+    "error",
+    `Job ${job?.id} failed: ${err.message}`,
+  );
+});
+
+// ─── Wise batch-payout worker ───────────────────────────────────────────────
+// Pays a WISE-routed cycle's creators from the brand's own Wise balance at close
+// (kind "batch"), plus hourly reconcile ticks (track-payouts, strand-recovery).
+// Same housekeeping role + alert wrapper shape as the Connect payout worker.
+
+const wiseBatchPayoutWorker = roles.has("housekeeping") ? new Worker<WiseBatchJobData>(
+  "wise-batch-payouts",
+  withWorkerAlerts<WiseBatchJobData, void>(
+    {
+      source: ALERT_SOURCES.WISE_BATCH_PAYOUTS,
+      buildContext: (job) => ({
+        kind: job.data.kind,
+        payCycleId:
+          "payCycleId" in job.data ? job.data.payCycleId : undefined,
+      }),
+    },
+    async (job: Job<WiseBatchJobData>) => {
+      switch (job.data.kind) {
+        case "batch":
+          await runWiseBatchPayout({ payCycleId: job.data.payCycleId });
+          break;
+        case "track-payouts":
+          await runWiseBatchTracking();
+          // F9: on the same hourly poll tick, re-check recently-CONFIRMED Wise transfers
+          // for a MISSED post-CONFIRM reversal webhook (alert-only, never mutates money).
+          await runWiseConfirmedReversalBackstop();
+          break;
+        case "strand-recovery":
+          await runWiseBatchStrandObserver();
+          // Codex F3(b): the invisible SENT/null-id strand — a separate sweep on
+          // the same hourly reconcile tick as the PENDING-strand observer.
+          await runWiseBatchSentNoIdSweep();
+          break;
+      }
+    },
+  ),
+  {
+    connection: getRedisConnection(),
+    // Codex F4/F5(a) + G3(F3): PER-PROCESS serialization (was 3). This bounds the
+    // all-or-nothing balance pre-flight to one batch AT A TIME WITHIN THIS worker
+    // PROCESS — it is NOT a global/cross-process guarantee: up to 3 full-worker
+    // Railway services run the "housekeeping" role by default, so two batches for
+    // the same brand CAN still run concurrently across processes. Cross-process
+    // safety therefore does NOT rest on this concurrency:1; it rests on (a) the
+    // guarded PENDING/APPROVED→SENT row claims (exactly one claimer settles each
+    // row) and (b) Wise's own atomic insufficient-funds rejection at fund time (now
+    // parsed as a definitive REJECTED — see fundTransfer), which fails an
+    // over-drawing transfer rather than silently half-paying. Batches are rare (one
+    // per WISE cycle close), so serializing within a process is still a cheap win.
+    concurrency: 1,
+    stalledInterval: 5 * 60 * 1000,
+    maxStalledCount: 2,
+  },
+) : null;
+
+if (wiseBatchPayoutWorker) attachWorkerEventAlerts(
+  wiseBatchPayoutWorker,
+  ALERT_SOURCES.WISE_BATCH_PAYOUTS,
+);
+
+wiseBatchPayoutWorker?.on("completed", (job) => {
+  console.log(`[wise-batch-payouts] Job ${job.id} completed (${job.data.kind})`);
+  heartbeat("wise-batch-payouts", "ok", `Completed ${job.data.kind}`);
+});
+
+wiseBatchPayoutWorker?.on("failed", (job, err) => {
+  console.error(
+    `[wise-batch-payouts] Job ${job?.id} failed (${job?.data.kind}):`,
+    err.message,
+  );
+  heartbeat(
+    "wise-batch-payouts",
     "error",
     `Job ${job?.id} failed: ${err.message}`,
   );
@@ -2528,36 +2620,57 @@ if (roles.has("housekeeping")) cron.schedule("35 * * * *", () => {
 if (roles.has("housekeeping")) cron.schedule("20 * * * *", () => {
   void safeWithCronLock("stripe-connect-payouts", 20 * 60 * 1000, async () => {
     const start = Date.now();
-    if (process.env.STRIPE_CONNECT_ENABLED !== "true") {
-      await heartbeat(
-        "stripe-connect-payouts",
-        "ok",
-        "Skipped — STRIPE_CONNECT_ENABLED is off",
-        Date.now() - start,
-      );
-      return;
-    }
+    // FRESH read (bypass the 30 s cache): the worker is a separate process, so a
+    // fresh read is what halts the money ticks within ONE tick when an admin
+    // flips the toggle OFF — not up to 30 s later.
+    //
+    // Codex D3: the old code RETURNED here when OFF, so C1's orphan detector and the
+    // strand-recovery/reconcile passive observers NEVER ran in prod while OFF —
+    // stranded money orphaned silently with no alert. Fix: the two PASSIVE observers
+    // (strand-recovery, reconcile-funding) are enqueued REGARDLESS of the toggle; the
+    // jobs themselves gate only money INITIATION (debit/transfer creation) internally
+    // while detection + alerts always run. Only the transfer job (which CREATES
+    // transfers) and payout tracking are gated on ON.
+    const isEnabled = await getStripeConnectEnabled({ fresh: true });
     try {
       const bucket = Math.floor(Date.now() / (60 * 60 * 1000));
+      // Strand recovery runs FIRST each tick: it heals (when ON) or alerts (when OFF)
+      // any cycle CLOSED with sentinel-locked Payment rows but no funding.
+      await stripeConnectPayoutQueue.add(
+        "strand-recovery",
+        { kind: "strand-recovery" },
+        { jobId: `stripe-connect-strand-recovery-${bucket}` },
+      );
+      // Reconcile-funding carries C1's orphan/held-in-flight detection, which MUST run
+      // while OFF (detect + alert only; it never initiates a debit while OFF).
       await stripeConnectPayoutQueue.add(
         "reconcile-funding",
         { kind: "reconcile-funding" },
         { jobId: `stripe-connect-reconcile-funding-${bucket}` },
       );
-      await stripeConnectPayoutQueue.add(
-        "transfer",
-        { kind: "transfer" },
-        { jobId: `stripe-connect-transfer-${bucket}` },
-      );
+      // I-6: payout tracking is a PASSIVE observer too — it only READS Stripe payouts and
+      // settles already-sent transfers to their terminal PAID/FAILED state (never initiates
+      // money). Enqueue it REGARDLESS of the toggle, alongside strand-recovery and
+      // reconcile-funding, so turning Connect OFF cannot freeze in-flight transfers unsettled.
       await stripeConnectPayoutQueue.add(
         "track-payouts",
         { kind: "track-payouts" },
         { jobId: `stripe-connect-track-payouts-${bucket}` },
       );
+      // Only the transfer job CREATES transfers, so it alone is gated on the toggle here.
+      if (isEnabled) {
+        await stripeConnectPayoutQueue.add(
+          "transfer",
+          { kind: "transfer" },
+          { jobId: `stripe-connect-transfer-${bucket}` },
+        );
+      }
       await heartbeat(
         "stripe-connect-payouts",
         "ok",
-        "Enqueued funding reconciliation, transfer, and payout tracking ticks",
+        isEnabled
+          ? "Enqueued strand-recovery, reconcile-funding, transfer, and payout-tracking ticks"
+          : "Connect OFF — enqueued PASSIVE observers only (strand-recovery + reconcile-funding + payout-tracking); money initiation skipped",
         Date.now() - start,
       );
     } catch (err) {
@@ -2571,6 +2684,51 @@ if (roles.has("housekeeping")) cron.schedule("20 * * * *", () => {
       await recordAlert({
         severity: "ERROR",
         source: ALERT_SOURCES.CRON_STRIPE_CONNECT_PAYOUTS,
+        code: ALERT_CODES.WORKER_UNHANDLED_ERROR,
+        message: err instanceof Error ? err.message : String(err),
+        error: err,
+      });
+    }
+  });
+});
+
+// ─── Wise batch-payout reconcile cron — hourly track + strand sweep ─────────
+// The batch job itself is enqueued at cycle close. This cron only enqueues the two
+// idempotent PASSIVE observers each tick — they DETECT + advance/alert but never
+// initiate a new payout, so (unlike the batch) they are NOT gated on the Wise kill
+// switch: a stranded/short cycle must still be surfaced while the lane is OFF.
+if (roles.has("housekeeping")) cron.schedule("25 * * * *", () => {
+  void safeWithCronLock("wise-batch-payouts", 20 * 60 * 1000, async () => {
+    const start = Date.now();
+    try {
+      const bucket = Math.floor(Date.now() / (60 * 60 * 1000));
+      await wiseBatchPayoutQueue.add(
+        "strand-recovery",
+        { kind: "strand-recovery" },
+        { jobId: `wise-batch-strand-recovery-${bucket}` },
+      );
+      await wiseBatchPayoutQueue.add(
+        "track-payouts",
+        { kind: "track-payouts" },
+        { jobId: `wise-batch-track-payouts-${bucket}` },
+      );
+      await heartbeat(
+        "wise-batch-payouts",
+        "ok",
+        "Enqueued Wise strand-recovery + payout-tracking ticks",
+        Date.now() - start,
+      );
+    } catch (err) {
+      console.error("[cron] Wise batch payout enqueue error:", err);
+      await heartbeat(
+        "wise-batch-payouts",
+        "error",
+        err instanceof Error ? err.message : "Unknown error",
+        Date.now() - start,
+      );
+      await recordAlert({
+        severity: "ERROR",
+        source: ALERT_SOURCES.CRON_WISE_BATCH_PAYOUTS,
         code: ALERT_CODES.WORKER_UNHANDLED_ERROR,
         message: err instanceof Error ? err.message : String(err),
         error: err,
@@ -3147,6 +3305,19 @@ if (roles.has("enrich")) cron.schedule("0 * * * *", () => {
 if (roles.has("enrich")) cron.schedule("0 * * * *", () => {
   void safeWithCronLock("inspiration-refresh", 5 * 60 * 1000, async () => {
     await runRefreshOrchestratorTick();
+  });
+});
+
+// ─── Facebook metrics refresh (Apify facebook-posts-scraper) ────────────────
+// Every 6 hours, NOT hourly: Post for Me already refreshes FB views on the
+// hourly orchestrator, and each Apify actor run is billed per post-event — so
+// this supplemental source runs on a deliberately cheaper cadence. Feature-
+// flagged: the job self-skips with a warning when APIFY_TOKEN is unset, so a
+// worker without the token provisioned never crashes. 55-min lock TTL covers a
+// large FB fleet (ONE serial actor run per page, each near the 300s run-sync limit).
+if (roles.has("enrich")) cron.schedule("0 */6 * * *", () => {
+  void safeWithCronLock("facebook-metrics-refresh", 55 * 60 * 1000, async () => {
+    await runFacebookMetricsRefresh();
   });
 });
 

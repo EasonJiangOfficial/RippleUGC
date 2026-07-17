@@ -37,6 +37,14 @@ const mocks = vi.hoisted(() => ({
 vi.mock("next-auth", () => ({ getServerSession: mocks.getServerSession }));
 vi.mock("@/lib/auth", () => ({ authOptions: { providers: [] } }));
 vi.mock("@/lib/prisma", () => ({ prisma: mocks.prisma }));
+// This file exercises the flag-OFF roster path — the Connect toggle now lives in
+// the DB (SiteSettings.stripeConnectEnabled), so force it OFF for the whole file.
+// The flag-ON chip path is covered by connect-status.test.ts.
+vi.mock("@/lib/site-settings", () => ({
+  getStripeConnectEnabled: vi.fn(async () => false),
+  getSiteSettings: vi.fn(),
+  invalidateSettingsCache: vi.fn(),
+}));
 // Identity passthrough — image signing is not under test.
 vi.mock("@/lib/resolve-image", () => ({
   resolveDisplayImage: async (v: string | null) => v ?? null,

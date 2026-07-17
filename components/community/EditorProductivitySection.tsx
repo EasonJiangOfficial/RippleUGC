@@ -12,7 +12,7 @@
  */
 import { useEffect, useState } from "react";
 import { Scissors, Clock } from "lucide-react";
-import { GlassCard } from "@/components/ui/GlassCard";
+import { Card } from "@/components/shadcn/card";
 
 interface EditorRow {
   userId: string;
@@ -67,8 +67,8 @@ export function EditorProductivitySection() {
   const totalEdited = editors.reduce((n, e) => n + e.videosEdited, 0);
 
   return (
-    <GlassCard>
-      <div className="mb-5 flex items-center justify-between gap-3 border-b border-themed pb-4">
+    <Card className="p-5">
+      <div className="mb-4 flex items-center justify-between gap-3 border-b border-themed pb-4">
         <div className="flex items-center gap-3">
           <Scissors className="h-5 w-5 text-[var(--color-primary)]" />
           <h2 className="text-base font-semibold text-themed">
@@ -102,6 +102,6 @@ export function EditorProductivitySection() {
           </li>
         ))}
       </ul>
-    </GlassCard>
+    </Card>
   );
 }

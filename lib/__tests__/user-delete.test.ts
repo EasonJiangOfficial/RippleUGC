@@ -29,6 +29,7 @@ import {
   InFlightPayoutError,
   UserNotFoundError,
 } from "@/lib/user-delete";
+import { creatorLifecycleLockKey } from "@/lib/creator-lifecycle-lock";
 
 // The authoritative in-flight statuses the guard MUST use. Pinned here so a
 // silent narrowing of the source arrays (e.g. dropping PAYMENT_SUCCEEDED or the
@@ -56,6 +57,19 @@ const h = vi.hoisted(() => ({
   txPaymentDeleteMany: vi.fn(), // present ONLY so an accidental hard-delete is observable
   txPayCycleDeleteMany: vi.fn(),
   txConnectedPayoutAccountFindUnique: vi.fn(),
+  // Community Opportunities slot-release surface (J2-2 #2): the account delete
+  // force-declines the departing creator's open apps under the canonical locks.
+  txCommunityAppFindMany: vi.fn(),
+  txCommunityAppFindUnique: vi.fn(),
+  txCommunityAppUpdate: vi.fn(),
+  // Raw lock SELECTs (community FOR SHARE / membership + opportunity FOR UPDATE);
+  // record table + mode + the first bound id so a test can assert THE ONE LOCK
+  // ORDER and the sorted per-community processing.
+  lockLog: [] as Array<{ table: string; mode: string; id: unknown }>,
+  txQueryRaw: vi.fn(),
+  // (J8-2) the creator-lifecycle advisory lock ($executeRaw pg_advisory_xact_lock)
+  // — the FIRST statement of the delete tx, same key the reassign path takes.
+  txExecuteRaw: vi.fn(),
 }));
 
 vi.mock("@/lib/prisma", () => ({
@@ -92,6 +106,13 @@ function txClient() {
       findUnique: (...a: unknown[]) =>
         h.txConnectedPayoutAccountFindUnique(...a),
     },
+    communityOpportunityApplication: {
+      findMany: (...a: unknown[]) => h.txCommunityAppFindMany(...a),
+      findUnique: (...a: unknown[]) => h.txCommunityAppFindUnique(...a),
+      update: (...a: unknown[]) => h.txCommunityAppUpdate(...a),
+    },
+    $queryRaw: (...a: unknown[]) => h.txQueryRaw(...a),
+    $executeRaw: (...a: unknown[]) => h.txExecuteRaw(...a),
   };
 }
 
@@ -123,7 +144,33 @@ beforeEach(() => {
   h.txUserDelete.mockResolvedValue({ id: USER_ID });
   h.txPaymentDeleteMany.mockResolvedValue({ count: 0 });
   h.txConnectedPayoutAccountFindUnique.mockResolvedValue(null);
+  // Default: the departing creator has NO open community apps → the force-decline
+  // is a no-op (no locks, no decline). Specific tests override.
+  h.txCommunityAppFindMany.mockResolvedValue([]);
+  h.txCommunityAppFindUnique.mockResolvedValue({ status: "ACCEPTED" });
+  h.txCommunityAppUpdate.mockResolvedValue({ decisionVersion: 1 });
+  h.lockLog = [];
+  h.txQueryRaw.mockImplementation(
+    async (strings: TemplateStringsArray, ...vals: unknown[]) => {
+      const sql = strings.join("?");
+      const mode = sql.includes("FOR SHARE")
+        ? "FOR SHARE"
+        : sql.includes("FOR UPDATE")
+          ? "FOR UPDATE"
+          : "none";
+      const table = sql.includes('"BrandMembership"')
+        ? "BrandMembership"
+        : sql.includes('"CommunityOpportunity"')
+          ? "CommunityOpportunity"
+          : sql.includes('"User"')
+            ? "User"
+            : "other";
+      h.lockLog.push({ table, mode, id: vals[0] });
+      return [];
+    },
+  );
   mockRecordAlert.mockResolvedValue(undefined);
+  h.txExecuteRaw.mockResolvedValue(1);
   h.transaction.mockImplementation(async (cb: (tx: unknown) => unknown) =>
     cb(txClient()),
   );
@@ -396,14 +443,75 @@ describe("deleteUserPreservingFinancials — idempotency & concurrency", () => {
     );
   });
 
-  it("does NOT swallow an unrelated DB error as UserNotFoundError", async () => {
-    const boom = new Prisma.PrismaClientKnownRequestError("deadlock detected", {
-      code: "P2034",
+  it("does NOT swallow an unrelated (non-retryable) DB error as UserNotFoundError", async () => {
+    // A genuine, NON-retryable failure (FK RESTRICT) must propagate as-is — never
+    // be mistaken for a vanished row (P2025) nor retried (P2034/40001). Uses P2003
+    // (not P2034) precisely so the withOpportunityTxRetry wrap does NOT re-run it.
+    const boom = new Prisma.PrismaClientKnownRequestError("foreign key constraint", {
+      code: "P2003",
       clientVersion: "6.19.3",
     });
     h.txUserDelete.mockRejectedValue(boom);
 
     await expect(deleteUserPreservingFinancials(USER_ID)).rejects.toBe(boom);
+    // Non-retryable → the tx ran exactly once (no retry storm).
+    expect(h.transaction).toHaveBeenCalledTimes(1);
+  });
+
+  it("J8-2: a transient write-conflict (P2034) is RETRIED (withOpportunityTxRetry wrap), then the delete succeeds", async () => {
+    // Models a deadlock LOST against a concurrent reassign of the same creator.
+    // Pre-J8-2 this 500'd (the tx was NOT retry-wrapped); now it retries and wins.
+    let attempts = 0;
+    h.transaction.mockImplementation(async (cb: (tx: unknown) => unknown) => {
+      attempts += 1;
+      if (attempts === 1) throw { code: "40001" }; // raw serialization_failure
+      return cb(txClient());
+    });
+
+    const result = await deleteUserPreservingFinancials(USER_ID);
+    expect(attempts).toBe(2);
+    expect(result).toEqual({
+      paymentsDetachedAsBrand: 0,
+      paymentsDetachedAsCreator: 0,
+      payCyclesDeleted: 0,
+    });
+    // The committed (2nd) attempt still deleted the user.
+    expect(h.txUserDelete).toHaveBeenCalledWith({ where: { id: USER_ID } });
+  });
+
+  it("J8-2: retries are bounded — a persistent conflict eventually throws (not an infinite loop)", async () => {
+    h.transaction.mockImplementation(async () => {
+      throw { code: "P2034" };
+    });
+    await expect(deleteUserPreservingFinancials(USER_ID)).rejects.toMatchObject({
+      code: "P2034",
+    });
+    // withOpportunityTxRetry default maxAttempts = 3.
+    expect(h.transaction).toHaveBeenCalledTimes(3);
+  });
+});
+
+// ─── J8-2: creator-lifecycle advisory lock (reassign↔delete deadlock guard) ─────
+describe("deleteUserPreservingFinancials — creator-lifecycle lock (J8-2)", () => {
+  it("takes the lifecycle advisory lock as the FIRST tx statement, keyed on the user id, BEFORE the in-flight guard and existence read", async () => {
+    await deleteUserPreservingFinancials(USER_ID);
+
+    // Exactly one advisory lock, bound to the SAME creator-scoped key the ultra
+    // brand-reassign tx takes first — so a reassign + delete of one creator
+    // serialize instead of deadlocking on {membership ↔ User}.
+    expect(h.txExecuteRaw).toHaveBeenCalledTimes(1);
+    const sql = h.txExecuteRaw.mock.calls[0][0] as { values: unknown[] };
+    expect(sql.values).toEqual([creatorLifecycleLockKey(USER_ID)]);
+
+    // Position: the lock precedes the in-flight guard (payoutTransfer.count), the
+    // existence read (user.findUnique), and the user.delete.
+    const lockAt = h.txExecuteRaw.mock.invocationCallOrder[0];
+    const guardAt = h.payoutTransferCount.mock.invocationCallOrder[0];
+    const findAt = h.txUserFindUnique.mock.invocationCallOrder[0];
+    const deleteAt = h.txUserDelete.mock.invocationCallOrder[0];
+    expect(lockAt).toBeLessThan(guardAt);
+    expect(lockAt).toBeLessThan(findAt);
+    expect(lockAt).toBeLessThan(deleteAt);
   });
 });
 
@@ -442,6 +550,112 @@ describe("assertUserDeletable", () => {
     expect(h.payCycleFundingCount).toHaveBeenCalledWith({
       where: { brandId: USER_ID, status: { in: EXPECTED_FUNDING_STATUSES } },
     });
+  });
+});
+
+// ─── J2-2 #2: community-opportunity slot release on account deletion ───────────
+describe("deleteUserPreservingFinancials — community slot release (J2-2 #2)", () => {
+  it("scans the departing creator's OPEN apps; with none, force-decline is a no-op (no locks, no decline)", async () => {
+    await deleteUserPreservingFinancials(USER_ID);
+
+    // The distinct-community scan runs, keyed on the departing creator + open
+    // statuses only.
+    expect(h.txCommunityAppFindMany).toHaveBeenCalledWith({
+      where: { applicantId: USER_ID, status: { in: ["PENDING", "ACCEPTED"] } },
+      select: { communityId: true },
+      distinct: ["communityId"],
+    });
+    // No communities → NO community/membership/opportunity locks, NO decline.
+    expect(h.lockLog).toHaveLength(0);
+    expect(h.txCommunityAppUpdate).not.toHaveBeenCalled();
+    // Deletion still proceeds.
+    expect(h.txUserDelete).toHaveBeenCalledWith({ where: { id: USER_ID } });
+  });
+
+  it("force-declines an ACCEPTED app under THE ONE LOCK ORDER, BEFORE user.delete (frees the slot)", async () => {
+    h.txCommunityAppFindMany.mockImplementation(
+      async ({ select }: { select?: Record<string, unknown> }) =>
+        select?.communityId
+          ? [{ communityId: "comm-C" }] // distinct-community scan
+          : [{ id: "app-1", opportunityId: "opp-1", opportunity: { title: "Gig" } }],
+    );
+    h.txCommunityAppFindUnique.mockResolvedValue({ status: "ACCEPTED" });
+    h.txCommunityAppUpdate.mockResolvedValue({ decisionVersion: 4 });
+
+    await deleteUserPreservingFinancials(USER_ID);
+
+    // Locks acquired in THE ONE ORDER: community User FOR SHARE → applicant
+    // BrandMembership FOR UPDATE → opportunity FOR UPDATE.
+    expect(h.lockLog.map((l) => [l.table, l.mode])).toEqual([
+      ["User", "FOR SHARE"],
+      ["BrandMembership", "FOR UPDATE"],
+      ["CommunityOpportunity", "FOR UPDATE"],
+    ]);
+    // The ACCEPTED app is force-DECLINED (frees the slot), remover null (system).
+    expect(h.txCommunityAppUpdate).toHaveBeenCalledWith({
+      where: { id: "app-1" },
+      data: {
+        status: "DECLINED",
+        decidedAt: expect.any(Date),
+        decidedByUserId: null,
+        decisionVersion: { increment: 1 },
+      },
+      select: { decisionVersion: true },
+    });
+    // The decline runs BEFORE user.delete SET-NULLs applicantId (else it would
+    // decline a tombstone and never free the slot).
+    const declineAt = h.txCommunityAppUpdate.mock.invocationCallOrder[0];
+    const userDeleteAt = h.txUserDelete.mock.invocationCallOrder[0];
+    expect(declineAt).toBeLessThan(userDeleteAt);
+  });
+
+  it("processes MULTIPLE affected communities in sorted id order (deadlock-free lock graph)", async () => {
+    h.txCommunityAppFindMany.mockImplementation(
+      async ({ select, where }: { select?: Record<string, unknown>; where?: Record<string, unknown> }) => {
+        if (select?.communityId) {
+          // Returned UNSORTED — the code must sort before locking.
+          return [{ communityId: "comm-zeta" }, { communityId: "comm-alpha" }];
+        }
+        const communityId = (where as { communityId: string }).communityId;
+        return [{ id: `app-${communityId}`, opportunityId: `opp-${communityId}`, opportunity: { title: communityId } }];
+      },
+    );
+
+    await deleteUserPreservingFinancials(USER_ID);
+
+    // Community FOR SHARE locks were taken in SORTED id order.
+    const communityLocks = h.lockLog
+      .filter((l) => l.table === "User" && l.mode === "FOR SHARE")
+      .map((l) => l.id);
+    expect(communityLocks).toEqual(["comm-alpha", "comm-zeta"]);
+    // Both communities' apps were declined.
+    expect(h.txCommunityAppUpdate).toHaveBeenCalledTimes(2);
+  });
+
+  it("a concurrently-declined app (re-read no longer open) is skipped — the delete still commits", async () => {
+    h.txCommunityAppFindMany.mockImplementation(
+      async ({ select }: { select?: Record<string, unknown> }) =>
+        select?.communityId
+          ? [{ communityId: "comm-C" }]
+          : [{ id: "app-1", opportunityId: "opp-1", opportunity: { title: "Gig" } }],
+    );
+    // A leader already declined it in the scan→lock window.
+    h.txCommunityAppFindUnique.mockResolvedValue({ status: "DECLINED" });
+
+    await deleteUserPreservingFinancials(USER_ID);
+
+    expect(h.txCommunityAppUpdate).not.toHaveBeenCalled();
+    expect(h.txUserDelete).toHaveBeenCalledWith({ where: { id: USER_ID } });
+  });
+
+  it("refuses (in-flight money) → NO community scan / lock / decline runs at all", async () => {
+    h.payCycleFundingCount.mockResolvedValue(1);
+    await expect(deleteUserPreservingFinancials(USER_ID)).rejects.toBeInstanceOf(
+      InFlightPayoutError,
+    );
+    expect(h.txCommunityAppFindMany).not.toHaveBeenCalled();
+    expect(h.txCommunityAppUpdate).not.toHaveBeenCalled();
+    expect(h.lockLog).toHaveLength(0);
   });
 });
 

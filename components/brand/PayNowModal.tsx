@@ -8,6 +8,7 @@ import {
   ArrowRightLeft,
   Check,
   CheckCircle2,
+  Clock,
   CreditCard,
   Loader2,
   Send,
@@ -81,7 +82,10 @@ type ModalState =
     }
   | { kind: "sending"; method: "PAYPAL" | "WISE" }
   | { kind: "send-error"; method: "PAYPAL" | "WISE"; message: string; payoutInfo: CreatorPayoutInfo }
-  | { kind: "success" };
+  | { kind: "success" }
+  // Codex G15: the manual Wise lane returned 202 reconciling:true — sent to Wise but
+  // the funding outcome is not yet confirmed. A distinct, non-"success" outcome.
+  | { kind: "reconciling" };
 
 // ─── Helpers ────────────────────────────────────────────────────────────────
 
@@ -238,9 +242,25 @@ export const PayNowModal = ({ payment, onClose, onPaid }: PayNowModalProps) => {
         method: "POST",
         headers: { "Content-Type": "application/json" },
       });
+      const body = (await res.json().catch(() => null)) as
+        | { error?: string; reconciling?: boolean }
+        | null;
       if (!res.ok) {
-        const body = await res.json().catch(() => ({ error: "Payout failed" }));
-        throw new Error(body.error ?? `Payout failed (${res.status})`);
+        throw new Error(body?.error ?? `Payout failed (${res.status})`);
+      }
+      // Codex G15: the manual Wise lane returns 202 { ok:true, status:"SENT",
+      // reconciling:true } for an AMBIGUOUS funding outcome (a network error/timeout
+      // AFTER the transfer was created) — the money MAY be on its way but is not
+      // confirmed. Surface a distinct informational outcome, NOT the plain "sent!"
+      // success. Normal success (no reconciling flag) is unchanged.
+      if (body?.reconciling === true) {
+        setState({ kind: "reconciling" });
+        toast.info("Sent to Wise — confirming payout");
+        window.setTimeout(() => {
+          onPaid();
+          onClose();
+        }, 2200);
+        return;
       }
       setState({ kind: "success" });
       toast.success("Payout sent!");
@@ -416,6 +436,7 @@ function ModalBody({
         </>
       )}
       {state.kind === "success" && <SuccessBody />}
+      {state.kind === "reconciling" && <ReconcilingBody />}
     </div>
   );
 }
@@ -618,6 +639,31 @@ function SuccessBody() {
       <p className="text-xs text-themed-muted mt-1 flex items-center gap-1">
         <CheckCircle2 className="h-3 w-3" />
         Recorded on your payment ledger
+      </p>
+    </div>
+  );
+}
+
+// Codex G15: the manual Wise lane came back reconciling (202) — sent to Wise but the
+// funding result isn't confirmed yet. Distinct from SuccessBody: amber "confirming",
+// not green "sent!".
+function ReconcilingBody() {
+  return (
+    <div className="flex flex-col items-center justify-center py-6">
+      <motion.div
+        initial={{ scale: 0.6, opacity: 0 }}
+        animate={{ scale: 1, opacity: 1 }}
+        transition={{ type: "spring", damping: 15, stiffness: 300 }}
+        className="mb-3 flex h-14 w-14 items-center justify-center rounded-full bg-amber-500/15 text-amber-500"
+      >
+        <Clock className="h-7 w-7" />
+      </motion.div>
+      <p className="text-sm font-medium text-themed">
+        Sent to Wise — confirming
+      </p>
+      <p className="mt-1 max-w-xs text-center text-xs text-themed-muted">
+        This payout is being reconciled. We&apos;ll confirm it once Wise reports the
+        transfer — no need to send it again.
       </p>
     </div>
   );

@@ -31,7 +31,10 @@ interface CreatorEntry {
   image: string | null;
   videoCount: number;
   totalViews: number;
-  totalPaid: number;
+  // Payment-derived, PRIVATE to brand leadership. OMITTED (key absent, not
+  // zeroed) for ordinary roster members and lower team roles — see the money
+  // visibility gate in the creators view.
+  totalPaid?: number;
   joinedAt: string | null;
   handles: CreatorHandle[];
   accountCount: number;
@@ -73,13 +76,14 @@ export async function GET(
   req: NextRequest,
   { params }: { params: Promise<{ id: string }> },
 ) {
-  // Authenticate — caller identity comes from the SESSION, never the client.
+  // Caller identity comes from the SESSION, never the client. A brand/community
+  // leader "viewing as" a creator reads as that creator (mutations are blocked by
+  // middleware); the impersonation-scope guard below re-validates the SESSION user
+  // so the "view as" cannot cross into another org's program.
   const { userId: sessionUserId, error } = await requireSession();
   if (error || !sessionUserId) {
     return error ?? NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
-  // A brand/community leader "viewing as" a creator reads as that creator
-  // (GET-only; mutations are blocked by middleware); otherwise the session user.
   const acting = await resolveActingUserId(sessionUserId);
   const userId = acting.actingUserId ?? sessionUserId;
 
@@ -129,13 +133,13 @@ export async function GET(
   }
 
   const brandId = campaign.brandId;
-  const isOwner = campaign.userId === userId!;
-  const isBrand = brandId === userId!;
+  const isOwner = campaign.userId === userId;
+  const isBrand = brandId === userId;
 
   let isMember = isOwner || isBrand;
   if (!isMember) {
     const membership = await prisma.brandMembership.findUnique({
-      where: { brandId_creatorId: { brandId, creatorId: userId! } },
+      where: { brandId_creatorId: { brandId, creatorId: userId } },
       select: { id: true },
     });
     isMember = Boolean(membership);
@@ -159,9 +163,35 @@ export async function GET(
   }
 
   if (view === "creators") {
+    // ── Money visibility gate ────────────────────────────────────────────────
+    // Per-creator payment totals (totalPaid) are PRIVATE to brand leadership.
+    // Only the brand's OWNER (the org account itself) or a MANAGER-level team
+    // member may see them. Ordinary roster members (BrandMembership creators)
+    // AND lower team roles (EDITOR / HEAD_EDITOR / VA — VAs manage posting, not
+    // money) receive the leaderboard with all payment fields OMITTED (absent,
+    // not zeroed, so a client can never confuse 0 with hidden). Ranking is by
+    // totalViews and is identical either way.
+    //
+    // The gate keys on `userId` — the ACTING user. Campaign-row ownership
+    // (isOwner) is deliberately NOT a money grant: a creator's replica campaign
+    // has userId === creatorId (lib/campaign/join-campaign.ts), so treating
+    // isOwner as leadership would re-open the leak for any creator reading via
+    // their own campaign id. A leader "viewing as" a member therefore sees the
+    // member's-eye view without money — the safe default.
+    let canSeeMoney = isBrand;
+    if (!canSeeMoney) {
+      const teamRole = await prisma.brandTeamMember.findUnique({
+        where: { brandId_userId: { brandId, userId: userId! } },
+        select: { role: true },
+      });
+      canSeeMoney = teamRole?.role === "OWNER" || teamRole?.role === "MANAGER";
+    }
+
     // Source the creator list from BrandMembership so every creator who
     // joined the program shows up — even those with zero published posts.
-    // Then layer on post stats (videoCount, totalViews) and payment totals.
+    // Then layer on post stats (videoCount, totalViews) and — for leadership
+    // only — payment totals. The payment read is SKIPPED entirely when the
+    // requester can't see money (no leak, no wasted query).
     const [memberships, posts, payments] = await Promise.all([
       prisma.brandMembership.findMany({
         where: { brandId },
@@ -214,13 +244,17 @@ export async function GET(
           },
         },
       }),
-      prisma.payment.findMany({
-        where: {
-          brandId,
-          status: { in: ["SENT", "CONFIRMED"] },
-        },
-        select: { creatorId: true, amount: true },
-      }),
+      canSeeMoney
+        ? prisma.payment.findMany({
+            where: {
+              brandId,
+              status: { in: ["SENT", "CONFIRMED"] },
+            },
+            select: { creatorId: true, amount: true },
+          })
+        : Promise.resolve(
+            [] as { creatorId: string | null; amount: Prisma.Decimal }[],
+          ),
     ]);
 
     // Aggregate post stats per creator
@@ -271,7 +305,11 @@ export async function GET(
           image: resolvedImages[idx],
           videoCount: stats.videoCount,
           totalViews: stats.totalViews,
-          totalPaid: toNum(paidByCreator.get(m.creatorId)),
+          // OMIT the money key entirely for non-leadership requesters (do not
+          // emit a 0 that a client could misread as "paid nothing").
+          ...(canSeeMoney
+            ? { totalPaid: toNum(paidByCreator.get(m.creatorId)) }
+            : {}),
           joinedAt: m.joinedAt.toISOString(),
           handles: Array.from(handlesMap.values()),
           accountCount: handlesMap.size,

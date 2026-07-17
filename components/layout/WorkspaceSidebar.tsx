@@ -33,6 +33,7 @@ import {
   Loader2,
   LogOut,
   Moon,
+  PanelLeft,
   PanelLeftClose,
   Sun,
   type LucideIcon,
@@ -51,6 +52,12 @@ import {
   WorkspaceAssigneeNav,
   type WorkspaceAssigneeNavConfig,
 } from "@/components/workspace/WorkspaceAssigneeNav";
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipProvider,
+  TooltipTrigger,
+} from "@/components/shadcn/tooltip";
 
 export type { WorkspaceAssigneeNavConfig };
 
@@ -70,7 +77,12 @@ interface WorkspaceSidebarContentProps {
   /** Optional nested assignee list (students / creators). */
   assigneeNav?: WorkspaceAssigneeNavConfig;
   onNavigate?: () => void;
-  onCollapse?: () => void;
+  /** Toggles the desktop icon-rail collapse (desktop shell only). */
+  onToggleCollapse?: () => void;
+  /** When true the sidebar renders as a slim icon rail with shadcn Tooltip
+   *  labels. Nav hrefs/order/behavior unchanged. Defaults false (byte-identical
+   *  to the pre-flag expanded sidebar). */
+  collapsed?: boolean;
 }
 
 export const WorkspaceSidebarContent = ({
@@ -79,7 +91,8 @@ export const WorkspaceSidebarContent = ({
   navItems,
   assigneeNav,
   onNavigate,
-  onCollapse,
+  onToggleCollapse,
+  collapsed = false,
 }: WorkspaceSidebarContentProps) => {
   const pathname = usePathname();
   const router = useRouter();
@@ -191,49 +204,63 @@ export const WorkspaceSidebarContent = ({
   }, [menuOpen]);
 
   return (
-    <>
-      <div className="flex h-16 shrink-0 items-center gap-2 px-5">
-        <Link href={homeHref} className="flex items-center min-w-0">
-          {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img
-            src="/logo-black.webp"
-            alt="RippleUGC logo"
-            data-logo-variant="dark"
-            className="h-8 dark:hidden"
-          />
-          {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img
-            src="/logo-white.webp"
-            alt="RippleUGC logo"
-            data-logo-variant="light"
-            className="h-8 hidden dark:block"
-          />
-        </Link>
+    <TooltipProvider delayDuration={0}>
+      <div className={cn("flex h-16 shrink-0 items-center gap-2", collapsed ? "justify-center px-2" : "px-5")}>
+        {!collapsed && (
+          <Link href={homeHref} className="flex items-center min-w-0">
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img
+              src="/logo-black.webp"
+              alt="RippleUGC logo"
+              data-logo-variant="dark"
+              className="h-8 dark:hidden"
+            />
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img
+              src="/logo-white.webp"
+              alt="RippleUGC logo"
+              data-logo-variant="light"
+              className="h-8 hidden dark:block"
+            />
+          </Link>
+        )}
         {/* Role indicator — mirrors the workspace pill from the old bare header. */}
-        <span
-          data-testid="workspace-role-badge"
-          className="rounded-md bg-[var(--surface-secondary)] px-2 py-0.5 text-[11px] font-medium text-themed-muted"
-        >
-          {roleLabel}
-        </span>
-        {onCollapse && (
+        {!collapsed && (
+          <span
+            data-testid="workspace-role-badge"
+            className="rounded-md bg-[var(--surface-secondary)] px-2 py-0.5 text-[11px] font-medium text-themed-muted"
+          >
+            {roleLabel}
+          </span>
+        )}
+        {onToggleCollapse && (
           <button
             type="button"
-            onClick={onCollapse}
-            aria-label="Collapse sidebar"
-            className="hidden lg:inline-flex ml-auto shrink-0 p-1.5 rounded-lg text-themed-dim hover:bg-[var(--surface-hover)] hover:text-themed transition-colors"
+            onClick={onToggleCollapse}
+            aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"}
+            className={cn(
+              "hidden lg:inline-flex shrink-0 p-1.5 rounded-lg text-themed-dim hover:bg-[var(--surface-hover)] hover:text-themed transition-colors",
+              !collapsed && "ml-auto",
+            )}
           >
-            <PanelLeftClose className="h-4 w-4" />
+            {collapsed ? (
+              <PanelLeft className="h-4 w-4" />
+            ) : (
+              <PanelLeftClose className="h-4 w-4" />
+            )}
           </button>
         )}
       </div>
 
       <nav
         data-tutorial="workspace-nav"
-        className="relative flex min-h-0 flex-1 flex-col space-y-1 overflow-y-auto px-4 pt-4 pb-4"
+        className={cn("relative flex min-h-0 flex-1 flex-col space-y-1 overflow-y-auto pt-4 pb-4", collapsed ? "px-2" : "px-4")}
       >
         <LayoutGroup>
-          {assigneeNav && (
+          {/* Nested assignee (students/creators) list — hidden in the icon rail
+              (it is a labeled expandable sub-list with no icon-only form). It is
+              reachable by expanding the sidebar. */}
+          {assigneeNav && !collapsed && (
             <WorkspaceAssigneeNav
               {...assigneeNav}
               onNavigate={onNavigate}
@@ -248,49 +275,66 @@ export const WorkspaceSidebarContent = ({
               item.href === homeHref
                 ? pathname === item.href
                 : pathname === item.href || pathname.startsWith(`${item.href}/`);
-            return (
+            const linkEl = (
               <Link
                 key={item.href}
                 href={item.href}
                 onClick={onNavigate}
                 aria-current={isActive ? "page" : undefined}
+                aria-label={collapsed ? item.name : undefined}
                 className={cn(
-                  "group relative flex items-center gap-x-2.5 rounded-lg px-2.5 py-1.5 text-sm font-medium transition-colors duration-150",
+                  "group relative flex items-center rounded-lg text-sm font-medium transition-colors duration-150",
+                  collapsed
+                    ? "justify-center px-2 py-2"
+                    : "gap-x-2.5 px-2.5 py-1.5",
                   isActive
-                    ? "text-themed"
+                    ? "text-blue-700 dark:text-blue-300"
                     : "text-themed-muted hover:bg-[var(--surface-hover)] hover:text-themed",
                 )}
               >
                 {isActive && (
                   <>
+                    {/* Soft blue-tinted pill — mirrors Sidebar.tsx's redesigned
+                        active-item treatment (blue scale, item 3/4). */}
                     <motion.div
                       layoutId="workspace-active"
-                      className="absolute inset-0 rounded-lg bg-[var(--surface-secondary)]"
+                      className="absolute inset-0 rounded-lg bg-blue-500/10"
                       transition={{ type: "spring", stiffness: 350, damping: 30 }}
                     />
-                    <motion.div
-                      layoutId="workspace-active-bar"
-                      className="absolute -left-4 inset-y-1.5 w-[3px] rounded-r-full bg-blue-600"
-                      transition={{ type: "spring", stiffness: 350, damping: 30 }}
-                    />
+                    {!collapsed && (
+                      <motion.div
+                        layoutId="workspace-active-bar"
+                        className="absolute -left-4 inset-y-1.5 w-[3px] rounded-r-full bg-blue-600 dark:bg-blue-400"
+                        transition={{ type: "spring", stiffness: 350, damping: 30 }}
+                      />
+                    )}
                   </>
                 )}
                 <item.icon
+                  strokeWidth={1.75}
                   className={cn(
                     "relative z-10 h-[18px] w-[18px] shrink-0 transition-colors",
                     isActive
-                      ? "text-themed"
+                      ? "text-blue-600 dark:text-blue-400"
                       : "text-themed-dim group-hover:text-themed-muted",
                   )}
                   aria-hidden="true"
                 />
-                <span className="relative z-10">{item.name}</span>
+                <span className={collapsed ? "sr-only" : "relative z-10"}>{item.name}</span>
               </Link>
+            );
+            return collapsed ? (
+              <Tooltip key={item.href}>
+                <TooltipTrigger asChild>{linkEl}</TooltipTrigger>
+                <TooltipContent side="right">{item.name}</TooltipContent>
+              </Tooltip>
+            ) : (
+              linkEl
             );
           })}
         </LayoutGroup>
 
-        {(canEnableCreator || canSwitchToCreator || canDisableCreator) && (
+        {!collapsed && (canEnableCreator || canSwitchToCreator || canDisableCreator) && (
           <div className="mt-2 border-t border-themed/60 pt-2">
             {/* NOT yet a creator: the opt-in action (GAP A). */}
             {canEnableCreator && (
@@ -372,7 +416,10 @@ export const WorkspaceSidebarContent = ({
               // Opaque background: --surface is only 6% opacity in dark mode
               // (a glass token meant to sit over a blurred backdrop), so this
               // floating menu needs a solid surface in both themes.
-              className="absolute bottom-full left-4 right-4 mb-2 z-50 bg-white dark:bg-[#18181b] border border-themed p-2 shadow-xl rounded-lg"
+              className={cn(
+                "absolute bottom-full mb-2 z-50 bg-[var(--surface-solid)] border border-themed p-2 shadow-xl rounded-lg",
+                collapsed ? "left-2 min-w-[190px]" : "left-4 right-4",
+              )}
             >
               <button
                 onClick={toggle}
@@ -397,39 +444,58 @@ export const WorkspaceSidebarContent = ({
           )}
         </AnimatePresence>
 
-        <button
-          onClick={() => setMenuOpen((p) => !p)}
-          aria-label="User menu"
-          aria-expanded={menuOpen}
-          className="group flex w-full items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-sm font-medium text-themed-muted hover:bg-themed-hover hover:text-themed transition-colors duration-150"
-        >
-          {userImage ? (
-            // eslint-disable-next-line @next/next/no-img-element
-            <img
-              src={userImage}
-              alt="User profile picture"
-              className="h-6 w-6 shrink-0 rounded-md object-cover border border-themed"
-            />
+        {(() => {
+          const profileBtn = (
+            <button
+              onClick={() => setMenuOpen((p) => !p)}
+              aria-label="User menu"
+              aria-expanded={menuOpen}
+              className={cn(
+                "group flex w-full items-center rounded-lg text-sm font-medium text-themed-muted hover:bg-themed-hover hover:text-themed transition-colors duration-150",
+                collapsed ? "justify-center px-2 py-2" : "gap-2.5 px-2.5 py-1.5",
+              )}
+            >
+              {userImage ? (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img
+                  src={userImage}
+                  alt="User profile picture"
+                  className="h-6 w-6 shrink-0 rounded-md object-cover border border-themed"
+                />
+              ) : (
+                <div className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md bg-blue-600/15 border border-themed text-[10px] font-bold text-themed">
+                  {initials}
+                </div>
+              )}
+              {!collapsed && (
+                <>
+                  <div className="min-w-0 flex-1 text-left leading-tight">
+                    <p className="truncate text-sm font-medium text-themed">{userName}</p>
+                    {userEmail ? (
+                      <p className="truncate text-[11px] text-themed-dim">{userEmail}</p>
+                    ) : null}
+                  </div>
+                  <ChevronUp
+                    className={cn(
+                      "h-3.5 w-3.5 shrink-0 text-themed-dim transition-transform duration-200",
+                      menuOpen && "rotate-180",
+                    )}
+                  />
+                </>
+              )}
+            </button>
+          );
+          return collapsed ? (
+            <Tooltip>
+              <TooltipTrigger asChild>{profileBtn}</TooltipTrigger>
+              <TooltipContent side="right">{userName}</TooltipContent>
+            </Tooltip>
           ) : (
-            <div className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md bg-blue-600/15 border border-themed text-[10px] font-bold text-themed">
-              {initials}
-            </div>
-          )}
-          <div className="min-w-0 flex-1 text-left leading-tight">
-            <p className="truncate text-sm font-medium text-themed">{userName}</p>
-            {userEmail ? (
-              <p className="truncate text-[11px] text-themed-dim">{userEmail}</p>
-            ) : null}
-          </div>
-          <ChevronUp
-            className={cn(
-              "h-3.5 w-3.5 shrink-0 text-themed-dim transition-transform duration-200",
-              menuOpen && "rotate-180",
-            )}
-          />
-        </button>
+            profileBtn
+          );
+        })()}
       </div>
-    </>
+    </TooltipProvider>
   );
 };
 
@@ -438,7 +504,8 @@ interface WorkspaceSidebarProps {
   homeHref: string;
   navItems: readonly WorkspaceNavItem[];
   assigneeNav?: WorkspaceAssigneeNavConfig;
-  onCollapse?: () => void;
+  onToggleCollapse?: () => void;
+  collapsed?: boolean;
 }
 
 export const WorkspaceSidebar = ({
@@ -446,16 +513,23 @@ export const WorkspaceSidebar = ({
   homeHref,
   navItems,
   assigneeNav,
-  onCollapse,
+  onToggleCollapse,
+  collapsed = false,
 }: WorkspaceSidebarProps) => {
   return (
-    <aside className="flex h-full w-60 flex-col bg-[var(--surface)] border-r border-themed relative z-20">
+    <aside
+      className={cn(
+        "flex h-full flex-col bg-[var(--surface)] border-r border-themed relative z-20 transition-[width] duration-200 ease-out",
+        collapsed ? "w-16" : "w-60",
+      )}
+    >
       <WorkspaceSidebarContent
         roleLabel={roleLabel}
         homeHref={homeHref}
         navItems={navItems}
         assigneeNav={assigneeNav}
-        onCollapse={onCollapse}
+        onToggleCollapse={onToggleCollapse}
+        collapsed={collapsed}
       />
     </aside>
   );

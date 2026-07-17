@@ -34,7 +34,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import dynamic from "next/dynamic";
 import { useRouter } from "next/navigation";
 import { RefreshCw, AlertOctagon } from "lucide-react";
-import { GlassCard } from "@/components/ui/GlassCard";
+import { Card } from "@/components/shadcn/card";
 import { Button } from "@/components/ui/Button";
 import { useToast } from "@/lib/toast-context";
 import { safeJson } from "@/lib/safe-json";
@@ -269,7 +269,7 @@ export default function CommunityDashboardPage() {
   if (error) {
     return (
       <div className="flex h-[50vh] items-center justify-center">
-        <GlassCard className="max-w-md text-center">
+        <Card className="max-w-md p-6 text-center">
           <AlertOctagon className="mx-auto h-10 w-10 text-red-400 mb-3" />
           <h2 className="text-lg font-semibold mb-1 text-themed">
             Could not load dashboard
@@ -284,7 +284,7 @@ export default function CommunityDashboardPage() {
             <RefreshCw className="h-4 w-4 mr-2" />
             Retry
           </Button>
-        </GlassCard>
+        </Card>
       </div>
     );
   }
