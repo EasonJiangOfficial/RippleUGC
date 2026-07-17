@@ -1966,6 +1966,231 @@ describe("issue() round-6: ISSUING state machine", () => {
   }, 25_000);
 });
 
+// ─── ROUND 7 (billing seam): reconciliation polish ─────────────────────────
+//
+// Codex final2 confirmed rounds 1-6 closed their targets and found three MED/
+// trivial reconciliation gaps:
+//  R7-1  reconcileAmbiguousStart READ before writing; under READ COMMITTED a plain
+//        read does not wait for a still-committing start writer, so a DRAFT read was
+//        not proof of rollback and the row could be left stuck ISSUING. Fix: perform
+//        the token-scoped ISSUING->DRAFT revert (a WRITE, which blocks on the row
+//        lock) FIRST and branch on its count; only re-read after it settles.
+//  R7-2  finalize declared exhaustion (and the count-0 acceptance) without a shared,
+//        ownership-confirming re-read: (a) the final rejected CAS may have committed
+//        (false 500), and (b) acceptance took ISSUED-only + s3Path without confirming
+//        our attemptId (a racing mark-paid -> false 500; a foreign issuance at our
+//        path -> false success). Fix: ONE shared reconciler, accepting ISSUED **or
+//        PAID** under our token+path, VOID as authoritative loss, and rejecting a
+//        foreign token at our path.
+//  R7-3  the lost-start-CAS 409 said 'already issued' while the winner may still be
+//        ISSUING. Fix: 'no longer a draft (issuance in progress or complete)'.
+
+describe("issue() round-7: ambiguous-start reconcile writes before reading (R7-1)", () => {
+  it("R7-1: the start CAS commits under an ambiguous rejection while a plain read would still see DRAFT -> the token-scoped revert (WRITE first) undoes it to DRAFT, 500, no upload", async () => {
+    const invoice = await createDraft();
+    storageMock.uploadBuffer.mockClear();
+    const ambiguousErr = new Error("connection reset after commit (ambiguous)");
+
+    // The competing DRAFT->ISSUING writer's commit LANDS (apply the real CAS to the
+    // store, carrying OUR minted token) but the client observes a rejection anyway.
+    // The mock must NOT roll the store back — that models the commit persisting.
+    mp.$transaction.mockImplementationOnce(async (cb: (tx: unknown) => Promise<unknown>) => {
+      await cb(prisma);
+      throw ambiguousErr;
+    });
+
+    // Model READ COMMITTED: a plain reconcile READ observes the last-committed
+    // snapshot and still reports DRAFT (it does NOT wait for the in-flight writer).
+    // Only the SELECT-shaped reconcile re-read is faked; the include-shaped pre-read
+    // (and the in-tx re-read) delegate to the real store. This is exactly what makes
+    // read-before-write UNSAFE: it would trust the stale DRAFT, skip the revert, and
+    // leave the row stuck ISSUING. The WRITE-first revert instead blocks on the row
+    // lock, sees the SETTLED ISSUING row carrying our token, and reverts it.
+    const realFindUnique = mp.invoice.findUnique.getMockImplementation() as (
+      args: { where: { id: string }; select?: unknown; include?: unknown },
+    ) => Promise<unknown>;
+    mp.invoice.findUnique.mockImplementation(async (args) => {
+      if (args.select) {
+        return { status: "DRAFT", issuanceAttemptId: null };
+      }
+      return realFindUnique(args);
+    });
+    const errSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+
+    try {
+      const res = await issuePOST(jsonReq(`/api/admin/invoices/${invoice.id}/issue`, "POST"), {
+        params: Promise.resolve({ id: invoice.id }),
+      });
+      expect(res.status).toBe(500);
+      const stored = store.invoices.get(invoice.id);
+      expect(stored?.status).toBe("DRAFT");
+      expect(stored?.issuedAt).toBeNull();
+      expect(stored?.issuanceAttemptId).toBeNull();
+      expect(storageMock.uploadBuffer).not.toHaveBeenCalled();
+    } finally {
+      mp.invoice.findUnique.mockImplementation(realFindUnique);
+      errSpy.mockRestore();
+    }
+  }, 20_000);
+});
+
+describe("issue() round-7: shared finalization reconciler (R7-2)", () => {
+  it("R7-2(2): the final finalize attempt COMMITS but the client sees a rejection -> reconciler re-reads ISSUED+our token+our path -> SUCCESS 200, no false-exhaustion 500", async () => {
+    const invoice = await createDraft();
+    const s3Path = `invoices/${invoice.id}.pdf`;
+    const renderSpy = vi
+      .spyOn(invoicePdfModule, "renderInvoicePdf")
+      .mockResolvedValue(Buffer.from("%PDF-1.4 stub"));
+    const baseUpdateMany = mp.invoice.updateMany.getMockImplementation() as (
+      ...args: unknown[]
+    ) => Promise<{ count: number }>;
+    // #1 START CAS (real -> ISSUING, our token); finalize attempts #2,#3 reject; #4
+    // (final) COMMITS the ISSUED+s3Path write, then rejects (ambiguous) so
+    // finalizeIssued exhausts. The reconciler must catch the landed commit.
+    mp.invoice.updateMany
+      .mockImplementationOnce((...a) => baseUpdateMany(...a))
+      .mockImplementationOnce(async () => {
+        throw new Error("finalize blip 1");
+      })
+      .mockImplementationOnce(async () => {
+        throw new Error("finalize blip 2");
+      })
+      .mockImplementationOnce(async (...a) => {
+        await baseUpdateMany(...a); // ISSUED + s3Path lands in the store
+        throw new Error("finalize blip 3 (committed-but-ambiguous)");
+      });
+    const errSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+
+    const res = await issuePOST(jsonReq(`/api/admin/invoices/${invoice.id}/issue`, "POST"), {
+      params: Promise.resolve({ id: invoice.id }),
+    });
+    errSpy.mockRestore();
+    renderSpy.mockRestore();
+
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.invoice.status).toBe("ISSUED");
+    expect(body.invoice.s3Path).toBe(s3Path);
+    const stored = store.invoices.get(invoice.id);
+    expect(stored?.status).toBe("ISSUED");
+    expect(stored?.s3Path).toBe(s3Path);
+  }, 20_000);
+
+  it("R7-2(3): our finalize commit landed, then a mark-paid raced in (row PAID, same token+path) before our re-read -> reconciler accepts PAID as SUCCESS 200", async () => {
+    const invoice = await createDraft();
+    const s3Path = `invoices/${invoice.id}.pdf`;
+    const renderSpy = vi
+      .spyOn(invoicePdfModule, "renderInvoicePdf")
+      .mockResolvedValue(Buffer.from("%PDF-1.4 stub"));
+    const baseUpdateMany = mp.invoice.updateMany.getMockImplementation() as (
+      ...args: unknown[]
+    ) => Promise<{ count: number }>;
+    // #1 START CAS (real -> ISSUING, our token). #2 finalize CAS: our frozen write
+    // already applied (ambiguous earlier) AND a mark-paid legitimately advanced the
+    // row to PAID (still OUR token + OUR path) before our CAS matched -> count 0.
+    mp.invoice.updateMany
+      .mockImplementationOnce((...a) => baseUpdateMany(...a))
+      .mockImplementationOnce(async () => {
+        const row = store.invoices.get(invoice.id)!;
+        store.invoices.set(invoice.id, { ...row, status: "PAID", s3Path, paidAt: new Date() });
+        return { count: 0 };
+      });
+
+    const res = await issuePOST(jsonReq(`/api/admin/invoices/${invoice.id}/issue`, "POST"), {
+      params: Promise.resolve({ id: invoice.id }),
+    });
+    renderSpy.mockRestore();
+
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.invoice.status).toBe("PAID");
+    expect(body.invoice.s3Path).toBe(s3Path);
+    const stored = store.invoices.get(invoice.id);
+    expect(stored?.status).toBe("PAID");
+    expect(stored?.paidAt).not.toBeNull();
+  }, 20_000);
+
+  it("R7-2(4): the re-read shows our frozen s3Path but under a FOREIGN attempt token -> rejected (500, foreign-issuance log), no state write", async () => {
+    const invoice = await createDraft();
+    const s3Path = `invoices/${invoice.id}.pdf`;
+    const renderSpy = vi
+      .spyOn(invoicePdfModule, "renderInvoicePdf")
+      .mockResolvedValue(Buffer.from("%PDF-1.4 stub"));
+    const baseUpdateMany = mp.invoice.updateMany.getMockImplementation() as (
+      ...args: unknown[]
+    ) => Promise<{ count: number }>;
+    // #1 START CAS (real -> ISSUING, our token). #2 finalize CAS: a FOREIGN issuance
+    // owns the row at our path (ISSUED, s3Path ours, but a DIFFERENT token) -> count 0.
+    mp.invoice.updateMany
+      .mockImplementationOnce((...a) => baseUpdateMany(...a))
+      .mockImplementationOnce(async () => {
+        const row = store.invoices.get(invoice.id)!;
+        store.invoices.set(invoice.id, {
+          ...row,
+          status: "ISSUED",
+          s3Path,
+          issuanceAttemptId: "foreign-attempt-token",
+        });
+        return { count: 0 };
+      });
+    const errSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+
+    const res = await issuePOST(jsonReq(`/api/admin/invoices/${invoice.id}/issue`, "POST"), {
+      params: Promise.resolve({ id: invoice.id }),
+    });
+    const foreignLog = errSpy.mock.calls.find(
+      (args) =>
+        typeof args[0] === "string" &&
+        args[0].includes("finalize reconcile") &&
+        args[0].includes("foreign"),
+    );
+    errSpy.mockRestore();
+    renderSpy.mockRestore();
+
+    expect(res.status).toBe(500);
+    // The reconciler never claimed success on a foreign document, and wrote nothing.
+    const stored = store.invoices.get(invoice.id);
+    expect(stored?.status).toBe("ISSUED");
+    expect(stored?.s3Path).toBe(s3Path);
+    expect(stored?.issuanceAttemptId).toBe("foreign-attempt-token");
+    expect(foreignLog).toBeDefined();
+  }, 20_000);
+});
+
+describe("issue() round-7: accurate lost-race 409 message (R7-3)", () => {
+  it("R7-3: losing the DRAFT->ISSUING CAS -> 409 with the accurate 'no longer a draft' message (winner may still be ISSUING, so 'already issued' would be wrong)", async () => {
+    const invoice = await createDraft();
+    // Force the START CAS to match 0 rows: the winner already moved the row past
+    // DRAFT between our pre-read and our CAS.
+    mp.invoice.updateMany.mockResolvedValueOnce({ count: 0 });
+    const res = await issuePOST(jsonReq(`/api/admin/invoices/${invoice.id}/issue`, "POST"), {
+      params: Promise.resolve({ id: invoice.id }),
+    });
+    expect(res.status).toBe(409);
+    const body = await res.json();
+    expect(body.error).toBe("Invoice is no longer a draft (issuance in progress or complete)");
+    expect(String(body.error).toLowerCase()).not.toContain("already issued");
+  });
+
+  it("R7-3: the OTHER loser path — pre-read finds the row already advanced (ISSUING) -> 409 with an accurate status label", async () => {
+    const invoice = await createDraft();
+    // A concurrent issuance is in flight when this request pre-reads: assertIssuable
+    // 409s before the CAS, reporting the concrete current status.
+    store.invoices.set(invoice.id, {
+      ...store.invoices.get(invoice.id)!,
+      status: "ISSUING",
+      issuedAt: new Date(),
+      issuanceAttemptId: "attempt-in-flight",
+    });
+    const res = await issuePOST(jsonReq(`/api/admin/invoices/${invoice.id}/issue`, "POST"), {
+      params: Promise.resolve({ id: invoice.id }),
+    });
+    expect(res.status).toBe(409);
+    const body = await res.json();
+    expect(String(body.error).toLowerCase()).toContain("issuing");
+  });
+});
+
 // ─── T7: currency restricted to USD ────────────────────────────────────────
 
 describe("currency is restricted to USD (renderer hardcodes '$')", () => {

@@ -65,17 +65,26 @@ function delay(ms: number): Promise<void> {
  * re-issuance, or our own already-committed revert) is terminal success. Only a
  * REJECTED revert (transient DB blip) is retried, up to CAS_MAX_ATTEMPTS. On
  * exhaustion we emit ONE structured console.error so an operator can reconcile the
- * stuck ISSUING/s3Path-null row by hand. This helper NEVER throws.
+ * stuck ISSUING/s3Path-null row by hand. This helper NEVER throws. It returns the
+ * resolved updateMany count (so the ambiguous-start reconciler can distinguish a
+ * revert that undid OUR committed CAS (count 1) from one that matched nothing
+ * (count 0)), or "exhausted" when every retry rejected.
  */
-async function revertIssuingToDraft(id: string, attemptId: string, originalError: unknown): Promise<void> {
+type RevertResult = { kind: "resolved"; count: number } | { kind: "exhausted" };
+
+async function revertIssuingToDraft(
+  id: string,
+  attemptId: string,
+  originalError: unknown,
+): Promise<RevertResult> {
   let lastRevertError: unknown;
   for (let attempt = 1; attempt <= CAS_MAX_ATTEMPTS; attempt++) {
     try {
-      await prisma.invoice.updateMany({
+      const reverted = await prisma.invoice.updateMany({
         where: { id, status: "ISSUING", issuanceAttemptId: attemptId },
         data: { status: "DRAFT", issuedAt: null, issuanceAttemptId: null },
       });
-      return;
+      return { kind: "resolved", count: reverted.count };
     } catch (revertError) {
       lastRevertError = revertError;
       if (attempt < CAS_MAX_ATTEMPTS) {
@@ -90,6 +99,7 @@ async function revertIssuingToDraft(id: string, attemptId: string, originalError
     originalError,
     finalRevertError: lastRevertError,
   });
+  return { kind: "exhausted" };
 }
 
 type FinalizeResult =
@@ -137,17 +147,39 @@ async function finalizeIssued(id: string, attemptId: string, s3Path: string): Pr
  * Reconcile after the start tx (DRAFT->ISSUING CAS + authoritative re-read)
  * REJECTED. The rejection is AMBIGUOUS — Postgres may have committed the CAS
  * before the client saw a connection failure — so we must NOT assume rollback
- * (that assumption is exactly F1). Re-read and reconcile by attempt token:
- *  - ISSUING with OUR attemptId -> the CAS DID commit; revert it (bounded) so the
- *    row is not stuck, then surface the failure as a 500.
- *  - DRAFT (or gone) -> the tx genuinely rolled back; nothing to undo, 500.
- *  - anything else (a concurrent transition, or a foreign issuance) -> log and 500.
+ * (that assumption is exactly F1).
+ *
+ * ── Why WRITE first, then read (R7-1) ──────────────────────────────────────
+ * Under READ COMMITTED a plain read does NOT wait for a concurrent writer: a
+ * rejected-but-still-committing start tx can land ISSUING right after a read
+ * observed DRAFT, so a DRAFT read is not proof of rollback. We therefore perform
+ * the token-scoped ISSUING->DRAFT revert UNCONDITIONALLY and FIRST. Because it is
+ * a WRITE it acquires the row lock — a competing in-flight writer BLOCKS it until
+ * that writer resolves — and only then does its {status:"ISSUING", attemptId}
+ * predicate re-check the SETTLED row. We branch on the resolved count, and only
+ * re-read AFTER the write has settled:
+ *  - count 1 -> the CAS DID commit; the revert undid it (row now DRAFT), 500.
+ *  - count 0 (or exhausted) -> the settled write matched no ISSUING row of ours;
+ *    re-read and branch on the ACTUAL state (DRAFT rolled back, or a concurrent /
+ *    foreign transition we must not touch).
  */
 async function reconcileAmbiguousStart(
   id: string,
   attemptId: string,
   originalError: unknown,
 ): Promise<NextResponse> {
+  // WRITE first: blocks on any in-flight competing writer, then re-checks the row.
+  const reverted = await revertIssuingToDraft(id, attemptId, originalError);
+  if (reverted.kind === "resolved" && reverted.count === 1) {
+    // The DRAFT->ISSUING CAS committed despite the client seeing a rejection — the
+    // revert undid it so the row is not left stuck ISSUING with no render/upload
+    // behind it. Surface the failure.
+    return NextResponse.json({ error: "Failed to issue invoice" }, { status: 500 });
+  }
+
+  // count 0 (or an exhausted revert): the settled write did not match our ISSUING
+  // row. Only NOW is a read authoritative — the competing writer, if any, has
+  // resolved. Re-read and branch on the ACTUAL state; never assume rollback.
   let current: { status: string; issuanceAttemptId: string | null } | null;
   try {
     current = await prisma.invoice.findUnique({
@@ -164,24 +196,99 @@ async function reconcileAmbiguousStart(
     return NextResponse.json({ error: "Failed to issue invoice" }, { status: 500 });
   }
 
-  if (current && current.status === "ISSUING" && current.issuanceAttemptId === attemptId) {
-    // The CAS committed despite the client seeing a rejection — undo it so the row
-    // is not left stuck ISSUING with no render/upload behind it.
-    await revertIssuingToDraft(id, attemptId, originalError);
-    return NextResponse.json({ error: "Failed to issue invoice" }, { status: 500 });
-  }
   if (!current || current.status === "DRAFT") {
-    // The tx genuinely rolled back (or the row is gone) — nothing to undo.
+    // The tx genuinely rolled back (or the row is gone), or our revert already
+    // returned it to DRAFT — nothing left stuck.
     return NextResponse.json({ error: "Failed to issue invoice" }, { status: 500 });
   }
-  // ISSUED / PAID / VOID, or an ISSUING carrying a DIFFERENT attempt token: not
-  // ours to touch. Record it so an operator can inspect the unexpected state.
+  // ISSUED / PAID / VOID, or an ISSUING carrying a DIFFERENT attempt token (incl. our
+  // own row still ISSUING after an exhausted revert): not ours to touch. Record it so
+  // an operator can inspect / reconcile the unexpected state.
   console.error("[invoices/issue] ambiguous-commit reconcile found an unexpected state", {
     invoiceId: id,
     attemptId,
     actualStatus: current.status,
   });
   return NextResponse.json({ error: "Failed to issue invoice" }, { status: 500 });
+}
+
+/**
+ * Shared finalization reconciler for the two paths where the finalize CAS did not
+ * cleanly report count 1: an ambiguous EXHAUSTION (its last attempt may have
+ * committed before the client saw a rejection — R7-2a) and a resolved count 0 (a
+ * concurrent transition moved the row out from under us). Both must re-read and
+ * branch on the ACTUAL row — a matching s3Path alone is NOT proof WE own it, so we
+ * confirm the per-attempt issuanceAttemptId too (R7-2b).
+ *
+ * Acceptance table (attemptId = our token, s3Path = our frozen path):
+ *   ISSUED|PAID + attemptId ours + s3Path ours  -> SUCCESS 200 (our write landed; a
+ *                                                   mark-paid may have advanced it)
+ *   VOID                                         -> 200 (authoritative loss, no write)
+ *   s3Path ours + attemptId FOREIGN              -> 500 (foreign issuance; log)
+ *   ISSUING + attemptId ours                     -> 500 (stuck; finalize already logged)
+ *   anything else                                -> 500 (unexpected; log)
+ */
+async function reconcileFinalization(
+  id: string,
+  attemptId: string,
+  s3Path: string,
+): Promise<NextResponse> {
+  let current;
+  try {
+    current = await prisma.invoice.findUnique({ where: { id }, include: { lineItems: true } });
+  } catch (rereadError) {
+    console.error("[invoices/issue] finalize reconcile re-read failed", {
+      invoiceId: id,
+      attemptId,
+      s3Path,
+      rereadError,
+    });
+    return NextResponse.json({ error: "Failed to finalize invoice issuance" }, { status: 500 });
+  }
+  if (!current) {
+    return NextResponse.json({ error: "Invoice not found after issue" }, { status: 500 });
+  }
+  if (
+    current.issuanceAttemptId === attemptId &&
+    current.s3Path === s3Path &&
+    (current.status === "ISSUED" || current.status === "PAID")
+  ) {
+    // Our own finalize write landed (ISSUED), or a mark-paid legitimately advanced
+    // our frozen invoice to PAID after it — either way the frozen PDF is ours.
+    return NextResponse.json({ invoice: serializeInvoice(current) });
+  }
+  if (current.status === "VOID") {
+    // A concurrent void() superseded the in-flight issuance. Authoritative loss —
+    // return the void row, never resurrect it. The uploaded S3 object is orphaned
+    // but never served (VOID pdf is blocked).
+    return NextResponse.json({ invoice: serializeInvoice(current) });
+  }
+  if (current.s3Path === s3Path && current.issuanceAttemptId !== attemptId) {
+    // Our frozen path is present but a DIFFERENT issuance owns the row: never claim
+    // success on someone else's money document.
+    console.error("[invoices/issue] finalize reconcile found a foreign issuance at our path", {
+      invoiceId: id,
+      attemptId,
+      actualStatus: current.status,
+      actualAttemptId: current.issuanceAttemptId,
+    });
+    return NextResponse.json({ error: "Failed to finalize invoice issuance" }, { status: 500 });
+  }
+  if (current.status === "ISSUING" && current.issuanceAttemptId === attemptId) {
+    // Our row is still ISSUING after exhausted finalize retries — stuck but
+    // repairable (the pdf route surfaces 'issuance incomplete'). finalizeIssued
+    // already emitted the structured exhaustion log for an operator; don't double-log.
+    return NextResponse.json({ error: "Failed to finalize invoice issuance" }, { status: 500 });
+  }
+  // DRAFT (reverted out from under us), a foreign ISSUING, or a PAID/ISSUED row we
+  // did not freeze: unexpected. Record it and surface a 500 rather than pretend.
+  console.error("[invoices/issue] finalize reconcile found an unexpected state", {
+    invoiceId: id,
+    attemptId,
+    actualStatus: current.status,
+    actualAttemptId: current.issuanceAttemptId,
+  });
+  return NextResponse.json({ error: "Failed to finalize invoice issuance" }, { status: 500 });
 }
 
 export async function POST(_req: NextRequest, { params }: Params) {
@@ -245,7 +352,12 @@ export async function POST(_req: NextRequest, { params }: Params) {
   if (outcome.kind === "lost") {
     // Lost the DRAFT->ISSUING race — another request already moved this row past
     // DRAFT between our pre-read and the CAS. Don't render/upload; the winner did.
-    return NextResponse.json({ error: "Invoice is already issued" }, { status: 409 });
+    // The winner may still be ISSUING (not yet ISSUED), so 'already issued' would be
+    // inaccurate — report the accurate 'no longer a draft' instead.
+    return NextResponse.json(
+      { error: "Invoice is no longer a draft (issuance in progress or complete)" },
+      { status: 409 },
+    );
   }
   const fresh = outcome.invoice;
 
@@ -268,45 +380,27 @@ export async function POST(_req: NextRequest, { params }: Params) {
   // retries — F3). Inspect the count; on 0 re-read and branch on the ACTUAL state.
   const finalize = await finalizeIssued(id, attemptId, s3Path);
   if (finalize.kind === "exhausted") {
-    // The finalize CAS never resolved (transient DB rejection on every attempt).
-    // The row stays ISSUING with s3Path null — explicitly repairable (the pdf
-    // route returns an 'issuance incomplete' error, never a silent re-render),
-    // logged above. Surface a 500; do NOT claim the invoice was issued.
-    return NextResponse.json({ error: "Failed to finalize invoice issuance" }, { status: 500 });
-  }
-
-  const current = await prisma.invoice.findUnique({
-    where: { id },
-    include: { lineItems: true },
-  });
-  if (!current) {
-    return NextResponse.json({ error: "Invoice not found after issue" }, { status: 500 });
+    // The finalize CAS never RESOLVED cleanly (a transient rejection on every
+    // attempt). Its final attempt may nonetheless have COMMITTED before the client
+    // saw the rejection (R7-2a), so we must NOT declare exhaustion blind — reconcile
+    // against the actual row first. The exhaustion log was already emitted above.
+    return reconcileFinalization(id, attemptId, s3Path);
   }
 
   if (finalize.count === 1) {
     // We finalized the row to ISSUED (a concurrent mark-paid/void may since have
     // legitimately advanced it — the re-read reflects reality either way).
+    const current = await prisma.invoice.findUnique({
+      where: { id },
+      include: { lineItems: true },
+    });
+    if (!current) {
+      return NextResponse.json({ error: "Invoice not found after issue" }, { status: 500 });
+    }
     return NextResponse.json({ invoice: serializeInvoice(current) });
   }
 
   // finalize.count === 0: the CAS matched nothing — the row is no longer our
-  // ISSUING. Branch on the ACTUAL re-read state; never assume.
-  if (current.status === "ISSUED" && current.s3Path === s3Path) {
-    // An ambiguous finalize commit already applied our write (retry saw it as 0).
-    return NextResponse.json({ invoice: serializeInvoice(current) });
-  }
-  if (current.status === "VOID") {
-    // A concurrent void() superseded the in-flight issuance during upload. The
-    // uploaded S3 object is orphaned but never served (VOID pdf is blocked). The
-    // void is authoritative — return the current (void) invoice, don't resurrect.
-    return NextResponse.json({ invoice: serializeInvoice(current) });
-  }
-  // DRAFT (reverted out from under us), a foreign ISSUING, or a PAID/ISSUED row we
-  // did not freeze: unexpected. Record it and surface a 500 rather than pretend.
-  console.error("[invoices/issue] finalize CAS matched 0 rows in an unexpected state", {
-    invoiceId: id,
-    attemptId,
-    actualStatus: current.status,
-  });
-  return NextResponse.json({ error: "Failed to finalize invoice issuance" }, { status: 500 });
+  // ISSUING. Reconcile on the ACTUAL re-read state; never assume.
+  return reconcileFinalization(id, attemptId, s3Path);
 }
