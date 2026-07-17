@@ -81,12 +81,26 @@ function makeInvoice(overrides: Partial<InvoiceUI> = {}): InvoiceUI {
 function stubFetch(opts: {
   listInvoices: () => InvoiceUI[];
   actionResponse?: { status: number; body: Record<string, unknown> };
+  // Optional per-GET override, indexed by GET call number (0 = initial mount).
+  // Return `{ reject: true }` to simulate a network failure, `{ status }` to
+  // simulate a non-2xx response, or `undefined` for the default success.
+  onGet?: (callIndex: number) => { reject: true } | { status: number } | undefined;
 }) {
   const getCalls: string[] = [];
   const postCalls: string[] = [];
   const mock = vi.fn(async (url: string, init?: RequestInit) => {
     if (url === "/api/admin/invoices" && (!init || init.method === undefined)) {
+      const idx = getCalls.length;
       getCalls.push(url);
+      const override = opts.onGet?.(idx);
+      if (override) {
+        if ("reject" in override) throw new Error("network down");
+        return {
+          ok: override.status < 300,
+          status: override.status,
+          json: async () => ({}),
+        } as Response;
+      }
       return {
         ok: true,
         status: 200,
@@ -158,6 +172,62 @@ describe("AdminInvoicesTab — conflict notice", () => {
 
     await waitFor(() => expect(getCalls.length).toBe(getCallsBeforeRefresh + 1));
     expect(mock.mock.calls.some(([url]) => url === "/api/admin/invoices")).toBe(true);
+
+    // Verified-successful reload dismisses the notice (existing behavior).
+    await waitFor(() =>
+      expect(screen.queryByText(NOTICE_TEXT)).not.toBeInTheDocument(),
+    );
+  });
+
+  it("(a2) when the Refresh refetch REJECTS (network failure), the notice STAYS and a generic error banner surfaces", async () => {
+    const issued = makeInvoice({ status: "ISSUED" });
+    const { getCalls } = stubFetch({
+      listInvoices: () => [issued],
+      actionResponse: {
+        status: 409,
+        body: { error: "status changed concurrently" },
+      },
+      // Initial mount GET (idx 0) succeeds; the refresh GET (idx >= 1) rejects.
+      onGet: (idx) => (idx >= 1 ? { reject: true } : undefined),
+    });
+
+    render(<AdminInvoicesTab />);
+    await screen.findByTitle("Mark paid");
+    fireEvent.click(screen.getByTitle("Mark paid"));
+    await screen.findByText(NOTICE_TEXT);
+
+    const before = getCalls.length;
+    fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+
+    // The failed refetch fired but the warning is NOT dismissed over stale rows.
+    await waitFor(() => expect(getCalls.length).toBe(before + 1));
+    await screen.findByText("Error: Failed to refresh — please try again");
+    expect(screen.getByText(NOTICE_TEXT)).toBeInTheDocument();
+  });
+
+  it("(a3) when the Refresh refetch returns a non-2xx, the notice STAYS and a generic error banner surfaces", async () => {
+    const issued = makeInvoice({ status: "ISSUED" });
+    const { getCalls } = stubFetch({
+      listInvoices: () => [issued],
+      actionResponse: {
+        status: 409,
+        body: { error: "status changed concurrently" },
+      },
+      // Initial mount GET (idx 0) succeeds; the refresh GET (idx >= 1) 500s.
+      onGet: (idx) => (idx >= 1 ? { status: 500 } : undefined),
+    });
+
+    render(<AdminInvoicesTab />);
+    await screen.findByTitle("Mark paid");
+    fireEvent.click(screen.getByTitle("Mark paid"));
+    await screen.findByText(NOTICE_TEXT);
+
+    const before = getCalls.length;
+    fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+
+    await waitFor(() => expect(getCalls.length).toBe(before + 1));
+    await screen.findByText("Error: Failed to refresh — please try again");
+    expect(screen.getByText(NOTICE_TEXT)).toBeInTheDocument();
   });
 
   it("(b) a successful action does NOT render the conflict notice", async () => {

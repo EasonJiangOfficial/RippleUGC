@@ -57,13 +57,53 @@ describe("resolveCreatorDisplayName", () => {
   });
 
   it("falls back to the masked email when name is an empty string", () => {
-    // An empty string is falsy-adjacent but `??` only catches null/undefined —
-    // pin the actual behavior: an empty name is NOT replaced (name !== null).
-    // This documents current behavior rather than asserting a stricter rule
-    // the brief did not request.
+    // Hardening (codex HIGH): an empty name is not a valid display name — it
+    // would render a blank leaderboard row. It now falls through to the mask
+    // (the previous `??`-only path let "" pass, producing that blank row).
     expect(
       resolveCreatorDisplayName("", "sentinel-leak-check@example.com"),
-    ).toBe("");
+    ).toBe("sen…");
+  });
+
+  it("falls back to the masked email when name is whitespace-only", () => {
+    expect(
+      resolveCreatorDisplayName("   ", "sentinel-leak-check@example.com"),
+    ).toBe("sen…");
+  });
+
+  it("masks when the name (case-insensitively, trimmed) equals the email", () => {
+    const result = resolveCreatorDisplayName(
+      "  Sentinel-Leak-Check@Example.com  ",
+      "sentinel-leak-check@example.com",
+    );
+    expect(result).toBe("sen…");
+    expect(result).not.toContain("@");
+    expect(result).not.toContain("example.com");
+  });
+
+  it("masks when the name CONTAINS the full email", () => {
+    const result = resolveCreatorDisplayName(
+      "Contact me at sentinel-leak-check@example.com please",
+      "sentinel-leak-check@example.com",
+    );
+    expect(result).toBe("sen…");
+    expect(result).not.toContain("@");
+    expect(result).not.toContain("example.com");
+  });
+
+  it("masks when the name CONTAINS the email's domain part", () => {
+    const result = resolveCreatorDisplayName(
+      "reach me on example.com",
+      "sentinel-leak-check@example.com",
+    );
+    expect(result).toBe("sen…");
+    expect(result).not.toContain("example.com");
+  });
+
+  it("does NOT mask an ordinary name containing an unrelated @handle whose domain is not the creator's", () => {
+    // "@jess" for email jess@gmail.com: neither the full email nor the domain
+    // "gmail.com" appears in the name, so it must pass through untouched.
+    expect(resolveCreatorDisplayName("@jess", "jess@gmail.com")).toBe("@jess");
   });
 
   it("never returns a string containing the raw email or its domain", () => {

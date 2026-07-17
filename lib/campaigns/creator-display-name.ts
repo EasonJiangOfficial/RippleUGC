@@ -27,10 +27,32 @@ export function maskEmailLocalPart(email: string): string {
  * Resolve the display name for a cross-user-visible leaderboard/roster row:
  * the creator's own `name` when set, otherwise a masked email fallback that
  * never reveals the raw address (or its domain) to other members.
+ *
+ * Hardening (codex HIGH, narrowly scoped): a user-set `name` is treated as
+ * ABSENT (and masked) when it would itself leak the email into the peer-visible
+ * payload — i.e. when, trimmed + case-insensitive, it equals the email, or
+ * CONTAINS the full email, or CONTAINS the email's domain part. Also, an empty
+ * or whitespace-only name (which `??` alone missed, producing a blank
+ * leaderboard row) falls through to the mask. Ordinary names — including one
+ * that merely contains an unrelated "@handle" whose domain is not the creator's
+ * — pass through unchanged.
  */
 export function resolveCreatorDisplayName(
   name: string | null | undefined,
   email: string,
 ): string {
-  return name ?? maskEmailLocalPart(email);
+  const trimmed = (name ?? "").trim();
+  if (!trimmed) return maskEmailLocalPart(email);
+
+  const lowerName = trimmed.toLowerCase();
+  const lowerEmail = email.trim().toLowerCase();
+  const domain = lowerEmail.split("@")[1] ?? "";
+
+  const leaksEmail =
+    (lowerEmail.length > 0 && lowerName.includes(lowerEmail)) ||
+    (domain.length > 0 && lowerName.includes(domain));
+
+  if (leaksEmail) return maskEmailLocalPart(email);
+
+  return name as string;
 }

@@ -25,15 +25,21 @@ export default function AdminInvoicesTab() {
   // `banner` error handling.
   const [conflictNotice, setConflictNotice] = useState(false);
 
-  const loadInvoices = useCallback(async () => {
+  // Returns true ONLY when the authoritative list was refetched and applied
+  // (2xx + parsed). A rejected fetch or a non-2xx response returns false so
+  // callers (notably the conflict-notice Refresh) can distinguish a verified
+  // reload from a silent failure and avoid dismissing a warning over stale rows.
+  const loadInvoices = useCallback(async (): Promise<boolean> => {
     try {
       const res = await fetch("/api/admin/invoices");
       if (res.ok) {
         const data = await res.json();
         setInvoices(data.invoices);
+        return true;
       }
+      return false;
     } catch {
-      // ignore
+      return false;
     } finally {
       setLoading(false);
     }
@@ -157,11 +163,18 @@ export default function AdminInvoicesTab() {
   // Refresh action for the conflict notice: refetches the authoritative list
   // (never appends — loadInvoices replaces state wholesale via setInvoices,
   // so double-clicking is idempotent: each click issues one refetch and the
-  // result never duplicates rows). Dismisses the notice once the refetch
-  // settles so the admin sees the up-to-date row(s) it revealed.
+  // result never duplicates rows). Dismisses the notice ONLY after a
+  // verified-successful reload (loadInvoices returns true); a failed refetch
+  // (fetch rejects or non-2xx) keeps the notice up over the stale rows and
+  // surfaces the generic error banner so the warning is never removed while
+  // the on-screen data is still stale.
   async function handleConflictRefresh() {
-    await loadInvoices();
-    setConflictNotice(false);
+    const refreshed = await loadInvoices();
+    if (refreshed) {
+      setConflictNotice(false);
+    } else {
+      showBanner("Error: Failed to refresh — please try again");
+    }
   }
 
   async function handleDelete(invoice: InvoiceUI) {
