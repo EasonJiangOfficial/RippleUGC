@@ -330,8 +330,12 @@ describe("lit-water shader — pure surface shading (v5)", () => {
       const o = (y * 21 + x) * 4
       return out[o] + out[o + 1] + out[o + 2]
     }
-    // Same distance from the peak, opposite sides: the top-left flank faces
-    // the light, the bottom-right flank faces away.
+    // Same distance from the peak, opposite sides. Axis-isolated so a sign
+    // flip on EITHER light component fails (a diagonal-only check let a
+    // single-axis flip through — caught by mutation smoke, 2026-07-17):
+    // the left flank faces the light horizontally, the top flank vertically.
+    expect(sum(7, 10)).toBeGreaterThan(sum(13, 10))
+    expect(sum(10, 7)).toBeGreaterThan(sum(10, 13))
     expect(sum(7, 7)).toBeGreaterThan(sum(13, 13))
   })
 
