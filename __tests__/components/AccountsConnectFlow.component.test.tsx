@@ -55,6 +55,20 @@ vi.mock("@/lib/oauth-popup", () => ({
     }
     return { mode: "popup" as const, window: openOAuthPopupMock(url) };
   },
+  // Mirrors the real helper: mobile → redirect; a blocked popup (null window)
+  // → same-tab redirect fallback; otherwise a live popup.
+  launchOAuthWithPopupFallback: (url: string) => {
+    if (forceRedirectMobile) {
+      navigateMock(url);
+      return { mode: "redirect" as const };
+    }
+    const win = openOAuthPopupMock(url);
+    if (!win) {
+      navigateMock(url);
+      return { mode: "redirect" as const, blockedFallback: true };
+    }
+    return { mode: "popup" as const, window: win };
+  },
 }));
 
 // Mutable so a test can simulate landing on /accounts?success=<platform>

@@ -16,7 +16,7 @@ import { safeJson } from "@/lib/safe-json";
 // (hidden: auto-warmup feature disabled in UI — Auto Warmup toggle row removed)
 // import { Toggle } from "@/components/ui/Toggle";
 
-import { startOAuthFlow } from "@/lib/oauth-popup";
+import { launchOAuthWithPopupFallback } from "@/lib/oauth-popup";
 import { ConnectWarmupWarningModal } from "@/components/accounts/ConnectWarmupWarningModal";
 import { useConnectWithWarning } from "@/lib/hooks/useConnectWithWarning";
 import {
@@ -26,7 +26,10 @@ import {
   CONNECT_POPUP_CLOSED_GRACE_MS,
   CONNECT_SPINNER_CAP_MS,
   CONNECT_STABLE_COUNT_TARGET,
+  CONNECT_STABLE_ZERO_TARGET,
+  feedPollProgressPct,
   nextStableCount,
+  nextStableZeroCount,
   shouldStopFeedPoll,
 } from "@/lib/oauth-connect-helpers";
 
@@ -118,6 +121,10 @@ export function AccountsContent() {
   const [syncingAccountIds, setSyncingAccountIds] = useState<Set<string>>(
     new Set(),
   );
+  // Attempt index of the in-flight feed-scrape poll, so the per-account
+  // syncing bar shows honest progress (attempt / max) rather than a stuck
+  // half-fill. One connect syncs at a time, so a single counter suffices.
+  const [syncAttempt, setSyncAttempt] = useState(0);
   const pendingPlatformRef = useRef<
     "instagram" | "tiktok" | "youtube" | "facebook" | null
   >(null);
@@ -460,12 +467,14 @@ export function AccountsContent() {
       platform.toUpperCase() as "INSTAGRAM" | "TIKTOK" | "YOUTUBE" | "FACEBOOK",
     );
 
-    const launch = startOAuthFlow(`/api/oauth/${platform}`);
+    const launch = launchOAuthWithPopupFallback(`/api/oauth/${platform}`);
 
-    // Mobile path: the page is doing a full-page redirect to the OAuth route
-    // and is about to unmount. There is no opener to watch and no spinner to
-    // cap — the user lands back on /accounts?success=<platform> after the
-    // callback, where the mount effect reads the query param + re-fetches.
+    // Mobile path — OR a desktop popup the browser BLOCKED (window.open →
+    // null), which launchOAuthWithPopupFallback converts into the same same-tab
+    // redirect: the page is doing a full-page redirect to the OAuth route and
+    // is about to unmount. There is no opener to watch and no spinner to cap —
+    // the user lands back on /accounts?success=<platform> after the callback,
+    // where the mount effect reads the query param + re-fetches.
     if (launch.mode === "redirect") return;
 
     const popup = launch.window;
@@ -588,7 +597,9 @@ export function AccountsContent() {
       // arrives (e.g. a brand-new account with zero posts) — the loading
       // bar can never hang forever.
       setSyncingAccountIds((prev) => new Set(prev).add(newId!));
+      setSyncAttempt(0);
       let stableCount = 0;
+      let stableZeroCount = 0;
       let prevMediaCount = -1;
       for (let i = 0; ; i++) {
         await new Promise((r) => setTimeout(r, CONNECT_POLL_INTERVAL_MS));
@@ -604,18 +615,32 @@ export function AccountsContent() {
           prevCount: prevMediaCount,
           stableCount,
         });
+        stableZeroCount = nextStableZeroCount({
+          count,
+          prevCount: prevMediaCount,
+          stableZeroCount,
+        });
         prevMediaCount = count;
+        setSyncAttempt(i + 1);
+        // Settle (two equal non-zero counts), zero-post early exit (two
+        // confirmed zeros — a 0-post account is a valid final state, clears at
+        // ~9s not 60s), or the attempt cap (guaranteed termination).
         if (
           shouldStopFeedPoll({
             attempt: i + 1,
             maxAttempts: CONNECT_PHASE2_MAX_ATTEMPTS,
             stableCount,
             stableTarget: CONNECT_STABLE_COUNT_TARGET,
+            stableZeroCount,
+            stableZeroTarget: CONNECT_STABLE_ZERO_TARGET,
           })
         ) {
           break;
         }
       }
+      // Fill to 100% on completion (incl. the zero early exit) before the bar
+      // unmounts, so progress reads finished rather than frozen mid-fill.
+      if (isMountedRef.current) setSyncAttempt(CONNECT_PHASE2_MAX_ATTEMPTS);
     } finally {
       if (isMountedRef.current) {
         setConnectingPlatform(null);
@@ -1020,7 +1045,15 @@ export function AccountsContent() {
                               {syncingAccountIds.has(account.id) ? (
                                 <div className="h-5 flex items-center justify-center">
                                   <div className="w-full h-1 rounded-full bg-black/10 dark:bg-white/10 overflow-hidden">
-                                    <div className="h-full w-1/2 bg-blue-500 rounded-full animate-pulse" />
+                                    <div
+                                      className="h-full bg-blue-500 rounded-full transition-[width] duration-500 ease-out"
+                                      style={{
+                                        width: `${feedPollProgressPct({
+                                          attempt: syncAttempt,
+                                          maxAttempts: CONNECT_PHASE2_MAX_ATTEMPTS,
+                                        })}%`,
+                                      }}
+                                    />
                                   </div>
                                 </div>
                               ) : (

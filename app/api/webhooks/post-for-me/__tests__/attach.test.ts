@@ -15,6 +15,7 @@ const mockAccountUpdate = vi.fn();
 const mockAccountUpdateMany = vi.fn();
 const mockPlatformPostFindFirst = vi.fn();
 const mockConsume = vi.fn();
+const mockRecordLinked = vi.fn();
 
 vi.mock("@/lib/prisma", () => ({
   prisma: {
@@ -45,6 +46,7 @@ vi.mock("@/lib/rate-limit", () => ({
 vi.mock("@/lib/sync/follower-sync", () => ({ syncFollowerCount: vi.fn() }));
 vi.mock("@/lib/oauth-pfm-pending-attach", () => ({
   consumePfmPendingAttach: (...a: unknown[]) => mockConsume(...a),
+  recordPfmLinkedAccount: (...a: unknown[]) => mockRecordLinked(...a),
 }));
 // Keep the real NextResponse; neutralise the post-response after() callback.
 vi.mock("next/server", async () => {

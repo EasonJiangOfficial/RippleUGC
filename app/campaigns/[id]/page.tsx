@@ -30,7 +30,7 @@ import { SponsoredClickStats } from "@/components/campaigns/SponsoredClickStats"
 
 import { FacebookIcon } from "@/components/ui/PlatformIcon";
 import { useToast } from "@/lib/toast-context";
-import { startOAuthFlow } from "@/lib/oauth-popup";
+import { launchOAuthWithPopupFallback } from "@/lib/oauth-popup";
 import { ConnectWarmupWarningModal } from "@/components/accounts/ConnectWarmupWarningModal";
 import { BoundElsewhereCard } from "@/components/accounts/BoundElsewhereCard";
 import { useConnectWithWarning } from "@/lib/hooks/useConnectWithWarning";
@@ -45,7 +45,10 @@ import {
   CONNECT_POPUP_CLOSED_GRACE_MS,
   CONNECT_SPINNER_CAP_MS,
   CONNECT_STABLE_COUNT_TARGET,
+  CONNECT_STABLE_ZERO_TARGET,
+  feedPollProgressPct,
   nextStableCount,
+  nextStableZeroCount,
   shouldStopFeedPoll,
 } from "@/lib/oauth-connect-helpers";
 import {
@@ -358,12 +361,18 @@ function PlatformPostCount({
   count,
   platformLabel,
   syncing,
+  progressPct,
 }: {
   count: number;
   platformLabel: string;
   syncing: boolean;
+  /** Honest 0–100 fill from the poll's attempt fraction (feedPollProgressPct). */
+  progressPct: number;
 }) {
   if (syncing) {
+    // Honest determinate bar: width tracks the real poll attempt fraction
+    // instead of the old hardcoded w-1/2 pulse that jumped to half and stuck.
+    const width = Math.max(0, Math.min(100, progressPct));
     return (
       <div className="mt-3">
         <div className="flex items-center justify-between text-xs text-themed-dim mb-1">
@@ -371,7 +380,10 @@ function PlatformPostCount({
           <span>{count} so far</span>
         </div>
         <div className="h-1 rounded-full bg-black/10 dark:bg-white/10 overflow-hidden">
-          <div className="h-full w-1/2 bg-blue-500 rounded-full animate-pulse" />
+          <div
+            className="h-full bg-blue-500 rounded-full transition-[width] duration-500 ease-out"
+            style={{ width: `${width}%` }}
+          />
         </div>
       </div>
     );
@@ -634,6 +646,9 @@ export default function CampaignDetailPage() {
   const [syncingPlatform, setSyncingPlatform] = useState<
     "INSTAGRAM" | "TIKTOK" | "YOUTUBE" | "FACEBOOK" | null
   >(null);
+  // Attempt index of the in-flight feed-scrape poll (phase 2), so the syncing
+  // bar can show honest progress (attempt / max) instead of a stuck half-fill.
+  const [syncAttempt, setSyncAttempt] = useState(0);
   const [matchingActive, setMatchingActive] = useState(false);
   // Platform → the outcome of the last connect attempt that couldn't attach
   // (either actively bound to ANOTHER campaign, or reactivated orphaned
@@ -692,13 +707,17 @@ export default function CampaignDetailPage() {
       return next;
     });
 
-    const launch = startOAuthFlow(`/api/oauth/${platform}?campaignId=${id}`);
+    const launch = launchOAuthWithPopupFallback(
+      `/api/oauth/${platform}?campaignId=${id}`,
+    );
 
-    // Mobile path: a full-page redirect to the OAuth route is underway and
-    // this page is about to unmount. No opener to watch, no spinner to cap.
-    // The user returns to /campaigns/[id]?success=<platform> after the
-    // callback, where the redirect-return mount effect reads the query param
-    // + kicks runConnectPolling so the account + its posts surface.
+    // Mobile path — OR a desktop popup that the browser BLOCKED (window.open →
+    // null), which launchOAuthWithPopupFallback converts into the same same-tab
+    // redirect: a full-page redirect to the OAuth route is underway and this
+    // page is about to unmount. No opener to watch, no spinner to cap. The user
+    // returns to /campaigns/[id]?success=<platform> (or the be_* params) after
+    // the callback, where the redirect-return mount effect reads it + kicks
+    // runConnectPolling so the account + its posts surface.
     if (launch.mode === "redirect") return;
 
     const popup = launch.window;
@@ -896,7 +915,9 @@ export default function CampaignDetailPage() {
       // synced-video count stops climbing (data-driven, not a fixed
       // timer) so the loader clears as soon as the feed is in.
       setSyncingPlatform(P);
+      setSyncAttempt(0);
       let stableCount = 0;
+      let stableZeroCount = 0;
       let prevVideoCount = -1;
       for (let i = 0; ; i++) {
         await new Promise((r) => setTimeout(r, CONNECT_POLL_INTERVAL_MS));
@@ -913,21 +934,33 @@ export default function CampaignDetailPage() {
           prevCount: prevVideoCount,
           stableCount,
         });
+        stableZeroCount = nextStableZeroCount({
+          count,
+          prevCount: prevVideoCount,
+          stableZeroCount,
+        });
         prevVideoCount = count;
-        // Two consecutive equal, non-zero counts → the scrape has settled.
-        // The attempt cap guarantees termination even if the count never
-        // arrives — the syncing bar can never hang forever.
+        setSyncAttempt(i + 1);
+        // Stop when the scrape settles (two equal non-zero counts), when a
+        // zero-post account confirms two zeros (valid final state — clears
+        // at ~9s instead of burning the full 60s budget), or at the attempt
+        // cap. The cap guarantees termination even if the count flaps forever.
         if (
           shouldStopFeedPoll({
             attempt: i + 1,
             maxAttempts: CONNECT_PHASE2_MAX_ATTEMPTS,
             stableCount,
             stableTarget: CONNECT_STABLE_COUNT_TARGET,
+            stableZeroCount,
+            stableZeroTarget: CONNECT_STABLE_ZERO_TARGET,
           })
         ) {
           break;
         }
       }
+      // Fill the bar to 100% on completion (incl. the stable-zero early exit)
+      // before it unmounts, so the progress reads as finished, never stuck.
+      setSyncAttempt(CONNECT_PHASE2_MAX_ATTEMPTS);
       setSyncingPlatform(null);
 
       // Phase 3 — matching: cross-platform grouping runs server-side
@@ -2145,6 +2178,10 @@ export default function CampaignDetailPage() {
             count={campaignVideos.flatMap((v) => v.posts).filter((p) => p.platform.toUpperCase() === "INSTAGRAM").length}
             platformLabel="Instagram"
             syncing={syncingPlatform === "INSTAGRAM"}
+            progressPct={feedPollProgressPct({
+              attempt: syncAttempt,
+              maxAttempts: CONNECT_PHASE2_MAX_ATTEMPTS,
+            })}
           />
         </Card>
 
@@ -2217,6 +2254,10 @@ export default function CampaignDetailPage() {
             count={campaignVideos.flatMap((v) => v.posts).filter((p) => p.platform.toUpperCase() === "TIKTOK").length}
             platformLabel="TikTok"
             syncing={syncingPlatform === "TIKTOK"}
+            progressPct={feedPollProgressPct({
+              attempt: syncAttempt,
+              maxAttempts: CONNECT_PHASE2_MAX_ATTEMPTS,
+            })}
           />
         </Card>
 
@@ -2284,6 +2325,10 @@ export default function CampaignDetailPage() {
             count={campaignVideos.flatMap((v) => v.posts).filter((p) => p.platform.toUpperCase() === "YOUTUBE").length}
             platformLabel="YouTube"
             syncing={syncingPlatform === "YOUTUBE"}
+            progressPct={feedPollProgressPct({
+              attempt: syncAttempt,
+              maxAttempts: CONNECT_PHASE2_MAX_ATTEMPTS,
+            })}
           />
         </Card>
 
@@ -2354,6 +2399,10 @@ export default function CampaignDetailPage() {
             count={campaignVideos.flatMap((v) => v.posts).filter((p) => p.platform.toUpperCase() === "FACEBOOK").length}
             platformLabel="Facebook"
             syncing={syncingPlatform === "FACEBOOK"}
+            progressPct={feedPollProgressPct({
+              attempt: syncAttempt,
+              maxAttempts: CONNECT_PHASE2_MAX_ATTEMPTS,
+            })}
           />
         </Card>
       </div>
