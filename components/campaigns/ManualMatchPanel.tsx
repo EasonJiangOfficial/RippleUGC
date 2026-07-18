@@ -1391,7 +1391,12 @@ function MatchedTab({
         />
       </div>
       {pagedGroups.map((group, i) => {
-        const c = MATCH_COLORS[i % MATCH_COLORS.length];
+        // GLOBAL index across pages (not the page-local slice index `i`) so
+        // a group's color stays stable/continuous as the user pages through
+        // — otherwise colors restart at page boundaries and two adjacent
+        // groups straddling a page break can collide.
+        const globalIndex = (page - 1) * MATCHED_GROUPS_PAGE_SIZE + i;
+        const c = MATCH_COLORS[globalIndex % MATCH_COLORS.length];
         // Render every post in the group (1 IG + 1 TikTok + 1 YouTube +
         // 1 Facebook at most), ordered consistently. A 4-platform video
         // shows 4 cards.

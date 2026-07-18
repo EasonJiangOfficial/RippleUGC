@@ -51,7 +51,6 @@ import type {
   HeroKpis,
   TrendsData,
   CreatorsHealthData,
-  CampaignsData,
   ContentData,
   DashboardWindow,
   TopVideosPage,
@@ -76,7 +75,10 @@ interface DashboardData {
   hero: HeroKpis;
   trends: TrendsData;
   creators: CreatorsHealthData;
-  campaigns: CampaignsData;
+  // No `campaigns` field: the community API omits the bundle entirely (the
+  // per-campaign aggregation never runs for community — see
+  // lib/dashboard/org-dashboard.ts). The shared `DashboardCharts` component's
+  // `campaigns` prop is optional for exactly this reason.
   content: ContentData;
   /** All-time views ranking (money-free), FULL roster; rows carry @handles. */
   leaderboard: CommunityLeaderboardEntry[];
@@ -362,7 +364,6 @@ export default function CommunityDashboardPage() {
       <DashboardCharts
         trends={data.trends}
         creators={data.creators}
-        campaigns={data.campaigns}
         content={data.content}
         window={window}
         onWindowChange={setWindow}
