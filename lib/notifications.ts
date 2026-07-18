@@ -411,6 +411,14 @@ function emailFooter(): string {
 
 interface PostEmailOptions {
   firstName?: string | null;
+  /**
+   * Cost-dashboard attribution (lib/usage/meter.ts) — the post owner, set on
+   * the EmailOutbox row at enqueue so the email-outbox drain can meter the
+   * eventual send against this user instead of falling back to
+   * system:email-unattributed. Optional so every existing call site keeps
+   * compiling unchanged.
+   */
+  userId?: string;
 }
 
 function renderPostSuccessHtml(
@@ -452,7 +460,7 @@ export async function sendPostSuccessEmail(
   if (await isSuppressed(to)) return;
   const { subject, html } = renderPostSuccessHtml(scheduledPostId, targets, options);
   const messageKey = `post-success:${scheduledPostId}`;
-  await enqueueEmail({ messageKey, to, subject, html });
+  await enqueueEmail({ messageKey, to, subject, html, costOwnerUserId: options.userId });
 }
 
 // ─── Warm-up reminder (sent ~5 min before a scheduled post goes live) ────────
@@ -595,7 +603,7 @@ export async function sendFailureEmail(
   if (await isSuppressed(to)) return;
   const { subject, html } = renderFailureHtml(scheduledPostId, targets, options);
   const messageKey = `post-failure:${scheduledPostId}`;
-  await enqueueEmail({ messageKey, to, subject, html });
+  await enqueueEmail({ messageKey, to, subject, html, costOwnerUserId: options.userId });
 }
 
 // ─── Payment failed (synchronous — Stripe webhook hot path) ─────────────────

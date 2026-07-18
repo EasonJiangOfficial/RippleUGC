@@ -3,6 +3,7 @@
 import { useState, useEffect } from "react";
 import { motion } from "framer-motion";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
+import AdminCostsPerUserSection from "./costs/AdminCostsPerUserSection";
 import {
   DollarSign,
   TrendingUp,
@@ -340,6 +341,9 @@ export default function AdminCostsTab() {
           </div>
         )}
       </div>
+
+      {/* Per-user usage-based cost dashboard (metering + cost model) */}
+      <AdminCostsPerUserSection />
 
       {/* Service breakdown by category */}
       {categoryOrder.map((cat) => {

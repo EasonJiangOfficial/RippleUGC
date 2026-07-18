@@ -13,8 +13,7 @@ import { requireAdmin } from "@/lib/admin-auth";
 import { ADMIN_OVERRIDE_SUBSCRIPTION_ID, cancelStripeSubscription } from "@/lib/plan";
 import { demoteUltraDriveFolders } from "@/lib/drive/demote-ultra-folders";
 import { z } from "zod";
-import { PRICING } from "@/lib/pricing-display";
-import { PLANS } from "@/lib/stripe";
+import { monthlyRevenueForSubscription } from "@/lib/pricing-display";
 import { COMMUNITY_ORG_TYPE } from "@/lib/community/constants";
 import { withJsonErrorBoundary, parseJsonBody } from "@/lib/api/json-boundary";
 
@@ -80,25 +79,11 @@ function mapUserRow(
   };
 }
 
-export function monthlyRevenueForSubscription(user: {
-  plan: string;
-  stripePriceId: string | null;
-}): number {
-  switch (user.stripePriceId) {
-    case PLANS.PRO.monthlyPriceId:
-      return PRICING.pro.monthly;
-    case PLANS.PRO.yearlyPriceId:
-      return PRICING.pro.yearlyMonthly;
-    case PLANS.MAX.monthlyPriceId:
-      return PRICING.max.monthly;
-    case PLANS.MAX.yearlyPriceId:
-      return PRICING.max.yearlyMonthly;
-    default:
-      if (user.plan === "PRO") return PRICING.pro.monthly;
-      if (user.plan === "MAX") return PRICING.max.monthly;
-      return 0;
-  }
-}
+// monthlyRevenueForSubscription moved to lib/pricing-display.ts (2026-07-17,
+// cost-dashboard build) so lib/admin/costs-per-user.ts can share it without
+// importing a route module — re-exported here for backward compatibility with
+// any existing import of this name from this file.
+export { monthlyRevenueForSubscription };
 
 // ─── GET — return stats ──────────────────────────────────────────────────────
 

@@ -26,6 +26,8 @@
  * recoverable (URL path catches and returns null). Error messages carry the
  * HTTP status + response body only — NEVER the API key.
  */
+import { meterUsage } from "@/lib/usage/meter";
+import { systemAttributionKey, userAttributionKey } from "@/lib/usage/attribution";
 
 /** Groq Whisper model used for transcription (fast tier, $0.04/audio-hour). */
 export const GROQ_WHISPER_MODEL = "whisper-large-v3-turbo";
@@ -110,12 +112,28 @@ function coerceDurationSec(value: unknown): number | null {
  */
 export async function requestGroqTranscription(
   source: GroqTranscriptionSource,
-  opts: { signal?: AbortSignal } = {},
+  opts: {
+    signal?: AbortSignal;
+    /**
+     * Cost-dashboard attribution reason for the "system:<reason>" key used
+     * when `userId` is not given (both current callers are background
+     * enrichment work, never a single user's own action — see
+     * lib/transcription.ts / lib/inspiration/transcribe.ts). Defaults to a
+     * generic reason so a caller that forgets to pass one still books
+     * SOMEWHERE observable rather than silently going unmetered.
+     */
+    attributionReason?: string;
+    /** Set when this transcription IS directly attributable to one user. */
+    userId?: string;
+  } = {},
 ): Promise<GroqTranscriptionResult> {
   const apiKey = process.env.GROQ_API_KEY;
   if (!apiKey) {
     throw new Error("GROQ_API_KEY is not configured");
   }
+
+  // Captured BEFORE the provider call (cost-dashboard meter.ts contract).
+  const occurredAt = new Date();
 
   const formData = new FormData();
   if ("url" in source) {
@@ -154,6 +172,29 @@ export async function requestGroqTranscription(
     duration?: unknown;
   };
   const durationSec = coerceDurationSec(groqData?.duration);
+
+  // Meter real ASR spend — Groq PROCESSED the audio (we got a 2xx + a
+  // duration) regardless of whether a transcript came back, so this must run
+  // BEFORE the empty-transcript branch below (F3: silent clips are still
+  // real, billable audio seconds). Skipped only when Groq omitted a usable
+  // duration — we never fabricate a quantity.
+  if (durationSec !== null && durationSec > 0) {
+    const attributionKey = opts.userId
+      ? userAttributionKey(opts.userId)
+      : systemAttributionKey(opts.attributionReason ?? "groq-transcription");
+    await meterUsage({
+      attributionKey,
+      userId: opts.userId ?? null,
+      occurredAt,
+      provider: "groq",
+      operation: "asr",
+      model: GROQ_WHISPER_MODEL,
+      unit: "audio_second",
+      quantity: Math.ceil(durationSec),
+      estimatedQty: false,
+    });
+  }
+
   const transcript: string = groqData?.text ?? "";
   if (!transcript) {
     // Groq PROCESSED the audio (verbose_json returned a duration) but found no

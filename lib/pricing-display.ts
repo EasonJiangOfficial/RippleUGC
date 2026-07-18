@@ -13,6 +13,7 @@
  *   - Max   yearly   $79/mo  ($948/yr)
  */
 import { PLAN_LIMITS } from "./plan-features";
+import { PLANS } from "./stripe";
 
 export interface TierDisplayPrice {
   monthly: number;
@@ -26,6 +27,37 @@ export const PRICING: Record<"pro" | "max", TierDisplayPrice> = {
   pro: { monthly: 69, yearlyMonthly: 49, yearlyTotal: 588 },
   max: { monthly: 99, yearlyMonthly: 79, yearlyTotal: 948 },
 };
+
+/**
+ * Real monthly revenue (whole dollars) a user's current subscription
+ * represents — matches the Stripe price id when one is set (so an annual
+ * plan is correctly normalized to its per-month figure), else falls back to
+ * the plan tier's list monthly price. $0 for FREE/ULTRA/ADMIN (ULTRA/ADMIN
+ * are operator-granted, not self-serve billed).
+ *
+ * Single source of truth — originally lived in app/api/admin/route.ts (the
+ * Stats-tab leaderboard); moved here so lib/admin/costs-per-user.ts (the cost
+ * dashboard) can share it without importing a route module.
+ */
+export function monthlyRevenueForSubscription(user: {
+  plan: string;
+  stripePriceId: string | null;
+}): number {
+  switch (user.stripePriceId) {
+    case PLANS.PRO.monthlyPriceId:
+      return PRICING.pro.monthly;
+    case PLANS.PRO.yearlyPriceId:
+      return PRICING.pro.yearlyMonthly;
+    case PLANS.MAX.monthlyPriceId:
+      return PRICING.max.monthly;
+    case PLANS.MAX.yearlyPriceId:
+      return PRICING.max.yearlyMonthly;
+    default:
+      if (user.plan === "PRO") return PRICING.pro.monthly;
+      if (user.plan === "MAX") return PRICING.max.monthly;
+      return 0;
+  }
+}
 
 /**
  * Pricing surfaces frame subscriptions in UGC videos, not dollars: a UGC

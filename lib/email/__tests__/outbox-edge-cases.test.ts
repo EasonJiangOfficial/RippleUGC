@@ -31,6 +31,12 @@ const { prismaMock, recordAlertMock } = vi.hoisted(() => ({
       findUnique: vi.fn(),
       findFirst: vi.fn(),
     },
+    // Cost-dashboard metering (lib/usage/meter.ts) shares this mocked
+    // @/lib/prisma module — present so a "sent" outcome's meterUsage call
+    // resolves cleanly instead of noisily exercising real fail-open.
+    usageMonthly: {
+      upsert: vi.fn().mockResolvedValue({}),
+    },
   },
   recordAlertMock: vi.fn().mockResolvedValue(undefined),
 }));
