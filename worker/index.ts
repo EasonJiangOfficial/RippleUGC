@@ -1453,6 +1453,7 @@ const worker = !publishActive ? null : new Worker<PublishJobData>(
         ) {
           await sendFailureEmail(post.user.email, scheduledPostId, targetSummaries, {
             firstName,
+            userId: post.userId,
           }).catch((e) =>
             console.error("[worker] Failed to enqueue failure email:", e),
           );
@@ -1464,7 +1465,7 @@ const worker = !publishActive ? null : new Worker<PublishJobData>(
             post.user.email,
             scheduledPostId,
             targetSummaries,
-            { firstName },
+            { firstName, userId: post.userId },
           ).catch((e) =>
             console.error("[worker] Failed to send success email:", e),
           );
@@ -4005,6 +4006,15 @@ async function processDriveWatchFolder(
     : null;
   const slots = parseCustomTimes(folder.customTimes);
   const isCustomMode = !isUltra && slots.length > 0;
+  // Interval mode: no custom times, an interval configured. It now consults
+  // occupiedSlotKeys like custom mode (owner decision 2026-07-16) so an
+  // occupied interval slot advances to the next free one and cross-poll
+  // continuation re-reads today's rows and continues the sequence.
+  const isIntervalMode =
+    !isUltra &&
+    slots.length === 0 &&
+    !!folder.scheduleInterval &&
+    folder.scheduleInterval > 0;
 
   // Count posts already scheduled "today" (in the folder's timezone) for this
   // campaign — the interval-mode daily cap. Using the folder tz (not the
@@ -4036,7 +4046,7 @@ async function processDriveWatchFolder(
   // 03:15 manual post) never match a configured slot minute, so they neither
   // block the real slots nor consume the per-day cap.
   const occupiedSlotKeys = new Set<number>();
-  if (isCustomMode) {
+  if (isCustomMode || isIntervalMode) {
     const reserving = await prisma.scheduledPost.findMany({
       where: {
         campaignId: folder.campaignId,

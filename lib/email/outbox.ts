@@ -49,6 +49,8 @@ import {
   type EmailProvider,
   type EmailProviderSendResult,
 } from "./providers";
+import { meterUsage } from "@/lib/usage/meter";
+import { userAttributionKey, systemAttributionKey } from "@/lib/usage/attribution";
 
 /** Normalise an email to lowercase. Postgres `=` is case-sensitive — a
  * mixed-case address (`Foo@Bar.com`) on the suppression row would never
@@ -67,6 +69,14 @@ export interface EnqueueEmailInput {
   to: string;
   subject: string;
   html: string;
+  /**
+   * Cost-dashboard attribution (lib/usage/meter.ts) — the user whose action
+   * incurred this send, set by the PRODUCER at enqueue time. NOT always the
+   * recipient (`to`) — e.g. a brand's action emailing a creator is owned by
+   * the brand. Optional: omitting it means the drain meters the eventual
+   * send as system:email-unattributed rather than guessing from `to`.
+   */
+  costOwnerUserId?: string;
 }
 
 export interface EnqueueEmailResult {
@@ -110,6 +120,7 @@ export async function enqueueEmail(
         htmlBody: input.html,
         status: "PENDING",
         attempts: [] as unknown as Prisma.InputJsonValue,
+        costOwnerUserId: input.costOwnerUserId ?? null,
       },
       select: { id: true },
     });
@@ -394,6 +405,8 @@ interface OutboxRow {
   subject: string;
   htmlBody: string;
   attempts: unknown;
+  /** Cost-dashboard attribution — see EnqueueEmailInput.costOwnerUserId. */
+  costOwnerUserId?: string | null;
 }
 
 async function processOutboxRow(
@@ -442,7 +455,9 @@ async function processOutboxRow(
   let sawRetryable = false;
   for (let i = 0; i < providers.length; i++) {
     const provider = providers[i];
-    const attemptedAt = new Date().toISOString();
+    // Captured BEFORE the provider call (cost-dashboard meter.ts contract).
+    const attemptOccurredAt = new Date();
+    const attemptedAt = attemptOccurredAt.toISOString();
     const result = await provider.send({
       to: row.to,
       subject: row.subject,
@@ -469,6 +484,22 @@ async function processOutboxRow(
           sentAt: new Date(),
           attempts: toJsonValue(attempts),
         },
+      });
+      // Cost-dashboard metering — one real send. Attributed to the producer's
+      // costOwnerUserId set at enqueue (lib/email/outbox.ts enqueueEmail); a
+      // row with none set is a shared/background send (never guessed from
+      // the recipient — recipient-email joins are historical-estimate-only
+      // per the design doc, not a real attribution). Awaited, fail-open.
+      await meterUsage({
+        attributionKey: row.costOwnerUserId
+          ? userAttributionKey(row.costOwnerUserId)
+          : systemAttributionKey("email-unattributed"),
+        userId: row.costOwnerUserId ?? null,
+        occurredAt: attemptOccurredAt,
+        provider: "email",
+        operation: "send",
+        unit: "send",
+        quantity: 1,
       });
       // Silent-fallback watchdog (task #182): if we ONLY delivered because an
       // EARLIER (primary) provider SYSTEMICALLY failed, Resend is effectively

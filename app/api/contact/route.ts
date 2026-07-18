@@ -3,6 +3,8 @@ import { z } from "zod";
 import { Resend } from "resend";
 import { checkRateLimit, getClientIp } from "@/lib/rate-limit";
 import { resolveFromAddress } from "@/lib/email/providers";
+import { meterUsage } from "@/lib/usage/meter";
+import { systemAttributionKey } from "@/lib/usage/attribution";
 
 const contactSchema = z.object({
   name: z.string().min(1, "Name is required").max(200),
@@ -37,7 +39,9 @@ export async function POST(req: Request) {
     }
     const { name, email, company, message } = parsed.data;
 
-    await getResend().emails.send({
+    // occurredAt BEFORE the provider call (meter.ts month-boundary contract).
+    const occurredAt = new Date();
+    const sendResult = await getResend().emails.send({
       from: fromAddress,
       to: SALES_EMAIL,
       replyTo: email,
@@ -54,6 +58,22 @@ export async function POST(req: Request) {
         </div>
       `,
     });
+
+    // Cost-dashboard metering — the public contact form has no session user, so
+    // system:* attribution (design contract: never guess a user). Book ONLY a
+    // real send: the Resend SDK resolves with `error` set instead of throwing on
+    // an API-level failure, so a booked email must have no error. Awaited,
+    // fail-open (meterUsage never throws into this handler).
+    if (!sendResult?.error) {
+      await meterUsage({
+        attributionKey: systemAttributionKey("contact-email"),
+        occurredAt,
+        provider: "email",
+        operation: "send",
+        unit: "send",
+        quantity: 1,
+      });
+    }
 
     return NextResponse.json({ success: true });
   } catch (err) {

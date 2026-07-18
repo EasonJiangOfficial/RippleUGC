@@ -169,6 +169,213 @@ describe("ConnectBankCard — status states", () => {
   });
 });
 
+describe("ConnectBankCard — mandate checkbox seeding from server", () => {
+  it("seeds CHECKED + enables the button when source.mandateAcceptedAt is set", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockImplementation(() =>
+        okJson(
+          sourceBody({
+            status: "VERIFYING",
+            bankLast4: "6789",
+            mandateAcceptedAt: "2026-07-01T00:00:00.000Z",
+          }),
+        ),
+      ),
+    );
+    render(<ConnectBankCard />);
+    const checkbox = await screen.findByRole("checkbox", {
+      name: /authorize ach debits/i,
+    });
+    await waitFor(() => expect(checkbox).toBeChecked());
+    const btn = screen.getByRole("button", { name: /update bank account/i });
+    expect(btn).toBeEnabled();
+  });
+
+  it("seeds UNCHECKED + disables the button when mandateAcceptedAt is null", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockImplementation(() =>
+        okJson(sourceBody({ status: "VERIFYING", bankLast4: "6789" })),
+      ),
+    );
+    render(<ConnectBankCard />);
+    const checkbox = await screen.findByRole("checkbox", {
+      name: /authorize ach debits/i,
+    });
+    expect(checkbox).not.toBeChecked();
+    const btn = screen.getByRole("button", { name: /update bank account/i });
+    expect(btn).toBeDisabled();
+  });
+
+  it("seeds UNCHECKED + disables the button when mandateAcceptedAt is undefined", async () => {
+    const body = sourceBody({ status: "PENDING", bankLast4: "6789" });
+    delete (body as { mandateAcceptedAt?: unknown }).mandateAcceptedAt;
+    vi.stubGlobal("fetch", vi.fn().mockImplementation(() => okJson(body)));
+    render(<ConnectBankCard />);
+    const checkbox = await screen.findByRole("checkbox", {
+      name: /authorize ach debits/i,
+    });
+    expect(checkbox).not.toBeChecked();
+  });
+
+  it("user unchecking a seeded-checked box disables the button and stays unchecked across an unrelated rerender (no re-check loop on the same payload)", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockImplementation(() =>
+        okJson(
+          sourceBody({
+            status: "VERIFYING",
+            bankLast4: "6789",
+            mandateAcceptedAt: "2026-07-01T00:00:00.000Z",
+          }),
+        ),
+      ),
+    );
+    const { rerender } = render(<ConnectBankCard onFundingChanged={() => {}} />);
+    const checkbox = await screen.findByRole("checkbox", {
+      name: /authorize ach debits/i,
+    });
+    await waitFor(() => expect(checkbox).toBeChecked());
+
+    fireEvent.click(checkbox); // user unchecks
+    expect(checkbox).not.toBeChecked();
+    expect(
+      screen.getByRole("button", { name: /update bank account/i }),
+    ).toBeDisabled();
+
+    // Rerender with a NEW prop reference — forces a React rerender without
+    // any new fetch/setSource call. The seeded payload is unchanged, so the
+    // sync effect must not re-fire and re-check the box.
+    rerender(<ConnectBankCard onFundingChanged={() => {}} />);
+    expect(checkbox).not.toBeChecked();
+    expect(
+      screen.getByRole("button", { name: /update bank account/i }),
+    ).toBeDisabled();
+  });
+
+  it("a connect flow whose confirm response newly sets mandateAcceptedAt checks the box (server value flips to set)", async () => {
+    const fetchMock = vi.fn().mockImplementation((url: string) => {
+      if (url.endsWith("/funding-source/setup")) {
+        return okJson({ setupIntentId: "seti_2", clientSecret: "seti_2_secret" });
+      }
+      if (url.endsWith("/funding-source/confirm")) {
+        // Confirm succeeds but verification is still pending — checkbox +
+        // button block stays rendered, now with a server-side mandate.
+        return okJson(
+          sourceBody({
+            status: "VERIFYING",
+            bankLast4: "4242",
+            mandateAcceptedAt: "2026-07-18T00:00:00.000Z",
+          }),
+        );
+      }
+      return okJson(sourceBody()); // initial GET: no mandate yet
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    collectMock.mockResolvedValue({
+      setupIntent: { id: "seti_2", status: "requires_confirmation" },
+    });
+    confirmSetupMock.mockResolvedValue({
+      setupIntent: { id: "seti_2", status: "succeeded" },
+    });
+
+    render(<ConnectBankCard />);
+    const checkbox = await screen.findByRole("checkbox", {
+      name: /authorize ach debits/i,
+    });
+    expect(checkbox).not.toBeChecked();
+
+    fireEvent.click(checkbox);
+    fireEvent.click(screen.getByRole("button", { name: /connect bank/i }));
+
+    await waitFor(() =>
+      expect(
+        fetchMock.mock.calls.some((c) =>
+          String(c[0]).endsWith("/funding-source/confirm"),
+        ),
+      ).toBe(true),
+    );
+    // The component itself resets mandateAccepted to false right after a
+    // successful confirm; the seeding effect then re-derives it from the
+    // new source.mandateAcceptedAt and settles on checked.
+    await waitFor(() => expect(checkbox).toBeChecked());
+  });
+
+  it("a disconnect that clears mandateAcceptedAt unchecks the box when the user hadn't interacted with it", async () => {
+    const fetchMock = vi.fn().mockImplementation((url: string, init?: RequestInit) => {
+      if (init?.method === "DELETE") {
+        return okJson(sourceBody({ status: "NOT_STARTED", mandateAcceptedAt: null }));
+      }
+      return okJson(
+        sourceBody({
+          status: "VERIFYING",
+          bankLast4: "6789",
+          mandateAcceptedAt: "2026-07-01T00:00:00.000Z",
+        }),
+      );
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    render(<ConnectBankCard />);
+    const checkbox = await screen.findByRole("checkbox", {
+      name: /authorize ach debits/i,
+    });
+    await waitFor(() => expect(checkbox).toBeChecked());
+
+    fireEvent.click(screen.getByRole("button", { name: /disconnect/i }));
+    fireEvent.click(screen.getByRole("button", { name: /^disconnect$/i }));
+
+    await waitFor(() => expect(screen.getByText("Not connected")).toBeInTheDocument());
+    expect(
+      screen.getByRole("checkbox", { name: /authorize ach debits/i }),
+    ).not.toBeChecked();
+  });
+
+  it("status variants VERIFYING/PENDING both seed CHECKED the same way when mandateAcceptedAt is set (seeding is status-independent)", async () => {
+    for (const status of ["VERIFYING", "PENDING"] as const) {
+      vi.stubGlobal(
+        "fetch",
+        vi.fn().mockImplementation(() =>
+          okJson(
+            sourceBody({
+              status,
+              bankLast4: "6789",
+              mandateAcceptedAt: "2026-07-01T00:00:00.000Z",
+            }),
+          ),
+        ),
+      );
+      const { unmount } = render(<ConnectBankCard />);
+      const checkbox = await screen.findByRole("checkbox", {
+        name: /authorize ach debits/i,
+      });
+      await waitFor(() => expect(checkbox).toBeChecked());
+      unmount();
+    }
+  });
+
+  it("ACTIVE status renders no checkbox regardless of mandateAcceptedAt (unaffected by the seeding change)", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockImplementation(() =>
+        okJson(
+          sourceBody({
+            status: "ACTIVE",
+            bankLast4: "1111",
+            mandateAcceptedAt: "2026-07-01T00:00:00.000Z",
+          }),
+        ),
+      ),
+    );
+    render(<ConnectBankCard />);
+    expect(await screen.findByText("Active")).toBeInTheDocument();
+    expect(
+      screen.queryByRole("checkbox", { name: /authorize ach debits/i }),
+    ).not.toBeInTheDocument();
+  });
+});
+
 describe("ConnectBankCard — connect flow", () => {
   it("requires the mandate checkbox, then collects+confirms and persists", async () => {
     const calls: { url: string; method?: string }[] = [];

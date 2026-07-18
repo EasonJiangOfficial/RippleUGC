@@ -19,6 +19,12 @@ vi.mock("@/lib/prisma", () => ({
       // (atomic check-then-act), never a bare id `update`.
       updateMany: vi.fn(),
     },
+    // Cost-dashboard metering (lib/usage/meter.ts) shares this mocked
+    // @/lib/prisma module — present so the per-attempted-run meterUsage call
+    // resolves cleanly instead of exercising fail-open every test.
+    usageMonthly: {
+      upsert: vi.fn().mockResolvedValue({}),
+    },
   },
 }));
 
@@ -32,6 +38,7 @@ import type { ApifyFacebookPost } from "@/lib/apify/facebook-posts";
 
 const findMany = vi.mocked(prisma.platformPost.findMany);
 const updateMany = vi.mocked(prisma.platformPost.updateMany);
+const usageUpsert = vi.mocked(prisma.usageMonthly.upsert);
 
 /**
  * Build a typed actor fake with an implementation-inferred signature (so
@@ -83,6 +90,7 @@ interface PostRow {
   connectedAccountId: string;
   connectedAccount: {
     id: string;
+    userId: string;
     fbPageId: string | null;
     platformUserId: string;
     username: string | null;
@@ -100,6 +108,7 @@ function makePost(
     connectedAccountId: accountId,
     connectedAccount: {
       id: accountId,
+      userId: `${accountId}-owner`,
       fbPageId: null,
       platformUserId: `${accountId}pg`,
       username: null,
@@ -235,6 +244,97 @@ describe("happy path", () => {
         where: expect.objectContaining({ id: "acc1-9999-dbid" }),
       }),
     );
+  });
+});
+
+describe("cost-dashboard metering (lib/usage/meter.ts, apify actor-run)", () => {
+  it("meters ONE attempted run against the connected account's owner on success", async () => {
+    findMany.mockResolvedValue([makePost("acc1", "1001")] as never);
+    const runActor = fakeActor({ ok: true, items: [] });
+
+    await runFacebookMetricsRefresh(runActor);
+
+    expect(usageUpsert).toHaveBeenCalledTimes(1);
+    expect(usageUpsert).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({
+          attributionKey_month_provider_operation_model_unit: expect.objectContaining({
+            attributionKey: "user:acc1-owner",
+            provider: "apify",
+            operation: "actor-run",
+            unit: "run",
+          }),
+        }),
+        create: expect.objectContaining({
+          attributionKey: "user:acc1-owner",
+          userId: "acc1-owner",
+          quantity: BigInt(1),
+        }),
+      }),
+    );
+  });
+
+  it("still meters the ATTEMPT when the actor run fails (Apify bills the attempt, not the success)", async () => {
+    findMany.mockResolvedValue([makePost("acc1", "1001")] as never);
+    const runActor = fakeActor({ ok: false, items: [], status: 429 });
+
+    await runFacebookMetricsRefresh(runActor);
+
+    expect(usageUpsert).toHaveBeenCalledTimes(1);
+    expect(usageUpsert).toHaveBeenCalledWith(
+      expect.objectContaining({
+        create: expect.objectContaining({ attributionKey: "user:acc1-owner" }),
+      }),
+    );
+  });
+
+  it("meters ONE run per page, attributed to each page's own owner", async () => {
+    findMany.mockResolvedValue([
+      makePost("acc1", "1001"),
+      makePost("acc2", "2001"),
+    ] as never);
+    const runActor = fakeActor({ ok: true, items: [] });
+
+    await runFacebookMetricsRefresh(runActor);
+
+    expect(usageUpsert).toHaveBeenCalledTimes(2);
+    const attributionKeys = usageUpsert.mock.calls.map(
+      (call) => (call[0] as { create: { attributionKey: string } }).create.attributionKey,
+    );
+    expect(attributionKeys.sort()).toEqual(["user:acc1-owner", "user:acc2-owner"]);
+  });
+
+  it("falls back to system:fb-metrics-unknown-owner (never an invented user) when userId is unexpectedly missing", async () => {
+    findMany.mockResolvedValue([
+      makePost("acc1", "1001", { userId: "" as unknown as string }),
+    ] as never);
+    const runActor = fakeActor({ ok: true, items: [] });
+
+    await runFacebookMetricsRefresh(runActor);
+
+    expect(usageUpsert).toHaveBeenCalledWith(
+      expect.objectContaining({
+        create: expect.objectContaining({
+          attributionKey: "system:fb-metrics-unknown-owner",
+          userId: null,
+        }),
+      }),
+    );
+  });
+
+  it("a metering DB failure does not throw into the refresh loop or block the real write", async () => {
+    findMany.mockResolvedValue([makePost("acc1", "1001")] as never);
+    usageUpsert.mockRejectedValueOnce(new Error("connection refused"));
+    const runActor = fakeActor({
+      ok: true,
+      items: [reelItem("acc1", "1001", { viewsCount: 42 })],
+    });
+
+    const res = await runFacebookMetricsRefresh(runActor);
+
+    expect(res.status).toBe("ok");
+    expect(res.postsUpdated).toBe(1);
+    expect(updateMany).toHaveBeenCalledTimes(1);
   });
 });
 

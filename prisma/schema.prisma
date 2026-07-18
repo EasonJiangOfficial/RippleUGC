@@ -208,6 +208,52 @@ model User {
   /// lock-order step 1 (FOR SHARE) in lib/community/opportunities/lock-order.ts.
   opportunitiesEnabled Boolean @default(true)
 
+  /// Org-level (role=BRAND, orgType BRAND|COMMUNITY) DASHBOARD VISIBILITY toggle
+  /// — distinct from `roadmapEnabled` (which is a MASTER feature switch: turns
+  /// the whole leader-authored Roadmap system off, routes 404, notifications
+  /// stop). This one is narrower and reversible-with-zero-side-effects: it only
+  /// hides the "Roadmap" tab's community/brand next-up card
+  /// (components/community/RoadmapNextUpCard.tsx) on a MEMBER's own
+  /// /dashboard — the roadmap itself stays fully functional (community-view
+  /// pages, notifications, progress tracking all unaffected). Read by
+  /// lib/creator/dashboard-block-visibility.ts. Never applied during a
+  /// creator's onboarding focus mode (see CreatorWorkspaceHub) — the
+  /// onboarding checklist card is a Ripple-wide flow, not an org feature, and
+  /// must never be hideable by an org setting. Defaults ON (current behavior
+  /// preserved). See docs/maps/onboarding-gating.md.
+  showMemberDashboardRoadmap Boolean @default(true)
+  /// Org-level (role=BRAND, orgType BRAND|COMMUNITY) DASHBOARD VISIBILITY
+  /// toggle for the combined "To-dos" + "Weekly goals" tabs on a MEMBER's own
+  /// /dashboard (components/community/CreatorTodoCard.tsx +
+  /// components/community/MyTodosCard.tsx +
+  /// components/community/AssignedWeeklyGoalsCard.tsx +
+  /// components/community/MyWeeklyGoalsCard.tsx) — ONE combined flag per owner
+  /// directive 2026-07-17 (a brand may want Roadmap off but To-dos/Weekly
+  /// goals on, or vice versa; To-dos and Weekly goals are never split from
+  /// each other). Hides BOTH the org-assigned AND the creator's own personal
+  /// cards — this is a program-wide "declutter the dashboard" preference, not
+  /// a data-ownership boundary; the underlying CreatorTodo/SelfTodo/WeeklyGoal
+  /// rows are untouched and still reachable from the community-view member
+  /// tabs. Defaults ON (current behavior preserved). See
+  /// lib/creator/dashboard-block-visibility.ts, docs/maps/onboarding-gating.md.
+  showMemberDashboardTodos Boolean @default(true)
+
+  /// CREATOR-level (any role) self-hide preference — mirrors
+  /// `showMemberDashboardRoadmap` but scoped to just this user's own
+  /// /dashboard, independent of any org. A creator can hide the Roadmap tab's
+  /// community/brand next-up card for themselves even when their org has it
+  /// enabled; the org setting still wins the other direction (org-disabled
+  /// supersedes a creator's own `false` here — see
+  /// lib/creator/dashboard-block-visibility.ts). Never applied during
+  /// onboarding focus mode, same as the org flag. Defaults OFF (current
+  /// behavior preserved — nothing is hidden until the creator opts in via the
+  /// small "Hide" affordance on the block, see CreatorWorkspaceHub.tsx).
+  hideDashboardRoadmap Boolean @default(false)
+  /// CREATOR-level self-hide preference mirroring `showMemberDashboardTodos`
+  /// — hides the combined To-dos + Weekly-goals tabs (both assigned and
+  /// personal cards) on just this creator's own /dashboard. Defaults OFF.
+  hideDashboardTodos Boolean @default(false)
+
   /// Delivery status from Resend / SES bounce + complaint webhooks.
   /// "ok"         — no delivery problems recorded
   /// "bounced"    — hard bounce (mailbox full / does-not-exist / blocked)
@@ -424,6 +470,12 @@ model User {
   // per org (this brand/community User), created/toggled ACTIVE only by the
   // Stripe webhook — server-authoritative. See model WarmupEntitlement.
   warmupEntitlement WarmupEntitlement? @relation("WarmupEntitlementOrg")
+
+  // Per-user metering rollup (admin cost dashboard, docs/plans — see
+  // lib/usage/meter.ts). SetNull on delete: a deleted user's historical usage
+  // rows are RETAINED (attributionKey still identifies them) — only the FK
+  // is cleared, matching UsageMonthly's own onDelete: SetNull declaration.
+  usageMonthlyRows UsageMonthly[]
 
   @@index([brandId])
 }
@@ -3701,6 +3753,14 @@ model EmailOutbox {
   sentAt            DateTime?
   failedAt          DateTime?
   lastError         String?   @db.Text
+  /// Cost-attribution user, set by the PRODUCER at enqueue time (cost dashboard,
+  /// lib/usage/meter.ts) — the user whose action incurred this send, which is
+  /// NOT always the recipient (`to`). Plain nullable string, not a relation:
+  /// this is a point-in-time attribution tag, not a referential-integrity FK,
+  /// so a deleted user leaves historical outbox rows untouched. Null means
+  /// "producer did not set an owner" — the drain meters it as
+  /// system:email-unattributed rather than guessing from `to`.
+  costOwnerUserId   String?
 
   @@index([status, createdAt])
   @@index([to])
@@ -4928,4 +4988,44 @@ model CommunityOpportunityApplication {
   @@index([opportunityId, status, createdAt(sort: Desc), id(sort: Desc)], map: "CommunityOpportunityApplication_opp_status_recent_idx")
   @@index([communityId, applicantId, createdAt(sort: Desc), id(sort: Desc)], map: "CommunityOpportunityApplication_comm_applicant_idx")
   @@index([applicantId])
+}
+
+// ─── Per-user cost dashboard metering (2026-07 design) ─────────────────────
+// Dimensional monthly usage rollup — see lib/usage/meter.ts (the single
+// atomic upsert-increment writer) and lib/usage/cost-model.ts (versioned
+// rate table that turns a row's `quantity` into cents). One row per unique
+// (attributionKey, month, provider, operation, model, unit) combination;
+// `meterUsage` upserts (create at 0 then $increment) rather than overwrite so
+// concurrent callers for the same key never clobber each other's count.
+model UsageMonthly {
+  id             String   @id @default(cuid())
+  /// "user:<User.id>" for a real creator, or "system:<reason>" for shared /
+  /// background work that has no single attributable user (e.g.
+  /// "system:inspiration-embeddings"). NEVER a fabricated/guessed user.
+  attributionKey String
+  /// Denormalized from attributionKey for "user:*" rows so the per-user API
+  /// can join without parsing the key; null for "system:*" rows.
+  userId         String?
+  /// First-of-month UTC — the occurredAt month the usage was booked to
+  /// (captured BEFORE the provider call, per lib/usage/meter.ts).
+  month          DateTime @db.Date
+  /// openai | groq | apify | email
+  provider       String
+  /// chat | embedding | asr | actor-run | send
+  operation      String
+  model          String   @default("")
+  /// call | input_token | output_token | audio_second | run | send
+  unit           String
+  quantity       BigInt   @default(0)
+  /// True when `quantity` is an approximation (e.g. a provider response that
+  /// omitted real token counts) rather than a provider-reported exact figure.
+  estimatedQty   Boolean  @default(false)
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  user User? @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  @@unique([attributionKey, month, provider, operation, model, unit])
+  @@index([month])
+  @@index([userId, month])
 }

@@ -132,8 +132,10 @@ describe("ULTRA drive scheduling mirror", () => {
       now: NOW,
     });
     expect(ultraTime!.toISOString()).toBe("2026-06-15T16:00:00.000Z");
-    // Interval mode chains +2h from lastScheduledAt (NOW) → 16:00 UTC
-    expect(maxTime!.toISOString()).toBe("2026-06-15T16:00:00.000Z");
+    // Creator interval mode snaps to the startTime grid (09:00 + k*2h, NY):
+    // the first grid slot after the 10:00 NY (=NOW) last post is 11:00 NY =
+    // 15:00 UTC. (Decoupled from dailyVideos; not lastScheduledAt+interval.)
+    expect(maxTime!.toISOString()).toBe("2026-06-15T15:00:00.000Z");
     // Second VA slot in the same batch must advance to 13:00 PDT
     vaContext.vaGlobalScheduled.push(ultraTime!);
     vaContext.campaignOccupied.push(ultraTime!);
@@ -156,7 +158,9 @@ describe("ULTRA drive scheduling mirror", () => {
       now: NOW,
     });
     expect(ultraSecond!.toISOString()).toBe("2026-06-15T20:00:00.000Z");
-    expect(maxSecond!.toISOString()).toBe("2026-06-15T18:00:00.000Z");
+    // Creator grid continues: after the 11:00 NY (=15:00 UTC) slot, the next
+    // grid slot is 13:00 NY = 17:00 UTC.
+    expect(maxSecond!.toISOString()).toBe("2026-06-15T17:00:00.000Z");
   });
 
   it("tracks VA conflicts across a batch like the worker poll loop", () => {

@@ -88,6 +88,15 @@ campaigns than the new cap allows. Resolution (see `lib/campaign-archive.ts`):
 - Frontend: fetch `/api/user/plan` (returns plan + limits); show features
   greyed with an upgrade CTA rather than hiding them.
 
+## Dashboard-blocks visibility — NOT a plan gate
+
+The 2026-07-17 org/creator toggle for the Roadmap and To-dos/Weekly-goals
+blocks on the creator dashboard is a per-org PRESENTATION preference, not a
+plan-tier gate — it applies uniformly across FREE/PRO/MAX and does not
+consume or check any plan limit. Full detail (fields, resolution order,
+owner-only AuthZ): `docs/maps/onboarding-gating.md` § "Dashboard-blocks
+visibility". Source of truth: `lib/creator/dashboard-block-visibility.ts`.
+
 ## Coaching (team) accounts — NOT a plan tier
 Brand/community TEAM invites (`/api/brand/team`, `/api/community/team`) can
 auto-provision a **coaching account** (`User.isCoachingAccount`, see

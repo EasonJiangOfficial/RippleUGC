@@ -1,0 +1,140 @@
+rules:
+  - id: bare-connected-accounts-include
+    languages: [typescript, javascript]
+    severity: WARNING
+    message: >
+      Bare `include: { connectedAccounts: true }` pulls back every
+      ConnectedAccount column — including the AES-256-GCM ciphertext fields
+      (accessToken / refreshToken / pageAccessToken / browserCookies), the
+      residential proxyUrl, and the anti-detection fingerprintSeed — and
+      hands the whole row to whatever consumes this query result. Past
+      incident: a bare include like this serialized credential material to
+      the browser. Replace with an explicit `select` (or a narrowed
+      `include: { connectedAccounts: { select: {...} } }`) that lists only
+      the response-safe fields the caller actually needs (e.g. id,
+      platform, username, tokenExpiresAt, provider) — see
+      app/api/campaigns/route.ts for the fix pattern already applied there.
+    patterns:
+      # Both the bare-`true` include and the object-form include WITHOUT a
+      # nested `select` return every ConnectedAccount column (the object form
+      # `include: { connectedAccounts: { include: {...} } }` / `{}` is the
+      # same all-columns leak). The `pattern-not` below re-narrows so the
+      # response-safe `connectedAccounts: { select: {...} }` shape does NOT
+      # fire, and `_count.select.connectedAccounts` never matches because it
+      # lives under `select:`, not `include:`.
+      - pattern-either:
+          - pattern: '{ include: { connectedAccounts: true, ... }, ... }'
+          - pattern: '{ include: { connectedAccounts: { ... }, ... }, ... }'
+      - pattern-not: '{ include: { connectedAccounts: { select: {...}, ... }, ... }, ... }'
+
+  - id: credential-field-select
+    languages: [typescript, javascript]
+    severity: WARNING
+    message: >
+      This `select` under app/api/** pulls a credential-shaped field
+      (accessToken / refreshToken / pageAccessToken / browserCookies /
+      pfmApiKey) out of the database inside a browser-facing route. Confirm
+      the value never flows into a NextResponse.json(...)/Response body —
+      it should only ever be used server-side (e.g. to call a provider API
+      or decrypt-and-discard) and never returned to the client. Past
+      incident: the credential-extraction sweep ensured no browser-facing
+      route serializes credential material — this rule guards against a
+      regression.
+    paths:
+      include:
+        - "**/app/api/**"
+    patterns:
+      - pattern-either:
+          - pattern: '{ accessToken: true, ... }'
+          - pattern: '{ refreshToken: true, ... }'
+          - pattern: '{ pageAccessToken: true, ... }'
+          - pattern: '{ browserCookies: true, ... }'
+          - pattern: '{ pfmApiKey: true, ... }'
+      - pattern-inside: 'select: $SEL'
+
+  - id: query-raw-unsafe
+    languages: [typescript, javascript]
+    # Designed as ERROR (parameterized-only, no exceptions) but calibrated
+    # DOWN to WARNING here: the only 5 current matches are integration-test
+    # harness DDL/TRUNCATE setup (integration/db.ts, integration/global-setup.ts,
+    # integration/join-finish-concurrent.integration.test.ts — fixed strings,
+    # no request-derived input) and a one-time manually-run backfill script
+    # (scripts/backfill-sort-order-zero.ts). None are in app/api/** or any
+    # request-handling path. Flagged for the orchestrator/owner in the PR —
+    # bump back to ERROR (or scope with `paths.exclude` for integration/ and
+    # scripts/) once triaged; do not silently re-promote without re-checking
+    # for new matches first.
+    severity: WARNING
+    message: >
+      $PRISMA.$queryRawUnsafe / $executeRawUnsafe build SQL from a plain
+      string with no parameter binding — any caller-influenced value
+      concatenated into it is a SQL injection. Use the tagged-template
+      $queryRaw / $executeRaw (or Prisma.sql / parameterized args) instead,
+      which bind parameters safely.
+    patterns:
+      - pattern-either:
+          - pattern: $PRISMA.$queryRawUnsafe(...)
+          - pattern: $PRISMA.$executeRawUnsafe(...)
+          # `await x.$executeRawUnsafe<T>(...)` (an explicit generic type
+          # argument between the method name and the call parens, e.g.
+          # `prisma.$executeRawUnsafe<number>(...)`) is NOT matched by the
+          # plain patterns above when preceded by `await` — confirmed
+          # locally as a semgrep TS-parser gap, not a pattern-design issue.
+          # These two branches close that gap explicitly.
+          - pattern: await $PRISMA.$queryRawUnsafe<$T>(...)
+          - pattern: await $PRISMA.$executeRawUnsafe<$T>(...)
+          - pattern: $PRISMA.$queryRawUnsafe<$T>(...)
+          - pattern: $PRISMA.$executeRawUnsafe<$T>(...)
+
+  - id: token-crypto-bypass
+    languages: [typescript, javascript]
+    severity: WARNING
+    message: >
+      Direct createCipheriv/createDecipheriv usage outside lib/encrypt.ts.
+      OAuth tokens (Instagram, TikTok, YouTube, Facebook, POST_FOR_ME) are
+      encrypted at rest with AES-256-GCM exclusively through
+      lib/encrypt.ts's encrypt()/decrypt() — a second, ad-hoc crypto
+      implementation risks a different IV/key/auth-tag scheme that the
+      rest of the codebase (and key-rotation tooling) doesn't know how to
+      read or rotate. Use lib/encrypt.ts instead of calling the node:crypto
+      primitives directly.
+    paths:
+      exclude:
+        - "**/lib/encrypt.ts"
+    patterns:
+      - pattern-either:
+          - pattern: createCipheriv(...)
+          - pattern: createDecipheriv(...)
+          - pattern: require("crypto").createCipheriv(...)
+          - pattern: require("crypto").createDecipheriv(...)
+          - pattern: require("node:crypto").createCipheriv(...)
+          - pattern: require("node:crypto").createDecipheriv(...)
+          # Namespace / default-import calls: `crypto.createCipheriv(...)`
+          # where the `$NS` object was imported from "crypto" / "node:crypto"
+          # (import default, import * as, or a `const $NS = require(...)`
+          # binding). The `$NS` metavariable unifies with the import binding,
+          # so an unrelated `foo.createCipheriv` on some other object does
+          # NOT fire.
+          - patterns:
+              - pattern-either:
+                  - pattern: $NS.createCipheriv(...)
+                  - pattern: $NS.createDecipheriv(...)
+              - pattern-either:
+                  - pattern-inside: |
+                      import $NS from "crypto"
+                      ...
+                  - pattern-inside: |
+                      import * as $NS from "crypto"
+                      ...
+                  - pattern-inside: |
+                      import $NS from "node:crypto"
+                      ...
+                  - pattern-inside: |
+                      import * as $NS from "node:crypto"
+                      ...
+                  - pattern-inside: |
+                      const $NS = require("crypto")
+                      ...
+                  - pattern-inside: |
+                      const $NS = require("node:crypto")
+                      ...

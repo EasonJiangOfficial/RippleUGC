@@ -1,0 +1,536 @@
+/**
+ * lib/admin/costs-per-user.ts — aggregation for GET /api/admin/costs/per-user
+ * (the AdminCostsTab usage-based subsection). Next-side only (imports
+ * next-auth-adjacent `effectivePlan`/pricing helpers) — NOT shared with the
+ * worker; lib/usage/meter.ts stays the Node-only shared module.
+ *
+ * Candidate discovery is a small, FIXED number of bulk/grouped queries
+ * (never one query per user): one UsageMonthly groupBy, one ScheduledPost
+ * groupBy, one Video groupBy (current month only), one bounded paying-user
+ * scan. Every per-user number (posts, storage, usage[], cost) is then
+ * computed in memory from those bulk results — no N+1 round-trip per row.
+ */
+import { prisma } from "@/lib/prisma";
+import {
+  effectivePlan,
+  isRealStripeSubscriptionId,
+  EFFECTIVE_PLAN_SELECT,
+  type Plan,
+} from "@/lib/plan";
+import { monthlyRevenueForSubscription } from "@/lib/pricing-revenue";
+import {
+  costUsageRows,
+  storageCostCentsExact,
+  sumRational,
+  roundCategoryCents,
+  allocatePfmFlatFee,
+  type UsageQuantityRow,
+} from "@/lib/usage/cost-model";
+import { USAGE_METERING_COVERAGE_STARTS_AT } from "@/lib/usage/launch";
+
+export type DataQuality =
+  | "metered"
+  // A metered figure whose QUANTITY is an estimate (estimatedQty=true) — the
+  // provider didn't report an exact count (e.g. a streamed Groq chat with no
+  // usage payload), so it's still real usage but the number is approximate.
+  // Distinct from "metered" so the UI never shows an estimate as authoritative.
+  | "metered-estimate"
+  | "derived-retained-data"
+  | "snapshot-estimate"
+  | "allocated-estimate"
+  | "unavailable";
+
+/**
+ * WHY a user's `currentMrrCents` is what it is — lets the UI label a tier that
+ * is shown but NOT backed by real money (a trial or an operator grant) so an
+ * admin never reads a trial/comp as revenue.
+ *   - "subscription": a real Stripe `sub_` subscription — genuine MRR.
+ *   - "trial":        an active free trial (tier shown, $0 revenue).
+ *   - "granted":      operator/plan grant with no real sub (admin-override
+ *                     sentinel or a plan tier set without a Stripe sub) — $0.
+ *   - "none":         no revenue basis at all (e.g. a FREE user surfaced by
+ *                     storage/usage) — tier shown plainly, $0, no label needed.
+ */
+export type MrrBasis = "subscription" | "trial" | "granted" | "none";
+
+export interface CostPerUserUsageEntry {
+  provider: string;
+  operation: string;
+  model: string;
+  unit: string;
+  quantity: string; // BigInt as decimal string
+  quality: DataQuality;
+}
+
+export interface CostPerUserRow {
+  userId: string;
+  name: string | null;
+  email: string;
+  currentTier: Plan;
+  posts: { qty: number; quality: DataQuality };
+  storage: { bytes: string; quality: DataQuality }; // BigInt as decimal string
+  usage: CostPerUserUsageEntry[];
+  estCostCents: number;
+  currentMrrCents: number;
+  /** Why currentMrrCents is what it is — see MrrBasis. Drives the tier label. */
+  mrrBasis: MrrBasis;
+  marginCents: number;
+}
+
+export interface CostsByCategoryCents {
+  usageCents: number;
+  storageCents: number;
+  pfmCents: number;
+}
+
+export interface TierAverage {
+  count: number;
+  avgCostCents: number;
+  avgMarginCents: number;
+}
+
+export interface CostsPerUserResult {
+  month: string; // YYYY-MM, echoes the (validated) requested month
+  coverageStartsAt: string;
+  rows: CostPerUserRow[];
+  page: number;
+  limit: number;
+  totalUsers: number;
+  unallocatedCents: number;
+  byCategory: CostsByCategoryCents;
+  totalsCents: number;
+  tierAverages: Record<string, TierAverage>;
+}
+
+/** "YYYY-MM" — strict, no other separators/lengths accepted. */
+const MONTH_RE = /^\d{4}-(0[1-9]|1[0-2])$/;
+
+export function isValidMonthParam(month: string): boolean {
+  if (!MONTH_RE.test(month)) return false;
+  const [yearStr] = month.split("-");
+  const year = Number(yearStr);
+  // Sane bound — rejects garbage like "0000-01" or "9999-12" without
+  // hardcoding a moving "current year" ceiling that would need maintenance.
+  return year >= 2000 && year <= 2999;
+}
+
+/** First-of-month UTC Date for a validated "YYYY-MM" string. */
+export function monthParamToDate(month: string): Date {
+  const [year, mon] = month.split("-").map(Number);
+  return new Date(Date.UTC(year, mon - 1, 1));
+}
+
+function nextMonthUtc(monthStart: Date): Date {
+  return new Date(Date.UTC(monthStart.getUTCFullYear(), monthStart.getUTCMonth() + 1, 1));
+}
+
+function isCurrentMonth(monthStart: Date): boolean {
+  const now = new Date();
+  return (
+    monthStart.getUTCFullYear() === now.getUTCFullYear() &&
+    monthStart.getUTCMonth() === now.getUTCMonth()
+  );
+}
+
+/**
+ * A "PFM-accepted target" — a PostTarget PFM confirmed by assigning a
+ * providerPostId, on a connected account routed through Post for Me,
+ * created within the requested month. This is the unit the flat PFM fee is
+ * allocated against (see lib/usage/cost-model.ts allocatePfmFlatFee).
+ */
+async function countPfmAcceptedTargetsByUser(
+  monthStart: Date,
+  monthEnd: Date,
+): Promise<Map<string, number>> {
+  const rows = await prisma.postTarget.findMany({
+    where: {
+      providerPostId: { not: null },
+      createdAt: { gte: monthStart, lt: monthEnd },
+      connectedAccount: { provider: "POST_FOR_ME" },
+    },
+    select: { scheduledPost: { select: { userId: true } } },
+  });
+  const byUser = new Map<string, number>();
+  for (const row of rows) {
+    const userId = row.scheduledPost.userId;
+    byUser.set(userId, (byUser.get(userId) ?? 0) + 1);
+  }
+  return byUser;
+}
+
+/** Candidate userIds with any UsageMonthly usage row (user:* attribution) this month. */
+async function usersWithUsage(monthStart: Date): Promise<Set<string>> {
+  const rows = await prisma.usageMonthly.groupBy({
+    by: ["userId"],
+    where: { month: monthStart, userId: { not: null } },
+  });
+  return new Set(rows.map((r) => r.userId).filter((id): id is string => !!id));
+}
+
+/** Candidate userIds with any ScheduledPost created this month (surviving rows only). */
+async function usersWithPosts(monthStart: Date, monthEnd: Date): Promise<Map<string, number>> {
+  const rows = await prisma.scheduledPost.groupBy({
+    by: ["userId"],
+    where: { createdAt: { gte: monthStart, lt: monthEnd } },
+    _count: { _all: true },
+  });
+  return new Map(rows.map((r) => [r.userId, r._count._all]));
+}
+
+/** Candidate userIds with current stored video bytes > 0 (live snapshot). */
+async function usersWithStorage(): Promise<Map<string, bigint>> {
+  const rows = await prisma.video.groupBy({
+    by: ["userId"],
+    _sum: { sizeBytes: true },
+  });
+  const byUser = new Map<string, bigint>();
+  for (const r of rows) {
+    const sum = r._sum.sizeBytes ?? BigInt(0);
+    if (sum > BigInt(0)) byUser.set(r.userId, sum);
+  }
+  return byUser;
+}
+
+/**
+ * Bounded candidate set of users who MIGHT have current revenue — narrows to
+ * an active-subscription-shaped WHERE (paid plan tier or a real Stripe sub)
+ * so this stays proportional to the paying-user count, not the whole table.
+ * `effectivePlan`/`monthlyRevenueForSubscription` (exact tier/$) are then
+ * computed in memory per candidate.
+ */
+async function candidatePayingUsers(): Promise<
+  Array<{
+    id: string;
+    name: string | null;
+    email: string;
+    plan: Plan;
+    trialEndsAt: Date | null;
+    stripeSubscriptionId: string | null;
+    stripePriceId: string | null;
+    trialDecisionMade: boolean;
+    role: string;
+    adminRole: string;
+  }>
+> {
+  return prisma.user.findMany({
+    where: {
+      role: "CREATOR",
+      adminRole: { not: "ADMIN" },
+      OR: [
+        { plan: { in: ["PRO", "MAX", "ULTRA", "ADMIN"] } },
+        { stripeSubscriptionId: { not: null } },
+      ],
+    },
+    select: {
+      id: true,
+      name: true,
+      email: true,
+      ...EFFECTIVE_PLAN_SELECT,
+      stripePriceId: true,
+      role: true,
+      adminRole: true,
+    },
+  });
+}
+
+/** Fetch identity + plan fields for an arbitrary set of candidate userIds. */
+async function fetchUserIdentities(userIds: readonly string[]): Promise<
+  Map<
+    string,
+    {
+      id: string;
+      name: string | null;
+      email: string;
+      plan: Plan;
+      trialEndsAt: Date | null;
+      stripeSubscriptionId: string | null;
+      stripePriceId: string | null;
+      trialDecisionMade: boolean;
+    }
+  >
+> {
+  if (userIds.length === 0) return new Map();
+  const rows = await prisma.user.findMany({
+    where: { id: { in: [...userIds] }, role: "CREATOR", adminRole: { not: "ADMIN" } },
+    select: {
+      id: true,
+      name: true,
+      email: true,
+      ...EFFECTIVE_PLAN_SELECT,
+      stripePriceId: true,
+    },
+  });
+  return new Map(rows.map((r) => [r.id, r]));
+}
+
+export interface GetCostsPerUserOptions {
+  month: string; // pre-validated "YYYY-MM"
+  page: number;
+  limit: number;
+}
+
+export async function getCostsPerUser(opts: GetCostsPerUserOptions): Promise<CostsPerUserResult> {
+  const monthStart = monthParamToDate(opts.month);
+  const monthEnd = nextMonthUtc(monthStart);
+  const showStorage = isCurrentMonth(monthStart);
+
+  const [usageUserIds, postsByUser, storageByUser, payingCandidates, pfmTargetsByUser] =
+    await Promise.all([
+      usersWithUsage(monthStart),
+      usersWithPosts(monthStart, monthEnd),
+      showStorage ? usersWithStorage() : Promise.resolve(new Map<string, bigint>()),
+      candidatePayingUsers(),
+      countPfmAcceptedTargetsByUser(monthStart, monthEnd),
+    ]);
+
+  // Union every candidate source, then resolve identities for the ones NOT
+  // already covered by candidatePayingUsers (usage/posts/storage activity).
+  const payingIds = new Set(payingCandidates.map((u) => u.id));
+  const needsIdentity = new Set<string>();
+  for (const id of usageUserIds) if (!payingIds.has(id)) needsIdentity.add(id);
+  for (const id of postsByUser.keys()) if (!payingIds.has(id)) needsIdentity.add(id);
+  for (const id of storageByUser.keys()) if (!payingIds.has(id)) needsIdentity.add(id);
+  // PFM-target owners are ALSO candidates: a user whose ONLY activity this month
+  // is owning a PFM-accepted target (its ScheduledPost may have been created in
+  // an EARLIER month, so it never surfaces via usersWithPosts) would otherwise
+  // be missing from the union — their allocated $50 share would then fold into
+  // unallocatedCents instead of appearing on their own row. fetchUserIdentities
+  // still applies the creator-class scope (role=CREATOR, adminRole≠ADMIN), so
+  // admin/brand-owned targets resolve to nothing here and correctly fall through
+  // to the excluded-owner fold-back below — the creator-scope rule is preserved.
+  for (const id of pfmTargetsByUser.keys()) if (!payingIds.has(id)) needsIdentity.add(id);
+
+  const extraIdentities = await fetchUserIdentities([...needsIdentity]);
+
+  interface Candidate {
+    id: string;
+    name: string | null;
+    email: string;
+    plan: Plan;
+    trialEndsAt: Date | null;
+    stripeSubscriptionId: string | null;
+    stripePriceId: string | null;
+    trialDecisionMade: boolean;
+  }
+  const allCandidates = new Map<string, Candidate>();
+  for (const u of payingCandidates) allCandidates.set(u.id, u);
+  for (const [id, u] of extraIdentities) allCandidates.set(id, u);
+
+  // Fetch raw usage rows (already scoped to user:* attribution + this
+  // month) for every candidate in ONE query.
+  const candidateIds = [...allCandidates.keys()];
+  const usageRows =
+    candidateIds.length === 0
+      ? []
+      : await prisma.usageMonthly.findMany({
+          where: { month: monthStart, userId: { in: candidateIds } },
+          select: {
+            userId: true,
+            provider: true,
+            operation: true,
+            model: true,
+            unit: true,
+            quantity: true,
+            estimatedQty: true,
+          },
+        });
+  const usageByUser = new Map<string, typeof usageRows>();
+  for (const row of usageRows) {
+    if (!row.userId) continue;
+    const list = usageByUser.get(row.userId) ?? [];
+    list.push(row);
+    usageByUser.set(row.userId, list);
+  }
+
+  const pfmAllocation = allocatePfmFlatFee(pfmTargetsByUser);
+
+  const rows: CostPerUserRow[] = [];
+  // Full-set category/tier accumulators — updated inline as each row is
+  // built so the rollup never needs a second pass or a re-derivation of the
+  // per-row cost split (estCostCents alone doesn't carry usage/storage/pfm
+  // separately, so this is the only point that has all three at once).
+  let usageCentsTotal = 0;
+  let storageCentsTotal = 0;
+  let pfmCentsTotal = 0;
+  const tierBuckets = new Map<string, { count: number; costSum: number; marginSum: number }>();
+  // currentMrrCents is a CURRENT-STATE figure (matches the design doc + the
+  // admin MRR query) — captured once, applied to every row regardless of the
+  // requested month.
+  const nowMs = Date.now();
+
+  for (const [userId, u] of allCandidates) {
+    const tier = effectivePlan({
+      plan: u.plan,
+      trialEndsAt: u.trialEndsAt,
+      stripeSubscriptionId: u.stripeSubscriptionId,
+      trialDecisionMade: u.trialDecisionMade,
+    });
+
+    // Revenue must reflect REAL money (PR #898 S1, overrides the design doc's
+    // "use effectivePlan()" line). currentMrrCents is gated on the SAME predicate
+    // the admin MRR query uses (app/api/admin/route.ts:233 — plan in [PRO,MAX] +
+    // a real `sub_` id + NOT inside an active free trial), so a trial or an
+    // operator comp is never booked as margin-inflating revenue. Using
+    // effectivePlan() (which returns MAX during a trial) booked phantom $99 MRR —
+    // that was the bug. A canceled-but-paid-through sub (still `sub_`, plan still
+    // PRO/MAX, trial ended) is counted here EXACTLY as the admin query counts it.
+    const hasRealSub = isRealStripeSubscriptionId(u.stripeSubscriptionId);
+    const inActiveTrial = u.trialEndsAt !== null && u.trialEndsAt.getTime() > nowMs;
+    const isRevenueSubscriber =
+      hasRealSub && (u.plan === "PRO" || u.plan === "MAX") && !inActiveTrial;
+    const currentMrrCents = isRevenueSubscriber
+      ? Math.round(
+          monthlyRevenueForSubscription({ plan: u.plan, stripePriceId: u.stripePriceId }) * 100,
+        )
+      : 0;
+    // Label the tier when it is shown but NOT backed by real money.
+    const paidTierShown = tier === "PRO" || tier === "MAX" || tier === "ULTRA" || tier === "ADMIN";
+    let mrrBasis: MrrBasis;
+    if (isRevenueSubscriber) mrrBasis = "subscription";
+    // Any active trial is a "trial", INCLUDING a Stripe-native trial (its
+    // stripeSubscriptionId already starts with "sub_"): isRevenueSubscriber is
+    // false whenever the trial is active, so a real sub id here still means a
+    // trial, not a grant. (Guarding this on !hasRealSub mislabeled Stripe-native
+    // trials as "granted" — codex re-gate finding.)
+    else if (inActiveTrial) mrrBasis = "trial";
+    else if (paidTierShown || (u.stripeSubscriptionId !== null && !hasRealSub)) mrrBasis = "granted";
+    else mrrBasis = "none";
+
+    const postsQty = postsByUser.get(userId) ?? 0;
+    const storageBytes = showStorage ? (storageByUser.get(userId) ?? BigInt(0)) : BigInt(0);
+    const hasUsage = usageByUser.has(userId);
+    const hasRevenue = currentMrrCents > 0;
+    const pfmCostCents = pfmAllocation.allocated.get(userId) ?? 0;
+
+    // "zero-usage users included only when they have revenue" — a candidate with
+    // nothing to show at all is dropped rather than padding the table. Three
+    // things still count as "something to show":
+    //   - a PFM allocation (PR #898 S5): a PFM-only creator (only monthly
+    //     activity is owning a PFM-accepted target, whose ScheduledPost may have
+    //     been created in an earlier month) must get their own row so their $50
+    //     is attributed to them, not folded into unallocatedCents;
+    //   - a trial/granted paid tier (PR #898 S1): now that a trial/comp books
+    //     $0 revenue, a zero-activity trial/granted user would otherwise vanish —
+    //     but the whole point of labeling the tier is that the admin SEES these
+    //     users are NOT paying, so keep them and let the "(trial)"/"(granted)"
+    //     label carry the meaning.
+    const showAsTierRow = mrrBasis === "trial" || mrrBasis === "granted";
+    if (
+      postsQty === 0 &&
+      storageBytes === BigInt(0) &&
+      !hasUsage &&
+      !hasRevenue &&
+      pfmCostCents === 0 &&
+      !showAsTierRow
+    ) {
+      continue;
+    }
+
+    const usageEntries = (usageByUser.get(userId) ?? []).map((r) => ({
+      provider: r.provider,
+      operation: r.operation,
+      model: r.model,
+      unit: r.unit,
+      quantity: r.quantity.toString(),
+      // PR #898 S4: an estimated quantity (provider didn't report an exact count)
+      // must NOT be shown as authoritative "Metered" — reflect estimatedQty.
+      quality: (r.estimatedQty ? "metered-estimate" : "metered") as DataQuality,
+    }));
+
+    const usageQuantityRows: UsageQuantityRow[] = (usageByUser.get(userId) ?? []).map((r) => ({
+      provider: r.provider,
+      operation: r.operation,
+      model: r.model,
+      unit: r.unit,
+      quantity: r.quantity,
+    }));
+    const costedUsage = costUsageRows(usageQuantityRows);
+    const usageCostExact = sumRational(costedUsage.map((c) => c.costCents));
+    const usageCostCents = roundCategoryCents(usageCostExact);
+
+    const storageCostCents = roundCategoryCents(storageCostCentsExact(storageBytes));
+
+    const estCostCents = usageCostCents + storageCostCents + pfmCostCents;
+    const marginCents = currentMrrCents - estCostCents;
+
+    rows.push({
+      userId,
+      name: u.name,
+      email: u.email,
+      currentTier: tier,
+      posts: { qty: postsQty, quality: "derived-retained-data" },
+      storage: {
+        bytes: storageBytes.toString(),
+        quality: showStorage ? "snapshot-estimate" : "unavailable",
+      },
+      usage: usageEntries,
+      estCostCents,
+      currentMrrCents,
+      mrrBasis,
+      marginCents,
+    });
+
+    usageCentsTotal += usageCostCents;
+    storageCentsTotal += storageCostCents;
+    pfmCentsTotal += pfmCostCents;
+    const bucket = tierBuckets.get(tier) ?? { count: 0, costSum: 0, marginSum: 0 };
+    bucket.count += 1;
+    bucket.costSum += estCostCents;
+    bucket.marginSum += marginCents;
+    tierBuckets.set(tier, bucket);
+  }
+
+  // Sort desc by estCostCents (spec: "table sorted estCost desc").
+  rows.sort((a, b) => b.estCostCents - a.estCostCents || a.userId.localeCompare(b.userId));
+
+  // PFM invariant guard. allocatePfmFlatFee spreads the flat $50 across EVERY
+  // PFM-accepted-target owner (countPfmAcceptedTargetsByUser is intentionally
+  // un-creator-scoped so no PFM spend is missed), but some of those owners are
+  // excluded from the reported rows — an adminRole:"ADMIN" creator dogfooding
+  // via PFM, a non-CREATOR poster (both dropped by the creator-scope filter in
+  // fetchUserIdentities/candidatePayingUsers), or a candidate removed by the
+  // zero-everything filter above. Their allocated share is accumulated into
+  // NEITHER pfmCentsTotal (survivors only) NOR the allocator's unallocatedCents
+  // (which is 0 the moment any target exists), so it would silently vanish and
+  // break the design invariant Σ byCategory.pfmCents + unallocatedCents === 5000
+  // at the API/rollup level (allocatePfmFlatFee only guarantees it internally).
+  // Fold every excluded owner's share back into unallocatedCents to restore it.
+  const reportedUserIds = new Set(rows.map((r) => r.userId));
+  let pfmFoldedBackCents = 0;
+  for (const [userId, cents] of pfmAllocation.allocated) {
+    if (!reportedUserIds.has(userId)) pfmFoldedBackCents += cents;
+  }
+  const unallocatedCents = pfmAllocation.unallocatedCents + pfmFoldedBackCents;
+
+  // Full-set totals BEFORE pagination — the accumulators above already cover
+  // every candidate, independent of row order/pagination below.
+  const totalUsers = rows.length;
+
+  const tierAverages: Record<string, TierAverage> = {};
+  for (const [tier, bucket] of tierBuckets) {
+    tierAverages[tier] = {
+      count: bucket.count,
+      avgCostCents: Math.round(bucket.costSum / bucket.count),
+      avgMarginCents: Math.round(bucket.marginSum / bucket.count),
+    };
+  }
+
+  const paged = rows.slice((opts.page - 1) * opts.limit, (opts.page - 1) * opts.limit + opts.limit);
+
+  return {
+    month: opts.month,
+    coverageStartsAt: USAGE_METERING_COVERAGE_STARTS_AT,
+    rows: paged,
+    page: opts.page,
+    limit: opts.limit,
+    totalUsers,
+    unallocatedCents,
+    byCategory: {
+      usageCents: usageCentsTotal,
+      storageCents: storageCentsTotal,
+      pfmCents: pfmCentsTotal,
+    },
+    totalsCents: usageCentsTotal + storageCentsTotal + pfmCentsTotal,
+    tierAverages,
+  };
+}

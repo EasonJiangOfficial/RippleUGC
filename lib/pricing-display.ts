@@ -28,6 +28,14 @@ export const PRICING: Record<"pro" | "max", TierDisplayPrice> = {
 };
 
 /**
+ * `monthlyRevenueForSubscription` MOVED to lib/pricing-revenue.ts (PR #898 N6).
+ * It needs the Stripe price map (`PLANS` from lib/stripe.ts), which transitively
+ * loads the Stripe SDK — keeping it here pulled that SDK into every CLIENT bundle
+ * importing these display helpers. Server callers import it from
+ * "@/lib/pricing-revenue"; this module stays client-safe (no ./stripe import).
+ */
+
+/**
  * Pricing surfaces frame subscriptions in UGC videos, not dollars: a UGC
  * video runs ~$25, so "Max = 4 UGC videos/mo" (owner directive 2026-07-02).
  */

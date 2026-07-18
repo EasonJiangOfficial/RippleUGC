@@ -167,6 +167,12 @@ export const CREATOR_SELF_SCOPED_API_ROUTES = [
   //    (410) EXCLUDED ───────────────────────────────────────────────────────
   "/api/creator/brand-payout-info",
   "/api/creator/brand-payout-info/[brandId]",
+  // The signed-in creator's OWN combined (org + self) dashboard-block
+  // visibility — GET only, session-self-scoped (requireSession → keyed on the
+  // session userId, no id param). A creator-enabled EDITOR/VA dual-account
+  // session must reach it or the /dashboard hub's visibility hook fails open
+  // and every org/self toggle silently no-ops for that account type.
+  "/api/creator/dashboard-block-visibility",
   "/api/creator/editors",
   "/api/creator/inquiries",
   "/api/creator/inquiries/[id]",

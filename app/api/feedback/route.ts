@@ -12,6 +12,8 @@ import { requireSession } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
 import { checkRateLimit, getClientIp } from "@/lib/rate-limit";
 import { resolveFromAddress } from "@/lib/email/providers";
+import { meterUsage } from "@/lib/usage/meter";
+import { userAttributionKey } from "@/lib/usage/attribution";
 
 // Lazy init — instantiating Resend at module load throws "Missing API key"
 // when RESEND_API_KEY is absent (e.g. during `next build`), failing the build.
@@ -115,6 +117,8 @@ export async function POST(req: NextRequest) {
     },
   });
 
+  // occurredAt BEFORE the provider call (meter.ts month-boundary contract).
+  const emailOccurredAt = new Date();
   // Send email notification (non-blocking — don't fail the request if email fails)
   getResend().emails
     .send({
@@ -157,6 +161,27 @@ export async function POST(req: NextRequest) {
           <p style="margin:16px 0 0;font-size:12px;color:#71717a;">View in admin panel: /admin → Debug Requests</p>
         </div>
       `,
+    })
+    .then(async (sendResult) => {
+      // Book ONLY a real send. The Resend SDK resolves with `error` set instead
+      // of throwing on an API-level failure, so a booked email must have no
+      // error. Feedback is user-initiated → attribute to the session user.
+      // Rides the SAME non-blocking promise as the email itself (the handler has
+      // already responded), matching the endpoint's existing fire-and-forget
+      // email behavior. Awaited within the chain, fail-open (never throws).
+      if (sendResult?.error) {
+        console.error("Failed to send debug request email:", sendResult.error);
+        return;
+      }
+      await meterUsage({
+        attributionKey: userAttributionKey(userId!),
+        userId: userId!,
+        occurredAt: emailOccurredAt,
+        provider: "email",
+        operation: "send",
+        unit: "send",
+        quantity: 1,
+      });
     })
     .catch((err: unknown) => {
       console.error("Failed to send debug request email:", err);
