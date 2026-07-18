@@ -9,6 +9,59 @@ import { z } from "zod";
 import { requireSession } from "@/lib/session";
 import { checkRateLimit } from "@/lib/rate-limit";
 import { HELP_SYSTEM_PROMPT } from "@/lib/help/system-prompt";
+import { meterUsage } from "@/lib/usage/meter";
+import { userAttributionKey, systemAttributionKey } from "@/lib/usage/attribution";
+
+const GROQ_CHAT_MODEL = "llama-3.3-70b-versatile";
+
+/** ~4 chars/token rough estimate — used only when Groq omits a usage payload. */
+function estimateTokens(chars: number): number {
+  return Math.max(0, Math.ceil(chars / 4));
+}
+
+/**
+ * Book a completed Groq help-chat call to the cost dashboard. User-initiated →
+ * attribute to the session user (falls back to system:* only if the id is
+ * somehow absent). Awaited, fail-open. Uses Groq's real token counts when the
+ * include_usage payload arrived; otherwise a ~4-chars/token estimate flagged
+ * estimatedQty so the UI labels it "Metered est." rather than exact.
+ */
+async function meterHelpChat(
+  userId: string | null | undefined,
+  occurredAt: Date,
+  promptChars: number,
+  outputChars: number,
+  promptTokens: number | undefined,
+  completionTokens: number | undefined,
+): Promise<void> {
+  const attributionKey = userId
+    ? userAttributionKey(userId)
+    : systemAttributionKey("help-chat-unattributed");
+  await meterUsage({
+    attributionKey,
+    userId: userId ?? null,
+    occurredAt,
+    provider: "groq",
+    operation: "chat",
+    model: GROQ_CHAT_MODEL,
+    unit: "input_token",
+    quantity: promptTokens ?? estimateTokens(promptChars),
+    estimatedQty: promptTokens === undefined,
+  });
+  // Output tokens can legitimately be 0 (empty completion) — still book it so
+  // an input-only estimate isn't the whole picture.
+  await meterUsage({
+    attributionKey,
+    userId: userId ?? null,
+    occurredAt,
+    provider: "groq",
+    operation: "chat",
+    model: GROQ_CHAT_MODEL,
+    unit: "output_token",
+    quantity: completionTokens ?? estimateTokens(outputChars),
+    estimatedQty: completionTokens === undefined,
+  });
+}
 
 const messageSchema = z.object({
   role: z.enum(["user", "assistant"]),
@@ -61,6 +114,9 @@ export async function POST(req: NextRequest) {
   ];
 
   try {
+    // Capture BEFORE the provider call so a request straddling a month boundary
+    // books to the month the work started in (meter.ts contract).
+    const occurredAt = new Date();
     const groqResponse = await fetch(
       "https://api.groq.com/openai/v1/chat/completions",
       {
@@ -70,9 +126,12 @@ export async function POST(req: NextRequest) {
           "Content-Type": "application/json",
         },
         body: JSON.stringify({
-          model: "llama-3.3-70b-versatile",
+          model: GROQ_CHAT_MODEL,
           messages,
           stream: true,
+          // Ask Groq to emit a final usage-only chunk so we can meter EXACT
+          // token counts; if it's absent we fall back to a char estimate below.
+          stream_options: { include_usage: true },
           max_tokens: 500,
           temperature: 0.3,
         }),
@@ -82,11 +141,16 @@ export async function POST(req: NextRequest) {
     if (!groqResponse.ok) {
       const errText = await groqResponse.text();
       console.error(`[help-chat] Groq error: ${groqResponse.status} ${errText}`);
+      // Provider failed → nothing billable, book nothing (no meterUsage call).
       return NextResponse.json(
         { error: "Help chat is temporarily unavailable" },
         { status: 502 },
       );
     }
+
+    // Estimate the prompt size once (fallback only). Groq's real usage payload,
+    // when present, overrides this.
+    const promptChars = messages.reduce((sum, m) => sum + m.content.length, 0);
 
     // Stream the response back to the client
     const stream = new ReadableStream({
@@ -94,11 +158,16 @@ export async function POST(req: NextRequest) {
         const reader = groqResponse.body?.getReader();
         if (!reader) {
           controller.close();
+          // No stream body at all → treat as no billable usage.
           return;
         }
 
         const decoder = new TextDecoder();
         let buffer = "";
+        // Metering state accumulated across chunks.
+        let outputChars = 0;
+        let promptTokens: number | undefined;
+        let completionTokens: number | undefined;
 
         try {
           while (true) {
@@ -119,9 +188,16 @@ export async function POST(req: NextRequest) {
                 const parsed = JSON.parse(data);
                 const content = parsed.choices?.[0]?.delta?.content;
                 if (content) {
+                  outputChars += content.length;
                   controller.enqueue(
                     new TextEncoder().encode(`data: ${JSON.stringify({ content })}\n\n`),
                   );
+                }
+                // include_usage emits a trailing chunk with usage set (and, for
+                // OpenAI-compatible APIs, an empty choices array).
+                if (parsed.usage) {
+                  promptTokens = parsed.usage.prompt_tokens ?? promptTokens;
+                  completionTokens = parsed.usage.completion_tokens ?? completionTokens;
                 }
               } catch {
                 // Skip malformed chunks
@@ -132,6 +208,12 @@ export async function POST(req: NextRequest) {
           controller.enqueue(new TextEncoder().encode("data: [DONE]\n\n"));
           controller.close();
           reader.releaseLock();
+          // Cost-dashboard metering — help chat is user-initiated, so attribute
+          // to the session user (requireSession above guarantees userId). Awaited,
+          // fail-open. Exact token counts when Groq reported usage; otherwise a
+          // ~4-chars/token estimate flagged estimatedQty. A partial stream (client
+          // disconnect) meters whatever was produced — best-effort by design.
+          await meterHelpChat(userId, occurredAt, promptChars, outputChars, promptTokens, completionTokens);
         }
       },
     });

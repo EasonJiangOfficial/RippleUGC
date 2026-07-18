@@ -13,7 +13,7 @@ import { requireAdmin } from "@/lib/admin-auth";
 import { ADMIN_OVERRIDE_SUBSCRIPTION_ID, cancelStripeSubscription } from "@/lib/plan";
 import { demoteUltraDriveFolders } from "@/lib/drive/demote-ultra-folders";
 import { z } from "zod";
-import { monthlyRevenueForSubscription } from "@/lib/pricing-display";
+import { monthlyRevenueForSubscription } from "@/lib/pricing-revenue";
 import { COMMUNITY_ORG_TYPE } from "@/lib/community/constants";
 import { withJsonErrorBoundary, parseJsonBody } from "@/lib/api/json-boundary";
 
@@ -79,10 +79,10 @@ function mapUserRow(
   };
 }
 
-// monthlyRevenueForSubscription moved to lib/pricing-display.ts (2026-07-17,
-// cost-dashboard build) so lib/admin/costs-per-user.ts can share it without
-// importing a route module — re-exported here for backward compatibility with
-// any existing import of this name from this file.
+// monthlyRevenueForSubscription now lives in lib/pricing-revenue.ts (PR #898 N6
+// moved it out of lib/pricing-display.ts so the Stripe SDK stays out of client
+// bundles) — re-exported here for backward compatibility with any existing
+// import of this name from this file (e.g. app/api/admin/__tests__/revenue.test.ts).
 export { monthlyRevenueForSubscription };
 
 // ─── GET — return stats ──────────────────────────────────────────────────────

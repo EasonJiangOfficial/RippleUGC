@@ -110,6 +110,31 @@ describe("findRate — version pinning", () => {
     expect(rate).not.toBeNull();
     expect(rate?.model).toBe(""); // the wildcard entry itself has model === ""
   });
+
+  it("S3: Groq chat (llama-3.3-70b-versatile) has BOTH input and output token rates (help-chat chokepoint)", () => {
+    const inputRate = findRate("groq", "chat", "llama-3.3-70b-versatile", "input_token", new Date("2026-07-20"));
+    const outputRate = findRate("groq", "chat", "llama-3.3-70b-versatile", "output_token", new Date("2026-07-20"));
+    expect(inputRate).not.toBeNull();
+    expect(outputRate).not.toBeNull();
+    // $0.59/1M input = 59c/1e6; $0.79/1M output = 79c/1e6 (reduced fractions).
+    expect(inputRate!.centsPerUnit.numerator).toBe(BigInt(59));
+    expect(inputRate!.centsPerUnit.denominator).toBe(BigInt(1_000_000));
+    expect(outputRate!.centsPerUnit.numerator).toBe(BigInt(79));
+    expect(outputRate!.centsPerUnit.denominator).toBe(BigInt(1_000_000));
+  });
+});
+
+describe("S3: Groq chat costing (llama-3.3-70b-versatile)", () => {
+  it("costs 1,000,000 input tokens at exactly 59 cents and 1,000,000 output tokens at exactly 79 cents", () => {
+    const rows: UsageQuantityRow[] = [
+      { provider: "groq", operation: "chat", model: "llama-3.3-70b-versatile", unit: "input_token", quantity: BigInt(1_000_000) },
+      { provider: "groq", operation: "chat", model: "llama-3.3-70b-versatile", unit: "output_token", quantity: BigInt(1_000_000) },
+    ];
+    const costed = costUsageRows(rows, new Date("2026-07-20"));
+    expect(costed.every((c) => c.rated)).toBe(true);
+    // Category-first: 59 + 79 = 138 cents exactly.
+    expect(roundCategoryCents(sumRational(costed.map((c) => c.costCents)))).toBe(138);
+  });
 });
 
 describe("costUsageRows — category-first rounding invariant", () => {

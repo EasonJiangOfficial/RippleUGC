@@ -100,14 +100,17 @@ function validate(input: MeterUsageInput): string | null {
   if (!(input.occurredAt instanceof Date) || Number.isNaN(input.occurredAt.getTime())) {
     return "occurredAt must be a valid Date";
   }
-  const qtyNum = typeof input.quantity === "bigint" ? input.quantity : BigInt(0);
   if (typeof input.quantity === "number") {
     if (!Number.isFinite(input.quantity) || !Number.isInteger(input.quantity)) {
       return "quantity must be a finite integer";
     }
     if (input.quantity < 0) return "quantity must be non-negative";
   } else if (typeof input.quantity === "bigint") {
-    if (input.quantity < qtyNum) return "quantity must be non-negative";
+    // Compare against 0n directly. The previous `quantity < qtyNum` compared a
+    // bigint against ITSELF (qtyNum was set to the same value in the bigint
+    // branch) — always false — so a negative bigint like -1n slipped through
+    // and booked `increment: -1n`, corrupting the running total.
+    if (input.quantity < BigInt(0)) return "quantity must be non-negative";
   } else {
     return "quantity must be a number or bigint";
   }

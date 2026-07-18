@@ -210,6 +210,52 @@ describe("meterUsage — fail-open contract (NEVER throws into the caller)", () 
     expect(getMeterHealth().failureCount).toBe(1);
   });
 
+  it("a NEGATIVE BIGINT quantity (-1n) is rejected WITHOUT calling upsert, health++ (S2 regression: the bigint branch used to compare -1n against itself, always false, so it booked increment:-1n)", async () => {
+    const result = await meterUsage({
+      attributionKey: "user:x",
+      occurredAt: new Date(),
+      provider: "openai",
+      operation: "chat",
+      unit: "input_token",
+      quantity: BigInt(-1),
+    });
+    expect(result.ok).toBe(false);
+    expect((result as { error: string }).error).toBe("quantity must be non-negative");
+    expect(prismaMock.usageMonthly.upsert).not.toHaveBeenCalled();
+    expect(getMeterHealth().failureCount).toBe(1);
+  });
+
+  it("a large negative bigint (well beyond -MAX_SAFE_INTEGER) is also rejected without calling upsert", async () => {
+    const result = await meterUsage({
+      attributionKey: "user:x",
+      occurredAt: new Date(),
+      provider: "openai",
+      operation: "chat",
+      unit: "input_token",
+      quantity: BigInt("-9007199254740993"),
+    });
+    expect(result.ok).toBe(false);
+    expect(prismaMock.usageMonthly.upsert).not.toHaveBeenCalled();
+  });
+
+  it("a ZERO bigint (0n) is ALLOWED as a no-op and books increment:0n (non-negative contract permits 0)", async () => {
+    prismaMock.usageMonthly.upsert.mockResolvedValueOnce({});
+    const result = await meterUsage({
+      attributionKey: "user:x",
+      occurredAt: new Date(Date.UTC(2026, 6, 17)),
+      provider: "openai",
+      operation: "chat",
+      model: "gpt-4o-mini",
+      unit: "input_token",
+      quantity: BigInt(0),
+    });
+    expect(result).toEqual({ ok: true });
+    const call = prismaMock.usageMonthly.upsert.mock.calls[0][0];
+    expect(call.create.quantity).toBe(BigInt(0));
+    expect(call.update.quantity).toEqual({ increment: BigInt(0) });
+    expect(getMeterHealth().failureCount).toBe(0);
+  });
+
   it("a non-integer quantity is rejected without calling upsert", async () => {
     const result = await meterUsage({
       attributionKey: "user:x",

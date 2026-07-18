@@ -30,6 +30,8 @@ import { createHash } from "node:crypto";
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { Prisma } from "@prisma/client";
+import { meterUsage } from "@/lib/usage/meter";
+import { systemAttributionKey } from "@/lib/usage/attribution";
 import { EMBEDDING_DIMENSIONS } from "./openai";
 import {
   pickExperimentalNiches,
@@ -794,6 +796,46 @@ async function judgeStructuralDuplicateWithExistingFormats(
 const LLM_MODEL = "gpt-4o-mini";
 const LLM_BASE = "https://api.openai.com/v1";
 
+/**
+ * Book a completed OpenAI chat call to the cost dashboard. Background format
+ * discovery has no single attributable user → system:* attribution. Awaited,
+ * fail-open (meterUsage never throws). Prefer the provider's real token counts;
+ * fall back to a ~4-chars/token estimate (input only) flagged estimatedQty so
+ * the UI labels it "Metered est." rather than exact.
+ */
+async function meterFormatDiscoveryChat(
+  reason: string,
+  occurredAt: Date,
+  prompt: string,
+  usage: { prompt_tokens?: number; completion_tokens?: number } | undefined,
+): Promise<void> {
+  const attributionKey = systemAttributionKey(reason);
+  const promptTokens = usage?.prompt_tokens;
+  const completionTokens = usage?.completion_tokens;
+  await meterUsage({
+    attributionKey,
+    occurredAt,
+    provider: "openai",
+    operation: "chat",
+    model: LLM_MODEL,
+    unit: "input_token",
+    quantity: promptTokens ?? Math.ceil(prompt.length / 4),
+    estimatedQty: promptTokens === undefined,
+  });
+  if (completionTokens !== undefined) {
+    await meterUsage({
+      attributionKey,
+      occurredAt,
+      provider: "openai",
+      operation: "chat",
+      model: LLM_MODEL,
+      unit: "output_token",
+      quantity: completionTokens,
+      estimatedQty: false,
+    });
+  }
+}
+
 const llmOutputSchema = z.object({
   name: z.string().trim().min(1).max(30),
   description: z.string().trim().min(1).max(200),
@@ -821,6 +863,9 @@ export async function nameFormatViaLLM(
 
   for (let attempt = 0; attempt < 2; attempt++) {
     try {
+      // Capture BEFORE the provider call so a request straddling a month
+      // boundary books to the month the work started in (meter.ts contract).
+      const occurredAt = new Date();
       const res = await fetch(`${LLM_BASE}/chat/completions`, {
         method: "POST",
         headers: {
@@ -846,7 +891,16 @@ export async function nameFormatViaLLM(
 
       const json = (await res.json()) as {
         choices?: Array<{ message?: { content?: string } }>;
+        usage?: { prompt_tokens?: number; completion_tokens?: number };
       };
+      // Cost-dashboard metering — background format discovery has no single
+      // attributable user, so system:* (design contract). gpt-4o-mini chat is
+      // already in RATE_TABLE. Metered right after a successful HTTP 2xx (the
+      // provider was charged regardless of whether the content parses below).
+      // Awaited, fail-open. Real token counts preferred; ~4-chars/token estimate
+      // fallback flagged estimatedQty so the UI never shows it as exact.
+      await meterFormatDiscoveryChat("format-discovery-naming", occurredAt, prompt, json.usage);
+
       const content = json.choices?.[0]?.message?.content;
       if (!content) continue;
 
@@ -899,6 +953,8 @@ async function judgeStructuralDuplicateViaLLM(
   const prompt = buildStructuralDedupJudgePrompt(candidate, existing);
 
   try {
+    // occurredAt BEFORE the provider call (meter.ts month-boundary contract).
+    const occurredAt = new Date();
     const res = await fetch(`${LLM_BASE}/chat/completions`, {
       method: "POST",
       headers: {
@@ -924,7 +980,12 @@ async function judgeStructuralDuplicateViaLLM(
 
     const json = (await res.json()) as {
       choices?: Array<{ message?: { content?: string } }>;
+      usage?: { prompt_tokens?: number; completion_tokens?: number };
     };
+    // Meter this second gpt-4o-mini chokepoint too (same provider charge, same
+    // system attribution — a distinct reason so the two are distinguishable).
+    await meterFormatDiscoveryChat("format-discovery-dedup-judge", occurredAt, prompt, json.usage);
+
     const content = json.choices?.[0]?.message?.content;
     if (!content) return null;
 

@@ -72,6 +72,56 @@ describe("AdminCostsPerUserSection", () => {
     expect(screen.getAllByText("Metered").length).toBeGreaterThan(0);
   });
 
+  it("S1: a trial row shows the tier suffixed '(trial)' and a granted row '(granted)' so $0 MRR is never read as revenue", async () => {
+    fetchMock.mockResolvedValue(
+      jsonResponse(
+        baseResult({
+          rows: [
+            row({ userId: "u-t", name: "Trialer", currentTier: "MAX", mrrBasis: "trial", currentMrrCents: 0 }),
+            row({ userId: "u-g", name: "Granted", currentTier: "PRO", mrrBasis: "granted", currentMrrCents: 0 }),
+          ],
+          totalUsers: 2,
+        }),
+      ),
+    );
+    render(<AdminCostsPerUserSection />);
+    await waitFor(() => expect(screen.getByText("Trialer")).toBeInTheDocument());
+    expect(screen.getByText("MAX (trial)")).toBeInTheDocument();
+    expect(screen.getByText("PRO (granted)")).toBeInTheDocument();
+  });
+
+  it("S1: a real subscriber row shows the bare tier (no suffix)", async () => {
+    fetchMock.mockResolvedValue(
+      jsonResponse(baseResult({ rows: [row({ currentTier: "MAX", mrrBasis: "subscription" })], totalUsers: 1 })),
+    );
+    render(<AdminCostsPerUserSection />);
+    await waitFor(() => expect(screen.getByText("Alice Creator")).toBeInTheDocument());
+    expect(screen.getByText("MAX")).toBeInTheDocument();
+    expect(screen.queryByText(/MAX \(/)).not.toBeInTheDocument();
+  });
+
+  it("S4: an estimated usage quantity renders the 'Metered est.' badge, never the exact 'Metered' badge", async () => {
+    fetchMock.mockResolvedValue(
+      jsonResponse(
+        baseResult({
+          rows: [
+            row({
+              usage: [
+                { provider: "groq", operation: "chat", model: "llama-3.3-70b-versatile", unit: "input_token", quantity: "500", quality: "metered-estimate" },
+              ],
+            }),
+          ],
+          totalUsers: 1,
+        }),
+      ),
+    );
+    render(<AdminCostsPerUserSection />);
+    await waitFor(() => expect(screen.getByText("Alice Creator")).toBeInTheDocument());
+    expect(screen.getByText("Metered est.")).toBeInTheDocument();
+    // The exact-metered badge must NOT appear for this estimated-only row.
+    expect(screen.queryByText(/^Metered$/)).not.toBeInTheDocument();
+  });
+
   it("empty result set renders the empty-state message, not a broken table", async () => {
     fetchMock.mockResolvedValue(jsonResponse(baseResult()));
     render(<AdminCostsPerUserSection />);

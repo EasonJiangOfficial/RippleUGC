@@ -16,6 +16,8 @@ interface UsageEntry {
   quality: CostDataQuality;
 }
 
+type MrrBasis = "subscription" | "trial" | "granted" | "none";
+
 interface CostPerUserRow {
   userId: string;
   name: string | null;
@@ -26,7 +28,26 @@ interface CostPerUserRow {
   usage: UsageEntry[];
   estCostCents: number;
   currentMrrCents: number;
+  mrrBasis?: MrrBasis;
   marginCents: number;
+}
+
+/**
+ * The tier label + a suffix when the tier is shown but NOT backed by real money
+ * (PR #898 S1): "MAX (trial)" / "PRO (granted)" so an admin never reads a
+ * trial/comp tier as paying revenue. "subscription"/"none"/undefined render the
+ * bare tier.
+ */
+function tierLabel(tier: string, basis: MrrBasis | undefined): string {
+  if (basis === "trial") return `${tier} (trial)`;
+  if (basis === "granted") return `${tier} (granted)`;
+  return tier;
+}
+
+/** The single quality badge for the whole API-usage cell — an estimate wins. */
+function usageCellQuality(usage: UsageEntry[]): CostDataQuality {
+  if (usage.length === 0) return "unavailable";
+  return usage.some((u) => u.quality === "metered-estimate") ? "metered-estimate" : "metered";
 }
 
 interface TierAverage {
@@ -261,7 +282,7 @@ export default function AdminCostsPerUserSection() {
                       <div className="text-themed font-medium">{row.name ?? "—"}</div>
                       <div className="text-themed-dim text-xs">{row.email}</div>
                     </th>
-                    <td className="px-3 py-2 text-themed-muted whitespace-nowrap">{row.currentTier}</td>
+                    <td className="px-3 py-2 text-themed-muted whitespace-nowrap">{tierLabel(row.currentTier, row.mrrBasis)}</td>
                     <td className="px-3 py-2 whitespace-nowrap">
                       <span className="text-themed tabular-nums">{row.posts.qty}</span>{" "}
                       <CostQualityBadge quality={row.posts.quality} />
@@ -272,11 +293,7 @@ export default function AdminCostsPerUserSection() {
                     </td>
                     <td className="px-3 py-2 max-w-xs">
                       <span className="text-themed-muted text-xs">{usageSummary(row.usage)}</span>{" "}
-                      {row.usage.length > 0 ? (
-                        <CostQualityBadge quality="metered" />
-                      ) : (
-                        <CostQualityBadge quality="unavailable" />
-                      )}
+                      <CostQualityBadge quality={usageCellQuality(row.usage)} />
                     </td>
                     <td
                       className={`px-3 py-2 text-right tabular-nums whitespace-nowrap ${

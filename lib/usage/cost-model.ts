@@ -153,6 +153,32 @@ export const RATE_TABLE: readonly RateEntry[] = [
     effectiveDate: "2026-07-17",
     version: 1,
   },
+  // Groq llama-3.3-70b-versatile chat — $0.59 / 1M input tokens, $0.79 / 1M
+  // output tokens (Groq's published console pricing). The help-chat producer
+  // streams, so the QUANTITY is often an ESTIMATE (estimatedQty=true) when Groq
+  // omits a usage payload — the rate itself is Groq's real per-token price, but
+  // verify it against live console.groq.com pricing before relying on the
+  // absolute margin (flagged in CONCERNS — pricing not re-verified this session).
+  {
+    provider: "groq",
+    operation: "chat",
+    model: "llama-3.3-70b-versatile",
+    unit: "input_token",
+    centsPerUnit: centsPer(59, BigInt(1_000_000)),
+    source: "console.groq.com pricing (llama-3.3-70b-versatile input, 2026-07 — VERIFY live)",
+    effectiveDate: "2026-07-17",
+    version: 1,
+  },
+  {
+    provider: "groq",
+    operation: "chat",
+    model: "llama-3.3-70b-versatile",
+    unit: "output_token",
+    centsPerUnit: centsPer(79, BigInt(1_000_000)),
+    source: "console.groq.com pricing (llama-3.3-70b-versatile output, 2026-07 — VERIFY live)",
+    effectiveDate: "2026-07-17",
+    version: 1,
+  },
   // Apify facebook-posts-scraper — NO fixed per-run price is published (actor
   // cost is compute-unit-metered and varies by dataset size). This is a
   // conservative flat per-attempted-run placeholder, NOT a real Apify billing

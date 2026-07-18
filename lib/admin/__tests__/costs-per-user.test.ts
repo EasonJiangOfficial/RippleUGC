@@ -99,16 +99,112 @@ describe("getCostsPerUser", () => {
     expect(result.byCategory).toEqual({ usageCents: 0, storageCents: 0, pfmCents: 0 });
   });
 
-  it("a paying user with zero usage/posts/storage IS included (revenue-only row)", async () => {
+  it("a REAL PRO subscriber (sub_ id, no active trial) with zero usage/posts/storage IS included (revenue-only row)", async () => {
     mocks.prisma.user.findMany.mockResolvedValueOnce([
-      { id: "u-paying", name: "Payer", email: "payer@x.com", plan: "PRO", ...CANDIDATE_SELECT_FIELDS, role: "CREATOR", adminRole: "USER" },
+      {
+        id: "u-paying", name: "Payer", email: "payer@x.com", plan: "PRO",
+        trialEndsAt: null, stripeSubscriptionId: "sub_real", stripePriceId: null,
+        trialDecisionMade: true, role: "CREATOR", adminRole: "USER",
+      },
     ]);
     const result = await getCostsPerUser({ month: CURRENT_MONTH, page: 1, limit: 20 });
     expect(result.rows).toHaveLength(1);
     expect(result.rows[0].userId).toBe("u-paying");
     expect(result.rows[0].currentMrrCents).toBe(6900); // PRO list price $69/mo
+    expect(result.rows[0].mrrBasis).toBe("subscription");
     expect(result.rows[0].estCostCents).toBe(0);
     expect(result.rows[0].marginCents).toBe(6900);
+  });
+
+  it("S1: a PRO user WITHOUT a real Stripe sub (plan-granted, null sub) shows $0 MRR labeled 'granted', tier still displayed — never phantom revenue", async () => {
+    // A revenue-only row still needs SOMETHING to keep it in the table; a
+    // granted PRO with a post this month survives the zero-everything filter.
+    mocks.prisma.scheduledPost.groupBy.mockResolvedValueOnce([{ userId: "u-granted", _count: { _all: 1 } }]);
+    mocks.prisma.user.findMany.mockResolvedValueOnce([
+      {
+        id: "u-granted", name: "Granted", email: "granted@x.com", plan: "PRO",
+        trialEndsAt: null, stripeSubscriptionId: null, stripePriceId: null,
+        trialDecisionMade: true, role: "CREATOR", adminRole: "USER",
+      },
+    ]);
+    const result = await getCostsPerUser({ month: CURRENT_MONTH, page: 1, limit: 20 });
+    expect(result.rows[0].currentTier).toBe("PRO"); // tier shown
+    expect(result.rows[0].currentMrrCents).toBe(0); // but NOT counted as revenue
+    expect(result.rows[0].mrrBasis).toBe("granted");
+  });
+
+  it("S1: an admin-override sentinel sub (non-'sub_') is a grant, not revenue → $0 MRR labeled 'granted'", async () => {
+    mocks.prisma.user.findMany.mockResolvedValueOnce([
+      {
+        id: "u-override", name: "Comp", email: "comp@x.com", plan: "MAX",
+        trialEndsAt: null, stripeSubscriptionId: "admin-override", stripePriceId: null,
+        trialDecisionMade: true, role: "CREATOR", adminRole: "USER",
+      },
+    ]);
+    const result = await getCostsPerUser({ month: CURRENT_MONTH, page: 1, limit: 20 });
+    expect(result.rows[0].currentTier).toBe("MAX");
+    expect(result.rows[0].currentMrrCents).toBe(0);
+    expect(result.rows[0].mrrBasis).toBe("granted");
+  });
+
+  it("S1: an ACTIVE-trial MAX user (no real sub) shows $0 MRR labeled 'trial' — the phantom-$99 bug is gone", async () => {
+    const future = new Date(Date.now() + 5 * 24 * 60 * 60 * 1000);
+    mocks.prisma.user.findMany.mockResolvedValueOnce([
+      {
+        id: "u-trial", name: "Trialer", email: "trial@x.com", plan: "MAX",
+        trialEndsAt: future, stripeSubscriptionId: null, stripePriceId: null,
+        trialDecisionMade: false, role: "CREATOR", adminRole: "USER",
+      },
+    ]);
+    const result = await getCostsPerUser({ month: CURRENT_MONTH, page: 1, limit: 20 });
+    expect(result.rows[0].currentTier).toBe("MAX"); // active trial resolves to MAX
+    expect(result.rows[0].currentMrrCents).toBe(0); // ...but books ZERO revenue
+    expect(result.rows[0].mrrBasis).toBe("trial");
+    expect(result.rows[0].marginCents).toBe(0);
+  });
+
+  it("S1: a real MAX subscriber whose trial ALSO ended is counted (real sub wins over the expired trial window)", async () => {
+    const past = new Date(Date.now() - 24 * 60 * 60 * 1000);
+    mocks.prisma.user.findMany.mockResolvedValueOnce([
+      {
+        id: "u-max", name: "Max Sub", email: "max@x.com", plan: "MAX",
+        trialEndsAt: past, stripeSubscriptionId: "sub_maxreal", stripePriceId: null,
+        trialDecisionMade: true, role: "CREATOR", adminRole: "USER",
+      },
+    ]);
+    const result = await getCostsPerUser({ month: CURRENT_MONTH, page: 1, limit: 20 });
+    expect(result.rows[0].currentMrrCents).toBe(9900); // MAX list price $99/mo
+    expect(result.rows[0].mrrBasis).toBe("subscription");
+  });
+
+  it("S1 parity: a canceled-but-paid-through sub (real sub_, plan MAX, trial ended) is counted EXACTLY as the admin MRR query counts it", async () => {
+    // The admin MRR query (app/api/admin/route.ts) counts revenue when:
+    //   plan ∈ {PRO,MAX} AND stripeSubscriptionId LIKE 'sub_%' AND (trialEndsAt IS NULL OR <= now)
+    // A cancel-at-period-end sub still satisfies all three (planExpiresAt is set
+    // but never consulted), so the dashboard MUST also count it. ONE shared
+    // fixture, asserted against BOTH the admin predicate and the aggregator.
+    const now = Date.now();
+    const shared = {
+      id: "u-cxl", name: "Cancelled", email: "cxl@x.com", plan: "MAX",
+      trialEndsAt: null as Date | null, stripeSubscriptionId: "sub_cxl", stripePriceId: null,
+      trialDecisionMade: true, role: "CREATOR", adminRole: "USER",
+      // planExpiresAt in the future — canceled but paid through. Not read by
+      // either the admin query or the aggregator; present to make the case real.
+      planExpiresAt: new Date(now + 10 * 24 * 60 * 60 * 1000),
+    };
+    // Admin-query predicate, replicated exactly (plan ∈ {PRO,MAX} AND sub_ AND
+    // not in an active trial):
+    const plan: string = shared.plan;
+    const adminCountsAsRevenue =
+      (plan === "PRO" || plan === "MAX") &&
+      shared.stripeSubscriptionId.startsWith("sub_") &&
+      (shared.trialEndsAt === null || shared.trialEndsAt.getTime() <= now);
+    expect(adminCountsAsRevenue).toBe(true);
+
+    mocks.prisma.user.findMany.mockResolvedValueOnce([shared]);
+    const result = await getCostsPerUser({ month: CURRENT_MONTH, page: 1, limit: 20 });
+    expect(result.rows[0].currentMrrCents).toBe(9900); // counted, just like admin
+    expect(result.rows[0].mrrBasis).toBe("subscription");
   });
 
   it("a FREE user with zero usage/posts/storage/revenue is DROPPED entirely (not padded into the table)", async () => {
@@ -263,6 +359,62 @@ describe("getCostsPerUser", () => {
     expect(result.byCategory.pfmCents).toBe(2500);
     expect(result.unallocatedCents).toBe(2500); // u-admin's share folded back
     expect(result.byCategory.pfmCents + result.unallocatedCents).toBe(5000);
+  });
+
+  it("S4: an estimated usage quantity (estimatedQty=true) is labeled 'metered-estimate', an exact one stays 'metered'", async () => {
+    mocks.prisma.usageMonthly.groupBy.mockResolvedValueOnce([{ userId: "u-a" }]);
+    mocks.prisma.usageMonthly.findMany.mockResolvedValueOnce([
+      { userId: "u-a", provider: "groq", operation: "chat", model: "llama-3.3-70b-versatile", unit: "input_token", quantity: BigInt(500), estimatedQty: true },
+      { userId: "u-a", provider: "openai", operation: "chat", model: "gpt-4o-mini", unit: "output_token", quantity: BigInt(200), estimatedQty: false },
+    ]);
+    mocks.prisma.user.findMany.mockResolvedValueOnce([
+      { id: "u-a", name: "A", email: "a@x.com", plan: "FREE", ...CANDIDATE_SELECT_FIELDS },
+    ]);
+    const result = await getCostsPerUser({ month: CURRENT_MONTH, page: 1, limit: 20 });
+    const usage = result.rows[0].usage;
+    const groqEntry = usage.find((u) => u.provider === "groq")!;
+    const openaiEntry = usage.find((u) => u.provider === "openai")!;
+    expect(groqEntry.quality).toBe("metered-estimate");
+    expect(openaiEntry.quality).toBe("metered");
+  });
+
+  it("S5: a PFM-ONLY creator (owns a PFM target this month, but no post/usage/storage this month) gets their OWN row with their $50 allocation — not folded into unallocated", async () => {
+    // The PFM target's ScheduledPost was created in an EARLIER month, so this
+    // creator never surfaces via usersWithPosts. Before the fix they were absent
+    // from the candidate union and their whole $50 folded into unallocatedCents.
+    mocks.prisma.postTarget.findMany.mockResolvedValueOnce([
+      { scheduledPost: { userId: "u-pfmonly" } },
+    ]);
+    mocks.prisma.scheduledPost.groupBy.mockResolvedValueOnce([]); // no posts THIS month
+    // 1st user.findMany = candidatePayingUsers (none); 2nd = fetchUserIdentities([u-pfmonly]).
+    mocks.prisma.user.findMany
+      .mockReset()
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([
+        { id: "u-pfmonly", name: "PFM Only", email: "pfm@x.com", plan: "FREE", ...CANDIDATE_SELECT_FIELDS },
+      ])
+      .mockResolvedValue([]);
+    const result = await getCostsPerUser({ month: CURRENT_MONTH, page: 1, limit: 20 });
+    expect(result.rows).toHaveLength(1);
+    expect(result.rows[0].userId).toBe("u-pfmonly");
+    expect(result.rows[0].estCostCents).toBe(5000); // whole flat fee, only owner
+    expect(result.byCategory.pfmCents).toBe(5000);
+    expect(result.unallocatedCents).toBe(0);
+    expect(result.byCategory.pfmCents + result.unallocatedCents).toBe(5000);
+  });
+
+  it("S5: fetchUserIdentities is queried WITH the PFM owner id in its `in` set (owner is added to the candidate union)", async () => {
+    mocks.prisma.postTarget.findMany.mockResolvedValueOnce([
+      { scheduledPost: { userId: "u-pfmonly" } },
+    ]);
+    mocks.prisma.user.findMany
+      .mockReset()
+      .mockResolvedValueOnce([]) // candidatePayingUsers
+      .mockResolvedValueOnce([]) // fetchUserIdentities (return nothing — just inspect the call)
+      .mockResolvedValue([]);
+    await getCostsPerUser({ month: CURRENT_MONTH, page: 1, limit: 20 });
+    const identityCall = mocks.prisma.user.findMany.mock.calls[1]?.[0];
+    expect(identityCall?.where?.id?.in).toContain("u-pfmonly");
   });
 
   it("zero-PFM-target month: whole $50 is unallocated, no row gets a PFM component", async () => {

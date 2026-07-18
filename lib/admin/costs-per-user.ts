@@ -11,8 +11,13 @@
  * computed in memory from those bulk results — no N+1 round-trip per row.
  */
 import { prisma } from "@/lib/prisma";
-import { effectivePlan, EFFECTIVE_PLAN_SELECT, type Plan } from "@/lib/plan";
-import { monthlyRevenueForSubscription } from "@/lib/pricing-display";
+import {
+  effectivePlan,
+  isRealStripeSubscriptionId,
+  EFFECTIVE_PLAN_SELECT,
+  type Plan,
+} from "@/lib/plan";
+import { monthlyRevenueForSubscription } from "@/lib/pricing-revenue";
 import {
   costUsageRows,
   storageCostCentsExact,
@@ -25,10 +30,28 @@ import { USAGE_METERING_COVERAGE_STARTS_AT } from "@/lib/usage/launch";
 
 export type DataQuality =
   | "metered"
+  // A metered figure whose QUANTITY is an estimate (estimatedQty=true) — the
+  // provider didn't report an exact count (e.g. a streamed Groq chat with no
+  // usage payload), so it's still real usage but the number is approximate.
+  // Distinct from "metered" so the UI never shows an estimate as authoritative.
+  | "metered-estimate"
   | "derived-retained-data"
   | "snapshot-estimate"
   | "allocated-estimate"
   | "unavailable";
+
+/**
+ * WHY a user's `currentMrrCents` is what it is — lets the UI label a tier that
+ * is shown but NOT backed by real money (a trial or an operator grant) so an
+ * admin never reads a trial/comp as revenue.
+ *   - "subscription": a real Stripe `sub_` subscription — genuine MRR.
+ *   - "trial":        an active free trial (tier shown, $0 revenue).
+ *   - "granted":      operator/plan grant with no real sub (admin-override
+ *                     sentinel or a plan tier set without a Stripe sub) — $0.
+ *   - "none":         no revenue basis at all (e.g. a FREE user surfaced by
+ *                     storage/usage) — tier shown plainly, $0, no label needed.
+ */
+export type MrrBasis = "subscription" | "trial" | "granted" | "none";
 
 export interface CostPerUserUsageEntry {
   provider: string;
@@ -49,6 +72,8 @@ export interface CostPerUserRow {
   usage: CostPerUserUsageEntry[];
   estCostCents: number;
   currentMrrCents: number;
+  /** Why currentMrrCents is what it is — see MrrBasis. Drives the tier label. */
+  mrrBasis: MrrBasis;
   marginCents: number;
 }
 
@@ -265,6 +290,15 @@ export async function getCostsPerUser(opts: GetCostsPerUserOptions): Promise<Cos
   for (const id of usageUserIds) if (!payingIds.has(id)) needsIdentity.add(id);
   for (const id of postsByUser.keys()) if (!payingIds.has(id)) needsIdentity.add(id);
   for (const id of storageByUser.keys()) if (!payingIds.has(id)) needsIdentity.add(id);
+  // PFM-target owners are ALSO candidates: a user whose ONLY activity this month
+  // is owning a PFM-accepted target (its ScheduledPost may have been created in
+  // an EARLIER month, so it never surfaces via usersWithPosts) would otherwise
+  // be missing from the union — their allocated $50 share would then fold into
+  // unallocatedCents instead of appearing on their own row. fetchUserIdentities
+  // still applies the creator-class scope (role=CREATOR, adminRole≠ADMIN), so
+  // admin/brand-owned targets resolve to nothing here and correctly fall through
+  // to the excluded-owner fold-back below — the creator-scope rule is preserved.
+  for (const id of pfmTargetsByUser.keys()) if (!payingIds.has(id)) needsIdentity.add(id);
 
   const extraIdentities = await fetchUserIdentities([...needsIdentity]);
 
@@ -297,6 +331,7 @@ export async function getCostsPerUser(opts: GetCostsPerUserOptions): Promise<Cos
             model: true,
             unit: true,
             quantity: true,
+            estimatedQty: true,
           },
         });
   const usageByUser = new Map<string, typeof usageRows>();
@@ -318,6 +353,10 @@ export async function getCostsPerUser(opts: GetCostsPerUserOptions): Promise<Cos
   let storageCentsTotal = 0;
   let pfmCentsTotal = 0;
   const tierBuckets = new Map<string, { count: number; costSum: number; marginSum: number }>();
+  // currentMrrCents is a CURRENT-STATE figure (matches the design doc + the
+  // admin MRR query) — captured once, applied to every row regardless of the
+  // requested month.
+  const nowMs = Date.now();
 
   for (const [userId, u] of allCandidates) {
     const tier = effectivePlan({
@@ -326,19 +365,59 @@ export async function getCostsPerUser(opts: GetCostsPerUserOptions): Promise<Cos
       stripeSubscriptionId: u.stripeSubscriptionId,
       trialDecisionMade: u.trialDecisionMade,
     });
-    const currentMrrCents = Math.round(
-      monthlyRevenueForSubscription({ plan: tier, stripePriceId: u.stripePriceId }) * 100,
-    );
+
+    // Revenue must reflect REAL money (PR #898 S1, overrides the design doc's
+    // "use effectivePlan()" line). currentMrrCents is gated on the SAME predicate
+    // the admin MRR query uses (app/api/admin/route.ts:233 — plan in [PRO,MAX] +
+    // a real `sub_` id + NOT inside an active free trial), so a trial or an
+    // operator comp is never booked as margin-inflating revenue. Using
+    // effectivePlan() (which returns MAX during a trial) booked phantom $99 MRR —
+    // that was the bug. A canceled-but-paid-through sub (still `sub_`, plan still
+    // PRO/MAX, trial ended) is counted here EXACTLY as the admin query counts it.
+    const hasRealSub = isRealStripeSubscriptionId(u.stripeSubscriptionId);
+    const inActiveTrial = u.trialEndsAt !== null && u.trialEndsAt.getTime() > nowMs;
+    const isRevenueSubscriber =
+      hasRealSub && (u.plan === "PRO" || u.plan === "MAX") && !inActiveTrial;
+    const currentMrrCents = isRevenueSubscriber
+      ? Math.round(
+          monthlyRevenueForSubscription({ plan: u.plan, stripePriceId: u.stripePriceId }) * 100,
+        )
+      : 0;
+    // Label the tier when it is shown but NOT backed by real money.
+    const paidTierShown = tier === "PRO" || tier === "MAX" || tier === "ULTRA" || tier === "ADMIN";
+    let mrrBasis: MrrBasis;
+    if (isRevenueSubscriber) mrrBasis = "subscription";
+    else if (inActiveTrial && !hasRealSub) mrrBasis = "trial";
+    else if (paidTierShown || (u.stripeSubscriptionId !== null && !hasRealSub)) mrrBasis = "granted";
+    else mrrBasis = "none";
 
     const postsQty = postsByUser.get(userId) ?? 0;
     const storageBytes = showStorage ? (storageByUser.get(userId) ?? BigInt(0)) : BigInt(0);
     const hasUsage = usageByUser.has(userId);
     const hasRevenue = currentMrrCents > 0;
+    const pfmCostCents = pfmAllocation.allocated.get(userId) ?? 0;
 
-    // "zero-usage users included only when they have revenue" — a candidate
-    // with nothing to show at all (no posts, no storage, no metered usage,
-    // no revenue) is dropped rather than padding the table with empty rows.
-    if (postsQty === 0 && storageBytes === BigInt(0) && !hasUsage && !hasRevenue) {
+    // "zero-usage users included only when they have revenue" — a candidate with
+    // nothing to show at all is dropped rather than padding the table. Three
+    // things still count as "something to show":
+    //   - a PFM allocation (PR #898 S5): a PFM-only creator (only monthly
+    //     activity is owning a PFM-accepted target, whose ScheduledPost may have
+    //     been created in an earlier month) must get their own row so their $50
+    //     is attributed to them, not folded into unallocatedCents;
+    //   - a trial/granted paid tier (PR #898 S1): now that a trial/comp books
+    //     $0 revenue, a zero-activity trial/granted user would otherwise vanish —
+    //     but the whole point of labeling the tier is that the admin SEES these
+    //     users are NOT paying, so keep them and let the "(trial)"/"(granted)"
+    //     label carry the meaning.
+    const showAsTierRow = mrrBasis === "trial" || mrrBasis === "granted";
+    if (
+      postsQty === 0 &&
+      storageBytes === BigInt(0) &&
+      !hasUsage &&
+      !hasRevenue &&
+      pfmCostCents === 0 &&
+      !showAsTierRow
+    ) {
       continue;
     }
 
@@ -348,7 +427,9 @@ export async function getCostsPerUser(opts: GetCostsPerUserOptions): Promise<Cos
       model: r.model,
       unit: r.unit,
       quantity: r.quantity.toString(),
-      quality: "metered" as const,
+      // PR #898 S4: an estimated quantity (provider didn't report an exact count)
+      // must NOT be shown as authoritative "Metered" — reflect estimatedQty.
+      quality: (r.estimatedQty ? "metered-estimate" : "metered") as DataQuality,
     }));
 
     const usageQuantityRows: UsageQuantityRow[] = (usageByUser.get(userId) ?? []).map((r) => ({
@@ -363,7 +444,6 @@ export async function getCostsPerUser(opts: GetCostsPerUserOptions): Promise<Cos
     const usageCostCents = roundCategoryCents(usageCostExact);
 
     const storageCostCents = roundCategoryCents(storageCostCentsExact(storageBytes));
-    const pfmCostCents = pfmAllocation.allocated.get(userId) ?? 0;
 
     const estCostCents = usageCostCents + storageCostCents + pfmCostCents;
     const marginCents = currentMrrCents - estCostCents;
@@ -381,6 +461,7 @@ export async function getCostsPerUser(opts: GetCostsPerUserOptions): Promise<Cos
       usage: usageEntries,
       estCostCents,
       currentMrrCents,
+      mrrBasis,
       marginCents,
     });
 
