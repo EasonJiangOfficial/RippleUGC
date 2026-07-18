@@ -179,7 +179,14 @@ export function JoinStepConnect({
   const pendingRef = useRef(false);
   const pendingPlatformRef = useRef<WizardPlatform | null>(null);
   const pollingRef = useRef(false);
-  const timersRef = useRef<number[]>([]);
+  // The single in-flight 90s connect-cap timer id (null when none armed). A
+  // DEDICATED ref (not an accumulating array) so a NEW connect attempt can
+  // cancel the PRIOR attempt's cap before arming its own — mirroring the
+  // closeWatchRef dispose pattern in runConnect. Without per-attempt
+  // invalidation the cap was cleared only at unmount, so attempt-1's stale cap
+  // survived into a within-90s attempt 2 and could fire against the SHARED
+  // popupRef/pendingRef, clearing attempt 2's live state (R6-NEW-1).
+  const capTimerRef = useRef<number | null>(null);
   const closeWatchRef = useRef<(() => void) | null>(null);
   // The live OAuth popup handle for the in-flight desktop connect (null in
   // same-tab / no-popup mode). Read by the poll finally + 90s cap to decide
@@ -318,7 +325,10 @@ export function JoinStepConnect({
     return () => {
       cancelled = true;
       isMountedRef.current = false;
-      timersRef.current.forEach((t) => window.clearTimeout(t));
+      if (capTimerRef.current !== null) {
+        window.clearTimeout(capTimerRef.current);
+        capTimerRef.current = null;
+      }
       closeWatchRef.current?.();
       closeWatchRef.current = null;
     };
@@ -451,6 +461,15 @@ export function JoinStepConnect({
     (platform: GatedConnectPlatform) => {
       closeWatchRef.current?.();
       closeWatchRef.current = null;
+      // Cancel the PRIOR attempt's 90s cap before arming a new one (R6-NEW-1):
+      // an uncancelled stale cap fires against the SHARED popupRef/pendingRef of
+      // THIS new attempt and can clear its live state. Mirrors the closeWatchRef
+      // dispose directly above; the cap timer was previously cleared only at
+      // unmount, so a within-90s retry inherited attempt-1's live cap.
+      if (capTimerRef.current !== null) {
+        window.clearTimeout(capTimerRef.current);
+        capTimerRef.current = null;
+      }
       // Reset the popup handle up front: a same-tab / popup-blocked launch
       // (redirect path below) leaves it null so the poll finally / cap treat the
       // attempt as no-popup mode (rules 1 & 3).
@@ -519,7 +538,9 @@ export function JoinStepConnect({
           void refreshAccounts();
         }
       }, SPINNER_CAP_MS);
-      timersRef.current = [...timersRef.current, cap];
+      // Track the single active cap so the NEXT attempt (or unmount) can cancel
+      // it; a new attempt's dispose above clears whatever this holds (R6-NEW-1).
+      capTimerRef.current = cap;
     },
     [masterId, onPersistBeforeRedirect, refreshAccounts, isPopupDefinitelyOpen],
   );

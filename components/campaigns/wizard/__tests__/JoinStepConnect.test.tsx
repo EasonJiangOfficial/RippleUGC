@@ -1088,6 +1088,193 @@ describe("R5 — pending lifecycle: no HIDDEN-pending window after a nudge-kicke
   });
 });
 
+describe("R6-NEW-1 — a within-90s second connect cancels the first attempt's stale cap (no cross-attempt clear)", () => {
+  it("HEADLINE: attempt 1 (open) → +80s → attempt 2 (COOP-severed handle) → +15s past attempt-1's 90s mark: attempt-2's pending/connecting state SURVIVES", async () => {
+    vi.useFakeTimers();
+    try {
+      installFetch();
+      const props = baseProps();
+      await act(async () => {
+        render(<JoinStepConnect {...props} />);
+      });
+
+      // Attempt 1 at t=0 (popup open) → cap1 armed, fires at t=90s.
+      act(() => {
+        fireEvent.click(
+          screen.getByRole("button", { name: /Connect Instagram/i }),
+        );
+      });
+      expect(
+        screen.getByRole("button", { name: /^Continue$/i }),
+      ).toBeDisabled();
+
+      // Advance to t=80s — still inside attempt-1's 90s cap window.
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(80_000);
+      });
+
+      // Attempt 2 at t=80s: a within-90s retry. runConnect MUST cancel attempt
+      // 1's cap and arm attempt 2's own (fires t=170s). The SHARED popup handle
+      // then becomes COOP-severed (`.closed` THROWS) — the exact case where a
+      // STALE attempt-1 cap firing at t=90 would read isPopupDefinitelyOpen()
+      // === false and wrongly clear attempt-2's live pending/connecting state.
+      act(() => {
+        fireEvent.click(
+          screen.getByRole("button", { name: /Connect TikTok/i }),
+        );
+      });
+      makePopupClosedThrow();
+
+      // Cross attempt-1's ORIGINAL 90s mark (advance to t=95s). With the fix the
+      // stale cap1 was cancelled, so nothing fires here.
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(15_000);
+      });
+
+      // Attempt-2's in-flight state SURVIVED: spinner up, Continue disabled.
+      expect(
+        screen.getByRole("button", { name: /^Continue$/i }),
+      ).toBeDisabled();
+
+      // Concrete proof pendingRef survived: a later VERIFIED tiktok success is
+      // still recorded (a stale-cap-cleared pendingRef would drop it at
+      // onSignal's `if (!pendingRef.current) return` guard → never attached).
+      act(() => {
+        window.dispatchEvent(
+          new MessageEvent("message", {
+            origin: window.location.origin,
+            data: { type: "oauth_complete", platform: "tiktok", success: true },
+          }),
+        );
+      });
+      await act(async () => {
+        await Promise.resolve();
+      });
+      expect(props.onPlatformConnected).toHaveBeenCalledWith("tiktok");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("attempt 2's OWN cap fires at its own +90s (cap-eligible closed popup) — once, for attempt 2, and never early at attempt-1's mark", async () => {
+    vi.useFakeTimers();
+    try {
+      installFetch();
+      const props = baseProps();
+      await act(async () => {
+        render(<JoinStepConnect {...props} />);
+      });
+
+      // Attempt 1 at t=0.
+      act(() => {
+        fireEvent.click(
+          screen.getByRole("button", { name: /Connect Instagram/i }),
+        );
+      });
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(80_000);
+      });
+
+      // Attempt 2 at t=80s; its popup is CLOSED → cap-eligible
+      // (isPopupDefinitelyOpen() === false), so attempt-2's own cap will fire.
+      act(() => {
+        fireEvent.click(
+          screen.getByRole("button", { name: /Connect TikTok/i }),
+        );
+      });
+      mockPopup.handle.closed = true;
+
+      // Cross attempt-1's ORIGINAL 90s mark (t=95s): the cancelled cap1 must NOT
+      // fire, so attempt 2 is still in flight (Continue disabled).
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(15_000);
+      });
+      expect(
+        screen.getByRole("button", { name: /^Continue$/i }),
+      ).toBeDisabled();
+
+      // Reach attempt-2's OWN cap at t=170s (click2 t=80 + 90): it fires once,
+      // clearing attempt 2's pending + spinner (popup is closed → cap-eligible).
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(80_000);
+      });
+      expect(
+        screen.getByRole("button", { name: /^Continue$/i }),
+      ).not.toBeDisabled();
+
+      // pending cleared by attempt-2's own cap → a later stray success is
+      // ignored (the cap fired exactly once and consumed the attempt).
+      act(() => {
+        window.dispatchEvent(
+          new MessageEvent("message", {
+            origin: window.location.origin,
+            data: { type: "oauth_complete", platform: "tiktok", success: true },
+          }),
+        );
+      });
+      await act(async () => {
+        await Promise.resolve();
+      });
+      expect(props.onPlatformConnected).not.toHaveBeenCalledWith("tiktok");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("negative variant: a NORMAL definitely-open attempt-2 popup also survives attempt-1's 90s mark (later success records)", async () => {
+    vi.useFakeTimers();
+    try {
+      installFetch();
+      const props = baseProps();
+      await act(async () => {
+        render(<JoinStepConnect {...props} />);
+      });
+
+      // Attempt 1 at t=0.
+      act(() => {
+        fireEvent.click(
+          screen.getByRole("button", { name: /Connect Instagram/i }),
+        );
+      });
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(80_000);
+      });
+
+      // Attempt 2 at t=80s with a NORMAL, readable, still-OPEN handle
+      // (mockPopup.handle.closed stays false — definitely open).
+      act(() => {
+        fireEvent.click(
+          screen.getByRole("button", { name: /Connect TikTok/i }),
+        );
+      });
+
+      // Cross attempt-1's original 90s mark (t=95s): attempt 2 stays in flight.
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(15_000);
+      });
+      expect(
+        screen.getByRole("button", { name: /^Continue$/i }),
+      ).toBeDisabled();
+
+      // A later verified tiktok success is recorded — attempt 2 fully survived.
+      act(() => {
+        window.dispatchEvent(
+          new MessageEvent("message", {
+            origin: window.location.origin,
+            data: { type: "oauth_complete", platform: "tiktok", success: true },
+          }),
+        );
+      });
+      await act(async () => {
+        await Promise.resolve();
+      });
+      expect(props.onPlatformConnected).toHaveBeenCalledWith("tiktok");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
 describe("D4 — youtube_no_channel shows specific, non-retryable copy (not the generic retry text)", () => {
   it("renders the create-a-channel guidance, not 'try connecting again'", async () => {
     installFetch();
