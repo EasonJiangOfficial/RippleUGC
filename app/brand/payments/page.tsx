@@ -1407,6 +1407,10 @@ export default function BrandCreatorPaymentsPage() {
             // method (never lock a brand out of the rail they're currently on).
             const disabled =
               savingPayoutMethod || (!ready && !selected);
+            // Wise is greyed because the automated payout integration isn't live
+            // yet (PAYOUT_INTEGRATIONS_ENABLED=false, no UI path connects Wise).
+            // Mark the disabled-unconnected state so the greying is self-explanatory.
+            const showComingSoon = value === "WISE" && !ready && !selected;
             return (
               <button
                 key={value}
@@ -1423,6 +1427,9 @@ export default function BrandCreatorPaymentsPage() {
                 }`}
               >
                 {label}
+                {showComingSoon && (
+                  <span className="ml-1 text-themed-dim">· Coming soon</span>
+                )}
               </button>
             );
           })}
@@ -1430,7 +1437,7 @@ export default function BrandCreatorPaymentsPage() {
         {/* Prerequisite CTAs — deep-link to the setup flows above (the funding card). */}
         {!hasConnectedWise && payoutMethod !== "WISE" && (
           <p className="mt-2 text-xs text-themed-dim">
-            Select Wise below — the card above becomes the Wise connect card, and creators are paid from your Wise balance.
+            Wise payouts aren&apos;t live yet — coming soon you&apos;ll pay creators from your own Wise balance.
           </p>
         )}
         {!hasActiveConnectFunding && payoutMethod !== "STRIPE_CONNECT" && (
