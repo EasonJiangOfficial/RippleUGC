@@ -1,64 +1,33 @@
 /**
- * Migration guard for the PublicCreator (platform, lower(username))
- * expression index: the migration must be strictly ADDITIVE (one guarded
- * CREATE INDEX, no drops/renames/column changes) so drift-safe re-application
- * and parallel-branch ordering can never fail it, and it must actually be an
- * EXPRESSION index on lower("username") — an exact-case column index would
- * not serve case-insensitive handle lookups.
- * Pattern: lib/__tests__/platform-post-permalink-migration.test.ts.
+ * Guard for the PublicCreator (platform, lower(username)) EXPRESSION index,
+ * REPOINTED to the 2026-07-17 baseline.
+ *
+ * The 20260708150000_public_creator_lower_username_idx migration was squashed into
+ * prisma/migrations/20260717000000_baseline (see prisma/migrations/README.md). The
+ * functional index is a carried non-representable object (Prisma cannot express a
+ * functional/expression index). This pins its exact DDL so a future edit that drops
+ * it — or degrades it to an exact-case column index that would not serve
+ * case-insensitive handle lookups — FAILS.
  */
 import { describe, it, expect } from "vitest";
 import { readFileSync } from "fs";
 import { join } from "path";
 
-const MIGRATION = "20260708150000_public_creator_lower_username_idx";
-
 const sql = readFileSync(
-  join(process.cwd(), "prisma", "migrations", MIGRATION, "migration.sql"),
+  join(process.cwd(), "prisma", "migrations", "20260717000000_baseline", "migration.sql"),
   "utf-8",
 );
+const flat = sql.replace(/\s+/g, " ");
 
-describe(`migration ${MIGRATION}`, () => {
-  const statements = sql
-    .split(";")
-    .map((s) =>
-      s
-        .split("\n")
-        .filter((l) => !l.trim().startsWith("--"))
-        .join("\n")
-        .trim(),
-    )
-    .filter((s) => s.length > 0);
-
-  it("contains exactly one guarded CREATE INDEX statement", () => {
-    expect(statements).toHaveLength(1);
-    expect(statements[0]).toContain(
-      'CREATE INDEX IF NOT EXISTS "PublicCreator_platform_lower_username_idx"',
+describe("PublicCreator lower(username) expression index (baseline)", () => {
+  it("carries the guarded expression index on (platform, lower(username))", () => {
+    expect(flat).toMatch(
+      /CREATE INDEX IF NOT EXISTS "PublicCreator_platform_lower_username_idx" ON "PublicCreator" ?\("platform", lower\("username"\)\)/i,
     );
-    expect(statements[0]).toContain('ON "PublicCreator"');
   });
 
-  it("is an EXPRESSION index on (platform, lower(username))", () => {
-    expect(statements[0]).toContain('"platform"');
-    expect(statements[0]).toContain('lower("username")');
-  });
-
-  it("is strictly additive (no destructive keywords)", () => {
-    const upper = sql.toUpperCase();
-    for (const keyword of [
-      "DROP ",
-      "RENAME ",
-      "ALTER TABLE",
-      "ALTER COLUMN",
-      "DELETE ",
-      "UPDATE ",
-      "TRUNCATE",
-    ]) {
-      expect(upper).not.toContain(keyword);
-    }
-  });
-
-  it("does not use CONCURRENTLY (migrations run inside a transaction)", () => {
-    expect(sql.toUpperCase()).not.toContain("CONCURRENTLY");
+  it("is a case-insensitive EXPRESSION index (lower(username)), not an exact-case column index", () => {
+    // The exact-case unique index is separate; this one MUST use lower("username").
+    expect(flat).toMatch(/"PublicCreator_platform_lower_username_idx"[\s\S]*?lower\("username"\)/i);
   });
 });
