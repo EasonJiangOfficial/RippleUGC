@@ -40,24 +40,38 @@
 --     app/api/admin/campaigns/[id]/route.ts's BRAND_CONTROLLED_KEYS has no
 --     approval entries) — an unconditional align can never stomp anything
 --     legitimate.
---   postIntervalMin -> overwritten ONLY WHERE the replica's own value IS
---     NULL AND the master's value IS NOT NULL. An admin may have customized
---     a replica's postIntervalMin directly (it already propagates
---     admin-edit -> replica via BRAND_CONTROLLED_KEYS), so a non-null
---     replica value is preserved untouched even under a brand-sponsored
---     master.
+--   postIntervalMin -> aligned to the master ONLY WHERE the master's value
+--     IS NOT NULL AND the replica's own value is "never deliberately carried":
+--     either NULL, or exactly 120 (the schema DB default,
+--     prisma/schema.prisma postIntervalMin Int? @default(120)). The OLD join
+--     writers never set postIntervalMin on a replica, so every real pre-fix
+--     brand replica holds the non-null DB default 120 — an IS NULL-only guard
+--     would have been a NO-OP on all production-shaped rows (codex delta-gate
+--     P1, CONFIRMED). Using "NULL OR 120" as the "never deliberately carried"
+--     heuristic makes the backfill actually align production rows while still
+--     preserving a DELIBERATE admin override of any OTHER value (an admin PATCH
+--     already propagates admin-edit -> replica via BRAND_CONTROLLED_KEYS), so a
+--     non-null, non-120 replica value survives untouched even under a
+--     brand-sponsored master.
+--     ACCEPTED RESIDUAL (owner-approved, codex P1 disposition): a DELIBERATE
+--     admin per-replica override of EXACTLY 120 under a non-120 master is
+--     indistinguishable from the untouched default, so it gets aligned to the
+--     master's cadence. Brand rules travel; the admin can simply re-set the
+--     replica's cadence after the backfill. This is the sole false-positive of
+--     the 120 heuristic and is intentional.
 --
 -- Never touches: standalone replicas (master.brandId IS NULL) or
 -- COMMUNITY-org replicas (brand.orgType = 'COMMUNITY') — both fail the JOIN/
 -- WHERE and are excluded from the UPDATE entirely (proof:
--- scripts/backfill-brand-approval-carry-proof.mjs, local docker Postgres).
+-- scripts/backfill-brand-approval-carry-proof.ts, local docker Postgres).
 
 UPDATE "Campaign" AS replica
 SET
   "requireApproval" = master."requireApproval",
   "approvalMode" = master."approvalMode",
   "postIntervalMin" = CASE
-    WHEN replica."postIntervalMin" IS NULL AND master."postIntervalMin" IS NOT NULL
+    WHEN master."postIntervalMin" IS NOT NULL
+         AND (replica."postIntervalMin" IS NULL OR replica."postIntervalMin" = 120)
       THEN master."postIntervalMin"
     ELSE replica."postIntervalMin"
   END
