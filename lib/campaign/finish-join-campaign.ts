@@ -13,11 +13,14 @@
  *      cap check below can't be double-spent.
  *   2. Re-validate IN-TX that the caller is creator-capable and the master is
  *      still open / joinable / a real master — fail cleanly with zero rows if any
- *      changed since entry. SELF-JOIN IS ALLOWED (owner report 2026-07-17): a
- *      creator who OWNS an open/master campaign may run the join wizard and end up
- *      with their own linked replica, exactly like any other creator. The master
- *      itself is NEVER mutated — the sole protection kept is the isMaster
- *      name-collision guard in step 6, which blocks LINKING any master (see there).
+ *      changed since entry. SELF-JOIN IS ALLOWED for STANDALONE masters (owner
+ *      report 2026-07-17, NARROWED after Codex R2 #1): a creator who OWNS an open
+ *      STANDALONE (brandId null) master may run the join wizard and end up with
+ *      their own linked replica, exactly like any other creator; the master itself
+ *      is NEVER mutated. A BRANDED master the creator OWNS is REJECTED (OWN_CAMPAIGN)
+ *      — its replica would take the org-root userId===brandId shape and be filtered
+ *      out of every creator surface / rejected by the post + draft writers (an
+ *      unusable campaign), so the carve-out is standalone-only.
  *   3. Re-run the EXISTING own-campaigns plan-cap check IN-TX. Semantics are
  *      unchanged (owner invariant 2026-07-02, lib/plan.ts:212-216): only the
  *      creator's OWN active campaigns (masterCampaignId: null) count — joined
@@ -43,12 +46,13 @@
  *      existing-row rules (lib/campaign/join-campaign.ts:152-197) so the decision
  *      is ATOMIC under the advisory lock. A replica of THIS master was already
  *      handled by step 4, so any row found here is NOT one. SELF-JOIN CARVE-OUT
- *      (owner 2026-07-17): the same-name row can be the MASTER BEING JOINED itself
- *      when the owner keeps — or edits back to — the master's own name; that row
- *      (id === master.id) is dropped BEFORE classification so the flow falls
- *      through to CREATE a same-name replica (the master is exempt from the
- *      active-name partial unique, so a same-name replica is valid). For any OTHER
- *      existing (userId, name) row:
+ *      (owner 2026-07-17, made DETERMINISTIC per Codex R2 #2): the same-name row can
+ *      be the STANDALONE MASTER BEING JOINED itself when the owner keeps — or edits
+ *      back to — the master's own name; the query EXCLUDES it (`id: { not:
+ *      master.id }`) so the master can NEVER be returned and the flow falls through
+ *      to CREATE a same-name replica (the master is exempt from the active-name
+ *      partial unique, so a same-name replica is valid). For any OTHER existing
+ *      (userId, name) row:
  *        - a MASTER the creator OWNS (a DIFFERENT master, id !== master.id) →
  *          NAME_CONFLICT (409): masters are exempt from the active-name unique, so
  *          the collision is valid input, and linking it would assign the master a
@@ -99,6 +103,7 @@ import {
 export type FinishJoinFailureCode =
   | "NOT_CREATOR"
   | "MASTER_NOT_FOUND"
+  | "OWN_CAMPAIGN"
   | "NAME_CONFLICT"
   | "PAY_INVALID"
   | "PLAN_CAP";
@@ -484,14 +489,33 @@ export async function finishJoinOpenCampaign(
         };
       }
 
-      // 2c. SELF-JOIN IS ALLOWED (owner report 2026-07-17). A creator who OWNS
-      //     this master (master.userId === creatorId) may still join it: the
-      //     wizard creates their OWN linked replica (masterCampaignId set), exactly
-      //     like any other joiner. The master row itself is never absorbed or
-      //     mutated — the idempotency lookup (step 3) keys on masterCampaignId so
-      //     the master (masterCampaignId null) is never matched, and the same-name
-      //     carve-out (step 5) drops the master before the isMaster link guard so
-      //     it is never a link target. No ownership rejection here anymore.
+      // 2c. SELF-JOIN carve-out is STANDALONE-ONLY (owner report 2026-07-17,
+      //     NARROWED after Codex R2 #1). A creator who OWNS a STANDALONE master
+      //     (master.brandId === null) may still join it: the wizard creates their
+      //     OWN linked replica (masterCampaignId set), exactly like any other
+      //     joiner. The master row itself is never absorbed or mutated — the
+      //     idempotency lookup (step 3) keys on masterCampaignId so the master
+      //     (masterCampaignId null) is never matched, and the same-name lookup
+      //     (step 5) EXCLUDES the master by id so it is never a link target.
+      //
+      //     A BRANDED master the creator OWNS (master.brandId !== null) is REJECTED:
+      //     its replica would take userId === creatorId, brandId === master.brandId.
+      //     For an org-root branded master (userId === brandId === creatorId) that
+      //     replica is userId === brandId → isOrgRootBrandCampaign(replica) true →
+      //     filtered out of the dashboard / campaigns / finances surfaces and
+      //     rejected by the posts / draft / drive-watch writers (an UNUSABLE
+      //     campaign), or it collides with the exempt-but-isMaster=false legacy
+      //     shape on the partial unique → P2002 500. The root-cause scope of the
+      //     self-join allowance was STANDALONE masters only, so keep OWN_CAMPAIGN
+      //     for the branded case.
+      if (master.userId === creatorId && master.brandId !== null) {
+        return {
+          kind: "fail",
+          code: "OWN_CAMPAIGN",
+          message:
+            "This campaign belongs to your brand — it's already yours. Manage it from your brand's campaigns instead of joining it.",
+        };
+      }
 
       // 3. IDEMPOTENCY FIRST (Codex R2 #1): an ACTIVE replica of THIS master for
       //    this creator — looked up by masterCampaignId INDEPENDENT of the
@@ -541,35 +565,39 @@ export async function finishJoinOpenCampaign(
       //    decision ATOMIC for this creator. A replica of THIS master was already
       //    handled by step 3, so any row found here is NOT one. The scoped P2002
       //    recovery below is only the race backstop against non-lock paths.
-      // SELF-JOIN CARVE-OUT (owner 2026-07-17): the same-name row can be the MASTER
-      // BEING JOINED itself — a creator joining their OWN open campaign whose wizard
-      // name still equals (or was edited back to) the master's own name
-      // (creatorId === master.userId, attemptedName === master.name). The master is
-      // exempt from the active-name partial unique (isMaster=false only), so a
-      // same-name REPLICA is valid input; the master must never be a link target or
-      // conflict. `orderBy: { isMaster: "asc" }` makes findFirst DETERMINISTIC when
-      // both a master and a linkable same-name replica exist for this (userId,
-      // name): the (at most one, per the partial unique) isMaster=false row sorts
-      // FIRST, so a real link/conflict target wins over the exempt master. Only when
-      // the master is the SOLE same-name row does it surface — and the in-memory
-      // guard below then drops it (id === master.id) so the flow falls through to
-      // CREATE the replica, never mutating the master. A DIFFERENT same-name master
-      // the creator owns is still a real NAME_CONFLICT via the isMaster guard below.
-      // (The WHERE keys are unchanged — orderBy keeps the non-owner paths byte-
-      // identical, and the mocked unit clients ignore it and drop the master by id.)
-      const sameNameRow = await tx.campaign.findFirst({
-        where: { userId: creatorId, name: attemptedName, archivedAt: null },
-        orderBy: { isMaster: "asc" },
+      // SELF-JOIN CARVE-OUT (owner 2026-07-17, made DETERMINISTIC per Codex R2 #2):
+      // a STANDALONE creator joining their OWN open master whose wizard name still
+      // equals (or was edited back to) the master's own name would otherwise surface
+      // the MASTER ITSELF as the same-name row (creatorId === master.userId,
+      // attemptedName === master.name). The master is exempt from the active-name
+      // partial unique (isMaster=false only), so a same-name REPLICA is valid input
+      // and the master must NEVER be a link target or conflict. Exclude the master
+      // IN THE QUERY (`id: { not: master.id }`) rather than post-filtering a
+      // findFirst result: an ordering-based carve-out (`orderBy: isMaster asc` then
+      // drop id === master.id) was NON-deterministic when a DIFFERENT active
+      // same-name MASTER the owner ALSO holds tied with the target on the sort key
+      // (both isMaster=true) — findFirst could return either row, so the outcome
+      // depended on Postgres row order (CREATE the replica vs NAME_CONFLICT). With
+      // the target excluded in the WHERE, any row returned is a genuine
+      // conflict/link candidate — the master being joined can never be returned —
+      // and a DIFFERENT same-name master the owner owns is deterministically a
+      // NAME_CONFLICT via the isMaster guard below.
+      const existing = await tx.campaign.findFirst({
+        where: {
+          userId: creatorId,
+          name: attemptedName,
+          archivedAt: null,
+          id: { not: master.id },
+        },
       });
-      const existing =
-        sameNameRow && sameNameRow.id === master.id ? null : sameNameRow;
       if (existing) {
         // Codex R2 #2: a same-name row that is a MASTER the creator OWNS is NEVER
         // a link target — masters are exempt from the active-name unique index, so
         // this collision is valid input, and linking it would assign the master a
         // foreign masterCampaignId and orphan its replicas. Rename-first conflict.
-        // (The master BEING joined was already dropped by the self-join carve-out
-        // above, so any isMaster row reaching here is a DIFFERENT owned master.)
+        // (The master BEING joined was already EXCLUDED by the `id: { not:
+        // master.id }` self-join carve-out above, so any isMaster row reaching here
+        // is a DIFFERENT owned master — deterministically a rename-first conflict.)
         if (existing.isMaster) {
           return {
             kind: "fail",

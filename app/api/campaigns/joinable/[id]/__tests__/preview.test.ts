@@ -195,16 +195,56 @@ describe("preview GET — (e) foreign/hidden/nonexistent → identical 404", () 
     expect(b1).toEqual({ error: "This campaign is not open for joining." });
   });
 
-  it("a master the caller OWNS → 200 with the config (self-join is ALLOWED now — the wizard opens on the owner's own master; owner 2026-07-17)", async () => {
-    store["mine"] = joinableMaster({ id: "mine", userId: SESSION_USER });
+  it("a STANDALONE master the caller OWNS → 200 with the config (self-join is ALLOWED for standalone; the wizard opens on the owner's own master; owner 2026-07-17)", async () => {
+    // brandId null → standalone. The narrowed OWN_CAMPAIGN guard (R2 #1) only
+    // rejects a BRANDED owned master, so a standalone one still previews.
+    store["mine"] = joinableMaster({
+      id: "mine",
+      userId: SESSION_USER,
+      brandId: null,
+    });
     const res = await GET(reqFor("mine"), params("mine"));
     expect(res.status).toBe(200);
     const body = await res.json();
     // The preview returns the master's public config, same as for any creator.
     expect(body.id).toBe("mine");
     expect(body.name).toBe("Acme Open");
+    expect(body.brandId).toBeNull();
     // Still read-only at entry — no write even for the owner.
     expect(campaignCreateMock).not.toHaveBeenCalled();
     expect(campaignUpdateMock).not.toHaveBeenCalled();
+  });
+
+  it("a BRANDED master the caller OWNS → 404 (self-join REJECTED for branded; R2 #1 — its replica would be an unusable org-root-shaped campaign; owner 2026-07-17)", async () => {
+    // brandId non-null + userId === the session user → the narrowed OWN_CAMPAIGN
+    // rejection fires so the wizard never opens for the branded self-join.
+    store["mine-branded"] = joinableMaster({
+      id: "mine-branded",
+      userId: SESSION_USER,
+      brandId: "brand-7",
+    });
+    const res = await GET(reqFor("mine-branded"), params("mine-branded"));
+    expect(res.status).toBe(404);
+    const body = await res.json();
+    // Branded-accurate copy — explains the brand already owns it (NOT the old
+    // "use a different creator account" standalone copy).
+    expect(body.error).toMatch(/your brand/i);
+    // Still zero writes.
+    expect(campaignCreateMock).not.toHaveBeenCalled();
+    expect(campaignUpdateMock).not.toHaveBeenCalled();
+  });
+
+  it("an org-root branded master the caller OWNS (userId === brandId === caller) → 404 (the concrete Codex R2 #1 break)", async () => {
+    // The exact reachable break: a creator-enabled BRAND owner (userId === brandId
+    // === session user) self-joining its own org-root branded master.
+    store["org-root"] = joinableMaster({
+      id: "org-root",
+      userId: SESSION_USER,
+      brandId: SESSION_USER,
+    });
+    const res = await GET(reqFor("org-root"), params("org-root"));
+    expect(res.status).toBe(404);
+    expect((await res.json()).error).toMatch(/your brand/i);
+    expect(campaignCreateMock).not.toHaveBeenCalled();
   });
 });

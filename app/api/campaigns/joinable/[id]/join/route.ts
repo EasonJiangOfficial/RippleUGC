@@ -156,9 +156,11 @@ async function postHandler(req: NextRequest, { params }: Params) {
     // legacy connect-route error body (the wizard shows it inline as finishError,
     // no wizard reopen); PAY_INVALID → 400 (a bad RESULTING pay structure — the
     // same class the other pay writers reject at the edit boundary, Codex R2 #4);
-    // MASTER_NOT_FOUND → 404. (Self-join is now allowed — there is no OWN_CAMPAIGN
-    // rejection anymore; owner 2026-07-17.) Matches the wizard's entry/finish
-    // phase machine.
+    // MASTER_NOT_FOUND + OWN_CAMPAIGN → 404. Self-join is allowed for STANDALONE
+    // masters, but a BRANDED master the caller OWNS is rejected with OWN_CAMPAIGN
+    // (owner 2026-07-17, narrowed after Codex R2 #1) — its replica would be an
+    // unusable org-root-shaped campaign. Matches the wizard's entry/finish phase
+    // machine.
     let status: number;
     if (result.code === "PLAN_CAP" || result.code === "NOT_CREATOR") {
       status = 403;
@@ -167,6 +169,7 @@ async function postHandler(req: NextRequest, { params }: Params) {
     } else if (result.code === "PAY_INVALID") {
       status = 400;
     } else {
+      // MASTER_NOT_FOUND + OWN_CAMPAIGN both surface as 404.
       status = 404;
     }
     return NextResponse.json(

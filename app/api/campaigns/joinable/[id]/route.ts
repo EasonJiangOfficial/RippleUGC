@@ -90,11 +90,24 @@ async function getHandler(_req: Request, { params }: Params) {
     );
   }
 
-  // SELF-JOIN IS ALLOWED (owner report 2026-07-17): a creator who OWNS this open
+  // SELF-JOIN IS ALLOWED for STANDALONE masters (owner report 2026-07-17, NARROWED
+  // after Codex R2 #1): a creator who OWNS this open STANDALONE (brandId null)
   // master may preview and run the wizard exactly like any other creator — the
   // finish-commit (POST .../join) creates their own linked replica without ever
-  // mutating the master. No ownership rejection at entry anymore; the preview
-  // simply returns the master's public config below.
+  // mutating the master. But a BRANDED master the caller OWNS is rejected at entry
+  // so the wizard never opens for it: its replica would take the org-root
+  // userId===brandId shape → filtered out of every creator surface / rejected by
+  // the post + draft writers (an unusable campaign). Mirrors the finish-commit's
+  // OWN_CAMPAIGN guard so entry and finish agree.
+  if (master.userId === userId && master.brandId !== null) {
+    return NextResponse.json(
+      {
+        error:
+          "This campaign belongs to your brand — it's already yours. Manage it from your brand's campaigns instead of joining it.",
+      },
+      { status: 404 },
+    );
+  }
 
   // Shaped for parseWizardCampaign (Decimal money columns serialized to plain
   // numbers). `id` is the master id (the finish-commit target).

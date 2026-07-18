@@ -13,7 +13,9 @@
  *       already-joined → 200 { campaignId }   (idempotent re-join)
  *       PLAN_CAP      → 403 { upgradeRequired }
  *       NOT_CREATOR   → 403 (no upgradeRequired)
- *       MASTER_NOT_FOUND → 404 (self-join is allowed now — no OWN_CAMPAIGN)
+ *       MASTER_NOT_FOUND → 404
+ *       OWN_CAMPAIGN  → 404 (self-join is allowed for STANDALONE masters, but a
+ *                       BRANDED master the caller owns is rejected — R2 #1)
  *   - a malformed pay edit → 400 (never reaches the commit).
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -175,6 +177,20 @@ describe("finish-commit route — status mapping", () => {
     const body = await res.json();
     expect(body.upgradeRequired).toBeUndefined();
     expect(body.error).toBe("This campaign is not open for joining.");
+  });
+
+  it("OWN_CAMPAIGN (branded master the caller owns) → 404 with the branded copy, no upgradeRequired (R2 #1)", async () => {
+    finishJoinOpenCampaignMock.mockResolvedValue({
+      ok: false,
+      code: "OWN_CAMPAIGN",
+      message:
+        "This campaign belongs to your brand — it's already yours. Manage it from your brand's campaigns instead of joining it.",
+    });
+    const res = await POST(req(), params());
+    expect(res.status).toBe(404);
+    const body = await res.json();
+    expect(body.upgradeRequired).toBeUndefined();
+    expect(body.error).toMatch(/your brand/i);
   });
 
 });
