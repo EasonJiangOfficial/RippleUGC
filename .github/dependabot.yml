@@ -22,6 +22,24 @@ updates:
     # No auto-merge configured anywhere — every PR (grouped or major) lands
     # for human review.
 
+  # Standalone npm project (portfolio-scaffold/package.json) — the root
+  # package.json has no `workspaces` key, so the "/" updater above does NOT
+  # cover it. Same weekly / grouped / limit settings.
+  - package-ecosystem: "npm"
+    directory: "/portfolio-scaffold"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+    open-pull-requests-limit: 5
+    groups:
+      minor-and-patch:
+        applies-to: version-updates
+        patterns:
+          - "*"
+        update-types:
+          - "minor"
+          - "patch"
+
   # Workflow action versions in .github/workflows/*.yml.
   - package-ecosystem: "github-actions"
     directory: "/"

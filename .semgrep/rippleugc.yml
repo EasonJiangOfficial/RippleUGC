@@ -15,7 +15,17 @@ rules:
       platform, username, tokenExpiresAt, provider) — see
       app/api/campaigns/route.ts for the fix pattern already applied there.
     patterns:
-      - pattern: '{ include: { connectedAccounts: true, ... }, ... }'
+      # Both the bare-`true` include and the object-form include WITHOUT a
+      # nested `select` return every ConnectedAccount column (the object form
+      # `include: { connectedAccounts: { include: {...} } }` / `{}` is the
+      # same all-columns leak). The `pattern-not` below re-narrows so the
+      # response-safe `connectedAccounts: { select: {...} }` shape does NOT
+      # fire, and `_count.select.connectedAccounts` never matches because it
+      # lives under `select:`, not `include:`.
+      - pattern-either:
+          - pattern: '{ include: { connectedAccounts: true, ... }, ... }'
+          - pattern: '{ include: { connectedAccounts: { ... }, ... }, ... }'
+      - pattern-not: '{ include: { connectedAccounts: { select: {...}, ... }, ... }, ... }'
 
   - id: credential-field-select
     languages: [typescript, javascript]
@@ -97,3 +107,34 @@ rules:
           - pattern: createDecipheriv(...)
           - pattern: require("crypto").createCipheriv(...)
           - pattern: require("crypto").createDecipheriv(...)
+          - pattern: require("node:crypto").createCipheriv(...)
+          - pattern: require("node:crypto").createDecipheriv(...)
+          # Namespace / default-import calls: `crypto.createCipheriv(...)`
+          # where the `$NS` object was imported from "crypto" / "node:crypto"
+          # (import default, import * as, or a `const $NS = require(...)`
+          # binding). The `$NS` metavariable unifies with the import binding,
+          # so an unrelated `foo.createCipheriv` on some other object does
+          # NOT fire.
+          - patterns:
+              - pattern-either:
+                  - pattern: $NS.createCipheriv(...)
+                  - pattern: $NS.createDecipheriv(...)
+              - pattern-either:
+                  - pattern-inside: |
+                      import $NS from "crypto"
+                      ...
+                  - pattern-inside: |
+                      import * as $NS from "crypto"
+                      ...
+                  - pattern-inside: |
+                      import $NS from "node:crypto"
+                      ...
+                  - pattern-inside: |
+                      import * as $NS from "node:crypto"
+                      ...
+                  - pattern-inside: |
+                      const $NS = require("crypto")
+                      ...
+                  - pattern-inside: |
+                      const $NS = require("node:crypto")
+                      ...

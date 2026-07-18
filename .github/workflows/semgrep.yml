@@ -14,6 +14,13 @@ concurrency:
   group: semgrep-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
+# Enforce the read-only token the header comment describes. Under a
+# permissive default workflow-permissions setting, plain `pull_request`
+# does NOT force a read-only GITHUB_TOKEN on its own — this explicit,
+# workflow-scoped grant does. Nothing here writes back to the repo.
+permissions:
+  contents: read
+
 jobs:
   semgrep:
     name: semgrep
