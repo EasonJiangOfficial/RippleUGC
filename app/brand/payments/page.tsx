@@ -1379,7 +1379,7 @@ export default function BrandCreatorPaymentsPage() {
         {payoutMethod === "WISE" && (!hasConnectedWise || !wisePayoutsEnabled) && (
           <div className="mb-3 rounded-xl border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-700 dark:text-amber-300">
             {!hasConnectedWise
-              ? "Wise is your selected payout method, but it isn't connected. Closing a cycle will leave payments for manual payout until you connect Wise."
+              ? "Wise is your selected payout method, but automated Wise payouts aren't live yet. Closing a cycle will leave payments for manual payout until Wise payouts launch."
               : "Wise payouts are temporarily disabled. Closing a cycle will leave payments for manual payout until they're re-enabled."}
           </div>
         )}
@@ -1407,6 +1407,10 @@ export default function BrandCreatorPaymentsPage() {
             // method (never lock a brand out of the rail they're currently on).
             const disabled =
               savingPayoutMethod || (!ready && !selected);
+            // Wise is greyed because the automated payout integration isn't live
+            // yet (PAYOUT_INTEGRATIONS_ENABLED=false, no UI path connects Wise).
+            // Mark the disabled-unconnected state so the greying is self-explanatory.
+            const showComingSoon = value === "WISE" && !ready && !selected;
             return (
               <button
                 key={value}
@@ -1423,6 +1427,9 @@ export default function BrandCreatorPaymentsPage() {
                 }`}
               >
                 {label}
+                {showComingSoon && (
+                  <span className="ml-1 text-themed-dim">· Coming soon</span>
+                )}
               </button>
             );
           })}
@@ -1430,7 +1437,7 @@ export default function BrandCreatorPaymentsPage() {
         {/* Prerequisite CTAs — deep-link to the setup flows above (the funding card). */}
         {!hasConnectedWise && payoutMethod !== "WISE" && (
           <p className="mt-2 text-xs text-themed-dim">
-            Connect Wise in the card above to pay creators from your Wise balance.
+            Wise payouts aren&apos;t live yet — coming soon you&apos;ll pay creators from your own Wise balance.
           </p>
         )}
         {!hasActiveConnectFunding && payoutMethod !== "STRIPE_CONNECT" && (
