@@ -46,6 +46,17 @@ export async function GET(req: NextRequest) {
       ? platformParam.toLowerCase()
       : "post_for_me";
 
+  // Route FAILURES back to the SAME destination a success would (the validated
+  // returnUrlBase), preserving the error code — so a same-tab (mobile /
+  // popup-blocked) join-wizard connect that fails lands back IN the wizard to
+  // retry instead of being ejected to /accounts (P2-2). returnUrlBase is the
+  // cookie's allow-listed wizard path when present, else the default /accounts,
+  // so non-wizard connects are byte-identical to before. The error code is a
+  // fixed slug (no user input), so simple concatenation is safe.
+  const failSep = returnUrlBase.includes("?") ? "&" : "?";
+  const failUrl = (code: string): string =>
+    `${nextAuthUrl}${returnUrlBase}${failSep}error=${code}`;
+
   try {
     if (isExplicitFailure) {
       console.warn(
@@ -54,7 +65,7 @@ export async function GET(req: NextRequest) {
       );
       const failRes = popupCloseOrRedirect(
         req,
-        `${nextAuthUrl}/accounts?error=post_for_me_failed`,
+        failUrl("post_for_me_failed"),
         platformSlug,
         false,
       );
@@ -141,12 +152,14 @@ export async function GET(req: NextRequest) {
     }
 
     if (platformParam && !result.requestedPlatformPresent) {
-      return popupCloseOrRedirect(
+      const wrongRes = popupCloseOrRedirect(
         req,
-        `${nextAuthUrl}/accounts?error=wrong_platform`,
+        failUrl("wrong_platform"),
         platformSlug,
         false,
       );
+      wrongRes.cookies.delete("pfm_return");
+      return wrongRes;
     }
 
     // returnUrlBase may already carry a query string (the join wizard returns to
@@ -178,7 +191,7 @@ export async function GET(req: NextRequest) {
     );
     const errRes = popupCloseOrRedirect(
       req,
-      `${nextAuthUrl}/accounts?error=post_for_me_failed`,
+      failUrl("post_for_me_failed"),
       platformSlug,
       false,
     );

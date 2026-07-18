@@ -24,6 +24,14 @@ import {
   normalizeWizardPlatforms,
 } from "@/lib/campaign/attach-wizard-accounts";
 
+// The helper's default marker resolver reads Redis (getPfmLinkedAccount). Mock
+// the whole module so unit tests stay hermetic: the 2-arg calls below get a
+// null marker (→ newest-orphan fallback), and the marker-preference tests pass
+// an explicit resolver as the 3rd arg instead.
+vi.mock("@/lib/oauth-pfm-pending-attach", () => ({
+  getPfmLinkedAccount: vi.fn(async () => null),
+}));
+
 /** A stateful in-memory ConnectedAccount + Campaign fake for the helper. */
 interface FakeAccount {
   id: string;
@@ -32,6 +40,8 @@ interface FakeAccount {
   campaignId: string | null;
   disconnectedAt: Date | null;
   createdAt: Date;
+  /** PFM provider-account id — matched by the server-verified marker path. */
+  providerAccountId?: string;
 }
 interface FakeCampaign {
   id: string;
@@ -43,6 +53,14 @@ interface FakeCampaign {
 function makeDb(opts: {
   accounts: FakeAccount[];
   campaigns: FakeCampaign[];
+  /**
+   * Model a CONCURRENT bind landing in the gap between the orphan findFirst and
+   * the conditional claim: when the orphan lookup (campaignId:null) returns the
+   * named row, flip the underlying row's campaignId to `toCampaignId` AFTER the
+   * caller has observed it orphaned. The subsequent conditional updateMany must
+   * then match nothing (never-steal).
+   */
+  bindOrphanOnLookup?: { id: string; toCampaignId: string };
 }) {
   const accounts = opts.accounts.map((a) => ({ ...a }));
   const campaigns = opts.campaigns.map((c) => ({ ...c }));
@@ -84,6 +102,11 @@ function makeDb(opts: {
           return false;
         if (where.disconnectedAt === null && a.disconnectedAt !== null)
           return false;
+        if (
+          typeof where.providerAccountId === "string" &&
+          a.providerAccountId !== where.providerAccountId
+        )
+          return false;
         return true;
       });
       if (orderBy?.createdAt === "desc") {
@@ -91,7 +114,19 @@ function makeDb(opts: {
           (x, y) => y.createdAt.getTime() - x.createdAt.getTime(),
         );
       }
-      return rows[0] ? { ...rows[0] } : null;
+      const picked = rows[0] ? { ...rows[0] } : null;
+      // Concurrent-bind interleave: after the orphan lookup observes the row
+      // orphaned, a different writer binds it (in-place) before our claim runs.
+      if (
+        picked &&
+        where.campaignId === null &&
+        opts.bindOrphanOnLookup &&
+        picked.id === opts.bindOrphanOnLookup.id
+      ) {
+        const live = accounts.find((a) => a.id === picked.id);
+        if (live) live.campaignId = opts.bindOrphanOnLookup.toCampaignId;
+      }
+      return picked;
     },
   );
 
@@ -103,10 +138,34 @@ function makeDb(opts: {
       where: { id: string };
       data: { campaignId: string };
     }) => {
+      // UNCONDITIONAL write — retained only so the mutation smoke check (revert
+      // the helper to update({where:{id}})) can be exercised; the helper now
+      // uses updateMany with a pre-state guard instead.
       const row = accounts.find((a) => a.id === where.id);
       if (row) row.campaignId = data.campaignId;
       updateSpy(where, data);
       return row ? { ...row } : null;
+    },
+  );
+
+  const connectedAccountUpdateMany = vi.fn(
+    async ({
+      where,
+      data,
+    }: {
+      where: Record<string, unknown>;
+      data: { campaignId: string };
+    }) => {
+      let count = 0;
+      for (const a of accounts) {
+        if (where.id !== undefined && a.id !== where.id) continue;
+        if (where.userId !== undefined && a.userId !== where.userId) continue;
+        if (where.campaignId === null && a.campaignId !== null) continue;
+        if (where.disconnectedAt === null && a.disconnectedAt !== null) continue;
+        a.campaignId = data.campaignId;
+        count += 1;
+      }
+      return { count };
     },
   );
 
@@ -116,12 +175,14 @@ function makeDb(opts: {
       connectedAccount: {
         findFirst: connectedAccountFindFirst,
         update: connectedAccountUpdate,
+        updateMany: connectedAccountUpdateMany,
       },
     } as never,
     accounts,
     updateSpy,
     campaignFindFirst,
     connectedAccountUpdate,
+    connectedAccountUpdateMany,
   };
 }
 
@@ -145,7 +206,7 @@ describe("normalizeWizardPlatforms", () => {
 
 describe("happy path — orphans adopt onto the replica", () => {
   it("attaches BOTH connected accounts to the replica (master never mutated)", async () => {
-    const { db, accounts, connectedAccountUpdate, campaignFindFirst } = makeDb({
+    const { db, accounts, connectedAccountUpdateMany, campaignFindFirst } = makeDb({
       campaigns: [
         { id: "replica-1", userId: "creator", isMaster: false, name: "Rep" },
       ],
@@ -183,7 +244,7 @@ describe("happy path — orphans adopt onto the replica", () => {
     // Both rows now point at the replica.
     expect(accounts.find((a) => a.id === "ig-1")?.campaignId).toBe("replica-1");
     expect(accounts.find((a) => a.id === "tt-1")?.campaignId).toBe("replica-1");
-    expect(connectedAccountUpdate).toHaveBeenCalledTimes(2);
+    expect(connectedAccountUpdateMany).toHaveBeenCalledTimes(2);
     // Ownership was verified against the caller's userId.
     expect(campaignFindFirst).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -228,7 +289,7 @@ describe("happy path — orphans adopt onto the replica", () => {
 
 describe("security — ownership + tenancy fences", () => {
   it("refuses when the campaign is not owned by the caller (ZERO writes)", async () => {
-    const { db, connectedAccountUpdate } = makeDb({
+    const { db, connectedAccountUpdateMany } = makeDb({
       campaigns: [
         { id: "replica-1", userId: "OTHER_USER", isMaster: false, name: "Rep" },
       ],
@@ -249,11 +310,11 @@ describe("security — ownership + tenancy fences", () => {
     );
     expect(result.attached).toEqual([]);
     expect(result.boundElsewhere).toEqual([]);
-    expect(connectedAccountUpdate).not.toHaveBeenCalled();
+    expect(connectedAccountUpdateMany).not.toHaveBeenCalled();
   });
 
   it("cannot adopt ANOTHER user's account (userId-fenced query)", async () => {
-    const { db, connectedAccountUpdate } = makeDb({
+    const { db, connectedAccountUpdateMany } = makeDb({
       campaigns: [
         { id: "replica-1", userId: "creator", isMaster: false, name: "Rep" },
       ],
@@ -274,11 +335,11 @@ describe("security — ownership + tenancy fences", () => {
       db,
     );
     expect(result.attached).toEqual([]);
-    expect(connectedAccountUpdate).not.toHaveBeenCalled();
+    expect(connectedAccountUpdateMany).not.toHaveBeenCalled();
   });
 
   it("refuses to attach into a MASTER row (never mutate the master)", async () => {
-    const { db, connectedAccountUpdate } = makeDb({
+    const { db, connectedAccountUpdateMany } = makeDb({
       campaigns: [
         { id: "master-1", userId: "creator", isMaster: true, name: "Master" },
       ],
@@ -298,13 +359,13 @@ describe("security — ownership + tenancy fences", () => {
       db,
     );
     expect(result.attached).toEqual([]);
-    expect(connectedAccountUpdate).not.toHaveBeenCalled();
+    expect(connectedAccountUpdateMany).not.toHaveBeenCalled();
   });
 });
 
 describe("bound-elsewhere — reported, never moved", () => {
   it("reports an account actively bound to a DIFFERENT campaign; no write", async () => {
-    const { db, accounts, connectedAccountUpdate } = makeDb({
+    const { db, accounts, connectedAccountUpdateMany } = makeDb({
       campaigns: [
         { id: "replica-1", userId: "creator", isMaster: false, name: "Rep" },
         { id: "camp-A", userId: "creator", isMaster: false, name: "Campaign A" },
@@ -335,13 +396,13 @@ describe("bound-elsewhere — reported, never moved", () => {
     ]);
     // The in-use account was NOT moved.
     expect(accounts.find((a) => a.id === "ig-bound")?.campaignId).toBe("camp-A");
-    expect(connectedAccountUpdate).not.toHaveBeenCalled();
+    expect(connectedAccountUpdateMany).not.toHaveBeenCalled();
   });
 });
 
 describe("one-per-platform + zero-connect", () => {
   it("no-ops when the replica already has an active account on the platform", async () => {
-    const { db, connectedAccountUpdate } = makeDb({
+    const { db, connectedAccountUpdateMany } = makeDb({
       campaigns: [
         { id: "replica-1", userId: "creator", isMaster: false, name: "Rep" },
       ],
@@ -369,11 +430,11 @@ describe("one-per-platform + zero-connect", () => {
       db,
     );
     expect(result.attached).toEqual([]);
-    expect(connectedAccountUpdate).not.toHaveBeenCalled();
+    expect(connectedAccountUpdateMany).not.toHaveBeenCalled();
   });
 
   it("empty platform hint → ZERO db calls (zero-connect finish unchanged)", async () => {
-    const { db, campaignFindFirst, connectedAccountUpdate } = makeDb({
+    const { db, campaignFindFirst, connectedAccountUpdateMany } = makeDb({
       campaigns: [
         { id: "replica-1", userId: "creator", isMaster: false, name: "Rep" },
       ],
@@ -385,6 +446,189 @@ describe("one-per-platform + zero-connect", () => {
     );
     expect(result).toEqual({ attached: [], boundElsewhere: [] });
     expect(campaignFindFirst).not.toHaveBeenCalled();
-    expect(connectedAccountUpdate).not.toHaveBeenCalled();
+    expect(connectedAccountUpdateMany).not.toHaveBeenCalled();
+  });
+});
+
+describe("P1-2 — prefer the server-verified webhook marker over newest-first", () => {
+  it("attaches the MARKED (older, reconnected) orphan, not a newer unrelated one", async () => {
+    // Two IG orphans: ig-old is the account the creator just RECONNECTED (its
+    // upsert kept the original June createdAt); ig-new is an unrelated newer
+    // orphan. Newest-first would wrongly pick ig-new — the marker names ig-old.
+    const { db, accounts } = makeDb({
+      campaigns: [
+        { id: "replica-1", userId: "creator", isMaster: false, name: "Rep" },
+      ],
+      accounts: [
+        {
+          id: "ig-old",
+          userId: "creator",
+          platform: "INSTAGRAM",
+          campaignId: null,
+          disconnectedAt: null,
+          createdAt: new Date("2026-06-01T00:00:00Z"),
+          providerAccountId: "pfm-OLD",
+        },
+        {
+          id: "ig-new",
+          userId: "creator",
+          platform: "INSTAGRAM",
+          campaignId: null,
+          disconnectedAt: null,
+          createdAt: new Date("2026-07-10T00:00:00Z"),
+          providerAccountId: "pfm-NEW",
+        },
+      ],
+    });
+    const result = await attachWizardConnectedAccounts(
+      { creatorId: "creator", campaignId: "replica-1", platforms: ["INSTAGRAM"] },
+      db,
+      async () => "pfm-OLD", // webhook marker → the just-reconnected account
+    );
+    expect(result.attached.map((a) => a.id)).toEqual(["ig-old"]);
+    expect(accounts.find((a) => a.id === "ig-old")?.campaignId).toBe("replica-1");
+    // The newer, unrelated orphan is left untouched.
+    expect(accounts.find((a) => a.id === "ig-new")?.campaignId).toBeNull();
+  });
+
+  it("falls back to the NEWEST orphan when the marker is absent (documented)", async () => {
+    const { db, accounts } = makeDb({
+      campaigns: [
+        { id: "replica-1", userId: "creator", isMaster: false, name: "Rep" },
+      ],
+      accounts: [
+        {
+          id: "ig-old",
+          userId: "creator",
+          platform: "INSTAGRAM",
+          campaignId: null,
+          disconnectedAt: null,
+          createdAt: new Date("2026-06-01T00:00:00Z"),
+          providerAccountId: "pfm-OLD",
+        },
+        {
+          id: "ig-new",
+          userId: "creator",
+          platform: "INSTAGRAM",
+          campaignId: null,
+          disconnectedAt: null,
+          createdAt: new Date("2026-07-10T00:00:00Z"),
+          providerAccountId: "pfm-NEW",
+        },
+      ],
+    });
+    const result = await attachWizardConnectedAccounts(
+      { creatorId: "creator", campaignId: "replica-1", platforms: ["INSTAGRAM"] },
+      db,
+      async () => null, // no marker → newest-first fallback
+    );
+    expect(result.attached.map((a) => a.id)).toEqual(["ig-new"]);
+    expect(accounts.find((a) => a.id === "ig-new")?.campaignId).toBe("replica-1");
+  });
+
+  it("REFUSES a marker pointing at ANOTHER user's row (fence holds → fallback)", async () => {
+    // The marker (read from the CREATOR's key) resolves to a providerAccountId
+    // that only exists on a DIFFERENT user's row. The userId fence must reject
+    // it — the victim row is never touched, and the creator's own orphan is
+    // adopted via the newest-first fallback instead.
+    const { db, accounts } = makeDb({
+      campaigns: [
+        { id: "replica-1", userId: "creator", isMaster: false, name: "Rep" },
+      ],
+      accounts: [
+        {
+          id: "ig-victim",
+          userId: "victim",
+          platform: "INSTAGRAM",
+          campaignId: null,
+          disconnectedAt: null,
+          createdAt: T0,
+          providerAccountId: "pfm-FOREIGN",
+        },
+        {
+          id: "ig-mine",
+          userId: "creator",
+          platform: "INSTAGRAM",
+          campaignId: null,
+          disconnectedAt: null,
+          createdAt: T0,
+          providerAccountId: "pfm-MINE",
+        },
+      ],
+    });
+    const result = await attachWizardConnectedAccounts(
+      { creatorId: "creator", campaignId: "replica-1", platforms: ["INSTAGRAM"] },
+      db,
+      async () => "pfm-FOREIGN", // marker names a foreign row
+    );
+    // Cross-tenant fence: victim untouched.
+    expect(accounts.find((a) => a.id === "ig-victim")?.campaignId).toBeNull();
+    // Creator's own orphan adopted via fallback.
+    expect(result.attached.map((a) => a.id)).toEqual(["ig-mine"]);
+    expect(accounts.find((a) => a.id === "ig-mine")?.campaignId).toBe("replica-1");
+  });
+});
+
+describe("P1-3 — never steal an orphan bound by a concurrent writer", () => {
+  it("skips (no steal, no false attach) when the row is bound between lookup and claim", async () => {
+    // ig-1 is orphaned when the finish looks it up, but a concurrent
+    // finish/assignment binds it to camp-X in the gap before our conditional
+    // claim. The claim's WHERE (campaignId:null) must then match nothing.
+    const { db, accounts, connectedAccountUpdateMany } = makeDb({
+      campaigns: [
+        { id: "replica-1", userId: "creator", isMaster: false, name: "Rep" },
+        { id: "camp-X", userId: "creator", isMaster: false, name: "Campaign X" },
+      ],
+      accounts: [
+        {
+          id: "ig-1",
+          userId: "creator",
+          platform: "INSTAGRAM",
+          campaignId: null,
+          disconnectedAt: null,
+          createdAt: T0,
+          providerAccountId: "pfm-1",
+        },
+      ],
+      bindOrphanOnLookup: { id: "ig-1", toCampaignId: "camp-X" },
+    });
+    const result = await attachWizardConnectedAccounts(
+      { creatorId: "creator", campaignId: "replica-1", platforms: ["INSTAGRAM"] },
+      db,
+      async () => null, // exercise the newest-first + atomic-claim path
+    );
+    // Lost the race: NOT reported attached, and NOT stolen off camp-X.
+    expect(result.attached).toEqual([]);
+    expect(result.boundElsewhere).toEqual([]);
+    expect(accounts.find((a) => a.id === "ig-1")?.campaignId).toBe("camp-X");
+    // The conditional claim WAS attempted (and matched nothing).
+    expect(connectedAccountUpdateMany).toHaveBeenCalledTimes(1);
+  });
+
+  it("attaches normally when no concurrent writer intervenes", async () => {
+    const { db, accounts, connectedAccountUpdateMany } = makeDb({
+      campaigns: [
+        { id: "replica-1", userId: "creator", isMaster: false, name: "Rep" },
+      ],
+      accounts: [
+        {
+          id: "ig-1",
+          userId: "creator",
+          platform: "INSTAGRAM",
+          campaignId: null,
+          disconnectedAt: null,
+          createdAt: T0,
+          providerAccountId: "pfm-1",
+        },
+      ],
+    });
+    const result = await attachWizardConnectedAccounts(
+      { creatorId: "creator", campaignId: "replica-1", platforms: ["INSTAGRAM"] },
+      db,
+      async () => null,
+    );
+    expect(result.attached.map((a) => a.id)).toEqual(["ig-1"]);
+    expect(accounts.find((a) => a.id === "ig-1")?.campaignId).toBe("replica-1");
+    expect(connectedAccountUpdateMany).toHaveBeenCalledTimes(1);
   });
 });

@@ -16,6 +16,7 @@ import { migrateLinksAfterReconnect } from "@/lib/matching/migrate-links";
 import { requireDefined } from "@/lib/guards";
 import { verifyOAuthNonce } from "@/lib/oauth-state";
 import { popupCloseOrRedirect } from "@/lib/oauth-callback";
+import { readWizardReturnCookie } from "@/lib/oauth-pfm-return";
 import { findConflictingClaim } from "@/lib/connected-account/claim-guard";
 import { recordFingerprintAndEnforce } from "@/lib/connected-account/trial-fingerprint";
 import { isReviewer } from "@/lib/feature-flags";
@@ -284,12 +285,24 @@ async function youtubeCallbackHandler(req: NextRequest) {
       userId: userId!,
     });
 
+    // Account-level connect may carry a validated wizard return (join wizard's
+    // inline connect); campaign connects always return to the campaign (P2-1).
+    const wizardReturn = readWizardReturnCookie(req);
+    const successBase = campaignId
+      ? `/campaigns/${campaignId}`
+      : wizardReturn ?? "/accounts";
+    const successSep = successBase.includes("?") ? "&" : "?";
     const redirect = recycled
       ? `/accounts?success=youtube&notice=trial_recycled`
-      : campaignId
-        ? `/campaigns/${campaignId}?success=youtube`
-        : `/accounts?success=youtube`;
-    return popupCloseOrRedirect(req, `${process.env.NEXTAUTH_URL}${redirect}`, "youtube", true);
+      : `${successBase}${successSep}success=youtube`;
+    const res = popupCloseOrRedirect(
+      req,
+      `${process.env.NEXTAUTH_URL}${redirect}`,
+      "youtube",
+      true,
+    );
+    res.cookies.delete("wizard_return");
+    return res;
   } catch (err: unknown) {
     const axErr = isAxiosError(err) ? err : null;
     const detail =

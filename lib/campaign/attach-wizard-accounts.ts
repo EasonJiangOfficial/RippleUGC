@@ -31,6 +31,19 @@ import {
   decideCampaignAttach,
   type BoundElsewhereOutcome,
 } from "@/lib/providers/pfm-reconcile";
+import { getPfmLinkedAccount } from "@/lib/oauth-pfm-pending-attach";
+
+/**
+ * Resolve the SERVER-VERIFIED just-linked PFM provider-account id for a
+ * (creator, platform) — the webhook-recorded marker. Injectable so unit tests
+ * stay hermetic (no Redis); defaults to the real Redis-backed reader, which
+ * FAILS OPEN (returns null) so the newest-orphan fallback always applies when
+ * no marker exists / Redis is down.
+ */
+type LinkedAccountResolver = (
+  userId: string,
+  platform: Platform,
+) => Promise<string | null>;
 
 /** Platforms the wizard can connect — mirrors the accounts-page connect set. */
 const VALID_PLATFORMS: readonly Platform[] = [
@@ -82,6 +95,7 @@ type AttachWizardDb = Pick<PrismaClient, "campaign" | "connectedAccount">;
 export async function attachWizardConnectedAccounts(
   input: AttachWizardInput,
   db: AttachWizardDb = prisma,
+  getLinkedAccountId: LinkedAccountResolver = getPfmLinkedAccount,
 ): Promise<AttachWizardResult> {
   const { creatorId, campaignId } = input;
   const platforms = normalizeWizardPlatforms(input.platforms as string[]);
@@ -109,19 +123,46 @@ export async function attachWizardConnectedAccounts(
     });
     if (occupied) continue;
 
-    // Prefer an ORPHANED account of this platform (the just-connected inline
-    // account is orphaned — no campaign existed at connect time). Newest first
-    // so a fresh connect wins over an older orphan.
-    const orphan = await db.connectedAccount.findFirst({
-      where: {
-        userId: creatorId,
-        platform,
-        campaignId: null,
-        disconnectedAt: null,
-      },
-      orderBy: { createdAt: "desc" },
-      select: { id: true, campaignId: true, disconnectedAt: true },
-    });
+    // Pick the ORPHANED account of this platform to adopt (the just-connected
+    // inline account is orphaned — no campaign existed at connect time).
+    //
+    // Prefer the SERVER-VERIFIED identity the PFM webhook recorded for THIS
+    // connect — a marker keyed by (creator, platform) holding the exact PFM
+    // providerAccountId it just linked. Newest-first alone is WRONG when the
+    // just-connected account is a RECONNECT: an upsert keeps the row's original
+    // createdAt, so a newer, unrelated orphan on the same platform would win the
+    // slot and the campaign would post from the wrong account. The marker names
+    // the precise row. It stays FULLY FENCED (same creator, orphaned, active) so
+    // a stale/foreign/last-writer-wins marker can never bind the wrong account —
+    // it simply matches nothing and we fall back to newest-first.
+    let orphan:
+      | { id: string; campaignId: string | null; disconnectedAt: Date | null }
+      | null = null;
+    const linkedProviderAccountId = await getLinkedAccountId(creatorId, platform);
+    if (linkedProviderAccountId) {
+      orphan = await db.connectedAccount.findFirst({
+        where: {
+          userId: creatorId,
+          platform,
+          campaignId: null,
+          disconnectedAt: null,
+          providerAccountId: linkedProviderAccountId,
+        },
+        select: { id: true, campaignId: true, disconnectedAt: true },
+      });
+    }
+    if (!orphan) {
+      orphan = await db.connectedAccount.findFirst({
+        where: {
+          userId: creatorId,
+          platform,
+          campaignId: null,
+          disconnectedAt: null,
+        },
+        orderBy: { createdAt: "desc" },
+        select: { id: true, campaignId: true, disconnectedAt: true },
+      });
+    }
 
     if (orphan) {
       // decideCampaignAttach on an orphaned (campaignId null) row returns
@@ -131,11 +172,26 @@ export async function attachWizardConnectedAccounts(
         campaignId,
       );
       if (decision.action === "attach") {
-        await db.connectedAccount.update({
-          where: { id: orphan.id },
+        // ATOMIC CLAIM (mirrors pfm-reconcile's occupied-slot updateMany): the
+        // findFirst→update gap is racy — a concurrent finish/assignment could
+        // bind this orphan in between, and an UNCONDITIONAL update({ where:{id} })
+        // would silently STEAL it off that campaign, violating the never-steal
+        // invariant. Assert the EXACT pre-state in the WHERE (this row, this
+        // creator, still orphaned, still active). count===0 means we lost the
+        // race → skip, and do NOT report it attached (no false success on a row
+        // some other writer now owns).
+        const claim = await db.connectedAccount.updateMany({
+          where: {
+            id: orphan.id,
+            userId: creatorId,
+            campaignId: null,
+            disconnectedAt: null,
+          },
           data: { campaignId },
         });
-        attached.push({ id: orphan.id, platform });
+        if (claim.count === 1) {
+          attached.push({ id: orphan.id, platform });
+        }
       }
       continue;
     }

@@ -23,6 +23,7 @@ import {
   PFM_CONFIRM_PARAM,
   pfmAccountChoiceInterstitial,
   setPfmReturnCookie,
+  setWizardReturnCookie,
   safeWizardReturnUrl,
 } from "@/lib/oauth-pfm-return";
 import { setPfmPendingAttach } from "@/lib/oauth-pfm-pending-attach";
@@ -126,5 +127,11 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
   });
 
   console.log(`[oauth/youtube] routing to provider=YOUTUBE_DIRECT user=${userId}`);
-  return NextResponse.redirect(`${GOOGLE_AUTH_URL}?${params.toString()}`);
+  const res = NextResponse.redirect(`${GOOGLE_AUTH_URL}?${params.toString()}`);
+  if (!campaignId && returnUrl) {
+    // Reviewer YOUTUBE_DIRECT account-level connect: carry the validated wizard
+    // return so a same-tab round-trip lands back in the join wizard (P2-1).
+    setWizardReturnCookie(res, returnUrl);
+  }
+  return res;
 }

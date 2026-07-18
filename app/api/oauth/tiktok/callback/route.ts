@@ -14,6 +14,7 @@ import { migrateLinksAfterReconnect } from "@/lib/matching/migrate-links";
 import { requireDefined } from "@/lib/guards";
 import { verifyOAuthNonce, consumePkceVerifier } from "@/lib/oauth-state";
 import { popupCloseOrRedirect } from "@/lib/oauth-callback";
+import { readWizardReturnCookie } from "@/lib/oauth-pfm-return";
 import { isReviewer } from "@/lib/feature-flags";
 import {
   syncAllGroupInspirationsForCreator,
@@ -332,12 +333,24 @@ async function tiktokCallbackHandler(req: NextRequest) {
       userId: userId!,
     });
 
+    // Account-level connect may carry a validated wizard return (join wizard's
+    // inline connect); campaign connects always return to the campaign (P2-1).
+    const wizardReturn = readWizardReturnCookie(req);
+    const successBase = ownedCampaignId
+      ? `/campaigns/${ownedCampaignId}`
+      : wizardReturn ?? "/accounts";
+    const successSep = successBase.includes("?") ? "&" : "?";
     const redirect = recycled
       ? `/accounts?success=tiktok&notice=trial_recycled`
-      : ownedCampaignId
-        ? `/campaigns/${ownedCampaignId}?success=tiktok`
-        : `/accounts?success=tiktok`;
-    return popupCloseOrRedirect(req, `${process.env.NEXTAUTH_URL}${redirect}`, "tiktok", true);
+      : `${successBase}${successSep}success=tiktok`;
+    const res = popupCloseOrRedirect(
+      req,
+      `${process.env.NEXTAUTH_URL}${redirect}`,
+      "tiktok",
+      true,
+    );
+    res.cookies.delete("wizard_return");
+    return res;
   } catch (err: unknown) {
     const axErr = isAxiosError(err) ? err : null;
     const detail = axErr?.response?.data?.error_description

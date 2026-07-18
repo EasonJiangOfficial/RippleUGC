@@ -73,6 +73,42 @@ export function safeWizardReturnUrl(
   return ALLOWED_PATHS.has(path) ? trimmed : null;
 }
 
+/**
+ * The DIRECT (reviewer) OAuth providers (META_DIRECT / TIKTOK_DIRECT /
+ * YOUTUBE_DIRECT) don't use the pfm_return cookie — their return destination is
+ * derived from the OAuth `state` (campaignId) and defaults to /accounts for an
+ * account-level connect. The join wizard's inline connect is account-level, so
+ * without this a reviewer's SAME-TAB (mobile / popup-blocked) direct connect
+ * lands on /accounts instead of back in the wizard (P2-1).
+ *
+ * This tiny cookie carries ONLY the validated wizard return path across the
+ * direct round-trip. It is validated with the SAME strict allow-list
+ * (safeWizardReturnUrl) at BOTH set-time and read-time, so it can never become
+ * an open redirect. Set only for account-level connects that requested a wizard
+ * return; read by the direct callbacks' success redirect.
+ */
+const WIZARD_RETURN_COOKIE = "wizard_return";
+
+export function setWizardReturnCookie(
+  res: NextResponse,
+  returnUrl: string | null | undefined,
+): void {
+  const safe = safeWizardReturnUrl(returnUrl);
+  if (!safe) return; // nothing valid to persist
+  res.cookies.set(WIZARD_RETURN_COOKIE, safe, {
+    httpOnly: true,
+    secure: process.env.NODE_ENV === "production",
+    sameSite: "lax",
+    path: "/",
+    maxAge: MAX_AGE_SECONDS,
+  });
+}
+
+/** Read + RE-VALIDATE the wizard return cookie (null when absent/off-list). */
+export function readWizardReturnCookie(req: NextRequest): string | null {
+  return safeWizardReturnUrl(req.cookies.get(WIZARD_RETURN_COOKIE)?.value);
+}
+
 const VALID_PFM_RETURN_PLATFORMS: ReadonlyArray<PfmReturn["platform"]> = [
   "INSTAGRAM",
   "TIKTOK",

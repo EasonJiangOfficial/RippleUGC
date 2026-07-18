@@ -20,6 +20,7 @@ import { encrypt } from "@/lib/encrypt";
 import { requireSession } from "@/lib/session";
 import { verifyOAuthNonce } from "@/lib/oauth-state";
 import { popupCloseOrRedirect } from "@/lib/oauth-callback";
+import { readWizardReturnCookie } from "@/lib/oauth-pfm-return";
 import { findConflictingClaim } from "@/lib/connected-account/claim-guard";
 import { recordFingerprintAndEnforce } from "@/lib/connected-account/trial-fingerprint";
 import { isReviewer } from "@/lib/feature-flags";
@@ -80,15 +81,20 @@ function redirectSuccess(
   req: NextRequest,
   campaignId: string | null,
 ): NextResponse {
-  const target = campaignId
-    ? `/campaigns/${campaignId}?success=instagram`
-    : `/accounts?success=instagram`;
-  return popupCloseOrRedirect(
+  // Account-level connect may carry a validated wizard return (join wizard's
+  // inline connect); campaign connects always return to the campaign (P2-1).
+  const base = campaignId
+    ? `/campaigns/${campaignId}`
+    : readWizardReturnCookie(req) ?? "/accounts";
+  const sep = base.includes("?") ? "&" : "?";
+  const res = popupCloseOrRedirect(
     req,
-    `${process.env.NEXTAUTH_URL}${target}`,
+    `${process.env.NEXTAUTH_URL}${base}${sep}success=instagram`,
     "instagram",
     true,
   );
+  res.cookies.delete("wizard_return");
+  return res;
 }
 
 function logSafeError(step: string, err: unknown): void {

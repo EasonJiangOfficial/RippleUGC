@@ -181,6 +181,72 @@ describe("post-for-me/callback bound-elsewhere threading (Finding 1)", () => {
 });
 
 /* ------------------------------------------------------------------ *
+ * P2-2 — failure branches must route to the validated returnUrlBase, not a
+ * hardcoded /accounts. A same-tab (mobile / popup-blocked) join-wizard connect
+ * that fails otherwise gets EJECTED to /accounts, losing the persisted wizard
+ * exactly when the creator needs to retry. The error code is preserved so the
+ * wizard can render the failure inline.
+ * ------------------------------------------------------------------ */
+describe("post-for-me/callback P2-2 — failures route to returnUrlBase", () => {
+  const WIZARD_RETURN = "/campaigns/join?master=m1";
+
+  it("explicit PFM failure returns to the WIZARD (with error), not /accounts", async () => {
+    mockParsePfmCallbackParams.mockReturnValue({
+      platformParam: "INSTAGRAM",
+      campaignIdRaw: null,
+      returnUrlBase: WIZARD_RETURN,
+      providerAccountIds: [],
+      isExplicitFailure: true,
+      providerError: "access_denied",
+    });
+    const body = await invoke();
+    expect(body).toContain(
+      "https://app.example.com/campaigns/join?master=m1&error=post_for_me_failed",
+    );
+    expect(body).not.toContain("/accounts?error=");
+  });
+
+  it("wrong-platform failure returns to the WIZARD (with error), not /accounts", async () => {
+    mockParsePfmCallbackParams.mockReturnValue({
+      platformParam: "INSTAGRAM",
+      campaignIdRaw: null,
+      returnUrlBase: WIZARD_RETURN,
+      providerAccountIds: [],
+      isExplicitFailure: false,
+      providerError: null,
+    });
+    // Clicked Instagram, PFM linked no instagram account → wrong_platform.
+    mockReconcile.mockResolvedValue({
+      created: [{ id: "yt1", platform: "YOUTUBE", username: "y" }],
+      updated: [],
+      pfmCount: 1,
+      requestedPlatformPresent: false,
+    });
+    const body = await invoke();
+    expect(body).toContain(
+      "https://app.example.com/campaigns/join?master=m1&error=wrong_platform",
+    );
+    expect(body).toContain('"success":false');
+    expect(body).not.toContain("/accounts?error=");
+  });
+
+  it("BACKWARD-COMPAT: with the default /accounts base, failures still land on /accounts?error", async () => {
+    mockParsePfmCallbackParams.mockReturnValue({
+      platformParam: "INSTAGRAM",
+      campaignIdRaw: null,
+      returnUrlBase: "/accounts",
+      providerAccountIds: [],
+      isExplicitFailure: true,
+      providerError: null,
+    });
+    const body = await invoke();
+    expect(body).toContain(
+      "https://app.example.com/accounts?error=post_for_me_failed",
+    );
+  });
+});
+
+/* ------------------------------------------------------------------ *
  * S4 — Quickstart bound-elsewhere gap: derive per-account scope server-side.
  *
  * PFM Quickstart redirects carry NO accountIds, so the reconcile ran unscoped

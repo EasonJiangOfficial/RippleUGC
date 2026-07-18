@@ -124,6 +124,11 @@ export default function JoinCampaignWizardPage() {
   // on restore so it reconciles + records it. Null in the steady state.
   const [justConnectedPlatform, setJustConnectedPlatform] =
     useState<WizardPlatform | null>(null);
+  // A one-shot connect-FAILURE code returned via a SAME-TAB OAuth round-trip
+  // (/campaigns/join?...&error=<code>) — passed once to the connect step so a
+  // mobile / popup-blocked creator sees the failure inline and can retry
+  // without being ejected from the wizard (P2-2). Null in the steady state.
+  const [connectError, setConnectError] = useState<string | null>(null);
 
   // The joiner's edited config, accumulated across steps and sent as the ONE
   // finish-commit body. A ref (not state) because the leaf steps read `campaign`
@@ -210,6 +215,9 @@ export default function JoinCampaignWizardPage() {
       // restore any persisted wizard state (an OAuth round-trip resumes here).
       const saved = readWizardConnectState(masterId);
       const justConnected = normalizeReturnedPlatform(search.get("success"));
+      // A same-tab connect FAILURE returns with ?error=<code> (no ?success) —
+      // surface it on the connect step so the creator can retry (P2-2).
+      const errorParam = search.get("error");
 
       const restoredEdits = saved?.edits ?? {};
       editsRef.current = { ...restoredEdits };
@@ -229,22 +237,27 @@ export default function JoinCampaignWizardPage() {
           : outcome.campaign;
 
       const floor = joinFirstStep(outcome.campaign);
-      // A same-tab connect return lands on the connect step; otherwise restore
-      // the saved step (or the campaign's first step on a fresh entry).
-      const targetStep = justConnected
-        ? CONNECT_ACCOUNTS_STEP
-        : saved?.step ?? floor;
+      // A same-tab connect return (success OR failure) lands on the connect
+      // step; otherwise restore the saved step (or the campaign's first step on
+      // a fresh entry).
+      const targetStep =
+        justConnected || errorParam
+          ? CONNECT_ACCOUNTS_STEP
+          : saved?.step ?? floor;
 
       setCampaign(seededCampaign);
       setStep(Math.max(floor, clampCreateStep(targetStep)));
       setJustConnectedPlatform(justConnected);
+      setConnectError(errorParam);
       setPhase("ready");
 
-      // Scrub the one-shot ?success param so a manual refresh doesn't re-run the
-      // post-connect reconcile (master stays so the wizard still resolves).
-      if (search.get("success")) {
+      // Scrub the one-shot ?success / ?error params so a manual refresh doesn't
+      // re-run the post-connect reconcile or re-show the failure (master stays
+      // so the wizard still resolves).
+      if (search.get("success") || search.get("error")) {
         const url = new URL(window.location.href);
         url.searchParams.delete("success");
+        url.searchParams.delete("error");
         window.history.replaceState({}, "", url.pathname + url.search);
       }
     })();
@@ -485,6 +498,7 @@ export default function JoinCampaignWizardPage() {
         <JoinStepConnect
           masterId={masterIdRef.current}
           justConnectedPlatform={justConnectedPlatform}
+          initialError={connectError}
           onPersistBeforeRedirect={() => persistState(CONNECT_ACCOUNTS_STEP)}
           onPlatformConnected={handlePlatformConnected}
           onNext={() => goToStep(6)}

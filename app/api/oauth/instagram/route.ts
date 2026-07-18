@@ -26,6 +26,7 @@ import {
   PFM_CONFIRM_PARAM,
   pfmAccountChoiceInterstitial,
   setPfmReturnCookie,
+  setWizardReturnCookie,
   safeWizardReturnUrl,
 } from "@/lib/oauth-pfm-return";
 import { setPfmPendingAttach } from "@/lib/oauth-pfm-pending-attach";
@@ -92,6 +93,10 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
       // consumes this to attach the just-connected account to the campaign,
       // instead of racing the client poll. No-op when there's no campaign.
       await setPfmPendingAttach(userId!, "INSTAGRAM", campaignId);
+    } else if (!campaignId && returnUrl) {
+      // Reviewer META_DIRECT account-level connect: carry the validated wizard
+      // return so a same-tab round-trip lands back in the join wizard (P2-1).
+      setWizardReturnCookie(res, returnUrl);
     }
     return res;
   } catch (err: unknown) {

@@ -79,6 +79,32 @@ function parseAccounts(raw: unknown): readonly AccountRow[] {
   );
 }
 
+/** Map an OAuth `?error=<code>` return into a creator-facing connect message. */
+const CONNECT_ERROR_MESSAGES: Readonly<Record<string, string>> = {
+  post_for_me_failed:
+    "That connection didn't complete. Please try connecting again.",
+  wrong_platform:
+    "That didn't connect the platform you picked. Choose the right account, then try again.",
+  account_in_use:
+    "That account is already connected to another RippleUGC account. Disconnect it there first, then connect it here.",
+  provider_mismatch:
+    "That connection couldn't be completed here. Please try again.",
+  session_expired:
+    "Your session expired during connect. Log in again, then retry.",
+  invalid_state: "That connect link expired. Please try connecting again.",
+  instagram_denied: "Instagram authorization was denied.",
+  tiktok_denied: "TikTok authorization was denied.",
+  youtube_denied: "YouTube authorization was denied.",
+};
+
+function connectErrorMessage(code: string | null | undefined): string | null {
+  if (!code) return null;
+  return (
+    CONNECT_ERROR_MESSAGES[code] ??
+    "That connection didn't complete. Please try connecting again."
+  );
+}
+
 export interface JoinStepConnectProps {
   /** Master id — used to build the validated OAuth return destination. */
   readonly masterId: string;
@@ -88,6 +114,13 @@ export interface JoinStepConnectProps {
    * step can reconcile + refresh and record it. Null in the steady state.
    */
   readonly justConnectedPlatform: WizardPlatform | null;
+  /**
+   * A one-shot connect-FAILURE code returned via a SAME-TAB round-trip
+   * (/campaigns/join?...&error=<code>) — rendered as an inline banner so a
+   * mobile / popup-blocked creator sees why the connect failed and can retry
+   * WITHOUT being ejected from the wizard. Null in the steady state.
+   */
+  readonly initialError?: string | null;
   /** Persist wizard state before a launch that may unload the page. */
   readonly onPersistBeforeRedirect: () => void;
   /** Report a platform the creator has connected (drives finish-time attach). */
@@ -99,6 +132,7 @@ export interface JoinStepConnectProps {
 export function JoinStepConnect({
   masterId,
   justConnectedPlatform,
+  initialError,
   onPersistBeforeRedirect,
   onPlatformConnected,
   onNext,
@@ -106,12 +140,25 @@ export function JoinStepConnect({
 }: JoinStepConnectProps) {
   const [accounts, setAccounts] = useState<readonly AccountRow[]>([]);
   const [connecting, setConnecting] = useState<WizardPlatform | null>(null);
+  const [errorMsg, setErrorMsg] = useState<string | null>(() =>
+    connectErrorMessage(initialError),
+  );
   const pendingRef = useRef(false);
   const pendingPlatformRef = useRef<WizardPlatform | null>(null);
   const pollingRef = useRef(false);
   const timersRef = useRef<number[]>([]);
   const closeWatchRef = useRef<(() => void) | null>(null);
   const isMountedRef = useRef(true);
+  // Latest successful /api/accounts snapshot — read synchronously at connect
+  // CLICK time so the poll baseline is captured BEFORE OAuth upserts the new
+  // account (see runConnect + runPolling). A ref (not state) so runConnect's
+  // closure never reads a stale list.
+  const accountsRef = useRef<readonly AccountRow[]>([]);
+  // The pre-launch account-id baseline for the in-flight connect. Captured at
+  // click time; null when no connect is pending (poll falls back to a fresh
+  // snapshot). The desktop popup's oauth_complete fires AFTER the callback
+  // already created the account, so snapshotting at poll-start would miss it.
+  const baselineIdsRef = useRef<Set<string> | null>(null);
   // Latest callback refs so the OAuth-signal effect (registered once) always
   // calls the current parent handler without re-subscribing on every render.
   const onPlatformConnectedRef = useRef(onPlatformConnected);
@@ -124,6 +171,7 @@ export function JoinStepConnect({
       const res = await fetch("/api/accounts");
       if (!res.ok) return [];
       const next = parseAccounts(await res.json());
+      accountsRef.current = next;
       if (isMountedRef.current) setAccounts(next);
       return next;
     } catch {
@@ -139,8 +187,14 @@ export function JoinStepConnect({
     pollingRef.current = true;
     const platform = pendingPlatformRef.current;
     try {
-      const baseline = await refreshAccounts();
-      const snapshotIds = new Set(baseline.map((a) => a.id));
+      // Prefer the PRE-LAUNCH baseline captured at click time. A desktop
+      // popup's oauth_complete fires AFTER the callback already upserted the
+      // new account, so a snapshot taken here would already contain it and the
+      // id-diff below would never fire. Fall back to a fresh snapshot for paths
+      // with no pre-launch capture (same-tab restore).
+      const preBaseline = baselineIdsRef.current;
+      const refreshed = await refreshAccounts();
+      const snapshotIds = preBaseline ?? new Set(refreshed.map((a) => a.id));
       for (let i = 0; i < POLL_MAX_ATTEMPTS; i++) {
         await fetch("/api/accounts/sync-from-pfm", { method: "POST" }).catch(
           () => {},
@@ -199,7 +253,10 @@ export function JoinStepConnect({
   // OAuth completion signals (desktop popup path) — postMessage + storage +
   // focus, exactly the trio /accounts + the create wizard listen for.
   useEffect(() => {
-    const onSignal = (platformFromSignal?: string | null) => {
+    const onSignal = (
+      platformFromSignal?: string | null,
+      verified = false,
+    ) => {
       if (!pendingRef.current) return;
       pendingRef.current = false;
       closeWatchRef.current?.();
@@ -208,7 +265,16 @@ export function JoinStepConnect({
         (platformFromSignal?.toLowerCase() as WizardPlatform | undefined) ??
         pendingPlatformRef.current ??
         undefined;
-      if (platform) pendingPlatformRef.current = platform;
+      if (platform) {
+        pendingPlatformRef.current = platform;
+        // A VERIFIED success payload (oauth_complete with success !== false and
+        // an explicit platform) is itself proof the platform connected: the
+        // account was upserted server-side BEFORE this signal fired, so the
+        // id-diff poll can't re-detect it. Record it NOW so finish attaches it,
+        // independent of the poll. Unverified triggers (bare focus / payloadless
+        // storage) still rely on the id-diff so a mere refocus can't false-fire.
+        if (verified) onPlatformConnectedRef.current(platform);
+      }
       void runPolling();
     };
     const messageHandler = (e: MessageEvent) => {
@@ -223,7 +289,7 @@ export function JoinStepConnect({
         if (isMountedRef.current) setConnecting(null);
         return;
       }
-      onSignal(data.platform);
+      onSignal(data.platform, true);
     };
     const storageHandler = (e: StorageEvent) => {
       if (e.key !== "oauth_signal" || !e.newValue) return;
@@ -239,7 +305,7 @@ export function JoinStepConnect({
           if (isMountedRef.current) setConnecting(null);
           return;
         }
-        onSignal(parsed?.platform);
+        onSignal(parsed?.platform, true);
       } catch {
         onSignal();
       }
@@ -262,6 +328,15 @@ export function JoinStepConnect({
       pendingRef.current = true;
       pendingPlatformRef.current = platform;
       setConnecting(platform);
+      // A fresh attempt clears any prior same-tab failure banner.
+      setErrorMsg(null);
+
+      // Capture the account-id baseline BEFORE launching OAuth. The callback
+      // upserts the new account before the desktop popup's oauth_complete
+      // fires, so a baseline taken at poll-start would already include it and
+      // the id-diff would never detect the connect (P1-1). accountsRef holds
+      // the latest successful /api/accounts snapshot.
+      baselineIdsRef.current = new Set(accountsRef.current.map((a) => a.id));
 
       // Persist wizard state BEFORE launching — a mobile / popup-blocked
       // connect is a same-tab redirect that unloads this page.
@@ -401,7 +476,23 @@ export function JoinStepConnect({
         sub="Link the accounts this campaign posts from. Connect now and they attach to your campaign the moment you finish — or skip and connect later."
       />
 
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+      {errorMsg && (
+        <div
+          role="alert"
+          className="mt-4 flex items-start gap-3 rounded-xl border border-red-300 bg-red-50 px-4 py-3 text-sm text-red-700 dark:border-red-500/40 dark:bg-red-500/10 dark:text-red-300"
+        >
+          <span className="flex-1">{errorMsg}</span>
+          <button
+            type="button"
+            onClick={() => setErrorMsg(null)}
+            className="shrink-0 font-medium text-red-700 hover:underline dark:text-red-300"
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
+
+      <div className="mt-4 grid grid-cols-1 md:grid-cols-2 gap-4">
         {PLATFORMS.map(renderCard)}
       </div>
 
@@ -410,9 +501,26 @@ export function JoinStepConnect({
         from the campaign page.
       </p>
 
-      {/* Connecting stays OPTIONAL — "Continue" advances with or without any
-          account, exactly as the prior informational step did. */}
-      <StepActions primaryLabel="Continue" onPrimary={onNext} onBack={onBack} />
+      {/* While a desktop-popup connect is in flight the opener stays
+          interactive — advancing/finishing here would build a finish payload
+          WITHOUT the platform hint, permanently orphaning the account. Hold
+          "Continue" until the connect resolves (success/failure/popup-close or
+          the 90s watchdog all clear `connecting`). */}
+      {connecting && (
+        <p className="mt-4 flex items-center gap-2 text-xs text-themed-muted">
+          <Spinner size="sm" /> Waiting for {CARD_META[connecting].title}… finish
+          the connect (or close its window) to continue.
+        </p>
+      )}
+
+      {/* Connecting stays OPTIONAL — with no connect in flight, "Continue"
+          advances with or without any account, exactly as before. */}
+      <StepActions
+        primaryLabel="Continue"
+        onPrimary={onNext}
+        onBack={onBack}
+        primaryDisabled={connecting !== null}
+      />
 
       <ConnectWarmupWarningModal {...modalProps} />
     </motion.div>
