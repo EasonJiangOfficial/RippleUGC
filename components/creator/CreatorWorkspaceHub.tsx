@@ -11,6 +11,7 @@ import { MyWeeklyGoalsCard } from "@/components/community/MyWeeklyGoalsCard";
 import { CreatorOnboardingRoadmapCard } from "@/components/creator/CreatorOnboardingRoadmapCard";
 import { useCreatorOnboardingRoadmap } from "@/components/creator/useCreatorOnboardingRoadmap";
 import { useDashboardBlockVisibility } from "@/components/creator/useDashboardBlockVisibility";
+import { useToast } from "@/lib/toast-context";
 
 type TabId = "roadmap" | "todos" | "weekly-goals";
 
@@ -67,6 +68,7 @@ export function CreatorWorkspaceHub() {
   // feature, and must never be hideable by an org/creator dashboard
   // preference; only the community/brand next-up card (RoadmapNextUpCard)
   // is gated by `roadmapVisible`.
+  const toast = useToast();
   const {
     visibility,
     loading: visibilityLoading,
@@ -74,6 +76,17 @@ export function CreatorWorkspaceHub() {
   } = useDashboardBlockVisibility();
   const roadmapVisible = visibility.roadmap;
   const todosVisible = visibility.todos;
+  // MOUNT-RACE GUARD (F2): while the visibility fetch is still pending the hook
+  // fails OPEN ({roadmap:true,todos:true}) so a gated card would otherwise
+  // mount and fire ITS OWN mount-effect fetch (e.g. RoadmapNextUpCard →
+  // /api/community/member/roadmap-summaries), flashing a block the org or the
+  // creator has hidden. Only mount a gated panel's CONTENT once visibility has
+  // RESOLVED and the block is visible — a brief empty/skeleton frame during
+  // load is acceptable, mounting hidden content is not. This never suppresses
+  // the onboarding checklist (CreatorOnboardingRoadmapCard), which is never a
+  // visibility-gated block and must always render during onboarding focus mode.
+  const roadmapReady = !visibilityLoading && roadmapVisible;
+  const todosReady = !visibilityLoading && todosVisible;
   const [counts, setCounts] = useState<WorkspaceCounts | null>(null);
   const [tab, setTab] = useState<TabId>("roadmap");
   const [defaultTabSet, setDefaultTabSet] = useState(false);
@@ -259,14 +272,28 @@ export function CreatorWorkspaceHub() {
   // data-fetch effect above via its [roadmapVisible, todosVisible] deps —
   // this is the "small affordance on/near the block" the org toggle mirrors.
   const hideBlock = async (field: "hideDashboardRoadmap" | "hideDashboardTodos") => {
+    // F3: surface save failures instead of swallowing them. On a non-2xx we
+    // must NOT re-resolve visibility (that would reload the UNCHANGED value and
+    // read as "saved"); on a network reject we must catch (no unhandled
+    // promise). Only a confirmed OK reloads to reflect the new hidden state.
     try {
-      await fetch("/api/user/profile", {
+      const res = await fetch("/api/user/profile", {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ [field]: true }),
       });
-    } finally {
+      if (!res.ok) {
+        const data: unknown = await res.json().catch(() => ({}));
+        const message =
+          typeof (data as { error?: unknown })?.error === "string"
+            ? (data as { error: string }).error
+            : "Couldn't hide that block — please try again.";
+        toast.error(message);
+        return;
+      }
       void reloadVisibility();
+    } catch {
+      toast.error("Couldn't hide that block — please try again.");
     }
   };
 
@@ -312,7 +339,7 @@ export function CreatorWorkspaceHub() {
           <>
             {/* Self-hide affordance — never shown during onboarding focus
                 mode (the checklist isn't hideable) or once already hidden. */}
-            {!focusMode && roadmapVisible && (
+            {!focusMode && roadmapReady && (
               <div className="flex justify-end">
                 <button
                   type="button"
@@ -326,10 +353,10 @@ export function CreatorWorkspaceHub() {
               </div>
             )}
             <CreatorOnboardingRoadmapCard compact={!focusMode} />
-            {roadmapVisible && <RoadmapNextUpCard />}
+            {roadmapReady && <RoadmapNextUpCard />}
           </>
         )}
-        {activeTab === "todos" && todosVisible && (
+        {activeTab === "todos" && todosReady && (
           <>
             <div className="flex justify-end">
               <button
@@ -346,7 +373,7 @@ export function CreatorWorkspaceHub() {
             <MyTodosCard />
           </>
         )}
-        {activeTab === "weekly-goals" && todosVisible && (
+        {activeTab === "weekly-goals" && todosReady && (
           <>
             <div className="flex justify-end">
               <button

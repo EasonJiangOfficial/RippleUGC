@@ -61,6 +61,23 @@ vi.mock("@/components/creator/useDashboardBlockVisibility", () => ({
   useDashboardBlockVisibility: () => mockUseVisibility(),
 }));
 
+// CreatorWorkspaceHub now surfaces hide-failures via the app toast (F3). The
+// component renders outside a ToastProvider in these unit tests, so stub the
+// actions and capture `error` to assert failures are surfaced.
+const { toastError, toastSuccess } = vi.hoisted(() => ({
+  toastError: vi.fn(),
+  toastSuccess: vi.fn(),
+}));
+vi.mock("@/lib/toast-context", () => ({
+  useToast: () => ({
+    success: toastSuccess,
+    error: toastError,
+    warning: vi.fn(),
+    info: vi.fn(),
+    dismiss: vi.fn(),
+  }),
+}));
+
 const emptyCountsFetch = vi.fn(async (url: string) => {
   if (url.includes("roadmap-summaries")) {
     return { ok: true, json: async () => ({ summaries: [{ communityId: "c1" }] }) };
@@ -480,6 +497,142 @@ describe("CreatorWorkspaceHub — dashboard-blocks visibility (2026-07-17)", () 
     await waitFor(() => {
       expect(screen.queryByRole("button", { name: /roadmap/i })).not.toBeInTheDocument();
     });
+  });
+
+  it("F2 mount-race: while visibility is STILL LOADING the gated card never mounts (so its own fetch never fires); the onboarding card still renders in focus mode", async () => {
+    // The hook fails OPEN to {roadmap:true,todos:true} during load, but
+    // `loading` is true — the gated RoadmapNextUpCard must NOT mount yet. If it
+    // did, its mount effect would fire /api/community/member/roadmap-summaries
+    // and flash a block that the delayed visibility response then hides.
+    mockUseRoadmap.mockReturnValue({
+      roadmap: {
+        done: 0,
+        total: 5,
+        focusMode: true,
+        steps: [],
+        trail: [],
+        pct: 0,
+        nextStep: null,
+        requiresDrive: false,
+        driveLinked: false,
+        effectivePlan: "FREE",
+      },
+      loading: false,
+      reload: vi.fn(),
+    });
+    mockUseVisibility.mockReturnValue({
+      visibility: { roadmap: true, todos: true },
+      loading: true, // visibility fetch still pending
+      reload: vi.fn(),
+    });
+    const fetchMock = vi.fn(async () => ({
+      ok: true,
+      json: async () => ({ summaries: [] }),
+    }));
+    vi.stubGlobal("fetch", fetchMock as unknown as typeof fetch);
+
+    const { rerender } = render(<CreatorWorkspaceHub />);
+
+    // Onboarding checklist renders even while visibility loads (focus mode).
+    expect(screen.getByTestId("onboarding-roadmap")).toBeInTheDocument();
+    // Gated community card suppressed while loading — the mount-race guard.
+    expect(screen.queryByTestId("roadmap-next-up")).not.toBeInTheDocument();
+    // The hub also fired no data fetch for the still-loading block.
+    expect(fetchMock).not.toHaveBeenCalledWith(
+      expect.stringContaining("roadmap-summaries"),
+    );
+
+    // Visibility resolves to HIDDEN → the card must STILL never mount.
+    mockUseVisibility.mockReturnValue({
+      visibility: { roadmap: false, todos: true },
+      loading: false,
+      reload: vi.fn(),
+    });
+    rerender(<CreatorWorkspaceHub />);
+    await waitFor(() => {
+      expect(screen.getByTestId("onboarding-roadmap")).toBeInTheDocument();
+    });
+    expect(screen.queryByTestId("roadmap-next-up")).not.toBeInTheDocument();
+    expect(fetchMock).not.toHaveBeenCalledWith(
+      expect.stringContaining("roadmap-summaries"),
+    );
+  });
+
+  it("F3: a NON-2xx hide PATCH surfaces an error toast and does NOT re-resolve visibility (no reload-as-if-saved)", async () => {
+    const reload = vi.fn();
+    mockUseVisibility.mockReturnValue({
+      visibility: { roadmap: true, todos: true },
+      loading: false,
+      reload,
+    });
+    const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+      if (url.includes("roadmap-summaries")) {
+        return { ok: true, json: async () => ({ summaries: [{ communityId: "c1" }] }) };
+      }
+      if (url === "/api/user/profile" && init?.method === "PATCH") {
+        // Server rejected the save.
+        return { ok: false, status: 500, json: async () => ({ error: "Server error" }) };
+      }
+      return { ok: true, json: async () => ({}) };
+    });
+    vi.stubGlobal("fetch", fetchMock as unknown as typeof fetch);
+
+    const user = userEvent.setup();
+    render(<CreatorWorkspaceHub />);
+
+    await waitFor(() => {
+      expect(screen.getByTestId("hide-roadmap-block")).toBeInTheDocument();
+    });
+    await user.click(screen.getByTestId("hide-roadmap-block"));
+
+    await waitFor(() => {
+      expect(toastError).toHaveBeenCalledWith("Server error");
+    });
+    // The failure must NOT reload visibility (that would read as "saved").
+    expect(reload).not.toHaveBeenCalled();
+  });
+
+  it("F3: a NETWORK REJECT on the hide PATCH is handled (error toast, no reload, no unhandled rejection)", async () => {
+    const reload = vi.fn();
+    mockUseVisibility.mockReturnValue({
+      visibility: { roadmap: true, todos: true },
+      loading: false,
+      reload,
+    });
+    const unhandled = vi.fn();
+    process.on("unhandledRejection", unhandled);
+    const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+      if (url.includes("roadmap-summaries")) {
+        return { ok: true, json: async () => ({ summaries: [{ communityId: "c1" }] }) };
+      }
+      if (url === "/api/user/profile" && init?.method === "PATCH") {
+        throw new Error("network down");
+      }
+      return { ok: true, json: async () => ({}) };
+    });
+    vi.stubGlobal("fetch", fetchMock as unknown as typeof fetch);
+
+    try {
+      const user = userEvent.setup();
+      render(<CreatorWorkspaceHub />);
+
+      await waitFor(() => {
+        expect(screen.getByTestId("hide-roadmap-block")).toBeInTheDocument();
+      });
+      await user.click(screen.getByTestId("hide-roadmap-block"));
+
+      await waitFor(() => {
+        expect(toastError).toHaveBeenCalledWith(
+          "Couldn't hide that block — please try again.",
+        );
+      });
+      expect(reload).not.toHaveBeenCalled();
+      // Give any stray rejection a tick to surface, then assert none did.
+      await new Promise((r) => setTimeout(r, 0));
+      expect(unhandled).not.toHaveBeenCalled();
+    } finally {
+      process.off("unhandledRejection", unhandled);
+    }
   });
 });
 

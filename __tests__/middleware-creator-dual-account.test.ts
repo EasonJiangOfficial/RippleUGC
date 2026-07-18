@@ -100,6 +100,7 @@ const ALLOWLISTED_API_SAMPLE = [
   "/api/videos/serve",
   "/api/user/plan",
   "/api/user/profile",
+  "/api/creator/dashboard-block-visibility",
   "/api/creator/brand-payout-info/brand-A",
   "/api/targets/t-1",
   "/api/drive/folders",
@@ -452,6 +453,40 @@ describe("dual-account — MANAGER team member (role=CREATOR, no confinement)", 
     mockGetToken.mockResolvedValue(MANAGER_TOKEN_BASE);
     const res = await middleware(reqFor("/api/campaigns"));
     expect(res.status).toBe(200);
+  });
+});
+
+describe("dual-account — dashboard-block-visibility reachable by a flagged editor/VA (F1 fix)", () => {
+  // REGRESSION anchor: before this route was added to the allowlist the
+  // fail-closed matcher 403'd it, so the /dashboard hub's visibility hook fell
+  // through to its fail-open default and BOTH the org toggles and the creator
+  // self-hide silently no-op'd for a creator-enabled editor/VA. A flagged
+  // editor/VA must reach it (GET, session-self-scoped → their OWN visibility);
+  // an unflagged one must still 403 (byte-identical confinement).
+  const ROUTE = "/api/creator/dashboard-block-visibility";
+
+  it("a FLAGGED editor GETs it (200, not 403 — reaches the handler that resolves THEIR OWN visibility)", async () => {
+    mockGetToken.mockResolvedValue({ ...EDITOR_TOKEN_BASE, isCreatorEnabled: true });
+    const res = await middleware(reqFor(ROUTE, undefined, "GET"));
+    expect(res.status).toBe(200);
+  });
+
+  it("a FLAGGED VA GETs it (200, not 403)", async () => {
+    mockGetToken.mockResolvedValue({ ...VA_TOKEN_BASE, isCreatorEnabled: true });
+    const res = await middleware(reqFor(ROUTE, undefined, "GET"));
+    expect(res.status).toBe(200);
+  });
+
+  it("an UNFLAGGED editor is STILL 403'd on it (confinement byte-identical without the flag)", async () => {
+    mockGetToken.mockResolvedValue(EDITOR_TOKEN_BASE);
+    const res = await middleware(reqFor(ROUTE, undefined, "GET"));
+    expect(res.status).toBe(403);
+  });
+
+  it("an UNFLAGGED VA is STILL 403'd on it", async () => {
+    mockGetToken.mockResolvedValue(VA_TOKEN_BASE);
+    const res = await middleware(reqFor(ROUTE, undefined, "GET"));
+    expect(res.status).toBe(403);
   });
 });
 
