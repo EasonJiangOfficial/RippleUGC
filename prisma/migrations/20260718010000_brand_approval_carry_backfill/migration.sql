@@ -60,6 +60,38 @@
 --     replica's cadence after the backfill. This is the sole false-positive of
 --     the 120 heuristic and is intentional.
 --
+--   ULTRA-OWNER VA-CAPACITY SKIP (codex delta-gate r2-P1, CONFIRMED): the
+--     postIntervalMin alignment is capacity-blind, but the live admin edit path
+--     is NOT — PATCH /api/admin/campaigns/[id] (app/api/admin/campaigns/[id]/
+--     route.ts:388-430) guards any postIntervalMin change with a VA-capacity
+--     preflight (checkVaCapacity) for campaigns whose OWNER is on the
+--     ULTRA-managed plan (lib/ultra/managed.ts ULTRA_MANAGED_PLAN = "ULTRA";
+--     the guard's own predicate is `user: { plan: ULTRA_MANAGED_PLAN }` keyed on
+--     the campaign's OWNER, i.e. Campaign.userId -> User.plan). A SHORTENED
+--     cadence on an ULTRA-managed creator's replica can push that creator's VA
+--     roster past capacity and make buildDayGrids silently collide / violate
+--     cadence. This backfill runs NO capacity check, so it must not perform the
+--     dangerous case. Therefore the alignment SKIPS any row where BOTH hold:
+--       (a) the replica's OWNER (replica.userId -> owner."plan") is 'ULTRA'
+--           (mirrors route.ts's checkVaCapacity gate exactly), AND
+--       (b) the alignment would SHORTEN the effective cadence, i.e.
+--           master."postIntervalMin" < COALESCE(replica."postIntervalMin", 120).
+--     Everything else is unchanged: LENGTHENING alignments (master > current)
+--     apply to EVERYONE including ULTRA owners — fewer posts is capacity-neutral
+--     and is the real brand minimum-interval-floor repair; SHORTENING applies to
+--     non-ULTRA owners (no VA roster is involved); requireApproval / approvalMode
+--     alignment stays UNCONDITIONAL for all brand rows (no VA-capacity coupling).
+--     CONSEQUENCE (owner-approved): an ULTRA-owned replica is NEVER shortened by
+--     this migration. A longer gap still satisfies the brand's minimum-interval
+--     floor, so such replicas simply stay STRICTER than the brand requires until
+--     an admin action runs the real capacity check and (if capacity allows)
+--     tightens them. Brand-floor safety is preserved; capacity safety is never
+--     silently violated. The owner LEFT JOIN is fail-open on the alignment only:
+--     if a replica's userId somehow did not resolve to a User (impossible —
+--     Campaign.userId is a required FK), owner."plan" is NULL, the ULTRA skip
+--     does not fire, and the row aligns exactly as the pre-skip logic would —
+--     so approval-field alignment is NEVER dropped by the added join.
+--
 -- Never touches: standalone replicas (master.brandId IS NULL) or
 -- COMMUNITY-org replicas (brand.orgType = 'COMMUNITY') — both fail the JOIN/
 -- WHERE and are excluded from the UPDATE entirely (proof:
@@ -72,11 +104,21 @@ SET
   "postIntervalMin" = CASE
     WHEN master."postIntervalMin" IS NOT NULL
          AND (replica."postIntervalMin" IS NULL OR replica."postIntervalMin" = 120)
+         -- ULTRA-owner VA-capacity skip (codex r2-P1): never SHORTEN an
+         -- ULTRA-managed creator's cadence without the real capacity check.
+         AND NOT (
+           owner."plan" = 'ULTRA'
+           AND master."postIntervalMin" < COALESCE(replica."postIntervalMin", 120)
+         )
       THEN master."postIntervalMin"
     ELSE replica."postIntervalMin"
   END
 FROM "Campaign" AS master
 INNER JOIN "User" AS brand ON brand."id" = master."brandId"
+-- Fail-open owner join: resolves the replica's OWNER plan for the ULTRA skip
+-- above. LEFT (not INNER) so a non-resolving userId can never drop a row from
+-- the approval-field alignment (userId is a required FK, so this is defensive).
+LEFT JOIN "User" AS owner ON owner."id" = replica."userId"
 WHERE replica."masterCampaignId" = master."id"
   AND master."brandId" IS NOT NULL
   AND brand."orgType" <> 'COMMUNITY';

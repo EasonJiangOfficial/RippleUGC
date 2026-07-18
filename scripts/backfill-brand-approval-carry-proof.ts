@@ -49,6 +49,10 @@ function client(): PrismaClient {
 const BRAND_USER_ID = "proof-brand-user";
 const COMMUNITY_USER_ID = "proof-community-user";
 const CREATOR_USER_ID = "proof-creator-user";
+// EXPLICITLY non-ULTRA (plan FREE) owner for scenarios 1-6: the ULTRA-owner
+// VA-capacity skip (codex r2-P1) must NOT fire for these, so the default-120
+// shortening alignment (master 90 < 120) still applies.
+const ULTRA_CREATOR_USER_ID = "proof-ultra-creator-user";
 
 async function seed(): Promise<void> {
   const prisma = client();
@@ -82,6 +86,20 @@ async function seed(): Promise<void> {
         id: CREATOR_USER_ID,
         email: "proof-creator@example.test",
         role: "CREATOR",
+        // EXPLICITLY non-ULTRA: scenarios 1-6 owner. plan FREE => ULTRA skip
+        // never fires, so shortening alignments apply normally.
+        plan: "FREE",
+      },
+    });
+    // ULTRA-managed creator (VA-managed): owner of scenarios 7 & 8. The
+    // migration must SKIP a shortening alignment on this owner's replicas
+    // (no VA-capacity preflight in a backfill) but ALLOW a lengthening one.
+    await prisma.user.create({
+      data: {
+        id: ULTRA_CREATOR_USER_ID,
+        email: "proof-ultra-creator@example.test",
+        role: "CREATOR",
+        plan: "ULTRA",
       },
     });
 
@@ -111,6 +129,21 @@ async function seed(): Promise<void> {
         requireApproval: true,
         approvalMode: "DISCORD",
         postIntervalMin: null,
+      },
+    });
+    // Brand master with a LENGTHENING cadence (240 > default 120) — used by
+    // scenario 8 to prove an ULTRA owner IS aligned when the master's cadence
+    // is longer (fewer posts = capacity-neutral, no VA preflight needed).
+    await prisma.campaign.create({
+      data: {
+        id: "proof-brand-master-240",
+        userId: BRAND_USER_ID,
+        brandId: BRAND_USER_ID,
+        isMaster: true,
+        name: "Proof Brand Master 240",
+        requireApproval: true,
+        approvalMode: "ON_SITE",
+        postIntervalMin: 240,
       },
     });
     // Standalone master (brandId null) — must NEVER be touched.
@@ -232,7 +265,39 @@ async function seed(): Promise<void> {
       },
     });
 
-    console.log("[seed] 4 masters + 3 users + 6 replicas created (prod-shaped).");
+    // (7) ULTRA-owned brand replica at the prod default 120 under a SHORTENING
+    //     master (90). The ULTRA VA-capacity skip must PRESERVE it at 120 — a
+    //     backfill runs no capacity preflight, so it can't shorten an
+    //     ULTRA-managed creator's cadence. Approval still aligns (true/ON_SITE).
+    await prisma.campaign.create({
+      data: {
+        id: "proof-replica-ultra-shorten-skip",
+        userId: ULTRA_CREATOR_USER_ID,
+        brandId: BRAND_USER_ID,
+        masterCampaignId: "proof-brand-master",
+        name: "Proof Replica Ultra Shorten Skip",
+        requireApproval: false,
+        approvalMode: "NONE",
+        postIntervalMin: 120,
+      },
+    });
+    // (8) ULTRA-owned brand replica at the prod default 120 under a LENGTHENING
+    //     master (240). Lengthening is capacity-neutral, so the ULTRA skip does
+    //     NOT fire and the row ALIGNS to 240. Approval aligns (true/ON_SITE).
+    await prisma.campaign.create({
+      data: {
+        id: "proof-replica-ultra-lengthen-align",
+        userId: ULTRA_CREATOR_USER_ID,
+        brandId: BRAND_USER_ID,
+        masterCampaignId: "proof-brand-master-240",
+        name: "Proof Replica Ultra Lengthen Align",
+        requireApproval: false,
+        approvalMode: "NONE",
+        postIntervalMin: 120,
+      },
+    });
+
+    console.log("[seed] 5 masters + 4 users + 8 replicas created (prod-shaped).");
   } finally {
     await prisma.$disconnect();
   }
@@ -249,6 +314,8 @@ async function verify(): Promise<void> {
         "proof-replica-admin-master-null",
         "proof-replica-standalone-unchanged",
         "proof-replica-community-unchanged",
+        "proof-replica-ultra-shorten-skip",
+        "proof-replica-ultra-lengthen-align",
       ] } },
       select: {
         id: true,
@@ -300,6 +367,18 @@ async function verify(): Promise<void> {
           byId["proof-replica-community-unchanged"]?.approvalMode === "NONE" &&
           byId["proof-replica-community-unchanged"]?.postIntervalMin === 120,
       ],
+      [
+        "(7) ULTRA-owned default-120 under SHORTENING master (90): approval ALIGNED (true/ON_SITE) but cadence PRESERVED at 120 (ULTRA VA-capacity skip)",
+        byId["proof-replica-ultra-shorten-skip"]?.requireApproval === true &&
+          byId["proof-replica-ultra-shorten-skip"]?.approvalMode === "ON_SITE" &&
+          byId["proof-replica-ultra-shorten-skip"]?.postIntervalMin === 120,
+      ],
+      [
+        "(8) ULTRA-owned default-120 under LENGTHENING master (240): approval ALIGNED (true/ON_SITE) AND cadence ALIGNED to 240 (lengthening is capacity-neutral)",
+        byId["proof-replica-ultra-lengthen-align"]?.requireApproval === true &&
+          byId["proof-replica-ultra-lengthen-align"]?.approvalMode === "ON_SITE" &&
+          byId["proof-replica-ultra-lengthen-align"]?.postIntervalMin === 240,
+      ],
     ];
 
     let allPass = true;
@@ -311,7 +390,7 @@ async function verify(): Promise<void> {
       console.error("[verify] FAILED — see above");
       process.exitCode = 1;
     } else {
-      console.log("[verify] ALL 6 SCENARIOS PASSED");
+      console.log("[verify] ALL 8 SCENARIOS PASSED");
     }
   } finally {
     await prisma.$disconnect();
