@@ -37,6 +37,7 @@ import type {
   CommunityDashboardData,
   DashboardWindow,
   BrandCampaignData,
+  CampaignsData,
 } from "@/lib/community/dashboard-types";
 import {
   getCommunityMemberIds,
@@ -82,8 +83,12 @@ function emptyCreators(): CommunityDashboardData["creators"] {
   };
 }
 
-/** Empty zeroed campaigns bundle for the no-members path. */
-function emptyCampaigns(): CommunityDashboardData["campaigns"] {
+/**
+ * Empty zeroed campaigns bundle for the no-members path. Always a concrete
+ * `CampaignsData` (never `undefined`) — the caller decides whether to attach
+ * it at all (BRAND only; see `buildOrgDashboard`'s empty-members branch).
+ */
+function emptyCampaigns(): CampaignsData {
   return {
     performance: [],
     creatorsPerCampaign: [],
@@ -207,6 +212,8 @@ export async function buildOrgDashboard(
     ]);
     // BRAND variant on an empty brand: attach a zeroed single-campaign bundle so
     // the brand UI renders the campaign empty-state (not a community-shaped gap).
+    // COMMUNITY: `campaigns` is omitted entirely — no aggregation ran, so
+    // there is nothing to ship (see `OrgDashboardPayload["campaigns"]`).
     const campaignsEmpty =
       scope === "brand"
         ? {
@@ -216,7 +223,7 @@ export async function buildOrgDashboard(
               [],
             ),
           }
-        : emptyCampaigns();
+        : undefined;
 
     return {
       communityName: orgName,
@@ -253,7 +260,16 @@ export async function buildOrgDashboard(
     aggregateTimeSeries(memberIds, 90, scopeBrandId),
     aggregateTrends(memberIds, window, orgId, scopeBrandId),
     aggregateHeroKpis(memberIds, orgId, scopeBrandId),
-    aggregateCampaigns(memberIds, scopeBrandId),
+    // BRAND ONLY: the per-campaign `ScheduledPost` attribution aggregation
+    // (visuals 9–12). COMMUNITY never ran a real `campaigns` visual band in
+    // the UI (owner 2026-07-17 dropped it — a community creator belongs to
+    // MULTIPLE campaigns, so the per-campaign-name ranking doesn't fit the
+    // community lens) yet this Prisma aggregation ran on EVERY community
+    // dashboard load regardless, only for the client to discard the payload.
+    // Skipping it here means community pays zero extra query cost.
+    scope === "brand"
+      ? aggregateCampaigns(memberIds, scopeBrandId)
+      : Promise.resolve<CampaignsData | undefined>(undefined),
     // Member emails for the baked Top-Videos rows (`creatorEmail`) — this is a
     // LEADER/BRAND-facing payload (both already see member emails on their
     // creators pages), and passing them here keeps the baked first page
@@ -332,19 +348,19 @@ export async function buildOrgDashboard(
     });
 
   // BRAND variant: attach the single-campaign per-creator rollup from the
-  // PlatformPost-backed `members` rows (NOT the empty ScheduledPost lane). The
-  // community payload leaves `campaigns.brandCampaign` undefined — its
-  // multi-campaign visuals (9–12) stand unchanged.
-  const campaignsForOrg =
-    scope === "brand"
-      ? {
-          ...campaigns,
-          brandCampaign: buildBrandCampaign(
-            await resolveBrandCampaignName(orgId),
-            members,
-          ),
-        }
-      : campaigns;
+  // PlatformPost-backed `members` rows (NOT the empty ScheduledPost lane).
+  // COMMUNITY: `campaigns` resolved to `undefined` above (the aggregation
+  // never ran), so the payload omits the field entirely — the truthiness
+  // check below only ever takes the brand branch.
+  const campaignsForOrg = campaigns
+    ? {
+        ...campaigns,
+        brandCampaign: buildBrandCampaign(
+          await resolveBrandCampaignName(orgId),
+          members,
+        ),
+      }
+    : undefined;
 
   return {
     communityName: orgName,
