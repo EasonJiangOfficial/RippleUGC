@@ -35,6 +35,14 @@ vi.mock("@/lib/providers/pfm-reconcile", () => ({
   reconcilePfmAccounts: (...a: unknown[]) => mockReconcile(...a),
 }));
 
+// S4: the callback derives the just-connected identity from this marker when
+// the redirect carries no accountIds. Default null → callback stays unscoped
+// (today's behaviour), so every pre-existing test is unaffected.
+const mockGetPfmLinkedAccount = vi.fn();
+vi.mock("@/lib/oauth-pfm-pending-attach", () => ({
+  getPfmLinkedAccount: (...a: unknown[]) => mockGetPfmLinkedAccount(...a),
+}));
+
 import { GET } from "@/app/api/oauth/post-for-me/callback/route";
 
 const ORIGINAL_NEXTAUTH_URL = process.env.NEXTAUTH_URL;
@@ -45,6 +53,7 @@ beforeEach(() => {
   mockRequireSession.mockResolvedValue({ userId: "u1", error: null });
   mockCampaignFindFirst.mockResolvedValue({ id: "c1" });
   mockReconcile.mockResolvedValue({ created: [{ id: "a1", platform: "INSTAGRAM", username: "u" }], updated: [], pfmCount: 1, requestedPlatformPresent: true });
+  mockGetPfmLinkedAccount.mockResolvedValue(null);
 });
 
 afterEach(() => {
@@ -168,5 +177,112 @@ describe("post-for-me/callback bound-elsewhere threading (Finding 1)", () => {
     const body = await invoke();
     expect(body).toContain('"reason":"bound_elsewhere"');
     expect(body).toContain("be_reason=bound_elsewhere");
+  });
+});
+
+/* ------------------------------------------------------------------ *
+ * S4 — Quickstart bound-elsewhere gap: derive per-account scope server-side.
+ *
+ * PFM Quickstart redirects carry NO accountIds, so the reconcile ran unscoped
+ * → reconnectIdentityConfirmed false → the #888 fence suppressed case-(c)
+ * bound_elsewhere → an account bound to a DIFFERENT campaign spun forever with
+ * no card. The callback now recovers the just-connected identity from the
+ * webhook-recorded marker (getPfmLinkedAccount, keyed by the AUTHENTICATED
+ * userId + platform) and scopes the reconcile to exactly that one account.
+ * ------------------------------------------------------------------ */
+describe("post-for-me/callback S4 — server-side account-scope derivation", () => {
+  function noAccountIds(platform = "INSTAGRAM") {
+    mockParsePfmCallbackParams.mockReturnValue({
+      platformParam: platform,
+      campaignIdRaw: "c1",
+      returnUrlBase: "/accounts",
+      providerAccountIds: [],
+      isExplicitFailure: false,
+      providerError: null,
+    });
+  }
+
+  it("scopes the reconcile to EXACTLY the derived id when the marker resolves one", async () => {
+    noAccountIds();
+    mockGetPfmLinkedAccount.mockResolvedValue("pfm-sa-42");
+    await invoke();
+    expect(mockGetPfmLinkedAccount).toHaveBeenCalledWith("u1", "INSTAGRAM");
+    expect(mockReconcile).toHaveBeenCalledTimes(1);
+    expect(mockReconcile.mock.calls[0]?.[0]).toMatchObject({
+      userId: "u1",
+      providerAccountIds: ["pfm-sa-42"],
+    });
+  });
+
+  it("case (c) bound_elsewhere now reaches the client for the derived, just-connected account", async () => {
+    // With the derived scope, reconcile is free to emit case (c); the callback
+    // must thread it onto BOTH the postMessage payload and the be_* params.
+    noAccountIds();
+    mockGetPfmLinkedAccount.mockResolvedValue("pfm-sa-42");
+    mockReconcile.mockResolvedValue({
+      created: [],
+      updated: [{ id: "a1", platform: "INSTAGRAM", username: "u" }],
+      pfmCount: 1,
+      requestedPlatformPresent: true,
+      boundElsewhere: [
+        { platform: "INSTAGRAM", campaignId: "camp-X", campaignName: "Campaign X" },
+      ],
+    });
+    const body = await invoke();
+    expect(body).toContain('"reason":"bound_elsewhere"');
+    expect(body).toContain("be_reason=bound_elsewhere");
+    expect(body).toContain("Campaign X");
+  });
+
+  it("NEGATIVE: marker absent → reconcile stays UNSCOPED (no providerAccountIds key), no false case (c)", async () => {
+    noAccountIds();
+    mockGetPfmLinkedAccount.mockResolvedValue(null);
+    await invoke();
+    expect(mockReconcile).toHaveBeenCalledTimes(1);
+    const arg = mockReconcile.mock.calls[0]?.[0] as Record<string, unknown>;
+    expect(arg).not.toHaveProperty("providerAccountIds");
+  });
+
+  it("NEGATIVE: a marker for the SAME user is looked up under the ACTUAL platform, never a different one", async () => {
+    // Platform A connect must query the marker for platform A only — a TikTok
+    // marker can never scope an Instagram reconcile.
+    noAccountIds("TIKTOK");
+    mockGetPfmLinkedAccount.mockResolvedValue("pfm-tt-7");
+    await invoke();
+    expect(mockGetPfmLinkedAccount).toHaveBeenCalledWith("u1", "TIKTOK");
+    expect(mockGetPfmLinkedAccount).not.toHaveBeenCalledWith("u1", "INSTAGRAM");
+    expect(mockReconcile.mock.calls[0]?.[0]).toMatchObject({
+      providerAccountIds: ["pfm-tt-7"],
+    });
+  });
+
+  it("AUTHZ: derivation is keyed by the SESSION user id, so it can never read another user's marker", async () => {
+    // The marker lookup takes userId from requireSession (u1), not from any
+    // client-supplied value — a forged request can't pivot to user u2.
+    mockRequireSession.mockResolvedValue({ userId: "u1", error: null });
+    noAccountIds();
+    mockGetPfmLinkedAccount.mockResolvedValue("pfm-sa-42");
+    await invoke();
+    expect(mockGetPfmLinkedAccount).toHaveBeenCalledWith("u1", "INSTAGRAM");
+    // Never called with any other user id.
+    for (const call of mockGetPfmLinkedAccount.mock.calls) {
+      expect(call[0]).toBe("u1");
+    }
+  });
+
+  it("does NOT derive when PFM already supplied accountIds (explicit ids win, marker untouched)", async () => {
+    mockParsePfmCallbackParams.mockReturnValue({
+      platformParam: "INSTAGRAM",
+      campaignIdRaw: "c1",
+      returnUrlBase: "/accounts",
+      providerAccountIds: ["explicit-1"],
+      isExplicitFailure: false,
+      providerError: null,
+    });
+    await invoke();
+    expect(mockGetPfmLinkedAccount).not.toHaveBeenCalled();
+    expect(mockReconcile.mock.calls[0]?.[0]).toMatchObject({
+      providerAccountIds: ["explicit-1"],
+    });
   });
 });

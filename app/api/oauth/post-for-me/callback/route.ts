@@ -16,6 +16,7 @@ import { requireSession } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
 import { popupCloseOrRedirect } from "@/lib/oauth-callback";
 import { parsePfmCallbackParams } from "@/lib/oauth-pfm-return";
+import { getPfmLinkedAccount } from "@/lib/oauth-pfm-pending-attach";
 import { reconcilePfmAccounts } from "@/lib/providers/pfm-reconcile";
 import type { Platform } from "@prisma/client";
 
@@ -70,15 +71,31 @@ export async function GET(req: NextRequest) {
       attachCampaignId = camp?.id ?? null;
     }
 
+    // S4 — Quickstart bound-elsewhere gap. PFM Quickstart redirects carry NO
+    // accountIds, so `providerAccountIds` is empty here and the reconcile runs
+    // UNSCOPED → `reconnectIdentityConfirmed` stays false → the #888 scope
+    // fence suppresses the case-(c) "actively bound to a DIFFERENT campaign"
+    // outcome, and an account bound elsewhere spins forever with no card/toast.
+    // Recover the just-connected identity server-side from the webhook-recorded
+    // marker (keyed by the AUTHENTICATED userId + platform — never client
+    // input, never widened past the single derived account) and scope the
+    // reconcile to exactly it. Absent/expired marker → stays unscoped (today's
+    // behaviour; no false positive). Only kicks in when PFM gave us no ids.
+    let scopedAccountIds = providerAccountIds;
+    if (scopedAccountIds.length === 0 && platformParam) {
+      const linked = await getPfmLinkedAccount(userId!, platformParam);
+      if (linked) scopedAccountIds = [linked];
+    }
+
     let result = await reconcilePfmAccounts({
       userId: userId!,
       attachCampaignId,
       connectedPlatform: platformParam ?? null,
-      ...(providerAccountIds.length > 0 ? { providerAccountIds } : {}),
+      ...(scopedAccountIds.length > 0 ? { providerAccountIds: scopedAccountIds } : {}),
     });
 
     if (
-      providerAccountIds.length > 0 &&
+      scopedAccountIds.length > 0 &&
       result.created.length + result.updated.length === 0
     ) {
       await new Promise((resolve) => setTimeout(resolve, 1_000));
@@ -86,7 +103,7 @@ export async function GET(req: NextRequest) {
         userId: userId!,
         attachCampaignId,
         connectedPlatform: platformParam ?? null,
-        providerAccountIds,
+        providerAccountIds: scopedAccountIds,
       });
     }
 

@@ -44,6 +44,10 @@ function key(userId: string, platform: Platform): string {
   return `pfm-attach:${userId}:${platform}`;
 }
 
+function linkedKey(userId: string, platform: Platform): string {
+  return `pfm-linked:${userId}:${platform}`;
+}
+
 /**
  * Record that the next `platform` account `userId` connects should attach to
  * `campaignId`. Best-effort — never throws (a Redis blip just degrades to the
@@ -79,6 +83,57 @@ export async function consumePfmPendingAttach(
     const val = (await getRedis().call("GETDEL", key(userId, platform))) as
       | string
       | null;
+    return val ?? null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Record the EXACT PFM social-account id the webhook just linked for
+ * `userId + platform`, so the Quickstart OAuth callback — which arrives with
+ * NO accountIds in its redirect (PFM Quickstart strips per-request params) —
+ * can scope its reconcile to this one just-connected identity and thereby
+ * surface a case-(c) `bound_elsewhere` outcome (gated on
+ * `reconnectIdentityConfirmed`, i.e. non-empty providerAccountIds). The
+ * pending-ATTACH marker is GETDEL-consumed by the webhook and so is already
+ * gone by callback time — this separate, NON-consumed marker is the record the
+ * callback reads instead. Keyed by userId (our PFM external_id) + platform, so
+ * it is inherently per-user and one caller's marker can never scope another
+ * user's account. Best-effort; a Redis blip just degrades to today's unscoped
+ * callback (no false positives — merely no bound_elsewhere surfaced).
+ */
+export async function recordPfmLinkedAccount(
+  userId: string,
+  platform: Platform,
+  providerAccountId: string,
+): Promise<void> {
+  if (!providerAccountId) return;
+  try {
+    await getRedis().set(
+      linkedKey(userId, platform),
+      providerAccountId,
+      "EX",
+      TTL_SECONDS,
+    );
+  } catch {
+    /* fail open — callback simply stays unscoped, exactly as before */
+  }
+}
+
+/**
+ * Read (WITHOUT deleting) the just-linked PFM account id for `userId +
+ * platform`. Non-destructive on purpose: the callback may need to read it, and
+ * an idempotent retry may re-read it, all within the short TTL — a GETDEL here
+ * would strand a concurrent reader. Returns the provider account id, or null
+ * when there's no marker / Redis is unavailable.
+ */
+export async function getPfmLinkedAccount(
+  userId: string,
+  platform: Platform,
+): Promise<string | null> {
+  try {
+    const val = await getRedis().get(linkedKey(userId, platform));
     return val ?? null;
   } catch {
     return null;
