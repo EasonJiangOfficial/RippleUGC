@@ -282,8 +282,13 @@ async function seed(): Promise<void> {
       },
     });
     // (8) ULTRA-owned brand replica at the prod default 120 under a LENGTHENING
-    //     master (240). Lengthening is capacity-neutral, so the ULTRA skip does
-    //     NOT fire and the row ALIGNS to 240. Approval aligns (true/ON_SITE).
+    //     master (240). Codex r3 delta-gate DISPROVED capacity-neutrality of
+    //     lengthening: capacityGuard phaseFeasible is slot-PLACEMENT feasibility,
+    //     so lengthening 120->240 MOVES slots and can collide on a mixed-interval
+    //     ULTRA roster. The r4 TOTAL ULTRA cadence skip therefore PRESERVES this
+    //     row at 120 in BOTH directions; the cadence must instead go through the
+    //     admin PATCH (route.ts:388-430 checkVaCapacity). Approval still aligns
+    //     (true/ON_SITE) — approval has no slot-placement semantics.
     await prisma.campaign.create({
       data: {
         id: "proof-replica-ultra-lengthen-align",
@@ -296,8 +301,25 @@ async function seed(): Promise<void> {
         postIntervalMin: 120,
       },
     });
+    // (9) NON-ULTRA (FREE) brand replica at the prod default 120 under a
+    //     LENGTHENING master (240). Proves lengthening STILL aligns for
+    //     non-ULTRA owners — the TOTAL ULTRA skip only excludes ULTRA rows, it
+    //     does not disable lengthening globally. Expect cadence ALIGNED to 240
+    //     and approval ALIGNED (true/ON_SITE).
+    await prisma.campaign.create({
+      data: {
+        id: "proof-replica-free-lengthen-align",
+        userId: CREATOR_USER_ID,
+        brandId: BRAND_USER_ID,
+        masterCampaignId: "proof-brand-master-240",
+        name: "Proof Replica Free Lengthen Align",
+        requireApproval: false,
+        approvalMode: "NONE",
+        postIntervalMin: 120,
+      },
+    });
 
-    console.log("[seed] 5 masters + 4 users + 8 replicas created (prod-shaped).");
+    console.log("[seed] 5 masters + 4 users + 9 replicas created (prod-shaped).");
   } finally {
     await prisma.$disconnect();
   }
@@ -316,6 +338,7 @@ async function verify(): Promise<void> {
         "proof-replica-community-unchanged",
         "proof-replica-ultra-shorten-skip",
         "proof-replica-ultra-lengthen-align",
+        "proof-replica-free-lengthen-align",
       ] } },
       select: {
         id: true,
@@ -374,10 +397,16 @@ async function verify(): Promise<void> {
           byId["proof-replica-ultra-shorten-skip"]?.postIntervalMin === 120,
       ],
       [
-        "(8) ULTRA-owned default-120 under LENGTHENING master (240): approval ALIGNED (true/ON_SITE) AND cadence ALIGNED to 240 (lengthening is capacity-neutral)",
+        "(8) ULTRA-owned default-120 under LENGTHENING master (240): approval ALIGNED (true/ON_SITE) but cadence PRESERVED at 120 (TOTAL ULTRA cadence skip — lengthening is NOT capacity-neutral)",
         byId["proof-replica-ultra-lengthen-align"]?.requireApproval === true &&
           byId["proof-replica-ultra-lengthen-align"]?.approvalMode === "ON_SITE" &&
-          byId["proof-replica-ultra-lengthen-align"]?.postIntervalMin === 240,
+          byId["proof-replica-ultra-lengthen-align"]?.postIntervalMin === 120,
+      ],
+      [
+        "(9) NON-ULTRA (FREE) default-120 under LENGTHENING master (240): approval ALIGNED (true/ON_SITE) AND cadence ALIGNED to 240 (lengthening still works for non-ULTRA)",
+        byId["proof-replica-free-lengthen-align"]?.requireApproval === true &&
+          byId["proof-replica-free-lengthen-align"]?.approvalMode === "ON_SITE" &&
+          byId["proof-replica-free-lengthen-align"]?.postIntervalMin === 240,
       ],
     ];
 
@@ -390,7 +419,7 @@ async function verify(): Promise<void> {
       console.error("[verify] FAILED — see above");
       process.exitCode = 1;
     } else {
-      console.log("[verify] ALL 8 SCENARIOS PASSED");
+      console.log("[verify] ALL 9 SCENARIOS PASSED");
     }
   } finally {
     await prisma.$disconnect();

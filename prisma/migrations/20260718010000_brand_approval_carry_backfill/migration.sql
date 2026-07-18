@@ -60,41 +60,42 @@
 --     replica's cadence after the backfill. This is the sole false-positive of
 --     the 120 heuristic and is intentional.
 --
---   ULTRA-OWNER VA-CAPACITY SKIP (codex delta-gate r2-P1, CONFIRMED): the
---     postIntervalMin alignment is capacity-blind, but the live admin edit path
---     is NOT — PATCH /api/admin/campaigns/[id] (app/api/admin/campaigns/[id]/
---     route.ts:388-430) guards any postIntervalMin change with a VA-capacity
+--   ULTRA-OWNER CADENCE SKIP — TOTAL, BOTH DIRECTIONS (codex delta-gate r3,
+--     CONFIRMED; supersedes the r2 shortening-only skip): the postIntervalMin
+--     alignment is capacity-blind, but the live admin edit path is NOT — PATCH
+--     /api/admin/campaigns/[id] (app/api/admin/campaigns/[id]/route.ts:388-430)
+--     guards EVERY postIntervalMin change (in BOTH directions) with a VA-capacity
 --     preflight (checkVaCapacity) for campaigns whose OWNER is on the
---     ULTRA-managed plan (lib/ultra/managed.ts ULTRA_MANAGED_PLAN = "ULTRA";
---     the guard's own predicate is `user: { plan: ULTRA_MANAGED_PLAN }` keyed on
---     the campaign's OWNER, i.e. Campaign.userId -> User.plan). A SHORTENED
---     cadence on an ULTRA-managed creator's replica can push that creator's VA
---     roster past capacity and make buildDayGrids silently collide / violate
---     cadence. This backfill runs NO capacity check, so it must not perform the
---     dangerous case. Therefore the alignment SKIPS any row where BOTH hold:
---       (a) the replica's OWNER (replica.userId -> owner."plan") is 'ULTRA'
---           (mirrors route.ts's checkVaCapacity gate exactly), AND
---       (b) the alignment would SHORTEN the effective cadence, i.e.
---           master."postIntervalMin" < COALESCE(replica."postIntervalMin", 120).
---     Everything else is unchanged: LENGTHENING alignments (master > current)
---     apply to EVERYONE including ULTRA owners — fewer posts is capacity-neutral
---     and is the real brand minimum-interval-floor repair; SHORTENING applies to
---     non-ULTRA owners (no VA roster is involved); requireApproval / approvalMode
---     alignment stays UNCONDITIONAL for all brand rows (no VA-capacity coupling).
---     CONSEQUENCE (owner-approved): an ULTRA-owned replica is NEVER shortened by
---     this migration. A longer gap still satisfies the brand's minimum-interval
---     floor, so such replicas simply stay STRICTER than the brand requires until
---     an admin action runs the real capacity check and (if capacity allows)
---     tightens them. Brand-floor safety is preserved; capacity safety is never
---     silently violated. The owner plan is resolved with a CORRELATED SUBQUERY
---     (SELECT plan FROM "User" WHERE id = replica.userId) rather than a FROM-list
---     JOIN, because Postgres UPDATE ... FROM cannot reference the UPDATE target
---     (replica) inside a FROM join's ON clause. The subquery is wrapped in
---     COALESCE(... = 'ULTRA', false) so it is fail-OPEN on the alignment: if a
---     replica's userId somehow did not resolve to a User (impossible —
---     Campaign.userId is a required FK), the ULTRA skip does not fire and the
---     row aligns exactly as the pre-skip logic would. Approval-field alignment
---     (unconditional SET) is untouched by this cadence-only skip.
+--     ULTRA-managed plan (lib/ultra/managed.ts ULTRA_MANAGED_PLAN = "ULTRA"; the
+--     guard's own predicate is `user: { plan: ULTRA_MANAGED_PLAN }` keyed on the
+--     campaign's OWNER, i.e. Campaign.userId -> User.plan). The r2 skip assumed
+--     LENGTHENING was capacity-neutral; the r3 delta-gate DISPROVED that:
+--     capacityGuard phaseFeasible is slot-PLACEMENT feasibility, not a simple
+--     post-count check — LENGTHENING a cadence (e.g. 120 -> 240) MOVES slots and
+--     can collide on a mixed-interval ULTRA roster, exactly like shortening can.
+--     Both directions are therefore capacity-relevant, and both are guarded by
+--     the admin PATCH. This backfill runs NO capacity check, so it must perform
+--     NEITHER direction. Therefore the alignment SKIPS the cadence change for ANY
+--     row whose replica OWNER (replica.userId -> owner."plan") is 'ULTRA'
+--     (mirrors route.ts's checkVaCapacity gate exactly). requireApproval /
+--     approvalMode alignment stays UNCONDITIONAL for all brand rows including
+--     ULTRA — approval mode has NO slot-placement semantics, so there is no
+--     VA-capacity coupling to guard.
+--     CONSEQUENCE (owner-approved): an ULTRA-owned replica's cadence is NEVER
+--     touched by this migration in EITHER direction. Every ULTRA cadence change
+--     must instead go through the admin PATCH path that runs checkVaCapacity
+--     (route.ts:388-430); until an admin does that, ULTRA rows keep their CURRENT
+--     cadence (status quo — no regression). Brand-floor and capacity safety are
+--     both preserved: the backfill never silently violates VA capacity. The owner
+--     plan is resolved with a CORRELATED SUBQUERY (SELECT plan FROM "User" WHERE
+--     id = replica.userId) rather than a FROM-list JOIN, because Postgres
+--     UPDATE ... FROM cannot reference the UPDATE target (replica) inside a FROM
+--     join's ON clause. The subquery is wrapped in COALESCE(... = 'ULTRA', false)
+--     so it is fail-OPEN on the alignment: if a replica's userId somehow did not
+--     resolve to a User (impossible — Campaign.userId is a required FK), the ULTRA
+--     skip does not fire and the row aligns exactly as the non-ULTRA logic would.
+--     Approval-field alignment (unconditional SET) is untouched by this
+--     cadence-only skip.
 --
 -- Never touches: standalone replicas (master.brandId IS NULL) or
 -- COMMUNITY-org replicas (brand.orgType = 'COMMUNITY') — both fail the JOIN/
@@ -108,18 +109,23 @@ SET
   "postIntervalMin" = CASE
     WHEN master."postIntervalMin" IS NOT NULL
          AND (replica."postIntervalMin" IS NULL OR replica."postIntervalMin" = 120)
-         -- ULTRA-owner VA-capacity skip (codex r2-P1): never SHORTEN an
-         -- ULTRA-managed creator's cadence without the real capacity check.
+         -- ULTRA-owner cadence skip (codex r3 delta-gate, CONFIRMED): NEVER touch
+         -- an ULTRA-managed creator's cadence in EITHER direction. Lengthening is
+         -- NOT capacity-neutral either — capacityGuard phaseFeasible is slot-
+         -- PLACEMENT feasibility, so lengthening 120->240 moves slots and can
+         -- collide on a mixed-interval ULTRA roster. The live admin PATCH
+         -- (app/api/admin/campaigns/[id]/route.ts:388-430) guards EVERY
+         -- postIntervalMin change for ULTRA-managed owners in BOTH directions via
+         -- checkVaCapacity; this backfill runs no such preflight, so it excludes
+         -- ALL ULTRA cadence changes and leaves ULTRA rows at their current
+         -- cadence (status quo) until an admin runs the real capacity check.
          -- Correlated subquery (not a FROM join) because Postgres UPDATE ... FROM
          -- cannot reference the target `replica` in a FROM-list ON clause;
          -- COALESCE(..., false) makes it fail-OPEN (align) if the owner is
          -- somehow unresolved.
-         AND NOT (
-           COALESCE(
-             (SELECT owner."plan" FROM "User" AS owner WHERE owner."id" = replica."userId") = 'ULTRA',
-             false
-           )
-           AND master."postIntervalMin" < COALESCE(replica."postIntervalMin", 120)
+         AND NOT COALESCE(
+           (SELECT owner."plan" FROM "User" AS owner WHERE owner."id" = replica."userId") = 'ULTRA',
+           false
          )
       THEN master."postIntervalMin"
     ELSE replica."postIntervalMin"
