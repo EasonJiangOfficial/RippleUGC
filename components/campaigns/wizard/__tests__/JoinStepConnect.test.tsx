@@ -56,6 +56,22 @@ function firePopupClose() {
   mockPopup.onClose?.();
 }
 
+/**
+ * Simulate a COOP-severed / cross-origin popup handle whose `.closed` getter
+ * THROWS on read (R5-NEW-1). watchPopupClosed explicitly supports this case, and
+ * the conservative isPopupOpen treats a throwing handle as "still open" — but the
+ * 90s cap's STRICT check (isPopupDefinitelyOpen) must NOT, so it still fires.
+ * Defined as a getter-only property on the live handle popupRef points to.
+ */
+function makePopupClosedThrow() {
+  Object.defineProperty(mockPopup.handle, "closed", {
+    configurable: true,
+    get() {
+      throw new Error("COOP severed: cross-origin popup handle");
+    },
+  });
+}
+
 import { JoinStepConnect } from "@/components/campaigns/wizard/JoinStepConnect";
 
 type AccountRow = { id: string; platform: string; username: string };
@@ -96,7 +112,11 @@ function baseProps() {
 beforeEach(() => {
   currentAccounts = [];
   mockWatchDispose.mockClear();
-  mockPopup.handle.closed = false;
+  // Reassign the WHOLE handle (not just `.closed = false`): a prior test may have
+  // redefined `.closed` as a getter-only throwing property (makePopupClosedThrow),
+  // and assigning to a getter-only prop throws in strict mode. A fresh object each
+  // test is equivalent for every other test (each launch reads mockPopup.handle).
+  mockPopup.handle = { closed: false };
   mockPopup.onClose = null;
 });
 
@@ -968,6 +988,103 @@ describe("R5 — pending lifecycle: no HIDDEN-pending window after a nudge-kicke
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it("R5-NEW-1 HEADLINE: 90s cap with a THROWING (COOP-severed) .closed clears pending + spinner (no indefinite stuck state)", async () => {
+    vi.useFakeTimers();
+    try {
+      installFetch();
+      const props = baseProps();
+      await act(async () => {
+        render(<JoinStepConnect {...props} />);
+      });
+
+      act(() => {
+        fireEvent.click(
+          screen.getByRole("button", { name: /Connect Instagram/i }),
+        );
+      });
+      // In-flight: spinner up, Continue disabled.
+      expect(
+        screen.getByRole("button", { name: /^Continue$/i }),
+      ).toBeDisabled();
+
+      // The popup handle is COOP-severed: reading `.closed` THROWS and no OAuth
+      // signal ever arrives. The conservative isPopupOpen would treat this as
+      // "still open" FOREVER (pendingRef + spinner + disabled Continue stuck
+      // indefinitely); the 90s cap's STRICT isPopupDefinitelyOpen must fire.
+      makePopupClosedThrow();
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(90_000);
+      });
+
+      // Spinner cleared + Continue re-enabled — the backstop fired…
+      expect(
+        screen.getByRole("button", { name: /^Continue$/i }),
+      ).not.toBeDisabled();
+      // …and pendingRef cleared → a later stray success for a DIFFERENT platform
+      // is ignored (no hidden-pending window a stray signal could hijack).
+      act(() => {
+        window.dispatchEvent(
+          new MessageEvent("message", {
+            origin: window.location.origin,
+            data: { type: "oauth_complete", platform: "tiktok", success: true },
+          }),
+        );
+      });
+      await act(async () => {
+        await Promise.resolve();
+      });
+      expect(props.onPlatformConnected).not.toHaveBeenCalledWith("tiktok");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("R5-NEW-1: a THROWING .closed does NOT relax poll-finally conservatism — pending KEPT (isPopupOpen unchanged), later verified success still recorded", async () => {
+    installFetch();
+    const props = baseProps();
+    render(<JoinStepConnect {...props} />);
+    await waitFor(() =>
+      expect(props.onPlatformConnected).not.toHaveBeenCalled(),
+    );
+
+    await userEvent.click(
+      screen.getByRole("button", { name: /Connect Instagram/i }),
+    );
+
+    // The handle becomes COOP-severed MID-FLIGHT (`.closed` THROWS). The
+    // poll-finally uses the CONSERVATIVE isPopupOpen (throwing → "open"), which
+    // the cap-only strict fix must NOT have touched: pendingRef stays HELD after
+    // the nudge-kicked poll ends (unlike the popup-CLOSED path which clears it).
+    currentAccounts = [
+      { id: "ig-x", platform: "INSTAGRAM", username: "creator" },
+    ];
+    makePopupClosedThrow();
+    act(() => {
+      window.dispatchEvent(new Event("focus"));
+    });
+    await waitFor(() =>
+      expect(props.onPlatformConnected).toHaveBeenCalledWith("instagram"),
+    );
+
+    // pendingRef retained (throwing handle read as OPEN by the poll-finally) → a
+    // later verified success carrying a downgrade notice is still processed.
+    act(() => {
+      window.dispatchEvent(
+        new MessageEvent("message", {
+          origin: window.location.origin,
+          data: {
+            type: "oauth_complete",
+            platform: "instagram",
+            success: true,
+            notice: "trial_recycled",
+          },
+        }),
+      );
+    });
+    const notice = await screen.findByTestId("connect-notice");
+    expect(notice).toHaveTextContent(/your free trial doesn't carry over/i);
   });
 });
 

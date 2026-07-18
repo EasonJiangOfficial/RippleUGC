@@ -233,6 +233,22 @@ export function JoinStepConnect({
     }
   }, []);
 
+  // STRICT variant used ONLY by the 90s cap (R5-NEW-1): the cap is the ultimate
+  // backstop against an indefinitely-stuck spinner, so it must fire whenever the
+  // popup is NOT provably still open. Unlike isPopupOpen (which is deliberately
+  // conservative — a THROWING/unreadable .closed, the COOP-severed cross-origin
+  // handle watchPopupClosed explicitly supports, reads as "open"), this returns
+  // true ONLY when the handle is readable AND .closed === false. A null,
+  // unreadable, or throwing handle → false, so the cap proceeds to clear the
+  // hidden-pending window instead of early-returning forever.
+  const isPopupDefinitelyOpen = useCallback((): boolean => {
+    try {
+      return popupRef.current !== null && popupRef.current.closed === false;
+    } catch {
+      return false;
+    }
+  }, []);
+
   // Poll after a connect completes (desktop popup path): reconcile PFM (covers
   // the hosted-success page + any orphaned rows), then refresh until this
   // platform gains an account this poll didn't already see.
@@ -489,7 +505,12 @@ export function JoinStepConnect({
       // pendingRef and let the close-watcher / a terminal signal finish it
       // rather than force-clearing a live consent.
       const cap = window.setTimeout(() => {
-        if (isPopupOpen()) return;
+        // STRICT check (R5-NEW-1): early-return ONLY when the popup is provably
+        // still open (readable handle, .closed === false). A THROWING/severed or
+        // null handle falls through to clear — otherwise a COOP-severed handle
+        // with no OAuth signal would leave pendingRef + spinner + disabled
+        // Continue stuck INDEFINITELY, defeating the backstop.
+        if (isPopupDefinitelyOpen()) return;
         pendingRef.current = false;
         closeWatchRef.current?.();
         closeWatchRef.current = null;
@@ -500,7 +521,7 @@ export function JoinStepConnect({
       }, SPINNER_CAP_MS);
       timersRef.current = [...timersRef.current, cap];
     },
-    [masterId, onPersistBeforeRedirect, refreshAccounts, isPopupOpen],
+    [masterId, onPersistBeforeRedirect, refreshAccounts, isPopupDefinitelyOpen],
   );
 
   const { requestConnect, modalProps } = useConnectWithWarning(runConnect);
