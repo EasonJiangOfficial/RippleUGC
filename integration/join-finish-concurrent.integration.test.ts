@@ -83,6 +83,35 @@ async function createJoinableMaster(name: string): Promise<string> {
   return master.id;
 }
 
+/**
+ * A creator who OWNS a standalone joinable master — the self-join subject (owner
+ * report 2026-07-17). PRO (campaign cap 3) so the owner's OWN master (1 own-count,
+ * masterCampaignId null) leaves headroom for the self-join replica; a FREE owner
+ * (cap 1) would already be AT cap on the master alone and be rejected PLAN_CAP,
+ * which is the correct "cap applies exactly as any join" behaviour proven in the
+ * CONTROL case above.
+ */
+async function createOwnerWithJoinableMaster(
+  name: string,
+): Promise<{ ownerId: string; masterId: string }> {
+  const owner = await prisma.user.create({
+    data: { email: `owner-${uniq()}@integration.test`, role: "CREATOR", plan: "PRO" },
+  });
+  const master = await prisma.campaign.create({
+    data: {
+      userId: owner.id,
+      name,
+      isMaster: true,
+      isJoinable: true,
+      brandId: null,
+      paymentPerVideo: 10,
+      defaultHashtags: "#program",
+      dailyVideos: 2,
+    },
+  });
+  return { ownerId: owner.id, masterId: master.id };
+}
+
 async function ownReplicaCount(creatorId: string): Promise<number> {
   return prisma.campaign.count({
     where: { userId: creatorId, masterCampaignId: { not: null }, archivedAt: null },
@@ -338,5 +367,247 @@ describe("finish-join concurrency (real Postgres)", () => {
       where: { userId: creatorId, masterCampaignId: foreignMaster, archivedAt: null },
     });
     expect(replicas).toHaveLength(0);
+  });
+
+  // ─── SELF-JOIN (owner report 2026-07-17): a creator who OWNS an open/master
+  //     campaign can run the join wizard and end with their OWN linked replica,
+  //     exactly like any other creator. The master row must NEVER be absorbed or
+  //     mutated. Proven against real Postgres so the partial-unique claim (master
+  //     exempt via WHERE isMaster=false), the advisory lock, and the
+  //     masterCampaignId idempotency all run for real.
+  it("(self-real-1) OWNER self-joins their own standalone master → CREATES a replica (masterCampaignId set, isMaster false); the master row is byte-unchanged", async () => {
+    const { ownerId, masterId } = await createOwnerWithJoinableMaster("Self Program");
+    const before = await prisma.campaign.findUniqueOrThrow({ where: { id: masterId } });
+
+    const r = await finishJoinOpenCampaign(
+      { creatorId: ownerId, masterCampaignId: masterId },
+      prisma,
+    );
+
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    expect(r.status).toBe("created");
+    // A NEW replica row, distinct from the master, owned by the owner.
+    expect(r.campaign.id).not.toBe(masterId);
+    expect(r.campaign.userId).toBe(ownerId);
+    expect(r.campaign.masterCampaignId).toBe(masterId);
+    expect(r.campaign.isMaster).toBe(false);
+    // A same-name replica is VALID — the master is exempt from the active-name
+    // partial unique (WHERE isMaster = false), so the create is admitted.
+    expect(r.campaign.name).toBe("Self Program");
+
+    // The master itself is byte-identical — never absorbed, linked, or mutated.
+    const after = await prisma.campaign.findUniqueOrThrow({ where: { id: masterId } });
+    expect(after).toEqual(before);
+    expect(after.isMaster).toBe(true);
+    expect(after.masterCampaignId).toBeNull();
+
+    // EXACTLY ONE replica of this master for the owner.
+    const replicas = await prisma.campaign.findMany({
+      where: { userId: ownerId, masterCampaignId: masterId, archivedAt: null },
+    });
+    expect(replicas).toHaveLength(1);
+    expect(replicas[0].id).toBe(r.campaign.id);
+  });
+
+  it("(self-real-2) OWNER self-join with the wizard name edited to EQUAL the master's name → still CREATES (never NAME_CONFLICT); master + replica coexist, master untouched", async () => {
+    const { ownerId, masterId } = await createOwnerWithJoinableMaster("Echo Name");
+    const before = await prisma.campaign.findUniqueOrThrow({ where: { id: masterId } });
+
+    const r = await finishJoinOpenCampaign(
+      { creatorId: ownerId, masterCampaignId: masterId, edits: { name: "Echo Name" } },
+      prisma,
+    );
+
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    expect(r.status).toBe("created");
+    expect(r.campaign.name).toBe("Echo Name");
+    expect(r.campaign.masterCampaignId).toBe(masterId);
+
+    // Both rows coexist under the same (userId, name): the master (isMaster true,
+    // exempt from the partial unique) and the replica (isMaster false).
+    const rows = await prisma.campaign.findMany({
+      where: { userId: ownerId, name: "Echo Name", archivedAt: null },
+      orderBy: { isMaster: "asc" },
+    });
+    expect(rows).toHaveLength(2);
+    expect(rows.map((row) => row.isMaster)).toEqual([false, true]);
+    // The master row is unchanged.
+    const after = await prisma.campaign.findUniqueOrThrow({ where: { id: masterId } });
+    expect(after).toEqual(before);
+  });
+
+  it("(self-real-3) concurrent DOUBLE self-join, same owner + same master → exactly ONE replica; the second is idempotent already-joined; master untouched", async () => {
+    const { ownerId, masterId } = await createOwnerWithJoinableMaster("Race Program");
+
+    const [r1, r2] = await Promise.all([
+      finishJoinOpenCampaign({ creatorId: ownerId, masterCampaignId: masterId }, prisma),
+      finishJoinOpenCampaign({ creatorId: ownerId, masterCampaignId: masterId }, prisma),
+    ]);
+
+    expect(r1.ok).toBe(true);
+    expect(r2.ok).toBe(true);
+    if (!r1.ok || !r2.ok) return;
+    // Exactly one 'created' + one 'already-joined' (order nondeterministic).
+    expect([r1.status, r2.status].sort()).toEqual(["already-joined", "created"]);
+    expect(r1.campaign.id).toBe(r2.campaign.id);
+
+    // The DB holds EXACTLY ONE replica of this master for the owner.
+    const replicas = await prisma.campaign.findMany({
+      where: { userId: ownerId, masterCampaignId: masterId, archivedAt: null },
+    });
+    expect(replicas).toHaveLength(1);
+    expect(replicas[0].id).toBe(r1.campaign.id);
+    // The master is still a pristine master.
+    const master = await prisma.campaign.findUniqueOrThrow({ where: { id: masterId } });
+    expect(master.isMaster).toBe(true);
+    expect(master.masterCampaignId).toBeNull();
+  });
+
+  it("(self-real-4) second SEQUENTIAL self-join finish (even under a re-edited name) → already-joined; still exactly one replica", async () => {
+    const { ownerId, masterId } = await createOwnerWithJoinableMaster("Twice Program");
+
+    const first = await finishJoinOpenCampaign(
+      { creatorId: ownerId, masterCampaignId: masterId },
+      prisma,
+    );
+    const second = await finishJoinOpenCampaign(
+      { creatorId: ownerId, masterCampaignId: masterId, edits: { name: "Renamed Second" } },
+      prisma,
+    );
+
+    expect(first.ok).toBe(true);
+    expect(second.ok).toBe(true);
+    if (!first.ok || !second.ok) return;
+    expect(first.status).toBe("created");
+    // The masterCampaignId-first idempotency catches the prior replica regardless
+    // of the second finish's DIFFERENT edited name.
+    expect(second.status).toBe("already-joined");
+    expect(second.campaign.id).toBe(first.campaign.id);
+
+    const replicas = await prisma.campaign.findMany({
+      where: { userId: ownerId, masterCampaignId: masterId, archivedAt: null },
+    });
+    expect(replicas).toHaveLength(1);
+    expect(replicas[0].name).toBe("Twice Program"); // first finish's name stands
+  });
+
+  // ─── FIX 1 (Codex R2 #1): the self-join allowance is STANDALONE-ONLY. A creator-
+  //     enabled BRAND owner self-joining its OWN org-root branded master
+  //     (userId === brandId === owner) is REJECTED with OWN_CAMPAIGN — the replica
+  //     would be userId === brandId → an org-root-shaped, unusable campaign. Proven
+  //     against real Postgres: ZERO replica is written and the master is untouched.
+  it("(self-real-5) BRANDED org-root master self-join (userId===brandId===owner) → OWN_CAMPAIGN, ZERO replica written, master byte-unchanged", async () => {
+    // A dual-account BRAND owner (isCreatorEnabled) → creator-capable, so the flow
+    // reaches step 2c (the OWN_CAMPAIGN guard) rather than short-circuiting NOT_CREATOR.
+    const owner = await prisma.user.create({
+      data: {
+        email: `brandowner-${uniq()}@integration.test`,
+        role: "BRAND",
+        isCreatorEnabled: true,
+        plan: "PRO",
+      },
+    });
+    // Org-root branded master: userId === brandId === owner.id.
+    const master = await prisma.campaign.create({
+      data: {
+        userId: owner.id,
+        brandId: owner.id,
+        name: "Org Root Program",
+        isMaster: true,
+        isJoinable: true,
+        paymentPerVideo: 10,
+        defaultHashtags: "#brand",
+        dailyVideos: 2,
+      },
+    });
+    const before = await prisma.campaign.findUniqueOrThrow({ where: { id: master.id } });
+
+    const r = await finishJoinOpenCampaign(
+      { creatorId: owner.id, masterCampaignId: master.id },
+      prisma,
+    );
+
+    expect(r.ok).toBe(false);
+    if (!r.ok) expect(r.code).toBe("OWN_CAMPAIGN");
+
+    // ZERO replica written for the owner (would have been the broken org-root shape).
+    const replicas = await prisma.campaign.findMany({
+      where: { userId: owner.id, masterCampaignId: master.id, archivedAt: null },
+    });
+    expect(replicas).toHaveLength(0);
+    // Only the master row exists for this owner — nothing new was created.
+    const all = await prisma.campaign.findMany({ where: { userId: owner.id } });
+    expect(all).toHaveLength(1);
+    // The master is byte-identical.
+    const after = await prisma.campaign.findUniqueOrThrow({ where: { id: master.id } });
+    expect(after).toEqual(before);
+  });
+
+  // ─── FIX 2 (Codex R2 #2): the same-name lookup EXCLUDES the target master by id
+  //     (`id: { not: master.id }`) instead of an ordering-based post-filter. When
+  //     the owner holds the target master AND a DIFFERENT active same-name master,
+  //     the old orderBy tie made findFirst nondeterministic (create vs conflict by
+  //     row order). Excluding the target by id makes it DETERMINISTIC: the OTHER
+  //     master is always the returned conflict candidate → NAME_CONFLICT, never a
+  //     silent duplicate replica. Proven against real Postgres.
+  it("(self-real-6) owner holds the target master AND a DIFFERENT same-name master → DETERMINISTIC NAME_CONFLICT, ZERO replica, both masters unchanged", async () => {
+    const owner = await prisma.user.create({
+      data: { email: `owner-${uniq()}@integration.test`, role: "CREATOR", plan: "PRO" },
+    });
+    // The target (joinable) master the owner self-joins.
+    const target = await prisma.campaign.create({
+      data: {
+        userId: owner.id,
+        name: "Twin Masters",
+        isMaster: true,
+        isJoinable: true,
+        brandId: null,
+        paymentPerVideo: 10,
+        defaultHashtags: "#program",
+        dailyVideos: 2,
+      },
+    });
+    // A DIFFERENT master the owner ALSO holds under the SAME name (masters are
+    // exempt from the active-name partial unique, so two isMaster rows coexist).
+    const other = await prisma.campaign.create({
+      data: {
+        userId: owner.id,
+        name: "Twin Masters",
+        isMaster: true,
+        isJoinable: false,
+        brandId: null,
+      },
+    });
+    const targetBefore = await prisma.campaign.findUniqueOrThrow({ where: { id: target.id } });
+    const otherBefore = await prisma.campaign.findUniqueOrThrow({ where: { id: other.id } });
+
+    const r = await finishJoinOpenCampaign(
+      { creatorId: owner.id, masterCampaignId: target.id },
+      prisma,
+    );
+
+    // The target is excluded by id, so the OTHER master is the returned row →
+    // deterministically a rename-first NAME_CONFLICT (never a coin-flip create).
+    expect(r.ok).toBe(false);
+    if (!r.ok) expect(r.code).toBe("NAME_CONFLICT");
+
+    // No replica of the target was created — no silent duplicate under the tie.
+    const replicas = await prisma.campaign.findMany({
+      where: { userId: owner.id, masterCampaignId: target.id, archivedAt: null },
+    });
+    expect(replicas).toHaveLength(0);
+    // Exactly the two original masters remain, both byte-unchanged.
+    const rows = await prisma.campaign.findMany({
+      where: { userId: owner.id, name: "Twin Masters", archivedAt: null },
+    });
+    expect(rows).toHaveLength(2);
+    expect(await prisma.campaign.findUniqueOrThrow({ where: { id: target.id } })).toEqual(
+      targetBefore,
+    );
+    expect(await prisma.campaign.findUniqueOrThrow({ where: { id: other.id } })).toEqual(
+      otherBefore,
+    );
   });
 });

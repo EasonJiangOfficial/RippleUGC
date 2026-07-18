@@ -18,10 +18,13 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const txUserFindUniqueMock = vi.fn();
-// The in-tx findFirst is called twice: master re-validation (query keyed by
-// `where.id`) and the same-name pre-classification (keyed by `where.userId`).
-// Route them to dedicated mocks; the pre-classification defaults to "no existing
-// row" so these cap tests exercise the create branch, not the link branch.
+// The in-tx findFirst is called up to three times: master re-validation (query
+// keyed by a SCALAR `where.id`), the masterCampaignId idempotency lookup, and the
+// same-name pre-classification (keyed by `where.name` and — since Codex R2 #2 —
+// `where.id: { not: master.id }`). Route by `where.name` FIRST: it is the only
+// query carrying a name, so the R2 #2 `id: { not }` never mis-routes to the master
+// mock. The pre-classification + idempotency default to "no existing row" so these
+// cap tests exercise the create branch, not the link/already-joined branch.
 const txCampaignMasterFindFirstMock = vi.fn();
 const txCampaignExistingFindFirstMock = vi.fn();
 const txCampaignCreateMock = vi.fn();
@@ -32,10 +35,11 @@ const txBrandMembershipUpsertMock = vi.fn();
 const txMock = {
   user: { findUnique: (a: unknown) => txUserFindUniqueMock(a) },
   campaign: {
-    findFirst: (a: { where?: { id?: unknown } }) =>
-      a?.where?.id !== undefined
-        ? txCampaignMasterFindFirstMock(a)
-        : txCampaignExistingFindFirstMock(a),
+    findFirst: (a: { where?: { id?: unknown; name?: unknown } }) => {
+      if (a?.where?.name !== undefined) return txCampaignExistingFindFirstMock(a);
+      if (a?.where?.id !== undefined) return txCampaignMasterFindFirstMock(a);
+      return txCampaignExistingFindFirstMock(a);
+    },
     create: (a: unknown) => txCampaignCreateMock(a),
     update: (a: unknown) => txCampaignUpdateMock(a),
     count: (a: unknown) => txCampaignCountMock(a),
