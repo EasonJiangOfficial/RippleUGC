@@ -110,7 +110,11 @@ export function buildCreatorOnboardingRoadmap(
     completed: s.completed,
   }));
   const nextStep = steps.find((s) => !s.skipped && !s.completed) ?? null;
-  const publishDone = steps.find((s) => s.id === "publish")?.completed ?? false;
+  // Owner directive 2026-07-17: focus mode now clears at the same point the
+  // four plan-gated nav tabs unlock (#890/#891) — the PLAN step, not publish.
+  // Reuse the "plan" step's own completed flag (built above from
+  // `signals.plannedPostCount > 0`) rather than inventing a second predicate.
+  const planDone = steps.find((s) => s.id === "plan")?.completed ?? false;
 
   return {
     steps,
@@ -119,7 +123,7 @@ export function buildCreatorOnboardingRoadmap(
     total,
     pct,
     nextStep,
-    focusMode: !publishDone,
+    focusMode: !planDone,
     requiresDrive: signals.requiresDrive,
     driveLinked: signals.driveLinked,
     effectivePlan,
