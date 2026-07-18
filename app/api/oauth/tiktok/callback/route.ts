@@ -29,6 +29,28 @@ import { ALERT_SOURCES, ALERT_CODES } from "@/lib/alerts/registry";
 const TIKTOK_TOKEN_URL = "https://open.tiktokapis.com/v2/oauth/token/";
 const TIKTOK_USER_URL = "https://open.tiktokapis.com/v2/user/info/";
 
+/**
+ * Wizard-aware failure redirect. Account-level wizard connects carry a validated
+ * wizard_return cookie — route FAILURES back to the wizard WITH the error code
+ * (matching the post-for-me failUrl pattern) so a mobile / popup-blocked creator
+ * sees why and can retry inline, instead of being ejected to /accounts (P2-2).
+ * Campaign / non-wizard connects have no cookie → default /accounts, unchanged.
+ * The cookie is re-validated against the strict allow-list at read time (no open
+ * redirect). Clears the one-shot cookie either way.
+ */
+function tiktokFail(req: NextRequest, reason: string): import("next/server").NextResponse {
+  const base = readWizardReturnCookie(req) ?? "/accounts";
+  const sep = base.includes("?") ? "&" : "?";
+  const res = popupCloseOrRedirect(
+    req,
+    `${process.env.NEXTAUTH_URL}${base}${sep}error=${encodeURIComponent(reason)}`,
+    "tiktok",
+    false,
+  );
+  res.cookies.delete("wizard_return");
+  return res;
+}
+
 export const GET = withRouteAlerts(
   {
     source: ALERT_SOURCES.API_OAUTH_TIKTOK,
@@ -59,12 +81,7 @@ async function tiktokCallbackHandler(req: NextRequest) {
       "[tiktok/callback] non-admin landed on direct callback; redirecting",
       { userId, email },
     );
-    return popupCloseOrRedirect(
-      req,
-      `${process.env.NEXTAUTH_URL}/accounts?error=provider_mismatch`,
-      "tiktok",
-      false,
-    );
+    return tiktokFail(req, "provider_mismatch");
   }
 
   const code = searchParams.get("code");
@@ -75,12 +92,7 @@ async function tiktokCallbackHandler(req: NextRequest) {
   const nonceValid = await verifyOAuthNonce(userId!, state);
   console.log("[tiktok/callback] nonceValid:", nonceValid, "state:", state, "userId:", userId);
   if (!nonceValid) {
-    return popupCloseOrRedirect(
-      req,
-      `${process.env.NEXTAUTH_URL}/accounts?error=invalid_state`,
-      "tiktok",
-      false,
-    );
+    return tiktokFail(req, "invalid_state");
   }
 
   // Extract campaignId from the state param (format: "nonce:campaignId" or just "nonce")
@@ -88,12 +100,7 @@ async function tiktokCallbackHandler(req: NextRequest) {
   console.log("[tiktok/callback] campaignId:", campaignId);
 
   if (errorParam || !code) {
-    return popupCloseOrRedirect(
-      req,
-      `${process.env.NEXTAUTH_URL}/accounts?error=tiktok_denied`,
-      "tiktok",
-      false,
-    );
+    return tiktokFail(req, "tiktok_denied");
   }
 
   requireDefined(code, 'OAuth authorization code');
@@ -198,12 +205,7 @@ async function tiktokCallbackHandler(req: NextRequest) {
       userId: userId!,
     });
     if (claimConflict) {
-      return popupCloseOrRedirect(
-        req,
-        `${process.env.NEXTAUTH_URL}/accounts?error=account_in_use`,
-        "tiktok",
-        false,
-      );
+      return tiktokFail(req, "account_in_use");
     }
 
     await prisma.connectedAccount.upsert({
@@ -336,12 +338,19 @@ async function tiktokCallbackHandler(req: NextRequest) {
     // Account-level connect may carry a validated wizard return (join wizard's
     // inline connect); campaign connects always return to the campaign (P2-1).
     const wizardReturn = readWizardReturnCookie(req);
-    const successBase = ownedCampaignId
-      ? `/campaigns/${ownedCampaignId}`
-      : wizardReturn ?? "/accounts";
+    // Success (incl. recycled) honors the validated wizard return so an
+    // account-level wizard connect lands back in the wizard, not /accounts
+    // (P2-1). Recycled stays OFF the campaign page (its trial notice belongs on
+    // the wizard/accounts) — so it uses wizardReturn ?? /accounts, matching the
+    // prior always-/accounts behaviour for non-wizard recycled connects.
+    const successBase = recycled
+      ? wizardReturn ?? "/accounts"
+      : ownedCampaignId
+        ? `/campaigns/${ownedCampaignId}`
+        : wizardReturn ?? "/accounts";
     const successSep = successBase.includes("?") ? "&" : "?";
     const redirect = recycled
-      ? `/accounts?success=tiktok&notice=trial_recycled`
+      ? `${successBase}${successSep}success=tiktok&notice=trial_recycled`
       : `${successBase}${successSep}success=tiktok`;
     const res = popupCloseOrRedirect(
       req,
@@ -357,11 +366,6 @@ async function tiktokCallbackHandler(req: NextRequest) {
       ?? axErr?.response?.data?.message
       ?? (err instanceof Error ? err.message : "Unknown error");
     console.error("[tiktok/callback]", detail, axErr?.response?.data ?? err);
-    return popupCloseOrRedirect(
-      req,
-      `${process.env.NEXTAUTH_URL}/accounts?error=tiktok_failed`,
-      "tiktok",
-      false,
-    );
+    return tiktokFail(req, "tiktok_failed");
   }
 }

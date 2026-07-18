@@ -199,3 +199,108 @@ describe("P2-2 — a returned connect error renders inline (no wizard eject)", (
     ).toBeInTheDocument();
   });
 });
+
+describe("NEW-3 — a desktop-popup FAILURE carries errorReason into the inline banner", () => {
+  it("postMessage {success:false,errorReason} renders the mapped error AND clears the spinner", async () => {
+    installFetch();
+    const props = baseProps();
+    render(<JoinStepConnect {...props} />);
+    await waitFor(() => expect(props.onPlatformConnected).not.toHaveBeenCalled());
+
+    await userEvent.click(
+      screen.getByRole("button", { name: /Connect Instagram/i }),
+    );
+    // Connect in flight → Continue disabled (spinner up).
+    expect(
+      screen.getByRole("button", { name: /^Continue$/i }),
+    ).toBeDisabled();
+
+    act(() => {
+      window.dispatchEvent(
+        new MessageEvent("message", {
+          origin: window.location.origin,
+          data: {
+            type: "oauth_complete",
+            platform: "instagram",
+            success: false,
+            errorReason: "instagram_denied",
+          },
+        }),
+      );
+    });
+
+    // The popup's reason is surfaced in the SAME inline banner the same-tab path
+    // uses — not silently discarded.
+    expect(
+      await screen.findByText(/instagram authorization was denied/i),
+    ).toBeInTheDocument();
+    // Spinner cleared → Continue re-enabled; nothing recorded on failure.
+    await waitFor(() =>
+      expect(
+        screen.getByRole("button", { name: /^Continue$/i }),
+      ).not.toBeDisabled(),
+    );
+    expect(props.onPlatformConnected).not.toHaveBeenCalled();
+  });
+
+  it("storage-event {success:false,errorReason} renders the mapped error AND clears the spinner", async () => {
+    installFetch();
+    const props = baseProps();
+    render(<JoinStepConnect {...props} />);
+    await waitFor(() => expect(props.onPlatformConnected).not.toHaveBeenCalled());
+
+    await userEvent.click(
+      screen.getByRole("button", { name: /Connect TikTok/i }),
+    );
+
+    act(() => {
+      window.dispatchEvent(
+        new StorageEvent("storage", {
+          key: "oauth_signal",
+          newValue: JSON.stringify({
+            type: "oauth_complete",
+            platform: "tiktok",
+            success: false,
+            errorReason: "tiktok_denied",
+          }),
+        }),
+      );
+    });
+
+    expect(
+      await screen.findByText(/tiktok authorization was denied/i),
+    ).toBeInTheDocument();
+    await waitFor(() =>
+      expect(
+        screen.getByRole("button", { name: /^Continue$/i }),
+      ).not.toBeDisabled(),
+    );
+  });
+
+  it("a failure payload WITHOUT errorReason just clears the spinner (no banner, unchanged)", async () => {
+    installFetch();
+    const props = baseProps();
+    render(<JoinStepConnect {...props} />);
+    await waitFor(() => expect(props.onPlatformConnected).not.toHaveBeenCalled());
+
+    await userEvent.click(
+      screen.getByRole("button", { name: /Connect Instagram/i }),
+    );
+
+    act(() => {
+      window.dispatchEvent(
+        new MessageEvent("message", {
+          origin: window.location.origin,
+          data: { type: "oauth_complete", platform: "instagram", success: false },
+        }),
+      );
+    });
+
+    await waitFor(() =>
+      expect(
+        screen.getByRole("button", { name: /^Continue$/i }),
+      ).not.toBeDisabled(),
+    );
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+});

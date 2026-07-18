@@ -86,6 +86,9 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
       setPfmReturnCookie(res, { platform: "YOUTUBE", campaignId, returnUrl });
       // Reliable campaign bind via the PFM webhook (see oauth-pfm-pending-attach).
       await setPfmPendingAttach(userId!, "YOUTUBE", campaignId);
+      // PFM connects use pfm_return, never wizard_return. Clear any stale
+      // wizard_return so it can't later hijack a DIRECT connect (P2-4).
+      res.cookies.delete("wizard_return");
       return res;
     } catch (err: unknown) {
       console.error(
@@ -132,6 +135,11 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
     // Reviewer YOUTUBE_DIRECT account-level connect: carry the validated wizard
     // return so a same-tab round-trip lands back in the join wizard (P2-1).
     setWizardReturnCookie(res, returnUrl);
+  } else {
+    // Ordinary direct start (campaign connect, or account-level WITHOUT a wizard
+    // return): expire any stale wizard_return cookie so a prior 15-min TTL cookie
+    // can't redirect this normal connect into an old join wizard (P2-4).
+    res.cookies.delete("wizard_return");
   }
   return res;
 }

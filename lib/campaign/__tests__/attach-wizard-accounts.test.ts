@@ -181,9 +181,31 @@ function makeDb(opts: {
     accounts,
     updateSpy,
     campaignFindFirst,
+    connectedAccountFindFirst,
     connectedAccountUpdate,
     connectedAccountUpdateMany,
   };
+}
+
+/**
+ * Did the NEWEST-ORPHAN fallback findFirst run? It is the only ConnectedAccount
+ * findFirst issued with `campaignId: null` AND `orderBy: { createdAt: "desc" }`
+ * (the occupied check filters by a concrete campaignId; the marker lookup keys
+ * on providerAccountId with no orderBy; the bound-check uses campaignId {not:
+ * null}). Lets the marker tests assert the fallback was NOT reached.
+ */
+function fallbackOrphanQueryRan(
+  findFirst: ReturnType<typeof vi.fn>,
+): boolean {
+  return findFirst.mock.calls.some((call) => {
+    const arg = call[0] as {
+      where?: Record<string, unknown>;
+      orderBy?: { createdAt?: string };
+    };
+    return (
+      arg?.where?.campaignId === null && arg?.orderBy?.createdAt === "desc"
+    );
+  });
 }
 
 const T0 = new Date("2026-07-01T00:00:00Z");
@@ -524,6 +546,105 @@ describe("P1-2 — prefer the server-verified webhook marker over newest-first",
     );
     expect(result.attached.map((a) => a.id)).toEqual(["ig-new"]);
     expect(accounts.find((a) => a.id === "ig-new")?.campaignId).toBe("replica-1");
+  });
+
+  it("marker names an account BOUND to another campaign → bound_elsewhere, NO attach, NO fallback (NEW-1)", async () => {
+    // The just-connected account (marker → pfm-BOUND) is ALREADY live on
+    // camp-A. The OLD campaignId:null marker filter HID it, so the newest-orphan
+    // fallback bound the unrelated newer ig-new — the campaign then posted from
+    // the WRONG account. Now the marker lookup SEES the bound row and reports
+    // bound_elsewhere WITHOUT falling back.
+    const { db, accounts, connectedAccountUpdateMany, connectedAccountFindFirst } =
+      makeDb({
+        campaigns: [
+          { id: "replica-1", userId: "creator", isMaster: false, name: "Rep" },
+          { id: "camp-A", userId: "creator", isMaster: false, name: "Campaign A" },
+        ],
+        accounts: [
+          {
+            id: "ig-bound",
+            userId: "creator",
+            platform: "INSTAGRAM",
+            campaignId: "camp-A", // the just-connected account is live elsewhere
+            disconnectedAt: null,
+            createdAt: new Date("2026-06-01T00:00:00Z"),
+            providerAccountId: "pfm-BOUND",
+          },
+          {
+            // A NEWER unrelated orphan the fallback would wrongly grab.
+            id: "ig-new",
+            userId: "creator",
+            platform: "INSTAGRAM",
+            campaignId: null,
+            disconnectedAt: null,
+            createdAt: new Date("2026-07-10T00:00:00Z"),
+            providerAccountId: "pfm-NEW",
+          },
+        ],
+      });
+    const result = await attachWizardConnectedAccounts(
+      { creatorId: "creator", campaignId: "replica-1", platforms: ["INSTAGRAM"] },
+      db,
+      async () => "pfm-BOUND", // marker names the account bound to camp-A
+    );
+
+    // Reported, never attached.
+    expect(result.attached).toEqual([]);
+    expect(result.boundElsewhere).toEqual([
+      {
+        platform: "INSTAGRAM",
+        campaignId: "camp-A",
+        campaignName: "Campaign A",
+        reason: "bound_elsewhere",
+      },
+    ]);
+    // No write at all; the wrong (newer) orphan is UNTOUCHED and the bound
+    // account stays on camp-A.
+    expect(connectedAccountUpdateMany).not.toHaveBeenCalled();
+    expect(accounts.find((a) => a.id === "ig-new")?.campaignId).toBeNull();
+    expect(accounts.find((a) => a.id === "ig-bound")?.campaignId).toBe("camp-A");
+    // The newest-orphan fallback query must NOT have run (a resolved marker is
+    // authoritative — never guess).
+    expect(fallbackOrphanQueryRan(connectedAccountFindFirst)).toBe(false);
+  });
+
+  it("marker names a FREE account → claims exactly it, fallback query never runs (NEW-1)", async () => {
+    // Same shape as the bound case but the marked account is orphaned: it must
+    // be the one claimed, and the fallback must still never run.
+    const { db, accounts, connectedAccountFindFirst } = makeDb({
+      campaigns: [
+        { id: "replica-1", userId: "creator", isMaster: false, name: "Rep" },
+      ],
+      accounts: [
+        {
+          id: "ig-marked",
+          userId: "creator",
+          platform: "INSTAGRAM",
+          campaignId: null,
+          disconnectedAt: null,
+          createdAt: new Date("2026-06-01T00:00:00Z"),
+          providerAccountId: "pfm-MARKED",
+        },
+        {
+          id: "ig-newer",
+          userId: "creator",
+          platform: "INSTAGRAM",
+          campaignId: null,
+          disconnectedAt: null,
+          createdAt: new Date("2026-07-10T00:00:00Z"),
+          providerAccountId: "pfm-NEWER",
+        },
+      ],
+    });
+    const result = await attachWizardConnectedAccounts(
+      { creatorId: "creator", campaignId: "replica-1", platforms: ["INSTAGRAM"] },
+      db,
+      async () => "pfm-MARKED",
+    );
+    expect(result.attached.map((a) => a.id)).toEqual(["ig-marked"]);
+    expect(accounts.find((a) => a.id === "ig-marked")?.campaignId).toBe("replica-1");
+    expect(accounts.find((a) => a.id === "ig-newer")?.campaignId).toBeNull();
+    expect(fallbackOrphanQueryRan(connectedAccountFindFirst)).toBe(false);
   });
 
   it("REFUSES a marker pointing at ANOTHER user's row (fence holds → fallback)", async () => {

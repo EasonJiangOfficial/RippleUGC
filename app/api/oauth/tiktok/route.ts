@@ -85,10 +85,19 @@ export async function GET(req: NextRequest) {
       // consumes this to attach the just-connected account to the campaign,
       // instead of racing the client poll. No-op when there's no campaign.
       await setPfmPendingAttach(userId!, "TIKTOK", campaignId);
+      // PFM connects use pfm_return, never wizard_return. Clear any stale
+      // wizard_return so it can't later hijack a DIRECT connect (P2-4).
+      res.cookies.delete("wizard_return");
     } else if (!campaignId && returnUrl) {
       // Reviewer TIKTOK_DIRECT account-level connect: carry the validated
       // wizard return so a same-tab round-trip lands back in the wizard (P2-1).
       setWizardReturnCookie(res, returnUrl);
+    } else {
+      // Ordinary direct start (campaign connect, or account-level WITHOUT a
+      // wizard return): expire any stale wizard_return cookie so a prior 15-min
+      // TTL cookie can't redirect this normal connect into an old join wizard
+      // (P2-4).
+      res.cookies.delete("wizard_return");
     }
     return res;
   } catch (err: unknown) {

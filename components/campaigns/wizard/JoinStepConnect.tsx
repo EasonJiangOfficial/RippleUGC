@@ -277,16 +277,33 @@ export function JoinStepConnect({
       }
       void runPolling();
     };
+    // A failed/cancelled desktop-popup connect posts {success:false, errorReason}.
+    // Clear the spinner AND carry errorReason into the SAME inline banner the
+    // same-tab path uses (initialError → errorMsg), so the creator sees WHY the
+    // connect failed instead of the spinner silently vanishing (P2-2 desktop).
+    // A payload with no errorReason (older popup / bare cancel) just clears the
+    // spinner, exactly as before.
+    const onFailureSignal = (errorReason?: string | null) => {
+      pendingRef.current = false;
+      closeWatchRef.current?.();
+      closeWatchRef.current = null;
+      if (isMountedRef.current) {
+        setConnecting(null);
+        const msg = connectErrorMessage(errorReason);
+        if (msg) setErrorMsg(msg);
+      }
+    };
     const messageHandler = (e: MessageEvent) => {
       if (e.origin !== window.location.origin) return;
-      const data = e.data as { type?: string; platform?: string; success?: boolean };
+      const data = e.data as {
+        type?: string;
+        platform?: string;
+        success?: boolean;
+        errorReason?: string | null;
+      };
       if (data?.type !== "oauth_complete") return;
       if (data.success === false) {
-        // Failed/cancelled connect — clear the spinner, add nothing.
-        pendingRef.current = false;
-        closeWatchRef.current?.();
-        closeWatchRef.current = null;
-        if (isMountedRef.current) setConnecting(null);
+        onFailureSignal(data.errorReason);
         return;
       }
       onSignal(data.platform, true);
@@ -297,12 +314,10 @@ export function JoinStepConnect({
         const parsed = JSON.parse(e.newValue) as {
           platform?: string;
           success?: boolean;
+          errorReason?: string | null;
         };
         if (parsed?.success === false) {
-          pendingRef.current = false;
-          closeWatchRef.current?.();
-          closeWatchRef.current = null;
-          if (isMountedRef.current) setConnecting(null);
+          onFailureSignal(parsed.errorReason);
           return;
         }
         onSignal(parsed?.platform, true);

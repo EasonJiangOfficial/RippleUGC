@@ -119,12 +119,23 @@ vi.stubEnv("INSTAGRAM_APP_ID", "test-app-id");
 vi.stubEnv("INSTAGRAM_APP_SECRET", "test-app-secret");
 
 import { GET } from "@/app/api/oauth/instagram/callback/route";
+import { recordFingerprintAndEnforce } from "@/lib/connected-account/trial-fingerprint";
+import { findConflictingClaim } from "@/lib/connected-account/claim-guard";
 
-function makeReq(params: Record<string, string>): NextRequest {
+function makeReq(
+  params: Record<string, string>,
+  cookies?: Record<string, string>,
+): NextRequest {
   const url = new URL("https://app.example.com/api/oauth/instagram/callback");
   for (const [k, v] of Object.entries(params)) url.searchParams.set(k, v);
-  return new NextRequest(url.toString());
+  const req = new NextRequest(url.toString());
+  if (cookies) {
+    for (const [k, v] of Object.entries(cookies)) req.cookies.set(k, v);
+  }
+  return req;
 }
+
+const WIZARD_COOKIE = "/campaigns/join?master=abc";
 
 function shortTokenRes(userId: string | number = "17841405822304914") {
   // Production code uses transformResponse: [identity] so res.data is raw text.
@@ -397,5 +408,133 @@ describe("GET /api/oauth/instagram/callback (IG Login flow)", () => {
     expect(allErrorLogs).not.toContain("SUPER_SECRET");
 
     consoleErrorSpy.mockRestore();
+  });
+
+  // ── Wizard-return matrix (NEW-2) ──────────────────────────────────────────
+  // Account-level wizard connects carry a validated wizard_return cookie. Every
+  // terminal branch (success, recycled-success, denial, invalid-state,
+  // conflict) must route BACK to the wizard, and a MALICIOUS cookie must be
+  // rejected at read time so it can never become an open redirect.
+
+  it("recycled-success returns to the WIZARD when a valid wizard_return cookie is present", async () => {
+    mockRequireSession.mockResolvedValueOnce(sessionOk());
+    mockVerifyOAuthNonce.mockResolvedValueOnce(true);
+    mockAxiosPost.mockResolvedValueOnce(shortTokenRes());
+    mockAxiosGet
+      .mockResolvedValueOnce(longTokenRes())
+      .mockResolvedValueOnce(usernameRes());
+    vi.mocked(recordFingerprintAndEnforce).mockResolvedValueOnce({
+      recycled: true,
+    });
+
+    const res = await GET(
+      makeReq({ code: "c", state: "valid-nonce" }, { wizard_return: WIZARD_COOKIE }),
+    );
+    const body = await res.text();
+    expect(body).toContain("/campaigns/join?master=abc");
+    expect(body).toContain("success=instagram");
+    expect(body).toContain("notice=trial_recycled");
+    // Never ejected to /accounts.
+    expect(body).not.toContain("/accounts?success");
+  });
+
+  it("ordinary success returns to the WIZARD when a valid wizard_return cookie is present", async () => {
+    mockRequireSession.mockResolvedValueOnce(sessionOk());
+    mockVerifyOAuthNonce.mockResolvedValueOnce(true);
+    mockAxiosPost.mockResolvedValueOnce(shortTokenRes());
+    mockAxiosGet
+      .mockResolvedValueOnce(longTokenRes())
+      .mockResolvedValueOnce(usernameRes());
+
+    const res = await GET(
+      makeReq({ code: "c", state: "valid-nonce" }, { wizard_return: WIZARD_COOKIE }),
+    );
+    const body = await res.text();
+    expect(body).toContain("/campaigns/join?master=abc");
+    expect(body).toContain("success=instagram");
+  });
+
+  it("denial returns to the WIZARD WITH the error param when a wizard_return cookie is present", async () => {
+    mockRequireSession.mockResolvedValueOnce(sessionOk());
+    mockVerifyOAuthNonce.mockResolvedValueOnce(true);
+    const res = await GET(
+      makeReq({ state: "n", error: "access_denied" }, { wizard_return: WIZARD_COOKIE }),
+    );
+    const body = await res.text();
+    expect(body).toContain("/campaigns/join?master=abc");
+    expect(body).toContain("error=instagram_denied");
+    expect(body).not.toContain("/accounts?error");
+  });
+
+  it("invalid-state returns to the WIZARD WITH the error param when a wizard_return cookie is present", async () => {
+    mockRequireSession.mockResolvedValueOnce(sessionOk());
+    mockVerifyOAuthNonce.mockResolvedValueOnce(false);
+    const res = await GET(
+      makeReq({ code: "c", state: "bad" }, { wizard_return: WIZARD_COOKIE }),
+    );
+    const body = await res.text();
+    expect(body).toContain("/campaigns/join?master=abc");
+    expect(body).toContain("error=invalid_state");
+  });
+
+  it("account-conflict returns to the WIZARD WITH the error param when a wizard_return cookie is present", async () => {
+    mockRequireSession.mockResolvedValueOnce(sessionOk());
+    mockVerifyOAuthNonce.mockResolvedValueOnce(true);
+    mockAxiosPost.mockResolvedValueOnce(shortTokenRes());
+    mockAxiosGet
+      .mockResolvedValueOnce(longTokenRes())
+      .mockResolvedValueOnce(usernameRes());
+    vi.mocked(findConflictingClaim).mockResolvedValueOnce({
+      id: "other-row",
+    } as never);
+
+    const res = await GET(
+      makeReq({ code: "c", state: "valid-nonce" }, { wizard_return: WIZARD_COOKIE }),
+    );
+    const body = await res.text();
+    expect(body).toContain("/campaigns/join?master=abc");
+    expect(body).toContain("error=account_in_use");
+  });
+
+  it("a MALICIOUS wizard_return cookie is REJECTED at read time → failure lands on /accounts", async () => {
+    mockRequireSession.mockResolvedValueOnce(sessionOk());
+    mockVerifyOAuthNonce.mockResolvedValueOnce(true);
+    const res = await GET(
+      makeReq(
+        { state: "n", error: "access_denied" },
+        { wizard_return: "https://evil.com/steal" },
+      ),
+    );
+    const body = await res.text();
+    expect(body).toContain("/accounts?error=instagram_denied");
+    expect(body).not.toContain("evil.com");
+  });
+
+  it("a protocol-relative wizard_return cookie (//evil.com) is REJECTED → /accounts", async () => {
+    mockRequireSession.mockResolvedValueOnce(sessionOk());
+    mockVerifyOAuthNonce.mockResolvedValueOnce(true);
+    const res = await GET(
+      makeReq(
+        { state: "n", error: "access_denied" },
+        { wizard_return: "//evil.com/steal" },
+      ),
+    );
+    const body = await res.text();
+    expect(body).toContain("/accounts?error=instagram_denied");
+    expect(body).not.toContain("evil.com");
+  });
+
+  it("an OFF-ALLOWLIST in-app wizard_return cookie (/settings) is REJECTED → /accounts", async () => {
+    mockRequireSession.mockResolvedValueOnce(sessionOk());
+    mockVerifyOAuthNonce.mockResolvedValueOnce(true);
+    const res = await GET(
+      makeReq(
+        { state: "n", error: "access_denied" },
+        { wizard_return: "/settings/danger" },
+      ),
+    );
+    const body = await res.text();
+    expect(body).toContain("/accounts?error=instagram_denied");
+    expect(body).not.toContain("/settings/danger");
   });
 });

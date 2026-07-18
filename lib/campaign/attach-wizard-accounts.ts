@@ -123,46 +123,104 @@ export async function attachWizardConnectedAccounts(
     });
     if (occupied) continue;
 
-    // Pick the ORPHANED account of this platform to adopt (the just-connected
-    // inline account is orphaned — no campaign existed at connect time).
-    //
+    // ATOMIC CLAIM helper (mirrors pfm-reconcile's occupied-slot updateMany):
+    // the findFirst→update gap is racy — a concurrent finish/assignment could
+    // bind the row in between, and an UNCONDITIONAL update({ where:{id} }) would
+    // silently STEAL it off that campaign, violating the never-steal invariant.
+    // Assert the EXACT pre-state in the WHERE (this row, this creator, still
+    // orphaned, still active). count===0 means we lost the race → skip, and do
+    // NOT report it attached (no false success on a row some other writer owns).
+    const claimOrphan = async (id: string): Promise<boolean> => {
+      const claim = await db.connectedAccount.updateMany({
+        where: { id, userId: creatorId, campaignId: null, disconnectedAt: null },
+        data: { campaignId },
+      });
+      return claim.count === 1;
+    };
+
     // Prefer the SERVER-VERIFIED identity the PFM webhook recorded for THIS
     // connect — a marker keyed by (creator, platform) holding the exact PFM
     // providerAccountId it just linked. Newest-first alone is WRONG when the
     // just-connected account is a RECONNECT: an upsert keeps the row's original
     // createdAt, so a newer, unrelated orphan on the same platform would win the
     // slot and the campaign would post from the wrong account. The marker names
-    // the precise row. It stays FULLY FENCED (same creator, orphaned, active) so
-    // a stale/foreign/last-writer-wins marker can never bind the wrong account —
-    // it simply matches nothing and we fall back to newest-first.
-    let orphan:
-      | { id: string; campaignId: string | null; disconnectedAt: Date | null }
-      | null = null;
+    // the precise row, so when it RESOLVES to one of this creator's active
+    // accounts we bind EXACTLY that account and NEVER fall back to the guess.
+    //
+    // The lookup is fenced to the same creator + platform + active, but
+    // deliberately does NOT filter campaignId: if the just-connected account is
+    // already bound to ANOTHER campaign we must SEE it here and report
+    // bound_elsewhere. The old campaignId:null filter HID that row, so the
+    // newest-orphan fallback then bound a DIFFERENT, unrelated orphan and the
+    // campaign posted from the wrong account (the bug this fixes). A stale /
+    // foreign / last-writer-wins marker that names no owned active row (the
+    // userId fence rejects a foreign one) resolves to null here and falls through
+    // to the newest-orphan path below, exactly as a missing marker would.
     const linkedProviderAccountId = await getLinkedAccountId(creatorId, platform);
     if (linkedProviderAccountId) {
-      orphan = await db.connectedAccount.findFirst({
+      const markerAccount = await db.connectedAccount.findFirst({
         where: {
           userId: creatorId,
           platform,
-          campaignId: null,
           disconnectedAt: null,
           providerAccountId: linkedProviderAccountId,
         },
         select: { id: true, campaignId: true, disconnectedAt: true },
       });
+      if (markerAccount) {
+        // A resolved marker is authoritative — commit to this exact account and
+        // skip the newest-orphan fallback entirely (guessing would risk a wrong
+        // account).
+        const decision = decideCampaignAttach(
+          {
+            campaignId: markerAccount.campaignId,
+            disconnectedAt: markerAccount.disconnectedAt,
+          },
+          campaignId,
+        );
+        if (decision.action === "attach") {
+          if (await claimOrphan(markerAccount.id)) {
+            attached.push({ id: markerAccount.id, platform });
+          }
+        } else if (decision.action === "bound_elsewhere") {
+          // The just-connected account is actively bound to a DIFFERENT campaign
+          // → report it (never move it), and DO NOT fall back to newest-orphan
+          // (which would bind the wrong, unrelated account). Name the OTHER
+          // campaign, scoped to this creator so no foreign name can ever leak.
+          const boundCamp = await db.campaign.findFirst({
+            where: { id: decision.currentCampaignId, userId: creatorId },
+            select: { name: true },
+          });
+          boundElsewhere.push({
+            platform,
+            campaignId: decision.currentCampaignId,
+            campaignName: boundCamp?.name ?? null,
+            reason: "bound_elsewhere",
+          });
+        }
+        // decision.action === "noop" (already on this replica — excluded by the
+        // occupied check above) → nothing to do.
+        continue;
+      }
     }
-    if (!orphan) {
-      orphan = await db.connectedAccount.findFirst({
-        where: {
-          userId: creatorId,
-          platform,
-          campaignId: null,
-          disconnectedAt: null,
-        },
-        orderBy: { createdAt: "desc" },
-        select: { id: true, campaignId: true, disconnectedAt: true },
-      });
-    }
+
+    // NO resolved marker (Redis miss, no marker written, or a marker that named
+    // no owned active row): fall back to the NEWEST orphan of this platform.
+    // KNOWN RESIDUAL (documented, not fixed this round): newest-first can still
+    // bind the WRONG account when the just-connected account is a RECONNECT — an
+    // upsert keeps the row's original createdAt, so a newer unrelated orphan wins
+    // the slot. The complete fix is a per-attempt nonce marker (intentionally NOT
+    // built in this round).
+    const orphan = await db.connectedAccount.findFirst({
+      where: {
+        userId: creatorId,
+        platform,
+        campaignId: null,
+        disconnectedAt: null,
+      },
+      orderBy: { createdAt: "desc" },
+      select: { id: true, campaignId: true, disconnectedAt: true },
+    });
 
     if (orphan) {
       // decideCampaignAttach on an orphaned (campaignId null) row returns
@@ -172,24 +230,7 @@ export async function attachWizardConnectedAccounts(
         campaignId,
       );
       if (decision.action === "attach") {
-        // ATOMIC CLAIM (mirrors pfm-reconcile's occupied-slot updateMany): the
-        // findFirst→update gap is racy — a concurrent finish/assignment could
-        // bind this orphan in between, and an UNCONDITIONAL update({ where:{id} })
-        // would silently STEAL it off that campaign, violating the never-steal
-        // invariant. Assert the EXACT pre-state in the WHERE (this row, this
-        // creator, still orphaned, still active). count===0 means we lost the
-        // race → skip, and do NOT report it attached (no false success on a row
-        // some other writer now owns).
-        const claim = await db.connectedAccount.updateMany({
-          where: {
-            id: orphan.id,
-            userId: creatorId,
-            campaignId: null,
-            disconnectedAt: null,
-          },
-          data: { campaignId },
-        });
-        if (claim.count === 1) {
+        if (await claimOrphan(orphan.id)) {
           attached.push({ id: orphan.id, platform });
         }
       }

@@ -38,6 +38,28 @@ interface YouTubeChannel {
   };
 }
 
+/**
+ * Wizard-aware failure redirect. Account-level wizard connects carry a validated
+ * wizard_return cookie — route FAILURES back to the wizard WITH the error code
+ * (matching the post-for-me failUrl pattern) so a mobile / popup-blocked creator
+ * sees why and can retry inline, instead of being ejected to /accounts (P2-2).
+ * Campaign / non-wizard connects have no cookie → default /accounts, unchanged.
+ * The cookie is re-validated against the strict allow-list at read time (no open
+ * redirect). Clears the one-shot cookie either way.
+ */
+function youtubeFail(req: NextRequest, reason: string): import("next/server").NextResponse {
+  const base = readWizardReturnCookie(req) ?? "/accounts";
+  const sep = base.includes("?") ? "&" : "?";
+  const res = popupCloseOrRedirect(
+    req,
+    `${process.env.NEXTAUTH_URL}${base}${sep}error=${encodeURIComponent(reason)}`,
+    "youtube",
+    false,
+  );
+  res.cookies.delete("wizard_return");
+  return res;
+}
+
 export const GET = withRouteAlerts(
   {
     source: ALERT_SOURCES.API_OAUTH_YOUTUBE,
@@ -63,12 +85,7 @@ async function youtubeCallbackHandler(req: NextRequest) {
       "[youtube/callback] non-reviewer landed on direct callback; redirecting",
       { userId, email },
     );
-    return popupCloseOrRedirect(
-      req,
-      `${process.env.NEXTAUTH_URL}/accounts?error=provider_mismatch`,
-      "youtube",
-      false,
-    );
+    return youtubeFail(req, "provider_mismatch");
   }
 
   const { searchParams } = new URL(req.url);
@@ -79,12 +96,7 @@ async function youtubeCallbackHandler(req: NextRequest) {
   // Verify OAuth state nonce to prevent CSRF
   const nonceValid = await verifyOAuthNonce(userId!, state);
   if (!nonceValid) {
-    return popupCloseOrRedirect(
-      req,
-      `${process.env.NEXTAUTH_URL}/accounts?error=invalid_state`,
-      "youtube",
-      false,
-    );
+    return youtubeFail(req, "invalid_state");
   }
 
   // Extract campaignId from the state param (format: "nonce:campaignId" or just "nonce")
@@ -100,24 +112,14 @@ async function youtubeCallbackHandler(req: NextRequest) {
     });
     if (!owned) {
       console.warn("[youtube/callback] Rejected campaignId not owned by user:", { userId, rawCampaignId });
-      return popupCloseOrRedirect(
-        req,
-        `${process.env.NEXTAUTH_URL}/accounts?error=invalid_campaign`,
-        "youtube",
-        false,
-      );
+      return youtubeFail(req, "invalid_campaign");
     }
     campaignId = owned.id;
   }
 
   if (errorParam || !code) {
     console.error("[youtube/callback] Denied or no code. errorParam:", errorParam);
-    return popupCloseOrRedirect(
-      req,
-      `${process.env.NEXTAUTH_URL}/accounts?error=youtube_denied`,
-      "youtube",
-      false,
-    );
+    return youtubeFail(req, "youtube_denied");
   }
 
   requireDefined(code, "OAuth authorization code");
@@ -155,12 +157,7 @@ async function youtubeCallbackHandler(req: NextRequest) {
     const channels: YouTubeChannel[] = channelsRes.data?.items ?? [];
     if (channels.length === 0) {
       console.error("[youtube/callback] No YouTube channels found for this Google account");
-      return popupCloseOrRedirect(
-        req,
-        `${process.env.NEXTAUTH_URL}/accounts?error=youtube_no_channel`,
-        "youtube",
-        false,
-      );
+      return youtubeFail(req, "youtube_no_channel");
     }
 
     if (channels.length > 1) {
@@ -185,12 +182,7 @@ async function youtubeCallbackHandler(req: NextRequest) {
       userId: userId!,
     });
     if (claimConflict) {
-      return popupCloseOrRedirect(
-        req,
-        `${process.env.NEXTAUTH_URL}/accounts?error=account_in_use`,
-        "youtube",
-        false,
-      );
+      return youtubeFail(req, "account_in_use");
     }
 
     await prisma.connectedAccount.upsert({
@@ -288,12 +280,19 @@ async function youtubeCallbackHandler(req: NextRequest) {
     // Account-level connect may carry a validated wizard return (join wizard's
     // inline connect); campaign connects always return to the campaign (P2-1).
     const wizardReturn = readWizardReturnCookie(req);
-    const successBase = campaignId
-      ? `/campaigns/${campaignId}`
-      : wizardReturn ?? "/accounts";
+    // Success (incl. recycled) honors the validated wizard return so an
+    // account-level wizard connect lands back in the wizard, not /accounts
+    // (P2-1). Recycled stays OFF the campaign page (its trial notice belongs on
+    // the wizard/accounts) — so it uses wizardReturn ?? /accounts, matching the
+    // prior always-/accounts behaviour for non-wizard recycled connects.
+    const successBase = recycled
+      ? wizardReturn ?? "/accounts"
+      : campaignId
+        ? `/campaigns/${campaignId}`
+        : wizardReturn ?? "/accounts";
     const successSep = successBase.includes("?") ? "&" : "?";
     const redirect = recycled
-      ? `/accounts?success=youtube&notice=trial_recycled`
+      ? `${successBase}${successSep}success=youtube&notice=trial_recycled`
       : `${successBase}${successSep}success=youtube`;
     const res = popupCloseOrRedirect(
       req,
@@ -327,11 +326,6 @@ async function youtubeCallbackHandler(req: NextRequest) {
       `[youtube/callback] Request params (sanitized):`,
       JSON.stringify(safeParams),
     );
-    return popupCloseOrRedirect(
-      req,
-      `${process.env.NEXTAUTH_URL}/accounts?error=youtube_failed`,
-      "youtube",
-      false,
-    );
+    return youtubeFail(req, "youtube_failed");
   }
 }
