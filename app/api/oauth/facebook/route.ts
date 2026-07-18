@@ -22,7 +22,10 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireSession } from "@/lib/session";
 import { getProvider } from "@/lib/providers/registry";
-import { setPfmReturnCookie } from "@/lib/oauth-pfm-return";
+import {
+  setPfmReturnCookie,
+  safeWizardReturnUrl,
+} from "@/lib/oauth-pfm-return";
 import { setPfmPendingAttach } from "@/lib/oauth-pfm-pending-attach";
 
 export async function GET(req: NextRequest): Promise<NextResponse> {
@@ -31,6 +34,10 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
 
   const { searchParams } = new URL(req.url);
   const campaignId = searchParams.get("campaignId") || null;
+  // Account-level connect (no campaignId) may request an allow-listed return
+  // destination — the join wizard's inline connect returns to
+  // /campaigns/join?master=<id> after a same-tab OAuth round-trip.
+  const returnUrl = safeWizardReturnUrl(searchParams.get("returnUrl"));
 
   try {
     const provider = await getProvider("POST_FOR_ME");
@@ -47,7 +54,7 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
     // PFM Quickstart ignores per-request redirect overrides, so the
     // callback gets no query params — stash the return destination in a
     // cookie it can read instead.
-    setPfmReturnCookie(res, { platform: "FACEBOOK", campaignId });
+    setPfmReturnCookie(res, { platform: "FACEBOOK", campaignId, returnUrl });
     // Reliable campaign bind via the PFM webhook (see oauth-pfm-pending-attach).
     await setPfmPendingAttach(userId!, "FACEBOOK", campaignId);
     return res;

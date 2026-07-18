@@ -151,7 +151,12 @@ function setMaster(id: string) {
   window.history.replaceState({}, "", `/campaigns/join?master=${id}`);
 }
 
-const postCalls = () => calls.filter((c) => c.method === "POST");
+// The COMMIT is the POST to /join. Step 5 (inline connect) fires ACCOUNT-LEVEL
+// POSTs (/api/accounts/sync-from-pfm) that create no campaign and are not the
+// commit — the "zero writes until finish" invariant is specifically about the
+// join commit, so scope the assertion to it.
+const joinPostCalls = () =>
+  calls.filter((c) => c.method === "POST" && c.url.includes("/join"));
 const previewGets = () =>
   calls.filter(
     (c) => c.method === "GET" && c.url.includes("/api/campaigns/joinable/"),
@@ -160,6 +165,12 @@ const previewGets = () =>
 beforeEach(() => {
   vi.restoreAllMocks();
   pushSpy.mockReset();
+  // The inline-connect step persists wizard state to sessionStorage keyed by
+  // master id — clear it between tests so a prior test's snapshot can't restore
+  // a later step over a fresh mount (test isolation, not a production concern:
+  // real sessionStorage is tab-scoped).
+  window.sessionStorage.clear();
+  window.localStorage.clear();
 });
 
 describe("JoinCampaignWizard · entry is a read-only preview (ZERO writes)", () => {
@@ -171,7 +182,7 @@ describe("JoinCampaignWizard · entry is a read-only preview (ZERO writes)", () 
     await screen.findByRole("heading", { name: /default hashtags/i });
     expect(previewGets()).toHaveLength(1);
     // The preview was a GET, not a POST — nothing was written at entry.
-    expect(postCalls()).toHaveLength(0);
+    expect(joinPostCalls()).toHaveLength(0);
     // The preview hit the master id (the finish-commit target), not a replica.
     expect(previewGets()[0].url).toContain("master-a");
   });
@@ -183,26 +194,26 @@ describe("JoinCampaignWizard · entry is a read-only preview (ZERO writes)", () 
     render(<JoinCampaignWizardPage />);
 
     await screen.findByRole("heading", { name: /default hashtags/i });
-    expect(postCalls()).toHaveLength(0);
+    expect(joinPostCalls()).toHaveLength(0);
     await user.click(screen.getByRole("button", { name: /continue/i })); // → limit
     await screen.findByRole("heading", { name: /daily video limit/i });
-    expect(postCalls()).toHaveLength(0);
+    expect(joinPostCalls()).toHaveLength(0);
     await user.click(screen.getByRole("button", { name: /continue/i })); // → pay
     await screen.findByRole("heading", { name: /pay structure/i });
-    expect(postCalls()).toHaveLength(0);
+    expect(joinPostCalls()).toHaveLength(0);
     await user.click(screen.getByRole("button", { name: /continue/i })); // → connect-later
     await screen.findByRole("heading", { name: /connect accounts/i });
-    expect(postCalls()).toHaveLength(0);
+    expect(joinPostCalls()).toHaveLength(0);
     await user.click(screen.getByRole("button", { name: /continue/i })); // → review
     await screen.findByRole("heading", { name: /review & finish/i });
 
     // Reached the LAST step without a single write. Now ABANDON via Cancel
     // (the shell's exit button is labelled "Back to campaigns").
-    expect(postCalls()).toHaveLength(0);
+    expect(joinPostCalls()).toHaveLength(0);
     await user.click(screen.getByRole("button", { name: /back to campaigns/i }));
     expect(pushSpy).toHaveBeenCalledWith("/campaigns");
     // Still zero writes — abandoning left zero residue.
-    expect(postCalls()).toHaveLength(0);
+    expect(joinPostCalls()).toHaveLength(0);
   });
 });
 
@@ -257,7 +268,7 @@ describe("JoinCampaignWizard · CASE A brand replica (read-only 2-4, commit at f
 
     // THE money/authz rail: exactly ONE commit POST, and its body carried NO
     // brand-controlled field (the read-only steps never wrote to client state).
-    const posts = postCalls();
+    const posts = joinPostCalls();
     expect(posts).toHaveLength(1);
     expect(posts[0].url).toContain("master-a");
     const sent = posts[0].body ?? {};
@@ -298,9 +309,14 @@ describe("JoinCampaignWizard · CASE A brand replica (read-only 2-4, commit at f
     await waitFor(() =>
       expect(pushSpy).toHaveBeenCalledWith("/campaigns/replica-1"),
     );
-    const posts = postCalls();
+    const posts = joinPostCalls();
     expect(posts).toHaveLength(1);
-    expect(posts[0].body).toEqual({ notes: "remember to post mornings" });
+    // Brand replica with zero inline connects → ONLY notes + the (empty)
+    // connected-platforms hint. No brand-controlled field leaks.
+    expect(posts[0].body).toEqual({
+      notes: "remember to post mornings",
+      connectedPlatforms: [],
+    });
   });
 
   it("NEGATIVE — a tampered seed name never reaches the finish POST (step 1 gated on brandId)", async () => {
@@ -330,10 +346,10 @@ describe("JoinCampaignWizard · CASE A brand replica (read-only 2-4, commit at f
     await waitFor(() =>
       expect(pushSpy).toHaveBeenCalledWith("/campaigns/replica-1"),
     );
-    const posts = postCalls();
+    const posts = joinPostCalls();
     expect(posts).toHaveLength(1);
     expect("name" in (posts[0].body ?? {})).toBe(false);
-    expect(posts[0].body).toEqual({ notes: "note" });
+    expect(posts[0].body).toEqual({ notes: "note", connectedPlatforms: [] });
   });
 });
 
@@ -394,7 +410,7 @@ describe("JoinCampaignWizard · CASE B standalone replica (all editable, commit 
     );
 
     // Exactly ONE commit POST; its body carries the exact edits.
-    const posts = postCalls();
+    const posts = joinPostCalls();
     expect(posts).toHaveLength(1);
     const sent = posts[0].body ?? {};
     expect(sent.name).toBe("My Own Run");
@@ -416,7 +432,140 @@ describe("JoinCampaignWizard · CASE B standalone replica (all editable, commit 
     expect(
       screen.queryByRole("heading", { name: /default hashtags/i }),
     ).not.toBeInTheDocument();
-    expect(postCalls()).toHaveLength(0);
+    expect(joinPostCalls()).toHaveLength(0);
+  });
+});
+
+describe("JoinCampaignWizard · inline connect (step 5) round-trip + auto-attach", () => {
+  const PERSIST_KEY = (m: string) => `ripple-join-wizard-connect:${m}`;
+
+  it("restores step 5 + connected platforms from persistence and carries them in the finish body", async () => {
+    setMaster("master-b");
+    // Simulate the pre-OAuth-redirect snapshot: the joiner reached step 5 and
+    // had already connected Instagram before a same-tab OAuth round-trip.
+    window.sessionStorage.setItem(
+      PERSIST_KEY("master-b"),
+      JSON.stringify({ step: 5, edits: {}, connectedPlatforms: ["instagram"] }),
+    );
+    installFetch(standalonePreview(), FINISH_OK("replica-2"));
+    const user = userEvent.setup();
+    render(<JoinCampaignWizardPage />);
+
+    // Restored directly onto the connect step (not step 1) — the round-trip did
+    // not lose progress.
+    await screen.findByRole("heading", { name: /connect accounts/i });
+    expect(
+      screen.queryByRole("heading", { name: /name & color/i }),
+    ).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: /continue/i }));
+    await screen.findByRole("heading", { name: /review & finish/i });
+    await user.click(screen.getByRole("button", { name: /go to campaign/i }));
+
+    await waitFor(() =>
+      expect(pushSpy).toHaveBeenCalledWith("/campaigns/replica-2"),
+    );
+    const posts = joinPostCalls();
+    expect(posts).toHaveLength(1);
+    // The restored connected platform rides the finish body (the auto-attach hint).
+    expect(posts[0].body?.connectedPlatforms).toEqual(["instagram"]);
+    // Persistence is cleared after a successful commit.
+    expect(window.sessionStorage.getItem(PERSIST_KEY("master-b"))).toBeNull();
+  });
+
+  it("surfaces a finish-time bound-elsewhere outcome on the campaign redirect via be_* params", async () => {
+    setMaster("master-b");
+    window.sessionStorage.setItem(
+      PERSIST_KEY("master-b"),
+      JSON.stringify({ step: 5, edits: {}, connectedPlatforms: ["instagram"] }),
+    );
+    installFetch(standalonePreview(), {
+      ok: true,
+      status: 201,
+      body: {
+        message: "Joined",
+        campaignId: "replica-2",
+        boundElsewhere: [
+          {
+            platform: "INSTAGRAM",
+            campaignId: "camp-A",
+            campaignName: "Campaign A",
+            reason: "bound_elsewhere",
+          },
+        ],
+      },
+    });
+    const user = userEvent.setup();
+    render(<JoinCampaignWizardPage />);
+
+    await screen.findByRole("heading", { name: /connect accounts/i });
+    await user.click(screen.getByRole("button", { name: /continue/i }));
+    await screen.findByRole("heading", { name: /review & finish/i });
+    await user.click(screen.getByRole("button", { name: /go to campaign/i }));
+
+    // The join SUCCEEDED (redirected to the campaign) and the bound-elsewhere
+    // outcome rides the shared be_* channel so the campaign page surfaces it.
+    await waitFor(() => expect(pushSpy).toHaveBeenCalledTimes(1));
+    const dest = pushSpy.mock.calls[0][0] as string;
+    expect(dest).toContain("/campaigns/replica-2");
+    expect(dest).toContain("be_platform=INSTAGRAM");
+    expect(dest).toContain("be_campaignId=camp-A");
+    expect(dest).toContain("be_reason=bound_elsewhere");
+  });
+
+  it("a ?success=<platform> return forces the connect step and records the platform", async () => {
+    // Same-tab OAuth success return: no prior snapshot, only the success param.
+    window.history.replaceState(
+      {},
+      "",
+      "/campaigns/join?master=master-b&success=tiktok",
+    );
+    // The ?success return kicks the post-connect poll; return the just-connected
+    // account AFTER the poll's baseline snapshot so it resolves on the first
+    // iteration (no 30s idle poll) rather than the empty default.
+    calls = [];
+    let accountsCallCount = 0;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string, init?: RequestInit) => {
+        const method = init?.method ?? "GET";
+        const body = init?.body ? JSON.parse(String(init.body)) : undefined;
+        calls.push({ url, method, body });
+        const mk = (r: Resp) =>
+          ({ ok: r.ok, status: r.status, json: async () => r.body }) as Response;
+        if (url.includes("/join") && method === "POST")
+          return mk(FINISH_OK("replica-2"));
+        if (method === "GET" && url.includes("/api/campaigns/joinable/"))
+          return mk(standalonePreview());
+        if (method === "GET" && url === "/api/accounts") {
+          accountsCallCount += 1;
+          // The mount reconcile refresh + the poll's baseline snapshot are both
+          // empty; the row is revealed only from the poll's first loop refresh
+          // (3rd call on), so `done` fires without burning the idle poll budget.
+          const rows =
+            accountsCallCount <= 2
+              ? []
+              : [{ id: "tt-1", platform: "TIKTOK", username: "me" }];
+          return mk({ ok: true, status: 200, body: rows as never });
+        }
+        return mk({ ok: true, status: 200, body: {} });
+      }) as unknown as typeof fetch,
+    );
+    const user = userEvent.setup();
+    render(<JoinCampaignWizardPage />);
+
+    // Forced onto the connect step by the success return (not step 1).
+    await screen.findByRole("heading", { name: /connect accounts/i });
+    // The one-shot ?success param is scrubbed from the URL.
+    expect(window.location.search).not.toContain("success=");
+
+    await user.click(screen.getByRole("button", { name: /continue/i }));
+    await screen.findByRole("heading", { name: /review & finish/i });
+    await user.click(screen.getByRole("button", { name: /go to campaign/i }));
+
+    await waitFor(() => expect(pushSpy).toHaveBeenCalledTimes(1));
+    const posts = joinPostCalls();
+    expect(posts[0].body?.connectedPlatforms).toEqual(["tiktok"]);
   });
 });
 
@@ -433,7 +582,7 @@ describe("JoinCampaignWizard · entry + finish failures", () => {
     expect(
       screen.queryByRole("heading", { name: /default hashtags/i }),
     ).not.toBeInTheDocument();
-    expect(postCalls()).toHaveLength(0);
+    expect(joinPostCalls()).toHaveLength(0);
   });
 
   it("preview 404 → inline error, wizard does NOT open, NO commit POST", async () => {
@@ -448,7 +597,7 @@ describe("JoinCampaignWizard · entry + finish failures", () => {
     expect(
       screen.queryByRole("heading", { name: /default hashtags/i }),
     ).not.toBeInTheDocument();
-    expect(postCalls()).toHaveLength(0);
+    expect(joinPostCalls()).toHaveLength(0);
   });
 
   it("FINISH plan-cap (403 upgradeRequired) → capped screen after the commit attempt", async () => {
@@ -478,7 +627,7 @@ describe("JoinCampaignWizard · entry + finish failures", () => {
       screen.getByRole("button", { name: /upgrade plan/i }),
     ).toBeInTheDocument();
     // The commit was attempted exactly once; no redirect happened.
-    expect(postCalls()).toHaveLength(1);
+    expect(joinPostCalls()).toHaveLength(1);
     expect(pushSpy).not.toHaveBeenCalledWith(expect.stringContaining("/campaigns/"));
   });
 });

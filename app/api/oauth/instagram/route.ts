@@ -26,6 +26,8 @@ import {
   PFM_CONFIRM_PARAM,
   pfmAccountChoiceInterstitial,
   setPfmReturnCookie,
+  setWizardReturnCookie,
+  safeWizardReturnUrl,
 } from "@/lib/oauth-pfm-return";
 import { setPfmPendingAttach } from "@/lib/oauth-pfm-pending-attach";
 
@@ -50,6 +52,12 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
     }))
       ? rawCampaignId
       : null;
+
+  // Account-level connect (no campaignId) may request an allow-listed return
+  // destination — the join wizard's inline connect returns to
+  // /campaigns/join?master=<id> after a same-tab OAuth round-trip. Off-list /
+  // open-redirect values resolve to null → default /accounts return.
+  const returnUrl = safeWizardReturnUrl(searchParams.get("returnUrl"));
 
   const providerName = resolveProviderForNewConnection({
     adminRole,
@@ -80,11 +88,24 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
     // callback gets no query params — stash the return destination in a
     // cookie it can read instead.
     if (providerName === "POST_FOR_ME") {
-      setPfmReturnCookie(res, { platform: "INSTAGRAM", campaignId });
+      setPfmReturnCookie(res, { platform: "INSTAGRAM", campaignId, returnUrl });
       // Reliable campaign bind: the PFM webhook (which knows the exact account)
       // consumes this to attach the just-connected account to the campaign,
       // instead of racing the client poll. No-op when there's no campaign.
       await setPfmPendingAttach(userId!, "INSTAGRAM", campaignId);
+      // PFM connects use pfm_return, never wizard_return. Clear any stale
+      // wizard_return so it can't later hijack a DIRECT connect (P2-4).
+      res.cookies.delete("wizard_return");
+    } else if (!campaignId && returnUrl) {
+      // Reviewer META_DIRECT account-level connect: carry the validated wizard
+      // return so a same-tab round-trip lands back in the join wizard (P2-1).
+      setWizardReturnCookie(res, returnUrl);
+    } else {
+      // Ordinary direct start (campaign connect, or account-level WITHOUT a
+      // wizard return): expire any stale wizard_return cookie so a prior 15-min
+      // TTL cookie can't redirect this normal connect into an old join wizard
+      // (P2-4).
+      res.cookies.delete("wizard_return");
     }
     return res;
   } catch (err: unknown) {

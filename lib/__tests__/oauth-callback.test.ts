@@ -88,6 +88,33 @@ describe("popupCloseOrRedirect — additive / byte-compatible with the 4 non-PFM
   });
 });
 
+describe("popupCloseOrRedirect — notice threading (D2 plan-downgrade rides the popup signal)", () => {
+  it("carries a `notice` query param into BOTH the postMessage and storage payloads", async () => {
+    const body = await render(
+      "https://app.example.com/campaigns/join?master=abc&success=youtube&notice=trial_recycled",
+      "youtube",
+      true,
+    );
+    // The popup opener never navigates the redirect URL, so the notice must ride
+    // the structured completion signal. postMessage embeds the payload verbatim
+    // (unescaped); the localStorage payload is a JS string literal so its quotes
+    // are backslash-escaped — assert BOTH channels carry it.
+    expect(body).toContain('"notice":"trial_recycled"'); // postMessage payload
+    expect(body).toContain('\\"notice\\":\\"trial_recycled\\"'); // storage payload
+    // Success payload otherwise intact.
+    expect(body).toContain('"success":true');
+  });
+
+  it("adds NO notice key when the fallback URL has no notice param (byte-shape unchanged)", async () => {
+    const body = await render(
+      "https://app.example.com/campaigns/join?master=abc&success=youtube",
+      "youtube",
+      true,
+    );
+    expect(body).not.toContain('"notice"');
+  });
+});
+
 describe("popupCloseOrRedirect — bound-elsewhere threading", () => {
   it("threads slot_occupied onto the postMessage payload AND the redirect URL", async () => {
     const body = await render(

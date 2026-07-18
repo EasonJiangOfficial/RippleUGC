@@ -20,6 +20,7 @@ import { encrypt } from "@/lib/encrypt";
 import { requireSession } from "@/lib/session";
 import { verifyOAuthNonce } from "@/lib/oauth-state";
 import { popupCloseOrRedirect } from "@/lib/oauth-callback";
+import { readWizardReturnCookie } from "@/lib/oauth-pfm-return";
 import { findConflictingClaim } from "@/lib/connected-account/claim-guard";
 import { recordFingerprintAndEnforce } from "@/lib/connected-account/trial-fingerprint";
 import { isReviewer } from "@/lib/feature-flags";
@@ -68,27 +69,43 @@ function asNumber(value: unknown): number | null {
 }
 
 function redirectFail(req: NextRequest, reason: string): NextResponse {
-  return popupCloseOrRedirect(
+  // Account-level wizard connects carry a validated wizard_return cookie — send
+  // FAILURES back to the wizard WITH the error code (matching the post-for-me
+  // failUrl pattern) so a mobile / popup-blocked creator sees why and can retry
+  // inline, instead of being ejected to /accounts (P2-2). Campaign / non-wizard
+  // connects have no cookie → default /accounts, byte-identical to before. The
+  // cookie is re-validated against the strict allow-list at read time, so no
+  // open redirect. Clear the one-shot cookie either way.
+  const base = readWizardReturnCookie(req) ?? "/accounts";
+  const sep = base.includes("?") ? "&" : "?";
+  const res = popupCloseOrRedirect(
     req,
-    `${process.env.NEXTAUTH_URL}/accounts?error=${encodeURIComponent(reason)}`,
+    `${process.env.NEXTAUTH_URL}${base}${sep}error=${encodeURIComponent(reason)}`,
     "instagram",
     false,
   );
+  res.cookies.delete("wizard_return");
+  return res;
 }
 
 function redirectSuccess(
   req: NextRequest,
   campaignId: string | null,
 ): NextResponse {
-  const target = campaignId
-    ? `/campaigns/${campaignId}?success=instagram`
-    : `/accounts?success=instagram`;
-  return popupCloseOrRedirect(
+  // Account-level connect may carry a validated wizard return (join wizard's
+  // inline connect); campaign connects always return to the campaign (P2-1).
+  const base = campaignId
+    ? `/campaigns/${campaignId}`
+    : readWizardReturnCookie(req) ?? "/accounts";
+  const sep = base.includes("?") ? "&" : "?";
+  const res = popupCloseOrRedirect(
     req,
-    `${process.env.NEXTAUTH_URL}${target}`,
+    `${process.env.NEXTAUTH_URL}${base}${sep}success=instagram`,
     "instagram",
     true,
   );
+  res.cookies.delete("wizard_return");
+  return res;
 }
 
 function logSafeError(step: string, err: unknown): void {
@@ -404,12 +421,21 @@ async function igCallbackHandler(req: NextRequest): Promise<NextResponse> {
       userId: userId!,
     });
     if (recycled) {
-      return popupCloseOrRedirect(
+      // Recycled is STILL a success — honor the validated wizard return so an
+      // account-level wizard connect lands back in the wizard, not /accounts
+      // (P2-1). The trial notice belongs on the wizard/accounts, never a
+      // campaign page, so recycled never uses ownedCampaignId (matching the
+      // prior always-/accounts behaviour for non-wizard connects). Clear cookie.
+      const base = readWizardReturnCookie(req) ?? "/accounts";
+      const sep = base.includes("?") ? "&" : "?";
+      const res = popupCloseOrRedirect(
         req,
-        `${process.env.NEXTAUTH_URL}/accounts?success=instagram&notice=trial_recycled`,
+        `${process.env.NEXTAUTH_URL}${base}${sep}success=instagram&notice=trial_recycled`,
         "instagram",
         true,
       );
+      res.cookies.delete("wizard_return");
+      return res;
     }
     return redirectSuccess(req, ownedCampaignId);
   } catch (err: unknown) {

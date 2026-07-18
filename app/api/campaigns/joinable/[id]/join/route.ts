@@ -21,6 +21,10 @@ import {
   finishJoinOpenCampaign,
   type JoinEdits,
 } from "@/lib/campaign/finish-join-campaign";
+import {
+  attachWizardConnectedAccounts,
+  normalizeWizardPlatforms,
+} from "@/lib/campaign/attach-wizard-accounts";
 import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
 import {
   hasUniqueViewThresholds,
@@ -144,6 +148,17 @@ async function postHandler(req: NextRequest, { params }: Params) {
     );
   }
 
+  // Platforms the joiner connected INLINE during the wizard (step 5). A hint
+  // only — the attach helper re-derives the actual accounts server-side from
+  // (sessionUser, platform), so a tampered value can at worst adopt one of the
+  // CALLER'S OWN orphaned accounts. finishSchema strips this key from `edits`
+  // (it is not a campaign field), so it never pollutes the commit.
+  const connectedPlatforms = normalizeWizardPlatforms(
+    (raw as { connectedPlatforms?: unknown })?.connectedPlatforms as
+      | string[]
+      | undefined,
+  );
+
   const result = await finishJoinOpenCampaign({
     creatorId: userId!,
     masterCampaignId: id,
@@ -181,12 +196,38 @@ async function postHandler(req: NextRequest, { params }: Params) {
     );
   }
 
+  // AUTO-ATTACH AT FINISH: attach the accounts the joiner connected inline
+  // during the wizard to the just-created replica, reusing the shared
+  // decideCampaignAttach safety line. Server-verified ownership (campaign +
+  // accounts both scoped to this creator), never mutates the master, and an
+  // account bound to a DIFFERENT campaign is REPORTED (boundElsewhere), never
+  // stolen. Deliberately does NOT block the join: an attach failure must not
+  // fail an already-committed join, so it is best-effort and swallowed.
+  let boundElsewhere: Awaited<
+    ReturnType<typeof attachWizardConnectedAccounts>
+  >["boundElsewhere"] = [];
+  if (connectedPlatforms.length > 0) {
+    try {
+      const attachResult = await attachWizardConnectedAccounts({
+        creatorId: userId!,
+        campaignId: result.campaign.id,
+        platforms: connectedPlatforms,
+      });
+      boundElsewhere = attachResult.boundElsewhere;
+    } catch (err) {
+      console.error("[join] finish-time account attach failed:", err);
+    }
+  }
+
   // created → 201 (new replica); already-joined + linked → 200 (an existing row
   // is now attached to this master — the wizard opens the campaign either way).
+  // `boundElsewhere` (if any) is carried to the campaign page via the shared
+  // be_* query channel so the "already connected to <campaign>" card surfaces.
   return NextResponse.json(
     {
       message: `Joined "${result.campaign.name}"`,
       campaignId: result.campaign.id,
+      boundElsewhere,
     },
     { status: result.status === "created" ? 201 : 200 },
   );

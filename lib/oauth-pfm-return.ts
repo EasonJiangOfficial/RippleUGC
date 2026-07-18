@@ -27,6 +27,86 @@ export interface PfmReturn {
   platform: "INSTAGRAM" | "TIKTOK" | "YOUTUBE" | "FACEBOOK";
   /** Campaign the connect was started from, or null for the /accounts page. */
   campaignId: string | null;
+  /**
+   * Where to send the browser back to after an ACCOUNT-LEVEL connect (no
+   * campaignId) completes as a full-page redirect. Used by the join wizard's
+   * inline connect (step 5): the same-tab OAuth round-trip must land back on
+   * /campaigns/join?master=<id>, not the default /accounts. VALIDATED against
+   * a strict allow-list (safeWizardReturnUrl) at BOTH set-time and read-time —
+   * never an open redirect. Absent/invalid ⇒ the default /accounts return.
+   * Ignored entirely when campaignId is set (the callback returns to the
+   * campaign page in that case).
+   */
+  returnUrl?: string | null;
+}
+
+/**
+ * Allow-list a wizard return destination. UNLIKE {@link safePfmReturnUrl}
+ * (which permits ANY relative path and only blocks open-redirect vectors),
+ * this restricts the target to the EXACT paths the account-level connect flow
+ * is allowed to resume into — today `/accounts` and `/campaigns/join`. Any
+ * other value (including a valid but off-list in-app path) resolves to null so
+ * the caller falls back to the default return, and every open-redirect shape
+ * (`//evil.com`, `https://…`, `@evil.com`, backslash tricks) is rejected.
+ *
+ * Query string + fragment are preserved for allow-listed paths (the join
+ * wizard needs its `?master=<id>` to reopen the right campaign); only the PATH
+ * is matched against the allow-list. Returns the trimmed value, or null.
+ */
+export function safeWizardReturnUrl(
+  raw: string | null | undefined,
+): string | null {
+  if (!raw) return null;
+  const trimmed = raw.trim();
+  if (
+    !trimmed.startsWith("/") ||
+    trimmed.startsWith("//") ||
+    trimmed.includes("://") ||
+    trimmed.includes("@") ||
+    trimmed.includes("\\")
+  ) {
+    return null;
+  }
+  // Match ONLY the path against the allow-list; keep query/fragment intact.
+  const path = trimmed.split(/[?#]/, 1)[0];
+  const ALLOWED_PATHS = new Set(["/accounts", "/campaigns/join"]);
+  return ALLOWED_PATHS.has(path) ? trimmed : null;
+}
+
+/**
+ * The DIRECT (reviewer) OAuth providers (META_DIRECT / TIKTOK_DIRECT /
+ * YOUTUBE_DIRECT) don't use the pfm_return cookie — their return destination is
+ * derived from the OAuth `state` (campaignId) and defaults to /accounts for an
+ * account-level connect. The join wizard's inline connect is account-level, so
+ * without this a reviewer's SAME-TAB (mobile / popup-blocked) direct connect
+ * lands on /accounts instead of back in the wizard (P2-1).
+ *
+ * This tiny cookie carries ONLY the validated wizard return path across the
+ * direct round-trip. It is validated with the SAME strict allow-list
+ * (safeWizardReturnUrl) at BOTH set-time and read-time, so it can never become
+ * an open redirect. Set only for account-level connects that requested a wizard
+ * return; read by the direct callbacks' success redirect.
+ */
+const WIZARD_RETURN_COOKIE = "wizard_return";
+
+export function setWizardReturnCookie(
+  res: NextResponse,
+  returnUrl: string | null | undefined,
+): void {
+  const safe = safeWizardReturnUrl(returnUrl);
+  if (!safe) return; // nothing valid to persist
+  res.cookies.set(WIZARD_RETURN_COOKIE, safe, {
+    httpOnly: true,
+    secure: process.env.NODE_ENV === "production",
+    sameSite: "lax",
+    path: "/",
+    maxAge: MAX_AGE_SECONDS,
+  });
+}
+
+/** Read + RE-VALIDATE the wizard return cookie (null when absent/off-list). */
+export function readWizardReturnCookie(req: NextRequest): string | null {
+  return safeWizardReturnUrl(req.cookies.get(WIZARD_RETURN_COOKIE)?.value);
 }
 
 const VALID_PFM_RETURN_PLATFORMS: ReadonlyArray<PfmReturn["platform"]> = [
@@ -46,7 +126,16 @@ const PFM_PLATFORM_LABELS: Record<
 };
 
 export function setPfmReturnCookie(res: NextResponse, data: PfmReturn): void {
-  res.cookies.set(COOKIE, JSON.stringify(data), {
+  // Persist only an ALLOW-LISTED returnUrl — a bad value is dropped here so the
+  // cookie can never carry an open-redirect target even if a caller forgot to
+  // pre-validate (defense in depth; the reader re-validates too).
+  const returnUrl = safeWizardReturnUrl(data.returnUrl);
+  const payload: PfmReturn = {
+    platform: data.platform,
+    campaignId: data.campaignId,
+    ...(returnUrl ? { returnUrl } : {}),
+  };
+  res.cookies.set(COOKIE, JSON.stringify(payload), {
     httpOnly: true,
     secure: process.env.NODE_ENV === "production",
     sameSite: "lax",
@@ -65,7 +154,15 @@ export function readPfmReturnCookie(req: NextRequest): PfmReturn | null {
       VALID_PFM_RETURN_PLATFORMS.includes(parsed.platform) &&
       (parsed.campaignId === null || typeof parsed.campaignId === "string")
     ) {
-      return { platform: parsed.platform, campaignId: parsed.campaignId };
+      // Re-validate the returnUrl on the way out — the cookie is attacker-
+      // writable in principle, so an off-allow-list / open-redirect value is
+      // dropped (platform + campaignId still round-trip).
+      const returnUrl = safeWizardReturnUrl(parsed.returnUrl);
+      return {
+        platform: parsed.platform,
+        campaignId: parsed.campaignId,
+        ...(returnUrl ? { returnUrl } : {}),
+      };
     }
   } catch {
     /* malformed cookie — ignore */
@@ -203,7 +300,12 @@ export function parsePfmCallbackParams(
         : undefined,
     campaignIdRaw:
       searchParams.get("campaignId") || cookie?.campaignId || null,
-    returnUrlBase: safePfmReturnUrl(searchParams.get("returnUrl")),
+    // The cookie's allow-listed returnUrl (set at OAuth-start for an account-
+    // level wizard connect) wins over the query param — PFM Quickstart strips
+    // per-request query, so the cookie is the only channel that survives. Falls
+    // back to the legacy query-param path (default /accounts) when absent.
+    returnUrlBase:
+      cookie?.returnUrl ?? safePfmReturnUrl(searchParams.get("returnUrl")),
     providerAccountIds: parsePfmAccountIds(searchParams),
     isExplicitFailure,
     providerError: searchParams.get("error"),

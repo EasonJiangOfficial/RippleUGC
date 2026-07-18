@@ -39,7 +39,7 @@ import { Button } from "@/components/ui/Button";
 import { CreateWizardShell } from "@/components/campaigns/wizard/CreateWizardChrome";
 import { JoinStepBasics } from "@/components/campaigns/wizard/JoinStepBasics";
 import { JoinStepReview } from "@/components/campaigns/wizard/JoinStepReview";
-import { JoinStepConnectLater } from "@/components/campaigns/wizard/JoinStepConnectLater";
+import { JoinStepConnect } from "@/components/campaigns/wizard/JoinStepConnect";
 import { StepHashtags } from "@/components/onboarding/StepHashtags";
 import { StepDailyLimit } from "@/components/onboarding/StepDailyLimit";
 import { StepPay } from "@/components/onboarding/StepPay";
@@ -50,6 +50,7 @@ import {
 import {
   clampCreateStep,
   TOTAL_CREATE_STEPS,
+  CONNECT_ACCOUNTS_STEP,
 } from "@/components/campaigns/wizard/create-wizard-core";
 import {
   JOIN_FIRST_STEP,
@@ -59,6 +60,53 @@ import {
   interpretPreviewResponse,
   interpretJoinResponse,
 } from "@/components/campaigns/wizard/join-wizard-core";
+import {
+  readWizardConnectState,
+  persistWizardConnectState,
+  clearWizardConnectState,
+} from "@/components/campaigns/wizard/wizard-connect-persist";
+
+/** Platforms the inline connect step offers (mirrors the /accounts set). */
+type WizardPlatform = "instagram" | "tiktok" | "youtube" | "facebook";
+const WIZARD_PLATFORMS: readonly WizardPlatform[] = [
+  "instagram",
+  "tiktok",
+  "youtube",
+  "facebook",
+];
+
+/** Narrow a returned `?success=<slug>` value to a supported platform, or null. */
+function normalizeReturnedPlatform(raw: string | null): WizardPlatform | null {
+  if (!raw) return null;
+  const key = raw.toLowerCase();
+  return (WIZARD_PLATFORMS as readonly string[]).includes(key)
+    ? (key as WizardPlatform)
+    : null;
+}
+
+/**
+ * Append the first bound-elsewhere outcome to the campaign-page redirect as the
+ * shared be_* query params (the exact channel parseBoundElsewhereFromQuery reads
+ * — lib/oauth-connect-helpers.ts). URLSearchParams percent-encodes every value,
+ * so no raw markup can reach the URL.
+ */
+function withBoundElsewhereQuery(dest: string, be: unknown): string {
+  const first = Array.isArray(be) ? (be[0] as Record<string, unknown>) : null;
+  const platform = first?.platform;
+  const campaignId = first?.campaignId;
+  if (typeof platform !== "string" || typeof campaignId !== "string") return dest;
+  const q = new URLSearchParams();
+  q.set("be_platform", platform);
+  q.set("be_campaignId", campaignId);
+  if (typeof first?.campaignName === "string") {
+    q.set("be_campaignName", first.campaignName);
+  }
+  q.set(
+    "be_reason",
+    first?.reason === "slot_occupied" ? "slot_occupied" : "bound_elsewhere",
+  );
+  return `${dest}?${q.toString()}`;
+}
 
 type Phase = "loading" | "capped" | "notCreator" | "error" | "ready";
 
@@ -71,6 +119,21 @@ export default function JoinCampaignWizardPage() {
   const [step, setStep] = useState(JOIN_FIRST_STEP);
   const [finishing, setFinishing] = useState(false);
   const [finishError, setFinishError] = useState<string | null>(null);
+  // A platform the creator just connected via a SAME-TAB OAuth round-trip
+  // (/campaigns/join?...&success=<platform>) — passed once to the connect step
+  // on restore so it reconciles + records it. Null in the steady state.
+  const [justConnectedPlatform, setJustConnectedPlatform] =
+    useState<WizardPlatform | null>(null);
+  // A one-shot connect-FAILURE code returned via a SAME-TAB OAuth round-trip
+  // (/campaigns/join?...&error=<code>) — passed once to the connect step so a
+  // mobile / popup-blocked creator sees the failure inline and can retry
+  // without being ejected from the wizard (P2-2). Null in the steady state.
+  const [connectError, setConnectError] = useState<string | null>(null);
+  // A one-shot connect-NOTICE code returned via a SAME-TAB OAuth round-trip
+  // (/campaigns/join?...&notice=<code>) — a plan-downgrade the creator must see
+  // even though the connect succeeded. Passed once to the connect step, which
+  // renders it as a non-blocking banner (D2). Null in the steady state.
+  const [connectNotice, setConnectNotice] = useState<string | null>(null);
 
   // The joiner's edited config, accumulated across steps and sent as the ONE
   // finish-commit body. A ref (not state) because the leaf steps read `campaign`
@@ -78,10 +141,36 @@ export default function JoinCampaignWizardPage() {
   // synchronously (a notes edit merges here immediately before onFinish fires,
   // with no async state-flush race).
   const editsRef = useRef<Record<string, unknown>>({});
-  // The master id (= the preview's id) is the commit target for the finish POST.
+  // The master id (= the preview's id) is the commit target for the finish POST
+  // AND the sessionStorage persistence key across the OAuth round-trip.
   const masterIdRef = useRef<string | null>(null);
+  // Platforms the joiner has connected inline so far — the finish-time
+  // auto-attach hint. Lowercase; a ref so a connect completion updates it
+  // synchronously before the finish body is built.
+  const connectedPlatformsRef = useRef<Set<string>>(new Set());
+  // Mirror of `step` for persistence reads outside the render cycle.
+  const stepRef = useRef(step);
+  useEffect(() => {
+    stepRef.current = step;
+  }, [step]);
   // Guard against a double preview fetch (React strict-mode dev double-invoke).
   const startedRef = useRef(false);
+
+  /**
+   * Persist the wizard's resumable state (step + edits + connected platforms)
+   * to sessionStorage keyed by the master id, so a same-tab OAuth round-trip
+   * (mobile / popup-blocked) restores it. Client-only — no DB write, so an
+   * abandoned wizard still commits nothing.
+   */
+  const persistState = useCallback((stepOverride?: number) => {
+    const masterId = masterIdRef.current;
+    if (!masterId) return;
+    persistWizardConnectState(masterId, {
+      step: stepOverride ?? stepRef.current,
+      edits: editsRef.current,
+      connectedPlatforms: Array.from(connectedPlatformsRef.current),
+    });
+  }, []);
 
   useEffect(() => {
     if (startedRef.current) return;
@@ -89,7 +178,8 @@ export default function JoinCampaignWizardPage() {
 
     let cancelled = false;
     void (async () => {
-      const masterId = new URLSearchParams(window.location.search).get("master");
+      const search = new URLSearchParams(window.location.search);
+      const masterId = search.get("master");
       if (!masterId) {
         if (!cancelled) {
           setErrorMessage("No campaign was specified to join.");
@@ -126,11 +216,61 @@ export default function JoinCampaignWizardPage() {
         return;
       }
 
-      // ready — seed client-held state from the previewed master config.
-      editsRef.current = {};
-      setCampaign(outcome.campaign);
-      setStep(joinFirstStep(outcome.campaign));
+      // ready — seed client-held state from the previewed master config, THEN
+      // restore any persisted wizard state (an OAuth round-trip resumes here).
+      const saved = readWizardConnectState(masterId);
+      const justConnected = normalizeReturnedPlatform(search.get("success"));
+      // A same-tab connect FAILURE returns with ?error=<code> (no ?success) —
+      // surface it on the connect step so the creator can retry (P2-2).
+      const errorParam = search.get("error");
+      // A same-tab SUCCESS may also carry ?notice=<code> (a plan downgrade such
+      // as trial_recycled) — thread it to the connect step so the wizard shows
+      // the downgrade instead of silently dropping it (D2).
+      const noticeParam = search.get("notice");
+
+      const restoredEdits = saved?.edits ?? {};
+      editsRef.current = { ...restoredEdits };
+      const connected = new Set<string>(
+        (saved?.connectedPlatforms ?? []).map((p) => p.toLowerCase()),
+      );
+      if (justConnected) connected.add(justConnected);
+      connectedPlatformsRef.current = connected;
+
+      // Re-apply the joiner's edits over the freshly-previewed master so later
+      // steps prefill from the edited values (the preview is re-fetched every
+      // mount; the edits are the client-held layer on top).
+      const seededCampaign =
+        Object.keys(restoredEdits).length > 0
+          ? parseWizardCampaign({ ...outcome.campaign, ...restoredEdits }) ??
+            outcome.campaign
+          : outcome.campaign;
+
+      const floor = joinFirstStep(outcome.campaign);
+      // A same-tab connect return (success OR failure) lands on the connect
+      // step; otherwise restore the saved step (or the campaign's first step on
+      // a fresh entry).
+      const targetStep =
+        justConnected || errorParam
+          ? CONNECT_ACCOUNTS_STEP
+          : saved?.step ?? floor;
+
+      setCampaign(seededCampaign);
+      setStep(Math.max(floor, clampCreateStep(targetStep)));
+      setJustConnectedPlatform(justConnected);
+      setConnectError(errorParam);
+      setConnectNotice(noticeParam);
       setPhase("ready");
+
+      // Scrub the one-shot ?success / ?error / ?notice params so a manual
+      // refresh doesn't re-run the post-connect reconcile, re-show the failure,
+      // or re-show the notice (master stays so the wizard still resolves).
+      if (search.get("success") || search.get("error") || search.get("notice")) {
+        const url = new URL(window.location.href);
+        url.searchParams.delete("success");
+        url.searchParams.delete("error");
+        url.searchParams.delete("notice");
+        window.history.replaceState({}, "", url.pathname + url.search);
+      }
     })();
 
     return () => {
@@ -144,9 +284,13 @@ export default function JoinCampaignWizardPage() {
       // 1 is brand-owned and skipped; CASE B: 1 — step 1 is now shown) or past
       // the review step.
       const floor = campaign ? joinFirstStep(campaign) : JOIN_FIRST_STEP;
-      setStep(Math.max(floor, clampCreateStep(next)));
+      const clamped = Math.max(floor, clampCreateStep(next));
+      setStep(clamped);
+      // Persist the new step so an OAuth round-trip from the connect step
+      // resumes exactly here.
+      persistState(clamped);
     },
-    [campaign],
+    [campaign, persistState],
   );
 
   // Each editable step "saves" into CLIENT-HELD state only — no network. It
@@ -160,9 +304,23 @@ export default function JoinCampaignWizardPage() {
         if (!prev) return prev;
         return parseWizardCampaign({ ...prev, ...data }) ?? prev;
       });
+      // Persist the accumulated edits so they survive an OAuth round-trip.
+      persistState();
       return null;
     },
-    [],
+    [persistState],
+  );
+
+  // The connect step reports each platform the creator connects — record it
+  // (drives the finish-time auto-attach) and persist immediately.
+  const handlePlatformConnected = useCallback(
+    (platform: WizardPlatform) => {
+      const next = new Set(connectedPlatformsRef.current);
+      next.add(platform.toLowerCase());
+      connectedPlatformsRef.current = next;
+      persistState();
+    },
+    [persistState],
   );
 
   const handleFinish = useCallback(() => {
@@ -174,16 +332,22 @@ export default function JoinCampaignWizardPage() {
 
     void (async () => {
       let outcome;
+      let body: unknown = null;
       try {
         const res = await fetch(
           `/api/campaigns/joinable/${encodeURIComponent(masterId)}/join`,
           {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify(editsRef.current),
+            // The edits accumulator PLUS the platforms connected inline (the
+            // finish-time auto-attach hint — server re-derives the accounts).
+            body: JSON.stringify({
+              ...editsRef.current,
+              connectedPlatforms: Array.from(connectedPlatformsRef.current),
+            }),
           },
         );
-        const body: unknown = await res.json().catch(() => null);
+        body = await res.json().catch(() => null);
         outcome = interpretJoinResponse(res.ok, res.status, body);
       } catch {
         outcome = {
@@ -193,9 +357,18 @@ export default function JoinCampaignWizardPage() {
       }
 
       if (outcome.kind === "ready") {
-        // Redirect BEFORE clearing `finishing` — the page unmounts, so the
-        // button stays disabled through navigation (no double-submit window).
-        router.push(`/campaigns/${outcome.campaignId}`);
+        // Committed — the persisted wizard state is spent; clear it so a later
+        // visit to this master starts fresh.
+        clearWizardConnectState(masterId);
+        // Carry any "couldn't attach — bound elsewhere" outcome to the campaign
+        // page via the shared be_* channel so it surfaces there (never blocks
+        // the join). Redirect BEFORE clearing `finishing` — the page unmounts,
+        // so the button stays disabled through navigation (no double-submit).
+        const dest = withBoundElsewhereQuery(
+          `/campaigns/${outcome.campaignId}`,
+          (body as { boundElsewhere?: unknown } | null)?.boundElsewhere,
+        );
+        router.push(dest);
         return;
       }
       if (outcome.kind === "capped") {
@@ -216,7 +389,11 @@ export default function JoinCampaignWizardPage() {
 
   const requestExit = useCallback(() => {
     // Nothing was committed at entry — leaving simply returns to the campaigns
-    // list, with zero residue (no replica exists until FINISH).
+    // list, with zero residue (no replica exists until FINISH). Clear the
+    // client-only persisted wizard state too so an intentional exit doesn't
+    // silently re-restore on the next visit.
+    const masterId = masterIdRef.current;
+    if (masterId) clearWizardConnectState(masterId);
     router.push("/campaigns");
   }, [router]);
 
@@ -328,8 +505,14 @@ export default function JoinCampaignWizardPage() {
           readOnly={isStepReadOnly(campaign, 4)}
         />
       )}
-      {step === 5 && (
-        <JoinStepConnectLater
+      {step === 5 && masterIdRef.current && (
+        <JoinStepConnect
+          masterId={masterIdRef.current}
+          justConnectedPlatform={justConnectedPlatform}
+          initialError={connectError}
+          initialNotice={connectNotice}
+          onPersistBeforeRedirect={() => persistState(CONNECT_ACCOUNTS_STEP)}
+          onPlatformConnected={handlePlatformConnected}
           onNext={() => goToStep(6)}
           onBack={() => goToStep(4)}
         />
