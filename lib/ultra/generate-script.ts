@@ -26,6 +26,8 @@
  * behavior for that row when it sees `null`.
  */
 import { z } from "zod";
+import { meterUsage } from "@/lib/usage/meter";
+import { userAttributionKey, systemAttributionKey } from "@/lib/usage/attribution";
 
 // ─── Config ─────────────────────────────────────────────────────────────────
 
@@ -189,11 +191,19 @@ export function formatGeneratedScript(output: ScriptGenerationOutput): string {
 export async function generatePersonalizedScript(
   input: ScriptGenerationInput,
   now: Date = new Date(),
+  /**
+   * The creator whose campaign this generation is FOR — cost-dashboard
+   * attribution (lib/usage/meter.ts). Undefined falls back to a system
+   * attribution key rather than guessing/inventing a user.
+   */
+  userId?: string,
 ): Promise<GeneratedScript | null> {
   const apiKey = process.env.OPENAI_API_KEY?.trim();
   if (!apiKey) return null;
 
   const prompt = buildScriptPrompt(input);
+  // Captured BEFORE the provider call (cost-dashboard meter.ts contract).
+  const occurredAt = new Date();
 
   try {
     const res = await fetch(`${LLM_BASE}/chat/completions`, {
@@ -221,7 +231,42 @@ export async function generatePersonalizedScript(
 
     const json = (await res.json()) as {
       choices?: Array<{ message?: { content?: string } }>;
+      usage?: { prompt_tokens?: number; completion_tokens?: number };
     };
+
+    // Meter right after a successful HTTP response — the provider was
+    // charged the moment it returned 2xx, independent of whether the
+    // content later fails JSON/schema validation below.
+    const attributionKey = userId
+      ? userAttributionKey(userId)
+      : systemAttributionKey("ultra-script-generation");
+    const promptTokens = json.usage?.prompt_tokens;
+    const completionTokens = json.usage?.completion_tokens;
+    await meterUsage({
+      attributionKey,
+      userId: userId ?? null,
+      occurredAt,
+      provider: "openai",
+      operation: "chat",
+      model: LLM_MODEL,
+      unit: "input_token",
+      quantity: promptTokens ?? Math.ceil(prompt.length / 4),
+      estimatedQty: promptTokens === undefined,
+    });
+    if (completionTokens !== undefined) {
+      await meterUsage({
+        attributionKey,
+        userId: userId ?? null,
+        occurredAt,
+        provider: "openai",
+        operation: "chat",
+        model: LLM_MODEL,
+        unit: "output_token",
+        quantity: completionTokens,
+        estimatedQty: false,
+      });
+    }
+
     const content = json.choices?.[0]?.message?.content;
     if (!content) {
       console.warn("[generate-script] generatePersonalizedScript: empty LLM content");

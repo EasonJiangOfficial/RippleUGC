@@ -471,6 +471,12 @@ model User {
   // Stripe webhook — server-authoritative. See model WarmupEntitlement.
   warmupEntitlement WarmupEntitlement? @relation("WarmupEntitlementOrg")
 
+  // Per-user metering rollup (admin cost dashboard, docs/plans — see
+  // lib/usage/meter.ts). SetNull on delete: a deleted user's historical usage
+  // rows are RETAINED (attributionKey still identifies them) — only the FK
+  // is cleared, matching UsageMonthly's own onDelete: SetNull declaration.
+  usageMonthlyRows UsageMonthly[]
+
   @@index([brandId])
 }
 
@@ -3747,6 +3753,14 @@ model EmailOutbox {
   sentAt            DateTime?
   failedAt          DateTime?
   lastError         String?   @db.Text
+  /// Cost-attribution user, set by the PRODUCER at enqueue time (cost dashboard,
+  /// lib/usage/meter.ts) — the user whose action incurred this send, which is
+  /// NOT always the recipient (`to`). Plain nullable string, not a relation:
+  /// this is a point-in-time attribution tag, not a referential-integrity FK,
+  /// so a deleted user leaves historical outbox rows untouched. Null means
+  /// "producer did not set an owner" — the drain meters it as
+  /// system:email-unattributed rather than guessing from `to`.
+  costOwnerUserId   String?
 
   @@index([status, createdAt])
   @@index([to])
@@ -4974,4 +4988,44 @@ model CommunityOpportunityApplication {
   @@index([opportunityId, status, createdAt(sort: Desc), id(sort: Desc)], map: "CommunityOpportunityApplication_opp_status_recent_idx")
   @@index([communityId, applicantId, createdAt(sort: Desc), id(sort: Desc)], map: "CommunityOpportunityApplication_comm_applicant_idx")
   @@index([applicantId])
+}
+
+// ─── Per-user cost dashboard metering (2026-07 design) ─────────────────────
+// Dimensional monthly usage rollup — see lib/usage/meter.ts (the single
+// atomic upsert-increment writer) and lib/usage/cost-model.ts (versioned
+// rate table that turns a row's `quantity` into cents). One row per unique
+// (attributionKey, month, provider, operation, model, unit) combination;
+// `meterUsage` upserts (create at 0 then $increment) rather than overwrite so
+// concurrent callers for the same key never clobber each other's count.
+model UsageMonthly {
+  id             String   @id @default(cuid())
+  /// "user:<User.id>" for a real creator, or "system:<reason>" for shared /
+  /// background work that has no single attributable user (e.g.
+  /// "system:inspiration-embeddings"). NEVER a fabricated/guessed user.
+  attributionKey String
+  /// Denormalized from attributionKey for "user:*" rows so the per-user API
+  /// can join without parsing the key; null for "system:*" rows.
+  userId         String?
+  /// First-of-month UTC — the occurredAt month the usage was booked to
+  /// (captured BEFORE the provider call, per lib/usage/meter.ts).
+  month          DateTime @db.Date
+  /// openai | groq | apify | email
+  provider       String
+  /// chat | embedding | asr | actor-run | send
+  operation      String
+  model          String   @default("")
+  /// call | input_token | output_token | audio_second | run | send
+  unit           String
+  quantity       BigInt   @default(0)
+  /// True when `quantity` is an approximation (e.g. a provider response that
+  /// omitted real token counts) rather than a provider-reported exact figure.
+  estimatedQty   Boolean  @default(false)
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  user User? @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  @@unique([attributionKey, month, provider, operation, model, unit])
+  @@index([month])
+  @@index([userId, month])
 }

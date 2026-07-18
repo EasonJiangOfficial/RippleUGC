@@ -30,6 +30,13 @@ const { prismaMock } = vi.hoisted(() => ({
     systemAlert: {
       updateMany: vi.fn(),
     },
+    // Cost-dashboard metering (lib/usage/meter.ts) shares this same mocked
+    // @/lib/prisma module — present so a real "sent" outcome's meterUsage
+    // call resolves through a mock instead of exercising fail-open against a
+    // genuinely absent DB (which would work too, but would be noisy/slow).
+    usageMonthly: {
+      upsert: vi.fn(),
+    },
   },
 }));
 
@@ -92,6 +99,7 @@ beforeEach(() => {
   // the row). Individual tests override to simulate losing the claim race.
   prismaMock.emailOutbox.updateMany.mockResolvedValue({ count: 1 });
   prismaMock.systemAlert.updateMany.mockResolvedValue({ count: 0 });
+  prismaMock.usageMonthly.upsert.mockResolvedValue({});
 });
 
 describe("enqueueEmail — idempotency", () => {
@@ -124,6 +132,43 @@ describe("enqueueEmail — idempotency", () => {
     expect(r).toEqual({ outboxId: "existing-1", deduped: true });
     // create() should never have been called when row already exists.
     expect(prismaMock.emailOutbox.create).not.toHaveBeenCalled();
+  });
+
+  it("persists costOwnerUserId when the producer sets it (cost-dashboard attribution)", async () => {
+    prismaMock.emailOutbox.findUnique.mockResolvedValueOnce(null);
+    prismaMock.emailOutbox.create.mockResolvedValueOnce({ id: "new-2" });
+
+    await enqueueEmail({
+      messageKey: "post-success:def",
+      to: "u@example.com",
+      subject: "hi",
+      html: "<p>hi</p>",
+      costOwnerUserId: "user-abc",
+    });
+
+    expect(prismaMock.emailOutbox.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ costOwnerUserId: "user-abc" }),
+      }),
+    );
+  });
+
+  it("persists null costOwnerUserId when the producer omits it", async () => {
+    prismaMock.emailOutbox.findUnique.mockResolvedValueOnce(null);
+    prismaMock.emailOutbox.create.mockResolvedValueOnce({ id: "new-3" });
+
+    await enqueueEmail({
+      messageKey: "post-success:ghi",
+      to: "u@example.com",
+      subject: "hi",
+      html: "<p>hi</p>",
+    });
+
+    expect(prismaMock.emailOutbox.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ costOwnerUserId: null }),
+      }),
+    );
   });
 });
 
@@ -167,6 +212,60 @@ describe("drainOutbox — provider routing (codex revision)", () => {
         resolvedBy: "system:email-outbox",
       },
     });
+    // Cost-dashboard metering: a real "sent" outcome books ONE email/send
+    // unit. This row has no costOwnerUserId (makeOutboxRow default), so it
+    // falls back to system:email-unattributed rather than guessing a user
+    // from the recipient address.
+    expect(prismaMock.usageMonthly.upsert).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({
+          attributionKey_month_provider_operation_model_unit: expect.objectContaining({
+            attributionKey: "system:email-unattributed",
+            provider: "email",
+            operation: "send",
+            unit: "send",
+          }),
+        }),
+        create: expect.objectContaining({
+          attributionKey: "system:email-unattributed",
+          userId: null,
+          quantity: BigInt(1),
+        }),
+      }),
+    );
+  });
+
+  it("cost-dashboard: meters against the row's costOwnerUserId when set at enqueue", async () => {
+    const row = makeOutboxRow({ costOwnerUserId: "user-owner-1" });
+    prismaMock.emailOutbox.findMany.mockResolvedValueOnce([row]);
+    prismaMock.user.findFirst.mockResolvedValueOnce(null);
+
+    const resend = makeStubProvider("resend", { status: "sent", providerMessageId: "m1" });
+    await drainOutbox({ providers: [resend] });
+
+    expect(prismaMock.usageMonthly.upsert).toHaveBeenCalledWith(
+      expect.objectContaining({
+        create: expect.objectContaining({
+          attributionKey: "user:user-owner-1",
+          userId: "user-owner-1",
+        }),
+      }),
+    );
+  });
+
+  it("cost-dashboard: a definite-failure/UNKNOWN/suppressed outcome never meters a send", async () => {
+    const row = makeOutboxRow();
+    prismaMock.emailOutbox.findMany.mockResolvedValueOnce([row]);
+    prismaMock.user.findFirst.mockResolvedValueOnce(null);
+
+    const resend = makeStubProvider("resend", {
+      status: "definite-failure",
+      error: "bad address",
+      failureKind: "recipient",
+    });
+    await drainOutbox({ providers: [resend] });
+
+    expect(prismaMock.usageMonthly.upsert).not.toHaveBeenCalled();
   });
 
   it("falls back to SES on Resend definite-failure", async () => {

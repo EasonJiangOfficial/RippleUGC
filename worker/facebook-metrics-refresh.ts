@@ -26,6 +26,8 @@ import {
   hasWritableMetrics,
   mapApifyPostMetrics,
 } from "@/lib/apify/facebook-posts";
+import { meterUsage } from "@/lib/usage/meter";
+import { userAttributionKey, systemAttributionKey } from "@/lib/usage/attribution";
 
 /**
  * How stale a post's views must be before the Apify path refreshes it. Sized to
@@ -53,6 +55,8 @@ export interface FacebookMetricsRefreshResult {
 
 interface AccountGroup {
   accountId: string;
+  /** Owner of the connected account — cost-dashboard attribution (Apify actor run). */
+  userId: string;
   pageUrl: string;
   /** platformPostId -> PlatformPost.id, for matching actor results back. */
   postIdByPlatformId: Map<string, string>;
@@ -106,6 +110,7 @@ async function collectAccountGroups(): Promise<{
       connectedAccount: {
         select: {
           id: true,
+          userId: true,
           fbPageId: true,
           platformUserId: true,
           username: true,
@@ -132,6 +137,7 @@ async function collectAccountGroups(): Promise<{
         // Mark it seen but with no group so we never revisit it this run.
         byAccount.set(account.id, {
           accountId: account.id,
+          userId: account.userId,
           pageUrl: "",
           postIdByPlatformId: new Map(),
         });
@@ -139,6 +145,7 @@ async function collectAccountGroups(): Promise<{
       }
       group = {
         accountId: account.id,
+        userId: account.userId,
         pageUrl,
         postIdByPlatformId: new Map(),
       };
@@ -190,6 +197,8 @@ export async function runFacebookMetricsRefresh(
   // exactly one account's page — and bounds concurrent actor cost.
   for (const group of groups) {
     result.runs++;
+    // Captured BEFORE the provider call (cost-dashboard meter.ts contract).
+    const occurredAt = new Date();
     let run;
     try {
       run = await runActor(token, [group.pageUrl], {
@@ -204,6 +213,26 @@ export async function runFacebookMetricsRefresh(
         error: err instanceof Error ? err.message : String(err),
       };
     }
+
+    // Meter ONE attempted actor run per connected-account owner — regardless
+    // of ok/failed, Apify bills the attempt (design doc: "one attempted
+    // actor run per connected-account owner"). Awaited, fail-open (never
+    // throws into this loop — see lib/usage/meter.ts). `group.userId` is
+    // required by the schema (ConnectedAccount.userId is non-nullable) so
+    // this is real defense-in-depth, not an expected path: an unexpectedly
+    // missing owner still books SOMEWHERE observable rather than crashing
+    // the whole refresh loop or silently dropping the metering point.
+    await meterUsage({
+      attributionKey: group.userId
+        ? userAttributionKey(group.userId)
+        : systemAttributionKey("fb-metrics-unknown-owner"),
+      userId: group.userId || null,
+      occurredAt,
+      provider: "apify",
+      operation: "actor-run",
+      unit: "run",
+      quantity: 1,
+    });
 
     if (!run.ok) {
       result.runsFailed++;
