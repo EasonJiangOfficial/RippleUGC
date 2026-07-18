@@ -28,7 +28,11 @@ import {
   type OpenSlotQueryArgs,
   type ClaimSlotArgs,
 } from "@/lib/drive/slot-fill";
-import { getNextScheduleTime, slotKey } from "@/lib/drive/schedule-time";
+import {
+  getNextScheduleTime,
+  slotKey,
+  startOfDayInstant,
+} from "@/lib/drive/schedule-time";
 
 // ─── In-memory DB ────────────────────────────────────────────────────────────
 
@@ -1153,14 +1157,30 @@ describe("fill advances the interval chain for later files in the same tick", ()
     expect(newRow.scheduledAt.getTime()).toBeGreaterThan(keptTime.getTime());
   });
 
-  it("a MOVED fill never rewinds the chain below later-allocated slots", async () => {
-    const ctx = intervalCtx();
-    // Chain already advanced to NOW+5h by earlier files this tick; count 0
-    // deterministically forces the scheduler's first-post-of-day branch,
-    // which computes the moved time from NOW (not the chain) — the rewind
-    // path the monotonic guard exists for.
+  it("a MOVED fill never rewinds the chain below later-allocated slots (custom mode)", async () => {
+    // The interval first-of-day re-anchor that used to compute a moved time
+    // from NOW (ignoring the chain) is now monotonic (owner fix 2026-07-16) —
+    // interval moved times are always >= lastScheduledAt. A below-chain moved
+    // time therefore only arises in CUSTOM mode, whose allocator fills the
+    // earliest OPEN slot regardless of lastScheduledAt. This still exercises
+    // the trackDriveScheduledTime monotonic guard the same way.
+    const ctx = makeContext({
+      folder: {
+        campaignId: "camp-1",
+        userId: "user-1",
+        customTimes: JSON.stringify(["09:00", "13:00", "18:00"]),
+        scheduleInterval: null,
+        scheduleStartTime: null,
+        timezone: "UTC",
+        campaign: { dailyVideos: 3, defaultHashtags: null },
+      },
+    });
+    // Chain already advanced to NOW+5h (17:00Z) by earlier files this tick.
     ctx.lastScheduledAt = new Date(NOW.getTime() + 5 * HOUR);
     ctx.scheduledTodayCount = 0;
+    // A planned row whose time already passed → the fill re-slots it. The
+    // earliest open custom slot after NOW+5m (12:05Z) is 13:00Z — BELOW the
+    // chain.
     addPlannedRow(ctx.db, {
       description: "Video A",
       scheduledAt: new Date(NOW.getTime() - 1 * HOUR),
@@ -1169,14 +1189,13 @@ describe("fill advances the interval chain for later files in the same tick", ()
     const r1 = await ingestFile(ctx, "vid-1", "Video A.mp4");
     expect(r1.kind).toBe("filled");
     const moved = ctx.db.posts.find((p) => p.id === r1.postId)!;
-    // The moved row landed BEFORE the chain (first-of-day branch)...
-    expect(moved.scheduledAt.getTime()).toBeLessThan(
-      NOW.getTime() + 5 * HOUR,
-    );
+    // The moved row landed BEFORE the chain (custom earliest-open slot)...
+    expect(moved.scheduledAt.getTime()).toBeLessThan(NOW.getTime() + 5 * HOUR);
+    expect(moved.scheduledAt.toISOString()).toBe("2026-06-14T13:00:00.000Z");
     // ...but the chain never rewound (the old code set it to the moved time,
     // re-issuing already-allocated slots to later files this tick).
     expect(ctx.lastScheduledAt.getTime()).toBe(NOW.getTime() + 5 * HOUR);
-    // And the moved slot is marked occupied for custom-times allocation.
+    // And the moved slot is marked occupied for the allocator.
     expect(ctx.occupiedSlotKeys.has(slotKey(moved.scheduledAt))).toBe(true);
   });
 
@@ -1259,5 +1278,91 @@ describe("a creator cancel mid-fill is never resurrected", () => {
     expect(r1.kind).toBe("filled");
     // The vacated minute is NOT released — another post may still hold it.
     expect(ctx.occupiedSlotKeys.has(slotKey(sharedTime))).toBe(true);
+  });
+});
+
+// ─── Interval mode: worker-flow multi-day + cross-poll (decoupled) ──────────
+
+describe("interval mode — worker-flow multi-day + cross-poll (decoupled from dailyVideos)", () => {
+  function intervalFolderCtx(): FillContext {
+    return makeContext({
+      folder: {
+        campaignId: "camp-1",
+        userId: "user-1",
+        customTimes: null,
+        scheduleInterval: 240, // 4h
+        scheduleStartTime: "09:00",
+        timezone: "UTC",
+        // The default-1 trap: the old code collapsed this to 09:00/day.
+        campaign: { dailyVideos: 1, defaultHashtags: null },
+      },
+    });
+  }
+
+  it("a multi-day batch spaces EVERY day (day 2+ gets the full in-day sequence, not 09:00 singles)", async () => {
+    const ctx = intervalFolderCtx();
+    ctx.lastScheduledAt = NOW; // fresh campaign (worker's `lastPost ?? now`)
+    ctx.scheduledTodayCount = 0;
+
+    const placed: string[] = [];
+    for (let i = 1; i <= 8; i++) {
+      const r = await ingestFile(ctx, `vid-${i}`, `Unmatched-${i}.mp4`);
+      expect(r.kind).toBe("new-row");
+      const row = ctx.db.posts.find((p) => p.id === r.postId)!;
+      placed.push(row.scheduledAt.toISOString());
+    }
+    // NOW=2026-06-14T12:00Z, so today's 09:00 is past → day 0 fills 13/17/21;
+    // day 1 gets the FULL 09/13/17/21 (aggravator-(i) fix); day 2 starts 09:00.
+    expect(placed).toEqual([
+      "2026-06-14T13:00:00.000Z",
+      "2026-06-14T17:00:00.000Z",
+      "2026-06-14T21:00:00.000Z",
+      "2026-06-15T09:00:00.000Z",
+      "2026-06-15T13:00:00.000Z",
+      "2026-06-15T17:00:00.000Z",
+      "2026-06-15T21:00:00.000Z",
+      "2026-06-16T09:00:00.000Z",
+    ]);
+    expect(new Set(placed).size).toBe(placed.length); // no duplicate scheduledAt
+  });
+
+  it("cross-poll continuation re-reads today's rows and continues without collision", async () => {
+    const todayStart = startOfDayInstant(NOW, "UTC");
+
+    // ── Poll 1: two files land on 13:00 and 17:00. ──
+    const ctx1 = intervalFolderCtx();
+    ctx1.lastScheduledAt = NOW;
+    await ingestFile(ctx1, "vid-1", "A.mp4");
+    await ingestFile(ctx1, "vid-2", "B.mp4");
+    expect(ctx1.db.posts.map((p) => p.scheduledAt.toISOString())).toEqual([
+      "2026-06-14T13:00:00.000Z",
+      "2026-06-14T17:00:00.000Z",
+    ]);
+
+    // ── Poll 2: a NEW worker invocation re-derives state from the DB exactly
+    // like processDriveWatchFolder — occupied = campaign rows from todayStart,
+    // lastScheduledAt = MAX scheduledAt. Carry poll-1's rows forward. ──
+    const ctx2 = intervalFolderCtx();
+    ctx2.db.posts = ctx1.db.posts.map((p) => ({ ...p }));
+    const reserving = ctx2.db.posts.filter(
+      (p) => p.scheduledAt.getTime() >= todayStart.getTime(),
+    );
+    ctx2.occupiedSlotKeys = new Set(
+      reserving.map((p) => slotKey(p.scheduledAt)),
+    );
+    ctx2.lastScheduledAt = new Date(
+      Math.max(...ctx2.db.posts.map((p) => p.scheduledAt.getTime())),
+    );
+
+    const r3 = await ingestFile(ctx2, "vid-3", "C.mp4");
+    const r4 = await ingestFile(ctx2, "vid-4", "D.mp4");
+    const row3 = ctx2.db.posts.find((p) => p.id === r3.postId)!;
+    const row4 = ctx2.db.posts.find((p) => p.id === r4.postId)!;
+    // Continues the sequence: 21:00 today, then next-day 09:00 — no collision
+    // with poll 1's 13:00 / 17:00.
+    expect(row3.scheduledAt.toISOString()).toBe("2026-06-14T21:00:00.000Z");
+    expect(row4.scheduledAt.toISOString()).toBe("2026-06-15T09:00:00.000Z");
+    const all = ctx2.db.posts.map((p) => p.scheduledAt.toISOString());
+    expect(new Set(all).size).toBe(all.length); // no duplicate scheduledAt
   });
 });

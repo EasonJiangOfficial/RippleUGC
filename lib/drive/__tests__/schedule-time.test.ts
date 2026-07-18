@@ -349,7 +349,7 @@ describe("startOfDayInstant", () => {
   });
 });
 
-describe("getNextScheduleTime — interval / default modes (unchanged)", () => {
+describe("getNextScheduleTime — interval / default modes", () => {
   it("first post of the day uses the start time when it clears the buffer", () => {
     const now = new Date(2026, 5, 2, 6, 0, 0);
     const last = new Date(2026, 5, 1, 17, 0, 0);
@@ -359,19 +359,27 @@ describe("getNextScheduleTime — interval / default modes (unchanged)", () => {
     expect(t.getMinutes()).toBe(0);
   });
 
-  it("subsequent posts add the interval to the last scheduled time", () => {
+  it("subsequent posts land on the startTime + k*interval grid", () => {
     const now = new Date(2026, 5, 2, 9, 1, 0);
     const last = new Date(2026, 5, 2, 9, 0, 0);
     const t = getNextScheduleTime(null, 180, "09:00", last, 5, 1, null, now)!;
+    expect(t.getDate()).toBe(2);
     expect(t.getHours()).toBe(12);
   });
 
-  it("pushes to next day's start time once the daily limit is reached", () => {
+  it("interval mode IGNORES the dailyVideos cap — a count at/over the cap still fills the next in-day slot", () => {
+    // Owner decision 2026-07-16: interval mode is decoupled from dailyVideos.
+    // The old code pushed to next-day 09:00 once scheduledTodayCount>=dailyVideos
+    // (which, at the default dailyVideos=1, collapsed every interval to a single
+    // 09:00 post/day). Now the cap is ignored: the sequence continues at
+    // startTime + k*interval within the SAME day (09,12,15,… → first after the
+    // 13:00 last-post and the 14:05 buffer is 15:00).
     const now = new Date(2026, 5, 2, 14, 0, 0);
     const last = new Date(2026, 5, 2, 13, 0, 0);
     const t = getNextScheduleTime(null, 180, "09:00", last, 3, 3, null, now)!;
-    expect(t.getDate()).toBe(3);
-    expect(t.getHours()).toBe(9);
+    expect(t.getDate()).toBe(2); // same day, NOT pushed to the 3rd
+    expect(t.getHours()).toBe(15);
+    expect(t.getMinutes()).toBe(0);
   });
 
   it("empty / invalid customTimes fall through to interval mode", () => {

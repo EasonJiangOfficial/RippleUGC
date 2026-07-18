@@ -219,8 +219,14 @@ export { zonedWallTimeToUtc };
  * folder's IANA zone) — so the candidate compared below is an absolute
  * instant. With `timeZone` null they fall back to the worker's local tz.
  *
- * Interval / default modes are unchanged: they still anchor on
- * `lastScheduledAt` + `scheduledTodayCount` and ignore `occupiedSlotKeys`.
+ * Interval mode (owner decision 2026-07-16) is DECOUPLED from
+ * `Campaign.dailyVideos`: slots are `startTime + k*interval` while the slot
+ * still lands in the SAME calendar day (folder tz), then reset to the next day
+ * at `startTime` — daytime only, never an overnight post. It ignores
+ * `scheduledTodayCount`/`dailyVideos` and instead honors a strict monotonic
+ * floor (never at or before `lastScheduledAt`) AND consults `occupiedSlotKeys`
+ * like custom mode so an occupied slot advances to the next free one. The
+ * legacy no-interval/no-custom fallback still uses the `dailyVideos` cap.
  *
  * @param timeZone IANA zone the wall-clock times are expressed in; null →
  *   worker-local (legacy).
@@ -240,12 +246,19 @@ export function getNextScheduleTime(
   occupiedSlotKeys: ReadonlySet<number> = NO_OCCUPIED_SLOTS,
 ): Date | null {
   const startTime = scheduleStartTime ?? "09:00";
-  const [parsedStartH, parsedStartM] = startTime.split(":").map(Number);
-  // Guard a malformed/legacy start time (e.g. "bad" → NaN). Without this the
-  // daily-cap branch below materializes an Invalid Date that the worker would
-  // persist as an unschedulable scheduledAt; fall back to the 09:00 default.
-  const startH = Number.isFinite(parsedStartH) ? parsedStartH : 9;
-  const startM = Number.isFinite(parsedStartM) ? parsedStartM : 0;
+  // Guard a malformed/legacy/out-of-RANGE start time. The server zod schema
+  // (`/^\d{2}:\d{2}$/`) validates digit SHAPE only, so a legacy row or any
+  // non-UI API client can persist "bad" (→ NaN), "24:00", or "26:30" (hour
+  // ≥ 24). NaN would materialize an Invalid Date; an hour ≥ 24 sets
+  // startMinOfDay ≥ 1440, so the dense-cadence loop below (`mins < 24*60`)
+  // never executes and the whole function returns null — silently stranding
+  // the imported file (its Video row + dedup marker are already written, so it
+  // is never re-picked). parseHm range-checks H 0-23 / M 0-59 and returns null
+  // for ANY invalid value; fall back to the 09:00 default so every mode always
+  // yields a real daytime instant, never null or an Invalid Date.
+  const parsedStart = parseHm(startTime);
+  const startH = parsedStart?.hour ?? 9;
+  const startM = parsedStart?.minute ?? 0;
   const minBufferMs = 5 * 60 * 1000;
   const minTimeMs = now.getTime() + minBufferMs; // 5-min publish buffer
   const lastMs = lastScheduledAt.getTime();
@@ -281,34 +294,114 @@ export function getNextScheduleTime(
       if (firstOpen) return firstOpen;
       // else: every open slot today is in the past / buffer — roll to next day
     }
-    return null; // no capacity within a year (effectively unreachable)
+    // Reached only if every configured slot is occupied (or the per-day cap is
+    // met) on all 366 days from today — an all-occupied year for this campaign.
+    // This branch anchors on `now` (not lastScheduledAt) and floors on the 5-min
+    // buffer, not lastMs, so it never had the far-future stranding bug; under
+    // realistic occupancy a free slot is always found first. All-slots-taken
+    // backstop, not a genuinely unreachable line.
+    return null;
   }
 
-  // ── INTERVAL / default modes (no custom times) ──────────────────────────
+  // ── INTERVAL MODE (no custom times) ─────────────────────────────────────
+  // DECOUPLED from Campaign.dailyVideos (owner decision 2026-07-16): interval
+  // slots are startTime + k*interval and reset to the NEXT day at startTime
+  // after the last slot that still lands in the SAME calendar day (folder tz)
+  // — daytime only, never an overnight post. The dailyVideos per-day cap does
+  // NOT apply here: it defaults to 1 and the interval UI cannot set it, so the
+  // old cap gate collapsed every interval to a single startTime post per day.
+  // Collisions are avoided by (a) a strict monotonic floor (never schedule at
+  // or before lastScheduledAt) and (b) consulting occupiedSlotKeys like custom
+  // mode, so an occupied slot advances to the next free one — same-day first,
+  // then the next day's sequence. A duplicate scheduledAt is never emitted.
+  if (scheduleInterval && scheduleInterval > 0) {
+    const intervalMin = scheduleInterval;
+
+    if (intervalMin >= 24 * 60) {
+      // Sparse cadence (interval ≥ 24h): one post per posting day at startTime,
+      // spaced every ceil(intervalMin / 1440) CALENDAR days. Anchored on
+      // lastScheduledAt's day so the stride survives across polls; monotonic,
+      // buffered, and collision-checked. The 4000-step guard is an unreachable
+      // backstop against a pathological far-future lastScheduledAt.
+      const dayStride = Math.ceil(intervalMin / (24 * 60));
+      let cal = calendarDate(lastScheduledAt, timeZone);
+      for (let step = 0; step < 4000; step++) {
+        const candidate = materialize(cal, startH, startM, timeZone);
+        if (
+          candidate.getTime() > lastMs &&
+          candidate.getTime() >= minTimeMs &&
+          !occupiedSlotKeys.has(slotKey(candidate))
+        ) {
+          return candidate;
+        }
+        cal = addDays(cal, dayStride);
+      }
+      // Reached only if all 4000 strided candidates from lastScheduledAt's day
+      // are occupied, OR a pathological far-PAST lastScheduledAt with a tiny
+      // stride can't reach now+buffer within 4000 strides (~11 years at a 1-day
+      // stride). This branch already anchors on lastScheduledAt, so a FUTURE
+      // lastScheduledAt qualifies within one or two strides — no far-future
+      // stranding here. All-slots-taken / pathological-past backstop.
+      return null;
+    }
+
+    // Dense cadence (interval < 24h): multiple same-day slots. Walk forward
+    // from the LATER of TODAY and lastScheduledAt's day (both folder tz),
+    // mirroring the sparse branch's `calendarDate(lastScheduledAt)` anchor.
+    // Anchoring at `now` ALONE stranded imports whose lastScheduledAt was more
+    // than 366 days in the FUTURE (a manual far-future post, or accumulation):
+    // every in-day candidate over the next 366 days failed the monotonic floor
+    // (candidate <= lastMs), so the scan fell through to null and the worker —
+    // which has already written the Video row + driveFileId dedup marker —
+    // permanently stranded the file. Taking max(today, lastScheduledAt-day)
+    // starts the walk where candidates can actually clear the floor, while the
+    // LATER-of keeps the anchor at TODAY whenever lastScheduledAt is in the past
+    // (so present-day free slots are never skipped). The earliest in-day slot
+    // that is free, clears the publish buffer, and is strictly after
+    // lastScheduledAt wins. When a day's slots are all taken/past, the sequence
+    // resets to the NEXT day at startTime (never wrapping overnight).
+    const startMinOfDay = startH * 60 + startM;
+    const nowCal = calendarDate(now, timeZone);
+    const lastCal = calendarDate(lastScheduledAt, timeZone);
+    // Both are wall-clock dates in the SAME tz, so their (y,m,d) tuples compare
+    // directly via a UTC-midnight epoch — no offset math needed.
+    const startCal =
+      Date.UTC(lastCal.year, lastCal.month - 1, lastCal.day) >
+      Date.UTC(nowCal.year, nowCal.month - 1, nowCal.day)
+        ? lastCal
+        : nowCal;
+    for (let dayOffset = 0; dayOffset < 366; dayOffset++) {
+      const cal = addDays(startCal, dayOffset);
+      for (let mins = startMinOfDay; mins < 24 * 60; mins += intervalMin) {
+        const candidate = materialize(
+          cal,
+          Math.floor(mins / 60),
+          mins % 60,
+          timeZone,
+        );
+        if (occupiedSlotKeys.has(slotKey(candidate))) continue; // slot taken
+        if (candidate.getTime() <= lastMs) continue; // monotonic floor
+        if (candidate.getTime() < minTimeMs) continue; // 5-min publish buffer
+        return candidate; // earliest open in-day slot wins
+      }
+      // Every in-day slot today is taken or in the past — reset to next day.
+    }
+    // Reached only if occupiedSlotKeys blocks EVERY in-day slot on all 366 days
+    // from the anchor (a fully-occupied year for this campaign). With the anchor
+    // fix a free slot strictly after lastMs otherwise always exists within a day
+    // or two of the anchor, so this is the all-slots-taken backstop, not a
+    // genuinely unreachable line.
+    return null;
+  }
+
+  // ── NO-INTERVAL, NO-CUSTOM fallback — dailyVideos cap governs (unchanged) ──
+  // Legacy/defensive path (the UI always sets custom times OR an interval).
   // Daily limit reached → push to next day at the configured start time.
   if (scheduledTodayCount >= dailyVideos) {
     const nextCal = addDays(calendarDate(lastScheduledAt, timeZone), 1);
     return materialize(nextCal, startH, startM, timeZone);
   }
-
-  if (scheduleInterval) {
-    const intervalMs = scheduleInterval * 60 * 1000;
-
-    if (scheduledTodayCount === 0) {
-      // First post of the day at the configured start time.
-      const todayStart = materialize(calendarDate(now, timeZone), startH, startM, timeZone);
-      if (todayStart.getTime() >= minTimeMs) return todayStart;
-      // Start time too close or already passed — post in 5 min.
-      return new Date(minTimeMs);
-    }
-
-    // Subsequent posts: interval after the last scheduled post (instant math).
-    const nextMs = lastMs + intervalMs;
-    if (nextMs < minTimeMs) return new Date(minTimeMs);
-    return new Date(nextMs);
-  }
-
-  // Fallback: 30 minutes from last scheduled.
+  // Otherwise: 30 minutes from the last scheduled post.
   return new Date(lastMs + 30 * 60 * 1000);
 }
 
