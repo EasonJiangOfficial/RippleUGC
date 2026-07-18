@@ -56,7 +56,25 @@ describe("buildCreatorOnboardingRoadmap", () => {
     expect(r.steps.find((s) => s.id === "drive")?.completed).toBe(true);
   });
 
-  it("focusMode until publish", () => {
+  it("focusMode true while plan step incomplete, even with a planned-post-adjacent state (owner scenario predecessor)", () => {
+    // campaign/drive/accounts all done, but zero planned posts yet — plan
+    // step incomplete, so focus mode still holds even though publish is the
+    // reported nextStep... wait: nextStep is "plan" here since plan is the
+    // first incomplete unskipped step.
+    const r = buildCreatorOnboardingRoadmap({
+      ...base,
+      campaignCount: 1,
+      driveLinked: true,
+      accountCount: 1,
+      plannedPostCount: 0,
+      publishedPostCount: 0,
+      requiresDrive: true,
+    });
+    expect(r.focusMode).toBe(true);
+    expect(r.nextStep?.id).toBe("plan");
+  });
+
+  it("clears focusMode as soon as the plan step completes (owner directive 2026-07-17), even with zero published posts", () => {
     const r = buildCreatorOnboardingRoadmap({
       ...base,
       campaignCount: 1,
@@ -66,11 +84,11 @@ describe("buildCreatorOnboardingRoadmap", () => {
       publishedPostCount: 0,
       requiresDrive: true,
     });
-    expect(r.focusMode).toBe(true);
+    expect(r.focusMode).toBe(false);
     expect(r.nextStep?.id).toBe("publish");
   });
 
-  it("clears focusMode after publish", () => {
+  it("focusMode stays false once plan is done regardless of publish state (100% complete case)", () => {
     const r = buildCreatorOnboardingRoadmap({
       ...base,
       campaignCount: 1,
@@ -109,6 +127,105 @@ describe("buildCreatorOnboardingRoadmap", () => {
   it("preserves effectivePlan", () => {
     const r = buildCreatorOnboardingRoadmap(base, "MAX");
     expect(r.effectivePlan).toBe("MAX");
+  });
+});
+
+describe("focusMode unlocks at the PLAN step, not publish (owner directive 2026-07-17)", () => {
+  it("false when plannedPostCount>=1 even with publishedPostCount=0 (the owner's motivating scenario)", () => {
+    const r = buildCreatorOnboardingRoadmap({
+      ...base,
+      campaignCount: 1,
+      driveLinked: true,
+      accountCount: 1,
+      plannedPostCount: 1,
+      publishedPostCount: 0,
+      requiresDrive: true,
+    });
+    expect(r.focusMode).toBe(false);
+  });
+
+  it("true when plan is the only incomplete step (campaign/accounts done, zero planned posts)", () => {
+    const r = buildCreatorOnboardingRoadmap({
+      ...base,
+      campaignCount: 1,
+      driveLinked: true,
+      accountCount: 1,
+      plannedPostCount: 0,
+      publishedPostCount: 0,
+      requiresDrive: true,
+    });
+    expect(r.focusMode).toBe(true);
+  });
+
+  it("true when campaign is not set up yet, zero planned posts (earlier step incomplete)", () => {
+    const r = buildCreatorOnboardingRoadmap({
+      ...base,
+      campaignCount: 0,
+      accountCount: 0,
+      plannedPostCount: 0,
+      publishedPostCount: 0,
+    });
+    expect(r.focusMode).toBe(true);
+    expect(r.nextStep?.id).toBe("campaign");
+  });
+
+  it("true when campaign is done but accounts are not connected, zero planned posts (earlier step incomplete)", () => {
+    const r = buildCreatorOnboardingRoadmap({
+      ...base,
+      campaignCount: 1,
+      accountCount: 0,
+      plannedPostCount: 0,
+      publishedPostCount: 0,
+    });
+    expect(r.focusMode).toBe(true);
+    expect(r.nextStep?.id).toBe("accounts");
+  });
+
+  it("the skipped-drive path does not change focusMode semantics (FREE non-trial: drive auto-skipped)", () => {
+    // base has requiresDrive: false, so drive is skipped for a FREE
+    // non-trialing creator — this must not itself unlock or lock focus
+    // mode; only the plan step's own completed flag does.
+    const incomplete = buildCreatorOnboardingRoadmap({
+      ...base,
+      campaignCount: 1,
+      accountCount: 1,
+      plannedPostCount: 0,
+      publishedPostCount: 0,
+    });
+    expect(incomplete.steps.find((s) => s.id === "drive")?.skipped).toBe(true);
+    expect(incomplete.focusMode).toBe(true);
+
+    const complete = buildCreatorOnboardingRoadmap({
+      ...base,
+      campaignCount: 1,
+      accountCount: 1,
+      plannedPostCount: 1,
+      publishedPostCount: 0,
+    });
+    expect(complete.steps.find((s) => s.id === "drive")?.skipped).toBe(true);
+    expect(complete.focusMode).toBe(false);
+  });
+
+  it("legacy/native creator with published posts but nothing planned: reused plan-step predicate yields focusMode true", () => {
+    // Documents the actual behavior of reusing the plan step's exact
+    // done-condition (plannedPostCount > 0) rather than inventing a new
+    // "planned OR published" predicate: a creator who published without
+    // ever using the in-app planner (plannedPostCount stays 0) still shows
+    // focusMode: true, because the "plan" step itself is not marked
+    // completed. This is a known consequence of reusing the plan step's
+    // condition verbatim, not a bug in this helper.
+    const r = buildCreatorOnboardingRoadmap({
+      ...base,
+      campaignCount: 1,
+      driveLinked: true,
+      accountCount: 1,
+      plannedPostCount: 0,
+      publishedPostCount: 1,
+      requiresDrive: true,
+    });
+    expect(r.steps.find((s) => s.id === "plan")?.completed).toBe(false);
+    expect(r.steps.find((s) => s.id === "publish")?.completed).toBe(true);
+    expect(r.focusMode).toBe(true);
   });
 });
 

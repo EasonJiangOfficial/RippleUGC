@@ -151,7 +151,10 @@ describe("getCreatorOnboardingRoadmap", () => {
     expect(roadmap.effectivePlan).toBe("PRO");
     expect(roadmap.requiresDrive).toBe(true);
     expect(roadmap.nextStep?.id).toBe("publish");
-    expect(roadmap.focusMode).toBe(true);
+    // Plan step is complete (plannedPosts: 2) — owner directive 2026-07-17:
+    // focusMode now clears at plan, not publish, so it's false here even
+    // though publish is still the nextStep.
+    expect(roadmap.focusMode).toBe(false);
     expect(roadmap.steps.find((s) => s.id === "drive")?.skipped).toBe(false);
   });
 
