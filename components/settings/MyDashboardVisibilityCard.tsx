@@ -46,7 +46,14 @@ export function MyDashboardVisibilityCard({
     hideDashboardRoadmap: hideRoadmap,
     hideDashboardTodos: hideTodos,
   });
-  const [savingField, setSavingField] = useState<HideField | null>(null);
+  // Per-field in-flight markers. A scalar would let toggling the SECOND row
+  // while the FIRST is still saving overwrite the marker (re-enabling the
+  // first control mid-flight) and let either request's `finally` clear the
+  // other's marker — so two PATCHes for the SAME field could race and the
+  // older one finish last, persisting the OPPOSITE of what the UI shows.
+  const [savingFields, setSavingFields] = useState<ReadonlySet<HideField>>(
+    () => new Set(),
+  );
 
   // Keep in sync if the parent re-fetches the profile (e.g. on tab refocus).
   useEffect(() => {
@@ -58,11 +65,15 @@ export function MyDashboardVisibilityCard({
 
   // `show` is the NEXT state of the "Show …" toggle → persisted hide = !show.
   const handleToggle = async (field: HideField, show: boolean) => {
+    // Ignore a same-field toggle while THAT field's PATCH is still pending —
+    // exactly one request per field is in flight at a time. The other field
+    // stays independently usable.
+    if (savingFields.has(field)) return;
     const nextHide = !show;
     const prevHide = hidden[field];
     // Optimistic flip.
     setHidden((h) => ({ ...h, [field]: nextHide }));
-    setSavingField(field);
+    setSavingFields((s) => new Set(s).add(field));
     try {
       const res = await fetch("/api/user/profile", {
         method: "PATCH",
@@ -82,7 +93,12 @@ export function MyDashboardVisibilityCard({
       toast.error("Couldn't update your dashboard preference — please try again.");
       setHidden((h) => ({ ...h, [field]: prevHide }));
     } finally {
-      setSavingField(null);
+      // Remove only THIS field's marker — never clear the other field's.
+      setSavingFields((s) => {
+        const next = new Set(s);
+        next.delete(field);
+        return next;
+      });
     }
   };
 
@@ -100,7 +116,7 @@ export function MyDashboardVisibilityCard({
           checked={!hidden.hideDashboardRoadmap}
           onChange={(show) => handleToggle("hideDashboardRoadmap", show)}
           tone="blue"
-          disabled={savingField === "hideDashboardRoadmap"}
+          disabled={savingFields.has("hideDashboardRoadmap")}
           testId="show-my-dashboard-roadmap-toggle"
           label="Show the roadmap on my dashboard"
           description="The Roadmap tab and its community/brand next-up card. Turning this off only hides the block from your own dashboard — nothing is deleted. If your community/brand has hidden it, it stays hidden regardless of this setting."
@@ -109,7 +125,7 @@ export function MyDashboardVisibilityCard({
           checked={!hidden.hideDashboardTodos}
           onChange={(show) => handleToggle("hideDashboardTodos", show)}
           tone="blue"
-          disabled={savingField === "hideDashboardTodos"}
+          disabled={savingFields.has("hideDashboardTodos")}
           testId="show-my-dashboard-todos-toggle"
           label="Show to-dos & weekly goals on my dashboard"
           description="The To-dos and Weekly goals tabs on your own dashboard. Turning this off only hides the tabs from your dashboard — you can still manage them from the community page, and your community/brand's setting still applies."

@@ -9,9 +9,29 @@
  *     silent "saved" that didn't persist).
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render, screen, waitFor } from "@testing-library/react";
+import { render, screen, waitFor, act } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MyDashboardVisibilityCard } from "../MyDashboardVisibilityCard";
+
+/** Minimal fetch-Response shape the card actually reads. */
+type ResponseLike = { ok: boolean; status?: number; json: () => Promise<unknown> };
+
+interface Deferred<T> {
+  promise: Promise<T>;
+  resolve: (value: T) => void;
+  reject: (reason?: unknown) => void;
+}
+
+/** A promise whose settlement we control, to hold a PATCH "in flight". */
+function deferred<T>(): Deferred<T> {
+  let resolve!: (value: T) => void;
+  let reject!: (reason?: unknown) => void;
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+}
 
 const { toastError } = vi.hoisted(() => ({ toastError: vi.fn() }));
 vi.mock("@/lib/toast-context", () => ({
@@ -156,5 +176,144 @@ describe("MyDashboardVisibilityCard", () => {
         "true",
       );
     });
+  });
+
+  // ── Per-field in-flight isolation (the scalar→Set fix) ──────────────────
+  // A scalar `savingField` meant toggling the SECOND row while the FIRST was
+  // still saving overwrote the marker, re-enabled the first control mid-flight,
+  // and let either request's `finally` clear the other's marker — so two
+  // PATCHes for the SAME field could race and the older one persist last.
+
+  it("(a) toggle A then B while A's PATCH is pending → both disabled independently, each PATCHes once, final UI matches both responses", async () => {
+    const calls: { body: unknown; d: Deferred<ResponseLike> }[] = [];
+    const fetchMock = vi.fn((_url: string, init?: RequestInit) => {
+      const d = deferred<ResponseLike>();
+      calls.push({ body: bodyOf(init), d });
+      return d.promise;
+    });
+    vi.stubGlobal("fetch", fetchMock as unknown as typeof fetch);
+
+    const user = userEvent.setup();
+    render(<MyDashboardVisibilityCard hideRoadmap={false} hideTodos={false} />);
+    const roadmap = screen.getByTestId("show-my-dashboard-roadmap-toggle");
+    const todos = screen.getByTestId("show-my-dashboard-todos-toggle");
+
+    // Toggle A (roadmap) OFF → PATCH hide=true, held pending.
+    await user.click(roadmap);
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+    // A is disabled while pending; B stays independently usable.
+    expect(roadmap).toBeDisabled();
+    expect(todos).not.toBeDisabled();
+
+    // Toggle B (todos) OFF while A is still in flight → its own PATCH fires.
+    await user.click(todos);
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
+    expect(todos).toBeDisabled();
+    // A must STILL be disabled — a scalar marker would have been overwritten
+    // by B and re-enabled A's control mid-flight.
+    expect(roadmap).toBeDisabled();
+
+    // Resolve both PATCHes.
+    await act(async () => {
+      calls[0].d.resolve({ ok: true, json: async () => ({}) });
+      calls[1].d.resolve({ ok: true, json: async () => ({}) });
+    });
+
+    // Both markers cleared → both re-enabled; UI reflects both responses (hidden).
+    await waitFor(() => {
+      expect(roadmap).not.toBeDisabled();
+      expect(todos).not.toBeDisabled();
+    });
+    expect(roadmap).toHaveAttribute("aria-checked", "false");
+    expect(todos).toHaveAttribute("aria-checked", "false");
+    // Exactly one PATCH per field, with the correct body each.
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(calls[0].body).toEqual({ hideDashboardRoadmap: true });
+    expect(calls[1].body).toEqual({ hideDashboardTodos: true });
+  });
+
+  it("(b) rapid double-toggle of the SAME field is a no-op while pending → exactly one PATCH", async () => {
+    const calls: Deferred<ResponseLike>[] = [];
+    const fetchMock = vi.fn((_url: string, _init?: RequestInit) => {
+      const d = deferred<ResponseLike>();
+      calls.push(d);
+      return d.promise;
+    });
+    vi.stubGlobal("fetch", fetchMock as unknown as typeof fetch);
+
+    const user = userEvent.setup();
+    render(<MyDashboardVisibilityCard hideRoadmap={false} hideTodos={false} />);
+    const roadmap = screen.getByTestId("show-my-dashboard-roadmap-toggle");
+
+    await user.click(roadmap);
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+    expect(roadmap).toBeDisabled();
+
+    // Second click while the first PATCH is still pending → ignored.
+    await user.click(roadmap);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    // Resolve → re-enabled and toggle-able again (a fresh toggle fires anew).
+    await act(async () => {
+      calls[0].resolve({ ok: true, json: async () => ({}) });
+    });
+    await waitFor(() => expect(roadmap).not.toBeDisabled());
+    await user.click(roadmap);
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
+  });
+
+  it("(c) A's failure while B is pending → A's error surfaces + A reverts, B unaffected", async () => {
+    const byField: { a?: Deferred<ResponseLike>; b?: Deferred<ResponseLike> } = {};
+    const fetchMock = vi.fn((_url: string, init?: RequestInit) => {
+      const body = bodyOf(init) as Record<string, boolean>;
+      const d = deferred<ResponseLike>();
+      if (body.hideDashboardRoadmap !== undefined) byField.a = d;
+      else byField.b = d;
+      return d.promise;
+    });
+    vi.stubGlobal("fetch", fetchMock as unknown as typeof fetch);
+
+    const user = userEvent.setup();
+    render(<MyDashboardVisibilityCard hideRoadmap={false} hideTodos={false} />);
+    const roadmap = screen.getByTestId("show-my-dashboard-roadmap-toggle");
+    const todos = screen.getByTestId("show-my-dashboard-todos-toggle");
+
+    await user.click(roadmap); // A OFF, pending
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+    await user.click(todos); // B OFF, pending
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
+
+    // Both optimistically OFF (unchecked).
+    expect(roadmap).toHaveAttribute("aria-checked", "false");
+    expect(todos).toHaveAttribute("aria-checked", "false");
+
+    // A fails with a non-2xx.
+    await act(async () => {
+      byField.a?.resolve({
+        ok: false,
+        status: 500,
+        json: async () => ({ error: "A failed" }),
+      });
+    });
+
+    // A's error toast fires and A reverts to shown + re-enables.
+    await waitFor(() => expect(toastError).toHaveBeenCalledWith("A failed"));
+    await waitFor(() =>
+      expect(roadmap).toHaveAttribute("aria-checked", "true"),
+    );
+    expect(roadmap).not.toBeDisabled();
+
+    // B is UNAFFECTED by A's failure: still pending, still disabled, still OFF.
+    expect(todos).toBeDisabled();
+    expect(todos).toHaveAttribute("aria-checked", "false");
+    expect(toastError).toHaveBeenCalledTimes(1);
+
+    // Resolve B success → B stays OFF and re-enables; still just one error.
+    await act(async () => {
+      byField.b?.resolve({ ok: true, json: async () => ({}) });
+    });
+    await waitFor(() => expect(todos).not.toBeDisabled());
+    expect(todos).toHaveAttribute("aria-checked", "false");
+    expect(toastError).toHaveBeenCalledTimes(1);
   });
 });
