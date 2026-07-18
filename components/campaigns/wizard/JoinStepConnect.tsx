@@ -292,6 +292,20 @@ export function JoinStepConnect({
       noticeCode?: string | null,
     ) => {
       if (!pendingRef.current) return;
+      // NUDGE vs TERMINAL (P2 fix-round-4): a payload-less NUDGE — a bare window
+      // refocus or an unparseable storage event (verified === false) — must NOT
+      // consume the pending connect. It only kicks the completion-check poll,
+      // leaving pendingRef AND the popup-close watch intact so a subsequent
+      // TERMINAL outcome is still processed. Consuming on a nudge (the round-3
+      // regression) let a later popup DENY hit onFailureSignal's !pending guard
+      // and get swallowed — no error banner, spinner stuck until the ~30s poll
+      // cap; a focus-then-success likewise dropped the trial_recycled notice.
+      // Only a TERMINAL signal (a verified success here, or onFailureSignal for a
+      // failure) consumes pendingRef.
+      if (!verified) {
+        void runPolling();
+        return;
+      }
       pendingRef.current = false;
       closeWatchRef.current?.();
       closeWatchRef.current = null;
@@ -307,13 +321,12 @@ export function JoinStepConnect({
         undefined;
       if (platform) {
         pendingPlatformRef.current = platform;
-        // A VERIFIED success payload (oauth_complete with success !== false and
-        // an explicit platform) is itself proof the platform connected: the
-        // account was upserted server-side BEFORE this signal fired, so the
+        // This is a VERIFIED success payload (oauth_complete with success !==
+        // false and an explicit platform): itself proof the platform connected.
+        // The account was upserted server-side BEFORE this signal fired, so the
         // id-diff poll can't re-detect it. Record it NOW so finish attaches it,
-        // independent of the poll. Unverified triggers (bare focus / payloadless
-        // storage) still rely on the id-diff so a mere refocus can't false-fire.
-        if (verified) onPlatformConnectedRef.current(platform);
+        // independent of the poll.
+        onPlatformConnectedRef.current(platform);
       }
       void runPolling();
     };

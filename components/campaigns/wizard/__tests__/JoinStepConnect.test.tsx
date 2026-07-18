@@ -465,6 +465,166 @@ describe("D2 — trial_recycled plan-downgrade notice surfaces in the wizard (ne
   });
 });
 
+describe("P2-focus — a payload-less focus/nudge must NOT consume the pending connect (fix-round-4)", () => {
+  it("focus nudge THEN a popup DENY still surfaces the error banner immediately + clears the spinner (swallowed-denial repro)", async () => {
+    installFetch();
+    const props = baseProps();
+    render(<JoinStepConnect {...props} />);
+    await waitFor(() => expect(props.onPlatformConnected).not.toHaveBeenCalled());
+
+    await userEvent.click(
+      screen.getByRole("button", { name: /Connect Instagram/i }),
+    );
+    // Connect in flight → spinner up, Continue disabled.
+    expect(
+      screen.getByRole("button", { name: /^Continue$/i }),
+    ).toBeDisabled();
+
+    // The window regains focus while the OAuth popup is still open — a
+    // payload-less nudge. It must NOT consume the pending connect.
+    act(() => {
+      window.dispatchEvent(new Event("focus"));
+    });
+
+    // The popup is then DENIED — a terminal failure payload.
+    act(() => {
+      window.dispatchEvent(
+        new MessageEvent("message", {
+          origin: window.location.origin,
+          data: {
+            type: "oauth_complete",
+            platform: "instagram",
+            success: false,
+            errorReason: "instagram_denied",
+          },
+        }),
+      );
+    });
+
+    // Guard held: the denial is surfaced (not swallowed by a nudge that
+    // consumed pendingRef), and the spinner clears immediately — NOT after the
+    // ~30s poll cap.
+    expect(
+      await screen.findByText(/instagram authorization was denied/i),
+    ).toBeInTheDocument();
+    await waitFor(() =>
+      expect(
+        screen.getByRole("button", { name: /^Continue$/i }),
+      ).not.toBeDisabled(),
+    );
+    expect(props.onPlatformConnected).not.toHaveBeenCalled();
+  });
+
+  it("focus nudge THEN a success payload carrying notice=trial_recycled still renders the notice banner", async () => {
+    installFetch();
+    const props = baseProps();
+    render(<JoinStepConnect {...props} />);
+    await waitFor(() => expect(props.onPlatformConnected).not.toHaveBeenCalled());
+
+    await userEvent.click(
+      screen.getByRole("button", { name: /Connect Instagram/i }),
+    );
+
+    // Bare focus nudge first (must not consume the pending connect)…
+    act(() => {
+      window.dispatchEvent(new Event("focus"));
+    });
+    // …then the terminal success payload that carries the downgrade notice.
+    act(() => {
+      window.dispatchEvent(
+        new MessageEvent("message", {
+          origin: window.location.origin,
+          data: {
+            type: "oauth_complete",
+            platform: "instagram",
+            success: true,
+            notice: "trial_recycled",
+          },
+        }),
+      );
+    });
+
+    const notice = await screen.findByTestId("connect-notice");
+    expect(notice).toHaveTextContent(/your free trial doesn't carry over/i);
+    // Terminal success still records the platform (independent of the nudge).
+    await waitFor(() =>
+      expect(props.onPlatformConnected).toHaveBeenCalledWith("instagram"),
+    );
+  });
+
+  it("a focus nudge ALONE leaves the pending connect intact (spinner stays, no banner, nothing recorded)", async () => {
+    installFetch();
+    const props = baseProps();
+    render(<JoinStepConnect {...props} />);
+    await waitFor(() => expect(props.onPlatformConnected).not.toHaveBeenCalled());
+
+    await userEvent.click(
+      screen.getByRole("button", { name: /Connect TikTok/i }),
+    );
+    expect(
+      screen.getByRole("button", { name: /^Continue$/i }),
+    ).toBeDisabled();
+
+    // Bare nudge with NO account appearing — the completion poll runs but finds
+    // nothing, so the pending connect stays in flight.
+    act(() => {
+      window.dispatchEvent(new Event("focus"));
+    });
+
+    // Give any async handler a beat: pending state must be unchanged.
+    await new Promise((r) => setTimeout(r, 20));
+    expect(
+      screen.getByRole("button", { name: /^Continue$/i }),
+    ).toBeDisabled();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("connect-notice")).not.toBeInTheDocument();
+    expect(props.onPlatformConnected).not.toHaveBeenCalled();
+  });
+
+  it("MULTIPLE consecutive focus nudges still do not consume the pending connect (a later DENY is still surfaced)", async () => {
+    installFetch();
+    const props = baseProps();
+    render(<JoinStepConnect {...props} />);
+    await waitFor(() => expect(props.onPlatformConnected).not.toHaveBeenCalled());
+
+    await userEvent.click(
+      screen.getByRole("button", { name: /Connect Instagram/i }),
+    );
+
+    // Several bare refocus nudges in a row — idempotent, none may consume.
+    act(() => {
+      window.dispatchEvent(new Event("focus"));
+      window.dispatchEvent(new Event("focus"));
+      window.dispatchEvent(new Event("focus"));
+    });
+
+    // A terminal DENY after the nudges is still surfaced.
+    act(() => {
+      window.dispatchEvent(
+        new MessageEvent("message", {
+          origin: window.location.origin,
+          data: {
+            type: "oauth_complete",
+            platform: "instagram",
+            success: false,
+            errorReason: "instagram_denied",
+          },
+        }),
+      );
+    });
+
+    expect(
+      await screen.findByText(/instagram authorization was denied/i),
+    ).toBeInTheDocument();
+    await waitFor(() =>
+      expect(
+        screen.getByRole("button", { name: /^Continue$/i }),
+      ).not.toBeDisabled(),
+    );
+    expect(props.onPlatformConnected).not.toHaveBeenCalled();
+  });
+});
+
 describe("D4 — youtube_no_channel shows specific, non-retryable copy (not the generic retry text)", () => {
   it("renders the create-a-channel guidance, not 'try connecting again'", async () => {
     installFetch();
