@@ -90,17 +90,11 @@ async function getHandler(_req: Request, { params }: Params) {
     );
   }
 
-  // A creator can't join a master they OWN — surface it cleanly at entry rather
-  // than letting them fill the whole wizard for a guaranteed finish rejection.
-  if (master.userId === userId) {
-    return NextResponse.json(
-      {
-        error:
-          "This is a campaign you created — it's already yours. To test joining, use a different creator account.",
-      },
-      { status: 404 },
-    );
-  }
+  // SELF-JOIN IS ALLOWED (owner report 2026-07-17): a creator who OWNS this open
+  // master may preview and run the wizard exactly like any other creator — the
+  // finish-commit (POST .../join) creates their own linked replica without ever
+  // mutating the master. No ownership rejection at entry anymore; the preview
+  // simply returns the master's public config below.
 
   // Shaped for parseWizardCampaign (Decimal money columns serialized to plain
   // numbers). `id` is the master id (the finish-commit target).

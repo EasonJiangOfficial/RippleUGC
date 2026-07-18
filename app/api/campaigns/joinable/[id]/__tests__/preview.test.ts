@@ -195,10 +195,16 @@ describe("preview GET — (e) foreign/hidden/nonexistent → identical 404", () 
     expect(b1).toEqual({ error: "This campaign is not open for joining." });
   });
 
-  it("a master the caller OWNS → 404 with the own-campaign message (distinct from the not-open case)", async () => {
+  it("a master the caller OWNS → 200 with the config (self-join is ALLOWED now — the wizard opens on the owner's own master; owner 2026-07-17)", async () => {
     store["mine"] = joinableMaster({ id: "mine", userId: SESSION_USER });
     const res = await GET(reqFor("mine"), params("mine"));
-    expect(res.status).toBe(404);
-    expect((await res.json()).error).toMatch(/campaign you created/i);
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    // The preview returns the master's public config, same as for any creator.
+    expect(body.id).toBe("mine");
+    expect(body.name).toBe("Acme Open");
+    // Still read-only at entry — no write even for the owner.
+    expect(campaignCreateMock).not.toHaveBeenCalled();
+    expect(campaignUpdateMock).not.toHaveBeenCalled();
   });
 });

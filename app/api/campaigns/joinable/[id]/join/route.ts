@@ -156,7 +156,8 @@ async function postHandler(req: NextRequest, { params }: Params) {
     // legacy connect-route error body (the wizard shows it inline as finishError,
     // no wizard reopen); PAY_INVALID → 400 (a bad RESULTING pay structure — the
     // same class the other pay writers reject at the edit boundary, Codex R2 #4);
-    // MASTER_NOT_FOUND + OWN_CAMPAIGN → 404. Matches the wizard's entry/finish
+    // MASTER_NOT_FOUND → 404. (Self-join is now allowed — there is no OWN_CAMPAIGN
+    // rejection anymore; owner 2026-07-17.) Matches the wizard's entry/finish
     // phase machine.
     let status: number;
     if (result.code === "PLAN_CAP" || result.code === "NOT_CREATOR") {

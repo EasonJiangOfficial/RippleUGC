@@ -13,7 +13,7 @@
  *       already-joined → 200 { campaignId }   (idempotent re-join)
  *       PLAN_CAP      → 403 { upgradeRequired }
  *       NOT_CREATOR   → 403 (no upgradeRequired)
- *       MASTER_NOT_FOUND / OWN_CAMPAIGN → 404
+ *       MASTER_NOT_FOUND → 404 (self-join is allowed now — no OWN_CAMPAIGN)
  *   - a malformed pay edit → 400 (never reaches the commit).
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -177,15 +177,6 @@ describe("finish-commit route — status mapping", () => {
     expect(body.error).toBe("This campaign is not open for joining.");
   });
 
-  it("OWN_CAMPAIGN → 404", async () => {
-    finishJoinOpenCampaignMock.mockResolvedValue({
-      ok: false,
-      code: "OWN_CAMPAIGN",
-      message: "This is a campaign you created — it's already yours.",
-    });
-    const res = await POST(req(), params());
-    expect(res.status).toBe(404);
-  });
 });
 
 describe("finish-commit route — input validation", () => {

@@ -436,15 +436,193 @@ describe("finishJoinOpenCampaign — (f1) own-campaigns at cap rejects", () => {
     expect(canCreateCampaignMock).not.toHaveBeenCalled();
   });
 
-  it("creator joining a master they OWN → OWN_CAMPAIGN, ZERO create", async () => {
-    txMasterFindFirstMock.mockResolvedValue(brandMaster({ userId: CREATOR }));
+});
+
+/**
+ * SELF-JOIN suite (owner report 2026-07-17). A creator who OWNS an open/master
+ * campaign can run the join wizard and end up with their OWN linked replica —
+ * exactly like any other creator. The OWN_CAMPAIGN rejection is GONE; the master
+ * row must NEVER be absorbed or mutated (the same-name carve-out drops it before
+ * the isMaster link guard, and the master's masterCampaignId-null shape keeps the
+ * idempotency lookup from ever matching it). Pins:
+ *   (self-1) unedited name → CREATE a same-name replica, master never updated
+ *   (self-2) name edited to EQUAL the master's name → still CREATE (never
+ *            NAME_CONFLICT), master untouched
+ *   (self-3) SECOND self-join → already-joined (by masterCampaignId), zero mutation
+ *   (self-4) cap check still applies to the self-join replica → PLAN_CAP
+ *   (self-5) pay invariants still apply → PAY_INVALID
+ *   (self-6) a DIFFERENT same-name master the owner also owns is STILL a conflict
+ *            (the carve-out drops ONLY the master being joined, id === master.id)
+ */
+describe("finishJoinOpenCampaign — self-join (owner joins their own open campaign)", () => {
+  /** The owner's own standalone master, and the same-name row = the master itself. */
+  function ownStandaloneMaster(over: Record<string, unknown> = {}) {
+    return standaloneMaster({ userId: CREATOR, ...over }); // id "master-b", name "Solo Run"
+  }
+  /** The master surfacing as its OWN same-name row (id === master.id). */
+  function masterAsSameNameRow(over: Record<string, unknown> = {}) {
+    return {
+      id: "master-b",
+      userId: CREATOR,
+      name: "Solo Run",
+      brandId: null,
+      masterCampaignId: null,
+      isMaster: true,
+      archivedAt: null,
+      ...over,
+    };
+  }
+
+  it("(self-1) unedited name → CREATES a same-name replica (masterCampaignId set, NOT a master), master row NEVER updated", async () => {
+    txMasterFindFirstMock.mockResolvedValue(ownStandaloneMaster());
+    txExistingFindFirstMock.mockResolvedValue(masterAsSameNameRow());
+
     const r = await finishJoinOpenCampaign({
       creatorId: CREATOR,
-      masterCampaignId: MASTER_ID,
+      masterCampaignId: "master-b",
     });
-    expect(r.ok).toBe(false);
-    if (!r.ok) expect(r.code).toBe("OWN_CAMPAIGN");
+
+    expect(r.ok).toBe(true);
+    if (r.ok) expect(r.status).toBe("created");
+    expect(txCampaignCreateMock).toHaveBeenCalledTimes(1);
+    const data = txCampaignCreateMock.mock.calls[0][0].data;
+    expect(data.userId).toBe(CREATOR);
+    expect(data.masterCampaignId).toBe("master-b");
+    // A same-name replica IS valid — the master is exempt from the active-name
+    // partial unique (isMaster=false only), so the DB admits this row.
+    expect(data.name).toBe("Solo Run");
+    // The replica is NOT a master (create omits isMaster → DB default false).
+    expect(data.isMaster ?? false).toBe(false);
+    // The master itself is NEVER absorbed/mutated — no update ran on any row.
+    expect(txCampaignUpdateMock).not.toHaveBeenCalled();
+    // A real standalone join → group inspiration + niche stamp run post-commit.
+    expect(syncGroupInspirationMock).toHaveBeenCalledWith("master-b", CREATOR);
+    expect(stampNicheMock).toHaveBeenCalledWith("replica-new", CREATOR);
+  });
+
+  it("(self-2) wizard name edited to EQUAL the master's name → still CREATES (never NAME_CONFLICT), replica named per wizard, master untouched", async () => {
+    txMasterFindFirstMock.mockResolvedValue(ownStandaloneMaster());
+    // The same-name lookup surfaces the master itself (the edited name matches it).
+    txExistingFindFirstMock.mockResolvedValue(masterAsSameNameRow());
+
+    const r = await finishJoinOpenCampaign({
+      creatorId: CREATOR,
+      masterCampaignId: "master-b",
+      edits: { name: "Solo Run" }, // explicitly editing back to the master's name
+    });
+
+    expect(r.ok).toBe(true);
+    if (r.ok) expect(r.status).toBe("created");
+    expect(txCampaignCreateMock).toHaveBeenCalledTimes(1);
+    const data = txCampaignCreateMock.mock.calls[0][0].data;
+    expect(data.name).toBe("Solo Run"); // named per the wizard (== master name)
+    expect(data.masterCampaignId).toBe("master-b");
+    // The isMaster NAME_CONFLICT guard did NOT fire — the master was carved out.
+    expect(txCampaignUpdateMock).not.toHaveBeenCalled();
+  });
+
+  it("(self-3) SECOND self-join finish (prior replica found by masterCampaignId, even under a re-edited name) → already-joined, ZERO mutation + ZERO side effects", async () => {
+    txMasterFindFirstMock.mockResolvedValue(ownStandaloneMaster());
+    const priorReplica = {
+      id: "my-self-replica",
+      userId: CREATOR,
+      name: "Solo Run", // the first finish's name
+      brandId: null,
+      masterCampaignId: "master-b",
+      archivedAt: null,
+    };
+    txReplicaByMasterFindFirstMock.mockResolvedValue(priorReplica);
+    // Idempotency short-circuits BEFORE the same-name lookup ever runs.
+    txExistingFindFirstMock.mockRejectedValue(
+      new Error("same-name lookup must not run when a self-replica already exists"),
+    );
+
+    const r = await finishJoinOpenCampaign({
+      creatorId: CREATOR,
+      masterCampaignId: "master-b",
+      edits: { name: "Renamed On Second Tab" },
+    });
+
+    expect(r.ok).toBe(true);
+    if (r.ok) {
+      expect(r.status).toBe("already-joined");
+      expect(r.campaign).toEqual(priorReplica);
+    }
     expect(txCampaignCreateMock).not.toHaveBeenCalled();
+    expect(txCampaignUpdateMock).not.toHaveBeenCalled();
+    expect(autoAddInspirationMock).not.toHaveBeenCalled();
+    expect(syncGroupInspirationMock).not.toHaveBeenCalled();
+    expect(stampNicheMock).not.toHaveBeenCalled();
+    // The already-joined lookup is keyed by masterCampaignId (name-independent).
+    expect(txReplicaByMasterFindFirstMock).toHaveBeenCalledWith({
+      where: { userId: CREATOR, masterCampaignId: "master-b", archivedAt: null },
+    });
+  });
+
+  it("(self-4) cap check STILL applies to the self-join replica → PLAN_CAP, ZERO create", async () => {
+    txMasterFindFirstMock.mockResolvedValue(ownStandaloneMaster());
+    txExistingFindFirstMock.mockResolvedValue(masterAsSameNameRow());
+    canCreateCampaignMock.mockResolvedValue({
+      allowed: false,
+      reason: "Campaign limit reached (1 max). Delete a campaign to create a new one.",
+    });
+
+    const r = await finishJoinOpenCampaign({
+      creatorId: CREATOR,
+      masterCampaignId: "master-b",
+    });
+
+    expect(r.ok).toBe(false);
+    if (!r.ok) expect(r.code).toBe("PLAN_CAP");
+    expect(txCampaignCreateMock).not.toHaveBeenCalled();
+    // The cap check ran against the TRANSACTION client, exactly as any join.
+    expect(canCreateCampaignMock).toHaveBeenCalledWith(CREATOR, txMock);
+  });
+
+  it("(self-5) pay invariants STILL apply to the self-join replica (both lanes active) → PAY_INVALID, ZERO create", async () => {
+    // Owner's master already carries an active CPM rate; the self-join edit adds a
+    // view-bonus lane on top → the RESULTING structure activates BOTH lanes.
+    txMasterFindFirstMock.mockResolvedValue(ownStandaloneMaster({ cpmRate: 5 }));
+
+    const r = await finishJoinOpenCampaign({
+      creatorId: CREATOR,
+      masterCampaignId: "master-b",
+      edits: { viewBonuses: [{ views: 1000, bonus: 2 }] },
+    });
+
+    expect(r.ok).toBe(false);
+    if (!r.ok) expect(r.code).toBe("PAY_INVALID");
+    expect(txCampaignCreateMock).not.toHaveBeenCalled();
+    expect(txCampaignUpdateMock).not.toHaveBeenCalled();
+  });
+
+  it("(self-6) carve-out drops ONLY the master being joined — a DIFFERENT same-name master the owner also owns is STILL a NAME_CONFLICT", async () => {
+    txMasterFindFirstMock.mockResolvedValue(ownStandaloneMaster());
+    // A SECOND, different master the owner holds under the same name (masters are
+    // exempt from the active-name unique, so this can coexist). Its id !== master.id
+    // so the carve-out must NOT drop it — it is a genuine rename-first conflict.
+    txExistingFindFirstMock.mockResolvedValue({
+      id: "a-different-owned-master",
+      userId: CREATOR,
+      name: "Solo Run",
+      brandId: null,
+      masterCampaignId: null,
+      isMaster: true,
+      archivedAt: null,
+    });
+
+    const r = await finishJoinOpenCampaign({
+      creatorId: CREATOR,
+      masterCampaignId: "master-b",
+    });
+
+    expect(r.ok).toBe(false);
+    if (!r.ok) {
+      expect(r.code).toBe("NAME_CONFLICT");
+      expect(r.message).toMatch(/master campaign/i);
+    }
+    expect(txCampaignCreateMock).not.toHaveBeenCalled();
+    expect(txCampaignUpdateMock).not.toHaveBeenCalled();
   });
 });
 
