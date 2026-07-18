@@ -30,6 +30,10 @@ import {
   syncGroupInspirationForCreator,
 } from "@/lib/brand-inspiration";
 import { stampCreatorNicheFromCampaign } from "@/lib/campaign/niche-stamp";
+import {
+  getBrandApprovalCarryFields,
+  getBrandApprovalRelinkFields,
+} from "@/lib/campaign/brand-approval-carry";
 
 export type JoinFailureCode =
   | "NOT_CREATOR"
@@ -86,12 +90,16 @@ export async function joinBrandCampaign({
 
   // Masters may be brand-linked (legacy invite-code rows included) OR
   // STANDALONE (isMaster, brandId null — owner 2026-07-01).
+  // `include: { brand: { select: { orgType: true } } }` is REQUIRED (task
+  // #53) — the brand-approval-carry helper fails closed without a loaded
+  // `brand.orgType` (mirrors isBrandSponsoredCampaign's read-side contract).
   const master = await prisma.campaign.findFirst({
     where: {
       id: masterCampaignId,
       archivedAt: null,
       OR: [{ brandId: { not: null } }, { isMaster: true }],
     },
+    include: { brand: { select: { orgType: true } } },
   });
   // Reject explicit REPLICAS (rows that themselves point at a master): joining
   // one would write replica-to-replica masterCampaignId links the admin list
@@ -206,6 +214,14 @@ export async function joinBrandCampaign({
         brandId: master.brandId,
         masterCampaignId: master.id,
         ...(alreadyLinked ? {} : payFields),
+        // Brand-approval carry (task #53, owner 2026-07-18): a re-link is a
+        // fresh join event, so brand rules travel EVERY time (unlike
+        // payFields, which is deliberately skipped once already-linked to
+        // protect a creator's own pay edits) — requireApproval/approvalMode
+        // ALWAYS align to the master; postIntervalMin only overwrites when
+        // the master has a non-null value (an admin-customized replica
+        // value survives when the master has no cadence set).
+        ...(getBrandApprovalRelinkFields(master) ?? {}),
       },
     });
     status = "linked";
@@ -230,6 +246,12 @@ export async function joinBrandCampaign({
           brandId: master.brandId,
           masterCampaignId: master.id,
           ...payFields,
+          // Brand-approval carry (task #53): unconditional on CREATE — a
+          // brand-sponsored master's requireApproval/approvalMode/
+          // postIntervalMin travel onto the new replica; `null` (standalone/
+          // COMMUNITY/orgType-unloaded) carries NOTHING, replica keeps
+          // schema defaults.
+          ...(getBrandApprovalCarryFields(master) ?? {}),
         },
       });
       status = "created";
