@@ -138,14 +138,31 @@ export async function attachWizardConnectedAccounts(
       return claim.count === 1;
     };
 
+    // The NEWEST claimable orphan for THIS platform (same creator, still
+    // unbound, still active). Shared by the D1 stale-marker rule and the
+    // no-marker fallback below so both consult the exact same slot.
+    const findNewestOrphan = () =>
+      db.connectedAccount.findFirst({
+        where: {
+          userId: creatorId,
+          platform,
+          campaignId: null,
+          disconnectedAt: null,
+        },
+        orderBy: { createdAt: "desc" },
+        select: { id: true, campaignId: true, disconnectedAt: true },
+      });
+
     // Prefer the SERVER-VERIFIED identity the PFM webhook recorded for THIS
     // connect — a marker keyed by (creator, platform) holding the exact PFM
     // providerAccountId it just linked. Newest-first alone is WRONG when the
     // just-connected account is a RECONNECT: an upsert keeps the row's original
     // createdAt, so a newer, unrelated orphan on the same platform would win the
-    // slot and the campaign would post from the wrong account. The marker names
-    // the precise row, so when it RESOLVES to one of this creator's active
-    // accounts we bind EXACTLY that account and NEVER fall back to the guess.
+    // slot and the campaign would post from the wrong account. When the marker
+    // resolves to a FREE account we bind EXACTLY that account and never guess;
+    // when it resolves to an already-BOUND account we treat it as presumptively
+    // STALE if a fresh orphan is claimable (the marker is last-writer-wins — see
+    // the bound_elsewhere branch below), else report bound_elsewhere.
     //
     // The lookup is fenced to the same creator + platform + active, but
     // deliberately does NOT filter campaignId: if the just-connected account is
@@ -168,9 +185,6 @@ export async function attachWizardConnectedAccounts(
         select: { id: true, campaignId: true, disconnectedAt: true },
       });
       if (markerAccount) {
-        // A resolved marker is authoritative — commit to this exact account and
-        // skip the newest-orphan fallback entirely (guessing would risk a wrong
-        // account).
         const decision = decideCampaignAttach(
           {
             campaignId: markerAccount.campaignId,
@@ -179,24 +193,46 @@ export async function attachWizardConnectedAccounts(
           campaignId,
         );
         if (decision.action === "attach") {
+          // rule 3 — the marker resolves to a FREE (orphaned) account: claim
+          // EXACTLY that account atomically. No fallback (guessing would risk a
+          // wrong account).
           if (await claimOrphan(markerAccount.id)) {
             attached.push({ id: markerAccount.id, platform });
           }
         } else if (decision.action === "bound_elsewhere") {
-          // The just-connected account is actively bound to a DIFFERENT campaign
-          // → report it (never move it), and DO NOT fall back to newest-orphan
-          // (which would bind the wrong, unrelated account). Name the OTHER
-          // campaign, scoped to this creator so no foreign name can ever leak.
-          const boundCamp = await db.campaign.findFirst({
-            where: { id: decision.currentCampaignId, userId: creatorId },
-            select: { name: true },
-          });
-          boundElsewhere.push({
-            platform,
-            campaignId: decision.currentCampaignId,
-            campaignName: boundCamp?.name ?? null,
-            reason: "bound_elsewhere",
-          });
+          // The marker resolves to an account already live on a DIFFERENT
+          // campaign — but the marker is keyed (creator, platform) and is
+          // LAST-WRITER-WINS: every social.account.updated webhook overwrites
+          // it, so a STALE bound marker can name an old account while the
+          // ACTUAL just-connected account sits fresh and orphaned. Distinguish:
+          //   rule 1 (stale marker): a claimable orphan exists → presume the
+          //     marker stale and adopt the NEWEST orphan via the same atomic
+          //     conditional claim (a lost race skips WITHOUT reporting — never
+          //     steals; the multi-orphan wrong-account residual stays the
+          //     deferred per-attempt-nonce fix). This corrects round 2, which
+          //     trusted the bound marker outright and both suppressed the real
+          //     attach AND emitted a false bound_elsewhere.
+          //   rule 2 (genuine reconnect): NO claimable orphan → the account is
+          //     truly in use elsewhere → report bound_elsewhere, never move it.
+          const staleOrphan = await findNewestOrphan();
+          if (staleOrphan) {
+            if (await claimOrphan(staleOrphan.id)) {
+              attached.push({ id: staleOrphan.id, platform });
+            }
+          } else {
+            // Name the OTHER campaign, scoped to this creator so no foreign
+            // tenant's campaign name can ever leak.
+            const boundCamp = await db.campaign.findFirst({
+              where: { id: decision.currentCampaignId, userId: creatorId },
+              select: { name: true },
+            });
+            boundElsewhere.push({
+              platform,
+              campaignId: decision.currentCampaignId,
+              campaignName: boundCamp?.name ?? null,
+              reason: "bound_elsewhere",
+            });
+          }
         }
         // decision.action === "noop" (already on this replica — excluded by the
         // occupied check above) → nothing to do.
@@ -204,23 +240,14 @@ export async function attachWizardConnectedAccounts(
       }
     }
 
-    // NO resolved marker (Redis miss, no marker written, or a marker that named
-    // no owned active row): fall back to the NEWEST orphan of this platform.
-    // KNOWN RESIDUAL (documented, not fixed this round): newest-first can still
-    // bind the WRONG account when the just-connected account is a RECONNECT — an
-    // upsert keeps the row's original createdAt, so a newer unrelated orphan wins
-    // the slot. The complete fix is a per-attempt nonce marker (intentionally NOT
-    // built in this round).
-    const orphan = await db.connectedAccount.findFirst({
-      where: {
-        userId: creatorId,
-        platform,
-        campaignId: null,
-        disconnectedAt: null,
-      },
-      orderBy: { createdAt: "desc" },
-      select: { id: true, campaignId: true, disconnectedAt: true },
-    });
+    // rule 4 — NO resolved marker (Redis miss, no marker written, or a marker
+    // that named no owned active row): fall back to the NEWEST orphan of this
+    // platform. KNOWN RESIDUAL (documented, not fixed this round): newest-first
+    // can still bind the WRONG account when the just-connected account is a
+    // RECONNECT — an upsert keeps the row's original createdAt, so a newer
+    // unrelated orphan wins the slot. The complete fix is a per-attempt nonce
+    // marker (intentionally NOT built in this round).
+    const orphan = await findNewestOrphan();
 
     if (orphan) {
       // decideCampaignAttach on an orphaned (campaignId null) row returns

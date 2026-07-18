@@ -304,3 +304,176 @@ describe("NEW-3 — a desktop-popup FAILURE carries errorReason into the inline 
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 });
+
+describe("D3 — a failure signal with NO pending connect is ignored (no misleading banner)", () => {
+  it("an unrelated same-origin failure while nothing is pending changes NOTHING", async () => {
+    installFetch();
+    const props = baseProps();
+    render(<JoinStepConnect {...props} />);
+    await waitFor(() => expect(props.onPlatformConnected).not.toHaveBeenCalled());
+
+    // No Connect was clicked here → pendingRef is false. Capture the before-state.
+    const continueBefore = screen.getByRole("button", { name: /^Continue$/i });
+    expect(continueBefore).not.toBeDisabled();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+
+    // An unrelated OAuth popup elsewhere in the app posts a failure to this
+    // same-origin window while step 5 is merely mounted.
+    act(() => {
+      window.dispatchEvent(
+        new MessageEvent("message", {
+          origin: window.location.origin,
+          data: {
+            type: "oauth_complete",
+            platform: "instagram",
+            success: false,
+            errorReason: "instagram_denied",
+          },
+        }),
+      );
+    });
+    // And via the storage channel too.
+    act(() => {
+      window.dispatchEvent(
+        new StorageEvent("storage", {
+          key: "oauth_signal",
+          newValue: JSON.stringify({
+            type: "oauth_complete",
+            platform: "tiktok",
+            success: false,
+            errorReason: "tiktok_denied",
+          }),
+        }),
+      );
+    });
+
+    // Give any async handler a beat.
+    await new Promise((r) => setTimeout(r, 20));
+
+    // Guard held: NO banner painted, Continue still enabled, nothing recorded.
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: /^Continue$/i }),
+    ).not.toBeDisabled();
+    expect(props.onPlatformConnected).not.toHaveBeenCalled();
+  });
+});
+
+describe("D2 — trial_recycled plan-downgrade notice surfaces in the wizard (never silent)", () => {
+  it("same-tab return with initialNotice renders the NON-BLOCKING (non-error) banner", async () => {
+    installFetch();
+    const props = { ...baseProps(), initialNotice: "trial_recycled" };
+    render(<JoinStepConnect {...props} />);
+
+    const notice = await screen.findByTestId("connect-notice");
+    expect(notice).toHaveTextContent(/your free trial doesn't carry over/i);
+    expect(notice).toHaveTextContent(/free plan/i);
+    // Distinct from the error banner: role=status, NOT role=alert.
+    expect(notice).toHaveAttribute("role", "status");
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("popup postMessage success carrying notice renders the banner", async () => {
+    installFetch();
+    const props = baseProps();
+    render(<JoinStepConnect {...props} />);
+    await waitFor(() => expect(props.onPlatformConnected).not.toHaveBeenCalled());
+
+    await userEvent.click(
+      screen.getByRole("button", { name: /Connect Instagram/i }),
+    );
+    act(() => {
+      window.dispatchEvent(
+        new MessageEvent("message", {
+          origin: window.location.origin,
+          data: {
+            type: "oauth_complete",
+            platform: "instagram",
+            success: true,
+            notice: "trial_recycled",
+          },
+        }),
+      );
+    });
+
+    const notice = await screen.findByTestId("connect-notice");
+    expect(notice).toHaveTextContent(/your free trial doesn't carry over/i);
+    // Success path still records the platform.
+    await waitFor(() =>
+      expect(props.onPlatformConnected).toHaveBeenCalledWith("instagram"),
+    );
+  });
+
+  it("popup storage-event success carrying notice renders the banner", async () => {
+    installFetch();
+    const props = baseProps();
+    render(<JoinStepConnect {...props} />);
+    await waitFor(() => expect(props.onPlatformConnected).not.toHaveBeenCalled());
+
+    await userEvent.click(
+      screen.getByRole("button", { name: /Connect TikTok/i }),
+    );
+    act(() => {
+      window.dispatchEvent(
+        new StorageEvent("storage", {
+          key: "oauth_signal",
+          newValue: JSON.stringify({
+            type: "oauth_complete",
+            platform: "tiktok",
+            success: true,
+            notice: "trial_recycled",
+          }),
+        }),
+      );
+    });
+
+    const notice = await screen.findByTestId("connect-notice");
+    expect(notice).toHaveTextContent(/your free trial doesn't carry over/i);
+  });
+
+  it("an ORDINARY success (no notice) shows NO downgrade banner", async () => {
+    installFetch();
+    const props = baseProps();
+    render(<JoinStepConnect {...props} />);
+    await waitFor(() => expect(props.onPlatformConnected).not.toHaveBeenCalled());
+
+    await userEvent.click(
+      screen.getByRole("button", { name: /Connect Instagram/i }),
+    );
+    act(() => {
+      window.dispatchEvent(
+        new MessageEvent("message", {
+          origin: window.location.origin,
+          data: { type: "oauth_complete", platform: "instagram", success: true },
+        }),
+      );
+    });
+
+    await waitFor(() =>
+      expect(props.onPlatformConnected).toHaveBeenCalledWith("instagram"),
+    );
+    expect(screen.queryByTestId("connect-notice")).not.toBeInTheDocument();
+  });
+
+  it("an off-allowlist / mangled notice code is ignored gracefully (no banner)", async () => {
+    installFetch();
+    const props = { ...baseProps(), initialNotice: "totally_bogus_code" };
+    render(<JoinStepConnect {...props} />);
+    // Let mount settle.
+    await waitFor(() => expect(props.onPlatformConnected).not.toHaveBeenCalled());
+    expect(screen.queryByTestId("connect-notice")).not.toBeInTheDocument();
+  });
+});
+
+describe("D4 — youtube_no_channel shows specific, non-retryable copy (not the generic retry text)", () => {
+  it("renders the create-a-channel guidance, not 'try connecting again'", async () => {
+    installFetch();
+    const props = { ...baseProps(), initialError: "youtube_no_channel" };
+    render(<JoinStepConnect {...props} />);
+    const banner = await screen.findByRole("alert");
+    expect(banner).toHaveTextContent(
+      /has no YouTube channel\. Create a channel on YouTube first, then reconnect\./i,
+    );
+    expect(banner).not.toHaveTextContent(/try connecting again/i);
+  });
+});

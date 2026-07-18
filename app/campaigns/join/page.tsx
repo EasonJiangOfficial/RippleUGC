@@ -129,6 +129,11 @@ export default function JoinCampaignWizardPage() {
   // mobile / popup-blocked creator sees the failure inline and can retry
   // without being ejected from the wizard (P2-2). Null in the steady state.
   const [connectError, setConnectError] = useState<string | null>(null);
+  // A one-shot connect-NOTICE code returned via a SAME-TAB OAuth round-trip
+  // (/campaigns/join?...&notice=<code>) — a plan-downgrade the creator must see
+  // even though the connect succeeded. Passed once to the connect step, which
+  // renders it as a non-blocking banner (D2). Null in the steady state.
+  const [connectNotice, setConnectNotice] = useState<string | null>(null);
 
   // The joiner's edited config, accumulated across steps and sent as the ONE
   // finish-commit body. A ref (not state) because the leaf steps read `campaign`
@@ -218,6 +223,10 @@ export default function JoinCampaignWizardPage() {
       // A same-tab connect FAILURE returns with ?error=<code> (no ?success) —
       // surface it on the connect step so the creator can retry (P2-2).
       const errorParam = search.get("error");
+      // A same-tab SUCCESS may also carry ?notice=<code> (a plan downgrade such
+      // as trial_recycled) — thread it to the connect step so the wizard shows
+      // the downgrade instead of silently dropping it (D2).
+      const noticeParam = search.get("notice");
 
       const restoredEdits = saved?.edits ?? {};
       editsRef.current = { ...restoredEdits };
@@ -249,15 +258,17 @@ export default function JoinCampaignWizardPage() {
       setStep(Math.max(floor, clampCreateStep(targetStep)));
       setJustConnectedPlatform(justConnected);
       setConnectError(errorParam);
+      setConnectNotice(noticeParam);
       setPhase("ready");
 
-      // Scrub the one-shot ?success / ?error params so a manual refresh doesn't
-      // re-run the post-connect reconcile or re-show the failure (master stays
-      // so the wizard still resolves).
-      if (search.get("success") || search.get("error")) {
+      // Scrub the one-shot ?success / ?error / ?notice params so a manual
+      // refresh doesn't re-run the post-connect reconcile, re-show the failure,
+      // or re-show the notice (master stays so the wizard still resolves).
+      if (search.get("success") || search.get("error") || search.get("notice")) {
         const url = new URL(window.location.href);
         url.searchParams.delete("success");
         url.searchParams.delete("error");
+        url.searchParams.delete("notice");
         window.history.replaceState({}, "", url.pathname + url.search);
       }
     })();
@@ -499,6 +510,7 @@ export default function JoinCampaignWizardPage() {
           masterId={masterIdRef.current}
           justConnectedPlatform={justConnectedPlatform}
           initialError={connectError}
+          initialNotice={connectNotice}
           onPersistBeforeRedirect={() => persistState(CONNECT_ACCOUNTS_STEP)}
           onPlatformConnected={handlePlatformConnected}
           onNext={() => goToStep(6)}

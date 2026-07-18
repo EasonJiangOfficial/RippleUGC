@@ -133,10 +133,17 @@ export function popupCloseOrRedirect(
   // through to the parent — otherwise OAuth failures vanish silently. Read
   // from the ORIGINAL url (before any be_* params are appended below).
   let errorReason: string | null = null;
+  let notice: string | null = null;
   try {
-    errorReason = new URL(fallbackUrl).searchParams.get("error");
+    const parsed = new URL(fallbackUrl).searchParams;
+    errorReason = parsed.get("error");
+    // A SUCCESS notice (e.g. trial_recycled plan downgrade) rides the completion
+    // signal so a popup opener sees it too — the redirect-only fallbackUrl is
+    // never navigated on the popup path, so without this the opener never learns
+    // of the downgrade (D2). Extracted here exactly like errorReason.
+    notice = parsed.get("notice");
   } catch {
-    // fallbackUrl is malformed — leave errorReason null
+    // fallbackUrl is malformed — leave errorReason / notice null
   }
   const be =
     boundElsewhere && boundElsewhere.length > 0
@@ -158,6 +165,9 @@ export function popupCloseOrRedirect(
       success,
       errorReason,
       ...(be.length > 0 ? { boundElsewhere: be } : {}),
+      // Conditional spread keeps the no-notice payload byte-identical to the
+      // pre-change shape (every non-recycled connect on all providers).
+      ...(notice ? { notice } : {}),
     }),
   );
   // safeFallback/safeOrigin carry only URLs/origins (campaign name is
@@ -175,6 +185,7 @@ export function popupCloseOrRedirect(
       errorReason,
       ts: Date.now(),
       ...(be.length > 0 ? { boundElsewhere: be } : {}),
+      ...(notice ? { notice } : {}),
     }),
   );
   // The noscript anchor must HTML-attribute-encode the URL — encodeURI does

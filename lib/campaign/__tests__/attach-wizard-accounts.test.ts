@@ -548,47 +548,83 @@ describe("P1-2 — prefer the server-verified webhook marker over newest-first",
     expect(accounts.find((a) => a.id === "ig-new")?.campaignId).toBe("replica-1");
   });
 
-  it("marker names an account BOUND to another campaign → bound_elsewhere, NO attach, NO fallback (NEW-1)", async () => {
-    // The just-connected account (marker → pfm-BOUND) is ALREADY live on
-    // camp-A. The OLD campaignId:null marker filter HID it, so the newest-orphan
-    // fallback bound the unrelated newer ig-new — the campaign then posted from
-    // the WRONG account. Now the marker lookup SEES the bound row and reports
-    // bound_elsewhere WITHOUT falling back.
-    const { db, accounts, connectedAccountUpdateMany, connectedAccountFindFirst } =
-      makeDb({
-        campaigns: [
-          { id: "replica-1", userId: "creator", isMaster: false, name: "Rep" },
-          { id: "camp-A", userId: "creator", isMaster: false, name: "Campaign A" },
-        ],
-        accounts: [
-          {
-            id: "ig-bound",
-            userId: "creator",
-            platform: "INSTAGRAM",
-            campaignId: "camp-A", // the just-connected account is live elsewhere
-            disconnectedAt: null,
-            createdAt: new Date("2026-06-01T00:00:00Z"),
-            providerAccountId: "pfm-BOUND",
-          },
-          {
-            // A NEWER unrelated orphan the fallback would wrongly grab.
-            id: "ig-new",
-            userId: "creator",
-            platform: "INSTAGRAM",
-            campaignId: null,
-            disconnectedAt: null,
-            createdAt: new Date("2026-07-10T00:00:00Z"),
-            providerAccountId: "pfm-NEW",
-          },
-        ],
-      });
+  it("D1 rule 1 — STALE bound marker + fresh orphan → adopt the orphan, NO bound_elsewhere", async () => {
+    // The marker (creator,platform key) is LAST-WRITER-WINS: a later
+    // social.account.updated webhook overwrote it so it now names ig-bound
+    // (already live on camp-A), yet the account the creator ACTUALLY just
+    // connected sits fresh + orphaned as ig-new. Round 2 trusted the bound
+    // marker outright → it suppressed the real attach AND emitted a false
+    // bound_elsewhere, stranding ig-new. The new rule presumes the bound marker
+    // STALE when a claimable orphan exists and adopts the newest orphan.
+    const { db, accounts, connectedAccountUpdateMany } = makeDb({
+      campaigns: [
+        { id: "replica-1", userId: "creator", isMaster: false, name: "Rep" },
+        { id: "camp-A", userId: "creator", isMaster: false, name: "Campaign A" },
+      ],
+      accounts: [
+        {
+          id: "ig-bound",
+          userId: "creator",
+          platform: "INSTAGRAM",
+          campaignId: "camp-A", // the STALE-marked account is live elsewhere
+          disconnectedAt: null,
+          createdAt: new Date("2026-06-01T00:00:00Z"),
+          providerAccountId: "pfm-BOUND",
+        },
+        {
+          // The ACTUAL just-connected account — fresh + orphaned.
+          id: "ig-new",
+          userId: "creator",
+          platform: "INSTAGRAM",
+          campaignId: null,
+          disconnectedAt: null,
+          createdAt: new Date("2026-07-10T00:00:00Z"),
+          providerAccountId: "pfm-NEW",
+        },
+      ],
+    });
     const result = await attachWizardConnectedAccounts(
       { creatorId: "creator", campaignId: "replica-1", platforms: ["INSTAGRAM"] },
       db,
-      async () => "pfm-BOUND", // marker names the account bound to camp-A
+      async () => "pfm-BOUND", // STALE marker names the account bound to camp-A
     );
 
-    // Reported, never attached.
+    // The fresh orphan is adopted; NO false bound_elsewhere is emitted.
+    expect(result.attached.map((a) => a.id)).toEqual(["ig-new"]);
+    expect(result.boundElsewhere).toEqual([]);
+    expect(accounts.find((a) => a.id === "ig-new")?.campaignId).toBe("replica-1");
+    // The genuinely-bound account is left exactly where it is (never stolen).
+    expect(accounts.find((a) => a.id === "ig-bound")?.campaignId).toBe("camp-A");
+    expect(connectedAccountUpdateMany).toHaveBeenCalledTimes(1);
+  });
+
+  it("D1 rule 2 — bound marker + NO claimable orphan → bound_elsewhere, ZERO attach writes", async () => {
+    // Genuine reconnect of an already-bound account: the marker resolves to
+    // ig-bound (live on camp-A) and there is NO fresh orphan to adopt. This is a
+    // real "already connected elsewhere" → report it, move nothing.
+    const { db, accounts, connectedAccountUpdateMany } = makeDb({
+      campaigns: [
+        { id: "replica-1", userId: "creator", isMaster: false, name: "Rep" },
+        { id: "camp-A", userId: "creator", isMaster: false, name: "Campaign A" },
+      ],
+      accounts: [
+        {
+          id: "ig-bound",
+          userId: "creator",
+          platform: "INSTAGRAM",
+          campaignId: "camp-A",
+          disconnectedAt: null,
+          createdAt: new Date("2026-06-01T00:00:00Z"),
+          providerAccountId: "pfm-BOUND",
+        },
+      ],
+    });
+    const result = await attachWizardConnectedAccounts(
+      { creatorId: "creator", campaignId: "replica-1", platforms: ["INSTAGRAM"] },
+      db,
+      async () => "pfm-BOUND",
+    );
+
     expect(result.attached).toEqual([]);
     expect(result.boundElsewhere).toEqual([
       {
@@ -598,14 +634,57 @@ describe("P1-2 — prefer the server-verified webhook marker over newest-first",
         reason: "bound_elsewhere",
       },
     ]);
-    // No write at all; the wrong (newer) orphan is UNTOUCHED and the bound
-    // account stays on camp-A.
+    // No attach write at all; the bound account stays on camp-A.
     expect(connectedAccountUpdateMany).not.toHaveBeenCalled();
-    expect(accounts.find((a) => a.id === "ig-new")?.campaignId).toBeNull();
     expect(accounts.find((a) => a.id === "ig-bound")?.campaignId).toBe("camp-A");
-    // The newest-orphan fallback query must NOT have run (a resolved marker is
-    // authoritative — never guess).
-    expect(fallbackOrphanQueryRan(connectedAccountFindFirst)).toBe(false);
+  });
+
+  it("D1 rule 1 — lost race on the stale-marker orphan claim → skipped, NOT reported", async () => {
+    // Stale bound marker + a fresh orphan, but a concurrent writer binds the
+    // orphan (ig-new → camp-X) in the gap between the orphan lookup and the
+    // atomic claim. The conditional claim must match nothing → the orphan is NOT
+    // reported attached AND NOT reported bound_elsewhere (never a false success,
+    // never stolen).
+    const { db, accounts, connectedAccountUpdateMany } = makeDb({
+      campaigns: [
+        { id: "replica-1", userId: "creator", isMaster: false, name: "Rep" },
+        { id: "camp-A", userId: "creator", isMaster: false, name: "Campaign A" },
+        { id: "camp-X", userId: "creator", isMaster: false, name: "Campaign X" },
+      ],
+      accounts: [
+        {
+          id: "ig-bound",
+          userId: "creator",
+          platform: "INSTAGRAM",
+          campaignId: "camp-A",
+          disconnectedAt: null,
+          createdAt: new Date("2026-06-01T00:00:00Z"),
+          providerAccountId: "pfm-BOUND",
+        },
+        {
+          id: "ig-new",
+          userId: "creator",
+          platform: "INSTAGRAM",
+          campaignId: null,
+          disconnectedAt: null,
+          createdAt: new Date("2026-07-10T00:00:00Z"),
+          providerAccountId: "pfm-NEW",
+        },
+      ],
+      bindOrphanOnLookup: { id: "ig-new", toCampaignId: "camp-X" },
+    });
+    const result = await attachWizardConnectedAccounts(
+      { creatorId: "creator", campaignId: "replica-1", platforms: ["INSTAGRAM"] },
+      db,
+      async () => "pfm-BOUND",
+    );
+
+    expect(result.attached).toEqual([]);
+    expect(result.boundElsewhere).toEqual([]);
+    // The claim WAS attempted (and matched nothing); the orphan is left on camp-X.
+    expect(connectedAccountUpdateMany).toHaveBeenCalledTimes(1);
+    expect(accounts.find((a) => a.id === "ig-new")?.campaignId).toBe("camp-X");
+    expect(accounts.find((a) => a.id === "ig-bound")?.campaignId).toBe("camp-A");
   });
 
   it("marker names a FREE account → claims exactly it, fallback query never runs (NEW-1)", async () => {

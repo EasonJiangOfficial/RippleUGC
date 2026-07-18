@@ -95,6 +95,10 @@ const CONNECT_ERROR_MESSAGES: Readonly<Record<string, string>> = {
   instagram_denied: "Instagram authorization was denied.",
   tiktok_denied: "TikTok authorization was denied.",
   youtube_denied: "YouTube authorization was denied.",
+  // NON-retryable: the Google account simply has no channel, so the generic
+  // "try connecting again" copy would loop the creator forever (D4).
+  youtube_no_channel:
+    "This Google account has no YouTube channel. Create a channel on YouTube first, then reconnect.",
 };
 
 function connectErrorMessage(code: string | null | undefined): string | null {
@@ -103,6 +107,23 @@ function connectErrorMessage(code: string | null | undefined): string | null {
     CONNECT_ERROR_MESSAGES[code] ??
     "That connection didn't complete. Please try connecting again."
   );
+}
+
+/**
+ * Map an OAuth `?notice=<code>` return into a NON-BLOCKING warning message —
+ * the connect SUCCEEDED, but something the creator should know about happened
+ * (a plan downgrade). Unknown / mangled codes resolve to null (ignored
+ * gracefully) — a notice is never a fabricated warning. Mirrors the /accounts
+ * trial_recycled copy so the wizard never silently hides a downgrade (D2).
+ */
+const CONNECT_NOTICE_MESSAGES: Readonly<Record<string, string>> = {
+  trial_recycled:
+    "This account was used on a previous RippleUGC account, so your free trial doesn't carry over — you're on the Free plan. Upgrade anytime to unlock Pro/Max.",
+};
+
+function connectNoticeMessage(code: string | null | undefined): string | null {
+  if (!code) return null;
+  return CONNECT_NOTICE_MESSAGES[code] ?? null;
 }
 
 export interface JoinStepConnectProps {
@@ -121,6 +142,14 @@ export interface JoinStepConnectProps {
    * WITHOUT being ejected from the wizard. Null in the steady state.
    */
   readonly initialError?: string | null;
+  /**
+   * A one-shot connect-NOTICE code returned via a SAME-TAB round-trip
+   * (/campaigns/join?...&notice=<code>) — a plan-downgrade / info notice the
+   * creator must see even though the connect SUCCEEDED. Rendered as a
+   * non-blocking warning banner (visually distinct from the error banner). Null
+   * in the steady state (D2).
+   */
+  readonly initialNotice?: string | null;
   /** Persist wizard state before a launch that may unload the page. */
   readonly onPersistBeforeRedirect: () => void;
   /** Report a platform the creator has connected (drives finish-time attach). */
@@ -133,6 +162,7 @@ export function JoinStepConnect({
   masterId,
   justConnectedPlatform,
   initialError,
+  initialNotice,
   onPersistBeforeRedirect,
   onPlatformConnected,
   onNext,
@@ -142,6 +172,9 @@ export function JoinStepConnect({
   const [connecting, setConnecting] = useState<WizardPlatform | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(() =>
     connectErrorMessage(initialError),
+  );
+  const [noticeMsg, setNoticeMsg] = useState<string | null>(() =>
+    connectNoticeMessage(initialNotice),
   );
   const pendingRef = useRef(false);
   const pendingPlatformRef = useRef<WizardPlatform | null>(null);
@@ -256,11 +289,18 @@ export function JoinStepConnect({
     const onSignal = (
       platformFromSignal?: string | null,
       verified = false,
+      noticeCode?: string | null,
     ) => {
       if (!pendingRef.current) return;
       pendingRef.current = false;
       closeWatchRef.current?.();
       closeWatchRef.current = null;
+      // Popup-path plan-downgrade notice (D2): a recycled connect SUCCEEDS but
+      // the completion payload carries notice=<code>; surface it as the
+      // non-blocking warning banner so the popup creator sees the downgrade too,
+      // exactly as the same-tab path does via initialNotice.
+      const noticeText = connectNoticeMessage(noticeCode);
+      if (noticeText && isMountedRef.current) setNoticeMsg(noticeText);
       const platform =
         (platformFromSignal?.toLowerCase() as WizardPlatform | undefined) ??
         pendingPlatformRef.current ??
@@ -284,6 +324,11 @@ export function JoinStepConnect({
     // A payload with no errorReason (older popup / bare cancel) just clears the
     // spinner, exactly as before.
     const onFailureSignal = (errorReason?: string | null) => {
+      // Mirror onSignal's guard EXACTLY (D3): an unrelated same-origin OAuth
+      // failure firing while step 5 is mounted but no connect is pending here
+      // must be ignored — otherwise it clears an in-flight spinner or paints a
+      // misleading banner for a connect this step never launched.
+      if (!pendingRef.current) return;
       pendingRef.current = false;
       closeWatchRef.current?.();
       closeWatchRef.current = null;
@@ -300,13 +345,14 @@ export function JoinStepConnect({
         platform?: string;
         success?: boolean;
         errorReason?: string | null;
+        notice?: string | null;
       };
       if (data?.type !== "oauth_complete") return;
       if (data.success === false) {
         onFailureSignal(data.errorReason);
         return;
       }
-      onSignal(data.platform, true);
+      onSignal(data.platform, true, data.notice);
     };
     const storageHandler = (e: StorageEvent) => {
       if (e.key !== "oauth_signal" || !e.newValue) return;
@@ -315,12 +361,13 @@ export function JoinStepConnect({
           platform?: string;
           success?: boolean;
           errorReason?: string | null;
+          notice?: string | null;
         };
         if (parsed?.success === false) {
           onFailureSignal(parsed.errorReason);
           return;
         }
-        onSignal(parsed?.platform, true);
+        onSignal(parsed?.platform, true, parsed?.notice);
       } catch {
         onSignal();
       }
@@ -501,6 +548,27 @@ export function JoinStepConnect({
             type="button"
             onClick={() => setErrorMsg(null)}
             className="shrink-0 font-medium text-red-700 hover:underline dark:text-red-300"
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
+
+      {/* NON-BLOCKING notice (D2): the connect SUCCEEDED but a plan downgrade
+          (trial_recycled) applied — amber warning styling, deliberately DISTINCT
+          from the red error banner above so the creator reads "connected, but…"
+          not "failed". Never suppressed. */}
+      {noticeMsg && (
+        <div
+          role="status"
+          className="mt-4 flex items-start gap-3 rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-800 dark:border-amber-500/40 dark:bg-amber-500/10 dark:text-amber-300"
+          data-testid="connect-notice"
+        >
+          <span className="flex-1">{noticeMsg}</span>
+          <button
+            type="button"
+            onClick={() => setNoticeMsg(null)}
+            className="shrink-0 font-medium text-amber-800 hover:underline dark:text-amber-300"
           >
             Dismiss
           </button>
