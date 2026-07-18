@@ -1,0 +1,29 @@
+version: 2
+updates:
+  # Application dependencies (package.json / package-lock.json).
+  - package-ecosystem: "npm"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+    open-pull-requests-limit: 5
+    groups:
+      # Minor + patch bumps land in a single PR instead of one-per-package —
+      # keeps the review queue from getting spammed. Majors (breaking
+      # changes) are intentionally excluded so they stay reviewable on
+      # their own.
+      minor-and-patch:
+        applies-to: version-updates
+        patterns:
+          - "*"
+        update-types:
+          - "minor"
+          - "patch"
+    # No auto-merge configured anywhere — every PR (grouped or major) lands
+    # for human review.
+
+  # Workflow action versions in .github/workflows/*.yml.
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
