@@ -51,14 +51,26 @@ function linkedKey(userId: string, platform: Platform): string {
 /**
  * Record that the next `platform` account `userId` connects should attach to
  * `campaignId`. Best-effort — never throws (a Redis blip just degrades to the
- * legacy client-poll attach). No-op when there's no campaign (the /accounts
- * connect flow), which must never write a campaignId.
+ * legacy client-poll attach). No-op (for the ATTACH intent) when there's no
+ * campaign (the /accounts connect flow), which must never write a campaignId.
+ *
+ * ALSO the canonical "a fresh PFM connect is starting" hook: every OAuth-start
+ * route calls this (with or without a campaign) right before redirecting to
+ * PFM. So it FIRST clears any stale `pfm-linked` marker (see
+ * clearPfmLinkedAccount) — a leftover from a PRIOR connect or a background
+ * `social.account.updated` for a DIFFERENT account — so the Quickstart callback
+ * can only ever read a marker armed by THIS connect's webhook, not scope its
+ * reconcile to the wrong account of a multi-account creator. The clear runs
+ * unconditionally (even for the /accounts flow) because the marker is not
+ * campaign-scoped.
  */
 export async function setPfmPendingAttach(
   userId: string,
   platform: Platform,
   campaignId: string | null,
 ): Promise<void> {
+  // Reset the connect-scoped just-linked marker at connect-start (see above).
+  await clearPfmLinkedAccount(userId, platform);
   if (!campaignId) return;
   try {
     await getRedis().set(key(userId, platform), campaignId, "EX", TTL_SECONDS);
@@ -137,5 +149,27 @@ export async function getPfmLinkedAccount(
     return val ?? null;
   } catch {
     return null;
+  }
+}
+
+/**
+ * Delete the just-linked marker for `userId + platform`. Called at the START of
+ * every PFM connect (via setPfmPendingAttach) so a stale marker — recorded by a
+ * PRIOR connect whose callback never consumed it, or by a background
+ * `social.account.updated` for a DIFFERENT account on the same platform — can
+ * never leak into THIS connect's callback and scope its reconcile to the wrong
+ * account. After this clear, only a webhook fired for the in-flight connect can
+ * re-arm the marker. Best-effort; a Redis blip just leaves the marker as-is
+ * (callback degrades to today's behaviour — no false wrong-account scope beyond
+ * what the pre-existing 15-min TTL already allowed).
+ */
+export async function clearPfmLinkedAccount(
+  userId: string,
+  platform: Platform,
+): Promise<void> {
+  try {
+    await getRedis().del(linkedKey(userId, platform));
+  } catch {
+    /* fail open — the marker simply expires on its own TTL */
   }
 }

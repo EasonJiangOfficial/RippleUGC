@@ -82,9 +82,22 @@ export async function GET(req: NextRequest) {
     // reconcile to exactly it. Absent/expired marker → stays unscoped (today's
     // behaviour; no false positive). Only kicks in when PFM gave us no ids.
     let scopedAccountIds = providerAccountIds;
+    // Whether the scope came from the DERIVED webhook marker (not PFM's
+    // redirect). The marker is keyed only by userId+platform and last-writer-
+    // wins, so for a multi-account creator it can be STALE (point at a
+    // different, or a now-removed, account than the one this callback just
+    // walked through OAuth). It's trustworthy enough to OPPORTUNISTICALLY
+    // surface a bound_elsewhere, but it must never be allowed to BLOCK an
+    // otherwise-successful connect — see the fail-safe below. PFM-supplied ids
+    // stay authoritative (usedDerivedMarker false), so the #844 wrong-platform
+    // signal is preserved for them.
+    let usedDerivedMarker = false;
     if (scopedAccountIds.length === 0 && platformParam) {
       const linked = await getPfmLinkedAccount(userId!, platformParam);
-      if (linked) scopedAccountIds = [linked];
+      if (linked) {
+        scopedAccountIds = [linked];
+        usedDerivedMarker = true;
+      }
     }
 
     let result = await reconcilePfmAccounts({
@@ -104,6 +117,26 @@ export async function GET(req: NextRequest) {
         attachCampaignId,
         connectedPlatform: platformParam ?? null,
         providerAccountIds: scopedAccountIds,
+      });
+    }
+
+    // FAIL-SAFE for the DERIVED marker (never for PFM-supplied ids): if scoping
+    // to the marker filtered the just-connected account out of the reconcile —
+    // the requested platform is now absent because the marker pointed at a
+    // stale/removed/wrong account — fall back to today's UNSCOPED reconcile so a
+    // good connect never 500s on wrong_platform and never threads a wrong-
+    // account bound_elsewhere. When the marker correctly names a present
+    // just-connected account, requestedPlatformPresent is true and this no-ops,
+    // so the scoped bound_elsewhere still reaches the client (S4 intact).
+    if (
+      usedDerivedMarker &&
+      platformParam &&
+      !result.requestedPlatformPresent
+    ) {
+      result = await reconcilePfmAccounts({
+        userId: userId!,
+        attachCampaignId,
+        connectedPlatform: platformParam ?? null,
       });
     }
 
