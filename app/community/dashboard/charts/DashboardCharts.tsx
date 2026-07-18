@@ -81,7 +81,16 @@ export default function DashboardCharts({
         }
       />
       <CreatorsSection creators={creators} />
-      <CampaignsSection campaigns={campaigns} variant={variant} />
+      {/* Campaigns band — BRAND ONLY. The community "Program performance" /
+          "Campaign performance — Views per campaign across all members
+          (top 8)" band was REMOVED on owner request 2026-07-17: a community
+          creator is linked to MULTIPLE campaigns, not just one, so ranking
+          "campaigns" this way doesn't fit the community lens. The brand
+          variant's single-campaign band (`BrandCampaignSection`, "Your
+          campaign") is untouched — it's a different framing entirely. */}
+      {variant === "brand" && (
+        <CampaignsSection campaigns={campaigns} variant={variant} />
+      )}
       <ContentSection
         content={content}
         variant={variant}

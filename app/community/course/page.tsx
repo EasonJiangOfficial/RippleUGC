@@ -183,18 +183,75 @@ function CourseCard({ course, onChange }: { course: Course; onChange: () => void
 
 function ModuleBlock({ module: mod, onChange }: { module: CourseModule; onChange: () => void }) {
   const [newLesson, setNewLesson] = useState("");
+  // Inline rename — mirrors LessonRow's edit pattern (PATCH the title, falling
+  // back to the current title on an emptied/whitespace-only input so a stray
+  // clear-and-blur can never send an empty PATCH; the server also rejects an
+  // empty title with 400 as a second line of defense).
+  const [editing, setEditing] = useState(false);
+  const [title, setTitle] = useState(mod.title);
+
+  async function saveTitle() {
+    await api(`/api/community/courses/modules/${mod.id}`, "PATCH", {
+      title: title.trim() || mod.title,
+    });
+    setEditing(false);
+    onChange();
+  }
 
   return (
     <div className="rounded-xl border border-themed p-4">
-      <div className="flex items-center justify-between">
-        <h3 className="text-sm font-semibold text-themed">{mod.title}</h3>
+      <div className="flex items-center justify-between gap-2">
+        {editing ? (
+          <div className="flex flex-1 items-center gap-2">
+            <input
+              value={title}
+              onChange={(e) => setTitle(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") void saveTitle();
+                if (e.key === "Escape") {
+                  setEditing(false);
+                  setTitle(mod.title);
+                }
+              }}
+              autoFocus
+              placeholder="Section title"
+              className="flex-1 rounded-md border border-themed bg-transparent px-2.5 py-1 text-sm font-semibold text-themed focus:outline-none"
+            />
+            <button
+              onClick={() => void saveTitle()}
+              className="rounded-md bg-[var(--color-primary)] px-2.5 py-1 text-xs font-medium text-[var(--color-primary-foreground)] hover:opacity-90"
+            >
+              Save
+            </button>
+            <button
+              onClick={() => {
+                setEditing(false);
+                setTitle(mod.title);
+              }}
+              className="rounded-md surface-card px-2.5 py-1 text-xs text-themed-muted hover:text-themed"
+            >
+              Cancel
+            </button>
+          </div>
+        ) : (
+          <button
+            onClick={() => setEditing(true)}
+            className="group flex min-w-0 flex-1 items-center gap-1.5 text-left"
+            title="Edit section"
+          >
+            <h3 className="truncate text-sm font-semibold text-themed group-hover:underline">
+              {mod.title}
+            </h3>
+            <Pencil className="h-3 w-3 shrink-0 text-themed-dim opacity-0 group-hover:opacity-100" />
+          </button>
+        )}
         <button
           onClick={async () => {
             if (!confirm("Delete this section + its lessons?")) return;
             await api(`/api/community/courses/modules/${mod.id}`, "DELETE");
             onChange();
           }}
-          className="rounded p-1 text-red-400/60 hover:text-red-400"
+          className="shrink-0 rounded p-1 text-red-400/60 hover:text-red-400"
           aria-label="Delete section"
         >
           <Trash2 className="h-3.5 w-3.5" />

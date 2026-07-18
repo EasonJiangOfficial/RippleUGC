@@ -1042,3 +1042,210 @@ describe("silent reload keeps stale earnings on a failed earnings fetch", () => 
     expect(screen.getByText(/\$42/)).toBeInTheDocument();
   });
 });
+
+/**
+ * Matched-videos pagination — owner report 2026-07-17: "I told you to
+ * implement a load limit on the matched videos section on the campaign page.
+ * Why is this not done?" (the dropped half of the #872 Scheduled Posts
+ * pagination task). Same 5-per-page client-side slice, same
+ * ScheduledPostsPagination control, and the "Matched (N)" tab label keeps
+ * reading the TOTAL — never the current page's count.
+ */
+describe("ManualMatchPanel — matched-videos pagination (5 per page)", () => {
+  /**
+   * N synthetic 2-platform matched groups. The panel's "most-recent"/"oldest"
+   * sorts key off matchGroupOldestPostedAt() — the MIN `postedAt` across a
+   * group's platformPosts (lib/matching/sort.ts) — NOT `createdAt`. Group i's
+   * posts get a postedAt that DECREASES as i increases, so group 0 is newest
+   * and group (n-1) is oldest: "most-recent" (default) renders 0,1,2…
+   * ascending by index, "oldest" renders (n-1)…0 descending.
+   */
+  function matchedGroupsPayload(n: number) {
+    const items = Array.from({ length: n }, (_, i) => {
+      const postedAt = new Date(2026, 0, n - i, 12, 0, 0).toISOString();
+      return {
+        id: `uv-${i}`,
+        label: null,
+        videoId: null,
+        createdAt: postedAt,
+        platformPosts: [
+          {
+            linkId: `lk-ig-${i}`,
+            platformPostId: `pp-ig-${i}`,
+            platform: "INSTAGRAM",
+            username: `ig_user_${i}`,
+            caption: `caption ${i}`,
+            mediaUrl: null,
+            viewCount: 100 + i,
+            likeCount: 1,
+            commentCount: 0,
+            postedAt,
+            manualOverride: false,
+          },
+          {
+            linkId: `lk-tt-${i}`,
+            platformPostId: `pp-tt-${i}`,
+            platform: "TIKTOK",
+            username: `tt_user_${i}`,
+            caption: `caption ${i}`,
+            mediaUrl: null,
+            viewCount: 200 + i,
+            likeCount: 2,
+            commentCount: 1,
+            postedAt,
+            manualOverride: false,
+          },
+        ],
+        aggregated: {
+          totalViews: 300 + 2 * i,
+          totalLikes: 3,
+          totalComments: 1,
+          platformCount: 2,
+          postCount: 2,
+        },
+      };
+    });
+    return { items, total: n, page: 1, limit: 50 };
+  }
+
+  function installMatchedFetch(n: number) {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      const ok = (payload: unknown) =>
+        new Response(JSON.stringify(payload), { status: 200 });
+      if (url.startsWith("/api/unified-videos/unmatched")) {
+        return ok({ items: [], total: 0, page: 1, limit: 100 });
+      }
+      if (url.startsWith("/api/unified-videos?")) {
+        return ok(matchedGroupsPayload(n));
+      }
+      return ok({ error: "unexpected" });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    return fetchMock;
+  }
+
+  it("empty list: no matched groups → empty state, no pagination controls", async () => {
+    installMatchedFetch(0);
+    render(
+      <ManualMatchPanel
+        open
+        variant="inline"
+        endpoints={creatorMatchPanelEndpoints(CAMPAIGN_ID)}
+        onClose={noop}
+        onMatched={noop}
+      />,
+    );
+    expect(await screen.findByText("No matched videos yet")).toBeInTheDocument();
+    expect(
+      screen.queryByRole("navigation", { name: "Matched videos pagination" }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("exactly-page-size list (5 groups): all 5 render, NO pagination controls (pageCount === 1)", async () => {
+    installMatchedFetch(5);
+    render(
+      <ManualMatchPanel
+        open
+        variant="inline"
+        endpoints={creatorMatchPanelEndpoints(CAMPAIGN_ID)}
+        onClose={noop}
+        onMatched={noop}
+      />,
+    );
+    // Tab label shows the TOTAL.
+    expect(await screen.findByText("Matched (5)")).toBeInTheDocument();
+    for (let i = 0; i < 5; i++) {
+      expect(await screen.findByText(`@ig_user_${i}`)).toBeInTheDocument();
+    }
+    expect(
+      screen.queryByRole("navigation", { name: "Matched videos pagination" }),
+    ).not.toBeInTheDocument();
+  });
+
+  it(">page-size list (12 groups): page 1 shows the FIRST 5, total badge stays 12, controls render and page", async () => {
+    installMatchedFetch(12);
+    render(
+      <ManualMatchPanel
+        open
+        variant="inline"
+        endpoints={creatorMatchPanelEndpoints(CAMPAIGN_ID)}
+        onClose={noop}
+        onMatched={noop}
+      />,
+    );
+    // Total badge reads the TOTAL (12), never the page slice (5).
+    expect(await screen.findByText("Matched (12)")).toBeInTheDocument();
+
+    // Sorted "most-recent" (default) → group 0 has the newest createdAt, so
+    // page 1 is groups 0-4.
+    for (let i = 0; i < 5; i++) {
+      expect(screen.getByText(`@ig_user_${i}`)).toBeInTheDocument();
+    }
+    for (let i = 5; i < 12; i++) {
+      expect(screen.queryByText(`@ig_user_${i}`)).not.toBeInTheDocument();
+    }
+
+    const nav = screen.getByRole("navigation", {
+      name: "Matched videos pagination",
+    });
+    // 3 pages (ceil(12/5)): Prev disabled on page 1, page-2 button present.
+    expect(within(nav).getByLabelText("Previous page")).toBeDisabled();
+    expect(within(nav).getByLabelText("Next page")).not.toBeDisabled();
+    const page2Button = within(nav).getByRole("button", { name: "2" });
+
+    fireEvent.click(page2Button);
+
+    // Page 2 shows groups 5-9; page 1's groups are gone; total badge unchanged.
+    await waitFor(() => {
+      expect(screen.getByText("@ig_user_5")).toBeInTheDocument();
+    });
+    for (let i = 0; i < 5; i++) {
+      expect(screen.queryByText(`@ig_user_${i}`)).not.toBeInTheDocument();
+    }
+    for (let i = 5; i < 10; i++) {
+      expect(screen.getByText(`@ig_user_${i}`)).toBeInTheDocument();
+    }
+    expect(screen.getByText("Matched (12)")).toBeInTheDocument();
+
+    // Page 3 (last, partial — 2 groups: 10, 11).
+    fireEvent.click(within(nav).getByRole("button", { name: "3" }));
+    await waitFor(() => {
+      expect(screen.getByText("@ig_user_10")).toBeInTheDocument();
+    });
+    expect(screen.getByText("@ig_user_11")).toBeInTheDocument();
+    expect(within(nav).getByLabelText("Next page")).toBeDisabled();
+  });
+
+  it("re-sorting resets back to page 1", async () => {
+    installMatchedFetch(12);
+    render(
+      <ManualMatchPanel
+        open
+        variant="inline"
+        endpoints={creatorMatchPanelEndpoints(CAMPAIGN_ID)}
+        onClose={noop}
+        onMatched={noop}
+      />,
+    );
+    await screen.findByText("Matched (12)");
+    const nav = screen.getByRole("navigation", {
+      name: "Matched videos pagination",
+    });
+    fireEvent.click(within(nav).getByRole("button", { name: "2" }));
+    await waitFor(() =>
+      expect(screen.getByText("@ig_user_5")).toBeInTheDocument(),
+    );
+
+    // Flip the sort — the page must NOT stay stranded on a stale page 2.
+    fireEvent.change(screen.getByLabelText("Sort matched videos"), {
+      target: { value: "oldest" },
+    });
+
+    await waitFor(() => {
+      // "oldest" reverses the order — group 11 (oldest createdAt) is now
+      // first, so page 1 shows groups 11 down to 7.
+      expect(screen.getByText("@ig_user_11")).toBeInTheDocument();
+    });
+  });
+});

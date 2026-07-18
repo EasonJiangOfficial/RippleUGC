@@ -11,19 +11,26 @@
  *   → Overview band (shared BrandOverviewSection, variant="community":
  *     Members · Videos · Views · Audience tiles, range-filterable — no Cycle
  *     tab, no Payouts tile; fetches /api/community/overview)
- *   → Trends · Creators · Campaigns · Content (the shared chart sections,
- *     with the month-grid posting calendar + engagement-rate graph +
- *     platform-mix Content band, exactly like the brand side)
+ *   → Trends · Creators · Content (the shared chart sections, with the
+ *     month-grid posting calendar + engagement-rate graph + platform-mix
+ *     Content band, exactly like the brand side)
  *   → Creator-share donuts (who drives the numbers — Top 10 + Others)
  *   → the ONE combined leaderboard (shared CreatorLeaderboard), scoped by the
  *     Overview selector
- *   → Top Videos (interactive: Day/Week/Month/Custom tabs + Show more)
- *   → Latest Posts (newest member posts, cursor-paginated)
+ *   → Top Videos + Latest Posts — two smaller blocks side by side (>=lg),
+ *     mirroring the brand dashboard's Top Videos / Top Creators pairing
+ *     (Top Videos: interactive Day/Week/Month/Custom tabs + Show more;
+ *     Latest Posts: newest member posts, cursor-paginated)
  *
  * REMOVED on owner request: the Brand-breakdown card (inside the Campaigns
  * band — "this doesn't make sense") and the bottom Members table (the unified
  * leaderboard already covers every member; its "View as" action now lives on
  * the leaderboard rows via `onSelect`).
+ *
+ * The Campaigns band itself (community-only "Program performance" / per-
+ * campaign views ranking) was REMOVED ENTIRELY on owner request 2026-07-17
+ * ("there are multiple campaigns that a creator in the community is linked
+ * to. Not just one campaign.") — see charts/DashboardCharts.tsx.
  *
  * Earnings shown here (Trends band, campaign leaderboard) are pre-existing
  * read-only METRICS (leader path only). The 16-visual payload is the
@@ -397,26 +404,35 @@ export default function CommunityDashboardPage() {
           org has no editors. MONEY-FREE (counts + durations only). */}
       <EditorProductivitySection key={`ep-${refreshNonce}`} />
 
-      {/* Top Videos — FULL width, interactive (brand parity): owns its
-          Day/Week/Month/Custom range tabs, views/recent sort + "Show more"
-          pagination via /api/community/top-videos; the payload bakes the
-          all-time first page. */}
-      <BrandTopVideos
-        key={`tv-${refreshNonce}`}
-        initialVideos={data.content.topVideos}
-        fetchTopVideos={fetchTopVideos}
-        scopeLabel="across the community"
-      />
+      {/* Top Videos + Latest Posts — side by side >=lg, stacked on mobile
+          (owner 2026-07-17: "the top post and latest post should be two
+          smaller blocks, just like how it is on the brand side" — mirrors
+          the brand dashboard's Top Videos / Top Creators pairing, the same
+          grid this card's own internal layout (range tabs stacked over sort
+          tabs) is already built to fit at half width). Same data, same
+          fetchers — visual restructure only. */}
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+        {/* Top Videos — interactive (brand parity): owns its
+            Day/Week/Month/Custom range tabs, views/recent sort + "Show more"
+            pagination via /api/community/top-videos; the payload bakes the
+            all-time first page. */}
+        <BrandTopVideos
+          key={`tv-${refreshNonce}`}
+          initialVideos={data.content.topVideos}
+          fetchTopVideos={fetchTopVideos}
+          scopeLabel="across the community"
+        />
 
-      {/* Latest Posts — the members' newest posts (postedAt desc), NOT
-          de-duped: IG + TikTok copies are separate rows by design. Shared
-          section pointed at /api/community/latest-posts with its own
-          "View All"/Show-more cursor. */}
-      <LatestPostsSection
-        key={`lp-${refreshNonce}`}
-        fetchLatestPosts={fetchLatestPosts}
-        subtitle="Newest posts across your members · cross-platform copies listed separately"
-      />
+        {/* Latest Posts — the members' newest posts (postedAt desc), NOT
+            de-duped: IG + TikTok copies are separate rows by design. Shared
+            section pointed at /api/community/latest-posts with its own
+            "View All"/Show-more cursor. */}
+        <LatestPostsSection
+          key={`lp-${refreshNonce}`}
+          fetchLatestPosts={fetchLatestPosts}
+          subtitle="Newest posts across your members · cross-platform copies listed separately"
+        />
+      </div>
     </div>
   );
 }
