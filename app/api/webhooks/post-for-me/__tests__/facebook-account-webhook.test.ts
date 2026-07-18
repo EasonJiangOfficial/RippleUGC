@@ -25,6 +25,7 @@ const mockAccountUpdateMany = vi.fn();
 const mockAccountFindUnique = vi.fn();
 const mockPlatformPostFindFirst = vi.fn();
 const mockConsumePfmPendingAttach = vi.fn();
+const mockRecordPfmLinkedAccount = vi.fn();
 vi.mock("@/lib/prisma", () => ({
   prisma: {
     user: { findUnique: (...a: unknown[]) => mockUserFindUnique(...a) },
@@ -62,6 +63,7 @@ vi.mock("@/lib/sync/follower-sync", () => ({
 const mockCheckRateLimit = vi.fn();
 vi.mock("@/lib/oauth-pfm-pending-attach", () => ({
   consumePfmPendingAttach: (...a: unknown[]) => mockConsumePfmPendingAttach(...a),
+  recordPfmLinkedAccount: (...a: unknown[]) => mockRecordPfmLinkedAccount(...a),
 }));
 vi.mock("@/lib/brand-inspiration", () => ({
   syncBrandInspirationForCreator: vi.fn().mockResolvedValue(undefined),

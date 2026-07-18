@@ -16,6 +16,7 @@ import { requireSession } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
 import { popupCloseOrRedirect } from "@/lib/oauth-callback";
 import { parsePfmCallbackParams } from "@/lib/oauth-pfm-return";
+import { getPfmLinkedAccount } from "@/lib/oauth-pfm-pending-attach";
 import { reconcilePfmAccounts } from "@/lib/providers/pfm-reconcile";
 import type { Platform } from "@prisma/client";
 
@@ -70,15 +71,44 @@ export async function GET(req: NextRequest) {
       attachCampaignId = camp?.id ?? null;
     }
 
+    // S4 — Quickstart bound-elsewhere gap. PFM Quickstart redirects carry NO
+    // accountIds, so `providerAccountIds` is empty here and the reconcile runs
+    // UNSCOPED → `reconnectIdentityConfirmed` stays false → the #888 scope
+    // fence suppresses the case-(c) "actively bound to a DIFFERENT campaign"
+    // outcome, and an account bound elsewhere spins forever with no card/toast.
+    // Recover the just-connected identity server-side from the webhook-recorded
+    // marker (keyed by the AUTHENTICATED userId + platform — never client
+    // input, never widened past the single derived account) and scope the
+    // reconcile to exactly it. Absent/expired marker → stays unscoped (today's
+    // behaviour; no false positive). Only kicks in when PFM gave us no ids.
+    let scopedAccountIds = providerAccountIds;
+    // Whether the scope came from the DERIVED webhook marker (not PFM's
+    // redirect). The marker is keyed only by userId+platform and last-writer-
+    // wins, so for a multi-account creator it can be STALE (point at a
+    // different, or a now-removed, account than the one this callback just
+    // walked through OAuth). It's trustworthy enough to OPPORTUNISTICALLY
+    // surface a bound_elsewhere, but it must never be allowed to BLOCK an
+    // otherwise-successful connect — see the fail-safe below. PFM-supplied ids
+    // stay authoritative (usedDerivedMarker false), so the #844 wrong-platform
+    // signal is preserved for them.
+    let usedDerivedMarker = false;
+    if (scopedAccountIds.length === 0 && platformParam) {
+      const linked = await getPfmLinkedAccount(userId!, platformParam);
+      if (linked) {
+        scopedAccountIds = [linked];
+        usedDerivedMarker = true;
+      }
+    }
+
     let result = await reconcilePfmAccounts({
       userId: userId!,
       attachCampaignId,
       connectedPlatform: platformParam ?? null,
-      ...(providerAccountIds.length > 0 ? { providerAccountIds } : {}),
+      ...(scopedAccountIds.length > 0 ? { providerAccountIds: scopedAccountIds } : {}),
     });
 
     if (
-      providerAccountIds.length > 0 &&
+      scopedAccountIds.length > 0 &&
       result.created.length + result.updated.length === 0
     ) {
       await new Promise((resolve) => setTimeout(resolve, 1_000));
@@ -86,7 +116,27 @@ export async function GET(req: NextRequest) {
         userId: userId!,
         attachCampaignId,
         connectedPlatform: platformParam ?? null,
-        providerAccountIds,
+        providerAccountIds: scopedAccountIds,
+      });
+    }
+
+    // FAIL-SAFE for the DERIVED marker (never for PFM-supplied ids): if scoping
+    // to the marker filtered the just-connected account out of the reconcile —
+    // the requested platform is now absent because the marker pointed at a
+    // stale/removed/wrong account — fall back to today's UNSCOPED reconcile so a
+    // good connect never 500s on wrong_platform and never threads a wrong-
+    // account bound_elsewhere. When the marker correctly names a present
+    // just-connected account, requestedPlatformPresent is true and this no-ops,
+    // so the scoped bound_elsewhere still reaches the client (S4 intact).
+    if (
+      usedDerivedMarker &&
+      platformParam &&
+      !result.requestedPlatformPresent
+    ) {
+      result = await reconcilePfmAccounts({
+        userId: userId!,
+        attachCampaignId,
+        connectedPlatform: platformParam ?? null,
       });
     }
 

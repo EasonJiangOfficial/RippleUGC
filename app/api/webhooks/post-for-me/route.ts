@@ -24,7 +24,10 @@ import { matchQueue, matchJobId } from "@/lib/queue";
 import { postForMeProvider } from "@/lib/providers/post-for-me";
 import { checkRateLimit } from "@/lib/rate-limit";
 import { syncFollowerCount } from "@/lib/sync/follower-sync";
-import { consumePfmPendingAttach } from "@/lib/oauth-pfm-pending-attach";
+import {
+  consumePfmPendingAttach,
+  recordPfmLinkedAccount,
+} from "@/lib/oauth-pfm-pending-attach";
 import { decideCampaignAttach } from "@/lib/providers/pfm-reconcile";
 import { stampCreatorNicheFromCampaign } from "@/lib/campaign/niche-stamp";
 import { createNotification } from "@/lib/notification-service";
@@ -230,6 +233,14 @@ async function handleAccountEvent(
       disconnectedAt: null,
     },
   });
+
+  // Record the EXACT just-linked PFM account id so the Quickstart OAuth
+  // callback (which receives NO accountIds) can scope its reconcile to this
+  // identity and surface a bound_elsewhere outcome — the webhook is the only
+  // path that reliably knows sa.id at connect time. Best-effort; keyed by
+  // userId+platform. Fires for BOTH created and updated (a reconnect of an
+  // account already bound elsewhere is exactly the case this unblocks).
+  await recordPfmLinkedAccount(userId, platform, sa.id);
 
   // RELIABLE CAMPAIGN BIND (the "connect defaults back to nothing" fix AND the
   // reconnect-loop fix). The webhook is the dependable "account connected"

@@ -27,6 +27,7 @@
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import {
+  launchOAuthWithPopupFallback,
   shouldUseRedirectFlow,
   startOAuthFlow,
   watchPopupClosed,
@@ -171,6 +172,67 @@ describe("startOAuthFlow", () => {
       forceRedirect: false,
     });
     expect(result).toEqual({ mode: "popup", window: null });
+  });
+});
+
+/* ------------------------------------------------------------------ *
+ * S5 — popup-BLOCKED desktop fallback (launchOAuthWithPopupFallback).
+ *
+ * Strict Windows Chrome/Edge return null from window.open. The old callers
+ * armed no watchdogs on a null popup, leaving only the 90s spinner cap. This
+ * helper converts a blocked popup into the same same-tab redirect flow mobile
+ * uses, preserving the campaignId embedded in the URL.
+ * ------------------------------------------------------------------ */
+describe("launchOAuthWithPopupFallback", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it("falls back to a same-tab redirect (campaignId preserved) when the popup is BLOCKED", () => {
+    const navigate = vi.fn();
+    // Desktop UA (jsdom default is not mobile), popup blocked → null.
+    const openSpy = vi.spyOn(window, "open").mockReturnValue(null);
+
+    const url = "/api/oauth/instagram?campaignId=c1";
+    const result = launchOAuthWithPopupFallback(url, { navigate });
+
+    // It tried the popup first…
+    expect(openSpy).toHaveBeenCalledTimes(1);
+    // …then, seeing null, navigated same-tab to the SAME url (campaignId intact).
+    expect(navigate).toHaveBeenCalledTimes(1);
+    expect(navigate).toHaveBeenCalledWith(url);
+    expect(result).toEqual({ mode: "redirect", blockedFallback: true });
+  });
+
+  it("returns the live popup unchanged when window.open succeeds (happy path, no navigation)", () => {
+    const navigate = vi.fn();
+    const fakeWindow = {} as Window;
+    vi.spyOn(window, "open").mockReturnValue(fakeWindow);
+
+    const result = launchOAuthWithPopupFallback(
+      "/api/oauth/tiktok?campaignId=c9",
+      { navigate },
+    );
+
+    expect(result).toEqual({ mode: "popup", window: fakeWindow });
+    expect(navigate).not.toHaveBeenCalled();
+  });
+
+  it("takes the mobile redirect path without ever opening a popup", () => {
+    const navigate = vi.fn();
+    const openSpy = vi.spyOn(window, "open");
+
+    const url = "/api/oauth/facebook?campaignId=c3";
+    const result = launchOAuthWithPopupFallback(url, {
+      forceRedirect: true,
+      navigate,
+    });
+
+    expect(result).toEqual({ mode: "redirect" });
+    // Mobile path must not be marked as a blocked-popup fallback.
+    expect((result as { blockedFallback?: boolean }).blockedFallback).toBeUndefined();
+    expect(openSpy).not.toHaveBeenCalled();
+    expect(navigate).toHaveBeenCalledWith(url);
   });
 });
 

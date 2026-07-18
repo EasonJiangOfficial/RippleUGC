@@ -28,10 +28,14 @@ import { render, screen, waitFor } from "@testing-library/react";
 const openOAuthPopupMock = vi.fn();
 vi.mock("@/lib/oauth-popup", () => ({
   openOAuthPopup: (url: string) => openOAuthPopupMock(url),
-  // The accounts page now launches connects via startOAuthFlow; this test
-  // doesn't trigger a connect, but the mock must export it so the page's
-  // import resolves. Default to the desktop popup path.
+  // The accounts page now launches connects via launchOAuthWithPopupFallback
+  // (which wraps startOAuthFlow); this test doesn't trigger a connect, but the
+  // mock must export both so the page's import resolves. Desktop popup path.
   startOAuthFlow: (url: string) => ({
+    mode: "popup" as const,
+    window: openOAuthPopupMock(url),
+  }),
+  launchOAuthWithPopupFallback: (url: string) => ({
     mode: "popup" as const,
     window: openOAuthPopupMock(url),
   }),
