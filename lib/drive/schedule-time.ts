@@ -246,12 +246,19 @@ export function getNextScheduleTime(
   occupiedSlotKeys: ReadonlySet<number> = NO_OCCUPIED_SLOTS,
 ): Date | null {
   const startTime = scheduleStartTime ?? "09:00";
-  const [parsedStartH, parsedStartM] = startTime.split(":").map(Number);
-  // Guard a malformed/legacy start time (e.g. "bad" → NaN). Without this the
-  // daily-cap branch below materializes an Invalid Date that the worker would
-  // persist as an unschedulable scheduledAt; fall back to the 09:00 default.
-  const startH = Number.isFinite(parsedStartH) ? parsedStartH : 9;
-  const startM = Number.isFinite(parsedStartM) ? parsedStartM : 0;
+  // Guard a malformed/legacy/out-of-RANGE start time. The server zod schema
+  // (`/^\d{2}:\d{2}$/`) validates digit SHAPE only, so a legacy row or any
+  // non-UI API client can persist "bad" (→ NaN), "24:00", or "26:30" (hour
+  // ≥ 24). NaN would materialize an Invalid Date; an hour ≥ 24 sets
+  // startMinOfDay ≥ 1440, so the dense-cadence loop below (`mins < 24*60`)
+  // never executes and the whole function returns null — silently stranding
+  // the imported file (its Video row + dedup marker are already written, so it
+  // is never re-picked). parseHm range-checks H 0-23 / M 0-59 and returns null
+  // for ANY invalid value; fall back to the 09:00 default so every mode always
+  // yields a real daytime instant, never null or an Invalid Date.
+  const parsedStart = parseHm(startTime);
+  const startH = parsedStart?.hour ?? 9;
+  const startM = parsedStart?.minute ?? 0;
   const minBufferMs = 5 * 60 * 1000;
   const minTimeMs = now.getTime() + minBufferMs; // 5-min publish buffer
   const lastMs = lastScheduledAt.getTime();

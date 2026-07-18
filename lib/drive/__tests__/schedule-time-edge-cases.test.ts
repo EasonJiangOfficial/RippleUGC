@@ -338,6 +338,60 @@ describe("getNextScheduleTime — interval / fallback boundaries", () => {
     expect(t.getHours()).toBe(4);
     expect(t.getMinutes()).toBe(39);
   });
+
+  // ── Out-of-RANGE (not just NaN) start time — regression for the dense-loop
+  //    stranding defect. The zod schema `/^\d{2}:\d{2}$/` accepts "24:00" /
+  //    "26:30" (digit shape only), which set startMinOfDay ≥ 1440 so the dense
+  //    loop `mins < 24*60` never ran → getNextScheduleTime returned null and
+  //    the worker stranded the already-imported file. Fixed by range-checking
+  //    the start via parseHm and falling back to the 09:00 default.
+  it("dense interval with hour ≥ 24 ('24:00') falls back to the 09:00 grid, never null", () => {
+    const now = new Date(2026, 5, 2, 6, 0, 0);
+    const last = new Date(2026, 5, 1, 17, 0, 0);
+    const t = getNextScheduleTime(null, 180, "24:00", last, 1, 0, null, now);
+    expect(t).not.toBeNull(); // pre-fix: null (dense loop never executed)
+    expect(Number.isNaN(t!.getTime())).toBe(false);
+    expect(t!.getDate()).toBe(2);
+    expect(t!.getHours()).toBe(9);
+    expect(t!.getMinutes()).toBe(0);
+  });
+
+  it("dense interval with an even larger hour ('26:30') also falls back to 09:00, never null", () => {
+    const now = new Date(2026, 5, 2, 6, 0, 0);
+    const last = new Date(2026, 5, 1, 17, 0, 0);
+    const t = getNextScheduleTime(null, 240, "26:30", last, 1, 0, null, now);
+    expect(t).not.toBeNull(); // pre-fix: null
+    expect(Number.isNaN(t!.getTime())).toBe(false);
+    expect(t!.getDate()).toBe(2);
+    expect(t!.getHours()).toBe(9);
+    expect(t!.getMinutes()).toBe(0);
+  });
+
+  it("dense interval with out-of-range MINUTE ('12:99') falls back to 09:00 (was silently mis-placed to 13:39)", () => {
+    // Pre-fix the minute overflow was absorbed by the mins arithmetic and the
+    // post landed at 13:39; the range-check now rejects it and uses 09:00.
+    const now = new Date(2026, 5, 2, 6, 0, 0);
+    const last = new Date(2026, 5, 1, 17, 0, 0);
+    const t = getNextScheduleTime(null, 180, "12:99", last, 1, 0, null, now);
+    expect(t).not.toBeNull();
+    expect(t!.getDate()).toBe(2);
+    expect(t!.getHours()).toBe(9); // pre-fix: 13
+    expect(t!.getMinutes()).toBe(0); // pre-fix: 39
+  });
+
+  it("sparse interval (≥ 24h) with '24:00' schedules a DAYTIME 09:00 slot, not overnight midnight", () => {
+    // Pre-fix materialize(cal, 24, 0) rolled to the NEXT day's 00:00 (an
+    // overnight post the PR's daytime-only intent forbids); now it is 09:00
+    // on the anchor day.
+    const now = new Date(2026, 5, 2, 6, 0, 0);
+    const last = new Date(2026, 5, 2, 8, 0, 0);
+    const t = getNextScheduleTime(null, 1440, "24:00", last, 1, 0, null, now);
+    expect(t).not.toBeNull();
+    expect(Number.isNaN(t!.getTime())).toBe(false);
+    expect(t!.getDate()).toBe(2); // pre-fix: 3 (rolled overnight)
+    expect(t!.getHours()).toBe(9); // pre-fix: 0 (midnight)
+    expect(t!.getMinutes()).toBe(0);
+  });
 });
 
 describe("slotKey / startOfDayInstant — boundaries", () => {
