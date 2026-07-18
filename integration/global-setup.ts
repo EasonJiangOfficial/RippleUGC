@@ -12,15 +12,16 @@ import { makeTestPrisma, resolveTestDatabaseUrl } from "./db";
  *      pg_trgm GIN indexes, so both extensions must exist before the schema
  *      can be built. The docker image is pgvector/pgvector:pg16, which ships
  *      the `vector` extension; these statements enable it in this database.
- *   2. `prisma db push` to materialize the CURRENT schema.prisma.
+ *   2. `prisma migrate deploy` to apply the committed migration chain — the SAME
+ *      command prod runs in the Vercel build, so the tests exercise the real
+ *      migration path.
  *
- * STOPGAP — why `db push` and not `migrate deploy`: the committed migration
- * chain in prisma/migrations does NOT replay cleanly from an empty database
- * (a known defect, tracked separately for an explicit migration-chain repair).
- * `db push` diffs the live (empty) DB against schema.prisma and applies the
- * result directly, sidestepping the broken replay. Once the chain is repaired
- * this bootstrap should move back to `prisma migrate deploy` (the same command
- * prod runs in the Vercel build) so the tests exercise the real migration path.
+ * The migration chain was baselined on 2026-07-17 (prisma/migrations/README.md):
+ * a single `20260717000000_baseline` now replays cleanly from empty, so this
+ * bootstrap is back on `migrate deploy` (it previously used the `db push` STOPGAP
+ * while the chain did not replay). Step 1 still pre-creates the extensions the
+ * baseline needs; the baseline's own `CREATE EXTENSION IF NOT EXISTS` is
+ * idempotent, so running both is safe.
  *
  * NOT loaded by the default unit config; this only runs under
  * `vitest run --config vitest.integration.config.ts`.
@@ -44,12 +45,12 @@ export default async function globalSetup(): Promise<void> {
     await prisma.$disconnect();
   }
 
-  // Step 2: build the current schema. `db push` uses the datasource `directUrl`
-  // (DIRECT_URL); point both DATABASE_URL and DIRECT_URL at the test DB so
-  // nothing can leak to an ambient production URL. --skip-generate: the client
-  // is already generated (npm ci postinstall); --accept-data-loss: the DB is
-  // disposable, so never prompt.
-  execSync("npx prisma db push --skip-generate --accept-data-loss", {
+  // Step 2: apply the committed migration chain. `migrate deploy` uses the
+  // datasource `directUrl` (DIRECT_URL); point both DATABASE_URL and DIRECT_URL
+  // at the test DB so nothing can leak to an ambient production URL. This is the
+  // exact command prod runs, so the integration suite now exercises the real
+  // migration path (the 2026-07-17 baseline).
+  execSync("npx prisma migrate deploy", {
     stdio: "inherit",
     env: { ...process.env, DATABASE_URL: url, DIRECT_URL: url },
   });

@@ -111,31 +111,22 @@ import { getVaApprovalQueue } from "@/lib/va/approval-queue";
 import { POST } from "@/app/api/videos/from-drive-batch/route";
 
 const REPO_ROOT = path.resolve(__dirname, "../../..");
-const MIGRATIONS_DIR = path.join(REPO_ROOT, "prisma/migrations");
-const INC8_MIGRATION = "20260708140000_ultra_inc8_video_drive_dedupe";
+const BASELINE = path.join(
+  REPO_ROOT,
+  "prisma/migrations/20260717000000_baseline/migration.sql",
+);
 
 afterEach(() => {
   vi.unstubAllGlobals();
 });
 
 // ═════════════════════════════════════════════════════════════════════════════
-// 1. Migration: additive-only + schema ↔ SQL consistency
+// 1. Baseline: schema ↔ SQL consistency for the Video drive-dedupe unique
 // ═════════════════════════════════════════════════════════════════════════════
 
-/** SQL statements with `--` comment lines stripped. */
-function migrationStatements(): string[] {
-  const sql = fs.readFileSync(
-    path.join(MIGRATIONS_DIR, INC8_MIGRATION, "migration.sql"),
-    "utf8",
-  );
-  const noComments = sql
-    .split("\n")
-    .filter((line) => !line.trim().startsWith("--"))
-    .join("\n");
-  return noComments
-    .split(";")
-    .map((s) => s.replace(/\s+/g, " ").trim())
-    .filter((s) => s.length > 0);
+/** Whitespace-flattened 2026-07-17 baseline migration SQL. */
+function baselineFlat(): string {
+  return fs.readFileSync(BASELINE, "utf8").replace(/\s+/g, " ");
 }
 
 /** The Video model block of prisma/schema.prisma. */
@@ -149,7 +140,7 @@ function videoModelBlock(): string {
   return match![1];
 }
 
-describe("Inc 8 dedupe migration — additive-only + schema/SQL consistency", () => {
+describe("Inc 8 dedupe (baseline) — schema/SQL consistency", () => {
   it("schema declares @@unique([userId, driveFileId]) on Video and keeps @@index([driveFileId])", () => {
     const block = videoModelBlock();
     expect(block).toMatch(/@@unique\(\[\s*userId\s*,\s*driveFileId\s*\]\)/);
@@ -157,49 +148,18 @@ describe("Inc 8 dedupe migration — additive-only + schema/SQL consistency", ()
     expect(block).toMatch(/@@index\(\[\s*driveFileId\s*\]\)/);
   });
 
-  it("migration SQL is EXACTLY the unique index Prisma derives from the schema's @@unique (name + column order)", () => {
+  it("the baseline carries EXACTLY the unique index Prisma derives from the schema's @@unique (name + column order)", () => {
     const block = videoModelBlock();
     const unique = /@@unique\(\[([^\]]+)\]\)/.exec(block);
     expect(unique).not.toBeNull();
     const fields = unique![1].split(",").map((f) => f.trim());
     // Prisma default composite-unique index name: <Model>_<f1>_<f2>_key,
-    // columns in @@unique declaration order. A different name or order in the
-    // SQL = schema/DB drift (validate/diff would flag it on next migrate).
+    // columns in @@unique declaration order. The baseline (squash of the chain)
+    // must contain this exact statement; a different name or order = drift.
     const expected = `CREATE UNIQUE INDEX "Video_${fields.join("_")}_key" ON "Video"("${fields.join('", "')}")`;
-
-    const statements = migrationStatements();
-    expect(statements).toEqual([expected]);
+    expect(baselineFlat()).toContain(expected);
     // Belt-and-braces: the fields really are the Inc 8 pair.
     expect(fields).toEqual(["userId", "driveFileId"]);
-  });
-
-  it("migration is additive-only (no DROP/ALTER/RENAME/UPDATE/DELETE/TRUNCATE/INSERT)", () => {
-    for (const stmt of migrationStatements()) {
-      expect(stmt).toMatch(/^CREATE UNIQUE INDEX /);
-      expect(stmt).not.toMatch(
-        /\b(DROP|ALTER|RENAME|UPDATE|DELETE|TRUNCATE|INSERT)\b/i,
-      );
-    }
-  });
-
-  it("migration timestamp is unique repo-wide (deterministic deploy order)", () => {
-    // NOTE deliberately durable: migrations authored AFTER Inc 8 are expected
-    // to sort later — asserting "Inc 8 is the newest migration" would
-    // time-bomb the suite on the first later increment (it did: #707's
-    // 20260708150000 landed on main after this file was authored). The real
-    // invariant is that no OTHER migration shares Inc 8's exact 14-digit
-    // timestamp, which is what would make `migrate deploy` order ambiguous.
-    const dirs = fs
-      .readdirSync(MIGRATIONS_DIR, { withFileTypes: true })
-      .filter((d) => d.isDirectory() && /^\d{14}_/.test(d.name))
-      .map((d) => d.name)
-      .sort();
-    expect(dirs).toContain(INC8_MIGRATION);
-    const inc8Ts = INC8_MIGRATION.slice(0, 14);
-    const sameTs = dirs.filter(
-      (d) => d !== INC8_MIGRATION && d.slice(0, 14) === inc8Ts,
-    );
-    expect(sameTs).toEqual([]);
   });
 });
 

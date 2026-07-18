@@ -103,90 +103,34 @@ The four per-row outcomes are documented at the top of
 
 ## Wise-eligibility cutover shim — drop after full cutover (fix-round R)
 
-The follow-up migration `20260717000000_wise_eligibility_cutover_trigger` installs a
-**TEMPORARY** Postgres trigger `tmp_wise_eligibility_cutover` (function
-`tmp_wise_eligibility_cutover_fn`) on `"PayCycle"`. It exists ONLY to cover the
-split-deploy window where the provenance migration `20260716220000_payout_settlement_provenance`
-has committed (so its one-shot `wiseEligibleAtClose` backfill ran) but the **old** Railway
-worker / Vercel app is still closing pay cycles with code that does not stamp the flag. On
-every transition into `CLOSED` it stamps `"wiseEligibleAtClose" = true` on that cycle's Wise
-Payment rows (`"provider" = 'WISE' AND "status" IN ('PENDING','APPROVED')`), exactly mirroring
-the backfill predicate. It is a no-op for new-code closes (they already stamp the frozen
-eligible set inside the close tx).
+The **TEMPORARY** Postgres trigger `tmp_wise_eligibility_cutover` (function
+`tmp_wise_eligibility_cutover_fn`) on `"PayCycle"` is now carried in the
+**2026-07-17 baseline** (`prisma/migrations/20260717000000_baseline`, in the
+"Non-schema-representable objects carried from the pre-2026-07-17 chain" section —
+see `prisma/migrations/README.md`). It was originally shipped by the squashed
+migration `20260717000000_wise_eligibility_cutover_trigger`. On every transition into
+`CLOSED` it stamps `"wiseEligibleAtClose" = true` on that cycle's Wise Payment rows
+(`"provider" = 'WISE' AND "status" IN ('PENDING','APPROVED')`, guarded on
+`"wiseEligibleAtClose" = false`). It is a no-op for new-code closes (they already stamp
+the frozen eligible set inside the close tx).
 
-**Why a separate migration (not part of `20260716220000`):** `prisma migrate deploy` runs only
-PENDING migrations — editing a migration that a prior deploy already recorded as applied is a
-silent no-op (it warns the file changed but never re-runs it), which would leave the trigger
-uninstalled. So the trigger ships as a NEW follow-up migration; the provenance migration is left
-byte-for-byte unchanged.
-
-**Race closure (why the order matters):** the follow-up migration runs, IN ONE explicit
-`BEGIN … COMMIT` transaction: (1) create the function, (2) `CREATE TRIGGER`, (3) a catch-up
-`UPDATE` of all already-CLOSED cycles' Wise rows — **after** the trigger is installed. The
-`CREATE TRIGGER` `SHARE ROW EXCLUSIVE` lock on `"PayCycle"` blocks concurrent closes until
-COMMIT, so a cycle closed before the lock is caught by the catch-up, a cycle closing during the
-migration is blocked, and a cycle closing after COMMIT is stamped by the now-live trigger — no
-interval is left uncovered and there is no DROP/CREATE replay gap.
-
-**Bounded DDL lock + on-timeout recovery:** the migration sets `SET LOCAL lock_timeout = '5s'`
-before the `CREATE TRIGGER`, so the DDL cannot stall the deploy indefinitely behind a
-long-running `"PayCycle"` writer. On timeout the statement errors, the whole transaction rolls
-back (atomic — **no partial schema change**), and `prisma migrate deploy` fails; the previous
-version stays live (Vercel red X / Railway halted release, per "Migration deploy procedure"
-above).
-
-A `lock_timeout` failure **is a failed migration**: Prisma records
-`20260717000000_wise_eligibility_cutover_trigger` in `_prisma_migrations` as
-started-but-not-finished, so the **next** `prisma migrate deploy` aborts with **P3009**
-(`migrate found failed migrations in the target database, new migrations will not be applied`)
-and will NOT retry it on its own — re-running deploy without reconciling first fails on the same
-step every time. Recover in this order:
-
-1. **Reconcile the failed row FIRST** (see "What to do when a migration fails on deploy" above
-   and the `prisma migrate resolve` note there). The transaction rolled back cleanly and nothing
-   was applied, so mark it rolled-back — point `DIRECT_URL`/`DATABASE_URL` at production, then:
-   ```bash
-   npx prisma migrate resolve --rolled-back 20260717000000_wise_eligibility_cutover_trigger
-   ```
-   Confirm with `npx prisma migrate status` (no failed migrations) before proceeding.
-2. **Re-deploy during a quiet window** (low pay-cycle-close traffic) — or pause the Railway
-   worker briefly so no cycle-close holds the conflicting lock, deploy, then resume. The
-   `CREATE TRIGGER` lock is only contended by an in-flight close, so this is usually enough.
-3. **If the timeout PERSISTS even in a quiet window**, do NOT edit `migration.sql` to raise the
-   value — that mutates a migration Prisma has already recorded (a checksum change), which
-   violates the "Never edit a migration that has already been applied" rule below. Do **NOT**
-   mark the original `--rolled-back` here either: `--rolled-back` returns the migration to
-   *pending*, and because `20260717000000` sorts BEFORE any replacement, the next
-   `prisma migrate deploy` re-runs the ORIGINAL (still `lock_timeout = '5s'`) first — it times
-   out again and never reaches the replacement, straight back to P3009. Instead, do ONE of:
-   - **Replacement migration, original superseded.** Commit a **NEW follow-up migration FIRST**
-     (e.g. `<new-timestamp>_wise_cutover_trigger_relock`, a strictly later timestamp) that
-     re-runs the same `CREATE OR REPLACE FUNCTION` + `DROP TRIGGER IF EXISTS`/`CREATE TRIGGER` +
-     `= false`-guarded catch-up `UPDATE` with a higher `SET LOCAL lock_timeout`; every statement
-     is idempotent, so re-running the shim is safe. THEN mark the failed original **`--applied`**
-     (it is *superseded*, not re-run — the replacement does the real work):
-     ```bash
-     npx prisma migrate resolve --applied 20260717000000_wise_eligibility_cutover_trigger
-     ```
-     THEN `prisma migrate deploy`: Prisma skips the now-applied original and reaches the
-     replacement, which installs the trigger with the longer timeout. Marking the original
-     `--applied` even though its DDL never ran is safe **only because** the replacement's
-     idempotent statements install everything — which is why the replacement must be committed
-     BEFORE you resolve + deploy (resolve→deploy with no replacement present would skip the
-     original and leave the trigger uninstalled).
-   - Or run that function + trigger + catch-up DDL **by hand in a maintenance window** (holding
-     the lock only as long as needed), then mark the original migration **`--applied`** (because
-     you completed the DDL manually — NOT `--rolled-back`, which would re-run it):
-     ```bash
-     npx prisma migrate resolve --applied 20260717000000_wise_eligibility_cutover_trigger
-     ```
+**Existing production** already has the trigger installed (the original standalone
+migration was applied before the baseline squash), and the baseline is marked
+already-applied there via the prod-resolve step (`prisma/migrations/README.md`), so the
+trigger is untouched. A **fresh** database built from the baseline gets the trigger from
+the carried DDL. NOTE: unlike the original standalone migration, the baseline carries
+ONLY the persistent function + trigger — the one-shot catch-up backfill `UPDATE`, the
+`BEGIN … COMMIT` wrapper and the `SET LOCAL lock_timeout = '5s'` were data/session
+concerns that are no-ops on an empty database and are deliberately omitted. There is no
+`lock_timeout`/P3009 recovery to run for a fresh apply (an empty `"PayCycle"` has no
+concurrent writer to contend the `CREATE TRIGGER` lock).
 
 ### When to drop it
 
 Once **both** Vercel (`ripple-ugc`) and the Railway worker are confirmed running
 the build that contains the new close-tx `wiseEligibleAtClose` stamp
-(`lib/pay-cycle-service.ts`), the trigger is redundant. Drop it in the **first
-post-cutover migration**:
+(`lib/pay-cycle-service.ts`), the trigger is redundant. Drop it in a
+post-cutover migration:
 
 ```sql
 -- prisma/migrations/<new-timestamp>_drop_wise_eligibility_cutover_shim/migration.sql
@@ -196,7 +140,8 @@ DROP FUNCTION IF EXISTS tmp_wise_eligibility_cutover_fn();
 
 Create it with `npx prisma migrate dev --name drop_wise_eligibility_cutover_shim`
 (or hand-author the folder + `migration.sql`), then deploy via the standard
-migration path above.
+migration path above. Also delete the carried trigger + function block from the
+baseline's non-representable section so a future fresh DB does not re-create the shim.
 
 ### Verify the shim is present before cutover, and gone after
 
@@ -213,7 +158,6 @@ SELECT proname FROM pg_proc WHERE proname = 'tmp_wise_eligibility_cutover_fn';
 -- After the drop migration: BOTH queries must return zero rows.
 ```
 
-Never edit the `20260716220000_payout_settlement_provenance` or
-`20260717000000_wise_eligibility_cutover_trigger` migrations once either has been applied to
+Never edit the `20260717000000_baseline` migration once it has been applied to
 production — always drop the shim via a new follow-up migration (see "Never edit a migration
 that has already been applied" above).

@@ -65,8 +65,8 @@ jobs:
           cache: npm
       # `npm ci` runs the `postinstall` → `prisma generate`, so the client exists.
       - run: npm ci
-      # globalSetup enables the vector/pg_trgm extensions and runs `prisma db
-      # push` against the service container (db-push is a stopgap while the
-      # migration chain is repaired — see integration/global-setup.ts).
+      # globalSetup enables the vector/pg_trgm extensions and runs `prisma
+      # migrate deploy` against the service container (the 2026-07-17 baseline —
+      # the same command prod runs; see integration/global-setup.ts).
       - name: Integration tests (real Postgres)
         run: npx vitest run --config vitest.integration.config.ts

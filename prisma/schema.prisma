@@ -3541,6 +3541,11 @@ model SystemAlert {
   @@index([resolvedAt, severity])
   @@index([entityType, entityId])
   @@index([source, code])
+  // pg_trgm GIN index for ILIKE search on `message` (admin "search messages").
+  // Declared here (rather than as a raw-SQL carry object) so the 2026-07-17
+  // baseline emits it from the schema and `migrate diff` shows no drift.
+  // Source: 20260527090000_alert_message_trgm.
+  @@index([message(ops: raw("gin_trgm_ops"))], type: Gin, map: "SystemAlert_message_trgm_idx")
 }
 
 /**
@@ -4883,6 +4888,11 @@ model CommunityOpportunity {
   @@index([communityId, status, deadline])
   @@index([communityId, postedByUserId, status, createdAt(sort: Desc), id(sort: Desc)], map: "CommunityOpportunity_comm_poster_status_recent_idx")
   @@index([postedByUserId])
+  // GIN indexes declared here (not as raw-SQL carry objects) so the 2026-07-17
+  // baseline emits them from the schema and `migrate diff` shows no drift.
+  // Source: 20260716130000_community_opportunities.
+  @@index([niches], type: Gin, map: "CommunityOpportunity_niches_gin")
+  @@index([title(ops: raw("gin_trgm_ops"))], type: Gin, map: "CommunityOpportunity_title_trgm")
 }
 
 /// A member's in-app application to a CommunityOpportunity. `communityId` is
