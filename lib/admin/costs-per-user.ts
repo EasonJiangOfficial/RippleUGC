@@ -387,7 +387,12 @@ export async function getCostsPerUser(opts: GetCostsPerUserOptions): Promise<Cos
     const paidTierShown = tier === "PRO" || tier === "MAX" || tier === "ULTRA" || tier === "ADMIN";
     let mrrBasis: MrrBasis;
     if (isRevenueSubscriber) mrrBasis = "subscription";
-    else if (inActiveTrial && !hasRealSub) mrrBasis = "trial";
+    // Any active trial is a "trial", INCLUDING a Stripe-native trial (its
+    // stripeSubscriptionId already starts with "sub_"): isRevenueSubscriber is
+    // false whenever the trial is active, so a real sub id here still means a
+    // trial, not a grant. (Guarding this on !hasRealSub mislabeled Stripe-native
+    // trials as "granted" — codex re-gate finding.)
+    else if (inActiveTrial) mrrBasis = "trial";
     else if (paidTierShown || (u.stripeSubscriptionId !== null && !hasRealSub)) mrrBasis = "granted";
     else mrrBasis = "none";
 

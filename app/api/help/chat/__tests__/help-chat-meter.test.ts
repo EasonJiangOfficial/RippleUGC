@@ -129,6 +129,42 @@ describe("POST /api/help/chat — Groq metering", () => {
     expect(mocks.meterUsage).not.toHaveBeenCalled();
   });
 
+  it("STILL meters when the client disconnects mid-stream (finally's terminator enqueue throws on the canceled controller)", async () => {
+    // Regression for the codex re-gate finding: the stream `finally` used to call
+    // controller.enqueue("[DONE]") BEFORE the meter. Once the client cancels the
+    // response, that enqueue throws ("Controller is already closed") and — when
+    // unguarded — the throw escapes finally, skipping the meter entirely. Groq
+    // still bills the abandoned request, so a canceled chat MUST still be metered.
+    const enc = new TextEncoder();
+    let upstreamController: ReadableStreamDefaultController<Uint8Array>;
+    const upstream = new ReadableStream<Uint8Array>({
+      start(c) {
+        upstreamController = c;
+      },
+    });
+    vi.mocked(global.fetch).mockResolvedValue(new Response(upstream, { status: 200 }));
+
+    const res = await POST(req({ message: "hi", history: [] }));
+    expect(res.status).toBe(200);
+    const reader = res.body!.getReader();
+
+    // Feed one content chunk, let the client read it, THEN the client disconnects.
+    upstreamController!.enqueue(
+      enc.encode(`data: ${JSON.stringify({ choices: [{ delta: { content: "partial" } }] })}\n\n`),
+    );
+    await reader.read();
+    await reader.cancel(); // client disconnect → route's downstream controller canceled
+
+    // Upstream ends → route loop reaches `done` → enters the finally (which will
+    // hit the throwing enqueue). With the fix, the meter still runs.
+    upstreamController!.close();
+
+    await vi.waitFor(() => expect(mocks.meterUsage).toHaveBeenCalled());
+    expect(mocks.meterUsage).toHaveBeenCalledWith(
+      expect.objectContaining({ attributionKey: "user:u-9", provider: "groq", operation: "chat" }),
+    );
+  });
+
   it("sends stream_options.include_usage so Groq emits exact token counts", async () => {
     vi.mocked(global.fetch).mockResolvedValue(groqOk([`data: [DONE]\n\n`]));
     const res = await POST(req({ message: "hi", history: [] }));

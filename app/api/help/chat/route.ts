@@ -205,14 +205,29 @@ export async function POST(req: NextRequest) {
             }
           }
         } finally {
-          controller.enqueue(new TextEncoder().encode("data: [DONE]\n\n"));
-          controller.close();
-          reader.releaseLock();
+          // Flush the terminator + close FIRST, but GUARDED: when the client has
+          // disconnected the controller is already canceled, so enqueue/close/
+          // releaseLock throw ("Controller is already closed"). An unguarded throw
+          // here would skip the meter below, silently under-counting canceled
+          // chats — Groq still bills a request the client abandoned mid-stream.
+          try {
+            controller.enqueue(new TextEncoder().encode("data: [DONE]\n\n"));
+            controller.close();
+          } catch {
+            // Client already gone — nothing to flush.
+          }
+          try {
+            reader.releaseLock();
+          } catch {
+            // Reader already released/errored by the cancel — ignore.
+          }
           // Cost-dashboard metering — help chat is user-initiated, so attribute
           // to the session user (requireSession above guarantees userId). Awaited,
           // fail-open. Exact token counts when Groq reported usage; otherwise a
-          // ~4-chars/token estimate flagged estimatedQty. A partial stream (client
-          // disconnect) meters whatever was produced — best-effort by design.
+          // ~4-chars/token estimate flagged estimatedQty. Runs UNCONDITIONALLY —
+          // a partial stream (client disconnect) still meters whatever was
+          // produced, because the controller ops above can no longer throw past
+          // this line. Best-effort by design.
           await meterHelpChat(userId, occurredAt, promptChars, outputChars, promptTokens, completionTokens);
         }
       },

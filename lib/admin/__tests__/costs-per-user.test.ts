@@ -163,6 +163,26 @@ describe("getCostsPerUser", () => {
     expect(result.rows[0].marginCents).toBe(0);
   });
 
+  it("S1: a STRIPE-NATIVE active trial (real sub_ id AND active trial) shows $0 MRR labeled 'trial', NOT 'granted'", async () => {
+    // Regression for the codex re-gate finding: a Stripe-native trial already
+    // carries a "sub_" id, so hasRealSub is true — but the trial is still active,
+    // so it is not yet revenue (admin MRR excludes active trials via
+    // trialEndsAt > now). The label must be "trial", not "granted": guarding the
+    // trial branch on !hasRealSub mislabeled these users.
+    const future = new Date(Date.now() + 5 * 24 * 60 * 60 * 1000);
+    mocks.prisma.user.findMany.mockResolvedValueOnce([
+      {
+        id: "u-strial", name: "StripeTrialer", email: "strial@x.com", plan: "MAX",
+        trialEndsAt: future, stripeSubscriptionId: "sub_trialing", stripePriceId: null,
+        trialDecisionMade: false, role: "CREATOR", adminRole: "USER",
+      },
+    ]);
+    const result = await getCostsPerUser({ month: CURRENT_MONTH, page: 1, limit: 20 });
+    expect(result.rows[0].currentTier).toBe("MAX");
+    expect(result.rows[0].currentMrrCents).toBe(0); // active trial → not yet revenue
+    expect(result.rows[0].mrrBasis).toBe("trial");
+  });
+
   it("S1: a real MAX subscriber whose trial ALSO ended is counted (real sub wins over the expired trial window)", async () => {
     const past = new Date(Date.now() - 24 * 60 * 60 * 1000);
     mocks.prisma.user.findMany.mockResolvedValueOnce([
