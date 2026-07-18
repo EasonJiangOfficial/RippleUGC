@@ -6952,33 +6952,38 @@ describe("F8-connect — the kill switch is re-checked before EACH transfer, not
 // predicate, and (2) a TS MIRROR of that predicate marks exactly the rows the pre-P provider-based
 // resolveEligiblePayouts would have owned. State clearly: this proves the MIRROR + the shipped SQL
 // TEXT, not a live-Postgres execution (logged as a sim-vs-live CONCERN).
-describe("Q4 — wiseEligibleAtClose backfill migration (SQL text + mirrored predicate)", () => {
+describe("Q4 — wiseEligibleAtClose stamping (baseline trigger SQL + mirrored predicate)", () => {
+  // The one-shot backfill migration (20260716220000_payout_settlement_provenance) was squashed
+  // into the 2026-07-17 baseline; a one-shot data backfill is a no-op on a fresh DB and is NOT
+  // carried. The PERSISTENT equivalent a fresh DB keeps is the carried cutover-trigger FUNCTION,
+  // whose stamping UPDATE mirrors resolveEligiblePayouts. Assert that carried SQL text.
   const sql = readFileSync(
-    join(
-      process.cwd(),
-      "prisma/migrations/20260716220000_payout_settlement_provenance/migration.sql",
-    ),
+    join(process.cwd(), "prisma/migrations/20260717000000_baseline/migration.sql"),
     "utf8",
   );
-
-  // The EXECUTABLE statement only (comment lines stripped) — the design comment intentionally
-  // mentions payoutRoute, so the NO-payoutRoute-filter check must run on the statement, not the doc.
   const executable = sql
     .split("\n")
     .filter((l) => !l.trim().startsWith("--"))
     .join("\n");
+  // Scope to the trigger function's stamping statement (the whole baseline mentions payoutRoute
+  // elsewhere, so the NO-payoutRoute check must run on THIS statement, not the entire file).
+  const fnUpdate =
+    executable.match(
+      /UPDATE\s+"Payment"\s+SET\s+"wiseEligibleAtClose"\s*=\s*true[\s\S]*?;/i,
+    )?.[0] ?? "";
 
-  it("the shipped migration SQL backfills the flag with the pre-P provider-based predicate (provider=WISE, status IN PENDING/APPROVED, cycle CLOSED, idempotent, NO payoutRoute filter)", () => {
-    expect(executable).toMatch(/UPDATE\s+"Payment"[\s\S]*SET\s+"wiseEligibleAtClose"\s*=\s*true/);
-    expect(executable).toMatch(/FROM\s+"PayCycle"/);
-    expect(executable).toMatch(/c\."status"\s*=\s*'CLOSED'/);
-    expect(executable).toMatch(/p\."provider"\s*=\s*'WISE'/);
-    expect(executable).toMatch(/p\."status"\s+IN\s+\('PENDING',\s*'APPROVED'\)/);
+  it("the baseline's carried cutover trigger stamps the flag with the pre-P provider-based predicate (provider=WISE, status IN PENDING/APPROVED, scoped to the closing cycle, idempotent, NO payoutRoute filter)", () => {
+    expect(fnUpdate).not.toBe("");
+    expect(fnUpdate).toMatch(/SET\s+"wiseEligibleAtClose"\s*=\s*true/);
+    // Scoped to the closing cycle's rows (the trigger fires on the transition INTO CLOSED).
+    expect(fnUpdate).toMatch(/"payCycleId"\s*=\s*NEW\."id"/);
+    expect(fnUpdate).toMatch(/"provider"\s*=\s*'WISE'/);
+    expect(fnUpdate).toMatch(/"status"\s+IN\s+\('PENDING',\s*'APPROVED'\)/);
     // Idempotent (only touches still-default rows).
-    expect(executable).toMatch(/p\."wiseEligibleAtClose"\s*=\s*false/);
+    expect(fnUpdate).toMatch(/"wiseEligibleAtClose"\s*=\s*false/);
     // Mirrors resolveEligiblePayouts EXACTLY: provider=WISE is the discriminator, so NULL-route
-    // legacy cycles are covered — the executable statement must have NO payoutRoute filter.
-    expect(executable).not.toMatch(/payoutRoute/);
+    // legacy cycles are covered — no payoutRoute filter.
+    expect(fnUpdate).not.toMatch(/payoutRoute/);
   });
 
   // TS mirror of the shipped SQL predicate — mirrors resolveEligiblePayouts@9c4a8b8d

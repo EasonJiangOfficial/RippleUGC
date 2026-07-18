@@ -29,7 +29,17 @@ creator exactly what unlocks it.
   route previously gated on `publish` moved to `plan` — a creator who has
   scheduled their first post no longer has to wait for it to actually go live
   to unlock these tabs. No route is gated on `publish` any more; the step
-  still exists for `focusMode` and roadmap-progress display.)
+  still exists for roadmap-progress display.)
+- `focusMode` (on `CreatorOnboardingRoadmap`, not in `NAV_RULES`) — the
+  simplified single-column dashboard layout (`app/dashboard/page.tsx`,
+  `components/creator/CreatorWorkspaceHub.tsx`). Owner directive 2026-07-17:
+  it now clears at the same point as the four `NAV_RULES` tabs above — the
+  `plan` step's `completed` flag (`plannedPostCount > 0`), NOT
+  `publishedPostCount`. Previously it waited for the first published post;
+  that made the dashboard stay in focus mode after nav tabs had already
+  unlocked. `focusMode: true` collapses `CreatorWorkspaceHub` to a
+  roadmap-only tab and hides the Quick Actions / stats sections of
+  `app/dashboard/page.tsx`; `false` shows the full multi-tab hub and stats.
 - `isNavUnlocked(href, steps)` — boolean gate. Fails OPEN (returns `true`,
   i.e. unlocked) if the route has no rule, or the required step can't be
   found in `steps` — a defensive default so a shape mismatch never traps a

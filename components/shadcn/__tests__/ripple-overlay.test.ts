@@ -8,6 +8,7 @@ import {
   ballisticHeight,
   buildEdgeDamp,
   buildRadialGain,
+  computeSimGeometry,
   createWaveField,
   dropletFallY,
   fieldEnergy,
@@ -22,6 +23,7 @@ import {
   sampleWaveField,
   shadeWaterField,
   stepWaveField,
+  WAVE_SUBSTEPS,
   type WaterColors,
 } from "@/components/shadcn/ripple-overlay"
 
@@ -212,11 +214,25 @@ describe("wave physics — pure simulation core", () => {
   it("viscous damping: total wave energy decays over time instead of ringing forever", () => {
     const f = createWaveField(41, 41)
     addImpulse(f, 20, 20, 1, 1.5)
+    // Σu² alone is phase-blind to half the energy (it sloshes between height
+    // and velocity with a ~146-step slowest-mode period on this box) — use
+    // the full discrete energy, height² + velocity², which decays smoothly.
+    const totalEnergy = () => {
+      let e = 0
+      for (let i = 0; i < f.cur.length; i++) {
+        const v = f.cur[i] - f.prev[i]
+        e += f.cur[i] * f.cur[i] + v * v
+      }
+      return e
+    }
     for (let i = 0; i < 20; i++) stepWaveField(f)
-    const early = fieldEnergy(f)
+    const early = totalEnergy()
     expect(early).toBeGreaterThan(0)
-    for (let i = 0; i < 180; i++) stepWaveField(f)
-    expect(fieldEnergy(f)).toBeLessThan(early * 0.5)
+    // Every oscillatory mode of this scheme decays at amplitude √WAVE_DAMPING
+    // per step (|roots| of x² − 2dx + d = 0 is √d), so energy goes as d^n:
+    // 0.998^350 ≈ 0.50. Assert with margin — undamped (d = 1) stays at ~1.0.
+    for (let i = 0; i < 350; i++) stepWaveField(f)
+    expect(totalEnergy()).toBeLessThan(early * 0.65)
   })
 
   it("ripples SUPERPOSE linearly — two drops interfere like real water, not like stacked sprites", () => {
@@ -322,7 +338,10 @@ describe("lit-water shader — pure surface shading (v5)", () => {
 
   it("a crest is LIT from the top-left: the light-facing slope renders brighter than the shadow slope", () => {
     const f = createWaveField(21, 21)
-    addImpulse(f, 10, 10, 1, 2)
+    // radius 5: the sample ring (d = 3..4.2) sits inside the Ricker's central
+    // lobe (ends ~1.2·radius), where the mound slopes the same way a gaussian
+    // did — the rim beyond it slopes the other way by design.
+    addImpulse(f, 10, 10, 1, 5)
     const gain = new Float32Array(21 * 21).fill(1)
     const out = new Uint8ClampedArray(21 * 21 * 4)
     shadeWaterField(f, gain, out, SHADE_COLORS)
@@ -432,5 +451,88 @@ describe("ripple-overlay v4 — reduced motion", () => {
     )
     vi.advanceTimersByTime(RO_REDUCED_FADE_MS)
     expect(overlay()).toBeNull()
+  })
+})
+
+describe("edge-reflection regression (the v5.1 bounce bug)", () => {
+  /* The owner-visible defect: outgoing rings reflected off the sponge's steep
+   * damping front and criss-crossed back across the screen. The lit-water
+   * shader renders SLOPE, so the proxy measured here is max |gradient|*gain
+   * over the outer quarter of the visible window — the closest scalar to
+   * "would a ring be visible near the edge". Production impulse train and
+   * cadence, production geometry (at half viewport scale for speed). */
+  it("outgoing rings exit the frame and never visibly rebound", () => {
+    const W = 720
+    const H = 450
+    const g = computeSimGeometry(W, H)
+    const field = createWaveField(g.cols, g.rows)
+    const gain = buildRadialGain(
+      g.cols, g.rows, g.cell,
+      g.padCols * g.cell + W / 2,
+      g.padRows * g.cell + H / 2
+    )
+    const damp = buildEdgeDamp(g.cols, g.rows, g.band)
+    const cx = g.padCols + W / 2 / g.cell
+    const cy = g.padRows + H / 2 / g.cell
+
+    const edgeBandSlopePeak = (): number => {
+      const bandX = Math.max(2, Math.round(g.visCols * 0.25))
+      const bandY = Math.max(2, Math.round(g.visRows * 0.25))
+      let peak = 0
+      for (let y = g.padRows + 1; y < g.padRows + g.visRows - 1; y++) {
+        for (let x = g.padCols + 1; x < g.padCols + g.visCols - 1; x++) {
+          const ix = x - g.padCols
+          const iy = y - g.padRows
+          const inEdgeBand =
+            ix < bandX || iy < bandY ||
+            ix >= g.visCols - bandX || iy >= g.visRows - bandY
+          if (!inEdgeBand) continue
+          const i = y * g.cols + x
+          const gx = field.cur[i + 1] - field.cur[i - 1]
+          const gy = field.cur[i + g.cols] - field.cur[i - g.cols]
+          const v = Math.hypot(gx, gy) * gain[i]
+          if (v > peak) peak = v
+        }
+      }
+      return peak
+    }
+
+    const FRAME = 1000 / 60
+    let t = 0
+    let drops = 0
+    let outgoing = 0
+    let rebound = 0
+    for (let frame = 0; frame < 200; frame++) {
+      t += FRAME
+      while (drops < RO4_DROP_TIMES_MS.length && t >= RO4_DROP_TIMES_MS[drops]) {
+        addImpulse(field, cx, cy, -RO4_DROP_AMPLITUDES[drops], drops === 0 ? 7 : 4.6)
+        drops++
+      }
+      for (let i = 0; i < WAVE_SUBSTEPS; i++) stepWaveField(field, damp)
+      const p = edgeBandSlopePeak()
+      if (t <= 1400) outgoing = Math.max(outgoing, p)
+      if (t >= 1800) rebound = Math.max(rebound, p)
+    }
+
+    // Sanity: the rings genuinely reached the edge band on the way out…
+    expect(outgoing).toBeGreaterThan(0.005)
+    // …and after they exit, nothing visibly comes back. v5.1's steep sponge
+    // measured ~0.6 here; the impedance-matched sponge stays far below.
+    // eslint-disable-next-line no-console
+    console.log("[edge-reflection] outgoing=" + outgoing.toFixed(5) + " rebound=" + rebound.toFixed(5) + " ratio=" + (rebound / outgoing).toFixed(3))
+    expect(rebound).toBeLessThan(outgoing * 0.3)
+  })
+
+  it("computeSimGeometry: sponge fits inside the off-screen padding on both axes", () => {
+    for (const [w, h] of [[1440, 900], [390, 844], [3440, 1440], [1280, 800]]) {
+      const g = computeSimGeometry(w, h)
+      expect(g.band).toBeLessThanOrEqual(Math.min(g.padCols, g.padRows))
+      expect(g.band).toBeGreaterThanOrEqual(8)
+      expect(g.cols).toBe(g.visCols + 2 * g.padCols)
+      expect(g.rows).toBe(g.visRows + 2 * g.padRows)
+      // padding really is off-screen viewport fraction, not a token strip
+      expect(g.padCols * g.cell).toBeGreaterThanOrEqual(w * 0.3)
+      expect(g.padRows * g.cell).toBeGreaterThanOrEqual(h * 0.3)
+    }
   })
 })
