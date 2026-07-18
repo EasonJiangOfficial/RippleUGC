@@ -86,11 +86,15 @@
 --     floor, so such replicas simply stay STRICTER than the brand requires until
 --     an admin action runs the real capacity check and (if capacity allows)
 --     tightens them. Brand-floor safety is preserved; capacity safety is never
---     silently violated. The owner LEFT JOIN is fail-open on the alignment only:
---     if a replica's userId somehow did not resolve to a User (impossible —
---     Campaign.userId is a required FK), owner."plan" is NULL, the ULTRA skip
---     does not fire, and the row aligns exactly as the pre-skip logic would —
---     so approval-field alignment is NEVER dropped by the added join.
+--     silently violated. The owner plan is resolved with a CORRELATED SUBQUERY
+--     (SELECT plan FROM "User" WHERE id = replica.userId) rather than a FROM-list
+--     JOIN, because Postgres UPDATE ... FROM cannot reference the UPDATE target
+--     (replica) inside a FROM join's ON clause. The subquery is wrapped in
+--     COALESCE(... = 'ULTRA', false) so it is fail-OPEN on the alignment: if a
+--     replica's userId somehow did not resolve to a User (impossible —
+--     Campaign.userId is a required FK), the ULTRA skip does not fire and the
+--     row aligns exactly as the pre-skip logic would. Approval-field alignment
+--     (unconditional SET) is untouched by this cadence-only skip.
 --
 -- Never touches: standalone replicas (master.brandId IS NULL) or
 -- COMMUNITY-org replicas (brand.orgType = 'COMMUNITY') — both fail the JOIN/
@@ -106,8 +110,15 @@ SET
          AND (replica."postIntervalMin" IS NULL OR replica."postIntervalMin" = 120)
          -- ULTRA-owner VA-capacity skip (codex r2-P1): never SHORTEN an
          -- ULTRA-managed creator's cadence without the real capacity check.
+         -- Correlated subquery (not a FROM join) because Postgres UPDATE ... FROM
+         -- cannot reference the target `replica` in a FROM-list ON clause;
+         -- COALESCE(..., false) makes it fail-OPEN (align) if the owner is
+         -- somehow unresolved.
          AND NOT (
-           owner."plan" = 'ULTRA'
+           COALESCE(
+             (SELECT owner."plan" FROM "User" AS owner WHERE owner."id" = replica."userId") = 'ULTRA',
+             false
+           )
            AND master."postIntervalMin" < COALESCE(replica."postIntervalMin", 120)
          )
       THEN master."postIntervalMin"
@@ -115,10 +126,6 @@ SET
   END
 FROM "Campaign" AS master
 INNER JOIN "User" AS brand ON brand."id" = master."brandId"
--- Fail-open owner join: resolves the replica's OWNER plan for the ULTRA skip
--- above. LEFT (not INNER) so a non-resolving userId can never drop a row from
--- the approval-field alignment (userId is a required FK, so this is defensive).
-LEFT JOIN "User" AS owner ON owner."id" = replica."userId"
 WHERE replica."masterCampaignId" = master."id"
   AND master."brandId" IS NOT NULL
   AND brand."orgType" <> 'COMMUNITY';
