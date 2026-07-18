@@ -188,6 +188,34 @@ describe("BrandPaymentsPage — truthfulness invariant (no Wise action affordanc
     expect(screen.queryByText(/select\s+wise/i)).not.toBeInTheDocument();
     expect(screen.queryByText(/connect\s+wise/i)).not.toBeInTheDocument();
   });
+
+  it("renders NO Wise-action instruction in the WISE-selected + !hasConnectedWise amber banner state, but keeps the manual-payout warning", async () => {
+    // Reachable only via legacy/seed/API data: payoutMethod is WISE while Wise is
+    // not connected (no UI can produce this, integration is hard-disabled). The
+    // amber banner that warns a close will fall to manual payout must NOT instruct
+    // the brand to connect/select/set up Wise — that would be an unfulfillable lie.
+    payoutMethodBody = {
+      method: "WISE",
+      hasConnectedWise: false,
+      hasActiveConnectFunding: false,
+    };
+    renderPage();
+
+    // Let the WISE-selected page settle (the payout toggle is present).
+    await waitFor(() =>
+      expect(screen.getByText("Wise (batch payout)")).toBeInTheDocument(),
+    );
+
+    // The operational warning must survive: a close leaves payments for manual payout.
+    expect(
+      screen.getByText(/leave payments for manual payout/i),
+    ).toBeInTheDocument();
+
+    // No action-instructing Wise copy anywhere on the rendered page.
+    expect(screen.queryByText(/set\s*up\s+wise/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/select\s+wise/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/connect\s+wise/i)).not.toBeInTheDocument();
+  });
 });
 
 describe("BrandPaymentsPage — Wise toggle coming-soon marker", () => {
