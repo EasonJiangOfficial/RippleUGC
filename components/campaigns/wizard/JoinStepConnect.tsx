@@ -181,6 +181,12 @@ export function JoinStepConnect({
   const pollingRef = useRef(false);
   const timersRef = useRef<number[]>([]);
   const closeWatchRef = useRef<(() => void) | null>(null);
+  // The live OAuth popup handle for the in-flight desktop connect (null in
+  // same-tab / no-popup mode). Read by the poll finally + 90s cap to decide
+  // whether pendingRef still reflects a genuinely-awaited attempt (rules 1-3):
+  // pendingRef must be true IFF the popup is still open, OR the poll is still
+  // running, OR the spinner is shown — never a HIDDEN pending window.
+  const popupRef = useRef<Window | null>(null);
   const isMountedRef = useRef(true);
   // Latest successful /api/accounts snapshot — read synchronously at connect
   // CLICK time so the poll baseline is captured BEFORE OAuth upserts the new
@@ -209,6 +215,21 @@ export function JoinStepConnect({
       return next;
     } catch {
       return [];
+    }
+  }, []);
+
+  // True IFF the in-flight attempt's OAuth popup is still open. A null handle
+  // means same-tab / no-popup mode (treated as "not open"); an unreadable handle
+  // (cross-origin / COOP severed) is treated as STILL OPEN — matching
+  // watchPopupClosed — so a transient access error never collapses a genuinely
+  // live attempt into a hidden-pending window.
+  const isPopupOpen = useCallback((): boolean => {
+    const popup = popupRef.current;
+    if (!popup) return false;
+    try {
+      return !popup.closed;
+    } catch {
+      return true;
     }
   }, []);
 
@@ -250,8 +271,22 @@ export function JoinStepConnect({
     } finally {
       pollingRef.current = false;
       if (isMountedRef.current) setConnecting(null);
+      // Pending-lifecycle rule 1 (R4-NEW-1): the poll no longer holds the
+      // attempt. If the popup is CLOSED, or there was never a popup (same-tab /
+      // no-popup restore), clear pendingRef too — otherwise a 30-90s HIDDEN
+      // pending window remains (no spinner, no popup) in which a stray
+      // same-origin oauth_complete or cross-tab oauth_signal would pass the
+      // pendingRef guards and record the WRONG platform / paint an unrelated
+      // banner. If the popup is STILL OPEN the user may legitimately be
+      // mid-consent, so keep pendingRef and let the close-watcher (rule 2) own
+      // the lifecycle from here.
+      if (!isPopupOpen()) {
+        pendingRef.current = false;
+        closeWatchRef.current?.();
+        closeWatchRef.current = null;
+      }
     }
-  }, [refreshAccounts]);
+  }, [refreshAccounts, isPopupOpen]);
 
   // Mount: reconcile PFM (covers hosted-success connects + a same-tab redirect
   // that resumed back into the wizard), then show what's connected.
@@ -400,6 +435,10 @@ export function JoinStepConnect({
     (platform: GatedConnectPlatform) => {
       closeWatchRef.current?.();
       closeWatchRef.current = null;
+      // Reset the popup handle up front: a same-tab / popup-blocked launch
+      // (redirect path below) leaves it null so the poll finally / cap treat the
+      // attempt as no-popup mode (rules 1 & 3).
+      popupRef.current = null;
       pendingRef.current = true;
       pendingPlatformRef.current = platform;
       setConnecting(platform);
@@ -425,6 +464,13 @@ export function JoinStepConnect({
       // the same same-tab redirect) — the page is unloading; no watchdogs.
       if (launch.mode === "redirect") return;
 
+      // Track the live popup handle so the poll finally + 90s cap can tell
+      // whether the attempt is still genuinely in progress (popup open) or has
+      // become a hidden-pending window (popup closed).
+      // launchOAuthWithPopupFallback converts a blocked (null) popup into the
+      // redirect path above, so this handle is non-null on the popup path.
+      popupRef.current = launch.window;
+
       // Desktop popup: clear the spinner the instant the user closes/cancels
       // the popup (a cancel emits no OAuth signal).
       closeWatchRef.current = watchPopupClosed(launch.window, () => {
@@ -434,18 +480,27 @@ export function JoinStepConnect({
         if (isMountedRef.current) setConnecting(null);
       });
 
-      // Backstop: never trap the step in a spinner if neither a signal nor a
-      // popup-close ever arrives.
+      // Backstop (pending-lifecycle rule 3): never trap the step in a spinner if
+      // neither a signal nor a popup-close ever arrives. When the popup is
+      // CLOSED or absent, clear the pending attempt UNCONDITIONALLY — there is
+      // no visible attempt, so a lingering pendingRef would be a hidden-pending
+      // window a stray signal could hijack. When the popup is STILL OPEN the
+      // attempt is genuinely in progress (visible to the user), so keep
+      // pendingRef and let the close-watcher / a terminal signal finish it
+      // rather than force-clearing a live consent.
       const cap = window.setTimeout(() => {
+        if (isPopupOpen()) return;
+        pendingRef.current = false;
+        closeWatchRef.current?.();
+        closeWatchRef.current = null;
         if (!pollingRef.current) {
-          pendingRef.current = false;
           if (isMountedRef.current) setConnecting(null);
           void refreshAccounts();
         }
       }, SPINNER_CAP_MS);
       timersRef.current = [...timersRef.current, cap];
     },
-    [masterId, onPersistBeforeRedirect, refreshAccounts],
+    [masterId, onPersistBeforeRedirect, refreshAccounts, isPopupOpen],
   );
 
   const { requestConnect, modalProps } = useConnectWithWarning(runConnect);

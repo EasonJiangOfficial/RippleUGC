@@ -16,7 +16,7 @@
  *        which must render an inline banner in the step (not eject to /accounts).
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { render, screen, waitFor, act } from "@testing-library/react";
+import { render, screen, waitFor, act, fireEvent } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 
 // Bypass the warmup interstitial modal — call runConnect immediately on click.
@@ -29,16 +29,32 @@ vi.mock("@/lib/hooks/useConnectWithWarning", () => ({
 vi.mock("@/components/accounts/ConnectWarmupWarningModal", () => ({
   ConnectWarmupWarningModal: () => null,
 }));
-// Desktop-popup launch: return a popup handle so the signal listeners are the
-// path under test (never a same-tab redirect).
+// Desktop-popup launch: return a SHARED mutable popup handle so the signal
+// listeners are the path under test (never a same-tab redirect), AND tests can
+// flip `popup.closed` + fire the popup-close watcher to exercise the pending
+// lifecycle (rules 1-3). Both names are `mock*`-prefixed so vitest's mock
+// hoisting allows the factory to reference them.
 const mockWatchDispose = vi.fn();
+const mockPopup: {
+  handle: { closed: boolean };
+  onClose: (() => void) | null;
+} = { handle: { closed: false }, onClose: null };
 vi.mock("@/lib/oauth-popup", () => ({
   launchOAuthWithPopupFallback: () => ({
     mode: "popup" as const,
-    window: { closed: false },
+    window: mockPopup.handle,
   }),
-  watchPopupClosed: () => mockWatchDispose,
+  watchPopupClosed: (_popup: unknown, onClose: () => void) => {
+    mockPopup.onClose = onClose;
+    return mockWatchDispose;
+  },
 }));
+
+/** Simulate the user closing the OAuth popup: flip `.closed`, then fire the watcher. */
+function firePopupClose() {
+  mockPopup.handle.closed = true;
+  mockPopup.onClose?.();
+}
 
 import { JoinStepConnect } from "@/components/campaigns/wizard/JoinStepConnect";
 
@@ -80,6 +96,8 @@ function baseProps() {
 beforeEach(() => {
   currentAccounts = [];
   mockWatchDispose.mockClear();
+  mockPopup.handle.closed = false;
+  mockPopup.onClose = null;
 });
 
 afterEach(() => {
@@ -622,6 +640,334 @@ describe("P2-focus — a payload-less focus/nudge must NOT consume the pending c
       ).not.toBeDisabled(),
     );
     expect(props.onPlatformConnected).not.toHaveBeenCalled();
+  });
+});
+
+describe("R5 — pending lifecycle: no HIDDEN-pending window after a nudge-kicked poll (R4-NEW-1)", () => {
+  it("HEADLINE: nudge, poll ends with the popup CLOSED → pending cleared → a later stray cross-tab FAILURE is IGNORED and a stray SUCCESS is NOT recorded", async () => {
+    installFetch();
+    const props = baseProps();
+    render(<JoinStepConnect {...props} />);
+    await waitFor(() =>
+      expect(props.onPlatformConnected).not.toHaveBeenCalled(),
+    );
+
+    // Connect Instagram → pendingRef true, popup open, spinner up.
+    await userEvent.click(
+      screen.getByRole("button", { name: /Connect Instagram/i }),
+    );
+
+    // The account is upserted server-side, and the user CLOSES the popup — but
+    // NO terminal signal ever arrives (only a bare focus nudge). Baseline was
+    // empty, so the nudge-kicked poll detects ig-new on its first attempt and
+    // finishes. Because the popup is closed when the poll ends, pendingRef must
+    // be cleared (rule 1) — no hidden-pending window remains.
+    currentAccounts = [
+      { id: "ig-new", platform: "INSTAGRAM", username: "creator" },
+    ];
+    mockPopup.handle.closed = true;
+
+    act(() => {
+      window.dispatchEvent(new Event("focus"));
+    });
+
+    await waitFor(() =>
+      expect(props.onPlatformConnected).toHaveBeenCalledWith("instagram"),
+    );
+
+    // Hidden-window probe: a stray cross-tab OAuth FAILURE for an unrelated
+    // connect must NOT paint a banner…
+    act(() => {
+      window.dispatchEvent(
+        new StorageEvent("storage", {
+          key: "oauth_signal",
+          newValue: JSON.stringify({
+            type: "oauth_complete",
+            platform: "tiktok",
+            success: false,
+            errorReason: "tiktok_denied",
+          }),
+        }),
+      );
+    });
+    // …and a stray SUCCESS payload for a different platform must NOT be recorded
+    // (it would attach the WRONG account at Finish).
+    act(() => {
+      window.dispatchEvent(
+        new MessageEvent("message", {
+          origin: window.location.origin,
+          data: { type: "oauth_complete", platform: "tiktok", success: true },
+        }),
+      );
+    });
+
+    await new Promise((r) => setTimeout(r, 20));
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(props.onPlatformConnected).not.toHaveBeenCalledWith("tiktok");
+  });
+
+  it("legit slow consent: poll ends with the popup STILL OPEN → pending KEPT → a later verified success records + renders the trial_recycled notice", async () => {
+    installFetch();
+    const props = baseProps();
+    render(<JoinStepConnect {...props} />);
+    await waitFor(() =>
+      expect(props.onPlatformConnected).not.toHaveBeenCalled(),
+    );
+
+    await userEvent.click(
+      screen.getByRole("button", { name: /Connect Instagram/i }),
+    );
+
+    // Popup stays OPEN (user still on the provider consent screen). An account
+    // already exists so the nudge-kicked poll ends promptly, but pendingRef must
+    // be KEPT because the popup is still open (rule 1) — the user may be
+    // mid-consent, and the close-watcher owns the lifecycle from here.
+    currentAccounts = [
+      { id: "ig-x", platform: "INSTAGRAM", username: "creator" },
+    ];
+    act(() => {
+      window.dispatchEvent(new Event("focus"));
+    });
+    await waitFor(() =>
+      expect(props.onPlatformConnected).toHaveBeenCalledWith("instagram"),
+    );
+
+    // A later TERMINAL verified success carrying a downgrade notice is still
+    // processed (pendingRef retained → onSignal not short-circuited).
+    act(() => {
+      window.dispatchEvent(
+        new MessageEvent("message", {
+          origin: window.location.origin,
+          data: {
+            type: "oauth_complete",
+            platform: "instagram",
+            success: true,
+            notice: "trial_recycled",
+          },
+        }),
+      );
+    });
+    const notice = await screen.findByTestId("connect-notice");
+    expect(notice).toHaveTextContent(/your free trial doesn't carry over/i);
+  });
+
+  it("legit slow consent: poll ends with the popup STILL OPEN → pending KEPT → a later DENY still surfaces the error banner (no swallowed-denial regression)", async () => {
+    installFetch();
+    const props = baseProps();
+    render(<JoinStepConnect {...props} />);
+    await waitFor(() =>
+      expect(props.onPlatformConnected).not.toHaveBeenCalled(),
+    );
+
+    await userEvent.click(
+      screen.getByRole("button", { name: /Connect TikTok/i }),
+    );
+
+    // Popup stays OPEN; account appears so the nudge-kicked poll ends promptly
+    // with pending retained (popup open).
+    currentAccounts = [
+      { id: "tt-x", platform: "TIKTOK", username: "creator" },
+    ];
+    act(() => {
+      window.dispatchEvent(new Event("focus"));
+    });
+    await waitFor(() =>
+      expect(props.onPlatformConnected).toHaveBeenCalledWith("tiktok"),
+    );
+
+    // A terminal DENY for the still-open attempt is still surfaced — keeping
+    // pending when the popup is open must NOT reintroduce the swallowed denial.
+    act(() => {
+      window.dispatchEvent(
+        new MessageEvent("message", {
+          origin: window.location.origin,
+          data: {
+            type: "oauth_complete",
+            platform: "tiktok",
+            success: false,
+            errorReason: "tiktok_denied",
+          },
+        }),
+      );
+    });
+    expect(
+      await screen.findByText(/tiktok authorization was denied/i),
+    ).toBeInTheDocument();
+  });
+
+  it("popup closed MID-poll → the watcher defers to the running poll, and the poll finally clears pending (rule 1)", async () => {
+    installFetch();
+    const props = baseProps();
+    render(<JoinStepConnect {...props} />);
+    await waitFor(() =>
+      expect(props.onPlatformConnected).not.toHaveBeenCalled(),
+    );
+
+    await userEvent.click(
+      screen.getByRole("button", { name: /Connect Instagram/i }),
+    );
+
+    currentAccounts = [
+      { id: "ig-x", platform: "INSTAGRAM", username: "creator" },
+    ];
+    // Kick the poll (pollingRef becomes true synchronously)…
+    act(() => {
+      window.dispatchEvent(new Event("focus"));
+    });
+    // …then the popup closes WHILE the poll is running: the close-watcher fires
+    // but defers to the running poll (pollingRef true → early-return); the
+    // poll's finally then observes popup-closed and clears pending.
+    act(() => {
+      firePopupClose();
+    });
+
+    await waitFor(() =>
+      expect(props.onPlatformConnected).toHaveBeenCalledWith("instagram"),
+    );
+
+    // pending cleared → a later stray success for another platform is ignored.
+    act(() => {
+      window.dispatchEvent(
+        new MessageEvent("message", {
+          origin: window.location.origin,
+          data: { type: "oauth_complete", platform: "tiktok", success: true },
+        }),
+      );
+    });
+    await new Promise((r) => setTimeout(r, 20));
+    expect(props.onPlatformConnected).not.toHaveBeenCalledWith("tiktok");
+  });
+
+  it("popup closed with NO poll running → the close-watcher clears pending immediately (rule 2)", async () => {
+    installFetch();
+    const props = baseProps();
+    render(<JoinStepConnect {...props} />);
+    await waitFor(() =>
+      expect(props.onPlatformConnected).not.toHaveBeenCalled(),
+    );
+
+    await userEvent.click(
+      screen.getByRole("button", { name: /Connect Instagram/i }),
+    );
+    // Spinner up, pending, and no poll running (no nudge fired).
+    expect(
+      screen.getByRole("button", { name: /^Continue$/i }),
+    ).toBeDisabled();
+
+    // User closes the popup with no poll in flight → watcher clears pending +
+    // spinner.
+    act(() => {
+      firePopupClose();
+    });
+    await waitFor(() =>
+      expect(
+        screen.getByRole("button", { name: /^Continue$/i }),
+      ).not.toBeDisabled(),
+    );
+
+    // pending cleared → a later stray failure is ignored (no banner).
+    act(() => {
+      window.dispatchEvent(
+        new StorageEvent("storage", {
+          key: "oauth_signal",
+          newValue: JSON.stringify({
+            type: "oauth_complete",
+            platform: "instagram",
+            success: false,
+            errorReason: "instagram_denied",
+          }),
+        }),
+      );
+    });
+    await new Promise((r) => setTimeout(r, 20));
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("90s cap with the popup CLOSED clears pending (rule 3) — a later stray signal is ignored", async () => {
+    vi.useFakeTimers();
+    try {
+      installFetch();
+      const props = baseProps();
+      await act(async () => {
+        render(<JoinStepConnect {...props} />);
+      });
+
+      act(() => {
+        fireEvent.click(
+          screen.getByRole("button", { name: /Connect Instagram/i }),
+        );
+      });
+      expect(
+        screen.getByRole("button", { name: /^Continue$/i }),
+      ).toBeDisabled();
+
+      // The popup is closed but neither a signal nor the watcher cleared pending
+      // (e.g. an unreadable handle that only later reads closed). The 90s hard
+      // cap must clear the pending attempt because the popup is no longer open.
+      mockPopup.handle.closed = true;
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(90_000);
+      });
+
+      // Spinner cleared…
+      expect(
+        screen.getByRole("button", { name: /^Continue$/i }),
+      ).not.toBeDisabled();
+      // …and pending cleared → a later stray success is ignored.
+      act(() => {
+        window.dispatchEvent(
+          new MessageEvent("message", {
+            origin: window.location.origin,
+            data: { type: "oauth_complete", platform: "tiktok", success: true },
+          }),
+        );
+      });
+      await act(async () => {
+        await Promise.resolve();
+      });
+      expect(props.onPlatformConnected).not.toHaveBeenCalledWith("tiktok");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("90s cap with the popup STILL OPEN retains pending (rule 3) — a later verified success is still recorded", async () => {
+    vi.useFakeTimers();
+    try {
+      installFetch();
+      const props = baseProps();
+      await act(async () => {
+        render(<JoinStepConnect {...props} />);
+      });
+
+      act(() => {
+        fireEvent.click(
+          screen.getByRole("button", { name: /Connect TikTok/i }),
+        );
+      });
+
+      // Popup stays OPEN across the 90s cap: a genuinely-visible attempt, so the
+      // cap must NOT clear pending.
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(90_000);
+      });
+
+      // A later verified success is still processed (pending retained).
+      act(() => {
+        window.dispatchEvent(
+          new MessageEvent("message", {
+            origin: window.location.origin,
+            data: { type: "oauth_complete", platform: "tiktok", success: true },
+          }),
+        );
+      });
+      await act(async () => {
+        await Promise.resolve();
+      });
+      expect(props.onPlatformConnected).toHaveBeenCalledWith("tiktok");
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 
