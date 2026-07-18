@@ -295,6 +295,14 @@ describe("CommunityDashboardPage — Members section removal", () => {
     expect(
       screen.getByTestId("alert-strip").getAttribute("data-variant"),
     ).toBe("community");
+
+    // Top Videos + Latest Posts render as TWO SMALLER BLOCKS side by side
+    // (owner 2026-07-17: "just like how it is on the brand side") — same
+    // parent grid, lg:grid-cols-2, not two stacked full-width sections.
+    const topVideosEl = screen.getByTestId("top-videos");
+    const latestPostsEl = screen.getByTestId("latest-posts");
+    expect(topVideosEl.parentElement).toBe(latestPostsEl.parentElement);
+    expect(topVideosEl.parentElement?.className).toContain("lg:grid-cols-2");
   });
 
   it("hands the leader payload's per-member earnings through to the leaderboard entries", async () => {

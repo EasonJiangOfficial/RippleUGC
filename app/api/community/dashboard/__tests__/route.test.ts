@@ -219,13 +219,14 @@ describe("GET /api/community/dashboard · cross-campaign aggregation (BUG A)", (
     expect(byId["creator-a"].totalEarnings).toBe(300);
     expect(byId["creator-b"].totalEarnings).toBe(0);
 
-    // COMMUNITY UNCHANGED: the multi-campaign visuals 9–12 stand; the brand-only
-    // single-campaign bundle is NEVER attached, and the brand campaign-name
-    // resolver is NEVER invoked on the community path.
-    expect(body.campaigns.brandCampaign).toBeUndefined();
-    expect(body.campaigns.performance).toBeDefined();
-    expect(body.campaigns.brands).toBeDefined();
-    expect(body.campaigns.leaderboard).toBeDefined();
+    // COMMUNITY: the `campaigns` bundle (visuals 9–12) is OMITTED entirely —
+    // owner 2026-07-17 dropped the per-campaign-name lens from the community
+    // dashboard ("there are multiple campaigns that a creator in the
+    // community is linked to. Not just one campaign"), and `buildOrgDashboard`
+    // now skips the underlying `aggregateCampaigns` Prisma aggregation for
+    // community rather than compute a payload the client discards. The brand
+    // campaign-name resolver is NEVER invoked on the community path either.
+    expect(body.campaigns).toBeUndefined();
     expect(mockPrisma.campaign.findFirst).not.toHaveBeenCalled();
   });
 

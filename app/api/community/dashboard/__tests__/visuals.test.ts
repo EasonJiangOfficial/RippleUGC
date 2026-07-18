@@ -1,9 +1,9 @@
 /**
- * Integration tests for the 16-visual community-LEADER dashboard payload.
+ * Integration tests for the community-LEADER dashboard payload.
  *
  * Companion to `route.test.ts` (which covers the legacy flat totals + the BUG A
  * cross-campaign grouping). This file asserts the REDESIGNED payload: every one
- * of the 16 visuals' data is present, shaped, and correctly aggregated, the
+ * of the visuals' data is present, shaped, and correctly aggregated, the
  * route is `requireCommunityLeader`-guarded, and the leader-only earnings
  * metrics flow only through the leader path.
  *
@@ -14,8 +14,11 @@
  *   - hero (16): all-time totals + 30d-vs-prior-30d ▲/▼ deltas.
  *   - trends (1–4): views-by-platform (stacked), cadence, earnings, new members.
  *   - creators (5–8): activity split, engagement, momentum, avg views.
- *   - campaigns (9–12): per-campaign perf, creators-per-campaign, brands,
- *     campaign leaderboard.
+ *   - campaigns (9–12): REMOVED from the community payload entirely (owner
+ *     2026-07-17). `body.campaigns` is always `undefined` here — the
+ *     aggregation's own computation is unit-tested in
+ *     `lib/community/dashboard/__tests__/campaigns.test.ts` and exercised
+ *     end-to-end on the BRAND route instead.
  *   - content (13–15): top videos (thumbnails), platform donut, view histogram.
  *
  * Money privacy: every earnings number here is a leader-only METRIC. The
@@ -174,7 +177,7 @@ describe("GET /api/community/dashboard · leader guard", () => {
 // ───────────────────────── empty community → full shape ────────────────────
 
 describe("GET /api/community/dashboard · empty community", () => {
-  it("returns every visual bundle fully shaped and zeroed (no gaps)", async () => {
+  it("returns every visual bundle fully shaped and zeroed, EXCEPT campaigns (never shipped for community)", async () => {
     stubLeader();
     mockPrisma.brandMembership.findMany.mockResolvedValue([]);
 
@@ -222,13 +225,12 @@ describe("GET /api/community/dashboard · empty community", () => {
     expect(body.creators.momentum).toEqual([]);
     expect(body.creators.avgViews).toEqual([]);
 
-    // campaigns (9–12)
-    expect(body.campaigns).toEqual({
-      performance: [],
-      creatorsPerCampaign: [],
-      brands: [],
-      leaderboard: [],
-    });
+    // campaigns (9–12): OMITTED entirely for community — owner 2026-07-17
+    // dropped the per-campaign-name lens ("there are multiple campaigns that
+    // a creator in the community is linked to. Not just one campaign"), and
+    // `buildOrgDashboard` now skips the aggregation for community rather than
+    // ship a payload the client discards (see lib/dashboard/org-dashboard.ts).
+    expect(body.campaigns).toBeUndefined();
 
     // content (13–15): donut + histogram are present-but-zeroed.
     expect(body.content.topVideos).toEqual([]);
@@ -593,52 +595,31 @@ describe("GET /api/community/dashboard · 16 visuals (populated)", () => {
     expect(byId.bob.avgViews).toBe(500);
   });
 
-  it("campaigns 9 (performance): views/videos/earnings grouped by campaign name", async () => {
+  // campaigns (9–12) were REMOVED from the community payload on owner request
+  // 2026-07-17 ("there are multiple campaigns that a creator in the community
+  // is linked to. Not just one campaign") — `buildOrgDashboard` no longer
+  // calls `aggregateCampaigns` for community (lib/dashboard/org-dashboard.ts),
+  // so `body.campaigns` is always `undefined` here even though this `beforeEach`
+  // seeds REAL campaign-attributed ScheduledPost rows ("Summer Drop", BrandX,
+  // Alice + Bob) — proving the omission is a deliberate skip, not just "no
+  // data to aggregate". The aggregation's OWN computation (grouping by
+  // campaign name, brand rollup, leaderboard ranking, dedup, pay) remains
+  // fully covered at the unit level in
+  // lib/community/dashboard/__tests__/campaigns.test.ts and end-to-end for
+  // the BRAND route in app/api/brand/dashboard/__tests__/route.test.ts.
+  it("campaigns (9-12): omitted entirely for community, even with real attributed campaign data present", async () => {
     const res = await GET(req());
     const body = await res.json();
-    const summer = body.campaigns.performance.find(
-      (r: { campaign: string }) => r.campaign === "Summer Drop",
-    );
-    expect(summer).toBeTruthy();
-    // Attributed: Alice's 10k uv1 video (paid 300) + Bob's 500 standalone (no pay).
-    expect(summer.views).toBe(10_500);
-    expect(summer.videos).toBe(2);
-    expect(summer.earnings).toBe(300);
-    expect(summer.creatorCount).toBe(2);
-  });
-
-  it("campaigns 10 (creators per campaign): distinct creators", async () => {
-    const res = await GET(req());
-    const body = await res.json();
-    const row = body.campaigns.creatorsPerCampaign.find(
-      (r: { campaign: string }) => r.campaign === "Summer Drop",
-    );
-    expect(row.creatorCount).toBe(2);
-  });
-
-  it("campaigns 11 (brand breakdown): views/earnings rolled up to brand", async () => {
-    const res = await GET(req());
-    const body = await res.json();
-    const brandX = body.campaigns.brands.find(
-      (r: { brand: string }) => r.brand === "BrandX",
-    );
-    expect(brandX).toMatchObject({
-      brand: "BrandX",
-      views: 10_500,
-      earnings: 300,
-      creatorCount: 2,
-    });
-  });
-
-  it("campaigns 12 (campaign leaderboard): ranked by views, exposes earnings", async () => {
-    const res = await GET(req());
-    const body = await res.json();
-    expect(body.campaigns.leaderboard[0]).toMatchObject({
-      rank: 1,
-      campaign: "Summer Drop",
-      views: 10_500,
-      earnings: 300,
-    });
+    expect(body.campaigns).toBeUndefined();
+    // The attribution query (`campaignId: { not: null }`) never fires for
+    // community — only the members-rollup shape of scheduledPost.findMany
+    // runs (the `else` branch of the mock's mockImplementation above).
+    for (const call of mockPrisma.scheduledPost.findMany.mock.calls) {
+      const where = call[0]?.where as { campaignId?: unknown } | undefined;
+      expect(
+        where?.campaignId && typeof where.campaignId === "object",
+      ).toBeFalsy();
+    }
   });
 
   it("content 13 (top videos): ordered by views desc, proxied thumbnails + creator", async () => {
