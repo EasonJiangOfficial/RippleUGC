@@ -1430,7 +1430,7 @@ export default function BrandCreatorPaymentsPage() {
         {/* Prerequisite CTAs — deep-link to the setup flows above (the funding card). */}
         {!hasConnectedWise && payoutMethod !== "WISE" && (
           <p className="mt-2 text-xs text-themed-dim">
-            Connect Wise in the card above to pay creators from your Wise balance.
+            Select Wise below — the card above becomes the Wise connect card, and creators are paid from your Wise balance.
           </p>
         )}
         {!hasActiveConnectFunding && payoutMethod !== "STRIPE_CONNECT" && (
