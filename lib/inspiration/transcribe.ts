@@ -100,7 +100,10 @@ export async function transcribeFromUrlWithOutcome(
   try {
     const { text, durationSec } = await requestGroqTranscription(
       { url },
-      { signal: AbortSignal.timeout(TRANSCRIBE_TIMEOUT_MS) },
+      {
+        signal: AbortSignal.timeout(TRANSCRIBE_TIMEOUT_MS),
+        attributionReason: "inspiration-transcription",
+      },
     );
     const trimmed = text.trim();
     // Whitespace-only text still PROCESSED audio, so carry Groq's duration on

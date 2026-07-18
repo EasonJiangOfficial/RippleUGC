@@ -15,6 +15,8 @@
  */
 
 import { meterOpenAiEmbedding } from "@/lib/capacity/instrument";
+import { meterUsage } from "@/lib/usage/meter";
+import { systemAttributionKey } from "@/lib/usage/attribution";
 
 export const EMBEDDING_MODEL = "text-embedding-3-small";
 export const EMBEDDING_DIMENSIONS = 1536;
@@ -46,6 +48,10 @@ export async function embedText(text: string): Promise<number[] | null> {
   // characters (~4 chars/token) to stay well under the limit.
   const truncated = input.slice(0, 30_000);
 
+  // Captured BEFORE the provider call (cost-dashboard meter.ts contract) so a
+  // request straddling a month boundary books to the month the work started.
+  const occurredAt = new Date();
+
   const res = await fetch(`${OPENAI_BASE}/embeddings`, {
     method: "POST",
     headers: {
@@ -70,6 +76,7 @@ export async function embedText(text: string): Promise<number[] | null> {
 
   const json = (await res.json()) as {
     data?: Array<{ embedding?: number[] }>;
+    usage?: { total_tokens?: number; prompt_tokens?: number };
   };
   const vector = json.data?.[0]?.embedding;
   if (!Array.isArray(vector) || vector.length !== EMBEDDING_DIMENSIONS) {
@@ -77,8 +84,28 @@ export async function embedText(text: string): Promise<number[] | null> {
       `OpenAI embeddings returned an unexpected vector (len=${vector?.length ?? 0})`,
     );
   }
-  // Capacity metering — approx token usage from the (truncated) input length.
-  // Fire-and-forget, fail-open.
+  // Capacity metering (Redis quota watcher) — approx token usage from the
+  // (truncated) input length. Fire-and-forget, fail-open. Kept alongside the
+  // cost-dashboard meter below — different systems, different consumers.
   meterOpenAiEmbedding(truncated.length);
+
+  // Cost-dashboard metering — this is background enrichment (Inspiration
+  // Creators corpus), not a single user's own action, so it's attributed
+  // system:*, never an invented user (design doc contract). Prefer OpenAI's
+  // real reported token count; fall back to the same ~4-chars/token estimate
+  // used above, flagged estimatedQty so the UI never presents it as exact.
+  const realTokens = json.usage?.total_tokens ?? json.usage?.prompt_tokens;
+  const quantity = realTokens ?? Math.ceil(truncated.length / 4);
+  await meterUsage({
+    attributionKey: systemAttributionKey("inspiration-embeddings"),
+    occurredAt,
+    provider: "openai",
+    operation: "embedding",
+    model: EMBEDDING_MODEL,
+    unit: "input_token",
+    quantity,
+    estimatedQty: realTokens === undefined,
+  });
+
   return vector;
 }

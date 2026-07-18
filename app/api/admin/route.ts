@@ -13,8 +13,7 @@ import { requireAdmin } from "@/lib/admin-auth";
 import { ADMIN_OVERRIDE_SUBSCRIPTION_ID, cancelStripeSubscription } from "@/lib/plan";
 import { demoteUltraDriveFolders } from "@/lib/drive/demote-ultra-folders";
 import { z } from "zod";
-import { PRICING } from "@/lib/pricing-display";
-import { PLANS } from "@/lib/stripe";
+import { monthlyRevenueForSubscription } from "@/lib/pricing-revenue";
 import { COMMUNITY_ORG_TYPE } from "@/lib/community/constants";
 import { withJsonErrorBoundary, parseJsonBody } from "@/lib/api/json-boundary";
 
@@ -80,25 +79,11 @@ function mapUserRow(
   };
 }
 
-export function monthlyRevenueForSubscription(user: {
-  plan: string;
-  stripePriceId: string | null;
-}): number {
-  switch (user.stripePriceId) {
-    case PLANS.PRO.monthlyPriceId:
-      return PRICING.pro.monthly;
-    case PLANS.PRO.yearlyPriceId:
-      return PRICING.pro.yearlyMonthly;
-    case PLANS.MAX.monthlyPriceId:
-      return PRICING.max.monthly;
-    case PLANS.MAX.yearlyPriceId:
-      return PRICING.max.yearlyMonthly;
-    default:
-      if (user.plan === "PRO") return PRICING.pro.monthly;
-      if (user.plan === "MAX") return PRICING.max.monthly;
-      return 0;
-  }
-}
+// monthlyRevenueForSubscription now lives in lib/pricing-revenue.ts (PR #898 N6
+// moved it out of lib/pricing-display.ts so the Stripe SDK stays out of client
+// bundles) — re-exported here for backward compatibility with any existing
+// import of this name from this file (e.g. app/api/admin/__tests__/revenue.test.ts).
+export { monthlyRevenueForSubscription };
 
 // ─── GET — return stats ──────────────────────────────────────────────────────
 

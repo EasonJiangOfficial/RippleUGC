@@ -605,6 +605,7 @@ async function processCampaign(args: {
               },
             },
             now,
+            userId,
           );
           if (generated) {
             script = clampScript(generated.script);

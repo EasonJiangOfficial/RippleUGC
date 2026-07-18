@@ -1453,6 +1453,7 @@ const worker = !publishActive ? null : new Worker<PublishJobData>(
         ) {
           await sendFailureEmail(post.user.email, scheduledPostId, targetSummaries, {
             firstName,
+            userId: post.userId,
           }).catch((e) =>
             console.error("[worker] Failed to enqueue failure email:", e),
           );
@@ -1464,7 +1465,7 @@ const worker = !publishActive ? null : new Worker<PublishJobData>(
             post.user.email,
             scheduledPostId,
             targetSummaries,
-            { firstName },
+            { firstName, userId: post.userId },
           ).catch((e) =>
             console.error("[worker] Failed to send success email:", e),
           );
