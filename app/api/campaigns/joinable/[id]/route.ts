@@ -90,13 +90,20 @@ async function getHandler(_req: Request, { params }: Params) {
     );
   }
 
-  // A creator can't join a master they OWN — surface it cleanly at entry rather
-  // than letting them fill the whole wizard for a guaranteed finish rejection.
-  if (master.userId === userId) {
+  // SELF-JOIN IS ALLOWED for STANDALONE masters (owner report 2026-07-17, NARROWED
+  // after Codex R2 #1): a creator who OWNS this open STANDALONE (brandId null)
+  // master may preview and run the wizard exactly like any other creator — the
+  // finish-commit (POST .../join) creates their own linked replica without ever
+  // mutating the master. But a BRANDED master the caller OWNS is rejected at entry
+  // so the wizard never opens for it: its replica would take the org-root
+  // userId===brandId shape → filtered out of every creator surface / rejected by
+  // the post + draft writers (an unusable campaign). Mirrors the finish-commit's
+  // OWN_CAMPAIGN guard so entry and finish agree.
+  if (master.userId === userId && master.brandId !== null) {
     return NextResponse.json(
       {
         error:
-          "This is a campaign you created — it's already yours. To test joining, use a different creator account.",
+          "This campaign belongs to your brand — it's already yours. Manage it from your brand's campaigns instead of joining it.",
       },
       { status: 404 },
     );
