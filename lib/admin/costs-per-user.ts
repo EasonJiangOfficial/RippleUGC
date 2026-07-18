@@ -397,6 +397,25 @@ export async function getCostsPerUser(opts: GetCostsPerUserOptions): Promise<Cos
   // Sort desc by estCostCents (spec: "table sorted estCost desc").
   rows.sort((a, b) => b.estCostCents - a.estCostCents || a.userId.localeCompare(b.userId));
 
+  // PFM invariant guard. allocatePfmFlatFee spreads the flat $50 across EVERY
+  // PFM-accepted-target owner (countPfmAcceptedTargetsByUser is intentionally
+  // un-creator-scoped so no PFM spend is missed), but some of those owners are
+  // excluded from the reported rows — an adminRole:"ADMIN" creator dogfooding
+  // via PFM, a non-CREATOR poster (both dropped by the creator-scope filter in
+  // fetchUserIdentities/candidatePayingUsers), or a candidate removed by the
+  // zero-everything filter above. Their allocated share is accumulated into
+  // NEITHER pfmCentsTotal (survivors only) NOR the allocator's unallocatedCents
+  // (which is 0 the moment any target exists), so it would silently vanish and
+  // break the design invariant Σ byCategory.pfmCents + unallocatedCents === 5000
+  // at the API/rollup level (allocatePfmFlatFee only guarantees it internally).
+  // Fold every excluded owner's share back into unallocatedCents to restore it.
+  const reportedUserIds = new Set(rows.map((r) => r.userId));
+  let pfmFoldedBackCents = 0;
+  for (const [userId, cents] of pfmAllocation.allocated) {
+    if (!reportedUserIds.has(userId)) pfmFoldedBackCents += cents;
+  }
+  const unallocatedCents = pfmAllocation.unallocatedCents + pfmFoldedBackCents;
+
   // Full-set totals BEFORE pagination — the accumulators above already cover
   // every candidate, independent of row order/pagination below.
   const totalUsers = rows.length;
@@ -419,7 +438,7 @@ export async function getCostsPerUser(opts: GetCostsPerUserOptions): Promise<Cos
     page: opts.page,
     limit: opts.limit,
     totalUsers,
-    unallocatedCents: pfmAllocation.unallocatedCents,
+    unallocatedCents,
     byCategory: {
       usageCents: usageCentsTotal,
       storageCents: storageCentsTotal,

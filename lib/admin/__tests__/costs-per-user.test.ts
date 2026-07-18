@@ -219,6 +219,52 @@ describe("getCostsPerUser", () => {
     expect(rowA.marginCents).toBe(rowA.currentMrrCents - rowA.estCostCents);
   });
 
+  it("PFM invariant: a target owned ONLY by an excluded admin-role owner (no surviving row) folds its $50 share back into unallocatedCents (byCategory.pfmCents + unallocatedCents === 5000)", async () => {
+    // Reproduces the confirmed defect: countPfmAcceptedTargetsByUser is not
+    // creator-scoped, so allocatePfmFlatFee hands the whole $50 to u-admin, but
+    // u-admin is never a reported candidate (adminRole ADMIN is filtered out of
+    // candidatePayingUsers AND it has no usage/posts/storage to surface it via
+    // fetchUserIdentities). Before the fix the share vanished:
+    // byCategory.pfmCents === 0 AND unallocatedCents === 0 (sum 0, not 5000).
+    mocks.prisma.postTarget.findMany.mockResolvedValueOnce([
+      { scheduledPost: { userId: "u-admin" } },
+    ]);
+    // No scheduledPost / usage / storage / paying candidate anywhere → no rows.
+    const result = await getCostsPerUser({ month: CURRENT_MONTH, page: 1, limit: 20 });
+    expect(result.rows).toEqual([]);
+    expect(result.byCategory.pfmCents).toBe(0);
+    expect(result.unallocatedCents).toBe(5000);
+    expect(result.byCategory.pfmCents + result.unallocatedCents).toBe(5000);
+  });
+
+  it("PFM invariant: a mix of one surviving creator + one excluded owner keeps Σ pfmCents + unallocatedCents === 5000 (excluded owner's 2500 folded back, surviving creator keeps only its own 2500)", async () => {
+    // u-a (a real creator, surfaced via a post this month) and u-admin (excluded)
+    // each own exactly one PFM target → 2500/2500 even split. Only u-a's 2500
+    // may appear in byCategory.pfmCents; u-admin's 2500 folds into unallocated.
+    mocks.prisma.postTarget.findMany.mockResolvedValueOnce([
+      { scheduledPost: { userId: "u-a" } },
+      { scheduledPost: { userId: "u-admin" } },
+    ]);
+    mocks.prisma.scheduledPost.groupBy.mockResolvedValueOnce([
+      { userId: "u-a", _count: { _all: 1 } },
+    ]);
+    // 1st user.findMany = candidatePayingUsers (none), 2nd = fetchUserIdentities([u-a]).
+    mocks.prisma.user.findMany
+      .mockReset()
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([
+        { id: "u-a", name: "A", email: "a@x.com", plan: "FREE", ...CANDIDATE_SELECT_FIELDS },
+      ])
+      .mockResolvedValue([]);
+    const result = await getCostsPerUser({ month: CURRENT_MONTH, page: 1, limit: 20 });
+    expect(result.rows).toHaveLength(1);
+    expect(result.rows[0].userId).toBe("u-a");
+    expect(result.rows[0].estCostCents).toBe(2500); // only its OWN share
+    expect(result.byCategory.pfmCents).toBe(2500);
+    expect(result.unallocatedCents).toBe(2500); // u-admin's share folded back
+    expect(result.byCategory.pfmCents + result.unallocatedCents).toBe(5000);
+  });
+
   it("zero-PFM-target month: whole $50 is unallocated, no row gets a PFM component", async () => {
     mocks.prisma.scheduledPost.groupBy.mockResolvedValueOnce([{ userId: "u-a", _count: { _all: 1 } }]);
     mocks.prisma.user.findMany.mockResolvedValueOnce([
