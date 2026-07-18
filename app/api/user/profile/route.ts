@@ -39,6 +39,11 @@ const updateSchema = z
     emailOnCreatorAlerts: z.boolean().optional(),
     emailOnPerformance: z.boolean().optional(),
     autoLoadTrendingFormats: z.boolean().optional(),
+    // Dashboard-blocks self-hide (2026-07-17) — mirrors the org-level
+    // showMemberDashboardRoadmap/Todos toggles but scoped to just this
+    // creator's own /dashboard. See lib/creator/dashboard-block-visibility.ts.
+    hideDashboardRoadmap: z.boolean().optional(),
+    hideDashboardTodos: z.boolean().optional(),
   })
   .refine(
     (v) =>
@@ -50,7 +55,9 @@ const updateSchema = z
       v.emailOnPostReminder !== undefined ||
       v.emailOnCreatorAlerts !== undefined ||
       v.emailOnPerformance !== undefined ||
-      v.autoLoadTrendingFormats !== undefined,
+      v.autoLoadTrendingFormats !== undefined ||
+      v.hideDashboardRoadmap !== undefined ||
+      v.hideDashboardTodos !== undefined,
     { message: "No fields to update" },
   );
 
@@ -86,6 +93,8 @@ export async function PATCH(req: NextRequest) {
     emailOnCreatorAlerts?: boolean;
     emailOnPerformance?: boolean;
     autoLoadTrendingFormats?: boolean;
+    hideDashboardRoadmap?: boolean;
+    hideDashboardTodos?: boolean;
   } = {};
   if (parsed.data.name !== undefined) data.name = parsed.data.name;
   // Persist the creator About with real blank→null normalization (never "").
@@ -105,6 +114,10 @@ export async function PATCH(req: NextRequest) {
     data.emailOnPerformance = parsed.data.emailOnPerformance;
   if (parsed.data.autoLoadTrendingFormats !== undefined)
     data.autoLoadTrendingFormats = parsed.data.autoLoadTrendingFormats;
+  if (parsed.data.hideDashboardRoadmap !== undefined)
+    data.hideDashboardRoadmap = parsed.data.hideDashboardRoadmap;
+  if (parsed.data.hideDashboardTodos !== undefined)
+    data.hideDashboardTodos = parsed.data.hideDashboardTodos;
 
   const user = await prisma.user.update({
     where: { id: userId! },
@@ -122,6 +135,8 @@ export async function PATCH(req: NextRequest) {
       emailOnCreatorAlerts: true,
       emailOnPerformance: true,
       autoLoadTrendingFormats: true,
+      hideDashboardRoadmap: true,
+      hideDashboardTodos: true,
     },
   });
 
@@ -155,6 +170,8 @@ export async function GET() {
       emailOnCreatorAlerts: true,
       emailOnPerformance: true,
       autoLoadTrendingFormats: true,
+      hideDashboardRoadmap: true,
+      hideDashboardTodos: true,
       _count: {
         select: {
           connectedAccounts: true,

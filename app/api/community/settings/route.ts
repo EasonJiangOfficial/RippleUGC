@@ -33,6 +33,10 @@ const communityFields = {
   // is a community concept, so the brand route must never read or persist it
   // (codex round-2 finding 17). See prisma/schema.prisma User.opportunitiesEnabled.
   opportunitiesEnabled: true,
+  // Member-dashboard visibility toggles (Settings → Features) — see
+  // prisma/schema.prisma User.showMemberDashboardRoadmap/showMemberDashboardTodos.
+  showMemberDashboardRoadmap: true,
+  showMemberDashboardTodos: true,
 } as const;
 
 const hexColor = z
@@ -59,6 +63,15 @@ const patchSchema = z.object({
   // like roadmapEnabled/alertsEnabled (gate below). The brand settings route
   // intentionally omits this field (codex round-2 finding 17).
   opportunitiesEnabled: z.boolean().optional(),
+  // Member-dashboard visibility toggles (Settings → Features): hide the
+  // Roadmap tab and/or the combined To-dos + Weekly-goals tabs on MEMBER
+  // dashboards. UNLIKE roadmapEnabled/alertsEnabled/opportunitiesEnabled,
+  // these do NOT take any feature out of effect — the underlying
+  // roadmap/to-dos/weekly-goals stay fully functional everywhere else. Still
+  // owner-only (gate below) — an org-wide dashboard-declutter decision.
+  // See prisma/schema.prisma User.showMemberDashboardRoadmap/showMemberDashboardTodos.
+  showMemberDashboardRoadmap: z.boolean().optional(),
+  showMemberDashboardTodos: z.boolean().optional(),
   brandColors: z
     .object({
       primary: hexColor,
@@ -125,7 +138,9 @@ export async function PATCH(req: NextRequest) {
   if (
     (parsed.data.roadmapEnabled !== undefined ||
       parsed.data.alertsEnabled !== undefined ||
-      parsed.data.opportunitiesEnabled !== undefined) &&
+      parsed.data.opportunitiesEnabled !== undefined ||
+      parsed.data.showMemberDashboardRoadmap !== undefined ||
+      parsed.data.showMemberDashboardTodos !== undefined) &&
     teamRole !== "OWNER"
   ) {
     return NextResponse.json(
