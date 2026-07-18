@@ -1,0 +1,130 @@
+"use client";
+
+/**
+ * Member-dashboard visibility card (2026-07-17 owner directive).
+ *
+ * TWO independent org toggles controlling what shows on a MEMBER's own
+ * /dashboard: the Roadmap tab (community/brand next-up card) and the
+ * combined To-dos + Weekly-goals tabs. Deliberately kept separate from
+ * FeaturesSettingsCard: those toggles (roadmapEnabled/alertsEnabled/
+ * opportunitiesEnabled) are MASTER feature switches that take a whole
+ * feature out of effect; these two only hide a dashboard block — the
+ * underlying roadmap/to-dos/weekly-goals stay fully functional everywhere
+ * else (community-view member tabs, notifications, progress tracking).
+ *
+ * AuthZ mirrors the Features card exactly (owner-only PATCH — see
+ * app/api/{brand,community}/settings/route.ts) even though the visual
+ * language borrows from VisibilitySettingsCard — this is a per-org,
+ * program-wide decision, not a personal preference.
+ *
+ * A creator can ALSO self-hide either block for just themselves regardless
+ * of this org setting (see the "Hide" affordance on CreatorWorkspaceHub,
+ * persisted via PATCH /api/user/profile) — the org setting always wins the
+ * OTHER direction (org-off supersedes a creator's own "on").
+ */
+import { useEffect, useState } from "react";
+import { Card } from "@/components/shadcn/card";
+import { Button } from "@/components/ui/Button";
+import { Toggle } from "@/components/ui/Toggle";
+import { useToast } from "@/lib/toast-context";
+import { safeJson } from "@/lib/safe-json";
+import { LayoutDashboard, Save } from "lucide-react";
+
+interface MemberDashboardVisibilityShape {
+  showMemberDashboardRoadmap?: boolean;
+  showMemberDashboardTodos?: boolean;
+}
+
+export function MemberDashboardVisibilityCard({ endpoint }: { endpoint: string }) {
+  const toast = useToast();
+  const [showRoadmap, setShowRoadmap] = useState(true);
+  const [showTodos, setShowTodos] = useState(true);
+  const [isSaving, setIsSaving] = useState(false);
+
+  useEffect(() => {
+    let cancelled = false;
+    fetch(endpoint)
+      .then((r) => (r.ok ? safeJson<MemberDashboardVisibilityShape>(r) : null))
+      .then((raw) => {
+        if (cancelled || !raw) return;
+        setShowRoadmap(raw.showMemberDashboardRoadmap ?? true);
+        setShowTodos(raw.showMemberDashboardTodos ?? true);
+      })
+      .catch(() => {
+        /* leave defaults; the parent surfaces load errors for its own fields */
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [endpoint]);
+
+  const handleSave = async () => {
+    setIsSaving(true);
+    try {
+      const res = await fetch(endpoint, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          showMemberDashboardRoadmap: showRoadmap,
+          showMemberDashboardTodos: showTodos,
+        }),
+      });
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({ error: "Request failed" }));
+        throw new Error(
+          typeof data.error === "string" ? data.error : "Failed to save",
+        );
+      }
+      const raw = (await res.json()) as MemberDashboardVisibilityShape;
+      setShowRoadmap(raw.showMemberDashboardRoadmap ?? showRoadmap);
+      setShowTodos(raw.showMemberDashboardTodos ?? showTodos);
+      toast.success("Member dashboard settings saved");
+    } catch (err: unknown) {
+      const message =
+        err instanceof Error ? err.message : "Failed to save dashboard settings";
+      toast.error(message);
+    } finally {
+      setIsSaving(false);
+    }
+  };
+
+  return (
+    <Card className="p-5">
+      <div className="flex items-center gap-3 mb-6 pb-4 border-b border-themed">
+        <LayoutDashboard className="h-5 w-5 text-blue-500 dark:text-blue-400" />
+        <h2 className="text-base font-semibold text-themed">Member dashboard</h2>
+      </div>
+
+      <div className="space-y-5">
+        <Toggle
+          checked={showRoadmap}
+          onChange={setShowRoadmap}
+          tone="blue"
+          testId="show-member-dashboard-roadmap-toggle"
+          label="Show onboarding roadmap"
+          description="The Roadmap tab on each member's dashboard, showing their next-up steps in your community/brand roadmap. Turning this off only hides it from the dashboard — the roadmap itself, notifications, and progress tracking are unaffected."
+        />
+        <Toggle
+          checked={showTodos}
+          onChange={setShowTodos}
+          tone="blue"
+          testId="show-member-dashboard-todos-toggle"
+          label="Show to-dos & weekly goals on member dashboards"
+          description="The To-dos and Weekly goals tabs on each member's dashboard (both what you assign and what they set for themselves). Turning this off only hides the tabs — nothing is deleted and members can still manage them from the community page."
+        />
+
+        <div className="pt-1">
+          <Button
+            variant="primary"
+            size="sm"
+            onClick={handleSave}
+            isLoading={isSaving}
+          >
+            <Save className="h-4 w-4 mr-1.5" />
+            Save
+          </Button>
+        </div>
+      </div>
+    </Card>
+  );
+}

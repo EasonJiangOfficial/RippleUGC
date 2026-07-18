@@ -32,6 +32,7 @@ import {
   EmailNotificationsCard,
   type EmailPrefKey,
 } from "@/components/settings/EmailNotificationsCard";
+import { MyDashboardVisibilityCard } from "@/components/settings/MyDashboardVisibilityCard";
 import { ConnectPayoutsCard } from "@/components/creator/ConnectPayoutsCard";
 import { useToast } from "@/lib/toast-context";
 import { useTheme } from "@/lib/theme-context";
@@ -71,6 +72,9 @@ interface UserProfile {
   emailOnPostReminder: boolean;
   emailOnCreatorAlerts: boolean;
   emailOnPerformance: boolean;
+  /** Creator self-hide preferences for the two /dashboard blocks (reversible). */
+  hideDashboardRoadmap: boolean;
+  hideDashboardTodos: boolean;
   _count: {
     connectedAccounts: number;
     scheduledPosts: number;
@@ -635,6 +639,13 @@ export function CreatorSettingsSections() {
         }}
         savingPref={savingPref}
         onToggle={handleToggleEmailPref}
+      />
+
+      {/* ── My dashboard (reversible self-hide for the roadmap / to-dos
+          blocks — the un-hide side of the CreatorWorkspaceHub affordance) ── */}
+      <MyDashboardVisibilityCard
+        hideRoadmap={profile?.hideDashboardRoadmap ?? false}
+        hideTodos={profile?.hideDashboardTodos ?? false}
       />
 
       {/* ── Plan & Billing ──────────────────────────────────── */}
