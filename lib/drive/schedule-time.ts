@@ -219,8 +219,14 @@ export { zonedWallTimeToUtc };
  * folder's IANA zone) — so the candidate compared below is an absolute
  * instant. With `timeZone` null they fall back to the worker's local tz.
  *
- * Interval / default modes are unchanged: they still anchor on
- * `lastScheduledAt` + `scheduledTodayCount` and ignore `occupiedSlotKeys`.
+ * Interval mode (owner decision 2026-07-16) is DECOUPLED from
+ * `Campaign.dailyVideos`: slots are `startTime + k*interval` while the slot
+ * still lands in the SAME calendar day (folder tz), then reset to the next day
+ * at `startTime` — daytime only, never an overnight post. It ignores
+ * `scheduledTodayCount`/`dailyVideos` and instead honors a strict monotonic
+ * floor (never at or before `lastScheduledAt`) AND consults `occupiedSlotKeys`
+ * like custom mode so an occupied slot advances to the next free one. The
+ * legacy no-interval/no-custom fallback still uses the `dailyVideos` cap.
  *
  * @param timeZone IANA zone the wall-clock times are expressed in; null →
  *   worker-local (legacy).
@@ -284,31 +290,76 @@ export function getNextScheduleTime(
     return null; // no capacity within a year (effectively unreachable)
   }
 
-  // ── INTERVAL / default modes (no custom times) ──────────────────────────
+  // ── INTERVAL MODE (no custom times) ─────────────────────────────────────
+  // DECOUPLED from Campaign.dailyVideos (owner decision 2026-07-16): interval
+  // slots are startTime + k*interval and reset to the NEXT day at startTime
+  // after the last slot that still lands in the SAME calendar day (folder tz)
+  // — daytime only, never an overnight post. The dailyVideos per-day cap does
+  // NOT apply here: it defaults to 1 and the interval UI cannot set it, so the
+  // old cap gate collapsed every interval to a single startTime post per day.
+  // Collisions are avoided by (a) a strict monotonic floor (never schedule at
+  // or before lastScheduledAt) and (b) consulting occupiedSlotKeys like custom
+  // mode, so an occupied slot advances to the next free one — same-day first,
+  // then the next day's sequence. A duplicate scheduledAt is never emitted.
+  if (scheduleInterval && scheduleInterval > 0) {
+    const intervalMin = scheduleInterval;
+
+    if (intervalMin >= 24 * 60) {
+      // Sparse cadence (interval ≥ 24h): one post per posting day at startTime,
+      // spaced every ceil(intervalMin / 1440) CALENDAR days. Anchored on
+      // lastScheduledAt's day so the stride survives across polls; monotonic,
+      // buffered, and collision-checked. The 4000-step guard is an unreachable
+      // backstop against a pathological far-future lastScheduledAt.
+      const dayStride = Math.ceil(intervalMin / (24 * 60));
+      let cal = calendarDate(lastScheduledAt, timeZone);
+      for (let step = 0; step < 4000; step++) {
+        const candidate = materialize(cal, startH, startM, timeZone);
+        if (
+          candidate.getTime() > lastMs &&
+          candidate.getTime() >= minTimeMs &&
+          !occupiedSlotKeys.has(slotKey(candidate))
+        ) {
+          return candidate;
+        }
+        cal = addDays(cal, dayStride);
+      }
+      return null; // unreachable
+    }
+
+    // Dense cadence (interval < 24h): multiple same-day slots. Walk forward
+    // from TODAY (folder tz); the earliest in-day slot that is free, clears
+    // the publish buffer, and is strictly after lastScheduledAt wins. When
+    // today's slots are all taken/past, the sequence resets to the NEXT day
+    // at startTime (never wrapping overnight).
+    const startMinOfDay = startH * 60 + startM;
+    const startCal = calendarDate(now, timeZone);
+    for (let dayOffset = 0; dayOffset < 366; dayOffset++) {
+      const cal = addDays(startCal, dayOffset);
+      for (let mins = startMinOfDay; mins < 24 * 60; mins += intervalMin) {
+        const candidate = materialize(
+          cal,
+          Math.floor(mins / 60),
+          mins % 60,
+          timeZone,
+        );
+        if (occupiedSlotKeys.has(slotKey(candidate))) continue; // slot taken
+        if (candidate.getTime() <= lastMs) continue; // monotonic floor
+        if (candidate.getTime() < minTimeMs) continue; // 5-min publish buffer
+        return candidate; // earliest open in-day slot wins
+      }
+      // Every in-day slot today is taken or in the past — reset to next day.
+    }
+    return null; // unreachable — a future free slot always exists
+  }
+
+  // ── NO-INTERVAL, NO-CUSTOM fallback — dailyVideos cap governs (unchanged) ──
+  // Legacy/defensive path (the UI always sets custom times OR an interval).
   // Daily limit reached → push to next day at the configured start time.
   if (scheduledTodayCount >= dailyVideos) {
     const nextCal = addDays(calendarDate(lastScheduledAt, timeZone), 1);
     return materialize(nextCal, startH, startM, timeZone);
   }
-
-  if (scheduleInterval) {
-    const intervalMs = scheduleInterval * 60 * 1000;
-
-    if (scheduledTodayCount === 0) {
-      // First post of the day at the configured start time.
-      const todayStart = materialize(calendarDate(now, timeZone), startH, startM, timeZone);
-      if (todayStart.getTime() >= minTimeMs) return todayStart;
-      // Start time too close or already passed — post in 5 min.
-      return new Date(minTimeMs);
-    }
-
-    // Subsequent posts: interval after the last scheduled post (instant math).
-    const nextMs = lastMs + intervalMs;
-    if (nextMs < minTimeMs) return new Date(minTimeMs);
-    return new Date(nextMs);
-  }
-
-  // Fallback: 30 minutes from last scheduled.
+  // Otherwise: 30 minutes from the last scheduled post.
   return new Date(lastMs + 30 * 60 * 1000);
 }
 

@@ -399,7 +399,9 @@ export default function CreatePostPage() {
   const driveCampaignAccounts = (driveCampaign?.connectedAccounts ?? []).filter(
     (a) => !a.tokenExpiresAt || new Date(a.tokenExpiresAt) > new Date()
   );
-  const dailyTarget = driveCampaign?.dailyVideos ?? 3;
+  // Fallback mirrors the Campaign.dailyVideos column default (1), so an
+  // unloaded/absent campaign displays the real default rather than a stale 3.
+  const dailyTarget = driveCampaign?.dailyVideos ?? 1;
 
   // ─── Fetch drive watch config when campaign changes ────────────────────────
   useEffect(() => {

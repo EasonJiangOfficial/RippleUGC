@@ -5,8 +5,8 @@
  *   - DST spring-forward GAP and fall-back FOLD resolution
  *   - midnight / month / year rollover in custom-slot allocation
  *   - malformed customTimes range values (regex passes "99:99")
- *   - malformed scheduleStartTime (NaN propagation) — documents a robustness
- *     gap in the interval daily-cap branch (see BUG note below)
+ *   - malformed scheduleStartTime (NaN propagation) — guarded to the 09:00
+ *     grid so interval mode never persists an Invalid Date
  *   - empty / falsy interval, dailyVideos boundaries (0, negative)
  *   - all-occupied custom slots exhausting the 366-day backstop
  *
@@ -292,14 +292,30 @@ describe("getNextScheduleTime — interval / fallback boundaries", () => {
     expect(t.getMinutes()).toBe(0);
   });
 
-  it("interval daily-cap branch is SAFE against a malformed start time (falls back to 09:00 next day)", () => {
-    // When scheduledTodayCount >= dailyVideos, the daily-cap branch materializes
-    // at the configured start time. A malformed/legacy scheduleStartTime ("bad"
-    // → NaN) is now guarded (NaN startH/startM fall back to 09:00), so it can no
-    // longer produce an Invalid Date that the worker would persist as an
-    // unschedulable post. Rolls to the next local day at 09:00.
+  it("interval mode is SAFE against a malformed start time (NaN → 09:00 grid, never an Invalid Date)", () => {
+    // A malformed/legacy scheduleStartTime ("bad" → NaN) is guarded to the
+    // 09:00 default, so the decoupled interval sequence materializes on the
+    // 09:00 grid (09,12,15,…) — never an Invalid Date the worker would persist
+    // as an unschedulable post. dailyVideos/scheduledTodayCount are ignored
+    // (interval mode is decoupled, owner 2026-07-16). First slot after the
+    // 13:00 last-post and the 14:05 buffer is 15:00, same day.
     const now = new Date(2026, 5, 2, 14, 0, 0);
     const last = new Date(2026, 5, 2, 13, 0, 0);
+    const t = getNextScheduleTime(null, 180, "bad", last, 3, 3, null, now)!;
+    expect(Number.isNaN(t.getTime())).toBe(false);
+    expect(t.getFullYear()).toBe(2026);
+    expect(t.getMonth()).toBe(5);
+    expect(t.getDate()).toBe(2);
+    expect(t.getHours()).toBe(15);
+    expect(t.getMinutes()).toBe(0);
+  });
+
+  it("interval mode with a malformed start rolls to the NEXT day on the 09:00 grid when today is exhausted", () => {
+    // Same malformed-start guard, but now late enough that every in-day
+    // 09:00-grid slot is in the past → the sequence resets to the next day at
+    // the 09:00 fallback, still a valid (non-NaN) instant.
+    const now = new Date(2026, 5, 2, 23, 30, 0);
+    const last = new Date(2026, 5, 2, 21, 0, 0);
     const t = getNextScheduleTime(null, 180, "bad", last, 3, 3, null, now)!;
     expect(Number.isNaN(t.getTime())).toBe(false);
     expect(t.getFullYear()).toBe(2026);
