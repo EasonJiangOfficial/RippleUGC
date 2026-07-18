@@ -328,6 +328,7 @@ export const IMPERSONATION_ROUTE_CLASSES: Readonly<
   "app/api/contact/route.ts": "mutation-only (middleware-blocked)", // no GET handler; middleware 403s all non-GET /api/* under a view-as cookie
   "app/api/creator/brand-payout-info/[brandId]/route.ts": "exempt: creator self-session (not view-as acting-user lane)", // GET does not call resolveActingUserId -> serves the session user's own data; cannot widen to the impersonated creator
   "app/api/creator/brand-payout-info/route.ts": "exempt: creator self-session (not view-as acting-user lane)", // GET does not call resolveActingUserId -> serves the session user's own data; cannot widen to the impersonated creator
+  "app/api/creator/dashboard-block-visibility/route.ts": "exempt: creator self-session (not view-as acting-user lane)", // GET does not call resolveActingUserId -> serves the session user's own data; cannot widen to the impersonated creator
   "app/api/creator/editors/route.ts": "exempt: creator self-session (not view-as acting-user lane)", // GET does not call resolveActingUserId -> serves the session user's own data; cannot widen to the impersonated creator
   "app/api/creator/inquiries/[id]/route.ts": "mutation-only (middleware-blocked)", // no GET handler; middleware 403s all non-GET /api/* under a view-as cookie
   "app/api/creator/inquiries/route.ts": "exempt: creator self-session (not view-as acting-user lane)", // GET does not call resolveActingUserId -> serves the session user's own data; cannot widen to the impersonated creator

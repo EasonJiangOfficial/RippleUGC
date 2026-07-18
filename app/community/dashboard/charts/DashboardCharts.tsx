@@ -30,7 +30,13 @@ import { WindowToggle } from "./chart-kit";
 interface DashboardChartsProps {
   trends: TrendsData;
   creators: CreatorsHealthData;
-  campaigns: CampaignsData;
+  /**
+   * Brand-only. The community payload no longer ships a `campaigns` bundle
+   * (see `lib/dashboard/org-dashboard.ts`) — the Campaigns band below only
+   * ever renders for `variant === "brand"`, so `undefined` is the expected
+   * community value.
+   */
+  campaigns?: CampaignsData;
   content: ContentData;
   /** Selected trend window (scopes the Trends band only). */
   window: DashboardWindow;
@@ -81,7 +87,16 @@ export default function DashboardCharts({
         }
       />
       <CreatorsSection creators={creators} />
-      <CampaignsSection campaigns={campaigns} variant={variant} />
+      {/* Campaigns band — BRAND ONLY. The community "Program performance" /
+          "Campaign performance — Views per campaign across all members
+          (top 8)" band was REMOVED on owner request 2026-07-17: a community
+          creator is linked to MULTIPLE campaigns, not just one, so ranking
+          "campaigns" this way doesn't fit the community lens. The brand
+          variant's single-campaign band (`BrandCampaignSection`, "Your
+          campaign") is untouched — it's a different framing entirely. */}
+      {variant === "brand" && campaigns && (
+        <CampaignsSection campaigns={campaigns} variant={variant} />
+      )}
       <ContentSection
         content={content}
         variant={variant}

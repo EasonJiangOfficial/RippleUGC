@@ -41,6 +41,8 @@ const BRAND_PROFILE = {
   showNotificationBell: true,
   roadmapEnabled: true,
   alertsEnabled: true,
+  showMemberDashboardRoadmap: true,
+  showMemberDashboardTodos: true,
 };
 
 function patchReq(body: unknown): NextRequest {
@@ -272,6 +274,67 @@ describe("PATCH /api/brand/settings — Features master toggles (roadmapEnabled 
     const res = await PATCH(patchReq({ roadmapEnabled: false }));
     expect(res.status).toBe(403);
     expect(mocks.prisma.user.update).not.toHaveBeenCalled();
+  });
+});
+
+describe("PATCH /api/brand/settings — member-dashboard visibility toggles (2026-07-17)", () => {
+  it("owner can disable showMemberDashboardRoadmap — persisted and returned", async () => {
+    seedOwner();
+    mocks.prisma.user.update.mockResolvedValue({
+      ...BRAND_PROFILE,
+      showMemberDashboardRoadmap: false,
+    });
+    const res = await PATCH(patchReq({ showMemberDashboardRoadmap: false }));
+    expect(res.status).toBe(200);
+    expect(mocks.prisma.user.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { id: "brand-1" },
+        data: expect.objectContaining({ showMemberDashboardRoadmap: false }),
+      }),
+    );
+    expect((await res.json()).showMemberDashboardRoadmap).toBe(false);
+  });
+
+  it("owner can disable showMemberDashboardTodos independently of showMemberDashboardRoadmap", async () => {
+    seedOwner();
+    mocks.prisma.user.update.mockResolvedValue({
+      ...BRAND_PROFILE,
+      showMemberDashboardTodos: false,
+    });
+    const res = await PATCH(patchReq({ showMemberDashboardTodos: false }));
+    expect(res.status).toBe(200);
+    expect(mocks.prisma.user.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ showMemberDashboardTodos: false }),
+      }),
+    );
+  });
+
+  it("a team MANAGER cannot flip either dashboard-visibility toggle — 403, owner-only (same guard as Features)", async () => {
+    seedManager();
+    const res = await PATCH(patchReq({ showMemberDashboardRoadmap: false }));
+    expect(res.status).toBe(403);
+    expect(mocks.prisma.user.update).not.toHaveBeenCalled();
+  });
+
+  it("rejects a non-boolean value for showMemberDashboardTodos (400, nothing written)", async () => {
+    seedOwner();
+    const res = await PATCH(patchReq({ showMemberDashboardTodos: "off" }));
+    expect(res.status).toBe(400);
+    expect(mocks.prisma.user.update).not.toHaveBeenCalled();
+  });
+
+  it("GET selects both member-dashboard visibility fields", async () => {
+    seedOwner();
+    await GET();
+    expect(mocks.prisma.user.findUnique).toHaveBeenCalledWith(
+      expect.objectContaining({
+        select: expect.objectContaining({
+          showMemberDashboardRoadmap: true,
+          showMemberDashboardTodos: true,
+        }),
+      }),
+    );
   });
 });
 

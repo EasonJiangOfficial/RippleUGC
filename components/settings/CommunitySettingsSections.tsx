@@ -26,6 +26,7 @@ import { Spinner } from "@/components/ui/Spinner";
 import { CreatorAlertEmailCard } from "@/components/settings/CreatorAlertEmailCard";
 import { VisibilitySettingsCard } from "@/components/settings/VisibilitySettingsCard";
 import { FeaturesSettingsCard } from "@/components/settings/FeaturesSettingsCard";
+import { MemberDashboardVisibilityCard } from "@/components/settings/MemberDashboardVisibilityCard";
 import { useToast } from "@/lib/toast-context";
 import { safeJson } from "@/lib/safe-json";
 import {
@@ -590,6 +591,9 @@ export function CommunitySettingsSections() {
       {/* showOpportunities: the Opportunities master toggle is COMMUNITY-only —
           only this community surface exposes it; the brand mount omits it. */}
       <FeaturesSettingsCard endpoint="/api/community/settings" showOpportunities />
+
+      {/* ── Member dashboard (Roadmap / To-dos + Weekly goals visibility) ── */}
+      <MemberDashboardVisibilityCard endpoint="/api/community/settings" />
     </div>
   );
 }

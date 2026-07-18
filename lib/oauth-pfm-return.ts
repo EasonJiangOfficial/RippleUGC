@@ -105,6 +105,7 @@ export function pfmAccountChoiceInterstitial(
     <main>
       <h1>Confirm the ${label} account first</h1>
       <p>Post for Me may use the ${label} account already signed in to this browser. If that is not the account you want to connect, close this popup, switch accounts or use a private window, then start Connect again.</p>
+      <p>Already connected this ${label} account? It lives under <strong>Accounts</strong> — reconnecting shows no new login screen. To add a <em>different</em> ${label} account, sign in as that account or use a private window first.</p>
       <a href="${href}">Continue to ${label}</a>
     </main>
   </body>

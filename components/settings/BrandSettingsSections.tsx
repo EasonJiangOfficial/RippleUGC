@@ -33,6 +33,7 @@ import { CreatorAlertEmailCard } from "@/components/settings/CreatorAlertEmailCa
 import { PayoutCycleCard } from "@/components/settings/PayoutCycleCard";
 import { VisibilitySettingsCard } from "@/components/settings/VisibilitySettingsCard";
 import { FeaturesSettingsCard } from "@/components/settings/FeaturesSettingsCard";
+import { MemberDashboardVisibilityCard } from "@/components/settings/MemberDashboardVisibilityCard";
 import {
   Building2,
   Globe,
@@ -756,6 +757,9 @@ export function BrandSettingsSections() {
 
       {/* ── Features ───────────────────────────────────────────────── */}
       <FeaturesSettingsCard endpoint="/api/brand/settings" />
+
+      {/* ── Member dashboard (Roadmap / To-dos + Weekly goals visibility) ── */}
+      <MemberDashboardVisibilityCard endpoint="/api/brand/settings" />
 
       {/* ── Danger Zone ────────────────────────────────────────────── */}
       <Card className="p-5 border-red-500/20">

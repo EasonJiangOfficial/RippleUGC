@@ -27,6 +27,10 @@ vi.mock("@/lib/oauth-popup", () => ({
     mode: "popup" as const,
     window: openOAuthPopupMock(url),
   }),
+  launchOAuthWithPopupFallback: (url: string) => ({
+    mode: "popup" as const,
+    window: openOAuthPopupMock(url),
+  }),
 }));
 
 vi.mock("next/navigation", () => ({

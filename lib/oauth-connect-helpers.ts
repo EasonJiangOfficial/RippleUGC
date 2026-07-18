@@ -142,6 +142,18 @@ export const CONNECT_POLL_INTERVAL_MS = 3_000;
  */
 export const CONNECT_STABLE_COUNT_TARGET = 2;
 /**
+ * Consecutive CONFIRMED zero counts that mark a zero-post account "done".
+ * A brand-new / dormant account with no posts is a VALID final state — its
+ * feed will simply never write rows — so the poll must not burn the full
+ * attempt budget (20 × 3s = 60s) waiting for a count that can never climb.
+ * Two confirmed zeros in a row (prev==0 && count==0, so the very first
+ * observation off the `-1` sentinel doesn't count) end the poll at ~9s and
+ * let the connect UI complete normally. An account that later GAINS posts is
+ * picked up by the regular background sync, exactly like the non-zero settle
+ * path — this early exit only decides WHEN the connect spinner clears.
+ */
+export const CONNECT_STABLE_ZERO_TARGET = 2;
+/**
  * Hard cap (ms) on the connecting spinner. If the OAuth signal never
  * reaches the opener (popup blocked, COOP severs window.opener, PFM's
  * hosted full-page redirect) AND the popup-closed watchdog never fires,
@@ -159,19 +171,77 @@ export const CONNECT_POPUP_CLOSED_GRACE_MS = 2_000;
 /**
  * Decide whether the feed-scrape poll (phase 2) should stop.
  *
- * Stops when the synced count has been equal and non-zero for
- * `CONNECT_STABLE_COUNT_TARGET` consecutive attempts (the scrape settled),
- * OR when the attempt budget is exhausted (so the loading bar can never
- * hang forever — termination is guaranteed by the attempt cap alone).
+ * Stops when ANY of:
+ *   - the synced count has been equal and non-zero for
+ *     `CONNECT_STABLE_COUNT_TARGET` consecutive attempts (the scrape settled);
+ *   - the count has been a CONFIRMED zero for `stableZeroTarget` consecutive
+ *     attempts (a zero-post account is a valid final state — early-exit so the
+ *     spinner clears at ~9s instead of burning the full 60s budget). This
+ *     branch is OPT-IN: callers that don't pass `stableZeroCount`/
+ *     `stableZeroTarget` keep the exact prior behaviour;
+ *   - the attempt budget is exhausted (so the loading bar can never hang
+ *     forever — termination is guaranteed by the attempt cap alone).
  */
 export function shouldStopFeedPoll(input: {
   readonly attempt: number;
   readonly maxAttempts: number;
   readonly stableCount: number;
   readonly stableTarget: number;
+  readonly stableZeroCount?: number;
+  readonly stableZeroTarget?: number;
 }): boolean {
   if (input.attempt >= input.maxAttempts) return true;
-  return input.stableCount >= input.stableTarget;
+  if (input.stableCount >= input.stableTarget) return true;
+  if (
+    input.stableZeroTarget !== undefined &&
+    input.stableZeroCount !== undefined &&
+    input.stableZeroCount >= input.stableZeroTarget
+  ) {
+    return true;
+  }
+  return false;
+}
+
+/**
+ * Fold a freshly-observed count into the running CONFIRMED-zero tracker.
+ *
+ * Returns the next stable-zero count: incremented ONLY when both the new count
+ * and the previous count are exactly zero (two consecutive confirmed zeros),
+ * reset to 0 the moment any non-zero count is seen. The `-1` sentinel the
+ * loops seed `prevCount` with is never zero, so the very first poll can never
+ * count as a "confirmed" zero — a real second observation is required. Pure so
+ * the "two confirmed zeros end the poll" rule is unit-testable.
+ */
+export function nextStableZeroCount(input: {
+  readonly count: number;
+  readonly prevCount: number;
+  readonly stableZeroCount: number;
+}): number {
+  if (input.count === 0 && input.prevCount === 0) {
+    return input.stableZeroCount + 1;
+  }
+  return 0;
+}
+
+/**
+ * Honest progress percentage (0–100) for the feed-scrape loading bar.
+ *
+ * The bar used to be a hardcoded `w-1/2` pulse that jumped to half and stuck
+ * — it never reflected real progress. Drive it off the poll's attempt fraction
+ * instead: `attempt / maxAttempts`, clamped to [0, 100]. `done` forces 100 so
+ * the bar visibly completes when the loop ends — including the stable-ZERO
+ * early exit, where the raw fraction would still be small. Pure + clamped so a
+ * bad attempt/max can never render a >100% or negative-width bar.
+ */
+export function feedPollProgressPct(input: {
+  readonly attempt: number;
+  readonly maxAttempts: number;
+  readonly done?: boolean;
+}): number {
+  if (input.done) return 100;
+  if (input.maxAttempts <= 0) return 0;
+  const pct = Math.round((input.attempt / input.maxAttempts) * 100);
+  return Math.max(0, Math.min(100, pct));
 }
 
 /**

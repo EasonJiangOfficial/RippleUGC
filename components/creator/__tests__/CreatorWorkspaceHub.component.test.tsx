@@ -52,6 +52,32 @@ vi.mock("@/components/creator/useCreatorOnboardingRoadmap", () => ({
   useCreatorOnboardingRoadmap: () => mockUseRoadmap(),
 }));
 
+const mockUseVisibility = vi.fn(() => ({
+  visibility: { roadmap: true, todos: true },
+  loading: false,
+  reload: vi.fn(),
+}));
+vi.mock("@/components/creator/useDashboardBlockVisibility", () => ({
+  useDashboardBlockVisibility: () => mockUseVisibility(),
+}));
+
+// CreatorWorkspaceHub now surfaces hide-failures via the app toast (F3). The
+// component renders outside a ToastProvider in these unit tests, so stub the
+// actions and capture `error` to assert failures are surfaced.
+const { toastError, toastSuccess } = vi.hoisted(() => ({
+  toastError: vi.fn(),
+  toastSuccess: vi.fn(),
+}));
+vi.mock("@/lib/toast-context", () => ({
+  useToast: () => ({
+    success: toastSuccess,
+    error: toastError,
+    warning: vi.fn(),
+    info: vi.fn(),
+    dismiss: vi.fn(),
+  }),
+}));
+
 const emptyCountsFetch = vi.fn(async (url: string) => {
   if (url.includes("roadmap-summaries")) {
     return { ok: true, json: async () => ({ summaries: [{ communityId: "c1" }] }) };
@@ -82,6 +108,11 @@ const emptyCountsFetch = vi.fn(async (url: string) => {
 describe("CreatorWorkspaceHub", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mockUseVisibility.mockReturnValue({
+      visibility: { roadmap: true, todos: true },
+      loading: false,
+      reload: vi.fn(),
+    });
     mockUseRoadmap.mockReturnValue({
       roadmap: {
         done: 1,
@@ -286,6 +317,321 @@ describe("CreatorWorkspaceHub", () => {
       expect(screen.getByRole("button", { name: /to-dos/i })).toBeInTheDocument();
     } finally {
       window.localStorage.removeItem("ripple:roadmapCardDismissed:c1");
+    }
+  });
+});
+
+describe("CreatorWorkspaceHub — dashboard-blocks visibility (2026-07-17)", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockUseRoadmap.mockReturnValue({
+      roadmap: {
+        done: 1,
+        total: 5,
+        focusMode: false,
+        steps: [],
+        trail: [],
+        pct: 20,
+        nextStep: null,
+        requiresDrive: false,
+        driveLinked: false,
+        effectivePlan: "FREE",
+      },
+      loading: false,
+      reload: vi.fn(),
+    });
+  });
+
+  it("roadmap hidden (org or self) → Roadmap tab disappears AND its data fetch is skipped", async () => {
+    mockUseVisibility.mockReturnValue({
+      visibility: { roadmap: false, todos: true },
+      loading: false,
+      reload: vi.fn(),
+    });
+    const fetchMock = vi.fn(async (url: string) => {
+      if (url.includes("member/todos")) {
+        return { ok: true, json: async () => ({ summaries: [{ total: 2, done: 1 }] }) };
+      }
+      return { ok: true, json: async () => ({}) };
+    });
+    vi.stubGlobal("fetch", fetchMock as unknown as typeof fetch);
+
+    render(<CreatorWorkspaceHub />);
+
+    await waitFor(() => {
+      expect(screen.queryByRole("button", { name: /roadmap/i })).not.toBeInTheDocument();
+    });
+    expect(screen.getByRole("button", { name: /to-dos/i })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /weekly goals/i })).toBeInTheDocument();
+    expect(screen.queryByTestId("roadmap-next-up")).not.toBeInTheDocument();
+    // The dead-fetch standard: no request for the hidden block's data.
+    expect(fetchMock).not.toHaveBeenCalledWith(expect.stringContaining("roadmap-summaries"));
+  });
+
+  it("todos+weekly-goals hidden (org or self) → both tabs disappear AND every one of their data fetches is skipped", async () => {
+    mockUseVisibility.mockReturnValue({
+      visibility: { roadmap: true, todos: false },
+      loading: false,
+      reload: vi.fn(),
+    });
+    const fetchMock = vi.fn(async (url: string) => {
+      if (url.includes("roadmap-summaries")) {
+        return { ok: true, json: async () => ({ summaries: [{ communityId: "c1" }] }) };
+      }
+      return { ok: true, json: async () => ({}) };
+    });
+    vi.stubGlobal("fetch", fetchMock as unknown as typeof fetch);
+
+    render(<CreatorWorkspaceHub />);
+
+    await waitFor(() => {
+      expect(screen.getByTestId("roadmap-next-up")).toBeInTheDocument();
+    });
+    // Only ONE tab worth of content left (roadmap) → the tab nav itself
+    // doesn't render (visibleTabs.length > 1 gate), same as any other
+    // single-visible-tab case; the content shows directly.
+    expect(screen.queryByRole("navigation", { name: /creator workspace/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /to-dos/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /weekly goals/i })).not.toBeInTheDocument();
+    expect(fetchMock).not.toHaveBeenCalledWith(expect.stringContaining("member/todos"));
+    expect(fetchMock).not.toHaveBeenCalledWith(expect.stringContaining("self-todos"));
+    expect(fetchMock).not.toHaveBeenCalledWith(expect.stringContaining("member/weekly-goals"));
+    expect(fetchMock).not.toHaveBeenCalledWith(expect.stringContaining("/api/community/weekly-goals"));
+  });
+
+  it("both blocks hidden → the hub renders nothing", async () => {
+    mockUseVisibility.mockReturnValue({
+      visibility: { roadmap: false, todos: false },
+      loading: false,
+      reload: vi.fn(),
+    });
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => ({ ok: true, json: async () => ({}) })) as unknown as typeof fetch,
+    );
+    const { container } = render(<CreatorWorkspaceHub />);
+    await waitFor(() => {
+      expect(container).toBeEmptyDOMElement();
+    });
+  });
+
+  it("clicking the roadmap 'Hide from my dashboard' affordance PATCHes /api/user/profile and re-resolves visibility", async () => {
+    const reload = vi.fn();
+    mockUseVisibility.mockReturnValue({
+      visibility: { roadmap: true, todos: true },
+      loading: false,
+      reload,
+    });
+    const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+      if (url.includes("roadmap-summaries")) {
+        return { ok: true, json: async () => ({ summaries: [{ communityId: "c1" }] }) };
+      }
+      if (url === "/api/user/profile" && init?.method === "PATCH") {
+        return { ok: true, json: async () => ({}) };
+      }
+      return { ok: true, json: async () => ({}) };
+    });
+    vi.stubGlobal("fetch", fetchMock as unknown as typeof fetch);
+
+    const user = userEvent.setup();
+    render(<CreatorWorkspaceHub />);
+
+    await waitFor(() => {
+      expect(screen.getByTestId("hide-roadmap-block")).toBeInTheDocument();
+    });
+    await user.click(screen.getByTestId("hide-roadmap-block"));
+
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenCalledWith(
+        "/api/user/profile",
+        expect.objectContaining({
+          method: "PATCH",
+          body: JSON.stringify({ hideDashboardRoadmap: true }),
+        }),
+      );
+    });
+    expect(reload).toHaveBeenCalled();
+  });
+
+  it("the self-hide affordance is NEVER shown during onboarding focus mode", async () => {
+    mockUseRoadmap.mockReturnValue({
+      roadmap: {
+        done: 0,
+        total: 5,
+        focusMode: true,
+        steps: [],
+        trail: [],
+        pct: 0,
+        nextStep: null,
+        requiresDrive: false,
+        driveLinked: false,
+        effectivePlan: "FREE",
+      },
+      loading: false,
+      reload: vi.fn(),
+    });
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => ({ ok: true, json: async () => ({ summaries: [] }) })) as unknown as typeof fetch,
+    );
+    render(<CreatorWorkspaceHub />);
+    await waitFor(() => {
+      expect(screen.getByTestId("onboarding-roadmap")).toBeInTheDocument();
+    });
+    expect(screen.queryByTestId("hide-roadmap-block")).not.toBeInTheDocument();
+  });
+
+  it("org-disabled + creator-self-preference-shown still hidden — org wins (rendered result of the resolver; resolver logic itself is unit-tested in lib/creator/__tests__/dashboard-block-visibility.test.ts)", async () => {
+    // The hook returns the ALREADY-RESOLVED combined value — this pins that
+    // the hub trusts it as final (does not re-derive/override it).
+    mockUseVisibility.mockReturnValue({
+      visibility: { roadmap: false, todos: true },
+      loading: false,
+      reload: vi.fn(),
+    });
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => ({ ok: true, json: async () => ({ summaries: [{ communityId: "c1" }] }) })) as unknown as typeof fetch,
+    );
+    render(<CreatorWorkspaceHub />);
+    await waitFor(() => {
+      expect(screen.queryByRole("button", { name: /roadmap/i })).not.toBeInTheDocument();
+    });
+  });
+
+  it("F2 mount-race: while visibility is STILL LOADING the gated card never mounts (so its own fetch never fires); the onboarding card still renders in focus mode", async () => {
+    // The hook fails OPEN to {roadmap:true,todos:true} during load, but
+    // `loading` is true — the gated RoadmapNextUpCard must NOT mount yet. If it
+    // did, its mount effect would fire /api/community/member/roadmap-summaries
+    // and flash a block that the delayed visibility response then hides.
+    mockUseRoadmap.mockReturnValue({
+      roadmap: {
+        done: 0,
+        total: 5,
+        focusMode: true,
+        steps: [],
+        trail: [],
+        pct: 0,
+        nextStep: null,
+        requiresDrive: false,
+        driveLinked: false,
+        effectivePlan: "FREE",
+      },
+      loading: false,
+      reload: vi.fn(),
+    });
+    mockUseVisibility.mockReturnValue({
+      visibility: { roadmap: true, todos: true },
+      loading: true, // visibility fetch still pending
+      reload: vi.fn(),
+    });
+    const fetchMock = vi.fn(async () => ({
+      ok: true,
+      json: async () => ({ summaries: [] }),
+    }));
+    vi.stubGlobal("fetch", fetchMock as unknown as typeof fetch);
+
+    const { rerender } = render(<CreatorWorkspaceHub />);
+
+    // Onboarding checklist renders even while visibility loads (focus mode).
+    expect(screen.getByTestId("onboarding-roadmap")).toBeInTheDocument();
+    // Gated community card suppressed while loading — the mount-race guard.
+    expect(screen.queryByTestId("roadmap-next-up")).not.toBeInTheDocument();
+    // The hub also fired no data fetch for the still-loading block.
+    expect(fetchMock).not.toHaveBeenCalledWith(
+      expect.stringContaining("roadmap-summaries"),
+    );
+
+    // Visibility resolves to HIDDEN → the card must STILL never mount.
+    mockUseVisibility.mockReturnValue({
+      visibility: { roadmap: false, todos: true },
+      loading: false,
+      reload: vi.fn(),
+    });
+    rerender(<CreatorWorkspaceHub />);
+    await waitFor(() => {
+      expect(screen.getByTestId("onboarding-roadmap")).toBeInTheDocument();
+    });
+    expect(screen.queryByTestId("roadmap-next-up")).not.toBeInTheDocument();
+    expect(fetchMock).not.toHaveBeenCalledWith(
+      expect.stringContaining("roadmap-summaries"),
+    );
+  });
+
+  it("F3: a NON-2xx hide PATCH surfaces an error toast and does NOT re-resolve visibility (no reload-as-if-saved)", async () => {
+    const reload = vi.fn();
+    mockUseVisibility.mockReturnValue({
+      visibility: { roadmap: true, todos: true },
+      loading: false,
+      reload,
+    });
+    const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+      if (url.includes("roadmap-summaries")) {
+        return { ok: true, json: async () => ({ summaries: [{ communityId: "c1" }] }) };
+      }
+      if (url === "/api/user/profile" && init?.method === "PATCH") {
+        // Server rejected the save.
+        return { ok: false, status: 500, json: async () => ({ error: "Server error" }) };
+      }
+      return { ok: true, json: async () => ({}) };
+    });
+    vi.stubGlobal("fetch", fetchMock as unknown as typeof fetch);
+
+    const user = userEvent.setup();
+    render(<CreatorWorkspaceHub />);
+
+    await waitFor(() => {
+      expect(screen.getByTestId("hide-roadmap-block")).toBeInTheDocument();
+    });
+    await user.click(screen.getByTestId("hide-roadmap-block"));
+
+    await waitFor(() => {
+      expect(toastError).toHaveBeenCalledWith("Server error");
+    });
+    // The failure must NOT reload visibility (that would read as "saved").
+    expect(reload).not.toHaveBeenCalled();
+  });
+
+  it("F3: a NETWORK REJECT on the hide PATCH is handled (error toast, no reload, no unhandled rejection)", async () => {
+    const reload = vi.fn();
+    mockUseVisibility.mockReturnValue({
+      visibility: { roadmap: true, todos: true },
+      loading: false,
+      reload,
+    });
+    const unhandled = vi.fn();
+    process.on("unhandledRejection", unhandled);
+    const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+      if (url.includes("roadmap-summaries")) {
+        return { ok: true, json: async () => ({ summaries: [{ communityId: "c1" }] }) };
+      }
+      if (url === "/api/user/profile" && init?.method === "PATCH") {
+        throw new Error("network down");
+      }
+      return { ok: true, json: async () => ({}) };
+    });
+    vi.stubGlobal("fetch", fetchMock as unknown as typeof fetch);
+
+    try {
+      const user = userEvent.setup();
+      render(<CreatorWorkspaceHub />);
+
+      await waitFor(() => {
+        expect(screen.getByTestId("hide-roadmap-block")).toBeInTheDocument();
+      });
+      await user.click(screen.getByTestId("hide-roadmap-block"));
+
+      await waitFor(() => {
+        expect(toastError).toHaveBeenCalledWith(
+          "Couldn't hide that block — please try again.",
+        );
+      });
+      expect(reload).not.toHaveBeenCalled();
+      // Give any stray rejection a tick to surface, then assert none did.
+      await new Promise((r) => setTimeout(r, 0));
+      expect(unhandled).not.toHaveBeenCalled();
+    } finally {
+      process.off("unhandledRejection", unhandled);
     }
   });
 });

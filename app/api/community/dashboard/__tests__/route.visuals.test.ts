@@ -1,17 +1,24 @@
 /**
  * Integration tests for the REDESIGNED visual bundles on
- * GET /api/community/dashboard (hero + trends + creators + campaigns + content).
+ * GET /api/community/dashboard (hero + trends + creators + content).
  *
  * The existing `route.test.ts` covers auth, the legacy flat totals, BUG-A
  * cross-campaign grouping, earnings, and the leaderboard. THESE tests pin the
  * new 16-visual payload end-to-end through the route (only prisma + the leader
  * guard + the image resolver are mocked):
- *  - Empty community → a fully zeroed-but-shaped payload (every bundle present),
- *    and money NEVER reaches a non-leader.
+ *  - Empty community → a fully zeroed-but-shaped payload (every bundle present
+ *    EXCEPT `campaigns`, which community never ships), and money NEVER
+ *    reaches a non-leader.
  *  - A single member with PlatformPost content flows into hero/trends/creators/
- *    content; campaign attribution flows into the campaigns bundle.
+ *    content.
  *  - Every numeric field is finite (no NaN leaks across the serialization
  *    boundary).
+ *  - `campaigns` is ALWAYS `undefined` on this route — community never runs
+ *    the per-campaign aggregation (owner 2026-07-17 dropped the Campaigns
+ *    band; see `lib/dashboard/org-dashboard.ts`). Kept as an explicit assert
+ *    in each scenario below rather than a single dedicated test, since the
+ *    field must stay absent across every shape of the payload (empty, 90d
+ *    window, no-attribution member).
  *
  * Edge cases asserted: empty community, a single member, all-null viewCounts,
  * a window with no data, and a member with no campaigns.
@@ -122,9 +129,9 @@ describe("GET /api/community/dashboard · empty community · visual bundles", ()
     expect(body.creators.activity).toMatchObject({ active: 0, dormant: 0, total: 0 });
     expect(body.creators.engagement).toEqual([]);
 
-    // Campaigns: empty arrays.
-    expect(body.campaigns.performance).toEqual([]);
-    expect(body.campaigns.leaderboard).toEqual([]);
+    // Campaigns: the bundle is omitted entirely for community (no aggregation
+    // runs — see lib/dashboard/org-dashboard.ts).
+    expect(body.campaigns).toBeUndefined();
 
     // Content: every platform slice + every bucket present (IG/TT/YT/FB).
     expect(body.content.platformViews).toHaveLength(4);
@@ -294,7 +301,7 @@ describe("GET /api/community/dashboard · single member · visual bundles", () =
     expect(body.window).toBe("90d");
     expect(body.trends.viewsByPlatform.length).toBeGreaterThanOrEqual(90);
     expect(body.trends.viewsByPlatform.reduce((s: number, p: { total: number }) => s + p.total, 0)).toBe(0);
-    expect(body.campaigns.performance).toEqual([]);
+    expect(body.campaigns).toBeUndefined();
     expectNoNaNDeep(body);
   });
 
@@ -323,10 +330,9 @@ describe("GET /api/community/dashboard · single member · visual bundles", () =
     const res = await GET(req("30d"));
     const body = await res.json();
 
-    // Content/hero still reflect the post; campaigns stay empty (no attribution).
+    // Content/hero still reflect the post; campaigns is omitted (community
+    // never ships the bundle regardless of attribution).
     expect(body.hero.totalViews).toBe(500);
-    expect(body.campaigns.performance).toEqual([]);
-    expect(body.campaigns.brands).toEqual([]);
-    expect(body.campaigns.leaderboard).toEqual([]);
+    expect(body.campaigns).toBeUndefined();
   });
 });

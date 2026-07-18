@@ -16,12 +16,16 @@ interface ScheduledPostsPaginationProps {
   page: number;
   pageCount: number;
   onPageChange: (page: number) => void;
+  /** Overrides the nav's accessible name for non-scheduled-posts callers
+   * (e.g. the matched-videos list) reusing this same control. */
+  ariaLabel?: string;
 }
 
 export function ScheduledPostsPagination({
   page,
   pageCount,
   onPageChange,
+  ariaLabel = "Scheduled posts pagination",
 }: ScheduledPostsPaginationProps) {
   if (pageCount <= 1) return null;
 
@@ -29,7 +33,7 @@ export function ScheduledPostsPagination({
 
   return (
     <nav
-      aria-label="Scheduled posts pagination"
+      aria-label={ariaLabel}
       className="flex items-center justify-center gap-1 pt-1"
     >
       <button

@@ -174,6 +174,44 @@ export function startOAuthFlow(
 }
 
 /**
+ * Launch the account-connect OAuth flow with a popup-BLOCKED fallback.
+ *
+ * On strict desktop browsers (Windows Chrome/Edge with popups disabled)
+ * `window.open` returns `null`. The old callers guarded every popup watchdog
+ * behind `if (popup)`, so a null popup armed NOTHING — the user was left with
+ * only the 90s spinner cap and no way to complete the connect. Here we detect
+ * that null handle and fall back to the SAME same-tab redirect flow mobile
+ * already uses: re-launch with `forceRedirect`, navigating to the identical
+ * `url` (campaignId is embedded in the query string, so campaign context is
+ * preserved), and the callback's `be_*` query-param return path (PR #844)
+ * completes it same-tab.
+ *
+ * Returns:
+ *   - `{mode:"popup", window}`  → a LIVE popup (window is guaranteed non-null);
+ *     the caller wires up its popup-closed + spinner-cap watchdogs.
+ *   - `{mode:"redirect"}`       → the mobile redirect path; the page is
+ *     unloading, no watchdogs needed.
+ *   - `{mode:"redirect", blockedFallback:true}` → desktop popup was blocked and
+ *     we navigated same-tab as the fallback; the page is unloading. Callers
+ *     branch on `mode === "redirect"` and return early either way.
+ */
+export function launchOAuthWithPopupFallback(
+  url: string,
+  opts: {
+    readonly forceRedirect?: boolean;
+    readonly navigate?: (url: string) => void;
+  } = {},
+): OAuthLaunchResult & { readonly blockedFallback?: boolean } {
+  const first = startOAuthFlow(url, opts);
+  if (first.mode === "redirect") return first;
+  if (first.window) return first;
+  // Desktop popup blocked (window.open → null). Fall back to the same-tab
+  // redirect flow, preserving the campaignId already embedded in `url`.
+  startOAuthFlow(url, { ...opts, forceRedirect: true });
+  return { mode: "redirect", blockedFallback: true };
+}
+
+/**
  * Watch an OAuth popup for the user closing it, and fire `onClose` exactly
  * once when it does. Returns a disposer that stops watching (idempotent).
  *

@@ -29,7 +29,10 @@ import {
   CONNECT_POPUP_CLOSED_GRACE_MS,
   CONNECT_SPINNER_CAP_MS,
   CONNECT_STABLE_COUNT_TARGET,
+  CONNECT_STABLE_ZERO_TARGET,
+  feedPollProgressPct,
   nextStableCount,
+  nextStableZeroCount,
   shouldStopFeedPoll,
 } from "@/lib/oauth-connect-helpers";
 
@@ -567,5 +570,190 @@ describe("shouldStopFeedPoll", () => {
     const empty = runLoop([0]);
     expect(empty.stopped).toBe(true);
     expect(empty.attempts).toBe(max);
+  });
+});
+
+/* ------------------------------------------------------------------ *
+ * S1 — stable-ZERO early exit (the "frozen after connect" fix).
+ *
+ * A zero-post account is a VALID final state: its feed will never write rows,
+ * so the poll must not burn the full 20×3s = 60s budget waiting for a count
+ * that can never climb. Two CONFIRMED zeros end the poll at ~9s. These tests
+ * drive the EXACT loop shape both pages run (prevCount seeded to -1), including
+ * the new stableZero tracker, and assert termination timing + no regressions.
+ * ------------------------------------------------------------------ */
+describe("nextStableZeroCount (S1 stable-zero tracker)", () => {
+  it("increments only on two CONFIRMED zeros (both count and prev === 0)", () => {
+    expect(
+      nextStableZeroCount({ count: 0, prevCount: 0, stableZeroCount: 0 }),
+    ).toBe(1);
+    expect(
+      nextStableZeroCount({ count: 0, prevCount: 0, stableZeroCount: 1 }),
+    ).toBe(2);
+  });
+
+  it("never counts the first observation off the -1 sentinel as a zero", () => {
+    // The loops seed prevCount = -1; the very first count=0 must NOT confirm a
+    // zero (that would end the poll one attempt too early).
+    expect(
+      nextStableZeroCount({ count: 0, prevCount: -1, stableZeroCount: 0 }),
+    ).toBe(0);
+  });
+
+  it("resets to 0 the moment any non-zero count appears", () => {
+    expect(
+      nextStableZeroCount({ count: 5, prevCount: 0, stableZeroCount: 1 }),
+    ).toBe(0);
+    expect(
+      nextStableZeroCount({ count: 0, prevCount: 5, stableZeroCount: 0 }),
+    ).toBe(0);
+  });
+});
+
+describe("shouldStopFeedPoll — stable-zero branch is OPT-IN", () => {
+  const target = CONNECT_STABLE_COUNT_TARGET;
+  const max = CONNECT_PHASE2_MAX_ATTEMPTS;
+
+  it("does NOT stop early on zeros when the zero params are omitted (legacy callers unchanged)", () => {
+    // A caller that never passes stableZeroCount/stableZeroTarget keeps the
+    // exact prior behaviour: a stuck-at-0 count only stops at the cap.
+    expect(
+      shouldStopFeedPoll({
+        attempt: 5,
+        maxAttempts: max,
+        stableCount: 0,
+        stableTarget: target,
+      }),
+    ).toBe(false);
+  });
+
+  it("stops once the confirmed-zero streak hits its target", () => {
+    expect(
+      shouldStopFeedPoll({
+        attempt: 3,
+        maxAttempts: max,
+        stableCount: 0,
+        stableTarget: target,
+        stableZeroCount: CONNECT_STABLE_ZERO_TARGET,
+        stableZeroTarget: CONNECT_STABLE_ZERO_TARGET,
+      }),
+    ).toBe(true);
+  });
+
+  it("keeps polling while only one confirmed zero has been seen", () => {
+    expect(
+      shouldStopFeedPoll({
+        attempt: 2,
+        maxAttempts: max,
+        stableCount: 0,
+        stableTarget: target,
+        stableZeroCount: 1,
+        stableZeroTarget: CONNECT_STABLE_ZERO_TARGET,
+      }),
+    ).toBe(false);
+  });
+});
+
+describe("S1 full loop — zero early exit + no regressions", () => {
+  const target = CONNECT_STABLE_COUNT_TARGET;
+  const zeroTarget = CONNECT_STABLE_ZERO_TARGET;
+  const max = CONNECT_PHASE2_MAX_ATTEMPTS;
+
+  // The exact loop both pages run, WITH the new stable-zero early exit wired in.
+  function runLoop(counts: number[]): { attempts: number; stopped: boolean } {
+    let stableCount = 0;
+    let stableZeroCount = 0;
+    let prevCount = -1;
+    for (let i = 0; ; i++) {
+      const count = counts[Math.min(i, counts.length - 1)] ?? 0;
+      stableCount = nextStableCount({ count, prevCount, stableCount });
+      stableZeroCount = nextStableZeroCount({ count, prevCount, stableZeroCount });
+      prevCount = count;
+      if (
+        shouldStopFeedPoll({
+          attempt: i + 1,
+          maxAttempts: max,
+          stableCount,
+          stableTarget: target,
+          stableZeroCount,
+          stableZeroTarget: zeroTarget,
+        })
+      ) {
+        return { attempts: i + 1, stopped: true };
+      }
+    }
+  }
+
+  it("two stable zeros end the poll early (~attempt 3), NOT at the cap", () => {
+    const empty = runLoop([0]);
+    expect(empty.stopped).toBe(true);
+    // attempt 1: count0 vs prev-1 (not confirmed) → zero streak 0
+    // attempt 2: count0 vs prev0 → zero streak 1
+    // attempt 3: count0 vs prev0 → zero streak 2 → STOP
+    expect(empty.attempts).toBe(3);
+    expect(empty.attempts).toBeLessThan(max);
+  });
+
+  it("zero-then-posts (posts land at attempt 3) still completes WITH counts, not a zero exit", () => {
+    // Only one confirmed zero occurs before posts arrive, so the zero exit
+    // never fires; the loop settles on the non-zero streak instead.
+    const late = runLoop([0, 0, 5, 5, 5]);
+    expect(late.stopped).toBe(true);
+    // zero streak reaches 1 (attempt 2) then resets when 5 lands (attempt 3);
+    // 5,5 settle → stop at attempt 5. Crucially NOT the attempt-3 zero exit.
+    expect(late.attempts).toBe(5);
+  });
+
+  it("non-zero accounts behave byte-identically to the pre-S1 loop", () => {
+    // A climbing-then-stable feed settles on the non-zero streak exactly as
+    // before — the zero branch never engages when counts are non-zero.
+    const settled = runLoop([5, 8, 10, 10, 10]);
+    expect(settled).toEqual({ attempts: 5, stopped: true });
+  });
+
+  it("flapping 0/1/0/1 forever never triggers the zero exit and is bounded by the cap", () => {
+    // A genuinely alternating feed: no two consecutive counts are ever equal,
+    // so neither streak (equal-non-zero NOR confirmed-zero) can reach 2 — the
+    // ONLY thing that can stop it is the attempt cap. No infinite loop.
+    const flap = runLoop(Array.from({ length: max + 5 }, (_, i) => i % 2));
+    expect(flap.stopped).toBe(true);
+    expect(flap.attempts).toBe(max);
+  });
+});
+
+/* ------------------------------------------------------------------ *
+ * S2 — honest progress bar (feedPollProgressPct).
+ * ------------------------------------------------------------------ */
+describe("feedPollProgressPct (S2 honest bar)", () => {
+  const max = CONNECT_PHASE2_MAX_ATTEMPTS;
+
+  it("reflects the attempt fraction deterministically", () => {
+    expect(feedPollProgressPct({ attempt: 0, maxAttempts: 20 })).toBe(0);
+    expect(feedPollProgressPct({ attempt: 5, maxAttempts: 20 })).toBe(25);
+    expect(feedPollProgressPct({ attempt: 10, maxAttempts: 20 })).toBe(50);
+    expect(feedPollProgressPct({ attempt: 20, maxAttempts: 20 })).toBe(100);
+  });
+
+  it("monotonically increases across a real poll run and never regresses", () => {
+    let prev = -1;
+    for (let attempt = 0; attempt <= max; attempt++) {
+      const pct = feedPollProgressPct({ attempt, maxAttempts: max });
+      expect(pct).toBeGreaterThanOrEqual(prev);
+      prev = pct;
+    }
+  });
+
+  it("reaches full on the stable-ZERO early exit via done, even though the raw fraction is small", () => {
+    // On the ~attempt-3 zero exit the fraction would be ~15%; the page passes
+    // done so the bar visibly completes rather than freezing part-filled.
+    expect(feedPollProgressPct({ attempt: 3, maxAttempts: max, done: true })).toBe(
+      100,
+    );
+  });
+
+  it("never exceeds 100 or goes negative on out-of-range input", () => {
+    expect(feedPollProgressPct({ attempt: 999, maxAttempts: 20 })).toBe(100);
+    expect(feedPollProgressPct({ attempt: -5, maxAttempts: 20 })).toBe(0);
+    expect(feedPollProgressPct({ attempt: 5, maxAttempts: 0 })).toBe(0);
   });
 });

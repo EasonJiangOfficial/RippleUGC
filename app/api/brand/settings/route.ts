@@ -16,6 +16,10 @@ const brandFields = {
   showNotificationBell: true,
   roadmapEnabled: true,
   alertsEnabled: true,
+  // Member-dashboard visibility toggles (Settings → Features) — see
+  // prisma/schema.prisma User.showMemberDashboardRoadmap/showMemberDashboardTodos.
+  showMemberDashboardRoadmap: true,
+  showMemberDashboardTodos: true,
 } as const;
 
 const patchSchema = z.object({
@@ -32,6 +36,13 @@ const patchSchema = z.object({
   // See prisma/schema.prisma User.roadmapEnabled/alertsEnabled.
   roadmapEnabled: z.boolean().optional(),
   alertsEnabled: z.boolean().optional(),
+  // Member-dashboard visibility toggles (Settings → Features) — see
+  // prisma/schema.prisma User.showMemberDashboardRoadmap/showMemberDashboardTodos.
+  // The whole route is already OWNER-only (requireBrandOwner below), so no
+  // extra per-field gate is needed here (unlike the community route, which
+  // is leader-wide except for these master/visibility toggles).
+  showMemberDashboardRoadmap: z.boolean().optional(),
+  showMemberDashboardTodos: z.boolean().optional(),
   brandColors: z
     .object({
       primary: z

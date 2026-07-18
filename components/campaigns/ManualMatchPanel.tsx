@@ -24,6 +24,7 @@ import { Card } from "@/components/shadcn/card";
 import { SlideoutPanel } from "@/components/ui/SlideoutPanel";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
 import { PostThumbnail } from "@/components/posts/PostThumbnail";
+import { ScheduledPostsPagination } from "@/components/posts/ScheduledPostsPagination";
 import { useToast } from "@/lib/toast-context";
 import {
   emptySelection,
@@ -381,6 +382,12 @@ const MATCH_COLORS = [
   { border: "border-[var(--chart-8)]", bg: "bg-[color-mix(in_srgb,var(--chart-8)_15%,transparent)]", ring: "ring-[color-mix(in_srgb,var(--chart-8)_30%,transparent)]", dot: "bg-[var(--chart-8)]" },
 ] as const;
 
+// Matched-videos list, 5-per-page client-side slice — same pattern as
+// SCHEDULED_POSTS_PAGE_SIZE on app/campaigns/[id]/page.tsx. The "Matched (N)"
+// tab label above still reads groups.length (the TOTAL), never the current
+// page's count.
+const MATCHED_GROUPS_PAGE_SIZE = 5;
+
 // ─── Helpers ────────────────────────────────────────────────────────────────
 
 function fmtCount(n: number): string {
@@ -510,6 +517,14 @@ export function ManualMatchPanel({
   // ── Matched tab state ──
   const [matchedGroups, setMatchedGroups] = useState<MatchedGroup[]>([]);
   const [sortOption, setSortOption] = useState<PanelSortOption>("most-recent");
+  // 5-per-page client-side slice of the matched groups list (mirrors the
+  // Scheduled Posts pager on the campaign page). Re-sorting re-derives the
+  // list from scratch — stay on a stale page number instead of resetting
+  // would show an empty page, so reset on every sort change.
+  const [matchedPage, setMatchedPage] = useState(1);
+  useEffect(() => {
+    setMatchedPage(1);
+  }, [sortOption]);
   // The link currently being removed (per-post unmatch), keyed by linkId so
   // only the clicked post's control shows a spinner.
   const [unlinkingLinkId, setUnlinkingLinkId] = useState<string | null>(null);
@@ -1221,6 +1236,8 @@ export function ManualMatchPanel({
           pickerSlot={pickerSlot}
           sortOption={sortOption}
           onSortChange={setSortOption}
+          page={matchedPage}
+          onPageChange={setMatchedPage}
           getPayout={getPayout}
           renderPayout={renderPayout}
           irrelevantLens={irrelevantLens}
@@ -1291,6 +1308,8 @@ function MatchedTab({
   pickerSlot,
   sortOption,
   onSortChange,
+  page,
+  onPageChange,
   getPayout,
   renderPayout,
   irrelevantLens,
@@ -1306,6 +1325,9 @@ function MatchedTab({
   pickerSlot: string | null;
   sortOption: PanelSortOption;
   onSortChange: (opt: PanelSortOption) => void;
+  /** Current 1-indexed matched-groups page (MATCHED_GROUPS_PAGE_SIZE per page). */
+  page: number;
+  onPageChange: (page: number) => void;
   /** Canonical payout lookup (group id → money); null hides all money UI. */
   getPayout: PayoutLookup | null;
   /** The payout area (chip / editor / Custom badge) for one payout row. */
@@ -1343,6 +1365,17 @@ function MatchedTab({
     );
   }
 
+  // 5-per-page client-side slice — the "Matched (N)" tab label above still
+  // reads groups.length (the TOTAL), never pagedGroups.length.
+  const pageCount = Math.max(
+    1,
+    Math.ceil(sortedGroups.length / MATCHED_GROUPS_PAGE_SIZE),
+  );
+  const pagedGroups = sortedGroups.slice(
+    (page - 1) * MATCHED_GROUPS_PAGE_SIZE,
+    page * MATCHED_GROUPS_PAGE_SIZE,
+  );
+
   return (
     <div className="space-y-3">
       <div className="flex items-center justify-between gap-2 mb-2">
@@ -1357,8 +1390,13 @@ function MatchedTab({
           ariaLabel="Sort matched videos"
         />
       </div>
-      {sortedGroups.map((group, i) => {
-        const c = MATCH_COLORS[i % MATCH_COLORS.length];
+      {pagedGroups.map((group, i) => {
+        // GLOBAL index across pages (not the page-local slice index `i`) so
+        // a group's color stays stable/continuous as the user pages through
+        // — otherwise colors restart at page boundaries and two adjacent
+        // groups straddling a page break can collide.
+        const globalIndex = (page - 1) * MATCHED_GROUPS_PAGE_SIZE + i;
+        const c = MATCH_COLORS[globalIndex % MATCH_COLORS.length];
         // Render every post in the group (1 IG + 1 TikTok + 1 YouTube +
         // 1 Facebook at most), ordered consistently. A 4-platform video
         // shows 4 cards.
@@ -1482,6 +1520,12 @@ function MatchedTab({
           </Card>
         );
       })}
+      <ScheduledPostsPagination
+        page={page}
+        pageCount={pageCount}
+        onPageChange={onPageChange}
+        ariaLabel="Matched videos pagination"
+      />
     </div>
   );
 }
