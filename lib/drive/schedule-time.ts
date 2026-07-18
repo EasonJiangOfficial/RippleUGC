@@ -294,7 +294,13 @@ export function getNextScheduleTime(
       if (firstOpen) return firstOpen;
       // else: every open slot today is in the past / buffer — roll to next day
     }
-    return null; // no capacity within a year (effectively unreachable)
+    // Reached only if every configured slot is occupied (or the per-day cap is
+    // met) on all 366 days from today — an all-occupied year for this campaign.
+    // This branch anchors on `now` (not lastScheduledAt) and floors on the 5-min
+    // buffer, not lastMs, so it never had the far-future stranding bug; under
+    // realistic occupancy a free slot is always found first. All-slots-taken
+    // backstop, not a genuinely unreachable line.
+    return null;
   }
 
   // ── INTERVAL MODE (no custom times) ─────────────────────────────────────
@@ -330,16 +336,40 @@ export function getNextScheduleTime(
         }
         cal = addDays(cal, dayStride);
       }
-      return null; // unreachable
+      // Reached only if all 4000 strided candidates from lastScheduledAt's day
+      // are occupied, OR a pathological far-PAST lastScheduledAt with a tiny
+      // stride can't reach now+buffer within 4000 strides (~11 years at a 1-day
+      // stride). This branch already anchors on lastScheduledAt, so a FUTURE
+      // lastScheduledAt qualifies within one or two strides — no far-future
+      // stranding here. All-slots-taken / pathological-past backstop.
+      return null;
     }
 
     // Dense cadence (interval < 24h): multiple same-day slots. Walk forward
-    // from TODAY (folder tz); the earliest in-day slot that is free, clears
-    // the publish buffer, and is strictly after lastScheduledAt wins. When
-    // today's slots are all taken/past, the sequence resets to the NEXT day
-    // at startTime (never wrapping overnight).
+    // from the LATER of TODAY and lastScheduledAt's day (both folder tz),
+    // mirroring the sparse branch's `calendarDate(lastScheduledAt)` anchor.
+    // Anchoring at `now` ALONE stranded imports whose lastScheduledAt was more
+    // than 366 days in the FUTURE (a manual far-future post, or accumulation):
+    // every in-day candidate over the next 366 days failed the monotonic floor
+    // (candidate <= lastMs), so the scan fell through to null and the worker —
+    // which has already written the Video row + driveFileId dedup marker —
+    // permanently stranded the file. Taking max(today, lastScheduledAt-day)
+    // starts the walk where candidates can actually clear the floor, while the
+    // LATER-of keeps the anchor at TODAY whenever lastScheduledAt is in the past
+    // (so present-day free slots are never skipped). The earliest in-day slot
+    // that is free, clears the publish buffer, and is strictly after
+    // lastScheduledAt wins. When a day's slots are all taken/past, the sequence
+    // resets to the NEXT day at startTime (never wrapping overnight).
     const startMinOfDay = startH * 60 + startM;
-    const startCal = calendarDate(now, timeZone);
+    const nowCal = calendarDate(now, timeZone);
+    const lastCal = calendarDate(lastScheduledAt, timeZone);
+    // Both are wall-clock dates in the SAME tz, so their (y,m,d) tuples compare
+    // directly via a UTC-midnight epoch — no offset math needed.
+    const startCal =
+      Date.UTC(lastCal.year, lastCal.month - 1, lastCal.day) >
+      Date.UTC(nowCal.year, nowCal.month - 1, nowCal.day)
+        ? lastCal
+        : nowCal;
     for (let dayOffset = 0; dayOffset < 366; dayOffset++) {
       const cal = addDays(startCal, dayOffset);
       for (let mins = startMinOfDay; mins < 24 * 60; mins += intervalMin) {
@@ -356,7 +386,12 @@ export function getNextScheduleTime(
       }
       // Every in-day slot today is taken or in the past — reset to next day.
     }
-    return null; // unreachable — a future free slot always exists
+    // Reached only if occupiedSlotKeys blocks EVERY in-day slot on all 366 days
+    // from the anchor (a fully-occupied year for this campaign). With the anchor
+    // fix a free slot strictly after lastMs otherwise always exists within a day
+    // or two of the anchor, so this is the all-slots-taken backstop, not a
+    // genuinely unreachable line.
+    return null;
   }
 
   // ── NO-INTERVAL, NO-CUSTOM fallback — dailyVideos cap governs (unchanged) ──

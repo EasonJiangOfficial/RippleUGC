@@ -22,6 +22,7 @@ import {
   getNextScheduleTime,
   slotKey,
   startOfDayInstant,
+  zonedWallTimeToUtc,
 } from "@/lib/drive/schedule-time";
 
 // ─── Worker forward-feed mirror ─────────────────────────────────────────────
@@ -298,5 +299,159 @@ describe("interval decoupled — malformed startTime falls back to the 09:00 gri
     expect(t.getDate()).toBe(20);
     expect(t.getHours()).toBe(9);
     expect(t.getMinutes()).toBe(0);
+  });
+});
+
+// ─── 9. Far-future lastScheduledAt (dense-branch anchor regression) ──────────
+//
+// THE BUG (codex P1, confirmed): the dense-cadence branch (interval < 24h)
+// anchored its bounded 366-day scan at calendarDate(now) while the sparse branch
+// (interval ≥ 24h) correctly anchored at calendarDate(lastScheduledAt). When
+// lastScheduledAt > now + 366 days (a manual far-future post, or accumulation),
+// EVERY dense candidate over the next 366 days failed the monotonic floor
+// (candidate <= lastMs), the scan fell through to null, and the worker — which
+// had already written the Video row + driveFileId dedup marker — PERMANENTLY
+// stranded the file (the next poll's importedSet excludes it). THE FIX anchors
+// the dense scan at the LATER of calendarDate(now) and calendarDate(last),
+// mirroring the sparse branch. These tests fail (return null / wrong slot) if
+// the anchor is reverted to calendarDate(now) — that is the mutation-smoke gate.
+
+describe("interval decoupled — far-future lastScheduledAt never strands (dense)", () => {
+  /** Local calendar day exactly `days` after `base` (DST-safe: extract Y/M/D of
+   *  the ms-advanced instant, discard its wall-clock time). */
+  function futureDay(base: Date, days: number): { y: number; mo: number; d: number } {
+    const f = new Date(base.getTime() + days * 24 * 60 * 60 * 1000);
+    return { y: f.getFullYear(), mo: f.getMonth(), d: f.getDate() };
+  }
+
+  it("REGRESSION: last = now + 400d (dense 240/09:00) → first slot strictly AFTER last, NOT null", () => {
+    const now = new Date(2026, 6, 20, 8, 0, 0); // Jul 20 2026 08:00 local
+    const fd = futureDay(now, 400); // ≈ Aug 24 2027
+    const last = new Date(fd.y, fd.mo, fd.d, 8, 0, 0); // far-future 08:00
+    const t = getNextScheduleTime(null, 240, "09:00", last, 1, 0, null, now);
+    // Under the OLD anchor (calendarDate(now)) this returned null → strand.
+    expect(t).not.toBeNull();
+    const got = t!;
+    // Anchor = last's day; 09:00 > 08:00 clears the floor → last-day 09:00.
+    const expected = new Date(fd.y, fd.mo, fd.d, 9, 0, 0);
+    expect(got.getTime()).toBe(expected.getTime());
+    expect(got.getHours()).toBe(9);
+    expect(got.getMinutes()).toBe(0);
+    expect(got.getFullYear()).toBe(fd.y);
+    expect(got.getMonth()).toBe(fd.mo);
+    expect(got.getDate()).toBe(fd.d);
+    // Strictly after the far-future floor.
+    expect(got.getTime()).toBeGreaterThan(last.getTime());
+  });
+
+  it("REGRESSION (tz): last = far-future NY 08:00 → NY-09:00 same day, correct wall clock", () => {
+    const NY = "America/New_York";
+    // now = Jul 20 2026 09:00 EDT (13:00 UTC).
+    const now = new Date(Date.UTC(2026, 6, 20, 13, 0, 0));
+    // last = Aug 24 2027 08:00 NY (~400 days out, well past the 366 cap).
+    const last = zonedWallTimeToUtc({ year: 2027, month: 8, day: 24 }, 8, 0, NY);
+    const t = getNextScheduleTime(null, 240, "09:00", last, 1, 0, NY, now);
+    expect(t).not.toBeNull();
+    const got = t!;
+    expect(zoneHour(got, NY)).toBe(9); // wall-clock 09:00 in the campaign tz
+    const expected = zonedWallTimeToUtc({ year: 2027, month: 8, day: 24 }, 9, 0, NY);
+    expect(got.getTime()).toBe(expected.getTime());
+    expect(got.getTime()).toBeGreaterThan(last.getTime());
+  });
+
+  it("last exactly ON a far-future slot boundary (13:00) → next slot 17:00, no equality leak", () => {
+    const now = new Date(2026, 6, 20, 8, 0, 0);
+    const fd = futureDay(now, 400);
+    const last = new Date(fd.y, fd.mo, fd.d, 13, 0, 0); // exactly the 13:00 slot
+    const t = getNextScheduleTime(null, 240, "09:00", last, 1, 0, null, now);
+    expect(t).not.toBeNull();
+    const got = t!;
+    // 13:00 == lastMs is excluded by `<= lastMs`; the 17:00 slot is the winner.
+    const expected = new Date(fd.y, fd.mo, fd.d, 17, 0, 0);
+    expect(got.getTime()).toBe(expected.getTime());
+    expect(got.getHours()).toBe(17);
+    expect(got.getTime()).toBeGreaterThan(last.getTime());
+  });
+
+  it("far-future last LATER than the last in-day slot (23:30) → NEXT-DAY 09:00 startTime", () => {
+    const now = new Date(2026, 6, 20, 8, 0, 0);
+    const fd = futureDay(now, 400);
+    const last = new Date(fd.y, fd.mo, fd.d, 23, 30, 0); // after 21:00, the last slot
+    const t = getNextScheduleTime(null, 240, "09:00", last, 1, 0, null, now);
+    expect(t).not.toBeNull();
+    const got = t!;
+    // All of last's in-day slots (09,13,17,21) are <= 23:30 → roll to next day.
+    const nextDay = new Date(fd.y, fd.mo, fd.d + 1, 9, 0, 0); // JS normalizes overflow
+    expect(got.getTime()).toBe(nextDay.getTime());
+    expect(got.getHours()).toBe(9);
+    expect(got.getTime()).toBeGreaterThan(last.getTime());
+  });
+
+  it("NEAR the cap: last = now + 365d → still resolves (no off-by-one at 366)", () => {
+    const now = new Date(2026, 6, 20, 8, 0, 0);
+    const fd = futureDay(now, 365);
+    const last = new Date(fd.y, fd.mo, fd.d, 20, 0, 0); // 20:00 → 21:00 slot qualifies same day
+    const t = getNextScheduleTime(null, 240, "09:00", last, 1, 0, null, now);
+    expect(t).not.toBeNull();
+    const got = t!;
+    const expected = new Date(fd.y, fd.mo, fd.d, 21, 0, 0);
+    expect(got.getTime()).toBe(expected.getTime());
+    expect(got.getHours()).toBe(21);
+  });
+
+  it("AT the old cap boundary: last = now + 366d → resolves under the new anchor", () => {
+    // With the OLD calendarDate(now) anchor, last's day sits at dayOffset 366,
+    // which the `dayOffset < 366` loop never reaches → null (off-by-one strand).
+    const now = new Date(2026, 6, 20, 8, 0, 0);
+    const fd = futureDay(now, 366);
+    const last = new Date(fd.y, fd.mo, fd.d, 8, 0, 0);
+    const t = getNextScheduleTime(null, 240, "09:00", last, 1, 0, null, now);
+    expect(t).not.toBeNull();
+    const got = t!;
+    const expected = new Date(fd.y, fd.mo, fd.d, 9, 0, 0);
+    expect(got.getTime()).toBe(expected.getTime());
+  });
+
+  it("NEGATIVE: last in the PAST + today-slots occupied → TODAY's next free slot (anchor keeps present)", () => {
+    // Guards against the anchor accidentally jumping to last's day: when last is
+    // in the past, the LATER-of must be TODAY so present-day free slots aren't
+    // skipped, while occupied today-slots still advance to the next free one.
+    const now = new Date(2026, 6, 20, 8, 0, 0);
+    const last = new Date(2026, 6, 19, 17, 0, 0); // yesterday 17:00 (past)
+    const occupied = new Set<number>([
+      slotKey(new Date(2026, 6, 20, 9, 0, 0)),
+      slotKey(new Date(2026, 6, 20, 13, 0, 0)),
+    ]);
+    const t = getNextScheduleTime(null, 240, "09:00", last, 1, 0, null, now, occupied);
+    expect(t).not.toBeNull();
+    const got = t!;
+    expect(got.getDate()).toBe(20); // TODAY, not yesterday's day
+    expect(got.getHours()).toBe(17); // 09/13 occupied → 17:00 is the next free
+    expect(occupied.has(slotKey(got))).toBe(false);
+  });
+});
+
+// ─── 10. Sparse-branch parity (interval ≥ 24h was never affected) ────────────
+
+describe("interval decoupled — sparse branch (≥ 24h) already handles far-future", () => {
+  it("last = far-future day at 09:00 (== startTime) → NEXT stride day 09:00 (strict > floor)", () => {
+    const now = new Date(2026, 6, 20, 8, 0, 0);
+    const f = new Date(now.getTime() + 400 * 24 * 60 * 60 * 1000);
+    const last = new Date(f.getFullYear(), f.getMonth(), f.getDate(), 9, 0, 0);
+    const t = getNextScheduleTime(null, 1440, "09:00", last, 1, 0, null, now);
+    expect(t).not.toBeNull();
+    const got = t!;
+    // day0 candidate == last (09:00) fails the strict `> lastMs`; +1 stride wins.
+    const expected = new Date(
+      f.getFullYear(),
+      f.getMonth(),
+      f.getDate() + 1,
+      9,
+      0,
+      0,
+    );
+    expect(got.getTime()).toBe(expected.getTime());
+    expect(got.getHours()).toBe(9);
+    expect(got.getTime()).toBeGreaterThan(last.getTime());
   });
 });
