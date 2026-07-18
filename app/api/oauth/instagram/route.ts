@@ -26,6 +26,7 @@ import {
   PFM_CONFIRM_PARAM,
   pfmAccountChoiceInterstitial,
   setPfmReturnCookie,
+  safeWizardReturnUrl,
 } from "@/lib/oauth-pfm-return";
 import { setPfmPendingAttach } from "@/lib/oauth-pfm-pending-attach";
 
@@ -50,6 +51,12 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
     }))
       ? rawCampaignId
       : null;
+
+  // Account-level connect (no campaignId) may request an allow-listed return
+  // destination — the join wizard's inline connect returns to
+  // /campaigns/join?master=<id> after a same-tab OAuth round-trip. Off-list /
+  // open-redirect values resolve to null → default /accounts return.
+  const returnUrl = safeWizardReturnUrl(searchParams.get("returnUrl"));
 
   const providerName = resolveProviderForNewConnection({
     adminRole,
@@ -80,7 +87,7 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
     // callback gets no query params — stash the return destination in a
     // cookie it can read instead.
     if (providerName === "POST_FOR_ME") {
-      setPfmReturnCookie(res, { platform: "INSTAGRAM", campaignId });
+      setPfmReturnCookie(res, { platform: "INSTAGRAM", campaignId, returnUrl });
       // Reliable campaign bind: the PFM webhook (which knows the exact account)
       // consumes this to attach the just-connected account to the campaign,
       // instead of racing the client poll. No-op when there's no campaign.

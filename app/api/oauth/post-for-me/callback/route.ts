@@ -149,9 +149,14 @@ export async function GET(req: NextRequest) {
       );
     }
 
+    // returnUrlBase may already carry a query string (the join wizard returns to
+    // /campaigns/join?master=<id>), so join the success param with `&` in that
+    // case rather than a second `?` — a malformed `…?master=x?success=…` would
+    // otherwise fold `success` into the master value.
+    const returnSep = returnUrlBase.includes("?") ? "&" : "?";
     const successPath = attachCampaignId
       ? `/campaigns/${attachCampaignId}?success=${platformSlug}`
-      : `${returnUrlBase}?success=${platformSlug}`;
+      : `${returnUrlBase}${returnSep}success=${platformSlug}`;
     // Thread the authoritative server-side reconcile's "couldn't attach"
     // outcomes to the opener. The slot_occupied case is non-idempotent (it
     // also orphaned the row), so the client's later poll can't re-derive it —

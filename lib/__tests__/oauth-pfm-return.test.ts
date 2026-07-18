@@ -13,6 +13,7 @@ import {
   PFM_CONFIRM_PARAM,
   parsePfmCallbackParams,
   safePfmReturnUrl,
+  safeWizardReturnUrl,
   pfmAccountChoiceInterstitial,
   readPfmReturnCookie,
   setPfmReturnCookie,
@@ -135,5 +136,122 @@ describe("safePfmReturnUrl", () => {
     expect(safePfmReturnUrl("@evil.com/path")).toBe("/accounts");
     expect(safePfmReturnUrl("//evil.com")).toBe("/accounts");
     expect(safePfmReturnUrl("https://evil.com")).toBe("/accounts");
+  });
+});
+
+describe("safeWizardReturnUrl — strict allow-list (open-redirect fence)", () => {
+  it("allows the join wizard path WITH its query preserved", () => {
+    expect(safeWizardReturnUrl("/campaigns/join?master=m1")).toBe(
+      "/campaigns/join?master=m1",
+    );
+  });
+
+  it("allows the bare /accounts path", () => {
+    expect(safeWizardReturnUrl("/accounts")).toBe("/accounts");
+  });
+
+  it("rejects an OFF-allow-list in-app path (returns null, not the value)", () => {
+    // A valid relative path safePfmReturnUrl would accept, but NOT on the
+    // wizard allow-list — the finish flow must not resume into an arbitrary page.
+    expect(safeWizardReturnUrl("/campaigns/victim-campaign")).toBeNull();
+    expect(safeWizardReturnUrl("/admin")).toBeNull();
+    expect(safeWizardReturnUrl("/campaigns/join-evil")).toBeNull();
+  });
+
+  it("rejects every open-redirect shape", () => {
+    expect(safeWizardReturnUrl("//evil.com")).toBeNull();
+    expect(safeWizardReturnUrl("https://evil.com/campaigns/join")).toBeNull();
+    expect(safeWizardReturnUrl("/\\evil.com")).toBeNull();
+    expect(safeWizardReturnUrl("@evil.com")).toBeNull();
+    expect(safeWizardReturnUrl("http://evil.com")).toBeNull();
+    // A path that only STARTS like the allow-list but tunnels a protocol.
+    expect(
+      safeWizardReturnUrl("/accounts@evil.com"),
+    ).toBeNull();
+  });
+
+  it("rejects empty / nullish", () => {
+    expect(safeWizardReturnUrl("")).toBeNull();
+    expect(safeWizardReturnUrl(null)).toBeNull();
+    expect(safeWizardReturnUrl(undefined)).toBeNull();
+  });
+});
+
+describe("pfm_return cookie carries an allow-listed returnUrl", () => {
+  it("round-trips a valid wizard returnUrl", () => {
+    expect(
+      roundTrip({
+        platform: "INSTAGRAM",
+        campaignId: null,
+        returnUrl: "/campaigns/join?master=m1",
+      }),
+    ).toEqual({
+      platform: "INSTAGRAM",
+      campaignId: null,
+      returnUrl: "/campaigns/join?master=m1",
+    });
+  });
+
+  it("DROPS an off-allow-list returnUrl at set-time (defense in depth)", () => {
+    // The setter should never persist an open-redirect target even if a caller
+    // forgot to pre-validate — platform + campaignId still round-trip.
+    expect(
+      roundTrip({
+        platform: "TIKTOK",
+        campaignId: null,
+        returnUrl: "https://evil.com/steal",
+      }),
+    ).toEqual({ platform: "TIKTOK", campaignId: null });
+  });
+
+  it("DROPS an off-allow-list returnUrl at read-time (attacker-written cookie)", () => {
+    // A hand-crafted cookie carrying a forbidden returnUrl must have it stripped
+    // by the reader (the cookie is attacker-writable in principle).
+    expect(
+      readRaw(
+        JSON.stringify({
+          platform: "INSTAGRAM",
+          campaignId: null,
+          returnUrl: "//evil.com",
+        }),
+      ),
+    ).toEqual({ platform: "INSTAGRAM", campaignId: null });
+  });
+});
+
+describe("parsePfmCallbackParams — cookie returnUrl becomes returnUrlBase", () => {
+  it("prefers the cookie's allow-listed returnUrl over the default /accounts", () => {
+    const req = new NextRequest(
+      "https://app.example.com/api/oauth/post-for-me/callback?platform=INSTAGRAM",
+      {
+        headers: {
+          cookie:
+            "pfm_return=" +
+            encodeURIComponent(
+              JSON.stringify({
+                platform: "INSTAGRAM",
+                campaignId: null,
+                returnUrl: "/campaigns/join?master=m9",
+              }),
+            ),
+        },
+      },
+    );
+    const parsed = parsePfmCallbackParams(req, [
+      "INSTAGRAM",
+      "TIKTOK",
+      "YOUTUBE",
+      "FACEBOOK",
+    ]);
+    expect(parsed.returnUrlBase).toBe("/campaigns/join?master=m9");
+    expect(parsed.campaignIdRaw).toBeNull();
+  });
+
+  it("falls back to /accounts when no cookie returnUrl is present", () => {
+    const req = new NextRequest(
+      "https://app.example.com/api/oauth/post-for-me/callback?platform=INSTAGRAM",
+    );
+    const parsed = parsePfmCallbackParams(req, ["INSTAGRAM"]);
+    expect(parsed.returnUrlBase).toBe("/accounts");
   });
 });

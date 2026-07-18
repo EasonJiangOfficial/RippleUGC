@@ -23,6 +23,7 @@ import {
   PFM_CONFIRM_PARAM,
   pfmAccountChoiceInterstitial,
   setPfmReturnCookie,
+  safeWizardReturnUrl,
 } from "@/lib/oauth-pfm-return";
 import { setPfmPendingAttach } from "@/lib/oauth-pfm-pending-attach";
 import crypto from "crypto";
@@ -47,6 +48,12 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
     }))
       ? rawCampaignId
       : null;
+
+  // Account-level connect (no campaignId) may request an allow-listed return
+  // destination — the join wizard's inline connect returns to
+  // /campaigns/join?master=<id>. Only consumed on the PFM branch below (the
+  // reviewer YOUTUBE_DIRECT branch has no PFM return cookie).
+  const returnUrl = safeWizardReturnUrl(searchParams.get("returnUrl"));
 
   const providerName = resolveProviderForNewConnection({
     adminRole,
@@ -75,7 +82,7 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
       // PFM Quickstart ignores per-request redirect overrides, so the
       // callback gets no query params — stash the return destination in a
       // cookie it can read instead.
-      setPfmReturnCookie(res, { platform: "YOUTUBE", campaignId });
+      setPfmReturnCookie(res, { platform: "YOUTUBE", campaignId, returnUrl });
       // Reliable campaign bind via the PFM webhook (see oauth-pfm-pending-attach).
       await setPfmPendingAttach(userId!, "YOUTUBE", campaignId);
       return res;
