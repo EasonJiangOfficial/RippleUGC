@@ -103,8 +103,14 @@ export function createWaveField(cols: number, rows: number): WaveField {
   }
 }
 
-/** Gaussian droplet bump. prev gets a smaller copy so the bump starts with
- *  outward velocity instead of oscillating in place. Negative amp = cavity. */
+/** Volume-neutral droplet bump (2D Ricker profile): a central lobe of `amp`
+ *  ringed by an opposite-sign rim whose integral exactly cancels it. Water is
+ *  incompressible — a cavity pushes a rim up around itself (the crown) — and
+ *  the zero net volume matters numerically too: a plain gaussian injects a
+ *  net displacement whose ultra-long-wavelength slosh no border sponge can
+ *  absorb (it read as faint bands washing across the screen after the rings
+ *  left). prev gets a smaller copy so the bump starts with outward velocity.
+ *  Negative amp = cavity with a raised rim. */
 export function addImpulse(
   field: WaveField,
   cx: number,
@@ -113,13 +119,14 @@ export function addImpulse(
   radius = 2.4
 ): void {
   const { cols, rows, cur, prev } = field
-  const reach = radius * 3
-  const r2 = radius * radius
+  const sigma2 = radius * radius * 0.72 // central lobe ends near d ≈ radius
+  const reach = radius * 3.5
   // ceil/floor bounds keep the loop on integer indices for fractional centers
   for (let y = Math.max(1, Math.ceil(cy - reach)); y <= Math.min(rows - 2, Math.floor(cy + reach)); y++) {
     for (let x = Math.max(1, Math.ceil(cx - reach)); x <= Math.min(cols - 2, Math.floor(cx + reach)); x++) {
       const d2 = (x - cx) * (x - cx) + (y - cy) * (y - cy)
-      const bump = amp * Math.exp(-d2 / r2)
+      const u = d2 / (2 * sigma2)
+      const bump = amp * (1 - u) * Math.exp(-u)
       const i = y * cols + x
       cur[i] += bump
       prev[i] += bump * 0.55
@@ -149,10 +156,14 @@ export function stepWaveField(field: WaveField, edgeDamp?: Float32Array): void {
   field.cur = next
 }
 
-/** Sponge-boundary damping mask: 1.0 in the interior, easing to ~0.85 per
- *  substep across a band at the border, so outgoing ripples die out instead
- *  of reflecting. Pass `bandOverride` to confine the sponge to the
- *  off-screen padding so no absorption is ever visible on camera. */
+/** Sponge-boundary damping mask: 1.0 in the interior, ramping CUBICALLY to
+ *  ~0.93 per substep at the domain border. The ramp must be GENTLE: a steep
+ *  damping gradient is an impedance wall that REFLECTS long-wavelength swells
+ *  off the sponge's front face (v5.1 shipped a 0.85-deep quadratic ramp over
+ *  a short band — measured 60% of the outgoing peak bouncing back into view).
+ *  The cubic profile has zero slope at the sponge front, so the wave eases
+ *  into absorption and dies before the pinned edge instead of bouncing.
+ *  Pass `bandOverride` to place the whole sponge in the off-screen padding. */
 export function buildEdgeDamp(cols: number, rows: number, bandOverride?: number): Float32Array {
   const damp = new Float32Array(cols * rows).fill(1)
   const band = bandOverride ?? Math.max(10, Math.round(Math.min(cols, rows) * 0.12))
@@ -161,7 +172,7 @@ export function buildEdgeDamp(cols: number, rows: number, bandOverride?: number)
       const d = Math.min(x, y, cols - 1 - x, rows - 1 - y)
       if (d < band) {
         const s = 1 - d / band
-        damp[y * cols + x] = 1 - 0.15 * s * s
+        damp[y * cols + x] = 1 - 0.07 * s * s * s
       }
     }
   }
@@ -327,11 +338,11 @@ export function ballisticHeight(tSinceLaunch: number, apex: number, duration: nu
 
 /* ── DOM plumbing ───────────────────────────────────────────────────────── */
 
-const TARGET_CELLS = 140000 // sim-lattice resolution budget (padded domain)
+const TARGET_CELLS = 200000 // sim-lattice resolution budget (padded domain)
 /** The sim extends this fraction of the viewport PAST each screen edge, so
  *  ripples run off-camera and fade out there — the sponge boundary lives
  *  entirely off-screen and no "invisible barrier" is ever visible. */
-const PAD_FRAC = 0.25
+const PAD_FRAC = 0.35
 const DROP_R = 4.5
 const CROWN_N = 9
 const CROWN_LIFE_MS = 330
@@ -464,12 +475,24 @@ function buildWaterColors(ctx: CanvasRenderingContext2D, veil: HTMLElement | nul
 
 /* ── simulation + render loop ───────────────────────────────────────────── */
 
-function initSim(s: OverlayState): void {
-  const w = window.innerWidth || 1280
-  const h = window.innerHeight || 800
-  // The sim domain is the viewport plus PAD_FRAC of off-screen water on every
-  // side: ripples leave the frame, get absorbed out there, and never show a
-  // boundary on camera ("extend beyond the edge and fade").
+export interface SimGeometry {
+  cell: number
+  cols: number
+  rows: number
+  padCols: number
+  padRows: number
+  visCols: number
+  visRows: number
+  /** sponge depth in cells — the FULL off-screen padding on the tighter axis */
+  band: number
+}
+
+/** Single source of truth for the padded sim-domain geometry: the viewport
+ *  plus PAD_FRAC of off-screen water on every side. Ripples leave the frame,
+ *  ease into the full-padding sponge out there, and never show a boundary on
+ *  camera ("extend beyond the edge and fade"). Exported so the physics can be
+ *  regression-tested against the exact production geometry. */
+export function computeSimGeometry(w: number, h: number): SimGeometry {
   const padX = Math.round(w * PAD_FRAC)
   const padY = Math.round(h * PAD_FRAC)
   const simW = w + 2 * padX
@@ -479,8 +502,22 @@ function initSim(s: OverlayState): void {
   const padRows = Math.ceil(padY / cell)
   const visCols = Math.ceil(w / cell) + 1
   const visRows = Math.ceil(h / cell) + 1
-  const cols = visCols + 2 * padCols
-  const rows = visRows + 2 * padRows
+  return {
+    cell,
+    cols: visCols + 2 * padCols,
+    rows: visRows + 2 * padRows,
+    padCols,
+    padRows,
+    visCols,
+    visRows,
+    band: Math.max(8, Math.min(padCols, padRows)),
+  }
+}
+
+function initSim(s: OverlayState): void {
+  const w = window.innerWidth || 1280
+  const h = window.innerHeight || 800
+  const { cell, cols, rows, padCols, padRows, visCols, visRows, band } = computeSimGeometry(w, h)
   const dpr = Math.min(window.devicePixelRatio || 1, 1.75)
   const canvas = s.canvas!
   canvas.width = Math.round(w * dpr)
@@ -495,9 +532,7 @@ function initSim(s: OverlayState): void {
   ctx.imageSmoothingQuality = "high"
   s.field = createWaveField(cols, rows)
   s.gain = buildRadialGain(cols, rows, cell, padCols * cell + w / 2, padRows * cell + h / 2)
-  // Sponge band sized to the off-screen padding (× ~0.9 so a sliver of clean
-  // water separates the visible crop from the first absorbing cell).
-  s.edgeDamp = buildEdgeDamp(cols, rows, Math.max(8, Math.round(Math.min(padCols, padRows) * 0.9)))
+  s.edgeDamp = buildEdgeDamp(cols, rows, band)
   s.cellPx = cell
   s.padCols = padCols
   s.padRows = padRows
