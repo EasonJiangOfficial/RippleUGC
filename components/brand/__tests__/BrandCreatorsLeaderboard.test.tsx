@@ -547,4 +547,19 @@ describe("BrandCreatorsLeaderboard", () => {
     expect(onRemove).toHaveBeenCalledWith("carol");
     expect(routerPush).not.toHaveBeenCalled();
   });
+
+  it("keeps the Actions cell whitespace-nowrap (stable rendering inside the horizontally-scrollable table wrapper)", () => {
+    render(
+      <BrandCreatorsLeaderboard
+        creators={sample()}
+        viewingAs={null}
+        onViewAs={onViewAs}
+      />,
+    );
+    const aliceRow = bodyRows().find((r) => within(r).queryByText("Alice"))!;
+    const actionsCell = within(aliceRow).getByRole("button", {
+      name: /view as/i,
+    }).closest("td")!;
+    expect(actionsCell.className).toMatch(/whitespace-nowrap/);
+  });
 });

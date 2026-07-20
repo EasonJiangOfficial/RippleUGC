@@ -287,7 +287,7 @@ export function CommunityLeadersCard() {
           {team.map((member) => (
             <div
               key={member.id}
-              className="flex items-center gap-4 rounded-lg surface-secondary p-3"
+              className="flex flex-wrap items-center gap-x-4 gap-y-2 rounded-lg surface-secondary p-3"
             >
               {member.image ? (
                 // eslint-disable-next-line @next/next/no-img-element
