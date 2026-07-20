@@ -493,7 +493,7 @@ function CreatorCard({
 
       {/* Footer actions */}
       <div
-        className="mt-auto flex items-center gap-2 border-t border-themed pt-3"
+        className="mt-auto flex flex-wrap items-center gap-2 border-t border-themed pt-3"
         onClick={(e) => e.stopPropagation()}
       >
         <Button

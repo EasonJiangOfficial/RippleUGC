@@ -474,7 +474,7 @@ export function PaymentsCreatorRoster({ cycle }: PaymentsCreatorRosterProps) {
                       </div>
                     </div>
                   </div>
-                  <div className="flex items-center gap-3 shrink-0">
+                  <div className="flex flex-wrap items-center justify-end gap-3 shrink-0">
                     {creator.connectStatus &&
                       connectChip(creator.connectStatus)}
                     {payoutBadge(creator.payoutStatus)}
