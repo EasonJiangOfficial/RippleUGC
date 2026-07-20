@@ -106,7 +106,7 @@ describe("EnableCreatorPage — BRAND owner enables (the main bridge case)", () 
     sess.status = "authenticated";
     sess.data = { user: { role: "BRAND", isCreatorEnabled: false } };
     fetchMock.mockResolvedValue(
-      ok({ success: true, isCreatorEnabled: true, trialGranted: false }),
+      ok({ success: true, isCreatorEnabled: true, maxGranted: true }),
     );
 
     const user = userEvent.setup();
@@ -139,6 +139,35 @@ describe("EnableCreatorPage — BRAND owner enables (the main bridge case)", () 
     );
 
     await waitFor(() => expect(screen.getByRole("alert")).toBeTruthy());
+    expect(mockPush).not.toHaveBeenCalled();
+  });
+
+  it("a 403 role-gate rejection renders the 'ask a manager/owner' blocked state, not a transient error", async () => {
+    sess.status = "authenticated";
+    sess.data = { user: { role: "BRAND", isCreatorEnabled: false } };
+    fetchMock.mockResolvedValue(
+      fail(403, {
+        error:
+          "Only workspace managers and owners can add a creator account. Ask a manager or owner to enable it for you.",
+      }),
+    );
+
+    const user = userEvent.setup();
+    render(<EnableCreatorPage />);
+    await user.click(
+      screen.getByRole("button", { name: /enable creator account/i }),
+    );
+
+    // Dedicated blocked panel — the enable CTA is replaced, not just an alert.
+    await waitFor(() =>
+      expect(screen.getByTestId("enable-creator-denied")).toBeTruthy(),
+    );
+    expect(
+      screen.getByText(/ask a manager or owner on your team/i),
+    ).toBeTruthy();
+    expect(
+      screen.queryByRole("button", { name: /enable creator account/i }),
+    ).toBeNull();
     expect(mockPush).not.toHaveBeenCalled();
   });
 });

@@ -18,6 +18,7 @@ import {
   sessionBelongsInCommunity,
   sessionHasBrandAccess,
   sessionHasCommunityAccess,
+  sessionIsOrgManagerOrOwner,
   sessionOwnsBrandOrg,
   sessionOwnsCommunityOrg,
   workspaceDashboard,
@@ -232,6 +233,83 @@ describe("sessionOwnsBrandOrg / sessionOwnsCommunityOrg — /settings ownership 
     expect(sessionOwnsCommunityOrg({ role: "CREATOR" })).toBe(false);
     expect(sessionOwnsBrandOrg(undefined)).toBe(false);
     expect(sessionOwnsCommunityOrg(undefined)).toBe(false);
+  });
+});
+
+describe("sessionIsOrgManagerOrOwner — creator-opt-in role rail (owner directive)", () => {
+  const managerBrand = { orgType: "BRAND", role: "MANAGER" };
+  const ownerBrand = { orgType: "BRAND", role: "OWNER" };
+  const managerCommunity = { orgType: "COMMUNITY", role: "MANAGER" };
+  const editorBrand = { orgType: "BRAND", role: "EDITOR" };
+  const vaBrand = { orgType: "BRAND", role: "VA" };
+  const headEditorBrand = { orgType: "BRAND", role: "HEAD_EDITOR" };
+
+  it("true for the org owner (role BRAND), both org types, no memberships", () => {
+    expect(sessionIsOrgManagerOrOwner({ role: "BRAND", orgType: "BRAND" })).toBe(true);
+    expect(
+      sessionIsOrgManagerOrOwner({ role: "BRAND", orgType: "COMMUNITY" }),
+    ).toBe(true);
+  });
+
+  it("true for a MANAGER or OWNER team seat (brand OR community org)", () => {
+    expect(
+      sessionIsOrgManagerOrOwner({ role: "CREATOR", teamMemberships: [managerBrand] }),
+    ).toBe(true);
+    expect(
+      sessionIsOrgManagerOrOwner({ role: "CREATOR", teamMemberships: [ownerBrand] }),
+    ).toBe(true);
+    expect(
+      sessionIsOrgManagerOrOwner({
+        role: "CREATOR",
+        teamMemberships: [managerCommunity],
+      }),
+    ).toBe(true);
+  });
+
+  it("true when ANY membership is a manager/owner (mixed roster)", () => {
+    expect(
+      sessionIsOrgManagerOrOwner({
+        role: "CREATOR",
+        teamMemberships: [vaBrand, managerBrand],
+      }),
+    ).toBe(true);
+  });
+
+  it("FALSE for editor / head-editor / VA seats — the whole point of the gate", () => {
+    expect(
+      sessionIsOrgManagerOrOwner({ role: "CREATOR", teamMemberships: [editorBrand] }),
+    ).toBe(false);
+    expect(
+      sessionIsOrgManagerOrOwner({
+        role: "CREATOR",
+        teamMemberships: [headEditorBrand],
+      }),
+    ).toBe(false);
+    expect(
+      sessionIsOrgManagerOrOwner({ role: "CREATOR", teamMemberships: [vaBrand] }),
+    ).toBe(false);
+  });
+
+  it("FAILS CLOSED on a stale (missing-orgType) MANAGER claim", () => {
+    expect(
+      sessionIsOrgManagerOrOwner({ role: "CREATOR", teamMemberships: [{ role: "MANAGER" }] }),
+    ).toBe(false);
+  });
+
+  it("false for a plain creator (no memberships) and for undefined", () => {
+    expect(sessionIsOrgManagerOrOwner({ role: "CREATOR", teamMemberships: [] })).toBe(
+      false,
+    );
+    expect(sessionIsOrgManagerOrOwner(undefined)).toBe(false);
+  });
+
+  it("is CASE-EXACT: lower-case 'manager' does not qualify", () => {
+    expect(
+      sessionIsOrgManagerOrOwner({
+        role: "CREATOR",
+        teamMemberships: [{ orgType: "BRAND", role: "manager" }],
+      }),
+    ).toBe(false);
   });
 });
 

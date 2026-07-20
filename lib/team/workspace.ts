@@ -156,6 +156,44 @@ export function sessionIsBrandTeamMember(
   return hasBrandMembership(user.teamMemberships ?? []);
 }
 
+/** Membership roles that may create a creator account (case-exact; mirrors the
+ * server gate in lib/creator/creator-account-gate.ts). */
+const CREATOR_ENABLE_MEMBER_ROLES: ReadonlySet<string> = new Set([
+  "MANAGER",
+  "OWNER",
+]);
+
+/**
+ * True when this session may CREATE a creator account (dual-account opt-in): the
+ * org OWNER (role "BRAND", both brand and community orgs) OR a delegated seat
+ * whose membership role is MANAGER or OWNER on a verifiable org.
+ *
+ * This is the role rail the owner directive added: EDITOR / HEAD_EDITOR / VA (or
+ * any unknown role) must NEVER see or reach the "Enable creator account"
+ * affordance — only managers and owners may. It mirrors the server authority
+ * (POST /api/user/enable-creator → canCreateCreatorAccount) so the UI shows the
+ * affordance exactly when the endpoint would accept it.
+ *
+ * Fail closed on a stale (missing-orgType) membership claim — a MANAGER seat
+ * whose claim predates orgType grants nothing here until the JWT refreshes (the
+ * server gate, keyed on live BrandTeamMember rows, remains the real authority).
+ * Pure + client-safe so the sidebar and its tests share ONE rule.
+ */
+export function sessionIsOrgManagerOrOwner(
+  user: WorkspaceSessionUser | undefined,
+): boolean {
+  if (!user) return false;
+  // Org owner — the org's own account (role "BRAND"), for BOTH org types.
+  if (user.role === "BRAND") return true;
+  // A delegated seat qualifies ONLY as MANAGER or OWNER on a verifiable org.
+  return (user.teamMemberships ?? []).some(
+    (m) =>
+      (m.orgType === BRAND_ORG_TYPE || m.orgType === COMMUNITY_ORG_TYPE) &&
+      m.role != null &&
+      CREATOR_ENABLE_MEMBER_ROLES.has(m.role),
+  );
+}
+
 /**
  * True when this session is a COMMUNITY TEAM MEMBER seat (editor / VA / manager
  * on a community's staff), as opposed to the community OWNER or a plain

@@ -203,9 +203,9 @@ describe("Sidebar · combined nav — BRAND owner", () => {
     expect(mockToast.error).not.toHaveBeenCalled();
   });
 
-  it("announces the MAX trial when the add also granted one (directive #77)", async () => {
+  it("announces the permanent MAX plan when the add placed it (owner directive)", async () => {
     stubSession({ role: "BRAND", orgType: "BRAND", isCreatorEnabled: false });
-    // Sidebar fires several mount fetches; return the grant body ONLY for the
+    // Sidebar fires several mount fetches; return the placement body ONLY for the
     // enable-creator POST so a mount fetch can't consume it (a plain one-time
     // mock would be eaten by the first mount call).
     fetchMock.mockImplementation((url: string, opts?: { method?: string }) => {
@@ -216,8 +216,7 @@ describe("Sidebar · combined nav — BRAND owner", () => {
             Promise.resolve({
               success: true,
               isCreatorEnabled: true,
-              trialGranted: true,
-              trialEndsAt: "2026-07-20T12:00:00.000Z",
+              maxGranted: true,
             }),
         });
       }
@@ -228,7 +227,7 @@ describe("Sidebar · combined nav — BRAND owner", () => {
 
     await waitFor(() =>
       expect(mockToast.success).toHaveBeenCalledWith(
-        "Creator account added — your 7-day MAX trial has started. Your creator tools are now in the sidebar.",
+        "Creator account added — you're on the MAX plan. Your creator tools are now in the sidebar.",
       ),
     );
     expect(mockToast.error).not.toHaveBeenCalled();
