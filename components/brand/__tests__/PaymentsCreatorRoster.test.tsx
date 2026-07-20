@@ -600,5 +600,9 @@ describe("PaymentsCreatorRoster — right cluster overflow hardening", () => {
     expect(cluster).toBeTruthy();
     expect(cluster.contains(paidChip)).toBe(true);
     expect(cluster.className).toMatch(/flex-wrap/);
+    // shrink-0 would pin the cluster at single-line max-content width, so the
+    // wrap could never engage — the cluster must be shrinkable for flex-wrap
+    // to mean anything.
+    expect(cluster.className).not.toMatch(/\bshrink-0\b/);
   });
 });

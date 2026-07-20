@@ -2,9 +2,15 @@
  * POST /api/brand/pay-cycles/[id]/refresh-views — brand-triggered, per-account
  * view refresh so a brand can pull current views right before snapshotting.
  *
- * Covers: 400 (missing accountId), 404 (foreign cycle), 404 (cross-tenant /
- * out-of-lens account — NO sync fired), happy path (sync + freshest
- * viewsSyncedAt returned), and the 5/hour rate-limit gate.
+ * Covers: 400 (missing accountId), 404 (foreign cycle), 404 + ACCOUNT_NOT_FOUND
+ * (cross-tenant / disconnected account — NO sync fired), the BRAND-WIDE lens
+ * (a replica-campaign account of the brand passes the guard — the old
+ * `campaignId === payCycle.campaignId` guard could NEVER match because cycles
+ * mint on the brand-owned MASTER campaign while accounts attach to creator-
+ * owned REPLICAS, so the button 404'd 100% of the time in prod), happy path
+ * (sync + freshest viewsSyncedAt returned), the 5/hour rate-limit gate, and
+ * the error taxonomy (PFM 429 → 429 PROVIDER_RATE_LIMITED with Retry-After
+ * passthrough; other sync errors → 500 SYNC_FAILED).
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { NextRequest } from "next/server";
@@ -94,18 +100,21 @@ describe("POST refresh-views — validation & authz", () => {
     expect(mocks.syncPostsForAccount).not.toHaveBeenCalled();
   });
 
-  it("404 for a cross-tenant / out-of-lens account and fires NO sync", async () => {
+  it("404 ACCOUNT_NOT_FOUND for a cross-tenant / out-of-lens account and fires NO sync", async () => {
     // The lens query returns nothing for another brand's / a personal account.
     mocks.prisma.connectedAccount.findFirst.mockResolvedValue(null);
     const res = await POST(req({ accountId: "foreign-acc" }), params());
     expect(res.status).toBe(404);
-    // The lens is enforced in the query and scoped to the CYCLE's own campaign
-    // (not brand-wide): campaignId === the path cycle's campaign, connected.
+    expect((await res.json()).code).toBe("ACCOUNT_NOT_FOUND");
+    // The lens is enforced in the query, scoped BRAND-WIDE exactly like the
+    // roster route that supplied the id (`campaign: { brandId }`), never to the
+    // cycle's own campaignId (cycles mint on the master campaign; accounts
+    // attach to replicas — a campaignId equality guard can never match).
     expect(mocks.prisma.connectedAccount.findFirst).toHaveBeenCalledWith(
       expect.objectContaining({
         where: {
           id: "foreign-acc",
-          campaignId: CAMPAIGN_ID,
+          campaign: { brandId: BRAND_ID },
           disconnectedAt: null,
         },
       }),
@@ -114,23 +123,49 @@ describe("POST refresh-views — validation & authz", () => {
     expect(mocks.syncPostsForAccount).not.toHaveBeenCalled();
   });
 
-  it("404 for an account on a DIFFERENT campaign of the SAME brand (Security #4 — cycle-campaign scope)", async () => {
-    // The cycle belongs to camp-1; an account that lives on camp-2 (same brand)
-    // must not be refreshable through THIS cycle's route. The scoped lens query
-    // returns nothing for it → 404, no sync.
+  it("404 ACCOUNT_NOT_FOUND for a disconnected account (disconnectedAt: null is part of the lens) — no sync", async () => {
+    // A soft-disconnected account is excluded by the query's
+    // `disconnectedAt: null` clause → findFirst returns nothing → 404.
     mocks.prisma.connectedAccount.findFirst.mockResolvedValue(null);
-    const res = await POST(req({ accountId: "other-campaign-acc" }), params());
+    const res = await POST(req({ accountId: "disconnected-acc" }), params());
     expect(res.status).toBe(404);
+    expect((await res.json()).code).toBe("ACCOUNT_NOT_FOUND");
+    expect(mocks.prisma.connectedAccount.findFirst).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({ disconnectedAt: null }),
+      }),
+    );
+    expect(mocks.syncPostsForAccount).not.toHaveBeenCalled();
+  });
+
+  it("PASSES the guard for an account on a creator-owned REPLICA campaign of the brand (the real prod shape)", async () => {
+    // Root-cause regression (#773 → 100% 404s in prod): the roster lists
+    // accounts brand-wide (`campaign: { brandId }`), but the old guard
+    // required `campaignId === payCycle.campaignId`. Cycles mint ONLY on the
+    // brand-owned MASTER campaign while creator accounts attach ONLY to
+    // creator-owned REPLICA campaigns, so the two could never be equal and
+    // every roster-supplied id 404'd. The widened brand-lens guard must let
+    // a replica-campaign account through to the sync.
+    mocks.prisma.connectedAccount.findFirst.mockResolvedValue({
+      id: ACCOUNT_ID,
+      userId: "creator-1",
+      campaignId: "replica-camp-9", // ≠ CAMPAIGN_ID (the cycle's master campaign)
+      provider: "POST_FOR_ME",
+      platform: "INSTAGRAM",
+    });
+    const res = await POST(req({ accountId: ACCOUNT_ID }), params());
+    expect(res.status).toBe(200);
     expect(mocks.prisma.connectedAccount.findFirst).toHaveBeenCalledWith(
       expect.objectContaining({
         where: {
-          id: "other-campaign-acc",
-          campaignId: CAMPAIGN_ID,
+          id: ACCOUNT_ID,
+          campaign: { brandId: BRAND_ID },
           disconnectedAt: null,
         },
       }),
     );
-    expect(mocks.syncPostsForAccount).not.toHaveBeenCalled();
+    expect(mocks.syncPostsForAccount).toHaveBeenCalledTimes(1);
+    expect((await res.json()).updatedPosts).toBe(7);
   });
 });
 
@@ -174,9 +209,53 @@ describe("POST refresh-views — rate limit & happy path", () => {
     expect(body.updatedPosts).toBe(7);
   });
 
-  it("500 (not a crash) when the provider sync throws", async () => {
+  it("500 SYNC_FAILED (not a crash) when the provider sync throws a non-429", async () => {
     mocks.syncPostsForAccount.mockRejectedValue(new Error("provider down"));
     const res = await POST(req({ accountId: ACCOUNT_ID }), params());
     expect(res.status).toBe(500);
+    expect((await res.json()).code).toBe("SYNC_FAILED");
+  });
+});
+
+describe("POST refresh-views — provider rate-limit taxonomy", () => {
+  /** A real-shaped axios error (isAxiosError must accept it — the route runs
+   * the REAL isPfm429, not a mock). */
+  function axios429(retryAfter?: string) {
+    return Object.assign(new Error("HTTP 429"), {
+      isAxiosError: true as const,
+      name: "AxiosError",
+      response: {
+        status: 429,
+        headers: retryAfter === undefined ? {} : { "retry-after": retryAfter },
+        data: {},
+      },
+      toJSON: () => ({}),
+    });
+  }
+
+  it("429 PROVIDER_RATE_LIMITED when the sync dies on a PFM 429 — machine-readable, not a generic 500", async () => {
+    mocks.syncPostsForAccount.mockRejectedValue(axios429());
+    const res = await POST(req({ accountId: ACCOUNT_ID }), params());
+    expect(res.status).toBe(429);
+    const body = await res.json();
+    expect(body.code).toBe("PROVIDER_RATE_LIMITED");
+    expect(typeof body.error).toBe("string");
+    // No upstream Retry-After → none fabricated.
+    expect(res.headers.get("Retry-After")).toBeNull();
+  });
+
+  it("passes the upstream Retry-After through (delta-seconds) when PFM supplied one", async () => {
+    mocks.syncPostsForAccount.mockRejectedValue(axios429("17"));
+    const res = await POST(req({ accountId: ACCOUNT_ID }), params());
+    expect(res.status).toBe(429);
+    expect((await res.json()).code).toBe("PROVIDER_RATE_LIMITED");
+    expect(res.headers.get("Retry-After")).toBe("17");
+  });
+
+  it("a non-axios 429-ish error is NOT misclassified as provider rate-limiting", async () => {
+    mocks.syncPostsForAccount.mockRejectedValue(new Error("429 somewhere in text"));
+    const res = await POST(req({ accountId: ACCOUNT_ID }), params());
+    expect(res.status).toBe(500);
+    expect((await res.json()).code).toBe("SYNC_FAILED");
   });
 });
