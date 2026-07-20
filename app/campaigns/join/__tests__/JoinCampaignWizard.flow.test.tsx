@@ -652,6 +652,38 @@ describe("JoinCampaignWizard · inline connect (step 5) round-trip + auto-attach
     const posts = joinPostCalls();
     expect(posts[0].body?.connectedPlatforms).toEqual(["tiktok"]);
   });
+
+  it("a same-tab ?error=post_for_me_failed&detail=&platform= return renders the PLATFORM-AWARE copy (not the generic fallback), and scrubs all three params", async () => {
+    // The Post-For-Me callback's failure redirect appends detail= and
+    // platform= alongside error= (app/api/oauth/post-for-me/callback/route.ts)
+    // so a same-tab (mobile / popup-blocked) failure return gets the SAME
+    // platform-aware copy the desktop-popup path renders — here, the Facebook
+    // missing-Page explanation — instead of the generic "didn't complete" text.
+    window.history.replaceState(
+      {},
+      "",
+      "/campaigns/join?master=master-b&error=post_for_me_failed&detail=no_valid_accounts&platform=facebook",
+    );
+    installFetch(standalonePreview(), FINISH_OK("replica-2"));
+    render(<JoinCampaignWizardPage />);
+
+    // Forced onto the connect step by the error return (mirrors ?success=).
+    await screen.findByRole("heading", { name: /connect accounts/i });
+    expect(
+      await screen.findByText(/connectable Facebook Page/i),
+    ).toBeInTheDocument();
+    // The generic fallback must NOT be what rendered.
+    expect(
+      screen.queryByText(/^That connection didn't complete/i),
+    ).not.toBeInTheDocument();
+
+    // The one-shot ?error / ?detail / ?platform params are all scrubbed.
+    expect(window.location.search).not.toContain("error=");
+    expect(window.location.search).not.toContain("detail=");
+    expect(window.location.search).not.toContain("platform=");
+    // The master param survives the scrub.
+    expect(window.location.search).toContain("master=master-b");
+  });
 });
 
 describe("JoinCampaignWizard · entry + finish failures", () => {

@@ -236,6 +236,23 @@ describe("P2-2 — a returned connect error renders inline (no wizard eject)", (
       await screen.findByText(/that connection didn't complete/i),
     ).toBeInTheDocument();
   });
+
+  it("a SAME-TAB restore carrying initialErrorPlatform/initialErrorDetail renders the SAME platform-aware copy the desktop-popup path gets (not the generic fallback)", async () => {
+    // The Post-For-Me callback's failure redirect appends platform=/detail=
+    // alongside error= (app/api/oauth/post-for-me/callback/route.ts); the
+    // parent wizard page threads them through as these two props.
+    installFetch();
+    const props = {
+      ...baseProps(),
+      initialError: "post_for_me_failed",
+      initialErrorPlatform: "facebook",
+      initialErrorDetail: "no_valid_accounts",
+    };
+    render(<JoinStepConnect {...props} />);
+    const banner = await screen.findByRole("alert");
+    expect(banner).toHaveTextContent(/connectable Facebook Page/i);
+    expect(banner).not.toHaveTextContent(/^That connection didn't complete/i);
+  });
 });
 
 describe("NEW-3 — a desktop-popup FAILURE carries errorReason into the inline banner", () => {
@@ -340,6 +357,45 @@ describe("NEW-3 — a desktop-popup FAILURE carries errorReason into the inline 
       ).not.toBeDisabled(),
     );
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("postMessage {success:false,errorReason:post_for_me_failed,platform,detail} renders the SAME platform-aware copy the same-tab restore gets (mirrors AccountsConnectFlow's DESKTOP popup signal test)", async () => {
+    installFetch();
+    const props = baseProps();
+    render(<JoinStepConnect {...props} />);
+    await waitFor(() => expect(props.onPlatformConnected).not.toHaveBeenCalled());
+
+    await userEvent.click(
+      screen.getByRole("button", { name: /Connect Facebook/i }),
+    );
+    expect(
+      screen.getByRole("button", { name: /^Continue$/i }),
+    ).toBeDisabled();
+
+    act(() => {
+      window.dispatchEvent(
+        new MessageEvent("message", {
+          origin: window.location.origin,
+          data: {
+            type: "oauth_complete",
+            platform: "facebook",
+            success: false,
+            errorReason: "post_for_me_failed",
+            detail: "no_valid_accounts",
+          },
+        }),
+      );
+    });
+
+    const banner = await screen.findByRole("alert");
+    expect(banner).toHaveTextContent(/connectable Facebook Page/i);
+    expect(banner).not.toHaveTextContent(/^That connection didn't complete/i);
+    await waitFor(() =>
+      expect(
+        screen.getByRole("button", { name: /^Continue$/i }),
+      ).not.toBeDisabled(),
+    );
+    expect(props.onPlatformConnected).not.toHaveBeenCalled();
   });
 });
 

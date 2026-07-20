@@ -101,7 +101,7 @@ const patchSchema = z.object({
   tierEvaluationMode: z
     .enum(["PER_VIDEO", "COMBINED_BRACKETED", "COMBINED_FLAT"])
     .optional(),
-  dailyVideos: z.number().int().min(1).optional(),
+  dailyVideos: z.number().int().min(1).max(30).optional(),
   defaultHashtags: z.string().max(2200).nullable().optional().refine(
     (val) => val === null || val === undefined || (val.match(/#\S+/g) ?? []).length <= 5,
     { message: "Maximum 5 hashtags allowed" }

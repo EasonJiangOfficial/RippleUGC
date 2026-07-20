@@ -187,6 +187,25 @@ describe("PATCH /api/campaigns/[id] — brand-replica money rail (T3)", () => {
     expect(data.dailyVideos).toBe(5);
     expect(data.name).toBe("My Community Run");
   });
+
+  it("FAIL CLOSED: brandId set but the brand relation is ABSENT (undefined, e.g. a load failure) — treated as sponsored, dailyVideos + pay stripped", async () => {
+    // Destructure `brand` OUT entirely — the row carries a brandId but the
+    // include never resolved a `brand` key at all (undefined, not null).
+    // isBrandSponsoredReplica must still read this as sponsored (fail closed)
+    // so a load failure can never silently unlock brand-owned fields.
+    const { brand: _brand, ...campaignNoBrandRelation } = BRAND_REPLICA;
+    mocks.prisma.campaign.findFirst.mockResolvedValue(campaignNoBrandRelation);
+
+    const res = await PATCH(
+      patchReq({ dailyVideos: 20, paymentPerVideo: 999 }),
+      params(),
+    );
+
+    expect(res.status).toBe(200);
+    const data = mocks.prisma.campaign.update.mock.calls[0][0].data;
+    expect(data.dailyVideos).toBeUndefined();
+    expect(data.paymentPerVideo).toBeUndefined();
+  });
 });
 
 describe("PATCH /api/campaigns/[id] — actor invariant (T9)", () => {

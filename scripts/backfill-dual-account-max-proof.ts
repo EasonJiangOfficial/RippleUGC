@@ -19,7 +19,14 @@
  *   (7) real sub_ payer (owner, FREE, sub_… )                 → UNTOUCHED (guard),
  *   (8) real sub_ PRO payer (owner, PRO, sub_…)               → UNTOUCHED (plan),
  *   (9) already-MAX dual account (owner, MAX)                 → UNTOUCHED (plan),
- *  (10) non-creator FREE owner (isCreatorEnabled=false)       → UNTOUCHED (flag).
+ *  (10) non-creator FREE owner (isCreatorEnabled=false)       → UNTOUCHED (flag),
+ *  (11) RAIL-DEMOTED owner (FREE, social fingerprinted to a DIFFERENT non-paying
+ *       user; the ConnectedAccount is soft-disconnected to prove disconnecting
+ *       can't launder the taint)                              → UNTOUCHED (FREE),
+ *  (12) legit previously-trialed owner (social fingerprinted to THEMSELVES)
+ *                                                             → placed on MAX,
+ *  (13) legit transfer owner (social fingerprinted to a different user whose
+ *       original account IS a real sub_ payer)                → placed on MAX.
  *
  * Usage (from repo root, docker-compose Postgres already up on 5433):
  *   1. npm run test:integration:pg:up
@@ -67,10 +74,23 @@ const REAL_SUB_OWNER = "proof-dm-realsub-owner";
 const PRO_PAYER = "proof-dm-pro-payer";
 const ALREADY_MAX = "proof-dm-already-max";
 const NON_CREATOR_OWNER = "proof-dm-non-creator-owner";
+const RECYCLED_OWNER = "proof-dm-recycled-owner";
+const SELFPRINT_OWNER = "proof-dm-selfprint-owner";
+const TRANSFER_OWNER = "proof-dm-transfer-owner";
+
+// Fingerprint "original owner" rows the anti-recycle exclusion resolves against.
+const RECYCLE_VICTIM = "proof-dm-recycle-victim"; // non-paying original → taints
+const PAYING_ORIGINAL = "proof-dm-paying-original"; // sub_ payer → legit transfer
 
 async function seed(): Promise<void> {
   const prisma = client();
   try {
+    await prisma.$executeRawUnsafe(
+      `DELETE FROM "SocialAccountFingerprint" WHERE id LIKE 'proof-dm-%'`,
+    );
+    await prisma.$executeRawUnsafe(
+      `DELETE FROM "ConnectedAccount" WHERE id LIKE 'proof-dm-%'`,
+    );
     await prisma.$executeRawUnsafe(
       `DELETE FROM "BrandTeamMember" WHERE id LIKE 'proof-dm-%'`,
     );
@@ -258,7 +278,136 @@ async function seed(): Promise<void> {
       },
     });
 
-    console.log("[seed] 2 org rows + 10 subjects + 3 memberships created.");
+    // ── Fingerprint originals the anti-recycle exclusion resolves against ──
+    await prisma.user.create({
+      data: {
+        id: RECYCLE_VICTIM,
+        email: "proof-dm-recycle-victim@example.test",
+        role: "CREATOR",
+        plan: "FREE",
+        stripeSubscriptionId: null,
+      },
+    });
+    await prisma.user.create({
+      data: {
+        id: PAYING_ORIGINAL,
+        email: "proof-dm-paying-original@example.test",
+        role: "CREATOR",
+        plan: "PRO",
+        stripeSubscriptionId: "sub_payingOriginal789",
+      },
+    });
+
+    // (11) RAIL-DEMOTED owner — would qualify (owner, FREE, no sub, creator
+    //      enabled: the exact residue the rail's demotion leaves) BUT their
+    //      social is fingerprinted to a DIFFERENT non-paying user. The
+    //      ConnectedAccount is soft-disconnected (disconnectedAt set) to prove
+    //      disconnecting the recycled social can't launder the taint.
+    //      → EXPECT UNTOUCHED (FREE).
+    await prisma.user.create({
+      data: {
+        id: RECYCLED_OWNER,
+        email: "proof-dm-recycled@example.test",
+        role: "BRAND",
+        orgType: "BRAND",
+        plan: "FREE",
+        isCreatorEnabled: true,
+        stripeSubscriptionId: null,
+        trialDecisionMade: true,
+      },
+    });
+    await prisma.connectedAccount.create({
+      data: {
+        id: "proof-dm-ca-recycled",
+        userId: RECYCLED_OWNER,
+        platform: "TIKTOK",
+        platformUserId: "proof-dm-social-recycled",
+        username: "proof-dm-recycled-social",
+        accessToken: "proof-dm-token",
+        disconnectedAt: new Date(),
+      },
+    });
+    await prisma.socialAccountFingerprint.create({
+      data: {
+        id: "proof-dm-fp-recycled",
+        platform: "TIKTOK",
+        platformUserId: "proof-dm-social-recycled",
+        firstUserId: RECYCLE_VICTIM,
+      },
+    });
+
+    // (12) Legit previously-trialed owner — same qualifying shape, but their
+    //      social is fingerprinted to THEMSELVES (they were the first sighting):
+    //      exactly the lapsed-trial dual account the backfill exists to heal.
+    //      → EXPECT MAX + sentinel.
+    await prisma.user.create({
+      data: {
+        id: SELFPRINT_OWNER,
+        email: "proof-dm-selfprint@example.test",
+        role: "BRAND",
+        orgType: "BRAND",
+        plan: "FREE",
+        isCreatorEnabled: true,
+        stripeSubscriptionId: null,
+        trialDecisionMade: true,
+      },
+    });
+    await prisma.connectedAccount.create({
+      data: {
+        id: "proof-dm-ca-selfprint",
+        userId: SELFPRINT_OWNER,
+        platform: "TIKTOK",
+        platformUserId: "proof-dm-social-selfprint",
+        username: "proof-dm-selfprint-social",
+        accessToken: "proof-dm-token",
+      },
+    });
+    await prisma.socialAccountFingerprint.create({
+      data: {
+        id: "proof-dm-fp-selfprint",
+        platform: "TIKTOK",
+        platformUserId: "proof-dm-social-selfprint",
+        firstUserId: SELFPRINT_OWNER,
+      },
+    });
+
+    // (13) Legit transfer owner — social fingerprinted to a DIFFERENT user, but
+    //      that original IS a real sub_ payer (the rail's own transfer
+    //      exemption). → EXPECT MAX + sentinel.
+    await prisma.user.create({
+      data: {
+        id: TRANSFER_OWNER,
+        email: "proof-dm-transfer@example.test",
+        role: "BRAND",
+        orgType: "BRAND",
+        plan: "FREE",
+        isCreatorEnabled: true,
+        stripeSubscriptionId: null,
+        trialDecisionMade: true,
+      },
+    });
+    await prisma.connectedAccount.create({
+      data: {
+        id: "proof-dm-ca-transfer",
+        userId: TRANSFER_OWNER,
+        platform: "TIKTOK",
+        platformUserId: "proof-dm-social-transfer",
+        username: "proof-dm-transfer-social",
+        accessToken: "proof-dm-token",
+      },
+    });
+    await prisma.socialAccountFingerprint.create({
+      data: {
+        id: "proof-dm-fp-transfer",
+        platform: "TIKTOK",
+        platformUserId: "proof-dm-social-transfer",
+        firstUserId: PAYING_ORIGINAL,
+      },
+    });
+
+    console.log(
+      "[seed] 2 org rows + 13 subjects + 2 fingerprint originals + 3 memberships + 3 connected accounts + 3 fingerprints created.",
+    );
   } finally {
     await prisma.$disconnect();
   }
@@ -281,6 +430,9 @@ async function verify(): Promise<void> {
             PRO_PAYER,
             ALREADY_MAX,
             NON_CREATOR_OWNER,
+            RECYCLED_OWNER,
+            SELFPRINT_OWNER,
+            TRANSFER_OWNER,
           ],
         },
       },
@@ -331,6 +483,18 @@ async function verify(): Promise<void> {
         untouchedFree(NON_CREATOR_OWNER, null) &&
           byId[NON_CREATOR_OWNER]?.isCreatorEnabled === false,
       ],
+      [
+        "(11) RAIL-DEMOTED owner UNTOUCHED (FREE — foreign non-paying fingerprint, soft-disconnect can't launder)",
+        untouchedFree(RECYCLED_OWNER, null),
+      ],
+      [
+        "(12) legit previously-trialed owner (self-fingerprinted) PLACED on MAX + sentinel",
+        placed(SELFPRINT_OWNER),
+      ],
+      [
+        "(13) legit transfer owner (paying original) PLACED on MAX + sentinel",
+        placed(TRANSFER_OWNER),
+      ],
     ];
 
     let allPass = true;
@@ -342,7 +506,7 @@ async function verify(): Promise<void> {
       console.error("[verify] FAILED — see above");
       process.exitCode = 1;
     } else {
-      console.log("[verify] ALL 10 SCENARIOS PASSED");
+      console.log("[verify] ALL 13 SCENARIOS PASSED");
     }
   } finally {
     await prisma.$disconnect();

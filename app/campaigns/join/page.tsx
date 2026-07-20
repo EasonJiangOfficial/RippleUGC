@@ -136,6 +136,19 @@ export default function JoinCampaignWizardPage() {
   // mobile / popup-blocked creator sees the failure inline and can retry
   // without being ejected from the wizard (P2-2). Null in the steady state.
   const [connectError, setConnectError] = useState<string | null>(null);
+  // The platform + detail slug the Post-For-Me callback ALSO appends to the
+  // same-tab failure return (?...&platform=<slug>&detail=<slug> —
+  // app/api/oauth/post-for-me/callback/route.ts) alongside `error`. Threaded
+  // to JoinStepConnect so a same-tab (mobile / popup-blocked) failure gets the
+  // SAME platform-aware copy (e.g. the Facebook missing-Page explanation) the
+  // desktop-popup path already renders, instead of the generic fallback. Null
+  // in the steady state.
+  const [connectErrorPlatform, setConnectErrorPlatform] = useState<
+    string | null
+  >(null);
+  const [connectErrorDetail, setConnectErrorDetail] = useState<string | null>(
+    null,
+  );
   // A one-shot connect-NOTICE code returned via a SAME-TAB OAuth round-trip
   // (/campaigns/join?...&notice=<code>) — a plan-downgrade the creator must see
   // even though the connect succeeded. Passed once to the connect step, which
@@ -228,8 +241,14 @@ export default function JoinCampaignWizardPage() {
       const saved = readWizardConnectState(masterId);
       const justConnected = normalizeReturnedPlatform(search.get("success"));
       // A same-tab connect FAILURE returns with ?error=<code> (no ?success) —
-      // surface it on the connect step so the creator can retry (P2-2).
+      // surface it on the connect step so the creator can retry (P2-2). The
+      // callback also appends ?platform=<slug> (post_for_me_failed only) and
+      // ?detail=<slug> — carry both so JoinStepConnect can render the SAME
+      // platform-aware copy the desktop-popup path gets, instead of always
+      // falling back to the generic message on this same-tab path.
       const errorParam = search.get("error");
+      const errorPlatformParam = search.get("platform");
+      const errorDetailParam = search.get("detail");
       // A same-tab SUCCESS may also carry ?notice=<code> (a plan downgrade such
       // as trial_recycled) — thread it to the connect step so the wizard shows
       // the downgrade instead of silently dropping it (D2).
@@ -266,16 +285,27 @@ export default function JoinCampaignWizardPage() {
       setStep(Math.max(floor, clampCreateStep(targetStep)));
       setJustConnectedPlatform(justConnected);
       setConnectError(errorParam);
+      setConnectErrorPlatform(errorPlatformParam);
+      setConnectErrorDetail(errorDetailParam);
       setConnectNotice(noticeParam);
       setPhase("ready");
 
-      // Scrub the one-shot ?success / ?error / ?notice params so a manual
-      // refresh doesn't re-run the post-connect reconcile, re-show the failure,
-      // or re-show the notice (master stays so the wizard still resolves).
-      if (search.get("success") || search.get("error") || search.get("notice")) {
+      // Scrub the one-shot ?success / ?error / ?platform / ?detail / ?notice
+      // params so a manual refresh doesn't re-run the post-connect reconcile,
+      // re-show the failure, or re-show the notice (master stays so the
+      // wizard still resolves).
+      if (
+        search.get("success") ||
+        search.get("error") ||
+        search.get("platform") ||
+        search.get("detail") ||
+        search.get("notice")
+      ) {
         const url = new URL(window.location.href);
         url.searchParams.delete("success");
         url.searchParams.delete("error");
+        url.searchParams.delete("platform");
+        url.searchParams.delete("detail");
         url.searchParams.delete("notice");
         window.history.replaceState({}, "", url.pathname + url.search);
       }
@@ -519,6 +549,8 @@ export default function JoinCampaignWizardPage() {
           masterId={masterIdRef.current}
           justConnectedPlatform={justConnectedPlatform}
           initialError={connectError}
+          initialErrorPlatform={connectErrorPlatform}
+          initialErrorDetail={connectErrorDetail}
           initialNotice={connectNotice}
           onPersistBeforeRedirect={() => persistState(CONNECT_ACCOUNTS_STEP)}
           onPlatformConnected={handlePlatformConnected}

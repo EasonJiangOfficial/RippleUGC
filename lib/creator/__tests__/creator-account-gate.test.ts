@@ -5,8 +5,10 @@
  *
  * Owner directive: "only managers and owners, the editors and VAs dont allow
  * them to create creator accounts"; a qualifying non-payer is placed on the
- * PERMANENT MAX plan, a real payer's billing is never touched, and an
- * operator-provisioned row is never downgraded.
+ * PERMANENT MAX plan, a real payer's billing is never touched, an
+ * operator-provisioned row is never downgraded, and a row the anti-trial-
+ * recycle rail acted against (recycleTainted) is enabled FLAG-ONLY — never
+ * handed the permanent MAX the rail's revoked trial was weaker than.
  */
 import { describe, it, expect } from "vitest";
 import {
@@ -30,6 +32,9 @@ function snapshot(
 
 const FUTURE = new Date(Date.now() + 10 * 24 * 60 * 60 * 1000);
 const PAST = new Date(Date.now() - 10 * 24 * 60 * 60 * 1000);
+/** No recycle taint — the common case for every pre-existing scenario. */
+const CLEAN = { recycleTainted: false } as const;
+const TAINTED = { recycleTainted: true } as const;
 
 describe("canCreateCreatorAccount — ALLOW org owner + MANAGER/OWNER seats", () => {
   it("allows the org owner (role BRAND) with no memberships", () => {
@@ -93,7 +98,7 @@ describe("canCreateCreatorAccount — REJECT editors / VAs / unknown (fail close
 
 describe("decideCreatorPlacement — place-max (qualifying non-payer)", () => {
   it("FREE, no sub → place-max", () => {
-    expect(decideCreatorPlacement(snapshot({ plan: "FREE" }))).toEqual({
+    expect(decideCreatorPlacement(snapshot({ plan: "FREE" }), CLEAN)).toEqual({
       kind: "place-max",
     });
   });
@@ -102,6 +107,7 @@ describe("decideCreatorPlacement — place-max (qualifying non-payer)", () => {
     expect(
       decideCreatorPlacement(
         snapshot({ plan: "MAX", trialEndsAt: FUTURE, stripeSubscriptionId: null }),
+        CLEAN,
       ),
     ).toEqual({ kind: "place-max" });
   });
@@ -110,6 +116,36 @@ describe("decideCreatorPlacement — place-max (qualifying non-payer)", () => {
     expect(
       decideCreatorPlacement(
         snapshot({ plan: "MAX", trialEndsAt: PAST, trialDecisionMade: false }),
+        CLEAN,
+      ),
+    ).toEqual({ kind: "place-max" });
+  });
+
+  it("DEAD-END RESIDUE: FREE + dual-account sentinel (effective FREE) → place-max, NOT already-provisioned", () => {
+    // A recycle demotion used to leave {plan FREE, sentinel intact}. Classifying
+    // that as "already-provisioned" reported maxGranted=true for a FREE outcome
+    // and stranded the user with no self-serve path back to MAX.
+    expect(
+      decideCreatorPlacement(
+        snapshot({
+          plan: "FREE",
+          stripeSubscriptionId: "dual-account-max",
+          trialDecisionMade: true,
+        }),
+        CLEAN,
+      ),
+    ).toEqual({ kind: "place-max" });
+  });
+
+  it("FREE + admin-override sentinel (effective FREE) → place-max (residue, not a live comp)", () => {
+    expect(
+      decideCreatorPlacement(
+        snapshot({
+          plan: "FREE",
+          stripeSubscriptionId: "admin-override",
+          trialDecisionMade: true,
+        }),
+        CLEAN,
       ),
     ).toEqual({ kind: "place-max" });
   });
@@ -120,6 +156,7 @@ describe("decideCreatorPlacement — billing-untouched (real Stripe payer)", () 
     expect(
       decideCreatorPlacement(
         snapshot({ plan: "PRO", stripeSubscriptionId: "sub_realStripe" }),
+        CLEAN,
       ),
     ).toEqual({ kind: "billing-untouched" });
   });
@@ -128,6 +165,7 @@ describe("decideCreatorPlacement — billing-untouched (real Stripe payer)", () 
     expect(
       decideCreatorPlacement(
         snapshot({ plan: "MAX", stripeSubscriptionId: "sub_maxPayer" }),
+        CLEAN,
       ),
     ).toEqual({ kind: "billing-untouched" });
   });
@@ -138,27 +176,92 @@ describe("decideCreatorPlacement — already-provisioned (never downgrade/clobbe
     expect(
       decideCreatorPlacement(
         snapshot({ plan: "MAX", stripeSubscriptionId: "dual-account-max" }),
+        CLEAN,
       ),
     ).toEqual({ kind: "already-provisioned" });
   });
 
-  it("admin-override sentinel (any plan) → already-provisioned (don't clobber the comp)", () => {
+  it("admin-override sentinel on a NON-FREE effective plan → already-provisioned (don't clobber the comp)", () => {
     expect(
       decideCreatorPlacement(
         snapshot({ plan: "PRO", stripeSubscriptionId: "admin-override" }),
+        CLEAN,
       ),
     ).toEqual({ kind: "already-provisioned" });
   });
 
   it("ULTRA with no sub → already-provisioned (operator tier, never downgraded)", () => {
     expect(
-      decideCreatorPlacement(snapshot({ plan: "ULTRA", stripeSubscriptionId: null })),
+      decideCreatorPlacement(
+        snapshot({ plan: "ULTRA", stripeSubscriptionId: null }),
+        CLEAN,
+      ),
     ).toEqual({ kind: "already-provisioned" });
   });
 
   it("ADMIN with no sub → already-provisioned", () => {
     expect(
-      decideCreatorPlacement(snapshot({ plan: "ADMIN", stripeSubscriptionId: null })),
+      decideCreatorPlacement(
+        snapshot({ plan: "ADMIN", stripeSubscriptionId: null }),
+        CLEAN,
+      ),
+    ).toEqual({ kind: "already-provisioned" });
+  });
+});
+
+describe("decideCreatorPlacement — recycle-denied (the anti-trial-recycle rail outranks placement)", () => {
+  it("FREE, no sub, TAINTED → recycle-denied (never place-max)", () => {
+    expect(decideCreatorPlacement(snapshot({ plan: "FREE" }), TAINTED)).toEqual({
+      kind: "recycle-denied",
+    });
+  });
+
+  it("rail-demotion residue {FREE + dual-account sentinel}, TAINTED → recycle-denied", () => {
+    expect(
+      decideCreatorPlacement(
+        snapshot({
+          plan: "FREE",
+          stripeSubscriptionId: "dual-account-max",
+          trialDecisionMade: true,
+        }),
+        TAINTED,
+      ),
+    ).toEqual({ kind: "recycle-denied" });
+  });
+
+  it("MAX lapsed + undecided (the gap case), TAINTED → recycle-denied", () => {
+    expect(
+      decideCreatorPlacement(
+        snapshot({ plan: "MAX", trialEndsAt: PAST, trialDecisionMade: false }),
+        TAINTED,
+      ),
+    ).toEqual({ kind: "recycle-denied" });
+  });
+
+  it("taint NEVER blocks a real payer's enable → billing-untouched", () => {
+    expect(
+      decideCreatorPlacement(
+        snapshot({ plan: "PRO", stripeSubscriptionId: "sub_realStripe" }),
+        TAINTED,
+      ),
+    ).toEqual({ kind: "billing-untouched" });
+  });
+
+  it("taint NEVER downgrades an existing MAX+sentinel grant → already-provisioned", () => {
+    expect(
+      decideCreatorPlacement(
+        snapshot({ plan: "MAX", stripeSubscriptionId: "dual-account-max" }),
+        TAINTED,
+      ),
+    ).toEqual({ kind: "already-provisioned" });
+  });
+
+  it("taint NEVER touches operator tiers → already-provisioned (ULTRA/ADMIN)", () => {
+    expect(
+      decideCreatorPlacement(snapshot({ plan: "ULTRA" }), TAINTED),
+    ).toEqual({ kind: "already-provisioned" });
+    expect(
+      decideCreatorPlacement(snapshot({ plan: "ADMIN" }), TAINTED),
     ).toEqual({ kind: "already-provisioned" });
   });
 });

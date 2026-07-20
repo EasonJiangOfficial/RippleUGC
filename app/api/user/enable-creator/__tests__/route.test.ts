@@ -34,15 +34,20 @@ vi.mock("@/lib/session", () => ({
 }));
 
 const mockUserFindUnique = vi.hoisted(() => vi.fn());
+const mockUserFindMany = vi.hoisted(() => vi.fn());
 const mockUserUpdate = vi.hoisted(() => vi.fn());
 const mockUserUpdateMany = vi.hoisted(() => vi.fn());
 const mockUserDelete = vi.hoisted(() => vi.fn());
 const mockUserDeleteMany = vi.hoisted(() => vi.fn());
 const mockMemberFindMany = vi.hoisted(() => vi.fn());
+// The anti-recycle taint check (hasRecycleTaintedSocials) reads these two.
+const mockConnectedFindMany = vi.hoisted(() => vi.fn());
+const mockFingerprintFindMany = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/prisma", () => ({
   prisma: {
     user: {
       findUnique: (...args: unknown[]) => mockUserFindUnique(...args),
+      findMany: (...args: unknown[]) => mockUserFindMany(...args),
       update: (...args: unknown[]) => mockUserUpdate(...args),
       updateMany: (...args: unknown[]) => mockUserUpdateMany(...args),
       delete: (...args: unknown[]) => mockUserDelete(...args),
@@ -50,6 +55,12 @@ vi.mock("@/lib/prisma", () => ({
     },
     brandTeamMember: {
       findMany: (...args: unknown[]) => mockMemberFindMany(...args),
+    },
+    connectedAccount: {
+      findMany: (...args: unknown[]) => mockConnectedFindMany(...args),
+    },
+    socialAccountFingerprint: {
+      findMany: (...args: unknown[]) => mockFingerprintFindMany(...args),
     },
   },
 }));
@@ -84,7 +95,23 @@ beforeEach(() => {
   mockMemberFindMany.mockResolvedValue([]);
   mockUserUpdateMany.mockResolvedValue({ count: 1 });
   mockUserUpdate.mockResolvedValue({ id: USER_ID, isCreatorEnabled: true });
+  // Default: NO connected socials → the recycle-taint check resolves clean
+  // without touching the fingerprint / original-owner reads.
+  mockConnectedFindMany.mockResolvedValue([]);
+  mockFingerprintFindMany.mockResolvedValue([]);
+  mockUserFindMany.mockResolvedValue([]);
 });
+
+/** Seed the taint-check mocks with a RAIL-ACTED state (foreign, non-paying). */
+function seedRecycleTaint() {
+  mockConnectedFindMany.mockResolvedValue([
+    { platform: "TIKTOK", platformUserId: "recycled-social-1" },
+  ]);
+  mockFingerprintFindMany.mockResolvedValue([{ firstUserId: OTHER_USER_ID }]);
+  mockUserFindMany.mockResolvedValue([
+    { id: OTHER_USER_ID, stripeSubscriptionId: null },
+  ]);
+}
 
 describe("POST — auth + not-found guards", () => {
   it("returns 401 without a session and never reads or writes", async () => {
@@ -307,6 +334,128 @@ describe("POST — operator-provisioned row: enabled without a plan rewrite (nev
   });
 });
 
+describe("POST — ANTI-RECYCLE: a rail-acted row is enabled FLAG-ONLY, honestly", () => {
+  it("rail-demoted row (FREE, no sub) → enable succeeds, NO MAX write, maxGranted=false + support message", async () => {
+    // The post-demotion residue: plan FREE, decision made, marker burned —
+    // exactly the shape the rail leaves (sentinel already cleared).
+    mockUserFindUnique.mockResolvedValue(
+      dbUser({ plan: "FREE", role: "BRAND", trialDecisionMade: true }),
+    );
+    seedRecycleTaint();
+    const res = await POST();
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.success).toBe(true);
+    expect(body.isCreatorEnabled).toBe(true);
+    // HONEST: no MAX was granted and the response never claims it was.
+    expect(body.maxGranted).toBe(false);
+    expect(body.message).toMatch(/isn't eligible/i);
+    expect(body.message).toMatch(/support/i);
+    // NEVER the guarded MAX write — only the flag flip.
+    expect(mockUserUpdateMany).not.toHaveBeenCalled();
+    expect(mockUserUpdate).toHaveBeenCalledTimes(1);
+    const call = mockUserUpdate.mock.calls[0][0] as {
+      where: { id: string };
+      data: Record<string, unknown>;
+    };
+    expect(call.where).toEqual({ id: USER_ID });
+    expect(Object.keys(call.data)).toEqual(["isCreatorEnabled"]);
+  });
+
+  it("rail-demotion residue {FREE + sentinel} + tainted → flag only, maxGranted=false", async () => {
+    // Pre-hygiene-fix residue: the demotion wrote plan FREE but left the
+    // sentinel. Must NOT read as already-provisioned (maxGranted lie) and must
+    // NOT be re-placed while tainted.
+    mockUserFindUnique.mockResolvedValue(
+      dbUser({
+        plan: "FREE",
+        role: "BRAND",
+        stripeSubscriptionId: DUAL_ACCOUNT_SUBSCRIPTION_ID,
+        trialDecisionMade: true,
+      }),
+    );
+    seedRecycleTaint();
+    const res = await POST();
+    const body = await res.json();
+    expect(body.maxGranted).toBe(false);
+    expect(typeof body.message).toBe("string");
+    expect(mockUserUpdateMany).not.toHaveBeenCalled();
+  });
+
+  it("REGRESSION (the heal path): previously-trialed owner whose socials are fingerprinted to THEMSELVES → still placed on MAX", async () => {
+    mockUserFindUnique.mockResolvedValue(
+      dbUser({
+        plan: "MAX",
+        role: "BRAND",
+        trialEndsAt: new Date(Date.now() - TEN_DAYS),
+        trialDecisionMade: false,
+      }),
+    );
+    mockConnectedFindMany.mockResolvedValue([
+      { platform: "TIKTOK", platformUserId: "own-social-1" },
+    ]);
+    mockFingerprintFindMany.mockResolvedValue([{ firstUserId: USER_ID }]);
+    const res = await POST();
+    expect(res.status).toBe(200);
+    expect((await res.json()).maxGranted).toBe(true);
+    // The guarded permanent-MAX write ran.
+    expect(mockUserUpdateMany).toHaveBeenCalledTimes(1);
+    const call = mockUserUpdateMany.mock.calls[0][0] as {
+      data: Record<string, unknown>;
+    };
+    expect(call.data.plan).toBe("MAX");
+    expect(call.data.stripeSubscriptionId).toBe(DUAL_ACCOUNT_SUBSCRIPTION_ID);
+  });
+
+  it("legit transfer (foreign fingerprint but the original IS a sub_ payer) → still placed on MAX", async () => {
+    mockUserFindUnique.mockResolvedValue(dbUser({ plan: "FREE", role: "BRAND" }));
+    mockConnectedFindMany.mockResolvedValue([
+      { platform: "TIKTOK", platformUserId: "transferred-social" },
+    ]);
+    mockFingerprintFindMany.mockResolvedValue([{ firstUserId: OTHER_USER_ID }]);
+    mockUserFindMany.mockResolvedValue([
+      { id: OTHER_USER_ID, stripeSubscriptionId: "sub_payingOriginal" },
+    ]);
+    const res = await POST();
+    expect((await res.json()).maxGranted).toBe(true);
+    expect(mockUserUpdateMany).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("POST — dead-end residue {FREE + sentinel}, rail-clean → RE-PLACED honestly", () => {
+  it("FREE + dual-account sentinel with clean fingerprints → guarded MAX re-placement, not a flag-only maxGranted lie", async () => {
+    // e.g. after the admin false-positive heal re-pointed the fingerprints:
+    // the row is still {FREE + sentinel} but no longer tainted → it is a
+    // placement CANDIDATE again (never "already-provisioned", which would
+    // report maxGranted=true for a FREE outcome).
+    mockUserFindUnique.mockResolvedValue(
+      dbUser({
+        plan: "FREE",
+        role: "BRAND",
+        stripeSubscriptionId: DUAL_ACCOUNT_SUBSCRIPTION_ID,
+        trialDecisionMade: true,
+      }),
+    );
+    const res = await POST();
+    expect(res.status).toBe(200);
+    expect((await res.json()).maxGranted).toBe(true);
+    expect(mockUserUpdateMany).toHaveBeenCalledTimes(1);
+    const call = mockUserUpdateMany.mock.calls[0][0] as {
+      where: Record<string, unknown>;
+      data: Record<string, unknown>;
+    };
+    // CAS-guarded on the READ sentinel value; the write re-anchors MAX.
+    expect(call.where).toEqual({
+      id: USER_ID,
+      plan: "FREE",
+      stripeSubscriptionId: DUAL_ACCOUNT_SUBSCRIPTION_ID,
+    });
+    expect(call.data.plan).toBe("MAX");
+    expect(call.data.stripeSubscriptionId).toBe(DUAL_ACCOUNT_SUBSCRIPTION_ID);
+    expect(call.data.trialDecisionMade).toBe(true);
+  });
+});
+
 describe("POST — optimistic-lock fallback lands on the correct outcome", () => {
   it("CAS miss then a fresh row that already has the sentinel MAX → flag only, maxGranted true", async () => {
     // Read snapshot = FREE placement candidate; the guarded updateMany matches 0
@@ -375,6 +524,92 @@ describe("POST — optimistic-lock fallback lands on the correct outcome", () =>
     const res = await POST();
     expect((await res.json()).maxGranted).toBe(true);
     expect(mockUserUpdateMany).toHaveBeenCalledTimes(2);
+  });
+
+  it("HONESTY: double-CAS-miss with the row STILL unanchored → maxGranted=false (flag written, MAX was NOT)", async () => {
+    const freeCandidate = {
+      plan: "FREE",
+      trialEndsAt: null,
+      stripeSubscriptionId: null,
+      trialDecisionMade: false,
+    };
+    mockUserFindUnique
+      .mockResolvedValueOnce(dbUser({ plan: "FREE", role: "BRAND" })) // initial
+      .mockResolvedValueOnce(freeCandidate) // re-read after miss 1
+      .mockResolvedValueOnce(freeCandidate) // re-read after miss 2
+      .mockResolvedValueOnce(freeCandidate); // terminal settled re-read
+    // BOTH guarded writes miss — the loop exhausts.
+    mockUserUpdateMany.mockResolvedValue({ count: 0 });
+    const res = await POST();
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    // The stale decision said place-max, but only the FLAG was written — the
+    // response must reflect the ACTUAL stored state, never claim MAX.
+    expect(body).toEqual({
+      success: true,
+      isCreatorEnabled: true,
+      maxGranted: false,
+    });
+    expect(mockUserUpdateMany).toHaveBeenCalledTimes(2);
+    // Terminal write is the flag-only shape, and the settled state was re-read
+    // AFTER it (4 findUnique calls: initial + 2 loop re-reads + settled).
+    expect(mockUserUpdate).toHaveBeenCalledWith({
+      where: { id: USER_ID },
+      data: { isCreatorEnabled: true },
+    });
+    expect(mockUserFindUnique).toHaveBeenCalledTimes(4);
+  });
+
+  it("HONESTY: double-CAS-miss where the settled row IS sentinel-MAX → maxGranted=true (derived from stored state)", async () => {
+    const freeCandidate = {
+      plan: "FREE",
+      trialEndsAt: null,
+      stripeSubscriptionId: null,
+      trialDecisionMade: false,
+    };
+    mockUserFindUnique
+      .mockResolvedValueOnce(dbUser({ plan: "FREE", role: "BRAND" }))
+      .mockResolvedValueOnce(freeCandidate)
+      .mockResolvedValueOnce(freeCandidate)
+      // Terminal settled re-read: a concurrent enable anchored MAX+sentinel.
+      .mockResolvedValueOnce({
+        plan: "MAX",
+        trialEndsAt: null,
+        stripeSubscriptionId: DUAL_ACCOUNT_SUBSCRIPTION_ID,
+        trialDecisionMade: true,
+      });
+    mockUserUpdateMany.mockResolvedValue({ count: 0 });
+    const res = await POST();
+    const body = await res.json();
+    expect(body).toEqual({
+      success: true,
+      isCreatorEnabled: true,
+      maxGranted: true,
+    });
+  });
+
+  it("HONESTY: double-CAS-miss settling on a REAL payer → maxGranted=false + billing-untouched message", async () => {
+    const freeCandidate = {
+      plan: "FREE",
+      trialEndsAt: null,
+      stripeSubscriptionId: null,
+      trialDecisionMade: false,
+    };
+    mockUserFindUnique
+      .mockResolvedValueOnce(dbUser({ plan: "FREE", role: "BRAND" }))
+      .mockResolvedValueOnce(freeCandidate)
+      .mockResolvedValueOnce(freeCandidate)
+      .mockResolvedValueOnce({
+        plan: "PRO",
+        trialEndsAt: null,
+        stripeSubscriptionId: "sub_settledPayer",
+        trialDecisionMade: true,
+      });
+    mockUserUpdateMany.mockResolvedValue({ count: 0 });
+    const res = await POST();
+    const body = await res.json();
+    expect(body.maxGranted).toBe(false);
+    expect(body.message).toMatch(/paid plan is unchanged/i);
   });
 });
 

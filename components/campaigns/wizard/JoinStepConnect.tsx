@@ -107,9 +107,13 @@ const CONNECT_ERROR_MESSAGES: Readonly<Record<string, string>> = {
  * message; keep both in sync on any future edit). `detail` is the bounded,
  * allow-listed slug PFM's postMessage/storage completion signal carries
  * (never raw upstream text) — see lib/oauth-pfm-return.ts's
- * mapPfmFailureDetail. Only available on the desktop-popup path (the
- * signal payload carries it directly); the same-tab `initialError` restore
- * has no platform/detail channel today, so it keeps the generic
+ * mapPfmFailureDetail. Available on BOTH channels: the desktop-popup path
+ * carries it directly in the signal payload, and the same-tab (mobile /
+ * popup-blocked) restore carries it via the `initialErrorPlatform` /
+ * `initialErrorDetail` props (the callback route appends `platform=` /
+ * `detail=` to the same-tab failure redirect — see
+ * app/api/oauth/post-for-me/callback/route.ts). A code/platform/detail
+ * combination this function doesn't recognize falls through to the generic
  * CONNECT_ERROR_MESSAGES fallback below.
  */
 function pfmFailureCopy(
@@ -138,8 +142,9 @@ function connectErrorMessage(
   detail?: string | null,
 ): string | null {
   if (!code) return null;
-  // Platform/detail-aware copy only when the signal actually carried them
-  // (the popup path); the same-tab initialError restore falls through to
+  // Platform/detail-aware copy only when the caller actually carried them —
+  // both the popup signal path and the same-tab initialError restore do; a
+  // bare code with neither (e.g. an older/mangled restore) falls through to
   // the generic CONNECT_ERROR_MESSAGES entry below, unchanged.
   if (code === "post_for_me_failed" && (platform || detail)) {
     return pfmFailureCopy(platform ?? null, detail ?? null);
@@ -184,6 +189,23 @@ export interface JoinStepConnectProps {
    */
   readonly initialError?: string | null;
   /**
+   * The platform slug the SAME-TAB round-trip also carries
+   * (/campaigns/join?...&platform=<slug>, post_for_me_failed only) —
+   * threaded alongside `initialError`/`initialErrorDetail` into
+   * connectErrorMessage so this restore path renders the SAME
+   * platform-aware copy (e.g. the Facebook missing-Page explanation) the
+   * desktop-popup path already gets, instead of the generic fallback. Null
+   * when the return carried no platform hint (or none applies).
+   */
+  readonly initialErrorPlatform?: string | null;
+  /**
+   * The bounded, allow-listed detail slug the SAME-TAB round-trip also
+   * carries (/campaigns/join?...&detail=<slug>) — see
+   * lib/oauth-pfm-return.ts's mapPfmFailureDetail. Null when the return
+   * carried no detail hint.
+   */
+  readonly initialErrorDetail?: string | null;
+  /**
    * A one-shot connect-NOTICE code returned via a SAME-TAB round-trip
    * (/campaigns/join?...&notice=<code>) — a plan-downgrade / info notice the
    * creator must see even though the connect SUCCEEDED. Rendered as a
@@ -203,6 +225,8 @@ export function JoinStepConnect({
   masterId,
   justConnectedPlatform,
   initialError,
+  initialErrorPlatform,
+  initialErrorDetail,
   initialNotice,
   onPersistBeforeRedirect,
   onPlatformConnected,
@@ -212,7 +236,7 @@ export function JoinStepConnect({
   const [accounts, setAccounts] = useState<readonly AccountRow[]>([]);
   const [connecting, setConnecting] = useState<WizardPlatform | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(() =>
-    connectErrorMessage(initialError),
+    connectErrorMessage(initialError, initialErrorPlatform, initialErrorDetail),
   );
   const [noticeMsg, setNoticeMsg] = useState<string | null>(() =>
     connectNoticeMessage(initialNotice),

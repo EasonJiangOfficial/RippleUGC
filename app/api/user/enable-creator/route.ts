@@ -38,6 +38,16 @@
  * a CAS miss re-reads and re-decides so no path ever enables without landing on
  * the correct plan outcome.
  *
+ * ANTI-RECYCLE: the placement defers to the anti-trial-recycle rail
+ * (lib/connected-account/trial-fingerprint.ts). A row whose connected socials
+ * are fingerprinted to a different, non-paying first user — the exact state the
+ * rail demotes on — is enabled FLAG-ONLY ("recycle-denied"): permanent MAX is
+ * strictly stronger than the 7-day trial the rail revokes, so handing it to a
+ * recycle-demoted throwaway would gut the rail. Legitimate previously-trialed
+ * dual accounts (socials fingerprinted to THEMSELVES) are unaffected, and the
+ * admin false-positive heal (trial-restore.ts re-points fingerprints) clears
+ * the denial for a later re-enable.
+ *
  * The client should call `useSession().update()` right after a 200 so the JWT
  * `update` trigger (lib/auth.ts) re-reads the flag immediately, rather than
  * waiting for the ~5-min periodic role re-check.
@@ -48,10 +58,12 @@ import { requireSession } from "@/lib/session";
 import { DUAL_ACCOUNT_SUBSCRIPTION_ID, EFFECTIVE_PLAN_SELECT } from "@/lib/plan";
 import {
   canCreateCreatorAccount,
+  CREATOR_RECYCLE_DENIED_MESSAGE,
   CREATOR_ROLE_DENIED_MESSAGE,
   decideCreatorPlacement,
   type CreatorPlacementSnapshot,
 } from "@/lib/creator/creator-account-gate";
+import { hasRecycleTaintedSocials } from "@/lib/connected-account/recycle-taint";
 
 /** Server-supplied note shown when a real Stripe payer's billing is left alone. */
 const BILLING_UNTOUCHED_MESSAGE =
@@ -87,23 +99,32 @@ async function enableFlagOnly(
 async function placeCreatorAccount(
   id: string,
   snapshot: CreatorPlacementSnapshot,
+  recycleTainted: boolean,
 ): Promise<NextResponse> {
   // At most two attempts: the initial guarded write, then one re-read after a
   // concurrent writer moved the row. A second miss means another writer already
-  // anchored the row — we finish with a plain flag flip (the outcome is correct
-  // by then: a real payer, or an already-placed MAX).
+  // anchored the row — we finish with a plain flag flip and answer from the
+  // row's ACTUAL settled state (see the terminal fallback below).
   let current = snapshot;
   for (let attempt = 0; attempt < 2; attempt++) {
-    const decision = decideCreatorPlacement(current);
+    const decision = decideCreatorPlacement(current, { recycleTainted });
 
     if (decision.kind === "billing-untouched") {
       // Real Stripe payer — enable the facet, never touch plan/billing.
       return enableFlagOnly(id, false, BILLING_UNTOUCHED_MESSAGE);
     }
     if (decision.kind === "already-provisioned") {
-      // Operator tier / non-Stripe sentinel already at MAX-or-better — just the
-      // flag; report maxGranted=true so callers show "on the Max plan" copy.
+      // Operator tier / non-Stripe sentinel actually delivering MAX-or-better —
+      // just the flag; report maxGranted=true for the "on the Max plan" copy.
       return enableFlagOnly(id, true);
+    }
+    if (decision.kind === "recycle-denied") {
+      // The anti-trial-recycle rail acted against this row: enable the facet
+      // ONLY — permanent MAX (stronger than the trial the rail revoked) is
+      // never re-obtained here. Honest response: maxGranted=false + a neutral
+      // note pointing at support (the admin false-positive heal re-points the
+      // fingerprints, after which a re-enable places MAX normally).
+      return enableFlagOnly(id, false, CREATOR_RECYCLE_DENIED_MESSAGE);
     }
 
     // place-max: write the PERMANENT MAX grant, guarded on the READ SNAPSHOT's
@@ -146,14 +167,42 @@ async function placeCreatorAccount(
     current = fresh as CreatorPlacementSnapshot;
   }
 
-  // Two CAS misses: another writer anchored the row. Whatever it is now (a real
-  // payer, or an already-placed MAX via the sentinel), the correct action is to
-  // ensure our flag is on without rewriting billing. Report the placement from
-  // the last-read state so the message matches reality.
-  const finalDecision = decideCreatorPlacement(current);
-  return finalDecision.kind === "billing-untouched"
-    ? enableFlagOnly(id, false, BILLING_UNTOUCHED_MESSAGE)
-    : enableFlagOnly(id, true);
+  // Two CAS misses: another writer keeps moving the row. Ensure our flag is on
+  // without rewriting billing, then answer from the row's ACTUAL stored state —
+  // re-read AFTER the final write, never the stale pre-write decision. The old
+  // code mapped any non-payer decision here to maxGranted=true, which lied
+  // whenever the last decision was still "place-max": only the flag was
+  // written, no MAX was ever granted.
+  await prisma.user.update({
+    where: { id },
+    data: { isCreatorEnabled: true },
+  });
+  const settled = await prisma.user.findUnique({
+    where: { id },
+    select: EFFECTIVE_PLAN_SELECT,
+  });
+  if (!settled) {
+    return NextResponse.json({ error: "User not found" }, { status: 404 });
+  }
+  const finalDecision = decideCreatorPlacement(
+    settled as CreatorPlacementSnapshot,
+    { recycleTainted },
+  );
+  // maxGranted=true ONLY when the settled row is genuinely provisioned at
+  // MAX-or-better; a row still on the candidate path got the flag, not MAX.
+  const maxGranted = finalDecision.kind === "already-provisioned";
+  const message =
+    finalDecision.kind === "billing-untouched"
+      ? BILLING_UNTOUCHED_MESSAGE
+      : finalDecision.kind === "recycle-denied"
+        ? CREATOR_RECYCLE_DENIED_MESSAGE
+        : undefined;
+  return NextResponse.json({
+    success: true,
+    isCreatorEnabled: true,
+    maxGranted,
+    ...(message ? { message } : {}),
+  });
 }
 
 /** Enable a creator account for the signed-in user (role-gated + MAX placement). */
@@ -186,7 +235,16 @@ export async function POST(): Promise<NextResponse> {
       );
     }
 
-    return await placeCreatorAccount(id, user as CreatorPlacementSnapshot);
+    // ANTI-RECYCLE GATE input: has the trial-recycle rail acted (or would it
+    // act) against this row? Computed ONCE from durable fingerprint state —
+    // none of the CAS-raced fields feed it, so it stays valid across re-reads.
+    const recycleTainted = await hasRecycleTaintedSocials(id);
+
+    return await placeCreatorAccount(
+      id,
+      user as CreatorPlacementSnapshot,
+      recycleTainted,
+    );
   } catch (err) {
     console.error("[enable-creator] failed to enable creator account:", err);
     return NextResponse.json(
