@@ -103,6 +103,7 @@ import {
   getBrandApprovalCarryFields,
   getBrandApprovalRelinkFields,
 } from "@/lib/campaign/brand-approval-carry";
+import { isBrandSponsoredCampaign } from "@/lib/posts/warmup-gate";
 
 export type FinishJoinFailureCode =
   | "NOT_CREATOR"
@@ -118,11 +119,13 @@ export type FinishJoinResult =
 
 /**
  * The joiner's edited config from client-held wizard state. Every field is
- * OPTIONAL; a missing field falls back to the master's copied value. On a BRAND
- * replica (master.brandId !== null) every field here EXCEPT `notes` is ignored
- * — brand-controlled config is authoritative from the master (the same strip
- * PATCH /api/campaigns/[id] applies). `notes` is the creator's own field and is
- * honoured for both cases.
+ * OPTIONAL; a missing field falls back to the master's copied value. On a
+ * brand-SPONSORED replica (isBrandSponsoredCampaign(master) — brandId set AND
+ * orgType !== COMMUNITY) every field here EXCEPT `notes` is ignored — brand-
+ * controlled config is authoritative from the master (the same strip PATCH
+ * /api/campaigns/[id] applies). A COMMUNITY-org master, though it HAS a brandId,
+ * is NOT sponsored, so its joiner's edits ARE honoured. `notes` is the creator's
+ * own field and is honoured for all cases.
  */
 export interface JoinEdits {
   readonly name?: string;
@@ -200,16 +203,22 @@ function normalizeNotes(notes: string | null | undefined): string | null {
  * Assemble the replica's create data. Starts from a FULL copy of the master's
  * config (the creator copy is what campaign-pay-snapshot snapshots from, so a
  * missing pay field would make new joiners snapshot defaults — Codex HIGH
- * PR #280), then, ONLY for a standalone/community replica (brandId null), lays
- * the joiner's provided edits on top. For a BRAND replica every edit except
- * `notes` is dropped — the master's brand-controlled values win.
+ * PR #280), then, ONLY for a NOT-brand-sponsored replica, lays the joiner's
+ * provided edits on top. NOT-sponsored = a standalone master (brandId null) OR a
+ * COMMUNITY-org master (brandId set, brand.orgType COMMUNITY) — both are
+ * creator-owned, so the joiner controls hashtags/daily/pay/name. For a
+ * brand-SPONSORED replica every edit except `notes` is dropped — the master's
+ * brand-controlled values win (the same strip PATCH /api/campaigns/[id] applies).
+ * The predicate is the canonical isBrandSponsoredCampaign (MASTER_SELECT loads
+ * brand.orgType), so a COMMUNITY-org master — which HAS a brandId — no longer
+ * discards the joiner's edits.
  */
 function buildReplicaData(
   master: MasterRow,
   creatorId: string,
   edits: JoinEdits,
 ): Prisma.CampaignUncheckedCreateInput {
-  const isBrand = master.brandId !== null; // CASE A brand replica
+  const isBrandSponsored = isBrandSponsoredCampaign(master); // CASE A
 
   // Full master copy — the baseline both cases share.
   const base: Prisma.CampaignUncheckedCreateInput = {
@@ -244,16 +253,18 @@ function buildReplicaData(
     ...(getBrandApprovalCarryFields(master) ?? {}),
   };
 
-  if (isBrand) {
-    // CASE A: brand-controlled config is authoritative from the master. Every
-    // edit except notes (already applied above) is intentionally dropped — the
-    // server-side backstop mirroring PATCH /api/campaigns/[id]'s brand strip.
+  if (isBrandSponsored) {
+    // CASE A brand-SPONSORED: brand-controlled config is authoritative from the
+    // master. Every edit except notes (already applied above) is intentionally
+    // dropped — the server-side backstop mirroring PATCH /api/campaigns/[id]'s
+    // brand strip.
     return base;
   }
 
-  // CASE B standalone/community replica: the joiner owns every facet, so apply
-  // each provided edit over the master seed (a field the joiner never touched
-  // keeps the master's value). `undefined` means "not edited" → keep master.
+  // CASE B NOT-sponsored (standalone brandId-null OR COMMUNITY-org) replica: the
+  // joiner owns every facet, so apply each provided edit over the master seed (a
+  // field the joiner never touched keeps the master's value). `undefined` means
+  // "not edited" → keep master.
   return {
     ...base,
     ...(edits.name !== undefined ? { name: edits.name } : {}),
@@ -322,13 +333,14 @@ function buildLegacyPayFields(
 }
 
 /**
- * The joiner's PERMITTED editable facets for a STANDALONE (brandId null) replica,
- * as an update overlay — the exact CASE B set buildReplicaData applies on create,
- * each present ONLY when the joiner actually edited it (`!== undefined`). Used on
- * the LINK path so a link no longer DISCARDS the wizard edits (Codex R2 #3): it
- * lays these OVER the legacy pay base, so a field the joiner never touched keeps
- * the master's copied value. `notes` is handled by the caller (it is permitted for
- * BOTH cases). Not applied to a brand replica — brand-controlled fields win there.
+ * The joiner's PERMITTED editable facets for a NOT-sponsored replica (standalone
+ * brandId-null OR COMMUNITY-org), as an update overlay — the exact CASE B set
+ * buildReplicaData applies on create, each present ONLY when the joiner actually
+ * edited it (`!== undefined`). Used on the LINK path so a link no longer DISCARDS
+ * the wizard edits (Codex R2 #3): it lays these OVER the legacy pay base, so a
+ * field the joiner never touched keeps the master's copied value. `notes` is
+ * handled by the caller (it is permitted for BOTH cases). Not applied to a
+ * brand-SPONSORED replica — brand-controlled fields win there.
  */
 function buildStandaloneEditOverlay(
   edits: JoinEdits,
@@ -375,8 +387,9 @@ function buildStandaloneEditOverlay(
  * the joiner's edits merged over the master (an untouched field keeps the
  * master's value), the SAME "payload over current row" shape every other pay
  * writer validates (Codex R2 #4). Returns the client-facing message to fail with,
- * or null when the structure is valid. Only meaningful for a standalone replica;
- * the caller gates on brandId === null (a brand replica strips edits).
+ * or null when the structure is valid. Only meaningful for a NOT-sponsored
+ * replica (standalone OR COMMUNITY-org, which now applies edits); the caller
+ * gates on !isBrandSponsoredCampaign (a brand-sponsored replica strips edits).
  */
 function resultingPayViolation(
   master: MasterRow,
@@ -565,15 +578,16 @@ export async function finishJoinOpenCampaign(
         return { kind: "already-joined", campaign: priorReplica };
       }
 
-      // 4. PAY INVARIANTS (Codex R2 #4): a STANDALONE replica applies the joiner's
-      //    edits, so the RESULTING pay structure (edits merged over the master)
-      //    must satisfy the SAME cross-field guards every other pay writer runs —
-      //    bonuses XOR CPM, and COMBINED_FLAT non-decreasing rates — BEFORE any
-      //    write. A brand replica strips edits (its pay is the master's
-      //    already-validated lane) → skip, exactly as PATCH /api/campaigns/[id]
-      //    skips its post-strip pay checks. Applies to both create and link (both
-      //    apply the standalone edits), so it runs before the classification below.
-      if (master.brandId === null) {
+      // 4. PAY INVARIANTS (Codex R2 #4): a NOT-sponsored replica (standalone OR
+      //    COMMUNITY-org) applies the joiner's edits, so the RESULTING pay
+      //    structure (edits merged over the master) must satisfy the SAME
+      //    cross-field guards every other pay writer runs — bonuses XOR CPM, and
+      //    COMBINED_FLAT non-decreasing rates — BEFORE any write. A brand-SPONSORED
+      //    replica strips edits (its pay is the master's already-validated lane) →
+      //    skip, exactly as PATCH /api/campaigns/[id] skips its post-strip pay
+      //    checks. Applies to both create and link (both apply the edits), so it
+      //    runs before the classification below.
+      if (!isBrandSponsoredCampaign(master)) {
         const payError = resultingPayViolation(master, edits);
         if (payError) {
           return { kind: "fail", code: "PAY_INVALID", message: payError };
@@ -672,9 +686,10 @@ export async function finishJoinOpenCampaign(
             brandId: master.brandId,
             masterCampaignId: master.id,
             ...buildLegacyPayFields(master),
-            // Standalone: every editable facet the joiner touched overrides the
-            // master pay base. Brand: only notes (brand-controlled fields win).
-            ...(master.brandId === null
+            // NOT-sponsored (standalone OR COMMUNITY-org): every editable facet
+            // the joiner touched overrides the master pay base. Brand-SPONSORED:
+            // only notes (brand-controlled fields win).
+            ...(!isBrandSponsoredCampaign(master)
               ? buildStandaloneEditOverlay(edits)
               : {}),
             ...(edits.notes !== undefined

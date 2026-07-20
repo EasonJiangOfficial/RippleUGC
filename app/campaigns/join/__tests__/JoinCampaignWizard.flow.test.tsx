@@ -117,6 +117,37 @@ function standalonePreview(): Resp {
   };
 }
 
+/**
+ * COMMUNITY-org master preview (CASE B) — brandId SET but the server-computed
+ * `brandSponsored` is false, so every step is editable exactly like a standalone
+ * master. This is the reported "daily video limit stuck at 2" case: the joiner
+ * must be able to raise the master's dailyVideos (2) to their own value.
+ */
+function communityPreview(): Resp {
+  return {
+    ok: true,
+    status: 200,
+    body: {
+      id: "master-c",
+      name: "Community Run",
+      color: "#2563eb",
+      brandId: "community-org-1", // carries a brandId…
+      brandSponsored: false, // …but is NOT brand-sponsored → editable
+      description: "desc",
+      defaultHashtags: "#seed",
+      dailyVideos: 2,
+      paymentPerVideo: 10,
+      basePayMinViews: 0,
+      viewBonuses: null,
+      viewBonusMode: "REPLACE",
+      cpmRate: null,
+      cpmViewUnit: 1000,
+      cpmCapViews: null,
+      cpmMinViews: null,
+    },
+  };
+}
+
 const FINISH_OK = (id: string): Resp => ({
   ok: true,
   status: 201,
@@ -237,12 +268,15 @@ describe("JoinCampaignWizard · CASE A brand replica (read-only 2-4, commit at f
 
     await user.click(screen.getByRole("button", { name: /continue/i }));
 
-    // Step 3 — daily limit prefilled to 4, steppers disabled.
+    // Step 3 — daily limit prefilled to 4, steppers disabled, and the read-only
+    // indicator is visible (regression: the prod bug showed a bare, silently-dead
+    // stepper — a brand replica must SAY the limit is brand-set).
     await screen.findByRole("heading", { name: /daily video limit/i });
     expect(screen.getByText("4 videos per day")).toBeInTheDocument();
     expect(
       screen.getByRole("button", { name: /increase daily videos/i }),
     ).toBeDisabled();
+    expect(screen.getByText("Set by the brand")).toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: /continue/i }));
 
@@ -433,6 +467,57 @@ describe("JoinCampaignWizard · CASE B standalone replica (all editable, commit 
       screen.queryByRole("heading", { name: /default hashtags/i }),
     ).not.toBeInTheDocument();
     expect(joinPostCalls()).toHaveLength(0);
+  });
+});
+
+describe("JoinCampaignWizard · COMMUNITY-org master (brandId set, NOT sponsored → editable)", () => {
+  it("daily limit is EDITABLE for a community master: + raises 2 → 3, no 'Set by the brand', and the finish POST carries dailyVideos:3", async () => {
+    setMaster("master-c");
+    installFetch(communityPreview(), FINISH_OK("replica-3"));
+    const user = userEvent.setup();
+    render(<JoinCampaignWizardPage />);
+
+    // Step 1 (name & color) renders + is editable — a community master is CASE B,
+    // exactly like a standalone one (NOT skipped as a brand replica would be).
+    await screen.findByRole("heading", { name: /name & color/i });
+    expect(screen.getByLabelText(/campaign name/i)).not.toBeDisabled();
+    await user.click(screen.getByRole("button", { name: /continue/i }));
+
+    // Step 2 (hashtags) editable, no brand indicator.
+    await screen.findByRole("heading", { name: /default hashtags/i });
+    expect(screen.getByLabelText(/hashtags/i)).not.toBeDisabled();
+    expect(screen.queryByText("Set by the brand")).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: /continue/i }));
+
+    // Step 3 (daily limit) — THE reported bug: prefilled to the master's 2, the
+    // stepper is NOT disabled, and + raises it to 3. No "Set by the brand" pill.
+    await screen.findByRole("heading", { name: /daily video limit/i });
+    expect(screen.getByText("2 videos per day")).toBeInTheDocument();
+    expect(screen.queryByText("Set by the brand")).not.toBeInTheDocument();
+    const inc = screen.getByRole("button", { name: /increase daily videos/i });
+    expect(inc).not.toBeDisabled();
+    await user.click(inc);
+    expect(screen.getByText("3 videos per day")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: /continue/i }));
+
+    // Walk the rest to finish.
+    await screen.findByRole("heading", { name: /pay structure/i });
+    await user.click(screen.getByRole("button", { name: /continue/i }));
+    await screen.findByRole("heading", { name: /connect accounts/i });
+    await user.click(screen.getByRole("button", { name: /continue/i }));
+    await screen.findByRole("heading", { name: /review & finish/i });
+    await user.click(screen.getByRole("button", { name: /go to campaign/i }));
+
+    await waitFor(() =>
+      expect(pushSpy).toHaveBeenCalledWith("/campaigns/replica-3"),
+    );
+
+    // The ONE commit POST carries the joiner's raised daily limit — the community
+    // joiner controls their own dailyVideos (no longer stuck at the master's 2).
+    const posts = joinPostCalls();
+    expect(posts).toHaveLength(1);
+    expect(posts[0].url).toContain("master-c");
+    expect(posts[0].body?.dailyVideos).toBe(3);
   });
 });
 

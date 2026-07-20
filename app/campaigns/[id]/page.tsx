@@ -139,6 +139,13 @@ interface Campaign {
   color: string | null;
   description: string | null;
   brandId: string | null;
+  /**
+   * Whether this replica is brand-SPONSORED (brand owns name/hashtags/daily/pay).
+   * Server-computed from isBrandSponsoredCampaign — a COMMUNITY-org replica
+   * carries a brandId but is creator-owned, so `false` there (its edit
+   * affordances show). Absent on stale payloads → callers fall back to brandId.
+   */
+  brandSponsored?: boolean;
   brand?: {
     id: string;
     brandName: string | null;
@@ -1712,6 +1719,13 @@ export default function CampaignDetailPage() {
   // with a master) render an org logo in the header; genuinely self-serve
   // campaigns (no brand, no master) keep the click-to-recolor accent swatch.
   const isProgramCampaign = !!(campaign.brandId || campaign.masterCampaignId);
+  // Whether the brand-controlled fields (name/hashtags/daily/pay) are locked.
+  // A brand-SPONSORED replica locks them; a COMMUNITY-org replica is creator-
+  // owned so the joiner controls them (matches the PATCH strip + join wizard).
+  // The server sends `brandSponsored`; fall back to brandId-presence (the old
+  // behavior) when the field is absent so a stale payload still fails closed for
+  // brand-linked rows.
+  const brandControlled = campaign.brandSponsored ?? campaign.brandId != null;
   // Owning-org name for the logo alt text and the generated-monogram fallback.
   const headerOrgName =
     campaign.brandLogoName ?? campaign.brand?.brandName ?? campaign.name ?? "";
@@ -1854,10 +1868,11 @@ export default function CampaignDetailPage() {
             ) : (
               <div className="flex items-center gap-2">
                 <h1 className="text-2xl font-bold text-themed">{campaign.name}</h1>
-                {/* Brand-managed campaigns own their name (the brand PATCH
-                    clobbers it), so only self-serve campaigns are renamable —
-                    matches the server's brandId strip in PATCH /api/campaigns/[id]. */}
-                {!campaign.brandId && (
+                {/* Brand-SPONSORED campaigns own their name (the brand PATCH
+                    clobbers it), so only creator-owned campaigns (self-serve OR a
+                    COMMUNITY-org replica) are renamable — matches the server's
+                    isBrandSponsored strip in PATCH /api/campaigns/[id]. */}
+                {!brandControlled && (
                   <button
                     onClick={() => {
                       setDraftName(campaign.name);
@@ -1907,7 +1922,7 @@ export default function CampaignDetailPage() {
               <Hash className="w-4 h-4 text-blue-500" />
               <span className="text-sm font-medium text-themed-muted">Default Hashtags</span>
             </div>
-            {!editingHashtags && !campaign.brandId && (
+            {!editingHashtags && !brandControlled && (
               <button
                 onClick={() => { setDraftHashtags(campaign.defaultHashtags ?? ""); setEditingHashtags(true); }}
                 className="text-xs text-themed-dim hover:text-themed-muted transition-colors flex items-center gap-1"
@@ -1963,7 +1978,7 @@ export default function CampaignDetailPage() {
               <CalendarClock className="w-4 h-4 text-blue-500" />
               <span className="text-sm font-medium text-themed-muted">Daily Video Target</span>
             </div>
-            {!editingDailyVideos && !campaign.brandId && (
+            {!editingDailyVideos && !brandControlled && (
               <button
                 onClick={() => { setDraftDailyVideos(campaign.dailyVideos ?? 1); setEditingDailyVideos(true); }}
                 className="text-xs text-themed-dim hover:text-themed-muted transition-colors flex items-center gap-1"
@@ -2479,7 +2494,7 @@ export default function CampaignDetailPage() {
             </div>
             <h2 className="text-base font-semibold text-themed">Revenue Tracking</h2>
           </div>
-          {campaign.brandId ? (
+          {brandControlled ? (
             <span className="text-[10px] uppercase tracking-wider px-2 py-1 rounded-md border border-themed text-themed-dim">
               Set by {campaign.brand?.brandName ?? campaign.brand?.name ?? "brand"}
             </span>

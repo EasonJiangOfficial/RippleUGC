@@ -61,11 +61,13 @@ function patchReq(body: unknown) {
   });
 }
 
-/** A brand replica: master pay = $25/video, brand-controlled. */
+/** A brand-SPONSORED replica: master pay = $25/video, brand-controlled
+ *  (brandId set AND brand.orgType a real non-COMMUNITY org). */
 const BRAND_REPLICA = {
   id: CAMPAIGN_ID,
   userId: USER_ID,
   brandId: "brand-7",
+  brand: { orgType: "BRAND" },
   name: "Acme Open",
   color: "#111111",
   defaultHashtags: "#brand #fixed",
@@ -80,7 +82,19 @@ const OWN_REPLICA = {
   ...BRAND_REPLICA,
   id: CAMPAIGN_ID,
   brandId: null,
+  brand: null,
   paymentPerVideo: new Prisma.Decimal(10),
+};
+
+/**
+ * A COMMUNITY-org replica: brandId SET (community membership) but brand.orgType
+ * is COMMUNITY → NOT brand-sponsored → creator-owned, pay/daily/hashtags/name
+ * are editable (the joiner controls steps 2-4). The route now loads brand.orgType
+ * and gates the strip on isBrandSponsoredReplica, so this is NOT stripped.
+ */
+const COMMUNITY_REPLICA = {
+  ...BRAND_REPLICA,
+  brand: { orgType: "COMMUNITY" },
 };
 
 beforeEach(() => {
@@ -147,6 +161,31 @@ describe("PATCH /api/campaigns/[id] — brand-replica money rail (T3)", () => {
     const data = mocks.prisma.campaign.update.mock.calls[0][0].data;
     expect(data.paymentPerVideo).toBe(20);
     expect(data.defaultHashtags).toBe("#seed #more");
+  });
+
+  it("COMMUNITY-org replica (brandId set, orgType COMMUNITY): pay/daily/hashtags/name PATCH DOES persist (not brand-sponsored)", async () => {
+    mocks.prisma.campaign.findFirst.mockResolvedValue(COMMUNITY_REPLICA);
+    mocks.prisma.campaign.update.mockImplementation((args: { data: Record<string, unknown> }) =>
+      Promise.resolve({ ...COMMUNITY_REPLICA, ...args.data, connectedAccounts: [] }),
+    );
+
+    const res = await PATCH(
+      patchReq({
+        paymentPerVideo: 20,
+        defaultHashtags: "#seed #more",
+        dailyVideos: 5, // the reported bug: a community joiner raises their own limit
+        name: "My Community Run",
+      }),
+      params(),
+    );
+
+    expect(res.status).toBe(200);
+    const data = mocks.prisma.campaign.update.mock.calls[0][0].data;
+    // A COMMUNITY-org replica is creator-owned → NOTHING is stripped.
+    expect(data.paymentPerVideo).toBe(20);
+    expect(data.defaultHashtags).toBe("#seed #more");
+    expect(data.dailyVideos).toBe(5);
+    expect(data.name).toBe("My Community Run");
   });
 });
 
