@@ -15,6 +15,10 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const userFindUniqueMock = vi.fn();
 const campaignFindFirstMock = vi.fn();
 const campaignUpdateMock = vi.fn();
+// Never expected to be invoked in this file (every case here hits the LINK
+// branch) — mocked anyway so a stray CREATE call is a loud, visible spy
+// assertion instead of a "not a function" crash.
+const campaignCreateMock = vi.fn();
 const brandMembershipUpsertMock = vi.fn();
 
 vi.mock("@/lib/prisma", () => ({
@@ -23,6 +27,7 @@ vi.mock("@/lib/prisma", () => ({
     campaign: {
       findFirst: (a: unknown) => campaignFindFirstMock(a),
       update: (a: unknown) => campaignUpdateMock(a),
+      create: (a: unknown) => campaignCreateMock(a),
     },
     brandMembership: { upsert: (a: unknown) => brandMembershipUpsertMock(a) },
   },
@@ -164,5 +169,67 @@ describe("joinBrandCampaign — re-join idempotency (T8)", () => {
     expect(data.paymentPerVideo).toBe(25);
     expect(data.defaultHashtags).toBe("#brand #fixed");
     expect(data.dailyVideos).toBe(4);
+  });
+
+  // ─── Task #53 (owner 2026-07-18): brand-approval-carry idempotency. A
+  //     second re-join call (e.g. a creator re-pasting the same invite code)
+  //     must carry the SAME requireApproval/approvalMode/postIntervalMin
+  //     values every time — no drift, and never a duplicate replica (the
+  //     existing (userId, name) lookup this file already exercises is the
+  //     duplicate guard; this pins the VALUES stay stable across repeats).
+  it("second re-join carries the SAME brand-approval values as the first — no drift, no duplicate replica", async () => {
+    const brandMasterWithApproval = () =>
+      master({
+        requireApproval: true,
+        approvalMode: "ON_SITE",
+        postIntervalMin: 90,
+        brand: { orgType: "BRAND" },
+      });
+
+    // FIRST join: unlinked same-name row → first link, carry applies.
+    wire({ id: "replica-1", brandId: null, masterCampaignId: null });
+    campaignFindFirstMock.mockImplementation(
+      (args: { where?: Record<string, unknown> }) => {
+        if (args?.where && "userId" in args.where)
+          return Promise.resolve({ id: "replica-1", brandId: null, masterCampaignId: null });
+        return Promise.resolve(brandMasterWithApproval());
+      },
+    );
+    const first = await joinBrandCampaign({
+      creatorId: CREATOR,
+      masterCampaignId: MASTER_ID,
+    });
+    expect(first.ok).toBe(true);
+    const firstData = campaignUpdateMock.mock.calls[0][0].data;
+    expect(firstData.requireApproval).toBe(true);
+    expect(firstData.approvalMode).toBe("ON_SITE");
+    expect(firstData.postIntervalMin).toBe(90);
+
+    // SECOND join (re-paste / re-link, now alreadyLinked === true): the
+    // approval fields must carry IDENTICALLY — no drift.
+    campaignFindFirstMock.mockImplementation(
+      (args: { where?: Record<string, unknown> }) => {
+        if (args?.where && "userId" in args.where)
+          return Promise.resolve({
+            id: "replica-1",
+            brandId: BRAND_ID,
+            masterCampaignId: MASTER_ID, // alreadyLinked === true now
+          });
+        return Promise.resolve(brandMasterWithApproval());
+      },
+    );
+    const second = await joinBrandCampaign({
+      creatorId: CREATOR,
+      masterCampaignId: MASTER_ID,
+    });
+    expect(second.ok).toBe(true);
+    const secondData = campaignUpdateMock.mock.calls[1][0].data;
+    expect(secondData.requireApproval).toBe(true);
+    expect(secondData.approvalMode).toBe("ON_SITE");
+    expect(secondData.postIntervalMin).toBe(90);
+
+    // Exactly two updates ran — no create, no duplicate replica minted.
+    expect(campaignUpdateMock).toHaveBeenCalledTimes(2);
+    expect(campaignCreateMock).not.toHaveBeenCalled();
   });
 });

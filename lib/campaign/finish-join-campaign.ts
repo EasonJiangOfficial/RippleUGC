@@ -99,6 +99,10 @@ import {
   violatesFlatMonotonicRates,
   FLAT_DECREASING_RATE_MESSAGE,
 } from "@/lib/pay-validation";
+import {
+  getBrandApprovalCarryFields,
+  getBrandApprovalRelinkFields,
+} from "@/lib/campaign/brand-approval-carry";
 
 export type FinishJoinFailureCode =
   | "NOT_CREATOR"
@@ -146,7 +150,12 @@ export interface FinishJoinInput {
   readonly edits?: JoinEdits;
 }
 
-/** The master row shape the commit reads (full config copy). */
+/**
+ * The master row shape the commit reads (full config copy). `brand` is a
+ * manual addition (not a Campaign scalar column) — it carries ONLY the
+ * `orgType` the brand-approval-carry helper needs to fail closed when it
+ * isn't loaded; every fetch below MUST select/include it.
+ */
 type MasterRow = Pick<
   Campaign,
   | "id"
@@ -173,7 +182,12 @@ type MasterRow = Pick<
   | "tierEvaluationMode"
   | "defaultHashtags"
   | "dailyVideos"
->;
+  | "requireApproval"
+  | "approvalMode"
+  | "postIntervalMin"
+> & {
+  readonly brand: { readonly orgType: string | null } | null;
+};
 
 /** Trim an incoming notes value; empty string collapses to null. */
 function normalizeNotes(notes: string | null | undefined): string | null {
@@ -221,6 +235,13 @@ function buildReplicaData(
     dailyVideos: master.dailyVideos,
     // notes is the creator's OWN field — honoured for BOTH cases.
     notes: normalizeNotes(edits.notes),
+    // Brand-approval carry (task #53, owner 2026-07-18): requireApproval /
+    // approvalMode / postIntervalMin travel from a brand-sponsored master
+    // onto every NEW replica — never from JoinEdits (that type has no such
+    // fields, and finishSchema strips them if a client sends them anyway).
+    // `null` (standalone/COMMUNITY/orgType-unloaded) carries NOTHING, so the
+    // replica lands on the column's schema defaults.
+    ...(getBrandApprovalCarryFields(master) ?? {}),
   };
 
   if (isBrand) {
@@ -418,6 +439,12 @@ const MASTER_SELECT = {
   tierEvaluationMode: true,
   defaultHashtags: true,
   dailyVideos: true,
+  requireApproval: true,
+  approvalMode: true,
+  postIntervalMin: true,
+  // brand.orgType — REQUIRED by the brand-approval-carry helper to fail
+  // closed (isBrandSponsoredCampaign returns false without it).
+  brand: { select: { orgType: true } },
 } as const;
 
 /** Discriminated result of the transactional body. */
@@ -653,6 +680,12 @@ export async function finishJoinOpenCampaign(
             ...(edits.notes !== undefined
               ? { notes: normalizeNotes(edits.notes) }
               : {}),
+            // Brand-approval carry: a re-link is a fresh join event, so brand
+            // rules travel here too. requireApproval/approvalMode ALWAYS
+            // align to the master; postIntervalMin only overwrites when the
+            // master has a non-null value (an admin-customized replica value
+            // survives a re-link against a master with no cadence set).
+            ...(getBrandApprovalRelinkFields(master) ?? {}),
           },
         });
         // Load-bearing membership upsert IN-TX (same as the create branch).
