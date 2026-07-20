@@ -279,6 +279,31 @@ export interface PfmCallbackParams {
   providerError: string | null;
 }
 
+/**
+ * Bounded, allow-listed detail slug for a Post-For-Me EXPLICIT-FAILURE
+ * callback (isSuccess=false) — NEVER the raw upstream `error` text, which is
+ * PFM-controlled prose that must never be echoed verbatim into a redirect URL
+ * or a postMessage payload. Threaded onto the failure redirect (`&detail=`)
+ * and the `popupCloseOrRedirect` payload so app/accounts/page.tsx and
+ * JoinStepConnect.tsx can render specific, platform-aware copy instead of the
+ * bare "post_for_me_failed" slug.
+ *
+ * Root-caused (2026-07-20, prod logs): every observed instance of the
+ * "post_for_me_failed" toast was PFM's hosted OAuth returning isSuccess=false
+ * with error="No valid accounts found" (Facebook: no Page access granted) or
+ * error="No code provided" (user cancelled) — never an app exception.
+ */
+export type PfmFailureDetail = "no_valid_accounts" | "cancelled" | "generic";
+
+export function mapPfmFailureDetail(
+  providerError: string | null | undefined,
+): PfmFailureDetail {
+  const normalized = providerError?.trim().toLowerCase() ?? "";
+  if (normalized === "no valid accounts found") return "no_valid_accounts";
+  if (normalized === "no code provided") return "cancelled";
+  return "generic";
+}
+
 /** Parse PFM callback query params + cookie fallbacks for the post-for-me callback. */
 export function parsePfmCallbackParams(
   req: NextRequest,

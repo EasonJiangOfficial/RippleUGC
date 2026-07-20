@@ -12,13 +12,33 @@
  * all-account external_id reconcile path used by Quickstart/webhook recovery.
  */
 import { NextRequest } from "next/server";
+import { isAxiosError } from "axios";
 import { requireSession } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
 import { popupCloseOrRedirect } from "@/lib/oauth-callback";
-import { parsePfmCallbackParams } from "@/lib/oauth-pfm-return";
+import { parsePfmCallbackParams, mapPfmFailureDetail } from "@/lib/oauth-pfm-return";
 import { getPfmLinkedAccount } from "@/lib/oauth-pfm-pending-attach";
 import { reconcilePfmAccounts } from "@/lib/providers/pfm-reconcile";
 import type { Platform } from "@prisma/client";
+
+/** Bound how much of an axios error-response body we ever log — never the
+ * whole thing (could be arbitrarily large / carry unrelated data), and never
+ * secrets (PFM's error bodies are plain JSON error messages, not tokens). */
+const MAX_LOGGED_BODY_LEN = 500;
+
+/** Stringify + truncate an axios error-response body for a diagnostic log
+ * line. Bounded so a large/unexpected upstream body can never bloat logs. */
+function boundedResponseBody(data: unknown): string {
+  let str: string;
+  try {
+    str = typeof data === "string" ? data : JSON.stringify(data);
+  } catch {
+    str = String(data);
+  }
+  return str.length > MAX_LOGGED_BODY_LEN
+    ? `${str.slice(0, MAX_LOGGED_BODY_LEN)}…(truncated)`
+    : str;
+}
 
 const VALID_PLATFORMS: Platform[] = [
   "INSTAGRAM",
@@ -46,26 +66,54 @@ export async function GET(req: NextRequest) {
       ? platformParam.toLowerCase()
       : "post_for_me";
 
+  // Re-parsed directly from the request URL (NOT parsePfmCallbackParams'
+  // return shape, which several routes/tests depend on staying narrow) purely
+  // for DIAGNOSTIC logging below — capturing whatever PFM's redirect actually
+  // carried (provider/projectId/failedAccountIds) so a future failure is
+  // diagnosable from Vercel logs alone, without guessing at PFM's payload.
+  const rawParams = new URL(req.url).searchParams;
+
   // Route FAILURES back to the SAME destination a success would (the validated
   // returnUrlBase), preserving the error code — so a same-tab (mobile /
   // popup-blocked) join-wizard connect that fails lands back IN the wizard to
   // retry instead of being ejected to /accounts (P2-2). returnUrlBase is the
   // cookie's allow-listed wizard path when present, else the default /accounts,
-  // so non-wizard connects are byte-identical to before. The error code is a
-  // fixed slug (no user input), so simple concatenation is safe.
+  // so non-wizard connects are byte-identical to before. The error code and
+  // detail slug are both fixed, allow-listed values (never raw upstream text),
+  // so simple concatenation is safe.
   const failSep = returnUrlBase.includes("?") ? "&" : "?";
-  const failUrl = (code: string): string =>
-    `${nextAuthUrl}${returnUrlBase}${failSep}error=${code}`;
+  const failUrl = (code: string, detail?: string): string => {
+    const parts = [`error=${code}`];
+    if (detail) parts.push(`detail=${detail}`);
+    // Only the PFM failure code carries a platform hint today — wrong_platform
+    // already conveys enough context via its own distinct code, and adding it
+    // there is out of scope for this change.
+    if (code === "post_for_me_failed") parts.push(`platform=${platformSlug}`);
+    return `${nextAuthUrl}${returnUrlBase}${failSep}${parts.join("&")}`;
+  };
 
   try {
     if (isExplicitFailure) {
-      console.warn(
-        "[post-for-me/callback] PFM reported OAuth failure",
-        providerError ? { error: providerError } : undefined,
-      );
+      const detail = mapPfmFailureDetail(providerError);
+      // Full PFM callback param set + our own context — the ONLY place this
+      // failure surfaces server-side, so this is the log line that makes a
+      // future "connection failed: post_for_me_failed" toast diagnosable
+      // instead of an opaque slug (2026-07-20 investigation).
+      console.warn("[post-for-me/callback] PFM reported OAuth failure", {
+        provider: rawParams.get("provider"),
+        projectId: rawParams.get("projectId"),
+        accountIds: providerAccountIds,
+        failedAccountIds:
+          rawParams.get("failedAccountIds") ??
+          rawParams.get("failed_account_ids") ??
+          null,
+        error: providerError,
+        platform: platformParam ?? null,
+        userId,
+      });
       const failRes = popupCloseOrRedirect(
         req,
-        failUrl("post_for_me_failed"),
+        failUrl("post_for_me_failed", detail),
         platformSlug,
         false,
       );
@@ -185,13 +233,28 @@ export async function GET(req: NextRequest) {
     res.cookies.delete("pfm_return");
     return res;
   } catch (err: unknown) {
-    console.error(
-      "[post-for-me/callback] error:",
-      err instanceof Error ? err.message : err,
-    );
+    // When the failure came from an upstream HTTP call (e.g. reconcilePfmAccounts'
+    // GET /v1/social-accounts 429/5xx-ing), `err.message` alone ("Request failed
+    // with status code 429") discards the one thing that actually explains it —
+    // the response status + body. Log both here (bounded, no secrets/tokens: PFM's
+    // error bodies are plain JSON error text, never a credential).
+    if (isAxiosError(err)) {
+      console.error("[post-for-me/callback] error:", {
+        status: err.response?.status ?? null,
+        body: err.response?.data !== undefined
+          ? boundedResponseBody(err.response.data)
+          : null,
+        message: err.message,
+      });
+    } else {
+      console.error(
+        "[post-for-me/callback] error:",
+        err instanceof Error ? err.message : err,
+      );
+    }
     const errRes = popupCloseOrRedirect(
       req,
-      failUrl("post_for_me_failed"),
+      failUrl("post_for_me_failed", "generic"),
       platformSlug,
       false,
     );

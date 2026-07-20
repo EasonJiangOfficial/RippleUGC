@@ -26,9 +26,15 @@ vi.mock("@/lib/prisma", () => ({
 }));
 
 const mockParsePfmCallbackParams = vi.fn();
-vi.mock("@/lib/oauth-pfm-return", () => ({
-  parsePfmCallbackParams: (...a: unknown[]) => mockParsePfmCallbackParams(...a),
-}));
+vi.mock("@/lib/oauth-pfm-return", async () => {
+  const actual = await vi.importActual<typeof import("@/lib/oauth-pfm-return")>(
+    "@/lib/oauth-pfm-return",
+  );
+  return {
+    ...actual,
+    parsePfmCallbackParams: (...a: unknown[]) => mockParsePfmCallbackParams(...a),
+  };
+});
 
 const mockReconcile = vi.fn();
 vi.mock("@/lib/providers/pfm-reconcile", () => ({
@@ -60,8 +66,10 @@ afterEach(() => {
   process.env.NEXTAUTH_URL = ORIGINAL_NEXTAUTH_URL;
 });
 
-async function invoke(): Promise<string> {
-  const req = new NextRequest("https://app.example.com/api/oauth/post-for-me/callback");
+async function invoke(url?: string): Promise<string> {
+  const req = new NextRequest(
+    url ?? "https://app.example.com/api/oauth/post-for-me/callback",
+  );
   const res = await GET(req);
   return await res.text();
 }
@@ -473,5 +481,182 @@ describe("post-for-me/callback S4 Finding 1 — derived-marker fail-safe", () =>
     // The correctly-scoped bound_elsewhere still reaches the client.
     expect(body).toContain('"reason":"bound_elsewhere"');
     expect(body).toContain("Campaign X");
+  });
+});
+
+/* ------------------------------------------------------------------ *
+ * H1 — callback observability: the isExplicitFailure branch is the ONLY
+ * place a "post_for_me_failed" toast originates (verified root cause,
+ * 2026-07-20 prod-log investigation). Log the full PFM callback param set +
+ * platform + userId so a future instance is diagnosable from Vercel logs
+ * alone, and thread a bounded detail slug (never raw upstream text) through
+ * the redirect/popup payload so the UI can render specific copy.
+ * ------------------------------------------------------------------ */
+describe("post-for-me/callback — H1 failure observability + detail slug", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it("logs the FULL PFM callback param set (provider/projectId/accountIds/failedAccountIds/error) + platform + userId", async () => {
+    mockParsePfmCallbackParams.mockReturnValue({
+      platformParam: "FACEBOOK",
+      campaignIdRaw: null,
+      returnUrlBase: "/accounts",
+      providerAccountIds: ["sa_1", "sa_2"],
+      isExplicitFailure: true,
+      providerError: "No valid accounts found",
+    });
+    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+
+    await invoke(
+      "https://app.example.com/api/oauth/post-for-me/callback" +
+        "?provider=facebook&projectId=proj_1&failedAccountIds=sa_9" +
+        "&error=No%20valid%20accounts%20found&isSuccess=false",
+    );
+
+    expect(warnSpy).toHaveBeenCalledWith(
+      "[post-for-me/callback] PFM reported OAuth failure",
+      expect.objectContaining({
+        provider: "facebook",
+        projectId: "proj_1",
+        accountIds: ["sa_1", "sa_2"],
+        failedAccountIds: "sa_9",
+        error: "No valid accounts found",
+        platform: "FACEBOOK",
+        userId: "u1",
+      }),
+    );
+  });
+
+  it("maps 'No valid accounts found' -> detail=no_valid_accounts and threads platform, never the raw upstream text", async () => {
+    mockParsePfmCallbackParams.mockReturnValue({
+      platformParam: "FACEBOOK",
+      campaignIdRaw: null,
+      returnUrlBase: "/accounts",
+      providerAccountIds: [],
+      isExplicitFailure: true,
+      providerError: "No valid accounts found",
+    });
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+
+    const body = await invoke();
+
+    expect(body).toContain("detail=no_valid_accounts");
+    expect(body).toContain("platform=facebook");
+    expect(body).not.toContain("No valid accounts found");
+    expect(body).not.toContain("No%20valid%20accounts%20found");
+  });
+
+  it("maps 'No code provided' -> detail=cancelled", async () => {
+    mockParsePfmCallbackParams.mockReturnValue({
+      platformParam: "INSTAGRAM",
+      campaignIdRaw: null,
+      returnUrlBase: "/accounts",
+      providerAccountIds: [],
+      isExplicitFailure: true,
+      providerError: "No code provided",
+    });
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+
+    const body = await invoke();
+
+    expect(body).toContain("detail=cancelled");
+  });
+
+  it("maps an unrecognized upstream error -> detail=generic (never echoed raw)", async () => {
+    mockParsePfmCallbackParams.mockReturnValue({
+      platformParam: "INSTAGRAM",
+      campaignIdRaw: null,
+      returnUrlBase: "/accounts",
+      providerAccountIds: [],
+      isExplicitFailure: true,
+      providerError: "Some unrelated upstream prose",
+    });
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+
+    const body = await invoke();
+
+    expect(body).toContain("detail=generic");
+    expect(body).not.toContain("Some unrelated upstream prose");
+  });
+});
+
+/* ------------------------------------------------------------------ *
+ * H3 secondary — the catch branch (any unhandled exception, e.g. a
+ * reconcilePfmAccounts axios throw that survived its bounded retry) used to
+ * log ONLY err.message, discarding the upstream status + body that actually
+ * explains a 429/5xx. Log both for an axios error; keep the exact prior
+ * behavior for a non-axios error.
+ * ------------------------------------------------------------------ */
+describe("post-for-me/callback — H3 catch-branch axios status+body logging", () => {
+  beforeEach(() => {
+    mockParsePfmCallbackParams.mockReturnValue({
+      platformParam: "INSTAGRAM",
+      campaignIdRaw: "c1",
+      returnUrlBase: "/accounts",
+      providerAccountIds: [],
+      isExplicitFailure: false,
+      providerError: null,
+    });
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it("logs status + a bounded response body for an axios error (not just err.message)", async () => {
+    const axiosErr = Object.assign(
+      new Error("Request failed with status code 429"),
+      {
+        isAxiosError: true,
+        response: { status: 429, data: { error: "rate limited" } },
+      },
+    );
+    mockReconcile.mockRejectedValue(axiosErr);
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+
+    const body = await invoke();
+
+    expect(errorSpy).toHaveBeenCalledWith(
+      "[post-for-me/callback] error:",
+      expect.objectContaining({
+        status: 429,
+        body: expect.stringContaining("rate limited"),
+      }),
+    );
+    // Still redirects the user through the existing failure path.
+    expect(body).toContain("error=post_for_me_failed");
+  });
+
+  it("truncates an oversized response body rather than logging it verbatim", async () => {
+    const hugeBody = "x".repeat(5_000);
+    const axiosErr = Object.assign(new Error("Request failed"), {
+      isAxiosError: true,
+      response: { status: 500, data: hugeBody },
+    });
+    mockReconcile.mockRejectedValue(axiosErr);
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+
+    await invoke();
+
+    const call = errorSpy.mock.calls.find(
+      (c) => c[0] === "[post-for-me/callback] error:",
+    );
+    const loggedBody = (call?.[1] as { body?: string } | undefined)?.body;
+    expect(loggedBody).toBeDefined();
+    expect(loggedBody!.length).toBeLessThan(hugeBody.length);
+  });
+
+  it("falls back to err.message for a non-axios error (unchanged behavior)", async () => {
+    mockReconcile.mockRejectedValue(new Error("boom"));
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+
+    const body = await invoke();
+
+    expect(errorSpy).toHaveBeenCalledWith(
+      "[post-for-me/callback] error:",
+      "boom",
+    );
+    expect(body).toContain("error=post_for_me_failed");
   });
 });

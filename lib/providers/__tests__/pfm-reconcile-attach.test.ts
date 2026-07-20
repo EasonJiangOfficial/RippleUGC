@@ -22,6 +22,11 @@ const mockAfter = vi.fn();
 
 vi.mock("axios", () => ({
   default: { get: (...args: unknown[]) => mockAxiosGet(...args) },
+  // pfm-reconcile.ts's 429-retry wrapper checks `isAxiosError` on any thrown
+  // error; none of these tests reject mockAxiosGet, but the named export must
+  // still exist so the module import itself doesn't resolve to undefined.
+  isAxiosError: (err: unknown): boolean =>
+    Boolean(err && typeof err === "object" && (err as { isAxiosError?: boolean }).isAxiosError === true),
 }));
 vi.mock("next/server", () => ({
   after: (...args: unknown[]) => mockAfter(...args),
