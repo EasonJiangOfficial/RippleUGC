@@ -94,7 +94,7 @@ describe("CreatorAccountCard · enable (POST)", () => {
     expect(mockToast.error).not.toHaveBeenCalled();
   });
 
-  it("shows the MAX-trial copy when the enable granted a fresh trial (directive #77)", async () => {
+  it("shows the permanent-MAX copy when the enable placed the account on MAX (owner directive)", async () => {
     stubSession("BRAND", false);
     fetchMock.mockResolvedValueOnce({
       ok: true,
@@ -102,8 +102,7 @@ describe("CreatorAccountCard · enable (POST)", () => {
         Promise.resolve({
           success: true,
           isCreatorEnabled: true,
-          trialGranted: true,
-          trialEndsAt: "2026-07-20T12:00:00.000Z",
+          maxGranted: true,
         }),
     });
     render(<CreatorAccountCard />);
@@ -111,7 +110,7 @@ describe("CreatorAccountCard · enable (POST)", () => {
 
     await waitFor(() => expect(mockUpdate).toHaveBeenCalledTimes(1));
     expect(mockToast.success).toHaveBeenCalledWith(
-      "Creator account enabled — your 7-day MAX trial has started.",
+      "Creator account enabled — you're on the MAX plan.",
     );
     expect(mockToast.error).not.toHaveBeenCalled();
   });

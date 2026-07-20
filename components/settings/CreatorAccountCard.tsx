@@ -55,16 +55,16 @@ export function CreatorAccountCard() {
       return;
     }
 
-    // A first-time enable that also started a fresh 7-day MAX trial gets copy
-    // that tells the user (owner directive #77) — but only when the server
-    // actually granted it (result.trialGranted). Otherwise keep the prior copy.
-    const grantedTrial = next && result.trialGranted === true;
+    // A qualifying enable places the account on the PERMANENT MAX plan (owner
+    // directive) — say so, but only when the server actually placed it
+    // (result.maxGranted). Otherwise keep the prior "dashboard ready" copy.
+    const placedOnMax = next && result.maxGranted === true;
 
     if (result.sessionRefreshed) {
       toast.success(
         next
-          ? grantedTrial
-            ? "Creator account enabled — your 7-day MAX trial has started."
+          ? placedOnMax
+            ? "Creator account enabled — you're on the MAX plan."
             : "Creator account enabled — your creator dashboard is ready."
           : "Creator account disabled. Your creator data is untouched.",
       );
@@ -74,8 +74,8 @@ export function CreatorAccountCard() {
       // misleading generic failure (round-2 NIT).
       toast.success(
         next
-          ? grantedTrial
-            ? "Creator account enabled — your 7-day MAX trial has started. Access may take a few minutes to activate."
+          ? placedOnMax
+            ? "Creator account enabled — you're on the MAX plan. Access may take a few minutes to activate."
             : "Creator account enabled — access may take a few minutes to activate."
           : "Creator account disabled — the change may take a few minutes to apply.",
       );

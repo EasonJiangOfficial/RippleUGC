@@ -6,7 +6,8 @@
  * failing session refresh must NOT read as a failure — the flag persisted, so
  * the caller learns `{ ok: true, sessionRefreshed: false }` and the refresh is
  * retried exactly once. Only a failed WRITE (network error / non-2xx) is `ok:
- * false`. Negative-heavy: every failure branch is pinned.
+ * false`. Negative-heavy: every failure branch is pinned. A non-2xx failure also
+ * surfaces the HTTP `status` so the /enable-creator bridge can branch on 403.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { toggleCreatorAccount } from "../toggle-account";
@@ -21,10 +22,21 @@ beforeEach(() => {
 function okResponse(): Response {
   return { ok: true, json: async () => ({ success: true }) } as unknown as Response;
 }
-function okGrantResponse(trialEndsAt = "2026-07-20T12:00:00.000Z"): Response {
+function okMaxResponse(): Response {
   return {
     ok: true,
-    json: async () => ({ success: true, isCreatorEnabled: true, trialGranted: true, trialEndsAt }),
+    json: async () => ({ success: true, isCreatorEnabled: true, maxGranted: true }),
+  } as unknown as Response;
+}
+function okBillingUntouchedResponse(message = "Your existing paid plan is unchanged."): Response {
+  return {
+    ok: true,
+    json: async () => ({
+      success: true,
+      isCreatorEnabled: true,
+      maxGranted: false,
+      message,
+    }),
   } as unknown as Response;
 }
 function errResponse(status: number, body: unknown = {}): Response {
@@ -57,50 +69,82 @@ describe("toggleCreatorAccount — method + URL mapping", () => {
   });
 });
 
-describe("toggleCreatorAccount — MAX-trial grant signal (directive #77)", () => {
-  it("threads trialGranted + trialEndsAt through on an enable that granted", async () => {
-    fetchMock.mockResolvedValue(okGrantResponse("2026-07-20T12:00:00.000Z"));
+describe("toggleCreatorAccount — permanent-MAX placement signal (owner directive)", () => {
+  it("threads maxGranted through on an enable that placed MAX", async () => {
+    fetchMock.mockResolvedValue(okMaxResponse());
     const update = vi.fn().mockResolvedValue(undefined);
     const res = await toggleCreatorAccount(true, update);
     expect(res).toEqual({
       ok: true,
       enabled: true,
       sessionRefreshed: true,
-      trialGranted: true,
-      trialEndsAt: "2026-07-20T12:00:00.000Z",
+      maxGranted: true,
     });
   });
 
-  it("omits trialGranted when the server did NOT grant (plain enable)", async () => {
+  it("threads the server message through (real payer, billing untouched)", async () => {
+    fetchMock.mockResolvedValue(okBillingUntouchedResponse("Your existing paid plan is unchanged."));
+    const res = await toggleCreatorAccount(true, vi.fn().mockResolvedValue(undefined));
+    expect(res).toEqual({
+      ok: true,
+      enabled: true,
+      sessionRefreshed: true,
+      message: "Your existing paid plan is unchanged.",
+    });
+    expect(res).not.toHaveProperty("maxGranted");
+  });
+
+  it("omits maxGranted when the server did NOT place MAX (plain enable)", async () => {
     fetchMock.mockResolvedValue(okResponse());
     const res = await toggleCreatorAccount(true, vi.fn().mockResolvedValue(undefined));
     expect(res).toEqual({ ok: true, enabled: true, sessionRefreshed: true });
-    expect(res).not.toHaveProperty("trialGranted");
+    expect(res).not.toHaveProperty("maxGranted");
   });
 
-  it("never reports a grant on DISABLE even if the body carries the flag", async () => {
-    // Defence-in-depth: a grant is an enable-only concept; disable must ignore it.
-    fetchMock.mockResolvedValue(okGrantResponse());
+  it("never reports a placement/message on DISABLE even if the body carries them", async () => {
+    // maxGranted/message are enable-only concepts; disable must ignore them.
+    fetchMock.mockResolvedValue(okMaxResponse());
     const res = await toggleCreatorAccount(false, vi.fn().mockResolvedValue(undefined));
     expect(res).toEqual({ ok: true, enabled: false, sessionRefreshed: true });
-    expect(res).not.toHaveProperty("trialGranted");
+    expect(res).not.toHaveProperty("maxGranted");
+    expect(res).not.toHaveProperty("message");
   });
 });
 
 describe("toggleCreatorAccount — write failures (ok: false, refresh NOT attempted)", () => {
-  it("surfaces the endpoint error message on a non-2xx response", async () => {
+  it("surfaces the endpoint error message + status on a non-2xx response", async () => {
     fetchMock.mockResolvedValue(errResponse(500, { error: "Failed to update creator account status" }));
     const update = vi.fn();
     const res = await toggleCreatorAccount(true, update);
-    expect(res).toEqual({ ok: false, error: "Failed to update creator account status" });
+    expect(res).toEqual({
+      ok: false,
+      error: "Failed to update creator account status",
+      status: 500,
+    });
     // A failed write must NEVER refresh the session (nothing changed).
     expect(update).not.toHaveBeenCalled();
   });
 
-  it("falls back to a generic message when the error body has no `error`", async () => {
+  it("surfaces the 403 role-gate rejection with its status (for the bridge blocked state)", async () => {
+    fetchMock.mockResolvedValue(
+      errResponse(403, { error: "Only workspace managers and owners can add a creator account." }),
+    );
+    const res = await toggleCreatorAccount(true, vi.fn());
+    expect(res).toEqual({
+      ok: false,
+      error: "Only workspace managers and owners can add a creator account.",
+      status: 403,
+    });
+  });
+
+  it("falls back to a generic message (with status) when the error body has no `error`", async () => {
     fetchMock.mockResolvedValue(errResponse(403, {}));
     const res = await toggleCreatorAccount(true, vi.fn());
-    expect(res).toEqual({ ok: false, error: "Failed to update creator account" });
+    expect(res).toEqual({
+      ok: false,
+      error: "Failed to update creator account",
+      status: 403,
+    });
   });
 
   it("falls back to a generic message when the error body is not JSON", async () => {
@@ -112,10 +156,14 @@ describe("toggleCreatorAccount — write failures (ok: false, refresh NOT attemp
       },
     } as unknown as Response);
     const res = await toggleCreatorAccount(true, vi.fn());
-    expect(res).toEqual({ ok: false, error: "Failed to update creator account" });
+    expect(res).toEqual({
+      ok: false,
+      error: "Failed to update creator account",
+      status: 500,
+    });
   });
 
-  it("returns a generic error (never throws) when fetch rejects", async () => {
+  it("returns a generic error (never throws, NO status) when fetch rejects", async () => {
     fetchMock.mockRejectedValue(new TypeError("network down"));
     const update = vi.fn();
     const res = await toggleCreatorAccount(true, update);
@@ -152,5 +200,17 @@ describe("toggleCreatorAccount — refresh retry (round-2 NIT)", () => {
     // NOT a failure — the DB write succeeded; only the refresh stayed down.
     expect(res).toEqual({ ok: true, enabled: true, sessionRefreshed: false });
     expect(update).toHaveBeenCalledTimes(2);
+  });
+
+  it("still threads maxGranted when the refresh persistently failed", async () => {
+    fetchMock.mockResolvedValue(okMaxResponse());
+    const update = vi.fn().mockRejectedValue(new Error("still down"));
+    const res = await toggleCreatorAccount(true, update);
+    expect(res).toEqual({
+      ok: true,
+      enabled: true,
+      sessionRefreshed: false,
+      maxGranted: true,
+    });
   });
 });
