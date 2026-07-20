@@ -33,6 +33,53 @@ import {
   shouldStopFeedPoll,
 } from "@/lib/oauth-connect-helpers";
 
+/**
+ * Post-For-Me connect-failure copy — platform + detail-slug aware.
+ *
+ * `detail` is the bounded, allow-listed slug threaded from
+ * app/api/oauth/post-for-me/callback/route.ts (mapPfmFailureDetail in
+ * lib/oauth-pfm-return.ts) — NEVER raw upstream text, so this function never
+ * needs to (and must not) render `detail`/`platform` verbatim. `platform` is
+ * the lowercase slug ("facebook" | "instagram" | "tiktok" | "youtube").
+ *
+ * Root-caused (2026-07-20 prod-log investigation): every observed
+ * "post_for_me_failed" toast was PFM's hosted OAuth returning
+ * isSuccess=false with error="No valid accounts found" (Facebook: no Page
+ * access granted during login) or error="No code provided" (user
+ * cancelled) — never an app exception. This copy replaces the previously
+ * unmapped raw slug with actionable, platform-specific guidance.
+ *
+ * Mirrored (same platform/detail → same message) in
+ * components/campaigns/wizard/JoinStepConnect.tsx's PFM failure mapping —
+ * keep both in sync on any future edit.
+ */
+function pfmFailureCopy(
+  platform: string | null | undefined,
+  detail: string | null | undefined,
+): string {
+  if (detail === "cancelled") return "Connection was cancelled.";
+  if (detail === "no_valid_accounts") {
+    if (platform === "facebook") {
+      return "No connectable Facebook Page was found — make sure this Facebook login manages a Facebook Page and grant Page access during login.";
+    }
+    if (platform === "instagram") {
+      return "No professional Instagram account was found — reconnect using an Instagram Business or Creator account, then grant permission during login.";
+    }
+    if (platform === "tiktok") {
+      return "No TikTok account could be linked — please try connecting again.";
+    }
+    return "No connectable account was found for that login. Please try again.";
+  }
+  return "That connection didn't complete. Please try connecting again.";
+}
+
+const PFM_FAILURE_PLATFORM_LABELS: Record<string, string> = {
+  instagram: "Instagram",
+  tiktok: "TikTok",
+  youtube: "YouTube",
+  facebook: "Facebook",
+};
+
 function formatCompactNumber(value: number): string {
   if (!Number.isFinite(value) || value <= 0) return "0";
   if (value >= 1_000_000_000) {
@@ -244,6 +291,15 @@ export function AccountsContent() {
       toast.error(
         "That account is already connected to another RippleUGC account. Disconnect it there first, then connect it here.",
       );
+    } else if (error === "post_for_me_failed") {
+      // Full-page (mobile / popup-blocked) redirect return — platform rides
+      // its own allow-listed query param here (added alongside detail by the
+      // callback), since this branch has no popup payload to read it from.
+      const platform = searchParams.get("platform");
+      const label = platform
+        ? (PFM_FAILURE_PLATFORM_LABELS[platform] ?? "Account")
+        : "Account";
+      toast.error(`${label} connection failed: ${pfmFailureCopy(platform, detail)}`);
     } else if (success === "instagram") {
       toast.success("Instagram connected successfully!");
     } else if (success === "tiktok") {
@@ -307,6 +363,7 @@ export function AccountsContent() {
       platform?: string;
       success?: boolean;
       errorReason?: string | null;
+      detail?: string | null;
       ts?: number;
     }) {
       if (payload?.type !== "oauth_complete") return;
@@ -338,7 +395,13 @@ export function AccountsContent() {
         );
       } else {
         const reason = typeof payload.errorReason === "string" ? payload.errorReason : null;
-        const explanation = reason ? reasonText[reason] ?? reason : "unknown error";
+        const detail = typeof payload.detail === "string" ? payload.detail : null;
+        const explanation =
+          reason === "post_for_me_failed"
+            ? pfmFailureCopy(payload.platform ?? null, detail)
+            : reason
+              ? (reasonText[reason] ?? reason)
+              : "unknown error";
         toast.error(`${label} connection failed: ${explanation}`);
         // Failure path: clear the connecting spinner the click set, since
         // no account will arrive. Watchdogs are now obsolete.

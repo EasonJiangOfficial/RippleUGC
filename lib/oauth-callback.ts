@@ -134,6 +134,7 @@ export function popupCloseOrRedirect(
   // from the ORIGINAL url (before any be_* params are appended below).
   let errorReason: string | null = null;
   let notice: string | null = null;
+  let detail: string | null = null;
   try {
     const parsed = new URL(fallbackUrl).searchParams;
     errorReason = parsed.get("error");
@@ -142,8 +143,13 @@ export function popupCloseOrRedirect(
     // never navigated on the popup path, so without this the opener never learns
     // of the downgrade (D2). Extracted here exactly like errorReason.
     notice = parsed.get("notice");
+    // A bounded, allow-listed FAILURE detail slug (e.g. "no_valid_accounts",
+    // "cancelled") — set only by the Post-For-Me callback's failure paths
+    // (lib/oauth-pfm-return.ts's mapPfmFailureDetail). Never raw upstream
+    // text; extracted exactly like notice/errorReason.
+    detail = parsed.get("detail");
   } catch {
-    // fallbackUrl is malformed — leave errorReason / notice null
+    // fallbackUrl is malformed — leave errorReason / notice / detail null
   }
   const be =
     boundElsewhere && boundElsewhere.length > 0
@@ -168,6 +174,9 @@ export function popupCloseOrRedirect(
       // Conditional spread keeps the no-notice payload byte-identical to the
       // pre-change shape (every non-recycled connect on all providers).
       ...(notice ? { notice } : {}),
+      // Conditional spread keeps every non-PFM-failure payload byte-identical
+      // (only the PFM callback's failure redirects ever carry a detail param).
+      ...(detail ? { detail } : {}),
     }),
   );
   // safeFallback/safeOrigin carry only URLs/origins (campaign name is
@@ -186,6 +195,7 @@ export function popupCloseOrRedirect(
       ts: Date.now(),
       ...(be.length > 0 ? { boundElsewhere: be } : {}),
       ...(notice ? { notice } : {}),
+      ...(detail ? { detail } : {}),
     }),
   );
   // The noscript anchor must HTML-attribute-encode the URL — encodeURI does
