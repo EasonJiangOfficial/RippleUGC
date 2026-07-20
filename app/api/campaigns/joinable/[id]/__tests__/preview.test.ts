@@ -55,6 +55,8 @@ type Master = Record<string, unknown> & {
   isMaster: boolean;
   masterCampaignId: string | null;
   userId: string;
+  /** brand.orgType (as the route's `include` loads it) — drives brandSponsored. */
+  brand?: { orgType: string | null } | null;
 };
 let store: Record<string, Master>;
 
@@ -124,6 +126,9 @@ describe("preview GET — happy path", () => {
       description: "desc",
       color: "#111111",
       brandId: "brand-7",
+      // brandId set but the mock loaded no brand.orgType → FAIL CLOSED to
+      // sponsored (locked). See the explicit brandSponsored suite below.
+      brandSponsored: true,
       defaultHashtags: "#brand #fixed",
       dailyVideos: 4,
       paymentPerVideo: 25,
@@ -149,6 +154,42 @@ describe("preview GET — happy path", () => {
     const res = await GET(reqFor("master-b"), params("master-b"));
     expect(res.status).toBe(200);
     expect((await res.json()).brandId).toBeNull();
+  });
+});
+
+describe("preview GET — brandSponsored flag (drives the wizard's read-only lanes)", () => {
+  it("a real BRAND-sponsored master (orgType BRAND) → brandSponsored true (steps 2-4 locked)", async () => {
+    store["master-a"] = joinableMaster({ brand: { orgType: "BRAND" } });
+    const res = await GET(reqFor("master-a"), params("master-a"));
+    expect(res.status).toBe(200);
+    expect((await res.json()).brandSponsored).toBe(true);
+  });
+
+  it("a COMMUNITY-org master (brandId set, orgType COMMUNITY) → brandSponsored false (joiner controls steps 2-4)", async () => {
+    store["master-c"] = joinableMaster({
+      id: "master-c",
+      brandId: "community-org-1",
+      brand: { orgType: "COMMUNITY" },
+    });
+    const res = await GET(reqFor("master-c"), params("master-c"));
+    expect(res.status).toBe(200);
+    expect((await res.json()).brandSponsored).toBe(false);
+  });
+
+  it("a STANDALONE master (brandId null) → brandSponsored false", async () => {
+    store["master-b"] = joinableMaster({ id: "master-b", brandId: null, brand: null });
+    const res = await GET(reqFor("master-b"), params("master-b"));
+    expect(res.status).toBe(200);
+    expect((await res.json()).brandSponsored).toBe(false);
+  });
+
+  it("FAIL CLOSED: a brand-linked master whose orgType did NOT load → brandSponsored true (locked)", async () => {
+    // brandId set but the brand relation/ orgType is absent — the predicate can't
+    // prove it's a COMMUNITY org, so it must lock rather than silently unlock.
+    store["master-x"] = joinableMaster({ id: "master-x", brandId: "brand-9", brand: null });
+    const res = await GET(reqFor("master-x"), params("master-x"));
+    expect(res.status).toBe(200);
+    expect((await res.json()).brandSponsored).toBe(true);
   });
 });
 

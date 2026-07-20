@@ -28,6 +28,26 @@ import {
   FLAT_DECREASING_RATE_MESSAGE,
 } from "@/lib/pay-validation";
 import { syncDriveCustomTimesForCampaigns } from "@/lib/drive/custom-times";
+import { isBrandSponsoredCampaign } from "@/lib/posts/warmup-gate";
+
+/**
+ * Whether this campaign is BRAND-SPONSORED — its brand-controlled lanes
+ * (name/hashtags/daily/pay) are owned by the brand, so the PATCH strip fires and
+ * the creator-facing page hides the edit affordances. Computed from the canonical
+ * isBrandSponsoredCampaign predicate (brandId set AND brand.orgType !==
+ * "COMMUNITY"). A COMMUNITY-org replica carries a brandId but is creator-owned →
+ * NOT sponsored → editable. FAIL CLOSED: a brand-linked row whose orgType didn't
+ * load reads as sponsored (isBrandSponsoredCampaign returns false for a missing
+ * orgType — fail-OPEN for this lock decision — so treat "brandId set but orgType
+ * absent" as sponsored). Callers MUST select/include `brand.orgType`.
+ */
+function isBrandSponsoredReplica(campaign: {
+  brandId: string | null;
+  brand?: { orgType?: string | null } | null;
+}): boolean {
+  if (campaign.brandId !== null && campaign.brand?.orgType == null) return true;
+  return isBrandSponsoredCampaign(campaign);
+}
 
 // .finite()/.max() + the unique-thresholds refine: see lib/pay-validation.ts
 // (Infinity/1e300 500s at the Decimal write; duplicate thresholds pay
@@ -131,6 +151,10 @@ export async function GET(_req: NextRequest, { params }: Params) {
           name: true,
           brandColors: true,
           brandLogo: true,
+          // orgType: drives `brandSponsored` below — a COMMUNITY-org replica is
+          // creator-owned, so the page shows its edit affordances (daily target,
+          // hashtags, pay, name) even though it carries a brandId.
+          orgType: true,
         },
       },
       connectedAccounts: {
@@ -263,6 +287,11 @@ export async function GET(_req: NextRequest, { params }: Params) {
     campaignLogoUrl,
     brandLogoUrl,
     brandLogoName,
+    // Discriminator the creator-facing page uses to decide whether the
+    // brand-controlled fields (name/hashtags/daily/pay) are editable. A
+    // COMMUNITY-org replica is creator-owned → editable; a real brand replica is
+    // locked. Mirrors the PATCH strip so the UI and server agree.
+    brandSponsored: isBrandSponsoredReplica(campaign),
     paymentPerVideo: toNumOrNull(campaign.paymentPerVideo),
     cpmRate: toNumOrNull(campaign.cpmRate),
     scheduledPosts: postsWithThumbnails,
@@ -325,6 +354,11 @@ export async function PATCH(req: NextRequest, { params }: Params) {
 
   const campaign = await prisma.campaign.findFirst({
     where: { id, userId: userId! },
+    // brand.orgType — REQUIRED to decide brand-SPONSORED (isBrandSponsoredReplica)
+    // vs a creator-owned COMMUNITY-org replica. A COMMUNITY-org replica carries a
+    // brandId but its creator owns hashtags/daily/pay/name, so its edits must NOT
+    // be stripped.
+    include: { brand: { select: { orgType: true } } },
   });
   if (!campaign) {
     return NextResponse.json({ error: "Not found" }, { status: 404 });
@@ -339,13 +373,17 @@ export async function PATCH(req: NextRequest, { params }: Params) {
     );
   }
 
-  // Brand campaigns: ALL fields below are owned by the brand and propagated
-  // from /api/brand/campaign. Creators editing them would either be a no-op
-  // (clobbered on next brand PATCH) or a real ownership conflict, so we
-  // strip them here.
+  // Brand-SPONSORED campaigns: ALL fields below are owned by the brand and
+  // propagated from /api/brand/campaign. Creators editing them would either be a
+  // no-op (clobbered on next brand PATCH) or a real ownership conflict, so we
+  // strip them here. A COMMUNITY-org replica (brandId set, orgType COMMUNITY) is
+  // creator-owned — the joiner controls these via the join wizard — so it is NOT
+  // stripped (mirrors finish-join's isBrandSponsoredCampaign gate). FAIL CLOSED:
+  // a brand-linked row whose orgType didn't load is treated as sponsored (strip),
+  // so a load failure can never silently unlock brand config.
   // Keep this list in sync with BRAND_CONTROLLED_KEYS in /api/brand/campaign/route.ts
   const updateData: typeof parsed.data = { ...parsed.data };
-  if (campaign.brandId) {
+  if (isBrandSponsoredReplica(campaign)) {
     delete updateData.name;
     delete updateData.paymentPerVideo;
     delete updateData.basePayMinViews;
