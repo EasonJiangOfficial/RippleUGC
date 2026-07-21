@@ -6,7 +6,7 @@
  * cursor pagination.
  *
  * Pinned:
- *  - Mounts with ONE page-0 fetch (offset 0, limit 10) and renders the row
+ *  - Mounts with ONE page-0 fetch (offset 0, limit 5) and renders the row
  *    fields: caption, @handle, platform color chip, age, views + likes.
  *  - Cross-platform copies are SEPARATE rows (no client-side dedup) — the
  *    no-dedup contract is by design, end-to-end.
@@ -117,14 +117,14 @@ beforeEach(() => {
 });
 
 describe("LatestPostsSection · rows + header", () => {
-  it("fetches ONE page-0 batch on mount (offset 0, limit 10) and shows the (N total) header", async () => {
+  it("fetches ONE page-0 batch on mount (offset 0, limit 5) and shows the (N total) header", async () => {
     const fetcher = vi.fn<FetchLatestPosts>(async () =>
       page([post("p1")], null, 1),
     );
     render(<LatestPostsSection fetchLatestPosts={fetcher} />);
     expect(await screen.findByText("p1")).toBeInTheDocument();
     expect(fetcher).toHaveBeenCalledTimes(1);
-    expect(fetcher).toHaveBeenCalledWith({ offset: 0, limit: 10 });
+    expect(fetcher).toHaveBeenCalledWith({ offset: 0, limit: 5 });
     expect(screen.getByText("(1 total)")).toBeInTheDocument();
   });
 
@@ -239,7 +239,7 @@ describe("LatestPostsSection · View All / Show more pagination", () => {
   });
 
   it('a remainder past the first expansion keeps paginating via "Show more"', async () => {
-    // 60 total: page 0 (10) → expand 48 → 2 left → "Show more".
+    // 60 total: page 0 (5) → expand 48 → 7 left → "Show more".
     const fetcher = vi.fn<FetchLatestPosts>(async ({ offset, limit }) => {
       const n = Math.min(limit, 60 - offset);
       const posts = Array.from({ length: n }, (_, i) => post(`p${offset + i}`));
@@ -248,7 +248,7 @@ describe("LatestPostsSection · View All / Show more pagination", () => {
     });
     render(<LatestPostsSection fetchLatestPosts={fetcher} />);
     fireEvent.click(await screen.findByText("View All 60 Posts"));
-    expect(await screen.findByText("p57")).toBeInTheDocument();
+    expect(await screen.findByText("p52")).toBeInTheDocument();
     // Past the initial page now → the familiar "Show more" wording.
     const showMore = screen.getByText("Show more");
     fireEvent.click(showMore);

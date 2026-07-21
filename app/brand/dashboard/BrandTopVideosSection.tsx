@@ -557,7 +557,7 @@ function TopVideoRankedRow({
     : null;
 
   const thumbnail = (
-    <div className="relative h-16 w-12 shrink-0 overflow-hidden rounded-lg surface-secondary">
+    <div className="relative h-12 w-9 shrink-0 overflow-hidden rounded-lg surface-secondary">
       <PostThumbnail
         src={video.thumbnailUrl}
         healUrl={thumbnailHealUrl ? thumbnailHealUrl(video.postId) : null}
@@ -573,7 +573,7 @@ function TopVideoRankedRow({
   );
 
   return (
-    <li className="flex items-center gap-3 rounded-xl px-2 py-2 transition-colors hover:bg-[var(--surface-hover)]">
+    <li className="flex items-center gap-2.5 rounded-xl px-2 py-1 transition-colors hover:bg-[var(--surface-hover)]">
       {/* Rank — plain muted number, like the reference. */}
       <span
         aria-label={`rank ${rank}`}

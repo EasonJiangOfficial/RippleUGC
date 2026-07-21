@@ -1,4 +1,5 @@
-import React, { useEffect } from "react";
+import React, { useEffect, useState } from "react";
+import { createPortal } from "react-dom";
 import { motion, AnimatePresence } from "framer-motion";
 import { X } from "lucide-react";
 
@@ -20,7 +21,12 @@ const SIZE_CLASS: Record<NonNullable<ModalProps["size"]>, string> = {
 };
 
 export const Modal = ({ isOpen, onClose, title, children, size = "lg" }: ModalProps) => {
-  
+  // Portal to <body>: layout wrappers (e.g. AppLayout's `main` with
+  // `relative z-10`) create stacking contexts that trap the modal's z-50
+  // below the sidebar (z-20 sibling) — a fixed overlay must escape them.
+  const [portalTarget, setPortalTarget] = useState<HTMLElement | null>(null);
+  useEffect(() => setPortalTarget(document.body), []);
+
   // Prevent scrolling when modal is open
   useEffect(() => {
     if (isOpen) {
@@ -43,7 +49,7 @@ export const Modal = ({ isOpen, onClose, title, children, size = "lg" }: ModalPr
     return () => document.removeEventListener("keydown", handleKeyDown);
   }, [isOpen, onClose]);
 
-  return (
+  const modalTree = (
     <AnimatePresence>
       {isOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 sm:p-6">
@@ -90,4 +96,6 @@ export const Modal = ({ isOpen, onClose, title, children, size = "lg" }: ModalPr
       )}
     </AnimatePresence>
   );
+
+  return portalTarget ? createPortal(modalTree, portalTarget) : null;
 };
