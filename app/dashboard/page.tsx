@@ -467,7 +467,7 @@ export default function DashboardPage() {
           </h1>
           <p className="mt-1 text-sm text-themed-muted">
             {focusMode
-              ? "Complete your roadmap on Auto Posting to unlock your full dashboard."
+              ? "Complete your roadmap on Auto Poster to unlock your full dashboard."
               : "Here's your content performance overview."}
           </p>
         </div>
@@ -511,7 +511,7 @@ export default function DashboardPage() {
 
       <Confetti active={showConfetti} onComplete={() => setShowConfetti(false)} />
 
-      {/* The roadmap/to-dos hub (CreatorWorkspaceHub) moved to Auto Posting
+      {/* The roadmap/to-dos hub (CreatorWorkspaceHub) moved to Auto Poster
           (/posts/create) — owner directive: Analytics is pure analytics. */}
 
       {!focusMode && (

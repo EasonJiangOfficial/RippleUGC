@@ -1,5 +1,5 @@
 /**
- * Pure helper for the Post Planner's "Videos today" counter (the small bar +
+ * Pure helper for the Auto Poster's "Videos today" counter (the small bar +
  * count rendered in the page header). Extracted from app/posts/create/page.tsx
  * so the finite-vs-unlimited rendering logic is unit-testable without rendering
  * React.

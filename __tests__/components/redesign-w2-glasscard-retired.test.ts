@@ -25,7 +25,10 @@ import { readFileSync } from "fs";
 import path from "path";
 
 const MIGRATED_FILES = [
-  "app/campaigns/page.tsx",
+  // UI cleanup batch 2: app/campaigns/page.tsx became a thin redirect; its
+  // migrated body (the surface this wave actually edited) now lives in
+  // components/campaigns/CampaignsPageContent.tsx — scan that file instead.
+  "components/campaigns/CampaignsPageContent.tsx",
   "app/campaigns/new/page.tsx",
   "app/campaigns/[id]/page.tsx",
   "app/campaigns/[id]/videos/[videoId]/page.tsx",

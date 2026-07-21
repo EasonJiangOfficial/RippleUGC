@@ -10,7 +10,6 @@ import {
   Share2,
   ListVideo,
   LogOut,
-  Folders,
   Settings,
   CreditCard,
   DollarSign,
@@ -38,7 +37,6 @@ import {
   Shield,
   Gift,
   Clock,
-  Wrench,
   Lock,
 } from "lucide-react";
 import { useSession } from "next-auth/react";
@@ -98,15 +96,17 @@ function applyOnboardingLock(
 }
 
 const creatorCoreNavigation: CreatorNavItem[] = [
-  { name: "Auto Posting", href: "/posts/create", icon: ListVideo },
+  // "Auto Poster" (renamed from "Auto Posting") is the creator home. It hosts
+  // the Plan | Calendar | Campaigns | Accounts tabs — the old standalone
+  // Campaigns nav item is gone (/campaigns redirects into the tab), and the
+  // Tools item is retired (/tools redirects to the Accounts tab).
+  { name: "Auto Poster", href: "/posts/create", icon: ListVideo },
   { name: "Analytics", href: "/dashboard", icon: LayoutDashboard },
-  { name: "Campaigns", href: "/campaigns", icon: Folders },
   { name: "Inspiration", href: "/inspiration", icon: Sparkles, proOnly: true },
   { name: "Finances", href: "/finances", icon: DollarSign },
 ];
 
 const creatorExtendedNavigation: CreatorNavItem[] = [
-  { name: "Tools", href: "/tools", icon: Wrench },
   ...(process.env.NEXT_PUBLIC_REFERRAL_PROGRAM_ENABLED === "true"
     ? [{ name: "Referrals", href: "/referrals", icon: Gift }]
     : []),
@@ -791,20 +791,13 @@ export const SidebarContent = ({ onNavigate, onToggleCollapse, collapsed = false
               {section.items.map((item) => {
                 const locked = Boolean((item as CreatorNavItem).locked);
                 const lockReason = (item as CreatorNavItem).lockReason ?? "Locked";
-                const isToolsRoute =
-                  pathname === "/tools" ||
-                  pathname.startsWith("/accounts") ||
-                  pathname.startsWith("/dashboard/portfolio") ||
-                  pathname.startsWith("/video-feedback");
                 const isActive =
                   !locked &&
-                  (item.href === "/tools"
-                    ? isToolsRoute
-                    : item.href === "/dashboard" ||
-                        item.href === "/brand/dashboard" ||
-                        item.href === "/community/dashboard"
-                      ? pathname === item.href
-                      : pathname.startsWith(item.href));
+                  (item.href === "/dashboard" ||
+                  item.href === "/brand/dashboard" ||
+                  item.href === "/community/dashboard"
+                    ? pathname === item.href
+                    : pathname.startsWith(item.href));
                 const linkEl = (
                   <Link
                     key={item.href}

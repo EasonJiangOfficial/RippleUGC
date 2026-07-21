@@ -5,10 +5,11 @@
  * Owner directive: a creator page gated by the onboarding roadmap must STAY
  * in the sidebar — greyed out, unclickable, with copy explaining what
  * unlocks it — never disappear from the nav. This file pins that contract
- * for the routes the sidebar actually links to (Finances, Tools, and the
- * pro-gated Inspiration item); the full NAV_RULES → copy matrix (including
- * routes reached only via the Tools hub tabs, e.g. /accounts,
- * /dashboard/portfolio, /video-feedback) is pinned in
+ * for the routes the sidebar actually links to (Finances and the pro-gated
+ * Inspiration item — the Tools and Campaigns nav items were removed in UI
+ * cleanup batch 2; Campaigns/Accounts now live as tabs on the Auto Poster);
+ * the full NAV_RULES → copy matrix (including routes no longer in the nav,
+ * e.g. /accounts, /dashboard/portfolio, /video-feedback) is pinned in
  * lib/creator/__tests__/onboarding-roadmap-shared.test.ts.
  *
  * framer-motion is mocked with a CACHED per-tag proxy (uncached proxies
@@ -143,7 +144,6 @@ beforeEach(() => {
 describe("Sidebar · onboarding-locked items are RENDERED, not absent", () => {
   it.each([
     ["Finances", "/finances", "accounts" as const, "Locked — Connect your accounts to unlock"],
-    ["Tools", "/tools", "plan" as const, "Locked — Plan your first week to unlock"],
   ])("%s is present, greyed, and href-neutralized when %s is incomplete", (name, href, stepId, reason) => {
     stubRoadmap(buildSteps({ [stepId]: { completed: false, skipped: false } }));
     render(<SidebarContent />);
@@ -177,11 +177,11 @@ describe("Sidebar · clicking a locked item never navigates", () => {
     expect(onNavigate).not.toHaveBeenCalled();
   });
 
-  it("Campaigns (unlocked, always-on item): click DOES call onNavigate — contrast case", () => {
+  it("Auto Poster (unlocked, always-on item): click DOES call onNavigate — contrast case", () => {
     const onNavigate = vi.fn();
     render(<SidebarContent onNavigate={onNavigate} />);
 
-    const link = screen.getByRole("link", { name: /campaigns/i });
+    const link = screen.getByRole("link", { name: /auto poster/i });
     // Unlike the locked Finances case above, this item's click handler does
     // NOT call preventDefault (by design — an unlocked item lets the real
     // <a href> navigate). jsdom doesn't implement navigation, so clicking a
@@ -252,6 +252,24 @@ describe("Sidebar · proOnly plan gate is UNCHANGED (regression pin)", () => {
     const link = await screen.findByRole("link", { name: "Inspiration" });
     expect(link.getAttribute("href")).toBe("/inspiration");
     expect(link.getAttribute("aria-disabled")).toBeNull();
+  });
+});
+
+describe("Sidebar · UI cleanup batch 2 nav contract (creator)", () => {
+  it("renames the creator home item to 'Auto Poster' (was 'Auto Posting')", () => {
+    const { container } = render(<SidebarContent />);
+    const link = container.querySelector('a[href="/posts/create"]');
+    expect(link).toBeTruthy();
+    expect(link!.textContent).toContain("Auto Poster");
+    expect(link!.textContent).not.toContain("Auto Posting");
+  });
+
+  it("no longer renders Campaigns or Tools nav items (both live inside the Auto Poster now)", () => {
+    const { container } = render(<SidebarContent />);
+    expect(container.querySelector('a[href="/campaigns"]')).toBeNull();
+    expect(container.querySelector('a[href="/tools"]')).toBeNull();
+    expect(screen.queryByRole("link", { name: /^tools/i })).toBeNull();
+    expect(screen.queryByRole("link", { name: /^campaigns/i })).toBeNull();
   });
 });
 

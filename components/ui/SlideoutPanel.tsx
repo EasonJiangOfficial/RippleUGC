@@ -15,7 +15,7 @@ interface SlideoutPanelProps {
    * Stacking layer for the backdrop + panel. Defaults to the base slideout
    * layer (`z-[100]` backdrop / `z-[101]` panel). A slideout that opens ON TOP
    * of another slideout (e.g. the inspiration-video action slideout launched
-   * from inside the Post Planner slideout) must pass an ELEVATED layer so it
+   * from inside the Auto Poster slideout) must pass an ELEVATED layer so it
    * renders above the parent — otherwise both panels share the base layer and
    * the child renders behind the parent (the bug where clicking an inspiration
    * video showed nothing). See `SLIDEOUT_LAYER_ELEVATED`.

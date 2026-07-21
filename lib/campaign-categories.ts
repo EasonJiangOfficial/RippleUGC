@@ -90,7 +90,7 @@ export function isOwnCampaign(campaign: CategorizableCampaign): boolean {
  *
  * Communities (owning brand orgType === "COMMUNITY") are metrics-only programs —
  * a creator can VIEW their stats but cannot publish content into them, so they
- * must NOT appear in any postable-campaign picker (e.g. the Post Planner
+ * must NOT appear in any postable-campaign picker (e.g. the Auto Poster
  * slide-out's "Campaign" selector). Own campaigns and partnered-brand campaigns
  * are both postable and are kept.
  *

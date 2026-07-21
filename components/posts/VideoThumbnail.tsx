@@ -14,7 +14,7 @@ import { Image as ImageIcon } from "lucide-react";
  *   browser-upload flow uses; Drive-imported videos never run that flow,
  *   so this lazily backfills their thumbnails on first view.
  *
- * Shared by the grid PostCard and the Post Planner table so both surfaces
+ * Shared by the grid PostCard and the Auto Poster table so both surfaces
  * generate-and-cache identically (component-reuse — single source of truth).
  */
 export function VideoThumbnail({

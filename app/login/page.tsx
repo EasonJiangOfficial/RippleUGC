@@ -42,7 +42,7 @@ export default function LoginPage() {
   // is honored; absolute, protocol-relative, backslash, encoded-control-char,
   // and userinfo "@" payloads fall back to /dashboard. rawCallback is kept raw
   // for the coach-landing default-vs-deeplink check below.
-  // Default landing = Auto Posting (the creator home). Google OAuth can't
+  // Default landing = Auto Poster (the creator home). Google OAuth can't
   // know the role pre-auth; non-creator sessions get bounced to their own
   // workspace by the role guards, same as the old /dashboard default did.
   const callbackUrl = safeInternalPath(rawCallback, "/posts/create");
@@ -161,7 +161,7 @@ export default function LoginPage() {
     // (Codex). The component unmounts on navigation, so the spinner never sticks.
     //
     // Default landing (no explicit callbackUrl): THE account-home rule
-    // (lib/account-home.ts) — creators land on Auto Posting (/posts/create),
+    // (lib/account-home.ts) — creators land on Auto Poster (/posts/create),
     // coaches on their workspace dashboard. An explicit deep link still wins.
     router.push(
       rawCallback

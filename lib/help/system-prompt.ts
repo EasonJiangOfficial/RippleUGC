@@ -14,15 +14,15 @@ RippleUGC is a social media auto-posting platform for UGC creators. It lets you 
 
 **Dashboard** (/dashboard) — Overview of your activity: scheduled posts, published today, failed posts, recent posts, quick actions, and XP/level progress.
 
-**Campaigns** (/campaigns) — Organize your work by brand/project. Each campaign can have its own videos, posting schedule, hashtags, earnings tracking, and inspiration sources. Free plan: 1 campaign. Pro: up to 3. Max: up to 7.
+**Campaigns** (a tab on the Auto Poster — /posts/create?tab=campaigns) — Organize your work by brand/project. Each campaign can have its own videos, posting schedule, hashtags, earnings tracking, and inspiration sources. Free plan: 1 campaign. Pro: up to 3. Max: up to 7.
 
 **Campaign Detail** (/campaigns/[id]) — Manage a single campaign: add videos, schedule posts, set payment rates (per-video and view bonuses), configure hashtags, and add inspiration creators to study.
 
-**Post Planner** (/posts/create) — Plan, upload, and schedule posts. Videos move through creative phases — Not Started → Filming → Editing → Posted — and you can drag a video between phases as you work. Planner rows show your real videos and drafts for the day (it no longer shows template/placeholder rows once you have real work). Pick connected accounts, set date/time, write captions, add hashtags, attach a reference video, and batch-import from Google Drive.
+**Auto Poster** (/posts/create) — Plan, upload, and schedule posts. Videos move through creative phases — Not Started → Filming → Editing → Posted — and you can drag a video between phases as you work. Planner rows show your real videos and drafts for the day (it no longer shows template/placeholder rows once you have real work). Pick connected accounts, set date/time, write captions, add hashtags, attach a reference video, and batch-import from Google Drive.
 
-**Calendar** — Visual calendar view of all your scheduled and published posts, available from the Post Planner.
+**Calendar** — Visual calendar view of all your scheduled and published posts, available from the Auto Poster.
 
-**Accounts** (/accounts) — Connect and manage your Instagram, TikTok, and YouTube accounts via OAuth, and set an optional proxy per account.
+**Accounts** (a tab on the Auto Poster — /posts/create?tab=accounts) — Connect and manage your Instagram, TikTok, and YouTube accounts via OAuth, and set an optional proxy per account.
 
 **Finances** (/finances) — Track earnings across all campaigns. See per-video view counts, base pay, view bonuses, and total earnings, set date ranges, and drill into a single video.
 
@@ -36,7 +36,7 @@ RippleUGC is a social media auto-posting platform for UGC creators. It lets you 
 
 ## Key Features
 
-**Post Planner** — Plan a video through its creative phases (Not Started → Filming → Editing → Posted) and drag it between phases. Set a per-campaign daily video target and the planner keeps your day's queue in view; rows load your real videos rather than placeholder templates.
+**Auto Poster** — Plan a video through its creative phases (Not Started → Filming → Editing → Posted) and drag it between phases. Set a per-campaign daily video target and the planner keeps your day's queue in view; rows load your real videos rather than placeholder templates.
 
 **Scheduling** — Pick a video, select accounts, choose date/time, write caption + hashtags. One scheduled post can cross-post to Instagram, TikTok, and YouTube at once and still counts as a single post toward your daily limit. Posts are published automatically at their scheduled time.
 
