@@ -1,0 +1,233 @@
+// @vitest-environment jsdom
+/**
+ * Component tests for the community creator card's member-status control
+ * (MemberStatusPicker on CreatorCard): the current status renders as a colored
+ * pill, the dropdown lists the org's definitions + "No status", a change fires
+ * PATCH /api/org/members/[creatorId]/status with the chosen statusId (and the
+ * pill updates optimistically), read-only "View as" hides the control, and an
+ * org with NO definitions gets the "Set up statuses…" settings link.
+ *
+ * Follows the page.test.tsx conventions (framer-motion/nav/toast/impersonation
+ * mocks; fetch stubbed per-endpoint).
+ */
+import { describe, it, expect, vi, beforeEach } from "vitest";
+import { render, screen, fireEvent, waitFor } from "@testing-library/react";
+
+vi.mock("framer-motion", () => {
+  const React = require("react");
+  const cache = new Map<string, unknown>();
+  const passthrough = (tag: string) => {
+    if (!cache.has(tag)) {
+      cache.set(
+        tag,
+        React.forwardRef((props: Record<string, unknown>, ref: unknown) => {
+          const { initial, animate, exit, transition, whileTap, whileHover, ...rest } =
+            props;
+          return React.createElement(tag, { ...rest, ref });
+        }),
+      );
+    }
+    return cache.get(tag);
+  };
+  return {
+    AnimatePresence: ({ children }: { children: React.ReactNode }) => children,
+    motion: new Proxy({}, { get: (_t, tag: string) => passthrough(tag) }),
+  };
+});
+
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({ push: vi.fn() }),
+}));
+
+// STABLE toast object — the page's `load` callback depends on the useToast()
+// value; a fresh object per render would re-arm the roster fetch effect after
+// every state change and silently overwrite the optimistic status update
+// (the real ToastProvider value is stable between toasts).
+const { toastError, stableToast } = vi.hoisted(() => {
+  const toastError = vi.fn();
+  return {
+    toastError,
+    stableToast: { error: toastError, success: vi.fn() },
+  };
+});
+vi.mock("@/lib/toast-context", () => ({
+  useToast: () => stableToast,
+}));
+
+const { readOnly } = vi.hoisted(() => ({ readOnly: { value: false } }));
+vi.mock("@/components/ImpersonationBanner", () => ({
+  useImpersonation: () => ({ readOnly: readOnly.value }),
+}));
+
+vi.mock("@/components/community/CommunityInviteCard", () => ({
+  CommunityInviteCard: () => <div data-testid="invite-card" />,
+}));
+
+vi.mock("@/components/brand/RemoveCreatorDialog", () => ({
+  RemoveCreatorDialog: () => null,
+}));
+
+import CommunityCreatorsPage from "@/app/community/creators/page";
+
+function creatorRow(over: Record<string, unknown> = {}) {
+  return {
+    creatorId: "c1",
+    name: "Alice",
+    image: null,
+    totalViews: 1000,
+    videoCount: 3,
+    brandCount: 1,
+    brands: ["Acme"],
+    campaigns: ["Launch"],
+    campaignCount: 1,
+    platforms: ["tiktok"],
+    connectedAccountCount: 1,
+    about: { headline: null, bio: null },
+    accounts: [],
+    portfolioUrl: null,
+    deals: [],
+    status: null,
+    ...over,
+  };
+}
+
+const ONBOARDING = { id: "s1", label: "Onboarding", color: "#112233" };
+const ACTIVE = { id: "s2", label: "Active", color: "#22c55e" };
+
+interface PatchCall {
+  url: string;
+  body: unknown;
+}
+
+/** Stub fetch for roster + definitions + the assignment PATCH. */
+function mockFetch({
+  creators,
+  statuses = [ONBOARDING, ACTIVE],
+  patchOk = true,
+}: {
+  creators: unknown[];
+  statuses?: unknown[];
+  patchOk?: boolean;
+}): PatchCall[] {
+  const patchCalls: PatchCall[] = [];
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (url: string, init?: RequestInit) => {
+      if (url === "/api/community/creators") {
+        return { ok: true, json: async () => ({ creators }) };
+      }
+      if (url === "/api/org/member-statuses") {
+        return { ok: true, json: async () => ({ statuses }) };
+      }
+      if (url.startsWith("/api/org/members/") && init?.method === "PATCH") {
+        patchCalls.push({ url, body: JSON.parse(String(init.body)) });
+        return {
+          ok: patchOk,
+          status: patchOk ? 200 : 404,
+          json: async () => (patchOk ? { status: null } : { error: "nope" }),
+        };
+      }
+      return { ok: false, status: 404, json: async () => ({}) };
+    }),
+  );
+  return patchCalls;
+}
+
+beforeEach(() => {
+  vi.unstubAllGlobals();
+  vi.clearAllMocks();
+  readOnly.value = false;
+});
+
+describe("CommunityCreatorsPage · member status on the card", () => {
+  it("renders the current status as a pill and the dropdown with definitions + 'No status'", async () => {
+    mockFetch({ creators: [creatorRow({ status: ONBOARDING })] });
+    render(<CommunityCreatorsPage />);
+
+    const select = (await screen.findByRole("combobox", {
+      name: /set status for alice/i,
+    })) as HTMLSelectElement;
+
+    // Dropdown: No status + the two org definitions, preselected to current.
+    const labels = Array.from(select.options).map((o) => o.textContent);
+    expect(labels).toEqual(["No status", "Onboarding", "Active"]);
+    expect(select.value).toBe("s1");
+
+    // Pill: label + colored dot driven by the org-defined hex.
+    const pill = screen.getByTitle("Onboarding");
+    expect(pill.textContent).toContain("Onboarding");
+    const dot = pill.querySelector('[aria-hidden]') as HTMLElement;
+    expect(dot.style.backgroundColor).toBe("rgb(17, 34, 51)");
+  });
+
+  it("fires PATCH /api/org/members/[creatorId]/status and swaps the pill optimistically", async () => {
+    const patchCalls = mockFetch({ creators: [creatorRow()] });
+    render(<CommunityCreatorsPage />);
+
+    const select = await screen.findByRole("combobox", {
+      name: /set status for alice/i,
+    });
+    fireEvent.change(select, { target: { value: "s2" } });
+
+    await waitFor(() => expect(patchCalls).toHaveLength(1));
+    expect(patchCalls[0].url).toBe("/api/org/members/c1/status");
+    expect(patchCalls[0].body).toEqual({ statusId: "s2" });
+
+    // Optimistic pill.
+    expect(screen.getByTitle("Active")).toBeTruthy();
+    expect(toastError).not.toHaveBeenCalled();
+  });
+
+  it("clears the status via the 'No status' option (statusId: null)", async () => {
+    const patchCalls = mockFetch({
+      creators: [creatorRow({ status: ONBOARDING })],
+    });
+    render(<CommunityCreatorsPage />);
+
+    const select = await screen.findByRole("combobox", {
+      name: /set status for alice/i,
+    });
+    fireEvent.change(select, { target: { value: "" } });
+
+    await waitFor(() => expect(patchCalls).toHaveLength(1));
+    expect(patchCalls[0].body).toEqual({ statusId: null });
+  });
+
+  it("rolls the pill back and toasts when the PATCH fails", async () => {
+    mockFetch({ creators: [creatorRow({ status: ONBOARDING })], patchOk: false });
+    render(<CommunityCreatorsPage />);
+
+    const select = await screen.findByRole("combobox", {
+      name: /set status for alice/i,
+    });
+    fireEvent.change(select, { target: { value: "s2" } });
+
+    await waitFor(() => expect(toastError).toHaveBeenCalled());
+    // Rolled back to the original status.
+    expect(screen.getByTitle("Onboarding")).toBeTruthy();
+  });
+
+  it("read-only (view-as): shows the pill but NO dropdown", async () => {
+    readOnly.value = true;
+    mockFetch({ creators: [creatorRow({ status: ONBOARDING })] });
+    render(<CommunityCreatorsPage />);
+
+    expect(await screen.findByTitle("Onboarding")).toBeTruthy();
+    expect(
+      screen.queryByRole("combobox", { name: /set status for alice/i }),
+    ).toBeNull();
+  });
+
+  it("org with NO definitions: shows the 'Set up statuses…' settings link instead of a dropdown", async () => {
+    mockFetch({ creators: [creatorRow()], statuses: [] });
+    render(<CommunityCreatorsPage />);
+
+    const link = (await screen.findByRole("link", {
+      name: /set up statuses/i,
+    })) as HTMLAnchorElement;
+    expect(link.getAttribute("href")).toBe("/settings");
+    expect(
+      screen.queryByRole("combobox", { name: /set status for alice/i }),
+    ).toBeNull();
+  });
+});

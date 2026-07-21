@@ -31,6 +31,10 @@ import { RemoveCreatorDialog } from "@/components/brand/RemoveCreatorDialog";
 import { CommunityInviteCard } from "@/components/community/CommunityInviteCard";
 import { PlatformGlyph } from "@/components/marketplace/PlatformGlyph";
 import type { MarketplacePlatform } from "@/lib/marketplace/types";
+import {
+  MemberStatusPicker,
+  type MemberStatusOption,
+} from "@/components/org/MemberStatusPicker";
 
 interface CreatorAccount {
   platform: string;
@@ -57,6 +61,7 @@ interface CreatorRow {
   accounts: CreatorAccount[];
   portfolioUrl: string | null;
   deals: CreatorDeal[];
+  status: MemberStatusOption | null;
 }
 
 type SortKey = "name" | "videoCount" | "totalViews";
@@ -84,6 +89,9 @@ export default function CommunityCreatorsPage() {
   // DELETE is in flight (drives the spinner).
   const [pendingRemove, setPendingRemove] = useState<CreatorRow | null>(null);
   const [removingId, setRemovingId] = useState<string | null>(null);
+  // Org-defined member statuses (populate every card's dropdown; [] → the
+  // picker shows its "Set up statuses…" settings link).
+  const [statusOptions, setStatusOptions] = useState<MemberStatusOption[]>([]);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -102,6 +110,54 @@ export default function CommunityCreatorsPage() {
   useEffect(() => {
     load();
   }, [load]);
+
+  // Load the org's status definitions once (secondary data — a failure just
+  // leaves the empty-state settings link; no toast).
+  useEffect(() => {
+    let active = true;
+    fetch("/api/org/member-statuses")
+      .then((r) => (r.ok ? r.json() : { statuses: [] }))
+      .then((d: { statuses?: MemberStatusOption[] }) => {
+        if (active) setStatusOptions(d.statuses ?? []);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  // Assign/clear a member's status. Optimistic: swap the pill immediately,
+  // PATCH, roll the roster back + toast on failure (mirrors confirmRemove).
+  const setMemberStatus = useCallback(
+    async (creatorId: string, statusId: string | null) => {
+      const prev = creators;
+      const next = statusId
+        ? (statusOptions.find((o) => o.id === statusId) ?? null)
+        : null;
+      setCreators((cur) =>
+        cur.map((c) => (c.creatorId === creatorId ? { ...c, status: next } : c)),
+      );
+      try {
+        const res = await fetch(`/api/org/members/${creatorId}/status`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ statusId }),
+        });
+        if (!res.ok) {
+          const body = await res
+            .json()
+            .catch(() => ({ error: "Could not update status" }));
+          throw new Error(body.error ?? `HTTP ${res.status}`);
+        }
+      } catch (err: unknown) {
+        setCreators(prev);
+        toast.error(
+          err instanceof Error ? err.message : "Could not update status",
+        );
+      }
+    },
+    [creators, statusOptions, toast],
+  );
 
   const openAnalytics = useCallback(
     (creatorId: string) => router.push(`/community/creators/${creatorId}`),
@@ -305,6 +361,8 @@ export default function CommunityCreatorsPage() {
                 readOnly={readOnly}
                 viewingAs={viewingAs}
                 removingId={removingId}
+                statusOptions={statusOptions}
+                onSetStatus={setMemberStatus}
                 onOpenAnalytics={openAnalytics}
                 onViewAs={viewAs}
                 onRequestRemove={setPendingRemove}
@@ -332,6 +390,8 @@ interface CreatorCardProps {
   readOnly: boolean;
   viewingAs: string | null;
   removingId: string | null;
+  statusOptions: MemberStatusOption[];
+  onSetStatus: (creatorId: string, statusId: string | null) => void;
   onOpenAnalytics: (creatorId: string) => void;
   onViewAs: (creatorId: string) => void;
   onRequestRemove: (creator: CreatorRow) => void;
@@ -342,6 +402,8 @@ function CreatorCard({
   readOnly,
   viewingAs,
   removingId,
+  statusOptions,
+  onSetStatus,
   onOpenAnalytics,
   onViewAs,
   onRequestRemove,
@@ -405,6 +467,24 @@ function CreatorCard({
         </div>
       ) : (
         <p className="text-xs italic text-themed-dim">No about yet</p>
+      )}
+
+      {/* Org-assigned status — pill + dropdown (pill-only under read-only
+          view-as; a settings link when the org has no definitions yet). */}
+      {(!readOnly || m.status) && (
+        <div
+          className="flex items-center"
+          onClick={(e) => e.stopPropagation()}
+        >
+          <MemberStatusPicker
+            status={m.status}
+            options={statusOptions}
+            readOnly={readOnly}
+            settingsHref="/settings"
+            ariaLabel={`Set status for ${m.name ?? "member"}`}
+            onChange={(statusId) => onSetStatus(m.creatorId, statusId)}
+          />
+        </div>
       )}
 
       {/* Connected-account handle chips */}

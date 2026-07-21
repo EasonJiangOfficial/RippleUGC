@@ -27,6 +27,7 @@ import { CreatorAlertEmailCard } from "@/components/settings/CreatorAlertEmailCa
 import { VisibilitySettingsCard } from "@/components/settings/VisibilitySettingsCard";
 import { FeaturesSettingsCard } from "@/components/settings/FeaturesSettingsCard";
 import { MemberDashboardVisibilityCard } from "@/components/settings/MemberDashboardVisibilityCard";
+import { MemberStatusSettings } from "@/components/settings/MemberStatusSettings";
 import { useToast } from "@/lib/toast-context";
 import { safeJson } from "@/lib/safe-json";
 import {
@@ -594,6 +595,9 @@ export function CommunitySettingsSections() {
 
       {/* ── Member dashboard (Roadmap / To-dos + Weekly goals visibility) ── */}
       <MemberDashboardVisibilityCard endpoint="/api/community/settings" />
+
+      {/* ── Member statuses (custom card statuses) ─────────────────── */}
+      <MemberStatusSettings />
     </div>
   );
 }
