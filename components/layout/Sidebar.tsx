@@ -98,10 +98,10 @@ function applyOnboardingLock(
 }
 
 const creatorCoreNavigation: CreatorNavItem[] = [
-  { name: "Dashboard", href: "/dashboard", icon: LayoutDashboard },
+  { name: "Auto Posting", href: "/posts/create", icon: ListVideo },
+  { name: "Analytics", href: "/dashboard", icon: LayoutDashboard },
   { name: "Campaigns", href: "/campaigns", icon: Folders },
   { name: "Inspiration", href: "/inspiration", icon: Sparkles, proOnly: true },
-  { name: "Post Planner", href: "/posts/create", icon: ListVideo },
   { name: "Finances", href: "/finances", icon: DollarSign },
 ];
 
@@ -809,7 +809,16 @@ export const SidebarContent = ({ onNavigate, onToggleCollapse, collapsed = false
                   <Link
                     key={item.href}
                     href={locked ? "#" : item.href}
-                    onClick={locked ? (e) => e.preventDefault() : onNavigate}
+                    onClick={
+                      locked
+                        ? (e) => {
+                            e.preventDefault();
+                            // Hover has the native title tooltip; click/tap gets an
+                            // explicit "what unlocks this" popup (mobile has no hover).
+                            toast.info(`${item.name} — ${lockReason}`);
+                          }
+                        : onNavigate
+                    }
                     aria-disabled={locked || undefined}
                     title={locked ? lockReason : undefined}
                     aria-label={

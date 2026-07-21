@@ -510,6 +510,36 @@ export async function GET(_req: NextRequest) {
   const uniqueVideoCount = groupedVideoCount + ungroupedPostCount;
 
   // Build thumbnail URLs for recent posts (same as campaign route)
+  // Creator "Top posts" module (dashboard Recent-posts row): the user's
+  // all-time top PlatformPosts by views — same shape the brand/community
+  // creator-detail pages feed to CreatorTopVideosGrid. Tenant-scoped under
+  // "View as" identically to every other aggregate (accountCampaignWhere).
+  const topPlatformPosts = await prisma.platformPost.findMany({
+    where: { connectedAccount: { userId: userId!, ...(accountCampaignWhere ?? {}) } },
+    orderBy: { viewCount: "desc" },
+    take: 6,
+    select: {
+      id: true,
+      platformPostId: true,
+      platform: true,
+      mediaUrl: true,
+      viewCount: true,
+      postedAt: true,
+      permalinkUrl: true,
+      connectedAccount: { select: { username: true } },
+    },
+  });
+  const topPosts = topPlatformPosts.map((pp) => ({
+    postId: pp.id,
+    platformPostId: pp.platformPostId,
+    platform: pp.platform,
+    thumbnail: pp.mediaUrl ?? null,
+    views: pp.viewCount,
+    publishedAt: pp.postedAt.toISOString(),
+    permalinkUrl: pp.permalinkUrl ?? null,
+    username: pp.connectedAccount?.username ?? null,
+  }));
+
   const recentPostsWithThumbnails = recentPosts.map((post) => {
     // Only use thumbnailPath (JPEG) — never fall back to storagePath (.mp4)
     // because <img src="...mp4"> doesn't work. Videos without thumbnails show an icon.
@@ -553,6 +583,7 @@ export async function GET(_req: NextRequest) {
     // for admins (their cap is effectively unlimited).
     isAdmin,
     recentPosts: recentPostsWithThumbnails,
+    topPosts,
     // Dual-account F1 (task #75 D3): drop the org's ROOT program campaign
     // (userId === brandId) from this creator-facing list so an isCreatorEnabled
     // brand owner never sees it as one of "their" creator campaigns. brandId was
