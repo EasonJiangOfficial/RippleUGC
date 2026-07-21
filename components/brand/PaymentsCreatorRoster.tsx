@@ -288,8 +288,13 @@ export function PaymentsCreatorRoster({ cycle }: PaymentsCreatorRosterProps) {
   const [refreshOutcome, setRefreshOutcome] = useState<RefreshOutcome | null>(
     null,
   );
+  // Generation guard for the refresh loop: switching cycles mid-loop must not
+  // let the stale loop keep POSTing, stamp its progress/outcome under the new
+  // cycle, or refetch the OLD cycle's roster over the new one.
+  const refreshSeq = useRef(0);
 
   useEffect(() => {
+    refreshSeq.current++;
     setRoster(null);
     setError("");
     setExpandedId(null);
@@ -352,6 +357,7 @@ export function PaymentsCreatorRoster({ cycle }: PaymentsCreatorRosterProps) {
     if (!roster) return;
     const accountIds = roster.creators.flatMap((c) => c.accounts.map((a) => a.id));
     if (accountIds.length === 0) return;
+    const seq = ++refreshSeq.current;
     setRefreshOutcome(null);
     setRefreshProgress({ done: 0, total: accountIds.length });
     const tally: RefreshOutcome = { ok: 0, rateLimited: 0, notFound: 0, failed: 0 };
@@ -388,11 +394,16 @@ export function PaymentsCreatorRoster({ cycle }: PaymentsCreatorRosterProps) {
         // Network-level failure on ONE account never aborts the rest.
         tally.failed++;
       }
+      // The user switched cycles mid-loop: stop POSTing for the old cycle and
+      // leave the new cycle's state alone (the cycle-change effect already
+      // cleared progress/outcome).
+      if (refreshSeq.current !== seq) return;
       setRefreshProgress({ done: i + 1, total: accountIds.length });
     }
+    if (refreshSeq.current !== seq) return;
     setRefreshOutcome(tally);
     await fetchRoster(true);
-    setRefreshProgress(null);
+    if (refreshSeq.current === seq) setRefreshProgress(null);
   }, [roster, cycle.id, fetchRoster]);
 
   const frozen = roster?.mode === "frozen";

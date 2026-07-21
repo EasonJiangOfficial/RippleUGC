@@ -180,6 +180,35 @@ describe("POST_FOR_ME syncPosts — per-page 429 retry", () => {
     warnSpy.mockRestore();
   });
 
+  it("caps a huge Retry-After at 5s — the retry wait is never unbounded", async () => {
+    // Fake timers: if the cap regressed to honoring the raw Retry-After
+    // (3600s), the retry would still be sleeping after the 5s advance and the
+    // drain below could never resolve — the test would time out red.
+    vi.useFakeTimers();
+    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+    mockAxiosGet
+      .mockRejectedValueOnce(axiosError(429, "3600"))
+      .mockResolvedValueOnce(page([feedItem("p1-a")], null, false));
+    const { postForMeProvider } = await import("../post-for-me");
+    try {
+      const pending = postForMeProvider.syncPosts(makeAccount());
+      await vi.advanceTimersByTimeAsync(5_000);
+      const result = await pending;
+
+      expect(result.synced).toBe(1);
+      expect(mockAxiosGet).toHaveBeenCalledTimes(2);
+      const logged = warnSpy.mock.calls.find((args) =>
+        args.some(
+          (a) => typeof a === "string" && a.includes("one bounded retry"),
+        ),
+      );
+      expect(logged?.[1]).toMatchObject({ waitMs: 5_000 });
+    } finally {
+      warnSpy.mockRestore();
+      vi.useRealTimers();
+    }
+  });
+
   it("a non-retryable 4xx propagates immediately with NO retry", async () => {
     mockAxiosGet.mockRejectedValueOnce(axiosError(401));
     const { postForMeProvider } = await import("../post-for-me");
