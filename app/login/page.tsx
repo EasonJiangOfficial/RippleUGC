@@ -22,6 +22,10 @@ import {
 import { sessionIsVa } from "@/lib/va/session";
 import { sessionIsEditor } from "@/lib/editor/session";
 import { safeInternalPath } from "@/lib/safe-redirect";
+import {
+  resolveAccountHomePath,
+  type AccountHomeUser,
+} from "@/lib/account-home";
 
 /**
  * Auth-card redesign: heading above a white AuthCard on the near-white
@@ -38,7 +42,10 @@ export default function LoginPage() {
   // is honored; absolute, protocol-relative, backslash, encoded-control-char,
   // and userinfo "@" payloads fall back to /dashboard. rawCallback is kept raw
   // for the coach-landing default-vs-deeplink check below.
-  const callbackUrl = safeInternalPath(rawCallback, "/dashboard");
+  // Default landing = Auto Posting (the creator home). Google OAuth can't
+  // know the role pre-auth; non-creator sessions get bounced to their own
+  // workspace by the role guards, same as the old /dashboard default did.
+  const callbackUrl = safeInternalPath(rawCallback, "/posts/create");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
@@ -142,12 +149,7 @@ export default function LoginPage() {
     // coaches, and memberships with a missing orgType claim pick nothing
     // (never `teamMemberships[0]` — Bugbot: row order is arbitrary). The
     // claims are fresh: this very sign-in just re-read them from the DB.
-    const sessionUser = session?.user as
-      | {
-          isCoachingAccount?: boolean;
-          teamMemberships?: { orgType?: string }[];
-        }
-      | undefined;
+    const sessionUser = session?.user as AccountHomeUser | undefined;
     const homeKind = resolveHomeWorkspace(sessionUser?.teamMemberships ?? []);
     const coachHome =
       sessionUser?.isCoachingAccount && homeKind
@@ -157,7 +159,15 @@ export default function LoginPage() {
     // Keep the button disabled (isLoading stays true) through the redirect so a
     // fast double-tap can't fire a SECOND login before navigation completes
     // (Codex). The component unmounts on navigation, so the spinner never sticks.
-    router.push(coachHome && !rawCallback ? coachHome : callbackUrl);
+    //
+    // Default landing (no explicit callbackUrl): THE account-home rule
+    // (lib/account-home.ts) — creators land on Auto Posting (/posts/create),
+    // coaches on their workspace dashboard. An explicit deep link still wins.
+    router.push(
+      rawCallback
+        ? callbackUrl
+        : (coachHome ?? resolveAccountHomePath(sessionUser ?? {})),
+    );
     router.refresh();
   };
 

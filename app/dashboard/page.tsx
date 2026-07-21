@@ -41,15 +41,14 @@ import {
   DollarSign,
   TrendingUp,
   RefreshCw,
-  PlusCircle,
   Folders,
-  Share2,
   Instagram,
   Video,
   Users,
   MousePointerClick,
 } from "lucide-react";
 import { RecentPostsCompact } from "@/components/dashboard/RecentPostsCompact";
+import { CreatorTopVideosGrid } from "@/components/creator/CreatorTopVideosGrid";
 // Direct module import (NOT the @/lib/community barrel) — this hook is
 // client-safe by construction and the barrel would drag Prisma/ioredis into
 // the browser bundle. Same import the Sidebar uses.
@@ -57,7 +56,6 @@ import { useImpersonationStatus } from "@/lib/community/use-impersonation";
 // Greeting name selection (creator name while impersonating, else session name).
 // Lives in its own pure module so it is unit-testable without this heavy page.
 import { resolveGreetingName } from "@/lib/dashboard/greeting-name";
-import { CreatorWorkspaceHub } from "@/components/creator/CreatorWorkspaceHub";
 import { useCreatorOnboardingRoadmap } from "@/components/creator/useCreatorOnboardingRoadmap";
 
 interface DashboardData {
@@ -79,6 +77,8 @@ interface DashboardData {
   canRefresh: boolean;
   plan?: string;
   recentPosts: any[];
+  /** All-time top PlatformPosts by views (CreatorTopVideosGrid shape). */
+  topPosts?: any[];
   campaigns: any[];
 }
 
@@ -467,7 +467,7 @@ export default function DashboardPage() {
           </h1>
           <p className="mt-1 text-sm text-themed-muted">
             {focusMode
-              ? "Complete these steps to unlock your full dashboard."
+              ? "Complete your roadmap on Auto Posting to unlock your full dashboard."
               : "Here's your content performance overview."}
           </p>
         </div>
@@ -490,7 +490,7 @@ export default function DashboardPage() {
                 <motion.span className="mr-2 inline-flex" animate={{ rotate: isRefreshing ? 360 : 0 }} transition={{ duration: 0.8, repeat: isRefreshing ? Infinity : 0, ease: "linear" }}>
                   <RefreshCw className="h-4 w-4" />
                 </motion.span>
-                Refresh
+                Refresh Views
               </Button>
               {showRefreshPulse && (
                 <motion.span
@@ -511,53 +511,11 @@ export default function DashboardPage() {
 
       <Confetti active={showConfetti} onComplete={() => setShowConfetti(false)} />
 
-      <CreatorWorkspaceHub />
+      {/* The roadmap/to-dos hub (CreatorWorkspaceHub) moved to Auto Posting
+          (/posts/create) — owner directive: Analytics is pure analytics. */}
 
       {!focusMode && (
         <>
-
-      {/* ── Quick Actions (moved to top for discoverability) ── */}
-      <div data-tutorial="quick-actions" className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-        <Link href="/posts/create">
-          <motion.div whileHover={{ y: -2 }} whileTap={{ scale: 0.98 }} transition={{ type: "spring", stiffness: 400, damping: 25 }}>
-            <div className="surface-card flex items-center gap-3 p-4 hover:bg-[var(--surface-hover)] transition-colors cursor-pointer">
-              <div className="rounded-lg p-2 bg-blue-600/10 text-blue-600 dark:text-blue-400">
-                <PlusCircle className="h-4 w-4" />
-              </div>
-              <div>
-                <p className="text-sm font-medium text-themed">Create Post</p>
-                <p className="text-xs text-themed-dim">Schedule new content</p>
-              </div>
-            </div>
-          </motion.div>
-        </Link>
-        <Link href="/campaigns">
-          <motion.div whileHover={{ y: -2 }} whileTap={{ scale: 0.98 }} transition={{ type: "spring", stiffness: 400, damping: 25 }}>
-            <div className="surface-card flex items-center gap-3 p-4 hover:bg-[var(--surface-hover)] transition-colors cursor-pointer">
-              <div className="rounded-lg p-2 bg-blue-800/10 text-blue-800 dark:text-blue-300">
-                <Folders className="h-4 w-4" />
-              </div>
-              <div>
-                <p className="text-sm font-medium text-themed">Campaigns</p>
-                <p className="text-xs text-themed-dim">Manage campaigns</p>
-              </div>
-            </div>
-          </motion.div>
-        </Link>
-        <Link href="/accounts">
-          <motion.div whileHover={{ y: -2 }} whileTap={{ scale: 0.98 }} transition={{ type: "spring", stiffness: 400, damping: 25 }}>
-            <div className="surface-card flex items-center gap-3 p-4 hover:bg-[var(--surface-hover)] transition-colors cursor-pointer">
-              <div className="rounded-lg p-2 bg-blue-400/10 text-blue-500 dark:text-blue-300">
-                <Share2 className="h-4 w-4" />
-              </div>
-              <div>
-                <p className="text-sm font-medium text-themed">Accounts</p>
-                <p className="text-xs text-themed-dim">Connect social accounts</p>
-              </div>
-            </div>
-          </motion.div>
-        </Link>
-      </div>
 
       {/* ── Compact Stat Strip ──
           Earnings kept on the current-palette primary (blue) tint, not the
@@ -850,7 +808,13 @@ export default function DashboardPage() {
         animate={{ opacity: 1, y: 0 }}
         transition={{ delay: 0.25 }}
       >
-        <RecentPostsCompact posts={data.recentPosts} />
+        <div className="grid gap-4 lg:grid-cols-2">
+          <RecentPostsCompact posts={data.recentPosts} />
+          <Card className="p-5">
+            <h2 className="text-base font-semibold text-themed mb-4">Top posts</h2>
+            <CreatorTopVideosGrid videos={data.topPosts ?? []} />
+          </Card>
+        </div>
       </motion.div>
         </>
       )}

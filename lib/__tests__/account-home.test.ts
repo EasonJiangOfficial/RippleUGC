@@ -40,7 +40,7 @@ describe("resolveAccountHomePath", () => {
     ).toBe("/community/dashboard");
   });
 
-  it("defaults creators to /dashboard", () => {
-    expect(resolveAccountHomePath({ role: "CREATOR" })).toBe("/dashboard");
+  it("defaults creators to /posts/create (Auto Posting)", () => {
+    expect(resolveAccountHomePath({ role: "CREATOR" })).toBe("/posts/create");
   });
 });
