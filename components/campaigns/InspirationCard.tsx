@@ -255,7 +255,7 @@ export function InspirationCard({
             {detailOpen && (
               <>
                 {/* Backdrop — elevated layer (z-[110]) so this detail slideout
-                    renders ABOVE the Post Planner slideout (z-[101]) when it's
+                    renders ABOVE the Auto Poster slideout (z-[101]) when it's
                     opened from the planner's inspiration section. At the old
                     z-[100] it rendered BEHIND the planner and the user saw
                     nothing on click. */}

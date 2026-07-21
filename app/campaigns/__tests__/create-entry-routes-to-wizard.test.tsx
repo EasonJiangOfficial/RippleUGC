@@ -1,6 +1,10 @@
 // @vitest-environment jsdom
 /**
- * Entry-point wiring for owner feature #70 on the campaigns page:
+ * Entry-point wiring for owner feature #70 on the campaigns surface (now
+ * CampaignsPageContent — the campaigns page body moved into a shared client
+ * component rendered by the Auto Poster's Campaigns tab; app/campaigns/page.tsx
+ * is a thin redirect to /posts/create?tab=campaigns, covered by
+ * app/campaigns/__tests__/campaigns-route-redirects.test.ts):
  *
  *  1. "Create your own" no longer renders the old one-shot name+color form — it
  *     routes into the guided wizard at /campaigns/new (the STANDARD create flow).
@@ -70,7 +74,7 @@ vi.mock("@/lib/toast-context", () => ({
   useToast: () => ({ success: vi.fn(), error: vi.fn() }),
 }));
 
-import CampaignsPage from "@/app/campaigns/page";
+import { CampaignsPageContent } from "@/components/campaigns/CampaignsPageContent";
 
 const JOINABLE = {
   id: "open1",
@@ -129,7 +133,7 @@ describe("Campaigns page · create-your-own routes into the wizard", () => {
 
   it("routes 'Create your own' into /campaigns/new and no longer renders the one-shot form or POSTs a campaign", async () => {
     const user = userEvent.setup();
-    render(<CampaignsPage />);
+    render(<CampaignsPageContent />);
     await openNewCampaignModal(user);
 
     // Switch to the Create tab.
@@ -151,7 +155,7 @@ describe("Campaigns page · create-your-own routes into the wizard", () => {
 
   it("clicking Join on an OPEN campaign routes into the join wizard and does NOT POST the join from this page", async () => {
     const user = userEvent.setup();
-    render(<CampaignsPage />);
+    render(<CampaignsPageContent />);
     await openNewCampaignModal(user);
 
     // Join tab is the default; the open campaign is listed.

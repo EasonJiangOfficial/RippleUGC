@@ -1,12 +1,27 @@
 "use client";
 
+/**
+ * ⚠️ UNMOUNTED (UI cleanup batch 2) — the Tools page (/tools) is now a thin
+ * redirect to /posts/create?tab=accounts, so nothing renders this hub anymore.
+ *
+ * The Portfolio and AI Video Feedback tab wiring below is COMMENTED OUT, not
+ * deleted: both features are temporarily disabled in the UI and will come
+ * back. Their API routes and the portfolio worker keep running for existing
+ * jobs — only the UI entry points are closed (their pages redirect to
+ * /posts/create). Re-enabling = uncomment the marked blocks here and restore
+ * the disabled pages/nav entries.
+ *
+ * Accounts management moved to the Auto Poster's Accounts tab
+ * (app/posts/create/page.tsx), which mounts AccountsContent directly.
+ */
 import { useCallback, useMemo } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import { Share2, Globe, Brain, Lock } from "lucide-react";
+import { Share2, Lock } from "lucide-react";
+// import { Globe, Brain } from "lucide-react"; // (disabled: Portfolio / AI Video Feedback tabs)
 import Link from "next/link";
 import { AccountsContent } from "@/app/accounts/page";
-import { PortfolioContent } from "@/app/dashboard/portfolio/page";
-import { VideoFeedback } from "@/components/sapient/VideoFeedback";
+// import { PortfolioContent } from "@/app/dashboard/portfolio/page"; // (disabled: Portfolio tab)
+// import { VideoFeedback } from "@/components/sapient/VideoFeedback"; // (disabled: AI Video Feedback tab)
 import { useCreatorOnboardingRoadmap } from "@/components/creator/useCreatorOnboardingRoadmap";
 import { isNavUnlocked } from "@/lib/creator/onboarding-roadmap-shared";
 
@@ -18,12 +33,13 @@ const TAB_UNLOCK_HREF: Record<ToolTab, string> = {
   feedback: "/video-feedback",
 };
 
-const sapientEnabled = process.env.NEXT_PUBLIC_SAPIENT_FEEDBACK_ENABLED === "true";
+// const sapientEnabled = process.env.NEXT_PUBLIC_SAPIENT_FEEDBACK_ENABLED === "true"; // (disabled: AI Video Feedback tab)
 
 const TABS: { id: ToolTab; label: string; icon: typeof Share2 }[] = [
   { id: "accounts", label: "Accounts", icon: Share2 },
-  { id: "portfolio", label: "Portfolio", icon: Globe },
-  ...(sapientEnabled ? [{ id: "feedback" as const, label: "AI Video Feedback", icon: Brain }] : []),
+  // ── Disabled pending re-enable (do NOT delete) ────────────────────────────
+  // { id: "portfolio", label: "Portfolio", icon: Globe },
+  // ...(sapientEnabled ? [{ id: "feedback" as const, label: "AI Video Feedback", icon: Brain }] : []),
 ];
 
 function LockedToolPanel({
@@ -127,6 +143,7 @@ export function CreatorToolsHub() {
               />
             ))}
 
+          {/* ── Disabled pending re-enable (do NOT delete) ──────────────────
           {tab === "portfolio" &&
             (tabUnlocked.portfolio ? (
               <PortfolioContent />
@@ -150,6 +167,7 @@ export function CreatorToolsHub() {
                 nextLabel={nextStep?.title ?? "Continue setup"}
               />
             ))}
+          ─────────────────────────────────────────────────────────────────── */}
         </div>
       </div>
     </div>

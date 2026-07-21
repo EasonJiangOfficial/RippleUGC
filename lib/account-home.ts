@@ -47,7 +47,7 @@ export function resolveAccountHomePath(user: AccountHomeUser): string {
     return workspaceDashboard(homeKind);
   }
 
-  // Creators land on Auto Posting (owner directive) — Analytics (/dashboard)
+  // Creators land on Auto Poster (owner directive) — Analytics (/dashboard)
   // moved to second position in the nav.
   return "/posts/create";
 }

@@ -637,7 +637,7 @@ describe("CreatorWorkspaceHub — dashboard-blocks visibility (2026-07-17)", () 
 });
 
 describe("Dashboard focusMode wiring", () => {
-  it("dashboard never renders the hub (moved to Auto Posting) — focus mode shows the pointer copy", async () => {
+  it("dashboard never renders the hub (moved to Auto Poster) — focus mode shows the pointer copy", async () => {
     vi.resetModules();
 
     vi.doMock("next-auth/react", () => ({
@@ -737,9 +737,9 @@ describe("Dashboard focusMode wiring", () => {
     const { default: DashboardPage } = await import("@/app/dashboard/page");
     render(<DashboardPage />);
 
-    // The hub moved to Auto Posting (/posts/create) — the dashboard renders
-    // it in NO mode; focus mode points the creator at Auto Posting instead.
-    await screen.findByText(/Complete your roadmap on Auto Posting/);
+    // The hub moved to Auto Poster (/posts/create) — the dashboard renders
+    // it in NO mode; focus mode points the creator at Auto Poster instead.
+    await screen.findByText(/Complete your roadmap on Auto Poster/);
     expect(screen.queryByTestId("creator-workspace-hub")).not.toBeInTheDocument();
     expect(screen.queryByTestId("onboarding-roadmap-standalone")).not.toBeInTheDocument();
   });

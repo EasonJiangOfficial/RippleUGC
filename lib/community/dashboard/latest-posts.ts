@@ -104,12 +104,14 @@ export interface LatestPostsQuery {
 function latestPostsWhere(
   memberIds: readonly string[],
   scopeBrandId?: string,
+  accountWhere?: Prisma.ConnectedAccountWhereInput,
 ): Prisma.PlatformPostWhereInput {
   return {
     connectedAccount: {
       userId: { in: [...memberIds] },
       disconnectedAt: null,
       ...(scopeBrandId ? { campaign: { brandId: scopeBrandId } } : {}),
+      ...(accountWhere ?? {}),
     },
   };
 }
@@ -128,6 +130,14 @@ export async function aggregateLatestPosts(
   query: LatestPostsQuery,
   /** BRAND scope (#244) — omit for the community lens (all member accounts). */
   scopeBrandId?: string,
+  /**
+   * Extra `ConnectedAccount` predicate ANDed onto the account filter. The
+   * CREATOR dashboard route (`/api/dashboard/latest-posts`) passes the
+   * View-as tenant scope here (`connectedAccountScopeWhere`), mirroring how
+   * the rest of `/api/dashboard` scopes under impersonation. Omitted
+   * everywhere else → the query is byte-identical to before.
+   */
+  accountWhere?: Prisma.ConnectedAccountWhereInput,
 ): Promise<LatestPostsPage> {
   const offset = Math.max(0, Math.floor(query.offset ?? 0));
   const limit = Math.min(
@@ -139,7 +149,7 @@ export async function aggregateLatestPosts(
     return { posts: [], nextOffset: null, total: 0 };
   }
 
-  const where = latestPostsWhere(memberIds, scopeBrandId);
+  const where = latestPostsWhere(memberIds, scopeBrandId, accountWhere);
   const [total, rows] = await Promise.all([
     prisma.platformPost.count({ where }),
     prisma.platformPost.findMany({

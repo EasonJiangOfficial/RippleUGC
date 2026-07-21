@@ -1,5 +1,5 @@
 /**
- * Tests for the pure "Videos today" counter helper used in the Post Planner
+ * Tests for the pure "Videos today" counter helper used in the Auto Poster
  * header (app/posts/create/page.tsx). No React, no network — exercises
  * deriveCounterView + isUnlimitedLimit as plain functions. Production and
  * these tests call the SAME helper; nothing is duplicated.

@@ -1,6 +1,13 @@
 "use client";
 
 /**
+ * ⚠️ TEMPORARILY DISABLED (UI cleanup batch 2): the Portfolio feature's UI
+ * entry points are closed pending re-enable — this route now redirects to
+ * /posts/create (see MyPortfolioPage at the bottom; the original mount is
+ * commented out, NOT deleted). The portfolio API routes and worker keep
+ * running for existing jobs. PortfolioContent below is kept intact (still
+ * typechecked) so re-enabling is a one-line revert.
+ *
  * /dashboard/portfolio — the creator's in-app "My Portfolio".
  *
  * Auth-gated by middleware (the /dashboard prefix). If the signed-in creator
@@ -11,6 +18,7 @@
  * token-authed manage flows work from a session).
  */
 import { useEffect, useState } from "react";
+import { redirect } from "next/navigation";
 import Link from "next/link";
 import {
   Sparkles,
@@ -223,5 +231,8 @@ function EmptyState() {
 }
 
 export default function MyPortfolioPage() {
-  return <PortfolioContent />;
+  // Disabled pending re-enable — restore the original mount below when the
+  // Portfolio feature comes back.
+  redirect("/posts/create");
+  // return <PortfolioContent />;
 }

@@ -732,7 +732,7 @@ export function InspirationPickerPanel({
           : "Inspiration & references"
       }
       width="max-w-xl"
-      // This panel opens ON TOP of the Post Planner slideout. Without the
+      // This panel opens ON TOP of the Auto Poster slideout. Without the
       // elevated layer it shares the base z-index and renders BEHIND the
       // planner — the user clicks an inspiration video and sees nothing.
       layer={SLIDEOUT_LAYER_ELEVATED}

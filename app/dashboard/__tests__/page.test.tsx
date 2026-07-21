@@ -1,18 +1,29 @@
 // @vitest-environment jsdom
 /**
- * Regression tests for the creator dashboard after the R3-W1 redesign pass
- * (redesign plan §5.1/§5.2 — component swap + kill list):
+ * Regression tests for the creator dashboard (Analytics) page composition.
  *
- *  - The old vertical "Recent Activity" PostCard list ("owner HATES it") is
- *    GONE, replaced by the compact `RecentPostsCompact` module fed from the
- *    SAME `recentPosts` payload (no new fetch).
- *  - The stat strip's Earnings tile no longer carries the amber/yellow
- *    highlight the owner named as a redesign kill (§5.2) — every rendered
- *    element is free of `amber`/`yellow` classes.
+ * Pinned (owner correction 2026-07-20 — "use the ones that are on the brand
+ * side and also the community side. You should literally just reuse them and
+ * then just reroute them to only showcase things from the specific creator"):
  *
- * Every heavy/self-fetching child (CreatorWorkspaceHub, ConsistencyHeatmap,
- * ExpiredTokenBanner, the lazy CampaignViewsChart) is stubbed — this suite
- * covers the PAGE's own composition, not those components' own logic.
+ *  - The creator-custom modules are GONE: no old vertical "Recent Activity"
+ *    PostCard list, no `RecentPostsCompact` "Recent posts" card, no
+ *    hand-rolled "Top posts" card wrapping CreatorTopVideosGrid.
+ *  - The SHARED brand/community sections mount instead — `BrandTopVideos` +
+ *    `LatestPostsSection` — side by side in the same lg:grid-cols-2 block the
+ *    brand + community dashboards use, with fetchers wired to the
+ *    CREATOR-scoped endpoints (/api/dashboard/top-videos,
+ *    /api/dashboard/latest-posts — never the brand/community ones).
+ *  - The Top-Videos seed (all-time page 0) is fetched alongside the main
+ *    payload and handed to the shared card as `initialVideos`.
+ *  - The stat strip's Earnings tile still carries NO amber/yellow classes
+ *    (redesign §5.2 kill, unchanged).
+ *
+ * Every heavy/self-fetching child (ConsistencyHeatmap, ExpiredTokenBanner,
+ * the lazy CampaignViewsChart, and the two shared sections) is stubbed — this
+ * suite covers the PAGE's own composition, not those components' own logic.
+ * The shared-section stubs capture their props exactly like the community
+ * dashboard's page suite (app/community/dashboard/__tests__/page.test.tsx).
  */
 import React from "react";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
@@ -127,6 +138,28 @@ vi.mock("next/dynamic", () => ({
     React.createElement("div", { "data-testid": "campaign-views-chart" }),
 }));
 
+// ── The SHARED brand/community sections: stubbed with prop capture, exactly
+//    like the community dashboard's page suite. ──────────────────────────────
+const topVideosProps = vi.hoisted(
+  () => ({ current: null as Record<string, unknown> | null }),
+);
+vi.mock("@/app/brand/dashboard/BrandTopVideosSection", () => ({
+  BrandTopVideos: (props: Record<string, unknown>) => {
+    topVideosProps.current = props;
+    return React.createElement("div", { "data-testid": "top-videos" });
+  },
+}));
+
+const latestPostsProps = vi.hoisted(
+  () => ({ current: null as Record<string, unknown> | null }),
+);
+vi.mock("@/app/brand/dashboard/LatestPostsSection", () => ({
+  LatestPostsSection: (props: Record<string, unknown>) => {
+    latestPostsProps.current = props;
+    return React.createElement("div", { "data-testid": "latest-posts" });
+  },
+}));
+
 import DashboardPage from "@/app/dashboard/page";
 
 function payload(overrides: Record<string, unknown> = {}) {
@@ -147,41 +180,54 @@ function payload(overrides: Record<string, unknown> = {}) {
     refreshCount: 0,
     maxRefreshes: 3,
     canRefresh: true,
-    recentPosts: [
-      {
-        id: "post-1",
-        description: "Morning routine for finals week",
-        status: "PUBLISHED",
-        scheduledAt: "2026-07-10T12:00:00.000Z",
-        campaign: { id: "c1", name: "Study Content", color: "#6366f1" },
-        targets: [
-          {
-            connectedAccount: { platform: "INSTAGRAM", username: "jess" },
-            viewCount: 4500,
-          },
-        ],
-        video: { id: "v1", filename: "morning.mp4" },
-      },
-      {
-        id: "post-2",
-        description: null,
-        status: "SCHEDULED",
-        scheduledAt: "2026-08-01T12:00:00.000Z",
-        campaign: { id: "c2", name: "Productivity", color: "#10b981" },
-        targets: [],
-        video: null,
-      },
-    ],
+    recentPosts: [],
     campaigns: [],
     ...overrides,
   };
 }
 
-function stubFetch(recentPosts?: unknown[]) {
+/** One TopVideo row in the shared shape the creator endpoint serializes. */
+function seedVideo(id: string) {
+  return {
+    postId: `row-${id}`,
+    platformPostId: id,
+    platform: "TIKTOK",
+    thumbnailUrl: `heal:PLATFORM_POST:row-${id}`,
+    permalinkUrl: null,
+    caption: `caption ${id}`,
+    views: 100,
+    likes: 5,
+    comments: 1,
+    creatorId: "user-1",
+    creatorName: "Jess",
+    username: "jess",
+    creatorEmail: null,
+    postedAt: "2026-06-01T00:00:00.000Z",
+  };
+}
+
+function stubFetch() {
   vi.stubGlobal(
     "fetch",
     vi.fn(async (url: RequestInfo | URL) => {
       const u = String(url);
+      if (u.includes("/api/dashboard/top-videos")) {
+        return {
+          ok: true,
+          json: async () => ({
+            videos: [seedVideo("p1"), seedVideo("p2")],
+            nextOffset: null,
+            total: 2,
+            range: "all",
+          }),
+        };
+      }
+      if (u.includes("/api/dashboard/latest-posts")) {
+        return {
+          ok: true,
+          json: async () => ({ posts: [], nextOffset: null, total: 0 }),
+        };
+      }
       if (u.includes("/api/dashboard/instagram-insights")) {
         return {
           ok: true,
@@ -192,11 +238,7 @@ function stubFetch(recentPosts?: unknown[]) {
         return { ok: true, json: async () => ({ campaigns: [], data: [] }) };
       }
       if (u.includes("/api/dashboard")) {
-        return {
-          ok: true,
-          json: async () =>
-            payload(recentPosts ? { recentPosts } : undefined),
-        };
+        return { ok: true, json: async () => payload() };
       }
       return { ok: true, json: async () => ({}) };
     }),
@@ -204,6 +246,8 @@ function stubFetch(recentPosts?: unknown[]) {
 }
 
 beforeEach(() => {
+  topVideosProps.current = null;
+  latestPostsProps.current = null;
   stubFetch();
 });
 afterEach(() => {
@@ -211,42 +255,95 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-describe("DashboardPage — Recent Activity → compact Recent posts (redesign §5.1)", () => {
-  it("does NOT render the old 'Recent Activity' heading", async () => {
+describe("DashboardPage — custom modules replaced by the SHARED sections (owner correction)", () => {
+  it("renders neither the old 'Recent Activity' list nor the custom 'Recent posts'/'Top posts' cards", async () => {
     render(<DashboardPage />);
-    await waitFor(() =>
-      expect(screen.getByText("Recent posts")).toBeTruthy(),
-    );
+    await waitFor(() => expect(screen.getByTestId("top-videos")).toBeTruthy());
     expect(screen.queryByText("Recent Activity")).toBeNull();
+    expect(screen.queryByText("Recent posts")).toBeNull();
+    expect(screen.queryByText("Top posts")).toBeNull();
   });
 
-  it("renders the fed recentPosts compactly, from the SAME /api/dashboard payload (no extra fetch)", async () => {
+  it("mounts BrandTopVideos + LatestPostsSection side by side with CREATOR-scoped fetchers", async () => {
     render(<DashboardPage />);
-    await waitFor(() =>
-      expect(
-        screen.getByText("Morning routine for finals week"),
-      ).toBeTruthy(),
-    );
-    // Scheduled post renders its "Scheduled" marker, not a fake view count.
-    expect(screen.getAllByText("Scheduled").length).toBeGreaterThan(0);
+    await waitFor(() => expect(screen.getByTestId("top-videos")).toBeTruthy());
 
-    const fetchMock = vi.mocked(fetch);
-    const dashboardCalls = fetchMock.mock.calls.filter(([url]) =>
-      String(url).startsWith("/api/dashboard") &&
-      !String(url).includes("instagram-insights") &&
-      !String(url).includes("views-by-campaign"),
-    );
-    // Exactly the page's own GET — RecentPostsCompact must not add a fetch.
+    // Top-Videos fetcher targets the creator endpoint (never brand/community).
+    const fetchTopVideos = topVideosProps.current?.fetchTopVideos as (args: {
+      range: string;
+      offset: number;
+      sort: string;
+    }) => Promise<unknown>;
+    await fetchTopVideos({ range: "week", offset: 0, sort: "views" });
+    const topVideosCalls = vi
+      .mocked(fetch)
+      .mock.calls.map((c) => String(c[0]))
+      .filter((u) => u.includes("top-videos"));
+    expect(topVideosCalls.length).toBeGreaterThan(0);
+    for (const u of topVideosCalls) {
+      expect(u).toContain("/api/dashboard/top-videos?");
+      expect(u).not.toContain("/api/brand/");
+      expect(u).not.toContain("/api/community/");
+    }
+
+    // Latest-Posts fetcher targets the creator endpoint.
+    expect(screen.getByTestId("latest-posts")).toBeTruthy();
+    const fetchLatestPosts = latestPostsProps.current
+      ?.fetchLatestPosts as (args: {
+      offset: number;
+      limit: number;
+    }) => Promise<unknown>;
+    await fetchLatestPosts({ offset: 0, limit: 10 });
+    const latestPostsCall = vi
+      .mocked(fetch)
+      .mock.calls.map((c) => String(c[0]))
+      .find((u) => u.includes("latest-posts"));
+    expect(latestPostsCall).toContain("/api/dashboard/latest-posts?");
+
+    // Same side-by-side two-smaller-blocks layout as brand/community: one
+    // shared parent grid, lg:grid-cols-2.
+    const topVideosEl = screen.getByTestId("top-videos");
+    const latestPostsEl = screen.getByTestId("latest-posts");
+    expect(topVideosEl.parentElement).toBe(latestPostsEl.parentElement);
+    expect(topVideosEl.parentElement?.className).toContain("lg:grid-cols-2");
+  });
+
+  it("seeds the shared Top-Videos card with the all-time first page fetched alongside the payload", async () => {
+    render(<DashboardPage />);
+    await waitFor(() => expect(screen.getByTestId("top-videos")).toBeTruthy());
+
+    // The page's own mount fetch pulled the seed (range=all, offset=0,
+    // sort=views) from the CREATOR endpoint…
+    const seedCall = vi
+      .mocked(fetch)
+      .mock.calls.map((c) => String(c[0]))
+      .find((u) => u.includes("/api/dashboard/top-videos"));
+    expect(seedCall).toContain("range=all");
+    expect(seedCall).toContain("offset=0");
+    expect(seedCall).toContain("sort=views");
+
+    // …and handed the rows to the shared card as `initialVideos`.
+    await waitFor(() => {
+      const initial = topVideosProps.current?.initialVideos as Array<{
+        platformPostId: string;
+      }>;
+      expect(initial?.map((v) => v.platformPostId)).toEqual(["p1", "p2"]);
+    });
+
+    // Exactly ONE bare /api/dashboard payload GET rides alongside it — the
+    // shared sections must not add their own payload fetches.
+    const dashboardCalls = vi
+      .mocked(fetch)
+      .mock.calls.map((c) => String(c[0]))
+      .filter(
+        (u) =>
+          u.startsWith("/api/dashboard") &&
+          !u.includes("top-videos") &&
+          !u.includes("latest-posts") &&
+          !u.includes("instagram-insights") &&
+          !u.includes("views-by-campaign"),
+      );
     expect(dashboardCalls.length).toBe(1);
-  });
-
-  it("renders the empty-state CTA when recentPosts is empty (kill preserved the empty-state behavior)", async () => {
-    stubFetch([]);
-    render(<DashboardPage />);
-    await waitFor(() => expect(screen.getByText("No posts yet")).toBeTruthy());
-    expect(
-      screen.getByText("Create your first post"),
-    ).toBeTruthy();
   });
 });
 

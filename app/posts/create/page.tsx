@@ -1,6 +1,8 @@
 "use client";
 
-import { useState, useEffect, useCallback, useRef } from "react";
+import { useState, useEffect, useCallback, useRef, Suspense } from "react";
+import Link from "next/link";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { Card } from "@/components/shadcn/card";
 import { Button } from "@/components/ui/Button";
 import { Spinner } from "@/components/ui/Spinner";
@@ -25,12 +27,15 @@ import {
   Unlink,
   ListVideo,
   CalendarDays,
+  Folders,
+  Share2,
+  Users,
+  Lock,
 } from "lucide-react";
 import { PostPlannerTable } from "@/components/posts/PostPlannerTable";
 import { PlannerSlideout } from "@/components/posts/PlannerSlideout";
 import { DriveUploaderInstructions } from "@/components/posts/DriveUploaderInstructions";
 import { DriveReadyFolderField } from "@/components/posts/DriveReadyFolderField";
-import { PerformanceGraph } from "@/components/posts/PerformanceGraph";
 import { PostCalendar } from "@/components/posts/PostCalendar";
 import {
   TikTokPostSettings,
@@ -56,6 +61,11 @@ import { deriveCounterView, type UploadLimit } from "@/lib/planner/upload-counte
 import { COMMUNITY_ORG_TYPE } from "@/lib/community/constants";
 import { CreatorEditorRoster } from "@/components/editor/CreatorEditorRoster";
 import { CreatorWorkspaceHub } from "@/components/creator/CreatorWorkspaceHub";
+import { CampaignsPageContent } from "@/components/campaigns/CampaignsPageContent";
+import { AccountsContent } from "@/app/accounts/page";
+import { Modal } from "@/components/ui/Modal";
+import { useCreatorOnboardingRoadmap } from "@/components/creator/useCreatorOnboardingRoadmap";
+import { isNavUnlocked } from "@/lib/creator/onboarding-roadmap-shared";
 
 import { TikTokIcon } from "@/components/ui/PlatformIcon";
 
@@ -276,13 +286,40 @@ function FolderSearchPicker({
 
 // ─── Page ────────────────────────────────────────────────────────────────────
 
-type PlannerTab = "plan" | "calendar";
+type PlannerTab = "plan" | "calendar" | "campaigns" | "accounts";
 
-export default function CreatePostPage() {
+function CreatePostPageInner() {
   const toast = useToast();
 
-  // ─── Tab state ─────────────────────────────────────────────────────────────
-  const [activeTab, setActiveTab] = useState<PlannerTab>("plan");
+  // ─── Tab state — URL-driven (?tab=plan|calendar|campaigns|accounts) ────────
+  // Deep links like /posts/create?tab=campaigns select the right tab (the old
+  // /campaigns and /tools routes redirect here). Unknown/absent → "plan".
+  const router = useRouter();
+  const pathname = usePathname();
+  const searchParams = useSearchParams();
+  const tabParam = searchParams.get("tab");
+  const activeTab: PlannerTab =
+    tabParam === "calendar" || tabParam === "campaigns" || tabParam === "accounts"
+      ? tabParam
+      : "plan";
+  const setActiveTab = useCallback(
+    (next: PlannerTab) => {
+      const params = new URLSearchParams(searchParams.toString());
+      params.set("tab", next);
+      router.replace(`${pathname}?${params.toString()}`, { scroll: false });
+    },
+    [pathname, router, searchParams],
+  );
+
+  // Onboarding-roadmap gate for the Accounts tab — same rule the old Tools
+  // hub applied to its Accounts tab (isNavUnlocked("/accounts") = campaign
+  // step). Fail-open while the roadmap loads (never flash a false lock).
+  const { roadmap } = useCreatorOnboardingRoadmap();
+  const accountsUnlocked = isNavUnlocked("/accounts", roadmap?.steps ?? []);
+
+  // ─── Modals: staff roster + posting-source (Drive) ─────────────────────────
+  const [staffModalOpen, setStaffModalOpen] = useState(false);
+  const [sourceModalOpen, setSourceModalOpen] = useState(false);
 
   // ─── Plan status state ─────────────────────────────────────────────────────
   const [uploadLimit, setUploadLimit] = useState<UploadLimit | null>(null);
@@ -864,12 +901,26 @@ export default function CreatePostPage() {
       <div className="flex items-start justify-between gap-4">
         <div>
           <h1 className="text-2xl font-bold text-themed">
-            Post Planner
+            Auto Poster
           </h1>
           <p className="mt-2 text-themed-muted">
             Plan your content calendar and schedule videos across platforms.
           </p>
         </div>
+
+        <div className="shrink-0 flex flex-wrap items-center justify-end gap-3">
+        {/* Assign Staff — opens the roster of editors (and VAs, when that
+            roster exists) assigned to this creator. Replaces the old inline
+            "Your editors" card (CreatorEditorRoster) that sat on the page. */}
+        <Button
+          type="button"
+          variant="secondary"
+          size="sm"
+          onClick={() => setStaffModalOpen(true)}
+        >
+          <Users className="w-4 h-4 mr-1.5" />
+          Assign Staff
+        </Button>
 
         {/* Daily upload counter */}
         {uploadLimit && (() => {
@@ -900,10 +951,31 @@ export default function CreatePostPage() {
             </div>
           );
         })()}
+        </div>
       </div>
 
+      {/* Assign Staff modal — the editors roster (read-only; editors/VAs are
+          assigned by brand/community leaders, not picked here). No creator-
+          facing VA roster API exists yet, so the editors roster is the whole
+          list; add a "VAs" section here when one lands. */}
+      <Modal
+        isOpen={staffModalOpen}
+        onClose={() => setStaffModalOpen(false)}
+        title="Assign Staff"
+        size="xl"
+      >
+        <div className="max-h-[70vh] space-y-4 overflow-y-auto pr-1">
+          <p className="text-sm text-themed-muted">
+            The editors and VAs working with you. Staff are assigned by your
+            brand or community leaders — if the list is empty, nobody has been
+            assigned to you yet.
+          </p>
+          <CreatorEditorRoster />
+        </div>
+      </Modal>
+
       {/* Roadmap + to-dos/weekly-goals hub — moved here from the Analytics
-          page (owner directive): Auto Posting is the creator home, so the
+          page (owner directive): the Auto Poster is the creator home, so the
           onboarding/working surface lives where creators land. The hub is
           fully self-gating (focus mode, org/creator hide prefs). */}
       <CreatorWorkspaceHub />
@@ -914,6 +986,8 @@ export default function CreatePostPage() {
           {([
             { key: "plan" as const, label: "Plan", icon: ListVideo },
             { key: "calendar" as const, label: "Calendar", icon: CalendarDays },
+            { key: "campaigns" as const, label: "Campaigns", icon: Folders },
+            { key: "accounts" as const, label: "Accounts", icon: Share2 },
           ]).map(({ key, label, icon: Icon }) => {
             const isActive = activeTab === key;
             return (
@@ -938,8 +1012,59 @@ export default function CreatePostPage() {
 
       {activeTab === "calendar" ? (
         <PostCalendar />
+      ) : activeTab === "campaigns" ? (
+        /* ─── Campaigns tab — the full campaigns page content (the old
+           /campaigns route redirects here; /campaigns/join, /campaigns/new
+           and /campaigns/[id] stay separate routes). ─── */
+        <CampaignsPageContent />
+      ) : activeTab === "accounts" ? (
+        /* ─── Accounts tab — the accounts-management surface (formerly on the
+           Tools hub; /tools redirects here). The standalone /accounts route
+           stays untouched — it is the OAuth-callback redirect target. Gated by
+           the same onboarding rule the Tools hub applied. ─── */
+        accountsUnlocked ? (
+          <AccountsContent />
+        ) : (
+          <div className="rounded-2xl surface-card p-8 text-center">
+            <Lock className="mx-auto mb-3 h-8 w-8 text-themed-dim" />
+            <h3 className="text-sm font-semibold text-themed">
+              Connect accounts after your campaign
+            </h3>
+            <p className="mt-2 text-sm text-themed-muted">
+              Set up a campaign first, then link Instagram, TikTok, or YouTube
+              here.
+            </p>
+            <Link
+              href={roadmap?.nextStep?.href ?? "/posts/create?tab=campaigns"}
+              className="mt-4 inline-flex text-sm font-medium text-[var(--color-primary)] hover:opacity-80"
+            >
+              {roadmap?.nextStep?.title ?? "Continue setup"} →
+            </Link>
+          </div>
+        )
       ) : (
         <>
+      {/* ─── Connect posting source — compact entry. The Google Drive
+          Auto-Post hero block that used to sit here moved verbatim into the
+          modal below (owner directive: declutter the page). ─── */}
+      <div>
+        <Button
+          type="button"
+          variant="primary"
+          size="sm"
+          onClick={() => setSourceModalOpen(true)}
+        >
+          <HardDrive className="w-4 h-4 mr-1.5" />
+          Connect posting source
+        </Button>
+      </div>
+
+      <Modal
+        isOpen={sourceModalOpen}
+        onClose={() => setSourceModalOpen(false)}
+        size="3xl"
+      >
+        <div className="max-h-[70vh] overflow-y-auto pr-1">
       {/* ─── Google Drive Auto-Post Section — Pro only ─────────────────── */}
       <div className={!isPro ? "pointer-events-none grayscale opacity-50" : ""}>
         <Card className="p-5 sm:p-6">
@@ -1452,15 +1577,16 @@ export default function CreatePostPage() {
             )}
           </Card>
       </div>
+        </div>
+      </Modal>
 
-      {/* Planner cluster — manual post planner is always available. */}
+      {/* Planner cluster — manual post planner is always available.
+          (The stats+graph card (PerformanceGraph) and the inline "Your
+          editors" card (CreatorEditorRoster) were removed from the page flow
+          per owner directive — the roster now lives in the Assign Staff
+          modal in the header.) */}
       <>
-      {/* ─── Performance Graph ─────────────────────────────────────────── */}
-      <PerformanceGraph />
-
-      <CreatorEditorRoster />
-
-      {/* ─── Post Planner (Notion-style database table) ─────────────────── */}
+      {/* ─── Auto Poster table (Notion-style database table) ────────────── */}
       <div data-tutorial="post-planner">
         <PostPlannerTable
           refreshKey={plannerKey}
@@ -1615,14 +1741,14 @@ export default function CreatePostPage() {
                   <span className="flex-shrink-0 w-6 h-6 rounded-full bg-blue-500/15 text-blue-700 dark:text-blue-300 text-xs font-bold flex items-center justify-center">6</span>
                   <div>
                     <span className="font-medium text-themed">Drop videos in the folder</span>
-                    {" -- whenever you add a new video, RippleUGC automatically detects it and downloads it. If the file name matches the caption of a planned post in the Post Planner, the video fills that post. Otherwise it is scheduled as a new post at the next available time slot, with the file name as the caption"}
+                    {" -- whenever you add a new video, RippleUGC automatically detects it and downloads it. If the file name matches the caption of a planned post in the Auto Poster, the video fills that post. Otherwise it is scheduled as a new post at the next available time slot, with the file name as the caption"}
                   </div>
                 </li>
                 <li className="flex gap-3">
                   <span className="flex-shrink-0 w-6 h-6 rounded-full bg-blue-500/15 text-blue-700 dark:text-blue-300 text-xs font-bold flex items-center justify-center">7</span>
                   <div>
                     <span className="font-medium text-themed">Review before posting</span>
-                    {" -- new videos appear as blocks in the Post Planner above. Click any block to edit the caption, hashtags, or schedule time before it goes live"}
+                    {" -- new videos appear as blocks in the Auto Poster above. Click any block to edit the caption, hashtags, or schedule time before it goes live"}
                   </div>
                 </li>
               </ol>
@@ -1653,5 +1779,24 @@ export default function CreatePostPage() {
         </>
       )}
     </div>
+  );
+}
+
+/**
+ * Default export wraps the page in Suspense: the inner component reads
+ * useSearchParams() for the ?tab deep links, which Next requires under a
+ * Suspense boundary for prerendering (same pattern the old Tools page used).
+ */
+export default function CreatePostPage() {
+  return (
+    <Suspense
+      fallback={
+        <div className="relative flex h-[50vh] items-center justify-center">
+          <RippleLoader variant="drop" className="absolute" />
+        </div>
+      }
+    >
+      <CreatePostPageInner />
+    </Suspense>
   );
 }

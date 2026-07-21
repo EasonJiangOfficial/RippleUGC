@@ -43,8 +43,8 @@ import {
   AlertCircle,
   Building2,
   Library,
-  Brain,
-  ArrowRight,
+  // Brain, // (disabled: AI Video Feedback landing section commented out)
+  // ArrowRight, // (disabled: AI Video Feedback landing section commented out)
   Users,
   Bell,
   Trophy,
@@ -2393,9 +2393,16 @@ export default function LandingPage() {
 
 
 
-      {/* ── AI Video Feedback (dark futuristic flagship) ───────────────── */}
+      {/* ── AI Video Feedback (dark futuristic flagship) — TEMPORARILY DISABLED
+          (UI cleanup batch 2): the AI Video Feedback UI entry points are closed
+          pending re-enable, so this whole landing section (incl. the "Try AI
+          Video Feedback" CTA) is commented out, NOT deleted. To restore: close
+          this comment wrapper right here, re-add the JSX comment markers around
+          the "Atmosphere" line below (they were neutralized so this block
+          comment doesn't terminate early), and restore the Brain + ArrowRight
+          lucide imports at the top of the file.
       <section id="ai-feedback" className="relative isolate overflow-hidden bg-[#06070d] py-16 md:py-20">
-        {/* Atmosphere: neural glows + masked grid */}
+        (JSX comment neutralized) Atmosphere: neural glows + masked grid
         <div aria-hidden className="pointer-events-none absolute inset-0 -z-10">
           <div className="absolute left-1/2 top-[16%] h-[640px] w-[640px] -translate-x-1/2 rounded-full bg-blue-600/25 blur-[140px]" />
           <div className="absolute right-[10%] bottom-[6%] h-[420px] w-[420px] rounded-full bg-blue-500/15 blur-[120px]" />
@@ -2511,6 +2518,7 @@ export default function LandingPage() {
           </div>
         </div>
       </section>
+      */}
 
       {/* ── Pricing ────────────────────────────────────────────────── */}
       <section id="pricing" className="w-[90vw] max-w-[1200px] mx-auto py-[6vh] md:py-[10vh]">
@@ -2702,10 +2710,10 @@ export default function LandingPage() {
                 "10 campaigns",
                 "5 view refreshes per day",
                 // "25 auto-warmups per day", // (hidden: auto-warmup feature disabled in UI)
-                "AI Video Feedback — brain-response scoring",
+                // "AI Video Feedback — brain-response scoring", // (hidden: AI Video Feedback disabled in UI, pending re-enable)
                 "Video inspiration scraper",
                 "AI research agent",
-                "Free creator portfolio website ($50 value)",
+                // "Free creator portfolio website ($50 value)", // (hidden: portfolio generation disabled in UI, pending re-enable)
                 "Priority support",
               ].map((item) => (
                 <li key={item} className="flex items-center gap-2.5">

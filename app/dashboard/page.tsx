@@ -47,8 +47,16 @@ import {
   Users,
   MousePointerClick,
 } from "lucide-react";
-import { RecentPostsCompact } from "@/components/dashboard/RecentPostsCompact";
-import { CreatorTopVideosGrid } from "@/components/creator/CreatorTopVideosGrid";
+// The SHARED brand/community dashboard sections (owner correction 2026-07-20:
+// "use the ones that are on the brand side and also the community side …
+// reroute them to only showcase things from the specific creator") — mounted
+// with creator-scoped fetchers, exactly like the community dashboard mounts
+// them with community-scoped ones.
+import { BrandTopVideos } from "@/app/brand/dashboard/BrandTopVideosSection";
+import type { FetchTopVideos } from "@/app/brand/dashboard/BrandTopVideosSection";
+import { LatestPostsSection } from "@/app/brand/dashboard/LatestPostsSection";
+import type { FetchLatestPosts } from "@/app/brand/dashboard/LatestPostsSection";
+import type { TopVideo, TopVideosPage } from "@/lib/community/dashboard-types";
 // Direct module import (NOT the @/lib/community barrel) — this hook is
 // client-safe by construction and the barrel would drag Prisma/ioredis into
 // the browser bundle. Same import the Sidebar uses.
@@ -77,8 +85,6 @@ interface DashboardData {
   canRefresh: boolean;
   plan?: string;
   recentPosts: any[];
-  /** All-time top PlatformPosts by views (CreatorTopVideosGrid shape). */
-  topPosts?: any[];
   campaigns: any[];
 }
 
@@ -366,16 +372,80 @@ export default function DashboardPage() {
 
   const isDemo = searchParams.get("demo") === "true";
 
+  // First page of the creator's all-time top videos — the seed the shared
+  // BrandTopVideos card paints before any tab/Show-more interaction. The
+  // brand/community pages bake this page into their dashboard payloads; the
+  // creator payload doesn't, so it rides alongside the main fetch below.
+  const [topVideosSeed, setTopVideosSeed] = useState<TopVideo[]>([]);
+  // Bumped after a manual refresh so the self-fetching Latest-Posts section
+  // remounts + re-pulls its endpoint (community-dashboard parity).
+  const [refreshNonce, setRefreshNonce] = useState(0);
+
+  // Top-Videos control fetcher — drives the shared card's range tabs + sort +
+  // "Show more" pagination off the focused `/api/dashboard/top-videos`
+  // endpoint (creator-scoped server-side; View-as tenant-bound). Throws on a
+  // non-2xx so the card surfaces a retry. Mirrors the community dashboard's
+  // fetcher, pointed at the creator endpoint.
+  const fetchTopVideos = useCallback<FetchTopVideos>(async (args) => {
+    const params = new URLSearchParams({
+      range: args.range,
+      offset: String(args.offset),
+      sort: args.sort,
+    });
+    if (args.range === "custom") {
+      if (args.start) params.set("start", args.start);
+      if (args.end) params.set("end", args.end);
+    }
+    const res = await fetch(`/api/dashboard/top-videos?${params.toString()}`);
+    if (!res.ok) {
+      const body = await res.json().catch(() => ({ error: "Request failed" }));
+      throw new Error(body.error ?? `HTTP ${res.status}`);
+    }
+    return (await res.json()) as TopVideosPage;
+  }, []);
+
+  // Latest-Posts page fetcher — the shared LatestPostsSection pointed at the
+  // creator endpoint (the component's default fetcher is brand-scoped).
+  const fetchLatestPosts = useCallback<FetchLatestPosts>(
+    async ({ offset, limit }) => {
+      const params = new URLSearchParams({
+        offset: String(offset),
+        limit: String(limit),
+      });
+      const res = await fetch(
+        `/api/dashboard/latest-posts?${params.toString()}`,
+      );
+      if (!res.ok) {
+        const body = await res
+          .json()
+          .catch(() => ({ error: "Request failed" }));
+        throw new Error(body.error ?? `HTTP ${res.status}`);
+      }
+      return await res.json();
+    },
+    [],
+  );
+
   const fetchData = useCallback(async () => {
     try {
-      const res = await fetch(`/api/dashboard${isDemo ? "?demo=true" : ""}`);
+      // The top-videos seed rides in parallel with the main payload. A seed
+      // failure degrades to an empty first page (the card's own range-tab /
+      // Show-more interactions still hit the endpoint and surface their own
+      // retry) — it must not take the whole dashboard down.
+      const [res, seedPage] = await Promise.all([
+        fetch(`/api/dashboard${isDemo ? "?demo=true" : ""}`),
+        fetchTopVideos({ range: "all", offset: 0, sort: "views" }).catch(
+          () => null,
+        ),
+      ]);
       if (!res.ok) throw new Error("Failed to fetch dashboard data");
       const json = await res.json();
+      setTopVideosSeed(seedPage ? seedPage.videos : []);
       setData(json);
     } catch (err: any) {
       setError(err.message);
     }
-  }, [isDemo]);
+  }, [isDemo, fetchTopVideos]);
 
   useEffect(() => {
     fetchData();
@@ -416,6 +486,9 @@ export default function DashboardPage() {
         toast.success(`Refreshed views for ${json.updated} posts`);
         setShowRefreshPulse(true);
         await fetchData();
+        // Remount the self-fetching sections (Latest Posts) so they re-pull
+        // their own endpoints after the sync — community-dashboard parity.
+        setRefreshNonce((n) => n + 1);
       }
     } catch {
       toast.error("Could not refresh views");
@@ -467,7 +540,7 @@ export default function DashboardPage() {
           </h1>
           <p className="mt-1 text-sm text-themed-muted">
             {focusMode
-              ? "Complete your roadmap on Auto Posting to unlock your full dashboard."
+              ? "Complete your roadmap on Auto Poster to unlock your full dashboard."
               : "Here's your content performance overview."}
           </p>
         </div>
@@ -511,7 +584,7 @@ export default function DashboardPage() {
 
       <Confetti active={showConfetti} onComplete={() => setShowConfetti(false)} />
 
-      {/* The roadmap/to-dos hub (CreatorWorkspaceHub) moved to Auto Posting
+      {/* The roadmap/to-dos hub (CreatorWorkspaceHub) moved to Auto Poster
           (/posts/create) — owner directive: Analytics is pure analytics. */}
 
       {!focusMode && (
@@ -797,23 +870,39 @@ export default function DashboardPage() {
         </motion.div>
       </div>
 
-      {/* ── Recent posts (redesign plan §5.1) ──
-          The old vertical PostCard list ("owner HATES it") is retired for a
-          compact, scrollable module pattern-matched to the brand/community
-          "Latest Posts" row layout — fed from the SAME `recentPosts` payload
-          already returned by GET /api/dashboard (no new fetch). */}
+      {/* ── Top Videos + Latest Posts (owner correction 2026-07-20) ──
+          The SHARED brand/community sections — NOT creator-custom modules —
+          rerouted to the creator-scoped endpoints (/api/dashboard/top-videos,
+          /api/dashboard/latest-posts). Same side-by-side two-smaller-blocks
+          layout as the brand + community dashboards; the wrapper keeps the
+          `recent-activity` tutorial anchor (app/onboarding/brand targets it). */}
       <motion.div
         data-tutorial="recent-activity"
         initial={{ opacity: 0, y: 12 }}
         animate={{ opacity: 1, y: 0 }}
         transition={{ delay: 0.25 }}
       >
-        <div className="grid gap-4 lg:grid-cols-2">
-          <RecentPostsCompact posts={data.recentPosts} />
-          <Card className="p-5">
-            <h2 className="text-base font-semibold text-themed mb-4">Top posts</h2>
-            <CreatorTopVideosGrid videos={data.topPosts ?? []} />
-          </Card>
+        <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+          {/* Top Videos — interactive (brand/community parity): owns its
+              Day/Week/Month/All/Custom range tabs, views/recent sort +
+              "Show more" pagination via /api/dashboard/top-videos; the seed
+              is the all-time first page fetched alongside the payload. */}
+          <BrandTopVideos
+            key={`tv-${refreshNonce}`}
+            initialVideos={topVideosSeed}
+            fetchTopVideos={fetchTopVideos}
+            scopeLabel="across your accounts"
+          />
+
+          {/* Latest Posts — the creator's newest posts (postedAt desc), NOT
+              de-duped: IG + TikTok copies are separate rows by design. Shared
+              section pointed at /api/dashboard/latest-posts with its own
+              "View All"/Show-more cursor. */}
+          <LatestPostsSection
+            key={`lp-${refreshNonce}`}
+            fetchLatestPosts={fetchLatestPosts}
+            subtitle="Your newest posts · cross-platform copies listed separately"
+          />
         </div>
       </motion.div>
         </>

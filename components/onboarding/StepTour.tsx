@@ -136,7 +136,7 @@ export function StepTour({ campaign, onFinish, finishing, onBack }: StepTourProp
       if (errorReason) {
         setDriveConnecting(false);
         setDriveError(
-          "Drive didn't link — you can connect it anytime from the Post Planner.",
+          "Drive didn't link — you can connect it anytime from the Auto Poster.",
         );
         return;
       }
@@ -253,7 +253,7 @@ export function StepTour({ campaign, onFinish, finishing, onBack }: StepTourProp
                   ) : drive !== null && !drive.canConnect ? (
                     <p className="text-sm text-themed-dim">
                       Drive auto-post is a Pro feature — you can link it later from
-                      the Post Planner.
+                      the Auto Poster.
                     </p>
                   ) : (
                     <Button type="button" variant="primary" size="sm" onClick={handleConnectDrive}>
