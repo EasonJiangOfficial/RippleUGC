@@ -51,8 +51,8 @@ export type FetchLatestPosts = (args: {
   limit: number;
 }) => Promise<LatestPostsPage>;
 
-/** First-page size — matches the reference card's "(10 total)" page. */
-const INITIAL_LIMIT = 10;
+/** First-page size (owner 2026-07-21: "keep them at like five posts"). */
+const INITIAL_LIMIT = 5;
 /**
  * "View All" / "Show more" batch size. Mirrors the server's
  * LATEST_POSTS_MAX_LIMIT clamp (that module is server-only — importing it
@@ -373,7 +373,7 @@ function LatestPostRow({
     post.permalinkUrl,
   );
   const thumb = (
-    <div className="relative h-16 w-12 shrink-0 overflow-hidden rounded-lg surface-secondary">
+    <div className="relative h-12 w-9 shrink-0 overflow-hidden rounded-lg surface-secondary">
       <PostThumbnail
         src={post.thumbnailUrl}
         healUrl={thumbnailHealUrl ? thumbnailHealUrl(post.postId) : null}
@@ -395,7 +395,7 @@ function LatestPostRow({
     </div>
   );
   return (
-    <li className="flex items-center gap-3 rounded-xl px-2 py-2 transition-colors hover:bg-[var(--surface-hover)]">
+    <li className="flex items-center gap-2.5 rounded-xl px-2 py-1 transition-colors hover:bg-[var(--surface-hover)]">
       {videoUrl ? (
         <a
           href={videoUrl}

@@ -506,8 +506,9 @@ function buildViewDistribution(
 
 /** Max de-duped videos returnable in one "Show more" batch (DoS / payload cap). */
 export const TOP_VIDEOS_MAX_LIMIT = 48;
-/** Default batch size when the caller doesn't specify a `limit`. */
-export const TOP_VIDEOS_DEFAULT_LIMIT = 12;
+/** Default batch size when the caller doesn't specify a `limit` — the
+ * dashboards' initial page (owner 2026-07-21: "keep them at like five"). */
+export const TOP_VIDEOS_DEFAULT_LIMIT = 5;
 
 /**
  * Resolve a {@link TopVideosRange} to an inclusive-start `postedAt` window.

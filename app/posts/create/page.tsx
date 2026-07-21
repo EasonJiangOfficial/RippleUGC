@@ -1062,27 +1062,24 @@ function CreatePostPageInner() {
         isOpen={sourceModalOpen}
         onClose={() => setSourceModalOpen(false)}
         size="3xl"
+        title="Google Drive Auto-Post"
       >
         <div className="max-h-[70vh] overflow-y-auto pr-1">
-      {/* ─── Google Drive Auto-Post Section — Pro only ─────────────────── */}
+      {/* ─── Google Drive Auto-Post — the modal IS the surface (owner
+          directive): no inner Card chrome, the Modal header owns the
+          title/close; a compact subtitle row replaces the old hero block.
+          Pro only. ─── */}
       <div className={!isPro ? "pointer-events-none grayscale opacity-50" : ""}>
-        <Card className="p-5 sm:p-6">
-            {/* Hero header — Drive auto-post is the page's primary flow. */}
-            <div className="flex flex-col items-center text-center mb-6">
-              <div className="w-12 h-12 rounded-2xl bg-blue-600/10 flex items-center justify-center mb-3">
-                <HardDrive className="w-6 h-6 text-blue-500" />
-              </div>
-              <h2 className="text-2xl font-bold text-themed tracking-tight">
-                Google Drive Auto-Post
-              </h2>
-              <p className="mt-1 text-sm text-themed-muted max-w-md">
+        <div>
+            <div className="flex flex-wrap items-center justify-between gap-3 mb-5">
+              <p className="text-sm text-themed-muted">
                 Drop videos into a Drive folder and Ripple schedules and posts
                 them for you — hands-free.
               </p>
               <button
                 type="button"
                 onClick={() => setShowInstructions(true)}
-                className="mt-3 flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium text-themed-muted hover:text-themed bg-black/5 dark:bg-white/5 border border-themed hover:bg-black/10 dark:hover:bg-white/10 transition-all"
+                className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium text-themed-muted hover:text-themed bg-black/5 dark:bg-white/5 border border-themed hover:bg-black/10 dark:hover:bg-white/10 transition-all shrink-0"
               >
                 <Info className="w-3.5 h-3.5" />
                 How it works
@@ -1574,7 +1571,7 @@ function CreatePostPageInner() {
                 )}
               </div>
             )}
-          </Card>
+          </div>
       </div>
         </div>
       </Modal>
