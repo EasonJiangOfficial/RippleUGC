@@ -603,6 +603,17 @@ export async function aggregateTopVideos(
   }>,
   query: TopVideosQuery,
   scopeBrandId?: string,
+  /**
+   * Extra `ConnectedAccount` predicate ANDed onto the account filter. The
+   * CREATOR dashboard route (`/api/dashboard/top-videos`) passes the View-as
+   * tenant scope here (`connectedAccountScopeWhere` — accounts admitted only
+   * when their CURRENT campaign is owned by the bound org), mirroring how the
+   * rest of `/api/dashboard` scopes under impersonation. Omitted everywhere
+   * else → the query is byte-identical to before this parameter existed.
+   * Deliberately independent of `scopeBrandId`: this predicate carries NO
+   * brand lens, so marked-irrelevant posts keep counting (creator lens).
+   */
+  accountWhere?: Prisma.ConnectedAccountWhereInput,
 ): Promise<TopVideosPage> {
   const range = query.range;
   const offset = Math.max(0, Math.floor(query.offset ?? 0));
@@ -639,6 +650,7 @@ export async function aggregateTopVideos(
           userId: { in: [...memberIds] },
           disconnectedAt: null,
           ...(scopeBrandId ? { campaign: { brandId: scopeBrandId } } : {}),
+          ...(accountWhere ?? {}),
         },
         ...postedAtFilter,
         // BRAND lens only: a marked-irrelevant post never ranks in the
