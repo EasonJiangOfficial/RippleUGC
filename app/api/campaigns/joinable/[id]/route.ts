@@ -23,6 +23,7 @@ import { prisma } from "@/lib/prisma";
 import { isCreatorCapable } from "@/lib/creator/capability";
 import { toNumOrNull } from "@/lib/money";
 import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
+import { isBrandSponsoredCampaign } from "@/lib/posts/warmup-gate";
 
 type Params = { params: Promise<{ id: string }> };
 
@@ -77,6 +78,12 @@ async function getHandler(_req: Request, { params }: Params) {
       cpmViewUnit: true,
       cpmCapViews: true,
       cpmMinViews: true,
+      // brand.orgType — REQUIRED to compute `brandSponsored` below via the
+      // canonical isBrandSponsoredCampaign predicate (a COMMUNITY-org master
+      // carries a brandId but is NOT brand-sponsored, so its joiner controls
+      // steps 2-4). Without it the fail-closed branch treats the master as
+      // sponsored (locked).
+      brand: { select: { orgType: true } },
     },
   });
   if (
@@ -109,14 +116,27 @@ async function getHandler(_req: Request, { params }: Params) {
     );
   }
 
+  // Whether the wizard locks the brand-controlled lanes (hashtags/daily/pay) —
+  // the client can't read orgType off the payload, so decide it here. Computed
+  // from the canonical isBrandSponsoredCampaign predicate. FAIL CLOSED: a
+  // brand-linked master whose orgType didn't load reads as sponsored (locked);
+  // isBrandSponsoredCampaign returns false for a missing orgType (fail-OPEN for
+  // THIS lock decision), so treat "brandId set but orgType absent" as sponsored.
+  const brandSponsored =
+    master.brandId !== null && master.brand?.orgType == null
+      ? true
+      : isBrandSponsoredCampaign(master);
+
   // Shaped for parseWizardCampaign (Decimal money columns serialized to plain
-  // numbers). `id` is the master id (the finish-commit target).
+  // numbers). `id` is the master id (the finish-commit target). `brandSponsored`
+  // drives the wizard's read-only lanes (a COMMUNITY-org master is editable).
   return NextResponse.json({
     id: master.id,
     name: master.name,
     description: master.description,
     color: master.color,
     brandId: master.brandId,
+    brandSponsored,
     defaultHashtags: master.defaultHashtags,
     dailyVideos: master.dailyVideos,
     paymentPerVideo: toNumOrNull(master.paymentPerVideo),

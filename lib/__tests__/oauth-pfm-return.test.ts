@@ -19,6 +19,7 @@ import {
   setPfmReturnCookie,
   setWizardReturnCookie,
   readWizardReturnCookie,
+  mapPfmFailureDetail,
   type PfmReturn,
 } from "@/lib/oauth-pfm-return";
 
@@ -318,5 +319,32 @@ describe("wizard_return cookie (direct providers, P2-1)", () => {
     expect(cookie.httpOnly).toBe(true);
     expect(cookie.sameSite).toBe("lax");
     expect(cookie.path).toBe("/");
+  });
+});
+
+describe("mapPfmFailureDetail — bounded, allow-listed detail slug for a Post-For-Me explicit failure", () => {
+  it("maps 'No valid accounts found' -> no_valid_accounts", () => {
+    expect(mapPfmFailureDetail("No valid accounts found")).toBe(
+      "no_valid_accounts",
+    );
+  });
+
+  it("is case/whitespace tolerant", () => {
+    expect(mapPfmFailureDetail("  NO VALID ACCOUNTS FOUND  ")).toBe(
+      "no_valid_accounts",
+    );
+  });
+
+  it("maps 'No code provided' -> cancelled", () => {
+    expect(mapPfmFailureDetail("No code provided")).toBe("cancelled");
+  });
+
+  it("maps an unrecognized/absent upstream error -> generic (never echoes raw text)", () => {
+    expect(mapPfmFailureDetail("access_denied")).toBe("generic");
+    expect(mapPfmFailureDetail("Some arbitrary PFM prose <script>")).toBe(
+      "generic",
+    );
+    expect(mapPfmFailureDetail(null)).toBe("generic");
+    expect(mapPfmFailureDetail(undefined)).toBe("generic");
   });
 });

@@ -451,16 +451,16 @@ export const SidebarContent = ({ onNavigate, onToggleCollapse, collapsed = false
       toast.error(result.error);
       return;
     }
-    // A first-time add on a below-MAX account also starts a fresh 7-day MAX
-    // trial (directive #77) — announce it so the grant isn't silent.
-    const grantedTrial = result.trialGranted === true;
+    // A qualifying add places the account on the PERMANENT MAX plan (owner
+    // directive) — announce it so the grant isn't silent.
+    const placedOnMax = result.maxGranted === true;
     toast.success(
       result.sessionRefreshed
-        ? grantedTrial
-          ? "Creator account added — your 7-day MAX trial has started. Your creator tools are now in the sidebar."
+        ? placedOnMax
+          ? "Creator account added — you're on the MAX plan. Your creator tools are now in the sidebar."
           : "Creator account added — your creator tools are now in the sidebar."
-        : grantedTrial
-          ? "Creator account added — your 7-day MAX trial has started. It may take a few minutes to appear."
+        : placedOnMax
+          ? "Creator account added — you're on the MAX plan. It may take a few minutes to appear."
           : "Creator account added — it may take a few minutes to appear.",
     );
   };

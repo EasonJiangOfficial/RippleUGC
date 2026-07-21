@@ -565,3 +565,44 @@ describe("PaymentsCreatorRoster — #333 wiring inside the embedded panel", () =
     ).not.toBeInTheDocument();
   });
 });
+
+describe("PaymentsCreatorRoster — right cluster overflow hardening", () => {
+  it("the connect + payout chip cluster carries flex-wrap (both chips present)", async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const u = new URL(String(input), "http://localhost");
+      if (u.pathname === "/api/brand/pay-cycles/cycle-open/roster") {
+        return new Response(
+          JSON.stringify({
+            cycle: { id: "cycle-open" },
+            mode: "live",
+            creators: [
+              rosterCreator({ connectStatus: "funded", payoutStatus: "PAID" }),
+            ],
+          }),
+          { status: 200 },
+        );
+      }
+      return new Response(JSON.stringify({ error: "unexpected" }), {
+        status: 500,
+      });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    render(<PaymentsCreatorRoster cycle={CYCLES[0]} />);
+
+    const fundedChip = await screen.findByText("Funded");
+    const paidChip = screen.getByText("Paid");
+
+    // Both chips share the same right-hand cluster div.
+    const cluster = fundedChip.closest(
+      "div.flex.items-center, div.flex.flex-wrap",
+    ) as HTMLElement;
+    expect(cluster).toBeTruthy();
+    expect(cluster.contains(paidChip)).toBe(true);
+    expect(cluster.className).toMatch(/flex-wrap/);
+    // shrink-0 would pin the cluster at single-line max-content width, so the
+    // wrap could never engage — the cluster must be shrinkable for flex-wrap
+    // to mean anything.
+    expect(cluster.className).not.toMatch(/\bshrink-0\b/);
+  });
+});

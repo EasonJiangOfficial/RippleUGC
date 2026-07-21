@@ -101,8 +101,54 @@ const CONNECT_ERROR_MESSAGES: Readonly<Record<string, string>> = {
     "This Google account has no YouTube channel. Create a channel on YouTube first, then reconnect.",
 };
 
-function connectErrorMessage(code: string | null | undefined): string | null {
+/**
+ * Post-For-Me connect-failure copy — platform + detail-slug aware. Mirrors
+ * app/accounts/page.tsx's `pfmFailureCopy` (same platform/detail → same
+ * message; keep both in sync on any future edit). `detail` is the bounded,
+ * allow-listed slug PFM's postMessage/storage completion signal carries
+ * (never raw upstream text) — see lib/oauth-pfm-return.ts's
+ * mapPfmFailureDetail. Available on BOTH channels: the desktop-popup path
+ * carries it directly in the signal payload, and the same-tab (mobile /
+ * popup-blocked) restore carries it via the `initialErrorPlatform` /
+ * `initialErrorDetail` props (the callback route appends `platform=` /
+ * `detail=` to the same-tab failure redirect — see
+ * app/api/oauth/post-for-me/callback/route.ts). A code/platform/detail
+ * combination this function doesn't recognize falls through to the generic
+ * CONNECT_ERROR_MESSAGES fallback below.
+ */
+function pfmFailureCopy(
+  platform: string | null | undefined,
+  detail: string | null | undefined,
+): string {
+  if (detail === "cancelled") return "Connection was cancelled.";
+  if (detail === "no_valid_accounts") {
+    if (platform === "facebook") {
+      return "No connectable Facebook Page was found — make sure this Facebook login manages a Facebook Page and grant Page access during login.";
+    }
+    if (platform === "instagram") {
+      return "No professional Instagram account was found — reconnect using an Instagram Business or Creator account, then grant permission during login.";
+    }
+    if (platform === "tiktok") {
+      return "No TikTok account could be linked — please try connecting again.";
+    }
+    return "No connectable account was found for that login. Please try again.";
+  }
+  return "That connection didn't complete. Please try connecting again.";
+}
+
+function connectErrorMessage(
+  code: string | null | undefined,
+  platform?: string | null,
+  detail?: string | null,
+): string | null {
   if (!code) return null;
+  // Platform/detail-aware copy only when the caller actually carried them —
+  // both the popup signal path and the same-tab initialError restore do; a
+  // bare code with neither (e.g. an older/mangled restore) falls through to
+  // the generic CONNECT_ERROR_MESSAGES entry below, unchanged.
+  if (code === "post_for_me_failed" && (platform || detail)) {
+    return pfmFailureCopy(platform ?? null, detail ?? null);
+  }
   return (
     CONNECT_ERROR_MESSAGES[code] ??
     "That connection didn't complete. Please try connecting again."
@@ -143,6 +189,23 @@ export interface JoinStepConnectProps {
    */
   readonly initialError?: string | null;
   /**
+   * The platform slug the SAME-TAB round-trip also carries
+   * (/campaigns/join?...&platform=<slug>, post_for_me_failed only) —
+   * threaded alongside `initialError`/`initialErrorDetail` into
+   * connectErrorMessage so this restore path renders the SAME
+   * platform-aware copy (e.g. the Facebook missing-Page explanation) the
+   * desktop-popup path already gets, instead of the generic fallback. Null
+   * when the return carried no platform hint (or none applies).
+   */
+  readonly initialErrorPlatform?: string | null;
+  /**
+   * The bounded, allow-listed detail slug the SAME-TAB round-trip also
+   * carries (/campaigns/join?...&detail=<slug>) — see
+   * lib/oauth-pfm-return.ts's mapPfmFailureDetail. Null when the return
+   * carried no detail hint.
+   */
+  readonly initialErrorDetail?: string | null;
+  /**
    * A one-shot connect-NOTICE code returned via a SAME-TAB round-trip
    * (/campaigns/join?...&notice=<code>) — a plan-downgrade / info notice the
    * creator must see even though the connect SUCCEEDED. Rendered as a
@@ -162,6 +225,8 @@ export function JoinStepConnect({
   masterId,
   justConnectedPlatform,
   initialError,
+  initialErrorPlatform,
+  initialErrorDetail,
   initialNotice,
   onPersistBeforeRedirect,
   onPlatformConnected,
@@ -171,7 +236,7 @@ export function JoinStepConnect({
   const [accounts, setAccounts] = useState<readonly AccountRow[]>([]);
   const [connecting, setConnecting] = useState<WizardPlatform | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(() =>
-    connectErrorMessage(initialError),
+    connectErrorMessage(initialError, initialErrorPlatform, initialErrorDetail),
   );
   const [noticeMsg, setNoticeMsg] = useState<string | null>(() =>
     connectNoticeMessage(initialNotice),
@@ -397,7 +462,11 @@ export function JoinStepConnect({
     // connect failed instead of the spinner silently vanishing (P2-2 desktop).
     // A payload with no errorReason (older popup / bare cancel) just clears the
     // spinner, exactly as before.
-    const onFailureSignal = (errorReason?: string | null) => {
+    const onFailureSignal = (
+      errorReason?: string | null,
+      platform?: string | null,
+      detail?: string | null,
+    ) => {
       // Mirror onSignal's guard EXACTLY (D3): an unrelated same-origin OAuth
       // failure firing while step 5 is mounted but no connect is pending here
       // must be ignored — otherwise it clears an in-flight spinner or paints a
@@ -408,7 +477,7 @@ export function JoinStepConnect({
       closeWatchRef.current = null;
       if (isMountedRef.current) {
         setConnecting(null);
-        const msg = connectErrorMessage(errorReason);
+        const msg = connectErrorMessage(errorReason, platform, detail);
         if (msg) setErrorMsg(msg);
       }
     };
@@ -419,11 +488,12 @@ export function JoinStepConnect({
         platform?: string;
         success?: boolean;
         errorReason?: string | null;
+        detail?: string | null;
         notice?: string | null;
       };
       if (data?.type !== "oauth_complete") return;
       if (data.success === false) {
-        onFailureSignal(data.errorReason);
+        onFailureSignal(data.errorReason, data.platform, data.detail);
         return;
       }
       onSignal(data.platform, true, data.notice);
@@ -435,10 +505,11 @@ export function JoinStepConnect({
           platform?: string;
           success?: boolean;
           errorReason?: string | null;
+          detail?: string | null;
           notice?: string | null;
         };
         if (parsed?.success === false) {
-          onFailureSignal(parsed.errorReason);
+          onFailureSignal(parsed.errorReason, parsed.platform, parsed.detail);
           return;
         }
         onSignal(parsed?.platform, true, parsed?.notice);

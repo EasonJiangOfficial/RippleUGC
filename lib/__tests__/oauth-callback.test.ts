@@ -115,6 +115,29 @@ describe("popupCloseOrRedirect — notice threading (D2 plan-downgrade rides the
   });
 });
 
+describe("popupCloseOrRedirect — detail threading (Post-For-Me failure slug)", () => {
+  it("carries a `detail` query param into BOTH the postMessage and storage payloads", async () => {
+    const body = await render(
+      "https://app.example.com/accounts?error=post_for_me_failed&detail=no_valid_accounts&platform=facebook",
+      "facebook",
+      false,
+    );
+    expect(body).toContain('"detail":"no_valid_accounts"'); // postMessage payload
+    expect(body).toContain('\\"detail\\":\\"no_valid_accounts\\"'); // storage payload
+    expect(body).toContain('"errorReason":"post_for_me_failed"');
+    expect(body).toContain('"success":false');
+  });
+
+  it("adds NO detail key when the fallback URL has no detail param (byte-shape unchanged for every non-PFM callback)", async () => {
+    const body = await render(
+      "https://app.example.com/accounts?error=instagram_denied",
+      "instagram",
+      false,
+    );
+    expect(body).not.toContain('"detail"');
+  });
+});
+
 describe("popupCloseOrRedirect — bound-elsewhere threading", () => {
   it("threads slot_occupied onto the postMessage payload AND the redirect URL", async () => {
     const body = await render(

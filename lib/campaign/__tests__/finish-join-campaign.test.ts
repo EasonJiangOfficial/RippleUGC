@@ -98,7 +98,12 @@ const CREATOR = "creator-1";
 const MASTER_ID = "master-a";
 const BRAND_ID = "brand-7";
 
-/** A brand-linked, unarchived, joinable, non-replica master. */
+/**
+ * A brand-SPONSORED, unarchived, joinable, non-replica master — brandId set AND
+ * brand.orgType a real (non-COMMUNITY) org, so isBrandSponsoredCampaign(master)
+ * is true (MASTER_SELECT loads brand.orgType, so the mock must too). This is the
+ * "brand-controlled, edits stripped" case.
+ */
 function brandMaster(over: Record<string, unknown> = {}) {
   return {
     id: MASTER_ID,
@@ -125,17 +130,44 @@ function brandMaster(over: Record<string, unknown> = {}) {
     tierEvaluationMode: "PER_VIDEO",
     defaultHashtags: "#brand #fixed",
     dailyVideos: 4,
+    requireApproval: false,
+    approvalMode: "NONE",
+    postIntervalMin: null,
+    brand: { orgType: "BRAND" },
     ...over,
   };
 }
 
-/** A STANDALONE (community) master — brandId null, isMaster true, fully editable. */
+/** A STANDALONE master — brandId null, isMaster true, fully editable. */
 function standaloneMaster(over: Record<string, unknown> = {}) {
   return brandMaster({
     id: "master-b",
     brandId: null,
+    brand: null,
     name: "Solo Run",
     description: "solo desc",
+    color: "#2563eb",
+    defaultHashtags: "#seed",
+    dailyVideos: 2,
+    paymentPerVideo: 10,
+    basePayMinViews: 0,
+    ...over,
+  });
+}
+
+/**
+ * A COMMUNITY-org master — brandId SET (so it carries a brand relationship /
+ * membership) but brand.orgType is COMMUNITY, so isBrandSponsoredCampaign(master)
+ * is FALSE. Its joiner owns hashtags/daily/pay/name exactly like a standalone
+ * master (the reported "daily video limit stuck at 2" bug). Full editability.
+ */
+function communityMaster(over: Record<string, unknown> = {}) {
+  return brandMaster({
+    id: "master-c",
+    brandId: "community-org-1",
+    brand: { orgType: "COMMUNITY" },
+    name: "Community Run",
+    description: "community desc",
     color: "#2563eb",
     defaultHashtags: "#seed",
     dailyVideos: 2,
@@ -280,6 +312,69 @@ describe("finishJoinOpenCampaign — (a) commit persists the joiner's edited val
       edits: { notes: "   " },
     });
     expect(txCampaignCreateMock.mock.calls[0][0].data.notes).toBeNull();
+  });
+});
+
+describe("finishJoinOpenCampaign — (a2) COMMUNITY-org master persists the joiner's edits", () => {
+  it("community master (brandId set, orgType COMMUNITY, dailyVideos=2): the joiner's edits (incl dailyVideos:3) land on the create; membership IS upserted", async () => {
+    txMasterFindFirstMock.mockResolvedValue(communityMaster());
+
+    const r = await finishJoinOpenCampaign({
+      creatorId: CREATOR,
+      masterCampaignId: "master-c",
+      edits: {
+        name: "My Community Run",
+        color: "#10b981",
+        defaultHashtags: "#seed #more",
+        // The reported bug: the master's dailyVideos is 2; the joiner raises it to 3.
+        dailyVideos: 3,
+        paymentPerVideo: 20,
+        basePayMinViews: 500,
+        notes: "post mornings",
+      },
+    });
+
+    expect(r.ok).toBe(true);
+    if (r.ok) expect(r.status).toBe("created");
+    expect(txCampaignCreateMock).toHaveBeenCalledTimes(1);
+    const data = txCampaignCreateMock.mock.calls[0][0].data;
+    // A COMMUNITY-org master is NOT brand-sponsored → the joiner's edits win,
+    // exactly like a standalone master (the fix for "daily limit stuck at 2").
+    expect(data.name).toBe("My Community Run");
+    expect(data.color).toBe("#10b981");
+    expect(data.defaultHashtags).toBe("#seed #more");
+    expect(data.dailyVideos).toBe(3);
+    expect(data.paymentPerVideo).toBe(20);
+    expect(data.basePayMinViews).toBe(500);
+    expect(data.notes).toBe("post mornings");
+    // It still carries a brandId (community membership tracking).
+    expect(data.brandId).toBe("community-org-1");
+    expect(data.masterCampaignId).toBe("master-c");
+    // Community carries NO brand-approval config (isBrandSponsoredCampaign false).
+    expect("requireApproval" in data).toBe(false);
+    // brandId set → the membership row IS upserted (unlike a standalone master).
+    expect(txBrandMembershipUpsertMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: {
+          brandId_creatorId: { brandId: "community-org-1", creatorId: CREATOR },
+        },
+        create: { brandId: "community-org-1", creatorId: CREATOR },
+      }),
+    );
+  });
+
+  it("community master with NO edits keeps the master's dailyVideos (untouched fields fall back to the master seed)", async () => {
+    txMasterFindFirstMock.mockResolvedValue(communityMaster());
+
+    await finishJoinOpenCampaign({
+      creatorId: CREATOR,
+      masterCampaignId: "master-c",
+    });
+
+    const data = txCampaignCreateMock.mock.calls[0][0].data;
+    // No edit for dailyVideos → the community master's own value (2) is copied.
+    expect(data.dailyVideos).toBe(2);
+    expect(data.defaultHashtags).toBe("#seed");
   });
 });
 

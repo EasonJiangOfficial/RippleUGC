@@ -66,7 +66,7 @@ const finishSchema = z.object({
         (val.match(/#\S+/g) ?? []).length <= 5,
       { message: "Maximum 5 hashtags allowed" },
     ),
-  dailyVideos: z.number().int().min(1).optional(),
+  dailyVideos: z.number().int().min(1).max(30).optional(),
   paymentPerVideo: z
     .number()
     .nonnegative()

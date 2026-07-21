@@ -17,9 +17,11 @@
  * accounts one-by-one. Rate-limited 5/hour per account, matching the creator-
  * side POST /api/accounts/[id]/sync guardrail (each sync is a full feed drain).
  */
+import { isAxiosError } from "axios";
 import { NextRequest, NextResponse } from "next/server";
 import { requireBrandSession } from "@/lib/brand-auth";
 import { prisma } from "@/lib/prisma";
+import { isPfm429, parseRetryAfterMs } from "@/lib/providers/pfm-backoff";
 import { syncPostsForAccount } from "@/lib/providers";
 import { checkRateLimit } from "@/lib/rate-limit";
 import { ensureFreshAccountToken } from "@/lib/token-refresh";
@@ -57,23 +59,30 @@ export async function POST(
     return NextResponse.json({ error: "Pay cycle not found" }, { status: 404 });
   }
 
-  // The account must be in THIS CYCLE's pay lens: attached to the SAME campaign
-  // as the cycle (not merely the same brand) and currently connected. Scoping
-  // to the cycle's own campaign — not brand-wide — means an account from a
-  // DIFFERENT campaign of the same brand can't be refreshed through this
-  // cycle's route. A creator's personal/no-campaign or another brand's account
-  // never matches → 404 (no cross-campaign/cross-tenant sync, no existence
-  // leak). The cycle already belongs to the caller's brand (checked above), so
-  // this stays within the brand.
+  // The account must be in THIS BRAND's pay lens: attached to a campaign owned
+  // by the authenticated brand and currently connected — the SAME brand-wide
+  // scope the roster route uses to list these accounts in the first place
+  // (`campaign: { brandId }`, see roster/route.ts). It must NOT be scoped to
+  // the cycle's own campaignId: pay cycles mint on the brand-owned MASTER
+  // campaign (lib/brand-campaign.ts) while creator accounts attach only to
+  // creator-owned REPLICA campaigns (attach-wizard-accounts refuses masters),
+  // so `campaignId === payCycle.campaignId` could NEVER match and the button
+  // 404'd for every real roster account. A creator's personal/no-campaign or
+  // another brand's account still never matches → 404 (no cross-tenant sync,
+  // no existence leak). The cycle already belongs to the caller's brand
+  // (checked above).
   const account = await prisma.connectedAccount.findFirst({
     where: {
       id: accountId,
-      campaignId: payCycle.campaignId,
+      campaign: { brandId: brandId! },
       disconnectedAt: null,
     },
   });
   if (!account) {
-    return NextResponse.json({ error: "Account not found" }, { status: 404 });
+    return NextResponse.json(
+      { error: "Account not found", code: "ACCOUNT_NOT_FOUND" },
+      { status: 404 },
+    );
   }
 
   // Spend guardrail: each refresh does a full feed drain (up to ~40 paid PFM
@@ -122,6 +131,31 @@ export async function POST(
       `[brand refresh-views] error syncing account ${accountId}:`,
       err,
     );
-    return NextResponse.json({ error: "Refresh failed" }, { status: 500 });
+    // Machine-readable taxonomy so the roster client can tell the operator
+    // WHAT happened instead of a generic failure: the prod PFM key 429s
+    // constantly, and a provider rate limit is "try again shortly", not
+    // "refresh is broken". Pass the upstream Retry-After through (normalized
+    // to delta-seconds) when PFM supplied one.
+    if (isPfm429(err)) {
+      const retryAfterMs = isAxiosError(err)
+        ? parseRetryAfterMs(err.response?.headers?.["retry-after"], Date.now())
+        : null;
+      return NextResponse.json(
+        {
+          error: "The posting provider is rate-limiting right now. Try again shortly.",
+          code: "PROVIDER_RATE_LIMITED",
+        },
+        {
+          status: 429,
+          ...(retryAfterMs !== null
+            ? { headers: { "Retry-After": String(Math.ceil(retryAfterMs / 1000)) } }
+            : {}),
+        },
+      );
+    }
+    return NextResponse.json(
+      { error: "Refresh failed", code: "SYNC_FAILED" },
+      { status: 500 },
+    );
   }
 }

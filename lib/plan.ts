@@ -38,6 +38,22 @@ export type Plan = "FREE" | "PRO" | "MAX" | "ULTRA" | "ADMIN";
  */
 export const ADMIN_OVERRIDE_SUBSCRIPTION_ID = "admin-override";
 
+/**
+ * Sentinel `stripeSubscriptionId` written when a dual-account creator opt-in
+ * (POST /api/user/enable-creator) places a qualifying manager/owner staff or
+ * org-owner row on the PERMANENT MAX plan (owner directive: staff who create a
+ * creator account start on Max, forever — not a lapsing 7-day trial).
+ *
+ * It is handled EXACTLY like {@link ADMIN_OVERRIDE_SUBSCRIPTION_ID}: non-null so
+ * `needsTrialDecision` (lib/trial-gate.ts) and `effectivePlan` treat the user as
+ * "subscribed" (plan=MAX never demotes to FREE at trial-end), but NOT a real
+ * `sub_` id, so `syncPlanFromStripe` skips it — there is no Stripe subscription
+ * to reconcile and a sync must never clobber this grant back to FREE.
+ * `isRealStripeSubscriptionId` returns false for it, so every "real payer" gate
+ * (checkout, billing, reconcile) already classifies it as a non-Stripe grant.
+ */
+export const DUAL_ACCOUNT_SUBSCRIPTION_ID = "dual-account-max";
+
 export type LimitCheckResult =
   | { allowed: true }
   | { allowed: false; reason: string };
@@ -398,6 +414,13 @@ export async function syncPlanFromStripe(userId: string): Promise<SyncPlanResult
   // Manual operator grant — there is no real Stripe subscription to reconcile,
   // and syncing must never downgrade it. See the constant's doc comment.
   if (user.stripeSubscriptionId === ADMIN_OVERRIDE_SUBSCRIPTION_ID)
+    return { success: true };
+  // Dual-account permanent-MAX grant — same treatment as admin-override: no
+  // Stripe subscription exists behind this sentinel, so a sync must never
+  // clobber the granted MAX plan back to FREE (a dual-account user who ALSO
+  // carries a stripeCustomerId from a past checkout would otherwise fall through
+  // to the active-sub lookup and get downgraded). See the constant's doc comment.
+  if (user.stripeSubscriptionId === DUAL_ACCOUNT_SUBSCRIPTION_ID)
     return { success: true };
   if (!user.stripeCustomerId) return { success: true };
 

@@ -56,7 +56,11 @@ import type {
   SyncResult,
 } from "./types";
 import { pfmRequest } from "./pfm-request";
-import { isRetryablePfmError, isPfm429 } from "./pfm-backoff";
+import {
+  isRetryablePfmError,
+  isPfm429,
+  parseRetryAfterMs,
+} from "./pfm-backoff";
 import { PfmPublishPendingError } from "./pfm-errors";
 import {
   legacyFacebookPlatformPostId,
@@ -1145,6 +1149,13 @@ async function fetchAllPostForMeResults(
   return (res.data?.data ?? []).filter((r) => r.post_id === socialPostId);
 }
 
+/** Hard ceiling on the extra wait a single feed-page retry can add — bounds
+ * the total added latency of a full drain (one retry per page, ≤5s each) even
+ * if PFM sends a large `Retry-After`. Mirrors the reconcile-path bound. */
+const MAX_FEED_PAGE_RETRY_WAIT_MS = 5_000;
+/** Fallback wait when PFM 429s/5xxs with no (or unparseable) `Retry-After`. */
+const DEFAULT_FEED_PAGE_RETRY_WAIT_MS = 1_000;
+
 async function fetchSocialAccountFeed(
   providerAccountId: string,
   incremental?: IncrementalSyncOptions,
@@ -1192,14 +1203,47 @@ async function fetchSocialAccountFeed(
       limit: String(PAGE_LIMIT),
     };
     if (cursor) params.cursor = cursor;
-    const res = await axios.get<PfmFeedResponse>(
-      `${getApiBase()}/v1/social-account-feeds/${encodeURIComponent(providerAccountId)}`,
-      {
-        headers: pfmHeaders(),
-        timeout: REQUEST_TIMEOUT_MS,
-        params,
-      },
-    );
+    const getPage = () =>
+      axios.get<PfmFeedResponse>(
+        `${getApiBase()}/v1/social-account-feeds/${encodeURIComponent(providerAccountId)}`,
+        {
+          headers: pfmHeaders(),
+          timeout: REQUEST_TIMEOUT_MS,
+          params,
+        },
+      );
+
+    // ONE bounded retry per page on a transient error (429 / 5xx / network —
+    // the feed GET is idempotent, so a retry can't duplicate anything). The
+    // prod PFM key 429s constantly, and before this a single 429 anywhere in
+    // an up-to-40-page drain aborted the ENTIRE account sync — in both the
+    // brand "Refresh views" path and the nightly worker. Honors `Retry-After`
+    // capped at {@link MAX_FEED_PAGE_RETRY_WAIT_MS}; a second failure on the
+    // SAME page propagates and aborts the account sync exactly as before
+    // (same shape as fetchPfmSocialAccountsWithRetry in pfm-reconcile.ts).
+    let res: Awaited<ReturnType<typeof getPage>>;
+    try {
+      res = await getPage();
+    } catch (err) {
+      if (!isPfm429(err) && !isRetryablePfmError(err)) throw err;
+
+      const retryAfterMs = isAxiosError(err)
+        ? parseRetryAfterMs(err.response?.headers?.["retry-after"], Date.now())
+        : null;
+      const waitMs = Math.min(
+        MAX_FEED_PAGE_RETRY_WAIT_MS,
+        retryAfterMs ?? DEFAULT_FEED_PAGE_RETRY_WAIT_MS,
+      );
+      console.warn(
+        `[POST_FOR_ME sync] account=${providerAccountId} feed page ${page} transient error — one bounded retry`,
+        {
+          status: isAxiosError(err) ? (err.response?.status ?? null) : null,
+          waitMs,
+        },
+      );
+      await sleep(waitMs);
+      res = await getPage();
+    }
     const pageItems = res.data?.data ?? [];
 
     for (const item of pageItems) {

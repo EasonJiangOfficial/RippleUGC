@@ -136,13 +136,20 @@ function formatAgo(iso: string, nowMs: number = Date.now()): string {
  * OR when a creator with accounts has never been stamped (null) — both mean a
  * snapshot right now might count stale views. `oldest` is null when no creator
  * has any in-lens account/post yet.
+ *
+ * `oldestName` names the creator holding that MIN watermark. The banner's min
+ * rollup is intentional (a snapshot is only as fresh as its stalest creator),
+ * but rendered bare it read as "refresh is broken" when one laggard dragged
+ * the roster-wide line down while every row showed a fresh per-creator MAX —
+ * naming the anchor makes the min semantics legible.
  */
 function computeRosterFreshness(
   creators: RosterCreator[],
   nowMs: number = Date.now(),
-): { oldest: string | null; stale: boolean } {
+): { oldest: string | null; oldestName: string | null; stale: boolean } {
   let oldestMs = Infinity;
   let oldestIso: string | null = null;
+  let oldestName: string | null = null;
   let sawNull = false;
   for (const c of creators) {
     if (c.accounts.length === 0) continue; // no accounts → nothing to refresh
@@ -154,10 +161,57 @@ function computeRosterFreshness(
     if (Number.isFinite(ms) && ms < oldestMs) {
       oldestMs = ms;
       oldestIso = c.viewsSyncedAt;
+      oldestName = c.name;
     }
   }
   const stale = sawNull || (oldestIso !== null && nowMs - oldestMs > VIEWS_STALE_MS);
-  return { oldest: oldestIso, stale };
+  return { oldest: oldestIso, oldestName, stale };
+}
+
+/**
+ * Per-account outcome tally of one "Refresh views" loop. Every attempted
+ * account lands in exactly one bucket, so ok+rateLimited+notFound+failed ===
+ * the number of accounts attempted. Drives the post-loop outcome line — the
+ * loop is deliberately never silent (the old bare `catch {}` made 100%-failing
+ * refreshes look like successes for a year).
+ */
+interface RefreshOutcome {
+  ok: number;
+  rateLimited: number;
+  notFound: number;
+  failed: number;
+}
+
+/** Human copy + tone for the post-refresh outcome line. */
+function refreshOutcomeLine(o: RefreshOutcome): {
+  text: string;
+  hint: string | null;
+  tone: "success" | "warn" | "error";
+} {
+  const total = o.ok + o.rateLimited + o.notFound + o.failed;
+  if (o.ok === total) {
+    return {
+      text: `Refreshed ${total} account${total === 1 ? "" : "s"}`,
+      hint: null,
+      tone: "success",
+    };
+  }
+  const parts: string[] = [];
+  if (o.rateLimited > 0) parts.push(`${o.rateLimited} rate-limited`);
+  if (o.failed > 0) parts.push(`${o.failed} failed`);
+  if (o.notFound > 0) parts.push(`${o.notFound} not found`);
+  return {
+    text: `Refreshed ${o.ok} of ${total} accounts — ${parts.join(", ")}`,
+    // Rate-limited ≠ broken: the per-account refresh cap is 5/hour, so the
+    // right advice is "wait", distinct from hard failures.
+    hint:
+      o.rateLimited > 0
+        ? "Rate-limited accounts can be refreshed again in about an hour."
+        : null,
+    // Only-rate-limited misses are a "wait it out" amber; any hard failure
+    // (error / vanished account) is red.
+    tone: o.failed + o.notFound > 0 ? "error" : "warn",
+  };
 }
 
 function payoutBadge(status: RosterPayoutStatus) {
@@ -229,12 +283,23 @@ export function PaymentsCreatorRoster({ cycle }: PaymentsCreatorRosterProps) {
     done: number;
     total: number;
   } | null>(null);
+  // Outcome of the LAST completed refresh loop. null until a loop finishes;
+  // cleared when a new loop starts or the cycle changes.
+  const [refreshOutcome, setRefreshOutcome] = useState<RefreshOutcome | null>(
+    null,
+  );
+  // Generation guard for the refresh loop: switching cycles mid-loop must not
+  // let the stale loop keep POSTing, stamp its progress/outcome under the new
+  // cycle, or refetch the OLD cycle's roster over the new one.
+  const refreshSeq = useRef(0);
 
   useEffect(() => {
+    refreshSeq.current++;
     setRoster(null);
     setError("");
     setExpandedId(null);
     setRefreshProgress(null);
+    setRefreshOutcome(null);
   }, [cycle.id]);
 
   // Monotonic request id: rapid cycle switches fire overlapping fetches, and
@@ -285,15 +350,20 @@ export function PaymentsCreatorRoster({ cycle }: PaymentsCreatorRosterProps) {
   // ONE account per request (serverless-timeout-safe by construction), then
   // reload the roster so the freshness + owed totals reflect the new views.
   // Rate-limited (429) or errored accounts are skipped so one stuck account
-  // never blocks the rest.
+  // never blocks the rest — but every account's result is TALLIED and the
+  // outcome is surfaced after the loop (never silent: the previous bare
+  // `catch {}` + unchecked res.ok hid a 100% failure rate for a year).
   const handleRefreshViews = useCallback(async () => {
     if (!roster) return;
     const accountIds = roster.creators.flatMap((c) => c.accounts.map((a) => a.id));
     if (accountIds.length === 0) return;
+    const seq = ++refreshSeq.current;
+    setRefreshOutcome(null);
     setRefreshProgress({ done: 0, total: accountIds.length });
+    const tally: RefreshOutcome = { ok: 0, rateLimited: 0, notFound: 0, failed: 0 };
     for (let i = 0; i < accountIds.length; i++) {
       try {
-        await fetch(
+        const res = await fetch(
           `/api/brand/pay-cycles/${encodeURIComponent(cycle.id)}/refresh-views`,
           {
             method: "POST",
@@ -301,20 +371,50 @@ export function PaymentsCreatorRoster({ cycle }: PaymentsCreatorRosterProps) {
             body: JSON.stringify({ accountId: accountIds[i] }),
           },
         );
+        if (res.ok) {
+          tally.ok++;
+        } else {
+          // Machine-readable taxonomy from the route: 429 covers BOTH the
+          // route's own 5/hour/account cap and the provider's rate limit
+          // (code PROVIDER_RATE_LIMITED); a missing/unknown code is a hard
+          // failure.
+          const body = (await res.json().catch(() => ({}))) as {
+            code?: unknown;
+          };
+          const code = typeof body.code === "string" ? body.code : null;
+          if (res.status === 429 || code === "PROVIDER_RATE_LIMITED") {
+            tally.rateLimited++;
+          } else if (code === "ACCOUNT_NOT_FOUND") {
+            tally.notFound++;
+          } else {
+            tally.failed++;
+          }
+        }
       } catch {
-        // Skip a failed/blocked account — refresh the rest.
+        // Network-level failure on ONE account never aborts the rest.
+        tally.failed++;
       }
+      // The user switched cycles mid-loop: stop POSTing for the old cycle and
+      // leave the new cycle's state alone (the cycle-change effect already
+      // cleared progress/outcome).
+      if (refreshSeq.current !== seq) return;
       setRefreshProgress({ done: i + 1, total: accountIds.length });
     }
+    if (refreshSeq.current !== seq) return;
+    setRefreshOutcome(tally);
     await fetchRoster(true);
-    setRefreshProgress(null);
+    if (refreshSeq.current === seq) setRefreshProgress(null);
   }, [roster, cycle.id, fetchRoster]);
 
   const frozen = roster?.mode === "frozen";
   const refreshing = refreshProgress !== null;
   const freshness = roster
     ? computeRosterFreshness(roster.creators)
-    : { oldest: null as string | null, stale: false };
+    : {
+        oldest: null as string | null,
+        oldestName: null as string | null,
+        stale: false,
+      };
   const hasAnyAccount = roster
     ? roster.creators.some((c) => c.accounts.length > 0)
     : false;
@@ -390,7 +490,11 @@ export function PaymentsCreatorRoster({ cycle }: PaymentsCreatorRosterProps) {
                       }
                     >
                       {freshness.oldest
-                        ? `Views last refreshed ${formatAgo(freshness.oldest)}`
+                        ? `Views last refreshed ${formatAgo(freshness.oldest)}${
+                            freshness.oldestName
+                              ? ` (oldest: ${freshness.oldestName})`
+                              : ""
+                          }`
                         : "Views haven't been refreshed yet"}
                     </span>
                     {freshness.stale && (
@@ -399,6 +503,29 @@ export function PaymentsCreatorRoster({ cycle }: PaymentsCreatorRosterProps) {
                         counted.
                       </span>
                     )}
+                    {refreshOutcome &&
+                      (() => {
+                        const line = refreshOutcomeLine(refreshOutcome);
+                        const toneCls =
+                          line.tone === "success"
+                            ? "text-emerald-600 dark:text-emerald-400"
+                            : line.tone === "warn"
+                              ? "text-amber-700 dark:text-amber-300"
+                              : "text-red-600 dark:text-red-400";
+                        return (
+                          <span
+                            data-testid="refresh-outcome"
+                            className={`block font-medium ${toneCls}`}
+                          >
+                            {line.text}
+                            {line.hint && (
+                              <span className="block font-normal text-themed-dim">
+                                {line.hint}
+                              </span>
+                            )}
+                          </span>
+                        );
+                      })()}
                   </>
                 )}
               </div>
@@ -474,7 +601,7 @@ export function PaymentsCreatorRoster({ cycle }: PaymentsCreatorRosterProps) {
                       </div>
                     </div>
                   </div>
-                  <div className="flex items-center gap-3 shrink-0">
+                  <div className="flex flex-wrap items-center justify-end gap-3">
                     {creator.connectStatus &&
                       connectChip(creator.connectStatus)}
                     {payoutBadge(creator.payoutStatus)}

@@ -250,3 +250,44 @@ describe("finish-commit route — input validation", () => {
     );
   });
 });
+
+// Server-side dailyVideos cap (DoS hardening): the wizard clamps client-side
+// (MAX_DAILY_VIDEOS = 10, components/onboarding/wizard-core.ts) and the
+// campaign detail page clamps to 30, but this route's finishSchema previously
+// accepted ANY int >= 1 — a hostile dailyVideos:1e9 reaches
+// lib/drive/custom-times.ts's `for (let i = 0; i < dailyVideos; i++)`, which
+// allocates a ~1e9-element array (OOM). 30 mirrors the most permissive
+// existing UI clamp.
+describe("finish-commit route — dailyVideos server-side cap", () => {
+  it("dailyVideos: 1_000_000_000 → 400, commit never runs", async () => {
+    const res = await POST(req({ dailyVideos: 1_000_000_000 }), params());
+    expect(res.status).toBe(400);
+    expect(finishJoinOpenCampaignMock).not.toHaveBeenCalled();
+  });
+
+  it("dailyVideos: 30 (the cap) → accepted and forwarded", async () => {
+    finishJoinOpenCampaignMock.mockResolvedValue({
+      ok: true,
+      status: "created",
+      campaign: { id: "replica-1", name: "Solo Run" },
+    });
+    const res = await POST(req({ dailyVideos: 30 }), params());
+    expect(res.status).toBe(201);
+    expect(finishJoinOpenCampaignMock).toHaveBeenCalledWith(
+      expect.objectContaining({ edits: expect.objectContaining({ dailyVideos: 30 }) }),
+    );
+  });
+
+  it("dailyVideos: 10 (regression — the wizard's client-side default cap) → accepted", async () => {
+    finishJoinOpenCampaignMock.mockResolvedValue({
+      ok: true,
+      status: "created",
+      campaign: { id: "replica-1", name: "Solo Run" },
+    });
+    const res = await POST(req({ dailyVideos: 10 }), params());
+    expect(res.status).toBe(201);
+    expect(finishJoinOpenCampaignMock).toHaveBeenCalledWith(
+      expect.objectContaining({ edits: expect.objectContaining({ dailyVideos: 10 }) }),
+    );
+  });
+});

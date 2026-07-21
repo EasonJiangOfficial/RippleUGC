@@ -495,7 +495,7 @@ export function BrandCreatorsLeaderboard({
                 {/* Actions — View-as (read-only impersonation, unchanged) plus,
                     for owners/managers when NOT impersonating, a destructive
                     Remove that opens the page's confirm dialog. */}
-                <td className="px-4 py-3 text-right">
+                <td className="whitespace-nowrap px-4 py-3 text-right">
                   {/* Actions live "outside" the row-navigation: a click here
                       must run the button, never open the detail page. */}
                   <div

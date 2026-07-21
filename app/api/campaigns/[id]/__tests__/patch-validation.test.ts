@@ -382,3 +382,34 @@ describe("PATCH /api/campaigns/[id] — non-finite / absurd numbers (finding 5)"
     expect(mocks.prisma.campaign.update).not.toHaveBeenCalled();
   });
 });
+
+// Server-side dailyVideos cap (DoS hardening): the wizard clamps client-side
+// (MAX_DAILY_VIDEOS = 10) and the campaign detail page clamps to 30, but this
+// route previously accepted ANY int >= 1 — a hostile dailyVideos:1e9 reaches
+// lib/drive/custom-times.ts's `for (let i = 0; i < dailyVideos; i++)`, which
+// allocates a ~1e9-element array (OOM). 30 mirrors the most permissive
+// existing UI clamp so no legitimate current behavior changes.
+describe("PATCH /api/campaigns/[id] — dailyVideos server-side cap", () => {
+  it("rejects dailyVideos: 1_000_000_000 with 400, no write", async () => {
+    const res = await PATCH(
+      patchReq({ dailyVideos: 1_000_000_000 }),
+      params(),
+    );
+    expect(res.status).toBe(400);
+    expect(mocks.prisma.campaign.update).not.toHaveBeenCalled();
+  });
+
+  it("accepts dailyVideos: 30 (the cap)", async () => {
+    const res = await PATCH(patchReq({ dailyVideos: 30 }), params());
+    expect(res.status).toBe(200);
+    const call = mocks.prisma.campaign.update.mock.calls[0][0];
+    expect(call.data.dailyVideos).toBe(30);
+  });
+
+  it("accepts dailyVideos: 10 (regression — the wizard's client-side default cap)", async () => {
+    const res = await PATCH(patchReq({ dailyVideos: 10 }), params());
+    expect(res.status).toBe(200);
+    const call = mocks.prisma.campaign.update.mock.calls[0][0];
+    expect(call.data.dailyVideos).toBe(10);
+  });
+});

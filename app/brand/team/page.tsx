@@ -281,7 +281,7 @@ export default function BrandTeamPage() {
             {team.map((member) => (
               <div
                 key={member.id}
-                className="flex items-center gap-4 p-3 rounded-lg surface-secondary"
+                className="flex flex-wrap items-center gap-x-4 gap-y-2 p-3 rounded-lg surface-secondary"
               >
                 {member.image ? (
                   // eslint-disable-next-line @next/next/no-img-element

@@ -37,20 +37,32 @@ export type ToggleCreatorResult =
        */
       sessionRefreshed: boolean;
       /**
-       * True ONLY when this enable ALSO granted a fresh 7-day MAX trial (a
-       * first-time creator-facet enable on a below-MAX account — owner directive
-       * #77). Omitted/absent otherwise, so callers can show "your MAX trial has
-       * started" copy only when it actually did. Never set on disable.
+       * True when this enable placed the account on the PERMANENT MAX plan (a
+       * qualifying manager/owner enable on a non-payer row — owner directive) OR
+       * the account was already at MAX-or-better. Callers show "on the Max plan"
+       * copy when true. Absent/false when a real Stripe payer's billing was left
+       * untouched instead. Never set on disable.
        */
-      trialGranted?: boolean;
-      /** ISO end of the granted trial, when `trialGranted` is true. */
-      trialEndsAt?: string;
+      maxGranted?: boolean;
+      /**
+       * Optional server-supplied note (e.g. "your existing paid plan is
+       * unchanged" for a real Stripe payer). Present only when the endpoint
+       * returned one; callers may surface it verbatim. Never set on disable.
+       */
+      message?: string;
     }
   | {
       /** The DB write did NOT happen (network error or non-2xx response). */
       ok: false;
       /** User-facing error message (endpoint-supplied when available). */
       error: string;
+      /**
+       * HTTP status of the non-2xx response, when there was one (absent for a
+       * network/fetch failure). Lets callers branch on it — e.g. the
+       * /enable-creator bridge renders a distinct "ask a manager/owner" blocked
+       * state on 403 (role-gate rejection) rather than a generic error.
+       */
+      status?: number;
     };
 
 /** Refresh the session, retrying exactly once on failure. */
@@ -93,27 +105,28 @@ export async function toggleCreatorAccount(
 
   if (!res.ok) {
     const data = (await res.json().catch(() => ({}))) as { error?: string };
-    return { ok: false, error: data.error ?? GENERIC_ERROR };
+    return { ok: false, error: data.error ?? GENERIC_ERROR, status: res.status };
   }
 
-  // Read the success body for the (optional) MAX-trial grant signal. Best-effort:
-  // a malformed/empty body must never turn a landed write into a failure.
+  // Read the success body for the (optional) permanent-MAX placement signal.
+  // Best-effort: a malformed/empty body must never turn a landed write into a
+  // failure.
   const body = (await res.json().catch(() => ({}))) as {
-    trialGranted?: boolean;
-    trialEndsAt?: string;
+    maxGranted?: boolean;
+    message?: string;
   };
 
   const sessionRefreshed = await refreshSessionWithOneRetry(refresh);
-  // Only surface the grant on ENABLE, and only when the server actually granted
-  // — so callers show "MAX trial started" copy precisely when it happened.
-  if (enable && body.trialGranted === true) {
+  // The MAX placement + server message are ENABLE-only concepts — never surface
+  // them on a disable, even if the body somehow carries them.
+  if (enable) {
     return {
       ok: true,
       enabled: true,
       sessionRefreshed,
-      trialGranted: true,
-      ...(body.trialEndsAt ? { trialEndsAt: body.trialEndsAt } : {}),
+      ...(body.maxGranted === true ? { maxGranted: true } : {}),
+      ...(body.message ? { message: body.message } : {}),
     };
   }
-  return { ok: true, enabled: enable, sessionRefreshed };
+  return { ok: true, enabled: false, sessionRefreshed };
 }

@@ -223,6 +223,66 @@ describe("recordFingerprintAndEnforce", () => {
     );
   });
 
+  it("STATE HYGIENE: the demotion CLEARS a non-real grant sentinel in the same write", async () => {
+    // A permanently-placed dual account (plan MAX + 'dual-account-max') that
+    // later trips the rail must not be left as {FREE + sentinel} — that dead-end
+    // shape read as "already at MAX-or-better" to the placement decision while
+    // effectivePlan resolved FREE, with no self-serve path back.
+    prismaMock.socialAccountFingerprint.findUnique.mockResolvedValue({ firstUserId: "u-old" });
+    prismaMock.user.findUnique
+      .mockResolvedValueOnce({ stripeSubscriptionId: null }) // original owner
+      .mockResolvedValueOnce({
+        plan: "MAX",
+        stripeSubscriptionId: "dual-account-max",
+      }); // connecting user
+    const res = await recordFingerprintAndEnforce(args);
+    expect(res.recycled).toBe(true);
+    expect(prismaMock.user.update).toHaveBeenCalledWith({
+      where: { id: "u-new" },
+      data: {
+        plan: "FREE",
+        trialEndsAt: null,
+        trialDecisionMade: true,
+        creatorTrialGrantedAt: expect.any(Date),
+        stripeSubscriptionId: null,
+      },
+    });
+  });
+
+  it("STATE HYGIENE: the admin-override sentinel is cleared the same way", async () => {
+    prismaMock.socialAccountFingerprint.findUnique.mockResolvedValue({ firstUserId: "u-old" });
+    prismaMock.user.findUnique
+      .mockResolvedValueOnce({ stripeSubscriptionId: null })
+      .mockResolvedValueOnce({
+        plan: "FREE",
+        stripeSubscriptionId: "admin-override",
+      });
+    await recordFingerprintAndEnforce(args);
+    const call = prismaMock.user.update.mock.calls[0][0] as {
+      data: Record<string, unknown>;
+    };
+    expect(call.data.stripeSubscriptionId).toBeNull();
+  });
+
+  it("STATE HYGIENE: a REAL sub_ id is NEVER cleared by the demotion", async () => {
+    // A paying subscriber's anchor belongs to Stripe (syncPlanFromStripe), not
+    // to this rail — the demotion write must not carry the key at all.
+    prismaMock.socialAccountFingerprint.findUnique.mockResolvedValue({ firstUserId: "u-old" });
+    prismaMock.user.findUnique
+      .mockResolvedValueOnce({ stripeSubscriptionId: null }) // original owner
+      .mockResolvedValueOnce({
+        plan: "PRO",
+        stripeSubscriptionId: "sub_realPayer123",
+      }); // connecting user
+    const res = await recordFingerprintAndEnforce(args);
+    expect(res.recycled).toBe(true);
+    const call = prismaMock.user.update.mock.calls[0][0] as {
+      data: Record<string, unknown>;
+    };
+    expect(call.data).not.toHaveProperty("stripeSubscriptionId");
+    expect(call.data.plan).toBe("FREE");
+  });
+
   it.each(["FREE", "PRO", "MAX"] as const)(
     "a %s connecting user is STILL recycled to FREE (non-ULTRA is unaffected), no alert",
     async (connectingPlan) => {
