@@ -980,8 +980,8 @@ function CreatePostPageInner() {
           fully self-gating (focus mode, org/creator hide prefs). */}
       <CreatorWorkspaceHub />
 
-      {/* ─── Tab Switcher (sticky) ────────────────────────────────────── */}
-      <div className="sticky top-0 z-10 -mx-2 px-2 py-2 backdrop-blur-md bg-[var(--background)]/70 border-b border-themed">
+      {/* ─── Tab Switcher (sticky) — Connect posting source shares the row ── */}
+      <div className="sticky top-0 z-10 -mx-2 px-2 py-2 backdrop-blur-md bg-[var(--background)]/70 border-b border-themed flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-1 surface-secondary border border-themed rounded-xl p-1 w-fit">
           {([
             { key: "plan" as const, label: "Plan", icon: ListVideo },
@@ -1008,6 +1008,17 @@ function CreatePostPageInner() {
             );
           })}
         </div>
+        {activeTab === "plan" && (
+          <Button
+            type="button"
+            variant="primary"
+            size="sm"
+            onClick={() => setSourceModalOpen(true)}
+          >
+            <HardDrive className="w-4 h-4 mr-1.5" />
+            Connect posting source
+          </Button>
+        )}
       </div>
 
       {activeTab === "calendar" ? (
@@ -1044,21 +1055,9 @@ function CreatePostPageInner() {
         )
       ) : (
         <>
-      {/* ─── Connect posting source — compact entry. The Google Drive
-          Auto-Post hero block that used to sit here moved verbatim into the
-          modal below (owner directive: declutter the page). ─── */}
-      <div>
-        <Button
-          type="button"
-          variant="primary"
-          size="sm"
-          onClick={() => setSourceModalOpen(true)}
-        >
-          <HardDrive className="w-4 h-4 mr-1.5" />
-          Connect posting source
-        </Button>
-      </div>
-
+      {/* Connect posting source lives in the sticky tab row above (owner
+          directive); the Google Drive Auto-Post hero opens in the modal
+          below. */}
       <Modal
         isOpen={sourceModalOpen}
         onClose={() => setSourceModalOpen(false)}
