@@ -55,6 +55,7 @@ import { openOAuthPopup } from "@/lib/oauth-popup";
 import { deriveCounterView, type UploadLimit } from "@/lib/planner/upload-counter";
 import { COMMUNITY_ORG_TYPE } from "@/lib/community/constants";
 import { CreatorEditorRoster } from "@/components/editor/CreatorEditorRoster";
+import { CreatorWorkspaceHub } from "@/components/creator/CreatorWorkspaceHub";
 
 import { TikTokIcon } from "@/components/ui/PlatformIcon";
 
@@ -900,6 +901,12 @@ export default function CreatePostPage() {
           );
         })()}
       </div>
+
+      {/* Roadmap + to-dos/weekly-goals hub — moved here from the Analytics
+          page (owner directive): Auto Posting is the creator home, so the
+          onboarding/working surface lives where creators land. The hub is
+          fully self-gating (focus mode, org/creator hide prefs). */}
+      <CreatorWorkspaceHub />
 
       {/* ─── Tab Switcher (sticky) ────────────────────────────────────── */}
       <div className="sticky top-0 z-10 -mx-2 px-2 py-2 backdrop-blur-md bg-[var(--background)]/70 border-b border-themed">
