@@ -107,7 +107,7 @@ describe("LoginPage (redesigned) credential flow", () => {
         password: "hunter2!",
       }),
     );
-    await waitFor(() => expect(mockPush).toHaveBeenCalledWith("/dashboard"));
+    await waitFor(() => expect(mockPush).toHaveBeenCalledWith("/posts/create"));
     expect(mockRefresh).toHaveBeenCalled();
   });
 
@@ -186,7 +186,7 @@ describe("LoginPage (redesigned) Google OAuth", () => {
 
     await waitFor(() =>
       expect(mockSignIn).toHaveBeenCalledWith("google", {
-        callbackUrl: "/dashboard",
+        callbackUrl: "/posts/create",
       }),
     );
     // No credential gate for OAuth.

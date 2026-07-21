@@ -78,6 +78,8 @@ interface DashboardData {
   canRefresh: boolean;
   plan?: string;
   recentPosts: any[];
+  /** All-time top PlatformPosts by views (CreatorTopVideosGrid shape). */
+  topPosts?: any[];
   campaigns: any[];
 }
 
