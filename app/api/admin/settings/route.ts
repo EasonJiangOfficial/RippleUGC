@@ -90,8 +90,21 @@ const patchSchema = z.object({
   maintenanceMode: z.boolean().optional(),
   // Master switch for automatic Stripe Connect creator payouts (default ON).
   stripeConnectEnabled: z.boolean().optional(),
-  // Master switch for the automatic Wise batch-payout lane (default ON). INDEPENDENT
-  // of stripeConnectEnabled — Wise pays from the brand's OWN balance, a separate rail.
+  // Wise-launch switches (spec 3.1), CANONICAL Prisma field names, seeded OFF:
+  //   • wiseAutoBatchEnabled — gates the AUTOMATIC Wise batch lane only.
+  //   • wiseAllSendsEnabled  — the GLOBAL emergency stop for EVERY Wise send incl. manual.
+  wiseAutoBatchEnabled: z.boolean().optional(),
+  wiseAllSendsEnabled: z.boolean().optional(),
+  // Per-brand Wise-launch allowlist (spec 3.1): a BOUNDED array of brand ids. Empty ⇒
+  // nobody launched (fail-closed). Entries are trimmed, de-duped, and capped on write.
+  payoutLaunchAllowlist: z
+    .array(z.string().trim().min(1).max(200))
+    .max(1000)
+    .optional(),
+  // LEGACY alias (pre-rename): still accepted so an un-migrated admin client keeps working.
+  // The DB column rename was additive (`wiseAutoBatchEnabled @map("wisePayoutsEnabled")`),
+  // so writing this KEY straight to Prisma would be an unknown-argument error — it is
+  // NORMALIZED to wiseAutoBatchEnabled in the handler (canonical wins if both are sent).
   wisePayoutsEnabled: z.boolean().optional(),
   // Inspiration settings
   inspirationAutoRefresh: z.boolean().optional(),
@@ -144,6 +157,33 @@ async function patchHandler(req: NextRequest) {
   if (updateData.refreshOrchestratorHour !== undefined) {
     updateData.inspirationRefreshHour = updateData.refreshOrchestratorHour;
     updateData.autoRefreshHour = updateData.refreshOrchestratorHour;
+  }
+
+  // Normalize the legacy Wise switch alias → the canonical Prisma field. Writing the legacy
+  // KEY (`wisePayoutsEnabled`) to Prisma would be an unknown-argument error post-rename; the
+  // canonical `wiseAutoBatchEnabled` wins if BOTH are sent. Never persist the legacy key.
+  if (updateData.wisePayoutsEnabled !== undefined) {
+    if (updateData.wiseAutoBatchEnabled === undefined) {
+      updateData.wiseAutoBatchEnabled = updateData.wisePayoutsEnabled;
+    }
+    delete updateData.wisePayoutsEnabled;
+  }
+
+  // Canonicalize the launch allowlist on write: trim, drop empties, de-dupe (order-stable),
+  // so the stored array is unambiguous and the fail-closed membership test can never
+  // disagree with what the admin saw.
+  if (Array.isArray(updateData.payoutLaunchAllowlist)) {
+    const seen = new Set<string>();
+    updateData.payoutLaunchAllowlist = (
+      updateData.payoutLaunchAllowlist as string[]
+    ).reduce<string[]>((out, raw) => {
+      const id = raw.trim();
+      if (id && !seen.has(id)) {
+        seen.add(id);
+        out.push(id);
+      }
+      return out;
+    }, []);
   }
 
   const updated = await prisma.siteSettings.upsert({

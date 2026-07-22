@@ -26,6 +26,11 @@ import { isConnectManagedPayout } from "@/lib/stripe/connect-guard";
 import { acquirePayCycleBoundaryLock } from "@/lib/pay-cycle-boundary-lock";
 import { recordAlert } from "@/lib/alerts/record";
 import { ALERT_SOURCES, ALERT_CODES } from "@/lib/alerts/registry";
+import {
+  assertPayoutLaunchAllowed,
+  PayoutLaunchBlockedError,
+} from "@/lib/payout/launch-gate";
+import { getWiseAllSendsEnabled } from "@/lib/site-settings";
 
 interface WisePayoutDetails {
   wiseEmail?: string;
@@ -67,6 +72,22 @@ export async function POST(
   // COMMUNITY orgs are metrics-only — no payouts.
   const communityBlocked = await blockIfCommunityOrg(brandId!);
   if (communityBlocked) return communityBlocked;
+
+  // C1 (spec 3.1 / §6 invariant 1): the LAUNCH GATE, fail-closed, BEFORE any Payment read
+  // or credential decrypt. A brand not in the per-brand Wise allowlist can never initiate a
+  // manual Wise send — the manual Pay Now lane is subject to the SAME allowlist as the
+  // automatic batch (rail MANUAL_WISE). A blocked call does zero DB/provider work.
+  try {
+    await assertPayoutLaunchAllowed(brandId!, "MANUAL_WISE");
+  } catch (err) {
+    if (err instanceof PayoutLaunchBlockedError) {
+      return NextResponse.json(
+        { error: err.message, reason: err.reason },
+        { status: 403 },
+      );
+    }
+    throw err;
+  }
 
   const { id: paymentId } = await params;
 
@@ -180,6 +201,18 @@ export async function POST(
 
   const recipientName = payment.creator.name?.trim() || payment.creator.email || "Creator";
 
+  // C1 (spec 3.1/§5): the GLOBAL Wise emergency stop (`wiseAllSendsEnabled`), read FRESH as
+  // the pre-send "before transfer create" gate. When OFF, NO manual send starts — no SENT
+  // claim, no transfer created. The `beforeFund` hook below re-checks it immediately before
+  // funding so an operator flip mid-send still halts the fund (fail-closed on throw). This
+  // is the manual-lane analogue of the batch's final kill gates (spec 3.3).
+  if (!(await getWiseAllSendsEnabled({ fresh: true }))) {
+    return NextResponse.json(
+      { error: "Wise payouts are temporarily paused. Try again shortly." },
+      { status: 403 },
+    );
+  }
+
   // ── Atomic claim: flip status to SENT only if still PENDING/APPROVED ────
   // Prevents duplicate Wise transfer attempts under concurrent "Pay Now" clicks
   // AND — under the campaign boundary lock — serializes against a capture-extend
@@ -224,12 +257,15 @@ export async function POST(
       currency: "USD",
     },
     {
-      onTransferCreated: async (transferId) => {
+      // M1/M2 (spec 3.5, S4): 2-arg hook — persist the transfer id AND the IMMUTABLE
+      // providerEnvironment (SANDBOX|LIVE) the transfer executed against, at create time, so
+      // a sandbox send can never flip a live obligation and reconciliation polls the right env.
+      onTransferCreated: async (transferId, environment) => {
         const idStr = String(transferId);
         await prisma.$transaction(async (db) => {
           await db.payment.update({
             where: { id: payment.id },
-            data: { providerPayoutId: idStr },
+            data: { providerPayoutId: idStr, providerEnvironment: environment },
           });
           await db.paymentTransaction.upsert({
             where: { paymentId: payment.id },
@@ -238,19 +274,65 @@ export async function POST(
               provider: "WISE",
               providerPayoutId: idStr,
               providerStatus: "CREATED",
+              providerEnvironment: environment,
               responsePayload: { transferId } as unknown as object,
             },
-            update: { providerPayoutId: idStr, providerStatus: "CREATED" },
+            update: {
+              providerPayoutId: idStr,
+              providerStatus: "CREATED",
+              providerEnvironment: environment,
+            },
           });
         });
       },
+      // C1 (spec 3.1/§5): the FINAL emergency-stop gate, re-checked FRESH immediately BEFORE
+      // funding. Return false to ABORT the fund (a mid-send kill-switch flip). The transfer
+      // was already created + its id/env persisted above, so the row stays SENT for
+      // reconciliation (result.haltedBeforeFund). A throwing gate FAILS CLOSED (never funds).
+      beforeFund: () => getWiseAllSendsEnabled({ fresh: true }),
     },
   );
+
+  // M1/M2 (S4): the environment the send executed against — stamped on every terminal write
+  // below so Payment + PaymentTransaction carry the immutable provenance.
+  const sendEnvironment = result.providerEnvironment ?? null;
 
   const now = new Date();
 
   if (!result.ok) {
     const failureReason = result.error ?? "Unknown Wise error";
+
+    // C1 (spec 3.1/§5): the emergency stop (`wiseAllSendsEnabled`) flipped OFF BETWEEN
+    // transfer-create and fund, so funding was DELIBERATELY skipped by the beforeFund gate.
+    // The transfer WAS created and its id + env were already persisted by onTransferCreated;
+    // the claim left the row SENT. Leave it SENT for reconciliation (NEVER guess FAILED —
+    // distinct from an AMBIGUOUS network failure), do NOT notify the creator (money
+    // unconfirmed), and surface a 202 so the operator can retry once the stop is lifted.
+    if (result.haltedBeforeFund && result.transferId != null) {
+      await recordAlert({
+        severity: "WARN",
+        source: ALERT_SOURCES.API_BRAND_WISE_PAYOUT,
+        code: ALERT_CODES.WISE_FUND_INDETERMINATE,
+        message: `Payment ${payment.id}: manual Wise payout HALTED before funding — the wiseAllSendsEnabled emergency stop was OFF at the fund gate. Transfer ${result.transferId} was created and left SENT for reconciliation; creator NOT notified (money unconfirmed). Lift the stop and retry.`,
+        entityType: "payment",
+        entityId: payment.id,
+        context: {
+          paymentId: payment.id,
+          brandId: brandId!,
+          transferId: result.transferId,
+        },
+      });
+      return NextResponse.json(
+        {
+          ok: true,
+          paymentId: payment.id,
+          status: "SENT",
+          reconciling: true,
+          halted: true,
+        },
+        { status: 202 },
+      );
+    }
 
     // Codex G3(F4): AMBIGUOUS funding AFTER the transfer was created — outcome
     // unknown. LEAVE the row SENT (the claim set it; the pre-fund hook persisted the
@@ -261,7 +343,10 @@ export async function POST(
       await prisma.$transaction(async (db) => {
         await db.payment.update({
           where: { id: payment.id },
-          data: { providerPayoutId: transferIdStr },
+          data: {
+            providerPayoutId: transferIdStr,
+            ...(sendEnvironment ? { providerEnvironment: sendEnvironment } : {}),
+          },
         });
         await db.paymentTransaction.upsert({
           where: { paymentId: payment.id },
@@ -270,11 +355,13 @@ export async function POST(
             provider: "WISE",
             providerPayoutId: transferIdStr,
             providerStatus: "FUNDING_INDETERMINATE",
+            ...(sendEnvironment ? { providerEnvironment: sendEnvironment } : {}),
             responsePayload: { error: failureReason } as unknown as object,
           },
           update: {
             providerPayoutId: transferIdStr,
             providerStatus: "FUNDING_INDETERMINATE",
+            ...(sendEnvironment ? { providerEnvironment: sendEnvironment } : {}),
             responsePayload: { error: failureReason } as unknown as object,
           },
         });
@@ -308,6 +395,7 @@ export async function POST(
           status: "FAILED",
           provider: "WISE",
           failureReason,
+          ...(sendEnvironment ? { providerEnvironment: sendEnvironment } : {}),
         },
       });
       await db.paymentTransaction.upsert({
@@ -317,11 +405,13 @@ export async function POST(
           provider: "WISE",
           providerPayoutId: result.transferId ? String(result.transferId) : null,
           providerStatus: "FAILED",
+          ...(sendEnvironment ? { providerEnvironment: sendEnvironment } : {}),
           responsePayload: { error: failureReason } as unknown as object,
         },
         update: {
           providerPayoutId: result.transferId ? String(result.transferId) : null,
           providerStatus: "FAILED",
+          ...(sendEnvironment ? { providerEnvironment: sendEnvironment } : {}),
           responsePayload: { error: failureReason } as unknown as object,
         },
       });
@@ -368,6 +458,7 @@ export async function POST(
       data: {
         providerPayoutId: transferIdStr,
         failureReason: null,
+        ...(sendEnvironment ? { providerEnvironment: sendEnvironment } : {}),
       },
     });
     await db.paymentTransaction.upsert({
@@ -377,6 +468,7 @@ export async function POST(
         provider: "WISE",
         providerPayoutId: transferIdStr,
         providerStatus: "SENT",
+        ...(sendEnvironment ? { providerEnvironment: sendEnvironment } : {}),
         responsePayload: {
           transferId: result.transferId,
           quoteId: result.quoteId,
@@ -386,6 +478,7 @@ export async function POST(
       update: {
         providerPayoutId: transferIdStr,
         providerStatus: "SENT",
+        ...(sendEnvironment ? { providerEnvironment: sendEnvironment } : {}),
         responsePayload: {
           transferId: result.transferId,
           quoteId: result.quoteId,

@@ -15,6 +15,7 @@ This document covers every step needed to deploy RippleUGC to production. The st
 7. [Resend Email Setup](#7-resend-email-setup)
 8. [Manual Testing Checklist](#8-manual-testing-checklist-post-deployment)
 9. [Platform App Submissions](#9-platform-app-submissions)
+10. [Wise Payout Launch — Production Preflight & Phased Rollout](#10-wise-payout-launch--production-preflight--phased-rollout)
 
 ---
 
@@ -474,6 +475,332 @@ Instagram (Facebook) and TikTok APIs require app review and approval before they
 - **TikTok:** Submit for approval at [developers.tiktok.com](https://developers.tiktok.com) with required scopes (`video.publish`, `video.upload`, etc.). TikTok's Content Posting API requires explicit approval.
 
 Refer to the separate platform submission guide for detailed steps, screenshots, and approval tips.
+
+---
+
+## 10. Wise Payout Launch — Production Preflight & Phased Rollout
+
+Source of truth for the design decisions this section implements: `WISE-DESIGN-SPEC.md`
+§8 (repo root). This is the **evidence-gathering checklist**, not a one-time setup —
+run it again before every launch-relevant deploy (a new switch flip, an allowlist
+change, or a code change touching `lib/payout/`, `lib/pay-cycle-service.ts`, or
+`lib/site-settings.ts`). Every check below is a **read-only query or log
+inspection** unless explicitly marked as a write.
+
+Every claim here was verified against the code at the time this doc was written; where
+the design spec describes intended behavior the current code does not yet fully
+implement, that gap is called out explicitly rather than asserted as fact — see
+"Known gaps to close before Phase 3/4" at the end of this section.
+
+### 10.1 Env parity — Vercel ↔ Railway
+
+The Wise launch touches money seams on **both** platforms (Vercel serves the brand
+UI + manual Pay-Now API; Railway's `worker/index.ts` runs the automatic batch +
+reconciliation crons under the `housekeeping` role). A value present on one
+platform and missing/different on the other is a split-brain risk. Verify every
+row below is set and **identical** (same DB, same key) on Vercel **and** on every
+non-portfolio Railway service (Scheduler-Poster, Inspiration-Scraper,
+prepost-warmup — **not** Portfolio-builder, which runs `WORKER_ROLE=portfolio` /
+`worker/portfolio.ts` and never touches payouts):
+
+| Variable | Vercel | Railway (non-portfolio) | Must match across platforms? |
+|---|---|---|---|
+| `DATABASE_URL` | required | required | Yes — same DB, or writes and reads diverge |
+| `DIRECT_URL` | required (build-time `prisma migrate deploy`) | required (Prisma schema declares it even if this service never migrates) | Yes |
+| `ENCRYPTION_KEY` | required | required | Yes — a mismatch means Wise API tokens encrypted by one process 500 when decrypted by the other (`lib/encrypt.ts`) |
+| `REDIS_URL` | required (enqueues `wise-batch-payouts` jobs on close) | required (the worker that consumes them) | Yes — same Redis instance |
+| `PAYMENT_MODE` | required, `sandbox` for phase 1–2 | required, `sandbox` for phase 1–2 | Yes — a Vercel/Railway PAYMENT_MODE split means the manual Pay-Now route (Vercel) and the automatic batch (Railway) pick different Wise base URLs for the SAME brand (`lib/payout/wise-payouts.ts:30-33`, `lib/payout/wise-client.ts:19-21`) |
+| `NEXT_PUBLIC_PAYMENT_MODE` | required, matches `PAYMENT_MODE` | n/a (client-only) | n/a — see the `.env.example` note: this only affects a UI badge, never actual routing |
+| `RESEND_API_KEY` / `RESEND_FROM` | required (payout failure/notification emails) | required (the same crons run on Railway) | Yes |
+| `ADMIN_ALERT_EMAILS` | optional override | optional override | Should match — see 10.7 |
+| `WORKER_ROLES` | n/a (Vercel doesn't run the worker) | see 10.4 | n/a |
+
+Verify with `vercel env ls production` and Railway's **Variables** tab per service
+(or `railway variables --service <name>`), diffed by hand — there is no automated
+parity checker.
+
+### 10.2 Migration status verification
+
+Run against the **direct** URL (port 5432 — the pooler on 6543 does not support the
+prepared statements the migration engine uses; see `docs/RUNBOOK.md`):
+
+```bash
+export DATABASE_URL="<pooler URL>"
+export DIRECT_URL="<direct URL>"
+npx prisma migrate status
+```
+
+Confirm:
+1. Output reads **"Database schema is up to date"** — no pending migrations.
+2. The Wise-launch migration is applied: `20260722000000_wise_launch_gate` (adds
+   `wiseAutoBatchEnabled`/`wiseAllSendsEnabled`/`payoutLaunchAllowlist` to
+   `SiteSettings`, `WiseSpendReservation`, `PayoutDispatch`,
+   `CreatorPayoutInfoHistory`, and the `Payment.providerEnvironment` /
+   `recipientFingerprint` / `payoutInfoVersion` columns).
+3. The cutover trigger is present (baseline-carried, not a separate migration —
+   see `docs/RUNBOOK.md` "Wise-eligibility cutover shim"):
+   ```sql
+   SELECT tgname, tgenabled FROM pg_trigger
+   WHERE tgname = 'tmp_wise_eligibility_cutover' AND NOT tgisinternal;
+   -- Expect exactly one row. Its absence means a fresh/mis-seeded DB never got
+   -- the close-time wiseEligibleAtClose stamp for legacy code paths.
+   ```
+
+### 10.3 `SiteSettings` explicit-OFF assertions
+
+**There is currently no admin UI wired for `wiseAllSendsEnabled` or
+`payoutLaunchAllowlist`.** Verified: `app/api/admin/settings/route.ts`'s PATCH
+schema (line ~95) only exposes the legacy field name `wisePayoutsEnabled` — it does
+not expose `wiseAllSendsEnabled` or `payoutLaunchAllowlist` at all. Until that route
+is extended, both are read/write **only** via direct SQL (or `prisma studio`)
+against the `SiteSettings` table. Note the automatic-batch switch's underlying
+Postgres **column** is still named `wisePayoutsEnabled` (`@map` in
+`prisma/schema.prisma`) even though the Prisma Client / app-code field is
+`wiseAutoBatchEnabled` — the raw SQL below uses the real column name.
+
+Read (must return exactly this before Phase 1 deploys):
+
+```sql
+SELECT id,
+       "wisePayoutsEnabled"     AS wise_auto_batch_enabled,  -- Prisma: wiseAutoBatchEnabled
+       "wiseAllSendsEnabled"    AS wise_all_sends_enabled,
+       "payoutLaunchAllowlist"  AS payout_launch_allowlist,
+       "stripeConnectEnabled"   AS stripe_connect_enabled
+FROM "SiteSettings" WHERE id = 'default';
+```
+
+Expected for Phase 1 (dark, sandbox): `wise_auto_batch_enabled = false`,
+`wise_all_sends_enabled = false`, `payout_launch_allowlist = {}` (empty array).
+`stripe_connect_enabled` is a pre-existing production rail — leave it whatever
+production already has it set to; it is untouched by this launch
+(`lib/payout/launch-gate.ts`: `CONNECT` is not gated by the allowlist).
+
+If the row is **missing entirely** (unseeded DB / deploy-ordering race before the
+seed migration runs), `lib/site-settings.ts`'s `absentRowFailClosedSettings()`
+already fails every money seam closed in code — but confirm the row exists anyway;
+an absent row is itself a preflight finding, not something to rely on long-term.
+
+To fix a non-compliant row (write — get sign-off first):
+
+```sql
+UPDATE "SiteSettings"
+SET "wisePayoutsEnabled" = false,
+    "wiseAllSendsEnabled" = false,
+    "payoutLaunchAllowlist" = ARRAY[]::text[]
+WHERE id = 'default';
+```
+
+To add a brand to the launch allowlist later (Phase 3, one brand only):
+
+```sql
+UPDATE "SiteSettings"
+SET "payoutLaunchAllowlist" = array_append("payoutLaunchAllowlist", '<brandId>')
+WHERE id = 'default' AND NOT ('<brandId>' = ANY("payoutLaunchAllowlist"));
+```
+
+### 10.4 Worker-role ownership
+
+Confirm `WORKER_ROLES` on every non-portfolio Railway service (see `.env.example`
+and `lib/worker/roles.ts`):
+
+1. Each service's Railway **Variables** tab shows either `WORKER_ROLES` unset (=
+   ALL five roles, the unchanged default) or an explicit comma-list.
+2. If any service sets `WORKER_ROLES`, confirm **every** role
+   (`publish,warmup,scrape,enrich,housekeeping`) is active on **at least one**
+   service — a role active on zero services means its queues/crons never register
+   anywhere (the coverage invariant `lib/worker/roles.ts` documents; enforced by
+   `lib/worker/__tests__/worker-roles.test.ts`, not by anything at runtime).
+3. For the canary specifically, confirm **exactly one** service has `housekeeping`
+   active (owns `stripe-connect-payouts`, `wise-batch-payouts`,
+   `media-url-backfill`, `email-outbox`). This is an **operational preference**,
+   not a correctness requirement — the Wise batch is safe with multiple
+   housekeeping consumers because BullMQ job claims are atomic and Wise spend is
+   additionally serialized per-brand via a Postgres advisory lock
+   (`lib/payout/wise-brand-lock.ts`) — but a single owner makes canary logs/alerts
+   unambiguous to read.
+4. Tail each service's boot log for the announcement line:
+   `[worker] WORKER_ROLES active: <roles> (from env|DEFAULT=ALL)` — confirms the
+   parse succeeded (an invalid token exits 1 **before** this line ever prints, so
+   its absence on a service that should have booted is itself the failure signal).
+
+### 10.5 Redis health
+
+- **TLS/auth**: `REDIS_URL` uses `rediss://` (TLS) in production; confirm the
+  worker log shows a successful connection (no repeated `ECONNRESET`/auth-error
+  lines) on boot.
+- **Persistence**: confirm the Redis provider has persistence (RDB/AOF) enabled —
+  an in-memory-only Redis loses queued-but-unclaimed `wise-batch-payouts` jobs on
+  restart, silently stranding a just-closed cycle's dispatch.
+- **Eviction policy**: must NOT be `allkeys-lru`/`allkeys-random` — job data and
+  the `worker:heartbeats` hash (`lib/worker-heartbeat.ts`) must never be evicted
+  under memory pressure. Prefer `noeviction` and alert on OOM instead.
+- **Memory / queue depth snapshot**: record current memory used and the pending
+  job count for `wise-batch-payouts`/`stripe-connect-payouts` (via `redis-cli INFO
+  memory` and `LLEN`/BullMQ's own queue-depth APIs) as the pre-launch baseline —
+  compare against this after Phase 1 to confirm nothing is silently backing up.
+
+### 10.6 Data anomaly scan (read-only — repair + sign-off per non-zero count)
+
+Run each query; a non-zero count is a **finding**, not automatically a blocker —
+document the count, investigate, and get explicit sign-off before proceeding if
+non-zero.
+
+```sql
+-- 1. Link-only creator payout records: UI/API historically accepted a
+--    wise.com/pay/me link with no email, but batch eligibility and manual payout
+--    BOTH require a real wiseEmail (parseWiseEmail, lib/payout/wise-eligibility.ts)
+--    -- these rows are accepted-but-unusable (spec G12). `details` is encrypted so
+--    this can only be counted app-side, not filtered in SQL:
+--    for each CreatorPayoutInfo where method = 'WISE', decrypt(details) and count
+--    rows where wisePaymentLink is set and wiseEmail is empty/absent.
+SELECT method, count(*) FROM "CreatorPayoutInfo" WHERE method = 'WISE' GROUP BY method;
+-- (manual decrypt pass required for the link-only subset — see lib/encrypt.ts)
+
+-- 2. CLOSED WISE_BATCH cycles with rows still PENDING/APPROVED and
+--    wiseEligibleAtClose = true (a batch that never ran to completion, or ran
+--    before the automatic switch was on, or was halted mid-batch by the
+--    emergency stop -- lib/payout/wise-batch.ts:617-628):
+SELECT pc.id AS "payCycleId", pc."brandId", count(p.id) AS stuck_rows
+FROM "PayCycle" pc
+JOIN "Payment" p ON p."payCycleId" = pc.id
+WHERE pc.status = 'CLOSED'
+  AND pc."payoutRoute" = 'WISE_BATCH'
+  AND p.status IN ('PENDING', 'APPROVED')
+  AND p."wiseEligibleAtClose" = true
+GROUP BY pc.id, pc."brandId"
+ORDER BY count(p.id) DESC;
+
+-- 3. SENT rows with a NULL providerPayoutId (a MANDATORY persist per
+--    lib/payout/wise-batch.ts's module doc -- its absence means the Wise webhook
+--    can never join reconciliation to this row -- permanently stuck):
+SELECT id, "brandId", "creatorId", "sentAt" FROM "Payment"
+WHERE provider = 'WISE' AND status = 'SENT' AND "providerPayoutId" IS NULL
+ORDER BY "sentAt" ASC;
+
+-- 4. FAILED rows that still carry a providerPayoutId (ambiguous outcome that
+--    later resolved definitively FAILED -- confirm each was genuinely rejected,
+--    not a funding-indeterminate row someone force-marked FAILED prematurely):
+SELECT id, "brandId", "creatorId", "providerPayoutId", "failureReason"
+FROM "Payment" WHERE provider = 'WISE' AND status = 'FAILED'
+  AND "providerPayoutId" IS NOT NULL;
+
+-- 5. Orphaned WiseSpendReservation rows: COMMITTED reservations with no
+--    corresponding open work (their cycle is no longer CLOSED-with-pending-rows,
+--    or their paymentId's Payment is already terminal) -- these hold balance
+--    that should have been released. See docs/RUNBOOK.md "Reservation
+--    accumulation" for why this can currently only be fully swept by hand.
+SELECT r.id, r."brandId", r."payCycleId", r."paymentId", r."amountCents", r.state, r."createdAt"
+FROM "WiseSpendReservation" r
+WHERE r.state = 'COMMITTED'
+ORDER BY r."createdAt" ASC;
+```
+
+### 10.7 Alert delivery verified end-to-end
+
+`recordAlert` (`lib/alerts/record.ts`) writes a `SystemAlert` row — it does **not**
+send email itself. The `health-alert-digest` cron (runs every 10 minutes, see
+`.env.example` "Ops alerting" section) reads open `SystemAlert` rows and emails the
+recipient set: every `User.adminRole = ADMIN` email, **union** the
+`ADMIN_ALERT_EMAILS` env override if set. Verify end-to-end before launch:
+
+1. Confirm `ADMIN_ALERT_EMAILS` (or at least one real `adminRole=ADMIN` user) is
+   set on the Railway service that owns the `housekeeping` role — the digest cron
+   is `HEARTBEAT_OWNER`-mapped to `housekeeping` (`lib/worker/roles.ts`).
+2. Trigger a synthetic alert (lowest-risk: temporarily point `REDIS_URL` at an
+   unreachable host on a non-production service and observe the resulting
+   connection-error alert, or use an existing WARN-severity alert code like
+   `WISE_BATCH_KILLED_BY_SWITCH` by flipping a switch off with an eligible cycle —
+   see 10.9 Phase 2) and confirm a real inbox receives the digest email within one
+   10-minute cycle.
+3. Confirm the digest email's deep link (`/brand/payments/<paymentId>` style links
+   embedded in Wise alert `context`) resolves to a real page — the design spec
+   flags (G7) that some pre-launch deep links pointed at routes that didn't exist;
+   spot-check at least one Wise-sourced alert's link.
+
+### 10.8 Backup / PITR checkpoint
+
+1. Confirm Supabase Point-in-Time Recovery is enabled on the production project
+   and note the current retention window.
+2. Take (or confirm the existence of) a fresh manual backup/snapshot immediately
+   before the Phase 1 migration runs.
+3. Rehearse the migration + rollback on a prod-sized snapshot/staging clone before
+   touching production: apply `20260722000000_wise_launch_gate`, confirm the app
+   boots against it, then rehearse the platform-rollback procedure in
+   `docs/RUNBOOK.md` §5 (roll Vercel + Railway back to the prior SHA while leaving
+   the additive schema in place — never a schema rollback).
+
+### 10.9 Phased rollout — go/no-go per phase
+
+Each phase's go/no-go gate (spec §8): **zero duplicate sends, a durable provider
+id on every SENT row, the expected creator/brand notification fired, a signed
+webhook received, a successful poll fallback where exercised, a fresh
+`wise-batch-payouts` heartbeat (see `docs/RUNBOOK.md` "Batch stuck"), an empty
+unexplained queue depth, and zero open CRITICAL/ERROR alerts scoped to Wise
+(`ALERT_SOURCES.WISE_BATCH_PAYOUTS` / `API_BRAND_WISE_PAYOUT` / `API_WISE_WEBHOOK`,
+`lib/alerts/registry.ts`).** Any red finding → `docs/RUNBOOK.md` §5 rollback.
+
+- **Phase 1 — dark, sandbox.** Deploy the clean release with both switches OFF and
+  the allowlist empty (10.3). Confirm: app boots, `prisma migrate status` clean on
+  both platforms, exactly one `wise-batch-payouts` heartbeat source (10.4), the UI
+  correctly reports the feature not enabled for any brand (no dead "Coming soon"
+  string, no hidden network calls — `PaymentIntegrationsCard.tsx`).
+- **Phase 2 — sandbox proof.** With `PAYMENT_MODE=sandbox` still set, run the
+  promoted sandbox smoke script (`scripts/smoke-wise-payout.ts`, `.env.example`
+  `WISE_SANDBOX_*` block) against a real Wise sandbox account: recipient → quote →
+  transfer → fund all succeed, the sandbox webhook fires and is verified
+  (`lib/payout/wise-webhook.ts`), and a deliberately wrong signature is correctly
+  rejected 401 (not 5xx).
+- **Phase 3 — live manual canary** *(deferred — requires a live Wise token, a
+  funded live balance, and a controlled recipient, none of which exist yet; do not
+  attempt until all three are in hand)*. Add exactly one allowlisted brand (10.3
+  step 2), keep `wiseAutoBatchEnabled` OFF, and send **one** minimal manual payout
+  via the brand's own Pay-Now flow. **Known gap (see below): the manual Pay-Now
+  route does not yet re-check the launch allowlist or `wiseAllSendsEnabled` at
+  send time** — for this phase, the allowlist is enforced only indirectly (a
+  non-allowlisted brand cannot *connect* Wise at all, since
+  `app/api/brand/integrations/wise/route.ts` does call the gate), so restrict the
+  canary to the one brand you deliberately connected and watch it manually rather
+  than relying on the switches to contain scope.
+- **Phase 4 — automatic canary.** One tiny, independently-checked cycle closed
+  with `wiseAutoBatchEnabled` ON for the canary brand. Hold for at least one
+  hourly reconciliation pass (24h preferred) before widening the allowlist.
+
+### Known gaps to close before Phase 3/4 (verified against code, not assumed)
+
+These are launch-relevant findings from reading the current code against
+`WISE-DESIGN-SPEC.md`'s stated invariants — flagged here so this preflight doesn't
+assert a safety property the code doesn't yet enforce. None of these block Phase 1
+(dark) or Phase 2 (sandbox-only, no real brand data at risk), but should be closed
+(or explicitly risk-accepted) before Phase 3:
+
+1. **`resolvePayoutRoute` does not consult the launch allowlist.**
+   `lib/pay-cycle-service.ts:709-739` routes a brand to `WISE_BATCH` based solely on
+   `brandPayoutMethod = 'WISE'`, the `wiseAutoBatchEnabled` switch, and a
+   `CONNECTED` integration status — it never calls
+   `resolveEffectivePayoutGate`/`assertPayoutLaunchAllowed`. A brand that was
+   allowlisted, connected Wise, and is later **removed** from the allowlist still
+   closes cycles as `WISE_BATCH` until its integration is separately disconnected.
+2. **The manual Wise Pay-Now route does not call the launch gate or the emergency
+   stop.** `app/api/brand/payments/[id]/payout/wise/route.ts` never calls
+   `assertPayoutLaunchAllowed` and never reads `wiseAllSendsEnabled` — it calls
+   `sendWisePayout` without the `beforeFund` hook that the automatic batch wires to
+   `getWiseAllSendsEnabled` (contrast `lib/payout/wise-batch.ts:206,617`). **In the
+   current code, flipping `wiseAllSendsEnabled` OFF does NOT stop a manual Pay-Now
+   click** — see `docs/RUNBOOK.md` "Wise payout rollback / emergency stop" for the
+   reliable per-brand stop today (disconnect the integration).
+3. **The manual Pay-Now route does not take the per-brand spend
+   lock/reservation.** Only `lib/payout/wise-batch.ts` calls
+   `acquireBatchSpendReservation`; nothing under `app/api/` does. A manual Pay-Now
+   racing an automatic batch for the same brand can each read the balance before
+   the other commits — the all-or-nothing guarantee currently covers
+   batch-vs-batch, not manual-vs-batch.
+4. **The admin settings PATCH route doesn't expose the new switches** (10.3) — no
+   admin-UI regression risk (there's no UI wired to it either), but plan the
+   direct-SQL workflow above until it's added.
+
+None of these are gaps in a plan — they are the accurate current state of the code
+this document describes. Re-run this check after each subsequent lane's PR merges
+and delete resolved items.
 
 ---
 

@@ -14,11 +14,16 @@
 import { NextRequest, NextResponse } from "next/server";
 import crypto from "crypto";
 import { requireBrandSession } from "@/lib/brand-auth";
+import { guardAdminImpersonation } from "@/lib/admin/impersonation";
 import { prisma } from "@/lib/prisma";
 import {
   createPartnerReferral,
   isPartnerConfigured,
 } from "@/lib/payout/paypal-partner";
+import {
+  assertPayoutLaunchAllowed,
+  PayoutLaunchBlockedError,
+} from "@/lib/payout/launch-gate";
 import { blockIfCommunityOrg } from "@/lib/community";
 
 /**
@@ -78,9 +83,29 @@ export async function POST(req: NextRequest) {
     );
   }
 
+  // Act-as must not start a PayPal onboarding flow (spec 6.1 — money-config).
+  const guarded = await guardAdminImpersonation();
+  if (guarded) return guarded;
+
   // COMMUNITY orgs are metrics-only — no payment integrations.
   const communityBlocked = await blockIfCommunityOrg(brandId!);
   if (communityBlocked) return communityBlocked;
+
+  // Launch gate: PayPal is UNCONDITIONALLY blocked this launch (non-negotiable
+  // 12 / spec §2 non-goals). Fail-closed BEFORE any PayPal provider call — the
+  // gate throws for PAYPAL without any settings read, so createPartnerReferral
+  // never runs. The OAuth logic below stays intact for the deferred workstream.
+  try {
+    await assertPayoutLaunchAllowed(brandId!, "PAYPAL");
+  } catch (err) {
+    if (err instanceof PayoutLaunchBlockedError) {
+      return NextResponse.json(
+        { error: err.message, reason: err.reason },
+        { status: 403 },
+      );
+    }
+    throw err;
+  }
 
   if (!isPartnerConfigured()) {
     return NextResponse.json(

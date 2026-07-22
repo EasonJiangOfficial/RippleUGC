@@ -26,6 +26,10 @@ import {
   getStripeConnectEnabled,
   getWisePayoutsEnabled,
 } from "@/lib/site-settings";
+import {
+  assertPayoutLaunchAllowed,
+  PayoutLaunchBlockedError,
+} from "@/lib/payout/launch-gate";
 import { prisma } from "@/lib/prisma";
 
 const bodySchema = z.object({
@@ -115,6 +119,25 @@ export async function PATCH(req: NextRequest): Promise<NextResponse> {
     );
   }
   const { method } = parsed.data;
+
+  // Server-side rollout gate (spec 3.1): a brand cannot SELECT a rail it is not
+  // launch-enabled for. WISE maps to the launch gate's WISE rail (allowlisted
+  // only); STRIPE_CONNECT maps to CONNECT (a pre-existing rail, not launch-gated
+  // here). Fail-closed BEFORE the prerequisite read or the user write.
+  try {
+    await assertPayoutLaunchAllowed(
+      brandId!,
+      method === "WISE" ? "WISE" : "CONNECT",
+    );
+  } catch (err) {
+    if (err instanceof PayoutLaunchBlockedError) {
+      return NextResponse.json(
+        { error: err.message, reason: err.reason },
+        { status: 403 },
+      );
+    }
+    throw err;
+  }
 
   // Server-side prerequisite: WISE requires a CONNECTED Wise integration. Status is
   // re-checked live (a soft-disconnect keeps creds but flips status → DISCONNECTED),
