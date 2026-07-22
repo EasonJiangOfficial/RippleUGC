@@ -9,13 +9,16 @@
  * Reference layout per row: small video thumbnail (play glyph) · caption with
  * an inline "more" expander · platform icon + colored @handle · "· 18h ago" ·
  * right-aligned views (bold) + likes (muted). Header carries the "(N total)"
- * count; the footer "View All N Posts" expands the list in place via the
- * server `nextOffset` cursor (then "Show more" for any remainder).
+ * count; the footer is PAGE-BASED pagination (owner 2026-07-21) — Prev/Next
+ * with a "1–5 of N" indicator over the server `nextOffset` cursor. The old
+ * "View All N Posts" append-expand is gone (generic UX correction, all three
+ * dashboards).
  *
- * State machine mirrors TopCreatorsSection verbatim: a monotonic request id
- * guards against a slow earlier load resolving after a newer one; an INITIAL
- * load failing sets `error` (full-card error + Retry) while an APPEND failing
- * sets `appendError` (inline alert + retry, keeps the loaded rows).
+ * State machine mirrors BrandTopVideos: a monotonic request id guards
+ * against a slow earlier load resolving after a newer one; an INITIAL load
+ * failing sets `error` (full-card error + Retry) while a PAGE-NAVIGATION
+ * (Prev/Next) failure sets `pageError` (inline alert + retry, keeps the
+ * visible rows).
  *
  * Client-safe: imports only React/lucide/framer-motion + client-safe types +
  * the chart-kit formatters (never a server module — `prisma` stays out of the
@@ -51,15 +54,9 @@ export type FetchLatestPosts = (args: {
   limit: number;
 }) => Promise<LatestPostsPage>;
 
-/** First-page size (owner 2026-07-21: "keep them at like five posts"). */
-const INITIAL_LIMIT = 5;
-/**
- * "View All" / "Show more" batch size. Mirrors the server's
- * LATEST_POSTS_MAX_LIMIT clamp (that module is server-only — importing it
- * here would drag prisma into the client bundle) so one click expands as much
- * as the API allows; any remainder keeps paginating via "Show more".
- */
-const EXPAND_LIMIT = 48;
+/** Fixed page size (owner 2026-07-21: "keep them at like five posts"). Every
+ * page — initial and Prev/Next navigations — uses this limit. */
+const PAGE_SIZE = 5;
 
 /**
  * Captions longer than this render truncated with the inline "more" expander.
@@ -104,67 +101,76 @@ export function LatestPostsSection({
   thumbnailHealUrl,
 }: LatestPostsSectionProps) {
   const [posts, setPosts] = useState<LatestPost[]>([]);
+  // 0-based offset of the CURRENT page's first row (drives the "X–Y of N"
+  // indicator; "Prev" targets pageOffset − PAGE_SIZE).
+  const [pageOffset, setPageOffset] = useState(0);
   const [nextOffset, setNextOffset] = useState<number | null>(null);
   const [total, setTotal] = useState<number | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState("");
-  const [appendError, setAppendError] = useState("");
+  const [pageError, setPageError] = useState("");
   const requestIdRef = useRef(0);
+  // Offset of the last attempted Prev/Next navigation — the inline retry target.
+  const navOffsetRef = useRef(0);
 
   /**
-   * Load page 0 (replaces the list) or append the next batch (`append: true`,
-   * uses the live cursor at the larger expand size). Error handling splits by
-   * intent: an INITIAL load failing sets `error` (full-card error + retry); an
-   * APPEND failing sets `appendError` (inline, keeps the loaded rows).
+   * Load ONE page at `offset` (replaces the visible rows). Error handling
+   * splits by intent: the INITIAL load (mount / retry, `nav` unset) failing
+   * sets `error` (full-card error + retry); a PAGE NAVIGATION (`nav: true`,
+   * Prev/Next) failing sets `pageError` (inline, keeps the visible rows).
    */
   const load = useCallback(
-    async (opts: { append: boolean }) => {
+    async (opts: { offset: number; nav?: boolean }) => {
       const reqId = ++requestIdRef.current;
-      const offset = opts.append ? nextOffset ?? 0 : 0;
       setIsLoading(true);
-      if (opts.append) {
-        setAppendError("");
+      if (opts.nav) {
+        navOffsetRef.current = opts.offset;
+        setPageError("");
       } else {
         setError("");
-        setAppendError("");
+        setPageError("");
       }
       try {
         const page = await fetchLatestPosts({
-          offset,
-          limit: opts.append ? EXPAND_LIMIT : INITIAL_LIMIT,
+          offset: opts.offset,
+          limit: PAGE_SIZE,
         });
         if (reqId !== requestIdRef.current) return; // superseded by a newer load
-        setPosts((prev) => (opts.append ? [...prev, ...page.posts] : page.posts));
+        setPosts(page.posts);
+        setPageOffset(opts.offset);
         setNextOffset(page.nextOffset);
         setTotal(page.total);
       } catch (err: unknown) {
         if (reqId !== requestIdRef.current) return;
         const message =
           err instanceof Error ? err.message : "Failed to load latest posts";
-        if (opts.append) setAppendError(message);
+        if (opts.nav) setPageError(message);
         else setError(message);
       } finally {
         if (reqId === requestIdRef.current) setIsLoading(false);
       }
     },
-    [nextOffset, fetchLatestPosts],
+    [fetchLatestPosts],
   );
 
   // One initial page-0 load on mount.
   useEffect(() => {
-    void load({ append: false });
+    void load({ offset: 0 });
     // `load` intentionally omitted — mount-only fetch, not on every cursor
-    // mutation (which `load` closes over).
+    // mutation.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // The first expansion reads "View All N Posts" (the in-place expand the
-  // reference shows); once past the initial page, any remainder keeps the
-  // familiar "Show more" wording from the Top sections.
-  const expandLabel =
-    total != null && posts.length <= INITIAL_LIMIT
-      ? `View All ${total} Posts`
-      : "Show more";
+  // Pager bounds: "Prev" steps back one fixed-size page; "Next" follows the
+  // server cursor. The indicator is 1-based inclusive ("1–5 of 578").
+  const hasPrev = pageOffset > 0;
+  const hasNext = nextOffset != null;
+  const pagerLabel =
+    posts.length > 0
+      ? `${pageOffset + 1}–${pageOffset + posts.length}${
+          total != null ? ` of ${total}` : ""
+        }`
+      : "";
 
   return (
     <motion.div
@@ -193,7 +199,7 @@ export function LatestPostsSection({
             <p className="text-sm text-themed-muted">{error}</p>
             <button
               type="button"
-              onClick={() => void load({ append: false })}
+              onClick={() => void load({ offset: 0 })}
               className="mt-3 rounded-md surface-secondary px-3 py-1.5 text-xs font-medium text-themed hover:bg-[var(--surface-hover)]"
             >
               Retry
@@ -224,15 +230,17 @@ export function LatestPostsSection({
                 />
               ))}
             </ul>
-            {appendError && (
+            {pageError && (
               <div
                 role="alert"
                 className="mt-4 flex flex-wrap items-center justify-center gap-2 text-center"
               >
-                <span className="text-xs text-themed-muted">{appendError}</span>
+                <span className="text-xs text-themed-muted">{pageError}</span>
                 <button
                   type="button"
-                  onClick={() => void load({ append: true })}
+                  onClick={() =>
+                    void load({ offset: navOffsetRef.current, nav: true })
+                  }
                   disabled={isLoading}
                   className="rounded-md surface-secondary px-2.5 py-1 text-xs font-medium text-themed hover:bg-[var(--surface-hover)] disabled:opacity-60"
                 >
@@ -240,16 +248,43 @@ export function LatestPostsSection({
                 </button>
               </div>
             )}
-            {nextOffset != null && (
-              <div className="mt-4 flex justify-center">
+            {/* Prev/Next PAGE pagination over the server cursor (replaces the
+                old "View All N Posts" append-expand). Hidden when everything
+                fits on one page. */}
+            {(hasPrev || hasNext) && (
+              <div className="mt-4 flex items-center justify-center gap-3">
                 <button
                   type="button"
-                  onClick={() => void load({ append: true })}
-                  disabled={isLoading}
-                  className="inline-flex items-center gap-2 rounded-lg surface-secondary px-4 py-2 text-sm font-medium text-themed transition-colors hover:bg-[var(--surface-hover)] disabled:opacity-60"
+                  onClick={() =>
+                    void load({
+                      offset: Math.max(0, pageOffset - PAGE_SIZE),
+                      nav: true,
+                    })
+                  }
+                  disabled={isLoading || !hasPrev}
+                  className="rounded-lg surface-secondary px-3 py-1.5 text-xs font-medium text-themed transition-colors hover:bg-[var(--surface-hover)] disabled:opacity-60"
                 >
-                  {isLoading && <Loader2 className="h-4 w-4 animate-spin" />}
-                  {isLoading ? "Loading…" : expandLabel}
+                  Prev
+                </button>
+                <span
+                  aria-label="Latest posts page"
+                  className="inline-flex items-center gap-1.5 text-xs tabular-nums text-themed-dim"
+                >
+                  {isLoading && (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  )}
+                  {pagerLabel}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (nextOffset != null)
+                      void load({ offset: nextOffset, nav: true });
+                  }}
+                  disabled={isLoading || !hasNext}
+                  className="rounded-lg surface-secondary px-3 py-1.5 text-xs font-medium text-themed transition-colors hover:bg-[var(--surface-hover)] disabled:opacity-60"
+                >
+                  Next
                 </button>
               </div>
             )}

@@ -11,10 +11,11 @@
  *  - Cross-platform copies are SEPARATE rows (no client-side dedup) — the
  *    no-dedup contract is by design, end-to-end.
  *  - Long captions truncate with an inline "more" → full caption + "less".
- *  - "View All N Posts" appends the next batch via the server cursor (then
- *    "Show more" for any remainder; gone when exhausted).
- *  - Error split: INITIAL failure → full-card error + Retry; APPEND failure →
- *    inline alert that KEEPS the loaded rows (TopCreatorsSection pattern).
+ *  - PAGE-BASED pagination (owner 2026-07-21, replaces "View All N Posts"):
+ *    "Next" REPLACES the page via the server cursor at the fixed limit 5,
+ *    "Prev" steps back, and a 1-based "X–Y of N" indicator sits between them.
+ *  - Error split: INITIAL failure → full-card error + Retry; a PAGE
+ *    NAVIGATION failure → inline alert that KEEPS the visible rows.
  *  - Empty state renders when the brand has no posts.
  *
  * recharts + framer-motion are stubbed to inert passthroughs (jsdom has no
@@ -216,54 +217,81 @@ describe("LatestPostsSection · caption 'more' expander", () => {
   });
 });
 
-describe("LatestPostsSection · View All / Show more pagination", () => {
-  it('"View All N Posts" appends the next batch via the server cursor, then exhausts', async () => {
-    const fetcher = vi.fn<FetchLatestPosts>(async ({ offset }) =>
-      offset === 0
-        ? page([post("p0")], 1, 2)
-        : page([post("p1")], null, 2),
+describe("LatestPostsSection · Prev/Next page pagination", () => {
+  /** 60-post dataset served in fixed 5-row pages. */
+  const dataset = (offset: number, limit: number) => {
+    const n = Math.min(limit, 60 - offset);
+    const posts = Array.from({ length: n }, (_, i) => post(`p${offset + i}`));
+    const next = offset + n < 60 ? offset + n : null;
+    return page(posts, next, 60);
+  };
+
+  it('"Next" REPLACES the page via the server cursor at the fixed limit 5, with the "X–Y of N" indicator', async () => {
+    const fetcher = vi.fn<FetchLatestPosts>(async ({ offset, limit }) =>
+      dataset(offset, limit),
     );
     render(<LatestPostsSection fetchLatestPosts={fetcher} />);
-    const viewAll = await screen.findByText("View All 2 Posts");
-    fireEvent.click(viewAll);
+    expect(await screen.findByText("p0")).toBeInTheDocument();
+    expect(screen.getByLabelText("Latest posts page")).toHaveTextContent(
+      "1–5 of 60",
+    );
+    expect(screen.getByText("Prev")).toBeDisabled();
+
+    fireEvent.click(screen.getByText("Next"));
     await waitFor(() =>
-      expect(fetcher).toHaveBeenLastCalledWith(
-        expect.objectContaining({ offset: 1 }),
-      ),
+      expect(fetcher).toHaveBeenLastCalledWith({ offset: 5, limit: 5 }),
     );
-    expect(await screen.findByText("p1")).toBeInTheDocument();
-    // Appended, not replaced; cursor exhausted → button gone.
-    expect(screen.getByText("p0")).toBeInTheDocument();
-    expect(screen.queryByText(/View All/)).toBeNull();
-    expect(screen.queryByText("Show more")).toBeNull();
+    // REPLACED, not appended.
+    expect(await screen.findByText("p5")).toBeInTheDocument();
+    expect(screen.queryByText("p0")).toBeNull();
+    expect(screen.getByLabelText("Latest posts page")).toHaveTextContent(
+      "6–10 of 60",
+    );
+    expect(screen.getByText("Prev")).toBeEnabled();
   });
 
-  it('a remainder past the first expansion keeps paginating via "Show more"', async () => {
-    // 60 total: page 0 (5) → expand 48 → 7 left → "Show more".
-    const fetcher = vi.fn<FetchLatestPosts>(async ({ offset, limit }) => {
-      const n = Math.min(limit, 60 - offset);
-      const posts = Array.from({ length: n }, (_, i) => post(`p${offset + i}`));
-      const next = offset + n < 60 ? offset + n : null;
-      return page(posts, next, 60);
-    });
+  it('"Prev" steps back one page and disables at the first page', async () => {
+    const fetcher = vi.fn<FetchLatestPosts>(async ({ offset, limit }) =>
+      dataset(offset, limit),
+    );
     render(<LatestPostsSection fetchLatestPosts={fetcher} />);
-    fireEvent.click(await screen.findByText("View All 60 Posts"));
-    expect(await screen.findByText("p52")).toBeInTheDocument();
-    // Past the initial page now → the familiar "Show more" wording.
-    const showMore = screen.getByText("Show more");
-    fireEvent.click(showMore);
-    expect(await screen.findByText("p59")).toBeInTheDocument();
-    expect(screen.queryByText("Show more")).toBeNull();
+    fireEvent.click(await screen.findByText("Next"));
+    expect(await screen.findByText("p5")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByText("Prev"));
+    await waitFor(() =>
+      expect(fetcher).toHaveBeenLastCalledWith({ offset: 0, limit: 5 }),
+    );
+    expect(await screen.findByText("p0")).toBeInTheDocument();
+    expect(screen.queryByText("p5")).toBeNull();
+    expect(screen.getByLabelText("Latest posts page")).toHaveTextContent(
+      "1–5 of 60",
+    );
+    expect(screen.getByText("Prev")).toBeDisabled();
   });
 
-  it("no footer button at all when the first page already holds everything", async () => {
+  it('"Next" disables when the cursor is exhausted on the last page', async () => {
+    const fetcher = vi.fn<FetchLatestPosts>(async ({ offset }) =>
+      offset === 0 ? page([post("p0")], 1, 2) : page([post("p1")], null, 2),
+    );
+    render(<LatestPostsSection fetchLatestPosts={fetcher} />);
+    fireEvent.click(await screen.findByText("Next"));
+    expect(await screen.findByText("p1")).toBeInTheDocument();
+    expect(screen.getByText("Next")).toBeDisabled();
+    expect(screen.getByLabelText("Latest posts page")).toHaveTextContent(
+      "2–2 of 2",
+    );
+  });
+
+  it("no pager at all when the first page already holds everything", async () => {
     const fetcher = vi.fn<FetchLatestPosts>(async () =>
       page([post("p0")], null, 1),
     );
     render(<LatestPostsSection fetchLatestPosts={fetcher} />);
     expect(await screen.findByText("p0")).toBeInTheDocument();
+    expect(screen.queryByText("Prev")).toBeNull();
+    expect(screen.queryByText("Next")).toBeNull();
     expect(screen.queryByText(/View All/)).toBeNull();
-    expect(screen.queryByText("Show more")).toBeNull();
   });
 });
 
@@ -286,24 +314,25 @@ describe("LatestPostsSection · empty + error states", () => {
     expect(await screen.findByText("recovered")).toBeInTheDocument();
   });
 
-  it("a failed append KEEPS the loaded rows and surfaces an INLINE alert with retry", async () => {
+  it("a failed page navigation KEEPS the visible rows and surfaces an INLINE alert with retry", async () => {
     const fetcher = vi
       .fn<FetchLatestPosts>()
       .mockResolvedValueOnce(page([post("p0")], 1, 3))
-      .mockRejectedValueOnce(new Error("append-failed"))
+      .mockRejectedValueOnce(new Error("nav-failed"))
       .mockResolvedValueOnce(page([post("p1")], null, 3));
     render(<LatestPostsSection fetchLatestPosts={fetcher} />);
-    fireEvent.click(await screen.findByText("View All 3 Posts"));
+    fireEvent.click(await screen.findByText("Next"));
 
     const alert = await screen.findByRole("alert");
-    expect(alert).toHaveTextContent("append-failed");
-    // Loaded rows survive the append failure.
+    expect(alert).toHaveTextContent("nav-failed");
+    // Visible rows survive the navigation failure.
     expect(screen.getByText("p0")).toBeInTheDocument();
 
-    // Inline retry appends and clears the alert.
+    // Inline retry re-attempts the SAME navigation (replacing the page) and
+    // clears the alert.
     fireEvent.click(within(alert).getByText("Retry"));
     expect(await screen.findByText("p1")).toBeInTheDocument();
-    expect(screen.getByText("p0")).toBeInTheDocument();
+    expect(screen.queryByText("p0")).toBeNull();
     expect(screen.queryByRole("alert")).toBeNull();
   });
 });
