@@ -192,6 +192,7 @@ export async function listCreatorsForAdmin(search?: string) {
       followerCount: true,
       isPopular: true,
       popularNicheId: true,
+      popularCampaignId: true,
       popularRank: true,
       lastScrapedAt: true,
       scrapeError: true,
@@ -215,6 +216,10 @@ export async function listCreatorsForAdmin(search?: string) {
     followerCount: c.followerCount,
     isPopular: c.isPopular,
     popularNicheId: c.popularNicheId,
+    // Persisted campaign provenance from the "Assign to campaign…" shortcut
+    // (setCreatorPopular) — the admin UI binds the campaign <select> to this
+    // so a successful assignment survives the next render/reload.
+    popularCampaignId: c.popularCampaignId,
     // Suggested (auto) niche — only meaningful when no manual niche is set.
     derivedNicheId: c.popularNicheId ? null : derived.get(c.id) ?? null,
     derivedCampaignId: derivedCampaigns.get(c.id)?.campaignId ?? null,
@@ -243,9 +248,20 @@ export async function setCreatorPopular(input: SetPopularInput) {
   // and authoritative, even if the client is stale). Everything downstream is
   // the ordinary niche path — so a campaign's members automatically surface
   // this creator, no per-campaign link required.
+  //
+  // popularCampaignId is provenance ONLY — it records which campaign the
+  // admin used the "Assign to campaign…" shortcut for, so the UI can bind the
+  // dropdown to it (previously nothing was persisted, so the select reset to
+  // the placeholder right after a successful assign — the reported bug). It
+  // is NOT what drives visibility; popularNicheId (derived below) still is.
+  // A direct/manual niche pick has no campaign backing it, so it always
+  // clears this field, and turning isPopular off clears it along with the
+  // rest of the popular-flag state.
   let nicheId = input.popularNicheId ?? null;
+  let campaignId: string | null = null;
   if (input.isPopular && input.campaignId) {
     nicheId = await resolveCampaignNiche(input.campaignId);
+    campaignId = input.campaignId;
   }
 
   // Validate the niche exists before writing — an unknown id would otherwise
@@ -264,11 +280,13 @@ export async function setCreatorPopular(input: SetPopularInput) {
       ? {
           isPopular: true,
           popularNicheId: nicheId,
+          popularCampaignId: campaignId,
           popularRank: input.popularRank ?? 0,
         }
       : {
           isPopular: false,
           popularNicheId: null,
+          popularCampaignId: null,
           popularRank: 0,
         },
   });
@@ -346,6 +364,13 @@ export async function removeCreatorFromInspiration(
     data: {
       isPopular: false,
       popularNicheId: null,
+      // This is the product's actual "turn off popular" path (the trash
+      // button, and the Popular checkbox's uncheck handler both route here,
+      // not through setCreatorPopular({isPopular:false})) — same invariant
+      // as that function's isPopular:false branch: no longer popular means
+      // no campaign provenance either, so a future re-assign never inherits
+      // a stale campaign from before this removal.
+      popularCampaignId: null,
       popularRank: 0,
     },
     select: { id: true, username: true, platform: true, isPopular: true },
