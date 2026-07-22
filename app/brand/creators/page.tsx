@@ -20,6 +20,7 @@ import {
   fmtCompact,
   fmtCurrency,
 } from "@/app/community/dashboard/charts/chart-kit";
+import type { MemberStatusOption } from "@/components/org/MemberStatusPicker";
 
 interface CreatorSummary {
   id: string;
@@ -34,6 +35,7 @@ interface CreatorSummary {
   totalPaid: number;
   joinedAt: string;
   publicProfileUrl: string | null;
+  status: MemberStatusOption | null;
 }
 
 export default function BrandCreatorsPage() {
@@ -51,6 +53,24 @@ export default function BrandCreatorsPage() {
     null,
   );
   const [removingId, setRemovingId] = useState<string | null>(null);
+  // Org-defined member statuses (populate the leaderboard's Status dropdowns;
+  // [] → the picker shows its "Set up statuses…" settings link).
+  const [statusOptions, setStatusOptions] = useState<MemberStatusOption[]>([]);
+
+  // Load the org's status definitions once (secondary data — a failure just
+  // leaves the empty-state settings link; no toast).
+  useEffect(() => {
+    let active = true;
+    fetch("/api/org/member-statuses?orgKind=brand")
+      .then((r) => (r.ok ? r.json() : { statuses: [] }))
+      .then((d: { statuses?: MemberStatusOption[] }) => {
+        if (active) setStatusOptions(d.statuses ?? []);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
 
   // Fetch the brand's campaign (holds the invite code for the invite card)
   useEffect(() => {
@@ -136,6 +156,42 @@ export default function BrandCreatorsPage() {
       }
     },
     [router, toast],
+  );
+
+  // Assign/clear a creator's status. Optimistic: swap the pill immediately,
+  // PATCH, roll the roster back + toast on failure (mirrors confirmRemove).
+  const setCreatorStatus = useCallback(
+    async (creatorId: string, statusId: string | null) => {
+      const prev = creators;
+      const next = statusId
+        ? (statusOptions.find((o) => o.id === statusId) ?? null)
+        : null;
+      setCreators((cur) =>
+        cur.map((c) => (c.id === creatorId ? { ...c, status: next } : c)),
+      );
+      try {
+        const res = await fetch(
+          `/api/org/members/${creatorId}/status?orgKind=brand`,
+          {
+            method: "PATCH",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ statusId }),
+          },
+        );
+        if (!res.ok) {
+          const body = await res
+            .json()
+            .catch(() => ({ error: "Could not update status" }));
+          throw new Error(body.error ?? `HTTP ${res.status}`);
+        }
+      } catch (err: unknown) {
+        setCreators(prev);
+        toast.error(
+          err instanceof Error ? err.message : "Could not update status",
+        );
+      }
+    },
+    [creators, statusOptions, toast],
   );
 
   // Confirm + execute removal. Optimistically drops the creator from the table,
@@ -244,6 +300,10 @@ export default function BrandCreatorsPage() {
             creators={creators}
             viewingAs={viewingAs}
             onViewAs={viewAs}
+            statusOptions={statusOptions}
+            // Status is a mutation — read-only (view-as) sessions get the
+            // static pill only, mirroring canRemove below.
+            onStatusChange={readOnly ? undefined : setCreatorStatus}
             // Hide the destructive Remove action entirely while impersonating
             // (read-only) — not just disabled.
             canRemove={!readOnly}

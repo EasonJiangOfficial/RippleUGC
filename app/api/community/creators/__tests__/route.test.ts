@@ -70,7 +70,11 @@ function roster(...creatorIds: string[]) {
   });
 }
 
-let portfolioRows: { creatorId: string; portfolioUrl: string | null }[] = [];
+let portfolioRows: {
+  creatorId: string;
+  portfolioUrl: string | null;
+  status?: { id: string; label: string; color: string } | null;
+}[] = [];
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -321,6 +325,36 @@ describe("GET /api/community/creators · card fields", () => {
     // Only live accounts are queried.
     const caCall = mockPrisma.connectedAccount.findMany.mock.calls[0][0];
     expect(caCall.where.disconnectedAt).toBeNull();
+  });
+
+  it("threads the membership's org-assigned status into the card row", async () => {
+    portfolioRows = [
+      {
+        creatorId: "creator-a",
+        portfolioUrl: null,
+        status: { id: "s1", label: "Onboarding", color: "#112233" },
+      },
+    ];
+    const res = await GET();
+    const body = await res.json();
+    const alice = body.creators.find((c: any) => c.creatorId === "creator-a");
+    const bob = body.creators.find((c: any) => c.creatorId === "creator-b");
+    expect(alice.status).toEqual({
+      id: "s1",
+      label: "Onboarding",
+      color: "#112233",
+    });
+    // No assignment → null (and legacy rows without the relation stay null).
+    expect(bob.status).toBeNull();
+
+    // The status comes from the SAME membership read as portfolioUrl (no N+1):
+    // the non-take membership query selects the status relation.
+    const portfolioCall = mockPrisma.brandMembership.findMany.mock.calls.find(
+      (c) => !c[0]?.take,
+    );
+    expect(portfolioCall![0].select.status).toEqual({
+      select: { id: true, label: true, color: true },
+    });
   });
 });
 
