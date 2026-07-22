@@ -98,6 +98,9 @@ export async function GET(
       // Resolved to a renderable URL below and shown beside the community name
       // in the creator-facing header.
       brandLogo: true,
+      // Owner toggle: when false, community-WIDE analytics are withheld from
+      // members (see the branch below). Absent/true → shown (default).
+      showMemberCommunityAnalytics: true,
     },
   });
 
@@ -168,6 +171,32 @@ export async function GET(
 
   const leaderboard = await aggregateMemberLeaderboard(memberIds, userId);
 
+  const viewerRank = leaderboard.find((r) => r.isViewer)?.rank ?? null;
+
+  // OWNER VISIBILITY GATE (defense-in-depth, primary): when the org owner has
+  // hidden community-wide analytics (showMemberCommunityAnalytics=false),
+  // WITHHOLD the community-WIDE surfaces at the SERVER so the data never reaches
+  // the browser — not merely hidden CSS. We DROP the peer leaderboard rows
+  // (`leaderboard: []`), skip the heavy dashboard builder entirely
+  // (`dashboard: null`), and zero the community-wide totals. The member's OWN
+  // standing is preserved: `viewerRank` + `totalMembers` still surface "You're
+  // #N of M". Absent/true → full analytics (default, current behavior).
+  if (community.showMemberCommunityAnalytics === false) {
+    const hidden: MemberViewResponse = {
+      communityName,
+      communityLogo,
+      theme,
+      totalMembers: memberIds.length,
+      totalVideos: 0,
+      totalViews: 0,
+      viewerRank,
+      leaderboard: [],
+      dashboard: null,
+      communityAnalyticsHidden: true,
+    };
+    return NextResponse.json(hidden);
+  }
+
   // Money-free dashboard bundle scoped to THIS community's members. The
   // leaderboard rows already carry every member's identity (name + image), so
   // the dashboard's health/content label maps need no extra `User` query. This
@@ -187,8 +216,6 @@ export async function GET(
 
   const totalVideos = leaderboard.reduce((sum, r) => sum + r.videoCount, 0);
   const totalViews = leaderboard.reduce((sum, r) => sum + r.totalViews, 0);
-  const viewerRank =
-    leaderboard.find((r) => r.isViewer)?.rank ?? null;
 
   const response: MemberViewResponse = {
     communityName,
@@ -200,6 +227,7 @@ export async function GET(
     viewerRank,
     leaderboard,
     dashboard,
+    communityAnalyticsHidden: false,
   };
 
   return NextResponse.json(response);

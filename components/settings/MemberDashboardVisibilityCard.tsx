@@ -33,12 +33,14 @@ import { LayoutDashboard, Save } from "lucide-react";
 interface MemberDashboardVisibilityShape {
   showMemberDashboardRoadmap?: boolean;
   showMemberDashboardTodos?: boolean;
+  showMemberCommunityAnalytics?: boolean;
 }
 
 export function MemberDashboardVisibilityCard({ endpoint }: { endpoint: string }) {
   const toast = useToast();
   const [showRoadmap, setShowRoadmap] = useState(true);
   const [showTodos, setShowTodos] = useState(true);
+  const [showAnalytics, setShowAnalytics] = useState(true);
   const [isSaving, setIsSaving] = useState(false);
 
   useEffect(() => {
@@ -49,6 +51,7 @@ export function MemberDashboardVisibilityCard({ endpoint }: { endpoint: string }
         if (cancelled || !raw) return;
         setShowRoadmap(raw.showMemberDashboardRoadmap ?? true);
         setShowTodos(raw.showMemberDashboardTodos ?? true);
+        setShowAnalytics(raw.showMemberCommunityAnalytics ?? true);
       })
       .catch(() => {
         /* leave defaults; the parent surfaces load errors for its own fields */
@@ -67,6 +70,7 @@ export function MemberDashboardVisibilityCard({ endpoint }: { endpoint: string }
         body: JSON.stringify({
           showMemberDashboardRoadmap: showRoadmap,
           showMemberDashboardTodos: showTodos,
+          showMemberCommunityAnalytics: showAnalytics,
         }),
       });
       if (!res.ok) {
@@ -78,6 +82,7 @@ export function MemberDashboardVisibilityCard({ endpoint }: { endpoint: string }
       const raw = (await res.json()) as MemberDashboardVisibilityShape;
       setShowRoadmap(raw.showMemberDashboardRoadmap ?? showRoadmap);
       setShowTodos(raw.showMemberDashboardTodos ?? showTodos);
+      setShowAnalytics(raw.showMemberCommunityAnalytics ?? showAnalytics);
       toast.success("Member dashboard settings saved");
     } catch (err: unknown) {
       const message =
@@ -111,6 +116,14 @@ export function MemberDashboardVisibilityCard({ endpoint }: { endpoint: string }
           testId="show-member-dashboard-todos-toggle"
           label="Show to-dos & weekly goals on member dashboards"
           description="The To-dos and Weekly goals tabs on each member's dashboard (both what you assign and what they set for themselves). Turning this off only hides the tabs — nothing is deleted and members can still manage them from the community page."
+        />
+        <Toggle
+          checked={showAnalytics}
+          onChange={setShowAnalytics}
+          tone="blue"
+          testId="show-member-community-analytics-toggle"
+          label="Show community analytics to members"
+          description="Members see community-wide totals, trend charts, and the ranked peer leaderboard on the community page. Turning this off hides all of that — a member's OWN rank ('You're #N of M') always still shows. Enforced server-side, not just hidden."
         />
 
         <div className="pt-1">
