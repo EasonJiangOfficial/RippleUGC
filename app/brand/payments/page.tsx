@@ -44,6 +44,7 @@ import { safeJson } from "@/lib/safe-json";
 import { seedViewBonusTiers } from "@/lib/pay-tier-seeds";
 import { PayNowModal, type PayNowPaymentRecord } from "@/components/brand/PayNowModal";
 import { BrandFundingSection } from "@/components/brand/BrandFundingSection";
+import { PayoutMethodSelector } from "@/components/brand/PayoutMethodSelector";
 import { PaymentsCreatorRoster } from "@/components/brand/PaymentsCreatorRoster";
 import { AddPaymentModal } from "@/components/brand/AddPaymentModal";
 import { CycleFundsCheck } from "@/components/brand/CycleFundsCheck";
@@ -443,6 +444,19 @@ export default function BrandCreatorPaymentsPage() {
   const [wisePayoutsEnabled, setWisePayoutsEnabled] = useState(true);
   const [savingPayoutMethod, setSavingPayoutMethod] = useState(false);
   const [payoutMethodError, setPayoutMethodError] = useState("");
+  // Wise is launched, but a STRIPE_CONNECT brand's funding section shows only its
+  // bank card by default (BrandFundingSection). Clicking the unconnected "Connect
+  // Wise first" chip reveals the Wise connect card there and scrolls to it — the
+  // reachable destination that closes the pre-launch circular trap.
+  const [wiseConnectRevealed, setWiseConnectRevealed] = useState(false);
+  const revealWiseConnect = useCallback(() => {
+    setWiseConnectRevealed(true);
+    if (typeof document !== "undefined") {
+      document
+        .getElementById("brand-funding-source")
+        ?.scrollIntoView({ behavior: "smooth", block: "start" });
+    }
+  }, []);
   const refreshPayoutMethod = useCallback(async () => {
     try {
       const res = await fetch("/api/brand/payout-method");
@@ -1374,102 +1388,28 @@ export default function BrandCreatorPaymentsPage() {
 
       {/* Funding source — respects the brand's chosen rail: WISE brands see the
           Wise/PayPal integrations card; STRIPE_CONNECT brands see the ACH bank card
-          (or the legacy card when the Connect flag is off). */}
-      <BrandFundingSection
-        onFundingChanged={refreshConnectAutoPay}
-        payoutMethod={payoutMethod}
-      />
+          (or the legacy card when the Connect flag is off). The id is the scroll
+          target for the payout selector's "Connect Wise first" deep-link. */}
+      <div id="brand-funding-source">
+        <BrandFundingSection
+          onFundingChanged={refreshConnectAutoPay}
+          payoutMethod={payoutMethod}
+          showWiseConnect={wiseConnectRevealed}
+        />
+      </div>
 
       {/* Payout method — how this brand's pay cycles pay creators at close. */}
-      <GlassCard>
-        <div className="flex items-center gap-3 mb-4 pb-4 border-b border-themed">
-          <DollarSign className="h-5 w-5 text-emerald-500 dark:text-emerald-400" />
-          <h2 className="text-base font-semibold text-themed">Payout method</h2>
-        </div>
-        <p className="text-xs text-themed-dim mb-3">
-          How your pay cycles pay creators when you close them. Stripe auto-debits
-          your connected bank and covers the payout fees; Wise pays creators from
-          your own Wise balance (Wise&apos;s transfer fees, if any, are deducted
-          from each transfer).
-        </p>
-        {payoutMethodError && (
-          <div className="mb-3 rounded-xl border border-red-500/30 bg-red-500/10 px-3 py-2 text-xs text-red-600 dark:text-red-300">
-            {payoutMethodError}
-          </div>
-        )}
-        {/* Codex F1: warn when the SELECTED rail can't actually auto-pay right now —
-            its prerequisite is unmet OR its admin kill switch is off. A close would
-            silently fall to manual payout, so say so on the card. */}
-        {payoutMethod === "WISE" && (!hasConnectedWise || !wisePayoutsEnabled) && (
-          <div className="mb-3 rounded-xl border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-700 dark:text-amber-300">
-            {!hasConnectedWise
-              ? "Wise is your selected payout method, but automated Wise payouts aren't live yet. Closing a cycle will leave payments for manual payout until Wise payouts launch."
-              : "Wise payouts are temporarily disabled. Closing a cycle will leave payments for manual payout until they're re-enabled."}
-          </div>
-        )}
-        {payoutMethod === "STRIPE_CONNECT" &&
-          (!hasActiveConnectFunding || !stripeConnectEnabled) && (
-            <div className="mb-3 rounded-xl border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-700 dark:text-amber-300">
-              {!hasActiveConnectFunding
-                ? "Stripe is your selected payout method, but you have no active bank funding source. Closing a cycle will leave payments for manual payout until you connect a bank."
-                : "Stripe auto-debit is temporarily disabled. Closing a cycle will leave payments for manual payout until it's re-enabled."}
-            </div>
-          )}
-        <div
-          className="flex flex-wrap gap-2"
-          role="group"
-          aria-label="Payout method"
-        >
-          {(
-            [
-              ["STRIPE_CONNECT", "Stripe (bank auto-debit)", hasActiveConnectFunding],
-              ["WISE", "Wise (batch payout)", hasConnectedWise],
-            ] as const
-          ).map(([value, label, ready]) => {
-            const selected = payoutMethod === value;
-            // Greyed unless its prerequisite is met — UNLESS it's already the saved
-            // method (never lock a brand out of the rail they're currently on).
-            const disabled =
-              savingPayoutMethod || (!ready && !selected);
-            // Wise is greyed because the automated payout integration isn't live
-            // yet (PAYOUT_INTEGRATIONS_ENABLED=false, no UI path connects Wise).
-            // Mark the disabled-unconnected state so the greying is self-explanatory.
-            const showComingSoon = value === "WISE" && !ready && !selected;
-            return (
-              <button
-                key={value}
-                type="button"
-                disabled={disabled}
-                onClick={() => void savePayoutMethod(value)}
-                aria-pressed={selected}
-                className={`text-xs px-3 py-1.5 rounded-lg border transition-colors ${
-                  selected
-                    ? "border-emerald-500/60 bg-emerald-500/15 text-emerald-600 dark:text-emerald-300 font-medium"
-                    : disabled
-                      ? "border-themed text-themed-dim opacity-50 cursor-not-allowed"
-                      : "border-themed text-themed-muted hover:text-themed"
-                }`}
-              >
-                {label}
-                {showComingSoon && (
-                  <span className="ml-1 text-themed-dim">· Coming soon</span>
-                )}
-              </button>
-            );
-          })}
-        </div>
-        {/* Prerequisite CTAs — deep-link to the setup flows above (the funding card). */}
-        {!hasConnectedWise && payoutMethod !== "WISE" && (
-          <p className="mt-2 text-xs text-themed-dim">
-            Wise payouts aren&apos;t live yet — coming soon you&apos;ll pay creators from your own Wise balance.
-          </p>
-        )}
-        {!hasActiveConnectFunding && payoutMethod !== "STRIPE_CONNECT" && (
-          <p className="mt-2 text-xs text-themed-dim">
-            Connect a bank in the card above to auto-debit via Stripe.
-          </p>
-        )}
-      </GlassCard>
+      <PayoutMethodSelector
+        payoutMethod={payoutMethod}
+        hasConnectedWise={hasConnectedWise}
+        hasActiveConnectFunding={hasActiveConnectFunding}
+        wisePayoutsEnabled={wisePayoutsEnabled}
+        stripeConnectEnabled={stripeConnectEnabled}
+        saving={savingPayoutMethod}
+        error={payoutMethodError}
+        onSelect={(m) => void savePayoutMethod(m)}
+        onConnectWise={revealWiseConnect}
+      />
 
       {/* Inline payment error banner */}
       {paymentsError && payments.length > 0 && (
