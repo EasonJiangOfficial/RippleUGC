@@ -1,8 +1,11 @@
 /**
- * Tests for lib/payout/launch-gate — the single fail-closed Wise-launch rollout gate
- * (WISE-DESIGN-SPEC.md §3.1). Proves the four load-bearing properties:
- *   • defaults OFF     — an EMPTY allowlist (the seeded default) blocks every Wise rail;
- *   • allowlist member — a brand in the allowlist may use WISE + MANUAL_WISE;
+ * Tests for lib/payout/launch-gate — the single Wise-launch rollout gate
+ * (WISE-DESIGN-SPEC.md §3.1). Proves the load-bearing properties:
+ *   • empty allowlist  — the DEFAULT empty list allows EVERY brand on the Wise rails
+ *     (the two SiteSettings switches are the only gate); the allowlist is an OPTIONAL
+ *     restriction, not a required opt-in list;
+ *   • non-empty list   — restricts the Wise rails to the listed brand ids only (an
+ *     optional canary tool); a brand NOT in a non-empty list is NOT_ALLOWLISTED;
  *   • PayPal ALWAYS blocked — regardless of allowlist, and WITHOUT any settings read;
  *   • fresh reads      — the gate reads the allowlist with { fresh: true } (money seam).
  * Plus: CONNECT is never launch-gated, and the throwing + non-throwing entry points
@@ -24,39 +27,36 @@ const BRAND = "brand_123";
 
 beforeEach(() => {
   getPayoutLaunchAllowlist.mockReset();
-  // Default to the seeded fail-closed state (empty allowlist) unless a test overrides.
+  // Default to the seeded empty allowlist — which now means ALL brands allowed — unless
+  // a test overrides it with a non-empty restriction.
   getPayoutLaunchAllowlist.mockResolvedValue([]);
 });
 
-describe("defaults OFF — empty allowlist blocks every Wise rail (fail-closed)", () => {
+describe("empty allowlist — ALL brands allowed (the switches are the only gate)", () => {
   for (const rail of ["WISE", "MANUAL_WISE"] as const) {
-    it(`assertPayoutLaunchAllowed(${rail}) throws NOT_ALLOWLISTED when the allowlist is empty`, async () => {
+    it(`assertPayoutLaunchAllowed(${rail}) RESOLVES when the allowlist is empty`, async () => {
       getPayoutLaunchAllowlist.mockResolvedValue([]);
-      await expect(assertPayoutLaunchAllowed(BRAND, rail)).rejects.toBeInstanceOf(
-        PayoutLaunchBlockedError,
-      );
-      await expect(assertPayoutLaunchAllowed(BRAND, rail)).rejects.toMatchObject({
-        rail,
-        reason: "NOT_ALLOWLISTED",
-      });
+      await expect(
+        assertPayoutLaunchAllowed(BRAND, rail),
+      ).resolves.toBeUndefined();
     });
   }
 
-  it("resolveEffectivePayoutGate reports Wise OFF for a non-allowlisted brand", async () => {
+  it("resolveEffectivePayoutGate reports Wise ON for any brand when the allowlist is empty", async () => {
     getPayoutLaunchAllowlist.mockResolvedValue([]);
     const gate = await resolveEffectivePayoutGate(BRAND);
     expect(gate).toMatchObject({
       brandId: BRAND,
-      allowlisted: false,
-      wiseAllowed: false,
-      manualWiseAllowed: false,
+      allowlisted: true,
+      wiseAllowed: true,
+      manualWiseAllowed: true,
       connectAllowed: true,
       paypalAllowed: false,
     });
   });
 });
 
-describe("allowlist membership — an allowlisted brand may use the Wise rails", () => {
+describe("non-empty allowlist — restricts the Wise rails to the listed brand ids (optional canary)", () => {
   it("does NOT throw for WISE + MANUAL_WISE when the brand is in the allowlist", async () => {
     getPayoutLaunchAllowlist.mockResolvedValue([BRAND, "brand_other"]);
     await expect(assertPayoutLaunchAllowed(BRAND, "WISE")).resolves.toBeUndefined();
@@ -143,7 +143,8 @@ describe("fresh reads — the gate reads the allowlist FRESH (money-seam kill sw
 
 describe("PayoutLaunchBlockedError shape", () => {
   it("is an Error with a name, machine-readable reason, and rail", async () => {
-    getPayoutLaunchAllowlist.mockResolvedValue([]);
+    // Non-empty list excluding BRAND ⇒ the Wise rail is restricted and BRAND is blocked.
+    getPayoutLaunchAllowlist.mockResolvedValue(["brand_other"]);
     const err = await assertPayoutLaunchAllowed(BRAND, "WISE").catch((e) => e);
     expect(err).toBeInstanceOf(Error);
     expect(err).toBeInstanceOf(PayoutLaunchBlockedError);
