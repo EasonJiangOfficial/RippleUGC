@@ -57,6 +57,26 @@ export function routeAutoPays(route: ResolvedPayoutRoute): boolean {
 }
 
 /**
+ * §4.1 row 5 (wave-2.5 addendum item 9): the button-label auto-pay signal must also account
+ * for the previewed AMOUNTS. `routeAutoPays` alone keys purely on the route TYPE, so a
+ * zero-eligible WISE_BATCH close (no creator is Wise-payable) or a zero-debit CONNECT close
+ * (no fundable creator ⇒ no ACH debit) would still render "Close and Pay Cycle" ENABLED even
+ * though NOBODY is paid — the exact truthfulness bug this closes. A close only auto-pays when
+ * money will actually move: WISE_BATCH needs ≥1 eligible creator; CONNECT needs a positive
+ * total debit. This mirrors the zero-eligible / zero-debit "Close Cycle" row of
+ * {@link resolveCloseCycleState}, so the modal label agrees with the full state resolver.
+ */
+export function routeAutoPaysWithAmounts(
+  route: ResolvedPayoutRoute,
+  amounts: { eligibleCount: number; totalDebitCents: number },
+): boolean {
+  if (!routeAutoPays(route)) return false;
+  if (route === "WISE_BATCH") return amounts.eligibleCount > 0;
+  // CONNECT — only auto-pays when the ACH debit is positive.
+  return amounts.totalDebitCents > 0;
+}
+
+/**
  * Codex F8: the one-line note the close-confirm modal shows under a WISE_BATCH
  * preview when some of the cycle's creators are NOT Wise-payable (a different
  * payout method / no Wise email). Those creators are left PENDING for the manual

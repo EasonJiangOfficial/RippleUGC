@@ -12,6 +12,7 @@ import {
   deriveConnectAutoPay,
   closeCycleButtonLabel,
   routeAutoPays,
+  routeAutoPaysWithAmounts,
   manualPayoutRemainderLine,
   resolveCloseCycleState,
   type CloseCycleStateInput,
@@ -92,6 +93,59 @@ describe("routeAutoPays (Codex F7)", () => {
     expect(closeCycleButtonLabel(routeAutoPays("LEGACY_MANUAL"))).toBe(
       "Close Cycle",
     );
+  });
+});
+
+// §4.1 row 5 (wave-2.5 addendum item 9): the auto-pay signal must fold in the previewed
+// AMOUNTS so a zero-eligible / zero-debit close renders the truthful "Close Cycle".
+describe("routeAutoPaysWithAmounts (§4.1 row 5 — zero-eligible / zero-debit truthfulness)", () => {
+  it("WISE_BATCH auto-pays only with ≥1 eligible creator", () => {
+    expect(
+      routeAutoPaysWithAmounts("WISE_BATCH", { eligibleCount: 2, totalDebitCents: 0 }),
+    ).toBe(true);
+    // Zero eligible ⇒ nobody is paid ⇒ NOT an auto-pay close.
+    expect(
+      routeAutoPaysWithAmounts("WISE_BATCH", { eligibleCount: 0, totalDebitCents: 0 }),
+    ).toBe(false);
+  });
+
+  it("CONNECT auto-pays only with a positive total debit", () => {
+    expect(
+      routeAutoPaysWithAmounts("CONNECT", { eligibleCount: 0, totalDebitCents: 10_131 }),
+    ).toBe(true);
+    // Zero debit ⇒ no fundable creator ⇒ NOT an auto-pay close.
+    expect(
+      routeAutoPaysWithAmounts("CONNECT", { eligibleCount: 0, totalDebitCents: 0 }),
+    ).toBe(false);
+  });
+
+  it("LEGACY_MANUAL never auto-pays regardless of amounts", () => {
+    expect(
+      routeAutoPaysWithAmounts("LEGACY_MANUAL", {
+        eligibleCount: 5,
+        totalDebitCents: 9_999,
+      }),
+    ).toBe(false);
+  });
+
+  it("the button label is truthful for the zero-eligible / zero-debit cases", () => {
+    // Both the WISE zero-eligible and CONNECT zero-debit closes render "Close Cycle".
+    expect(
+      closeCycleButtonLabel(
+        routeAutoPaysWithAmounts("WISE_BATCH", { eligibleCount: 0, totalDebitCents: 0 }),
+      ),
+    ).toBe("Close Cycle");
+    expect(
+      closeCycleButtonLabel(
+        routeAutoPaysWithAmounts("CONNECT", { eligibleCount: 0, totalDebitCents: 0 }),
+      ),
+    ).toBe("Close Cycle");
+    // A real WISE payout still reads "Close and Pay Cycle".
+    expect(
+      closeCycleButtonLabel(
+        routeAutoPaysWithAmounts("WISE_BATCH", { eligibleCount: 3, totalDebitCents: 0 }),
+      ),
+    ).toBe("Close and Pay Cycle");
   });
 });
 
