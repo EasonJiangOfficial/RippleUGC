@@ -3,6 +3,7 @@
  */
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
+import { requireAdmin } from "@/lib/admin-auth";
 import { resolveActingUserId } from "@/lib/community";
 import { sessionControlsCampaign } from "@/lib/community/session-scope";
 import { prisma } from "@/lib/prisma";
@@ -13,6 +14,10 @@ const querySchema = z.object({
 });
 
 export async function GET(req: NextRequest) {
+  // Admin-only — the user-side tag UI was removed; see tags/route.ts (FIX 5).
+  const { error: adminError } = await requireAdmin();
+  if (adminError) return adminError;
+
   const {
     actingUserId: userId,
     scopeOrgId,

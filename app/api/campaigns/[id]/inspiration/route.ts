@@ -5,7 +5,10 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { requireProUser } from "@/lib/plan";
-import { resolveActingUserId } from "@/lib/community";
+import {
+  resolveActingUserId,
+  impersonationCookiePresent,
+} from "@/lib/community";
 import { sessionControlsCampaign } from "@/lib/community/session-scope";
 import { prisma } from "@/lib/prisma";
 import { checkRateLimit } from "@/lib/rate-limit";
@@ -61,6 +64,19 @@ export async function GET(_req: NextRequest, { params }: Params) {
   }
 
   const mapped = await listCampaignInspirationSources(id);
+
+  // Read-only "View as" signal for the InspirationSection UI (its add / delete
+  // / retry controls all fire mutations the middleware 403s while a session is
+  // impersonating). Previously the section derived this from GET
+  // /api/refresh/tags; with the user-side tag UI removed, THIS route carries
+  // the signal on the fetch the section already makes. COOKIE-PRESENCE PARITY
+  // (mirrors app/api/refresh/tags/route.ts): the Edge middleware's mutation
+  // block fires on rc_impersonate cookie PRESENCE, not on a valid claim, so an
+  // expired/ended-but-present cookie must still read as read-only. Self
+  // sessions omit the flag entirely — the response stays byte-identical.
+  if (impersonating || (await impersonationCookiePresent())) {
+    return NextResponse.json({ sources: mapped, readOnly: true });
+  }
 
   return NextResponse.json({ sources: mapped });
 }

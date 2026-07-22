@@ -3,6 +3,7 @@
  * DELETE /api/refresh/tags/[id]/targets — unassign tag from a refresh target
  */
 import { NextRequest, NextResponse } from "next/server";
+import { requireAdmin } from "@/lib/admin-auth";
 import { resolveActingUserId } from "@/lib/community";
 import { prisma } from "@/lib/prisma";
 import { assignTagToTarget } from "@/lib/refresh/targets";
@@ -23,6 +24,10 @@ async function resolveTargetId(
 }
 
 async function postHandler(req: NextRequest, { params }: Params) {
+  // Admin-only — the user-side tag UI was removed; see tags/route.ts (FIX 5).
+  const { error: adminError } = await requireAdmin();
+  if (adminError) return adminError;
+
   const { actingUserId: userId, error } = await resolveActingUserId();
   if (error) return error;
 
@@ -64,6 +69,10 @@ async function postHandler(req: NextRequest, { params }: Params) {
 export const POST = withJsonErrorBoundary("refresh/tags/[id]/targets POST", postHandler);
 
 async function deleteHandler(req: NextRequest, { params }: Params) {
+  // Admin-only — the user-side tag UI was removed; see tags/route.ts (FIX 5).
+  const { error: adminError } = await requireAdmin();
+  if (adminError) return adminError;
+
   const { actingUserId: userId, error } = await resolveActingUserId();
   if (error) return error;
 

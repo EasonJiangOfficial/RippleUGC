@@ -21,6 +21,10 @@ import { recordAlert } from "@/lib/alerts/record";
 import { ALERT_CODES, ALERT_SOURCES } from "@/lib/alerts/registry";
 import { POPULAR_OR_LINKED_SELECTION_WHERE } from "@/lib/popular-creator-sync";
 import { utcDateKey } from "@/lib/date-utc";
+import {
+  decideInspirationErrorRetry,
+  INSPIRATION_ERROR_RETRY_MAX_ATTEMPTS,
+} from "@/lib/inspiration-error-retry";
 
 const ORCHESTRATOR_LOCK_TTL_MS = 55 * 60 * 1000;
 
@@ -226,36 +230,30 @@ async function writeOrchestratorHeartbeat(
   await writeHeartbeat({ service: "refresh-orchestrator", ...hb });
 }
 
-/** Legacy heartbeats kept during cron-name transition for admin observability. */
-async function mirrorLegacyHeartbeats(
-  jobs: { autoRefresh: boolean; inspirationRefresh: boolean },
-  autoResult: AutoRefreshJobResult | null,
-  inspirationQueued: number | null,
+/**
+ * Legacy `auto-refresh-views` heartbeat, kept during cron-name transition for
+ * admin observability. `inspiration-scraper`'s heartbeat is NOT mirrored
+ * here — FIX 4 (lib/inspiration-error-retry.ts) writes it directly, inline,
+ * immediately after each attempt (success or failure), because it is now the
+ * error-retry decision's own source of truth (status + errorRetryCount), not
+ * just a display mirror.
+ */
+async function mirrorLegacyAutoRefreshHeartbeat(
+  autoResult: AutoRefreshJobResult,
   durationMs: number,
 ): Promise<void> {
-  if (jobs.autoRefresh && autoResult) {
-    const msg = `${autoResult.totalUsers} users, ${autoResult.totalSynced} posts synced, ${autoResult.totalErrors} errors`;
-    const status =
-      autoResult.totalSynced === 0 && autoResult.totalErrors > 0
-        ? "error"
-        : "ok";
-    await writeHeartbeat({
-      service: "auto-refresh-views",
-      status,
-      lastRunAt: new Date().toISOString(),
-      lastDurationMs: durationMs,
-      message: msg,
-    });
-  }
-
-  if (jobs.inspirationRefresh && inspirationQueued != null) {
-    await writeHeartbeat({
-      service: "inspiration-scraper",
-      status: "ok",
-      lastRunAt: new Date().toISOString(),
-      message: `Queued ${inspirationQueued} creators for scraping`,
-    });
-  }
+  const msg = `${autoResult.totalUsers} users, ${autoResult.totalSynced} posts synced, ${autoResult.totalErrors} errors`;
+  const status =
+    autoResult.totalSynced === 0 && autoResult.totalErrors > 0
+      ? "error"
+      : "ok";
+  await writeHeartbeat({
+    service: "auto-refresh-views",
+    status,
+    lastRunAt: new Date().toISOString(),
+    lastDurationMs: durationMs,
+    message: msg,
+  });
 }
 
 /**
@@ -270,6 +268,7 @@ export async function runRefreshOrchestratorTick(): Promise<void> {
       const start = Date.now();
       let autoResult: AutoRefreshJobResult | null = null;
       let inspirationQueued: number | null = null;
+      let inspirationFailedThisTick = false;
 
       try {
         const { getSiteSettings } = await import("@/lib/site-settings");
@@ -287,25 +286,78 @@ export async function runRefreshOrchestratorTick(): Promise<void> {
         }
 
         const orchestratorHour = getEffectiveOrchestratorHour(settings);
+        const now = new Date();
         const decision = decideRefreshOrchestrator({
           autoRefreshEnabled: settings.autoRefreshEnabled,
           inspirationAutoRefresh: settings.inspirationAutoRefresh,
           orchestratorHour,
-          now: new Date(),
+          now,
           lastRunAt,
         });
 
-        if (!decision.run) return;
+        // FIX 4 — same-day ERROR-RETRY catch-up for inspiration-refresh ONLY
+        // (see lib/inspiration-error-retry.ts for the full rationale).
+        // Additive to `decision` above, never a replacement for it:
+        // auto-refresh-views keeps its unchanged "no same-day retry on error"
+        // semantics (decision alone still gates it). This block only engages
+        // when the SHARED gate already says "already ran today" — i.e.
+        // something completed the tick today — and inspiration-refresh's OWN
+        // run-tracking (its dedicated `inspiration-scraper` heartbeat) shows
+        // its own last same-day attempt errored with retry budget left.
+        let inspirationRetryHb: ServiceHeartbeat | null = null;
+        let inspirationErrorRetry: ReturnType<
+          typeof decideInspirationErrorRetry
+        > | null = null;
+        if (
+          !decision.run &&
+          decision.reason === "already-ran-today" &&
+          settings.inspirationAutoRefresh
+        ) {
+          try {
+            inspirationRetryHb = await readHeartbeat("inspiration-scraper");
+          } catch (e) {
+            console.warn(
+              "[refresh-orchestrator] Could not read inspiration-scraper heartbeat for error-retry check:",
+              e,
+            );
+          }
+          const hbStatus = inspirationRetryHb?.status;
+          inspirationErrorRetry = decideInspirationErrorRetry({
+            now,
+            lastRunAt: inspirationRetryHb
+              ? new Date(inspirationRetryHb.lastRunAt)
+              : null,
+            lastStatus:
+              hbStatus === "ok" || hbStatus === "error" || hbStatus === "running"
+                ? hbStatus
+                : null,
+            errorRetryCount: inspirationRetryHb?.errorRetryCount ?? 0,
+          });
+        }
 
-        if (decision.reason === "catchup") {
+        const runAuto = decision.run && decision.jobs.autoRefresh;
+        const runInspiration =
+          (decision.run && decision.jobs.inspirationRefresh) ||
+          (inspirationErrorRetry?.run ?? false);
+
+        if (!decision.run && !runInspiration) return;
+
+        if (decision.run && decision.reason === "catchup") {
           console.log(
             `[refresh-orchestrator] Catch-up — the ${orchestratorHour}:00 UTC tick was missed today; running now.`,
+          );
+        }
+        if (inspirationErrorRetry?.run) {
+          console.log(
+            `[refresh-orchestrator] Inspiration error-retry attempt ` +
+              `${inspirationErrorRetry.attempt}/${INSPIRATION_ERROR_RETRY_MAX_ATTEMPTS} — ` +
+              `a same-day run errored earlier; retrying now.`,
           );
         }
 
         const parts: string[] = [];
 
-        if (decision.jobs.autoRefresh) {
+        if (runAuto) {
           console.log(
             "[refresh-orchestrator] Starting daily view refresh for all users...",
           );
@@ -315,25 +367,81 @@ export async function runRefreshOrchestratorTick(): Promise<void> {
           );
         }
 
-        if (decision.jobs.inspirationRefresh) {
+        if (runInspiration) {
           console.log(
             "[refresh-orchestrator] Queuing daily public creator inspiration refresh...",
           );
-          inspirationQueued = await runInspirationRefreshJob(settings);
-          parts.push(`inspiration: queued ${inspirationQueued} creators`);
-          console.log(
-            `[refresh-orchestrator] Queued ${inspirationQueued} creators for scraping`,
-          );
+          // Prior same-day failure count BEFORE this attempt — 0 on a normal
+          // due/catchup run (inspirationRetryHb was never fetched, so this
+          // IS the day's first attempt) or when today's heartbeat has none.
+          const priorErrorRetryCount = inspirationRetryHb?.errorRetryCount ?? 0;
+          try {
+            inspirationQueued = await runInspirationRefreshJob(settings);
+            parts.push(`inspiration: queued ${inspirationQueued} creators`);
+            console.log(
+              `[refresh-orchestrator] Queued ${inspirationQueued} creators for scraping`,
+            );
+            await writeHeartbeat({
+              service: "inspiration-scraper",
+              status: "ok",
+              lastRunAt: new Date().toISOString(),
+              message: `Queued ${inspirationQueued} creators for scraping`,
+              errorRetryCount: 0,
+            });
+          } catch (err) {
+            // Contained here (never re-thrown): an inspiration-refresh
+            // failure must NOT abort auto-refresh's already-committed
+            // success this tick, nor skip the heartbeat writes below. The
+            // NEXT hourly tick is where the bounded error-retry (above) picks
+            // this back up — see lib/inspiration-error-retry.ts.
+            inspirationFailedThisTick = true;
+            const nextRetryCount = priorErrorRetryCount + 1;
+            const detail = err instanceof Error ? err.message : "Unknown error";
+            parts.push(`inspiration: FAILED (${detail})`);
+            console.error(
+              `[refresh-orchestrator] Inspiration-refresh job failed (same-day attempt ${nextRetryCount}):`,
+              detail,
+            );
+            await writeHeartbeat({
+              service: "inspiration-scraper",
+              status: "error",
+              lastRunAt: new Date().toISOString(),
+              message: detail,
+              errorRetryCount: nextRetryCount,
+            });
+            await recordAlert({
+              severity: "ERROR",
+              source: ALERT_SOURCES.CRON_INSPIRATION_REFRESH,
+              code: ALERT_CODES.WORKER_UNHANDLED_ERROR,
+              message: `Inspiration-refresh job failed (same-day attempt ${nextRetryCount}): ${detail}`,
+              error: err,
+              context: { attempt: nextRetryCount },
+            });
+            // "with an alert on repeated failure" — fires exactly once, the
+            // tick that crosses the cap, so ops sees a single actionable
+            // "giving up for today" signal instead of one alert per attempt.
+            if (nextRetryCount >= INSPIRATION_ERROR_RETRY_MAX_ATTEMPTS) {
+              await recordAlert({
+                severity: "WARN",
+                source: ALERT_SOURCES.CRON_INSPIRATION_REFRESH,
+                code: ALERT_CODES.INSPIRATION_REFRESH_RETRY_EXHAUSTED,
+                message:
+                  `Inspiration-refresh failed ${nextRetryCount} times today ` +
+                  `(cap ${INSPIRATION_ERROR_RETRY_MAX_ATTEMPTS}) — giving up the ` +
+                  `same-day catch-up; it retries at tomorrow's scheduled run.`,
+                context: { attempts: nextRetryCount, lastError: detail },
+              });
+            }
+          }
         }
 
         const durationMs = Date.now() - start;
         const msg = parts.join("; ") || "no jobs enabled";
-        const status =
+        const autoFailed =
           autoResult != null &&
           autoResult.totalSynced === 0 &&
-          autoResult.totalErrors > 0
-            ? "error"
-            : "ok";
+          autoResult.totalErrors > 0;
+        const status = autoFailed || inspirationFailedThisTick ? "error" : "ok";
 
         await writeOrchestratorHeartbeat({
           status,
@@ -341,12 +449,9 @@ export async function runRefreshOrchestratorTick(): Promise<void> {
           lastDurationMs: durationMs,
           message: msg,
         });
-        await mirrorLegacyHeartbeats(
-          decision.jobs,
-          autoResult,
-          inspirationQueued,
-          durationMs,
-        );
+        if (runAuto && autoResult) {
+          await mirrorLegacyAutoRefreshHeartbeat(autoResult, durationMs);
+        }
       } catch (err) {
         console.error("[refresh-orchestrator] Tick error:", err);
         const detail = err instanceof Error ? err.message : "Unknown error";
