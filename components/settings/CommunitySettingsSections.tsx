@@ -28,6 +28,7 @@ import { VisibilitySettingsCard } from "@/components/settings/VisibilitySettings
 import { FeaturesSettingsCard } from "@/components/settings/FeaturesSettingsCard";
 import { MemberDashboardVisibilityCard } from "@/components/settings/MemberDashboardVisibilityCard";
 import { MemberStatusSettings } from "@/components/settings/MemberStatusSettings";
+import { TrackerPhaseSettings } from "@/components/settings/TrackerPhaseSettings";
 import { useToast } from "@/lib/toast-context";
 import { safeJson } from "@/lib/safe-json";
 import {
@@ -598,6 +599,9 @@ export function CommunitySettingsSections() {
 
       {/* ── Member statuses (custom card statuses) ─────────────────── */}
       <MemberStatusSettings orgKind="community" />
+
+      {/* ── Tracker phases (creator progress-tracker phases) ───────── */}
+      <TrackerPhaseSettings orgKind="community" />
     </div>
   );
 }

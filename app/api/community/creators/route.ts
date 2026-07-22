@@ -22,7 +22,21 @@ import { requireCommunityLeader } from "@/lib/community/auth";
 import { buildProfileUrlMap } from "@/lib/account-profile-url";
 import { getMarketplaceAbout } from "@/lib/marketplace/public-about";
 import type { CommunityMemberRow } from "@/lib/community/types";
+import {
+  TRACKER_MEMBERSHIP_SELECT,
+  trackerFieldsFromRow,
+  type TrackerFieldsPayload,
+} from "@/lib/org/tracker";
 import { aggregateMembers } from "../dashboard/aggregate";
+
+/** An empty tracker payload for a member with no tracker data set. */
+const EMPTY_TRACKER: TrackerFieldsPayload = {
+  light: null,
+  startDate: null,
+  milestone: null,
+  notes: null,
+  phase: null,
+};
 
 /** One connected-account handle chip on a creator card. */
 export interface CommunityCreatorAccount {
@@ -57,6 +71,8 @@ export interface CommunityCreatorRow extends CommunityMemberRow {
   deals: CommunityCreatorDeal[];
   /** Org-assigned member status (BrandMembership.statusId), or null. */
   status: { id: string; label: string; color: string } | null;
+  /** Org progress-tracker fields (traffic light, dates, milestone, notes, phase). */
+  tracker: TrackerFieldsPayload;
 }
 
 export interface CommunityCreatorsResponse {
@@ -185,6 +201,8 @@ export async function GET() {
           // Org-assigned member status — included in the SAME membership read
           // (no extra query, no N+1).
           status: { select: { id: true, label: true, color: true } },
+          // Org progress-tracker fields — ride the SAME membership read too.
+          ...TRACKER_MEMBERSHIP_SELECT,
         },
       }),
     ]);
@@ -226,6 +244,9 @@ export async function GET() {
   const statusByMember = new Map(
     memberPortfolios.map((m) => [m.creatorId, m.status ?? null]),
   );
+  const trackerByMember = new Map(
+    memberPortfolios.map((m) => [m.creatorId, trackerFieldsFromRow(m)]),
+  );
 
   const creators: CommunityCreatorRow[] = rows.map((row) => {
     const cf = creatorFieldsById.get(row.creatorId);
@@ -260,6 +281,7 @@ export async function GET() {
       portfolioUrl: membershipUrl ?? canonicalSlugUrl,
       deals: dealsByMember.get(row.creatorId) ?? [],
       status: statusByMember.get(row.creatorId) ?? null,
+      tracker: trackerByMember.get(row.creatorId) ?? EMPTY_TRACKER,
     };
   });
 

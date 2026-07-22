@@ -10,6 +10,11 @@ import { toNum } from "@/lib/money";
 import { resolveDisplayImage } from "@/lib/resolve-image";
 import { aggregateMemberViewStats } from "@/lib/brand-view-stats";
 import { getPublicProfileUrls } from "@/lib/marketplace/public-url";
+import {
+  TRACKER_MEMBERSHIP_SELECT,
+  trackerFieldsFromRow,
+  type TrackerFieldsPayload,
+} from "@/lib/org/tracker";
 
 interface CreatorSummary {
   id: string;
@@ -27,6 +32,8 @@ interface CreatorSummary {
   publicProfileUrl: string | null;
   /** Org-assigned member status (BrandMembership.statusId), or null. */
   status: { id: string; label: string; color: string } | null;
+  /** Org progress-tracker fields (traffic light, dates, milestone, notes, phase). */
+  tracker: TrackerFieldsPayload;
 }
 
 export async function GET(_req: NextRequest) {
@@ -47,6 +54,9 @@ export async function GET(_req: NextRequest) {
       },
       // Org-assigned member status — same membership read (no N+1).
       status: { select: { id: true, label: true, color: true } },
+      // Org progress-tracker phase relation — same membership read (no N+1);
+      // the tracker* scalar columns come free with `include`.
+      ...TRACKER_MEMBERSHIP_SELECT,
     },
   });
 
@@ -139,6 +149,7 @@ export async function GET(_req: NextRequest) {
       joinedAt: m.joinedAt.toISOString(),
       publicProfileUrl: profileUrls.get(m.creatorId) ?? null,
       status: m.status ?? null,
+      tracker: trackerFieldsFromRow(m),
     };
   });
 
