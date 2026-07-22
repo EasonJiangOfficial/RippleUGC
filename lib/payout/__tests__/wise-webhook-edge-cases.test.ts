@@ -447,6 +447,34 @@ describe("handleWiseWebhookEvent — notification exactly-once outbox (G9(5))", 
     const effects = events.flatMap((e) => e.effects ?? []);
     expect(effects.every((eff: any) => eff.status === "DONE")).toBe(true);
   });
+
+  it("L1: the mark-DONE runs at Serializable isolation so a concurrent append can't be clobbered", async () => {
+    mockPrisma.payment.findFirst.mockResolvedValue(seedPayment({ status: "SENT" }));
+    mockCreateNotification.mockResolvedValue({ ok: true });
+
+    await handleWiseWebhookEvent(stateChangeEvent("outgoing_payment_sent"), {
+      deliveryId: "iso-1",
+    });
+
+    // The mark-DONE re-reads + OVERWRITES the whole webhookEvents JSON blob, so it MUST run
+    // at the SAME Serializable isolation as the append — otherwise a concurrent redelivery
+    // that appends a new delivery record between its re-read and overwrite would be silently
+    // lost (a dropped notification). (True concurrency is a real-Postgres integration test;
+    // here we pin that the mark-DONE transaction is NOT left at the default isolation.)
+    const calls = mockPrisma.$transaction.mock.calls;
+    const serializable = calls.filter(
+      (c) =>
+        (c[1] as { isolationLevel?: string } | undefined)?.isolationLevel ===
+        "Serializable",
+    );
+    // Both the append AND the mark-DONE write webhookEvents under Serializable.
+    expect(serializable.length).toBeGreaterThanOrEqual(2);
+    // The FINAL transaction (the mark-DONE) specifically ran Serializable.
+    const lastOpts = calls[calls.length - 1][1] as
+      | { isolationLevel?: string }
+      | undefined;
+    expect(lastOpts?.isolationLevel).toBe("Serializable");
+  });
 });
 
 // ── Property-style state machine: monotonic terminal invariants ──────────────

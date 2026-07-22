@@ -539,25 +539,36 @@ async function drainWiseNotificationOutbox(paymentId: string): Promise<void> {
 
   if (dispatched.length > 0) {
     const done = new Set(dispatched);
-    await prisma.$transaction(async (db) => {
-      const txn = await db.paymentTransaction.findUnique({ where: { paymentId } });
-      const events = normaliseEvents(txn?.webhookEvents);
-      for (const rec of events) {
-        if (!rec.effects) continue;
-        for (const eff of rec.effects) {
-          if (done.has(eff.key)) eff.status = "DONE";
+    // L1 (spec 3.4/§5): the mark-DONE is a READ-MODIFY-WRITE of the WHOLE webhookEvents JSON
+    // blob (re-read here, mutate matched effects → DONE, overwrite). It MUST run at the SAME
+    // Serializable isolation as the append transactions (the initial-delivery + reversal
+    // upserts) — otherwise a concurrent redelivery that APPENDS a new delivery record between
+    // this re-read and the full-blob overwrite would be silently CLOBBERED (its new PENDING
+    // effects lost, a notification dropped). Under Serializable, PostgreSQL SSI detects the
+    // read/write conflict on the row and aborts one side; the loser retries/redelivers and the
+    // drain completes exactly once against the idempotent sinks (dedupeKey / alert fingerprint).
+    await prisma.$transaction(
+      async (db) => {
+        const txn = await db.paymentTransaction.findUnique({ where: { paymentId } });
+        const events = normaliseEvents(txn?.webhookEvents);
+        for (const rec of events) {
+          if (!rec.effects) continue;
+          for (const eff of rec.effects) {
+            if (done.has(eff.key)) eff.status = "DONE";
+          }
         }
-      }
-      await db.paymentTransaction.upsert({
-        where: { paymentId },
-        create: {
-          paymentId,
-          provider: "WISE",
-          webhookEvents: events as unknown as object,
-        },
-        update: { webhookEvents: events as unknown as object },
-      });
-    });
+        await db.paymentTransaction.upsert({
+          where: { paymentId },
+          create: {
+            paymentId,
+            provider: "WISE",
+            webhookEvents: events as unknown as object,
+          },
+          update: { webhookEvents: events as unknown as object },
+        });
+      },
+      { isolationLevel: "Serializable" },
+    );
   }
 
   if (firstError) throw firstError;
