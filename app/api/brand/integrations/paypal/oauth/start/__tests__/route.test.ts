@@ -22,6 +22,8 @@ const mocks = vi.hoisted(() => ({
     },
   },
   requireBrandSession: vi.fn(),
+  guardAdminImpersonation: vi.fn(),
+  assertPayoutLaunchAllowed: vi.fn(),
   createPartnerReferral: vi.fn(),
   isPartnerConfigured: vi.fn(),
 }));
@@ -30,6 +32,20 @@ vi.mock("@/lib/prisma", () => ({ prisma: mocks.prisma }));
 vi.mock("@/lib/brand-auth", () => ({
   requireBrandSession: mocks.requireBrandSession,
 }));
+vi.mock("@/lib/admin/impersonation", () => ({
+  guardAdminImpersonation: () => mocks.guardAdminImpersonation(),
+}));
+// PayPal is UNCONDITIONALLY launch-blocked (non-negotiable 12). Keep the real
+// PayoutLaunchBlockedError for the route's `instanceof`; drive the gate here.
+vi.mock("@/lib/payout/launch-gate", async (importActual) => {
+  const actual = await importActual<
+    typeof import("@/lib/payout/launch-gate")
+  >();
+  return {
+    ...actual,
+    assertPayoutLaunchAllowed: mocks.assertPayoutLaunchAllowed,
+  };
+});
 vi.mock("@/lib/payout/paypal-partner", () => ({
   createPartnerReferral: mocks.createPartnerReferral,
   isPartnerConfigured: mocks.isPartnerConfigured,
@@ -37,6 +53,7 @@ vi.mock("@/lib/payout/paypal-partner", () => ({
 
 // ── Imports (after mocks) ──────────────────────────────────────────────────
 import { POST } from "@/app/api/brand/integrations/paypal/oauth/start/route";
+import { PayoutLaunchBlockedError } from "@/lib/payout/launch-gate";
 
 function postReq(): NextRequest {
   return new NextRequest(
@@ -63,6 +80,36 @@ describe("POST /api/brand/integrations/paypal/oauth/start", () => {
     mocks.prisma.user.findUnique.mockResolvedValue({
       email: "owner@brand.co",
     });
+    mocks.guardAdminImpersonation.mockResolvedValue(null); // not impersonating
+    // Default OPEN so the underlying OAuth logic (deferred workstream) is still
+    // covered. Production keeps PayPal blocked via the real gate.
+    mocks.assertPayoutLaunchAllowed.mockResolvedValue(undefined);
+  });
+
+  it("launch gate blocks PayPal → 403 fail-closed, no provider call, no write", async () => {
+    seedOwner();
+    mocks.assertPayoutLaunchAllowed.mockRejectedValue(
+      new PayoutLaunchBlockedError("PAYPAL", "PAYPAL_BLOCKED"),
+    );
+
+    const res = await POST(postReq());
+    expect(res.status).toBe(403);
+    const body = await res.json();
+    expect(body.reason).toBe("PAYPAL_BLOCKED");
+    expect(mocks.createPartnerReferral).not.toHaveBeenCalled();
+    expect(mocks.prisma.paymentIntegration.upsert).not.toHaveBeenCalled();
+  });
+
+  it("admin act-as → blocked by the impersonation guard, no provider call", async () => {
+    seedOwner();
+    mocks.guardAdminImpersonation.mockResolvedValue(
+      NextResponse.json({ error: "impersonation" }, { status: 403 }),
+    );
+
+    const res = await POST(postReq());
+    expect(res.status).toBe(403);
+    expect(mocks.createPartnerReferral).not.toHaveBeenCalled();
+    expect(mocks.prisma.paymentIntegration.upsert).not.toHaveBeenCalled();
   });
 
   it("returns 401 when unauthenticated", async () => {

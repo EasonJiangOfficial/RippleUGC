@@ -103,6 +103,8 @@ describe("POST /api/brand/pay-cycles/[id]/close", () => {
       id: "cycle-1",
       totalAmount: 100,
       entries: [{ id: "entry-1", basePay: 80, bonusPay: 20, totalPay: 100 }],
+      // Phase D: closePayCycle now returns the truthful outbox flag.
+      dispatchPending: false,
     });
   });
 
@@ -121,6 +123,25 @@ describe("POST /api/brand/pay-cycles/[id]/close", () => {
     expect(json.entries[0]).toEqual(
       expect.objectContaining({ basePay: 80, bonusPay: 20, totalPay: 100 }),
     );
+    // Phase D (spec 3.2 / §5 row 1 / G6): the truthful transactional-outbox contract.
+    expect(json.closed).toBe(true);
+    expect(json.dispatchPending).toBe(false);
+  });
+
+  it("Phase D: a committed close whose dispatch is still pending returns 200 { closed:true, dispatchPending:true } — NOT a 500", async () => {
+    mockClosePayCycle.mockResolvedValue({
+      id: "cycle-1",
+      totalAmount: 100,
+      entries: [],
+      dispatchPending: true,
+    });
+
+    const res = await POST(req(), params());
+    const json = await res.json();
+
+    expect(res.status).toBe(200);
+    expect(json.closed).toBe(true);
+    expect(json.dispatchPending).toBe(true);
   });
 
   it("propagates the auth response when unauthenticated", async () => {

@@ -701,29 +701,77 @@ export default function AdminSettingsTab({
               icon={Banknote}
               iconBg="bg-sky-500/10"
               iconColor="text-sky-600 dark:text-sky-400"
-              title="Wise automatic payouts"
-              hint="Master switch for the Wise batch-payout lane (brands whose payout rail is Wise)"
+              title="Wise payouts (launch gate)"
+              hint="Automatic-batch switch, global emergency stop, and the per-brand launch allowlist"
               className="lg:col-span-2"
             >
               <AdminToggle
-                checked={settingsForm.wisePayoutsEnabled}
+                checked={settingsForm.wiseAutoBatchEnabled}
                 onChange={(next) =>
                   onSetSettingsForm({
                     ...settingsForm,
-                    wisePayoutsEnabled: next,
+                    wiseAutoBatchEnabled: next,
                   })
                 }
                 label="Automatic Wise batch payouts"
                 description={
-                  settingsForm.wisePayoutsEnabled
+                  settingsForm.wiseAutoBatchEnabled
                     ? "ON — closing a Wise-routed pay cycle pays eligible creators from the brand's own Wise balance in one batch."
                     : "OFF — new Wise-routed cycles fall back to the manual Wise/PayPal lane and no batch is sent."
                 }
               />
               <p className="mt-2 text-xs leading-relaxed text-themed-muted">
-                Turning this off stops NEW batch sends — it does not cancel Wise
-                transfers already sent to Wise for an in-flight batch.
+                Gates the AUTOMATIC lane only. Turning it off stops NEW batch
+                sends — it does not cancel Wise transfers already sent for an
+                in-flight batch, nor does it stop a manual Pay Now (that is the
+                emergency stop below).
               </p>
+
+              <div className="mt-4">
+                <AdminToggle
+                  checked={settingsForm.wiseAllSendsEnabled}
+                  onChange={(next) =>
+                    onSetSettingsForm({
+                      ...settingsForm,
+                      wiseAllSendsEnabled: next,
+                    })
+                  }
+                  label="Allow Wise sends (emergency stop)"
+                  description={
+                    settingsForm.wiseAllSendsEnabled
+                      ? "ON — Wise sends are permitted. This is the FINAL gate checked immediately before every transfer create and fund."
+                      : "OFF — EVERY Wise send is halted right now, including manual Pay Now and any in-flight batch's next transfer. Flip this off first to stop all Wise money."
+                  }
+                />
+                <p className="mt-2 text-xs leading-relaxed text-themed-muted">
+                  Global kill switch for ALL Wise money movement. Distinct from
+                  the automatic-batch switch above — this also stops manual Pay
+                  Now. Seeded OFF (fail-closed): no Wise money moves until you
+                  turn it on.
+                </p>
+              </div>
+
+              <div className="mt-4">
+                <SettingTextField
+                  label="Launch allowlist (comma-separated brand ids)"
+                  value={(settingsForm.payoutLaunchAllowlist ?? []).join(", ")}
+                  onChange={(v) =>
+                    onSetSettingsForm({
+                      ...settingsForm,
+                      payoutLaunchAllowlist: v
+                        .split(",")
+                        .map((s) => s.trim())
+                        .filter((s) => s.length > 0),
+                    })
+                  }
+                  placeholder="brand_abc123, brand_def456"
+                />
+                <p className="mt-2 text-xs leading-relaxed text-themed-muted">
+                  Only brands listed here may use ANY Wise rail (automatic or
+                  manual). An EMPTY list means nobody is launched (fail-closed).
+                  Ids are trimmed and de-duped on save.
+                </p>
+              </div>
             </SettingsGroup>
           </div>
 

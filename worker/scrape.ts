@@ -23,6 +23,11 @@ import {
   attachWorkerEventAlerts,
 } from "@/lib/alerts/wrappers";
 import { ALERT_SOURCES, ALERT_CODES } from "@/lib/alerts/registry";
+import { recordAlert } from "@/lib/alerts/record";
+import {
+  assessYtDlpPinStaleness,
+  YT_DLP_PIN_STALE_AFTER_DAYS,
+} from "@/lib/scrape/yt-dlp-pin-staleness";
 
 // yt-dlp resolves TikTok/Instagram direct media URLs — needed for TikTok
 // scraping AND reference-video transcription. Instagram/TikTok change their
@@ -44,7 +49,13 @@ import { ALERT_SOURCES, ALERT_CODES } from "@/lib/alerts/registry";
 // below now only guards against the binary going missing/corrupted
 // (ephemeral filesystem, disk pressure); it always reinstalls the SAME
 // pinned version, never "whatever's newest".
-const YT_DLP_VERSION = "2026.07.04"; // latest stable as of 2026-07-11 — https://github.com/yt-dlp/yt-dlp/releases/tag/2026.07.04
+// STALENESS GUARD (2026-07-21): re-verified against GitHub — 2026.07.04 is
+// STILL the latest stable release (published 2026-07-04), so there is nothing
+// newer to bump to. Because the pin can now silently age past the next
+// TikTok/IG web-API change, warnIfYtDlpPinStale() below flags the pin (WARN
+// log + deduped ops alert) once it is older than YT_DLP_PIN_STALE_AFTER_DAYS —
+// pure offline date math (release tags are dates), no network call on boot.
+const YT_DLP_VERSION = "2026.07.04"; // latest stable as of 2026-07-21 — https://github.com/yt-dlp/yt-dlp/releases/tag/2026.07.04
 const YT_DLP_URL = `https://github.com/yt-dlp/yt-dlp/releases/download/${YT_DLP_VERSION}/yt-dlp`;
 
 /** Resolve the yt-dlp binary path (PATH first, then the /tmp fallback). */
@@ -108,11 +119,56 @@ function ensurePinnedYtDlp(): void {
   }
 }
 
+/**
+ * Staleness guard for the pin (the flagged trade-off above, closed): warn +
+ * file a deduped ops alert when YT_DLP_VERSION is older than
+ * YT_DLP_PIN_STALE_AFTER_DAYS. Pure date math on the release tag — NO network
+ * call in the boot path. recordAlert is fire-and-forget (fingerprint-deduped,
+ * so the daily re-check increments one row); a DB hiccup must never break the
+ * worker boot.
+ */
+function warnIfYtDlpPinStale(): void {
+  const staleness = assessYtDlpPinStaleness(YT_DLP_VERSION, new Date());
+  if (!staleness.stale) return;
+  const ageLabel =
+    staleness.ageDays === null ? "unparseable" : `${staleness.ageDays} days old`;
+  const message =
+    `yt-dlp pin ${YT_DLP_VERSION} is ${ageLabel} (threshold ` +
+    `${YT_DLP_PIN_STALE_AFTER_DAYS}d). TikTok/Instagram web-API churn makes a ` +
+    `stale extractor a silent failure mode — check ` +
+    `https://github.com/yt-dlp/yt-dlp/releases and bump the pin.`;
+  console.warn(`[scrape-worker] ${message}`);
+  void recordAlert({
+    severity: "WARN",
+    source: ALERT_SOURCES.SCRAPE_CREATOR,
+    code: ALERT_CODES.YT_DLP_PIN_STALE,
+    message,
+    context: {
+      pinnedVersion: YT_DLP_VERSION,
+      ageDays: staleness.ageDays,
+      thresholdDays: YT_DLP_PIN_STALE_AFTER_DAYS,
+    },
+    entityType: "YtDlpPin",
+    entityId: YT_DLP_VERSION,
+  }).catch((err: unknown) => {
+    console.warn(
+      "[scrape-worker] Failed to record yt-dlp pin-stale alert:",
+      err instanceof Error ? err.message : String(err),
+    );
+  });
+}
+
 ensurePinnedYtDlp();
+warnIfYtDlpPinStale();
 // Daily self-heal against the binary going missing/corrupted. unref so this
 // timer alone never keeps the process alive (BullMQ holds it open). Always
-// reinstalls the pinned YT_DLP_VERSION above — see the trade-off note.
-setInterval(ensurePinnedYtDlp, 24 * 60 * 60 * 1000).unref();
+// reinstalls the pinned YT_DLP_VERSION above — see the trade-off note. The
+// same daily tick re-evaluates pin staleness so a long-running replica still
+// flags a pin that ages past the threshold between deploys.
+setInterval(() => {
+  ensurePinnedYtDlp();
+  warnIfYtDlpPinStale();
+}, 24 * 60 * 60 * 1000).unref();
 
 // ─── Redis connection ────────────────────────────────────────────────────────
 

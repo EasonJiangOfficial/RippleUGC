@@ -145,20 +145,38 @@ export async function wiseGetBalances(
       b != null &&
       typeof b.currency === "string" &&
       b.amount != null &&
-      typeof b.amount.value === "number",
+      typeof b.amount.value === "number" &&
+      // Drop non-finite amounts (NaN/±Infinity from a malformed payload) so a
+      // corrupt balance can never inflate the spendable figure — a preflight
+      // must fail CLOSED, never send more because the provider returned garbage.
+      Number.isFinite(b.amount.value),
   );
 }
 
 /**
  * Sums the AVAILABLE balance (in dollars) the brand holds in the given currency.
  * Case-insensitive currency match; returns 0 when there is no matching balance.
+ *
+ * Hardened for the money preflight (spec 7.1): tolerates malformed rows (null
+ * entry, non-string currency, missing amount) and skips non-finite values
+ * (NaN/±Infinity) so a corrupt provider response can never over-state available
+ * funds. Negative balances are summed as-is (a real, spendable-reducing figure).
+ * Duplicate/multiple matching-currency rows are summed together.
  */
 export function sumAvailableBalance(
   balances: WiseBalance[],
   currency: string,
 ): number {
+  const target = currency.toUpperCase();
   return balances
-    .filter((b) => b.currency.toUpperCase() === currency.toUpperCase())
+    .filter(
+      (b) =>
+        b != null &&
+        typeof b.currency === "string" &&
+        b.currency.toUpperCase() === target &&
+        b.amount != null &&
+        Number.isFinite(b.amount.value),
+    )
     .reduce((sum, b) => sum + b.amount.value, 0);
 }
 
@@ -206,5 +224,132 @@ export async function wiseTestConnection(
     profileId: chosen.id,
     profileName: describeProfile(chosen),
     profileType: chosen.type,
+  };
+}
+
+/** Case-insensitive test for the BUSINESS profile type. */
+function isBusinessProfile(p: WiseProfile): boolean {
+  return typeof p.type === "string" && p.type.toUpperCase() === "BUSINESS";
+}
+
+/** A profile candidate surfaced to the connect UI for EXPLICIT selection. */
+export interface WiseProfileChoice {
+  id: number;
+  name: string;
+  type: string;
+}
+
+/**
+ * Result of resolving which Wise profile to persist for payouts:
+ *  - `ok:true`  — a single, unambiguous business profile was chosen.
+ *  - `ok:false, needsSelection:true` — multiple business profiles exist (or the
+ *    requested id did not match one); the caller must present `profiles` and
+ *    re-submit with an explicit `wiseProfileId`. NOT an error state.
+ *  - `ok:false` (no `needsSelection`) — a genuine failure (unreachable token,
+ *    no profiles, or a PERSONAL-only token with no business profile).
+ */
+export type WiseProfileResolution =
+  | { ok: true; profileId: number; profileName: string; profileType: string }
+  | {
+      ok: false;
+      needsSelection: true;
+      profiles: WiseProfileChoice[];
+      error: string;
+    }
+  | { ok: false; needsSelection?: false; error: string };
+
+/**
+ * Resolves the Wise profile to persist for payouts, requiring an EXPLICIT
+ * business-profile choice instead of silently grabbing "the first" profile
+ * (G13 — a multi-business token could otherwise debit the wrong balance).
+ *
+ * Rules (spec 4.2 / 7.1):
+ *  - Unreachable/invalid token → `{ ok:false }` with a sanitized message.
+ *  - No profiles at all → `{ ok:false }`.
+ *  - No BUSINESS profile (PERSONAL-only token) → explicit `{ ok:false }`
+ *    rejection with an actionable message; Business is required by default.
+ *  - Exactly one BUSINESS profile and no requested id → auto-select it.
+ *  - Multiple BUSINESS profiles and no requested id → `needsSelection`.
+ *  - A `requestedProfileId` that maps to a BUSINESS profile → select it.
+ *  - A `requestedProfileId` that does NOT map to a BUSINESS profile →
+ *    `needsSelection` (re-prompt with the valid candidates).
+ *
+ * The token is trimmed before use and is NEVER returned in any branch.
+ */
+export async function wiseResolveProfileSelection(
+  token: string,
+  live: boolean,
+  requestedProfileId?: number,
+): Promise<WiseProfileResolution> {
+  const trimmed = token.trim();
+  if (!trimmed) {
+    return { ok: false, error: "Wise API token is required" };
+  }
+
+  let profiles: WiseProfile[];
+  try {
+    profiles = await wiseGetProfiles(trimmed, live);
+  } catch (err: unknown) {
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : "Unknown Wise error",
+    };
+  }
+
+  if (profiles.length === 0) {
+    return { ok: false, error: "No Wise profiles associated with this token" };
+  }
+
+  const businessProfiles = profiles.filter(isBusinessProfile);
+
+  if (businessProfiles.length === 0) {
+    return {
+      ok: false,
+      error:
+        "Wise payouts require a business profile. This token only has a personal profile — switch to a Wise Business account and generate the token there.",
+    };
+  }
+
+  const toChoice = (p: WiseProfile): WiseProfileChoice => ({
+    id: p.id,
+    name: describeProfile(p),
+    type: p.type,
+  });
+
+  if (requestedProfileId != null) {
+    const match = businessProfiles.find((p) => p.id === requestedProfileId);
+    if (!match) {
+      return {
+        ok: false,
+        needsSelection: true,
+        profiles: businessProfiles.map(toChoice),
+        error:
+          "The selected Wise profile is not a business profile on this token. Choose one of the listed business profiles.",
+      };
+    }
+    return {
+      ok: true,
+      profileId: match.id,
+      profileName: describeProfile(match),
+      profileType: match.type,
+    };
+  }
+
+  if (businessProfiles.length === 1) {
+    const only = businessProfiles[0];
+    return {
+      ok: true,
+      profileId: only.id,
+      profileName: describeProfile(only),
+      profileType: only.type,
+    };
+  }
+
+  return {
+    ok: false,
+    needsSelection: true,
+    profiles: businessProfiles.map(toChoice),
+    error:
+      "Multiple Wise business profiles found. Choose which one to use for payouts.",
   };
 }

@@ -115,8 +115,13 @@ export interface SiteSettingsData {
   maintenanceMode: boolean;
   // Master switch for automatic Stripe Connect creator payouts (default ON).
   stripeConnectEnabled: boolean;
-  // Master switch for the automatic Wise batch-payout lane (default ON).
-  wisePayoutsEnabled: boolean;
+  // Wise-launch switches (spec 3.1), CANONICAL Prisma field names (the GET returns these):
+  //   • wiseAutoBatchEnabled — the AUTOMATIC Wise batch lane only.
+  //   • wiseAllSendsEnabled  — the GLOBAL emergency stop for EVERY Wise send incl. manual.
+  //   • payoutLaunchAllowlist — per-brand launch allowlist (empty ⇒ nobody launched).
+  wiseAutoBatchEnabled: boolean;
+  wiseAllSendsEnabled: boolean;
+  payoutLaunchAllowlist: string[];
   inspirationAutoRefresh: boolean;
   inspirationRefreshHour: number;
   inspirationMaxScrapePerRun: number;

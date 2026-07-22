@@ -84,6 +84,62 @@ export interface WiseEligibilitySplit {
 }
 
 /**
+ * PHASE C (gap G3): the funding-preview route's balance observation for the
+ * WISE_BATCH route. Prior to this, the preview showed the Wise-eligible total but
+ * NEVER checked whether the brand's Wise balance could actually cover it — the
+ * only balance check ran AFTER close (wise-batch.ts's all-or-nothing pre-flight),
+ * so a successful close could pay nobody (insufficient funds discovered too
+ * late to warn the brand before they confirm). This states, alongside the
+ * eligible total, whether the CURRENTLY OBSERVED balance would cover it.
+ *
+ * "unknown" (never a guessed "sufficient") covers every case where the balance
+ * could not be confidently read: the fetch failed, or either input is not a
+ * finite, non-negative number (defensive — the eligible total is always a
+ * non-negative sum of cents in practice, but this must never silently treat a
+ * corrupt/negative/NaN figure as fundable).
+ */
+export type WiseBalanceState = "sufficient" | "insufficient" | "unknown";
+
+/**
+ * sufficient  ⇔ availableBalanceCents >= eligibleTotalCents (equal is sufficient —
+ *               the batch's own pre-flight uses the same >= comparison).
+ * insufficient ⇔ availableBalanceCents  <  eligibleTotalCents.
+ * unknown      ⇔ the balance is null (fetch failed) OR either figure is not a
+ *               finite, non-negative number — fails CLOSED, never guesses.
+ */
+export function computeWiseBalanceState(
+  availableBalanceCents: number | null,
+  eligibleTotalCents: number,
+): WiseBalanceState {
+  if (
+    availableBalanceCents === null ||
+    !Number.isFinite(availableBalanceCents) ||
+    availableBalanceCents < 0 ||
+    !Number.isFinite(eligibleTotalCents) ||
+    eligibleTotalCents < 0
+  ) {
+    return "unknown";
+  }
+  return availableBalanceCents >= eligibleTotalCents ? "sufficient" : "insufficient";
+}
+
+/**
+ * The funding-preview route's full WISE_BATCH payload: the eligible split PLUS
+ * the balance observation, spread flat (never nested) — see the route's exact
+ * response shape in its test file's header comment. The close-confirm modal
+ * (I1) and the close's confirm-echo (D1) both consume this exact shape: the
+ * brand confirms "route, total, eligible-set digest, balance observation"
+ * (spec 3.2) before the close binds against the digest.
+ */
+export interface WiseFundingPreview extends WiseEligibilitySplit {
+  route: "WISE_BATCH";
+  /** The brand's currently observed available Wise USD balance, in cents. `null` on
+   *  ANY balance-fetch failure (never a guessed number). */
+  availableBalanceCents: number | null;
+  balanceState: WiseBalanceState;
+}
+
+/**
  * Pre-close preview of a cycle's Wise-eligible split, computed from its
  * PayCycleEntry set + each creator's CreatorPayoutInfo. Mirrors the batch's
  * `resolveEligiblePayouts` rule (see file header). Detached entries (creatorId

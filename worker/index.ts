@@ -138,13 +138,7 @@ import {
   type StripeConnectPayoutJobData,
 } from "@/lib/queue";
 import type { WiseBatchJobData } from "@/lib/payout/wise-batch-queue";
-import {
-  runWiseBatchPayout,
-  runWiseBatchTracking,
-  runWiseConfirmedReversalBackstop,
-  runWiseBatchStrandObserver,
-  runWiseBatchSentNoIdSweep,
-} from "@/lib/payout/wise-batch";
+import { runWiseBatchPayout } from "@/lib/payout/wise-batch";
 import {
   recoverOverdueScheduledPosts,
   reEnqueueScheduledPublish,
@@ -2139,17 +2133,18 @@ const wiseBatchPayoutWorker = roles.has("housekeeping") ? new Worker<WiseBatchJo
         case "batch":
           await runWiseBatchPayout({ payCycleId: job.data.payCycleId });
           break;
+        // Wise-launch integration: the hourly reconcile sweeps (payout-tracking +
+        // CONFIRMED-reversal backstop under `track-payouts`; PENDING/SENT-null-id
+        // strand observers under `strand-recovery`) were removed with the C1
+        // batch-core rewrite. Their cursor-based replacements are Phase F
+        // (WiseReconciliationCursor) and are not yet implemented. Until F1 ships,
+        // these reconcile ticks are an explicit no-op: they were passive observers
+        // that never mutated money, so skipping them is fail-safe — transfers still
+        // settle and the hardened webhook still drives payment state. The job kinds
+        // and repeatable schedule are intentionally kept so F1 can wire the new
+        // cursor sweeps back onto these same ticks.
         case "track-payouts":
-          await runWiseBatchTracking();
-          // F9: on the same hourly poll tick, re-check recently-CONFIRMED Wise transfers
-          // for a MISSED post-CONFIRM reversal webhook (alert-only, never mutates money).
-          await runWiseConfirmedReversalBackstop();
-          break;
         case "strand-recovery":
-          await runWiseBatchStrandObserver();
-          // Codex F3(b): the invisible SENT/null-id strand — a separate sweep on
-          // the same hourly reconcile tick as the PENDING-strand observer.
-          await runWiseBatchSentNoIdSweep();
           break;
       }
     },

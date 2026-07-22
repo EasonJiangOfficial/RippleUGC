@@ -17,6 +17,7 @@ const mocks = vi.hoisted(() => ({
   impersonationCookiePresent: vi.fn(),
   listUserRefreshTags: vi.fn(),
   listCampaignTagAssignments: vi.fn(),
+  requireAdmin: vi.fn(),
   prisma: {
     campaign: { findFirst: vi.fn(), findUnique: vi.fn() },
   },
@@ -30,6 +31,13 @@ vi.mock("@/lib/prisma", () => ({ prisma: mocks.prisma }));
 vi.mock("@/lib/refresh/tag-queries", () => ({
   listUserRefreshTags: (...a: unknown[]) => mocks.listUserRefreshTags(...a),
   listCampaignTagAssignments: (...a: unknown[]) => mocks.listCampaignTagAssignments(...a),
+}));
+// These routes are admin-only (FIX 5 — the user-side tag UI was removed;
+// the family stays a server-side + admin capability). This suite exercises
+// the impersonation-scoping behavior BEHIND that gate, so default every case
+// to an authenticated admin — the gate itself is covered elsewhere.
+vi.mock("@/lib/admin-auth", () => ({
+  requireAdmin: (...a: unknown[]) => mocks.requireAdmin(...a),
 }));
 
 import { GET as GET_TAGS } from "@/app/api/refresh/tags/route";
@@ -61,6 +69,9 @@ function selfSession() {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  // Default: an authenticated admin passes the route's requireAdmin() gate
+  // (FIX 5) — this suite is about impersonation scoping BEHIND that gate.
+  mocks.requireAdmin.mockResolvedValue({ userId: "admin-1", error: null });
   // Default: no impersonation cookie present (a genuine self-session). The
   // stale-cookie test overrides this.
   mocks.impersonationCookiePresent.mockResolvedValue(false);

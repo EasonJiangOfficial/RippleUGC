@@ -147,6 +147,14 @@ export const ALERT_CODES = {
   // Scrape
   SCRAPE_FAILED: "SCRAPE_FAILED",
   SCRAPE_RATE_LIMITED: "SCRAPE_RATE_LIMITED",
+  // yt-dlp pin staleness (worker/scrape.ts): the deliberately-pinned yt-dlp
+  // release is older than the review threshold (release tags are dates, so
+  // this is pure offline date math — no network call in the boot path).
+  // WARN, not an outage: extraction may still work, but TikTok/IG web-API
+  // churn makes a stale extractor the classic silent failure mode — the pin
+  // was introduced precisely because a stale binary killed TikTok scraping
+  // in prod. Fingerprint-deduped, so the daily re-check increments one row.
+  YT_DLP_PIN_STALE: "YT_DLP_PIN_STALE",
   // Inspiration rotation (daily refresh coverage, PR-A): the stray-creator
   // rotation tick's per-run cap (SiteSettings.inspirationMaxScrapePerRun) was
   // fully consumed — some stray creators were NOT covered this tick. WARN,
@@ -154,6 +162,14 @@ export const ALERT_CODES = {
   // remainder, but a persistently-saturated rotation means the cap needs
   // raising in admin SiteSettings. `context` carries cap/totalStrays/remaining.
   INSPIRATION_ROTATION_SATURATED: "INSPIRATION_ROTATION_SATURATED",
+  // Inspiration-refresh same-day error-retry catch-up (inspiration-fix FIX 4,
+  // lib/inspiration-error-retry.ts): the sub-job errored
+  // INSPIRATION_ERROR_RETRY_MAX_ATTEMPTS times in a row on the SAME UTC day —
+  // the bounded same-day catch-up gives up until tomorrow's due tick. WARN,
+  // not an outage on its own (a single day's inspiration refresh is delayed,
+  // not lost), but a persistent same-day failure streak needs an operator's
+  // eyes. `context` carries the attempt count + the last failure's message.
+  INSPIRATION_REFRESH_RETRY_EXHAUSTED: "INSPIRATION_REFRESH_RETRY_EXHAUSTED",
   // OAuth
   OAUTH_TOKEN_EXCHANGE_FAILED: "OAUTH_TOKEN_EXCHANGE_FAILED",
   OAUTH_CALLBACK_INVALID: "OAUTH_CALLBACK_INVALID",

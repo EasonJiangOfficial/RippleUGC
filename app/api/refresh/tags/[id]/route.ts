@@ -3,6 +3,7 @@
  * DELETE /api/refresh/tags/[id] — delete a tag (cascades assignments)
  */
 import { NextRequest, NextResponse } from "next/server";
+import { requireAdmin } from "@/lib/admin-auth";
 import { resolveActingUserId } from "@/lib/community";
 import { prisma } from "@/lib/prisma";
 import { updateTagSchema } from "@/lib/refresh/tag-schemas";
@@ -11,6 +12,10 @@ import { withJsonErrorBoundary, parseJsonBody } from "@/lib/api/json-boundary";
 type Params = { params: Promise<{ id: string }> };
 
 async function patchHandler(req: NextRequest, { params }: Params) {
+  // Admin-only — the user-side tag UI was removed; see tags/route.ts (FIX 5).
+  const { error: adminError } = await requireAdmin();
+  if (adminError) return adminError;
+
   const { actingUserId: userId, error } = await resolveActingUserId();
   if (error) return error;
 
@@ -58,6 +63,10 @@ async function patchHandler(req: NextRequest, { params }: Params) {
 export const PATCH = withJsonErrorBoundary("refresh/tags/[id] PATCH", patchHandler);
 
 async function deleteHandler(_req: NextRequest, { params }: Params) {
+  // Admin-only — the user-side tag UI was removed; see tags/route.ts (FIX 5).
+  const { error: adminError } = await requireAdmin();
+  if (adminError) return adminError;
+
   const { actingUserId: userId, error } = await resolveActingUserId();
   if (error) return error;
 

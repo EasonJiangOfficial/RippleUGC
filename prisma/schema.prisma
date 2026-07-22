@@ -1293,12 +1293,28 @@ model SiteSettings {
   stripeConnectEnabled Boolean @default(true)
 
   // Master switch for the automatic Wise batch-payout lane (brands whose
-  // brandPayoutMethod = WISE). Default ON — an INDEPENDENT admin kill switch from
-  // stripeConnectEnabled: Wise pays from the brand's OWN Wise balance, a separate
-  // rail. When off, closing a WISE-routed cycle falls back to the manual lane and
-  // no batch job is enqueued. Read FRESH by the cycle-close routing decision (a
-  // money seam — pass { fresh: true }) via getWisePayoutsEnabled.
-  wisePayoutsEnabled Boolean @default(true)
+  // brandPayoutMethod = WISE). Wise-launch RENAME of the legacy `wisePayoutsEnabled`
+  // column (kept in the DB via @map so the rename is additive — no column rename,
+  // existing data preserved). Default flipped to OFF (fail-closed launch posture,
+  // spec 3.1) — an INDEPENDENT admin kill switch from stripeConnectEnabled: Wise
+  // pays from the brand's OWN Wise balance, a separate rail. When off, closing a
+  // WISE-routed cycle falls back to the manual lane and no batch job is enqueued.
+  // Read FRESH by the cycle-close routing decision (a money seam — pass
+  // { fresh: true }) via getWiseAutoBatchEnabled (legacy getWisePayoutsEnabled alias).
+  wiseAutoBatchEnabled Boolean @default(false) @map("wisePayoutsEnabled")
+
+  // EMERGENCY STOP for EVERY Wise send, including manual Pay Now (spec 3.1/§5).
+  // Distinct from wiseAutoBatchEnabled, which only gates the AUTOMATIC batch lane:
+  // this is the global Wise kill switch, checked FRESH as the FINAL gate immediately
+  // before transfer create AND before funding. Default OFF (fail-closed): no Wise
+  // money moves until an admin turns this on. Read via getWiseAllSendsEnabled.
+  wiseAllSendsEnabled Boolean @default(false)
+
+  // Per-brand Wise-launch allowlist (spec 3.1). A brand may use any Wise rail ONLY
+  // when its id is present here — an EMPTY allowlist (the seeded default) means
+  // NOBODY is launched (fail-closed). Consulted by lib/payout/launch-gate.ts. PayPal
+  // is ALWAYS blocked regardless of this list; Stripe Connect is not gated by it.
+  payoutLaunchAllowlist String[] @default([])
 
   // Public creator inspiration settings
   inspirationAutoRefresh     Boolean @default(true) // enable daily auto-refresh
@@ -1935,6 +1951,16 @@ model Payment {
   // at close and is NEVER mutated by any lane change — the batch + retry filter on
   // IT. Defaults false: every existing/legacy row is close-ineligible (fail-closed).
   wiseEligibleAtClose Boolean     @default(false)
+  // ─── Wise launch: environment isolation + recipient binding (spec 3.5, S4/S5) ──
+  // providerEnvironment: SANDBOX|LIVE the send executed against, stamped ONCE and
+  // never mutated; a sandbox result must never flip a live obligation. NULL for
+  // legacy rows. recipientFingerprint: HMAC of the payout destination bound at
+  // send so a mutated payout record cannot silently redirect a confirmed payment.
+  // payoutInfoVersion: the CreatorPayoutInfo version echoed from preview → drift
+  // is rejected 409 before the provider claim.
+  providerEnvironment  ProviderEnvironment?
+  recipientFingerprint String?
+  payoutInfoVersion    Int?
   failureReason    String?       @db.Text
   approvedAt       DateTime?
   sentAt           DateTime?
@@ -2610,6 +2636,38 @@ enum BrandPayoutMethod {
   WISE
 }
 
+/// The provider environment a payout was executed against (spec 3.5, S4). Stamped
+/// ONCE at send and IMMUTABLE — reconciliation must poll the SAME environment the
+/// transfer was created in, and a SANDBOX result must never flip a LIVE obligation.
+/// NULLABLE: legacy rows created before this field carry no environment.
+enum ProviderEnvironment {
+  SANDBOX
+  LIVE
+}
+
+/// Lifecycle of a durable per-brand Wise spend reservation (spec 3.3/§5). PENDING
+/// is created before a batch/manual send preflights balance; COMMITTED once the
+/// covered spend is durably claimed; RELEASED when the unused remainder is freed
+/// after terminal outcomes. The reservation ledger prevents re-paying already-funded
+/// creators and keeps cross-process spend all-or-nothing.
+enum WiseSpendReservationState {
+  PENDING
+  COMMITTED
+  RELEASED
+}
+
+/// State of a transactional close→dispatch outbox row (spec 3.2). Written in the
+/// SAME txn that commits the cycle CLOSED; an idempotent worker claims PENDING→CLAIMED,
+/// enqueues the rail job, and marks DONE (or FAILED with lastError for retry). Decouples
+/// the durable close from the post-commit enqueue so a dispatch failure never loses the
+/// intent — the API returns { closed, dispatchPending } instead of a generic 500.
+enum PayoutDispatchState {
+  PENDING
+  CLAIMED
+  DONE
+  FAILED
+}
+
 model PayCycle {
   id          String         @id @default(cuid())
   campaignId  String
@@ -2625,6 +2683,15 @@ model PayCycle {
   // Fix-round I (I-3): the DURABLE route this cycle was closed as (set at close from the
   // resolved route). NULL for pre-I cycles → fail-closed for the Wise retry gate.
   payoutRoute PayCyclePayoutRoute?
+  // ─── CONNECT immutable-plan binding (spec 3.2/G11) ───────────────────────────
+  // The Stripe Connect close confirmation binds the TOTAL only today; an equal-total
+  // creator swap pays a different plan than confirmed. These persist the IMMUTABLE
+  // plan at close: connectPlanJson is the frozen per-creator {creatorId, amountCents}
+  // breakdown, connectPlanDigest its digest echoed from preview. Post-commit prep
+  // consumes the frozen plan verbatim (no recompute from current READY accounts).
+  // NULL for non-CONNECT cycles and any cycle closed before this field existed.
+  connectPlanDigest String?
+  connectPlanJson   Json?
 
   campaign        Campaign         @relation(fields: [campaignId], references: [id], onDelete: Cascade)
   brand           User             @relation("BrandPayCycles", fields: [brandId], references: [id])
@@ -3143,10 +3210,25 @@ model PaymentIntegration {
   paypalPermissionsGranted Boolean @default(false)
   paypalOnboardingComplete Boolean @default(false)
 
+  // PayPal OAuth confused-deputy binding (spec 3.5/6.8, S2). SCHEMA-ONLY for now —
+  // PayPal payouts do NOT ship this launch (blocked by the launch gate); these land
+  // so the deferred fix has durable state to bind against. oauthNonce: single-use
+  // nonce minted at OAuth start; referralId: the partner-referral id bound to it;
+  // consumedAt: stamped when the callback consumes the nonce (replay → reject).
+  paypalOauthNonce  String?
+  paypalReferralId  String?
+  paypalOauthConsumedAt DateTime?
+
   // Wise — API token (encrypted)
   // Retained in DISCONNECTED state (see note above).
   wiseApiToken  String? @db.Text
   wiseProfileId Int?
+  // Explicit Wise PROFILE selection (spec 3.5/G13). A multi-business token can debit
+  // the wrong balance if the profile is silently the "first" one; these persist the
+  // chosen profile's display name + type (BUSINESS|PERSONAL) so it is shown and
+  // reconciled deterministically. NULL until a profile is explicitly selected.
+  wiseProfileName String?
+  wiseProfileType String?
   wiseLive      Boolean @default(false)
 
   connectedAt  DateTime?
@@ -3169,6 +3251,11 @@ model CreatorPayoutInfo {
   brandId   String
   method    String // PAYPAL | WISE
   details   String   @db.Text // encrypted JSON: { paypalEmail?, wiseEmail?, wisePaymentLink? }
+  // Monotonic recipient-binding version (WISE-DESIGN-SPEC §3.5, §6 invariant 5):
+  // preview echoes this as payoutInfoVersion; a POST that echoes a stale version
+  // is rejected 409 before the provider claim. Persisted onto Payment /
+  // PaymentTransaction.payoutInfoVersion at send.
+  version   Int      @default(1)
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
@@ -3191,12 +3278,98 @@ model PaymentTransaction {
   requestPayload   Json?
   responsePayload  Json?
   webhookEvents    Json     @default("[]")
+  // ─── Wise launch: per-transaction binding (spec 3.5, invariant 5) ────────────
+  // providerEnvironment: SANDBOX|LIVE the transaction executed against, IMMUTABLE;
+  // reconciliation polls BY this environment so a live reconnect never re-polls a
+  // sandbox transfer in the wrong env. recipientFingerprint/payoutInfoVersion/currency:
+  // the recipient HMAC, payout-info version, and bound currency persisted at send so
+  // the confirmed recipient + currency + version are provable after the fact. NULL for
+  // legacy rows.
+  providerEnvironment  ProviderEnvironment?
+  recipientFingerprint String?
+  payoutInfoVersion    Int?
+  currency             String?
   createdAt        DateTime @default(now())
   updatedAt        DateTime @updatedAt
 
   payment Payment @relation(fields: [paymentId], references: [id], onDelete: Cascade)
 
   @@index([provider, providerPayoutId])
+}
+
+// ─── Wise launch: spend reservations, dispatch outbox, payout-info audit, cursors ─
+//
+// FK-less by design (documented decision): these are operational/audit/outbox rows
+// whose semantics require them to OUTLIVE the deletion of the brand/creator/cycle
+// they reference (an audit history must survive a creator delete; an outbox intent
+// and a reconciliation cursor have no natural cascade parent). They carry scalar id
+// columns + indexes rather than Prisma relations, matching the field-bag shape in
+// spec 3.5 and keeping this migration strictly additive (no relation-list edits to
+// the large User / PayCycle / Payment models).
+
+/// Durable per-brand Wise spend reservation (spec 3.3/§5). Covers the WHOLE batch (or
+/// a single manual Pay Now) so cross-process spend is all-or-nothing: a reservation is
+/// taken under the per-brand advisory lock before any transfer, then COMMITTED/RELEASED
+/// as outcomes finalize. amountCents is BigInt — an aggregate batch reservation can
+/// exceed the 32-bit INT range that a Decimal(12,2) row total (up to 1e12 cents) implies.
+model WiseSpendReservation {
+  id          String                    @id @default(cuid())
+  brandId     String
+  payCycleId  String? // set for a batch reservation covering a cycle's whole spend
+  paymentId   String? // set for a single manual Pay Now reservation
+  amountCents BigInt
+  state       WiseSpendReservationState @default(PENDING)
+  createdAt   DateTime                  @default(now())
+  releasedAt  DateTime?
+
+  @@index([brandId, state])
+  @@index([payCycleId])
+  @@index([paymentId])
+}
+
+/// Transactional close→dispatch outbox (spec 3.2). Exactly one row per closed cycle
+/// (payCycleId unique) written in the SAME txn as the CLOSED commit; an idempotent
+/// worker claims and enqueues the rail job. attempts/lastError drive bounded retry.
+model PayoutDispatch {
+  id         String              @id @default(cuid())
+  payCycleId String              @unique
+  route      PayCyclePayoutRoute
+  state      PayoutDispatchState @default(PENDING)
+  attempts   Int                 @default(0)
+  lastError  String?             @db.Text
+  createdAt  DateTime            @default(now())
+  updatedAt  DateTime            @updatedAt
+
+  @@index([state])
+}
+
+/// Append-only audit of every creator payout-destination change (spec 3.5, S1/invariant 2).
+/// actorType distinguishes the acting party (e.g. CREATOR|BRAND|ADMIN); realAdminId is the
+/// TRUE admin behind an impersonated (act-as) change. old/newFingerprint are the HMACs of
+/// the destination before/after so a redirect is provable without storing raw destinations.
+model CreatorPayoutInfoHistory {
+  id             String   @id @default(cuid())
+  creatorId      String
+  brandId        String
+  actorType      String
+  realAdminId    String?
+  method         String
+  oldFingerprint String?
+  newFingerprint String?
+  createdAt      DateTime @default(now())
+
+  @@index([creatorId, brandId])
+  @@index([brandId])
+  @@index([createdAt])
+}
+
+/// Persisted progress for the oldest-first cursor reconciliation sweeps (spec 3.4). Keyed
+/// by sweepName so each sweep (SENT / reversal / no-id / strand …) advances its own cursor
+/// with a bounded budget instead of a fixed take:200 that can starve older rows.
+model WiseReconciliationCursor {
+  sweepName String   @id
+  cursor    String?
+  updatedAt DateTime @updatedAt
 }
 
 // ─── UGC Portfolio Maker (Feature B) ─────────────────────────────────────────

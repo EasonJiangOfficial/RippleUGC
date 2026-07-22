@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, useCallback } from "react";
+import { useEffect, useState, useCallback, useRef } from "react";
 import { payoutRowDisabledReason } from "@/lib/brand/payout-row-status";
 import { GlassCard } from "@/components/ui/GlassCard";
 import { Badge, type BadgeProps } from "@/components/ui/Badge";
@@ -51,7 +51,7 @@ import { DaysOfMonthPicker } from "@/components/brand/DaysOfMonthPicker";
 import {
   deriveConnectAutoPay,
   closeCycleButtonLabel,
-  routeAutoPays,
+  routeAutoPaysWithAmounts,
   manualPayoutRemainderLine,
   type ResolvedPayoutRoute,
 } from "@/lib/brand/close-cycle-label";
@@ -523,6 +523,9 @@ export default function BrandCreatorPaymentsPage() {
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [showCreateModal, setShowCreateModal] = useState(false);
   const [closingId, setClosingId] = useState<string | null>(null);
+  // wave-2.5 addendum item 10: synchronous re-entrancy guard for the close-and-pay confirm
+  // (two native clicks in one tick both fire before the deferred `disabled` prop applies).
+  const closeInFlightRef = useRef(false);
   const [confirmCloseCycle, setConfirmCloseCycle] =
     useState<PayCycleData | null>(null);
   // Wrong-cycle guardrail warning — shown BEFORE the snapshot POST or the
@@ -635,8 +638,17 @@ export default function BrandCreatorPaymentsPage() {
     payoutMethod === "WISE"
       ? hasConnectedWise && wisePayoutsEnabled
       : connectAutoPay;
+  // §4.1 row 5 (addendum item 9): inside the modal the RESOLVED route + the previewed
+  // AMOUNTS decide the auto-pay label. routeAutoPays alone keys purely on route TYPE, so a
+  // zero-eligible WISE_BATCH or a zero-debit CONNECT close would falsely read "Close and Pay
+  // Cycle"; routeAutoPaysWithAmounts folds in the counts so those render the truthful
+  // "Close Cycle" (nobody is paid now). Mirrors the zero-eligible/zero-debit row of
+  // resolveCloseCycleState.
   const modalWillAutoPay = resolvedRoute
-    ? routeAutoPays(resolvedRoute)
+    ? routeAutoPaysWithAmounts(resolvedRoute, {
+        eligibleCount: wiseSplit?.eligibleCount ?? 0,
+        totalDebitCents: fundingPreview?.totalDebitCents ?? 0,
+      })
     : listWillAutoPay;
 
   const [newCampaignId, setNewCampaignId] = useState("");
@@ -1127,7 +1139,16 @@ export default function BrandCreatorPaymentsPage() {
   const confirmCloseAndPay = async () => {
     const cycle = confirmCloseCycle;
     if (!cycle) return;
-    const ok = await handleCloseCycle(cycle.id, {
+    // wave-2.5 addendum item 10: SYNCHRONOUS re-entrancy guard. The confirm button's
+    // `disabled` prop is DEFERRED (it only takes effect after a state re-render), so two
+    // synchronous native clicks both fire before the button visually disables → two close
+    // POSTs. This ref blocks the second call immediately, in the same tick. (The idempotent
+    // server-side digest bind is the real money protection; this is the UI truthfulness
+    // layer so the operator never fires a duplicate request from one intent.)
+    if (closeInFlightRef.current) return;
+    closeInFlightRef.current = true;
+    try {
+      const ok = await handleCloseCycle(cycle.id, {
       expectedRoute: resolvedRoute,
       // Fix-round I (I-2): echo the amount for THIS route. CONNECT binds the ACH debit
       // (fundingPreview.totalDebitCents); WISE_BATCH binds the Wise-eligible total
@@ -1138,11 +1159,14 @@ export default function BrandCreatorPaymentsPage() {
         resolvedRoute === "WISE_BATCH"
           ? wiseSplit?.wiseEligibleTotalCents
           : fundingPreview?.totalDebitCents,
-      // K-3 (F-I2): only the Wise rail binds the SET digest; CONNECT/LEGACY_MANUAL omit it.
-      expectedWiseSetDigest:
-        resolvedRoute === "WISE_BATCH" ? wiseSplit?.digest : undefined,
-    });
-    if (ok) setConfirmCloseCycle(null);
+        // K-3 (F-I2): only the Wise rail binds the SET digest; CONNECT/LEGACY_MANUAL omit it.
+        expectedWiseSetDigest:
+          resolvedRoute === "WISE_BATCH" ? wiseSplit?.digest : undefined,
+      });
+      if (ok) setConfirmCloseCycle(null);
+    } finally {
+      closeInFlightRef.current = false;
+    }
   };
 
   const handleExport = (payCycleId: string) => {

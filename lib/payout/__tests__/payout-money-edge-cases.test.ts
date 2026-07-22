@@ -210,6 +210,38 @@ describe("sendWisePayout — amount wired to the quote", () => {
     expect(quoteBody.sourceAmount).toBe(123.45);
   });
 
+  it("passes the Decimal(12,2) MAX (9999999999.99) verbatim to the quote (no overflow/scientific notation)", async () => {
+    queueHappyPath();
+    const r = await sendWisePayout("brand-x", {
+      paymentId: "pMax",
+      recipientEmail: "c@x.co",
+      recipientName: "C",
+      amount: 9999999999.99, // the largest a Decimal(12,2) money column can hold
+      currency: "USD",
+    });
+    expect(r.ok).toBe(true);
+    const quoteBody = JSON.parse((fetchSpy.mock.calls[1][1] as { body: string }).body);
+    expect(quoteBody.sourceAmount).toBe(9999999999.99);
+    // Serialized as a plain decimal, never 1e10-style scientific notation.
+    expect((fetchSpy.mock.calls[1][1] as { body: string }).body).toContain(
+      "9999999999.99",
+    );
+  });
+
+  it("S3: rejects a non-USD amount BEFORE any provider call (no fetch, no false USD send)", async () => {
+    const r = await sendWisePayout("brand-x", {
+      paymentId: "pJPY",
+      recipientEmail: "c@x.co",
+      recipientName: "C",
+      amount: 100000,
+      // The 100,000-JPY spoof: a runtime currency the "USD" literal type wouldn't allow.
+      currency: "JPY" as unknown as "USD",
+    });
+    expect(r.ok).toBe(false);
+    expect(r.error).toMatch(/USD/);
+    expect(fetchSpy).not.toHaveBeenCalled();
+  });
+
   it("returns the structured failure (with transferId) when funding fails AFTER a transfer was created", async () => {
     // A created-but-unfunded transfer is a money-relevant partial state — the
     // caller needs the transferId to reconcile/cancel, so it must be surfaced.
