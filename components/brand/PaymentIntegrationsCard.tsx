@@ -5,9 +5,26 @@
  * and Wise payout integrations. Brand owner pastes credentials; we test
  * the connection, encrypt + store on success, and display connection
  * status with a live/sandbox badge.
+ *
+ * WISE-DESIGN-SPEC.md §4.2 / G1(UI half) / G13: the client-only
+ * `PAYOUT_INTEGRATIONS_ENABLED` constant is gone. The card now consumes the
+ * SERVER-resolved `gate` returned by `GET /api/brand/integrations`
+ * (`resolveEffectivePayoutGate` — the same fail-closed policy every
+ * money/config route enforces), so the client and server can never disagree
+ * about whether this brand's payout rails are live. Wise is the only rail
+ * this card can actually connect this launch (PayPal payouts are blocked by
+ * the same gate every launch — see launch-gate.ts — so the whole card's
+ * on/off state tracks `gate.wiseAllowed`).
  */
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type RefObject,
+} from "react";
 import { motion } from "framer-motion";
 import {
   ArrowRightLeft,
@@ -36,6 +53,9 @@ interface ProviderStatus {
   live: boolean;
   accountEmail?: string;
   profileName?: string;
+  // Wise profile type (BUSINESS | PERSONAL) once an explicit profile is
+  // selected (G13). Undefined for PayPal / legacy rows.
+  profileType?: string;
   lastTestedAt: string | null;
   lastError: string | null;
   // PayPal-specific OAuth fields
@@ -45,9 +65,27 @@ interface ProviderStatus {
   onboardingComplete?: boolean;
 }
 
+/** Mirrors `resolveEffectivePayoutGate` (lib/payout/launch-gate.ts). */
+interface EffectivePayoutGate {
+  brandId: string;
+  allowlisted: boolean;
+  wiseAllowed: boolean;
+  manualWiseAllowed: boolean;
+  connectAllowed: boolean;
+  paypalAllowed: boolean;
+}
+
 interface IntegrationsResponse {
   paypal: ProviderStatus | null;
   wise: ProviderStatus | null;
+  gate: EffectivePayoutGate;
+}
+
+/** A profile candidate surfaced on a 409 multi-profile response. */
+interface WiseProfileChoice {
+  id: number;
+  name: string;
+  type: string;
 }
 
 // Mode flag exposed to the client so we can gate the "Live" toggle in the UI.
@@ -63,25 +101,14 @@ const PAYPAL_OAUTH_ENABLED =
   typeof process !== "undefined" &&
   process.env.NEXT_PUBLIC_PAYPAL_OAUTH_ENABLED === "true";
 
-const DEBOUNCE_MS = 3000;
-
-/**
- * Payout integrations are not live yet (owner: "grey out the wise and
- * paypal payouts thing, it doesnt work yet"). While false, the card renders
- * greyed out with a Coming soon badge, makes NO integration fetches, and
- * every control is inert. Flip to true when payouts ship.
- */
-const PAYOUT_INTEGRATIONS_ENABLED = false;
-
 // ─── Main Component ─────────────────────────────────────────────────────────
 
 export function PaymentIntegrationsCard() {
   const toast = useToast();
   const [isLoading, setIsLoading] = useState(true);
-  const [integrations, setIntegrations] = useState<IntegrationsResponse>({
-    paypal: null,
-    wise: null,
-  });
+  const [integrations, setIntegrations] = useState<IntegrationsResponse | null>(
+    null,
+  );
   const [openModal, setOpenModal] = useState<"paypal" | "wise" | null>(null);
   const [isStartingPaypalOAuth, setIsStartingPaypalOAuth] = useState(false);
 
@@ -127,28 +154,30 @@ export function PaymentIntegrationsCard() {
     }
   }, [toast]);
 
+  // Always fetch — this single GET returns the server-resolved `gate` we need
+  // to decide on/off, so it is NOT behind any client flag. Once the gate
+  // resolves OFF, no further network call is ever made (no connect modal is
+  // reachable — see the early return below).
   useEffect(() => {
-    // Coming-soon gate: no point loading connection status for a surface
-    // the brand cannot use yet.
-    if (!PAYOUT_INTEGRATIONS_ENABLED) {
-      setIsLoading(false);
-      return;
-    }
     loadIntegrations().finally(() => setIsLoading(false));
   }, [loadIntegrations]);
 
   const handlePaypalConnected = useCallback(
     (accountEmail?: string) => {
-      setIntegrations((prev) => ({
-        ...prev,
-        paypal: {
-          connected: true,
-          live: prev.paypal?.live ?? false,
-          accountEmail,
-          lastTestedAt: new Date().toISOString(),
-          lastError: null,
-        },
-      }));
+      setIntegrations((prev) =>
+        prev
+          ? {
+              ...prev,
+              paypal: {
+                connected: true,
+                live: prev.paypal?.live ?? false,
+                accountEmail,
+                lastTestedAt: new Date().toISOString(),
+                lastError: null,
+              },
+            }
+          : prev,
+      );
       loadIntegrations();
     },
     [loadIntegrations],
@@ -156,16 +185,20 @@ export function PaymentIntegrationsCard() {
 
   const handleWiseConnected = useCallback(
     (profileName?: string) => {
-      setIntegrations((prev) => ({
-        ...prev,
-        wise: {
-          connected: true,
-          live: prev.wise?.live ?? false,
-          profileName,
-          lastTestedAt: new Date().toISOString(),
-          lastError: null,
-        },
-      }));
+      setIntegrations((prev) =>
+        prev
+          ? {
+              ...prev,
+              wise: {
+                connected: true,
+                live: prev.wise?.live ?? false,
+                profileName,
+                lastTestedAt: new Date().toISOString(),
+                lastError: null,
+              },
+            }
+          : prev,
+      );
       loadIntegrations();
     },
     [loadIntegrations],
@@ -187,7 +220,9 @@ export function PaymentIntegrationsCard() {
             typeof data.error === "string" ? data.error : "Failed to disconnect",
           );
         }
-        setIntegrations((prev) => ({ ...prev, [provider]: null }));
+        setIntegrations((prev) =>
+          prev ? { ...prev, [provider]: null } : prev,
+        );
         toast.success(`${label} disconnected`);
       } catch (err: unknown) {
         const message =
@@ -198,7 +233,7 @@ export function PaymentIntegrationsCard() {
     [toast],
   );
 
-  if (!PAYOUT_INTEGRATIONS_ENABLED) {
+  if (isLoading) {
     return (
       <GlassCard>
         <div className="flex items-center gap-3 mb-6 pb-4 border-b border-themed">
@@ -206,42 +241,36 @@ export function PaymentIntegrationsCard() {
           <h2 className="text-base font-semibold text-themed">
             Payment Integrations
           </h2>
-          <Badge variant="glass">Coming soon</Badge>
         </div>
-        {/* Greyed-out, fully inert preview of the providers — visible so
-            brands know automated payouts are on the way, but nothing here
-            is clickable and no integration calls are made. */}
-        <div
-          aria-disabled
-          className="pointer-events-none select-none opacity-50"
-        >
-          <p className="text-sm text-themed-muted mb-5">
-            Connect your payout provider accounts to send creator payments
-            directly from the app. Credentials are encrypted at rest.
-          </p>
-          <div className="space-y-3">
-            {(
-              [
-                ["PayPal", CreditCard],
-                ["Wise", ArrowRightLeft],
-              ] as const
-            ).map(([name, Icon]) => (
-              <div
-                key={name}
-                className="flex items-center gap-3 rounded-xl border border-themed px-4 py-3"
-              >
-                <Icon className="h-5 w-5 text-themed-dim shrink-0" />
-                <p className="text-sm font-medium text-themed">{name}</p>
-                <span className="ml-auto text-xs text-themed-dim">
-                  Not available yet
-                </span>
-              </div>
-            ))}
-          </div>
+        <div className="flex justify-center py-6">
+          <Spinner size="md" />
         </div>
-        <p className="mt-4 text-xs text-themed-dim">
-          Automated PayPal and Wise payouts are not live yet. Until then,
-          record payouts manually from the pay cycle drilldown.
+      </GlassCard>
+    );
+  }
+
+  // Fail-closed: an unresolved/missing/malformed gate never renders the
+  // connect UI (and never throws — a stale caller/mock that predates the
+  // `gate` field on this response must degrade to "not enabled", not crash
+  // the page around it).
+  const gateOn = integrations?.gate?.wiseAllowed === true;
+
+  if (!gateOn) {
+    return (
+      <GlassCard>
+        <div className="flex items-center gap-3 mb-6 pb-4 border-b border-themed">
+          <Link2 className="h-5 w-5 text-violet-500 dark:text-violet-400" />
+          <h2 className="text-base font-semibold text-themed">
+            Payment Integrations
+          </h2>
+        </div>
+        <p className="text-sm text-themed-muted">
+          Automated payouts aren&apos;t enabled for your brand yet. Once
+          enabled you&apos;ll be able to link a Wise account here to pay
+          creators directly from the app.
+        </p>
+        <p className="mt-3 text-xs text-themed-dim">
+          Until then, record payouts manually from the pay cycle drilldown.
         </p>
       </GlassCard>
     );
@@ -262,51 +291,39 @@ export function PaymentIntegrationsCard() {
           directly from the app. Credentials are encrypted at rest.
         </p>
 
-        {isLoading ? (
-          <div className="flex justify-center py-6">
-            <Spinner size="md" />
-          </div>
-        ) : (
-          <div className="space-y-3">
-            <ProviderRow
-              provider="paypal"
-              name="PayPal"
-              description={
-                PAYPAL_OAUTH_ENABLED
-                  ? "Connect your PayPal business account in one click"
-                  : "PayPal REST API (client credentials)"
-              }
-              Icon={CreditCard}
-              iconClass="text-blue-500 dark:text-blue-400"
-              iconBg="bg-blue-500/10"
-              status={integrations.paypal}
-              onConnect={
-                PAYPAL_OAUTH_ENABLED
-                  ? startPaypalOAuth
-                  : () => setOpenModal("paypal")
-              }
-              onConnectManual={() => setOpenModal("paypal")}
-              showManualFallback={PAYPAL_OAUTH_ENABLED}
-              primaryLabel={
-                PAYPAL_OAUTH_ENABLED ? "Connect with PayPal" : "Connect"
-              }
-              isBusy={isStartingPaypalOAuth}
-              onDisconnect={() => handleDisconnect("paypal")}
-            />
+        <div className="space-y-3">
+          <ProviderRow
+            provider="paypal"
+            name="PayPal"
+            description={
+              PAYPAL_OAUTH_ENABLED
+                ? "Connect your PayPal business account in one click"
+                : "PayPal REST API (client credentials)"
+            }
+            Icon={CreditCard}
+            iconClass="text-blue-500 dark:text-blue-400"
+            iconBg="bg-blue-500/10"
+            status={integrations!.paypal}
+            onConnect={
+              PAYPAL_OAUTH_ENABLED
+                ? startPaypalOAuth
+                : () => setOpenModal("paypal")
+            }
+            onConnectManual={() => setOpenModal("paypal")}
+            showManualFallback={PAYPAL_OAUTH_ENABLED}
+            primaryLabel={
+              PAYPAL_OAUTH_ENABLED ? "Connect with PayPal" : "Connect"
+            }
+            isBusy={isStartingPaypalOAuth}
+            onDisconnect={() => handleDisconnect("paypal")}
+          />
 
-            <ProviderRow
-              provider="wise"
-              name="Wise"
-              description="Wise Business API (personal token)"
-              Icon={ArrowRightLeft}
-              iconClass="text-emerald-500 dark:text-emerald-400"
-              iconBg="bg-emerald-500/10"
-              status={integrations.wise}
-              onConnect={() => setOpenModal("wise")}
-              onDisconnect={() => handleDisconnect("wise")}
-            />
-          </div>
-        )}
+          <WiseProviderRow
+            status={integrations!.wise}
+            onConnect={() => setOpenModal("wise")}
+            onDisconnect={() => handleDisconnect("wise")}
+          />
+        </div>
       </GlassCard>
 
       <PayPalConnectModal
@@ -330,7 +347,7 @@ export function PaymentIntegrationsCard() {
   );
 }
 
-// ─── Provider Row ───────────────────────────────────────────────────────────
+// ─── Provider Row (PayPal) ──────────────────────────────────────────────────
 
 interface ProviderRowProps {
   provider: "paypal" | "wise";
@@ -513,27 +530,209 @@ function ProviderRow({
   );
 }
 
-// ─── Connect-Modal Shared Hook ──────────────────────────────────────────────
+// ─── Provider Row (Wise) — spec 4.2 states ─────────────────────────────────
 
-function useDebouncedSubmit(submit: () => Promise<void>, delay = DEBOUNCE_MS) {
+function formatLastTested(iso: string | null): string | null {
+  if (!iso) return null;
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return null;
+  return d.toLocaleString();
+}
+
+interface WiseProviderRowProps {
+  status: ProviderStatus | null;
+  onConnect: () => void;
+  onDisconnect: () => void;
+}
+
+function WiseProviderRow({ status, onConnect, onDisconnect }: WiseProviderRowProps) {
+  const isConnected = status?.connected === true;
+  // A row exists but isn't connected — credentials were retained on
+  // soft-disconnect (DELETE never clears the token). The server only ever
+  // populates `lastError` when the row's status is ERROR, so its presence
+  // distinguishes a genuine connection error from a plain retained
+  // disconnect (spec 4.2: "Error" vs "Disconnected-but-retained").
+  const hasRetainedRow = status != null && !isConnected;
+  const hasError = hasRetainedRow && !!status?.lastError;
+  const lastTested = formatLastTested(status?.lastTestedAt ?? null);
+
+  const statusBadge = (() => {
+    if (isConnected) {
+      return (
+        <Badge variant="success" className="gap-1">
+          <CheckCircle2 className="h-3 w-3" />
+          Connected
+        </Badge>
+      );
+    }
+    if (hasError) {
+      return (
+        <Badge variant="error" className="gap-1">
+          <XCircle className="h-3 w-3" />
+          Error
+        </Badge>
+      );
+    }
+    return (
+      <Badge variant="default" className="gap-1">
+        <Link2Off className="h-3 w-3" />
+        Not connected
+      </Badge>
+    );
+  })();
+
+  return (
+    <motion.div
+      layout
+      initial={{ opacity: 0, y: 8 }}
+      animate={{ opacity: 1, y: 0 }}
+      className="flex flex-col gap-3 p-4 rounded-lg surface-card"
+    >
+      <div className="flex items-center justify-between gap-4">
+        <div className="flex items-center gap-3 min-w-0">
+          <div className="p-2 rounded-lg bg-emerald-500/10 text-emerald-500 dark:text-emerald-400 shrink-0">
+            <ArrowRightLeft className="h-5 w-5" />
+          </div>
+          <div className="min-w-0">
+            <div className="flex items-center gap-2 flex-wrap">
+              <span className="text-sm font-medium text-themed">Wise</span>
+              {statusBadge}
+              {isConnected && (
+                <Badge variant={status?.live ? "success" : "warning"}>
+                  {status?.live ? "Live" : "Sandbox"}
+                </Badge>
+              )}
+            </div>
+            {isConnected ? (
+              <div className="text-xs mt-0.5 text-themed-dim">
+                <p className="truncate">
+                  {status?.profileName ?? "Wise business profile"}
+                  {status?.profileType ? ` · ${status.profileType}` : ""}
+                </p>
+                {lastTested && <p>Last tested {lastTested}</p>}
+              </div>
+            ) : (
+              <p
+                className={`text-xs mt-0.5 truncate ${
+                  hasError ? "text-red-500 dark:text-red-400" : "text-themed-dim"
+                }`}
+              >
+                {hasError
+                  ? status?.lastError
+                  : "Wise Business API (personal token)"}
+              </p>
+            )}
+          </div>
+        </div>
+
+        <div className="shrink-0 flex flex-col items-end gap-1">
+          {isConnected ? (
+            <Button
+              variant="secondary"
+              size="sm"
+              className="h-8 px-3 text-xs"
+              onClick={onDisconnect}
+            >
+              <Link2Off className="h-3 w-3 mr-1" />
+              Disconnect
+            </Button>
+          ) : (
+            <Button
+              variant="primary"
+              size="sm"
+              className="h-8 px-3 text-xs"
+              onClick={onConnect}
+            >
+              <Link2 className="h-3 w-3 mr-1" />
+              {hasRetainedRow ? "Reconnect" : "Connect Wise"}
+            </Button>
+          )}
+        </div>
+      </div>
+    </motion.div>
+  );
+}
+
+// ─── Single-flight submit guard ────────────────────────────────────────────
+
+/**
+ * Guards a submit handler so at most one call is ever in flight — a rapid
+ * double-click (or double Enter) is collapsed to a single request. Uses a
+ * synchronous ref (not just `isSubmitting` state) so the guard is effective
+ * even for two calls dispatched within the same tick, before React has a
+ * chance to re-render with the updated `isSubmitting` flag.
+ */
+function useSingleFlightSubmit(submit: () => Promise<void>) {
   const [isSubmitting, setIsSubmitting] = useState(false);
-  const lastSubmitRef = useRef(0);
+  const inFlightRef = useRef(false);
 
   const run = useCallback(async () => {
-    const now = Date.now();
-    if (now - lastSubmitRef.current < delay) {
-      return;
-    }
-    lastSubmitRef.current = now;
+    if (inFlightRef.current) return;
+    inFlightRef.current = true;
     setIsSubmitting(true);
     try {
       await submit();
     } finally {
+      inFlightRef.current = false;
       setIsSubmitting(false);
     }
-  }, [submit, delay]);
+  }, [submit]);
 
   return { isSubmitting, run };
+}
+
+// ─── Focus trap ─────────────────────────────────────────────────────────────
+
+const FOCUSABLE_SELECTOR =
+  'a[href], button:not([disabled]), textarea:not([disabled]), input:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])';
+
+/**
+ * Keeps Tab / Shift+Tab focus cycling within `containerRef` while `active`.
+ * Escape-to-close is already handled globally by the shared `Modal`
+ * component — this only adds the trap + initial-focus half of the standard
+ * dialog contract (spec 4.2 "focus trap + Escape closes").
+ */
+function useFocusTrap(containerRef: RefObject<HTMLElement | null>, active: boolean) {
+  useEffect(() => {
+    if (!active) return;
+    const container = containerRef.current;
+    if (!container) return;
+
+    const getFocusable = () =>
+      Array.from(
+        container.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR),
+      );
+
+    // Move initial focus into the dialog body — prefer the first form
+    // control (what a brand actually needs to interact with first) over a
+    // leading inline link (e.g. the "Wise Settings" doc link in the intro
+    // copy), falling back to the first focusable element of any kind.
+    const initial = getFocusable();
+    const firstControl = initial.find((el) =>
+      ["INPUT", "TEXTAREA", "SELECT", "BUTTON"].includes(el.tagName),
+    );
+    (firstControl ?? initial[0])?.focus();
+
+    function handleKeyDown(e: KeyboardEvent) {
+      if (e.key !== "Tab") return;
+      const items = getFocusable();
+      if (items.length === 0) return;
+      const first = items[0];
+      const last = items[items.length - 1];
+      if (e.shiftKey) {
+        if (document.activeElement === first || !container!.contains(document.activeElement)) {
+          e.preventDefault();
+          last.focus();
+        }
+      } else if (document.activeElement === last) {
+        e.preventDefault();
+        first.focus();
+      }
+    }
+
+    container.addEventListener("keydown", handleKeyDown);
+    return () => container.removeEventListener("keydown", handleKeyDown);
+  }, [containerRef, active]);
 }
 
 // ─── PayPal Modal ───────────────────────────────────────────────────────────
@@ -553,6 +752,8 @@ function PayPalConnectModal({
   const [clientId, setClientId] = useState("");
   const [clientSecret, setClientSecret] = useState("");
   const [live, setLive] = useState(false);
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  useFocusTrap(containerRef, isOpen);
 
   useEffect(() => {
     if (!isOpen) {
@@ -596,11 +797,11 @@ function PayPalConnectModal({
     }
   }, [clientId, clientSecret, live, onConnected, toast]);
 
-  const { isSubmitting, run } = useDebouncedSubmit(submit);
+  const { isSubmitting, run } = useSingleFlightSubmit(submit);
 
   return (
     <Modal isOpen={isOpen} onClose={onClose} title="Connect PayPal">
-      <div className="space-y-4">
+      <div ref={containerRef} className="space-y-4">
         <p className="text-sm text-themed-muted">
           Paste your PayPal REST API client credentials. Find them in the{" "}
           <a
@@ -615,30 +816,22 @@ function PayPalConnectModal({
           .
         </p>
 
-        <div>
-          <label className="text-sm text-themed-muted mb-1.5 block">
-            Client ID
-          </label>
-          <Input
-            value={clientId}
-            onChange={(e) => setClientId(e.target.value)}
-            placeholder="AY1234..."
-            autoComplete="off"
-          />
-        </div>
+        <Input
+          label="Client ID"
+          value={clientId}
+          onChange={(e) => setClientId(e.target.value)}
+          placeholder="AY1234..."
+          autoComplete="off"
+        />
 
-        <div>
-          <label className="text-sm text-themed-muted mb-1.5 block">
-            Client Secret
-          </label>
-          <Input
-            type="password"
-            value={clientSecret}
-            onChange={(e) => setClientSecret(e.target.value)}
-            placeholder="EN1234..."
-            autoComplete="off"
-          />
-        </div>
+        <Input
+          label="Client Secret"
+          type="password"
+          value={clientSecret}
+          onChange={(e) => setClientSecret(e.target.value)}
+          placeholder="EN1234..."
+          autoComplete="off"
+        />
 
         <LiveModeToggle live={live} setLive={setLive} />
 
@@ -663,6 +856,18 @@ function PayPalConnectModal({
 
 // ─── Wise Modal ─────────────────────────────────────────────────────────────
 
+/**
+ * Never displays the raw token anywhere except the (masked-by-default,
+ * type="password") input the brand is actively typing into — every other
+ * surface (the confirmation preview line, error copy) only ever sees a
+ * redacted form. The token itself is never logged.
+ */
+function redactToken(token: string): string {
+  const trimmed = token.trim();
+  if (trimmed.length <= 4) return "•".repeat(Math.max(trimmed.length, 4));
+  return `••••${trimmed.slice(-4)}`;
+}
+
 interface WiseConnectModalProps {
   isOpen: boolean;
   onClose: () => void;
@@ -675,95 +880,193 @@ function WiseConnectModal({
   onConnected,
 }: WiseConnectModalProps) {
   const toast = useToast();
+  const [step, setStep] = useState<"token" | "profiles">("token");
   const [apiToken, setApiToken] = useState("");
   const [live, setLive] = useState(false);
+  const [profiles, setProfiles] = useState<WiseProfileChoice[]>([]);
+  const [selectedProfileId, setSelectedProfileId] = useState<number | null>(
+    null,
+  );
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  useFocusTrap(containerRef, isOpen);
 
   useEffect(() => {
     if (!isOpen) {
+      setStep("token");
       setApiToken("");
       setLive(false);
+      setProfiles([]);
+      setSelectedProfileId(null);
     }
   }, [isOpen]);
 
-  const submit = useCallback(async () => {
-    if (!apiToken.trim()) {
-      toast.error("API token is required");
-      return;
-    }
-    try {
-      const res = await fetch("/api/brand/integrations/wise", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          apiToken: apiToken.trim(),
-          live,
-        }),
-      });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) {
-        throw new Error(
-          typeof data.error === "string" ? data.error : "Failed to connect Wise",
-        );
+  const connect = useCallback(
+    async (wiseProfileId?: number) => {
+      const trimmedToken = apiToken.trim();
+      if (!trimmedToken) {
+        toast.error("API token is required");
+        return;
       }
-      toast.success("Wise connected");
-      onConnected(
-        typeof data.profileName === "string" ? data.profileName : undefined,
-      );
-    } catch (err: unknown) {
-      const message =
-        err instanceof Error ? err.message : "Failed to connect Wise";
-      toast.error(message);
-    }
-  }, [apiToken, live, onConnected, toast]);
+      try {
+        const res = await fetch("/api/brand/integrations/wise", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            apiToken: trimmedToken,
+            live,
+            ...(wiseProfileId != null ? { wiseProfileId } : {}),
+          }),
+        });
+        const data = await res.json().catch(() => ({}));
 
-  const { isSubmitting, run } = useDebouncedSubmit(submit);
+        // Multiple business profiles: NOT an error — present the explicit
+        // selection step and wait for a re-submit (spec 4.2 / G13).
+        if (res.status === 409 && data?.needsProfileSelection) {
+          const choices: WiseProfileChoice[] = Array.isArray(data.profiles)
+            ? data.profiles
+            : [];
+          setProfiles(choices);
+          setSelectedProfileId(choices[0]?.id ?? null);
+          setStep("profiles");
+          return;
+        }
+
+        if (!res.ok) {
+          throw new Error(
+            typeof data.error === "string" ? data.error : "Failed to connect Wise",
+          );
+        }
+
+        toast.success("Wise connected");
+        onConnected(
+          typeof data.profileName === "string" ? data.profileName : undefined,
+        );
+      } catch (err: unknown) {
+        const message =
+          err instanceof Error ? err.message : "Failed to connect Wise";
+        toast.error(message);
+      }
+    },
+    [apiToken, live, onConnected, toast],
+  );
+
+  const { isSubmitting: isTesting, run: submitToken } = useSingleFlightSubmit(
+    useCallback(() => connect(), [connect]),
+  );
+  const { isSubmitting: isSelecting, run: submitProfile } = useSingleFlightSubmit(
+    useCallback(
+      () => connect(selectedProfileId ?? undefined),
+      [connect, selectedProfileId],
+    ),
+  );
+
+  const redacted = apiToken.trim() ? redactToken(apiToken) : null;
 
   return (
     <Modal isOpen={isOpen} onClose={onClose} title="Connect Wise">
-      <div className="space-y-4">
-        <p className="text-sm text-themed-muted">
-          Paste a personal API token from your Wise account. Generate one in{" "}
-          <a
-            href="https://wise.com/settings/public-keys"
-            target="_blank"
-            rel="noopener noreferrer"
-            className="text-blue-500 hover:text-blue-400 inline-flex items-center gap-1"
-          >
-            Wise Settings
-            <ExternalLink className="h-3 w-3" />
-          </a>
-          .
-        </p>
+      <div ref={containerRef} className="space-y-4">
+        {step === "token" ? (
+          <>
+            <p className="text-sm text-themed-muted">
+              Paste a personal API token from your Wise account. Generate one
+              in{" "}
+              <a
+                href="https://wise.com/settings/public-keys"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="text-blue-500 hover:text-blue-400 inline-flex items-center gap-1"
+              >
+                Wise Settings
+                <ExternalLink className="h-3 w-3" />
+              </a>
+              .
+            </p>
 
-        <div>
-          <label className="text-sm text-themed-muted mb-1.5 block">
-            API Token
-          </label>
-          <Input
-            type="password"
-            value={apiToken}
-            onChange={(e) => setApiToken(e.target.value)}
-            placeholder="Your Wise API token"
-            autoComplete="off"
-          />
-        </div>
+            <div>
+              <Input
+                type="password"
+                label="API Token"
+                value={apiToken}
+                onChange={(e) => setApiToken(e.target.value)}
+                placeholder="Your Wise API token"
+                autoComplete="off"
+                revealable
+              />
+              {redacted && (
+                <p className="mt-1.5 text-xs text-themed-dim">
+                  Will connect using {redacted}
+                </p>
+              )}
+            </div>
 
-        <LiveModeToggle live={live} setLive={setLive} />
+            <LiveModeToggle live={live} setLive={setLive} />
 
-        <div className="flex justify-end gap-3 pt-2">
-          <Button variant="secondary" size="sm" onClick={onClose}>
-            Cancel
-          </Button>
-          <Button
-            variant="primary"
-            size="sm"
-            onClick={run}
-            isLoading={isSubmitting}
-            disabled={!apiToken.trim()}
-          >
-            Test & Connect
-          </Button>
-        </div>
+            <div className="flex justify-end gap-3 pt-2">
+              <Button variant="secondary" size="sm" onClick={onClose}>
+                Cancel
+              </Button>
+              <Button
+                variant="primary"
+                size="sm"
+                onClick={submitToken}
+                isLoading={isTesting}
+                disabled={!apiToken.trim()}
+              >
+                {isTesting ? "Testing connection…" : "Test & Connect"}
+              </Button>
+            </div>
+          </>
+        ) : (
+          <>
+            <p className="text-sm text-themed-muted">
+              This token has access to multiple Wise business profiles.
+              Choose which one to use for payouts.
+            </p>
+
+            <div
+              role="radiogroup"
+              aria-label="Wise business profile"
+              className="space-y-2"
+            >
+              {profiles.map((p) => (
+                <label
+                  key={p.id}
+                  className="flex items-center gap-3 rounded-lg border border-themed p-3 cursor-pointer"
+                >
+                  <input
+                    type="radio"
+                    name="wise-profile"
+                    checked={selectedProfileId === p.id}
+                    onChange={() => setSelectedProfileId(p.id)}
+                  />
+                  <span className="text-sm text-themed">
+                    {p.name}{" "}
+                    <span className="text-themed-dim">· {p.type}</span>
+                  </span>
+                </label>
+              ))}
+            </div>
+
+            <div className="flex justify-end gap-3 pt-2">
+              <Button
+                variant="secondary"
+                size="sm"
+                onClick={() => setStep("token")}
+              >
+                Back
+              </Button>
+              <Button
+                variant="primary"
+                size="sm"
+                onClick={submitProfile}
+                isLoading={isSelecting}
+                disabled={selectedProfileId == null}
+              >
+                Use this profile
+              </Button>
+            </div>
+          </>
+        )}
       </div>
     </Modal>
   );

@@ -26,19 +26,27 @@ import { toNum } from "@/lib/money";
 import {
   sendWisePayout,
   getWiseAvailableBalance,
-  getWiseTransferStatus,
+  type WiseProviderEnvironment,
 } from "@/lib/payout/wise-payouts";
-import {
-  mapWiseStateToPaymentStatus,
-  isWiseReversalState,
-} from "@/lib/payout/wise-webhook";
 import { WISE_PAYMENT_PROVIDER } from "@/lib/payout/wise-batch-queue";
 import { parseWiseEmail } from "@/lib/payout/wise-eligibility";
 import { acquirePayCycleBoundaryLock } from "@/lib/pay-cycle-boundary-lock";
+import {
+  acquireBatchSpendReservation,
+  commitReservation,
+  releaseReservation,
+} from "@/lib/payout/wise-spend-reservation";
 import { createNotification } from "@/lib/notification-service";
 import { recordAlert } from "@/lib/alerts/record";
 import { ALERT_SOURCES, ALERT_CODES } from "@/lib/alerts/registry";
-import { getWisePayoutsEnabled } from "@/lib/site-settings";
+import {
+  getWiseAutoBatchEnabled,
+  getWiseAllSendsEnabled,
+} from "@/lib/site-settings";
+import {
+  assertPayoutLaunchAllowed,
+  PayoutLaunchBlockedError,
+} from "@/lib/payout/launch-gate";
 
 interface EligiblePayout {
   paymentId: string;
@@ -102,12 +110,23 @@ async function resolveEligiblePayouts(
   return eligible;
 }
 
+/**
+ * Outcome of a single row send, used by the batch to finalize the spend reservation:
+ *  - "sent"      — funding COMPLETED (money moved).
+ *  - "in-flight" — a transfer was created but funding is unconfirmed (AMBIGUOUS, or the
+ *                  emergency stop halted before fund): money MAY have moved → the
+ *                  reservation is committed, the row is left SENT for reconciliation.
+ *  - "failed"    — no money moved (definitive REJECTED, or a pre-fund/create failure).
+ *  - "skipped"   — the atomic claim was lost (already SENT by a peer / prior run).
+ */
+type PayOutcome = "sent" | "in-flight" | "failed" | "skipped";
+
 /** Pays one creator with full failure isolation. Never throws. */
 async function payOneCreator(
   brandId: string,
   e: EligiblePayout,
   campaignId: string | null,
-): Promise<void> {
+): Promise<PayOutcome> {
   // Atomic claim — flip PENDING/APPROVED → SENT only if still unclaimed. Identical
   // predicate to the manual Wise Pay-Now route, so a concurrent manual click and the
   // batch race on the SAME row and exactly one wins (the loser's updateMany matches
@@ -141,7 +160,7 @@ async function payOneCreator(
       data: { status: "SENT", provider: WISE_PAYMENT_PROVIDER, sentAt: new Date() },
     });
   });
-  if (claim.count === 0) return; // already claimed by the manual lane or a prior run
+  if (claim.count === 0) return "skipped"; // already claimed by the manual lane or a prior run
 
   const result = await sendWisePayout(
     brandId,
@@ -155,13 +174,15 @@ async function payOneCreator(
     {
       // Codex F3(a): persist providerPayoutId the INSTANT the transfer is created,
       // BEFORE funding — shrinks the create→fund window in which a worker kill would
-      // otherwise leave a SENT/null-id row invisible to every reconciler.
-      onTransferCreated: async (transferId) => {
+      // otherwise leave a SENT/null-id row invisible to every reconciler. Spec 3.5:
+      // stamp the IMMUTABLE providerEnvironment + bound currency at create time too, so
+      // a sandbox result can never flip a live obligation and reconciliation polls by env.
+      onTransferCreated: async (transferId, environment) => {
         const idStr = String(transferId);
         await prisma.$transaction(async (db) => {
           await db.payment.update({
             where: { id: e.paymentId },
-            data: { providerPayoutId: idStr },
+            data: { providerPayoutId: idStr, providerEnvironment: environment },
           });
           await db.paymentTransaction.upsert({
             where: { paymentId: e.paymentId },
@@ -170,17 +191,84 @@ async function payOneCreator(
               provider: WISE_PAYMENT_PROVIDER,
               providerPayoutId: idStr,
               providerStatus: "CREATED",
+              providerEnvironment: environment,
+              currency: "USD",
               responsePayload: { transferId } as unknown as object,
             },
-            update: { providerPayoutId: idStr, providerStatus: "CREATED" },
+            update: {
+              providerPayoutId: idStr,
+              providerStatus: "CREATED",
+              providerEnvironment: environment,
+              currency: "USD",
+            },
           });
         });
       },
+      // Spec 3.1/§5: the FINAL emergency-stop gate re-checked FRESH immediately before
+      // funding. OFF (or a throwing read) → funding is skipped; the created transfer's id
+      // is already persisted, so the row is left SENT for reconciliation.
+      beforeFund: () => getWiseAllSendsEnabled({ fresh: true }),
     },
   );
 
+  // Environment stamped by the send (present on every post-integration outcome); null
+  // only on the pre-integration guards, which never created a transfer.
+  const sendEnvironment: WiseProviderEnvironment | null =
+    result.providerEnvironment ?? null;
+
   if (!result.ok) {
     const failureReason = result.error ?? "Unknown Wise error";
+
+    // Spec 3.1/§5: the emergency stop flipped OFF between transfer-create and fund, so
+    // funding was DELIBERATELY skipped. The transfer WAS created and its id persisted by
+    // the pre-fund hook, so LEAVE the row SENT (as claimed) for reconciliation — never
+    // FAILED (a live transfer exists), never a creator "on the way" notice (unfunded).
+    if (result.haltedBeforeFund && result.transferId != null) {
+      const transferIdStr = String(result.transferId);
+      await prisma.$transaction(async (db) => {
+        await db.payment.update({
+          where: { id: e.paymentId },
+          data: {
+            providerPayoutId: transferIdStr,
+            ...(sendEnvironment ? { providerEnvironment: sendEnvironment } : {}),
+          },
+        });
+        await db.paymentTransaction.upsert({
+          where: { paymentId: e.paymentId },
+          create: {
+            paymentId: e.paymentId,
+            provider: WISE_PAYMENT_PROVIDER,
+            providerPayoutId: transferIdStr,
+            providerStatus: "HALTED_BEFORE_FUND",
+            providerEnvironment: sendEnvironment,
+            currency: "USD",
+            responsePayload: { error: failureReason } as unknown as object,
+          },
+          update: {
+            providerPayoutId: transferIdStr,
+            providerStatus: "HALTED_BEFORE_FUND",
+            providerEnvironment: sendEnvironment,
+            currency: "USD",
+            responsePayload: { error: failureReason } as unknown as object,
+          },
+        });
+      });
+      await recordAlert({
+        severity: "WARN",
+        source: ALERT_SOURCES.WISE_BATCH_PAYOUTS,
+        code: ALERT_CODES.WISE_BATCH_KILLED_BY_SWITCH,
+        message: `Payment ${e.paymentId}: the Wise emergency stop (wiseAllSendsEnabled) flipped OFF between transfer ${transferIdStr} being created and funding, so funding was skipped. The transfer exists at Wise UNFUNDED and the row is LEFT SENT for reconciliation — fund/re-drive or cancel it in Wise; do NOT blind-retry (the id is live). No creator notification sent (money unconfirmed).`,
+        entityType: "payment",
+        entityId: e.paymentId,
+        context: {
+          paymentId: e.paymentId,
+          brandId,
+          transferId: result.transferId,
+          haltedBeforeFund: true,
+        },
+      });
+      return "in-flight";
+    }
 
     // Codex G3(F4): a Wise transfer was CREATED but its funding outcome is
     // INDETERMINATE (a network error/timeout/5xx after create). We do NOT know
@@ -194,7 +282,10 @@ async function payOneCreator(
         // Defensive id persist (the hook already did this); NEVER touch status.
         await db.payment.update({
           where: { id: e.paymentId },
-          data: { providerPayoutId: transferIdStr },
+          data: {
+            providerPayoutId: transferIdStr,
+            ...(sendEnvironment ? { providerEnvironment: sendEnvironment } : {}),
+          },
         });
         await db.paymentTransaction.upsert({
           where: { paymentId: e.paymentId },
@@ -203,11 +294,15 @@ async function payOneCreator(
             provider: WISE_PAYMENT_PROVIDER,
             providerPayoutId: transferIdStr,
             providerStatus: "FUNDING_INDETERMINATE",
+            providerEnvironment: sendEnvironment,
+            currency: "USD",
             responsePayload: { error: failureReason } as unknown as object,
           },
           update: {
             providerPayoutId: transferIdStr,
             providerStatus: "FUNDING_INDETERMINATE",
+            providerEnvironment: sendEnvironment,
+            currency: "USD",
             responsePayload: { error: failureReason } as unknown as object,
           },
         });
@@ -216,7 +311,7 @@ async function payOneCreator(
         severity: "ERROR",
         source: ALERT_SOURCES.WISE_BATCH_PAYOUTS,
         code: ALERT_CODES.WISE_FUND_INDETERMINATE,
-        message: `Payment ${e.paymentId}: Wise funding outcome INDETERMINATE (${failureReason}) after transfer ${transferIdStr} was created. Left SENT for reconciliation — the hourly track backstop + the 6h stuck alert resolve it. No creator notification sent (money unconfirmed).`,
+        message: `Payment ${e.paymentId}: Wise funding outcome INDETERMINATE (${failureReason}) after transfer ${transferIdStr} was created. Left SENT for reconciliation. No creator notification sent (money unconfirmed).`,
         entityType: "payment",
         entityId: e.paymentId,
         context: {
@@ -225,7 +320,7 @@ async function payOneCreator(
           transferId: result.transferId,
         },
       });
-      return;
+      return "in-flight";
     }
 
     // Definitive REJECTED (money did NOT move), OR a transfer-CREATE failure /
@@ -249,7 +344,10 @@ async function payOneCreator(
           provider: WISE_PAYMENT_PROVIDER,
           failureReason,
           ...(result.transferId
-            ? { providerPayoutId: String(result.transferId) }
+            ? {
+                providerPayoutId: String(result.transferId),
+                ...(sendEnvironment ? { providerEnvironment: sendEnvironment } : {}),
+              }
             : {}),
         },
       });
@@ -260,11 +358,15 @@ async function payOneCreator(
           provider: WISE_PAYMENT_PROVIDER,
           providerPayoutId: result.transferId ? String(result.transferId) : null,
           providerStatus: "FAILED",
+          providerEnvironment: sendEnvironment,
+          currency: "USD",
           responsePayload: { error: failureReason } as unknown as object,
         },
         update: {
           providerPayoutId: result.transferId ? String(result.transferId) : null,
           providerStatus: "FAILED",
+          providerEnvironment: sendEnvironment,
+          currency: "USD",
           responsePayload: { error: failureReason } as unknown as object,
         },
       });
@@ -296,16 +398,22 @@ async function payOneCreator(
       body: `A creator payout in this cycle could not be sent: ${failureReason}`,
       linkUrl: `/brand/payments/${e.paymentId}`,
     });
-    return;
+    return "failed";
   }
 
   // MANDATORY: persist providerPayoutId = transferId. The Wise webhook joins
-  // reconciliation on it — an unsaved id leaves the row permanently stuck SENT.
+  // reconciliation on it — an unsaved id leaves the row permanently stuck SENT. Spec 3.5:
+  // stamp the IMMUTABLE providerEnvironment + bound currency (USD) so a sandbox result
+  // can never flip a live obligation and reconciliation polls by the right env.
   const transferIdStr = result.transferId != null ? String(result.transferId) : null;
   await prisma.$transaction(async (db) => {
     await db.payment.update({
       where: { id: e.paymentId },
-      data: { providerPayoutId: transferIdStr, failureReason: null },
+      data: {
+        providerPayoutId: transferIdStr,
+        failureReason: null,
+        ...(sendEnvironment ? { providerEnvironment: sendEnvironment } : {}),
+      },
     });
     await db.paymentTransaction.upsert({
       where: { paymentId: e.paymentId },
@@ -314,6 +422,8 @@ async function payOneCreator(
         provider: WISE_PAYMENT_PROVIDER,
         providerPayoutId: transferIdStr,
         providerStatus: "SENT",
+        providerEnvironment: sendEnvironment,
+        currency: "USD",
         responsePayload: {
           transferId: result.transferId,
           quoteId: result.quoteId,
@@ -323,6 +433,8 @@ async function payOneCreator(
       update: {
         providerPayoutId: transferIdStr,
         providerStatus: "SENT",
+        providerEnvironment: sendEnvironment,
+        currency: "USD",
         responsePayload: {
           transferId: result.transferId,
           quoteId: result.quoteId,
@@ -338,6 +450,7 @@ async function payOneCreator(
     body: `$${e.amount.toFixed(2)} USD has been sent to your Wise account.`,
     linkUrl: `/creator/payments`,
   });
+  return "sent";
 }
 
 /**
@@ -430,17 +543,44 @@ export async function runWiseBatchPayout(args: {
 
   if (eligible.length === 0) return; // only skipped/detached rows (now reverted)
 
-  // Codex G2(F7): FRESH kill-switch recheck (the batch was queued at close; the admin
-  // may have flipped `wisePayoutsEnabled` OFF since). When OFF: send NOTHING, leave the
-  // eligible rows provider=WISE PENDING (recoverable via the operator retry endpoint
-  // once turned back on), record ONE alert, and return. The G1 un-stamp above already
-  // ran, so ineligible rows revert regardless of the switch.
-  if (!(await getWisePayoutsEnabled({ fresh: true }))) {
+  // C2 (spec 3.1 / launch-gate.ts): FRESH launch-gate recheck at the execution boundary.
+  // A brand REMOVED from the per-brand Wise allowlist AFTER close (it was allowlisted when
+  // the cycle stamped WISE_BATCH, then de-launched) must send NOTHING now — matching the
+  // documented "runWiseBatchPayout consults the allowlist / refuses batch" contract. Halt
+  // like the auto-batch kill switch below: leave the eligible rows provider=WISE PENDING
+  // (recoverable via the operator retry once re-allowlisted), record ONE alert, return. The
+  // G1 un-stamp above already reverted ineligible rows regardless.
+  try {
+    await assertPayoutLaunchAllowed(brandId, "WISE");
+  } catch (err) {
+    if (err instanceof PayoutLaunchBlockedError) {
+      await recordAlert({
+        severity: "WARN",
+        source: ALERT_SOURCES.WISE_BATCH_PAYOUTS,
+        code: ALERT_CODES.WISE_BATCH_KILLED_BY_SWITCH,
+        message: `Wise batch for cycle ${payCycleId} was REFUSED: brand ${brandId} is NOT in the Wise launch allowlist (${err.reason}). ${eligible.length} eligible creator row(s) were left provider=WISE PENDING — nothing was sent. Add the brand back to the launch allowlist and use the cycle's "retry Wise batch" action, or pay these creators via the manual Wise lane.`,
+        entityType: "payCycle",
+        entityId: payCycleId,
+        context: { payCycleId, brandId, eligibleCount: eligible.length, reason: err.reason },
+      });
+      return;
+    }
+    throw err;
+  }
+
+  // Codex G2(F7) + spec 3.1: FRESH AUTOMATIC-lane kill-switch recheck (the batch was
+  // queued at close; the admin may have flipped `wiseAutoBatchEnabled` OFF since). This
+  // gates the automatic batch lane only; the per-send emergency stop (`wiseAllSendsEnabled`)
+  // is re-read below as the FINAL gate before every transfer create + fund. When OFF: send
+  // NOTHING, leave the eligible rows provider=WISE PENDING (recoverable via the operator
+  // retry endpoint once turned back on), record ONE alert, and return. The G1 un-stamp
+  // above already ran, so ineligible rows revert regardless of the switch.
+  if (!(await getWiseAutoBatchEnabled({ fresh: true }))) {
     await recordAlert({
       severity: "WARN",
       source: ALERT_SOURCES.WISE_BATCH_PAYOUTS,
       code: ALERT_CODES.WISE_BATCH_KILLED_BY_SWITCH,
-      message: `Wise batch for cycle ${payCycleId} was HALTED: the admin Wise payouts kill switch is OFF. ${eligible.length} eligible creator row(s) were left provider=WISE PENDING — nothing was sent. Turn the switch back on and use the cycle's "retry Wise batch" action, or pay these creators via the manual Wise lane.`,
+      message: `Wise batch for cycle ${payCycleId} was HALTED: the automatic Wise batch kill switch (wiseAutoBatchEnabled) is OFF. ${eligible.length} eligible creator row(s) were left provider=WISE PENDING — nothing was sent. Turn the switch back on and use the cycle's "retry Wise batch" action, or pay these creators via the manual Wise lane.`,
       entityType: "payCycle",
       entityId: payCycleId,
       context: { payCycleId, brandId, eligibleCount: eligible.length },
@@ -456,21 +596,30 @@ export async function runWiseBatchPayout(args: {
   );
   const eligibleTotalUsd = eligibleTotalCents / 100;
 
-  // ── ALL-OR-NOTHING BALANCE PRE-FLIGHT ────────────────────────────────────
-  // Codex F4/F5(c): the wise-batch worker runs at concurrency 1 PER PROCESS
-  // (worker/index.ts) — NOT a global guarantee (up to 3 housekeeping processes run).
-  // This read sits IMMEDIATELY before the send loop below (nothing mutates the balance
-  // between here and the first send). The residual cross-process drain is caught
-  // per-transfer by Wise's own insufficient-balance rejection, now parsed as a
-  // definitive REJECTED (see payOneCreator's FAILED branch).
+  // ── ALL-OR-NOTHING BALANCE PRE-FLIGHT + DURABLE RESERVATION (spec 3.3, G5) ──
+  // Preflight the AVAILABLE USD balance OUTSIDE any lock (never pin a DB connection across
+  // the Wise HTTP call), then reserve the WHOLE batch under the per-brand advisory lock.
+  // The reservation compares the balance against every OTHER active reservation for the
+  // brand, so two cycles — or a manual Pay Now racing this batch — can never both pass ONE
+  // balance snapshot and half-drain the brand (the G5 partial-cycle race). Unknown balance
+  // fails CLOSED. On decline: send NOTHING, alert the brand, leave rows PENDING
+  // (retry-eligible); no reservation is created, so there is no hold to release.
   const balance = await getWiseAvailableBalance(brandId, "USD");
-  const balanceCents = balance.ok ? Math.round(balance.availableUsd * 100) : 0;
-  const funded = balance.ok && balanceCents >= eligibleTotalCents;
-  if (!funded) {
-    // Send NOTHING; leave every eligible row PENDING; alert the brand to top up. An
-    // unknown balance (balance.ok === false) fails CLOSED for the same reason.
-    // Codex G4(F2): the copy no longer says "re-close" (impossible — the close route
-    // 400s a non-OPEN cycle). Direct the brand to top up + use the retry action.
+  const availableBalanceCents = balance.ok
+    ? Math.round(balance.availableUsd * 100)
+    : null;
+
+  const reservation = await acquireBatchSpendReservation({
+    brandId,
+    payCycleId,
+    amountCents: eligibleTotalCents,
+    availableBalanceCents,
+  });
+
+  if (!reservation.ok) {
+    // Send NOTHING; leave every eligible row PENDING; alert the brand. Insufficient AND
+    // unknown balance both land here (unknown fails closed). Codex G4(F2): the copy points
+    // to the retry action, never "re-close" (impossible — close 400s a non-OPEN cycle).
     await createNotification({
       userId: brandId,
       type: "PAYMENT_FAILED",
@@ -483,27 +632,32 @@ export async function runWiseBatchPayout(args: {
     return;
   }
 
-  // ── Funded: pay each eligible creator with per-creator failure isolation ──
+  // ── Reserved: pay each eligible creator with per-creator failure isolation ──
+  // Track whether any money was (or may have been) moved so the reservation is finalized
+  // correctly: a COMMITTED reservation holds the brand's balance until reconciliation
+  // confirms the debit; an unused one (nothing sent) is RELEASED immediately.
+  let sentOrInFlight = 0;
   for (const e of eligible) {
-    // F8-wise: re-read the kill switch FRESH before EACH send (not just once at the top
-    // of the batch). An operator flipping `wisePayoutsEnabled` OFF mid-batch — mid-
-    // incident — must stop every creator not yet sent. On OFF: stop here; the remaining
-    // eligible rows stay provider=WISE PENDING (recoverable via the cycle's retry
-    // action). Entity-scoped per cycle → the alert dedupes with the pre-loop one.
-    if (!(await getWisePayoutsEnabled({ fresh: true }))) {
+    // Spec 3.1/§5: the FINAL emergency stop (`wiseAllSendsEnabled`), read FRESH, is the
+    // gate BEFORE this row is claimed + its transfer created. On OFF: STOP before the next
+    // row claim — the remaining eligible rows stay provider=WISE PENDING (recoverable via
+    // the cycle's retry action). Entity-scoped per cycle → the alert dedupes across ticks.
+    // (payOneCreator re-checks the SAME gate a second time immediately before funding.)
+    if (!(await getWiseAllSendsEnabled({ fresh: true }))) {
       await recordAlert({
         severity: "WARN",
         source: ALERT_SOURCES.WISE_BATCH_PAYOUTS,
         code: ALERT_CODES.WISE_BATCH_KILLED_BY_SWITCH,
-        message: `Wise batch for cycle ${payCycleId} was HALTED MID-BATCH: the admin Wise payouts kill switch was flipped OFF while sending. Creators not yet sent were left provider=WISE PENDING — turn the switch back on and use the cycle's "retry Wise batch" action, or pay them via the manual Wise lane.`,
+        message: `Wise batch for cycle ${payCycleId} was HALTED before the next send: the Wise emergency stop (wiseAllSendsEnabled) is OFF. Creators not yet sent were left provider=WISE PENDING — turn the switch back on and use the cycle's "retry Wise batch" action, or pay them via the manual Wise lane.`,
         entityType: "payCycle",
         entityId: payCycleId,
         context: { payCycleId, brandId, haltedMidBatch: true },
       });
-      return;
+      break;
     }
     try {
-      await payOneCreator(brandId, e, campaignId);
+      const outcome = await payOneCreator(brandId, e, campaignId);
+      if (outcome === "sent" || outcome === "in-flight") sentOrInFlight += 1;
     } catch (err) {
       // payOneCreator handles its own failures; this is a last-resort guard so one
       // creator's unexpected throw can never abort the rest of the batch.
@@ -513,289 +667,14 @@ export async function runWiseBatchPayout(args: {
       );
     }
   }
-}
 
-/**
- * Track backstop (hourly): for missed webhooks, poll Wise for stale SENT WISE rows
- * and advance any that reached a terminal transfer state. Idempotent — only rows
- * still SENT are advanced, never regressing a terminal state the webhook already set.
- */
-export async function runWiseBatchTracking(): Promise<void> {
-  const STALE_MS = 60 * 60 * 1000; // poll rows sent > 1h ago
-  // A SENT + id-set row whose Wise transfer is STILL non-terminal this long after
-  // send is STUCK: the Codex F3(a) pre-fund id persist means a worker kill BETWEEN
-  // the transferId persist and fundTransfer leaves the transfer created-but-UNFUNDED
-  // (Wise reports it incoming_payment_waiting → maps back to SENT → the advance below
-  // no-ops on it forever), or it is otherwise wedged non-terminal until Wise
-  // expires/cancels it days later — the creator sits unpaid with no other signal. We
-  // alert ops once per row (entity-scoped dedup) so a human funds/re-drives/cancels it
-  // in Wise by hand; we NEVER auto-fund/auto-cancel (money state must not be guessed).
-  const STUCK_NONTERMINAL_MS = 6 * 60 * 60 * 1000; // 6h
-  const cutoff = new Date(Date.now() - STALE_MS);
-  const stuckCutoff = new Date(Date.now() - STUCK_NONTERMINAL_MS);
-  const rows = await prisma.payment.findMany({
-    where: {
-      provider: WISE_PAYMENT_PROVIDER,
-      status: "SENT",
-      providerPayoutId: { not: null },
-      sentAt: { lt: cutoff },
-    },
-    // creatorId/amount/currency are needed to fire the SAME PAYMENT_CONFIRMED
-    // creator notification the webhook path sends when IT wins (Codex F6).
-    // payCycleId/sentAt feed the stuck-non-terminal ops alert below.
-    select: {
-      id: true,
-      brandId: true,
-      creatorId: true,
-      providerPayoutId: true,
-      amount: true,
-      currency: true,
-      payCycleId: true,
-      sentAt: true,
-    },
-    take: 200,
-  });
-
-  for (const row of rows) {
-    if (!row.brandId || !row.providerPayoutId) continue;
-    const transferId = Number(row.providerPayoutId);
-    if (!Number.isFinite(transferId)) continue;
-
-    const status = await getWiseTransferStatus(row.brandId, transferId);
-    if (!status) continue;
-    const next = mapWiseStateToPaymentStatus(status.status);
-    if (next !== "CONFIRMED" && next !== "FAILED") {
-      // Non-terminal: the CONFIRMED/FAILED advance below cannot run. If the row has
-      // been stuck in this non-terminal state past STUCK_NONTERMINAL_MS, alert ops
-      // once (recordAlert dedupes on the source:code:payment fingerprint across the
-      // hourly ticks). Alert-only — never mutate the money row from a guessed state.
-      if (row.sentAt && row.sentAt < stuckCutoff) {
-        const ageHours = Math.floor(
-          (Date.now() - row.sentAt.getTime()) / (60 * 60 * 1000),
-        );
-        await recordAlert({
-          severity: "ERROR",
-          source: ALERT_SOURCES.WISE_BATCH_PAYOUTS,
-          code: ALERT_CODES.WISE_BATCH_SENT_STUCK_NONTERMINAL,
-          message: `Payment ${row.id} is SENT + provider=WISE with providerPayoutId ${row.providerPayoutId} (Wise transfer ${transferId}) but its Wise transfer is still in the NON-TERMINAL state "${status.status}" ~${ageHours}h after send. A worker kill between the transfer-id persist and funding can leave the transfer created-but-UNFUNDED (Wise reports incoming_payment_waiting), or it is otherwise wedged non-terminal and will silently expire days later — the creator sits unpaid with no other signal. Check transfer ${transferId} in Wise: if unfunded, fund/re-drive it; if it will not settle, cancel it and pay via the manual Wise lane. (Alert-only — no auto-fund/auto-cancel.)`,
-          entityType: "payment",
-          entityId: row.id,
-          context: {
-            paymentId: row.id,
-            brandId: row.brandId,
-            payCycleId: row.payCycleId,
-            transferId,
-            wiseStatus: status.status,
-            sentAt: row.sentAt,
-            ageHours,
-          },
-        });
-      }
-      continue;
-    }
-
-    // Only advance a row still SENT — the webhook may have set a terminal state in
-    // the meantime; never overwrite it (mirrors the webhook's terminal guard). The
-    // count===1 result is the single-winner signal used to fire the notification
-    // exactly once (F6): if the webhook already advanced it, count===0 → no dupe.
-    const { count } = await prisma.payment.updateMany({
-      where: { id: row.id, status: "SENT" },
-      data:
-        next === "CONFIRMED"
-          ? { status: "CONFIRMED", confirmedAt: new Date() }
-          : { status: "FAILED", failureReason: `Wise transfer ${status.status}` },
-    });
-    if (count !== 1) continue; // lost the race — the webhook already notified
-
-    // Codex F6: when the backstop (not the webhook) wins the CONFIRMED transition,
-    // it must still send the creator the PAYMENT_CONFIRMED notification the webhook
-    // path would have. Without this, a webhook that no-matched (arrived before the
-    // providerPayoutId was persisted) leaves the creator silently unpaid-of-notice.
-    if (next === "CONFIRMED" && row.creatorId) {
-      await createNotification({
-        userId: row.creatorId,
-        type: "PAYMENT_CONFIRMED",
-        title: "Payment received",
-        body: `Your payout of $${toNum(row.amount).toFixed(2)} ${row.currency} has been confirmed.`,
-        linkUrl: `/creator/payments`,
-      });
-    }
-  }
-}
-
-/**
- * F9 — CONFIRMED reversal poll backstop (hourly). A reversal webhook that arrives AFTER
- * a payout is CONFIRMED (funds_refunded / charged_back / bounced_back-then-refunded) is
- * alert-only in the webhook path — but if that webhook is MISSED, the reversal is
- * permanently invisible: the SENT track backstop skips CONFIRMED rows, and nothing else
- * re-checks them. Re-poll recently-CONFIRMED WISE transfers for a late reversal and
- * alert (WISE_PAYOUT_REVERSED_POST_CONFIRM) + notify the brand — NEVER mutating status
- * (post-CONFIRM reversal accounting is the owner's decision, same as the webhook path).
- * Entity-scoped per payment so it dedupes across hourly ticks.
- */
-export async function runWiseConfirmedReversalBackstop(): Promise<void> {
-  // Wise can return funds days-to-weeks later (ACH-style returns, recipient disputes),
-  // so look back a generous window. recordAlert dedup keeps repeated ticks quiet.
-  const WINDOW_MS = 30 * 24 * 60 * 60 * 1000; // 30 days
-  const windowStart = new Date(Date.now() - WINDOW_MS);
-  const rows = await prisma.payment.findMany({
-    where: {
-      provider: WISE_PAYMENT_PROVIDER,
-      status: "CONFIRMED",
-      providerPayoutId: { not: null },
-      confirmedAt: { gt: windowStart },
-    },
-    select: {
-      id: true,
-      brandId: true,
-      providerPayoutId: true,
-      amount: true,
-      currency: true,
-      payCycleId: true,
-    },
-    take: 200,
-  });
-
-  for (const row of rows) {
-    if (!row.brandId || !row.providerPayoutId) continue;
-    const transferId = Number(row.providerPayoutId);
-    if (!Number.isFinite(transferId)) continue;
-
-    const status = await getWiseTransferStatus(row.brandId, transferId);
-    if (!status) continue;
-    if (!isWiseReversalState(status.status)) continue; // still delivered — nothing to do
-
-    // A CONFIRMED payout whose Wise transfer now reports a reversal state: the money we
-    // showed the creator as paid came back and the reversal webhook was missed. Alert +
-    // notify; NEVER mutate the row (owner accounting decision), mirroring the webhook.
-    await recordAlert({
-      severity: "CRITICAL",
-      source: ALERT_SOURCES.API_WISE_WEBHOOK,
-      code: ALERT_CODES.WISE_PAYOUT_REVERSED_POST_CONFIRM,
-      message: `Wise reversal "${status.status}" detected by the poll backstop for payment ${row.id} (transfer ${transferId}) that is ALREADY CONFIRMED — money shown to the creator as paid was returned/charged back and the reversal webhook was missed. The row is left CONFIRMED (reversal accounting is an owner decision); manual remediation required.`,
-      entityType: "payment",
-      entityId: row.id,
-      context: {
-        paymentId: row.id,
-        brandId: row.brandId,
-        payCycleId: row.payCycleId,
-        transferId,
-        wiseStatus: status.status,
-        detectedBy: "poll-backstop",
-      },
-    });
-    await createNotification({
-      userId: row.brandId,
-      type: "PAYMENT_FAILED",
-      title: "Creator payout reversed",
-      body: `A Wise payout that already completed for a creator was reversed (${status.status}). The money was returned but the creator still shows as paid — please review and remediate manually.`,
-      linkUrl: `/brand/payments/${row.id}`,
-    });
-  }
-}
-
-/**
- * Sent/null-id sweep (hourly): the INVISIBLE strand (Codex F3(b)). A Payment
- * claimed SENT + provider=WISE whose providerPayoutId is still NULL past the
- * threshold is a row whose transfer creation never persisted an id — a worker kill
- * in the create→fund window, or a FAILED-persist tx that threw. Such a row is
- * invisible to resolveEligiblePayouts, the track backstop (requires providerPayoutId
- * not-null), and the strand observer (PENDING/APPROVED only), so it would sit SENT
- * forever with nobody paid and no signal.
- *
- * Alert-only: the Wise client cannot cleanly look a transfer up by
- * customerTransactionId to re-drive it, so an operator must reconcile by hand.
- * Entity-scoped per payment (dedupes across hourly ticks).
- */
-export async function runWiseBatchSentNoIdSweep(): Promise<void> {
-  const STALE_MS = 60 * 60 * 1000; // sweep rows SENT > 1h ago with no transferId
-  const cutoff = new Date(Date.now() - STALE_MS);
-  const rows = await prisma.payment.findMany({
-    where: {
-      provider: WISE_PAYMENT_PROVIDER,
-      status: "SENT",
-      providerPayoutId: null,
-      sentAt: { lt: cutoff },
-    },
-    select: { id: true, brandId: true, payCycleId: true, sentAt: true },
-    take: 200,
-  });
-
-  for (const row of rows) {
-    await recordAlert({
-      severity: "ERROR",
-      source: ALERT_SOURCES.WISE_BATCH_PAYOUTS,
-      code: ALERT_CODES.WISE_BATCH_SENT_NO_TRANSFER_ID,
-      message: `Payment ${row.id} is SENT + provider=WISE but has NO providerPayoutId over 1h after send — its Wise transfer id never persisted (a worker kill in the create→fund window, or a persist that threw). This row is invisible to the webhook/track reconcilers. Verify in Wise whether a transfer was created for this payment (reference "RippleUGC-${row.id.slice(0, 8)}") and reconcile by hand: if funded, set the transferId; if not, re-drive or pay manually.`,
-      entityType: "payment",
-      entityId: row.id,
-      context: {
-        paymentId: row.id,
-        brandId: row.brandId,
-        payCycleId: row.payCycleId,
-        sentAt: row.sentAt,
-      },
-    });
-  }
-}
-
-/**
- * Strand observer (hourly): a CLOSED cycle whose Payment rows are still sentinel-
- * stamped WISE and PENDING past the threshold means the batch never claimed them
- * (a post-commit enqueue failure, a job that errored before claiming, OR a short/
- * unfunded balance the brand hasn't topped up). Alert per cycle (entity-scoped so it
- * dedupes across ticks) — mirrors Connect's strand-recovery alerting.
- */
-export async function runWiseBatchStrandObserver(): Promise<void> {
-  const STRAND_MS = 2 * 60 * 60 * 1000; // alert cycles PENDING > 2h after close
-  const cutoff = new Date(Date.now() - STRAND_MS);
-  const stranded = await prisma.payCycle.findMany({
-    where: {
-      status: "CLOSED",
-      // O-7b: scope to cycles actually CLOSED as a Wise batch. Without this, a CONNECT /
-      // LEGACY_MANUAL cycle carrying a stray PENDING+WISE Payment row (e.g. a pessimistically
-      // WISE-stamped creator on a mixed cycle) fired this strand alert, whose copy points the
-      // operator at the "Retry Wise payout" action — which 409s for a non-WISE_BATCH cycle
-      // (payoutRoute is asserted there). Restricting to payoutRoute=WISE_BATCH means the alert
-      // only fires where its remediation is valid. (Legacy NULL-route cycles are excluded; their
-      // Wise-retry advice would 409 anyway.)
-      payoutRoute: "WISE_BATCH",
-      closedAt: { lt: cutoff },
-      payments: {
-        some: {
-          status: { in: ["PENDING", "APPROVED"] },
-          provider: WISE_PAYMENT_PROVIDER,
-          // Fix-round P (F-P5): only the IMMUTABLE close-time-eligible rows are the batch's
-          // to pay, so only they can STRAND the batch. A PENDING+WISE row that was not
-          // eligible at close (a post-close manual Wise attempt reverted to PENDING) is not
-          // a batch strand — its own lane pays it; excluding it prevents a false strand
-          // alert whose "Retry Wise payout" remediation would never touch it anyway.
-          wiseEligibleAtClose: true,
-        },
-      },
-    },
-    select: { id: true, brandId: true },
-    take: 100,
-  });
-
-  for (const cycle of stranded) {
-    const pendingCount = await prisma.payment.count({
-      where: {
-        payCycleId: cycle.id,
-        status: { in: ["PENDING", "APPROVED"] },
-        provider: WISE_PAYMENT_PROVIDER,
-        wiseEligibleAtClose: true,
-      },
-    });
-    if (pendingCount === 0) continue;
-    await recordAlert({
-      severity: "ERROR",
-      source: ALERT_SOURCES.WISE_BATCH_PAYOUTS,
-      code: ALERT_CODES.WISE_BATCH_STRAND_DETECTED,
-      message: `Pay cycle ${cycle.id} was CLOSED and routed to the Wise batch lane, but ${pendingCount} Payment row(s) are still PENDING+WISE over 2h after close — the batch never claimed them (a post-commit enqueue failure, a failed job, a short/unfunded Wise balance not yet topped up, OR the Wise kill switch was OFF). Top up the brand's Wise balance and use the cycle's "Retry Wise payout" action, or pay each creator by hand via THEIR OWN payout method's manual lane (Wise or PayPal). NOTE: if the batch never ran, these rows may include non-WISE-method creators that were pessimistically WISE-stamped at close and never un-stamped — pay those via their configured method (e.g. PayPal), not the Wise lane.`,
-      entityType: "payCycle",
-      entityId: cycle.id,
-      context: { payCycleId: cycle.id, brandId: cycle.brandId, pendingCount },
-    });
+  // Finalize the reservation. If any row moved (or may have moved) money, COMMIT the
+  // durable hold so a concurrent process can't re-spend the same balance and reconciliation
+  // releases it on CONFIRM. If NOTHING was sent (all skipped/definitively failed, or the
+  // emergency stop halted before the first claim), RELEASE it so the balance frees up now.
+  if (sentOrInFlight > 0) {
+    await commitReservation(reservation.reservationId);
+  } else {
+    await releaseReservation(reservation.reservationId);
   }
 }

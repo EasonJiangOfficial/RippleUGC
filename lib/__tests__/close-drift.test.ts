@@ -31,17 +31,23 @@ describe("assertCloseMatchesPreview — G14/H drift matrix (pure)", () => {
     expectation: unknown,
     currentAutoDebitCents: number | null,
     currentWiseSetDigest?: string | null,
+    // Phase D (G11): the CONNECT immutable-PLAN digest recomputed under the boundary lock.
+    currentConnectPlanDigest?: string | null,
   ) =>
     assertCloseMatchesPreview(
       route,
       expectation as never,
       currentAutoDebitCents,
       currentWiseSetDigest,
+      currentConnectPlanDigest,
     );
 
   // K-3: fixed set digests — the pure function only compares equality.
   const SET_A = "sha256:set-A";
   const SET_B = "sha256:set-B";
+  // Phase D (G11): fixed CONNECT plan digests (sorted creatorId:amountCents over fundables).
+  const PLAN_A = "sha256:plan-A";
+  const PLAN_B = "sha256:plan-B";
 
   // ── LEGACY_MANUAL (no debit) ──
   it("LEGACY_MANUAL with NO echo resolves (a bare close is safe — no debit)", () => {
@@ -191,12 +197,19 @@ describe("assertCloseMatchesPreview — G14/H drift matrix (pure)", () => {
     expect(err.currentTotalDebitCents).toBe(10_131);
   });
 
-  it("CONNECT with an exact matching echo resolves", () => {
+  it("CONNECT with an exact matching echo (route + debit + plan digest) resolves", () => {
+    // Phase D (G11): a money-moving CONNECT close now ALSO binds the immutable plan digest.
     expect(() =>
       run(
         "CONNECT",
-        { expectedRoute: "CONNECT", expectedTotalDebitCents: 10_131 },
+        {
+          expectedRoute: "CONNECT",
+          expectedTotalDebitCents: 10_131,
+          expectedConnectPlanDigest: PLAN_A,
+        },
         10_131,
+        null,
+        PLAN_A,
       ),
     ).not.toThrow();
   });
@@ -207,19 +220,67 @@ describe("assertCloseMatchesPreview — G14/H drift matrix (pure)", () => {
     expect(() =>
       run(
         "CONNECT",
-        { expectedRoute: "CONNECT", expectedTotalDebitCents: 10_130 },
+        {
+          expectedRoute: "CONNECT",
+          expectedTotalDebitCents: 10_130,
+          expectedConnectPlanDigest: PLAN_A,
+        },
         10_131,
+        null,
+        PLAN_A,
       ),
     ).not.toThrow();
   });
 
   it("CONNECT with an echo BEYOND tolerance → DEBIT_DRIFT (carries the current debit)", () => {
+    // The plan digest MATCHES so the debit band is the binding check (not the plan digest).
     const err = expectCode(
       () =>
         run(
           "CONNECT",
-          { expectedRoute: "CONNECT", expectedTotalDebitCents: 5_000 },
+          {
+            expectedRoute: "CONNECT",
+            expectedTotalDebitCents: 5_000,
+            expectedConnectPlanDigest: PLAN_A,
+          },
           10_131,
+          null,
+          PLAN_A,
+        ),
+      "DEBIT_DRIFT",
+    );
+    expect(err.currentTotalDebitCents).toBe(10_131);
+  });
+
+  // ── Phase D (G11): CONNECT immutable-PLAN digest binding (mirrors the WISE-set K-3 cases) ──
+  it("Phase D (G11): CONNECT money moves, route + debit but NO plan digest → PREVIEW_REQUIRED", () => {
+    expectCode(
+      () =>
+        run(
+          "CONNECT",
+          { expectedRoute: "CONNECT", expectedTotalDebitCents: 10_131 },
+          10_131,
+          null,
+          PLAN_A,
+        ),
+      "PREVIEW_REQUIRED",
+    );
+  });
+
+  it("Phase D (G11): CONNECT equal-total creator SWAP (SAME cents, DIFFERENT plan digest) → DEBIT_DRIFT", () => {
+    // Same debit (10_131) within any band, so ONLY the plan digest catches the swap.
+    const err = expectCode(
+      () =>
+        run(
+          "CONNECT",
+          {
+            expectedRoute: "CONNECT",
+            expectedTotalDebitCents: 10_131,
+            expectedConnectPlanDigest: PLAN_A,
+          },
+          10_131,
+          null,
+          PLAN_B,
         ),
       "DEBIT_DRIFT",
     );

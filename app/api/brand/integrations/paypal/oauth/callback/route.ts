@@ -15,11 +15,16 @@
  */
 import { NextRequest, NextResponse } from "next/server";
 import { requireBrandSession } from "@/lib/brand-auth";
+import { guardAdminImpersonation } from "@/lib/admin/impersonation";
 import { prisma } from "@/lib/prisma";
 import {
   getMerchantStatus,
   isPartnerConfigured,
 } from "@/lib/payout/paypal-partner";
+import {
+  assertPayoutLaunchAllowed,
+  PayoutLaunchBlockedError,
+} from "@/lib/payout/launch-gate";
 import { verifyOAuthState } from "@/app/api/brand/integrations/paypal/oauth/start/route";
 
 const REQUIRED_SCOPES = ["PAYOUT"]; // minimum we need — REFUND is nice-to-have
@@ -68,6 +73,23 @@ export async function GET(req: NextRequest) {
       "error",
       "Only owners can manage payment integrations",
     );
+  }
+
+  // Act-as must not complete a PayPal onboarding flow (spec 6.1). This returns a
+  // JSON 403 (not a redirect) — an impersonating admin should never land here.
+  const guarded = await guardAdminImpersonation();
+  if (guarded) return guarded;
+
+  // Launch gate: PayPal is UNCONDITIONALLY blocked this launch (non-negotiable
+  // 12). Fail-closed BEFORE getMerchantStatus — redirect with an error flag and
+  // make zero provider calls / DB writes. The gate throws for PAYPAL with no read.
+  try {
+    await assertPayoutLaunchAllowed(brandId!, "PAYPAL");
+  } catch (err) {
+    if (err instanceof PayoutLaunchBlockedError) {
+      return redirectWithFlag(req, "error", err.message);
+    }
+    throw err;
   }
 
   const searchParams = new URL(req.url).searchParams;

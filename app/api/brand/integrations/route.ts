@@ -10,12 +10,15 @@
 import { NextResponse } from "next/server";
 import { requireBrandSession } from "@/lib/brand-auth";
 import { prisma } from "@/lib/prisma";
+import { resolveEffectivePayoutGate } from "@/lib/payout/launch-gate";
 
 interface ProviderStatus {
   connected: boolean;
   live: boolean;
   accountEmail?: string;
   profileName?: string;
+  // Wise profile type (BUSINESS | PERSONAL) once an explicit profile is selected.
+  profileType?: string;
   lastTestedAt: string | null;
   lastError: string | null;
   // PayPal-specific OAuth fields (undefined on Wise / manual flow)
@@ -25,9 +28,27 @@ interface ProviderStatus {
   onboardingComplete?: boolean;
 }
 
+/**
+ * The server-resolved effective launch gate the UI must consume so the client
+ * and server never disagree about which rails are enabled for this brand
+ * (spec 3.1 — replaces the client-only disable constant). Mirrors the shape of
+ * `resolveEffectivePayoutGate`.
+ */
+interface EffectivePayoutGate {
+  brandId: string;
+  allowlisted: boolean;
+  wiseAllowed: boolean;
+  manualWiseAllowed: boolean;
+  connectAllowed: boolean;
+  paypalAllowed: boolean;
+}
+
 interface IntegrationsResponse {
   paypal: ProviderStatus | null;
   wise: ProviderStatus | null;
+  // Effective, server-resolved launch gate (same source the money/config routes
+  // enforce). The card renders connected/disabled/"not enabled" from this.
+  gate: EffectivePayoutGate;
 }
 
 /**
@@ -45,9 +66,14 @@ export async function GET() {
   const { brandId, error } = await requireBrandSession();
   if (error) return error;
 
-  const rows = await prisma.paymentIntegration.findMany({
-    where: { brandId: brandId! },
-  });
+  const [rows, gate] = await Promise.all([
+    prisma.paymentIntegration.findMany({
+      where: { brandId: brandId! },
+    }),
+    // Same effective gate the money/config routes enforce, so the UI never
+    // renders a rail the server would reject (spec 3.1). Fresh read (default).
+    resolveEffectivePayoutGate(brandId!),
+  ]);
 
   const paypalRow = rows.find((r) => r.provider === "PAYPAL") ?? null;
   const wiseRow = rows.find((r) => r.provider === "WISE") ?? null;
@@ -75,16 +101,21 @@ export async function GET() {
       ? {
           connected: wiseRow.status === "CONNECTED",
           live: wiseRow.wiseLive,
+          // Prefer the explicitly-selected profile's display name; fall back to
+          // the id label for legacy rows connected before profile selection.
           profileName:
-            wiseRow.wiseProfileId != null
+            wiseRow.wiseProfileName ??
+            (wiseRow.wiseProfileId != null
               ? `Profile #${wiseRow.wiseProfileId}`
-              : undefined,
+              : undefined),
+          profileType: wiseRow.wiseProfileType ?? undefined,
           lastTestedAt: wiseRow.lastTestedAt
             ? wiseRow.lastTestedAt.toISOString()
             : null,
           lastError: wiseRow.status === "ERROR" ? wiseRow.lastError : null,
         }
       : null,
+    gate,
   };
 
   return NextResponse.json(response);

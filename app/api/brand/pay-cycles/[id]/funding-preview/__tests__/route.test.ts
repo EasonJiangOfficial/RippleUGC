@@ -6,10 +6,40 @@
  * Covers: act-as blocked (403) before any lookup; a foreign cycle 404s with no
  * existence leak; CONNECT returns the fee breakdown tagged with route (regression,
  * incl. the null-preview 404 + era-guard passthrough); WISE_BATCH returns the
- * Wise-eligible split; a WISE-CHOSEN brand whose kill switch/integration lapsed
- * resolves to LEGACY_MANUAL (warning payload, NOT the Wise auto-pay promise); and a
- * cycle deleted mid-request 404s on EVERY route (F9), while an unexpected error
+ * Wise-eligible split PLUS (Phase C, gap G3) a balance observation; a WISE-CHOSEN
+ * brand whose kill switch/integration lapsed resolves to LEGACY_MANUAL (warning
+ * payload, unchanged shape — no balance fields, NOT the Wise auto-pay promise); and
+ * a cycle deleted mid-request 404s on EVERY route (F9), while an unexpected error
  * still propagates.
+ *
+ * Phase C published response shape (consumed verbatim by D1's close-confirm echo
+ * and I1's modal):
+ *
+ *   type FundingPreviewResponse =
+ *     | { route: "CONNECT"; breakdown: FeeBreakdown | null; totalDebitCents: number }
+ *     | {
+ *         route: "WISE_BATCH";
+ *         wiseEligibleTotalCents: number;
+ *         eligibleCount: number;
+ *         ineligibleCount: number;
+ *         eligibleCreatorIds: string[];
+ *         digest: string;
+ *         availableBalanceCents: number | null; // null on ANY balance-fetch failure
+ *         balanceState: "sufficient" | "insufficient" | "unknown";
+ *       }
+ *     | {
+ *         route: "LEGACY_MANUAL";
+ *         chosenMethod: string;
+ *         wiseEligibleTotalCents: number;
+ *         eligibleCount: number;
+ *         ineligibleCount: number;
+ *         eligibleCreatorIds: string[];
+ *         digest: string;
+ *         // NO availableBalanceCents / balanceState — LEGACY_MANUAL's shape is
+ *         // unchanged by Phase C; the close pays nobody automatically on this
+ *         // route, so there is nothing to fund-check.
+ *       }
+ *     | { error: string }; // 404 (not found / not caller's brand / mid-request delete)
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { NextResponse } from "next/server";
@@ -22,6 +52,7 @@ const mockPreview = vi.fn();
 const mockResolveRoute = vi.fn();
 const mockWiseSplit = vi.fn();
 const mockComputePreviewEntries = vi.fn();
+const mockGetWiseBalance = vi.fn();
 
 vi.mock("@/lib/brand-auth", () => ({
   requireBrandSession: () => mockRequireBrandSession(),
@@ -51,8 +82,19 @@ vi.mock("@/lib/pay-cycle-service", () => ({
   computePreviewPayCycleEntries: (...args: unknown[]) =>
     mockComputePreviewEntries(...args),
 }));
-vi.mock("@/lib/payout/wise-eligibility", () => ({
-  previewWiseEligibilitySplit: (...args: unknown[]) => mockWiseSplit(...args),
+vi.mock("@/lib/payout/wise-eligibility", async (importOriginal) => {
+  // computeWiseBalanceState is the REAL implementation (a pure, tiny function)
+  // so its edge-case guarantees are exercised end-to-end through the route, not
+  // just in its own unit tests.
+  const actual =
+    await importOriginal<typeof import("@/lib/payout/wise-eligibility")>();
+  return {
+    ...actual,
+    previewWiseEligibilitySplit: (...args: unknown[]) => mockWiseSplit(...args),
+  };
+});
+vi.mock("@/lib/payout/wise-payouts", () => ({
+  getWiseAvailableBalance: (...args: unknown[]) => mockGetWiseBalance(...args),
 }));
 
 import { GET } from "../route";
@@ -82,6 +124,8 @@ const SPLIT = {
   wiseEligibleTotalCents: 6_000,
   eligibleCount: 2,
   ineligibleCount: 1,
+  eligibleCreatorIds: ["creator-1", "creator-2"],
+  digest: "deadbeef",
 };
 
 // The would-be entries the PURE preview calculator returns for an OPEN cycle. A sentinel
@@ -107,6 +151,9 @@ describe("GET /api/brand/pay-cycles/[id]/funding-preview", () => {
     mockPreview.mockResolvedValue(PREVIEW);
     mockWiseSplit.mockResolvedValue(SPLIT);
     mockComputePreviewEntries.mockResolvedValue(PREVIEW_ENTRIES);
+    // Default: a well-funded brand (>= the SPLIT total below), so tests that don't
+    // care about balance state get a stable "sufficient" without repeating setup.
+    mockGetWiseBalance.mockResolvedValue({ ok: true, availableUsd: 1_000 });
   });
 
   it("act-as is BLOCKED: guardAdminImpersonation 403s BEFORE any preview is computed", async () => {
@@ -120,6 +167,7 @@ describe("GET /api/brand/pay-cycles/[id]/funding-preview", () => {
     expect(mockPayCycleFindUnique).not.toHaveBeenCalled();
     expect(mockPreview).not.toHaveBeenCalled();
     expect(mockResolveRoute).not.toHaveBeenCalled();
+    expect(mockGetWiseBalance).not.toHaveBeenCalled();
   });
 
   it("404s (no existence leak) on a cycle that is not the caller's brand", async () => {
@@ -128,6 +176,7 @@ describe("GET /api/brand/pay-cycles/[id]/funding-preview", () => {
     const res = await GET(req(), params());
 
     expect(res.status).toBe(404);
+    expect(mockGetWiseBalance).not.toHaveBeenCalled();
     expect(mockPreview).not.toHaveBeenCalled();
     expect(mockResolveRoute).not.toHaveBeenCalled();
   });
@@ -142,6 +191,9 @@ describe("GET /api/brand/pay-cycles/[id]/funding-preview", () => {
     expect(json).toEqual({ route: "CONNECT", ...PREVIEW });
     // Never computed a Wise split on the Connect path.
     expect(mockWiseSplit).not.toHaveBeenCalled();
+    // Phase C (gap G3): balance observation is WISE_BATCH-only; CONNECT's shape is
+    // unchanged and the balance is never fetched.
+    expect(mockGetWiseBalance).not.toHaveBeenCalled();
   });
 
   it("Fix-round H (F1): CONNECT route with a null preview (no fundable creators) → 200 with the resolved route + a ZERO debit (never a 404 the UI could mistake for 'safe')", async () => {
@@ -216,7 +268,12 @@ describe("GET /api/brand/pay-cycles/[id]/funding-preview", () => {
     const json = await res.json();
 
     expect(res.status).toBe(200);
-    expect(json).toEqual({ route: "WISE_BATCH", ...SPLIT });
+    expect(json).toEqual({
+      route: "WISE_BATCH",
+      ...SPLIT,
+      availableBalanceCents: 100_000, // $1,000 default fixture, >= the $60 eligible total
+      balanceState: "sufficient",
+    });
     expect(json.breakdown).toBeUndefined();
     // The Connect preview is never run for a Wise-routed brand.
     expect(mockPreview).not.toHaveBeenCalled();
@@ -228,6 +285,60 @@ describe("GET /api/brand/pay-cycles/[id]/funding-preview", () => {
       expect.anything(),
       PREVIEW_ENTRIES,
     );
+    expect(mockGetWiseBalance).toHaveBeenCalledWith("brand-1", "USD");
+  });
+
+  describe("Phase C (gap G3): WISE_BATCH balance observation", () => {
+    beforeEach(() => {
+      mockUserFindUnique.mockResolvedValue({ brandPayoutMethod: "WISE" });
+      mockResolveRoute.mockResolvedValue("WISE_BATCH");
+      // SPLIT's eligible total is 6_000 cents ($60.00) throughout this block.
+    });
+
+    it("sufficient: available balance STRICTLY exceeds the eligible total", async () => {
+      mockGetWiseBalance.mockResolvedValue({ ok: true, availableUsd: 100 }); // $100.00 = 10_000c
+
+      const res = await GET(req(), params());
+      const json = await res.json();
+
+      expect(res.status).toBe(200);
+      expect(json.availableBalanceCents).toBe(10_000);
+      expect(json.balanceState).toBe("sufficient");
+    });
+
+    it("exact-boundary: available balance EQUAL to the eligible total is sufficient", async () => {
+      mockGetWiseBalance.mockResolvedValue({ ok: true, availableUsd: 60 }); // $60.00 = 6_000c, == SPLIT total
+
+      const res = await GET(req(), params());
+      const json = await res.json();
+
+      expect(json.availableBalanceCents).toBe(6_000);
+      expect(json.balanceState).toBe("sufficient");
+    });
+
+    it("insufficient: available balance below the eligible total", async () => {
+      mockGetWiseBalance.mockResolvedValue({ ok: true, availableUsd: 59.99 }); // 5_999c < 6_000c
+
+      const res = await GET(req(), params());
+      const json = await res.json();
+
+      expect(json.availableBalanceCents).toBe(5_999);
+      expect(json.balanceState).toBe("insufficient");
+    });
+
+    it("fetch failure → availableBalanceCents null, balanceState unknown (never a guess)", async () => {
+      mockGetWiseBalance.mockResolvedValue({
+        ok: false,
+        error: "Brand hasn't connected Wise",
+      });
+
+      const res = await GET(req(), params());
+      const json = await res.json();
+
+      expect(res.status).toBe(200);
+      expect(json.availableBalanceCents).toBeNull();
+      expect(json.balanceState).toBe("unknown");
+    });
   });
 
   it("Codex F1: WISE chosen but kill switch OFF → LEGACY_MANUAL warning payload (not the Wise promise)", async () => {
@@ -244,6 +355,13 @@ describe("GET /api/brand/pay-cycles/[id]/funding-preview", () => {
     // The response is NOT a WISE_BATCH auto-pay payload.
     expect(json.route).not.toBe("WISE_BATCH");
     expect(mockPreview).not.toHaveBeenCalled();
+    // Phase C (gap G3): balance observation is WISE_BATCH-only — LEGACY_MANUAL's
+    // shape is unchanged, and the balance is never even fetched (this route pays
+    // nobody automatically, so there is nothing to fund-check).
+    expect(json).toEqual({ route: "LEGACY_MANUAL", chosenMethod: "WISE", ...SPLIT });
+    expect(json.availableBalanceCents).toBeUndefined();
+    expect(json.balanceState).toBeUndefined();
+    expect(mockGetWiseBalance).not.toHaveBeenCalled();
   });
 
   it("Codex F1: WISE chosen but integration DISCONNECTED → LEGACY_MANUAL (same as kill switch off)", async () => {
@@ -255,6 +373,8 @@ describe("GET /api/brand/pay-cycles/[id]/funding-preview", () => {
 
     expect(json.route).toBe("LEGACY_MANUAL");
     expect(json.chosenMethod).toBe("WISE");
+    expect(json.availableBalanceCents).toBeUndefined();
+    expect(mockGetWiseBalance).not.toHaveBeenCalled();
   });
 
   it("Codex F9: cycle deleted mid-request on the WISE path (split throws 'Pay cycle not found') → 404", async () => {
