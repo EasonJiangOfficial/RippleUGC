@@ -237,6 +237,19 @@ model User {
   /// tabs. Defaults ON (current behavior preserved). See
   /// lib/creator/dashboard-block-visibility.ts, docs/maps/onboarding-gating.md.
   showMemberDashboardTodos Boolean @default(true)
+  /// Org-level (role=BRAND, orgType BRAND|COMMUNITY) toggle controlling whether
+  /// MEMBERS may see the community-WIDE analytics on the creator-facing
+  /// /community-view/[communityId] Members tab: the hero KPI totals
+  /// (Members·Videos·Views), the money-free Trends/Creators/Content bands, and
+  /// the ranked peer leaderboard (every peer's views/cadence/engagement/etc).
+  /// A member's OWN standing ("You're #N of M") is NEVER hidden by this — it is
+  /// the member's own rank, not community-wide analytics. Enforced server-side
+  /// in app/api/community/[communityId]/members-view (dashboard:null +
+  /// leaderboard:[] when off), so the data never reaches the browser — not just
+  /// hidden CSS. The flag lives on the org User so it covers both COMMUNITY and
+  /// BRAND orgs, though only /community-view consumes it today (brand has no
+  /// member-analytics surface). Defaults ON (current behavior preserved).
+  showMemberCommunityAnalytics Boolean @default(true)
 
   /// CREATOR-level (any role) self-hide preference — mirrors
   /// `showMemberDashboardRoadmap` but scoped to just this user's own

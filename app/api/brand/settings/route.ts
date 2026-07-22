@@ -20,6 +20,10 @@ const brandFields = {
   // prisma/schema.prisma User.showMemberDashboardRoadmap/showMemberDashboardTodos.
   showMemberDashboardRoadmap: true,
   showMemberDashboardTodos: true,
+  // Community-wide analytics visibility for members (org-level flag). Brand has
+  // no member-analytics surface today, so it is inert here — mirrored for parity
+  // with the sibling toggles. See prisma/schema.prisma User.showMemberCommunityAnalytics.
+  showMemberCommunityAnalytics: true,
 } as const;
 
 const patchSchema = z.object({
@@ -43,6 +47,9 @@ const patchSchema = z.object({
   // is leader-wide except for these master/visibility toggles).
   showMemberDashboardRoadmap: z.boolean().optional(),
   showMemberDashboardTodos: z.boolean().optional(),
+  // Community-wide analytics visibility for members (owner-only via the route's
+  // requireBrandOwner gate). See prisma/schema.prisma User.showMemberCommunityAnalytics.
+  showMemberCommunityAnalytics: z.boolean().optional(),
   brandColors: z
     .object({
       primary: z
