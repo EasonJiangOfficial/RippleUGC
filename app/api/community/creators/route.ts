@@ -38,6 +38,23 @@ const EMPTY_TRACKER: TrackerFieldsPayload = {
   phase: null,
 };
 
+/**
+ * The membership `select` for the roster read: portfolio URL, the org-assigned
+ * status relation, and the tracker columns + phase relation — all riding ONE
+ * query (no N+1). Uses `select` (NOT `include`), so the scalar tracker columns
+ * are named explicitly. Exported so a query-shape test can validate it against
+ * the REAL generated Prisma client (mirror-check that this side stays correct).
+ */
+export const COMMUNITY_ROSTER_MEMBERSHIP_SELECT = {
+  creatorId: true,
+  portfolioUrl: true,
+  // Org-assigned member status — included in the SAME membership read
+  // (no extra query, no N+1).
+  status: { select: { id: true, label: true, color: true } },
+  // Org progress-tracker fields — ride the SAME membership read too.
+  ...TRACKER_MEMBERSHIP_SELECT,
+} as const;
+
 /** One connected-account handle chip on a creator card. */
 export interface CommunityCreatorAccount {
   platform: string;
@@ -195,15 +212,7 @@ export async function GET() {
       getMarketplaceAbout(memberIds),
       prisma.brandMembership.findMany({
         where: { brandId: leader.communityId, creatorId: { in: memberIds } },
-        select: {
-          creatorId: true,
-          portfolioUrl: true,
-          // Org-assigned member status — included in the SAME membership read
-          // (no extra query, no N+1).
-          status: { select: { id: true, label: true, color: true } },
-          // Org progress-tracker fields — ride the SAME membership read too.
-          ...TRACKER_MEMBERSHIP_SELECT,
-        },
+        select: COMMUNITY_ROSTER_MEMBERSHIP_SELECT,
       }),
     ]);
 

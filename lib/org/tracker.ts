@@ -85,15 +85,30 @@ export function trackerFieldsFromRow(row: TrackerRowFields): TrackerFieldsPayloa
 }
 
 /**
- * The Prisma select fragment for a membership's tracker columns + phase
+ * The Prisma SELECT fragment for a membership's tracker columns + phase
  * relation. Spread into a roster `select`, or used as the update `select`, so
  * the tracker fields ride the EXISTING membership read (no N+1).
+ *
+ * SELECT-only: it names scalar columns (trackerLight, …). Prisma's `include`
+ * accepts ONLY relations, so spreading this into an `include` throws a
+ * PrismaClientValidationError at runtime — use {@link TRACKER_PHASE_INCLUDE}
+ * there instead (include returns every scalar automatically).
  */
 export const TRACKER_MEMBERSHIP_SELECT = {
   trackerLight: true,
   trackerStartDate: true,
   trackerMilestone: true,
   trackerNotes: true,
+  trackerPhase: { select: { id: true, label: true, sortOrder: true } },
+} as const;
+
+/**
+ * The Prisma INCLUDE fragment for a membership's tracker — the phase RELATION
+ * only. Spread into an `include` block (where scalar columns come back
+ * automatically, so {@link trackerFieldsFromRow} still receives trackerLight
+ * etc.). This is the include-safe counterpart to {@link TRACKER_MEMBERSHIP_SELECT}.
+ */
+export const TRACKER_PHASE_INCLUDE = {
   trackerPhase: { select: { id: true, label: true, sortOrder: true } },
 } as const;
 
