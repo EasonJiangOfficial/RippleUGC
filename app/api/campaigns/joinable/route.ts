@@ -7,11 +7,15 @@
  * masterCampaignId link or active same-name campaign). Private brand
  * campaigns keep the existing CODE path (/api/campaigns/connect).
  *
- * COMMUNITY-org masters are excluded (nav restructuring): communities are
- * reachable exclusively through the Sidebar's Communities section
- * (components/layout/CreatorProgramNav.tsx), never this brand-campaigns
- * picker — joining a community stays invite-code-only
- * (/api/campaigns/connect via the "Join Brand/Community" modal).
+ * COMMUNITY-org masters are excluded from THIS browse/discovery list (nav
+ * restructuring): a creator can no longer stumble onto an open community
+ * here, mixed in with brand campaigns. This is discovery-only, not a hard
+ * join guard — GET /api/campaigns/joinable/[id] + POST .../join still accept
+ * a COMMUNITY master by id, so a direct /campaigns/join?master=<id> link (or
+ * the invite-code "Join Brand/Community" modal, /api/campaigns/connect) can
+ * still join one; the resulting membership lands in the Sidebar's
+ * Communities section (components/layout/CreatorProgramNav.tsx), never this
+ * page or the campaigns page's own campaign list.
  */
 import { NextResponse } from "next/server";
 import { requireSession } from "@/lib/session";

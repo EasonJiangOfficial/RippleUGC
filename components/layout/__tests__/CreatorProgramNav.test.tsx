@@ -267,3 +267,54 @@ describe("CreatorProgramNav · brand-org programs (no member surface yet)", () =
     expect(screen.queryByText("Axle")).toBeNull();
   });
 });
+
+describe("CreatorProgramNav · refetch on ripple:creator-programs-refresh", () => {
+  it("refetches /api/creator/programs and shows a newly-joined community without remounting (Sidebar persists across client navigation)", async () => {
+    let call = 0;
+    fetchMock.mockImplementation((url: RequestInfo | URL) => {
+      if (!String(url).includes("/api/creator/programs")) {
+        return Promise.resolve({ ok: true, json: () => Promise.resolve({}) });
+      }
+      call += 1;
+      // First mount: zero memberships. After the refresh event fires (e.g. an
+      // invite-code join on the campaigns page), the endpoint now returns the
+      // newly-joined community.
+      const programs =
+        call === 1
+          ? []
+          : [
+              {
+                id: "community-new",
+                name: "Newly Joined Co",
+                orgType: "COMMUNITY",
+                roadmapEnabled: true,
+                opportunitiesEnabled: true,
+              },
+            ];
+      return Promise.resolve({ ok: true, json: () => Promise.resolve({ programs }) });
+    });
+
+    const { container } = render(<CreatorProgramNav />);
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+    expect(container.firstChild).toBeNull();
+
+    window.dispatchEvent(new CustomEvent("ripple:creator-programs-refresh"));
+
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
+    expect(await screen.findByText("Newly Joined Co")).toBeTruthy();
+    expect(screen.getByText("Communities")).toBeTruthy();
+  });
+
+  it("stops listening after unmount (no refetch, no state-update-on-unmounted-component warning path)", async () => {
+    stubPrograms([]);
+    const { unmount } = render(<CreatorProgramNav />);
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+
+    unmount();
+    window.dispatchEvent(new CustomEvent("ripple:creator-programs-refresh"));
+
+    // Give any errant async work a tick, then confirm no second fetch fired.
+    await new Promise((r) => setTimeout(r, 0));
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+});

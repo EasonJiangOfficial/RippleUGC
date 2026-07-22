@@ -23,6 +23,12 @@
  * Visual pattern borrowed from components/workspace/WorkspaceAssigneeNav.tsx
  * (indented sub-list under a left border), extended with a real expand/
  * collapse toggle per program since there can be more than one.
+ *
+ * Refetches on the "ripple:creator-programs-refresh" window event (mirrors
+ * the settings pages' "brand-logo-updated" → Sidebar pattern) — the Sidebar
+ * persists across client-side navigation, so a fresh mount is never
+ * guaranteed after a creator joins a new community mid-session (e.g. the
+ * invite-code "Join Brand/Community" flow on the campaigns page).
  */
 import { useEffect, useState } from "react";
 import Link from "next/link";
@@ -69,23 +75,28 @@ export function CreatorProgramNav({ onNavigate }: { onNavigate?: () => void }) {
 
   useEffect(() => {
     let active = true;
-    fetch("/api/creator/programs")
-      .then((res) => (res.ok ? res.json() : { programs: [] }))
-      .then((data) => {
-        if (!active) return;
-        const rows = (Array.isArray(data?.programs) ? data.programs : []) as CreatorProgram[];
-        // Community-only for now — see module docstring.
-        const communityRows = rows.filter((p) => p.orgType === COMMUNITY_ORG_TYPE);
-        setPrograms(communityRows);
-        // Every program starts open — its tabs are visible without an extra
-        // click (never flash a collapsed-then-expanding UI on first load).
-        setOpenIds(new Set(communityRows.map((p) => p.id)));
-      })
-      .catch(() => {
-        if (active) setPrograms([]);
-      });
+    const load = () => {
+      fetch("/api/creator/programs")
+        .then((res) => (res.ok ? res.json() : { programs: [] }))
+        .then((data) => {
+          if (!active) return;
+          const rows = (Array.isArray(data?.programs) ? data.programs : []) as CreatorProgram[];
+          // Community-only for now — see module docstring.
+          const communityRows = rows.filter((p) => p.orgType === COMMUNITY_ORG_TYPE);
+          setPrograms(communityRows);
+          // Every program starts open — its tabs are visible without an extra
+          // click (never flash a collapsed-then-expanding UI on first load).
+          setOpenIds(new Set(communityRows.map((p) => p.id)));
+        })
+        .catch(() => {
+          if (active) setPrograms([]);
+        });
+    };
+    load();
+    window.addEventListener("ripple:creator-programs-refresh", load);
     return () => {
       active = false;
+      window.removeEventListener("ripple:creator-programs-refresh", load);
     };
   }, []);
 

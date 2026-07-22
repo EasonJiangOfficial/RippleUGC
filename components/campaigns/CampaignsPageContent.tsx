@@ -986,6 +986,15 @@ export function CampaignsPageContent() {
                       // handleJoinOpenCampaign.
                       const refreshed = await fetch("/api/campaigns?excludeCommunities=1").then((r) => r.json());
                       if (Array.isArray(refreshed)) setCampaigns(refreshed);
+                      // The joined org may be a community — this page never
+                      // shows those (excludeCommunities=1 above), but the
+                      // Sidebar's Communities section (CreatorProgramNav)
+                      // persists across client-side navigation and only
+                      // fetches on mount, so it needs an explicit nudge to
+                      // pick up a brand-new membership without a full reload
+                      // (mirrors the settings pages' "brand-logo-updated" →
+                      // Sidebar event).
+                      window.dispatchEvent(new CustomEvent("ripple:creator-programs-refresh"));
                       toast.success(data.message || "Joined!");
                       setShowJoinBrand(false);
                       setInviteCode("");

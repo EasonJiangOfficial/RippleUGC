@@ -13,7 +13,7 @@
  */
 import React from "react";
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render, screen, waitFor } from "@testing-library/react";
+import { render, screen, waitFor, fireEvent } from "@testing-library/react";
 
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ push: vi.fn(), replace: vi.fn(), prefetch: vi.fn() }),
@@ -133,5 +133,41 @@ describe("CampaignsPageContent · brands-only (Communities removed)", () => {
     // "Campaigns" appears twice by design (the page <h1> title + the "Your
     // Campaigns" section heading) — both must survive the Communities removal.
     expect(screen.getAllByText("Campaigns").length).toBeGreaterThanOrEqual(2);
+  });
+});
+
+describe("CampaignsPageContent · invite-code join refreshes the Sidebar's Communities section", () => {
+  it("dispatches ripple:creator-programs-refresh on a successful connect-join (Sidebar persists across navigation, so it can't rely on a remount to see the new membership)", async () => {
+    stubFetch([ownCampaign]);
+    fetchMock.mockImplementation((url: RequestInfo | URL, init?: RequestInit) => {
+      const u = String(url);
+      if (u === "/api/campaigns/connect") {
+        return jsonResponse({ message: "Joined!" });
+      }
+      if (u.startsWith("/api/campaigns") && u.includes("archived=1")) return jsonResponse([]);
+      if (u.startsWith("/api/campaigns")) return jsonResponse([ownCampaign]);
+      if (u === "/api/posts") return jsonResponse([]);
+      if (u === "/api/posts/graph-data") return jsonResponse([]);
+      if (u === "/api/campaigns/limit") return jsonResponse({ limit: null });
+      return jsonResponse({});
+    });
+
+    const dispatchSpy = vi.spyOn(window, "dispatchEvent");
+
+    render(<CampaignsPageContent />);
+    await screen.findByText("My Own Campaign");
+
+    fireEvent.click(screen.getByRole("button", { name: /join brand\/community/i }));
+    const codeInput = await screen.findByLabelText(/invite code/i);
+    fireEvent.change(codeInput, { target: { value: "ABC123" } });
+    fireEvent.click(screen.getByRole("button", { name: /^join campaign$/i }));
+
+    await waitFor(() =>
+      expect(
+        dispatchSpy.mock.calls.some(
+          (c) => (c[0] as Event).type === "ripple:creator-programs-refresh",
+        ),
+      ).toBe(true),
+    );
   });
 });
