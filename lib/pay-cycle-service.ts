@@ -27,18 +27,16 @@ import {
 } from "@/lib/site-settings";
 import { brandHasUsableConnectFundingSource } from "@/lib/stripe/connect-funding";
 import {
-  prepareStripeConnectPayoutsForCycle,
   computeFundingPlan,
   CONNECT_PAYMENT_PROVIDER,
 } from "@/lib/stripe/connect-payouts-worker";
 import {
   previewWiseEligibilitySplit,
+  wiseEligibleSetDigest,
   type WiseEligibilitySplit,
 } from "@/lib/payout/wise-eligibility";
-import {
-  enqueueWiseBatchPayout,
-  WISE_PAYMENT_PROVIDER,
-} from "@/lib/payout/wise-batch-queue";
+import { WISE_PAYMENT_PROVIDER } from "@/lib/payout/wise-batch-queue";
+import { dispatchPayoutIntent } from "@/lib/payout/payout-dispatch";
 import { acquirePayCycleBoundaryLock } from "@/lib/pay-cycle-boundary-lock";
 import { recordAlert } from "@/lib/alerts/record";
 import { ALERT_SOURCES, ALERT_CODES } from "@/lib/alerts/registry";
@@ -775,6 +773,16 @@ export interface CloseExpectation {
    * refused. Only meaningful for a WISE_BATCH close where money moves.
    */
   expectedWiseSetDigest?: string;
+  /**
+   * Phase D (spec 3.2 / G11): the canonical digest of the CONNECT immutable PLAN the
+   * preview showed — sorted `creatorId:amountCents` over the FUNDABLE creators (same
+   * digest style as {@link wiseEligibleSetDigest}). Bound EXACTLY on the CONNECT rail so
+   * an equal-TOTAL creator SWAP (which the 1% debit tolerance misses) is refused: the
+   * post-commit prep consumes the persisted plan, so a plan that drifted from the confirmed
+   * one must never be paid. Required (missing → PREVIEW_REQUIRED) on a money-moving CONNECT
+   * close. Never silently downgrade a previewed pay action.
+   */
+  expectedConnectPlanDigest?: string;
 }
 
 /**
@@ -815,6 +823,9 @@ export function assertCloseMatchesPreview(
   // K-3 (F-I2): the WISE-eligible SET digest recomputed under the boundary lock at close.
   // Only consulted on the WISE_BATCH money-moving path; ignored for CONNECT/LEGACY_MANUAL.
   currentWiseSetDigest?: string | null,
+  // Phase D (G11): the CONNECT immutable-PLAN digest recomputed under the boundary lock at
+  // close. Only consulted on the CONNECT money-moving path; ignored for WISE/LEGACY_MANUAL.
+  currentConnectPlanDigest?: string | null,
 ): void {
   const expectedRoute = expectation?.expectedRoute;
   const expectedDebit = expectation?.expectedTotalDebitCents;
@@ -886,8 +897,20 @@ export function assertCloseMatchesPreview(
   if (expectedRoute && expectedRoute !== route) {
     throw new PayCycleCloseError("ROUTE_DRIFT", route, currentDebit);
   }
-  if (!expectedRoute || expectedDebit == null) {
+  // Phase D (G11): a money-moving CONNECT close now binds the immutable PLAN digest too —
+  // a null/absent echo (route, debit, OR plan digest) never passes. Same fail-closed
+  // pattern as the Wise rail: never silently downgrade a previewed pay action.
+  if (
+    !expectedRoute ||
+    expectedDebit == null ||
+    expectation?.expectedConnectPlanDigest == null
+  ) {
     throw new PayCycleCloseError("PREVIEW_REQUIRED", route, currentDebit);
+  }
+  // EXACT plan set — an equal-TOTAL creator SWAP changes the digest even though the debit
+  // stays within the 1% band, so this catches the swap the total tolerance would miss.
+  if (currentConnectPlanDigest !== expectation.expectedConnectPlanDigest) {
+    throw new PayCycleCloseError("DEBIT_DRIFT", route, currentDebit);
   }
   if (
     Math.abs(currentDebit - expectedDebit) >
@@ -906,19 +929,6 @@ export function assertCloseMatchesPreview(
 // the would-be entries IN MEMORY and never writes. The ONLY code that materialises entries
 // is closePayCycle, under the boundary lock, on an OPEN cycle (below).
 
-async function maybePrepareStripeConnectPayouts(
-  payCycleId: string,
-  connectEnabled: boolean,
-): Promise<void> {
-  if (!connectEnabled) return;
-  // Pass `skipEnabledCheck` — the decision (and the in-tx pre-stamp that depends
-  // on it) was already made from the SAME captured `connectEnabled`, so prep must
-  // not re-read and possibly diverge, which could strand the pre-stamped rows.
-  await prepareStripeConnectPayoutsForCycle(payCycleId, {
-    skipEnabledCheck: true,
-  });
-}
-
 export async function closePayCycle(
   payCycleId: string,
   // Fix-round H (F1/F2): the close route threads the confirm-modal echo here. When an
@@ -929,7 +939,10 @@ export async function closePayCycle(
   // resolved internally. `route`, when passed, is reused so the rail is resolved ONCE
   // (F2) for the assert + pre-stamp + prep instead of re-resolving mid-close.
   opts?: { route?: PayoutRoute; expectation?: CloseExpectation },
-): Promise<ClosedPayCycle> {
+  // Phase D (spec 3.2 / §5 row 1 / G6): the return carries `dispatchPending` — true when
+  // the post-commit outbox dispatch did not (yet) succeed, so the close route can answer
+  // the truthful { closed: true, dispatchPending } contract instead of a generic 500.
+): Promise<ClosedPayCycle & { dispatchPending: boolean }> {
   // Read once OUTSIDE the tx for the campaign id we lock on and a fast-fail
   // guard. The authoritative status re-check happens under the lock below.
   const payCycle = await prisma.payCycle.findUnique({
@@ -998,6 +1011,43 @@ export async function closePayCycle(
         );
       }
 
+      // Phase D (spec 3.2 / G11): for a CONNECT close, resolve the IMMUTABLE PLAN ONCE
+      // under this lock, from the entries just recomputed. Computed for EVERY CONNECT
+      // close (independent of enforceBind) because the freeze — persisted on the cycle
+      // below — must happen even for a legacy/test caller with no expectation, so the
+      // post-commit prep (unit d2) can consume the frozen plan verbatim instead of
+      // recomputing recipients + amounts from the current READY accounts (which an
+      // equal-total creator swap after close would silently change). The plan pairs use
+      // each creator's GROSS pay cents (stable — no ACH fee/FX jitter), so the digest
+      // catches a SWAP without the sub-cent flakiness the 1% total tolerance absorbs.
+      let connectPlanPairs:
+        | Array<{ creatorId: string; amountCents: number }>
+        | null = null;
+      let connectPlanDigest: string | null = null;
+      let connectTotalDebitCents: number | null = null;
+      if (route === "CONNECT") {
+        // Era-pin the plan exactly as prep/preview do (a re-close of an OLD-era funding
+        // must not phantom NEW-era fee lines).
+        const existingFunding = await tx.payCycleFunding.findUnique({
+          where: { payCycleId },
+          select: { achFeeCents: true },
+        });
+        const applyFees = existingFunding
+          ? existingFunding.achFeeCents !== null
+          : true;
+        const plan = await computeFundingPlan(tx, payCycleId, applyFees);
+        // The frozen plan = the FUNDABLE creators (ineligibleReason === null), keyed by
+        // per-creator GROSS pay cents.
+        connectPlanPairs = plan.entries
+          .filter((e) => e.ineligibleReason === null)
+          .map((e) => ({ creatorId: e.creatorId, amountCents: e.grossAmountCents }));
+        connectPlanDigest = wiseEligibleSetDigest(connectPlanPairs);
+        // A CONNECT close only debits when ≥1 creator is fundable; otherwise no ACH debit
+        // fires (null ⇒ "no money moves" for the assert).
+        connectTotalDebitCents =
+          plan.fundableCount > 0 ? plan.totalFundingAmountCents : null;
+      }
+
       // F1/F2: HARD-BIND the debit that is about to fire to the confirm-modal echo,
       // computed from the entries we JUST recomputed under this lock — never a
       // pre-close read of empty/stale PayCycleEntry. A null/absent echo on an
@@ -1008,33 +1058,22 @@ export async function closePayCycle(
       if (enforceBind) {
         let currentAutoDebitCents: number | null = null;
         if (route === "CONNECT") {
-          // Era-pin the preview exactly as prep/preview do (a re-close of an
-          // OLD-era funding must not phantom NEW-era fee lines).
-          const existingFunding = await tx.payCycleFunding.findUnique({
-            where: { payCycleId },
-            select: { achFeeCents: true },
-          });
-          const applyFees = existingFunding
-            ? existingFunding.achFeeCents !== null
-            : true;
-          const plan = await computeFundingPlan(tx, payCycleId, applyFees);
-          // A CONNECT close only debits when ≥1 creator is fundable; otherwise no
-          // ACH debit fires (null ⇒ "no money moves" for the assert).
-          currentAutoDebitCents =
-            plan.fundableCount > 0 ? plan.totalFundingAmountCents : null;
+          currentAutoDebitCents = connectTotalDebitCents;
         } else if (route === "WISE_BATCH") {
           // I-2: bind the Wise-eligible total resolved above (the amount the batch will
           // actually pay from the frozen set).
           currentAutoDebitCents = wiseSplit!.wiseEligibleTotalCents;
         }
         // Throws PayCycleCloseError on drift → rolls back this tx (zero side effects).
-        // K-3: pass the close-time Wise SET digest (recomputed under the boundary lock from
-        // the entries just recomputed) so the assert can require EXACT set equality.
+        // K-3: pass the close-time Wise SET digest; Phase D: pass the CONNECT plan digest
+        // (both recomputed under the boundary lock) so the assert can require EXACT
+        // set equality on whichever rail moves money.
         assertCloseMatchesPreview(
           route,
           opts?.expectation,
           currentAutoDebitCents,
           route === "WISE_BATCH" ? (wiseSplit?.digest ?? null) : null,
+          route === "CONNECT" ? connectPlanDigest : null,
         );
       }
 
@@ -1166,16 +1205,47 @@ export async function closePayCycle(
         }
       }
 
-      return tx.payCycle.update({
+      const closedCycle = await tx.payCycle.update({
         where: { id: payCycleId },
         // Fix-round I (I-3): persist the resolved route DURABLY on the cycle so no
         // downstream code has to infer it from a Payment's provider (which a FAILED manual
         // Wise payout or a re-PENDING'd row could spoof). The Wise retry endpoint gates on
         // payoutRoute === "WISE_BATCH"; a legacy cycle closed before this field existed is
         // NULL and treated as "not a Wise batch" (fail-closed).
-        data: { status: "CLOSED", closedAt: new Date(), payoutRoute: route },
+        //
+        // Phase D (G11): FREEZE the CONNECT immutable plan on the cycle in the SAME write —
+        // connectPlanJson is the frozen `{creatorId, amountCents}` array recomputed under
+        // this lock, connectPlanDigest its digest. Post-commit prep (unit d2) consumes this
+        // verbatim, so an equal-total creator swap after close can never repay a different
+        // plan. NULL for non-CONNECT routes.
+        data: {
+          status: "CLOSED",
+          closedAt: new Date(),
+          payoutRoute: route,
+          ...(route === "CONNECT"
+            ? {
+                connectPlanJson: (connectPlanPairs ??
+                  []) as unknown as Prisma.InputJsonValue,
+                connectPlanDigest,
+              }
+            : {}),
+        },
         include: { entries: { include: { creator: { select: { name: true, image: true } } } } },
       });
+
+      // Phase D (spec 3.2 / G6): TRANSACTIONAL OUTBOX. Write exactly ONE PayoutDispatch
+      // intent row (state PENDING) in THIS tx, so a committed close ALWAYS carries a
+      // durable dispatch intent the worker sweeper can drain — an enqueue/prep failure
+      // post-commit can no longer strand the close behind a generic 500. LEGACY_MANUAL
+      // gets NO row (nothing auto-dispatches). If this write throws, the whole close rolls
+      // back — a close with no way to dispatch never commits.
+      if (route === "CONNECT" || route === "WISE_BATCH") {
+        await tx.payoutDispatch.create({
+          data: { payCycleId, route, state: "PENDING" },
+        });
+      }
+
+      return closedCycle;
     },
     // The tx holds the boundary lock across calculatePayCycleEntries (reads
     // every post + upserts a row per creator) and a Payment write per creator;
@@ -1185,68 +1255,59 @@ export async function closePayCycle(
     { timeout: 30_000, maxWait: 5_000 },
   );
 
-  // Post-commit lane work runs on a COMMITTED cycle — kept AFTER the tx so it never
-  // holds the boundary lock. Uses the SAME captured `route` as the in-tx pre-stamp
-  // above: CONNECT → DB-only prep; WISE_BATCH → enqueue the batch job; LEGACY →
-  // nothing.
-  //
-  // STRAND-ON-PREP-FAILURE guard: the close tx has ALREADY committed (money is
-  // not lost). But when Connect is on, every Payment row of this cycle was
-  // sentinel-stamped STRIPE_CONNECT inside that tx, and prep is what creates the
-  // funding/transfer rows AND unlocks ineligible creators back to the legacy
-  // lane. If prep throws here the whole cycle is payable by NEITHER lane, with no
-  // signal and no re-prep path. Record an operator alert BEFORE re-raising, so the
-  // failure both surfaces to the caller (the throw) and is recoverable by ops.
-  // recordAlert never throws, so the original error is always the one propagated.
-  if (route === "CONNECT") {
+  // Phase D (spec 3.2 / §5 row 1 / G6): TRANSACTIONAL-OUTBOX DISPATCH. The close tx has
+  // COMMITTED and (for CONNECT / WISE_BATCH) wrote a durable PayoutDispatch intent row.
+  // Best-effort dispatch it now via the idempotent claimer. On ANY dispatch failure the
+  // outbox row stays PENDING/attempted with its lastError (the worker sweeper — unit d2 —
+  // retries) and we return `dispatchPending: true`, so the close route answers a truthful
+  // { closed: true, dispatchPending } 200 — NEVER a generic 500 after a committed close.
+  // LEGACY_MANUAL has no outbox row → dispatchPayoutIntent is a no-op → dispatchPending
+  // stays false.
+  let dispatchPending = false;
+  if (route === "CONNECT" || route === "WISE_BATCH") {
     try {
-      await maybePrepareStripeConnectPayouts(payCycleId, true);
+      await dispatchPayoutIntent(payCycleId);
     } catch (err) {
-      await recordAlert({
-        severity: "ERROR",
-        source: ALERT_SOURCES.STRIPE_CONNECT_PAYOUTS,
-        code: ALERT_CODES.STRIPE_CONNECT_PREP_FAILED,
-        message: `Stripe Connect prep FAILED after pay cycle ${payCycleId} was already CLOSED — its Payment rows are sentinel-locked to Connect but no funding/transfer rows exist, so the cycle is payable by neither lane until prep is re-run or reconciled by hand. ${err instanceof Error ? err.message : String(err)}`,
-        error: err,
-        entityType: "payCycle",
-        entityId: payCycleId,
-        context: {
-          payCycleId,
-          brandId: payCycle.brandId,
-          error: err instanceof Error ? err.message : String(err),
-        },
-      });
-      throw err;
-    }
-  } else if (route === "WISE_BATCH") {
-    // Post-commit Wise batch enqueue, guarded EXACTLY like the Connect prep above:
-    // the close tx already committed (money is safe) and stamped the cycle's rows
-    // WISE. If the enqueue throws, no batch job runs — the rows stay PENDING+WISE
-    // (still manually payable), but that would strand SILENTLY. Record an ops alert
-    // BEFORE re-raising so the failure both surfaces to the caller and is durably
-    // visible (the strand observer is the backstop). recordAlert never throws.
-    try {
-      await enqueueWiseBatchPayout(payCycleId);
-    } catch (err) {
-      await recordAlert({
-        severity: "ERROR",
-        source: ALERT_SOURCES.WISE_BATCH_PAYOUTS,
-        code: ALERT_CODES.WISE_BATCH_ENQUEUE_FAILED,
-        message: `Wise batch enqueue FAILED after pay cycle ${payCycleId} was already CLOSED — its Payment rows are sentinel-stamped WISE but no batch job was enqueued, so no automatic payout will run until this is re-enqueued or the creators are paid via the manual Wise lane by hand. ${err instanceof Error ? err.message : String(err)}`,
-        error: err,
-        entityType: "payCycle",
-        entityId: payCycleId,
-        context: {
-          payCycleId,
-          brandId: payCycle.brandId,
-          error: err instanceof Error ? err.message : String(err),
-        },
-      });
-      throw err;
+      dispatchPending = true;
+      // Keep the existing enqueue/prep-failure operator alert (the row is durably visible
+      // in the outbox either way; the strand observer stays the backstop). recordAlert
+      // never throws, and we no longer re-raise — the committed close is answered
+      // truthfully, not with a 500.
+      if (route === "CONNECT") {
+        await recordAlert({
+          severity: "ERROR",
+          source: ALERT_SOURCES.STRIPE_CONNECT_PAYOUTS,
+          code: ALERT_CODES.STRIPE_CONNECT_PREP_FAILED,
+          message: `Stripe Connect prep dispatch FAILED after pay cycle ${payCycleId} was already CLOSED — its PayoutDispatch outbox row stays PENDING for retry; the cycle's Payment rows are sentinel-locked to Connect until prep succeeds or is reconciled by hand. ${err instanceof Error ? err.message : String(err)}`,
+          error: err,
+          entityType: "payCycle",
+          entityId: payCycleId,
+          context: {
+            payCycleId,
+            brandId: payCycle.brandId,
+            error: err instanceof Error ? err.message : String(err),
+          },
+        });
+      } else {
+        await recordAlert({
+          severity: "ERROR",
+          source: ALERT_SOURCES.WISE_BATCH_PAYOUTS,
+          code: ALERT_CODES.WISE_BATCH_ENQUEUE_FAILED,
+          message: `Wise batch enqueue dispatch FAILED after pay cycle ${payCycleId} was already CLOSED — its PayoutDispatch outbox row stays PENDING for retry; the rows stay PENDING+WISE (still manually payable) until the sweeper re-enqueues or they are paid by hand. ${err instanceof Error ? err.message : String(err)}`,
+          error: err,
+          entityType: "payCycle",
+          entityId: payCycleId,
+          context: {
+            payCycleId,
+            brandId: payCycle.brandId,
+            error: err instanceof Error ? err.message : String(err),
+          },
+        });
+      }
     }
   }
 
-  return closed;
+  return { ...closed, dispatchPending };
 }
 
 /**
