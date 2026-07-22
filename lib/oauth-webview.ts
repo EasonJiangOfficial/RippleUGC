@@ -29,7 +29,6 @@ const IN_APP_WEBVIEW_TOKENS: readonly string[] = [
   "fbav",
   "fb_iab",
   "fbios",
-  "line/",
   "musical_ly",
   "bytedance",
   "tiktok",
@@ -39,10 +38,19 @@ const IN_APP_WEBVIEW_TOKENS: readonly string[] = [
   "kakaotalk",
 ];
 
+/**
+ * Tokens that need a WORD boundary to avoid false positives — `line/` is a
+ * substring of the common `online/` fragment, so a plain `includes("line/")`
+ * would flag ordinary browsers. `\bline\/` only matches the LINE app's
+ * `Line/<version>` token (no boundary sits inside "online").
+ */
+const IN_APP_WEBVIEW_BOUNDARY_RE = /\bline\//;
+
 export function detectInAppWebview(ua: string | null | undefined): boolean {
   if (!ua) return false;
   const lower = ua.toLowerCase();
   if (IN_APP_WEBVIEW_TOKENS.some((t) => lower.includes(t))) return true;
+  if (IN_APP_WEBVIEW_BOUNDARY_RE.test(lower)) return true;
   // Generic Android WebView marker: a `; wv` token in the platform section.
   if (/;\s*wv\b/.test(lower)) return true;
   return false;

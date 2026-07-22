@@ -18,6 +18,7 @@ import {
   normalizeTransport,
   setOAuthTransportCookie,
   readOAuthTransportCookie,
+  buildOAuthResumePath,
 } from "@/lib/oauth-transport";
 
 describe("oauth-transport constants", () => {
@@ -89,6 +90,26 @@ describe("readOAuthTransportCookie", () => {
   it("defaults to popup on a garbage cookie value", () => {
     expect(readOAuthTransportCookie(reqWithCookie("oauth_transport=xyz"))).toBe(
       "popup",
+    );
+  });
+});
+
+describe("buildOAuthResumePath", () => {
+  it("threads campaignId + transport so re-auth resumes the SAME connect", () => {
+    expect(buildOAuthResumePath("instagram", "camp_1", "redirect")).toBe(
+      "/api/oauth/instagram?campaignId=camp_1&transport=redirect",
+    );
+  });
+
+  it("omits campaignId when absent, still carries transport", () => {
+    expect(buildOAuthResumePath("tiktok", null, "popup")).toBe(
+      "/api/oauth/tiktok?transport=popup",
+    );
+  });
+
+  it("URL-encodes a campaignId", () => {
+    expect(buildOAuthResumePath("youtube", "a b/c", "redirect")).toBe(
+      "/api/oauth/youtube?campaignId=a+b%2Fc&transport=redirect",
     );
   });
 });

@@ -180,8 +180,14 @@ describe("GET /api/oauth/google-drive/callback — session absent (401) degrades
     expect(sessionExpiredResponse).toHaveBeenCalledWith(
       expect.anything(),
       "google-drive",
-      expect.any(String),
+      expect.stringContaining("/api/oauth/google-drive"),
     );
+    // Resumes the ACTUAL Drive connect (campaignId from state + transport), not
+    // a generic /campaigns landing.
+    const startPath = (sessionExpiredResponse as unknown as { mock: { calls: unknown[][] } })
+      .mock.calls[0][2] as string;
+    expect(startPath).toContain("campaignId=camp-1");
+    expect(startPath).toContain("transport=redirect");
     expect(res.status).not.toBe(401);
     // No token exchange / DB write for a session-absent request.
     expect(axiosPostMock).not.toHaveBeenCalled();

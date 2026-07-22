@@ -63,3 +63,23 @@ export function setOAuthTransportCookie(
 export function readOAuthTransportCookie(req: NextRequest): OAuthTransport {
   return normalizeTransport(req.cookies.get(OAUTH_TRANSPORT_COOKIE)?.value);
 }
+
+/**
+ * Build the OAuth-start path a session-expired callback should RESUME to after
+ * re-auth. Threads the connect's original context — the `campaignId` it carried
+ * and the `transport` it ran under — so re-login lands back on the SAME connect
+ * (same campaign binding, same popup/redirect mode) instead of a bare
+ * account-level restart. `campaignId` rides in the query and is re-validated for
+ * ownership by the start route, so threading an unowned value is inert (no
+ * IDOR). Encodes every value.
+ */
+export function buildOAuthResumePath(
+  platform: string,
+  campaignId: string | null | undefined,
+  transport: OAuthTransport,
+): string {
+  const params = new URLSearchParams();
+  if (campaignId) params.set("campaignId", campaignId);
+  params.set(OAUTH_TRANSPORT_PARAM, transport);
+  return `/api/oauth/${platform}?${params.toString()}`;
+}

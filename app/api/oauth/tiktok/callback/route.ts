@@ -15,6 +15,10 @@ import { requireDefined } from "@/lib/guards";
 import { verifyOAuthNonce, consumePkceVerifier } from "@/lib/oauth-state";
 import { popupCloseOrRedirect, sessionExpiredResponse } from "@/lib/oauth-callback";
 import { logOAuthFailure, branchForReason } from "@/lib/oauth-telemetry";
+import {
+  buildOAuthResumePath,
+  readOAuthTransportCookie,
+} from "@/lib/oauth-transport";
 import { readWizardReturnCookie } from "@/lib/oauth-pfm-return";
 import { isReviewer } from "@/lib/feature-flags";
 import {
@@ -74,8 +78,17 @@ async function tiktokCallbackHandler(req: NextRequest) {
   const { session, userId, error } = await requireSession();
   if (error) {
     // Session absent → degrade gracefully (transport-aware) instead of the old
-    // bare JSON 401 that stranded the popup/tab.
-    return sessionExpiredResponse(req, "tiktok", "/api/oauth/tiktok");
+    // bare JSON 401 that stranded the popup/tab. Resume the SAME connect:
+    // campaignId rides in the OAuth state (nonce:campaignId).
+    const stateForResume = searchParams.get("state");
+    const resumeCampaignId = stateForResume?.includes(":")
+      ? stateForResume.split(":").slice(1).join(":")
+      : null;
+    return sessionExpiredResponse(
+      req,
+      "tiktok",
+      buildOAuthResumePath("tiktok", resumeCampaignId, readOAuthTransportCookie(req)),
+    );
   }
 
   // Defense in depth: only reviewers reach this direct callback.

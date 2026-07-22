@@ -17,6 +17,10 @@ import { requireDefined } from "@/lib/guards";
 import { verifyOAuthNonce } from "@/lib/oauth-state";
 import { popupCloseOrRedirect, sessionExpiredResponse } from "@/lib/oauth-callback";
 import { logOAuthFailure, branchForReason } from "@/lib/oauth-telemetry";
+import {
+  buildOAuthResumePath,
+  readOAuthTransportCookie,
+} from "@/lib/oauth-transport";
 import { readWizardReturnCookie } from "@/lib/oauth-pfm-return";
 import { findConflictingClaim } from "@/lib/connected-account/claim-guard";
 import { recordFingerprintAndEnforce } from "@/lib/connected-account/trial-fingerprint";
@@ -73,8 +77,17 @@ export const GET = withRouteAlerts(
 async function youtubeCallbackHandler(req: NextRequest) {
   const { session, userId, error } = await requireSession();
   if (error) {
-    // Session absent → degrade gracefully (transport-aware) instead of a bare 401.
-    return sessionExpiredResponse(req, "youtube", "/api/oauth/youtube");
+    // Session absent → degrade gracefully (transport-aware) instead of a bare
+    // 401. Resume the SAME connect: campaignId rides in the OAuth state.
+    const stateForResume = new URL(req.url).searchParams.get("state");
+    const resumeCampaignId = stateForResume?.includes(":")
+      ? stateForResume.split(":").slice(1).join(":")
+      : null;
+    return sessionExpiredResponse(
+      req,
+      "youtube",
+      buildOAuthResumePath("youtube", resumeCampaignId, readOAuthTransportCookie(req)),
+    );
   }
 
   // Defense in depth: only reviewers reach this direct callback. USER and

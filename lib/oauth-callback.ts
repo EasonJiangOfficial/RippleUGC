@@ -32,7 +32,15 @@ function pathAndQueryOf(url: string): string {
     const u = new URL(url);
     return `${u.pathname}${u.search}${u.hash}`;
   } catch {
-    return url.startsWith("/") ? url : "/accounts";
+    // Malformed / already-relative input. A PROTOCOL-RELATIVE value (`//host`,
+    // or the `/\host` backslash variant browsers normalize to `//`) fails
+    // `new URL()` without a base, then — resolved against the request origin —
+    // would keep our protocol but jump to a FOREIGN host: an open redirect.
+    // Only pass a value that is a single-slash same-origin path; anything else
+    // collapses to the safe default.
+    const safeRelative =
+      url.startsWith("/") && !url.startsWith("//") && !url.startsWith("/\\");
+    return safeRelative ? url : "/accounts";
   }
 }
 
@@ -54,8 +62,11 @@ function htmlAttrEncode(s: string): string {
  * script element (and `<!--` could start an HTML comment). Escaping those
  * to their `\uXXXX` forms keeps the output valid JSON (JS parses `<`
  * back to `<`) while making script-tag breakout impossible. No-op for the
- * ASCII-only, symbol-free payloads the 4 non-PFM callbacks emit, so their
- * rendered HTML stays byte-identical.
+ * ASCII-only, symbol-free payloads the 4 non-PFM callbacks emit, so the
+ * completion PAYLOAD JSON they carry is unchanged. (The surrounding popup
+ * bridge itself is NOT byte-identical to the original: it now also fires a
+ * telemetry sendBeacon on the opener-null branch and takes its postMessage
+ * targetOrigin from the request origin rather than NEXTAUTH_URL.)
  */
 function encodeForScript(json: string): string {
   return json
@@ -156,7 +167,10 @@ function withBoundElsewhereQuery(
  * outcome is NON-idempotent — producing it also orphans the row, so the
  * client's later poll can't re-derive it — which is exactly why it must ride
  * the completion signal here. Only the PFM callback passes it; the other four
- * provider callbacks call with four args and their rendered HTML is unchanged.
+ * provider callbacks call with four args and their completion PAYLOAD stays
+ * unchanged (their `boundElsewhere` key never appears). The surrounding bridge
+ * did change for everyone — see the transport 302 fast-path, the request-origin
+ * targetOrigin, and the opener-null telemetry beacon below.
  */
 export function popupCloseOrRedirect(
   req: NextRequest,

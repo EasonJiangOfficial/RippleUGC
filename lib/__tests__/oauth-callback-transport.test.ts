@@ -101,6 +101,24 @@ describe("popupCloseOrRedirect — transport=redirect emits a real 302 (no inlin
     expect(loc).toContain("be_reason=slot_occupied");
   });
 
+  it("SECURITY: a protocol-relative fallback can never redirect off-origin (open-redirect defense)", async () => {
+    // A crafted `//evil.com/...` (or `/\evil.com`) value fails `new URL()`
+    // without a base and, resolved against the request origin, would keep our
+    // protocol but jump to a foreign host. It must collapse to a same-origin
+    // path instead.
+    for (const evil of ["//evil.com/pwn", "/\\evil.com/pwn"]) {
+      const res = popupCloseOrRedirect(
+        makeReq({ cookie: "oauth_transport=redirect" }),
+        evil,
+        "instagram",
+        false,
+      );
+      const loc = new URL(res.headers.get("location")!);
+      expect(loc.origin).toBe("https://app.example.com");
+      expect(loc.hostname).not.toBe("evil.com");
+    }
+  });
+
   it("deletes the oauth_transport cookie on the redirect response", async () => {
     const res = popupCloseOrRedirect(
       makeReq({ cookie: "oauth_transport=redirect" }),

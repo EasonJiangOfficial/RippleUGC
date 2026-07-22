@@ -17,6 +17,10 @@ import { requireSession } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
 import { popupCloseOrRedirect, sessionExpiredResponse } from "@/lib/oauth-callback";
 import { logOAuthFailure } from "@/lib/oauth-telemetry";
+import {
+  buildOAuthResumePath,
+  readOAuthTransportCookie,
+} from "@/lib/oauth-transport";
 import { parsePfmCallbackParams, mapPfmFailureDetail } from "@/lib/oauth-pfm-return";
 import { getPfmLinkedAccount } from "@/lib/oauth-pfm-pending-attach";
 import { reconcilePfmAccounts } from "@/lib/providers/pfm-reconcile";
@@ -55,9 +59,16 @@ export async function GET(req: NextRequest) {
     // eviction). This is the path EVERY non-reviewer takes, so the old bare
     // JSON 401 here was the single largest "nothing happens" surface. Degrade
     // gracefully, transport-aware, resuming the connect after re-auth.
-    const { platformParam: p } = parsePfmCallbackParams(req, VALID_PLATFORMS);
+    const { platformParam: p, campaignIdRaw } = parsePfmCallbackParams(
+      req,
+      VALID_PLATFORMS,
+    );
     const slug = p ? p.toLowerCase() : "post_for_me";
-    const startPath = p ? `/api/oauth/${slug}` : "/accounts";
+    // Resume the SAME connect after re-login: thread the campaign it carried
+    // (from pfm_return) + the transport it ran under, not a bare restart.
+    const startPath = p
+      ? buildOAuthResumePath(slug, campaignIdRaw, readOAuthTransportCookie(req))
+      : "/accounts";
     return sessionExpiredResponse(req, slug, startPath);
   }
 

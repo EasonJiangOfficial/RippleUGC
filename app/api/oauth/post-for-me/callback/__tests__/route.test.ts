@@ -682,17 +682,36 @@ describe("post-for-me/callback — session absent degrades gracefully (no bare 4
     );
   }
 
+  beforeEach(() => {
+    mockParsePfmCallbackParams.mockReturnValue({
+      platformParam: "INSTAGRAM",
+      campaignIdRaw: "camp_9",
+      returnUrlBase: "/accounts",
+      providerAccountIds: [],
+      isExplicitFailure: false,
+      providerError: null,
+    });
+  });
   afterEach(() => {
     vi.restoreAllMocks();
   });
 
-  it("redirect transport → 302 to /login (NOT a bare JSON 401)", async () => {
+  it("redirect transport → 302 to /login, resuming the SAME connect (campaignId + transport)", async () => {
     vi.spyOn(console, "warn").mockImplementation(() => {});
     mockRequireSession.mockResolvedValueOnce(sessionAbsent());
     const res = await GET(reqWithCookie("oauth_transport=redirect"));
     expect(res.status).not.toBe(401);
     expect([302, 303, 307]).toContain(res.status);
-    expect(res.headers.get("location")).toContain("/login");
+    const loc = res.headers.get("location")!;
+    expect(loc).toContain("/login");
+    // callbackUrl resumes /api/oauth/instagram with the campaign + transport it
+    // carried, not a bare account-level restart.
+    const callbackUrl = decodeURIComponent(
+      new URL(loc).searchParams.get("callbackUrl") ?? "",
+    );
+    expect(callbackUrl).toContain("/api/oauth/instagram");
+    expect(callbackUrl).toContain("campaignId=camp_9");
+    expect(callbackUrl).toContain("transport=redirect");
   });
 
   it("popup transport → HTML bridge posting session_expired (NOT a bare JSON 401)", async () => {

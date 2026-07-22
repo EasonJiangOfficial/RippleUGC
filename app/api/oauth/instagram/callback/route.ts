@@ -21,6 +21,10 @@ import { requireSession } from "@/lib/session";
 import { verifyOAuthNonce } from "@/lib/oauth-state";
 import { popupCloseOrRedirect, sessionExpiredResponse } from "@/lib/oauth-callback";
 import { logOAuthFailure, branchForReason } from "@/lib/oauth-telemetry";
+import {
+  buildOAuthResumePath,
+  readOAuthTransportCookie,
+} from "@/lib/oauth-transport";
 import { readWizardReturnCookie } from "@/lib/oauth-pfm-return";
 import { findConflictingClaim } from "@/lib/connected-account/claim-guard";
 import { recordFingerprintAndEnforce } from "@/lib/connected-account/trial-fingerprint";
@@ -238,10 +242,22 @@ async function igCallbackHandler(req: NextRequest): Promise<NextResponse> {
       "[ig-oauth/callback] Session expired during OAuth flow — popup will redirect to /login",
     );
     // Transport-aware graceful exit: redirect ⇒ 302 /login (resume), popup ⇒
-    // session_expired bridge. Honors a wizard return for the visible-error base.
-    return sessionExpiredResponse(req, "instagram", "/api/oauth/instagram", {
-      returnBase: readWizardReturnCookie(req) ?? undefined,
-    });
+    // session_expired bridge. Honors a wizard return for the visible-error base,
+    // and resumes the SAME connect (campaignId rides in the OAuth state).
+    const stateForResume = new URL(req.url).searchParams.get("state");
+    const resumeCampaignId = stateForResume?.includes(":")
+      ? stateForResume.split(":").slice(1).join(":")
+      : null;
+    return sessionExpiredResponse(
+      req,
+      "instagram",
+      buildOAuthResumePath(
+        "instagram",
+        resumeCampaignId,
+        readOAuthTransportCookie(req),
+      ),
+      { returnBase: readWizardReturnCookie(req) ?? undefined },
+    );
   }
 
   // Defense in depth: only reviewers should land here. USER/ADMIN are

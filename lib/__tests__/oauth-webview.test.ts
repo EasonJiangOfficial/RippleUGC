@@ -57,6 +57,22 @@ describe("detectInAppWebview", () => {
     expect(detectInAppWebview(undefined)).toBe(false);
     expect(detectInAppWebview("")).toBe(false);
   });
+
+  it("detects the LINE app on a word boundary (Line/<version>)", () => {
+    expect(
+      detectInAppWebview(
+        "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 Line/13.5.0",
+      ),
+    ).toBe(true);
+  });
+
+  it("does NOT flag ordinary UAs that merely contain 'online/' (boundary, not substring)", () => {
+    expect(
+      detectInAppWebview(
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) SomeShoppingOnline/2.0 Safari/537.36",
+      ),
+    ).toBe(false);
+  });
 });
 
 describe("providerBlocksWebview", () => {

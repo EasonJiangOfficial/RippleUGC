@@ -284,15 +284,22 @@ describe("youtube/callback — session absent degrades gracefully (no bare 401)"
     vi.restoreAllMocks();
   });
 
-  it("redirect transport → 302 to /login (not a bare JSON 401)", async () => {
+  it("redirect transport → 302 to /login, resuming the SAME connect (campaignId + transport)", async () => {
     vi.spyOn(console, "warn").mockImplementation(() => {});
     mockRequireSession.mockResolvedValueOnce(sessionAbsent());
     const res = await GET(
-      makeReq({ code: "x", state: "n" }, { oauth_transport: "redirect" }),
+      makeReq({ code: "x", state: "nonce123:camp_9" }, { oauth_transport: "redirect" }),
     );
     expect(res.status).not.toBe(401);
     expect([302, 303, 307]).toContain(res.status);
-    expect(res.headers.get("location")).toContain("/login");
+    const loc = res.headers.get("location")!;
+    expect(loc).toContain("/login");
+    const callbackUrl = decodeURIComponent(
+      new URL(loc).searchParams.get("callbackUrl") ?? "",
+    );
+    expect(callbackUrl).toContain("/api/oauth/youtube");
+    expect(callbackUrl).toContain("campaignId=camp_9");
+    expect(callbackUrl).toContain("transport=redirect");
   });
 
   it("popup transport → session_expired bridge (not a bare JSON 401)", async () => {

@@ -14,6 +14,10 @@ import {
   popupCloseOrRedirect,
   sessionExpiredResponse,
 } from "@/lib/oauth-callback";
+import {
+  buildOAuthResumePath,
+  readOAuthTransportCookie,
+} from "@/lib/oauth-transport";
 
 const GOOGLE_TOKEN_URL = "https://oauth2.googleapis.com/token";
 
@@ -30,7 +34,21 @@ export async function GET(req: NextRequest) {
     // JSON response (a Free user cannot reach this callback without a mid-flow
     // downgrade, and the drive-watch routes gate the same way).
     if (error.status === 401) {
-      return sessionExpiredResponse(req, "google-drive", "/campaigns");
+      // Resume the ACTUAL Drive connect (campaignId rides in the OAuth state),
+      // not a generic /campaigns landing.
+      const stateForResume = new URL(req.url).searchParams.get("state");
+      const resumeCampaignId = stateForResume?.includes(":")
+        ? stateForResume.split(":").slice(1).join(":")
+        : null;
+      return sessionExpiredResponse(
+        req,
+        "google-drive",
+        buildOAuthResumePath(
+          "google-drive",
+          resumeCampaignId,
+          readOAuthTransportCookie(req),
+        ),
+      );
     }
     return error;
   }
