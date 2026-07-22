@@ -12,6 +12,9 @@ import { NextRequest, NextResponse } from "next/server";
 const mockRequireBrandSession = vi.hoisted(() => vi.fn());
 const mockGuardImpersonation = vi.hoisted(() => vi.fn());
 const mockBlockIfCommunityOrg = vi.hoisted(() => vi.fn());
+const mockCreateNotification = vi.hoisted(() =>
+  vi.fn(async (..._a: unknown[]) => ({ ok: true })),
+);
 const mockPrisma = vi.hoisted(() => ({
   user: { findUnique: vi.fn() },
   payment: {
@@ -21,6 +24,8 @@ const mockPrisma = vi.hoisted(() => ({
     updateMany: vi.fn(),
     findUniqueOrThrow: vi.fn(),
   },
+  // S6: a manual SENT/CONFIRMED writes a MANUAL PaymentTransaction row.
+  paymentTransaction: { upsert: vi.fn(async () => ({ id: "ptx-1" })) },
   payoutTransfer: { findUnique: vi.fn() },
 }));
 
@@ -32,6 +37,9 @@ vi.mock("@/lib/admin/impersonation", () => ({
 }));
 vi.mock("@/lib/community", () => ({
   blockIfCommunityOrg: (...a: unknown[]) => mockBlockIfCommunityOrg(...a),
+}));
+vi.mock("@/lib/notification-service", () => ({
+  createNotification: (...a: unknown[]) => mockCreateNotification(...a),
 }));
 vi.mock("@/lib/prisma", () => ({ prisma: mockPrisma }));
 vi.mock("@/lib/money", () => ({ toNum: (v: unknown) => Number(v) }));
@@ -81,11 +89,62 @@ describe("PATCH /api/brand/payments/[id] — Connect guard", () => {
   });
 
   it("marks a non-Connect payment SENT (happy path)", async () => {
-    const res = await PATCH(req({ status: "SENT" }), ctx("pay-1"));
+    const res = await PATCH(
+      req({ status: "SENT", referenceId: "wire-123" }),
+      ctx("pay-1"),
+    );
     expect(res.status).toBe(200);
     // F2: a paid-state transition is an atomic guarded claim, not a bare update.
     expect(mockPrisma.payment.updateMany).toHaveBeenCalledTimes(1);
     expect(mockPrisma.payment.update).not.toHaveBeenCalled();
+  });
+
+  // ── S6: manual money-evidence — reference + MANUAL PaymentTransaction + notify ──
+  it("S6: marking SENT with NO reference is rejected 400 and the row is NOT advanced", async () => {
+    const res = await PATCH(req({ status: "SENT" }), ctx("pay-1"));
+    expect(res.status).toBe(400);
+    expect(mockPrisma.payment.updateMany).not.toHaveBeenCalled();
+    expect(mockPrisma.paymentTransaction.upsert).not.toHaveBeenCalled();
+  });
+
+  it("S6: marking CONFIRMED with a WHITESPACE-only reference is rejected 400", async () => {
+    const res = await PATCH(
+      req({ status: "CONFIRMED", referenceId: "   " }),
+      ctx("pay-1"),
+    );
+    expect(res.status).toBe(400);
+    expect(mockPrisma.payment.updateMany).not.toHaveBeenCalled();
+  });
+
+  it("S6: SENT WITH a reference writes a MANUAL PaymentTransaction (reference persisted) and notifies the creator", async () => {
+    const res = await PATCH(
+      req({ status: "SENT", referenceId: "wire-abc-999" }),
+      ctx("pay-1"),
+    );
+    expect(res.status).toBe(200);
+
+    expect(mockPrisma.paymentTransaction.upsert).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { paymentId: "pay-1" },
+        create: expect.objectContaining({
+          paymentId: "pay-1",
+          provider: "MANUAL",
+          providerPayoutId: "wire-abc-999",
+          providerStatus: "SENT",
+        }),
+      }),
+    );
+    expect(mockCreateNotification).toHaveBeenCalledWith(
+      expect.objectContaining({ userId: "creator-1" }),
+    );
+  });
+
+  it("S6: APPROVED does NOT require a reference (not a money-moved state) and writes NO MANUAL transaction", async () => {
+    mockPrisma.payment.findUniqueOrThrow.mockResolvedValue(updatedRow("APPROVED"));
+    const res = await PATCH(req({ status: "APPROVED" }), ctx("pay-1"));
+    expect(res.status).toBe(200);
+    expect(mockPrisma.paymentTransaction.upsert).not.toHaveBeenCalled();
+    expect(mockCreateNotification).not.toHaveBeenCalled();
   });
 
   it("F2: a paid-state PATCH claims ATOMICALLY, excluding the Connect sentinel; a 0-row claim → 409 (the close→prep race)", async () => {
@@ -103,7 +162,10 @@ describe("PATCH /api/brand/payments/[id] — Connect guard", () => {
     mockPrisma.payoutTransfer.findUnique.mockResolvedValue(null); // no transfer yet
     mockPrisma.payment.updateMany.mockResolvedValue({ count: 0 }); // sentinel refused
 
-    const res = await PATCH(req({ status: "SENT" }), ctx("pay-1"));
+    const res = await PATCH(
+      req({ status: "SENT", referenceId: "wire-123" }),
+      ctx("pay-1"),
+    );
 
     expect(res.status).toBe(409);
     const body = await res.json();
@@ -318,7 +380,10 @@ describe("PATCH /api/brand/payments/[id] — org-root self-payment guard (task #
       creatorId: "creator-1",
     });
 
-    const res = await PATCH(req({ status: "SENT" }), ctx("pay-1"));
+    const res = await PATCH(
+      req({ status: "SENT", referenceId: "wire-123" }),
+      ctx("pay-1"),
+    );
 
     expect(res.status).toBe(200);
     expect(mockPrisma.payment.updateMany).toHaveBeenCalledTimes(1);
@@ -377,7 +442,10 @@ describe("PATCH /api/brand/payments/[id] — null FK rows are not misclassified 
       creatorId: null,
     });
 
-    const res = await PATCH(req({ status: "SENT" }), ctx("pay-1"));
+    const res = await PATCH(
+      req({ status: "SENT", referenceId: "wire-123" }),
+      ctx("pay-1"),
+    );
 
     expect(res.status).not.toBe(422);
     expect(res.status).toBe(200);
@@ -527,7 +595,8 @@ describe("PATCH /api/brand/payments/[id] — F10 forward-only paid-state matrix"
       ...updatedRow(to),
       provider,
     });
-    return PATCH(req({ status: to }), ctx("pay-1"));
+    // S6: SENT/CONFIRMED require a manual external reference; APPROVED does not (harmless).
+    return PATCH(req({ status: to, referenceId: "manual-ref-1" }), ctx("pay-1"));
   }
 
   it("→ APPROVED claims with fromStatus {PENDING, APPROVED} (never SENT/CONFIRMED)", async () => {

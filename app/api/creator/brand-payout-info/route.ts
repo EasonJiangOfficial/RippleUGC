@@ -8,6 +8,11 @@ import { z } from "zod";
 import { requireSession } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
 import { encrypt, decrypt } from "@/lib/encrypt";
+import { guardAdminImpersonation } from "@/lib/admin/impersonation";
+import {
+  fingerprintDestination,
+  recordPayoutInfoChange,
+} from "@/lib/payout/creator-payout-info-audit";
 
 // ─── Shared types ──────────────────────────────────────────────────────────
 
@@ -88,6 +93,11 @@ export async function GET(req: NextRequest) {
   const { userId, error } = await requireSession();
   if (error) return error;
 
+  // S1 (spec §6 invariant 1): an admin acting-AS a creator must never READ that creator's
+  // decrypted payout destinations. Fail closed BEFORE any record read / decrypt.
+  const guarded = await guardAdminImpersonation();
+  if (guarded) return guarded;
+
   const brandIdParam = req.nextUrl.searchParams.get("brandId");
 
   const records = await prisma.creatorPayoutInfo.findMany({
@@ -127,6 +137,11 @@ export async function POST(req: NextRequest) {
   const { userId, error } = await requireSession();
   if (error) return error;
 
+  // S1: an admin act-as must never REPLACE a creator's payout destination. Fail closed
+  // BEFORE any membership read, decrypt, or write.
+  const guarded = await guardAdminImpersonation();
+  if (guarded) return guarded;
+
   let body: unknown;
   try {
     body = await req.json();
@@ -159,6 +174,17 @@ export async function POST(req: NextRequest) {
   const cleanDetails = sanitizeDetails(method, details);
   const encryptedDetails = encrypt(JSON.stringify(cleanDetails));
 
+  // S1 / §6 invariant 2: fingerprint the PRIOR + NEW destination so a redirect is provable
+  // and auditable. Read the existing record BEFORE the upsert so we can compare.
+  const existing = await prisma.creatorPayoutInfo.findUnique({
+    where: { creatorId_brandId: { creatorId: userId!, brandId } },
+    select: { method: true, details: true },
+  });
+  const oldFingerprint = existing
+    ? fingerprintDestination(existing.method, safeDecryptDetails(existing.details))
+    : null;
+  const newFingerprint = fingerprintDestination(method, cleanDetails);
+
   await prisma.creatorPayoutInfo.upsert({
     where: { creatorId_brandId: { creatorId: userId!, brandId } },
     create: {
@@ -172,6 +198,20 @@ export async function POST(req: NextRequest) {
       details: encryptedDetails,
     },
   });
+
+  // Only audit + notify when the destination actually CHANGED — an identical re-save is
+  // silent. actorType is CREATOR (an admin act-as was already 403'd above), realAdminId null.
+  if (oldFingerprint !== newFingerprint) {
+    await recordPayoutInfoChange({
+      creatorId: userId!,
+      brandId,
+      actorType: "CREATOR",
+      realAdminId: null,
+      method,
+      oldFingerprint,
+      newFingerprint,
+    });
+  }
 
   return NextResponse.json({ ok: true });
 }

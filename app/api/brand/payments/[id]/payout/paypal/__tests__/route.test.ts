@@ -177,6 +177,17 @@ describe("POST /api/brand/payments/[id]/payout/paypal", () => {
     expect(mockPrisma.payment.findUnique).not.toHaveBeenCalled();
   });
 
+  it("S3: a stored non-USD currency is rejected 422 BEFORE the claim or PayPal call", async () => {
+    mockPrisma.payment.findUnique.mockResolvedValue(
+      basePayment({ currency: "JPY" }),
+    );
+
+    const res = await POST(req(), ctx("pay-1"));
+    expect(res.status).toBe(422);
+    expect(mockPrisma.payment.updateMany).not.toHaveBeenCalled();
+    expect(mockSendPayPalPayout).not.toHaveBeenCalled();
+  });
+
   it("G13(b): a MANAGER (non-OWNER) is 403'd BEFORE any payment lookup or PayPal call", async () => {
     mockRequireBrandSession.mockResolvedValueOnce({
       userId: "brand-1",
