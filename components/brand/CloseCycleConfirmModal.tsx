@@ -167,7 +167,14 @@ export function CloseCycleConfirmModal({
                   : "Eligible creators are paid automatically from your Wise balance — this can't be undone."}
               </>
             ) : (
-              <>This closes the cycle. Review the details below before confirming.</>
+              <>
+                This closes the cycle.{" "}
+                <span className="font-semibold text-themed">
+                  {formatCurrency(cycleTotalOwed ?? 0)}
+                </span>{" "}
+                is owed to its creators — review the details below before
+                confirming.
+              </>
             )}
           </p>
         </div>

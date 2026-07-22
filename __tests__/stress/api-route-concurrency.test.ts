@@ -115,6 +115,11 @@ vi.mock("@/lib/prisma", () => {
       }),
     },
     creatorPayoutInfo: {
+      // S1: the POST route reads the prior record (for the change fingerprint) before upsert.
+      findUnique: vi.fn(async ({ where }: any) => {
+        const key = `${where.creatorId_brandId.creatorId}:${where.creatorId_brandId.brandId}`;
+        return store.payoutInfos.get(key) ?? null;
+      }),
       upsert: vi.fn(async ({ where, update, create }: any) => {
         // Simulate network latency so concurrent upserts race
         await new Promise((r) => setTimeout(r, 5));
@@ -129,6 +134,13 @@ vi.mock("@/lib/prisma", () => {
         store.payoutInfos.set(key, rec);
         return rec;
       }),
+    },
+    // S1: the POST route appends an audit row on a payout-destination change.
+    creatorPayoutInfoHistory: {
+      create: vi.fn(async ({ data }: any) => ({
+        ...data,
+        id: `hist-${++store.seq}`,
+      })),
     },
     paymentIntegration: {
       upsert: vi.fn(async ({ where, update, create }: any) => {
@@ -189,6 +201,14 @@ vi.mock("@/lib/payout/paypal-client", () => ({
 vi.mock("@/lib/encrypt", () => ({
   encrypt: (v: string) => `enc(${v})`,
   decrypt: (v: string) => v.replace(/^enc\(|\)$/g, ""),
+}));
+
+// S1: the payout-info routes fingerprint the destination — mock it so no ENCRYPTION_KEY
+// is required and the digest is deterministic.
+vi.mock("@/lib/payout/recipient-fingerprint", () => ({
+  recipientFingerprint: (d: any) =>
+    `fp(${d.method}:${d.paypalEmail ?? ""}:${d.wiseEmail ?? ""}:${d.wisePaymentLink ?? ""})`,
+  maskRecipientEmail: (e: string) => e,
 }));
 
 // Mock getOrCreateBrandCampaign to avoid a complex multi-call fixture
