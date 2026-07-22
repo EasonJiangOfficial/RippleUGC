@@ -43,7 +43,7 @@ function defaultSiteSettings(): SiteSettings {
     payoutLaunchAllowlist: [],
     inspirationAutoRefresh: true,
     inspirationRefreshHour: 3,
-    inspirationMaxScrapePerRun: 100,
+    inspirationMaxScrapePerRun: 150,
     autoRefreshEnabled: true,
     autoRefreshHour: 6,
     refreshOrchestratorHour: null,

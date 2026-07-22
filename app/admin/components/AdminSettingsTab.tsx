@@ -546,16 +546,29 @@ export default function AdminSettingsTab({
                 description="Runs once a day at the hour below"
               />
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                <SettingField
-                  label="Max creators per run"
-                  value={settingsForm.inspirationMaxScrapePerRun}
-                  onChange={(v) =>
-                    onSetSettingsForm({
-                      ...settingsForm,
-                      inspirationMaxScrapePerRun: v,
-                    })
-                  }
-                />
+                <div>
+                  <SettingField
+                    label="Max creators per run"
+                    value={settingsForm.inspirationMaxScrapePerRun}
+                    onChange={(v) =>
+                      onSetSettingsForm({
+                        ...settingsForm,
+                        inspirationMaxScrapePerRun: v,
+                      })
+                    }
+                  />
+                  {/* Per-run cap, not a rotation-wide total — every tick can
+                      only cover this many oldest-scraped stray creators. If
+                      the stray-creator pool exceeds this number, EVERY tick
+                      saturates it and fires a daily
+                      INSPIRATION_ROTATION_SATURATED alert. Raise this above
+                      the current stray count to clear a persistent warning. */}
+                  <p className="mt-1 text-xs text-themed-dim">
+                    Per run, not total. Raise above your stray-creator count
+                    if you see recurring &quot;rotation saturated&quot;
+                    alerts.
+                  </p>
+                </div>
               </div>
             </SettingsGroup>
 
