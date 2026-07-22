@@ -56,16 +56,21 @@ vi.mock("@/components/brand/BrandCreatorsLeaderboard", () => ({
   BrandCreatorsLeaderboard: ({
     creators,
     onRemove,
+    onStatusChange,
   }: {
     creators: Array<{ id: string }>;
     onRemove?: (id: string) => void;
+    onStatusChange?: (id: string, statusId: string | null) => void;
   }) => (
     <div data-testid="leaderboard">
       {creators.length}
       {creators.map((c) => (
-        <button key={c.id} onClick={() => onRemove?.(c.id)}>
-          {`remove-${c.id}`}
-        </button>
+        <div key={c.id}>
+          <button onClick={() => onRemove?.(c.id)}>{`remove-${c.id}`}</button>
+          <button onClick={() => onStatusChange?.(c.id, "s1")}>
+            {`status-${c.id}`}
+          </button>
+        </div>
       ))}
     </div>
   ),
@@ -131,6 +136,68 @@ function creatorsCalls(fn: ReturnType<typeof vi.fn>): number {
 
 beforeEach(() => {
   vi.unstubAllGlobals();
+});
+
+describe("BrandCreatorsPage · member status tenant context", () => {
+  it("uses brand-scoped URLs for definitions and assignment", async () => {
+    const creator = {
+      id: "c1",
+      name: "Casey",
+      email: "casey@example.com",
+      image: null,
+      username: null,
+      totalViews: 0,
+      videoCount: 0,
+      connectedAccountCount: 0,
+      platforms: [],
+      totalPaid: 0,
+      joinedAt: new Date().toISOString(),
+      publicProfileUrl: null,
+      status: null,
+    };
+    const fn = vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
+      const u = String(url);
+      if (u.includes("/api/brand/campaign")) {
+        return { ok: true, json: async () => ({ inviteCode: "CODE1234" }) };
+      }
+      if (u.includes("/api/brand/creators")) {
+        return { ok: true, json: async () => ({ creators: [creator] }) };
+      }
+      if (u.startsWith("/api/org/member-statuses")) {
+        return {
+          ok: true,
+          json: async () => ({
+            statuses: [{ id: "s1", label: "Active", color: "#112233" }],
+          }),
+        };
+      }
+      if (u.startsWith("/api/org/members/") && init?.method === "PATCH") {
+        return { ok: true, json: async () => ({ status: null }) };
+      }
+      throw new Error(`unexpected fetch: ${u}`);
+    });
+    vi.stubGlobal("fetch", fn);
+
+    renderPage();
+    fireEvent.click(await screen.findByText("status-c1"));
+
+    await waitFor(() => {
+      expect(
+        fn.mock.calls.some(
+          (call) =>
+            String(call[0]) ===
+              "/api/org/members/c1/status?orgKind=brand" &&
+            (call[1] as RequestInit | undefined)?.method === "PATCH",
+        ),
+      ).toBe(true);
+    });
+    expect(
+      fn.mock.calls.some(
+        (call) =>
+          String(call[0]) === "/api/org/member-statuses?orgKind=brand",
+      ),
+    ).toBe(true);
+  });
 });
 
 describe("BrandCreatorsPage · load failure", () => {

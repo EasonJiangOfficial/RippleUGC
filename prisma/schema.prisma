@@ -350,6 +350,7 @@ model User {
   weeklyGoals            WeeklyGoal[]             @relation("CreatorWeeklyGoals")
   orgWeeklyGoals         WeeklyGoal[]             @relation("OrgWeeklyGoals")
   brandMonthlyDownloads  BrandMonthlyDownloads[]  @relation("BrandMonthlyDownloads")
+  memberStatusDefinitions MemberStatusDefinition[] @relation("OrgMemberStatusDefinitions")
   brandInvites           BrandInvite[]            @relation("BrandInvitesCreated")
   teamInvitesCreated     TeamInvite[]             @relation("TeamInvitesCreated")
   brandPayCycles         PayCycle[]               @relation("BrandPayCycles")
@@ -2312,12 +2313,42 @@ model BrandMembership {
   preferredEditorUserId String?
   preferredEditor       User?   @relation("PreferredEditorMembership", fields: [preferredEditorUserId], references: [id], onDelete: SetNull)
 
+  // Org-assigned member status (leader/manager-set, org-private). Points at one
+  // of the org's own MemberStatusDefinition rows; deleting a definition clears
+  // every assignment via SetNull (never blocks the delete).
+  statusId String?
+  status   MemberStatusDefinition? @relation(fields: [statusId], references: [id], onDelete: SetNull)
+
   brand   User @relation("BrandMembers", fields: [brandId], references: [id], onDelete: Cascade)
   creator User @relation("CreatorMemberships", fields: [creatorId], references: [id], onDelete: Cascade)
 
   @@unique([brandId, creatorId])
   @@index([brandId])
   @@index([creatorId])
+  @@index([statusId])
+}
+
+// ─── Member status definitions (org-custom card statuses) ────────────────────
+
+/// An org-defined custom status a brand/community team can set on each member's
+/// card (e.g. "Onboarding", "Active", "Paused"). Org-scoped: `orgId` is the
+/// brand/community User id; labels are unique per org (case-insensitivity is
+/// enforced at the API boundary; the DB constraint catches exact duplicates).
+/// `color` is a "#RRGGBB" hex string, validated app-side. sortOrder = insertion
+/// order (no drag-reorder yet).
+model MemberStatusDefinition {
+  id        String   @id @default(cuid())
+  orgId     String
+  label     String
+  color     String
+  sortOrder Int      @default(0)
+  createdAt DateTime @default(now())
+
+  org         User              @relation("OrgMemberStatusDefinitions", fields: [orgId], references: [id], onDelete: Cascade)
+  memberships BrandMembership[]
+
+  @@unique([orgId, label])
+  @@index([orgId, sortOrder])
 }
 
 // ─── Creator daily view snapshot (day-over-day delta for the Discord digest) ──
