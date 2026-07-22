@@ -44,7 +44,9 @@ const mockFingerprint = vi.hoisted(() =>
   ),
 );
 
-const mockCreateNotification = vi.hoisted(() => vi.fn(async () => ({ ok: true })));
+const mockCreateNotification = vi.hoisted(() =>
+  vi.fn(async (..._a: unknown[]) => ({ ok: true })),
+);
 
 const mockEncrypt = vi.hoisted(() => vi.fn((plaintext: string) => `enc(${plaintext})`));
 const mockDecrypt = vi.hoisted(() =>
@@ -70,7 +72,7 @@ vi.mock("@/lib/encrypt", () => ({
 }));
 
 vi.mock("@/lib/admin/impersonation", () => ({
-  guardAdminImpersonation: (...a: unknown[]) => mockGuardImpersonation(...a),
+  guardAdminImpersonation: () => mockGuardImpersonation(),
 }));
 
 vi.mock("@/lib/payout/recipient-fingerprint", () => ({

@@ -12,7 +12,9 @@ import { NextRequest, NextResponse } from "next/server";
 const mockRequireBrandSession = vi.hoisted(() => vi.fn());
 const mockGuardImpersonation = vi.hoisted(() => vi.fn());
 const mockBlockIfCommunityOrg = vi.hoisted(() => vi.fn());
-const mockCreateNotification = vi.hoisted(() => vi.fn(async () => ({ ok: true })));
+const mockCreateNotification = vi.hoisted(() =>
+  vi.fn(async (..._a: unknown[]) => ({ ok: true })),
+);
 const mockPrisma = vi.hoisted(() => ({
   user: { findUnique: vi.fn() },
   payment: {

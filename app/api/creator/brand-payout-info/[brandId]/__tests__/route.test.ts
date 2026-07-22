@@ -48,7 +48,9 @@ const mockFingerprint = vi.hoisted(() =>
       `fp(${d.method}:${d.paypalEmail ?? ""}:${d.wiseEmail ?? ""}:${d.wisePaymentLink ?? ""})`,
   ),
 );
-const mockCreateNotification = vi.hoisted(() => vi.fn(async () => ({ ok: true })));
+const mockCreateNotification = vi.hoisted(() =>
+  vi.fn(async (..._a: unknown[]) => ({ ok: true })),
+);
 
 vi.mock("@/lib/session", () => ({
   requireSession: (...args: unknown[]) => mockRequireSession(...args),
@@ -62,7 +64,7 @@ vi.mock("@/lib/encrypt", () => ({
 }));
 
 vi.mock("@/lib/admin/impersonation", () => ({
-  guardAdminImpersonation: (...a: unknown[]) => mockGuardImpersonation(...a),
+  guardAdminImpersonation: () => mockGuardImpersonation(),
 }));
 
 vi.mock("@/lib/payout/recipient-fingerprint", () => ({

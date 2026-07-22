@@ -47,19 +47,36 @@ const mockSendWisePayout = vi.hoisted(() => vi.fn());
 // G5 closure: the manual lane now preflights the Wise balance and takes a per-brand
 // spend RESERVATION (shared with the batch) before the send. Default to a large balance
 // + a granted reservation so the pre-existing tests still reach the claim/send.
+type BalanceProbe = { ok: true; availableUsd: number } | { ok: false; error: string };
+type ManualReservationResult =
+  | { ok: true; reservationId: string; availableCents: number; reservedByOthersCents: number }
+  | {
+      ok: false;
+      reason: "insufficient" | "unknown_balance";
+      availableCents: number | null;
+      requiredCents: number;
+      reservedByOthersCents: number;
+    };
 const mockGetWiseAvailableBalance = vi.hoisted(() =>
-  vi.fn(async () => ({ ok: true, availableUsd: 100_000 })),
+  vi.fn<(...a: unknown[]) => Promise<BalanceProbe>>(async () => ({
+    ok: true,
+    availableUsd: 100_000,
+  })),
 );
 const mockAcquireManualReservation = vi.hoisted(() =>
-  vi.fn(async () => ({
+  vi.fn<(...a: unknown[]) => Promise<ManualReservationResult>>(async () => ({
     ok: true,
     reservationId: "resv-1",
     availableCents: 10_000_000,
     reservedByOthersCents: 0,
   })),
 );
-const mockCommitReservation = vi.hoisted(() => vi.fn(async () => {}));
-const mockReleaseReservation = vi.hoisted(() => vi.fn(async () => {}));
+const mockCommitReservation = vi.hoisted(() =>
+  vi.fn(async (..._a: unknown[]) => {}),
+);
+const mockReleaseReservation = vi.hoisted(() =>
+  vi.fn(async (..._a: unknown[]) => {}),
+);
 
 const mockGuardImpersonation = vi.hoisted(() =>
   vi.fn<() => Promise<Response | null>>(async () => null),
