@@ -3,13 +3,17 @@
  * Read-only "View as" session (codex FINAL F5): the InspirationSection's
  * "Add source" form and the per-manual-source trash button both fire mutations
  * (POST/DELETE /api/campaigns/[id]/inspiration[...]) that the middleware 403s
- * while impersonating. They must be HIDDEN under the SAME read-only signal the
- * tag controls already use (useRefreshTags → readOnly), so a leader is never
- * shown a live-looking control that dead-ends at the middleware.
+ * while impersonating. They must be HIDDEN under a read-only signal.
+ *
+ * inspiration-fix (FIX 5): the user-side tag UI (the previous carrier of this
+ * signal, via GET /api/refresh/tags) was removed. The signal now rides GET
+ * /api/campaigns/[id]/inspiration itself ({ readOnly: true }) — the SAME fetch
+ * that lists sources, so editState resolves atomically with the source list.
  *
  * The read-only signal is `editState !== "editable"`, so BOTH the explicit
- * View-as response ({ readOnly: true }) AND the fail-closed "unknown" state (a
- * pending / non-OK tags fetch) hide the controls. Self (editable) shows them.
+ * View-as response ({ readOnly: true }) AND the fail-closed "unknown" state
+ * (before the first inspiration fetch resolves) hide the controls. Self
+ * (editable) shows them.
  */
 import React from "react";
 import { describe, it, expect, vi, beforeEach } from "vitest";
@@ -54,22 +58,16 @@ const MANUAL_SOURCE = {
 };
 
 /**
- * @param tagsResponder how GET /api/refresh/tags resolves (drives the read-only
- * signal). Non-tags routes are stubbed so the section mounts + lists the source.
+ * @param inspirationResponder how GET /api/campaigns/c1/inspiration resolves —
+ * this single fetch now drives BOTH the source list and the read-only signal
+ * (inspiration-fix / FIX 5). Other routes are stubbed harmlessly.
  */
-function installFetch(tagsResponder: () => Promise<{ ok: boolean; json: () => Promise<unknown> }>) {
+function installFetch(
+  inspirationResponder: () => Promise<{ ok: boolean; json: () => Promise<unknown> }>,
+) {
   fetchMock.mockImplementation((url: string) => {
-    if (url.includes("/api/refresh/tags/assignments")) {
-      return Promise.resolve({ ok: true, json: async () => ({ assignments: {} }) });
-    }
-    if (url.includes("/api/refresh/tags")) {
-      return tagsResponder();
-    }
     if (url.includes("/api/campaigns/c1/inspiration")) {
-      return Promise.resolve({
-        ok: true,
-        json: async () => ({ sources: [MANUAL_SOURCE] }),
-      });
+      return inspirationResponder();
     }
     return Promise.resolve({ ok: true, json: async () => ({}) });
   });
@@ -82,7 +80,9 @@ beforeEach(() => {
 
 describe("InspirationSection — read-only View-as hides source mutations (F5)", () => {
   it("editable (self) session: BOTH the add-source form and the manual trash button render", async () => {
-    installFetch(() => Promise.resolve({ ok: true, json: async () => ({ tags: [] }) }));
+    installFetch(() =>
+      Promise.resolve({ ok: true, json: async () => ({ sources: [MANUAL_SOURCE] }) }),
+    );
     render(<InspirationSection campaignId="c1" />);
 
     await waitFor(() => {
@@ -94,7 +94,10 @@ describe("InspirationSection — read-only View-as hides source mutations (F5)",
 
   it("read-only View-as ({ readOnly: true }): the add-source form AND the manual trash button are hidden", async () => {
     installFetch(() =>
-      Promise.resolve({ ok: true, json: async () => ({ tags: [], readOnly: true }) }),
+      Promise.resolve({
+        ok: true,
+        json: async () => ({ sources: [MANUAL_SOURCE], readOnly: true }),
+      }),
     );
     render(<InspirationSection campaignId="c1" />);
 
@@ -107,15 +110,14 @@ describe("InspirationSection — read-only View-as hides source mutations (F5)",
     expect(screen.queryByTitle("Remove source")).toBeNull();
   });
 
-  it("fail-closed unknown state (tags fetch never resolves): controls stay hidden", async () => {
+  it("fail-closed unknown state (inspiration fetch never resolves): controls stay hidden", () => {
+    // editState + the source list now come from the SAME fetch (FIX 5), so a
+    // pending request means BOTH stay at their initial values — editState
+    // never leaves "unknown" and the mutation controls must never appear,
+    // not even transiently, before a 200 explicitly confirms "editable".
     installFetch(() => new Promise(() => {} /* never resolves */));
     render(<InspirationSection campaignId="c1" />);
 
-    // The inspiration list resolves independently of the tags fetch.
-    await waitFor(() => {
-      expect(screen.getByText("@competitor_ig")).toBeInTheDocument();
-    });
-    // editState is still "unknown" → readOnly → controls withheld.
     expect(screen.queryByPlaceholderText(ADD_SOURCE_PLACEHOLDER)).toBeNull();
     expect(screen.queryByTitle("Remove source")).toBeNull();
   });

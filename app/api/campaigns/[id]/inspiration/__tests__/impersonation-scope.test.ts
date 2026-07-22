@@ -12,6 +12,7 @@ import { NextRequest } from "next/server";
 
 const mocks = vi.hoisted(() => ({
   resolveActingUserId: vi.fn(),
+  impersonationCookiePresent: vi.fn(),
   listCampaignInspirationSources: vi.fn(),
   prisma: {
     campaign: { findFirst: vi.fn(), findUnique: vi.fn() },
@@ -20,6 +21,10 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock("@/lib/community", () => ({
   resolveActingUserId: () => mocks.resolveActingUserId(),
+  // Read-only "View as" cookie-presence signal (FIX 5 — this route now carries
+  // the readOnly flag the tag routes used to). Default: no cookie present;
+  // the `impersonating: true` cases below short-circuit before this is read.
+  impersonationCookiePresent: () => mocks.impersonationCookiePresent(),
 }));
 vi.mock("@/lib/prisma", () => ({ prisma: mocks.prisma }));
 vi.mock("@/lib/refresh/inspiration-read", () => ({
@@ -62,6 +67,7 @@ function viewingAs(scopeOrgId: string) {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  mocks.impersonationCookiePresent.mockResolvedValue(false);
   mocks.listCampaignInspirationSources.mockResolvedValue([
     { id: "src-1", username: "competitor", platform: "TIKTOK" },
   ]);
