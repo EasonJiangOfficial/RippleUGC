@@ -135,6 +135,46 @@ describe("GET /api/brand/creators", () => {
     expect(paymentWhere.brandId).toBe("brand-1");
   });
 
+  it("threads the membership's org-assigned status into the summary (and includes the relation in the SAME read — no N+1)", async () => {
+    seedBrand();
+    const joinedAt = new Date("2024-01-01T00:00:00Z");
+    mocks.prisma.brandMembership.findMany.mockResolvedValue([
+      {
+        creatorId: "creator-A",
+        joinedAt,
+        creator: { id: "creator-A", name: "Alice", email: "a@ex.com", image: null },
+        status: { id: "s1", label: "Onboarding", color: "#112233" },
+      },
+      {
+        creatorId: "creator-B",
+        joinedAt,
+        creator: { id: "creator-B", name: "Bob", email: "b@ex.com", image: null },
+        status: null,
+      },
+    ]);
+    mocks.prisma.connectedAccount.findMany.mockResolvedValue([]);
+
+    const res = await GET(req());
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    const byId = Object.fromEntries(
+      body.creators.map((c: { id: string }) => [c.id, c]),
+    );
+    expect(byId["creator-A"].status).toEqual({
+      id: "s1",
+      label: "Onboarding",
+      color: "#112233",
+    });
+    expect(byId["creator-B"].status).toBeNull();
+
+    // The status relation rides the existing membership query.
+    const membershipCall =
+      mocks.prisma.brandMembership.findMany.mock.calls[0][0];
+    expect(membershipCall.include.status).toEqual({
+      select: { id: true, label: true, color: true },
+    });
+  });
+
   it("returns empty creators array when brand has no members", async () => {
     seedBrand();
     mocks.prisma.brandMembership.findMany.mockResolvedValue([]);
