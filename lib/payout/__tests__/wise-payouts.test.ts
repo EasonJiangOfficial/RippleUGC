@@ -447,6 +447,156 @@ describe("sendWisePayout — funding outcome parsing (G3/F4)", () => {
   });
 });
 
+// Spec 3.1/3.5/S3/S4: the launch-hardening additions — the actual environment stamped on
+// the result, the USD-only guard, and the FINAL emergency-stop gate re-checked before fund.
+describe("sendWisePayout — launch hardening (env, USD-only, beforeFund)", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    global.fetch = vi.fn();
+    process.env.PAYMENT_MODE = "sandbox";
+  });
+  afterEach(() => {
+    delete process.env.PAYMENT_MODE;
+  });
+
+  function queueThroughTransfer(): void {
+    queueFetchResponses([
+      okOutcome({ id: 777 }), // recipient
+      okOutcome({ id: "quote-id-1" }), // quote
+      okOutcome({ id: 5555 }), // transfer
+    ]);
+  }
+
+  it("stamps providerEnvironment SANDBOX on a happy path when PAYMENT_MODE is not live", async () => {
+    setConnectedIntegration(false);
+    queueHappyPath();
+
+    const result = await sendWisePayout(BRAND_ID, baseInput);
+
+    expect(result.ok).toBe(true);
+    expect(result.providerEnvironment).toBe("SANDBOX");
+  });
+
+  it("stamps providerEnvironment LIVE only when the integration is live AND PAYMENT_MODE=live", async () => {
+    process.env.PAYMENT_MODE = "live";
+    setConnectedIntegration(true);
+    queueHappyPath();
+
+    const result = await sendWisePayout(BRAND_ID, baseInput);
+
+    expect(result.providerEnvironment).toBe("LIVE");
+    const firstCallUrl = (global.fetch as unknown as ReturnType<typeof vi.fn>).mock
+      .calls[0][0] as string;
+    expect(firstCallUrl).toContain("api.wise.com");
+  });
+
+  it("stamps providerEnvironment SANDBOX in live mode when the integration is NOT live (sandbox wins)", async () => {
+    process.env.PAYMENT_MODE = "live";
+    setConnectedIntegration(false);
+    queueHappyPath();
+
+    const result = await sendWisePayout(BRAND_ID, baseInput);
+
+    expect(result.providerEnvironment).toBe("SANDBOX");
+    const firstCallUrl = (global.fetch as unknown as ReturnType<typeof vi.fn>).mock
+      .calls[0][0] as string;
+    expect(firstCallUrl).toContain("api.sandbox.transferwise.tech");
+  });
+
+  it("S3: rejects a non-USD currency BEFORE any provider call (no fetch at all)", async () => {
+    setConnectedIntegration(false);
+    const fetchMock = global.fetch as unknown as ReturnType<typeof vi.fn>;
+
+    const result = await sendWisePayout(BRAND_ID, {
+      ...baseInput,
+      // A runtime caller bypassing the "USD" literal type (the S3 currency spoof).
+      currency: "JPY" as unknown as "USD",
+    });
+
+    expect(result.ok).toBe(false);
+    expect(result.error).toMatch(/USD/);
+    expect(fetchMock).not.toHaveBeenCalled();
+    // Not even the integration was loaded — the guard is the very first thing.
+    expect(mockPrisma.paymentIntegration.findFirst).not.toHaveBeenCalled();
+  });
+
+  it("passes the environment as the SECOND arg of onTransferCreated (create-time env stamp)", async () => {
+    setConnectedIntegration(false);
+    queueHappyPath();
+    let envAtHook: string | undefined;
+    const onTransferCreated = vi.fn(async (_id: number, env: string) => {
+      envAtHook = env;
+    });
+
+    await sendWisePayout(BRAND_ID, baseInput, { onTransferCreated });
+
+    expect(onTransferCreated).toHaveBeenCalledWith(5555, "SANDBOX");
+    expect(envAtHook).toBe("SANDBOX");
+  });
+
+  it("beforeFund returning FALSE skips funding: ok:false, haltedBeforeFund, transferId surfaced, only 3 fetches", async () => {
+    setConnectedIntegration(false);
+    queueThroughTransfer();
+    queueFetchResponses([okOutcome({})]); // a fund response is queued but must NOT be consumed
+    const fetchMock = global.fetch as unknown as ReturnType<typeof vi.fn>;
+
+    const result = await sendWisePayout(BRAND_ID, baseInput, {
+      beforeFund: async () => false,
+    });
+
+    expect(result.ok).toBe(false);
+    expect(result.haltedBeforeFund).toBe(true);
+    expect(result.transferId).toBe(5555);
+    expect(result.fundingOutcome).toBeUndefined();
+    // recipient(1) + quote(2) + transfer(3); fund (4) NEVER fired.
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+  });
+
+  it("a THROWING beforeFund fails CLOSED — funding is skipped (a broken kill switch must not fund)", async () => {
+    setConnectedIntegration(false);
+    queueThroughTransfer();
+    queueFetchResponses([okOutcome({})]);
+    const fetchMock = global.fetch as unknown as ReturnType<typeof vi.fn>;
+
+    const result = await sendWisePayout(BRAND_ID, baseInput, {
+      beforeFund: async () => {
+        throw new Error("settings read failed");
+      },
+    });
+
+    expect(result.ok).toBe(false);
+    expect(result.haltedBeforeFund).toBe(true);
+    expect(result.transferId).toBe(5555);
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+  });
+
+  it("beforeFund returning TRUE lets funding proceed (happy path unchanged)", async () => {
+    setConnectedIntegration(false);
+    queueHappyPath();
+    const fetchMock = global.fetch as unknown as ReturnType<typeof vi.fn>;
+
+    const result = await sendWisePayout(BRAND_ID, baseInput, {
+      beforeFund: async () => true,
+    });
+
+    expect(result.ok).toBe(true);
+    expect(result.haltedBeforeFund).toBeUndefined();
+    expect(fetchMock).toHaveBeenCalledTimes(4);
+  });
+
+  it("a 5xx on the FUND call (transfer already created) is AMBIGUOUS, never a false success", async () => {
+    setConnectedIntegration(false);
+    queueThroughTransfer();
+    queueFetchResponses([errOutcome(503, { message: "Service Unavailable" })]);
+
+    const result = await sendWisePayout(BRAND_ID, baseInput);
+
+    expect(result.ok).toBe(false);
+    expect(result.fundingOutcome).toBe("AMBIGUOUS");
+    expect(result.transferId).toBe(5555);
+  });
+});
+
 describe("getWiseTransferStatus", () => {
   beforeEach(() => {
     vi.clearAllMocks();

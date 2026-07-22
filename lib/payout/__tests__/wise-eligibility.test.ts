@@ -20,6 +20,7 @@ import {
   previewWiseEligibilitySplit,
   parseWiseEmail,
   wiseEligibleSetDigest,
+  computeWiseBalanceState,
 } from "@/lib/payout/wise-eligibility";
 
 interface EntrySpec {
@@ -167,6 +168,49 @@ describe("previewWiseEligibilitySplit", () => {
       digest: wiseEligibleSetDigest([]),
     });
     expect(mockPrisma.creatorPayoutInfo.findMany).not.toHaveBeenCalled();
+  });
+});
+
+describe("computeWiseBalanceState — Phase C (gap G3) balance observation", () => {
+  it("sufficient: balance strictly exceeds the eligible total", () => {
+    expect(computeWiseBalanceState(10_000, 6_000)).toBe("sufficient");
+  });
+
+  it("exact-boundary: equal cents is sufficient (>=, matching the batch's own pre-flight)", () => {
+    expect(computeWiseBalanceState(6_000, 6_000)).toBe("sufficient");
+  });
+
+  it("insufficient: balance below the eligible total", () => {
+    expect(computeWiseBalanceState(5_999, 6_000)).toBe("insufficient");
+  });
+
+  it("zero eligible total: any non-negative balance (including zero) is sufficient", () => {
+    expect(computeWiseBalanceState(0, 0)).toBe("sufficient");
+    expect(computeWiseBalanceState(500, 0)).toBe("sufficient");
+  });
+
+  it("null balance (fetch failed) → unknown, never a guess", () => {
+    expect(computeWiseBalanceState(null, 6_000)).toBe("unknown");
+    // Even when the eligible total is 0 — null still means "we don't know",
+    // not "there's nothing to check".
+    expect(computeWiseBalanceState(null, 0)).toBe("unknown");
+  });
+
+  it("NaN balance is guarded → unknown (never coerced into a false 'insufficient')", () => {
+    expect(computeWiseBalanceState(NaN, 6_000)).toBe("unknown");
+  });
+
+  it("non-finite (Infinity) balance is guarded → unknown", () => {
+    expect(computeWiseBalanceState(Infinity, 6_000)).toBe("unknown");
+  });
+
+  it("negative balance is guarded → unknown (a corrupt/unexpected figure, never trusted)", () => {
+    expect(computeWiseBalanceState(-100, 6_000)).toBe("unknown");
+  });
+
+  it("negative or non-finite eligible total is guarded → unknown (defensive; should never occur in practice)", () => {
+    expect(computeWiseBalanceState(10_000, -1)).toBe("unknown");
+    expect(computeWiseBalanceState(10_000, NaN)).toBe("unknown");
   });
 });
 

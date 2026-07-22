@@ -12,6 +12,7 @@ import {
   Loader2,
   AlertCircle,
   Clock,
+  RefreshCw,
 } from "lucide-react";
 import { Card } from "@/components/shadcn/card";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
@@ -26,13 +27,6 @@ import {
   type InspirationOrigin,
 } from "@/lib/inspiration/partition-by-origin";
 import { isCampaignSourceScraping } from "@/lib/inspiration/campaign-videos";
-import {
-  useRefreshTags,
-  InspirationSourceTagBadges,
-  InspirationSourceTagPicker,
-  InspirationTagManager,
-  type RefreshTag,
-} from "./InspirationSourceTags";
 
 interface InspirationVideo {
   id: string;
@@ -75,25 +69,13 @@ function renderSourceChip(
     scrapingSourceIds: Set<string>;
     deletingSourceId: string | null;
     onDelete?: (id: string) => void;
-    tagAssignments?: Record<string, RefreshTag[]>;
-    availableTags?: RefreshTag[];
-    onTagAssignmentChange?: (publicCreatorId: string, next: RefreshTag[]) => void;
-    editableTags?: boolean;
+    retryingSourceId?: string | null;
+    /** Re-enqueue an errored source's scrape (renders ONLY on errored chips). */
+    onRetry?: (id: string) => void;
   },
 ) {
-  const {
-    scrapingSourceIds,
-    deletingSourceId,
-    onDelete,
-    tagAssignments,
-    availableTags,
-    onTagAssignmentChange,
-    editableTags,
-  } = opts;
-  const assignedTags =
-    source.publicCreatorId && tagAssignments
-      ? (tagAssignments[source.publicCreatorId] ?? [])
-      : [];
+  const { scrapingSourceIds, deletingSourceId, onDelete, retryingSourceId, onRetry } =
+    opts;
   return (
     <div
       key={source.id}
@@ -121,18 +103,24 @@ function renderSourceChip(
       ) : (
         <span className="text-[10px] text-themed/40">{source.videos.length} videos</span>
       )}
-      <InspirationSourceTagBadges tags={assignedTags} />
-      {editableTags &&
-        source.publicCreatorId &&
-        availableTags &&
-        onTagAssignmentChange && (
-          <InspirationSourceTagPicker
-            publicCreatorId={source.publicCreatorId}
-            tags={availableTags}
-            assigned={assignedTags}
-            onAssignmentChange={onTagAssignmentChange}
-          />
-        )}
+      {/* Retry — errored chips only (inspiration-fix): re-enqueues the scrape
+          via POST .../inspiration/[sourceId]/retry instead of the old
+          delete + re-add dance (which burned the 20/hr add cap). */}
+      {onRetry && source.scrapeError && !scrapingSourceIds.has(source.id) && (
+        <button
+          type="button"
+          onClick={() => onRetry(source.id)}
+          disabled={retryingSourceId === source.id}
+          className="text-themed/40 hover:text-blue-400 disabled:cursor-not-allowed transition-colors"
+          title="Retry fetch"
+        >
+          {retryingSourceId === source.id ? (
+            <Loader2 className="w-3 h-3 animate-spin" />
+          ) : (
+            <RefreshCw className="w-3 h-3" />
+          )}
+        </button>
+      )}
       {onDelete && (
         <button
           type="button"
@@ -180,40 +168,24 @@ function renderShowMoreToggle(
     </button>
   );
 }
+/**
+ * Tri-state edit permission for the mutation controls (add form, per-source
+ * trash + retry). FAIL-CLOSED (codex FINAL F5 semantics, previously carried by
+ * useRefreshTags): controls render ONLY once a 200 inspiration GET has
+ * explicitly confirmed the session is editable.
+ *  - "unknown"  → no successful GET yet (pending / failed). Controls HIDDEN.
+ *  - "readonly" → a "View as" session: the GET returned { readOnly: true };
+ *                 every mutation 403s at the middleware.
+ *  - "editable" → a normal session: a 200 response NOT flagged read-only.
+ */
+type EditState = "unknown" | "readonly" | "editable";
+
 export function InspirationSection({ campaignId, compact = false, onUseTranscript, usedVideoId }: InspirationSectionProps) {
-  const {
-    tags: refreshTags,
-    setTags: setRefreshTags,
-    assignments: tagAssignments,
-    setAssignments: setTagAssignments,
-    // Read-only "View as" session — the tag mutation controls all 403 at the
-    // middleware, so hide the create/delete/refresh manager and the per-source
-    // assignment picker (P1-GATE2 F7). Assigned-tag BADGES stay visible.
-    readOnly: tagsReadOnly,
-  } = useRefreshTags(campaignId);
-
-  const handleTagAssignmentChange = useCallback(
-    (publicCreatorId: string, next: RefreshTag[]) => {
-      setTagAssignments((prev) => ({ ...prev, [publicCreatorId]: next }));
-    },
-    [setTagAssignments],
-  );
-
-  const handleTagDeleted = useCallback(
-    (tagId: string) => {
-      setTagAssignments((prev) => {
-        const next: Record<string, RefreshTag[]> = {};
-        for (const [pcId, assigned] of Object.entries(prev)) {
-          const filtered = assigned.filter((t) => t.id !== tagId);
-          if (filtered.length > 0) next[pcId] = filtered;
-        }
-        return next;
-      });
-    },
-    [setTagAssignments],
-  );
-
   const [expanded, setExpanded] = useState(true);
+  // Read-only "View as" signal — carried on GET /api/campaigns/[id]/inspiration
+  // (cookie-presence parity with the middleware's mutation block) now that the
+  // user-side tag UI (its previous carrier) is gone.
+  const [editState, setEditState] = useState<EditState>("unknown");
   const [sources, setSources] = useState<InspirationSourceData[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -227,6 +199,7 @@ export function InspirationSection({ campaignId, compact = false, onUseTranscrip
   // Scraping state — tracks sources whose videos are still being fetched
   const [scrapingSourceIds, setScrapingSourceIds] = useState<Set<string>>(new Set());
   const [deletingSourceId, setDeletingSourceId] = useState<string | null>(null);
+  const [retryingSourceId, setRetryingSourceId] = useState<string | null>(null);
 
   // Per-section collapse (#191) — manual vs same-campaign lists collapse independently.
   const [showAllManual, setShowAllManual] = useState(false);
@@ -253,6 +226,11 @@ export function InspirationSection({ campaignId, compact = false, onUseTranscrip
       const data = await res.json();
       const fresh: InspirationSourceData[] = data.sources;
       setSources(fresh);
+      // Only an explicit 200 resolves the edit permission (fail closed): a
+      // View-as session sends { readOnly: true }; any other genuine 200 is
+      // editable. A non-OK / thrown request never reaches here, so the state
+      // stays "unknown" → mutation controls hidden.
+      setEditState(data.readOnly === true ? "readonly" : "editable");
       // Seed polling from sources still mid-scrape (see isCampaignSourceScraping).
       setScrapingSourceIds((prev) => {
         const next = new Set(prev);
@@ -283,6 +261,9 @@ export function InspirationSection({ campaignId, compact = false, onUseTranscrip
         const data = await res.json();
         const freshSources: InspirationSourceData[] = data.sources;
         setSources(freshSources);
+        // Keep the edit permission in sync while polling (a View-as session
+        // started mid-poll must drop the mutation controls, and vice versa).
+        setEditState(data.readOnly === true ? "readonly" : "editable");
 
         setScrapingSourceIds((prev) => {
           const still = new Set<string>();
@@ -353,6 +334,41 @@ export function InspirationSection({ campaignId, compact = false, onUseTranscrip
       setDeletingSourceId(null);
     }
   };
+
+  // Retry an errored source (inspiration-fix): re-enqueues the scrape via the
+  // dedicated retry endpoint (no delete + re-add, no 20/hr add-cap burn). On
+  // success the server has cleared scrapeError + lastScrapedAt, so mirror that
+  // locally and seed the polling loop — the chip flips straight to the blue
+  // "Fetching videos…" state until the worker stamps a fresh outcome.
+  const handleRetrySource = async (sourceId: string) => {
+    setRetryingSourceId(sourceId);
+    try {
+      const res = await fetch(
+        `/api/campaigns/${campaignId}/inspiration/${sourceId}/retry`,
+        { method: "POST" },
+      );
+      if (res.ok) {
+        setSources((prev) =>
+          prev.map((s) =>
+            s.id === sourceId ? { ...s, scrapeError: null, lastScrapedAt: null } : s,
+          ),
+        );
+        setScrapingSourceIds((prev) => new Set([...prev, sourceId]));
+      } else {
+        // 409 (nothing to retry — a background scrape already recovered it) or
+        // 429 (rate-limited): re-sync so the chip reflects the server's truth.
+        await fetchSources();
+      }
+    } catch {
+      // Network error — leave the chip as-is; the user can retry again.
+    } finally {
+      setRetryingSourceId(null);
+    }
+  };
+
+  // Mutation controls render only on an explicit "editable" confirmation —
+  // both "unknown" (pending/failed GET) and "readonly" (View-as) hide them.
+  const readOnly = editState !== "editable";
 
   const allVideos = sources.flatMap((s) =>
     s.videos.map((v) => ({ ...v, platform: s.platform, username: s.username }))
@@ -431,10 +447,10 @@ export function InspirationSection({ campaignId, compact = false, onUseTranscrip
 
               {/* Add Source Form — hidden under a read-only "View as" session:
                   its POST /api/campaigns/[id]/inspiration is mutation-blocked at
-                  the middleware, so showing it is the same dead-end live-looking
-                  UI the tag controls already hide (codex FINAL F5). Same signal
-                  (tagsReadOnly) as the tag manager. */}
-              {!tagsReadOnly && (
+                  the middleware, so showing it would be a dead-end live-looking
+                  UI (codex FINAL F5). Signal: the inspiration GET's readOnly
+                  flag (fail-closed tri-state above). */}
+              {!readOnly && (
                 <>
                   <div className="flex items-center gap-2">
                     <input
@@ -480,13 +496,6 @@ export function InspirationSection({ campaignId, compact = false, onUseTranscrip
                 </>
               )}
 
-              <InspirationTagManager
-                tags={refreshTags}
-                onTagsChange={setRefreshTags}
-                onAssignmentsPrune={handleTagDeleted}
-                readOnly={tagsReadOnly}
-              />
-
               {/* Tracked Creators — manually added only (#190) */}
               {(manualSources.length > 0 || campaignSources.length > 0) && lastUpdated && (
                 <div className="flex justify-end">
@@ -515,12 +524,11 @@ export function InspirationSection({ campaignId, compact = false, onUseTranscrip
                         // /api/campaigns/[id]/inspiration/[sourceId], mutation-
                         // blocked at the middleware. Withhold onDelete so the
                         // button never renders (codex FINAL F5) — renderSourceChip
-                        // gates the trash on `onDelete &&`.
-                        onDelete: tagsReadOnly ? undefined : handleDeleteSource,
-                        tagAssignments,
-                        availableTags: refreshTags,
-                        onTagAssignmentChange: handleTagAssignmentChange,
-                        editableTags: !tagsReadOnly,
+                        // gates the trash on `onDelete &&`. Same for retry (a
+                        // POST, equally mutation-blocked).
+                        onDelete: readOnly ? undefined : handleDeleteSource,
+                        retryingSourceId,
+                        onRetry: readOnly ? undefined : handleRetrySource,
                       }),
                     )}
                     {renderShowMoreToggle(
@@ -546,9 +554,11 @@ export function InspirationSection({ campaignId, compact = false, onUseTranscrip
                       renderSourceChip(source, {
                         scrapingSourceIds,
                         deletingSourceId,
-                        tagAssignments,
-                        availableTags: refreshTags,
-                        editableTags: false,
+                        // Campaign-mates are sync-managed (no delete), but an
+                        // errored one is still retryable — same endpoint, same
+                        // read-only withholding.
+                        retryingSourceId,
+                        onRetry: readOnly ? undefined : handleRetrySource,
                       }),
                     )}
                     {renderShowMoreToggle(

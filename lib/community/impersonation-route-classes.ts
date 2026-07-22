@@ -230,6 +230,7 @@ export const IMPERSONATION_ROUTE_CLASSES: Readonly<
   "app/api/campaigns/[id]/documents/route.ts": "no-account-data", // campaign documents (files); no account/post identity
   "app/api/campaigns/[id]/drive-watch/route.ts": "scoped-by-relation", // GET intersects postToAccountIds with accounts on org-controlled campaigns via connectedAccountScopeWhere at read time (r4 directive C); mutations middleware-blocked
   "app/api/campaigns/[id]/feedback/route.ts": "scoped-by-relation", // targets.where.connectedAccount.campaignId.in = programCampaignIds relation predicate; single-campaign guard
+  "app/api/campaigns/[id]/inspiration/[sourceId]/retry/route.ts": "mutation-only (middleware-blocked)", // POST-only re-enqueue of an errored source; no GET handler; middleware 403s all non-GET /api/* under a view-as cookie
   "app/api/campaigns/[id]/inspiration/[sourceId]/route.ts": "mutation-only (middleware-blocked)", // no GET handler; middleware 403s all non-GET /api/* under a view-as cookie
   "app/api/campaigns/[id]/inspiration/[sourceId]/scrape/route.ts": "mutation-only (middleware-blocked)", // no GET handler; middleware 403s all non-GET /api/* under a view-as cookie
   "app/api/campaigns/[id]/inspiration/route.ts": "no-account-data", // inspiration sources on the campaign; no connected-account identity

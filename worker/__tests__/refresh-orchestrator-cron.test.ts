@@ -49,6 +49,23 @@ describe("worker — refresh orchestrator cron", () => {
     expect(tickSrc).toContain("getEffectiveOrchestratorHour");
   });
 
+  // FIX 4 (inspiration-scrape-retry) — the tick must layer inspiration-
+  // refresh's own same-day error-retry decision ON TOP of (never in place
+  // of) decideRefreshOrchestrator, and read/write inspiration-refresh's OWN
+  // heartbeat service for it. Regression tripwire: reverting this wiring
+  // (e.g. deleting the import) drops this to a silent no-op, and this
+  // structural check catches that even without exercising the full tick.
+  it("tick module wires in inspiration-refresh's same-day error-retry decision (FIX 4)", () => {
+    const tickSrc = readFileSync(
+      path.resolve(__dirname, "..", "refresh-orchestrator-tick.ts"),
+      "utf8",
+    );
+    expect(tickSrc).toContain("decideInspirationErrorRetry");
+    expect(tickSrc).toContain("INSPIRATION_ERROR_RETRY_MAX_ATTEMPTS");
+    expect(tickSrc).toContain('readHeartbeat("inspiration-scraper")');
+    expect(tickSrc).toContain('service: "inspiration-scraper"');
+  });
+
   // PR-A item 7 — date-keyed job ids. The metric-refresh cron's enqueue must
   // use utcDateKey(...) rather than Date.now(), so a same-day re-fire is a
   // BullMQ jobId no-op instead of enqueuing a duplicate day's tick.
