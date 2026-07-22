@@ -397,6 +397,12 @@ model User {
   impersonationsAsLeader  ImpersonationSession[] @relation("ImpersonationLeader")
   impersonationsAsCreator ImpersonationSession[] @relation("ImpersonationCreator")
 
+  // "Preview as a team-member role" audit — org owners only. Distinct from
+  // View-as: no creator-data access, read-only, caps the owner's effective
+  // teamRole to a non-owner seat. See lib/org/preview-role.ts.
+  previewRolesAsOrg    PreviewRoleSession[] @relation("PreviewRoleOrg")
+  previewRolesAsTarget PreviewRoleSession[] @relation("PreviewRoleTarget")
+
   // Admin "Log in as" (full act-as) audit — platform admins only. Kept fully
   // distinct from ImpersonationSession: different cookie, different validator,
   // different middleware semantics (mutations allowed, guardrails enforced).
@@ -2452,6 +2458,29 @@ model ImpersonationSession {
   @@index([leaderId])
   @@index([creatorId])
   @@index([leaderId, endedAt]) // fast "is there a live session for this leader?"
+}
+
+// ─── "Preview as a team-member role" audit ──────────────────────────────────
+// An org OWNER previews the permission surface of a non-owner seat (a newly
+// hired MANAGER/CSM/VA/EDITOR). Read-only (middleware non-GET wall) and
+// role-only in effect (caps the owner's teamRole to a non-owner seat) — it
+// exposes NO member data, unlike View-as. `targetUserId` is the live
+// BrandTeamMember seat the preview was started from (banner name + a live-seat
+// re-check on reads); `role` is the seat's display role (VA/EDITOR/MANAGER).
+model PreviewRoleSession {
+  id           String    @id @default(cuid())
+  orgId        String
+  targetUserId String
+  role         String // MANAGER | EDITOR | HEAD_EDITOR | VA (display; the cap is always OWNER→MANAGER)
+  startedAt    DateTime  @default(now())
+  endedAt      DateTime?
+
+  org    User @relation("PreviewRoleOrg", fields: [orgId], references: [id], onDelete: Cascade)
+  target User @relation("PreviewRoleTarget", fields: [targetUserId], references: [id], onDelete: Cascade)
+
+  @@index([orgId])
+  @@index([targetUserId])
+  @@index([orgId, endedAt]) // fast "is there a live preview for this org?"
 }
 
 // ─── Admin impersonation audit ───────────────────────────────────────────────
