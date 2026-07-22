@@ -368,3 +368,115 @@ describe("PATCH /api/admin/settings — wiseAllSendsEnabled emergency stop + pay
     expect(upsert).not.toHaveBeenCalled();
   });
 });
+
+// ─────────────────────────────────────────────────────────────────────────────
+// REGRESSION (P0): the admin panel's "Save settings" button PATCHes the ENTIRE
+// settings form (app/admin/page.tsx → JSON.stringify(settingsForm)), and that form
+// is hydrated verbatim from GET /api/admin/settings. The GET returns
+// `refreshOrchestratorHour: null` (its DB default), so the whole-form body carries
+// that null. The PATCH schema declared it `.optional()` — which accepts `undefined`
+// but REJECTS `null` — so the ENTIRE save 400'd and NOTHING persisted, including the
+// Wise launch switches the owner was toggling. This is why flipping the switches and
+// refreshing showed them OFF again (prod SiteSettings.updatedAt was frozen days before
+// the wise_launch_gate migration — no successful full-form write had landed).
+//
+// These specs replay the EXACT full-form payload the UI sends. They must be GREEN:
+// the save persists the Wise switches + allowlist, and a null refreshOrchestratorHour
+// round-trips WITHOUT clobbering the NON-nullable legacy refresh-hour columns.
+describe("PATCH /api/admin/settings — full settings-form save (the real 'Save settings' flow)", () => {
+  // Mirrors the GET /api/admin/settings response shape that hydrates settingsForm
+  // (SiteSettingsData + the raw columns the spread also emits: id, costOverrides,
+  // updatedAt). brandSeatPriceUsd arrives pre-serialized as a number (toNum).
+  function fullFormBody(
+    overrides: Record<string, unknown> = {},
+  ): Record<string, unknown> {
+    return {
+      id: "default",
+      prePostScrollMin: 5,
+      postPostScrollMin: 5,
+      maxFreeRefreshes: 1,
+      maxProRefreshes: 3,
+      maxMaxRefreshes: 5,
+      viewFreezeDays: 30,
+      maintenanceMode: false,
+      stripeConnectEnabled: true,
+      wiseAutoBatchEnabled: false,
+      wiseAllSendsEnabled: false,
+      payoutLaunchAllowlist: [],
+      inspirationAutoRefresh: true,
+      inspirationRefreshHour: 3,
+      inspirationMaxScrapePerRun: 100,
+      autoRefreshEnabled: true,
+      autoRefreshHour: 6,
+      // The DB default the GET emits — the exact value that broke the save.
+      refreshOrchestratorHour: null,
+      costOverrides: {},
+      brandSeatPriceUsd: 49,
+      brandCalendlyUrl: null,
+      opsAlertEmails: null,
+      updatedAt: "2026-07-18T07:20:33.088Z",
+      ...overrides,
+    };
+  }
+
+  it("saving the full form with BOTH Wise switches ON + an allowlist persists them (200, not 400)", async () => {
+    asAdmin();
+    const res = await PATCH(
+      patchReq(
+        fullFormBody({
+          wiseAutoBatchEnabled: true,
+          wiseAllSendsEnabled: true,
+          payoutLaunchAllowlist: ["brand_abc123"],
+        }),
+      ),
+      undefined,
+    );
+
+    // Before the fix this was 400 (null refreshOrchestratorHour failed .optional()).
+    expect(res.status).toBe(200);
+    expect(upsert).toHaveBeenCalledTimes(1);
+
+    const update = upsert.mock.calls[0][0].update;
+    expect(update.wiseAutoBatchEnabled).toBe(true);
+    expect(update.wiseAllSendsEnabled).toBe(true);
+    expect(update.payoutLaunchAllowlist).toEqual(["brand_abc123"]);
+    // The legacy key is never persisted to Prisma (unknown-arg error post-rename).
+    expect("wisePayoutsEnabled" in update).toBe(false);
+    // Cache invalidated so the toggle takes effect immediately.
+    expect(siteSettingsMock.invalidateSettingsCache).toHaveBeenCalledTimes(1);
+
+    // The echoed row (what a subsequent GET reflects) shows the switches ON.
+    const json = await res.json();
+    expect(json.wiseAutoBatchEnabled).toBe(true);
+    expect(json.wiseAllSendsEnabled).toBe(true);
+    expect(json.payoutLaunchAllowlist).toEqual(["brand_abc123"]);
+  });
+
+  it("a null refreshOrchestratorHour round-trips WITHOUT nulling the non-nullable legacy hours", async () => {
+    asAdmin();
+    const res = await PATCH(patchReq(fullFormBody()), undefined);
+
+    expect(res.status).toBe(200);
+    const update = upsert.mock.calls[0][0].update;
+    // Accepted and passed through (Int? column — null is a valid no-op value)...
+    expect(update.refreshOrchestratorHour).toBeNull();
+    // ...but the null MUST NOT be mirrored into the NON-nullable legacy columns
+    // (that sync only runs for a concrete hour, never for null/undefined).
+    expect(update.inspirationRefreshHour).toBe(3);
+    expect(update.autoRefreshHour).toBe(6);
+  });
+
+  it("a concrete refreshOrchestratorHour still syncs the legacy hours (unchanged behavior)", async () => {
+    asAdmin();
+    const res = await PATCH(
+      patchReq(fullFormBody({ refreshOrchestratorHour: 9 })),
+      undefined,
+    );
+
+    expect(res.status).toBe(200);
+    const update = upsert.mock.calls[0][0].update;
+    expect(update.refreshOrchestratorHour).toBe(9);
+    expect(update.inspirationRefreshHour).toBe(9);
+    expect(update.autoRefreshHour).toBe(9);
+  });
+});
