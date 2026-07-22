@@ -5,8 +5,12 @@
  *  - the WHERE clause matches lib/posts/recover-scheduled.ts's abandoned
  *    predicate exactly, PLUS a >= minAgeMs floor the cron's own alert
  *    bucket intentionally omits;
- *  - cancelAbandonedShell is a CAS update (only claims a row still
- *    SCHEDULED) that writes an audit PostLog and never deletes the row;
+ *  - cancelAbandonedShell's CAS re-checks the FULL abandoned predicate at
+ *    write time (id + status + videoless/targetless + no production marker
+ *    + age floor), not just status — a row that changed between the scan
+ *    and the write (e.g. gained a video, or a campaign/script/reference
+ *    marker) must lose the claim, not get cancelled anyway;
+ *  - it writes an audit PostLog and never deletes the row;
  *  - importing the module never triggers a live run (the main() guard).
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
@@ -91,16 +95,32 @@ describe("cancelAbandonedShell", () => {
     scheduledAt: new Date("2026-07-01T00:00:00Z"),
     createdAt: new Date("2026-06-30T00:00:00Z"),
   };
+  const now = 1_700_000_000_000;
 
-  it("CAS-updates status -> CANCELLED, scoped to id + still-SCHEDULED, and logs an audit PostLog", async () => {
+  it("CAS-updates status -> CANCELLED, scoped to id + the FULL abandoned predicate (not just status), and logs an audit PostLog", async () => {
     mocks.prisma.scheduledPost.updateMany.mockResolvedValue({ count: 1 });
 
-    const won = await cancelAbandonedShell(row);
+    const won = await cancelAbandonedShell(row, now, SEVEN_DAYS_MS);
 
     expect(won).toBe(true);
     expect(mocks.prisma.scheduledPost.updateMany).toHaveBeenCalledWith({
-      where: { id: "post-1", status: "SCHEDULED" },
+      where: {
+        id: "post-1",
+        ...buildAbandonedShellWhere(now, SEVEN_DAYS_MS),
+      },
       data: { status: "CANCELLED" },
+    });
+    // The write-time where-clause must re-check every field the scan-time
+    // predicate does — not merely `status` — closing the TOCTOU gap where a
+    // row could gain a video/targets or a production marker between the
+    // scan and the write while remaining SCHEDULED.
+    const casWhere = mocks.prisma.scheduledPost.updateMany.mock.calls[0][0].where;
+    expect(casWhere).toMatchObject({
+      OR: [{ videoId: null }, { targets: { none: {} } }],
+      campaignId: null,
+      ultraScriptDroppedAt: null,
+      script: null,
+      referenceVideoId: null,
     });
     expect(mocks.prisma.postLog.create).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -114,7 +134,7 @@ describe("cancelAbandonedShell", () => {
 
   it("never deletes the row (delete/deleteMany are never called)", async () => {
     mocks.prisma.scheduledPost.updateMany.mockResolvedValue({ count: 1 });
-    await cancelAbandonedShell(row);
+    await cancelAbandonedShell(row, now, SEVEN_DAYS_MS);
     expect(
       (mocks.prisma.scheduledPost as Record<string, unknown>).delete,
     ).toBeUndefined();
@@ -126,7 +146,19 @@ describe("cancelAbandonedShell", () => {
   it("returns false and skips the audit log when the CAS loses the claim (row no longer SCHEDULED)", async () => {
     mocks.prisma.scheduledPost.updateMany.mockResolvedValue({ count: 0 });
 
-    const won = await cancelAbandonedShell(row);
+    const won = await cancelAbandonedShell(row, now, SEVEN_DAYS_MS);
+
+    expect(won).toBe(false);
+    expect(mocks.prisma.postLog.create).not.toHaveBeenCalled();
+  });
+
+  it("returns false and skips the audit log when the row no longer matches the abandoned predicate (e.g. a video/marker was added since the scan), even though status is still SCHEDULED", async () => {
+    // A real DB's updateMany filters the row out server-side because the
+    // strengthened where-clause now re-checks videoId/targets/markers, not
+    // just status — simulate that outcome directly: count 0.
+    mocks.prisma.scheduledPost.updateMany.mockResolvedValue({ count: 0 });
+
+    const won = await cancelAbandonedShell(row, now, SEVEN_DAYS_MS);
 
     expect(won).toBe(false);
     expect(mocks.prisma.postLog.create).not.toHaveBeenCalled();
@@ -135,11 +167,12 @@ describe("cancelAbandonedShell", () => {
   it("is idempotent: re-cancelling an already-CANCELLED row loses the CAS and is a no-op", async () => {
     // First call succeeds...
     mocks.prisma.scheduledPost.updateMany.mockResolvedValueOnce({ count: 1 });
-    expect(await cancelAbandonedShell(row)).toBe(true);
+    expect(await cancelAbandonedShell(row, now, SEVEN_DAYS_MS)).toBe(true);
 
     // ...a second call against the same row (now CANCELLED, not SCHEDULED)
-    // loses the CAS, matching real Prisma semantics for `where: { status: "SCHEDULED" }`.
+    // loses the CAS, matching real Prisma semantics for a where-clause that
+    // requires `status: "SCHEDULED"`.
     mocks.prisma.scheduledPost.updateMany.mockResolvedValueOnce({ count: 0 });
-    expect(await cancelAbandonedShell(row)).toBe(false);
+    expect(await cancelAbandonedShell(row, now, SEVEN_DAYS_MS)).toBe(false);
   });
 });

@@ -23,9 +23,13 @@
  * IDEMPOTENT: a CANCELLED row never matches `status: "SCHEDULED"` again, so
  * re-running this script (with or without --execute) after a successful
  * --execute run finds nothing left to do for those rows. Each cancel is also
- * individually CAS-guarded (`where: { id, status: "SCHEDULED" }`) so a row
- * that got filled in and re-enqueued between the scan and the write is never
- * clobbered.
+ * individually CAS-guarded on the FULL abandoned predicate re-evaluated at
+ * write time (id + status SCHEDULED + still videoless/targetless + still no
+ * production marker + still past the age floor) — not just `status`, so a
+ * row that gained a video/targets or a production marker between the scan
+ * and the write (e.g. a human filled it in, or Ultra dropped a script into
+ * it, while it happened to still be SCHEDULED) loses the claim instead of
+ * being wrongly cancelled.
  *
  * Usage:
  *   npx dotenv -e .env.local -- npx tsx scripts/cleanup-abandoned-shells.ts             # dry run (default)
@@ -94,15 +98,21 @@ export async function findAbandonedShells(
 }
 
 /**
- * Cancel one abandoned shell. CAS-guarded on `status` still being SCHEDULED
- * so a row that changed between the scan and this call (e.g. a human filled
- * it in) is never clobbered. Returns true iff this call won the claim.
+ * Cancel one abandoned shell. CAS-guarded on the FULL abandoned predicate
+ * (id + status SCHEDULED + still videoless/targetless + still no production
+ * marker + still past the age floor) re-evaluated AT WRITE TIME, not merely
+ * `status` — a row that gained a video/targets or a production marker
+ * between the scan and this call while remaining SCHEDULED (e.g. a human
+ * filled it in) must lose the claim, not get cancelled anyway. Returns true
+ * iff this call won the claim.
  */
 export async function cancelAbandonedShell(
   row: AbandonedShellCandidate,
+  now: number = Date.now(),
+  minAgeMs: number = CLEANUP_MIN_AGE_MS,
 ): Promise<boolean> {
   const claim = await prisma.scheduledPost.updateMany({
-    where: { id: row.id, status: "SCHEDULED" },
+    where: { id: row.id, ...buildAbandonedShellWhere(now, minAgeMs) },
     data: { status: "CANCELLED" },
   });
   if (claim.count === 0) return false;
@@ -158,7 +168,7 @@ async function main(): Promise<void> {
 
   let cancelled = 0;
   for (const row of candidates) {
-    if (await cancelAbandonedShell(row)) cancelled += 1;
+    if (await cancelAbandonedShell(row, now)) cancelled += 1;
   }
   console.log(
     `[cleanup-abandoned-shells] cancelled ${cancelled}/${candidates.length} row(s) ✓`,
