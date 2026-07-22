@@ -1,8 +1,11 @@
 /**
- * Tests for the dynamic "Close Cycle" button label. The button should only
- * promise "+ Pay Creators" when closing the cycle actually auto-pays via Stripe
- * Connect — i.e. the global toggle is ON (funding-source probe OK) AND the brand
- * has an ACTIVE Connect funding source.
+ * WISE-DESIGN-SPEC.md 2.3 / 4.1 / 7.1 — CTA copy contract for the close-cycle
+ * button and confirm modal.
+ *
+ * Codex G2 regression: the button used to read "Close Cycle + Pay Creators"
+ * for every auto-pay-eligible route. The contract is now exactly
+ * "Close and Pay Cycle" when ready, "Close Cycle" otherwise — never the old
+ * string, anywhere.
  */
 import { describe, it, expect } from "vitest";
 import {
@@ -10,7 +13,11 @@ import {
   closeCycleButtonLabel,
   routeAutoPays,
   manualPayoutRemainderLine,
+  resolveCloseCycleState,
+  type CloseCycleStateInput,
 } from "@/lib/brand/close-cycle-label";
+
+const OLD_BUG_STRING = "Close Cycle + Pay Creators";
 
 describe("deriveConnectAutoPay", () => {
   it("true only when the probe is OK AND status is ACTIVE", () => {
@@ -37,19 +44,19 @@ describe("deriveConnectAutoPay", () => {
   });
 });
 
-describe("closeCycleButtonLabel", () => {
-  it("promises payment when Connect auto-pay is active", () => {
-    expect(closeCycleButtonLabel(true)).toBe("Close Cycle + Pay Creators");
+describe("closeCycleButtonLabel (Codex G2 fix)", () => {
+  it('is exactly "Close and Pay Cycle" when auto-pay is active', () => {
+    expect(closeCycleButtonLabel(true)).toBe("Close and Pay Cycle");
   });
 
-  it("is the plain close label when auto-pay is not active (legacy manual payout)", () => {
+  it('is exactly "Close Cycle" when auto-pay is not active (legacy manual payout)', () => {
     expect(closeCycleButtonLabel(false)).toBe("Close Cycle");
   });
 
   it("maps the two Connect-readiness signals end-to-end", () => {
     expect(
       closeCycleButtonLabel(deriveConnectAutoPay({ ok: true, status: "ACTIVE" })),
-    ).toBe("Close Cycle + Pay Creators");
+    ).toBe("Close and Pay Cycle");
     expect(
       closeCycleButtonLabel(
         deriveConnectAutoPay({ ok: true, status: "NOT_STARTED" }),
@@ -58,6 +65,11 @@ describe("closeCycleButtonLabel", () => {
     expect(
       closeCycleButtonLabel(deriveConnectAutoPay({ ok: false })),
     ).toBe("Close Cycle");
+  });
+
+  it("never returns the retired Codex G2 string for any boolean input", () => {
+    expect(closeCycleButtonLabel(true)).not.toBe(OLD_BUG_STRING);
+    expect(closeCycleButtonLabel(false)).not.toBe(OLD_BUG_STRING);
   });
 });
 
@@ -75,7 +87,7 @@ describe("routeAutoPays (Codex F7)", () => {
     // The bug: the label keyed on Connect autopay only, so a WISE_BATCH brand saw
     // the plain "Close Cycle" while the modal promised auto-pay.
     expect(closeCycleButtonLabel(routeAutoPays("WISE_BATCH"))).toBe(
-      "Close Cycle + Pay Creators",
+      "Close and Pay Cycle",
     );
     expect(closeCycleButtonLabel(routeAutoPays("LEGACY_MANUAL"))).toBe(
       "Close Cycle",
@@ -90,12 +102,203 @@ describe("manualPayoutRemainderLine (Codex F8)", () => {
     expect(manualPayoutRemainderLine(Number.NaN)).toBeNull();
   });
 
-  it("renders the exact count and pluralization", () => {
+  it("renders the exact count and pluralization (singular)", () => {
     expect(manualPayoutRemainderLine(1)).toBe(
       "1 creator using other payout methods will remain for manual payout.",
     );
+  });
+
+  it("renders the exact count and pluralization (plural)", () => {
     expect(manualPayoutRemainderLine(4)).toBe(
       "4 creators using other payout methods will remain for manual payout.",
     );
+  });
+});
+
+describe("resolveCloseCycleState (WISE-DESIGN-SPEC 4.1 table)", () => {
+  const base: CloseCycleStateInput = {
+    route: null,
+    eligibleCount: 0,
+    totalDebitCents: 0,
+    previewError: false,
+  };
+
+  it("LEGACY_MANUAL -> Close Cycle, enabled, body states no creators paid now", () => {
+    const result = resolveCloseCycleState({
+      ...base,
+      route: "LEGACY_MANUAL",
+      eligibleCount: 3,
+      totalDebitCents: 5000,
+    });
+    expect(result).toEqual({
+      label: "Close Cycle",
+      enabled: true,
+      bodyCopyKey: "legacyManual",
+    });
+  });
+
+  it("CONNECT, totalDebitCents > 0 -> Close and Pay Cycle, enabled", () => {
+    const result = resolveCloseCycleState({
+      ...base,
+      route: "CONNECT",
+      eligibleCount: 5,
+      totalDebitCents: 12345,
+    });
+    expect(result).toEqual({
+      label: "Close and Pay Cycle",
+      enabled: true,
+      bodyCopyKey: "connectReady",
+    });
+  });
+
+  it("WISE_BATCH, eligibleCount > 0, balanceState=sufficient -> Close and Pay Cycle, enabled", () => {
+    const result = resolveCloseCycleState({
+      ...base,
+      route: "WISE_BATCH",
+      eligibleCount: 2,
+      totalDebitCents: 1000,
+      balanceState: "sufficient",
+    });
+    expect(result).toEqual({
+      label: "Close and Pay Cycle",
+      enabled: true,
+      bodyCopyKey: "wiseSufficient",
+    });
+  });
+
+  it("WISE_BATCH, balanceState=insufficient -> Close and Pay Cycle, DISABLED", () => {
+    const result = resolveCloseCycleState({
+      ...base,
+      route: "WISE_BATCH",
+      eligibleCount: 2,
+      totalDebitCents: 1000,
+      balanceState: "insufficient",
+    });
+    expect(result).toEqual({
+      label: "Close and Pay Cycle",
+      enabled: false,
+      bodyCopyKey: "wiseInsufficientOrUnknown",
+    });
+  });
+
+  it("WISE_BATCH, balanceState=unknown -> Close and Pay Cycle, DISABLED", () => {
+    const result = resolveCloseCycleState({
+      ...base,
+      route: "WISE_BATCH",
+      eligibleCount: 2,
+      totalDebitCents: 1000,
+      balanceState: "unknown",
+    });
+    expect(result).toEqual({
+      label: "Close and Pay Cycle",
+      enabled: false,
+      bodyCopyKey: "wiseInsufficientOrUnknown",
+    });
+  });
+
+  it("WISE_BATCH with balanceState omitted fails closed (treated as unknown)", () => {
+    const result = resolveCloseCycleState({
+      ...base,
+      route: "WISE_BATCH",
+      eligibleCount: 2,
+      totalDebitCents: 1000,
+    });
+    expect(result.enabled).toBe(false);
+    expect(result.bodyCopyKey).toBe("wiseInsufficientOrUnknown");
+  });
+
+  it("WISE_BATCH, eligibleCount=0 -> Close Cycle, enabled (zero-eligible)", () => {
+    const result = resolveCloseCycleState({
+      ...base,
+      route: "WISE_BATCH",
+      eligibleCount: 0,
+      totalDebitCents: 0,
+      balanceState: "sufficient",
+    });
+    expect(result).toEqual({
+      label: "Close Cycle",
+      enabled: true,
+      bodyCopyKey: "zeroEligible",
+    });
+  });
+
+  it("CONNECT, totalDebitCents=0 -> Close Cycle, enabled (zero-eligible)", () => {
+    const result = resolveCloseCycleState({
+      ...base,
+      route: "CONNECT",
+      eligibleCount: 3,
+      totalDebitCents: 0,
+    });
+    expect(result).toEqual({
+      label: "Close Cycle",
+      enabled: true,
+      bodyCopyKey: "zeroEligible",
+    });
+  });
+
+  it("preview error -> Close and Pay Cycle DISABLED, never auto-pay copy", () => {
+    const result = resolveCloseCycleState({
+      ...base,
+      route: "WISE_BATCH",
+      eligibleCount: 5,
+      totalDebitCents: 5000,
+      balanceState: "sufficient",
+      previewError: true,
+    });
+    expect(result).toEqual({
+      label: "Close and Pay Cycle",
+      enabled: false,
+      bodyCopyKey: "previewError",
+    });
+  });
+
+  it("unresolved route (null) -> Close and Pay Cycle DISABLED, never auto-pay copy", () => {
+    const result = resolveCloseCycleState({
+      ...base,
+      route: null,
+      eligibleCount: 5,
+      totalDebitCents: 5000,
+    });
+    expect(result).toEqual({
+      label: "Close and Pay Cycle",
+      enabled: false,
+      bodyCopyKey: "previewError",
+    });
+  });
+
+  it("never returns the retired Codex G2 string for any resolved state", () => {
+    const routes: Array<CloseCycleStateInput["route"]> = [
+      "CONNECT",
+      "WISE_BATCH",
+      "LEGACY_MANUAL",
+      null,
+    ];
+    const balanceStates: Array<CloseCycleStateInput["balanceState"]> = [
+      "sufficient",
+      "insufficient",
+      "unknown",
+      undefined,
+    ];
+    for (const route of routes) {
+      for (const balanceState of balanceStates) {
+        for (const previewError of [true, false]) {
+          for (const eligibleCount of [0, 5]) {
+            for (const totalDebitCents of [0, 1000]) {
+              const result = resolveCloseCycleState({
+                route,
+                eligibleCount,
+                totalDebitCents,
+                balanceState,
+                previewError,
+              });
+              expect(result.label).not.toBe(OLD_BUG_STRING);
+              expect(["Close Cycle", "Close and Pay Cycle"]).toContain(
+                result.label,
+              );
+            }
+          }
+        }
+      }
+    }
   });
 });
