@@ -55,6 +55,8 @@ export interface CommunityCreatorRow extends CommunityMemberRow {
   portfolioUrl: string | null;
   /** Currently-active campaign↔brand deal chips (community-as-brand excluded). */
   deals: CommunityCreatorDeal[];
+  /** Org-assigned member status (BrandMembership.statusId), or null. */
+  status: { id: string; label: string; color: string } | null;
 }
 
 export interface CommunityCreatorsResponse {
@@ -177,7 +179,13 @@ export async function GET() {
       getMarketplaceAbout(memberIds),
       prisma.brandMembership.findMany({
         where: { brandId: leader.communityId, creatorId: { in: memberIds } },
-        select: { creatorId: true, portfolioUrl: true },
+        select: {
+          creatorId: true,
+          portfolioUrl: true,
+          // Org-assigned member status — included in the SAME membership read
+          // (no extra query, no N+1).
+          status: { select: { id: true, label: true, color: true } },
+        },
       }),
     ]);
 
@@ -215,6 +223,9 @@ export async function GET() {
   const portfolioUrlByMember = new Map(
     memberPortfolios.map((m) => [m.creatorId, m.portfolioUrl]),
   );
+  const statusByMember = new Map(
+    memberPortfolios.map((m) => [m.creatorId, m.status ?? null]),
+  );
 
   const creators: CommunityCreatorRow[] = rows.map((row) => {
     const cf = creatorFieldsById.get(row.creatorId);
@@ -248,6 +259,7 @@ export async function GET() {
       accounts,
       portfolioUrl: membershipUrl ?? canonicalSlugUrl,
       deals: dealsByMember.get(row.creatorId) ?? [],
+      status: statusByMember.get(row.creatorId) ?? null,
     };
   });
 

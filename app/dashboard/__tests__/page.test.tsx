@@ -27,7 +27,14 @@
  */
 import React from "react";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { render, screen, waitFor, cleanup } from "@testing-library/react";
+import {
+  render,
+  screen,
+  waitFor,
+  cleanup,
+  fireEvent,
+  within,
+} from "@testing-library/react";
 
 // ── framer-motion: deterministic passthrough (no rAF-driven springs) ───────
 vi.mock("framer-motion", () => {
@@ -87,9 +94,43 @@ vi.mock("next-auth/react", () => ({
   useSession: () => ({ data: { user: { name: "Jess" } } }),
 }));
 
+// Stateful navigation mock: the page derives its analytics-range state FROM
+// the URL (?range / ?from&to) and persists via router.replace — so the mock
+// backs useSearchParams with a tiny external store that replace() updates,
+// re-rendering subscribers exactly like the real App Router hook.
+const nav = vi.hoisted(() => {
+  let params = new URLSearchParams();
+  const listeners = new Set<() => void>();
+  return {
+    reset(qs = "") {
+      params = new URLSearchParams(qs);
+    },
+    replace(url: string) {
+      params = new URLSearchParams(url.split("?")[1] ?? "");
+      listeners.forEach((l) => l());
+    },
+    snapshot: () => params,
+    subscribe(l: () => void) {
+      listeners.add(l);
+      return () => listeners.delete(l);
+    },
+    replaceCalls: [] as string[],
+  };
+});
+
 vi.mock("next/navigation", () => ({
-  useSearchParams: () => new URLSearchParams(),
-  useRouter: () => ({ push: vi.fn(), replace: vi.fn() }),
+  usePathname: () => "/dashboard",
+  useSearchParams: () => {
+    const ReactLib = require("react");
+    return ReactLib.useSyncExternalStore(nav.subscribe, nav.snapshot);
+  },
+  useRouter: () => ({
+    push: vi.fn(),
+    replace: (url: string) => {
+      nav.replaceCalls.push(url);
+      nav.replace(url);
+    },
+  }),
 }));
 
 vi.mock("@/lib/toast-context", () => ({
@@ -248,6 +289,8 @@ function stubFetch() {
 beforeEach(() => {
   topVideosProps.current = null;
   latestPostsProps.current = null;
+  nav.reset();
+  nav.replaceCalls.length = 0;
   stubFetch();
 });
 afterEach(() => {
@@ -344,6 +387,225 @@ describe("DashboardPage — custom modules replaced by the SHARED sections (owne
           !u.includes("views-by-campaign"),
       );
     expect(dashboardCalls.length).toBe(1);
+  });
+});
+
+// ── Page-level analytics range selector (owner: "add a selector for time
+//    frame, 1d, 1 week, 2weeks, 1 month, custom … it toggles all the
+//    analytics") ─────────────────────────────────────────────────────────────
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+function fetchUrls(): string[] {
+  return vi.mocked(fetch).mock.calls.map((c) => String(c[0]));
+}
+
+/** Bare /api/dashboard payload GETs (excludes the sibling endpoints). */
+function payloadUrls(): string[] {
+  return fetchUrls().filter(
+    (u) =>
+      u.startsWith("/api/dashboard") &&
+      !u.includes("top-videos") &&
+      !u.includes("latest-posts") &&
+      !u.includes("instagram-insights") &&
+      !u.includes("views-by-campaign"),
+  );
+}
+
+function rangeGroup() {
+  return within(screen.getByRole("group", { name: "Analytics range" }));
+}
+
+describe("DashboardPage — page-level analytics range selector", () => {
+  it("renders the 1d/1w/2w/1m/All time/Custom pills with All time active; default load carries NO window params", async () => {
+    render(<DashboardPage />);
+    await waitFor(() =>
+      expect(
+        screen.getByRole("group", { name: "Analytics range" }),
+      ).toBeTruthy(),
+    );
+    const group = rangeGroup();
+    for (const label of ["1d", "1w", "2w", "1m", "All time", "Custom"]) {
+      expect(group.getByText(label)).toBeInTheDocument();
+    }
+    expect(group.getByText("All time")).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+    // The default (all-time) payload GET is the bare historical URL.
+    expect(payloadUrls()).toEqual(["/api/dashboard"]);
+    // Default label honesty: the all-time via-Ripple tile keeps "(7d)".
+    expect(screen.getByText("Via Ripple (7d)")).toBeInTheDocument();
+  });
+
+  it("the Views-by-Campaign card's own 7d/30d/90d selector is GONE; All time fetches its widest range=90 grid", async () => {
+    render(<DashboardPage />);
+    await waitFor(() =>
+      expect(screen.getByText("Views by Campaign")).toBeTruthy(),
+    );
+    expect(screen.queryByText("7d")).toBeNull();
+    expect(screen.queryByText("30d")).toBeNull();
+    expect(screen.queryByText("90d")).toBeNull();
+    const vbc = fetchUrls().filter((u) => u.includes("views-by-campaign"));
+    expect(vbc).toEqual(["/api/dashboard/views-by-campaign?range=90"]);
+  });
+
+  it("hands the Top-videos card a controlled range (its own tabs move to the page level)", async () => {
+    render(<DashboardPage />);
+    await waitFor(() => expect(screen.getByTestId("top-videos")).toBeTruthy());
+    expect(topVideosProps.current?.controlledRange).toEqual({ range: "all" });
+  });
+
+  it("switching to 1w refetches the payload + views-by-campaign with a trailing 7-day from/to, persists ?range=1w, and fixes the Via Ripple label", async () => {
+    render(<DashboardPage />);
+    await waitFor(() =>
+      expect(
+        screen.getByRole("group", { name: "Analytics range" }),
+      ).toBeTruthy(),
+    );
+
+    fireEvent.click(rangeGroup().getByText("1w"));
+
+    // URL persistence (reloads keep the selection).
+    expect(nav.replaceCalls.at(-1)).toBe("/dashboard?range=1w");
+
+    // Payload refetch carries the trailing 7-day window ending ≈ now.
+    await waitFor(() => {
+      const windowed = payloadUrls().find((u) => u.includes("from="));
+      expect(windowed).toBeDefined();
+    });
+    const windowed = new URL(
+      `http://localhost${payloadUrls().find((u) => u.includes("from="))}`,
+    );
+    const from = Date.parse(windowed.searchParams.get("from")!);
+    const to = Date.parse(windowed.searchParams.get("to")!);
+    expect(to - from).toBe(7 * DAY_MS);
+    expect(Math.abs(Date.now() - to)).toBeLessThan(60_000);
+
+    // Views-by-Campaign follows the SAME window.
+    await waitFor(() => {
+      const vbc = fetchUrls()
+        .filter((u) => u.includes("views-by-campaign"))
+        .at(-1)!;
+      expect(vbc).toContain("from=");
+      expect(vbc).toContain("to=");
+    });
+
+    // The Top-videos controlled window follows too (mapped onto custom bounds).
+    await waitFor(() =>
+      expect(topVideosProps.current?.controlledRange).toMatchObject({
+        range: "custom",
+      }),
+    );
+
+    // Label honesty on the stat strip.
+    expect(await screen.findByText("Via Ripple (1w)")).toBeInTheDocument();
+    expect(screen.queryByText("Via Ripple (7d)")).toBeNull();
+  });
+
+  it("restores a URL-persisted preset on load: ?range=2w windows the FIRST payload fetch (14 days)", async () => {
+    nav.reset("range=2w");
+    render(<DashboardPage />);
+    await waitFor(() =>
+      expect(payloadUrls().some((u) => u.includes("from="))).toBe(true),
+    );
+    const url = new URL(
+      `http://localhost${payloadUrls().find((u) => u.includes("from="))}`,
+    );
+    expect(
+      Date.parse(url.searchParams.get("to")!) -
+        Date.parse(url.searchParams.get("from")!),
+    ).toBe(14 * DAY_MS);
+    // No windowless payload fetch ever fired.
+    expect(payloadUrls().every((u) => u.includes("from="))).toBe(true);
+    // The pill row reflects the restored selection.
+    await waitFor(() =>
+      expect(rangeGroup().getByText("2w")).toHaveAttribute(
+        "aria-pressed",
+        "true",
+      ),
+    );
+  });
+
+  it("custom flow: the Custom pill reveals the two-date picker; only BOTH dates trigger the refetch and the canonical ?from&to URL", async () => {
+    render(<DashboardPage />);
+    await waitFor(() =>
+      expect(
+        screen.getByRole("group", { name: "Analytics range" }),
+      ).toBeTruthy(),
+    );
+
+    fireEvent.click(rangeGroup().getByText("Custom"));
+    expect(screen.getByLabelText("Custom range start")).toBeInTheDocument();
+    expect(screen.getByLabelText("Custom range end")).toBeInTheDocument();
+    expect(nav.replaceCalls.at(-1)).toBe("/dashboard?range=custom");
+
+    // Start date only → still NO windowed refetch (previous data kept).
+    fireEvent.change(screen.getByLabelText("Custom range start"), {
+      target: { value: "2026-01-01" },
+    });
+    expect(payloadUrls().some((u) => u.includes("from="))).toBe(false);
+
+    // Both dates → windowed refetch + canonical custom URL (?from&to).
+    fireEvent.change(screen.getByLabelText("Custom range end"), {
+      target: { value: "2026-01-31" },
+    });
+    expect(nav.replaceCalls.at(-1)).toBe(
+      "/dashboard?from=2026-01-01&to=2026-01-31",
+    );
+    await waitFor(() =>
+      expect(
+        payloadUrls().some((u) =>
+          u.includes("from=2026-01-01&to=2026-01-31"),
+        ),
+      ).toBe(true),
+    );
+    // Label honesty for custom.
+    expect(await screen.findByText("Via Ripple (custom)")).toBeInTheDocument();
+    // The Top-videos controlled window carries the picked bounds.
+    expect(topVideosProps.current?.controlledRange).toEqual({
+      range: "custom",
+      start: "2026-01-01",
+      end: "2026-01-31",
+    });
+  });
+
+  it("flags the stat strip aria-busy (dimmed) while a range refetch is in flight", async () => {
+    // Deferred second payload response so the in-flight state is observable.
+    let release!: () => void;
+    const gate = new Promise<void>((r) => {
+      release = r;
+    });
+    const baseFetch = vi.mocked(fetch).getMockImplementation()!;
+    let payloadCallCount = 0;
+    vi.mocked(fetch).mockImplementation(async (url: RequestInfo | URL) => {
+      const u = String(url);
+      const isPayload =
+        u.startsWith("/api/dashboard") &&
+        !u.includes("top-videos") &&
+        !u.includes("latest-posts") &&
+        !u.includes("instagram-insights") &&
+        !u.includes("views-by-campaign");
+      if (isPayload && ++payloadCallCount > 1) await gate;
+      return baseFetch(url as never) as never;
+    });
+
+    const { container } = render(<DashboardPage />);
+    await waitFor(() =>
+      expect(
+        screen.getByRole("group", { name: "Analytics range" }),
+      ).toBeTruthy(),
+    );
+    const strip = () =>
+      container.querySelector('[data-tutorial="stat-cards"]')!;
+    expect(strip().getAttribute("aria-busy")).toBeNull();
+
+    fireEvent.click(rangeGroup().getByText("1m"));
+    await waitFor(() =>
+      expect(strip().getAttribute("aria-busy")).toBe("true"),
+    );
+
+    release();
+    await waitFor(() => expect(strip().getAttribute("aria-busy")).toBeNull());
   });
 });
 

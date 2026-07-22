@@ -2,6 +2,36 @@
  * GET /api/dashboard
  * Returns comprehensive dashboard metrics including platform post stats.
  *
+ * Optional `from` / `to` query params (ISO date or datetime) window the
+ * TIME-ATTRIBUTABLE aggregates for the page-level analytics range selector.
+ * Missing both = all-time = the exact historical behavior (byte-identical
+ * response). `to` defaults to now; a date-only `to` (YYYY-MM-DD) is
+ * inclusive of its whole UTC day (mirrors the top-videos custom range).
+ * Invalid dates or `from` > `to` → 400.
+ *
+ * ── Windowed vs unwindowed split ────────────────────────────────────────────
+ * WINDOWED (time-attributable — the event carries a timestamp inside the
+ * window):
+ *   - publishedToday / publishedThisWeek (via-Ripple publish counts; windowed
+ *     by ScheduledPost.updatedAt — the publish transition stamp. All-time
+ *     keeps publishedThisWeek's historical trailing-7d semantic, which is
+ *     what its "(7d)" label means; publishedToday intersects "today" with
+ *     the window, so a window excluding today honestly yields 0.)
+ *   - totalPosted / platformPostCount (unique videos; a UnifiedVideo group
+ *     counts when ANY of its platform copies was posted in the window)
+ *   - totalViews / totalLikes / totalComments (engagement aggregate)
+ *   - instagramViews / tiktokViews / youtubeViews (per-platform views)
+ *   - totalEarnings (windowed by the earning event's own timestamp — the
+ *     PlatformPost.postedAt the pay path attributes the dollars to; rows
+ *     with NO postedAt cannot be attributed to a window and drop out of
+ *     windowed totals, but always count in all-time)
+ *   All platform-post windows filter on `postedAt` — when the post went live.
+ * UNWINDOWED (inherently current-state):
+ *   - scheduledCount (the LIVE queue), failedTotal (the LIVE backlog)
+ *   - refreshCount / maxRefreshes / canRefresh (today's quota)
+ *   - plan / isAdmin, campaigns (current campaign cards), recentPosts (the
+ *     fixed most-recent activity slice)
+ *
  * POST /api/dashboard
  * Triggers a view count refresh. Daily caps live in SiteSettings
  * (`maxFreeRefreshes` / `maxProRefreshes` / `maxMaxRefreshes`).
@@ -84,6 +114,62 @@ export async function GET(_req: NextRequest) {
     });
   }
 
+  // ── Analytics window (`from`/`to`) — validated BEFORE any data access.
+  // Missing both → all-time → every query below is byte-identical to the
+  // historical no-param behavior (the window spreads are `{}`).
+  const fromParam = url.searchParams.get("from");
+  const toParam = url.searchParams.get("to");
+  const windowActive = fromParam !== null || toParam !== null;
+  let windowFrom: Date | undefined;
+  let windowTo: Date | undefined;
+  if (windowActive) {
+    if (fromParam !== null) {
+      const parsed = Date.parse(fromParam);
+      if (!Number.isFinite(parsed)) {
+        return NextResponse.json(
+          { error: "Invalid `from` date" },
+          { status: 400 },
+        );
+      }
+      windowFrom = new Date(parsed);
+    }
+    if (toParam !== null) {
+      const parsed = Date.parse(toParam);
+      if (!Number.isFinite(parsed)) {
+        return NextResponse.json(
+          { error: "Invalid `to` date" },
+          { status: 400 },
+        );
+      }
+      // A date-only `to` is inclusive of its whole UTC day, so a custom pick
+      // "…&to=2026-01-31" keeps Jan 31's posts (same convention as the
+      // top-videos custom range resolver).
+      windowTo = /^\d{4}-\d{2}-\d{2}$/.test(toParam)
+        ? utcEndOfDay(new Date(parsed))
+        : new Date(parsed);
+    } else {
+      // `to` defaults to now.
+      windowTo = new Date();
+    }
+    if (windowFrom && windowFrom.getTime() > windowTo.getTime()) {
+      return NextResponse.json(
+        { error: "`from` must be on or before `to`" },
+        { status: 400 },
+      );
+    }
+  }
+  // Prisma `where` spread for every platform-post lane: posts count for the
+  // window iff they went live (`postedAt`) inside it. `{}` off-window.
+  const postedAtWindow =
+    windowActive && windowTo
+      ? {
+          postedAt: {
+            ...(windowFrom ? { gte: windowFrom } : {}),
+            lte: windowTo,
+          },
+        }
+      : {};
+
   const acting = await resolveActingUserId(sessionUserId!);
   if (acting.error) return acting.error;
   const userId = acting.actingUserId;
@@ -154,16 +240,25 @@ export async function GET(_req: NextRequest) {
     : {};
   // Unique-video grouped lane: a UnifiedVideo counts for the bound org iff it has
   // at least one link on an account whose CURRENT campaign is in scope (relation
-  // predicate — atomic). No-op for a normal self-session.
-  const scopedUnifiedLinksWhere = accountCampaignWhere
-    ? {
-        links: {
-          some: {
-            platformPost: { connectedAccount: accountCampaignWhere },
+  // predicate — atomic). The analytics window rides the SAME link predicate — a
+  // group counts for the window iff any of its platform copies was posted in it.
+  // `{}` for a normal self-session with no window (byte-identical all-time).
+  const unifiedLinkPostWhere: Prisma.PlatformPostWhereInput = {
+    ...(accountCampaignWhere
+      ? { connectedAccount: accountCampaignWhere }
+      : {}),
+    ...postedAtWindow,
+  };
+  const scopedUnifiedLinksWhere =
+    Object.keys(unifiedLinkPostWhere).length > 0
+      ? {
+          links: {
+            some: {
+              platformPost: unifiedLinkPostWhere,
+            },
           },
-        },
-      }
-    : {};
+        }
+      : {};
 
   const [
     user,
@@ -199,19 +294,38 @@ export async function GET(_req: NextRequest) {
     }),
 
     prisma.scheduledPost.count({
+      // publishedToday — windowed by INTERSECTING "today" with the analytics
+      // window (a window that excludes today honestly counts 0). All-time
+      // keeps the plain today bounds, byte-identical.
       where: {
         userId: userId!,
         status: "PUBLISHED",
-        updatedAt: { gte: todayStart, lte: todayEnd },
+        updatedAt: {
+          gte:
+            windowFrom && windowFrom.getTime() > todayStart.getTime()
+              ? windowFrom
+              : todayStart,
+          lte:
+            windowActive && windowTo && windowTo.getTime() < todayEnd.getTime()
+              ? windowTo
+              : todayEnd,
+        },
         ...scopedScheduledWhere,
       },
     }),
 
     prisma.scheduledPost.count({
+      // publishedThisWeek — the "Via Ripple" publish count. Windowed by the
+      // analytics window when one is active; the trailing-7d bound is the
+      // ALL-TIME fallback only (that is the stat's historical "(7d)" label
+      // semantic, kept byte-identical when no window is sent).
       where: {
         userId: userId!,
         status: "PUBLISHED",
-        updatedAt: { gte: weekStart },
+        updatedAt:
+          windowActive && windowTo
+            ? { ...(windowFrom ? { gte: windowFrom } : {}), lte: windowTo }
+            : { gte: weekStart },
         ...scopedScheduledWhere,
       },
     }),
@@ -316,6 +430,8 @@ export async function GET(_req: NextRequest) {
           disconnectedAt: null,
           ...scopedAccountFilter,
         },
+        // Analytics window (engagement lane) — `{}` all-time.
+        ...postedAtWindow,
       },
       _sum: {
         viewCount: true,
@@ -339,6 +455,8 @@ export async function GET(_req: NextRequest) {
             ...scopedAccountFilter,
           },
           unifiedVideoLink: null, // posts NOT grouped into a UnifiedVideo
+          // Analytics window (ungrouped unique-video lane) — `{}` all-time.
+          ...postedAtWindow,
         },
       }),
     ]),
@@ -351,6 +469,8 @@ export async function GET(_req: NextRequest) {
           disconnectedAt: null,
           ...scopedAccountFilter,
         },
+        // Analytics window (per-platform views lane) — `{}` all-time.
+        ...postedAtWindow,
       },
       _sum: { viewCount: true },
     }),
@@ -468,6 +588,11 @@ export async function GET(_req: NextRequest) {
         connectedAccountId: { in: earningsAccountIds },
         connectedAccount: { disconnectedAt: null },
         mediaType: { in: ["VIDEO", "REELS", "REEL"] },
+        // Analytics window — earnings attribute to the earning event's own
+        // timestamp (the post's `postedAt`, the same field the pay path
+        // rides). Rows with NO postedAt can't be attributed to a window and
+        // drop out here; they always count in the all-time total (`{}`).
+        ...postedAtWindow,
         excludeFromEarnings: false,
         // CREATOR-SIDE SPLIT for "Mark Irrelevant": the creator's stats lanes
         // keep the post, but EARNINGS drop it — the brand disowned the video

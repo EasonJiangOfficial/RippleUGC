@@ -94,13 +94,23 @@ describe("DELETE /api/admin/inspiration/popular", () => {
       },
     });
 
-    // Durable removal: clears isPopular + niche/rank. The daily sync worker
-    // only scrapes isPopular creators, so this won't be re-added.
+    // Durable removal: clears isPopular + niche/rank/campaign. The daily sync
+    // worker only scrapes isPopular creators, so this won't be re-added.
+    // popularCampaignId is cleared too (repair round 1, verifier-confirmed):
+    // this DELETE-backed removal — not setCreatorPopular({isPopular:false})
+    // directly — is the product's real "turn off popular" path (the trash
+    // button, and the Popular checkbox's uncheck handler), so it must not
+    // leave a stale campaign assignment behind.
     expect(updateMock).toHaveBeenCalledTimes(1);
     expect(updateMock).toHaveBeenCalledWith(
       expect.objectContaining({
         where: { id: "c-1" },
-        data: { isPopular: false, popularNicheId: null, popularRank: 0 },
+        data: {
+          isPopular: false,
+          popularNicheId: null,
+          popularCampaignId: null,
+          popularRank: 0,
+        },
       }),
     );
   });

@@ -25,6 +25,8 @@ interface CreatorSummary {
   joinedAt: string;
   /** Public marketplace profile link, or null when the creator isn't listed. */
   publicProfileUrl: string | null;
+  /** Org-assigned member status (BrandMembership.statusId), or null. */
+  status: { id: string; label: string; color: string } | null;
 }
 
 export async function GET(_req: NextRequest) {
@@ -43,6 +45,8 @@ export async function GET(_req: NextRequest) {
       creator: {
         select: { id: true, name: true, email: true, image: true },
       },
+      // Org-assigned member status — same membership read (no N+1).
+      status: { select: { id: true, label: true, color: true } },
     },
   });
 
@@ -134,6 +138,7 @@ export async function GET(_req: NextRequest) {
       totalPaid: paidByCreator.get(m.creatorId) ?? 0,
       joinedAt: m.joinedAt.toISOString(),
       publicProfileUrl: profileUrls.get(m.creatorId) ?? null,
+      status: m.status ?? null,
     };
   });
 

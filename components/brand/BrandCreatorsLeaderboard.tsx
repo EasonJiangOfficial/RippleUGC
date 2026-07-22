@@ -42,6 +42,10 @@ import { Button } from "@/components/ui/Button";
 import { ViewProfileButton } from "@/components/marketplace/ViewProfileButton";
 import { fmtCompact, fmtCurrency } from "@/app/community/dashboard/charts/chart-kit";
 import { cpm as computeCpm, fmtCpm } from "@/lib/brand/cpm";
+import {
+  MemberStatusPicker,
+  type MemberStatusOption,
+} from "@/components/org/MemberStatusPicker";
 
 /**
  * Minimal per-creator shape this table renders. Mirrors the `CreatorSummary`
@@ -62,6 +66,8 @@ export interface BrandLeaderboardCreator {
   joinedAt: string;
   /** Public marketplace profile link, or null/absent when the creator isn't listed. */
   publicProfileUrl?: string | null;
+  /** Org-assigned member status, or null/absent when none is set. */
+  status?: MemberStatusOption | null;
 }
 
 type SortKey =
@@ -93,6 +99,12 @@ interface Props {
   onRemove?: (creatorId: string) => void;
   /** Creator whose removal is in flight (its Remove button shows a spinner). */
   removingId?: string | null;
+  /** Org-defined member statuses for the per-row Status dropdown. */
+  statusOptions?: MemberStatusOption[];
+  /** Assign/clear a creator's status (the page owns the PATCH + optimistic
+   *  update). Omit (e.g. while impersonating / read-only) to render the
+   *  current status pill without a dropdown. */
+  onStatusChange?: (creatorId: string, statusId: string | null) => void;
 }
 
 /** avg views per posted video (0 when the creator has no videos). */
@@ -204,6 +216,8 @@ export function BrandCreatorsLeaderboard({
   canRemove = false,
   onRemove,
   removingId = null,
+  statusOptions = [],
+  onStatusChange,
 }: Props) {
   // Default sort = canonical rank (views ranking, ascending rank = best first).
   // Both fields live in ONE state object so a single atomic updater can derive
@@ -306,7 +320,7 @@ export function BrandCreatorsLeaderboard({
         but not change anything; exit anytime from the banner.
       </p>
       <div className="-mx-6 overflow-x-auto">
-        <table className="w-full min-w-[960px]">
+        <table className="w-full min-w-[1080px]">
           <thead>
             <tr className="border-b border-themed">
               <SortHeader
@@ -318,6 +332,11 @@ export function BrandCreatorsLeaderboard({
               />
               <th className="px-4 py-3 text-left text-xs font-medium uppercase tracking-wide text-themed-dim">
                 Creator
+              </th>
+              {/* Org-assigned member status (not sortable — a management
+                  field, not a metric). */}
+              <th className="px-4 py-3 text-left text-xs font-medium uppercase tracking-wide text-themed-dim">
+                Status
               </th>
               <SortHeader
                 label="Accounts"
@@ -436,6 +455,25 @@ export function BrandCreatorsLeaderboard({
                         {c.username ? `@${c.username}` : c.email}
                       </span>
                     </div>
+                  </div>
+                </td>
+
+                {/* Org-assigned status — pill + dropdown (pill-only when the
+                    page passes no onStatusChange, e.g. read-only view-as).
+                    Lives "outside" the row navigation like the actions cell. */}
+                <td className="px-4 py-3 text-sm">
+                  <div
+                    className="inline-flex items-center"
+                    onClick={(e) => e.stopPropagation()}
+                  >
+                    <MemberStatusPicker
+                      status={c.status ?? null}
+                      options={statusOptions}
+                      readOnly={!onStatusChange}
+                      settingsHref="/settings"
+                      ariaLabel={`Set status for ${c.name ?? c.email}`}
+                      onChange={(statusId) => onStatusChange?.(c.id, statusId)}
+                    />
                   </div>
                 </td>
 

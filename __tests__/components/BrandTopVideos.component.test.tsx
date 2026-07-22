@@ -1,17 +1,22 @@
 // @vitest-environment jsdom
 /**
  * Brand dashboard — interactive Top-Videos card (range tabs + custom date
- * picker + "Show more" pagination). Lives standalone in
+ * picker + Prev/Next PAGE pagination). Lives standalone in
  * app/brand/dashboard/BrandTopVideosSection (rendered side-by-side with Top
  * Creators on the brand page); ContentSection keeps only the community grid.
  *
  * Pinned:
  *  - The control renders the Day/Week/Month/All time/Custom tabs and fetches the
  *    selected range (replacing the grid), passing the right `range` to the fetcher.
- *  - "Show more" appends the next batch via the server `nextOffset` cursor and
- *    hides itself when the cursor is exhausted.
+ *  - PAGE-BASED pagination (owner 2026-07-21, replaces "Show more"): "Next"
+ *    REPLACES the page via the server `nextOffset` cursor, "Prev" steps back
+ *    one fixed-size page, a 1-based "X–Y of N" indicator sits between them,
+ *    and rank numbers continue across pages.
  *  - The Custom tab reveals From/To date inputs and only fetches once BOTH dates
  *    are set.
+ *  - CONTROLLED RANGE (creator dashboard): `controlledRange` hides the card's
+ *    range tabs + picker; a prop change refetches page 0 with the parent's
+ *    window; the sort toggle stays card-owned.
  *  - The COMMUNITY ContentSection (no fetcher) is byte-for-byte unchanged — it
  *    renders the static top-N grid and NONE of the new controls.
  *  - A brand WITHOUT a fetcher also keeps the static grid (props are additive).
@@ -259,7 +264,7 @@ describe("ContentSection · brand interactive Top Videos", () => {
     expect(queryCaption("baked-a")).toBeNull();
   });
 
-  it('"Show more" appends the next batch using the server cursor', async () => {
+  it('"Next" loads the next page via the server cursor and REPLACES the page; "Prev" steps back', async () => {
     const fetcher = vi.fn<FetchTopVideos>(async ({ offset }) =>
       offset === 0
         ? page([video("p0")], 1, 2)
@@ -271,17 +276,37 @@ describe("ContentSection · brand interactive Top Videos", () => {
         fetchTopVideos={fetcher}
       />,
     );
-    // The baked-in payload has 1 video → "Show more" is offered (probes the server).
-    const showMore = await screen.findByText("Show more");
-    fireEvent.click(showMore);
+    // The baked-in payload has 1 video → "Next" is offered (probes the server).
+    const next = await screen.findByText("Next");
+    fireEvent.click(next);
     await waitFor(() =>
       expect(fetcher).toHaveBeenCalledWith(
         expect.objectContaining({ offset: 1, range: "all" }),
       ),
     );
+    // Page REPLACED (not appended) and the rank continues across pages.
     expect(await findCaption("p1")).toBeInTheDocument();
-    // Cursor exhausted → button gone.
-    await waitFor(() => expect(screen.queryByText("Show more")).toBeNull());
+    expect(queryCaption("p0")).toBeNull();
+    expect(screen.getByLabelText("rank 2")).toBeInTheDocument();
+    // Indicator reflects the 1-based slice; cursor exhausted → Next disabled.
+    expect(screen.getByLabelText("Top videos page")).toHaveTextContent(
+      "2–2 of 2",
+    );
+    expect(screen.getByText("Next")).toBeDisabled();
+
+    // Prev returns to page 0 (offset 0) and re-enables Next.
+    fireEvent.click(screen.getByText("Prev"));
+    await waitFor(() =>
+      expect(fetcher).toHaveBeenLastCalledWith(
+        expect.objectContaining({ offset: 0, range: "all" }),
+      ),
+    );
+    expect(await findCaption("p0")).toBeInTheDocument();
+    expect(queryCaption("p1")).toBeNull();
+    expect(screen.getByLabelText("Top videos page")).toHaveTextContent(
+      "1–1 of 2",
+    );
+    expect(screen.getByText("Prev")).toBeDisabled();
   });
 
   it("the Custom tab reveals From/To inputs and only fetches once BOTH dates are set", async () => {
@@ -351,19 +376,19 @@ describe("ContentSection · brand interactive Top Videos", () => {
     );
     fireEvent.click(screen.getByText("Week"));
     expect(await screen.findByText("initial-failed")).toBeInTheDocument();
-    // Full-card error → the baked grid is gone and there's no "Show more".
+    // Full-card error → the baked grid is gone and there's no pager.
     expect(queryCaption("baked-a")).toBeNull();
-    expect(screen.queryByText("Show more")).toBeNull();
+    expect(screen.queryByText("Next")).toBeNull();
   });
 
-  it('a failed "Show more" (append) KEEPS the loaded grid + shows an INLINE error, not the full-card error', async () => {
-    // BUG-2 guard (append half): the append failure must not wipe the videos
+  it('a failed "Next" (page navigation) KEEPS the visible page + shows an INLINE error, not the full-card error', async () => {
+    // BUG-2 guard (navigation half): a pager failure must not wipe the videos
     // already on screen. Page 0 loads two videos with a live cursor; the
-    // "Show more" append then rejects.
+    // "Next" navigation then rejects.
     const fetcher = vi
       .fn<FetchTopVideos>()
       .mockImplementationOnce(async () => page([video("p0a"), video("p0b")], 2, 5))
-      .mockRejectedValueOnce(new Error("append-failed"));
+      .mockRejectedValueOnce(new Error("nav-failed"));
     render(
       <BrandTopVideos
         initialVideos={[video("baked-a")]}
@@ -375,23 +400,23 @@ describe("ContentSection · brand interactive Top Videos", () => {
     expect(await findCaption("p0a")).toBeInTheDocument();
     expect(getCaption("p0b")).toBeInTheDocument();
 
-    // Append fails.
-    fireEvent.click(await screen.findByText("Show more"));
-    expect(await screen.findByText("append-failed")).toBeInTheDocument();
+    // Navigation fails.
+    fireEvent.click(await screen.findByText("Next"));
+    expect(await screen.findByText("nav-failed")).toBeInTheDocument();
 
-    // The previously-loaded grid is STILL visible (not wiped by a full-card error).
+    // The previously-loaded page is STILL visible (not wiped by a full-card error).
     expect(getCaption("p0a")).toBeInTheDocument();
     expect(getCaption("p0b")).toBeInTheDocument();
-    // The inline error is an alert (not the full-card layout); cursor still offered.
-    expect(screen.getByRole("alert")).toHaveTextContent("append-failed");
-    expect(screen.getByText("Show more")).toBeInTheDocument();
+    // The inline error is an alert (not the full-card layout); pager still offered.
+    expect(screen.getByRole("alert")).toHaveTextContent("nav-failed");
+    expect(screen.getByText("Next")).toBeInTheDocument();
   });
 
-  it('the inline "Show more" error clears and appends on retry, grid preserved throughout', async () => {
+  it('the inline "Next" error clears and navigates on retry', async () => {
     const fetcher = vi
       .fn<FetchTopVideos>()
       .mockImplementationOnce(async () => page([video("p0a")], 1, 3))
-      .mockRejectedValueOnce(new Error("append-failed"))
+      .mockRejectedValueOnce(new Error("nav-failed"))
       .mockImplementationOnce(async () => page([video("p1a")], null, 3));
     render(
       <BrandTopVideos
@@ -402,18 +427,18 @@ describe("ContentSection · brand interactive Top Videos", () => {
     fireEvent.click(screen.getByText("Week"));
     expect(await findCaption("p0a")).toBeInTheDocument();
 
-    fireEvent.click(await screen.findByText("Show more"));
+    fireEvent.click(await screen.findByText("Next"));
     const alert = await screen.findByRole("alert");
-    expect(alert).toHaveTextContent("append-failed");
+    expect(alert).toHaveTextContent("nav-failed");
 
-    // Retry the append from the inline affordance.
+    // Retry the navigation from the inline affordance — it lands on the page
+    // the failed click targeted (offset 1), replacing page 0.
     fireEvent.click(within(alert).getByText("Retry"));
     expect(await findCaption("p1a")).toBeInTheDocument();
-    // Original page-0 video is still present (append, not replace).
-    expect(getCaption("p0a")).toBeInTheDocument();
-    // Inline error cleared; cursor exhausted so "Show more" is gone.
-    expect(screen.queryByText("append-failed")).toBeNull();
-    expect(screen.queryByText("Show more")).toBeNull();
+    expect(queryCaption("p0a")).toBeNull();
+    // Inline error cleared; cursor exhausted so Next is disabled.
+    expect(screen.queryByText("nav-failed")).toBeNull();
+    expect(screen.getByText("Next")).toBeDisabled();
   });
 
   it("reconciles when the PARENT passes a NEW seed: grid shows the new videos and the cursor resets", async () => {
@@ -422,7 +447,7 @@ describe("ContentSection · brand interactive Top Videos", () => {
     // stay frozen on the stale one) and the pagination cursor must reset to the
     // new page 0 — without the default "all" view firing a redundant fetch.
     const fetcher = vi.fn<FetchTopVideos>(async ({ offset }) =>
-      // The reconciled "all" seed has 1 video, so the first "Show more" probes
+      // The reconciled "all" seed has 1 video, so the first "Next" probes
       // offset 1 against the NEW dataset.
       offset === 0
         ? page([video("fresh-a")], 1, 2)
@@ -458,22 +483,23 @@ describe("ContentSection · brand interactive Top Videos", () => {
     // Still no fetch — the reconciled seed IS the default page 0 (mount-guard re-armed).
     expect(fetcher).not.toHaveBeenCalled();
 
-    // The cursor reset to the new seed's length: "Show more" now probes offset 1
-    // and appends from the FRESH dataset (proving the cursor wasn't left stale).
-    fireEvent.click(await screen.findByText("Show more"));
+    // The cursor reset to the new seed's length: "Next" now probes offset 1
+    // and pages within the FRESH dataset (proving the cursor wasn't left stale).
+    fireEvent.click(await screen.findByText("Next"));
     await waitFor(() =>
       expect(fetcher).toHaveBeenCalledWith(
         expect.objectContaining({ offset: 1, range: "all" }),
       ),
     );
     expect(await findCaption("fresh-b")).toBeInTheDocument();
-    expect(getCaption("fresh-a")).toBeInTheDocument();
+    // Page-based: the new page REPLACES the previous one.
+    expect(queryCaption("fresh-a")).toBeNull();
   });
 
-  it('a same-seed re-render after "Show more" does NOT wipe the appended page', async () => {
+  it('a same-seed re-render after "Next" does NOT reset the visible page', async () => {
     // The reconcile must key on the seed's IDENTITY, not run on every re-render —
     // otherwise an ordinary parent re-render (same `topVideos` reference) would
-    // clobber a page the user just appended via "Show more".
+    // clobber the page the user just navigated to.
     const fetcher = vi.fn<FetchTopVideos>(async ({ offset }) =>
       offset === 0 ? page([video("p0")], 1, 2) : page([video("p1")], null, 2),
     );
@@ -487,10 +513,10 @@ describe("ContentSection · brand interactive Top Videos", () => {
       />,
     );
 
-    // Append the next page.
-    fireEvent.click(await screen.findByText("Show more"));
+    // Navigate to the next page.
+    fireEvent.click(await screen.findByText("Next"));
     expect(await findCaption("p1")).toBeInTheDocument();
-    expect(getCaption("p0")).toBeInTheDocument();
+    expect(queryCaption("p0")).toBeNull();
 
     // Parent re-renders with the SAME content (e.g. an unrelated state change).
     rerender(
@@ -500,10 +526,12 @@ describe("ContentSection · brand interactive Top Videos", () => {
       />,
     );
 
-    // The appended page survives — the reconcile did NOT reset to page 0.
-    expect(getCaption("p0")).toBeInTheDocument();
+    // The navigated page survives — the reconcile did NOT reset to page 0.
     expect(getCaption("p1")).toBeInTheDocument();
-    expect(screen.queryByText("Show more")).toBeNull();
+    expect(queryCaption("p0")).toBeNull();
+    expect(screen.getByLabelText("Top videos page")).toHaveTextContent(
+      "2–2 of 2",
+    );
   });
 });
 
@@ -562,7 +590,7 @@ describe("BrandTopVideos · sort toggle (Views ↓ / Newest ↓)", () => {
     expect(await findCaption("views-1")).toBeInTheDocument();
   });
 
-  it("range switches and Show-more both carry the ACTIVE sort", async () => {
+  it("range switches and page navigation both carry the ACTIVE sort", async () => {
     const fetcher = vi.fn<FetchTopVideos>(async ({ offset }) =>
       offset === 0 ? page([video("p0")], 1, 2) : page([video("p1")], null, 2),
     );
@@ -580,8 +608,8 @@ describe("BrandTopVideos · sort toggle (Views ↓ / Newest ↓)", () => {
       ),
     );
 
-    // The cursor append also keeps the sort (stable pagination per sort).
-    fireEvent.click(await screen.findByText("Show more"));
+    // The pager also keeps the sort (stable pagination per sort).
+    fireEvent.click(await screen.findByText("Next"));
     await waitFor(() =>
       expect(fetcher).toHaveBeenLastCalledWith(
         expect.objectContaining({ sort: "recent", offset: 1 }),
@@ -646,6 +674,112 @@ describe("BrandTopVideos · sort toggle (Views ↓ / Newest ↓)", () => {
       ),
     ).toHaveAttribute("aria-pressed", "true");
     expect(fetcher).not.toHaveBeenCalled();
+  });
+});
+
+describe("BrandTopVideos · controlledRange (creator dashboard page-level selector)", () => {
+  it("hides the card's range tabs + custom picker; the sort toggle stays", () => {
+    const fetcher: FetchTopVideos = vi.fn(async () => page([], null, 0));
+    render(
+      <BrandTopVideos
+        initialVideos={[video("seed-a")]}
+        fetchTopVideos={fetcher}
+        controlledRange={{ range: "all" }}
+      />,
+    );
+    expect(
+      screen.queryByRole("group", { name: "Top videos range" }),
+    ).toBeNull();
+    expect(screen.queryByLabelText("Custom range start")).toBeNull();
+    expect(
+      screen.getByRole("group", { name: "Top videos sort" }),
+    ).toBeInTheDocument();
+    // Seed reused for the mount window — no fetch.
+    expect(getCaption("seed-a")).toBeInTheDocument();
+    expect(fetcher).not.toHaveBeenCalled();
+  });
+
+  it("reuses the seed at mount even for a NON-all controlled window (URL-restored range)", () => {
+    const fetcher: FetchTopVideos = vi.fn(async () => page([], null, 0));
+    render(
+      <BrandTopVideos
+        initialVideos={[video("seed-a")]}
+        fetchTopVideos={fetcher}
+        controlledRange={{
+          range: "custom",
+          start: "2026-07-14T12:00:00.000Z",
+          end: "2026-07-21T12:00:00.000Z",
+        }}
+      />,
+    );
+    // The parent contracts the seed IS page 0 of the window it passed.
+    expect(getCaption("seed-a")).toBeInTheDocument();
+    expect(fetcher).not.toHaveBeenCalled();
+  });
+
+  it("a controlled window CHANGE refetches page 0 with the new bounds and replaces the grid", async () => {
+    const fetcher = vi.fn<FetchTopVideos>(async ({ range }) =>
+      page([video(`${range}-1`)], null, 1, range),
+    );
+    // STABLE seed reference across rerenders — the creator page keeps its
+    // seed state untouched on a range switch (a new reference would be a
+    // reconcile, which resets the card instead).
+    const seed = [video("seed-a")];
+    const { rerender } = render(
+      <BrandTopVideos
+        initialVideos={seed}
+        fetchTopVideos={fetcher}
+        controlledRange={{ range: "all" }}
+      />,
+    );
+    expect(fetcher).not.toHaveBeenCalled();
+
+    // Page-level pill switch → the parent maps it onto a custom window.
+    rerender(
+      <BrandTopVideos
+        initialVideos={seed}
+        fetchTopVideos={fetcher}
+        controlledRange={{
+          range: "custom",
+          start: "2026-01-01",
+          end: "2026-01-31",
+        }}
+      />,
+    );
+    await waitFor(() =>
+      expect(fetcher).toHaveBeenCalledWith(
+        expect.objectContaining({
+          range: "custom",
+          start: "2026-01-01",
+          end: "2026-01-31",
+          offset: 0,
+          sort: "views",
+        }),
+      ),
+    );
+    expect(await findCaption("custom-1")).toBeInTheDocument();
+    expect(queryCaption("seed-a")).toBeNull();
+  });
+
+  it("a controlled custom window missing a bound does NOT fetch (keeps the current rows)", () => {
+    const fetcher: FetchTopVideos = vi.fn(async () => page([], null, 0));
+    const seed = [video("seed-a")];
+    const { rerender } = render(
+      <BrandTopVideos
+        initialVideos={seed}
+        fetchTopVideos={fetcher}
+        controlledRange={{ range: "all" }}
+      />,
+    );
+    rerender(
+      <BrandTopVideos
+        initialVideos={seed}
+        fetchTopVideos={fetcher}
+        controlledRange={{ range: "custom", start: "2026-01-01" }}
+      />,
+    );
+    expect(fetcher).not.toHaveBeenCalled();
+    expect(getCaption("seed-a")).toBeInTheDocument();
   });
 });
 

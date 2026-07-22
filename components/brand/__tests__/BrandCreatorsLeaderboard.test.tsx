@@ -562,4 +562,101 @@ describe("BrandCreatorsLeaderboard", () => {
     }).closest("td")!;
     expect(actionsCell.className).toMatch(/whitespace-nowrap/);
   });
+
+  describe("Status column (org-assigned member status)", () => {
+    const ONBOARDING = { id: "s1", label: "Onboarding", color: "#112233" };
+    const ACTIVE = { id: "s2", label: "Active", color: "#22c55e" };
+
+    it("renders a Status header and a per-row dropdown with the org's definitions + 'No status'", () => {
+      const onStatusChange = vi.fn();
+      render(
+        <BrandCreatorsLeaderboard
+          creators={sample().map((c) =>
+            c.id === "alice" ? { ...c, status: ONBOARDING } : c,
+          )}
+          viewingAs={null}
+          onViewAs={onViewAs}
+          statusOptions={[ONBOARDING, ACTIVE]}
+          onStatusChange={onStatusChange}
+        />,
+      );
+
+      expect(screen.getByText("Status", { selector: "th, th *" })).toBeTruthy();
+
+      const select = screen.getByRole("combobox", {
+        name: /set status for alice/i,
+      }) as HTMLSelectElement;
+      expect(Array.from(select.options).map((o) => o.textContent)).toEqual([
+        "No status",
+        "Onboarding",
+        "Active",
+      ]);
+      expect(select.value).toBe("s1");
+      // Alice's current status also renders as the colored pill.
+      expect(screen.getByTitle("Onboarding")).toBeTruthy();
+    });
+
+    it("delegates a change to onStatusChange(creatorId, statusId) and 'No status' → null, without row navigation", () => {
+      const onStatusChange = vi.fn();
+      render(
+        <BrandCreatorsLeaderboard
+          creators={sample().map((c) =>
+            c.id === "bob" ? { ...c, status: ACTIVE } : c,
+          )}
+          viewingAs={null}
+          onViewAs={onViewAs}
+          statusOptions={[ONBOARDING, ACTIVE]}
+          onStatusChange={onStatusChange}
+        />,
+      );
+
+      const aliceSelect = screen.getByRole("combobox", {
+        name: /set status for alice/i,
+      });
+      fireEvent.change(aliceSelect, { target: { value: "s2" } });
+      expect(onStatusChange).toHaveBeenCalledWith("alice", "s2");
+
+      const bobSelect = screen.getByRole("combobox", {
+        name: /set status for bob/i,
+      });
+      fireEvent.change(bobSelect, { target: { value: "" } });
+      expect(onStatusChange).toHaveBeenCalledWith("bob", null);
+
+      // Interacting with the status control never triggers the row click-nav.
+      fireEvent.click(aliceSelect);
+      expect(routerPush).not.toHaveBeenCalled();
+    });
+
+    it("without onStatusChange (read-only view-as) renders the pill but NO dropdown", () => {
+      render(
+        <BrandCreatorsLeaderboard
+          creators={sample().map((c) =>
+            c.id === "alice" ? { ...c, status: ONBOARDING } : c,
+          )}
+          viewingAs={null}
+          onViewAs={onViewAs}
+          statusOptions={[ONBOARDING, ACTIVE]}
+        />,
+      );
+      expect(screen.getByTitle("Onboarding")).toBeTruthy();
+      expect(
+        screen.queryByRole("combobox", { name: /set status for alice/i }),
+      ).toBeNull();
+    });
+
+    it("org with NO definitions: each row offers the 'Set up statuses…' settings link", () => {
+      render(
+        <BrandCreatorsLeaderboard
+          creators={sample()}
+          viewingAs={null}
+          onViewAs={onViewAs}
+          statusOptions={[]}
+          onStatusChange={vi.fn()}
+        />,
+      );
+      const links = screen.getAllByRole("link", { name: /set up statuses/i });
+      expect(links).toHaveLength(3);
+      expect(links[0].getAttribute("href")).toBe("/settings");
+    });
+  });
 });
