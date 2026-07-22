@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, useCallback, useRef } from "react";
+import { useEffect, useState, useCallback } from "react";
 import { payoutRowDisabledReason } from "@/lib/brand/payout-row-status";
 import { GlassCard } from "@/components/ui/GlassCard";
 import { Badge, type BadgeProps } from "@/components/ui/Badge";
@@ -46,15 +46,13 @@ import { PayNowModal, type PayNowPaymentRecord } from "@/components/brand/PayNow
 import { BrandFundingSection } from "@/components/brand/BrandFundingSection";
 import { PaymentsCreatorRoster } from "@/components/brand/PaymentsCreatorRoster";
 import { AddPaymentModal } from "@/components/brand/AddPaymentModal";
-import { CycleFundsCheck } from "@/components/brand/CycleFundsCheck";
 import { DaysOfMonthPicker } from "@/components/brand/DaysOfMonthPicker";
 import {
   deriveConnectAutoPay,
   closeCycleButtonLabel,
-  routeAutoPaysWithAmounts,
-  manualPayoutRemainderLine,
   type ResolvedPayoutRoute,
 } from "@/lib/brand/close-cycle-label";
+import { CloseCycleConfirmModal } from "@/components/brand/CloseCycleConfirmModal";
 
 // Weekday labels indexed by the JS getUTCDay convention (0=Sunday). The
 // anchor selectors list Monday first because cycles default to Monday starts.
@@ -259,6 +257,11 @@ interface WiseSplit {
   ineligibleCount: number;
   // K-3 (F-I2): the eligible-SET digest to echo back at close (exact set + cents bind).
   digest?: string;
+  // Phase C / §4.1: the WISE_BATCH balance observation. balanceState drives the modal's
+  // "Close and Pay Cycle" (sufficient) vs DISABLED (insufficient|unknown) contract;
+  // availableBalanceCents is the observed available USD balance in cents (null on probe fail).
+  balanceState?: "sufficient" | "insufficient" | "unknown";
+  availableBalanceCents?: number | null;
 }
 
 /**
@@ -523,9 +526,6 @@ export default function BrandCreatorPaymentsPage() {
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [showCreateModal, setShowCreateModal] = useState(false);
   const [closingId, setClosingId] = useState<string | null>(null);
-  // wave-2.5 addendum item 10: synchronous re-entrancy guard for the close-and-pay confirm
-  // (two native clicks in one tick both fire before the deferred `disabled` prop applies).
-  const closeInFlightRef = useRef(false);
   const [confirmCloseCycle, setConfirmCloseCycle] =
     useState<PayCycleData | null>(null);
   // Wrong-cycle guardrail warning — shown BEFORE the snapshot POST or the
@@ -563,6 +563,10 @@ export default function BrandCreatorPaymentsPage() {
   // fundable creators / not found" which is a legitimate no-debit result. Used to
   // BLOCK a close on an auto-debit route when we couldn't confirm the numbers.
   const [previewError, setPreviewError] = useState(false);
+  // §4.1 "409 drift on close": set to the re-preview copy when the close 409s because the
+  // cycle drifted since preview. Shown as a banner + DISABLES the CTA until a fresh preview
+  // supersedes it (cleared when the re-fetched preview lands).
+  const [driftMessage, setDriftMessage] = useState<string | null>(null);
   // Bumped to force a re-fetch of the preview for the SAME cycle (after a 409 drift,
   // or the manual "Retry" affordance) without closing the modal.
   const [previewNonce, setPreviewNonce] = useState(0);
@@ -572,6 +576,7 @@ export default function BrandCreatorPaymentsPage() {
       setResolvedRoute(null);
       setWiseSplit(null);
       setPreviewError(false);
+      setDriftMessage(null);
       setFundingPreviewLoading(false);
       return;
     }
@@ -616,8 +621,13 @@ export default function BrandCreatorPaymentsPage() {
             ineligibleCount: body.ineligibleCount ?? 0,
             // K-3: carry the SET digest so the close echoes it back for the exact bind.
             digest: body.digest,
+            // §4.1: the balance observation drives the modal's sufficient / blocked state.
+            balanceState: body.balanceState,
+            availableBalanceCents: body.availableBalanceCents,
           });
         }
+        // A fresh preview supersedes any prior 409-drift banner.
+        setDriftMessage(null);
       } catch {
         if (!cancelled) setPreviewError(true);
       } finally {
@@ -638,18 +648,9 @@ export default function BrandCreatorPaymentsPage() {
     payoutMethod === "WISE"
       ? hasConnectedWise && wisePayoutsEnabled
       : connectAutoPay;
-  // §4.1 row 5 (addendum item 9): inside the modal the RESOLVED route + the previewed
-  // AMOUNTS decide the auto-pay label. routeAutoPays alone keys purely on route TYPE, so a
-  // zero-eligible WISE_BATCH or a zero-debit CONNECT close would falsely read "Close and Pay
-  // Cycle"; routeAutoPaysWithAmounts folds in the counts so those render the truthful
-  // "Close Cycle" (nobody is paid now). Mirrors the zero-eligible/zero-debit row of
-  // resolveCloseCycleState.
-  const modalWillAutoPay = resolvedRoute
-    ? routeAutoPaysWithAmounts(resolvedRoute, {
-        eligibleCount: wiseSplit?.eligibleCount ?? 0,
-        totalDebitCents: fundingPreview?.totalDebitCents ?? 0,
-      })
-    : listWillAutoPay;
+  // §4.1: inside the modal the RESOLVED route + previewed AMOUNTS + balanceState decide the
+  // label / enabled / body via resolveCloseCycleState — that logic now lives in
+  // CloseCycleConfirmModal, so the page only supplies the resolved facts.
 
   const [newCampaignId, setNewCampaignId] = useState("");
   const [newFrequency, setNewFrequency] =
@@ -1105,14 +1106,16 @@ export default function BrandCreatorPaymentsPage() {
       if (res.status === 409) {
         const data = await res.json().catch(() => ({}));
         const code = (data as { code?: string }).code;
-        toast.error(
+        const drift =
           code === "DEBIT_DRIFT"
             ? "The amount to debit changed — review the updated total and confirm again."
             : code === "ROUTE_DRIFT"
               ? "How this cycle pays out changed — review and confirm again."
-              : "Please review the funding preview and confirm again.",
-        );
-        // Re-fetch the preview for the SAME cycle; keep the modal open for a fresh confirm.
+              : "The cycle changed since preview — review the updated totals and confirm again.";
+        toast.error(drift);
+        // §4.1 "409 drift": show the re-preview copy in the modal and DISABLE the CTA until
+        // the re-fetched preview lands, then re-fetch for the SAME cycle (modal stays open).
+        setDriftMessage(drift);
         setPreviewNonce((n) => n + 1);
         return false;
       }
@@ -1139,16 +1142,11 @@ export default function BrandCreatorPaymentsPage() {
   const confirmCloseAndPay = async () => {
     const cycle = confirmCloseCycle;
     if (!cycle) return;
-    // wave-2.5 addendum item 10: SYNCHRONOUS re-entrancy guard. The confirm button's
-    // `disabled` prop is DEFERRED (it only takes effect after a state re-render), so two
-    // synchronous native clicks both fire before the button visually disables → two close
-    // POSTs. This ref blocks the second call immediately, in the same tick. (The idempotent
-    // server-side digest bind is the real money protection; this is the UI truthfulness
-    // layer so the operator never fires a duplicate request from one intent.)
-    if (closeInFlightRef.current) return;
-    closeInFlightRef.current = true;
-    try {
-      const ok = await handleCloseCycle(cycle.id, {
+    // The SYNCHRONOUS double-click re-entrancy guard now lives in CloseCycleConfirmModal
+    // (its own inFlightRef around the confirm button), so a duplicate click never reaches
+    // here. This handler just performs the close and closes the modal on success — a 409
+    // drift keeps it open with refreshed numbers (Codex G14).
+    const ok = await handleCloseCycle(cycle.id, {
       expectedRoute: resolvedRoute,
       // Fix-round I (I-2): echo the amount for THIS route. CONNECT binds the ACH debit
       // (fundingPreview.totalDebitCents); WISE_BATCH binds the Wise-eligible total
@@ -1159,14 +1157,11 @@ export default function BrandCreatorPaymentsPage() {
         resolvedRoute === "WISE_BATCH"
           ? wiseSplit?.wiseEligibleTotalCents
           : fundingPreview?.totalDebitCents,
-        // K-3 (F-I2): only the Wise rail binds the SET digest; CONNECT/LEGACY_MANUAL omit it.
-        expectedWiseSetDigest:
-          resolvedRoute === "WISE_BATCH" ? wiseSplit?.digest : undefined,
-      });
-      if (ok) setConfirmCloseCycle(null);
-    } finally {
-      closeInFlightRef.current = false;
-    }
+      // K-3 (F-I2): only the Wise rail binds the SET digest; CONNECT/LEGACY_MANUAL omit it.
+      expectedWiseSetDigest:
+        resolvedRoute === "WISE_BATCH" ? wiseSplit?.digest : undefined,
+    });
+    if (ok) setConfirmCloseCycle(null);
   };
 
   const handleExport = (payCycleId: string) => {
@@ -2654,186 +2649,26 @@ export default function BrandCreatorPaymentsPage() {
       </Modal>
 
       {/* Close Pay Cycle & Pay — explicit confirm before the close triggers the
-          ACH debit + Stripe Connect payouts (no silent auto-pay). */}
-      <Modal
+          ACH debit + Stripe Connect payouts (no silent auto-pay). The button label,
+          enabled state, and body copy are resolved from the server route + balanceState
+          inside CloseCycleConfirmModal (§4.1), which also owns the double-click guard. */}
+      <CloseCycleConfirmModal
         isOpen={confirmCloseCycle !== null}
-        onClose={closingId ? () => {} : () => setConfirmCloseCycle(null)}
-        title="Close pay cycle & pay?"
-      >
-        <div className="space-y-5">
-          <div className="flex gap-3">
-            <div className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-amber-500/15 text-amber-500">
-              <Lock className="h-5 w-5" />
-            </div>
-            <p className="text-sm leading-relaxed text-themed-muted">
-              This closes the cycle and{" "}
-              <span className="font-semibold text-themed">
-                pays {formatCurrency(confirmCloseCycle?.totalOwed ?? 0)}
-              </span>{" "}
-              to its creators.{" "}
-              {resolvedRoute === "CONNECT"
-                ? "Creators on Stripe Connect are debited from your bank via ACH and paid automatically — this can't be undone."
-                : resolvedRoute === "WISE_BATCH"
-                  ? "Eligible creators are paid automatically from your Wise balance — this can't be undone."
-                  : resolvedRoute === "LEGACY_MANUAL"
-                    ? "Payments are recorded for each creator to pay by hand — closing does not pay anyone automatically."
-                    : payoutMethod === "WISE"
-                      ? "Eligible creators are paid automatically from your Wise balance — this can't be undone."
-                      : "Creators on Stripe Connect are debited from your bank via ACH and paid automatically — this can't be undone."}
-            </p>
-          </div>
-          {/* Codex F1: the chosen rail's prerequisites lapsed → this close pays
-              NOBODY automatically. Warn instead of promising auto-pay. */}
-          {resolvedRoute === "LEGACY_MANUAL" && (
-            <div className="rounded-xl border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-sm text-amber-700 dark:text-amber-300">
-              <p>
-                {payoutMethod === "WISE"
-                  ? "Wise payouts are currently unavailable (the Wise integration is disconnected or the Wise payout switch is off)."
-                  : "Stripe bank auto-debit is currently unavailable (no active Connect funding source, or the Stripe payout switch is off)."}{" "}
-                Closing this cycle will leave payments for manual payout — no one is
-                paid automatically.
-              </p>
-            </div>
-          )}
-          {/* WISE_BATCH: paid from the Wise balance. Show the Wise-eligible total
-              and how many creators fall to the manual lane (Codex F8). */}
-          {resolvedRoute === "WISE_BATCH" && (
-            <div className="rounded-xl border border-themed px-4 py-3 text-sm">
-              <p className="text-themed-muted">
-                Eligible creators are paid from your{" "}
-                <span className="font-semibold text-themed">Wise balance</span>{" "}
-                when this cycle closes — make sure it covers{" "}
-                <span className="font-semibold text-themed">
-                  {formatCurrency(
-                    (wiseSplit?.wiseEligibleTotalCents ??
-                      Math.round((confirmCloseCycle?.totalOwed ?? 0) * 100)) / 100,
-                  )}
-                </span>
-                . Wise&apos;s transfer fees, if any, are deducted from each transfer.
-              </p>
-              {wiseSplit &&
-                manualPayoutRemainderLine(wiseSplit.ineligibleCount) && (
-                  <p className="mt-2 text-[11px] leading-snug text-themed-dim">
-                    {manualPayoutRemainderLine(wiseSplit.ineligibleCount)}
-                  </p>
-                )}
-            </div>
-          )}
-          {resolvedRoute === "CONNECT" &&
-            (fundingPreviewLoading || fundingPreview !== null) && (
-              <div className="rounded-xl border border-themed px-4 py-3 text-sm">
-                {fundingPreview === null ? (
-                  <p className="text-themed-muted">Calculating platform fees…</p>
-                ) : (
-                  <div className="space-y-1.5">
-                    <div className="flex justify-between text-themed-muted">
-                      <span>Creator payouts</span>
-                      <span>
-                        {formatCurrency(
-                          fundingPreview.breakdown.creatorAmountCents / 100,
-                        )}
-                      </span>
-                    </div>
-                    <div className="flex justify-between text-themed-muted">
-                      <span>Payout fees</span>
-                      <span>
-                        {formatCurrency(
-                          fundingPreview.breakdown.payoutFeesCents / 100,
-                        )}
-                      </span>
-                    </div>
-                    <div className="flex justify-between text-themed-muted">
-                      <span>Cross-border fees</span>
-                      <span>
-                        {formatCurrency(
-                          fundingPreview.breakdown.crossBorderFeesCents / 100,
-                        )}
-                      </span>
-                    </div>
-                    <div className="flex justify-between text-themed-muted">
-                      <span>FX (estimate)</span>
-                      <span>
-                        {formatCurrency(
-                          fundingPreview.breakdown.fxEstimateCents / 100,
-                        )}
-                      </span>
-                    </div>
-                    <div className="flex justify-between text-themed-muted">
-                      <span>ACH debit fee</span>
-                      <span>
-                        {formatCurrency(
-                          fundingPreview.breakdown.achFeeCents / 100,
-                        )}
-                      </span>
-                    </div>
-                    <div className="mt-1 flex justify-between border-t border-themed pt-1.5 font-semibold text-themed">
-                      <span>Total debited from your bank</span>
-                      <span>
-                        {formatCurrency(fundingPreview.totalDebitCents / 100)}
-                      </span>
-                    </div>
-                    <p className="pt-1 text-[11px] leading-snug text-themed-dim">
-                      FX is an estimate — Stripe applies the real rate at payout.
-                      Cross-border &amp; FX apply only to creators paid outside the
-                      US.
-                    </p>
-                  </div>
-                )}
-              </div>
-            )}
-          {/* Codex G14: the funds check is a CONNECT-only ACH-debit coverage meter —
-              render it ONLY on the CONNECT route, fed the TRUE fee-inclusive debit
-              (fundingPreview.totalDebitCents), never on Wise/manual (no ACH debit) and
-              never against totalOwed (creator comp, excludes fees). */}
-          {resolvedRoute === "CONNECT" && fundingPreview !== null && (
-            <CycleFundsCheck
-              cycleTotalDollars={fundingPreview.totalDebitCents / 100}
-            />
-          )}
-          {/* Codex G14: a genuine preview failure on an auto-debit route blocks the
-              close (we can't confirm the debit) with a retry affordance. */}
-          {previewError && modalWillAutoPay && (
-            <div className="rounded-xl border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-sm text-amber-700 dark:text-amber-300">
-              <p>
-                We couldn&apos;t load this cycle&apos;s funding preview, so closing is
-                paused to avoid an unconfirmed debit.
-              </p>
-              <button
-                type="button"
-                onClick={() => setPreviewNonce((n) => n + 1)}
-                disabled={fundingPreviewLoading}
-                className="mt-2 inline-flex items-center gap-1 text-xs font-semibold underline disabled:opacity-50"
-              >
-                Retry preview
-              </button>
-            </div>
-          )}
-          <div className="flex justify-end gap-3">
-            <Button
-              variant="secondary"
-              size="sm"
-              onClick={() => setConfirmCloseCycle(null)}
-              disabled={closingId !== null}
-            >
-              Cancel
-            </Button>
-            <Button
-              variant="primary"
-              size="sm"
-              onClick={confirmCloseAndPay}
-              disabled={
-                fundingPreviewLoading || (previewError && modalWillAutoPay)
-              }
-              isLoading={
-                confirmCloseCycle !== null && closingId === confirmCloseCycle.id
-              }
-            >
-              <Lock className="w-3.5 h-3.5 mr-1.5" />
-              {closeCycleButtonLabel(modalWillAutoPay)}
-            </Button>
-          </div>
-        </div>
-      </Modal>
+        cycleTotalOwed={confirmCloseCycle?.totalOwed ?? null}
+        route={resolvedRoute}
+        chosenPayoutMethod={payoutMethod}
+        wiseSplit={wiseSplit}
+        connectPreview={fundingPreview}
+        loading={fundingPreviewLoading}
+        previewError={previewError}
+        driftMessage={driftMessage}
+        closing={
+          confirmCloseCycle !== null && closingId === confirmCloseCycle.id
+        }
+        onRefreshPreview={() => setPreviewNonce((n) => n + 1)}
+        onConfirm={confirmCloseAndPay}
+        onClose={() => setConfirmCloseCycle(null)}
+      />
     </div>
   );
 }
