@@ -128,4 +128,18 @@ describe("AdminSettingsTab — Wise launch-gate controls", () => {
       }),
     );
   });
+
+  it("labels the allowlist as an OPTIONAL restriction and states empty = all brands", () => {
+    // Owner decision (2026-07-22): empty allowlist = ALL brands allowed; the list is only
+    // a canary restriction. The field label + hint must say so truthfully (no "nobody").
+    renderTab(baseForm({ payoutLaunchAllowlist: [] }));
+    expect(
+      screen.getByText(/restrict Wise to specific brand IDs/i),
+    ).toBeTruthy();
+    expect(
+      screen.getByText(/the two switches above are the only gate/i),
+    ).toBeTruthy();
+    // The old fail-closed "nobody is launched" copy must be gone.
+    expect(screen.queryByText(/nobody is launched/i)).toBeNull();
+  });
 });

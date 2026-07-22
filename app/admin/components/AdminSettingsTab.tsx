@@ -753,7 +753,7 @@ export default function AdminSettingsTab({
 
               <div className="mt-4">
                 <SettingTextField
-                  label="Launch allowlist (comma-separated brand ids)"
+                  label="Optional: restrict Wise to specific brand IDs (leave empty to allow all brands)"
                   value={(settingsForm.payoutLaunchAllowlist ?? []).join(", ")}
                   onChange={(v) =>
                     onSetSettingsForm({
@@ -767,9 +767,10 @@ export default function AdminSettingsTab({
                   placeholder="brand_abc123, brand_def456"
                 />
                 <p className="mt-2 text-xs leading-relaxed text-themed-muted">
-                  Only brands listed here may use ANY Wise rail (automatic or
-                  manual). An EMPTY list means nobody is launched (fail-closed).
-                  Ids are trimmed and de-duped on save.
+                  Leave EMPTY to allow ALL brands to use Wise — the two switches
+                  above are the only gate. Add brand ids ONLY to run a restricted
+                  canary: Wise is then limited to the listed brands and every other
+                  brand is blocked. Ids are trimmed and de-duped on save.
                 </p>
               </div>
             </SettingsGroup>
