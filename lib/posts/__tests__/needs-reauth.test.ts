@@ -43,6 +43,10 @@ describe("stampNeedsReauthIfHardFailure", () => {
       "Meta confirm-your-identity",
       "Please confirm your identity to continue",
     ],
+    [
+      "Meta never-granted page permission (verbatim production string, 2026-07-21)",
+      "Any of the pages_read_engagement, pages_manage_metadata, pages_read_user_content, pages_manage_ads, pages_show_list or pages_messaging permission(s) must be granted before impersonating a user's page. (Request failed with status code 400)",
+    ],
   ];
 
   it.each(QUALIFYING_SHAPES)(
