@@ -645,6 +645,8 @@ describe("Dashboard focusMode wiring", () => {
     }));
     vi.doMock("next/navigation", () => ({
       useSearchParams: () => new URLSearchParams(),
+      usePathname: () => "/dashboard",
+      useRouter: () => ({ push: vi.fn(), replace: vi.fn() }),
     }));
     vi.doMock("@/lib/toast-context", () => ({
       useToast: () => ({ success: vi.fn(), error: vi.fn(), warning: vi.fn() }),

@@ -1,7 +1,7 @@
 "use client";
 
-import { useEffect, useState, useCallback } from "react";
-import { useSearchParams } from "next/navigation";
+import { useEffect, useMemo, useRef, useState, useCallback } from "react";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useSession } from "next-auth/react";
 import Link from "next/link";
 import { Card } from "@/components/shadcn/card";
@@ -53,7 +53,10 @@ import {
 // with creator-scoped fetchers, exactly like the community dashboard mounts
 // them with community-scoped ones.
 import { BrandTopVideos } from "@/app/brand/dashboard/BrandTopVideosSection";
-import type { FetchTopVideos } from "@/app/brand/dashboard/BrandTopVideosSection";
+import type {
+  ControlledTopVideosRange,
+  FetchTopVideos,
+} from "@/app/brand/dashboard/BrandTopVideosSection";
 import { LatestPostsSection } from "@/app/brand/dashboard/LatestPostsSection";
 import type { FetchLatestPosts } from "@/app/brand/dashboard/LatestPostsSection";
 import type { TopVideo, TopVideosPage } from "@/lib/community/dashboard-types";
@@ -65,6 +68,22 @@ import { useImpersonationStatus } from "@/lib/community/use-impersonation";
 // Lives in its own pure module so it is unit-testable without this heavy page.
 import { resolveGreetingName } from "@/lib/dashboard/greeting-name";
 import { useCreatorOnboardingRoadmap } from "@/components/creator/useCreatorOnboardingRoadmap";
+// Page-level analytics range (owner: "add a selector for time frame … then
+// when you switch it toggles all the analytics"): pure range/window/URL
+// helpers + the shared pill/picker UI extracted from the Top-videos card.
+import {
+  DASHBOARD_RANGE_TABS,
+  type DashboardRangeKey,
+  type DashboardRangeState,
+  encodeDashboardRangeParams,
+  parseDashboardRangeParams,
+  resolveDashboardWindow,
+  viaRippleLabel,
+} from "@/lib/dashboard/range";
+import {
+  CustomRangePicker,
+  SegmentedTabs,
+} from "@/components/dashboard/RangeControls";
 
 interface DashboardData {
   scheduledCount: number;
@@ -353,13 +372,14 @@ export default function DashboardPage() {
   // greeting (and any other identity surface) must show the CREATOR, not the
   // leader/brand. Same hook the Sidebar uses to swap its profile name/avatar.
   const { impersonating, name: impersonatedName } = useImpersonationStatus();
+  const router = useRouter();
+  const pathname = usePathname();
   const searchParams = useSearchParams();
   const toast = useToast();
   const [data, setData] = useState<DashboardData | null>(null);
   const [error, setError] = useState("");
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [showConfetti, setShowConfetti] = useState(false);
-  const [viewRange, setViewRange] = useState<"7" | "30" | "90">("30");
   const [showRefreshPulse, setShowRefreshPulse] = useState(false);
   const { roadmap: creatorRoadmap } = useCreatorOnboardingRoadmap();
   const focusMode = creatorRoadmap?.focusMode ?? false;
@@ -371,6 +391,54 @@ export default function DashboardPage() {
   } | null>(null);
 
   const isDemo = searchParams.get("demo") === "true";
+
+  // ─── Page-level analytics range (1d · 1w · 2w · 1m · All time · Custom) ───
+  // The URL is the source of truth (?range=1d|1w|2w|1m, or ?from&to for a
+  // complete custom pick — same pattern /posts/create uses for ?tab), so a
+  // reload keeps the selection and Back/Forward walk it.
+  const {
+    range: rangeKey,
+    customStart,
+    customEnd,
+  } = parseDashboardRangeParams(new URLSearchParams(searchParams.toString()));
+  // Custom pick still missing a bound → keep the previous data on screen
+  // (no refetch), mirroring the Top-videos custom picker.
+  const customPending =
+    rangeKey === "custom" && !(customStart && customEnd);
+  // The ONE from/to window every windowed fetch shares (/api/dashboard,
+  // views-by-campaign, and the Top-videos card's controlled window). Null =
+  // all-time (no params — today's exact behavior) or custom-pending.
+  const win = useMemo(
+    () => resolveDashboardWindow(rangeKey, { customStart, customEnd }),
+    [rangeKey, customStart, customEnd],
+  );
+  // Subtle stat-strip loading state while a range switch refetches.
+  const [isRangeLoading, setIsRangeLoading] = useState(false);
+
+  /** Persist a selection to the URL (router.replace — no history spam). */
+  const applyRangeParams = useCallback(
+    (state: DashboardRangeState) => {
+      const params = encodeDashboardRangeParams(
+        new URLSearchParams(searchParams.toString()),
+        state,
+      );
+      const qs = params.toString();
+      router.replace(qs ? `${pathname}?${qs}` : pathname, { scroll: false });
+    },
+    [pathname, router, searchParams],
+  );
+
+  const handleRangeChange = useCallback(
+    (next: DashboardRangeKey) => {
+      applyRangeParams({
+        range: next,
+        // Keep any picked custom bounds while ON custom; presets/all drop them.
+        customStart: next === "custom" ? customStart : "",
+        customEnd: next === "custom" ? customEnd : "",
+      });
+    },
+    [applyRangeParams, customStart, customEnd],
+  );
 
   // First page of the creator's all-time top videos — the seed the shared
   // BrandTopVideos card paints before any tab/Show-more interaction. The
@@ -426,40 +494,110 @@ export default function DashboardPage() {
     [],
   );
 
-  const fetchData = useCallback(async () => {
+  // The Top-videos card's PAGE-CONTROLLED window: presets/custom map onto the
+  // endpoint's `custom` range with the SAME from/to bounds every other
+  // windowed fetch uses; All time maps to its native `all`. The card hides
+  // its own range tabs and refetches when this changes (sort stays card-owned).
+  const topVideosControlled = useMemo<ControlledTopVideosRange>(() => {
+    if (rangeKey === "custom") {
+      return {
+        range: "custom",
+        start: customStart || undefined,
+        end: customEnd || undefined,
+      };
+    }
+    if (win) return { range: "custom", start: win.from, end: win.to };
+    return { range: "all" };
+  }, [rangeKey, customStart, customEnd, win]);
+
+  // Monotonic guard: a slow older payload refetch (rapid range flipping) must
+  // not overwrite a newer one — same request-id discipline the shared cards use.
+  const payloadReqRef = useRef(0);
+
+  /** Refetch the main /api/dashboard payload for the ACTIVE window. */
+  const refetchPayload = useCallback(async () => {
+    const reqId = ++payloadReqRef.current;
     try {
-      // The top-videos seed rides in parallel with the main payload. A seed
-      // failure degrades to an empty first page (the card's own range-tab /
-      // Show-more interactions still hit the endpoint and surface their own
-      // retry) — it must not take the whole dashboard down.
-      const [res, seedPage] = await Promise.all([
-        fetch(`/api/dashboard${isDemo ? "?demo=true" : ""}`),
-        fetchTopVideos({ range: "all", offset: 0, sort: "views" }).catch(
-          () => null,
-        ),
-      ]);
+      const params = new URLSearchParams();
+      if (isDemo) params.set("demo", "true");
+      if (win) {
+        params.set("from", win.from);
+        params.set("to", win.to);
+      }
+      const qs = params.toString();
+      const res = await fetch(`/api/dashboard${qs ? `?${qs}` : ""}`);
       if (!res.ok) throw new Error("Failed to fetch dashboard data");
       const json = await res.json();
-      setTopVideosSeed(seedPage ? seedPage.videos : []);
-      setData(json);
+      if (reqId === payloadReqRef.current) setData(json);
     } catch (err: any) {
-      setError(err.message);
+      if (reqId === payloadReqRef.current) setError(err.message);
     }
-  }, [isDemo, fetchTopVideos]);
+  }, [isDemo, win]);
 
-  useEffect(() => {
-    fetchData();
-  }, [fetchData]);
+  /**
+   * Refetch the Top-videos seed (page 0 of the ACTIVE window, views sort) —
+   * mount + manual Refresh only. Range switches afterwards are the card's own
+   * controlled refetch, not a new seed. A seed failure degrades to an empty
+   * first page (the card's own interactions still hit the endpoint and
+   * surface their own retry) — it must not take the whole dashboard down.
+   */
+  const refetchSeed = useCallback(async () => {
+    const seedPage = await fetchTopVideos({
+      range: topVideosControlled.range,
+      start: topVideosControlled.start,
+      end: topVideosControlled.end,
+      offset: 0,
+      sort: "views",
+    }).catch(() => null);
+    setTopVideosSeed(seedPage ? seedPage.videos : []);
+  }, [fetchTopVideos, topVideosControlled]);
 
+  // Initial load: payload + seed together (the card mounts with its first
+  // page ready — no blank flash), honoring any URL-restored window.
   useEffect(() => {
-    fetch(`/api/dashboard/views-by-campaign?range=${viewRange}`)
+    void Promise.all([refetchPayload(), refetchSeed()]);
+    // Mount-only: later range switches ride the dedicated effect below (and
+    // the card's own controlled refetch); a manual Refresh calls both again.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Range switch → refetch the payload for the new window with the subtle
+  // stat-strip loading state. Skipped on mount (handled above, seed included)
+  // and while a custom pick is missing a bound.
+  const didMountRef = useRef(false);
+  useEffect(() => {
+    if (!didMountRef.current) {
+      didMountRef.current = true;
+      return;
+    }
+    if (customPending) return;
+    setIsRangeLoading(true);
+    void refetchPayload().finally(() => setIsRangeLoading(false));
+    // Keyed on the WINDOW, not the callback identity (which changes with it).
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [rangeKey, customStart, customEnd]);
+
+  // Views by Campaign follows the page-level range (its own 7d/30d/90d
+  // selector is GONE — owner 2026-07-21). All time sends range=90: the
+  // endpoint's widest zero-filled day grid (a true full-history grid is
+  // unbounded; documented on the route).
+  useEffect(() => {
+    if (customPending) return;
+    const params = new URLSearchParams();
+    if (win) {
+      params.set("from", win.from);
+      params.set("to", win.to);
+    } else {
+      params.set("range", "90");
+    }
+    fetch(`/api/dashboard/views-by-campaign?${params.toString()}`)
       .then((res) => {
         if (!res.ok) throw new Error(`views-by-campaign failed: ${res.status}`);
         return res.json();
       })
       .then(setCampaignViewData)
       .catch(console.error);
-  }, [viewRange]);
+  }, [win, customPending]);
 
   useEffect(() => {
     if (searchParams.get("upgraded") === "true") {
@@ -485,7 +623,9 @@ export default function DashboardPage() {
       } else {
         toast.success(`Refreshed views for ${json.updated} posts`);
         setShowRefreshPulse(true);
-        await fetchData();
+        // Payload + seed re-pull for the ACTIVE window (the seed keeps the
+        // remounted Top-videos card's first page in step with it).
+        await Promise.all([refetchPayload(), refetchSeed()]);
         // Remount the self-fetching sections (Latest Posts) so they re-pull
         // their own endpoints after the sync — community-dashboard parity.
         setRefreshNonce((n) => n + 1);
@@ -544,6 +684,7 @@ export default function DashboardPage() {
               : "Here's your content performance overview."}
           </p>
         </div>
+        <div className="flex flex-col items-start gap-2 sm:items-end">
         {showRefreshControls && (
           <div className="flex items-center gap-3">
             {/* Bell moved to the global AppLayout header (owner 2026-07-02). */}
@@ -580,6 +721,52 @@ export default function DashboardPage() {
             </span>
           </div>
         )}
+        {/* Page-level analytics time frame (owner: "add a selector for time
+            frame, 1d, 1 week, 2weeks, 1 month, custom … it toggles all the
+            analytics") — the same pill row + custom picker pattern as the
+            Top-videos card, now driving every windowed card on the page.
+            All time is the default (the page loads with today's unchanged
+            numbers). Hidden in focus mode (the analytics are too). */}
+        {!focusMode && (
+          <div className="flex flex-col items-start gap-1.5 sm:items-end">
+            <SegmentedTabs
+              options={DASHBOARD_RANGE_TABS}
+              value={rangeKey}
+              onChange={handleRangeChange}
+              ariaLabel="Analytics range"
+              disabled={isRangeLoading}
+            />
+            {rangeKey === "custom" && (
+              <>
+                <CustomRangePicker
+                  start={customStart}
+                  end={customEnd}
+                  onStart={(v) =>
+                    applyRangeParams({
+                      range: "custom",
+                      customStart: v,
+                      customEnd,
+                    })
+                  }
+                  onEnd={(v) =>
+                    applyRangeParams({
+                      range: "custom",
+                      customStart,
+                      customEnd: v,
+                    })
+                  }
+                  disabled={isRangeLoading}
+                />
+                {customPending && (
+                  <p className="text-xs text-themed-dim">
+                    Pick a start and end date to filter your analytics.
+                  </p>
+                )}
+              </>
+            )}
+          </div>
+        )}
+        </div>
       </div>
 
       <Confetti active={showConfetti} onComplete={() => setShowConfetti(false)} />
@@ -595,17 +782,26 @@ export default function DashboardPage() {
           old amber/yellow highlight the owner named as a redesign kill
           (plan §5.2) — every tile now reads as one coherent row instead of
           the Earnings cell visually shouting over the rest. */}
-      <Card data-tutorial="stat-cards" className="p-0 overflow-hidden">
+      <Card
+        data-tutorial="stat-cards"
+        // Subtle range-refetch loading state (aria-busy + dimmed, the same
+        // opacity treatment the section controls use while loading).
+        aria-busy={isRangeLoading || undefined}
+        className={`p-0 overflow-hidden transition-opacity ${
+          isRangeLoading ? "opacity-60" : ""
+        }`}
+      >
         <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 divide-x divide-[var(--glass-border)]">
           {[
             { label: "Posted", value: data.totalPosted, icon: CheckCircle2, color: "text-emerald-500" },
             { label: "Scheduled", value: data.scheduledCount, icon: CalendarClock, color: "text-blue-500" },
-            // publishedThisWeek counts posts published THROUGH Ripple in the
-            // last 7 days (a scheduling stat), while "Posted" covers the full
-            // account history of every connected platform. The label makes
-            // that scope explicit so the two numbers don't read as
-            // contradictory.
-            { label: "Via Ripple (7d)", value: data.publishedThisWeek, icon: TrendingUp, color: "text-blue-400" },
+            // publishedThisWeek counts posts published THROUGH Ripple (a
+            // scheduling stat), while "Posted" covers the full account
+            // history of every connected platform. The label makes that
+            // scope explicit — and LABEL HONESTY: it reflects the active
+            // page-level range (all-time keeps the historical trailing-7d
+            // semantic, hence "(7d)").
+            { label: viaRippleLabel(rangeKey), value: data.publishedThisWeek, icon: TrendingUp, color: "text-blue-400" },
             { label: "Videos", value: data.platformPostCount, icon: Video, color: "text-blue-700 dark:text-blue-300" },
             {
               label: "Earnings",
@@ -658,25 +854,13 @@ export default function DashboardPage() {
           transition={{ delay: 0.15 }}
         >
           <Card className="p-5">
+            {/* The card's own 7d/30d/90d selector is GONE (owner 2026-07-21):
+                the chart follows the page-level analytics range. All time
+                renders the endpoint's widest 90d grid (see the route doc). */}
             <div className="flex items-center justify-between mb-4">
               <h2 className="text-sm font-semibold text-themed">
                 Views by Campaign
               </h2>
-              <div className="flex items-center gap-1 rounded-lg bg-[var(--surface-secondary)] p-1">
-                {(["7", "30", "90"] as const).map((range) => (
-                  <button
-                    key={range}
-                    onClick={() => setViewRange(range)}
-                    className={`px-3 py-2.5 text-xs font-medium rounded-md transition-colors min-h-[44px] ${
-                      viewRange === range
-                        ? "bg-[var(--color-primary)] text-[var(--color-primary-foreground)]"
-                        : "text-themed-muted hover:text-themed"
-                    }`}
-                  >
-                    {range}d
-                  </button>
-                ))}
-              </div>
             </div>
             {campaignViewData &&
             campaignViewData.campaigns.length > 0 &&
@@ -891,6 +1075,11 @@ export default function DashboardPage() {
             key={`tv-${refreshNonce}`}
             initialVideos={topVideosSeed}
             fetchTopVideos={fetchTopVideos}
+            // The card's range tabs are REMOVED here (owner 2026-07-21): the
+            // page-level selector owns the window and passes it down; the
+            // card refetches when it changes. Sort stays card-owned. The
+            // brand/community dashboards omit this prop and keep their tabs.
+            controlledRange={topVideosControlled}
             scopeLabel="across your accounts"
           />
 
