@@ -56,7 +56,7 @@ import {
   type InstagramSettings,
   type IgTrialReelType,
 } from "@/components/posts/InstagramPostSettings";
-import { openOAuthPopup } from "@/lib/oauth-popup";
+import { launchOAuthWithPopupFallback } from "@/lib/oauth-popup";
 import { deriveCounterView, type UploadLimit } from "@/lib/planner/upload-counter";
 import { COMMUNITY_ORG_TYPE } from "@/lib/community/constants";
 import { CreatorEditorRoster } from "@/components/editor/CreatorEditorRoster";
@@ -665,7 +665,13 @@ function CreatePostPageInner() {
       return;
     }
     oauthPendingRef.current = true;
-    openOAuthPopup(`/api/oauth/google-drive?campaignId=${driveCampaignId}`);
+    // launchOAuthWithPopupFallback (NOT openOAuthPopup): a BLOCKED desktop popup
+    // now falls back to a same-tab redirect instead of doing nothing; mobile
+    // takes the redirect path too. The callback returns via the transport-aware
+    // 302 / postMessage bridge either way.
+    launchOAuthWithPopupFallback(
+      `/api/oauth/google-drive?campaignId=${driveCampaignId}`,
+    );
   };
 
   const handleDisconnect = async () => {
