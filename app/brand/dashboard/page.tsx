@@ -392,7 +392,8 @@ export default function BrandDashboardPage() {
       {/* Top Videos + Top Creators — side by side >=lg, stacked on mobile
           (owner: "you use to have the top creators next to the top videos...
           just like the Top videos"). Each card owns its own Day/Week/Month/
-          All/Custom range tabs + "Show more" pagination; Top Creators ranks
+          All/Custom range tabs; Top Videos paginates Prev/Next ("1–5 of N")
+          while Top Creators keeps "Show more". Top Creators ranks
           by in-range views over the same brand-scoped post set and links
           each handle chip to the creator's profile on that platform. */}
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
@@ -414,7 +415,8 @@ export default function BrandDashboardPage() {
 
       {/* Latest Posts — the brand's newest posts (postedAt desc), NOT de-duped:
           IG + TikTok copies are separate rows by design. Self-contained — owns
-          its own /api/brand/latest-posts fetch + "View All"/Show-more cursor.
+          its own /api/brand/latest-posts fetch + Prev/Next page pager over
+          the server cursor.
           (The old bottom creators TABLE folded into the leaderboard's
           all-creators view above; per-creator earnings live on /brand/payments
           and /brand/creators.) */}

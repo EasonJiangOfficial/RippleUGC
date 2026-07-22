@@ -237,6 +237,19 @@ model User {
   /// tabs. Defaults ON (current behavior preserved). See
   /// lib/creator/dashboard-block-visibility.ts, docs/maps/onboarding-gating.md.
   showMemberDashboardTodos Boolean @default(true)
+  /// Org-level (role=BRAND, orgType BRAND|COMMUNITY) toggle controlling whether
+  /// MEMBERS may see the community-WIDE analytics on the creator-facing
+  /// /community-view/[communityId] Members tab: the hero KPI totals
+  /// (Members·Videos·Views), the money-free Trends/Creators/Content bands, and
+  /// the ranked peer leaderboard (every peer's views/cadence/engagement/etc).
+  /// A member's OWN standing ("You're #N of M") is NEVER hidden by this — it is
+  /// the member's own rank, not community-wide analytics. Enforced server-side
+  /// in app/api/community/[communityId]/members-view (dashboard:null +
+  /// leaderboard:[] when off), so the data never reaches the browser — not just
+  /// hidden CSS. The flag lives on the org User so it covers both COMMUNITY and
+  /// BRAND orgs, though only /community-view consumes it today (brand has no
+  /// member-analytics surface). Defaults ON (current behavior preserved).
+  showMemberCommunityAnalytics Boolean @default(true)
 
   /// CREATOR-level (any role) self-hide preference — mirrors
   /// `showMemberDashboardRoadmap` but scoped to just this user's own
@@ -383,6 +396,12 @@ model User {
   // Impersonation ("View as") audit — community leaders only.
   impersonationsAsLeader  ImpersonationSession[] @relation("ImpersonationLeader")
   impersonationsAsCreator ImpersonationSession[] @relation("ImpersonationCreator")
+
+  // "Preview as a team-member role" audit — org owners only. Distinct from
+  // View-as: no creator-data access, read-only, caps the owner's effective
+  // teamRole to a non-owner seat. See lib/org/preview-role.ts.
+  previewRolesAsOrg    PreviewRoleSession[] @relation("PreviewRoleOrg")
+  previewRolesAsTarget PreviewRoleSession[] @relation("PreviewRoleTarget")
 
   // Admin "Log in as" (full act-as) audit — platform admins only. Kept fully
   // distinct from ImpersonationSession: different cookie, different validator,
@@ -2471,6 +2490,29 @@ model ImpersonationSession {
   @@index([leaderId])
   @@index([creatorId])
   @@index([leaderId, endedAt]) // fast "is there a live session for this leader?"
+}
+
+// ─── "Preview as a team-member role" audit ──────────────────────────────────
+// An org OWNER previews the permission surface of a non-owner seat (a newly
+// hired MANAGER/CSM/VA/EDITOR). Read-only (middleware non-GET wall) and
+// role-only in effect (caps the owner's teamRole to a non-owner seat) — it
+// exposes NO member data, unlike View-as. `targetUserId` is the live
+// BrandTeamMember seat the preview was started from (banner name + a live-seat
+// re-check on reads); `role` is the seat's display role (VA/EDITOR/MANAGER).
+model PreviewRoleSession {
+  id           String    @id @default(cuid())
+  orgId        String
+  targetUserId String
+  role         String // MANAGER | EDITOR | HEAD_EDITOR | VA (display; the cap is always OWNER→MANAGER)
+  startedAt    DateTime  @default(now())
+  endedAt      DateTime?
+
+  org    User @relation("PreviewRoleOrg", fields: [orgId], references: [id], onDelete: Cascade)
+  target User @relation("PreviewRoleTarget", fields: [targetUserId], references: [id], onDelete: Cascade)
+
+  @@index([orgId])
+  @@index([targetUserId])
+  @@index([orgId, endedAt]) // fast "is there a live preview for this org?"
 }
 
 // ─── Admin impersonation audit ───────────────────────────────────────────────

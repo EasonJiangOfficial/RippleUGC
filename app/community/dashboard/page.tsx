@@ -414,8 +414,8 @@ export default function CommunityDashboardPage() {
           fetchers — visual restructure only. */}
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
         {/* Top Videos — interactive (brand parity): owns its
-            Day/Week/Month/Custom range tabs, views/recent sort + "Show more"
-            pagination via /api/community/top-videos; the payload bakes the
+            Day/Week/Month/Custom range tabs, views/recent sort + Prev/Next
+            page pagination via /api/community/top-videos; the payload bakes the
             all-time first page. */}
         <BrandTopVideos
           key={`tv-${refreshNonce}`}
@@ -427,7 +427,7 @@ export default function CommunityDashboardPage() {
         {/* Latest Posts — the members' newest posts (postedAt desc), NOT
             de-duped: IG + TikTok copies are separate rows by design. Shared
             section pointed at /api/community/latest-posts with its own
-            "View All"/Show-more cursor. */}
+            Prev/Next page pager over the server cursor. */}
         <LatestPostsSection
           key={`lp-${refreshNonce}`}
           fetchLatestPosts={fetchLatestPosts}

@@ -142,20 +142,36 @@ vi.mock("@/lib/toast-context", () => ({
   }),
 }));
 
-vi.mock("@/lib/community/use-impersonation", () => ({
-  useImpersonationStatus: () => ({
+// Mutable holders so individual tests can drive the impersonation + roadmap
+// state (the onboarding-gate-under-View-as behavior needs both varied). Reset
+// to the default (not impersonating, roadmap complete) in beforeEach.
+const impersonationRef = vi.hoisted(() => ({
+  current: {
     impersonating: false,
-    name: null,
-    creatorId: null,
-    image: null,
+    name: null as string | null,
+    creatorId: null as string | null,
+    image: null as string | null,
     loading: false,
-  }),
+  },
+}));
+vi.mock("@/lib/community/use-impersonation", () => ({
+  useImpersonationStatus: () => impersonationRef.current,
 }));
 
+const roadmapRef = vi.hoisted(() => ({
+  current: {
+    roadmap: { focusMode: false, done: 5, total: 5, pct: 100 } as {
+      focusMode: boolean;
+      done: number;
+      total: number;
+      pct: number;
+    } | null,
+    loading: false,
+  },
+}));
 vi.mock("@/components/creator/useCreatorOnboardingRoadmap", () => ({
   useCreatorOnboardingRoadmap: () => ({
-    roadmap: { focusMode: false, done: 5, total: 5 },
-    loading: false,
+    ...roadmapRef.current,
     reload: vi.fn(),
   }),
 }));
@@ -291,6 +307,17 @@ beforeEach(() => {
   latestPostsProps.current = null;
   nav.reset();
   nav.replaceCalls.length = 0;
+  impersonationRef.current = {
+    impersonating: false,
+    name: null,
+    creatorId: null,
+    image: null,
+    loading: false,
+  };
+  roadmapRef.current = {
+    roadmap: { focusMode: false, done: 5, total: 5, pct: 100 },
+    loading: false,
+  };
   stubFetch();
 });
 afterEach(() => {
@@ -606,6 +633,79 @@ describe("DashboardPage — page-level analytics range selector", () => {
 
     release();
     await waitFor(() => expect(strip().getAttribute("aria-busy")).toBeNull());
+  });
+});
+
+// ── Onboarding gate under read-only "View as" ──────────────────────────────
+// A not-yet-onboarded creator's dashboard is hidden behind `focusMode` (the
+// "Complete your roadmap" gate). Under an ACTIVE impersonation the leader must
+// see the creator's REAL dashboard, not the gate — with a subtle note carrying
+// the creator's real onboarding %. The creator's OWN experience is unchanged.
+describe("DashboardPage — onboarding gate under impersonation", () => {
+  it("NOT impersonating + focusMode:true → still gated (body hidden, 'Complete your roadmap' subtitle, no note)", async () => {
+    impersonationRef.current = {
+      impersonating: false,
+      name: null,
+      creatorId: null,
+      image: null,
+      loading: false,
+    };
+    roadmapRef.current = {
+      roadmap: { focusMode: true, done: 1, total: 5, pct: 20 },
+      loading: false,
+    };
+    const { container } = render(<DashboardPage />);
+    await waitFor(() =>
+      expect(screen.getByText(/Complete your roadmap/i)).toBeTruthy(),
+    );
+    // The gate hides the whole dashboard body (stat strip absent).
+    expect(container.querySelector('[data-tutorial="stat-cards"]')).toBeNull();
+    // No impersonation note for the creator's own session.
+    expect(screen.queryByText(/Onboarding incomplete/i)).toBeNull();
+  });
+
+  it("impersonating + focusMode:true → gate BYPASSED (full dashboard) + 'Onboarding incomplete (N%)' note with the creator's real %", async () => {
+    impersonationRef.current = {
+      impersonating: true,
+      name: "Ada",
+      creatorId: "creator-1",
+      image: null,
+      loading: false,
+    };
+    roadmapRef.current = {
+      roadmap: { focusMode: true, done: 1, total: 5, pct: 20 },
+      loading: false,
+    };
+    const { container } = render(<DashboardPage />);
+    // The full dashboard body renders despite focusMode:true.
+    await waitFor(() => expect(screen.getByTestId("top-videos")).toBeTruthy());
+    expect(
+      container.querySelector('[data-tutorial="stat-cards"]'),
+    ).toBeTruthy();
+    // The gate subtitle is replaced by the normal overview copy.
+    expect(screen.queryByText(/Complete your roadmap/i)).toBeNull();
+    // A quiet note surfaces the creator's real onboarding percentage.
+    expect(screen.getByText(/Onboarding incomplete \(20%\)/i)).toBeTruthy();
+  });
+
+  it("impersonating + roadmap complete → full dashboard, NO onboarding note", async () => {
+    impersonationRef.current = {
+      impersonating: true,
+      name: "Ada",
+      creatorId: "creator-1",
+      image: null,
+      loading: false,
+    };
+    roadmapRef.current = {
+      roadmap: { focusMode: false, done: 5, total: 5, pct: 100 },
+      loading: false,
+    };
+    const { container } = render(<DashboardPage />);
+    await waitFor(() => expect(screen.getByTestId("top-videos")).toBeTruthy());
+    expect(
+      container.querySelector('[data-tutorial="stat-cards"]'),
+    ).toBeTruthy();
+    expect(screen.queryByText(/Onboarding incomplete/i)).toBeNull();
   });
 });
 

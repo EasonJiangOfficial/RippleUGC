@@ -37,6 +37,10 @@ const communityFields = {
   // prisma/schema.prisma User.showMemberDashboardRoadmap/showMemberDashboardTodos.
   showMemberDashboardRoadmap: true,
   showMemberDashboardTodos: true,
+  // Whether MEMBERS may see community-WIDE analytics on /community-view (owner
+  // toggle; enforced in the members-view route). See prisma/schema.prisma
+  // User.showMemberCommunityAnalytics.
+  showMemberCommunityAnalytics: true,
 } as const;
 
 const hexColor = z
@@ -72,6 +76,10 @@ const patchSchema = z.object({
   // See prisma/schema.prisma User.showMemberDashboardRoadmap/showMemberDashboardTodos.
   showMemberDashboardRoadmap: z.boolean().optional(),
   showMemberDashboardTodos: z.boolean().optional(),
+  // Community-wide analytics visibility for members (owner-only, gate below).
+  // Like the member-dashboard toggles, this hides a surface without taking any
+  // feature out of effect. See prisma/schema.prisma User.showMemberCommunityAnalytics.
+  showMemberCommunityAnalytics: z.boolean().optional(),
   brandColors: z
     .object({
       primary: hexColor,
@@ -140,7 +148,8 @@ export async function PATCH(req: NextRequest) {
       parsed.data.alertsEnabled !== undefined ||
       parsed.data.opportunitiesEnabled !== undefined ||
       parsed.data.showMemberDashboardRoadmap !== undefined ||
-      parsed.data.showMemberDashboardTodos !== undefined) &&
+      parsed.data.showMemberDashboardTodos !== undefined ||
+      parsed.data.showMemberCommunityAnalytics !== undefined) &&
     teamRole !== "OWNER"
   ) {
     return NextResponse.json(
