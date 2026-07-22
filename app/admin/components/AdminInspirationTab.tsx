@@ -53,6 +53,13 @@ interface AdminCreator {
   followerCount: number | null;
   isPopular: boolean;
   popularNicheId: string | null;
+  // Persisted campaign provenance from the "Assign to campaign…" shortcut
+  // (setCreatorPopular's `campaignId` input). Provenance only — popularNicheId
+  // (derived from it at assign time) is what actually drives visibility. Null
+  // when the creator has no campaign assignment, isPopular is false, or the
+  // niche was picked manually instead. The admin UI binds the campaign
+  // <select> to this so a successful assignment survives the next render.
+  popularCampaignId: string | null;
   // Auto-suggested niche, derived server-side from the campaign this creator is
   // an inspiration source for (InspirationSource → Campaign.nicheId). Only set
   // when `popularNicheId` is null — a manual niche always wins. The dropdown
@@ -449,7 +456,18 @@ function PopularCreatorsView({ niches }: { niches: Niche[] }) {
     if (patch.isPopular === undefined && patch.popularNicheId !== undefined) {
       setCreators((prev) =>
         prev.map((c) =>
-          c.id === creator.id ? { ...c, popularNicheId: manualNiche } : c,
+          c.id === creator.id
+            ? {
+                ...c,
+                popularNicheId: manualNiche,
+                // A hand-picked niche has no campaign backing it — clear the
+                // stale campaign assignment so the "Assign to campaign…"
+                // dropdown doesn't keep showing a campaign that no longer
+                // matches. Matches the server: any future save through this
+                // niche never re-sends campaignId, so it always persists null.
+                popularCampaignId: null,
+              }
+            : c,
         ),
       );
       return;
@@ -496,6 +514,10 @@ function PopularCreatorsView({ niches }: { niches: Niche[] }) {
                   ...c,
                   isPopular,
                   popularNicheId: isPopular ? effectiveNiche : null,
+                  // This save never sends campaignId, so the server always
+                  // persists popularCampaignId: null here — mirror it locally
+                  // so a stale campaign assignment doesn't linger in state.
+                  popularCampaignId: null,
                   popularRank: isPopular ? c.popularRank : 0,
                 }
               : c,
@@ -511,8 +533,10 @@ function PopularCreatorsView({ niches }: { niches: Niche[] }) {
   //
   // A shortcut for the niche dropdown: pick the campaign and the server sets
   // popularNicheId from it. The campaign's members inherit that niche when they
-  // connect, so they surface this creator automatically. The dropdown is
-  // action-only (a creator isn't persistently bound to one campaign).
+  // connect, so they surface this creator automatically. The campaign itself
+  // is persisted too (popularCampaignId, provenance only) so the dropdown
+  // reflects the assignment on the next render instead of resetting to the
+  // placeholder right after the success toast.
   const assignToCampaign = async (creator: AdminCreator, campaignId: string) => {
     if (!campaignId) return;
     setBusyId(creator.id);
@@ -527,13 +551,25 @@ function PopularCreatorsView({ niches }: { niches: Niche[] }) {
         }),
       });
       const data = await readAdminApiResponse<{
-        creator?: { popularNicheId: string | null };
+        creator?: {
+          popularNicheId: string | null;
+          popularCampaignId?: string | null;
+        };
       }>(res);
       const popularNicheId =
         data?.creator?.popularNicheId ?? creator.popularNicheId;
+      // Persist the assignment locally from the server's response (falling
+      // back to the campaignId we just sent, in case an older server build
+      // doesn't echo it back) — this is the actual fix for the reported bug:
+      // previously nothing updated popularCampaignId, so the <select> reset
+      // to the placeholder right after the success toast.
+      const popularCampaignId =
+        data?.creator?.popularCampaignId ?? campaignId;
       setCreators((prev) =>
         prev.map((c) =>
-          c.id === creator.id ? { ...c, isPopular: true, popularNicheId } : c,
+          c.id === creator.id
+            ? { ...c, isPopular: true, popularNicheId, popularCampaignId }
+            : c,
         ),
       );
       const camp = campaigns.find((x) => x.id === campaignId);
@@ -584,6 +620,10 @@ function PopularCreatorsView({ niches }: { niches: Niche[] }) {
                 ...c,
                 isPopular: false,
                 popularNicheId: null,
+                // Mirrors removeCreatorFromInspiration's server-side clear —
+                // no longer popular means no campaign provenance either, so
+                // a stale assignment doesn't linger in the campaign <select>.
+                popularCampaignId: null,
                 popularRank: 0,
               }
             : c,
@@ -847,7 +887,17 @@ function PopularCreatorsView({ niches }: { niches: Niche[] }) {
                 </div>
                 {campaigns.length > 0 && (
                   <select
-                    value=""
+                    // Bound to the persisted assignment — coerced to "" (the
+                    // placeholder) when the stored campaign isn't one of the
+                    // currently-loaded joinable master campaigns (e.g. it was
+                    // since closed/archived), so the select never shows an
+                    // option that isn't actually rendered.
+                    value={
+                      c.popularCampaignId &&
+                      campaigns.some((cp) => cp.id === c.popularCampaignId)
+                        ? c.popularCampaignId
+                        : ""
+                    }
                     onChange={(e) => assignToCampaign(c, e.target.value)}
                     disabled={busyId === c.id}
                     title="Assign to an open campaign — sets the niche from that campaign so its members surface this creator automatically"
