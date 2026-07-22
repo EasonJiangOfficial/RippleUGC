@@ -94,8 +94,19 @@ export interface MemberViewResponse {
    * health · top content) scoped to this community's members. Mirrors the rich
    * leader-dashboard visuals MINUS every earnings/spend lane (no Earnings KPI,
    * no earnings trend band, no Campaigns band) — see
-   * `lib/community/member-view/dashboard-types.ts`. Null only on the defensive
-   * empty-community path (caller is a member, so normally always present).
+   * `lib/community/member-view/dashboard-types.ts`. Null on the defensive
+   * empty-community path (caller is a member, so normally always present) AND
+   * when the org owner has hidden community-wide analytics (see
+   * `communityAnalyticsHidden`).
    */
   dashboard: MemberDashboardData | null;
+  /**
+   * True when the org owner set `showMemberCommunityAnalytics=false`: the
+   * community-WIDE analytics (hero totals, dashboard bands, peer leaderboard)
+   * are withheld server-side (`dashboard:null`, `leaderboard:[]`, zeroed
+   * totals) — the client hides those surfaces but keeps the member's OWN rank
+   * ("You're #N of M"). Absent/false → analytics shown (default). Optional so
+   * cached/older payloads (which never carried it) read as "not hidden".
+   */
+  communityAnalyticsHidden?: boolean;
 }

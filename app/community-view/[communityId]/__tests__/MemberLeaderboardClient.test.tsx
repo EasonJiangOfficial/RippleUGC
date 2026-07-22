@@ -610,3 +610,57 @@ describe("MemberLeaderboardClient", () => {
     }
   });
 });
+
+// ─────────────── COMMUNITY-WIDE ANALYTICS VISIBILITY (owner flag) ──────────
+describe("MemberLeaderboardClient — community analytics visibility", () => {
+  it("hidden: drops the hero/bands/peer leaderboard but keeps the member's OWN rank + a neutral eyebrow", async () => {
+    const hidden: MemberViewResponse = {
+      ...sampleResponse(),
+      totalVideos: 0,
+      totalViews: 0,
+      leaderboard: [],
+      dashboard: null,
+      communityAnalyticsHidden: true,
+    };
+    mockFetchOk(hidden);
+    render(<MemberLeaderboardClient communityId="community-1" />);
+
+    // The member's OWN standing is kept ("You're #2 of 3").
+    await waitFor(() => expect(screen.getByText("Your standing")).toBeTruthy());
+    expect(screen.getByText("#2")).toBeTruthy();
+    expect(document.body.textContent).toContain("of 3");
+
+    // Community-WIDE surfaces are gone.
+    expect(screen.queryByText("Community analytics")).toBeNull();
+    expect(screen.queryByText("Leaderboard, ranked by views")).toBeNull();
+    expect(screen.queryByTestId("member-dashboard-charts")).toBeNull();
+    // No hero KPI row (its "Views" label is absent) and no fallback stat cards.
+    expect(screen.queryByText(/^Views$/i)).toBeNull();
+    expect(screen.queryByText(/^Total Views$/i)).toBeNull();
+  });
+
+  it("shown (flag false): renders the analytics eyebrow, hero, and leaderboard as before", async () => {
+    mockFetchOk({ ...sampleResponse(), communityAnalyticsHidden: false });
+    render(<MemberLeaderboardClient communityId="community-1" />);
+
+    await waitFor(() =>
+      expect(screen.getByText("Community analytics")).toBeTruthy(),
+    );
+    expect(screen.getByText("Leaderboard, ranked by views")).toBeTruthy();
+    expect(screen.queryByText("Your standing")).toBeNull();
+  });
+
+  it("shown (flag absent — legacy payload): analytics render (default preserved)", async () => {
+    const legacy = sampleResponse();
+    // Older payloads never carried the field.
+    delete (legacy as { communityAnalyticsHidden?: boolean })
+      .communityAnalyticsHidden;
+    mockFetchOk(legacy);
+    render(<MemberLeaderboardClient communityId="community-1" />);
+
+    await waitFor(() =>
+      expect(screen.getByText("Community analytics")).toBeTruthy(),
+    );
+    expect(screen.getByText("Leaderboard, ranked by views")).toBeTruthy();
+  });
+});

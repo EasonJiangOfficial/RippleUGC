@@ -461,6 +461,11 @@ export function MemberLeaderboardClient({
   if (!data) return null;
 
   const dashboard = data.dashboard;
+  // Owner hid community-WIDE analytics (server withholds hero totals, dashboard
+  // bands, and the peer leaderboard). Drop those surfaces; keep the member's OWN
+  // rank ("You're #N of M"). Server-enforced — this is the matching UI, not the
+  // security boundary.
+  const analyticsHidden = data.communityAnalyticsHidden === true;
 
   // 1–2 letter initials for the generated monogram shown when the community
   // org has no uploaded logo, so the header is never logo-less.
@@ -484,7 +489,7 @@ export function MemberLeaderboardClient({
       {/* Header */}
       <div>
         <p className="mb-1 text-[11px] font-semibold uppercase tracking-[0.16em] text-blue-600 dark:text-blue-400">
-          Community analytics
+          {analyticsHidden ? "Your standing" : "Community analytics"}
         </p>
         {/* Leader-uploaded logo beside the org name (mirrors BrandSidebar's
             brandLogo chip). Absent/failed logo → name-only fallback. */}
@@ -528,31 +533,34 @@ export function MemberLeaderboardClient({
 
       {/* Hero KPI row (Members · Videos · Views — NO earnings). Rich variant when
           the money-free dashboard bundle is present; falls back to the simple
-          stat cards on the defensive empty-community path. */}
-      {dashboard ? (
-        <MemberHeroKpiRow hero={dashboard.hero} />
-      ) : (
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-          <StatCard
-            label="Members"
-            value={data.totalMembers}
-            icon={Users}
-            color="text-blue-700 dark:text-blue-300"
-          />
-          <StatCard
-            label="Videos"
-            value={data.totalVideos}
-            icon={Video}
-            color="text-blue-500"
-          />
-          <StatCard
-            label="Total Views"
-            value={data.totalViews}
-            icon={Eye}
-            color="text-emerald-500"
-          />
-        </div>
-      )}
+          stat cards on the defensive empty-community path. Entirely HIDDEN when
+          the owner withheld community-wide analytics (these ARE community-wide
+          totals — only the member's own rank above stays). */}
+      {!analyticsHidden &&
+        (dashboard ? (
+          <MemberHeroKpiRow hero={dashboard.hero} />
+        ) : (
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+            <StatCard
+              label="Members"
+              value={data.totalMembers}
+              icon={Users}
+              color="text-blue-700 dark:text-blue-300"
+            />
+            <StatCard
+              label="Videos"
+              value={data.totalVideos}
+              icon={Video}
+              color="text-blue-500"
+            />
+            <StatCard
+              label="Total Views"
+              value={data.totalViews}
+              icon={Eye}
+              color="text-emerald-500"
+            />
+          </div>
+        ))}
 
       {/* Inline window-toggle error. When a 30d/90d refetch FAILS but we already
           have a loaded dashboard, we keep the data visible and show this small
@@ -592,7 +600,10 @@ export function MemberLeaderboardClient({
         />
       )}
 
-      {/* Leaderboard */}
+      {/* Leaderboard — the ranked peer table (every peer's views/cadence/etc).
+          Community-wide by nature, so HIDDEN entirely when the owner withheld
+          community analytics (the server also sends leaderboard:[] then). */}
+      {!analyticsHidden && (
       <GlassCard className="p-0 overflow-hidden">
         <div className="px-5 py-4 border-b border-themed flex items-center gap-2">
           <Trophy className="w-4 h-4 text-amber-500" />
@@ -625,6 +636,7 @@ export function MemberLeaderboardClient({
           </div>
         )}
       </GlassCard>
+      )}
     </div>
   );
 }

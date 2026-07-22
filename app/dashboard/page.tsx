@@ -383,6 +383,18 @@ export default function DashboardPage() {
   const [showRefreshPulse, setShowRefreshPulse] = useState(false);
   const { roadmap: creatorRoadmap } = useCreatorOnboardingRoadmap();
   const focusMode = creatorRoadmap?.focusMode ?? false;
+  // The onboarding gate (`focusMode`) hides the real dashboard until the creator
+  // plans their first week. Under a read-only "View as", NEVER gate — the leader
+  // wants to see the creator's actual dashboard; the gate only applies to the
+  // creator's OWN session. (`/api/creator/onboarding-roadmap` now resolves the
+  // acting creator, so `creatorRoadmap` reflects the impersonated creator here.)
+  const gated = focusMode && !impersonating;
+  // While impersonating an incomplete creator, surface their real progress as a
+  // quiet inline note instead of the full gate.
+  const onboardingIncomplete =
+    impersonating &&
+    creatorRoadmap != null &&
+    creatorRoadmap.done < creatorRoadmap.total;
   const showRefreshControls =
     creatorRoadmap != null && creatorRoadmap.done >= creatorRoadmap.total;
   const [campaignViewData, setCampaignViewData] = useState<{
@@ -679,10 +691,15 @@ export default function DashboardPage() {
             {getGreeting()}, <span className="font-display italic text-[1.12em]">{resolveGreetingName(impersonating, impersonatedName, session?.user?.name)}</span>
           </h1>
           <p className="mt-1 text-sm text-themed-muted">
-            {focusMode
+            {gated
               ? "Complete your roadmap on Auto Poster to unlock your full dashboard."
               : "Here's your content performance overview."}
           </p>
+          {onboardingIncomplete && (
+            <p className="mt-0.5 text-xs text-themed-dim">
+              Onboarding incomplete ({creatorRoadmap!.pct}%)
+            </p>
+          )}
         </div>
         <div className="flex flex-col items-start gap-2 sm:items-end">
         {showRefreshControls && (
@@ -726,8 +743,9 @@ export default function DashboardPage() {
             analytics") — the same pill row + custom picker pattern as the
             Top-videos card, now driving every windowed card on the page.
             All time is the default (the page loads with today's unchanged
-            numbers). Hidden in focus mode (the analytics are too). */}
-        {!focusMode && (
+            numbers). Hidden in focus mode (the analytics are too) — but NOT
+            while impersonating (the leader sees the creator's full dashboard). */}
+        {!gated && (
           <div className="flex flex-col items-start gap-1.5 sm:items-end">
             <SegmentedTabs
               options={DASHBOARD_RANGE_TABS}
@@ -774,7 +792,7 @@ export default function DashboardPage() {
       {/* The roadmap/to-dos hub (CreatorWorkspaceHub) moved to Auto Poster
           (/posts/create) — owner directive: Analytics is pure analytics. */}
 
-      {!focusMode && (
+      {!gated && (
         <>
 
       {/* ── Compact Stat Strip ──

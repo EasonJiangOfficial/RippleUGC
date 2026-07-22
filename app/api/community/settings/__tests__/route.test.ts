@@ -40,6 +40,7 @@ const COMMUNITY_PROFILE = {
   showMemberDashboardRoadmap: true,
   showMemberDashboardTodos: true,
   hiddenNavItems: [] as string[],
+  showMemberCommunityAnalytics: true,
 };
 
 function patchReq(body: unknown): NextRequest {
@@ -388,6 +389,50 @@ describe("PATCH /api/community/settings — member-dashboard visibility toggles 
         select: expect.objectContaining({
           showMemberDashboardRoadmap: true,
           showMemberDashboardTodos: true,
+        }),
+      }),
+    );
+  });
+
+  it("the OWNER can disable showMemberCommunityAnalytics — persisted and returned", async () => {
+    seedLeader("OWNER");
+    mocks.prisma.user.update.mockResolvedValue({
+      ...COMMUNITY_PROFILE,
+      showMemberCommunityAnalytics: false,
+    });
+    const res = await PATCH(patchReq({ showMemberCommunityAnalytics: false }));
+    expect(res.status).toBe(200);
+    expect(mocks.prisma.user.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { id: "community-1" },
+        data: expect.objectContaining({ showMemberCommunityAnalytics: false }),
+      }),
+    );
+    expect((await res.json()).showMemberCommunityAnalytics).toBe(false);
+  });
+
+  it("a MANAGER (leader, non-owner) is BLOCKED from toggling showMemberCommunityAnalytics — 403, row untouched", async () => {
+    seedLeader("MANAGER");
+    const res = await PATCH(patchReq({ showMemberCommunityAnalytics: false }));
+    expect(res.status).toBe(403);
+    expect((await res.json()).error).toBe("Owner access required");
+    expect(mocks.prisma.user.update).not.toHaveBeenCalled();
+  });
+
+  it("rejects a non-boolean showMemberCommunityAnalytics (400, nothing written)", async () => {
+    seedLeader();
+    const res = await PATCH(patchReq({ showMemberCommunityAnalytics: "no" }));
+    expect(res.status).toBe(400);
+    expect(mocks.prisma.user.update).not.toHaveBeenCalled();
+  });
+
+  it("GET selects the showMemberCommunityAnalytics field", async () => {
+    seedLeader();
+    await GET();
+    expect(mocks.prisma.user.findUnique).toHaveBeenCalledWith(
+      expect.objectContaining({
+        select: expect.objectContaining({
+          showMemberCommunityAnalytics: true,
         }),
       }),
     );

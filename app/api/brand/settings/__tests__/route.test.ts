@@ -44,6 +44,7 @@ const BRAND_PROFILE = {
   showMemberDashboardRoadmap: true,
   showMemberDashboardTodos: true,
   hiddenNavItems: [] as string[],
+  showMemberCommunityAnalytics: true,
 };
 
 function patchReq(body: unknown): NextRequest {
@@ -333,6 +334,42 @@ describe("PATCH /api/brand/settings — member-dashboard visibility toggles (202
         select: expect.objectContaining({
           showMemberDashboardRoadmap: true,
           showMemberDashboardTodos: true,
+        }),
+      }),
+    );
+  });
+
+  it("owner can disable showMemberCommunityAnalytics — persisted and returned", async () => {
+    seedOwner();
+    mocks.prisma.user.update.mockResolvedValue({
+      ...BRAND_PROFILE,
+      showMemberCommunityAnalytics: false,
+    });
+    const res = await PATCH(patchReq({ showMemberCommunityAnalytics: false }));
+    expect(res.status).toBe(200);
+    expect(mocks.prisma.user.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { id: "brand-1" },
+        data: expect.objectContaining({ showMemberCommunityAnalytics: false }),
+      }),
+    );
+    expect((await res.json()).showMemberCommunityAnalytics).toBe(false);
+  });
+
+  it("a team MANAGER cannot flip showMemberCommunityAnalytics — 403 (whole route is owner-only)", async () => {
+    seedManager();
+    const res = await PATCH(patchReq({ showMemberCommunityAnalytics: false }));
+    expect(res.status).toBe(403);
+    expect(mocks.prisma.user.update).not.toHaveBeenCalled();
+  });
+
+  it("GET selects the showMemberCommunityAnalytics field", async () => {
+    seedOwner();
+    await GET();
+    expect(mocks.prisma.user.findUnique).toHaveBeenCalledWith(
+      expect.objectContaining({
+        select: expect.objectContaining({
+          showMemberCommunityAnalytics: true,
         }),
       }),
     );
