@@ -9,8 +9,15 @@
  *  - { route: "CONNECT", breakdown, totalDebitCents } — the brand-borne Stripe fee
  *    breakdown + ACH total (byte-identical to the prior payload plus the `route`
  *    tag).
- *  - { route: "WISE_BATCH", wiseEligibleTotalCents, eligibleCount, ineligibleCount }
- *    — the Wise-eligible subtotal + how many creators fall to the manual lane (F8).
+ *  - { route: "WISE_BATCH", wiseEligibleTotalCents, eligibleCount, ineligibleCount,
+ *    eligibleCreatorIds, digest, availableBalanceCents, balanceState } — the
+ *    Wise-eligible subtotal + how many creators fall to the manual lane (F8), PLUS
+ *    (Phase C, gap G3) a balance observation: the brand's currently observed Wise
+ *    USD balance in cents (`null` on any fetch failure) and whether it covers the
+ *    eligible total (`"sufficient" | "insufficient" | "unknown"`). Previously the
+ *    ONLY balance check ran AFTER the cycle closed (wise-batch.ts's pre-flight), so
+ *    a successful close could pay nobody — this surfaces the same observation
+ *    BEFORE the brand confirms.
  *  - { route: "LEGACY_MANUAL", chosenMethod, ... } — the brand CHOSE a rail whose
  *    prerequisites lapsed (kill switch off / integration disconnected / no Connect
  *    funding), so this close pays NOBODY automatically. The modal shows a warning
@@ -32,7 +39,11 @@ import {
   resolvePayoutRoute,
   computePreviewPayCycleEntries,
 } from "@/lib/pay-cycle-service";
-import { previewWiseEligibilitySplit } from "@/lib/payout/wise-eligibility";
+import {
+  previewWiseEligibilitySplit,
+  computeWiseBalanceState,
+} from "@/lib/payout/wise-eligibility";
+import { getWiseAvailableBalance } from "@/lib/payout/wise-payouts";
 import type { Prisma } from "@prisma/client";
 
 type Params = { params: Promise<{ id: string }> };
@@ -130,7 +141,28 @@ export async function GET(_req: NextRequest, { params }: Params) {
     );
 
     if (route === "WISE_BATCH") {
-      return NextResponse.json({ route: "WISE_BATCH", ...split });
+      // Phase C (gap G3): the ONLY balance check used to run AFTER the cycle closed
+      // (wise-batch.ts's own pre-flight) — a successful close could pay nobody. Fetch
+      // the SAME observed balance the batch's pre-flight would see (reuses its
+      // credential-loading + wiseGetBalances/sumAvailableBalance under the hood) so
+      // the brand can see, BEFORE confirming, whether the close is actually fundable.
+      // getWiseAvailableBalance never throws — { ok: false } on ANY failure (no
+      // integration, corrupted creds, network, unexpected shape), which this maps to
+      // availableBalanceCents: null → balanceState: "unknown" (never a guess).
+      const balance = await getWiseAvailableBalance(brandId!, "USD");
+      const availableBalanceCents = balance.ok
+        ? Math.round(balance.availableUsd * 100)
+        : null;
+      const balanceState = computeWiseBalanceState(
+        availableBalanceCents,
+        split.wiseEligibleTotalCents,
+      );
+      return NextResponse.json({
+        route: "WISE_BATCH",
+        ...split,
+        availableBalanceCents,
+        balanceState,
+      });
     }
 
     // LEGACY_MANUAL — the chosen rail's prerequisites are unmet. Carry the chosen
