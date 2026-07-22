@@ -11,6 +11,10 @@
 import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
 import { IMPERSONATION_COOKIE } from "@/lib/community/cookie";
+import {
+  PREVIEW_ROLE_COOKIE,
+  PREVIEW_ROLE_EXIT_PATH,
+} from "@/lib/org/preview-role-cookie";
 
 /** Route that must remain reachable WHILE impersonating (the exit handler). */
 export const IMPERSONATION_EXIT_PATH = "/api/community/impersonate/exit";
@@ -31,11 +35,20 @@ export function assertNotImpersonatingMutation(
   if (method === "GET" || method === "HEAD" || method === "OPTIONS") {
     return null;
   }
-  const hasCookie = req.cookies.has(IMPERSONATION_COOKIE);
+  // Read-only whenever a View-as ("rc_impersonate") OR a "Preview as a role"
+  // ("rc_preview_role") cookie is present. Presence is sufficient here (cheap,
+  // Edge-safe) — the full signature/liveness checks run server-side on reads
+  // (resolveImpersonation / applyPreviewRoleCap). Same hard boundary for both.
+  const hasCookie =
+    req.cookies.has(IMPERSONATION_COOKIE) ||
+    req.cookies.has(PREVIEW_ROLE_COOKIE);
   if (!hasCookie) return null;
 
   const path = req.nextUrl.pathname;
   if (path === IMPERSONATION_EXIT_PATH) return null;
+  // The preview-role exit handler is the one non-GET path allowed while the
+  // preview cookie is present (mirrors the View-as exit exemption above).
+  if (path === PREVIEW_ROLE_EXIT_PATH) return null;
   // Admin "Log in as" start/exit must stay reachable even with a leftover
   // rc_impersonate cookie: presence is NOT liveness (the start route
   // validates the View-as claim server-side and blocks only a LIVE session,
