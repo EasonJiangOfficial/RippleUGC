@@ -15,15 +15,32 @@ const mocks = vi.hoisted(() => ({
     },
   },
   requireBrandSession: vi.fn(),
+  resolveEffectivePayoutGate: vi.fn(),
 }));
 
 vi.mock("@/lib/prisma", () => ({ prisma: mocks.prisma }));
 vi.mock("@/lib/brand-auth", () => ({
   requireBrandSession: mocks.requireBrandSession,
 }));
+// The GET now folds in the server-resolved effective launch gate (spec 3.1).
+vi.mock("@/lib/payout/launch-gate", () => ({
+  resolveEffectivePayoutGate: mocks.resolveEffectivePayoutGate,
+}));
 
 // ── Imports (after mocks) ──────────────────────────────────────────────────
 import { GET } from "@/app/api/brand/integrations/route";
+
+/** The default gate a non-allowlisted brand resolves (Wise/PayPal off). */
+function gateFor(brandId: string, allowlisted = false) {
+  return {
+    brandId,
+    allowlisted,
+    wiseAllowed: allowlisted,
+    manualWiseAllowed: allowlisted,
+    connectAllowed: true,
+    paypalAllowed: false,
+  };
+}
 
 function seedOwner(brandId = "brand-1") {
   mocks.requireBrandSession.mockResolvedValue({
@@ -32,6 +49,7 @@ function seedOwner(brandId = "brand-1") {
     teamRole: "OWNER",
     error: null,
   });
+  mocks.resolveEffectivePayoutGate.mockResolvedValue(gateFor(brandId));
 }
 
 function seedManager(brandId = "brand-1") {
@@ -41,6 +59,7 @@ function seedManager(brandId = "brand-1") {
     teamRole: "MANAGER",
     error: null,
   });
+  mocks.resolveEffectivePayoutGate.mockResolvedValue(gateFor(brandId));
 }
 
 describe("GET /api/brand/integrations", () => {
@@ -72,14 +91,64 @@ describe("GET /api/brand/integrations", () => {
     expect(res.status).toBe(403);
   });
 
-  it("empty state: no integrations → { paypal: null, wise: null }", async () => {
+  it("empty state: no integrations → nulls + the effective gate", async () => {
     seedOwner();
     mocks.prisma.paymentIntegration.findMany.mockResolvedValue([]);
 
     const res = await GET();
     expect(res.status).toBe(200);
     const body = await res.json();
-    expect(body).toEqual({ paypal: null, wise: null });
+    expect(body).toEqual({
+      paypal: null,
+      wise: null,
+      gate: gateFor("brand-1"),
+    });
+  });
+
+  it("exposes the SAME server-resolved effective gate the routes enforce (spec 3.1)", async () => {
+    seedOwner("brand-allow");
+    mocks.resolveEffectivePayoutGate.mockResolvedValue(
+      gateFor("brand-allow", true),
+    );
+    mocks.prisma.paymentIntegration.findMany.mockResolvedValue([]);
+
+    const res = await GET();
+    const body = await res.json();
+    expect(mocks.resolveEffectivePayoutGate).toHaveBeenCalledWith("brand-allow");
+    expect(body.gate).toEqual({
+      brandId: "brand-allow",
+      allowlisted: true,
+      wiseAllowed: true,
+      manualWiseAllowed: true,
+      connectAllowed: true,
+      paypalAllowed: false,
+    });
+  });
+
+  it("returns the persisted Wise profile name + type once a profile is selected", async () => {
+    seedOwner("brand-wp");
+    mocks.prisma.paymentIntegration.findMany.mockResolvedValue([
+      {
+        provider: "WISE",
+        status: "CONNECTED",
+        wiseLive: false,
+        wiseApiToken: "enc-token",
+        wiseProfileId: 20,
+        wiseProfileName: "Acme Ltd",
+        wiseProfileType: "BUSINESS",
+        lastTestedAt: new Date("2026-04-01T00:00:00Z"),
+        lastError: null,
+      },
+    ]);
+
+    const res = await GET();
+    const body = await res.json();
+    expect(body.wise).toMatchObject({
+      connected: true,
+      profileName: "Acme Ltd",
+      profileType: "BUSINESS",
+    });
+    expect(JSON.stringify(body)).not.toContain("enc-token");
   });
 
   it("returns both PayPal + Wise status with no raw credentials exposed", async () => {
