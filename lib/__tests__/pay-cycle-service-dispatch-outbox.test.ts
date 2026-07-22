@@ -53,7 +53,7 @@ vi.mock("@/lib/payout/wise-batch-queue", () => ({
 }));
 
 const mockDispatchPayoutIntent = vi.hoisted(() =>
-  vi.fn(async () => ({ dispatched: true, state: "DONE" })),
+  vi.fn(async (..._a: unknown[]) => ({ dispatched: true, state: "DONE" })),
 );
 vi.mock("@/lib/payout/payout-dispatch", () => ({
   dispatchPayoutIntent: (...a: unknown[]) => mockDispatchPayoutIntent(...a),

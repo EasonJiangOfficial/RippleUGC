@@ -205,8 +205,8 @@ const H = vi.hoisted(() => {
     store,
     prisma,
     getStatus: vi.fn(),
-    recordAlert: vi.fn(async () => undefined),
-    release: vi.fn(async () => undefined),
+    recordAlert: vi.fn(async (..._a: unknown[]) => undefined),
+    release: vi.fn(async (..._a: unknown[]) => undefined),
   };
 });
 

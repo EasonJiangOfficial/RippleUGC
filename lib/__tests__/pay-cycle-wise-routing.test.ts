@@ -23,8 +23,21 @@ vi.mock("@/lib/stripe/connect-funding", () => ({
 }));
 
 const mockPrepareConnect = vi.hoisted(() => vi.fn(async () => undefined));
+// Phase D (G11): the close tx now computes the CONNECT immutable plan IN-TX for EVERY
+// CONNECT close (to freeze connectPlanJson/connectPlanDigest), so this seam test must mock
+// computeFundingPlan too. A single fundable creator-1 at gross $100 mirrors the cycle().
+const mockComputeFundingPlan = vi.hoisted(() =>
+  vi.fn(async (..._a: unknown[]) => ({
+    entries: [
+      { creatorId: "creator-1", grossAmountCents: 10_000, ineligibleReason: null },
+    ],
+    fundableCount: 1,
+    totalFundingAmountCents: 10_000,
+  })),
+);
 vi.mock("@/lib/stripe/connect-payouts-worker", () => ({
   prepareStripeConnectPayoutsForCycle: mockPrepareConnect,
+  computeFundingPlan: (...a: unknown[]) => mockComputeFundingPlan(...a),
   CONNECT_PAYMENT_PROVIDER: "STRIPE_CONNECT",
 }));
 
@@ -35,6 +48,11 @@ vi.mock("@/lib/stripe/connect-payouts-worker", () => ({
 const mockPreviewWiseSplit = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/payout/wise-eligibility", () => ({
   previewWiseEligibilitySplit: (...a: unknown[]) => mockPreviewWiseSplit(...a),
+  // Phase D (G11): the in-tx CONNECT plan freeze digests its `{creatorId, amountCents}`
+  // pairs with this. The value is opaque here (these routing tests pass no expectation, so
+  // enforceBind is false and the digest is never compared) — just deterministic.
+  wiseEligibleSetDigest: (pairs: Array<{ creatorId: string; amountCents: number }>) =>
+    `sha256:plan:${pairs.map((p) => `${p.creatorId}:${p.amountCents}`).sort().join(",")}`,
 }));
 
 const mockEnqueueWiseBatch = vi.hoisted(() => vi.fn(async () => undefined));
@@ -70,12 +88,29 @@ const mockPrisma = vi.hoisted(() => ({
     update: vi.fn(),
     updateMany: vi.fn(),
   },
+  // Phase D (G11): read era-pin for the in-tx CONNECT plan freeze.
+  payCycleFunding: { findUnique: vi.fn() },
+  // Phase D (spec 3.2 / G6): the transactional-outbox row written in-tx + claimed
+  // post-commit by the real dispatchPayoutIntent (which we let run — see below).
+  payoutDispatch: {
+    create: vi.fn(),
+    findUnique: vi.fn(),
+    updateMany: vi.fn(),
+    update: vi.fn(),
+  },
 }));
 vi.mock("@/lib/prisma", () => ({ prisma: mockPrisma }));
 
 import { closePayCycle } from "@/lib/pay-cycle-service";
 
 const dec = (v: string) => new Prisma.Decimal(v);
+
+// Phase D (spec 3.2 / G6): the outbox row the close tx writes and the post-commit
+// dispatchPayoutIntent claims. We deliberately let the REAL dispatcher run (NOT mocked),
+// so the existing post-commit assertions — mockEnqueueWiseBatch / mockPrepareConnect were
+// invoked — stay valid: they are now a TRANSITIVE effect of dispatchPayoutIntent draining
+// this row. This stateful stub gives the dispatcher a route-correct row to claim.
+let dispatchRow: Record<string, unknown> | null = null;
 
 function cycle() {
   return {
@@ -153,6 +188,28 @@ beforeEach(() => {
   // Default: brand chose WISE with a CONNECTED integration.
   mockPrisma.user.findUnique.mockResolvedValue({ brandPayoutMethod: "WISE" });
   mockPrisma.paymentIntegration.findFirst.mockResolvedValue({ id: "int-1" });
+  // Phase D: era-pin read returns no prior funding → applyFees=true for the plan freeze.
+  mockPrisma.payCycleFunding.findUnique.mockResolvedValue(null);
+  // Phase D transactional outbox: the close tx creates ONE PENDING row; the real
+  // dispatchPayoutIntent then findUnique → CAS updateMany → update DONE. This stateful stub
+  // stores the created row (route-correct) so the dispatcher enqueues the right rail.
+  dispatchRow = null;
+  mockPrisma.payoutDispatch.create.mockImplementation(
+    async ({ data }: { data: Record<string, unknown> }) => {
+      dispatchRow = { id: "dispatch-1", attempts: 0, lastError: null, ...data };
+      return dispatchRow;
+    },
+  );
+  mockPrisma.payoutDispatch.findUnique.mockImplementation(async () => dispatchRow);
+  mockPrisma.payoutDispatch.updateMany.mockImplementation(async () => ({
+    count: dispatchRow ? 1 : 0,
+  }));
+  mockPrisma.payoutDispatch.update.mockImplementation(
+    async ({ data }: { data: Record<string, unknown> }) => {
+      if (dispatchRow) Object.assign(dispatchRow, data);
+      return dispatchRow ?? {};
+    },
+  );
 });
 
 describe("closePayCycle — WISE routing", () => {
@@ -351,11 +408,15 @@ describe("closePayCycle — STRIPE_CONNECT + default back-compat routing", () =>
   });
 });
 
-describe("closePayCycle — WISE post-commit enqueue strand guard", () => {
-  it("enqueue failure alerts (WISE_BATCH_ENQUEUE_FAILED) and re-raises — cycle stays CLOSED", async () => {
+describe("closePayCycle — WISE post-commit dispatch strand guard (Phase D / G6)", () => {
+  it("enqueue failure alerts (WISE_BATCH_ENQUEUE_FAILED), leaves the outbox row PENDING, and returns dispatchPending:true (NO re-raise) — cycle stays CLOSED", async () => {
     mockEnqueueWiseBatch.mockRejectedValueOnce(new Error("redis unavailable"));
 
-    await expect(closePayCycle("cycle-1")).rejects.toThrow("redis unavailable");
+    // Phase D (spec 3.2 / §5 row 1 / G6): a post-commit enqueue failure NO LONGER re-raises
+    // a generic 500. The committed close is answered truthfully with dispatchPending:true;
+    // the durable PayoutDispatch outbox row stays PENDING (with lastError) for the sweeper.
+    const result = await closePayCycle("cycle-1");
+    expect(result.dispatchPending).toBe(true);
 
     expect(mockRecordAlert).toHaveBeenCalledTimes(1);
     expect(mockRecordAlert).toHaveBeenCalledWith(
@@ -365,11 +426,26 @@ describe("closePayCycle — WISE post-commit enqueue strand guard", () => {
         entityId: "cycle-1",
       }),
     );
-    // The close tx committed BEFORE the enqueue — the cycle was marked CLOSED.
+    // The close tx committed BEFORE the dispatch — the cycle was marked CLOSED...
     expect(mockPrisma.payCycle.update).toHaveBeenCalledWith(
       expect.objectContaining({
         data: expect.objectContaining({ status: "CLOSED" }),
       }),
     );
+    // ...and wrote exactly ONE PENDING PayoutDispatch outbox row for the WISE_BATCH route,
+    // which the failed dispatch left PENDING + attempted with its lastError for the sweeper.
+    expect(mockPrisma.payoutDispatch.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ payCycleId: "cycle-1", route: "WISE_BATCH", state: "PENDING" }),
+      }),
+    );
+    expect(dispatchRow).toMatchObject({ state: "PENDING", lastError: "redis unavailable" });
+  });
+
+  it("a successful post-commit dispatch marks the outbox row DONE and returns dispatchPending:false", async () => {
+    const result = await closePayCycle("cycle-1");
+    expect(result.dispatchPending).toBe(false);
+    expect(mockEnqueueWiseBatch).toHaveBeenCalledWith("cycle-1");
+    expect(dispatchRow).toMatchObject({ state: "DONE" });
   });
 });

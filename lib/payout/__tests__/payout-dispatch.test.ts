@@ -11,13 +11,13 @@
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
-const mockEnqueueWiseBatch = vi.hoisted(() => vi.fn(async () => undefined));
+const mockEnqueueWiseBatch = vi.hoisted(() => vi.fn(async (..._a: unknown[]) => undefined));
 vi.mock("@/lib/payout/wise-batch-queue", () => ({
   enqueueWiseBatchPayout: (...a: unknown[]) => mockEnqueueWiseBatch(...a),
   WISE_PAYMENT_PROVIDER: "WISE",
 }));
 
-const mockPrepareConnect = vi.hoisted(() => vi.fn(async () => null));
+const mockPrepareConnect = vi.hoisted(() => vi.fn(async (..._a: unknown[]) => null));
 vi.mock("@/lib/stripe/connect-payouts-worker", () => ({
   prepareStripeConnectPayoutsForCycle: (...a: unknown[]) => mockPrepareConnect(...a),
 }));
