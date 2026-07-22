@@ -636,6 +636,21 @@ describe("POST /api/brand/payments/[id]/payout/wise", () => {
     );
   });
 
+  // ── S3 belt-and-braces: a stored non-USD payment is never paid out ────────────
+  it("S3: a stored non-USD currency is rejected 422 BEFORE the claim, balance probe, or send", async () => {
+    mockRequireBrandSession.mockResolvedValue(successSession());
+    mockPrisma.payment.findFirst.mockResolvedValue(
+      validPayment({ currency: "JPY" }),
+    );
+    mockPrisma.creatorPayoutInfo.findUnique.mockResolvedValue(validPayoutInfo());
+
+    const res = await POST(makeRequest(), makeParams("pay-1"));
+    expect(res.status).toBe(422);
+    expect(mockPrisma.payment.updateMany).not.toHaveBeenCalled();
+    expect(mockGetWiseAvailableBalance).not.toHaveBeenCalled();
+    expect(mockSendWisePayout).not.toHaveBeenCalled();
+  });
+
   // ── G5 closure: per-brand spend serialization on the MANUAL lane ──────────────
   it("G5: acquires a manual spend reservation keyed on paymentId with the preflighted balance BEFORE the claim", async () => {
     mockRequireBrandSession.mockResolvedValue(successSession());

@@ -114,6 +114,17 @@ export async function POST(
     );
   }
 
+  // S3 (spec §6 invariant 3) belt-and-braces: the send always uses currency "USD", so a
+  // stored non-USD row would ship the numeric amount as USD. The create schema now pins
+  // USD, but verify the STORED currency here too — BEFORE the claim or any provider call —
+  // so a legacy/side-channel non-USD row can never be paid out.
+  if (payment.currency !== "USD") {
+    return NextResponse.json(
+      { error: "This payment is not denominated in USD and cannot be paid out." },
+      { status: 422 },
+    );
+  }
+
   // This creator is paid via Stripe Connect for this cycle (they have a
   // PayoutTransfer row) — a PayPal payout on the still-PENDING legacy Payment
   // would double-pay them. Block it. (Creators with no transfer — ineligible
