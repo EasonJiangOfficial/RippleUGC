@@ -21,6 +21,7 @@ import {
   Trash2,
   Link2,
   BarChart3,
+  ChevronDown,
 } from "lucide-react";
 import { GlassCard } from "@/components/ui/GlassCard";
 import { Button } from "@/components/ui/Button";
@@ -75,6 +76,36 @@ type SortDir = "asc" | "desc";
 
 // Show at most this many deal chips before collapsing to "+N".
 const MAX_VISIBLE_DEALS = 3;
+
+// Short platform labels for the collapsed account summary ("IG ×5 · TT ×6").
+// Canonical order too — the summary always lists platforms in this sequence
+// regardless of the order accounts happen to appear in.
+const PLATFORM_ABBREV: Record<string, string> = {
+  INSTAGRAM: "IG",
+  TIKTOK: "TT",
+  YOUTUBE: "YT",
+  FACEBOOK: "FB",
+};
+const PLATFORM_ORDER = ["INSTAGRAM", "TIKTOK", "YOUTUBE", "FACEBOOK"];
+
+/** Group accounts by platform (canonical order first) → [{platform, count}]. */
+function summarizeAccounts(
+  accounts: CreatorAccount[],
+): { platform: string; count: number }[] {
+  const counts = new Map<string, number>();
+  for (const a of accounts) {
+    counts.set(a.platform, (counts.get(a.platform) ?? 0) + 1);
+  }
+  const ordered = [...counts.keys()].sort((a, b) => {
+    const ai = PLATFORM_ORDER.indexOf(a);
+    const bi = PLATFORM_ORDER.indexOf(b);
+    if (ai === -1 && bi === -1) return a.localeCompare(b);
+    if (ai === -1) return 1;
+    if (bi === -1) return -1;
+    return ai - bi;
+  });
+  return ordered.map((platform) => ({ platform, count: counts.get(platform)! }));
+}
 
 function formatNumber(n: number): string {
   if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
@@ -483,6 +514,15 @@ function CreatorCard({
   const busy = viewingAs !== null || removingId !== null;
   const visibleDeals = m.deals.slice(0, MAX_VISIBLE_DEALS);
   const extraDeals = m.deals.length - visibleDeals.length;
+  // Connected-account chips are collapsed behind a click by default — a
+  // creator with 20+ accounts previously rendered every chip (owner +
+  // community leader Jomar report). Local to the card: each card's toggle
+  // is independent and doesn't need to survive a remount.
+  const [accountsExpanded, setAccountsExpanded] = useState(false);
+  const accountSummary = useMemo(
+    () => summarizeAccounts(m.accounts),
+    [m.accounts],
+  );
 
   return (
     <div
@@ -559,43 +599,73 @@ function CreatorCard({
         </div>
       )}
 
-      {/* Connected-account handle chips */}
+      {/* Connected-account handle chips — collapsed by default behind a
+          compact platform-icon + count summary; the full @handle chip list
+          only renders once the summary button is clicked. */}
       {m.accounts.length > 0 && (
-        <div
-          className="flex flex-wrap items-center gap-1.5"
-          onClick={(e) => e.stopPropagation()}
-        >
-          {m.accounts.map((a) => {
-            const key = `${a.platform}:${a.username}`;
-            const body = (
-              <>
+        <div onClick={(e) => e.stopPropagation()}>
+          <button
+            type="button"
+            onClick={() => setAccountsExpanded((v) => !v)}
+            aria-expanded={accountsExpanded}
+            aria-label={`${accountsExpanded ? "Hide" : "Show"} connected accounts for ${m.name ?? "member"}`}
+            className="inline-flex flex-wrap items-center gap-1.5 rounded-lg surface-secondary px-2 py-1 text-xs text-themed-muted transition hover:text-themed"
+          >
+            {accountSummary.map(({ platform, count }) => (
+              <span key={platform} className="inline-flex items-center gap-1">
                 <PlatformGlyph
-                  platform={a.platform as MarketplacePlatform}
+                  platform={platform as MarketplacePlatform}
                   className="h-3 w-3"
                 />
-                <span className="max-w-[7rem] truncate">@{a.username}</span>
-              </>
-            );
-            return a.profileUrl ? (
-              <a
-                key={key}
-                href={a.profileUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex items-center gap-1 rounded surface-secondary px-1.5 py-0.5 text-xs text-themed-muted transition hover:text-themed hover:underline"
-                aria-label={`Open @${a.username} on ${a.platform}`}
-              >
-                {body}
-              </a>
-            ) : (
-              <span
-                key={key}
-                className="inline-flex items-center gap-1 rounded surface-secondary px-1.5 py-0.5 text-xs text-themed-muted"
-              >
-                {body}
+                {PLATFORM_ABBREV[platform] ?? platform.slice(0, 2)} ×{count}
               </span>
-            );
-          })}
+            ))}
+            <span aria-hidden className="text-themed-dim">
+              ·
+            </span>
+            <span>
+              {m.accounts.length} account{m.accounts.length === 1 ? "" : "s"}
+            </span>
+            <ChevronDown
+              className={`h-3 w-3 shrink-0 transition-transform ${accountsExpanded ? "rotate-180" : ""}`}
+            />
+          </button>
+
+          {accountsExpanded && (
+            <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+              {m.accounts.map((a) => {
+                const key = `${a.platform}:${a.username}`;
+                const body = (
+                  <>
+                    <PlatformGlyph
+                      platform={a.platform as MarketplacePlatform}
+                      className="h-3 w-3"
+                    />
+                    <span className="max-w-[7rem] truncate">@{a.username}</span>
+                  </>
+                );
+                return a.profileUrl ? (
+                  <a
+                    key={key}
+                    href={a.profileUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1 rounded surface-secondary px-1.5 py-0.5 text-xs text-themed-muted transition hover:text-themed hover:underline"
+                    aria-label={`Open @${a.username} on ${a.platform}`}
+                  >
+                    {body}
+                  </a>
+                ) : (
+                  <span
+                    key={key}
+                    className="inline-flex items-center gap-1 rounded surface-secondary px-1.5 py-0.5 text-xs text-themed-muted"
+                  >
+                    {body}
+                  </span>
+                );
+              })}
+            </div>
+          )}
         </div>
       )}
 

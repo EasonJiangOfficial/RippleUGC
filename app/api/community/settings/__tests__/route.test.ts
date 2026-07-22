@@ -39,6 +39,7 @@ const COMMUNITY_PROFILE = {
   opportunitiesEnabled: true,
   showMemberDashboardRoadmap: true,
   showMemberDashboardTodos: true,
+  hiddenNavItems: [] as string[],
   showMemberCommunityAnalytics: true,
 };
 
@@ -493,6 +494,66 @@ describe("community settings — opportunitiesEnabled master toggle (COMMUNITY-o
   it("rejects a non-boolean value for opportunitiesEnabled (400, nothing written)", async () => {
     seedLeader();
     const res = await PATCH(patchReq({ opportunitiesEnabled: "off" }));
+    expect(res.status).toBe(400);
+    expect(mocks.prisma.user.update).not.toHaveBeenCalled();
+  });
+});
+
+describe("community settings — hiddenNavItems (Settings → Sidebar Items, leader-UX item 3)", () => {
+  it("GET selects the hiddenNavItems field", async () => {
+    seedLeader();
+    await GET();
+    expect(mocks.prisma.user.findUnique).toHaveBeenCalledWith(
+      expect.objectContaining({
+        select: expect.objectContaining({ hiddenNavItems: true }),
+      }),
+    );
+  });
+
+  it("the OWNER can persist a hiddenNavItems array — persisted and returned", async () => {
+    seedLeader("OWNER");
+    mocks.prisma.user.update.mockResolvedValue({
+      ...COMMUNITY_PROFILE,
+      hiddenNavItems: ["leaderboard"],
+    });
+    const res = await PATCH(patchReq({ hiddenNavItems: ["leaderboard"] }));
+    expect(res.status).toBe(200);
+    expect(mocks.prisma.user.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { id: "community-1" },
+        data: expect.objectContaining({ hiddenNavItems: ["leaderboard"] }),
+      }),
+    );
+    expect((await res.json()).hiddenNavItems).toEqual(["leaderboard"]);
+  });
+
+  it("a MANAGER (leader, non-owner) is BLOCKED from setting hiddenNavItems — 403, row untouched (owner-only, like Features)", async () => {
+    seedLeader("MANAGER");
+    const res = await PATCH(patchReq({ hiddenNavItems: ["team"] }));
+    expect(res.status).toBe(403);
+    expect((await res.json()).error).toBe("Owner access required");
+    expect(mocks.prisma.user.update).not.toHaveBeenCalled();
+  });
+
+  it("a MANAGER is BLOCKED even when hiddenNavItems is mixed into an otherwise leader-accessible PATCH", async () => {
+    seedLeader("MANAGER");
+    const res = await PATCH(
+      patchReq({ brandName: "New Name", hiddenNavItems: ["course"] }),
+    );
+    expect(res.status).toBe(403);
+    expect(mocks.prisma.user.update).not.toHaveBeenCalled();
+  });
+
+  it("rejects a non-array value for hiddenNavItems", async () => {
+    seedLeader();
+    const res = await PATCH(patchReq({ hiddenNavItems: "course" }));
+    expect(res.status).toBe(400);
+    expect(mocks.prisma.user.update).not.toHaveBeenCalled();
+  });
+
+  it("rejects a hiddenNavItems array containing a non-string element", async () => {
+    seedLeader();
+    const res = await PATCH(patchReq({ hiddenNavItems: [true] }));
     expect(res.status).toBe(400);
     expect(mocks.prisma.user.update).not.toHaveBeenCalled();
   });
