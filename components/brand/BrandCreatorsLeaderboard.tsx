@@ -36,6 +36,7 @@ import {
   ArrowUpDown,
   ArrowUp,
   ArrowDown,
+  ChevronDown,
   Trash2,
 } from "lucide-react";
 import { Button } from "@/components/ui/Button";
@@ -46,6 +47,8 @@ import {
   MemberStatusPicker,
   type MemberStatusOption,
 } from "@/components/org/MemberStatusPicker";
+import { PlatformGlyph } from "@/components/marketplace/PlatformGlyph";
+import type { MarketplacePlatform } from "@/lib/marketplace/types";
 
 /**
  * Minimal per-creator shape this table renders. Mirrors the `CreatorSummary`
@@ -141,6 +144,22 @@ function rankCreators(
     .map((c, i) => ({ ...c, rank: i + 1 }));
 }
 
+/** Full platform name for the expanded Accounts summary (e.g. "Instagram"). */
+function platformLabel(platform: string): string {
+  switch (platform) {
+    case "INSTAGRAM":
+      return "Instagram";
+    case "TIKTOK":
+      return "TikTok";
+    case "YOUTUBE":
+      return "YouTube";
+    case "FACEBOOK":
+      return "Facebook";
+    default:
+      return platform;
+  }
+}
+
 function RankBadge({ rank }: { rank: number }) {
   if (rank === 1)
     return (
@@ -234,6 +253,12 @@ export function BrandCreatorsLeaderboard({
   // document.getSelection() in onClick alone is not enough: the browser
   // clears the previous selection on mousedown, so it reads empty — Bugbot.)
   const pressOrigin = useRef<{ x: number; y: number } | null>(null);
+  // Accounts column — which rows currently show the expanded platform
+  // breakdown (multiple rows can be open independently, unlike the
+  // single-open campaign leaderboard pattern this borrows its chevron from).
+  const [expandedAccounts, setExpandedAccounts] = useState<Set<string>>(
+    new Set(),
+  );
 
   const ranked = useMemo(() => rankCreators(creators), [creators]);
 
@@ -477,12 +502,61 @@ export function BrandCreatorsLeaderboard({
                   </div>
                 </td>
 
-                {/* Accounts */}
-                <td className="px-4 py-3 text-sm text-themed-muted tabular-nums">
-                  <span className="inline-flex items-center gap-1.5">
-                    <Users className="h-3.5 w-3.5 text-themed-dim" />
-                    {c.connectedAccountCount}
-                  </span>
+                {/* Accounts — collapsed to a platform-icon + count summary;
+                    click reveals each connected platform's full name. Unlike
+                    the community roster cards, this leaderboard only ever
+                    carries the AGGREGATE distinct-platform set (GET
+                    /api/brand/creators dedupes per-platform, no per-account
+                    handles) — there is no chip wall to hide here, so
+                    expanding surfaces the fullest detail this data supports. */}
+                <td className="px-4 py-3 text-sm text-themed-muted">
+                  {c.platforms.length > 0 ? (
+                    <div onClick={(e) => e.stopPropagation()}>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setExpandedAccounts((cur) => {
+                            const next = new Set(cur);
+                            if (next.has(c.id)) next.delete(c.id);
+                            else next.add(c.id);
+                            return next;
+                          })
+                        }
+                        aria-expanded={expandedAccounts.has(c.id)}
+                        aria-label={`${
+                          expandedAccounts.has(c.id) ? "Hide" : "Show"
+                        } connected platforms for ${c.name ?? c.email}`}
+                        className="inline-flex items-center gap-1.5 tabular-nums transition hover:text-themed"
+                      >
+                        <Users className="h-3.5 w-3.5 text-themed-dim shrink-0" />
+                        {c.connectedAccountCount}
+                        <span className="inline-flex items-center gap-1">
+                          {c.platforms.map((p) => (
+                            <PlatformGlyph
+                              key={p}
+                              platform={p as MarketplacePlatform}
+                              className="h-3 w-3"
+                            />
+                          ))}
+                        </span>
+                        <ChevronDown
+                          className={`h-3 w-3 shrink-0 transition-transform ${
+                            expandedAccounts.has(c.id) ? "rotate-180" : ""
+                          }`}
+                        />
+                      </button>
+                      {expandedAccounts.has(c.id) && (
+                        <p className="mt-1 text-xs text-themed-dim">
+                          {c.platforms.map(platformLabel).join(" · ")}
+                        </p>
+                      )}
+                    </div>
+                  ) : (
+                    <span className="inline-flex items-center gap-1.5 tabular-nums">
+                      <Users className="h-3.5 w-3.5 text-themed-dim" />
+                      {c.connectedAccountCount}
+                    </span>
+                  )}
                 </td>
 
                 {/* Videos */}
