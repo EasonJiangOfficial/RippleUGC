@@ -35,11 +35,21 @@ interface BrandFundingSectionProps {
    * STRIPE_CONNECT so the pre-existing probe behaviour is unchanged when unset.
    */
   payoutMethod?: "STRIPE_CONNECT" | "WISE";
+  /**
+   * Reveal the Wise/PayPal integrations card even for a STRIPE_CONNECT brand whose
+   * bank card is showing. Fixes the circular trap: a Stripe-selected, Wise-unconnected
+   * brand otherwise had NO reachable path to the Wise connect UI (the WISE rail needed
+   * a connected integration whose card only rendered once already on WISE). The
+   * payments page flips this on when the brand clicks the "Connect Wise first" chip.
+   * Default false keeps the standard Stripe funding view uncluttered.
+   */
+  showWiseConnect?: boolean;
 }
 
 export function BrandFundingSection({
   onFundingChanged,
   payoutMethod = "STRIPE_CONNECT",
+  showWiseConnect = false,
 }: BrandFundingSectionProps = {}) {
   // null = probing; true = Connect live; false = flag off (legacy card).
   const [connectEnabled, setConnectEnabled] = useState<boolean | null>(null);
@@ -71,6 +81,14 @@ export function BrandFundingSection({
   if (payoutMethod === "WISE") return <PaymentIntegrationsCard />;
 
   if (connectEnabled === true)
-    return <ConnectBankCard onFundingChanged={onFundingChanged} />;
+    return (
+      <>
+        <ConnectBankCard onFundingChanged={onFundingChanged} />
+        {/* Reachability: a Stripe-selected brand that wants to switch to Wise
+            reveals the Wise/PayPal connect card on demand, so the "Connect Wise
+            first" chip on the payout selector has a real destination. */}
+        {showWiseConnect && <PaymentIntegrationsCard />}
+      </>
+    );
   return <PaymentIntegrationsCard />;
 }
